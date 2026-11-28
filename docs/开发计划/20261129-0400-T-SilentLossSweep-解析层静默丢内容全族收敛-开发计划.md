@@ -243,10 +243,29 @@ val unknownMethodWarning = statement.unknownMethods.takeIf { it.isNotEmpty() }..
 
 - **不改 `last("LIMIT abc")` 的留痕口径**：与 SELECT 侧既有判定（D278 缺口 E）一致，见上第 2 条。
 - **不动 `unparsedSets` / `unknownMethods` 字段结构**：只补 DELETE 的 limit 传递。
-- **同族缺口只登记不修**：`UpdateJoinConverter` 与 `DeleteJoinConverter` 同样丢弃 `parsed.limit`
-  （两文件 `grep "parsed.limit"` 零命中），即 `JoinWrappers.delete(...).last("LIMIT n")` 的 LIMIT 也会
-  静默消失。两者不在 D287 写集内，故未改动，**登记为后续项**——修法同本次（一行 `limit = parsed.limit`），
-  但需各自补方言/联表用例。
+- **同族缺口**：`DeleteJoinConverter` 已由主控复核时一并收口（见下）；`UpdateJoinConverter`
+  判为**不同性质**未动——`UpdateStatement` 没有 `limit` 字段，属「能力未实现」而非
+  「解析成功却丢弃」，且 `UPDATE ... LIMIT` 方言差异大、用例罕见，另行登记。
+
+**主控复核追加（同族收口）**
+
+代理在「没做的事」里登记了 `DeleteJoinConverter` 同样丢弃 `parsed.limit`。按仓内纪律
+「同类缺陷要全仓一起修」，主控在合并前直接在 D287 分支上补齐：
+
+- `converter/DeleteJoinConverter.kt`：`DeleteStatement(...)` 构造补 `limit = parsed.limit`
+  （与 `LambdaDeleteConverter` 一字不差的同一修法）
+- `converter/DeleteTailLimitTest.kt`：加两条同族用例
+  （`D287同族_联表DELETE的合法LIMIT带进语句模型` / `D287同族_联表DELETE渲染LIMIT`）
+
+三组读数（主控实跑，非采信代理）：
+
+| 阶段 | 读数 |
+|---|---|
+| 改后（含同族） | `DeleteTailLimitTest` **9/9 绿** |
+| 注入探针（摘掉 `limit = parsed.limit`） | 恰 **2 红 7 绿**——新用例有判别力，非假绿 |
+| 还原后 | `DeleteTailLimitTest` + `DeleteTailLimitPreviewTest` **12/12 绿** |
+
+对应提交 `fc1f8d07d`。
 
 ---
 
