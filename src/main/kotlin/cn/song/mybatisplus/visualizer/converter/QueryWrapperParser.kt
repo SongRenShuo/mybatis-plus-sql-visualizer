@@ -14,6 +14,7 @@ import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperArg
 import cn.song.mybatisplus.visualizer.model.WrapperCall
 import cn.song.mybatisplus.visualizer.model.WrapperChain
+import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.psi.currentDialect
 import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
@@ -40,6 +41,15 @@ class QueryWrapperParser(
      * 子查询递归（[subQueryCondition]）沿用同一方言。
      */
     private val dialect: Dialect = currentDialect(),
+    /**
+     * D278 缺口 B：未知方法名的**共享收集器**。子查询解析（[subQueryCondition]）此前 `new` 了独立
+     * 解析器实例，其未识别方法名与主实例互不相通 → 子查询里未建模的链方法既不报也不留痕。
+     * 传入父实例的 sink 后，子查询收集到的名字直接落在父实例的清单里（`and`/`or` 的递归本来就
+     * 是同一实例，这里补齐唯一丢失的一处）。
+     *
+     * null = 自有一份（顶层解析器的默认形态）。
+     */
+    private val unknownSink: MutableSet<String>? = null,
 ) {
 
     /** 动态条件 toggle id 序号（M12，pre-order 递增，同一 parse 树内稳定）。 */
@@ -66,45 +76,137 @@ class QueryWrapperParser(
     val unknownMethods: List<String>
         get() = unknownMethodNames.toList()
 
-    private val unknownMethodNames = LinkedHashSet<String>()
+    /**
+     * D278 缺口 B：自有收集器（仅在未传入 [unknownSink] 时创建）。
+     *
+     * 注意 `unknownMethodNames` 的 `by lazy` 语义：**不能**无条件初始化，否则即使传了 sink 也会
+     * 多建一个永不使用的集合（纯浪费）。
+     */
+    private val ownUnknownNames: LinkedHashSet<String> by lazy { LinkedHashSet() }
+
+    /**
+     * 实际使用的收集器：传了 sink 用 sink，否则用自有的。**`clear()` 只作用于自有集合**——
+     * 共享 sink 属于父实例，子查询解析绝不能把父实例已收集的名字清掉（计划册 §二修 B
+     * 点名的「最容易写错的地方」）。
+     */
+    private val unknownMethodNames: MutableSet<String>
+        get() = unknownSink ?: ownUnknownNames
 
     /**
      * D264 修5：**已知的静默方法名**——它们不是条件方法、也不在本解析器产出 SQL 片段，
      * 静默忽略是既有且正确的语义。命中本集合的方法名不进 [unknownMethods]，
      * 否则用户会在面板上看到「无法解析 lambda / setTableName」这类噪音。
      *
+     * D278 缺口 D：本集合**只放全族通用的名字**。上一版把 MPJ 专属方法（`fullJoin` / `union` /
+     * `fill` / `from` / `around` / `lambdaJoin`）也放进同一个全局集合，导致这些方法落到非 MPJ 家族的
+     * 转换器时（那里根本没有渲染实现）命中白名单 → 不报警，而 JOIN / UNION **真的从 SQL 里消失了**。
+     * MPJ 专属名字按 [WrapperType] 分区，见 [mpjSilentNamesFor] 下各 `SILENT_*` 集合。
+     *
      * 集合内容的来源：
-     *  - MPJ 类型互转与结构方法（`lambda` / `stringQuery` / `selectAll` / `setAlias` / …）——
-     *    [MpjLambdaConverter]/[MpjQueryConverter] 会先行剔除大部分，但两个 converter 的剔除
-     *    集合不完全一致（如 `selectAll` / `setTableName` 只在 lambda 侧剔除），此处兜住残余；
-     *  - MPJ no-op 方法（`setTableName` / `pageByMain`，运行时语义，静态无可渲染内容）；
-     *  - 写族 set 方法（`set` / `setSql` / `setUpdateEntity` …）——[LambdaUpdateConverter] 已剔除，
-     *    此处兜住「链中间节点被其它 converter 透传」的情形。
+     *  - MP 类型互转标记（`lambda` / `stringQuery`）——两个 converter 家族都会先剔除大部分；
+     *  - 写族 set 方法（`set` / `setSql` / …）——SET 子句来源，非 WHERE 条件；
+     *  - MPJ 逻辑删除控制（`disableLogicDel` 等六方法）——语义已知，由 SqlPreviewService 消费。
      *
      * 只有**业务语义未知**的名字（自研 wrapper 的 `statusEq` / `byKeyword`、未来 MP 新方法）
      * 才会漏到 [unknownMethods]。
      */
-    private val SILENT_METHOD_NAMES: Set<String> = setOf(
-        // MPJ / MP 类型互转标记
-        "lambda", "lambdaJoin", "stringQuery",
-        // MPJ 列/结构方法（列由各 converter 自行解析，到这里只剩「不产出条件」的事实）
-        "selectAll", "selectIgnore", "selectAs", "selectAsClass", "selectSub",
-        "selectCollection", "selectAssociation", "selectFilter",
-        // MPJ 联表 / 集合 / 尾段结构（由 MpjJoinSupport / MpjLambdaConverter 处理）
-        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join",
-        "union", "unionAll", "fill", "setAlias", "setTableName", "pageByMain",
-        "from", "around", "deleteAll",
+    private val SILENT_METHOD_NAMES_COMMON: Set<String> = setOf(
+        // MP / MPJ 类型互转标记（两族都可能有）
+        "lambda", "stringQuery",
         // 写族 set 方法（SET 子句来源，非 WHERE 条件）
         "set", "setSql", "setIncrBy", "setDecrBy", "setIfExists", "setApply",
         "setUpdateEntity", "setUpdateEntityAndNull",
         // MPJ 逻辑删除控制（T-M20-05 官方六方法）：语义已知——决定 deleted 是否注入，
-        // 由 SqlPreviewService.evaluateLogicDeleteState 消费。它们照样会落到本 when 的 else；
-        // 若进 unknownMethods，用户会在一条完全正常的预览上看到「无法解析 disableLogicDel」。
+        // 由 SqlPreviewService.evaluateLogicDeleteState 消费。
         "disableLogicDel", "enableLogicDel", "disableSubLogicDel", "enableSubLogicDel",
         "logicDelToOn", "logicDelToWhere",
-        // MPJ `on(...)`：join 的 ON 条件构造器，实参按 OnConditionArg 在 MpjLambdaConverter 里解析
-        "on",
     )
+
+    /**
+     * D278 缺口 D：**MPJ lambda 族**（[WrapperType.MPJ_LAMBDA]）可静默的名字——
+     * [MpjLambdaConverter] 逐项有处理：JOIN_METHODS / UNION_METHODS / SELECT_ALL /
+     * SELECT_COLLECTION / SELECT_ASSOCIATION / selectAs* / selectSub / setAlias / from /
+     * around / fill / setTableName / pageByMain。
+     */
+    private val SILENT_MPJ_LAMBDA: Set<String> = setOf(
+        "lambdaJoin",
+        "selectAll", "selectAs", "selectAsClass", "selectSub",
+        "selectCollection", "selectAssociation", "selectFilter",
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join", "on",
+        "union", "unionAll", "fill", "setAlias", "setTableName", "pageByMain",
+        "from", "around",
+    )
+
+    /**
+     * D278 缺口 D：**MPJ 联表写族**（[WrapperType.UPDATE_JOIN] / [WrapperType.DELETE_JOIN]）可静默
+     * 的名字——[MpjJoinSupport.parseJoin] 覆盖五个 join 名，[UpdateJoinConverter] 剔除 setAlias，
+     * [DeleteJoinConverter] 额外剔除 delete/deleteAll。
+     */
+    private val SILENT_MPJ_JOIN_WRITE: Set<String> = setOf(
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join", "on", "setAlias",
+    )
+
+    private val SILENT_MPJ_DELETE_JOIN: Set<String> = SILENT_MPJ_JOIN_WRITE + setOf("delete", "deleteAll")
+
+    /**
+     * D278 缺口 D：**字符串版 MPJ 查询**（[WrapperType.MPJ_QUERY]）可静默的名字。
+     *
+     * ⚠ 只有 [MpjQueryConverter] 真正剔除或渲染的四个：`select`（converter 收集）、
+     * `selectIgnore`（converter 剔除）、`selectAll`（字符串版即「全列」，parser 落 else 正确）、
+     * `leftJoin/innerJoin/rightJoin`（[MpjQueryConverter.JOIN_METHODS] 就这三个）。
+     *
+     * `fullJoin` / `join` / `union` / `unionAll` / `fill` / `from` / `around` / `on` / `lambdaJoin` /
+     * `selectAs*` / `selectCollection` / `selectAssociation` / `selectFilter` / `selectSub` /
+     * `setAlias` / `setTableName` / `pageByMain` / `deleteAll` **一律不静默**——该 converter 没有
+     * 渲染实现（D278 前提 V4 实测：`fullJoin` 只在 lambda 侧有 `SILENT_MPJ_LAMBDA`/`JoinType.FULL`
+     * 实现，字符串侧 `MpjQueryConverter.parseJoin` 的 `when` 只有三个分支）。静默等于
+     * 「JOIN 从 SQL 消失而不报警」，正是缺口 D 要消灭的假阴性。
+     */
+    private val SILENT_MPJ_QUERY: Set<String> = setOf(
+        "select", "selectAll", "selectIgnore",
+        "leftJoin", "innerJoin", "rightJoin",
+    )
+
+    /**
+     * D278 缺口 D：**字符串版 MPJ lambda 查询**（[WrapperType.MPJ_LAMBDA_QUERY]）可静默的名字。
+     *
+     * [MpjLambdaQueryConverter] 只剔除 `selectIgnore`，其余纯委托 [QueryWrapperParser]：
+     * `selectAll` 语义为「全列」（parser 落 else 正确），`select` 由 parser 原生分派。
+     */
+    private val SILENT_MPJ_LAMBDA_QUERY: Set<String> = setOf(
+        "select", "selectAll", "selectIgnore",
+    )
+
+    /**
+     * D278 缺口 D：按 [WrapperChain.wrapperType] 取该家族**真正有处理实现**的 MPJ 专属静默集合。
+     *
+     * 返回 `null` = 该家族不享受任何 MPJ 专属豁免。非 MPJ 家族收到 `leftJoin` / `union` 这类名字，
+     * 说明写错了 wrapper 或本家族没实现——必须报出来。
+     *
+     * 分区粒度是**每个 WrapperType**，不是「Mpj 家族 / 非 Mpj 家族」两档：计划册原推荐的
+     * `isMpjFamily` 家族级判定仍会把 `MPJQueryWrapper.fullJoin` 判为静默（因为 MPJ_QUERY 属
+     * MPJ 家族，而白名单里含 fullJoin），修不掉缺口 D 的头号案例。
+     */
+    private fun mpjSilentNamesFor(wrapperType: WrapperType): Set<String>? = when (wrapperType) {
+        WrapperType.MPJ_LAMBDA -> SILENT_MPJ_LAMBDA
+        WrapperType.UPDATE_JOIN -> SILENT_MPJ_JOIN_WRITE
+        WrapperType.DELETE_JOIN -> SILENT_MPJ_DELETE_JOIN
+        WrapperType.MPJ_QUERY -> SILENT_MPJ_QUERY
+        WrapperType.MPJ_LAMBDA_QUERY -> SILENT_MPJ_LAMBDA_QUERY
+        // LAMBDA_QUERY / QUERY / LAMBDA_UPDATE / UPDATE / LAMBDA_DELETE / XBATIS / NESTED / …：
+        // 没有任何 MPJ 专属豁免
+        else -> null
+    }
+
+    /**
+     * D264 修5 + D278 缺口 D：方法名是否应当静默。
+     *
+     * @param name  链方法名
+     * @param chain 所属链（据其 [WrapperChain.wrapperType] 判定家族）
+     */
+    private fun isSilentMethod(name: String, chain: WrapperChain): Boolean =
+        name in SILENT_METHOD_NAMES_COMMON ||
+            mpjSilentNamesFor(chain.wrapperType)?.contains(name) == true
 
     /**
      * 解析调用链为 SELECT 语句模型。
@@ -115,7 +217,9 @@ class QueryWrapperParser(
     fun parse(chain: WrapperChain): SelectStatement {
         toggleSeq = 0
         setEntitySeq = 0
-        unknownMethodNames.clear()
+        // D278 缺口 B：只清自有集合。传了 sink 的解析器（子查询）在本函数里从不清 sink——
+        // 它复用父实例的收集器，而父实例可能在本次子查询解析之前就已收集了名字。
+        if (unknownSink == null) ownUnknownNames.clear()
         return parseInternal(chain)
     }
 
@@ -235,11 +339,23 @@ class QueryWrapperParser(
                 "groupBy" -> groupBy += columnArgs(call)
                 // groupByStr（MPJ 字符串版 groupBy，1.4.x 官方 API，T-M20-04）：字符串列原样（可含表别名）
                 "groupByStr" -> groupBy += columnArgs(call)
-                "having" -> having = parseHaving(call)
+                "having" -> having = parseHaving(call) ?: run {
+                    // D278 缺口 E：**识别但解析失败**要留痕。null 在此分支只有一种含义——
+                    // 实参既不是可透传的非空字符串片段、也不是 NestedArg（或嵌套条件全空），
+                    // 即这条 HAVING 无法静态还原，不报就等于「HAVING 消失」。空字符串同理。
+                    noteParseFailure(call)
+                    null
+                }
                 "orderByAsc" -> orderBy += orderItems(call, asc = true)
                 "orderByDesc" -> orderBy += orderItems(call, asc = false)
                 // orderByStr（MPJ 字符串版 orderBy，T-M20-04）：字符串列原样、默认 ASC（MPJ 语义：orderByStr 恒升序）
-                "orderByStr" -> orderBy += orderByStrItems(call)
+                "orderByStr" -> orderBy += orderByStrItems(call).also {
+                    // D278 缺口 E：**一个 OrderByItem 都没解析出来**说明实参不是可用列
+                    // （既非 ColumnArg 也非字符串字面量）——识别了却零产出，必须留痕。
+                    // 注意：空实参调用（orderByStr()）在 psi 层通常已被剔除，这里仍按「解析失败」处理，
+                    // 因为「无参 orderByStr」在 MPJ 里没有合法语义（不像 select() 空参表示全列）。
+                    if (it.isEmpty() && call.args.isNotEmpty()) noteParseFailure(call)
+                }
                 // orderBy(condition?, isAsc, R...)：condition 布尔前缀（orderBy 不在 CONDITION_METHODS，手动剥离）
                 // + isAsc 布尔字面量（true=ASC，false=DESC）
                 "orderBy" -> {
@@ -256,7 +372,17 @@ class QueryWrapperParser(
                     val columns = if (asc) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
                     orderBy += orderItems(columns, if (asc) ascValue.unquoted == "true" else true)
                 }
-                "last" -> limit = parseLimit(call)
+                "last" -> limit = parseLimit(call) ?: run {
+                    // D278 缺口 E：`last` 的 null 有两层含义，**只有一层该留痕**：
+                    //  ① 片段前缀是 `limit`（MP 的 LIMIT 语义位），但形态解析不出来（`limit abc`）——
+                    //     MP 会把它原样拼进 SQL 末尾；本插件不产出 LIMIT 是既有的安全口径
+                    //     （`EdgeCaseTest.last非法片段_安全忽略`），**不留痕**（留痕会变成噪音红字）；
+                    //  ② 片段根本不是 LIMIT 形态（`last("AND flag = 1")`）——这是 MP 的「原生尾缀透传」
+                    //     语义，SELECT 链上无从渲染 → 该尾缀真的丢了，必须留痕。
+                    // 注意写族（LambdaUpdate/UpdateJoin）把非 limit 的 last 渲染进 rawTail，**不走这里**。
+                    if (!isLimitPrefixed(call)) noteParseFailure(call)
+                    null
+                }
                 // first / comment（官方 API，M15 增补）：SQL 最前片段与注释原样透传
                 // T-UpdateSetSqlConcat：片段位取 asSqlFragment；first 的来源随片段登记（SELECT 之前渲染）
                 // ——comment 的 `?` 落在 `/* ... */` 注释里，placeholderPositions 不计，故无来源
@@ -311,8 +437,10 @@ class QueryWrapperParser(
                 // D264 修5（L9/L16）：未识别的方法名**留痕**而不是静默丢弃——
                 // 只加可见性、不改条件条数（既有契约 `QueryWrapperParserTest.未知方法_安全忽略` 保持）。
                 // 知识边界：不在这里展开自定义方法体（无 PSI 上下文，且属跨方法展开范畴）。
+                // D278 缺口 D：静默判定按 chain.wrapperType 分区——MPJ 专属名字只在**本家族真有
+                // 渲染实现**时才静默，否则报出来（字符串版 fullJoin 就是被白名单吞掉的头号案例）。
                 else -> {
-                    if (call.methodName !in SILENT_METHOD_NAMES) unknownMethodNames += call.methodName
+                    if (!isSilentMethod(call.methodName, chain)) unknownMethodNames += call.methodName
                 }
             }
         }
@@ -514,7 +642,10 @@ class QueryWrapperParser(
         val column = argAsColumn(call.args.firstOrNull()) ?: return null
         val subTable = (call.args.getOrNull(1) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
         val nested = call.args.getOrNull(2) as? WrapperArg.NestedArg ?: return null
-        val subStatement = QueryWrapperParser(subTable, dialect = dialect).parse(nested.chain)
+        // D278 缺口 B：子查询沿用**父实例的未识别方法收集器**——子查询里未建模的链方法
+        // （`w.eq(...).byKeyword(...)`）从此与主链一起进 unknownMethods，不再既不报也不留痕。
+        val subStatement = QueryWrapperParser(subTable, dialect = dialect, unknownSink = unknownMethodNames)
+            .parse(nested.chain)
         val subSql = SqlGenerator.generate(subStatement, compact = true)
         return Condition.Raw("${column.qualifiedName(dialect)} $op ($subSql)")
     }
@@ -678,6 +809,34 @@ class QueryWrapperParser(
      */
     private fun orderByStrItems(call: WrapperCall): List<OrderByItem> =
         columnArgs(call).map { OrderByItem(it, asc = true) }
+
+    /**
+     * D278 缺口 E：记录「**已识别但解析失败**」的链方法。
+     *
+     * 与 [unknownMethodNames] 同池（面板同一条红字）——对用户而言「这个方法没解析出来」的后果
+     * 完全一样：SQL 里少了它本该贡献的那部分。区别只在归因：else 分支是「不认识这个名字」，
+     * 本函数是「认识名字但实参形态还原不了」。
+     *
+     * 只由**已确认 null 即失败**的分支调用（`last` 非 limit 文本 / `having` / `orderByStr`）；
+     * 返回 null 属正确空语义的分支（`select()` 无参、`in(空集合)` 等）**不得**调用。
+     */
+    private fun noteParseFailure(call: WrapperCall) {
+        unknownMethodNames += call.methodName
+    }
+
+    /**
+     * D278 缺口 E：`last` 实参是否是 LIMIT 语义位（`limit ...`）。
+     *
+     * 用于区分 `last` 返回 null 的两层含义：`limit` 前缀但形态不合法 → 既有安全忽略口径
+     * （不产出 LIMIT，也不该报红字）；非 `limit` 前缀 → MP 的原生尾缀透传，SELECT 链渲染不了，
+     * 属于真丢东西。
+     */
+    private fun isLimitPrefixed(call: WrapperCall): Boolean {
+        val literalText = (argAsValue(call.args.firstOrNull()) as? SqlValue.Literal)?.unquoted
+        if (literalText != null) return literalText.trimStart().startsWith("limit", ignoreCase = true)
+        val fragment = call.args.firstOrNull().asSqlFragment() ?: return false
+        return fragment.text.trimStart().startsWith("limit", ignoreCase = true)
+    }
 
     /**
      * LIMIT 解析：last("limit 10") / last("limit 5, 10")（MP 语义：offset, count）。
