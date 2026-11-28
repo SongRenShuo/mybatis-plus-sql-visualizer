@@ -47,6 +47,21 @@ description: 多平台内容发布作业法——把一篇技术长文拆成知�
 - **知乎**：自动抓取外链 → 转存 `pic-private.zhihu.com`。
 - **掘金**：**不转存**，原样保留外链。必须手动重新上传（§3.3）。
 
+**要抓别人图床的图时，按目标域名配 Referer**（防盗链按站点判定，缺 Referer 或给错站点都 403）：
+
+| 图床域名 | 该带的 Referer |
+|---|---|
+| `mmbiz.qpic.cn` / `qpic.cn` / `wx.qlogo.cn` | `https://mp.weixin.qq.com/` |
+| `zhimg.com` | `https://www.zhihu.com/` |
+| `csdnimg.cn` / `csdn.net` | `https://blog.csdn.net/` |
+| `byteimg.com` / `juejin.cn` / `ibytedtos.com` | `https://juejin.cn/` |
+| `jianshu.io` / `jianshu.com` | `https://www.jianshu.com/` |
+| `hdslb.com` / `bilibili.com` | `https://www.bilibili.com/` |
+| `sinaimg.cn` / `weibo.com` | `https://weibo.com/` |
+| `cnblogs.com` | `https://www.cnblogs.com/` |
+
+不在表里的域名退回 `origin + /`（如 `https://example.com/`）。
+
 上传版统一压到 1200px 宽放 `{图片目录}`，2x 原图留在同级目录备查。压图脚本见 `.local/cdp/shrink-figs.py` 一类（PIL LANCZOS + optimize）。
 
 ## 3. 机器发布：三套 recipe
