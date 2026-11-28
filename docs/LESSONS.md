@@ -1534,23 +1534,30 @@ align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说�
 
 **Seen 1× (2026-11-27)**
 
-### L116 结论的基线前提也要定期重核——「快趟都是 O(1)」撑了十一期没人核过
+### L116 代码形态推断必须落到可断言的量上才能定级；行为用例抓不住成本退化
 
-**证据**：第十二期性能复盘（`docs/调研报告/20261128-2250-插件IDEA性能影响深度分析-调研报告.md`）对 20 个
-`lineMarkerProvider` 逐类复核，发现**两个 provider 在快趟 `getLineMarkerInfo` 里做整个方法体/代码块的 PSI
-全遍历**：`CustomDaoHqlGutterLineMarkerProvider.kt:63` → `CustomDaoHqlLocator.kt:228-242`
-（`collectElementsOfType(body)` + 逐 call `classify`，且**没有方法名锚点收敛**，构成「文件内 K 个调用点 × 各自
-方法体 M 个调用」的真 N×M）；`CriteriaQueryGutterLineMarkerProvider.kt:45-54`（锚点收敛已在位，但 `locate`
-结果无缓存，每个方法每趟重跑 `collectElementsOfType(block)`）。前十一期「默认配置下无体感性能影响」的机制性
-依据之一就是"快趟一律 O(1) 语法判定"——这条从来只是**说法**，没有守卫、没有计数用例、没有逐类核过。
+**证据**：第十二期性能复盘（`docs/调研报告/20261128-2250-插件IDEA性能影响深度分析-调研报告.md`）开工时
+据代码形态判"两处快趟 N×M"，定 P2。**跑定向测试后一处被证伪、一处降级**：
 
-**正例**：定期把"支撑结论的机制性前提"单独列成清单逐条重核（本期做法：20 个 provider 逐个判快趟/慢趟 ×
-入口门 × 是否跨文件查询 × 缓存是否前置）。新写 provider 把"只在方法名锚点触发 + 结果有缓存"当默认形态，
-并配计数用例钉"同文件 N 个调用点只做不超过方法数次重活"。
-**反例**：只核"有没有新增 EP / 新增周期任务 / 新增 EDT 索引查询"这类增量面——它们只能证明"没变差"，证不了
-"原本就是对的"。同批还有两个同源反例：把 KDoc 里的守卫名当既有事实（`SqlCompletionContributor` 声称的
-`IS_PREVIEW_EDITOR` 守卫**全仓不存在**）、把代理断言直接采信（"MCP 注册器每项目一次重活"实为每进程一次——
-`registered` 是 object 级 `AtomicBoolean`，`registerOnce()` 首行即早退）。
+- `CustomDaoHqlGutterLineMarkerProvider` 判 N×M 是**错的**。判据是"它没有 `nameIdentifier` 收敛"，
+  但它的收敛方式是**把锚点定在调用表达式上**（`:64` `locate(grandParent)`，`grandParent` 是
+  `PsiMethodCallExpression`），命中 `CustomDaoHqlLocator.locate:225` 的路径 1（精确匹配），
+  不扫方法体。实测（`CustomDaoHqlLocatePathCostTest`）：`path1Runs=5 / path3Runs=0 / bodyScanCalls=0`，
+  强制走路径 3 的对照是 `path3Runs=1 / bodyScanCalls=55`（= 体内调用总数）。
+- `CriteriaQuery` 成立但只是"每方法每趟重扫一次无缓存"（锚点收敛在位），从 P2 降 P3。
+- 同期两条索引断言也不准确：`SqlMapConfigAliasIndex` 其实是"先判类型再 findAll"（不是先正则），
+  `SqlMapNamespaceIndex` 首行 `rootTagStart` 就是前置（不是"无前置"）。
+
+**反向验证还暴露第二层**：第一版取证用例只断言"marker 锚点是本调用点"这类**行为**，
+把 provider 改坏（传 identifier 强制走路径 3）后**7 个行为用例全绿**——因为路径 3 最终也返回非 null，
+marker 照样产出。最终靠给 `locate` 加 `internal` 计数缝（`path1Runs`/`path3Runs`/`bodyScanCalls`）
+才抓住：改坏后 `expected:<5> but was:<0>` 红，还原后 10 例全绿。
+
+**正例**：定级前先把"疑问"翻成"可断言量"（计数/路径分账/调用次数），跑出读数再定 P 级；
+成本类/语义类退化必须用**计数缝**钉，不能只靠行为断言。
+**反例**：看到"缺少某种收敛"就推"没有收敛"——收敛方式可能换了形态（锚点位置不同）；
+拿行为用例当性能守卫（对成本退化天然假绿）；把代理断言或 KDoc 里的守卫名当既有事实
+（本批 `SqlCompletionContributor` 声称的 `IS_PREVIEW_EDITOR` 守卫**全仓不存在**）。
 
 **Seen 1× (2026-11-28)**
 
