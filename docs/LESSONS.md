@@ -1537,27 +1537,33 @@ align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说�
 ### L116 代码形态推断必须落到可断言的量上才能定级；行为用例抓不住成本退化
 
 **证据**：第十二期性能复盘（`docs/调研报告/20261128-2250-插件IDEA性能影响深度分析-调研报告.md`）开工时
-据代码形态判"两处快趟 N×M"，定 P2。**跑定向测试后一处被证伪、一处降级**：
+据代码形态判"两处快趟 P2"，**两处跑实测后全部推翻**：
 
 - `CustomDaoHqlGutterLineMarkerProvider` 判 N×M 是**错的**。判据是"它没有 `nameIdentifier` 收敛"，
   但它的收敛方式是**把锚点定在调用表达式上**（`:64` `locate(grandParent)`，`grandParent` 是
   `PsiMethodCallExpression`），命中 `CustomDaoHqlLocator.locate:225` 的路径 1（精确匹配），
-  不扫方法体。实测（`CustomDaoHqlLocatePathCostTest`）：`path1Runs=5 / path3Runs=0 / bodyScanCalls=0`，
-  强制走路径 3 的对照是 `path3Runs=1 / bodyScanCalls=55`（= 体内调用总数）。
-- `CriteriaQuery` 成立但只是"每方法每趟重扫一次无缓存"（锚点收敛在位），从 P2 降 P3。
-- 同期两条索引断言也不准确：`SqlMapConfigAliasIndex` 其实是"先判类型再 findAll"（不是先正则），
-  `SqlMapNamespaceIndex` 首行 `rootTagStart` 就是前置（不是"无前置"）。
+  不扫方法体。实测：`path1Runs=5 / path3Runs=0 / bodyScanCalls=0`；强制走路径 3 的对照是
+  `path3Runs=1 / bodyScanCalls=55`（= 体内调用总数）。
+- `HbmXmlEntityResolver` 判 P2（全项目扫描 + 逐文件建 PSI）也是**错的**。用真实 demo 工程
+  （`cust-big-demo`，1240 个真实 mapper XML）三档实测：`0→15ms / 300→13ms / 1200→17ms`，
+  **1200 个 XML 只比 0 个多 2ms**。两条机制被证伪：①`FileTypeIndex.getFiles(XML)` 是**索引查询
+  不是扫盘**；②`.filter { endsWith(".hbm.xml") }` 在 `mapNotNull` **之前**，非 hbm 文件**根本不建
+  PSI**（灌进去的 1200 个全被 filter 掉）。证据留档 `build/hbm-perf-proof.txt`。
+- 同期两条索引断言也不准确：`SqlMapConfigAliasIndex` 其实是"先判类型再 findAll"，
+  `SqlMapNamespaceIndex` 首行 `rootTagStart` 就是前置。
 
-**反向验证还暴露第二层**：第一版取证用例只断言"marker 锚点是本调用点"这类**行为**，
+**反向验证还暴露第二层**：第一版 `CustomDaoHql` 取证用例只断言"marker 锚点是本调用点"这类**行为**，
 把 provider 改坏（传 identifier 强制走路径 3）后**7 个行为用例全绿**——因为路径 3 最终也返回非 null，
-marker 照样产出。最终靠给 `locate` 加 `internal` 计数缝（`path1Runs`/`path3Runs`/`bodyScanCalls`）
-才抓住：改坏后 `expected:<5> but was:<0>` 红，还原后 10 例全绿。
+marker 照样产出。最终靠给 `locate` 加 `internal` 计数缝才抓住：改坏后 `expected:<5> but was:<0>` 红。
 
-**正例**：定级前先把"疑问"翻成"可断言量"（计数/路径分账/调用次数），跑出读数再定 P 级；
-成本类/语义类退化必须用**计数缝**钉，不能只靠行为断言。
-**反例**：看到"缺少某种收敛"就推"没有收敛"——收敛方式可能换了形态（锚点位置不同）；
-拿行为用例当性能守卫（对成本退化天然假绿）；把代理断言或 KDoc 里的守卫名当既有事实
-（本批 `SqlCompletionContributor` 声称的 `IS_PREVIEW_EDITOR` 守卫**全仓不存在**）。
+**正例**：定级前先把"疑问"翻成**可断言量**（计数分账、三档规模墙钟），跑出读数再定 P 级。
+实测成本比想象低——大工程读数用的是现成 demo + 测试框架内的 `System.nanoTime()`，
+不需要 runIde、不需要 profiler，半小时内出结果。
+**反例**：①看到"缺少某种收敛"就推"没有收敛"——收敛方式可能换了形态（锚点位置不同）；
+②看到"全项目 XX 扫描"就推"扫盘成本"——平台索引查询与文件系统遍历差一个数量级；
+③拿行为用例当性能守卫（对成本退化天然假绿）；④把「测试环境答不了」当结论——先想想有没有现成夹具；
+⑤把 KDoc 里声称的守卫名当既有事实（本批 `SqlCompletionContributor` 声称的 `IS_PREVIEW_EDITOR`
+守卫**全仓不存在**）。
 
 **Seen 1× (2026-11-28)**
 
