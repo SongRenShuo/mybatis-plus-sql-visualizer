@@ -56,11 +56,15 @@ object DeleteJoinConverter : WrapperConverter {
             it.methodName in MpjJoinSupport.JOIN_METHODS || it.methodName == SET_ALIAS
                 || it.methodName == DELETE || it.methodName == DELETE_ALL
         }
-        val conditions = QueryWrapperParser(table, mainAlias)
+        val parsed = QueryWrapperParser(table, mainAlias)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
-            .conditions
+        val conditions = parsed.conditions
 
-        return DeleteStatement(table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins)
+        return DeleteStatement(
+            table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins,
+            // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
+            unknownMethods = parsed.unknownMethods,
+        )
     }
 
     /**
