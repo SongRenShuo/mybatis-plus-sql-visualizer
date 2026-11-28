@@ -1531,7 +1531,13 @@ internal fun SqlPreviewPanel.maybeProbeDdlEffective(info: cn.song.mybatisplus.vi
  * 幂等场景），不适用白名单，否则二次点击会被误拒。
  */
 
-internal fun SqlPreviewPanel.explainSql() {
+/**
+ * D273（2026-11-28）：`forceStructured=true` 是结果区「查看计划树」按钮的一次性入口——
+ * 等价于「仅本次把 `explainStructuredRender` 当开启」，**不写任何设置项**（避免历史事故
+ * 那种「点一次永久改配置」的单向门，见 `enableStructuredExplainAndRetry` 的 KDoc）。
+ * 默认 false 时行为与本函数改动前逐字一致。
+ */
+internal fun SqlPreviewPanel.explainSql(forceStructured: Boolean = false) {
     val proj = project ?: return
     val sql = nativeEditorDoc?.text?.takeIf { it.isNotBlank() }
         ?: editor?.document?.text?.takeIf { it.isNotBlank() } ?: return
@@ -1590,6 +1596,7 @@ internal fun SqlPreviewPanel.explainSql() {
     submitExplainOrStructured(
         proj, dialect, explainSql,
         executionDialectGateRequest(cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Intent.EXPLAIN),
+        forceStructured = forceStructured,
     )
 }
 
@@ -1920,6 +1927,11 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
     allowDataSourcePrompt: Boolean = true,
     /** T-DialectInferPollution W7：本链已自动重渲染过一次（防闸门重提交循环）。 */
     rerendered: Boolean = false,
+    /**
+     * D273：用户本次显式点「查看计划树」——仅本条链把开关当开启，**不写设置项**。
+     * 与 [allowDataSourcePrompt] 独立：前者控制「是否弹源选择器」，本条控制「通道判定是否跳过开关」。
+     */
+    forceStructured: Boolean = false,
 ) {
     val settings = PluginSettings.getInstance().state
     val boundDs = explainBoundDsForTest?.invoke() ?: runCatching {
@@ -1973,6 +1985,7 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
             databaseAvailable = databaseAvailable,
             hasBoundDataSource = boundDs != null,
             hasUnfilledParams = hasUnfilledParams,
+            forceStructured = forceStructured,
         )
     ) {
         cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel.Decision.DirectSilent -> {
@@ -1984,7 +1997,12 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
             // 该推荐**只提示一次**。此前每次点执行计划都弹，用户顺手点过一次「启用结构化」后
             // 开关被永久写成 true，界面上再无任何「现在是实验形态」的提示——下次看到弹窗时
             // 完全无从归因。沙盒实测该配置确为 true、而代码默认是 false，差异只可能来自这里。
-            if (cn.song.mybatisplus.visualizer.execute.ExplainFallbackGuidance.shouldOfferStructuredEnable(
+            //
+            // D273：`forceStructured` 进来时不要弹这条推荐——用户已经明确点了「查看计划树」，
+            // 落到 DirectSilent 只可能是「该方言不支持结构化」（TEXT/XML 档），此时提示
+            // 「启用结构化并重试」是错误引导（开启也没用，只是噪音）。
+            if (!forceStructured &&
+                cn.song.mybatisplus.visualizer.execute.ExplainFallbackGuidance.shouldOfferStructuredEnable(
                     settings.explainStructuredRender, format, databaseAvailable,
                 ) && !settings.explainStructuredOfferedShown
             ) {
