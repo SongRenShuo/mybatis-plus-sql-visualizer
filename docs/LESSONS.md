@@ -1534,6 +1534,26 @@ align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说�
 
 **Seen 1× (2026-11-27)**
 
+### L116 结论的基线前提也要定期重核——「快趟都是 O(1)」撑了十一期没人核过
+
+**证据**：第十二期性能复盘（`docs/调研报告/20261128-2250-插件IDEA性能影响深度分析-调研报告.md`）对 20 个
+`lineMarkerProvider` 逐类复核，发现**两个 provider 在快趟 `getLineMarkerInfo` 里做整个方法体/代码块的 PSI
+全遍历**：`CustomDaoHqlGutterLineMarkerProvider.kt:63` → `CustomDaoHqlLocator.kt:228-242`
+（`collectElementsOfType(body)` + 逐 call `classify`，且**没有方法名锚点收敛**，构成「文件内 K 个调用点 × 各自
+方法体 M 个调用」的真 N×M）；`CriteriaQueryGutterLineMarkerProvider.kt:45-54`（锚点收敛已在位，但 `locate`
+结果无缓存，每个方法每趟重跑 `collectElementsOfType(block)`）。前十一期「默认配置下无体感性能影响」的机制性
+依据之一就是"快趟一律 O(1) 语法判定"——这条从来只是**说法**，没有守卫、没有计数用例、没有逐类核过。
+
+**正例**：定期把"支撑结论的机制性前提"单独列成清单逐条重核（本期做法：20 个 provider 逐个判快趟/慢趟 ×
+入口门 × 是否跨文件查询 × 缓存是否前置）。新写 provider 把"只在方法名锚点触发 + 结果有缓存"当默认形态，
+并配计数用例钉"同文件 N 个调用点只做不超过方法数次重活"。
+**反例**：只核"有没有新增 EP / 新增周期任务 / 新增 EDT 索引查询"这类增量面——它们只能证明"没变差"，证不了
+"原本就是对的"。同批还有两个同源反例：把 KDoc 里的守卫名当既有事实（`SqlCompletionContributor` 声称的
+`IS_PREVIEW_EDITOR` 守卫**全仓不存在**）、把代理断言直接采信（"MCP 注册器每项目一次重活"实为每进程一次——
+`registered` 是 object 级 `AtomicBoolean`，`registerOnce()` 首行即早退）。
+
+**Seen 1× (2026-11-28)**
+
 ## 升级记录
 
 | 日期 | 条目 | 去向 |
