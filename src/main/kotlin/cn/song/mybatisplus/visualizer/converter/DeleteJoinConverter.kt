@@ -70,6 +70,9 @@ object DeleteJoinConverter : WrapperConverter {
 
         return DeleteStatement(
             table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins,
+            // D287 同族：`last("LIMIT n")` 的解析产物同样必须带出——与 [LambdaDeleteConverter]
+            // 同一缺陷形态（解析成功却被整段丢弃，预览产出无 LIMIT 的联表 DELETE）。
+            limit = parsed.limit,
             // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
             // D285：join 解析失败也进同一池（少一张表的 DELETE 命中行数完全不可预期）
             unknownMethods = parsed.unknownMethods + joinFailures,
