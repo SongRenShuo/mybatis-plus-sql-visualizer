@@ -69,9 +69,9 @@ object UpdateJoinConverter : WrapperConverter {
             it.methodName in SET_METHODS || it.methodName in MpjJoinSupport.JOIN_METHODS
                 || it.methodName == SET_ALIAS || it.methodName == LAST
         }
-        val conditions = QueryWrapperParser(table, mainAlias)
+        val parsed = QueryWrapperParser(table, mainAlias)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
-            .conditions
+        val conditions = parsed.conditions
 
         // last 非 limit 尾缀（U05 语义对齐）：`last("AND (... >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——含运行期段的拼接不再整段丢弃
@@ -84,6 +84,8 @@ object UpdateJoinConverter : WrapperConverter {
             table, sets, conditions, tailFragment?.text,
             tableAlias = mainAlias, joins = joins, unparsedSets = unparsedSets,
             rawTailParams = tailFragment?.params.orEmpty(),
+            // D278 缺口 C：未识别方法名随之带出（联表 UPDATE 少条件同样静默产错 SQL）
+            unknownMethods = parsed.unknownMethods,
         )
     }
 

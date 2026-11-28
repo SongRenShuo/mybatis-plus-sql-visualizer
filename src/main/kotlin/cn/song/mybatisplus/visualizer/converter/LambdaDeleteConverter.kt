@@ -19,7 +19,8 @@ object LambdaDeleteConverter : WrapperConverter {
     override val supportedTypes: Set<WrapperType> = setOf(WrapperType.LAMBDA_DELETE)
 
     override fun convert(chain: WrapperChain, table: TableInfo, project: Project?): SqlStatement {
-        val conditions = QueryWrapperParser(table).parse(chain).conditions
-        return DeleteStatement(table, conditions)
+        val parsed = QueryWrapperParser(table).parse(chain)
+        // D278 缺口 C：未识别方法名随之带出（DELETE 少条件 = 可能删掉不该删的行）
+        return DeleteStatement(table, parsed.conditions, unknownMethods = parsed.unknownMethods)
     }
 }

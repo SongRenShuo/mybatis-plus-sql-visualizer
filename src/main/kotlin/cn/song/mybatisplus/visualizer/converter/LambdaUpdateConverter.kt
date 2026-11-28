@@ -38,9 +38,9 @@ object LambdaUpdateConverter : WrapperConverter {
 
         // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy/last 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
         val conditionCalls = chain.calls.filterNot { it.methodName in SET_METHODS || it.methodName == LAST }
-        val conditions = QueryWrapperParser(table)
+        val parsed = QueryWrapperParser(table)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
-            .conditions
+        val conditions = parsed.conditions
 
         // last 非 limit 尾缀（U05）：`last("AND (last_total - n >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——`last("AND (last_total - " + n + " >= 0)")` 不再整段丢弃
@@ -52,6 +52,8 @@ object LambdaUpdateConverter : WrapperConverter {
         return UpdateStatement(
             table, sets, conditions, tailFragment?.text,
             unparsedSets = unparsedSets, rawTailParams = tailFragment?.params.orEmpty(),
+            // D278 缺口 C：未识别方法名随之带出（UPDATE 少条件同样静默产错 SQL）
+            unknownMethods = parsed.unknownMethods,
         )
     }
 

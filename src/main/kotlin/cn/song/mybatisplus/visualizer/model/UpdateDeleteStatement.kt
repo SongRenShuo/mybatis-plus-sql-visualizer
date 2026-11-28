@@ -14,6 +14,8 @@ package cn.song.mybatisplus.visualizer.model
  *              纯运行期片段静态不可还原，只能省略；此处留痕供 UI 警示，
  *              避免静默产出「无 SET」的非法 SQL
  * @param rawTailParams [rawTail] 中占位符 `?` 的来源（按出现顺序，T-UpdateSetSqlConcat）
+ * @param unknownMethods D278 缺口 C：解析期未识别的链方法名（写族同样需要可见性——少条件的
+ *              UPDATE 命中行数往往比查询更多）。默认空表，既有构造点零改动。
  */
 data class UpdateStatement(
     override val table: TableInfo,
@@ -24,6 +26,7 @@ data class UpdateStatement(
     val joins: List<JoinClause> = emptyList(),
     val unparsedSets: List<String> = emptyList(),
     val rawTailParams: List<String> = emptyList(),
+    override val unknownMethods: List<String> = emptyList(),
 ) : SqlStatement()
 
 /**
@@ -60,6 +63,8 @@ data class SetClause(
  *              parseLimit 产物——MP 语义 MySQL `DELETE ... LIMIT n`；渲染与否由方言
  *              （[cn.song.mybatisplus.visualizer.sql.Dialect.supportsDeleteLimit]）决定，
  *              不支持的方言静默省略（与分页方言策略一致）
+ * @param unknownMethods D278 缺口 C：解析期未识别的链方法名。DELETE 少条件的面比 WHERE 缺失更危险
+ *              （`DELETE FROM t` 无 WHERE 直接清表），必须可见。默认空表，既有构造点零改动。
  */
 data class DeleteStatement(
     override val table: TableInfo,
@@ -68,4 +73,5 @@ data class DeleteStatement(
     val tableAlias: String? = null,
     val joins: List<JoinClause> = emptyList(),
     val limit: LimitClause? = null,
+    override val unknownMethods: List<String> = emptyList(),
 ) : SqlStatement()

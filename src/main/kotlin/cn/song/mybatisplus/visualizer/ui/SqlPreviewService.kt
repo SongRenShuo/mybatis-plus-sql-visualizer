@@ -421,7 +421,8 @@ class SqlPreviewService(internal val project: Project) {
                                 value = SqlValue.Placeholder("$entityExpr.${it.columnName}"),
                             )
                         }
-                    UpdateStatement(table, sets, parsed.conditions)
+                    // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
+                    UpdateStatement(table, sets, parsed.conditions, unknownMethods = parsed.unknownMethods)
                 }
                 // MP 惯用删除写法：删除条件用 LambdaQueryWrapper 构造，`service.remove(wrapper)` / `mapper.delete(wrapper)` 消费；
                 // 链式删除 `service.lambdaUpdate()...remove()`（U11-⑤，T-M15-01）同为删除。
@@ -433,7 +434,11 @@ class SqlPreviewService(internal val project: Project) {
                     val parsed = QueryWrapperParser(table).parse(located.chain)
                     // O-8（缺陷 C）：`last("LIMIT n")` 尾段透传 DELETE 渲染（此前落在 SelectStatement
                     // 独有字段被静默丢弃；跨方言渲染与否由 SqlGenerator 按 [Dialect.supportsDeleteLimit] 决定）
-                    DeleteStatement(table, parsed.conditions, limit = parsed.limit)
+                    // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
+                    DeleteStatement(
+                        table, parsed.conditions, limit = parsed.limit,
+                        unknownMethods = parsed.unknownMethods,
+                    )
                 }
                 // T-FS-04：显式传本服务绑定的 project（converter 内类名兜底推断的项目级表配置口径）
                 else -> ConverterRegistry.convert(located.chain, table, project) ?: return null
@@ -1863,10 +1868,10 @@ class SqlPreviewService(internal val project: Project) {
         // D264 修5（L9）：解析期未识别的链方法留痕——这些方法的条件没有进 WHERE，SQL 看起来「少了条件」。
         // 与上面的 unparsedSets 同款口径：不猜语义、不静默，把方法名摊给用户（自研 wrapper 的语义化
         // 链方法如 `statusEq` 就落在这里）。名字由 [QueryWrapperParser] 在分派时顺手收集，无额外遍历。
-        // 只对 SELECT 生效：unknownMethods 目前只由 QueryWrapperParser 填充（其产物恒为 SelectStatement）。
-        val unknownMethodWarning = (statement as? SelectStatement)
-            ?.unknownMethods
-            ?.takeIf { it.isNotEmpty() }
+        // D278 缺口 C：字段已上提到 [SqlStatement] 基类，SELECT / UPDATE / DELETE 全族直取——
+        // 此前 `(statement as? SelectStatement)` 把写族挡在这条可见性之外（少条件 UPDATE 完全静默）。
+        val unknownMethodWarning = statement.unknownMethods
+            .takeIf { it.isNotEmpty() }
             ?.let { names ->
                 "⚠ [预览] 有 ${names.size} 个链方法无法静态解析，其条件未出现在 SQL 中：" +
                     names.joinToString("、") { name -> "`$name`" }

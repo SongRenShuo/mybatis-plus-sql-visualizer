@@ -168,3 +168,93 @@ private val SILENT_METHOD_NAMES_MPJ_ONLY: Set<String> // fullJoin/union/fill/fro
 |---|---|---|---|
 | 本册 | D278 | 缺口 C + B + D + E | — |
 | `20261129-0230-T-AnchorCensusDrift-Demo锚点普查行号漂移-开发计划.md` | D279 | `DemoMpChainAnchorCensusTest` 行号漂移 | 独立文件面（测试夹具），可并行 |
+
+---
+
+## 六、实施记录（D278，2026-11-29）
+
+### 6.1 待验证前提的实测结论
+
+| # | 前提 | 实测结论 |
+|---|---|---|
+| V1 | 上提字段不破坏 `SqlGenerator` 分派 | **成立**。`SqlGenerator.generateInternal` 的 `when (statement)` 只按子类分派（`is SelectStatement -> generateSelect` 等），不读 `unknownMethods`。基类只加 `abstract val`，分派零影响。 |
+| V2 | 四个 converter 有可复用的未知方法暴露点 | **成立但形态各异**。四个写族 converter 都是「`filterNot` 剔掉 SET/join 专有方法 → 交 `QueryWrapperParser` 解析条件」，所以未知方法名的**唯一权威来源就是 parser 的 `unknownMethods`**（不需要从 `chain.calls` 另收集一遍——那会把已被 converter 正确剔除的方法误报）。`LambdaDeleteConverter` 原样把整链交 parser。 |
+| V3 | `EdgeCaseTest.last非法片段_安全忽略` 不会因加留痕变红 | **成立**。基线（改动前）5 例全绿；缺口 E 落地后仍全绿，该用例断言的两件事（条件保留、不产出 LIMIT）逐字未变。 |
+| V4 | `MpjQueryConverter.fullJoin` 真的没有实现渲染 | **部分被推翻（重要）**。`fullJoin` 在 `MpjLambdaConverter`（`JoinType.FULL`）与 `MpjJoinSupport`（联表写族）**确有**渲染实现，既有 `SqlPreviewServiceOfficialApiTest.testOfficialApiMpjFullJoinAndStringJoin` 一直绿；**只有字符串版 `MpjQueryConverter.JOIN_METHODS` 缺它**（该集合仅 `leftJoin/innerJoin/rightJoin`）。因此计划册原推荐的「按 `isMpjFamily` 家族分区」**不足以修复头号案例**——MPJ_QUERY 属 MPJ 家族，家族级白名单仍会吞掉 `fullJoin`。改为**按 `WrapperType` 精确分区**（见 6.3）。 |
+| V5 | 子查询 sink 不会让父实例 `clear()` 清掉已收集名字 | **成立且已钉住**。`parse()` 改为 `if (unknownSink == null) ownUnknownNames.clear()`；`QueryWrapperParserSubQueryUnknownSinkTest.缺口B_父先收A子查询收B最终两者都在` 用「父链先出现 `statusEq`、子查询再出现 `byKeyword`」的布局断言最终 `[statusEq, byKeyword]`，反向验证时该用例变红。 |
+
+### 6.2 缺口 C：`unknownMethods` 上提基类
+
+- `model/SelectStatement.kt`：`SqlStatement` 新增 `abstract val unknownMethods: List<String>`；`SelectStatement` 原字段改 `override`（参数位置与默认值不变，main 16 处 + test 93 处构造点零改动）。
+- `model/UpdateDeleteStatement.kt`：`UpdateStatement` / `DeleteStatement` 各加 `override val unknownMethods: List<String> = emptyList()`（置于参数列表末尾，main 12 + 12 处、test 12 + 4 处构造点零改动）。
+- 四个写族 converter 接上 parser 的清单：`LambdaUpdateConverter`、`UpdateJoinConverter`、`LambdaDeleteConverter`、`DeleteJoinConverter`。
+- `SqlPreviewService`：
+  - `buildWarning` 由 `(statement as? SelectStatement)?.unknownMethods` 改为 `statement.unknownMethods`（全族直取）；**SELECT 的文案与条数逐字未变**。
+  - 两条**重建语句**的分支补上清单透传（否则本分支会丢）：`updateEntityConsumed` 分支的 `UpdateStatement(...)`、`deleteConsumed` 分支的 `DeleteStatement(...)`；`countConsumed` 分支原本就有 `unknownMethods = base.unknownMethods`（未改动）。
+
+### 6.3 缺口 D：白名单按 `WrapperType` 分区（不是家族级）
+
+拆成五张集合 + 一个分派函数 `mpjSilentNamesFor(wrapperType)`：
+
+| `WrapperType` | 静默集合 | 依据（converter 实际处理面） |
+|---|---|---|
+| 全族通用 `SILENT_METHOD_NAMES_COMMON` | `lambda` / `stringQuery` / set 族 / 逻辑删除六方法 | 与家族无关的语义已知项 |
+| `MPJ_LAMBDA` | `SILENT_MPJ_LAMBDA` | `MpjLambdaConverter` 逐项有处理（JOIN/UNION/SELECT_ALL/…） |
+| `MPJ_LAMBDA_QUERY` | `SILENT_MPJ_LAMBDA_QUERY` | `MpjLambdaQueryConverter` 只剔 `selectIgnore`，其余纯委托 |
+| `MPJ_QUERY` | `SILENT_MPJ_QUERY` | **仅** `select/selectAll/selectIgnore/leftJoin/innerJoin/rightJoin` —— `fullJoin/join/union/fill/from/around/on/...` 一律不静默 |
+| `UPDATE_JOIN` | `SILENT_MPJ_JOIN_WRITE` | `MpjJoinSupport` 五 join + `setAlias` |
+| `DELETE_JOIN` | `SILENT_MPJ_DELETE_JOIN` | 上者 + `delete/deleteAll` |
+| 其它（`LAMBDA_QUERY`/`QUERY`/写族/XBATIS/…） | `null` | 无任何 MPJ 专属豁免 |
+
+**计划册 §二修 D 的「必须同时改 `MpjQueryConverter.JOIN_METHODS`」取舍**：本册**未改**该集合，选的是「从白名单移除让它报出来」那条路（计划册原推荐的后者）。理由：本册目标是消灭假阴性，不是补全字符串版 MPJ 的 JOIN 渲染；改 `JOIN_METHODS` 需同步补 `parseJoin` 的 `fullJoin` 分支与测试，属功能补全，超出范围。**残留登记**：`MPJQueryWrapper.fullJoin/union/...` 现在会报红字（可见），但 SQL 里仍没有该 JOIN——功能补全需另立条目。
+
+### 6.4 缺口 E：区分「识别但解析失败」
+
+首批只改三支，每支的 null 语义：
+
+| 分支 | null 的含义 | 是否留痕 | 依据 |
+|---|---|---|---|
+| `last` | ① 前缀是 `limit` 但形态非法（`limit abc`） | **否** | MP 会原样拼接，本插件不产出 LIMIT 是既有安全口径（`EdgeCaseTest.last非法片段_安全忽略`）；留痕变噪音 |
+| `last` | ② 片段根本不是 LIMIT（`last("AND flag = 1")`） | **是** | MP 的原生尾缀透传语义，SELECT 链无从渲染 → 该尾缀真的丢了 |
+| `having` | 实参既非可透传非空片段、也非 NestedArg（或嵌套条件全空） | **是** | HAVING 整条消失 |
+| `orderByStr` | 有实参但一个 `OrderByItem` 都解析不出（实参不是可用列） | **是** | 排序整条消失；零实参不判失败 |
+| 其它分支（`select()` 无参 / `in()` 空集合等） | 正确的空语义 | **否** | 不动（计划册要求逐个判断、不全改） |
+
+两个新私有辅助：`noteParseFailure(call)`（与 else 分支同池去重）、`isLimitPrefixed(call)`（区分 `last` 的两层语义）。
+
+### 6.5 定向测试读数
+
+| 轮次 | 命令 | 读数 |
+|---|---|---|
+| 基线 | `test --tests EdgeCaseTest` | **BUILD SUCCESSFUL**，5/5 绿（V3 基线） |
+| 缺口 C 首轮 | `--tests UnknownMethodsWriteChainTest --tests UnknownMethodsWriteChainPreviewTest` | 10 tests，**2 failed**（PSI 夹具缺本地 Wrapper 桩 → 收集层把 `statusEq` 当伪条件剔掉）。**夹具缺陷，非产品缺陷** |
+| 缺口 C 修夹具后 | 同上 | **BUILD SUCCESSFUL**，10/10 绿 |
+| 缺口 C 反向验证 | 移除 `LambdaDeleteConverter` 的清单透传 | **1 failed**（`缺口C_LambdaDelete未识别方法带出`） |
+| 全量定向（含 B/D/E） | `--tests "converter.*" --tests "model.*"` | **BUILD SUCCESSFUL**，708 tests 全绿 |
+| 缺口 B 反向验证 | 移除 `unknownSink` 传参 | **2 failed**（父收A子收B / 仅子查询留痕） |
+| 缺口 D 反向验证 | 恢复全局白名单（MPJ 名字对全族豁免） | **5 failed**（含 `fullJoin`/`union`/`fill+from+around`/非 MPJ 收 leftJoin/union） |
+| 缺口 E 反向验证 | 移除 `last` 分支留痕 | **3 failed**（last 非 limit 留痕 / 同方法名去重 / 既有产物不变用例） |
+| 收口复跑 | `--tests "converter.*" --tests "model.*"` | `BUILD SUCCESSFUL`，708 tests 全绿（见 6.6 后补记） |
+
+**构建产物陷阱（如实记录）**：`compileTestKotlin` 因 Gradle 配置缓存指纹判定 UP-TO-DATE，测试类停在改动前旧字节码上，导致多轮 `NoSuchMethodError: QueryWrapperParser.<init>(...Set, int, DefaultConstructorMarker)`（构造函数签名已变但测试类未重编）。对策：`rm -rf build/classes/kotlin/test`（只删测试类输出，未跑 `clean`）强制重编。**不是代码缺陷**，是增量编译指纹问题。
+
+### 6.6 `WrapperChain(` 195 构造点清点表
+
+清点口径：`grep -c "WrapperChain(" src/{main,test}/kotlin` = **195**（main 14 + test 181，与计划册口径一致）。
+
+| 类别 | 处数 | 结论 | 说明 |
+|---|---|---|---|
+| `model/WrapperChain.kt` 声明本身 | 1 | **不动** | `data class WrapperChain(` 定义行 |
+| psi 层（`WrapperLocator` 3 / `KtWrapperDetector` 2 / `ArgResolver` 2） | 7 | **天然正确** | 只产出 `WrapperChain` 输入模型，不构造语句，与 `unknownMethods` 无关 |
+| converter 内「重建链交 parser」 | 6 | **天然正确（但类型必须保真）** | `LambdaUpdateConverter`/`UpdateJoinConverter`/`DeleteJoinConverter`/`MpjQueryConverter`/`MpjLambdaConverter`/`XbatisConverter` 各 1：`WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls)` —— 只换 calls 不动类型，`wrapperType` 保真；缺口 D 的家族判定依赖它，**不得换成 NESTED**（本册未改动这六处） |
+| `XbatisConverter.parseConditions` 嵌套链 | 1（另计，`WrapperType.NESTED`） | **天然正确** | `mpjSilentNamesFor(NESTED)` 返回 null，xbatis 收到 MPJ 专属名会报出——正确（xbatis 确实不处理 join/union） |
+| test 层 `WrapperChain(` | 181 | **不动** | 均为手工模型夹具；`wrapperType` 已按被测家族填写；本册新增 4 个测试类的构造点已计入 |
+
+> `SelectStatement(` main 16 / test 93、`UpdateStatement(` main 12 / test 12、`DeleteStatement(` main 13 / test 4 的构造点，因新字段带默认值（且 `SelectStatement` 原字段位置未变），**全部零改动**。
+
+### 6.7 未做的事（如实登记）
+
+1. **`MpjQueryConverter.JOIN_METHODS` 未补 `fullJoin`**（未实现字符串版 fullJoin 渲染）——见 6.3 残留登记，属功能补全，另立条目。
+2. **缺口 E 未全量铺开**——`selectMax/selectSum/groupBy/orderByAsc/orderByDesc/orderBy` 等分支的 null 语义未逐个审定，按计划册要求只改首批三支。
+3. **未跑全量 `testShards`**——按指令只跑定向；全量门禁由主控收口阶段统一执行。
+4. **`build.gradle.kts` 的临时 `sandboxContainer` 提交前还原**（见提交记录）。
