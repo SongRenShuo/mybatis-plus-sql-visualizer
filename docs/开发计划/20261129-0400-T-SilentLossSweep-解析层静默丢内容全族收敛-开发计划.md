@@ -247,6 +247,9 @@ val unknownMethodWarning = statement.unknownMethods.takeIf { it.isNotEmpty() }..
 分支 `t-d284-mpj-join`，工作树 `mpvs-d284-mpj-join`，基线 master `4c86511d2`。
 按 §六「选项 A」合并实施：两条都改 `MpjQueryConverter.parseJoin`，拆开必冲突。
 
+**提交**：`8e7c42c49` —— fix(converter): 字符串版 MPJ 联表能力补全与解析失败留痕
+（12 files changed, +673/−96；两条缺口同一笔，因为它们改的是同一个函数）
+
 ### 9.1 待验证前提的实测结论
 
 | 前提 | 结论 | 读数 |
