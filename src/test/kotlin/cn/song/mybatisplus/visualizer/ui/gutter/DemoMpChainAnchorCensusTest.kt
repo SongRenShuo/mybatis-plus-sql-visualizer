@@ -3,9 +3,9 @@ package cn.song.mybatisplus.visualizer.ui.gutter
 import cn.song.mybatisplus.visualizer.psi.WrapperAnchorDetector
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import com.intellij.codeInsight.daemon.LineMarkerProvider
-import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiKeyword
+import com.intellij.psi.PsiLocalVariable
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -30,6 +30,13 @@ import java.io.File
  */
 class DemoMpChainAnchorCensusTest : BasePlatformTestCase() {
 
+    /**
+     * demo `cn/song/mybatisplusdemo` 根目录（同级 demo 仓）。
+     *
+     * D279 抗漂移验证是在副本上做的：把 demo 树复制到别处、文件头插 5 行空行，再把本值临时指向副本
+     * （同时在 build 的 `test` 任务加 `System.getProperty("mpvs.demoRoot")?.let { systemProperty(...) }`
+     * 透传 `-Dmpvs.demoRoot`），验证完即还原。此处保持字面路径，不留不可达的属性钩子。
+     */
     private val demoRoot = File(
         "..",
         "mybatis-plus-sql-visualizer-demo/mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo",
@@ -80,10 +87,38 @@ class DemoMpChainAnchorCensusTest : BasePlatformTestCase() {
         println("[CENSUS] 链锚点行(SqlGutterLineMarkerProvider)=$chainLines")
         println("[CENSUS] 全量行→provider=" + census.entries.joinToString(" | ") { "${it.key}:${it.value.joinToString(",")}" })
 
-        // 判据 1：wrapper 变量声明行（demo 36/49/104）必须有链锚点
+        // 判据 1：**所有** wrapper 变量声明行都应有链锚点。
+        //
+        // D279：原版写死 `listOf(36, 49, 104)`，但 49/104 是 demo 里的 KDoc 注释行——demo 加过
+        // 注释（D255 setEntity 用例段）把后续声明行整体下推后，写死值全部漂到注释上，CI 长期红。
+        // 改为从 PSI 取「真实声明行」再断言，断言强度更高（全部声明，而非写死 3 个）且不依赖物理行号。
+        val declVars = PsiTreeUtil.collectElementsOfType(myFixture.file, PsiLocalVariable::class.java)
+            .filter { isWrapperDeclaration(it) }
+            .toList()
+        val declLines = declVars.map { doc.getLineNumber(it.textRange.startOffset) + 1 }.distinct().sorted()
+        println("[CENSUS] wrapper 声明行(PSI)=$declLines")
+        // 防空绿：PSI 取空时 containsAll 恒真，会变成假绿（AGENTS.md「空绿」纪律）。
+        assertTrue("PSI 应至少取到 3 个 wrapper 局部变量声明，实际=${declVars.size}（${declLines}）", declVars.size >= 3)
         assertTrue(
-            "queryWrapper/updateWrapper 声明行(36/49/104)应有链锚点，实际=$chainLines",
-            chainLines.containsAll(listOf(36, 49, 104)),
+            "所有 wrapper 声明行都应有链锚点，缺失=${declLines.filterNot { it in chainLines }}；" +
+                "声明行=$declLines 链锚点行=$chainLines",
+            chainLines.containsAll(declLines),
+        )
+        // 附：原写死行号保留为**报告**（统计 demo 已漂移多少），不再参与断言。
+        val legacyExpected = listOf(36, 49, 104)
+        println(
+            "[CENSUS] 原写死行号=$legacyExpected 现行内容=" +
+                legacyExpected.joinToString(" | ") { line ->
+                    val text = runCatching {
+                        doc.getText(
+                            com.intellij.openapi.util.TextRange(
+                                doc.getLineStartOffset(line - 1),
+                                doc.getLineEndOffset(line - 1),
+                            ),
+                        )
+                    }.getOrDefault("?")
+                    "$line:'${text.trim().take(40)}'"
+                } + " 漂移=${legacyExpected - declLines}",
         )
 
         // 判据 2：链内行（.eq/.ge 逐行）与方法声明行是否出锚点——只报告不断言（暴露真实分布）
@@ -91,6 +126,21 @@ class DemoMpChainAnchorCensusTest : BasePlatformTestCase() {
             .map { doc.getLineNumber(it.textRange.startOffset) + 1 }
             .distinct().sorted()
         println("[CENSUS] WrapperAnchorDetector 命中行=$detectorLines")
+    }
+
+    /**
+     * 局部变量是否为 wrapper 声明（D279）。
+     *
+     * 判定口径：**声明类型**含 `Wrapper` 即算（覆盖 `QueryWrapper` / `LambdaQueryWrapper` /
+     * `UpdateWrapper` / `LambdaUpdateWrapper` 等，含 `new` 构造与 `Wrappers.*` 工厂两种初始化式）。
+     * 只对 `var` / 推断类型回退看初始化式——正常显式类型的声明**只看类型**，避免
+     * `String s = queryWrapper.getSqlSegment()` 这类「初始化式提到 wrapper 但不是 wrapper」的假红。
+     */
+    private fun isWrapperDeclaration(v: PsiLocalVariable): Boolean {
+        val typeText = v.typeElement.text
+        if (typeText.contains("Wrapper")) return true
+        // JDK10+ `var`：类型文本是 `var`，只能看初始化式里的 wrapper 构造/工厂。
+        return typeText == "var" && v.initializer?.text?.contains("Wrapper") == true
     }
 
     // ------------------------------------------------------------------

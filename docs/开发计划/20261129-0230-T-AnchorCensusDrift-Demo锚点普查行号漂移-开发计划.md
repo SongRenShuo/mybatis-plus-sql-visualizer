@@ -98,3 +98,92 @@ assertTrue("所有 wrapper 声明行都应有链锚点，缺失=${declLines - ch
 
 - **不要改 demo 仓的文件**。本册修的是测试的断言方式，不是把 demo 行号改回去——后者只是把下一次漂移推后。
 - demo 目录由 `demoRoot = File("..", "mybatis-plus-sql-visualizer-demo/...")` 定位，**依赖同级目录存在**。CI 上该目录来自哪个快照（`dev-support/test-demo/demo-revision.txt`）需在实施记录里写明，否则「本地绿 CI 红」无法归因。
+
+---
+
+## 八、实施记录（2026-11-29，D279 实施者）
+
+### 8.1 根因复核（自行验证，与计划一致）
+
+主控读到的现状在实施机上逐字复核成立：
+
+- 真实 demo 文件 `UserServiceImpl.java`（259 行）的真实 wrapper 声明行（按**声明类型**含 `Wrapper` + `=` 判定，含 `Wrappers.*` 工厂形态）：
+  `36, 53, 65, 79, 94, 108, 120, 134, 147, 159, 186, 200, 211`（13 条；159 是 `= Wrappers.<User>lambdaQuery()`，纯 `grep "Wrapper<.*> .*= *new "` 取不到，PSI 能取到）。
+- 写死值 `49` / `104` 现行内容分别是 KDoc 注释 `* 运行时仅非 null 字段生效。</p>` 与 `* QueryWrapper exists / notExists 子查询`，确认已漂。
+- demo 文件未改动（验收后 `md5sum` 仍是 `f71df03812bbf1a65653670404f0f3e6`）。
+
+### 8.2 修法（取方案 1，未降级）
+
+`DemoMpChainAnchorCensusTest.testRealUserServiceImpl_行标记普查与链锚点行` 的判据 1 改为：
+
+1. `PsiTreeUtil.collectElementsOfType(file, PsiLocalVariable::class.java)` 取全部局部变量；
+2. `isWrapperDeclaration` 按**声明类型文本含 `Wrapper`** 判定（`var` 才回退看初始化式，避免假红）；
+3. 断言 `chainLines.containsAll(declLines)`——由写死 3 行升级为**全部声明行**，断言强度更高；
+4. 防「空绿」：先断言 `declVars.size >= 3`（PSI 取空时 `containsAll` 恒真会变成假绿）。
+5. 原写死行号 `listOf(36,49,104)` 保留为 **println 报告**（打印三行现行内容与 `漂移=` 集合），不再参与断言。
+
+> PSI 实际取到 13 条声明（含方案里担心的 `var`/形参边界：demo 无 `var`、无 wrapper 形参，见 8.5 V2）。**无需**降级到「方案 1 + 保留写死断言」。
+
+### 8.3 三组读数
+
+**(a) 改后（当前 demo 文件，`ee14d44d`）**——`./gradlew test --tests "*DemoMpChainAnchorCensusTest"`：**6/6 PASS**，`BUILD SUCCESSFUL`。普查输出：
+
+```
+[CENSUS] 链锚点行(SqlGutterLineMarkerProvider)=[36, 53, 65, 79, 94, 108, 120, 134, 147, 159, 172, 186, 200, 211, 227, 228, 241]
+[CENSUS] wrapper 声明行(PSI)=[36, 53, 65, 79, 94, 108, 120, 134, 147, 159, 186, 200, 211]
+[CENSUS] 原写死行号=[36, 49, 104] 现行内容=36:'LambdaQueryWrapper<User> queryWrapper = ' | 49:'* 运行时仅非 null 字段生效。</p>' | 104:'* ... exists / notExists 子查询' 漂移=[49, 104]
+```
+
+13 条声明行全部在链锚点集合内；`172/227/228/241` 是链根/调用行，不影响 `containsAll`。
+
+**(b) 抗漂移证明：改后逻辑 + 漂移副本**——把 demo 树复制到 `build/d279-drift-proof/`（**原文件不动**），文件头插 5 行空行（`sed` 后真实声明行整体下移 5 行 → `41,58,70,84,99,113,125,139,152,164,191,205,216`），临时以 `-Dmpvs.demoRoot` 指向副本（`build.gradle.kts` 的 `test` 任务临时加 `systemProperty` 透传，验完即还原）：**6/6 PASS**，`BUILD SUCCESSFUL`。
+
+```
+[CENSUS] wrapper 声明行(PSI)=[41, 58, 70, 84, 99, 113, 125, 139, 152, 164, 191, 205, 216]
+[CENSUS] 原写死行号=[36, 49, 104] ... 漂移=[36, 49, 104]
+```
+
+声明行整体位移 5 行后断言仍绿，且 `漂移=[36,49,104]`（写死值在副本里已 100% 失效）——证明新断言**不依赖物理行号**。
+
+**(c) 抗漂移证明：改前逻辑 + 同一漂移副本**——临时写 `D279LegacyRedProofTest`（**一字不改**复用原 `chainLines.containsAll(listOf(36,49,104))` 断言，指向同一副本）：**1 FAIL**，`AssertionFailedError: ... 声明行(36/49/104)应有链锚点，实际=[41, 58, 70, ... 246]`。验完删除临时测试文件。
+
+> 结论：同一份漂移副本，新逻辑绿、旧逻辑红。两组读数与 (a) 构成完整证据链。**(b)(c) 的临时 `systemProperty` 透传与临时测试文件均已还原/删除**（`git diff build.gradle.kts` 为空）。
+
+### 8.4 同包同类脆性排查（强制交付物）
+
+`grep -rn "containsAll|listOf(36|listOf(49|listOf(104" src/test/kotlin/.../ui/gutter/` → 仅命中本类 `:86`（即被修的那一处）。逐条普查同包其余「加载真实 demo 文件」的测试：
+
+| 文件 | 是否写死 demo 行号 | 结论 |
+|---|---|---|
+| `DemoMpChainAnchorCensusTest.kt` | 改前 `listOf(36,49,104)` | **已修**（本册） |
+| `DemoRecognitionTest.kt` | 否——按「方法名 + 图标数/链根图标分布」断言，`lineOf()` 只用于失败信息 | **天然正确**，不改 |
+| `DemoEmbeddedPrefixReproAnchorTest.kt` | 否——按「调用数 3 + 每调用恰 1 图标」断言 | **天然正确**，不改 |
+| `DemoJarModelReproAnchorTest.kt` | 否——按「调用数 2 + 每调用恰 1 图标」断言 | **天然正确**，不改 |
+| 其余 34 个 gutter 测试 | 否——用内联 `configureByText` 夹具，不读物理 demo 文件 | **必须不改**（不涉真实文件行号） |
+
+同包外另有 10 个测试加载 demo 仓，但均按语义/内容断言（抽查 `converter/jpa/DemoJpaSqlPipelineTest`、`psi/jpa/JpaJar*`），**未发现写死 demo 行号**。
+
+### 8.5 待验证前提结论
+
+| # | 前提 | 结论 |
+|---|---|---|
+| V1 | 插件在真实声明行上确实画了链锚点 | **成立**：13 条声明行全在 `chainLines` |
+| V2 | PSI 遍历能拿到全部声明（含 `var`） | **成立**：拿到 13 条，与声明类型 grep 完全一致；demo 无 `var` 声明，`var` 回退分支保留但本文件未触发 |
+| V3 | 同包内无其他写死 demo 行号的断言 | **成立**：仅本类一处（8.4） |
+
+### 8.6 demo 快照归因（§七 要求）
+
+`dev-support/test-demo/demo-revision.txt` = **`ee14d44d`**（`ee14d44d04267eacb6a08bec8f1670fc977bc360`，2026-11-27，「`custom-wrapper-demo` 的 Wrapper 工具类七形态语料随 D264 进快照」）。
+
+- 本地实施机 demo 仓 HEAD **正是** `ee14d44d`（`git rev-parse HEAD` 实测相同），且 49 行在该 rev 上就是 KDoc 注释——**本地与 CI 用的是同一份 demo 内容**，故 CI 红在本地可 1:1 复现，「本地绿 CI 红」不成立（本册之前是「本地也红」，与 CI 同因）。
+- CI 侧由 `dev-support/test-demo/setup-test-env.sh|ps1` 按 `demo-revision.txt` 检出该快照，测试 `demoRoot = File("..", ...)` 依赖同级目录。
+
+### 8.7 提交
+
+- `c797fdb44` — `test(gutter): D279 锚点普查改按 PSI 取声明行，不再写死 demo 行号`
+  （分支 `t-d279-anchor-drift`，含本计划册 §八 实施记录；2 files changed, 242 insertions(+), 4 deletions(-)）
+
+### 8.8 复跑口径
+
+只跑 `--tests "*DemoMpChainAnchorCensusTest"`（及反向验证的临时类），未跑全量、未 `clean`、未 `--stop`。并行隔离用临时 `sandboxContainer=build/mpsv-d279`，已还原（`git diff build.gradle.kts` 空）。
+
