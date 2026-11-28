@@ -112,13 +112,19 @@ object MpjLambdaConverter : WrapperConverter {
         // T-1800（Bug2 修复）：去重比较改为类名直接比较（不再比较推断表名 vs 真实表名，避免地址_d_o ≠ user_address 不匹配）。
         val collectionChildClasses = collectionCalls.mapNotNull { collectionChildClassOf(it) }
         val joins = mutableListOf<JoinClause>()
+        // D285：解析失败的 JOIN 不能就这么消失（`?: continue` 的旧写法）。少一张 join = 笛卡尔积，
+        // SQL 语法照常合法、面板上看不出「少了张表」——比少一条 WHERE 更难自查。
+        // 名字带实参原文（`leftJoin(address t1)`），一条链上多个 join 才分得清是谁。
+        val joinFailures = mutableListOf<String>()
         for (call in chain.calls) {
             when (call.methodName) {
                 in JOIN_METHODS -> {
                     // T-1800：先按类名比较去重（可靠），再 fallback 到表名比较（兼容旧逻辑）
                     if (collectionChildClasses.any { cls -> joinEntityClassName(call) == cls }) continue
-                    val join = parseJoin(call, mainAlias, project, classToAlias) ?: continue
-                    joins += join
+                    // 条件前缀 false 的 join 在 MPJ 里整条跳过——正确的空语义，不留痕
+                    if (isSkippedJoin(call)) continue
+                    val join = parseJoin(call, mainAlias, project, classToAlias)
+                    if (join != null) joins += join else joinFailures += joinFailureLabel(call)
                 }
                 SELECT_COLLECTION -> parseCollection(call, joinCalls, mainAlias, project, classToAlias)?.let { joins += it }
             }
@@ -153,6 +159,8 @@ object MpjLambdaConverter : WrapperConverter {
             // T-UpdateSetSqlConcat：first 片段合并后来源同序拼接（base 的在前）
             rawFirstParams = if (around?.first != null) base.rawFirstParams + around.firstParams else base.rawFirstParams,
             fillClauses = fillClauses,
+            // D285：解析失败的 join 进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
+            unknownMethods = base.unknownMethods + joinFailures,
         )
     }
 
@@ -499,7 +507,11 @@ object MpjLambdaConverter : WrapperConverter {
             "innerJoin" -> JoinType.INNER
             "rightJoin" -> JoinType.RIGHT
             "fullJoin" -> JoinType.FULL
-            else -> JoinType.INNER // join(自定义关键字)
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            "join" -> JoinType.INNER
+            // D284：**不再兜底猜类型**。调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——
+            // 返回 null 由调用方（convert 的 joinFailures）留痕，不猜测。
+            else -> return null
         }
         val args = call.args
 
@@ -689,20 +701,6 @@ object MpjLambdaConverter : WrapperConverter {
      */
     private fun renderJoinSql(template: SqlFragment, values: List<WrapperArg>): SqlFragment =
         renderSqlFragment(template, values.map { it.asValue() })
-
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
-        // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
 
     /**
      * 解析 leftJoin(Class, on -> on.eq(...)) 的 lambda ON（清单 P13）。

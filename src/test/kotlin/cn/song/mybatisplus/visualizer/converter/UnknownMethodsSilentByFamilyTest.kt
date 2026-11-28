@@ -22,6 +22,14 @@ import org.junit.Test
  * ⚠ 关键前提 V4 实测：`fullJoin` 在 `MpjLambdaConverter` / `MpjJoinSupport`（联表写族）里**确有**
  * 渲染实现，但字符串版 [MpjQueryConverter.JOIN_METHODS] 只有三个 —— 因此分区必须细到
  * 「每个 WrapperType」，家族级（isMpjFamily）判定修不掉 `MPJQueryWrapper.fullJoin` 这个头号案例。
+ *
+ * ⚠ **D284 更新了本条前提**：字符串版 `MpjQueryConverter` 现在**也有** `fullJoin` / `join` 渲染实现
+ * （`JoinType.FULL` + 自定义关键字），所以字符串版的 `fullJoin` 不再「必须报出」——它已归入
+ * 「该家族确有实现」的一侧。白名单的**分区结构**依然必须保留（`union` / `fill` / `from` / `around`
+ * 仍只有 lambda 侧有实现），据此下面的用例改成断言「`union` 仍报出」。
+ *
+ * 字符串版 join **解析失败**的留痕由 converter 自己负责（D285，见 `MpjQueryJoinFamilyTest`），
+ * 与本白名单是两条独立通道：白名单管「名字认不认识」，converter 管「认得了但还原不出来」。
  */
 class UnknownMethodsSilentByFamilyTest {
 
@@ -45,21 +53,12 @@ class UnknownMethodsSilentByFamilyTest {
         QueryWrapperParser(table).parse(WrapperChain(type, "OrderEntity", calls.toList()))
 
     // ------------------------------------------------------------------
-    // 头号案例：字符串版 MPJ 的 fullJoin / union 必须报出来
+    // 头号案例：字符串版 MPJ 里**没有实现**的方法必须报出来
     // ------------------------------------------------------------------
 
     @Test
-    fun `缺口D_字符串版MPJ的fullJoin必须报出`() {
-        val statement = parse(WrapperType.MPJ_QUERY, eqCall("id", "1"), call("fullJoin"))
-        assertEquals(
-            "MPJQueryConverter 没有 fullJoin 渲染实现，JOIN 会真的消失——必须报出",
-            listOf("fullJoin"),
-            statement.unknownMethods,
-        )
-    }
-
-    @Test
     fun `缺口D_字符串版MPJ的union必须报出`() {
+        // D284 后 fullJoin 已有字符串版实现（不再报），但 union 仍然没有——它才是这条分区的守点。
         val statement = parse(WrapperType.MPJ_QUERY, eqCall("id", "1"), call("union"))
         assertEquals(listOf("union"), statement.unknownMethods)
     }
@@ -74,14 +73,19 @@ class UnknownMethodsSilentByFamilyTest {
         assertEquals(listOf("fill", "from", "around"), statement.unknownMethods)
     }
 
-    /** 字符串版 MPJ 真正处理过的三个 join 仍静默（不得把正常预览变告警）。 */
+    /** 字符串版 MPJ 真正处理过的五个 join 仍静默（不得把正常预览变告警）。 */
     @Test
-    fun `缺口D_字符串版MPJ的三个join仍静默`() {
+    fun `缺口D_字符串版MPJ的五个join仍静默`() {
         val statement = parse(
             WrapperType.MPJ_QUERY,
-            call("leftJoin"), call("innerJoin"), call("rightJoin"), eqCall("id", "1"),
+            call("leftJoin"), call("innerJoin"), call("rightJoin"), call("fullJoin"), call("join"),
+            eqCall("id", "1"),
         )
-        assertEquals(emptyList<String>(), statement.unknownMethods)
+        assertEquals(
+            "D284 后字符串版五个 join 名都有渲染实现，报出来就是误报",
+            emptyList<String>(),
+            statement.unknownMethods,
+        )
     }
 
     // ------------------------------------------------------------------

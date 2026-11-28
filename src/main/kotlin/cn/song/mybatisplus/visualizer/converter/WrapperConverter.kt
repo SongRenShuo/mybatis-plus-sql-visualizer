@@ -120,6 +120,61 @@ fun WrapperArg?.asSqlFragment(): SqlFragment? = when (val value = (this as? Wrap
 }
 
 /**
+ * 首参是否为布尔条件前缀（`true`/`false` 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。
+ *
+ * D284：从三处（[MpjJoinSupport] / [MpjLambdaConverter] / 本文件的 [MpjQueryConverter]）收敛到一处——
+ * 「哪些实参算条件前缀」是与 join 名族绑定的同一语义，三份私有副本一改就漂（L117）。
+ */
+internal fun isFlagArgument(arg: WrapperArg): Boolean {
+    if (arg is WrapperArg.ColumnArg) return false
+    val value = arg.asValue()
+    // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
+    // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
+    if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
+    return when (value) {
+        is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
+        is SqlValue.Placeholder -> true
+        else -> false
+    }
+}
+
+/**
+ * D285：解析失败的 join 调用 → 面板留痕用的名字（`leftJoin(address t1)`）。
+ *
+ * 为什么带实参原文：join 失败时用户最需要知道「哪一条没了」。只写方法名的话，
+ * 一条链上两个 `leftJoin` 就无法区分——而这正是「JOIN 静默消失」最难自查的地方
+ * （少一张表 = 笛卡尔积，SQL 语法照常合法，肉眼根本看不出）。
+ *
+ * 形态与 [UpdateJoinConverter] 的 `unparsedSets` 同款（`setApply(...)` 原文摘要），
+ * 两条留痕最终都进面板同一条红字（`unknownMethods` 池），措辞一致。
+ */
+internal fun joinFailureLabel(call: WrapperCall): String =
+    "${call.methodName}(${call.args.joinToString(", ") { arg -> joinArgLabel(arg) }})"
+
+/**
+ * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
+ *
+ * 三处 join 解析入口共用本判定，避免「一处当失败留痕、一处当空语义」的口径漂移（L117）。
+ * 只认**静态可判的 false 字面量**：运行期布尔占位符无从定值，按「可能存在」处理
+ * （与 [QueryWrapperParser] 的 toggle 口径一致——宁可多渲染一条也不静默丢）。
+ */
+internal fun isSkippedJoin(call: WrapperCall): Boolean {
+    if (call.args.size < 2) return false
+    val value = call.args.getOrNull(0).asValue() as? SqlValue.Literal ?: return false
+    return value.unquoted == "false"
+}
+
+/** join 实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
+private fun joinArgLabel(arg: WrapperArg): String = when (arg) {
+    is WrapperArg.ColumnArg -> arg.column.columnName
+    is WrapperArg.ValueArg -> when (val value = arg.value) {
+        is SqlValue.Literal -> value.unquoted
+        is SqlValue.Placeholder -> value.source
+    }
+    else -> "…"
+}
+
+/**
  * 片段模板渲染（T-UpdateSetSqlConcat）：`{i}` 绑定参数替换 + 按最终文本顺序收集占位符来源。
  *
  * - `{i}`：替换为第 i 个绑定值（字面量取 `raw`、运行期值写 `?` 并登记来源）；
@@ -213,7 +268,11 @@ internal object MpjJoinSupport {
             "innerJoin" -> JoinType.INNER
             "rightJoin" -> JoinType.RIGHT
             "fullJoin" -> JoinType.FULL
-            else -> JoinType.INNER // join(自定义关键字)
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            "join" -> JoinType.INNER
+            // D284：**不再兜底猜类型**。写族此前用的是 INNER，同样属「语法合法、语义错、零提示」。
+            // 调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——返回 null 由调用方留痕。
+            else -> return null
         }
         val args = call.args
 
@@ -363,18 +422,4 @@ internal object MpjJoinSupport {
                 else -> null
             }
         }
-
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
-        // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
 }
