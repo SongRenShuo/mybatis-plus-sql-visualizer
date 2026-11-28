@@ -176,6 +176,78 @@ val unknownMethodWarning = statement.unknownMethods.takeIf { it.isNotEmpty() }..
 | V1 | DELETE 的 `last` 失败确实静默 | 写一条 `DELETE + last("LIMIT abc")` 的用例，看 `unknownMethods` 是否空 |
 | V2 | `unparsedSets` 与 `unknownMethods` 不做合并更合理 | 看 UI 呈现；若两段红字读起来割裂，改为合并成一条 |
 
+#### 实施记录（D287，2026-11-29）
+
+**V1 结果：计划前提部分不成立，真实缺口在另一个位置。**
+
+探针（临时用例，取证后已删）读数：
+
+| 尾段形态 | `unknownMethods` | `DeleteStatement.limit` | 预览 SQL |
+|---|---|---|---|
+| `last("AND flag = 1")` | `[last]` | null | `DELETE ... WHERE id = 1`，红字在 |
+| `last("LIMIT abc")` | `[]` | null | `DELETE ... WHERE id = 1`，无红字 |
+| `last("LIMIT 10")` | `[]` | **null（应为 LimitClause）** | **`DELETE ... WHERE id = 1`，LIMIT 整段消失** |
+
+结论三条：
+
+1. **非 limit 尾缀已经被 D278 缺口 E 捕获**——多域红字实测出现（`有 1 个链方法无法静态解析…last`）。
+   计划里「DELETE 侧没跟上」在非 limit 分支上不成立，这一条**不需要改**。
+2. `last("LIMIT abc")` 的零留痕是**既有且正确的口径**：`QueryWrapperParser.isLimitPrefixed` 把它判为
+   「LIMIT 语义位但形态非法」→ 安全忽略、不留痕，SELECT 侧同样零留痕
+   （`UnknownMethodsParseFailureTest.缺口E_last为limit前缀但形态非法不留痕`）。删除族若单边改成留痕，
+   就是同一语义两侧分叉（L117 的形态）。**本任务不改这条**。
+3. **头号缺口是计划没点到的：`LambdaDeleteConverter` 丢弃了 `parsed.limit`。**
+   `QueryWrapperParser.parse()` 把合法 LIMIT 落在 `SelectStatement.limit`，而 `LambdaDeleteConverter`
+   调完 `parse()` 只取 `conditions` 与 `unknownMethods`，`limit` 没传 → 语句模型 `limit = null`。
+   危害比「解析失败静默」更重：`last("LIMIT 10")` **解析成功却被整段丢弃**，预览给出无上限的 DELETE，
+   用户按预览去执行就是全表范围。
+
+> 注：`service.remove(w)`（查询类 wrapper + remove 消费）走 `SqlPreviewService` 的另一分支，那里已经
+> 带 `limit = parsed.limit`，所以 S86 金样一直绿。缺口只在 `LambdaDeleteWrapper` / `lambdaDelete()`
+> 这类 **LAMBDA_DELETE 链经 ConverterRegistry 分派**的路径上，此前无人发现。
+
+**V2 结果：不合并，保持两段独立。**
+
+实测同一条 UPDATE（`setSql(sqlVar)` + `statusEq(...)`）的 warning 全文：
+
+```
+⚠ [预览] 有 1 处 SET 片段无法静态解析，已省略：setSql(sqlVar)
+⚠ [预览] 有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`statusEq`
+```
+
+两段各自点名到具体调用，用户修法完全不同（前者把运行期片段改静态，后者补条件语义）。合并会把两件事
+塞进一句话、归因丢失。**保持两段且两条都给全**——产物级用例
+`DeleteTailLimitPreviewTest.testUpdateDualWarningBothRetained` 钉住。
+
+**改动清单**
+
+| 文件 | 改动 |
+|---|---|
+| `converter/LambdaDeleteConverter.kt` | 补 `limit = parsed.limit`（+注释说明为何必须带出） |
+| `test/converter/DeleteTailLimitTest.kt` | 新增 7 例（model 层：合法/offset/无 last/非 limit 尾缀/非法 limit 口径/非 MySQL 方言） |
+| `test/ui/DeleteTailLimitPreviewTest.kt` | 新增 3 例（产物级：LIMIT 真进预览 / 无 last 不产 LIMIT / 双警告都给全） |
+
+**验证读数**
+
+- 改前红（只跑新用例）：`DeleteTailLimitTest` 4/7 红（`合法LIMIT带进语句模型`、`合法LIMIT渲染进DELETE`、
+  `offset形态LIMIT同样渲染`、`非MySQL方言不渲染DELETE_LIMIT`），其余 3 条既接口径用例本来就绿。
+- 改后绿：`DeleteTailLimitTest` 7/7；`DeleteTailLimitPreviewTest` 3/3。
+- 反向验证（`limit = parsed.limit` 临时改回 `null`，代码标 `RED PROBE`）：`DeleteTailLimitTest` 4 红 +
+  `DeleteTailLimitPreviewTest > testDeleteWrapperLegalLimitReachesPreview` 1 红，共 5 红；改回后全绿。
+- 既有契约未误伤：`EdgeCaseTest` 5/5、`UnknownMethodsParseFailureTest` 11/11、
+  `UnknownMethodsSilentByFamilyTest` 12/12、`UnknownMethodsWriteChainTest` 7/7、
+  `SqlPreviewServiceLogicDeleteAndChainTest` 18/18、`SqlPreviewServiceUpdateTest` 10/10、
+  `UnknownMethodsWriteChainPreviewTest` 3/3——改前基线同读数，均绿。
+
+**本任务没做的事**
+
+- **不改 `last("LIMIT abc")` 的留痕口径**：与 SELECT 侧既有判定（D278 缺口 E）一致，见上第 2 条。
+- **不动 `unparsedSets` / `unknownMethods` 字段结构**：只补 DELETE 的 limit 传递。
+- **同族缺口只登记不修**：`UpdateJoinConverter` 与 `DeleteJoinConverter` 同样丢弃 `parsed.limit`
+  （两文件 `grep "parsed.limit"` 零命中），即 `JoinWrappers.delete(...).last("LIMIT n")` 的 LIMIT 也会
+  静默消失。两者不在 D287 写集内，故未改动，**登记为后续项**——修法同本次（一行 `limit = parsed.limit`），
+  但需各自补方言/联表用例。
+
 ---
 
 ## 六、实施编排（四条并行，写集互斥）
