@@ -125,4 +125,34 @@ class DeleteTailLimitTest {
         assertEquals("DELETE FROM device_info WHERE id = 1", sql)
         assertNotNull("模型层仍保留 limit（方言只决定渲染与否）", statement.limit)
     }
+
+    // ------------------------------------------------------------------
+    // 同族缺口（主控复核时发现；仓内纪律「同类缺陷全仓一起修」）
+    //
+    // DeleteJoinConverter 与 LambdaDeleteConverter 是同一缺陷形态：两者都调
+    // QueryWrapperParser.parse()，都取了 conditions / unknownMethods，但都没取 parsed.limit。
+    // 即 `JoinWrappers.delete(...).last("LIMIT n")` 的 LIMIT 同样静默消失。
+    // ------------------------------------------------------------------
+
+    private fun deleteJoinChain(vararg calls: WrapperCall) =
+        WrapperChain(WrapperType.DELETE_JOIN, "DeviceInfoEntity", calls.toList())
+
+    private fun deleteJoinStatement(vararg calls: WrapperCall): DeleteStatement =
+        DeleteJoinConverter.convert(deleteJoinChain(*calls), table) as DeleteStatement
+
+    @Test
+    fun `D287同族_联表DELETE的合法LIMIT带进语句模型`() {
+        val statement = deleteJoinStatement(eqCall("id", "1"), lastCall("LIMIT 10"))
+        assertNotNull(
+            "联表 DELETE 的 last(\"LIMIT 10\") 解析成功，limit 必须进语句模型（改前为 null）",
+            statement.limit,
+        )
+    }
+
+    @Test
+    fun `D287同族_联表DELETE渲染LIMIT`() {
+        val statement = deleteJoinStatement(eqCall("id", "1"), lastCall("LIMIT 10"))
+        val sql = SqlGenerator.generate(statement, compact = true, dialect = MySqlDialect)
+        assertTrue("联表 DELETE 必须带 LIMIT：$sql", sql.contains("LIMIT 10"))
+    }
 }
