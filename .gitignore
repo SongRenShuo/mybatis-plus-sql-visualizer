@@ -124,3 +124,5 @@ record/_elev_ac.log
 
 # dev-support/db-env：compose 用的口令文件（模板 .env.example 可入仓，.env 不可）
 dev-support/db-env/.env
+
+.cocal/
