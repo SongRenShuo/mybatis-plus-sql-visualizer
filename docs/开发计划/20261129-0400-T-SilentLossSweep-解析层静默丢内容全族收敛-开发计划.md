@@ -239,3 +239,113 @@ val unknownMethodWarning = statement.unknownMethods.takeIf { it.isNotEmpty() }..
 - **不改 `SILENT_*` 白名单的分区结构**：D278 刚落，本册只在必要时增删具体名字
 - **不动 Xbatis / EasyQuery / Querydsl / MDS 四族**：它们各有独立 converter，不在本册机制面上
 - **不做真机 GUI 点验**：产物级用例覆盖，runIde 走查留给用户
+
+---
+
+## 九、实施记录（D284 + D285 合并版）
+
+分支 `t-d284-mpj-join`，工作树 `mpvs-d284-mpj-join`，基线 master `4c86511d2`。
+按 §六「选项 A」合并实施：两条都改 `MpjQueryConverter.parseJoin`，拆开必冲突。
+
+### 9.1 待验证前提的实测结论
+
+| 前提 | 结论 | 读数 |
+|---|---|---|
+| **V2**：`MPJQueryWrapper` 真有 `fullJoin` | **成立** | `javap` 1.5.9 的 `StringJoin` 接口：`fullJoin(String)` / `fullJoin(String, Object...)` / `fullJoin(boolean, String)` / `fullJoin(boolean, String, Object...)` 四个重载齐全；且 `leftJoin/rightJoin/innerJoin` 都是 `default` 方法**委托给 `join(Constant.X_JOIN, ...)`** |
+| **V1**：`else -> RIGHT` 无既有用例依赖 | **成立，但前提本身要修正** | 见 §9.2——不是「有用例依赖」，而是**改成 `null` 时该分支根本不可达**，所以摘掉它不会变红；必须用「移除 `fullJoin` 分支」的形态才复现风险 |
+
+**关键推翻（计划册没写对的一点）**：`else -> JoinType.RIGHT` **在现在的 `MpjQueryConverter` 里不可达**。
+`parseJoin` 只被 `joinCalls`（已按 `JOIN_METHODS` 过滤）调用，而 `when` 覆盖的正是同一个集合——
+第一版反向验证（把 `else` 从 `null` 改回 `RIGHT`）**13 例全绿**，因为走不到。
+真正的风险形态是「把 `fullJoin` 加进 `JOIN_METHODS` 却不加 `when` 分支」：这时 `fullJoin` 命中 `else`，
+渲染成 `RIGHT JOIN`。第二次反向验证按这个形态做，**3 红**（读数见 §9.4 M2）。
+所以改 `else` 为 `null` 是**防御性正确**（未来加名字漏改分支时不猜），而不是修复一个现存缺陷——
+这句定性要写进代码注释，否则下一个人会以为这个 case 曾被触发过。
+
+### 9.2 `else -> JoinType.RIGHT` 兜底改动的全仓影响面清单
+
+| 位置 | 改动 | 受影响用例 | 结论 |
+|---|---|---|---|
+| `MpjQueryConverter.kt` `parseJoin` 的 `when` | `else -> JoinType.RIGHT` → `else -> return null` | 无 | **不可达**：调用方 `convert` 已按 `JOIN_METHODS` 过滤，`when` 覆盖同一集合。反证：改回 `RIGHT` 后 13 例全绿 |
+| `MpjLambdaConverter.kt` `parseJoin` 的 `when` | `else -> JoinType.INNER` → `else -> return null` | 无 | 同上不可达（`in JOIN_METHODS` 分支调用） |
+| `WrapperConverter.kt` `MpjJoinSupport.parseJoin` 的 `when` | `else -> JoinType.INNER` → `else -> return null` | `UpdateJoinDeleteJoinConverterTest` 全绿 | 同上；该处两种兜底都是猜（INNER 对 join 自定义关键字原有注释说明） |
+
+全仓 grep `else -> JoinType.` 的其余两处**未动**：
+- `psi/jpa/CriteriaQueryLocator.kt:1337` —— JPA 域，自有 `JOIN_TYPE_*` 枚举映射，不在本册机制面（§八划界）
+- 反向生成侧 `JavaCodeGenerator.joinMethod` 是 `when(type)` 全覆盖（非 `else` 兜底），不受影响
+
+调用点清单（`grep -rn MpjQueryConverter`，排除自身）：
+| 调用点 | 形态 | 受影响 |
+|---|---|---|
+| `WrapperConverter.kt:57` `ConverterRegistry.converters` | 注册表登记 | 否（签名不变） |
+| `UpdateDeleteMpjConverterTest:190/654/734` | 三处 `MpjQueryConverter.convert` + `SqlGenerator.generate` | 否（全绿） |
+| `SqlPreviewService.kt:444` 的 `ConverterRegistry.convert` 分支 | 间接 | 否（RUN 全绿） |
+
+### 9.3 三个 join 解析入口的失败路径现状核实
+
+| 入口 | 改前 | 是否真静默 | 改后 |
+|---|---|---|---|
+| `MpjQueryConverter.parseJoin` | `joinCalls.mapNotNull { parseJoin(it) }` | **是**——失败直接过滤，无痕迹 | 失败记 `unknownMethods`，名字带实参原文 |
+| `MpjLambdaConverter.convert` 的 JOIN 分支 | `parseJoin(...) ?: continue` | **是**——同上 | 失败记 `unknownMethods`（与 `base.unknownMethods` 合并） |
+| `MpjJoinSupport.parseJoin`（写族共用） | `UpdateJoinConverter` / `DeleteJoinConverter` 各自 `mapNotNull` | **是**——同上 | 两处调用方各自收集，进 `unknownMethods` |
+
+三处都确认静默。**写族两条额外加了 `isSkippedJoin` 前置**：`leftJoin(false, ...)` 在 MPJ 里整条跳过，
+是正确的空语义，不能报成红字（`isSkippedJoin` 已收敛到 `WrapperConverter.kt` 单一实现）。
+
+### 9.4 读数
+
+**改前（红）** —— 新增 `MpjQueryJoinFamilyTest` 12 例，**7 failed**：
+```
+join自定义关键字带绑定参数   | SELECT t.id, t.user_id FROM order_entity t   （JOIN 整条丢失）
+纯表名join不丢ON以外的别名   | expected [join(CROSS JOIN)] but was [join]
+fullJoin内联ON原样透传      | SELECT t.id, t.user_id FROM order_entity t   （JOIN 整条丢失）
+fullJoin类型为FULL         | NoSuchElementException: List is empty
+可解析的join不留痕          | expected [leftJoin(joinSql)] but was []
+既有两参leftJoin形态保持     | expected [FULL JOIN ...] but was []           （测试写错+fail 叠加）
+join自定义关键字按关键字渲染   | SELECT t.id, t.user_id FROM order_entity t   （JOIN 整条丢失）
+```
+> 注：`既有两参leftJoin形态保持` 首次实现里断言写成了 FULL JOIN（复制粘贴错误），第二轮已修正为 LEFT JOIN。
+
+**改后（绿）**：
+| 范围 | 读数 |
+|---|---|
+| `converter.*`（41 个测试类） | **697 tests / 0 failures / 0 errors** |
+| `ui.SqlPreviewService*Test`（19 个测试类） | **279 tests / 0 failures / 0 errors** |
+| 新增 `MpjQueryJoinFamilyTest` | 13 tests / 0 failures |
+| 新增 `MpjQueryJoinVisibleTest`（面板级） | 4 tests / 0 failures |
+| 改后的 `UnknownMethodsSilentByFamilyTest` | 11 tests / 0 failures |
+
+**反向验证（每次摘掉一处 → 必红 → 还原）**：
+
+| # | 摘掉的修复 | 读数 |
+|---|---|---|
+| M1 | `else` 从 `null` 改回 `JoinType.RIGHT` | **13 例全绿** ← 证明该分支不可达（见 §9.1），不是修复失效 |
+| M2 | 移除 `"fullJoin" -> JoinType.FULL` 分支（保留 `else -> RIGHT`） | **3 failed**：`fullJoin内联ON原样透传`（`... FULL JOIN` → `RIGHT JOIN user_address ua on ...`）、`fullJoin类型为FULL`（`expected:<FULL> but was:<RIGHT>`）、`fullJoin渲染FULL_JOIN而不是RIGHT_JOIN`（`ComparisonFailure: expected:<[FULL] JOIN...> but was:<[RIGHT] JOIN...>`）← **这条才是计划册点名的隐患的真实形态** |
+| M3 | 摘掉 `joinFailures += joinFailureLabel(call)` 收集 | **3 failed**：`不可解析的join必须留痕`（`expected:<[leftJoin(joinSql)]> but was:<[]>`）、`join缺参时留痕且不产出子句`（`expected:<[join(CROSS JOIN)]> but was:<[]>`）、**面板级** `testD285UnparsableJoinProducesWarning`（`JOIN 静默消失必须产出面板红字：SELECT t.id FROM order_entity t WHERE t.id = 1001`）← 产物级证明 |
+| M4 | `hasInlineSqlStructure` 去掉 `INLINE_ON` 判定 | **1 failed**：`fullJoin内联ON原样透传`（`FULL JOIN user_address ua`——**ON 整段消失**）← 证明「旧实现按空白 split 只取前两段」这个新发现的缺口真实存在 |
+
+### 9.5 计划册之外新发现并一并修的缺口
+
+1. **字符串版 join 的内联 ON 整段丢失（比缺 JOIN 更隐蔽）**。
+   `leftJoin("address t1 on t1.user_id = t.id")` 是 `MPJQueryWrapper`（`StringJoin`）的**真实签名**——
+   ON 写在与表名同一个字符串里。旧 `MpjQueryConverter.parseJoin` 无条件按空白 `split` 取 `parts[0]`/`parts[1]`，
+   于是 `on t1.user_id = t.id` **整段被丢弃**，渲染成 `LEFT JOIN address t1`（无 ON = 笛卡尔积）。
+   JOIN 明明在，肉眼极难发现。现按 `MpjJoinSupport` 形态 5 的口径（`(` / `{` / 独立 `on` 关键字）判定为
+   内联 SQL 整段透传。反向验证 M4 已证。
+2. **`isFlagArgument` 四份逐字重复**（`WrapperConverter` / `MpjLambdaConverter` / `UpdateJoinConverter` /
+   `LambdaUpdateConverter`，归一化后 body 长度 258、hash 完全相同）。本轮阴差阳错把第五份写进
+   `WrapperConverter`，造成同文件内一 `internal` 一 `private` 两个同名函数。已收敛为 `WrapperConverter.kt`
+   顶层 `internal fun`，四份私有副本全删（L117：同一语义不能一侧规则一侧枚举）。
+
+### 9.6 没做的事
+
+- **没跑全量**（`testShards`）——按要求只跑定向（`converter.*` + `ui.SqlPreviewService*Test` + 新增两类）
+- **没跑构建校验**（`verifyGate`/`verifyPlugin`/`buildPlugin`）——本改动未触 `build.gradle.kts` 依赖、
+  未动 `plugin.xml`、未引新平台 API（`build.gradle.kts` 只有临时的 sandboxContainer，提交前已还原）
+- **没做 runIde 真机点验**——产物级用例覆盖，GUI 走查留给主控/用户（§八划界）
+- **没动反向生成侧的 `joinMethod`**——它是 `when(type)` 全覆盖，`FULL -> fullJoin` 早已正确
+- **没给 `MpjLambdaQueryConverter` 加 join 留痕**——它没有任何 join 分支（`MPJ_LAMBDA_QUERY` 不支持联表），
+  收到 join 会走 `QueryWrapperParser` 的 `SILENT_MPJ_LAMBDA_QUERY` 白名单（只 `select/selectAll/selectIgnore`），
+  即会报出来，无需额外处理
+- **`union` / `fill` / `from` / `around` 仍未在字符串版实现**——只在白名单里保持「不静默」，属 §八明确不补全的范围
+

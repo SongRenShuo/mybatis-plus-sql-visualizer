@@ -132,20 +132,6 @@ object LambdaUpdateConverter : WrapperConverter {
         return "${call.methodName}($args)"
     }
 
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 模板（`setSql("a = " + x, ...)`），
-        // 不是布尔前缀——否则模板会被当 flag 吞掉，真正的模板位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
-
     /** M38.2：布尔前缀是否为 false 字面量（MP 运行时语义——condition=false 整个子句不拼接）。 */
     private fun isFalseFlag(args: List<WrapperArg>, hasFlag: Boolean): Boolean {
         if (!hasFlag) return false

@@ -59,9 +59,17 @@ object UpdateJoinConverter : WrapperConverter {
             .flatMap { parseSet(it, table, mainAlias, unparsedSets) }
 
         // 联表子句（渲染于 FROM 之后、SET 之前）；T-FS-04：project 透传至类名兜底推断
+        // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，UPDATE 会更新错行集合）
+        val joinFailures = mutableListOf<String>()
         val joins = chain.calls
             .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
-            .mapNotNull { MpjJoinSupport.parseJoin(it, mainAlias, project) }
+            .mapNotNull { call ->
+                if (isSkippedJoin(call)) return@mapNotNull null
+                MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
+                    joinFailures += joinFailureLabel(call)
+                    null
+                }
+            }
 
         // 条件部分：剔除 set/join/setAlias/last 后复用 Query 解析（columnPrefix=主别名注入；
         // 字符串列条件如 eq("t1.xxx", v) 原样透传，天然支持跨表条件）
@@ -85,7 +93,8 @@ object UpdateJoinConverter : WrapperConverter {
             tableAlias = mainAlias, joins = joins, unparsedSets = unparsedSets,
             rawTailParams = tailFragment?.params.orEmpty(),
             // D278 缺口 C：未识别方法名随之带出（联表 UPDATE 少条件同样静默产错 SQL）
-            unknownMethods = parsed.unknownMethods,
+            // D285：join 解析失败也进同一池（少一张表的 UPDATE 命中行数完全不可预期）
+            unknownMethods = parsed.unknownMethods + joinFailures,
         )
     }
 
@@ -186,20 +195,6 @@ object UpdateJoinConverter : WrapperConverter {
      */
     private fun withMainAliasIfUnqualified(column: ColumnRef, mainAlias: String): ColumnRef =
         if (column.tableAlias == null && !column.columnName.contains('.')) column.withTableAlias(mainAlias) else column
-
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 模板（`setApply("t.a = " + x, ...)`），
-        // 不是布尔前缀——否则模板会被当 flag 吞掉，真正的模板位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
 
     /** setSql 绑定参数渲染：字面量原样（raw），运行时值渲染为 `?`。 */
     private fun renderSetValue(value: SqlValue): String = when (value) {

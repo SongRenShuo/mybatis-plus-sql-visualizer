@@ -151,20 +151,27 @@ class QueryWrapperParser(
     /**
      * D278 缺口 D：**字符串版 MPJ 查询**（[WrapperType.MPJ_QUERY]）可静默的名字。
      *
-     * ⚠ 只有 [MpjQueryConverter] 真正剔除或渲染的四个：`select`（converter 收集）、
+     * ⚠ 只放 [MpjQueryConverter] 真正剔除或渲染的五个：`select`（converter 收集）、
      * `selectIgnore`（converter 剔除）、`selectAll`（字符串版即「全列」，parser 落 else 正确）、
-     * `leftJoin/innerJoin/rightJoin`（[MpjQueryConverter.JOIN_METHODS] 就这三个）。
+     * `leftJoin/innerJoin/rightJoin/fullJoin/join`（[MpjQueryConverter.JOIN_METHODS] 全集）。
      *
-     * `fullJoin` / `join` / `union` / `unionAll` / `fill` / `from` / `around` / `on` / `lambdaJoin` /
+     * **D284 变更**：上一版这里只有三个 join 名，`fullJoin` / `join` 一律不静默——那是对的判据
+     * （当时 converter 确实没有这两个实现），但代价是用户会看到红字而 SQL 里依然没有该 JOIN。
+     * 现在 `MpjQueryConverter.parseJoin` 补全了 `fullJoin`（→ `JoinType.FULL`）与自定义关键字
+     * `join`，白名单同步放行，红字随之消失。
+     *
+     * ⚠ **放行不等于「解析成功就不报」**：`parseJoin` 失败时由 converter 自己把
+     * `leftJoin(address t1)` 这类带实参原文的名字塞进 `unknownMethods`（D285），走的是与
+     * 本白名单**不同的通道**（converter 侧的失败留痕），不会因白名单放行而被吞掉。
+     *
+     * 其余名字（`union` / `unionAll` / `fill` / `from` / `around` / `on` / `lambdaJoin` /
      * `selectAs*` / `selectCollection` / `selectAssociation` / `selectFilter` / `selectSub` /
-     * `setAlias` / `setTableName` / `pageByMain` / `deleteAll` **一律不静默**——该 converter 没有
-     * 渲染实现（D278 前提 V4 实测：`fullJoin` 只在 lambda 侧有 `SILENT_MPJ_LAMBDA`/`JoinType.FULL`
-     * 实现，字符串侧 `MpjQueryConverter.parseJoin` 的 `when` 只有三个分支）。静默等于
-     * 「JOIN 从 SQL 消失而不报警」，正是缺口 D 要消灭的假阴性。
+     * `setAlias` / `setTableName` / `pageByMain` / `deleteAll`）**仍然一律不静默**——该 converter
+     * 没有这些渲染实现，静默等于「从 SQL 消失而不报警」。
      */
     private val SILENT_MPJ_QUERY: Set<String> = setOf(
         "select", "selectAll", "selectIgnore",
-        "leftJoin", "innerJoin", "rightJoin",
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join",
     )
 
     /**
