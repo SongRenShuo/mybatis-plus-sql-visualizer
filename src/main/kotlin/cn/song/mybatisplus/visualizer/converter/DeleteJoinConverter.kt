@@ -44,9 +44,17 @@ object DeleteJoinConverter : WrapperConverter {
 
         // 联表子句（渲染于 FROM 之后、WHERE 之前；deleteAll 的目标列表依赖 join 别名）
         // T-FS-04：project 透传至类名兜底推断
+        // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，DELETE 命中的行集合完全不可预期）
+        val joinFailures = mutableListOf<String>()
         val joins = chain.calls
             .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
-            .mapNotNull { MpjJoinSupport.parseJoin(it, mainAlias, project) }
+            .mapNotNull { call ->
+                if (isSkippedJoin(call)) return@mapNotNull null
+                MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
+                    joinFailures += joinFailureLabel(call)
+                    null
+                }
+            }
 
         // 删除目标表（delete/deleteAll 控制删除哪些表）
         val deleteTargets = parseDeleteTargets(chain, table, mainAlias, joins)
@@ -63,7 +71,8 @@ object DeleteJoinConverter : WrapperConverter {
         return DeleteStatement(
             table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins,
             // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
-            unknownMethods = parsed.unknownMethods,
+            // D285：join 解析失败也进同一池（少一张表的 DELETE 命中行数完全不可预期）
+            unknownMethods = parsed.unknownMethods + joinFailures,
         )
     }
 
