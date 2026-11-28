@@ -280,13 +280,21 @@ class QueryWrapperParser(
                     val predicate = call.args.firstOrNull { it is WrapperArg.PredicateArg } as? WrapperArg.PredicateArg
                     selectColumns += if (predicate != null) selectColumnsByPredicate(predicate) else emptyList()
                 }
-                "selectMax" -> selectColumns += parseAggregate(call, "MAX")
-                "selectSum" -> selectColumns += parseAggregate(call, "SUM")
-                "selectMin" -> selectColumns += parseAggregate(call, "MIN")
-                "selectAvg" -> selectColumns += parseAggregate(call, "AVG")
-                "selectLen" -> selectColumns += parseAggregate(call, "LENGTH")
-                "selectCount" -> selectColumns += parseAggregate(call, "COUNT")
-                "selectFunc" -> selectColumns += parseSelectFunc(call)
+                // D286：聚合列的实参还原不出列时**整列消失**（SELECT 列表少一列），
+                // 与原 SQL 的语义差是用户可见的（聚合值被换成别的列或全列），必须留痕。
+                // MPJ 的 `selectMax(Column)` 系列没有「空实参 = 全列」这类合法空语义——
+                // 它总是往 selectColumns 里加一条，加不进去就是丢。
+                "selectMax" -> selectColumns += parseAggregate(call, "MAX").also { noteIfEmpty(call, it) }
+                "selectSum" -> selectColumns += parseAggregate(call, "SUM").also { noteIfEmpty(call, it) }
+                "selectMin" -> selectColumns += parseAggregate(call, "MIN").also { noteIfEmpty(call, it) }
+                "selectAvg" -> selectColumns += parseAggregate(call, "AVG").also { noteIfEmpty(call, it) }
+                "selectLen" -> selectColumns += parseAggregate(call, "LENGTH").also { noteIfEmpty(call, it) }
+                "selectCount" -> selectColumns += parseAggregate(call, "COUNT").also { noteIfEmpty(call, it) }
+                // D286：selectFunc 的每条早退路径（第二参不是 func lambda / 枚举映射表外 /
+                // 枚举形态缺列 / 首参不是 SQL 模板 / 模板 %s 数多于 accept 列数）都是**这一列丢了**。
+                // 自定义 `BaseFuncEnum` 实现同样落在这里——那是合法 MPJ 用法，但静态还原不了，
+                // 预览里那一列确实不存在；留痕让用户知道「少了什么」而不是以为写漏了。
+                "selectFunc" -> selectColumns += parseSelectFunc(call).also { noteIfEmpty(call, it) }
                 "distinct" -> distinct = true
 
                 // ---------- 二元比较 ----------
@@ -343,9 +351,13 @@ class QueryWrapperParser(
                 "notExists" -> orPending = addConditionFlagged(conditions, parseExists(call, negated = true).flagged(analysis), orPending)
 
                 // ---------- 结构 ----------
-                "groupBy" -> groupBy += columnArgs(call)
+                // D286：GROUP BY 是**整条子句**——一个列都解析不出来时 GROUP BY 从 SQL 里消失，
+                // 而 SELECT 里的聚合列仍在，语义从「按 X 分组」变成「全表聚合」。这是静默丢内容，
+                // 必须留痕。`groupBy()` 无实参在 MP 里也不产生子句（`appendSqlSegments(GROUP_BY, ...)`
+                // 拿到空串会产出一条空的 group-by 段），同样归入「解析不出」，与 groupByStr 口径一致。
+                "groupBy" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
                 // groupByStr（MPJ 字符串版 groupBy，1.4.x 官方 API，T-M20-04）：字符串列原样（可含表别名）
-                "groupByStr" -> groupBy += columnArgs(call)
+                "groupByStr" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
                 "having" -> having = parseHaving(call) ?: run {
                     // D278 缺口 E：**识别但解析失败**要留痕。null 在此分支只有一种含义——
                     // 实参既不是可透传的非空字符串片段、也不是 NestedArg（或嵌套条件全空），
@@ -353,8 +365,11 @@ class QueryWrapperParser(
                     noteParseFailure(call)
                     null
                 }
-                "orderByAsc" -> orderBy += orderItems(call, asc = true)
-                "orderByDesc" -> orderBy += orderItems(call, asc = false)
+                // D286：排序项零产出 = 排序整条丢（`ORDER BY` 从 SQL 里消失）。注意
+                // `orderItems` 有**两条返回路径**（MPJ 别名形态 `orderByAsc("alias", col)` 早退、
+                // 普通形态走 columnArgs），两条都可能返回空，故判定放在**返回值**上而不是入参上。
+                "orderByAsc" -> orderBy += orderItems(call, asc = true).also { noteIfEmpty(call, it) }
+                "orderByDesc" -> orderBy += orderItems(call, asc = false).also { noteIfEmpty(call, it) }
                 // orderByStr（MPJ 字符串版 orderBy，T-M20-04）：字符串列原样、默认 ASC（MPJ 语义：orderByStr 恒升序）
                 "orderByStr" -> orderBy += orderByStrItems(call).also {
                     // D278 缺口 E：**一个 OrderByItem 都没解析出来**说明实参不是可用列
@@ -377,7 +392,10 @@ class QueryWrapperParser(
                     val asc = ascValue is SqlValue.Literal &&
                         (ascValue.unquoted == "true" || ascValue.unquoted == "false")
                     val columns = if (asc) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
-                    orderBy += orderItems(columns, if (asc) ascValue.unquoted == "true" else true)
+                    // D286：同 orderByAsc/Desc——零产出即排序整条丢
+                    orderBy += orderItems(columns, if (asc) ascValue.unquoted == "true" else true).also {
+                        noteIfEmpty(call, it)
+                    }
                 }
                 "last" -> limit = parseLimit(call) ?: run {
                     // D278 缺口 E：`last` 的 null 有两层含义，**只有一层该留痕**：
@@ -818,17 +836,36 @@ class QueryWrapperParser(
         columnArgs(call).map { OrderByItem(it, asc = true) }
 
     /**
-     * D278 缺口 E：记录「**已识别但解析失败**」的链方法。
+     * D278 缺口 E + D286：记录「**已识别但解析失败**」的链方法。
      *
      * 与 [unknownMethodNames] 同池（面板同一条红字）——对用户而言「这个方法没解析出来」的后果
      * 完全一样：SQL 里少了它本该贡献的那部分。区别只在归因：else 分支是「不认识这个名字」，
      * 本函数是「认识名字但实参形态还原不了」。
      *
-     * 只由**已确认 null 即失败**的分支调用（`last` 非 limit 文本 / `having` / `orderByStr`）；
-     * 返回 null 属正确空语义的分支（`select()` 无参、`in(空集合)` 等）**不得**调用。
+     * 只由**已确认空产出即失败**的分支调用。返回空属正确空语义的分支
+     * （`select()` 无参 = 全列、`in(空集合)` = 命中零行、`select(Class, predicate)` 过滤出零列
+     * = `select(i -> false)` 语义）**不得**调用。
+     *
+     * 已接入：`last`（非 limit 文本）/ `having` / `orderByStr`（D278），
+     * `groupBy` / `groupByStr` / `orderByAsc` / `orderByDesc` / `orderBy` /
+     * `selectMax|Sum|Min|Avg|Len|Count` / `selectFunc`（D286）。
      */
     private fun noteParseFailure(call: WrapperCall) {
         unknownMethodNames += call.methodName
+    }
+
+    /**
+     * D286：`when` 分支的**统一零产出判据**——赋值函数返回空集合即「这一项真的丢了」。
+     *
+     * 抽出来是因为结构分支（groupBy / orderBy* / select*）的形态完全一致：分支只管调赋值函数、
+     * 把结果并进目标列表，实际是否产出只体现在返回值上。把判据挂在返回值上（而不是入参形态上）
+     * 才能覆盖赋值函数内部的所有早退路径——`orderItems` 的别名形态早退、`parseSelectFunc` 的
+     * 五条 `return emptyList()` 都在这里被一次兜住。
+     *
+     * ⚠ 不要用它判 `select` 分支：`select()` 无实参返回空是**合法全列语义**，不是失败。
+     */
+    private fun noteIfEmpty(call: WrapperCall, produced: Collection<*>) {
+        if (produced.isEmpty()) noteParseFailure(call)
     }
 
     /**
