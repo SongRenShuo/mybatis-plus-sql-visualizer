@@ -180,7 +180,8 @@ assertTrue("所有 wrapper 声明行都应有链锚点，缺失=${declLines - ch
 
 ### 8.7 提交
 
-- 提交 hash / 主题见 §8.8（落账时补）。
+- `c797fdb44` — `test(gutter): D279 锚点普查改按 PSI 取声明行，不再写死 demo 行号`
+  （分支 `t-d279-anchor-drift`，含本计划册 §八 实施记录；2 files changed, 242 insertions(+), 4 deletions(-)）
 
 ### 8.8 复跑口径
 
