@@ -48,6 +48,18 @@
 
 > **对侦察结论「撞名会渲染成错误条件」的修正**：侦察担心 `select`/`last`/`apply` 撞名会导致工具调用被渲染成列/片段。P6 实测该形态下不成立（qualifier 不同即可区分）。但**若工具方法被调用在 wrapper 自身（`w.last(...)` 形式）**，风险仍在——这属待验证前提 V9。
 
+> **R7 的断言口径错了（车道 C 实施期实测推翻，我认的错）**：我最初写「R7 期望 `[eq, ne]`」是把两个语义层混在一起看了。`and(x -> {...})` 的块内条件按既有契约落在 `and` 的 `NestedArg` 里，**外层链只有 `[eq, and]`**——证据是同族既有用例 `WrapperLocatorTest.testAndOrNestedLambda:152` 断言外层为 `["eq","and","orderByAsc"]`。所以：
+> - 修复前的真实读数不是「块内 `ne` 丢了」，而是 `NestedArg` 里 `[ne, trim]`——**`ne` 本来就在，`trim` 才是脏项**。
+> - 真实缺陷是**一个方向的**：非 wrapper 调用被无差别收进链（`trim`），撞上 `select`/`last`/`apply` 这类 MP 条件名时会真的渲染成列/片段。
+> - 修正后 R7 改为断言「摊平后的有效条件集 + 最终 SQL」，并新增 R12b 钉住「撞名工具调用不得进链」。
+> 这条属于「计划前提被实测推翻」的第四例（前三例：L9 影响面、撞名形态、`selectJoinList` 锚点契约）。
+
+> **⚠ 与 `t-hiddenbug-perf-scan` 的 `9241e0430` 重叠（合并必读）**：该分支上有个早于本轮的同处修复——「and/or 块体 lambda 内嵌套调用泄漏进外层链」，做法是给块体收集补「最近外围 lambda 归属 + 只取链尾」双过滤。**它不在 master 上**，所以车道 C 是基于 master 旧版（无差别收集）实施的。
+> 核实结论：**C 的新实现已等价覆盖那两条过滤**（`collectBlockBodyCalls` 里 `child is PsiLambdaExpression -> Unit` 跳过嵌套、`isChainTail` 只取链尾），但语义来源不同——C 是「按形参筛选」的副产品，`9241e0430` 是「按 lambda 归属筛选」的主目标。
+> **合并注意事项**：两者不可叠加。若日后把 `t-hiddenbug-perf-scan` 合进来，需以 C 的实现为准并补跑 `9241e0430` 自带的回归用例；若该分支的用例在 C 分支上不绿，说明有 C 未覆盖的形态，必须补。
+
+
+
 ### 三条最有价值的判据
 
 1. **P3 绿 = 类型不是门槛**。形参写 `Wrapper<T>` 与写 `LambdaQueryWrapper<T>` 结果一致，说明失败与「声明类型认不出」无关，纯粹是**调用形态**没被跟进。这条把本缺陷与 D256 彻底分开。
@@ -232,22 +244,23 @@ R7 实测 `[eq, and]`——块内 `ne` 丢了、`and` 只剩空壳。当前实�
 
 | 入口 | 机制 | 初始判断 | 实施时确认 |
 |---|---|---|---|
-| `expandHelperCalls` | 实参型 helper 单层 | 必须改（修 1） | 待实施 |
-| `expandFactoryCalls` / `findFactoryReturnChain` | initializer 工厂链 | 必须改（修 2） | 待实施 |
-| `resolveFactoryArgumentChain` | 工厂方法参数链递归 | 已有递归（`expandFactoryCalls` 自调），但同样无深度/环防护 | 待核查 |
-| `filterCallsToAnchorSegment` | 重新赋值分段 | 必须改（修 3） | 待实施 |
-| `QueryWrapperParser` 未知方法分支（`:252`） | 解析层静默丢弃 | 必须改（修 5，只加可见性） | 待实施 |
-| `isWrapperFactoryCall` | 工厂调用判定 | 不含工具方法 → R5 伪条件来源 | 修 4 的门 |
-| `collectExtendingChain` | 链式延续收集 | P1 绿，天然正确 | 待回归确认 |
-| `resolveNestedLambda` 块体分支（`ArgResolver.kt:181-185`） | 无差别全收 | **实测已红**（`[eq, and]`，内层 `ne` 丢失） | 必须改 |
-| `WrapperAnchorDetector` 锚点集合 | gutter 图标 | 锚点侧**完全不调 `buildChain`**（只调 `detectWrapperTypeDeep`/`isWrapperVariable`/`isMpjJoinConsumerCall`），所以「只改 `buildChain`」时天然不受影响。**但 join 消费族锚点契约已是「变量声明 + 调用行」2~3 枚**（`ab6c7110a` 翻转过），不再是我初稿写的 1 枚 | 待确认：只要不碰锚点侧即无风险 |
-| `SqlPreviewService` 批量路径 | 批量模板 | 不共用本逻辑 | V2 已核实：`BATCH_OPERATIONS` 是闭集映射，`buildQuery` 不在其中 |
-| `ArgResolver.toWrapperCall` | 单个调用 → 条件 | 收到非条件方法会静默降级 | 修 4 |
-| `ExpressionEvaluator` 三元/方法调用（`:50`、`:202-214`） | 值级降级为 `?` | 本轮不改（改值不影响「少条件」主诉） | 登记为已知 |
-| if 分支去重（`WrapperLocator.kt:1116-1122`） | 同 if 只留首个 | 同分支多调用被误杀 | 修 6 |
-| 多个 return（`WrapperLocator.kt:1621`） | 只取第一个 | 分支 return 丢失 | 修 6 |
-| Kotlin 侧（`KtWrapperDetector`） | .kt 文件 | `locateWithTable` 对 kt 直接 return null（`:81-82`） | **必须说明「Kotlin 不在本次范围」** |
-| xbatis / EasyQuery / JPA / Querydsl / MDS | 各自链模型 | 不共用本逻辑 | **必须说明范围外** |
+| `expandHelperCalls` | 实参型 helper 单层 | 必须改（修 1） | **已修**（车道 A）：递归 + 深度 5 + `PsiMethod` 身份 visited 门 + 别名追踪 |
+| `expandFactoryCalls` / `findFactoryReturnChain` | initializer 工厂链 | 必须改（修 2） | **已修**（车道 A）：多 return + 裸变量 return + 深度/环防护 |
+| `resolveFactoryArgumentChain` | 工厂方法参数链递归 | 已有递归（`expandFactoryCalls` 自调），但同样无深度/环防护 | **已收口**（车道 A）：depth+1 与 visited 透传给 `expandFactoryCalls` |
+| `filterCallsToAnchorSegment` | 重新赋值分段 | 必须改（修 3） | **已修**（车道 A）：自引用赋值不切段 + `ChainCallEntry.orderOffset` 逻辑坐标 |
+| `QueryWrapperParser` 未知方法分支（`:252`） | 解析层静默丢弃 | 必须改（修 5，只加可见性） | **未修**（范围外，其他车道）。P5/R13 实测现状：`statusEq` 方法体内的 `eq` 已能落条件，故该形态不丢 |
+| `isWrapperFactoryCall` | 工厂调用判定 | 不含工具方法 → R5 伪条件来源 | **未改**（按硬约束 2）。R5 改由 修 4 的 `isPseudoConditionCall` 在收集侧剔除 |
+| `collectExtendingChain` | 链式延续收集 | P1 绿，天然正确 | **未改**，回归确认仍绿（P1 `testReproHelperInternalChainedCall` PASS） |
+| `resolveNestedLambda` 块体分支（`ArgResolver.kt:181-185`） | 无差别全收 | **实测已红**（`[eq, and]`，内层 `ne` 丢失） | **未修**（`ArgResolver.kt` 属其他车道）。R7 仍红，实测读数不变 |
+| `WrapperAnchorDetector` 锚点集合 | gutter 图标 | 锚点侧完全不调 `buildChain` | **未动**（一行未改）；`CustomWrapperServicePreviewTest` 6 例全绿 |
+| `SqlPreviewService` 批量路径 | 批量模板 | 不共用本逻辑 | **未动**（范围外）。修 0 的「无 WHERE 拦截」未做 |
+| `ArgResolver.toWrapperCall` | 单个调用 → 条件 | 收到非条件方法会静默降级 | **未改**（其他车道）。修 4 已在收集侧拦住伪条件，`toWrapperCall` 不再收到 `buildQuery` |
+| `ExpressionEvaluator` 三元/方法调用（`:50`、`:202-214`） | 值级降级为 `?` | 本轮不改 | **未改**，登记为已知 |
+| if 分支去重（`WrapperLocator.kt:1116-1122`） | 同 if 只留首个 | 同分支多调用被误杀 | **已修**（车道 A）：`dedupeIfBranches` 按锚点分支选 + 同分支全留 |
+| 多个 return（`WrapperLocator.kt:1621`） | 只取第一个 | 分支 return 丢失 | **部分修**（车道 A）：全收 + 文本不一致即放弃；「按锚点可达性选分支」未做 |
+| Kotlin 侧（`KtWrapperDetector`） | .kt 文件 | `locateWithTable` 对 kt 直接 return null | **不在本次范围**（未改，`WrapperLocator.kt:81-82` 原样） |
+| xbatis / EasyQuery / JPA / Querydsl / MDS | 各自链模型 | 不共用本逻辑 | **范围外**（未改） |
+
 
 ## 六之二、破损风险清单（改这个文件会影响谁）
 
@@ -320,6 +333,22 @@ R7 实测 `[eq, and]`——块内 `ne` 丢了、`and` 只剩空壳。当前实�
 
 ## 七、实施顺序建议（风险从低到高）
 
+> **交付纪律（用户 2026-11-27 明确要求）**：本轮所有实施成果**不得合并到 master**。
+> 三条车道分支 `t-d264-a` / `t-d264-b` / `t-d264-c` 各自独立提交，收口验证在
+> 集成分支 `t-d264-integrate` 上进行（仅验合并可行性，不落地 master）。
+> **文档与测试可以进 master**（用户确认），实施代码不进。
+> 分支文件归属：A 独占 `WrapperLocator.kt`；B 独占 `BatchOperationConverter` +
+> `QueryWrapperParser` + `model/` + `SqlPreviewService`；C 独占 `ArgResolver.kt`。
+
+> **`WrapperChain` 加字段的撞车面（实施前必读）**：全仓 `WrapperChain(...)` 构造点共 **192 处**
+> （`grep -rn "WrapperChain(" src/` 计数），main 侧至少 11 处用位置参数构造
+> （`DeleteJoinConverter:60`、`LambdaUpdateConverter:42`、`MpjLambdaConverter:93`、
+> `MpjQueryConverter:46`、`UpdateJoinConverter:73`、`XbatisConverter:66`、
+> `ArgResolver:174/190`、`KtWrapperDetector:86/98`、`WrapperLocator:517`）。
+> 它是 `data class`，`equals`/`copy`/`componentN` 被全仓依赖。**加字段必须带默认值且置于参数列表末尾**；
+> 更优先的做法是**不动它**——修 5 的 `unknownMethods` 若能通过 `PreviewResult` 或
+> `SqlPreviewService` 侧独立扫描透出，就不必碰这个模型。
+
 1. **修 0 先行**（批量兜底拦截）：消除「无 WHERE 错误 SQL」这个最坏面。R10 已实测证明该产物存在。
 2. **修 4**（伪条件守卫）：独立、风险低，消除「工具方法名被当条件」。
 3. **修 5**（解析层可见性）：只加 `unknownMethods` 与红字提示，不改条件条数，`QueryWrapperParserTest.未知方法_安全忽略` 应保持绿。用户能立刻看到「少了什么」，也给我们取证线索。
@@ -366,7 +395,299 @@ R7 实测 `[eq, and]`——块内 `ne` 丢了、`and` 只剩空壳。当前实�
 
 ### 修复阶段
 
-（待实施后回填：每步的定向读数、转绿情况、反向验证结果、以及 §六 排查表的逐条结论。）
+#### 车道 C：修 7（L11 / R7）嵌套 lambda 代码块体收集 —— 已完成
+
+范围：只改 `psi/ArgResolver.kt` 的 `resolveNestedLambda`（未动 `WrapperLocator.kt` /
+`BatchOperationConverter.kt` / `QueryWrapperParser.kt` / `SqlPreviewService.kt`；
+`collectCallChain` / `collectChainFromInitializer` / `toWrapperCall` 对外语义未变）。
+
+**实测推翻的一条计划前提（重要，影响 R7 的验收口径）**
+
+计划 §三修 7 与 §二 L11 都写「块内 `x.ne(...)` 的语义没落成条件，实测只剩 `[eq, and]`」。
+实施前用临时探针逐层 dump 证明**这条不成立**：
+
+| 层 | 实测（修复前） |
+|---|---|
+| 外层链 | `[eq, and]` —— `and` 是分组调用，块内条件按设计在它的 `NestedArg` 里 |
+| `and` 的嵌套链 | `[ne, trim]` —— **`ne` 已经在，`trim` 是混进来的脏项** |
+| 解析产物 | `Group(AND, [Simple(status <> 1, op=<>)])` —— `ne` **确实**落成了条件 |
+| SQL 产物 | `WHERE id = 1 AND (status <> 1)` —— 条件完整 |
+
+结论：R7 的 `[eq, and]` 不是「`ne` 丢失」，而是**外层链按设计不含嵌套条件**（同族契约见
+`WrapperLocatorTest.testAndOrNestedLambda:124` 期望外层 `[eq, and, orderByAsc]`）——
+R7 原断言 `callsAtConsumer().containsAll(["eq","ne"])` **测错了层**，永远不可能在外层链上成立。
+真实缺陷只有一半：**非 wrapper 调用被无差别收进嵌套链**。
+
+**修法（§性能硬约束 P1~P7 逐条落地）**
+
+1. 单遍 PSI 子节点遍历 `collectBlockBodyCalls`，边遍历边筛，不做「全量收集 → 逐个 resolve → 过滤」（P1）。
+2. 零成本语法前门 `isParamReference`：qualifier 必须是**裸** `PsiReferenceExpression`
+   （带 `this.`/`holder.` 的引用直接否，**不 resolve**），且 `referenceName` 命中本 lambda 形参名
+   或直接别名（**字符串比较**，无索引查询）；不命中即返回，**不触发任何 resolve**（P1）。
+   效果：`trim()`（无 qualifier）与 `log.info(...)`（名字 `log` 非形参）零 resolve 被挡。
+3. resolve 结论按形参名缓存 `HashMap<String, Boolean>`，同一 lambda 内一个名字最多 resolve 一次（P2）。
+4. 深度防护 `NESTED_LAMBDA_MAX_DEPTH = 5` 在遍历入口先判（`lambdaAncestorDepth`），
+   **早于任何 resolve**；超限直接返回空嵌套链（P4）。
+5. 遍历时**整棵跳过嵌套 lambda 子树**（其条件由 `resolveNestedLambda` 递归为独立 `NestedArg`），
+   避免重复解析与重复计条件（P4）。
+6. 未新增 `ReferencesSearch`（P5）。只取链尾再 `collectCallChain` 回溯整链，链中段不重复计。
+7. 形参直接别名（`Wrapper t = x;`）为纯语法判定（右值是裸引用且名命中形参名），不入 resolve 热路径。
+
+**定向读数**
+
+| 项 | 修复前 | 修复后 |
+|---|---|---|
+| R7 摊平后方法名 | `[eq, and, ne, trim]`（trim 在外层链**和**嵌套链各一份） | `[eq, and, ne]`（trim 不在任何层） |
+| R7 SQL 产物 | `WHERE id = 1 AND (status <> 1)` | `WHERE id = 1 AND (status <> 1)`（不变，本就完整） |
+| 撞名形态 `select("status")` | 进链 → 被当列选择渲染 | 不进链（语法前门挡掉） |
+| `WrapperLocatorTest` | 31 例 0 失败 | 31 例 0 失败 |
+| `SqlPreviewSpecMatrixTest` | 50 例 0 失败 | 50 例 0 失败 |
+| `WrapperToolClassReproTest` | 16 例 9 失败 | 17 例 8 失败（R7 转绿；新增 12b 绿；剩 8 例属车道 A/B 范围） |
+
+整类耗时（同机跑两遍取第二遍，`-Pkotlin.compiler.execution.strategy=in-process`）：
+
+| 类 | 修复前 | 修复后 |
+|---|---|---|
+| `WrapperToolClassReproTest` | 10.594s / 16 例 | 10.278s / 17 例 |
+| `SqlPreviewSpecMatrixTest` | 8.801s / 50 例 | 9.398s / 50 例 |
+| `WrapperLocatorTest` | —（未单记） | 5.182s / 31 例 |
+
+耗时差（+0.6s，同批 98 例整体口径）在噪声量级：断言类本身不触发新的 resolve，
+新增护栏用例只是多跑一次既有链路；后续如需严格证明，可用 `WrapperLocator` 的
+resolve 计数插桩对比，但本轮未做（无现成装置，见 §六之二「性能红线现状」）。
+
+**反向验证（两次，各自贴读数）**
+
+1. 恢复无差别收集 → 临时哨兵 `nested=[ne, trim, like]`，断言 `[ne, like]` **变红**；
+   还原修复后 `nested=[ne, like]` **转绿**。
+2. 恢复无差别收集 → `WrapperToolClassReproTest` 17 例 **10 失败**（R7 与新增 12b 同时变红）：
+   - `testReproNestedLambdaBlockWithHelperCall`：`[eq, and, ne, trim]`，断言 trim 不在链上 → 红
+   - `testReproNestedLambdaBlockCallCollidingWithMpMethod`：`[eq, and, ne, select]` → 红
+   还原修复后回到 17 例 8 失败（且 8 例全是车道 A/B 范围的跨方法形态）。
+
+**新增护栏用例（放在 `WrapperToolClassReproTest`，无临时探针残留）**
+
+- `testReproNestedLambdaBlockWithHelperCall`（改写口径）：摊平嵌套链后断言、并断言 SQL 含 `status <> 1`。
+  配套新增 `flattenedCallsAtConsumer()` / `flatten()` 装置——只看外层链测不出块体收集完整性。
+- `testReproNestedLambdaBlockCallCollidingWithMpMethod`（新增）：块内非 wrapper 调用撞 MP 条件方法名
+  `select("status")`——这是无差别收集**最坏**的一面（被误收的调用真的被渲染成列），修复前必红。
+
+**同类排查表（§六）本车道条目结论**
+
+| 入口 | 结论 |
+|---|---|
+| `resolveNestedLambda` 块体分支 | **已修**（本次） |
+| `collectCallChain` / `collectChainFromInitializer` / `toWrapperCall` | **必须不改**（被 `WrapperLocator` 共用），本次确未改 |
+| `WrapperLocator` / `BatchOperationConverter` / `QueryWrapperParser` / `SqlPreviewService` | 车道 A/B 独占，本车道**未触碰** |
+#### 车道 A（D264-A，分支 `t-d264-a`，基线 `d857d066a`，提交 `f058c285a`）
+
+范围：只改 `psi/WrapperLocator.kt`（+ `WrapperToolClassReproTest` 加一条护栏用例）。实施 修 1/2/3/4/6。
+
+| # | 落地内容 | 关键实现 |
+|---|---|---|
+| 修 1 | `expandHelperCalls` 递归化 | 新增 `WRAPPER_CROSS_METHOD_MAX_DEPTH = 5`（独立常量）；`collectWrapperFlow` 用 `visitedMethods: MutableSet<PsiMethod>` + `if (!visitedMethods.add(method)) return` 作门，**先判深度上限再 resolve**；`directAliasesOf` 追 `target = w` 直接别名（只一层）；去重键 `Triple(containingFile, startOffset, endOffset)` |
+| 修 2 | 返回值形态 | `findFactoryReturnChain` 改多 return + `collectReturnChain` 支持 `return q` 裸变量（`ReferencesSearch` 仅此形态触发）；多 return 按方法名序列比对，不一致即放弃；排除嵌套 lambda/内部类 return；`isWrapperReturningToolCall` 按**返回类型**认伪工厂链首（R6）；`expandFactoryCalls`/`resolveFactoryArgumentChain` 补 depth+visited |
+| 修 3 | 自引用不切段 | `assignmentRhsReferences` 只放行 RHS 引用 LHS 同一变量的赋值；新增 `ChainCallEntry(call, orderOffset, subOrder, path)`，分段一律用 `orderOffset`（锚点文件逻辑坐标），不再拿 helper 文件 `textRange` 与调用方 assignmentOffsets 比大小 |
+| 修 4 | 伪条件守卫 | `isPseudoConditionCall`：不在 `CONDITION_CHAIN_METHOD_NAMES` / `JOIN_CHAIN_METHOD_NAMES` / `wrapperFactoryMethodNames` / `MPJ_STRUCTURE_METHOD_NAMES`，且 qualifier 类型不是 Wrapper → 剔除 + `LOG.debug` 留痕 |
+| 修 6 | if 分支 | `dedupeIfBranches` 改为按锚点所在分支选，同分支多调用全保留；锚点不在该 if 内沿用源码序第一分支旧口径 |
+
+定向读数（5 类 78 例，`--tests` 定向，不 clean 不 --stop）：
+
+| 类 | 修复前 | 修复后 |
+|---|---|---|
+| `WrapperToolClassReproTest` | 16 例 9 红 | 17 例 1 红（新增护栏 1 例绿） |
+| `WrapperLocatorTest` | 31 例 0 红 | 31 例 0 红 |
+| `WrapperTypeSuperChainTest` | 9 例 0 红 | 9 例 0 红 |
+| `CustomWrapperServicePreviewTest` | 6 例 0 红 | 6 例 0 红 |
+| `PreviewStmtTypeScopeTest` | 15 例 0 红 | 15 例 0 红 |
+
+车道 A 范围内转绿：**R1**（`testReproNestedHelperTwoLevels`）、**R2**（`testReproHelperDelegatesToAnotherAndReturns`）、**R3**（`testReproHelperLocalAlias`）、**R4**（`testReproHelperReturnsWrapperAndReassigned`）、**R5**（`testReproHelperBuildsAndReturnsWrapper`）、**R6**（`testReproHelperResultConsumedInline`）、**R8**（`testReproOrderDependenceProbe`）、**R10**（`testReproBareVariableReturnProducesConditionlessSql`）。
+
+**未修（不在车道 A 范围）**：R7 `testReproNestedLambdaBlockWithHelperCall`（实测 `[eq, and]`，内层 `ne` 丢）——根因在 `ArgResolver.resolveNestedLambda` 的代码块分支（`ArgResolver.kt:181-185`），属修 7 / 其他车道。
+
+反向验证（两次读数）：
+
+| 关闭的分支 | 结果 |
+|---|---|
+| 修 3 自引用放行（`assignmentOffsets` 不过滤 selfRef） | `testReproHelperReturnsWrapperAndReassigned` + `testReproOrderDependenceProbe` + R7 变红（17 例 3 红） |
+| 修 1 递归分支 ②（`argIndex = -1`） | `testReproNestedHelperTwoLevels` + `testReproHelperDelegatesToAnotherAndReturns` + R7 变红（17 例 3 红） |
+
+两处关掉后均恢复原状并复跑全绿（除 R7）。
+
+性能实测（同机连续两遍，取第二遍；`--rerun-tasks` 保证真跑）：
+
+| 类 | 修复前（基线 `d857d066a`） | 修复后 | 变化 |
+|---|---|---|---|
+| `WrapperLocatorTest`（31 例） | 6.627 s | 4.959 s | **-25%** |
+| `WrapperToolClassReproTest`（17 例） | 15.275 s（含 9 条红例的失败路径） | 13.098 s | **-14%** |
+
+性能口径说明：
+- 递归只落在 `buildChain` 预览路径；`expandHelperCalls` / `collectWrapperFlow` / `expandFactoryCalls` / `findFactoryReturnChain` / `isWrapperReturningToolCall` **全部 private**，`isWrapperVariable` / `detectWrapperTypeDeep` / `WrapperAnchorDetector` 一行未动。
+- `visitedMethods` 的 `add()` 返回值直接当门，方法体遍历次数上界 = 不同方法数；深度上限在 `resolveMethod()` **之前**判。
+- 未新增 `ReferencesSearch` 调用点：`collectReturnChain` 的裸变量分支复用了「变量引用扫描」，仅在 `return q` 形态下触发（原实现在该形态下走的是空链，本来就无产出）。
+
+互递归护栏：新增 `testReproMutualRecursionTerminates`（`a(){w.ne();b(w);} b(){w.isNotNull();a(w);}`），实测 **PASS / 0.218 s**——无防护会栈溢出，有 visited 门后有限步终止。
+
+已知未覆盖（本车道范围外，需其他车道或后续批次）：
+- 修 0（批量兜底拦截，`SqlPreviewService` / `BatchOperationConverter`）
+- 修 5（`QueryWrapperParser` 未知方法可见性）
+- 修 7（`ArgResolver` 嵌套 lambda 代码块体）
+- `WrapperCache` 失效维度加 helper 文件（`WrapperCache.kt:76`）
+- 入口识别四处对齐（`isChainHeadCall` / `isSqlCandidate` / `initializerHeadIsWrapper` / `hasWrapperArgument`）——按 §七 的提醒，本轮未做修 2 的入口侧扩展即不动这四处
+- L15 多 return「按锚点/调用点可达性选」只做到「文本不一致即放弃」，分支标注未做
+
+#### 车道 B（修 0 + 修 5，分支 `t-d264-b`，基线 `d857d066a`）
+
+只改四个文件范围内：`psi/BatchOperationConverter.kt`、`converter/QueryWrapperParser.kt`、
+`model/SelectStatement.kt`（`WrapperChain` **未动**）、`ui/SqlPreviewService.kt`。
+
+**修 0（批量兜底拦截 + wrapper 路径零条件守卫）**
+
+| 项 | 落点 | 判据 | 成本 |
+|---|---|---|---|
+| 批量模板拒绝 | `BatchOperationConverter.isWrapperArgumentUnsupportedBatch`（`convert` 注册表命中后即 return null） | 方法名在 `BATCH_OPERATIONS` ∧ 非 join 族 ∧ 实参有 `WrapperLocator.detectWrapperTypeDeep(expr.type) != null` | 类型级；`detectWrapperTypeDeep` 的名字前门 + 父链类级缓存；**无 `ReferencesSearch`** |
+| 预览提示 | `SqlPreviewService.preview` 批量分支前 | 同一判据（单一来源） | 同上，每次预览只对一个调用做（≤实参数个）类型文本判定 |
+| wrapper 路径零条件 | `SqlPreviewService.preview` 的 `else -> ConverterRegistry.convert(...)` 之后 | `SelectStatement.conditions.isEmpty() && unknownMethods.isNotEmpty()` | 纯字段读取 |
+
+产物对照（R10 形态，`SELECT id, status, device_name FROM device_info_entity`）：
+
+- 修复前：批量模板接手 → `SELECT id, status, device_name FROM device_info_entity`（**无 WHERE、无提示**）。
+- 修复后：`sql = ""` + warning
+  「⚠ 检测到 Wrapper 实参，但无法解析其条件链：selectList(...) 的过滤条件（含工具类/跨方法追加的条件）静态不可得。为避免输出**缺少 WHERE 的错误 SQL**，此处不提供批量模板预览。」
+
+**修 5（解析层未知方法可见化）**
+
+- `QueryWrapperParser.parseInternal` 的 `when` 补 `else` 分支：`unknownMethodNames += call.methodName`
+  （`LinkedHashSet` 去重；`SILENT_METHOD_NAMES` 白名单排除 MPJ 类型互转/结构方法与写族 set 方法，
+  避免噪音）。**每个未识别调用一次集合 add，不额外遍历调用列表。**
+- 透出通道：`SelectStatement.unknownMethods: List<String> = emptyList()`（**末尾参数 + 默认值**，
+  既有 main 17 / test 93 个构造点零改动；`WrapperChain` 的 data class 契约完全未动）。
+- 渲染：`SqlPreviewService.buildWarning` 增加与 `unparsedSets` 同款的红字：
+  「⚠ [预览] 有 N 个链方法无法静态解析，其条件未出现在 SQL 中：`statusEq`」
+- 条件条数**未改**：`QueryWrapperParserTest.未知方法_安全忽略` 保持绿（仅补一条 `unknownMethods` 断言）。
+
+**契约翻转（1 处，已登记）**
+
+`BatchOperationJoinGuardTest.testSelectListWithKnownWrapperStillProducesSql`（原断言「selectList
+不受守卫影响 → 产全列查询」）改为 `testSelectListWithKnownWrapperIsRejectedByBatchTemplate`
+（断言 null）。理由：那条断言固化的正是本次要消除的最坏面——批量模板产出无 WHERE 全列 SQL。
+另补两条：内联 `new` 形态同样拒绝、非 Wrapper 实参（`Object`）仍走批量模板（正向回归）。
+
+**未做（按范围划归其他车道）**
+
+- 跨方法展开（修 1/2/3/7）：`WrapperLocator.kt` / `ArgResolver.kt` 属车道 A/C，本轮未改。
+  因此 R1/R2/R3/R4/R5/R6/R7/R8/R11 九条 REPRO 仍红（它们断言的是「条件被收集到链上」，
+  属收集层）；本轮只保证它们**不再产出静默错误 SQL**。
+- `WrapperChain` 未加字段（192 个构造点 + 车道 A 在 `WrapperLocator:517` 同点构造，撞车面过大）。
+
+**反向验证（两次，均贴读数）**
+
+修 0：在 `isWrapperArgumentUnsupportedBatch` 首行插 `if (true) return false`（RED PROBE）：
+
+```
+BatchOperationJoinGuardTest > testSelectListWithKnownWrapperIsRejectedByBatchTemplate FAILED
+BatchOperationJoinGuardTest > testSelectListWithInlineNewWrapperIsRejectedByBatchTemplate FAILED
+SqlPreviewServicePreviewTest > testD264WrapperArgButChainUnresolvedRefusesBatchTemplate FAILED
+    ComparisonFailure: SQL 必须为空（拒绝产出） expected:<[]> but was:<[SELECT id, status, device_name
+    FROM device_info_entity]>
+```
+
+第三条即 **R10 的原始产物被原样复现**（`SELECT id, status, device_name FROM device_info_entity`，
+无 WHERE），证明该断言真的钉住了这个最坏面；还原后三例复绿。
+
+修 5：把 `else` 分支改成 `if (false && …) unknownMethodNames += …`（RED PROBE）：
+
+```
+QueryWrapperParserTest > 未知方法_安全忽略 FAILED
+QueryWrapperParserTest > 修5_未知方法名去重收集且不改条件条数 FAILED
+SqlPreviewServicePreviewTest > testD264UnknownChainMethodSurfacesInWarning FAILED
+SqlPreviewServicePreviewTest > testD264ConditionlessChainWithUnknownMethodRefusesPreview FAILED
+50 tests completed, 4 failed
+```
+
+正好是「可见性」这一面的四条，其余 46 条不受影响；还原后全绿。
+
+**反向验证复现（第 2 轮实测，独立确认上面两次读数）**
+
+修 0 的 RED PROBE 重跑一次，`29 tests completed, 3 failed`：
+
+```
+BatchOperationJoinGuardTest > testSelectListWithKnownWrapperIsRejectedByBatchTemplate FAILED (…:148)
+SqlPreviewServicePreviewTest > testD264WrapperArgButChainUnresolvedRefusesBatchTemplate FAILED (…:604)
+    ComparisonFailure: SQL 必须为空（拒绝产出）
+      expected:<[]> but was:<[SELECT id, status, device_name
+    FROM device_info_entity]>
+```
+
+第二行即 R10 原始产物逐字复现；探针已移除（`grep "RED PROBE"` 为 0 处），工作树干净。
+
+**收尾复跑未取得读数（如实登记，不当作绿）**
+
+还原探针后的最后一轮同命令复跑，`77 tests completed, 38 failed`，但失败全部由
+`com.intellij.util.indexing.StorageException` / `java.io.EOFException` 触发，随后
+`NoSuchFileException: build/test-results/test/binary/in-progress-results-generic.bin`——
+是另一路会话在同一 build 目录并发跑测试把索引/结果文件踩坏，不是断言失败。
+同机无并发压力的那一轮（四类 77 例 / 0 失败 / `BUILD SUCCESSFUL`）是权威读数；
+**本车道结论以那一轮为准，最后一轮交回收口阶段在无并发条件下复跑**。
+
+**复查修正（第 2 轮，`9f98d7d9e`）：静默白名单漏了 MPJ 逻辑删除控制与 `on`**
+
+修 5 首版的 `SILENT_METHOD_NAMES` 只枚举了「类型互转 / 列结构 / 联表 / 写族 set」，漏掉两类
+**语义已知但不在解析器分派表里**的方法，会把正常预览挂在红字下：
+
+| 遗漏 | 为什么会进 else | 误报后果 |
+|---|---|---|
+| `disableLogicDel` / `enableLogicDel` / `disableSubLogicDel` / `enableSubLogicDel` / `logicDelToOn` / `logicDelToWhere` | MPJ 官方逻辑删除六方法，语义由 `SqlPreviewService.evaluateLogicDeleteState` 消费（决定 deleted 注入），不是条件方法 | 用户看到「无法静态解析 disableLogicDel」——一条完全正常的 SQL 被标成可能丢条件 |
+| `on` | MPJ join 的 ON 构造器，实参在 `MpjLambdaConverter.parseJoin` 按 `OnConditionArg` 解析 | 同上 |
+
+已把七个名字并入白名单，并新增 `testD264LogicDeleteControlMethodsProduceNoUnknownMethodWarning`
+钉住（同时断言 `id = 1001` 条件仍正常产出）。同类候选已排查：`selectByMap` / `removeByMap` 等
+Map 条件族实参是 `Map` 不是 Wrapper，不进 `hasWrapperTypedArgument`，修 0 不误伤。
+
+**定向读数（同机两遍，取第二遍；白名单补全后的最终一轮，`BUILD SUCCESSFUL`）**
+
+| 测试类 | 例数 | 失败 | 耗时 |
+|---|---|---|---|
+| `QueryWrapperParserTest` | 30 | 0 | 0.125s |
+| `BatchOperationJoinGuardTest` | 8 | 0 | 11.353s |
+| `SqlPreviewServicePreviewTest` | 21 | 0 | 3.827s |
+| `SqlPreviewServiceLogicDeleteAndChainTest`（白名单反向守卫） | 18 | 0 | 3.949s |
+
+合计 77 例 / 0 失败。
+
+> 首轮（修 5 白名单补全前）曾出现 3 例失败 + `EOFException` / `ServiceNotReadyException`：
+> 当时另有 D264-A 会话在同一份 build 目录跑测试，属并发串扰；单独复跑全绿。
+> 另有两轮因并发争用失败在构建阶段（`engine-jar/compileKotlin` 产物被删、`prepareTestSandbox`
+> 拷贝 `panweidb-jdbc-2.0.0.jar` 撞文件锁），均与代码无关，重试即过。如实登记，不当作绿。
+
+**性能定量（用户追加硬约束：必须自己量，不能凭「看起来没变慢」）**
+
+专用探针（临时类，测完即删、未入仓）测「同一条链、基底完全相同、仅尾部多 4 个未识别方法」的单次
+`parse` 边际成本（30k 预热 + 5 轮交替各 300k 次取最小值）：
+
+```
+D264PERF baseline_ns=2130 plus4UnknownCalls_ns=2075 delta_ns=-55 pct=-2.6
+```
+
+结论：**落在测量噪声底内**（负值即噪声；4 次 `LinkedHashSet.add` 的期望成本量级为几十纳秒）。
+
+类级耗时用**交叉 A/B**（同一条命令交替跑 4 次，`else` 分支一开一关）排除平台预热漂移：
+
+```
+AB off tests=16 fail=9 time=25.533   ← 首跑含沙箱/索引预热，非稳态
+AB on  tests=16 fail=9 time=15.398
+AB off tests=16 fail=9 time=13.085   ← 稳态
+AB on  tests=16 fail=9 time=13.300   ← 稳态
+```
+
+稳态 13.085s vs 13.300s（+1.6%，绝对 0.2s，与相邻两跑抖动同量级），**未出现 >30% 上升**，
+无需回头优化。纯逻辑类 `QueryWrapperParserTest` 30 例本身 0.015~0.147s（差异由 JVM 预热决定，
+与本次改动无关，同命令连跑两次即 0.128→0.147）。`WrapperToolClassReproTest` 的 9 例失败与改动前
+**逐条一致**（收集层，属车道 A/C），本轮未新增失败。
+
+**取舍口径**：本轮**没有**为了性能砍任何提示。所有判据要么是「已在循环里的顺手操作」
+（else 分支一次 add），要么是「一个调用的实参数次类型文本判定」（`detectWrapperTypeDeep` 的
+名字前门 + 父链类级缓存）；不含 `ReferencesSearch`、不含额外列表遍历、`WrapperChain` 契约未动。
 
 ### 教训预登记
 
@@ -384,3 +705,279 @@ R7 实测 `[eq, and]`——块内 `ne` 丢了、`and` 只剩空壳。当前实�
 - demo 项目 `custom-wrapper-demo` 七形态在 runIde 沙盒逐个点验，预览 SQL 条件完整。
 - **反向验证**：任取一条 REPRO 用例，临时关掉对应修复分支，必须变红，贴两次读数。
 - **最坏面专项**：确认 R10 形态在修复前/后各拍一次产物（`SELECT ... FROM ... [无 WHERE]` vs `... WHERE ...`），作为「静默错误 SQL 已消除」的证据。
+
+---
+
+## 十、集成状态（集成分支 `t-d264-integrate`）
+
+> 本节只记录集成分支的合并事实，`master` 全程未动。
+
+| 时间 | 动作 | 结果 |
+|---|---|---|
+| 2026-11-27 23:0x | 合入 `t-d264-c`（修 7） | 自动合并，文档无冲突 |
+| 2026-11-27 23:1x | 合入 `t-d264-a`（修 1/2/3/4/6） | `WrapperLocator.kt` 与复现测试**自动合并成功**；计划册 §八 文档冲突已手工合并（两段实施记录并存：C 在 :398、A 在 :482） |
+
+**无代码语义冲突**：`collectWrapperFlow`（A，跨方法边界）与 `collectBlockBodyCalls`（C，lambda 内部）分属两个文件、无交叉调用，职责正交。
+
+**合并后待验**：A 的定向读数是「R7 仍红（属 C 范围）」，C 修的正是 R7。合并后预期 17 例全绿，需在集成分支上跑一次定向实测确认——**这是本轮唯一还没验证的合并效果**。
+
+### 集成期发现的 A×B 交互缺陷（本轮最有价值的产出）
+
+三车道各自全绿、代码零冲突合并，但**叠加后产生了一个新的错误 SQL 形态**——只有做集成验证才能发现。
+
+**形态**：`mapper.selectList(util.buildQuery(1))`，且 `buildQuery` 是**无 body 的抽象方法**（条件在实现类里，静态不可得）。
+
+**叠加失配过程**：
+1. 车道 A 的修 4（伪条件守卫）把 `buildQuery` 当作「非条件方法」从链上**剔除**；
+2. 于是 `WrapperChain.calls` 变空、`SelectStatement.conditions` 空；
+3. 车道 B 的修 0 守卫条件是 `conditions.isEmpty() && unknownMethods.isNotEmpty()`——
+   而 `unknownMethods` 也空（A 已经把那唯一的方法名剔走了）；
+4. 守卫前提消失 → 放行 → 产出 `SELECT id, status, device_name FROM device_info_entity`（**无 WHERE**）。
+
+**为什么单体测试发现不了**：A 的测试里 `buildQuery` 有 body（能被展开），所以链不空；B 的测试里没有修 4，所以 `buildQuery` 留在链上、`unknownMethods` 非空、守卫正常触发。两边各自都绿。
+
+**修法（集成侧补洞）**：`SqlPreviewService` 的零条件守卫加第二条判据 `conditionlessEmptyChain`——
+`conditions.isEmpty() && chain.calls.isEmpty() && 消费调用实参是 Wrapper 类型`。
+语义：链上空无一物 + 实参仍是 Wrapper = 条件确实全在工具类/被调方法体内，与「有未识别方法」等价危险。
+只在该形态触发；`new LambdaQueryWrapper<>()` 这类用户显式不写条件的空链不受影响（其实参是 new 表达式，非方法调用）。
+
+**验证**：
+- 新增用例 `testD264WrapperFromBodylessMethodNeverProducesConditionlessSql`（`SqlPreviewServicePreviewTest`）；
+- 反向验证：临时关掉 `conditionlessEmptyChain` 判据 → 该用例恰红 1 例、其余 21 例仍绿；恢复后 22 例全绿。
+
+**教训**：多路并行车道的验收不能只看「各自全绿」。本轮的教训是——
+**任何涉及同一语义链（收集 → 解析 → 判定）的多处修复，必须在合并后重新验证该链的端点行为**，
+因为每处修复都可能改变另一处所依赖的前提。
+
+### CI 全量暴露的第二个 A 侧回归：白名单漏 UPDATE 赋值族
+
+`run 46035409349` 分片 1 报 2 例红，都是 A 的修 4（伪条件守卫）误伤：
+
+| 用例 | 期望 | 实际 |
+|---|---|---|
+| S58 update setSql 与 set 混合 | `SET status = 2, updated_at = now()` | `SET status = 2`（setSql 被剔） |
+| testStringUpdateWrapperSetSqlAndStringColumn | `SET use_total = use_total + 1` | SET 为空 |
+
+**根因**：`CONDITION_CHAIN_METHOD_NAMES` 只列了 `set`/`last`/`apply`/`eqSql` 等，
+漏了 `setSql`/`setIncrBy`/`setDecrBy`/`setIfExists`。而 `isPseudoConditionCall` 的类型兜底
+（qualifier 是 Wrapper 类型就放行）在**链式写法**下失效——
+`new LambdaUpdateWrapper<>().set(...).setSql(...)` 里 `setSql` 的 qualifier 是 `set(...)`
+的方法调用，`qualifier.type` 解析不出 Wrapper。
+
+**这暴露的设计缺陷**：白名单必须与 **converter 的能力面同源**，不能只列「看起来像条件」的方法。
+同一个坑本轮踩了两次（另一次是 B 自己发现的逻辑删除六方法 + `on(...)` 误报）。
+建议后续把「白名单 ↔ converter 支持方法集」做成守卫用例，防止再漏。
+
+**修复**：`a3e9b15e1`，补全四个方法；本地 `SqlPreviewSpecMatrixAdvancedTest` + `SqlPreviewServiceTest` 全绿。
+
+### 与既有失败的区别（不是本轮引入）
+
+`DemoMpChainAnchorCensusTest` 也在分片 1 报红，但**master 上同样红**——
+比对 `run 46029337966`（sha `4823faadc`）的同一条用例，失败读数一字不差
+（期望 36/49/104，实际 `[36, 53, 65, 79, 94, 108, 120, 134, 147, 159, 172, 186, 200, 211, 227, 228, 241]`）。
+既有问题，不属本轮修复范围，已在计划里销号留痕。
+
+### 收口状态（2026-11-28 11:3x）
+
+集成分支 `t-d264-integrate` 四笔收口提交（均已推 Gitee + GitHub）：
+
+| 提交 | 内容 |
+|---|---|
+| `2b497b25d` | 修 2 收紧「工具方法」判定 + 补全白名单与条件变体后缀 |
+| `95102402c` | 守卫补第二个判定内核（variantSuffixDrift）+ 三态自证 |
+| `3930bf699` | 本册 §十 记录第三个 A×B 交互缺陷 + LESSONS L116/L117 |
+| `055db0e45` | 收编车道 B 未提交的修 5 四条残留缺口附录（并标注时效） |
+
+**定向读数**：
+
+| 阶段 | 结果 |
+|---|---|
+| 修 2 前 | `SqlPreviewServiceLogicDeleteAndChainTest` + `SqlPreviewServiceOfficialApiTest` 共 5 例红 |
+| 修 2 后 | 2 例红（剩 `applyFuncIfExists`、`unionAndSelectSub`） |
+| 修后缀同源 + selectSub 后 | 上述两类全绿；`WrapperLocatorTest` 同步绿 |
+| `WrapperToolClassReproTest` | 18 例全绿（用户原始需求的 18 个非 GUI 复现形态） |
+| 守卫反向验证 | 移除收集侧 `IfExists` 后缀归一化 → `条件变体后缀必须解析侧与收集侧同源` 恰红 1 例 + `testOfficialApiApplyFuncAndIfExists` 恰红；恢复后全绿 |
+
+**CI 全量三轮对比（`mode=tests`，同分支同 job 结构）**：
+
+| 运行 | 分片 1 | 分片 2 | 分片 3 | 分片 4 | 分片 5 | testFast |
+|---|---|---|---|---|---|---|
+| `46041777439`（初始合并） | 失败 | 失败 | 失败 | 失败 | 成功 | 成功 |
+| `46100741765`（白名单补全后） | 失败 | 失败 | 失败 | 失败 | 成功 | 成功 |
+| `46102803693`（本轮修 2 + 后缀同源） | 失败¹ | **成功** | **成功** | **成功** | **成功** | **成功** |
+
+¹ 分片 1 剩下的唯一一例是 `DemoMpChainAnchorCensusTest > testRealUserServiceImpl_…`，
+失败读数 `[36, 53, 65, 79, 94, 108, 120, 134, 147, 159, 172, 186, 200, 211, 227, 228, 241]`
+与 master 逐项相同，属既有问题（本节开头已销号）。
+
+**转绿明细**（上一轮 `46100741765` 的失败清单 → 本轮全绿）：
+
+| 分片 | 上一轮失败 |
+|---|---|
+| 2 | `testXb1QueryChainOfSelectRendersSql` / `testXb1LikeModeFirstArgumentMapped` / `testXb1GteLteNormalizedToGeLe` |
+| 3 | `testOfficialApiApplyFuncAndIfExists` / `testOfficialApiLogicDeleteDisable` / `testOfficialApiUnionAndSelectSub` |
+| 4 | `SqlFragmentConcatTest.testFragmentEntriesDoNotSilentlyDropRuntimeTemplate` + `LogicDeleteAndChainTest` 五例（`testServiceLambdaUpdateChainUpdateEntityRendersEntitySet` / `testMpjLogicDelToWhereMovesSubConditionToWhereEnd` / `testMpjLogicDeleteDisableMainOnly` / `testChainWrappersLambdaQueryChainLocates` / `testMpjLogicDeleteDisableSubOnly`） |
+
+分片 4 本轮日志 `BUILD SUCCESSFUL in 8m 3s`，零 FAILED 行。
+
+**车道清理**：三棵树（`mpvs-d264-a/b/c`）已删。三条分支**保留**——内容只在集成分支、
+未进 master，按清理口径「删除门槛是内容在 master」不放行。`t-d264-final` 是另一会话的文档分支，未动。
+
+### 第三个 A×B 交互缺陷：修 2 的「工具方法」判定把链方法也认成工具方法
+
+**这是本轮最隐蔽的一个**——它让**本来绿了几百天的用例**变成无条件 SQL，而且只在集成分支上出现。
+
+**形态**（`ChainWrappers.lambdaQueryChain(m).eq(...).one()`，master 上一直绿）：
+
+```java
+ChainWrappers.lambdaQueryChain(deviceInfoMapper)
+        .eq(DeviceInfoEntity::getId, 1001L)
+        .one();
+```
+
+期望 `WHERE id = 1001`，实际 `SELECT ... FROM device_info_entity`（**WHERE 整条消失**）。
+
+**根因**：车道 A 为了让 `mapper.selectList(FilterUtil.buildQuery(1))` 可读，把
+`findWrapperFactoryCall`（找链起点的函数）的判定从「只认工厂方法」放宽成
+「工厂方法 **或** 返回 Wrapper 的方法」：
+
+```kotlin
+.firstOrNull { isWrapperFactoryCall(it) || isWrapperReturningToolCall(it) }
+```
+
+而 `isWrapperReturningToolCall` 当时的实现只有两条：不是工厂方法 + **返回类型是 Wrapper**。
+`eq` 返回 `LambdaQueryChainWrapper`（链式 API 的正常签名），`one` 也是 → 链上每个方法都满足。
+
+后果是两级的：
+
+1. **锚点在链尾**（`one`）时，`findWrapperFactoryCall` 自锚点向上走，先碰到 `eq` 就返回它；
+2. `buildChainFromFactory` 拿到 `eq`，判定 `toolCall = true` → 走 `expandWrapperToolCall(eq)`
+   去展开 **`eq` 方法体内**的链；`eq` 的方法体是 `return this`，体内没有链 → 收集结果为空。
+
+于是「找到链起点」这件事本身成功了（`wrapperType`、`table` 都对），但**链上一条调用都没收到**。
+这也是为什么最早的探针读数会长成那样：`atHead` 有 `[eq]`，`atOne`/`atEq` 是 `[]`
+——**读数的差异由锚点位置决定，而不是由代码语义决定**，这个特征本身就说明判定错位。
+
+**受影响用例**（master 全绿、集成分支红）：`testServiceLambdaUpdateChainUpdateEntityRendersEntitySet`、
+`testMpjLogicDeleteSubDisableThenEnableRestores`、`testChainWrappersLambdaQueryChainLocates`、
+`testOfficialApiFirstAndComment`、`testHelperMethodShortCircuitApplyToggles`、
+`testMpjLogicDelToWhereMovesSubConditionToWhereEnd`、`testMpjLogicDeleteDisableMainOnly`、
+`testMpjLogicDeleteDisableSubOnly`。
+
+**修法**（`isWrapperReturningToolCall` 收紧，三条并列）：
+
+1. **名字白名单**：`CONDITION_CHAIN_METHOD_NAMES` / `JOIN_CHAIN_METHOD_NAMES` /
+   `MPJ_STRUCTURE_METHOD_NAMES` / `chainTerminalMethodNames` 里的一律不是工具方法；
+2. **qualifier 类型兜底**：qualifier 的静态类型是 Wrapper → 这是链延续（自研链方法 `w.statusEq(...)`
+   用的正是这条路，名字白名单挡不住）；
+3. 剩下的才按返回类型判定。
+
+**教训（比前两条更普适）**：这次不是「白名单漏一项」，而是**判定放宽时没有收窄边界**。
+`isWrapperReturningToolCall` 这个名字里的「tool」是**语义**，实现却是「返回 Wrapper」这个**结构**特征；
+而链上每个方法在结构上都返回 Wrapper。**结构特征无法区分语义角色时，必须补上「它在链里的位置」这一维**
+——`findWrapperFactoryCall` 找的是「链的起点」，因此候选必须排除「链的中间/末端」。
+
+**为什么三轮定向测试全没抓到**：A 的定向用例覆盖的是「工具方法作实参」这一族，
+`ChainWrappers` 链式族在 A 的改动前就绿，A 不会重跑它；B/C 的车道根本不碰 `WrapperLocator`。
+**跨车道的破坏只能由跨车道的全量读到**——这正是「各自全绿 ≠ 合并后绿」的第三次实证，
+也是必须把全量交给 CI 而不是靠子代理定向报告的唯一理由。
+
+---
+
+## 附录 A、主控交接：修5 的四条残留缺口（2026-11-28 00:5x，未提交，供本册收口参考）
+
+> 来源：主控在另一路（已销号的 D271 册）复核修5 实现时发现。**A 已被本车道 `9f98d7d9e` 修复，以下四条仍待处理。**
+> 每条都经主控独立复核（grep / 读源码），附证据。若判定不属于本册范围，请在本册登记去向（另立号 / 不做并说明理由）。
+>
+> **时效校核（2026-11-28 集成收口）**：本附录写于 B 车道并入之前。末尾「三支必须合到一起」的表格已过期——
+> `f058c285a`/`d0f904420`/`9f98d7d9e`/`d2955de19` 四笔均已进 `t-d264-integrate`，
+> `WrapperToolClassReproTest` 在集成分支实测 **BUILD SUCCESSFUL**。**四条缺口正文仍然有效**，尚未动工。
+
+### 缺口 B：子查询链的未知方法全丢
+
+`converter/QueryWrapperParser.kt:510`（master 行号）：
+
+```kotlin
+val subStatement = QueryWrapperParser(subTable, dialect = dialect).parse(nested.chain)
+```
+
+`new` 了一个独立解析器实例，其 `unknownMethodNames` 与主实例**互不相通**，返回值只有 `subStatement`。于是：
+
+```java
+wrapper.eq(X::getId, 1001L).in(X::getUserId, Sub.class, w -> w.eq(...).byKeyword(...))
+```
+
+子查询里未建模的 `byKeyword` **既不报也不留痕**。
+
+**对照**：`and` / `or` 走 `parseInternal(nested.chain)`，是同一实例的递归，会累积 → **只有子查询这一处丢失**。
+
+**建议**：收集器改为可传入/传出（或 `parse` 返回 `Pair<Statement, List<String>>`），子查询解析后把子实例列表并回父实例。
+
+### 缺口 C：UPDATE / DELETE 链完全没覆盖（危险性可能最高）
+
+四个转换器**全部零引用** `unknownMethods`（主控逐文件 grep 确认）：
+
+- `LambdaUpdateConverter.kt:41-43`
+- `UpdateJoinConverter.kt:72-74`
+- `LambdaDeleteConverter.kt:22`
+- `DeleteJoinConverter.kt:59-61`
+
+而 `buildWarning` 的守卫是 `(statement as? SelectStatement)?.unknownMethods` —— 修5 自身的注释也承认「只对 SELECT 生效」。
+
+**后果**：`new LambdaUpdateWrapper<X>().set(...).eq(...).someCustomFilter(...)` 少一条 WHERE 条件，**仍然静默**。**少条件更新命中的行数比查询更多，危险性不亚于甚至高于 SELECT。**
+
+**建议**：`unknownMethods` 上提到 `UpdateStatement` / `DeleteStatement`（或共享基类字段），四个转换器逐一带走子解析器的列表。注意 `cfbda5699` 记过 `WrapperChain` 192 构造点的撞车面，同批清点。
+
+### 缺口 D：白名单按方法名全局共享 → 假阴性
+
+| 来源 | 内容 |
+|---|---|
+| `MpjQueryConverter.kt:110` | `JOIN_METHODS = setOf("leftJoin", "innerJoin", "rightJoin")` —— **只有 3 个** |
+| 修5 白名单 `SILENT_METHOD_NAMES` | 含 `fullJoin` / `join` / `union` / `unionAll` / `fill` / `from` / `around` / `lambdaJoin` |
+
+→ `MPJQueryWrapper.fullJoin(...)` / `.union(...)` 这类调用：转换器没实现 → 落到 else → **命中白名单 → 不报警**，而 JOIN / UNION **真的从 SQL 里消失了**。
+
+**根因**：白名单是按方法名**全局**判定，无法区分「该方法由另一个 wrapper 家族的转换器处理」与「本家族根本没处理」。
+
+**建议**：白名单按 `WrapperType`（家族）分区，至少把「只在 MPJ 家族有意义的集合方法」限制到 MPJ 家族的链上。
+
+### 缺口 E：按「是否识别」而非「是否解析成功」判定
+
+`when` 里**已识别**的方法解析失败时仍无留痕。最典型 `QueryWrapperParser.kt:200`：
+
+```kotlin
+"last" -> limit = parseLimit(call)
+```
+
+`parseLimit` 对非 LIMIT 文本返回 null（`:623-628` / `:631-642` 只认 `limit N` 形态），于是 `last("AND flag = 1")` 在 SELECT 链上被直接丢弃，`limit` 保持 null，**既不改 SQL 也不进 `unknownMethods`**。
+
+**注意**：既有契约 `EdgeCaseTest.last非法片段_安全忽略` 正是按这个行为写的——**修这一条要动既有契约，需先决定「忽略」还是「留痕」**。建议另立条目，不塞进修5。
+
+---
+
+### 修复5 未覆盖的一个设计点（供参考，非缺口）
+
+修5 记 `unknownMethods: List<String>`（**只记方法名**、按序去重）。若同一未建模方法被调用两次：
+
+```java
+w.statusEq("1").statusEq("2")
+```
+
+只产出 `["statusEq"]`，面板显示「1 个链方法」，而实际少了两条条件——**计数与内容都不准**。预览是按单条链做的，严重度低于 UPDATE 的跨段场景，但记**带实参的调用原文**（如 `statusEq("1")`）会让警示可直接定位。
+
+---
+
+### 附：master 10 例红的归因（供收口参考）
+
+`WrapperToolClassReproTest.kt`（766 行）已由 `8b6712af5` / `3d5e241d5` 两笔**只提交了测试**进 master，而修复分散在三支：
+
+| 提交 | 内容 | master | t-d264-integrate | t-d264-b |
+|---|---|---|---|---|
+| `f058c285a` | 修 1/2/3/4/6 | ❌ | ✅ | ❌ |
+| `d0f904420` | 修0 + 修5 | ❌ | **❌** | ✅ |
+| `9f98d7d9e` | 修5 补白名单 | ❌ | **❌** | ✅ |
+| `d2955de19` | 修 7 | ❌ | ✅ | ❌ |
+
+→ **`t-d264-integrate` 缺 B 车道的两笔**，所以它自己标注「待验证 R7 转绿」时也绿不了。**三支必须合到一起才能过 `WrapperToolClassReproTest`。**
+
+另：master 分片 1 还有 1 例 `DemoMpChainAnchorCensusTest > testRealUserServiceImpl_???` 红，与修5 无关，归属待查。
