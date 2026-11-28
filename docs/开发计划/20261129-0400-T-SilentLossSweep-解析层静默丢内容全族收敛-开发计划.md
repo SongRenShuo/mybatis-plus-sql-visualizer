@@ -239,3 +239,111 @@ val unknownMethodWarning = statement.unknownMethods.takeIf { it.isNotEmpty() }..
 - **不改 `SILENT_*` 白名单的分区结构**：D278 刚落，本册只在必要时增删具体名字
 - **不动 Xbatis / EasyQuery / Querydsl / MDS 四族**：它们各有独立 converter，不在本册机制面上
 - **不做真机 GUI 点验**：产物级用例覆盖，runIde 走查留给用户
+
+---
+
+## 九、实施记录
+
+### D286（`t-d286-null-semantics` / 工作树 `mpvs-d286-null-semantics`）
+
+**结论：计划册 §四 的「是/否」两栏初判全部复核成立**，但表不完整——主控未列的三支按同一机制
+一并审定，其中一支（`selectFilter` 无谓词）判为「否」，另两个非 `when` 分支明确不改。
+
+#### 9.1 `when` 全部赋值分支的 null 语义表（强制交付物）
+
+「赋值形态」列写该分支真正调用的赋值函数；「返回空的含义」按 MP / MPJ 上游源码判定
+（`mybatis-plus-core-3.5.17-sources.jar`、`mybatis-plus-join-core-1.5.8-sources.jar`）。
+
+| 分支 | 赋值形态 | 返回空的含义 | 留痕 | 判定依据 |
+|---|---|---|---|---|
+| `groupBy` | `columnArgs(call)` | 实参解析不出列 | **是** | GROUP BY 是整条子句，丢=「按 X 分组」退化为全表聚合；`AbstractWrapper.doGroupBy` 不做空集合兜底 |
+| `groupByStr` | `columnArgs(call)` | 同上（字符串列） | **是** | 同上；`JoinAbstractWrapper.groupByStr` 直接 `appendSqlSegments(GROUP_BY, columnsToString)` |
+| `orderByAsc` | `orderItems(call, true)` | 一个 OrderByItem 都没有（含别名形态早退） | **是** | 排序整条丢；`doOrderBy` 只在 `column != null` 时追加，无兜底 |
+| `orderByDesc` | `orderItems(call, false)` | 同上 | **是** | 同上 |
+| `orderBy` | `orderItems(columns, asc)` | 同上（布尔前缀剥离后） | **是** | 同上 |
+| `selectMax` | `parseAggregate(call, "MAX")` | 首参不是列 | **是** | MPJ `selectMax(Column)` 无空实参重载，总是往 selectColumns 加一条 |
+| `selectSum` / `selectMin` / `selectAvg` | `parseAggregate(...)` | 同上 | **是** | 同上 |
+| `selectLen` | `parseAggregate(call, "LENGTH")` | 同上 | **是** | 同上（`DefaultFuncEnum.LEN` → `LEN(%s)`） |
+| `selectCount` | `parseAggregate(call, "COUNT")` | 同上 | **是** | 同上 |
+| `selectFunc` | `parseSelectFunc(call)` | 五条早退路径任意一条：第二参非 FuncArg / 枚举映射表外 / 枚举形态缺列 / 首参非模板 / `%s` 多于 accept 列 | **是** | 该列真的不出现；自定义 `BaseFuncEnum` 实现同样落此（合法 MPJ 用法但静态还原不了） |
+| `select` | `selectColumnArgs(call)` / `selectColumnsByPredicate` | `select()` 无实参 = 全列 | **否** | `Query.select(R...)` → `select(true, columns)` → `doSelect` 判 `isNotEmpty(columns)` 才写 sqlSelect，空数组=不写=全列 |
+| `in` / `notIn` | `inList(call, ...)` | 空集合 | **否** | `AbstractWrapper.inExpression` 对空集合返回 `"()"`，语义是「命中零行」的已知结果，不是解析失败 |
+| `selectFilter` | `selectColumnsByPredicate(predicate)` | 无 PredicateArg（谓词不可静态分析）→ 空 | **否** | 与 `select(Class, predicate)` 同族：过滤出零列是合法结论（`select(i -> false)` 语义），且本分支是**主动 fallback** 而非解析失败 |
+| 条件族（`eq`/`ne`/…/`between`/`having`/`apply`/`exists`/`and`/`or`/`not`/`func`/`setEntity`/`allEq`） | `addConditionFlagged(...)` | 实参还原不出 | **否（本轮不改）** | 见 9.2 —— 它们已经由 D278 §五（D287 写族 `unparsedSets`）之外的独立口径覆盖不到，但属**条件**面而非**结构**面，且既有 `addConditionFlagged` 契约是「解析失败保持 orPending」；本轮范围限定结构分支，条件族是否留痕另立任务（附证据） |
+| `last` | `parseLimit(call)` | limit 前缀非法形态 / 非 limit 文本 | 部分（D278） | limit 前缀 → 既有安全忽略口径不留痕；非 limit → 留痕 |
+| `orderByStr` | `orderByStrItems(call)` | 零产出 | **是**（D278） | 无参 orderByStr 在 MPJ 无合法语义 |
+| `first` / `comment` | `rawFirst` / `comment` 赋值 | `asSqlFragment()` 无静态段 → null | **否（本轮不改）** | 见 9.3 |
+
+#### 9.2 为什么不改条件族的 null（附证据）
+
+条件族 20 余个分支走 `addConditionFlagged(conditions, xxx(call).flagged(analysis), orPending)`，
+返回 null 时该条件消失。但这条与 D287（写族 `unparsedSets`）是本册划界之外的**另一条独立缺口**：
+`addConditionFlagged` 的 null 语义被 `or()` 分隔符状态机共用（`if (condition == null) return orPending`），
+加留痕会与「无参 or() 已被消费」的判据纠缠。`selectFilter` 一栏已论证同类「过滤出零列」是合法结论。
+**建议**：另立任务（D288 候选）专门审定条件族，覆盖 `simple`/`like`/`inList`/`between`/`unary`/
+`parseAllEq`/`parseRawTemplate` 的每条 `return null`，并按「实参形态不可还原 vs 条件语义为假」
+两档分别处理。本册不越界。
+
+#### 9.3 为什么不改 `first` / `comment`
+
+`first` / `comment` 的赋值形态是 `call.args.firstOrNull().asSqlFragment()?.let { ... }`——**没有
+`?:` 分支**，即返回值不是「空集合」或「null 被吞」，而是 `let` 块根本不执行。`asSqlFragment()`
+对纯运行期片段（比如 `first(sqlVar)` 的变量，无任何静态段）返回 null，此时 `first` / `comment`
+整条丢失。这是**真丢**，但机制与 D286 的 `when` 赋值分支不同形（不经过「赋值函数返回空」），
+且本轮写集限定 `when` 各分支；已在下方「遗留」登记，交主控决定是否并入 D286 后续或另立。
+
+**遗留（本轮明确不改，附证据交主控裁决）**：
+1. `first` / `comment` 纯运行期片段丢（`asSqlFragment() == null` 时 `let` 不执行）——真丢，
+   形态与 `when` 赋值分支不同，见 9.3。
+2. 条件族 20+ 分支的 `return null`（见 9.2）——建议另立。
+
+#### 9.4 修法与实现
+
+新增统一零产出判据 `noteIfEmpty(call, produced)`（`QueryWrapperParser.kt`），把判据挂在
+**赋值函数的返回值**上而非入参形态上——这样赋值函数内部的每条早退路径都被一次兜住
+（`orderItems` 的 MPJ 别名形态早退、`parseSelectFunc` 的五条 `return emptyList()`）。
+
+接入 10 个分支：`groupBy` / `groupByStr` / `orderByAsc` / `orderByDesc` / `orderBy` /
+`selectMax` / `selectSum` / `selectMin` / `selectAvg` / `selectLen` / `selectCount` / `selectFunc`
+（共 12 个 `when` 标签）。
+
+`noteParseFailure` 的 KDoc 同步扩写「已接入」清单与「不得调用」清单。
+
+#### 9.5 读数
+
+| 项 | 读数 |
+|---|---|
+| 改前既有定向基线（7 个既定契约类） | **101 例 / 0 红** |
+| 改前新用例（`UnknownMethodsStructuralBranchTest`，23 例） | **12 红 11 绿**（红=缺口真实存在；绿=合法空语义守卫改前即成立） |
+| 改后新用例 | **23 例 / 0 红** |
+| 改后定向面全跑（`converter.*` + `SqlPreviewService*Test`） | **60 类 / 987 例 / 0 红** |
+| 沙盒还原后再跑一遍（最终态） | 同上 |
+
+基线类明细（改前）：`EdgeCaseTest` 5、`QueryWrapperParserTest` 30、`QueryWrapperParserSelectTest` 18、
+`UnknownMethodsParseFailureTest` 11、`UnknownMethodsSilentByFamilyTest` 12、
+`QueryWrapperParserSubQueryUnknownSinkTest` 4、`SqlPreviewServiceOfficialApiTest` 21。
+
+`EdgeCaseTest.last非法片段_安全忽略` 改前改后均绿——它断言的只是「不影响其他条件、不产出 LIMIT」，
+没有断言「不进 unknownMethods」，与 D278 的结论一致。
+
+#### 9.6 反向验证（摘掉必红，逐组读数）
+
+每组都只摘对应分支的 `noteIfEmpty(...)`（保留 `noteIfEmpty` 函数本体与其他分支），复跑
+`UnknownMethodsStructuralBranchTest`，读数如下：
+
+| 摘掉的分支 | 复跑读数 | 红掉的用例 |
+|---|---|---|
+| `groupBy` + `groupByStr` | **23 例 / 4 红** | groupBy零产出、groupByStr零产出、与既有留痕同池去重、与D278既有三支并存 |
+| 仅 `groupBy` | **23 例 / 3 红** | groupBy零产出、同池去重、与D278并存 |
+| 仅 `groupByStr` | **23 例 / 1 红** | groupByStr零产出（证明两支互不掩盖） |
+| `orderByAsc` + `orderByDesc` + `orderBy` | **23 例 / 5 红** | orderByAsc零产出、orderByDesc零产出、orderBy零产出、别名形态但零列、同池去重 |
+| `selectMax/Sum/Min/Avg/Len/Count` + `selectFunc` | **23 例 / 4 红** | 六个聚合列零产出、selectFunc缺FuncArg、selectFunc未知枚举、selectFunc列数不足 |
+| 仅 `selectFunc` | **23 例 / 3 红** | selectFunc 三条（证明它与聚合列两支互不掩盖） |
+
+恢复全部修复后 **23 例 / 0 红**，全定向面 **987 例 / 0 红**。
+
+「合法空语义」四条守卫（`select()` 空实参、`in/notIn` 空集合、`select(Class,predicate)` 零列）
+在**改前就已绿**——它们证明的是「这些形态本来就没有缺口」，所以不会被任何反向验证弄红。
+这正是计划册 §七.3 要的「不误伤」证据：留痕判据挂在 `noteIfEmpty` 上，而这三支根本不调用它。
+
+
