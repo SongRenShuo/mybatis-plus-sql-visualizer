@@ -149,8 +149,13 @@ object SqlGenerator {
 
         // FROM 主表（可带别名）；T-M21-07：from(子查询主表) 形态 → FROM (子查询SQL) 外层别名
         // （主表实体表名不再直接出现——在子查询内部）
-        statement.fromSubQuery?.let { (subSql, outerAlias) ->
-            sb.append(nl).append("FROM (").append(subSql).append(") ").append(outerAlias)
+        statement.fromSubQuery?.let { from ->
+            // D291：FROM 子查询里的 `?` 按序登记来源（本段在任何条件之前渲染，登记顺序与文本一致）
+            from.params.forEach { source ->
+                paramSink?.add(source)
+                hintSink?.add(ParamHint(quote = null))
+            }
+            sb.append(nl).append("FROM (").append(from.sql).append(") ").append(from.outerAlias)
         } ?: run {
             sb.append(nl).append("FROM ").append(renderTableName(statement.table.tableName, dialect))
             statement.tableAlias?.let { sb.append(" ").append(it) }

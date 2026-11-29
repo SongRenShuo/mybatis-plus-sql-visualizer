@@ -501,4 +501,80 @@ MDS `where` 首列失败整条 WHERE 丢、Querydsl `set` 失败静默少列、X
 
 ## 九、实施记录
 
-（各子任务回填）
+### 9.1 D291（子语句边界的 `unknownMethods` 与参数来源两道）
+
+分支 `t-d291-substmt-boundary`，工作树 `mpvs-d291`。
+
+#### 待验证前提的实测结论
+
+| 号 | 结论 |
+|---|---|
+| V7 | **成立，但需分两档**。`SqlValue.Placeholder.fragment`（`WrapperConverter.kt:112-120`）只对**字符串拼接**非 null（`ExpressionEvaluator.fragmentOf`）。子查询里的普通运行时值（`eq(col, param)`）是**无 fragment 的 Placeholder**，每次渲染必产出 `?` 且来源是变量名——登记它才是对的（与 `Condition.Simple` 的既有口径一致）。子查询里的静态片段（`apply("a = " + x)`）经 `asSqlFragment` 自带来源，走 `Condition.Raw.params` 同一条路。两种形态都必须登记，不存在「登记错」的一档。 |
+| V8 | **成立**。`MpjLambdaConverter.parseFrom` 全仓只有 `:140` 一处调用（`grep -rn "parseFrom(" src/` 另两处属 `MdsConverter` 的同名私有方法，无关联）。`SelectStatement.fromSubQuery` 除 converter 外只有 `SqlGenerator:152` 一个消费点；`grep -rn fromSubQuery` 全仓 6 处，sub-projects 下命中是 `engine-jar` 构建期机械投影（`build/generated/engine-src`），不随手工改。 |
+| V9 | **成立**。`selectCollection` 的子查询由 `renderCollectionSubSelect`（`:994-1024`）纯字符串拼装：只出 `SELECT cols FROM table alias [LEFT JOIN (...) 孙表 ...]`，**没有 WHERE、没有占位符**，不需要 params 通道。它的同子表 `leftJoin` 的 ON 条件仍走 `parseJoin`，那条已由 D285 覆盖。 |
+
+**与计划册 §四 的差异**：计划册把 `:635` 归在 `selectCollection`，实际那里是 **`parseJoin` 的子表 MConsumer 分支**（`leftJoin(Class, t -> ..., 左列, 右列)`），是独立的第五个入口，同样没传 sink、同样用 `generate`。本任务一并修了——否则「同族还有四处」这条本身不成立。
+
+#### 改动清单
+
+| 文件 | 位置 | 改动 |
+|---|---|---|
+| `converter/QueryWrapperParser.kt` | 构造参数（`unknownSink` 之后） | 新增 `silentFamily: WrapperType? = null`——子语句继承父家族的静默白名单 |
+| 同上 | `isSilentMethod` | 家族判定改为 `silentFamily ?: chain.wrapperType` |
+| 同上 | `subQueryCondition` | 传 `silentFamily`；`generate` → `generateWithParams`，`params = generated.unresolvedParams` |
+| `converter/MpjLambdaConverter.kt` | `convert()` 主解析前 | 新增局部 `unknownSink: LinkedHashSet<String>`，主解析器与各子解析共用 |
+| 同上 | `convert()` 的 `unknownMethods` 汇总 | `base.unknownMethods + joinFailures` → `unknownSink.toList() + joinFailures`——`base.unknownMethods` 是主链解析结束时的快照，子语句在那之后才写入 |
+| 同上 | `parseUnion` | 增参 `unknownSink` / `silentFamily`，子解析器共享 |
+| 同上 | `parseFrom` | 返回类型 `Pair<String,String>` → `FromSubQuery`；`generate` → `generateWithParams`；共享 sink + 家族 |
+| 同上 | `parseSelectSub` | 增参 `unknownSink` / `silentFamily`；`generate` → `generateWithParams`；来源挂 `ColumnRef.rawParams` |
+| 同上 | `parseJoin` 的子表 MConsumer 分支 | 共享 sink + 家族；`generate` → `generateWithParams`，来源挂 `JoinClause.rawParams` |
+| `model/SelectStatement.kt` | 新增 `FromSubQuery`；`fromSubQuery` 改用 | 三元组（sql / outerAlias / params） |
+| `sql/SqlGenerator.kt` | `generateSelect` 的 FROM 位 | 按序登记 `from.params` |
+
+`selectCollection` 的内部子查询（`renderCollectionSubSelect`）**未改**——V9 已证无 WHERE 无参数。
+
+#### A5 / A6 读数（`SubStatementBoundaryTest`，11 例）
+
+改前（只加用例、源码未动）：**11 例 7 红**
+
+```
+A6_入口1_in子查询占位符按位置登记            expected:<[itemOrderId, status]> but was:<[status]>
+A6_入口3_from子查询占位符按位置登记          expected:<[fromId, outerId]>    but was:<[outerId]>
+A6_入口4_selectSub子查询占位符按位置登记     expected:<[subKey, outerId]>    but was:<[outerId]>
+A5_入口2_union子查询的未识别方法并入父清单    实际=[]
+A5_入口3_from子查询的未识别方法并入父清单     实际=[]
+A5_入口4_selectSub子查询的未识别方法并入父清单  实际=[]
+A5_父先收A子查询收B时两者都在且按出现顺序    expected:<[statusEq, byKeyword]> but was:<[statusEq]>
+```
+
+4 绿 = 入口 1 的 A5（D278 已修，作对照）+ 入口 2 的 A6（`union` 本来就用 `generateWithParams`）+ 两条反向守卫与结构渲染。
+
+改后：**11 例 0 红**（`tests=11 failures=0 errors=0 skipped=0`）。
+
+> 附带发现：改完主源码后首跑出现 2 例 `NoSuchMethodError: QueryWrapperParser.<init>(...Dialect, Set, int, DefaultConstructorMarker)`——`silentFamily` 追加进构造参数改变了 Kotlin 默认参数的合成构造器签名，增量编译没有重编既有测试字节码。让测试源码也重编一次即消失（不是产品缺陷，已写进测试类 KDoc 备查）。
+
+#### 一处必要的行为收窄（主控须知）
+
+`from` / `selectSub` / MConsumer 三处的子查询此前**拿不到父家族**（新建解析器实例，嵌套链在 `mpjSilentNamesFor` 落 `else -> null`）。共享 sink 之后若不一起传 `silentFamily`，子查询会立刻开始把 `selectAll` / `setAlias` 这类 MPJ 自有方法报成「无法解析」——把正常预览变成红字。所以「共享 sink」与「继承家族」必须同批落地，`A5_子链里的MPJ自有方法不得被误报` 就是钉这一条的守卫用例。
+
+#### 反向验证（5 组，每组「摘掉 → 必红 → 恢复」）
+
+每组摘除后只跑 `SubStatementBoundaryTest`，恢复后确认工作树回到提交态（`git diff --stat` 为空）。
+
+| # | 摘掉什么 | 读数 |
+|---|---|---|
+| R1 | `convert()` 的 `unknownMethods` 汇总改回 `base.unknownMethods + joinFailures`（即 sink 快照） | **11 例 4 红**：A5 入口 2/3/4 + 父先收 A 子查询收 B 的顺序契约 |
+| R2 | `subQueryCondition` 的 `Condition.Raw.params` 改成 `emptyList()` | **11 例 1 红**：A6 入口 1（`expected:<[itemOrderId, status]> but was:<[status]>`） |
+| R3 | `parseFrom` 的 `FromSubQuery.params` 改成 `emptyList()` | **11 例 1 红**：A6 入口 3（`expected:<[fromId, outerId]> but was:<[outerId]>`） |
+| R4 | `parseSelectSub` 的 `ColumnRef.rawParams` 改成 `emptyList()` | **11 例 1 红**：A6 入口 4（`expected:<[subKey, outerId]> but was:<[outerId]>`） |
+| R5 | 子解析的 `silentFamily` 改成 `null`（仍共享 sink） | **11 例 1 红**：`A5_子链里的MPJ自有方法不得被误报`——证明「只共享 sink 不继承家族」会把 `selectAll` 报成未知方法 |
+
+R1 一次红 4 例说明 sink 汇总点是三个 MPJ 入口的**共同**咽喉；R2~R4 各红 1 例说明四条参数通道彼此独立，没有一处修复能顶替另一处。
+
+#### 回归读数（受影响的既有定向 8 类）
+
+`MpjFillConverterTest` 12 + `MpjJoinExtConverterTest` 21 + `QueryWrapperParserSubQueryUnknownSinkTest` 4 + `UnknownMethodsParseFailureTest` 11 + `UnknownMethodsSilentByFamilyTest` 11 + `UnknownMethodsStructuralBranchTest` 23 + `UnknownMethodsWriteChainTest` 7 + `SubStatementBoundaryTest` 11 = **100 例 0 红**。
+
+`MpjJoinExtConverterTest` 的 `mpjJoin_from子查询主表`（逐字断言 `FROM (SELECT ...) t`）与 `SqlPreviewServiceOfficialApiTest` 的 union/selectSub 产物断言都没受影响——`generate` → `generateWithParams` 只多收集来源，不改文本。
+
+> 本地增量编译陷阱（已踩并记录）：本次给 `QueryWrapperParser` 构造尾部追加了默认参数，Kotlin 的合成构造器签名随之改变，而 Gradle 增量编译在「只改主源码」时可能不重编既有测试字节码——表现为十几/几十例 `NoSuchMethodError: QueryWrapperParser.<init>(...)`，看起来像大面积回归。判据是**错误类型恒为 `NoSuchMethodError` 且全部指向构造器**；处置是删掉 `build/classes/kotlin/test` 让测试重编，不要按真实回归排查。CI 全新建不受影响。

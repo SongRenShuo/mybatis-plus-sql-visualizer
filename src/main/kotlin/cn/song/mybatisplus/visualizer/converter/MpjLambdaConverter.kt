@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.converter
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.FillClause
+import cn.song.mybatisplus.visualizer.model.FromSubQuery
 import cn.song.mybatisplus.visualizer.model.JoinClause
 import cn.song.mybatisplus.visualizer.model.JoinType
 import cn.song.mybatisplus.visualizer.model.SqlFragment
@@ -89,7 +90,13 @@ object MpjLambdaConverter : WrapperConverter {
         // 别名（withTableAlias 仅空别名时补），不改解析器（单表/MPJ 共用语义不变），
         // 在委托前重写调用树 ColumnArg 的 tableAlias，覆盖 select/条件/orderBy 全部列入口。
         val attributedRest = restCalls.map { attributeJoinColumns(it, classToAlias, chain.entityClass) }
-        val base = QueryWrapperParser(table, mainAlias)
+        // D291：子语句（union/from/selectSub）与主链共用一个未识别方法收集器。
+        // `QueryWrapperParser.unknownMethodNames` 是解析器私有字段，子解析点拿不到它——这里把它提成
+        // converter 的局部变量，主解析器通过 sink 参数写入，子解析器也写进同一个集合。
+        // 注意 sink 的清空语义：传了 sink 的解析器**从不清它**（`parse()` 里只有自有时才 clear），
+        // 所以父链先收的名字不会被随后的子语句解析抹掉（顺序按出现先后自然保留）。
+        val unknownSink = LinkedHashSet<String>()
+        val base = QueryWrapperParser(table, mainAlias, unknownSink = unknownSink, silentFamily = chain.wrapperType)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, attributedRest))
 
         // selectAll(Class[, prefix][, exclude...])：主表全列（带主表别名前缀）+ 聚合列（selectSum 等，委托 base）
@@ -97,7 +104,7 @@ object MpjLambdaConverter : WrapperConverter {
         val selectAsColumns = selectAsCalls.flatMap { call ->
             when (call.methodName) {
                 SELECT_AS_CLASS -> parseSelectAsClass(call, mainAlias)
-                SELECT_SUB -> parseSelectSub(call)
+                SELECT_SUB -> parseSelectSub(call, unknownSink, chain.wrapperType)
                 else -> listOfNotNull(parseSelectAs(call, mainAlias, classToAlias))
             }
         }
@@ -133,11 +140,11 @@ object MpjLambdaConverter : WrapperConverter {
         // UNION / UNION ALL 子查询（官方 API，M15 增补）：渲染子查询后追加
         val unions = chain.calls
             .filter { it.methodName in UNION_METHODS }
-            .mapNotNull { parseUnion(it) }
+            .mapNotNull { parseUnion(it, unknownSink, chain.wrapperType) }
 
         // T-M21-07：from(子查询主表)（官方 API）→ 主表替换为 (子查询) 外层别名
         val fromSubQuery = chain.calls.firstOrNull { it.methodName == FROM_METHOD }
-            ?.let { parseFrom(it, table, mainAlias) }
+            ?.let { parseFrom(it, table, mainAlias, unknownSink, chain.wrapperType) }
 
         // T-M21-09：around(firstSql, lastSql)（MPJ 1.4.11+）→ firstSql 并入 SQL 起始、lastSql 渲染于
         // ORDER BY 后、LIMIT 前（rawAround）
@@ -160,18 +167,27 @@ object MpjLambdaConverter : WrapperConverter {
             rawFirstParams = if (around?.first != null) base.rawFirstParams + around.firstParams else base.rawFirstParams,
             fillClauses = fillClauses,
             // D285：解析失败的 join 进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
-            unknownMethods = base.unknownMethods + joinFailures,
+            // D291：清单取**共享 sink 的当前内容**而不是 `base.unknownMethods`——后者是主链解析
+            // 结束时的快照，子语句（selectSub/union/from）在那之后才写进 sink。
+            unknownMethods = unknownSink.toList() + joinFailures,
         )
     }
 
     /**
      * 解析 union / unionAll（官方 API）：`union(SubClass.class, w -> w.selectAll().eq(...))`
      * → `UNION (SELECT ... FROM sub_entity WHERE ...)`。子查询独立解析（不继承主表别名），compact 单行渲染。
+     *
+     * D291：子链的未识别方法写进父收集器 [unknownSink]；子解析按 [silentFamily]（父家族）判定静默，
+     * 否则嵌套链的 `NESTED` 类型会让 `selectAll` 这类 MPJ 自有方法被误报。
      */
-    private fun parseUnion(call: WrapperCall): UnionClause? {
+    private fun parseUnion(call: WrapperCall, unknownSink: MutableSet<String>, silentFamily: WrapperType): UnionClause? {
         val subTable = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
         val nested = call.args.getOrNull(1) as? WrapperArg.NestedArg ?: return null
-        val subStatement = QueryWrapperParser(subTable).parse(nested.chain)
+        val subStatement = QueryWrapperParser(
+            subTable,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain)
         val keyword = if (call.methodName == "unionAll") "UNION ALL" else "UNION"
         // T-UpdateSetSqlConcat：子语句的占位符来源随子句一起带出（渲染点按序登记，否则主语句后面的参数错位）
         val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
@@ -188,16 +204,29 @@ object MpjLambdaConverter : WrapperConverter {
      * setAlias 不在 parser 分派表（else 忽略），但子查询主表别名由 statement.tableAlias 输出——
      * 解析后 copy(tableAlias) 注入，并带子别名前缀解析列与条件（对齐官方 `WHERE tb.id >= 0`）。
      *
-     * @return Pair(子查询 SQL, 外层别名)——SelectStatement.fromSubQuery
+     * @return [FromSubQuery]（子查询 SQL + 外层别名 + 占位符来源）——SelectStatement.fromSubQuery
      */
-    private fun parseFrom(call: WrapperCall, table: TableInfo, outerAlias: String): Pair<String, String>? {
+    private fun parseFrom(
+        call: WrapperCall,
+        table: TableInfo,
+        outerAlias: String,
+        unknownSink: MutableSet<String>,
+        silentFamily: WrapperType,
+    ): FromSubQuery? {
         val nested = call.args.getOrNull(0) as? WrapperArg.NestedArg ?: return null
         val subAlias = nested.chain.calls.firstOrNull { it.methodName == SET_ALIAS }
             ?.args?.firstOrNull()?.asValue()?.let { (it as? SqlValue.Literal)?.unquoted }
             ?: "tb"
-        val subStatement = QueryWrapperParser(table, subAlias).parse(nested.chain)
-            .copy(tableAlias = subAlias)
-        return SqlGenerator.generate(subStatement, compact = true) to outerAlias
+        // D291：子链写父收集器 + 继承父家族静默（同 parseUnion）
+        val subStatement = QueryWrapperParser(
+            table,
+            subAlias,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain).copy(tableAlias = subAlias)
+        // D291：子查询的占位符来源随结果一起带出（FROM 位渲染点按序登记，否则 WHERE 的参数整体错位）
+        val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
+        return FromSubQuery(generated.sql, outerAlias, generated.unresolvedParams)
     }
 
     /**
@@ -405,8 +434,15 @@ object MpjLambdaConverter : WrapperConverter {
     /**
      * 解析 selectSub（官方 API）：`selectSub(SubClass.class, w -> w.select(...).eq(...), alias)`
      * → `(SELECT ... FROM sub_entity WHERE ...) AS alias` 子查询列。
+     *
+     * D291：子链写父收集器 [unknownSink]、按 [silentFamily] 判静默、占位符来源挂到
+     * [ColumnRef.rawParams]（SELECT 列表渲染点按序登记，否则 WHERE 的参数整体错位）。
      */
-    private fun parseSelectSub(call: WrapperCall): List<ColumnRef> {
+    private fun parseSelectSub(
+        call: WrapperCall,
+        unknownSink: MutableSet<String>,
+        silentFamily: WrapperType,
+    ): List<ColumnRef> {
         val subTable = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return emptyList()
         val nested = call.args.getOrNull(1) as? WrapperArg.NestedArg ?: return emptyList()
         val alias = when (val arg = call.args.getOrNull(2)) {
@@ -415,9 +451,20 @@ object MpjLambdaConverter : WrapperConverter {
             is WrapperArg.ValueArg -> (arg.value as? SqlValue.Literal)?.unquoted
             else -> null
         } ?: return emptyList()
-        val subStatement = QueryWrapperParser(subTable).parse(nested.chain)
-        val subSql = SqlGenerator.generate(subStatement, compact = true)
-        return listOf(ColumnRef(columnName = subSql, rawExpr = "($subSql)", alias = alias))
+        val subStatement = QueryWrapperParser(
+            subTable,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain)
+        val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
+        return listOf(
+            ColumnRef(
+                columnName = generated.sql,
+                rawExpr = "(${generated.sql})",
+                alias = alias,
+                rawParams = generated.unresolvedParams,
+            ),
+        )
     }
 
     /**
