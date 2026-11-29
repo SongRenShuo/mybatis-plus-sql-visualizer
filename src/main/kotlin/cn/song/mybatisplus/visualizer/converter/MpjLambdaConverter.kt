@@ -60,8 +60,9 @@ object MpjLambdaConverter : WrapperConverter {
         val joinCalls = chain.calls.filter { it.methodName in JOIN_METHODS }
         // T-M21-03：selectCollection free 形态（首参 VO 方法引用 ColumnArg/AliasArg、无子表类）→
         // 结果映射标记不产生 SQL（子表不可知，文档化边界），从 collectionCalls 剔除（与 selectAssociation 同策略）
-        val collectionCalls = chain.calls.filter { it.methodName == SELECT_COLLECTION }
-            .filterNot { it.args.getOrNull(0) is WrapperArg.ColumnArg || it.args.getOrNull(0) is WrapperArg.AliasArg }
+        // D290：判据抽成 [isFreeFormCollection]——convert 的收集侧与失败留痕侧必须同源（L117），
+        // 否则 free 形态会被当成「解析失败」报到面板上（误报）。
+        val collectionCalls = chain.calls.filter { it.methodName == SELECT_COLLECTION && !isFreeFormCollection(it) }
         val selectAllCalls = chain.calls.filter { it.methodName == SELECT_ALL }
         // T-MpjFill：fill 调用收集（MPJ 1.5.1+）——独立于其余管线，不介入主查询形态
         val fillCalls = chain.calls.filter { it.methodName == FILL_METHOD }
@@ -119,40 +120,81 @@ object MpjLambdaConverter : WrapperConverter {
         // T-1800（Bug2 修复）：去重比较改为类名直接比较（不再比较推断表名 vs 真实表名，避免地址_d_o ≠ user_address 不匹配）。
         val collectionChildClasses = collectionCalls.mapNotNull { collectionChildClassOf(it) }
         val joins = mutableListOf<JoinClause>()
-        // D285：解析失败的 JOIN 不能就这么消失（`?: continue` 的旧写法）。少一张 join = 笛卡尔积，
-        // SQL 语法照常合法、面板上看不出「少了张表」——比少一条 WHERE 更难自查。
-        // 名字带实参原文（`leftJoin(address t1)`），一条链上多个 join 才分得清是谁。
-        val joinFailures = mutableListOf<String>()
+        // D285/D290：解析失败的结构方法不能就这么消失（`?: continue` / `?.let {}` 的旧写法）。
+        // 少一张 join = 笛卡尔积、少一段 UNION = 结果集少一半、少一个 around = 首尾片段没了——
+        // SQL 语法照常合法，面板上看不出「少了什么」，比少一条 WHERE 更难自查。
+        // 名字带实参原文（`leftJoin(address t1)`），一条链上多个同类调用才分得清是谁。
+        // D290 泛化：本收集器不再只管 join，union/from/around/fill/selectCollection 一并进池。
+        val parseFailures = mutableListOf<String>()
         for (call in chain.calls) {
             when (call.methodName) {
                 in JOIN_METHODS -> {
                     // T-1800：先按类名比较去重（可靠），再 fallback 到表名比较（兼容旧逻辑）
                     if (collectionChildClasses.any { cls -> joinEntityClassName(call) == cls }) continue
                     // 条件前缀 false 的 join 在 MPJ 里整条跳过——正确的空语义，不留痕
-                    if (isSkippedJoin(call)) continue
+                    if (isSkippedByConditionFlag(call)) continue
                     val join = parseJoin(call, mainAlias, project, classToAlias)
-                    if (join != null) joins += join else joinFailures += joinFailureLabel(call)
+                    if (join != null) joins += join else parseFailures += callSummaryLabel(call)
                 }
-                SELECT_COLLECTION -> parseCollection(call, joinCalls, mainAlias, project, classToAlias)?.let { joins += it }
+                SELECT_COLLECTION -> {
+                    // free 形态是结果映射标记（合法跳过），不是失败——判据与上面 collectionCalls 同源
+                    if (isFreeFormCollection(call)) continue
+                    val collectionJoin = parseCollection(call, joinCalls, mainAlias, project, classToAlias)
+                    if (collectionJoin != null) joins += collectionJoin
+                    else parseFailures += callSummaryLabel(call)
+                }
             }
         }
 
         // UNION / UNION ALL 子查询（官方 API，M15 增补）：渲染子查询后追加
         val unions = chain.calls
             .filter { it.methodName in UNION_METHODS }
-            .mapNotNull { parseUnion(it, unknownSink, chain.wrapperType) }
+            .mapNotNull { call ->
+                // D291：子解析共享 sink + 继承父家族（否则子链里的 MPJ 自有方法会误报）
+                // D290：UNION 段消失 = 结果集少一半，必须留痕
+                parseUnion(call, unknownSink, chain.wrapperType) ?: run {
+                    parseFailures += callSummaryLabel(call)
+                    null
+                }
+            }
 
         // T-M21-07：from(子查询主表)（官方 API）→ 主表替换为 (子查询) 外层别名
         val fromSubQuery = chain.calls.firstOrNull { it.methodName == FROM_METHOD }
-            ?.let { parseFrom(it, table, mainAlias, unknownSink, chain.wrapperType) }
+            ?.let { call ->
+                // D290：from 失败 = 主表替换失效，FROM 退回原表（子查询整个没了）
+                parseFrom(call, table, mainAlias, unknownSink, chain.wrapperType) ?: run {
+                    parseFailures += callSummaryLabel(call)
+                    null
+                }
+            }
+
 
         // T-M21-09：around(firstSql, lastSql)（MPJ 1.4.11+）→ firstSql 并入 SQL 起始、lastSql 渲染于
         // ORDER BY 后、LIMIT 前（rawAround）
-        val around = chain.calls.firstOrNull { it.methodName == AROUND_METHOD }?.let { parseAround(it) }
+        val around = chain.calls.firstOrNull { it.methodName == AROUND_METHOD }?.let { call ->
+            // D290/V4：`around(boolean condition, firstSql, lastSql)`——条件前缀 false 时 MPJ 整条跳过
+            // （`Join.around` 内部 `first(condition)` + `last(condition)`，1.5.9 javap 实证）。
+            // 这是**正确的空语义**，与 join 的 false 前缀同档：既不该渲染、也不该留痕。
+            // 形态守卫：官方布尔重载**恰好三参**——不按「首参是 false 字面量」泛判，
+            // 否则 `around("false", "FOR UPDATE")`（首参是字符串片段）会被误当条件前缀吞掉。
+            if (call.args.size == 3 && isFalseLiteral(call.args.getOrNull(0))) return@let null
+            parseAround(call) ?: run {
+                // D290：around 失败 = 首尾片段消失
+                parseFailures += callSummaryLabel(call)
+                null
+            }
+        }
 
         // T-MpjFill：fill 调用解析（MPJ 1.5.1+）→ FillClause 列表（按调用顺序）；解析失败返回 null 不崩溃
         // aliasToTable already built above for selectAs attribution
-        val fillClauses = fillCalls.mapNotNull { parseFill(it, aliasToTable) }.ifEmpty { null }
+        // D290：fill 的 null 有两档——`fill(..., false)` 是合法跳过（与 join 的 false 前缀同档），
+        // 其余（无 join 上下文 / 参数量不足 / 字符串 tagField 无实体上下文）是真失败，必须留痕。
+        val fillClauses = fillCalls.mapNotNull { call ->
+            parseFill(call, aliasToTable) ?: run {
+                if (!isFillDisabledByCondition(call)) parseFailures += callSummaryLabel(call)
+                null
+            }
+        }.ifEmpty { null }
 
         return base.copy(
             tableAlias = mainAlias,
@@ -166,12 +208,35 @@ object MpjLambdaConverter : WrapperConverter {
             // T-UpdateSetSqlConcat：first 片段合并后来源同序拼接（base 的在前）
             rawFirstParams = if (around?.first != null) base.rawFirstParams + around.firstParams else base.rawFirstParams,
             fillClauses = fillClauses,
-            // D285：解析失败的 join 进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
+            // D285/D290：解析失败的结构方法进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
             // D291：清单取**共享 sink 的当前内容**而不是 `base.unknownMethods`——后者是主链解析
             // 结束时的快照，子语句（selectSub/union/from）在那之后才写进 sink。
-            unknownMethods = unknownSink.toList() + joinFailures,
+            unknownMethods = unknownSink.toList() + parseFailures,
+
         )
     }
+
+    /**
+     * D290：`selectCollection` 是否为 **free 形态**（首参是 VO 方法引用、没有子表类）。
+     *
+     * MPJ 的自由映射重载 `selectCollection(SFunction dtoField, MFunction<MybatisLabelFree.Builder>)`
+     * 只登记结果映射标签，**不产生 SQL**（子表不可知，文档化边界，见类 KDoc）。所以它既不该进
+     * 「解析处理集」，也不该进「失败留痕集」——两处必须用同一条判据（L117），否则 free 形态
+     * 会被报成「selectCollection 解析失败」的误报红字。
+     */
+    private fun isFreeFormCollection(call: WrapperCall): Boolean {
+        val first = call.args.getOrNull(0)
+        return first is WrapperArg.ColumnArg || first is WrapperArg.AliasArg
+    }
+
+    /**
+     * D290：`fill` 调用的第 4 参是否为 `false` 字面量（`fill(field, tagField, mapperTagField, false)`）。
+     *
+     * MPJ 语义：condition=false 时该次 fill 被禁用——与 `leftJoin(false, ...)` 同档的**合法空语义**，
+     * 不是解析失败。判据复用 [isFalseLiteral]（与 [isSkippedByConditionFlag] 同一实现，L117）。
+     */
+    private fun isFillDisabledByCondition(call: WrapperCall): Boolean =
+        call.args.size >= 4 && isFalseLiteral(call.args.getOrNull(3))
 
     /**
      * 解析 union / unionAll（官方 API）：`union(SubClass.class, w -> w.selectAll().eq(...))`

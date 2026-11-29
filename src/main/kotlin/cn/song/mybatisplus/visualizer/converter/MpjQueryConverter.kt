@@ -70,12 +70,12 @@ object MpjQueryConverter : WrapperConverter {
         val joins = joinCalls.mapNotNull { call ->
             // 布尔条件前缀为 false 的 join 在 MPJ 里整条被跳过——这是**正确的空语义**，
             // 不是解析失败，绝不能留痕（否则正常代码被报成红字）。
-            if (isSkippedJoin(call)) return@mapNotNull null
+            if (isSkippedByConditionFlag(call)) return@mapNotNull null
             parseJoin(call) ?: run {
                 // D285：解析失败的 JOIN 不能就这么消失。少一张 join = 笛卡尔积，SQL 语法照常合法，
                 // 用户在面板上完全看不出「少了张表」——比少一条 WHERE 更难自查。
                 // 名字带实参原文（`leftJoin(address t1)`），一条链上多个 join 才分得清是谁。
-                joinFailures += joinFailureLabel(call)
+                joinFailures += callSummaryLabel(call)
                 null
             }
         }
