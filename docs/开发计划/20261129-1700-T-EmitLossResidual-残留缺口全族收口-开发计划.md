@@ -1,0 +1,402 @@
+# T-EmitLossResidual 残留缺口全族收口（开发计划）
+
+- **立项日期**：2026-11-29
+- **基线**：master `1e5e500cd`（含 D273「查看计划树」合入）
+- **上游**：T-EmitLossSweep（D289~D294，已合 master `0cf396609`、CI run 46231437428 8/8 绿）
+- **编号声明**：本册新占 **D295 ~ D302**（D295 起，全仓此前最大为 D294，已实测无占用）。
+  计划册「下一全新 Dxxx」是预订指针不是占用，实际使用以本册为准。
+
+## 〇、本册要解决的问题
+
+上一轮 T-EmitLossSweep 收口时登记了一批「明确不做、另立」的残留。用户本轮要求**全部做掉**。
+残留分三类，机制完全不同，不能混在一个修法里：
+
+1. **API 签名对不上**（看到的调用形态与官方不一致）——`groupByStr` / `orderByStr` 系列。
+2. **单点解析语义错**（名字认得、也产出了，但产出的是错东西）——`selectFilter(Class)`、
+   `last` 多次调用覆盖语义、删除族 `last` 渲染缺失。
+3. **留痕通道整体缺失**（自有解析器家族完全没有 `unknownMethods` 通路）——EasyQuery / Querydsl /
+   Mds / Xbatis 四家 + JPA 族。
+
+## 一、侦察结论（2026-11-29，实测为主）
+
+> 上一轮教训：4 处计划前提被实测推翻。本册每条先证伪再动手，**推翻的结论写在这里**，不留到实施时才发现。
+
+### 1.1 `groupByStr` / `orderByStr` —— 缺口成立，且比登记的更大
+
+**官方签名实测**（`mybatis-plus-join-core-1.5.8-sources.jar`，
+`com/github/yulichang/wrapper/interfaces/FuncStr.java`）：
+
+```java
+Children groupByStr(boolean condition, List<String> columns);              // :328
+default Children groupByStr(List<String> columns) { ... }                  // :330
+Children orderByStr(boolean condition, boolean isAsc, List<String> columns); // :449
+default Children orderByAscStr(boolean condition, List<String> columns) {...}  // :359
+default Children orderByAscStr(List<String> columns) {...}                     // :363
+default Children orderByDescStr(boolean condition, List<String> columns) {...} // :394
+default Children orderByDescStr(List<String> columns) {...}                    // :398
+```
+
+**登记之外的发现**：`orderByAscStr` / `orderByDescStr` 两个别名本仓**完全不识别**
+（`grep` 零命中，会走 `else` 进 `unknownMethods`）。它们不是新 API，是 `orderByStr` 的
+便捷别名——用户写了会看到红字，但 SQL 里确实少排序。**这两个一并纳入。**
+
+**本仓现状**（`QueryWrapperParser.kt:408` / `:422`）：把 `groupByStr` / `orderByStr` 当「多字面量实参」
+解析，走 `columnArgs` → `argAsColumn`（`:1395`）。而 `argAsColumn` 对任意 `Literal` 都产出列名：
+
+```kotlin
+is WrapperArg.ValueArg -> (arg.value as? SqlValue.Literal)?.let { ColumnRef(columnName = it.unquoted) }
+```
+
+所以 `groupByStr(true, listOf("a","b"))` 里那个布尔 `true` 会变成 `ColumnRef("true")`，
+产出 `GROUP BY true, a, b`——**合法但荒谬**的 SQL。`orderByStr(true, true, listOf("a"))` 同理
+产出 `ORDER BY true ASC, a ASC`，且 `isAsc` 被完全忽略（恒按 ASC 渲染）。
+
+**待验证前提**（实施者必须先证伪）：
+- ~~P1：PSI 层把 `listOf("a","b")` 解析成多个 `ValueArg` 还是一个 `ValueArg`？~~
+  **主控已实测推翻原判**：`List.of(...)` / `listOf(...)` 是 `PsiMethodCallExpression`，
+  走 `ArgResolver.resolveMethodCallArg`（`:108-121`）→ 非 `on` 方法调用一律
+  `resolveValueArg(call, ...)` → `WrapperArg.ValueArg(SqlValue.Placeholder(表达式原文))`。
+  而 `argAsColumn` 只认 `Literal`（`:1395`），`Placeholder` 返回 null。
+
+  **⇒ A1 的真实形态不是「产出 `GROUP BY true`」，而是「一个列都产不出 → 每次都留痕报红字」。**
+  登记描述里的「布尔字面量变列名」只在**手工构造 WrapperCall**的测试夹具里可达
+  （`QueryWrapperParserSelectTest.kt:132` 就是直接用多个 `ValueArg(Literal)` 拼的），
+  **真实代码形态下走不到**。这是上一轮同款错误的重演（「夹具可达 vs 真实可达」）。
+
+  修正后的缺口：`groupByStr(listOf("a","b"))` 这个 MPJ **官方唯一形态**在本仓**永远解析失败**，
+  用户看到红字、SQL 里 GROUP BY 整段缺失。修法不是「过滤布尔」，而是
+  **让 ArgResolver 认识 `List.of` / `Arrays.asList` / `listOf`，把集合实参展开成多个 `ValueArg(Literal)`**。
+- P2：`groupByStr` 的 `boolean condition=false` 是条件前缀（与 MP 条件族一致）还是别的？
+  官方 `default groupByStr(List)` 调 `groupByStr(true, columns)`，所以 `false` = 不执行。
+  **但需实测 PSI 层能否区分**——若 `List.of` 展开后首参 `true` 会变成 `ValueArg(Literal("true"))`，
+  需要按「首参布尔」剥前缀。这依赖 P1 的修法先落地。
+
+### 1.2 `selectFilter(Class, Predicate)` —— 缺口成立，且比登记的更严重
+
+**官方语义实测**（`mybatis-plus-join-core-1.5.8`,
+`com/github/yulichang/wrapper/interfaces/Query.java:70-76`）：
+
+```java
+default <E> Children selectFilter(Class<E> entityClass, Predicate<SelectCache> predicate) {
+    TableInfo info = TableHelper.getAssert(entityClass);
+    List<SelectCache> cacheList = ColumnCache.getListField(entityClass);   // ← 按**传入类**取列
+    cacheList.stream().filter(SelectCache::isSelect).filter(predicate)...
+             .forEach(i -> getSelectColum().add(new SelectNormal(i, getIndex(), isHasAlias(), getAlias())));
+    ...
+}
+```
+
+**本仓现状**（`QueryWrapperParser.kt:1376-1390`）：用 `table.allColumnNames`（**主表**列），
+首参 `Class` 完全没读。所以 `selectFilter(Address.class, s -> s.getColumn().startsWith("c"))`
+官方是按 Address 的列过滤，我方按主表列过滤并套主表别名——**列集与别名双错**。
+
+登记只说「忽略首参 Class」，实际是「经 `columnPrefix` 还套了主表别名」。严重度上调。
+
+### 1.3 `last` 多次调用的覆盖语义 —— 写族已修，SELECT/删除族仍错
+
+MP 只有一个 `lastSql` 槽（`AbstractWrapper.java:264-269`，`setStringValue(SPACE + sql)`）。
+
+| 消费族 | 现状 | 是否正确 |
+|---|---|---|
+| UPDATE（`LambdaUpdateConverter` / `UpdateJoinConverter`） | `rawTailFragment` 取 `lastOrNull { 非 limit }` | 部分正确（见下） |
+| SELECT（`QueryWrapperParser:448`） | `parseLimit` 失败即留痕，非 limit 文本**整条丢弃** | MP 会拼进 SQL，我方不渲染 |
+| DELETE（`LambdaDeleteConverter:29`） | 只带 `limit`，非 limit `last` **留痕但不渲染** | MP 的 `DELETE` 模板含 `LAST_SQL_SEGMENT`，我方丢 |
+
+**`rawTailFragment` 的偏差**（A3 的核心）：过滤条件是「最后一条非 limit」，
+但 MP 的语义是「最后一条，无论是不是 limit」：
+
+| 链 | MP 实际 | 本仓 `rawTailFragment` | 对错 |
+|---|---|---|---|
+| `last("limit 10").last("AND x = 1")` | 只有 `AND x = 1`（limit 被覆盖掉） | `AND x = 1` | ✅ 偶然对 |
+| `last("AND x = 1").last("limit 10")` | 只有 `limit 10` | `AND x = 1` | ❌ 错（渲染了不执行的） |
+| `last("limit 10")` | `limit 10` | null（走 limit 字段） | ✅ 对 |
+
+所以 `rawTailFragment` 的「跳过 limit」是为了兼容「limit 单独出现走 limit 字段」，
+但在混合链上引入了偏差。修法：取**最后一条**，若它是 limit 形态则交给 `limit` 字段、
+否则进 `rawTail`——而不是「最后一条非 limit」。
+
+### 1.4 删除族 `last` 的渲染缺口
+
+`DELETE` 模板拼 `LAST_SQL_SEGMENT`（`AbstractMethod.java:249`），`DeleteStatement` 也有
+`limit` 字段但没有 `rawTail`。所以 `lambdaUpdate()...last("AND version = 1").remove()`
+在 MP 里尾缀生效，本仓留痕但不渲染。需给 `DeleteStatement` 补 `rawTail`（或复用既有字段）。
+
+**待验证前提**：`DeleteStatement` 加字段会影响全仓 12 处构造点，需确认都是默认参数、零改动。
+
+### 1.5 留痕去重粒度（D292 遗留）
+
+`unknownMethodNames` 是 `MutableSet<String>`（`QueryWrapperParser.kt:103`），
+同链两个 `eq` 都失败只留一条 `eq`。而 D290 的 `callSummaryLabel` 带实参原文
+（`union(RefundEntity)`、`selectCollection(…)`），同类多次调用分得清。**两套口径不一致。**
+
+用户视角：面板上看到一条 `eq` 红字，但链上可能有两条 `eq` 失败，改掉一条还剩一条，
+红字消失 ≠ 全修好。属于「假消失」。
+
+### 1.6 OR 分组语义错位（D292 遗留）
+
+`eq(a).or().eq(bad).eq(c)`：中间条件被丢弃后，`orPending` 状态的挂载点错位，
+产出 WHERE 的括号分组与 MP 不一致。需构造夹具实测实际产出，再定修法。
+
+### 1.7 四家自有解析器 + JPA 族的留痕通道
+
+**侦察结论（已逐条抽验代码，全部为真）**：
+
+| 家族 | 解析入口 | 有留痕通道 | 无通道 | 高危 |
+|---|---:|---:|---:|---:|
+| EasyQuery | 14 | 0 | 14 | 8 |
+| Querydsl | 9 | 1（仅 join 的注释级提示） | 8 | 5 |
+| Mds（MyBatis Dynamic SQL） | 7 | 0 | 7 | 3 |
+| Xbatis | 5 | 1（条件链已接 parser） | 4 | 2 |
+| **合计** | **35** | **2** | **33** | **18** |
+
+**跨家族的头号缺口（比任何单条都重要，必须先修）**：
+
+`EasyQueryConverter` / `MdsConverter` / `QuerydslConverter` 三家走 `convertOtherOrm`
+（`SqlPreviewServiceEnhancements.kt:107-155`），那条路**只搬 `warning` 字段、从不调 `buildWarning`**
+（实测：全仓 `buildWarning(` 只有三个调用点，`SqlPreviewServiceEnhancements.kt:343` 是 wrapper 链的那处，
+`convertOtherOrm` 里一次没有）。
+
+后果有两层：
+1. **没有 conditionless 守卫**（D264 修0 的「零条件 + 有未识别方法 → 拒绝产出」只在 wrapper 路径，
+   `SqlPreviewService.kt:487-515`）。`easyEntityQuery.queryable(X.class).whereObject(dto).toList()`
+   这种「条件全在无法解析的段里」的链，会静默渲染成 `SELECT 全列 FROM t`（无 WHERE、零警示）。
+2. **即使把名字填进 `statement.unknownMethods`，面板也不显示**——因为这条路根本不调 `buildWarning`。
+
+⇒ **这是整批活的先决条件**：不先补这根水管，四家的留痕全白做。
+修法：`convertOtherOrm` 的三个分支各自在 `warning` 上**追加** `buildWarning(statement)` 的文本
+（`buildWarning` 已支持 `unknownMethods` + `unparsedSets`，见 `SqlPreviewService.kt:1888-1916`）。
+**不要新增 `PreviewResult` 字段**——`degradations` 在 `PreviewResult.kt:200` 明确只由 pages 链压进
+`warning`，其它链「只携带不展示」，沿用 `warning` 字段是既有口径。
+
+**Xbatis 例外**：它在 `ConverterRegistry`（`WrapperConverter.kt:65`）里，走 wrapper 路径 →
+`buildPreviewResult` → `buildWarning`（`:343`）。所以 Xbatis 的 SET 留痕**零 UI 改动**可行。
+
+### 1.8 各家逐条清单（A7 全量枚举，已抽验）
+
+**EasyQuery（`converter/EasyQueryConverter.kt`，`unknownMethods` 命中 0）**
+
+| ID | 位置 | 后果 | 级别 |
+|---|---|---|---|
+| E1 | `:208-217` 段分派 `when` 无 `else` | `whereObject(dto)` → 整条 WHERE 消失、全表查询零提示；`select`/`distinct`/`groupBy`/`having`/`union`/`toPage` 全静默 | 高 |
+| E2 | `:388-399` `parseWhereLambda` 语句块只认 `PsiExpressionStatement` | `where(o -> { Predicate p = o.id().eq(1); ... })` 整段消失 | 高 |
+| E3 | `:413-416` `buildCondition(...)?.let{}` | 单条条件消失（DELETE 多吃行） | 高 |
+| E4 | `:429-431` 未知谓词落 `else` 当列访问器 | 不在 `OP_METHODS` 的谓词被当列名或忽略，零痕迹 | 高 |
+| E5 | `:450-469` 尾部 `?: return null` | `eq(col, () -> x)` / `in(col, 集合变量)` 失败 → 条件消失 | 高 |
+| E6 | `:478-480` `rangeCondition` 端点 | `rangeClosed` 任一端失败 → BETWEEN 整条消失 | 高 |
+| E7 | `:539-554` + `addJoin`（`:808-810`） | 副表解析失败 → 整张联表消失（含 ON 过滤） | 高 |
+| E8 | `:580-620`（`:584`）`parseOnLambda` 单条 ON `continue` | 全部 ON 失败 → `LEFT JOIN t1 t1` 无 ON = 笛卡尔积，零提示 | 高 |
+| E9 | `:626-654` `parseSetColumns` | `setColumns(this::apply)` / 值求不出 → 该列静默不进 SET | 高 |
+| E10 | `:306-350`（判据 `:308`）`updatePreview` 用 `sets.isEmpty()` 判「实体全列更新」 | **最危险**：setColumns 解析失败 → 降级成「全列 SET」，用户改 1 列、预览显示改全列，零提示 | 高 |
+| E11 | `:500-525` `parseOrderBySegment` | `nullsLast()`/`collate()` 零实参方法会**覆盖**列名 → 排序列错（内容错而非缺失） | 中 |
+| E12 | `:528-536` `parseLimit` | LIMIT 丢失 | 低 |
+| E13 | `:233-270` `selectPreview` 终结点 | 聚合投影被当普通查询 | 中 |
+| E14 | `:194-204` 前置失败 | 无预览（不是错误 SQL） | 低·**不修**（见 §1.9） |
+
+**Querydsl（`converter/QuerydslConverter.kt`，`unknownMethods` 命中 0）**
+
+| ID | 位置 | 后果 | 级别 |
+|---|---|---|---|
+| Q1 | `:184-188`、`:331-401`（`else` 在 `:399`）| `where(Predicate...)` 变长实参丢一条 = 少一个 AND；`lower/upper/trim/substring/concat`、`eqAny/eqAll`、`Expressions.*Template`、`JPAExpressions` 全静默丢 | 高 |
+| Q2 | `:356-365` and/or 单子收缩 | `a.and(不支持的谓词)` 退化成 `a` —— **把 AND 悄悄消掉**，SQL 看起来正常 | 高 |
+| Q3 | `:404-440`（`:424-425`）`booleanBuilderCondition` | 单条 `continue`；全部失败 → WHERE 整段消失；跨方法 builder 半量丢失 | 高 |
+| Q4 | `:307-313` `parseSet` 无收集器 | 单列失败少列；**全失败 → `UPDATE t_user WHERE id = 1`（语法非法）零提示** | 高 |
+| Q5 | `:316-319` + `:243-255` 列/值下标对齐 | `columns(a,b,c)` 里 `b` 失败 → 列变 `[a,c]`，**c 拿到 b 的值**（数据错位，比少列危险） | 高 |
+| Q6 | `:294-304` `parseOrderBy` | ORDER BY 变短，配合分页错位 | 中 |
+| Q7 | `:198` `groupBy`/`having`/`restrict -> Unit` | `GROUP BY` 整段消失 → 聚合行形状反转 | 中 |
+| Q8 | `:197`、`:218` `join` 段 | 已有 `--` 注释提示（**不作红字**，见 §1.9） | 中 |
+| Q9 | `:210-214` 根路径失败 | 无预览 | 低·**不修** |
+
+**Mds（`converter/MdsConverter.kt`，`unknownMethods` 命中 0）**
+
+| ID | 位置 | 后果 | 级别 |
+|---|---|---|---|
+| M1 | `:221-252`（`:223-225`）`parseWhereCall` | 三处早退让 **WHERE 整段消失**：单参 `where(cond)`、谓词存在变量里、首参不可解析；`:190-192` 会出「无 WHERE」红字但**文案误导**（用户写了 WHERE，看到的是「你没写」） | 高 |
+| M2 | `:227-250`（`:238-241`、`:231`、`:242`）`buildPredicate` 与 and/or | 任一环节 `continue` → 该 AND 消失；链头谓词失败时后续 `and` 照常追加（首条凭空消失）；`or` 无前件时被渲染成 AND（**语义改向**） | 高 |
+| M3 | `:221-225` 只读 `args[0]`/`args[1]` | `where(col, c1, c2...)` 的后续谓词全丢 | 高 |
+| M4 | `:304-313` `parseSet`/`completeSet` | 值失败时 `pendingSetColumn` **不清空** → 下一个 `equalTo` 把值挂到上一列（数据错位）；全失败 → 无 SET 的非法 UPDATE | 高 |
+| M5 | `:158-169`（`else` 在 `:167`）| `groupBy`/`having`/`join`/`union`/`fetchFirst`/`offsetWhenPresent`/`with` 全静默 | 中 |
+| M6 | `:149-153` `select(...)` | 非引用实参 → 列清单空 → 展开全列，投影语义被静默替换 | 中 |
+| M7 | `:137-142`、`:170` 前置失败 | 无预览 | 低·**不修** |
+
+**Xbatis（`converter/XbatisConverter.kt`，条件链已有通道）**
+
+| ID | 位置 | 后果 | 级别 |
+|---|---|---|---|
+| X1 | `:96`、`:105` `normalize` 主动删除 `empty`/`notEmpty` | **主动把一条本来能报的名字藏起来**（不删就会落 parser `else` 进 `unknownMethods`）；DELETE 少 `notEmpty` = 多删行 | 高 |
+| X2 | `:147-156`（`:148-152`）`updateStatement` SET 静默 | 值求不出 → 该列不写；全失败 → `UPDATE t WHERE ...` 语法非法且 SET 侧零痕迹。**修法零 UI 改动**（`unparsedSets` 已被 `buildWarning` 渲染） | 高 |
+| X3 | `:112-140`（`else -> ANYWHERE`）`normalizeLikeMode` | 新 `LikeMode` 枚举静默按 `%v%` 渲染 | 低 |
+
+### 1.9 不建议修的（加留痕会变噪音红字）
+
+1. **三家 `convert` 的 `runCatching{}.getOrNull()` 与 `return null`**（`EasyQueryConverter.kt:194-204`、
+   `MdsConverter.kt:137-142`、`QuerydslConverter.kt:172-177`）—— 这是**探针语义**，`convertOtherOrm`
+   顺序试三家，「不是我的链」必须安静返回 null。这里出红字会让所有 MP/MPJ/JPA 链带三条假告警。
+2. **QD `join(...)` 的 `--` 注释**（`:218`）—— 用户已能看到「有 join、SQL 里没有」，再叠红字是同一事实的第二种说法。
+3. **Xbatis `iLike`/`notILike` → `like` 的近似**（`:121-124`）—— MySQL 默认 CI 下等价，按方言差异每次红等于把正常代码标成问题。
+4. **MDS `resolveColumnName` 的 snake 兜底**（`:325-350`）—— 设计取向是「宁可近似列名也不让条件消失」，不丢条件，属「归属错」。
+5. **QD `restrict` 段**（`:198`）、**MDS `build`/`render`**（`:167`）—— 对 SQL 无副作用，忽略是正确的空语义。
+6. **EQ `parseWhereSegment` 的 `flagOf(args[0]) ?: return conditions`**（`:372`）—— 条件被**保留**，只是挂不上 toggle，报红是误报。
+7. **空集合 IN / BETWEEN 早退**（`MdsConverter.kt:265`、`QuerydslConverter.kt:376`、`EasyQueryConverter.kt:457`）——
+   真实源码经 PSI 层时实参是 `Placeholder`（非空），早退基本只在手工夹具可达（与 A1 同款结论）。
+8. **MDS `insertInto` / xbatis `InsertChain` 无预览** —— 能力缺口不是「静默丢弃」。
+9. **QD `BooleanBuilder` 跨方法引用收集不全**（`:415`）—— 空 builder 是合法形态，与「搜不到」静态不可区分。要修应改判据而非加告警。
+
+
+## 二、任务分解与车道划分
+
+编号分配（全仓此前最大 D294，实测 D295~D300 无占用）：
+
+| 编号 | 任务 | 车道 | 主要文件 | 依赖 |
+|---|---|---|---|---|
+| **D295** | 留痕水管：`convertOtherOrm` 接 `buildWarning` + conditionless 守卫 | **地基（必须最先）** | `SqlPreviewServiceEnhancements.kt`、`SqlPreviewService.kt` | 无 |
+| **D296** | MPJ Str 族：`groupByStr`/`orderByStr`/`orderByAscStr`/`orderByDescStr` 的 List 展开 + 布尔前缀 | 车道 A | `ArgResolver.kt`、`QueryWrapperParser.kt` | 无 |
+| **D297** | `last` 覆盖语义收口：`rawTailFragment` 取最后一条（不再跳过 limit）+ SELECT 族 `limit` 的 null 覆盖 + 删除族补 `rawTail` + **A6 OR 挂载点复位** | 车道 A | `WrapperConverter.kt`、`QueryWrapperParser.kt`、`LambdaDeleteConverter.kt`、`DeleteJoinConverter.kt`、`UpdateDeleteStatement.kt`、`SqlGenerator.kt` | 无 |
+| **D298** | `selectFilter(Class, Predicate)` 按传入类取列 | 车道 A | `QueryWrapperParser.kt` | 无 |
+| **D299** | 留痕粒度：条件族带实参摘要（与 D290 `callSummaryLabel` 对齐） | 车道 B | `QueryWrapperParser.kt`、`WrapperConverter.kt` | D296/D297/D298（同文件，必须串行） |
+| **D300** | EasyQuery 留痕全量（E1~E13，E14 除外） | 车道 C | `EasyQueryConverter.kt` | D295 |
+| **D301** | Querydsl 留痕全量（Q1~Q7，Q8/Q9 除外） | 车道 D | `QuerydslConverter.kt` | D295 |
+| **D302** | Mds 留痕全量（M1~M6，M7 除外）+ Xbatis（X1~X3） | 车道 E | `MdsConverter.kt`、`XbatisConverter.kt` | D295 |
+
+### 并发编排（受「子代理并发 ≤3」约束，分三波）
+
+**第 1 波（1 路，先落地基）**
+- D295 单独做。它是 D300/D301/D302 的前置——不先补水管，三家的留痕到不了面板。
+- 同时验证 `buildWarning` 的输出在三条非 wrapper 链上真的能显示（这是整批的唯一验收点）。
+
+**第 2 波（3 路并行，文件互不重叠）**
+- 车道 A：D296 + D297 + D298（三者都在 `QueryWrapperParser.kt`/`WrapperConverter.kt`，**同一路串行做**）
+- 车道 C：D300（`EasyQueryConverter.kt` 独占）
+- 车道 D+E：D301 + D302（`QuerydslConverter.kt` / `MdsConverter.kt` / `XbatisConverter.kt` 独占）
+
+> 车道 A 内部三个任务必须串行（同文件），但与其他车道零重叠。
+
+**第 3 波（1 路）**
+- D299 留痕粒度。它改 `QueryWrapperParser` 的 `unknownMethodNames` 类型（`Set<String>` → 带摘要），
+  会与车道 A 的 D296~D298 撞同一文件，**必须最后做**。
+- 同时跑合并态全包定向。
+
+### OR 分组语义（A6）的归属
+
+等 A6 侦察结论回来后定。若确认是 `orPending` 状态机在「中间条件被丢弃」时的挂载点错位，
+它属 **D299 的延伸**（同一处状态机），不另立编号。
+
+## 三、A1~A6 侦察结果
+
+A1/A2/A5 由主控实测，见 §1.1 / §1.2 / §1.5。
+
+### 3.1 A3 `rawTailFragment` 的偏差 —— 比原判更严重
+
+**原判**：`last("AND x=1").last("limit 10")` 取错尾缀。
+**实测**：不仅取错，**连 LIMIT 也整条丢失**（写族把 `last` 排除在条件解析之外，`parseLimit` 根本不跑）。
+
+| 链 | MP 实际 | 本仓 | 判定 |
+|---|---|---|---|
+| `last("limit 10").last("AND x=1")` | `AND x=1` | `rawTail="AND x=1"`，无 LIMIT | ✅ 偶然对 |
+| `last("AND x=1").last("limit 10")` | `limit 10`，**无 AND** | `rawTail="AND x=1"`，**无 LIMIT** | ❌ **双错** |
+
+**额外发现（SELECT 族另一种形态）**：`QueryWrapperParser.kt:448` 的 `limit = parseLimit(call) ?: run {...}`
+是**覆盖式赋值**——`last("limit 10").last("AND x=1")` 里第二条 `parseLimit` 返回 null，
+把已解析好的 LIMIT 清成 null，同时多报一条 `last` 红字。MP 此时是「无 LIMIT、有 AND」。
+
+**判据不同源**：`rawTailFragment` 用 `text.startsWith("limit")`（无 `trimStart`），
+而 `isLimitPrefixed`（`:1021-1026`）用了 `trimStart` → `last("  LIMIT 10")` 被当成非 limit 尾缀。
+**违反 L117（判据两侧同源）**。
+
+### 3.2 A4 删除族 `last` —— 成立，且是「根本没取」而非「取错」
+
+- `DeleteStatement` **无 `rawTail` 字段**（`model/UpdateDeleteStatement.kt:69-77`）
+- `generateDelete`（`sql/SqlGenerator.kt:307-332`）只输出 `WHERE` + `limit`，无原生尾缀渲染点
+- 三个构造点（`LambdaDeleteConverter:29`、`DeleteJoinConverter:71`、`SqlPreviewService:472`）都只搬
+  `conditions` + `limit` + `unknownMethods`
+
+后果：`lambdaUpdate()...last("AND version = 1").remove()` 在 MP 里尾缀生效（`AbstractMethod.java:249` 拼
+`LAST_SQL_SEGMENT`），本仓留红字但 SQL 完全不渲染 → **预览显示删得更多**（面板窄、实际宽的反向）。
+`DeleteJoinConverter` **不过滤 `LAST`**，所以会落 `QueryWrapperParser:448` → 红字，与单表同病但路径不同。
+
+### 3.3 A6 OR 分组错位 —— 成立，且是唯一「写族多删」级别
+
+**本仓产出** `WHERE (a = 1 OR c = 2)`；**MP 产出** `(a = 1 OR bad = ? AND c = 2)`。
+
+逐调用推演（`addConditionFlagged`，`QueryWrapperParser.kt:1205-1225`）：
+1. `eq(a)` → `[a]`，`orPending=false`
+2. `or()` → `orPending=true`
+3. `eq(bad)` → `simple()` 返回 null → `addConditionFlagged` **只 `return orPending`（true）**，不消费
+4. `eq(c)` → `orPending=true` 且非空 → 摘下 `a`、包成 `Group(OR,[a,c])`
+
+`a OR c` 是 `a OR (bad AND c)` 的**真超集**（c 真、bad 假的行本仓纳入、MP 排除）。
+**写族后果**：多更新/多删除，且 `conditions` 非空 → D264 的「零条件拒绝」守卫不触发、
+`BlockAttack` 告警也不响。**这是 A6 唯一的严重档。**
+
+**修法**：`condition == null` 且 `orPending` 为真时把它**复位为 false**（`or()` 已被那条丢失的
+条件消耗掉，不该顺延给下一条），产出 `a = 1 AND c = 2` —— 对 SELECT 偏窄、对写族偏安全。
+保留 `noteDroppedCondition` 红字。**不插 `1=1` 占位**（`(a OR 1=1 AND c)` 仍是错的）。
+
+**⚠ 现有测试正钉住旧行为**：`test/.../ConditionNullSemanticsTest.kt:481-495` / `:536-553` 三条 V11
+护栏用例断言的是「不因留痕恶化」而非「与 MP 一致」，**可以合法更新期望值**，但必须同批改并说明理由。
+
+**待验证前提（不阻塞修法）**：MP 对「列实参是运行期 String 变量」是否正常渲染（若 MP 直接 NPE，
+则差异退化为「MP 失败、本仓静默降级」）。**无论哪种，修法方向都是收窄**，故不阻塞；
+但实施者应在报告里标出结论。
+
+
+## 四、实施记录
+
+### D300 EasyQuery 留痕全量（车道 C，`bafd4b428`）
+
+只填模型字段（`SqlStatement.unknownMethods` / `UpdateStatement.unparsedSets`），
+不接面板水管——D295 负责把 `buildWarning` 接到 `convertOtherOrm`。
+
+**E 编号 → 落点**
+
+| ID | 改动 | 位置（`converter/EasyQueryConverter.kt`） |
+|---|---|---|
+| E10 | 降级判据 `sets.isEmpty()` → `!setColumnsSeen`；`seen && sets.isEmpty()` 追加结论性警示，段名并入 `unknownMethods` | `updatePreview`、段分派 `setColumns` 分支 |
+| E1 | 段分派补 `else` 留痕；`select` / `distinct` / `groupBy` / `having` / `union` / `toPage` / `whereObject` 显式分支；新增 `TERMINAL_METHODS` 并在终结点处 `break`（终结点之后的 Java 侧加工不算未知方法，`count()` 的 COUNT(*) 分支恢复） | `convertInternal` 段循环、名单区 |
+| E2 | 块内语句不再只认 `PsiExpressionStatement`；新增 `blockChains` / `registrationTails` / `rootQualifierName` / `isInsideNestedLambda`，四段（where / orderBy / on / setColumns）共用；只认 proxy 形参起头的链 | `parseWhereLambda`、`blockChains` 一族 |
+| E3 | 谓词前无列访问器 → 留痕 | `parseConditionChain` |
+| E4 | 带实参的未识别方法 → 留痕并清空 `pendingColumn`（不再被当列访问器） | `parseConditionChain` else 分支 |
+| E5 | `buildCondition` 返回 null → 调用方留痕 | `parseConditionChain` |
+| E6 | range 端点缺失 → `rangeCondition` 返回 null → 同上留痕 | `rangeCondition` + `parseConditionChain` |
+| E7 | `parseJoin` 各早退返回 null → 段分派统一留痕；新增副表 `entityClassName` 空判 | `parseJoin` / 段分派 |
+| E8 | ON 单条失败逐条留痕；`onConditions` 为空时点名 join | `parseOnLambda` / `parseJoin` |
+| E9 | SET 失败进 `unparsedSets`（`set` 无列 / 无值实参 / 链内其它有实参方法 / 整段无产出） | `parseSetColumns` |
+| E11 | 只取首个列访问器为列名；零实参修饰方法不再覆盖列名并按名字留痕 | `parseOrderBySegment` |
+| E12 | `ctx.limit` 进 `DeleteStatement.limit` | `deletePreview` |
+| E13 | 并入 E1 的 `select` 留痕 | `convertInternal` |
+| E14 | 不修（探针语义，§1.9.1） | — |
+
+**实测推翻/修正的计划前提（三处）**
+
+1. **E6 的「端点求不出」不可达**：`asValue()` 只在实参不是 `ValueArg` 时返回 null；`null` 字面量求值为
+   `SqlValue.Literal("NULL")`、方法调用求值为 `Placeholder`，所以 `rangeClosed(null, null)` **会产出**
+   `BETWEEN NULL AND NULL`（本批未改该行为，属另一类问题）。真正让 `rangeCondition` 返回 null 的只有
+   **实参不足两个**。用例已按实形态写（`testE6RangeWithMissingEndpointMustBeTraced`）。
+2. **E5 的「`in(col, 集合变量)` 失败」不成立**：变量引用求值为 `Placeholder`，`asValue()` 非 null，
+   条件照常渲染 `IN (?)`。真正丢条件的是**实参解析成非值模型**的形态（lambda / 方法引用实参 →
+   `NestedArg` / `ColumnArg`）。用例改为 lambda 实参（`testE5CompareWithNonValueArgumentMustBeTraced`）。
+3. **E12 丢的位置不是 `parseLimit`**：`parseLimit` 本身正常；丢在消费端——`deletePreview` 从没把
+   `ctx.limit` 搬进 `DeleteStatement`（`UpdateStatement` 无 limit 字段，UPDATE 的 limit 仍丢，未在本次范围）。
+
+另注：E1 的终结点处理顺带修了一个既有缺陷——`terminal = segments.lastOrNull()` 在
+`...toList().size()` / `...count().toString()` 这类链上会取到 Java 侧方法名，`count()` 的 `COUNT(*)`
+分支收不到。现改为「遇 `TERMINAL_METHODS` 即记下并跳出」，并加 `testCountTerminalStillRendersCountStar`
+与 `testJavaSidePostProcessingAfterTerminalIsNotTraced` 两条回归守卫。
+
+**验证**
+
+- 先红：`EasyQueryTraceTest` 13 条中 11 红（E1×2 / E2 / E4 / E6 / E7 / E8 / E9 / E10 / E11 / E12），
+  2 条绿（E5 空断言、clean 守卫）。红读数原文例：`E1：段分派必须有 else 留痕，实际 unknownMethods=[]`、
+  `E11 expected:<[create_time]> but was:<[nulls_last]>`、
+  `E10 expected:<[]> but was:<[SetClause(create_time…), SetClause(topic_n…)]>`。
+- 后绿：`EasyQueryTraceTest` 15/15、既有 `EasyQueryConverterTest` 13/13（共 28 条，0 失败）。
+- 反向验证：①E10 判据改回 `ctx.sets.isEmpty()` → `testE10…` 变红（`EasyQueryTraceTest.kt:137`）；
+  ②E1 显式分支临时改 `Unit` → `testE1WhereObjectMustBeTraced` 与
+  `testE1SelectProjectionMustBeTraced` 双红。两处探针均已撤销，探针计数 0。
+
+**未做 / 明确不做**
+
+- E14（前置失败无预览）：探针语义，§1.9.1 已定不修。
+- `rangeClosed(null, null)` 产出 `BETWEEN NULL AND NULL`：不属于「静默丢弃」，本次未改（如需处理应改
+  `ExpressionEvaluator` 的 null 语义，影响面跨家族）。
+- `updatable(...).limit(n)`：`UpdateStatement` 无 limit 字段，仍丢；未在 E 清单内。
+
