@@ -38,7 +38,8 @@ object LambdaDeleteConverter : WrapperConverter {
             rawTail = tail?.text,
             rawTailParams = tail?.params.orEmpty(),
             unknownMethods = if (tail != null) {
-                parsed.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 [isRawTailLabel]
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) }
             } else {
                 parsed.unknownMethods
             },

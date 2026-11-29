@@ -552,7 +552,7 @@ fun `V11_连续两个失败条件各留带实参标签且分组复位`() {
         )
         assertEquals("只应有两个真实条件（不组成 OR 组）", 2, statement.conditions.size)
         assertTrue("不得插入占位节点（Raw/Group）", statement.conditions.all { it is Condition.Simple })
-        assertEquals("失败的那条仍要留痕", listOf("eq"), statement.unknownMethods)
+        assertEquals("失败的那条仍要留痕（D299：带实参摘要）", listOf("eq(badCol, x)"), statement.unknownMethods)
     }
 
     // ==================================================================

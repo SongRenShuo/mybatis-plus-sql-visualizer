@@ -144,6 +144,9 @@ object QuerydslConverter {
     /** 留痕摘要里单个实参的字符上限（超长表达式截断，避免挤爆面板红字）。 */
     internal const val MAX_TRACE_ARG_LENGTH = 60
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "Querydsl"
+
     /** Q 路径类型后缀（javap EntityPathBase 系：StringPath/NumberPath/...）。 */
     private const val PATH_TYPE_SUFFIX = "Path"
 
@@ -295,6 +298,19 @@ object QuerydslConverter {
                 hints = generated.paramHints
             }
         }
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 拒绝时**连 notes 一起丢**：`-- 无 WHERE 条件：…将更新全表` 这类附注断言的是「用户没写条件」，
+        // 与本形态（写了但解析不了）互相打脸。
+        if (shouldRefuseConditionless(statement)) {
+            return QdPreview(
+                methodName = entryName,
+                statement = statement,
+                sql = "",
+                tableName = table.tableName,
+                columns = table.allColumnNames,
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement!!.unknownMethods),
+            )
+        }
         return QdPreview(
             methodName = entryName,
             statement = statement,
@@ -303,7 +319,9 @@ object QuerydslConverter {
             paramHints = hints,
             tableName = table.tableName,
             columns = table.allColumnNames,
-            warning = buildWarningText(entryName, ctx, statement),
+            // D301 的 buildWarningText 管「无 statement 的链（INSERT）+ 写族无 WHERE」，
+            // D295 的 mergedChainWarning 管「statement 上的 unknownMethods / unparsedSets」，两者互补。
+            warning = mergedChainWarning(statement, buildWarningText(entryName, ctx, statement)),
         )
     }
 
@@ -799,6 +817,9 @@ object QuerydslConverter {
         fun traceName(name: String) {
             unknownMethods += name
         }
+
+        /** D295：按段名留痕（`where` 段零产出入口；与 [traceName] 同池，API 与另两家对齐）。 */
+        fun recordUnknown(name: String) = traceName(name)
 
         /** set(...) 失败：进 unparsedSets（专用文案通道）。 */
         fun traceUnparsedSet(call: PsiMethodCallExpression) {

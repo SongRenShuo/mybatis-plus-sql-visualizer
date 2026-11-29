@@ -477,3 +477,50 @@ Mds M1~M6 + Xbatis X1~X3 全落，18 条真实 PSI 用例（`MdsResidualEmitTrac
 D297 补上 `rawTail` 渲染后已不成立（尾缀进了 SQL，不该再报），故取 D297 的空列表；
 D299 的实参粒度对「仍然留痕」的分支生效。
 
+
+### 4.9 合并态收口（集成分支 `t-emit-residual-integrate`，主控）
+
+八路全部合入后 `compileKotlin` / `compileTestKotlin` 通过，但定向测试暴露 11 条红，两类根因：
+
+**（1）判据两侧不同源（L117）：4 条红。** D299 把留痕粒度升级为 `方法名(实参摘要)` 后，`last` 的标签
+形如 `last(AND flag = 1)`，而 `it == RAW_TAIL_METHOD` 的等值比较在四处过滤点里只有一处跟着改了。
+修法：抽 `WrapperConverter.isRawTailLabel()`（`== "last"` **或** `startsWith("last(")`），
+`LambdaDeleteConverter` / `DeleteJoinConverter` / `SqlPreviewService` 两处统一改走它；KDoc 写明
+「不要再写等值比较」。
+
+**（2）D295 接线被 `--ours` 冲掉：6 条红。** 解决 D295 × D300/D301/D302 的 16 处冲突时，
+我在 D295 的 merge **尚未提交**的状态下对三个 converter 用了 `git checkout --ours`——`ours` 取到的是
+不含 D295 的版本，`withChainPlumbing` / `shouldRefuseConditionless` / `mergedChainWarning` /
+`recordUnknown` / `FAMILY_LABEL` 全部丢失，`OtherOrmWarningPlumbingTest` 6 条全红。
+已从 `t-d295-plumbing` 取回实现并重新接线到 EasyQuery / MyBatis Dynamic SQL / Querydsl 三个出口。
+**教训（已入 LESSONS）**：解冲突用 `--ours/--theirs` 前必须先确认对侧 merge 已 `git commit`，
+否则「ours」不是你以为的那一版。
+
+**（3）主控补修：EasyQuery `where` 段级留痕收窄。** 原判据「`where` 段存在但零产出 → 记段名」太粗，
+把两种**合法的零条件查询**打成「条件全丢」并触发拒绝产出：`where(o -> {})`（空语句块）与
+`where(false, ...)`（静态 false 前缀，本段本就不生效）。改为「零产出 **且** 解析过程零留痕
+**且** lambda 体非空、布尔前缀不是静态 false」才补段级留痕。补两条 PSI 用例钉两侧边界：
+`EasyQueryTraceTest.testEmptyWhereLambdaMustNotBeRefused`（不得拒绝、不得留痕）、
+`EasyQueryTraceTest.testUnrecognizedWhereBodyMustBeRefused`（`where(o -> pred)` 必须留痕 + 拒绝 + 说明）。
+
+**（4）合并态交互探针。** 新增 `EmitLossResidualInteractionProbeTest` 5 条，覆盖本轮唯一的跨任务
+回归面：D295 闸门 × D299 粒度 × D297 OR 复位 × D296 Str 族（含「零条件无留痕必须放行」这条最易误伤的边界）。
+
+**（5）闸门判据收窄两档（合并态实测逼出来的；Wrapper 路径与三条非 Wrapper 链共用同一判据）。**
+初版 D295 的判据是「零条件 + `unknownMethods` 非空 → 拒绝产出」，全包定向跑完后两条既有用例变红，
+证明它开得太宽：
+- **Querydsl Q7**（`selectFrom(x).groupBy(status, 表达式)`）本来就没有 WHERE，分组列解析失败只是
+  「少了一段结构」，却被当成「条件全丢」→ 整条查询被拒、连 GROUP BY 都看不到。
+- **MDS M1**（`deleteFrom(t).where(cond)`）是写语句，整段拒绝让用户连语句都看不到；而项目对写语句的
+  既有口径（Wrapper 路径 BlockAttack）是「照常渲染 + 红字」。
+
+收窄为两条：**只对 SELECT 生效** + **只认条件族留痕**。结构族判定表
+（`UnknownMethodsWarning.STRUCTURAL_TRACE_METHODS`）按「方法名 + `(`」精确匹配——自研 wrapper 的
+`selectByStatus(...)` 这类**可能**是条件来源的方法名不会被误判；未列出的方法名一律按「可能是 WHERE
+来源」保守处理。Wrapper 路径的 REFUSE_CONDITIONLESS 同步改用同一判据（L117 判据同源，两侧只留一份）。
+探针新增两条：`合并态_只有结构族留痕不得拒绝查询`、`合并态_写语句条件全丢不拒绝产出`。
+
+**（6）合并态读数（提交前）**：`converter.*` + `ui.*` 全包 **357 个类 / 3687 例 / 0 失败 0 错误**，
+其中 `EmitLossResidualInteractionProbeTest` 7 条（5 条跨任务交互 + 2 条闸门判据边界）。
+修前同一命令读数是 3685 例 4 失败（另有 6 条 D295 接线红在同一次运行里一并暴露），
+逐轮收敛顺序＝接线补回（6 红）→ 粒度判据统一（4 红）→ 闸门收窄（4 红）→ 0。

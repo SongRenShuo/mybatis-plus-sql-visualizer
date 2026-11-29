@@ -168,6 +168,9 @@ object EasyQueryConverter {
     /** 查询链遍历深度守卫（异常 PSI 防御）。 */
     private const val MAX_CHAIN_DEPTH = 32
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "EasyQuery"
+
     // ------------------------------------------------------------------
     // 识别（锚点 / preview 同源）
     // ------------------------------------------------------------------
@@ -228,7 +231,19 @@ object EasyQueryConverter {
                 break
             }
             when (name) {
-                "where" -> ctx.addConditions(parseWhereSegment(segment, ctx))
+                "where" -> {
+                    val tracedBefore = ctx.unknownMethods.size
+                    val produced = parseWhereSegment(segment, ctx)
+                    // D295：`where` 段存在、一条条件都没产出、且解析过程**零留痕**——说明整段连注册链
+                    // 都没认出来（`where(o -> 谓词变量)`），必须补一条段级留痕，否则零条件闸门看不到
+                    // 「用户写了 WHERE」。已留痕时不重复记（逐条条件留痕比段名更精确）。
+                    if (produced.isEmpty() && ctx.unknownMethods.size == tracedBefore &&
+                        ctx.isUnrecognizedWhereBody(segment)
+                    ) {
+                        ctx.recordUnknown(name)
+                    }
+                    ctx.addConditions(produced)
+                }
                 "orderBy" -> ctx.addOrderBy(parseOrderBySegment(segment, ctx))
                 "limit" -> ctx.limit = parseLimit(segment)
                 "distinct" -> ctx.distinct = true
@@ -262,7 +277,29 @@ object EasyQueryConverter {
             "updatable" -> updatePreview(entry, table, ctx)
             "deletable" -> deletePreview(entry, table, ctx)
             else -> null
+        }?.withChainPlumbing()
+    }
+
+    /**
+     * D295：留痕水管 + 零条件守卫（三条非 Wrapper 链共用判据，见 `UnknownMethodsWarning.kt`）。
+     *
+     * 修之前这条路只把家族自有 warning 原样搬给 `convertOtherOrm`，**从不调 `buildWarning`**——
+     * 未识别方法名进不了面板，且「零条件 + 有未识别条件段」会静默产出全表 SQL。
+     *
+     * 拒绝形态与 Wrapper 路径对齐：**SQL 置空 + 说明为什么不给**。这里刻意不给家族自有的
+     * 「无 WHERE 条件，将更新/删除全表数据！」——那条文案断言的是「用户没写条件」，而本形态下
+     * 用户**写了**条件、只是我们解析不了，两条文案互相打脸。
+     */
+    private fun EqPreview.withChainPlumbing(): EqPreview {
+        if (shouldRefuseConditionless(statement)) {
+            return copy(
+                sql = "",
+                paramSources = emptyList(),
+                paramHints = emptyList(),
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement!!.unknownMethods),
+            )
         }
+        return copy(warning = mergedChainWarning(statement, warning))
     }
 
     // ------------------------------------------------------------------
@@ -457,6 +494,25 @@ object EasyQueryConverter {
             }
         }
         return conditions
+    }
+
+    /**
+     * 这处 `where` 是否「写了过滤内容、但我们连注册链都没认出来」（D295 段级留痕判据）。
+     *
+     * 三档排除，都是为了不误伤**合法的零条件查询**——D295 的零条件闸门一旦误伤，用户的
+     * 全表查询会直接被拒绝产出：
+     *  - 非 lambda 实参（`where(predicateWrapper)`）由 [parseWhereSegment] 自己 note，这里不重复；
+     *  - 空语句块（`where(o -> {})`）就是没有任何过滤条件，合法；
+     *  - 布尔前缀静态为 `false`（`where(false, ...)`）时本段本就不生效，条件为空是预期形态。
+     *
+     * 剩下的形态（`where(o -> 谓词变量)`、lambda 体不是可识别的链）确实丢了用户写的 WHERE。
+     */
+    private fun ParseCtx.isUnrecognizedWhereBody(segment: PsiMethodCallExpression): Boolean {
+        val args = segment.argumentList.expressions
+        val lambda = args.lastOrNull() as? PsiLambdaExpression ?: return false
+        if ((lambda.body as? PsiCodeBlock)?.statements?.isEmpty() == true) return false
+        if (args.size >= 2 && flagOf(args[0])?.enabled == false) return false
+        return true
     }
 
     /**
@@ -1006,6 +1062,11 @@ object EasyQueryConverter {
 
         private fun labelOf(call: PsiMethodCallExpression): String =
             callSummaryLabel(ArgResolver.toWrapperCall(call, table, table.entityClassName, resolveVariables))
+
+        /** D295：按**段名**留痕（`where` 段零产出等没有现成 call 的入口；与 [note] 同池）。 */
+        fun recordUnknown(name: String) {
+            unknownMethods += name
+        }
 
         /** EQ8：@Column(primaryKey = true, generatedKey = true) 的主键列（INSERT 排除）。 */
         val generatedKeyColumns: Set<String> by lazy {

@@ -1724,6 +1724,52 @@ L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
 
 **Seen 1× (2026-11-29)**
 
+### L124 对侧 merge 还没提交时用 `git checkout --ours`，取到的是「合并前的那一版」——冲突保底并不保你刚合进来的改动
+
+**规则**：`git checkout --ours/--theirs <file>` 的语义是「从索引的 stage 2/3 取整文件」，而 stage 2 就是
+**当前 HEAD 那一侧**。如果你正在解一个 merge 冲突、**还没 `git commit`** 就去做下一次 merge，
+下一次 merge 的 `--ours` 拿到的是「上一个 merge 根本没发生」的版本——你刚合进来、刚解好的那一整批改动
+会连同冲突一起被静默丢掉，而且**编译照样通过**（丢的是接线调用，不是签名）。
+
+判据与做法：整文件覆盖前先 `git status` 看有没有 `MERGE_HEAD`/未提交的 merge；有就先 `git commit`。
+要用某一侧的具体内容，`git show :2:<path>` / `git show :3:<path>` 分别取 ours/theirs 再 diff，
+或者覆盖前 `cp` 一份备份。合并态收口必须比「编译通过」更硬：跑该改动**直接覆盖的测试类**。
+
+**证据**（T-EmitLossResidual，2026-11-30）：D295 的 merge 冲突解完、尚未提交，我接着 merge D299 并对
+`EasyQueryConverter` / `MdsConverter` / `QuerydslConverter` 三个文件用了 `git checkout --ours`。
+`ours` 取到的是不含 D295 的版本——`withChainPlumbing`、`shouldRefuseConditionless`、`mergedChainWarning`、
+`recordUnknown`、`FAMILY_LABEL` 全部消失。`compileKotlin` + `compileTestKotlin` 全绿，定向跑出
+`OtherOrmWarningPlumbingTest` **6 条全红** 才暴露（离开模型字段、只比文案的用例一条都没抓到）。
+从 `t-d295-plumbing` 取回实现重新接线才修好。
+
+**正例**：每个 merge 解完冲突立刻 `git commit` 再动下一个；整文件覆盖前先打印
+`git show :2:<path> | head` 确认那是你以为的版本。
+**反例**：①「编译过了就说明合并没问题」；②把 `--ours` 当「保留我的版本」（它保的是 **HEAD**，不是工作区）；
+③合并态只跑新增用例（接线丢失只会让已有用例红）。
+
+**Seen 1× (2026-11-30)**
+
+### L125 新增「拒绝产出/拦截」类闸门，必须同时枚举「应当放行的合法形态」，否则正常输入被挡掉而测试全绿
+
+**规则**：闸门判据落地时，用例要成对——「该拒绝的形态必须拒绝」**和**「合法形态必须放行」。
+拒绝类缺陷的表现是「预览一片空白 + 一句解释」，用户不会报 bug，测试也不会红（没有任何断言指向它），
+所以只能靠在设计时把语义上的正常输入逐条列出来反证。判据越宽（「零条件 + 有留痕」这种只数数量的），
+误伤面越大。另外：**侦察结论有时效性**——判据若在被合并进来的另一路分支里刚被改宽，先前判为
+「不成立」的形态会随合并翻转，证伪要对着「合并后」的代码做，而不是对着侦察时的基线。
+
+**证据**（T-EmitLossResidual 合并态，2026-11-30）：D295 的零条件闸门（`conditions.isEmpty() &&
+unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕判据过粗——「`where` 段存在但零产出
+就记段名」把两种**合法零条件查询**打成「条件全丢」：`where(o -> {})`（空语句块，本来就是无过滤全表）与
+`where(false, ...)`（布尔前缀静态 false，本段本就不生效）。计划册 §〇 恰好登记过 `where(o -> {})` 一条
+并判「不成立」，因为侦察看的是夹具/基线形态，而 D295 分支的判据比侦察时更宽。
+修法：零产出 **且** 解析期间零留痕 **且** lambda 体非空 **且** 布尔前缀不是静态 false，才补段级留痕；
+两条 PSI 用例（`testEmptyWhereLambdaMustNotBeRefused` / `testUnrecognizedWhereBodyMustBeRefused`）钉两侧。
+
+**正例**：闸门落地时列一张「合法输入表」（空 lambda / 静态 false 前缀 / 空链 / 只有结构段），逐条写放行用例。
+**反例**：①只测「该拒绝的」——闸门过度收紧时零红；②照抄侦察期结论当永久事实。
+
+**Seen 1× (2026-11-30)**
+
 ## 升级记录
 
 | 日期 | 条目 | 去向 |

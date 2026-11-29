@@ -83,7 +83,8 @@ object DeleteJoinConverter : WrapperConverter {
             // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
             // D285：join 解析失败也进同一池（少一张表的 DELETE 命中行数完全不可预期）
             unknownMethods = if (tail != null) {
-                parsed.unknownMethods.filterNot { it == RAW_TAIL_METHOD } + joinFailures
+                // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 [isRawTailLabel]
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) } + joinFailures
             } else {
                 parsed.unknownMethods + joinFailures
             },

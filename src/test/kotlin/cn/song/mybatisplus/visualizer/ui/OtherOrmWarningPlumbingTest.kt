@@ -320,7 +320,8 @@ class OtherOrmWarningPlumbingTest : BasePlatformTestCase() {
         )
         val warning = result.warning
         assertNotNull("拒绝产出必须给明确原因", warning)
-        assertTrue("拒绝理由要点名 where：$warning", warning!!.contains("where"))
+        // D301 起粒度是「方法名 + 实参摘要」：拒绝理由点名的是 `eq(...)` 而不是容器名 `where`。
+        assertTrue("拒绝理由要点名丢掉的那条谓词：$warning", warning!!.contains("eq("))
         assertTrue("拒绝文案要说明「因此不提供预览」：$warning", warning.contains("不提供预览"))
     }
 
@@ -347,7 +348,10 @@ class OtherOrmWarningPlumbingTest : BasePlatformTestCase() {
         assertTrue("已解析条件保留：${result!!.sql}", result.sql.contains("WHERE id = 1"))
         val warning = result.warning
         assertNotNull("丢了一条谓词必须可见：${result.sql}", warning)
-        assertTrue("红字要点名 where：$warning", warning!!.contains("where"))
+        // D301 起留痕粒度是「方法名 + 实参摘要」，丢的那条谓词标签形如 `eq(QUser.user.name.lower(), "x")`，
+        // 不再叫 `where`——红字要点名的是**丢掉的谓词**（这正是用户能据此定位的东西），
+        // 文案本身已写明「其条件未出现在 SQL 中」。
+        assertTrue("红字要点名丢掉的那条谓词：$warning", warning!!.contains("eq("))
     }
 
     /** 条件全部解析成功 → 不得出红字。 */

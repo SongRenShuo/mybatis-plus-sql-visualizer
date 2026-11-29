@@ -177,8 +177,10 @@ class SelectFilterClassArgPsiTest : BasePlatformTestCase() {
             ),
         )
         assertTrue(
+            // D299 之后留痕粒度是「方法名 + 实参摘要」（`selectFilter(entityClass, …)`），
+            // 等值比较会失配，改用前缀判据。
             "首参不是可静态解析的类字面量 → 必须进 unknownMethods：${statement.unknownMethods}",
-            statement.unknownMethods.contains("selectFilter"),
+            statement.unknownMethods.any { it.startsWith("selectFilter") },
         )
         assertEquals(
             "列集不可知时不得混入主表列的谓词过滤结果",

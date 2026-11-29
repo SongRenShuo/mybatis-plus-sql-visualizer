@@ -260,6 +260,19 @@ internal fun rawTailFragment(chain: WrapperChain): SqlFragment? {
 internal const val RAW_TAIL_METHOD = "last"
 
 /**
+ * 留痕标签是否属于 `last`（尾缀方法）。
+ *
+ * **必须用这个判据，不要再写 `it == RAW_TAIL_METHOD`**：D299 把留痕粒度升级为
+ * `方法名(实参摘要)` 之后，标签形态是 `last(AND flag = 1)` 而不是 `last`，
+ * 等值比较全部失配——本轮合并态实测因此有 4 条用例变红（三处过滤点里只有一处跟着改了）。
+ *
+ * 判据两侧同源（L117）：`== "last"`（裸名，D299 之前的旧标签/无实参时的兜底）与
+ * `startsWith("last(")`（带摘要）都算命中。
+ */
+internal fun isRawTailLabel(label: String): Boolean =
+    label == RAW_TAIL_METHOD || label.startsWith("$RAW_TAIL_METHOD(")
+
+/**
  * D297（L117）：`last(...)` 片段是否落在 MP 的 **LIMIT 语义位**（`limit ...`，前导空白容忍）。
  *
  * [rawTailFragment] 与 [QueryWrapperParser] 的 `isLimitPrefixed` 共用本函数——此前两侧各写一份，

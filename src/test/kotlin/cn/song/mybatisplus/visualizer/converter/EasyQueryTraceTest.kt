@@ -393,4 +393,53 @@ class EasyQueryTraceTest : BasePlatformTestCase() {
         assertEquals("COUNT", statement.selectColumns[0].function)
         assertEquals("终结点 count 不得留痕：${statement.unknownMethods}", emptyList<String>(), statement.unknownMethods)
     }
+
+    // ------------------------------------------------------------------
+    // D295 闸门的 EasyQuery 边界（主控合并态补）：段级留痕不能把**合法的零条件查询**打成拒绝
+    // ------------------------------------------------------------------
+
+    fun testEmptyWhereLambdaMustNotBeRefused() {
+        // `where(o -> {})` 是「本段没有条件」的合法写法（全表查询）。D295 的零条件闸门判据是
+        // 「零条件 + 有留痕」，若段级留痕不看 lambda 体是否为空，用户的全表查询会被拒绝产出。
+        configure(
+            """
+            public java.util.List<Topic> demo() {
+                return easyEntityQuery.queryable(Topic.class).where(o -> { }).toList();
+            }
+            """.trimIndent(),
+        )
+        val preview = convert("queryable")
+        val statement = preview.statement as SelectStatement
+        assertTrue("空 lambda 合法：条件本就为空，实际=${statement.conditions}", statement.conditions.isEmpty())
+        assertEquals(
+            "空 lambda 不得留痕（否则零条件闸门误伤），实际=${statement.unknownMethods}",
+            emptyList<String>(),
+            statement.unknownMethods,
+        )
+        assertFalse("不得拒绝产出", preview.sql.isEmpty())
+        assertFalse("不提供预览" in (preview.warning ?: ""))
+    }
+
+    fun testUnrecognizedWhereBodyMustBeRefused() {
+        // `where(o -> pred)` 的 lambda 体不是可识别的注册链：整条 WHERE 丢了，且逐条解析零留痕。
+        // 段级留痕必须补上，零条件闸门据此拒绝产出（否则面板给一条看起来正常的全表 SELECT）。
+        configure(
+            """
+            public java.util.List<Topic> demo() {
+                boolean pred = true;
+                return easyEntityQuery.queryable(Topic.class).where(o -> pred).toList();
+            }
+            """.trimIndent(),
+        )
+        val preview = convert("queryable")
+        val statement = preview.statement as SelectStatement
+        assertTrue("条件应全丢，实际=${statement.conditions}", statement.conditions.isEmpty())
+        assertEquals(
+            "段级留痕必须点名 where，实际=${statement.unknownMethods}",
+            listOf("where"),
+            statement.unknownMethods,
+        )
+        assertTrue("SQL 应置空", preview.sql.isEmpty())
+        assertTrue("要说明为什么不给：${preview.warning}", preview.warning?.contains("不提供预览") == true)
+    }
 }

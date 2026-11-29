@@ -26,7 +26,8 @@ import cn.song.mybatisplus.visualizer.converter.MdsConverter
 import cn.song.mybatisplus.visualizer.converter.QuerydslConverter
 import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
 // D289：`last` 非 LIMIT 尾缀的共享判据（写族 converter 与实体更新分支同源，L117）
-import cn.song.mybatisplus.visualizer.converter.RAW_TAIL_METHOD
+import cn.song.mybatisplus.visualizer.converter.hasConditionFamilyTrace
+import cn.song.mybatisplus.visualizer.converter.isRawTailLabel
 import cn.song.mybatisplus.visualizer.converter.rawTailFragment
 // D295：留痕文案的共享纯函数——Wrapper 链与三条非 Wrapper 链共用同一实现（L117 判据同源）
 import cn.song.mybatisplus.visualizer.converter.unparsedSetsWarning
@@ -449,11 +450,9 @@ class SqlPreviewService(internal val project: Project) {
                             val tail = rawTailFragment(located.chain)
                             // 尾缀**已经渲染出来**了就不能再报「`last` 无法解析」——那是修好之前的错误红字
                             // （写族 converter 本就把 last 排除在条件解析之外，只有查询族这条兜底路径需要滤）。
-                            // D299：留痕粒度升级为「方法名 + 实参摘要」，`last` 的标签形如 `last(AND x = 1)`，
-                            // 故既要滤裸名也要滤带摘要的形态（`startsWith("last(")`），否则这条兜底会漏滤。
-                            val unknowns = parsedBase.unknownMethods.filterNot {
-                                it == RAW_TAIL_METHOD || it.startsWith("$RAW_TAIL_METHOD(")
-                            }
+                            // D299：留痕粒度升级为「方法名 + 实参摘要」，`last` 的标签形如 `last(AND x = 1)`——
+                            // 判据统一走 isRawTailLabel（判据两侧同源，L117），不在此处另写一份。
+                            val unknowns = parsedBase.unknownMethods.filterNot { isRawTailLabel(it) }
                             UpdateStatement(
                                 table = table,
                                 sets = sets,
@@ -484,7 +483,8 @@ class SqlPreviewService(internal val project: Project) {
                         rawTail = tail?.text,
                         rawTailParams = tail?.params.orEmpty(),
                         unknownMethods = if (tail != null) {
-                            parsed.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                            // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 isRawTailLabel
+                            parsed.unknownMethods.filterNot { isRawTailLabel(it) }
                         } else {
                             parsed.unknownMethods
                         },
@@ -493,14 +493,17 @@ class SqlPreviewService(internal val project: Project) {
                 // T-FS-04：显式传本服务绑定的 project（converter 内类名兜底推断的项目级表配置口径）
                 else -> ConverterRegistry.convert(located.chain, table, project) ?: return null
             }
-            // D264 修0（wrapper 路径的最坏面）：**零条件 + 存在未识别链方法** = 我们不知道这条链
+            // D264 修0（wrapper 路径的最坏面）：**零条件 + 存在未识别的条件族链方法** = 我们不知道这条链
             // 到底带了什么过滤条件，产出 `SELECT 全列 FROM 表`（无 WHERE）就是静默错误 SQL——
             // 用户会以为该查询本就没有过滤条件（R10 实测产物）。
             // 拒绝对口径同批量守卫：宁可无预览（但给出明确原因），不可输出错误 SQL。
             // 只在此形态触发：链上没有未识别方法（`new LambdaQueryWrapper<>()` 空链）或已有其它
             // 条件时照常产出（后者由修5的 warning 提示「还有方法没解析」）。
+            // 判据只认**条件族**留痕：`leftJoin(...)` / `orderBy(...)` 这类结构族丢失说明的是
+            // 「少了一段结构」，与 WHERE 是否存在无关——拿它当证据会把合法的无过滤查询整条拒掉
+            // （D301 的 Querydsl Q7 实证）。判据两侧同源，共用 converter 包的 `hasConditionFamilyTrace`（L117）。
             val conditionlessUnknowns = (statement as? SelectStatement)
-                ?.takeIf { it.conditions.isEmpty() && it.unknownMethods.isNotEmpty() }
+                ?.takeIf { it.conditions.isEmpty() && hasConditionFamilyTrace(it.unknownMethods) }
             // D264 集成期补洞（A×B 交互缺陷）：`mapper.selectList(util.buildQuery(1))` 这种
             // 「实参是返回 Wrapper 的无 body 方法」形态——A 的修 4 把工具方法名当**伪条件**从链上剔除后，
             // 链变空、`unknownMethods` 也空，上面那条守卫的前提（链上有未识别方法）随之消失，于是放行

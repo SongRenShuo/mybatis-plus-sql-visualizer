@@ -152,6 +152,9 @@ object MdsConverter {
     private const val WHERE_PARSE_FAILED_WARNING =
         "⚠ WHERE 条件无法静态解析，已从 SQL 中省略（源码里有 where 调用）"
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "MyBatis Dynamic SQL"
+
     // ------------------------------------------------------------------
     // 识别与入口
     // ------------------------------------------------------------------
@@ -262,6 +265,18 @@ object MdsConverter {
             else -> null
         }
         val generated = SqlGenerator.generateWithParams(statement)
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 家族自有的「无 WHERE 将写全表」在这形态下**不能说**——用户写了条件、只是我们解析不了。
+        if (shouldRefuseConditionless(statement)) {
+            return MdsPreview(
+                methodName = entryName,
+                statement = statement,
+                sql = "",
+                tableName = tableName,
+                columns = ctx.selectColumns.map { it.columnName },
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement.unknownMethods),
+            )
+        }
         return MdsPreview(
             methodName = entryName,
             statement = statement,
@@ -270,7 +285,8 @@ object MdsConverter {
             paramHints = generated.paramHints,
             tableName = tableName,
             columns = ctx.selectColumns.map { it.columnName },
-            warning = warning,
+            // D295：水管——statement 上的 unknownMethods / unparsedSets 由统一纯函数拼进警示（L117 同源）
+            warning = mergedChainWarning(statement, warning),
         )
     }
 
@@ -729,6 +745,9 @@ object MdsConverter {
         fun noteName(name: String) {
             unknownMethods += name
         }
+
+        /** D295：按段名留痕（`where` 段零产出入口；与 [noteName] 同池，API 与另两家对齐）。 */
+        fun recordUnknown(name: String) = noteName(name)
 
         /** 记录并清空「有列无值」的未完成 set。 */
         fun flushPendingSet() {
