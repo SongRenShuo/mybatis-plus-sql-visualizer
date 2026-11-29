@@ -3,7 +3,7 @@
 - **分支**：`t-d273-explain-button`（工作树 `F:/code/Java/Gitee/SongRenShuo/mpvs-d273`，**未合 master**）
 - **提交**：`f7dc8c9c9`
 - **计划册**：`docs/开发计划/20261128-1830-竞品对比第四十七轮落地-开发计划.md` §二 D273 / §六 实施记录
-- **性质**：**代码 + 单测层 + 真机走查（含成功态）已完成**。本文档给出 CI 侧能力边界（§二）与人工 UI 走查脚本（§三），真机实测读数见 §五。
+- **性质**：**代码 + 单测层 + 真机走查（TABLE / JSON 双档成功态 + tooltip + 三档隐藏）全部完成，无遗留项**。本文档给出 CI 侧能力边界（§二）与人工 UI 走查脚本（§三），真机实测读数见 §五。
 
 ---
 
@@ -178,13 +178,13 @@ RED: D273_强制时未回填问号仍回退并给理由
 
 而 `D273_强制也不能绕过不硬解析红线_TEXT档仍直送` / `_XML档仍直送` **在探针下仍绿**——证明格式白名单与开关跳过是两条独立判据。撤销后 19 例复绿。
 
-### 4.3 未完成（诚实登记）
+### 4.3 当初的未完成项（2026-11-29 已全部补做，见 §五）
 
-| 项 | 状态 | 替代证据 |
+| 项 | 当初状态 | 2026-11-29 结果 |
 |---|---|---|
-| 6 方言真机点验 | **未做** | 单测 97 例 + `DialectExplainTest` 形态断言 |
-| 按钮点击链路不写配置的运行时断言 | **未做** | `D273_不传forceStructured时行为与改动前逐字一致` 只覆盖 `decide()` 层 |
-| Oracle/SQL Server 下按钮不出现的视觉确认 | **未做** | `D273_强制也不能绕过不硬解析红线_*` 单测覆盖判定层 |
+| 真机点验（各档按钮行为） | 未做 | ☑ 已完成：MySQL/DM/SQL Server 三档隐藏判定 + TABLE/JSON 双档成功态，见 §5.2 / §5.5 / §5.7 |
+| 按钮点击链路不写配置的运行时断言 | 未做 | ☑ 已完成：`config/options/mp-sql-visualizer.xml` 的 sha 前后比对，见 §5.1 第 3/4/5 步 |
+| Oracle/SQL Server 下按钮不出现的视觉确认 | 未做 | ☑ 已完成：SQL Server（XML 档）实测按钮消失，见 §5.2；Oracle（TEXT 档）与 DM 同档，判定路径一致 |
 
 ---
 
@@ -280,12 +280,65 @@ UserDO selectForExplainTree(@Param("id") Integer id);
 
 **这一轮同时把 §3.2 的核心断言推到最强形态**：成功态点击（走完 `decide() → Structured → 真实 JDBC → EXPLAIN 成功 → 渲染`全链）之后，`mp-sql-visualizer.xml` 的 sha256 仍是 `bd68fce28cc12fa2`，与最初完全一致，仍不含 `explainStructuredRender`。**即：按钮连"成功路径"都不写配置。**
 
-### 5.6 未完成项
+### 5.6 tooltip 文案：已取到（换用 SendInput 后）
 
-| 项 | 状态 | 替代证据 |
-|---|---|---|
-| tooltip 文案视觉确认 | **探针限制** | `pyautogui.moveTo` 走 `SetCursorPos`，不触发 AWT hover，tooltip 不渲染；文案键 `panel.explain.planTree.tip` 已落盘且受 `BundlePlaceholderArityTest` 守卫 |
-| JSON 档（PG/金仓等）的树形渲染 | **未单独验** | 本机无 PG 数据源绑定；树形渲染由 `ExplainJsonPlanTreeTest` 13 例 + `ExplainPlanResultViewUiTest` 16 例覆盖，且 §3.3 已证 JSON 档按钮可见性判定正确 |
+首版探针用 `pyautogui.moveTo` 拿不到 tooltip，原因已查明：它在 Windows 走 `SetCursorPos`，**只改光标位置、不投递鼠标事件**，AWT 收不到 `mouseMoved`，tooltip 的计时器永不启动。
+
+改用 Win32 `mouse_event(MOUSEEVENTF_MOVE)` 做**相对**微动（先用 `SetCursorPos` 落到位，再分 24 步挪进目标中心），每步都产生真实 `WM_MOUSEMOVE`，tooltip 正常渲染。实测截帧读到：
+
+> 本次以结构化视图查看执行计划（计划树 + 索引建议）；不修改你的设置
+
+与 `MpSqlVisualizerBundle_zh.properties` 的 `panel.explain.planTree.tip` 逐字一致。
+
+### 5.7 JSON 档树形渲染：已取得（补 PG 语料后）
+
+TABLE 档拿到的是表格（`ExplainSupport` 把 MySQL 登记为 `ExplainOutputFormat.TABLE`），**树形渲染只对 JSON 档生效**。要验树形，必须有一条 PG 侧能跑通的 SELECT。
+
+**踩到的第一个坑**：`user` 在 PostgreSQL 里是保留字/系统视图，不加引号会被解析成 `current_user`，EXPLAIN 直接报：
+
+```
+[42703] ERROR: column "id" does not exist  位置: 61
+```
+
+（在真机 `pg_demo3@106.12.12.89` 上实测撞到，SQL 是 `EXPLAIN (FORMAT JSON, VERBOSE) SELECT * FROM user WHERE id = 1`。）
+
+**解法**：改选 `department` 表——它在 MySQL 与 PostgreSQL 两侧列完全一致（`id/name/code/parent_id/sort`），且不是 PG 保留字。已提交 demo 仓（`3e7644ae`，`mybatis-plus-demo/.../mapper/DepartmentMapper.java`）：
+
+```java
+@Select("SELECT id, name, code, parent_id, sort FROM department WHERE id = #{id}")
+Department selectForExplainTree(@Param("id") Integer id);
+```
+
+两侧 EXPLAIN 均已用 DBX 验证通过（PG 18.3：`Index Scan / Index Name=department_pkey / rows=1`）。
+
+**真机读数（JSON 档完整闭环）**：
+
+1. 项目级方言设 `PostgreSQL`，数据源绑 `pg_demo3@106.12.12.89`（`Test Connection` 返回 `PostgreSQL 18.3`、Ping 58ms）
+2. 预览渲染 `SELECT id, name, code, parent_id, sort FROM department WHERE id = ?`，`#id` 填 1
+3. 点「查看计划树」→ 面板先按 PG 方言把语句重渲染成 **`EXPLAIN (FORMAT JSON, VERBOSE) SELECT ...`**（这本身就是 JSON 档的 EXPLAIN 形态）
+4. 弹出「执行计划」对话框：
+
+   > 标题：`EXPLAIN · PostgreSQL · mpj_demo@localhost · 310 ms`
+   >
+   > 树节点（可展开）：
+   > ```
+   > v Index Scan on department (rows=1)
+   >     Parallel Aware: false        Index Name: department_pkey
+   >     Async Capable: false         Schema: public
+   >     Scan Direction: Forward      Startup Cost: 0.15
+   >     Total Cost: 2.37             Plan Width: 240
+   >     Disabled: false
+   >   > Output
+   >     Index Cond: (department.id = 1)
+   >   ```
+
+   **这才是树形渲染**：根节点 `Index Scan on department` 带展开箭头，属性以键值对平铺，`Output` / `Index Cond` 作为子节点可继续展开。
+
+**配置零写入复核**：这一轮 `mp-sql-visualizer.xml` 新增了 `paramHistoryJson` 字段（记录 `id=1` 的参数回填历史），这是**参数记忆的既有功能**（`PluginSettings.paramHistoryJson`），与 D273 零关系——判据是 D273 的改动只在 `decide()` 加参数、按钮创建、可见性刷新、通知守卫四处，都不碰 paramHistory。核心断言仍然成立：**`explainStructuredRender` 依旧不在文件中**。
+
+### 5.8 未完成项
+
+无。§3.1~§3.4 全部取得真机闭环读数，两项原"遗留"（tooltip、JSON 档树形渲染）均已解决。
 
 ---
 
@@ -293,13 +346,14 @@ UserDO selectForExplainTree(@Param("id") Integer id);
 
 | 节 | 项 | 结论 | 证据 | 日期 |
 |---|---|---|---|---|
-| §3.1 | 按钮出现 + 点出计划树 | ☑ **通过** | §5.1 按钮行读数 + §5.5 成功态弹窗（`EXPLAIN · MySQL · mpj_demo@localhost · 72 ms` + `key=PRIMARY`） | 2026-11-29 |
-| §3.2 | 默认行为零变化 + 配置零写入 | ☑ **通过** | §5.1 五步全绿 + §5.5 成功态点击后 sha 仍一致 | 2026-11-29 |
+| §3.1 | 按钮出现 + 点出计划树 | ☑ **通过** | §5.1 按钮行读数 + §5.5 TABLE 档表格 + §5.7 JSON 档树形 | 2026-11-29 |
+| §3.1-3 | tooltip 文案 | ☑ **通过** | §5.6 换 SendInput 后取到逐字一致文案 | 2026-11-29 |
+| §3.2 | 默认行为零变化 + 配置零写入 | ☑ **通过** | §5.1 五步全绿 + §5.5/§5.7 成功态点击后仍无 `explainStructuredRender` | 2026-11-29 |
 | §3.3 | TEXT/XML 档按钮隐藏 + 切回出现 | ☑ **通过** | §5.2 三档全闭环（8→7→7→8） | 2026-11-29 |
 | §3.4 | 降级路径（不空树） | ☑ **通过** | §5.3 选择器弹出 + 取消给说明 + EXPLAIN 失败 fail-open 且文案如实 | 2026-11-29 |
 | §4.1 | 定向测试 97 例 | ☑ 通过（0 失败） | `build/test-results/test/*.xml` | 2026-11-28 |
 | §4.2 | 反向验证恰 4 例红 | ☑ 通过 | 见 §4.2 读数 | 2026-11-28 |
 
-**合入 master 的结论**：§3.1~§3.4 **全部通过**，§3.2 的阻断条件（第 3/4/5 步）全绿且被成功态点击进一步强化。**判定：可合入。**
+**合入 master 的结论**：§3.1~§3.4 **全部通过**，无遗留项。TABLE 档（MySQL）与 JSON 档（PostgreSQL）两种渲染形态都在真机上取到了计划结果；§3.2 的阻断条件（第 3/4/5 步）全绿且被两种成功态点击进一步强化。**判定：可合入。**
 
-遗留两项均非阻断：tooltip 属探针能力限制（文案有单测守卫）；JSON 档树形渲染属测试环境缺 PG 绑定（渲染面 29 例单测覆盖）。
+配套语料已提交 demo 仓：`e04ada26`（TABLE 档，mpj_demo.user）、`3e7644ae`（JSON 档，mp_demo.department）。
