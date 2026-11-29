@@ -173,6 +173,36 @@ SELECT_COLLECTION -> parseCollection(...)?.let { joins += it }
 
 ⚠ **同一形态的第四处**：`MpjLambdaConverter.kt:118-127` 的 join 循环里，`parseJoin` 失败已留痕；但 `attributeJoinColumns`（`:91`）重写列归属时如果 `classToAlias` 缺失，列会被静默归属到主表别名——这条属于「归属错」而非「丢弃」，**本册不做**，记在 §七。
 
+### 同一形态的第二处（主控核实，归入 D290）：`last` 多次调用取错那一条
+
+`LambdaUpdateConverter.kt:48-50` 与 `UpdateJoinConverter.kt:86-88` 同款：
+
+```kotlin
+val tailFragment = chain.calls
+    .filter { it.methodName == LAST }
+    .mapNotNull { it.args.firstOrNull().asSqlFragment() }
+    .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+```
+
+`firstOrNull` 取**第一条**非 limit 尾缀。但 MP 源码实证（`mybatis-plus-core-3.5.17-sources.jar` 的 `AbstractWrapper.java:264-269`）：
+
+```java
+public Children last(boolean condition, String lastSql) {
+    if (condition) {
+        this.lastSql.setStringValue(StringPool.SPACE + lastSql);
+    }
+    return typedThis;
+}
+```
+
+`setStringValue` 是**覆盖语义**——多次 `last()` 只有**最后一次**生效。
+
+所以链上写两次 `last("AND a = 1")` 再 `last("AND b = 2")` 时，MP 只产 `AND b = 2`，我方预览产 `AND a = 1`——**渲染了用户实际不执行的那条条件**。这不是「丢弃」，是**产出错误内容**，比丢弃更难察觉（面板上看着完全正常）。
+
+**修法**：`firstOrNull` → `lastOrNull`。但要先证伪两条：
+- **V13**：`limit` 与非 `limit` 混合时的语义。MP 只有一个 `lastSql` 槽，所以 `last("limit 10")` 后面跟 `last("AND x = 1")` 时，最终只有 `AND x = 1`（LIMIT 丢了）。我方现在把 limit 单独走 `parseLimit`、非 limit 走 `rawTail`，两条都渲染——这**也偏离 MP**。要先测清这条混合链在 MP 里到底产什么，再定我方行为（是照抄覆盖语义，还是保留「两条都给」的增强行为并在 KDoc 说明）。
+- **V14**：`LambdaDeleteConverter` / `DeleteJoinConverter` 侧的 `last` 走 `parseLimit`（D287 已修 limit 透传），非 limit 的 last 在 SELECT 语义下由 parser 的 `last` 分支留痕（D278 缺口 E）。删除族没有 `rawTail` 字段——多次 `last` 在删除族是什么行为，需一并核实。
+
 ---
 
 ## 四、缺口 3（D291）：子语句产物无处安放（`unknownMethods` 与参数来源两道）
