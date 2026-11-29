@@ -202,3 +202,41 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
 - 同口径顺带核实并降级 3 行：QD2 `SimpleExpression`（原 :118，eqAny/eqAll 只留痕、count/countDistinct 未建模）、QD2 `ComparableExpression`（原 :119，min/max/coalesce 未建模）、DS3 谓词面（原 :194，已建模 20 个而非 50+，`MdsConverter.kt:113-137`、`:368`）。
 - §0 交付快照补「2026-11-30 口径复核」括注；§13 新增 2026-11-30 变更条目（汇总 9 行降级与依据）。
 - 其它矩阵核查结论：`MP-MPJ官方API覆盖矩阵.md` 与 `JPA-Hibernate官方API覆盖矩阵.md` 的状态列是「目标状态」（MP 头部已注明当前快照以 MPJ 清单 §5.6 为准），图例已定义，未发现「留痕记成 ✅」同类行，未改动。**残留待办**：MP 矩阵 §2.2 `selectAll` 行（:197）仍 ✅（目标状态），但本册 §一（D303）实测真实 PSI 下是留痕/前缀错误——待 A 车道 D303 落地后按其结论回填状态说明段，本批不动以免与 A 车道抢同一结论。
+
+### D303（`selectAll` 全链真实 PSI 落地，2026-11-30，分支 `t-d303-selectallchain`，`29d90e045`）
+
+- 改动（2 个生产文件，逐行）：
+  - `src/main/kotlin/cn/song/mybatisplus/visualizer/psi/ArgResolver.kt:391-393`：`toWrapperCall` 的 when 分支新增
+    `methodName == SELECT_ALL && index == 0 -> resolveJoinClass(expr, resolveVariables)`，
+    紧接 `selectFilter` 两条之后；`select` / `selectFilter` / join 等既有规则一行未动（D304 同文件并行改 `select`）。
+  - 同文件 `:540-541`：新增 `private const val SELECT_ALL = "selectAll"`。
+  - `src/main/kotlin/cn/song/mybatisplus/visualizer/converter/MpjLambdaConverter.kt:113`：调用点改为
+    `parseSelectAll(it, mainAlias, table, classToAlias)`（多传 join 别名映射）。
+  - 同文件 `:941-985`（`parseSelectAll`）：首参为 `WrapperArg.EntityRefArg` 时，别名取
+    `classToAlias[entityClassName] ?: mainAlias` 并委托共享实现 `expandSelectAll`；官方 exclude 变长尾参
+    （`selectAll(Class, exclude...)` 从第 2 参起 / 带字符串前缀时从第 3 参起）在展开结果上按 columnName 剔除；
+    首参不是实体引用（类名字面量 / 运行期变量）时保留既有「主表全列 + 前缀拼接」口径，无参 `selectAll()` 也走这条。
+- P1 核实（`mybatis-plus-join-core-1.5.8-sources.jar`）：`MPJLambdaWrapper.java:222-224` 有无参
+  `selectAll()`（`selectAll(getEntityClass())`），MPJ_LAMBDA 上合法，「无参保留现状」的分流判据成立。
+  另据 `MPJLambdaWrapper.java:328-346` 的 `getSqlSelect()`：列前缀是 `tableAlias + "." + column`，
+  官方 `selectAll(Class, String)` 的字符串是**表别名**（`SelectNormal(..., true, prefix)`）而非列名前缀，
+  这正是旧实现产出 `t.aid` 的错误来源。
+- 新增用例 `src/test/kotlin/cn/song/mybatisplus/visualizer/converter/SelectAllChainPsiTest.kt`
+  （4 条真实 PSI，`BasePlatformTestCase` + `myFixture.configureByText`，主表 `UserEntity` + 联表 `AddressEntity` 别名 `a`）：
+  - `selectAll(AddressEntity.class)` → `a.id, a.user_id, a.city`（join 别名）
+  - `selectAll(AddressEntity.class, "a")` → 同上
+  - `selectAll(UserEntity.class)` → `t.id, t.name`（回归守卫）
+  - 无参 `selectAll()` → `t.id, t.name`（回归守卫）
+- 读数（先红后绿）：
+  - 改前：4 条中 2 红 2 绿。`selectAll(AddressEntity.class)` 实得列 `[id, name]`（主表列）；
+    `selectAll(AddressEntity.class, "a")` 实得 `[aid, aname]`（前缀拼进列名）。
+  - 改后：4/4 绿；定向 `--tests MpjJoinExt* + SelectAll* + UpdateDeleteMpjConverterTest + EmitLossInteractionProbeTest`
+    共 66 条全绿（5 类：21/6/4/32/3）。
+  - 反向验证：仅摘 `ArgResolver.kt` 那条规则 → 2 红 2 绿（读数与改前相同）；仅摘 converter 分流
+    （保留 resolver 规则、`if (entityArg != null && false)`）→ 2 红 2 绿（同读数）。两处修复缺一不可。
+- 未做/残差：
+  - 首参是运行期 Class 变量（或类名解析不出）时沿用旧口径（主表全列 + 字符串前缀拼接），未新增留痕；
+    与 D298 对 `selectFilter` 的处理口径不同，留待后续统一。
+  - 带 exclude 的两种形态本次只保证「按传入实体取列 + 剔除 exclude」，未新增真实 PSI 用例。
+  - D307 遗留的 MP 矩阵 §2.2 `selectAll` 状态说明段（`MP-MPJ官方API覆盖矩阵.md:197`）本批未回填，
+    结论已具备（真实 PSI 现已按指定实体 + join 别名展开），可随矩阵维护批次一并处理。
