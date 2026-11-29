@@ -468,10 +468,19 @@ class SqlPreviewService(internal val project: Project) {
                     val parsed = QueryWrapperParser(table).parse(located.chain)
                     // O-8（缺陷 C）：`last("LIMIT n")` 尾段透传 DELETE 渲染（此前落在 SelectStatement
                     // 独有字段被静默丢弃；跨方言渲染与否由 SqlGenerator 按 [Dialect.supportsDeleteLimit] 决定）
+                    // D297：非 limit 尾缀（`last("AND version = 1")`）同样透传——MP 的 DELETE 模板拼
+                    // LAST_SQL_SEGMENT（AbstractMethod.java:249）。尾缀已渲染就不能再报「last 无法解析」。
+                    val tail = rawTailFragment(located.chain)
                     // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
                     DeleteStatement(
                         table, parsed.conditions, limit = parsed.limit,
-                        unknownMethods = parsed.unknownMethods,
+                        rawTail = tail?.text,
+                        rawTailParams = tail?.params.orEmpty(),
+                        unknownMethods = if (tail != null) {
+                            parsed.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                        } else {
+                            parsed.unknownMethods
+                        },
                     )
                 }
                 // T-FS-04：显式传本服务绑定的 project（converter 内类名兜底推断的项目级表配置口径）

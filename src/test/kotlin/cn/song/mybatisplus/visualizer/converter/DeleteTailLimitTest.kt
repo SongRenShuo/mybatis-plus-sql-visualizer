@@ -21,8 +21,9 @@ import org.junit.Test
  * D287：删除族尾段（`last`）不再静默丢内容。
  *
  * 取证结论（改前实测，见计划册 §实施记录）：
- *  - 非 limit 尾缀 `last("AND flag = 1")` **已**由 D278 缺口 E 捕获（`unknownMethods` 非空）——
- *    计划假设的「DELETE 侧完全没跟上」在非 limit 分支上不成立；
+ *  - 非 limit 尾缀 `last("AND flag = 1")` 改前只由 D278 缺口 E 捕获（`unknownMethods` 非空）、
+ *    **尾缀本身不渲染**；D297 起删除族补 `rawTail`（MP 的 DELETE 模板同样拼 LAST_SQL_SEGMENT，
+ *    `AbstractMethod.java:249`），尾缀渲染进 SQL 且解析期那条「last 无法解析」不再出（假红字）；
  *  - 真正未捕获的是**合法 LIMIT**：`LambdaDeleteWrapper` 路径下 `last("LIMIT 10")` 解析成功，
  *    但 `LambdaDeleteConverter` 没把 `parsed.limit` 交给语句模型 → 预览产出无 LIMIT 的 DELETE。
  *    这是本任务实际修掉的头号缺口（比「解析失败静默」更危险：解析成功却整段丢弃）。
@@ -95,11 +96,13 @@ class DeleteTailLimitTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `D287_非limit尾缀留痕且不产出LIMIT`() {
+    fun `D287_非limit尾缀渲染进DELETE且不再报假红字`() {
+        // D297：MP 的 DELETE 模板同样拼 LAST_SQL_SEGMENT（AbstractMethod.java:249），非 limit 尾缀
+        // 是真会生效的。改前只留痕不渲染 → 预览显示删得更多（「面板窄、实际宽」的反向）。
         val statement = deleteStatement(eqCall("id", "1"), lastCall("AND flag = 1"))
-        assertEquals("非 limit 尾缀必须留痕（D278 缺口 E 已覆盖删除族）", listOf("last"), statement.unknownMethods)
+        assertEquals("尾缀已渲染，不得再报「last 无法解析」", emptyList<String>(), statement.unknownMethods)
         val sql = SqlGenerator.generate(statement, compact = true, dialect = MySqlDialect)
-        assertTrue("非法尾缀不得拼进 SQL：$sql", !sql.contains("flag"))
+        assertEquals("DELETE FROM device_info WHERE id = 1 AND flag = 1", sql)
         assertTrue("不产出 LIMIT：$sql", !sql.contains("LIMIT"))
     }
 

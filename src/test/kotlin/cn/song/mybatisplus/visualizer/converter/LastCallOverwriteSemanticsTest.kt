@@ -41,12 +41,11 @@ import org.junit.Test
  * 1. 多次调用取**最后**一条（与 MP 覆盖语义一致）；
  * 2. 只有一次调用时行为不变（回归护栏）。
  *
- * ## 明确不在本类范围
+ * ## D297 起的混合链口径
  *
- * `limit` 与非 `limit` 混合链（`last("limit 10")` + `last("AND x = 1")`）在 MP 里最终只剩后者
- * （LIMIT 也丢了）——我方把两条分开渲染（limit 走 `parseLimit`、非 limit 走 `rawTail`），
- * 这**也偏离 MP**。但这条牵涉「照抄覆盖语义 vs 保留增强行为」的产品决策，本类只钉非 limit 的
- * 多次调用，混合链另见计划册 §三 V13。
+ * `limit` 与非 `limit` 共用 MP 的同一个 lastSql 槽（单槽覆盖）：末条是 limit 形态 → 走 `limit`
+ * 字段、`rawTail` 为 null；末条是非 limit → 进 `rawTail`。写族的 **LIMIT 形态末条仍不渲染**
+ * （UpdateStatement 无 limit 字段，MySQL `UPDATE ... LIMIT n` 未建模）——已知残留，见计划册 §四。
  */
 class LastCallOverwriteSemanticsTest {
 
@@ -134,5 +133,33 @@ class LastCallOverwriteSemanticsTest {
             "AND b = 2",
             statement.rawTail,
         )
+    }
+
+    // ------------------------------------------------------------------
+    // 判据 5（D297）：混合链——limit 与非 limit 共用 MP 的同一个 lastSql 槽
+    // ------------------------------------------------------------------
+    @Test
+    fun `D297_末条为limit形态_不渲染被覆盖的非limit尾缀`() {
+        val statement = convert(
+            listOf(
+                setCall("useTotal", "1"),
+                eqCall("id", "5"),
+                lastCall("AND flag = 1"),   // ← MP 被覆盖掉，不执行
+                lastCall("limit 10"),
+            ),
+        )
+        assertNull(
+            "末条是 limit 形态：被覆盖的非 limit 那条不得渲染（MP 只保留最后一条），实际=${statement.rawTail}",
+            statement.rawTail,
+        )
+    }
+
+    @Test
+    fun `D297_前导空白的LIMIT同样按limit判`() {
+        // L117 判据同源：rawTailFragment 与 QueryWrapperParser.isLimitPrefixed 都走 isLimitTail（trimStart）
+        val statement = convert(
+            listOf(setCall("useTotal", "1"), eqCall("id", "5"), lastCall("  LIMIT 10")),
+        )
+        assertNull("`  LIMIT 10` 是 LIMIT 语义位，不得当尾缀渲染", statement.rawTail)
     }
 }

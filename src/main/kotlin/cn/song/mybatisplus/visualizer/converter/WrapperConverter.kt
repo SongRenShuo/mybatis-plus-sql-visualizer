@@ -225,7 +225,7 @@ internal fun isFalseLiteral(arg: WrapperArg?): Boolean =
     (arg?.asValue() as? SqlValue.Literal)?.unquoted == "false"
 
 /**
- * D289：从链上取 `last(...)` 的**非 LIMIT 尾缀**（`AND (last_total - 1 >= 0)` 这类防超发兜底）。
+ * D289：从链上取 `last(...)` 的**原生尾缀**（`AND (last_total - 1 >= 0)` 这类防超发兜底）。
  *
  * 为什么抽成共享函数：这条判据此前在 [LambdaUpdateConverter] / [UpdateJoinConverter] 里各有一份
  * 逐字相同的实现，而 [cn.song.mybatisplus.visualizer.ui.SqlPreviewService] 的实体更新分支
@@ -242,15 +242,31 @@ internal fun isFalseLiteral(arg: WrapperArg?): Boolean =
  * 预览渲染的是用户实际**不执行**的那条条件。这不是「少渲染」而是「渲染错内容」，
  * 面板上看着完全正常，比丢弃更难察觉。
  *
- * @return 最后一个非 LIMIT 尾缀片段（文本 + 占位符来源成对）；没有则 null
+ * **D297**：覆盖语义的完整形态——先取**最后一条**，再按形态分流。D293 的「最后一条**非** limit」
+ * 只修了一半：`last("AND x = 1").last("limit 10")` 在 MP 里的最终 lastSql 是 `" limit 10"`，
+ * 非 limit 那条根本不执行，而旧判据会把它渲染出来（同样是「渲染了不执行的」）。
+ * 现在最后一条是 LIMIT 形态 → 返回 null（LIMIT 由 `limit` 字段处理，见 [QueryWrapperParser.parseLimit]）；
+ * 否则原样透传。
+ *
+ * @return 最后一条 `last(...)` 的尾缀片段（文本 + 占位符来源成对）；末条为 LIMIT 形态或没有则 null
  */
-internal fun rawTailFragment(chain: WrapperChain): SqlFragment? = chain.calls
-    .filter { it.methodName == RAW_TAIL_METHOD }
-    .mapNotNull { it.args.firstOrNull().asSqlFragment() }
-    .lastOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+internal fun rawTailFragment(chain: WrapperChain): SqlFragment? {
+    val lastCall = chain.calls.lastOrNull { it.methodName == RAW_TAIL_METHOD } ?: return null
+    val fragment = lastCall.args.firstOrNull().asSqlFragment() ?: return null
+    return if (isLimitTail(fragment.text)) null else fragment
+}
 
 /** [rawTailFragment] 对应的 MP 链方法名（`last`）。 */
 internal const val RAW_TAIL_METHOD = "last"
+
+/**
+ * D297（L117）：`last(...)` 片段是否落在 MP 的 **LIMIT 语义位**（`limit ...`，前导空白容忍）。
+ *
+ * [rawTailFragment] 与 [QueryWrapperParser] 的 `isLimitPrefixed` 共用本函数——此前两侧各写一份，
+ * 且 rawTailFragment 少了 `trimStart()`：`last("  LIMIT 10")` 一侧判成 limit、另一侧判成尾缀，
+ * 同一条调用能同时被渲染成 LIMIT 和尾缀（判据不同源）。
+ */
+internal fun isLimitTail(text: String): Boolean = text.trimStart().startsWith("limit", ignoreCase = true)
 
 /** 结构方法实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
 private fun callArgLabel(arg: WrapperArg): String = when (arg) {

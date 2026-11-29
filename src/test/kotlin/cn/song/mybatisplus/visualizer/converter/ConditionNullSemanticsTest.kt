@@ -3,7 +3,6 @@ package cn.song.mybatisplus.visualizer.converter
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
-import cn.song.mybatisplus.visualizer.model.Connector
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperArg
@@ -35,8 +34,8 @@ import org.junit.Test
  *
  * 两条硬约束（本类每条用例都在守）：
  *  1. 留痕**只加可见性**、不进条件列表 —— 因此 [Condition] 条数、SQL 渲染产物都不变；
- *  2. 留痕走 `unknownMethodNames` 名字池、不碰 `orPending` —— `eq(a).or().eq(bad).eq(c)` 的
- *     OR 分组语义必须保持原样（V11 护栏）。
+ *  2. 条件丢失时 **`or()` 不得跨条件顺延**（D297/A6）：MP 的 `or()` 是立即追加 OR 关键字，
+ *     早已被丢失的那条条件消耗；复位后 `eq(a).or().eq(bad).eq(c)` 产出 `a AND c`（V11 护栏）。
  */
 class ConditionNullSemanticsTest {
 
@@ -477,20 +476,23 @@ class ConditionNullSemanticsTest {
     // ==================================================================
 
     @Test
-    fun `V11_or后紧跟失败条件_orPending不被消费`() {
-        // or().eq(坏列, v).eq(好列, v)：现状是 `id = 1 OR id = 2`（坏条件消失、orPending 保留给下一条）
+    fun `V11_or后紧跟失败条件_orPending被复位不再顺延`() {
+        // D297（A6）：MP 的 or() 是立即追加 OR 关键字（AbstractWrapper.java:255-257），已被这条
+        // 丢失的条件消耗掉，不得顺延给下一条好条件——MP 产出 `a = 1 OR bad = ? AND c = 2`，
+        // 本仓复位后产出其子集 `a = 1 AND c = 2`（对 SELECT 偏窄、对写族偏安全）。
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("or", emptyList()),
             WrapperCall("eq", listOf(opaque("badCol"), lit("x"))),
             eqCall("id", "2"),
         )
-        assertEquals("失败条件不加入，OR 分组保持「前一条件 OR 下一条好条件」", 1, statement.conditions.size)
+        assertEquals("失败条件不加入，orPending 也不得顺延（两条真实条件各自落位）", 2, statement.conditions.size)
         assertEquals(
             """
             SELECT id, status, name
             FROM car_device_info
-            WHERE (id = 1 OR id = 2)
+            WHERE id = 1
+                AND id = 2
             """.trimIndent(),
             SqlGenerator.generate(statement),
         )
@@ -498,7 +500,7 @@ class ConditionNullSemanticsTest {
     }
 
     @Test
-    fun `V11_连续两个失败条件只留一条名且不改分组`() {
+    fun `V11_连续两个失败条件只留一条名且分组复位`() {
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("or", emptyList()),
@@ -510,7 +512,8 @@ class ConditionNullSemanticsTest {
             """
             SELECT id, status, name
             FROM car_device_info
-            WHERE (id = 1 OR id = 2)
+            WHERE id = 1
+                AND id = 2
             """.trimIndent(),
             SqlGenerator.generate(statement),
         )
@@ -533,24 +536,21 @@ class ConditionNullSemanticsTest {
     }
 
     /**
-     * 主控点名的「`579` 的失败还会改写 OR 分组」形态：`eq(a).or().eq(bad).eq(c)`。
-     *
-     * 现产 `(a OR c)`（失败条件不占位）。这是本插件**既有**的 OR 语义口径：`addConditionFlagged`
-     * 在 null 时保持 orPending，占位条件从未插入。本用例钉住它不被留痕改造破坏——
-     * 一旦有人改成「插占位条件」，这里会立刻变成 `(a OR <占位> OR c)` 或三条件。
+     * `eq(a).or().eq(bad).eq(c)`：D297（A6）后产出 `a AND c`——**仍不插占位条件**，也不产生任何
+     * Group（or() 已被丢失的那条条件消耗，不跨条件存续）。复位前的旧产物是 `(a OR c)`，即
+     * `a OR (bad AND c)` 的真超集（写族 = 多删多改）。
      */
     @Test
-    fun `V11_失败条件不插入占位_条件条数与分组不变`() {
+    fun `V11_失败条件不插入占位_复位后只剩真实条件`() {
         val statement = parse(
             eqCall("status", "1"),
             WrapperCall("or", emptyList()),
             WrapperCall("eq", listOf(opaque("badCol"), lit("x"))),
             eqCall("status", "2"),
         )
-        assertEquals("只应有两个真实条件（包在 OR 组里）", 1, statement.conditions.size)
-        val group = statement.conditions[0] as Condition.Group
-        assertEquals(Connector.OR, group.connector)
-        assertEquals("组内只有两个真实子条件，没有占位节点", 2, group.children.size)
+        assertEquals("只应有两个真实条件（不组成 OR 组）", 2, statement.conditions.size)
+        assertTrue("不得插入占位节点（Raw/Group）", statement.conditions.all { it is Condition.Simple })
+        assertEquals("失败的那条仍要留痕", listOf("eq"), statement.unknownMethods)
     }
 
     // ==================================================================

@@ -1017,12 +1017,15 @@ class QueryWrapperParser(
      * 用于区分 `last` 返回 null 的两层含义：`limit` 前缀但形态不合法 → 既有安全忽略口径
      * （不产出 LIMIT，也不该报红字）；非 `limit` 前缀 → MP 的原生尾缀透传，SELECT 链渲染不了，
      * 属于真丢东西。
+     *
+     * D297（L117）：判据与 [rawTailFragment] 同源——统一走 [isLimitTail]（`trimStart` + ignoreCase），
+     * 不得在两侧各写一份。
      */
     private fun isLimitPrefixed(call: WrapperCall): Boolean {
         val literalText = (argAsValue(call.args.firstOrNull()) as? SqlValue.Literal)?.unquoted
-        if (literalText != null) return literalText.trimStart().startsWith("limit", ignoreCase = true)
+        if (literalText != null) return isLimitTail(literalText)
         val fragment = call.args.firstOrNull().asSqlFragment() ?: return false
-        return fragment.text.trimStart().startsWith("limit", ignoreCase = true)
+        return isLimitTail(fragment.text)
     }
 
     /**
@@ -1199,15 +1202,22 @@ class QueryWrapperParser(
     }
 
     /**
-     * 添加条件并维护 orPending 状态：条件成功加入后 orPending 复位（无参 or() 已被消费），
-     * 条件解析失败（null）时保持 orPending（后续条件仍与 or() 前的条件组合）。
+     * 添加条件并维护 orPending 状态：条件成功加入后 orPending 复位（无参 or() 已被消费）。
+     *
+     * D297（A6）：条件解析失败（null）时 orPending **同样复位**。MP 的 `or()` 是**立即追加**
+     * OR 关键字（`AbstractWrapper.java:255-257` 的 `appendSqlSegments(OR)`），早已被这条丢失的
+     * 条件消耗掉，不该顺延给下一条好条件——否则 `eq(a).or().eq(bad).eq(c)` 产出 `(a OR c)`，
+     * 而 MP 是 `a OR bad = ? AND c`：`a OR c` 是后者的**真超集**（写族 = 多删多改）。
+     * 复位后产出 `a AND c`——对 SELECT 偏窄、对写族偏安全。
+     *
+     * 不插 `1=1` 占位（`(a OR 1=1 AND c)` 仍是错的），留痕仍由调用方 `noteDroppedCondition` 负责。
      */
     private fun addConditionFlagged(
         conditions: MutableList<Condition>,
         condition: Condition?,
         orPending: Boolean,
     ): Boolean {
-        if (condition == null) return orPending
+        if (condition == null) return false
         conditions.addCondition(condition, orPending)
         return false
     }

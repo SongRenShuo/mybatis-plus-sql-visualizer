@@ -63,6 +63,11 @@ data class SetClause(
  *              parseLimit 产物——MP 语义 MySQL `DELETE ... LIMIT n`；渲染与否由方言
  *              （[cn.song.mybatisplus.visualizer.sql.Dialect.supportsDeleteLimit]）决定，
  *              不支持的方言静默省略（与分页方言策略一致）
+ * @param rawTail 语句尾部原生透传（D297）：删除 wrapper 上 `last("AND version = 1")` 等非 limit 形态，
+ *              原样追加到 WHERE 之后——MP 的 DELETE 模板同样拼 `LAST_SQL_SEGMENT`
+ *              （`AbstractMethod.java:249`），此前删除族只留红字、尾缀整条不渲染。
+ *              与 [limit] 互斥（MP 的 lastSql 是单槽，末条为 limit 形态时本字段为 null）
+ * @param rawTailParams [rawTail] 中占位符 `?` 的来源（按出现顺序）：渲染点按序登记进参数表
  * @param unknownMethods D278 缺口 C：解析期未识别的链方法名。DELETE 少条件的面比 WHERE 缺失更危险
  *              （`DELETE FROM t` 无 WHERE 直接清表），必须可见。默认空表，既有构造点零改动。
  */
@@ -73,5 +78,7 @@ data class DeleteStatement(
     val tableAlias: String? = null,
     val joins: List<JoinClause> = emptyList(),
     val limit: LimitClause? = null,
+    val rawTail: String? = null,
+    val rawTailParams: List<String> = emptyList(),
     override val unknownMethods: List<String> = emptyList(),
 ) : SqlStatement()
