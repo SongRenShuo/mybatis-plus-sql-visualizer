@@ -64,9 +64,9 @@ object UpdateJoinConverter : WrapperConverter {
         val joins = chain.calls
             .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
             .mapNotNull { call ->
-                if (isSkippedJoin(call)) return@mapNotNull null
+                if (isSkippedByConditionFlag(call)) return@mapNotNull null
                 MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
-                    joinFailures += joinFailureLabel(call)
+                    joinFailures += callSummaryLabel(call)
                     null
                 }
             }
@@ -83,10 +83,9 @@ object UpdateJoinConverter : WrapperConverter {
 
         // last 非 limit 尾缀（U05 语义对齐）：`last("AND (... >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——含运行期段的拼接不再整段丢弃
-        val tailFragment = chain.calls
-            .filter { it.methodName == LAST }
-            .mapNotNull { it.args.firstOrNull().asSqlFragment() }
-            .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+        // D289：判据抽到 [rawTailFragment]（L117 同源）
+        // D293 的「取最后一条」语义修正已落在 [rawTailFragment] 内，本处自动受益
+        val tailFragment = rawTailFragment(chain)
 
         return UpdateStatement(
             table, sets, conditions, tailFragment?.text,

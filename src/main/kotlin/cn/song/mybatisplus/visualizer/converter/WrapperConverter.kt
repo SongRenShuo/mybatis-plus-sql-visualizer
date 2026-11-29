@@ -139,33 +139,121 @@ internal fun isFlagArgument(arg: WrapperArg): Boolean {
 }
 
 /**
- * D285：解析失败的 join 调用 → 面板留痕用的名字（`leftJoin(address t1)`）。
+ * D285/D290：解析失败的**结构方法**调用 → 面板留痕用的名字（`leftJoin(address t1)` / `union(RefundEntity)`）。
  *
- * 为什么带实参原文：join 失败时用户最需要知道「哪一条没了」。只写方法名的话，
- * 一条链上两个 `leftJoin` 就无法区分——而这正是「JOIN 静默消失」最难自查的地方
- * （少一张表 = 笛卡尔积，SQL 语法照常合法，肉眼根本看不出）。
+ * 为什么带实参原文：失败时用户最需要知道「哪一条没了」。只写方法名的话，
+ * 一条链上两个 `leftJoin`（或两个 `fill`）就无法区分——而这正是「子句静默消失」最难自查的地方
+ * （少一张表 = 笛卡尔积、少一段 UNION = 结果集少一半，SQL 语法照常合法，肉眼根本看不出）。
+ *
+ * D290：入参从「仅 join」泛化为「任何结构方法调用」——join 与 union/from/around/fill/selectCollection
+ * 共用同一份摘要实现（L117：名字族规则必须同源，不得复制第二份）。
  *
  * 形态与 [UpdateJoinConverter] 的 `unparsedSets` 同款（`setApply(...)` 原文摘要），
  * 两条留痕最终都进面板同一条红字（`unknownMethods` 池），措辞一致。
  */
-internal fun joinFailureLabel(call: WrapperCall): String =
-    "${call.methodName}(${call.args.joinToString(", ") { arg -> joinArgLabel(arg) }})"
+internal fun callSummaryLabel(call: WrapperCall): String =
+    "${call.methodName}(${call.args.joinToString(", ") { arg -> callArgLabel(arg) }})"
+
+/**
+
+ * D285/D290：该结构方法调用是**被条件前缀关掉**的（`leftJoin(false, "...")` / `around(false, f, l)`)
+ * ——MPJ 整条跳过，正确的空语义。
+ *
+ * D290 泛化：判据本身与 join 名族解耦了——`around(boolean condition, String firstSql, String lastSql)`
+ * 是 `Join` 接口上与 join 同款的 `maybeDo` 形态（MPJ 1.5.9 javap 实证），两处共用本判定。
+ * 三个 join 解析入口 + MpjLambdaConverter 的 around 分支共用，避免「一处当失败留痕、一处当空语义」
+ * 的口径漂移（L117）。
+
+* D294：`selectAll(Class[, as])` 的列展开（MPJ 官方语义，两处 converter 共用）。
+ *
+ * MPJ 源码实证（`mybatis-plus-join-core-1.5.8-sources.jar`）：
+ *
+ * ```java
+ * // MPJQueryWrapper.java:243-251 / MPJLambdaQueryWrapper.java:222-230
+ * public final MPJQueryWrapper<T> selectAll(Class<?> clazz, String as) {
+ *     TableInfo info = TableHelper.getAssert(clazz);
+ *     if (mpjHasPK(info)) { selectColumns.add(as + DOT + info.getKeySqlSelect()); }
+ *     selectColumns.addAll(info.getFieldList().stream()
+ *         .map(i -> as + DOT + i.getSqlSelect()).collect(toList()));
+ * }
+ * ```
+ *
+ * 即**按指定实体的列 + 别名前缀展开**，与「无参全列」完全不是一回事。此前 `selectAll` 在
+ * `SILENT_MPJ_QUERY` / `SILENT_MPJ_LAMBDA_QUERY` 白名单里（理由是「语义为全列，落 else 正确」），
+ * 而两个 converter 都没实现它 → `selectAll(Address.class, "a")` 被静默渲染成**主表全列**，
+ * SELECT 列表整段语义错且零提示。
+ *
+ * 本函数放在共享文件里而非各写一份：两处 converter 的语义逐字相同，复制必然漂移（L117）。
+ *
+ * @param call       `selectAll` 调用
+ * @param mainTable  主表（单参形态的默认展开对象 + 别名来源）
+ * @param mainAlias  主表别名（单参形态用它做前缀，与 MPJ 的 `alias` 字段等价）
+ * @return 列清单；**解析不出实体时返回 null**（由调用方留痕——比静默产出主表全列安全）
+ */
+internal fun expandSelectAll(call: WrapperCall, mainTable: TableInfo, mainAlias: String): List<ColumnRef>? {
+    // 首参必须能取到实体元数据；取不到就是「无法静态还原」→ null 交调用方留痕
+    val entity = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
+    val target = if (entity.columns.isEmpty()) mainTable else entity
+    if (target.columns.isEmpty()) return null
+    // 第二参为别名字符串（MPJ `as`）；缺省用主表别名
+    val alias = (call.args.getOrNull(1).asValue() as? SqlValue.Literal)?.unquoted?.takeIf { it.isNotBlank() }
+        ?: mainAlias
+    return target.columns.map { ColumnRef(tableAlias = alias, columnName = it.columnName) }
+}
 
 /**
  * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
+
  *
- * 三处 join 解析入口共用本判定，避免「一处当失败留痕、一处当空语义」的口径漂移（L117）。
  * 只认**静态可判的 false 字面量**：运行期布尔占位符无从定值，按「可能存在」处理
  * （与 [QueryWrapperParser] 的 toggle 口径一致——宁可多渲染一条也不静默丢）。
+ *
+ * ⚠ 不是所有布尔实参都是条件前缀：`union(Class, boolean brackets, Consumer)` 的布尔是
+ * **括号开关**（false=不加括号，UNION 本身照常拼接），绝不能按本函数判跳过。
  */
-internal fun isSkippedJoin(call: WrapperCall): Boolean {
-    if (call.args.size < 2) return false
-    val value = call.args.getOrNull(0).asValue() as? SqlValue.Literal ?: return false
-    return value.unquoted == "false"
-}
+internal fun isSkippedByConditionFlag(call: WrapperCall): Boolean =
+    call.args.size >= 2 && isFalseLiteral(call.args.getOrNull(0))
 
-/** join 实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
-private fun joinArgLabel(arg: WrapperArg): String = when (arg) {
+/**
+ * D290：实参是否为**静态可判的 `false` 字面量**。
+ *
+ * 「条件为 false 即整条跳过」是 MPJ 结构方法（join / around / converter 侧的 fill）共有的
+ * 空语义口径，不是 join 专有——D290 把最底层的判据抽出来，[isSkippedByConditionFlag]（首参形态）
+ * 与 fill 的「第 4 参 condition=false」共用它（L117）。
+ */
+internal fun isFalseLiteral(arg: WrapperArg?): Boolean =
+    (arg?.asValue() as? SqlValue.Literal)?.unquoted == "false"
+
+/**
+ * D289：从链上取 `last(...)` 的**非 LIMIT 尾缀**（`AND (last_total - 1 >= 0)` 这类防超发兜底）。
+ *
+ * 为什么抽成共享函数：这条判据此前在 [LambdaUpdateConverter] / [UpdateJoinConverter] 里各有一份
+ * 逐字相同的实现，而 [cn.song.mybatisplus.visualizer.ui.SqlPreviewService] 的实体更新分支
+ * **整个没取**（`rawTail` 一次都没被渲染过）。三处描述的是同一个语义——「写族把 last 渲染进
+ * rawTail」——按 L117，同语义规则的副本必须同源，否则一处改判据另两处跟不动。
+ *
+ * 语义边界（与 [QueryWrapperParser] 的 `last` 分支互补）：
+ *  - 前缀是 `limit` → MP 的 LIMIT 语义位，由 [QueryWrapperParser.parseLimit] 处理，这里返回 null；
+ *  - 其余形态 → MP 的原生尾缀透传，原样追加到语句末尾。
+ *
+ * **D293**：取**最后**一条，不是第一条。MP 的 `last()` 是覆盖语义
+ * （`AbstractWrapper.java:264-269` 的 `lastSql.setStringValue(SPACE + lastSql)`），
+ * 多次调用只有最后一次生效。`firstOrNull` 恰好取反——链上写两次 `last(...)` 时，
+ * 预览渲染的是用户实际**不执行**的那条条件。这不是「少渲染」而是「渲染错内容」，
+ * 面板上看着完全正常，比丢弃更难察觉。
+ *
+ * @return 最后一个非 LIMIT 尾缀片段（文本 + 占位符来源成对）；没有则 null
+ */
+internal fun rawTailFragment(chain: WrapperChain): SqlFragment? = chain.calls
+    .filter { it.methodName == RAW_TAIL_METHOD }
+    .mapNotNull { it.args.firstOrNull().asSqlFragment() }
+    .lastOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+
+/** [rawTailFragment] 对应的 MP 链方法名（`last`）。 */
+internal const val RAW_TAIL_METHOD = "last"
+
+/** 结构方法实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
+private fun callArgLabel(arg: WrapperArg): String = when (arg) {
     is WrapperArg.ColumnArg -> arg.column.columnName
     is WrapperArg.ValueArg -> when (val value = arg.value) {
         is SqlValue.Literal -> value.unquoted

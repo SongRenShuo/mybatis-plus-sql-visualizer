@@ -1,8 +1,8 @@
 package cn.song.mybatisplus.visualizer.converter
 
 import cn.song.mybatisplus.visualizer.model.ColumnRef
-import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.DeleteStatement
+import cn.song.mybatisplus.visualizer.model.SelectStatement
 import cn.song.mybatisplus.visualizer.model.SqlStatement
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
@@ -55,16 +55,26 @@ object XbatisConverter : WrapperConverter {
         }
         // 2. DeleteChain：条件链转 DELETE
         if (chain.deleteConsumed) {
-            return DeleteStatement(table, parseConditions(table, calls))
+            // D290：解析产物整体带出——只取 `.conditions` 会**丢掉 `.unknownMethods`**，
+            // 于是 xbatis 自研链方法（如 `byKeyword`）在 DELETE 上零提示；DELETE 少条件是清表级别的
+            // 后果，比 SELECT 少条件更危险，必须可见。
+            val parsed = parseConditions(table, calls)
+            return DeleteStatement(table, parsed.conditions, unknownMethods = parsed.unknownMethods)
         }
         // 3. QueryChain（默认）：SELECT（方法名归一后与 MP lambda 语义一致，直接委托）
         return QueryWrapperParser(table).parse(chain.copy(calls = calls))
     }
 
-    /** 条件子集解析（嵌套链形态，复用 QueryWrapperParser 的条件树）。 */
-    private fun parseConditions(table: TableInfo, calls: List<WrapperCall>): List<Condition> {
+    /**
+     * 条件子集解析（嵌套链形态，复用 QueryWrapperParser 的条件树）。
+     *
+     * D290：返回**完整解析产物**而不是 `List<Condition>`——只取 conditions 会把解析期为
+     * 「已识别但没还原出来」和「压根不认识」的方法名（[cn.song.mybatisplus.visualizer.model.SqlStatement.unknownMethods]）
+     * 丢掉，DELETE / UPDATE 于是静默少条件。
+     */
+    private fun parseConditions(table: TableInfo, calls: List<WrapperCall>): SelectStatement {
         val nested = WrapperChain(WrapperType.NESTED, table.entityClassName, calls)
-        return QueryWrapperParser(table).parse(nested).conditions
+        return QueryWrapperParser(table).parse(nested)
     }
 
     // ------------------------------------------------------------------
@@ -140,7 +150,8 @@ object XbatisConverter : WrapperConverter {
             val value = call.args.getOrNull(1).asValue() ?: return@mapNotNull null
             cn.song.mybatisplus.visualizer.model.SetClause(column = ColumnRef(columnName = column), value = value)
         }
-        val conditions = parseConditions(table, calls.filterNot { it.methodName in SET_METHODS })
-        return UpdateStatement(table, sets, conditions)
+        // D290：同 DELETE——未识别方法名随语句带出（少条件的 UPDATE 命中行集合比预期大得多）
+        val parsed = parseConditions(table, calls.filterNot { it.methodName in SET_METHODS })
+        return UpdateStatement(table, sets, parsed.conditions, unknownMethods = parsed.unknownMethods)
     }
 }

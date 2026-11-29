@@ -77,8 +77,8 @@ enum class JoinType { INNER, LEFT, RIGHT, FULL }
  *                      非 null 时渲染于 ORDER BY 之后、LIMIT 之前（MP 内部 LAST 段位置）
  * @param comment       SQL 注释（`comment("...")` 官方 API，M15 增补）；非 null 时追加到语句末尾
  * @param unions        UNION / UNION ALL 子查询（MPJ 官方 API，M15 增补）；按调用顺序追加到主语句之后
- * @param fromSubQuery  from 子查询主表（`from(w -> ...)`，MPJ 官方 API，T-M21-07）：first=子查询 SQL
- *                      （compact 单行渲染）、second=外层别名（主表别名）；非 null 时生成器渲染
+ * @param fromSubQuery  from 子查询主表（`from(w -> ...)`，MPJ 官方 API，T-M21-07）：子查询 SQL
+ *                      （compact 单行渲染）+ 外层别名（主表别名）+ 占位符来源；非 null 时生成器渲染
  *                      `FROM (子查询SQL) 外层别名`（忽略主表 tableName，主表实体表名在子查询内部）
  * @param fillClauses   fill 附加查询子句列表（MPJ 1.5.1+，T-MpjFill）：按调用顺序；
  *                      非 null 时生成器在主 SELECT 之后追加渲染 fill 附加 SELECT 段
@@ -102,7 +102,7 @@ data class SelectStatement(
     val rawAroundParams: List<String> = emptyList(),
     val comment: String? = null,
     val unions: List<UnionClause> = emptyList(),
-    val fromSubQuery: Pair<String, String>? = null,
+    val fromSubQuery: FromSubQuery? = null,
     val fillClauses: List<FillClause>? = null,
     /**
      * D264 修5（L9/L16）：解析期**未识别**的链方法名（按出现顺序、已去重）。
@@ -125,6 +125,23 @@ data class SelectStatement(
 data class UnionClause(
     val keyword: String,
     val sql: String,
+    val params: List<String> = emptyList(),
+)
+
+/**
+ * from 子查询主表（MPJ 官方 API `from(w -> ...)`，T-M21-07）→ 生成器渲染
+ * `FROM (子查询SQL) 外层别名`。
+ *
+ * D291：从 `Pair<String, String>` 扩成带 [params] 的三元组。子查询里的 `?` 由 FROM 位渲染点按序
+ * 登记进参数表；装不下来源时（旧 Pair 形态）子查询的占位符会被当成后续条件的参数，面板回填错位。
+ *
+ * @param sql        子查询 SQL（compact 单行渲染）
+ * @param outerAlias 外层别名（主表别名）
+ * @param params     [sql] 中占位符 `?` 的来源（按出现顺序）
+ */
+data class FromSubQuery(
+    val sql: String,
+    val outerAlias: String,
     val params: List<String> = emptyList(),
 )
 

@@ -25,6 +25,9 @@ import cn.song.mybatisplus.visualizer.converter.EasyQueryConverter
 import cn.song.mybatisplus.visualizer.converter.MdsConverter
 import cn.song.mybatisplus.visualizer.converter.QuerydslConverter
 import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
+// D289：`last` 非 LIMIT 尾缀的共享判据（写族 converter 与实体更新分支同源，L117）
+import cn.song.mybatisplus.visualizer.converter.RAW_TAIL_METHOD
+import cn.song.mybatisplus.visualizer.converter.rawTailFragment
 import cn.song.mybatisplus.visualizer.converter.jpa.CriteriaQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.DerivedQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
@@ -378,18 +381,13 @@ class SqlPreviewService(internal val project: Project) {
             }
             val statement = when {
                 // 计数消费：service.count(wrapper) / selectJoinCount(wrapper) / lambdaQuery()...count() → SELECT COUNT(*) FROM ...（保留联表与条件）
-                located.chain.countConsumed && located.chain.wrapperType.isQueryLike() -> {
-                    val base = parseQueryLike(located.chain, table)
-                    SelectStatement(
-                        table,
-                        selectColumns = listOf(ColumnRef(columnName = "*", function = "COUNT")),
-                        tableAlias = base.tableAlias,
-                        joins = base.joins,
-                        conditions = base.conditions,
-                        // D264 修5：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
-                        unknownMethods = base.unknownMethods,
-                    )
-                }
+                // D289：变换走 [asCountStatement]（只覆盖 SELECT 列，其余 16 个字段继承）。
+                // 旧实现重建 SelectStatement 只搬 6/17 个字段，丢掉 distinct / groupBy / having /
+                // orderBy / limit / rawFirst(+Params) / rawAround(+Params) / comment / unions /
+                // fromSubQuery / fillClauses——最重的是 groupBy：`w.groupBy("status").count(qw)` 在 MP
+                // 里返回 N 行，预览渲染成 1 行全表计数，结果形状反向且零提示。
+                located.chain.countConsumed && located.chain.wrapperType.isQueryLike() ->
+                    asCountStatement(parseQueryLike(located.chain, table))
                 // exists 链式终结点消费：service.lambdaQuery()...exists() → SELECT EXISTS (子查询)（Q14-③，T-M15-01）
                 located.chain.existsConsumed && located.chain.wrapperType.isQueryLike() ->
                     parseQueryLike(located.chain, table)
@@ -401,7 +399,25 @@ class SqlPreviewService(internal val project: Project) {
                 // 走下方 else → ConverterRegistry.convert
                 located.chain.updateEntityConsumed &&
                     located.chain.wrapperType !in UPDATE_DELETE_JOIN_TYPES -> {
-                    val parsed = QueryWrapperParser(table).parse(located.chain)
+                    // D289（V3 实测结论）：本分支**必须**从实体造 SET 列（converter 拿不到「哪个实体实参、
+                    // 非主键列是哪些」这层上下文——`update(entity, w)` 的 SET 来源是实体字段不是 wrapper
+                    // 调用），所以绕开 converter 是必要的；但旧实现顺带把 converter 已经解析好的
+                    // 其余字段全丢了（只搬 4/9 个：丢 rawTail / tableAlias / joins / unparsedSets /
+                    // rawTailParams）。
+                    //
+                    // 正确形态 = 先让 converter 产出完整语句，再 `.copy(sets = 实体展开)`：
+                    //  - 写族（LambdaUpdate / Update / UpdateJoin）→ UpdateStatement：rawTail /
+                    //    tableAlias / joins / unparsedSets / rawTailParams 全部继承。`last("AND (... >= 0)")`
+                    //    这类防超发兜底条件此前**从来没被渲染过**（`grep rawTail SqlPreviewService.kt`
+                    //    零命中），预览看是正常 UPDATE、执行会超发。
+                    //  - 查询族（`update(entity, lambdaQuery()...)`，MP 的 IService.update(T, Wrapper<T>)
+                    //    形参就是 Wrapper<T>）→ 语义上仍是 UPDATE，converter 给的是 SelectStatement：
+                    //    取它的 conditions / unknownMethods，尾缀走共享判据 [rawTailFragment]。
+                    val converted = ConverterRegistry.convert(located.chain, table, project)
+                    val parsedBase = when (converted) {
+                        is UpdateStatement -> converted
+                        else -> QueryWrapperParser(table).parse(located.chain)
+                    }
                     // T-PreviewStmtTypeScope（用户 2026-11-13 真机）：SET 占位符**逐列**给出来源
                     // （`patch.order_no`）。此前六列共用 source "?"，面板按来源去重后只剩一行 `#?`，
                     // 填一个值就把整列 SET 全填成同一个数（真机产物 `order_no = '1', user_id = 1, …`）。
@@ -422,7 +438,25 @@ class SqlPreviewService(internal val project: Project) {
                             )
                         }
                     // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
-                    UpdateStatement(table, sets, parsed.conditions, unknownMethods = parsed.unknownMethods)
+                    // D289：其余字段从 converter 产物继承——写族直接 copy；查询族拿不到 UpdateStatement
+                    // 形态，但尾缀与条件仍可搬（逐项显式映射，不重建整条语句）。
+                    when (parsedBase) {
+                        is UpdateStatement -> parsedBase.copy(sets = sets)
+                        else -> {
+                            val tail = rawTailFragment(located.chain)
+                            // 尾缀**已经渲染出来**了就不能再报「`last` 无法解析」——那是修好之前的错误红字
+                            // （写族 converter 本就把 last 排除在条件解析之外，只有查询族这条兜底路径需要滤）。
+                            val unknowns = parsedBase.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                            UpdateStatement(
+                                table = table,
+                                sets = sets,
+                                conditions = parsedBase.conditions,
+                                rawTail = tail?.text,
+                                rawTailParams = tail?.params.orEmpty(),
+                                unknownMethods = if (tail != null) unknowns else parsedBase.unknownMethods,
+                            )
+                        }
+                    }
                 }
                 // MP 惯用删除写法：删除条件用 LambdaQueryWrapper 构造，`service.remove(wrapper)` / `mapper.delete(wrapper)` 消费；
                 // 链式删除 `service.lambdaUpdate()...remove()`（U11-⑤，T-M15-01）同为删除。
@@ -1931,6 +1965,30 @@ class SqlPreviewService(internal val project: Project) {
      */
     private fun parseQueryLike(chain: cn.song.mybatisplus.visualizer.model.WrapperChain, table: TableInfo): SelectStatement =
         (ConverterRegistry.convert(chain, table, project) as? SelectStatement) ?: QueryWrapperParser(table).parse(chain)
+
+    /**
+     * D289：计数消费的语句变换——**只覆盖 SELECT 列**，其余字段全部继承。
+     *
+     * 为什么必须是 `copy` 而不是新建 `SelectStatement(...)`：`SelectStatement` 现在 17 个字段，
+     * 旧实现逐个点名搬 6 个，丢掉 `distinct` / `groupBy` / `having` / `orderBy` / `limit` /
+     * `rawFirst(+Params)` / `rawAround(+Params)` / `comment` / `unions` / `fromSubQuery` /
+     * `fillClauses`。最重的后果是 `groupBy`：`w.groupBy("status").count(qw)` 在 MP 里返回 N 行，
+     * 预览却渲染成 1 行全表计数——结果形状反向。逐字段搬运是系统性风险源（未来加字段还会漏），
+     * `copy` 在结构上消除这一类。
+     *
+     * 为什么把 COUNT 变换抽成独立 function：它是纯函数、可脱离 PSI 直接断言——13 个非 SELECT
+     * 列字段的透传在模型层就能钉死，不必为每个字段都造一份 Java fixture（PSI 那条路径另有
+     * [CountBranchFieldPassthroughTest] 的端到端用例覆盖真正易错的几个语义）。
+     *
+     * V2 实测结论：`countConsumed` 与分页消费不共存（`applyPageLimit` 在
+     * [preview] 里对 count/exists 消费直接跳过），但 `base.limit` **可以**非空——
+     * `last("limit 10")` 经 [QueryWrapperParser.parseLimit] 落进 `limit` 字段。MP 的
+     * `SELECT_COUNT` 走 `${ew.sqlSegment}`（= normal + groupBy + having + orderBy + lastSql），
+     * 所以 LIMIT 在运行时**真的**会出现在 COUNT SQL 末尾（MySQL 语义：LIMIT 只限行数、
+     * 不影响计数）→ 这里原样透传，是对齐而非 bug。
+     */
+    internal fun asCountStatement(base: SelectStatement): SelectStatement =
+        base.copy(selectColumns = listOf(ColumnRef(columnName = "*", function = "COUNT")))
 
     /**
      * 逻辑删除注入状态（T-M20-05）：MPJ 官方六方法按源码顺序求值的结果，驱动 [injectLogicDeleteCondition]。

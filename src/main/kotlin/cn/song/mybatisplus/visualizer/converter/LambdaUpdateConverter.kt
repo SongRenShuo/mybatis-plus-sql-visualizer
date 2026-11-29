@@ -44,10 +44,12 @@ object LambdaUpdateConverter : WrapperConverter {
 
         // last 非 limit 尾缀（U05）：`last("AND (last_total - n >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——`last("AND (last_total - " + n + " >= 0)")` 不再整段丢弃
-        val tailFragment = chain.calls
-            .filter { it.methodName == LAST }
-            .mapNotNull { it.args.firstOrNull().asSqlFragment() }
-            .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+        // D289：判据抽到 [rawTailFragment]（此前本文件与 UpdateJoinConverter 各有一份逐字相同的副本，
+        // 而 SqlPreviewService 的实体更新分支漏得最彻底——rawTail 一次都没被渲染过）
+        // D293：取**最后**一条非 limit 尾缀而非第一条——MP 的 `last()` 是覆盖语义
+        // （`AbstractWrapper.java:264-269` 的 setStringValue），多次调用只有最后一次生效。
+        // 语义修正落在 [rawTailFragment] 内，两处 converter 同时受益。
+        val tailFragment = rawTailFragment(chain)
 
         return UpdateStatement(
             table, sets, conditions, tailFragment?.text,
