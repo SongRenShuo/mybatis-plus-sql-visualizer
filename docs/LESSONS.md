@@ -1703,6 +1703,27 @@ L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
 
 **Seen 1× (2026-11-29)**
 
+### L123 跨 ORM 域借用命名策略：同一函数名背后是两个上游口径
+
+**规则**：`NamingStrategy.toSnakeCase` 这类「看起来通用」的函数，在 MP 域对齐的是 MyBatis-Plus
+`StringUtils.camelToUnderline`（每个非首位大写前插 `_`：`URL → u_r_l`），JPA 域该对齐的是 Hibernate
+`CamelCaseToUnderscoresNamingStrategy`（只在「小写+大写+小写」夹心处插：`URL → url`）。同一实体字段在两个域
+得到不同列名，借用错口径就是伪列。新域接入时先取证该 ORM 的上游实现，不要按「都是驼峰转下划线」直接复用。
+
+**证据**（T-GetterNamer 第二轮，2026-11-29，`aaf0a118e`）：JPA 域 12 处列名/表名兜底全部调 `toSnakeCase`
+（MP 口径），`URL` 字段无 `@Column` 时预览 `u_r_l`，而 Spring Boot 2.6.3 + Hibernate 5.6.4 的真实列名是 `url`
+（hibernate-core 5.6.4/6.4.10/6.6.45/7.2.4 四版 + Boot 的 SpringPhysicalNamingStrategy 实跑同值）。
+更隐蔽的是错误属性名让 `columnByField` 精确匹配落空后走的是本地兜底、绕开 `ColumnInfo`，数据源校正层
+（`ColumnNameCalibrator`）没有介入点，所以是硬错而不是「猜错可救」。修法＝新增 `hibernateSnakeCase`
+独立函数，两域各用各的。
+
+**正例**：先跑 4 个 Hibernate 版本的实跑读数钉住 `URL / URLPath / urlPath / orderID / user2Name` 五个输入，
+再逐个落点替换；`toSnakeCase` 原样不动（MP 域行为与 `station_i_d` 断言全部保留）。
+**反例**：①把 `toSnakeCase` 直接改成 Hibernate 规则（改坏 MP 域 5 处行为与既有断言）；
+②只改实体列名兜底、不改各 converter 的查不中兜底（同一实体两条路径给不同列名，比全错更隐蔽）。
+
+**Seen 1× (2026-11-29)**
+
 ## 升级记录
 
 | 日期 | 条目 | 去向 |

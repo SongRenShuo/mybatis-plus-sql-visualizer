@@ -558,8 +558,8 @@ object CriteriaQueryConverter {
             )
         }
 
-        // 策略 2：按命名策略推断外键列名
-        val inferredFkColumn = NamingStrategy.toSnakeCase(fieldName) + "_id"
+        // 策略 2：按 Hibernate 物理命名策略推断外键列名（`URL → url_id`，不是 u_r_l_id）
+        val inferredFkColumn = NamingStrategy.hibernateSnakeCase(fieldName) + "_id"
         return listOf(
             Condition.ColumnComparison(
                 left = ColumnRef(columnName = "id", tableAlias = alias),
@@ -763,7 +763,7 @@ object CriteriaQueryConverter {
      */
     private fun resolveColumnName(fieldName: String, tableInfo: TableInfo): String {
         val matched = tableInfo.columnByField(fieldName)
-        return matched?.columnName ?: NamingStrategy.toSnakeCase(fieldName)
+        return matched?.columnName ?: NamingStrategy.hibernateSnakeCase(fieldName)
     }
 
     // ------------------------------------------------------------------

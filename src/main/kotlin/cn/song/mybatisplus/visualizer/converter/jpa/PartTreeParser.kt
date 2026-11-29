@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.converter.jpa
 
+import cn.song.mybatisplus.visualizer.util.NamingStrategy
+
 /**
  * Spring Data JPA 方法名推导解析器（PartTree 解析器）。
  *
@@ -821,12 +823,11 @@ object PartTreeParser {
      * 但为了避免歧义（如 "AddressCity" 可能是单一属性），默认保留原样。
      * 实际使用时可结合实体元数据解析。
      *
-     * 此处仅做首字母小写标准化。
+     * 首尾归一用 JavaBeans `Introspector.decapitalize`——Spring Data `PartTree` 的
+     * `Part.java` 就是这么做的（实跑 `findByURLPath` 命中字段 `URLPath`，不是 `uRLPath`），
+     * 故连续大写缩写保持原样，不能无条件小写首字母。
      */
-    private fun decamelize(name: String): String {
-        if (name.isEmpty()) return name
-        return name[0].lowercaseChar() + name.substring(1)
-    }
+    private fun decamelize(name: String): String = NamingStrategy.decapitalize(name)
 
     /**
      * 条件关键字规则。
@@ -860,9 +861,9 @@ object PartTreeParser {
         val tokens = splitCamelCase(propertyPart)
         if (tokens.size < 2) return NestedPropertyPath(null, propertyPart)
 
-        // 第一个 token 小写后作为候选关联字段名
+        // 第一个 token 按 JavaBeans 规则转候选关联字段名（`Address` → `address`，`URL` 保持 `URL`）
         val firstToken = tokens[0]
-        val candidateAssociation = firstToken.replaceFirstChar { it.lowercaseChar() }
+        val candidateAssociation = NamingStrategy.decapitalize(firstToken)
         val remainingTokens = tokens.subList(1, tokens.size)
         val remainingPath = remainingTokens.joinToString("")
 

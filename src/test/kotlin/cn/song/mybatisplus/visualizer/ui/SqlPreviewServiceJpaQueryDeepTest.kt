@@ -10,6 +10,7 @@ import com.intellij.psi.PsiExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -76,6 +77,82 @@ class SqlPreviewServiceJpaQueryDeepTest : BasePlatformTestCase() {
             result!!.sql,
         )
         assertEquals(listOf("name"), result.unresolvedParams)
+    }
+
+    /**
+     * T-GetterNamer 第二轮：QBE 的 `setURL` 反解须按 JavaBeans 规则（`URL`，不是 `uRL`）。
+     *
+     * Spring 侧 QBE 的属性名来自 JPA metamodel attribute 名（字段访问实体就是字段名），从不反推
+     * setter；本仓从 setter 反推时若无条件小写，`columnByField("uRL")` 精确匹配落空，
+     * `@Column(name = "link")` 声明被丢，WHERE 渲染成伪列 `u_r_l`。
+     */
+    fun testQbeSetterAcronymMapsToAnnotatedColumn() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private LinkRepository linkRepository;
+
+                public java.util.List<LinkEntity> byExample() {
+                    LinkEntity probe = new LinkEntity();
+                    probe.setURL("https://x");
+                    return linkRepository.findAll(Example.of(probe));
+                }
+            }
+
+            interface LinkRepository extends JpaRepository<LinkEntity, Long> {}
+            interface Example<T> {}
+            class JpaRepository<T, ID> {}
+
+            @javax.persistence.Entity
+            @javax.persistence.Table(name = "t_link")
+            class LinkEntity {
+                @javax.persistence.Id
+                private Long id;
+                @javax.persistence.Column(name = "link")
+                private String URL;
+            }
+            """.trimIndent(),
+        )
+        val result = newService().previewQueryByExample(call("findAll"))
+        assertNotNull("Example 查询应产出预览", result)
+        assertTrue(
+            "WHERE 应命中 @Column 声明的列名: ${result!!.sql}",
+            result.sql.contains("link = 'https://x'"),
+        )
+        assertFalse("不应落到 snake 兜底伪列: ${result.sql}", result.sql.contains("u_r_l"))
+    }
+
+    /**
+     * T-GetterNamer 第二轮：JPA 实体无 `@Column` 时的列名兜底走 Hibernate 物理命名策略。
+     *
+     * `CamelCaseToUnderscoresNamingStrategy` 只在「小写+大写+小写」夹心处插下划线，
+     * `URL → url`（MP 域的 `toSnakeCase` 会给 `u_r_l`，两个域不是同一规则）。
+     */
+    fun testDerivedQueryAcronymFieldFallsBackToHibernateColumn() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                interface UrlRepository extends JpaRepository<UrlEntity, Long> {
+                    java.util.List<UrlEntity> findByURL(String url);
+                }
+            }
+
+            interface JpaRepository<T, ID> {}
+
+            @javax.persistence.Entity
+            class UrlEntity {
+                @javax.persistence.Id
+                private Long id;
+                private String URL;
+            }
+            """.trimIndent(),
+        )
+        val result = newService().previewDerivedQuery(method("findByURL"))
+        assertNotNull(result)
+        assertTrue("WHERE 应命中 Hibernate 列名 url: ${result!!.sql}", result.sql.contains("url = ?"))
+        assertFalse("不应落到 MP 口径伪列: ${result.sql}", result.sql.contains("u_r_l"))
     }
 
     /**
@@ -527,6 +604,41 @@ class SqlPreviewServiceJpaQueryDeepTest : BasePlatformTestCase() {
         assertTrue(
             "预览保持全列 SELECT: ${result.sql}",
             result.sql.contains("SELECT *") || result.sql.contains("SELECT id"),
+        )
+    }
+
+    /**
+     * T-GetterNamer 第二轮：接口投影属性名走 JavaBeans `PropertyDescriptor.getName()`。
+     *
+     * Spring 侧 `Accessor` / `PropertyAccessingMethodInterceptor` / `DefaultProjectionInformation`
+     * 都经 `BeanUtils.findPropertyForMethod` 取属性名，`getURL → URL`；无条件小写会给出 `uRL`，
+     * 用户照着去实体里找不到属性。
+     */
+    fun testProjectionNoteUsesJavaBeansPropertyForAcronymGetter() {
+        myFixture.configureByText(
+            "UserRepository.java",
+            """
+            public interface UserRepository extends JpaRepository<UserEntity, Long> {
+                java.util.List<UrlView> findByStatus(Integer status);
+            }
+
+            interface UrlView {
+                String getURL();
+                String getUserName();
+            }
+
+            interface JpaRepository<T, ID> {}
+            class UserEntity {
+                private Long id;
+                private Integer status;
+            }
+            """.trimIndent(),
+        )
+        val result = newService().previewDerivedQuery(method("findByStatus"))
+        assertNotNull(result)
+        assertTrue(
+            "投影属性名应按 JavaBeans 规则（getURL → URL）: ${result!!.sql}",
+            result.sql.contains("接口投影 [URL, userName]"),
         )
     }
 

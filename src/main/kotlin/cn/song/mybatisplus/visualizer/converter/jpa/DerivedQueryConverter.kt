@@ -446,8 +446,9 @@ object DerivedQueryConverter {
             if (embedded != null) {
                 return ColumnRef(columnName = embedded.columnName)
             }
-            // 驼峰转下划线兜底
-            return ColumnRef(columnName = NamingStrategy.toSnakeCase(propertyPath))
+            // Hibernate 物理命名策略兜底（`URLPath → urlpath`，不是 MP 口径的 u_r_l_path）；
+            // 属性名已由 PartTreeParser 按 JavaBeans 规则归一，走到这里说明实体确实没有该字段
+            return ColumnRef(columnName = NamingStrategy.hibernateSnakeCase(propertyPath))
         }
 
         /**
@@ -457,7 +458,7 @@ object DerivedQueryConverter {
          *       输出：ColumnRef(tableAlias="address", columnName="city")
          */
         private fun resolveNestedColumn(remainingPath: String, alias: String): ColumnRef {
-            val columnName = NamingStrategy.toSnakeCase(remainingPath)
+            val columnName = NamingStrategy.hibernateSnakeCase(remainingPath)
             return ColumnRef(tableAlias = alias, columnName = columnName)
         }
     }

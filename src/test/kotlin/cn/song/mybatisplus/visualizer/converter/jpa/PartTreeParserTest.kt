@@ -749,8 +749,23 @@ class PartTreeParserTest {
     fun `嵌套属性_AddressCity`() {
         val tree = PartTreeParser.parse("findByAddressCity")
         val cond = tree.predicates[0].conditions[0]
-        // 当前实现仅首字母小写标准化
+        // 首字母归一走 JavaBeans decapitalize（与 Spring Data PartTree 同规则）
         assertEquals("addressCity", cond.propertyPath)
+    }
+
+    @Test
+    fun `连续大写缩写属性_保留原样`() {
+        // Spring Data PartTree → Part.java 用 Introspector.decapitalize：
+        // 实跑 findByURLPath 命中字段 URLPath，不是 uRLPath
+        assertEquals("URLPath", PartTreeParser.parse("findByURLPath").predicates[0].conditions[0].propertyPath)
+        assertEquals("URL", PartTreeParser.parse("findByURL").predicates[0].conditions[0].propertyPath)
+        // OrderBy 同口径
+        assertEquals(
+            "URLPath",
+            PartTreeParser.parse("findByNameOrderByURLPathDesc").orderBy[0].propertyPath,
+        )
+        // 反向对照：常规驼峰不受影响
+        assertEquals("addressCity", PartTreeParser.parse("findByAddressCity").predicates[0].conditions[0].propertyPath)
     }
 
     @Test
