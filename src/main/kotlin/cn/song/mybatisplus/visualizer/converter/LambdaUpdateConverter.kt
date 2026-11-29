@@ -36,8 +36,12 @@ object LambdaUpdateConverter : WrapperConverter {
             .filter { it.methodName in SET_METHODS }
             .mapNotNull { parseSet(it, unparsedSets) }
 
-        // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy/last 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
-        val conditionCalls = chain.calls.filterNot { it.methodName in SET_METHODS || it.methodName == LAST }
+        // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
+        // D305：`last` 必须留给解析器——`last("LIMIT n")` 的 limit 只在解析器里成形（此前这里
+        // 把 last 整段剔掉，parsed.limit 恒为 null，写族 LIMIT 因此静默丢）。非 limit 的 last
+        // 由 [rawTailFragment] 渲染进 rawTail，解析期那条「last 无法解析」的红字随渲染一并滤掉
+        //（与 [LambdaDeleteConverter] 同口径，D297）。
+        val conditionCalls = chain.calls.filterNot { it.methodName in SET_METHODS }
         val parsed = QueryWrapperParser(table)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
         val conditions = parsed.conditions
@@ -55,7 +59,16 @@ object LambdaUpdateConverter : WrapperConverter {
             table, sets, conditions, tailFragment?.text,
             unparsedSets = unparsedSets, rawTailParams = tailFragment?.params.orEmpty(),
             // D278 缺口 C：未识别方法名随之带出（UPDATE 少条件同样静默产错 SQL）
-            unknownMethods = parsed.unknownMethods,
+            // D305：非 limit 的 last 已由 rawTail 渲染，解析期那条红字是假警报（对齐删除族口径）
+            unknownMethods = if (tailFragment != null) {
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) }
+            } else {
+                parsed.unknownMethods
+            },
+            // D305（L122 同族普查）：`last("LIMIT n")` 与删除族同形态——解析成功却被整段丢弃，
+            // 预览产出无 LIMIT 的 UPDATE（改得比用户写的多）。渲染与否由 SqlGenerator 按方言与
+            // 单表形态守门。
+            limit = parsed.limit,
         )
     }
 
@@ -152,7 +165,6 @@ object LambdaUpdateConverter : WrapperConverter {
     private const val SET_INCR = "setIncrBy"
     private const val SET_DECR = "setDecrBy"
     private const val SET_IF_EXISTS = "setIfExists" // T-M21-09：MPJ 1.4.9+，「值存在才 set」→ 归一为 set
-    private const val LAST = "last"
 
     /** SET 类方法全集（set / setSql / setIncrBy / setDecrBy / setIfExists）。 */
     private val SET_METHODS = setOf(SET, SET_SQL, SET_INCR, SET_DECR, SET_IF_EXISTS)

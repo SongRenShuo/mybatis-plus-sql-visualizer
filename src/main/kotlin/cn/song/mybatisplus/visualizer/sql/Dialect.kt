@@ -242,6 +242,24 @@ interface Dialect {
     val supportsDeleteLimit: Boolean get() = false
 
     /**
+     * UPDATE 语句是否支持 `LIMIT n` 尾段（D305）：默认跟随 [supportsDeleteLimit]。
+     *
+     * 依据：支持 `DELETE ... LIMIT` 的方言族（MySQL / MariaDB / OceanBase / 达梦 / Vastbase /
+     * GoldenDb 等 MySQL 兼容语法面）同样支持**单表** `UPDATE ... LIMIT row_count`；不支持的方言
+     * （PostgreSQL / Oracle / SQL Server / H2 / SQLite / openGauss / GaussDB / HighGo）一律 false。
+     * 不做成新的 [Capability] 枚举成员——那会牵动两套 i18n 键、能力矩阵与文档表守卫，而这里的
+     * 判定面与 DELETE 完全同族，独立成员收益不足以覆盖成本。
+     *
+     * 边界（渲染方守门，见 [cn.song.mybatisplus.visualizer.sql.SqlGenerator]）：
+     *  - MySQL 单表 UPDATE 只接受 `LIMIT row_count`，**不接受** `LIMIT offset, count`；
+     *  - 多表/联表 `UPDATE ... JOIN ... LIMIT` 在 MySQL 非法。
+     *
+     * 族级推定（未逐款真机复核）：若将来实测发现某方言 DELETE 与 UPDATE 的支持面不一致，
+     * 在该方言类覆写本属性并写明证据，不要改基类映射。
+     */
+    val supportsUpdateLimit: Boolean get() = supportsDeleteLimit
+
+    /**
      * 分页子句是否**强制要求语句带 `ORDER BY`**（默认 false）。
      *
      * T-SqlServerLimitOrder（2026-10-30 真机实证）：SQL Server 的 `OFFSET … ROWS FETCH NEXT …` 语法

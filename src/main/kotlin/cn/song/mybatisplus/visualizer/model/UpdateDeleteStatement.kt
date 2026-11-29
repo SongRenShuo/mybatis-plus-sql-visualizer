@@ -16,6 +16,13 @@ package cn.song.mybatisplus.visualizer.model
  * @param rawTailParams [rawTail] 中占位符 `?` 的来源（按出现顺序，T-UpdateSetSqlConcat）
  * @param unknownMethods D278 缺口 C：解析期未识别的链方法名（写族同样需要可见性——少条件的
  *              UPDATE 命中行数往往比查询更多）。默认空表，既有构造点零改动。
+ * @param limit 尾段（D305）：更新链上的 `limit n`（MyBatis Dynamic SQL 的
+ *              `update(...).limit(n)`、MyBatis-Plus 的 `last("LIMIT n")`）——MySQL 语义
+ *              `UPDATE ... LIMIT n`；渲染与否由方言
+ *              （[cn.song.mybatisplus.visualizer.sql.Dialect.supportsUpdateLimit]）与语句形态
+ *              （单表、无 OFFSET）共同决定，形态不合法时由生成器在 SQL 末尾注释留痕
+ *              （不静默丢，见 [cn.song.mybatisplus.visualizer.sql.SqlGenerator]）。
+ *              放在参数表末尾：既有构造点全部按位置传参，追加默认参数可零改动。
  */
 data class UpdateStatement(
     override val table: TableInfo,
@@ -27,6 +34,7 @@ data class UpdateStatement(
     val unparsedSets: List<String> = emptyList(),
     val rawTailParams: List<String> = emptyList(),
     override val unknownMethods: List<String> = emptyList(),
+    val limit: LimitClause? = null,
 ) : SqlStatement()
 
 /**

@@ -246,11 +246,18 @@ object MdsConverter {
                 limit = ctx.limit?.let { LimitClause(offset = ctx.offset ?: it.offset, count = it.count) },
                 unknownMethods = ctx.unknownMethods.toList(),
             )
-            "deleteFrom" -> DeleteStatement(table, ctx.conditions, unknownMethods = ctx.unknownMethods.toList())
+            // D305：写语句的 limit 不再静默丢——update/deleteFrom 的 `.limit(n)` 都带进语句模型，
+            // 渲染与否由 SqlGenerator 按方言（supportsUpdateLimit / supportsDeleteLimit）决定。
+            "deleteFrom" -> DeleteStatement(
+                table, ctx.conditions,
+                limit = ctx.limit,
+                unknownMethods = ctx.unknownMethods.toList(),
+            )
             "update" -> UpdateStatement(
                 table, ctx.sets, ctx.conditions,
                 unparsedSets = ctx.unparsedSets.toList(),
                 unknownMethods = ctx.unknownMethods.toList(),
+                limit = ctx.limit,
             )
             else -> return null
         }

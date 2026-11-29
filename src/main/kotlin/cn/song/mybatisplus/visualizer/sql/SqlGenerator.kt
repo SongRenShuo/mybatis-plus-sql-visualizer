@@ -243,6 +243,8 @@ object SqlGenerator {
      * T-M21-08：UpdateJoinWrapper 联表更新形态——tableAlias 非空时 `UPDATE 表名 别名`，
      * joins 逐行渲染于 FROM 之后、SET 之前（复用 [renderJoin]）：
      * `UPDATE user t LEFT JOIN address t1 ON (t1.user_id = t.id) SET t.name = ?, t1.tel = ? WHERE ...`。
+     *
+     * D305：`limit` 尾段在语句末尾按 [renderUpdateLimit] 渲染（仅单表 + 方言支持 + 无 OFFSET）。
      */
     private fun generateUpdate(
         statement: UpdateStatement,
@@ -290,7 +292,33 @@ object SqlGenerator {
             }
             sb.append(nl).append(it)
         }
+        renderUpdateLimit(sb, nl, statement, dialect)
         return sb.toString()
+    }
+
+    /**
+     * D305：UPDATE 的 `LIMIT` 尾段渲染与形态守门。
+     *
+     * MySQL 的 `LIMIT` 只在**单表** UPDATE 上成立（`UPDATE t SET ... WHERE ... LIMIT n`）：
+     *  - 联表形态（[UpdateStatement.joins] 非空或 [UpdateStatement.tableAlias] 非空）——
+     *    `UPDATE ... JOIN ... LIMIT` 是非法语法，不渲染；
+     *  - OFFSET 形态——更新语句只有 `LIMIT row_count`，没有 `LIMIT offset, count`，不渲染；
+     *  - 方言不支持（[Dialect.supportsUpdateLimit]）——与 `DELETE ... LIMIT` 同策略静默省略
+     *    （不把 MySQL 语法拼进 Oracle 等产物）。
+     *
+     * 前两种「方言支持但语句形态不允许」的情况在 SQL 末尾追加注释留痕：预览里静默消失会让
+     * 用户以为改的就是全部命中行（写族少 limit 的危险方向是「改多了」）。
+     */
+    private fun renderUpdateLimit(sb: StringBuilder, nl: String, statement: UpdateStatement, dialect: Dialect) {
+        val limit = statement.limit ?: return
+        if (!dialect.supportsUpdateLimit) return
+        val singleTable = statement.joins.isEmpty() && statement.tableAlias == null
+        when {
+            singleTable && limit.offset == null -> sb.append(nl).append(dialect.renderLimit(limit))
+            statement.joins.isNotEmpty() -> sb.append(nl).append("/* 联表 UPDATE 不支持 LIMIT，未渲染 */")
+            statement.tableAlias != null -> sb.append(nl).append("/* 带表别名的 UPDATE 不渲染 LIMIT，未渲染 */")
+            else -> sb.append(nl).append("/* UPDATE 不支持 LIMIT offset, count，未渲染 */")
+        }
     }
 
     /**
