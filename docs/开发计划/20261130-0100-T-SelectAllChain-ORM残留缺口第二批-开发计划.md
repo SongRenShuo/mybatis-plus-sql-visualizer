@@ -240,3 +240,48 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
   - 带 exclude 的两种形态本次只保证「按传入实体取列 + 剔除 exclude」，未新增真实 PSI 用例。
   - D307 遗留的 MP 矩阵 §2.2 `selectAll` 状态说明段（`MP-MPJ官方API覆盖矩阵.md:197`）本批未回填，
     结论已具备（真实 PSI 现已按指定实体 + join 别名展开），可随矩阵维护批次一并处理。
+
+### D304（`select(Class, Predicate)` 真实 PSI 落地，2026-11-30，分支 `t-d304-selectpsi`，`bb567094a`）
+
+- 改动（2 个生产文件 + 2 个测试文件，逐行）：
+  - `src/main/kotlin/cn/song/mybatisplus/visualizer/psi/ArgResolver.kt:391-399`：`toWrapperCall` 的 when 分支
+    新增两条按形态收窄的规则（紧接 `selectFilter` 两条之后）：
+    `methodName == SELECT && index == 0 && expr is PsiClassObjectAccessExpression ->`
+    `(resolveJoinClass(...) as? EntityRefArg) ?: ValueArg(Placeholder(expr.text))`，
+    以及 `methodName == SELECT && index == 1 && expr is PsiLambdaExpression -> resolveSelectPredicate(expr)`。
+    首参类解析不出时给**无片段占位符**（不是类名字面量），从源头杜绝 `SELECT AddressEntity` 伪列。
+  - 同文件 `:549-550`：新增 `private const val SELECT = "select"`。
+  - `src/main/kotlin/cn/song/mybatisplus/visualizer/converter/QueryWrapperParser.kt:293-316`：`select` 分支的
+    else 路径补保底留痕——有实参却「零列产出」或「首参不是合法列」→ `noteParseFailure(call)`；
+    `select()` 无实参仍是合法的全列语义（不进留痕）。`select(Class, Predicate)` 命中分支
+    （classRef + predicate 均解析）一字未动，`select(i -> false)` 过滤出零列仍不留痕。
+  - 同文件 `:1465-1478`：`selectColumnArgs` 的逐实参判定抽成 `selectArgAsColumn`，保底判据与列产出
+    共用同一函数（避免「首参判据」和「实际产出」两处各写一份而漂移）。
+  - `src/test/kotlin/cn/song/mybatisplus/visualizer/converter/SelectClassPredicatePsiTest.kt`（新增，6 条真实 PSI）：
+    MPJ `select(AddressEntity.class, 黑名单/白名单 lambda)`、MP 本体 `QueryWrapper.select(Class, Predicate)`、
+    回归守卫 `select("name", "status")` / `select(UserEntity::getName)`、首参 Class 变量留痕。
+  - `src/test/kotlin/cn/song/mybatisplus/visualizer/converter/SelectFilterClassArgPsiTest.kt:181-182`：
+    D299 留痕粒度升级后未同步的旧断言（`contains("selectFilter")` 对不上 `selectFilter(entityClass, …)`）
+    顺手修正为 `any { it.startsWith("selectFilter") }`。**该红在基线 `1fdcf5a6a` 上已存在**（单跑该类
+    4 条中 1 红），不是 D304 引入。
+- 读数（先红后绿）：
+  - 改前：新用例 6 条中 4 红 2 绿。三个正例实得列集都是伪列 `[AddressEntity]`（期望 `[user_id, city]` /
+    `[city]`）；Class 变量用例 `unknownMethods=[]`（期望有 `select(...)` 留痕）。两条回归守卫已绿。
+  - 改后：新用例 6/6 绿；定向 `SelectClassPredicatePsiTest + SelectFilterClassArgPsiTest + SelectAllChainPsiTest
+    + QueryWrapperParserSelectTest + UnknownMethodsStructuralBranchTest + UnknownMethodsParseFailureTest
+    + MpjJoinExtConverterTest + UpdateDeleteMpjConverterTest` 共 121 条全绿（8 类：6/4/4/18/24/12/21/32，
+    0 fail / 0 err / 0 skip）。
+  - 反向验证（成对）：
+    - 仅摘 `ArgResolver` 两条 select 规则（保留 parser 保底）→ 6 条中 3 红 3 绿：三个正例回到
+      `[AddressEntity]` 伪列；Class 变量用例仍绿（保底独立生效）。
+    - 仅摘 parser 保底（保留 resolver 规则）→ 6 条中 1 红 5 绿：Class 变量用例 `unknownMethods=[]` 失守，
+      其余五条绿。两处修复缺一不可。
+- 未做/残差：
+  - 传入类是**已 join 的关联表**时，官方用该联表别名做列前缀；本层 `selectColumnsByPredicate` 仍用
+    wrapper 自身别名（与 D298 `selectFilter`、D303 计划册同源残差）。把 `classToAlias` 穿进
+    `QueryWrapperParser` 可统一，但会连带改 `selectFilter` 的别名口径且官方 `Query.select` 的
+    `getIndex()/getAlias()` 语义需要另行取证，本批不做，按残差登记。
+  - 首参 `Class` 是运行期变量、或 `select(R...)` 传数组/集合变量时，列集静态不可知：现在会留痕
+    （不再出伪列），但没有真实 PSI 用例钉「留痕文案」以外的形态。
+  - `select` 单参类字面量（非官方两参签名）现在会走「零列 + 留痕」而不是伪列；若后续确认 MPJ
+    存在 `select(Class)` 重载，需要单独立项实现按类展开。
