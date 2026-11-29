@@ -164,6 +164,29 @@ internal fun isSkippedJoin(call: WrapperCall): Boolean {
     return value.unquoted == "false"
 }
 
+/**
+ * D289：从链上取 `last(...)` 的**非 LIMIT 尾缀**（`AND (last_total - 1 >= 0)` 这类防超发兜底）。
+ *
+ * 为什么抽成共享函数：这条判据此前在 [LambdaUpdateConverter] / [UpdateJoinConverter] 里各有一份
+ * 逐字相同的实现，而 [cn.song.mybatisplus.visualizer.ui.SqlPreviewService] 的实体更新分支
+ * **整个没取**（`rawTail` 一次都没被渲染过）。三处描述的是同一个语义——「写族把 last 渲染进
+ * rawTail」——按 L117，同语义规则的副本必须同源，否则一处改判据另两处跟不动。
+ *
+ * 语义边界（与 [QueryWrapperParser] 的 `last` 分支互补）：
+ *  - 前缀是 `limit` → MP 的 LIMIT 语义位，由 [QueryWrapperParser.parseLimit] 处理，这里返回 null；
+ *  - 其余形态 → MP 的原生尾缀透传，原样追加到语句末尾（UPDATE 追加于 WHERE 之后、SELECT 的
+ *    LIMIT 之前）。
+ *
+ * @return 首个非 LIMIT 尾缀片段（文本 + 占位符来源成对）；没有则 null
+ */
+internal fun rawTailFragment(chain: WrapperChain): SqlFragment? = chain.calls
+    .filter { it.methodName == RAW_TAIL_METHOD }
+    .mapNotNull { it.args.firstOrNull().asSqlFragment() }
+    .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+
+/** [rawTailFragment] 对应的 MP 链方法名（`last`）。 */
+internal const val RAW_TAIL_METHOD = "last"
+
 /** join 实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
 private fun joinArgLabel(arg: WrapperArg): String = when (arg) {
     is WrapperArg.ColumnArg -> arg.column.columnName
