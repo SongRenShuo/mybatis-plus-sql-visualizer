@@ -49,9 +49,9 @@ object DeleteJoinConverter : WrapperConverter {
         val joins = chain.calls
             .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
             .mapNotNull { call ->
-                if (isSkippedJoin(call)) return@mapNotNull null
+                if (isSkippedByConditionFlag(call)) return@mapNotNull null
                 MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
-                    joinFailures += joinFailureLabel(call)
+                    joinFailures += callSummaryLabel(call)
                     null
                 }
             }

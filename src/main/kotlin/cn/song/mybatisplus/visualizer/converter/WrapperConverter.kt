@@ -139,33 +139,51 @@ internal fun isFlagArgument(arg: WrapperArg): Boolean {
 }
 
 /**
- * D285：解析失败的 join 调用 → 面板留痕用的名字（`leftJoin(address t1)`）。
+ * D285/D290：解析失败的**结构方法**调用 → 面板留痕用的名字（`leftJoin(address t1)` / `union(RefundEntity)`）。
  *
- * 为什么带实参原文：join 失败时用户最需要知道「哪一条没了」。只写方法名的话，
- * 一条链上两个 `leftJoin` 就无法区分——而这正是「JOIN 静默消失」最难自查的地方
- * （少一张表 = 笛卡尔积，SQL 语法照常合法，肉眼根本看不出）。
+ * 为什么带实参原文：失败时用户最需要知道「哪一条没了」。只写方法名的话，
+ * 一条链上两个 `leftJoin`（或两个 `fill`）就无法区分——而这正是「子句静默消失」最难自查的地方
+ * （少一张表 = 笛卡尔积、少一段 UNION = 结果集少一半，SQL 语法照常合法，肉眼根本看不出）。
+ *
+ * D290：入参从「仅 join」泛化为「任何结构方法调用」——join 与 union/from/around/fill/selectCollection
+ * 共用同一份摘要实现（L117：名字族规则必须同源，不得复制第二份）。
  *
  * 形态与 [UpdateJoinConverter] 的 `unparsedSets` 同款（`setApply(...)` 原文摘要），
  * 两条留痕最终都进面板同一条红字（`unknownMethods` 池），措辞一致。
  */
-internal fun joinFailureLabel(call: WrapperCall): String =
-    "${call.methodName}(${call.args.joinToString(", ") { arg -> joinArgLabel(arg) }})"
+internal fun callSummaryLabel(call: WrapperCall): String =
+    "${call.methodName}(${call.args.joinToString(", ") { arg -> callArgLabel(arg) }})"
 
 /**
- * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
+ * D285/D290：该结构方法调用是**被条件前缀关掉**的（`leftJoin(false, "...")` / `around(false, f, l)`)
+ * ——MPJ 整条跳过，正确的空语义。
  *
- * 三处 join 解析入口共用本判定，避免「一处当失败留痕、一处当空语义」的口径漂移（L117）。
+ * D290 泛化：判据本身与 join 名族解耦了——`around(boolean condition, String firstSql, String lastSql)`
+ * 是 `Join` 接口上与 join 同款的 `maybeDo` 形态（MPJ 1.5.9 javap 实证），两处共用本判定。
+ * 三个 join 解析入口 + MpjLambdaConverter 的 around 分支共用，避免「一处当失败留痕、一处当空语义」
+ * 的口径漂移（L117）。
+ *
  * 只认**静态可判的 false 字面量**：运行期布尔占位符无从定值，按「可能存在」处理
  * （与 [QueryWrapperParser] 的 toggle 口径一致——宁可多渲染一条也不静默丢）。
+ *
+ * ⚠ 不是所有布尔实参都是条件前缀：`union(Class, boolean brackets, Consumer)` 的布尔是
+ * **括号开关**（false=不加括号，UNION 本身照常拼接），绝不能按本函数判跳过。
  */
-internal fun isSkippedJoin(call: WrapperCall): Boolean {
-    if (call.args.size < 2) return false
-    val value = call.args.getOrNull(0).asValue() as? SqlValue.Literal ?: return false
-    return value.unquoted == "false"
-}
+internal fun isSkippedByConditionFlag(call: WrapperCall): Boolean =
+    call.args.size >= 2 && isFalseLiteral(call.args.getOrNull(0))
 
-/** join 实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
-private fun joinArgLabel(arg: WrapperArg): String = when (arg) {
+/**
+ * D290：实参是否为**静态可判的 `false` 字面量**。
+ *
+ * 「条件为 false 即整条跳过」是 MPJ 结构方法（join / around / converter 侧的 fill）共有的
+ * 空语义口径，不是 join 专有——D290 把最底层的判据抽出来，[isSkippedByConditionFlag]（首参形态）
+ * 与 fill 的「第 4 参 condition=false」共用它（L117）。
+ */
+internal fun isFalseLiteral(arg: WrapperArg?): Boolean =
+    (arg?.asValue() as? SqlValue.Literal)?.unquoted == "false"
+
+/** 结构方法实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
+private fun callArgLabel(arg: WrapperArg): String = when (arg) {
     is WrapperArg.ColumnArg -> arg.column.columnName
     is WrapperArg.ValueArg -> when (val value = arg.value) {
         is SqlValue.Literal -> value.unquoted

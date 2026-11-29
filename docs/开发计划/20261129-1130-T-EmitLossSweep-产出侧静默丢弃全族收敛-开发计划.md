@@ -353,4 +353,49 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 ## 九、实施记录
 
-（各子任务回填）
+### D290（`t-d290-structural-fail`）
+
+**完成**：converter 里五个结构方法的解析失败全部留痕，`XbatisConverter` 的 DELETE / UPDATE 条件解析补上未识别方法名。新增 `converter/StructuralMethodFailVisibleTest`（14 例）。
+
+#### 待验证前提实测结论
+
+| 号 | 结论 | 证据 |
+|---|---|---|
+| **V4** | **部分推翻计划册假设**。五个方法里只有 `fill` 有一档合法空语义（第 4 参 `false` → 该次已禁用，`Fill` 接口 6 个重载全是 `addFill` 委托，1.5.9 javap 实证）；但 `around` **也有**——`Join.around(boolean condition, String firstSql, String lastSql)` 在 1.5.9 接口里是**抽象方法**（`around(String,String)` 是 `default` 转调 `around(true,...)`），condition=false 时内部 `first(condition)`/`last(condition)` 都不执行（`JoinAbstractWrapper.java:439-443`）。**实施时补了这处守卫**，计划册原文没点出。`union`/`unionAll`/`from`/`selectCollection` 四个方法的 `null` 确实都只代表失败。 | `javap -p com.github.yulichang.wrapper.interfaces.Join` / `Fill`（1.5.9）；`1.5.8-sources` 的 `JoinAbstractWrapper.java:439` |
+| **V5** | **已核实，剔除足够但不完整**。free 形态确实是结果映射标记（`QueryLabel.java:108-121` 的 `selectCollection(SFunction dtoField, MFunction<MybatisLabelFree.Builder>)` 只 `addLabel`、不产 SQL），不应留痕。但原代码的剔除判据（`args[0] is ColumnArg or AliasArg`）与失败留痕不该是**两份独立判断**——抽成 `isFreeFormCollection` 后收集侧与留痕侧共用一处（L117）。 | 同上 javap；`WrapperConverterProjectScopeTest` 的 free 形态既有用例 |
+| **V6** | **不变红，既有用例只钉结构字段**。`MpjFillConverterTest` 的「容错返回 null」三例只断言 `fillClauses == null`，`MpjJoinExtConverterTest` 的 selectCollection 各例只断言 SQL 文本，都没有断言 `unknownMethods` 为空。V6 的担心不成立，但也说明**没人钉住「哪些 null 不该留痕」**——新类补了三条守卫（free 形态 / `fill(...,false)` / `around(false,...)`）。 | 六个既有测试类 92 例全绿 |
+
+⚠ **额外发现的边界（本册发现，实施时一并处理）**：`union(Class, boolean brackets, Consumer)` 的布尔是**括号开关**（`MPJLambdaWrapper.java:274`），false 只表示「不加括号」、UNION 照常拼接。所以「首参 false 字面量即跳过」这条判据**不能泛用到 union**，只适用于 join / around / fill。新类用 `结构方法_union的brackets布尔不是条件前缀_但该形态未支持仍留痕` 钉住：本 converter 目前只认 2 参 union 形态，3 参 brackets 形态解析不出 → 正确行为是**留痕**（真实缺失），而不是静默当空语义。
+
+#### 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `converter/WrapperConverter.kt:151-190` | `joinFailureLabel` → **`callSummaryLabel`**（入参泛化为任意结构方法调用）；`isSkippedJoin` → **`isSkippedByConditionFlag`**（与 join 名族解耦）；新增最底层判据 `isFalseLiteral`，join/around/fill 三处共用（L117 单源）；`joinArgLabel` → `callArgLabel` |
+| `converter/MpjLambdaConverter.kt:114-202` | `joinFailures` → **`parseFailures`**；五处失败分支各加一条留痕（`selectCollection` / `union`+`unionAll` / `from` / `around` / `fill`）；`around` 补 `around(false, ...)` 守卫（**恰好三参**才判，避免 `around("false", ...)` 片段被吞）；新增 `isFreeFormCollection`（收集侧与留痕侧同源）、`isFillDisabledByCondition` |
+| `converter/XbatisConverter.kt:57-78,146-157` | `parseConditions` 返回**完整 `SelectStatement`** 而不是 `List<Condition>`；`deleteConsumed` 分支与 `updateStatement` 都带出 `unknownMethods` |
+| `converter/MpjQueryConverter.kt:73,78`、`UpdateJoinConverter.kt:67,69`、`DeleteJoinConverter.kt:52,54` | 跟随改名（`callSummaryLabel` / `isSkippedByConditionFlag`），行为不变 |
+| `test/.../converter/StructuralMethodFailVisibleTest.kt` | 新增 14 例：A3 五个方法各一例、A4 三条合法跳过守卫 + 两条反向守卫（字符串 `"false"` / union brackets）、成功态零留痕反向守卫、Xbatis DELETE + UPDATE 各一例 |
+
+#### 读数
+
+**改前红**（`git stash push -- src/main/kotlin` 后跑，只留新测试）：`tests 14 failures 8`。
+失败项＝五个结构方法 + `union` brackets 形态 + Xbatis DELETE + Xbatis UPDATE，报错形态一律 `实际=[]`；三条守卫（free / fill-condition-false / 成功态）通过。
+
+**改后绿**：`tests 14 failures 0 errors 0`。
+
+**V6 回归**：`MpjFillConverterTest 12` + `MpjJoinExtConverterTest 21` + `UpdateDeleteMpjConverterTest 32` + `UnknownMethodsSilentByFamilyTest 11` + `SweepInteractionProbeTest 3` + `MpjQueryJoinFamilyTest 13` = **92 例全绿**；再叠加预览层三个受 V4/V5 改动影响的类（`SqlFragmentConcatTest 24` 覆盖 around/union 片段、`SqlPreviewServiceOfficialApiTest 21` 覆盖 union/selectSub、`SqlPreviewServiceUpdateTest 10` 覆盖 selectCollection）与 parser 两族（`QueryWrapperParserTest 30` + `UnknownMethodsParseFailureTest 11`），**合计 202 例 0 失败**。
+
+**反向验证（两轮，共 10 组）**：
+
+| 轮次 | 摘掉什么 | 读数 |
+|---|---|---|
+| 一 | **八处留痕收集点全部摘掉**（五个结构方法 + join 原有那条 + Xbatis DELETE/UPDATE 的 `unknownMethods` 实参） | `tests 14 failures 9`：五个结构方法、union brackets、Xbatis 两条全红（`实际=[]`）；三条守卫与成功态仍绿 |
+| 二 | **两处「合法空语义」守卫分别摘掉**（`isFreeFormCollection` 的 continue、`around` 的三参 false 判断） | `tests 14 failures 2`：`selectCollection_free形态`→`留痕就是误报：[selectCollection(…, …)]`；`around条件前缀false`→`rawAround expected null, but was:<false>`（片段被当条件前缀吞掉，产物直接错） |
+
+**结论**：每个留痕点都有独立用例钉住（摘掉必红），两处守卫也各有用例（摘掉必红）——留痕与误报两个方向都被钉住，不存在「加了但没人验」或「守了但没人验」的格子。
+
+#### 行为变更说明（对 V6 的正面回答）
+
+既有用例没变红，但**面板行为确实变了**：`union` / `from` / `around` / `fill` / `selectCollection` 解析失败时，预览面板从此会多一行「⚠ [预览] 有 N 个链方法无法静态解析」。这是本册的目的（此前是零提示），不是回归；`CHANGELOG.md` 的 `[Unreleased]` 已按用户可感改动记一条。
+
