@@ -294,13 +294,24 @@ class QueryWrapperParser(
                     // T-M21-01：select(Class, Predicate)（MP 3.4.3.2+）→ 谓词过滤列；其余形态保持原列解析
                     val classRef = call.args.getOrNull(0) as? WrapperArg.EntityRefArg
                     val predicate = call.args.getOrNull(1) as? WrapperArg.PredicateArg
-                    selectColumns += if (classRef != null && predicate != null) {
+                    if (classRef != null && predicate != null) {
                         // D298：列集取**传入类**的列（官方 chooseSelect(entityClass) / ColumnCache.getListField）
-                        selectColumnsByPredicate(predicate, classRef.tableInfo)
+                        selectColumns += selectColumnsByPredicate(predicate, classRef.tableInfo)
                     } else {
                         // T-UpdateSetSqlConcat：字符串表达式按片段解析（运行期段写 `?` 并带来源，
                         // 在 SELECT 列表渲染点按序登记；列引用（Lambda）不受影响）
-                        selectColumnArgs(call)
+                        //
+                        // D304：`select()` 无实参是「不指定列」的合法全列语义（见 [noteIfEmpty] 的
+                        // 禁入说明）；但有实参却「一个列都没还原」或「首参不是合法列」（类变量 /
+                        // 数组变量 / 谓词位放错）就是这次 select 真的丢了，必须留痕，不能静默
+                        // 产出伪列或空列集。
+                        val produced = selectColumnArgs(call)
+                        selectColumns += produced
+                        if (call.args.isNotEmpty() &&
+                            (produced.isEmpty() || selectArgAsColumn(call.args.first()) == null)
+                        ) {
+                            noteParseFailure(call)
+                        }
                     }
                 }
                 // T-M21-01：selectFilter(Class, Predicate<SelectCache>)（MPJ）→ 按谓词白/黑名单过滤列
@@ -1452,15 +1463,19 @@ class QueryWrapperParser(
      * 保持 `Literal` 口径），SELECT 列表才是「原样拼进语句的 SQL 表达式」位置。
      */
     private fun selectColumnArgs(call: WrapperCall): List<ColumnRef> =
-        call.args.mapNotNull { arg ->
-            when (arg) {
-                is WrapperArg.ColumnArg, is WrapperArg.AliasArg -> argAsColumn(arg)
-                is WrapperArg.ValueArg -> arg.asSqlFragment()?.let {
-                    ColumnRef(columnName = it.text, rawParams = it.params)
-                }
-                else -> argAsColumn(arg)
-            }
+        call.args.mapNotNull { selectArgAsColumn(it) }
+
+    /**
+     * SELECT 列表单个实参 → 列/片段；[selectColumnArgs] 与 D304 的「首参是否合法列」判据共用，
+     * 避免两处各写一份（首参判据漂移就等于漏报或误报）。
+     */
+    private fun selectArgAsColumn(arg: WrapperArg): ColumnRef? = when (arg) {
+        is WrapperArg.ColumnArg, is WrapperArg.AliasArg -> argAsColumn(arg)
+        is WrapperArg.ValueArg -> arg.asSqlFragment()?.let {
+            ColumnRef(columnName = it.text, rawParams = it.params)
         }
+        else -> argAsColumn(arg)
+    }
 
     /**
      * T-M21-01：按谓词白/黑名单过滤**传入实体**的列（静态近似，selectFilter / select(Class, Predicate)）。

@@ -178,7 +178,8 @@ class SelectFilterClassArgPsiTest : BasePlatformTestCase() {
         )
         assertTrue(
             "首参不是可静态解析的类字面量 → 必须进 unknownMethods：${statement.unknownMethods}",
-            statement.unknownMethods.contains("selectFilter"),
+            // D299 起留痕粒度是「方法名 + 实参摘要」，不再是与方法名相等的裸串
+            statement.unknownMethods.any { it.startsWith("selectFilter") },
         )
         assertEquals(
             "列集不可知时不得混入主表列的谓词过滤结果",

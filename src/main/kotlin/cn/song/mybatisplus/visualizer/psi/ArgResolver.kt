@@ -388,6 +388,15 @@ object ArgResolver {
                     resolveJoinClass(expr, resolveVariables)
                 methodName == SELECT_FILTER && index == 1 ->
                     resolveSelectPredicate(expr)
+                // D304：QueryWrapper.select(Class, Predicate)（MP 3.4.3.2+；MPJ 同签名已废弃但仍可用）
+                // 同样按「类字面量 / lambda」形态收窄——`select("col")` / `select(Entity::getX)`
+                // 等既有形态不命中。类解析不出时给无片段占位符：select 列位禁止把类名落成伪列
+                // （修复前 `select(AddressEntity.class, s -> ...)` 渲染 `SELECT AddressEntity`）。
+                methodName == SELECT && index == 0 && expr is PsiClassObjectAccessExpression ->
+                    (resolveJoinClass(expr, resolveVariables) as? WrapperArg.EntityRefArg)
+                        ?: WrapperArg.ValueArg(SqlValue.Placeholder(expr.text))
+                methodName == SELECT && index == 1 && expr is PsiLambdaExpression ->
+                    resolveSelectPredicate(expr)
                 // D303：selectAll(Class, ...) 首参实体类引用（联表实体按 join 别名展开列）
                 methodName == SELECT_ALL && index == 0 ->
                     resolveJoinClass(expr, resolveVariables)
@@ -536,6 +545,9 @@ object ArgResolver {
 
     /** MPJ selectFilter 方法名（T-M21-01：第一参实体类引用、第二参谓词 lambda）。 */
     private const val SELECT_FILTER = "selectFilter"
+
+    /** QueryWrapper.select 方法名（D304：两参形态为 Class + Predicate，按实参形态收窄）。 */
+    private const val SELECT = "select"
 
     /** MPJ selectAll 方法名（D303：第一参实体类引用，converter 按该实体 + 别名展开列）。 */
     private const val SELECT_ALL = "selectAll"
