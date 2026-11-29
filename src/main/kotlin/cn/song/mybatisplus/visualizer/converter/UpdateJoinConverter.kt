@@ -71,11 +71,13 @@ object UpdateJoinConverter : WrapperConverter {
                 }
             }
 
-        // 条件部分：剔除 set/join/setAlias/last 后复用 Query 解析（columnPrefix=主别名注入；
-        // 字符串列条件如 eq("t1.xxx", v) 原样透传，天然支持跨表条件）
+        // 条件部分：剔除 set/join/setAlias 后复用 Query 解析（columnPrefix=主别名注入；
+        // 字符串列条件如 eq("t1.xxx", v) 原样透传，天然支持跨表条件）。
+        // D305：`last` 留给解析器——`last("LIMIT n")` 的 limit 只在解析器里成形；非 limit 的 last
+        // 由 rawTail 渲染，解析期红字随渲染滤掉（与 LambdaUpdate/LambdaDelete 同口径）。
         val conditionCalls = chain.calls.filterNot {
             it.methodName in SET_METHODS || it.methodName in MpjJoinSupport.JOIN_METHODS
-                || it.methodName == SET_ALIAS || it.methodName == LAST
+                || it.methodName == SET_ALIAS
         }
         val parsed = QueryWrapperParser(table, mainAlias)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
@@ -93,7 +95,15 @@ object UpdateJoinConverter : WrapperConverter {
             rawTailParams = tailFragment?.params.orEmpty(),
             // D278 缺口 C：未识别方法名随之带出（联表 UPDATE 少条件同样静默产错 SQL）
             // D285：join 解析失败也进同一池（少一张表的 UPDATE 命中行数完全不可预期）
-            unknownMethods = parsed.unknownMethods + joinFailures,
+            // D305：非 limit 的 last 已由 rawTail 渲染，解析期那条红字是假警报（对齐写族口径）
+            unknownMethods = (if (tailFragment != null) {
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) }
+            } else {
+                parsed.unknownMethods
+            }) + joinFailures,
+            // D305：联表 UPDATE 的 limit 也带进模型——MySQL 多表 UPDATE 不支持 LIMIT，
+            // 由生成器在 SQL 末尾注释留痕（静默丢会让用户以为改的就是全部命中行）
+            limit = parsed.limit,
         )
     }
 
@@ -210,7 +220,6 @@ object UpdateJoinConverter : WrapperConverter {
     private const val SET_UPDATE_ENTITY = "setUpdateEntity"
     private const val SET_UPDATE_ENTITY_AND_NULL = "setUpdateEntityAndNull"
     private const val SET_ALIAS = "setAlias"
-    private const val LAST = "last"
 
     /** SET 类方法全集（set / setSql / setApply / setIncrBy / setDecrBy / setUpdateEntity* / setIfExists）。 */
     private val SET_METHODS = setOf(

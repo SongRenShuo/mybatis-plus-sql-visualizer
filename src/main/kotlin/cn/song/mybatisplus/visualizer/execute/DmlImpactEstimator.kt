@@ -26,6 +26,9 @@ import net.sf.jsqlparser.statement.update.Update
  *    上界 = min(匹配行数, n)——此时试算也**收窄到 n 行**（`SELECT COUNT(*) FROM (SELECT 1 …
  *    LIMIT n) …`），天然获得成本上限；方言不支持该尾段时，渲染产物本就不含 LIMIT（见 R52
  *    能力缺口提示），故按完整匹配行数试算（不设上限，这才是真实影响面）。
+ *  - **UPDATE ... LIMIT n**（D305）：同 DELETE 口径，但支持面走 [Dialect.supportsUpdateLimit]
+ *    （MySQL 只允许**单表** `UPDATE ... LIMIT row_count`）；OFFSET 形态不在渲染产物里
+ *    （生成器不渲染并注释留痕），故此处也不按 n 收窄——否则会给出「只改 n 行」的错读数。
  *  - **INSERT/MERGE/DDL/多语句**：不适用（本对象只覆盖 UPDATE/DELETE 影响面）。
  *
  * ## 只读红线联动（V60 口径）
@@ -50,7 +53,7 @@ object DmlImpactEstimator {
      *
      * @param probeSql     只读 COUNT 试算语句（单条 SELECT）
      * @param targetTable  影响表（原始写法，含库/模式限定）
-     * @param rowCap       行数上限（DELETE LIMIT n 且方言支持时 = n；否则 null）
+     * @param rowCap       行数上限（UPDATE/DELETE 带 LIMIT n 且方言支持时 = n；否则 null）
      * @param whereText    WHERE 谓词原文（截断；无 WHERE 不会走到这里）
      */
     data class Probe(val probeSql: String, val targetTable: String, val rowCap: Long?, val whereText: String)
@@ -62,7 +65,8 @@ object DmlImpactEstimator {
      * 生成影响面试算计划。
      *
      * @param sql     渲染产物 SQL（单条 UPDATE/DELETE）
-     * @param dialect 当前生效方言（决定 DELETE LIMIT 是否收窄试算）
+     * @param dialect 当前生效方言（决定 UPDATE/DELETE LIMIT 是否收窄试算：UPDATE 走
+     *                [Dialect.supportsUpdateLimit]，DELETE 走 [Dialect.supportsDeleteLimit]）
      */
     fun plan(sql: String, dialect: Dialect): Plan {
         val statements: List<Statement> = try {
@@ -78,7 +82,7 @@ object DmlImpactEstimator {
                 joins = !statement.joins.isNullOrEmpty(),
                 multiTable = (statement.tables?.size ?: 0) > 1,
                 limitRows = statement.limit?.rowCount?.let { (it as? LongValue)?.value },
-                dialect = dialect,
+                limitSupported = dialect.supportsDeleteLimit,
             )
 
             is Update -> planFor(
@@ -89,8 +93,11 @@ object DmlImpactEstimator {
                 joins = !statement.joins.isNullOrEmpty() || !statement.startJoins.isNullOrEmpty(),
                 // Update 只有单一 getTable()（5.3 javap 实证：无 getTables()）——多表 UPDATE 由 joins 侧覆盖
                 multiTable = false,
-                limitRows = null,
-                dialect = dialect,
+                // D305：UPDATE ... LIMIT 的收窄面。OFFSET 形态生成器不渲染（MySQL 无此语法），
+                // 这里也不收窄——试算的 LIMIT 与真实执行产物必须同形，否则影响面读数会偏小。
+                limitRows = statement.limit?.takeIf { it.offset == null }?.rowCount
+                    ?.let { (it as? LongValue)?.value },
+                limitSupported = dialect.supportsUpdateLimit,
             )
 
             else -> Plan.NotApplicable("dml.impact.reason.notDml")
@@ -103,7 +110,7 @@ object DmlImpactEstimator {
         joins: Boolean,
         multiTable: Boolean,
         limitRows: Long?,
-        dialect: Dialect,
+        limitSupported: Boolean,
     ): Plan {
         if (joins || multiTable) return Plan.NotApplicable("dml.impact.reason.multiTable")
         if (where == null) return Plan.NotApplicable("dml.impact.reason.noWhere")
@@ -113,7 +120,7 @@ object DmlImpactEstimator {
             return Plan.NotApplicable("dml.impact.reason.complexWhere")
         }
         val whereText = fullWhereText.take(WHERE_LIMIT)
-        val cap = limitRows?.takeIf { dialect.supportsDeleteLimit && it > 0 }
+        val cap = limitRows?.takeIf { limitSupported && it > 0 }
         val probeSql = if (cap != null) {
             "SELECT COUNT(*) FROM (SELECT 1 FROM $tableText WHERE $fullWhereText LIMIT $cap) mpsv_impact_probe"
         } else {
