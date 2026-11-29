@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.converter
 
+import cn.song.mybatisplus.visualizer.model.SelectStatement
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -55,6 +56,8 @@ class QuerydslResidualTraceTest : BasePlatformTestCase() {
         }
 
         class BooleanBuilder {
+            public BooleanBuilder() {}
+            public BooleanBuilder(Object pred) {}
             public BooleanBuilder and(Object pred) { return null; }
             public BooleanBuilder or(Object pred) { return null; }
         }
@@ -329,6 +332,164 @@ class QuerydslResidualTraceTest : BasePlatformTestCase() {
         assertTrue("解析失败的分组列必须留痕：${statement.unknownMethods}", statement.unknownMethods.isNotEmpty())
         assertTrue("GROUP BY 应出现在 SQL：${preview.sql}", preview.sql.contains("GROUP BY status"))
         assertTrue("HAVING 应出现在 SQL：${preview.sql}", preview.sql.contains("HAVING status > 1"))
+    }
+
+    // ------------------------------------------------------------------
+    // D306a：new BooleanBuilder(pred) 初始谓词整条丢失（M44 引入）
+    // ------------------------------------------------------------------
+
+    /**
+     * `new BooleanBuilder(QUser.user.status.eq(1))`：initializer 是 `PsiNewExpression`，
+     * 修前只认 `PsiMethodCallExpression` → 初始谓词丢，`where(builder)` 产出无 WHERE 的 SELECT。
+     */
+    fun testD306aConstructorInitialPredicateRendersWhere() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private JPAQueryFactory queryFactory;
+
+                public Object demo() {
+                    BooleanBuilder builder = new BooleanBuilder(QUser.user.status.eq(1));
+                    return queryFactory.selectFrom(QUser.user).where(builder).fetch();
+                }
+            }
+
+            $stubs
+            """.trimIndent(),
+        )
+        val preview = QuerydslConverter.convert(call("selectFrom"))
+        assertNotNull("selectFrom 链应产出预览", preview)
+        val statement = preview!!.statement as? SelectStatement
+        assertNotNull(statement)
+        assertEquals("初始谓词必须进 conditions（修前为空）", 1, statement!!.conditions.size)
+        assertTrue("WHERE 里必须有 status = 1：${preview.sql}", preview.sql.contains("WHERE status = 1"))
+        assertEquals("完全能解析的链不得留痕：${statement.unknownMethods}", emptyList<String>(), statement.unknownMethods)
+    }
+
+    /** 回归守卫：`new BooleanBuilder()` 无参形态仍是合法的零初始谓词，不得被当成解析失败。 */
+    fun testD306aEmptyConstructorIsStillZeroPredicate() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private JPAQueryFactory queryFactory;
+
+                public Object demo() {
+                    BooleanBuilder builder = new BooleanBuilder();
+                    builder.and(QUser.user.status.eq(1));
+                    return queryFactory.selectFrom(QUser.user).where(builder).fetch();
+                }
+            }
+
+            $stubs
+            """.trimIndent(),
+        )
+        val preview = QuerydslConverter.convert(call("selectFrom"))
+        val statement = preview!!.statement as? SelectStatement
+        assertNotNull(statement)
+        assertEquals("只应出 .and 那一条", 1, statement!!.conditions.size)
+        assertTrue("WHERE 里只应有 status = 1：${preview.sql}", preview.sql.contains("WHERE status = 1"))
+        assertEquals("空构造 + 可解析 and 不得留痕：${statement.unknownMethods}", emptyList<String>(), statement.unknownMethods)
+    }
+
+    /**
+     * `new BooleanBuilder(predVar)`（谓词是变量、静态不可还原）：必须留痕，且**不得**静默产出
+     * 无 WHERE 的 SELECT。条件族留痕 + 零条件 → D295 闸门拒绝产出（`sql` 置空）。
+     */
+    fun testD306aUnresolvableConstructorPredicateIsReported() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private JPAQueryFactory queryFactory;
+
+                public Object demo() {
+                    BooleanBuilder builder = new BooleanBuilder(Expressions.booleanTemplate("flag = 1"));
+                    return queryFactory.selectFrom(QUser.user).where(builder).fetch();
+                }
+            }
+
+            $stubs
+            """.trimIndent(),
+        )
+        val preview = QuerydslConverter.convert(call("selectFrom"))
+        assertNotNull(preview)
+        val statement = preview!!.statement as? SelectStatement
+        assertNotNull(statement)
+        assertEquals("初始谓词解析失败 → 零条件", 0, statement!!.conditions.size)
+        assertTrue("必须留痕（修前零留痕）：${statement.unknownMethods}", statement.unknownMethods.isNotEmpty())
+        assertTrue("不得产出无 WHERE 的 SELECT：${preview.sql}", preview.sql.isEmpty())
+        assertTrue(
+            "应给出拒绝产出说明：${preview.warning}",
+            preview.warning?.contains("无法静态展开") == true,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // D306b：select(...) 投影解析失败静默跳过（D301 的「未做」）
+    // ------------------------------------------------------------------
+
+    /**
+     * 部分失败：能解析的列照常渲染，失败项进留痕（结构族，不触发零条件闸门 → 照常出 SQL）。
+     */
+    fun testD306bSelectPartialFailureReportsAndKeepsResolvedColumns() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private JPAQueryFactory queryFactory;
+
+                public Object demo() {
+                    return queryFactory.select(QUser.user.name, Expressions.stringPath("x"))
+                        .from(QUser.user)
+                        .fetch();
+                }
+            }
+
+            $stubs
+            """.trimIndent(),
+        )
+        val preview = QuerydslConverter.convert(call("from"))
+        assertNotNull("select 链应产出预览", preview)
+        val statement = preview!!.statement as? SelectStatement
+        assertNotNull(statement)
+        assertEquals("只应保留能解析的投影列", listOf("name"), statement!!.selectColumns.map { it.columnName })
+        assertTrue("投影列应进 SELECT 列表：${preview.sql}", preview.sql.contains("SELECT name"))
+        assertFalse("不得把解析失败的列渲染出来：${preview.sql}", preview.sql.contains("status"))
+        assertTrue("失败投影项必须留痕（修前为空）：${statement.unknownMethods}", statement.unknownMethods.isNotEmpty())
+        assertTrue(
+            "留痕应点名 select：${statement.unknownMethods}",
+            statement.unknownMethods.any { it.startsWith("select(") },
+        )
+        assertTrue("既有警示水管应渲染它：${preview.warning}", preview.warning?.contains("stringPath") == true)
+    }
+
+    /**
+     * 全部失败：**实体也无法反查** → `convert` 返回 null（既有探针语义：认不出实体就不是我的链）。
+     *
+     * 即计划册预期的「全失败 → `SqlGenerator` 回退全部列」在本 converter 里**不可达**——回退全列
+     * 需要先拿到实体表，而唯一的实体来源就是投影路径本身。修后失败项在 bail-out 之前已进留痕池，
+     * 但预览整体为 null，面板走其它管道。这条用例钉住「绝不静默产出 SELECT 全列」这个更强结论。
+     */
+    fun testD306bSelectAllFailureProducesNoPreview() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private JPAQueryFactory queryFactory;
+
+                public Object demo() {
+                    return queryFactory.select(Expressions.stringPath("a"), Expressions.stringPath("b"))
+                        .from(QUser.user)
+                        .fetch();
+                }
+            }
+
+            $stubs
+            """.trimIndent(),
+        )
+        assertNull("实体不可反查 → 不产出预览（更不可能产出无投影的全列 SELECT）", QuerydslConverter.convert(call("from")))
     }
 
     // ------------------------------------------------------------------
