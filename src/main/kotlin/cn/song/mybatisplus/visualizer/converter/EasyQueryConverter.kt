@@ -156,6 +156,9 @@ object EasyQueryConverter {
     /** 查询链遍历深度守卫（异常 PSI 防御）。 */
     private const val MAX_CHAIN_DEPTH = 32
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "EasyQuery"
+
     // ------------------------------------------------------------------
     // 识别（锚点 / preview 同源）
     // ------------------------------------------------------------------
@@ -206,13 +209,29 @@ object EasyQueryConverter {
         val ctx = ParseCtx(table, entityClass, resolveVariables)
         val segments = collectSegments(entry)
         for (segment in segments.drop(1)) {
-            when (segment.methodExpression.referenceName) {
-                "where" -> ctx.addConditions(parseWhereSegment(segment, ctx))
+            val segmentName = segment.methodExpression.referenceName
+            when (segmentName) {
+                // D295：`where` 段存在但一条条件都没解析出来 = 用户写了过滤条件、我们没拿到。
+                // 名字要留痕（零条件守卫据此拒绝产出，见 [withChainPlumbing]）。
+                "where" -> {
+                    val produced = parseWhereSegment(segment, ctx)
+                    if (produced.isEmpty() && segment.argumentList.expressions.isNotEmpty()) {
+                        ctx.recordUnknown(segmentName)
+                    }
+                    ctx.addConditions(produced)
+                }
                 "orderBy" -> ctx.addOrderBy(parseOrderBySegment(segment, ctx))
                 "limit" -> ctx.limit = parseLimit(segment)
                 "select" -> Unit // MVP：投影暂不建模（SELECT 全列降级，见类 KDoc）
                 in JOIN_METHODS -> ctx.addJoin(parseJoin(segment, ctx))
                 "setColumns" -> ctx.addSets(parseSetColumns(segment, ctx))
+                // D295：其余 `where*` 变体（`whereObject(dto)` 等实体条件形态）本转换器不建模，
+                // 但它们在语义上确定是 WHERE 来源——必须留痕，否则条件整段消失而零提示（E1）。
+                // 只收 `where` 前缀：`toList` / `execute` / `count` 这类终结点不是条件来源，
+                // 全量结构段留痕属 D300，不在这里做（避免正常链被标成问题）。
+                else -> if (segmentName != null && segmentName.startsWith("where")) {
+                    ctx.recordUnknown(segmentName)
+                }
             }
         }
         val terminal = segments.lastOrNull()?.methodExpression?.referenceName
@@ -223,7 +242,29 @@ object EasyQueryConverter {
             "updatable" -> updatePreview(entry, table, ctx)
             "deletable" -> deletePreview(entry, table, ctx)
             else -> null
+        }?.withChainPlumbing()
+    }
+
+    /**
+     * D295：留痕水管 + 零条件守卫（三条非 Wrapper 链共用判据，见 `UnknownMethodsWarning.kt`）。
+     *
+     * 修之前这条路只把家族自有 warning 原样搬给 `convertOtherOrm`，**从不调 `buildWarning`**——
+     * 未识别方法名进不了面板，且「零条件 + 有未识别条件段」会静默产出全表 SQL。
+     *
+     * 拒绝形态与 Wrapper 路径对齐：**SQL 置空 + 说明为什么不给**。这里刻意不给家族自有的
+     * 「无 WHERE 条件，将更新/删除全表数据！」——那条文案断言的是「用户没写条件」，而本形态下
+     * 用户**写了**条件、只是我们解析不了，两条文案互相打脸。
+     */
+    private fun EqPreview.withChainPlumbing(): EqPreview {
+        if (shouldRefuseConditionless(statement)) {
+            return copy(
+                sql = "",
+                paramSources = emptyList(),
+                paramHints = emptyList(),
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement!!.unknownMethods),
+            )
         }
+        return copy(warning = mergedChainWarning(statement, warning))
     }
 
     // ------------------------------------------------------------------
@@ -249,6 +290,7 @@ object EasyQueryConverter {
                 conditions = conditions,
                 orderBy = ctx.orderBy,
                 limit = ctx.limit,
+                unknownMethods = ctx.unknownMethodList(),
             )
             else -> SelectStatement(
                 table,
@@ -257,6 +299,7 @@ object EasyQueryConverter {
                 conditions = conditions,
                 orderBy = ctx.orderBy,
                 limit = ctx.limit,
+                unknownMethods = ctx.unknownMethodList(),
             )
         }
         val notes = mutableListOf<String>()
@@ -327,7 +370,7 @@ object EasyQueryConverter {
                     ),
                 )
             } ?: conditions
-            val statement = UpdateStatement(table, sets, where)
+            val statement = UpdateStatement(table, sets, where, unknownMethods = ctx.unknownMethodList())
             val generated = SqlGenerator.generateWithParams(statement)
             // 普查批：无主键且无 where 段 → WHERE 整体缺位（全表更新），notes 按实际 WHERE 语义给
             val whereNote = when {
@@ -342,7 +385,7 @@ object EasyQueryConverter {
                 if (idColumn == null && conditions.isEmpty()) "⚠ 无 WHERE 条件，将更新全表数据！" else null,
             )
         } else {
-            val statement = UpdateStatement(table, ctx.sets, conditions)
+            val statement = UpdateStatement(table, ctx.sets, conditions, unknownMethods = ctx.unknownMethodList())
             val generated = SqlGenerator.generateWithParams(statement)
             // 普查批：update 无 where → 全表更新警示（对齐同文件 deletePreview 既有形态）
             previewOf(entry, statement, generated, emptyList(), table, ctx,
@@ -352,7 +395,7 @@ object EasyQueryConverter {
 
     private fun deletePreview(entry: PsiMethodCallExpression, table: TableInfo, ctx: ParseCtx): EqPreview {
         val conditions = ctx.conditions
-        val statement = DeleteStatement(table, conditions)
+        val statement = DeleteStatement(table, conditions, unknownMethods = ctx.unknownMethodList())
         val generated = SqlGenerator.generateWithParams(statement)
         val warning = if (conditions.isEmpty()) "⚠ 无 WHERE 条件，将删除全表数据！" else null
         return previewOf(entry, statement, generated, emptyList(), table, ctx, warning)
@@ -779,6 +822,23 @@ object EasyQueryConverter {
         var limit: LimitClause? = null
         var mainAlias: String? = null
         var toggleSeq = 0
+
+        /**
+         * D295：解析期**未识别**的条件来源段名（`where` 段零产出、`whereObject` 等式）。
+         *
+         * 只收 WHERE 来源相关的段（见 `convertInternal` 的 `else` 分支注释）——终结点、
+         * 投影、结构段的留痕是 D300 的范围，混进来会把正常链标成问题。
+         * `LinkedHashSet` 保序去重：同一条链上重复的 `whereObject` 只报一次。
+         */
+        private val unknownMethods = LinkedHashSet<String>()
+
+        /** 语句模型要带出的未识别段名（按出现顺序、已去重）。 */
+        fun unknownMethodList(): List<String> = unknownMethods.toList()
+
+        /** 记一处「条件来源段解析失败」（D295 留痕水管入口）。 */
+        fun recordUnknown(name: String) {
+            unknownMethods += name
+        }
 
         /** EQ8：@Column(primaryKey = true, generatedKey = true) 的主键列（INSERT 排除）。 */
         val generatedKeyColumns: Set<String> by lazy {

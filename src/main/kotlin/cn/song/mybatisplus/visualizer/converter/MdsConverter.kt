@@ -118,6 +118,9 @@ object MdsConverter {
     /** 链遍历深度守卫。 */
     private const val MAX_CHAIN_DEPTH = 32
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "MyBatis Dynamic SQL"
+
     // ------------------------------------------------------------------
     // 识别与入口
     // ------------------------------------------------------------------
@@ -158,7 +161,16 @@ object MdsConverter {
         for (segment in segments.drop(1)) {
             when (segment.methodExpression.referenceName) {
                 "from" -> parseFrom(segment, ctx)
-                "where" -> ctx.addConditions(parseWhereCall(segment, ctx))
+                // D295：`where` 段存在却一条条件都没解析出来（谓词存在变量里 / 首参不是可解析列 /
+                // 谓词不是调用链）——用户写了过滤条件、我们没拿到，必须留痕，否则零条件守卫放行
+                // 一条看起来正常的全表 SQL（M1 的无条件面）。
+                "where" -> {
+                    val produced = parseWhereCall(segment, ctx)
+                    if (produced.isEmpty() && segment.argumentList.expressions.isNotEmpty()) {
+                        ctx.recordUnknown(segment.methodExpression.referenceName ?: "where")
+                    }
+                    ctx.addConditions(produced)
+                }
                 "orderBy" -> ctx.addOrderBy(parseOrderBy(segment, ctx))
                 "limit" -> ctx.limit = limitArg(segment)?.let { LimitClause(count = it) }
                 "offset" -> ctx.offset = limitArg(segment)
@@ -181,16 +193,29 @@ object MdsConverter {
                 conditions = ctx.conditions,
                 orderBy = ctx.orderBy,
                 limit = ctx.limit?.let { LimitClause(offset = ctx.offset ?: it.offset, count = it.count) },
+                unknownMethods = ctx.unknownMethodList(),
             )
-            "deleteFrom" -> DeleteStatement(table, ctx.conditions)
-            "update" -> UpdateStatement(table, ctx.sets, ctx.conditions)
+            "deleteFrom" -> DeleteStatement(table, ctx.conditions, unknownMethods = ctx.unknownMethodList())
+            "update" -> UpdateStatement(table, ctx.sets, ctx.conditions, unknownMethods = ctx.unknownMethodList())
             else -> return null
         }
         // 普查批：update 无 where → 全表更新警示（此前只报 deleteFrom，不对称）
-        val warning = when {
+        val ownWarning = when {
             entryName == "deleteFrom" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将删除全表数据！"
             entryName == "update" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将更新全表数据！"
             else -> null
+        }
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 家族自有的「无 WHERE 将写全表」在这形态下**不能说**——用户写了条件、只是我们解析不了。
+        if (shouldRefuseConditionless(statement)) {
+            return MdsPreview(
+                methodName = entryName,
+                statement = statement,
+                sql = "",
+                tableName = tableName,
+                columns = ctx.selectColumns.map { it.columnName },
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement.unknownMethods),
+            )
         }
         val generated = SqlGenerator.generateWithParams(statement)
         return MdsPreview(
@@ -201,7 +226,7 @@ object MdsConverter {
             paramHints = generated.paramHints,
             tableName = tableName,
             columns = ctx.selectColumns.map { it.columnName },
-            warning = warning,
+            warning = mergedChainWarning(statement, ownWarning),
         )
     }
 
@@ -474,6 +499,17 @@ object MdsConverter {
         var limit: LimitClause? = null
         var offset: SqlValue? = null
         var pendingSetColumn: String? = null
+
+        /** D295：解析期未识别的条件来源段名（保序去重）。 */
+        private val unknownMethods = LinkedHashSet<String>()
+
+        /** 语句模型要带出的未识别段名（按出现顺序、已去重）。 */
+        fun unknownMethodList(): List<String> = unknownMethods.toList()
+
+        /** 记一处「条件来源段解析失败」（D295 留痕水管入口）。 */
+        fun recordUnknown(name: String) {
+            unknownMethods += name
+        }
 
         fun addConditions(conditions: List<Condition>) {
             this.conditions.addAll(conditions)

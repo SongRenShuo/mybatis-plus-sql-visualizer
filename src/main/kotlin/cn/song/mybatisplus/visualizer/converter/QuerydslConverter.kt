@@ -140,6 +140,9 @@ object QuerydslConverter {
 
     private const val MAX_CHAIN_DEPTH = 32
 
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "Querydsl"
+
     /** Q 路径类型后缀（javap EntityPathBase 系：StringPath/NumberPath/...）。 */
     private const val PATH_TYPE_SUFFIX = "Path"
 
@@ -182,9 +185,20 @@ object QuerydslConverter {
         for (segment in segments.drop(1)) {
             when (segment.methodExpression.referenceName) {
                 "where" -> {
+                    // D295：变长实参里**任何一个**解析失败都要留痕——Q1 的「丢一条 = 少一个 AND」
+                    // 此前完全静默；全部失败时还会退化成「零条件 + 有未识别段」被守卫拦下。
+                    // 例外：`where(builder)`（BooleanBuilder 变量）解析不出不代表丢条件——空 builder
+                    // 是合法形态（计划册 §1.9-9：静态与「搜不到」不可区分），不在这里报噪音。
+                    var lost = false
                     for (arg in segment.argumentList.expressions) {
-                        parsePredicate(arg, ctx, 0)?.let { ctx.conditions.add(it) }
+                        val parsed = parsePredicate(arg, ctx, 0)
+                        if (parsed != null) {
+                            ctx.conditions.add(parsed)
+                        } else if (!isBooleanBuilderReference(arg)) {
+                            lost = true
+                        }
                     }
+                    if (lost) ctx.recordUnknown(segment.methodExpression.referenceName ?: "where")
                 }
                 "orderBy" -> ctx.addOrderBy(parseOrderBy(segment, ctx))
                 "limit" -> ctx.limit = segment.argumentList.expressions.firstOrNull()
@@ -224,7 +238,7 @@ object QuerydslConverter {
             "update" -> {
                 // 普查批：update 无 where → notes + 警示（对齐同函数 delete 分支既有形态）
                 if (ctx.conditions.isEmpty()) notes += "无 WHERE 条件：update(根).execute() 将更新全表（运行时 Querydsl update 无条件即全改）"
-                statement = UpdateStatement(table, ctx.sets, ctx.conditions)
+                statement = UpdateStatement(table, ctx.sets, ctx.conditions, unknownMethods = ctx.unknownMethodList())
                 val generated = SqlGenerator.generateWithParams(statement)
                 sql = generated.sql
                 params = generated.unresolvedParams
@@ -232,7 +246,7 @@ object QuerydslConverter {
             }
             "delete" -> {
                 if (ctx.conditions.isEmpty()) notes += "无 WHERE 条件：delete(根).execute() 将删除全表（运行时 Querydsl delete 无条件即全删）"
-                statement = DeleteStatement(table, ctx.conditions)
+                statement = DeleteStatement(table, ctx.conditions, unknownMethods = ctx.unknownMethodList())
                 val generated = SqlGenerator.generateWithParams(statement)
                 sql = generated.sql
                 params = generated.unresolvedParams
@@ -263,12 +277,32 @@ object QuerydslConverter {
                     conditions = ctx.conditions,
                     orderBy = ctx.orderBy,
                     limit = ctx.limit?.let { LimitClause(offset = ctx.offset ?: it.offset, count = it.count) },
+                    unknownMethods = ctx.unknownMethodList(),
                 )
                 val generated = SqlGenerator.generateWithParams(statement)
                 sql = generated.sql
                 params = generated.unresolvedParams
                 hints = generated.paramHints
             }
+        }
+        // 普查批：写族全表警示（既有形态，逐字保留）
+        val ownWarning = when {
+            entryName == "delete" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将删除全表数据！"
+            entryName == "update" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将更新全表数据！"
+            else -> null
+        }
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 拒绝时**连 notes 一起丢**：`-- 无 WHERE 条件：…将更新全表` 这类附注断言的是「用户没写条件」，
+        // 与本形态（写了但解析不了）互相打脸。
+        if (shouldRefuseConditionless(statement)) {
+            return QdPreview(
+                methodName = entryName,
+                statement = statement,
+                sql = "",
+                tableName = table.tableName,
+                columns = table.allColumnNames,
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement!!.unknownMethods),
+            )
         }
         return QdPreview(
             methodName = entryName,
@@ -278,11 +312,7 @@ object QuerydslConverter {
             paramHints = hints,
             tableName = table.tableName,
             columns = table.allColumnNames,
-            warning = when {
-                entryName == "delete" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将删除全表数据！"
-                entryName == "update" && ctx.conditions.isEmpty() -> "⚠ 无 WHERE 条件，将更新全表数据！"
-                else -> null
-            },
+            warning = mergedChainWarning(statement, ownWarning),
         )
     }
 
@@ -442,6 +472,17 @@ object QuerydslConverter {
     private fun isBooleanBuilderType(type: PsiType?): Boolean =
         (type as? PsiClassType)?.className == "BooleanBuilder"
 
+    /**
+     * D295：该实参是 BooleanBuilder 变量引用吗（`where(builder)`）。
+     *
+     * 这形态解析不出条件**不等于**丢了条件——空 builder 是合法写法（跨方法/条件式累积，
+     * 计划册 §1.9-9 明确不报噪音）。所以「where 段丢了条件」的留痕要把它排除在外。
+     */
+    private fun isBooleanBuilderReference(expr: PsiExpression?): Boolean {
+        val ref = expr as? PsiReferenceExpression ?: return false
+        return isBooleanBuilderType((ref.resolve() as? PsiVariable)?.type)
+    }
+
     // ------------------------------------------------------------------
     // Q 路径解析（根 → 实体；属性 → 列）
     // ------------------------------------------------------------------
@@ -570,6 +611,17 @@ object QuerydslConverter {
         var limit: LimitClause? = null
         var offset: SqlValue? = null
         var joinSegmentSeen = false
+
+        /** D295：解析期未识别的条件来源段名（保序去重）。 */
+        private val unknownMethods = LinkedHashSet<String>()
+
+        /** 语句模型要带出的未识别段名（按出现顺序、已去重）。 */
+        fun unknownMethodList(): List<String> = unknownMethods.toList()
+
+        /** 记一处「条件来源段解析失败」（D295 留痕水管入口）。 */
+        fun recordUnknown(name: String) {
+            unknownMethods += name
+        }
 
         /** 实体类 → TableInfo 缓存（QD 预览口径：实体注解映射）。 */
         private val tableCache = mutableMapOf<PsiClass, TableInfo>()

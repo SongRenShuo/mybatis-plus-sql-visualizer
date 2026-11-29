@@ -28,6 +28,9 @@ import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
 // D289：`last` 非 LIMIT 尾缀的共享判据（写族 converter 与实体更新分支同源，L117）
 import cn.song.mybatisplus.visualizer.converter.RAW_TAIL_METHOD
 import cn.song.mybatisplus.visualizer.converter.rawTailFragment
+// D295：留痕文案的共享纯函数——Wrapper 链与三条非 Wrapper 链共用同一实现（L117 判据同源）
+import cn.song.mybatisplus.visualizer.converter.unparsedSetsWarning
+import cn.song.mybatisplus.visualizer.converter.unknownMethodsWarning
 import cn.song.mybatisplus.visualizer.converter.jpa.CriteriaQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.DerivedQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
@@ -1893,23 +1896,16 @@ class SqlPreviewService(internal val project: Project) {
         }
         // T-UpdateSetSqlConcat：SET 片段解析失败留痕（`setSql(sqlVar)` 这类纯运行期片段静态不可还原）。
         // 省略是唯一正确选择，但不能静默产出「无 SET」的非法 SQL——用户至少要看到少了什么。
-        val setWarning = (statement as? UpdateStatement)
-            ?.takeIf { it.unparsedSets.isNotEmpty() }
-            ?.let {
-                "⚠ [预览] 有 ${it.unparsedSets.size} 处 SET 片段无法静态解析，已省略：" +
-                    it.unparsedSets.joinToString("；")
-            }
+        // D295：文案抽到 [unparsedSetsWarning]（converter 包纯函数），三条非 Wrapper 链共用同一实现——
+        // 同一事实只允许一种说法（L117）。
+        val setWarning = unparsedSetsWarning((statement as? UpdateStatement)?.unparsedSets.orEmpty())
         // D264 修5（L9）：解析期未识别的链方法留痕——这些方法的条件没有进 WHERE，SQL 看起来「少了条件」。
         // 与上面的 unparsedSets 同款口径：不猜语义、不静默，把方法名摊给用户（自研 wrapper 的语义化
         // 链方法如 `statusEq` 就落在这里）。名字由 [QueryWrapperParser] 在分派时顺手收集，无额外遍历。
         // D278 缺口 C：字段已上提到 [SqlStatement] 基类，SELECT / UPDATE / DELETE 全族直取——
         // 此前 `(statement as? SelectStatement)` 把写族挡在这条可见性之外（少条件 UPDATE 完全静默）。
-        val unknownMethodWarning = statement.unknownMethods
-            .takeIf { it.isNotEmpty() }
-            ?.let { names ->
-                "⚠ [预览] 有 ${names.size} 个链方法无法静态解析，其条件未出现在 SQL 中：" +
-                    names.joinToString("、") { name -> "`$name`" }
-            }
+        // D295：文案同样抽到 [unknownMethodsWarning]，三条非 Wrapper 链共用（这条水管此前根本不通）。
+        val unknownMethodWarning = unknownMethodsWarning(statement.unknownMethods)
         val dataPermissionWarning = DataPermissionPlaceholder.buildWarning(settings?.state?.dataPermissionHint ?: false)
         return listOfNotNull(baseWarning, setWarning, unknownMethodWarning, dataPermissionWarning)
             .joinToString("\n").ifBlank { null }
