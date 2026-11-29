@@ -337,7 +337,7 @@ OgnlEvaluatorTest                  tests=20 skipped=0 failures=0 errors=0
 - `Ognl` 的 getter 形态判定（`name[3].isUpperCase()`）保留：`getiPhone` 这类合法 getter 在 OGNL 侧仍按「非方法访问」处理，属既有边界，不在本轮语义纠正范围。
 - 全量 `testShards` / `verifyGate` 不在本地跑，交 CI（`push-test.yml`）。
 
-## 11 第二轮：JPA / Spring Data 域同类形态落地（2026-11-29）
+## 11 第二轮：JPA / Spring Data 域同类形态落地（2026-11-29，提交 `aaf0a118e`）
 
 ### 11.1 取证（子代理，三源交叉）
 
