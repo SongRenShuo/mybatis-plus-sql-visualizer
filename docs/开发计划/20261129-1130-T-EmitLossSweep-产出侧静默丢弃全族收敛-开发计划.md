@@ -394,13 +394,108 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 ---
 
+## 七之二、缺口 5（D294）：白名单放行但 converter 没实现（主控亲做）
+
+**原 §八.2 把这一档划为「不做」是错的**——侦察第二路用 MPJ 官方源码证明：这不是「未实现能力」，
+而是「**白名单说它已实现、converter 其实没有**」，即 D278 白名单机制自身的判据错误。
+
+### 缺口 A（最严重）：`selectAll` 在 MPJ 两个白名单里，两个 converter 都没实现
+
+| 位置 | 内容 |
+|---|---|
+| `QueryWrapperParser.kt:173` | `SILENT_MPJ_QUERY` 含 `"selectAll"` |
+| `QueryWrapperParser.kt:184` | `SILENT_MPJ_LAMBDA_QUERY` 含 `"selectAll"` |
+| `MpjQueryConverter.kt:42` | 只按 `"select"` 收集，**无 `selectAll` 处理** |
+| `MpjLambdaQueryConverter.kt:29` | 无 `selectIgnore` 时**纯委托** parser，parser 也无 `selectAll` 分支 → 落 `else` → 白名单静默 |
+
+白名单注释写的理由是「`selectAll` 语义为『全列』，parser 落 else 正确」——**这个判断是错的**。
+
+MPJ 官方源码实证（`mybatis-plus-join-core-1.5.8-sources.jar`）：
+
+```java
+// query/MPJQueryWrapper.java:243-251
+public final MPJQueryWrapper<T> selectAll(Class<?> clazz, String as) {
+    TableInfo info = TableHelper.getAssert(clazz);
+    if (adapter.mpjHasPK(info)) { selectColumns.add(as + DOT + info.getKeySqlSelect()); }
+    selectColumns.addAll(info.getFieldList().stream()
+        .map(i -> as + DOT + i.getSqlSelect()).collect(toList()));
+    return typedThis;
+}
+
+// query/MPJLambdaQueryWrapper.java:222-230 —— 同构，用 getKeyColumn / getColumn
+```
+
+| 写法 | MPJ 真实产出 | 我方现状 | 差异 |
+|---|---|---|---|
+| `selectAll(Address.class, "a")` | `SELECT a.id, a.user_id, a.city`（**关联表的列**） | `SELECT 主表全列` | 列集合完全不同 |
+| `selectAll(User.class, "u")` | `SELECT u.id, u.user_name`（带 `u.` 前缀） | `SELECT 主表全列` | 别名前缀丢失 |
+
+**为什么最严重**：SELECT 列表整段语义错，且**零提示**——D278 的可见性机制对这类完全无效，因为名字在白名单里。这正是 D278 缺口 D 判据本身的反例。
+
+### 缺口 B：`fill(…, Class, …)` 白名单放行但 `parseFill` 早退
+
+`QueryWrapperParser.kt:136` 的 `SILENT_MPJ_LAMBDA` 含 `"fill"`（注释说 `MpjLambdaConverter` 逐项有处理），
+但 `MpjLambdaConverter.kt:277-280` 的 `parseFill`：
+
+```kotlin
+is WrapperArg.ValueArg -> {
+    // 字符串列名形态（2/3/4/5/6）→ 无实体上下文，无法推断关联表（文档化边界）
+    return null
+}
+```
+
+MPJ 官方 `Fill.java` 有 6 个重载，其中 **3 参 `fill(SFunction field, Class<X> oneClass, SFunction tagField)`** 与
+**4 参带 `MConsumer`** 把「关联表类」作为**第二参的 `Class` 字面量**传——PSI 层会把它解析成
+`ValueArg(Literal("Dept"))` 或类名字面量，正好撞上上面那条早退 → `return null` →
+`fillCalls.mapNotNull{...}.ifEmpty{null}`（`:148`）→ **填充整段消失，无留痕**。
+
+即 `fill(User::getDeptId, Dept.class, Dept::getId)`（官方最常用的显式关联表形态）完全静默。
+
+### 待验证前提
+
+| 号 | 前提 | 若被推翻 |
+|---|---|---|
+| V15 | PSI 层把 `selectAll(Address.class, "a")` 的首参解析为 `WrapperArg.EntityRefArg`（带 `tableInfo`），第二参为 `ValueArg(Literal)` | 若是别的形态，取值逻辑要相应调整；先写一个探针打印实参类型 |
+| V16 | `MPJ_QUERY` 与 `MPJ_LAMBDA_QUERY` 两个家族的 `selectAll` 语义**相同**（都是「按指定类展开」），可以从白名单移除后统一在各自 converter 实现 | 已核实：两个 `selectAll` 实现同构，仅 `getKeySqlSelect` vs `getKeyColumn` 的命名差异 |
+| V17 | 无参 `selectAll()` 在 MPJ 里**不存在**（官方只有 1 参和 2 参），所以「无参 = 全列」是我方既有约定，不该改 | 需再查 jar；若确实不存在，保留既有约定并加回归护栏 |
+| V18 | `fill` 的 `Class` 形态能否从 `ValueArg(Literal("Dept"))` 反查到 `TableInfo`（需要实体解析） | 若拿到实参却查不到表，至少**留痕**（比静默消失好）；查得到则完整实现 |
+
+### 修法
+
+1. **`selectAll`**：两个 converter 各加处理，按 `EntityRefArg.tableInfo.columns` + 别名前缀展开；
+   单参形态用主表别名（`MAIN_ALIAS`）。**同时从两处白名单移除 `"selectAll"`**——既然实现了，就不需要靠白名单兜；
+   若实参解析不出（实体引用缺失），落 `unknownMethods` 报出来。
+2. **`fill`**：`parseFill` 支持第二参为类名字面量的形态（若 V18 能查到表则完整实现，否则至少留痕）。
+   `fill` 从 `SILENT_MPJ_LAMBDA` **保留**（它有 2 参 / 三 SFunction 形态是真实现），但失败要进 `joinFailures` 同池（与 D290 一致的收集器）。
+
+⚠ 写集与 D290 重叠（`MpjLambdaConverter.kt`）——D294 只动 `parseFill`（`:257-331`），D290 动 `convert()` 主体（`:116-165`），函数级不重叠。
+
+---
+
 ## 八、不做（明确划界）
 
 1. `attributeJoinColumns` 的列归属失败（`MpjLambdaConverter.kt:91`）—— 属「归属错」不是「丢弃」，另立。
-2. 字符串版 `union` / `fill` / `from` / `around` 的**能力实现**（`MPJ_QUERY` 家族仍然白名单静默、converter 没实现）—— 这是「未实现能力」不是「解析后丢弃」。上一册 §八 已划界，本册不扩。D284 已把 `fullJoin`/`join` 从这一档挪走，其余仍需单独任务。
+2. ~~字符串版 `union` / `fill` / `from` / `around` 的能力实现~~ —— **已改判**：侦察第二路用 MPJ jar 实证，
+   `union` / `from` / `around` **根本没有字符串版 API**（`MPJQueryWrapper` / `MPJLambdaQueryWrapper` 上不存在，
+   仅 lambda 族有），所以「字符串版未实现」是伪缺口。真正的缺口是 `selectAll` 与 `fill(Class)`——
+   **已升为 D294 立项**（见 §七之二）。
 3. `UpdateJoinConverter` 的 limit —— `UpdateStatement` 没有 `limit` 字段，是「能力缺失」不是「丢弃」。
 4. `MdsConverter` / `QuerydslConverter` / `EasyQueryConverter` / `XbatisConverter` 的 `unknownMethods` —— 它们**不走 `QueryWrapperParser`**，是自有解析器，本就无此通道（已核实：`grep -c QueryWrapperParser` 三者均为 0 或仅注释引用）。但 **`XbatisConverter.parseConditions` 只取 `.conditions`、丢掉 `.unknownMethods`**（`:66-68`）是真实缺口，属本册 §三 同族——**并入 D290**（写集加 `XbatisConverter.kt`）。
 5. `SqlPreviewService` 其它 12 处 `QueryWrapperParser(...).parse(...)` 的使用（`:404`, `:434`, `:1933` 等）—— 需逐个核实是否也是「只取部分字段」，**列为 D289 的排查清单**（若发现同类，一并修）。
+
+### 侦察第二路登记、本册明确不做的（量大、属独立主题）
+
+侦察第二路另列出十余处「自有解析器缺留痕通道」（EasyQuery `addJoin(null)` 静默、`setColumns` 失败翻转成全列更新、
+MDS `where` 首列失败整条 WHERE 丢、Querydsl `set` 失败静默少列、Xbatis `empty/notEmpty` 删在 parser 之前等）。
+这些**不是同一机制**（各 ORM 自有解析器、无 `unknownMethods` 通道），且量级远超本册，**另立任务**。
+本册只收 D290 已定的 `XbatisConverter.parseConditions` 一处。
+
+### 侦察第二路发现、但需另行确认的两条（记为下一轮候选）
+
+- `groupByStr` / `orderByStr` 的**官方签名是 `(boolean condition, List<String>)`**，我方按「多字面量实参」解析 →
+  布尔字面量 `true` 会被当列名，产出 `GROUP BY true` / `ORDER BY true ASC` 这类**合法但荒谬**的 SQL。
+  已核实我方 `columnArgs` 只认 `Literal`（`QueryWrapperParser.kt:1204-1205`），布尔字面量确实是 `Literal`。
+- `selectFilter(Class, Predicate)` 忽略首参 `Class`，一律按主表列过滤（`MpjLambdaConverter.kt:72-80` 未剔除，走 parser `:279-282`）。
 
 ---
 
