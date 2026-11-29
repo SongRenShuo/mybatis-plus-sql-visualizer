@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.FillClause
+import cn.song.mybatisplus.visualizer.model.FromSubQuery
 import cn.song.mybatisplus.visualizer.model.JoinClause
 import cn.song.mybatisplus.visualizer.model.JoinType
 import cn.song.mybatisplus.visualizer.model.LimitClause
@@ -262,7 +263,7 @@ class CountBranchFieldPassthroughTest : BasePlatformTestCase() {
             rawAroundParams = listOf("aroundParam"),
             comment = "trace-1",
             unions = listOf(UnionClause("UNION", "SELECT 1", listOf("unionParam"))),
-            fromSubQuery = "(SELECT 1) sub" to "t",
+            fromSubQuery = FromSubQuery("(SELECT 1) sub", "t", listOf("fromParam")),
             fillClauses = listOf(
                 FillClause(
                     childTable = TableInfo("StationEntity", "station", emptyList()),
