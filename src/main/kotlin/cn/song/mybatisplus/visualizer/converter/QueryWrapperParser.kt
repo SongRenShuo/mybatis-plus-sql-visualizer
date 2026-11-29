@@ -50,6 +50,17 @@ class QueryWrapperParser(
      * null = 自有一份（顶层解析器的默认形态）。
      */
     private val unknownSink: MutableSet<String>? = null,
+    /**
+     * D291：子语句解析器**继承父家族的静默白名单**。
+     *
+     * 嵌套链（`union(w -> ...)` / `from(w -> ...)` / `selectSub(...)` 的 lambda 体）在 PSI 层
+     * 恒为 [WrapperType.NESTED]，而白名单按家族分区——若按链类型判定，子查询里的 `selectAll`
+     * 这类 MPJ 自有方法会被报成「无法解析」，把一条完全正常的查询变成面板红字。
+     * 传父家族后，子解析与父解析用同一份白名单。
+     *
+     * null = 沿用链自身的 [WrapperChain.wrapperType]（顶层解析器的默认形态）。
+     */
+    private val silentFamily: WrapperType? = null,
 ) {
 
     /** 动态条件 toggle id 序号（M12，pre-order 递增，同一 parse 树内稳定）。 */
@@ -206,14 +217,18 @@ class QueryWrapperParser(
     }
 
     /**
-     * D264 修5 + D278 缺口 D：方法名是否应当静默。
+     * D264 修5 + D278 缺口 D + D291：方法名是否应当静默。
+     *
+     * 家族取 [silentFamily]（子语句解析传父家族）优先，否则取链自身的
+     * [WrapperChain.wrapperType]。子语句的 lambda 链恒为 `NESTED`，按链类型判家族会把 MPJ
+     * 自有方法（`selectAll` / `setAlias` 等）当成未知方法报到面板上。
      *
      * @param name  链方法名
-     * @param chain 所属链（据其 [WrapperChain.wrapperType] 判定家族）
+     * @param chain 所属链（仅在 [silentFamily] 为空时用于判定家族）
      */
     private fun isSilentMethod(name: String, chain: WrapperChain): Boolean =
         name in SILENT_METHOD_NAMES_COMMON ||
-            mpjSilentNamesFor(chain.wrapperType)?.contains(name) == true
+            mpjSilentNamesFor(silentFamily ?: chain.wrapperType)?.contains(name) == true
 
     /**
      * 解析调用链为 SELECT 语句模型。
@@ -669,10 +684,21 @@ class QueryWrapperParser(
         val nested = call.args.getOrNull(2) as? WrapperArg.NestedArg ?: return null
         // D278 缺口 B：子查询沿用**父实例的未识别方法收集器**——子查询里未建模的链方法
         // （`w.eq(...).byKeyword(...)`）从此与主链一起进 unknownMethods，不再既不报也不留痕。
-        val subStatement = QueryWrapperParser(subTable, dialect = dialect, unknownSink = unknownMethodNames)
-            .parse(nested.chain)
-        val subSql = SqlGenerator.generate(subStatement, compact = true)
-        return Condition.Raw("${column.qualifiedName(dialect)} $op ($subSql)")
+        // D291：同时继承父家族的静默白名单（嵌套链在 PSI 层恒为 NESTED，按链类型判家族会误报
+        // `selectAll` 这类 MPJ 自有方法）。
+        val subStatement = QueryWrapperParser(
+            subTable,
+            dialect = dialect,
+            unknownSink = unknownMethodNames,
+            silentFamily = silentFamily,
+        ).parse(nested.chain)
+        // D291：子语句的占位符来源随条件一起带出——`Condition.Raw` 的渲染点按 `params` 顺序登记
+        // 进参数表，不收集会让子查询里的 `?` 与参数表整体错位（面板把子查询占位符当成后续条件的参数）。
+        val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
+        return Condition.Raw(
+            "${column.qualifiedName(dialect)} $op (${generated.sql})",
+            params = generated.unresolvedParams,
+        )
     }
 
     /** LIKE 条件。 */
