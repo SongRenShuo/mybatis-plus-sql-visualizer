@@ -354,3 +354,129 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 ## 九、实施记录
 
 （各子任务回填）
+
+### 9.1 D292：条件族 `return null` 的两档语义
+
+#### 9.1.1 计划前提的更正（三处，主控侦察 + 本任务实测）
+
+**更正 1：`in` 空集合「语义反向」不成立（原 A 档头号风险，降级为不处理）**
+
+计划原文说 `inList` 的 `:693 values.isEmpty()` 返回 null = 条件消失（命中全部行），而 MP 产
+`col IN ()`（命中零行），**语义反向**。实测：**Java 真实源码走不到那一行**。
+`in(col, List.of())` / `in(col, emptyListVar)` 经 `ArgResolver.resolveMethodCallArg` →
+`resolveValueArg` → `ExpressionEvaluator` 变成 `ValueArg(Placeholder("List.of()"))` ——
+`inList` 的 `call.args.drop(1).mapNotNull { argAsValue(it) }` 拿到**一个非空值**，
+渲染 `col IN (?)`。`:693` 早退只在手工夹具 `WrapperCall("in", listOf(ColumnArg))` 这种
+「只有一个实参」的形态命中。
+
+→ **不实现 `IN ()` 渲染，也不改 `inList` 早退**。用例
+`B_in真实源码形态渲染为IN占位符` 钉住现状（渲染 `status IN (?)`、不留痕）。
+
+**更正 2：留痕不会与 `orPending` 纠缠（原 §9.2 的划界理由不成立）**
+
+`addConditionFlagged` 在 `condition == null` 时 `return orPending` —— 只是**不消费**
+orPending，没有别的状态机副作用。真正的硬约束是**留痕方式**：
+- 走 `unknownMethodNames` 名字池（`noteParseFailure`）→ 完全不碰 orPending ✅
+- 往 `conditions` 插占位 `Condition` → `addCondition` 会消费 orPending，把 `(a OR c)`
+  改写成 `(a OR <占位> OR c)` ❌
+
+→ 修法一律走名字池。V11 护栏用例保留，作用从「防止无法实现」变成「防止实现时误伤」。
+
+**更正 3：A9 的正确断言是「拒绝态」而不是「仍有预览」**
+
+计划原文 A9 要求「`eq(badCol, x)` 单条件失败 → 仍有预览」。这与
+`SqlPreviewService.kt:452-492` 的**零条件拒绝闸**冲突：判据是「`conditions.isEmpty()` 且
+`unknownMethods.isNotEmpty()`」，唯一条件失败必然进拒绝态。
+
+拒绝态本身是**正确**的——产出 `SELECT 全列 FROM 表`（无 WHERE）才是 R10 实测的静默错误 SQL。
+所以 A9 改为两条断言（`ConditionDropRefusalGateTest`）：
+1. 唯一条件失败 → 拒绝产出，且**拒绝理由点名失败的方法名**（留痕的价值就在这句里）；
+2. 失败条件旁边还有有效条件 → 照常产出预览 + 面板红字（不能把「少一条 WHERE」升级成
+   「完全无预览」）。
+
+#### 9.1.2 修法
+
+新增两个留痕函数（`QueryWrapperParser.kt`）：
+
+| 函数 | 位置 | 用途 |
+|---|---|---|
+| `noteDroppedCondition(call)` | 与 `noteParseFailure` 同区 | 条件族 A 档留痕（只记名字，不碰 orPending） |
+| `noteAndNull(call)` | 同上 | `?: return noteAndNull(call)` 单行形态（留痕 + 返回 null） |
+
+接入点（**A 档**，实测行号）：
+
+| 函数 / 分支 | `QueryWrapperParser.kt` 行 | 触发形态 |
+|---|---|---|
+| `when` 的 `setEntity` | `:323` | 实体表无列 → 展开零条 |
+| `when` 的 `apply` / `applyFunc` / `exists` / `notExists` | `:360` / `:365` / `:370` / `:375` | 返回 null（纯运行期片段 / `%s` 数不足） |
+| `when` 的 `func` | `:483` / `:490` / `:496` | 布尔重载体内全失败 / 无重载体内有调用但全失败 / 首参不是 lambda |
+| `simple` | `:618` / `:629` | 首参不是列 / 右值不是值 |
+| `eqOrIsNull` | `:643` / `:644` | 列或值不可还原 |
+| `parseAllEq` | `:664` / `:679` | 无 `MapArg` / 展开零条 |
+| `like` | `:726` / `:727` | 列或值不可还原（六支共用） |
+| `inList` | `:734` | **列**不可还原（`values.isEmpty()` 保持原样，见更正 1） |
+| `between` | `:751` / `:752` / `:753` | 列或任一端点不可还原 |
+| `inSql` | `:760` / `:762` | 列或片段不可还原 |
+| `compareSql` | `:770` / `:771` | 列或片段不可还原（五支共用） |
+| `parseNot` | `:778` / `:782` | 首参不是 lambda / 体内有调用但全失败 |
+| `unary` | `:789` | 列不可还原 |
+| `parseGroup` | `:801` / `:806` | 首参不是 lambda / 体内有调用但全失败 |
+
+（`or(带参)` 走 `parseGroupFlagged` → `parseGroup`，失败时由 `parseGroup` 自己留痕，`when` 分支
+`:456` 的 `if (group != null)` 无需另加，避免同一次失败报两遍。）
+
+**B 档（明确不动，断言不留痕）**：
+
+| 形态 | 理由 |
+|---|---|
+| `and/or/nested/not/func` 体内**零调用**（`and(w -> {})`） | MP 自身会拼出非法 `AND ()`，省略更安全；合法空语义 |
+| `apply("")` | 返回 `Condition.Raw("")`（非 null），生成层空串剔除 |
+| `in/notIn` 的空集合早退 | 真实源码走不到（更正 1）；MP 的 `IN ()` 在多数方言是语法错 |
+| `selectFilter` 过滤出零列 | 上一册 §9.1 已论证：`select(i -> false)` 语义 |
+| `allEq(变量 Map)` | `Condition.Raw("<Map 等值条件: ...>")`，有意为之的近似 |
+
+**A/B 分界判据**：同一分支（`and`/`not`/`parseGroup`）按 `nested.chain.calls.isEmpty()` 分档 ——
+零调用 = B 档，有调用但全失败 = A 档。这条由 `AB分界_同一分支按体内有无调用分档` 用例钉住。
+
+#### 9.1.3 读数
+
+| 项 | 读数 |
+|---|---|
+| 改前 `ConditionNullSemanticsTest`（新用例，基线源码） | **52 例 / 37 红** |
+| 改后 `ConditionNullSemanticsTest` | **52 例 / 0 红** |
+| 改后 `ConditionDropRefusalGateTest`（A9 三档，PSI 环境） | **3 例 / 0 红** |
+| 定向面回归（`converter.*` 全包，含既有 11 个 unknownMethods 契约类） | **45 类 / 784 例 / 0 红** |
+
+改前 37 红里 15 绿的部分正是 B 档守卫（`and(w -> {})` 不留痕、`apply("")` 不留痕、
+`in` 空集合不留痕、`selectFilter` 零列不留痕、全部正常条件不留痕）——它们**改前就该绿**，
+证明这些形态本来就没有缺口，不会被任何留痕改动误伤。
+
+#### 9.1.4 反向验证（摘掉必红，逐组读数）
+
+每组只摘对应分支的 `noteDroppedCondition` / `noteAndNull` 调用，保留函数本体与其他分支，
+复跑 `ConditionNullSemanticsTest`（52 例）：
+
+| 摘掉的部分 | 复跑读数 | 红掉的用例 |
+|---|---|---|
+| `apply` / `applyFunc` / `exists` / `notExists` 四支（`:360`–`:375`） | **52 例 / 5 红** | apply 纯运行期片段、apply 带布尔前缀、exists、notExists、applyFunc 列数不足 |
+| `simple` 的列位 + 值位（`:618` / `:629`）+ `parseNot`/`parseGroup` 的体内全失败（`:782` / `:806`） | **52 例 / 12 红** | simple 列不可还原、simple 值不可还原、六个比较符、退出族、and/not/or 体内全失败、AB 分界、同池去重、留痕不改渲染、两条 V11 护栏 |
+| `setEntity`（`:323`）+ `inSql`（`:762`）/ `compareSql`（`:771`）片段位 | **52 例 / 4 红** | inSql、notInSql、compareSql 五支、setEntity 实体表无列 |
+
+三组互不掩盖（`apply` 族 5 红、`simple`+`group` 12 红、`setEntity`+`片段位` 4 红，
+红集不重叠）。恢复全部修复后 **52 例 / 0 红**，定向面 **784 例 / 0 红**。
+
+#### 9.1.5 已知遗留
+
+1. **去重粒度仍是方法名**：`unknownMethodNames` 是 `LinkedHashSet`，同一条链上两个 `eq`
+   都失败只留一条 `eq`。主控给的加分项（参照 `WrapperConverter.joinFailureLabel` 带实参摘要的
+   变体）本轮**未做**——条件族 20 余处调用点全要换 label 形态，且既有
+   `UnknownMethodsParseFailureTest` 的精确等值断言（`listOf("last")`）会被 `last(...)` 形态
+   一并打破。建议另立任务统一改族（join 已带摘要、条件族不带摘要，两条口径迟早要收敛）。
+2. **`in/notIn` 空集合的真实语义差仍在**：真实源码 `in(col, emptyListVar)` 渲染 `IN (?)`，
+   与 MP 运行期的 `IN ()`（命中零行）不同。本任务按主控侦察结论**不改**——这已经不是
+   「静默丢弃」，而是「参数运行期才定」，属 M2 参数替换范畴的既有近似，不在本册划界内。
+3. **`579` 的 OR 分组改写是既有口径**：`eq(a).or().eq(bad).eq(c)` 产 `(a OR c)`，
+   MP 运行时是 `a OR b AND c`。本任务只钉住「不因留痕改动而恶化」（V11 三条护栏），
+   语义对齐 MP 属另一条缺口（「OR 分组在条件缺失时的降级语义」），建议另立。
+
+
