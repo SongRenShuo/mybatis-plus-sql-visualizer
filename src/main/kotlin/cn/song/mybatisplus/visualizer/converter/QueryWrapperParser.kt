@@ -411,9 +411,21 @@ class QueryWrapperParser(
                 // first / comment（官方 API，M15 增补）：SQL 最前片段与注释原样透传
                 // T-UpdateSetSqlConcat：片段位取 asSqlFragment；first 的来源随片段登记（SELECT 之前渲染）
                 // ——comment 的 `?` 落在 `/* ... */` 注释里，placeholderPositions 不计，故无来源
-                "first" -> call.args.firstOrNull().asSqlFragment()?.let {
-                    rawFirst = it.text
-                    rawFirstParams = it.params
+                //
+                // D293：原写法是 `?.let { ... }` / `?.text`——`asSqlFragment()` 返回 null 时
+                // （实参是纯运行期片段：`SqlValue.Placeholder` 且 `fragment == null`）**整条静默丢失**，
+                // 且因为分支被命中了，也不会进 `unknownMethods`。这不是「返回空集合」（D286 的形态），
+                // 是「连赋值都没发生」，靠 KDoc 说明兜不住，必须显式处理。
+                // `first` 丢了 = SQL 最前片段（hint / 分页前缀）消失，后果明确 → 留痕；
+                // `comment` 丢了只是注释没了，留痕会变成噪音红字 → 结构显式化但**不留痕**。
+                "first" -> {
+                    val fragment = call.args.firstOrNull().asSqlFragment()
+                    if (fragment == null) {
+                        noteParseFailure(call)
+                    } else {
+                        rawFirst = fragment.text
+                        rawFirstParams = fragment.params
+                    }
                 }
                 "comment" -> comment = call.args.firstOrNull().asSqlFragment()?.text
 

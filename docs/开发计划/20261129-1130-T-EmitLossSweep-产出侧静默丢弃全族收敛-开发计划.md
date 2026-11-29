@@ -243,11 +243,68 @@ D278 缺口 B 给 `subQueryCondition` 补了 `unknownSink` 共享——子查询
 
 ## 五、缺口 4（D292）：条件族 `return null` 的两档语义（上一册明确划界交给本册）
 
+> ⚠ **本节主控初稿有两处前提被侦察实测推翻，见 §五.0 修正。下面 §五 正文的「in 空集合语义反向」与「留痕会与 orPending 纠缠」两条不成立，请以 §五.0 为准。**
+
 上一册 §9.2 写了：
 
 > 条件族 20 余个分支走 `addConditionFlagged(...)`，返回 null 时该条件消失。但这条与 D287（写族 `unparsedSets`）是本册划界之外的**另一条独立缺口**：`addConditionFlagged` 的 null 语义被 `or()` 分隔符状态机共用（`if (condition == null) return orPending`），加留痕会与「无参 `or()` 已被消费」的判据纠缠。**建议：另立任务（D288 候选）专门审定条件族**。
 
 本册接手（编号顺延为 D292）。
+
+### 五.0 侦察实测修正（两处前提被推翻）
+
+#### 修正 1：`in` 空集合「语义反向」在真实源码形态下**不成立**
+
+主控初稿称「`inList:693` 的 `values.isEmpty()` 返回 null = 条件消失（命中全部行），而 MP 产 `col IN ()` 命中零行，语义反向」。
+
+**侦察实测推翻**：Java 真实源码里 `in(col, List.of())` / `in(col, emptyListVar)` 经
+`ArgResolver.resolveMethodCallArg` → `resolveValueArg` → `ExpressionEvaluator` 变成
+`WrapperArg.ValueArg(SqlValue.Placeholder("List.of()"))`——`inList` 拿到**一个非空值**，
+渲染为 `IN (?)`，语义正确。
+
+`:693` 只在手工夹具 `WrapperCall("in", listOf(ColumnArg))` 这种形态命中，真实源码不可达。
+
+→ **不实现 `IN ()` 渲染，不改 `inList` 早退。** 只补一条用例钉住「真实源码形态渲染为 `IN (?)`」。
+
+#### 修正 2：留痕**不会**与 `orPending` 纠缠——划界理由不成立
+
+`addConditionFlagged` 在 `condition == null` 时 `return orPending`，只是**不消费** `orPending`，
+没有状态机副作用。真正的硬约束是**留痕方式**：
+
+| 方式 | 后果 |
+|---|---|
+| ✅ 走 `unknownMethodNames` 名字池（`noteParseFailure`） | 完全不碰 `orPending`，安全。`having`（`:361-367`）与 12 个结构分支（`noteIfEmpty`）是既有实证 |
+| ❌ 插入占位 `Condition` | `addCondition`（`:1076-1078`）会消费 `orPending`，把 `(a OR c)` 改写成 `(a OR <占位> OR c)`，破坏分组 |
+
+→ 修法就是给 A 档分支加 `noteParseFailure`，**不碰 `orPending`、不插占位 Condition**。
+
+#### 修正 3：`simple:579` 失败**不只丢条件，还改写 OR 分组**
+
+`eq(a).or().eq(bad).eq(c)`：`eq(bad)` 返回 null → `orPending` 仍为 true → `eq(c)` 与 `a` 组成 OR 组
+→ 我方产 `(a OR c)`；MP 语义是 `a OR b AND c`。这是 A 档最有力的证据（丢条件 + 分组错位）。
+
+#### 修正 4：新增两处优先级更高的 A 档
+
+| 新增 | 位置 | 形态 | 用户可感影响 |
+|---|---|---|---|
+| **A1（最严重）** | `parseRawTemplate:1120` → `parseApply:1144` / `parseExists:1184` | `apply(sqlVar)` / `apply(cond, sqlVar)` / `exists(cond, sqlVar)` | 整条 `Condition.Raw` 消失。`apply` 常用于 `1=0` 短路、数据权限、复杂 AND 块 → **越权读到不该读的数据**，SQL 仍合法 |
+| **A2** | `inSql:709` / `compareSql:717` | `inSql("id", subSqlVar)` / `eqSql(col, subSqlVar)` | 整条 `IN (子查询)` 消失 → 从「命中子集」变「命中全表」 |
+| **A3** | `parseSetEntity:654-658` | `setEntity(entity)` 且实体表解析不到列 → 返回空列表，`forEach` 零次，**连方法名都不留** | UPDATE/DELETE 链上等于无 WHERE，而 BlockAttack 提示归因错（用户以为没写条件，实际是 setEntity 没展开） |
+
+#### 修正 5：「嵌套链零条件」必须与「嵌套链有调用但全失败」区分
+
+| 形态 | 档位 | 依据 |
+|---|---|---|
+| `and(w -> {})` / `not(w -> {})` / `having(w -> {})`（`chain.calls` 为空） | **B**（不留痕） | 用户没写任何条件；MP 自身会拼出 `AND ()` 这类**非法 SQL**（`NormalSegmentList` 的 `childrenSqlSegment` 恒带括号），插件省略更安全 |
+| `and(w -> w.eq(colVar, 1))`（**有**调用但解析失败） | **A**（留痕） | 条件真实存在却被吞，且外层 `orPending` 不被消费 |
+
+#### 修正 6：A9 断言方向**反了**
+
+主控初稿要求「`eq(badCol, x)` 单条件失败 → **仍有预览**」。侦察核实
+`SqlPreviewService:452-492` 的实际行为是「零条件 + 有 `unknownMethods` → **拒绝预览**」，且这正是
+R10 想要的（宁可无预览也不给错误 SQL）。
+
+→ A9 的正确断言：单条件失败且链上无其它条件时**进入拒绝态**，且拒绝理由里**点名了失败的方法名**。
 
 ### 现状（主控逐函数核实，MP 源码对照）
 
@@ -263,12 +320,14 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 | 函数 | 行 | 触发形态 | MP 真实行为 |
 |---|---|---|---|
-| `simple` | `:579` 首参不是列 | 列是运行期表达式 | `columnToSqlSegment` 拿到 null 会 NPE 或跳过 |
+| `parseRawTemplate` | `:1120` | `apply(sqlVar)` / `exists(cond, sqlVar)`——模板位无静态段 | 渲染 `apply` 的 SQL 片段（**A1，最严重**） |
+| `inSql` / `compareSql` | `:709` / `:717` | 片段位不可还原（`subSqlVar`） | 渲染 `col IN (sql)`（**A2**） |
+| `parseSetEntity` | `:654-658` | 实体表无列 → 空列表 | 展开 `col = ?`（**A3**） |
+| `simple` | `:579` 首参不是列 | 列是运行期表达式 | `columnToSqlSegment` 拿到 null 会 NPE 或跳过（**且改写 OR 分组**） |
 | `simple` | `:589` 右值不是值 | 值不可还原 | `formatParam` 渲染 `?` |
 | `like` | `:680-681` | 列或值不可还原 | 渲染 `col LIKE ?` |
 | `between` | `:699-701` | 列或上下界不可还原 | 渲染 `col BETWEEN ? AND ?` |
 | `inList` | `:687` 列不可还原 | 列是表达式 | 渲染 `col IN (...)` |
-| `inSql` / `compareSql` | `:707,709` / `:717,719` | 列或片段不可还原 | 渲染 `col IN (sql)` |
 | `unary` | `:731` | 列不可还原 | 渲染 `col IS NULL` |
 | `eqOrIsNull` | `:601-602` | 同 `simple` | 同上 |
 | `parseAllEq` | `:621` Map 实参不是 `MapArg` | Map 不可还原 | 展开多条 `col = ?` |
@@ -277,18 +336,14 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 **B 档 —— 条件语义本来就为空（合法，绝不能留痕）**
 
-| 函数 | 行 | 形态 | 依据（MP 源码实证） |
+| 函数 | 行 | 形态 | 依据 |
 |---|---|---|---|
-| `inList` | `:693` `values.isEmpty()` | **⚠ 特殊**：MP `inExpression` 对空集合返回 `"()"`（`AbstractWrapper.java:575-580`），即 **`col IN ()` 是存在的条件**（命中零行），不是「无条件」。我方返回 null = 条件**消失**（命中全部行）——**语义反向**，是 A 档里最危险的一条 | 见左 |
-| `parseGroup` / `parseNot` | 嵌套链空 | MP 的空 `nested(w -> {})` 也不产段 | `doGroupBy` 等均判 `isNotEmpty` |
+| `inList` | `:693` `values.isEmpty()` | **已被侦察改判为「真实源码不可达的夹具形态」，按 B 档处理**：真实源码 `in(col, List.of())` 经 `ArgResolver` → `ExpressionEvaluator` 变 `ValueArg(Placeholder)`，渲染 `IN (?)`（语义正确）；`:693` 只在 `WrapperCall("in", listOf(ColumnArg))` 夹具命中 | 见 §五.0 修正 1 |
+| `parseGroup` / `parseNot` / `parseHaving` | 嵌套链**零调用**（`chain.calls` 为空） | 用户没写任何条件；MP 自身会拼出 `AND ()` / `NOT ()` 这类**非法 SQL**（`NormalSegmentList` 的 `childrenSqlSegment` 恒带括号），插件省略更安全 | 见 §五.0 修正 5 |
 | `selectFilter` | — | 过滤出零列是合法结论 | 上一册 §9.1 已论证 |
+| `apply("")` | `:1120-1135` | 不返回 null，而是 `Condition.Raw("")`，被 `SqlGenerator:432-436` 的空串剔除过滤 → 语义 B | 侦察核实 |
 
-⚠ **`in` 空集合这条要单独立项处理**——它不是「留痕」能解决的，是**产出错了**：
-
-- `in("status", emptyList())` → MP 产出 `status IN ()`（零行）
-- 我方产出「无条件」（全行）
-
-修法是产 `Condition.In(column, negated, emptyList())` 并让生成器渲染 `IN ()`，或至少留痕说「空集合条件无法渲染」。实施者必须先按 V10 核实 MP 源码行为，再定修法。
+⚠ **`in` 空集合原判断作废**（详见 §五.0 修正 1）。侦察实测证明真实源码形态走不到 `:693`，我方渲染 `IN (?)` 语义正确，**不需要实现 `IN ()` 渲染、不需要改 `inList` 早退**。只补一条用例钉住现状即可。
 
 ### 待验证前提
 
@@ -406,4 +461,70 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 ## 九、实施记录
 
-（各子任务回填）
+### D293（主控亲做）：`first`/`comment` 的 `let` 无 else + 多次 `last()` 取错那一条
+
+**分支** `t-d293-lastrend-firstfirst` / **工作树** `mpvs-d293`。
+
+#### 缺口 5：`first` / `comment` 纯运行期片段静默丢失
+
+`QueryWrapperParser.kt:414-418` 原写法：
+
+```kotlin
+"first" -> call.args.firstOrNull().asSqlFragment()?.let { rawFirst = it.text; ... }
+"comment" -> comment = call.args.firstOrNull().asSqlFragment()?.text
+```
+
+`asSqlFragment()` 对「`ValueArg(Placeholder)` 且 `fragment == null`」返回 null → `let` 块不执行 →
+整条丢失，且分支被命中了所以也不进 `unknownMethods`。
+
+**修法**：`first` 改成显式 `if (fragment == null) noteParseFailure(call) else {...}`；
+`comment` 结构保持 `?.text`（注释丢失无害，留痕会变噪音红字），KDoc 写明理由。
+
+#### 缺口 6：多次 `last()` 取第一条（MP 是覆盖语义）
+
+`LambdaUpdateConverter.kt:50` 与 `UpdateJoinConverter.kt:89` 原写法 `.firstOrNull { !it.text.startsWith("limit") }`。
+
+MP 源码实证（`mybatis-plus-core-3.5.17-sources.jar` 的 `AbstractWrapper.java:264-269`）：
+
+```java
+public Children last(boolean condition, String lastSql) {
+    if (condition) { this.lastSql.setStringValue(StringPool.SPACE + lastSql); }
+    return typedThis;
+}
+```
+
+`setStringValue` 是**覆盖语义**——多次 `last()` 只有**最后一次**生效。
+
+→ 我方 `firstOrNull` 取**第一条**：链上写两次 `last(...)` 时，预览渲染的是用户实际**不执行**的那条条件。
+**不是「少渲染」而是「渲染错内容」**，面板上看完全正常，比丢弃更难察觉。
+
+**修法**：`firstOrNull` → `lastOrNull`（两处，L117 要求同源）。
+
+#### 双向验证读数
+
+| 阶段 | 命令 | 读数 |
+|---|---|---|
+| 改前（`git stash` 掉生产代码修复，测试留存） | `--tests LastCallOverwriteSemanticsTest --tests FirstCommentFragmentLossTest` | 8 例 / **3 红**（`多次last取最后一条` / `UpdateJoin同样取最后一条` / `first纯运行期片段丢失必须留痕`）——红的三条恰好是预判的缺口 |
+| 改后（恢复修复） | 同命令 + `EdgeCaseTest` + `UnknownMethodsParseFailureTest` 回归 | **24 例 / 0 红**（`LastCall` 4 + `FirstComment` 4 + `EdgeCase` 5 + `UnknownMethodsParseFailure` 11） |
+
+改前红的诊断价值：3 红恰好对应 3 个断言，说明用例**真的测到了缺口**，不是靠改后绿自证。
+
+#### 反向验证（逐条摘掉修复，确认各自独立变红）
+
+| # | 摘掉什么 | 改后读数 | 摘掉后读数 |
+|---|---|---|---|
+| 1 | `LambdaUpdateConverter` 的 `lastOrNull` → `firstOrNull` | 4 例 0 红 | 4 例 **1 红**（`多次last取最后一条`） |
+| 2 | `UpdateJoinConverter` 的 `lastOrNull` → `firstOrNull` | 4 例 0 红 | 4 例 **1 红**（`UpdateJoin同样取最后一条`，实际值 `AND a = 1`——正是取第一条的错误行为） |
+| 3 | `first` 分支的 `noteParseFailure(call)` | 4 例 0 红 | 4 例 **1 红**（`first纯运行期片段丢失必须留痕`） |
+
+三处修复各自独立，互不掩盖。摘掉哪一条，对应的那一条用例如期变红。
+
+#### 未做（明确划界）
+
+- **`limit` 与非 `limit` 混合链**（`last("limit 10")` + `last("AND x = 1")`）：MP 只有一个 `lastSql` 槽，
+  最终只剩后者（LIMIT 也丢）。我方把两条分开渲染（limit 走 `parseLimit`、非 limit 走 `rawTail`），
+  **也偏离 MP**。但这条牵涉「照抄覆盖语义 vs 保留增强行为」的产品决策，见 §三 V13，本任务不做。
+- **删除族的多次 `last`**：`DeleteStatement` 无 `rawTail` 字段，非 limit 的 last 由 D278 缺口 E 留痕；
+  多次调用在删除族的行为未审定，见 §三 V14。
+
+（D289 / D290 / D291 / D292 由各子任务回填）

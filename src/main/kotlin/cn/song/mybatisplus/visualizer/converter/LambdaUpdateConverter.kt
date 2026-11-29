@@ -44,10 +44,16 @@ object LambdaUpdateConverter : WrapperConverter {
 
         // last 非 limit 尾缀（U05）：`last("AND (last_total - n >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——`last("AND (last_total - " + n + " >= 0)")` 不再整段丢弃
+        //
+        // D293：取**最后**一条非 limit 尾缀，不是第一条。MP 的 `last()` 是
+        // `this.lastSql.setStringValue(SPACE + lastSql)`（`AbstractWrapper.java:264-269`）——**覆盖语义**，
+        // 多次调用只有最后一次生效。原 `firstOrNull` 恰好取反：链上写两次 `last(...)` 时，
+        // 预览渲染的是用户实际**不执行**的那条条件。这不是「少渲染」而是「渲染错内容」，
+        // 面板上看起来完全正常，比丢弃更难察觉。
         val tailFragment = chain.calls
             .filter { it.methodName == LAST }
             .mapNotNull { it.args.firstOrNull().asSqlFragment() }
-            .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+            .lastOrNull { !it.text.startsWith("limit", ignoreCase = true) }
 
         return UpdateStatement(
             table, sets, conditions, tailFragment?.text,
