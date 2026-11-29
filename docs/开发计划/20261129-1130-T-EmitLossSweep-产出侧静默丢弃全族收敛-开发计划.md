@@ -270,6 +270,29 @@ null 直接被丢掉，`orPending` 原样返回。20 余个条件分支的 null 
 
 **V12 是本任务的头号风险**：`conditionlessUnknowns` 只在 `conditions.isEmpty()` 时触发。若链上有别的条件成立就没事；但 `new QueryWrapper<X>().eq(badCol, x)` 这种**唯一条件失败**的形态，加了留痕就会被拒绝产出。要在修法里明确：留痕进 `unknownMethods` 后，拒绝闸的判据是否要同步收窄（比如只对「链上方法全部未识别」拒绝，不对「识别了但解析失败」拒绝）。
 
+### 同一形态的第五处（主控亲做，不派代理）：`first` / `comment` 的 `let` 无 else
+
+`QueryWrapperParser.kt:414-418`：
+
+```kotlin
+"first" -> call.args.firstOrNull().asSqlFragment()?.let {
+    rawFirst = it.text
+    rawFirstParams = it.params
+}
+"comment" -> comment = call.args.firstOrNull().asSqlFragment()?.text
+```
+
+`asSqlFragment()` 返回 null（`WrapperConverter.kt:114-121`：实参是 `SqlValue.Placeholder` 且 `fragment == null`，即**纯运行期片段**）时 `let` 块根本不执行 → `first` / `comment` **整条静默丢失**。
+
+上一册 §9.3 已登记这条并明确「交主控决定是否并入 D286 后续或另立」，本册接手。
+
+- **`first(sqlVar)`**：`rawFirst`（SQL 最前片段，如 `/*+ hint */` 或分页前缀）整条消失。形态少见但后果明确。
+- **`comment(commentVar)`**：SQL 尾注释消失。后果轻（注释不影响语义），但同机制，一并修。
+
+**修法**：改成显式 `?: run { noteParseFailure(call); null }` 形态，与 `last` 分支（`:400-410`）同款。注意 `comment` 的价值低——留痕会让「注释丢失」这种无害情况报红字，可能变噪音。**建议：`first` 留痕，`comment` 只改结构不留痕**（在 KDoc 里写明理由）。
+
+⚠ 因为与 D292 同文件（`QueryWrapperParser.kt`），且 D292 也在改这个文件的 `when` 区域邻近位置，**主控在 D292 分支上顺手做**（不新开分支），并在实施记录里注明。
+
 ---
 
 ## 六、实施编排（四条并行）
