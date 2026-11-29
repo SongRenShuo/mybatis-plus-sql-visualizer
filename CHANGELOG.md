@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- **同一条链上多处条件解析失败时，面板不再只显示一条方法名（T-EmitLossResidual，D299，`3329adbf9`）**：链上两个 `eq`（列不同）都因实参还原不了而从 WHERE 消失时，警示按**方法名**去重，只留一条 `eq`——改掉一处红字就没了，另一处仍丢却不提示（「假消失」）。现在每条留痕都带实参摘要（`eq(colA, 1)`、`orderByStr(sortVar)`、`statusEq(1)`），与联表 / UNION 等结构方法早已使用的 `leftJoin(address t1)` 口径统一；方法 + 实参完全相同的重复失败仍只留一条，面板不会刷屏。条件族、结构分支与未识别方法名共用一个池、一套口径。
+
 - **`getURL` 这类连续大写缩写的字段不再预览出伪列（T-GetterNamer，`0123ace3e`）**：`Entity::getURL` 反解属性名时无条件小写首字母，得到 `uRL`，再按实体字段名精确匹配必然落空，于是走朴素 snake 兜底产出 `u_r_l`；而 MyBatis-Plus 走的是 MyBatis 的 `PropertyNamer.methodToProperty`——只有单字符或第二字符不是大写才小写首字母，正确属性是 `URL`。带 `@TableField` / `@TableId` 声明列名的实体后果最直接：`@TableField("url_addr") private String URL;` 的链预览出 `WHERE u_r_l = ?`，执行会报列不存在；`@TableId("id") private Long ID;` 同理出 `i_d`。现在这条规则收成 `NamingStrategy.getterToProperty` 一处实现，五个入口统一（lambda 列解析、文本兜底实体推断、参数求值占位符名、OGNL 属性路径与模拟求值两处）。单峰驼峰 getter（`getUserName`）与无注解字段的 snake 兜底（`URL → u_r_l`）都不变，后者与 MP 同形。
 
 - **子查询里的占位符不再顶掉后面的参数，写错的方法也会报出来（T-EmitLossSweep，D291，`28253a446`）**：MPJ 的几个子语句（`union` / `from` / `selectSub`，以及子表形式的 `leftJoin(Xxx.class, t -> ..., 左列, 右列)`）内部的条件此前有两处静默丢失。①子查询里用了自研链方法（`union(Refund.class, r -> r.eq(...).byKeyword(...))` 里那个 `byKeyword`）既不报也不留痕，用户看到的 UNION 子查询就是少了条件的样子，没有任何提示；②子查询里的 `?` 没有登记进参数表，参数面板按位置回填时会把**子查询的占位符当成后面条件的参数**——填进去的值落到错误的槽位，而 SQL 文本本身看着完全正常，很难自查。现在四类子语句的未识别方法名都会并回主查询的同一行警示，子查询的占位符也按它在 SQL 文本里的真实位置登记（`union` 本来就这样，`in`/`eq` 子查询、`from`、`selectSub`、子表 `leftJoin` 是这次补齐的）。同批还修了子查询误报：子语句里的 `selectAll` / `setAlias` 这类 MPJ 自有方法此前会因「子链类型与父链不同」被判成无法解析，现在子语句沿用父 Wrapper 的静默规则，正常查询不会冒出红字。
