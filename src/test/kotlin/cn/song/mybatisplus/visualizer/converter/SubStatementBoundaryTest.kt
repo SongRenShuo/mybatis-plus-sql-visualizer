@@ -113,7 +113,7 @@ class SubStatementBoundaryTest {
         val statement = QueryWrapperParser(mainTable).parse(chain)
         assertTrue(
             "in 子查询里的 byKeyword 必须进父 unknownMethods，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
     }
 
@@ -138,7 +138,7 @@ class SubStatementBoundaryTest {
         val statement = MpjLambdaConverter.convert(chain, mainTable)
         assertTrue(
             "union 子查询里的 byKeyword 必须进父 unknownMethods，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
     }
 
@@ -167,7 +167,7 @@ class SubStatementBoundaryTest {
         val statement = MpjLambdaConverter.convert(chain, mainTable)
         assertTrue(
             "from 子查询里的 byKeyword 必须进父 unknownMethods，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
     }
 
@@ -188,7 +188,7 @@ class SubStatementBoundaryTest {
         val statement = MpjLambdaConverter.convert(chain, mainTable)
         assertTrue(
             "selectSub 子查询里的 byKeyword 必须进父 unknownMethods，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
     }
 
@@ -211,7 +211,7 @@ class SubStatementBoundaryTest {
         )
         assertEquals(
             "union：父 A + 子 B（顺序按出现先后）",
-            listOf("statusEq", "byKeyword"),
+            listOf("statusEq(x)", "byKeyword(x)"),
             MpjLambdaConverter.convert(unionChain, mainTable).unknownMethods,
         )
 
@@ -231,7 +231,7 @@ class SubStatementBoundaryTest {
         )
         assertEquals(
             "from：父 A + 子 B（顺序按出现先后）",
-            listOf("statusEq", "byKeyword"),
+            listOf("statusEq(x)", "byKeyword(x)"),
             MpjLambdaConverter.convert(fromChain, mainTable).unknownMethods,
         )
 
@@ -248,7 +248,7 @@ class SubStatementBoundaryTest {
         )
         assertEquals(
             "selectSub：父 A + 子 B（顺序按出现先后）",
-            listOf("statusEq", "byKeyword"),
+            listOf("statusEq(x)", "byKeyword(x)"),
             MpjLambdaConverter.convert(selectSubChain, mainTable).unknownMethods,
         )
     }

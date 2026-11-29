@@ -60,7 +60,7 @@ class UnknownMethodsSilentByFamilyTest {
     fun `缺口D_字符串版MPJ的union必须报出`() {
         // D284 后 fullJoin 已有字符串版实现（不再报），但 union 仍然没有——它才是这条分区的守点。
         val statement = parse(WrapperType.MPJ_QUERY, eqCall("id", "1"), call("union"))
-        assertEquals(listOf("union"), statement.unknownMethods)
+        assertEquals(listOf("union(x)"), statement.unknownMethods)
     }
 
     @Test
@@ -70,7 +70,7 @@ class UnknownMethodsSilentByFamilyTest {
             eqCall("id", "1"),
             call("fill"), call("from"), call("around"),
         )
-        assertEquals(listOf("fill", "from", "around"), statement.unknownMethods)
+        assertEquals(listOf("fill(x)", "from(x)", "around(x)"), statement.unknownMethods)
     }
 
     /** 字符串版 MPJ 真正处理过的五个 join 仍静默（不得把正常预览变告警）。 */
@@ -121,15 +121,15 @@ class UnknownMethodsSilentByFamilyTest {
     fun `缺口D_普通LambdaQuery收到leftJoin必须报出`() {
         val statement = parse(WrapperType.LAMBDA_QUERY, eqCall("id", "1"), call("leftJoin"))
         assertEquals(
-            "LambdaQueryWrapper 没有 join 语义，leftJoin 从这里消失必须可见",
-            listOf("leftJoin"),
+            "LambdaQueryWrapper 没有 join 语义，leftJoin 从这里消失必须可见（D299：带实参摘要）",
+            listOf("leftJoin(x)"),
             statement.unknownMethods,
         )
     }
 
     @Test
     fun `缺口D_普通LambdaQuery收到union必须报出`() {
-        assertEquals(listOf("union"), parse(WrapperType.LAMBDA_QUERY, call("union")).unknownMethods)
+        assertEquals(listOf("union(x)"), parse(WrapperType.LAMBDA_QUERY, call("union")).unknownMethods)
     }
 
     // ------------------------------------------------------------------
@@ -174,8 +174,8 @@ class UnknownMethodsSilentByFamilyTest {
         ).forEach { type ->
             val statement = parse(type, eqCall("id", "1"), call("statusEq"))
             assertTrue(
-                "$type 下 statusEq 必须报出，实际=${statement.unknownMethods}",
-                statement.unknownMethods.contains("statusEq"),
+                "$type 下 statusEq 必须报出（D299：标签形如 statusEq(x)），实际=${statement.unknownMethods}",
+                statement.unknownMethods.any { it.startsWith("statusEq(") },
             )
         }
     }

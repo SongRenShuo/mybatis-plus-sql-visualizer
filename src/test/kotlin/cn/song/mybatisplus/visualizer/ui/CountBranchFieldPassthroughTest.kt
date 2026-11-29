@@ -407,10 +407,12 @@ class CountBranchFieldPassthroughTest : BasePlatformTestCase() {
         val sql = result!!.sql
         assertTrue("UPDATE 语句形状：$sql", sql.startsWith("UPDATE"))
         assertTrue("实体更新必须保留 last 尾缀（防超发兜底条件）：$sql", sql.contains("AND (last_total - 1 >= 0)"))
-        // 尾缀能渲染就不该再报「`last` 无法静态解析」——那是修好之前的错误红字
+        // 尾缀能渲染就不该再报「`last` 无法静态解析」——那是修好之前的错误红字。
+        // D299：标签形如 `last(…)`，断言必须按前缀判（旧的 `` `last` `` 精确串在新粒度下永远为真，
+        // 会让这条护栏变成空绿）。
         assertTrue(
             "rawTail 已渲染时不应再报 last 未识别：${result.warning}",
-            result.warning?.contains("`last`") != true,
+            result.warning?.contains("`last") != true,
         )
     }
 

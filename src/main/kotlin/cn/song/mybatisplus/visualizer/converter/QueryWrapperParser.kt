@@ -72,6 +72,11 @@ class QueryWrapperParser(
     /**
      * D264 修5（L9/L16）：本次解析中**未识别**的链方法名（按出现顺序去重）。
      *
+     * D299：元素粒度是**方法名 + 实参摘要**（[callSummaryLabel]，如 `eq(colA, 1)` /
+     * `orderByStr(sortVar)` / `statusEq(1)`），不再是裸方法名。裸名粒度下同链两个 `eq`
+     * 都失败只留一条 `eq`——用户改掉一处、红字消失，另一处仍丢却不再提示（「假消失」）。
+     * 汇总成 `LinkedHashSet<String>` 后，**完全相同**（方法 + 实参原文）的失败仍只留一条，
+     * 不会因细化粒度而刷屏。
      * 为什么要收：`parseInternal` 的巨型 `when` 只枚举官方方法名，未命中即静默丢弃——这是
      * 「条件少了一部分」的第二条独立路径（收集层之外）。用户自研 wrapper 的语义化链方法
      * （`statusEq` / `byKeyword`）与未来版本的 MP 新方法都会落在这里，**无日志、无标记**，
@@ -559,7 +564,10 @@ class QueryWrapperParser(
                 // D278 缺口 D：静默判定按 chain.wrapperType 分区——MPJ 专属名字只在**本家族真有
                 // 渲染实现**时才静默，否则报出来（字符串版 fullJoin 就是被白名单吞掉的头号案例）。
                 else -> {
-                    if (!isSilentMethod(call.methodName, chain)) unknownMethodNames += call.methodName
+                    // D299：同一池内不留第二套口径——未识别方法名也带实参摘要
+                    // （`statusEq(1)` / `statusEq(2)` 是两处不同的丢失，不能按方法名合并成一条）。
+                    // 静默判定仍按**方法名**走白名单（白名单语义按名字定义）。
+                    if (!isSilentMethod(call.methodName, chain)) unknownMethodNames += callSummaryLabel(call)
                 }
             }
         }
@@ -1033,7 +1041,11 @@ class QueryWrapperParser(
      * 走 [strFamilyCall] 返回 null 的路径直接跳过，**不得**经本函数留痕。
      */
     private fun noteParseFailure(call: WrapperCall) {
-        unknownMethodNames += call.methodName
+        // D299：留痕粒度 = 方法名 + 实参摘要（与 D290 的 [callSummaryLabel] 同一口径）。
+        // 只记方法名时，同链两个 `eq`（列不同）都失败只留一条 `eq`——用户改掉一处、红字消失，
+        // 另一处仍丢了却不再提示（「假消失」）。`LinkedHashSet` 仍按**完全相同**的摘要去重，
+        // 不会因细化粒度而刷屏。
+        unknownMethodNames += callSummaryLabel(call)
     }
 
     /**

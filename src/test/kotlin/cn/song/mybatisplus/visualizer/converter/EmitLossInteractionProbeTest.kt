@@ -130,8 +130,8 @@ class EmitLossInteractionProbeTest {
 
         assertNotNull("unknownMethods 不该是 null", statement.unknownMethods)
         assertTrue(
-            "D293 的 first 丢失必须留痕，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("first"),
+            "D293 的 first 丢失必须留痕（D299：标签形如 first(…)），实际=${statement.unknownMethods}",
+            statement.unknownMethods.any { it.startsWith("first(") },
         )
         assertTrue(
             "D290 的 fill 失败必须留痕，实际=${statement.unknownMethods}",

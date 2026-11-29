@@ -100,6 +100,9 @@ class DeleteTailLimitTest {
         // D297：MP 的 DELETE 模板同样拼 LAST_SQL_SEGMENT（AbstractMethod.java:249），非 limit 尾缀
         // 是真会生效的。改前只留痕不渲染 → 预览显示删得更多（「面板窄、实际宽」的反向）。
         val statement = deleteStatement(eqCall("id", "1"), lastCall("AND flag = 1"))
+// D297 之后删除族会渲染非 limit 尾缀，尾缀已在 SQL 里 → 不再留痕。
+        // （D278 时代那条 `last(AND flag = 1)` 留痕在 D297 补上 rawTail 渲染后已不成立；
+        //  D299 的实参摘要粒度对「仍然留痕」的分支生效，本例属已渲染故取空。）
         assertEquals("尾缀已渲染，不得再报「last 无法解析」", emptyList<String>(), statement.unknownMethods)
         val sql = SqlGenerator.generate(statement, compact = true, dialect = MySqlDialect)
         assertEquals("DELETE FROM device_info WHERE id = 1 AND flag = 1", sql)

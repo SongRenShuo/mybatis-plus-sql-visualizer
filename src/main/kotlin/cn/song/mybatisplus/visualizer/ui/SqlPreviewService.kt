@@ -449,7 +449,11 @@ class SqlPreviewService(internal val project: Project) {
                             val tail = rawTailFragment(located.chain)
                             // 尾缀**已经渲染出来**了就不能再报「`last` 无法解析」——那是修好之前的错误红字
                             // （写族 converter 本就把 last 排除在条件解析之外，只有查询族这条兜底路径需要滤）。
-                            val unknowns = parsedBase.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                            // D299：留痕粒度升级为「方法名 + 实参摘要」，`last` 的标签形如 `last(AND x = 1)`，
+                            // 故既要滤裸名也要滤带摘要的形态（`startsWith("last(")`），否则这条兜底会漏滤。
+                            val unknowns = parsedBase.unknownMethods.filterNot {
+                                it == RAW_TAIL_METHOD || it.startsWith("$RAW_TAIL_METHOD(")
+                            }
                             UpdateStatement(
                                 table = table,
                                 sets = sets,
