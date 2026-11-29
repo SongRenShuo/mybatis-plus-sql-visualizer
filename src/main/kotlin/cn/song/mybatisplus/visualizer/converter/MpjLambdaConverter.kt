@@ -144,8 +144,15 @@ object MpjLambdaConverter : WrapperConverter {
         val around = chain.calls.firstOrNull { it.methodName == AROUND_METHOD }?.let { parseAround(it) }
 
         // T-MpjFill：fill 调用解析（MPJ 1.5.1+）→ FillClause 列表（按调用顺序）；解析失败返回 null 不崩溃
-        // aliasToTable already built above for selectAs attribution
-        val fillClauses = fillCalls.mapNotNull { parseFill(it, aliasToTable) }.ifEmpty { null }
+        // D294：解析失败的 fill 不能静默消失——`fill` 在 SILENT_MPJ_LAMBDA 白名单里，
+        // 失败时既不进 unknownMethods 也无任何提示，用户看到的 SQL 少了整段填充查询而毫不知情。
+        // 与 join 失败共用同一收集器（同一面板红字池，L117 同源）。
+        val fillClauses = fillCalls.mapNotNull { call ->
+            parseFill(call, aliasToTable) ?: run {
+                joinFailures += joinFailureLabel(call)
+                null
+            }
+        }.ifEmpty { null }
 
         return base.copy(
             tableAlias = mainAlias,
@@ -273,6 +280,17 @@ object MpjLambdaConverter : WrapperConverter {
                 childTable = aliasToTable[alias] ?: return null
                 childAlias = alias
                 tagField = tagFieldArg.column.columnName
+            }
+            is WrapperArg.EntityRefArg -> {
+                // D294：MPJ 官方 3 参形态 `fill(SFunction field, Class<X> oneClass, SFunction tagField)`
+                // （Fill.java 重载 3/4）——关联表以**实体类字面量**传入，此前落 ValueArg/else 分支
+                // 直接 return null → 整段填充静默消失。现在直接取 PSI 解析出的 TableInfo。
+                childTable = tagFieldArg.tableInfo
+                if (childTable.columns.isEmpty()) return null
+                childAlias = childTable.entityClassName.replaceFirstChar { it.lowercaseChar() }
+                // 第 3 参为关联表 IN 条件列
+                val tagFieldCol = (args.getOrNull(2) as? WrapperArg.ColumnArg)?.column?.columnName ?: return null
+                tagField = tagFieldCol
             }
             is WrapperArg.ValueArg -> {
                 // 字符串列名形态（2/3/4/5/6）→ 无实体上下文，无法推断关联表（文档化边界）
