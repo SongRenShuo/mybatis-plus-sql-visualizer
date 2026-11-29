@@ -451,3 +451,29 @@ Mds M1~M6 + Xbatis X1~X3 全落，18 条真实 PSI 用例（`MdsResidualEmitTrac
 
 **观察到但未动**：MDS UPDATE 的 `limit`/`orderBy` 是官方能力，而 `UpdateStatement` 模型无对应字段，预览静默忽略。
 
+### 4.8 D299（`3329adbf9` + `d28342127`）
+
+留痕粒度从「方法名」升级为「方法名 + 实参摘要」，与 D290/D285 在 converter 侧用的 `callSummaryLabel`
+口径统一（此前两套并存）。**只改两个写点**：
+- `QueryWrapperParser.noteParseFailure`（原 `+= call.methodName`）→ `+= callSummaryLabel(call)`
+- `parseInternal` 的 `else` 分支同样改（静默白名单判定仍按 `call.methodName`）
+
+`SqlPreviewService` 的 entity-update 过滤同步加 `startsWith("last(")` 前缀（原只比 `== "last"`）。
+其余 8 处透传点未动。
+
+**5 条真实 PSI 用例改前 4 红 → 改后 0 红**；`converter.*` 全包 + 5 个受影响 ui 类共 **876 例 0 失败**。
+反向：把 `noteParseFailure` 摘回方法名 → 新类 4 红、读数与改前逐字一致。
+
+**方案选「甲」（全部统一带实参）的论证**：乙（仅条件族带实参）会保留两套口径——正是本任务要消灭的问题；
+且结构分支同型缺陷（`groupBy(a)`/`groupBy(b)` 都失败只报一条）、else 分支同型（自研 wrapper 方法最常见）。
+
+**同批更新了 15 个既有测试文件的断言**（逐条清单见 D299 报告），两处旧「同名去重」用例改名为
+「不同实参各留一条」，并各补一条「相同实参合并」的新用例兜住降噪契约（未删任何测试）。
+
+**已知边界**：首参是运行期占位符时命中既有布尔前缀启发式（`notBetween(colVar,1,2)` → `notBetween(1, 2)`）；
+`NestedArg`/`FuncArg` 渲染为 `…`（沿用 D290），两个不同 lambda 体仍合并为 `and(…)`。
+
+**合并态与 D297 的一处语义取舍**：`DeleteTailLimitTest` 里「删除族非 limit 尾缀留痕」的断言，
+D297 补上 `rawTail` 渲染后已不成立（尾缀进了 SQL，不该再报），故取 D297 的空列表；
+D299 的实参粒度对「仍然留痕」的分支生效。
+
