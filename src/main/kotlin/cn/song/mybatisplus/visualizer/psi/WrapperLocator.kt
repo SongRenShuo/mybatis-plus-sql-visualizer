@@ -1729,6 +1729,10 @@ object WrapperLocator {
         "selectFilter", "selectFunc", "selectIgnore", "selectString", "selectMaps", "selectObjs",
         "selectLen", "allEq", "setEntity", "eqOrIsNull", "applyFunc",
         "groupByStr", "orderByStr", "first", "lambda",
+        // D296：MPJ Str 族的另两个别名（`FuncStr.java` :359 / :394，语义同 orderByStr 的
+        // `isAsc=true` / `isAsc=false`）。漏了它们 → `isPseudoConditionCall` 会把调用当伪条件剔除，
+        // 表现为「解析器没实现」的假象：链上根本没有这条调用（不是解析失败，是定位不到）。
+        "orderByAscStr", "orderByDescStr",
         "leftJoin", "rightJoin", "innerJoin", "fullJoin", "join", "on",
         "of", "create", "execute", "updateAndNull", "getOptional", "paging", "cursor",
     )

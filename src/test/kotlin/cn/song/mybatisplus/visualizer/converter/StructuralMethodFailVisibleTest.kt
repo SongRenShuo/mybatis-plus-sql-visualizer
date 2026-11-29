@@ -353,7 +353,7 @@ class StructuralMethodFailVisibleTest {
         val statement = XbatisConverter.convert(chain, table) as DeleteStatement
         assertTrue(
             "DELETE 链上未识别方法必须进 unknownMethods，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
         assertEquals("已识别条件仍要产出", 1, statement.conditions.size)
         assertTrue(SqlGenerator.generate(statement).contains("WHERE id = 1"))
@@ -372,7 +372,7 @@ class StructuralMethodFailVisibleTest {
         val statement = XbatisConverter.convert(chain, table) as UpdateStatement
         assertTrue(
             "UPDATE 链上未识别方法必须进 unknownMethods（少条件的 UPDATE 命中行更多），实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("byKeyword"),
+            statement.unknownMethods.any { it.startsWith("byKeyword(") },
         )
         assertEquals("SET 仍要产出", 1, statement.sets.size)
     }

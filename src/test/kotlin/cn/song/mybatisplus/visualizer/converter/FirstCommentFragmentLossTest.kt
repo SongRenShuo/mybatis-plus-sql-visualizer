@@ -68,8 +68,8 @@ class FirstCommentFragmentLossTest {
         val statement = parse(listOf(WrapperCall("first", listOf(runtimeFragmentArg()))))
         assertNull("片段不可静态还原，rawFirst 应为 null", statement.rawFirst)
         assertTrue(
-            "first 整条丢失必须留痕，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("first"),
+            "first 整条丢失必须留痕（D299：标签形如 first(…)），实际=${statement.unknownMethods}",
+            statement.unknownMethods.any { it.startsWith("first(") },
         )
     }
 
@@ -92,7 +92,8 @@ class FirstCommentFragmentLossTest {
         assertNull("片段不可静态还原，comment 应为 null", statement.comment)
         assertTrue(
             "comment 丢失不报红字（注释无害，留痕会变噪音），实际=${statement.unknownMethods}",
-            statement.unknownMethods.none { it == "comment" },
+            // D299：标签形如 `comment(…)`；按前缀判，避免精确串在新粒度下变成空绿
+            statement.unknownMethods.none { it.startsWith("comment") },
         )
     }
 

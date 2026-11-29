@@ -72,6 +72,11 @@ class QueryWrapperParser(
     /**
      * D264 修5（L9/L16）：本次解析中**未识别**的链方法名（按出现顺序去重）。
      *
+     * D299：元素粒度是**方法名 + 实参摘要**（[callSummaryLabel]，如 `eq(colA, 1)` /
+     * `orderByStr(sortVar)` / `statusEq(1)`），不再是裸方法名。裸名粒度下同链两个 `eq`
+     * 都失败只留一条 `eq`——用户改掉一处、红字消失，另一处仍丢却不再提示（「假消失」）。
+     * 汇总成 `LinkedHashSet<String>` 后，**完全相同**（方法 + 实参原文）的失败仍只留一条，
+     * 不会因细化粒度而刷屏。
      * 为什么要收：`parseInternal` 的巨型 `when` 只枚举官方方法名，未命中即静默丢弃——这是
      * 「条件少了一部分」的第二条独立路径（收集层之外）。用户自研 wrapper 的语义化链方法
      * （`statusEq` / `byKeyword`）与未来版本的 MP 新方法都会落在这里，**无日志、无标记**，
@@ -290,7 +295,8 @@ class QueryWrapperParser(
                     val classRef = call.args.getOrNull(0) as? WrapperArg.EntityRefArg
                     val predicate = call.args.getOrNull(1) as? WrapperArg.PredicateArg
                     selectColumns += if (classRef != null && predicate != null) {
-                        selectColumnsByPredicate(predicate)
+                        // D298：列集取**传入类**的列（官方 chooseSelect(entityClass) / ColumnCache.getListField）
+                        selectColumnsByPredicate(predicate, classRef.tableInfo)
                     } else {
                         // T-UpdateSetSqlConcat：字符串表达式按片段解析（运行期段写 `?` 并带来源，
                         // 在 SELECT 列表渲染点按序登记；列引用（Lambda）不受影响）
@@ -298,9 +304,17 @@ class QueryWrapperParser(
                     }
                 }
                 // T-M21-01：selectFilter(Class, Predicate<SelectCache>)（MPJ）→ 按谓词白/黑名单过滤列
+                // D298：列集取**首参类**的列（官方 `ColumnCache.getListField(entityClass)`）；
+                // 首参解析不出（运行期变量传 Class）时留痕，不静默退回主表列。
                 "selectFilter" -> {
+                    val classRef = call.args.getOrNull(0) as? WrapperArg.EntityRefArg
                     val predicate = call.args.firstOrNull { it is WrapperArg.PredicateArg } as? WrapperArg.PredicateArg
-                    selectColumns += if (predicate != null) selectColumnsByPredicate(predicate) else emptyList()
+                    if (classRef != null && predicate != null) {
+                        selectColumns += selectColumnsByPredicate(predicate, classRef.tableInfo)
+                    } else {
+                        // 列集不可知：进面板警示（与 D278/D290 同池），不静默按主表列兜底
+                        noteParseFailure(call)
+                    }
                 }
                 // D286：聚合列的实参还原不出列时**整列消失**（SELECT 列表少一列），
                 // 与原 SQL 的语义差是用户可见的（聚合值被换成别的列或全列），必须留痕。
@@ -403,9 +417,18 @@ class QueryWrapperParser(
                 // 而 SELECT 里的聚合列仍在，语义从「按 X 分组」变成「全表聚合」。这是静默丢内容，
                 // 必须留痕。`groupBy()` 无实参在 MP 里也不产生子句（`appendSqlSegments(GROUP_BY, ...)`
                 // 拿到空串会产出一条空的 group-by 段），同样归入「解析不出」，与 groupByStr 口径一致。
+                //
+                // D296：`groupByStr` 的官方签名是 `(boolean condition, List<String> columns)` 与
+                // `(List<String> columns)` 两个重载——列名走 **List 实参**（真实源码唯一写法
+                // `groupByStr(List.of("t.a", "t.b"))`），不是多字面量实参。集合实参已由
+                // [cn.song.mybatisplus.visualizer.psi.ArgResolver] 展开成多个字面量，这里只需剥
+                // condition 前缀：`false` = MPJ `maybeDo(false, ...)` 的**合法空语义**（整条不产出、
+                // 不留痕），`true`/无前缀 = 正常产出。
                 "groupBy" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
-                // groupByStr（MPJ 字符串版 groupBy，1.4.x 官方 API，T-M20-04）：字符串列原样（可含表别名）
-                "groupByStr" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
+                "groupByStr" -> // `fixedAsc = true` 在这里只表示「本方法没有 isAsc 位、不要消费第二个布尔」
+                strFamilyCall(call, fixedAsc = true)?.let { parsed ->
+                    groupBy += columnArgs(parsed.call).also { noteIfEmpty(call, it) }
+                }
                 "having" -> having = parseHaving(call) ?: run {
                     // D278 缺口 E：**识别但解析失败**要留痕。null 在此分支只有一种含义——
                     // 实参既不是可透传的非空字符串片段、也不是 NestedArg（或嵌套条件全空），
@@ -418,30 +441,34 @@ class QueryWrapperParser(
                 // 普通形态走 columnArgs），两条都可能返回空，故判定放在**返回值**上而不是入参上。
                 "orderByAsc" -> orderBy += orderItems(call, asc = true).also { noteIfEmpty(call, it) }
                 "orderByDesc" -> orderBy += orderItems(call, asc = false).also { noteIfEmpty(call, it) }
-                // orderByStr（MPJ 字符串版 orderBy，T-M20-04）：字符串列原样、默认 ASC（MPJ 语义：orderByStr 恒升序）
-                "orderByStr" -> orderBy += orderByStrItems(call).also {
+                // MPJ Str 族（D296）：`orderByStr` / `orderByAscStr` / `orderByDescStr` 三者的实参
+                // 形态同源——`orderByStr(condition, isAsc, List)`（官方无 3 参以下默认重载）与
+                // `orderByAscStr|orderByDescStr(condition, List)`（升降序由方法名固定）。集合实参
+                // 同样已展开成多个字面量，[strFamilyCall] 统一剥前缀并给出方向。
+                "orderByStr" -> strFamilyCall(call, fixedAsc = null)?.let { parsed ->
+                    val items = columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }
+                    orderBy += items
                     // D278 缺口 E：**一个 OrderByItem 都没解析出来**说明实参不是可用列
                     // （既非 ColumnArg 也非字符串字面量）——识别了却零产出，必须留痕。
-                    // 注意：空实参调用（orderByStr()）在 psi 层通常已被剔除，这里仍按「解析失败」处理，
-                    // 因为「无参 orderByStr」在 MPJ 里没有合法语义（不像 select() 空参表示全列）。
-                    if (it.isEmpty() && call.args.isNotEmpty()) noteParseFailure(call)
+                    if (items.isEmpty() && call.args.isNotEmpty()) noteParseFailure(call)
+                }
+                "orderByAscStr" -> strFamilyCall(call, fixedAsc = true)?.let { parsed ->
+                    orderBy += columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }.also { noteIfEmpty(call, it) }
+                }
+                "orderByDescStr" -> strFamilyCall(call, fixedAsc = false)?.let { parsed ->
+                    orderBy += columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }.also { noteIfEmpty(call, it) }
                 }
                 // orderBy(condition?, isAsc, R...)：condition 布尔前缀（orderBy 不在 CONDITION_METHODS，手动剥离）
-                // + isAsc 布尔字面量（true=ASC，false=DESC）
+                // + isAsc 布尔字面量（true=ASC，false=DESC）。判据走 [booleanFlag]（D296 判据同源）。
                 "orderBy" -> {
                     var orderArgs = call.args
-                    val condValue = orderArgs.getOrNull(0).asValue()
-                    if (orderArgs.size >= 3 && condValue is SqlValue.Literal &&
-                        (condValue.unquoted == "true" || condValue.unquoted == "false")
-                    ) {
+                    if (orderArgs.size >= 3 && orderArgs.getOrNull(0).booleanFlag() != null) {
                         orderArgs = orderArgs.drop(1)
                     }
-                    val ascValue = orderArgs.getOrNull(0).asValue()
-                    val asc = ascValue is SqlValue.Literal &&
-                        (ascValue.unquoted == "true" || ascValue.unquoted == "false")
-                    val columns = if (asc) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
+                    val asc = orderArgs.getOrNull(0).booleanFlag()
+                    val columns = if (asc != null) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
                     // D286：同 orderByAsc/Desc——零产出即排序整条丢
-                    orderBy += orderItems(columns, if (asc) ascValue.unquoted == "true" else true).also {
+                    orderBy += orderItems(columns, asc ?: true).also {
                         noteIfEmpty(call, it)
                     }
                 }
@@ -537,7 +564,10 @@ class QueryWrapperParser(
                 // D278 缺口 D：静默判定按 chain.wrapperType 分区——MPJ 专属名字只在**本家族真有
                 // 渲染实现**时才静默，否则报出来（字符串版 fullJoin 就是被白名单吞掉的头号案例）。
                 else -> {
-                    if (!isSilentMethod(call.methodName, chain)) unknownMethodNames += call.methodName
+                    // D299：同一池内不留第二套口径——未识别方法名也带实参摘要
+                    // （`statusEq(1)` / `statusEq(2)` 是两处不同的丢失，不能按方法名合并成一条）。
+                    // 静默判定仍按**方法名**走白名单（白名单语义按名字定义）。
+                    if (!isSilentMethod(call.methodName, chain)) unknownMethodNames += callSummaryLabel(call)
                 }
             }
         }
@@ -932,14 +962,63 @@ class QueryWrapperParser(
     }
 
     /**
-     * orderByStr（MPJ 字符串版 orderBy，1.4.x 官方 API，T-M20-04）：`orderByStr("t.create_time", ...)` →
-     * 字符串列原样（可含表别名）按 ASC 排序（MPJ 语义：orderByStr 恒升序，无 isAsc 参数）。
+     * D296：MPJ Str 族（`groupByStr` / `orderByStr` / `orderByAscStr` / `orderByDescStr`）的实参归一：
+     * 剥 `boolean condition` 前缀，并按官方签名给出排序方向。
      *
-     * 不复用 [orderItems]：其「首参为表别名」形态（orderByAsc("alias", Entity::getX)）会把多字符串列的
-     * 首参误判为别名而静默丢弃（orderByStr 无别名重载，全部实参均为列）。
+     * 官方签名（`mybatis-plus-join-core` 1.5.8 `FuncStr.java`）：
+     *  - `groupByStr(boolean condition, List<String> columns)`（:328）/ `groupByStr(List)`
+     *  - `orderByStr(boolean condition, boolean isAsc, List<String> columns)`（:449）
+     *  - `orderByAscStr(boolean condition, List<String>)`（:359）→ `orderByStr(condition, true, ...)`
+     *  - `orderByDescStr(boolean condition, List<String>)`（:394）→ `orderByStr(condition, false, ...)`
+     *
+     * 列名的 `List` 实参已在 psi 层（[cn.song.mybatisplus.visualizer.psi.ArgResolver]）展开成多个字面量，
+     * 这里只剩布尔前缀。判定走 [booleanFlag]，与 `orderBy` 分支同一判据（L117 判据同源）。
+     *
+     * `condition` 为字面量 `false` 是 MPJ `maybeDo(false, ...)` 的**合法空语义**（整条不拼进 SQL）：
+     * 返回 null，调用方**不产出也不得留痕**——留痕就是用户可见的假告警。
+     *
+     * @param fixedAsc 由方法名固定的方向（`orderByAscStr`=true / `orderByDescStr`=false）；
+     *                 null = 取 `orderByStr` 的第二参 `isAsc`（缺省 ASC）
      */
-    private fun orderByStrItems(call: WrapperCall): List<OrderByItem> =
-        columnArgs(call).map { OrderByItem(it, asc = true) }
+    private fun strFamilyCall(call: WrapperCall, fixedAsc: Boolean?): StrFamilyCall? {
+        var args = call.args
+        // 条件前缀：官方签名首参恒为 boolean condition（`groupByStr(List)` 等单参默认重载除外）
+        val condition = args.firstOrNull().booleanFlag()
+        if (condition == false) return null
+        if (condition != null) args = args.drop(1)
+        var asc = fixedAsc ?: true
+        if (fixedAsc == null) {
+            val isAsc = args.firstOrNull().booleanFlag()
+            if (isAsc != null) {
+                asc = isAsc
+                args = args.drop(1)
+            }
+        }
+        return StrFamilyCall(call.copy(args = args), asc)
+    }
+
+    /** [strFamilyCall] 的归一结果：剥掉布尔前缀后的调用 + 排序方向。 */
+    private data class StrFamilyCall(val call: WrapperCall, val asc: Boolean)
+
+    /**
+     * 实参是否为**布尔字面量**（`true` / `false`），返回其值；其余（字符串列名、运行时占位符）返回 null。
+     *
+     * D296 / L117 判据同源：结构方法的布尔位判定只此一处——`orderBy(condition, isAsc, R...)`
+     * 的两个前缀位与 MPJ Str 族的 `condition` / `isAsc` 共用本函数，不在分支里各写一份
+     * `unquoted == "true" || unquoted == "false"`。
+     *
+     * 只认字面量（不认占位符）：结构方法里运行时布尔与「列名占位符」在静态层面无法区分
+     * （`groupByStr(colsVar)` 的 `colsVar` 是 `List<String>` 变量，也会落成占位符），
+     * 把占位符当条件前缀会把整条子句吞掉。
+     */
+    private fun WrapperArg?.booleanFlag(): Boolean? {
+        val literal = (this as? WrapperArg.ValueArg)?.value as? SqlValue.Literal ?: return null
+        return when (literal.unquoted) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
 
     /**
      * D278 缺口 E + D286：记录「**已识别但解析失败**」的链方法。
@@ -955,10 +1034,18 @@ class QueryWrapperParser(
      * 已接入：`last`（非 limit 文本）/ `having` / `orderByStr`（D278），
      * `groupBy` / `groupByStr` / `orderByAsc` / `orderByDesc` / `orderBy` /
      * `selectMax|Sum|Min|Avg|Len|Count` / `selectFunc`（D286），
+     * `orderByAscStr` / `orderByDescStr`（D296，与 `orderByStr` 同口径），
      * 条件族 A 档全部分支（D292，经 [noteDroppedCondition] 转发）。
+     *
+     * ⚠ D296：Str 族的 `condition = 字面量 false` 是官方 `maybeDo(false, ...)` 的**合法空语义**，
+     * 走 [strFamilyCall] 返回 null 的路径直接跳过，**不得**经本函数留痕。
      */
     private fun noteParseFailure(call: WrapperCall) {
-        unknownMethodNames += call.methodName
+        // D299：留痕粒度 = 方法名 + 实参摘要（与 D290 的 [callSummaryLabel] 同一口径）。
+        // 只记方法名时，同链两个 `eq`（列不同）都失败只留一条 `eq`——用户改掉一处、红字消失，
+        // 另一处仍丢了却不再提示（「假消失」）。`LinkedHashSet` 仍按**完全相同**的摘要去重，
+        // 不会因细化粒度而刷屏。
+        unknownMethodNames += callSummaryLabel(call)
     }
 
     /**
@@ -1017,12 +1104,15 @@ class QueryWrapperParser(
      * 用于区分 `last` 返回 null 的两层含义：`limit` 前缀但形态不合法 → 既有安全忽略口径
      * （不产出 LIMIT，也不该报红字）；非 `limit` 前缀 → MP 的原生尾缀透传，SELECT 链渲染不了，
      * 属于真丢东西。
+     *
+     * D297（L117）：判据与 [rawTailFragment] 同源——统一走 [isLimitTail]（`trimStart` + ignoreCase），
+     * 不得在两侧各写一份。
      */
     private fun isLimitPrefixed(call: WrapperCall): Boolean {
         val literalText = (argAsValue(call.args.firstOrNull()) as? SqlValue.Literal)?.unquoted
-        if (literalText != null) return literalText.trimStart().startsWith("limit", ignoreCase = true)
+        if (literalText != null) return isLimitTail(literalText)
         val fragment = call.args.firstOrNull().asSqlFragment() ?: return false
-        return fragment.text.trimStart().startsWith("limit", ignoreCase = true)
+        return isLimitTail(fragment.text)
     }
 
     /**
@@ -1199,15 +1289,22 @@ class QueryWrapperParser(
     }
 
     /**
-     * 添加条件并维护 orPending 状态：条件成功加入后 orPending 复位（无参 or() 已被消费），
-     * 条件解析失败（null）时保持 orPending（后续条件仍与 or() 前的条件组合）。
+     * 添加条件并维护 orPending 状态：条件成功加入后 orPending 复位（无参 or() 已被消费）。
+     *
+     * D297（A6）：条件解析失败（null）时 orPending **同样复位**。MP 的 `or()` 是**立即追加**
+     * OR 关键字（`AbstractWrapper.java:255-257` 的 `appendSqlSegments(OR)`），早已被这条丢失的
+     * 条件消耗掉，不该顺延给下一条好条件——否则 `eq(a).or().eq(bad).eq(c)` 产出 `(a OR c)`，
+     * 而 MP 是 `a OR bad = ? AND c`：`a OR c` 是后者的**真超集**（写族 = 多删多改）。
+     * 复位后产出 `a AND c`——对 SELECT 偏窄、对写族偏安全。
+     *
+     * 不插 `1=1` 占位（`(a OR 1=1 AND c)` 仍是错的），留痕仍由调用方 `noteDroppedCondition` 负责。
      */
     private fun addConditionFlagged(
         conditions: MutableList<Condition>,
         condition: Condition?,
         orPending: Boolean,
     ): Boolean {
-        if (condition == null) return orPending
+        if (condition == null) return false
         conditions.addCondition(condition, orPending)
         return false
     }
@@ -1366,15 +1463,25 @@ class QueryWrapperParser(
         }
 
     /**
-     * T-M21-01：按谓词白/黑名单过滤实体列（静态近似，selectFilter / select(Class, Predicate)）。
+     * T-M21-01：按谓词白/黑名单过滤**传入实体**的列（静态近似，selectFilter / select(Class, Predicate)）。
      *
      *  - [WrapperArg.PredicateArg.include] 非空 → 白名单：取 include 中存在于实体表的列（按表列顺序）
      *  - include 空 → 全列减 [WrapperArg.PredicateArg.exclude]（黑名单）
-     *  - include/exclude 均空（谓词无法静态分析）→ 回退全列
-     * 列均带主表别名前缀（与条件渲染一致）。
+     *  - include/exclude 均空（谓词无法静态分析）→ 回退该实体全列
+     *
+     * D298：列集取**首参 Class 的实体表**（[entity]）——官方
+     * `ColumnCache.getListField(entityClass)` / `chooseSelect(entityClass)` 都是按传入类取列；
+     * 此前用 `table.allColumnNames`（主表列），`selectFilter(Address.class, …)` 会按主表的列过滤。
+     *
+     * 列前缀用 [columnPrefix]（= wrapper 自身别名）。官方 `Query.java:70-76` 把 wrapper 的
+     * `isHasAlias()` / `getAlias()`（主表别名，默认 `t`）交给 `SelectNormal`，
+     * 渲染期（`MPJLambdaWrapper.getSqlSelect`）`hasTableAlias=true` 时直接用该别名，否则走
+     * `tableList.getPrefix(index, clazz, …)`；传入类为主表时两支都等于 wrapper 别名，即本仓
+     * [columnPrefix]（单表 MP 场景为 null → 不带前缀）。传入类是**已 join 的关联表**时官方用该
+     * join 的别名，本层拿不到 join 别名表（在 MpjLambdaConverter 的 classToAlias 里），已知残差。
      */
-    private fun selectColumnsByPredicate(predicate: WrapperArg.PredicateArg): List<ColumnRef> {
-        val allColumns = table.allColumnNames
+    private fun selectColumnsByPredicate(predicate: WrapperArg.PredicateArg, entity: TableInfo): List<ColumnRef> {
+        val allColumns = entity.allColumnNames
         // T-Perf-23：List.contains O(n^2) -> Set O(n)（列数多时显著）
         val includeSet = predicate.include.toSet()
         val excludeSet = predicate.exclude.toSet()

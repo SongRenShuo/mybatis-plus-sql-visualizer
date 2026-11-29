@@ -26,8 +26,12 @@ import cn.song.mybatisplus.visualizer.converter.MdsConverter
 import cn.song.mybatisplus.visualizer.converter.QuerydslConverter
 import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
 // D289：`last` 非 LIMIT 尾缀的共享判据（写族 converter 与实体更新分支同源，L117）
-import cn.song.mybatisplus.visualizer.converter.RAW_TAIL_METHOD
+import cn.song.mybatisplus.visualizer.converter.hasConditionFamilyTrace
+import cn.song.mybatisplus.visualizer.converter.isRawTailLabel
 import cn.song.mybatisplus.visualizer.converter.rawTailFragment
+// D295：留痕文案的共享纯函数——Wrapper 链与三条非 Wrapper 链共用同一实现（L117 判据同源）
+import cn.song.mybatisplus.visualizer.converter.unparsedSetsWarning
+import cn.song.mybatisplus.visualizer.converter.unknownMethodsWarning
 import cn.song.mybatisplus.visualizer.converter.jpa.CriteriaQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.DerivedQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
@@ -446,7 +450,9 @@ class SqlPreviewService(internal val project: Project) {
                             val tail = rawTailFragment(located.chain)
                             // 尾缀**已经渲染出来**了就不能再报「`last` 无法解析」——那是修好之前的错误红字
                             // （写族 converter 本就把 last 排除在条件解析之外，只有查询族这条兜底路径需要滤）。
-                            val unknowns = parsedBase.unknownMethods.filterNot { it == RAW_TAIL_METHOD }
+                            // D299：留痕粒度升级为「方法名 + 实参摘要」，`last` 的标签形如 `last(AND x = 1)`——
+                            // 判据统一走 isRawTailLabel（判据两侧同源，L117），不在此处另写一份。
+                            val unknowns = parsedBase.unknownMethods.filterNot { isRawTailLabel(it) }
                             UpdateStatement(
                                 table = table,
                                 sets = sets,
@@ -468,23 +474,36 @@ class SqlPreviewService(internal val project: Project) {
                     val parsed = QueryWrapperParser(table).parse(located.chain)
                     // O-8（缺陷 C）：`last("LIMIT n")` 尾段透传 DELETE 渲染（此前落在 SelectStatement
                     // 独有字段被静默丢弃；跨方言渲染与否由 SqlGenerator 按 [Dialect.supportsDeleteLimit] 决定）
+                    // D297：非 limit 尾缀（`last("AND version = 1")`）同样透传——MP 的 DELETE 模板拼
+                    // LAST_SQL_SEGMENT（AbstractMethod.java:249）。尾缀已渲染就不能再报「last 无法解析」。
+                    val tail = rawTailFragment(located.chain)
                     // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
                     DeleteStatement(
                         table, parsed.conditions, limit = parsed.limit,
-                        unknownMethods = parsed.unknownMethods,
+                        rawTail = tail?.text,
+                        rawTailParams = tail?.params.orEmpty(),
+                        unknownMethods = if (tail != null) {
+                            // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 isRawTailLabel
+                            parsed.unknownMethods.filterNot { isRawTailLabel(it) }
+                        } else {
+                            parsed.unknownMethods
+                        },
                     )
                 }
                 // T-FS-04：显式传本服务绑定的 project（converter 内类名兜底推断的项目级表配置口径）
                 else -> ConverterRegistry.convert(located.chain, table, project) ?: return null
             }
-            // D264 修0（wrapper 路径的最坏面）：**零条件 + 存在未识别链方法** = 我们不知道这条链
+            // D264 修0（wrapper 路径的最坏面）：**零条件 + 存在未识别的条件族链方法** = 我们不知道这条链
             // 到底带了什么过滤条件，产出 `SELECT 全列 FROM 表`（无 WHERE）就是静默错误 SQL——
             // 用户会以为该查询本就没有过滤条件（R10 实测产物）。
             // 拒绝对口径同批量守卫：宁可无预览（但给出明确原因），不可输出错误 SQL。
             // 只在此形态触发：链上没有未识别方法（`new LambdaQueryWrapper<>()` 空链）或已有其它
             // 条件时照常产出（后者由修5的 warning 提示「还有方法没解析」）。
+            // 判据只认**条件族**留痕：`leftJoin(...)` / `orderBy(...)` 这类结构族丢失说明的是
+            // 「少了一段结构」，与 WHERE 是否存在无关——拿它当证据会把合法的无过滤查询整条拒掉
+            // （D301 的 Querydsl Q7 实证）。判据两侧同源，共用 converter 包的 `hasConditionFamilyTrace`（L117）。
             val conditionlessUnknowns = (statement as? SelectStatement)
-                ?.takeIf { it.conditions.isEmpty() && it.unknownMethods.isNotEmpty() }
+                ?.takeIf { it.conditions.isEmpty() && hasConditionFamilyTrace(it.unknownMethods) }
             // D264 集成期补洞（A×B 交互缺陷）：`mapper.selectList(util.buildQuery(1))` 这种
             // 「实参是返回 Wrapper 的无 body 方法」形态——A 的修 4 把工具方法名当**伪条件**从链上剔除后，
             // 链变空、`unknownMethods` 也空，上面那条守卫的前提（链上有未识别方法）随之消失，于是放行
@@ -1893,23 +1912,16 @@ class SqlPreviewService(internal val project: Project) {
         }
         // T-UpdateSetSqlConcat：SET 片段解析失败留痕（`setSql(sqlVar)` 这类纯运行期片段静态不可还原）。
         // 省略是唯一正确选择，但不能静默产出「无 SET」的非法 SQL——用户至少要看到少了什么。
-        val setWarning = (statement as? UpdateStatement)
-            ?.takeIf { it.unparsedSets.isNotEmpty() }
-            ?.let {
-                "⚠ [预览] 有 ${it.unparsedSets.size} 处 SET 片段无法静态解析，已省略：" +
-                    it.unparsedSets.joinToString("；")
-            }
+        // D295：文案抽到 [unparsedSetsWarning]（converter 包纯函数），三条非 Wrapper 链共用同一实现——
+        // 同一事实只允许一种说法（L117）。
+        val setWarning = unparsedSetsWarning((statement as? UpdateStatement)?.unparsedSets.orEmpty())
         // D264 修5（L9）：解析期未识别的链方法留痕——这些方法的条件没有进 WHERE，SQL 看起来「少了条件」。
         // 与上面的 unparsedSets 同款口径：不猜语义、不静默，把方法名摊给用户（自研 wrapper 的语义化
         // 链方法如 `statusEq` 就落在这里）。名字由 [QueryWrapperParser] 在分派时顺手收集，无额外遍历。
         // D278 缺口 C：字段已上提到 [SqlStatement] 基类，SELECT / UPDATE / DELETE 全族直取——
         // 此前 `(statement as? SelectStatement)` 把写族挡在这条可见性之外（少条件 UPDATE 完全静默）。
-        val unknownMethodWarning = statement.unknownMethods
-            .takeIf { it.isNotEmpty() }
-            ?.let { names ->
-                "⚠ [预览] 有 ${names.size} 个链方法无法静态解析，其条件未出现在 SQL 中：" +
-                    names.joinToString("、") { name -> "`$name`" }
-            }
+        // D295：文案同样抽到 [unknownMethodsWarning]，三条非 Wrapper 链共用（这条水管此前根本不通）。
+        val unknownMethodWarning = unknownMethodsWarning(statement.unknownMethods)
         val dataPermissionWarning = DataPermissionPlaceholder.buildWarning(settings?.state?.dataPermissionHint ?: false)
         return listOfNotNull(baseWarning, setWarning, unknownMethodWarning, dataPermissionWarning)
             .joinToString("\n").ifBlank { null }

@@ -3,7 +3,6 @@ package cn.song.mybatisplus.visualizer.converter
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
-import cn.song.mybatisplus.visualizer.model.Connector
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperArg
@@ -35,8 +34,8 @@ import org.junit.Test
  *
  * 两条硬约束（本类每条用例都在守）：
  *  1. 留痕**只加可见性**、不进条件列表 —— 因此 [Condition] 条数、SQL 渲染产物都不变；
- *  2. 留痕走 `unknownMethodNames` 名字池、不碰 `orPending` —— `eq(a).or().eq(bad).eq(c)` 的
- *     OR 分组语义必须保持原样（V11 护栏）。
+ *  2. 条件丢失时 **`or()` 不得跨条件顺延**（D297/A6）：MP 的 `or()` 是立即追加 OR 关键字，
+ *     早已被丢失的那条条件消耗；复位后 `eq(a).or().eq(bad).eq(c)` 产出 `a AND c`（V11 护栏）。
  */
 class ConditionNullSemanticsTest {
 
@@ -84,7 +83,7 @@ class ConditionNullSemanticsTest {
     @Test
     fun `A_apply纯运行期片段留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("apply", listOf(opaque("sqlVar"))))
-        assertEquals("apply 整条消失必须留痕：${statement.unknownMethods}", listOf("apply"), statement.unknownMethods)
+        assertEquals("apply 整条消失必须留痕（D299：带实参摘要）：${statement.unknownMethods}", listOf("apply(sqlVar)"), statement.unknownMethods)
         assertTrue("既有条件不受影响：${SqlGenerator.generate(statement)}", SqlGenerator.generate(statement).contains("id = 1"))
     }
 
@@ -94,7 +93,7 @@ class ConditionNullSemanticsTest {
             eqCall("id", "1"),
             WrapperCall("apply", listOf(WrapperArg.ValueArg(SqlValue.Literal("true")), opaque("sqlVar"))),
         )
-        assertEquals(listOf("apply"), statement.unknownMethods)
+        assertEquals(listOf("apply(true, sqlVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -103,7 +102,7 @@ class ConditionNullSemanticsTest {
             eqCall("id", "1"),
             WrapperCall("exists", listOf(WrapperArg.ValueArg(SqlValue.Literal("true")), opaque("sqlVar"))),
         )
-        assertEquals("exists 整条消失必须留痕", listOf("exists"), statement.unknownMethods)
+        assertEquals("exists 整条消失必须留痕（D299：带实参摘要）", listOf("exists(true, sqlVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -112,7 +111,7 @@ class ConditionNullSemanticsTest {
             eqCall("id", "1"),
             WrapperCall("notExists", listOf(WrapperArg.ValueArg(SqlValue.Literal("true")), opaque("sqlVar"))),
         )
-        assertEquals(listOf("notExists"), statement.unknownMethods)
+        assertEquals(listOf("notExists(true, sqlVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -126,7 +125,7 @@ class ConditionNullSemanticsTest {
             eqCall("id", "1"),
             WrapperCall("applyFunc", listOf(lit("concat(%s,%s) is not null"), funcArg)),
         )
-        assertEquals("applyFunc 渲染不出来必须留痕", listOf("applyFunc"), statement.unknownMethods)
+        assertEquals("applyFunc 渲染不出来必须留痕（D299：带实参摘要）", listOf("applyFunc(concat(%s,%s) is not null, …)"), statement.unknownMethods)
     }
 
     @Test
@@ -149,21 +148,21 @@ class ConditionNullSemanticsTest {
     @Test
     fun `A_inSql片段位不可还原留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("inSql", listOf(col("id"), opaque("subSqlVar"))))
-        assertEquals("inSql 整条 `id IN (子查询)` 消失必须留痕", listOf("inSql"), statement.unknownMethods)
+        assertEquals("inSql 整条 `id IN (子查询)` 消失必须留痕（D299：带实参摘要）", listOf("inSql(id, subSqlVar)"), statement.unknownMethods)
         assertTrue("不得凭空产出 IN：${SqlGenerator.generate(statement)}", !SqlGenerator.generate(statement).contains(" IN "))
     }
 
     @Test
     fun `A_notInSql片段位不可还原留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("notInSql", listOf(col("id"), opaque("subSqlVar"))))
-        assertEquals(listOf("notInSql"), statement.unknownMethods)
+        assertEquals(listOf("notInSql(id, subSqlVar)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_compareSql片段位不可还原留痕`() {
         listOf("eqSql", "gtSql", "geSql", "ltSql", "leSql").forEach { method ->
             val statement = parse(eqCall("id", "1"), WrapperCall(method, listOf(col("status"), opaque("subSqlVar"))))
-            assertEquals("$method 片段位不可还原必须留痕", listOf(method), statement.unknownMethods)
+            assertEquals("$method 片段位不可还原必须留痕（D299：带实参摘要）", listOf("$method(status, subSqlVar)"), statement.unknownMethods)
         }
     }
 
@@ -185,7 +184,7 @@ class ConditionNullSemanticsTest {
             eqCall("id", "1"),
             tableInfo = emptyColumnTable,
         )
-        assertEquals("setEntity 一条都没展开必须留痕（否则用户只看得到 BlockAttack）", listOf("setEntity"), statement.unknownMethods)
+        assertEquals("setEntity 一条都没展开必须留痕（否则用户只看得到 BlockAttack；D299：带实参摘要）", listOf("setEntity(query)"), statement.unknownMethods)
     }
 
     @Test
@@ -201,7 +200,7 @@ class ConditionNullSemanticsTest {
     @Test
     fun `A_simple列不可还原留痕`() {
         val statement = parse(WrapperCall("eq", listOf(opaque("colVar"), lit("1"))))
-        assertEquals("首参不是列 → 条件消失，必须留痕", listOf("eq"), statement.unknownMethods)
+        assertEquals("首参不是列 → 条件消失，必须留痕（D299：带实参摘要）", listOf("eq(colVar, 1)"), statement.unknownMethods)
         assertEquals("不得凭空产出条件", 0, statement.conditions.size)
     }
 
@@ -209,33 +208,33 @@ class ConditionNullSemanticsTest {
     fun `A_simple值不可还原留痕`() {
         // 第二参既非 ValueArg 也非 ColumnArg（NestedArg 但不到 3 参 → 不走子查询分支）
         val statement = parse(WrapperCall("ne", listOf(col("id"), nested(eqCall("id", "1")))))
-        assertEquals("右值形态不可还原 → 条件消失，必须留痕", listOf("ne"), statement.unknownMethods)
+        assertEquals("右值形态不可还原 → 条件消失，必须留痕（D299：带实参摘要，嵌套体内省略号）", listOf("ne(id, …)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_simple六个比较符各自留痕`() {
         listOf("eq" to "=", "ne" to "<>", "gt" to ">", "ge" to ">=", "lt" to "<", "le" to "<=").forEach { (method, _) ->
             val statement = parse(WrapperCall(method, listOf(opaque("colVar"), lit("1"))))
-            assertEquals("$method 列不可还原必须留痕", listOf(method), statement.unknownMethods)
+            assertEquals("$method 列不可还原必须留痕（D299：带实参摘要）", listOf("$method(colVar, 1)"), statement.unknownMethods)
         }
     }
 
     @Test
     fun `A_eqOrIsNull列不可还原留痕`() {
         val statement = parse(WrapperCall("eqOrIsNull", listOf(opaque("colVar"), lit("1"))))
-        assertEquals(listOf("eqOrIsNull"), statement.unknownMethods)
+        assertEquals(listOf("eqOrIsNull(colVar, 1)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_eqOrIsNull值不可还原留痕`() {
         val statement = parse(WrapperCall("eqOrIsNull", listOf(col("id"), nested(eqCall("id", "1")))))
-        assertEquals(listOf("eqOrIsNull"), statement.unknownMethods)
+        assertEquals(listOf("eqOrIsNull(id, …)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_allEq无Map实参留痕`() {
         val statement = parse(WrapperCall("allEq", listOf(opaque("mapVar"))))
-        assertEquals("allEq 拿不到 MapArg → 一条条件都展不开，必须留痕", listOf("allEq"), statement.unknownMethods)
+        assertEquals("allEq 拿不到 MapArg → 一条条件都展不开，必须留痕（D299：带实参摘要）", listOf("allEq(mapVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -254,51 +253,53 @@ class ConditionNullSemanticsTest {
     fun `A_like列不可还原留痕`() {
         listOf("like", "notLike", "likeLeft", "likeRight", "notLikeLeft", "notLikeRight").forEach { method ->
             val statement = parse(WrapperCall(method, listOf(opaque("colVar"), lit("x"))))
-            assertEquals("$method 列不可还原必须留痕", listOf(method), statement.unknownMethods)
+            assertEquals("$method 列不可还原必须留痕（D299：带实参摘要）", listOf("$method(colVar, x)"), statement.unknownMethods)
         }
     }
 
     @Test
     fun `A_like值不可还原留痕`() {
         val statement = parse(WrapperCall("like", listOf(col("name"), nested(eqCall("id", "1")))))
-        assertEquals(listOf("like"), statement.unknownMethods)
+        assertEquals(listOf("like(name, …)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_between端点缺失留痕`() {
         // 少第三参（hi 缺失）
         val statement = parse(WrapperCall("between", listOf(col("id"), lit("1"))))
-        assertEquals("between 少端点 → 条件消失，必须留痕", listOf("between"), statement.unknownMethods)
+        assertEquals("between 少端点 → 条件消失，必须留痕（D299：带实参摘要）", listOf("between(id, 1)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_between列不可还原留痕`() {
         val statement = parse(WrapperCall("notBetween", listOf(opaque("colVar"), lit("1"), lit("2"))))
-        assertEquals(listOf("notBetween"), statement.unknownMethods)
+        // D299：带实参摘要。注意首参是运行期占位符时会被**既有布尔前缀启发式**剥掉
+        // （`analyzeFlag`，属条件解析口径、不在 D299 改动范围），故摘要是剥离后的实参
+        assertEquals(listOf("notBetween(1, 2)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_in列不可还原留痕`() {
         val statement = parse(WrapperCall("in", listOf(opaque("colVar"), lit("1"))))
-        assertEquals("in 列不可还原必须留痕", listOf("in"), statement.unknownMethods)
+        assertEquals("in 列不可还原必须留痕（D299：带实参摘要）", listOf("in(colVar, 1)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_notIn列不可还原留痕`() {
         val statement = parse(WrapperCall("notIn", listOf(opaque("colVar"), lit("1"))))
-        assertEquals(listOf("notIn"), statement.unknownMethods)
+        assertEquals(listOf("notIn(colVar, 1)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_isNull列不可还原留痕`() {
         val statement = parse(WrapperCall("isNull", listOf(opaque("colVar"))))
-        assertEquals("isNull 列不可还原 → 不限空值的全表，必须留痕", listOf("isNull"), statement.unknownMethods)
+        assertEquals("isNull 列不可还原 → 不限空值的全表，必须留痕（D299：带实参摘要）", listOf("isNull(colVar)"), statement.unknownMethods)
     }
 
     @Test
     fun `A_isNotNull列不可还原留痕`() {
         val statement = parse(WrapperCall("isNotNull", listOf(opaque("colVar"))))
-        assertEquals(listOf("isNotNull"), statement.unknownMethods)
+        assertEquals(listOf("isNotNull(colVar)"), statement.unknownMethods)
     }
 
     // ==================================================================
@@ -308,19 +309,19 @@ class ConditionNullSemanticsTest {
     @Test
     fun `A_and首参不是lambda留痕`() {
         val statement = parse(WrapperCall("and", listOf(opaque("wrapperVar"))))
-        assertEquals("and 拿不到嵌套链 → 整组消失，必须留痕", listOf("and"), statement.unknownMethods)
+        assertEquals("and 拿不到嵌套链 → 整组消失，必须留痕（D299：摘要；首参占位符被既有布尔前缀启发式剥掉 → and()）", listOf("and()"), statement.unknownMethods)
     }
 
     @Test
     fun `A_nested首参不是lambda留痕`() {
         val statement = parse(WrapperCall("nested", listOf(opaque("wrapperVar"))))
-        assertEquals(listOf("nested"), statement.unknownMethods)
+        assertEquals(listOf("nested()"), statement.unknownMethods)
     }
 
     @Test
     fun `A_not首参不是lambda留痕`() {
         val statement = parse(WrapperCall("not", listOf(opaque("wrapperVar"))))
-        assertEquals(listOf("not"), statement.unknownMethods)
+        assertEquals(listOf("not()"), statement.unknownMethods)
     }
 
     @Test
@@ -331,8 +332,8 @@ class ConditionNullSemanticsTest {
             WrapperCall("and", listOf(nested(WrapperCall("eq", listOf(opaque("colVar"), lit("1")))))),
         )
         assertTrue(
-            "体内有调用但全失败必须留痕（实际=${statement.unknownMethods}）",
-            statement.unknownMethods.contains("and"),
+            "体内有调用但全失败必须留痕（D299：标签形如 `and(…)`；实际=${statement.unknownMethods}）",
+            statement.unknownMethods.any { it.startsWith("and(") },
         )
     }
 
@@ -343,8 +344,8 @@ class ConditionNullSemanticsTest {
             WrapperCall("not", listOf(nested(WrapperCall("eq", listOf(opaque("colVar"), lit("1")))))),
         )
         assertTrue(
-            "not 体内有调用但全失败必须留痕（实际=${statement.unknownMethods}）",
-            statement.unknownMethods.contains("not"),
+            "not 体内有调用但全失败必须留痕（D299：标签形如 `not(…)`；实际=${statement.unknownMethods}）",
+            statement.unknownMethods.any { it.startsWith("not(") },
         )
     }
 
@@ -356,15 +357,15 @@ class ConditionNullSemanticsTest {
             WrapperCall("or", listOf(nested(WrapperCall("eq", listOf(opaque("colVar"), lit("1")))))),
         )
         assertTrue(
-            "or(带参) 体内有调用但全失败必须留痕（实际=${statement.unknownMethods}）",
-            statement.unknownMethods.contains("or"),
+            "or(带参) 体内有调用但全失败必须留痕（D299：标签形如 `or(…)`；实际=${statement.unknownMethods}）",
+            statement.unknownMethods.any { it.startsWith("or(") },
         )
     }
 
     @Test
     fun `A_func首参不是lambda留痕`() {
         val statement = parse(WrapperCall("func", listOf(opaque("someVar"))))
-        assertEquals(listOf("func"), statement.unknownMethods)
+        assertEquals(listOf("func(someVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -376,7 +377,7 @@ class ConditionNullSemanticsTest {
                 nested(WrapperCall("eq", listOf(opaque("colVar"), lit("1")))),
             )),
         )
-        assertTrue("func 布尔重载体内全失败必须留痕（实际=${statement.unknownMethods}）", statement.unknownMethods.contains("func"))
+        assertTrue("func 布尔重载体内全失败必须留痕（D299：标签形如 `func(…)`；实际=${statement.unknownMethods}）", statement.unknownMethods.any { it.startsWith("func(") })
     }
 
     // ==================================================================
@@ -469,7 +470,7 @@ class ConditionNullSemanticsTest {
             WrapperCall("and", listOf(nested(WrapperCall("eq", listOf(opaque("colVar"), lit("1")))))),
         )
         assertEquals("体内零调用 = B 档，不留痕", emptyList<String>(), empty.unknownMethods)
-        assertTrue("体内有调用但全失败 = A 档，必须留痕", failed.unknownMethods.contains("and"))
+        assertTrue("体内有调用但全失败 = A 档，必须留痕", failed.unknownMethods.any { it.startsWith("and(") })
     }
 
     // ==================================================================
@@ -477,28 +478,31 @@ class ConditionNullSemanticsTest {
     // ==================================================================
 
     @Test
-    fun `V11_or后紧跟失败条件_orPending不被消费`() {
-        // or().eq(坏列, v).eq(好列, v)：现状是 `id = 1 OR id = 2`（坏条件消失、orPending 保留给下一条）
+    fun `V11_or后紧跟失败条件_orPending被复位不再顺延`() {
+        // D297（A6）：MP 的 or() 是立即追加 OR 关键字（AbstractWrapper.java:255-257），已被这条
+        // 丢失的条件消耗掉，不得顺延给下一条好条件——MP 产出 `a = 1 OR bad = ? AND c = 2`，
+        // 本仓复位后产出其子集 `a = 1 AND c = 2`（对 SELECT 偏窄、对写族偏安全）。
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("or", emptyList()),
             WrapperCall("eq", listOf(opaque("badCol"), lit("x"))),
             eqCall("id", "2"),
         )
-        assertEquals("失败条件不加入，OR 分组保持「前一条件 OR 下一条好条件」", 1, statement.conditions.size)
+        assertEquals("失败条件不加入，orPending 也不得顺延（两条真实条件各自落位）", 2, statement.conditions.size)
         assertEquals(
             """
             SELECT id, status, name
             FROM car_device_info
-            WHERE (id = 1 OR id = 2)
+            WHERE id = 1
+                AND id = 2
             """.trimIndent(),
             SqlGenerator.generate(statement),
         )
-        assertEquals("失败的那条仍要留痕", listOf("eq"), statement.unknownMethods)
+        assertEquals("失败的那条仍要留痕（D299：带实参摘要）", listOf("eq(badCol, x)"), statement.unknownMethods)
     }
 
     @Test
-    fun `V11_连续两个失败条件只留一条名且不改分组`() {
+fun `V11_连续两个失败条件各留带实参标签且分组复位`() {
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("or", emptyList()),
@@ -510,11 +514,12 @@ class ConditionNullSemanticsTest {
             """
             SELECT id, status, name
             FROM car_device_info
-            WHERE (id = 1 OR id = 2)
+            WHERE id = 1
+                AND id = 2
             """.trimIndent(),
             SqlGenerator.generate(statement),
         )
-        assertEquals("按出现顺序去重", listOf("eq", "like"), statement.unknownMethods)
+        assertEquals("按出现顺序、带实参摘要（D299）", listOf("eq(bad1, x)", "like(bad2, y)"), statement.unknownMethods)
     }
 
     @Test
@@ -533,32 +538,33 @@ class ConditionNullSemanticsTest {
     }
 
     /**
-     * 主控点名的「`579` 的失败还会改写 OR 分组」形态：`eq(a).or().eq(bad).eq(c)`。
-     *
-     * 现产 `(a OR c)`（失败条件不占位）。这是本插件**既有**的 OR 语义口径：`addConditionFlagged`
-     * 在 null 时保持 orPending，占位条件从未插入。本用例钉住它不被留痕改造破坏——
-     * 一旦有人改成「插占位条件」，这里会立刻变成 `(a OR <占位> OR c)` 或三条件。
+     * `eq(a).or().eq(bad).eq(c)`：D297（A6）后产出 `a AND c`——**仍不插占位条件**，也不产生任何
+     * Group（or() 已被丢失的那条条件消耗，不跨条件存续）。复位前的旧产物是 `(a OR c)`，即
+     * `a OR (bad AND c)` 的真超集（写族 = 多删多改）。
      */
     @Test
-    fun `V11_失败条件不插入占位_条件条数与分组不变`() {
+    fun `V11_失败条件不插入占位_复位后只剩真实条件`() {
         val statement = parse(
             eqCall("status", "1"),
             WrapperCall("or", emptyList()),
             WrapperCall("eq", listOf(opaque("badCol"), lit("x"))),
             eqCall("status", "2"),
         )
-        assertEquals("只应有两个真实条件（包在 OR 组里）", 1, statement.conditions.size)
-        val group = statement.conditions[0] as Condition.Group
-        assertEquals(Connector.OR, group.connector)
-        assertEquals("组内只有两个真实子条件，没有占位节点", 2, group.children.size)
+        assertEquals("只应有两个真实条件（不组成 OR 组）", 2, statement.conditions.size)
+        assertTrue("不得插入占位节点（Raw/Group）", statement.conditions.all { it is Condition.Simple })
+        assertEquals("失败的那条仍要留痕（D299：带实参摘要）", listOf("eq(badCol, x)"), statement.unknownMethods)
     }
 
     // ==================================================================
     // 与既有留痕同池、去重、不误伤
     // ==================================================================
 
+    /**
+     * D299 改变了这里的期望：旧断言是 `listOf("eq", "groupBy", "isNull")`——两条不同的 `eq`
+     * 被合并成一条，正是本任务要消灭的「假消失」。新粒度下两个 `eq`（实参不同）各留一条。
+     */
     @Test
-    fun `A_条件族与结构分支留痕同池去重`() {
+    fun `A_条件族与结构分支同池_不同实参各自留痕`() {
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("eq", listOf(opaque("bad1"), lit("x"))),
@@ -566,7 +572,11 @@ class ConditionNullSemanticsTest {
             WrapperCall("groupBy", listOf(opaque("colVar"))),
             WrapperCall("isNull", listOf(opaque("bad3"))),
         )
-        assertEquals("按出现顺序去重（eq 两条只留一条）", listOf("eq", "groupBy", "isNull"), statement.unknownMethods)
+        assertEquals(
+            "按出现顺序、带实参摘要区分两处 eq（旧行为 eq 两条只留一条）",
+            listOf("eq(bad1, x)", "eq(bad2, y)", "groupBy(colVar)", "isNull(bad3)"),
+            statement.unknownMethods,
+        )
     }
 
     @Test
@@ -597,6 +607,6 @@ class ConditionNullSemanticsTest {
             table,
             null,
         )
-        assertEquals("DELETE 上唯一条件失败必须留痕（否则只有 BlockAttack 归因错）", listOf("eq"), statement.unknownMethods)
+        assertEquals("DELETE 上唯一条件失败必须留痕（否则只有 BlockAttack 归因错；D299：带实参摘要）", listOf("eq(badCol, x)"), statement.unknownMethods)
     }
 }

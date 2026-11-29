@@ -530,15 +530,20 @@ class QueryWrapperParserTest {
         // 未知方法不抛异常且不影响后续条件
         assertEquals(1, statement.conditions.size)
         // D264 修5：契约保持不变（不改条件条数），但未知方法名必须**可见**——面板据此渲染红字
-        assertEquals(listOf("someUnknownMethod"), statement.unknownMethods)
+        // D299：可见性粒度 = 方法名 + 实参摘要（旧期望 `listOf("someUnknownMethod")`）
+        assertEquals(listOf("someUnknownMethod(x)"), statement.unknownMethods)
     }
 
     /**
-     * D264 修5：未知方法名按出现顺序去重收集，且**不影响**条件条数（只加可见性，不改语义）。
+     * D264 修5：未知方法名按出现顺序收集，且**不影响**条件条数（只加可见性，不改语义）。
      * 自研 wrapper 的语义化链方法（`statusEq`）就落在这里：收集层能过、解析层不认。
+     *
+     * D299 改变了去重粒度：旧断言 `listOf("statusEq", "byKeyword")` 把两次**实参不同**的
+     * `statusEq` 合并成一条——那两处是两处不同的丢失。现在按「方法 + 实参原文」去重，
+     * 完全相同才合并（本用例的两条 statusEq 实参分别为 1 / 2，故各留一条）。
      */
     @Test
-    fun `修5_未知方法名去重收集且不改条件条数`() {
+    fun `修5_未知方法名按实参摘要收集且不改条件条数`() {
         val chain = WrapperChain(
             WrapperType.LAMBDA_QUERY,
             "DeviceInfoEntity",
@@ -552,8 +557,8 @@ class QueryWrapperParserTest {
         val statement = parser.parse(chain)
         assertEquals("条件条数不得因可见性改造而变（只收 eq）", 1, statement.conditions.size)
         assertEquals(
-            "未知方法名按源码顺序去重",
-            listOf("statusEq", "byKeyword"),
+            "未知方法按源码顺序、带实参摘要（D299；旧期望 statusEq/byKeyword 各合并一条）",
+            listOf("statusEq(1)", "statusEq(2)", "byKeyword(abc)"),
             statement.unknownMethods,
         )
     }

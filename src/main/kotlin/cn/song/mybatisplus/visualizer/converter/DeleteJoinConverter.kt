@@ -68,14 +68,26 @@ object DeleteJoinConverter : WrapperConverter {
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
         val conditions = parsed.conditions
 
+        // D297：非 limit 尾缀（`last("AND version = 1")`）透传——MP 的 DELETE 模板同样拼
+        // LAST_SQL_SEGMENT（AbstractMethod.java:249）。尾缀既然渲染出来了，解析期那条
+        // 「last 无法解析」的红字是假警报，滤掉（joinFailures 的归因保留）。
+        val tail = rawTailFragment(chain)
+
         return DeleteStatement(
             table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins,
             // D287 同族：`last("LIMIT n")` 的解析产物同样必须带出——与 [LambdaDeleteConverter]
             // 同一缺陷形态（解析成功却被整段丢弃，预览产出无 LIMIT 的联表 DELETE）。
             limit = parsed.limit,
+            rawTail = tail?.text,
+            rawTailParams = tail?.params.orEmpty(),
             // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
             // D285：join 解析失败也进同一池（少一张表的 DELETE 命中行数完全不可预期）
-            unknownMethods = parsed.unknownMethods + joinFailures,
+            unknownMethods = if (tail != null) {
+                // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 [isRawTailLabel]
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) } + joinFailures
+            } else {
+                parsed.unknownMethods + joinFailures
+            },
         )
     }
 

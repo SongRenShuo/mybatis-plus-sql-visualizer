@@ -325,6 +325,17 @@ object SqlGenerator {
             sb.append(nl).append(renderJoin(join, compact, paramSink, hintSink, enabledConditionIds, dialect))
         }
         appendWhere(sb, statement.conditions, nl, compact, paramSink, hintSink, enabledConditionIds, statement.table, dialect)
+        // D297：非 limit 尾缀（`last("AND version = 1")`）原样追加到 WHERE 之后——MP 的 DELETE 模板
+        // 同样拼 LAST_SQL_SEGMENT（AbstractMethod.java:249），此前删除族只留红字、尾缀整条不渲染
+        // （预览显示删得更多）。与 limit 互斥：末条 last 为 limit 形态时 rawTail 为 null。
+        statement.rawTail?.let {
+            // T-UpdateSetSqlConcat 同款：尾缀片段里的 `?` 按序登记来源（与文本顺序一致——WHERE 之后）
+            statement.rawTailParams.forEach { source ->
+                paramSink?.add(source)
+                hintSink?.add(ParamHint(quote = null))
+            }
+            sb.append(nl).append(it)
+        }
         statement.limit?.takeIf { dialect.supportsDeleteLimit }?.let { limit ->
             sb.append(nl).append(dialect.renderLimit(limit))
         }

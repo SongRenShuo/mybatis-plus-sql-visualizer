@@ -54,7 +54,8 @@ class UnknownMethodsParseFailureTest {
             eqCall("id", "1"),
             WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND flag = 1")))),
         )
-        assertEquals(listOf("last"), statement.unknownMethods)
+        // D299：留痕粒度 = 方法名 + 实参摘要（旧期望 `listOf("last")`）
+        assertEquals(listOf("last(AND flag = 1)"), statement.unknownMethods)
         // 渲染行为不变（既有契约）
         val sql = SqlGenerator.generate(statement)
         assertTrue("条件应保留：$sql", sql.contains("id = 1"))
@@ -97,7 +98,8 @@ class UnknownMethodsParseFailureTest {
             eqCall("id", "1"),
             WrapperCall("having", listOf(WrapperArg.ValueArg(SqlValue.Placeholder("someVar")))),
         )
-        assertEquals(listOf("having"), statement.unknownMethods)
+        // D299：带实参摘要（旧期望 `listOf("having")`）
+        assertEquals(listOf("having(someVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -106,7 +108,8 @@ class UnknownMethodsParseFailureTest {
             eqCall("id", "1"),
             WrapperCall("having", listOf(WrapperArg.ValueArg(SqlValue.Literal("   ")))),
         )
-        assertEquals(listOf("having"), statement.unknownMethods)
+        // D299：带实参摘要（旧期望 `listOf("having")`）；空白实参原样保留在摘要里
+        assertEquals(listOf("having(   )"), statement.unknownMethods)
     }
 
     @Test
@@ -133,7 +136,8 @@ class UnknownMethodsParseFailureTest {
             eqCall("id", "1"),
             WrapperCall("orderByStr", listOf(WrapperArg.ValueArg(SqlValue.Placeholder("sortVar")))),
         )
-        assertEquals(listOf("orderByStr"), statement.unknownMethods)
+        // D299：带实参摘要（旧期望 `listOf("orderByStr")`）
+        assertEquals(listOf("orderByStr(sortVar)"), statement.unknownMethods)
         assertTrue("不得凭空产出 ORDER BY：${SqlGenerator.generate(statement)}", !SqlGenerator.generate(statement).contains("ORDER BY"))
     }
 
@@ -161,7 +165,7 @@ class UnknownMethodsParseFailureTest {
         val sql = SqlGenerator.generate(statement)
         assertTrue("条件应保留", sql.contains("WHERE id = 1"))
         assertTrue("非法 limit 不输出", !sql.contains("LIMIT"))
-        assertEquals("只有非 limit 的那条留痕", listOf("last"), statement.unknownMethods)
+        assertEquals("只有非 limit 的那条留痕（D299：带实参摘要）", listOf("last(order by name)"), statement.unknownMethods)
     }
 
     /** 空语义分支不得被误当成失败（`select()` 无参、`in()` 空集合保持零留痕）。 */
@@ -179,13 +183,33 @@ class UnknownMethodsParseFailureTest {
         )
     }
 
-    /** last 留痕与 else 分支留痕同池去重（同一方法名不重复出现）。 */
+    /**
+     * D299 推翻的旧契约：同一个方法名多次失败只留一条。
+     *
+     * 旧粒度按**方法名**去重，两条实参不同的 `last(...)` 被合并成一条，改掉一条后红字消失、
+     * 另一条仍丢却不再提示。新契约是「方法 + 实参原文」相同才合并——本用例改为钉住这一点，
+     * 与 [未知方法_同一实参重复失败只留一条] 成对（不同实参 → 两条；相同实参 → 一条）。
+     */
     @Test
-    fun `缺口E_同一方法名多次失败只留一条`() {
+    fun `缺口E_同一方法名不同实参各留一条`() {
         val statement = parse(
             WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND a = 1")))),
             WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND b = 2")))),
         )
-        assertEquals(listOf("last"), statement.unknownMethods)
+        assertEquals(
+            "两处丢失不同实参 → 必须是两条可区分标签（旧行为只留一条 `last`）",
+            listOf("last(AND a = 1)", "last(AND b = 2)"),
+            statement.unknownMethods,
+        )
+    }
+
+    /** D299：方法 + 实参原文**完全相同**的两次失败仍只留一条（降噪语义保留）。 */
+    @Test
+    fun `未知方法_同一实参重复失败只留一条`() {
+        val statement = parse(
+            WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND a = 1")))),
+            WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND a = 1")))),
+        )
+        assertEquals(listOf("last(AND a = 1)"), statement.unknownMethods)
     }
 }
