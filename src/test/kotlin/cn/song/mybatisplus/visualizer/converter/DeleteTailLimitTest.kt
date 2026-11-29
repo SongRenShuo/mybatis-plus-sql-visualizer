@@ -97,7 +97,7 @@ class DeleteTailLimitTest {
     @Test
     fun `D287_非limit尾缀留痕且不产出LIMIT`() {
         val statement = deleteStatement(eqCall("id", "1"), lastCall("AND flag = 1"))
-        assertEquals("非 limit 尾缀必须留痕（D278 缺口 E 已覆盖删除族）", listOf("last"), statement.unknownMethods)
+        assertEquals("非 limit 尾缀必须留痕（D278 缺口 E 已覆盖删除族；D299：带实参摘要）", listOf("last(AND flag = 1)"), statement.unknownMethods)
         val sql = SqlGenerator.generate(statement, compact = true, dialect = MySqlDialect)
         assertTrue("非法尾缀不得拼进 SQL：$sql", !sql.contains("flag"))
         assertTrue("不产出 LIMIT：$sql", !sql.contains("LIMIT"))

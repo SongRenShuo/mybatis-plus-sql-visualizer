@@ -81,8 +81,8 @@ class QueryWrapperParserSubQueryUnknownSinkTest {
         )
         val statement = QueryWrapperParser(mainTable).parse(chain)
         assertEquals(
-            "父 A + 子 B 都要在（顺序按出现先后）",
-            listOf("statusEq", "byKeyword"),
+            "父 A + 子 B 都要在（顺序按出现先后；D299：带实参摘要）",
+            listOf("statusEq(x)", "byKeyword(x)"),
             statement.unknownMethods,
         )
     }
@@ -95,7 +95,7 @@ class QueryWrapperParserSubQueryUnknownSinkTest {
             listOf(subQueryInCall(listOf(eqCall("order_id", "1001"), unknownCall("byKeyword")))),
         )
         val statement = QueryWrapperParser(mainTable).parse(chain)
-        assertEquals(listOf("byKeyword"), statement.unknownMethods)
+        assertEquals(listOf("byKeyword(x)"), statement.unknownMethods)
     }
 
     /** 子查询条件本身照常渲染（可见性改造不得动 SQL 产物）。 */

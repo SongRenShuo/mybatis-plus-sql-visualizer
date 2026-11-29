@@ -82,10 +82,14 @@ class SweepInteractionProbeTest {
             table,
         ) as cn.song.mybatisplus.visualizer.model.SelectStatement
 
-        assertEquals("fullJoin 有实现，不该进 unknownMethods", false, statement.unknownMethods.contains("fullJoin"))
+        assertEquals(
+            "fullJoin 有实现，不该进 unknownMethods",
+            false,
+            statement.unknownMethods.any { it.startsWith("fullJoin(") },
+        )
         assertTrue(
-            "groupBy 零产出必须留痕（D286），实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("groupBy"),
+            "groupBy 零产出必须留痕（D286；D299：标签形如 groupBy(…)），实际=${statement.unknownMethods}",
+            statement.unknownMethods.any { it.startsWith("groupBy(") },
         )
         assertEquals("join 仍产出", 1, statement.joins.size)
     }
@@ -111,8 +115,8 @@ class SweepInteractionProbeTest {
             statement.unknownMethods.any { it.startsWith("leftJoin(") },
         )
         assertTrue(
-            "orderByAsc 零产出必须留痕，实际=${statement.unknownMethods}",
-            statement.unknownMethods.contains("orderByAsc"),
+            "orderByAsc 零产出必须留痕（D299：标签形如 orderByAsc(…)），实际=${statement.unknownMethods}",
+            statement.unknownMethods.any { it.startsWith("orderByAsc(") },
         )
         assertEquals(
             "同池去重：同名字不重复出现，实际=${statement.unknownMethods}",

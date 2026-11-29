@@ -65,7 +65,7 @@ class UnknownMethodsStructuralBranchTest {
     @Test
     fun `缺口E_groupBy零产出留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("groupBy", listOf(opaqueArg("colVar"))))
-        assertEquals("GROUP BY 整条丢，必须留痕", listOf("groupBy"), statement.unknownMethods)
+        assertEquals("GROUP BY 整条丢，必须留痕（D299：带实参摘要）", listOf("groupBy(colVar)"), statement.unknownMethods)
         assertTrue(
             "不得凭空产出 GROUP BY：${SqlGenerator.generate(statement)}",
             !SqlGenerator.generate(statement).contains("GROUP BY"),
@@ -83,7 +83,7 @@ class UnknownMethodsStructuralBranchTest {
     @Test
     fun `缺口E_groupByStr零产出留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("groupByStr", listOf(opaqueArg("sortVar"))))
-        assertEquals(listOf("groupByStr"), statement.unknownMethods)
+        assertEquals(listOf("groupByStr(sortVar)"), statement.unknownMethods)
         assertTrue(!SqlGenerator.generate(statement).contains("GROUP BY"))
     }
 
@@ -101,14 +101,14 @@ class UnknownMethodsStructuralBranchTest {
     @Test
     fun `缺口E_orderByAsc零产出留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("orderByAsc", listOf(opaqueArg("sortVar"))))
-        assertEquals("排序整条丢，必须留痕", listOf("orderByAsc"), statement.unknownMethods)
+        assertEquals("排序整条丢，必须留痕（D299：带实参摘要）", listOf("orderByAsc(sortVar)"), statement.unknownMethods)
         assertTrue("不得凭空产出 ORDER BY", !SqlGenerator.generate(statement).contains("ORDER BY"))
     }
 
     @Test
     fun `缺口E_orderByDesc零产出留痕`() {
         val statement = parse(eqCall("id", "1"), WrapperCall("orderByDesc", listOf(opaqueArg("sortVar"))))
-        assertEquals(listOf("orderByDesc"), statement.unknownMethods)
+        assertEquals(listOf("orderByDesc(sortVar)"), statement.unknownMethods)
         assertTrue(!SqlGenerator.generate(statement).contains("ORDER BY"))
     }
 
@@ -122,7 +122,7 @@ class UnknownMethodsStructuralBranchTest {
                 WrapperArg.ValueArg(SqlValue.Placeholder("sortVar")),
             )),
         )
-        assertEquals(listOf("orderBy"), statement.unknownMethods)
+        assertEquals(listOf("orderBy(true, sortVar)"), statement.unknownMethods)
         assertTrue(!SqlGenerator.generate(statement).contains("ORDER BY"))
     }
 
@@ -168,7 +168,7 @@ class UnknownMethodsStructuralBranchTest {
                 opaqueArg("colVar"),
             )),
         )
-        assertEquals(listOf("orderByAsc"), statement.unknownMethods)
+        assertEquals(listOf("orderByAsc(st, colVar)"), statement.unknownMethods)
         assertTrue(!SqlGenerator.generate(statement).contains("ORDER BY"))
     }
 
@@ -181,7 +181,7 @@ class UnknownMethodsStructuralBranchTest {
         val names = listOf("selectMax", "selectSum", "selectMin", "selectAvg", "selectLen", "selectCount")
         names.forEach { name ->
             val statement = parse(eqCall("id", "1"), WrapperCall(name, listOf(opaqueArg("colVar"))))
-            assertEquals("$name 聚合列丢必须留痕", listOf(name), statement.unknownMethods)
+            assertEquals("$name 聚合列丢必须留痕（D299：带实参摘要）", listOf("$name(colVar)"), statement.unknownMethods)
             assertTrue(
                 "$name 不得凭空产出聚合列：${SqlGenerator.generate(statement)}",
                 !SqlGenerator.generate(statement).contains("("),
@@ -211,7 +211,7 @@ class UnknownMethodsStructuralBranchTest {
                 opaqueArg("funcVar"),
             )),
         )
-        assertEquals(listOf("selectFunc"), statement.unknownMethods)
+        assertEquals(listOf("selectFunc(COUNT(%s), funcVar)"), statement.unknownMethods)
     }
 
     @Test
@@ -224,7 +224,7 @@ class UnknownMethodsStructuralBranchTest {
                 WrapperArg.ValueArg(SqlValue.Literal("x")),
             )),
         )
-        assertEquals(listOf("selectFunc"), statement.unknownMethods)
+        assertEquals(listOf("selectFunc(DefaultFuncEnum.UNKNOWN_FUNC, …, x)"), statement.unknownMethods)
     }
 
     @Test
@@ -237,7 +237,7 @@ class UnknownMethodsStructuralBranchTest {
                 WrapperArg.ValueArg(SqlValue.Literal("c")),
             )),
         )
-        assertEquals(listOf("selectFunc"), statement.unknownMethods)
+        assertEquals(listOf("selectFunc(CONCAT(%s, %s), …, c)"), statement.unknownMethods)
         assertTrue(!SqlGenerator.generate(statement).contains("LENGTH("))
     }
 
@@ -318,15 +318,34 @@ class UnknownMethodsStructuralBranchTest {
     // 与既有留痕同池、去重、不误伤其他分支
     // ==================================================================
 
+    /**
+     * D299 改变了这里的期望：旧断言是 `listOf("groupBy", "orderByAsc")`——两对方法名各合并成一条，
+     * 正是「假消失」的形态。新粒度下实参不同即不同丢失，四条各留一条、按出现顺序。
+     * 「完全相同才合并」由 [缺口E_结构分支同一实参重复失败只留一条] 钉住。
+     */
     @Test
-    fun `缺口E_结构分支与既有留痕同池去重`() {
+    fun `缺口E_结构分支不同实参各自留痕`() {
         val statement = parse(
             WrapperCall("groupBy", listOf(opaqueArg("a"))),
             WrapperCall("groupBy", listOf(opaqueArg("b"))),
             WrapperCall("orderByAsc", listOf(opaqueArg("c"))),
             WrapperCall("orderByAsc", listOf(opaqueArg("d"))),
         )
-        assertEquals(listOf("groupBy", "orderByAsc"), statement.unknownMethods)
+        assertEquals(
+            listOf("groupBy(a)", "groupBy(b)", "orderByAsc(c)", "orderByAsc(d)"),
+            statement.unknownMethods,
+        )
+    }
+
+    /** D299：方法 + 实参原文完全相同的重复失败仍只留一条（降噪语义保留）。 */
+    @Test
+    fun `缺口E_结构分支同一实参重复失败只留一条`() {
+        val statement = parse(
+            WrapperCall("groupBy", listOf(opaqueArg("a"))),
+            WrapperCall("groupBy", listOf(opaqueArg("a"))),
+            WrapperCall("orderByAsc", listOf(opaqueArg("c"))),
+        )
+        assertEquals(listOf("groupBy(a)", "orderByAsc(c)"), statement.unknownMethods)
     }
 
     @Test
@@ -337,7 +356,10 @@ class UnknownMethodsStructuralBranchTest {
             WrapperCall("last", listOf(WrapperArg.ValueArg(SqlValue.Literal("AND flag = 1")))),
             WrapperCall("having", listOf(opaqueArg("h"))),
         )
-        assertEquals(listOf("groupBy", "last", "having"), statement.unknownMethods)
+        assertEquals(
+            listOf("groupBy(a)", "last(AND flag = 1)", "having(h)"),
+            statement.unknownMethods,
+        )
     }
 
     /** 全部结构方法都正常时清单为空（不得把正常预览变告警）。 */

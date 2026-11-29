@@ -87,8 +87,8 @@ class ConditionDropRefusalGateTest : BasePlatformTestCase() {
         val warning = result.warning
         assertNotNull("拒绝产出必须给明确原因", warning)
         assertTrue(
-            "拒绝理由要点名失败的链方法 `eq`（区分「没写条件」与「写了但解析不出」）：$warning",
-            warning!!.contains("`eq`"),
+            "拒绝理由要点名失败的链方法（D299：标签形如 `eq(…)`，区分「没写条件」与「写了但解析不出」）：$warning",
+            warning!!.contains("`eq("),
         )
     }
 
@@ -124,7 +124,7 @@ class ConditionDropRefusalGateTest : BasePlatformTestCase() {
         assertTrue("有效条件要出现在 SQL 里：$sql", sql.contains("WHERE") && sql.contains("id = 1001"))
         val warning = result.warning
         assertNotNull("消失的那条条件必须可见（否则用户以为该过滤条件生效了）", warning)
-        assertTrue("红字要点名失败的链方法：$warning", warning!!.contains("`eq`"))
+        assertTrue("红字要点名失败的链方法（D299：标签形如 `eq(…)`）：$warning", warning!!.contains("`eq("))
     }
 
     /**

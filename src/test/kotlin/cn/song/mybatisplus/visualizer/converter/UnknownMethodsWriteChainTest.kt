@@ -66,7 +66,7 @@ class UnknownMethodsWriteChainTest {
         assertTrue("应是 UpdateStatement", statement is UpdateStatement)
         assertEquals(
             "未识别的 someCustomFilter 必须随 UPDATE 带出",
-            listOf("someCustomFilter"),
+            listOf("someCustomFilter(x)"),
             statement.unknownMethods,
         )
     }
@@ -80,7 +80,7 @@ class UnknownMethodsWriteChainTest {
         val statement = UpdateJoinConverter.convert(chain, table)
         assertEquals(
             "联表 UPDATE 同样要带出未识别方法",
-            listOf("someCustomFilter"),
+            listOf("someCustomFilter(x)"),
             statement.unknownMethods,
         )
     }
@@ -95,7 +95,7 @@ class UnknownMethodsWriteChainTest {
         assertTrue("应是 DeleteStatement", statement is DeleteStatement)
         assertEquals(
             "未识别的 someCustomFilter 必须随 DELETE 带出",
-            listOf("someCustomFilter"),
+            listOf("someCustomFilter(x)"),
             statement.unknownMethods,
         )
     }
@@ -109,7 +109,7 @@ class UnknownMethodsWriteChainTest {
         val statement = DeleteJoinConverter.convert(chain, table)
         assertEquals(
             "联表 DELETE 同样要带出未识别方法",
-            listOf("someCustomFilter"),
+            listOf("someCustomFilter(x)"),
             statement.unknownMethods,
         )
     }
