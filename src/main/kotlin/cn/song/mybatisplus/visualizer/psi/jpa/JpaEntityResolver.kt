@@ -355,7 +355,8 @@ class JpaEntityResolver {
             return listOf(
                 ColumnInfo(
                     fieldName = fieldName,
-                    columnName = NamingStrategy.toSnakeCase(fieldName),
+                    // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
+                    columnName = NamingStrategy.hibernateSnakeCase(fieldName),
                     isId = isPrimaryKey,
                     idTypeAuto = false,
                     fieldType = fallbackType,

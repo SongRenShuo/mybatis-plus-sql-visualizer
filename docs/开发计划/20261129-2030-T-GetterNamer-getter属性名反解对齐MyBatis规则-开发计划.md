@@ -165,17 +165,15 @@ fun getterToProperty(methodName: String): String? {
 | 3 | `psi/ExpressionEvaluator.kt:213` | `dto.getURL()` 求值为占位符字段名 | 已修 | 同规则内联 |
 | 4 | `xml/Ognl.kt:301-302`（`firstPropName`） | `_parameter.getURL()` → `_parameter.URL` 路径登记 | 已修 | 同规则内联；OGNL 的 getter 形态判定（前缀后首字符大写）保留 |
 | 5 | `xml/Ognl.kt:623-626`（`property` 求值分支） | `obj.getURL()` ≡ `obj.URL` | 已修 | 同上 |
-| 6 | `converter/jpa/JpaQueryEnhancer.kt:363-364` | 接口投影 getter → 属性名（展示文本） | 本轮不改 | JPA/Spring Data 属性名规则**未取证**，与 JavaBeans `PropertyNamer` 不同源，照搬有改错风险 |
-| 7 | `converter/jpa/QueryByExampleConverter.kt:386` | `probe.setURL(v)` → 字段名 → 经 `columnByField` 取列名 | 本轮不改，登记缺口 | 同上；精确匹配下确有同类漏命中，需先取证 |
-| 8 | `converter/jpa/PartTreeParser.kt:828`（`decamelize`） | 派生查询属性 token → 属性路径 | 本轮不改，登记缺口 | 同上（Spring Data 属性路径推导规则） |
+| 6 | `converter/jpa/JpaQueryEnhancer.kt:363-364` | 接口投影 getter → 属性名（展示文本） | 已修（第二轮，§11） | Spring Data 投影走 JavaBeans `PropertyDescriptor.getName()`，`getURL → URL`（`BeanUtils.findPropertyForMethod` 实证） |
+| 7 | `converter/jpa/QueryByExampleConverter.kt:386` | `probe.setURL(v)` → 字段名 → 经 `columnByField` 取列名 | 已修（第二轮，§11） | Spring 侧 QBE 直接枚举 metamodel attribute 名（`URL`），从不反推 setter；本仓反推须按 JavaBeans 规则 |
+| 8 | `converter/jpa/PartTreeParser.kt:828`（`decamelize`） | 派生查询属性 token → 属性路径 | 已修（第二轮，§11） | `Part.java` 用 `Introspector.decapitalize`，实跑 `findByURLPath` 命中 `URLPath` |
 | 9 | `psi/jpa/JpaMetadataReader.kt:437-438` | getter 名与字段名**忽略大小写**比对 | 天然正确 | `equals(fieldName, ignoreCase = true)`，`uRL` 能命中 `URL` |
 | 10 | `converter/DeleteJoinConverter.kt:118`、`converter/MpjLambdaConverter.kt` 多处、`converter/WrapperConverter.kt:409`、`psi/EntityResolver.kt:632`、`psi/jpa/JpaEntityResolver.kt`、`reverse/JavaCodeGenerator.kt` 多处 | **类名 → 变量/别名** | 必须不改 | 不同语义（别名命名惯例） |
 | 11 | `model/TableInfo.kt:134`、`psi/jpa/JpaMetadataReader.kt:753,773` | 属性段首字母**大写**（路径拼接） | 必须不改 | 反向操作 |
 | 12 | `psi/ColumnNameCalibrator.kt:296`、`xml/ibatis/IbatisProbe.kt:185` | 切词 / 属性 → getter 名反查 | 必须不改 | 与 getter 反解无关 |
 
-JPA 域 #6~#8 的后续取证要点（不在本轮）：取 Spring Data Commons `PropertyPath.from` 与
-`StringUtils.uncapitalize`，确认首段是否无条件小写——若确认，则 JPA 域现实现与上游同形，按
-「必须不改 + 理由」结案；Hibernate 隐含列名策略另按 `PhysicalNamingStrategy` 单独取证。
+JPA 域 #6~#8 已于第二轮取证并修复（§11）；同批把 JPA 域 12 处列名/表名兜底统一到 Hibernate 物理命名策略。
 
 ### 5.3 原稿保留的三条「不要动」
 
@@ -335,6 +333,102 @@ OgnlEvaluatorTest                  tests=20 skipped=0 failures=0 errors=0
 
 ### 10.3 未做与边界
 
-- JPA 域 3 处（§5.2 #6~#8）未改，取证要点见 §5.2 末段。
+- JPA 域 3 处（§5.2 #6~#8）在第二轮已修复，见 §11。
 - `Ognl` 的 getter 形态判定（`name[3].isUpperCase()`）保留：`getiPhone` 这类合法 getter 在 OGNL 侧仍按「非方法访问」处理，属既有边界，不在本轮语义纠正范围。
 - 全量 `testShards` / `verifyGate` 不在本地跑，交 CI（`push-test.yml`）。
+
+## 11 第二轮：JPA / Spring Data 域同类形态落地（2026-11-29）
+
+### 11.1 取证（子代理，三源交叉）
+
+版本：spring-data-commons 3.5.13 / 2.6.1（sources）、spring-beans 6.2.19（sources）、
+spring-data-jpa 2.6.1（sources）/ 3.2.12（jar）、hibernate-core 5.6.4 / 6.4.10 / 6.6.45 / 7.2.4
+（javap + 实跑）、spring-boot 2.6.3 / 3.5.13（sources）。本仓不依赖这两个库（JPA 域是纯 PSI + 注解解析），
+取证用途是对齐语义。
+
+| 面 | 真实口径 | 依据 |
+| --- | --- | --- |
+| 派生查询属性名 | `java.beans.Introspector.decapitalize`（第二字符大写保留） | `Part.java:81/291`；`PropertyPath.java:87-95`；实跑 `findByURLPath → URLPath` |
+| `PropertyPath` 首段 | 先 `Introspector.decapitalize`，查不到再 `StringUtils.uncapitalize` | `PropertyPath` 字节码两个 `invokestatic` 顺序；2.6 只有前者 |
+| QBE 属性名 | **不反解**，直接枚举 metamodel attribute 名（字段访问实体 = 字段名 `URL`） | `QueryByExamplePredicateBuilder.java:125-137`（2.6.1 源码 + 3.2.12 字节码） |
+| 接口投影属性名 | JavaBeans `PropertyDescriptor.getName()`（`getURL → URL`） | `Accessor.java:47/81`、`PropertyAccessingMethodInterceptor.java:73/87`、`DefaultProjectionInformation.java:161` |
+| 无注解列名 | `CamelCaseToUnderscoresNamingStrategy`：只在「小写+大写+小写」夹心处插下划线 | 5.6.4/6.4.10/6.6.45 字节码同构；4 版实跑 `URL → url`、`URLPath → urlpath`、`orderID → orderid` |
+
+### 11.2 改动
+
+新增 `NamingStrategy.decapitalize` / `setterToProperty` / `hibernateSnakeCase`；
+`getterToProperty` 内部改调 `decapitalize`（两条规则共用一份实现，
+`NamingStrategyTest.getterToProperty与decapitalize在剥前缀后等价` 钉住）。
+
+属性名三处（§5.2 #6~#8）：`JpaQueryEnhancer` 投影、`QueryByExampleConverter` QBE、
+`PartTreeParser.decamelize` 与 `splitNestedPath`。
+
+列名 / 表名兜底统一到 Hibernate 口径（12 处）：`JpaMetadataReader.columnValueOrSnake`、
+`embeddedFallbackColumnName` 两分支、`@JoinColumn` 推断三处、集合表名、集合元素表名；
+`JpaEntityResolver` 嵌入降级单列；`JpaQueryEnhancer.mapColumn`、`QueryByExampleConverter`、
+`SpecificationQueryConverter`、`CriteriaQueryConverter.resolveColumnName` 与 FK 推断、
+`DerivedQueryConverter.resolveColumn` / `resolveNestedColumn`、`JpaJoinOnResolver` 的 PK 列 / FK 列 / 目标表名。
+
+**不动的两处**：
+
+1. `NamingStrategy.toSnakeCase` 本身：MP 域口径（`StringUtils.camelToUnderline` 同形），与 Hibernate
+   不是同一规则，两域各用各的。
+2. `JpaEntityResolver.inferTableName`：受用户可见设置 `tableNameInference`（snake/camel）驱动，不是
+   Hibernate 隐式策略的模拟；类名含连续大写时仍给 `u_r_l_path`（如 `URLPath` 实体），可用 `@Table(name)`
+   显式纠正。登记为已知边界。
+
+### 11.3 行为变化与既有断言调整
+
+- `DerivedQueryConverterTest.非嵌入拼接路径_仍走snake兜底不误判`：期望从 `update_info_created_time_x`
+  改为 `update_info_created_timex`——Hibernate 的插下划线循环到 `len-2` 为止，末尾单大写字母不插。
+  这是口径变更的正确结果，不是回归。
+
+### 11.4 读数
+
+12 个 JPA 域定向类 + 3 个 MP 域回归类：
+
+```
+CriteriaQueryConverterTest         tests=32  fail=0
+DerivedQueryConverterTest          tests=57  fail=0
+DerivedQueryJoinConverterTest      tests=13  fail=0
+JpaJoinOnResolverTest              tests=14  fail=0
+PartTreeParserTest                 tests=114 fail=0
+JpaDemoEntityResolverAndCrudTest   tests=15  fail=0
+JpaDemoIntegrationTest             tests=22  fail=0
+EntityResolverEmbeddedTest         tests=4   fail=0
+SqlPreviewServiceJpaQueryDeepTest  tests=16  fail=0
+SqlPreviewServiceJpaQueryTest      tests=21  fail=0
+SqlPreviewServiceJpaTest           tests=10  fail=0
+NamingStrategyTest                 tests=10  fail=0
+WrapperLocatorTest                 tests=33  fail=0
+ExpressionEvaluatorGetterTest      tests=2   fail=0
+OgnlEvaluatorTest                  tests=20  fail=0
+```
+
+合计 15 类 / 383 例 / 0 失败（`BUILD SUCCESSFUL in 4m 20s`）。`testFast` 整桶
+464 类 / 5367 例 / 0 失败（13m16s）。
+
+反向验证（`decapitalize` 改回无条件小写 + `hibernateSnakeCase` 改回 `toSnakeCase`，跑
+`NamingStrategyTest` / `PartTreeParserTest` / `SqlPreviewServiceJpaQueryDeepTest`）：
+`140 tests completed, 8 failed`，8 条全是预期用例，摘录三条：
+
+```
+FAILED 连续大写缩写属性_保留原样
+  expected:<[U]RLPath> but was:<[u]RLPath>
+FAILED testQbeSetterAcronymMapsToAnnotatedColumn
+  WHERE 应命中 @Column 声明的列名: SELECT id, link FROM t_link WHERE u_r_l = 'https://x'
+FAILED testDerivedQueryAcronymFieldFallsBackToHibernateColumn
+  WHERE 应命中 Hibernate 列名 url: SELECT id, u_r_l FROM url_entity WHERE u_r_l = ?
+```
+
+另 5 条红：`JavaBeans decapitalize_连续大写保留` / `getter转属性名_连续大写缩写不动首字母`（MP 域既有用例，
+证明两条规则确实共用一份实现）/ `Hibernate物理命名策略_夹心才插下划线` / `setter转属性名` /
+`testProjectionNoteUsesJavaBeansPropertyForAcronymGetter`。
+
+### 11.5 已知边界
+
+- Hibernate 7.x 把断词判据放宽到数字（`user2Name → user2_name`），本仓按 5.6/6.x 口径（`user2name`）；
+  demo 语料是 Boot 2.6.3 + Hibernate 5.6.4。
+- `@Column(name=...)` 显式名不过物理策略（Spring/Hibernate 语义如此，本仓同样直接用注解值），本轮未单独取证。
+- 未在真实 Boot 应用里跑整机 sessionFactory 验证（只读取证边界）。
+

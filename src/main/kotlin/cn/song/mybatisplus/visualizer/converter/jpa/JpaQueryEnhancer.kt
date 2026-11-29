@@ -217,11 +217,11 @@ object JpaQueryEnhancer {
         }
     }.getOrNull()
 
-    /** 实体字段名 → 列名（表元数据匹配优先，T-Embedded 嵌入段驼峰拼接路径次之，驼峰转下划线兜底）。 */
+    /** 实体字段名 → 列名（表元数据匹配优先，T-Embedded 嵌入段驼峰拼接路径次之，Hibernate 物理策略兜底）。 */
     private fun mapColumn(fieldName: String, table: TableInfo?): String {
         val matched = table?.columnByField(fieldName)
             ?: table?.columnByEmbeddedPath(fieldName)
-        return matched?.columnName ?: NamingStrategy.toSnakeCase(fieldName)
+        return matched?.columnName ?: NamingStrategy.hibernateSnakeCase(fieldName)
     }
 
     // ------------------------------------------------------------------
@@ -357,14 +357,10 @@ object JpaQueryEnhancer {
             .filter { it.parameterList.parameters.isEmpty() }
             // java.lang.Object 公共方法（getClass 等）不视为投影属性
             .filter { it.containingClass?.qualifiedName != "java.lang.Object" }
-            .mapNotNull { m ->
-                val name = m.name
-                when {
-                    name.startsWith("get") && name.length > 3 -> name.removePrefix("get").replaceFirstChar { it.lowercaseChar() }
-                    name.startsWith("is") && name.length > 2 -> name.removePrefix("is").replaceFirstChar { it.lowercaseChar() }
-                    else -> null
-                }
-            }
+            // Spring Data 投影按 JavaBeans PropertyDescriptor 取属性名（`getURL → URL`，
+            // 经 `BeanUtils.findPropertyForMethod` / `getPropertyDescriptors`），与 MyBatis 的
+            // PropertyNamer 口径一致，共用 NamingStrategy.getterToProperty
+            .mapNotNull { m -> NamingStrategy.getterToProperty(m.name) }
             .distinct()
         if (properties.isEmpty()) return@runCatching null
         "接口投影 [${properties.joinToString(", ")}]：运行时按 getter 名映射列（AS 别名）；预览保持全列 SELECT 不收敛（文档化边界）"

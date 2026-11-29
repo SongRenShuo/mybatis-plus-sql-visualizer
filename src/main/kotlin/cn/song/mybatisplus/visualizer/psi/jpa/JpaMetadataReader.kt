@@ -391,7 +391,8 @@ internal object JpaMetadataReader {
 
     /**
      * 字段显式列名（M44 统一链）：jakarta/javax/relational/EQ @Column（name → value 兜底）→
-     * xbatis @TableField(value) → **同名 getter 上的 @Column（O-58/T-07）** → 驼峰转下划线。
+     * xbatis @TableField(value) → **同名 getter 上的 @Column（O-58/T-07）** →
+     * Hibernate 默认物理命名策略（[NamingStrategy.hibernateSnakeCase]）。
      */
     fun columnValueOrSnake(field: PsiField, fieldName: String): String {
         findFlex(field, FQN_COLUMN)?.let { column ->
@@ -404,7 +405,10 @@ internal object JpaMetadataReader {
         // 字段侧一个 @Column 都没有，此前静默回落 snake 盲猜（用户报障「字段命名不标准」的形态之一，
         // 但与命名策略猜错在现象上不可区分）。回退读同名 getter 的 @Column 即可救回真值。
         getterColumnNameOf(field)?.let { return it }
-        return NamingStrategy.toSnakeCase(fieldName)
+        // 兜底用 Hibernate 默认物理策略（Spring Boot 的 CamelCaseToUnderscoresNamingStrategy 同源）：
+        // 只在「小写+大写+小写」夹心处插下划线——`URL → url`、`URLPath → urlpath`、`orderID → orderid`，
+        // 与 MP 域的 [NamingStrategy.toSnakeCase]（`URL → u_r_l`）不是同一规则，别混用
+        return NamingStrategy.hibernateSnakeCase(fieldName)
     }
 
     /**
@@ -786,8 +790,8 @@ internal object JpaMetadataReader {
      *
      * COMPONENT_PATH 的形态与 Hibernate 一致：hibernate-core 5.6.4
      * `ImplicitNamingStrategyComponentPathImpl.transformAttributePath` 用**原始属性名**按 `_`
-     * 递归连接父路径，下划线化由 PhysicalNamingStrategy 完成；此处对连接后的整串做一次 snake 化，
-     * 结果等价（`toSnakeCase("qty_baseQty")` = `qty_base_qty`）。
+     * 递归连接父路径，下划线化由 PhysicalNamingStrategy 完成；此处对连接后的整串做一次物理命名策略
+     * snake 化，结果等价（`hibernateSnakeCase("qty_baseQty")` = `qty_base_qty`）。
      *
      * @param snakePathPrefix 自实体根起的嵌入段路径（原始字段名以 `_` 连接，含尾随 `_`；顶层为空串时无前缀）
      */
@@ -796,8 +800,8 @@ internal object JpaMetadataReader {
         fieldName: String,
         naming: EmbeddedColumnNaming,
     ): String = when (naming) {
-        EmbeddedColumnNaming.NONE -> NamingStrategy.toSnakeCase(fieldName)
-        EmbeddedColumnNaming.COMPONENT_PATH -> NamingStrategy.toSnakeCase(snakePathPrefix + fieldName)
+        EmbeddedColumnNaming.NONE -> NamingStrategy.hibernateSnakeCase(fieldName)
+        EmbeddedColumnNaming.COMPONENT_PATH -> NamingStrategy.hibernateSnakeCase(snakePathPrefix + fieldName)
     }
 
     // ------------------------------------------------------------------
@@ -819,7 +823,7 @@ internal object JpaMetadataReader {
         val direct = directAnnotations(field, "JoinColumn")
         if (direct.size > 1) return@runCatching direct.map { toJoinColumnRef(it, fieldName) }
         listOf(toJoinColumnRef(direct.firstOrNull(), fieldName))
-    }.getOrDefault(listOf(JoinColumnRef(name = NamingStrategy.toSnakeCase(fieldName) + "_id")))
+    }.getOrDefault(listOf(JoinColumnRef(name = NamingStrategy.hibernateSnakeCase(fieldName) + "_id")))
 
     /** 是否存在复合外键声明（@JoinColumns 容器或多个 @JoinColumn）——多列外键不落单列。 */
     fun hasCompositeJoinColumns(field: PsiField): Boolean {
@@ -828,9 +832,9 @@ internal object JpaMetadataReader {
     }
 
     private fun toJoinColumnRef(annotation: PsiAnnotation?, fieldName: String): JoinColumnRef {
-        if (annotation == null) return JoinColumnRef(name = NamingStrategy.toSnakeCase(fieldName) + "_id")
+        if (annotation == null) return JoinColumnRef(name = NamingStrategy.hibernateSnakeCase(fieldName) + "_id")
         return JoinColumnRef(
-            name = attrString(annotation, "name") ?: (NamingStrategy.toSnakeCase(fieldName) + "_id"),
+            name = attrString(annotation, "name") ?: (NamingStrategy.hibernateSnakeCase(fieldName) + "_id"),
             referencedColumnName = attrString(annotation, "referencedColumnName"),
             insertable = attrBoolean(annotation, "insertable") ?: true,
             updatable = attrBoolean(annotation, "updatable") ?: true,
@@ -867,7 +871,7 @@ internal object JpaMetadataReader {
         if (kind == CollectionKind.ELEMENT_COLLECTION) {
             val collectionTable = findFlex(field, FQN_COLLECTION_TABLE)
             val tableName = collectionTable?.let { attrString(it, "name") }
-                ?: (entityTableName + "_" + NamingStrategy.toSnakeCase(fieldName))
+                ?: (entityTableName + "_" + NamingStrategy.hibernateSnakeCase(fieldName))
             val joinColumns = collectionTable
                 ?.let { attrAnnotationArray(it, "joinColumns") }
                 ?.map { toJoinColumnRef(it, fieldName) }
@@ -937,6 +941,7 @@ internal object JpaMetadataReader {
         if (elementClass != null) return targetTableNameOf(elementClass)
         val text = runCatching { field.type.canonicalText }.getOrNull() ?: return null
         val elementText = text.substringAfter('<', "").substringBefore('>', "").substringAfterLast('.')
-        return elementText.takeIf { it.isNotBlank() }?.let { NamingStrategy.toSnakeCase(it) }
+        return elementText.takeIf { it.isNotBlank() }
+            ?.let { NamingStrategy.hibernateSnakeCase(it) }
     }
 }
