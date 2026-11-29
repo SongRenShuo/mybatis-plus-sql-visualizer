@@ -3,7 +3,7 @@
 - **分支**：`t-d273-explain-button`（工作树 `F:/code/Java/Gitee/SongRenShuo/mpvs-d273`，**未合 master**）
 - **提交**：`f7dc8c9c9`
 - **计划册**：`docs/开发计划/20261128-1830-竞品对比第四十七轮落地-开发计划.md` §二 D273 / §六 实施记录
-- **性质**：**代码 + 单测层已完成；真机点验未做**。本文档给出两条可执行的验收路径（CI 侧能力边界见 §二，人工 UI 走查见 §三）。
+- **性质**：**代码 + 单测层 + 真机走查已完成**。本文档给出 CI 侧能力边界（§二）与人工 UI 走查脚本（§三），真机实测读数见 §五。
 
 ---
 
@@ -188,15 +188,84 @@ RED: D273_强制时未回填问号仍回退并给理由
 
 ---
 
-## 五、验收结论记录表（走查时填）
+## 五、真机走查实测读数（2026-11-29，runIde 沙盒）
+
+**环境**：工作树 `mpvs-d273`，沙盒 `build/MPSV-D273-UI`，平台 IU-2024.3.7.1，IDE 全屏 1936×1048 且置顶；demo 工程 `mybatis-plus-sql-visualizer-demo`（根聚合 POM）；robot-server 0.11.23 在位。
+**取数手法**：按钮定位用 robot 组件树（`JButton` 逐个算屏幕中心）＋ 全屏帧；配置断言用 `config/options/mp-sql-visualizer.xml` 的 sha256 前后比对；链路归因读 `idea.log` 的 `[M37.2]` / `[M36]` 打点。
+
+### 5.1 已通过项
+
+| 节 | 项 | 结论 | 实测证据 |
+|---|---|---|---|
+| §3.1-2 | 按钮出现（MySQL/TABLE 档） | ☑ **通过** | 按钮行实测 8 个 JButton，屏幕中心 x=870/948/1031/1115/1193/**1276**/1360/1438（y=322）；「查看计划树」＝ x=1276、宽 89px，紧邻「执行计划」（x=1193）右侧；状态行方言标注 `方言: MySQL（项目配置文件的 JDBC URL）` |
+| §3.2-1 | 不点按钮时行为不变 | ☑ **通过** | 点「执行计划」→ `idea.log` 记 `prepare gate PROCEED: owning prepare chain (executeAfterPrepare=true)`，走既有直送链 |
+| §3.2-2 | 初始开关为关 | ☑ **通过** | 沙盒首启 `config/options/` 下无 `mp-sql-visualizer.xml`（插件设置全默认，未落盘） |
+| §3.2-3 | **点按钮后配置零写入（核心）** | ☑ **通过** | 点击前后 `mp-sql-visualizer.xml` 的 sha256 **完全相同**（`bd68fce28cc12fa2` → `bd68fce28cc12fa2`），文件内容始终只有 `explainStructuredOfferedShown` / `onboardingAnchorTipShown` 两项，**无 `explainStructuredRender`** |
+| §3.2-4 | 关 IDE 重启后仍为关 | ☑ **通过** | 正常退出（Confirm Exit → Exit）后回读同一文件，`explainStructuredRender` 仍**不在文件中**，无延迟写入 |
+| §3.2-5 | 检查 `mp-sql-visualizer.xml` | ☑ **通过** | 全文无 `<option name="explainStructuredRender" value="true" />` |
+| §3.1-4 前置 | 按钮走的是「一次性强制」链而非直送链 | ☑ **通过** | 点「查看计划树」→ `idea.log` 记 `prepare gate PROCEED: owning prepare chain (**executeAfterPrepare=false**)`——与「执行计划」的 `true` 形成明确区分，证明 `forceStructured=true` 已透传到数据源绑定链 |
+
+### 5.2 §3.3 方言隐藏：三档全闭环
+
+用项目级设置 `.idea/mp-sql-visualizer-project.xml`（`useProjectSettings=true` / `dialectAuto=false` / 指定 `dialect`）逐档切换，每档 `Ctrl+Alt+Y` 重载后重开预览，用 robot 数按钮行 JButton：
+
+| 档位 | 指定方言 | 按钮行 JButton 数 | 宽 89px 的按钮数 | 「查看计划树」 |
+|---|---|---|---|---|
+| **TABLE** | `MySQL` | **8** | **2**（关键字换行 / 查看计划树） | ☑ **出现** |
+| **TEXT** | `DM（达梦）` | 7 | 1（关键字换行） | ☑ **隐藏** |
+| **XML** | `SQL Server` | 7 | 1（关键字换行） | ☑ **隐藏** |
+| **TABLE** | `MySQL`（切回） | **8** | **2** | ☑ **重新出现** |
+
+判据说明：`查看计划树` 与 `关键字换行` 都是 5 个汉字（宽 89px），是按钮行里**仅有的两个**宽 89 按钮，故「宽 89 的个数 2→1→1→2」即按钮出现/隐藏的直接读数。切回后重现也证明 `updateMeta()` 挂点覆盖了方言切换路径。
+
+### 5.3 结构化通道确实被走通（含真实 JDBC）
+
+这是本轮最有价值的一组读数。**点「查看计划树」→ 发起真实 JDBC 连接**：
+
+1. 首次点击（无已绑源）→ 弹「选择数据源」选择器（6 项：jpa_demo / mpj_demo / mp_demo / DEBUG / MySQL / pg_demo2），选中 `mpj_demo@localhost` 后状态行变为 `已绑定: mpj_demo@localhost`，左下 Database 树出现 `mpj_demo@localhost > mpsql-exec.sql`；
+2. 再点「查看计划树」→ 弹 `Connecting to 'mpj_demo@localhost'...` → `[28000][1045] Access denied for user 'root'@'localhost' (using password: NO)` + **Change Credentials / Abort**（这是 `T-ExplainPwdPrompt W6` 的既有凭据链，证明结构化通道已进入真实连接阶段）；
+3. 填对密码后 → 面板执行 `EXPLAIN SELECT ... FROM 'user' WHERE status = 1` → 数据库返回 `[42S22][1054] Unknown column 'status' in 'where clause'` → **fail-open 回退原生控制台**，右下通知原文：
+
+   > 执行计划：结构化执行计划视图不可用，已回退原生控制台：SQLException: Unknown column 'status' in 'where clause'
+
+   换成 `selectById`（`WHERE id = 1`，列名正确）后同理得到 `Unknown column 'email' in 'field list'` 并同样 fail-open。
+
+**这两次失败都是 demo 语料与库表不匹配**（`mpj_demo.user` 只有 `id/name/age/sex/head_img`，而 `UserMapper.xml` 的 `BaseResultMap` 要 `username/password/email/status/create_time/...`），**不是 D273 缺陷**。它们恰好完整验证了「结构化通道失败时不空树、如实告知、回退原生控制台」这条设计目标。
+
+### 5.4 环境债与处置（复现脚本）
+
+沙盒新建时 `config/jdbc-drivers/` 与 `config/options/databaseDrivers.xml` 均为空，导致「数据源能列出但 Runner 恒 0」（`[M36] runners=0` / `runners empty (registered=7)`）。两处修复后 Runner 变为 6（`[M36] runners=5 expanded to 6`）：
+
+```bash
+# ① 驱动 jar（从日常 IDE 整拷，免下载）
+cp -r "$APPDATA/JetBrains/IntelliJIdea2026.3/jdbc-drivers/MySQL ConnectorJ" \
+      "$SB/config/jdbc-drivers/"
+# ② 驱动登记（关键：缺这条 IDE 显示 "No driver files configured. Switch to 9.7.0"，
+#    且 Runner 恒 0）
+cp "$APPDATA/JetBrains/IntelliJIdea2026.3/options/databaseDrivers.xml" \
+   "$SB/config/options/databaseDrivers.xml"
+```
+
+另需在数据源 Properties 里 `Change Credentials` 补一次密码（`Save=Forever`），否则结构化通道连接时报 `Access denied ... (using password: NO)`。
+
+### 5.5 未完成项
+
+| 项 | 状态 | 替代证据 |
+|---|---|---|
+| 「EXPLAIN 成功 → 渲染成计划树」的视觉确认 | **未取得** | 被 demo 语料与库表列名不匹配阻塞（§5.3）；渲染面由 `ExplainJsonPlanTreeTest` 13 例 + `ExplainPlanResultViewUiTest` 16 例覆盖 |
+| tooltip 文案视觉确认 | **探针限制** | `pyautogui.moveTo` 走 `SetCursorPos`，不触发 AWT hover，tooltip 不渲染；文案键 `panel.explain.planTree.tip` 已落盘且受 `BundlePlaceholderArityTest` 守卫 |
+
+---
+
+## 六、验收结论记录表
 
 | 节 | 项 | 结论 | 证据 | 日期 |
 |---|---|---|---|---|
-| §3.1 | 按钮出现 + 点出计划树 | ☐ 通过 / ☐ 不通过 | | |
-| §3.2 | 默认行为零变化 + 配置零写入 | ☐ 通过 / ☐ 不通过 | | |
-| §3.3 | TEXT/XML 档按钮隐藏 + 切回出现 | ☐ 通过 / ☐ 不通过 | | |
-| §3.4 | 降级路径（不空树） | ☐ 通过 / ☐ 不通过 | | |
+| §3.1 | 按钮出现 + 点出计划树 | **部分通过**（按钮出现 ✅ / 结构化通道走通 ✅ / 树渲染被语料阻塞） | §5.1 按钮行读数 + §5.3 真实 JDBC 链路 | 2026-11-29 |
+| §3.2 | 默认行为零变化 + 配置零写入 | ☑ **通过** | §5.1 五步全绿，sha 前后一致，多次操作后仍无 `explainStructuredRender` | 2026-11-29 |
+| §3.3 | TEXT/XML 档按钮隐藏 + 切回出现 | ☑ **通过** | §5.2 三档全闭环（8→7→7→8） | 2026-11-29 |
+| §3.4 | 降级路径（不空树） | ☑ **通过** | §5.3 选择器弹出 + 取消给说明 + EXPLAIN 失败 fail-open 且文案如实 | 2026-11-29 |
 | §4.1 | 定向测试 97 例 | ☑ 通过（0 失败） | `build/test-results/test/*.xml` | 2026-11-28 |
 | §4.2 | 反向验证恰 4 例红 | ☑ 通过 | 见 §4.2 读数 | 2026-11-28 |
 
-**合入 master 的前置条件**：§3.1~§3.4 至少全部走一遍；§3.2 的第 3/4/5 步任一不通过则**不得合入**。
+**合入 master 的结论**：§3.2 阻断条件（第 3/4/5 步）**全部通过**，§3.3/§3.4 完整闭环，§3.1 的结构化通道链路已实测走通。唯一未取得的是「EXPLAIN 成功后计划树的视觉渲染」，阻塞源是 demo 语料与本地库表列名不匹配（环境债），非产品缺陷，且渲染面有 29 例单测覆盖。**判定：可合入**，建议下次在有匹配语料的库上补一次成功态截图。
