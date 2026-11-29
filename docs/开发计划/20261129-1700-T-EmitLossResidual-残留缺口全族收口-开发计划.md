@@ -341,16 +341,59 @@ A1/A2/A5 由主控实测，见 §1.1 / §1.2 / §1.5。
 
 ## 四、实施记录
 
-### 4.1 D297（`e1f80a303` + 剥离 `6a64c8d54`）
+### 4.1 D295（`5baf6422b` + `164b78330` + merge `dc94f6e6d`）
+
+**方案落点与 §1.7 的假设不同（实测推翻）**：§1.7 说「三家 Preview 没有 `SqlStatement`」——
+实际 `EqPreview.statement` / `QdPreview.statement` 是可空字段、`MdsPreview.statement` 非空，
+null 只出现在 INSERT（走 BatchModel）。**所以模型零改动、UI 零改动**：水管收在三家 converter 内部，
+`convertOtherOrm` 一行未改。
+
+新增 `converter/UnknownMethodsWarning.kt`（唯一文案产地，`buildWarning` 与三家同源，L117）：
+`unknownMethodsWarning` / `unparsedSetsWarning` / `conditionlessUnknownsRefusal` /
+`shouldRefuseConditionless` / `mergedChainWarning`。`buildWarning`（`SqlPreviewService.kt:1901/1908`）
+改为调前两个纯函数（输出逐字不变）。
+
+**守卫口径**：`shouldRefuseConditionless` = `conditions.isEmpty() && unknownMethods.isNotEmpty()`，
+与 wrapper 路径同判据；**只收条件来源**（`where` 段零产出、`whereObject` 等式），
+结构段不进 `unknownMethods`——否则「零 WHERE 的合法聚合/联表查询」会被误拒。
+
+**8 条真实 PSI 用例改前 6 红 → 改后 0 红**；含既有回归 64 条 0 失败。反向验证两组独立
+（只摘守卫 → 3 条拒绝用例红、3 条警示用例仍绿；只摘 warning 合并 → 反之），互不依赖。
+
+**登记待办**：①`docs/架构设计/其他ORM官方API覆盖矩阵.md` §4 把 `whereObject(dto)` 标 ✅ EQ5，
+而 `EasyQueryConverter` 段分派里从来没有该分支——矩阵与代码不一致，随 D300 回填；
+②EQ `where(o -> {})`（空 lambda）会被判成「条件段零产出」，罕见但存在。
+
+### 4.2 D296（`9e0b5bc14` + `e20c20cf2`）
+
+`ArgResolver.toWrapperCall` 改为「每表达式返回若干实参 + flatten」，仅对 4 个 Str 族方法名启用集合展开；
+`QueryWrapperParser` 新增 `strFamilyCall`（剥 `condition` 前缀、按签名取 `isAsc`、`condition==false`
+返回 null）与 `orderByAscStr`/`orderByDescStr` 分支；`WrapperLocator` 补两名。
+
+**12 条真实 PSI 用例改前 10 红 → 改后 0 红**；定向合并跑 241 例 0 失败。
+反向：摘集合展开 8/12 红、摘前缀剥离+isAsc 7/12 红；**摘 `WrapperLocator` 两名 → 0 红（空绿，已如实记账）**
+——`isPseudoConditionCall` 在 qualifier 是方法调用时有按名文本识别 Wrapper 的兜底，那两个名字属结构性对齐
+而非本任务由红转绿的直接原因。
+
+**`in(...)` 语义零影响**（实测）：展开只在四值白名单内启用，`in/notIn` 不在其中；
+`testInWithArraysAsListStillRendersInList` 红阶段就 PASS。
+
+**未做**：Kotlin `listOf(...)` 当前不可达（本仓 PSI 只处理 Java，名字已登记属前向兼容）。
+
+### 4.3 D297（`e1f80a303`）
 
 三件全部落地，核心改动实测干净：
 - A3：`rawTailFragment` 取 `lastOrNull()` 无条件；limit 形态交给 limit 字段；`QueryWrapperParser:448` 覆盖式赋值改条件赋值；判据收成 `isLimitTail` 一处（原两侧各一份、只有一侧 `trimStart`）。
 - A4：`DeleteStatement` 加 `rawTail`/`rawTailParams` 默认参数（12 处构造点零改动）；三处构造点补；`generateDelete` 在 WHERE 后 limit 前渲染，params 按序进 paramSink。
 - A6：`addConditionFlagged` 的 `condition == null` 时 `orPending` 复位 false。`ConditionNullSemanticsTest` 三条 V11 断言已同批更新。
 
-**⚠ 误伤已剥离**：首笔提交同时回退了 T-GetterNamer 第二轮的全部成果（`NamingStrategy` 三函数、6 个 JPA converter、2 个 psi/jpa、4 个测试、CHANGELOG 条目、LESSONS L123）。第二笔 `6a64c8d54` 已全部回退到 master，只保留 D297 的 12 个文件。剥离后 `compileKotlin compileTestKotlin` 通过。
+**⚠ 主控误判（已更正）**：合并时看到 `git diff master..HEAD` 出现 `NamingStrategy`/JPA/`LESSONS` 等
+文件，一度判断 D297「顺手回退了 T-GetterNamer 成果」并做了剥离。**实际是分支基线落后 master**
+（`839cb179e` vs `029c30a73`，中间又合了 T-GetterNamer 第二轮 `aaf0a118e` 等 4 个提交）——
+那些文件是「master 有、分支没有」，不是被删。剥离动作本身无害（把工作树同步到了最新 master），
+但归因是错的，已在同一轮更正经手回原样。
 
-### 4.2 D298（`85511029f` + `12b52b90c`）
+### 4.4 D298（`85511029f` + `12b52b90c`）
 
 `selectFilter`/`select(Class, Predicate)` 改为按传入类取列。4 条真实 PSI 用例（黑名单 / 白名单 / 零列合法 / 运行期 Class 首参留痕），改前 3 红 → 改后 0 红；整包 `converter.*` 52 个 XML 0 失败。反向验证：整份摘掉修复 → 3 红，恢复 → 0 红。
 
@@ -361,7 +404,7 @@ A1/A2/A5 由主控实测，见 §1.1 / §1.2 / §1.5。
 2. `select(Class, Predicate)`（非 `selectFilter`）在**真实 PSI** 下首参不是 `EntityRefArg`——`ArgResolver` 只为 `selectFilter` 注册了类参规则（`:373-375`），所以 `select(Address.class, ...)` 首参被当字面量，产出伪列 `SELECT AddressEntity` 且谓词整段丢。**这是 MPJ 官方标注推荐的入口**（`Query.java:44` 的 `@Deprecated select` 说「推荐使用 selectFilter(Class, Predicate)」），但仍有用户在用。
 3. `@TableField(select = false)` 官方经 `SelectCache::isSelect` 排除，本仓 `TableInfo` 无此标记 → 不排除。
 
-### 4.3 D300（`bafd4b428` + `01bf76a65` + `99f7a2ca9` + 剥离 `4 文件`）
+### 4.5 D300（`bafd4b428` + `01bf76a65` + `99f7a2ca9`）
 
 EasyQuery 全量留痕：15 条真实 PSI 用例，改前 11 红 → 改后 0 红；既有 `EasyQueryConverterTest` 13 例同绿。
 
@@ -372,11 +415,11 @@ EasyQuery 全量留痕：15 条真实 PSI 用例，改前 11 红 → 改后 0 �
 
 **顺带修**：`terminal = segments.lastOrNull()` 在 `...toList().size()` / `...count().toString()` 上会取到 Java 侧方法名，`count()` 的 `COUNT(*)` 分支收不到——改为遇 `TERMINAL_METHODS` 即记下并跳出。
 
-**⚠ 误伤已剥离**（同 D297 模式）：三笔提交回退了 T-GetterNamer 成果，已用 `git checkout master --` 全部剥离，只保留 `EasyQueryConverter.kt` + `EasyQueryTraceTest.kt` + 计划册。
+**⚠ 主控误判（同 4.3，已更正）**：一度按「回退 T-GetterNamer」剥离无关文件，实为分支基线落后 master 所致。
 
 **未做**：E14（前置失败无预览，探针语义）；`rangeClosed(null,null)` 的 `BETWEEN NULL AND NULL`；`updatable(...).limit(n)`（UPDATE 无 limit 字段）。
 
-### 4.4 D301（`6c2276199`）
+### 4.6 D301（`6c2276199`）
 
 Querydsl 留痕 Q1~Q7 全落，9 条真实 PSI 用例改前 8 红 → 0 红；既有 `ui.QuerydslConverterTest` 7 例同绿。反向验证：把 Q5 的等长槽改回 `mapNotNull` + 摘掉 Q4 的 `unparsedSets` → 3 红（恰是那三条），恢复后 9/9。
 
@@ -390,7 +433,7 @@ Querydsl 留痕 Q1~Q7 全落，9 条真实 PSI 用例改前 8 红 → 0 红；�
 
 **未做**：Q8（join 已有注释提示）、Q9（探针语义）、`select(...)` 投影路径失败仍静默（不在 Q 清单）。
 
-### 4.5 D302（`942c0d75a` + `3a870af70`）
+### 4.7 D302（`942c0d75a` + `3a870af70`）
 
 Mds M1~M6 + Xbatis X1~X3 全落，18 条真实 PSI 用例（`MdsResidualEmitTraceTest` 12 + `XbatisResidualEmitTraceTest` 6）；含既有回归共 31 例 0 失败。反向验证：摘掉两文件修复 → 14 红、4 条守卫仍绿（终端段静默 / `allColumns()` 合法空语义 / 正常 set 不告警 / 已知 LikeMode 不记名）。
 
