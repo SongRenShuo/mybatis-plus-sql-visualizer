@@ -408,3 +408,25 @@ A5_父先收A子查询收B时两者都在且按出现顺序    expected:<[status
 #### 一处必要的行为收窄（主控须知）
 
 `from` / `selectSub` / MConsumer 三处的子查询此前**拿不到父家族**（新建解析器实例，嵌套链在 `mpjSilentNamesFor` 落 `else -> null`）。共享 sink 之后若不一起传 `silentFamily`，子查询会立刻开始把 `selectAll` / `setAlias` 这类 MPJ 自有方法报成「无法解析」——把正常预览变成红字。所以「共享 sink」与「继承家族」必须同批落地，`A5_子链里的MPJ自有方法不得被误报` 就是钉这一条的守卫用例。
+
+#### 反向验证（5 组，每组「摘掉 → 必红 → 恢复」）
+
+每组摘除后只跑 `SubStatementBoundaryTest`，恢复后确认工作树回到提交态（`git diff --stat` 为空）。
+
+| # | 摘掉什么 | 读数 |
+|---|---|---|
+| R1 | `convert()` 的 `unknownMethods` 汇总改回 `base.unknownMethods + joinFailures`（即 sink 快照） | **11 例 4 红**：A5 入口 2/3/4 + 父先收 A 子查询收 B 的顺序契约 |
+| R2 | `subQueryCondition` 的 `Condition.Raw.params` 改成 `emptyList()` | **11 例 1 红**：A6 入口 1（`expected:<[itemOrderId, status]> but was:<[status]>`） |
+| R3 | `parseFrom` 的 `FromSubQuery.params` 改成 `emptyList()` | **11 例 1 红**：A6 入口 3（`expected:<[fromId, outerId]> but was:<[outerId]>`） |
+| R4 | `parseSelectSub` 的 `ColumnRef.rawParams` 改成 `emptyList()` | **11 例 1 红**：A6 入口 4（`expected:<[subKey, outerId]> but was:<[outerId]>`） |
+| R5 | 子解析的 `silentFamily` 改成 `null`（仍共享 sink） | **11 例 1 红**：`A5_子链里的MPJ自有方法不得被误报`——证明「只共享 sink 不继承家族」会把 `selectAll` 报成未知方法 |
+
+R1 一次红 4 例说明 sink 汇总点是三个 MPJ 入口的**共同**咽喉；R2~R4 各红 1 例说明四条参数通道彼此独立，没有一处修复能顶替另一处。
+
+#### 回归读数（受影响的既有定向 8 类）
+
+`MpjFillConverterTest` 12 + `MpjJoinExtConverterTest` 21 + `QueryWrapperParserSubQueryUnknownSinkTest` 4 + `UnknownMethodsParseFailureTest` 11 + `UnknownMethodsSilentByFamilyTest` 11 + `UnknownMethodsStructuralBranchTest` 23 + `UnknownMethodsWriteChainTest` 7 + `SubStatementBoundaryTest` 11 = **100 例 0 红**。
+
+`MpjJoinExtConverterTest` 的 `mpjJoin_from子查询主表`（逐字断言 `FROM (SELECT ...) t`）与 `SqlPreviewServiceOfficialApiTest` 的 union/selectSub 产物断言都没受影响——`generate` → `generateWithParams` 只多收集来源，不改文本。
+
+> 本地增量编译陷阱（已踩并记录）：本次给 `QueryWrapperParser` 构造尾部追加了默认参数，Kotlin 的合成构造器签名随之改变，而 Gradle 增量编译在「只改主源码」时可能不重编既有测试字节码——表现为十几/几十例 `NoSuchMethodError: QueryWrapperParser.<init>(...)`，看起来像大面积回归。判据是**错误类型恒为 `NoSuchMethodError` 且全部指向构造器**；处置是删掉 `build/classes/kotlin/test` 让测试重编，不要按真实回归排查。CI 全新建不受影响。
