@@ -364,8 +364,21 @@ object ArgResolver {
         // 末位布尔字面量）；运行时布尔（变量）不可静态判定 → 恒 false（仅字面量 true 生效）
         val allEqNull2IsNull = methodName == "allEq" &&
             (expressions.lastOrNull() as? PsiLiteralExpression)?.value == true
+        // 每个实参表达式 → 若干实参（D296 的集合字面量展开会产出多条），最后拍平。
         val args = expressions.mapIndexed { index, expr ->
-            when {
+            // D296：MPJ Str 族的列名 **List 实参**展开——`List.of(...)` / `Arrays.asList(...)` /
+            // `listOf(...)` 在 PSI 层是**一个**方法调用，通用分支只会落成
+            // `ValueArg(Placeholder(表达式原文))`；而列位 `argAsColumn` 只认 `Literal`，于是整段
+            // List 零产出（GROUP BY / ORDER BY 子句消失 + 红字）。这里把集合字面量的元素逐个展开
+            // 成独立实参。
+            //
+            // 范围刻意只限这 4 个方法（官方签名里列名恒为 `List<String>`）：
+            // 值列表位置（`in(col, List.of(1, 2))` → `IN (?)`）的既有口径是 D292 V10 实测钉住的，
+            // 不随本任务改变。
+            if (methodName in STR_COLUMN_LIST_METHODS) {
+                expandStrColumnList(expr, table, entityClass, resolveVariables)?.let { return@mapIndexed it }
+            }
+            listOf(when {
                 // T-M21-04：allEq 的 Map 实参——Map.of / Map.ofEntries 调用静态展开键值对；
                 // 非布尔/非 lambda 实参（Map 变量、new HashMap 等）→ 空条目 MapArg（converter 渲染占位）
                 methodName == "allEq" && expr !is PsiLambdaExpression && !isBooleanLiteral(expr) ->
@@ -405,9 +418,52 @@ object ArgResolver {
                 methodName == SELECT_FUNC || methodName == APPLY_FUNC && index == 1 ->
                     resolveFuncLambda(expr, table)
                 else -> resolve(expr, table, entityClass, resolveVariables = resolveVariables)
-            }
-        }
+            })
+        }.flatten()
         return WrapperCall(methodName, args)
+    }
+
+    // ------------------------------------------------------------------
+    // D296：MPJ Str 族的列名 List 实参展开
+    // ------------------------------------------------------------------
+
+    /**
+     * 官方签名里列名恒以 `List<String>` 传入的 MPJ 方法（`mybatis-plus-join-core` 1.5.8
+     * `com/github/yulichang/wrapper/interfaces/FuncStr.java`：`groupByStr` :328、`orderByStr` :449、
+     * `orderByAscStr` :359、`orderByDescStr` :394）。
+     *
+     * 只有这些方法的实参位才做集合字面量展开——其余位置的集合实参保持原口径
+     * （典型：`in(col, List.of(1, 2))` 渲染 `IN (?)`，D292 V10 实测钉住）。
+     */
+    private val STR_COLUMN_LIST_METHODS = setOf("groupByStr", "orderByStr", "orderByAscStr", "orderByDescStr")
+
+    /** 可静态展开的集合字面量工厂：`List.of` / `Arrays.asList` / `Collections.singletonList` / Kotlin `listOf`。 */
+    private val COLLECTION_LITERAL_FACTORIES: Map<String, Set<String>> = mapOf(
+        "of" to setOf("List", "ImmutableList", "Set", "ImmutableSet"),
+        "asList" to setOf("Arrays"),
+        "singletonList" to setOf("Collections"),
+        "listOf" to setOf(""),
+    )
+
+    /**
+     * 集合字面量 → 展开后的实参列表；非集合字面量返回 null（调用方走常规单实参解析）。
+     *
+     * 空字面量（`List.of()`）展开成空列表——官方语义即「零个列」，由解析器的零产出判据留痕。
+     * 元素沿用 [resolve]，故字符串字面量 → [WrapperArg.ValueArg] 的 `Literal`（列名可被
+     * `argAsColumn` 识别），运行时变量仍是占位符。
+     */
+    private fun expandStrColumnList(
+        expression: PsiExpression,
+        table: TableInfo?,
+        entityClass: String?,
+        resolveVariables: Boolean,
+    ): List<WrapperArg>? {
+        val call = expression as? PsiMethodCallExpression ?: return null
+        val methodName = call.methodExpression.referenceName ?: return null
+        val allowedReceivers = COLLECTION_LITERAL_FACTORIES[methodName] ?: return null
+        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: ""
+        if (receiver !in allowedReceivers) return null
+        return call.argumentList.expressions.map { resolve(it, table, entityClass, resolveVariables = resolveVariables) }
     }
 
     /** T-M21-04：布尔字面量实参（allEq 的条件标志 / null2IsNull 尾参，不做 Map 解析）。 */

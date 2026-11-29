@@ -403,9 +403,18 @@ class QueryWrapperParser(
                 // 而 SELECT 里的聚合列仍在，语义从「按 X 分组」变成「全表聚合」。这是静默丢内容，
                 // 必须留痕。`groupBy()` 无实参在 MP 里也不产生子句（`appendSqlSegments(GROUP_BY, ...)`
                 // 拿到空串会产出一条空的 group-by 段），同样归入「解析不出」，与 groupByStr 口径一致。
+                //
+                // D296：`groupByStr` 的官方签名是 `(boolean condition, List<String> columns)` 与
+                // `(List<String> columns)` 两个重载——列名走 **List 实参**（真实源码唯一写法
+                // `groupByStr(List.of("t.a", "t.b"))`），不是多字面量实参。集合实参已由
+                // [cn.song.mybatisplus.visualizer.psi.ArgResolver] 展开成多个字面量，这里只需剥
+                // condition 前缀：`false` = MPJ `maybeDo(false, ...)` 的**合法空语义**（整条不产出、
+                // 不留痕），`true`/无前缀 = 正常产出。
                 "groupBy" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
-                // groupByStr（MPJ 字符串版 groupBy，1.4.x 官方 API，T-M20-04）：字符串列原样（可含表别名）
-                "groupByStr" -> groupBy += columnArgs(call).also { noteIfEmpty(call, it) }
+                "groupByStr" -> // `fixedAsc = true` 在这里只表示「本方法没有 isAsc 位、不要消费第二个布尔」
+                strFamilyCall(call, fixedAsc = true)?.let { parsed ->
+                    groupBy += columnArgs(parsed.call).also { noteIfEmpty(call, it) }
+                }
                 "having" -> having = parseHaving(call) ?: run {
                     // D278 缺口 E：**识别但解析失败**要留痕。null 在此分支只有一种含义——
                     // 实参既不是可透传的非空字符串片段、也不是 NestedArg（或嵌套条件全空），
@@ -418,30 +427,34 @@ class QueryWrapperParser(
                 // 普通形态走 columnArgs），两条都可能返回空，故判定放在**返回值**上而不是入参上。
                 "orderByAsc" -> orderBy += orderItems(call, asc = true).also { noteIfEmpty(call, it) }
                 "orderByDesc" -> orderBy += orderItems(call, asc = false).also { noteIfEmpty(call, it) }
-                // orderByStr（MPJ 字符串版 orderBy，T-M20-04）：字符串列原样、默认 ASC（MPJ 语义：orderByStr 恒升序）
-                "orderByStr" -> orderBy += orderByStrItems(call).also {
+                // MPJ Str 族（D296）：`orderByStr` / `orderByAscStr` / `orderByDescStr` 三者的实参
+                // 形态同源——`orderByStr(condition, isAsc, List)`（官方无 3 参以下默认重载）与
+                // `orderByAscStr|orderByDescStr(condition, List)`（升降序由方法名固定）。集合实参
+                // 同样已展开成多个字面量，[strFamilyCall] 统一剥前缀并给出方向。
+                "orderByStr" -> strFamilyCall(call, fixedAsc = null)?.let { parsed ->
+                    val items = columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }
+                    orderBy += items
                     // D278 缺口 E：**一个 OrderByItem 都没解析出来**说明实参不是可用列
                     // （既非 ColumnArg 也非字符串字面量）——识别了却零产出，必须留痕。
-                    // 注意：空实参调用（orderByStr()）在 psi 层通常已被剔除，这里仍按「解析失败」处理，
-                    // 因为「无参 orderByStr」在 MPJ 里没有合法语义（不像 select() 空参表示全列）。
-                    if (it.isEmpty() && call.args.isNotEmpty()) noteParseFailure(call)
+                    if (items.isEmpty() && call.args.isNotEmpty()) noteParseFailure(call)
+                }
+                "orderByAscStr" -> strFamilyCall(call, fixedAsc = true)?.let { parsed ->
+                    orderBy += columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }.also { noteIfEmpty(call, it) }
+                }
+                "orderByDescStr" -> strFamilyCall(call, fixedAsc = false)?.let { parsed ->
+                    orderBy += columnArgs(parsed.call).map { OrderByItem(it, parsed.asc) }.also { noteIfEmpty(call, it) }
                 }
                 // orderBy(condition?, isAsc, R...)：condition 布尔前缀（orderBy 不在 CONDITION_METHODS，手动剥离）
-                // + isAsc 布尔字面量（true=ASC，false=DESC）
+                // + isAsc 布尔字面量（true=ASC，false=DESC）。判据走 [booleanFlag]（D296 判据同源）。
                 "orderBy" -> {
                     var orderArgs = call.args
-                    val condValue = orderArgs.getOrNull(0).asValue()
-                    if (orderArgs.size >= 3 && condValue is SqlValue.Literal &&
-                        (condValue.unquoted == "true" || condValue.unquoted == "false")
-                    ) {
+                    if (orderArgs.size >= 3 && orderArgs.getOrNull(0).booleanFlag() != null) {
                         orderArgs = orderArgs.drop(1)
                     }
-                    val ascValue = orderArgs.getOrNull(0).asValue()
-                    val asc = ascValue is SqlValue.Literal &&
-                        (ascValue.unquoted == "true" || ascValue.unquoted == "false")
-                    val columns = if (asc) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
+                    val asc = orderArgs.getOrNull(0).booleanFlag()
+                    val columns = if (asc != null) call.copy(args = orderArgs.drop(1)) else call.copy(args = orderArgs)
                     // D286：同 orderByAsc/Desc——零产出即排序整条丢
-                    orderBy += orderItems(columns, if (asc) ascValue.unquoted == "true" else true).also {
+                    orderBy += orderItems(columns, asc ?: true).also {
                         noteIfEmpty(call, it)
                     }
                 }
@@ -932,14 +945,63 @@ class QueryWrapperParser(
     }
 
     /**
-     * orderByStr（MPJ 字符串版 orderBy，1.4.x 官方 API，T-M20-04）：`orderByStr("t.create_time", ...)` →
-     * 字符串列原样（可含表别名）按 ASC 排序（MPJ 语义：orderByStr 恒升序，无 isAsc 参数）。
+     * D296：MPJ Str 族（`groupByStr` / `orderByStr` / `orderByAscStr` / `orderByDescStr`）的实参归一：
+     * 剥 `boolean condition` 前缀，并按官方签名给出排序方向。
      *
-     * 不复用 [orderItems]：其「首参为表别名」形态（orderByAsc("alias", Entity::getX)）会把多字符串列的
-     * 首参误判为别名而静默丢弃（orderByStr 无别名重载，全部实参均为列）。
+     * 官方签名（`mybatis-plus-join-core` 1.5.8 `FuncStr.java`）：
+     *  - `groupByStr(boolean condition, List<String> columns)`（:328）/ `groupByStr(List)`
+     *  - `orderByStr(boolean condition, boolean isAsc, List<String> columns)`（:449）
+     *  - `orderByAscStr(boolean condition, List<String>)`（:359）→ `orderByStr(condition, true, ...)`
+     *  - `orderByDescStr(boolean condition, List<String>)`（:394）→ `orderByStr(condition, false, ...)`
+     *
+     * 列名的 `List` 实参已在 psi 层（[cn.song.mybatisplus.visualizer.psi.ArgResolver]）展开成多个字面量，
+     * 这里只剩布尔前缀。判定走 [booleanFlag]，与 `orderBy` 分支同一判据（L117 判据同源）。
+     *
+     * `condition` 为字面量 `false` 是 MPJ `maybeDo(false, ...)` 的**合法空语义**（整条不拼进 SQL）：
+     * 返回 null，调用方**不产出也不得留痕**——留痕就是用户可见的假告警。
+     *
+     * @param fixedAsc 由方法名固定的方向（`orderByAscStr`=true / `orderByDescStr`=false）；
+     *                 null = 取 `orderByStr` 的第二参 `isAsc`（缺省 ASC）
      */
-    private fun orderByStrItems(call: WrapperCall): List<OrderByItem> =
-        columnArgs(call).map { OrderByItem(it, asc = true) }
+    private fun strFamilyCall(call: WrapperCall, fixedAsc: Boolean?): StrFamilyCall? {
+        var args = call.args
+        // 条件前缀：官方签名首参恒为 boolean condition（`groupByStr(List)` 等单参默认重载除外）
+        val condition = args.firstOrNull().booleanFlag()
+        if (condition == false) return null
+        if (condition != null) args = args.drop(1)
+        var asc = fixedAsc ?: true
+        if (fixedAsc == null) {
+            val isAsc = args.firstOrNull().booleanFlag()
+            if (isAsc != null) {
+                asc = isAsc
+                args = args.drop(1)
+            }
+        }
+        return StrFamilyCall(call.copy(args = args), asc)
+    }
+
+    /** [strFamilyCall] 的归一结果：剥掉布尔前缀后的调用 + 排序方向。 */
+    private data class StrFamilyCall(val call: WrapperCall, val asc: Boolean)
+
+    /**
+     * 实参是否为**布尔字面量**（`true` / `false`），返回其值；其余（字符串列名、运行时占位符）返回 null。
+     *
+     * D296 / L117 判据同源：结构方法的布尔位判定只此一处——`orderBy(condition, isAsc, R...)`
+     * 的两个前缀位与 MPJ Str 族的 `condition` / `isAsc` 共用本函数，不在分支里各写一份
+     * `unquoted == "true" || unquoted == "false"`。
+     *
+     * 只认字面量（不认占位符）：结构方法里运行时布尔与「列名占位符」在静态层面无法区分
+     * （`groupByStr(colsVar)` 的 `colsVar` 是 `List<String>` 变量，也会落成占位符），
+     * 把占位符当条件前缀会把整条子句吞掉。
+     */
+    private fun WrapperArg?.booleanFlag(): Boolean? {
+        val literal = (this as? WrapperArg.ValueArg)?.value as? SqlValue.Literal ?: return null
+        return when (literal.unquoted) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
 
     /**
      * D278 缺口 E + D286：记录「**已识别但解析失败**」的链方法。
@@ -955,7 +1017,11 @@ class QueryWrapperParser(
      * 已接入：`last`（非 limit 文本）/ `having` / `orderByStr`（D278），
      * `groupBy` / `groupByStr` / `orderByAsc` / `orderByDesc` / `orderBy` /
      * `selectMax|Sum|Min|Avg|Len|Count` / `selectFunc`（D286），
+     * `orderByAscStr` / `orderByDescStr`（D296，与 `orderByStr` 同口径），
      * 条件族 A 档全部分支（D292，经 [noteDroppedCondition] 转发）。
+     *
+     * ⚠ D296：Str 族的 `condition = 字面量 false` 是官方 `maybeDo(false, ...)` 的**合法空语义**，
+     * 走 [strFamilyCall] 返回 null 的路径直接跳过，**不得**经本函数留痕。
      */
     private fun noteParseFailure(call: WrapperCall) {
         unknownMethodNames += call.methodName
