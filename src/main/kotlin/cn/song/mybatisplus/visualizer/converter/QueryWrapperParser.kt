@@ -332,7 +332,11 @@ class QueryWrapperParser(
                 "allEq" -> orPending = addConditionFlagged(conditions, parseAllEq(call).flagged(analysis), orPending)
                 // T-M21-05：setEntity(entity)（MP 官方 API）——实体全部列 `col = ?`（静态近似）
                 "setEntity" -> {
-                    parseSetEntity(call).forEach { cond ->
+                    val expanded = parseSetEntity(call)
+                    // D292 A 档：实体表无列 → 一条都展开不出，条件（在写族上等于 WHERE）整条消失。
+                    // 不留痕的话用户只看到 BlockAttack「无 WHERE」，会误以为是自己没写条件。
+                    if (expanded.isEmpty()) noteDroppedCondition(call)
+                    expanded.forEach { cond ->
                         orPending = addConditionFlagged(conditions, cond.flagged(analysis), orPending)
                     }
                 }
@@ -360,10 +364,32 @@ class QueryWrapperParser(
                 // ---------- 自定义片段 ----------
                 // M19.6：applyFunc/exists/notExists 同样挂复选框（无布尔重载时 flagSource 为 null）；
                 // apply 的布尔前缀与 toggle 由 parseApply 自含（parseRawTemplate），此处不加 flagged 避免覆盖
-                "apply" -> orPending = addConditionFlagged(conditions, parseApply(call), orPending)
-                "applyFunc" -> orPending = addConditionFlagged(conditions, parseApplyFunc(call).flagged(analysis), orPending)
-                "exists" -> orPending = addConditionFlagged(conditions, parseExists(call, negated = false).flagged(analysis), orPending)
-                "notExists" -> orPending = addConditionFlagged(conditions, parseExists(call, negated = true).flagged(analysis), orPending)
+                //
+                // D292 A 档（最严重一族）：`apply(sqlVar)` / `exists(cond, sqlVar)` 这类**纯运行期片段**
+                // 在 [parseRawTemplate] 的 `asSqlFragment() ?: return null` 处整条消失。apply 常用于
+                // `1 = 0` 短路、数据权限、复杂 AND 块——丢了它，SQL 仍然合法、只是**越权多读到数据**，
+                // 是所有静默丢弃里最难自查的一种。`apply("")` 例外：它返回 `Condition.Raw("")`（非 null），
+                // 由生成层空串剔除 → 合法空语义，不留痕。
+                "apply" -> {
+                    val cond = parseApply(call)
+                    if (cond == null) noteDroppedCondition(call)
+                    orPending = addConditionFlagged(conditions, cond, orPending)
+                }
+                "applyFunc" -> {
+                    val cond = parseApplyFunc(call).flagged(analysis)
+                    if (cond == null) noteDroppedCondition(call)
+                    orPending = addConditionFlagged(conditions, cond, orPending)
+                }
+                "exists" -> {
+                    val cond = parseExists(call, negated = false).flagged(analysis)
+                    if (cond == null) noteDroppedCondition(call)
+                    orPending = addConditionFlagged(conditions, cond, orPending)
+                }
+                "notExists" -> {
+                    val cond = parseExists(call, negated = true).flagged(analysis)
+                    if (cond == null) noteDroppedCondition(call)
+                    orPending = addConditionFlagged(conditions, cond, orPending)
+                }
 
                 // ---------- 结构 ----------
                 // D286：GROUP BY 是**整条子句**——一个列都解析不出来时 GROUP BY 从 SQL 里消失，
@@ -467,10 +493,22 @@ class QueryWrapperParser(
                                     Condition.Group(Connector.AND, children).flagged(analysis),
                                     orPending,
                                 )
+                            } else if (nested.chain.calls.isNotEmpty()) {
+                                // D292 A 档：带布尔重载的 func 体内有调用但全失败 → 整组消失
+                                noteDroppedCondition(call)
                             }
                         } else {
+                            // D292 A 档：无布尔重载的 func 体内条件按 AND 直接展开（不产生组）。
+                            // 体内有调用但全失败 → 那些条件真的从 WHERE 消失了，必须留痕；
+                            // 体内零调用（`func(w -> {})`）是合法空语义，不留痕。
+                            if (children.isEmpty() && nested.chain.calls.isNotEmpty()) {
+                                noteDroppedCondition(call)
+                            }
                             conditions += children
                         }
+                    } else {
+                        // D292 A 档：func 首参不是 lambda（形态还原不出）→ 整组消失
+                        noteDroppedCondition(call)
                     }
                 }
 
@@ -591,7 +629,8 @@ class QueryWrapperParser(
 
     /** 二元比较：`column op value`；列对列（MPJ 子查询内 `eq(子表列, 主表列)`）与子查询形态。 */
     private fun simple(call: WrapperCall, op: String): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
+        // D292 A 档：首参不是列（运行期表达式 / 非列实参）→ 条件整条消失，必须留痕
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
         // 子查询条件：eq(col, SubEntity.class, w -> w.select(...).eq(...)) → col = (SELECT ...)
         if (call.args.size >= 3 && call.args.getOrNull(2) is WrapperArg.NestedArg) {
             return subQueryCondition(call, op)
@@ -601,7 +640,8 @@ class QueryWrapperParser(
         if (right is WrapperArg.ColumnArg) {
             return Condition.ColumnComparison(left = column, right = right.column)
         }
-        val value = argAsValue(call.args.getOrNull(1)) ?: return null
+        // D292 A 档：右值不是值（且不是列）→ 渲染不出 `col op ?`，条件整条消失
+        val value = argAsValue(call.args.getOrNull(1)) ?: return noteAndNull(call)
         return Condition.Simple(column, op, value)
     }
 
@@ -614,8 +654,9 @@ class QueryWrapperParser(
      * 占位符（运行时值）恒走 `= ?`（运行时才能确定是否 null）。
      */
     private fun eqOrIsNull(call: WrapperCall): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
-        val value = argAsValue(call.args.getOrNull(1)) ?: return null
+        // D292 A 档：列或值还原不出 → 条件整条消失（同 simple）
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
+        val value = argAsValue(call.args.getOrNull(1)) ?: return noteAndNull(call)
         return if (value is SqlValue.Literal && value.raw == "NULL") {
             Condition.Unary(column, "IS NULL")
         } else {
@@ -633,7 +674,9 @@ class QueryWrapperParser(
      * 布尔条件前缀（condition 首参）由 [analyzeFlag] 剥离；null2IsNull 由 psi 层解析进 [WrapperArg.MapArg]。
      */
     private fun parseAllEq(call: WrapperCall): Condition? {
-        val mapArg = call.args.firstOrNull { it is WrapperArg.MapArg } as? WrapperArg.MapArg ?: return null
+        // D292 A 档：实参里没有 MapArg（Map 不可还原）→ 展开不出任何 `col = ?`，条件整条消失
+        val mapArg = call.args.firstOrNull { it is WrapperArg.MapArg } as? WrapperArg.MapArg
+            ?: return noteAndNull(call)
         if (mapArg.entries.isEmpty()) {
             // 变量 Map：运行时键值对不可静态展开，渲染可读占位（近似语义）
             return Condition.Raw("<Map 等值条件: col = ? AND col = ? ...>")
@@ -646,7 +689,9 @@ class QueryWrapperParser(
                 Condition.Simple(qualified, "=", value)
             }
         }
-        if (children.isEmpty()) return null
+        // D292 A 档：MapArg 在但一条都展开不出 → 条件消失（entries 非空时 mapNotNull 不会丢，
+        // 此分支是防御性口径，与入参不可还原同档）
+        if (children.isEmpty()) return noteAndNull(call)
         return Condition.Group(Connector.AND, children)
     }
 
@@ -703,58 +748,71 @@ class QueryWrapperParser(
 
     /** LIKE 条件。 */
     private fun like(call: WrapperCall, negated: Boolean, position: LikePosition): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
-        val value = argAsValue(call.args.getOrNull(1)) ?: return null
+        // D292 A 档：列或值还原不出 → `col LIKE ?` 渲染不出来，条件整条消失
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
+        val value = argAsValue(call.args.getOrNull(1)) ?: return noteAndNull(call)
         return Condition.Like(column, negated, value, position)
     }
 
     /** IN 列表条件：`column IN (v1, v2, ...)`；子查询形态 `column IN (SELECT ...)`（官方 sub-query API）。 */
     private fun inList(call: WrapperCall, negated: Boolean): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
+        // D292 A 档：列还原不出 → `col IN (...)` 渲染不出来，条件整条消失
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
         // 子查询形态：in(col, SubEntity.class, w -> ...) → col IN (子查询)
         if (call.args.size >= 3 && call.args.getOrNull(2) is WrapperArg.NestedArg) {
             return subQueryCondition(call, if (negated) "NOT IN" else "IN")
         }
         val values = call.args.drop(1).mapNotNull { argAsValue(it) }
+        // D292 V10：`values.isEmpty()` 早退**保持原样、不加留痕**——真实源码形态
+        // `in(col, List.of())` 在 psi 层是 `ValueArg(Placeholder("List.of()"))`（非空），
+        // 本行只在手工夹具 `WrapperCall("in", listOf(ColumnArg))` 时才可达；
+        // 且 MP 的 `inExpression` 对空集合产 `IN ()`（多数方言语法错），省略条件接近安全口径。
         if (values.isEmpty()) return null
         return Condition.In(column, negated, values)
     }
 
     /** BETWEEN 条件。 */
     private fun between(call: WrapperCall, negated: Boolean): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
-        val lo = argAsValue(call.args.getOrNull(1)) ?: return null
-        val hi = argAsValue(call.args.getOrNull(2)) ?: return null
+        // D292 A 档：列或任一端点还原不出 → `col BETWEEN ? AND ?` 渲染不出来，条件整条消失
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
+        val lo = argAsValue(call.args.getOrNull(1)) ?: return noteAndNull(call)
+        val hi = argAsValue(call.args.getOrNull(2)) ?: return noteAndNull(call)
         return Condition.Between(column, negated, lo, hi)
     }
 
     /** IN SQL 片段条件（inSql / notInSql，官方 API）：`column IN (sql 片段)`（支持子查询）。 */
     private fun inSql(call: WrapperCall, negated: Boolean): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
+        // D292 A 档：列或片段还原不出 → 整条 `IN (子查询)` 消失（命中集从「子集」变「全表」）
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment（`"SELECT id FROM t WHERE x = " + x` → `... x = ?`）
-        val frag = call.args.getOrNull(1).asSqlFragment() ?: return null
+        val frag = call.args.getOrNull(1).asSqlFragment() ?: return noteAndNull(call)
         val op = if (negated) "NOT IN" else "IN"
         return Condition.Raw("${column.qualifiedName(dialect)} $op (${frag.text})", params = frag.params)
     }
 
     /** 比较 SQL 片段条件（eqSql/gtSql/geSql/ltSql/leSql，官方 API）：`column op (sql 片段)`。 */
     private fun compareSql(call: WrapperCall, op: String): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
-        val frag = call.args.getOrNull(1).asSqlFragment() ?: return null
+        // D292 A 档：列或片段还原不出 → `col op (子查询)` 整条消失（命中集从子集变全表）
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
+        val frag = call.args.getOrNull(1).asSqlFragment() ?: return noteAndNull(call)
         return Condition.Raw("${column.qualifiedName(dialect)} $op (${frag.text})", params = frag.params)
     }
 
     /** NOT 嵌套条件（not(consumer)，官方 API）：`NOT (嵌套条件)`。 */
     private fun parseNot(call: WrapperCall): Condition? {
-        val nested = call.args.firstOrNull() as? WrapperArg.NestedArg ?: return null
+        // D292 A 档：首参不是嵌套链（形态还原不出）→ 整条 NOT 消失
+        val nested = call.args.firstOrNull() as? WrapperArg.NestedArg ?: return noteAndNull(call)
         val children = parseInternal(nested.chain).conditions
-        if (children.isEmpty()) return null
+        // D292 A/B 分档：体内**有调用但全失败** = 真丢（留痕）；体内**零调用**（`not(w -> {})`）
+        // = 合法空组，与 and/nested 同口径，不得留痕
+        if (children.isEmpty()) return if (nested.chain.calls.isEmpty()) null else noteAndNull(call)
         return Condition.Group(Connector.AND, children, negated = true)
     }
 
     /** 一元条件：IS NULL / IS NOT NULL。 */
     private fun unary(call: WrapperCall, op: String): Condition? {
-        val column = argAsColumn(call.args.firstOrNull()) ?: return null
+        // D292 A 档：列还原不出 → `col IS NULL` 整条消失（换成不限空值的全表）
+        val column = argAsColumn(call.args.firstOrNull()) ?: return noteAndNull(call)
         return Condition.Unary(column, op)
     }
 
@@ -765,10 +823,13 @@ class QueryWrapperParser(
         // **外层**连接词由调用方的 orPending 表达：or(Consumer) → OR，and/nested → AND。
         // 原实现把方法名 or 用作组内连接词 → or(w -> w.eq(2).eq(3)) 错渲染为 `AND (2 OR 3)`（内外颠倒）。
         val connector = Connector.AND
-        val nested = call.args.firstOrNull() as? WrapperArg.NestedArg ?: return null
+        // D292 A 档：首参不是嵌套链（形态还原不出）→ 整组消失
+        val nested = call.args.firstOrNull() as? WrapperArg.NestedArg ?: return noteAndNull(call)
         // 递归解析嵌套链的条件列表，按连接符组装为分组（parseInternal 延续 toggle id 序列）
         val children = parseInternal(nested.chain).conditions
-        if (children.isEmpty()) return null
+        // D292 A/B 分档（与 [parseNot] 同口径）：体内有调用但全失败 = 真丢；`and(w -> {})` 零调用
+        // = 合法空组（MP 自身还会拼出非法 `AND ()`，省略更安全），不得留痕
+        if (children.isEmpty()) return if (nested.chain.calls.isEmpty()) null else noteAndNull(call)
         // 展平单子组（M15-P0）：lambda 内 `w.eq(a).or().eq(b)` 的 or 分隔符已产生 Group(OR, [...])，
         // 直接返回该组避免 `AND ((a OR b))` 双层括号
         if (children.size == 1 && children[0] is Condition.Group) return children[0]
@@ -874,10 +935,47 @@ class QueryWrapperParser(
      *
      * 已接入：`last`（非 limit 文本）/ `having` / `orderByStr`（D278），
      * `groupBy` / `groupByStr` / `orderByAsc` / `orderByDesc` / `orderBy` /
-     * `selectMax|Sum|Min|Avg|Len|Count` / `selectFunc`（D286）。
+     * `selectMax|Sum|Min|Avg|Len|Count` / `selectFunc`（D286），
+     * 条件族 A 档全部分支（D292，经 [noteDroppedCondition] 转发）。
      */
     private fun noteParseFailure(call: WrapperCall) {
         unknownMethodNames += call.methodName
+    }
+
+    /**
+     * D292：**条件族**解析失败留痕（条件从 WHERE 里消失）。
+     *
+     * 与 [noteIfEmpty] 的区别只在判据挂在哪：结构分支判「赋值函数返回空集合」，条件族每一条
+     * `return null` 判的都是**实参形态**（列还原不出 / 值还原不出 / 片段不可静态还原）。
+     *
+     * ⚠ 两条硬约束（D292 计划册 §五 + 主控侦察结论）：
+     *  1. **只记名字，绝不往 [conditions] 插占位条件**——[MutableList<Condition>.addCondition] 在
+     *     `orPending == true` 时会消费 orPending 把 `(a OR c)` 改写成 `(a OR 占位 OR c)`，破坏分组。
+     *     走 [unknownMethodNames] 名字池则完全不碰 orPending（既有实证：`having`、D286 十二个结构分支）。
+     *  2. **只对 A 档调用**。B 档（条件语义本来就为空）调用它就是用户可见的假告警：
+     *     - `and/or/nested/not` 体内**零调用**（`and(w -> {})`，MP 自身也会拼出非法 `AND ()`，省略更安全）
+     *     - `selectFilter` 过滤出零列（上一册 §9.1 已论证）、`apply("")`（渲染层空串剔除）
+     *     - `in/notIn` 空集合：`inList` 的 `values.isEmpty()` 早退**仅手工夹具可达**，真实源码
+     *       `in(col, List.of())` 经 psi 层是 `ValueArg(Placeholder("List.of()"))`（非空）→ 渲染 `IN (?)`，
+     *       故该早退保持原样、不加留痕（D292 V10 实测）。
+     *
+     * 已接入（A 档）：`apply` / `exists` / `notExists`（纯运行期片段）、`applyFunc`、
+     * `inSql/notInSql` 与 `eqSql/gtSql/geSql/ltSql/leSql` 的片段位、`setEntity`（实体表无列）、
+     * `eq/ne/gt/ge/lt/le`（[simple] 列/值还原不出）、`eqOrIsNull`、`allEq`、`like` 六支、
+     * `between`、`in/notIn` 的列位、`isNull/isNotNull`、`not` / `and/or/nested` 的实参位与
+     * 「体内有调用但全失败」的组。
+     */
+    private fun noteDroppedCondition(call: WrapperCall) = noteParseFailure(call)
+
+    /**
+     * D292：条件族 A 档的 `return noteAndNull(call)` 形态——留痕并返回 null（条件不加入）。
+     *
+     * 存在的意义是把「留痕 + 返回 null」写成一行，避免在 20 余处 `?: return null` 里重复展开；
+     * 返回类型是 [Condition]? 以便 `?: return noteAndNull(call)` 直接成立。
+     */
+    private fun noteAndNull(call: WrapperCall): Condition? {
+        noteDroppedCondition(call)
+        return null
     }
 
     /**
