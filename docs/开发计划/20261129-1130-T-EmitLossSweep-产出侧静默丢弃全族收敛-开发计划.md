@@ -558,6 +558,7 @@ MDS `where` 首列失败整条 WHERE 丢、Querydsl `set` 失败静默少列、X
 
 
 
+
 ### 9.1 D291（子语句边界的 `unknownMethods` 与参数来源两道）
 
 分支 `t-d291-substmt-boundary`，工作树 `mpvs-d291`。
@@ -829,4 +830,79 @@ public Children last(boolean condition, String lastSql) {
   多次调用在删除族的行为未审定，见 §三 V14。
 
 （D289 / D290 / D291 / D292 由各子任务回填）
+
+### 9.4 D289 实施记录（语句搬运丢失：count 分支 + 实体更新分支）
+
+#### 9.4.1 三个待验证前提的实测结论
+
+| 号 | 计划册写的假设 | 实测结论 | 证据 |
+|---|---|---|---|
+| **V1** | `parseQueryLike` 返回的 `base` 里 11 个字段确实已被正确填充（converter 侧没问题，只是构造点没搬） | **成立**。`QueryWrapperParser.parseInternal` 的 `SelectStatement(...)` 构造（`QueryWrapperParser.kt:473-486`）显式填 `distinct` / `groupBy` / `having` / `orderBy` / `limit` / `rawFirst` / `rawFirstParams` / `comment`；`MpjLambdaConverter.convert` 的 `base.copy(...)`（`MpjLambdaConverter.kt:150-164`）再补 `joins` / `unions` / `fromSubQuery` / `rawAround` / `rawAroundParams` / `fillClauses`。**没有一个是 converter 侧的空值**。 | 源码逐字段核对 + 改前红读数里 SQL 文本本身证明（例如 groupBy 用例改前产出 `SELECT COUNT(*) FROM order_entity WHERE station_id = 1001`，而同一个 `base` 在不走 count 分支时能正常渲染 `GROUP BY status`） |
+| **V2** | `countConsumed` 与 `pageLimit` 不会同时成立；`last("limit 10")` + `count()` 时 `base.limit` 是否非空 | **前半成立，后半推翻，但结论是「该透传」**。①`pageLimit` 与 count 不共存：`preview` 里 `applyPageLimit` 对 `countConsumed || existsConsumed` 直接跳过（`SqlPreviewService.kt` 的 `pagedStatement` 分支）。②`base.limit` **会**非空：`last("limit 10")` 经 `QueryWrapperParser.parseLimit` 落进 `SelectStatement.limit`。③关键：MP 的 `SELECT_COUNT` 模板是 `... + sqlWhereEntityWrapper + ...`，而 `sqlWhereEntityWrapper` 拼的是 `${ew.sqlSegment}`，`AbstractWrapper.getSqlSegment() = expression.getSqlSegment() + lastSql` → **LIMIT 真的会出现在 MP 的 COUNT SQL 末尾**（MySQL 语义：LIMIT 只限行数、不影响计数）。所以 `base.copy` 带上的 LIMIT 是对齐 MP 的**正确行为**，不是需要 `limit = null` 的缺陷。 | `mybatis-plus-core:3.5.17` 源码（`injector/AbstractMethod.sqlWhereEntityWrapper`、`conditions/AbstractWrapper.getSqlSegment`、`conditions/segments/MergeSegments.getSqlSegment`）；行为由 `testCountPreservesLastLimitTail` 钉住 |
+| **V3** | 实体更新分支为什么绕开 converter？修法是否应是 `converter 产物.copy(sets=...)` | **绕开是必要的，但旧实现顺带丢了字段**。`update(entity, wrapper)` 的 SET 来源是**实体实参的字段**（哪个实体变量、非主键列有哪些），这层上下文 converter 拿不到——它的入参只有 chain 与 TableInfo。所以「从实体造 SET」必须在 UI 分支做。**正确形态 = 先取 converter 产物，再只覆盖 `sets`**。另外发现计划册未提的分叉：实体更新的 wrapper 也可以是**查询族**（`update(entity, lambdaQuery()...)`，MP 的 `IService.update(T, Wrapper<T>)` 形参就是 `Wrapper<T>`），此时 converter 产出的是 `SelectStatement`（没有 `rawTail` 字段），必须走共享判据取尾缀。 | 源码（`SqlPreviewService.kt` 分支改造前后）+ `testEntityUpdateQueryWrapperPreservesRawTail` 用例（改前红、改后绿） |
+
+#### 9.4.2 修改清单
+
+| 文件 | 改动 |
+|---|---|
+| `src/main/kotlin/.../converter/WrapperConverter.kt` | 新增 `internal fun rawTailFragment(chain): SqlFragment?` + `internal const val RAW_TAIL_METHOD`——把「从链上取 `last` 的非 LIMIT 尾缀」这条判据收成一个函数。此前 `LambdaUpdateConverter` 与 `UpdateJoinConverter` 各有一份逐字相同的副本，而 `SqlPreviewService` 的实体更新分支**完全没有**（L117：同语义规则的副本必须同源）。 |
+| `src/main/kotlin/.../converter/LambdaUpdateConverter.kt:45-50` | 改用 `rawTailFragment(chain)`。 |
+| `src/main/kotlin/.../converter/UpdateJoinConverter.kt:84-89` | 改用 `rawTailFragment(chain)`。 |
+| `src/main/kotlin/.../ui/SqlPreviewService.kt` count 分支（约 `:381-392`） | 重建 `SelectStatement(...)` → `asCountStatement(parseQueryLike(...))`，即 `base.copy(selectColumns = [COUNT(*)])`。13 个丢字段全部继承。 |
+| `src/main/kotlin/.../ui/SqlPreviewService.kt` 实体更新分支（约 `:421-469`） | 先 `ConverterRegistry.convert(...)`；写族产物 `UpdateStatement` → `.copy(sets = sets)`（`rawTail`/`tableAlias`/`joins`/`unparsedSets`/`rawTailParams` 全继承）；查询族产物 `SelectStatement` → 显式搬 `conditions`/`unknownMethods` + 尾缀走 `rawTailFragment`。 |
+| `src/main/kotlin/.../ui/SqlPreviewService.kt` 新增 `asCountStatement` | 纯函数，把 COUNT 变换与「为什么是 copy 不是重建」的理由写在 KDoc 里；同时可脱离 PSI 直接断言 13 个字段的透传。 |
+| `src/test/kotlin/.../ui/CountBranchFieldPassthroughTest.kt`（新，11 例） | A1 六项（groupBy/having/distinct/unions/fromSubQuery/orderBy）+ limit 透传 + 全字段模型层断言；A2 两项（实体更新 rawTail / 查询族 wrapper rawTail）+ 一条反向保护。 |
+
+#### 9.4.3 读数（改前红 / 改后绿）
+
+| 项 | 读数 |
+|---|---|
+| 改前新用例（`CountBranchFieldPassthroughTest`，11 例） | **10 红 1 绿** —— 红＝缺口真实存在；唯一的绿是 `testEntityUpdatePreservesUnparsedEntitySetsNotPolluted`（反向保护用例，断言修复不得污染实体 SET 列，改前就该绿） |
+| 改后新用例 | **11 例 / 0 红** |
+| 改后定向回归（13 类：`ConsumerMethodsCoverageTest` / `SqlPreviewServiceRoutingTest` / `SqlPreviewServiceUpdateTest` / `SqlPreviewServiceConfigTest` / `SqlPreviewServiceTenantTest` / `SqlPreviewServiceOfficialApiTest` / `PreviewStmtTypeScopeTest` / `MpjJoinExtConverterTest` / `MpjFillConverterTest` / `UpdateDeleteMpjConverterTest` / `UpdateWrapperConverterTest` / `DeleteTailLimitTest` / 新用例类） | **201 例 / 0 红** |
+
+改前红的具体产物（证明缺口形态，不是断言写错）：
+
+| 用例 | 改前产出 |
+|---|---|
+| groupBy | `SELECT COUNT(*) FROM order_entity WHERE station_id = 1001`（缺 `GROUP BY status`） |
+| having | `SELECT COUNT(*) FROM order_entity`（`GROUP BY` 与 `HAVING` 双缺） |
+| distinct | `SELECT COUNT(*) FROM order_entity t WHERE t.station_id = 1001`（缺 `DISTINCT`） |
+| unions | `SELECT COUNT(*) FROM order_entity t WHERE t.id = 1001`（UNION 段整段消失） |
+| fromSubQuery | `SELECT COUNT(*) FROM order_entity t WHERE t.station_id = 1001`（FROM 仍是原表，子查询整个没了） |
+| orderBy | `SELECT COUNT(*) FROM order_entity WHERE status = 1`（缺 `ORDER BY`） |
+| limit | `SELECT COUNT(*) FROM order_entity WHERE status = 1`（缺 `LIMIT`） |
+| 实体更新 rawTail | `UPDATE store_coupon_entity SET use_total = ? WHERE id = 1001`（`AND (last_total - 1 >= 0)` 整条消失） |
+| 查询族 wrapper 的实体更新 | 同上（尾缀整条消失） |
+
+#### 9.4.4 排查清单（§八.5）结论
+
+计划册列出的 `QueryWrapperParser(...).parse(...)` 使用点逐个核实：
+
+| 位置 | 是否同类 | 结论与理由 |
+|---|---|---|
+| `SqlPreviewService.kt:404`（实体更新分支） | **同类，已修** | 见 9.1.2。 |
+| `SqlPreviewService.kt:434`（删除分支） | **不是同类** | `DeleteStatement` 只有 7 个字段（`conditions` / `deleteTargets` / `tableAlias` / `joins` / `limit` / `unknownMethods`），分支搬了 `conditions` + `limit` + `unknownMethods`。剩下 `deleteTargets`/`tableAlias`/`joins` 只有 DeleteJoinWrapper 才有，而那类 wrapper 被显式排除在该分支之外（`wrapperType !in UPDATE_DELETE_JOIN_TYPES`）→ 对这个分支的类型集天然为空。非 LIMIT 尾缀在删除族**没有承载字段**，`DeleteTailLimitTest.D287_非limit尾缀留痕且不产出LIMIT` 已把「留痕而非渲染」钉成契约 → 不是「解析成功被丢弃」。 |
+| `SqlPreviewService.kt:1933`（`parseQueryLike` 本身） | **天然正确** | 它就是「优先 converter 产物、不可用才退回 parser」的统一入口，直接返回完整 `SelectStatement`，不重建。count/exists 两处调用点中 exists 分支（`:394`）本来就是「不重建直接返回」，无缺口（计划册 V3 已核实）。 |
+| `ConverterRegistry.convert`（`else` 分支） | **天然正确** | 直接返回 converter 产物。 |
+| `LambdaDeleteConverter.kt:22` | **已由 D287 修过** | 取 `parsed.conditions` + `parsed.limit` + `unknownMethods`；同类残留在 D287 收口。 |
+| `DeleteJoinConverter.kt:67` | **不是同类** | 同上（`DeleteStatement` 无 rawTail 字段）。 |
+| `XbatisConverter.kt:67`（`parseConditions`） | **同类但属 D290** | 只取 `.conditions` 丢 `.unknownMethods` —— 计划册 §八.4 已明确并入 D290，不在 D289 写集。 |
+| `MpjLambdaConverter.kt:174/198/418`（子查询） | **属 D291** | 计划册 §四 D291 的范围。 |
+
+#### 9.4.5 反向验证（摘掉必红，逐组读数）
+
+| 组 | 摘掉的修复 | 复跑读数 | 红掉的用例 |
+|---|---|---|---|
+| 1 | **两处全摘**：count 分支恢复成旧的重建写法（只搬 6 个字段）+ 实体更新恢复成 `UpdateStatement(table, sets, conditions)` | **11 例 / 9 红** | count 六项（groupBy / having / distinct / unions / fromSubQuery / orderBy）+ limit + 实体更新两条 |
+| 2 | **只摘实体更新**（count 分支保留 `asCountStatement`） | **11 例 / 2 红** | `testEntityUpdatePreservesRawTail`、`testEntityUpdateQueryWrapperPreservesRawTail` |
+| 3 | 全部恢复 | **11 例 / 0 红** | — |
+
+组 1 里两个绿是**设计使然**，不是漏网：
+
+- `testEntityUpdatePreservesUnparsedEntitySetsNotPolluted`：反向保护用例（断言实体 SET 列不被污染），它与被摘掉的字段无关，两版都该绿——它的价值就是「修复不能把别的东西弄坏」；
+- `testCountPreservesAllNonSelectFields`：直调 `asCountStatement` 纯函数，不经 `preview` 的分支 `when`，所以摘掉分支内部的换行不会让它红。这条覆盖的是「字段透传」本身；「分支确实调用了这个函数」由其余 PSI 用例负责——两组分工不重叠。
+
+组 2 是关键隔离组：它证明 **count 修复不会掩盖实体更新修复**（只摘实体更新时，count 六项全绿、实体更新两条全红）。反向组 1 与组 2 合起来，两处修复各自都有独立的「摘掉必红」读数。
+
 
