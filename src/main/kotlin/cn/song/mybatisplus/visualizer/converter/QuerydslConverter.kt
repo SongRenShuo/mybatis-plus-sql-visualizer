@@ -25,6 +25,7 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiExpression
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiMethodCallExpression
+import com.intellij.psi.PsiNewExpression
 import com.intellij.psi.PsiParenthesizedExpression
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiType
@@ -218,7 +219,15 @@ object QuerydslConverter {
         // select(...) 的投影列
         if (entryName == "select" || entryName == "selectDistinct") {
             for (arg in entry.argumentList.expressions) {
-                resolvePath(arg, ctx, 0)?.let { ctx.selectColumns.add(ctx.columnRefOf(it)) }
+                val path = resolvePath(arg, ctx, 0)
+                if (path == null) {
+                    // D306b：此前 `resolvePath(...)?.let{}` 把失败项静默跳过——`selectColumns` 空时
+                    // `SqlGenerator` 无条件回退「全部列」，投影语义被静默替换成 SELECT *。
+                    // 走与 orderBy/groupBy 同一留痕池（`select` 属结构族，不触发零条件闸门）。
+                    ctx.traceUnparsed(entryName, arg)
+                    continue
+                }
+                ctx.selectColumns.add(ctx.columnRefOf(path))
             }
         }
         val rootPath = entry.argumentList.expressions.firstOrNull()?.let { resolveRootPath(it, ctx, 0) }
@@ -590,9 +599,26 @@ object QuerydslConverter {
         if (depth > MAX_TRACE_DEPTH) {
             return null
         }
-        // 初始谓词（new BooleanBuilder(pred)）
-        val initPredicate = (variable.initializer as? PsiMethodCallExpression)
-            ?.argumentList?.expressions?.firstOrNull()?.let { parsePredicate(it, ctx, depth + 1) }
+        // 初始谓词。两种 initializer 形态都要认（D306a）：
+        //  - `new BooleanBuilder(pred)`      → initializer 是 PsiNewExpression（构造器实参）
+        //  - `new BooleanBuilder().and(pred)` → initializer 是 PsiMethodCallExpression（链式首参）
+        // 此前只认后者，`as? PsiMethodCallExpression` 对前者恒为 null → 初始谓词整条丢失；
+        // 若变量此后没有 and/or 引用，conditions 空且零留痕 → 静默产出无 WHERE 的 SELECT。
+        // `new BooleanBuilder()` 无参形态仍必须「零初始谓词」（合法空 builder，不得留痕）。
+        val initArg = when (val init = variable.initializer) {
+            is PsiNewExpression -> init.argumentList?.expressions?.firstOrNull()
+            is PsiMethodCallExpression -> init.argumentList.expressions.firstOrNull()
+            else -> null
+        }
+        val initPredicate = initArg?.let { arg ->
+            val before = ctx.unknownMethods.size
+            val parsed = parsePredicate(arg, ctx, depth + 1)
+            // 谓词叶子自己留过痕（未知 op / 变量）就不重复记；什么都没记下才补一条构造器级别的
+            if (parsed == null && ctx.unknownMethods.size == before) {
+                ctx.traceUnparsed("BooleanBuilder", arg)
+            }
+            parsed
+        }
         val conditions = mutableListOf<Condition>()
         initPredicate?.let { conditions.add(it) }
         var sawOr = false

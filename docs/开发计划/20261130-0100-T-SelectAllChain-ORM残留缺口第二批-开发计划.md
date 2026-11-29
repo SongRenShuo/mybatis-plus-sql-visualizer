@@ -285,3 +285,11 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
     （不再出伪列），但没有真实 PSI 用例钉「留痕文案」以外的形态。
   - `select` 单参类字面量（非官方两参签名）现在会走「零列 + 留痕」而不是伪列；若后续确认 MPJ
     存在 `select(Class)` 重载，需要单独立项实现按类展开。
+### D306（Querydsl 两处静默，2026-11-30，分支 `t-d306-querydsl`，`fd47649a8`）
+
+- 改动文件：`src/main/kotlin/cn/song/mybatisplus/visualizer/converter/QuerydslConverter.kt`（`:220-233` select 投影、`:608-621` BooleanBuilder 初始谓词）、`src/test/kotlin/cn/song/mybatisplus/visualizer/converter/QuerydslResidualTraceTest.kt`（+5 例、stub 补两参构造器）。
+- **D306a**：`booleanBuilderCondition` 的 initializer 改为按 PSI 类型分两支——`PsiNewExpression` 取构造器实参首项、`PsiMethodCallExpression` 取调用实参首项（后者是既有行为，`new BooleanBuilder().and(pred)` 走这支）。解析失败且谓词叶子自己没留痕时补 `ctx.traceUnparsed("BooleanBuilder", arg)`（与 orderBy/groupBy 同池）。无参 `new BooleanBuilder()` 的 `argumentList` 为空 → `firstOrNull()` null → 零初始谓词、零留痕，回归守卫用例钉住。
+- **D306b**：`select` / `selectDistinct` 的实参 `resolvePath` 返回 null 时显式 `ctx.traceUnparsed(entryName, arg)` 后 `continue`，不再 `?.let{}` 吞掉。`select` 在 `STRUCTURAL_TRACE_METHODS` 里，留痕不会触发 `shouldRefuseConditionless`（有意：投影丢失 ≠ 条件丢失），判据表未改。
+- **实测推翻计划前提（§四 D306b「全失败 → SqlGenerator 回退全部列」）**：本 converter 里该回退**不可达**——`select` 的实体表名唯一来源就是投影路径反查（`QuerydslConverter.kt:234-238`），全部投影失败 → `entityClass` 为 null → `convert` 返回 null，走既有「认不出实体就不是我的链」探针语义，压根不产出预览。留痕在 bail-out 前已入池但预览为 null、不可见；用例 `testD306bSelectAllFailureProducesNoPreview` 钉住「绝不静默产出全列 SELECT」这一更强结论。未改 `SqlGenerator`。
+- 读数：`./gradlew test --tests "cn.song.mybatisplus.visualizer.converter.QuerydslResidualTraceTest" -Pkotlin.compiler.execution.strategy=in-process` → `tests="14" skipped="0" failures="0"`（全类，含既有 Q1~Q7 与反例守卫）。反向验证：临时摘掉两处新分支 → 3 例红（`testD306aConstructorInitialPredicateRendersWhere`(:365)、`testD306aUnresolvableConstructorPredicateIsReported`(:421)、`testD306bSelectPartialFailureReportsAndKeepsResolvedColumns`(:460)），恢复后复绿；两条守卫例（空构造零谓词、select 全失败无预览）修前后同绿属预期。
+- 未做项与理由：`new BooleanBuilder()` 无参/`select` 全失败两种形态只加守卫不加留痕（L125 成对判据：合法形态必须放行）；§四「可选（低优先）」登记的 MPJ `MpjQueryConverter.mapNotNull` 与 `QueryWrapperParser` 的 `select` 空实参静默按计划本批不做。
