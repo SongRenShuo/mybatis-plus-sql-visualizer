@@ -201,4 +201,24 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
   - §7 DS5 `insert/insertMultiple/insertSelect`（原 :197）：`ENTRY_METHODS` 仅 select/selectDistinct/deleteFrom/update（`:104`），insert 族整链不认领。
 - 同口径顺带核实并降级 3 行：QD2 `SimpleExpression`（原 :118，eqAny/eqAll 只留痕、count/countDistinct 未建模）、QD2 `ComparableExpression`（原 :119，min/max/coalesce 未建模）、DS3 谓词面（原 :194，已建模 20 个而非 50+，`MdsConverter.kt:113-137`、`:368`）。
 - §0 交付快照补「2026-11-30 口径复核」括注；§13 新增 2026-11-30 变更条目（汇总 9 行降级与依据）。
+
+### D305（UpdateStatement 补 limit，2026-11-30，分支 `t-d305-updatelimit`，代码提交 `a58a619e5`）
+
+- 改动落点（行号为提交后）：
+  - `model/UpdateDeleteStatement.kt:19-37`：`UpdateStatement` 追加 `limit: LimitClause? = null`（**参数表末尾**，既有构造点零改动；KDoc 对齐 `DeleteStatement.limit`）。
+  - `sql/Dialect.kt:236-260`：新增 `supportsUpdateLimit: Boolean get() = supportsDeleteLimit`，不新增 `Capability` 枚举成员（避免 i18n 键 ×2 / 矩阵 / 文档表守卫的连带成本）；KDoc 明写「单表 `LIMIT row_count`、不支持 `LIMIT offset, count`、多表非法」三条边界，以及「族级推定、真机发现不一致时在方言类覆写」。
+  - `sql/SqlGenerator.kt:247`、`:296-322`：`generateUpdate` 末尾走 `renderUpdateLimit`。守门三档：方言支持 + `joins.isEmpty()` + `tableAlias == null` + `offset == null` 才渲染 `LIMIT n`；「方言支持但形态不允许」的两种（联表 / 带别名 / OFFSET）在 SQL 末尾追加注释留痕（`/* 联表 UPDATE 不支持 LIMIT，未渲染 */` 等），不静默丢；方言不支持按 DELETE LIMIT 既有策略静默省略。
+  - `converter/MdsConverter.kt:249-262`：`deleteFrom` 与 `update` 都补传 `ctx.limit`（deleteFrom 此前只是纯接线漏传）。
+  - `converter/LambdaUpdateConverter.kt`、`converter/UpdateJoinConverter.kt`：**实施中发现的同族缺口**——两处都把 `last` 整段剔出 `QueryWrapperParser` 的输入链，导致 `parsed.limit` 恒为 null；`last("LIMIT n")` 在单表 LambdaUpdate 上是合法 MP 写法，此前静默丢。现改为把 `last` 留给解析器，非 limit 的 last 仍由 `rawTailFragment` 渲染，解析期那条红字按 `isRawTailLabel` 滤掉（与 `LambdaDeleteConverter` 的 D297 口径逐字对齐），并通过 `limit = parsed.limit` 带出。`UpdateJoin` 的联表形态被生成器注释留痕。
+  - `execute/DmlImpactEstimator.kt:29`、`:82-100`、`:110-123`：`planFor` 的方言判据由硬编码 `supportsDeleteLimit` 改为 `limitSupported` 入参（DELETE 传 `supportsDeleteLimit`，UPDATE 传 `supportsUpdateLimit`）；UPDATE 的 `limitRows` 只在 `offset == null` 时取（与生成器渲染产物同形，避免「试算说 n 行、实际全改」的错读数）；联表 UPDATE 仍先判 `NotApplicable`。
+  - `sql/DialectCapabilities.kt:136-147`：纠正「`UPDATE ... LIMIT` 不在本能力范围（MySQL 亦不支持）」为「本判定只管 DELETE；UPDATE 支持面由 `Dialect.supportsUpdateLimit` 判定」。
+- **EasyQuery 半边未做（有取证）**：本机 `.m2` 有 easy-query **3.2.16** 源码包，`sql-core-3.2.16-sources.jar` 的 `com.easy.query.core.basic.api.update.Updatable` 族（`Updatable` / `EntityUpdatable` / `ExpressionUpdatable`）**均无 `limit` 方法**（`grep -rn limit .../entity/update/` 零命中），`updatable(...).limit(n)` 不是官方 API。故 `updatePreview` 两处构造保持不传 `ctx.limit`，改动仅限 MDS/MP 两族。
+- 用例与读数（定向）：
+  - 新增 `src/test/kotlin/.../converter/WriteLimitD305Test.kt` 四类 **13 条**：生成器/方言/形态守门 6 条（MySQL 单表渲染 `LIMIT 10`、Oracle 不渲染、联表/别名/OFFSET 不渲染且注释留痕、能力默认跟随）、Wrapper 链接线 2 条、DML 影响面 3 条（MySQL 收窄 10、Oracle 不收窄、联表判不适用）、MDS 真实 PSI 2 条（update/deleteFrom 的 limit 进模型且 SQL 带 LIMIT）。
+  - 改后定向全绿：上述 13 条 **13/0**。含既有回归 `DeleteTailLimitTest`(9)、`DmlImpactEstimatorTest`(13)、`MdsConverterTest`(7)、`UpdateWrapperConverterTest`(1)、`MdsResidualEmitTraceTest`(12)、`UpdateJoinDeleteJoinConverterTest`(11)，合计 **66/0**。
+  - 反向验证（必做，已做）：临时把 `renderUpdateLimit` 的渲染行换成 `Unit`（打 `RED PROBE D305` 标记）→ **3 红**（`UpdateLimitGeneratorD305Test.D305_MySQL单表UPDATE带limit渲染LIMIT`、`UpdateTailLimitWrapperD305Test.D305_LambdaUpdate的last_LIMIT进语句模型并渲染`、`MdsWriteLimitD305Test.testD305MdsUpdateLimitEntersModelAndSql`；`10 tests completed, 3 failed`）；恢复后复跑 **13/0 全绿**，RED PROBE 标记已清除。
+- 未做/边界：
+  - 方言族级推定（Dm / Vastbase / GoldenDb / OceanBase 的 UPDATE LIMIT 与 DELETE LIMIT 同面）**未逐款真机复核**，按任务口径继承 `supportsDeleteLimit`；偏移/联表形态由生成器统一守门，不依赖方言覆写。
+  - EasyQuery 半边（见上，官方 API 不存在）。
+  - 本轮未跑全量门禁（按任务纪律交收口/CI）。
 - 其它矩阵核查结论：`MP-MPJ官方API覆盖矩阵.md` 与 `JPA-Hibernate官方API覆盖矩阵.md` 的状态列是「目标状态」（MP 头部已注明当前快照以 MPJ 清单 §5.6 为准），图例已定义，未发现「留痕记成 ✅」同类行，未改动。**残留待办**：MP 矩阵 §2.2 `selectAll` 行（:197）仍 ✅（目标状态），但本册 §一（D303）实测真实 PSI 下是留痕/前缀错误——待 A 车道 D303 落地后按其结论回填状态说明段，本批不动以免与 A 车道抢同一结论。
