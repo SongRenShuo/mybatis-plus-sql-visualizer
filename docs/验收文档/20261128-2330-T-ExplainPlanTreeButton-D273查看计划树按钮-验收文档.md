@@ -3,7 +3,7 @@
 - **分支**：`t-d273-explain-button`（工作树 `F:/code/Java/Gitee/SongRenShuo/mpvs-d273`，**未合 master**）
 - **提交**：`f7dc8c9c9`
 - **计划册**：`docs/开发计划/20261128-1830-竞品对比第四十七轮落地-开发计划.md` §二 D273 / §六 实施记录
-- **性质**：**代码 + 单测层 + 真机走查已完成**。本文档给出 CI 侧能力边界（§二）与人工 UI 走查脚本（§三），真机实测读数见 §五。
+- **性质**：**代码 + 单测层 + 真机走查（含成功态）已完成**。本文档给出 CI 侧能力边界（§二）与人工 UI 走查脚本（§三），真机实测读数见 §五。
 
 ---
 
@@ -248,12 +248,44 @@ cp "$APPDATA/JetBrains/IntelliJIdea2026.3/options/databaseDrivers.xml" \
 
 另需在数据源 Properties 里 `Change Credentials` 补一次密码（`Save=Forever`），否则结构化通道连接时报 `Access denied ... (using password: NO)`。
 
-### 5.5 未完成项
+### 5.5 §3.1 主路径成功态：计划树已渲染出来（补语料后）
+
+上一轮的唯一缺口是「EXPLAIN 成功 → 渲染成计划树」验不到，根因是**语料与库表不匹配**（`mpj_demo.user` 只有 `id/name/age/sex/head_img` 五列，而 `mybatis-plus-demo` 的 `UserMapper` 按 `BaseResultMap` 要 12 列）。
+
+已在 demo 仓补上匹配语料（提交 `e04ada26`，`mybatis-plus-join-demo/.../mapper/UserMapper.java`）：
+
+```java
+@Select("SELECT id, name, age, sex, head_img FROM user WHERE id = #{id}")
+UserDO selectForExplainTree(@Param("id") Integer id);
+```
+
+选这条语句的理由：该模块的 `UserDO` 与 `mpj_demo.user` 同列（`@TableName("\"user\"")` + `id/name/age/sex/headImg`），补一条同列 SELECT 即可让 EXPLAIN 通过。提交前已用 DBX 在 `mpj_demo` 上验证：`type=const / key=PRIMARY / rows=1 / filtered=100.00`。
+
+**真机读数（沙盒内完整走通）**：
+
+1. `Ctrl+Shift+N` 打开 `mybatis-plus-join-demo/.../mpjdemo/mapper/UserMapper.java`，光标落 `selectForExplainTree`，`Alt+Shift+Q` → 弹出「选择要预览的 SQL」，两项：
+   - `simulateSlowQuery (Select)` — `SELECT SLEEP(1.2)`
+   - **`selectForExplainTree (Select)` — `SELECT id, name, age, sex, head_img FROM user WHERE id = #{id}`** ← 插件正确识别了新方法
+2. 选中它 → 预览面板渲染出 `SELECT id, name, age, sex, head_img FROM user WHERE id = ?`（列名全部匹配）
+3. `#id` 填 `1` → SQL 重渲染为 `WHERE id = 1`（无 `?`）
+4. 点「查看计划树」→ **弹出「执行计划」对话框**：
+
+   > 标题：`EXPLAIN · MySQL · mpj_demo@localhost · 72 ms`
+   >
+   > 表格：`id=1 | SIMPLE | user | (partitions 空) | const | possible_keys=PRIMARY | key=PRIMARY | key_len=4 | ref=const | rows=1 | filtered=100.0 | Extra=(空)`
+   >
+   > 底部注释：`/* select#1 */ select '1' AS "id",'张三' AS "name",'20' AS "age",'1' AS "sex",'img/zhangsan.png' AS "head_img" from `mpj_demo`.`user` where 1`
+
+   TABLE 档的正确呈现形态就是**表格 + 索引命中信息**（`key=PRIMARY`），不是树形——`ExplainSupport` 把 MySQL 登记为 `ExplainOutputFormat.TABLE`，树形渲染只对 JSON 档（PostgreSQL/金仓/openGauss 等）生效。
+
+**这一轮同时把 §3.2 的核心断言推到最强形态**：成功态点击（走完 `decide() → Structured → 真实 JDBC → EXPLAIN 成功 → 渲染`全链）之后，`mp-sql-visualizer.xml` 的 sha256 仍是 `bd68fce28cc12fa2`，与最初完全一致，仍不含 `explainStructuredRender`。**即：按钮连"成功路径"都不写配置。**
+
+### 5.6 未完成项
 
 | 项 | 状态 | 替代证据 |
 |---|---|---|
-| 「EXPLAIN 成功 → 渲染成计划树」的视觉确认 | **未取得** | 被 demo 语料与库表列名不匹配阻塞（§5.3）；渲染面由 `ExplainJsonPlanTreeTest` 13 例 + `ExplainPlanResultViewUiTest` 16 例覆盖 |
 | tooltip 文案视觉确认 | **探针限制** | `pyautogui.moveTo` 走 `SetCursorPos`，不触发 AWT hover，tooltip 不渲染；文案键 `panel.explain.planTree.tip` 已落盘且受 `BundlePlaceholderArityTest` 守卫 |
+| JSON 档（PG/金仓等）的树形渲染 | **未单独验** | 本机无 PG 数据源绑定；树形渲染由 `ExplainJsonPlanTreeTest` 13 例 + `ExplainPlanResultViewUiTest` 16 例覆盖，且 §3.3 已证 JSON 档按钮可见性判定正确 |
 
 ---
 
@@ -261,11 +293,13 @@ cp "$APPDATA/JetBrains/IntelliJIdea2026.3/options/databaseDrivers.xml" \
 
 | 节 | 项 | 结论 | 证据 | 日期 |
 |---|---|---|---|---|
-| §3.1 | 按钮出现 + 点出计划树 | **部分通过**（按钮出现 ✅ / 结构化通道走通 ✅ / 树渲染被语料阻塞） | §5.1 按钮行读数 + §5.3 真实 JDBC 链路 | 2026-11-29 |
-| §3.2 | 默认行为零变化 + 配置零写入 | ☑ **通过** | §5.1 五步全绿，sha 前后一致，多次操作后仍无 `explainStructuredRender` | 2026-11-29 |
+| §3.1 | 按钮出现 + 点出计划树 | ☑ **通过** | §5.1 按钮行读数 + §5.5 成功态弹窗（`EXPLAIN · MySQL · mpj_demo@localhost · 72 ms` + `key=PRIMARY`） | 2026-11-29 |
+| §3.2 | 默认行为零变化 + 配置零写入 | ☑ **通过** | §5.1 五步全绿 + §5.5 成功态点击后 sha 仍一致 | 2026-11-29 |
 | §3.3 | TEXT/XML 档按钮隐藏 + 切回出现 | ☑ **通过** | §5.2 三档全闭环（8→7→7→8） | 2026-11-29 |
 | §3.4 | 降级路径（不空树） | ☑ **通过** | §5.3 选择器弹出 + 取消给说明 + EXPLAIN 失败 fail-open 且文案如实 | 2026-11-29 |
 | §4.1 | 定向测试 97 例 | ☑ 通过（0 失败） | `build/test-results/test/*.xml` | 2026-11-28 |
 | §4.2 | 反向验证恰 4 例红 | ☑ 通过 | 见 §4.2 读数 | 2026-11-28 |
 
-**合入 master 的结论**：§3.2 阻断条件（第 3/4/5 步）**全部通过**，§3.3/§3.4 完整闭环，§3.1 的结构化通道链路已实测走通。唯一未取得的是「EXPLAIN 成功后计划树的视觉渲染」，阻塞源是 demo 语料与本地库表列名不匹配（环境债），非产品缺陷，且渲染面有 29 例单测覆盖。**判定：可合入**，建议下次在有匹配语料的库上补一次成功态截图。
+**合入 master 的结论**：§3.1~§3.4 **全部通过**，§3.2 的阻断条件（第 3/4/5 步）全绿且被成功态点击进一步强化。**判定：可合入。**
+
+遗留两项均非阻断：tooltip 属探针能力限制（文案有单测守卫）；JSON 档树形渲染属测试环境缺 PG 绑定（渲染面 29 例单测覆盖）。
