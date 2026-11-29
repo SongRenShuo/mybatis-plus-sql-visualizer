@@ -290,7 +290,8 @@ class QueryWrapperParser(
                     val classRef = call.args.getOrNull(0) as? WrapperArg.EntityRefArg
                     val predicate = call.args.getOrNull(1) as? WrapperArg.PredicateArg
                     selectColumns += if (classRef != null && predicate != null) {
-                        selectColumnsByPredicate(predicate)
+                        // D298：列集取**传入类**的列（官方 chooseSelect(entityClass) / ColumnCache.getListField）
+                        selectColumnsByPredicate(predicate, classRef.tableInfo)
                     } else {
                         // T-UpdateSetSqlConcat：字符串表达式按片段解析（运行期段写 `?` 并带来源，
                         // 在 SELECT 列表渲染点按序登记；列引用（Lambda）不受影响）
@@ -298,9 +299,17 @@ class QueryWrapperParser(
                     }
                 }
                 // T-M21-01：selectFilter(Class, Predicate<SelectCache>)（MPJ）→ 按谓词白/黑名单过滤列
+                // D298：列集取**首参类**的列（官方 `ColumnCache.getListField(entityClass)`）；
+                // 首参解析不出（运行期变量传 Class）时留痕，不静默退回主表列。
                 "selectFilter" -> {
+                    val classRef = call.args.getOrNull(0) as? WrapperArg.EntityRefArg
                     val predicate = call.args.firstOrNull { it is WrapperArg.PredicateArg } as? WrapperArg.PredicateArg
-                    selectColumns += if (predicate != null) selectColumnsByPredicate(predicate) else emptyList()
+                    if (classRef != null && predicate != null) {
+                        selectColumns += selectColumnsByPredicate(predicate, classRef.tableInfo)
+                    } else {
+                        // 列集不可知：进面板警示（与 D278/D290 同池），不静默按主表列兜底
+                        noteParseFailure(call)
+                    }
                 }
                 // D286：聚合列的实参还原不出列时**整列消失**（SELECT 列表少一列），
                 // 与原 SQL 的语义差是用户可见的（聚合值被换成别的列或全列），必须留痕。
@@ -1366,15 +1375,25 @@ class QueryWrapperParser(
         }
 
     /**
-     * T-M21-01：按谓词白/黑名单过滤实体列（静态近似，selectFilter / select(Class, Predicate)）。
+     * T-M21-01：按谓词白/黑名单过滤**传入实体**的列（静态近似，selectFilter / select(Class, Predicate)）。
      *
      *  - [WrapperArg.PredicateArg.include] 非空 → 白名单：取 include 中存在于实体表的列（按表列顺序）
      *  - include 空 → 全列减 [WrapperArg.PredicateArg.exclude]（黑名单）
-     *  - include/exclude 均空（谓词无法静态分析）→ 回退全列
-     * 列均带主表别名前缀（与条件渲染一致）。
+     *  - include/exclude 均空（谓词无法静态分析）→ 回退该实体全列
+     *
+     * D298：列集取**首参 Class 的实体表**（[entity]）——官方
+     * `ColumnCache.getListField(entityClass)` / `chooseSelect(entityClass)` 都是按传入类取列；
+     * 此前用 `table.allColumnNames`（主表列），`selectFilter(Address.class, …)` 会按主表的列过滤。
+     *
+     * 列前缀用 [columnPrefix]（= wrapper 自身别名）。官方 `Query.java:70-76` 把 wrapper 的
+     * `isHasAlias()` / `getAlias()`（主表别名，默认 `t`）交给 `SelectNormal`，
+     * 渲染期（`MPJLambdaWrapper.getSqlSelect`）`hasTableAlias=true` 时直接用该别名，否则走
+     * `tableList.getPrefix(index, clazz, …)`；传入类为主表时两支都等于 wrapper 别名，即本仓
+     * [columnPrefix]（单表 MP 场景为 null → 不带前缀）。传入类是**已 join 的关联表**时官方用该
+     * join 的别名，本层拿不到 join 别名表（在 MpjLambdaConverter 的 classToAlias 里），已知残差。
      */
-    private fun selectColumnsByPredicate(predicate: WrapperArg.PredicateArg): List<ColumnRef> {
-        val allColumns = table.allColumnNames
+    private fun selectColumnsByPredicate(predicate: WrapperArg.PredicateArg, entity: TableInfo): List<ColumnRef> {
+        val allColumns = entity.allColumnNames
         // T-Perf-23：List.contains O(n^2) -> Set O(n)（列数多时显著）
         val includeSet = predicate.include.toSet()
         val excludeSet = predicate.exclude.toSet()
