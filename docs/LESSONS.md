@@ -1630,6 +1630,34 @@ CI 报出的 `chainLines` 里 `53/65/79/94/108` 全在，**插件一直工作正
 
 **Seen 1× (2026-11-29)**
 
+### L120 多分支并行：语义修正在合并时被「搬运式重构」静默覆盖，而测试全绿
+
+**规则**：两条分支同时改同一段逻辑、其中一条把它**搬进新函数**时，Git 的自动合并会保留搬运结果、
+丢掉另一条分支在原位置的语义修正——**而且两边的测试都会绿**（各自分支验过自己那份，合并后没人重跑）。
+判据是「同一语义在两个分支上各有一次改动」，不是「有没有冲突标记」。处置：合并后**必读**被搬走的
+那段逻辑，并跑合并态全量。
+
+**证据**（T-EmitLossSweep，D289 × D293，2026-11-29）：
+- D293 修 `LambdaUpdateConverter` / `UpdateJoinConverter` 的 `firstOrNull` → `lastOrNull`
+  （MP 的 `last()` 是 `setStringValue` 覆盖语义，多次调用只有最后一次生效；取第一条会渲染
+  **用户实际不执行的那条条件**——不是「少渲染」而是「渲染错内容」）。
+- D289 同期把这两处逐字相同的判据抽成 `WrapperConverter.rawTailFragment`，函数体里仍是 `firstOrNull`。
+- 两边各自绿（D293 的 `LastCallOverwriteSemanticsTest` 4 例、D289 的 11 例）。
+- 合并时 Git 无冲突标记（改的是不同位置），自动合并结果 = `rawTailFragment` + `firstOrNull`
+  → **D293 的语义修正被静默覆盖，缺陷复活，且全部测试仍然绿**。
+- 主控手工把 `rawTailFragment` 的 `firstOrNull` 改成 `lastOrNull` 才救回。
+
+**同轮第二例**（同类判据）：D291 把 `SelectStatement.fromSubQuery` 从 `Pair<String,String>` 扩成
+`FromSubQuery` 三元组（带 `params`），D289 的测试仍按 `Pair` 构造 → 合并后 `compileTestKotlin` 失败。
+这条是**编译期**暴露的，比上面那条好抓。
+
+**正例**：合并后先 `compileTestKotlin`（抓类型契约），再跑合并态全包，再读一遍「被搬走的逻辑」。
+**反例**：①看到「无冲突标记」就认为合并安全；②各分支绿 = 合并态绿；③只看冲突文件，
+不看「A 搬走了 B 改过的那段」。本条与 L118（代码形态推断必须落在可断言量上）互补：
+L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
+
+**Seen 1× (2026-11-29)**
+
 ## 升级记录
 
 | 日期 | 条目 | 去向 |
