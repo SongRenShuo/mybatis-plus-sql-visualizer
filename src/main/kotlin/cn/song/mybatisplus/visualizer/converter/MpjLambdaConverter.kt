@@ -110,7 +110,7 @@ object MpjLambdaConverter : WrapperConverter {
             }
         }
         val selectColumns = if (selectAllCalls.isNotEmpty()) {
-            selectAllCalls.flatMap { parseSelectAll(it, mainAlias, table) } + base.selectColumns + selectAsColumns
+            selectAllCalls.flatMap { parseSelectAll(it, mainAlias, table, classToAlias) } + base.selectColumns + selectAsColumns
         } else {
             base.selectColumns + selectAsColumns
         }
@@ -940,13 +940,38 @@ object MpjLambdaConverter : WrapperConverter {
 
     /**
      * 解析 selectAll 调用（官方 API 全覆盖）：
-     *  - `selectAll(Class)` → 主表全列
-     *  - `selectAll(Class, "prefix")` → 列名加前缀
+     *  - 无参 `selectAll()` → 主表全列（`MPJLambdaWrapper.java:222-224`：`selectAll(getEntityClass())`）
+     *  - `selectAll(Class)` → **传入实体**的全列，前缀取该实体的 join 别名（D303）
+     *  - `selectAll(Class, "prefix")` → 传入实体全列 + 别名前缀（官方 `SelectNormal(..., true, prefix)`）
      *  - `selectAll(Class, Entity::getX, ...)` → 排除字段（exclude）
      *  - `selectAll(Class, "prefix", Entity::getX, ...)` → 前缀 + 排除
+     *
+     * D303：首参解析为实体引用（[WrapperArg.EntityRefArg]）的形态委托共享实现 [expandSelectAll]，
+     * 联表实体的别名取 [classToAlias] 的 join 别名而非主表别名；exclude 变长尾参由本处剔除。
+     * 首参不是实体引用（类名字面量 / 运行期变量）时沿用既有主表全列口径。
      */
-    private fun parseSelectAll(call: WrapperCall, mainAlias: String, table: TableInfo): List<ColumnRef> {
+    private fun parseSelectAll(
+        call: WrapperCall,
+        mainAlias: String,
+        table: TableInfo,
+        classToAlias: Map<String, String> = emptyMap(),
+    ): List<ColumnRef> {
         val args = call.args
+        val entityArg = args.getOrNull(0) as? WrapperArg.EntityRefArg
+        if (entityArg != null) {
+            val entityAlias = classToAlias[entityArg.tableInfo.entityClassName] ?: mainAlias
+            val expanded = expandSelectAll(call, table, entityAlias)
+            if (expanded != null) {
+                // 官方 exclude 是变长 SFunction 尾参：`selectAll(Class, exclude...)` 从第 2 参起、
+                // `selectAll(Class, prefix, exclude...)` 从第 3 参起。
+                val prefixPresent = (args.getOrNull(1).asValue() as? SqlValue.Literal)
+                    ?.unquoted?.isNotBlank() == true
+                val exclude = args.drop(if (prefixPresent) 2 else 1)
+                    .mapNotNull { it.asColumn()?.columnName }
+                    .toSet()
+                return expanded.filter { it.columnName !in exclude }
+            }
+        }
         // 第二参为字符串字面量（非 .class）→ 列前缀
         val second = args.getOrNull(1)
         val prefix = (second.asValue() as? SqlValue.Literal)

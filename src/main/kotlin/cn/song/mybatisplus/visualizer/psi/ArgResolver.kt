@@ -388,6 +388,9 @@ object ArgResolver {
                     resolveJoinClass(expr, resolveVariables)
                 methodName == SELECT_FILTER && index == 1 ->
                     resolveSelectPredicate(expr)
+                // D303：selectAll(Class, ...) 首参实体类引用（联表实体按 join 别名展开列）
+                methodName == SELECT_ALL && index == 0 ->
+                    resolveJoinClass(expr, resolveVariables)
                 methodName in JOIN_METHODS && index == 0 ->
                     resolveJoinClass(expr, resolveVariables)
                 methodName == SELECT_AS_CLASS ->
@@ -533,6 +536,9 @@ object ArgResolver {
 
     /** MPJ selectFilter 方法名（T-M21-01：第一参实体类引用、第二参谓词 lambda）。 */
     private const val SELECT_FILTER = "selectFilter"
+
+    /** MPJ selectAll 方法名（D303：第一参实体类引用，converter 按该实体 + 别名展开列）。 */
+    private const val SELECT_ALL = "selectAll"
 
     /** MPJ selectAsClass 方法名（两个实参均为实体类引用，converter 按字段交集映射）。 */
     private const val SELECT_AS_CLASS = "selectAsClass"
