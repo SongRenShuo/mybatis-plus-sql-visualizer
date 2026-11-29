@@ -1680,6 +1680,29 @@ L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
 
 **Seen 1× (2026-11-29)**
 
+### L122 同一段纯逻辑在仓内复制成多份时，只改「主入口」等于没修
+
+**规则**：动手修一个纯函数/小规则前，先 `grep` 它的**特征表达式**（不是函数名——复制粘贴版常改过名，
+内联版根本没有名字）确认仓内有几份。多份并存时不要逐个改，抽成一处共享实现再让各入口调用；
+排查表逐条给「已修 / 天然正确 / 必须不改 + 理由」三档结论，写进计划册。
+复制粘贴的几份会各自演化，修一处漏 N 处是最常见的「修了还在」形态。
+
+**证据**（T-GetterNamer，2026-11-29）：计划只点名 `ArgResolver.getterToProperty` 一处。
+按 `startsWith("get")` 与 `replaceFirstChar { it.lowercaseChar() }` 两个特征 grep 后，
+同一「getter 名 → 属性名」规则实际有 **5 处**：`ArgResolver`（主入口）、`WrapperLocator`（逐字复制，
+连 KDoc 都抄了）、`ExpressionEvaluator`（内联）、`Ognl.firstPropName`、`Ognl.property` 求值分支（内联 ×2）。
+只改主入口的话，`WrapperLocator` 的文本兜底路径仍产出 `uRL` 作为 `ColumnInfo.fieldName`，
+与 resolve 成功路径（`URL`）不一致；OGNL 侧 `_parameter.getURL()` 仍取不到 `URL` 键。
+另需区分「同形不同义」：`DeleteJoinConverter` / `MpjLambdaConverter` 等 10 余处也是
+`replaceFirstChar`，但那是**类名 → 变量别名**，与属性名反解无关，必须不改。
+
+**正例**：两路 grep 交叉枚举，逐条判语义域后落到计划册排查表；共享函数放 `util/NamingStrategy`
+（既有命名策略对象，psi / xml 两个包都能 import）。
+**反例**：①按计划只改点名的那个函数；②看到 10 余处 `replaceFirstChar` 就一把改（会把别名命名一起改坏）；
+③只给主入口补测试（另 4 处无覆盖，下次仍会分叉）。
+
+**Seen 1× (2026-11-29)**
+
 ## 升级记录
 
 | 日期 | 条目 | 去向 |

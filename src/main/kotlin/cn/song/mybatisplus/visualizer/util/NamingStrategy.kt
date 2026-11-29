@@ -28,4 +28,37 @@ object NamingStrategy {
         }
         return sb.toString()
     }
+
+    /**
+     * getter 方法名 → JavaBeans 属性名，与 MyBatis `PropertyNamer.methodToProperty` 逐字一致（T-GetterNamer）。
+     *
+     * MP lambda wrapper 反解方法引用（`AbstractLambdaWrapper#columnToString` →
+     * `org.apache.ibatis.reflection.property.PropertyNamer.methodToProperty`）用的就是这条规则：
+     * **只有「长度 1」或「第二个字符不是大写」才把首字母小写**——不是无条件小写。
+     *
+     * ```
+     * getURL     → URL        getURLPath → URLPath     getID   → ID
+     * getOrderID → orderID    getUsername → username   getA    → a
+     * ```
+     *
+     * 这与 `toSnakeCase` 是两段口径：属性名先按本函数还原（`URL`），再按 [toSnakeCase] 兜底
+     * （`URL → u_r_l`，与 MP `StringUtils.camelToUnderline` 同形）。属性名还原错会让带
+     * `@TableField`/`@TableId` 声明的列名查不中（`uRL` 精确匹配不到字段 `URL`）。
+     *
+     * 非 `get`/`is` 前缀、或去掉前缀后为空返回 null。MyBatis 对 `get` 返回空串，
+     * 两者都解析不出，同效。
+     */
+    fun getterToProperty(methodName: String): String? {
+        val name = when {
+            methodName.startsWith("get") && methodName.length > 3 -> methodName.substring(3)
+            methodName.startsWith("is") && methodName.length > 2 -> methodName.substring(2)
+            else -> return null
+        }
+        // 顺序不可反：length == 1 必须先短路，否则 name[1] 越界
+        return if (name.length == 1 || !name[1].isUpperCase()) {
+            name.replaceFirstChar { it.lowercaseChar() }
+        } else {
+            name
+        }
+    }
 }

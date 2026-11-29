@@ -61,7 +61,7 @@ object ArgResolver {
         // selectAs(Entity::getX, VO::getY)：第二参方法引用 → 目标 VO 属性名（别名）+ 返回类型
         if (asAlias && expression is PsiMethodReferenceExpression) {
             val name = expression.referenceName ?: return WrapperArg.ValueArg(SqlValue.Placeholder(expression.text))
-            val property = getterToProperty(name)
+            val property = NamingStrategy.getterToProperty(name)
             // Extract return type for diagram column type display
             val returnType = (expression.functionalInterfaceType as? PsiClassType)?.parameters?.firstOrNull()?.canonicalText
             return if (property != null) {
@@ -130,11 +130,13 @@ object ArgResolver {
     /**
      * 解析 `Entity::getXxx` / `Entity::isXxx` 方法引用为列引用。
      *
-     * getter 名 → 属性名 → 查实体字段映射；无实体信息时按命名策略兜底推断。
+     * getter 名 → 属性名（[NamingStrategy.getterToProperty]，与 MyBatis `PropertyNamer` 同规则）
+     * → 查实体字段映射；无实体信息时按命名策略兜底推断。
      */
     private fun resolveLambdaColumn(methodRef: PsiMethodReferenceExpression, table: TableInfo?): ColumnRef {
         val methodName = methodRef.referenceName ?: return ColumnRef(columnName = methodRef.text)
-        val propertyName = getterToProperty(methodName) ?: return ColumnRef(columnName = methodName)
+        val propertyName = NamingStrategy.getterToProperty(methodName)
+            ?: return ColumnRef(columnName = methodName)
 
         // 优先从实体字段映射取列名
         val mapped = table?.columnByField(propertyName)?.columnName
@@ -144,21 +146,6 @@ object ArgResolver {
         val entityClass = (methodRef.qualifiedName?.substringBefore("::") ?: methodRef.firstChild?.text)
 
         return ColumnRef(columnName = columnName, entityClass = entityClass)
-    }
-
-    /**
-     * getter 方法名转属性名：`getStationId` → `shareSchemeId`，`isEnabled` → `enabled`。
-     * 非 getter/is 前缀返回 null。
-     */
-    private fun getterToProperty(methodName: String): String? {
-        val prefix = when {
-            methodName.startsWith("get") && methodName.length > 3 -> "get"
-            methodName.startsWith("is") && methodName.length > 2 -> "is"
-            else -> return null
-        }
-        val name = methodName.removePrefix(prefix)
-        // 首字母小写
-        return name.replaceFirstChar { it.lowercaseChar() }
     }
 
     // ------------------------------------------------------------------

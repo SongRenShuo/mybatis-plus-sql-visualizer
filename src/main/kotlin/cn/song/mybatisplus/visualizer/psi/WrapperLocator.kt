@@ -854,7 +854,8 @@ object WrapperLocator {
                     val ref = expr as? PsiMethodReferenceExpression ?: return@forEachIndexed
                     // 仅列位置：首参（eq/set/orderBy 等）+ select 的任意位置；selectAs 第二参（VO 字段）跳过
                     if (index != 0 && call.methodExpression.referenceName != "select") return@forEachIndexed
-                    val property = getterToProperty(ref.referenceName ?: return@forEachIndexed) ?: return@forEachIndexed
+                    val property = NamingStrategy.getterToProperty(ref.referenceName ?: return@forEachIndexed)
+                        ?: return@forEachIndexed
                     if (resolvedClass == null) {
                         resolvedClass = (ref.resolve() as? PsiMethod)?.containingClass
                     }
@@ -886,16 +887,6 @@ object WrapperLocator {
             tableName = EntityResolver.inferDecoratedTableName(className, host.project),
             columns = columns,
         )
-    }
-
-    /** getter 方法名转属性名（`getStationId` → `stationId`，`isEnabled` → `enabled`）；非 getter/is 前缀返回 null。 */
-    private fun getterToProperty(methodName: String): String? {
-        val prefix = when {
-            methodName.startsWith("get") && methodName.length > 3 -> "get"
-            methodName.startsWith("is") && methodName.length > 2 -> "is"
-            else -> return null
-        }
-        return methodName.removePrefix(prefix).replaceFirstChar { it.lowercaseChar() }
     }
 
     /**

@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.psi
 import cn.song.mybatisplus.visualizer.model.SqlFragment
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
+import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import com.intellij.psi.JavaTokenType
 import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiExpression
@@ -193,6 +194,7 @@ object ExpressionEvaluator {
      * T-Mxx：方法调用求值——识别 getter 方法（getXxx/isXxx）为字段名。
      *  - `user.getId()` → Placeholder("id")
      *  - `user.getName()` → Placeholder("name")
+     *  - `user.getURL()` → Placeholder("URL")（JavaBeans 规则：第二字符大写不动首字母）
      *  - `isActive()` → Placeholder("active")
      *  - 非 getter 方法（`user.toString()`、`list.get(0)`）→ Placeholder(expression.text)
      *
@@ -203,14 +205,10 @@ object ExpressionEvaluator {
         val methodName = call.methodExpression.referenceName ?: return SqlValue.Placeholder(call.text)
         // 仅处理无实参的 getter/is 方法
         if (call.argumentList.expressions.isNotEmpty()) return SqlValue.Placeholder(call.text)
-        val fieldName = when {
-            methodName.startsWith("get") && methodName.length > 3 -> methodName.removePrefix("get")
-            methodName.startsWith("is") && methodName.length > 2 -> methodName.removePrefix("is")
-            else -> return SqlValue.Placeholder(call.text)
-        }
-        if (fieldName.isEmpty()) return SqlValue.Placeholder(call.text)
-        // 首字母小写 → 字段名（纯字段名，不带 qualifier）
-        return SqlValue.Placeholder(fieldName.replaceFirstChar { it.lowercaseChar() })
+        // getter 名 → JavaBeans 属性名（与 MyBatis PropertyNamer 同规则）
+        val fieldName = NamingStrategy.getterToProperty(methodName)
+            ?: return SqlValue.Placeholder(call.text)
+        return SqlValue.Placeholder(fieldName)
     }
 
     /**

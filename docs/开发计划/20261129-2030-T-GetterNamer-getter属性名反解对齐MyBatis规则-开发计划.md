@@ -11,6 +11,22 @@
 - **不需要前置分支或数据准备**。§2 的取证读数可直接引用，§6 的端到端判据可独立复现。
 - 交接产物：本文件。认领后按 §5/§6 落地，回填 §9。
 
+## 0.1 主仓核实结论（2026-11-29，master）
+
+**缺陷确认存在**，且比计划初稿宽：同一套错误规则在仓内有 **5 个入口**（§5.1 排查表）。
+
+- 三源复验通过（本轮实做，非转述）：
+  - `mybatis-3.5.19-sources.jar` 与 `mybatis-3.5.3-sources.jar` 的 `PropertyNamer.methodToProperty` 逐字一致（3.5.19 条件写作 `name.length() == 1 || name.length() > 1 && !Character.isUpperCase(...)`，3.5.3 多一对括号，语义同）；
+  - `mybatis-3.5.19.jar` 的 `javap -p -c PropertyNamer` 字节码同构；
+  - JDK8（`D:/HuanJing/Java/jdk1.8.0_181`）实跑读数与 §2.3 逐条一致。
+- MP 3.5.18 侧复验：`mybatis-plus-core-3.5.18-sources.jar` 内**无**自建 `PropertyNamer`，`AbstractLambdaWrapper.java:160` 调用 `PropertyNamer.methodToProperty(meta.getImplMethodName())`。
+- 本仓 `ArgResolver.kt` 的第三方条件复验：`TableInfo.columnByField` 是 `columns.firstOrNull { it.fieldName == fieldName }` 精确比较；`NamingStrategy.toSnakeCase` 是朴素规则（`URL → u_r_l`，与 MP `StringUtils.camelToUnderline` 同形）。
+- 结论：修复不能只改 `ArgResolver` 一行——`WrapperLocator` 有一份**逐字复制**的实现，`ExpressionEvaluator` 与 `Ognl`（两处）是内联的同一规则。复制粘贴各自演化正是这条缺陷能长期存活的形态，故本轮抽成一处共享函数（§5）。
+
+## 0.2 与端口仓的分工（不变）
+
+端口仓已按 MyBatis 规则对齐，本仓修完即两侧同口径；**不要**因为本轮改动回头改端口仓。
+
 ## 1 现象
 
 本仓把 `Entity::getXxx` 方法引用反解成实体字段名时，对「首字母之外还有连续大写」的 getter 得出错误的属性名：
@@ -115,19 +131,21 @@ private fun getterToProperty(methodName: String): String? {
 - `getterToProperty("get")` 返回 `null`（`length > 3` 不满足），MP 返回 `""`。两者都解析不出，同效。
 - `is` 前缀没有长度/词边界校验，`island` → `land`；MP 同样如此（`startsWith("is")` 无校验），跟着 MP 就对了。
 
-## 5 修复设计
+## 5 修复设计（按核实结论升级为单一事实源）
 
-只改 `getterToProperty` 的最后一行，保持前置长度拒绝与外层调用不变：
+### 5.1 共享函数
+
+新增 `cn.song.mybatisplus.visualizer.util.NamingStrategy.getterToProperty`（放在既有命名策略对象里，
+psi / xml 两个包都能 import），实现即 MyBatis `PropertyNamer.methodToProperty` 的 `get`/`is` 子集：
 
 ```kotlin
-private fun getterToProperty(methodName: String): String? {
-    val prefix = when {
-        methodName.startsWith("get") && methodName.length > 3 -> "get"
-        methodName.startsWith("is") && methodName.length > 2 -> "is"
+fun getterToProperty(methodName: String): String? {
+    val name = when {
+        methodName.startsWith("get") && methodName.length > 3 -> methodName.substring(3)
+        methodName.startsWith("is") && methodName.length > 2 -> methodName.substring(2)
         else -> return null
     }
-    val name = methodName.removePrefix(prefix)
-    // JavaBeans / MyBatis 规则：只有单字符或第二字符非大写才小写首字母
+    // 顺序不可反：length == 1 必须先短路，否则 name[1] 越界
     return if (name.length == 1 || !name[1].isUpperCase()) {
         name.replaceFirstChar { it.lowercaseChar() }
     } else {
@@ -136,22 +154,40 @@ private fun getterToProperty(methodName: String): String? {
 }
 ```
 
-边界：`name` 为空串时 `name[1]` 会越界——但 `get`/`is` 已被 `length > 3 / > 2` 挡住，`removePrefix` 后至少 1 个字符；`name.length == 1` 分支先短路，安全。实现时用 `name.length == 1 || !name[1].isUpperCase()` 的顺序，不要反过来。
+边界同原稿：`get`/`is` 已在前置长度判断被挡住，去掉前缀后至少 1 个字符；`name.length == 1` 必须先短路，否则 `name[1]` 越界。
 
-**不要动的三处**：
+### 5.2 同类入口排查（按机制枚举，2026-11-29）
 
-1. `NamingStrategy.toSnakeCase`（`util/NamingStrategy.kt:20-30`）：它是朴素版，与 MP `StringUtils.camelToUnderline` 一致（实跑：`URL → u_r_l`、`orderID → order_i_d`、`URLPath → u_r_l_path`）。本仓这里是**对的**，端口仓那边的同名函数才是需要改的。
-2. 前置 `length > 3 / > 2` 拒绝：与 MP 的 `get → ""` 不同形但同效，改了反而引入空属性名。
+| # | 位置 | 用途 | 判定 | 理由 |
+| --- | --- | --- | --- | --- |
+| 1 | `psi/ArgResolver.kt:161` | `Entity::getX` → 属性名 → 列名（含 `selectAs` 目标 VO 字段） | 已修 | 本任务主体 |
+| 2 | `psi/WrapperLocator.kt:898` | 同上，**逐字复制版**；文本兜底路径把属性名落成 `ColumnInfo.fieldName` | 已修 | 不修则同一实体在「resolve 成功 / 文本兜底」两条路径下 fieldName 不一致 |
+| 3 | `psi/ExpressionEvaluator.kt:213` | `dto.getURL()` 求值为占位符字段名 | 已修 | 同规则内联 |
+| 4 | `xml/Ognl.kt:301-302`（`firstPropName`） | `_parameter.getURL()` → `_parameter.URL` 路径登记 | 已修 | 同规则内联；OGNL 的 getter 形态判定（前缀后首字符大写）保留 |
+| 5 | `xml/Ognl.kt:623-626`（`property` 求值分支） | `obj.getURL()` ≡ `obj.URL` | 已修 | 同上 |
+| 6 | `converter/jpa/JpaQueryEnhancer.kt:363-364` | 接口投影 getter → 属性名（展示文本） | 本轮不改 | JPA/Spring Data 属性名规则**未取证**，与 JavaBeans `PropertyNamer` 不同源，照搬有改错风险 |
+| 7 | `converter/jpa/QueryByExampleConverter.kt:386` | `probe.setURL(v)` → 字段名 → 经 `columnByField` 取列名 | 本轮不改，登记缺口 | 同上；精确匹配下确有同类漏命中，需先取证 |
+| 8 | `converter/jpa/PartTreeParser.kt:828`（`decamelize`） | 派生查询属性 token → 属性路径 | 本轮不改，登记缺口 | 同上（Spring Data 属性路径推导规则） |
+| 9 | `psi/jpa/JpaMetadataReader.kt:437-438` | getter 名与字段名**忽略大小写**比对 | 天然正确 | `equals(fieldName, ignoreCase = true)`，`uRL` 能命中 `URL` |
+| 10 | `converter/DeleteJoinConverter.kt:118`、`converter/MpjLambdaConverter.kt` 多处、`converter/WrapperConverter.kt:409`、`psi/EntityResolver.kt:632`、`psi/jpa/JpaEntityResolver.kt`、`reverse/JavaCodeGenerator.kt` 多处 | **类名 → 变量/别名** | 必须不改 | 不同语义（别名命名惯例） |
+| 11 | `model/TableInfo.kt:134`、`psi/jpa/JpaMetadataReader.kt:753,773` | 属性段首字母**大写**（路径拼接） | 必须不改 | 反向操作 |
+| 12 | `psi/ColumnNameCalibrator.kt:296`、`xml/ibatis/IbatisProbe.kt:185` | 切词 / 属性 → getter 名反查 | 必须不改 | 与 getter 反解无关 |
+
+JPA 域 #6~#8 的后续取证要点（不在本轮）：取 Spring Data Commons `PropertyPath.from` 与
+`StringUtils.uncapitalize`，确认首段是否无条件小写——若确认，则 JPA 域现实现与上游同形，按
+「必须不改 + 理由」结案；Hibernate 隐含列名策略另按 `PhysicalNamingStrategy` 单独取证。
+
+### 5.3 原稿保留的三条「不要动」
+
+1. `NamingStrategy.toSnakeCase`（`URL → u_r_l`）：与 MP `StringUtils.camelToUnderline` 同形，是对的。
+2. 前置 `length > 3 / > 2` 拒绝：与 MP 的 `get → ""` 不同形但同效，改了会引入空属性名。
 3. 不引入 `java.beans.Introspector`：MP 没用，且会带 `java.desktop` 依赖。
 
 ## 6 测试
 
 ### 6.1 单测（属性名层，中间量）
 
-位置：`src/test/kotlin/cn/song/mybatisplus/visualizer/psi/`。`getterToProperty` 是 `private`，两种做法任选：
-
-- 新增 `ArgResolverTest`，把可见性放到 `internal` 后直测（仅测试需要，成本最低）；
-- 或经公开入口 `ArgResolver.toWrapperCall` 用最小链观察 `ColumnRef`，不改进产代码可见性。
+位置：`src/test/kotlin/cn/song/mybatisplus/visualizer/util/NamingStrategyTest.kt`（共享函数在 `object NamingStrategy` 上，直测，不需要改可见性）。
 
 用例（全部要有）：
 
@@ -164,29 +200,49 @@ private fun getterToProperty(methodName: String): String? {
 | `getURLs` | `URLs` |
 | `getUsername` | `username` |
 | `getiPhone` | `iPhone` |
+| `getuRL` | `uRL`（首字母已小写，不变） |
 | `isActive` | `active` |
+| `island` | `land`（is 前缀无词边界校验，与 MyBatis 一致） |
 | `getA` | `a` |
+| `getX` | `x` |
 | `get` | `null` |
 | `is` | `null` |
+| `username` / `toString` / `""` | `null` |
 
 ### 6.2 端到端（真正的判据）
 
-属性名单测只证中间量，必须有一条走「实体 → 列名」：
+属性名单测只证中间量，必须有一条走「实体 → 列名」。落在
+`src/test/kotlin/cn/song/mybatisplus/visualizer/psi/WrapperLocatorTest.kt`（`BasePlatformTestCase` + 真实 Java PSI）：
 
 ```java
-public class UrlEntity {
-    @TableField("url_addr")
-    private String URL;
+public class Demo {
+    public void query() {
+        new LambdaQueryWrapper<UrlEntity>().eq(UrlEntity::getURL, "x");
+    }
+    static class UrlEntity {
+        @com.baomidou.mybatisplus.annotation.TableField("url_addr")
+        private String URL;
+    }
 }
-// 链：new LambdaQueryWrapper<UrlEntity>().eq(UrlEntity::getURL, "x")
-// 期望 SQL 列名：url_addr（修复前是 u_r_l）
 ```
 
-再补一条反向对照（不写 `@TableField` 的同名字段），期望 `u_r_l`——证明修复没有把「本来正确」的形态改坏。
+断言 `WHERE url_addr = 'x'` 且不含 `WHERE u_r_l`（修复前 WHERE 用伪列；注意 `SELECT` 列有注解时本来就是 `url_addr`，断言必须限定 WHERE，否则假绿）。
 
-### 6.3 反向验证
+反向对照 `testAcronymGetterColumnFallbackWithoutAnnotation`：同结构但不写 `@TableField`，期望 `u_r_l`——证明修复没有把「本来正确」的形态改坏。
 
-把 `getterToProperty` 临时换回旧实现（无条件 `replaceFirstChar`），6.2 的两条用例必须一红一绿（`@TableField` 那条红、无注解那条绿）；恢复后两条全绿。两次读数原文写进 §9，不要只写「已验证」。
+### 6.3 另两处入口的定向用例
+
+- `src/test/kotlin/cn/song/mybatisplus/visualizer/psi/ExpressionEvaluatorGetterTest.kt`：
+  `dto.getURL()` → `SqlValue.Placeholder("URL")`；`dto.getUserName()` → `Placeholder("userName")`（反向对照）。
+- `src/test/kotlin/cn/song/mybatisplus/visualizer/xml/OgnlEvaluatorTest.kt`：
+  `_parameter.getURL()` 求值取到 `URL` 键的值、`_parameter.getID()` 取到 `ID` 键的值，
+  `rootPaths("_parameter.getURL()")` 登记为 `_parameter.URL`。
+
+### 6.4 反向验证
+
+把 `NamingStrategy.getterToProperty` 的返回值临时换回旧实现（无条件 `replaceFirstChar { it.lowercaseChar() }`），
+6.2 的两条用例必须一红一绿（`@TableField` 那条红、无注解那条绿）；恢复后两条全绿。
+两次读数原文写进 §10，不要只写「已验证」。
 
 ## 7 门禁
 
@@ -201,23 +257,84 @@ public class UrlEntity {
 
 | 面 | 影响 |
 | --- | --- |
-| 方法引用 → 属性名 | 仅「第二字符大写」的 getter 变化（`URL`/`ID`/`URLPath` 这类） |
+| 方法引用 → 属性名（`ArgResolver` / `WrapperLocator`） | 仅「第二字符大写」的 getter 变化（`URL`/`ID`/`URLPath` 这类） |
+| `selectAs(Entity::getX, VO::getY)` 的 VO 字段名 | 同一函数，`getURL` 类 VO 字段从 `uRL` 变 `URL` |
+| 参数求值占位符名（`ExpressionEvaluator`） | `dto.getURL()` 的占位符从 `uRL` 变 `URL` |
+| OGNL 属性路径 / 模拟求值（`Ognl` 两处） | `_parameter.getURL()` 取 `URL` 键（修复前取 `uRL` 键，必然 miss） |
 | 单峰驼峰 getter（`getUserName`） | 不变 |
 | 字符串列名（`eq("user_name", …)`） | 不走此函数，不变 |
 | MPJ / 联表列归属 | 同一函数，同步受益 |
 | 缓存 | `EntityResolver` 缓存的键是实体文件戳，与本函数无关；不需要失效处理 |
-| 回归风险 | 唯一风险是「某处依赖 `uRL` 这个错误属性名」。但 `columnByField` 精确匹配从未命中过 `uRL`，不存在有效的旧行为可依赖 |
+| 回归风险 | 唯一风险是「某处依赖 `uRL` 这个错误属性名」。但 `columnByField` 精确匹配从未命中过 `uRL`，不存在有效的旧行为可依赖；`WrapperLocator` 文本兜底路径下 fieldName 由 `uRL` 变 `URL`，与 resolve 成功路径一致（是修正而非回归） |
+| JPA 域 3 处 | 本轮不动（§5.2 #6~#8），无影响 |
 
 ## 9 交接清单
 
-- [ ] 认领人 / 任务号：
-- [ ] 复核 §2 三条来源（sources jar、GitHub tag、字节码实跑）
-- [ ] 实现 `getterToProperty` 条件小写
-- [ ] §6.1 单测 + §6.2 端到端两条
-- [ ] §6.3 反向验证两次读数（贴原文）
-- [ ] 提交即回填 `CHANGELOG.md` 的 `[Unreleased]` 段（一句一条，带提交哈希）
-- [ ] 回填本节
+- [x] 认领人 / 任务号：T-GetterNamer（2026-11-29，master 直接实施）
+- [x] 复核 §2 三条来源（sources jar、GitHub tag、字节码实跑）
+- [x] 实现 `getterToProperty` 条件小写（升级为 `NamingStrategy.getterToProperty` 共享函数，5 处入口统一）
+- [x] §5.2 同类入口排查（12 条，逐条判定）
+- [x] §6.1 单测 + §6.2 端到端两条 + §6.3 另两处入口定向用例
+- [x] §6.4 反向验证两次读数（贴原文，见 §10）
+- [x] 提交即回填 `CHANGELOG.md` 的 `[Unreleased]` 段（一句一条，带提交哈希）
+- [x] 回填本节
 
 ## 10 实施记录
 
-（认领后填写：改动、读数、CI 结论）
+### 10.1 改动（2026-11-29，master）
+
+| 文件 | 改动 |
+| --- | --- |
+| `util/NamingStrategy.kt` | 新增 `getterToProperty`（MyBatis `PropertyNamer.methodToProperty` 的 get/is 子集），单一事实源 |
+| `psi/ArgResolver.kt` | 删私有 `getterToProperty`；2 个调用点（`selectAs` VO 字段、`resolveLambdaColumn`）改调共享函数 |
+| `psi/WrapperLocator.kt` | 删逐字复制版；文本兜底入口改调共享函数 |
+| `psi/ExpressionEvaluator.kt` | `evaluateMethodCall` 内联规则改调共享函数 |
+| `xml/Ognl.kt` | `firstPropName` 与 `property` 求值分支改调共享函数（OGNL getter 形态判定保留） |
+| `util/NamingStrategyTest.kt` | +4 个用例组（含 `getiPhone` / `getuRL` / `island` / `get` / `is` 边界） |
+| `psi/WrapperLocatorTest.kt` | +2 条端到端（`@TableField("url_addr")` → `WHERE url_addr`；无注解 → `u_r_l`） |
+| `psi/ExpressionEvaluatorGetterTest.kt` | 新增 2 条（`getURL` → `URL`；`getUserName` 反向对照） |
+| `xml/OgnlEvaluatorTest.kt` | +1 条（`_parameter.getURL()` / `getID()` 取值 + `rootPaths` 登记 `_parameter.URL`） |
+
+### 10.2 读数
+
+首轮（修复后，四个定向类）：
+
+```
+NamingStrategyTest                 tests=6  skipped=0 failures=0 errors=0
+WrapperLocatorTest                 tests=33 skipped=0 failures=0 errors=0
+ExpressionEvaluatorGetterTest      tests=2  skipped=0 failures=0 errors=0
+OgnlEvaluatorTest                  tests=20 skipped=0 failures=0 errors=0
+```
+
+合计 61 例全绿（`BUILD SUCCESSFUL in 1m 36s`）。
+
+反向验证（`getterToProperty` 临时换回无条件小写，跑 `WrapperLocatorTest`）：
+
+```
+tests=33 skipped=0 failures=1 errors=0
+FAILED testAcronymGetterColumnFromTableFieldAnnotation
+  junit.framework.AssertionFailedError: WHERE 应命中 @TableField 声明的列名:
+  SELECT url_addr
+  FROM url_entity
+  WHERE u_r_l = 'x'
+PASSED testAcronymGetterColumnFallbackWithoutAnnotation
+```
+
+一红一绿，符合预期（注解那条红、无注解那条绿）。
+
+还原后复跑四个定向类：
+
+```
+NamingStrategyTest                 tests=6  skipped=0 failures=0 errors=0
+WrapperLocatorTest                 tests=33 skipped=0 failures=0 errors=0
+ExpressionEvaluatorGetterTest      tests=2  skipped=0 failures=0 errors=0
+OgnlEvaluatorTest                  tests=20 skipped=0 failures=0 errors=0
+```
+
+（`BUILD SUCCESSFUL in 1m 13s`。）
+
+### 10.3 未做与边界
+
+- JPA 域 3 处（§5.2 #6~#8）未改，取证要点见 §5.2 末段。
+- `Ognl` 的 getter 形态判定（`name[3].isUpperCase()`）保留：`getiPhone` 这类合法 getter 在 OGNL 侧仍按「非方法访问」处理，属既有边界，不在本轮语义纠正范围。
+- 全量 `testShards` / `verifyGate` 不在本地跑，交 CI（`push-test.yml`）。
