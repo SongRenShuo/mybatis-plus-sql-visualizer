@@ -26,7 +26,9 @@ import com.intellij.openapi.project.Project
  *    映射 like / likeLeft / likeRight；`notLike` 同法；`iLike`/`notILike`（大小写不敏感）近似
  *    like/notLike（MySQL 默认 CI，方言差异注释见矩阵口径）；
  *  - `andNested(Consumer)` / `orNested(Consumer)` → `and` / `or`（嵌套 lambda 组）；
- *  - `empty/notEmpty`（xbatis 空串语义）→ 暂不建模（静默忽略，不产错误 SQL）；
+ *  - `empty/notEmpty`（xbatis 空串语义）→ **不归一化、不删除**：原样交给 [QueryWrapperParser]，
+ *    由 parser 的未识别分支记名。此前在这里 `emptyList()` 是主动把一条本来能报的名字藏起来
+ *    （DELETE 少 `notEmpty` = 多删空串以外的行），现在错误方向一致地变成可见（D302 X1）；
  *  - `where(Getter, Function)` / `and(Getter, Function)` 复杂 Function 条件形态 → 暂不建模。
  *
  * 终结点（get/getOptional/list/cursor/count/exists/paging/execute）由 WrapperLocator
@@ -48,10 +50,12 @@ object XbatisConverter : WrapperConverter {
     private val SET_METHODS: Set<String> = setOf("set")
 
     override fun convert(chain: WrapperChain, table: TableInfo, project: Project?): SqlStatement {
-        val calls = normalize(chain.calls)
+        // 归一化阶段丢弃/近似的名字（X3：未知 LikeMode 值）与 parser 的未识别名合并后一并带出
+        val droppedNames = mutableListOf<String>()
+        val calls = normalize(chain.calls, droppedNames)
         // 1. UpdateChain：set 调用存在 → UPDATE（set 列赋值 + 其余条件 WHERE）
         if (calls.any { it.methodName in SET_METHODS }) {
-            return updateStatement(table, calls)
+            return updateStatement(table, calls, droppedNames)
         }
         // 2. DeleteChain：条件链转 DELETE
         if (chain.deleteConsumed) {
@@ -59,10 +63,18 @@ object XbatisConverter : WrapperConverter {
             // 于是 xbatis 自研链方法（如 `byKeyword`）在 DELETE 上零提示；DELETE 少条件是清表级别的
             // 后果，比 SELECT 少条件更危险，必须可见。
             val parsed = parseConditions(table, calls)
-            return DeleteStatement(table, parsed.conditions, unknownMethods = parsed.unknownMethods)
+            return DeleteStatement(
+                table, parsed.conditions,
+                unknownMethods = (parsed.unknownMethods + droppedNames).distinct(),
+            )
         }
         // 3. QueryChain（默认）：SELECT（方法名归一后与 MP lambda 语义一致，直接委托）
-        return QueryWrapperParser(table).parse(chain.copy(calls = calls))
+        val parsed = QueryWrapperParser(table).parse(chain.copy(calls = calls))
+        return if (droppedNames.isEmpty()) {
+            parsed
+        } else {
+            parsed.copy(unknownMethods = (parsed.unknownMethods + droppedNames).distinct())
+        }
     }
 
     /**
@@ -84,16 +96,18 @@ object XbatisConverter : WrapperConverter {
     /**
      * 归一化 xbatis 差异方法名（见类 KDoc）；MP 同名方法原样保留。
      * like 族 LikeMode 首参移除并按模式归位 like/likeLeft/likeRight。
+     *
+     * @param dropped 归一化期无法确定语义的名字（X3：未知 LikeMode 值）——原样带出到面板，
+     *                不做静默近似；由调用方并入语句的 `unknownMethods`。
      */
-    private fun normalize(calls: List<WrapperCall>): List<WrapperCall> =
+    private fun normalize(calls: List<WrapperCall>, dropped: MutableList<String>): List<WrapperCall> =
         calls.flatMap { call ->
             when {
-                call.methodName in LIKE_MODE_METHODS -> normalizeLikeMode(call)
+                call.methodName in LIKE_MODE_METHODS -> normalizeLikeMode(call, dropped)
                 call.methodName == "gte" -> listOf(call.copy(methodName = "ge"))
                 call.methodName == "lte" -> listOf(call.copy(methodName = "le"))
                 call.methodName == "andNested" -> listOf(call.copy(methodName = "and"))
                 call.methodName == "orNested" -> listOf(call.copy(methodName = "or"))
-                call.methodName in UNSUPPORTED_METHODS -> emptyList()
                 else -> listOf(call)
             }
         }
@@ -101,15 +115,12 @@ object XbatisConverter : WrapperConverter {
     /** xbatis like 族方法（javap IConditionMethod：like/notLike/iLike/notILike，首参 LikeMode）。 */
     private val LIKE_MODE_METHODS: Set<String> = setOf("like", "notLike", "iLike", "notILike")
 
-    /** 暂不建模的 xbatis 方法（静默忽略——宁可少条件不可出错误 SQL）。 */
-    private val UNSUPPORTED_METHODS: Set<String> = setOf("empty", "notEmpty")
-
     /**
      * like 族 LikeMode 首参归一化：`like(LikeMode.LEFT, col, v)` → `likeLeft(col, v)`。
      * 形态守卫：3 参且首参为非列引用（LikeMode 枚举引用占位）才按模式形态解析，
      * 其余形态（2 参直接 like）原样降级为 ANYWHERE。
      */
-    private fun normalizeLikeMode(call: WrapperCall): List<WrapperCall> {
+    private fun normalizeLikeMode(call: WrapperCall, dropped: MutableList<String>): List<WrapperCall> {
         val args = call.args
         if (args.size < 2) return listOf(call)
         val first = args.firstOrNull() as? WrapperArg.ValueArg
@@ -118,12 +129,18 @@ object XbatisConverter : WrapperConverter {
         val hasMode = args.size >= 3 && modeText?.contains(LIKE_MODE_MARKER) == true
         val rest = if (hasMode) args.drop(1) else args
         val position = if (hasMode) likePositionOf(modeText.orEmpty()) else cn.song.mybatisplus.visualizer.model.LikePosition.ANYWHERE
+        if (hasMode && position == null) {
+            // X3：枚举值不在 LEFT/RIGHT/ALL 内（新版本 LikeMode 常量）——% 位置无法判定，
+            // 按 ANYWHERE 近似渲染的同时必须记名，不能把未知模式当成 %v%。
+            dropped += callSummaryLabel(call)
+        }
+        val effective = position ?: cn.song.mybatisplus.visualizer.model.LikePosition.ANYWHERE
         val baseName = when (call.methodName) {
             "iLike" -> "like"
             "notILike" -> "notLike"
             else -> call.methodName
         }
-        val mapped = when (position) {
+        val mapped = when (effective) {
             cn.song.mybatisplus.visualizer.model.LikePosition.LEFT -> if (baseName == "like") "likeLeft" else "notLikeLeft"
             cn.song.mybatisplus.visualizer.model.LikePosition.RIGHT -> if (baseName == "like") "likeRight" else "notLikeRight"
             else -> baseName
@@ -131,27 +148,51 @@ object XbatisConverter : WrapperConverter {
         return listOf(WrapperCall(mapped, rest))
     }
 
-    /** LikeMode 枚举文本（ALL/LEFT/RIGHT，末段大写）→ LikePosition；未知值降级 ANYWHERE。 */
-    private fun likePositionOf(modeText: String): cn.song.mybatisplus.visualizer.model.LikePosition =
+    /** LikeMode 枚举文本（ALL/LEFT/RIGHT，末段大写）→ LikePosition；未知值返回 null（调用方记名）。 */
+    private fun likePositionOf(modeText: String): cn.song.mybatisplus.visualizer.model.LikePosition? =
         when (modeText.substringAfterLast('.').uppercase()) {
             "LEFT" -> cn.song.mybatisplus.visualizer.model.LikePosition.LEFT
             "RIGHT" -> cn.song.mybatisplus.visualizer.model.LikePosition.RIGHT
-            else -> cn.song.mybatisplus.visualizer.model.LikePosition.ANYWHERE
+            "ALL" -> cn.song.mybatisplus.visualizer.model.LikePosition.ANYWHERE
+            else -> null
         }
 
     // ------------------------------------------------------------------
     // UPDATE / DELETE 语句构建
     // ------------------------------------------------------------------
 
-    /** UpdateChain set 调用 → SET 子句：`set(User::getName, "x")` → `SET user_name = 'x'`。 */
-    private fun updateStatement(table: TableInfo, calls: List<WrapperCall>): SqlStatement {
+    /**
+     * UpdateChain set 调用 → SET 子句：`set(User::getName, "x")` → `SET user_name = 'x'`。
+     *
+     * X2：列/值还原不出时该列**不能静默不写**——`sets` 全空时生成器不拼 SET，产出
+     * `UPDATE t_user WHERE ...`（语法非法）。失败调用原文进 [UpdateStatement.unparsedSets]，
+     * `buildWarning` 已渲染该字段，故零 UI 改动即可见。
+     */
+    private fun updateStatement(
+        table: TableInfo,
+        calls: List<WrapperCall>,
+        droppedNames: List<String>,
+    ): SqlStatement {
+        val unparsedSets = mutableListOf<String>()
         val sets = calls.filter { it.methodName in SET_METHODS }.mapNotNull { call ->
-            val column = call.args.getOrNull(0).asColumn()?.columnName ?: return@mapNotNull null
-            val value = call.args.getOrNull(1).asValue() ?: return@mapNotNull null
+            val column = call.args.getOrNull(0).asColumn()?.columnName
+            if (column == null) {
+                unparsedSets += callSummaryLabel(call)
+                return@mapNotNull null
+            }
+            val value = call.args.getOrNull(1).asValue()
+            if (value == null) {
+                unparsedSets += callSummaryLabel(call)
+                return@mapNotNull null
+            }
             cn.song.mybatisplus.visualizer.model.SetClause(column = ColumnRef(columnName = column), value = value)
         }
         // D290：同 DELETE——未识别方法名随语句带出（少条件的 UPDATE 命中行集合比预期大得多）
         val parsed = parseConditions(table, calls.filterNot { it.methodName in SET_METHODS })
-        return UpdateStatement(table, sets, parsed.conditions, unknownMethods = parsed.unknownMethods)
+        return UpdateStatement(
+            table, sets, parsed.conditions,
+            unparsedSets = unparsedSets,
+            unknownMethods = (parsed.unknownMethods + droppedNames).distinct(),
+        )
     }
 }
