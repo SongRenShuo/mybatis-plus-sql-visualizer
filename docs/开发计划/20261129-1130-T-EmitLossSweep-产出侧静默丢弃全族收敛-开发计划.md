@@ -560,6 +560,7 @@ MDS `where` 首列失败整条 WHERE 丢、Querydsl `set` 失败静默少列、X
 
 
 
+
 ### 9.1 D291（子语句边界的 `unknownMethods` 与参数来源两道）
 
 分支 `t-d291-substmt-boundary`，工作树 `mpvs-d291`。
@@ -952,4 +953,78 @@ public Children last(boolean condition, String lastSql) {
 
 既有用例没变红，但**面板行为确实变了**：`union` / `from` / `around` / `fill` / `selectCollection` 解析失败时，预览面板从此会多一行「⚠ [预览] 有 N 个链方法无法静态解析」。这是本册的目的（此前是零提示），不是回归；`CHANGELOG.md` 的 `[Unreleased]` 已按用户可感改动记一条。
 
+### 9.6 D294（主控亲做）：白名单放行但 converter 没实现——`selectAll` 与 `fill(Class, …)`
+
+**分支** `t-d294-selectall-fill` / **工作树** `mpvs-d294`。
+
+#### 9.6.1 缺口 A：`selectAll` 在 MPJ 两个白名单里，两个 converter 都没实现
+
+**关键取证**（推翻白名单注释的既有理由）：注释写「`selectAll` 语义为『全列』，parser 落 else 正确」。
+MPJ 官方源码实证这不是事实（`mybatis-plus-join-core-1.5.8-sources.jar`）：
+
+```java
+// query/MPJQueryWrapper.java:243-251
+public final MPJQueryWrapper<T> selectAll(Class<?> clazz, String as) {
+    TableInfo info = TableHelper.getAssert(clazz);
+    if (adapter.mpjHasPK(info)) { selectColumns.add(as + DOT + info.getKeySqlSelect()); }
+    selectColumns.addAll(info.getFieldList().stream()
+        .map(i -> as + DOT + i.getSqlSelect()).collect(toList()));
+}
+```
+
+**且 `selectAll()` 无参重载根本不存在**（`MPJQueryWrapper.java` 只有 :232 / :243 两个重载）——
+所以「无参 = 全列」这个前提也是错的，是我方臆造的约定。
+
+| 写法 | MPJ 真实产出 | 改前我方 |
+|---|---|---|
+| `selectAll(Address.class, "a")` | `SELECT a.id, a.user_id, a.city` | `SELECT 主表全列` |
+| `selectAll(User.class, "u")` | `SELECT u.id, u.user_name` | `SELECT 主表全列` |
+
+**修法**：
+- `WrapperConverter.kt` 新增 `expandSelectAll(call, mainTable, mainAlias)`——**单一实现，两处 converter 共用**
+  （L117：两处语义逐字相同，复制必然漂移）。第一参取 `EntityRefArg.tableInfo`，第二参取别名字面量，缺省用主表别名。
+- `MpjQueryConverter` / `MpjLambdaQueryConverter` 各自接入；解析不出实体时进 `unknownMethods`。
+- **两处白名单移除 `"selectAll"`**——既然实现了就不该再靠白名单兜（D278 缺口 D 的判据本来就是
+  「converter 真有处理实现才放行」，此前是错误的放行）。
+
+#### 9.6.2 缺口 B：`fill(…, Class, …)` 撞 `parseFill` 的 `ValueArg → return null` 早退
+
+MPJ `Fill.java` 6 个重载里有 2 个把「关联表类」作为**第二参 `Class` 字面量**传入。
+PSI 层解析为 `EntityRefArg`，但 `parseFill` 的 `when` 只有 `ColumnArg` / `ValueArg` / `else` 三支，
+`EntityRefArg` 落 `else → return null` → `fillCalls.mapNotNull{}.ifEmpty{null}` → **整段填充静默消失**。
+
+**修法**：`parseFill` 加 `is WrapperArg.EntityRefArg ->` 分支（直接取 PSI 已解析好的 `tableInfo`），
+第 3 参作 IN 条件列；实体无列时 `return null` 并留痕（与 join 失败共用同一池）。
+
+#### 9.6.3 ⚠ 回归抓到的自伤（重要）
+
+第一版在 `MpjLambdaQueryConverter` 里给 `selectAll` 加了**提前 `return`**——而 `selectAll` 与 `selectIgnore`
+在 MPJ 里**可同时出现**（先展开全部再剔除部分）。提前 return 让 `selectIgnore` 整条跳过，
+`mpjLambdaQuery_selectIgnore从全列剔除lambda列` 变红（738 例回归里唯一的 1 红）。
+
+这正是本轮主题的又一个实例：**新增分支用提前 return，会让后续分支的组合语义静默失效**。
+修法：改成串行——先 `withSelectAll` 合并列，再在它上面跑 `selectIgnore` 剔除。
+
+#### 9.6.4 双向 + 反向验证读数
+
+| 阶段 | 读数 |
+|---|---|
+| 改前（仅加用例，生产代码未动） | 6 例 / **3 红**（两条 `selectAll` 按实体展开 + 无参留痕） |
+| 改后 | 6 例 / **0 红** |
+| 回归（`converter.*` 全包 45 类） | **738 例 / 0 红**（含上述自伤修复） |
+| 反向 1：`expandSelectAll` 恒返回 null | 6 例 / **2 红**（字符串版 + lambda 版各自精确变红） |
+| 反向 2：`parseFill` 摘掉 `EntityRefArg` 分支 | 6 例 / **1 红**（`fill带实体类字面量`） |
+
+反向 1 第一次跑**没变红**——探针打在 `MpjQueryConverter`（字符串版）上，而 `MpjLambdaQueryConverter`
+是另一份实现。改成打共享的 `expandSelectAll` 才两个入口一起红。这说明「把实现收敛到单一函数」
+不仅防漂移，也让反向验证能一次覆盖全入口。
+
+#### 9.6.5 未做（明确划界）
+
+- `selectAll(Class, String as)` 的 `as` 为**运行期变量**时回落主表别名且不留痕——别名只影响列前缀、
+  不影响列集合，属可静态判断的近似，记此备查。
+- 侦察第二路登记的 `groupByStr` / `orderByStr` 官方 `(boolean, List<String>)` 签名不匹配、
+  `selectFilter(Class, Predicate)` 忽略首参 Class——**另立任务**（§八 已登记）。
+
+（D289 / D290 / D291 / D292 / D293 由各子任务回填）
 

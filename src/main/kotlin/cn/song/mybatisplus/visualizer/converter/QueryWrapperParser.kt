@@ -181,18 +181,25 @@ class QueryWrapperParser(
      * 没有这些渲染实现，静默等于「从 SQL 消失而不报警」。
      */
     private val SILENT_MPJ_QUERY: Set<String> = setOf(
-        "select", "selectAll", "selectIgnore",
+        // D294：`selectAll` 已从本集合移除——它不是「无参全列」，而是 `selectAll(Class[, as])`
+        // 按指定实体 + 别名前缀展开列（MPJ 源码实证）。此前放行 + converter 未实现 =
+        // `selectAll(Address.class, "a")` 被静默渲染成主表全列。现在 [MpjQueryConverter]
+        // 真有实现；解析不出实体的形态由 converter 自己留痕（与 join 失败同通道）。
+        "select", "selectIgnore",
         "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join",
     )
 
     /**
      * D278 缺口 D：**字符串版 MPJ lambda 查询**（[WrapperType.MPJ_LAMBDA_QUERY]）可静默的名字。
      *
-     * [MpjLambdaQueryConverter] 只剔除 `selectIgnore`，其余纯委托 [QueryWrapperParser]：
-     * `selectAll` 语义为「全列」（parser 落 else 正确），`select` 由 parser 原生分派。
+     * [MpjLambdaQueryConverter] 剔除 `selectIgnore` / `selectAll` 后纯委托 [QueryWrapperParser]：
+     * `select` 由 parser 原生分派。
+     *
+     * D294：`selectAll` 已从本集合移除——同 [SILENT_MPJ_QUERY] 的理由（MPJ 的 `selectAll(Class[, as])`
+     * 是按指定实体展开列，不是无参全列）；[MpjLambdaQueryConverter] 现在真有实现。
      */
     private val SILENT_MPJ_LAMBDA_QUERY: Set<String> = setOf(
-        "select", "selectAll", "selectIgnore",
+        "select", "selectIgnore",
     )
 
     /**

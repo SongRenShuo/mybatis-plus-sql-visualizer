@@ -155,6 +155,7 @@ internal fun callSummaryLabel(call: WrapperCall): String =
     "${call.methodName}(${call.args.joinToString(", ") { arg -> callArgLabel(arg) }})"
 
 /**
+
  * D285/D290：该结构方法调用是**被条件前缀关掉**的（`leftJoin(false, "...")` / `around(false, f, l)`)
  * ——MPJ 整条跳过，正确的空语义。
  *
@@ -162,6 +163,47 @@ internal fun callSummaryLabel(call: WrapperCall): String =
  * 是 `Join` 接口上与 join 同款的 `maybeDo` 形态（MPJ 1.5.9 javap 实证），两处共用本判定。
  * 三个 join 解析入口 + MpjLambdaConverter 的 around 分支共用，避免「一处当失败留痕、一处当空语义」
  * 的口径漂移（L117）。
+
+* D294：`selectAll(Class[, as])` 的列展开（MPJ 官方语义，两处 converter 共用）。
+ *
+ * MPJ 源码实证（`mybatis-plus-join-core-1.5.8-sources.jar`）：
+ *
+ * ```java
+ * // MPJQueryWrapper.java:243-251 / MPJLambdaQueryWrapper.java:222-230
+ * public final MPJQueryWrapper<T> selectAll(Class<?> clazz, String as) {
+ *     TableInfo info = TableHelper.getAssert(clazz);
+ *     if (mpjHasPK(info)) { selectColumns.add(as + DOT + info.getKeySqlSelect()); }
+ *     selectColumns.addAll(info.getFieldList().stream()
+ *         .map(i -> as + DOT + i.getSqlSelect()).collect(toList()));
+ * }
+ * ```
+ *
+ * 即**按指定实体的列 + 别名前缀展开**，与「无参全列」完全不是一回事。此前 `selectAll` 在
+ * `SILENT_MPJ_QUERY` / `SILENT_MPJ_LAMBDA_QUERY` 白名单里（理由是「语义为全列，落 else 正确」），
+ * 而两个 converter 都没实现它 → `selectAll(Address.class, "a")` 被静默渲染成**主表全列**，
+ * SELECT 列表整段语义错且零提示。
+ *
+ * 本函数放在共享文件里而非各写一份：两处 converter 的语义逐字相同，复制必然漂移（L117）。
+ *
+ * @param call       `selectAll` 调用
+ * @param mainTable  主表（单参形态的默认展开对象 + 别名来源）
+ * @param mainAlias  主表别名（单参形态用它做前缀，与 MPJ 的 `alias` 字段等价）
+ * @return 列清单；**解析不出实体时返回 null**（由调用方留痕——比静默产出主表全列安全）
+ */
+internal fun expandSelectAll(call: WrapperCall, mainTable: TableInfo, mainAlias: String): List<ColumnRef>? {
+    // 首参必须能取到实体元数据；取不到就是「无法静态还原」→ null 交调用方留痕
+    val entity = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
+    val target = if (entity.columns.isEmpty()) mainTable else entity
+    if (target.columns.isEmpty()) return null
+    // 第二参为别名字符串（MPJ `as`）；缺省用主表别名
+    val alias = (call.args.getOrNull(1).asValue() as? SqlValue.Literal)?.unquoted?.takeIf { it.isNotBlank() }
+        ?: mainAlias
+    return target.columns.map { ColumnRef(tableAlias = alias, columnName = it.columnName) }
+}
+
+/**
+ * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
+
  *
  * 只认**静态可判的 false 字面量**：运行期布尔占位符无从定值，按「可能存在」处理
  * （与 [QueryWrapperParser] 的 toggle 口径一致——宁可多渲染一条也不静默丢）。

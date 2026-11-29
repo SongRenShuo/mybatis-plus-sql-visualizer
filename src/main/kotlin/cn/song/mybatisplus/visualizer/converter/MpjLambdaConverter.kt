@@ -186,12 +186,15 @@ object MpjLambdaConverter : WrapperConverter {
         }
 
         // T-MpjFill：fill 调用解析（MPJ 1.5.1+）→ FillClause 列表（按调用顺序）；解析失败返回 null 不崩溃
+
         // aliasToTable already built above for selectAs attribution
         // D290：fill 的 null 有两档——`fill(..., false)` 是合法跳过（与 join 的 false 前缀同档），
         // 其余（无 join 上下文 / 参数量不足 / 字符串 tagField 无实体上下文）是真失败，必须留痕。
+        // D294：这条留痕同时补上了「fill 在白名单里、失败却零提示」的缺口（D290 的守卫更完整，故取本版）。
         val fillClauses = fillCalls.mapNotNull { call ->
             parseFill(call, aliasToTable) ?: run {
                 if (!isFillDisabledByCondition(call)) parseFailures += callSummaryLabel(call)
+
                 null
             }
         }.ifEmpty { null }
@@ -367,6 +370,17 @@ object MpjLambdaConverter : WrapperConverter {
                 childTable = aliasToTable[alias] ?: return null
                 childAlias = alias
                 tagField = tagFieldArg.column.columnName
+            }
+            is WrapperArg.EntityRefArg -> {
+                // D294：MPJ 官方 3 参形态 `fill(SFunction field, Class<X> oneClass, SFunction tagField)`
+                // （Fill.java 重载 3/4）——关联表以**实体类字面量**传入，此前落 ValueArg/else 分支
+                // 直接 return null → 整段填充静默消失。现在直接取 PSI 解析出的 TableInfo。
+                childTable = tagFieldArg.tableInfo
+                if (childTable.columns.isEmpty()) return null
+                childAlias = childTable.entityClassName.replaceFirstChar { it.lowercaseChar() }
+                // 第 3 参为关联表 IN 条件列
+                val tagFieldCol = (args.getOrNull(2) as? WrapperArg.ColumnArg)?.column?.columnName ?: return null
+                tagField = tagFieldCol
             }
             is WrapperArg.ValueArg -> {
                 // 字符串列名形态（2/3/4/5/6）→ 无实体上下文，无法推断关联表（文档化边界）

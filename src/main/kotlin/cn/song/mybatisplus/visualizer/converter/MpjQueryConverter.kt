@@ -40,13 +40,18 @@ object MpjQueryConverter : WrapperConverter {
 
     override fun convert(chain: WrapperChain, table: TableInfo, project: Project?): SqlStatement {
         val selectCalls = chain.calls.filter { it.methodName == "select" }
+        // D294：selectAll 此前落 parser 的 else → 命中白名单 → 静默。但 MPJ 的 selectAll(Class[, as])
+        // **不是**「无参全列」——它按指定实体 + 别名前缀展开列（MPJQueryWrapper.java:243-251）。
+        // 不实现就等于「SELECT 列表整段语义错、零提示」。这里与 select 一样先收集、再统一展开。
+        val selectAllCalls = chain.calls.filter { it.methodName == "selectAll" }
         val joinCalls = chain.calls.filter { it.methodName in JOIN_METHODS }
         // selectIgnore（T-M20-04）：MPJQueryWrapper 独有——selectAll 全列展开后剔除列（字符串形态）
         val ignoreCalls = chain.calls.filter { it.methodName == "selectIgnore" }
 
         // 其余调用（eq/orderBy 等）委托 Query 解析；字符串列原样（不补前缀）
         val restCalls = chain.calls.filterNot {
-            it.methodName == "select" || it.methodName in JOIN_METHODS || it.methodName == "selectIgnore"
+            it.methodName == "select" || it.methodName == "selectAll" ||
+                it.methodName in JOIN_METHODS || it.methodName == "selectIgnore"
         }
         val base = QueryWrapperParser(table, MAIN_ALIAS)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, restCalls))
@@ -58,6 +63,18 @@ object MpjQueryConverter : WrapperConverter {
             }
         }
 
+        // D294：selectAll(Class[, as]) 按指定实体展开列（带别名前缀）；单参用主表别名。
+        // 解析不出实体时留痕——比静默产出主表全列安全。
+        val selectAllFailures = mutableListOf<String>()
+        if (selectAllCalls.isNotEmpty()) {
+            selectColumns += selectAllCalls.flatMap { call ->
+                expandSelectAll(call, table, MAIN_ALIAS) ?: run {
+                    selectAllFailures += callSummaryLabel(call)
+                    emptyList()
+                }
+            }
+        }
+
         // selectIgnore：仅当 selectColumns 为空（selectAll 语义，全列展开）且表有列时生效——
         // 直接产出 `全列 - 忽略列` 的显式列清单（带主表别名前缀），交由生成层原样渲染；
         // 显式 select 时忽略集合不生效（与 MPJ 语义一致）；表无列时无从剔除，保持原样（文档化边界）
@@ -65,6 +82,7 @@ object MpjQueryConverter : WrapperConverter {
             val ignored = ignoreCalls.flatMap { call -> call.args.mapNotNull { ignoredColumnName(it) } }.toSet()
             selectColumns = (table.allColumnNames - ignored).map { ColumnRef(columnName = "$MAIN_ALIAS.$it") }
         }
+
 
         val joinFailures = mutableListOf<String>()
         val joins = joinCalls.mapNotNull { call ->
@@ -85,7 +103,8 @@ object MpjQueryConverter : WrapperConverter {
             selectColumns = selectColumns,
             joins = joins,
             // 与 restCalls 侧收集到的未识别方法合并（同一面板红字池，去重保序）
-            unknownMethods = base.unknownMethods + joinFailures,
+            // D294：selectAll 解析失败也进同池（否则 SELECT 列静默退回主表全列）
+            unknownMethods = base.unknownMethods + joinFailures + selectAllFailures,
         )
     }
 
