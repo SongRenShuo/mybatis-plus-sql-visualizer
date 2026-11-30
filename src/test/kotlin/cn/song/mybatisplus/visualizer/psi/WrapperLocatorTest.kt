@@ -690,7 +690,7 @@ class WrapperLocatorTest : BasePlatformTestCase() {
         assertEquals(
             """
             UPDATE user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             SET t.name = 'x'
             WHERE t.id = 1001
             """.trimIndent(),

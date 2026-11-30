@@ -61,11 +61,13 @@ object UpdateJoinConverter : WrapperConverter {
         // 联表子句（渲染于 FROM 之后、SET 之前）；T-FS-04：project 透传至类名兜底推断
         // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，UPDATE 会更新错行集合）
         val joinFailures = mutableListOf<String>()
-        val joins = chain.calls
-            .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
+        val joinCalls = chain.calls.filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
+        // D311：全链 join 序号一次分配（显式别名优先但仍占号；字符串 SQL join 不占号）
+        val joinAliases = assignMpjJoinAliases(joinCalls)
+        val joins = joinCalls
             .mapNotNull { call ->
                 if (isSkippedByConditionFlag(call)) return@mapNotNull null
-                MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
+                MpjJoinSupport.parseJoin(call, mainAlias, project, joinAliases) ?: run {
                     joinFailures += callSummaryLabel(call)
                     null
                 }

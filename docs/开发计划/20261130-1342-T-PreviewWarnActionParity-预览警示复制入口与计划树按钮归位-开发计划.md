@@ -338,3 +338,88 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 - 未做 6 方言真机点验（MySQL/PG/Oracle/SQL Server/DM/openGauss 各点一次菜单项），与本轮同类只到代码 + 单测层；真机点验留给验收文档的 runIde 走查。
 - `docs/验收文档/20261128-2330-T-ExplainPlanTreeButton-…-验收文档.md` 里仍写着「按钮 / 按钮行」形态，本次未顺手改该文档（不在本车道 write_set）。
 - 全量交 CI（按仓纪律本地不跑 `testShards` / `verifyGate`）。
+
+### D311（t-mpj-default-alias）
+
+**第 0 步取证：档 1（脱离数据源直接渲染 MPJ SQL）**，前提成立、未被证伪。
+
+探针（一次性，不入库）：`C:/Users/USER/AppData/Local/Temp/mpj-probe/src/Probe{,2,3,4,5}.java`，
+`javac`/`java` 直接调 `MPJLambdaWrapper#getFrom()/getSqlSelect()/getDeleteSql()`，无 JDBC、无数据源。
+
+classpath（全部取自本地 `~/.m2`）：
+- mybatis-plus-join-core / -annotation / -wrapper-ext / -adapter-base / -adapter-v355 /
+  -adapter-jsqlparser-v46 均 1.5.8
+- mybatis-plus-extension / -core / -annotation / -jsqlparser 3.5.18（本地无 3.5.16，按 >=3.5.6 走同一 `Adapter`，不影响别名逻辑）
+- mybatis 3.5.19
+
+实测读数：
+```
+LEFT JOIN user_address t1 ON (t1.user_id = t.id)
+SELECT t.id,t1.id,t1.user_id FROM user t LEFT JOIN user_address t1 ON (t1.user_id = t.id)
+LEFT JOIN user_address t1 ... LEFT JOIN user_area t2
+LEFT JOIN user_address addr ... LEFT JOIN user_area t2          ← 显式别名仍占一个序号
+LEFT JOIN user_dept d ON ... LEFT JOIN user_address t1 ...      ← raw 字符串 join 不占序号
+addr a ... b ... LEFT JOIN user_dept t3                          ← 显式别名逐个占号
+LEFT JOIN (SELECT t.id ... FROM user_address t WHERE ...) t1     ← MConsumer：内层 t，外层 t1
+(SELECT st.id,st.user_id FROM user_address st)                   ← selectSub 走 st
+SELECT t.id,t.user_id FROM user_address ... WHERE t.id IN (?)    ← fill 内部裸 t，无序号
+UPDATE ... LEFT JOIN user_address t1 ... LEFT JOIN user_area t2
+D DELETE = t2（delete(AreaDO.class)）/ D2 DELETE = t,t1（deleteAll）
+from(子查询) 不消耗序号
+```
+
+**改动**（提交 `25f96f01f`）：
+- `WrapperConverter.kt`：新增 `MpjDefaultJoinAlias` / `MpjJoinAliases` / `explicitJoinAlias` /
+  `assignMpjJoinAliases`——一条链**只分配一次**，`MpjJoinSupport.parseJoin` 与
+  `MpjLambdaConverter.parseJoin/parseCollection/fill` 读同一份（避免 ON 与 FROM 各算一份，重现 A47）。
+  显式别名优先但仍占号；非类 join（raw SQL / `join(keyWord,...)`）不占号。
+- `MpjLambdaConverter.kt`：`buildAliasToTable` 改读共享分配结果；`parseJoin` 兜底不再用
+  `replaceFirstChar`；子表 MConsumer 子查询内层裸 `t`、外层 join 序号；
+  `parseFill` 渲染别名**显式**取裸 `t`（关键：不跟随 `aliasToTable` 的 key，否则会变成 `t1` 这个新错别名）。
+- `UpdateJoinConverter.kt` / `DeleteJoinConverter.kt`：同一分配器 + `delete(Class)`/`deleteAll` 目标用 join 别名。
+
+**全仓 `replaceFirstChar` / `addressDO` 逐处结论**：
+
+| 位置 | 结论 | 理由 |
+| --- | --- | --- |
+| `MpjLambdaConverter.kt:458 buildAliasToTable` 原兜底 | **改** | 主缺陷点，改读共享分配 |
+| `MpjLambdaConverter.kt:691 parseJoin` 原兜底 | **改** | 第二个主落点 |
+| `WrapperConverter.kt:438 MpjJoinSupport.parseJoin` 原兜底 | **改** | UPDATE/DELETE 联表共用，同族 |
+| `MpjLambdaConverter.kt:380 parseFill` EntityRefArg 分支 | **改（改为裸 t）** | 探针实测 fill 是独立 wrapper |
+| `MpjLambdaConverter.kt:760` 子表 MConsumer `subAlias` | **改** | 内层裸 t、外层序号 |
+| `MpjLambdaConverter.kt:1097` selectCollection 普通形态 | **改（对齐同子表 join 别名）** | 无匹配 join 时保留类名兜底 |
+| `MpjLambdaConverter.kt:1096→1179` 嵌套 collection 孙表 `grandAlias` | **不改** | 三层 collection 的外键列名约定是 `grandAlias_父表_id`，属结果映射键族；无 MPJ 探针读数支持改成序号，留作已知边界 |
+| `DeleteJoinConverter.kt:130 delete(Class)` 目标 | **改** | 探针 D 实测目标是 `t2`，不是类名 |
+| `WrapperConverter.kt:438`（UpdateJoin/DeleteJoin 路径） | **改** | 同上 |
+| `EntityResolver.kt:632 inferTableName` | **不改** | 表名推断（INFERENCE_CAMEL 策略），与 join 别名无关 |
+| `jpa/CriteriaQueryConverter.kt:483` | **不改** | JPA 关联别名，非 MPJ |
+| `PerfRulesBatch4Test.kt:85` 的 `addressDO` 字符串 | **不改** | 性能规则样本 SQL 文本，与别名语义无关 |
+| `reverse/SqlToJavaRoundTripTest`、`SqlReverseParserTest` 的 `stationInfoEntity` | **不改** | SQL→Java 反向解析样本，手工书写的别名 |
+| `JoinDiagramGenerator` 显示别名 | **不改** | 计划册 §四 明令不动 |
+
+**已知边界**（写进代码注释与本节）：
+- `ConfigProperties.tableAlias` 允许用户全局改前缀，本仓固定按默认 `t` 推断（计划册 §四 已登记）。
+- 嵌套 collection（三层）孙表别名仍走类名，未按序号处理（无探针读数，避免凭空发明）。
+- selectCollection 普通形态若链上没有同子表 leftJoin（MPJ 官方要求必须有），保留类名兜底。
+
+**测试**：`MpjJoinOnAliasConverterTest` 七处、`MpjJoinExtConverterTest`、`MpjFillConverterTest`、
+`UpdateJoinDeleteJoinConverterTest`、`UpdateDeleteMpjConverterTest`、`SqlPreviewServiceConfigTest`、
+`ConsumerMethodsCoverageTest`、`WrapperLocatorTest`、`SqlPreviewServiceUpdateTest` 期望同步翻新。
+新增 6 例：多表 t1/t2、显式别名占号、raw join 不占号、from 子查询不占号、fill 钉死 `FROM station t`、delete 目标。
+
+**定向读数（终轮，9 个测试类）**：184 tests / 0 failures / 0 errors / 0 skipped——
+MpjJoinOnAlias 7、MpjJoinExt 25、MpjFill 13、UpdateJoinDeleteJoin 13、UpdateDeleteMpj 32、
+WrapperLocator 33、ConsumerMethodsCoverage 33、SqlPreviewServiceConfig 18、SqlPreviewServiceUpdate 10。
+（首轮只跑 4 个类时是 58/0/0/0；扩面后补翻新了 UpdateDeleteMpj / UI 端到端的同类落点，提交 `0fdc95735`。）
+
+**反向验证**（两次读数）：
+- 把 `assignMpjJoinAliases` 的兜底改回 `replaceFirstChar` → 58 tests / **23 failed**
+  （含全部 4 个新增序号用例与 A47 七处）；
+- 把 `parseFill` 的裸 `t` 改回跟随 join 别名 → 13 tests / **5 failed**
+  （含 `D311_fill渲染使用裸t而非join别名或类名`）；
+- 两处均还原后 `git diff` 为空，重跑全绿。
+
+**未做 / 已知边界**：
+- 嵌套 collection（三层）孙表别名仍走类名（`grandAlias_父表_id` 外键约定属结果映射键族），无探针读数不改成序号。
+- 用户全局改 `ConfigProperties.tableAlias` 前缀时不跟随（本仓固定 `t`，计划册 §四 已登记）。
+- 未跑全量（`testShards` / `verifyGate`）——按仓库纪律交 CI。
