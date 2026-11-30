@@ -79,6 +79,20 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
             }
         },
     )
+    add(smallButton(MpSqlVisualizerBundle.message("panel.explain")) { explainSql() })
+    // D273（2026-11-28）：结构化视图的**按需入口**——与上面「执行计划」并列，只在本方言
+    // 确有结构化渲染面时出现（TABLE/JSON 两档，判据复用 ExplainPanelChannel.supportsStructuredFormat，
+    // 与「启用结构化并重试」的提示门同一份白名单，避免第二处硬编码）。
+    // 与「执行计划」的分工：那个走当前开关状态（默认直送原生控制台）；这个一次性强行走结构化，
+    // **不写任何设置项**——历史事故里「启用结构化并重试」把用户配置永久写成 true 后无从归因，
+    // 本条不得复制那个单向门。可见性由 updatePlanTreeButtonVisibility() 在方言/开关变化时刷新。
+    planTreeButton = smallButton(MpSqlVisualizerBundle.message("panel.explain.planTree")) {
+        explainSql(forceStructured = true)
+    }.apply {
+        toolTipText = MpSqlVisualizerBundle.message("panel.explain.planTree.tip")
+        isVisible = false // 初值隐藏，由 updatePlanTreeButtonVisibility() 按方言点亮
+    }
+    add(planTreeButton)
     // T-UiCoord F1（2026-09-21 用户要求）：回滚 SQL 折叠进「更多」——低频动作（只对
     // INSERT/UPDATE/DELETE 有意义）不再与格式化/刷新同列直显。**推翻** T-RollbackSql F3 与
     // T-MergeR2IntoMaster §3.2 的「一键直达 / 执行计划之后刷新之前」定案，改判依据见
@@ -835,6 +849,25 @@ internal fun SqlPreviewPanel.updateStmtTypeSwitch(result: PreviewResult) {
     button.text = MpSqlVisualizerBundle.message("panel.stmtType.button", stmtTypeKindLabelOf(stmtTypeCurrent))
 }
 
+/**
+ * D273（2026-11-28）：按当前渲染方言刷新「查看计划树」入口的可见性。
+ *
+ * 只在本方言**确有结构化渲染面**时点亮——判据复用
+ * [cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel.supportsStructuredFormat]，
+ * 与「启用结构化并重试」提示门同一份白名单（TABLE / JSON 两档），不另立第二处硬编码。
+ * TEXT/XML 档（Oracle 二段式、SQL Server XML、DM、H2、SQLite、OceanBase）一律隐藏：
+ * 结构化通道对这些格式本来就不做硬解析（红线），给按钮只会让用户点了没反应。
+ *
+ * 注意本函数**不看** `explainStructuredRender`——按钮存在的意义正是「开关关着也能按需看树」。
+ */
+internal fun SqlPreviewPanel.updatePlanTreeButtonVisibility(result: PreviewResult) {
+    val button = planTreeButton ?: return
+    val dialect = result.effectiveDialect
+    val format = dialect?.let { cn.song.mybatisplus.visualizer.sql.ExplainSupport.formatFor(it.name) }
+    button.isVisible = cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel
+        .supportsStructuredFormat(format)
+}
+
 /** T-PreviewStmtTypeScope D-3：档位标签（null = 默认 SELECT，即该链上没有被消费改判）。 */
 internal fun stmtTypeKindLabelOf(kind: ConsumptionKind?): String =
     kind?.let { stmtTypeKindLabel(it) } ?: "SELECT"
@@ -957,6 +990,8 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         stmtTypeCandidatesSection(result)
     // T-PreviewStmtTypeScope D-3：同步「预览目标」切换入口（多档可见，单档隐藏）
     updateStmtTypeSwitch(result)
+    // D273：「查看计划树」入口随之刷新（只在支持结构化渲染的方言上点亮）
+    updatePlanTreeButtonVisibility(result)
     metaTooltipSuffix = dialectCapabilityTooltipSection(result)
     applyDialectStatusSegment()
     // T-StackBizFrame S3：线程名随快照一起喂弹层（标题展示；null 时标题退回纯「调用栈」）

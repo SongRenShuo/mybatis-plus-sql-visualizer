@@ -44,9 +44,17 @@ object DeleteJoinConverter : WrapperConverter {
 
         // 联表子句（渲染于 FROM 之后、WHERE 之前；deleteAll 的目标列表依赖 join 别名）
         // T-FS-04：project 透传至类名兜底推断
+        // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，DELETE 命中的行集合完全不可预期）
+        val joinFailures = mutableListOf<String>()
         val joins = chain.calls
             .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
-            .mapNotNull { MpjJoinSupport.parseJoin(it, mainAlias, project) }
+            .mapNotNull { call ->
+                if (isSkippedByConditionFlag(call)) return@mapNotNull null
+                MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
+                    joinFailures += callSummaryLabel(call)
+                    null
+                }
+            }
 
         // 删除目标表（delete/deleteAll 控制删除哪些表）
         val deleteTargets = parseDeleteTargets(chain, table, mainAlias, joins)
@@ -56,11 +64,31 @@ object DeleteJoinConverter : WrapperConverter {
             it.methodName in MpjJoinSupport.JOIN_METHODS || it.methodName == SET_ALIAS
                 || it.methodName == DELETE || it.methodName == DELETE_ALL
         }
-        val conditions = QueryWrapperParser(table, mainAlias)
+        val parsed = QueryWrapperParser(table, mainAlias)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
-            .conditions
+        val conditions = parsed.conditions
 
-        return DeleteStatement(table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins)
+        // D297：非 limit 尾缀（`last("AND version = 1")`）透传——MP 的 DELETE 模板同样拼
+        // LAST_SQL_SEGMENT（AbstractMethod.java:249）。尾缀既然渲染出来了，解析期那条
+        // 「last 无法解析」的红字是假警报，滤掉（joinFailures 的归因保留）。
+        val tail = rawTailFragment(chain)
+
+        return DeleteStatement(
+            table, conditions, deleteTargets, tableAlias = mainAlias, joins = joins,
+            // D287 同族：`last("LIMIT n")` 的解析产物同样必须带出——与 [LambdaDeleteConverter]
+            // 同一缺陷形态（解析成功却被整段丢弃，预览产出无 LIMIT 的联表 DELETE）。
+            limit = parsed.limit,
+            rawTail = tail?.text,
+            rawTailParams = tail?.params.orEmpty(),
+            // D278 缺口 C：未识别方法名随之带出（联表 DELETE 少条件同样静默产错 SQL）
+            // D285：join 解析失败也进同一池（少一张表的 DELETE 命中行数完全不可预期）
+            unknownMethods = if (tail != null) {
+                // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 [isRawTailLabel]
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) } + joinFailures
+            } else {
+                parsed.unknownMethods + joinFailures
+            },
+        )
     }
 
     /**

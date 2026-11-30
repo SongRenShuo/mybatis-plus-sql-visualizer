@@ -29,7 +29,6 @@ import java.io.File
 class SqlPreviewDialogOffEdtResolveHotPathTest {
 
     private val dialogPath = "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewDialog.kt"
-    private val executionPath = "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelExecution.kt"
 
     /** 剥块注释与行注释（与 IbatisTypeAliasResolverHotPathTest 同款口径：KDoc 点名 API 不误报）。 */
     private fun stripComments(source: String): String =
@@ -113,8 +112,22 @@ class SqlPreviewDialogOffEdtResolveHotPathTest {
 
     @Test
     fun testEXPLAIN前热必须带cacheOnly零写盘() {
-        val body = stripComments(File(findRepoRoot(), executionPath).readText())
-        val violation = explainCacheOnlyViolation(body)
+        // 两个文件都扫（D262 合并轮）：EXPLAIN 链的归属文件已由 D202 拆分改为
+        // SqlPreviewPanelExecutionExplain.kt，但 Execution.kt 仍是候选（手工回搬/再拆时守住）。
+        // 只在「调用点存在于某文件」时校验其参数——两文件都没有调用点 = 形态漂移，仍算违规。
+        val paths = listOf(
+            "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelExecutionExplain.kt",
+            "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelExecution.kt",
+        )
+        // 只在「调用点确实存在于该文件」时才校验其参数（两文件都无 = 真形态漂移）。
+        // 不能直接把无调用点的文件丢进 explainCacheOnlyViolation——那会返回「形态漂移」而被误判成违规。
+        val violators = paths
+            .map { stripComments(File(findRepoRoot(), it).readText()) }
+            .filter { it.contains("prewarmExecTempFileOnBackgroundThread(") }
+        val violation = when {
+            violators.isEmpty() -> "EXPLAIN 前热调用点缺席（两个候选文件都没有，形态漂移）"
+            else -> violators.firstNotNullOfOrNull { explainCacheOnlyViolation(it) }
+        }
         assertNull(
             "EXPLAIN 前热漂移（T-PerfSweep33 券03 守卫）：$violation",
             violation,

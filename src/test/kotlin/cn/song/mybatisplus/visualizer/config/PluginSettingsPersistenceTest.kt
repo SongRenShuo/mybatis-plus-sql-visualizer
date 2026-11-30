@@ -247,9 +247,17 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             // T-Ibatis2Support 券 A（master 并入）：iBatis 2.x sqlMap 语句预览开关（ibatisXmlCheck，界面节）+1 → 44（合并态实跑核对）。
             // T-NotifyTune（master 并入）：方言死路提示开关（dialectTipCheck，界面节）+1 → 45；
             // 首次捕获引导开关（firstCaptureGuideCheck，界面节）+1 → 46。
+            // T-AutoShowYield（master 并入）：自动展开让位子开关（logAutoOpenYieldCheck，SQL 日志节）+1 → 47（合并态实跑核对）。
+            // master 侧独立计数链（双保留）：T-MapperNavCoexistYield +1 → 47；T-LogMethodName +1 → 48；
+            // T-Ibatis2Support 券A +1 → 49；T-NotifyTune 两开关 → 50/51；T-AutoShowYield +1 → 52。
+            // 合并计数推演（面板主树 addRow 入树的 JBCheckBox，不含浮层内与下拉；两侧各自相对 base 的净增量取和）：
+            // base 50（断言 51 = 面板 50 + UpdateSection.autoCheckCheck 1）；
+            // dev 45（displayMaskCheck 改分级下拉 JComboBox -1、gutter 六勾选框入浮层 -6、
+            // 工具窗随启动 +1、CSV 无 BOM +1）；master 51（仅 +logAutoOpenYieldCheck）；
+            // 合并 = dev 45 + master 增量 1 = 46（+1 为 UpdateSection）⇒ 断言真值 47。
             // 同步先例 ccd0f74（R2 设置页六组 gutter 复选框曾 31→37 同步）
             assertTrue(texts.any { it.contains("Retain raw EXPLAIN plans") })
-            assertEquals("复选框总数应为 46", 46, texts.size)
+            assertEquals("复选框总数应为 47", 47, texts.size)
         } finally {
             settings.state.language = old
         }

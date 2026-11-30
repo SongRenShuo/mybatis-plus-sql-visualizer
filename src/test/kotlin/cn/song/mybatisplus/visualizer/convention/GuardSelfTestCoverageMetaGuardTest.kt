@@ -684,6 +684,34 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "因此报缺口；现「判定内核能看见缺失的图标资源」已直接断言提取器能提非空站点集合。",
             ),
             GuardEntry(
+                "convention/PsiConditionWhitelistCoverageGuardTest.kt",
+                listOf(
+                    DecisionFn("uncoveredSettMethods", FnKind.VIOLATIONS),
+                    DecisionFn("variantSuffixDrift", FnKind.VIOLATIONS),
+                ),
+                "D264 守卫（2026-11-28 CI 实证）：伪条件白名单 CONDITION_CHAIN_METHOD_NAMES 必须覆盖 " +
+                    "converter 的赋值方法面。修 4 的 isPseudoConditionCall 会剔掉白名单外的方法名，而白名单与 " +
+                    "converter 能力面会漂移——本轮两次实证：车道 A 漏 setSql/setIncrBy 等，CI 分片 1 实测 " +
+                    "S58 期望 `SET status = 2, updated_at = now()` 只剩 `SET status = 2`；车道 B 漏逻辑删除" +
+                    "六方法与 on(...)，产生假警告。判定内核 uncoveredSettMethods 返回「converter 支持但白名单" +
+                    "缺失」的方法名集合（对照 LambdaUpdateConverter / UpdateJoinConverter 的 SET 常量）。" +
+                    "第二个判定内核 variantSuffixDrift 管另一半漂移：解析侧 QueryWrapperParser 用 " +
+                    "endsWith(IfExists/IfNotEmpty) 归一化变体名，收集侧 stripConditionVariantSuffix 必须同源，" +
+                    "否则 eqIfExists 这类方法会被当伪条件剔除（集成期实测 WHERE 少两条 AND）。" +
+                    "自证=缺 setSql 必被点名 / 齐备时放行 / 白名单整体缺失时不空转 / 仅解析侧有后缀必被点名 / " +
+                    "两侧同源时放行 / 收集侧函数缺失时不空转 六态。",
+            ),
+            GuardEntry(
+                "ui/gutter/MapperPreviewProviderOrderGuardTest.kt",
+                emptyList(),
+                "T-MapperPreviewOrder 守卫（2026-11-26）：同一方法行的两枚图标左右序由 provider 收集顺序决定" +
+                    "（LineMarkersPass.queryProviders 慢趟外层遍历 providers），预览 provider 必须在 " +
+                    "plugin.xml 与平台 getMarkerProviders(Java) 里都排在跳转之前。判定面是「平台解析出的" +
+                    "provider 列表顺序」与「plugin.xml 注册段顺序」两处有序性断言，没有「返回违规点/站点集合」" +
+                    "的判定内核，故 decisionFns 留空；自证=两个注册元素对调后两条用例各红一次" +
+                    "（反向读数见计划 §九）。",
+            ),
+            GuardEntry(
                 "convention/EdtBoundedWaitGuardTest.kt",
                 listOf(DecisionFn("unboundedWaitOffenders", FnKind.VIOLATIONS)),
                 "T-UserFreezeTriage 守卫（2026-11-19 用户线程转储）：后台线程等 EDT 一律有界——src/main 除 " +
@@ -794,6 +822,15 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "与「库扫描 runLibrarySweepNow 不得出现 inferDecoratedTableName」。" +
                     "offenders 列表在用例内联累积，无独立「返回违规点集合」的具名判定函数，故 decisionFns 留空；" +
                     "灵敏度=按用例内合成样本自证（含合法/违规两向样本），实施轮已实测。",
+            ),
+            GuardEntry(
+                "psi/BatchOperationJoinGuardTest.kt",
+                emptyList(),
+                "D256-M3 守卫（MPJ join 消费族错误 SQL）：判定内核在**生产代码** " +
+                    "BatchOperationConverter.isJoinFamilyRejected（测试侧不可注入合成样本），用例只断言 " +
+                    "convert() 的产出为 null / 非 null——无「返回违规点集合」的测试侧判定函数，故 decisionFns 留空；" +
+                    "灵敏度=摘掉守卫分支并临时把 join 族登记进 BATCH_OPERATIONS（本守卫要防的将来形态）后 " +
+                    "三条拒绝用例转红，还原复绿（实施轮实测，读数见提交信息）。",
             ),
             GuardEntry(
                 "convention/EnhancedCaptureDefaultOnGuardTest.kt",
@@ -1567,6 +1604,18 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "无「返回违规点集合」的具名判定函数，故 decisionFns 留空；" +
                     "灵敏度=删掉 plugin.xml 的 registryKey 或改键名、把消费点改成无参重载、" +
                     "删 en 或 zh 任一侧 standalone 键，对应用例必红。",
+            ),
+            GuardEntry(
+                "config/GutterYieldRefreshScopeGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep34 券02 守卫（2026-11-26）：切换「同类插件共存让位」后触发的 gutter 重算" +
+                    "不得退回**无参** `DaemonCodeAnalyzer.restart()`——那是全项目全量重分析（inspection / " +
+                    "annotator / 高亮全部重跑），而触发它的只是一个图标显示开关，成本与意图明显错配。" +
+                    "判据是把 `refreshGutterLineMarkers` 的**方法体**切出来（不是全文扫，避免误伤平台/别处的" +
+                    "合法无参 restart），断方法体内无参 restart 命中为 0、且必须有带实参的 restart 调用。" +
+                    "无「返回违规点集合」的具名判定函数（`bareRestartCount` 返回 Int、`refreshBody` 返回 String），" +
+                    "故 decisionFns 留空；灵敏度=把实现退回无参 restart() → 本类恰 1 红（实施轮实测），" +
+                    "另有合成样本自证用例双向钉住判据（旧形态被识别、修复形态放行）。",
             ),
         )
     }

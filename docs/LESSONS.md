@@ -223,7 +223,8 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 **反例**：看到 NoSuchMethodError 就去查「谁改了调用点」——调用点没错，是磁盘上的旧 class；或把这种红当真回归去回滚修复提交。
 **2026-11-09 补充（最高频触发源）**：`config/PluginSettings.State` 是最常被加字段的 data class，**任何给它加字段的提交都会让全仓引用旧构造器 / `copy$default` 的测试类失效**。当日两例：①第一波三路合并（`3080cad3`）后集成分支 **202 红**，全是合成构造器 `NoSuchMethodError`，其中 `HibernateLogParserTest` 56/56 全红（该合并无人碰过 Hibernate）——清产物后 186 类 2041 例全绿；②L4 给 `State` 加 `ibatisXmlEnabled` 后 `GutterGroupsTest` / `MapperNavigationGutterGateTest` 6 红（`State.<init>` / `copy$default`）。
 **判据**：某类**整类全红**且报错是 `<init>` 或 `copy$default` 的 `NoSuchMethodError` → 一律先 `rm -rf build/classes`，不要去查调用点。
-**Seen 4× (2026-11-07 ×2, 2026-11-09 ×2)**
+**2026-11-25 补充**：给 `PluginSettings.State` 加 `logAutoOpenYield`（`12b84ae03`）后 `PluginSettingsPanelUiTest` 4 例全红（`State.copy$default` 的 `NoSuchMethodError`）；本拍 `compileTestKotlin` 是执行态（非 UP-TO-DATE）仍未重编这些类，删 `build/classes/kotlin/test` 后 41 例全绿。加 State 字段后整桶定向按「先清测试产物」跑。
+**Seen 5× (2026-11-07 ×2, 2026-11-09 ×2, 2026-11-25 ×1)**
 
 ### L22 后台长命令禁用 `2>&1 | tail -N` 收尾——失败正文会被管道截断吞掉，退出码还会被换掉
 
@@ -242,12 +243,13 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 **反例**：反复重跑 buildPlugin 撞同一把锁；或为绕锁去改 gradle 配置/清沙盒——沙盒是用户的活会话，动了直接打断验收。
 **Seen 1× (2026-11-07)**
 
-### L24 方言套件外指共享实例时固定表名互删——跑前先错峰确认，根治＝运行唯一前缀（已登记未实施）
+### L24 方言套件外指共享实例时固定表名互删——跑前先错峰确认，根治＝运行唯一前缀（**已根治，2026-11-27 补回归守卫**）
 
 **规则**：多个方言套件轮次（本地 Docker 外指腿 / `dialectExternalVerify` / CI 夜间方言腿 / DBX 临时探测）并发打**同一共享实例**会互删表——套件用固定表名 `dev_info` / `mpv_batch_probe` / `kw_probe_<词下标>`，`createWithRetry` 开跑先 `DROP TABLE`、finale 再 `DROP`，两轮并发即互相删对方的表。
 **证据**：`DialectVerifySupport.kt:265/317/345/437/521-528/601/606/654/674`（固定表名与 DROP 逻辑，20261107 调研册 §五-3 代码级取证）；T-DockerGateOffload（2026-11-07，`a7c924e2`）把 Docker 五腿也并入外指通道后，共享实例的并发源面扩大（本地 `-PmpvDockerTests=true` 腿新增）。既有缓解仅「建表失败清残留重试一次」，对持续并发无效。
 **正例**：跑外指腿前确认该实例当前无其他套件轮次（本地其他车道/夜间 CI 时刻表错峰）；**反例**：两轮套件同时打同一实例，A 轮种子表被 B 轮开头 DROP，读数红且难归因。
 **Seen 1× (2026-11-07)**——本轮只登记不重构；根治方案（运行唯一 schema/表前缀）在计划册实施记录挂账，待复发或外指面再扩大时立项。
+**根治已落地（2026-11-27 核销）**：`DialectVerifySupport.runSuffix()` 现产出 `pid_base36_启动时刻_base36_轮次`，`suffixed()` 给每个基础表名加该后缀（长度 ≤30 字符，兼容 Oracle 12c 前标识符上限），并发两轮各用各自的表。回归守卫 `DialectTableIsolationConcurrentTest`（同一 H2 内存实例 `CyclicBarrier(2)` 并发两轮 × 10 轮，worker 1 刻意晚 5ms 复现真实交错）——把 `runSuffix()` 改回空串则必红，这是它唯一的存在理由。原临时探针 `TmpL24CollisionProbeTest` 已按此转正（探针 KDoc 原写「验证后删除」，转正时改写为回归守卫说明）。
 
 ### L25 置顶 change-notes 新块时两件事同批做完并跑机器判据，且必须跑在打 tag 之前
 
@@ -1063,8 +1065,12 @@ expected 10 was 12）与分片 2（`SqlLogPanelFocusTabTest` expected 4 was 6）
 已按本规则把该用例改成轮询、`iBatis 片段不报 Unknown element` 改成装配期内持续观察（`0611f6ab2`）。
 **正例**：失败先做同 src 跨 run 对照（前一轮全绿 ⇒ 瞬态），再 rerun-failed-jobs，不改代码不前移 tag。
 **反例**：看到红就怀疑新改动引入回归，去动生产代码或重排队列——本轮 src 与上一轮完全相同。
+**2026-11-25 第三形态（已改成轮询后仍偶发）**：CI run `45562438538` 的 `test(4)` 第三次尝试
+`SqlStandalonePreviewPanelDialogTest` `warning.isNotBlank()`（`kt:133`，`awaitWarning` 之后）仍红，
+同片第四次（干净工作树）通过 ⇒ 轮询窗口在该 runner 负载下不够，或该警告依赖的链路偶尔不产出。
+下次改这条用例时先量化 `awaitWarning` 的实际等待上限，改为「等非空 / 超时把面板状态写进断言消息」。
 
-**Seen 2× (2026-11-20)**
+**Seen 3× (2026-11-20 ×2, 2026-11-25 ×1)**
 
 ### L91 多个反向探针同批打会互相掩盖——每个探针单独打、单独记读数
 
@@ -1166,9 +1172,607 @@ ISE）与 fork 启动失败不重试，直接红。
 
 **Seen 1× (2026-11-21)**
 
-### L97 「testShards 全量」不是全量：lane 编排失败即停发新分片 + 桶权重画像陈旧留下覆盖缺口
+### L97 Heavy 沙盒的跨文件继承夹具要凑齐四件事：同 root、package 目录、source root 注册、Document 重写
 
-**规则**：① `testShards` 的 lane 编排在任一测试任务失败后**不再发新分片**——BUILD FAILED 的读数里「已跑分片全绿」不等于「未跑分片绿」，本轮 testShard1/2/5 在多轮全量里从未执行；② 分片桶按 `dev-support/test-shard-weights.tsv` 装箱，画像陈旧时**约 18% 检出测试类不在任何桶里**（gradle 配置段每次都打印提示）——这些类在两侧分支的历次「全量绿」里从未跑过。两件叠加的后果：合并轮 dev 侧三处潜伏红（F-12 裸 AllIcons、F-08 回写接线形态、F-13 空值方向口径）与 OB 面板回归直到「显式逐分片调用 `./gradlew testShardN …`」才首曝。**判据**：全量收官必须核对本次实际执行的 test 任务清单（日志 grep `> Task :test`），显式逐桶跑齐才算全量；桶提示「画像陈旧」出现时先跑 `weight-refresh.ps1` 再装箱。（对齐轮注：dev 侧原编 L80，与 master 侧 L80 撞号，并入时改编 L97）
+**规则**：在 `HeavyPlatformTestCase` 里造「父类与子类分处两个文件」的夹具时，四件事缺一即假红：
+① `createTestProjectStructure()` 每次调用都会新建结构——所有文件必须复用**同一个** root（测试内缓存）；
+② 文件落盘目录必须与 `package` 声明一致（`src/com/example/X.java`）——索引版 `findClass` 能命中，
+但 `extends` 引用解析会因包目录不匹配而恒 null；③ `src` 必须显式注册为模块 source root
+（`ModuleRootModificationUtil.updateModel` + `entry.addSourceFolder(src, false)`），否则同样 `superClass == null`；
+④ 重写已存在文件必须走 Document 路径（`document.setText` + `PsiDocumentManager.commitDocument`），
+`VfsUtil.saveText` 直写 VFS 时 PSI 与 modificationStamp 不刷新，依赖戳的缓存失效判据读不到变化。
+判据顺序：先断言 `child.superClass?.name` 与「索引版 findClass 的 fields.size」，再断言业务行为。
+**证据**：D254（`8b2b15e13`）父类链缓存失效用例四轮试错：初版 2 红 `expected [id, name] but was [name]`；
+补 package 目录仍红；注册 source root 后首断言过、改父类断言红（`deleted` 为 null）；改 Document 重写后
+2/0/0 绿；反向（摘 `inheritanceStamp` 判据）恰 2 红。
+**正例**：先写一条诊断方法断言 superClass + fields，绿了再写业务断言，最后删掉诊断。
+**反例**：直接写业务断言调试——`[name]` 这种读数会被误判成「收集器丢了父类字段」的实现缺陷。
+
+**Seen 1× (2026-11-23)**
+
+### L98 批量展开的条件必须逐条携带唯一参数键——「同 key 共享值」只适用于同一表达式复用
+
+**规则**：把实体/列清单展开成多条 `col = ?` 时（`setEntity`、`setUpdateEntity`、`updatable(entity)` 全列 SET），
+每条占位符的 `source` 必须是「实体实参前缀.列名」这类逐条唯一的名字。共用匿名 `"?"` 会让预览参数面板
+按 source 建多个输入框却读写同一个 `paramValues` 键：改一个框全列跟着变；清除/召回只写回首框
+（可见值与状态分叉，用户表现为「点清除没清干净、重开预览才正常」）。判据：
+`generateWithParams` 的 `unresolvedParams.distinct().size == 条件数`；命名走 `ParamSourceNaming` 单点。
+**证据**：D255（`33661f779` / `f9aa1b375`）真机截图 15 列全被改成 2；反向摘 M1 → 9 tests / 6 failed，
+摘 M2 → 4 tests / 1 failed（只有多框同步用例变红，因 M1 修后每行只剩自己的框）；还原后 15/0 绿。
+**正例**：展开时就定唯一键，SQL 文本（`?`）逐字节不变；**反例**：先共用 `"?"`、指望面板按框去重。
+
+**Seen 1× (2026-11-23)**
+
+### L99 平台 Kotlin 类的只读属性优先用属性语法取值——getter 方法语法在 243 基线可能 Unresolved
+
+**规则**：调 JetBrains 平台里已由 Kotlin 声明为 `abstract val` 的只读属性（如 `ToolWindowManager.toolWindowIdSet: Set<String>`），Kotlin 侧直接写属性语法；`getToolWindowIds()` / `getToolWindowIdSet()` 这类 getter 方法语法在本仓 2024.3.7.1 编译基线上会报 `Unresolved reference`——但 javap 与 sources jar 都证明 getter 是 `public abstract`，**不要据此判断「平台没有这个 API」**。判定顺序：先试属性语法 → javap 确认 getter 在 → 仍失败再考虑反射桥。
+
+**证据**：T-AutoShowYield（`12b84ae03`）写「同侧栏是否被其它工具窗占用」时，`manager.getToolWindowIds()`、`manager.getToolWindowIdSet()` 两轮各耗一整次 `:compileKotlin` 均 Unresolved；改 `manager.toolWindowIdSet` 一次通过。javap（2024.3.7.1 `app-client.jar`）两个 getter 均在，sources jar `ToolWindowManager.kt:121` 为 `abstract val toolWindowIdSet: Set<String>`。
+
+**正例**：声明处是 `abstract val x` 就写 `obj.x`；**反例**：拿 javap 的 `getX()` 反推 Kotlin 一定可调，然后去翻依赖版本/裁剪问题。
+
+**Seen 1× (2026-11-25)**
+
+### L100 设置页增删复选框必须同步总数普查断言——`PluginSettingsPersistenceTest` 是最远一道闸
+
+**规则**：在 `PluginSettingsPanel` / `buildSections` 里新增或删除 `JBCheckBox` 时，同批把
+`PluginSettingsPersistenceTest` 的「复选框总数」断言 ±1，并在注释里登记开关名与来源（沿用
+「+1 后为 N」写法）；定向至少覆盖该类。该断言是**全页组件普查**，只在该类的语言写穿用例里跑，
+本地漏跑就等于把红留到远端分片。
+
+**证据**：T-AutoShowYield（`12b84ae03`）新增 `logAutoOpenYieldCheck` 未同步计数，push 后 CI
+run `45560193140` 的 `test (1)` 红：`testLanguageWriteThroughRefreshesCheckboxTexts`
+→ `复选框总数应为 51 expected:<51> but was:<52>`（927 例 / 1 红）；本地定向只跑了自动展开与
+设置搜索/面板类，未含该普查类。同步为 52 后本地 20/0。
+
+**正例**：加/删复选框同批改计数并在注释里写明开关与节位；**反例**：只跑「改到的那几个类」就宣布绿，
+不去看全仓还有哪些普查型断言（同族：设置搜索索引守卫、面板控件计数）。
+
+**Seen 1× (2026-11-25)**
+
+### L101 重试包装的失败判据必须只看「本次尝试」的输出——跨尝试累积日志会把真红判成竞态
+
+**规则**：多级重试脚本里，每级判定只能读本次尝试的日志（独立文件或先截断）。禁止对 append 累积的
+同一文件做签名匹配：一旦第一级命中环境竞态，后续任何失败（含真实测试红）都会命中旧签名，被判成
+「竞态未恢复」升级到全量重跑——既白烧时间，还可能把真红掩盖成绿。分流口径：竞态→环境恢复重试；
+测试红→只重跑失败类（同 job，编译已 UP-TO-DATE）；其它失败→立即红。
+
+**证据**：`dev-support/ci/run-gradle-retry.ps1` 旧版用 `Tee-Object -Append` 共用 `gradle-run.log`。
+CI run 45562438538 的 test(4)：第 1/2 次真竞态（1m02 / 49s），第 3 次全量跑完 1117 例 / 1 红
+（`SqlStandalonePreviewPanelDialogTest` flaky），却被判「第三级未恢复」→ `git clean -xdf` 全量重跑
+5m44 才绿，job 16m21s（正常片 9m05s）。新版每次尝试独立 `gradle-run-N.log`，`-SelfTest` 7 项断言
+钉住分类（含「测试红不得判为竞态」），本机 fake-wrapper 四场景（编译错 1 次即退 / 竞态两次升干净树 /
+竞态后成功 / 测试红只重跑失败类）全部符合预期。
+
+**Seen 1× (2026-11-25)**
+
+### L102 发行 CI 红先按「单条 flake」验证，再归因到最近提交
+
+**规则**：拿到红先做三件事——① 看失败 job/step 与最近提交的**影响面**是否相交（有没有碰该模块/该测试）；② 读断言原文判断是否时序类（`expected N but was N±1`、超时、并发计数）；③ 用 rerun 复跑验证。三步都不支持「是这次改动」时才去改代码；flaky 断言复跑即绿就记台账、另开去抖任务，**不要在发行 publish 正在跑时改测试**。
+
+**证据**：`插件 CI（release）· master @ fbb91e565`（run 45578089046）attempt 1 红在 `agenttest` 的 `SenderLoopDrainRateTest > 风暴排水期CONFIG到达_即被处理且看门狗不误触发`：`expected:<512> but was:<513>`（off-by-one，典型并发时序）；同 run 的 build / test 5 片 / verify 3 平台 / verifyplugin / marketplace **全绿**。attempt 2 同一提交全绿、publish 成功。该提交只加了 `sub-projects/engine-jar` 与 `settings.gradle.kts` 一行，与 agent 传输层无交集。
+
+**反例**：见到红就去改最近提交的模块，或把 gate 连带红当成本模块问题（gate 只是依赖 agenttest）。
+
+**Seen 1× (2026-11-25)**
+
+### L103 新增 Gradle 子模块必须登记进 CI 任务图，否则模块永不构建
+
+**规则**：`settings.gradle.kts` 新增 `include` 后，必须同步检查 CI 工作流的任务清单（build / test 分片 / verify / gate）是否覆盖该模块；只写 `build.gradle.kts` 而不接 CI，模块会「本地能构建、CI 从不构建」，腐化无人发现。
+
+**证据**：`engine-jar`（提交 `b3a8aeb9a`）在 run 45578089046 的 13 份 job 日志里**一次都没出现**（`grep -l engine-jar ex/*.txt` 零命中），而 `build` job 报 `BUILD SUCCESSFUL`——说明它不在任何任务图内。后续需在 T5-1/T7 接线：至少 `:engine-jar:jar :engine-jar:check` 进 build 腿，并把产物与 sha256 归档。
+
+**Seen 1× (2026-11-25)**
+
+### L104 跨类复用的项目服务，测试必须在 setUp 清业务状态（tearDown 的清理只保护后续类）
+
+**规则**：light 项目在分片内跨测试类复用，`projectService` 拿到的是同一实例。`tearDown` 里 `clear()` 只让**下一个类**干净，保护不了本类的**第一个**用例；凡是断言「初始为 0/空」的用例，`setUp` 里必须显式清业务状态（在 capture 之后、改配置之前），否则前一个类留下的条目会漏进来，表现为罕见的 `expected:<0> but was:<1>`。
+
+**证据**：CI run `45584370342` 分片 4 在纯 docs 提交 `1620748ea` 上红在 `SqlConsoleBridgeFilterProviderTest > test非捕捉态_零处理_不置位`（`assertEquals(0, manager.entries.snapshot().size)` 读到 1）。该类 `setUp` 只 `SqlLogManagerProjectState.capture` + 改 `dedupeEnabled`，未清 `entries`；`tearDown` 的 `manager.entries.clear()` 只覆盖后续类。修复＝`setUp` 在 capture 后补 `manager.entries.clear()`；本地定向 3 用例全绿（XML `tests="3"`）。
+
+**反例**：把「测试隔离」理解成「tearDown 清理」，忽略同片共用实例的**首例**暴露面。
+
+**Seen 1× (2026-11-25)**
+
+### L105 批量替换 API 属性名会连坐字符串常量里的同名后缀——改完先 grep 键名再跑测试
+
+**规则**：用「全量替换 `.foo` → `.bar`」修 API 属性名时，替换面会覆盖 `"a.b.foo"` 这类**字符串字面量**。
+凡是替换目标后缀同时出现在 bundle key / 配置键 / 消息 ID 里，替换后必须 `grep` 一遍「键名 + 新后缀」，
+确认没有把数据键改成不存在的名字。否则表现为「过滤/查找恒 miss」的一整片假红，看着像业务逻辑坏了。
+
+**证据**：`T-MapperMethodSqlPreview`（`12f3232b8`）把测试里的 `LineMarkerInfo.tooltip` 换成
+`lineMarkerTooltip`（243 的访问器实叫 `getLineMarkerTooltip()`），连坐把
+`MpSqlVisualizerBundle.message("gutter.mapperMethodPreview.tooltip")` 改成 `.lineMarkerTooltip`——
+键不存在返回键名本身，预览 marker 过滤恒 false，6 个方法各算两枚 → **16 红**；二次修正键名后 95/0。
+（对齐轮注：本支原编 L102，与 master 侧 L102 撞号，2026-11-26 合流时改编 L105）
+
+**Seen 1× (2026-11-25)**
+
+### L106 平台 transform 只剩 app.jar 且被 IDE daemon 持有时，用平台 zip `unzip -n` 就地补齐，别硬删
+
+**规则**：`:test` 报「IDE by path … 找不到 com.intellij core plugin」时先看
+`~/.gradle/caches/*/transforms/<hash>/transformed/ideaIU-*/lib` 的 jar 数——若只剩 `app.jar` /
+`app-client.jar`，是 transform 半成品（并发构建被中断）。此时 `rm -rf` 与 `mv` 都可能被「用户映射
+打开的文件」拒绝（Restart Manager 点名常见为**用户 IDE 的 Kotlin daemon**，不能杀）。正路是用
+`modules-2/files-2.1/idea/ideaIU/<ver>/<sha>/ideaIU-<ver>-win.zip` 对 transform 目录执行
+`unzip -n`（不覆盖已存在的两个被占 jar），补齐其余 2200+ 文件即可，无需重下平台包。
+
+**证据**：`T-MapperMethodSqlPreview` 实施轮（2026-11-25）：`9.7.0/transforms/cfd9113040487d86d63…`
+只有 2 个 jar，PID 27684（IDE 2026.3 的 kotlin daemon）持有；删/改名均 Permission denied；
+`unzip -n` 补齐 2268 files 后 `:test` 正常跑出 95/0。
+（对齐轮注：本支原编 L103，与 master 侧 L103 撞号，2026-11-26 合流时改编 L106）
+
+**Seen 1× (2026-11-25)**
+
+### L107 共享静态状态 + 未 join 的生产线程 = 跨用例 off-by-one；收尾必须 join 之后再清理
+
+**规则**：测试用例里凡是起了**自己生产数据**的线程（持续 offer / 持续写队列），收尾顺序必须是
+「置停止标志 → **join 并断言线程已死** → 清理共享静态状态 → 停被测对象」。只置标志不 join 时，
+线程可能已通过标志判断、正停在写动作之前，它最后一轮写入会落在 `@After` 与下一个用例 `setUp`
+的清理之后，在 JVM 级共享状态里留下 ±1 条存量——下一个用例把它算进自己的账，表现成与代码无关的
+`expected:<N> but was:<N+1>`。同时把「起点干净」写成断言（清理后 / 预填后各断言一次条数），
+让未来的 polluter 自报家门，而不是伪装成业务缺陷。
+
+**证据**：`SenderLoopDrainRateTest > 风暴排水期CONFIG到达…` 两次 CI 偶发红
+（`expected:<512> but was:<513>`，run 45578089046 attempt 1 与 run 45730701535 的 `extras` job，
+两次提交都与 agent 传输层无交集，复跑即绿）。机制三证：①`EventBus.QUEUE` 是测试 JVM 内的
+`static final` 队列；②JUnit4 `MethodSorters.DEFAULT`（方法名 hashCode 升序）实测把
+「持续风暴从未收到CONFIG…」（-340849885）排在「风暴排水期CONFIG到达…」（751907909）**前一位**；
+③前者 finally 只有 `producing.set(false)`，无 `producer.join()`、无 `clearQueued()`。修复 `6925c7a8b`：
+finally 改 `join(2000)` → `assertFalse(isAlive)` → `clearQueued()`；`prefillEvents` 填前后各断言队列条数。
+读数：定向 4/0；反向探针在失败用例体首行种 1 条残留 → **恰 1 红**且消息点名「上一个用例残留 1 条」
+（`expected:<0> but was:<1>`）→ 撤探针复绿；transport 全包 12 类 59/0；`cleanTest` 连跑 3 轮全绿。
+
+**正例**：`join` → 断言线程已死 → 清理共享单例 → 再停被测对象；共享队列/单例进断言。
+**反例**：`producing.set(false)` 就当清理完成；把这类偶发红当 flake 反复 rerun 不改判据；
+或改断言去容忍 N±1（真丢事件就再没人发现）。
+
+**Seen 1× (2026-11-26)**
+
+### L108 钩子/MCP 里调外部命令一律写绝对路径，别指望 PATH 继承
+
+**规则**：任何 `hooks` / MCP `command` 字段里指向**本机安装的第三方工具**（WinGet、npm 全局、
+scoop 等包管理器装的），一律写可执行文件的绝对路径，不写裸命令名。包管理器安装只写注册表
+`HKCU\Environment\Path`，而**运行中的进程 PATH 是创建时快照**——装完之后才起来的、或者由
+旧环境父进程拉起的宿主，都拿不到新条目；`which` 查不到、钩子却静默从 `enabled: true` 变成
+每次 `failed`，功能已经不工作而配置界面仍显示开启。排查判据：配置里 `command` 是裸名时，
+先比对「注册表 USER PATH 有它」与「当前进程 PATH 没有它」，两者不一致即本条病灶；
+确认工具本体可用（直接跑绝对路径 `--version`）后再断言是路径问题而非工具损坏。
+
+**证据**：ZCode 侧 `rtk` 压缩钩子（2026-11-26，工具环境问题，未落提交）。
+`~/.zcode/cli/config.json` 的 `hooks.events.PreToolUse[0].hooks[0].command` 原为裸 `"rtk"`；
+当日 `~/.zcode/cli/log/zcode-2026-11-26.jsonl` 累计 **1486 条 `hook.run.failed`**，过滤后
+形态单一：`hookEventName=PreToolUse` / `matcher=Bash` / `source=config.PreToolUse.0.0`，
+无一条 SessionStart（同在 hooks 段、但用的是 `node` + 绝对脚本路径，故不受影响）。三证：
+①`which rtk` → 空，`/usr/bin/bash: rtk: command not found`；②注册表
+`[Environment]::GetEnvironmentVariable('Path','User')` **含** `…\WinGet\Packages\rtk-ai.rtk_…`
+（第 29 条）；③该目录下 `rtk.exe` 直接执行 `--version` → `rtk 1.2.1`、
+`echo '{}' | rtk hook claude` → **exit 0**，本体与钩子协议均正常。修复＝`command` 改绝对路径
+后配置界面即显示 WinGet 全路径；备份 `config.json.bak-rtk-1319`。
+
+**正例**：`"command": "C:\\…\\Packages\\rtk-ai.rtk_…\\rtk.exe"`；或进程内自解析路径后再 spawn。
+**反例**：写 `"command": "rtk"` 后靠「重启一下就继承到了」自我安慰——父进程环境没刷新时重启
+继承的仍是旧快照；也不要把 `hook.run.failed` 的密集刷屏当成「钩子参数填错」去改 `args`。
+
+**第二层（同日实测，配置改不到的一半）**：把钩子 `command` 改成绝对路径只修好了「钩子能否被
+拉起」，**修不了「钩子吐回来的命令能否被执行」**。rtk 这类**改写型**钩子的输出形态是
+`{"hookSpecificOutput":{"updatedInput":{"command":"rtk git add …"}}}`——它在改写串里写的仍是
+**裸 `rtk`**，这个前缀是钩子内部写死的，配置文件里没有对应开关（`rtk config` 的 `[hooks]` 段
+只有 `exclude_commands` / `transparent_prefixes`）。于是出现本章最迷惑的形态：**钩子本身
+exit 0、配置界面显示正常，但每条被改写的命令都以 `command not found` / 127 告终**，表现为
+`git add` 失败而 `git status` 看起来「只是输出怪」。判据：`rtk hook check "<cmd>"` 干跑，
+输出 `rtk <cmd>` 即本条；`rtk hook check "rtk config"` 输出 `No rewrite`，证明它只在**无前缀**
+时才加前缀（不会叠成 `rtk rtk`）。**解法是给裸名补一个 PATH 可达的 shim**，不是改钩子配置：
+`rtk.cmd` 写进 WinGet 包目录（该目录在注册表 PATH 里），Git Bash 另需一份同名 sh 脚本。
+反向验证：移走 shim → 裸 `rtk` 立刻回到 `command not found`；放回 → `rtk 1.2.1`（两次读数）。
+另注：`C:\Users\USER\bin` 之前**只在 Git Bash 进程 PATH 里**、注册表里没有（`-contains` 为
+False），是 dev shell 注入的假象——要长期生效必须显式写进 `HKCU\Environment` 的 Path。
+
+**Seen 1× (2026-11-26)**（第二层同日实测补记）
+
+
+### L109 沙盒 IDE 的崩溃日志会写进 gradle transform 缓存，把整个平台包判失效
+
+**规则**：`runIde` 的沙盒 JVM 工作目录**就是平台解压目录**
+（`~/.gradle/caches/<ver>/transforms/<hash>/transformed/ideaIU-*`），HotSpot 崩溃时默认把
+`hs_err_pid<pid>.log` 与 `replay_pid<pid>.log` 写进当前目录——等于往 Gradle 的 artifact
+transform 输出里塞外来文件。Gradle 校验 transform 输出快照后判其失效，下次求值
+`runtimeDirectory` 就把整个目录删掉重解压；此时若主 IDE 的 Kotlin daemon、或沙盒残留的 JPS
+`ExternalJavacProcess` 正占着 `lib/*.jar`，就报 `Unable to delete directory`，而报错点只写
+「Failed to query the value of task ':runIde' property 'runtimeDirectory'」，从字面看不出与崩溃
+有关（这条与 L106 的区别：L106 是只剩 app.jar 的半成品，本条是**目录里多了崩溃产物**）。
+三层对策必须同时成立：
+
+1. 所有跑沙盒 IDE 的任务传 `-XX:ErrorFile=` / `-XX:ReplayDataFile=` 指到工程 `build/hs-err/`
+   （本仓 `buildSrc/src/main/kotlin/mpv-runide.gradle.kts` 的 T-TransformLockGuard，runIde 与
+   runIdeHotSwap 同口径），崩溃产物永不落进任何缓存目录。参数路径只能写成**各任务块内的局部
+   val**：预编译脚本的顶层 val 会变成脚本类字段，argument provider 闭包随之捕获脚本实例，配置
+   缓存直接拒绝（`cannot serialize Gradle script object references`，本轮踩过一次）；
+2. 沙盒退出即执行 `T-SandboxCacheHygiene`（两任务的 `finalizedBy`，正常退出/崩溃/任务失败三条
+   出口都跑），它直接调 `dev-support/gradle-transform-doctor.ps1 -Fix`：杀「**父进程已死**」的
+   JPS `ExternalJavacProcess` 孤儿，并回收此前挪开的 `*.locked-*` 目录。判据只能用父进程存活，
+   不能用启动日期——当天崩溃的沙盒留下的孤儿按日期筛会漏掉，而它们正是下一次重解压的阻塞者；
+   写这类判定也必须走 WMI：本机 `ProcessHandle.Info.commandLine()` 对**所有**进程都返回空
+   （连 Gradle daemon 自己都是 `cmdLen=0`），Java 侧认不出谁是 javac worker（首版实现
+   `killed=0` 实证），只能 `Get-CimInstance Win32_Process` 取 CommandLine；
+3. 已经锁死时手工跑同一个脚本（不加 `-Fix` 是只读体检）：列占用者（Restart Manager）→ 杀孤儿 →
+   把污染目录改名 `<hash>.locked-<stamp>`。Windows 允许改名「里面有打开文件」的目录，所以不必
+   关 IDE；Gradle 下次构建自动在原路径重解压。
+
+**证据**：2026-11-26 同日两段日志拼出完整链条。①`F:\gradle-home\daemon\9.7.0\daemon-42976.out.log`
+12:21:35：`java.lang.OutOfMemoryError` + `Native memory allocation (malloc) failed to allocate
+1606416 bytes. Error detail: Chunk::new`，出事的 JVM 是
+`transforms/cfd911…/transformed/ideaIU-2024.3.7.1-win/jbr/bin/java.exe`（runIde 沙盒），紧随
+`An error report file ... hs_err_pid88668.log` 与 `Compiler replay data is saved as ...
+replay_pid88668.log`——两个产物路径都落在 transform 输出目录内。②13:52 用户起沙盒失败：
+`Unable to delete directory '…\transforms\cfd911…'`；Restart Manager 逐个点名占用者＝PID 8224
+（主 IDE 窗口）、82660（IDE 的 Kotlin compile daemon）、以及两个 11-25 起就一直活着的
+`ExternalJavacProcess` 孤儿（30864/94092，classpath 指该目录）。③把目录改名
+`.locked-20261126` 后 `runIde` 直接正常：新解压出 2261 文件 / 102 个 lib jar（完整），旧目录剩
+1541 文件 / 10 jar + 6.8MB `replay_pid88668.log`（多次失败的删除尝试已删掉一部分）。
+④沙盒关闭后复查：又留下 4 个孤儿 worker（14:09:52 起，父进程 25044 已死）仍在锁新目录——
+所以判据写「父进程已死」而非「今天之前启动」。
+
+**正例**：起沙盒前先跑 `gradle-transform-doctor.ps1`（只读）看有无 `CONTAMINATED` / `INCOMPLETE`，
+命中就 `-Fix`；修完再起沙盒。
+**反例**：把 `Failed to query ... runtimeDirectory` 当成 IPGP 版本问题去升降级插件；或反复重试
+runIde——每次重试都再删一遍，把目录删得更残，原本 `unzip -n` 就能补齐的形态最后只能重解压。
+
+**Seen 1× (2026-11-26)**
+
+### L110 预览回调（EDT）只许渲染：索引/PSI 解析一律在 `previewAsync` 的 compute 块预解析
+
+**规则**：`SqlPreviewService.previewAsync(project, compute) { onResult }` 的 `onResult` 在 EDT 上执行，只能分发与渲染；凡走 `FileBasedIndex`（含自定义索引，如 `MapperNamespaceIndex`）/ `ProjectFileIndex` / VFS 下沉的解析，一律挪进 `compute` 块预解析、用 holder 传给回调——「顺手查一下」也不行。
+
+**证据**：2026-11-26 真机 runIde 两条 `SEVERE - #c.i.u.SlowOperations`（`Plugin to blame: MyBatis SQL Visualizer version: 2026.11.26-beta.2`、`Last Action: cn.song.mybatisplus.visualizer.ConvertToSql`），栈 `ConvertToSqlAction.tryMapperXmlMethodFallback` → `MapperNavigationTargets.statementTagsFor` → `MapperNamespaceIndex.getMapperXmlFiles` → `FileBasedIndex.getContainingFiles`，入口是 `previewAsync$lambda$0$2`（`invokeLater`）。修复提交 `c5685aee8`（T-PreviewFallbackEdtSlowOps），结构守卫 `ConvertToSqlActionTest.testMapperXml兜底锚点解析不在EDT回调链`。
+
+**正例**：解析放进 compute 块，连 compute 抛错的异常分支也备料（否则「预览计算失败」时兜底档静默失效）；守卫钉「解析只出现在辅助函数里、回调消费预解析结果」。**反例**：看见 `previewAsync` 就以为整条链都在 BGT——它的回调设计上就在 EDT；单测与门禁都看不出来，只有真机 log 才暴露。
+
+**Seen 1× (2026-11-26)**
+
+### L111 数平台注册项必须解析 XML，`grep -c` 数的是行数且会漏「一文件多类」
+
+**规则**：统计 `plugin.xml` 的 EP 注册条数时，一律用 XML 解析（Python `ElementTree` 或等价手段）按元素计数；**禁用 `grep -c "<tag"`**（一个注册体跨行就少算，注释与容器开标签会多算），也不要用 `implementation="` 的出现次数代替（属性名与元素名不一致，如 `lineMarkerProvider` 元素用的是 `implementationClass`）。反向同理：数源码里的 provider/converter 类数要看**类声明**（`^class X : ...Provider`），不能用文件数——允许一文件多类。现成命令（本仓根目录跑）：
+
+```bash
+python -I -c "
+import re, xml.etree.ElementTree as ET
+from collections import Counter
+raw=open('src/main/resources/META-INF/plugin.xml',encoding='utf-8').read()
+root=ET.fromstring(re.sub(r'<!DOCTYPE[^>]*>','',raw,flags=re.S))
+print(Counter(e.tag.split('}')[-1] for e in root.iter()))
+"
+# 注意 EP 标签带命名空间前缀：真正要读的键是 codeInsight.lineMarkerProvider（=20），
+# 不是 lineMarkerProvider。fileBasedIndex=3、registryKey=13 同表可查。
+```
+
+**证据**：2026-11-26 对齐 `docs/架构设计/01-项目架构总览.md` 时查出三处过期计数，全部同源：①gutter provider 文档写「19 个类」，`ElementTree` 实数 `codeInsight.lineMarkerProvider` = 20（JAVA 13 + XML 7），而入错门的读数是 `grep -c "codeInsight.lineMarkerProvider" plugin.xml` = **22**——多出的 2 条是**注释行**（`plugin.xml:304` 守卫说明、`:749` 区域约定），注释里提到标签名同样命中；另一个看似合理的替代 `grep -c 'implementation="'` = 24 更离谱，因为该元素实际用的属性名是 `implementationClass`，`implementation="` 命中的是别的 EP。差异的真实来源是 T-MapperMethodSqlPreview 新增的 `MapperMethodPreviewLineMarkerProvider` 没人回填；②`fileBasedIndex` 写 ×2 实为 3（多 `xml/ibatis/SqlMapConfigAliasIndex`）；③`registryKey` 写 ×6 实为 13。另发现 `ui/gutter` 是 **20 类分装 19 文件**——`MapperNavigationLineMarkerProviders.kt` 一个文件里装 XML↔Java 一对，所以按文件数推算永远比类数少 1，这正是 19 这个错值一路传下去的原因。修复提交 `77b7b6307`（含 `03-开发与测试指南.md` §4.4 与 openidea 调研报告 08 两处下游引用）。
+
+**Seen 1× (2026-11-26)**
+
+### L112 内测「内容累计」是并入不是追加——累计条目必须按性质重排进同一张分区表
+
+**规则**：内测系列的 changeNotes 要「内容累计」（上一发的能力并入本发块），但**并入 ≠ 贴到 `<ul>` 末尾**。
+把上一发的整块内容追加到尾部，读者看到的顺序会变成「本发优化 → 上一发新功能 → 上一发修复」，
+即优化段被夹在中间、新功能与修复排到了优化之后。正确做法是先合表（本发 + 上一发全部条目），
+逐条标性质，再整体按「新功能 → 修复 → 优化」重排。
+
+**判据**：`check-change-notes.py` 的 C7 只校验「html 本版 `<li>` 与 preview.changeNotes 逐条相等」——
+两边一起错位时它照样绿，**看不出跨分区错位**。这条只能靠人工对三处清单（html `<li>` / preview
+changeNotes / 发行说明编号）的**条数与顺序同时一致**，再对照 `CHANGELOG.md` 的
+`### Added` / `### Fixed` / `### Changed` 分节逐条落位。
+
+**证据**：v2026.11.27-beta.1（2026-11-27）用户直接报「变更日志没按新功能、修复、优化的顺序排列，现在有点乱」。
+实查 `gradle/plugin-change-notes.html`：beta.2 的 6 条累计内容整块贴在 `<ul>` 尾部，其中「自研 Wrapper
+子类预览」（新功能）和「双应用丢 SQL」「设置落点」（修复）都排在「让位开关重算范围」（优化）之后。
+修正提交 `f0ddc448f`（只改仓内 html + preview，不前移 tag、不重打 zip，Gitee 正文用 by-id PATCH 补）。
+已把可执行做法写进 `.agents/skills/release-workflow/SKILL.md` §2「累计条目必须按性质归位」，
+三个工作树同步。
+
+**Seen 1× (2026-11-27)**
+
+### L113 轮询类断言偶发空，先查「轮询对象对不对」，别先加长超时
+
+**规则**：断言「等某状态成立」的轮询偶发失败时，**先确认每次轮询读的是不是本次该读的那个对象**。
+轮询对象拿错了（拿到上一例残留、已清空、已 dispose 的旧实例），状态永远是空——加长超时只是
+把同一个错误轮询得更久，绝不会变绿。
+
+**判据**：在断言消息里打出**对象身份 + 该对象的可变状态**（例：`panel=true inputLen=63 warning=''`）。
+三样齐了就能一眼分开三种情形：①对象对、状态慢（该加超时）；②对象对、状态永远不来（真 bug）；
+③**对象不对**（测试隔离缺口）。只有①才该动超时。
+
+**证据**：`SqlStandalonePreviewPanelDialogTest` 的 `warning.isNotBlank()`（`kt:133`）在
+2026-11-27 两次不同 CI 轮次各红一次（推送测试 run `45927472872`、发行轮 `45922059780` attempt 1），
+历次都按「L90 加长超时」处理。本轮先按同一反射把 5s 提到 20s——**加了诊断消息后本地实测仍红**，
+打出 `panel=true inputLen=63 warning=''`：面板在、输入真的进了编辑器、20 秒轮询仍空，超时假设当场
+证伪。真因是 `SqlPreviewService.activePreviewDialogs` 从不删项——`tearDown` 的 `closeDialog()`
+只 dispose + clear 面板，槽位仍留着那条已清空的旧弹窗；下一例的 `awaitDialog` 若在异步解析建出
+新弹窗之前轮询，就命中这个残留，之后一直轮询它。
+**两个错误修法（都留档）**：①只加超时 5s→20s，无效；②改生产代码在 `dispose()` 里摘登记项，
+**导致 6 例红 5 例**——headless 下弹窗 `show()` 返回后可能立刻 dispose，摘掉登记会让 `awaitDialog`
+永远查不到（这恰是该用例注释里 2026-11-18 已记过的坑）。正确修法在测试侧：`setUp` 记下
+`baselineDialog`，`awaitDialog` 只认「非 baseline」的新对象。连跑 3 次全绿。
+
+**正例**：看到「等不到」先问「我在等谁」，把对象身份与状态打进断言消息，用读数区分三种情形。
+**反例**：凭「CI 机器慢」把超时一路加长；或在没定位到「轮询对象错了」之前就改生产代码的
+生命周期/清理逻辑。
+
+**Seen 1× (2026-11-27)**
+
+### L114 描述区表格的 `align`/`valign` 会被平台白名单剥掉——垂直对齐只能靠内容等高
+
+**证据**：2026-11-27 报障「两张二维码没对齐，上次修复一版没生效」。截图像素实测：左码
+`x=[576,753]` w=178、y 起点 440；右码 w=179、y 起点 447 —— **宽度本就相等，偏差是右码整体下移 7px**。
+根因是 `<td valign="top">` 被 jsoup `Safelist.relaxed` 剥掉（td 只留 `abbr/axis/colspan/rowspan/width`，
+align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说明文字行数不同（3 行 vs 2 行）
+让内容各自垂直居中，图片起点自然错开。上一版（20261103）补的是 `td width`——那是**水平轴**的修法，
+垂直轴从头到尾没被触及，所以「修了没生效」是修错轴，不是修复失效。
+附带实测：`td width` 在 IDE 插件页的 Swing 渲染器里**跨 JDK 行为分裂**——JBR 25 正常、JDK 8 会把
+右码整体挤出可视区，因此这个属性也不该再作为对齐手段。
+
+**正例**：改成「单元格只放图片 + 说明文字移到表格外的独立段落」，两列内容同高，水平与垂直都自然对齐，
+不依赖任何会被白名单剥掉的属性。改完用 IDE 自带 JBR 25 的 `JEditorPane + HTMLEditorKit` 渲染量尺寸收口。
+**反例**：继续在 `<td>` 上叠 `align`/`valign`/`style` 试图对齐；或把「上次修过没效果」当成偶发、
+照原样再试一遍同一修法。
+
+**Seen 1× (2026-11-27)**
+
+### L115 PSI `XmlText.text` 是源文本（实体原样），与 MyBatis 的 DOM 解码语义分叉
+
+**证据**：2026-11-27 用户报「XML 中转义符解析有问题」——`<sql id>` 片段预览的 SQL 里显示
+`WHERE o.update_time &gt;= #{fromTime}`，真机执行必然语法错误。实测（`XmlDirectTextTest` 先红 5 例）：
+`XmlText.text` 对 `&lt;`/`&gt;`/`&amp;`/`&apos;`/`&#62;`/`&#x3C;` 全部原样保留，只有 `&quot;` 被平台
+提前解掉；`<![CDATA[ … ]]>` 也是带包裹的字面全文。mapper 语句链走 DOM（`SecureXml.parse`）本来就
+正确，所以只有「直拼 PSI 文本」的链（`<sql id>` 等通用内嵌 SQL、hbm 命名查询、独立工作台）漏解码
+（`b8e2fcfc7`）。
+
+**正例**：从 PSI 取 XML 文本用于生成 SQL/表达式时按 XML 规则还原——五个标准实体 + 数字字符引用，
+单趟扫描只解一次（`&amp;gt;` 仍是 `&gt;`），CDATA 段保持字面量。排查同类问题时以「产物里还有没有
+`&gt;`」当判据，逐个入口区分「走 DOM」与「走 PSI 原文」。
+**反例**：把 `&lt;`/`&gt;` 原样喂给复制/执行；或用顺序 `replace` 链解码——对 `&amp;gt;` 恰好正确，
+但语义依赖替换顺序，表达不了「只解一次」。
+
+**Seen 1× (2026-11-27)**
+
+### L116 判定条件放宽时必须同步收窄「候选角色」，否则结构特征会把链上每个方法都认成起点
+
+**规则**：给「找 X」的函数放宽候选范围时，先写出**这个函数在做什么角色判定**，再问「新放进来的东西有没有
+可能是别的角色」。`findWrapperFactoryCall` 找的是**链的起点**，而「返回 Wrapper」这个结构特征对链上
+**每个**方法都成立（`eq` 返回 `LambdaQueryChainWrapper`）——只看结构特征，起点和中间节点就无法区分。
+
+**证据**：2026-11-28 D264 集成期，`findWrapperFactoryCall` 被放宽成
+`isWrapperFactoryCall(it) || isWrapperReturningToolCall(it)`，后者当时只有「不是工厂方法 + 返回类型是
+Wrapper」两条。`ChainWrappers.lambdaQueryChain(m).eq(...).one()` 在 master 上绿了几百天，
+集成后 `WHERE id = 1001` **整条消失**（`f058c285a` 引入；本日修复）。锚点位决定读数这点最迷惑人：
+锚点落链首得到 `[eq]`，落 `eq`/`one` 得到 `[]`——**读数差异由锚点位置而非代码语义决定**，看到这个特征
+就该怀疑角色判定错位，而不是去查条件解析。
+
+**正例**：修法三条并列——名字白名单（条件/联表/结构/终结点集合）、qualifier 静态类型是 Wrapper 即判
+链延续（自研链方法靠这条，名字挡不住）、剩下的才按返回类型判。
+**反例**：给「找起点」加候选而不排除「链中间/末端」；或指望名字启发区分——自研链方法名千变万化。
+
+**Seen 1× (2026-11-28)**
+
+### L117 同一语义的「名字族规则」必须在收集侧与解析侧同源，不能一侧用后缀规则一侧枚举全名
+
+**规则**：解析侧对方法名做**规则化归一化**（`endsWith("IfExists")` → 剥后缀）时，收集侧的准入判定
+必须用**同一条规则**，不能改成枚举基底名。两侧一旦一侧规则、一侧枚举，就永久存在「解析器认识、
+收集器不认识」的方法名，表现为条件被静默剔除。
+
+**证据**：2026-11-28 D264 集成，`QueryWrapperParser:141-143` 用
+`endsWith("IfExists")/endsWith("IfNotEmpty")` 归一化变体名，而收集侧
+`WrapperLocator.isPseudoConditionCall` 只枚举基底名（`eq`/`like`…）→ `eqIfExists(...)` /
+`likeRightIfExists(...)` 被当伪条件剔掉，WHERE 里两条 `AND` 消失
+（`SqlPreviewServiceOfficialApiTest.testOfficialApiApplyFuncAndIfExists`）。
+同批次 `selectSub` 是另一形态：`MpjLambdaConverter` 明确处理它（结构方法），收集侧结构集合漏登。
+
+**正例**：收集侧抽 `stripConditionVariantSuffix`，后缀集合与解析侧一致，并加
+`variantSuffixDrift` 判定（`PsiConditionWhitelistCoverageGuardTest`）双向对账，配三态自证。
+**反例**：在收集侧把变体名一个个枚举出来——每加一个变体就要两处改，必然再漏。
+
+**Seen 1× (2026-11-28)**
+
+### L118 代码形态推断必须落到可断言的量上才能定级；行为用例抓不住成本退化
+
+**证据**：第十二期性能复盘（`docs/调研报告/20261128-2250-插件IDEA性能影响深度分析-调研报告.md`）开工时
+据代码形态判"两处快趟 P2"，**两处跑实测后全部推翻**：
+
+- `CustomDaoHqlGutterLineMarkerProvider` 判 N×M 是**错的**。判据是"它没有 `nameIdentifier` 收敛"，
+  但它的收敛方式是**把锚点定在调用表达式上**（`:64` `locate(grandParent)`，`grandParent` 是
+  `PsiMethodCallExpression`），命中 `CustomDaoHqlLocator.locate:225` 的路径 1（精确匹配），
+  不扫方法体。实测：`path1Runs=5 / path3Runs=0 / bodyScanCalls=0`；强制走路径 3 的对照是
+  `path3Runs=1 / bodyScanCalls=55`（= 体内调用总数）。
+- `HbmXmlEntityResolver` 判 P2（全项目扫描 + 逐文件建 PSI）也是**错的**。用真实 demo 工程
+  （`cust-big-demo`，1240 个真实 mapper XML）三档实测：`0→15ms / 300→13ms / 1200→17ms`，
+  **1200 个 XML 只比 0 个多 2ms**。两条机制被证伪：①`FileTypeIndex.getFiles(XML)` 是**索引查询
+  不是扫盘**；②`.filter { endsWith(".hbm.xml") }` 在 `mapNotNull` **之前**，非 hbm 文件**根本不建
+  PSI**（灌进去的 1200 个全被 filter 掉）。证据留档 `build/hbm-perf-proof.txt`。
+- 同期两条索引断言也不准确：`SqlMapConfigAliasIndex` 其实是"先判类型再 findAll"，
+  `SqlMapNamespaceIndex` 首行 `rootTagStart` 就是前置。
+
+**反向验证还暴露第二层**：第一版 `CustomDaoHql` 取证用例只断言"marker 锚点是本调用点"这类**行为**，
+把 provider 改坏（传 identifier 强制走路径 3）后**7 个行为用例全绿**——因为路径 3 最终也返回非 null，
+marker 照样产出。最终靠给 `locate` 加 `internal` 计数缝才抓住：改坏后 `expected:<5> but was:<0>` 红。
+
+**正例**：定级前先把"疑问"翻成**可断言量**（计数分账、三档规模墙钟），跑出读数再定 P 级。
+实测成本比想象低——大工程读数用的是现成 demo + 测试框架内的 `System.nanoTime()`，
+不需要 runIde、不需要 profiler，半小时内出结果。
+**反例**：①看到"缺少某种收敛"就推"没有收敛"——收敛方式可能换了形态（锚点位置不同）；
+②看到"全项目 XX 扫描"就推"扫盘成本"——平台索引查询与文件系统遍历差一个数量级；
+③拿行为用例当性能守卫（对成本退化天然假绿）；④把「测试环境答不了」当结论——先想想有没有现成夹具；
+⑤把 KDoc 里声称的守卫名当既有事实（本批 `SqlCompletionContributor` 声称的 `IS_PREVIEW_EDITOR`
+守卫**全仓不存在**）。
+
+**Seen 1× (2026-11-28)**
+
+### L119 断言外部文件的物理行号 = 把「该文件下一次编辑」变成自己的红；CI 长期红要先怀疑夹具
+
+**规则**：测试引用仓外/同级仓的真实文件（demo 仓、示例工程、快照语料）时，**只能按语义定位，不能按行号**。
+写死行号的断言在文件加一行注释后就失效，而失效形态是「CI 长期红、插件本身正常」——最容易被误判成产品缺陷。
+
+**证据**：`DemoMpChainAnchorCensusTest` 写死「wrapper 声明行 36/49/104 必须有链锚点」，
+`master` 上连续多轮 CI 红（`46159000531` / `46168274591` / `46171528651`）。
+实测 demo 文件 `UserServiceImpl.java`：36 行确实是 `LambdaQueryWrapper<User> queryWrapper = new ...`，
+但 **49 / 104 已是 KDoc 注释行**（`* 运行时仅非 null 字段生效。</p>`、`* ... exists / notExists 子查询`）——
+demo 加过 D255 setEntity 用例段，把后续声明行整体下推了 9~11 行。
+CI 报出的 `chainLines` 里 `53/65/79/94/108` 全在，**插件一直工作正常**。
+诊断陷阱：这个红看上去像「锚点漏画了」，实际是测试在拿过期的行号当契约。
+
+修法：从 PSI 取 `PsiLocalVariable`、按**声明类型含 `Wrapper`** 判定（`var` 才回退看初始化式），
+再断言 `chainLines.containsAll(declLines)`。附带两个收益：断言强度从 3 行升到全部 13 行；
+**必须同时补 `declVars.size >= 3` 防空绿**——PSI 取空时 `containsAll` 恒真。
+
+**正例**：断言外部文件内容时先问「这个断言的判据是语义还是位置」。语义（方法名、调用数、图标分布）
+不会漂；位置（行号、列号、偏移）必然漂。原写死行号可降级为 `println` 报告，用来显式暴露「demo 已漂多少」。
+**反例**：①写死行号做断言；②CI 长期红就直接查插件源码——先确认「测试期望值还成不成立」；
+③把 `grep "new"` 数出来的行当全集（`Wrappers.<User>lambdaQuery()` 这类工厂形态 `grep new` 取不到，PSI 能取到，
+本案真实声明 13 条而非 grep 的 12 条）。
+
+**Seen 1× (2026-11-29)**
+
+### L120 多分支并行：语义修正在合并时被「搬运式重构」静默覆盖，而测试全绿
+
+**规则**：两条分支同时改同一段逻辑、其中一条把它**搬进新函数**时，Git 的自动合并会保留搬运结果、
+丢掉另一条分支在原位置的语义修正——**而且两边的测试都会绿**（各自分支验过自己那份，合并后没人重跑）。
+判据是「同一语义在两个分支上各有一次改动」，不是「有没有冲突标记」。处置：合并后**必读**被搬走的
+那段逻辑，并跑合并态全量。
+
+**证据**（T-EmitLossSweep，D289 × D293，2026-11-29）：
+- D293 修 `LambdaUpdateConverter` / `UpdateJoinConverter` 的 `firstOrNull` → `lastOrNull`
+  （MP 的 `last()` 是 `setStringValue` 覆盖语义，多次调用只有最后一次生效；取第一条会渲染
+  **用户实际不执行的那条条件**——不是「少渲染」而是「渲染错内容」）。
+- D289 同期把这两处逐字相同的判据抽成 `WrapperConverter.rawTailFragment`，函数体里仍是 `firstOrNull`。
+- 两边各自绿（D293 的 `LastCallOverwriteSemanticsTest` 4 例、D289 的 11 例）。
+- 合并时 Git 无冲突标记（改的是不同位置），自动合并结果 = `rawTailFragment` + `firstOrNull`
+  → **D293 的语义修正被静默覆盖，缺陷复活，且全部测试仍然绿**。
+- 主控手工把 `rawTailFragment` 的 `firstOrNull` 改成 `lastOrNull` 才救回。
+
+**同轮第二例**（同类判据）：D291 把 `SelectStatement.fromSubQuery` 从 `Pair<String,String>` 扩成
+`FromSubQuery` 三元组（带 `params`），D289 的测试仍按 `Pair` 构造 → 合并后 `compileTestKotlin` 失败。
+这条是**编译期**暴露的，比上面那条好抓。
+
+**正例**：合并后先 `compileTestKotlin`（抓类型契约），再跑合并态全包，再读一遍「被搬走的逻辑」。
+**反例**：①看到「无冲突标记」就认为合并安全；②各分支绿 = 合并态绿；③只看冲突文件，
+不看「A 搬走了 B 改过的那段」。本条与 L118（代码形态推断必须落在可断言量上）互补：
+L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
+
+**Seen 1× (2026-11-29)**
+
+### L121 CHANGELOG「提交即回填」在多路并行时漏账：合流批只记了被合并者带回的那几条
+
+**规则**：多路并行分支各自回填 CHANGELOG 时，**合并不会自动汇总**——`[Unreleased]` 段是同一块文本，
+几路各写各的条目，Git 三方合并只能保住一条线上有的那些；某路只在**自己的分支**里写过 CHANGELOG
+而该分支的提交没带它、或合并时以某一路为基线整体覆盖，那一整条就静默消失。
+判据是「本轮到底改了几件用户可感的事」对账「`[Unreleased]` 里实际有几条」，不是「提交里有没有 CHANGELOG 改动」。
+
+**证据**（T-EmitLossSweep，D289~D294，2026-11-29）：
+- 六路全部是用户可感修复（`count()` 预览形状反向、实体更新 `last()` 兜底条件从未渲染、
+  五处结构方法静默消失、条件族实参不可还原静默丢条件、`first` 片段丢失 + 多次 `last()` 渲染错内容、
+  `selectAll(Class, alias)` 渲染成主表全列）。
+- 合流后 `[Unreleased]/Fixed` 只有 **D289、D291 两条**（另 D284/D285/D286/D278/D264 是更早的存量条目）。
+  **D290、D292、D293、D294 四条完全没落账**；D289、D290 两条还缺提交哈希。
+- 全部测试绿、CI 绿、发行脚本也不会报——因为没有任何机械判据要求「提交里的修复编号 ⊆ CHANGELOG 条目」。
+
+**正例**：收口最后一步固定做一次编号对账——`git log <base>..<tip>` 里出现的任务编号（`D\d{3}`）
+逐个 grep `CHANGELOG.md`，缺的补、缺哈希的补；做在推送前而不是发行前（发行批只核对不补账）。
+**反例**：①「每路都回填了 CHANGELOG」= 合流后 CHANGELOG 齐全；②CI 绿 = 账齐；
+③把补账留到发行批（发行批已明确只核对不补账，会一路漏到用户看不到更新说明）。
+
+**Seen 1× (2026-11-29)**
+
+### L122 同一段纯逻辑在仓内复制成多份时，只改「主入口」等于没修
+
+**规则**：动手修一个纯函数/小规则前，先 `grep` 它的**特征表达式**（不是函数名——复制粘贴版常改过名，
+内联版根本没有名字）确认仓内有几份。多份并存时不要逐个改，抽成一处共享实现再让各入口调用；
+排查表逐条给「已修 / 天然正确 / 必须不改 + 理由」三档结论，写进计划册。
+复制粘贴的几份会各自演化，修一处漏 N 处是最常见的「修了还在」形态。
+
+**证据**（T-GetterNamer，2026-11-29）：计划只点名 `ArgResolver.getterToProperty` 一处。
+按 `startsWith("get")` 与 `replaceFirstChar { it.lowercaseChar() }` 两个特征 grep 后，
+同一「getter 名 → 属性名」规则实际有 **5 处**：`ArgResolver`（主入口）、`WrapperLocator`（逐字复制，
+连 KDoc 都抄了）、`ExpressionEvaluator`（内联）、`Ognl.firstPropName`、`Ognl.property` 求值分支（内联 ×2）。
+只改主入口的话，`WrapperLocator` 的文本兜底路径仍产出 `uRL` 作为 `ColumnInfo.fieldName`，
+与 resolve 成功路径（`URL`）不一致；OGNL 侧 `_parameter.getURL()` 仍取不到 `URL` 键。
+另需区分「同形不同义」：`DeleteJoinConverter` / `MpjLambdaConverter` 等 10 余处也是
+`replaceFirstChar`，但那是**类名 → 变量别名**，与属性名反解无关，必须不改。
+
+**正例**：两路 grep 交叉枚举，逐条判语义域后落到计划册排查表；共享函数放 `util/NamingStrategy`
+（既有命名策略对象，psi / xml 两个包都能 import）。
+**反例**：①按计划只改点名的那个函数；②看到 10 余处 `replaceFirstChar` 就一把改（会把别名命名一起改坏）；
+③只给主入口补测试（另 4 处无覆盖，下次仍会分叉）。
+
+**Seen 1× (2026-11-29)**
+
+### L123 跨 ORM 域借用命名策略：同一函数名背后是两个上游口径
+
+**规则**：`NamingStrategy.toSnakeCase` 这类「看起来通用」的函数，在 MP 域对齐的是 MyBatis-Plus
+`StringUtils.camelToUnderline`（每个非首位大写前插 `_`：`URL → u_r_l`），JPA 域该对齐的是 Hibernate
+`CamelCaseToUnderscoresNamingStrategy`（只在「小写+大写+小写」夹心处插：`URL → url`）。同一实体字段在两个域
+得到不同列名，借用错口径就是伪列。新域接入时先取证该 ORM 的上游实现，不要按「都是驼峰转下划线」直接复用。
+
+**证据**（T-GetterNamer 第二轮，2026-11-29，`aaf0a118e`）：JPA 域 12 处列名/表名兜底全部调 `toSnakeCase`
+（MP 口径），`URL` 字段无 `@Column` 时预览 `u_r_l`，而 Spring Boot 2.6.3 + Hibernate 5.6.4 的真实列名是 `url`
+（hibernate-core 5.6.4/6.4.10/6.6.45/7.2.4 四版 + Boot 的 SpringPhysicalNamingStrategy 实跑同值）。
+更隐蔽的是错误属性名让 `columnByField` 精确匹配落空后走的是本地兜底、绕开 `ColumnInfo`，数据源校正层
+（`ColumnNameCalibrator`）没有介入点，所以是硬错而不是「猜错可救」。修法＝新增 `hibernateSnakeCase`
+独立函数，两域各用各的。
+
+**正例**：先跑 4 个 Hibernate 版本的实跑读数钉住 `URL / URLPath / urlPath / orderID / user2Name` 五个输入，
+再逐个落点替换；`toSnakeCase` 原样不动（MP 域行为与 `station_i_d` 断言全部保留）。
+**反例**：①把 `toSnakeCase` 直接改成 Hibernate 规则（改坏 MP 域 5 处行为与既有断言）；
+②只改实体列名兜底、不改各 converter 的查不中兜底（同一实体两条路径给不同列名，比全错更隐蔽）。
+
+**Seen 1× (2026-11-29)**
+
+### L124 对侧 merge 还没提交时用 `git checkout --ours`，取到的是「合并前的那一版」——冲突保底并不保你刚合进来的改动
+
+**规则**：`git checkout --ours/--theirs <file>` 的语义是「从索引的 stage 2/3 取整文件」，而 stage 2 就是
+**当前 HEAD 那一侧**。如果你正在解一个 merge 冲突、**还没 `git commit`** 就去做下一次 merge，
+下一次 merge 的 `--ours` 拿到的是「上一个 merge 根本没发生」的版本——你刚合进来、刚解好的那一整批改动
+会连同冲突一起被静默丢掉，而且**编译照样通过**（丢的是接线调用，不是签名）。
+
+判据与做法：整文件覆盖前先 `git status` 看有没有 `MERGE_HEAD`/未提交的 merge；有就先 `git commit`。
+要用某一侧的具体内容，`git show :2:<path>` / `git show :3:<path>` 分别取 ours/theirs 再 diff，
+或者覆盖前 `cp` 一份备份。合并态收口必须比「编译通过」更硬：跑该改动**直接覆盖的测试类**。
+
+**证据**（T-EmitLossResidual，2026-11-30）：D295 的 merge 冲突解完、尚未提交，我接着 merge D299 并对
+`EasyQueryConverter` / `MdsConverter` / `QuerydslConverter` 三个文件用了 `git checkout --ours`。
+`ours` 取到的是不含 D295 的版本——`withChainPlumbing`、`shouldRefuseConditionless`、`mergedChainWarning`、
+`recordUnknown`、`FAMILY_LABEL` 全部消失。`compileKotlin` + `compileTestKotlin` 全绿，定向跑出
+`OtherOrmWarningPlumbingTest` **6 条全红** 才暴露（离开模型字段、只比文案的用例一条都没抓到）。
+从 `t-d295-plumbing` 取回实现重新接线才修好。
+
+**正例**：每个 merge 解完冲突立刻 `git commit` 再动下一个；整文件覆盖前先打印
+`git show :2:<path> | head` 确认那是你以为的版本。
+**反例**：①「编译过了就说明合并没问题」；②把 `--ours` 当「保留我的版本」（它保的是 **HEAD**，不是工作区）；
+③合并态只跑新增用例（接线丢失只会让已有用例红）。
+
+**Seen 1× (2026-11-30)**
+
+### L125 新增「拒绝产出/拦截」类闸门，必须同时枚举「应当放行的合法形态」，否则正常输入被挡掉而测试全绿
+
+**规则**：闸门判据落地时，用例要成对——「该拒绝的形态必须拒绝」**和**「合法形态必须放行」。
+拒绝类缺陷的表现是「预览一片空白 + 一句解释」，用户不会报 bug，测试也不会红（没有任何断言指向它），
+所以只能靠在设计时把语义上的正常输入逐条列出来反证。判据越宽（「零条件 + 有留痕」这种只数数量的），
+误伤面越大。另外：**侦察结论有时效性**——判据若在被合并进来的另一路分支里刚被改宽，先前判为
+「不成立」的形态会随合并翻转，证伪要对着「合并后」的代码做，而不是对着侦察时的基线。
+
+**证据**（T-EmitLossResidual 合并态，2026-11-30）：D295 的零条件闸门（`conditions.isEmpty() &&
+unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕判据过粗——「`where` 段存在但零产出
+就记段名」把两种**合法零条件查询**打成「条件全丢」：`where(o -> {})`（空语句块，本来就是无过滤全表）与
+`where(false, ...)`（布尔前缀静态 false，本段本就不生效）。计划册 §〇 恰好登记过 `where(o -> {})` 一条
+并判「不成立」，因为侦察看的是夹具/基线形态，而 D295 分支的判据比侦察时更宽。
+修法：零产出 **且** 解析期间零留痕 **且** lambda 体非空 **且** 布尔前缀不是静态 false，才补段级留痕；
+两条 PSI 用例（`testEmptyWhereLambdaMustNotBeRefused` / `testUnrecognizedWhereBodyMustBeRefused`）钉两侧。
+
+**正例**：闸门落地时列一张「合法输入表」（空 lambda / 静态 false 前缀 / 空链 / 只有结构段），逐条写放行用例。
+**反例**：①只测「该拒绝的」——闸门过度收紧时零红；②照抄侦察期结论当永久事实。
+
+**Seen 1× (2026-11-30)**
+
+### L126 「testShards 全量」不是全量：lane 编排失败即停发新分片 + 桶权重画像陈旧留下覆盖缺口
+
+**规则**：① `testShards` 的 lane 编排在任一测试任务失败后**不再发新分片**——BUILD FAILED 的读数里「已跑分片全绿」不等于「未跑分片绿」，本轮 testShard1/2/5 在多轮全量里从未执行；② 分片桶按 `dev-support/test-shard-weights.tsv` 装箱，画像陈旧时**约 18% 检出测试类不在任何桶里**（gradle 配置段每次都打印提示）——这些类在两侧分支的历次「全量绿」里从未跑过。两件叠加的后果：合并轮 dev 侧三处潜伏红（F-12 裸 AllIcons、F-08 回写接线形态、F-13 空值方向口径）与 OB 面板回归直到「显式逐分片调用 `./gradlew testShardN …`」才首曝。**判据**：全量收官必须核对本次实际执行的 test 任务清单（日志 grep `> Task :test`），显式逐桶跑齐才算全量；桶提示「画像陈旧」出现时先跑 `weight-refresh.ps1` 再装箱。（编号沿革：dev 侧原编 L80，D241 对齐轮并入时改编 L97；master 并入轮 master 侧独占 L97~L125，本条再改编 L126）
 
 **证据**：合并轮 `57ea2700a` 链——ExplainObTextPlanPanelTest 2 例红在 testShard2 首次执行（run3）才暴露，run1/run2 因 lane 停摆未跑 shard2；HistorySqlLogPanel.kt:1008 裸 AllIcons（dev `965dcd325` F-12 引入）与 ToolbarIconSemanticsTest（base 既有守卫）双侧全量均未相遇，直到 `test --tests "cn.song.mybatisplus.visualizer.log.*"` 全包跑才红。
 

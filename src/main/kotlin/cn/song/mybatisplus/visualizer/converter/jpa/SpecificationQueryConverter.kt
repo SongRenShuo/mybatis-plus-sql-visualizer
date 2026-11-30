@@ -633,7 +633,7 @@ object SpecificationQueryConverter {
             is PsiReferenceExpression -> arg.referenceName
             else -> null
         } ?: return null
-        val columnName = lc.table.columnByField(fieldName)?.columnName ?: NamingStrategy.toSnakeCase(fieldName)
+        val columnName = lc.table.columnByField(fieldName)?.columnName ?: NamingStrategy.hibernateSnakeCase(fieldName)
         return ColumnRef(columnName = columnName)
     }
 

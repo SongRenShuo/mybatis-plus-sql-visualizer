@@ -464,7 +464,12 @@ class SqlPreviewPanel(
         // 受子组件 preferredSize 影响导致 editor 不 fill（实际高度≈preferred ~375，15 行 SQL
         // 被截断）；GridLayout 按可用空间均分强制填满，editor 高度自适应窗口大小，无需固定
         // minimumSize 兜底。首次塌缩兜底由 editorComponentRaw 的 minimumSize 承担。
-        isOpaque = false
+        // D253 T-NoDataSourceGreenResultPanel：headless 探针实证——无数据源执行失败收口后本容器
+        // componentCount=0、editor=null，原 isOpaque=false 会透出父 split 用 UIUtil.getPanelBackground()
+        // 涂的底色（真机该键被主题解析成亮绿时暴露整块纯绿空白）。改自带不透明主题底色：不硬编码
+        // 颜色、跟随主题、且不影响有控制台时 embedConsole 的 removeAll+add 覆盖。
+        isOpaque = true
+        background = com.intellij.util.ui.UIUtil.getPanelBackground()
     }
 
     // M36.5：SQL 执行状态面板（主面板 SOUTH——仅在有状态/错误内容时可见，避免空白占位）
@@ -761,6 +766,19 @@ class SqlPreviewPanel(
 
     /** T-PreviewStmtTypeScope D-3：当前结果的可切换档位（与 [stmtTypeButton] 同源，弹层用）。 */
     internal var stmtTypeOptions: List<cn.song.mybatisplus.visualizer.model.ConsumptionKind> = emptyList()
+
+    /**
+     * D273（2026-11-28）：结果区「查看计划树」按钮——结构化 EXPLAIN 视图的按需入口。
+     *
+     * 与旁边「执行计划」的分工：那个走 `explainStructuredRender` 当前开关状态（默认直送原生
+     * 控制台），这个一次性强制走结构化并弹出计划树。**不写任何设置项**——历史事故里
+     * 「启用结构化并重试」把配置永久写成 true、用户事后无从归因，本条不得复制那个单向门。
+     *
+     * 可见性由 [updatePlanTreeButtonVisibility] 按方言刷新：只有本方言确有结构化渲染面
+     * （`ExplainPanelChannel.supportsStructuredFormat`，即 TABLE / JSON 两档）时才点亮，
+     * TEXT/XML 档一律隐藏——不给「点了没反应」的按钮。
+     */
+    internal var planTreeButton: JButton? = null
 
     /** T-PreviewStmtTypeScope D-3：按档位重算当前预览的闭包（结果自带，见 PreviewResult.statementTypeSwitch）。 */
     internal var stmtTypeSwitcher: ((cn.song.mybatisplus.visualizer.model.ConsumptionKind) -> PreviewResult?)? = null

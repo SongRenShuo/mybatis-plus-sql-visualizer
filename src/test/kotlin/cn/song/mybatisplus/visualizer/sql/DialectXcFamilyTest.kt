@@ -106,11 +106,11 @@ class DialectXcFamilyTest {
                 LimitClause(offset = SqlValue.Placeholder("(pageNum - 1) * pageSize"), count = SqlValue.Placeholder("pageSize")),
             ),
         )
-        // 券 02：DELETE 的 LIMIT 尾段**显式判无**（非遗漏）。语法层真机实测是「接受」的
-        // （`EXPLAIN DELETE … LIMIT 1` 只报 permission denied，同库 ON CONFLICT 对照组直接报
-        // syntax error，证明通道能区分），但语义是否真的限行未验证（实例非超管、无用户表）。
-        // 取舍不对称：渲染了而不生效 → 用户以为删除有界而实际无界；不渲染只是少一个尾段。
-        assertFalse(OpenGaussDialect.supportsDeleteLimit)
+        // 券 02（D308 后账翻转）：DELETE 的 LIMIT 尾段此前「显式判无」的唯一理由是**语义未验证**
+        // （在册实例非超管、`public` 无用户表，DML 全被权限拦）。2026-11-30 用**临时表**绕开该卡点
+        // （建临时表只要 TEMP 权限）：3 行表 `DELETE ... LIMIT 1` 删 1 行、余 2 行，openGauss 5.0.0 /
+        // GaussDB Kernel 503.1.0 / PanWeiDB A、B 四台同读数 → 语义成立，判支持。
+        assertTrue(OpenGaussDialect.supportsDeleteLimit)
     }
 
     /**

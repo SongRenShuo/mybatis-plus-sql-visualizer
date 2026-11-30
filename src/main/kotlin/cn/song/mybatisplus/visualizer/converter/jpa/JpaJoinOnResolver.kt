@@ -139,7 +139,7 @@ object JpaJoinOnResolver {
                     val targetClass = resolveTargetEntityClass(field)
                         ?: return degrade(rootAlias, relationField, joinAlias, table, "目标实体不可解析")
                     val fkName = joinColumns.firstOrNull()?.name
-                        ?: "${NamingStrategy.toSnakeCase(relationField)}_id"
+                        ?: "${NamingStrategy.hibernateSnakeCase(relationField)}_id"
                     val referenced = joinColumns.firstOrNull()?.referencedColumnName
                         ?: primaryKeyColumn(targetClass)
                         ?: return degrade(rootAlias, relationField, joinAlias, table, "目标实体主键不可解析")
@@ -160,7 +160,7 @@ object JpaJoinOnResolver {
                         return degrade(rootAlias, relationField, joinAlias, table, "反向复合外键")
                     }
                     val fkName = inverseJoinColumns.firstOrNull()?.name
-                        ?: "${NamingStrategy.toSnakeCase(mappedBy)}_id"
+                        ?: "${NamingStrategy.hibernateSnakeCase(mappedBy)}_id"
                     val referenced = inverseJoinColumns.firstOrNull()?.referencedColumnName
                         ?: primaryKeyColumn(entityClass)
                         ?: return degrade(rootAlias, relationField, joinAlias, table, "主表主键不可解析")
@@ -241,10 +241,10 @@ object JpaJoinOnResolver {
         val idField = idFields.first()
         if (findAnnotationByShortName(idField, EMBEDDED_ID) != null) return null
         return stringAttribute(idField, COLUMN, "name")
-            ?: NamingStrategy.toSnakeCase(idField.name)
+            ?: NamingStrategy.hibernateSnakeCase(idField.name)
     }
 
-    /** 目标实体表名：`@Table(name)` 优先，缺省按类名驼峰转下划线（简化推断，无前缀后缀修饰）。 */
+    /** 目标实体表名：`@Table(name)` 优先，缺省按类名走 Hibernate 物理命名策略（简化推断，无前缀后缀修饰）。 */
     private fun tableNameOf(clazz: PsiClass): String? {
         val explicit = recoverJpaPsi {
             clazz.modifierList?.annotations?.firstOrNull {
@@ -252,7 +252,7 @@ object JpaJoinOnResolver {
             }
         }
         val fromAnnotation = explicit?.let { stringAttribute(it, "name") }
-        return fromAnnotation ?: clazz.name?.let { NamingStrategy.toSnakeCase(it) }
+        return fromAnnotation ?: clazz.name?.let { NamingStrategy.hibernateSnakeCase(it) }
     }
 
     /** 读取字段上的 @JoinColumn 列表（含 @JoinColumns({..}) 容器形态；无则空列表）。 */

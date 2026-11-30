@@ -82,6 +82,15 @@ import cn.song.mybatisplus.visualizer.log.SqlLogPanel.Companion.DIAGNOSTICS_TICK
      * 长列表下 2s 常跑会白付整表拷贝）。
      */
     internal fun SqlLogPanel.syncDiagnostics() {
+        // T-PerfSweep35 券06（第十二期 §4.6）：整拍探针打点。
+        // 本方法跑在 **EDT 的 2s Swing Timer** 上，捕捉期间常跑；拍内会取
+        // `AgentManager.getInstance(project)`（可能实例化项目级服务）+ statusSummary + healthyPids。
+        // 此前无任何耗时读数。加打点后可按名取分布：
+        // `LogPerfProbe.sampleStats("SqlLogPanel.syncDiagnostics")`。
+        LogPerfProbe.measure("SqlLogPanel.syncDiagnostics") { syncDiagnosticsImpl() }
+    }
+
+    internal fun SqlLogPanel.syncDiagnosticsImpl() {
         syncCaptureStatusBar()
         val active = manager.capturing && manager.entries.size() == 0
         val text = if (active) {

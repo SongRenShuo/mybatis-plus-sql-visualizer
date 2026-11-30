@@ -1,15 +1,35 @@
 # SQL Visualizer
 
+[![SongRenShuo/mybatis-plus-sql-visualizer MCP server](https://glama.ai/mcp/servers/SongRenShuo/mybatis-plus-sql-visualizer/badges/score.svg)](https://glama.ai/mcp/servers/SongRenShuo/mybatis-plus-sql-visualizer) [![MyBatis SQL Visualizer MCP server](https://mcprush.com/badge/mybatis-sql-visualizer-mcp/compact.svg)](https://mcprush.com/to/mybatis-sql-visualizer-mcp?ref=badge)
+
 > 服务未启，SQL 先知。
 
 SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动应用就能预览 Wrapper、MyBatis / iBatis XML、注解、JPA / Hibernate 可静态推导的 SQL；运行应用后，捕获真实参数、耗时与调用位置，从慢查询直接跳回源码。预览结果可以继续执行、查看执行计划，也可以反向生成 MyBatis-Plus Java 代码。
 
-[官网与在线文档](https://sql-visualizer.jvtools.cn) · [插件市场](https://plugins.jetbrains.com/plugin/33633-sql-visualizer) · [快速开始](https://sql-visualizer.jvtools.cn/guide/getting-started) · [更新记录](CHANGELOG.md) · [问题反馈](https://sql-visualizer.jvtools.cn/about/feedback) · [GitHub](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer)
+[官网与在线文档](https://sql-visualizer.jvtools.cn) · [插件市场](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer) · [快速开始](https://sql-visualizer.jvtools.cn/guide/getting-started) · [更新记录](CHANGELOG.md) · [问题反馈](https://sql-visualizer.jvtools.cn/about/feedback) · [GitHub](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer)
 
-> 用着顺手的话，留一条评价吧——你的一句真实体验，比十次下载更能帮到后来的人：[JetBrains Marketplace 评分](https://plugins.jetbrains.com/plugin/33633-sql-visualizer/reviews)
-> If it saves you time, an honest review helps the next user find it: [Rate on JetBrains Marketplace](https://plugins.jetbrains.com/plugin/33633-sql-visualizer/reviews)
+> 用着顺手的话，留一条评价吧——你的一句真实体验，比十次下载更能帮到后来的人：[JetBrains Marketplace 评分](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer/reviews)
+> If it saves you time, an honest review helps the next user find it: [Rate on JetBrains Marketplace](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer/reviews)
 
 支持 IntelliJ IDEA 2024.3 及以上版本。Community 版可使用静态预览、日志捕获、代码转换等核心能力；内嵌执行控制台与数据库表入口需要 Ultimate 的 Database Tools。MCP 接入需要 IDEA 2025.2+ 及可用的 MCP Server。
+
+## 几个常被问到的问题
+
+**MyBatis 的 N+1 怎么排查？**
+
+不用一条条数日志。判据是「同形状的 SQL 在同一线程、短时间窗内重复出现」：把 `?` 和参数抹掉后文本一致就算同形状，同一线程 60 秒内满 5 条即嫌疑。面板按参数化模板聚合计数，同线程满 3 条先给琥珀色「×N 同模板」，满 5 条升级成红色「疑似 N+1」；点开就是这一组，顶部给总数、首末时间、涉及线程，每条带真实参数、耗时和发起调用的源码位置。手边只有一份日志也能做：取 `Preparing:` 行（它本身就是模板），按线程分组计数即可。
+
+**不启动 Spring，怎么看 Wrapper 最终生成什么 SQL？**
+
+在 Mapper 调用行左侧点预览图标。插件静态还原 wrapper 链，动态条件可勾选、参数可回填，语句类型怎么判的直接写在面板上。不连库、不起服务、不等编译。
+
+**和 MyBatis Log Free / MyBatis Log Plugin 有什么区别？**
+
+那类插件解决的是「控制台日志里的 `?` 还原成带参 SQL」，前提是应用已经跑起来、日志也开着。本插件补两个方向：写代码时就静态预览最终 SQL（应用没启动也能看）；运行时在 JDBC 层挂 agent 采集真实参数、耗时、影响行数（不要求开日志）。两者不冲突，已经在用日志插件的，可以只在排查 N+1 和慢查询时切过来。
+
+**为什么日志里只有 `Preparing:` 没有 `Parameters:`？**
+
+`Parameters:` 那行默认要 TRACE 级别才打印。多数人包级别只开到 DEBUG，于是只剩占位符。要么把对应 mapper 包调到 TRACE，要么用本插件的增强捕获——它走 JDBC 层，不依赖日志级别。
 
 ## 能解决什么问题
 
@@ -146,7 +166,7 @@ Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server
 
 ## 安装与开始使用
 
-1. 在 `Settings → Plugins → Marketplace` 搜索 **SQL Visualizer**，或打开 [插件市场页面](https://plugins.jetbrains.com/plugin/33633-sql-visualizer) 安装。
+1. 在 `Settings → Plugins → Marketplace` 搜索 **MyBatis SQL Visualizer**（作者 SongRenShuo），或打开 [插件市场页面](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer) 安装。
 2. 打开业务工程，在可识别的 Wrapper、Mapper XML、注解或 JPA 查询旁点击预览图标；也可按 `Alt+Shift+Q`（macOS 为 `Option+Shift+Q`）。
 3. 在预览左侧切换条件、填写参数，右侧查看或复制 SQL。需要执行时先在 Database 工具窗口配置数据源。
 4. 要查看真实执行，直接运行应用即可（增强捕获默认开启）；在「SQL Visualizer」工具窗口查看日志。若在设置中关闭了增强捕获，可开启应用 SQL 日志后使用控制台通道。

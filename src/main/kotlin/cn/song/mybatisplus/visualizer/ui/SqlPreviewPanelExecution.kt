@@ -1157,6 +1157,34 @@ internal fun openFileTypesSettings(proj: Project) {
  *
  * 没有 hint（普通 SQL 执行错误）时逐字退回 [SqlResultPanel.showError]，不干扰既有文案。
  */
+/**
+ * D253：无成因执行失败收口后，决定是否恢复空置结果区。
+ *
+ * 失败收口会把结果区清空（用户看到绿块/空白却没有任何可操作内容）。本函数判断「结果区
+ * 确实空置 + 有最近一次渲染结果」两个条件同时成立时，把最近结果重新展示回去，避免用户
+ * 在失败后手里什么都没有。有编辑器在场（内容还在）或无最近结果时不重建——不误覆盖既有
+ * 展示、也不无中生有。
+ *
+ * @param forceSync 测试缝：true 时同步重建（测试跑 EDT，invokeLater 回调泵不到）。
+ * @return 是否决定重建（供测试断言；生产忽略）。
+ */
+internal fun SqlPreviewPanel.restoreResultAreaAfterExecFailure(forceSync: Boolean = false): Boolean {
+    if (embeddedConsole != null || editor != null) return false
+    val sqlToRestore = current?.let { if (compactMode) it.compactSql else it.sql }
+    if (sqlToRestore.isNullOrEmpty()) return false
+    val rebuild = {
+        if (!previewDisposed) {
+            runCatching { showSql(sqlToRestore) }.onFailure { e ->
+                com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
+                    .warn("[D253] rebuild preview editor after exec failure FAILED: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+    }
+    if (forceSync) rebuild()
+    else com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(rebuild)
+    return true
+}
+
 internal fun SqlPreviewPanel.showTempFileError(errorMsg: String) {
     // F8：成因**从文案本身**取（` [hint=XXX]`）。前几轮靠共享字段传递，被三种机制各打掉一次
     //（预热入口清空 / 并发覆盖 / 第二次渲染时读方清空），动态重载后还可能是两份类实例。

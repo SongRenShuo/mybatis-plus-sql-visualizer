@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.model.SelectStatement
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -399,5 +400,35 @@ class DialectTest {
     fun `effective_无平台设置上下文_兜底MySQL`() {
         assertEquals(MySqlDialect, DialectRegistry.effective())
         assertEquals(MySqlDialect, DialectRegistry.effective(project = null))
+    }
+
+    /**
+     * D305 后账：`supportsUpdateLimit` 的方言面钉死（2026-11-30 逐款真机探针）。
+     *
+     * 判据＝对**不存在的表**执行 `UPDATE ... LIMIT 1`：报「表不存在」说明语法被接受，报语法错误说明不支持
+     * （MariaDB 那台另加了「尾部塞 `FOO` → 1064」的对照，证明这个判据本身分得开两种错）。
+     * 逐款读数见 [Dialect.supportsUpdateLimit] 的 KDoc 表；**改这份清单必须同批改那张表**。
+     */
+    @Test
+    fun `D305_supportsUpdateLimit_方言面与真机证据一致`() {
+        val expected = setOf(
+            "MySQL", "MariaDB", "DM（达梦）", "OceanBase",
+            // D308 后账：openGauss 族（openGauss / GaussDB / PanWeiDB）与 Vastbase 都用临时表做了
+            // 语义探针（3 行表 `UPDATE ... LIMIT 1` → 只改 1 行），不是「文法接受」推定。
+            "openGauss", "GaussDB", "Vastbase",
+            "GoldenDB", // 未验证（无可用实例），按 MySQL 兼容族继承——写语句少渲染 LIMIT 的方向是「预览更宽」
+        )
+        assertEquals(
+            "支持 UPDATE ... LIMIT 的方言集合变了？先补真机证据（KDoc 里的表）再改这里",
+            expected,
+            DialectRegistry.dialects.filter { it.supportsUpdateLimit }.map { it.name }.toSet(),
+        )
+        // 映射不变式：没有「只支持 UPDATE LIMIT、不支持 DELETE LIMIT」的方言（UPDATE 面 ⊆ DELETE 面）
+        DialectRegistry.dialects.filter { it.supportsUpdateLimit }
+            .forEach { assertTrue("${it.name}：UPDATE 面必须是 DELETE 面的子集", it.supportsDeleteLimit) }
+        // 真机**拒绝**的两家（`syntax error at or near "LIMIT"`，临时表同形探针）——「PG 派生 ⇒ 一律
+        // 拒绝」不能反推整个 openGauss 族，这两条正是对照。
+        assertFalse("HighGo 6.0.1 真机报 syntax error at or near LIMIT", HighGoDialect.supportsUpdateLimit)
+        assertFalse("KingBase V8 真机报 syntax error at or near LIMIT", KingBaseDialect.supportsUpdateLimit)
     }
 }

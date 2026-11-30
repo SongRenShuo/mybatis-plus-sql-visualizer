@@ -94,6 +94,13 @@ object ExplainPanelChannel {
      * `hasUnfilledParams` 默认 false 只为既有调用点零改编译——面板接线必须显式传
      * 占位探测结论（WiringGuard 钉住），漏传会让语法错场景重新滑进结构化探测。
      * `dialectName` 默认 null 同理（既有用例/调用点零改编译；不传时 TEXT 档一律直送）。
+     *
+     * @param forceStructured D273（2026-11-28）：用户本次显式点「查看计划树」——等价于
+     *   「仅本次把开关当开启」，**不写任何设置项**。只跳过第 ① 档（开关判定），②~⑤ 四档
+     *   照旧生效（TEXT/XML 仍不硬解析、无 Database 插件/无数据源/未回填 `?` 仍如实回退）。
+     *   这样既不制造「点一次永久改配置」的单向门（历史事故见
+     *   `SqlPreviewPanelExecution.enableStructuredExplainAndRetry` 的 KDoc），也不让用户
+     *   在不可用环境里拿到空树。
      */
     fun decide(
         enabled: Boolean,
@@ -102,8 +109,12 @@ object ExplainPanelChannel {
         hasBoundDataSource: Boolean,
         hasUnfilledParams: Boolean = false,
         dialectName: String? = null,
+        forceStructured: Boolean = false,
     ): Decision {
-        if (!enabled) return Decision.DirectSilent
+        // D273（master）× T-ObPanelAdvice（dev）合成：
+        // `forceStructured` 只跳过第 ① 档（开关判定）——文字面白名单（②③ 档）照旧生效，
+        // 否则会在不可用环境里拿到空树。TEXT 档（OceanBase 可解析计划树）仍是白名单的一部分。
+        if (!enabled && !forceStructured) return Decision.DirectSilent
         if (format == null) return Decision.DirectSilent
         if (format !in STRUCTURED_FORMATS &&
             !(format == ExplainOutputFormat.TEXT && isStructuredTextPlan(dialectName))

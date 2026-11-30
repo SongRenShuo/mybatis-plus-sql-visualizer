@@ -374,12 +374,22 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                 toolTipText = MpSqlVisualizerBundle.message("settings.log.mixedPrefix.tip")
             })
             addRow(p, g, "", logAutoCaptureCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.autoCapture") })
-            addRow(p, g, "", logAutoOpenCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.autoOpen") })
+            addRow(p, g, "", logAutoOpenCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.log.autoOpen")
+                toolTipText = MpSqlVisualizerBundle.message("settings.log.autoOpen.tip")
+            })
             // F-03：工具窗常驻与随项目启动（默认关）
             addRow(p, g, "", logToolWindowAutoShowCheck.apply {
                 text = MpSqlVisualizerBundle.message("settings.log.autoShowToolWindow")
                 toolTipText = MpSqlVisualizerBundle.message("settings.log.autoShowToolWindow.tip")
             })
+            // T-AutoShowYield：自动展开的子开关（父项关闭时禁用）——同侧栏已有面板时让位，不顶掉用户正在用的那块
+            addRow(p, g, "", logAutoOpenYieldCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.log.autoOpenYield")
+                toolTipText = MpSqlVisualizerBundle.message("settings.log.autoOpenYield.tip")
+                isEnabled = logAutoOpenCheck.isSelected
+            })
+            logAutoOpenCheck.addActionListener { logAutoOpenYieldCheck.isEnabled = logAutoOpenCheck.isSelected }
             addRow(p, g, "", logStopOnToolWindowCloseCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.stopOnToolWindowClose") })
             addRow(p, g, "", logTimestampCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.timestamp") })
             addRow(p, g, MpSqlVisualizerBundle.message("settings.log.timestampFormat"), logTimestampFormatField.apply {
@@ -705,7 +715,7 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
             // T-SettingsConverge：六组来源分组开关合成一个多选控件（行内标签 + 摘要按钮 → 浮层 6 勾选框 + 全选/全不选）。
             // 行标签内嵌在组件里：本节其余行首列全为空，占首列标签宽度会让整节开关右移。
             addRow(p, g, "", gutterGroupMultiSelect.component)
-            // T-MapperNavCoexistYield：共存让位开关（默认勾选＝MyBatisCodeHelperPro 启用时让出跳转图标）
+            // T-MapperNavCoexistYield：共存让位开关（默认勾选＝同类插件启用时让出 **XML 语句行与 Mapper 接口方法行**的跳转图标）
             addRow(p, g, "", mapperNavYieldCheck.apply {
                 text = MpSqlVisualizerBundle.message("settings.mapperNavYield")
                 toolTipText = MpSqlVisualizerBundle.message("settings.mapperNavYield.tip")

@@ -172,10 +172,126 @@ class ExplainPanelChannelTest {
     }
 
     // ------------------------------------------------------------------
-    // 第五组（T-ObPanelAdvice）：OB TEXT 档放行——structuredTextPlan 在册方言的唯一例外
+    // 第四组：D273 forceStructured（「查看计划树」按钮的一次性强制）
     // ------------------------------------------------------------------
 
     @Test
+    fun `D273_开关关但强制_支持结构化档且有数据源_走结构化`() {
+        // 按钮的核心语义：设置项仍是 false，但本次用户明确要求看树
+        assertEquals(
+            ExplainPanelChannel.Decision.Structured,
+            ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.TABLE,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+                forceStructured = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `D273_强制也不能绕过不硬解析红线_TEXT档仍直送`() {
+        // 反向约束：forceStructured 只跳过第①档（开关），不跳过第②档（格式白名单）
+        assertEquals(
+            ExplainPanelChannel.Decision.DirectSilent,
+            ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.TEXT,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+                forceStructured = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `D273_强制也不能绕过不硬解析红线_XML档仍直送`() {
+        assertEquals(
+            ExplainPanelChannel.Decision.DirectSilent,
+            ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.XML,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+                forceStructured = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `D273_强制时无数据源仍回退并给理由`() {
+        // 强制不等于假装环境就绪：无源时必须如实回退（否则用户拿到空树）
+        assertEquals(
+            ExplainPanelChannel.FallbackReason.NO_DATA_SOURCE,
+            (ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.JSON,
+                databaseAvailable = true,
+                hasBoundDataSource = false,
+                forceStructured = true,
+            ) as ExplainPanelChannel.Decision.DirectFallback).reason,
+        )
+    }
+
+    @Test
+    fun `D273_强制时无Database插件仍回退并给理由`() {
+        assertEquals(
+            ExplainPanelChannel.FallbackReason.NO_DATABASE_PLUGIN,
+            (ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.JSON,
+                databaseAvailable = false,
+                hasBoundDataSource = true,
+                forceStructured = true,
+            ) as ExplainPanelChannel.Decision.DirectFallback).reason,
+        )
+    }
+
+    @Test
+    fun `D273_强制时未回填问号仍回退并给理由`() {
+        // 字面 ? 送 JDBC = 语法错，强制也不行（R33 真机走查修复的口径不变）
+        assertEquals(
+            ExplainPanelChannel.FallbackReason.UNFILLED_PARAMS,
+            (ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.JSON,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+                hasUnfilledParams = true,
+                forceStructured = true,
+            ) as ExplainPanelChannel.Decision.DirectFallback).reason,
+        )
+    }
+
+    @Test
+    fun `D273_不传forceStructured时行为与改动前逐字一致`() {
+        // 反向验证：默认参数不得改变任何既有判定（开关关 = DirectSilent，哪怕格式支持）
+        assertEquals(
+            ExplainPanelChannel.Decision.DirectSilent,
+            ExplainPanelChannel.decide(
+                enabled = false,
+                format = ExplainOutputFormat.JSON,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+            ),
+        )
+        // 开关开时也不受影响
+        assertEquals(
+            ExplainPanelChannel.Decision.Structured,
+            ExplainPanelChannel.decide(
+                enabled = true,
+                format = ExplainOutputFormat.JSON,
+                databaseAvailable = true,
+                hasBoundDataSource = true,
+            ),
+        )
+    }
+
+    // 第五组（T-ObPanelAdvice，dev 侧）：OB TEXT 档放行——structuredTextPlan 在册方言的唯一例外
+    // ------------------------------------------------------------------
+
+@Test
     fun `准入_OB_TEXT档在册放行`() {
         assertEquals(
             ExplainPanelChannel.Decision.Structured,

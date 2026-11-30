@@ -103,6 +103,9 @@ object SettingsScenarioGroups {
             // 捕获行为
             "logMixedPrefix", "logAutoCaptureOnStart", "logAutoCaptureSuppressed",
             "logStopOnToolWindowClose", "logAutoOpenOnCapture", "logAutoSaveEnabled",
+            // T-AutoShowYield（master 并入，2026-11-30 合并对账补登）：自动展开让位子开关
+            //（自动捕获行为的分支判定，随 logAutoOpenOnCapture 同场景）
+            "logAutoOpenYield",
             // F-03：工具窗随项目启动（自动显示 + 进入记录态）
             "logToolWindowAutoShowOnStart",
             // 日志框架门

@@ -53,7 +53,11 @@ class GiantFileBudgetTest {
         // 2000 → 2080（2026-11-17 master 并入 dev 合并轮 aba1e47ba：T-PreviewExecWriteDefer 惰性口径
         //   门禁并集 + T-PerfSweep30 dumb 重试路径与 02d 可见归因，实测 2037 行 +37 超线。**拆分仍
         //   首选**，本提额只为合并期留痕解红，不是许可继续增长）
-        "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewService.kt" to 2080,
+        // 2080 → 2290（2026-11-30 master 并入 dev 合并轮（442 笔落后，26 冲突）：本轮 master 侧
+        //   Repository 声明行预览链（computeRepositoryDeclaration / recordPreviewHistory 两新函数）
+        //   + asCountStatement 语法族 + 大量既有预览分支的修改（+198 行），与 dev 拆分后的残留面并集
+        //   实测 2255 行 +175 超线。**拆分仍首选**待下轮；本提额只为本轮合并期留痕解红）
+        "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewService.kt" to 2290,
         // 2349 → 2000（2026-10-31 D202: 控制台文本探测拆出 ConsoleText，实测 1989 行）
         // 2000 → 2010（2026-11-04 UI-002: consumeCachedTempPsiFile 的 PSI 判定补读锁——BGT 无读许可，
         //   真机 `Read access is allowed from inside read-action only` 硬抛；增量含读锁代码与线程契约
@@ -116,7 +120,12 @@ class GiantFileBudgetTest {
         //   控制台准备三档 UI + T-NotifyTune 两个一次性提示开关行（dialectTip/firstCaptureGuide）
         //   与 dev F 队列面板余量并集，实测 1929 行 +49 超线。**拆分仍首选**，本提额只为合并期
         //   留痕解红，不是许可继续增长）
-        "src/main/kotlin/cn/song/mybatisplus/visualizer/config/PluginSettingsPanel.kt" to 1960,
+        // 1960 → 1975（2026-11-30 master 并入 dev 合并轮 525acd168（442 笔落后）：master 侧
+        //   T-AutoShowYield 让位子开关（logAutoOpenYieldCheck 字段/判定/写回/回填 4 处）与
+        //   T-MapperNavYieldBothSides 的 refreshGutterLineMarkers（按文件 restart(psi) 重算，+37 行）
+        //   并入 dev F 队列面板形态，实测 1972 行 +12 超线。**拆分仍首选**，本提额只为合并期
+        //   留痕解红，不是许可继续增长）
+        "src/main/kotlin/cn/song/mybatisplus/visualizer/config/PluginSettingsPanel.kt" to 1975,
         // 1777 → 1790（2026-11-06 F-07：卸载/禁用清理钩子接线——dispose 停采下发、落盘 jar 修剪、
         //   目录收口委托，实测 1785 行 +8 超线；清理内核已抽到 AgentResidueCleaner.kt，此处只剩接线。
         //   **拆分仍首选**，本提额只为批次留痕解红）

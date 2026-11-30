@@ -120,6 +120,178 @@ fun WrapperArg?.asSqlFragment(): SqlFragment? = when (val value = (this as? Wrap
 }
 
 /**
+ * 首参是否为布尔条件前缀（`true`/`false` 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。
+ *
+ * D284：从三处（[MpjJoinSupport] / [MpjLambdaConverter] / 本文件的 [MpjQueryConverter]）收敛到一处——
+ * 「哪些实参算条件前缀」是与 join 名族绑定的同一语义，三份私有副本一改就漂（L117）。
+ */
+internal fun isFlagArgument(arg: WrapperArg): Boolean {
+    if (arg is WrapperArg.ColumnArg) return false
+    val value = arg.asValue()
+    // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
+    // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
+    if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
+    return when (value) {
+        is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
+        is SqlValue.Placeholder -> true
+        else -> false
+    }
+}
+
+/**
+ * D285/D290：解析失败的**结构方法**调用 → 面板留痕用的名字（`leftJoin(address t1)` / `union(RefundEntity)`）。
+ *
+ * 为什么带实参原文：失败时用户最需要知道「哪一条没了」。只写方法名的话，
+ * 一条链上两个 `leftJoin`（或两个 `fill`）就无法区分——而这正是「子句静默消失」最难自查的地方
+ * （少一张表 = 笛卡尔积、少一段 UNION = 结果集少一半，SQL 语法照常合法，肉眼根本看不出）。
+ *
+ * D290：入参从「仅 join」泛化为「任何结构方法调用」——join 与 union/from/around/fill/selectCollection
+ * 共用同一份摘要实现（L117：名字族规则必须同源，不得复制第二份）。
+ *
+ * 形态与 [UpdateJoinConverter] 的 `unparsedSets` 同款（`setApply(...)` 原文摘要），
+ * 两条留痕最终都进面板同一条红字（`unknownMethods` 池），措辞一致。
+ */
+internal fun callSummaryLabel(call: WrapperCall): String =
+    "${call.methodName}(${call.args.joinToString(", ") { arg -> callArgLabel(arg) }})"
+
+/**
+
+ * D285/D290：该结构方法调用是**被条件前缀关掉**的（`leftJoin(false, "...")` / `around(false, f, l)`)
+ * ——MPJ 整条跳过，正确的空语义。
+ *
+ * D290 泛化：判据本身与 join 名族解耦了——`around(boolean condition, String firstSql, String lastSql)`
+ * 是 `Join` 接口上与 join 同款的 `maybeDo` 形态（MPJ 1.5.9 javap 实证），两处共用本判定。
+ * 三个 join 解析入口 + MpjLambdaConverter 的 around 分支共用，避免「一处当失败留痕、一处当空语义」
+ * 的口径漂移（L117）。
+
+* D294：`selectAll(Class[, as])` 的列展开（MPJ 官方语义，两处 converter 共用）。
+ *
+ * MPJ 源码实证（`mybatis-plus-join-core-1.5.8-sources.jar`）：
+ *
+ * ```java
+ * // MPJQueryWrapper.java:243-251 / MPJLambdaQueryWrapper.java:222-230
+ * public final MPJQueryWrapper<T> selectAll(Class<?> clazz, String as) {
+ *     TableInfo info = TableHelper.getAssert(clazz);
+ *     if (mpjHasPK(info)) { selectColumns.add(as + DOT + info.getKeySqlSelect()); }
+ *     selectColumns.addAll(info.getFieldList().stream()
+ *         .map(i -> as + DOT + i.getSqlSelect()).collect(toList()));
+ * }
+ * ```
+ *
+ * 即**按指定实体的列 + 别名前缀展开**，与「无参全列」完全不是一回事。此前 `selectAll` 在
+ * `SILENT_MPJ_QUERY` / `SILENT_MPJ_LAMBDA_QUERY` 白名单里（理由是「语义为全列，落 else 正确」），
+ * 而两个 converter 都没实现它 → `selectAll(Address.class, "a")` 被静默渲染成**主表全列**，
+ * SELECT 列表整段语义错且零提示。
+ *
+ * 本函数放在共享文件里而非各写一份：两处 converter 的语义逐字相同，复制必然漂移（L117）。
+ *
+ * @param call       `selectAll` 调用
+ * @param mainTable  主表（单参形态的默认展开对象 + 别名来源）
+ * @param mainAlias  主表别名（单参形态用它做前缀，与 MPJ 的 `alias` 字段等价）
+ * @return 列清单；**解析不出实体时返回 null**（由调用方留痕——比静默产出主表全列安全）
+ */
+internal fun expandSelectAll(call: WrapperCall, mainTable: TableInfo, mainAlias: String): List<ColumnRef>? {
+    // 首参必须能取到实体元数据；取不到就是「无法静态还原」→ null 交调用方留痕
+    val entity = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
+    val target = if (entity.columns.isEmpty()) mainTable else entity
+    if (target.columns.isEmpty()) return null
+    // 第二参为别名字符串（MPJ `as`）；缺省用主表别名
+    val alias = (call.args.getOrNull(1).asValue() as? SqlValue.Literal)?.unquoted?.takeIf { it.isNotBlank() }
+        ?: mainAlias
+    return target.columns.map { ColumnRef(tableAlias = alias, columnName = it.columnName) }
+}
+
+/**
+ * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
+
+ *
+ * 只认**静态可判的 false 字面量**：运行期布尔占位符无从定值，按「可能存在」处理
+ * （与 [QueryWrapperParser] 的 toggle 口径一致——宁可多渲染一条也不静默丢）。
+ *
+ * ⚠ 不是所有布尔实参都是条件前缀：`union(Class, boolean brackets, Consumer)` 的布尔是
+ * **括号开关**（false=不加括号，UNION 本身照常拼接），绝不能按本函数判跳过。
+ */
+internal fun isSkippedByConditionFlag(call: WrapperCall): Boolean =
+    call.args.size >= 2 && isFalseLiteral(call.args.getOrNull(0))
+
+/**
+ * D290：实参是否为**静态可判的 `false` 字面量**。
+ *
+ * 「条件为 false 即整条跳过」是 MPJ 结构方法（join / around / converter 侧的 fill）共有的
+ * 空语义口径，不是 join 专有——D290 把最底层的判据抽出来，[isSkippedByConditionFlag]（首参形态）
+ * 与 fill 的「第 4 参 condition=false」共用它（L117）。
+ */
+internal fun isFalseLiteral(arg: WrapperArg?): Boolean =
+    (arg?.asValue() as? SqlValue.Literal)?.unquoted == "false"
+
+/**
+ * D289：从链上取 `last(...)` 的**原生尾缀**（`AND (last_total - 1 >= 0)` 这类防超发兜底）。
+ *
+ * 为什么抽成共享函数：这条判据此前在 [LambdaUpdateConverter] / [UpdateJoinConverter] 里各有一份
+ * 逐字相同的实现，而 [cn.song.mybatisplus.visualizer.ui.SqlPreviewService] 的实体更新分支
+ * **整个没取**（`rawTail` 一次都没被渲染过）。三处描述的是同一个语义——「写族把 last 渲染进
+ * rawTail」——按 L117，同语义规则的副本必须同源，否则一处改判据另两处跟不动。
+ *
+ * 语义边界（与 [QueryWrapperParser] 的 `last` 分支互补）：
+ *  - 前缀是 `limit` → MP 的 LIMIT 语义位，由 [QueryWrapperParser.parseLimit] 处理，这里返回 null；
+ *  - 其余形态 → MP 的原生尾缀透传，原样追加到语句末尾。
+ *
+ * **D293**：取**最后**一条，不是第一条。MP 的 `last()` 是覆盖语义
+ * （`AbstractWrapper.java:264-269` 的 `lastSql.setStringValue(SPACE + lastSql)`），
+ * 多次调用只有最后一次生效。`firstOrNull` 恰好取反——链上写两次 `last(...)` 时，
+ * 预览渲染的是用户实际**不执行**的那条条件。这不是「少渲染」而是「渲染错内容」，
+ * 面板上看着完全正常，比丢弃更难察觉。
+ *
+ * **D297**：覆盖语义的完整形态——先取**最后一条**，再按形态分流。D293 的「最后一条**非** limit」
+ * 只修了一半：`last("AND x = 1").last("limit 10")` 在 MP 里的最终 lastSql 是 `" limit 10"`，
+ * 非 limit 那条根本不执行，而旧判据会把它渲染出来（同样是「渲染了不执行的」）。
+ * 现在最后一条是 LIMIT 形态 → 返回 null（LIMIT 由 `limit` 字段处理，见 [QueryWrapperParser.parseLimit]）；
+ * 否则原样透传。
+ *
+ * @return 最后一条 `last(...)` 的尾缀片段（文本 + 占位符来源成对）；末条为 LIMIT 形态或没有则 null
+ */
+internal fun rawTailFragment(chain: WrapperChain): SqlFragment? {
+    val lastCall = chain.calls.lastOrNull { it.methodName == RAW_TAIL_METHOD } ?: return null
+    val fragment = lastCall.args.firstOrNull().asSqlFragment() ?: return null
+    return if (isLimitTail(fragment.text)) null else fragment
+}
+
+/** [rawTailFragment] 对应的 MP 链方法名（`last`）。 */
+internal const val RAW_TAIL_METHOD = "last"
+
+/**
+ * 留痕标签是否属于 `last`（尾缀方法）。
+ *
+ * **必须用这个判据，不要再写 `it == RAW_TAIL_METHOD`**：D299 把留痕粒度升级为
+ * `方法名(实参摘要)` 之后，标签形态是 `last(AND flag = 1)` 而不是 `last`，
+ * 等值比较全部失配——本轮合并态实测因此有 4 条用例变红（三处过滤点里只有一处跟着改了）。
+ *
+ * 判据两侧同源（L117）：`== "last"`（裸名，D299 之前的旧标签/无实参时的兜底）与
+ * `startsWith("last(")`（带摘要）都算命中。
+ */
+internal fun isRawTailLabel(label: String): Boolean =
+    label == RAW_TAIL_METHOD || label.startsWith("$RAW_TAIL_METHOD(")
+
+/**
+ * D297（L117）：`last(...)` 片段是否落在 MP 的 **LIMIT 语义位**（`limit ...`，前导空白容忍）。
+ *
+ * [rawTailFragment] 与 [QueryWrapperParser] 的 `isLimitPrefixed` 共用本函数——此前两侧各写一份，
+ * 且 rawTailFragment 少了 `trimStart()`：`last("  LIMIT 10")` 一侧判成 limit、另一侧判成尾缀，
+ * 同一条调用能同时被渲染成 LIMIT 和尾缀（判据不同源）。
+ */
+internal fun isLimitTail(text: String): Boolean = text.trimStart().startsWith("limit", ignoreCase = true)
+
+/** 结构方法实参的短标签：字面量原文、列名、嵌套/lambda 体用省略号。 */
+private fun callArgLabel(arg: WrapperArg): String = when (arg) {
+    is WrapperArg.ColumnArg -> arg.column.columnName
+    is WrapperArg.ValueArg -> when (val value = arg.value) {
+        is SqlValue.Literal -> value.unquoted
+        is SqlValue.Placeholder -> value.source
+    }
+    else -> "…"
+}
+
+/**
  * 片段模板渲染（T-UpdateSetSqlConcat）：`{i}` 绑定参数替换 + 按最终文本顺序收集占位符来源。
  *
  * - `{i}`：替换为第 i 个绑定值（字面量取 `raw`、运行期值写 `?` 并登记来源）；
@@ -213,7 +385,11 @@ internal object MpjJoinSupport {
             "innerJoin" -> JoinType.INNER
             "rightJoin" -> JoinType.RIGHT
             "fullJoin" -> JoinType.FULL
-            else -> JoinType.INNER // join(自定义关键字)
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            "join" -> JoinType.INNER
+            // D284：**不再兜底猜类型**。写族此前用的是 INNER，同样属「语法合法、语义错、零提示」。
+            // 调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——返回 null 由调用方留痕。
+            else -> return null
         }
         val args = call.args
 
@@ -363,18 +539,4 @@ internal object MpjJoinSupport {
                 else -> null
             }
         }
-
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
-        // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
 }

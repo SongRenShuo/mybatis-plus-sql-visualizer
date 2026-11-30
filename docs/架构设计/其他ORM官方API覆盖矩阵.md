@@ -6,7 +6,7 @@
 >
 > **成本门槛**（沿 M37.5 先例）：新框架 Converter 增量维护 < 现有 MP 系 15% 才立项；Flex 因两段式条件 API 被暂缓是本矩阵的判例基准。
 >
-> **状态图例**：✅ = 已支持；🟡 = 部分支持（含「侥幸可用」——碰巧能出大体正确 SQL 但无显式支持）；⬜ = 暂不支持；❗ = 当前会产出**错误**结果（比不支持更糟，需优先止血）。
+> **状态图例**：✅ = 真渲染；🟡 = 留痕 / 部分；⬜ = 未做；❗ = 当前会产出**错误**结果（比不支持更糟，需优先止血）。三档判据见下方「标记口径」一节（2026-11-30 补：此前只有符号、没定义「支持」指什么）。
 >
 > **任务编号**：SD=Spring Data JDBC/R2DBC，JO=jOOQ，QD=Querydsl，EQ=Easy-Query，JM=Jimmer，XB=xbatis，DS=MyBatis Dynamic SQL，FM=Fluent MyBatis，DV=dbVisitor，BS/ST=BeetlSQL/sqltoy。均为预分配，立项时启用。
 >
@@ -14,9 +14,30 @@
 
 ---
 
+## 标记口径（读本矩阵前必读）
+
+本矩阵「插件现状」列写的是**当前代码的真实行为**，不是规划目标。三档定义：
+
+| 标记 | 含义 | 判据 |
+|:----:|------|------|
+| ✅ | **真渲染** | 预览 SQL 里确实出现该结构（列、条件、子句），不靠留痕或注释兜底 |
+| 🟡 | **留痕 / 部分** | 只覆盖部分形态；未覆盖的形态解析失败会在面板警示（`ctx.note` / `ctx.noteUnparsed`），但 SQL 里没有这一段 |
+| ⬜ | **未做** | 链入口或方法未认领，不出预览，或整段被丢弃 |
+
+沿用原有 ❗：当前会产出**错误**结果（比不支持更糟，优先止血）。
+
+两条判读规则：
+
+1. **「留痕」不等于支持。** `note` / `noteUnparsed` 的语义是「代码看见了这一段，但没解析」——用户在面板上看到的是警示，SQL 里看不到这段结构，最多记 🟡。
+2. **行状态随代码走。** 改码使行为变化时同批改本矩阵；矩阵与代码不符时，以 `converter/` 源码的 `file:line` 为准。
+
+补此节的原因：此前只有 ✅/🟡/⬜ 三个符号，没有写「支持」指什么，多行「只留痕」被记成 ✅（见 §3/§4/§7 对应行的 🟡 降级），直接影响立项与成本判断。
+
+---
+
 ## 0. 结论速览（立项决策表）
 
-> **交付快照（2026-09-05 实施，2026-10-27 核实已合入 master）**：Spring Data JDBC 止血（SD6/SD7/SD8/SD10）✅、xbatis（XB1/XB2）✅、Easy-Query proxy MVP（EQ1/EQ4~EQ10）✅、MyBatis Dynamic SQL（DS1~DS5）✅、Querydsl MVP（QD1/QD2/QD4/QD5 ✅、QD3 算术 Raw 🟡）；全量 3353 测试 0 失败 + buildPlugin 通过。第一批实施提交 `a3ccca6c` 已在 master 历史中（`git merge-base --is-ancestor` 实测），对应转换器 `converter/{EasyQuery,Xbatis,Mds,Querydsl}Converter.kt` 均在主线；原记「分支 feature/m44-orm-batch2 未合并」已过时。仍待立项：SD 完整期（SD1~SD5/SD9）、EQ core/api4j（EQ2/EQ3）、QD 子查询（QD6）/版本矩阵声明（QD7）、jOOQ（JO）、Jimmer（JM）、Fluent MyBatis/dbVisitor/BeetlSQL/sqltoy/lazy。
+> **交付快照（2026-09-05 实施，2026-10-27 核实已合入 master）**：Spring Data JDBC 止血（SD6/SD7/SD8/SD10）✅、xbatis（XB1/XB2）✅、Easy-Query proxy MVP（EQ1/EQ4~EQ10）✅、MyBatis Dynamic SQL（DS1~DS5）✅、Querydsl MVP（QD1/QD2/QD4/QD5 ✅、QD3 算术 Raw 🟡）。**2026-11-30 口径复核**：上述 ✅ 中 EQ5 的 `whereObject`/`union`、QD1 的 join 族、QD2 的 `lower/upper/trim/substring/concat` 与 `eqAny/eqAll`、DS1 的 `groupBy/having/fetchFirst/offsetWhenPresent/union/join`、DS5 的 insert 族实为留痕或未建模，对应行已降 🟡（判据见「标记口径」节，逐行依据见 §13 2026-11-30 条）。交付时全量 3353 测试 0 失败 + buildPlugin 通过。第一批实施提交 `a3ccca6c` 已在 master 历史中（`git merge-base --is-ancestor` 实测），对应转换器 `converter/{EasyQuery,Xbatis,Mds,Querydsl}Converter.kt` 均在主线；原记「分支 feature/m44-orm-batch2 未合并」已过时。仍待立项：SD 完整期（SD1~SD5/SD9）、EQ core/api4j（EQ2/EQ3）、QD 子查询（QD6）/版本矩阵声明（QD7）、jOOQ（JO）、Jimmer（JM）、Fluent MyBatis/dbVisitor/BeetlSQL/sqltoy/lazy。
 
 | 框架 | 最新版（2026-09） | 结构家族 | 成本档 | 结论 | 建议节奏 |
 |------|------|------|------|------|------|
@@ -113,11 +134,11 @@
 | API / 形态 | 插件现状 | 对应任务 | 备注 |
 |------|:----:|------|------|
 | `JPAQueryFactory` 10 方法（select/selectDistinct/selectFrom/selectOne/from/query/update/delete/insert） | ✅ | QD1 | 锚点与现有 WrapperLocator 初始化器/字段类型识别同构；update/delete/insert 返回独立 Clause |
-| JPAQuery 链：where(Predicate...)/groupBy/having/orderBy/limit/offset/restrict + join/innerJoin/leftJoin/rightJoin/fetchJoin/on | ✅ | QD1 | **无 fullJoin**（JPQL 限制，白名单）；fetchJoin→JOIN FETCH 语义 |
+| JPAQuery 链：where(Predicate...)/groupBy/having/orderBy/limit/offset/restrict + join/innerJoin/leftJoin/rightJoin/fetchJoin/on | 🟡 | QD1 | where/groupBy/having/orderBy/limit/offset 真渲染（groupBy/having 为 D301 补）；**join/innerJoin/leftJoin/rightJoin/fetchJoin/on 只置 `joinSegmentSeen` 并附注「预览不含 JOIN 子句」，不建模**（QuerydslConverter.kt:204、:229），JOIN/JOIN FETCH 不出现在 SQL 里；**无 fullJoin**（JPQL 限制，白名单） |
 | Fetchable 终态：fetch/fetchOne/fetchFirst/iterate/stream | ✅ | QD1 | fetchCount/fetchResults 已弃用（忽略） |
-| SimpleExpression：eq/ne/in/notIn/isNull/isNotNull/eqAny/eqAll/count/countDistinct | ✅ | QD2 | 与 MP 1:1 |
-| ComparableExpression：gt/goe/lt/loe/between/notBetween/min/max/coalesce | ✅ | QD2 | |
-| StringExpression：like/notLike/likeIgnoreCase/contains/startsWith/endsWith/lower/upper/trim/substring/concat | ✅ | QD2 | LikePosition 直接对应 |
+| SimpleExpression：eq/ne/in/notIn/isNull/isNotNull/eqAny/eqAll/count/countDistinct | 🟡 | QD2 | eq/ne/in/notIn/isNull/isNotNull 真渲染；**eqAny/eqAll 不在任何 op 名单，只留痕**（QuerydslConverter.kt:545-551）；**count/countDistinct 在转换器零命中，未建模** |
+| ComparableExpression：gt/goe/lt/loe/between/notBetween/min/max/coalesce | 🟡 | QD2 | gt/goe/lt/loe/between/notBetween 真渲染；**min/max/coalesce 在转换器零命中，未建模**（函数包裹后的 receiver 也过不了 `resolvePath`，QuerydslConverter.kt:641） |
+| StringExpression：like/notLike/likeIgnoreCase/contains/startsWith/endsWith/lower/upper/trim/substring/concat | 🟡 | QD2 | like/notLike/likeIgnoreCase/contains/startsWith/endsWith（receiver 为普通路径）真渲染，LikePosition 直接对应；**lower/upper/trim/substring/concat 的 receiver 是方法调用**，`resolvePath` 只沿 `PsiReferenceExpression` 走、方法调用直接返回 null（QuerydslConverter.kt:641）→ 整条谓词进留痕（:558-566），SQL 不含该条件 |
 | NumberExpression：add/subtract/multiply/divide/mod/abs/sum/avg | 🟡 | QD3 | Raw 或算术 RawExpr |
 | BooleanExpression and/or/not/isTrue/isFalse + BooleanBuilder 动态累积 | ✅ | QD2 | Group；BooleanBuilder 链式 and/or 可静态收集 |
 | **表达式树 walker**（where 实参是 Operation mixin 表达式树而非平铺链） | ✅ | QD4 | 唯一新件：Predicate→Condition 递归收集器（量级小） |
@@ -140,13 +161,13 @@
 | sql-api4j 方法引用版 `eq(DefTable::getId, id)` | ⬜ | EQ3 | Property 接口 Serializable——与 MP SFunction 同基建（SerializedLambda 语义名解析复用）；二期 |
 | proxy 条件 `o.name().eq()/like()/in()/isNull()`（void 注册式 lambda 块） | ✅ | EQ4 | 7.5/10：lambda 体内是分号分隔的注册语句（非纯链式 qualifier），现有 lambda 收集器需增强为「块内语句遍历」 |
 | 布尔前置重载贯穿（`where(boolean, lambda)`/`eq(boolean,...)`） | ✅ | EQ5 | ConditionToggle 直接复用 |
-| and/or 闭包嵌套 + `whereObject(dto)` | ✅ | EQ5 | NestedArg 复用；whereObject≈MP 实体条件形态 |
+| and/or 闭包嵌套 + `whereObject(dto)` | 🟡 | EQ5 | and/or 闭包真渲染（NestedArg 复用）；**whereObject(dto) 只 `ctx.note(segment)` 留痕，实体条件对象不解析**（EasyQueryConverter.kt:253）→ 整条 WHERE 缺失 |
 | `leftJoin(Class, (a,b) -> a.uid().eq(b.id()))` 双参 on lambda | ✅ | EQ6 | 与 MPJ on-lambda 同构（MpjJoinSupport.parseOnLambda 思路复用）；@Navigate 声明关联 |
 | range 族：rangeClosed/rangeOpen/rangeOpenClosed/rangeClosedOpen | ✅ | EQ7 | Between 家族映射（开闭区间语义需在渲染层区分） |
 | 实体注解 @Table(value,schema,oldName)/@Column(value,primaryKey,exist)/@ColumnIgnore/@InsertIgnore/@UpdateIgnore | ✅ | EQ8 | 与 JPA 形态几乎一致——JpaEntityResolver 轨道复制改注即可；默认命名同为驼峰转下划线 |
 | @LogicDelete(strategy) / @Version / @Navigate(RelationTypeEnum,...) | ✅ | EQ9 | 逻辑删除/乐观锁注入复用中央注入点模式；@Navigate 关联声明 |
 | 生成类 XxxProxy（`getStringColumn("name",...)` 字面量） | ✅ | EQ8 | APT 源静态可读，作列名二级来源 |
-| toPageResult/limit/distinct/union | ✅ | EQ5 | EntityPageAble1 |
+| toPageResult/limit/distinct/union | 🟡 | EQ5 | limit/distinct 真渲染（EasyQueryConverter.kt:233-234）；toPageResult 只作终结点注释、分页形态以链上 limit 段为准（:310）；**union 只 `ctx.note(segment)` 留痕**（:253），SQL 不含 UNION |
 | 写路径 insertable(entity)/updatable+setColumns/deletable + 条件版 ClientExpressionUpdatable/Deletable | ✅ | EQ10 | BatchModel 模板可复用 |
 | **成本结论** | — | — | **8-12%（5-15% 档）**；结论：立项，proxy 优先 MVP、core/api4j 二期 |
 
@@ -191,10 +212,10 @@
 |------|:----:|------|------|
 | `SelectDSL.select(cols).from(table[,alias]).where(col, isEqualTo(1).and(col2, isIn(...)))` | ✅ | DS1 | 新建 MdsConverter：链→现有 Condition 模型→14 方言渲染 |
 | SqlTable.of("t_user") / table.column("id", JDBCType) 手写常量 | ✅ | DS2 | 列名直接可读（无生成代码） |
-| VisitableCondition 谓词 50+（isEqualTo/isNotEqualTo/isIn/notIn/isLike/isBetween/isNotNull/isNull/...） | ✅ | DS3 | 高频 20 个先覆盖 + 未支持条件降级提示 |
+| VisitableCondition 谓词 50+（isEqualTo/isNotEqualTo/isIn/notIn/isLike/isBetween/isNotNull/isNull/...） | 🟡 | DS3 | 已建模 20 个：比较 10（isEqualTo/isNotEqualTo/isGreaterThan 系 + 4 个别名）、isIn/isNotIn/in/notIn、isNull/isNotNull、isLike/isNotLike、isBetween/isNotBetween（MdsConverter.kt:113-137）；其余谓词落 `noteUnparsed` 留痕（:368），SQL 不含该条件 |
 | RenderingStrategy：MyBatis3（#{} / p1,p2）与 SpringNamedParameter（:name） | ✅ | DS4 | 占位符形态与插件参数面板两套对齐 |
-| orderBy(descending)/groupBy/having/limit/fetchFirst/offsetWhenPresent/union/join(JoinType,...) | ✅ | DS1 | |
-| update/delete/insert(+multiple/insertSelect) DSL + build().render() | ✅ | DS5 | 终态拦截点 |
+| orderBy(descending)/groupBy/having/limit/fetchFirst/offsetWhenPresent/union/join(JoinType,...) | 🟡 | DS1 | **仅 orderBy/limit 真渲染**（MdsConverter.kt:208-209）；groupBy/having/fetchFirst/offsetWhenPresent/union/join 全部落 `else -> noteUnparsed`（:222-223），SQL 里没有这些子句 |
+| update/delete/insert(+multiple/insertSelect) DSL + build().render() | 🟡 | DS5 | update/deleteFrom 链已建模（`ENTRY_METHODS` 含 deleteFrom/update，MdsConverter.kt:104）；**insert/insertMultiple/insertSelect 不在 `ENTRY_METHODS`，整链不认领、无预览**；build/render 是终态，不参与 SQL 拼装 |
 | **成本结论** | — | — | **5-15%**；P0 候选 |
 
 ---
@@ -235,7 +256,7 @@
 
 ## 11. 目标状态填写规则
 
-与《MP-MPJ官方API覆盖矩阵》§3 一致：⬜/🟡 项均为文档化边界或待立项项，插件对不支持面必须优雅降级（可读占位提示），不得抛异常。立项一项、启用对应任务号段、交付一行 ⬜/🟡 → ✅ 并同步 fixture 测试；❗ 行（当前产出错误结果）优先级恒高于普通 ⬜。
+与《MP-MPJ官方API覆盖矩阵》§3 一致：⬜/🟡 项均为文档化边界或待立项项，插件对不支持面必须优雅降级（可读占位提示），不得抛异常。立项一项、启用对应任务号段、交付一行 ⬜/🟡 → ✅ 并同步 fixture 测试；❗ 行（当前产出错误结果）优先级恒高于普通 ⬜。**把一行改成 ✅ 之前，先按「标记口径」确认预览 SQL 里真的出现该结构；只留痕、只在面板警示的行不得记 ✅。**
 
 ## 12. 信息来源
 
@@ -255,3 +276,4 @@
 | 2026-09-05 | 初版：四路智能体并行调研（Spring Data JDBC/R2DBC、jOOQ+Querydsl、Easy-Query+Jimmer、国产长尾 7 框架）——建立 10 个框架的 API 覆盖行与立项决策表；关键发现：Spring Data JDBC 存在「侥幸可用」面与两处 ❗ 错误输出链路（@Column value 丢失、JDBC @Query 被当 JPQL）、xbatis 成本 <5% 最易、Querydsl 优于 jOOQ（10-20% vs 25-35%）、Easy-Query 与 MP 9/10 同构可立项、Jimmer 与 Flex 同判暂缓；org.querydsl 坐标已从 Central 下架（openfeign fork 接续）的版本风险记录 |
 | 2026-10-27 | **合并状态订正**：核实 `a3ccca6c`（M44 第一批）已在 master 历史，`converter/` 下 EasyQuery/Xbatis/Mds/Querydsl 四个转换器均在主线且后续有修复（`e8909d70` SPI 穿 project、`4d6a976f` flagSource 口径统一、`6062c26d` 同构普查）；原「分支未合并 master」表述作废。矩阵状态列无变化（仍待立项项不变） |
 | 2026-11-13 | **iBatis 2.x 转正备忘**：登记 iBatis 2.x 已于 2026-11-10（v2026.11.10）以 T-Ibatis2Support 系交付、MBG Example 条件还原于 2026-11-12（v2026.11.12）交付——两者不经本矩阵任务号段（见头部「已转正备忘」），矩阵状态列仍只反映候选框架 |
+| 2026-11-30 | **标记口径补节 + 9 行 ✅ 降 🟡（D307）**：新增「标记口径」三档定义（✅=真渲染 / 🟡=留痕或部分 / ⬜=未做），明确「留痕」不等于支持；按代码实况降级——§3 QD1 join 族（QuerydslConverter.kt:204、:229）、QD2 StringExpression 函数族与 eqAny/eqAll/count/countDistinct/min/max/coalesce（:545-551、:641、转换器零命中）、§4 EQ5 whereObject/union（EasyQueryConverter.kt:253）、§7 DS1 groupBy/having/fetchFirst/offsetWhenPresent/union/join（MdsConverter.kt:222-223）、DS5 insert 族（:104）、DS3 谓词面 20/50+（:113-137、:368）；原「与 MP 1:1」「fetchJoin→JOIN FETCH」「EntityPageAble1」等备注同步改写 |

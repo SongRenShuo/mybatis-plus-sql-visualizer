@@ -21,6 +21,7 @@ import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.UpdateStatement
 import cn.song.mybatisplus.visualizer.model.WrapperArg
 import cn.song.mybatisplus.visualizer.psi.ArgResolver
+import cn.song.mybatisplus.visualizer.psi.EntityFieldCollector
 import cn.song.mybatisplus.visualizer.psi.ExpressionEvaluator
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader
@@ -34,7 +35,6 @@ import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiCodeBlock
 import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiExpressionStatement
 import com.intellij.psi.PsiLambdaExpression
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiReferenceExpression
@@ -152,8 +152,24 @@ object EasyQueryConverter {
     /** proxy 写路径 setColumns lambda 内的 set 方法（javap SQLColumnSet*）。 */
     private const val SET_OP = "set"
 
+    /**
+     * 链终结方法名（`toList` / `toSQL` / `execute` 等）——**不是**解析失败，落 `else` 时不得留痕。
+     *
+     * 只列已知终结点；未知名字（用户链上真有一条没建模的方法）照旧走 else 留痕，这是本类注释
+     * 「优雅降级」口径的收紧：能降级、但要被看见。
+     */
+    private val TERMINAL_METHODS: Set<String> = setOf(
+        "toList", "toListOrNull", "toUnorderedList", "toUnorderedListOrNull",
+        "firstOrNull", "firstNotNullOrNull", "firstNotNull", "singleOrNull", "singleNotNull",
+        "count", "any", "none", "all", "toPageResult", "toPageResultWith", "toPageGrouped",
+        "toSQL", "toSQLList", "execute", "executeRows", "toMap", "toListPage",
+    )
+
     /** 查询链遍历深度守卫（异常 PSI 防御）。 */
     private const val MAX_CHAIN_DEPTH = 32
+
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private const val FAMILY_LABEL = "EasyQuery"
 
     // ------------------------------------------------------------------
     // 识别（锚点 / preview 同源）
@@ -204,17 +220,56 @@ object EasyQueryConverter {
 
         val ctx = ParseCtx(table, entityClass, resolveVariables)
         val segments = collectSegments(entry)
+        var terminal: String? = null
         for (segment in segments.drop(1)) {
-            when (segment.methodExpression.referenceName) {
-                "where" -> ctx.addConditions(parseWhereSegment(segment, ctx))
+            val name = segment.methodExpression.referenceName
+            // 终结点之后不再是这条链的段：`...toList().size()` / `...firstOrNull().orElse(x)` 里的
+            // `size`/`orElse` 是 Java 侧对结果的再加工，不是 Easy-Query 方法——继续按段解析会误报
+            // 「未知方法」，`terminal` 也会取错（`count()` 的 COUNT(*) 分支因此收不到）。
+            if (name != null && name in TERMINAL_METHODS) {
+                terminal = name
+                break
+            }
+            when (name) {
+                "where" -> {
+                    val tracedBefore = ctx.unknownMethods.size
+                    val produced = parseWhereSegment(segment, ctx)
+                    // D295：`where` 段存在、一条条件都没产出、且解析过程**零留痕**——说明整段连注册链
+                    // 都没认出来（`where(o -> 谓词变量)`），必须补一条段级留痕，否则零条件闸门看不到
+                    // 「用户写了 WHERE」。已留痕时不重复记（逐条条件留痕比段名更精确）。
+                    if (produced.isEmpty() && ctx.unknownMethods.size == tracedBefore &&
+                        ctx.isUnrecognizedWhereBody(segment)
+                    ) {
+                        ctx.recordUnknown(name)
+                    }
+                    ctx.addConditions(produced)
+                }
                 "orderBy" -> ctx.addOrderBy(parseOrderBySegment(segment, ctx))
                 "limit" -> ctx.limit = parseLimit(segment)
-                "select" -> Unit // MVP：投影暂不建模（SELECT 全列降级，见类 KDoc）
-                in JOIN_METHODS -> ctx.addJoin(parseJoin(segment, ctx))
-                "setColumns" -> ctx.addSets(parseSetColumns(segment, ctx))
+                "distinct" -> ctx.distinct = true
+                "setColumns" -> {
+                    ctx.setColumnsSeen = true
+                    val before = ctx.sets.size
+                    ctx.addSets(parseSetColumns(segment, ctx))
+                    // E10：整段一条列都没产出（`setColumns(this::applySet)` / 空 lambda）→
+                    // 除 unparsedSets 的逐条留痕外，再把段名并进 unknownMethods，两条渲染路径都看得见。
+                    if (ctx.sets.size == before) ctx.note(segment)
+                }
+                in JOIN_METHODS -> {
+                    // E7：副表/on lambda 解析失败时整张联表消失（含 ON 过滤 → 笛卡尔积），必须留痕
+                    val join = parseJoin(segment, ctx)
+                    if (join != null) ctx.joins.add(join) else ctx.note(segment)
+                }
+                // E1：这些段各有自己的语义后果，显式列出而不是一律走 else——
+                // 它们的留痕文案要能对上用户写的那个方法（「select 投影没建模」与「不认识的方法」不是同一件事）。
+                //   whereObject(dto)：实体条件对象 → 整条 WHERE 消失，全表查询零提示；
+                //   select(投影)：聚合/部分列投影被渲染成全列；
+                //   groupBy/having/union/toPage：聚合行形状 / 结果集合并 / 分页语义整段缺失。
+                "whereObject", "select", "groupBy", "having", "union", "toPage" -> ctx.note(segment)
+                else -> if (name != null) ctx.note(segment)
             }
         }
-        val terminal = segments.lastOrNull()?.methodExpression?.referenceName
+        if (terminal == null) terminal = segments.lastOrNull()?.methodExpression?.referenceName
 
         return when (methodName) {
             "queryable" -> selectPreview(entry, table, ctx, terminal)
@@ -222,7 +277,29 @@ object EasyQueryConverter {
             "updatable" -> updatePreview(entry, table, ctx)
             "deletable" -> deletePreview(entry, table, ctx)
             else -> null
+        }?.withChainPlumbing()
+    }
+
+    /**
+     * D295：留痕水管 + 零条件守卫（三条非 Wrapper 链共用判据，见 `UnknownMethodsWarning.kt`）。
+     *
+     * 修之前这条路只把家族自有 warning 原样搬给 `convertOtherOrm`，**从不调 `buildWarning`**——
+     * 未识别方法名进不了面板，且「零条件 + 有未识别条件段」会静默产出全表 SQL。
+     *
+     * 拒绝形态与 Wrapper 路径对齐：**SQL 置空 + 说明为什么不给**。这里刻意不给家族自有的
+     * 「无 WHERE 条件，将更新/删除全表数据！」——那条文案断言的是「用户没写条件」，而本形态下
+     * 用户**写了**条件、只是我们解析不了，两条文案互相打脸。
+     */
+    private fun EqPreview.withChainPlumbing(): EqPreview {
+        if (shouldRefuseConditionless(statement)) {
+            return copy(
+                sql = "",
+                paramSources = emptyList(),
+                paramHints = emptyList(),
+                warning = conditionlessUnknownsRefusal(FAMILY_LABEL, statement!!.unknownMethods),
+            )
         }
+        return copy(warning = mergedChainWarning(statement, warning))
     }
 
     // ------------------------------------------------------------------
@@ -244,18 +321,22 @@ object EasyQueryConverter {
                 table,
                 selectColumns = listOf(ColumnRef(columnName = "*", function = "COUNT")),
                 tableAlias = mainAlias,
+                distinct = ctx.distinct,
                 joins = ctx.joins,
                 conditions = conditions,
                 orderBy = ctx.orderBy,
                 limit = ctx.limit,
+                unknownMethods = ctx.unknownMethods.toList(),
             )
             else -> SelectStatement(
                 table,
                 tableAlias = mainAlias,
+                distinct = ctx.distinct,
                 joins = ctx.joins,
                 conditions = conditions,
                 orderBy = ctx.orderBy,
                 limit = ctx.limit,
+                unknownMethods = ctx.unknownMethods.toList(),
             )
         }
         val notes = mutableListOf<String>()
@@ -290,6 +371,11 @@ object EasyQueryConverter {
         if (ctx.generatedKeyColumns.isNotEmpty()) {
             notes += "主键 ${ctx.generatedKeyColumns.joinToString(", ")}：@Column(generatedKey = true) 应用端/数据库生成，不进 INSERT 列清单"
         }
+        // insertable 链没有 SqlStatement（statement = null），留痕进不了 buildWarning 池——拼进 sql 注释，
+        // 至少不静默（如 insertable(entity).someUnknownSegment() 的名字仍然看得见）。
+        if (ctx.unknownMethods.isNotEmpty()) {
+            notes += "未识别的链方法（未参与 INSERT）：" + ctx.unknownMethods.joinToString("、")
+        }
         return EqPreview(
             methodName = entry.methodExpression.referenceName ?: "insertable",
             statement = null,
@@ -304,15 +390,36 @@ object EasyQueryConverter {
 
     private fun updatePreview(entry: PsiMethodCallExpression, table: TableInfo, ctx: ParseCtx): EqPreview {
         val conditions = ctx.conditions
-        return if (ctx.sets.isEmpty()) {
+        // E10：判据必须是「setColumns 是否出现过」，不能是「sets 是否为空」——
+        // setColumns(this::applySet) / 值求不出的 set 都会让 sets 为空，用 sets.isEmpty() 判会降级成
+        // 「实体全列 SET」：用户改 1 列、预览显示改全列，零提示（写族里最危险的形态）。
+        return if (!ctx.setColumnsSeen && ctx.sets.isEmpty()) {
             // updatable(entity) 无 setColumns：实体全列更新 + 主键 WHERE（对齐 merge 语义的静态近似）
+            // D255：每列占位符带唯一参数键（`entity.col`），否则参数面板只有一个 `#?` 行、一个值填满全列。
+            val prefix = ParamSourceNaming.sanitize(entry.argumentList.expressions.firstOrNull()?.text)
             val idColumn = table.columns.firstOrNull { it.isId }
             val sets = table.columns
                 .filter { !it.isId }
-                .map { SetClause(column = ColumnRef(columnName = it.columnName), value = SqlValue.Placeholder("?")) }
-            val where = idColumn?.let { listOf(Condition.Simple(ColumnRef(columnName = it.columnName), "=", SqlValue.Placeholder("?"))) }
-                ?: conditions
-            val statement = UpdateStatement(table, sets, where)
+                .map {
+                    SetClause(
+                        column = ColumnRef(columnName = it.columnName),
+                        value = SqlValue.Placeholder(ParamSourceNaming.source(prefix, it.columnName)),
+                    )
+                }
+            val where = idColumn?.let {
+                listOf(
+                    Condition.Simple(
+                        ColumnRef(columnName = it.columnName),
+                        "=",
+                        SqlValue.Placeholder(ParamSourceNaming.source(prefix, it.columnName)),
+                    ),
+                )
+            } ?: conditions
+            val statement = UpdateStatement(
+                table, sets, where,
+                unparsedSets = ctx.unparsedSets.toList(),
+                unknownMethods = ctx.unknownMethods.toList(),
+            )
             val generated = SqlGenerator.generateWithParams(statement)
             // 普查批：无主键且无 where 段 → WHERE 整体缺位（全表更新），notes 按实际 WHERE 语义给
             val whereNote = when {
@@ -327,17 +434,36 @@ object EasyQueryConverter {
                 if (idColumn == null && conditions.isEmpty()) "⚠ 无 WHERE 条件，将更新全表数据！" else null,
             )
         } else {
-            val statement = UpdateStatement(table, ctx.sets, conditions)
+            // E10：setColumns 出现过就按**解析出的列**渲染，绝不回填全列；全解析失败时 sets 为空，
+            // 由 unparsedSets 在红字里点名「哪几条 SET 没了」（buildWarning 已渲染该字段）；
+            // 整段一个都没成时，段分派处还会把这个 `setColumns(...)` 名字并进 unknownMethods。
+            val statement = UpdateStatement(
+                table, ctx.sets, conditions,
+                unparsedSets = ctx.unparsedSets.toList(),
+                unknownMethods = ctx.unknownMethods.toList(),
+            )
             val generated = SqlGenerator.generateWithParams(statement)
             // 普查批：update 无 where → 全表更新警示（对齐同文件 deletePreview 既有形态）
+            // E10：setColumns 出现过却一条都没解析出来 → SET 子句为空（`UPDATE t` 语法不完整）。
+            // buildWarning 的 unparsedSets 红字已点名「哪几条没了」，这里再给一条**结论性**警示：
+            // 否则用户看到的是一条缺 SET 的语句，却不知道该信哪一半。
+            val warnings = listOfNotNull(
+                if (conditions.isEmpty()) "⚠ 无 WHERE 条件，将更新全表数据！" else null,
+                if (ctx.sets.isEmpty()) "⚠ setColumns 解析失败：SET 子句为空，该 UPDATE 语句不完整（见下方 SET 片段留痕）" else null,
+            )
             previewOf(entry, statement, generated, emptyList(), table, ctx,
-                if (conditions.isEmpty()) "⚠ 无 WHERE 条件，将更新全表数据！" else null)
+                warnings.joinToString("\n").ifBlank { null })
         }
     }
 
     private fun deletePreview(entry: PsiMethodCallExpression, table: TableInfo, ctx: ParseCtx): EqPreview {
         val conditions = ctx.conditions
-        val statement = DeleteStatement(table, conditions)
+        // E12：deletable(...).limit(n) 的 limit 段此前完全不进语句（同一条链的 queryable 却是带 LIMIT 的）
+        val statement = DeleteStatement(
+            table, conditions,
+            limit = ctx.limit,
+            unknownMethods = ctx.unknownMethods.toList(),
+        )
         val generated = SqlGenerator.generateWithParams(statement)
         val warning = if (conditions.isEmpty()) "⚠ 无 WHERE 条件，将删除全表数据！" else null
         return previewOf(entry, statement, generated, emptyList(), table, ctx, warning)
@@ -350,10 +476,14 @@ object EasyQueryConverter {
     /** where(boolean, lambda) / where(lambda) → 条件列表（布尔前缀 → 条件/组级 toggle）。 */
     private fun parseWhereSegment(segment: PsiMethodCallExpression, ctx: ParseCtx): List<Condition> {
         val args = segment.argumentList.expressions
-        if (args.isEmpty()) return emptyList()
-        val lambda = args.lastOrNull() as? PsiLambdaExpression ?: return emptyList()
+        // 实参不是 lambda（如 `where(predicateWrapper)`）→ 整段 WHERE 消失，必须留痕
+        val lambda = args.lastOrNull() as? PsiLambdaExpression ?: run {
+            if (args.isNotEmpty()) ctx.note(segment)
+            return emptyList()
+        }
         val conditions = parseWhereLambda(lambda, ctx)
         if (args.size >= 2) {
+            // 布尔前缀取不到（非布尔重载的误判）时条件照留，只是挂不上 toggle——不报红（§1.9）
             val flag = ctx.flagOf(args[0]) ?: return conditions
             if (conditions.isEmpty()) return emptyList()
             return if (conditions.size == 1) {
@@ -367,18 +497,84 @@ object EasyQueryConverter {
     }
 
     /**
+     * 这处 `where` 是否「写了过滤内容、但我们连注册链都没认出来」（D295 段级留痕判据）。
+     *
+     * 三档排除，都是为了不误伤**合法的零条件查询**——D295 的零条件闸门一旦误伤，用户的
+     * 全表查询会直接被拒绝产出：
+     *  - 非 lambda 实参（`where(predicateWrapper)`）由 [parseWhereSegment] 自己 note，这里不重复；
+     *  - 空语句块（`where(o -> {})`）就是没有任何过滤条件，合法；
+     *  - 布尔前缀静态为 `false`（`where(false, ...)`）时本段本就不生效，条件为空是预期形态。
+     *
+     * 剩下的形态（`where(o -> 谓词变量)`、lambda 体不是可识别的链）确实丢了用户写的 WHERE。
+     */
+    private fun ParseCtx.isUnrecognizedWhereBody(segment: PsiMethodCallExpression): Boolean {
+        val args = segment.argumentList.expressions
+        val lambda = args.lastOrNull() as? PsiLambdaExpression ?: return false
+        if ((lambda.body as? PsiCodeBlock)?.statements?.isEmpty() == true) return false
+        if (args.size >= 2 && flagOf(args[0])?.enabled == false) return false
+        return true
+    }
+
+    /**
      * where lambda 解析入口：语句块 `{ o.id().eq("1"); o.name().like("x"); }` 逐语句收集；
      * 表达式体 `o -> o.id().eq("1")` 直接收链。
+     *
+     * E2：块内语句此前只认 `PsiExpressionStatement`，声明语句（`Predicate p = o.id().eq(1);`）
+     * 整段消失——用户以为有 WHERE、SQL 里没有。改为遍历语句内的**链尾调用**，任何语句形态都能收到。
      */
-    private fun parseWhereLambda(lambda: PsiLambdaExpression, ctx: ParseCtx): List<Condition> {
-        val body = lambda.body ?: return emptyList()
-        return when (body) {
-            is PsiCodeBlock ->
-                body.statements.flatMap { statement ->
-                    val expr = (statement as? PsiExpressionStatement)?.expression
-                    if (expr is PsiMethodCallExpression) parseConditionChain(expr, ctx) else emptyList()
-                }
-            is PsiMethodCallExpression -> parseConditionChain(body, ctx)
+    private fun parseWhereLambda(lambda: PsiLambdaExpression, ctx: ParseCtx): List<Condition> =
+        blockChains(lambda).flatMap { tail -> parseConditionChain(tail, ctx) }
+
+    /**
+     * 语句内**注册链链尾**调用（D300，E2）：
+     *
+     * `o.id().eq("1");` → `o.id().eq("1")`；`Predicate p = o.id().eq(1);` → 初始化表达式里的链尾；
+     * 判据 = 「其父不是另一个调用的 qualifier」（链尾），父链不会被重复解析。
+     *
+     * 嵌套 lambda 体内的调用**排除**：它们由 `or(...)`/`and(...)` 分支经 [parseWhereLambda] 递归收，
+     * 这里再收一次就是同一条条件进两次 WHERE。
+     */
+    private fun registrationTails(statement: PsiElement, paramNames: Set<String>): List<PsiMethodCallExpression> =
+        com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(statement, PsiMethodCallExpression::class.java)
+            .filter { call ->
+                (call.parent as? PsiReferenceExpression)?.parent as? PsiMethodCallExpression == null &&
+                    !isInsideNestedLambda(call, statement) &&
+                    // 只认 proxy 起头的链：`log.info(...)` / `String.valueOf(...)` 这类块内普通调用
+                    // 不是注册语句，收进来会把无关代码报成「未识别链方法」
+                    rootQualifierName(call) in paramNames
+            }
+
+    /**
+     * 调用链最左端的 qualifier 名（`o.id().eq(1)` → `o`）：沿 qualifier 一路下到最里层调用，
+     * 再取它的 qualifier 文本。根不是简单引用（`getProxy().id().eq(1)`）时返回 null——判不出就不收。
+     */
+    private fun rootQualifierName(call: PsiMethodCallExpression): String? {
+        var cursor = call
+        while (true) {
+            val qualifier = cursor.methodExpression.qualifierExpression ?: return null
+            if (qualifier !is PsiMethodCallExpression) {
+                return (qualifier as? PsiReferenceExpression)?.referenceName
+            }
+            cursor = qualifier
+        }
+    }
+
+    /** [call] 与 [scope] 之间是否隔着一层 lambda（嵌套闭包体内的调用不归本层语句解析）。 */
+    private fun isInsideNestedLambda(call: PsiElement, scope: PsiElement): Boolean {
+        var cursor: PsiElement? = call.parent
+        while (cursor != null && cursor !== scope) {
+            if (cursor is PsiLambdaExpression) return true
+            cursor = cursor.parent
+        }
+        return false
+    }
+
+    /** 代码块 lambda → 块内各语句的注册链链尾列表（四个解析入口共用，L117：形态只写一份）。 */
+    private fun blockChains(lambda: PsiLambdaExpression): List<PsiMethodCallExpression> {
+        val paramNames = lambda.parameterList.parameters.mapNotNull { it.name }.toSet()
+        return when (val body = lambda.body) {
+            is PsiCodeBlock -> body.statements.flatMap { registrationTails(it, paramNames) }
+            is PsiMethodCallExpression -> if (rootQualifierName(body) in paramNames) listOf(body) else emptyList()
             else -> emptyList()
         }
     }
@@ -396,8 +592,15 @@ object EasyQueryConverter {
             val name = call.methodExpression.referenceName ?: continue
             when {
                 name in OP_METHODS -> {
-                    pendingColumn?.let { column ->
-                        buildCondition(column, name, call, ctx)?.let { conditions.add(it) }
+                    val column = pendingColumn
+                    if (column == null) {
+                        // E3：谓词前面没有列访问器（链首就是 eq(...)，或上一个谓词已消耗掉列）——
+                        // 这条条件从 SQL 里消失且零痕迹
+                        ctx.note(call)
+                    } else {
+                        // E3/E5/E6：buildCondition 返回 null 的条件不加入 WHERE——必须留痕
+                        val built = buildCondition(column, name, call, ctx)
+                        if (built != null) conditions.add(built) else ctx.note(call)
                     }
                     pendingColumn = null
                 }
@@ -408,14 +611,27 @@ object EasyQueryConverter {
                         val connector = if (name == "or") Connector.OR else Connector.AND
                         val last = conditions.removeLastOrNull()
                         conditions.add(Condition.Group(connector, listOfNotNull(last) + nested))
+                    } else {
+                        // or/and 闭包整段解析不出：组消失，语义从 (a OR b) 退化成 a
+                        ctx.note(call)
                     }
                     pendingColumn = null
                 }
                 else -> {
-                    if (call.argumentList.expressions.isEmpty()) pendingColumn = name
+                    if (call.argumentList.expressions.isEmpty()) {
+                        // 零实参 = proxy 列访问器（`o.name()`），合法形态
+                        pendingColumn = name
+                    } else {
+                        // E4：带实参的未识别谓词——不能再被当列访问器（否则后面的谓词会挂到错误列上），
+                        // 也不能静默忽略
+                        ctx.note(call)
+                        pendingColumn = null
+                    }
                 }
             }
         }
+        // 链尾只剩列访问器（`o.name()` 后面没跟谓词）：这条注册语句不产生条件，无从判断意图，留痕
+        if (pendingColumn != null && conditions.isEmpty()) ctx.note(tailCall)
         return conditions
     }
 
@@ -461,6 +677,8 @@ object EasyQueryConverter {
 
     /** 范围族 → 开闭区间条件（BETWEEN 闭区间 / AND 组表达开区间，见类 KDoc）。 */
     private fun rangeCondition(columnRef: ColumnRef, op: String, args: List<WrapperArg>): Condition? {
+        // E6：任一端点求不出 → 整条 BETWEEN/区间组消失（少一个范围约束，DELETE/UPDATE 会多吃行）。
+        // 留痕在调用方 buildCondition 失败分支统一做；这里判干净。
         val lo = args.getOrNull(0).asValue() ?: return null
         val hi = args.getOrNull(1).asValue() ?: return null
         return when (op) {
@@ -483,28 +701,41 @@ object EasyQueryConverter {
 
     /** orderBy lambda 块 → ORDER BY（`o.createTime().desc()` / 缺省 ASC）。 */
     private fun parseOrderBySegment(segment: PsiMethodCallExpression, ctx: ParseCtx): List<OrderByItem> {
-        val lambda = segment.argumentList.expressions.lastOrNull() as? PsiLambdaExpression ?: return emptyList()
-        val body = lambda.body ?: return emptyList()
-        val chains = when (body) {
-            is PsiCodeBlock -> body.statements.mapNotNull { (it as? PsiExpressionStatement)?.expression as? PsiMethodCallExpression }
-            is PsiMethodCallExpression -> listOf(body)
-            else -> emptyList()
+        val lambda = segment.argumentList.expressions.lastOrNull() as? PsiLambdaExpression ?: run {
+            ctx.note(segment)
+            return emptyList()
         }
+        val body = lambda.body ?: return emptyList()
+        val chains = blockChains(lambda)
         val items = mutableListOf<OrderByItem>()
         for (chainTail in chains) {
             val chain = ArgResolver.collectCallChain(chainTail)
             var column: String? = null
             var asc = true
+            var produced = false
             for (call in chain) {
                 when (call.methodExpression.referenceName) {
                     "asc" -> asc = true
                     "desc" -> asc = false
                     else -> {
-                        if (call.argumentList.expressions.isEmpty()) column = call.methodExpression.referenceName
+                        // E11：`o.createTime().nullsLast().desc()` 里 `nullsLast()` 也是零实参方法——
+                        // 此前的 `column = name` 会让它**覆盖**列名，产出 `ORDER BY nulls_last`（内容错而非缺失）。
+                        // 现在只取**首个**列访问器，其余零实参方法按「排序修饰符」收集留痕。
+                        if (call.argumentList.expressions.isEmpty()) {
+                            if (column == null) {
+                                column = call.methodExpression.referenceName
+                                produced = true
+                            } else {
+                                ctx.note(call)
+                            }
+                        } else {
+                            ctx.note(call)
+                        }
                     }
                 }
             }
             column?.let { items += OrderByItem(ctx.columnWithAliasRef(it), asc) }
+            if (!produced) ctx.note(chainTail)
         }
         return items
     }
@@ -523,11 +754,14 @@ object EasyQueryConverter {
     /** leftJoin(Class, (a,b) -> a.uid().eq(b.id())) → JoinClause（首参=副表、次参=主表）。 */
     private fun parseJoin(segment: PsiMethodCallExpression, ctx: ParseCtx): JoinClause? {
         val args = segment.argumentList.expressions
+        // E7：以下每个 return null 都会让整张联表从 SQL 消失（连同 ON 过滤）——调用方负责留痕，
+        // 这里只把「为什么没了」判干净。
         if (args.size < 2) return null
         val joinType = JOIN_METHODS[segment.methodExpression.referenceName] ?: return null
         // 副表实体：Class 字面量或实体类型实参
         val joinEntity = resolveEntityArgFrom(args[0]) ?: return null
         val joinTable = JpaEntityResolver().resolve(joinEntity)
+        if (joinTable.entityClassName.isBlank()) return null
         val joinAlias = "t1"
         val lambda = args[1] as? PsiLambdaExpression ?: return null
         val params = lambda.parameterList.parameters
@@ -535,6 +769,9 @@ object EasyQueryConverter {
         val joinParamName = params[0].name
         val mainParamName = params[1].name
         val onConditions = parseOnLambda(lambda, ctx, joinTable, joinAlias, joinParamName, mainParamName)
+        // E8：ON 条件一条都没解析出来 → `LEFT JOIN t1 t1`（无 ON）是笛卡尔积，SQL 语法照常合法，
+        // 肉眼看不出来。留痕点名这条 join；不返回 null（联表本身还在，丢的是 ON）。
+        if (onConditions.isEmpty()) ctx.note(segment)
         return JoinClause(joinType, joinTable.tableName, joinAlias, onConditions, tableInfo = joinTable)
     }
 
@@ -553,20 +790,20 @@ object EasyQueryConverter {
         @Suppress("UNUSED_PARAMETER") mainParamName: String?,
     ): List<Condition> {
         val body = lambda.body ?: return emptyList()
-        val chains = when (body) {
-            is PsiCodeBlock -> body.statements.mapNotNull { (it as? PsiExpressionStatement)?.expression as? PsiMethodCallExpression }
-            is PsiMethodCallExpression -> listOf(body)
-            else -> emptyList()
-        }
+        val chains = blockChains(lambda)
         val conditions = mutableListOf<Condition>()
         for (chainTail in chains) {
             val chain = ArgResolver.collectCallChain(chainTail)
             var pending: Pair<String, Boolean>? = null // (属性名, 是否副表列)
+            var failed = false
             for (call in chain) {
                 val name = call.methodExpression.referenceName ?: continue
                 when {
                     name in COMPARE_OPS.keys -> {
-                        val (property, isJoinColumn) = pending ?: continue
+                        val (property, isJoinColumn) = pending ?: run {
+                            failed = true
+                            continue
+                        }
                         val columnName = if (isJoinColumn) {
                             joinTable.columnByField(property)?.columnName ?: NamingStrategy.toSnakeCase(property)
                         } else {
@@ -601,39 +838,70 @@ object EasyQueryConverter {
                         val qualifierName = (call.methodExpression.qualifierExpression as? PsiReferenceExpression)?.referenceName
                         pending = name to (qualifierName == joinParamName || joinParamName == null)
                     }
+                    else -> failed = true
                 }
             }
+            // E8：单条 ON 解析失败 → 该条 ON 消失；整条 lambda 全部失败时由 parseJoin 汇总留痕
+            if (failed || pending != null) ctx.note(chainTail)
         }
         return conditions
     }
 
-    /** setColumns lambda 块 → SET 子句（`s -> s.name().set("x")`）。 */
+    /**
+     * setColumns lambda 块 → SET 子句（`s -> s.name().set("x")`）。
+     *
+     * E9/E10：任何一条 SET 解析不出（没有列访问器、值求不出、lambda 不是表达式体）都写进
+     * [ParseCtx.unparsedSets]——`UpdateStatement.unparsedSets` 已由 `buildWarning` 渲染，
+     * 用户能看到「哪几条 SET 没了」。**不再静默空返**：`parseJoin` 之外这里也是 E10 的触发源
+     * （setColumns 出现过但一条没成 → 不能退回实体全列 SET）。
+     */
     private fun parseSetColumns(segment: PsiMethodCallExpression, ctx: ParseCtx): List<SetClause> {
-        val lambda = segment.argumentList.expressions.firstOrNull() as? PsiLambdaExpression ?: return emptyList()
-        val body = lambda.body ?: return emptyList()
-        val chains = when (body) {
-            is PsiCodeBlock -> body.statements.mapNotNull { (it as? PsiExpressionStatement)?.expression as? PsiMethodCallExpression }
-            is PsiMethodCallExpression -> listOf(body)
-            else -> emptyList()
+        val lambda = segment.argumentList.expressions.firstOrNull() as? PsiLambdaExpression ?: run {
+            ctx.noteSet(segment)
+            return emptyList()
+        }
+        val body = lambda.body ?: run {
+            ctx.noteSet(segment)
+            return emptyList()
+        }
+        val chains = blockChains(lambda)
+        if (chains.isEmpty()) {
+            ctx.noteSet(segment)
+            return emptyList()
         }
         val sets = mutableListOf<SetClause>()
         for (chainTail in chains) {
             val chain = ArgResolver.collectCallChain(chainTail)
             var pendingColumn: String? = null
+            var produced = false
             for (call in chain) {
                 when (call.methodExpression.referenceName) {
                     SET_OP -> {
-                        pendingColumn?.let { column ->
-                            val value = ExpressionEvaluator.evaluate(call.argumentList.expressions.firstOrNull() ?: return@let)
-                            sets += SetClause(column = ColumnRef(columnName = ctx.columnNameOf(column)), value = value)
+                        val column = pendingColumn
+                        val valueArg = call.argumentList.expressions.firstOrNull()
+                        if (column != null && valueArg != null) {
+                            sets += SetClause(
+                                column = ColumnRef(columnName = ctx.columnNameOf(column)),
+                                value = ExpressionEvaluator.evaluate(valueArg),
+                            )
+                            produced = true
+                        } else {
+                            ctx.noteSet(call)
                         }
                         pendingColumn = null
                     }
                     else -> {
-                        if (call.argumentList.expressions.isEmpty()) pendingColumn = call.methodExpression.referenceName
+                        if (call.argumentList.expressions.isEmpty()) {
+                            pendingColumn = call.methodExpression.referenceName
+                        } else {
+                            ctx.noteSet(call)
+                            pendingColumn = null
+                        }
                     }
                 }
             }
+            // 这条链一个 SET 都没产出来（lambda 只调了别的方法 / 链尾只挂列访问器）
+            if (!produced) ctx.noteSet(chainTail)
         }
         return sets
     }
@@ -763,11 +1031,47 @@ object EasyQueryConverter {
         var sets = mutableListOf<SetClause>()
         var limit: LimitClause? = null
         var mainAlias: String? = null
+        var distinct = false
         var toggleSeq = 0
+
+        /**
+         * D300：解析失败留痕（保序 + 去重）。
+         *
+         * 与 wrapper 链同一口径——`(方法名 + 实参摘要)` 摊给用户，经 `SqlStatement.unknownMethods`
+         * 汇入 [cn.song.mybatisplus.visualizer.ui.SqlPreviewService.buildWarning]。**只收集「看得懂但没还原」
+         * 的调用**：链不是 EasyQuery、实体解析不出这类「不是我的链」不在此列（见 convertInternal 的
+         * 三处 `return null`——那里留痕会让全部 MP/MPJ/JPA 链带假告警）。
+         */
+        val unknownMethods = LinkedHashSet<String>()
+
+        /** E10：setColumns **出现过**（哪怕一条都没解析出来）——降级判据不能是 `sets.isEmpty()`。 */
+        var setColumnsSeen = false
+
+        /** E9：SET 侧解析失败的调用摘要（`UpdateStatement.unparsedSets` 的输入，UI 侧同款红字）。 */
+        val unparsedSets = LinkedHashSet<String>()
+
+        /** 留痕：`方法名(实参摘要)`，摘要复用 wrapper 链那一份实现（L117 同族规则不得复制第二份）。 */
+        fun note(call: PsiMethodCallExpression) {
+            unknownMethods += labelOf(call)
+        }
+
+        /** SET 侧留痕（走 `unparsedSets` 池——`buildWarning` 对它的文案是「SET 片段无法静态解析」）。 */
+        fun noteSet(call: PsiMethodCallExpression) {
+            unparsedSets += labelOf(call)
+        }
+
+        private fun labelOf(call: PsiMethodCallExpression): String =
+            callSummaryLabel(ArgResolver.toWrapperCall(call, table, table.entityClassName, resolveVariables))
+
+        /** D295：按**段名**留痕（`where` 段零产出等没有现成 call 的入口；与 [note] 同池）。 */
+        fun recordUnknown(name: String) {
+            unknownMethods += name
+        }
 
         /** EQ8：@Column(primaryKey = true, generatedKey = true) 的主键列（INSERT 排除）。 */
         val generatedKeyColumns: Set<String> by lazy {
-            entityClass.allFields.mapNotNull { field ->
+            // D254：allFields 不按名去重、不过静态——按实体列语义收（同名取子类定义、排除 static/transient）
+            EntityFieldCollector.collectColumns(entityClass).mapNotNull { field ->
                 val column = JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_EASY_QUERY_COLUMN)
                     ?: return@mapNotNull null
                 val fieldName = field.name ?: return@mapNotNull null
@@ -787,10 +1091,6 @@ object EasyQueryConverter {
 
         fun addOrderBy(items: List<OrderByItem>) {
             orderBy.addAll(items)
-        }
-
-        fun addJoin(join: JoinClause?) {
-            join?.let { joins.add(it) }
         }
 
         fun addSets(sets: List<SetClause>) {

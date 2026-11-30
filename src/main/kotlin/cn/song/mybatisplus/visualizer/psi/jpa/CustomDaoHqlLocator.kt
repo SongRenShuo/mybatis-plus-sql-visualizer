@@ -117,6 +117,23 @@ enum class ParamSource { NAME_VALUE_PAIRS, NAME_VALUE_ARRAYS, MAP, POSITIONAL, N
 object CustomDaoHqlLocator {
 
     /**
+     * T-PerfSweep35 券01 取证缝：`locate` 走路径 1（精确匹配单个调用）与路径 3
+     * （扫整个方法体）的次数分账。生产无副作用（只自增计数），供测试断言
+     * 「provider 走的是精确匹配，不是全方法体遍历」——这是**成本**性质，行为用例看不出来
+     * （062 反向验证实证：把 provider 改成传方法名 identifier，所有行为用例仍全绿）。
+     */
+    internal val path1Runs = java.util.concurrent.atomic.AtomicInteger()
+    internal val path3Runs = java.util.concurrent.atomic.AtomicInteger()
+    internal val bodyScanCalls = java.util.concurrent.atomic.AtomicInteger()
+
+    /** 测试缝：清零计数。 */
+    internal fun resetCostCountersForTest() {
+        path1Runs.set(0)
+        path3Runs.set(0)
+        bodyScanCalls.set(0)
+    }
+
+    /**
      * DAO 类名后缀集合。
      *
      * 用于 qualifier 启发：方法调用的 qualifier 变量名以任一后缀结尾即视为 DAO 对象。
@@ -223,6 +240,7 @@ object CustomDaoHqlLocator {
     fun locate(anchor: PsiElement): CustomDaoHqlInfo? {
         // 路径 1：anchor 是 PsiMethodCallExpression → 精确匹配该调用
         if (anchor is PsiMethodCallExpression) {
+            path1Runs.incrementAndGet() // T-PerfSweep35 券01 取证缝
             return locateFromCall(anchor)
         }
 
@@ -230,6 +248,9 @@ object CustomDaoHqlLocator {
         val method = anchor as? PsiMethod ?: PsiTreeUtil.getParentOfType(anchor, PsiMethod::class.java) ?: return null
         val body = method.body ?: return null
         val allCalls = PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
+        // T-PerfSweep35 券01 取证缝：路径 3 的成本 = 体内调用总数（下面对每个 call 各判一次）
+        path3Runs.incrementAndGet()
+        bodyScanCalls.addAndGet(allCalls.size)
 
         // 路径 3：扫描方法体内全部方法调用，识别自定义 DAO HQL 调用
         for (call in allCalls) {

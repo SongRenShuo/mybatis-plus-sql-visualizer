@@ -36,22 +36,39 @@ object LambdaUpdateConverter : WrapperConverter {
             .filter { it.methodName in SET_METHODS }
             .mapNotNull { parseSet(it, unparsedSets) }
 
-        // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy/last 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
-        val conditionCalls = chain.calls.filterNot { it.methodName in SET_METHODS || it.methodName == LAST }
-        val conditions = QueryWrapperParser(table)
+        // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
+        // D305：`last` 必须留给解析器——`last("LIMIT n")` 的 limit 只在解析器里成形（此前这里
+        // 把 last 整段剔掉，parsed.limit 恒为 null，写族 LIMIT 因此静默丢）。非 limit 的 last
+        // 由 [rawTailFragment] 渲染进 rawTail，解析期那条「last 无法解析」的红字随渲染一并滤掉
+        //（与 [LambdaDeleteConverter] 同口径，D297）。
+        val conditionCalls = chain.calls.filterNot { it.methodName in SET_METHODS }
+        val parsed = QueryWrapperParser(table)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, conditionCalls))
-            .conditions
+        val conditions = parsed.conditions
 
         // last 非 limit 尾缀（U05）：`last("AND (last_total - n >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——`last("AND (last_total - " + n + " >= 0)")` 不再整段丢弃
-        val tailFragment = chain.calls
-            .filter { it.methodName == LAST }
-            .mapNotNull { it.args.firstOrNull().asSqlFragment() }
-            .firstOrNull { !it.text.startsWith("limit", ignoreCase = true) }
+        // D289：判据抽到 [rawTailFragment]（此前本文件与 UpdateJoinConverter 各有一份逐字相同的副本，
+        // 而 SqlPreviewService 的实体更新分支漏得最彻底——rawTail 一次都没被渲染过）
+        // D293：取**最后**一条非 limit 尾缀而非第一条——MP 的 `last()` 是覆盖语义
+        // （`AbstractWrapper.java:264-269` 的 setStringValue），多次调用只有最后一次生效。
+        // 语义修正落在 [rawTailFragment] 内，两处 converter 同时受益。
+        val tailFragment = rawTailFragment(chain)
 
         return UpdateStatement(
             table, sets, conditions, tailFragment?.text,
             unparsedSets = unparsedSets, rawTailParams = tailFragment?.params.orEmpty(),
+            // D278 缺口 C：未识别方法名随之带出（UPDATE 少条件同样静默产错 SQL）
+            // D305：非 limit 的 last 已由 rawTail 渲染，解析期那条红字是假警报（对齐删除族口径）
+            unknownMethods = if (tailFragment != null) {
+                parsed.unknownMethods.filterNot { isRawTailLabel(it) }
+            } else {
+                parsed.unknownMethods
+            },
+            // D305（L122 同族普查）：`last("LIMIT n")` 与删除族同形态——解析成功却被整段丢弃，
+            // 预览产出无 LIMIT 的 UPDATE（改得比用户写的多）。渲染与否由 SqlGenerator 按方言与
+            // 单表形态守门。
+            limit = parsed.limit,
         )
     }
 
@@ -130,20 +147,6 @@ object LambdaUpdateConverter : WrapperConverter {
         return "${call.methodName}($args)"
     }
 
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 模板（`setSql("a = " + x, ...)`），
-        // 不是布尔前缀——否则模板会被当 flag 吞掉，真正的模板位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
-
     /** M38.2：布尔前缀是否为 false 字面量（MP 运行时语义——condition=false 整个子句不拼接）。 */
     private fun isFalseFlag(args: List<WrapperArg>, hasFlag: Boolean): Boolean {
         if (!hasFlag) return false
@@ -162,7 +165,6 @@ object LambdaUpdateConverter : WrapperConverter {
     private const val SET_INCR = "setIncrBy"
     private const val SET_DECR = "setDecrBy"
     private const val SET_IF_EXISTS = "setIfExists" // T-M21-09：MPJ 1.4.9+，「值存在才 set」→ 归一为 set
-    private const val LAST = "last"
 
     /** SET 类方法全集（set / setSql / setIncrBy / setDecrBy / setIfExists）。 */
     private val SET_METHODS = setOf(SET, SET_SQL, SET_INCR, SET_DECR, SET_IF_EXISTS)

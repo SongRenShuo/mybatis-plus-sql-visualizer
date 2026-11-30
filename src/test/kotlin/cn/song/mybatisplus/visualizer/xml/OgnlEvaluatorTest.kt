@@ -111,6 +111,9 @@ class OgnlEvaluatorTest {
             "count" to 3L,
             "flag" to false,
             "inner" to MockObject(mapOf("name" to "x")),
+            // T-GetterNamer：连续大写缩写的属性名（getURL() 应取 URL，不是 uRL）
+            "URL" to "http://x",
+            "ID" to 7L,
         ),
     )
     private val bindings = mapOf(
@@ -127,6 +130,16 @@ class OgnlEvaluatorTest {
         assertEquals(null, eval("_parameter.missing", bindings))
         assertTrue(truth("_parameter.count > 0", bindings))
         assertTrue(truth("_parameter.flag == false", bindings))
+    }
+
+    @Test
+    fun `连续大写缩写的getter按JavaBeans规则取属性`() {
+        // T-GetterNamer：getURL() ≡ URL（不是 uRL），getID() ≡ ID（不是 iD）
+        assertEquals("http://x", eval("_parameter.getURL()", bindings))
+        assertEquals("http://x", eval("_parameter.URL", bindings))
+        assertEquals(7L, eval("_parameter.getID()", bindings))
+        // rootPaths 的属性名推断同规则（_parameter.getURL() 登记为 _parameter.URL）
+        assertEquals(setOf("_parameter.URL"), OgnlEvaluator.rootPaths("_parameter.getURL()"))
     }
 
     @Test

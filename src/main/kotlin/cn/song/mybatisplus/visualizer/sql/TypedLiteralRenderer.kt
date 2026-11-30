@@ -143,8 +143,16 @@ object TypedLiteralRenderer {
      * Oracle/PG 标准语义反斜杠是普通字符，不动）。已知近似（登记）：会话开
      * `NO_BACKSLASH_ESCAPES` 时 MySQL 反斜杠本就字面，加倍会多出一层——静态判不了
      * sql_mode，按默认模式取「正确优先」。
+     *
+     * **已引号字面量原样透传（T-PreQuotedLiteral 口径延伸，2026-11-30 修）**：值本身已是
+     * 完整引号字面量（用户手工加了引号 / 粘贴 `'abc'`）时直接返回，不再转义 + 包引号。
+     * 不这么做的后果是引号翻倍（`'abc'` → `'''abc'''`）——旧路径 `ParameterReplacer.renderValue`
+     * 早已接入 [PreQuotedLiteral]，但 F-01 新增的本渲染器漏了这道，导致带 `TEXT` 签名时
+     * 翻倍重新长回来（`SqlPreviewPanelPreQuotedLiteralTest.testTEXT签名已引号输入原样渲染` 先红）。
+     * 判据复用 [PreQuotedLiteral.isComplete]（全链单一实现），不在此另写一套。
      */
     private fun renderText(v: String, dialectName: String?): String {
+        if (PreQuotedLiteral.isComplete(v)) return v.trim()
         val escaped = if (dialectName in MYSQL_FAMILY) {
             v.replace("\\", "\\\\").replace("'", "''")
         } else {

@@ -53,7 +53,7 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewPanel.Companion.DOLLAR_TOKEN
  * 幂等场景），不适用白名单，否则二次点击会被误拒。
  */
 
-internal fun SqlPreviewPanel.explainSql() {
+internal fun SqlPreviewPanel.explainSql(forceStructured: Boolean = false) {
     val proj = project ?: return
     val sql = nativeEditorDoc?.text?.takeIf { it.isNotBlank() }
         ?: editor?.document?.text?.takeIf { it.isNotBlank() } ?: return
@@ -112,6 +112,7 @@ internal fun SqlPreviewPanel.explainSql() {
     submitExplainOrStructured(
         proj, dialect, explainSql,
         executionDialectGateRequest(cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Intent.EXPLAIN),
+        forceStructured = forceStructured,
     )
 }
 
@@ -442,6 +443,11 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
     allowDataSourcePrompt: Boolean = true,
     /** T-DialectInferPollution W7：本链已自动重渲染过一次（防闸门重提交循环）。 */
     rerendered: Boolean = false,
+    /**
+     * D273：用户本次显式点「查看计划树」——仅本条链把开关当开启，**不写设置项**。
+     * 与 [allowDataSourcePrompt] 独立：前者控制「是否弹源选择器」，本条控制「通道判定是否跳过开关」。
+     */
+    forceStructured: Boolean = false,
 ) {
     val settings = PluginSettings.getInstance().state
     val boundDs = explainBoundDsForTest?.invoke() ?: runCatching {
@@ -498,6 +504,8 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
             // T-ObPanelAdvice（dev 侧，合并轮补回）：TEXT 档唯一放行例外——OceanBase 的
             // ASCII 计划树按表头门放行进结构化链；漏传即 OB TEXT 一律直送原生（面板测试钉）。
             dialectName = dialect.name,
+            // D273（master 侧，合并轮补回）：结果区「查看计划树」按钮的一次性强制。
+            forceStructured = forceStructured,
         )
     ) {
         cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel.Decision.DirectSilent -> {

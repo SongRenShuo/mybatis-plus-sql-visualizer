@@ -149,8 +149,13 @@ object SqlGenerator {
 
         // FROM 主表（可带别名）；T-M21-07：from(子查询主表) 形态 → FROM (子查询SQL) 外层别名
         // （主表实体表名不再直接出现——在子查询内部）
-        statement.fromSubQuery?.let { (subSql, outerAlias) ->
-            sb.append(nl).append("FROM (").append(subSql).append(") ").append(outerAlias)
+        statement.fromSubQuery?.let { from ->
+            // D291：FROM 子查询里的 `?` 按序登记来源（本段在任何条件之前渲染，登记顺序与文本一致）
+            from.params.forEach { source ->
+                paramSink?.add(source)
+                hintSink?.add(ParamHint(quote = null))
+            }
+            sb.append(nl).append("FROM (").append(from.sql).append(") ").append(from.outerAlias)
         } ?: run {
             sb.append(nl).append("FROM ").append(renderTableName(statement.table.tableName, dialect))
             statement.tableAlias?.let { sb.append(" ").append(it) }
@@ -238,6 +243,8 @@ object SqlGenerator {
      * T-M21-08：UpdateJoinWrapper 联表更新形态——tableAlias 非空时 `UPDATE 表名 别名`，
      * joins 逐行渲染于 FROM 之后、SET 之前（复用 [renderJoin]）：
      * `UPDATE user t LEFT JOIN address t1 ON (t1.user_id = t.id) SET t.name = ?, t1.tel = ? WHERE ...`。
+     *
+     * D305：`limit` 尾段在语句末尾按 [renderUpdateLimit] 渲染（仅单表 + 方言支持 + 无 OFFSET）。
      */
     private fun generateUpdate(
         statement: UpdateStatement,
@@ -285,7 +292,33 @@ object SqlGenerator {
             }
             sb.append(nl).append(it)
         }
+        renderUpdateLimit(sb, nl, statement, dialect)
         return sb.toString()
+    }
+
+    /**
+     * D305：UPDATE 的 `LIMIT` 尾段渲染与形态守门。
+     *
+     * MySQL 的 `LIMIT` 只在**单表** UPDATE 上成立（`UPDATE t SET ... WHERE ... LIMIT n`）：
+     *  - 联表形态（[UpdateStatement.joins] 非空或 [UpdateStatement.tableAlias] 非空）——
+     *    `UPDATE ... JOIN ... LIMIT` 是非法语法，不渲染；
+     *  - OFFSET 形态——更新语句只有 `LIMIT row_count`，没有 `LIMIT offset, count`，不渲染；
+     *  - 方言不支持（[Dialect.supportsUpdateLimit]）——与 `DELETE ... LIMIT` 同策略静默省略
+     *    （不把 MySQL 语法拼进 Oracle 等产物）。
+     *
+     * 前两种「方言支持但语句形态不允许」的情况在 SQL 末尾追加注释留痕：预览里静默消失会让
+     * 用户以为改的就是全部命中行（写族少 limit 的危险方向是「改多了」）。
+     */
+    private fun renderUpdateLimit(sb: StringBuilder, nl: String, statement: UpdateStatement, dialect: Dialect) {
+        val limit = statement.limit ?: return
+        if (!dialect.supportsUpdateLimit) return
+        val singleTable = statement.joins.isEmpty() && statement.tableAlias == null
+        when {
+            singleTable && limit.offset == null -> sb.append(nl).append(dialect.renderLimit(limit))
+            statement.joins.isNotEmpty() -> sb.append(nl).append("/* 联表 UPDATE 不支持 LIMIT，未渲染 */")
+            statement.tableAlias != null -> sb.append(nl).append("/* 带表别名的 UPDATE 不渲染 LIMIT，未渲染 */")
+            else -> sb.append(nl).append("/* UPDATE 不支持 LIMIT offset, count，未渲染 */")
+        }
     }
 
     /**
@@ -320,6 +353,17 @@ object SqlGenerator {
             sb.append(nl).append(renderJoin(join, compact, paramSink, hintSink, enabledConditionIds, dialect))
         }
         appendWhere(sb, statement.conditions, nl, compact, paramSink, hintSink, enabledConditionIds, statement.table, dialect)
+        // D297：非 limit 尾缀（`last("AND version = 1")`）原样追加到 WHERE 之后——MP 的 DELETE 模板
+        // 同样拼 LAST_SQL_SEGMENT（AbstractMethod.java:249），此前删除族只留红字、尾缀整条不渲染
+        // （预览显示删得更多）。与 limit 互斥：末条 last 为 limit 形态时 rawTail 为 null。
+        statement.rawTail?.let {
+            // T-UpdateSetSqlConcat 同款：尾缀片段里的 `?` 按序登记来源（与文本顺序一致——WHERE 之后）
+            statement.rawTailParams.forEach { source ->
+                paramSink?.add(source)
+                hintSink?.add(ParamHint(quote = null))
+            }
+            sb.append(nl).append(it)
+        }
         statement.limit?.takeIf { dialect.supportsDeleteLimit }?.let { limit ->
             sb.append(nl).append(dialect.renderLimit(limit))
         }
