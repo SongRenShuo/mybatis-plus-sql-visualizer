@@ -213,6 +213,109 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // D309：perfWarnings 纳入「复制错误信息」可复制面
+    // ------------------------------------------------------------------
+
+    /** 第 9 步靶子形态：perf 行原文（与 PerfRulesBatch4.DialectQuoteMismatchRule 同一参数形态）。 */
+    private fun dialectQuotePerfWarning() = PerfWarning(
+        "dialect_quote_mismatch",
+        PerfSeverity.WARN,
+        "perf.dialect_quote_mismatch_ansi_quotes",
+        listOf("\"", "MySQL", "`"),
+    )
+
+    private fun dialectQuotePerfText(): String =
+        "⚠ " + MpSqlVisualizerBundle.message("perf.dialect_quote_mismatch_ansi_quotes", "\"", "MySQL", "`")
+
+    fun test只有警示时复制内容为警示全文() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(makeResult(warning = "boom 解析失败"))
+            waitForEdt()
+            assertTrue("只有警示时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertTrue("只有警示时复制应返回 true", panel.copyError())
+            assertEquals("复制内容应为警示全文（无 perf 时不得掺入分段）", "boom 解析失败", clipboard.text())
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test只有性能建议时复制错误按钮可见且复制原文() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            // 第 9 步形态：warning 为空、只有 perfWarnings
+            panel.showResult(makeResult(perfWarnings = listOf(dialectQuotePerfWarning())))
+            waitForEdt()
+            val errorCopy = panel.errorCopyButtonForTest()
+            assertNotNull("性能建议在场也应有复制按钮", errorCopy)
+            assertTrue("只有性能建议时按钮必须可见（D309 核心缺口）", errorCopy!!.isVisible)
+            assertTrue("只有性能建议时复制应返回 true", panel.copyError())
+            assertEquals(
+                "复制内容必须含屏幕上那条 perf 原文（与 perf 行同源：前缀 + 本地化文案）",
+                dialectQuotePerfText(),
+                clipboard.text(),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test警示与性能建议皆空时复制按钮隐藏且不复制() {
+        // T-ClipboardIso：内存剪贴板 + 哨兵，验证「不动剪贴板」
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val sentinel = "__d309_sentinel__"
+        clipboard.seedText(sentinel)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(makeResult())
+            waitForEdt()
+            assertFalse("两者皆空时按钮应隐藏", panel.errorCopyButtonForTest()!!.isVisible)
+            assertFalse("两者皆空时复制应返回 false", panel.copyError())
+            assertEquals("返回 false 时不得动剪贴板", sentinel, clipboard.text())
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test警示与性能建议并存时复制内容含两段且警示在前() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(
+                makeResult(
+                    warning = "boom 解析失败",
+                    perfWarnings = listOf(
+                        dialectQuotePerfWarning(),
+                        PerfWarning("order_by_without_limit", PerfSeverity.WARN, "perf.order_by_without_limit"),
+                    ),
+                ),
+            )
+            waitForEdt()
+            assertTrue("两者并存时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertTrue("两者并存时复制应返回 true", panel.copyError())
+            val copied = clipboard.text().orEmpty()
+            val warningIndex = copied.indexOf("boom 解析失败")
+            val perf1Index = copied.indexOf(dialectQuotePerfText())
+            val perf2Index = copied.indexOf("⚠ " + MpSqlVisualizerBundle.message("perf.order_by_without_limit"))
+            assertTrue("复制内容应含警示全文：$copied", warningIndex >= 0)
+            assertTrue("复制内容应含第一条 perf 原文：$copied", perf1Index >= 0)
+            assertTrue("复制内容应含第二条 perf 原文：$copied", perf2Index >= 0)
+            assertTrue("警示应排在性能建议之前：$copied", warningIndex < perf1Index && perf1Index < perf2Index)
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
     fun test更多菜单step_命中失败项安全返回FINAL_CHOICE() {
         val panel = newPanel()
         try {

@@ -2236,6 +2236,11 @@ internal fun SqlPreviewPanel.showEmptyClipboardHint() {
     lastMetaBudget = -1
     metaLabel.toolTipText = if (metaTooltipBase.isEmpty()) hint else "$hint\n$metaTooltipBase"
     metaLabel.foreground = JBColor.namedColor("ErrorForeground", JBColor.RED)
+    // D309 结论：这里**保持直写 true**，不改成 hasCopyableMessage()。本函数上一行已把
+    // currentWarning 置成提示文案——它是「警示槽的临时占用者」（toast 语义，下次 updateMeta 覆盖），
+    // 因此两种写法恒等价，改用判据只是多一层间接；且本提示与 perf 无因果关系，perf 段是否在场
+    // 不该成为本按钮出现的理由（真实理由是 alert 槽非空）。copyError() 此时会复制「提示 + 当前
+    // perf 段」——与屏幕一致（perf 行独立、不随提示清空），不存在「按钮出现但复制空」。
     errorCopyButton?.isVisible = true
     applyMetaTruncation()
 }

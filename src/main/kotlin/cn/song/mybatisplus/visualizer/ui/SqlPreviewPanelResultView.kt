@@ -926,8 +926,12 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     } else {
         JBUI.CurrentTheme.Label.foreground()
     }
-    // T-M25.3：错误复制按钮随警示可见
-    errorCopyButton?.isVisible = currentWarning != null
+    // T-M25.3：错误复制按钮随警示可见。
+    // D309：可见面扩到「渲染/解析警示 + 性能建议」两类——性能建议此前只有渲染没有出口
+    // （用户视角：屏幕上明明有一条 ⚠ 却拿不走）。判据抽成 [hasCopyableMessage]，与 copyError()
+    // 的复制内容同源；metaPerfSegments 在上面（buildPerfSegments 处）已按本轮 result 赋值，
+    // 故此处读到的不是上一轮的残留。
+    errorCopyButton?.isVisible = hasCopyableMessage()
     // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
     // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
     if (currentWarning != null) {
@@ -1114,10 +1118,36 @@ internal fun SqlPreviewPanel.localizeWarning(warning: PerfWarning): String {
 /**
  * T-M25.3：一键复制完整错误信息（用户实测：弹窗顶部 ⚠ 警示文本难以选中复制；
  * 复制内容为完整 warning——解析/渲染错误合并文本，非显示截断）。
+ *
+ * D309：性能建议纳入同一出口。此前 perf 行（[metaPerfSegments] → perfLabel）**只有渲染没有复制路径**，
+ * 用户想拿走屏幕上的那条建议只能手选 HTML 渲染的 label——粘出来带 `<font>` 标签残渣。现在复制文本
+ * 直接取 [metaPerfSegments]（＝与 perf 行同源的「⚠/ℹ 前缀 + [localizeWarning]」，不经宽度预算截断），
+ * 粘出来就是屏幕上那句话的原文；与可见性判据 [hasCopyableMessage] 同源，避免「按钮出现但复制空」。
+ *
+ * 分隔符用换行而非 perf 行可见的「；」：单条建议本身常含逗号与分号（如「标识符使用了 " 引用，
+ * {1} 方言默认不接受（其标识符引号是 {2}）。在 {1} 下，…；…，故该语句仍可能报语法错」），
+ * 继续用「；」会把多条黏成一句分不清边界的流水账；换行是复制给 issue/聊天/日志时的自然段落
+ * 边界，也与 warning 内部的既有分隔语言一致（日志链「执行报错 + 参数未还原」本身就是 "\n" 拼接）。
+ * 顺序：警示在前（真降级/报错更紧急），性能建议按 perf 行原顺序随后。
+ * 无警示也无性能建议时返回 false（不闪对号、不动剪贴板）。
  */
 
 internal fun SqlPreviewPanel.copyError(): Boolean {
-    val warning = currentWarning ?: return false
-    UiTextClipboard.copy(warning)
+    val lines = ArrayList<String>(1 + metaPerfSegments.size)
+    currentWarning?.let { lines += it }
+    metaPerfSegments.forEach { lines += it.text }
+    if (lines.isEmpty()) return false
+    UiTextClipboard.copy(lines.joinToString("\n"))
     return true
 }
+
+/**
+ * D309：可复制面判据——渲染/解析警示（[currentWarning]）或性能建议（[metaPerfSegments]）任一在场。
+ *
+ * 抽成单一函数是为了让**可见性**与 [copyError] 的**复制内容**同源：只放宽可见性而不改复制内容，
+ * 就会出现「按钮出现、点了复制出 null」的半截修法（用户点了等于没反应）。
+ * 调用点必须在 `metaPerfSegments` 按本轮结果赋值之后求值（[updateMeta] 内的既有顺序已满足）。
+ */
+
+internal fun SqlPreviewPanel.hasCopyableMessage(): Boolean =
+    currentWarning != null || metaPerfSegments.isNotEmpty()
