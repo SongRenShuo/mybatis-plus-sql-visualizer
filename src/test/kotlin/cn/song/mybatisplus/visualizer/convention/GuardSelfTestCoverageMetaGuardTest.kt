@@ -1597,6 +1597,243 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "自证=索引令牌必被点名 / 真机两级形态必被点名 / compute 预解析不误报 /" +
                     "命名实参形态同样覆盖 / KDoc 提及不误报 / 入口登记腐烂必点名。",
             ),
+            // ---- 批次 K3：LESSONS 八条源码扫描型守卫（2026-11-30） ----
+            GuardEntry(
+                "convention/OptionalDependencyThrowableGuardTest.kt",
+                listOf(
+                    DecisionFn("swallowedLinkageViolations", FnKind.VIOLATIONS),
+                    DecisionFn("throwableCatchCount", FnKind.VIOLATIONS),
+                    DecisionFn("optionalDependencyFiles", FnKind.SITES),
+                ),
+                "L7 守卫：可选依赖的类加载边界上兜底必须 `catch (…: Throwable)`——可选插件缺席时抛的是 " +
+                    "NoClassDefFoundError（LinkageError，不是 Exception），`catch (e: Exception)` 接不住，" +
+                    "功能以「没反应」的形式静默坏掉（T-JRebelPremainCrash：三层兜底产物都在仍 FATAL）。" +
+                    "扫描面与可选包清单都从描述文件反推（plugin.xml 的 optional depends），不手抄。" +
+                    "判据两条：try 体直接引用可选依赖包 / try 体调用同文件里会触达可选包的一级助手；" +
+                    "catch 体里有 `throw`（不吞）的不在面内。自证=直接触达必红 / 门面→助手两级必红 / " +
+                    "Throwable 兜底与 rethrow 与不触达三段不误报。",
+            ),
+            GuardEntry(
+                "convention/ExecFailureCauseCarrierGuardTest.kt",
+                listOf(
+                    DecisionFn("sharedFieldCarrierViolations", FnKind.VIOLATIONS),
+                    DecisionFn("carrierCodecCallSites", FnKind.SITES),
+                    DecisionFn("sharedFieldDeclarations", FnKind.SITES),
+                ),
+                "L40 守卫：一次性元数据（失败成因）必须随载体走，不能只挂在共享可变字段上。" +
+                    "字段表=执行失败通道那两个共享字段（lastTempFileFailure / lastTempFileHintRecord）；" +
+                    "判据四条：① 写点的右值必须编码成因（withExecHint(…) / TempFileHintRecord(…) 或 null）；" +
+                    "② 只有失败现场入口（createTempPsiFile）与 *ForTest 能写；③ 读方不清空（由②机械保证）；" +
+                    "④ 编解码两端在声明文件之外都有人用。证据＝T-ExecPsiGate F3→F8 五轮同一病根犯四次" +
+                    "（预热入口清空 / 并发覆盖 / 读一次就清）。自证=裸串写入必红 / 预热链清空必红 / " +
+                    "读方清空必红 / 编码写入与测试触点复位不误报。",
+            ),
+            GuardEntry(
+                "convention/PreviewBannerRerenderGuardTest.kt",
+                listOf(
+                    DecisionFn("rerenderBranchViolations", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "backfilledRiskViolations",
+                        FnKind.VIOLATIONS,
+                        "判据 2 的子内核（风险判据是否取了回填后产物），由 rerenderBranchViolations 在每个" +
+                            "分支上转发调用——自证语料打的是转发它的那个内核（合成的回填形态必红、合规形态不报）",
+                        via = listOf("rerenderBranchViolations"),
+                    ),
+                    DecisionFn("bannerRefreshCallSites", FnKind.SITES),
+                    DecisionFn("renderBranches", FnKind.SITES),
+                ),
+                "L49 守卫：横幅/告警必须在**重渲染**路径内重算，且风险判据取**未回填**产物。" +
+                    "扫描面=`SqlPreviewPanel.renderSql()` 的 when 顶层分支（按深度 0 的 `->` 切分）；" +
+                    "判据=① 分支里改了 updateMeta 消费的呈现态（xmlErrors / ibatisRenderWarnings / " +
+                    "writeRiskWarning）就必须调 updateMeta；② fullTableWriteRisk(…) 的实参不得是同一函数里" +
+                    "喂给 showSql(…) 的那份（回填后的）文本。证据＝2026-11-12 真机两症状同因（横幅停在上一轮/" +
+                    "全表 DELETE 无风险提示）。自证=漏 updateMeta 必红 / 回填产物判风险必红 / 批量分支不误报。",
+            ),
+            GuardEntry(
+                "convention/TextScanDomainParityGuardTest.kt",
+                listOf(
+                    DecisionFn("scanDomainViolations", FnKind.VIOLATIONS),
+                    DecisionFn("fragmentFedCallSites", FnKind.SITES),
+                    DecisionFn("bypassCallSites", FnKind.SITES),
+                ),
+                "L73 守卫：文本扫描旁路必须随内容来源扩域（渲染域 == 扫描域）。登记表=resolveStaticFields" +
+                    "（静态常量注入表）；判据=调用点所在函数手里已有跨命名空间片段（crossNamespace/fragments）" +
+                    "时，喂给旁路的实参必须含 fragments，否则片段内的写法会漏出注入表（真机差分形态：同一条语句" +
+                    "本地写法生效、片段里的同样写法求值为空）。单文本重载在无片段来源的函数里调用合法、不设要求" +
+                    "（L126：不把合法调用逼成加豁免）。自证=有片段只喂整文件必红 / 双源不误报 / " +
+                    "无片段来源的单源调用不误报。",
+            ),
+            GuardEntry(
+                "convention/IdentityNamespaceAnchorGuardTest.kt",
+                listOf(
+                    DecisionFn("toleranceSuffixViolations", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "suffixHits",
+                        FnKind.SITES,
+                        "命中点提取器（`路径#被禁形态文本` → 命中清单），基线判定与反腐烂共用同一份读数——" +
+                            "自证语料打的是转发它的那两个内核（基线放行 / 超限必红 / 修掉必红 / 空理由必红）",
+                        via = listOf("toleranceSuffixViolations"),
+                    ),
+                    DecisionFn("exactIdentityComparisons", FnKind.VIOLATIONS),
+                    DecisionFn("identityFiles", FnKind.SITES),
+                ),
+                "L79 守卫：身份判定必须锚定声明的命名空间，禁容错尾缀。扫描面=出现身份词" +
+                    "（statementId/refid/namespace）的文件，且用**剥注释保留字符串**的文本（被禁形态写在字面量里，" +
+                    "涂白后规则会空转）；被禁形态=endsWith(\".\$xxx\") / endsWith(\".\" + x) / removeSuffix(\".\$xxx\")。" +
+                    "证据＝T-IbatisXmlArrowNamespace（User.xml 的 selectById 跳到 OdLogistics60233DaoImpl）；" +
+                    "精确扩展名判定（.class/.jar）不在被禁形态里。落地时刻真实树有 4 处既有红，按「既有红如实" +
+                    "登记、不改 src/main 凑绿」口径落 IDENTITY_SUFFIX_BASELINE（按处数、只许收缩，两方向反腐烂）。" +
+                    "自证=插值与拼接尾缀各必红 / 精确比较与扩展名判定不误报 / 基线放行 / 超限必红 / 修掉必红 / " +
+                    "空理由必红。",
+            ),
+            GuardEntry(
+                "convention/PlatformRecomputeCacheEvictionGuardTest.kt",
+                listOf(
+                    DecisionFn("recomputeEvictionViolations", FnKind.VIOLATIONS),
+                    DecisionFn("recomputeSites", FnKind.SITES),
+                ),
+                "L89 守卫：平台「重算」类 API 往往复用旧结果——请求 requestUpdate 必须同时摘 provider 缓存。" +
+                    "判据三条：① 体内出现 requestUpdate 的函数必须出现 invalidateReflectionProviders；" +
+                    "② 摘缓存必须在体内最后一处 .invoke( 之前（先摘再算）；③ 入口查找要容忍「方法不在」" +
+                    "（253/262 无该入口，属版本差异）。证据＝D239 真机 tools/list 恒 1 个、补摘缓存后稳定 165/11。" +
+                    "用剥注释保留字符串的文本（API 名是反射字面量）。自证=不摘缓存必红 / 顺序倒置必红 / " +
+                    "不容忍缺方法必红 / 完整形态不误报。",
+            ),
+            GuardEntry(
+                "convention/WrapperFactoryRoleNarrowingGuardTest.kt",
+                listOf(
+                    DecisionFn("roleNarrowingViolations", FnKind.VIOLATIONS),
+                    DecisionFn("roleNarrowingMarkers", FnKind.VIOLATIONS),
+                ),
+                "L116 守卫：放宽「找链起点」的候选必须同步收窄候选角色。扫描面=psi/WrapperLocator.kt；" +
+                    "判据=① isWrapperReturningToolCall 必须含四段名字白名单（条件/联表/MPJ 结构/终结点）；" +
+                    "② 必须有用 qualifier 静态类型判链延续；③ call.type 的结构判定必须排在 qualifier 之后；" +
+                    "④ findWrapperFactoryCall 自己不得看返回类型/detectWrapperTypeDeep（绕过收窄）。" +
+                    "证据＝D264 集成 `ChainWrappers.lambdaQueryChain(m).eq(...).one()` 的 WHERE 整条消失。" +
+                    "自证=缺一段白名单必红 / 顺序倒置必红 / 入口绕过必红 / 完整形态不误报。",
+            ),
+            GuardEntry(
+                "convention/OrmNamingStrategyDomainGuardTest.kt",
+                listOf(
+                    DecisionFn("mpCaliberSites", FnKind.VIOLATIONS),
+                    DecisionFn("staleBaselineSites", FnKind.VIOLATIONS),
+                    DecisionFn("hibernateCaliberSites", FnKind.SITES),
+                    // 扫描面准入谓词（converter/jpa 与 psi/jpa 两个目录）。此前以 HELPER + via 豁免登记，
+                    // 2026-11-30 起它的自证语料已经写在 `自证_JPA域借用MP口径必被点名而MP域与枢纽转换器不误报`
+                    // 里（判据 3：豁免必须随语料补齐而删除），故按普通 HELPER 逐条登记。
+                    DecisionFn("isJpaDomainPath", FnKind.HELPER),
+                ),
+                "L123 守卫：跨 ORM 域借用命名策略——JPA 域不得用 MP 口径 toSnakeCase（`URL → u_r_l` 是 " +
+                    "MyBatis-Plus camelToUnderline），必须用 hibernateSnakeCase（`URL → url`）。" +
+                    "落地时刻真实树有 2 处既有红（psi/jpa/JpaEntityResolver.kt 的表名推断与 unknown 兜底），" +
+                    "按「既有红如实登记、不改 src/main 凑绿」口径落 KNOWN_MP_CALIBER_SITES 基线，主用例做双向等值" +
+                    "（多一处必红、少一处即核销也必红）。自证=JPA 域 MP 口径必被点名 / MP 域与命名策略本体不误报 / " +
+                    "基线反腐烂两方向。",
+            ),
+            GuardEntry(
+                "convention/BuildScriptEnvCheckPhaseGuardTest.kt",
+                listOf(DecisionFn("configTimeEnvCheckViolations", FnKind.VIOLATIONS)),
+                "L94 守卫：构建脚本的「环境硬校验」不得写在任务配置期——IDE Gradle 同步会遍历全部任务触发" +
+                    "惰性创建，任一任务配置期抛异常即整树同步失败（runIde 沙盒与全部 Gradle 驱动能力不可用）。" +
+                    "判据四条：① 硬失败语句不在执行期 lambda / 不在脚本 `fun` 体内；② ±6 行内有环境/产物探测令牌；" +
+                    "③ ±12 行内没有命令行任务名门控；④ ±12 行内没有显式 `-P` 属性门控。门控窗口在**保留字符串**" +
+                    "的文本上判（属性名就在字符串里，涂白文本上 `\"[^\"]+\"` 永不匹配 → 每一处 -P 门控都被误判）。" +
+                    "自证=配置期 `?: error(...)` 必红 / doFirst 内不报 / 任务名门控不报 / -P 门控不报 / " +
+                    "elvis 默认值不报 / fun 体内不报。",
+            ),
+            GuardEntry(
+                "convention/CallbackConsumptionWiringGuardTest.kt",
+                listOf(
+                    DecisionFn("unwiredExecutionEntryCallSites", FnKind.SITES),
+                    DecisionFn("rawErrorSinkWiringViolations", FnKind.VIOLATIONS),
+                ),
+                "L64 守卫：执行入口的每一个调用点都必须把 onError 接上统一失败处理器——漏接的那条路径出错时" +
+                    "面板停在旧结果、错误无处可去（真机表现为「点了没反应」）。判据分两层：站点提取器列出执行入口" +
+                    "的全部调用点，违规内核只对「既没传 onError、也没走统一失败处理器」的站点报红。" +
+                    "自证=漏接 onError 必红 / 接裸错误口必红 / 合规接线不误报。",
+            ),
+            GuardEntry(
+                "convention/DelayedDispatchPsiReadGuardTest.kt",
+                listOf(DecisionFn("delayedDispatchPsiReadViolations", FnKind.VIOLATIONS)),
+                "L86 守卫：延迟派发体（invokeLater/queue/后台池）里读 PSI 必须自带读动作——派发体在别的线程/" +
+                    "另一拍执行，平台读权限不会自动跟过去，裸读会撞 `Read access is allowed from inside read-action`" +
+                    " 或读到失效元素。判据=派发体解析后，体内出现 PSI 读取形态却没有 ReadAction/runReadAction/" +
+                    "compute 包裹即报红。自证=缺读动作必红 / 合规包裹不误报。",
+            ),
+            GuardEntry(
+                "convention/JsonLoadabilityVerdictGuardTest.kt",
+                listOf(
+                    DecisionFn("looseParseVerdictViolations", FnKind.VIOLATIONS),
+                    DecisionFn("untypedLoadabilityVerdictViolations", FnKind.VIOLATIONS),
+                ),
+                "L61 守卫：「平台能否加载这份状态」不许拿宽松解析器的成败当判据——`Json.parseToJsonElement` 放过" +
+                    "裸值（`{\"k\": 8d6c2a1b}`），平台走的 `Map<String, String>` 严格解码却抛 JsonDecodingException，" +
+                    "判据不一致的后果是自愈逻辑永远不触发（真机损坏形态被判成健康）。两条内核：① " +
+                    "`runCatching { … parseToJsonElement … }.成败` 且体内无按平台类型的校验令牌；② 函数粒度兜底" +
+                    "（名字即「可加载」的判定函数用了宽松解析器却没有类型校验）。自证=反例逐字形态必红 / " +
+                    "解析+类型校验不误报 / 中间结果不误报 / 函数粒度独立生效。",
+            ),
+            GuardEntry(
+                "convention/MechanismReplacementParallelSweepGuardTest.kt",
+                listOf(
+                    DecisionFn("legacyMechanismSweepViolations", FnKind.VIOLATIONS),
+                    DecisionFn("singleSlotTtlFingerprintViolations", FnKind.VIOLATIONS),
+                ),
+                "L70/L71 守卫：老机制被替换后不得留下同形态的平行实现（全扫 + 吞取消），也不得留下单槽 TTL " +
+                    "指纹这类「换汤不换药」的旧写法——两套实现并存时读数由谁赢取决于调用序，真机表现为" +
+                    "「改了没生效」。两条内核各管一族形态，另有既有老形态的豁免表（带理由 + 迁移后自动腐烂）。" +
+                    "自证=全扫加吞取消必红 / 单一形态不误报 / 老形态豁免必须带理由且迁移后腐烂。",
+            ),
+            GuardEntry(
+                "convention/PlatformImplNameAnchorGuardTest.kt",
+                listOf(
+                    DecisionFn("platformImplChainSites", FnKind.SITES),
+                    DecisionFn("strayPlatformImplNameViolations", FnKind.VIOLATIONS),
+                ),
+                "L31 守卫：平台实现类名只允许出现在候选链声明文件里——探「平台有没有某能力」锚实现类名，" +
+                    "平台一次搬家就静默落空，而用户看到的是「IDEA 版本不够」（真机：MCP 设置页搬进新 content " +
+                    "module 并换包名）。内核①列出候选链声明点（元素为平台实现类 FQN）；内核②只在**字符串字面量**" +
+                    "里找链外重复（import 与静态引用是编译期契约，平台搬动时编译就红，不是本条的失败形态）。" +
+                    "自证=候选链被认出 / 链外写字面量必被点名 / import 与类型位置不误报 / 业务 FQN 清单不进面 / " +
+                    "注释提及不误报 / 豁免两道机械闸。",
+            ),
+            GuardEntry(
+                "convention/PremainEntryClassVersionGuardTest.kt",
+                listOf(DecisionFn("premainEntryVersionViolations", FnKind.VIOLATIONS)),
+                "L7/L57 守卫：premain 入口类与闸门常量必须被 agent jar 的字节钉住——agent 编译目标与插件侧" +
+                    "闸门常量不一致时，premain 在更老的 JVM 上加载即 `UnsupportedClassVersionError`，整个 agent " +
+                    "静默不生效（T-JRebelPremainCrash 同族）。判据=从 jar 读入口类的 major 版本，与插件侧声明的" +
+                    "闸门常量、构建脚本的编译目标三方对齐。自证=入口类与 major 不一致各必被点名 / 全对齐不报。",
+            ),
+            GuardEntry(
+                "convention/XmlTextDecodeSinkGuardTest.kt",
+                listOf(DecisionFn("rawXmlTextSinkViolations", FnKind.VIOLATIONS)),
+                "L115 守卫：PSI `XmlText.text` 是**源文本**（实体原样），拿它生成 SQL 必须按 XML 规则解码——" +
+                    "真机 `<sql>` 片段预览里显示 `WHERE o.update_time &gt;= #{fromTime}`，执行必然语法错误。" +
+                    "判据=直取点（`(child as? XmlText)?.text` / `filterIsInstance<XmlText>()…text`）所在函数里必须" +
+                    "出现解码通道令牌（decodeXmlTextSegment( / directTextOf(）；不喂 SQL 的直取点走白名单（带理由 +" +
+                    "改走解码后自动腐烂）。`unwrapCdata` 刻意不算合规解码（只剥包裹不还原实体）。" +
+                    "自证=两种直取形态各必红 / 解码通道不误报 / 同文件另有解码不得放过本函数 / 白名单两道闸。",
+            ),
+            GuardEntry(
+                "convention/LessonsSourceScanSupport.kt",
+                listOf(
+                    DecisionFn(
+                        "fnSites",
+                        FnKind.HELPER,
+                        "共享夹具的源码解析工具（不是任何守卫的判定内核）：枚举函数声明与其体区间，" +
+                            "供各守卫的「这句话落在哪个函数里」判据使用。夹具自身没有 @Test，也不该有——" +
+                            "它的正确性由各守卫的自证用例反证（解析错一次，下游判据立刻报红：2026-11-30 " +
+                            "实测「扩展函数名字被认成接收者」「返回类型在 `{` 之前导致体只认到声明行」两种" +
+                            "缺陷各让 4 条守卫同时报红）。",
+                        via = listOf("sharedFieldCarrierViolations"),
+                    ),
+                ),
+                "共享夹具（非守卫类，按命名兜底面 `*Sites` 形状登记）：只做文本层的仓库定位、源码读取、" +
+                    "涂白注释与字符串、配平括号、枚举函数与调用点。登记目的是让「谁在用哪个夹具函数」" +
+                    "与夹具本身进入同一张表——它退化成空转时（认不出函数/认错体区间）下游判据会静默变空。" +
+                    "fnSites 的 via 指向直接消费它的判定内核 sharedFieldCarrierViolations（转发调用边真实存在）。",
+            ),
         )
     }
 }
