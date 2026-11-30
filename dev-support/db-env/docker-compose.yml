@@ -115,6 +115,14 @@ services:
     mem_limit: 1536m
     memswap_limit: 1536m
     shm_size: "2g"
+    # 2026-11-30：镜像默认 nofile 软限只有 1024，而引擎要按 max_files_per_process=40960 去要 fd，
+    # 11-24 因此耗尽 → 统计线程死循环把日志刷到 7.9G、postmaster 不再 accept（SQL 全挂）。
+    # 这里把软/硬限都抬到 524288；重建容器时这两行必须保留，否则 fd 修复（entrypoint 里那处）
+    # 只是容器可写层，一重建就丢。详见 README §七。
+    ulimits:
+      nofile:
+        soft: 524288
+        hard: 524288
     ports:
       - "25432:5432"
     environment:
@@ -167,6 +175,12 @@ services:
     mem_limit: 1024m
     memswap_limit: 1024m
     shm_size: "1g"
+    # 2026-11-30：与 xc3-vastbase 同款 fd 事故（这台直接 PANIC 在 checkpoint 上，
+    # 引擎进程死了容器却因为 PID1 是 tail -f /dev/null 一直 Up 了 6 天）。见 README §七。
+    ulimits:
+      nofile:
+        soft: 524288
+        hard: 524288
     ports:
       - "25433:5432"
     environment:

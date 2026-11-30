@@ -119,3 +119,55 @@ compose 只解决「容器怎么起」。下面这些必须按 skill 的对应�
 | `dev-support/svbackup/` | 备份体系（采集/上传/恢复），与实例重建是两件事 |
 | `.local/db-env-instances.tsv` | 实例索引（无凭据）：回答「该有哪些实例」 |
 | `.local/test-databases.md` | 凭据台账：回答「口令是什么」 |
+
+## 七、Vastbase 两台：fd 上限与看护（2026-11-30 事故修复）
+
+**事故现象**：A 模式（`xc3-vastbase`，25432）容器 Up、端口可连，但任何 SQL 30 秒无响应；B 模式
+（`xc3-vastbase-b`，25433）容器 Up，但**引擎进程根本不存在**（连接被拒）。两台都是「容器活着、库死了」。
+
+**根因（同源，与内存无关）**：镜像默认 `nofile` 软限 **1024**，而引擎按 `max_files_per_process = 1000`
+（内置默认）去要 fd；`entrypoint.sh` 里想抬到 1000000 又必然失败（超过硬限 524288，日志里
+`ulimit: open files: cannot modify limit: Operation not permitted`）。11-24 起 fd 耗尽：
+
+- A：统计采集线程 `out of file descriptors: ... release and retry` 每秒上百行死循环，把
+  `pg_log/postgresql-2026-11-24_000000.log` 刷到 **7.9 GB**，postmaster 不再 `comm_accept()`
+  → TCP 握手成功但 SQL 不响应（活锁）。
+- B：checkpoint 在 `pg_logical/replorigin_checkpoint.tmp` 上 **PANIC** 退出（`Too many open files`），
+  PID1 是 `bash entrypoint.sh` 末尾的 `tail -f /dev/null`，**引擎死了容器照样 Up**，6 天没人发现。
+
+证伪内存说：`docker inspect` 两台 `OOMKilled=false`、cgroup `memory.events` 的 `oom_kill 0`、宿主 dmesg
+无 OOM；实际占用 A 519MiB/1.5GiB、B 517MiB/1GiB。
+
+**已落的三处修复**（本 compose 文件已同步前两处）：
+
+| 落点 | 内容 | 持久性 |
+|---|---|---|
+| `postgresql.conf`（bind mount `/opt/xc3-vastbase{,-b}/data/`） | `max_files_per_process = 40960`（原内置默认 1000） | 重启与**重建都保留** |
+| 本 compose 的 `ulimits.nofile` | soft/hard 都 524288 | 重建时由 compose 生效 |
+| 容器内 `/entrypoint.sh`（=`/opt/script/entrypoint.sh` 软链） | `ulimit -n 1000000` → `ulimit -n "$(ulimit -Hn)"`；`gs_ctl start` 后追加 `nohup bash /home/omm/vbdata/watchdog.sh &` | **仅容器可写层**，`docker rm` 重建会丢 |
+
+**看护脚本** `watchdog.sh`（bind mount 在 `/opt/xc3-vastbase{,-b}/watchdog.sh`，容器内
+`/home/omm/vbdata/watchdog.sh`）：60 秒一轮，引擎进程不在就 `gs_ctl start`；再 `vsql "select 1"`
+（20 秒超时）探活，连续 3 次失败就 `gs_ctl stop -m immediate` + `start`（治 A 那种「进程在但挂死」）。
+实测 `kill -9` 引擎后 **55 秒内自动拉回**，崩溃恢复 4 秒。
+
+**重建容器时的清单**（谁重建谁照做，否则 fd 事故复发）：
+
+1. 用本 compose（`ulimits` 已在），别用裸 `docker run`；若必须裸跑，带
+   `--ulimit nofile=524288:524288`；
+2. 重建后确认 `postgresql.conf` 里 `max_files_per_process = 40960` 还在（bind mount，正常会在）；
+3. 重启看护：`docker exec -d xc3-vastbase bash -lc 'nohup bash /home/omm/vbdata/watchdog.sh >> /home/omm/vbdata/log/watchdog.out 2>&1 &'`
+   （B 同理）；
+4. 验证：`docker exec ... vsql -U xc3 -d xc3_test -c "show max_files_per_process"` 应为 40960；
+   `ps` 里应有 `watchdog.sh`；跑一次「临时表 3 行 + `UPDATE/DELETE ... LIMIT 1`」的语义探针。
+
+**排障提示**：`docker restart` 不会把 SIGTERM 传给引擎，引擎是被 SIGKILL 后靠崩溃恢复起来的
+（`gs_ctl` 日志里没有 `gs_ctl stopped` 行）——看到这个别误以为是干净关机。
+
+**遗留未动（需拍板）**：容器内存上限（A 1.5GiB / B 1GiB）与引擎 `max_process_memory` 默认 12GB 不匹配，
+现在靠实际用量低没出事，但理论上一次大查询就会撞墙。二选一：把容器上限提到 A 2GiB / B 1.5GiB
+（`docker update --memory`，不动引擎参数），或下调 `shared_buffers` 256→128、`cstore_buffers` 512→128、
+`max_process_memory` 12GB→1GB。**未动**，因为它会改引擎行为，需要人工确认。
+
+A 那台 7.9G 的日志 `pg_log/postgresql-2026-11-24_000000.log` 留在盘上作证据（已确认无人写入，磁盘余 113G），
+确认不需要后可删。
