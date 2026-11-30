@@ -71,19 +71,13 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
     // T-MergeFollowup-01：master T-PreviewTopOverlap 重构按钮行时把 dev 的 add 行删掉而注释残留，
     // explainSql() 全树零调用（合并语义丢失无冲突标记实锤）——补回，保持内联高频位（对齐 M37M38 文档 §2.3）。
     add(smallButton(MpSqlVisualizerBundle.message("panel.explain")) { explainSql() })
-    // D273（2026-11-28）：结构化视图的**按需入口**——与上面「执行计划」并列，只在本方言
-    // 确有结构化渲染面时出现（TABLE/JSON 两档，判据复用 ExplainPanelChannel.supportsStructuredFormat，
-    // 与「启用结构化并重试」的提示门同一份白名单，避免第二处硬编码）。
-    // 与「执行计划」的分工：那个走当前开关状态（默认直送原生控制台）；这个一次性强行走结构化，
-    // **不写任何设置项**——历史事故里「启用结构化并重试」把用户配置永久写成 true 后无从归因，
-    // 本条不得复制那个单向门。可见性由 updatePlanTreeButtonVisibility() 在方言/开关变化时刷新。
-    planTreeButton = smallButton(MpSqlVisualizerBundle.message("panel.explain.planTree")) {
-        explainSql(forceStructured = true)
-    }.apply {
-        toolTipText = MpSqlVisualizerBundle.message("panel.explain.planTree.tip")
-        isVisible = false // 初值隐藏，由 updatePlanTreeButtonVisibility() 按方言点亮
-    }
-    add(planTreeButton)
+    // D310（2026-11-30，用户原话「这个查看计划树按钮 移动到更多应该更合适吧」）：原 D273 的
+    // 「查看计划树」按钮已从本行移入「更多」折叠菜单（见 moreActions() 末项）。搬走的理由与
+    // D273 当初的定位一致：它与紧邻的「执行计划」是一对——后者走当前开关状态（高频、主路径），
+    // 前者是「这次换个看法」（低频、旁路），两者并排要用户在一排按钮里辨差别，正是按钮行拥挤的
+    // 来源。动作体一字未改（仍是 explainSql(forceStructured = true)），D273 红线不变。
+    // 相应地 updatePlanTreeButtonVisibility() 与 planTreeButton 字段一并删除：菜单项**常驻**，
+    // 不再有「按方言点亮」的可见性要刷新（理由见 moreActions() 末项注释）。
     // T-UiCoord F1（2026-09-21 用户要求）：回滚 SQL 折叠进「更多」——低频动作（只对
     // INSERT/UPDATE/DELETE 有意义）不再与格式化/刷新同列直显。**推翻** T-RollbackSql F3 与
     // T-MergeR2IntoMaster §3.2 的「一键直达 / 执行计划之后刷新之前」定案，改判依据见
@@ -94,10 +88,15 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
 }
 
 /**
- * 「更多」折叠菜单的四项低频动作（文案键沿用原工具栏按钮，执行体一字不差）。
+ * 「更多」折叠菜单的低频动作（文案键沿用原工具栏按钮，执行体一字不差）。
  *
- * T-UiCoord F1：回滚 SQL 置于**首位**——四项里它最常用，而折叠会降低可发现性，
+ * T-UiCoord F1：回滚 SQL 置于**首位**——十项里它最常用，而折叠会降低可发现性，
  * 首项是成本最低的补偿（对齐「菜单按使用频率排序」）。
+ *
+ * 当前十项（历史叠加：T-UiCoord F1 的三项 → O-91 导出可移植 SQL → R36 导出回放脚本 →
+ * R37 复制为 AI 上下文 → T-AiContextLegibility 含表列名出口 → R42 DML 影响面 →
+ * T-DialectGatePassDeadChain 换源常驻 → D310 查看计划树）。旧注释写的「四项」是
+ * T-UiCoord 时代的读数，早已过期。
  */
 
 internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = listOf(
@@ -119,6 +118,21 @@ internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = lis
         MpSqlVisualizerBundle.message("panel.aiContext.identifiers") to { copyAsAiContext(includeIdentifiers = true) },
         // R42（阶段二合并批）：DML 影响面预演——UPDATE/DELETE 执行前的只读 COUNT 试算
         MpSqlVisualizerBundle.message("panel.dmlImpact") to { estimateDmlImpact() },
+        // D310（2026-11-30）：D273 的「查看计划树」从主按钮行移到这里，**追加在末位**——
+        // 既有九项的顺序零扰动（守卫 SqlPreviewTopRowLayoutTest 钉着那九项的顺序），语义上也
+        // 与同族的「DML 影响面」相邻（都是一次性的只读旁路预演）。动作体一字未改。
+        //
+        // **常驻，不按方言过滤**（与 D273 原「只有支持的方言才点亮」是行为变更）：菜单项随方言
+        // 忽隐忽现比「点了给一个明确理由」更难理解——用户在一个 PG 预览里见过它，换个 Oracle
+        // 预览就找不到，只会怀疑是 bug。点击后走 explainSql(forceStructured = true) 内部既有的
+        // 降级链：`ExplainPanelChannel.decide()` 的格式白名单（TEXT/XML 档不硬解析）已经会回退，
+        // 并说明原因（`D273_强制也不能绕过不硬解析红线_*` 两例与 `D273_强制时*仍回退并给理由`
+        // 三例钉住这条）。
+        //
+        // 红线（D273，不能破）：动作体只读、**不写任何设置项**——不新增「记住用户选择」之类
+        // 的持久化。断言见 SqlPreviewTopRowLayoutTest 的
+        // `test更多菜单查看计划树_点击不写结构化渲染配置`。
+        MpSqlVisualizerBundle.message("panel.explain.planTree") to { explainSql(forceStructured = true) },
 )
 
 /**
@@ -774,23 +788,14 @@ internal fun SqlPreviewPanel.updateStmtTypeSwitch(result: PreviewResult) {
 }
 
 /**
- * D273（2026-11-28）：按当前渲染方言刷新「查看计划树」入口的可见性。
+ * D310（2026-11-30）：原 D273 的 `updatePlanTreeButtonVisibility()` 已**删除**，不保留空实现。
  *
- * 只在本方言**确有结构化渲染面**时点亮——判据复用
- * [cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel.supportsStructuredFormat]，
- * 与「启用结构化并重试」提示门同一份白名单（TABLE / JSON 两档），不另立第二处硬编码。
- * TEXT/XML 档（Oracle 二段式、SQL Server XML、DM、H2、SQLite、OceanBase）一律隐藏：
- * 结构化通道对这些格式本来就不做硬解析（红线），给按钮只会让用户点了没反应。
- *
- * 注意本函数**不看** `explainStructuredRender`——按钮存在的意义正是「开关关着也能按需看树」。
+ * 它存在的唯一职责是「按渲染方言点亮/隐藏那个直显按钮」；入口搬进「更多」菜单后，菜单项是
+ * 常驻的（不按方言过滤，理由见 [moreActions] 末项注释），没有任何可见性需要刷新。留一个空壳
+ * 函数只会成为「看起来还在管什么」的死代码诱饵——下次有人按它加过滤逻辑，菜单项就会重新
+ * 开始忽隐忽现。方言不支持时的出路是点击后的降级链（`ExplainPanelChannel.decide()` 的格式
+ * 白名单 + 三条回退理由），与 D273 原按钮「点了给理由」的收口口径一致。
  */
-internal fun SqlPreviewPanel.updatePlanTreeButtonVisibility(result: PreviewResult) {
-    val button = planTreeButton ?: return
-    val dialect = result.effectiveDialect
-    val format = dialect?.let { cn.song.mybatisplus.visualizer.sql.ExplainSupport.formatFor(it.name) }
-    button.isVisible = cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel
-        .supportsStructuredFormat(format)
-}
 
 /** T-PreviewStmtTypeScope D-3：档位标签（null = 默认 SELECT，即该链上没有被消费改判）。 */
 internal fun stmtTypeKindLabelOf(kind: ConsumptionKind?): String =
@@ -914,8 +919,9 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         stmtTypeCandidatesSection(result)
     // T-PreviewStmtTypeScope D-3：同步「预览目标」切换入口（多档可见，单档隐藏）
     updateStmtTypeSwitch(result)
-    // D273：「查看计划树」入口随之刷新（只在支持结构化渲染的方言上点亮）
-    updatePlanTreeButtonVisibility(result)
+    // D310：「查看计划树」自本条起是「更多」菜单的常驻项，方言支持与否由点击后的既有降级链
+    // 说明——不再有「按方言点亮/隐藏按钮」这道可见性要在这里刷新
+    // （原 D273 的 updatePlanTreeButtonVisibility() 已随入口迁移删除）。
     metaTooltipSuffix = dialectCapabilityTooltipSection(result)
     applyDialectStatusSegment()
     // T-StackBizFrame S3：线程名随快照一起喂弹层（标题展示；null 时标题退回纯「调用栈」）

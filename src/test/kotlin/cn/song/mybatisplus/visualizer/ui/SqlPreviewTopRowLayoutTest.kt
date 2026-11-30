@@ -175,8 +175,9 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                 assertFalse("低频按钮 $key($folded) 不应直显", folded in directTexts)
             }
             assertEquals(
-                "「更多」菜单应恰为 回滚 SQL/导入参数/差异对比/分享/导出可移植 SQL/导出回放脚本/复制为 AI 上下文/复制为 AI 上下文（含表列名）/DML 影响面 九项且顺序稳定" +
-                    "（T-UiCoord F1 起回滚 SQL 居首；O-91 增导出可移植 SQL；R36 增导出回放脚本；R37 增复制为 AI 上下文；T-AiContextLegibility 增含表列名出口；R42 增 DML 影响面）",
+                "「更多」菜单应恰为 回滚 SQL/换源/导入参数/差异对比/分享/导出可移植 SQL/导出回放脚本/复制为 AI 上下文/复制为 AI 上下文（含表列名）/DML 影响面/查看计划树 十项且顺序稳定" +
+                    "（T-UiCoord F1 起回滚 SQL 居首；O-91 增导出可移植 SQL；R36 增导出回放脚本；R37 增复制为 AI 上下文；T-AiContextLegibility 增含表列名出口；R42 增 DML 影响面；" +
+                    "T-DialectGatePassDeadChain 增换源常驻；D310 查看计划树移入更多并追加末位）",
                 listOf(
                     MpSqlVisualizerBundle.message("panel.rollbackSql"),
                     // T-DialectGatePassDeadChain：换源入口常驻（执行失败后状态行蓝字会被错误行顶掉）
@@ -189,13 +190,75 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                     MpSqlVisualizerBundle.message("panel.aiContext"),
                     MpSqlVisualizerBundle.message("panel.aiContext.identifiers"),
                     MpSqlVisualizerBundle.message("panel.dmlImpact"),
+                    // D310（2026-11-30）：D273 的直显按钮移入此处，追加在末位（既有九项顺序零扰动）
+                    MpSqlVisualizerBundle.message("panel.explain.planTree"),
                 ),
                 panel.moreActionsForTest(),
             )
+            // D310：归位断言——主按钮行不再有它，「更多」菜单里有它（上面十项断言已覆盖后者，
+            // 这里显式再钉一次：任一方向被静默回退都会红）。
+            val planTreeText = MpSqlVisualizerBundle.message("panel.explain.planTree")
+            assertFalse("主按钮行不应再直显「查看计划树」（D310 已移入「更多」）", planTreeText in directTexts)
+            assertTrue("「更多」菜单应含「查看计划树」（D310）", planTreeText in panel.moreActionsForTest())
         } finally {
             panel.clear()
             panel.dispose()
         }
+    }
+
+    /**
+     * D310（2026-11-30）红线守位：点「更多」里的「查看计划树」**不得写任何设置项**。
+     *
+     * 这是 D273 红线的面板层断言——r47 册实施记录里记着「未做面板层『点击不写配置』断言」，
+     * 入口从按钮搬进菜单时补上（否则红线只活在文档里）。动作体仍是
+     * `explainSql(forceStructured = true)`，`decide()` 只跳过开关档、绝不写
+     * `explainStructuredRender`。
+     *
+     * 构造：绑定一个 MySQL 目标数据源 + 声明 Database 插件可用，而预览 SQL 里仍有未回填 `?`
+     * → `decide()` 落在 `DirectFallback(UNFILLED_PARAMS)`（不执行、不弹源选择器），这是链上
+     * 最安静的一支；断言无论走哪一支，配置项都没被写成 true。弹层用动作体直调，不弹真实菜单。
+     */
+    fun test更多菜单查看计划树_点击不写结构化渲染配置() {
+        val panel = newPanel()
+        val settings = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state
+        val previous = settings.explainStructuredRender
+        try {
+            settings.explainStructuredRender = false
+            explainBoundDsForTest = { MySqlTarget() }
+            explainDatabaseAvailableForTest = { true }
+            // 兜底：万一落到「无数据源/无插件」分支去开错误对话框，吞掉（本用例不验对话框）
+            explainDialogSinkForTest = { }
+            val action = panel.moreActions()
+                .firstOrNull { it.first == MpSqlVisualizerBundle.message("panel.explain.planTree") }
+                ?.second
+            assertNotNull("「更多」菜单必须含「查看计划树」动作", action)
+            val generationBefore = panel.explainStructuredGeneration
+            action!!.invoke()
+            waitForEdt()
+            // 非空绿：代际只在真进入 EXPLAIN 提交链时递增（早退分支不增）——用它证明本用例
+            // 真的跑到了 decide/回退那一侧，而不是在「没有 SQL 文本」这类前置早退处空过。
+            assertTrue(
+                "动作必须真的进入 EXPLAIN 提交链（explainStructuredGeneration 应递增，实际 $generationBefore → ${panel.explainStructuredGeneration}）",
+                panel.explainStructuredGeneration > generationBefore,
+            )
+            assertFalse(
+                "点「查看计划树」不得把 explainStructuredRender 写成 true（D273 红线：不写任何设置项）",
+                settings.explainStructuredRender,
+            )
+        } finally {
+            explainBoundDsForTest = null
+            explainDatabaseAvailableForTest = null
+            explainDialogSinkForTest = null
+            settings.explainStructuredRender = previous
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /** D310 红线用例的绑定目标：URL 认得出 MySQL，避免落到「目标方言未知」的阻断分支。 */
+    class MySqlTarget {
+        @Suppress("unused")
+        fun getUrl(): String = "jdbc:mysql://localhost:3306/demo"
     }
 
     fun test警示时复制错误按钮直显不折叠() {

@@ -286,3 +286,55 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 第三档（可见性只认 warning）**只**红了 perf-only 那一例，而第 1/2 档各自红的正是对应的复制分支——三档
 互为交叉对照，「只改可见性不改复制内容」与「只改复制内容不放宽可见性」两种半截修法都被抓住。
 还原后复跑：`tests=13 failures=0 errors=0 skipped=0`。
+
+### D310（t-plantree-more）
+
+**分支 / 基线**：`t-plantree-more`，基线 `1fc877f11`。工作树 `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/.worktrees/t-plantree-more`。
+
+**改动文件**
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt` | `toolbar()` 删掉 `planTreeButton` 的 `add` 与其创建块；`moreActions()` 追加末位第十项 `panel.explain.planTree → explainSql(forceStructured = true)`，并更正过时的「四项」注释为当前十项清单；删除 `updatePlanTreeButtonVisibility()`（在原位置留 D310 说明块）；`updateMeta` 的调用点同步改为注释说明 |
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanel.kt` | 删除 `planTreeButton: JButton?` 字段及其 KDoc |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt` | 九项断言改十项（message 追加 D310 理由）；同用例内补两条归位断言（主按钮行不含 / 菜单含）；新增红线用例 `test更多菜单查看计划树_点击不写结构化渲染配置` + `MySqlTarget` 夹具 |
+| `CHANGELOG.md` | `[Unreleased] → Changed` 增一条 D310 用户可感说明（提交哈希 `2688f5797`） |
+
+**关键决定**
+
+1. **第十项放在末位**（DML 影响面之后）。理由：既有九项顺序零扰动（守卫钉着那九项顺序）；语义上与同族的「DML 影响面」相邻——都是一次性只读旁路预演。已写进 `moreActions()` 末项注释。
+2. **常驻、不按方言过滤**（与 D273 原「只有支持的方言才点亮」是**行为变更**）：菜单项忽隐忽现比「点了给理由」更难理解；方言不支持时由 `explainSql(forceStructured = true)` 内部 `ExplainPanelChannel.decide()` 的格式白名单回退并说明原因（`D273_强制也不能绕过不硬解析红线_TEXT/XML档仍直送`、`D273_强制时无数据源/无Database插件/未回填问号仍回退并给理由` 五例钉住）。断言复杂化也避免了。
+3. **`updatePlanTreeButtonVisibility()` 删除，不留空实现**：它的唯一职责是按方言点亮那个直显按钮；入口进菜单后常驻，没有可见性要刷新。留空壳会成为死代码诱饵（下次有人按它加过滤，菜单又开始忽隐忽现）。调用点（`updateMeta` 约 :918）一并删掉，只留一行注释说明去向。
+4. **红线**（D273 不变）：动作体仍 `explainSql(forceStructured = true)`，一字未改；未新增任何配置写入。
+
+**红线断言写法**（补 r47 册「未做面板层『点击不写配置』断言」）
+
+- 读的设置项：`PluginSettings.getInstance().state.explainStructuredRender`（默认 `false`，`PluginSettings.kt:636`；写入点只有 `PluginSettingsPanel` 显式勾选与 `enableStructuredExplainAndRetry` 的「启用并重试」动作）。
+- 构造：`newPanel()`（预览 SQL 含未回填 `?`）+ `explainBoundDsForTest = { MySqlTarget() }`（URL `jdbc:mysql`，方言 MySQL）+ `explainDatabaseAvailableForTest = { true }` → `decide()` 落 `DirectFallback(UNFILLED_PARAMS)`（不执行、不弹源选择器）。
+- 取动作体：`panel.moreActions().firstOrNull { it.first == planTreeText }?.second`，直调，**不弹真实弹层**（不调 `showMoreActionsPopup()`）。
+- 双断言：①`panel.explainStructuredGeneration` 递增（证明真的进了 EXPLAIN 提交链，不是前置早退空过 = 防空绿）；②`settings.explainStructuredRender` 仍为 `false`。
+
+**定向读数**
+
+- `./gradlew compileKotlin compileTestKotlin`：BUILD SUCCESSFUL（exit 0，无 error）。
+- `./gradlew test --tests "*SqlPreviewTopRowLayoutTest" --tests "*ExplainPanelChannelTest"`：
+  - `TEST-…ExplainPanelChannelTest.xml`：`tests="19" skipped="0" failures="0" errors="0"`
+  - `TEST-…SqlPreviewTopRowLayoutTest.xml`：`tests="10" skipped="0" failures="0" errors="0"`
+
+**反向验证（三组探针，均实测变红后还原）**
+
+| 探针 | 形态 | 读数 |
+| --- | --- | --- |
+| A | 摘掉 `moreActions()` 第十项 | `10 tests completed, 2 failed` —— `test直显按钮集合_高频保留低频折叠`（十项断言）与 `test更多菜单查看计划树_点击不写结构化渲染配置`（找不到动作）各红一条 |
+| B | `toolbar()` 加回 `add(planTreeButton)` 等价按钮 | `10 tests completed, 1 failed` —— `test直显按钮集合_高频保留低频折叠`，失败文案「主按钮行不应再直显「查看计划树」（D310 已移入「更多」）」 |
+| C | 动作体临时写 `explainStructuredRender = true` | `10 tests completed, 1 failed` —— `test更多菜单查看计划树_点击不写结构化渲染配置`，失败文案「点「查看计划树」不得把 explainStructuredRender 写成 true（D273 红线：不写任何设置项）」 |
+
+三组还原后最终重跑全绿（19 + 10，0 失败）。
+
+**行为变更声明**：原 D273 按钮「只有支持结构化渲染的方言才点亮」，现在「更多」菜单项**常驻**（所有方言都在场）；点击不支持结构化格式（Oracle / SQL Server 等 TEXT/XML 档）时按既有降级链回退原生控制台并给原因，不再是「按钮消失」。主按钮行少一个按钮。
+
+**未做 / 风险**
+
+- 未做 6 方言真机点验（MySQL/PG/Oracle/SQL Server/DM/openGauss 各点一次菜单项），与本轮同类只到代码 + 单测层；真机点验留给验收文档的 runIde 走查。
+- `docs/验收文档/20261128-2330-T-ExplainPlanTreeButton-…-验收文档.md` 里仍写着「按钮 / 按钮行」形态，本次未顺手改该文档（不在本车道 write_set）。
+- 全量交 CI（按仓纪律本地不跑 `testShards` / `verifyGate`）。
