@@ -126,7 +126,12 @@ gh workflow run build-plugin.yml --ref master -f mode=release
 gh workflow run build-plugin.yml --ref master -f mode=release -f notes={notes路径} -f marketplace_lite=true
 ```
 
-**分步派发时 `gh workflow run` 必须显式带 `--repo`（2026-11-30 踩到）**：本仓 `origin` 只有 Gitee remote，直接跑 `gh workflow run` 报 `none of the git remotes configured for this repository point to a known GitHub host`；只加 `GH_HOST=github.com` 还不够，会变成 `none of the git remotes ... correspond to the GH_HOST environment variable`。可用命令（token 读 `.local/github-token.json`，代理探测不通会自动回落直连）：
+**分步派发时 `gh workflow run` 的仓库推断（2026-11-30 踩到）**：`gh` 靠 git remote 推断 GitHub 仓库。本仓的 `origin` 是 Gitee；若工作树没有指向 GitHub 的 remote，直接跑 `gh workflow run` 报 `none of the git remotes configured for this repository point to a known GitHub host`，只加 `GH_HOST=github.com` 会变成 `none of the git remotes ... correspond to the GH_HOST environment variable`。两种解法：
+
+- 首选（2026-11-30 已配置）：本仓已加 `git remote add github https://github.com/SongRenShuo/mybatis-plus-sql-visualizer.git`，此时 `gh repo view`/`gh workflow run` 能自动推断，可省略 `--repo`。派发前用 `git remote -v | grep github` 确认该 remote 在场；全新工作树 / 克隆可能没有它。
+- 兜底（任何工作树都有效）：显式带 `--repo SongRenShuo/mybatis-plus-sql-visualizer`，不依赖 remote 配置。
+
+可用命令（token 读 `.local/github-token.json`，代理探测不通会自动回落直连）：
 ```
 export GH_HOST=github.com
 HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
@@ -134,6 +139,8 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
   --ref master -f mode=release -f notes={notes路径} -f marketplace_lite=true
 ```
 .stdout 直接给 run URL（末尾数字即 run_id），解析它别再 `sleep 15` + `gh run list` 碰运气。注意 `gh auth status` 显示的 `ghp_***` 是 hosts.yml 里的登录 token，与派发用的项目令牌是两回事，派发一律以 `GH_TOKEN=$(读 .local/github-token.json)` 为准。一条龙脚本 `Invoke-Gh` 已封装好这条路径。
+
+⚠️ 这个 `github` remote **只用于让 `gh` 推断仓库**，日常推送仍走 `push-all.ps1`；裸 `git push github` 会触发 Git Credential Manager 弹 GUI 抢焦点（AGENTS.md 第 10 条明令禁止）。
 
 内测一条龙（推荐）：
 ```
@@ -249,4 +256,4 @@ CI 侧的诚实结论（不减环节，只记录，不建议为了省时动）�
 
 发行 `2026.11.15-beta.1`：发行提交 `1c36c369c`（7 文件）；因 `2026.11.14` 基号已被正式版占用改用新基号 `2026.11.15`；范围 `2026.11.14..HEAD` 23 笔；tag 指向发行提交，双仓 master 与 tag 同指该提交；本地三道门禁全绿后 `mode=release`（带 `notes` + `marketplace_lite=true`）run 43659175871 14/14 全绿；GitHub Release 445715456（prerelease，附件 8,253,623 字节、sha256 `b511cd14…`）、Gitee 发行版 1310184（`--from-github`，`--verify-only` [3/3] Verified，逐字节一致）；本地 gates 包与 CI 包哈希不同，按护栏移出 `build/distributions/` 后续跑；落账提交 `a95c74231` 回填读数与构建记录行，Gitee 正文用 by-id PATCH 补该行（GitHub 正文已自带）。`update/update.json` 未动，由用户本人维护。本轮实证是历史读数，保留不改；后续判据实现已改为双轨（源码级 `check-change-notes.py` 在 tag 前、产物级 `inspect-plugin-zip.py` 由 CI 在 `:buildPlugin` 后跑），见 §2。
 
-**2026-11-30 v2026.11.30-beta.1（工作树不干净 + 环境 hash 占位，五个坑一次踩全）**：新基号 11.30 首轮内测；范围 `2026.11.27..HEAD` 214 笔，8 项用户可感增量（D273 计划树按钮 / D309 性能建议可复制 / D311 MPJ 默认别名 t / D284~D302 四家 ORM 留痕全族 / T-GetterNamer / D305 写语句 LIMIT / D308 openGauss DML LIMIT / D310 计划树移入更多）。工作树有他人残留改动（`.gitignore`、`.worktrees/`、未跟踪开发计划文档），一条龙脚本前置闸门会拦，改走手动分步；物料用临时 index 精确提交（7 文件），tag 前判据 C1~C9 PASS + 9/9 反向恰红；tag 与双仓推送走令牌通路，三端 ref 用对象比较判定一致（环境把同一提交展示成两个不同 hash，肉眼比对会误判）；`gh workflow run` 因本仓 remote 只有 Gitee 报 `no known GitHub host`，加 `--repo` 后才派发成功；run **46408341390** conclusion=success（16/16 全绿）；GitHub Release **463281377**（prerelease，8,628,213 字节，sha256 `5436f860dc…`）、Gitee 发行版 **1388253**（`--from-github`，`--verify-only` [3/3] Verified）；构建记录行在 dispatch 后回填进内测说明（Gitee 建版自带，省一次 PATCH）；落账提交 `bdd869378` 回填读数并补回空 `[Unreleased]` 承接段。五个坑已分别落进 §1（临时 index + reset）、§2（CHANGELOG 承接段）、§4（hash 对象比较）、§5（`gh --repo`）。`update/update.json` 未动。
+**2026-11-30 v2026.11.30-beta.1（工作树不干净 + 环境 hash 占位，五个坑一次踩全）**：新基号 11.30 首轮内测；范围 `2026.11.27..HEAD` 214 笔，8 项用户可感增量（D273 计划树按钮 / D309 性能建议可复制 / D311 MPJ 默认别名 t / D284~D302 四家 ORM 留痕全族 / T-GetterNamer / D305 写语句 LIMIT / D308 openGauss DML LIMIT / D310 计划树移入更多）。工作树有他人残留改动（`.gitignore`、`.worktrees/`、未跟踪开发计划文档），一条龙脚本前置闸门会拦，改走手动分步；物料用临时 index 精确提交（7 文件），tag 前判据 C1~C9 PASS + 9/9 反向恰红；tag 与双仓推送走令牌通路，三端 ref 用对象比较判定一致（环境把同一提交展示成两个不同 hash，肉眼比对会误判）；`gh workflow run` 因当时本仓只有 Gitee remote 报 `no known GitHub host`，加 `--repo` 后才派发成功（事后已按 §5 补上 `github` remote，今后克隆若带该 remote 可省略 `--repo`）；run **46408341390** conclusion=success（16/16 全绿）；GitHub Release **463281377**（prerelease，8,628,213 字节，sha256 `5436f860dc…`）、Gitee 发行版 **1388253**（`--from-github`，`--verify-only` [3/3] Verified）；构建记录行在 dispatch 后回填进内测说明（Gitee 建版自带，省一次 PATCH）；落账提交 `bdd869378` 回填读数并补回空 `[Unreleased]` 承接段。五个坑已分别落进 §1（临时 index + reset）、§2（CHANGELOG 承接段）、§4（hash 对象比较）、§5（`gh --repo`）。`update/update.json` 未动。
