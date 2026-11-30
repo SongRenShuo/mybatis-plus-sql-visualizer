@@ -41,6 +41,18 @@ when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流
 调它只会得到 `None`（于是被判「预览没出来」）。先用全屏帧确认面板形态；停靠态下按「主窗下半部」几何读取，
 或直接用 robot 找第二个 `EditorComponentImpl`（主编辑器是第一个、尺寸更大）。
 
+**2026-11-30 D309/D310/D311 真机走查又踩到的五条（都有读数，尤其第 1 条害人最深）**
+
+- **`nav.goto_text` 会命中 KDoc/注释里的同串，把光标落到错的方法上**：本轮用 `.selectAll(AddressDO.class)` 定位 `selectAllJoinedEntity`，但该方法**上方的 KDoc 逐字引用了期望 SQL 形态**，`Ctrl+F` 命中的是注释那处，结果读到的其实是隔壁 `selectAllFilteredColumns` 的预览（17 列）——差点被误判成 D311 引入的严重回归。**改用方法签名（KDoc 里没有方法名）或该方法体独有的片段**；定位后**必须核对状态栏行号/面包屑是目标方法**再触发预览。
+- **`Ctrl+G`（Go to Line:Column）是独立前台窗口，IME 切换要发两次**：`force_en_us(hwnd主窗)` 对它无效，`typewrite("227")` 被中文 IME 吞成预填值不动。正解＝打开对话框后再调一次 `force_en_us()`（**无参 = 当前前台窗口**），`Ctrl+A` 清空再输入。
+- **预览浮窗的鼠标合成点击对工具栏按钮常不生效，robot 才可靠**：点「复制错误信息」「更多」时 `pyautogui.click(x,y)` 反复无反应（首次点击似被聚焦吞），`robot.click_component("(//div[@class='JButton'])[N]")` 一次成功。robot 算出的屏幕中心比肉眼截图坐标低约 31px（含窗口装饰偏移），**以 robot 为准**。
+- **预览浮窗 `Esc` 关不掉**：必须点面板右上角 ×；**× 的 x 随面板宽度变化**（窄面板 ≈958，宽面板 ≈1035），点错就把点击落在浮窗上、后续全废。面板开合后先截图重量 × 位置。
+- **`parallel_tasks.py register` 会注销「同名**或同 sandbox**」的既有条目**：子代理按 `--sandbox default:mybatis-plus-sql-visualizer` 登记时，把主控正在跑的沙盒登记一并删了。派子代理跑测试要它用**独立 sandbox 名**，别复用主控正在跑的。
+
+**数清单类断言的文案要逐项数**：`moreActions()` 的项数注释曾从「九项」（实为 10，漏了「换源」）顺延成「十项」（实为 11）。`assertEquals(listOf(...), actual)` 的元素对得上就不会红，**只有 message 错**——所以这类「项数」文案必须照实际逐个数，别信上一版注释。
+
+**切项目级方言验证时**：写 `.idea/mp-sql-visualizer-project.xml`（`useProjectSettings=true`/`dialectAuto=false`/`dialect=Oracle`）**必须先正常退出 IDE 再写、再重启**——IDE 退出时会把内存态写回同一文件，运行中外部写入会被覆盖。
+
 ## 定位法优先级（禁手工换算坐标）
 
 **robot-server 组件树 > anchor 图像模板 > 像素带 > window_rect 几何**，任何路线都不落手工目测坐标：
