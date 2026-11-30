@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- **预览里的性能建议现在也能一键复制了（D309，`00f85ee20`）**：结果区那条性能建议（「标识符使用了 " 引用，MySQL 方言默认不接受…」「ORDER BY 无 LIMIT…」这一行）此前只有渲染没有出口——工具栏的「复制错误信息」只认渲染/解析警示，性能建议为空时按钮直接不出现，用户想拿走屏幕上那条 ⚠ 只能手选那一行，而它是 HTML 着色渲染的，粘出来带 `<font>` 标签残渣。现在这条建议也会点亮复制按钮，复制内容与屏幕上那句话一致（不经宽度预算截断）；只有警示或只有性能建议时按钮都出现，两者都在时先警示、再按顺序列性能建议，两样都没有才隐藏。清空预览后按钮照旧消失。
+
 - **openGauss / GaussDB 的 `DELETE ... LIMIT n` 与 `UPDATE ... LIMIT n` 现在会真的出现在预览里，执行前也不再误报「本方言不支持」（D308，`02cdd05ed`）**：这两条能力面此前都是「保守判无」——语法层真机早就证明 openGauss 接受 LIMIT，但语义（是否真的只删/改 n 行）没验证过，因为实例不是超管、`public` 下没有用户表，DML 全被权限拦。这次换**临时表**探针绕开权限卡点（建临时表只要 TEMP 权限）：3 行表执行 `DELETE ... LIMIT 1` 删 1 行余 2 行、`UPDATE ... LIMIT 1` 只改 1 行，openGauss 5.0.0 / GaussDB Kernel 503.1.0 / PanWeiDB A、B / Vastbase A、B 读数一致 → 两条能力面翻成支持。所以预览不再丢 LIMIT 尾段（丢尾段的方向是「预览比实际宽」，照预览复制会多删多改），能力矩阵里那句「本方言不支持 DELETE ... LIMIT」也不再出现。对照组：HighGo 6.0.1 与 KingBase V8 对 `UPDATE ... LIMIT` 都报 `syntax error at or near "LIMIT"`，保持判无——「PG 派生一律不支持」不能反推整个 openGauss 族；GoldenDB 仍无可用实例，按 MySQL 兼容族继承。
 - **`select(Address.class, s -> ...)` 不再把类名当列，谓词也不再被整段丢掉（D304，`bb567094a`）**：MyBatis-Plus 3.4.3.2+ 的 `QueryWrapper.select(Class, Predicate)`（以及 MyBatis-Plus-Join 同签名的旧接口）在真实代码里由两个特殊实参组成：类字面量决定取哪张表的列，lambda 是列的白/黑名单。本仓的解析层此前只给 `selectFilter` 配了这两条规则，`select` 没配，于是类字面量被当成一个普通字符串列名，预览出 `SELECT AddressEntity` 这种根本不存在的列，过滤谓词则无声消失——`select(Address.class, s -> !s.getColumn().equals("id"))` 的 SELECT 列表整段是错的。现在按实参形态认这两参（字符串列 `select("name")`、方法引用列 `select(Entity::getName)` 等写法不受影响），列集取传入实体并按谓词过滤；类解析不出（例如首参是运行期 `Class` 变量）时不再编造伪列，改为在面板点名这条 `select` 无法静态展开。已知残差：传入的是已 join 的关联表时，前缀仍用主表别名而非联表别名（与 `selectFilter` 同源，待后续统一）。
 
