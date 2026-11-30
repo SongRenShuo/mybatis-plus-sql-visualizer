@@ -505,3 +505,21 @@ UpdateJoinDeleteJoinConverterTest   13 / WrapperLocatorTest                   33
 
 **未做**：XML 档（SQL Server）与其余代表方言的降级文案未逐一验证——同一条 `moreActions()` 静态列表 + 同一 `decide()` 降级链，Oracle TEXT 档已覆盖该分支典型形态。
 
+### CI 红复盘（2026-11-30 推送后暴露并修复）
+
+**现象**：push master 后 `push-test.yml` 的 `test (1)(3)(5)` 三个分片红、`(2)(4)` 与 fast 全绿。本地 220 例定向当时全绿。
+
+**归属判定（关键，差点判错）**：先比对了 `b6119bc15` 与最新 head 的失败清单——**完全一致**，一度以为「既有红」。但 `b6119bc15` **已经包含 D309/D310/D311 的合并**，拿它当基线等于拿改动后比改动后。真正干净的基线是 `1fc877f11`（三件之前）：它的 test 分片**全部绿**（只有 `fast (2)` 红，那是另一处既有 flaky，本轮 run 已自愈）。⇒ **这 11 例是本轮引入**。
+
+**根因**：D311 把无显式别名的 join 别名从「实体类名首字母小写」改成 `t1/t2…`，这是一次**全仓语义变更**，但只翻新了 `converter/` 包下的测试，**漏了 `ui/` 包里的三个重度测试类**：
+
+| 测试类 | 失败例数 | 旧期望别名 |
+|---|---|---|
+| `SqlPreviewServiceLogicDeleteAndChainTest` | 7 | `orderItemEntity` |
+| `SqlPreviewServicePreviewTest` | 3 | `stationSchemeMerchantInfo` / `merchantEntity` / `stationInfoEntity` |
+| `SqlPreviewServiceOfficialApiTest` | 1 | `relEntity` |
+
+**为什么本地 220 例没抓到**：那批定向按「机制相关」挑的是 `converter/*` + `SqlPreviewTopRowLayoutTest` 等，`SqlPreviewService*` 这三个类走 PSI fixture 的重度路径、跑得慢，未被纳入。**教训：别名/列归属这类全局语义变更，不能用「机制相关类」圈定定向范围，必须全仓扫「期望 SQL 里含类名小写别名」的形态**（本轮用 `grep -rnE "JOIN [a-z_]+ [a-z][A-Za-z]*( ON|\.)"` 扫，其余命中全是显式别名如 `ua`/`m`/`d`，与 D311 无关）。
+
+**修复**：三文件期望的 join 别名改 `t1`（单 join 场景，序号从 1 起）。定向复跑 **61 例 0 失败**（18+21+22），随后推 CI 复核。
+

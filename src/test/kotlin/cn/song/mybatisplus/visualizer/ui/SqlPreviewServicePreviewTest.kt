@@ -177,7 +177,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.id AS device_id
             FROM device_info_entity t
-            LEFT JOIN station_scheme_merchant_info stationSchemeMerchantInfo ON t.station_id = stationSchemeMerchantInfo.scheme_id
+            LEFT JOIN station_scheme_merchant_info t1 ON t.station_id = t1.scheme_id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -222,7 +222,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.id AS deviceId, t.station_id AS stationId
             FROM device_info_entity t
-            LEFT JOIN station_info_entity stationInfoEntity ON t.station_id = stationInfoEntity.id
+            LEFT JOIN station_info_entity t1 ON t.station_id = t1.id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -337,7 +337,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.coupon_code, t.merchant_id
             FROM coupon_entity t
-            LEFT JOIN merchant_entity merchantEntity ON merchantEntity.id = t.merchant_id
+            LEFT JOIN merchant_entity t1 ON t1.id = t.merchant_id
             WHERE t.coupon_code = 'CODE1'
             """.trimIndent(),
             result!!.sql,
