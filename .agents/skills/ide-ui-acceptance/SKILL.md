@@ -34,6 +34,18 @@ when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流
 9. **「Trust and Open Project」对话框标题为空**，`EnumWindows` 按标题找不到，且会被别的窗口压在下层（截屏里看得见、点不到）。处置＝**按 rect 命中 HWND → `SetWindowPos(HWND_TOP)` → 再点**；直接按坐标点会落在压着它的那个窗口上（本轮两次空点）。
 10. **硬杀 IDE 会留下用户映射文件锁**：下一次 `prepareSandbox` 报 `Could not copy file … alpn-api-*.jar（请求的操作无法在使用用户映射区域打开的文件上执行）`＝`ERROR_USER_MAPPED_FILE`。处置＝连**卡住的 gradle wrapper 进程**一起杀，用 `Stop-Process -Id`（Git Bash 里写 `taskkill /PID` 会被 MSYS 把 `/PID` 转成路径而报「Invalid argument」）。
 
+**2026-11-30 补的五条实测坑（冒烟走查踩到，逐条都有读数）**
+
+- **全屏用 `ShowWindow(SW_MAXIMIZE)`，别用 `SW_RESTORE`**：`SW_RESTORE` 会把先前最大化的窗口**还原成普通态**（实测主窗从 `(-8,-8,1928,1040)` 变回 `(260,20,1660,1012)`），而 `bc_common.open_file` 的像素护栏按主窗几何算弹窗条带，窗口一变小护栏就判「弹窗没弹出」直接抛错。调 `bring_front` 一类函数时先看它用哪个常量。
+- **`Ctrl+G` 在这版 IDE 是模态对话框，Enter 未必提交**：输入行号后要再发一次 Enter（或点 OK）；提交成功的判据是**状态栏 `行:列`** 变化 + 面包屑出现目标方法名（截图确认），不是「回车了就算」。
+- **顺序：先点编辑器取焦，再 `Ctrl+G`**。反过来（跳完行再点编辑器）会把光标从目标行挪走，`Alt+Shift+Q` 于是弹「未在光标处找到可预览的 SQL 源」，而**预览面板还停在上一次的旧结果上**——极易被误读成「这次预览产出了旧 SQL」（本轮就这么误判过一轮）。
+- **读预览 SQL 别用 `bc_common.clipboard_get_text()`**：它把 `GlobalLock` 指针直接交给 `ctypes.wstring_at` 且不限长，实测抛 `OSError: access violation`。改用 `record/clipread.read_clip(maxlen=...)`（按 `GlobalSize` 截断）。另外点击读文本前先确认**点的是预览面板正文**：点偏到主编辑器时 `Ctrl+A/C` 拿到的是源码原文——本轮第 6 步就这样把 XML 原文当成了「预览输出」。
+- **同名文件会开错模块**：`Ctrl+Shift+N` 只打文件名，遇到仓内多份同名文件会打开**首个**（不一定是目标模块）。demo 仓 `UserMapper.xml` 就有三份（`mybatis-plus-demo` / `jdk16-demo` / `native-mybatis-demo`），实测开到了 `jdk16-demo` 那份。**要么给唯一文件名（如 `RoleMapper.xml`），要么搜索串带模块段路径**，并在打开后用窗口标题/面包屑核对模块名。
+
+**预览面板可能停靠在底部而不是浮窗**：`bc_common.preview_rect()` 只认浮窗，本轮面板停靠在编辑器下 60% 全宽区域，
+调它只会得到 `None`（于是被判「预览没出来」）。先用全屏帧确认面板形态；停靠态下按「主窗下半部」几何读取，
+或直接用 robot 找第二个 `EditorComponentImpl`（主编辑器是第一个、尺寸更大）。
+
 ## 定位法优先级（禁手工换算坐标）
 
 **robot-server 组件树 > anchor 图像模板 > 像素带 > window_rect 几何**，任何路线都不落手工目测坐标：
