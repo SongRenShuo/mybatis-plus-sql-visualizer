@@ -4,6 +4,8 @@ import cn.song.mybatisplus.visualizer.acp.SignatureDistroDiscovery
 import java.io.File
 import kotlin.jvm.kotlin
 import kotlin.reflect.full.declaredFunctions
+import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.jvm.javaMethod
 import java.net.JarURLConnection
 import java.net.URL
 import java.net.URLConnection
@@ -282,6 +284,199 @@ class McpToolsetShellFactoryTest {
         assertTrue("壳类缺少业务类方法签名：\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
+    // ---- L88：复制 metadata 后必须补齐全成员占位 ------------------------------------------
+
+    /**
+     * L88（行为测试）：**复制 `kotlin.Metadata` 之后，壳类必须把业务类的全部成员按签名补齐占位**。
+     *
+     * 为什么这一格要单独立：metadata 描述的是**业务类**的函数表，kotlin-reflect 展开时逐个按签名回
+     * 壳类找 Java 方法，缺一个就抛 `KotlinReflectionInternalError: Could not compute caller for
+     * function: private final suspend fun …`（真机 2026-11-19 18:01 逐壳类实证：只有「metadata 里
+     * 仅一个工具函数」的两个类活着，其余 toolset 归零）。既有用例只钉了「工具方法在不在、suspend
+     * 语义对不对」，而业务类里**不带 `@McpTool` 的私有/internal/带默认参数/属性访问器**恰恰是占位
+     * 分支（`McpToolsetDynamicRegistrar.shellBytes` 的 stub 生成）唯一的服务对象——它们缺一个，
+     * 整个 toolset 照样归零。探针 [L88ProbeTool] 就是把这批成员一次摆齐。
+     *
+     * 三层读数缺一不可（缺一层就是空绿）：
+     *  ① 复制的 metadata **数组元素**读得出来——`mv`/`bv` 是原始 `IntArray`、`d1`/`d2` 是
+     *     `Array<String>`；`encodeAnnotationValue` 少了 `is IntArray -> value.toList()` 这类规范化
+     *     就会掉进 `else` 被 `toString()` 成 `"[I@1a2b3c"`，真机表现为
+     *     `AnnotationTypeMismatchException: kotlin.Metadata.mv() (Found data of type java.lang.String[[I@…)`；
+     *  ② Java 侧：壳类 `declaredMethods` 与业务类非 synthetic 成员**一一对应**（不多不少）；
+     *  ③ kotlin-reflect 侧：逐个成员真的能算出 caller——这才是真机炸点，②只是它的必要条件。
+     */
+    @Test
+    fun `L88 复制 metadata 后壳类必须补齐全成员占位`() {
+        val shellName = "cn.song.mybatisplus.visualizer.mcp.gen.L88Placeholder" + System.nanoTime()
+        val bytes = McpToolsetDynamicRegistrar.shellBytes(
+            L88ProbeTool::class.java,
+            FakeToolset::class.java,
+            shellName,
+        )
+        val shell = McpToolsetDynamicRegistrar.ShellClassLoader.define(shellName, bytes)
+
+        val problems = memberPlaceholderProblems(shell, L88ProbeTool::class.java)
+        assertTrue(
+            "壳类成员占位必须与业务类成员一一对应（缺一个真机 toolset 即归零），问题：\n" +
+                problems.joinToString("\n"),
+            problems.isEmpty(),
+        )
+        // 前提校验：探针确实把「工具方法」与「非工具成员」两类都摆齐了，否则本条对占位分支无判别力
+        val businessSigs = L88ProbeTool::class.java.declaredMethods
+            .filterNot { it.isSynthetic }
+            .map(::signatureOf)
+        assertTrue("前提校验：探针应有 @McpTool 工具方法", businessSigs.any { it.startsWith("l88_probe_tool(") })
+        assertTrue(
+            "前提校验：探针应有至少 4 个非工具成员（占位分支的服务对象），实际：$businessSigs",
+            businessSigs.count { !it.startsWith("l88_probe_tool(") } >= 4,
+        )
+    }
+
+    /**
+     * L88 反向读数（S2）：**摘掉占位生成**（只留 `@McpTool` 委托）后，同一个对账函数必须报红。
+     *
+     * 手工构造的壳与生产 `McpToolsetDynamicRegistrar.shellBytes` 逐字同源（同样 `extends
+     * McpToolsetSupport`、同样复制 `kotlin.Metadata`、同样的委托注解），**唯一差异是省掉 stub 成员**——
+     * 这样红的原因只可能是「缺占位」，不会与「没复制 metadata」「注解编错」混在一起（避免假红）。
+     */
+    @Test
+    fun `L88 反向读数_摘掉占位生成后同一对账必红`() {
+        val shellName = "cn.song.mybatisplus.visualizer.mcp.gen.L88NoStub" + System.nanoTime()
+        val toolMethod = L88ProbeTool::class.java.declaredMethods.single { m ->
+            m.annotations.any { it.annotationClass.java.name == "com.intellij.mcpserver.annotations.McpTool" }
+        }
+        val bytes = TinyClassFileWriter.shellBytes(
+            shellName = shellName,
+            superName = McpToolsetSupport::class.java.name,
+            ifaceName = FakeToolset::class.java.name,
+            superCtorArg = toolMethod.name,
+            delegates = listOf(
+                TinyClassFileWriter.DelegateMethod(
+                    name = toolMethod.name,
+                    descriptor = jvmDescriptorOf(toolMethod),
+                    targetClassFqn = L88ProbeTool::class.java.name,
+                    annotations = listOf(
+                        TinyClassFileWriter.AnnotationValue(
+                            "Lcom/intellij/mcpserver/annotations/McpTool;",
+                            listOf("name" to "l88_probe_tool", "title" to "l88 probe"),
+                        ),
+                    ),
+                ),
+            ),
+            classAnnotations = listOfNotNull(metadataAnnotationValue(L88ProbeTool::class.java)),
+        )
+        val shell = McpToolsetDynamicRegistrar.ShellClassLoader.define(shellName, bytes)
+
+        val problems = memberPlaceholderProblems(shell, L88ProbeTool::class.java)
+        // 反向读数落日志（与既有 UI011 打印口径一致）：这行就是「摘掉占位 ⇒ 红」的取证
+        println("L88 反向读数：摘掉占位生成后 problems=${problems.size} 条")
+        problems.forEach { println("L88 反向读数：  $it") }
+        assertTrue("摘掉占位生成后对账必须报出问题（否则本条无判别力），实际 problems=$problems", problems.isNotEmpty())
+        assertTrue(
+            "红的原因必须是「缺成员占位」，不能是 metadata/注解编码问题（否则是假红）：$problems",
+            problems.any { it.startsWith("缺占位：") },
+        )
+        assertTrue(
+            "且 kotlin-reflect 侧必须真的算不出 caller（真机炸点的单测投影）：$problems",
+            problems.any { it.contains("算不出") || it.contains("展开壳类") },
+        )
+    }
+
+    /** 对账：返回问题清单（空＝通过）。正向用例要求空，反向用例要求非空。 */
+    private fun memberPlaceholderProblems(shell: Class<*>, business: Class<*>): List<String> {
+        val problems = mutableListOf<String>()
+
+        // ① 复制的 metadata 必须真的读得出来（原始数组未规范化 ⇒ 读取那一刻就抛 AnnotationTypeMismatchException）
+        val meta: Metadata? = shell.getAnnotation(Metadata::class.java)
+        if (meta == null) {
+            problems += "壳类没有 kotlin.Metadata（kotlin-reflect 会退回 Java 视图）"
+        } else {
+            try {
+                // Kotlin 侧属性名是 metadataVersion / data1，JVM 侧元素名才是 mv / d1（`@get:JvmName`）
+                val mvOk = meta.metadataVersion.isNotEmpty()
+                val d1Ok = meta.data1.isNotEmpty()
+                if (!mvOk || !d1Ok) {
+                    problems += "Metadata 数组元素为空：mv=${meta.metadataVersion.toList()} d1=${meta.data1.toList()}"
+                }
+            } catch (e: Throwable) {
+                problems += "Metadata 数组元素读不出（原始数组未规范化）：${e.javaClass.simpleName}: ${e.message}"
+            }
+        }
+
+        // ② Java 侧一一对应
+        val businessSigs = business.declaredMethods.filterNot { it.isSynthetic }.mapTo(HashSet(), ::signatureOf)
+        val shellSigs = shell.declaredMethods.filterNot { it.isSynthetic }.mapTo(HashSet(), ::signatureOf)
+        (businessSigs - shellSigs).sorted().forEach { problems += "缺占位：$it" }
+        (shellSigs - businessSigs).sorted().forEach { problems += "多出成员（业务类没有）：$it" }
+
+        // ③ kotlin-reflect 侧：逐个成员算 caller
+        val shellFunctions = runCatching { shell.kotlin.declaredFunctions.toList() }.getOrElse { e ->
+            problems += "kotlin-reflect 展开壳类函数表失败：${e.javaClass.simpleName}: ${e.message}"
+            emptyList()
+        }
+        val businessFunctionNames = business.kotlin.declaredFunctions.map { it.name }.toSet()
+        val shellFunctionNames = shellFunctions.map { it.name }.toSet()
+        if (shellFunctionNames != businessFunctionNames) {
+            problems += "函数集合不一致：壳=$shellFunctionNames，业务=$businessFunctionNames"
+        }
+        shellFunctions.forEach { fn ->
+            // `parameters`/`returnType` 只读 metadata 里的 descriptor，**不碰 Java 方法**；真机炸点是
+            // caller 计算（`Could not compute caller for function`），必须用 `javaMethod` 逼出来。
+            runCatching { fn.parameters.size; fn.returnType; fn.javaMethod }.onFailure { e ->
+                problems += "kotlin-reflect 算不出函数 ${fn.name} 的 caller：${e.javaClass.simpleName}: ${e.message}"
+            }
+        }
+        val shellProperties = runCatching { shell.kotlin.declaredMemberProperties.toList() }.getOrElse { e ->
+            problems += "kotlin-reflect 展开壳类属性表失败：${e.javaClass.simpleName}: ${e.message}"
+            emptyList()
+        }
+        val businessPropertyNames = business.kotlin.declaredMemberProperties.map { it.name }.toSet()
+        if (shellProperties.map { it.name }.toSet() != businessPropertyNames) {
+            problems += "属性集合不一致：壳=${shellProperties.map { it.name }}，业务=$businessPropertyNames"
+        }
+        shellProperties.forEach { prop ->
+            runCatching { prop.getter.returnType; prop.getter.javaMethod }.onFailure { e ->
+                problems += "kotlin-reflect 算不出属性 ${prop.name} 的 caller：${e.javaClass.simpleName}: ${e.message}"
+            }
+        }
+        return problems
+    }
+
+    /** 按生产 `toAnnotationValue` 的口径把 `kotlin.Metadata` 反射成注解描述（原始数组先 `toList()`）。 */
+    private fun metadataAnnotationValue(cls: Class<*>): TinyClassFileWriter.AnnotationValue? {
+        val meta = cls.getAnnotation(Metadata::class.java) ?: return null
+        return TinyClassFileWriter.AnnotationValue(
+            typeDescriptor = "Lkotlin/Metadata;",
+            elements = listOf(
+                "k" to meta.kind,
+                "mv" to meta.metadataVersion.toList(),
+                "bv" to meta.bytecodeVersion.toList(),
+                "d1" to meta.data1.toList(),
+                "d2" to meta.data2.toList(),
+                "xs" to meta.extraString,
+                "pn" to meta.packageName,
+                "xi" to meta.extraInt,
+            ),
+        )
+    }
+
+    private fun jvmDescriptorOf(m: java.lang.reflect.Method): String =
+        "(" + m.parameterTypes.joinToString("") { jvmDescriptorOf(it) } + ")" + jvmDescriptorOf(m.returnType)
+
+    private fun jvmDescriptorOf(t: Class<*>): String = when {
+        t == Void.TYPE -> "V"
+        t == java.lang.Boolean.TYPE -> "Z"
+        t == java.lang.Byte.TYPE -> "B"
+        t == java.lang.Character.TYPE -> "C"
+        t == java.lang.Short.TYPE -> "S"
+        t == Integer.TYPE -> "I"
+        t == java.lang.Long.TYPE -> "J"
+        t == java.lang.Float.TYPE -> "F"
+        t == java.lang.Double.TYPE -> "D"
+        t.isArray -> "[" + jvmDescriptorOf(t.componentType)
+        else -> "L" + t.name.replace('.', '/') + ";"
+    }
+
     private fun signatureOf(m: java.lang.reflect.Method): String =
         m.name + "(" + m.parameterTypes.joinToString(",") { it.name } + ")"
 
@@ -398,4 +593,29 @@ class McpToolsetShellFactoryTest {
             sample.displayDescription("sqlv_render_sql"),
         )
     }
+}
+
+/**
+ * L88 探针业务类：成员形态刻意混装——一个 `@McpTool` 工具方法（走**委托**分支），其余**不带**注解的
+ * 成员（走**占位**分支）：`internal`、`private`、`private suspend`、带默认参数、属性访问器。
+ *
+ * 为什么必须是**顶层**类而不是嵌套类：嵌套类的 `kotlin.Metadata` 带 `xi`（inner class info），
+ * kotlin-reflect 会按「内部类」解析并要求外部实例——那是另一条与占位无关的失败面，会把本用例的
+ * 读数搅浑（红得不明不白，或绿得没有判别力）。
+ */
+internal class L88ProbeTool {
+
+    @com.intellij.mcpserver.annotations.McpTool(name = "l88_probe_tool", title = "l88 probe")
+    suspend fun l88_probe_tool(sql: String): String = helperInternal(sql)
+
+    internal fun helperInternal(sql: String): String = helperPrivate(sql)
+
+    private fun helperPrivate(sql: String): String = "checked:$sql"
+
+    private suspend fun helperSuspend(): String = "suspended"
+
+    fun helperWithDefault(prefix: String = "p"): String = prefix
+
+    private val helperProperty: String
+        get() = "prop"
 }
