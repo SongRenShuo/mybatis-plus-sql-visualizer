@@ -231,7 +231,7 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 | `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt` | `toolbar()` 删掉 `planTreeButton` 的 `add` 与其创建块；`moreActions()` 追加末位第十项 `panel.explain.planTree → explainSql(forceStructured = true)`，并更正过时的「四项」注释为当前十项清单；删除 `updatePlanTreeButtonVisibility()`（在原位置留 D310 说明块）；`updateMeta` 的调用点同步改为注释说明 |
 | `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanel.kt` | 删除 `planTreeButton: JButton?` 字段及其 KDoc |
 | `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt` | 九项断言改十项（message 追加 D310 理由）；同用例内补两条归位断言（主按钮行不含 / 菜单含）；新增红线用例 `test更多菜单查看计划树_点击不写结构化渲染配置` + `MySqlTarget` 夹具 |
-| `CHANGELOG.md` | `[Unreleased] → Changed` 增一条 D310 用户可感说明（占位哈希 `{{COMMIT_t_plantree_more_D310}}` 待提交后回填） |
+| `CHANGELOG.md` | `[Unreleased] → Changed` 增一条 D310 用户可感说明（提交哈希 `2688f5797`） |
 
 **关键决定**
 
