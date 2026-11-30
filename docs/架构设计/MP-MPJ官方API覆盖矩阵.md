@@ -194,7 +194,7 @@
 | 方法 / 重载形态 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
 | `select(SFunction...)` / `select(String...)` | ✅ | —（既有能力） | 字符串列 1.4.x+ |
-| `selectAll()` / `selectAll(Class)` / `selectAll(Class, prefix)` / `selectAll(Class, exclude...)` | ✅ | —（既有能力） | 4 形态；exclude/prefix 为官方 API 补充（1.4.4+/1.4.13+） |
+| `selectAll()` / `selectAll(Class)` / `selectAll(Class, prefix)` / `selectAll(Class, exclude...)` | ✅ | —（既有能力；现状见备注） | 4 形态；exclude/prefix 为官方 API 补充（1.4.4+/1.4.13+）。**现状（D303 `29d90e045`，2026-11-30 真实 PSI 实测）**：带 Class 的形态按传入实体取列、前缀取该实体的 **join 别名**（`selectAll(Address.class)` → `a.id`）；修前首参不被当实体类——`selectAll(Address.class)` 渲染主表全列、`selectAll(Address.class, "a")` 把 `"a"` 当列名前缀拼成 `t.aid`（官方 `MPJLambdaWrapper.java:328-346` 的 `tableAlias + "." + column` 说明那个字符串是**表别名**）。**残留**：首参是运行期 `Class` 变量时仍走「主表全列 + 字符串前缀」旧口径且**不留痕**，与 `selectFilter` 的留痕口径不一致，待统一。 |
 | `selectAs` 4 重载（SFunction / 字符串列 / index 别名） | ✅ | —（既有能力） | |
 | `selectAsClass(Class, Class)` | ✅ | —（既有能力） | 属性名交集映射 |
 | `selectSum/Max/Min/Avg/Len/Count` 各 3 重载（含别名） | ✅ | —（既有能力） | selectLen → LENGTH |

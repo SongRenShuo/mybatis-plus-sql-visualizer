@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.model.SelectStatement
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -399,5 +400,28 @@ class DialectTest {
     fun `effective_无平台设置上下文_兜底MySQL`() {
         assertEquals(MySqlDialect, DialectRegistry.effective())
         assertEquals(MySqlDialect, DialectRegistry.effective(project = null))
+    }
+
+    /**
+     * D305 后账：`supportsUpdateLimit` 的方言面钉死（2026-11-30 逐款真机探针）。
+     *
+     * 判据＝对**不存在的表**执行 `UPDATE ... LIMIT 1`：报「表不存在」说明语法被接受，报语法错误说明不支持
+     * （MariaDB 那台另加了「尾部塞 `FOO` → 1064」的对照，证明这个判据本身分得开两种错）。
+     * 逐款读数见 [Dialect.supportsUpdateLimit] 的 KDoc 表；**改这份清单必须同批改那张表**。
+     */
+    @Test
+    fun `D305_supportsUpdateLimit_方言面与真机证据一致`() {
+        val expected = setOf("MySQL", "MariaDB", "DM（达梦）", "OceanBase", "Vastbase", "GoldenDB")
+        assertEquals(
+            "支持 UPDATE ... LIMIT 的方言集合变了？先补真机证据（KDoc 里的表）再改这里",
+            expected,
+            DialectRegistry.dialects.filter { it.supportsUpdateLimit }.map { it.name }.toSet(),
+        )
+        // 映射不变式：没有「只支持 UPDATE LIMIT、不支持 DELETE LIMIT」的方言（UPDATE 面 ⊆ DELETE 面）
+        DialectRegistry.dialects.filter { it.supportsUpdateLimit }
+            .forEach { assertTrue("${it.name}：UPDATE 面必须是 DELETE 面的子集", it.supportsDeleteLimit) }
+        // 已知的少渲染档：openGauss 族文法接受、语义未验证 → 保守 false；HighGo 文法直接拒绝
+        assertFalse("openGauss 保持保守 false（语义未验证，见 KDoc）", OpenGaussDialect.supportsUpdateLimit)
+        assertFalse("HighGo 6.0.1 真机报 syntax error at or near LIMIT", HighGoDialect.supportsUpdateLimit)
     }
 }

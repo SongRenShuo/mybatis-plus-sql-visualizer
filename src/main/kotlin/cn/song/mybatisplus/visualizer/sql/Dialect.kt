@@ -244,18 +244,31 @@ interface Dialect {
     /**
      * UPDATE 语句是否支持 `LIMIT n` 尾段（D305）：默认跟随 [supportsDeleteLimit]。
      *
-     * 依据：支持 `DELETE ... LIMIT` 的方言族（MySQL / MariaDB / OceanBase / 达梦 / Vastbase /
-     * GoldenDb 等 MySQL 兼容语法面）同样支持**单表** `UPDATE ... LIMIT row_count`；不支持的方言
-     * （PostgreSQL / Oracle / SQL Server / H2 / SQLite / openGauss / GaussDB / HighGo）一律 false。
+     * **真机证据（2026-11-30；判据＝对不存在的表执行语句，看报错是「表不存在」还是「语法错误」）**：
+     *
+     * | 方言 | 实例 | `UPDATE ... LIMIT 1` | 读数 |
+     * |---|---|---|---|
+     * | MySQL | 8.4.6（DBX 开发测试 20084） | 接受 | `ERROR 1146` 表不存在 |
+     * | MariaDB | 10.11.11（测试服务器 xc3-mariadb） | 接受 | `ERROR 1146`；对照「尾部加 FOO」得 `ERROR 1064` 语法错，判据本身有对照 |
+     * | DM（达梦） | DM8（DBX 20096） | 接受 | 「无效的表或视图名」 |
+     * | OceanBase | CE 4.3.5 MySQL 模式（DBX 25881） | 接受 | `ERROR 1146` |
+     * | openGauss | 5.0.0（DBX 20105） | **接受（文法级）** | `relation ... does not exist` |
+     * | HighGo | 6.0.1（测试服务器 25866） | **拒绝** | `syntax error at or near "LIMIT"` |
+     * | Vastbase | G100 V3.0 A/B 模式 | 未验证 | A 引擎挂死（容器 Up、端口可连、SQL 30s 无响应）、B 引擎未运行；官方兼容性对照表称 MySQL 兼容面支持 UPDATE 的 `ORDER BY`/`LIMIT`（文档级） |
+     * | GoldenDB | — | 未验证 | 无可用实例（环境不具备） |
+     *
+     * **为什么 openGauss 族仍取 false**：只证明了「文法接受」，没证明「语义真的只改 n 行」——与
+     * [supportsDeleteLimit] 对 openGauss 的保守判无同一把尺（那边也是「语法接受但语义未验证」）。
+     * 这一档是**已知的少渲染**（预览比用户语句宽、不带 LIMIT），后续拿到可写实例做「建 3 行表 →
+     * `UPDATE ... LIMIT 1` → 断言只改 1 行」的语义探针后再逐款翻 true，届时在该方言类覆写并写明证据。
+     * HighGo 的拒绝同时说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+     *
      * 不做成新的 [Capability] 枚举成员——那会牵动两套 i18n 键、能力矩阵与文档表守卫，而这里的
-     * 判定面与 DELETE 完全同族，独立成员收益不足以覆盖成本。
+     * 判定面与 DELETE 高度同族，独立成员收益不足以覆盖成本。
      *
      * 边界（渲染方守门，见 [cn.song.mybatisplus.visualizer.sql.SqlGenerator]）：
      *  - MySQL 单表 UPDATE 只接受 `LIMIT row_count`，**不接受** `LIMIT offset, count`；
      *  - 多表/联表 `UPDATE ... JOIN ... LIMIT` 在 MySQL 非法。
-     *
-     * 族级推定（未逐款真机复核）：若将来实测发现某方言 DELETE 与 UPDATE 的支持面不一致，
-     * 在该方言类覆写本属性并写明证据，不要改基类映射。
      */
     val supportsUpdateLimit: Boolean get() = supportsDeleteLimit
 
