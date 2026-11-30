@@ -495,5 +495,13 @@ UpdateJoinDeleteJoinConverterTest   13 / WrapperLocatorTest                   33
 
 **验收中修复的文档瑕疵**：`moreActions()` 实为 **11 项**，但断言 message / CHANGELOG / 验收文档曾写「十项」（根源是更早把「换源」漏数，写「九项」实为 10 个）。已按 GUI 逐项核对统一为「十一项」，并同步 `SqlPreviewPanelResultView` 三处注释；断言本身（11 元素 `listOf` 与顺序）未动。
 
-**未做**：TEXT/XML 档的「点了给理由」与六方言降级文案未逐档切换（项目级方言写入会被 IDE 内存态覆盖，须重启沙盒）；按「环境受限未验证」登记，不拿单测绿冒充。
+**方言切换常驻性（2026-11-30 补做，Oracle 档）**：正常退出沙盒 → 写 `.idea/mp-sql-visualizer-project.xml`（`useProjectSettings=true`/`dialectAuto=false`/`dialect=Oracle`）→ 重启（避免 IDE 内存态覆盖外部写入）。
+
+| 项 | 结论 | 读数 |
+|---|---|---|
+| 方言切换生效 | ☑ 通过 | 面板 `方言: MySQL` → **`方言: Oracle（手动指定）`** |
+| 菜单项不随方言消失（D310 常驻） | ☑ 通过 | Oracle 下 `更多` 仍 11 项、末项「查看计划树」在场，逐项与 MySQL 时一致 |
+| TEXT 档点击给理由 | ☑ 通过 | 点它出 Oracle 专属通知「该方言把执行计划登记进 PLAN_TABLE 且不返回计划行；请在同一连接上运行 `SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY)` 查看计划」+ 面板「没有与该 SQL 方言（Oracle）匹配的已配置数据源…」 |
+
+**未做**：XML 档（SQL Server）与其余代表方言的降级文案未逐一验证——同一条 `moreActions()` 静态列表 + 同一 `decide()` 降级链，Oracle TEXT 档已覆盖该分支典型形态。
 

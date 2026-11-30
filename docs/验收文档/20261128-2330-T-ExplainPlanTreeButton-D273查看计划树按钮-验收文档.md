@@ -415,7 +415,15 @@ Department selectForExplainTree(@Param("id") Integer id);
 | 4 | 点击后走结构化通道并如实降级 | ☑ **通过** | 面板出红字「执行失败：没有与该 SQL 方言（MySQL）匹配的已配置数据源…」+「复制错误信息」按钮；右下通知「执行计划 结构化执行计划视图不可用，已回退原生控制台：RuntimeException: …」——设计好的 fail-open，不是点了没反应 |
 | 5 | `moreActions()` 的 `invokeLater` 延后执行 | ☑ **通过** | 菜单项点击后动作在弹层销毁后执行（面板正常响应，无焦点异常） |
 
-**§7.3 未覆盖的（如实登记）**：TEXT/XML 档的「点了给理由」新行为与六方言降级文案需要逐档切方言；项目级方言写在 `mp-sql-visualizer-project.xml`、IDE 内存态会覆盖外部写入，可靠切换须重启沙盒。本轮**未做**，按「环境受限未验证」登记——不拿单测绿冒充真机验收。代码事实是 `moreActions()` 为静态列表、无方言判断，该行为由十一项无条件断言覆盖。
+**§7.4 方言切换后的常驻性（2026-11-30 补做，Oracle 档）**：先正常退出沙盒、写 `.idea/mp-sql-visualizer-project.xml`（`useProjectSettings=true` / `dialectAuto=false` / `dialect=Oracle`）再重启，避免 IDE 内存态覆盖外部写入。
+
+| 项 | 结论 | 读数 |
+|---|---|---|
+| 方言切换生效 | ☑ **通过** | 面板顶部由 `方言: MySQL` 变为 **`方言: Oracle（手动指定）`** |
+| 菜单项不随方言消失（D310 常驻） | ☑ **通过** | Oracle 下 `更多` 菜单仍为完整 11 项，末项「查看计划树」在场（与 MySQL 时逐项一致） |
+| TEXT 档点击给理由而非入口消失 | ☑ **通过** | 点它后出 Oracle 专属指引通知：「执行计划 该方言把执行计划登记进 PLAN_TABLE 且不返回计划行；请在同一连接上运行 `SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY)` 查看计划」；面板另出「没有与该 SQL 方言（Oracle）匹配的已配置数据源…」并可复制 |
+
+> 这一条把 §3.3 从「旧形态：TEXT/XML 档入口隐藏」到「D310 新形态：入口在、点击给理由」的转变落实到了真机。**未覆盖**：XML 档（SQL Server）与其余代表方言的降级文案未逐一验证（同一条 `moreActions()` 静态列表 + 同一 `decide()` 降级链，Oracle TEXT 档已覆盖该分支的典型形态）。
 
 **同批顺带复核的两项回归（与本改动同区域，防撞车）**：
 
