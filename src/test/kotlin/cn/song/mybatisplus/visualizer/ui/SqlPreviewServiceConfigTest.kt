@@ -568,8 +568,8 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
             """
             SELECT t.id, t.device_id, t.station_id, t.deleted
             FROM port_entity t
-            LEFT JOIN device_entity deviceEntity ON deviceEntity.id = t.device_id AND deviceEntity.deleted = 0
-            LEFT JOIN station_entity t1 ON t1.id = t.station_id AND t1.deleted = 0
+            LEFT JOIN device_entity t1 ON t1.id = t.device_id AND t1.deleted = 0
+            LEFT JOIN station_entity t2 ON t2.id = t.station_id AND t2.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),

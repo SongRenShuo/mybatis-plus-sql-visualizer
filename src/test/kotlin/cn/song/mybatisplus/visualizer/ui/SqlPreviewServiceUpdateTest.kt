@@ -368,7 +368,7 @@ class SqlPreviewServiceUpdateTest : BasePlatformTestCase() {
             """
             SELECT t.merchant_id, t.create_time, t.audited_by
             FROM wallet_withdraw_entity t
-            LEFT JOIN account_entity accountEntity ON accountEntity.id = t.audited_by
+            LEFT JOIN account_entity t1 ON t1.id = t.audited_by
             WHERE t.merchant_id = ?
                 AND t.create_time >= ?
             ORDER BY t.create_time DESC
@@ -415,7 +415,7 @@ class SqlPreviewServiceUpdateTest : BasePlatformTestCase() {
             """
             SELECT t.id
             FROM occupy_record_entity t
-            LEFT JOIN (SELECT id, ladder FROM occupy_consumption_record_entity t) t1 ON t.id = t1.occupy_id
+            LEFT JOIN (SELECT id, ladder FROM occupy_consumption_record_entity t1) t1 ON t.id = t1.occupy_id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,

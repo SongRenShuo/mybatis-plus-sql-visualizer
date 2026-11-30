@@ -167,7 +167,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id AS device_id
             FROM car_device_info t
-            LEFT JOIN station_scheme_merchant_info stationSchemeMerchantInfo ON t.share_scheme_id = stationSchemeMerchantInfo.scheme_id
+            LEFT JOIN station_scheme_merchant_info t1 ON t.share_scheme_id = t1.scheme_id
             WHERE t.id = 1001
             """.trimIndent(),
             sql,
@@ -293,7 +293,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT DISTINCT t.station_id
             FROM car_device_info t
-            INNER JOIN station_scheme_info_entity stationSchemeInfoEntity ON t.id = stationSchemeInfoEntity.scheme_id
+            INNER JOIN station_scheme_info_entity t1 ON t.id = t1.scheme_id
             WHERE t.merchant_id = 5
             """.trimIndent(),
             sql,
@@ -421,7 +421,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT id, ladder, fee FROM occupy_consumption_record_entity t) t1
+            LEFT JOIN (SELECT id, ladder, fee FROM occupy_consumption_record_entity occupyConsumptionRecordEntity) occupyConsumptionRecordEntity
             WHERE t.id = 1
             """.trimIndent(),
             sql,
@@ -450,7 +450,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN product_info_entity productInfoEntity ON t.product_id = productInfoEntity.id
+            LEFT JOIN product_info_entity t1 ON t.product_id = t1.id
             """.trimIndent(),
             sql,
         )
@@ -561,7 +561,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN coupon_station_entity couponStationEntity ON couponStationEntity.coupon_id = t.id AND couponStationEntity.station_id = 5
+            LEFT JOIN coupon_station_entity t1 ON t1.coupon_id = t.id AND t1.station_id = 5
             """.trimIndent(),
             sql,
         )
@@ -629,7 +629,7 @@ class UpdateDeleteMpjConverterTest {
         assertEquals(1, statement.joins.size)
         assertEquals(JoinType.INNER, statement.joins[0].type)
         assertEquals("foo", statement.joins[0].tableName)
-        assertEquals("foo", statement.joins[0].alias)
+        assertEquals("t1", statement.joins[0].alias)  // D311：无显式别名 → join 序号
         assertNotNull(statement.joins[0].onConditions.firstOrNull() as Condition.ColumnComparison)
     }
 
