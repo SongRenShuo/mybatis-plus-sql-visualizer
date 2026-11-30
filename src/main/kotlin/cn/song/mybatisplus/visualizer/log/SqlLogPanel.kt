@@ -98,102 +98,6 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 
 /**
- * T-SqlListCatchup 券B：面板计数快照的**增量累积器**（纯逻辑，无平台依赖，可纯 JUnit 做口径等价性验证）。
- *
- * 维护两张累积 map——⨉N 去重丢弃徽章计数（键 = dedupeKey）与「×N 同结构」徽章计数（键 = structureKey），
- * 代替旧实现「每拍 dedupeCountsSnapshot() + structureKeyCounts(snapshot) 两份全量 O(N) 重算」：
- * 全量只在 [apply] 收到 `fullRebuild`（buffer 侧兜底事件置位，见
- * [SqlLogEntryBuffer.drainCountRebuildFlag]）或本累积器尚无基线（首拍）时执行；其余拍按 drain 到的
- * 变更键（[SqlLogEntryBuffer.drainChangedKeys]）做**状态对账式**增量——每个变更键用 buffer 的当下
- * 在队计数（presence）与镜像的上次已应用值求净差，节流窗内同键的多次增减折叠为一次净变化、
- * 无悬挂余量；「structureKey 未变的条目计数沿用」即由此成立（未 drain 到的键不动对应条目）。
- *
- * 等价性口径（本类正确性的命门，随机操作序列测试钉住）：
- * - `currentDedupeCounts` ≡ buffer.dedupeCountsSnapshot()——buffer 侧丢弃计数的全部变更源
- *   （recordDedupeDrop / 整体清零 / 键上限溢出）要么登记变更键、要么置全量重建标记；
- * - `currentTemplateCounts` ≡ structureKeyCounts(snapshot)——presence 只覆盖「去重开启 + 可去重」
- *   条目，口径外变更（开关翻转 / 接管沿重建 / clear / ShardingSphere 条目）一律由 buffer 置
- *   全量重建标记，增量路径只消费口径内键。淘汰扫出键域（presence 归零摘键）**不在此列**——
- *   券E 起按变更键净差增量核销（确定性减账，被淘汰键随变更键集出域，见
- *   SqlLogEntryBuffer.countFullRebuildPending KDoc）。
- *
- * 线程模型：面板 EDT 单线程消费（与 refreshList 同线程），内部状态无并发面。
- */
-internal class CountSnapshotAccumulator(
-    /** buffer 丢弃计数快照（全量重建基线）。 */
-    private val dropCountsSnapshot: () -> Map<String, Int>,
-    /** 按键读 ⨉N 丢弃计数（增量重读）。 */
-    private val dropCountForKey: (String) -> Int,
-    /** 按键读在队计数（buffer dedupeKeyPresence 消费出口）。 */
-    private val presenceForKey: (String) -> Int,
-    /** 按键取保留实例 structureKey（buffer dedupeIndex O(1)；键不在索引时为 null）。 */
-    private val structureKeyForKey: (String) -> String?,
-) {
-    private var dedupeCounts: MutableMap<String, Int>? = null
-    private var templateCounts: MutableMap<String, Int>? = null
-
-    /** 上次已应用的在队计数镜像（增量净差的基准；键随淘汰出域，有界性随现存键域封顶）。 */
-    private val presenceMirror = HashMap<String, Int>()
-
-    /** dedupeKey → structureKey（structureKey 惰性首算昂贵，键在队期间只算一次）。 */
-    private val keyToStructure = HashMap<String, String>()
-
-    /** 当前 ⨉N 徽章计数（无基线时为空 map）。 */
-    val currentDedupeCounts: Map<String, Int> get() = dedupeCounts ?: emptyMap()
-
-    /** 当前「×N 同结构」徽章计数（无基线时为空 map）。 */
-    val currentTemplateCounts: Map<String, Int> get() = templateCounts ?: emptyMap()
-
-    /**
-     * 应用一拍：[fullRebuild]（buffer 兜底事件）或本累积器无基线时全量重建并重铸镜像；
-     * 否则按 [changedKeys] 逐键对账。消费顺序约定：调用方**先 drain 变更键、后 drain 全量标记**
-     * ——标记若落在两次 drain 之间则本拍即走全量，不产生一拍陈旧窗口。
-     */
-    fun apply(snapshot: List<LogSqlEntry>, fullRebuild: Boolean, changedKeys: Set<String>) {
-        if (fullRebuild || dedupeCounts == null || templateCounts == null) {
-            // 全量重建：两张累积 map 与镜像一并按当下快照重新锚定（兜底事件点全部由 buffer 置位，
-            // 每个事件点为什么必须全量见 SqlLogEntryBuffer.countFullRebuildPending KDoc 与各置位处注释）。
-            dedupeCounts = dropCountsSnapshot().toMutableMap()
-            templateCounts = structureKeyCounts(snapshot).toMutableMap()
-            presenceMirror.clear()
-            keyToStructure.clear()
-            for (e in snapshot) {
-                keyToStructure[e.dedupeKey] = e.structureKey
-                presenceMirror[e.dedupeKey] = (presenceMirror[e.dedupeKey] ?: 0) + 1
-            }
-            return
-        }
-        if (changedKeys.isEmpty()) return
-        val dc = dedupeCounts!!
-        val tc = templateCounts!!
-        for (key in changedKeys) {
-            // ⨉N 徽章：buffer 丢弃计数按变更键重读即对齐（唯一变更源是 recordDedupeDrop，逐键 +1）。
-            val dropCount = dropCountForKey(key)
-            if (dropCount > 0) dc[key] = dropCount else dc.remove(key)
-            // 「×N 同结构」：在队计数净差 → structureKey 计数增减（同 dedupeKey 的条目 structureKey
-            // 恒同——两者都是 restoredSql 的确定性指纹，前者仅多一层字面量参数化）。
-            val newPresence = presenceForKey(key)
-            val oldPresence = presenceMirror[key] ?: 0
-            if (newPresence != oldPresence) {
-                val structure = keyToStructure[key]
-                    ?: structureKeyForKey(key)?.also { keyToStructure[key] = it }
-                if (structure != null) {
-                    val merged = (tc[structure] ?: 0) + (newPresence - oldPresence)
-                    if (merged > 0) tc[structure] = merged else tc.remove(structure)
-                }
-                if (newPresence > 0) {
-                    presenceMirror[key] = newPresence
-                } else {
-                    // 键出队即出镜像域——镜像/映射有界性随现存键域封顶（presence 同口径）。
-                    presenceMirror.remove(key)
-                    keyToStructure.remove(key)
-                }
-            }
-        }
-    }
-}
-
-/**
  * 工具窗口面板（标签页 + 工具栏；headless 测试不布局，交互断言走条目模型层）。
  *
  * 筛选项精简改造（2026-08-27）：
@@ -821,7 +725,7 @@ class SqlLogPanel(
     internal val focusTabs = mutableListOf<FocusTab>()
 
     /** 聚焦页签栏（工具栏行与搜索条之间；无页签时隐藏不占高度）。 */
-    private val focusTabBar = JPanel(WrapLayout()).apply { isOpaque = false; isVisible = false }
+    internal val focusTabBar = JPanel(WrapLayout()).apply { isOpaque = false; isVisible = false }
 
     /** 聚焦隐藏计数提示（聚焦视图下不匹配任何页签的条目数；无页签时隐藏）。 */
     internal val focusHiddenLabel = JLabel().apply {
@@ -843,13 +747,13 @@ class SqlLogPanel(
      * 整行压屏且与上一行聚焦 chip 抢视觉。现拆三段——红色只给这一个短标签，详情走次要灰，
      * 右侧退出口链接化（平台默认 JButton 与工具栏/页签风格不协调）。
      */
-    private val nplusOneSummaryBadge = JLabel().apply {
+    internal val nplusOneSummaryBadge = JLabel().apply {
         foreground = MpvsUiColors.NPLUS_ONE_SUSPECT
         isVisible = false
     }
 
     /** D235：摘要行**详情**（命中条数 · 时间 · 线程，次要灰，单行 ` · ` 分段）。 */
-    private val nplusOneSummaryLabel = JLabel().apply {
+    internal val nplusOneSummaryLabel = JLabel().apply {
         foreground = MpvsUiColors.META_GRAY
         isVisible = false
     }
@@ -858,7 +762,7 @@ class SqlLogPanel(
      * D235：「返回全部」退出口——链接样式（对齐工作台「缺少片段…点此补上」既有链接先例），
      * 不再用平台默认 JButton（视觉与页签 chip / 工具栏不同族）。
      */
-    private val nplusOneBackLink = JBLabel(MpSqlVisualizerBundle.message("log.nplusOneAggregate.back")).apply {
+    internal val nplusOneBackLink = JBLabel(MpSqlVisualizerBundle.message("log.nplusOneAggregate.back")).apply {
         foreground = JBUI.CurrentTheme.Link.Foreground.ENABLED
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         isVisible = false
@@ -871,7 +775,7 @@ class SqlLogPanel(
     }
 
     /** D235：摘要行宿主（独立一行，挂页签栏之下；无过滤态整行不占高度）。 */
-    private val nplusOneSummaryBar = JPanel(WrapLayout()).apply {
+    internal val nplusOneSummaryBar = JPanel(WrapLayout()).apply {
         isOpaque = false
         isVisible = false
         add(nplusOneSummaryBadge)
@@ -886,7 +790,7 @@ class SqlLogPanel(
      * 按 60 秒滑动窗算——用户进入聚合态几十秒后窗口过期，摘要行会自己消失（真机截图复现）。
      * 聚合是用户主动进入的状态，是否显示摘要只取决于「从哪进来」，与判定窗无关。
      */
-    private var nplusOneActiveKey: String? = null
+    internal var nplusOneActiveKey: String? = null
 
     // ---------- T-UiCoord F2：工具栏单行宿主字段（同样须在 init 之前——init 里 buildToolbar 会赋值；
     // 声明晚于 init 会让赋值被随后的 `= null` 初始化器覆盖回 null） ----------
@@ -1015,38 +919,10 @@ class SqlLogPanel(
         manager.addCapturingListener(capturingUiListener)
     }
 
-    // ---------- T-M55-03/04：动态聚焦过滤页签栏（页签=过滤器，多开并集，可关闭；不碰差分） ----------
-    // 字段（focusTabs/focusTabBar/focusHiddenLabel）声明在类头部 init 块之前（文本序初始化）
-
-    /** 当前开启的聚焦页签（测试断言）。 */
-    internal fun focusTabsForTest(): List<FocusTab> = focusTabs.toList()
-
-    /** 聚焦页签栏子组件数（测试断言：页签数 = chips + 前缀标签 + 计数标签）。 */
-    internal val focusTabBarComponentCountForTest: Int get() = focusTabBar.componentCount
-
-    /** 聚焦隐藏计数提示（测试断言显隐与文案）。 */
-    internal val focusHiddenLabelForTest: JLabel get() = focusHiddenLabel
-
-    /** 测试驱动：等价右键「聚焦调用方方法/按请求聚焦」添加页签。 */
-    internal fun addFocusTabForTest(tab: FocusTab) = addFocusTab(tab)
-
-    /** 测试驱动：等价页签 ✕ 关闭。 */
-    internal fun removeFocusTabForTest(tab: FocusTab) = removeFocusTab(tab)
-
-    // ---------- T-Nplus1Aggregate D235 测试缝 ----------
+    // ---------- 测试缝（D262：各族 *ForTest 随族搬入拆分文件——SqlLogPanelFocusTabs.kt / SqlLogPanelNplusOneAggregate.kt） ----------
 
     /** D235 测试驱动：同步跑一拍刷新（面板常规刷新走 invokeLater 异步监听，测试需确定性拍）。 */
     internal fun refreshListForTest() = refreshList()
-
-    /** D235 测试断言：聚合摘要标签（红）与详情（灰）的显隐与文案。 */
-    internal val nplusOneSummaryBadgeForTest: JLabel get() = nplusOneSummaryBadge
-    internal val nplusOneSummaryLabelForTest: JLabel get() = nplusOneSummaryLabel
-
-    /** D235 测试驱动：等价点击「返回全部」链接（JBLabel 无 doClick，直连同一退出动作）。 */
-    internal fun clickNplusOneBackForTest() = exitNplusOneAggregate()
-
-    /** D235 测试断言：「返回全部」链接显隐。 */
-    internal val nplusOneBackLinkForTest: JBLabel get() = nplusOneBackLink
 
     /**
      * D235 测试缝：取条目渲染产物。**不能经 `list.cellRenderer`**——平台用
@@ -1056,74 +932,6 @@ class SqlLogPanel(
      */
     internal fun renderEntryForTest(entry: LogSqlEntry, index: Int, selected: Boolean = false): RailCellRendererBase =
         entryCellRenderer.getListCellRendererComponent(list, entry, index, selected, false) as RailCellRendererBase
-
-    private fun addFocusTab(tab: FocusTab) {
-        val next = when (tab) {
-            is FocusTab.Request -> addRequestTab(focusTabs, tab.requestTag)
-            is FocusTab.Method -> if (focusTabs.contains(tab)) focusTabs.toList() else focusTabs + tab
-            is FocusTab.Template -> addTemplateTab(focusTabs, tab.structureKey, tab.count)
-        }
-        focusTabs.clear()
-        focusTabs.addAll(next)
-        rebuildFocusTabBar()
-        refreshList()
-    }
-
-    private fun removeFocusTab(tab: FocusTab) {
-        if (focusTabs.remove(tab)) {
-            rebuildFocusTabBar()
-            refreshList()
-        }
-    }
-
-    /** 重建页签栏 chips（页签数 = 前缀标签 + N×chip + D235 摘要行/返回全部 + 计数标签）。 */
-    private fun rebuildFocusTabBar() {
-        focusTabBar.removeAll()
-        focusTabBar.add(JLabel(MpSqlVisualizerBundle.message("log.focus.label")))
-        focusTabs.forEach { focusTabBar.add(buildFocusChip(it)) }
-        focusTabBar.add(focusHiddenLabel)
-        focusTabBar.isVisible = focusTabs.isNotEmpty()
-        focusTabBar.parent?.revalidate()
-        focusTabBar.parent?.repaint()
-    }
-
-    /** 单个聚焦页签 chip：名称 + ✕ 关闭（关闭即摘除过滤器并刷新）。 */
-    private fun buildFocusChip(tab: FocusTab): JComponent {
-        // 对齐纪律（2026-11-19 用户反馈「× 与页签文字错位、偏低」）：原实现是两个组件塞进
-        // FlowLayout——JButton 自带边框与内边距，preferredSize 高度大于文字，行内顶部对齐后
-        // 视觉中心明显下沉。改用 BoxLayout(X_AXIS) + 两件 alignmentY 统一 CENTER，关闭键改
-        // JBLabel（图标 + 手型），无按钮边框干扰。
-        val chip = JPanel().apply {
-            layout = javax.swing.BoxLayout(this, javax.swing.BoxLayout.X_AXIS)
-            isOpaque = false
-        }
-        chip.add(
-            JBLabel(tab.label).apply {
-                toolTipText = tab.label
-                alignmentY = java.awt.Component.CENTER_ALIGNMENT
-            },
-        )
-        chip.add(
-            JBLabel(AllIcons.Actions.Close).apply {
-                toolTipText = MpSqlVisualizerBundle.message("log.focus.close")
-                cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
-                alignmentY = java.awt.Component.CENTER_ALIGNMENT
-                border = JBUI.Borders.empty(0, 4, 0, 2)
-                addMouseListener(object : java.awt.event.MouseAdapter() {
-                    override fun mouseClicked(e: java.awt.event.MouseEvent) {
-                        removeFocusTab(tab)
-                    }
-                })
-            },
-        )
-        return chip
-    }
-
-    /** 右键入口的聚焦页签解析（sourceFile+sourceLine → 方法行号区间页签）；解析失败返回 null。 */
-    internal fun resolveCallerMethodFocus(entry: LogSqlEntry): FocusTab.Method? {
-        val range = CallerMethodRangeResolver.resolve(project, entry.sourceFile, entry.sourceLine) ?: return null
-        return FocusTab.Method(range.sourceFile, range.startLine, range.endLine, range.className, range.methodName)
-    }
 
     // ---------- 顶部区域（工具栏行 + 聚焦页签栏 + 搜索条） ----------
 
@@ -1715,75 +1523,6 @@ class SqlLogPanel(
         val c = entryCellRenderer.getListCellRendererComponent(list, sample, 0, false, false)
         val measured = c.preferredSize.height
         return if (measured > 0) measured else list.getFontMetrics(list.font).height * 2 + 13
-    }
-
-    /**
-     * T-Nplus1Aggregate D235（master 对齐轮并入）：聚合摘要行随刷新拍更新。
-     *
-     * 过滤态判定＝[nplusOneActiveKey] 命中的同结构页签（**进入时记录的键**，不是「当前嫌疑集」）。
-     * 2026-11-19 修正：原判据是「页签键 ∈ 当前嫌疑集」，而嫌疑集按 60 秒滑动窗算——用户点徽标
-     * 进入聚合后几十秒，窗口一过键就移出嫌疑集，**摘要行当场自己消失**（真机截图复现：只剩
-     * 「聚焦：同结构 5 条」而 N+1 摘要不见了）。聚合态是用户主动进入的状态，不该被判定窗中途撤掉。
-     *
-     * 摘要条数取**完整快照**该键条目数（不随过滤/搜索波动——「组内条目数==完整列表该键条目数」）。
-     * 回退开关关 / 无活跃聚合键 / 页签已被关掉 → 隐藏。每拍接线在 [SqlLogPanelRefresh.refreshCountMaps]
-     * （dev 拆分文件），本函数留在面板主体（读写面板成员字段）。
-     */
-    internal fun updateNplusOneAggregateSummary(snapshot: List<LogSqlEntry>) {
-        val activeKey = nplusOneActiveKey
-        val tab = if (NplusOneAggregate.enabledProvider() && activeKey != null) {
-            focusTabs.filterIsInstance<FocusTab.Template>().firstOrNull { it.structureKey == activeKey }
-        } else {
-            null
-        }
-        // 页签已被关掉（用户点 chip 的 ×）：同步清掉活跃键，避免残留态让下一轮摘要误显
-        if (tab == null && activeKey != null) nplusOneActiveKey = null
-        val summary = tab?.let { buildNplusOneAggregateSummary(snapshot, it.structureKey) }
-        val shouldShow = summary != null
-        val visibilityChanged = nplusOneSummaryBar.isVisible != shouldShow
-        // 三段分色（2026-11-19 样式重排）：红只给短标签，详情走次要灰，退出口链接化
-        nplusOneSummaryBadge.text = if (shouldShow) formatNplusOneAggregateSummaryLabel() else ""
-        nplusOneSummaryLabel.text = summary?.let { formatNplusOneAggregateSummary(it) } ?: ""
-        nplusOneSummaryBadge.isVisible = shouldShow
-        nplusOneSummaryLabel.isVisible = shouldShow
-        nplusOneBackLink.isVisible = shouldShow
-        nplusOneSummaryBar.isVisible = shouldShow
-        // 显隐翻转才 revalidate（每拍重排会放大流式灌入期的布局成本；文本更新不需要重排）
-        if (visibilityChanged) nplusOneSummaryBar.parent?.revalidate()
-    }
-
-    /**
-     * T-Nplus1Aggregate D235（master 对齐轮并入）：点击红色 N+1 嫌疑徽章 → 进入聚合过滤态。过滤形态复用既有
-     * [FocusTab.Template]（O-90「只看同结构」——与右键入口同一过滤器，AND 叠加 / 页签 ✕
-     * 关闭恢复全部 / 与类型搜索过滤并存全部免费获得，计划册 §二.3「跟既有形态走」）。
-     * 回退开关关＝点击无效（徽章纯行级）。命中并进入返回 true（调用方让过单击预览）；
-     * 未命中返回 false。
-     *
-     * 反向验证锚点：摘掉 [tryEnterNplusOneAggregate] 内的 addFocusTab 接线（或 buildListPane
-     * mouseClicked 的调用行），SqlLogPanelNplusOneAggregateTest 点击用例必红。
-     */
-    internal fun tryEnterNplusOneAggregate(e: java.awt.event.MouseEvent): Boolean {
-        if (!NplusOneAggregate.enabledProvider()) return false
-        val suspects = entryCellRenderer.nplusOneSuspects ?: return false
-        if (suspects.isEmpty()) return false
-        val entry = nplusOneBadgeEntryAt(list, entryCellRenderer, e.point, suspects) ?: return false
-        val n = templateCounts[entry.structureKey] ?: return false
-        nplusOneActiveKey = entry.structureKey
-        addFocusTab(FocusTab.Template(entry.structureKey, n))
-        return true
-    }
-
-    /**
-     * T-Nplus1Aggregate D235（master 对齐轮并入）：退出聚合过滤态（「返回全部」按钮 / Esc 同效）——关闭全部同结构
-     * 聚焦页签，列表恢复原状（方法/请求页签不受影响）。无过滤态时 no-op（Esc 不吃既有通道）。
-     */
-    internal fun exitNplusOneAggregate() {
-        nplusOneActiveKey = null
-        val hadTemplateTabs = focusTabs.removeAll { it is FocusTab.Template }
-        if (hadTemplateTabs) {
-            rebuildFocusTabBar()
-            refreshList()
-        }
     }
 
     /** T-SqlLogPerf P5：在途全量重建链的剩余游标（null = 无在途链）。 */

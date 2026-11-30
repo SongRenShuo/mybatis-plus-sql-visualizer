@@ -33,6 +33,8 @@ class GiantFileBudgetTest {
         // 2358 → 2522（2026-10-30: 再并 master(5aec84d8) 实测 2485 行，增量全来自 master 侧
         // T-CaptureCatchAll 控制台桥活性回落/attach 覆盖自检上报与关键字换行视口锚定，+127 行超线）
         // 2522 → 2000（2026-10-31 D202: 拆出 Refresh/Diagnostics/TypeFilter 三件，实测 1828 行，基线收到红线）
+        // 2000 维持（2026-11-27 D262: 拆出 FocusTabs/NplusOneAggregate 两族 + 文件级 CountSnapshotAccumulator，
+        //   实测 2232 → 1971 行，回到红线内并留 29 行余量；上限不动，只登记降额）
         "src/main/kotlin/cn/song/mybatisplus/visualizer/log/SqlLogPanel.kt" to 2000,
         // 2297 → 2358（2026-10-25: 合并 master 实测 2323 行，含日志工具栏 BGT 与列表高亮改造，+26 行）
         // 2421 → 2000（2026-10-31 D202: EXPLAIN 双通道链拆出 ExecutionExplain，实测 1552 行）
@@ -118,6 +120,9 @@ class GiantFileBudgetTest {
         // 1777 → 1790（2026-11-06 F-07：卸载/禁用清理钩子接线——dispose 停采下发、落盘 jar 修剪、
         //   目录收口委托，实测 1785 行 +8 超线；清理内核已抽到 AgentResidueCleaner.kt，此处只剩接线。
         //   **拆分仍首选**，本提额只为批次留痕解红）
+        // 1790 维持（2026-11-27 D262: premain 回连通道族整族抽到 PremainChannelRegistry.kt，
+        //   实测 1858 → 1580 行，回到红线内并留 210 行余量；上限不动，只登记降额。
+        //   线程契约（premainChannels 的 CoW 归属、Volatile 代际协议、sessionCommitLock 归属）逐条未变）
         "src/main/kotlin/cn/song/mybatisplus/visualizer/log/agent/AgentManager.kt" to 1790,
         // 1727 → 1777（2026-10-25: 合并 master 实测 1750 行，含 premain 无界 join 修复，+23 行）
         "src/main/kotlin/cn/song/mybatisplus/visualizer/log/HistorySqlLogPanel.kt" to 1619,
