@@ -53,6 +53,31 @@ when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流
 
 **切项目级方言验证时**：写 `.idea/mp-sql-visualizer-project.xml`（`useProjectSettings=true`/`dialectAuto=false`/`dialect=Oracle`）**必须先正常退出 IDE 再写、再重启**——IDE 退出时会把内存态写回同一文件，运行中外部写入会被覆盖。
 
+## Doctor：先判这个沙盒值不值得验
+
+任何「看起来不对」之前**先跑 Doctor**，再动探针。它只读、不改状态，五步回答一个问题：这个沙盒此刻是不是在验我以为的那个包。
+
+```bash
+python -I record/doctor.py --help
+python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复提交> --symbol SqlLogPanel#captureToggleAction
+```
+
+**什么时候跑**：① 开一轮验收之前；② 任一断言结果「不该如此」时（先证伪环境，再怀疑产品）；③ 重启沙盒后、换包后。**drift 型失败（在验旧包 / 符号不在役 / 日志停在两小时前）一律先修环境再动探针**——这类失败会把自己伪装成产品缺陷；「环境就位」第 4 条那两句（「javap 过 build 产物」不作数、installPlugin 时点与探针时点错位 2 小时即全盘误诊）讲的就是同一个坑，此处不复制，只把它机器化。
+
+**五项检查与读数口径**（每步出 `PASS`/`FAIL` ＋ 一个可复述的数字）：
+
+| 步 | 检查 | PASS 口径 | FAIL 时先做什么 |
+|---|---|---|---|
+| 1 | 在役 jar 的 mtime vs 修复提交时间（`git log -1 --format=%ct`） | jar mtime ≥ 提交时间，读数给「差 +N 分钟」 | 正常关 IDE 后外部重跑 `runIde`（Windows 开发沙盒不能热重载），再跑一次 |
+| 2 | `javap -p` 找目标符号（`--symbol Class` 或 `Class#member`） | 符号在役，读数给类名 ＋ `javap -p` 输出行数 ＋ javap 路径 | 先核符号拼写；拼写对 ⇒ 沙盒是旧包，同上重跑 |
+| 3 | robot-server 探活（HTTP GET，2 秒超时，默认 8580） | 有 HTTP 应答（`404` 也算活），读数给状态码 ＋ 毫秒 | `runIde` 补 `-PgifRobotServer=true`；端口不是 8580 用 `--port` |
+| 4 | 并行登记查询（只读调 `parallel_tasks.py check`） | 活跃 0 条 | 有活跃任务 ⇒ 换独立沙盒或错峰；**验收期同一时刻只允许一个 GUI 操作者**，先确认对方收工 |
+| 5 | 沙盒 `idea.log` mtime 是否在刷新（默认阈值 300 秒） | 距今 < 300 秒，读数给「N 秒前」 | 日志停写＝IDE 已退出或卡死，先看进程，别读日志下结论 |
+
+依赖缺失（没有 JDK 21 的 javap、缺 `parallel_tasks.py`、找不到沙盒 jar）一律 FAIL 并给修复提示，**不许当 skip 放过**——skip 会把「没验」洗成「验过」。
+
+**一条交付纪律**：本 skill 的章节新增或改写后，**必须实机跑通至少一项**（对应命令出过真实读数），没跑过就是草稿，不许当定例引用。
+
 ## 定位法优先级（禁手工换算坐标）
 
 **robot-server 组件树 > anchor 图像模板 > 像素带 > window_rect 几何**，任何路线都不落手工目测坐标：
