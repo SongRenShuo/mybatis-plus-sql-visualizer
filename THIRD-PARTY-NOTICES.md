@@ -1,6 +1,6 @@
 # 第三方组件与许可声明（Third-Party Notices）
 
-本文件列出 SQL Visualizer 分发包内包含的第三方组件及其许可。本项目自身以 Apache License 2.0 发布，全文见根目录 [LICENSE](LICENSE)。
+本文件列出 SQL Visualizer 分发包内包含的第三方组件及其许可（§1~§6）。本项目自身以 Apache License 2.0 发布，全文见根目录 [LICENSE](LICENSE)。文末 §7、§8 登记仅存在于源码仓、不随包分发的上游资产。
 
 分发包（`build/distributions/*.zip`）结构：
 
@@ -138,11 +138,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 7. 运行期平台依赖（不随包分发）
+## 7. pstack 改写件：技术写作规范与去 AI 味红线（MIT，仅存在于源码仓）
+
+- 位置：`docs/规范/技术写作-规范.md`、`docs/规范/去AI味-红线.md`；`.agents/skills/` 下日后若建 pstack
+  改写件，同按本节登记
+- 上游：<https://github.com/cursor/plugins> 的 `pstack`，版本 `0.15.49`（`plugin.json`）；
+  源文件 `skills/technical-writing/SKILL.md`、`skills/unslop/SKILL.md`
+- 版权：Copyright (c) 2026 Lauren Tan
+- 许可：MIT，全文如下
+- 说明：仅存在于源码仓，不随 `build/distributions/*.zip` 分发、不进插件 jar；已按本项目口径改写为
+  中文规范（术语换成本仓口径、阈值重新校准、删英文示例与 agent 触发语），改写后仍受 MIT 约束，
+  版权与许可声明必须保留。对应改动明细见两份规范文件头的「来源与兼容」注释。
+
+```text
+MIT License
+
+Copyright (c) 2026 Lauren Tan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 8. 运行期平台依赖（不随包分发）
 
 - IntelliJ Platform / IntelliJ IDEA：由宿主 IDE 提供，不在插件 zip 内。
 - openidea-plugin SDK：链接期依赖，不随包分发。
 
 ---
 
-维护约定：每次增减分发包内的第三方组件，同步更新本文件，并在 docs/变更记录.md 登记。打包接线与 jsqlparser 的 jmh-core 排除项由守卫测试 `convention/DistributionComplianceGuardTest` 钉住。
+维护约定：每次增减分发包内的第三方组件，同步更新本文件，并在 docs/变更记录.md 登记。
+§7 的源码仓改写件增减时，同步更新该节，不需进 docs/变更记录.md（不进分发包）。
+打包接线与 jsqlparser 的 jmh-core 排除项由守卫测试 `convention/DistributionComplianceGuardTest` 钉住。
