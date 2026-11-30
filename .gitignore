@@ -126,3 +126,4 @@ record/_elev_ac.log
 dev-support/db-env/.env
 
 .cocal/
+.alma-snapshots
