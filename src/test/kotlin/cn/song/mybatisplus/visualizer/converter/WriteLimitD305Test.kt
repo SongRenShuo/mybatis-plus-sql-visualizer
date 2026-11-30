@@ -113,6 +113,22 @@ class UpdateLimitGeneratorD305Test {
         assertTrue("MySQL 两侧同源", MySqlDialect.supportsDeleteLimit)
         assertTrue("Oracle 不支持 UPDATE LIMIT", !OracleDialect.supportsUpdateLimit)
     }
+
+    @Test
+    fun `D308_openGauss族单表UPDATE带limit渲染LIMIT`() {
+        // D308 后账：openGauss / GaussDB 的 `UPDATE ... LIMIT` 语义已用临时表验证（3 行表只改 1 行），
+        // 能力面翻 true 之后渲染要跟上——少渲染的方向是「预览比用户语句宽，照预览复制就多改」。
+        listOf(
+            cn.song.mybatisplus.visualizer.sql.OpenGaussDialect,
+            cn.song.mybatisplus.visualizer.sql.GaussDbDialect,
+        ).forEach { dialect ->
+            assertEquals(
+                "${dialect.name}：UPDATE ... LIMIT 应渲染",
+                "UPDATE device_info SET status = 1 WHERE id = 1 LIMIT 10",
+                render(statement(LimitClause(count = 10)), dialect),
+            )
+        }
+    }
 }
 
 /**

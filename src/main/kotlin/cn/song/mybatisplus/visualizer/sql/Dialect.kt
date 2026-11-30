@@ -244,24 +244,24 @@ interface Dialect {
     /**
      * UPDATE 语句是否支持 `LIMIT n` 尾段（D305）：默认跟随 [supportsDeleteLimit]。
      *
-     * **真机证据（2026-11-30；判据＝对不存在的表执行语句，看报错是「表不存在」还是「语法错误」）**：
+     * **真机证据（2026-11-30；语法层判据＝对不存在的表执行，看报错是「表不存在」还是「语法错误」；
+     * 语义层判据＝临时表 3 行 → `UPDATE ... LIMIT 1` → 断言只改 1 行）**：
      *
-     * | 方言 | 实例 | `UPDATE ... LIMIT 1` | 读数 |
+     * | 方言 | 实例 | 语法 | 语义 |
      * |---|---|---|---|
-     * | MySQL | 8.4.6（DBX 开发测试 20084） | 接受 | `ERROR 1146` 表不存在 |
-     * | MariaDB | 10.11.11（测试服务器 xc3-mariadb） | 接受 | `ERROR 1146`；对照「尾部加 FOO」得 `ERROR 1064` 语法错，判据本身有对照 |
-     * | DM（达梦） | DM8（DBX 20096） | 接受 | 「无效的表或视图名」 |
-     * | OceanBase | CE 4.3.5 MySQL 模式（DBX 25881） | 接受 | `ERROR 1146` |
-     * | openGauss | 5.0.0（DBX 20105） | **接受（文法级）** | `relation ... does not exist` |
-     * | HighGo | 6.0.1（测试服务器 25866） | **拒绝** | `syntax error at or near "LIMIT"` |
-     * | Vastbase | G100 V3.0 A/B 模式 | 未验证 | A 引擎挂死（容器 Up、端口可连、SQL 30s 无响应）、B 引擎未运行；官方兼容性对照表称 MySQL 兼容面支持 UPDATE 的 `ORDER BY`/`LIMIT`（文档级） |
-     * | GoldenDB | — | 未验证 | 无可用实例（环境不具备） |
+     * | MySQL | 8.4.6（DBX 20084） | 接受 | —（官方语义确定） |
+     * | MariaDB | 10.11.11（测试服务器 xc3-mariadb） | 接受（对照 `FOO` → 1064） | — |
+     * | DM（达梦） | DM8（DBX 20096） | 接受 | — |
+     * | OceanBase | CE 4.3.5 MySQL 模式（DBX 25881） | 接受 | — |
+     * | openGauss | 5.0.0（20105）、GaussDB Kernel 503.1.0（25882）、PanWeiDB A/B（26100/26101） | 接受 | **改 1 行（已验证）** |
+     * | Vastbase | G100 V3.0 A（25432）/ B（25433） | 接受 | **改 1 行（已验证）** |
+     * | HighGo | 6.0.1（25866） | **拒绝**（`syntax error at or near "LIMIT"`） | 不适用 |
+     * | KingBase | V8（DBX 20097） | **拒绝**（同上） | 不适用 |
+     * | GoldenDB | — | 未验证 | 未验证（无可用实例，环境不具备） |
      *
-     * **为什么 openGauss 族仍取 false**：只证明了「文法接受」，没证明「语义真的只改 n 行」——与
-     * [supportsDeleteLimit] 对 openGauss 的保守判无同一把尺（那边也是「语法接受但语义未验证」）。
-     * 这一档是**已知的少渲染**（预览比用户语句宽、不带 LIMIT），后续拿到可写实例做「建 3 行表 →
-     * `UPDATE ... LIMIT 1` → 断言只改 1 行」的语义探针后再逐款翻 true，届时在该方言类覆写并写明证据。
-     * HighGo 的拒绝同时说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+     * HighGo / KingBase 的拒绝同时说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+     * 族级推定已随本轮探针收敛：openGauss / GaussDB 两类的 [supportsDeleteLimit] 与
+     * [supportsUpdateLimit] 都在同一批临时表探针里验过（读数见 [OpenGaussDialect.supportsDeleteLimit]）。
      *
      * 不做成新的 [Capability] 枚举成员——那会牵动两套 i18n 键、能力矩阵与文档表守卫，而这里的
      * 判定面与 DELETE 高度同族，独立成员收益不足以覆盖成本。
@@ -946,23 +946,27 @@ object OpenGaussDialect : Dialect {
     override val identifierFolding: IdentifierFolding = IdentifierFolding.LOWER
 
     /**
-     * DELETE 的 `LIMIT n` 尾段（T-GaussDbDialect 券 02）：**显式声明不支持**（非遗漏，与 Oracle 的
-     * [transactionBegin] 判无同款写法）。
+     * DELETE 的 `LIMIT n` 尾段（T-GaussDbDialect 券 02 / D308 后账）：**语义已真机验证，判支持**。
      *
-     * 2026-10-29 真机取证分三档，结论比原记录复杂：
-     *  - **语法层**：`EXPLAIN DELETE FROM db4ai.snapshot WHERE id = 1 LIMIT 1` →
-     *    `permission denied for relation snapshot`，即已过语法与分析阶段（同库对照组
-     *    `EXPLAIN INSERT … ON CONFLICT (id) …` 直接报 `syntax error at or near "CONFLICT ("`，
-     *    证明本通道能可靠区分语法错与权限拦）→ openGauss **接受**该语法；
-     *  - **语义层**：是否真的限行**未验证**——在册实例非超管且 `public` 无用户表，DML 全被权限拦下，
-     *    无从观察影响行数；
-     *  - **依据层**：此前 false 的理由是「PG 族无 DELETE LIMIT 尾段（真机佐证 `LIMIT 1,2` 按 PG
-     *    语义解析）」，该理由已被券 03 推翻（`LIMIT a, b` 是 MySQL 语义）。
+     * 2026-10-29 只走到语法层（`EXPLAIN ... LIMIT 1` 报 permission denied，说明已过语法阶段），
+     * 语义层当时卡在「在册实例非超管、`public` 无用户表，DML 全被权限拦下」。2026-11-30 用
+     * **临时表**绕开该卡点（建临时表只要 TEMP 权限，不需要 `public` 的 CREATE），语义读数如下：
      *
-     * 故保持 false 但换依据：「语法接受、语义未验证」。取舍不对称——渲染了而语义不生效，用户会
-     * 以为删除有界而实际无界；不渲染只是少一个尾段。拿到可写实例的语义读数后按实测翻转。
+     * | 实例 | `DELETE ... LIMIT 1` | `UPDATE ... LIMIT 1` |
+     * |---|---|---|
+     * | openGauss 5.0.0（DBX 20105） | 3 行表删 1 行（余 2） | 3 行表改 1 行（`count=1`） |
+     * | GaussDB Kernel 503.1.0（测试服务器 25882） | 同上 | 同上 |
+     * | PanWeiDB V3.0 B 模式（26100） | 同上 | 同上 |
+     * | PanWeiDB V3.0 A 模式（26101） | 同上 | 同上 |
+     * | PEV-openGauss 26000 | — | 改 1 行 |
+     *
+     * 对照组（同批）：HighGo 6.0.1 与 KingBase V8 对 `UPDATE ... LIMIT` 都报
+     * `syntax error at or near "LIMIT"`——所以「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族。
      */
-    override val supportsDeleteLimit: Boolean = false
+    override val supportsDeleteLimit: Boolean = true
+
+    /** D308：同上表，openGauss 族（openGauss / GaussDB / PanWeiDB）`UPDATE ... LIMIT` 语义已验证。 */
+    override val supportsUpdateLimit: Boolean = true
 
     override val reservedWords: Set<String> = OPENGAUSS_RESERVED
 
@@ -1004,7 +1008,8 @@ object OpenGaussDialect : Dialect {
  *  - upsert `ON DUPLICATE KEY UPDATE col = VALUES(col)`：GaussDB 全模式支持；PG 的
  *    `ON CONFLICT` 官方明写「仅支持 PG 兼容性」，**默认 A（Oracle）兼容模式不可用**，故不取；
  *  - EXPLAIN `(FORMAT JSON)`：与 openGauss 真机同形（单列 `QUERY PLAN`，`[{"Plan":…}]`）；
- *  - 事务 `BEGIN`；DELETE 的 `LIMIT` 尾段显式判无（同 [OpenGaussDialect.supportsDeleteLimit]）；
+ *  - 事务 `BEGIN`；`DELETE`/`UPDATE` 的 `LIMIT` 尾段**判支持**（D308 后账：GaussDB Kernel 503.1.0
+ *    临时表语义探针，删 1 行 / 改 1 行；读数见 [OpenGaussDialect.supportsDeleteLimit]）；
  *  - identity 包装：不需要（GaussDB 无 `SET IDENTITY_INSERT` 形态）。
  *
  * ## 证据级别
@@ -1034,8 +1039,15 @@ object GaussDbDialect : Dialect {
     /** 裸标识符折小写（PG 系），与 openGauss/KingBase/PG 同族。 */
     override val identifierFolding: IdentifierFolding = IdentifierFolding.LOWER
 
-    /** 见 [OpenGaussDialect.supportsDeleteLimit]：语法接受但语义未验证，保守判无（非遗漏）。 */
-    override val supportsDeleteLimit: Boolean = false
+    /**
+     * 见 [OpenGaussDialect.supportsDeleteLimit] 的语义读数表：GaussDB Kernel 503.1.0 上
+     * `DELETE ... LIMIT 1` 真删 1 行、`UPDATE ... LIMIT 1` 真改 1 行（临时表探针，2026-11-30）。
+     * 商用 GaussDB V2.0-10.x 未直连，按同内核推定——若拿到商用实例读数不一致，在本类覆写并写明证据。
+     */
+    override val supportsDeleteLimit: Boolean = true
+
+    /** 同上（D308）：`UPDATE ... LIMIT` 语义已在 GaussDB Kernel 503.1.0 验证。 */
+    override val supportsUpdateLimit: Boolean = true
 
     override val reservedWords: Set<String> = GAUSSDB_RESERVED
 

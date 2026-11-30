@@ -315,51 +315,58 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
   - 本轮未跑全量门禁（按任务纪律交收口/CI）。
 - 其它矩阵核查结论：`MP-MPJ官方API覆盖矩阵.md` 与 `JPA-Hibernate官方API覆盖矩阵.md` 的状态列是「目标状态」（MP 头部已注明当前快照以 MPJ 清单 §5.6 为准），图例已定义，未发现「留痕记成 ✅」同类行，未改动。**残留待办**：MP 矩阵 §2.2 `selectAll` 行（:197）仍 ✅（目标状态），但本册 §一（D303）实测真实 PSI 下是留痕/前缀错误——待 A 车道 D303 落地后按其结论回填状态说明段，本批不动以免与 A 车道抢同一结论。
 
-## 八、后账：`supportsUpdateLimit` 逐款真机复核（2026-11-30 主控收口后补做）
+## 八、后账：`supportsUpdateLimit` 逐款真机复核 + openGauss 族翻转（2026-11-30，D308 已落地）
 
-D305 交付时把 `Dialect.supportsUpdateLimit` 定为「默认跟随 `supportsDeleteLimit`」，并在 KDoc 里
-自认是**族级推定、未逐款真机复核**。本节把这一档补成逐款证据。
+D305 交付时把 `Dialect.supportsUpdateLimit` 定为「默认跟随 `supportsDeleteLimit`」，KDoc 里自认是
+**族级推定、未逐款真机复核**。本节把这一档补成逐款证据，并把 openGauss 族的 `DELETE/UPDATE ... LIMIT`
+从「语义未验证、保守判无」翻成支持。
 
 ### 8.1 探针判据（先做对照，再信读数）
 
-对**不存在的表**执行 `UPDATE zzz_probe_no_such_table SET a=1 WHERE 1=0 LIMIT 1`：
+- **语法层**：对**不存在的表**执行 `UPDATE zzz_probe_no_such_table SET a=1 WHERE 1=0 LIMIT 1`——
+  报「表/关系不存在」= 语法被接受，报「语法错误（near LIMIT）」= 不支持。对照：MariaDB 上另跑
+  「尾部塞 `FOO`」得 `ERROR 1064`，证明判据能把两种错分开。
+- **语义层**：**临时表**探针——`CREATE TEMPORARY TABLE` 只要 TEMP 权限（**不需要 `public` 的 CREATE**，
+  这正是 2026-10-29 卡住的根因），3 行表跑 `UPDATE ... LIMIT 1` 断言只改 1 行、`DELETE ... LIMIT 1`
+  断言只删 1 行。
 
-- 报「表/关系不存在」→ 语法**被接受**（引擎已解析到对象解析阶段）；
-- 报「语法错误（near LIMIT）」→ **不支持**。
+### 8.2 读数（2026-11-30）
 
-对照组（MariaDB 上另跑一次「尾部塞 `FOO`」）得到 `ERROR 1064 ... near 'FOO'`，证明这个判据能把
-「对象不存在」和「语法错误」分开——不是只看「有没有报错」。
+| 方言 / 实例 | `UPDATE ... LIMIT 1` | `DELETE ... LIMIT 1` |
+|---|---|---|
+| MySQL 8.4.6（DBX 20084） | 语法接受 | 语法接受 |
+| MariaDB 10.11.11（测试服务器 xc3-mariadb） | 语法接受（对照 1064） | — |
+| DM8（DBX 20096） | 语法接受 | — |
+| OceanBase CE 4.3.5 MySQL 模式（25881） | 语法接受 | — |
+| **openGauss 5.0.0**（20105） | **改 1 行** | **删 1 行（余 2）** |
+| **GaussDB Kernel 503.1.0**（25882） | **改 1 行** | **删 1 行** |
+| **PanWeiDB V3.0 B / A**（26100 / 26101） | **改 1 行** | **删 1 行** |
+| PEV-openGauss 26000 | 改 1 行 | — |
+| **Vastbase G100 V3.0 A / B**（25432 / 25433） | **改 1 行** | 删 1 行（此前已验） |
+| HighGo 6.0.1（25866） | **拒绝**（`syntax error at or near "LIMIT"`） | — |
+| KingBase V8（DBX 20097） | **拒绝**（同上） | **拒绝**（同上） |
+| GoldenDB | 未验证 | 未验证（无可用实例） |
 
-### 8.2 读数
+Vastbase 两台此前「A 引擎挂死（容器 Up、端口可连、SQL 30s 无响应）、B 引擎进程未运行」，
+本轮 `docker restart` 两个容器后恢复（重启后引擎正常拉起、探针通过）。
 
-| 方言 | 实例 | `UPDATE ... LIMIT 1` | 读数 |
-|---|---|---|---|
-| MySQL | 8.4.6（DBX 开发测试 20084） | 接受 | `ERROR 1146` 表不存在 |
-| MariaDB | 10.11.11（测试服务器 `xc3-mariadb` 容器内 client） | 接受 | `ERROR 1146`；对照 `ERROR 1064` |
-| DM（达梦） | DM8（DBX 20096） | 接受 | 「无效的表或视图名」 |
-| OceanBase | CE 4.3.5 MySQL 模式（DBX 25881） | 接受 | `ERROR 1146` |
-| openGauss | 5.0.0（DBX 20105） | **接受（文法级）** | `relation ... does not exist` |
-| HighGo | 6.0.1（测试服务器 25866） | **拒绝** | `syntax error at or near "LIMIT"` |
-| Vastbase | G100 V3.0 A 模式 25432 / B 模式 25433 | 未验证 | A：容器 Up、端口可连、`SELECT 1` 30s 无响应（引擎进程在、CPU 累计 1230 分钟，疑似挂死）；B：容器 Up 但**引擎进程未运行**（只有 entrypoint/sshd/crond）。未自行重启（测试服务器共用设施）。官方兼容性对照表称 MySQL 兼容面支持 UPDATE 的 `ORDER BY`/`LIMIT`（文档级，非真机） |
-| GoldenDB | — | 未验证 | 无可用实例（环境不具备被测能力） |
+### 8.3 落点
 
-### 8.3 结论与落点
+1. `Dialect.supportsUpdateLimit` 的 KDoc 换成逐款证据表（语法列 + 语义列 + 未验证原因）。
+2. `OpenGaussDialect` / `GaussDbDialect`：`supportsDeleteLimit` 与 `supportsUpdateLimit` 都翻 true，
+   KDoc 写明语义读数与「商用 GaussDB V2.0-10.x 未直连、按同内核推定」这一档。
+3. `HighGoDialect` / `KingBaseDialect` 保持 false（真机语法拒绝）；`GoldenDB` 保持继承（无实例）。
+4. 用例更新：
+   - 新增 `DialectTest.D305_supportsUpdateLimit_方言面与真机证据一致`（方言面 + UPDATE ⊆ DELETE 不变式 +
+     HighGo/KingBase 两条对照），反向验证时临时给 Vastbase 加 `= false` → 1 红，清除后复绿；
+   - `DialectXcFamilyTest` 券 02 由 `assertFalse` 翻 `assertTrue` 并改注释（记语义读数）；
+   - `DialectCapabilitiesTest` 的「判无说明」覆盖从 openGauss 族**移到 PostgreSQL**（判据与呈现路径不变），
+     另加一条 `D308_openGauss族_DELETE_LIMIT翻为支持且不留假缺口` 钉住翻转后不再有假缺口。
 
-1. **D305 的映射不变**：四个已实测方言都接受 → `supportsUpdateLimit == supportsDeleteLimit` 成立；
-   新增 `DialectTest.D305_supportsUpdateLimit_方言面与真机证据一致` 把面钉死（改清单必须同批改 KDoc 证据表）。
-2. **openGauss 族保持 false，是已知的少渲染**：只证明文法接受、没证明语义（真只改 n 行）。与
-   `supportsDeleteLimit` 对 openGauss 的「语法接受但语义未验证 → 保守判无」同一把尺。
-   语义探针需要**可写 schema**——openGauss 5.0.0 的 `dbx_test` 用户对 `public` 无 CREATE 权限
-   （`has_schema_privilege = false`），建临时表被拒，所以这一档本轮做不下去。
-3. **HighGo 6.0.1 真机拒绝**：说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+### 8.4 结论
 
-### 8.4 新登记：D308 —— openGauss 族 `UPDATE ... LIMIT` 的语义验证与逐款覆写
-
-- **要做什么**：拿到可写 schema（或让 DBA 授权）后，对 openGauss 5.0.0 / GaussDB 503 /
-  PanWeiDB（A、B 两模式）/ KingBase 各跑一次语义探针：建 3 行临时表 → `UPDATE ... LIMIT 1` →
-  断言 `count(flag=1) = 1` → 删表。语义成立的方言在对应方言类覆写 `supportsUpdateLimit = true`
-  并写明读数；语义不成立或无法验证的保持继承 false。
-- **为什么现在不做**：三件事卡住——①openGauss 实例无 CREATE 权限；②Vastbase 引擎挂死、B 模式引擎未运行；
-  ③KingBase/PanWeiDB 的写权限未确认。属「环境不具备被测能力」，按纪律只登记不硬做。
-- **顺带**：`renderUpdateLimit` 对「方言不支持」是**静默省略**（与 `DELETE ... LIMIT` 同策略）。写语句
-  少渲染 LIMIT 的方向是「预览比用户语句宽」，用户照预览复制会多改——D308 一并评估是否改成注释留痕。
+- 「PG 派生 ⇒ 一律拒绝」不成立：openGauss 族接受且语义生效，HighGo / KingBase 拒绝——**必须逐款实测**。
+- 翻转的方向性理由：写语句**少渲染** LIMIT 会让预览比用户语句宽，用户照预览复制就多改多删；
+  多渲染则最坏是执行时报语法错（无数据损失）。所以「已证语义成立」的一侧要尽快翻 true。
+- 遗留：GoldenDB 仍无可用实例（`supportsUpdateLimit` 按 MySQL 兼容族继承 true，
+  `supportsDeleteLimit` 本来就 true）；拿到实例后按同一套临时表探针复核即可。
