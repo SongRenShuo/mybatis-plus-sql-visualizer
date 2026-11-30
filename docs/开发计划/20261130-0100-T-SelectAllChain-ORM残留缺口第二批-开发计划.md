@@ -315,7 +315,7 @@ MPJ 族另有同等静默：`MpjQueryConverter.kt:61-66` 的 `mapNotNull`、`Que
   - 本轮未跑全量门禁（按任务纪律交收口/CI）。
 - 其它矩阵核查结论：`MP-MPJ官方API覆盖矩阵.md` 与 `JPA-Hibernate官方API覆盖矩阵.md` 的状态列是「目标状态」（MP 头部已注明当前快照以 MPJ 清单 §5.6 为准），图例已定义，未发现「留痕记成 ✅」同类行，未改动。**残留待办**：MP 矩阵 §2.2 `selectAll` 行（:197）仍 ✅（目标状态），但本册 §一（D303）实测真实 PSI 下是留痕/前缀错误——待 A 车道 D303 落地后按其结论回填状态说明段，本批不动以免与 A 车道抢同一结论。
 
-## 八、后账：`supportsUpdateLimit` 逐款真机复核 + openGauss 族翻转（2026-11-30，D308 已落地）
+## 八、后账：`supportsUpdateLimit` 逐款真机复核 + openGauss 族翻转（2026-11-30，D308 已落地 `02cdd05ed`）
 
 D305 交付时把 `Dialect.supportsUpdateLimit` 定为「默认跟随 `supportsDeleteLimit`」，KDoc 里自认是
 **族级推定、未逐款真机复核**。本节把这一档补成逐款证据，并把 openGauss 族的 `DELETE/UPDATE ... LIMIT`
