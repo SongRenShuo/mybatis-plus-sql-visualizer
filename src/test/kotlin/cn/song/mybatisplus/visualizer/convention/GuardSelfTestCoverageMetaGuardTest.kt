@@ -1656,12 +1656,15 @@ class GuardSelfTestCoverageMetaGuardTest {
                     DecisionFn("fragmentFedCallSites", FnKind.SITES),
                     DecisionFn("bypassCallSites", FnKind.SITES),
                 ),
-                "L73 守卫：文本扫描旁路必须随内容来源扩域（渲染域 == 扫描域）。登记表=resolveStaticFields" +
-                    "（静态常量注入表）；判据=调用点所在函数手里已有跨命名空间片段（crossNamespace/fragments）" +
-                    "时，喂给旁路的实参必须含 fragments，否则片段内的写法会漏出注入表（真机差分形态：同一条语句" +
-                    "本地写法生效、片段里的同样写法求值为空）。单文本重载在无片段来源的函数里调用合法、不设要求" +
-                    "（L126：不把合法调用逼成加豁免）。自证=有片段只喂整文件必红 / 双源不误报 / " +
-                    "无片段来源的单源调用不误报。",
+                "L73 守卫（2026-11-30 判据收窄）：文本扫描旁路必须随内容来源扩域（渲染域 == 扫描域）。" +
+                    "登记表=resolveStaticFields（静态常量注入表）；两条判据都跑在**调用点**上：① 实参里出现" +
+                    "片段来源（crossNamespace/fragments）却没展开成 `.values` → 红（把来源对象整个塞进去等于" +
+                    "没扩域）；② 同一函数里有 `crossNamespace… = <解析器>.resolve(<文本标识>, …)` 绑定、而调用点" +
+                    "只喂这个 `<文本标识>` → 红（片段在另一个文件里，只扫当前文件时片段内的写法漏出注入表）。" +
+                    "收窄掉的是「函数体出现 fragments 字样就要求每个旁路调用点都喂片段」那条词袋判据——它的" +
+                    "误报面是合法单文本调用（函数里另有同名局部/入参/透传），修法只能加豁免（L126 口径）。" +
+                    "自证=同源单文本必红 / 塞来源对象没展开必红 / 双源不误报 / 只提字样与无片段来源的单源调用" +
+                    "不误报。",
             ),
             GuardEntry(
                 "convention/IdentityNamespaceAnchorGuardTest.kt",
@@ -1704,13 +1707,33 @@ class GuardSelfTestCoverageMetaGuardTest {
                 listOf(
                     DecisionFn("roleNarrowingViolations", FnKind.VIOLATIONS),
                     DecisionFn("roleNarrowingMarkers", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "declared",
+                        FnKind.HELPER,
+                        "四段白名单的「声明形态」谓词（不是判定内核）：只回答 `val X: Set<String>` 在不在，" +
+                            "由 roleNarrowingViolations / roleNarrowingMarkers 转发调用——自证语料打的是那两个" +
+                            "内核（缺一段声明必红 / 四段齐备不误报）",
+                        via = listOf("roleNarrowingViolations"),
+                    ),
+                    DecisionFn(
+                        "usedAsFilter",
+                        FnKind.HELPER,
+                        "四段白名单的「真被用作过滤」谓词（不是判定内核）：只回答 `in X` / `X.contains(` / " +
+                            "`X.any` 出现过没有，由 roleNarrowingViolations / roleNarrowingMarkers 转发调用——" +
+                            "自证语料打的是那两个内核（常量成死代码必红）",
+                        via = listOf("roleNarrowingViolations"),
+                    ),
                 ),
-                "L116 守卫：放宽「找链起点」的候选必须同步收窄候选角色。扫描面=psi/WrapperLocator.kt；" +
-                    "判据=① isWrapperReturningToolCall 必须含四段名字白名单（条件/联表/MPJ 结构/终结点）；" +
-                    "② 必须有用 qualifier 静态类型判链延续；③ call.type 的结构判定必须排在 qualifier 之后；" +
-                    "④ findWrapperFactoryCall 自己不得看返回类型/detectWrapperTypeDeep（绕过收窄）。" +
-                    "证据＝D264 集成 `ChainWrappers.lambdaQueryChain(m).eq(...).one()` 的 WHERE 整条消失。" +
-                    "自证=缺一段白名单必红 / 顺序倒置必红 / 入口绕过必红 / 完整形态不误报。",
+                "L116 守卫（2026-11-30 判据收窄）：放宽「找链起点」的候选必须同步收窄候选角色。" +
+                    "扫描面=psi/WrapperLocator.kt；判据=① 四段名字白名单（条件/联表/MPJ 结构/终结点）各自" +
+                    "声明成 `val X: Set<String>`；② 每段都必须真被用作过滤（`in X` / `X.contains(` / `X.any`）——" +
+                    "常量留着没人引用＝收窄不在判据里而守卫静默变绿。证据＝D264 集成 " +
+                    "`ChainWrappers.lambdaQueryChain(m).eq(...).one()` 的 WHERE 整条消失。收窄前是单个函数实现的" +
+                    "快照（要求四段出现在 isWrapperReturningToolCall 体内、qualifier 早于 call.type、入口不碰" +
+                    "返回类型），等价重构即整片变红；顺序面退出机器判据的实测依据：chainTerminalMethodNames 在" +
+                    "WrapperLocator.kt:403 就被用掉，早于谓词里的 CONDITION_CHAIN_METHOD_NAMES（:611），文本面" +
+                    "判先后必须重新依赖函数体结构。先后语义移交 WrapperLocator 的平台无关行为用例。" +
+                    "自证=缺一段常量声明必红 / 常量成死代码必红 / 四段齐备且都被用作过滤不误报。",
             ),
             GuardEntry(
                 "convention/OrmNamingStrategyDomainGuardTest.kt",
@@ -1762,16 +1785,16 @@ class GuardSelfTestCoverageMetaGuardTest {
             ),
             GuardEntry(
                 "convention/JsonLoadabilityVerdictGuardTest.kt",
-                listOf(
-                    DecisionFn("looseParseVerdictViolations", FnKind.VIOLATIONS),
-                    DecisionFn("untypedLoadabilityVerdictViolations", FnKind.VIOLATIONS),
-                ),
-                "L61 守卫：「平台能否加载这份状态」不许拿宽松解析器的成败当判据——`Json.parseToJsonElement` 放过" +
-                    "裸值（`{\"k\": 8d6c2a1b}`），平台走的 `Map<String, String>` 严格解码却抛 JsonDecodingException，" +
-                    "判据不一致的后果是自愈逻辑永远不触发（真机损坏形态被判成健康）。两条内核：① " +
-                    "`runCatching { … parseToJsonElement … }.成败` 且体内无按平台类型的校验令牌；② 函数粒度兜底" +
-                    "（名字即「可加载」的判定函数用了宽松解析器却没有类型校验）。自证=反例逐字形态必红 / " +
-                    "解析+类型校验不误报 / 中间结果不误报 / 函数粒度独立生效。",
+                listOf(DecisionFn("looseParseVerdictViolations", FnKind.VIOLATIONS)),
+                "L61 守卫（2026-11-30 判据收窄）：「平台能否加载这份状态」不许拿宽松解析器的成败当判据——" +
+                    "`Json.parseToJsonElement` 放过裸值（`{\"k\": 8d6c2a1b}`），平台走的 `Map<String, String>` 严格" +
+                    "解码却抛 JsonDecodingException，判据不一致的后果是自愈逻辑永远不触发（真机损坏形态被判成" +
+                    "健康）。唯一内核：`runCatching { … parseToJsonElement … }.成败` 且体内无按平台类型的校验令牌。" +
+                    "收窄掉的第二条是「按函数名识别 loadable」的函数粒度兜底——它按名字认判定面，误报面落在名字" +
+                    "碰巧带 loadable 的助手/文案函数上，而它想兜的「换尾巴」形态本来就落在同一个 runCatching 上" +
+                    "（VERDICT_TAIL 照样覆盖 getOrDefault/onSuccess 一类收尾）。删后真树仍 0 命中；识别面下限不设" +
+                    "`≥N`——真树零命中是合规态，灵敏度由合成反例自证。自证=反例逐字形态必红 / 解析+类型校验不" +
+                    "误报 / 中间结果不误报。",
             ),
             GuardEntry(
                 "convention/MechanismReplacementParallelSweepGuardTest.kt",

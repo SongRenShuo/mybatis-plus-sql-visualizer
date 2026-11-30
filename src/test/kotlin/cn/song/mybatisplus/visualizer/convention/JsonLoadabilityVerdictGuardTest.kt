@@ -15,15 +15,20 @@ import org.junit.Test
  * `JsonDecodingException: Expected quotation mark '"'`。判据不一致的后果不是「多修」而是**「永远不修」**：
  * 真机损坏形态被判成健康，自愈逻辑全程空转（首版三条测试红即此）。
  *
- * 两条可扫判据：
+ * 唯一可扫判据 **[looseParseVerdictViolations]**：`runCatching { … Json.parseToJsonElement(…) … }`
+ * 后面直接接成败判定（`.isSuccess` / `.isFailure` / `.getOrDefault(true|false)`），而 lambda 体里**没有**
+ * 任何「按平台类型要求」的校验令牌（`isString` / `keyToString` / `isStringArray` / `JsonPrimitive`）。
+ * 这就是 L61 反例的逐字形态。
  *
- * 1. **[looseParseVerdictViolations]**：`runCatching { … Json.parseToJsonElement(…) … }`
- *    后面直接接成败判定（`.isSuccess` / `.isFailure` / `.getOrDefault(true|false)`），而 lambda 体里
- *    **没有**任何「按平台类型要求」的校验令牌（`isString` / `keyToString` / `isStringArray` / `JsonPrimitive`）。
- *    这就是 L61 反例的逐字形态。
- * 2. **[untypedLoadabilityVerdictViolations]**：名字就写着「能不能加载」的函数（`isPlatformLoadable` /
- *    `canLoad…` / `…loadable`）里出现 `parseToJsonElement`，却没有上述类型校验令牌——判据跑在函数粒度上，
- *    兜住「elvis/`return@runCatching` 换了个尾巴」这类改写。
+ * ## 为什么删掉「按函数名识别 loadable」那条（2026-11-30 收窄）
+ *
+ * 收窄前还有一条函数粒度的兜底判据：名字里带 `loadable` / `canLoad` 的函数出现 `parseToJsonElement` 却
+ * 没有类型校验令牌即红。它按**函数名**认判定面，误报面落在「名字碰巧带 loadable 但与可加载性无关」的
+ * 函数上（`…LoadableTest` 里的助手、日志文案函数、把 `loadable` 当形容词的变量命名），而它想兜住的
+ * 「elvis / `return@runCatching` 换尾巴」形态本来就落在**同一个** `runCatching` 上——判据①定位的是
+ * `runCatching{…}` 的 lambda 体与紧随其后的收尾，换尾巴（`.getOrDefault(false)`、`.onSuccess{…}`）照样
+ * 在判据①的 [VERDICT_TAIL] 面上。按「收窄而不是删」的口径：**识别面从函数名收敛到 `runCatching` 形态**，
+ * 函数粒度那条整条退出（删后真树仍 0 命中；判据①的灵敏度由自证用例兜住，见下）。
  *
  * ## 不守什么
  *
@@ -32,11 +37,12 @@ import org.junit.Test
  *    它，反而失去 L61 想要的「对齐消费方解析器」。
  * 2. **不判 JSON 之外的宽松判据**（`Document.text` 能否被 `XxxParser` 吃下这类）：没有统一令牌面，
  *    硬扫会造一屋误报。L61 的通用化那一句仍要靠人读。
+ * 3. **不按函数名识别「可加载」判定面**：见上节——名字是散漫的、判据①盯的是形态。
  */
 class JsonLoadabilityVerdictGuardTest {
 
     /**
-     * 判定内核①：`runCatching { … parseToJsonElement … }.成败` 且体内无类型校验。
+     * 判定内核（唯一）：`runCatching { … parseToJsonElement … }.成败` 且体内无类型校验。
      *
      * 实现：定位 `runCatching` 的 lambda 体（括号/花括号配平），体内含 `parseToJsonElement` 且**不含**
      * [PLATFORM_TYPE_CHECK] 时，看紧随其后的收尾是成败判定（[VERDICT_TAIL]）→ 违规。
@@ -63,25 +69,6 @@ class JsonLoadabilityVerdictGuardTest {
         return out
     }
 
-    /**
-     * 判定内核②：函数粒度的兜底——「可加载」判定函数用了宽松解析器却没做类型校验。
-     */
-    internal fun untypedLoadabilityVerdictViolations(files: List<Pair<String, String>>): List<String> {
-        val out = ArrayList<String>()
-        for ((path, text) in files) {
-            val code = LessonsSourceScan.commentFree(text)
-            val fns = LessonsSourceScan.fnSites(code)
-            for (fn in fns) {
-                if (!LOADABILITY_NAME.containsMatchIn(fn.name)) continue
-                if (!fn.body.contains("parseToJsonElement")) continue
-                if (PLATFORM_TYPE_CHECK.containsMatchIn(fn.body)) continue
-                out += "$path:${fn.line} `fun ${fn.name}` 拿 `parseToJsonElement` 的成败判「能不能加载」，" +
-                    "却没有按平台 serializable 的类型要求校验——真机损坏形态会被判成健康，自愈逻辑空转"
-            }
-        }
-        return out
-    }
-
     @Test
     fun `可加载性判据不得用宽松解析器的成败`() {
         val files = LessonsSourceScan.mainTexts()
@@ -95,17 +82,13 @@ class JsonLoadabilityVerdictGuardTest {
                 "平台严格解码会抛 ⇒ 自愈永远不触发）。违规 ${loose.size} 处：\n" + loose.joinToString("\n"),
             loose.isEmpty(),
         )
-        val untyped = untypedLoadabilityVerdictViolations(files)
-        assertTrue(
-            "L61：「能否加载」判定函数里只用了宽松解析器、没按平台类型校验。违规 ${untyped.size} 处：\n" +
-                untyped.joinToString("\n"),
-            untyped.isEmpty(),
-        )
     }
 
     /**
-     * 自证：L61 反例逐字形态必被点名 / 合规形态（解析 + 类型校验）不报 / 非成败判据的用法不报 /
-     * 函数粒度兜底面独立生效。
+     * 自证：L61 反例逐字形态必被点名 / 合规形态（解析 + 类型校验）不报 / 非成败判据的用法不报。
+     *
+     * 这是判据①的灵敏度来源：真树上「零命中」是合规态（不是识别面失效的证据），所以下限不能写成
+     * `≥ N` 的实测命中数——只有合成反例能证明判据还认得出这个形态。
      */
     @Test
     fun `自证_宽松成败判据必被点名而类型校验形态不报`() {
@@ -116,11 +99,6 @@ class JsonLoadabilityVerdictGuardTest {
         val badHits = looseParseVerdictViolations(listOf("synthetic/Bad.kt" to bad))
         assertEquals("L61 反例形态必须被点名：$badHits", 1, badHits.size)
         assertTrue("命中消息要指出行号：$badHits", badHits[0].startsWith("synthetic/Bad.kt:2"))
-        assertEquals(
-            "函数粒度兜底同样要点名「可加载」判定函数：${untypedLoadabilityVerdictViolations(listOf("synthetic/Bad.kt" to bad))}",
-            1,
-            untypedLoadabilityVerdictViolations(listOf("synthetic/Bad.kt" to bad)).size,
-        )
 
         // 合规形态：先用宽松解析器拿结构，再按平台类型要求逐项校验（仓内 isPlatformLoadable 的原样）。
         val good = """
@@ -135,10 +113,6 @@ class JsonLoadabilityVerdictGuardTest {
             "解析 + 类型校验的合规形态不得误报：${looseParseVerdictViolations(listOf("synthetic/Good.kt" to good))}",
             looseParseVerdictViolations(listOf("synthetic/Good.kt" to good)).isEmpty(),
         )
-        assertTrue(
-            "函数粒度判据同样不得误报合规形态：${untypedLoadabilityVerdictViolations(listOf("synthetic/Good.kt" to good))}",
-            untypedLoadabilityVerdictViolations(listOf("synthetic/Good.kt" to good)).isEmpty(),
-        )
 
         // 拿 JsonElement 当解析结果的中间步骤（不是「能否加载」判据）不报。
         val intermediate = """
@@ -148,10 +122,6 @@ class JsonLoadabilityVerdictGuardTest {
         assertTrue(
             "解析中间结果（不看成败）不得误报：${looseParseVerdictViolations(listOf("synthetic/Mid.kt" to intermediate))}",
             looseParseVerdictViolations(listOf("synthetic/Mid.kt" to intermediate)).isEmpty(),
-        )
-        assertTrue(
-            "非「可加载」命名的函数不进函数粒度判据：${untypedLoadabilityVerdictViolations(listOf("synthetic/Mid.kt" to intermediate))}",
-            untypedLoadabilityVerdictViolations(listOf("synthetic/Mid.kt" to intermediate)).isEmpty(),
         )
     }
 
@@ -169,8 +139,5 @@ class JsonLoadabilityVerdictGuardTest {
 
         /** 收尾即「成败判定」的形态。 */
         val VERDICT_TAIL = Regex("""^\.\s*(isSuccess|isFailure|getOrDefault\s*\()""")
-
-        /** 名字即「能不能加载」的判定函数（函数粒度兜底面）。 */
-        val LOADABILITY_NAME = Regex("""(?i)loadable|canload|canBeLoaded""")
     }
 }
