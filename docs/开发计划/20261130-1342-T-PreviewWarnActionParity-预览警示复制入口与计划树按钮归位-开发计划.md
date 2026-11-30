@@ -271,3 +271,18 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 原始计数行见 `### D309 反向验证读数` 小节（追加在本节末尾）。
 
 **未做/边界**：`moreActions()` 未加「复制性能建议」第二入口（计划册 §三「顺带」已定本册不做）。
+
+#### D309 反向验证读数
+
+三档均为「临时改生产代码 → 跑 `--tests "*SqlPreviewTopRowLayoutTest"` → 记录计数 → 还原」。还原后
+`git diff` 为空（回到提交 `00f85ee20`）。
+
+| 档 | 摘除动作 | 原始计数行 | 变红的用例与断言 |
+| --- | --- | --- | --- |
+| 1 | `copyError()` 删掉 `metaPerfSegments.forEach { lines += it.text }`（只留 warning 分支） | `tests=13 failures=2 errors=0 skipped=0` | `test只有性能建议时复制错误按钮可见且复制原文` → `只有性能建议时复制应返回 true`；`test警示与性能建议并存时复制内容含两段且警示在前` → `复制内容应含第一条 perf 原文` |
+| 2 | `copyError()` 删掉 `currentWarning?.let { lines += it }`（只留 perf 分支） | `tests=13 failures=2 errors=0 skipped=0` | `test只有警示时复制内容为警示全文` → `只有警示时复制应返回 true`；`test…两段且警示在前` → `复制内容应含警示全文` |
+| 3 | `hasCopyableMessage()` 改为仅 `currentWarning != null` | `tests=13 failures=1 errors=0 skipped=0` | `test只有性能建议时复制错误按钮可见且复制原文` → `只有性能建议时按钮必须可见（D309 核心缺口）` |
+
+第三档（可见性只认 warning）**只**红了 perf-only 那一例，而第 1/2 档各自红的正是对应的复制分支——三档
+互为交叉对照，「只改可见性不改复制内容」与「只改复制内容不放宽可见性」两种半截修法都被抓住。
+还原后复跑：`tests=13 failures=0 errors=0 skipped=0`。
