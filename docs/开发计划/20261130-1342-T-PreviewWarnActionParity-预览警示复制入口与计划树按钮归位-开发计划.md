@@ -1,6 +1,6 @@
 # T-PreviewWarnActionParity：预览警示的复制入口对齐 + 「查看计划树」归入「更多」
 
-- **状态**：待实施
+- **状态**：已实施（D309/D310/D311 三条全部落地，集成态编译 BUILD SUCCESSFUL + 定向 220 例 0 失败；全量交 CI；6 方言真机点验待 runIde 走查）
 - **来源**：2026-11-30 用户接手发行后冒烟验收时，看第 6 步（XML 片段）与第 9 步（MPJ 联表）截图提出的两点，外加实施前实测查出的第三点。
 - **基线**：master `1fc877f11`（已推双仓）；demo 仓 `d3837843`。
 - **编号声明**：本册新占 **D309 / D310 / D311**（`grep -rl "D309" docs/`…`D313` 实测全 0 命中；`D312` 已被 `docs/验收文档/20261016-T-DevFullUI-…` 里的 PID 字段偶然命中，故跳过）。下一全新指针 **D312**（可用）/ **D314** 起连续。
@@ -423,3 +423,48 @@ WrapperLocator 33、ConsumerMethodsCoverage 33、SqlPreviewServiceConfig 18、Sq
 - 嵌套 collection（三层）孙表别名仍走类名（`grandAlias_父表_id` 外键约定属结果映射键族），无探针读数不改成序号。
 - 用户全局改 `ConfigProperties.tableAlias` 前缀时不跟随（本仓固定 `t`，计划册 §四 已登记）。
 - 未跑全量（`testShards` / `verifyGate`）——按仓库纪律交 CI。
+
+---
+
+### 三路集成（t-integrate，主控收口）
+
+三条车道各自独立工作树 + 扁平分支，从同一基线 `1fc877f11` 起步，由主控合并到 `t-integrate`：
+
+| 车道 | 分支 | 提交 |
+| --- | --- | --- |
+| D309 | `t-warn-parity` | `00f85ee20` 生产+测试 / `04553c136` 反向读数回填 / `9eca4fa31` CHANGELOG |
+| D310 | `t-plantree-more` | `2688f5797` 生产+测试 / `e160d202d` 回填 |
+| D311 | `t-mpj-default-alias` | `25f96f01f` 生产 / `0fdc95735` 同族期望翻新 / `b067aaff2` 回填 |
+
+**冲突面（实测，与派活时的预判对照）**：
+
+- 预期硬冲突 `SqlPreviewTopRowLayoutTest.kt`（D309 加 perf 用例 / D310 改九项断言）——**实际自动合成，零冲突**。区域分工（D309 在 helpers 之后追加、D310 在 `:162` 改断言）确实互不重叠；合并后该文件 14 例（原 10 + D309 四例），D310 的十项断言与红线用例都在。
+- 预期自动合 `SqlPreviewPanelResultView.kt`（D309 尾部 / D310 顶部与 `:787`）——**实际自动合成**，零冲突。
+- **实际唯一冲突**：计划册本文件 §六 的 `add/add`（三路各自从基线新增同一文件、各写自己的 `### Dxxx（分支名）` 小节）。解法＝保留三方小节、按 D 序并列、删冲突标记；正文 §一~§五 自动合成。
+- D311 的 13 个代码/测试文件（含 `WrapperConverter.kt` 共享分配器、`MpjLambdaConverter.kt`、`DeleteJoinConverter.kt`、`UpdateJoinConverter.kt`）与另两路**零文件重叠**，全部自动合成。
+
+**集成态权威读数（主控本地实跑，非各路自报）**：
+
+- `compileKotlin compileTestKotlin`：**BUILD SUCCESSFUL**（4m48s）。
+  - 注：首跑撞 `ProductReleasesListingValueSource` 的 `SSLHandshakeException`（联网查 JetBrains 产品版本失败，与代码无关），加 `--no-configuration-cache` 绕过。
+- 全量定向 12 类：**tests=220 failures=0 errors=0 skipped=0**。逐类用例数（防「过滤没命中→空绿」）：
+
+```
+ConsumerMethodsCoverageTest         33 / ExplainPanelChannelTest              19
+ExplainStructuredDefaultOffGuardTest 3 / MpjFillConverterTest                 13
+MpjJoinExtConverterTest             25 / MpjJoinOnAliasConverterTest           7
+SqlPreviewServiceConfigTest         18 / SqlPreviewServiceUpdateTest          10
+SqlPreviewTopRowLayoutTest          14 / UpdateDeleteMpjConverterTest         32
+UpdateJoinDeleteJoinConverterTest   13 / WrapperLocatorTest                   33
+```
+
+**主控独立复核（不看子代理报告，直接读产物）**：
+
+- D309：`copyError()` 拼接逻辑、`hasCopyableMessage()` 同源判据、四处按钮可见性赋值点（`ResultView:934` / `SqlView:735` 直写 false / `ParamPanel:2244` 直写 true）逐处核对；测试调用的 `PerfWarning` 构造顺序、`installFakeClipboard`/`seedText`、`makeResult(perfWarnings=)` 全部确认真实存在。
+- D310：`planTreeButton` 字段与 `updatePlanTreeButtonVisibility()` 确已删除、无死代码残留（`grep` 仅命中注释）；红线用例用的 4 个测试钩子（`explainBoundDsForTest` 等）确认全部是既有设施、非杜撰。
+- D311：`assignMpjJoinAliases` 的 `nextIndex++` 位于显式别名判定**之前**（故显式别名仍占号）；`IdentityHashMap` 按调用对象身份索引（逐字相同的两个 join 不会被合并）；`isClassJoin` 排除 `join` 关键字与含 SQL 结构的字符串形态；fill 的 `lookupAlias`（查表）与 `childAlias`（渲染，恒裸 `t`）已分离并有专门用例。剩余 2 处 `replaceFirstChar`（`:1117`/`:1187`）确认属报告所列「不改」项、理由成立。
+
+**主控在实施中拦下的一处**：派活原写「所有类名兜底统一改 `t`+序号」，但 D311 第 0 步探针实测 fill 内部是裸 `t`（MPJ 的 `FillUtils.doFill` 新建独立 wrapper，无 join 序号）。若按原派活做，fill 会从 `addressDO` 改成 `t1`——另一个错别名，且因 `classToAlias` 同步改写会自洽地骗过测试（「守卫把缺陷当契约」的第二种形态）。已当场要求显式钉「fill 渲染＝`FROM … t`」用例。
+
+**未做**：`testShards` / `verifyGate` 交 CI；6 方言真机点验与第 9 步真机复验留给 runIde 走查（`docs/验收文档/` 那条待更新）。
+
