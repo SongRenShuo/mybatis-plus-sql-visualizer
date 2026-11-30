@@ -1512,6 +1512,91 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "故 decisionFns 留空；灵敏度=把实现退回无参 restart() → 本类恰 1 红（实施轮实测），" +
                     "另有合成样本自证用例双向钉住判据（旧形态被识别、修复形态放行）。",
             ),
+            // ---- 批次 K1：LESSONS 六条源码扫描型守卫（2026-11-30） ----
+            GuardEntry(
+                "convention/QueryFindFirstShortCircuitGuardTest.kt",
+                listOf(
+                    DecisionFn("findFirstViolations", FnKind.VIOLATIONS),
+                    DecisionFn("staleExemptions", FnKind.VIOLATIONS),
+                ),
+                "L44 守卫：引用检索链禁 `.findFirst(` 短路（真机大工程上恒空 ⇒ 上游静默退回占位骨架）。" +
+                    "判定内核 findFirstViolations 返回 `路径:行号` 违规点；staleExemptions 管豁免反腐烂" +
+                    "（空理由 / 已无命中都要点名）。扫描面=src/main/kotlin 全域涂白文本，天然不命中邻族 API" +
+                    "`findFirstSubTag` / `findFirstCallLiteral`。自证=引用检索形态必被点名 / forEach 与邻族不误报 /" +
+                    "KDoc 提及不误报 / 豁免两道机械闸（空理由、已修掉的豁免）各必红。",
+            ),
+            GuardEntry(
+                "convention/CacheInvalidationStampGuardTest.kt",
+                listOf(
+                    DecisionFn("psiStampViolations", FnKind.VIOLATIONS),
+                    DecisionFn("newPsiStampViolations", FnKind.VIOLATIONS),
+                    DecisionFn("stalePsiStampSites", FnKind.VIOLATIONS),
+                ),
+                "L64 守卫：反查/索引类缓存的失效基准不得挂 PSI 版本（`PsiModificationTracker`）——" +
+                    "插件自己的 PSI 写入会把它顶掉，缓存退化成「每次打开都重扫」（真机同 session 2ms/3994ms 冷热交替）。" +
+                    "判定内核 psiStampViolations 返回缓存载体文件里的违规点全集（`import` 行不计）；" +
+                    "落地时刻真实树有 4 个文件、共 5 个命中点的既有违规（psi/jpa 三个文件 4 点 + ui/highlight 一处），按派活单「既有红→另立缺陷」" +
+                    "口径登记成 KNOWN_PSI_STAMP_SITES 基线，主用例做双向等值：新增违规必红、修掉未核销也必红。" +
+                    "自证=PSI 版本必被点名 / 结构版本+TTL 不误报 / 非缓存用法不误报 / 只 import 不算违规 /" +
+                    "基线「多一处必红、少一处必红」两方向。",
+            ),
+            GuardEntry(
+                "convention/ActionTemplatePresentationGuardTest.kt",
+                listOf(
+                    DecisionFn("templateWriteViolations", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "isActionFile",
+                        FnKind.HELPER,
+                        "扫描面准入谓词（文件名 *Action.kt 或声明了 *Action 类），无独立合成样本用例；via 即调用边",
+                        via = listOf("templateWriteViolations"),
+                    ),
+                ),
+                "L69 守卫：`*Action` 类里模板呈现的 enabled/visible 不得直写——243 的" +
+                    "`Presentation.assertNotTemplatePresentation` 每轮 update 打两条 WARN（263 有升级为 error 风险），" +
+                    "合规通道是 `templatePresentation.copyFrom(e.presentation)`。判据只收方法语法与属性语法两种" +
+                    "等价写法（`setEnabled(`/`setVisible(`/`isEnabled =`/`isVisible =`），L69 明文放行的 " +
+                    "setText/setIcon/setPerformGroup 不在面内（不扩大）。自证=两种语法各必红 / copyFrom 与放行 setter" +
+                    "不误报 / 非 *Action 文件不进面 / KDoc 提及不误报。",
+            ),
+            GuardEntry(
+                "convention/RegistryIsBacktickGuardTest.kt",
+                listOf(
+                    DecisionFn("bareRegistryIsViolations", FnKind.VIOLATIONS),
+                    DecisionFn("legalRegistryIsCount", FnKind.VIOLATIONS),
+                ),
+                "L81 守卫：读 Registry 必须写 `Registry.`is`(…)`——裸 `.is(` 是 `Cannot infer type for type " +
+                    "parameter 'R'` / `Syntax error: Call has no callee`，报错指向不像那行，人容易去补泛型。" +
+                    "判定内核 bareRegistryIsViolations 返回 `路径:行号` 违规点；legalRegistryIsCount 是正对照" +
+                    "（L14 口径：判「没有」之前先证明扫描器看得见合法写法，当前 16 处）。" +
+                    "自证=裸形态必被点名 / 反引号形态不误报且正对照数得到 / 注释与字符串里提及不误报。",
+            ),
+            GuardEntry(
+                "convention/PlatformPropertySyntaxGuardTest.kt",
+                listOf(
+                    DecisionFn("getterSyntaxViolations", FnKind.VIOLATIONS),
+                    DecisionFn("propertySyntaxCount", FnKind.VIOLATIONS),
+                ),
+                "L99 守卫：平台 Kotlin 属性型 API 用属性语法取值，禁 `getToolWindowIds()` / " +
+                    "`getToolWindowIdSet()` 这类 getter 方法语法（243 基线 Unresolved reference，一轮 :compileKotlin 白跑；" +
+                    "javap 里 getter 确实在，别据此怀疑 API）。判据刻意只钉 L99 原文两个靶子，不扩成「所有平台 getter」" +
+                    "（平台里大量类仍是 Java 用法，按名字形状一网打尽会造误报）。propertySyntaxCount 是正对照" +
+                    "（仓内 `.toolWindowIdSet` 合法用法）。自证=两种 getter 各必红 / 属性语法与 Java 侧 getter 不误报。",
+            ),
+            GuardEntry(
+                "convention/PreviewCallbackRenderOnlyGuardTest.kt",
+                listOf(
+                    DecisionFn("callbackParseViolations", FnKind.VIOLATIONS),
+                    DecisionFn("staleParseEntrypoints", FnKind.VIOLATIONS),
+                ),
+                "L110 守卫：`previewAsync` 的 onResult 在 EDT 上执行，只许渲染——索引/PSI 解析必须在 compute 块预解析。" +
+                    "「回调」的可扫定义写进类 KDoc（尾随 lambda 与 `onResult = {}` 两种形态，按配平取体，跳过声明处）。" +
+                    "判据=回调体不得出现索引/VFS/PSI 令牌（FileBasedIndex 等八个门面）+ 不得调用已登记的解析入口" +
+                    "（statementTagsFor / previewRepositoryDeclaration）+ **一层深度**：回调直接调用的辅助函数" +
+                    "体内同样不得出现上述两者（2026-11-26 真机事故正是两级：回调 → tryMapperXmlMethodFallback → " +
+                    "statementTagsFor → FileBasedIndex；只扫字面会漏掉它）。staleParseEntrypoints 管入口登记表反腐烂。" +
+                    "自证=索引令牌必被点名 / 真机两级形态必被点名 / compute 预解析不误报 /" +
+                    "命名实参形态同样覆盖 / KDoc 提及不误报 / 入口登记腐烂必点名。",
+            ),
         )
     }
 }
