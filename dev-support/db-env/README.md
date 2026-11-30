@@ -164,10 +164,38 @@ compose 只解决「容器怎么起」。下面这些必须按 skill 的对应�
 **排障提示**：`docker restart` 不会把 SIGTERM 传给引擎，引擎是被 SIGKILL 后靠崩溃恢复起来的
 （`gs_ctl` 日志里没有 `gs_ctl stopped` 行）——看到这个别误以为是干净关机。
 
-**遗留未动（需拍板）**：容器内存上限（A 1.5GiB / B 1GiB）与引擎 `max_process_memory` 默认 12GB 不匹配，
-现在靠实际用量低没出事，但理论上一次大查询就会撞墙。二选一：把容器上限提到 A 2GiB / B 1.5GiB
-（`docker update --memory`，不动引擎参数），或下调 `shared_buffers` 256→128、`cstore_buffers` 512→128、
-`max_process_memory` 12GB→1GB。**未动**，因为它会改引擎行为，需要人工确认。
+**内存天花板：为什么最后是「cgroup 2.5GiB + max_process_memory 4GB」**（2026-11-30 拍板落地）
+
+引擎对 `max_process_memory` 有硬下限公式，想压到「跟 cgroup 一样小」是做不到的。设成 2GB 时引擎直接拒绝启动：
+
+```
+FATAL: the values of memory out of limit, the database failed to be started,
+max_process_memory (2048MB) must greater than 2GB + cstore_buffers(512MB) +
+(udf_memory_limit(200MB) - UDF_DEFAULT_MEMORY(200MB)) + shared_buffers(256MB) +
+preserved memory(1063MB) = 3879MB
+```
+
+按公式反推：先把 `cstore_buffers` 512MB→128MB（列存，本插件测试用不到），地板降到
+`2048 + 128 + 0 + 256 + 1063 = 3495MB`，于是 `max_process_memory = 4GB`（4096MB）合法。
+`work_mem` 顺带 64MB→32MB（测试查询都很小，降低单条排序的瞬时占用）。
+
+最终口径（两台一致，已实测）：
+
+| 项 | 值 | 落点 |
+|---|---|---|
+| 容器 `mem_limit` / `memswap_limit` | 2560m | 本 compose（`docker update` 已对现有容器生效） |
+| `max_process_memory` | 4GB | `postgresql.conf`（gs_guc，bind mount） |
+| `cstore_buffers` | 128MB | 同上 |
+| `work_mem` | 32MB | 同上 |
+| 实测常驻 | A 508MiB / B 482MiB（cgroup 上限 2.5GiB） | `docker stats` |
+
+**为什么不再往上抬 cgroup**：宿主 15.6GiB 已经超配（容器内存上限总和远超物理内存，11-29~11-30 出现过
+多次全 16 核 soft lockup，波及 tidb/oceanbase/oracle，与这两台无关但说明整体吃紧）。引擎真实常驻只有
+0.5GiB，把 cgroup 抬到 4GiB+ 只是给「异常时能长多大」开口子。现在这档的剩余不匹配（4GB 天花板 vs
+2.5GiB cgroup）由看护脚本兜底：真被 cgroup OOM 杀掉，60 秒内自动拉起，走崩溃恢复。
+
+**注意**：`gs_guc` 是**追加**式写入——参数会出现在文件末尾并覆盖前面同名的行（最后一处生效）。改过参数后
+`grep -nE "^max_process_memory|^cstore_buffers|^work_mem" postgresql.conf` 检查别留下互相矛盾的重复行。
 
 A 那台 7.9G 的日志 `pg_log/postgresql-2026-11-24_000000.log` 留在盘上作证据（已确认无人写入，磁盘余 113G），
 确认不需要后可删。
