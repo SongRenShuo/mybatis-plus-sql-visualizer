@@ -415,7 +415,7 @@ class SqlPreviewServiceUpdateTest : BasePlatformTestCase() {
             """
             SELECT t.id
             FROM occupy_record_entity t
-            LEFT JOIN (SELECT id, ladder FROM occupy_consumption_record_entity occupyConsumptionRecordEntity) occupyConsumptionRecordEntity ON t.id = occupyConsumptionRecordEntity.occupy_id
+            LEFT JOIN (SELECT id, ladder FROM occupy_consumption_record_entity t) t1 ON t.id = t1.occupy_id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,

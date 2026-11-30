@@ -476,7 +476,7 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
         assertEquals(
             """
             UPDATE user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             SET t.name = 'x'
             WHERE t.id = 1001
             """.trimIndent(),
@@ -487,7 +487,7 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
 
     fun testPreviewDeleteJoinWrapper() {
         // T-M21-08 端到端：mapper.deleteJoin(Class, JoinWrappers.delete(Class).leftJoin(...).deleteAll().eq(...))
-        // → DELETE 多表目标 SQL（deleteAll → 主别名 + join 别名：DELETE t, addressEntity FROM user_entity t ...）
+        // → DELETE 多表目标 SQL（deleteAll → 主别名 + join 别名：DELETE t, t1 FROM user_entity t ...）
         myFixture.configureByText(
             "Demo.java",
             """
@@ -516,8 +516,8 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
         assertNotNull("deleteJoin 消费应产出预览结果", result)
         assertEquals(
             """
-            DELETE t, addressEntity FROM user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            DELETE t, t1 FROM user_entity t
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -569,7 +569,7 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
             SELECT t.id, t.device_id, t.station_id, t.deleted
             FROM port_entity t
             LEFT JOIN device_entity deviceEntity ON deviceEntity.id = t.device_id AND deviceEntity.deleted = 0
-            LEFT JOIN station_entity stationEntity ON stationEntity.id = t.station_id AND stationEntity.deleted = 0
+            LEFT JOIN station_entity t1 ON t1.id = t.station_id AND t1.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -611,8 +611,8 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
         assertNotNull("deleteJoin 消费应产出预览结果", result)
         assertEquals(
             """
-            DELETE t, addressEntity FROM user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            DELETE t, t1 FROM user_entity t
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -655,7 +655,7 @@ class SqlPreviewServiceConfigTest : BasePlatformTestCase() {
         assertEquals(
             """
             UPDATE user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             SET t.name = 'x', t.version = t.version + 1
             WHERE t.id = 1001
                 AND t.version = ?

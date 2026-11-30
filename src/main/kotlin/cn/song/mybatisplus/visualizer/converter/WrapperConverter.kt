@@ -202,6 +202,131 @@ internal fun expandSelectAll(call: WrapperCall, mainTable: TableInfo, mainAlias:
 }
 
 /**
+ * D311：MPJ 无显式别名 join 的默认别名——**`t` + 全局表序号**，不是实体类名首字母小写。
+ *
+ * 与 MPJ 1.5.8 真实渲染逐字核对（脱离数据源直接调 `getFrom()`，一次性探针实测）：
+ * ```
+ * leftJoin(AddressDO.class, AddressDO::getUserId, UserDO::getId)
+ *   → LEFT JOIN user_address t1 ON (t1.user_id = t.id)
+ * 再 leftJoin(AreaDO.class, ...) → ... LEFT JOIN user_area t2 ON (t2.user_id = t.id)
+ * leftJoin(AddressDO.class, "addr", ...) → LEFT JOIN user_address addr  （但**仍占用一个序号**：
+ *   其后第一个无别名 join 是 t2，不是 t1）
+ * leftJoin("user_dept d ON d.user_id = t.id")（字符串 SQL 形态）→ **不占序号**（t1 仍给下一个类 join）
+ * ```
+ * 依据：`JoinAbstractLambdaWrapper.java:458-472` 取 `newIndex = tableIndex`（从 1 起、每个**类** join
+ * 自增），无别名时写 `hasAlias=false` + `alias=subTableAlias("t")`；渲染时
+ * `hasAlias ? alias : alias + index` 才补序号（同文件 :400，`TableList.java:89/165/175/190` 同口径）。
+ * 字符串 SQL join 走 `instanceEmpty()`（:491），不进 `tableIndex`，所以不占号。
+ *
+ * 已知边界：`ConfigProperties.tableAlias` 默认 `t`，但 MPJ 允许用户全局改前缀；本仓固定按默认值推断
+ * （计划册 §四 已登记为已知边界，不在本任务解决）。
+ */
+internal object MpjDefaultJoinAlias {
+    /** 默认前缀（`ConfigProperties.tableAlias` 默认值）。 */
+    const val PREFIX = "t"
+
+    /**
+     * 该 join 调用是否**参与表序号分配**（类形态）。
+     *
+     * 与 [MpjJoinSupport.parseJoin] 的形态 5/6 判定同源：首参为实体引用（`XxxDO.class`）或类名字面量
+     * 才是类 join；字符串 SQL join（含空格/括号/`{`/独立 `on`）与自定义关键字 `join(keyWord, cond, sql)`
+     * 走 `instanceEmpty()`，不占号。
+     */
+    fun isClassJoin(call: WrapperCall): Boolean {
+        if (call.methodName !in MpjJoinSupport.JOIN_METHODS) return false
+        if (call.methodName == "join") return false
+        val first = call.args.getOrNull(0) ?: return false
+        if (first is WrapperArg.EntityRefArg) return true
+        if (first is WrapperArg.ValueArg) {
+            // `leftJoin(false, "...")`：首参是条件前缀，不是表
+            if (isFlagArgument(first)) return false
+            val text = first.asSqlFragment()?.text ?: return false
+            // 与 parseJoin 的字符串 SQL 判定互斥：含 SQL 结构的不是类 join（`.class` 明确是类）
+            if (text.trimEnd().endsWith(".class")) return true
+            return !(text.contains(' ') || text.contains('(') || text.contains('{'))
+        }
+        return false
+    }
+}
+
+/**
+ * D311：一次 join 解析的**唯一**别名事实来源——`parseJoin`（ON/FROM 两侧）、`buildAliasToTable`、
+ * `attributeJoinColumns`（列归属）、`delete` 目标全部从这一份读，避免各算一份导致 ON 与 FROM 对不上
+ * （A47 的 `Unknown column`）。键用**调用对象身份**而非内容：同一条链上两个逐字相同的 join 是两个不同
+ * 的表序号，内容相等不能合并。
+ */
+internal class MpjJoinAliases(
+    private val byCall: Map<WrapperCall, String>,
+    /** 实体类名（简单名/全限定名都登记）→ join 别名；同一类多次 join 取**首个**（对齐 `TableList.getByClassFirst`）。 */
+    val classToAlias: Map<String, String>,
+    /** join 别名 → 关联表 [TableInfo]（供 fill 等按别名反查）。 */
+    val aliasToTable: Map<String, TableInfo>,
+) {
+    /** 该次 join 的别名；非类 join 或未分配返回 null。 */
+    fun aliasOf(call: WrapperCall): String? = byCall[call]
+}
+
+/**
+ * D311：显式别名（`leftJoin(Class, "rel", ...)`）——优先于序号，但**仍占用一个序号**。
+ *
+ * 覆盖 MpjLambdaConverter 既有分派的别名位形态（L117：`parseJoin` 与 [assignMpjJoinAliases] 共用本函数，
+ * 不各写一份）：
+ *  - 5 参右别名 `(Class, "别名", 左列, "右别名", 右列)` → 第 2 参
+ *  - 5 参别名 + ext `(Class, "别名", 左列, 右列, ext -> ...)` → 第 2 参
+ *  - 4 参带别名 `(Class, "别名", 左列, 右列)` / `(Class, "别名", on -> ...)` → 第 2 参
+ *  - 子表 MConsumer 带别名 `(Class, table -> ..., "别名", 左列, 右列)` → 第 3 参
+ *  - 4 参右别名 `(Class, 左列, "右别名", 右列)` → 右别名作用于**主表**，不是本表别名 → null
+ */
+internal fun explicitJoinAlias(call: WrapperCall): String? {
+    val args = call.args
+    fun literal(index: Int): String? =
+        (args.getOrNull(index) as? WrapperArg.ValueArg)?.value
+            ?.let { (it as? SqlValue.Literal)?.unquoted?.takeIf { text -> text.isNotEmpty() } }
+
+    return when {
+        // 子表 MConsumer 带别名：(Class, MConsumer, "别名", 左列, 右列)
+        args.size >= 5 && args[1] is WrapperArg.NestedArg && args[2] is WrapperArg.ValueArg &&
+            args[3] is WrapperArg.ColumnArg -> literal(2)
+        // 5 参右别名 / 别名 + ext：第 2 参为别名
+        args.size == 5 && args[1] is WrapperArg.ValueArg && args[2] is WrapperArg.ColumnArg -> literal(1)
+        // 4 参带别名（列对 / on lambda）
+        args.size == 4 && args[1] is WrapperArg.ValueArg && args[2] !is WrapperArg.ColumnArg -> literal(1)
+        args.size == 4 && args[1] is WrapperArg.ValueArg && args[2] is WrapperArg.ColumnArg &&
+            args[3] is WrapperArg.ColumnArg -> literal(1)
+        else -> null
+    }
+}
+
+/**
+ * D311：按**调用顺序**给类 join 分配 MPJ 真实别名（`t1`、`t2`…；显式别名优先但仍占号）。
+ *
+ * @param joinCalls 链上全部 join 调用（**必须是完整列表**：被 selectCollection 去重掉的普通 join
+ *   在 MPJ 里依然存在且占号，少传会导致其后所有序号前移）
+ */
+internal fun assignMpjJoinAliases(joinCalls: List<WrapperCall>): MpjJoinAliases {
+    val byCall = java.util.IdentityHashMap<WrapperCall, String>()
+    val classToAlias = LinkedHashMap<String, String>()
+    val aliasToTable = LinkedHashMap<String, TableInfo>()
+    var nextIndex = 1
+    for (call in joinCalls) {
+        if (!MpjDefaultJoinAlias.isClassJoin(call)) continue
+        val index = nextIndex++
+        val alias = explicitJoinAlias(call) ?: (MpjDefaultJoinAlias.PREFIX + index)
+        byCall[call] = alias
+        val tableInfo = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo
+        if (tableInfo != null) {
+            classToAlias.putIfAbsent(tableInfo.entityClassName, alias)
+            aliasToTable.putIfAbsent(alias, tableInfo)
+        } else {
+            val className = (call.args.getOrNull(0).asValue() as? SqlValue.Literal)
+                ?.raw?.removeSuffix(".class")?.trim()
+            if (!className.isNullOrEmpty()) classToAlias.putIfAbsent(className, alias)
+        }
+    }
+    return MpjJoinAliases(byCall, classToAlias, aliasToTable)
+}
+
+/**
  * D285：该 join 调用是**被条件前缀关掉**的（`leftJoin(false, "...")`）——MPJ 整条跳过，正确的空语义。
 
  *
@@ -378,8 +503,16 @@ internal object MpjJoinSupport {
      * @param mainAlias 主表别名（ON 右列归属）
      * @param project   调用方项目（T-FS-04）：类名兜底推断（关联实体类 PSI 不可解析时）
      *   按该项目读项目级表配置；null = 未提供（沿用「首个打开项目」既有语义）
+     * @param aliases   D311：调用方按**完整 joinCalls 列表**预先分配好的别名表（见 [assignMpjJoinAliases]）。
+     *   必须与 FROM 侧同一份——传 null 时该次 join 单独算别名（只用于没有序号语义的旁路调用，
+     *   会让连续多个无别名 join 都得到 `t1`，勿在正常解析路径使用）
      */
-    fun parseJoin(call: WrapperCall, mainAlias: String, project: Project? = null): JoinClause? {
+    fun parseJoin(
+        call: WrapperCall,
+        mainAlias: String,
+        project: Project? = null,
+        aliases: MpjJoinAliases? = null,
+    ): JoinClause? {
         val type = when (call.methodName) {
             "leftJoin" -> JoinType.LEFT
             "innerJoin" -> JoinType.INNER
@@ -435,7 +568,11 @@ internal object MpjJoinSupport {
         // T-FS-04：类名兜底推断显式传调用方 project——多项目同开且项目级表配置不同时，
         // 表名修饰不再受「首个打开项目」影响（project 由 SPI 入参透传，null 时行为不变）
         val tableName = tableInfo?.tableName ?: EntityResolver.inferDecoratedTableName(className, project)
-        var alias = className.replaceFirstChar { it.lowercaseChar() }
+        // D311：别名优先取调用方预分配的 MPJ 真实值（显式别名 / t+全局序号）；缺省时按单条 join 现算
+        // （显式别名形态仍优先于序号；序号兜底用共享函数，不再回落「类名首字母小写」）
+        var alias = aliases?.aliasOf(call)
+            ?: explicitJoinAlias(call)
+            ?: (MpjDefaultJoinAlias.PREFIX + 1)
         val onConditions = mutableListOf<Condition>()
 
         val rest = call.args.drop(1)

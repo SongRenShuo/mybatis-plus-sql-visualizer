@@ -421,7 +421,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT id, ladder, fee FROM occupy_consumption_record_entity occupyConsumptionRecordEntity) occupyConsumptionRecordEntity
+            LEFT JOIN (SELECT id, ladder, fee FROM occupy_consumption_record_entity t) t1
             WHERE t.id = 1
             """.trimIndent(),
             sql,
@@ -504,7 +504,7 @@ class UpdateDeleteMpjConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN station_info_entity stationInfoEntity ON stationInfoEntity.id = t.station_id
+            LEFT JOIN station_info_entity t1 ON t1.id = t.station_id
             """.trimIndent(),
             sql,
         )

@@ -109,7 +109,7 @@ class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
             """
             UPDATE `user` t
-            LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address t1 ON t1.user_id = t.id
             SET t.name = '张三', t1.tel = 138, t.update_by = 'admin', t.age = t.age + 1
             WHERE t.id = 1001
             """.trimIndent(),
@@ -144,7 +144,7 @@ class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
             """
             UPDATE `user` t
-            LEFT JOIN address addressEntity ON t.id = addressEntity.user_id
+            LEFT JOIN address t1 ON t.id = t1.user_id
             SET t.age = t.age - 2
             WHERE t1.status = '1'
             """.trimIndent(),
@@ -216,7 +216,7 @@ class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
             """
             UPDATE `user` u
-            LEFT JOIN address addressEntity ON addressEntity.user_id = u.id
+            LEFT JOIN address t1 ON t1.user_id = u.id
             SET u.name = 'x'
             WHERE u.id = 1
             """.trimIndent(),
@@ -259,7 +259,7 @@ class UpdateJoinDeleteJoinConverterTest {
 
     @Test
     fun `deleteJoin_deleteAll全表目标`() {
-        // deleteAll() → 主别名 + 全部 join 别名：DELETE t, addressEntity FROM `user` t LEFT JOIN ...
+        // deleteAll() → 主别名 + 全部 join 别名：DELETE t, t1 FROM `user` t LEFT JOIN ...
         val chain = WrapperChain(
             WrapperType.DELETE_JOIN, "UserEntity",
             listOf(
@@ -269,12 +269,12 @@ class UpdateJoinDeleteJoinConverterTest {
             ),
         )
         val statement = DeleteJoinConverter.convert(chain, table) as DeleteStatement
-        assertEquals("deleteAll 目标 = 主别名 + join 别名", listOf("t", "addressEntity"), statement.deleteTargets)
+        assertEquals("deleteAll 目标 = 主别名 + join 别名", listOf("t", "t1"), statement.deleteTargets)
         val sql = SqlGenerator.generate(statement)
         assertEquals(
             """
-            DELETE t, addressEntity FROM `user` t
-            LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+            DELETE t, t1 FROM `user` t
+            LEFT JOIN address t1 ON t1.user_id = t.id
             WHERE t.id = 1001
             """.trimIndent(),
             sql,
@@ -297,7 +297,7 @@ class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
             """
             DELETE t FROM `user` t
-            LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address t1 ON t1.user_id = t.id
             WHERE t.id = 1001
             """.trimIndent(),
             SqlGenerator.generate(mainStatement),
@@ -313,11 +313,11 @@ class UpdateJoinDeleteJoinConverterTest {
             ),
         )
         val subStatement = DeleteJoinConverter.convert(subTarget, table) as DeleteStatement
-        assertEquals(listOf("addressEntity"), subStatement.deleteTargets)
+        assertEquals(listOf("t1"), subStatement.deleteTargets)
         assertEquals(
             """
-            DELETE addressEntity FROM `user` t
-            LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+            DELETE t1 FROM `user` t
+            LEFT JOIN address t1 ON t1.user_id = t.id
             WHERE t.id = 1001
             """.trimIndent(),
             SqlGenerator.generate(subStatement),
@@ -412,5 +412,41 @@ class UpdateJoinDeleteJoinConverterTest {
             """.trimIndent(),
             sql,
         )
+    }
+
+    // ------------------------------------------------------------------
+    // D311：UPDATE/DELETE 联表与 delete 目标别名同族（`t`+全局序号）
+    // 期望值来源：脱离数据源直接渲染 MPJ 1.5.8 的探针读数
+    //   U FROM      = LEFT JOIN user_address t1 ... LEFT JOIN user_area t2
+    //   D DELETE    = t2        （delete(AreaDO.class)）
+    //   D2 DELETE   = t,t1      （deleteAll）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `D311_deleteClass目标用join序号别名而非类名`() {
+        val chain = WrapperChain(
+            WrapperType.DELETE_JOIN, "UserEntity",
+            listOf(
+                WrapperCall("delete", listOf(WrapperArg.ValueArg(SqlValue.Literal("AddressEntity.class")))),
+                leftJoinCall(),
+            ),
+        )
+        val statement = DeleteJoinConverter.convert(chain, table) as DeleteStatement
+        assertEquals("delete(AddressEntity.class) 目标应为 join 序号 t1", listOf("t1"), statement.deleteTargets)
+        val sql = SqlGenerator.generate(statement)
+        assertTrue("FROM 侧与目标侧同一别名：\n$sql", sql.contains("DELETE t1 FROM `user` t"))
+    }
+
+    @Test
+    fun `D311_deleteAll目标为主别名加join序号`() {
+        val chain = WrapperChain(
+            WrapperType.DELETE_JOIN, "UserEntity",
+            listOf(
+                WrapperCall("deleteAll", emptyList()),
+                leftJoinCall(),
+            ),
+        )
+        val statement = DeleteJoinConverter.convert(chain, table) as DeleteStatement
+        assertEquals(listOf("t", "t1"), statement.deleteTargets)
     }
 }

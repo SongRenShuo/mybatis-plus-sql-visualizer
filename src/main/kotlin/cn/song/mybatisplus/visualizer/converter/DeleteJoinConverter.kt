@@ -46,18 +46,20 @@ object DeleteJoinConverter : WrapperConverter {
         // T-FS-04：project 透传至类名兜底推断
         // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，DELETE 命中的行集合完全不可预期）
         val joinFailures = mutableListOf<String>()
-        val joins = chain.calls
-            .filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
+        val joinCalls = chain.calls.filter { it.methodName in MpjJoinSupport.JOIN_METHODS }
+        // D311：全链 join 序号一次分配——deleteAll/delete(Class) 的目标别名必须与 FROM 侧同一份
+        val joinAliases = assignMpjJoinAliases(joinCalls)
+        val joins = joinCalls
             .mapNotNull { call ->
                 if (isSkippedByConditionFlag(call)) return@mapNotNull null
-                MpjJoinSupport.parseJoin(call, mainAlias, project) ?: run {
+                MpjJoinSupport.parseJoin(call, mainAlias, project, joinAliases) ?: run {
                     joinFailures += callSummaryLabel(call)
                     null
                 }
             }
 
         // 删除目标表（delete/deleteAll 控制删除哪些表）
-        val deleteTargets = parseDeleteTargets(chain, table, mainAlias, joins)
+        val deleteTargets = parseDeleteTargets(chain, table, mainAlias, joins, joinAliases)
 
         // 条件部分：剔除 join/setAlias/delete 后复用 Query 解析（columnPrefix=主别名注入）
         val conditionCalls = chain.calls.filterNot {
@@ -105,6 +107,7 @@ object DeleteJoinConverter : WrapperConverter {
         table: TableInfo,
         mainAlias: String,
         joins: List<cn.song.mybatisplus.visualizer.model.JoinClause>,
+        aliases: MpjJoinAliases? = null,
     ): List<String> {
         val deleteCalls = chain.calls.filter { it.methodName == DELETE || it.methodName == DELETE_ALL }
         if (deleteCalls.isEmpty()) return listOf(mainAlias)
@@ -127,7 +130,11 @@ object DeleteJoinConverter : WrapperConverter {
                     if (name == table.entityClassName || name == chain.entityClass) {
                         mainAlias
                     } else {
-                        name.replaceFirstChar { it.lowercaseChar() }
+                        // D311：关联表类 → 它在链上的真实 join 别名（显式别名或 t+序号），
+                        // 与 FROM 侧同一份；查不到才回落类名（无 join 上下文时无别名可对）
+                        aliases?.classToAlias?.get(name)
+                            ?: aliases?.classToAlias?.get(name.substringAfterLast('.'))
+                            ?: name.replaceFirstChar { it.lowercaseChar() }
                     }
                 } else {
                     name
