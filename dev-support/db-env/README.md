@@ -197,5 +197,6 @@ preserved memory(1063MB) = 3879MB
 **注意**：`gs_guc` 是**追加**式写入——参数会出现在文件末尾并覆盖前面同名的行（最后一处生效）。改过参数后
 `grep -nE "^max_process_memory|^cstore_buffers|^work_mem" postgresql.conf` 检查别留下互相矛盾的重复行。
 
-A 那台 7.9G 的日志 `pg_log/postgresql-2026-11-24_000000.log` 留在盘上作证据（已确认无人写入，磁盘余 113G），
-确认不需要后可删。
+A 那台 7.9G 的日志 `pg_log/postgresql-2026-11-24_000000.log`（8,438,915,509 字节）已于 2026-11-30 删除
+（删前确认无进程持有句柄），释放约 8G：`pg_log` 目录现 21MB（B 那台 96MB），磁盘余量 113G→121G。
+事故读数已记在上面，不必留文件。
