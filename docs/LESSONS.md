@@ -117,7 +117,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L7 JVM 类链接期就要全可见：删 `implements` 躲不掉，兜底必须 `catch(Throwable)`
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`OptionalDependencyThrowableGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **证据**：T-JRebelPremainCrash（`ee86967` 链，2026-10-22）：缺 `asm/Opcodes` 的 NCDFE 三层产物都在仍 FATAL，引用含 StackMapTable 帧不调方法也炸；常量池死条目让 grep 误判重定位。
 **正例**：逐类 try + 谓词失败计数 + 静态块留痕；**反例**：以「另一个 ClassCircularityError 形态」换个类名继续抛。
 **Seen 1× (2026-10-22)**
@@ -333,7 +333,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L31 探「平台有没有某能力」不许锚实现类名——类名/包名/module 属内部结构，会随版本搬走
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`PlatformImplNameAnchorGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：反射探测平台能力时，锚点必须是平台**对外契约**：EP 名（`com.intellij.mcpServer.mcpToolset`）、设置页 id（`applicationConfigurable` 的 `id` 属性）、插件 id。实现类 FQN 只能出现在**候选链**里并保留旧形态，不能写成唯一判据；`Class.forName` 落空时的提示文案也不得断言「版本不够」——「页面搬走了」和「没装插件」是两回事，用户看到版本断言只会来报「我被拦了」。判据：同一页面上的两个探测（能力横幅 vs 动作按钮）必须指向同一层契约，否则会出现「横幅说平台在，按钮说平台不达标」的自相矛盾帧。
 **证据**：T-McpSettingsJump（`3106e4c6`，2026-11-11 用户真机 2026.3 / `263.7307.200`）：平台 263 把 MCP Server 设置页从 `com.intellij.mcpserver.settings` 搬进新 content module `intellij.mcpserver.frontend`（`required-if-available="intellij.platform.frontend"`）并换包名；旧 FQN 在整安装（lib + plugins，含 `lib/modules/`）**零命中**，而页面 id `com.intellij.mcpserver.settings` 与插件 id `com.intellij.mcpServer` 一字未变。同帧横幅探 `com.intellij.mcpserver.McpToolset`（仍在公开模块 `intellij.mcpserver`）为真，按钮探旧类名为 null ⇒ 页面自相矛盾，提示把根因指成「需要 IDEA 2025.2+」。仓内同款问题还有第二份（`PluginSettingsPanel` 零调用方副本），两处同批修掉。
 **正例**：先 `unzip -l` 扫清「旧类名还在不在、页面 id 变没变、EP 变没变」三件事再动手；修法＝候选链（新形态在前、旧形态在后）→ 平台按 id 打开并选中 → 都失败才提示，且用源码守卫钉住「设置页类名只允许出现在候选链文件」。**反例**：拿某个版本 jar 常量池里抄到的 FQN 当长期契约（本仓 20260915 就是「262 mcpserver.jar 常量池实证」写下这个类名的——当时全对，半年后搬走）。
@@ -398,7 +398,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L39 修「某条信息没显示」之前，先枚举**这个回调的全部消费点**是否都接上了
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`CallbackConsumptionWiringGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：给"失败原因 / 提示 / 入口"接线时，不许只改「我复现时走的那一条调用链」。先去数同一个回调（此例 `onError`）在文件里有几个调用点，逐个核对；再接一条**源码护栏**（禁用 `onError = { … resultPanel.showError`）把"漏接"变成红灯。判定顺序也要改：看到"同一功能两个入口，只有其中一个正常"，先 diff 两个入口的**接线**，不要先怀疑数据或竞态——接线差异能造出与竞态完全一样的现象（有时有、某入口恒无）。
 
 **证据**：T-ExecPsiGate F9（2026-11-11）：`ui/SqlPreviewPanelExecution.kt` 里五个执行调用点只有两处把 `onError` 接到 `showTempFileError`，主执行路径（`recoverConsole` 分支 / `executePrepared` / 全链 `SqlExecutor.execute`）与 EXPLAIN 结构化准备链四处直连 `resultPanel.showError`。于是"临时文件失败 → 按原因给蓝字入口"这条功能在**直接点执行**上从未生效过，只有「更多 → 切换数据源」那条能看到——用户连着三轮用这个对照给我指路（"点击更多-切换数据源 才正常"），而我前五轮都在追"成因在哪一步丢"，前提就错。修完 `ExecPsiFailureHintTest` 19/0/0，反向把主路径改回裸 `showError` ⇒ 护栏用例恰 1 红。
@@ -409,7 +409,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L40 一次性元数据别走共享可变状态，让它**随载体走**（消息/返回值/回调参数）
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`ExecFailureCauseCarrierGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：跨线程、跨渲染次数传递的小块元数据（失败成因、诊断快照、提示级别）优先编码进**载体本身**——错误文案里带标记、返回值里带字段、回调参数里带对象。只要还留一处"谁清谁写"的约定，就一定会被重复渲染、并发写方或类重载打掉。共享字段只配当兜底层。配套口径：读方**不清空**（由下一次写入覆盖），清理责任不放在读方。
 
 **证据**：T-ExecPsiGate F3→F8（2026-11-11 五轮，同一病根犯了四次）：① F3 预热链入口清空 `lastTempFileFailure` → 文案退化 `unknown`；② F5 并发失败覆盖 → 归因错；③ F7「读一次就清」被**同一次失败的第二次渲染**清掉（一条失败投递两次：`gate.abort(持有者)` + `consumed.complete(排队意图)`，切源那条 `prepareOwner=null` 只投一次所以正常）；④ F8 才改成把成因编码进文案 ` [hint=XXX]`（`withExecHint` / `parseExecHintMessage`），至此跨线程/跨渲染/跨类加载器全部免疫。复现用例：把成因编码退回旧行为 + 共享字段置空 ⇒ 恰 2 红。
@@ -508,7 +508,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L49 横幅/告警挂在「重渲染」路径之外＝停在上一轮的判定
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`PreviewBannerRerenderGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：交互式预览里同一份产物有两条更新路径——「开窗」与「勾选后重渲染」。任何由产物派生的**呈现态**（告警横幅、风险提示、降级说明、行尾标注）都必须在**两条路径**上都重算；只在开窗时算一次，用户改完勾选看到的就永远是开窗那一刻的结论。落地口径：把「本轮产物派生的态」集中成构造函数（本轮＝`updateMeta`），重渲染分支结尾统一调它；**新增派生态时同时问一句「重渲染分支会不会重算」**。
 
 **证据**：2026-11-12 真机：`deleteByExample` 取消勾选 `_parameter != null` 后产物已从 `delete from CUST_ADDRESS WHERE ( {{…}} ? )` 变成 `delete from CUST_ADDRESS`，面板上「预览未完整还原」照挂（`xmlErrors` 确实按帧刷新，但消费它的 `updateMeta` 只有 iBatis 分支调）；反过来，产物变成无 WHERE 的全表 DELETE 时也**没有任何风险提示**——两个症状同因。
@@ -640,7 +640,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L61 判「平台能否加载这份状态」不能拿 `Json.parseToJsonElement` 的成败当判据——它对裸值宽松
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`JsonLoadabilityVerdictGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：要判「这块 JSON 平台能不能反序列化成功」，必须按**平台那个 serializable 的类型要求**去校验，而不是「能否解析成 `JsonElement`」。`Json.parseToJsonElement` 对**未加引号的值是宽松的**（`{"k": 8d6c2a1b}` 会解析成一个非字符串 `JsonPrimitive` 而不抛错），而平台 `BasePropertyService.MyState` 是 `Map<String,String>` 的**流式严格解码**，遇到裸值直接 `JsonDecodingException: Unexpected JSON token ... Expected quotation mark '"'`。两者判据不一致的后果不是「多修」而是**「永远不修」**：真机损坏形态被判成健康，自愈逻辑全程空转。通用化：任何「探测某份文本是否可用」的判据，都要对齐**真正消费它的那一方的解析器与类型**；能拿到对方同一入口就用同一入口，拿不到就按它的类型约束自己写形态校验。
 
 **证据**：T-WorkspaceHeal 定向测试首轮 12 例红 3 例（`test缺尾引号`、`test两端都缺`、`test别人插件键坏`），诊断读数 `DIAG jsonAccepted=true err= | bothOutcome=Healthy`——宽松解析器确实放过了裸值。改成「`keyToString` 每个值必须是 JSON 字符串 + `keyToStringList` 必须是字符串数组」后 15 例全绿，并留回归用例 `test裸值必须判不可加载即使宽松解析器放过它` 把两者差异钉死。提交 `d87853744`。
@@ -789,7 +789,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L73 「文本扫描 + PSI 预解析」的旁路必须随内容来源扩域，否则只在片段里失效
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`TextScanDomainParityGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：新增一类**文本来源**（跨文件 include 片段、注入片段、模板展开）时，所有「扫原文 + 查 PSI/索引」的预解析旁路都要在同一批扩域；判据是**渲染域 == 扫描域**，不是「编译过、渲染跑通」。这类漏项的现场读数是**差分形态**：同一条语句里本地写法生效、来自片段的一模一样的写法不生效——见到这种差分先查「这条内容由哪段文本承载、那段文本进没进扫描」，不要先怀疑常量类型/模块可见性/PSI 解析能力。
 
 **证据**：T-BindStaticRefCrossNs（2026-11-16，用户 `cyzc-platform` / IDEA 2026.3）：`T-IC-02` 加跨命名空间 include 后，`XmlPreviewService.preview` 的静态常量扫描仍只传 `fileText`；片段内 `<bind value="@com.cyzc...DicConstants@DIC_VALUE_STATION_CATEGORY_BIKE"/>` 因此漏出注入表 → `Ognl` 按 `类@字段` 键取到 null 且不报错 → `VarDeclSqlNode` 出「求值为空」红条；同语句本地 `@…DIC_VALUE_BIKE_ORDER_END` 正常回填 `3`，正是差分。修法（`ad1deacb0`）＝多文本入口（当前文件 + `crossNamespace.fragments.values`），顺带把 `findFieldByName(…, checkBases = true)` 对齐运行时反射 `Class.getField`（含继承）。读数：改前 3 红；改后定向 74/0/0/0；反向验证摘掉片段文本恰 2 红、退回 `checkBases=false` 恰 1 红。同轮横向核过 ew 占位（`rawText` 取的是展开后的 `element.textContent`，已覆盖）与参数类型（按方法签名，不涉文本）。
@@ -800,7 +800,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 
 ### L74 机制替换要覆盖「同形态的平行实现」，只修被点名的那条链等于没修
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`MechanismReplacementParallelSweepGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：做**机制替换类**改动（全项目扫描→自定义索引、同步→异步、吞异常→上抛）时，落笔前先把
 「同形态的弟弟们」列全：同一入口语义、同一老实现样式（同样的 `FileTypeIndex` 全扫、同样的单槽 TTL、
 同样的 `runCatching{}.getOrDefault(emptyList())`）的平行类/函数。验收判据不是「报障文件好了」，
@@ -896,7 +896,7 @@ Unknown 保留 / Absent `remove` 并摘图标），`catch IndexNotReadyException
 
 ### L78 调度器/延迟派发体读 PSI 必须自带读动作，且**测试缝同步执行**会让这类缺陷永远不被单测发现
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`DelayedDispatchPsiReadGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：任何交给 `AppScheduledExecutorService` / 池线程的**延迟派发体**，只要摸 PSI（`isValid`、
 `containingFile`、`getAttributeValue`、`text`…），就必须在体内自带 `runReadAction`——**不能依赖调用方
 上下文**：同一段逻辑从「EDT/读动作里的立即踢」搬到「池线程上的到点踢」时，读权限会静默丢失。
@@ -923,7 +923,7 @@ unit-test 模式）会让延迟体跑在**已持读动作的测试线程**里，
 
 ### L79 「容错的尾缀匹配」在多命名空间语料里必然误命中——身份判定要锚定声明的命名空间
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`IdentityNamespaceAnchorGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：凡按「名字」找目标（语句 id、资源名、配置键），**先确定这个名字的身份域**（命名空间/
 模块/包），判定只在该域内做精确比较；**不要**为「兼容多种写法」放宽成「任意前缀 + 同名尾段」
 （`value.endsWith(".$name")`）——在只有一个命名空间的样例工程里它看似无害，在多命名空间语料里
@@ -1127,7 +1127,7 @@ expected 10 was 12）与分片 2（`SqlLogPanelFocusTabTest` expected 4 was 6）
 
 ### L89 平台「重算」类 API 往往复用旧结果：`requestUpdate` 之外还要摘 provider 缓存
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`PlatformRecomputeCacheEvictionGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：调平台的重算入口前先确认它是否带 `previous` 参数复用缓存。
 `McpToolsListProvider.requestUpdate(reason)` 走 `computeAllMcpTools(previous)`，**只在 previous 里
 缺失时才真正计算**，所以注册初期那份「只含前 1 个工具」的结果会被永久沿用——连发三次重算请求
@@ -1196,7 +1196,7 @@ expected 10 was 12）与分片 2（`SqlLogPanelFocusTabTest` expected 4 was 6）
 
 ### L93 premain 的入口类本身也得被目标 JVM 加载得了——类版本失配在 attach 只失败一次，在 premain 是杀死宿主
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`PremainEntryClassVersionGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：`-javaagent` 的 `Premain-Class` 若加载失败（最常见是类文件 major 高于目标 JVM 上限：JDK 6/7 只有
 50/51），JVM 会判为 agent 处理失败并**直接终止启动**（`FATAL ERROR in native method: processing of -javaagent failed`，
 主类一行都不跑）；同一个 jar 走 `loadAgent` 只抛 `AgentInitializationException`，目标进程照常运行。所以只要产品
@@ -1216,7 +1216,7 @@ javac 原生编）在 1.6 上 `skipped` 且应用正常起、在 1.8 上正常�
 
 ### L94 构建脚本的「环境硬校验」严禁写在任务配置期——必须降到执行期，否则一次缓存变动连坐 IDE 全量同步
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`BuildScriptEnvCheckPhaseGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：register 块内的 `error(...)` / `throw` 在 IDE Gradle 同步时必然被执行——同步会遍历全部任务触发惰性
 创建（task model warm-up 与 IdeaModelBuilder 两条路径）。任一任务配置期抛异常＝**整树同步失败**，IDE 里所有
 Gradle 驱动能力（runIde 沙盒、构建、测试、任务清单）全不可用。判据：配置期求值且不依赖命令行任务名的
@@ -1636,7 +1636,7 @@ align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说�
 
 ### L115 PSI `XmlText.text` 是源文本（实体原样），与 MyBatis 的 DOM 解码语义分叉
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`XmlTextDecodeSinkGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **证据**：2026-11-27 用户报「XML 中转义符解析有问题」——`<sql id>` 片段预览的 SQL 里显示
 `WHERE o.update_time &gt;= #{fromTime}`，真机执行必然语法错误。实测（`XmlDirectTextTest` 先红 5 例）：
 `XmlText.text` 对 `&lt;`/`&gt;`/`&amp;`/`&apos;`/`&#62;`/`&#x3C;` 全部原样保留，只有 `&quot;` 被平台
@@ -1654,7 +1654,7 @@ align 与 valign 都不在），默认 `vertical-align: middle` 下，两列说�
 
 ### L116 判定条件放宽时必须同步收窄「候选角色」，否则结构特征会把链上每个方法都认成起点
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`WrapperFactoryRoleNarrowingGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：给「找 X」的函数放宽候选范围时，先写出**这个函数在做什么角色判定**，再问「新放进来的东西有没有
 可能是别的角色」。`findWrapperFactoryCall` 找的是**链的起点**，而「返回 Wrapper」这个结构特征对链上
 **每个**方法都成立（`eq` 返回 `LambdaQueryChainWrapper`）——只看结构特征，起点和中间节点就无法区分。
@@ -1830,7 +1830,7 @@ L118 讲「守卫要能断言」，本条讲「合并态要能重验」。
 
 ### L123 跨 ORM 域借用命名策略：同一函数名背后是两个上游口径
 
-**执行者**：仅记性（待补；类型 P-S/P-T/P-H 与派活见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录A）
+**执行者**：`OrmNamingStrategyDomainGuardTest`（P-T convention 守卫，落地 2026-11-30）
 **规则**：`NamingStrategy.toSnakeCase` 这类「看起来通用」的函数，在 MP 域对齐的是 MyBatis-Plus
 `StringUtils.camelToUnderline`（每个非首位大写前插 `_`：`URL → u_r_l`），JPA 域该对齐的是 Hibernate
 `CamelCaseToUnderscoresNamingStrategy`（只在「小写+大写+小写」夹心处插：`URL → url`）。同一实体字段在两个域
