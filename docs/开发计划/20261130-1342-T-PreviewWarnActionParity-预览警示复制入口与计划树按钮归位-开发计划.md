@@ -81,7 +81,7 @@ FROM "user" t LEFT JOIN user_address addressDO ON addressDO.user_id = t.id WHERE
 [预览目标切换(默认藏)] [复制错误信息(默认藏)] 压缩 格式化 关键字换行 竖向排列 执行计划 查看计划树 刷新 更多
 ```
 
-「更多」现有九项（`moreActions()`，`SqlPreviewPanelResultView.kt:114-135`）：回滚 SQL / 换源 / 导入参数 / 差异对比 / 分享 / 导出可移植 SQL / 导出回放脚本 / 复制为 AI 上下文 / 复制为 AI 上下文（含表列名）/ DML 影响面。
+「更多」现有十项（`moreActions()`，`SqlPreviewPanelResultView.kt:114-135`）：回滚 SQL / 换源 / 导入参数 / 差异对比 / 分享 / 导出可移植 SQL / 导出回放脚本 / 复制为 AI 上下文 / 复制为 AI 上下文（含表列名）/ DML 影响面。
 
 判据链：
 - 「查看计划树」= 一次性强制结构化渲染，**不改配置**（D273 KDoc 明写「不写任何设置项」），属于低频、明确的单点动作；
@@ -167,12 +167,12 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 **修法**：
 1. `toolbar()` 删掉 `planTreeButton` 的 `add`，改由 `moreActions()` 承载；动作体仍是 `explainSql(forceStructured = true)`。
 2. **红线不变**：`decide(forceStructured = true)` 只跳过开关档、**不写任何设置项**（D273 的红线，见 `ExplainPanelChannel` 与 r47 册 §二-D273-2）。
-3. 可见性：`updatePlanTreeButtonVisibility()` 现在控制按钮 `isVisible`；移入菜单后改为控制菜单项**是否出现**。`moreActions()` 目前是无参 `listOf`，需要改成能按 `result.effectiveDialect` 过滤——**注意这与「更多菜单九项顺序稳定」的既有守卫冲突**，见下。
+3. 可见性：`updatePlanTreeButtonVisibility()` 现在控制按钮 `isVisible`；移入菜单后改为控制菜单项**是否出现**。`moreActions()` 目前是无参 `listOf`，需要改成能按 `result.effectiveDialect` 过滤——**注意这与「更多菜单十项顺序稳定」的既有守卫冲突**，见下。
 
 **守卫冲突（必须同批改）**：
-`SqlPreviewTopRowLayoutTest.test直显按钮集合_高频保留低频折叠`（`:162`）里有一条 `assertEquals` 钉死「更多菜单恰为九项且顺序稳定」。加第十项必须同批改这条断言，并把 D310 的理由写进它的 message。若选择「按方言过滤」而不是常驻，则这条断言的形态要改成「基线九项 + 条件第十项」，否则不同方言下菜单项数不同会随机红。
+`SqlPreviewTopRowLayoutTest.test直显按钮集合_高频保留低频折叠`（`:162`）里有一条 `assertEquals` 钉死「更多菜单恰为十项且顺序稳定」。加第十一项必须同批改这条断言，并把 D310 的理由写进它的 message。若选择「按方言过滤」而不是常驻，则这条断言的形态要改成「基线十项 + 条件第十一项」，否则不同方言下菜单项数不同会随机红。
 
-**推荐**：**常驻第十项**（不按方言过滤），点击后由 `explainSql(forceStructured=true)` 内部既有的降级链给出「本方言不支持结构化」的理由（`decide()` 已有回落分支与 `D273_强制时…仍回退并给理由` 四例）。理由：菜单项忽隐忽现比「点了给理由」更难理解，且可避免上面那条断言的复杂化。这一条与 D273 原按钮的「只有支持的方言才点亮」是**行为变更**，需在计划册与验收文档里明写。
+**推荐**：**常驻第十一项**（不按方言过滤），点击后由 `explainSql(forceStructured=true)` 内部既有的降级链给出「本方言不支持结构化」的理由（`decide()` 已有回落分支与 `D273_强制时…仍回退并给理由` 四例）。理由：菜单项忽隐忽现比「点了给理由」更难理解，且可避免上面那条断言的复杂化。这一条与 D273 原按钮的「只有支持的方言才点亮」是**行为变更**，需在计划册与验收文档里明写。
 
 **测试**：`ExplainPanelChannelTest` 的 D273 四例（`D273_开关关但强制_支持结构化档且有数据源_走结构化` 等）继续有效；另需确认「按钮点击不写配置」的那条未做断言（r47 册 §实施记录-未做项）——移入菜单后**必须补上**，否则红线只在文档里。
 
@@ -209,7 +209,7 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 | 1 | 只有 warning 时，复制按钮可见且复制内容含 warning 全文 | 单测 + 真机 |
 | 2 | 只有 perf 建议时（第 9 步靶子），复制按钮可见，复制内容含方言引号那条原文 | 单测 + 真机（`UserServiceImpl.java:217`） |
 | 3 | 两者皆空时按钮隐藏 | 单测 |
-| 4 | 「更多」第十项为「查看计划树」，主按钮行不再有它 | `SqlPreviewTopRowLayoutTest` |
+| 4 | 「更多」第十一项为「查看计划树」，主按钮行不再有它 | `SqlPreviewTopRowLayoutTest` |
 | 5 | 点「更多」里的「查看计划树」后，`explainStructuredRender` 仍为关闭 | 单测（新增）+ 真机 |
 | 6 | 第 9 步预览的 join 别名与真机 MPJ SQL 一致 | 真机对照（**C 的核心断言**） |
 | 7 | 第 6 步（XML 片段实体解码）行为不变 | 定向回归 |
@@ -246,7 +246,7 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 | 清空态 | `SqlPreviewPanelSqlView.kt:731` | **保留直写 `false`**，不走同源判据 | `currentWarning`（:727）与 `metaPerfSegments`（:746）复位不同步，改用同源判据会读到上一轮残留 perf 段而误判可复制；终态两者皆空，直写 false 唯一正确 |
 | `showEmptyClipboardHint()` | `SqlPreviewPanelParamPanel.kt:2239` | **保留直写 `true`** | 上一行已把 `currentWarning` 置为提示文案，两种写法恒等价；本提示与 perf 无因果，perf 在场与否不该是按钮出现的理由。此时 `copyError()` 会复制「提示 + 当前 perf 段」，与屏幕一致（perf 行独立、不随提示清空），不存在「按钮出现但复制空」 |
 
-**测试**（`SqlPreviewTopRowLayoutTest` 新增 4 例，未动 `test直显按钮集合_高频保留低频折叠` 九项断言）：
+**测试**（`SqlPreviewTopRowLayoutTest` 新增 4 例，未动 `test直显按钮集合_高频保留低频折叠` 十项断言）：
 - `test只有警示时复制内容为警示全文`
 - `test只有性能建议时复制错误按钮可见且复制原文`（第 9 步靶子形态，`dialect_quote_mismatch_ansi_quotes`）
 - `test警示与性能建议皆空时复制按钮隐藏且不复制`
@@ -295,14 +295,14 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt` | `toolbar()` 删掉 `planTreeButton` 的 `add` 与其创建块；`moreActions()` 追加末位第十项 `panel.explain.planTree → explainSql(forceStructured = true)`，并更正过时的「四项」注释为当前十项清单；删除 `updatePlanTreeButtonVisibility()`（在原位置留 D310 说明块）；`updateMeta` 的调用点同步改为注释说明 |
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt` | `toolbar()` 删掉 `planTreeButton` 的 `add` 与其创建块；`moreActions()` 追加末位第十一项 `panel.explain.planTree → explainSql(forceStructured = true)`，并更正过时的「四项」注释为当前十一项清单；删除 `updatePlanTreeButtonVisibility()`（在原位置留 D310 说明块）；`updateMeta` 的调用点同步改为注释说明 |
 | `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanel.kt` | 删除 `planTreeButton: JButton?` 字段及其 KDoc |
-| `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt` | 九项断言改十项（message 追加 D310 理由）；同用例内补两条归位断言（主按钮行不含 / 菜单含）；新增红线用例 `test更多菜单查看计划树_点击不写结构化渲染配置` + `MySqlTarget` 夹具 |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt` | 十项断言改十一项（message 追加 D310 理由）；同用例内补两条归位断言（主按钮行不含 / 菜单含）；新增红线用例 `test更多菜单查看计划树_点击不写结构化渲染配置` + `MySqlTarget` 夹具 |
 | `CHANGELOG.md` | `[Unreleased] → Changed` 增一条 D310 用户可感说明（提交哈希 `2688f5797`） |
 
 **关键决定**
 
-1. **第十项放在末位**（DML 影响面之后）。理由：既有九项顺序零扰动（守卫钉着那九项顺序）；语义上与同族的「DML 影响面」相邻——都是一次性只读旁路预演。已写进 `moreActions()` 末项注释。
+1. **第十一项放在末位**（DML 影响面之后）。理由：既有十项顺序零扰动（守卫钉着那十项顺序）；语义上与同族的「DML 影响面」相邻——都是一次性只读旁路预演。已写进 `moreActions()` 末项注释。
 2. **常驻、不按方言过滤**（与 D273 原「只有支持的方言才点亮」是**行为变更**）：菜单项忽隐忽现比「点了给理由」更难理解；方言不支持时由 `explainSql(forceStructured = true)` 内部 `ExplainPanelChannel.decide()` 的格式白名单回退并说明原因（`D273_强制也不能绕过不硬解析红线_TEXT/XML档仍直送`、`D273_强制时无数据源/无Database插件/未回填问号仍回退并给理由` 五例钉住）。断言复杂化也避免了。
 3. **`updatePlanTreeButtonVisibility()` 删除，不留空实现**：它的唯一职责是按方言点亮那个直显按钮；入口进菜单后常驻，没有可见性要刷新。留空壳会成为死代码诱饵（下次有人按它加过滤，菜单又开始忽隐忽现）。调用点（`updateMeta` 约 :918）一并删掉，只留一行注释说明去向。
 4. **红线**（D273 不变）：动作体仍 `explainSql(forceStructured = true)`，一字未改；未新增任何配置写入。
@@ -325,7 +325,7 @@ val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value 
 
 | 探针 | 形态 | 读数 |
 | --- | --- | --- |
-| A | 摘掉 `moreActions()` 第十项 | `10 tests completed, 2 failed` —— `test直显按钮集合_高频保留低频折叠`（十项断言）与 `test更多菜单查看计划树_点击不写结构化渲染配置`（找不到动作）各红一条 |
+| A | 摘掉 `moreActions()` 第十一项 | `10 tests completed, 2 failed` —— `test直显按钮集合_高频保留低频折叠`（十一项断言）与 `test更多菜单查看计划树_点击不写结构化渲染配置`（找不到动作）各红一条 |
 | B | `toolbar()` 加回 `add(planTreeButton)` 等价按钮 | `10 tests completed, 1 failed` —— `test直显按钮集合_高频保留低频折叠`，失败文案「主按钮行不应再直显「查看计划树」（D310 已移入「更多」）」 |
 | C | 动作体临时写 `explainStructuredRender = true` | `10 tests completed, 1 failed` —— `test更多菜单查看计划树_点击不写结构化渲染配置`，失败文案「点「查看计划树」不得把 explainStructuredRender 写成 true（D273 红线：不写任何设置项）」 |
 
@@ -438,7 +438,7 @@ WrapperLocator 33、ConsumerMethodsCoverage 33、SqlPreviewServiceConfig 18、Sq
 
 **冲突面（实测，与派活时的预判对照）**：
 
-- 预期硬冲突 `SqlPreviewTopRowLayoutTest.kt`（D309 加 perf 用例 / D310 改九项断言）——**实际自动合成，零冲突**。区域分工（D309 在 helpers 之后追加、D310 在 `:162` 改断言）确实互不重叠；合并后该文件 14 例（原 10 + D309 四例），D310 的十项断言与红线用例都在。
+- 预期硬冲突 `SqlPreviewTopRowLayoutTest.kt`（D309 加 perf 用例 / D310 改十项断言）——**实际自动合成，零冲突**。区域分工（D309 在 helpers 之后追加、D310 在 `:162` 改断言）确实互不重叠；合并后该文件 14 例（原 10 + D309 四例），D310 的十一项断言与红线用例都在。
 - 预期自动合 `SqlPreviewPanelResultView.kt`（D309 尾部 / D310 顶部与 `:787`）——**实际自动合成**，零冲突。
 - **实际唯一冲突**：计划册本文件 §六 的 `add/add`（三路各自从基线新增同一文件、各写自己的 `### Dxxx（分支名）` 小节）。解法＝保留三方小节、按 D 序并列、删冲突标记；正文 §一~§五 自动合成。
 - D311 的 13 个代码/测试文件（含 `WrapperConverter.kt` 共享分配器、`MpjLambdaConverter.kt`、`DeleteJoinConverter.kt`、`UpdateJoinConverter.kt`）与另两路**零文件重叠**，全部自动合成。
