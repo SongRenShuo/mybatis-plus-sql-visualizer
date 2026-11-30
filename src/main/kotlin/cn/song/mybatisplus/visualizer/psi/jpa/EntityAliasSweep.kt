@@ -13,7 +13,6 @@ import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiShortNamesCache
-import com.intellij.psi.util.PsiModificationTracker
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -35,6 +34,10 @@ import java.util.concurrent.ConcurrentHashMap
  * 降级并回调记账。**触顶不是「确认不存在」**——调用方据此**不写负缓存**（见
  * [cn.song.mybatisplus.visualizer.ui.SqlPreviewService] 的调用点），避免大工程里的合法别名被
  * 一次性截断后永久记成未命中。
+ *
+ * **缓存失效基准**（L64，2026-11-30 订正；见 [LookupCache]）：结构版本 + TTL + **条目内容复核**。
+ * 不挂 `PsiModificationTracker` 的理由见 [LookupCache] 注释——它对任何 PSI 变化都递增，而预览/转换链
+ * 自己就会写 PSI，挂上去等于「每次操作后重扫」。
  */
 internal object EntityAliasSweep {
 
@@ -49,19 +52,19 @@ internal object EntityAliasSweep {
             val direct = EntityClassResolver.resolveByName(project, name, context)
             if (direct.psiClass != null || direct.candidates.isNotEmpty()) return direct
             val scope = EntityClassResolver.searchScope(project, context)
-            val stamp = PsiModificationTracker.getInstance(project).modificationCount
-            val roots = ProjectRootModificationTracker.getInstance(project).modificationCount
-            val existing = project.getUserData(CACHE_KEY)
-            val cache = if (existing != null && existing.psiStamp == stamp && existing.rootStamp == roots) existing
-            else LookupCache(stamp, roots).also { project.putUserData(CACHE_KEY, it) }
+            val cache = cacheFor(project)
             val key = LookupKey(name, scope)
             val cached = cache.entries[key]
             if (cached != null) {
-                val classes = cached.mapNotNull { it.element }
-                if (classes.size == cached.size) {
-                    return EntityClassResolver.resolveWithAliasCandidates(project, name, context, classes)
+                val classes = cached.classes.mapNotNull { it.element }
+                when {
+                    // 指针失效（类被删/改名/所在文件失效）＝条目不可信，清掉重扫
+                    classes.size != cached.classes.size -> cache.entries.remove(key)
+                    // 条目复核：别名仍是那个别名、且来源短名的类数没变 ⇒ 该结论对本次查询仍成立
+                    isStillCurrent(project, scope, classes, cached, name) ->
+                        return EntityClassResolver.resolveWithAliasCandidates(project, name, context, classes)
+                    else -> cache.entries.remove(key)
                 }
-                cache.entries.remove(key)
             }
             val namesCache = PsiShortNamesCache.getInstance(project)
             scanCount.incrementAndGet()
@@ -72,10 +75,15 @@ internal object EntityAliasSweep {
             // 20261016 实测——真实工程的短名空间（含 JDK）恒大于 [SCAN_LIMIT]，故触顶是常态而非例外；
             // 触顶后按未解析返回且不缓存，等于**同一个名字每次预览都重扫整整一段预算**（单次约 1s，而该扫描
             // 跑在预览的阻塞读动作里，即持读锁 1s）。缓存空候选**不改变结果**（触顶本来就恒为「未解析」），
-            // 只去掉重复代价；缓存随 PSI/根版本失效，工程变小后仍会重扫。直接命中在缓存查询之前就已返回，
+            // 只去掉重复代价；缓存随结构版本/TTL 失效，工程变小后仍会重扫。直接命中在缓存查询之前就已返回，
             // 故空缓存不会遮蔽真实实体（见本函数开头两条 return）。
             if (cache.entries.size >= CACHE_LIMIT) cache.entries.clear()
-            cache.entries[key] = scan.candidates.map { SmartPointerManager.getInstance(project).createSmartPsiElementPointer(it) }
+            cache.entries[key] = LookupEntry(
+                classes = scan.candidates.map {
+                    SmartPointerManager.getInstance(project).createSmartPsiElementPointer(it)
+                },
+                shortNameCounts = scan.shortNameCounts,
+            )
             if (!scan.complete) return unresolved()
             EntityClassResolver.resolveWithAliasCandidates(project, name, context, scan.candidates)
         } catch (_: IndexNotReadyException) {
@@ -102,24 +110,30 @@ internal object EntityAliasSweep {
         return try {
             val direct = EntityClassResolver.resolveByName(project, name, context)
             if (direct.psiClass != null || direct.candidates.isNotEmpty()) return direct
-            val stamp = PsiModificationTracker.getInstance(project).modificationCount
-            val roots = ProjectRootModificationTracker.getInstance(project).modificationCount
             val existing = project.getUserData(CACHE_KEY) ?: return unresolved()
-            if (existing.psiStamp != stamp || existing.rootStamp != roots) return unresolved()
-            val cached = existing.entries[LookupKey(name, EntityClassResolver.searchScope(project, context))]
-                ?: return unresolved()
+            // 只读通道：缓存不可用（结构变了/过期）一律按未解析返回，重建留给 [resolve]
+            if (!isUsable(project, existing)) return unresolved()
+            val scope = EntityClassResolver.searchScope(project, context)
+            val cached = existing.entries[LookupKey(name, scope)] ?: return unresolved()
             // 空候选＝上一趟触顶的结论（触顶本就按未解析），等价于直查未命中后的默认结果
-            if (cached.isEmpty()) return unresolved()
-            val classes = cached.mapNotNull { it.element }
+            if (cached.classes.isEmpty()) return unresolved()
+            val classes = cached.classes.mapNotNull { it.element }
             // 指针失效（PSI 改过）＝缓存不可信：按未解析返回；清理留给 [resolve]，本方法保持只读
-            if (classes.size != cached.size) return unresolved()
+            if (classes.size != cached.classes.size) return unresolved()
+            // 条目复核：别名被改掉、或来源短名多出类（可能已成歧义）⇒ 条目对本次查询已过期
+            if (!isStillCurrent(project, scope, classes, cached, name)) return unresolved()
             EntityClassResolver.resolveWithAliasCandidates(project, name, context, classes)
         } catch (_: IndexNotReadyException) {
             unresolved()
         }
     }
 
-    internal data class AliasCandidates(val candidates: List<PsiClass>, val complete: Boolean)
+    internal data class AliasCandidates(
+        val candidates: List<PsiClass>,
+        val complete: Boolean,
+        /** 命中候选的来源短名 → 该短名当时查到的类数（缓存条目复核用，见 [LookupEntry]）。 */
+        val shortNameCounts: Map<String, Int> = emptyMap(),
+    )
 
     internal fun findAliasCandidates(
         aliasName: String,
@@ -128,23 +142,103 @@ internal object EntityAliasSweep {
         lookup: (String) -> Array<PsiClass>,
     ): AliasCandidates {
         val candidates = LinkedHashSet<PsiClass>()
+        val shortNameCounts = HashMap<String, Int>()
         var scanned = 0
         for (shortName in names) {
             if (scanned >= limit) return AliasCandidates(emptyList(), false)
             if (scanned % CANCEL_CHECK_INTERVAL == 0) ProgressManager.checkCanceled()
             scanned++
-            for (clazz in lookup(shortName)) {
+            val classesOfName = lookup(shortName)
+            for (clazz in classesOfName) {
                 if (clazz.isInterface || clazz.isEnum || clazz.isAnnotationType) continue
-                if (JpaMetadataReader.entityNameOf(clazz) == aliasName) candidates.add(clazz)
+                if (JpaMetadataReader.entityNameOf(clazz) == aliasName) {
+                    candidates.add(clazz)
+                    shortNameCounts[shortName] = classesOfName.size
+                }
             }
         }
-        return AliasCandidates(candidates.toList(), true)
+        return AliasCandidates(candidates.toList(), true, shortNameCounts)
     }
 
     private fun unresolved() = EntityClassResolver.Resolution(null, emptyList())
     private data class LookupKey(val name: String, val scope: GlobalSearchScope)
-    private class LookupCache(val psiStamp: Long, val rootStamp: Long) {
-        val entries = ConcurrentHashMap<LookupKey, List<SmartPsiElementPointer<PsiClass>>>()
+
+    /**
+     * 别名反查缓存（project userData）。
+     *
+     * **失效基准＝结构版本 + TTL + 条目复核**（L64，2026-11-30 订正）：
+     *  - 结构版本（[ProjectRootModificationTracker]）——依赖/模块根变化、以及文件增删；
+     *  - 条目复核（[isStillCurrent]）——命中时**重读**缓存类的 `@Entity(name=…)`，并按来源短名再查一次
+     *    索引确认类数没变：别名被改掉、或某个短名下多出一个类（可能已成歧义）都立刻失效；
+     *    指针失效（类被删/改名）由既有「`classes.size != cached.size`」判掉；
+     *  - TTL（[cacheTtlMs]）——兜住剩下那种看不见的改动：**别的短名**下新增了一条同名别名
+     *    （那需要重扫整个短名空间才知道）。
+     *
+     * **不再挂 `PsiModificationTracker`**：它对**任何** PSI 变化都递增，而预览/转换链自己就会写 PSI
+     * （写 exec 文件、建临时 PsiFile、对话框里改文档），挂上去等于「每次用户操作之后都重扫」
+     * （L64 真机读数：同 session `resolve=2ms` 与 `resolve=3994ms` 交替）。正路照
+     * `EntityClassFinder.ReverseLookupCache` / `LibrarySweepCache` 抄。
+     */
+    private class LookupCache(project: Project) {
+        /** 建缓存时的项目结构版本——结构变化后整体失效重建。 */
+        val rootStamp: Long = ProjectRootModificationTracker.getInstance(project).modificationCount
+
+        /** 建缓存时间（TTL 判据，见 [cacheTtlMs]）。 */
+        val builtAt: Long = System.currentTimeMillis()
+
+        val entries = ConcurrentHashMap<LookupKey, LookupEntry>()
+    }
+
+    /**
+     * 一条反查结论：命中的类 + **它是从哪几个短名查出来的、当时那些短名各有几个可见类**。
+     *
+     * 后者是「这条结论还有效吗」的判据：反查是按短名逐个 `getClassesByName` 查出来的，别名歧义只可能
+     * 由「某个来源短名下多出一个类」引入——命中时按同一批短名再各查一次索引（通常 1 个）即可判掉，
+     * 不必付整段扫描的预算。
+     */
+    private class LookupEntry(
+        val classes: List<SmartPsiElementPointer<PsiClass>>,
+        val shortNameCounts: Map<String, Int>,
+    )
+
+    /** 当前可用的缓存（结构版本或 TTL 失配则换一个新的；[resolve] 用）。 */
+    private fun cacheFor(project: Project): LookupCache {
+        val existing = project.getUserData(CACHE_KEY)
+        if (existing != null && isUsable(project, existing)) return existing
+        return LookupCache(project).also { project.putUserData(CACHE_KEY, it) }
+    }
+
+    /** 缓存条目是否仍可用（结构版本一致 + TTL 内）。 */
+    private fun isUsable(project: Project, cache: LookupCache): Boolean {
+        val roots = ProjectRootModificationTracker.getInstance(project).modificationCount
+        if (cache.rootStamp != roots) return false
+        return System.currentTimeMillis() - cache.builtAt in 0 until cacheTtlMs
+    }
+
+    /**
+     * 条目复核：这条缓存结论在当前工程状态下是否仍成立。
+     *
+     * 两道，各自对应一类「结构版本看不见」的改动（L64/L67 的口径：缓存必须自证「改了会失效」）：
+     *  1. **别名仍是那个别名**——条目由 `@Entity(name=…)` 派生，用户把注解名改掉后旧条目必须立刻作废，
+     *     不能等 TTL；
+     *  2. **来源短名的可见类数没变**——别名歧义只可能由「某个来源短名多出一个类」引入（反查正是按短名
+     *     逐个查的），类数一变就按未命中重扫，避免「新增重复别名后仍返回旧的唯一命中」（比加 TTL 更早生效）。
+     *
+     * 空条目（上一趟触顶）恒为 true，交由调用方维持原有「未解析」语义。
+     */
+    private fun isStillCurrent(
+        project: Project,
+        scope: GlobalSearchScope,
+        classes: List<PsiClass>,
+        entry: LookupEntry,
+        aliasName: String,
+    ): Boolean {
+        if (!classes.all { JpaMetadataReader.entityNameOf(it) == aliasName }) return false
+        if (entry.shortNameCounts.isEmpty()) return true
+        val namesCache = PsiShortNamesCache.getInstance(project)
+        return entry.shortNameCounts.all { (shortName, expected) ->
+            namesCache.getClassesByName(shortName, scope).size == expected
+        }
     }
     private const val CACHE_LIMIT = 4096
     private val CACHE_KEY = Key.create<LookupCache>("mp-visualizer.scopedEntityAliases")
@@ -162,6 +256,14 @@ internal object EntityAliasSweep {
 
     /** 测试缝：扫描上限替身（null = [SCAN_LIMIT]）——置 0 可确定性地制造「触顶」。 */
     internal var scanLimitForTest: Int? = null
+
+    /**
+     * 缓存 TTL（生产＝5 分钟，照 `EntityClassFinder.reverseLookupTtlMs` 同量级）。
+     *
+     * 它兜住「结构版本看不见、条目内容复核也看不见」的那一类修改——**别的文件里**新增了一条
+     * `@Entity(name=…)` 别名（负结果只在 TTL 到点后才会被重扫推翻）。内部可写仅测试缝（调 0 验证过期语义）。
+     */
+    internal var cacheTtlMs: Long = 300_000L
 
     internal fun scanCountForTest(): Int = scanCount.get()
 

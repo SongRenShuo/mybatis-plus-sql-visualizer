@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.psi.jpa
 
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -12,7 +13,6 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiSearchHelper
 import com.intellij.psi.search.TextOccurenceProcessor
 import com.intellij.psi.search.UsageSearchContext
-import com.intellij.psi.util.PsiModificationTracker
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -41,7 +41,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    由设置项兜底（[EmbeddedColumnNamingResolver]）——宁可漏判（用户可显式开）也不误判；
  *  - **纯文本判定与取文件分离**：[indicatesComponentPath] 与 [nearestModuleRootPath] 都不碰
  *    平台 API，可脱离工程单测；
- *  - **按 PSI 版本 + 扫描范围缓存**：实体解析会被反复触发，每次读配置/搜索引不可接受。
+ *  - **按「结构版本 + 内容签名 + TTL」缓存**（L64，2026-11-30 订正；见 [Cached]）：实体解析会被反复
+ *    触发，每次读配置/搜索引不可接受。
  */
 object HibernateNamingConfigProbe {
 
@@ -108,9 +109,39 @@ object HibernateNamingConfigProbe {
     /** 未识别出模块布局时的缓存键（工程级扫描）。 */
     private const val PROJECT_WIDE_KEY = "<project-wide>"
 
-    private data class Cached(val stamp: Long, val value: Boolean)
+    /** 内容指纹的混合乘子（奇质数，避免不同目录/文件的指纹轻易相撞）。 */
+    private const val PRIME = 1_000_003L
+
+    /**
+     * 探测结果缓存条目。
+     *
+     * **失效基准**（L64，2026-11-30 订正；原先挂 `PsiModificationTracker`）：
+     *  - [structureStamp]＝项目结构版本（[ProjectRootModificationTracker]）——配置文件/源码文件增删、
+     *    依赖与模块根变化才涨，**打字不涨**。原 PSI 版本对任何 PSI 变化都递增，而预览链自己就会写 PSI
+     *    ⇒ 每次操作后都重扫一遍资源目录与词索引；
+     *  - [contentSignature]＝**模块档**的内容指纹（该模块 `src/main/resources` 下命名配置文件的
+     *    「文件名 + `VirtualFile.modificationStamp`」）——改 `application.yml` 里的命名策略**立刻**失效，
+     *    这是「改了不生效」那一族；取指纹只需一次浅目录列举 + 文件代戳读，远低于原扫描
+     *    （原扫描要读文件正文再匹配标记）；
+     *  - [builtAt]＝TTL 判据（[cacheTtlMs]）——工程级档（实体来自依赖 JAR）看不到「逐文件指纹」，
+     *    只能靠它兜住「改了工程里的配置/源码」这类结构版本看不见的修改。
+     */
+    private data class Cached(
+        val structureStamp: Long,
+        val contentSignature: Long,
+        val builtAt: Long,
+        val value: Boolean,
+    )
 
     private val cache = ConcurrentHashMap<String, Cached>()
+
+    /**
+     * 缓存 TTL（生产＝5 分钟，照 `EntityClassFinder.reverseLookupTtlMs` 同口径；内部可写仅测试缝）。
+     *
+     * 只有工程级档依赖它兜底（模块档有内容指纹，改配置立刻生效）。
+     */
+    @JvmStatic
+    internal var cacheTtlMs: Long = 300_000L
 
     /**
      * 券03（T-PerfSweep28-03，R28-4）缓存容量上限：键含项目基路径与模块资源目录，多项目长会话
@@ -127,7 +158,7 @@ object HibernateNamingConfigProbe {
     /** 券03 测试缝：按给定键走同一写入守卫路径（灌键验证上限收敛；生产链路无调用点）。 */
     @JvmStatic
     internal fun putForTest(key: String, stamp: Long, value: Boolean) {
-        store(key, Cached(stamp, value))
+        store(key, Cached(structureStamp = stamp, contentSignature = 0L, builtAt = System.currentTimeMillis(), value = value))
     }
 
     /** 券03 测试缝：清空缓存（用例隔离；生产链路无调用点）。 */
@@ -148,7 +179,9 @@ object HibernateNamingConfigProbe {
     fun projectUsesComponentPath(project: Project, anchor: VirtualFile? = null): Boolean {
         val resourcesDir = moduleResourcesDir(anchor)
         return if (resourcesDir != null) {
-            cached(project, resourcesDir.path) { ReadAction.compute<Boolean, RuntimeException> { scanResourcesDir(resourcesDir) } }
+            cached(project, resourcesDir.path, contentSignatureOf(resourcesDir)) {
+                ReadAction.compute<Boolean, RuntimeException> { scanResourcesDir(resourcesDir) }
+            }
         } else {
             cached(project, PROJECT_WIDE_KEY) {
                 ReadAction.compute<Boolean, RuntimeException> {
@@ -160,15 +193,45 @@ object HibernateNamingConfigProbe {
         }
     }
 
-    private fun cached(project: Project, scopeKey: String, compute: () -> Boolean): Boolean {
-        val key = "${project.basePath ?: project.name}|$scopeKey"
-        val stamp = PsiModificationTracker.getInstance(project).modificationCount
-        cache[key]?.let { if (it.stamp == stamp) return it.value }
+    /**
+     * 取缓存判定（未命中时执行 [compute] 并落缓存）。
+     *
+     * 键含**项目身份**（`System.identityHashCode(project)`，同 `EntityResolver.EntityCacheKey` 口径）：
+     * 失效判据从 PSI 版本换成结构版本 + TTL 后，两个生命周期不同的项目在单测里可能撞上同一 basePath、
+     * 同一结构版本且都在 TTL 内 ⇒ 会读到对方的判定（`HibernateNamingConfigProbeProjectTest` 的多档
+     * 判定用例正是这种形态）。身份入键后条目天然按项目隔离，同时不持有 project 引用（无泄漏）。
+     */
+    private fun cached(project: Project, scopeKey: String, signature: Long = 0L, compute: () -> Boolean): Boolean {
+        val key = "${project.basePath ?: project.name}|${System.identityHashCode(project)}|$scopeKey"
+        val structureStamp = ProjectRootModificationTracker.getInstance(project).modificationCount
+        val now = System.currentTimeMillis()
+        cache[key]?.let {
+            val fresh = now - it.builtAt in 0 until cacheTtlMs
+            if (it.structureStamp == structureStamp && it.contentSignature == signature && fresh) return it.value
+        }
         val value = compute()
         // 券03（T-PerfSweep28-03）：写入走统一守卫（超限整体清空再写，语义见 maxCacheEntries）
-        store(key, Cached(stamp, value))
+        store(key, Cached(structureStamp, signature, now, value))
         return value
     }
+
+    /**
+     * 模块档的内容指纹：`src/main/resources`（含 `META-INF/`）下命名配置文件的「文件名 + 文件代戳」。
+     *
+     * 只读 VFS 目录列举与 `VirtualFile.modificationStamp`，不读正文、不建 PSI——比原扫描（逐个读文件
+     * 后再匹配标记）便宜一个量级。边界（如实登记，同 `XmlSymbolNameIndexCache` 口径）：文件代戳只随
+     * **落盘**变化，未保存的编辑要等保存才生效（保存后立刻生效，不等 TTL）。
+     */
+    private fun contentSignatureOf(resourcesDir: VirtualFile): Long {
+        val metaInf = resourcesDir.findChild(META_INF_DIR)
+        return signatureOfDir(resourcesDir) * PRIME + (metaInf?.let { signatureOfDir(it) } ?: 0L)
+    }
+
+    private fun signatureOfDir(dir: VirtualFile): Long = runCatching {
+        dir.children
+            .filter { !it.isDirectory && isNamingConfigFile(it.name) }
+            .fold(17L) { acc, file -> (acc * PRIME + file.name.hashCode()) * PRIME + file.modificationStamp }
+    }.getOrDefault(0L)
 
     /** 实体文件所在模块的 `src/main/resources`；认不出模块布局（含实体来自 JAR）时返回 null。 */
     private fun moduleResourcesDir(anchor: VirtualFile?): VirtualFile? {

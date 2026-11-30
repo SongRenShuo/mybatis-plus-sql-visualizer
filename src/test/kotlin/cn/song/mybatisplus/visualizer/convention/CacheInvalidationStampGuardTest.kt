@@ -20,24 +20,24 @@ import org.junit.Test
  * 正确基准是**项目结构版本**（`ProjectRootModificationTracker`：文件增删/依赖/模块根变化才涨）
  * **或**结构版本 + TTL，照 `LibrarySweepCache` / `ReverseLookupCache` 抄基准。
  *
- * ## 为什么「出现即红」还留一个既有违规登记表（[KNOWN_PSI_STAMP_SITES]）
+ * ## 既有违规登记表（[KNOWN_PSI_STAMP_SITES]）：**已清空**
  *
- * 本守卫按 L64 原文实现，判据**不放宽**；但落地时刻的真实树上有 **4 个文件、共 5 个命中点**的
- * **既有违规**（见下表；口径＝[psiStampSitesByPath] 的逐文件计数，注释/KDoc 里的提及已涂白不计）。
- * 处置：按派活单「既有红 → 另立缺陷」的口径，这 4 个文件 5 个点登记成基线并在主用例里做**双向等值**判定——
+ * 本守卫按 L64 原文实现，判据**不放宽**；落地时刻的真实树上有 **4 个文件、共 5 个命中点**的既有违规，
+ * 当时按「既有红 → 另立缺陷」的口径登记成基线，主用例对登记表做**双向等值**判定：
  *  - 出现登记表之外的违规（新增一处）→ **红**（守卫的判别力就在这条上）；
  *  - 登记项被修掉而条目没删 → **红**（要求同批核销基线，禁止「修好了也留着豁免」）。
  *
- * 于是守卫既能真红也能真绿，同时把这 5 个命中点钉住不许扩散。**修法（另立缺陷，不在本批）**：
- * 每修掉一处就把对应行从 [KNOWN_PSI_STAMP_SITES] 删掉，主用例应保持绿——这条读数就是该缺陷
- * 「已修」的证明（§二 第 8 条：登记缺陷时就要写明哪条读数将证明它已修）。
+ * **2026-11-30 批次 L64 已把这 5 处全部修掉，基线表随之删空**（表空＝零豁免；新增违规立刻红）。
+ * 逐点的失效语义与改法：
  *
- * | 既有违规站点 | 现状 |
+ * | 原违规站点 | 改成什么失效基准 |
  * |---|---|
- * | `psi/jpa/EntityAliasSweep.kt`（2 处） | 别名反查缓存 `LookupCache(psiStamp, rootStamp)`，仍靠 PSI 版本失效 |
- * | `psi/jpa/HbmXmlEntityResolver.kt`（1 处） | 同名 `LookupCache(psiStamp, rootStamp, generation)` |
- * | `psi/jpa/HibernateNamingConfigProbe.kt`（1 处） | 全工程命名策略判定缓存，`Cached(stamp, …)` 只认 PSI 版本 |
- * | `ui/highlight/XmlCompletionSymbols.kt`（1 处） | `legacyConfigPropertyKeys` 现扫实现（Registry 回退通道专用，注释自称下一版删除） |
+ * | `psi/jpa/EntityAliasSweep.kt`（2 处） | 结构版本 + TTL + **条目内容复核**（命中时重读缓存类上的 `@Entity(name=…)`） |
+ * | `psi/jpa/HbmXmlEntityResolver.kt`（1 处） | 结构版本 + TTL + 显式代戳（`clearCache`） |
+ * | `psi/jpa/HibernateNamingConfigProbe.kt`（1 处） | 结构版本 + **模块档内容指纹**（配置文件「名 + `VirtualFile.modificationStamp`」）+ TTL |
+ * | `ui/highlight/XmlCompletionSymbols.kt`（1 处） | 逐文件内容指纹（path ⊕ `VirtualFile.modificationStamp`），照 `XmlSymbolNameIndexCache` 口径 |
+ *
+ * 反向读数（S2）：把其中任一处改回 PSI 版本、同时保持基线表为空 → 主用例报「实测 N 处，登记表只有 0 处」而红。
  *
  * ## 不守什么
  *
@@ -252,14 +252,11 @@ class CacheInvalidationStampGuardTest {
         /**
          * 既有违规基线：`src/main/kotlin/...` 相对路径 → 站点数。
          *
-         * 这 4 个文件是 2026-11-30 落地时的真实读数（判据不放宽，见类 KDoc「既有违规」一节）。
-         * 每修一处就把计数减 1 并核销；全部清空后本表应为空表，主用例保持绿。
+         * 2026-11-30 落地时这里有 4 行 5 处（判据不放宽，见类 KDoc「既有违规登记表」一节）；
+         * 同日晚批次 L64 把这 5 处全部修掉、条目同批核销，**现在应为空表**。
+         *
+         * 基线只许收缩：任何新增违规都会因「实测 > 登记（0）」而红；条目只能在对应缺陷被修掉的同一批删除。
          */
-        val KNOWN_PSI_STAMP_SITES: Map<String, Int> = mapOf(
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EntityAliasSweep.kt" to 2,
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/HbmXmlEntityResolver.kt" to 1,
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/HibernateNamingConfigProbe.kt" to 1,
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/XmlCompletionSymbols.kt" to 1,
-        )
+        val KNOWN_PSI_STAMP_SITES: Map<String, Int> = emptyMap()
     }
 }
