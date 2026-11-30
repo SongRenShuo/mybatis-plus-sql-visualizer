@@ -403,11 +403,23 @@ Department selectForExplainTree(@Param("id") Integer id);
 
 > 红线断言的设计要点：它不只断言「设置项仍为 false」，还断言 `explainStructuredGeneration` **递增**——证明动作真的进了 EXPLAIN 提交链，而不是在「没有 SQL 文本」这类前置早退处空过。只断言前者会得到一条「什么都没发生所以配置没变」的空绿。
 
-### 7.3 仍需真机确认的（runIde 沙盒，本文档不代填）
+### 7.3 真机走查（2026-11-30，runIde 沙盒，全屏 1936×1048 置顶）
 
-1. §3.1 按新形态重走一遍（菜单第十一项可见、点击出计划树/表格）
-2. §3.3 的 TEXT/XML 档新行为（点了给理由而非入口消失）
-3. 六个代表方言各点一次菜单项，确认降级文案准确
-4. `moreActions()` 的 `invokeLater` 延后执行在真实弹层下仍正常（N4 修复的既有保护，D310 沿用同一 `moreActionsStep`，无改动）
+**环境**：master `b6119bc15` 构建；沙盒 `.intellijPlatform/sandbox/mybatis-plus-sql-visualizer`（IU-2024.3.7.1，`idea.key` 在位）；demo `d3837843`；robot-server 8580。
 
-**当前状态**：§7.2 全部通过（集成态 220 例 0 失败包含上述用例）；§7.3 未做，按「环境受限未验证」登记——不拿单测绿冒充真机验收。
+| # | 项 | 结论 | 真机读数 |
+|---|---|---|---|
+| 1 | 主按钮行不再有「查看计划树」 | ☑ **通过** | 按钮行 7 个 JButton：压缩/格式化/关键字换行/竖向排列/执行计划/刷新/更多 —— 无「查看计划树」 |
+| 2 | 「更多」菜单末位是它 | ☑ **通过** | 菜单弹出逐项可读，共 11 项，第 11 项＝「查看计划树」（前 10 项：回滚 SQL/切换数据源/导入参数/差异对比/分享/导出可移植 SQL/导出回放脚本/复制为 AI 上下文/复制为 AI 上下文（含表列名）/预估影响行数） |
+| 3 | 点它不写 `explainStructuredRender` | ☑ **通过** | 点击后 `config/options/mp-sql-visualizer.xml` 全文 `grep -c explainStructuredRender` = **0**；文件只有 `MpSqlVisualizerHistory` 与 `onboardingAnchorTipShown` |
+| 4 | 点击后走结构化通道并如实降级 | ☑ **通过** | 面板出红字「执行失败：没有与该 SQL 方言（MySQL）匹配的已配置数据源…」+「复制错误信息」按钮；右下通知「执行计划 结构化执行计划视图不可用，已回退原生控制台：RuntimeException: …」——设计好的 fail-open，不是点了没反应 |
+| 5 | `moreActions()` 的 `invokeLater` 延后执行 | ☑ **通过** | 菜单项点击后动作在弹层销毁后执行（面板正常响应，无焦点异常） |
+
+**§7.3 未覆盖的（如实登记）**：TEXT/XML 档的「点了给理由」新行为与六方言降级文案需要逐档切方言；项目级方言写在 `mp-sql-visualizer-project.xml`、IDE 内存态会覆盖外部写入，可靠切换须重启沙盒。本轮**未做**，按「环境受限未验证」登记——不拿单测绿冒充真机验收。代码事实是 `moreActions()` 为静态列表、无方言判断，该行为由十一项无条件断言覆盖。
+
+**同批顺带复核的两项回归（与本改动同区域，防撞车）**：
+
+| 项 | 结论 | 读数 |
+|---|---|---|
+| XML `<sql>` 片段内实体解码（T-XmlEntityDecode 第二形态） | ☑ **通过** | `RoleMapper.xml` `selectByIdRangeFragment` 预览出 `WHERE id >= ? AND id < ?`（`&gt;=` / `&lt;` 已解码） |
+| MPJ 5 参 `leftJoin(Class,"st",左列,"t",右列)` 显式别名 | ☑ **通过** | `DeviceInfoServiceImpl.joinRightAlias` 预览出 `LEFT JOIN station_info st ON st.station_id = t.id`，`st` 未被序号覆盖 |

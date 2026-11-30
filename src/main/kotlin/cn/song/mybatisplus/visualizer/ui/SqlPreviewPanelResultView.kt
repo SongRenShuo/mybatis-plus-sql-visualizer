@@ -90,13 +90,14 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
 /**
  * 「更多」折叠菜单的低频动作（文案键沿用原工具栏按钮，执行体一字不差）。
  *
- * T-UiCoord F1：回滚 SQL 置于**首位**——十项里它最常用，而折叠会降低可发现性，
+ * T-UiCoord F1：回滚 SQL 置于**首位**——十一项里它最常用，而折叠会降低可发现性，
  * 首项是成本最低的补偿（对齐「菜单按使用频率排序」）。
  *
- * 当前十项（历史叠加：T-UiCoord F1 的三项 → O-91 导出可移植 SQL → R36 导出回放脚本 →
+ * 当前十一项（历史叠加：T-UiCoord F1 的三项 → O-91 导出可移植 SQL → R36 导出回放脚本 →
  * R37 复制为 AI 上下文 → T-AiContextLegibility 含表列名出口 → R42 DML 影响面 →
  * T-DialectGatePassDeadChain 换源常驻 → D310 查看计划树）。旧注释写的「四项」是
- * T-UiCoord 时代的读数，早已过期。
+ * T-UiCoord 时代的读数，早已过期；「九项/十项」是漏数了「换源」的误读，已按 GUI
+ * 逐项核对为十一项（2026-11-30 真机验收）。
  */
 
 internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = listOf(
@@ -119,7 +120,7 @@ internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = lis
         // R42（阶段二合并批）：DML 影响面预演——UPDATE/DELETE 执行前的只读 COUNT 试算
         MpSqlVisualizerBundle.message("panel.dmlImpact") to { estimateDmlImpact() },
         // D310（2026-11-30）：D273 的「查看计划树」从主按钮行移到这里，**追加在末位**——
-        // 既有九项的顺序零扰动（守卫 SqlPreviewTopRowLayoutTest 钉着那九项的顺序），语义上也
+        // 既有十项的顺序零扰动（守卫 SqlPreviewTopRowLayoutTest 钉着那十项的顺序），语义上也
         // 与同族的「DML 影响面」相邻（都是一次性的只读旁路预演）。动作体一字未改。
         //
         // **常驻，不按方言过滤**（与 D273 原「只有支持的方言才点亮」是行为变更）：菜单项随方言

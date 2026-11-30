@@ -466,5 +466,34 @@ UpdateJoinDeleteJoinConverterTest   13 / WrapperLocatorTest                   33
 
 **主控在实施中拦下的一处**：派活原写「所有类名兜底统一改 `t`+序号」，但 D311 第 0 步探针实测 fill 内部是裸 `t`（MPJ 的 `FillUtils.doFill` 新建独立 wrapper，无 join 序号）。若按原派活做，fill 会从 `addressDO` 改成 `t1`——另一个错别名，且因 `classToAlias` 同步改写会自洽地骗过测试（「守卫把缺陷当契约」的第二种形态）。已当场要求显式钉「fill 渲染＝`FROM … t`」用例。
 
-**未做**：`testShards` / `verifyGate` 交 CI；6 方言真机点验与第 9 步真机复验留给 runIde 走查（`docs/验收文档/` 那条待更新）。
+**未做**：`testShards` / `verifyGate` 交 CI；6 方言真机点验留给验收文档（见下节）。
+
+### 真机验收（2026-11-30，runIde 沙盒全屏走查）
+
+**环境**：master `b6119bc15`；沙盒 `.intellijPlatform/sandbox/mybatis-plus-sql-visualizer`（IU-2024.3.7.1）；demo `d3837843`；robot-server 8580；IDE 全屏 1936×1048 置顶（`SW_MAXIMIZE`，非 `SW_RESTORE`）。
+
+| 项 | 结论 | 真机读数 |
+|---|---|---|
+| **D311** 无显式别名 join 对齐 `tN` | ☑ **通过** | `UserServiceImpl` `selectAllJoinedEntity` 预览：`SELECT t.id…t.head_img, t1.id…t1.status FROM "user" t LEFT JOIN user_address t1 ON t1.user_id = t.id WHERE t.id = 1` —— 11 列、别名 `t1`、ON 两侧归属正确 |
+| **D309** perfWarnings 纳入可复制面 | ☑ **通过** | `WrapperExtServiceImpl` `listBySqlFragment`（有 `gtSql` 红字 + `ORDER BY` 无 `LIMIT`）→ 点「复制错误信息」后剪贴板两段：`⚠ [预览] 有 2 个链方法无法静态解析…` + `ℹ ORDER BY 无 LIMIT —— 可能返回大量结果集，建议添加 LIMIT`，换行分隔、警示在前 |
+| **D310** 查看计划树归入「更多」 | ☑ **通过** | 主按钮行 7 个 JButton 无它；菜单 11 项、末项为「查看计划树」；点击后走结构化通道并如实降级（fail-open）；`explainStructuredRender` 在配置文件中 `grep -c` = 0 |
+| 回归：XML `<sql>` 片段实体解码 | ☑ **通过** | `RoleMapper.xml` 输出 `WHERE id >= ? AND id < ?` |
+| 回归：MPJ 5 参显式别名 | ☑ **通过** | `DeviceInfoServiceImpl` 输出 `LEFT JOIN station_info st ON st.station_id = t.id` |
+
+**验收中排除的两个假疑点**（都定位到已有登记项，非本轮回归）：
+
+1. **「17 列重复」**：首次读到的是 `selectAllFilteredColumns`（链内含 **3** 个列展开调用：两个 `selectAll` + 一个 `selectFilter`），预览 17 列、AddressDO 的列出现两遍（`t1.*` 与 `t.*`）。`git diff 1fc877f11..b6119bc15` 证明 D311 **未碰** `parseSelectAll`/`expandSelectAll`/`selectFilter`；探针实测标准 `selectAllJoinedEntity` 形态是 **11 列**。属 **D298 已登记的已知残差**（`selectFilter` 在已 join 表上仍用主表别名）。
+2. **第 9 步引号告警未出现**：当前数据源 URL 带 `sessionVariables=sql_mode=ANSI_QUOTES`，`DialectQuoteMismatchRule` 按设计在 `ansiQuotes==true` 时不报。属环境差异；D309 改用可稳定触发 perf 的靶子（`ORDER BY` 无 `LIMIT`，severity=INFO → `ℹ` 前缀）验证。
+
+**验收中采取的取证纠正**（下次别重踩）：
+
+- **光标必须落在链的 token 上**：`goto_text(".selectAll(AddressDO.class)")` 命中的是**方法体上方 KDoc 注释里**的同一串（KDoc 逐字引用了期望形态），读到的其实是别的方法。改用方法签名（KDoc 无此名）或方法体独有片段。
+- **`Ctrl+G` / `Ctrl+F` 的 IME 陷阱**：`Go to Line:Column` 是**独立前台窗口**，`force_en_us(hwnd 主窗)` 对它无效，`typewrite` 被中文 IME 吞。必须在前台切到对话框后再调一次 `force_en_us()`（无参＝当前前台）。
+- **预览浮窗的鼠标合成点击常不生效**，`robot.click_component(xpath)` 有效（「复制错误信息」是 `(//div[@class='JButton'])[1]`）。
+- **浮窗 `Esc` 关不掉**，要点面板右上角 ×；× 的 x 随面板宽度变（1290 宽 ≈958，更宽 ≈1035），点错就落在浮窗上。
+- **菜单项用键盘**：`ListPopup` 初始选中第一项，`Down×(n−1)+Enter` 命中第 n 项；鼠标点 JBPopup 菜单项不可靠。
+
+**验收中修复的文档瑕疵**：`moreActions()` 实为 **11 项**，但断言 message / CHANGELOG / 验收文档曾写「十项」（根源是更早把「换源」漏数，写「九项」实为 10 个）。已按 GUI 逐项核对统一为「十一项」，并同步 `SqlPreviewPanelResultView` 三处注释；断言本身（11 元素 `listOf` 与顺序）未动。
+
+**未做**：TEXT/XML 档的「点了给理由」与六方言降级文案未逐档切换（项目级方言写入会被 IDE 内存态覆盖，须重启沙盒）；按「环境受限未验证」登记，不拿单测绿冒充。
 
