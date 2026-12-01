@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **依赖 jar 里的 `@Embedded` 值对象不再丢列名段前缀（T-EmbeddedNamingProbeGap，`5d8345032` + `6f999e291`）**：实体有源码、值对象只在依赖 jar、工程用 component-path 隐式命名策略时，预览把 `move_tool_pallet_no` 产出成 `pallet_no`（用户读成「@Embedded 没被识别」）。根因＝命名策略探测在「实体有源码」档只扫该模块 `src/main/resources` 的 `application*`——代码式配置与 `bootstrap.yml` 判不出；现补「模块内源码词索引 + 模块内配置词索引」两路（仍不跨模块外溢）并把 `bootstrap*` 纳入配置白名单，嵌入列候选名口径对齐 Hibernate 物理命名策略。
 - **调用栈弹层点库类帧不再跳到无关位置（T-StackFrameJumpAnchor，`711b82911`）**：点 `SqlSessionTemplate#selectOne`（`:160`）、`SqlSessionTemplate$SqlSessionInterceptor#invoke`（`:425`）这类依赖内的帧时，此前把字节码行号当成反编译文本的行号喂进跳转——越界就夹到文件末行，没越界就落在无关代码上。现改为「方法优先于行号」：只有解析到源码且行号落在该方法区间内才按行跳，其余一律落到**方法声明**（与原生 Ctrl+B 的落点一致）。顺带修掉同出口的两处：MyBatis mapper 的代理帧（无行号）此前落到文件第一行，现落方法声明（`UserMapper` 未声明时落到父接口 `BaseMapper`）；类解析不到时给一条轻提示，不再点了没反应。
 
 ## [2026.12.1-beta.1] - 2026-12-01
