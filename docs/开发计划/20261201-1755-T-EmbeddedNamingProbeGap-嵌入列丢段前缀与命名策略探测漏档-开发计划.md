@@ -286,8 +286,55 @@ P-1/P-3 任一不成立，§五 W1 仍需修（结构性缺口独立成立），
   全部验证。登记为已知环境边界：**工作树冷沙箱跑 Heavy 桶要预留时间或改在主仓验证**。
 - 僵死 test worker 会占沙箱锁：本轮两次 `taskkill` 掉 `GradleWorkerMain` 后才重新起跑。
 
-### 9.6 未做 / 边界
+### 9.6 真机 GUI 验收（2026-12-01 19:03，沙盒 `build/MPSV-EMBNAME`）
 
-- 真机复验（用户工程）未做：需 §四 P-1~P-4 的取证才能确认用户侧成因是否正是本缺陷。
-- 全量门禁（`testShards` / `verifyGate`）未在本地跑，按仓规交 CI。
+**环境**：独立 sandboxContainer（`MPSV-EMBNAME`，`autoReload=false`，`-PgifRobotServer=true`）；
+`doctor.py` 4/5 PASS——在役 jar mtime 18:59:22 晚于修复提交 18:46:06（差 +13 分钟）、
+`HibernateNamingConfigProbe` 符号在役、robot-server HTTP 200、日志在刷新；唯一 FAIL 是自己登记的
+并行任务（`T-EmbeddedNamingProbeGap-GUI`，属预期，跑完已注销）。
+
+**语料**（demo 仓新增，未提交）：`code-naming-embedded-demo`——实体 `WmsInventory` 与两个
+`@Embedded` 值对象全在工程源码里，命名策略**写在 Java 配置类**
+（`CodeNamingConfig.setImplicitNamingStrategy(...ComponentPathImpl.INSTANCE)`，且刻意不写
+`hibernate.implicit_naming_strategy` 字符串），DAO 用 `commonDao.findByQuery(hql, names, values)`
+拼接 HQL——正是「模块已知 + 代码式命名配置」这一格。
+
+**操作路径**：`Ctrl+Shift+N` 开 `WmsQueryService.java` → `Ctrl+F` 落 `inv.moveTool.palletNo`
+（避开 KDoc 同名串）→ `Alt+Shift+Q` 触发预览。
+
+**读数（预览面板原样）**：
+
+```
+方言: H2（项目配置文件的 JDBC URL）    表: WMS_INVENTORY
+SELECT
+    inv.id,
+    inv.warehouse_id,
+    inv.location_id,
+    inv.move_tool_pallet_no,
+    inv.qty_base_qty
+FROM WMS_INVENTORY inv
+WHERE inv.move_tool_pallet_no = ?
+    AND inv.qty_base_qty > 0
+    AND inv.warehouse_id = ?
+    AND inv.location_id != ?
+```
+
+**日志直证新路径在役**（不是别的路顺带命中）：
+
+```
+[T-EmbeddedIdentify] entity=WmsInventory field=moveTool naming=COMPONENT_PATH/probe-hit-module-source columns=[palletNo→move_tool_pallet_no]
+[T-EmbeddedIdentify] entity=WmsInventory field=qty      naming=COMPONENT_PATH/probe-hit-module-source columns=[baseQty→qty_base_qty]
+[T-EmbeddedIdentify] resolveHqlTable entity=WmsInventory → class=cn.song.codenaming.entity.WmsInventory columns=5 embedded=2
+```
+
+**证据帧**：`build/MPSV-EMBNAME-shots/img05-preview.png.png`、`preview-sql.txt`（build 生命周期，不入 git）。
+**证据分级**：真机 GUI 实测（第一级）；反向验证仍以 §9.3 的定向三条为准（GUI 级未重跑旧包——
+需回退构建 + 重启沙盒，收益不抵成本，如实标注）。**结论：无缺陷，无需派修复。**
+
+### 9.7 未做 / 边界
+
+- 用户工程侧复验未做：需 §四 P-1~P-4 的取证才能确认其成因是否正是本缺陷（本条不影响本册收口）。
+- 全量门禁（`testShards` / `verifyGate`）未在本地跑，按仓规交 CI（`master` 已推双仓）。
 - `ColumnNameCalibrator` 只在数据源可读时生效；用户工程若取数链也断，前缀仍会留在 `NONE` 档（另券）。
+- GUI 级未做「无配置工程不误判前缀」的对照（源码实现在同一个沙盒里要换工程重开）；该口径由
+  `test值对象在源码_嵌入列应展平_对照组` 与 `test兄弟模块声明component_path_不得外溢` 两条定向用例守。
