@@ -49,7 +49,9 @@ import com.intellij.util.ProcessingContext
  * **补全**：`XmlSqlCompletionContextResolver.resolveAnnotation(project, method)` →
  * `SourceSqlCompleter.sqlCompletions(text, offset, context)`；offset = caret 相对字面量起点
  * （clamp 0..text.length——求值文本与字面量原文长度差异的防御，子句判定对前缀宽容）；
- * 结果经 `result.prefixMatcher.prefixMatches` 过滤后 addElement。
+ * 结果经 `result.prefixMatcher.prefixMatches` 过滤后 addElement；**SQL 文本分支例外**——候选词表
+ * 全大写而平台匹配器区分大小写，故该分支把结果集切到不区分大小写（[SqlCompletionResultSets]），
+ * 过滤权唯一收归平台。
  * 上下文解析/候选生成任一环节异常 → runCatching 降级空上下文（关键字补全不阻塞）。
  *
  * 注册（plugin.xml `<completion.contributor>`）由主控统一完成；本类实现 [DumbAware]——
@@ -114,15 +116,16 @@ class AnnotationSqlCompletionContributor : CompletionContributor(), DumbAware {
                         else -> {
                             // <script>/XML 标签等长剥离（偏移量 1:1，offset 无需换算）
                             val text = stripXmlTags(raw)
-                            // T-XmlCmpl3 二段：过滤按任一 lookup string（附加串 `别名.列名`
-                            // 命中已敲的 `o.user_i`，插入用主串裸列名——防别名重复）
+                            // 大小写口径与 XML 侧同源（T-SqlCompletionCaseInsensitive）：SQL 候选词表
+                            // 全大写而平台匹配器区分大小写 → 整条 SQL 文本分支切不区分大小写结果集，
+                            // 过滤权唯一收归平台那一道筛（见 SqlCompletionResultSets 的平台源码出处）。
+                            // 过滤按任一 lookup string（附加串 `别名.列名` 命中已敲的 `o.user_i`，插入用
+                            // 主串裸列名——防别名重复）：平台的 prefixMatcher.prefixMatches(LookupElement)
+                            // 本就是「任一 lookup string 命中即放行」，语义不变。
+                            val sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result)
                             runCatching { SourceSqlCompleter.sqlCompletions(text, caretInRaw, sourceContext) }
                                 .getOrElse { emptyList() }
-                                .forEach { item ->
-                                    if (item.allLookupStrings.any { prefix.prefixMatches(it) }) {
-                                        result.addElement(item)
-                                    }
-                                }
+                                .forEach { item -> sqlResult.addElement(item) }
                         }
                     }
                 }

@@ -9,6 +9,7 @@ import com.intellij.codeInsight.completion.CompletionResultSet
 import com.intellij.codeInsight.completion.CompletionSorter
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.completion.PrefixMatcher
+import com.intellij.codeInsight.completion.impl.CamelHumpMatcher
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.lang.java.JavaLanguage
 import com.intellij.patterns.ElementPattern
@@ -62,6 +63,31 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         for (e in expected) {
             assertTrue("补全项应含 $e（实际：$items）", items.contains(e))
         }
+    }
+
+    /**
+     * 带**真实前缀匹配器**的触发（T-SqlCompletionCaseInsensitive）：与 [completeIn] 的唯一差别是
+     * 结果集换成 [MatcherResultSet]——它按平台语义在 `addElement` 内用当前匹配器再筛一遍
+     * （`CompletionResult.wrap` 的 null 判定），因此能复现真机「小写前缀 No suggestions」。
+     */
+    private fun completeInWithPrefix(mapperBody: String, prefix: String): List<String> {
+        myFixture.configureByText("UserMapper.java", "package com.example;\n\n${mapperBody.trimIndent()}")
+        val offset = myFixture.caretOffset
+        val position = myFixture.file.findElementAt(offset) ?: error("caret 处无 PSI 元素")
+        val parameters = CompletionParameters(
+            position,
+            myFixture.file,
+            CompletionType.BASIC,
+            offset,
+            /* invocationCount */ 1,
+            myFixture.editor,
+            object : CompletionProcess {
+                override fun isAutopopupCompletion() = false
+            },
+        )
+        val resultSet = MatcherResultSet(CamelHumpMatcher(prefix))
+        AnnotationSqlCompletionContributor().fillCompletionVariants(parameters, resultSet)
+        return resultSet.collected.map { it.lookupString }
     }
 
     private fun assertLookupEmpty(items: List<String>, message: String) {
@@ -345,6 +371,63 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         assertLookupContains(items, "entity", "id", "name")
     }
 
+    // ------------------------------------------------------------------
+    // T-SqlCompletionCaseInsensitive：SQL 文本候选的大小写口径
+    // ------------------------------------------------------------------
+
+    /** 小写前缀必须拿到大写关键字（注解 SQL 与 XML mapper 同源同病）。 */
+    fun testSqlTextLowerCasePrefixCompletion() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info wh<caret>")
+                int one();
+            }
+            """,
+            "wh",
+        )
+        assertTrue("小写前缀 `wh` 应出 `WHERE`（SQL 关键字大小写不敏感），实际=$items", items.contains("WHERE"))
+
+        val selectItems = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info se<caret>")
+                int one();
+            }
+            """,
+            "se",
+        )
+        assertTrue("小写前缀 `se` 应出 `SELECT`，实际=$selectItems", selectItems.contains("SELECT"))
+    }
+
+    /** 大写前缀（既有行为）不得回归。 */
+    fun testSqlTextUpperCasePrefixCompletion() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info WH<caret>")
+                int one();
+            }
+            """,
+            "WH",
+        )
+        assertTrue("大写前缀 `WH` 应出 `WHERE`，实际=$items", items.contains("WHERE"))
+    }
+
+    /** 无关前缀仍不出候选（放宽大小写不等于取消过滤）。 */
+    fun testSqlTextUnrelatedPrefixYieldsNothing() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info zz<caret>")
+                int one();
+            }
+            """,
+            "zz",
+        )
+        assertTrue("前缀 `zz` 不应命中任何候选，实际=$items", items.isEmpty())
+    }
+
     /**
      * 直接调用 [AnnotationSqlCompletionContributor.fillCompletionVariants] 的收集器：
      * 重写 [CompletionResultSet] 的全部抽象方法（前缀恒匹配 [PrefixMatcher.ALWAYS_TRUE]——
@@ -372,6 +455,47 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         override fun addLookupAdvertisement(text: String) = Unit
 
         override fun caseInsensitive(): CompletionResultSet = this
+
+        override fun restartCompletionOnPrefixChange(prefixCondition: ElementPattern<String>) = Unit
+
+        override fun restartCompletionWhenNothingMatches() = Unit
+    }
+
+    /**
+     * 带真实匹配器的收集器（T-SqlCompletionCaseInsensitive）：按平台语义复刻结果集的**第二道筛**。
+     *
+     * IU-2024.3.7.1 实证：`CompletionResultSet.addElement` 是 abstract，过滤在
+     * `BaseCompletionService.BaseCompletionResultSet.addElement` → `CompletionResult.wrap(element,
+     * getPrefixMatcher(), sorter)` → `matcher.prefixMatches(element)`。故本类 `addElement` 用**当前**
+     * 匹配器筛一遍，`withPrefixMatcher`/`caseInsensitive` 返回带新匹配器的新结果集（共享 sink）——
+     * 与 [CollectingResultSet]（`ALWAYS_TRUE`、恒返回 `this`）的区别正是能复现「小写前缀全被筛掉」。
+     */
+    private class MatcherResultSet(
+        matcher: PrefixMatcher,
+        private val sink: MutableList<LookupElement> = mutableListOf(),
+    ) : CompletionResultSet(
+        matcher,
+        java.util.function.Consumer<CompletionResult> { },
+        AnnotationSqlCompletionContributor(),
+    ) {
+        val collected: List<LookupElement> get() = sink
+
+        override fun addElement(element: LookupElement) {
+            if (prefixMatcher.prefixMatches(element)) sink += element
+        }
+
+        override fun withPrefixMatcher(matcher: PrefixMatcher): CompletionResultSet =
+            MatcherResultSet(matcher, sink)
+
+        override fun withPrefixMatcher(prefix: String): CompletionResultSet =
+            MatcherResultSet(prefixMatcher.cloneWithPrefix(prefix), sink)
+
+        override fun withRelevanceSorter(sorter: CompletionSorter): CompletionResultSet = this
+
+        override fun addLookupAdvertisement(text: String) = Unit
+
+        override fun caseInsensitive(): CompletionResultSet =
+            withPrefixMatcher(CamelHumpMatcher(prefixMatcher.prefix, false))
 
         override fun restartCompletionOnPrefixChange(prefixCondition: ElementPattern<String>) = Unit
 
