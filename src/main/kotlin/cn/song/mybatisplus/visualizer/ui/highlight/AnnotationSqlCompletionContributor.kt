@@ -27,6 +27,12 @@ import com.intellij.util.ProcessingContext
  * 背景：M27 将源码 SQL 补全接入 Java Mapper 接口——@Select/@Insert/@Update/@Delete 的 value
  * 字符串（含数组元素 / `+` 拼接 / `<script>` 动态标签前缀）内部 Ctrl+Space 补全关键字 / 表名 /
  * 列名 / 别名前缀列 / `#{}` 参数名，与 M16 预览编辑器补全（[SqlCompletionContributor]）并列。
+ * **在 IDEA Ultimate 上本类通常不执行**（2026-12-01 真机取证）：平台的 Database Tools 会把 `@Select` 字符串
+ * 注入成 SQL，光标处语言随之为 `SQL`，于是注册在 `JAVA` 上的本贡献器**不被咨询**；那个位置弹出的是平台自己的
+ * SQL 补全（候选带数据库函数元数据，如 `session_user`、`varchar` 尾缀）。这不是缺陷也不是冲突——同一位只有
+ * 平台产候选，没有重复项；要验本类的能力须在**平台未注入**的环境（Community 版 / 关掉注入）。详见
+ * `docs/memory-archive/pitfalls/pitfall-annotation-sql-completion-shadowed-by-platform.md`。
+ *
  * 补全逻辑（候选生成）复用共享契约 [SourceSqlCompleter]，本类只做**守卫 + 文本提取 + 上下文解析**。
  *
  * **守卫决策（O(1) 语法判定，全部命中才继续；任何一道不通过 → return，不产任何项）**：
