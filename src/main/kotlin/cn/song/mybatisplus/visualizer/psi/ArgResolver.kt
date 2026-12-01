@@ -93,6 +93,47 @@ object ArgResolver {
     }
 
     /**
+     * D315：形参 → 调用点实参的**一层**替换（列位与值位共用）。
+     *
+     * 为什么需要它：跨方法展开把 helper 方法体里的条件调用搬进主链时，条件实参常常正是 helper 的形参
+     * （`applyNotIn(wrapper, Entity::getStationId, arr)` 的 `column` / `values`），
+     * 没有替换表时 `SFunction` 形参求不出列，条件整条丢（RQ9 的 `notIn` 只留 warning）。
+     *
+     * 口径（计划 §一 第 4 条 + 风险 R1）：
+     *  - 判据是 [PsiParameter] **身份**，不是名字——helper 内同名局部变量、别的方法同名形参都不会被换掉；
+     *  - 只做一层：替换结果本身还是形参时不再追（实参是上层形参的情形已在建表时就地展开，
+     *    见 `WrapperLocator.paramSubstitutions`），避免把嵌套工具类的形参链无限卷进来；
+     *  - 集合字面量包装（`Arrays.asList(values)` / `List.of(values)`）再下钻一层取元素位：
+     *    否则值位占位符会写上 helper 的形参名（调用点根本不存在这个名字，比不显示更误导）。
+     *
+     * @param expression 实参表达式
+     * @param substitutions 形参替换表（空表 = 无跨方法上下文，原样返回——既有调用点零影响）
+     */
+    internal fun substituteParameter(
+        expression: PsiExpression,
+        substitutions: Map<PsiParameter, PsiExpression>,
+    ): PsiExpression {
+        if (substitutions.isEmpty()) return expression
+        substitutedReference(expression, substitutions)?.let { return it }
+        val call = expression as? PsiMethodCallExpression ?: return expression
+        if (!isCollectionLiteralFactory(call)) return expression
+        val element = call.argumentList.expressions.singleOrNull() ?: return expression
+        return substitutedReference(element, substitutions) ?: expression
+    }
+
+    /** 表达式是**裸形参引用**且命中替换表时返回调用点实参；否则 null。 */
+    private fun substitutedReference(
+        expression: PsiExpression,
+        substitutions: Map<PsiParameter, PsiExpression>,
+    ): PsiExpression? {
+        val reference = expression as? PsiReferenceExpression ?: return null
+        // 带 qualifier 的引用（`this.x` / `holder.x`）不是形参本身，无需 resolve
+        if (reference.qualifierExpression != null) return null
+        val target = runCatching { reference.resolve() }.getOrNull() as? PsiParameter ?: return null
+        return substitutions[target]
+    }
+
+    /**
      * 非字面量实参求值（M14.6）：resolveVariables=false 时跳过变量追踪，直接渲染 `?`（保留表达式原文作 source）。
      */
     private fun resolveValueArg(expression: PsiExpression, resolveVariables: Boolean): WrapperArg =
@@ -164,6 +205,10 @@ object ArgResolver {
      * 支持两种体：
      *  - 表达式体（方法调用链）：直接收集链
      *  - 代码块体：只收「qualifier 落在本 lambda 形参（或其直接别名）上的调用」，见 [collectBlockBodyCalls]
+     *
+     * D316：体内「把形参继续交给工具方法」的调用（`x -> helper.applyStationOnBase(x, id)`）
+     * 在收完体调用后按 [WrapperLocator.expandLambdaHelperFlows] 展开并与体调用合并——
+     * 展开与 `WrapperLocator.collectWrapperFlow` 同源（同一实参判据、同一深度/环防护），本函数不另立判据。
      */
     private fun resolveNestedLambda(lambda: PsiLambdaExpression, table: TableInfo?, entityClass: String?): WrapperChain {
         val empty = WrapperChain(WrapperType.NESTED, entityClass, emptyList())
@@ -171,7 +216,7 @@ object ArgResolver {
         if (lambdaAncestorDepth(lambda) > NESTED_LAMBDA_MAX_DEPTH) return empty
         val body = lambda.body ?: return empty
 
-        val calls = when (body) {
+        val directCalls = when (body) {
             // 表达式体：w.eq(...).like(...)
             is PsiMethodCallExpression -> collectCallChain(body)
 
@@ -179,11 +224,34 @@ object ArgResolver {
             else -> collectBlockBodyCalls(lambda, body)
         }
 
-        val wrapperCalls = calls
-            .distinctBy { it.textRange.endOffset }
-            .map { toWrapperCall(it, table, entityClass) }
+        // D316：lambda 体内的 helper 调用展开。helper 调用本身**不是条件**——表达式体里它已经被
+        // collectCallChain 当成链收进来了（那正是 D316 的现状：`applyStationOnBase` 挂在 warning 里），
+        // 这里按 PSI 身份剔除，避免既渲染成「未知链方法」又展开出真正的条件。
+        val expansions = WrapperLocator.expandLambdaHelperFlows(lambda)
+        val helperSites = expansions.mapTo(mutableSetOf()) { it.helperCall }
+
+        // 合并：以「体调用的自身位置 / 展开调用的 helper 调用点位置」为逻辑序（两者同属 lambda 所在文件，
+        // 与 WrapperLocator 用 orderOffset 而非调用自身偏移的理由一致），再按 (文件, 起止偏移) 去重（计划 R2）。
+        val merged = mutableListOf<NestedCallEntry>()
+        directCalls.filterNot { it in helperSites }.forEach {
+            merged += NestedCallEntry(it.textRange.startOffset, it, emptyMap())
+        }
+        expansions.forEach {
+            merged += NestedCallEntry(it.helperCall.textRange.startOffset, it.call, it.substitutions)
+        }
+        val wrapperCalls = merged
+            .distinctBy { Triple(it.call.containingFile, it.call.textRange.startOffset, it.call.textRange.endOffset) }
+            .sortedBy { it.order }
+            .map { toWrapperCall(it.call, table, entityClass, substitutions = it.substitutions) }
         return WrapperChain(WrapperType.NESTED, entityClass, wrapperCalls)
     }
+
+    /** 嵌套链合并用的条目：逻辑序（[order]）+ 调用 + 该调用携带的形参替换表（D315/D316 共用）。 */
+    private class NestedCallEntry(
+        val order: Int,
+        val call: PsiMethodCallExpression,
+        val substitutions: Map<PsiParameter, PsiExpression>,
+    )
 
     /** lambda 的祖先 lambda 层数（顶层 lambda 为 0）。 */
     private fun lambdaAncestorDepth(lambda: PsiLambdaExpression): Int {
@@ -357,9 +425,12 @@ object ArgResolver {
         table: TableInfo?,
         entityClass: String?,
         resolveVariables: Boolean = true,
+        substitutions: Map<PsiParameter, PsiExpression> = emptyMap(),
     ): WrapperCall {
         val methodName = call.methodExpression.referenceName ?: call.methodExpression.text
-        val expressions = call.argumentList.expressions
+        // D315：跨方法展开进来的调用，先把「helper 形参」换成「调用点实参」再解析（一层，空表时零影响）。
+        // 整表一次性替换：所有按位置/形态分派的判据（类字面量位、集合字面量位、lambda 位）看到的是同一份实参。
+        val expressions = call.argumentList.expressions.map { substituteParameter(it, substitutions) }
         // T-M21-04：allEq 重载的 null2IsNull 尾参（`allEq(Map, null2IsNull)` / `allEq(boolean, Map, null2IsNull)`
         // 末位布尔字面量）；运行时布尔（变量）不可静态判定 → 恒 false（仅字面量 true 生效）
         val allEqNull2IsNull = methodName == "allEq" &&
@@ -471,11 +542,16 @@ object ArgResolver {
         resolveVariables: Boolean,
     ): List<WrapperArg>? {
         val call = expression as? PsiMethodCallExpression ?: return null
-        val methodName = call.methodExpression.referenceName ?: return null
-        val allowedReceivers = COLLECTION_LITERAL_FACTORIES[methodName] ?: return null
-        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: ""
-        if (receiver !in allowedReceivers) return null
+        if (!isCollectionLiteralFactory(call)) return null
         return call.argumentList.expressions.map { resolve(it, table, entityClass, resolveVariables = resolveVariables) }
+    }
+
+    /** [call] 是否为可静态展开的集合字面量工厂（`List.of` / `Arrays.asList` / Kotlin `listOf` 等）。 */
+    private fun isCollectionLiteralFactory(call: PsiMethodCallExpression): Boolean {
+        val methodName = call.methodExpression.referenceName ?: return false
+        val allowedReceivers = COLLECTION_LITERAL_FACTORIES[methodName] ?: return false
+        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: ""
+        return receiver in allowedReceivers
     }
 
     /** T-M21-04：布尔字面量实参（allEq 的条件标志 / null2IsNull 尾参，不做 Map 解析）。 */
@@ -492,7 +568,7 @@ object ArgResolver {
      *
      * 判定规则：当前实参是 PsiClassObjectAccessExpression（XxxEntity.class）即视为类参。
      */
-    private fun isCollectionClassArg(expr: PsiExpression, allArgs: Array<PsiExpression>, index: Int): Boolean {
+    private fun isCollectionClassArg(expr: PsiExpression, allArgs: List<PsiExpression>, index: Int): Boolean {
         if (expr !is PsiClassObjectAccessExpression) return false
         // prefix 形态：第 2 参（index=1）且第 1 参为字符串字面量
         if (index == 1 && allArgs.getOrNull(0) is PsiLiteralExpression) return true
@@ -508,7 +584,7 @@ object ArgResolver {
      *  - prefix 形态：第 3 参（index=2）为 VO getter
      *  - 普通形态：第 2 参（index=1）为 VO getter
      */
-    private fun isCollectionVoGetter(allArgs: Array<PsiExpression>, index: Int): Boolean {
+    private fun isCollectionVoGetter(allArgs: List<PsiExpression>, index: Int): Boolean {
         // prefix 形态：第 1 参为字符串字面量 → VO getter 在第 3 参
         if (allArgs.getOrNull(0) is PsiLiteralExpression) return index == 2
         // 普通形态：VO getter 在第 2 参

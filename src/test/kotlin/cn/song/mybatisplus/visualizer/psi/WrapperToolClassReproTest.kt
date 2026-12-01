@@ -826,6 +826,115 @@ class WrapperToolClassReproTest : BasePlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
+    // D315 / D316：跨方法展开的两处残留（端到端装置的 Light 复刻）
+    // ------------------------------------------------------------------
+
+    /**
+     * D315：工具类的**列形参**（`SFunction<T, ?> column`）必须能用调用点实参回填。
+     *
+     * 真实语料在 `WrapperRealWorldDemoPreviewTest.testRQ9_varargsColumnParameter`（demo 的
+     * `WrapperRealWorldQueryService.viaVarargsHelper` → `WrapperStaticHelpers.applyNotIn`）。
+     * 这条是 CI 分片可跑的 Light 复刻：CI 没有 `~/.m2` 依赖，端到端装置会 SKIP，覆盖率靠这条兜。
+     *
+     * 修复前：`notIn` 已进链，但列实参是 helper 的 `PsiParameter`，`ArgResolver` 求不出列，
+     * 解析层把整条条件丢掉（只留 warning）——SQL 里 `station_id NOT IN` 根本不出现。
+     * 修复后：展开时把「形参 → 调用点实参」替换表带进解析层，`column` 回填成 `Entity::getStationId`，
+     * 值位 `Arrays.asList(values)` 的 `values` 回填成调用点的 `excluded`。
+     *
+     * 判据：列进了 SQL（`station_id NOT IN`）+ 该条件在链上（`notIn` 未丢）。
+     */
+    fun testToolClassColumnParameterBackfilledFromCallSite() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+            import java.util.Arrays;
+
+            public class Demo {
+                public void query(Integer schemeId) {
+                    Object[] excluded = new Object[]{0, -1};
+                    LambdaQueryWrapper<DeviceInfoEntity> w = new LambdaQueryWrapper<>();
+                    w.eq(DeviceInfoEntity::getShareSchemeId, schemeId);
+                    FilterUtil.applyNotIn(w, DeviceInfoEntity::getStationId, excluded);
+                    mapper.selectList(w);
+                }
+
+                static class DeviceInfoEntity {
+                    private Integer stationId;
+                    private Integer shareSchemeId;
+
+                    public Integer getStationId() { return stationId; }
+
+                    public Integer getShareSchemeId() { return shareSchemeId; }
+                }
+
+                interface SFunction<T, R> { R apply(T t); }
+
+                static class FilterUtil {
+                    static void applyNotIn(LambdaQueryWrapper<DeviceInfoEntity> w,
+                                           SFunction<DeviceInfoEntity, ?> column,
+                                           Object... values) {
+                        if (values != null && values.length > 0) {
+                            w.notIn(column, Arrays.asList(values));
+                        }
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        val calls = callsAtConsumer()
+        assertEquals("列形参被回填后 notIn 应留在链上：$calls", listOf("eq", "notIn"), calls)
+        val sql = sqlAtConsumer()
+        assertTrue("列形参应由调用点实参回填成 station_id 的 NOT IN 条件：\n$sql", sql.contains("station_id NOT IN"))
+    }
+
+    /**
+     * D316：调用点 lambda **体内**再调工具类，工具类对 lambda 形参追加的条件必须被展开。
+     *
+     * 真实语料在 `WrapperRealWorldDemoPreviewTest.testRQ11_helperInsideCallSiteLambda`（demo 的
+     * `wrapper.and(nested -> WrapperStaticHelpers.applyStationOnBase(nested, stationId))`）。
+     *
+     * 修复前：`and` 进链但分组为空，`applyStation` 被当成「未知链方法」挂在 warning 里
+     * （表达式体 lambda 只 `collectCallChain`，不经 WrapperLocator 的跨方法展开）。
+     * 修复后：分组内出现 `eq`，分组括号保留，helper 调用本身不再是条件。
+     *
+     * 判据：`eq` 出现两次（外层 + 分组内）、`applyStation` 不在任何链上、SQL 里有 `(station_id = ?)` 分组。
+     */
+    fun testToolClassInsideLambdaExpressionBodyExpanded() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query(Integer schemeId, Integer stationId) {
+                    LambdaQueryWrapper<DeviceInfoEntity> w = new LambdaQueryWrapper<>();
+                    w.eq(DeviceInfoEntity::getShareSchemeId, schemeId);
+                    w.and(x -> FilterUtil.applyStation(x, stationId));
+                    mapper.selectList(w);
+                }
+
+                static class DeviceInfoEntity {
+                    private Integer stationId;
+                    private Integer shareSchemeId;
+                }
+
+                static class FilterUtil {
+                    static void applyStation(LambdaQueryWrapper<DeviceInfoEntity> x, Integer stationId) {
+                        x.eq(DeviceInfoEntity::getStationId, stationId);
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        val calls = flattenedCallsAtConsumer()
+        assertEquals("分组内应展开出 eq（外层 eq + 分组内 eq）：$calls", 2, calls.count { it == "eq" })
+        assertTrue("helper 调用本身不是条件，不得留在链上：$calls", "applyStation" !in calls)
+        val sql = sqlAtConsumer()
+        assertTrue("分组内应有 station_id 条件且括号保留：\n$sql", sql.contains("(station_id = "))
+    }
+
+    // ------------------------------------------------------------------
     // 装置
     // ------------------------------------------------------------------
 
