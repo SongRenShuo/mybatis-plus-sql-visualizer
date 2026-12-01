@@ -179,3 +179,18 @@
 - **`<typeAlias>` 只认 `MapperNamespaceIndex` 的 `#config` 键**（根 `<configuration>` **且**含
   `<properties>`/`<mappers>` 之一）：只有 `<typeAliases>` 的畸形/极简 config 不在索引里，查不到即
   null（不抛、不猜）。
+
+### 7.3 真机复验（2026-12-01 13:3x，沙盒 `.intellijPlatform/sandbox` / IU-2024.3.7.1）
+
+**本条（resultMap 缺口）已结案。** 复验点就是当初发现缺口的那一格：
+
+| 项 | 内容 |
+| --- | --- |
+| 文件 | `jdk16-demo/src/main/resources/mapper/UserMapper.xml` |
+| 位置 | `<select id="selectById" resultMap="userResultMap">` 的 `SELECT` 后 |
+| 动作 | 打小写 `na` |
+| **修复前** | 列表为空（关键字表无含 `na` 的词，列名因主实体解析不到而空） |
+| **修复后** | 出 `name 姓名`（列名候选，唯一一条）—— 截图在会话记录（2026-12-01 13:3x） |
+
+同一语句里 `SELECT na` 现在能拿到列名，说明「`resultMap` → `<resultMap type>` → 实体 → 列」这条链在真机上通了。
+`extends` 多跳、跨文件 `ns.id`、type alias 三块**只有单测读数**（各自有成对反向），真机未单独走查。
