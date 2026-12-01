@@ -38,11 +38,9 @@ MARKERS = ("git push", "x-access-token:", "api/v5/repos/", "api.github.com/repos
 SELF = "dev-support/check-lesson-push-ascii.py"  # 自指：本文件的 MARKERS 与自证样例写着这些标记，跳过
 # 文件 -> (允许的非 ASCII 行数, 允许的仓名重复处数, 理由)。只许改小；改到 0 即删整条。
 BASELINE = {
-    "dev-support/push-all.ps1": (62, 2, "存量：38 行中文注释 + 24 条中文提示语；$ghRepo 走 $cfg.repo 兜底字面量 + 帮助文本复述一次"),
-    "dev-support/release-beta.ps1": (8, 2, "存量：8 行中文注释；两处 Write-Host 回显 URL 里各写一遍仓名（显示用，非推送目标）"),
-    "dev-support/gitee-release.py": (124, 2, "存量：中文注释/docstring/print 提示共 124 行；cfg.get('repo', '…') 兜底写了两遍"),
-    "dev-support/gitee-release-update.py": (26, 1, "存量：中文 docstring 与 print 提示共 26 行；cfg.get('repo', '…') 兜底一处"),
-    "dev-support/mirror-releases-to-github.py": (79, 2, "存量：中文 docstring/print 提示共 79 行；cfg.get('repo', '…') 兜底 + 硬编码 Gitee URL 各一处"),
+    # 只留这一行：docs/发行说明/T-ReleaseChecklist-发行检查清单.md:213 把「拉取 Gitee releases…」当作
+    # 排障锚点（「看不到这行就是在读缓存」）。docs/** 不在本批可改范围，故保留该行原文，等文档侧改口后再删。
+    "dev-support/mirror-releases-to-github.py": (1, 0, "1 行保留：清单缓存那行 print 是 T-ReleaseChecklist 的排障锚点，docs 未改口前不译"),
 }
 ARTIFACT = re.compile(re.escape(REPO) + r"-(?:\{[^}]*\}|%s|%\(|[-A-Za-z]*\$)")
 CONST = re.compile(r"^\s*(?:const\s+|let\s+|var\s+|my\s+)?\$?[A-Za-z_][\w.]*\s*=\s*['\"][^'\"]*"

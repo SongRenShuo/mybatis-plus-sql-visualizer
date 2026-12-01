@@ -34,7 +34,6 @@ SKIP_DIRS = {".git", "build", ".gradle", ".idea", ".intellijPlatform", ".local",
 BASELINE = {
     # 2026-11-30 存量快照：含中文注释但未存 BOM。只许删不许加（见文件头「只许收缩」）。
     "dev-support/ci/run-gradle-retry.ps1",
-    "dev-support/release-beta.ps1",
     "dev-support/verify-full.ps1",
     "dev-support/verify-smoke.ps1",
     "dev-support/weight-refresh.ps1",
@@ -101,7 +100,7 @@ def self_test():
             "no-bom.ps1": cjk,                                  # ① 必须红
             "with-bom.ps1": BOM + cjk,                          # ② 必须绿
             "ascii.ps1": ascii_only,                            # ③ 必须绿
-            os.path.join("dev-support", "release-beta.ps1"): cjk,  # ④ 基线：记债务
+            os.path.join("dev-support", "verify-full.ps1"): cjk,  # ④ 基线：记债务
         }
         for rel, data in samples.items():
             full = os.path.join(tmp, rel)
@@ -113,7 +112,7 @@ def self_test():
         violations, debts, shrinkable, passed = judge(tmp, found)
         assert violations == ["no-bom.ps1"], violations        # ① 恰红，不多不少
         assert "with-bom.ps1" in passed and "ascii.ps1" in passed, passed  # ②③ 绿
-        assert debts == ["dev-support/release-beta.ps1"], debts  # ④ 基线算债务
+        assert debts == ["dev-support/verify-full.ps1"], debts  # ④ 基线算债务
         assert not shrinkable, shrinkable
 
         print("  样例：无 BOM 中文 1 红 / 带 BOM 与纯 ASCII 绿 / 基线记债务 -> PASS")
@@ -126,10 +125,10 @@ def self_test():
         assert report(tmp) == 0, "只剩基线与合规文件时必须退出 0"
         print("  退出码：1 个违规 1、补齐 BOM 后 0，双向成立 -> PASS")
         # 基线补齐 BOM 后必须提示可收缩（基线有淘汰压力，不是永久免死牌）
-        with open(os.path.join(tmp, "dev-support", "release-beta.ps1"), "wb") as fh:
+        with open(os.path.join(tmp, "dev-support", "verify-full.ps1"), "wb") as fh:
             fh.write(BOM + cjk)
         _, _, shrinkable2, _ = judge(tmp, iter_ps1(tmp))
-        assert shrinkable2 == ["dev-support/release-beta.ps1"], shrinkable2
+        assert shrinkable2 == ["dev-support/verify-full.ps1"], shrinkable2
         print("  基线收缩提示：补上 BOM 即提示删行 -> PASS")
     print("自证全部通过")
 
