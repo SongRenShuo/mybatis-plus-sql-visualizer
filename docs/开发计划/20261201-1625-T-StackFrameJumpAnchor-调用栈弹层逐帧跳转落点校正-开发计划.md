@@ -193,7 +193,50 @@ internal fun decideFrameAnchor(
 - **不改日志面板的「位置」跳转链**（`LogEntryJumpOps` / `EntryJumpResolver`）：那是另一条已验收的通路；本册只把 navigator 抽成可复用形态，供后续按需接入。
 - 代理帧的展示名保持干净（不拼「（代理）」装饰），信息只进 tooltip。
 
-## 八、实施记录（待填）
+## 八、实施记录（2026-12-01）
+
+### 8.1 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `ui/FrameJumpAnchor.kt`（新增 356 行） | 落点决策纯函数 `decideFrameAnchor` + 四档 `FrameAnchor`/`JumpReason`；PSI 侧 `resolveFrameTarget`（类 → 方法 → 行区间）、`frameMethodCandidates`（方法名归一化）、`openFrameJump`（执行）、`logFrameJump`（`[stack-jump]` 读数）、`notifyJumpNotFound`（轻通知） |
+| `ui/StackFrameHover.kt`（386 → **380** 行） | `navigateTo` 收敛成 3 行调用（`planFrameJump` → `cancelPopup` → `openFrameJump`）；新增构造缝 `navigateOpener` 与字段缝 `frameTargetResolver`；KDoc 补「无行号帧不喂行号、库类帧不喂字节码行号」 |
+| `messages/MpSqlVisualizerBundle.properties` / `_zh.properties` | 各加一键 `panel.stackPopup.jumpNotFound`（英/中文案对齐同文件既有条目） |
+| `ui/FrameJumpAnchorTest.kt`（新增） | 判据表四行逐行断言 + 边界（`line=0`/越界/落在方法外/库类/方法缺失）+ 方法名归一化 + 组包，13 例 |
+| `ui/StackFrameHoverClickTest.kt` | 扩 6 例：库类帧 `selectOne:160`、库类内部类越界帧 `invoke:425`、无行号代理帧、项目帧回归、解析不到（有/无工程） |
+| `ui/StackDigestFramesTest.kt` | 扩 2 例端到端纯函数链：`$Proxy` 反解后无行号段 → `METHOD_START`；`:425` 越界段 → `METHOD_START` |
+
+### 8.2 判据表的实现编码（两处「无值」必须区分，否则判据会串档）
+
+- **`classLine <= 0` ＝ 类解析不到**：纯函数不接收 `PsiClass`，判据 #1 用该哨兵表达；库类解析到但取不到文档时传 `CLASS_LINE_RESOLVED`（`AtClass` 不消费该值，走 `psiClass.navigate`）。
+- **`methodRange` 的三态**：`null` ＝ 方法没找到（判据 #4）；空区间 `UNKNOWN_METHOD_RANGE` ＝ 方法找到但取不到文档（库类 stub，判据 #3）；正常区间 ＝ 源码方法。若把库类的「找到」也写成 `null`，`invoke:425` / `selectOne:160` 会掉到 `AtClass`，落点从方法名退回类声明。
+- **方法行区间**：有方法体取 `body.textRange`，抽象/接口方法退到声明自身 `textRange`（`BaseMapper#selectById` 无 body）；两者都换 1-based 行号后按「含两端」比较。
+- **源码判定**：`containingFile is PsiJavaFile/KtFile` **且** `virtualFile.isInLocalFileSystem`——jar 内 `.class` 的 `containingFile` 也是 `PsiJavaFile`，只判类型会把库类误当源码（P-2）。
+
+### 8.3 定向测试读数
+
+```
+./gradlew test --tests "cn.song.mybatisplus.visualizer.ui.FrameJumpAnchorTest" \
+               --tests "cn.song.mybatisplus.visualizer.ui.StackFrameHoverClickTest" \
+               --tests "cn.song.mybatisplus.visualizer.ui.StackDigestFramesTest" \
+               --tests "cn.song.mybatisplus.visualizer.i18n.BundleParityGuardTest"
+```
+
+**4 类 49 例 0 失败 0 skip**：`FrameJumpAnchorTest` 13、`StackFrameHoverClickTest` 7、`StackDigestFramesTest` 24、`BundleParityGuardTest` 5（新增键中英成对，对等守卫绿）。`compileKotlin` + `compileTestKotlin` BUILD SUCCESSFUL。
+
+### 8.4 反向验证（摘机制必红）
+
+| 反向补丁 | 读数 |
+|---|---|
+| 判据 #2 的 `precise` 改回「`line >= 1` 即采用」（库类也喂行号，摘掉 `hasSource`/越界/方法区间三重校验） | **7 红**（3 类 44 例）：`FrameJumpAnchorTest` 4（库类帧、行号越界、落在方法外、组包）、`StackDigestFramesTest` 1（`:425` 越界段）、`StackFrameHoverClickTest` 2（`selectOne:160`、`invoke:425`） |
+| 方法找到且 `hasSource && line <= 0` 时改回 `AtLine(0)`（无行号帧喂 0 行＝旧 `OpenFileDescriptor(offset 0)`） | **4 红**（3 类 44 例）：`FrameJumpAnchorTest` 2（判据 #3 无行号、组包）、`StackDigestFramesTest` 1（`$Proxy` 无行号段）、`StackFrameHoverClickTest` 1（无行号代理帧不落文件第一行） |
+
+两处补丁均已还原，还原后同一命令复绿（49/0/0）。
+
+### 8.5 未完成项
+
+- **真机点验（用户，IDEA 2026.3 + `cnsong.mybatisplusdemo`）**：§六 验收判据 3 的四帧对拍未跑（本机不跑 `runIde`）。debug 读数口径已落地：`[stack-jump] frame=<fqcn>#<method>:<line> -> target=<path|class> line0=<n> reason=<...>`。
+- **P-4 / P-7 待真机确认**：`$` 形态类名的 `findClass` 命中率、库类内部类（`SqlSessionTemplate$SqlSessionInterceptor`）上 `findMethodsByName(name, true)` 是否返回方法——代码侧已按「失败即回落」写（`.` 形态重试 + 方法名归一化 + 判据 #4 兜底），真机若仍打不到方法，落点会退到类声明（不出现错位行）。
 
 ## 九、探针与读数（可复现）
 
