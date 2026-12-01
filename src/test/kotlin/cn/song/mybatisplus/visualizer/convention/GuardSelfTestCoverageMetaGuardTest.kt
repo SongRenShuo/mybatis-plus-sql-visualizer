@@ -1268,18 +1268,29 @@ class GuardSelfTestCoverageMetaGuardTest {
             GuardEntry(
                 "convention/SuppressKeysPairingGuardTest.kt",
                 listOf(
-                    // 裸条目：判定内核由本类 4 个 `守卫自证_` 合成样本用例直接引用（勿加描述=豁免）
+                    // 裸条目：判定内核由本类 5 个 `守卫自证_` 合成样本用例直接引用（勿加描述=豁免）
                     DecisionFn("unpairedSuppressKeyLines", FnKind.VIOLATIONS),
+                    // 裸条目：站点提取器同样被自证语料直接引用（等价重构/跨函数拆开两组用例都拿它看单元名）
+                    DecisionFn("suppressWritePoints", FnKind.SITES),
                     DecisionFn(
                         "isAssignmentTo",
                         FnKind.HELPER,
-                        "赋值判别谓词（`token =` 形态，排除 `==` 比较与前缀粘连），是判定内核 unpairedSuppressKeyLines " +
+                        "赋值判别谓词（`token =` 形态，排除 `==` 比较与前缀粘连），是站点提取器 suppressWritePoints " +
                             "与扫描面保鲜计数 countSuppressKeyAssignments 的共同输入；自证语料经该转发边到达",
-                        via = listOf("unpairedSuppressKeyLines"),
+                        via = listOf("suppressWritePoints"),
                     ),
                 ),
-                "T-PerfSweep16 F44 suppressKeys 配对写源码守卫：扫描面保鲜计数与 stripComments/repoRoot/" +
-                    "readSqlLogManagerSource 为夹具",
+                "T-PerfSweep16 F44 suppressKeys 配对写源码守卫（2026-11-30 判据收窄）：判据从「同行或紧随 " +
+                    "1~3 行的相邻窗口」改为**作用域单元粒度**——同一 `fun` 体 / `init` 块 / 属性初始化器 lambda " +
+                    "内两处赋值都在即可，顺序与距离无关，行距降级为失败消息里的提示。收窄理由（三条等价重构全红" +
+                    "且无回归）：先写门控后写 keys / 配对整体抽进函数体长于 3 行的小函数 / 同函数内隔 5 行。" +
+                    "单元口径必须包含 init 块与属性初始化器 lambda：生产 3 处写点里 2 处不在 fun 里" +
+                    "（SqlLogManager.kt:70 的规则监听 lambda、:222 的 init 块），只认 fun 体会把「相邻窗口」换成" +
+                    "「必须写在 fun 里」另一种写法。class/object 体刻意不算单元（否则兄弟函数互相配对、守卫空转）。" +
+                    "扫描面保鲜计数与 lineStarts/scopeBlocks/memberBlocks/repoRoot/readSqlLogManagerSource 为夹具。" +
+                    "自证=无配对必红 / 配对放行 / 等价重构四形态（换顺序、抽小函数、同单元隔 5 行、门控抽进体内" +
+                    "局部函数）放行 / 生产成员形态（lambda 与 init 块）放行 / 兄弟函数拆开必红 / 门控键改名必红 / " +
+                    "注释与比较不算赋值。",
             ),
             GuardEntry(
                 "ui/gutter/GutterProviderSingleLookupGuardTest.kt",
@@ -1746,12 +1757,18 @@ class GuardSelfTestCoverageMetaGuardTest {
                     // 里（判据 3：豁免必须随语料补齐而删除），故按普通 HELPER 逐条登记。
                     DecisionFn("isJpaDomainPath", FnKind.HELPER),
                 ),
-                "L123 守卫：跨 ORM 域借用命名策略——JPA 域不得用 MP 口径 toSnakeCase（`URL → u_r_l` 是 " +
-                    "MyBatis-Plus camelToUnderline），必须用 hibernateSnakeCase（`URL → url`）。" +
+                "L123 守卫（2026-11-30 判据收窄）：跨 ORM 域借用命名策略——JPA 域不得用 MP 口径 toSnakeCase" +
+                    "（`URL → u_r_l` 是 MyBatis-Plus camelToUnderline），必须用 hibernateSnakeCase（`URL → url`）。" +
                     "落地时刻真实树有 2 处既有红（psi/jpa/JpaEntityResolver.kt 的表名推断与 unknown 兜底），" +
                     "按「既有红如实登记、不改 src/main 凑绿」口径落 KNOWN_MP_CALIBER_SITES 基线，主用例做双向等值" +
-                    "（多一处必红、少一处即核销也必红）。自证=JPA 域 MP 口径必被点名 / MP 域与命名策略本体不误报 / " +
-                    "基线反腐烂两方向。",
+                    "（多一处必红、少一处即核销也必红）。**基线键＝文件 + 所在函数名 + 被禁口径那一行的代码原文" +
+                    "（trim），行号只是 MpCaliberSite.line 展示字段、不参与判定**：收窄前键是 `file:line` 字符串，" +
+                    "在 461 行之上插一行注释/import 就让旧条目全 stale、新站点全 extra 而红，却没有回归——判据量的是" +
+                    "「代码在第几行」而不是「JPA 域借没借 MP 口径」。函数名与行原文经 LessonsSourceScan 取" +
+                    "（fnSites/enclosingFn/codeOnly/commentFree，复用既有扫描夹具）；判定用涂白文本、键用只剥注释" +
+                    "的文本。自证=JPA 域 MP 口径必被点名 / MP 域与命名策略本体不误报 / 注释里的口径不计 / " +
+                    "行号平移与函数内插语句不误报且行号确实变了 / 同函数新增口径必红 / 换口径与换函数两个方向都" +
+                    "提示核销 / 基线反腐烂两方向。",
             ),
             GuardEntry(
                 "convention/BuildScriptEnvCheckPhaseGuardTest.kt",
