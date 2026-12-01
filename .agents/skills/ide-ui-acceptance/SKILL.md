@@ -1,7 +1,7 @@
 ---
 name: ide-ui-acceptance
 description: "IntelliJ/JetBrains IDE 插件功能 UI 验收：runIde 沙盒 + robot-server/图像锚点/像素带定位 + 证据分级 + 批次化验收 + 缺陷登记与批末统一修复 + 定向测试收口替代 GUI。当用户要求对 IDE 插件做功能验收、沙盒走查、合流后全功能验收、UI 走查时使用。Windows + pyautogui 桌面自动化；**同一时刻只允许一个 GUI 操作者**（主控或用户明确指派的子代理均可，禁止两路并发操作桌面）。不适用于纯后端测试（直接跑测试即可）、网页验收（用 browser-use）或演示 GIF 录制（用 ide-demo-gif）。"
-when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流后把新功能都验掉」「UI 验收」「继续验收直到修完」且对象是 IDE 插件功能时。"
+when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流后把新功能都验掉」「UI 验收」「继续验收直到修完」且对象是 IDE 插件功能时。动 GUI 之前先按「零成本静态门禁」与「设置项三层验收」跑既定守卫（本仓已有 PluginXmlStructureGuardTest / BundleParityGuardTest / SettingsRealityGuardTest，别重写）；想用 CDP 读 DOM 的路子对本仓（Swing）无效，见「否决」章。"
 ---
 
 # IDE 插件功能 UI 验收
@@ -16,6 +16,59 @@ when_to_use: "用户说「验收」「走查」「沙盒里验一遍」「合流
 2. **同一时刻只有一个 GUI 操作者**（2026-10-31 修订：原文是「主控亲自操作 GUI，子代理只写代码不碰桌面」）——主控或用户明确指派的子代理都能操作 GUI，但**绝不允许两路并发操作桌面**（合成输入会互相打死）。派子代理做验收时，须先确认上一个 GUI 任务（录制/另一个验收）的沙盒进程已完全退出。用户授权「发现问题→批末统一修」：验收期只登记缺陷（UI-0xx 表），修复交独立工作树子代理，批末合流→重启沙盒→复验原路径。
 3. **等待后台通知期间主控继续验收其他项**（用户 2026-10-18 明令）：长命令（构建/测试/重启）一律后台，不空等；GUI 受阻的项立即转测试收口或登记，不死磕。
 4. **收口读数时效性**：主控并行写文档期间不碰 `src/main`；一旦改了生产代码，已拿到的绿全部过期必须复跑。每完成一件可提交的就立即提交（掉线不丢账）。
+
+## 读数纪律（铁律 1 的两条落地补充，2026-12-01 补）
+
+铁律 1 说「证据分级」，本节说**数字怎么写才算证据**。账面里每一句结论都要能被人拿命令复算，不能只留判断。
+
+1. **数字写成「分子/分母 + 谓词」**，可直接复核的形态：`1566/1566 键中英全等`、`119/119 State 字段有 config 包外消费方`、`8/8 action 的 class= 落到真实类`、`12/12 持久化抽查通过`。禁止「已充分验证」「基本覆盖」这类无分母形容词——它们无法被复算，也无法在下一轮被推翻。
+2. **「没验到」必须单独成一行，不因别处全绿而消失**。例：本轮 `77 个 bundle 键在 src/main 零引用`（存量死文案，属清理欠账不是本轮事故）与 `mcp desc 11 键只能按名枚举、静态不可判` 两条都留在账面上；把它们折进「其余全绿」等于把未验洗成验过（与 Doctor 章的「skip 会把没验洗成验过」同一条纪律）。
+3. **数字必须带产生它的命令**（或脚本路径 + 版本）。同一轮里口径一变（扫不扫 `.java`、剥不剥注释、算不算模板键），结论就从「一致」翻成「已漂移」——所以口径本身写进账面，别只写读数。本章下面三条漂移检查都按这个形态给读数。
+
+## 动手前先跑零成本静态门禁（编译过、测试绿 ≠ 运行期接通）
+
+GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧各自编译通过、各自测试全绿、运行时某条链悄悄不通（无异常、无日志、只是没反应）。2026-12 起的规矩是——**先跑静态门禁再动 GUI**，门禁红则连沙盒都不用起。三条高危漂移在本仓**当前都已有一致性守卫**（不用重造，直接跑）：
+
+| # | 漂移面 | 本仓真实落点 | 当前读数（2026-12-01 核） | 既有守卫 |
+|---|---|---|---|---|
+| 1 | `plugin.xml` 声明 id ↔ 代码引用 id ↔ `class=` 落点 | `src/main/resources/META-INF/plugin.xml:602-721` | `8 个 <action> + 2 个 <group>`；8/8 `class=` 落到真实类；代码侧 6 处字面量引用全部已声明；4 个 id（`OpenSqlPreview`/`GenerateCrudSqlFromEntity`/`Feedback`/`SqlTemplateGroup`）代码零字面量引用——**属菜单型入口，不是漂移** | `src/test/kotlin/.../config/PluginXmlStructureGuardTest.kt`（592 行 / 22 例） |
+| 2 | `messages/*.properties` 键 ↔ 代码 `message("…")` 引用 | `src/main/resources/messages/MpSqlVisualizerBundle{,_zh}.properties` | `1566/1566` 键中英集合全等；字面量引用 `message` 1443 处 + `messageForIde` 2 处，缺键 0；模板拼键 3 处（`feedback.category.$slug`/`feedback.type.$type`/`panel.meta.dialectStatus.confidence.${…}`）静态不可判、由按名枚举的用例兜住 | `src/test/kotlin/.../i18n/BundleParityGuardTest.kt`；`.../config/SettingsRealityGuardTest.kt` 断言四（反方向：键必须有引用） |
+| 3 | agent 协议字段名两侧一致性 | 写侧 `AgentProtocol.kt:67-68`；读侧 `sub-projects/sql-visualizer-agent/src/main/java/cn/song/mybatisplus/sqlvis/agent/AgentArgs.java:48-64` | 三键逐字对齐：`port`/`logLevel`/`stackFrames`；读侧另有 `disable`（IDE 侧不走 args 下发，改走 CONFIG 帧，属有意非对称）；`port` 由运行时 `server.localPort` 分配（`AgentManager.kt:822`） | 无跨侧守卫：`AgentProtocolSyncTest` 只锁 CMD 常量/帧格式/心跳节奏，**args 键名两侧各自 pin 自己的字面量**（`PremainInjectionTest:103` 写侧、`AgentArgsTest` 读侧） |
+
+**为什么必须钉住这三条——各自的静默失效形态（都可从源码判死）**：
+
+- 口径 1 漏一个 id：`ActionManager.getAction("…")` 返回 null，本仓唯一硬编码取用处 `OnboardingAnchorTip.kt:123` 是 `?.let { … }`，于是「点按钮没反应」且**没有任何异常与日志**。
+- 口径 2 漏一个键：`MpSqlVisualizerBundle.message()` 缺键**兜底返回 key 本身**（`MpSqlVisualizerBundle.kt` message 的 runCatching/getOrDefault(key)）——UI 上直接显示 `settings.xxx.yyy` 原文，不崩、不报错；`messageOrNull()` 缺键返回 null 交给调用方回落，同样无声。所以**「缺 key 会炸」是错的，正确形态是「缺 key 会静默把键名漏到界面上」**。
+- 口径 3 改一侧字段名：读侧 `AgentArgs.parse` 认不到 `port=` → `port` 留 0 → `AgentMain.java:88-90` 直接 `return`（**不打日志**）→ 应用侧永不连接、IDE 侧只看到 10s accept 超时。这就是「两端测试全绿、增强捕获整条链路不通」的典型形态。
+
+**门禁脚本必须自带反向注入自证**：改一处 → 必须红 → 还原 → 回绿。只跑一次绿不算生效——上一轮「一跑就绿」的门禁被证过是空绿（判据写歪时它对坏形态同样绿）。本仓已有先例可抄：`PluginXmlStructureGuardTest` 的 `自证_合成XML带键位必报_自闭合动作不得误判` 就是喂合成坏 XML 强制报错的自证用例。**新写任何扫描型守卫都照这个形态补一条自证**，别只补正向。
+
+**排队时的口径坑（本轮实证，报错即误诊）**：
+
+- **按文件名找类会假 MISS**：`ExplainSelectedTableAction`/`CountSelectedTableAction`/`SampleSelectedTableAction` 三个类都在 `actions/SelectedTableSqlTemplateActions.kt` 里（`:406`/`:417`/`:427`），按「类名→同名 .kt」解析会报 3 个假缺失。按**内容**找 `class <SimpleName>`。
+- **只扫 `.kt` 会假报假设置**：`src/main` 有 3 个 Java 生产文件，Kotlin `var xxx` 的 Java 消费方只能写 `getXxx()`。`logStopOnToolWindowClose` 的读者是 `src/main/java/.../log/ToolWindowVisibilityListener.java:35`（`settings.getState().getLogStopOnToolWindowClose()`）；只扫 Kotlin 会把它判成假开关——本仓历史真因这个误判整条功能下线过一次（`docs/memory-archive/bug-fixes/t-portlossbatch1-delivery.md`：dev 真有读者、master 无读者，结论不能跨分支照抄）。扫描面 = `src/main/kotlin + src/main/java`，并同时匹配 `xxx` 与 `getXxx`/`isXxx`。
+- **子串判定会给后门**：`tablePrefix` ⊂ `removeTablePrefix`、`logAutoSavePathField` ⊂ `xxxLogAutoSavePathField`；必须词边界（`(?<![\w$])name(?![\w$])`），`SettingsRealityGuardTest` 的两个断言都吃过这个亏后收紧的。
+
+## 大设置面板：渲染 ≠ 接线 ≠ 生效（三层各得什么结论）
+
+本仓设置面板是**手写 Swing UI**（`config/PluginSettingsPanel.kt` + `PluginSettingsPanelSections.kt`，控件字段 `internal val …Check = JBCheckBox()` 形态，26 个 `JBCheckBox` + 8 个 `ComboBox` 等），**没有 `settings/*.json` 之类的键表文件**；「键表」就是 `PluginSettings.State` 的 `data class`（`PluginSettings.kt`，119 个 `var` 字段）+ 面板控件字段本身。持久化走 `PersistentStateComponent`（`@State`/XML），不是自建 JSON。所以「三层」在前两层的机器判据是 grep 图，第三层只能真机。
+
+1. **层① 渲染**：控件在面板上出现。**只能得出「摆了」**。本仓 41 个控件字段里还有一部分是纯展示/纯动作（`SettingsRealityGuardTest` 的 `PANEL_WHITELIST` 显式登记了这些豁免），所以「渲染齐全」**绝不能当「设置能用」**——摆设件的定义就是渲染得出、读写链上不存在。
+2. **层② 接线**（静态图，可机器证）：建「键 → 访问器 → 生产调用方」图。grep 三段：
+   - `State` 字段清单：`PluginSettings.kt` 里 `data class State(` 到 `\n    )` 之间 `^\s+var (\w+):`；
+   - 直接消费：`src/main/kotlin + src/main/java`，剥注释后按词边界匹配 `\.field\b` **以及** `getField(`/`isField(`；
+   - 访问器间接消费：字段只在 `config/` 包内被读时，找转出的访问器（如 `logListSqlDisplayMode` → `PluginSettings.sqlListDisplayMode()` `PluginSettings.kt:830`，生产调用点 `HistorySqlLogPanel.kt:320`/`RailCellRendererBase.kt:172`/`SqlLogPanel.kt:2047`）。
+   
+   本轮读数：**119 个字段，116 个有 config 包外直接读者，1 个经访问器转出（3 个生产调用点），2 个零读者但 `@Deprecated` + KDoc 明写「保留仅为 XML/JSON 兼容」+ `loadState` 归一（`enhancedCaptureConfirmed`/`enhancedCaptureRejectedAtMs`，`PluginSettings.kt:699/708`）**。⇒ **119/119 都能追到消费方或兼容声明，当前无假设置**。注意「零读者」不等于「假设置」：兼容残留有 `@Deprecated` 与归一代码为证，判据要落到代码而不是计数。
+   
+   这一层**已有全套机器门禁**（别重写）：`SettingsRealityGuardTest` 四断言——①字段有 config 外消费（含 Java getter、`alias` 别名表、`compatOnly` 兼容白名单）②面板每个可编辑控件在 `apply()`/`reset()` 各出现（含别名表与白名单）③`ProjectPluginSettings.effectiveXxx` 与总开关 `isEnabled` 有带接收者限定的调用 ④bundle 的 `settings.*`/`configurable.*` 键必须被 `src/main` 引用或列白（反幽灵键）。跑它就知道「有没有假设置」，不用人大面积读；**但要按上面的「口径坑」在自己写临时 grep 时对齐它的口径**（剥注释、词边界、含 `.java`），否则你的临时结论会和守卫打架——本轮就打过。
+3. **层③ 生效**（只能真机）：改值 → 切到别的设置页/关对话框 → 回来仍是新值 → 还原。这一层证的是**持久化与回填**（`apply`/`reset` 链真实跑通、`@State` 落盘）。层②绿只说明「代码里有读取者」，层③才说明「跑起来真的读到新值」，两者都过才算「设置能用」。抽查取**跨分区 + 含一个下拉 + 含一个数字/文本框**，读数按「12/12 项改值→切页→回读一致→还原」入账。
+
+## 否决：CDP / UIA 路线对本仓无效（别再花时间试）
+
+- **`--remote-debugging-port` + DevTools 协议读 DOM 这条路在原版仓不存在**：本仓是 **Swing**（`JBCheckBox`/`ComboBox`/`JPanel` 手搭），不是 WebView2/Tauri，没有 DOM、没有 `aria-label`、没有 `Runtime.evaluate`。任何「起个 9222 端口读控件树」的尝试只会拿到空——省下来。
+- **UIA（Windows UI Automation）对 Java 控件同样不可靠**：Swing 跨 Java Access Bridge 才暴露，组件名/角色常为通用值，插件自绘面板（覆盖 `paintComponent` 的渲染器）在 UIA 树里基本不可见。别把它当 CDP 的替代品。
+- **正解＝本仓已有的三条**：①`-PgifRobotServer=true` 拉起 **robot-server**（`localPlatformArtifacts` 已含 `com.jetbrains.test.robot-server-plugin`），走 `/xpath/components` 拿组件树（本仓 robot 已知盲区见「定位法优先级」：JBPopup 弹层不可达）；②`record/doctor.py` 先判沙盒在役包（五步读数）；③既有探针 `record/anchor.py`/`record/robot.py`/`record/mcpnav.py`/`record/probe_menu_pix.py`。判据链仍是「robot 组件树 > anchor 图像模板 > 像素带 > window_rect 几何」，禁手工目测坐标。
 
 ## 环境就位
 
