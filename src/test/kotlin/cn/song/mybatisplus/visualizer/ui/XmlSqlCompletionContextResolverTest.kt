@@ -1,9 +1,14 @@
 package cn.song.mybatisplus.visualizer.ui
 
+import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiMethod
+import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.indexing.FileBasedIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -49,9 +54,44 @@ class XmlSqlCompletionContextResolverTest : BasePlatformTestCase() {
     /** 以 XML 语句标签为入口解析（configureByText 建 XML 文件 → 按 id 定位语句标签）。 */
     private fun resolveXml(xml: String, id: String): SourceSqlContext {
         myFixture.configureByText("UserMapper.xml", xml.trimIndent())
-        val statementTag = PsiTreeUtil.findChildrenOfType(myFixture.file, XmlTag::class.java)
-            .first { it.getAttributeValue("id") == id }
-        return XmlSqlCompletionContextResolver.resolveXml(project, statementTag)
+        return XmlSqlCompletionContextResolver.resolveXml(project, statementTagOf(id))
+    }
+
+    /**
+     * 跨文件 / 多文件场景的入口：`addFileToProject` 建文件（**不用 configureByText**——同一用例要放
+     * 多个 mapper XML + config，configureByText 只服务「当前文件」语义），再按 id 定位语句标签。
+     *
+     * 末尾 `settleIndex()`：`resultMap="ns.id"` 的跨文件定位与 `<typeAlias>` 的 config 定位都走
+     * `MapperNamespaceIndex`，Light 沙盒需 `ensureUpToDate` 才看得到刚加的文件
+     * （与 `XmlSymbolNameIndexCacheTest` 同款做法）。
+     */
+    private fun resolveXmlFile(name: String, xml: String, id: String): SourceSqlContext {
+        val file = addXmlFile(name, xml)
+        settleIndex()
+        return XmlSqlCompletionContextResolver.resolveXml(project, statementTagOf(file, id))
+    }
+
+    /** 项目内加一个 XML 文件（返回 PSI 文件，便于按 id 定位标签）。 */
+    private fun addXmlFile(name: String, xml: String): XmlFile =
+        myFixture.addFileToProject(name, xml.trimIndent()) as XmlFile
+
+    /** 索引查询前置：等 `MapperNamespaceIndex` 追平刚加的文件（否则跨文件/别名用例假红）。 */
+    private fun settleIndex() {
+        FileBasedIndex.getInstance()
+            .ensureUpToDate(MapperNamespaceIndex.NAME, project, GlobalSearchScope.projectScope(project))
+    }
+
+    /** 当前文件里按 `id` 定位语句标签（排除同 id 的 `<resultMap>`：语句标签名才在语句族内）。 */
+    private fun statementTagOf(id: String): XmlTag = statementTagOf(myFixture.file, id)
+
+    /** 指定文件里按 `id` 定位语句标签。 */
+    private fun statementTagOf(file: com.intellij.psi.PsiFile, id: String): XmlTag =
+        PsiTreeUtil.findChildrenOfType(file, XmlTag::class.java)
+            .first { it.name in STATEMENT_TAGS && it.getAttributeValue("id") == id }
+
+    private companion object {
+        /** MyBatis 语句标签族（与 [XmlSqlCompletionContextResolver.resolveXml] 的入口口径一致）。 */
+        val STATEMENT_TAGS = setOf("select", "insert", "update", "delete")
     }
 
     // ------------------------------------------------------------------
@@ -531,8 +571,11 @@ class XmlSqlCompletionContextResolverTest : BasePlatformTestCase() {
     }
 
     /**
-     * ④ 环形 `extends`（`aMap → bMap → aMap`）不得死循环／栈溢出：一跳上限命中即放弃，
-     * 降级为 main=null。用例跑完本身就是「不死循环」的证据（改前若无上限则 StackOverflowError）。
+     * ④ 环形 `extends` 不得死循环／栈溢出（缺口补齐后**多节点环**）：
+     * `aMap → bMap → cMap → aMap`，三跳全无 `type`。
+     *
+     * visited 集合在第 4 跳重见 `aMap` 即停（`LinkedHashSet` 键＝`文件路径#id`），降级 main=null。
+     * 用例跑完本身就是「不死循环」的证据；S2 把 visited 判据摘掉则 StackOverflowError。
      */
     fun testResultMapExtendsCycleDoesNotHang() {
         addMapperFile(
@@ -551,19 +594,168 @@ class XmlSqlCompletionContextResolverTest : BasePlatformTestCase() {
             """
             <mapper namespace="com.example.UserMapper">
               <resultMap id="aMap" extends="bMap"/>
-              <resultMap id="bMap" extends="aMap"/>
+              <resultMap id="bMap" extends="cMap"/>
+              <resultMap id="cMap" extends="aMap"/>
               <select id="selectById" resultMap="aMap">select 1</select>
             </mapper>
             """.trimIndent(),
             "selectById",
         )
-        assertNull("环形 extends 必须放弃回滚降级（main=null）", ctx.main)
+        assertNull("三节点环形 extends 必须放弃回落降级（main=null），且不得栈溢出", ctx.main)
+    }
+
+    /** ④-b 自环 `aMap extends aMap`：visited 在第二跳命中同一节点，立即停（不依赖跳数上限）。 */
+    fun testResultMapExtendsSelfCycleDoesNotHang() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="selfMap" extends="selfMap"/>
+              <select id="selectById" resultMap="selfMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertNull("自环 extends 必须立即放弃（main=null）", ctx.main)
     }
 
     /**
-     * ⑤ 跨文件 `resultMap="ns.id"` 本轮不覆盖：引用带点即跳过（不猜、不抛），降级 main=null。
+     * ③-b `extends` **多跳**（缺口补齐 ②）：`level3 → level2 → level1 → baseUserMap(type)`，
+     * 即 3 次 extends 跳转后命中 `type`。改前「只跳一跳」在这里恒 null。
+     *
+     * S2 反向验证：`EXTENDS_MAX_HOPS` 改成 1 ⇒ 本用例恰红（第 2 跳即被判超限）。
      */
-    fun testCrossFileResultMapReferenceNotCovered() {
+    fun testResultMapExtendsMultiHopResolvesType() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+                private String name;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="baseUserMap" type="com.example.User">
+                <id column="id" property="id"/>
+              </resultMap>
+              <resultMap id="level1Map" extends="baseUserMap"/>
+              <resultMap id="level2Map" extends="level1Map"/>
+              <resultMap id="level3Map" extends="level2Map"/>
+              <select id="selectById" resultMap="level3Map">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertEquals("3 跳 extends 链应上溯到 baseUserMap 的 type", "t_user", ctx.main?.tableName)
+        assertTrue("列名候选不得为空：${ctx.main?.columns}", ctx.main?.columns.orEmpty().contains("name"))
+    }
+
+    /**
+     * ①-b 跨文件 `resultMap="ns.id"`（缺口补齐 ①）：引用带点 ⇒ 按最后一个 `.` 切
+     * `namespace` + `id`，经 `MybatisXmlTargets.findMapperFileByNamespace`（`MapperNamespaceIndex`）
+     * 反查目标 mapper 文件，在它的 `<resultMap>` 里按 `id` 匹配。
+     *
+     * 前置 `settleIndex()`：索引查询在 Light 沙盒需 `ensureUpToDate` 才看得到刚加的文件
+     * （与 `XmlSymbolNameIndexCacheTest` 同款做法）。
+     *
+     * S2 反向验证：把 `findResultMapTag` 的跨文件分支摘掉（恒用 `contextFile`）⇒ 本用例恰红。
+     */
+    fun testCrossFileResultMapReferenceResolvesMainEntity() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+                private String name;
+            }
+            """.trimIndent(),
+        )
+        addXmlFile(
+            "OtherMapper.xml",
+            """
+            <mapper namespace="com.example.OtherMapper">
+              <resultMap id="baseUserMap" type="com.example.User">
+                <id column="id" property="id"/>
+              </resultMap>
+            </mapper>
+            """,
+        )
+        val ctx = resolveXmlFile(
+            "CrossNsMapper.xml",
+            """
+            <mapper namespace="com.example.CrossNsMapper">
+              <select id="selectById" resultMap="com.example.OtherMapper.baseUserMap">select 1</select>
+            </mapper>
+            """,
+            "selectById",
+        )
+        assertEquals(
+            "跨文件 ns.id 应解析到目标文件 <resultMap type> 的实体",
+            "t_user",
+            ctx.main?.tableName,
+        )
+        assertTrue("列名候选不得为空：${ctx.main?.columns}", ctx.main?.columns.orEmpty().contains("name"))
+    }
+
+    /**
+     * ①-c 跨文件 `extends`（`extends="ns.id"`）：与 ①-b 同一套 `findResultMapTag` 定位，
+     * 保证「多跳 + 跨文件」组合也能上溯。
+     */
+    fun testCrossFileResultMapExtendsResolvesType() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+            """.trimIndent(),
+        )
+        addXmlFile(
+            "ExtendsBaseMapper.xml",
+            """
+            <mapper namespace="com.example.ExtendsBaseMapper">
+              <resultMap id="baseUserMap" type="com.example.User"/>
+            </mapper>
+            """,
+        )
+        val ctx = resolveXmlFile(
+            "ExtendsChildMapper.xml",
+            """
+            <mapper namespace="com.example.ExtendsChildMapper">
+              <resultMap id="childMap" extends="com.example.ExtendsBaseMapper.baseUserMap"/>
+              <select id="selectById" resultMap="childMap">select 1</select>
+            </mapper>
+            """,
+            "selectById",
+        )
+        assertEquals("跨文件 extends 应上溯到目标文件 baseUserMap 的 type", "t_user", ctx.main?.tableName)
+    }
+
+    /**
+     * ② 跨文件目标 namespace **不存在** ⇒ 降级 null 且不抛（缺口补齐 ① 的边界）。
+     *
+     * 这是原「跨文件本轮不覆盖」用例的等价形态：`other.UserResultMap` 的 `other` 查不到 mapper 文件
+     * ⇒ 打 DEBUG `reason=namespace-not-found` 后返回 null。正文不含 FROM/JOIN（避开 §二十六 兜底）。
+     */
+    fun testCrossFileResultMapMissingNamespaceDegradesToNull() {
         addMapperFile(
             """
             @com.baomidou.mybatisplus.annotation.TableName("t_user")
@@ -587,6 +779,162 @@ class XmlSqlCompletionContextResolverTest : BasePlatformTestCase() {
             """.trimIndent(),
             "selectById",
         )
-        assertNull("跨文件 resultMap 引用本轮不覆盖，必须降级为 main=null", ctx.main)
+        assertNull("跨文件目标 namespace 不存在时必须降级为 main=null（不抛异常）", ctx.main)
+        assertTrue("降级后仍应返回上下文对象（参数名照常）", ctx.paramNames.contains("id"))
+    }
+
+    /**
+     * ⑤ MyBatis **内建别名**（缺口补齐 ③-1）的**别名层**读数：`type="string"` 展开为
+     * `java.lang.String`，且确实是从 `<resultMap type>` 一路走到的（不是直接调 `expand` 自证）。
+     *
+     * **「`java.lang.String` → PsiClass」这一段不在本类断言**：本类用默认 `IDEALight` 描述符
+     * （**无 SDK**），实测 `JavaPsiFacade.findClass("java.lang.String", allScope)` 返回 **null**
+     * （读数见计划册 §七），JDK 类的 PSI 解析在本沙盒恒 null。故判据 5 的读数取在
+     * 「`<resultMap type="string">` → 展开产出恰为 `java.lang.String`」这一步（`resultMapTypeNameForTest`
+     * 走的是生产链同一条上溯+展开逻辑），而「FQN → PsiClass」这一段由判据 6
+     * （`<typeAlias alias="User" type="com.example.User">` → 端到端解析出 `t_user`）覆盖。
+     *
+     * S2 反向验证：把 `resultMapTypeClassOf` 里的 `MybatisTypeAliasResolver.expand` 摘掉 ⇒
+     * 本用例恰红（`resultMapTypeNameForTest` 返回原值 `string`）。
+     */
+    fun testResultMapBuiltinTypeAliasExpandsToString() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        myFixture.configureByText(
+            "UserMapper.xml",
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="scalarMap" type="string"/>
+              <select id="selectById" resultMap="scalarMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+        )
+        val statementTag = statementTagOf("selectById")
+        // 走生产链：语句 resultMap → <resultMap type="string"> → 别名展开（这一步即本用例判据）
+        val expanded = XmlSqlCompletionContextResolver.resultMapTypeNameForTest(statementTag)
+        assertEquals("内建别名 string 应展开为 java.lang.String", "java.lang.String", expanded)
+        // 别名命中但 JDK 类在本沙盒解析不到 ⇒ 类为 null 而非抛异常（降级契约照旧）
+        assertNull(
+            "本沙盒无 SDK，java.lang.String 解析不到（预期），关键是没抛异常",
+            XmlSqlCompletionContextResolver.resultMapEntityClassForTest(statementTag),
+        )
+    }
+
+    /**
+     * ⑤-b 内建别名表本身的覆盖（纯查表，无 PSI）：常见标量/集合别名逐个断言。
+     */
+    fun testBuiltinTypeAliasTableCoversCommonAliases() {
+        val expected = mapOf(
+            "string" to "java.lang.String",
+            "int" to "java.lang.Integer",
+            "integer" to "java.lang.Integer",
+            "long" to "java.lang.Long",
+            "boolean" to "java.lang.Boolean",
+            "decimal" to "java.math.BigDecimal",
+            "bigdecimal" to "java.math.BigDecimal",
+            "map" to "java.util.Map",
+            "hashmap" to "java.util.HashMap",
+            "list" to "java.util.List",
+            "arraylist" to "java.util.ArrayList",
+        )
+        expected.forEach { (alias, fqn) ->
+            assertEquals("内建别名 $alias 应展开为 $fqn", fqn, MybatisTypeAliasResolver.builtinFqn(alias))
+        }
+        assertNull("非别名（含点/未注册）不得命中内建表", MybatisTypeAliasResolver.builtinFqn("com.example.User"))
+        assertNull("未注册的短名不得命中内建表", MybatisTypeAliasResolver.builtinFqn("User"))
+    }
+
+    /**
+     * ⑥ 项目 mybatis-config 的 `<typeAlias alias="X" type="FQN"/>`（缺口补齐 ③-2）：
+     * 走既有 `MapperNamespaceIndex.getConfigFiles`（`#config` 键）取 config 文件，再按 PSI 精确匹配
+     * `alias`，取 `type` 的 FQN 交给 `MybatisXmlTargets.resolveClass`。
+     *
+     * **别名刻意取 `userAlias`（≠ 类简单名 `User`）**：第一版 fixture 用 `alias="User"`，S2 摘掉别名
+     * 分支后本用例**照样绿**——`resolveClass` 的短名索引按 `User` 命中同名类，把「别名分支存在与否」
+     * 完全遮住（实测读数：24 tests / 1 failed，只有内建别名用例红）。换成与类名不同的别名后，短名
+     * 路线必然落空，判据才真的钉在别名分支上。
+     *
+     * 前置 `settleIndex()`：config 文件同样要靠索引才看得见。
+     * S2 反向验证：摘掉别名分支 ⇒ 本用例恰红（`userAlias` 既非 FQN，也没有同名类）。
+     */
+    fun testResultMapConfigTypeAliasResolves() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+                private String name;
+            }
+            """.trimIndent(),
+        )
+        addXmlFile(
+            "mybatis-config.xml",
+            """
+            <configuration>
+              <typeAliases>
+                <typeAlias alias="userAlias" type="com.example.User"/>
+              </typeAliases>
+              <mappers/>
+            </configuration>
+            """,
+        )
+        val ctx = resolveXmlFile(
+            "AliasMapper.xml",
+            """
+            <mapper namespace="com.example.AliasMapper">
+              <resultMap id="aliasMap" type="userAlias">
+                <id column="id" property="id"/>
+              </resultMap>
+              <select id="selectById" resultMap="aliasMap">select 1</select>
+            </mapper>
+            """,
+            "selectById",
+        )
+        assertEquals(
+            "<typeAlias alias=userAlias> 应展开为 com.example.User 并解析出主表",
+            "t_user",
+            ctx.main?.tableName,
+        )
+        assertTrue("列名候选不得为空：${ctx.main?.columns}", ctx.main?.columns.orEmpty().contains("name"))
+    }
+
+    /**
+     * ⑦ 别名与类名**都不匹配** ⇒ null 且不抛（缺口补齐 ③ 的边界）：
+     * `type="NoSuchAlias"` 既不在内建表、也不在项目 `<typeAlias>`、短名索引也没有同名类。
+     */
+    fun testResultMapUnknownTypeAliasDegradesToNull() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="bogusMap" type="NoSuchAlias"/>
+              <select id="selectById" resultMap="bogusMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertNull("别名与类名都不匹配时必须降级为 main=null（不抛异常）", ctx.main)
+        assertTrue("降级后仍应返回上下文对象", ctx.paramNames.contains("id"))
     }
 }
