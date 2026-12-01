@@ -410,4 +410,183 @@ class XmlSqlCompletionContextResolverTest : BasePlatformTestCase() {
         assertEquals("应按 FROM 表名反查到实体", "cust_channel", ctx.main?.tableName)
         assertTrue("反查到的实体应带列", (ctx.main?.columns?.size ?: 0) >= 3)
     }
+
+    // ------------------------------------------------------------------
+    // T-ResultMapEntityResolve（2026-12-01 真机）：`<select resultMap="X">` 形态的主实体回落
+    // ------------------------------------------------------------------
+
+    /**
+     * ① 真机原样（`UserMapper.xml` 同文件 `<resultMap id="userResultMap" type="…User">`）：
+     * `<select id="selectById" resultMap="userResultMap">` 既没有 `resultType`/`parameterType`，
+     * 方法也没有实体参数、接口也没有泛型基类 ⇒ 改前主实体 null、`main.columns` 空 ⇒
+     * **整个 `<select>` 正文一个列名候选都没有**（只剩 SQL 关键字兜底，真机那格 `na` 为空白）。
+     * 修后应经同文件 `<resultMap type>` 解析出主实体，列名候选非空。
+     *
+     * 正文的 FROM 表名**刻意与实体表名不同**（`t_user_view` vs `t_user`）：否则 §二十六 的
+     * 「FROM 表名反查实体」兜底会替本用例蒙对，S2 反向验证就红不了（本轮实测踩到——沙盒里跑的是
+     * 旧 jar 时本用例靠兜底假绿）。
+     */
+    fun testResultMapTypeResolvesMainEntityAndColumns() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+                private String name;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="userResultMap" type="com.example.User">
+                <id column="id" property="id"/>
+                <result column="name" property="name"/>
+              </resultMap>
+              <select id="selectById" resultMap="userResultMap">
+                select * from t_user_view where id = #{id}
+              </select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertEquals("`<resultMap type>` 应解析出主表（FROM 表名反查不到 t_user，只能走 resultMap）", "t_user", ctx.main?.tableName)
+        assertTrue("列名候选不得为空：${ctx.main?.columns}", ctx.main?.columns.orEmpty().contains("name"))
+        // 真机症状的单测等价形态：正文里打 `na`（改写前整格为空，只有关键字兜底）
+        val text = "select * from t_user_view where na"
+        val completions = cn.song.mybatisplus.visualizer.ui.highlight.SourceSqlCompleter
+            .sqlCompletions(text, text.length, ctx)
+        assertTrue(
+            "语句正文应出列名候选 name，实际=${completions.map { it.lookupString }}",
+            completions.any { it.lookupString == "name" },
+        )
+    }
+
+    /**
+     * ② 回落失败必须**降级为空且不抛**：`resultMap` 指向同文件里不存在的 `<resultMap id>`。
+     * 正文刻意不含 FROM/JOIN（避开 §二十六 的表名反查兜底，隔离本用例的判据）。
+     */
+    fun testResultMapMissingDegradesToNullMain() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <select id="selectById" resultMap="noSuchResultMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertNull("<resultMap> 不存在时必须降级为 main=null（不抛异常）", ctx.main)
+        assertTrue("降级后仍应返回上下文对象（参数名照常）", ctx.paramNames.contains("id"))
+    }
+
+    /**
+     * ③ `<resultMap extends="Y">` 一跳：自身 `type` 为空时取祖先 `<resultMap id="Y">` 的 `type`。
+     */
+    fun testResultMapExtendsOneHopResolvesType() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+                private String name;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="baseUserMap" type="com.example.User">
+                <id column="id" property="id"/>
+              </resultMap>
+              <resultMap id="userResultMap" extends="baseUserMap">
+                <result column="name" property="name"/>
+              </resultMap>
+              <select id="selectById" resultMap="userResultMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertEquals("extends 一跳应取到祖先的 type", "t_user", ctx.main?.tableName)
+        assertTrue("列名候选不得为空：${ctx.main?.columns}", ctx.main?.columns.orEmpty().contains("id"))
+    }
+
+    /**
+     * ④ 环形 `extends`（`aMap → bMap → aMap`）不得死循环／栈溢出：一跳上限命中即放弃，
+     * 降级为 main=null。用例跑完本身就是「不死循环」的证据（改前若无上限则 StackOverflowError）。
+     */
+    fun testResultMapExtendsCycleDoesNotHang() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="aMap" extends="bMap"/>
+              <resultMap id="bMap" extends="aMap"/>
+              <select id="selectById" resultMap="aMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertNull("环形 extends 必须放弃回滚降级（main=null）", ctx.main)
+    }
+
+    /**
+     * ⑤ 跨文件 `resultMap="ns.id"` 本轮不覆盖：引用带点即跳过（不猜、不抛），降级 main=null。
+     */
+    fun testCrossFileResultMapReferenceNotCovered() {
+        addMapperFile(
+            """
+            @com.baomidou.mybatisplus.annotation.TableName("t_user")
+            public class User {
+                private Long id;
+            }
+
+            public interface UserMapper {
+                User selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val ctx = resolveXml(
+            """
+            <mapper namespace="com.example.UserMapper">
+              <resultMap id="userResultMap" type="com.example.User">
+                <id column="id" property="id"/>
+              </resultMap>
+              <select id="selectById" resultMap="other.UserResultMap">select 1</select>
+            </mapper>
+            """.trimIndent(),
+            "selectById",
+        )
+        assertNull("跨文件 resultMap 引用本轮不覆盖，必须降级为 main=null", ctx.main)
+    }
 }

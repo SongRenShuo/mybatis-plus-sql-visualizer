@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.ui
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.EntityResolver
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
+import cn.song.mybatisplus.visualizer.ui.ref.MybatisXmlTargets
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
@@ -43,7 +44,11 @@ data class SourceSqlContext(
  *  2. **语句方法实体参数**：XML 场景按语句 id → [PsiClass.findMethodsByName] 首方法；注解
  *     场景即 method 本身。取参数列表第一个**实体类型**参数——PsiClassType 可解析为 PsiClass，
  *     且简单名不在 Wrapper 族 / 基本类型包装 / String / Collection / Map / Page / IPage 集合中；
- *  3. 均失败 → 主表为 null（降级只补关键字/标签）。
+ *  3. **语句 `resultMap` 引用的 `<resultMap type>`**（T-ResultMapEntityResolve，2026-12-01 真机）：
+ *     `<select resultMap="userResultMap">` 形态没有 `resultType`/`parameterType` 可读、方法也没有实体
+ *     参数，前两步全空 ⇒ 整个语句正文的列名候选为 0。故在同文件按 `id` 找 `<resultMap>`，取它的
+ *     `type` 解析成实体（`type` 为空按 `extends` 跳一跳，上限 1 跳防循环）；
+ *  4. 均失败 → 主表为 null（降级只补关键字/标签）。
  *
  * **@TableName 实体候选**（JOIN 后表名补全）：注解类可解析时走官方
  * [AnnotatedElementsSearch.searchPsiClasses]；不可解析（测试沙盒/缺依赖）时兜底直接按 FQN
@@ -130,7 +135,7 @@ object XmlSqlCompletionContextResolver {
                 .find(statementTag.value.text)
                 ?.groupValues?.getOrNull(1)
         }.getOrNull()
-        return resolveCommon(project, mapperClass, method, includeCandidates, fallbackTable)
+        return resolveCommon(project, mapperClass, method, includeCandidates, fallbackTable, statementTag)
     }
 
     /**
@@ -147,16 +152,20 @@ object XmlSqlCompletionContextResolver {
     // 主实体链路
     // ------------------------------------------------------------------
 
-    /** 主实体解析（优先级从高到低）：① Mapper 泛型基类实参 ② 方法实体参数；均失败 → null。 */
+    /**
+     * 主实体解析（优先级从高到低）：① Mapper 泛型基类实参 ② 方法实体参数 ③ 语句 `resultMap` 的
+     * `<resultMap type>`（仅 XML 场景，[statementTag] 非空时可用）；均失败 → null。
+     */
     private fun resolveCommon(
         project: Project,
         mapperClass: PsiClass?,
         method: PsiMethod?,
         includeCandidates: Boolean = true,
         fallbackTableName: String? = null,
+        statementTag: XmlTag? = null,
     ): SourceSqlContext {
         val t0 = System.currentTimeMillis()
-        val mainEntity = findMainEntity(mapperClass, method)
+        val mainEntity = findMainEntity(mapperClass, method, statementTag)
         val t1 = System.currentTimeMillis()
         val resolvedTable = mainEntity?.let { clazz -> resolveEntityCached(project, clazz) }
             ?.takeIf { it.tableName.isNotEmpty() }
@@ -187,11 +196,98 @@ object XmlSqlCompletionContextResolver {
         )
     }
 
-    /** 主实体（优先级从高到低）：Mapper 泛型基类实参 → 语句方法实体参数。 */
-    private fun findMainEntity(mapperClass: PsiClass?, method: PsiMethod?): PsiClass? {
+    /** 主实体（优先级从高到低）：Mapper 泛型基类实参 → 语句方法实体参数 → 语句 `resultMap`。 */
+    private fun findMainEntity(
+        mapperClass: PsiClass?,
+        method: PsiMethod?,
+        statementTag: XmlTag? = null,
+    ): PsiClass? {
         mapperClass?.let { resolveMapperGenericEntity(it) }?.let { return it }
-        return findEntityParam(method)
+        findEntityParam(method)?.let { return it }
+        return resolveResultMapEntity(statementTag)
     }
+
+    /**
+     * T-ResultMapEntityResolve（2026-12-01 真机）：`<select resultMap="X">` 形态的主实体回落。
+     *
+     * 链路：语句 `resultMap` 属性 → **同文件** `<resultMap id="X">` → 它的 `type` 属性值 →
+     * [MybatisXmlTargets.resolveClass]（FQN / import 表 / 同包 / 短名索引四条既有路线，不新写一套）。
+     * `type` 为空时按 `extends="Y"` 跳**一跳**取祖先的 `type`（祖先的 `extends` 不再续跳，天然防循环）。
+     *
+     * 明确不覆盖（见计划册 §六）：
+     *  - **跨文件引用** `resultMap="ns.id"`：要按 namespace 反查目标 mapper 文件，本轮不做；
+     *  - **MyBatis type alias**（`type="User"` 走 config 别名表）：不做别名展开，交给
+     *    [MybatisXmlTargets.resolveClass] 的短名路线尽力命中。
+     *
+     * 任何失败（无 `resultMap` 属性 / 标签不存在 / `type` 缺失 / 类找不到）→ null，**不抛异常**，
+     * 并打一行 `[completion]` 前缀的 DEBUG 说明回落失败原因（该前缀是本类既有补全日志口径）。
+     */
+    private fun resolveResultMapEntity(statementTag: XmlTag?): PsiClass? {
+        val tag = statementTag ?: return null
+        return runCatching {
+            val ref = tag.getAttributeValue("resultMap")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@runCatching null
+            if (ref.contains('.')) {
+                LOG.debug("[completion] resultMap 回落跳过 reason=cross-file ref=$ref（本轮不覆盖 ns.id 形态）")
+                return@runCatching null
+            }
+            val root = (tag.containingFile as? XmlFile)?.rootTag ?: return@runCatching null
+            val resultMapTags = root.findSubTags("resultMap")
+            val resultMapTag = resultMapTags.firstOrNull { it.getAttributeValue("id")?.trim() == ref }
+                ?: run {
+                    LOG.debug("[completion] resultMap 回落失败 reason=resultMap-not-found ref=$ref")
+                    return@runCatching null
+                }
+            resolveResultMapType(resultMapTag, resultMapTags, ref)?.let { return@runCatching it }
+            null
+        }.getOrNull()
+    }
+
+    /**
+     * `<resultMap>` 的 `type` → 实体类；`type` 为空按 `extends` 跳**一跳**（祖先的 `type`，不再续跳）。
+     * 解析不到 → null 并留 DEBUG（调用方按「无主实体」降级，不抛）。
+     */
+    private fun resolveResultMapType(
+        resultMapTag: XmlTag,
+        siblings: Array<XmlTag>,
+        ref: String,
+    ): PsiClass? {
+        resultMapTypeClassOf(resultMapTag)?.let { return it }
+        val extendsId = resultMapTag.getAttributeValue("extends")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: run {
+                LOG.debug("[completion] resultMap 回落失败 reason=no-type-no-extends ref=$ref")
+                return null
+            }
+        if (extendsId.contains('.')) {
+            LOG.debug(
+                "[completion] resultMap 回落失败 reason=cross-file-extends ref=$ref extends=$extendsId" +
+                    "（本轮不覆盖 ns.id 形态）",
+            )
+            return null
+        }
+        if (extendsId == ref) {
+            LOG.debug("[completion] resultMap 回落失败 reason=extends-cycle ref=$ref extends=$extendsId")
+            return null
+        }
+        val parentTag = siblings.firstOrNull { it.getAttributeValue("id")?.trim() == extendsId }
+            ?: run {
+                LOG.debug("[completion] resultMap 回落失败 reason=extends-not-found ref=$ref extends=$extendsId")
+                return null
+            }
+        // 上限 1 跳：只用祖先自己的 type，不再沿它的 extends 续跳（防环、防链式爆炸）
+        return resultMapTypeClassOf(parentTag) ?: run {
+            LOG.debug("[completion] resultMap 回落失败 reason=parent-no-type ref=$ref extends=$extendsId")
+            null
+        }
+    }
+
+    /** `<resultMap type="X">` 的 `type` 属性值 → [PsiClass]（复用 [MybatisXmlTargets.resolveClass]）；无/空 → null。 */
+    private fun resultMapTypeClassOf(resultMapTag: XmlTag): PsiClass? = runCatching {
+        val typeAttr = resultMapTag.getAttribute("type") ?: return null
+        val rawType = typeAttr.value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val valueElement = typeAttr.valueElement ?: return null
+        MybatisXmlTargets.resolveClass(resultMapTag.project, valueElement, rawType)
+    }.getOrNull()
 
     /**
      * 沿 Mapper 接口继承链（DFS，visited 防环）找 `BaseMapper<X>` / `MPJBaseMapper<X>` 基类，
