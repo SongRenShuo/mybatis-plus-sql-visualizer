@@ -110,6 +110,35 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
     // 1. @Select 字符串内关键字
     // ------------------------------------------------------------------
 
+    /**
+     * 光标**后面还有字符**时，关键字不能被「已出现在文本」那条误杀（2026-12-01 真机）。
+     *
+     * 真机形态：`@Select("SELECT se COUNT(*) FROM \`user\` WHERE status = #{status}")`，光标落在 `se` 之后、
+     * 空格之前。此前弹出列表只剩 `session_user` / `case` / `false` 一类**小写函数名**，`SELECT` 消失。
+     *
+     * 根因：注解字符串的 `offset` 是按**源码位置**近似的（字面量 textRange 含引号、反斜杠转义又让源码长度
+     * 与字符串值长度不等），`SourceSqlCompleter` 在其上重新正则取前缀会得到**空串** ⇒ 走「无前缀时过滤
+     * 已在文本中出现的关键字」那条 ⇒ `SELECT` 因文本里已有被剔掉；小写函数名文本里没有，留下。
+     *
+     * 修法：前缀以**平台算好的** `result.prefixMatcher.prefix` 为准（`typedPrefixOverride`），不再二次猜。
+     * 断言只看「`SELECT` 在不在」；与 [testSelectKeywordCompletion] 的差别是**光标后紧跟一个空格**
+     * 且**带真实前缀 `se`**——两者缺一都复现不出来。
+     */
+    fun testKeywordNotDroppedWhenCaretIsFollowedBySpace() {
+        // 必须走 [completeInWithPrefix]：真机上平台已经从文档算出前缀 `se`，而这里要验的正是
+        // 「前缀非空却仍被当成没在打字」那条误杀，用空前缀的结果集复现不出来。
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT se<caret> COUNT(*) FROM `user` WHERE status = #{status}")
+                int countByStatus(@Param("status") String status);
+            }
+            """,
+            prefix = "se",
+        )
+        assertLookupContains(items, "SELECT")
+    }
+
     fun testSelectKeywordCompletion() {
         // "SELECT " 后：SELECT 已出现在文本 → 不重复建议；FROM/DISTINCT 等在项中
         var items = completeIn(

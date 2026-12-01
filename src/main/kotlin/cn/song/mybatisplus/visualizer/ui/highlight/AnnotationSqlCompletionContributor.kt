@@ -123,8 +123,14 @@ class AnnotationSqlCompletionContributor : CompletionContributor(), DumbAware {
                             // 主串裸列名——防别名重复）：平台的 prefixMatcher.prefixMatches(LookupElement)
                             // 本就是「任一 lookup string 命中即放行」，语义不变。
                             val sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result)
-                            runCatching { SourceSqlCompleter.sqlCompletions(text, caretInRaw, sourceContext) }
-                                .getOrElse { emptyList() }
+                            // 前缀以平台算好的为准：注解字符串的 `offset` 只能按源码位置近似（含引号与转义），
+                            // 在其上重新正则匹配会得空串，进而触发「无前缀时过滤已出现关键字」，把 SELECT 剔掉。
+                            runCatching {
+                                SourceSqlCompleter.sqlCompletions(
+                                    text, caretInRaw, sourceContext,
+                                    typedPrefixOverride = prefix.prefix,
+                                )
+                            }.getOrElse { emptyList() }
                                 .forEach { item -> sqlResult.addElement(item) }
                         }
                     }
