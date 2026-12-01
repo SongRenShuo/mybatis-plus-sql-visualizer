@@ -6,6 +6,8 @@
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（只在 `t-d272-paramlimit` 分支，未合入 `master`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
+> 2026-12-01 增量：另有 4 条修复落账（`[2026.11.30-beta.1]` 之后的新增量，不是编号对账）——`T-SqlCompletionCaseInsensitive`（补全小写前缀）、`T-ResultMapEntityResolve`（`resultMap` 形态语句的列名补全）、D315 / D316（工具类形参列与 lambda 体内 helper 展开）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见 `docs/开发计划/` 三册（`20261201-0935-T-SqlCompletionCaseInsensitive-补全小写前缀修复-开发计划.md`、`20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`、`20261201-1045-T-WrapperCrossMethodResidual-工具类形参列与lambda体内helper-开发计划.md`）；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
+
 ### Changed
 
 - **插件市场分类换成 9 个官方 tag；自定义框架词 tag 申请被官方回了「暂不采纳」（D245，`d261b3a53` + `9315709ec`）**：工单 #9384256 建议改用 Database + Framework，这两项已在落库 tag 内。
@@ -16,11 +18,13 @@
 
 ### Fixed
 
-- **工具类把列/值当形参传下去时，条件不再整条消失（D315，`96afe12d2`）**：`applyNotIn(wrapper, Entity::getStationId, ids)` 这类写法，展开工具方法体后 `wrapper.notIn(column, …)` 的 `column` 是形参，静态求不出列，`NOT IN` 条件整条丢（只在预览警示里留一句「无法静态解析」）。现在跨方法展开会把**调用点实参**按位绑到形参上、解析前替换一层，条件正常产出；替换只认形参身份、只做一层，helper 套 helper 也不会串味。
-- **lambda 分组里再调工具类，分组不再变空（D316，`96afe12d2`）**：`wrapper.and(nested -> Tool.applyStationOnBase(nested, id))` 此前 `and(...)` 进链但组内为空——lambda 体内的 helper 调用从不经跨方法展开，`applyStationOnBase` 被当成未知链方法挂警示。现在表达式体/代码块体 lambda 内的 helper 调用都走与主链同源的展开（同一实参判据、同一深度与环防护），分组内条件正常出现。两处都有内联夹具回归（不依赖 demo 与 `~/.m2`）。
+- **工具类把列当形参传下去时，条件不再整条消失（D315，`96afe12d2`）**：`applyNotIn(w, Entity::getStationId, ids)` 这类写法此前 `NOT IN` 整条丢，现在把调用点实参按位绑到形参上再解析。
+- **lambda 分组里再调工具类，分组不再变空（D316，`96afe12d2`）**：`and(n -> Tool.applyX(n, id))` 此前组内为空，现在 lambda 体内 helper 调用与主链同源展开。
 
 - **删除语句尾段的 `LIMIT` 不再整段丢掉（D287，`ef1c54e44` + `fc1f8d07d`）**：`last("LIMIT 10")` 与联表 DELETE 的合法 LIMIT 此前解析成功却被丢弃，预览给出无上限 DELETE。
 - **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
+- **SQL 补全小写前缀不再「No suggestions」（T-SqlCompletionCaseInsensitive，`4b9e4bbdd`）**：`se` / `na` 此前全丢——关键字候选表全大写、被平台匹配器二次筛掉；现在按大小写不敏感匹配。
+- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve，`abfdf42ed`）**：`<select resultMap="X">` 既无 `parameterType` 也无实体参数，此前打 `na` 零列名候选；现在按同文件 `<resultMap>` 的 `type`（含 `extends` 一跳）推主实体。
 
 ## [2026.11.30-beta.1] - 2026-11-30
 
