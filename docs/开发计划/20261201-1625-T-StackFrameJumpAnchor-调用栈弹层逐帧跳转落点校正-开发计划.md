@@ -233,11 +233,34 @@ internal fun decideFrameAnchor(
 
 两处补丁均已还原，还原后同一命令复绿（49/0/0）。
 
-### 8.5 未完成项
+### 8.5 提交与真机
 
-- **提交**：`711b82911`（代码 + 测试 + 文案 + 本册）；CHANGELOG `[Unreleased]` 与索引状态同批回填。
-- **真机点验（用户，IDEA 2026.3 + `cnsong.mybatisplusdemo`）**：§六 验收判据 3 的四帧对拍未跑（本机不跑 `runIde`）。debug 读数口径已落地：`[stack-jump] frame=<fqcn>#<method>:<line> -> target=<path|class> line0=<n> reason=<...>`（Help → Diagnostic Tools → Debug Log 可见，或 `idea.log` 搜 `[stack-jump]`）。
-- **P-4 / P-7 待真机确认**：`$` 形态类名的 `findClass` 命中率、库类内部类（`SqlSessionTemplate$SqlSessionInterceptor`）上 `findMethodsByName(name, true)` 是否返回方法——代码侧已按「失败即回落」写（`.` 形态重试 + 方法名归一化 + 判据 #4 兜底），真机若仍打不到方法，落点会退到类声明（不出现错位行）。
+- **提交**：`711b82911`（代码 + 测试 + 文案 + 本册）；`9dc50ff43` 回填 CHANGELOG `[Unreleased]` 与索引状态。已推 Gitee + GitHub（`master`）。
+- **CI**：run `46618776369`（commit `9dc50ff43`）**8 个 job 全 success**（`fast` ×2 + `test` 1~5 + `nightly-nudge`，attempt 1）。
+- **debug 读数口径**（后续同类报障取证复用）：`[stack-jump] frame=<fqcn>#<method>:<line> -> target=<path|class> line0=<n> reason=<...>`（Help → Diagnostic Tools → Debug Log，或 `idea.log` 搜 `[stack-jump]`）。
+
+### 8.6 沙盒验收（2026-12-01 18:00~18:10，主控执行）
+
+环境：`./gradlew runIde -PgifRobotServer=true --args="<demo>/mybatis-plus-demo"`（沙盒 2024.3.7.1 + robot-server 8580），工程 `mybatis-plus-sql-visualizer-demo/mybatis-plus-demo`，起 `MybatisPlusDemoApplication`（`@Scheduled(fixedRate=3000)` 每 3 秒打一条 `SELECT … FROM user WHERE id = 1 AND deleted = 0`，线程 `scheduling-1`）——**与用户报障现场同源**。
+
+弹层里的四帧（原样）：`invoke`(`SqlSessionTemplate$SqlSessionInterceptor:425`) / `selectOne`(`SqlSessionTemplate:160`) / `selectById`(`…mapper.UserMapper`，无行号) / `pollUser`(`SchedulerDemoTask:40`)。
+
+| # | 点击的帧 | 落点读数 | 判定 |
+|---|---|---|---|
+| 1 | `invoke` `:425` | `SqlSessionTemplate.java`（`mybatis-spring-2.1.2.jar`，反编译视图）→ 面包屑 `… > SqlSessionInterceptor > invoke`，光标 **421:19**（方法名处） | ✅ 不再夹到末行 |
+| 2 | `selectOne` `:160` | 同上 → `… > SqlSessionTemplate > selectOne`，光标 **151:16** | ✅ 不再落无关代码 |
+| 3 | `selectById`（无行号） | `BaseMapper.java`（`mybatis-plus-core-3.5.7.jar`，反编译视图）→ `… > BaseMapper > selectById`，光标 **250:7**（javadoc「根据 ID 查询」下方） | ✅ 不再落文件第一行，且继承方法回落生效 |
+| 4 | `pollUser` `:40` | `SchedulerDemoTask.java`（源码）→ `… > SchedulerDemoTask > pollUser`，光标 **40:1** | ✅ 精确行保住（回归不变） |
+
+结论：§六 判据 3 四条全中，**无缺陷需返工**。附带两条环境读数（非产品缺陷，供后续沙盒复用）：
+
+- `--args` 必须给**存在的**工程路径；给不存在的路径时 IDE 会退化成 **LightEdit**（无工程模型、`findClass` 必然全空），表现为「点了没反应」——取证时先看窗口底栏是否写着 `LightEdit mode`。
+- 沙盒默认 Project SDK 是 `jbr-25`，demo 的旧版 Lombok 在 JDK 25 上直接 `ExceptionInInitializerError`（`TypeTag :: UNKNOWN`）；切到已注册的 `1.8` + Language level `8` 后正常编译。
+
+### 8.7 未完成项
+
+- **P-4 / P-7 已由本次沙盒验收覆盖**：库类内部类 `SqlSessionTemplate$SqlSessionInterceptor` 的 `findMethodsByName(name, true)` 命中（读数 1）；`$` 形态类名回落未在本次样本中出现（`$Proxy87` 未被反解），仍属未观测项——失败即回落，不会产生错位行。
+- 用户侧 IDEA 2026.3 的最终目视确认（本次沙盒是 2024.3.7.1；跳转链路用的都是稳定平台 API）。
 
 ## 九、探针与读数（可复现）
 
