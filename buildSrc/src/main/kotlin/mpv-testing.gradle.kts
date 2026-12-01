@@ -1417,6 +1417,8 @@ tasks.register("verifyDemoFixture") {
         val root = File(inputs.properties["mpvDemoRoot"] as String)
         val required = listOf(
             "mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
+            // D264 第二组语料的端到端用例（WrapperRealWorldDemoPreviewTest）读这份真实源码树
+            "custom-wrapper-demo/src/main/java/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
             "mybatis-plus-demo/src/main/resources/db/schema.sql",
             "mybatis-plus-join-demo/src/main/resources/db/schema.sql",
             "jpa-hibernate-demo/src/main/java/cn/song/jpademo",
