@@ -331,6 +331,14 @@ WHERE inv.move_tool_pallet_no = ?
 **证据分级**：真机 GUI 实测（第一级）；反向验证仍以 §9.3 的定向三条为准（GUI 级未重跑旧包——
 需回退构建 + 重启沙盒，收益不抵成本，如实标注）。**结论：无缺陷，无需派修复。**
 
+**语料定稿与复验（20:03）**：首轮语料 `commonDao` 声明为 `Object`（编译不过），已定稿为
+`CommonDao` 接口（`findByQuery(String, String[], Object[])`，与用户报障调用同形），
+`CodeNamingConfig.apply` 去掉链式返回（`setImplicitNamingStrategy` 在 Hibernate 5.4 返回 void）；
+`mvnd -o compile` 通过后**重跑同一探针**：SQL 逐字一致、日志仍为
+`naming=COMPONENT_PATH/probe-hit-module-source`、doctor 4/5 PASS（在役 jar 晚于 HEAD 56 分钟）。
+语料已随 demo 仓提交（`591174d3`），模块 README 写明判据与两个刻意设计（不写设置键字符串、
+application.yml 只有普通配置）。
+
 ### 9.7 未做 / 边界
 
 - 用户工程侧复验未做：需 §四 P-1~P-4 的取证才能确认其成因是否正是本缺陷（本条不影响本册收口）。
