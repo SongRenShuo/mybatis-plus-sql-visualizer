@@ -214,8 +214,28 @@ XmlSqlCompletionContributorTest            tests="16" failures="0" errors="0"
 `CamelHumpMatcher` 建匹配器时走 `applyMiddleMatching`：`ide.completion.middle.matching` 开启（默认）时
 前缀被包成 `*se`。所以 `se` 不仅命中 `SELECT`，也命中 `CASE`/`ELSE`/`INSERT`/`OFFSET`（含子串 se），
 甚至列名 `user_id`（含 `se`）。**这正是真机 `SE` 那一格的读数**——不是本次修法引入的新行为，而是
-「小写终于与大写同权」的必然结果。若日后要收窄成纯前缀匹配，应改**平台匹配器选型**（如
-`CamelHumpMatcher(prefix, false)` + 关闭中缀，或 `PrefixMatcher` 自定义子类），属独立任务，不在本册范围。
+「小写终于与大写同权」的必然结果。
+
+**决策（2026-12-01）：不做收窄。** 三条依据：
+
+1. **这是平台默认行为，不是本插件引入的**：中缀匹配由 IDE 注册表 `ide.completion.middle.matching`
+   控制（默认开），平台自身的 SQL/Java 补全同样如此。单独收窄会让同一个 IDE 里出现两套手感——用户
+   学会了「中缀能搜」，到本插件失效，比多几条噪声更困惑。
+2. **排序已经把前缀命中排在前面**：真机 `S` 那一格是 `SELECT / SET / SUBSTR / SUM` 在前，
+   `ABS / AS / IS / REFERENCES / VALUES / ASC / CASE / CAST`（仅含 `s`）在后。平台按匹配质量排序，
+   中缀命中落在折叠线以下，不挡主路径。
+3. **两种收窄实现都不划算**：写自定义 `PrefixMatcher` 子类要依赖 `MinusculeMatcher` 的内部行为
+   （`*se` 包裹、`MatchingMode`），243→253 升级时最先碎的就是这类；按候选源拆两套结果集（关键字严格
+   前缀、标识符中缀）＝把本册刚删掉的「口径分叉」重新建回去。
+
+**触发线**（满足任一条才重开）：真机出现具体抱怨——`se` 出一堆 `CASE`/`ELSE` 找不到 `SELECT`；或某个
+方言的关键词表大到排序救不回来。
+
+**触发后的最小改法**：不换匹配器，只降噪——用 `PrioritizedLookupElement.withPriority` 把**严格前缀
+命中**的候选抬到顶、中缀命中压到后面。局部改动、不碰平台选型、升级不碎。
+
+**明确不做**：不为这个去关 `ide.completion.middle.matching`。那是用户级全局开关，一关整个 IDE 的补全
+行为都变，代价远大于收益。
 
 ### 6.3 空结果集下的 typo-tolerant 重试
 
