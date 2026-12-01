@@ -24,7 +24,7 @@
 - **删除语句尾段的 `LIMIT` 不再整段丢掉（D287，`ef1c54e44` + `fc1f8d07d`）**：`last("LIMIT 10")` 与联表 DELETE 的合法 LIMIT 此前解析成功却被丢弃，预览给出无上限 DELETE。
 - **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
 - **SQL 补全小写前缀不再「No suggestions」（T-SqlCompletionCaseInsensitive，`4b9e4bbdd`）**：`se` / `na` 此前全丢——关键字候选表全大写、被平台匹配器二次筛掉；现在按大小写不敏感匹配。
-- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve，`abfdf42ed`）**：`<select resultMap="X">` 既无 `parameterType` 也无实体参数，此前打 `na` 零列名候选；现在按同文件 `<resultMap>` 的 `type`（含 `extends` 一跳）推主实体。
+- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve，`abfdf42ed`）**：`<select resultMap="X">` 既无 `parameterType` 也无实体参数，此前打 `na` 零列名候选；现在按 `<resultMap>` 的 `type` 推主实体——同文件与跨文件 `ns.id`、`extends` 多跳（上限 8 跳、防环）、MyBatis 内建别名与 config 的 `<typeAlias>` 都认。
 
 ## [2026.11.30-beta.1] - 2026-11-30
 
