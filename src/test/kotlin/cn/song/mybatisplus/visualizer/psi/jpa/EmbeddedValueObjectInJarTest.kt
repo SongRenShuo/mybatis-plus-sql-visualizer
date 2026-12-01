@@ -196,14 +196,12 @@ class EmbeddedValueObjectInJarTest : HeavyPlatformTestCase() {
                     package cn.song.jarlib.config;
 
                     import org.hibernate.boot.model.naming.ImplicitNamingStrategyComponentPathImpl;
-                    import java.util.Properties;
+                    import org.hibernate.cfg.Configuration;
 
                     public class NamingConfig {
-                        public Properties props() {
-                            Properties props = new Properties();
-                            props.put("hibernate.implicit_naming_strategy",
-                                    ImplicitNamingStrategyComponentPathImpl.class);
-                            return props;
+                        public Configuration apply(Configuration configuration) {
+                            return configuration.setImplicitNamingStrategy(
+                                    ImplicitNamingStrategyComponentPathImpl.INSTANCE);
                         }
                     }
                 """.trimIndent(),

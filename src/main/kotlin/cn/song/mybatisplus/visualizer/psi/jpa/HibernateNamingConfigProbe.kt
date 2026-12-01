@@ -77,8 +77,16 @@ object HibernateNamingConfigProbe {
         "DefaultComponentSafeNamingStrategy",
     )
 
-    /** Spring Boot 配置文件主名前缀。 */
-    private const val CONFIG_FILE_PREFIX = "application"
+    /**
+     * Spring Boot 配置文件主名前缀（`application.yml` / `application-prod.yml` / `bootstrap.yml`）。
+     *
+     * `bootstrap*` 必须在内：Spring Cloud 工程把 `spring.jpa.properties.hibernate.naming.implicit-strategy`
+     * 写在 `bootstrap.yml` 里是常态，而它既不是 `application*`、键又是**连字符**写法（词索引按标识符
+     * 切词，`implicit-strategy` 切成 `implicit` + `strategy`，用整串查词永远 0 命中）——只能靠
+     * 「文件名白名单 + 读正文匹配」这条路覆盖。20261201 用例实测：漏了 bootstrap 这条，模块档与
+     * 工程级档同时判不出（T-EmbeddedNamingProbeGap）。
+     */
+    private val CONFIG_FILE_PREFIXES = listOf("application", "bootstrap")
 
     /** Spring Boot 配置文件扩展名。 */
     private val CONFIG_EXTENSIONS = setOf("yml", "yaml", "properties")
@@ -360,12 +368,12 @@ object HibernateNamingConfigProbe {
         applicationConfigMentions(project) || configFileMentionsNamingStrategyKey(project)
     }.getOrDefault(false)
 
-    /** application 族配置按扩展名索引找（能覆盖 Boot 的连字符键 `naming.implicit-strategy`）。 */
+    /** Spring 配置族（`application*` / `bootstrap*`）按扩展名索引找（能覆盖 Boot 的连字符键 `naming.implicit-strategy`）。 */
     private fun applicationConfigMentions(project: Project): Boolean = runCatching {
         val scope = GlobalSearchScope.projectScope(project)
         CONFIG_EXTENSIONS.asSequence()
             .flatMap { ext -> FilenameIndex.getAllFilesByExt(project, ext, scope).asSequence() }
-            .filter { isApplicationConfig(it.name) }
+            .filter { isSpringConfigFile(it.name) }
             .any { indicatesComponentPath(readText(it)) }
     }.getOrDefault(false)
 
@@ -489,10 +497,11 @@ object HibernateNamingConfigProbe {
         text.contains(ATTRIBUTE_PATH_TYPE) && ATTRIBUTE_PATH_WALK_MARKERS.any { text.contains(it) }
 
     private fun isNamingConfigFile(name: String): Boolean =
-        isApplicationConfig(name) || name in JPA_CONFIG_FILE_NAMES
+        isSpringConfigFile(name) || name in JPA_CONFIG_FILE_NAMES
 
-    private fun isApplicationConfig(name: String): Boolean =
-        name.startsWith(CONFIG_FILE_PREFIX) && CONFIG_EXTENSIONS.any { name.endsWith(".$it") }
+    /** Spring Boot 配置文件判定：`application*` / `bootstrap*` + 三个扩展名（见 [CONFIG_FILE_PREFIXES]）。 */
+    private fun isSpringConfigFile(name: String): Boolean =
+        CONFIG_FILE_PREFIXES.any { name.startsWith(it) } && CONFIG_EXTENSIONS.any { name.endsWith(".$it") }
 
     private fun readText(file: VirtualFile): String = runCatching { VfsUtilCore.loadText(file) }.getOrDefault("")
 
