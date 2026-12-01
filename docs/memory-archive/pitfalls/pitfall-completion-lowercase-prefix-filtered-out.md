@@ -35,19 +35,32 @@ mapper XML / 注入片段 / 注解 SQL 三处补全，**大写或无前缀能弹
 - **不是索引/服务为空**：日志 `warmCandidates ok=true cached=21`、`candidatesCount=21`，`exit dumb mode` 已在；同文件第二次 `resolve=0ms`（缓存命中）。
 - **面包屑出现又消失不是缺陷**：注入是区间级（`SqlMapperInjector` 只注 `XmlText` 文本段与白名单属性值），光标移到标签名/属性名就在区间外，消失是正确行为。
 
-## 修法方向（未实施）
+## 修法（2026-12-01 已实施）
 
 SQL 文本分支改用**不区分大小写的结果集**再产候选，而不是逐条旁路：
 
 ```kotlin
-val typed = result.prefixMatcher.prefix
-val ci = if (typed.isEmpty()) result
-         else result.withPrefixMatcher(CamelHumpMatcher(typed, /* caseSensitive = */ false))
-ci.addElement(item)
+// ui/highlight/SqlCompletionResultSets.kt（唯一口径点，两个贡献器共用）
+fun caseInsensitiveForSqlText(result: CompletionResultSet): CompletionResultSet =
+    if (result.prefixMatcher.prefix.isEmpty()) result else result.caseInsensitive()
 ```
 
-一处覆盖关键字/函数/表名/列名；Java 标识符分支（参数名、实体字段）保持平台原语义不动。
-配套用例：锁死「小写 `se` 必出 `SELECT`」，反向验证去掉 `withPrefixMatcher` 应恰红。
+**用 `caseInsensitive()` 而不是手搓 `CamelHumpMatcher(prefix, false)`**：两者等价
+（`BaseCompletionService.java:165-169` 就是 `withPrefixMatcher(createMatcher(prefix, false, typoTolerant))`），
+但前者是平台为本场景公开的 API，且会**继承当前匹配器的 typo-tolerant 标志**；手搓三参构造会把第三位硬编
+false，在「结果为空 + 前缀长度 > 2 就重试 typo-tolerant」那一轮静默退化。
+
+旁路（`startsWith(ignoreCase)`）与入口预过滤（`allLookupStrings.any { prefixMatches }`）**都已删掉**——
+前者与主筛判据不同（前者纯前缀、后者 `*se` 中缀），两套判据并存正是本缺陷的成因；后者是主筛的严格子集重写。
+
+配套用例：锁死「小写 `se` 必出 `SELECT`」+「`se` 与 `SE` 候选集逐项一致」，反向验证摘掉放宽即恰红（9 例 4 红）。
+**测试夹具也修了**：旧 `MatcherResultSet.addElement` 只塞 sink、`withPrefixMatcher` 直接 `return this`，
+根本不过第二道筛——所以历史上「修过一轮、测试一直绿、真机仍不弹」。新夹具按平台语义复刻第二道筛。
+
+## 同一文件里另一个独立缺口（别混为一谈）
+
+用 `resultMap` 而非 `resultType` 的 `<select>`，主实体解析不到 ⇒ 正文里**一个列名候选都没有**（只剩关键字兜底）。
+这是既有行为、与大小写无关，另立项（`docs/开发计划/20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`）。
 
 ## 遗留未定的一格
 
