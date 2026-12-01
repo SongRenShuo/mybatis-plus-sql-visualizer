@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **工具类把列/值当形参传下去时，条件不再整条消失（D315，`96afe12d2`）**：`applyNotIn(wrapper, Entity::getStationId, ids)` 这类写法，展开工具方法体后 `wrapper.notIn(column, …)` 的 `column` 是形参，静态求不出列，`NOT IN` 条件整条丢（只在预览警示里留一句「无法静态解析」）。现在跨方法展开会把**调用点实参**按位绑到形参上、解析前替换一层，条件正常产出；替换只认形参身份、只做一层，helper 套 helper 也不会串味。
+- **lambda 分组里再调工具类，分组不再变空（D316，`96afe12d2`）**：`wrapper.and(nested -> Tool.applyStationOnBase(nested, id))` 此前 `and(...)` 进链但组内为空——lambda 体内的 helper 调用从不经跨方法展开，`applyStationOnBase` 被当成未知链方法挂警示。现在表达式体/代码块体 lambda 内的 helper 调用都走与主链同源的展开（同一实参判据、同一深度与环防护），分组内条件正常出现。两处都有内联夹具回归（不依赖 demo 与 `~/.m2`）。
+
 - **删除语句尾段的 `LIMIT` 不再整段丢掉（D287，`ef1c54e44` + `fc1f8d07d`）**：`last("LIMIT 10")` 与联表 DELETE 的合法 LIMIT 此前解析成功却被丢弃，预览给出无上限 DELETE。
 - **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
 

@@ -6,6 +6,7 @@
 - **读数**：11 条里 **9 条对齐 `expect`**，两条不对齐且**只在 warning 里留痕**（不是静默错误）：
   - RQ9 `viaVarargsHelper`：期望 `WHERE share_scheme_id = ? AND station_id NOT IN (?, ?)`，实测只有 `share_scheme_id = ?`。
   - RQ11 `viaHelperInsideCallSiteLambda`：期望 `WHERE share_scheme_id = ? AND ( station_id = ? )`，实测 `AND` 分组**为空**。
+- **状态**：**已实施**（2026-12-01，单车道 `t-wrapper-crossmethod-residual`，提交 `96afe12d2`，合流 `daec9144f`）。读数与反向验证见 §六。
 - **与 D264 的关系**：RQ11 是 D264 计划 §四影响面矩阵里**已登记的旁路**（「`ArgResolver.resolveNestedLambda` … lambda 体内跨方法调用完全不经 `WrapperLocator` 的展开｜需改（修 7）」），D264 收口时未做；RQ9 是新发现——D264 只做了「wrapper 形参的链收敛」，没做「**列/值形参**的回填」。
 
 ---
@@ -115,3 +116,69 @@ wrapper.and(nested -> WrapperStaticHelpers.applyStationOnBase(nested, stationId)
 | R1 | 替换表引入后「透传层 + 形参列」叠加，可能把不该替换的实参换掉（如 helper 内局部变量同名） | 替换只认 **`PsiParameter` 身份**（不是名字），且只做一层 |
 | R2 | D264 修 7 的块体过滤与新增 lambda 内展开重复收集 → 条件重复出现 | 展开结果与既有收集合去重（按 `(文件, offset)` 身份，D264 已有范式） |
 | R3 | 缓存失效维度：展开跨文件后 helper 文件改动不刷新（D264 §四已列） | 本次不改缓存；若实测撞到，另立项 |
+
+---
+
+## 六、实施记录（2026-12-01）
+
+### 实现要点
+
+| 缺陷 | 落点 | 做法 |
+|---|---|---|
+| D315 | `psi/WrapperLocator.kt`、`psi/ArgResolver.kt` | `ChainCallEntry` 增 `argSubstitutions`（形参→调用点实参，默认空表）；`collectWrapperFlow` 递归进下一方法时按位建表，helper 套 helper 在建表阶段就地展开外层形参（解析期因此只做一层）；`ArgResolver.substituteParameter` 只认 `PsiParameter` 身份、只做一层，并对 `Arrays.asList(values)` / `List.of(values)` 这类集合字面量再下钻一层取元素位（值位占位符来源因此指向调用点实参，而不是 helper 形参名） |
+| D316 | `psi/WrapperLocator.kt`、`psi/ArgResolver.kt` | 新增 `WrapperLocator.expandLambdaHelperFlows`（与 `collectWrapperFlow` 同源：同一实参判据、同一 `WRAPPER_CROSS_METHOD_MAX_DEPTH`、同一方法身份 visited 门、嵌套 lambda 子树整棵跳过）；`resolveNestedLambda` 把体调用与展开结果按逻辑位置合并、按 `(文件, 起止偏移)` 去重，并把 helper 调用本身按 PSI 身份剔除（它不再是条件——这正是修复前 `applyStationOnBase` 挂在 warning 里的原因） |
+
+### 读数（本地定向，2026-12-01 11:20~11:25）
+
+`./gradlew test --tests "<6 个 FQCN>" -Pkotlin.compiler.execution.strategy=in-process`：**82 例 / 0 失败 / 0 错误 / 0 skip**
+
+| 类 | tests | fail | err | skip |
+|---|---|---|---|---|
+| `WrapperRealWorldDemoPreviewTest`（端到端，真实 demo 源码 + 依赖 jar） | 11 | 0 | 0 | 0 |
+| `WrapperToolClassReproTest`（18 原例 + 2 新增） | 20 | 0 | 0 | 0 |
+| `WrapperLocatorTest` | 33 | 0 | 0 | 0 |
+| `CustomWrapperServicePreviewTest` | 6 | 0 | 0 | 0 |
+| `MpjJoinConsumerAnchorTest` | 4 | 0 | 0 | 0 |
+| `BatchOperationJoinGuardTest` | 8 | 0 | 0 | 0 |
+
+端到端实测产物（`build/rw-demo-readings-testRQ9*/testRQ11*.txt`）：
+
+- RQ9：`WHERE t.share_scheme_id = ? AND t.station_id NOT IN (?)`，`params=[schemeId, excluded.toArray()]`，`warning=null`
+- RQ11：`WHERE t.share_scheme_id = ? AND (t.station_id = ?)`，`params=[schemeId, stationId]`，`warning=null`
+
+### 与 expect 的差异（取舍，已写进用例注释）
+
+RQ9 的 demo expect 写 `NOT IN (?, ?)`，实现产出 `NOT IN (?)`。**刻意不对齐个数**：demo 的 `excluded` 是
+`Arrays.asList(0, -1)` 支撑的局部变量，`excluded.toArray()` 的元素个数静态不可知，渲染成两个 `?` 等于
+谎报运行期事实。判据取语义等价——**条件出现 + 列名正确 + 括号保留 + 占位符来源指向调用点实参**。
+要严格对齐 `(?, ?)` 需要另做「`List` 局部变量初始化表达式的静态展开」，不在本册最小面内。
+
+### 反向验证（摘机制 → 必红）
+
+把 `WrapperLocator.kt` / `ArgResolver.kt` 回退到基线 `00cee540e`（`git checkout 00cee540e -- <两文件>`），
+同 4 条判据重跑：
+
+| 用例 | 摘除后读数 |
+|---|---|
+| `WrapperRealWorldDemoPreviewTest.testRQ9_varargsColumnParameter` | **红**（ComparisonFailure：WHERE 里没有 `NOT IN`） |
+| `WrapperRealWorldDemoPreviewTest.testRQ11_helperInsideCallSiteLambda` | **红**（ComparisonFailure：`and` 分组为空） |
+| `WrapperToolClassReproTest.testToolClassColumnParameterBackfilledFromCallSite` | **红**（`NOT IN` 未出现） |
+| `WrapperToolClassReproTest.testToolClassInsideLambdaExpressionBodyExpanded` | **红**（`[eq, and, applyStation]`，期望 2 个条件得 1） |
+
+还原（`git checkout HEAD -- <两文件>`）后同一组 4 条 + 上表 6 类 82 例复跑：**全绿**。
+
+### 夹具两处坑（本次实测补的，进用例注释）
+
+1. **工作树里 demo 找不到** → 整套用例 SKIP 却报绿（「空绿」）。补 `../../../mybatis-plus-sql-visualizer-demo`
+   候选（工作树比主仓深两层）。
+2. **工作树冷沙箱下 `waitUntilIndexesAreReady` 永久空转**：平台扫描 `…/plugins-test/…jar` 抛
+   `VfsRootAccessNotAllowedError`，扫描任务被判失败 → 索引永不 ready（不是失败，是卡死）。已在 setUp
+   显式 `VfsRootAccess.allowRootAccess(testRootDisposable, <sandbox 版本目录>)`。主仓因沙箱索引已热、
+   不触发全量扫描，此前未暴露。
+
+### 未纳入本册
+
+- 缓存失效维度（R3）未改；
+- `substituteParameter` 的集合字面量下钻只处理**单元素**位（`singleOrNull()`），`Arrays.asList(a, b)`
+  两参形态不下钻——刻意收窄，避免改动既有语义。
+- 全量门禁（`testShards` / `verifyGate`）按仓库规则交 CI，本地未跑。
