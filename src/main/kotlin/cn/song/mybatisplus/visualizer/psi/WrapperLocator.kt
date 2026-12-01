@@ -86,12 +86,30 @@ object WrapperLocator {
      * @param orderOffset 逻辑位置：本地调用取其自身 `endOffset`，展开调用取**helper 调用点**的 `endOffset`
      * @param subOrder    同一逻辑位置内的展开顺序（helper 体内「自上而下 + 递归就地插入」的序号）
      * @param path        展开路径留痕（`调用点@offset>helper方法名/...`），仅用于排障与去重诊断
+     * @param argSubstitutions D315：本次展开携带的「形参 → 调用点实参」替换表（默认空 = 本地调用，零影响）。
+     *                    跨方法展开搬进来的条件调用，其列/值实参可能正是 helper 的形参
+     *                    （`wrapper.notIn(column, Arrays.asList(values))`），解析期靠这张表回填调用点实参。
      */
     private class ChainCallEntry(
         val call: PsiMethodCallExpression,
         val orderOffset: Int,
         val subOrder: Int,
         val path: String,
+        val argSubstitutions: Map<PsiParameter, PsiExpression> = emptyMap(),
+    )
+
+    /**
+     * D316：lambda 体内的跨方法展开产物（供 [ArgResolver.resolveNestedLambda] 消费）。
+     *
+     * @param call         展开得到的 helper 方法体条件调用
+     * @param substitutions 该调用携带的形参替换表（与 D315 同一套，helper 内的列/值形参同样能回填）
+     * @param helperCall   展开入口——lambda 体内那次「把形参交给工具方法」的调用。
+     *                    它不是条件：表达式体 lambda 里它会被当成链收进来，消费方按身份剔除。
+     */
+    internal class ExpandedFlowCall(
+        val call: PsiMethodCallExpression,
+        val substitutions: Map<PsiParameter, PsiExpression>,
+        val helperCall: PsiMethodCallExpression,
     )
 
     /**
@@ -1075,8 +1093,90 @@ object WrapperLocator {
             visitedVars = mutableSetOf(),
             callSiteOffset = callSiteOffset,
             path = "${call.methodExpression.referenceName ?: "?"}@$callSiteOffset",
+            substitutions = paramSubstitutions(method, call),
             out = out,
         )
+        return out
+    }
+
+    /**
+     * D315：把调用点实参按位置绑定到被调方法的形参
+     * （`applyNotIn(wrapper, Entity::getStationId, arr)` → `{column=Entity::getStationId, values=arr}`）。
+     *
+     * 这张表就是「工具类的列/值形参」能被解析的唯一来源：helper 体内的 `notIn(column, …)` 里
+     * `column` 恒为 `PsiParameter`，没有替换表时 `ArgResolver` 求不出列，条件整条丢（RQ9）。
+     *
+     * 口径：
+     *  - 只认 [PsiParameter] **身份**，不认名字——helper 内同名局部变量、别的方法同名形参都不受影响（计划 R1）；
+     *  - 变长参数位（形参少于实参）逐个绑到**最后一个**（varargs）形参；同一位多次写入取最后一次
+     *    （`applyNotIn(w, col, 0, -1)` 的 `values` → `-1`：单值口径，不影响列位）；
+     *  - 继承表（[inherited]）先作用一层：helper 套 helper 时内层表必须记「调用点实参」而不是外层形参，
+     *    否则解析期要做多层替换——而替换按设计只做一层（计划 §一 第 4 条）。
+     */
+    private fun paramSubstitutions(
+        method: PsiMethod,
+        call: PsiMethodCallExpression,
+        inherited: Map<PsiParameter, PsiExpression> = emptyMap(),
+    ): Map<PsiParameter, PsiExpression> {
+        val args = call.argumentList.expressions
+        val params = method.parameterList.parameters
+        if (args.isEmpty() || params.isEmpty()) return emptyMap()
+        val substitutions = LinkedHashMap<PsiParameter, PsiExpression>()
+        args.forEachIndexed { index, arg ->
+            val param = params.getOrNull(index)
+                ?: params.last().takeIf { it.isVarArgs }
+                ?: return@forEachIndexed
+            substitutions[param] = ArgResolver.substituteParameter(arg, inherited)
+        }
+        return substitutions
+    }
+
+    /**
+     * D316：lambda 体内的跨方法展开——与 [collectWrapperFlow] **同源**（同一实参判据、同一深度上限
+     * [WRAPPER_CROSS_METHOD_MAX_DEPTH]、同一方法身份 visited 门），不另写一套判据。
+     *
+     * 形态：`wrapper.and(nested -> WrapperStaticHelpers.applyStationOnBase(nested, stationId));`
+     * ——lambda 体把形参继续交给工具方法。旧实现只把 lambda 体当链收（表达式体 `collectCallChain` /
+     * 块体 `collectBlockBodyCalls`），这条调用于是变成「未知链方法」被丢弃（D264 计划 §四 已登记的旁路）。
+     *
+     * 判据与 [collectWrapperFlow] 的实参分支一字不差：调用实参里有**裸引用**解析到本 lambda 形参。
+     * 嵌套 lambda 子树整棵跳过——它的条件归它自己的 NestedArg，本层再收一遍会重复。
+     *
+     * 成本口径：只被 [ArgResolver.resolveNestedLambda]（预览路径）调用；方法体遍历次数由 visited 门
+     * 保证上界 = 不同方法数，与 [expandHelperCalls] 同量级。
+     */
+    internal fun expandLambdaHelperFlows(lambda: PsiLambdaExpression): List<ExpandedFlowCall> {
+        val body = lambda.body ?: return emptyList()
+        val params = lambda.parameterList.parameters
+        if (params.isEmpty()) return emptyList()
+        val calls = PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
+            .filter { PsiTreeUtil.getParentOfType(it, PsiLambdaExpression::class.java) === lambda }
+            .sortedBy { it.textRange.startOffset }
+        val out = mutableListOf<ExpandedFlowCall>()
+        for (call in calls) {
+            val argIndex = call.argumentList.expressions.indexOfFirst { arg ->
+                val reference = arg as? PsiReferenceExpression ?: return@indexOfFirst false
+                if (reference.qualifierExpression != null) return@indexOfFirst false
+                val target = runCatching { reference.resolve() }.getOrNull() ?: return@indexOfFirst false
+                params.any { it === target }
+            }
+            if (argIndex < 0) continue
+            val method = call.resolveMethod() ?: continue
+            val param = method.parameterList.getParameter(argIndex) ?: continue
+            val entries = mutableListOf<ChainCallEntry>()
+            collectWrapperFlow(
+                method = method,
+                wrapperVar = param,
+                depth = 0,
+                visitedMethods = mutableSetOf(),
+                visitedVars = mutableSetOf(),
+                callSiteOffset = call.textRange.startOffset,
+                path = "${call.methodExpression.referenceName ?: "?"}@${call.textRange.startOffset}",
+                substitutions = paramSubstitutions(method, call),
+                out = entries,
+            )
+            entries.forEach { out += ExpandedFlowCall(it.call, it.argSubstitutions, call) }
+        }
         return out
     }
 
@@ -1095,6 +1195,7 @@ object WrapperLocator {
      * @param depth 当前深度（被展开方法的层数，入口 = 0）；达到上限后不再递归
      * @param visitedMethods 已展开方法（**PsiMethod 身份**，不是名字——避免重载/同名误共享）
      * @param visitedVars 已展开的裸变量（return 形态用；与 [visitedMethods] 同款身份门）
+     * @param substitutions D315：本层方法「形参 → 调用点实参」替换表，随收集结果一起带给解析层
      */
     private fun collectWrapperFlow(
         method: PsiMethod,
@@ -1104,6 +1205,7 @@ object WrapperLocator {
         visitedVars: MutableSet<PsiVariable>,
         callSiteOffset: Int,
         path: String,
+        substitutions: Map<PsiParameter, PsiExpression>,
         out: MutableList<ChainCallEntry>,
     ) {
         // 环防护：add 的返回值即门——重入直接返回，方法体遍历次数严格等于「不同 method 数」
@@ -1127,7 +1229,7 @@ object WrapperLocator {
             if (headTarget != null && isFlowTarget(headTarget, wrapperVar, aliases)) {
                 collectExtendingChain(bodyCall).forEach { wrapperCall ->
                     if (emitted.add(wrapperCall)) {
-                        out += ChainCallEntry(wrapperCall, callSiteOffset, out.size, bodyPath)
+                        out += ChainCallEntry(wrapperCall, callSiteOffset, out.size, bodyPath, substitutions)
                     }
                 }
                 continue
@@ -1149,6 +1251,8 @@ object WrapperLocator {
                     visitedVars = visitedVars,
                     callSiteOffset = callSiteOffset,
                     path = bodyPath,
+                    // D315：内层替换表就地展开外层形参，解析期因此只需做一层替换
+                    substitutions = paramSubstitutions(nested, bodyCall, substitutions),
                     out = out,
                 )
             }
@@ -1359,7 +1463,12 @@ object WrapperLocator {
             assignmentOffsets.filter { it !in selfRefAssignments },
             anchorOffsetOf(anchor),
         )
-        val wrapperCalls = segmentCalls.map { ArgResolver.toWrapperCall(it.call, table, entityClass?.name, resolveVariables) }
+        // D315：展开调用带着「形参 → 调用点实参」替换表进解析层，工具类的列/值形参据此回填
+        val wrapperCalls = segmentCalls.map {
+            ArgResolver.toWrapperCall(
+                it.call, table, entityClass?.name, resolveVariables, it.argSubstitutions,
+            )
+        }
         // T-PreviewStmtTypeScope M2（D-2）：从全部消费证据里按锚点位置选一条决定语句类型；
         // D-3 的强制档位（面板切换）优先于 D-2。
         val deciding = decideConsumption(consumptions, anchorOffsetOf(anchor), preferredConsumption)

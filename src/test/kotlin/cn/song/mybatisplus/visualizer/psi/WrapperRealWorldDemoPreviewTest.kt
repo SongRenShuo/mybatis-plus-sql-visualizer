@@ -60,8 +60,25 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     /** 本用例挂上的 SDK（tearDown 摘除，避免污染其他用例）。 */
     private var attachedJdk: Sdk? = null
 
+    /**
+     * demo 仓根。候选按顺序取第一个存在的：
+     *  1. 系统属性 `mpDemoProjectDir`（显式指定）
+     *  2. `../mybatis-plus-sql-visualizer-demo`（主仓工作区）
+     *  3. `../../../mybatis-plus-sql-visualizer-demo`（**工作树**：仓库根在 `.worktrees/<名>/` 下，
+     *     比主仓深两层，剥掉 `.worktrees/<名>` 才能回到兄弟目录）
+     *
+     * 第 3 条是 2026-12-01 实测补的：少了它，工作树里跑这套用例会**全部 SKIP 却报绿**——
+     * 「空绿」比红更危险，正是本仓「跳过＝把没验伪装成验过」要防的形态。
+     */
     private val demoProjectRoot: File
-        get() = File(System.getProperty("mpDemoProjectDir", "../mybatis-plus-sql-visualizer-demo"))
+        get() = demoRootCandidates().firstOrNull { it.isDirectory } ?: demoRootCandidates().first()
+
+    private fun demoRootCandidates(): List<File> = listOfNotNull(
+        System.getProperty("mpDemoProjectDir")?.let(::File),
+        File("../mybatis-plus-sql-visualizer-demo"),
+        File("../../mybatis-plus-sql-visualizer-demo"),
+        File("../../../mybatis-plus-sql-visualizer-demo"),
+    )
 
     private val demoModule: File
         get() = File(demoProjectRoot, "custom-wrapper-demo")
@@ -70,8 +87,27 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
         super.setUp()
         PluginSettingsTestSupport.resetToFactoryDefaults()
         stagedRoot = Files.createTempDirectory("mpv-realworld-demo-").toFile()
+        allowSandboxRootAccess()
         skipReason = prepareFixture()
         if (skipReason == null) IndexingTestUtil.waitUntilIndexesAreReady(project)
+    }
+
+    /**
+     * 放行沙箱根（`VfsRootAccess` 白名单）。
+     *
+     * 主仓里 `plugins-test` 恰好落在 VfsRootAccess 的默认放行面内，所以主仓跑得好好的；
+     * **工作树**下平台扫描会抛 `VfsRootAccessNotAllowedError`（外部资源根指向
+     * `…/.worktrees/<名>/.intellijPlatform/sandbox/…/plugins-test/…jar`），扫描任务被记为失败，
+     * 索引永远不 ready —— 症状是 `waitUntilIndexesAreReady` **永久空转**（不是失败，是卡死）。
+     * 2026-12-01 在工作树实测踩到，显式登记后不再依赖默认条目。
+     */
+    private fun allowSandboxRootAccess() {
+        val configPath = System.getProperty("idea.config.path") ?: return
+        val sandboxVersionDir = File(configPath).parentFile ?: return
+        com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess.allowRootAccess(
+            testRootDisposable,
+            sandboxVersionDir.absolutePath,
+        )
     }
 
     /**
@@ -206,33 +242,38 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
-    // RQ9：变长参数 + 列对象当参数传（当前**未达成** expect，缺陷钉住）
+    // RQ9：变长参数 + 列对象当参数传（D315 修复后达成 expect）
     // ------------------------------------------------------------------
 
     /**
      * demo expect：`WHERE share_scheme_id = ? AND station_id NOT IN (?, ?)`。
      *
-     * 现状（2026-12-01 实测）：`notIn` 已进链，但**条件整条消失**，只在 `warning` 里留了痕迹。
-     * 根因：`WrapperStaticHelpers.applyNotIn` 的列是**形参** `SFunction column`，展开后
-     * `wrapper.notIn(column, …)` 的列无法静态求值——插件没有「实参 → 形参」替换，
-     * `ArgResolver` 求不出列，`QueryWrapperParser` 于是丢弃该条件（降级可见，不是静默错误）。
+     * D315 修复前的现状（2026-12-01 实测）：`notIn` 已进链，但列是 `PsiParameter` 求不出列，
+     * 条件整条消失、只在 `warning` 里留痕。根因：展开只搬「对形参的调用」，不带「实参 → 形参」替换表。
      *
-     * 这是**进度条用例**：expect 一旦达成，本用例的 WHERE 断言会先红，届时把断言改成
-     * `AND t.station_id NOT IN (?, ?)` 并改名去掉 `_knownGap`。
+     * 修复后判据（语义等价口径，见计划册 §一验收判据）：
+     *  - 条件**出现**且列名正确（`t.station_id NOT IN (…)`）——这是本用例的核心；
+     *  - 括号保留（`NOT IN (…)` 而不是把集合摊平成多个 OR）；
+     *  - 占位符**个数**按静态可求值程度落下：demo 的 `excluded` 是 `Arrays.asList(0, -1)` 支撑的
+     *    局部变量，`excluded.toArray()` 的元素个数静态不可知，故渲染成**一个** `?`（运行期是 2 个）。
+     *    这里不对齐 `(?, ?)` 的个数——那是运行期事实，静态预览不谎报元素数；
+     *    值位占位符的来源名必须指向调用点的 `excluded`（而不是 helper 的形参名 `values`）。
      */
-    fun testRQ9_varargsColumnParameter_knownGap() {
+    fun testRQ9_varargsColumnParameter() {
         if (!fixtureReady()) return
         val result = preview("viaVarargsHelper")
         assertEquals("主表应解析", "car_device_info", result.tableName)
         assertEquals(
-            "现状：notIn 已进链，但列是形参，条件整条丢失（demo expect 是 AND t.station_id NOT IN (?, ?)）",
-            "WHERE t.share_scheme_id = ?",
+            "列形参应由调用点实参回填（NOT IN 条件必须出现）：\n${result.sql}",
+            "WHERE t.share_scheme_id = ? AND t.station_id NOT IN (?)",
             whereOf(result),
         )
-        assertTrue(
-            "条件丢失必须**可见**（不能静默）：warning 应点名 notIn",
-            result.warning?.contains("notIn") == true,
+        assertEquals(
+            "值位占位符来源应是调用点的 excluded（不是 helper 形参名 values）：${result.unresolvedParams}",
+            listOf("schemeId", "excluded.toArray()"),
+            result.unresolvedParams,
         )
+        assertTrue("预期条件齐全，不应有降级告警：${result.warning}", result.warning == null)
     }
 
     // ------------------------------------------------------------------
@@ -252,33 +293,37 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
-    // RQ11：调用点自己的 lambda 体内再调工具类（当前**未达成** expect，缺陷钉住）
+    // RQ11：调用点自己的 lambda 体内再调工具类（D316 修复后达成 expect）
     // ------------------------------------------------------------------
 
     /**
      * demo expect：`WHERE share_scheme_id = ? AND ( station_id = ? )`。
      *
-     * 现状（2026-12-01 实测）：`and` 进链但分组**为空**，`applyStationOnBase` 被当成一个
-     * 「未知链方法」挂在 `NestedArg` 里。根因：`ArgResolver.resolveNestedLambda` 对表达式体
-     * lambda 只做 `collectCallChain`（`ArgResolver.kt:174-180`），**不做跨方法展开**；
-     * 代码块体也只收「qualifier 落在 lambda 形参上」的调用（`collectBlockBodyCalls`）。
-     * 也就是说：lambda 体内的 helper 调用，收集层根本没走 `expandHelperCalls` 那条路。
+     * D316 修复前的现状（2026-12-01 实测）：`and` 进链但分组**为空**，`applyStationOnBase` 被当成
+     * 「未知链方法」挂在 warning 里。根因：`resolveNestedLambda` 的表达式体只 `collectCallChain`、
+     * 块体只收「qualifier 落在 lambda 形参上」的调用，两条路都不经 `WrapperLocator` 的跨方法展开。
      *
-     * 同样是**进度条用例**：expect 达成后改成断言 `AND (t.station_id = ?)` 并去掉 `_knownGap`。
+     * 修复后判据（语义等价口径，见计划册 §二验收判据）：
+     *  - 分组**非空**且组内条件正确（`(t.station_id = ?)`）；
+     *  - **括号保留**（丢了括号 OR/AND 优先级就变，语义错）；
+     *  - helper 调用本身不再是条件（不留在 warning 里，也不渲染成未知方法）。
+     * demo 注释里的空格排版（`( station_id = ? )`）不是渲染契约，按渲染器的紧凑格式断言。
      */
-    fun testRQ11_helperInsideCallSiteLambda_knownGap() {
+    fun testRQ11_helperInsideCallSiteLambda() {
         if (!fixtureReady()) return
         val result = preview("viaHelperInsideCallSiteLambda")
         assertEquals("主表应解析", "car_device_info", result.tableName)
         assertEquals(
-            "现状：and 分组内为空（demo expect 是 AND ( t.station_id = ? )）",
-            "WHERE t.share_scheme_id = ?",
+            "lambda 体内的 helper 应展开进分组（括号必须保留）：\n${result.sql}",
+            "WHERE t.share_scheme_id = ? AND (t.station_id = ?)",
             whereOf(result),
         )
-        assertTrue(
-            "条件丢失必须**可见**：warning 应点名 applyStationOnBase",
-            result.warning?.contains("applyStationOnBase") == true,
+        assertEquals(
+            "分组内参数来源应是调用点的 stationId：${result.unresolvedParams}",
+            listOf("schemeId", "stationId"),
+            result.unresolvedParams,
         )
+        assertTrue("预期条件齐全，不应有降级告警：${result.warning}", result.warning == null)
     }
 
     // ------------------------------------------------------------------
