@@ -6,6 +6,10 @@
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（只在 `t-d272-paramlimit` 分支，未合入 `master`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
+### Fixed
+
+- **调用栈弹层点库类帧不再跳到无关位置（T-StackFrameJumpAnchor，`711b82911`）**：点 `SqlSessionTemplate#selectOne`（`:160`）、`SqlSessionTemplate$SqlSessionInterceptor#invoke`（`:425`）这类依赖内的帧时，此前把字节码行号当成反编译文本的行号喂进跳转——越界就夹到文件末行，没越界就落在无关代码上。现改为「方法优先于行号」：只有解析到源码且行号落在该方法区间内才按行跳，其余一律落到**方法声明**（与原生 Ctrl+B 的落点一致）。顺带修掉同出口的两处：MyBatis mapper 的代理帧（无行号）此前落到文件第一行，现落方法声明（`UserMapper` 未声明时落到父接口 `BaseMapper`）；类解析不到时给一条轻提示，不再点了没反应。
+
 ## [2026.12.1-beta.1] - 2026-12-01
 
 > 本版 4 条用户可感修复的落账（上一内测版 `2026.11.30-beta.1` 之后的新增量，不是编号对账）——`T-SqlCompletionCaseInsensitive`（补全小写前缀）、`T-ResultMapEntityResolve`（`resultMap` 形态语句的列名补全）、D315 / D316（工具类形参列与 lambda 体内 helper 展开）、LESSONS L64（三处缓存换掉全域 PSI 版本戳）、注解链 `35fe997a1`（注解 SQL 补全不再误杀 SELECT）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见 `docs/开发计划/` 三册（`20261201-0935-T-SqlCompletionCaseInsensitive-补全小写前缀修复-开发计划.md`、`20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`、`20261201-1045-T-WrapperCrossMethodResidual-工具类形参列与lambda体内helper-开发计划.md`）；自查读数：`python -I dev-support/check-changelog-entry-length.py`。

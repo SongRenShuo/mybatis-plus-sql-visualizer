@@ -235,7 +235,8 @@ internal fun decideFrameAnchor(
 
 ### 8.5 未完成项
 
-- **真机点验（用户，IDEA 2026.3 + `cnsong.mybatisplusdemo`）**：§六 验收判据 3 的四帧对拍未跑（本机不跑 `runIde`）。debug 读数口径已落地：`[stack-jump] frame=<fqcn>#<method>:<line> -> target=<path|class> line0=<n> reason=<...>`。
+- **提交**：`711b82911`（代码 + 测试 + 文案 + 本册）；CHANGELOG `[Unreleased]` 与索引状态同批回填。
+- **真机点验（用户，IDEA 2026.3 + `cnsong.mybatisplusdemo`）**：§六 验收判据 3 的四帧对拍未跑（本机不跑 `runIde`）。debug 读数口径已落地：`[stack-jump] frame=<fqcn>#<method>:<line> -> target=<path|class> line0=<n> reason=<...>`（Help → Diagnostic Tools → Debug Log 可见，或 `idea.log` 搜 `[stack-jump]`）。
 - **P-4 / P-7 待真机确认**：`$` 形态类名的 `findClass` 命中率、库类内部类（`SqlSessionTemplate$SqlSessionInterceptor`）上 `findMethodsByName(name, true)` 是否返回方法——代码侧已按「失败即回落」写（`.` 形态重试 + 方法名归一化 + 判据 #4 兜底），真机若仍打不到方法，落点会退到类声明（不出现错位行）。
 
 ## 九、探针与读数（可复现）
