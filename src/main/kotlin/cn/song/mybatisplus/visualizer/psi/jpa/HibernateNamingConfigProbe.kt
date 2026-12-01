@@ -10,6 +10,7 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.GlobalSearchScopes
 import com.intellij.psi.search.PsiSearchHelper
 import com.intellij.psi.search.TextOccurenceProcessor
 import com.intellij.psi.search.UsageSearchContext
@@ -21,20 +22,31 @@ import java.util.concurrent.ConcurrentHashMap
  * 实体本身不携带「嵌入列名怎么拼」这一信息——它由 Hibernate 的隐式命名策略决定
  * （见 [EmbeddedColumnNaming]）。本对象从工程里找这个信号。
  *
- * **扫描面分两档**（精度与覆盖的取舍，20261016 补第二档）：
+ * **扫描面分两档**（精度与覆盖的取舍，20261016 补第二档；20261201 T-EmbeddedNamingProbeGap 给模块档补到三路）：
  *  - **模块已知**（实体文件在工程源码里，能自路径上溯找到最近的 `pom.xml` / `build.gradle*`）：
- *    只看该模块 `src/main/resources`（含 `META-INF/`）下的命名配置文件。命名策略是**每个持久化
- *    单元**的事，按模块取范围可防兄弟模块配置外溢（demo 仓同时放「无前缀」与「组件路径」两套语料
- *    时必然踩到，20261013 修正）。
+ *    只看**该模块的子树**，三路并集：
+ *      1. 该模块 `src/main/resources`（含 `META-INF/`）下的命名配置文件白名单（`application*` + JPA 标准文件）；
+ *      2. **模块内源码里的代码式配置**：词索引找命名策略类名（判据同工程级第 2 路）；
+ *      3. **模块内配置文件的命名策略键**：词索引找 `implicit_naming_strategy`，覆盖第 1 路白名单之外的
+ *        位置（`bootstrap.yml`、嵌套的 `config/application.yml`、`persistence.xml` 副本等）。
+ *    命名策略是**每个持久化单元**的事，按模块取范围可防兄弟模块配置外溢（demo 仓同时放「无前缀」与
+ *    「组件路径」两套语料时必然踩到，20261013 修正）。**三路都限定在该模块子树内、绝不回落工程级**——
+ *    这是 `6919d8ef8` 的契约（`EmbeddedValueObjectInJarTest` 的「兄弟模块不外溢」用例钉住）。
+ *    ⚠ 历史（本轮缺陷的成因）：20261013~20261026 三笔修复只覆盖「实体在依赖 JAR」（模块不可知）与
+ *    yml 配置两种形态，**「源码实体 + 代码式/bootstrap 配置」这一格从来没被覆盖**。于是同一个工程只要
+ *    模块有了 `src/main/resources`，判定就从「回落工程级三路」翻成「只剩模块单路」，用户观感是
+ *    「之前修好了、更几次又出现」——这是「把行为绑在目录是否存在这种偶然形态上」的典型代价。
  *  - **模块不可知**（实体来自**依赖 JAR**——条目路径不是本地文件，上溯找不到模块标记；或工程布局
- *    认不出）：退到**工程级信号**，两类都看：
+ *    认不出；或模块有标记但**没有 `src/main/resources`**，这条回落判据 20261013 起就是既有行为，
+ *    本轮原样保留并由用例钉住）：退到**工程级信号**，三类都看：
  *      1. 配置文件：`application*.{yml,yaml,properties}` + JPA/Hibernate 标准文件
  *        （`persistence.xml` / `orm.xml` / `hibernate.cfg.xml`，常直接写
  *        `<property name="hibernate.implicit_naming_strategy" value="component-path"/>`）；
  *      2. **源码里的代码式配置**：用词索引在工程源码中找命名策略类名
  *        （`props.put("hibernate.implicit_naming_strategy", ImplicitNamingStrategyComponentPathImpl.class)`
  *        这类写法在 `application*.yml` 里根本看不见——这是 A 此前最大的盲区，也是「实体在 JAR 里」
- *        场景下用户报障的直接嫌疑）。
+ *        场景下用户报障的直接嫌疑）；
+ *      3. 工程里自定义的组件路径策略实现（[projectHasCustomComponentPathStrategy]）。
  *
  * 其它设计取舍：
  *  - **只认强信号**：匹配命名策略类名/关键字，不做「看着像」的模糊判定。判不出返回 false，
@@ -109,6 +121,23 @@ object HibernateNamingConfigProbe {
     /** 未识别出模块布局时的缓存键（工程级扫描）。 */
     private const val PROJECT_WIDE_KEY = "<project-wide>"
 
+    /**
+     * 命中来源标签：模块档第 1 路（`src/main/resources` + `META-INF/` 的命名配置白名单）。
+     *
+     * 与 [HIT_PROJECT] 同值（`probe-hit`）——工程级档命中在 20261016 起就用这个标签对外，
+     * 本轮不改既有读数口径，只给模块档新增的两路各配一枚可区分的标签。
+     */
+    internal const val HIT_MODULE_RESOURCES = "probe-hit"
+
+    /** 命中来源标签：模块档第 2 路（模块内**源码**里的代码式命名配置，T-EmbeddedNamingProbeGap）。 */
+    internal const val HIT_MODULE_SOURCE = "probe-hit-module-source"
+
+    /** 命中来源标签：模块档第 3 路（模块内**白名单之外**的配置文件，如 `bootstrap.yml`）。 */
+    internal const val HIT_MODULE_CONFIG = "probe-hit-module-config"
+
+    /** 命中来源标签：工程级档（模块不可知，或模块没有 `src/main/resources`）。 */
+    internal const val HIT_PROJECT = "probe-hit"
+
     /** 内容指纹的混合乘子（奇质数，避免不同目录/文件的指纹轻易相撞）。 */
     private const val PRIME = 1_000_003L
 
@@ -119,18 +148,19 @@ object HibernateNamingConfigProbe {
      *  - [structureStamp]＝项目结构版本（[ProjectRootModificationTracker]）——配置文件/源码文件增删、
      *    依赖与模块根变化才涨，**打字不涨**。原 PSI 版本对任何 PSI 变化都递增，而预览链自己就会写 PSI
      *    ⇒ 每次操作后都重扫一遍资源目录与词索引；
-     *  - [contentSignature]＝**模块档**的内容指纹（该模块 `src/main/resources` 下命名配置文件的
-     *    「文件名 + `VirtualFile.modificationStamp`」）——改 `application.yml` 里的命名策略**立刻**失效，
-     *    这是「改了不生效」那一族；取指纹只需一次浅目录列举 + 文件代戳读，远低于原扫描
-     *    （原扫描要读文件正文再匹配标记）；
-     *  - [builtAt]＝TTL 判据（[cacheTtlMs]）——工程级档（实体来自依赖 JAR）看不到「逐文件指纹」，
-     *    只能靠它兜住「改了工程里的配置/源码」这类结构版本看不见的修改。
+     *  - [contentSignature]＝**模块档**的内容指纹（见 [moduleContentSignature]）：该模块 `src/main/resources`
+     *    下**全部**文件的「文件名 + `VirtualFile.modificationStamp`」+ 模块根目录代戳——改
+     *    `application.yml`/新增 `bootstrap.yml` **立刻**失效，这是「改了不生效」那一族；取指纹只需一次
+     *    浅目录列举 + 代戳读，远低于被缓存的三次扫描（读正文匹配标记 + 两趟词索引）；
+     *  - [builtAt]＝TTL 判据（[cacheTtlMs]）——工程级档（实体来自依赖 JAR）没有逐文件指纹；模块档的
+     *    源码路也看不到「改已有 `.java` 文件正文」这类结构版本与目录代戳都看不见的修改，都靠它兜住。
      */
     private data class Cached(
         val structureStamp: Long,
         val contentSignature: Long,
         val builtAt: Long,
-        val value: Boolean,
+        /** 命中的来源标签（[NamingResolution.source] 口径）；null＝判否。 */
+        val source: String?,
     )
 
     private val cache = ConcurrentHashMap<String, Cached>()
@@ -158,7 +188,15 @@ object HibernateNamingConfigProbe {
     /** 券03 测试缝：按给定键走同一写入守卫路径（灌键验证上限收敛；生产链路无调用点）。 */
     @JvmStatic
     internal fun putForTest(key: String, stamp: Long, value: Boolean) {
-        store(key, Cached(structureStamp = stamp, contentSignature = 0L, builtAt = System.currentTimeMillis(), value = value))
+        store(
+            key,
+            Cached(
+                structureStamp = stamp,
+                contentSignature = 0L,
+                builtAt = System.currentTimeMillis(),
+                source = if (value) HIT_PROJECT else null,
+            ),
+        )
     }
 
     /** 券03 测试缝：清空缓存（用例隔离；生产链路无调用点）。 */
@@ -176,18 +214,46 @@ object HibernateNamingConfigProbe {
      *
      * @param anchor 正在解析的实体文件；null、或实体来自依赖 JAR 时按工程级信号判定
      */
-    fun projectUsesComponentPath(project: Project, anchor: VirtualFile? = null): Boolean {
-        val resourcesDir = moduleResourcesDir(anchor)
-        return if (resourcesDir != null) {
-            cached(project, resourcesDir.path, contentSignatureOf(resourcesDir)) {
-                ReadAction.compute<Boolean, RuntimeException> { scanResourcesDir(resourcesDir) }
+    fun projectUsesComponentPath(project: Project, anchor: VirtualFile? = null): Boolean =
+        componentPathHitSource(project, anchor) != null
+
+    /**
+     * 同 [projectUsesComponentPath]，但返回**命中的来源档标签**（诊断日志用；未命中返回 null）。
+     *
+     * 标签取值见 [HIT_MODULE_RESOURCES] / [HIT_MODULE_SOURCE] / [HIT_MODULE_CONFIG] / [HIT_PROJECT]：
+     * 模块档三路与工程级档命中在排障时要能一眼区分——「模块档判不出」与「工程级判不出」是两种完全
+     * 不同的工程形态（前者要看该模块子树，后者看整个工程）。
+     *
+     * 模块档的三路**都限定在该模块子树内**（[moduleScope]），绝不回落工程级：命名策略属于每个持久化
+     * 单元，兄弟模块的配置外溢会把列名判反（`6919d8ef8` 契约）。
+     *
+     * @param anchor 正在解析的实体文件；null、或实体来自依赖 JAR、或模块没有 `src/main/resources`
+     *   时按工程级信号判定
+     */
+    fun componentPathHitSource(project: Project, anchor: VirtualFile? = null): String? {
+        val layout = moduleLayout(anchor)
+        val resourcesDir = layout?.resourcesDir
+        if (layout == null || resourcesDir == null) {
+            // 模块不可知，或模块没有 src/main/resources（既有回落判据，20261013 起；用例钉住）
+            return cached(project, PROJECT_WIDE_KEY) {
+                ReadAction.compute<String?, RuntimeException> {
+                    when {
+                        scanProjectConfigs(project) -> HIT_PROJECT
+                        sourcesReferenceComponentPathStrategy(project) -> HIT_PROJECT
+                        projectHasCustomComponentPathStrategy(project) -> HIT_PROJECT
+                        else -> null
+                    }
+                }
             }
-        } else {
-            cached(project, PROJECT_WIDE_KEY) {
-                ReadAction.compute<Boolean, RuntimeException> {
-                    scanProjectConfigs(project) ||
-                        projectSourcesReferenceComponentPathStrategy(project) ||
-                        projectHasCustomComponentPathStrategy(project)
+        }
+        return cached(project, layout.root.path, moduleContentSignature(layout)) {
+            ReadAction.compute<String?, RuntimeException> {
+                val scope = moduleScope(project, layout.root)
+                when {
+                    scanResourcesDir(resourcesDir) -> HIT_MODULE_RESOURCES
+                    sourcesReferenceComponentPathStrategy(project, scope) -> HIT_MODULE_SOURCE
+                    configFileMentionsNamingStrategyKey(project, scope) -> HIT_MODULE_CONFIG
+                    else -> null
                 }
             }
         }
@@ -201,40 +267,60 @@ object HibernateNamingConfigProbe {
      * 同一结构版本且都在 TTL 内 ⇒ 会读到对方的判定（`HibernateNamingConfigProbeProjectTest` 的多档
      * 判定用例正是这种形态）。身份入键后条目天然按项目隔离，同时不持有 project 引用（无泄漏）。
      */
-    private fun cached(project: Project, scopeKey: String, signature: Long = 0L, compute: () -> Boolean): Boolean {
+    private fun cached(project: Project, scopeKey: String, signature: Long = 0L, compute: () -> String?): String? {
         val key = "${project.basePath ?: project.name}|${System.identityHashCode(project)}|$scopeKey"
         val structureStamp = ProjectRootModificationTracker.getInstance(project).modificationCount
         val now = System.currentTimeMillis()
         cache[key]?.let {
             val fresh = now - it.builtAt in 0 until cacheTtlMs
-            if (it.structureStamp == structureStamp && it.contentSignature == signature && fresh) return it.value
+            if (it.structureStamp == structureStamp && it.contentSignature == signature && fresh) return it.source
         }
-        val value = compute()
+        val source = compute()
         // 券03（T-PerfSweep28-03）：写入走统一守卫（超限整体清空再写，语义见 maxCacheEntries）
-        store(key, Cached(structureStamp, signature, now, value))
-        return value
+        store(key, Cached(structureStamp, signature, now, source))
+        return source
     }
 
     /**
-     * 模块档的内容指纹：`src/main/resources`（含 `META-INF/`）下命名配置文件的「文件名 + 文件代戳」。
+     * 模块档的内容指纹：`src/main/resources`（含 `META-INF/`）下**全部**文件的「文件名 + 文件代戳」
+     * ⊕ 模块根目录代戳。
      *
-     * 只读 VFS 目录列举与 `VirtualFile.modificationStamp`，不读正文、不建 PSI——比原扫描（逐个读文件
-     * 后再匹配标记）便宜一个量级。边界（如实登记，同 `XmlSymbolNameIndexCache` 口径）：文件代戳只随
-     * **落盘**变化，未保存的编辑要等保存才生效（保存后立刻生效，不等 TTL）。
+     * 为什么按**全部**文件取指纹（20261201 T-EmbeddedNamingProbeGap 改）：模块档的扫描面已经不止
+     * `application*` 白名单——`bootstrap.yml`、嵌套 `config/application.yml`、任意 properties 都可能是
+     * 命名配置的载体。按文件名枚举白名单会把「新增一个 `bootstrap.yml`」漏掉（正是本轮缺陷的形态），
+     * 而列举目录本身已经把 `children` 数组读进来了，不筛反而更省事、也更保守（任何资源文件改动都失效）。
+     * 模块根目录代戳补「模块顶层新增/删除文件」这一格。
+     *
+     * 只读 VFS 目录列举与 `VirtualFile.modificationStamp`，不读正文、不建 PSI——比被缓存的三次扫描
+     * （读正文匹配标记 + 两趟词索引）便宜一个量级。
+     *
+     * 边界（如实登记，同 `XmlSymbolNameIndexCache` 口径）：
+     *  - 文件代戳只随**落盘**变化，未保存的编辑要等保存才生效（保存后立刻生效，不等 TTL）；
+     *  - **改已有 `.java` 文件正文**（往现成的配置类里补 `props.put(...)`）不涨目录代戳、也不涨结构版本，
+     *    这条只能靠 TTL 兜（与工程级档同一边界）；
+     *  - 目录代戳在部分文件系统上只在子项增删时变化，故「改已有文件正文」仍归 TTL。
      */
-    private fun contentSignatureOf(resourcesDir: VirtualFile): Long {
+    private fun moduleContentSignature(layout: ModuleLayout): Long {
+        val resourcesDir = layout.resourcesDir ?: return layout.root.modificationStamp
         val metaInf = resourcesDir.findChild(META_INF_DIR)
-        return signatureOfDir(resourcesDir) * PRIME + (metaInf?.let { signatureOfDir(it) } ?: 0L)
+        return ((signatureOfDir(resourcesDir) * PRIME + (metaInf?.let { signatureOfDir(it) } ?: 0L)) * PRIME) +
+            layout.root.modificationStamp
     }
 
     private fun signatureOfDir(dir: VirtualFile): Long = runCatching {
         dir.children
-            .filter { !it.isDirectory && isNamingConfigFile(it.name) }
-            .fold(17L) { acc, file -> (acc * PRIME + file.name.hashCode()) * PRIME + file.modificationStamp }
+            .filter { !it.isDirectory }
+            .fold(dir.modificationStamp) { acc, file -> (acc * PRIME + file.name.hashCode()) * PRIME + file.modificationStamp }
     }.getOrDefault(0L)
 
-    /** 实体文件所在模块的 `src/main/resources`；认不出模块布局（含实体来自 JAR）时返回 null。 */
-    private fun moduleResourcesDir(anchor: VirtualFile?): VirtualFile? {
+    /**
+     * 实体文件所在模块的布局；认不出模块标记（含实体来自 JAR）时返回 null。
+     *
+     * 模块根的判据沿用 [nearestModuleRootPath] 的构建标记，**不是** IDE 的
+     * [com.intellij.openapi.module.Module] 模型：一个 IDE module 可以挂多个 Maven 模块的源码根
+     * （多模块工程整体导入、测试夹具都是这种形态），按 IDE module 取范围会把兄弟模块一起收进来。
+     */
+    private fun moduleLayout(anchor: VirtualFile?): ModuleLayout? {
         val anchorFile = anchor ?: return null
         val fs = LocalFileSystem.getInstance()
         val moduleRootPath = nearestModuleRootPath(anchorFile.path) { path ->
@@ -243,8 +329,22 @@ object HibernateNamingConfigProbe {
         } ?: return null
         val moduleRoot = fs.findFileByPath(moduleRootPath) ?: return null
         val resources = VfsUtilCore.findRelativeFile(RESOURCES_RELATIVE_PATH, moduleRoot)
-        return resources?.takeIf { it.isDirectory }
+        return ModuleLayout(moduleRoot, resources?.takeIf { it.isDirectory })
     }
+
+    /**
+     * 模块内容范围：模块根子树（`withSubdirectories = true`）。
+     *
+     * 用平台的 `GlobalSearchScopes.directoryScope` 而不是 `ModuleUtilCore.findModuleForFile` +
+     * `GlobalSearchScope.moduleScope`——见 [moduleLayout] 的理由（模块概念以构建标记为准）。目录 scope
+     * 对词索引是「索引取候选 + 逐候选判归属」，不是遍历文件树；且整条判定被 [cached] 包住，热路径
+     * 不出现任何搜索。
+     */
+    private fun moduleScope(project: Project, moduleRoot: VirtualFile): GlobalSearchScope =
+        GlobalSearchScopes.directoryScope(project, moduleRoot, true)
+
+    /** 模块布局：模块根目录 + 其资源目录（模块没有 `src/main/resources` 时为 null）。 */
+    private class ModuleLayout(val root: VirtualFile, val resourcesDir: VirtualFile?)
 
     /** 模块内扫描：资源目录本体 + `META-INF/`（JPA 标准文件在那儿）。 */
     private fun scanResourcesDir(resourcesDir: VirtualFile): Boolean = runCatching {
@@ -270,16 +370,21 @@ object HibernateNamingConfigProbe {
     }.getOrDefault(false)
 
     /**
-     * 按**设置键**词索引找任意文件里的命名策略声明。
+     * 按**设置键**词索引找 [scope] 里的命名策略声明。
      *
      * `implicit_naming_strategy` 是单个标识符词，词索引能命中
      * `hibernate.implicit_naming_strategy` / `spring.jpa.properties.hibernate.implicit_naming_strategy`
      * 这类点分写法，且**不限文件类型**——`persistence.xml` / `orm.xml` / 自定义 properties 一并覆盖
      * （按文件名查表只能覆盖已知文件名，且见下方测试口径说明）。命中后读该文件文本再走同一判据。
+     *
+     * @param scope 搜索范围：工程级档传 `projectScope`；模块档传 [moduleScope]（模块子树）——
+     *   **判据一字不改，只收范围**，两档因此不会因为「谁看得到哪些文件」而给出不同结论。
      */
-    private fun configFileMentionsNamingStrategyKey(project: Project): Boolean {
+    private fun configFileMentionsNamingStrategyKey(
+        project: Project,
+        scope: GlobalSearchScope = GlobalSearchScope.projectScope(project),
+    ): Boolean {
         val helper = PsiSearchHelper.getInstance(project)
-        val scope = GlobalSearchScope.projectScope(project)
         val context = (
             UsageSearchContext.IN_CODE.toInt() or UsageSearchContext.IN_STRINGS.toInt() or
                 UsageSearchContext.IN_COMMENTS.toInt() or UsageSearchContext.IN_PLAIN_TEXT.toInt()
@@ -304,15 +409,21 @@ object HibernateNamingConfigProbe {
     }
 
     /**
-     * 工程级扫描（模块不可知时）：**源码里的代码式配置**——用词索引找命名策略类名。
+     * **源码里的代码式配置**——用词索引找命名策略类名。
      *
      * 为什么不能靠读文件：`ImplicitNamingStrategyComponentPathImpl` 出现在 Java 源码里
      * （`props.put(...)` / `setImplicitNamingStrategy(...)`），而 `application*.yml` 扫描看不见它。
      * 词索引是 O(命中) 的，比遍历模块内全部 `.java` 便宜得多。
+     *
+     * @param scope 搜索范围：工程级档传 `projectScope`；模块档传 [moduleScope]（模块子树）。
+     *   范围收窄是本轮 W1 的核心——20261201 之前模块档根本不跑这一路，于是「源码实体 + 代码式命名
+     *   配置」的工程被判成无前缀。
      */
-    private fun projectSourcesReferenceComponentPathStrategy(project: Project): Boolean = runCatching {
+    private fun sourcesReferenceComponentPathStrategy(
+        project: Project,
+        scope: GlobalSearchScope = GlobalSearchScope.projectScope(project),
+    ): Boolean = runCatching {
         val helper = PsiSearchHelper.getInstance(project)
-        val scope = GlobalSearchScope.projectScope(project)
         val context = (UsageSearchContext.IN_CODE.toInt() or UsageSearchContext.IN_STRINGS.toInt()).toShort()
         COMPONENT_PATH_CLASS_NAMES.any { className ->
             var found = false

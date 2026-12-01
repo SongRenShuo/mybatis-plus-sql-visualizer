@@ -515,6 +515,40 @@ class ColumnNameCalibratorTest {
         assertEquals("非嵌入列不受影响", "id", t.columns[0].columnName)
     }
 
+    /**
+     * 区分性用例（T-EmbeddedNamingProbeGap 复核项）：路径候选的 snake 口径是 **JPA 域**
+     * （`NamingStrategy.hibernateSnakeCase`，Hibernate `CamelCaseToUnderscoresNamingStrategy` 的
+     * 「小写+大写+小写」夹心规则），不是 MP 域 `toSnakeCase`（每个非首位大写前插 `_`）。
+     *
+     * 两个口径在常规驼峰上同值（`qtyBaseQty` → `qty_base_qty`），只在缩写段上分叉：
+     * `URLInfoPath`（嵌入段 `URLInfo` + 内层 `path`）的 Hibernate 列名是 `urlinfo_path`
+     * ——隐式名 `URLInfo_path` 经物理命名策略时 `URLInfo` 段内没有「小写+大写+小写」夹心，不插 `_`；
+     * MP 口径会给出 `u_r_l_info_path`。嵌入列名由 Hibernate 生成，必须与 `JpaMetadataReader` 同口径
+     * （`aaf0a118e` / L123），否则同一实体两条路径给两个列名。
+     */
+    @Test
+    fun `嵌入列路径候选走JPA口径而非MP口径`() {
+        ColumnNameCalibrator.columnSourceForTest = { _, _ -> setOf("id", "urlinfo_path") }
+        val t = ColumnNameCalibrator.calibrate(
+            null,
+            table(
+                ColumnInfo(
+                    "path",
+                    "path",
+                    embedded = true,
+                    embeddedParent = "URLInfo",
+                    embeddedPath = "URLInfoPath",
+                ),
+            ),
+        )
+
+        assertEquals(
+            "JPA 口径（Hibernate 夹心规则）→ urlinfo_path；MP 口径会错成 u_r_l_info_path",
+            "urlinfo_path",
+            t.columns[0].columnName,
+        )
+    }
+
     @Test
     fun `嵌入列路径候选按库内大小写形态回写`() {
         ColumnNameCalibrator.columnSourceForTest = { _, _ -> setOf("ID", "QTY_BASE_QTY") }
