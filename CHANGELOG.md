@@ -6,7 +6,9 @@
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（只在 `t-d272-paramlimit` 分支，未合入 `master`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
-> 2026-12-01 增量：另有 4 条修复落账（`[2026.11.30-beta.1]` 之后的新增量，不是编号对账）——`T-SqlCompletionCaseInsensitive`（补全小写前缀）、`T-ResultMapEntityResolve`（`resultMap` 形态语句的列名补全）、D315 / D316（工具类形参列与 lambda 体内 helper 展开）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见 `docs/开发计划/` 三册（`20261201-0935-T-SqlCompletionCaseInsensitive-补全小写前缀修复-开发计划.md`、`20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`、`20261201-1045-T-WrapperCrossMethodResidual-工具类形参列与lambda体内helper-开发计划.md`）；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
+## [2026.12.1-beta.1] - 2026-12-01
+
+> 本版 4 条用户可感修复的落账（上一内测版 `2026.11.30-beta.1` 之后的新增量，不是编号对账）——`T-SqlCompletionCaseInsensitive`（补全小写前缀）、`T-ResultMapEntityResolve`（`resultMap` 形态语句的列名补全）、D315 / D316（工具类形参列与 lambda 体内 helper 展开）、LESSONS L64（三处缓存换掉全域 PSI 版本戳）、注解链 `35fe997a1`（注解 SQL 补全不再误杀 SELECT）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见 `docs/开发计划/` 三册（`20261201-0935-T-SqlCompletionCaseInsensitive-补全小写前缀修复-开发计划.md`、`20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`、`20261201-1045-T-WrapperCrossMethodResidual-工具类形参列与lambda体内helper-开发计划.md`）；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
 
 ### Changed
 
@@ -14,7 +16,7 @@
 - **市场位次监控脚本入仓，12 个关键词的位次与下载数按日追加 CSV 基线（D250，`ddd6ada42`）**：只读抓 Marketplace 搜索与插件详情，单次取数失败记 ERR 行而不中断。
 - **插件页版面收口补记任务编号（D263，`a7d8063bb`）**：描述精简与两张二维码垂直对齐已随 `[2026.11.30-beta.1]` 落账为 T-PluginDescSlim / T-QrValign 两条，内容不重复。
 - **demo 锚点普查改按 PSI 取 wrapper 声明行，不再写死物理行号（D279，`c797fdb44`）**：断言由 3 行写死升级为全部声明行，文件头插空行让行号整体漂移后仍绿。
-- **ORM 覆盖矩阵补「标记口径」节，9 行 ✅ 降为 🟡（D307，`16ad4fd11`）**：✅ 只给真渲染，只留痕、只出面板警示的行不得记 ✅——此前「只 `note` 不解析」被当成已支持。
+- **ORM 覆盖矩阵补「标记口径」节，9 行 ✅ 降为 🟡（D307，`16ad4fd11`）**：✅ 只给真渲染，只出面板警示的行不得记 ✅——此前「只 `note` 不解析」被当成已支持。
 
 ### Fixed
 
@@ -22,9 +24,10 @@
 - **lambda 分组里再调工具类，分组不再变空（D316，`96afe12d2`）**：`and(n -> Tool.applyX(n, id))` 此前组内为空，现在 lambda 体内 helper 调用与主链同源展开。
 
 - **删除语句尾段的 `LIMIT` 不再整段丢掉（D287，`ef1c54e44` + `fc1f8d07d`）**：`last("LIMIT 10")` 与联表 DELETE 的合法 LIMIT 此前解析成功却被丢弃，预览给出无上限 DELETE。
-- **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
+- **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64，`fb8b3dd8f`）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
 - **SQL 补全小写前缀不再「No suggestions」（T-SqlCompletionCaseInsensitive，`4b9e4bbdd`）**：`se` / `na` 此前全丢——关键字候选表全大写、被平台匹配器二次筛掉；现在按大小写不敏感匹配。
-- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve）**：此前正文零列名候选；现按 `<resultMap>` 的 `type` 推主实体，跨文件 `ns.id`、`extends` 多跳与别名都认。
+- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve，`b425511b8` + `abfdf42ed`）**：此前正文零列名候选；现按 `<resultMap>` 的 `type` 推主实体，跨文件 `ns.id`、`extends` 多跳与别名都认。
+- **注解 SQL 补全不再把 SELECT 误杀（注解链，`35fe997a1`）**：此前注解补全链把 `SELECT` 当成命中前提致使其被吃掉，现在前缀以平台为准，注解 SQL 的 `SELECT` 照常补全。
 
 ## [2026.11.30-beta.1] - 2026-11-30
 
