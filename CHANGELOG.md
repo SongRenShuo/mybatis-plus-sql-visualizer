@@ -6,10 +6,14 @@
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（只在 `t-d272-paramlimit` 分支，未合入 `master`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
+## [2026.12.1-beta.2] - 2026-12-01
+
+> 本版 2 条用户可感修复的落账（上一内测版 `2026.12.1-beta.1` 之后的新增量，不是编号对账）——`T-EmbeddedNamingProbeGap`（依赖 jar 里的 `@Embedded` 值对象丢列名段前缀）、`T-StackFrameJumpAnchor`（调用栈弹层点依赖内的帧跳错位置）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见各自的开发计划册；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
+
 ### Fixed
 
-- **依赖 jar 里的 `@Embedded` 值对象不再丢列名段前缀（T-EmbeddedNamingProbeGap，`5d8345032` + `6f999e291`）**：实体有源码、值对象只在依赖 jar、工程用 component-path 隐式命名策略时，预览把 `move_tool_pallet_no` 产出成 `pallet_no`（用户读成「@Embedded 没被识别」）。根因＝命名策略探测在「实体有源码」档只扫该模块 `src/main/resources` 的 `application*`——代码式配置与 `bootstrap.yml` 判不出；现补「模块内源码词索引 + 模块内配置词索引」两路（仍不跨模块外溢）并把 `bootstrap*` 纳入配置白名单，嵌入列候选名口径对齐 Hibernate 物理命名策略。
-- **调用栈弹层点库类帧不再跳到无关位置（T-StackFrameJumpAnchor，`711b82911`）**：点 `SqlSessionTemplate#selectOne`（`:160`）、`SqlSessionTemplate$SqlSessionInterceptor#invoke`（`:425`）这类依赖内的帧时，此前把字节码行号当成反编译文本的行号喂进跳转——越界就夹到文件末行，没越界就落在无关代码上。现改为「方法优先于行号」：只有解析到源码且行号落在该方法区间内才按行跳，其余一律落到**方法声明**（与原生 Ctrl+B 的落点一致）。顺带修掉同出口的两处：MyBatis mapper 的代理帧（无行号）此前落到文件第一行，现落方法声明（`UserMapper` 未声明时落到父接口 `BaseMapper`）；类解析不到时给一条轻提示，不再点了没反应。
+- **依赖 jar 里的 `@Embedded` 值对象不再丢列名段前缀（T-EmbeddedNamingProbeGap，`5d8345032` + `6f999e291`）**：命名策略探测补齐模块档扫描面，嵌入列候选名对齐 Hibernate 命名策略；见[开发计划册](docs/开发计划/20261201-1755-T-EmbeddedNamingProbeGap-嵌入列丢段前缀与命名策略探测漏档-开发计划.md)。
+- **调用栈弹层点库类帧不再跳到无关位置（T-StackFrameJumpAnchor，`711b82911`）**：改为方法优先于行号，只有行号落在该方法区间内才按行跳，其余与代理帧一律落到方法声明；根因与读数见[开发计划册](docs/开发计划/20261201-1625-T-StackFrameJumpAnchor-调用栈弹层逐帧跳转落点校正-开发计划.md)。
 
 ## [2026.12.1-beta.1] - 2026-12-01
 
