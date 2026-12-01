@@ -35,9 +35,18 @@ object EmbeddedColumnNamingResolver {
      * 命名档判定结果（T-EmbeddedIdentify 诊断日志用）。
      *
      * @param naming 判定的命名约定
-     * @param source 来源标签：`explicit`（设置页显式指定）/ `probe-hit`（实体所在模块配置命中）/
-     *   `probe-hit-host`（实体模块判不出、查询宿主模块配置命中——实体在依赖 JAR/lib 模块、
-     *   命名策略配在宿主 App 的形态）/ `probe-miss`（探测未命中回落默认）/ `default-no-project`（无工程上下文）
+     * @param source 来源标签（排障时一眼定性「命中在哪条路上」，T-EmbeddedNamingProbeGap 补后两枚）：
+     *  - `explicit`——设置页显式指定；
+     *  - `probe-hit`——实体所在模块 `src/main/resources`（含 `META-INF/`）的命名配置白名单命中，
+     *    或**工程级档**（模块不可知 / 模块没有 `src/main/resources`）命中；
+     *  - `probe-hit-module-source`——实体所在模块**源码里**的代码式命名配置命中
+     *    （`props.put("hibernate.implicit_naming_strategy", ImplicitNamingStrategyComponentPathImpl.class)`）；
+     *  - `probe-hit-module-config`——实体所在模块**白名单之外**的配置文件命中（`bootstrap.yml`、
+     *    嵌套 `config/application.yml`、任意 properties 等）；
+     *  - `probe-hit-host`——实体模块判不出、查询宿主模块配置命中（实体在依赖 JAR/lib 模块、
+     *    命名策略配在宿主 App 的形态；宿主档走与模块档同一实现，来源标签只记「宿主」这一层）；
+     *  - `probe-miss`——探测未命中，回落默认无前缀；
+     *  - `default-no-project`——无工程上下文。
      */
     data class NamingResolution(val naming: EmbeddedColumnNaming, val source: String)
 
@@ -64,9 +73,12 @@ object EmbeddedColumnNamingResolver {
             // AUTO（或取值不认识）：探测工程配置，判不出按 NONE
             else -> {
                 if (project == null) return NamingResolution(EmbeddedColumnNaming.NONE, "default-no-project")
-                if (HibernateNamingConfigProbe.projectUsesComponentPath(project, anchor)) {
-                    NamingResolution(EmbeddedColumnNaming.COMPONENT_PATH, "probe-hit")
-                } else if (hostAnchor != null && hostAnchor.path != anchor?.path &&
+                // 实体所在模块档：命中来源标签由探针给出（resources / 源码 / 白名单外配置 三路可区分）
+                HibernateNamingConfigProbe.componentPathHitSource(project, anchor)?.let {
+                    return NamingResolution(EmbeddedColumnNaming.COMPONENT_PATH, it)
+                }
+                // 宿主级联档（W2）：与模块档共用同一实现，命中即继承其判定，标签只记「宿主」这一层
+                if (hostAnchor != null && hostAnchor.path != anchor?.path &&
                     HibernateNamingConfigProbe.projectUsesComponentPath(project, hostAnchor)
                 ) {
                     NamingResolution(EmbeddedColumnNaming.COMPONENT_PATH, "probe-hit-host")
