@@ -12,6 +12,13 @@ known to git`），一条断言都没跑到；此后 gate run 42352333430 复现
 或不是 head 的祖先）/ `SKIP（远端不可达）`——远端不可达时**必须**打这一行并以 0 退出，不许假装
 PASS（网络失败、超时、无输出、裸仓克隆失败都归这一态并点明是哪一步）。
 
+**第三条判据（2026-12-01 补，事故在档）**：可达**不等于**够新。`verifyDemoFixture`
+（`buildSrc/src/main/kotlin/mpv-testing.gradle.kts` 的 `val required = listOf(…)`）硬依赖若干 demo
+源码/目录；钉值若停在引入这些文件之前的提交，CI 会在「准备测试 demo」步之后的 `:verifyDemoFixture`
+上红，而本判据此前照样 PASS。故再加一条：用 `git ls-tree -r --name-only <钉值>` 拉出钉值下的全部
+路径，逐条核对 `required` 列表（目录按前缀匹配）——缺一个即 FAIL 并列出缺项。`required` 列表读不到
+（文件缺失/结构变了）时打 `SKIP（required 列表读不到）`，不假装 PASS。
+
 事实源与临时面：钉值读 `dev-support/test-demo/demo-revision.txt`，远端 URL 读 `setup-test-env.sh`
 的 `DEMO_REPO_URL=`（CI 走的正是这条）；祖先判定用 `--demo-repo` 指的本地克隆，否则把远端裸克隆进
 `tempfile.mkdtemp()`（只写临时目录、用完即删）。用法：`python -I
@@ -25,11 +32,13 @@ sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 PIN_FILE = os.path.join("dev-support", "test-demo", "demo-revision.txt")
 SETUP_SH = os.path.join("dev-support", "test-demo", "setup-test-env.sh")
+GRADLE_PLUGIN = os.path.join("buildSrc", "src", "main", "kotlin", "mpv-testing.gradle.kts")
 SHORT = re.compile(r"^[0-9a-fA-F]{7,40}$")
 MISSING_OBJ = ("Not a valid object", "Not a valid commit", "unknown revision", "bad object", "not our ref")
 VERDICT = {"PASS": (0, "PASS —— CI 能 checkout 到这个钉定值"),
            "SKIP": (0, "SKIP（远端不可达）—— 本判据本轮无读数，不算通过也不算违规"),
-           "FAIL": (1, "FAIL —— 钉定值不可达时 CI 一条断言都跑不到（7 条测试腿全红就是这条）")}
+           "FAIL": (1, "FAIL —— 钉定值不可达 / 或钉值缺必需夹具：前者 CI 一条断言都跑不到，"
+                        "后者五片全红在 :verifyDemoFixture（2026-12-01 事故）")}
 
 
 def run(args, timeout=60, cwd=None):
@@ -54,8 +63,46 @@ def remote_url(root, override):
     return m.group(1) if m else None
 
 
-def judge(url, pin, demo_repo=None, timeout=90):
-    """判钉值对远端 head 可达 → (状态, 读数)；状态 ∈ PASS / FAIL / SKIP。"""
+def required_paths(root):
+    """从 mpv-testing 插件里读 `val required = listOf(…)` 的路径清单；读不到 → None。"""
+    path = os.path.join(root, GRADLE_PLUGIN)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    m = re.search(r"val\s+required\s*=\s*listOf\s*\(", text)
+    if not m:
+        return None
+    depth, buf, i = 1, [], m.end()
+    while i < len(text) and depth:  # 配平括号取整段 listOf(...)
+        ch = text[i]
+        depth += 1 if ch == "(" else (-1 if ch == ")" else 0)
+        buf.append(ch)
+        i += 1
+    body = re.sub(r"//[^\n]*", "", "".join(buf))  # 去行注释，避免把注释里的路径当真
+    paths = re.findall(r'"([^"]+)"', body)
+    return paths or None
+
+
+def missing_at(store, pin, paths, timeout=60):
+    """钉值下缺哪些 required 路径（目录按前缀匹配）；返回缺失清单，全在则空列表。"""
+    rc, out, _ = run(["git", "-C", store, "ls-tree", "-r", "--name-only", pin], timeout=timeout)
+    if rc != 0:
+        return list(paths)  # 取不到树 → 全部按缺失处理（保守，不假装通过）
+    files = set(out.splitlines())
+    missing = []
+    for rel in paths:
+        if rel in files:
+            continue
+        prefix = rel.rstrip("/") + "/"
+        if any(f.startswith(prefix) for f in files):
+            continue
+        missing.append(rel)
+    return missing
+
+
+def judge(url, pin, demo_repo=None, timeout=90, required=None):
+    """判钉值对远端 head 可达 + 钉值含必需夹具 → (状态, 读数)；状态 ∈ PASS / FAIL / SKIP。"""
     rc, out, err = run(["git", "ls-remote", "--heads", url, "master"], timeout=timeout)
     if rc != 0 or not out:
         return "SKIP", f"远端不可达（ls-remote 退出 {rc}：{(err or '无输出')[:120]}）"
@@ -74,6 +121,12 @@ def judge(url, pin, demo_repo=None, timeout=90):
     try:
         rc, _, err = run(["git", "-C", store, "merge-base", "--is-ancestor", pin, head], timeout=30)
         if rc == 0:
+            if required:
+                miss = missing_at(store, pin, required)
+                if miss:
+                    return "FAIL", (f"钉值 {pin[:9]} 对远端 head {head[:9]} 可达，但缺 "
+                                    f"verifyDemoFixture 必需夹具 {len(miss)} 项："
+                                    + "；".join(miss[:3]) + ("…" if len(miss) > 3 else ""))
             return "PASS", f"钉值 {pin[:9]} 对远端 head {head[:9]} 可达"
         if any(k in err for k in MISSING_OBJ):
             return "FAIL", f"钉值 {pin[:9]} 在远端不可见（只存在于本地克隆/未推送的合并提交）"
@@ -96,8 +149,15 @@ def report(root, remote=None, pin=None, demo_repo=None):
     if not url:
         print("结论：[SKIP] 没读到 demo 远端 URL（setup-test-env.sh 无 DEMO_REPO_URL，可 --remote）")
         return 0
+    req = required_paths(root)
     print(f"钉值 {pin} / demo 远端 {url}")
-    state, msg = judge(url, pin, demo_repo)
+    if req is None:
+        print("  [SKIP] required 列表读不到（mpv-testing 插件里找不到 val required = listOf(…)）"
+              "—— 只验了可达性，没验夹具齐不齐")
+        state, msg = judge(url, pin, demo_repo)
+    else:
+        print(f"  必需夹具 {len(req)} 项（读自 {GRADLE_PLUGIN}）")
+        state, msg = judge(url, pin, demo_repo, required=req)
     print(f"  [{state}] {msg}\n结论：{VERDICT[state][1]}")
     return VERDICT[state][0]
 
@@ -129,6 +189,11 @@ def self_test():
         url = "file:///" + bare.replace("\\", "/")
 
         assert judge(url, first)[0] == "PASS", "钉值就是远端 head 必须 PASS"     # 正例
+        # 第三条判据：可达但缺必需夹具 → 恰红（2026-12-01 事故的形态）
+        assert judge(url, first, required=["a.txt"])[0] == "PASS", "钉值里有该文件应 PASS"
+        state, msg = judge(url, first, required=["a.txt", "later/b.txt"])
+        assert state == "FAIL", (state, msg)
+        print(f"  缺必需夹具 FAIL：{msg}")
         second = commit("b.txt", "B（未推送，模拟本地合入）")
         state, msg = judge(url, second)
         assert state == "FAIL", (state, msg)                                   # 恰红一条
