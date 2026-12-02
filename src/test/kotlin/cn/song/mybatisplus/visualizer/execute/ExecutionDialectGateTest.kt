@@ -287,8 +287,15 @@ class ExecutionDialectGateTest {
 
         assertTrue("selected-table EXPLAIN must use the captured dialect renderer",
             templates.contains("renderExplainStatement"))
+        // T-OracleLimitShape 第二步改判据（口径依据，非迁就实现）：本行原本钉的是字符串 `renderLimit`，
+        // 而计划册 §三-2 / §五-3 把分页渲染收敛成统一入口 `appendOrWrapLimit`，并**禁止**调用点自己拼
+        // 尾段——继续钉 `renderLimit` 会与本任务自己的静态守卫互相矛盾（一个要求别直接调、一个要求必须
+        // 出现），且「合规」反而变红。本行要守的不变式是「样例模板的分页必须走**捕获到的那个方言实例**的
+        // 渲染器，而不是手写 SQL 或全局默认方言」：`appendOrWrapLimit` 只存在于 `Dialect` 接口上、
+        // 尾段分支就是 `renderLimit(limit)`、包装分支也只读该实例的形态，故判据跟到新入口即等价。
+        // 捕获关系本身由下一行 `DialectRegistry.effective(project, sourceFile)` 独立钉住。
         assertTrue("selected-table sample must use the captured dialect renderer",
-            templates.contains("renderLimit"))
+            templates.contains("appendOrWrapLimit"))
         assertTrue("selected-table rendering must capture the action source/project dialect",
             templates.contains("DialectRegistry.effective(project, sourceFile)"))
         val templateExecuteBody = sourceSlice(

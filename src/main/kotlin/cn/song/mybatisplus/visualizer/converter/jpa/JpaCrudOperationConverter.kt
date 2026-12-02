@@ -17,6 +17,7 @@ import cn.song.mybatisplus.visualizer.psi.jpa.RepositoryBaseTypes
 import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.ParamHint
 import cn.song.mybatisplus.visualizer.sql.ParamQuote
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiClassType
@@ -227,7 +228,7 @@ object JpaCrudOperationConverter {
             val dialect = currentDialect(method.project)
             val idColumn = table.columns.firstOrNull { it.isId }
             val build = buildRepositoryMethod(
-                methodName, table, idColumn, emptyArray(), "", dialect, resolveVariables,
+                methodName, table, idColumn, emptyArray(), "", dialect, resolveVariables, method.project,
             ) ?: return@runCatching null
             previewOf(methodName, table, build)
         }.getOrNull()
@@ -334,7 +335,9 @@ object JpaCrudOperationConverter {
         val idColumn = table.columns.firstOrNull { it.isId }
         val args = call.argumentList.expressions
         val prefix = columnParamPrefix(call)
-        val build = buildRepositoryMethod(methodName, table, idColumn, args, prefix, dialect, resolveVariables)
+        val build = buildRepositoryMethod(
+            methodName, table, idColumn, args, prefix, dialect, resolveVariables, call.project,
+        )
             ?: return null
         return previewOf(methodName, table, build)
     }
@@ -348,6 +351,8 @@ object JpaCrudOperationConverter {
      *
      * @param args 实参数组；声明行入口传 emptyArray（静态不可得，一律 `?` 占位）
      * @param prefix 列参数前缀；声明行入口传空串
+     * @param limitShapeProject T-OracleLimitShape 第二步：`existsById` 的 `LIMIT 1` 在不同 Hibernate
+     *   大版本下形态不同（Oracle 5.x 要包成 ROWNUM 子查询），探测依据是本工程；null = 形态未知 → 现行为
      * @return 模板主体；方法名不在本线或缺少必要上下文时 null
      */
     private fun buildRepositoryMethod(
@@ -358,6 +363,7 @@ object JpaCrudOperationConverter {
         prefix: String,
         dialect: Dialect,
         resolveVariables: Boolean,
+        limitShapeProject: com.intellij.openapi.project.Project? = null,
     ): Build? = when (methodName) {
             "save" -> insertBuild(table, prefix, dialect).let {
                 it.copy(notes = it.notes + "save：isNew 判定——新实体 INSERT / 已存在 UPDATE（静态统一按 INSERT 呈现）")
@@ -402,8 +408,12 @@ object JpaCrudOperationConverter {
             "existsById" -> {
                 idColumn ?: return null
                 val (where, params) = idCondition(args.firstOrNull(), idColumn, null, resolveVariables, dialect)
+                // T-OracleLimitShape 第二步：分页走统一入口（Oracle 5.x/11g 会包成 ROWNUM 子查询）
+                val baseSql = "SELECT 1\nFROM ${dialect.quoteIfKeyword(table.tableName)}\nWHERE $where"
                 Build(
-                    sql = "SELECT 1\nFROM ${dialect.quoteIfKeyword(table.tableName)}\nWHERE $where\n${dialect.renderLimit(LimitClause(count = 1))}",
+                    sql = dialect.withResolvedLimitShape(limitShapeProject) {
+                        dialect.appendOrWrapLimit(baseSql, LimitClause(count = 1))
+                    },
                     params = params,
                     notes = listOf("existsById：命中即真语义（按当前方言只取首行，运行时语句以实际日志为准）"),
                 )

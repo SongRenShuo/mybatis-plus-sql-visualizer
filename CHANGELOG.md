@@ -12,6 +12,12 @@
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（只在 `t-d272-paramlimit` 分支，未合入 `master`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
+### Added
+
+- **Oracle 分页预览按 Hibernate 版本改出 ROWNUM 子查询（T-OracleLimitShape 第二步，`a6f51e580`）**：`FETCH FIRST` 只在 6.x + 12c 成立，5.x 与 ≤11g 包成 ROWNUM，探测不到维持原样；见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
+- **Oracle 分页预览补 Hibernate 版本边界提示（T-OracleLimitShape，`cb2ce590e`）**：5.x 一律 ROWNUM 包装、6.x+12c 才 `OFFSET…FETCH`，11g 及以前无 `FETCH`——只提示不改渲染，见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
+- **自定义 DAO 的分页实参进预览 SQL（T-CustomDaoPageArgs，`e01687258`）**：`findByQueryMaxNum(hql, …, 0, 10)` 此前给无上限 SELECT，现按方言出分页行；识别口径与不覆盖边界见[开发计划册](docs/开发计划/20261202-0830-T-CustomDaoPageArgs-自定义DAO分页实参未进预览-开发计划.md)。
+
 ## [2026.12.1-beta.2] - 2026-12-01
 
 > 本版 2 条用户可感修复的落账（上一内测版 `2026.12.1-beta.1` 之后的新增量，不是编号对账）——`T-EmbeddedNamingProbeGap`（依赖 jar 里的 `@Embedded` 值对象丢列名段前缀）、`T-StackFrameJumpAnchor`（调用栈弹层点依赖内的帧跳错位置）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见各自的开发计划册；自查读数：`python -I dev-support/check-changelog-entry-length.py`。

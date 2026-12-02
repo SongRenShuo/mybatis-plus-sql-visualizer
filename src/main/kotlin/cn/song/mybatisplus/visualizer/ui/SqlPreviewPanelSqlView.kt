@@ -251,7 +251,13 @@ internal fun SqlPreviewPanel.fillRuntimeSlots(sql: String): String {
  */
 
 internal fun SqlPreviewPanel.withPaginationLimitLine(baseSql: String): String =
-    appendPaginationLimitLine(baseSql, current?.paginationLimitLine)
+    appendPaginationLimit(
+        baseSql,
+        current?.paginationLimitClause,
+        current?.paginationLimitLine,
+        current?.effectiveDialect,
+        project,
+    )
 
 
 internal fun SqlPreviewPanel.renderSql() {        // T-WSC-01：写安全自愈闸——renderSql 是面板全部文档写入的唯一上游（showSql 三条分支

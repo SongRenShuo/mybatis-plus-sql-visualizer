@@ -405,13 +405,14 @@ internal object ProjectDialectEvidence {
      * 传了 [module] 时**只收该模块的文件**（多模块各自连不同库时互不干扰）。
      * 读失败的文件静默跳过（推断是可选能力，不得影响预览主链）。
      */
-    private fun readProjectTexts(
+    internal fun readProjectTexts(
         project: Project,
         module: Module?,
         maxFiles: Int,
         accept: (VirtualFile) -> Boolean,
         byName: List<String>,
         byExtensions: List<String>,
+        maxTextChars: Int = MAX_TEXT_CHARS,
     ): List<ConfigFile> = ReadAction.compute<List<ConfigFile>, Throwable> {
         if (project.isDisposed) return@compute emptyList()
         val scope = GlobalSearchScope.projectScope(project)
@@ -432,7 +433,7 @@ internal object ProjectDialectEvidence {
             .take(maxFiles)
             .mapNotNull { file ->
                 runCatching {
-                    if (file.length > MAX_TEXT_CHARS) return@runCatching null
+                    if (file.length > maxTextChars) return@runCatching null
                     ConfigFile(file.name, VfsUtilCore.loadText(file))
                 }.getOrNull()
             }

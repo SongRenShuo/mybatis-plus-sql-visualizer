@@ -92,4 +92,13 @@
 
 ## 七、实施记录
 
-（待实施后回填：提交哈希、定向读数、反向验证逐条读数、真机预览截图读数、CHANGELOG 条目）
+- **提交**：`e01687258`（feat(jpa) 代码 + 用例）；落账与索引回填见其后 `docs(changelog)` 一笔。分支 `t-custom-dao-page-args`（从 `e6f4a6af2` 起），**未合流、未 push**。
+- **实施形态**（相对 §二 的落点）：分页模型挂在 `CustomDaoHqlInfo.limit` / `limitParamNames`（`CustomDaoHqlLocator.resolvePageLimit`，`limit` 默认 null → 既有调用方零变化）；渲染接在 `SqlPreviewService.previewCustomDaoHql` 的 HQL 分支，走 `Dialect.renderLimit`，未新增方言分支。SQL Server 的 `OFFSET…FETCH` 按既有 `limitRequiresOrderBy` 约定，在转换产物无顶层 ORDER BY 时补 `ORDER BY (SELECT NULL)`（与 `SqlGenerator` 同口径；计划册 §二 未点名这一步，属实现期按既有方言约定补的必需项，已在此登记）。
+- **定向读数**：`CustomDaoPageArgsTest` **9/0/0/0**（skipped 0；Light 桶 `BasePlatformTestCase` + 同文件 `interface CommonDao` 让 `resolveMethod` 可解析，未用 Heavy——冷沙箱 Heavy 会卡在 `waitUntilIndexesAreReady`）。覆盖：`(0,10)` 三方言（MySQL/H2 `LIMIT 10`、SQL Server `OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY` + 补 `ORDER BY (SELECT NULL)`、Oracle `FETCH FIRST 10 ROWS ONLY`）、`(10,10)` offset 形态（MySQL `LIMIT 10, 10` / Oracle·SS `OFFSET 10 ROWS…`，且已有 ORDER BY 时不补中性排序）、变量实参两 `?` + 参数行 `[status, start, max]`（`?` 数==参数行条目数）、`max<=0` 无分页段、`findByQuery` 逐字不回归、查询内已含 `limit` 不重复追加。
+- **约定守卫**：`Junit3SemanticsGuardTest` 5/0/0/0、`BannedApiSourceScanTest` 15/0/0/0、`OrmNamingStrategyDomainGuardTest` 3/0/0/0、`GuardSelfTestCoverageMetaGuardTest` 8/0/0/0；`compileKotlin`/`compileTestKotlin` BUILD SUCCESSFUL。全量 `testShards`/`verifyGate` 未在本地跑（交 CI）。
+- **反向验证（先红后绿，逐条）**：
+  - ① 摘掉「分页实参 → LimitClause」接线（`limitApplied` 恒 false）→ **9 例 6 红 3 绿**：红＝`(0,10)` 三方言三例 + `(10,10)` 两例 + 变量实参一例；绿＝`max<=0`、`findByQuery` 逐字、查询内已含 limit。
+  - ② 形参识别恒返回 null（`resolvePageLimit` 直接 noPaging）→ **同样 9 例 6 红 3 绿**，红绿集合与 ① 完全一致。
+  - **对 §五-2 的偏离（事实读数）**：§五-2 写「① 字面量两条恰红；② 再恰红两条」。实测两条探针红的是同一组 6 例——因为「形参识别」是「渲染接线」的上游，② 的失效集合天然是 ① 的超集，二者不是互斥分档，按字面凑不出「2 + 2」。按「恰红」的实质判据（只红分页断言、**非分页断言零波及**）两条都成立；读数以此为准，不为了对齐文案而改断言口径或拆假档。两处探针均已还原，还原后 9/0/0/0 复绿。
+- **边界/遗留**：① 旧版 Oracle（≤11g）Hibernate 会把 `setFirstResult/setMaxResults` 改写成 `ROWNUM` 子查询，而 `renderLimit` 给的是 `FETCH FIRST`——按 §三 第一条登记，验收时按真库方言核对一次，不在本任务扩面；② `max<=0` 按「不设」处理（§三 第二条），真机 `setMaxResults(0)` 返回 0 行属已知差异；③ 非「末两位」且参数名不规范的自定义签名不改写（fail-open）；④ **真机 demo（`jpa-jar-model-demo` 两条方法 H2 `LIMIT 10`）未做**——本工作树只跑非 GUI 定向，真机预览截图读数留待合流后的 GUI 验收批次。
+

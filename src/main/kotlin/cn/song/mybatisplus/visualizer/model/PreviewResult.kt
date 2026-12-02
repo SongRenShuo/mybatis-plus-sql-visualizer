@@ -133,6 +133,18 @@ data class PreviewResult(
      * 仅供面板重渲染路径复用。null = 无分页 LIMIT（未分页 / count·exists 消费 / 已含手写 LIMIT / 开关关闭）。
      */
     val paginationLimitLine: String? = null,
+    /**
+     * T-OracleLimitShape 第二步（D-5）：分页**模型**——面板重渲染时用它与当前方言重新渲染分页形态。
+     *
+     * 为什么不能只靠 [paginationLimitLine]：Oracle 5.x / 已知 ≤11g 的 ROWNUM 形态是**整条语句包装**
+     * （`SELECT * FROM ( … ) WHERE ROWNUM <= n`），没有「一行尾段」可以带回来。故模型级重渲染
+     * （XmlPreviewModel.renderSql / SqlGenerator 重建）后由面板用本字段 + 当前方言经
+     * [cn.song.mybatisplus.visualizer.sql.Dialect.appendOrWrapLimit] 重新包装。
+     *
+     * 尾段形态同样填本字段（面板优先用它，产物与 [paginationLimitLine] 逐字一致——同一个
+     * `LimitClause` + 同一方言的渲染结果）；null = 未分页 / 已含手写 LIMIT / 开关关闭。
+     */
+    val paginationLimitClause: cn.song.mybatisplus.visualizer.model.LimitClause? = null,
     /** 分页后处理新增占位的来源序列；与原 SQL 的位置映射分开保存，重渲染不得按名称去重。 */
     val paginationParamSources: List<String> = emptyList(),
     /**
@@ -259,6 +271,16 @@ data class PreviewResult(
     val missingFragmentIds: List<String> = emptyList(),
 ) {
     val effectiveDialect: Dialect? get() = previewModel?.dialect ?: batchModel?.dialect ?: renderedDialect
+
+    /**
+     * 本次预览是否带**分页后处理**（尾段行 [paginationLimitLine] 或包装模型 [paginationLimitClause] 任一非空）。
+     *
+     * 面板两处判据（`DialectGateRenderDialect.isDialectNeutralCarrier` 的载体判定、目标方言重渲染闸门）
+     * 用的是「有没有分页后处理」这一事实，与「形态是尾段还是包装」无关——T-OracleLimitShape 第二步起
+     * 包装形态没有尾段行，故收敛到本属性，别在调用点各自拼 `!= null`。
+     */
+    val hasPaginationLimit: Boolean
+        get() = paginationLimitLine != null || paginationLimitClause != null
 }
 
 /**
