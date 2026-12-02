@@ -182,6 +182,26 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         )
     }
 
+    @Test
+    fun 规则六_导航元素必须在后台预热_否则EDT访问索引() {
+        val masked = targetSource()
+        val body = functionBodyRange(masked, RESOLVE_UNDER_READ_FUNCTION)
+        assertTrue(
+            "$TARGET_FILE 的 $RESOLVE_UNDER_READ_FUNCTION 函数体定位失败——函数改名后本守卫须同步跟进",
+            body != null,
+        )
+        val bodyText = masked.substring(body!!.first, body.last + 1)
+        assertTrue(
+            "$RESOLVE_UNDER_READ_FUNCTION 没有预热 navigationElement（应调 $WARM_FUNCTION）。" +
+                "navigate() 内部的 EditSourceUtil.canNavigate 会取 getNavigationElement()，" +
+                "对 jar 内 .class 那一步要查 source mirror → 加载源码 stub → 索引访问；" +
+                "EDT 上做这件事会被 SlowOperations 判红并记「Plugin to blame: MyBatis SQL Visualizer」" +
+                "（2026-12-02 10:51 用户沙盒实测，栈顶 FileBasedIndexImpl.ensureUpToDate）。" +
+                "在后台读动作里先取一次可把结果写进 PsiDependentCache，EDT 侧命中缓存即不再碰索引",
+            WARM_FUNCTION in bodyText,
+        )
+    }
+
     // ------------------------------------------------------------------
     // 判定内核自证（合成源码直接喂判定函数）
     // ------------------------------------------------------------------
@@ -386,5 +406,11 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         private const val RESOLVE_TOKEN = "resolveFrameTarget("
         private const val NB_TOKEN = "ReadAction.nonBlocking"
         private const val FINISH_TOKEN = "finishOnUiThread"
+
+        /** 规则六：后台预热导航元素的唯一出口（EDT 侧靠它的缓存避开索引访问）。 */
+        private const val WARM_FUNCTION = "warmNavigationElement"
+
+        /** 规则六的被检函数：预热发生在解析本体里（后台读动作内）。 */
+        private const val RESOLVE_UNDER_READ_FUNCTION = "resolveFrameTargetUnderRead"
     }
 }

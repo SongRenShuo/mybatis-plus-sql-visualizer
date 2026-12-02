@@ -19,6 +19,7 @@ import com.intellij.pom.Navigatable
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiMethod
@@ -129,6 +130,17 @@ internal class FrameJumpTarget(
     val lineCount: Int,
     val methodRange: IntRange?,
     val classLine: Int,
+    /**
+     * **后台预热好的**导航元素（T-FrameJumpSlowOp）。
+     *
+     * `navigate()` 内部的 `EditSourceUtil.canNavigate` 会取 `getNavigationElement()`；对 jar 内
+     * `.class` 那一步要查 source mirror（`ClsClassImpl.getSourceMirrorClass` →
+     * `PsiJavaFileBaseImpl.getClasses` → 加载源码文件 stub → `FileBasedIndexImpl.ensureUpToDate`）。
+     * 在 EDT 上做这件事会被 `SlowOperations` 判红并记 `Plugin to blame: MyBatis SQL Visualizer`
+     * （2026-12-02 10:51 用户沙盒实测）。而 `getNavigationElement` 走 `PsiDependentCache`——
+     * 在**后台读动作**里先取一次就把结果缓存住，EDT 侧再取直接命中缓存，不再碰索引。
+     */
+    val navigationElement: Navigatable? = null,
     /** debug 读数里的 `target=`：源文件路径优先，库类退全限定类名。 */
     val label: String,
 )
@@ -196,8 +208,22 @@ private fun resolveFrameTargetUnderRead(project: Project, frame: StackFrameEntry
             else -> methodLineRange(document, psiMethod) ?: UNKNOWN_METHOD_RANGE
         },
         classLine = document?.let { it.getLineNumber(psiClass.textRange.startOffset) + 1 } ?: CLASS_LINE_RESOLVED,
+        navigationElement = warmNavigationElement(psiMethod) ?: warmNavigationElement(psiClass),
         label = file?.virtualFile?.path ?: psiClass.qualifiedName ?: frame.fqcn,
     )
+}
+
+/**
+ * 后台预热导航元素（T-FrameJumpSlowOp）：**必须在本函数所处的后台读动作里调用**。
+ *
+ * 取一次 `navigationElement` 就会把编译类的 source-mirror 结果写进 `PsiDependentCache`
+ * （那一步会加载源码文件 stub、访问索引——在后台合法）；EDT 侧 `navigate()` 再取时命中缓存，
+ * 不再触发 `SlowOperations` 的「EDT 上访问索引」判红。
+ */
+private fun warmNavigationElement(element: PsiElement?): Navigatable? {
+    if (element == null) return null
+    val navigation = element.navigationElement ?: element
+    return navigation as? Navigatable
 }
 
 private fun unresolvedTarget(frame: StackFrameEntry): FrameJumpTarget = FrameJumpTarget(
@@ -208,6 +234,7 @@ private fun unresolvedTarget(frame: StackFrameEntry): FrameJumpTarget = FrameJum
     lineCount = 0,
     methodRange = null,
     classLine = CLASS_LINE_UNRESOLVED,
+    navigationElement = null,
     label = frame.fqcn,
 )
 
@@ -394,15 +421,21 @@ private fun executeFrameJump(proj: Project, plan: FrameJumpPlan) {
         is FrameAnchor.AtLine -> {
             val vf = target.virtualFile
             if (vf != null) OpenFileDescriptor(proj, vf, anchor.line0, 0).navigate(true)
-            else navigatePsiUnderWriteIntent(target.psiClass)
+            else navigatePsiUnderWriteIntent(target.navigationElement ?: target.psiClass)
         }
         is FrameAnchor.AtMethod -> {
-            // 分开写而不是 `psiMethod ?: psiClass`：两者都是 Navigatable 子接口，但 elvis 的
-            // 公共父类型只会落到 PsiElement（它不继承 Navigatable），编译期解不出 navigate
-            val method = target.psiMethod
-            if (method != null) navigatePsiUnderWriteIntent(method) else navigatePsiUnderWriteIntent(target.psiClass)
+            // 优先用后台预热好的导航元素：它的 navigationElement 已在后台算过，EDT 侧命中缓存，
+            // 不会在 navigate 里再去查 source mirror 的索引（T-FrameJumpSlowOp）。
+            // 预热缺席时退回原始 PSI 元素；两者都是 Navigatable 子接口，elvis 的公共父类型会落到
+            // PsiElement（不继承 Navigatable），故这里显式分三档。
+            val warmed = target.navigationElement
+            when {
+                warmed != null -> navigatePsiUnderWriteIntent(warmed)
+                target.psiMethod != null -> navigatePsiUnderWriteIntent(target.psiMethod)
+                else -> navigatePsiUnderWriteIntent(target.psiClass)
+            }
         }
-        is FrameAnchor.AtClass -> navigatePsiUnderWriteIntent(target.psiClass)
+        is FrameAnchor.AtClass -> navigatePsiUnderWriteIntent(target.navigationElement ?: target.psiClass)
         is FrameAnchor.Unresolved -> Unit
     }
 }
