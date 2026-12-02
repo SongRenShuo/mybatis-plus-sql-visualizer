@@ -27,6 +27,12 @@ import com.intellij.util.ProcessingContext
  * 背景：M27 将源码 SQL 补全接入 Java Mapper 接口——@Select/@Insert/@Update/@Delete 的 value
  * 字符串（含数组元素 / `+` 拼接 / `<script>` 动态标签前缀）内部 Ctrl+Space 补全关键字 / 表名 /
  * 列名 / 别名前缀列 / `#{}` 参数名，与 M16 预览编辑器补全（[SqlCompletionContributor]）并列。
+ * **在 IDEA Ultimate 上本类通常不执行**（2026-12-01 真机取证）：平台的 Database Tools 会把 `@Select` 字符串
+ * 注入成 SQL，光标处语言随之为 `SQL`，于是注册在 `JAVA` 上的本贡献器**不被咨询**；那个位置弹出的是平台自己的
+ * SQL 补全（候选带数据库函数元数据，如 `session_user`、`varchar` 尾缀）。这不是缺陷也不是冲突——同一位只有
+ * 平台产候选，没有重复项；要验本类的能力须在**平台未注入**的环境（Community 版 / 关掉注入）。详见
+ * `docs/memory-archive/pitfalls/pitfall-annotation-sql-completion-shadowed-by-platform.md`。
+ *
  * 补全逻辑（候选生成）复用共享契约 [SourceSqlCompleter]，本类只做**守卫 + 文本提取 + 上下文解析**。
  *
  * **守卫决策（O(1) 语法判定，全部命中才继续；任何一道不通过 → return，不产任何项）**：
@@ -49,7 +55,9 @@ import com.intellij.util.ProcessingContext
  * **补全**：`XmlSqlCompletionContextResolver.resolveAnnotation(project, method)` →
  * `SourceSqlCompleter.sqlCompletions(text, offset, context)`；offset = caret 相对字面量起点
  * （clamp 0..text.length——求值文本与字面量原文长度差异的防御，子句判定对前缀宽容）；
- * 结果经 `result.prefixMatcher.prefixMatches` 过滤后 addElement。
+ * 结果经 `result.prefixMatcher.prefixMatches` 过滤后 addElement；**SQL 文本分支例外**——候选词表
+ * 全大写而平台匹配器区分大小写，故该分支把结果集切到不区分大小写（[SqlCompletionResultSets]），
+ * 过滤权唯一收归平台。
  * 上下文解析/候选生成任一环节异常 → runCatching 降级空上下文（关键字补全不阻塞）。
  *
  * 注册（plugin.xml `<completion.contributor>`）由主控统一完成；本类实现 [DumbAware]——
@@ -114,15 +122,22 @@ class AnnotationSqlCompletionContributor : CompletionContributor(), DumbAware {
                         else -> {
                             // <script>/XML 标签等长剥离（偏移量 1:1，offset 无需换算）
                             val text = stripXmlTags(raw)
-                            // T-XmlCmpl3 二段：过滤按任一 lookup string（附加串 `别名.列名`
-                            // 命中已敲的 `o.user_i`，插入用主串裸列名——防别名重复）
-                            runCatching { SourceSqlCompleter.sqlCompletions(text, caretInRaw, sourceContext) }
-                                .getOrElse { emptyList() }
-                                .forEach { item ->
-                                    if (item.allLookupStrings.any { prefix.prefixMatches(it) }) {
-                                        result.addElement(item)
-                                    }
-                                }
+                            // 大小写口径与 XML 侧同源（T-SqlCompletionCaseInsensitive）：SQL 候选词表
+                            // 全大写而平台匹配器区分大小写 → 整条 SQL 文本分支切不区分大小写结果集，
+                            // 过滤权唯一收归平台那一道筛（见 SqlCompletionResultSets 的平台源码出处）。
+                            // 过滤按任一 lookup string（附加串 `别名.列名` 命中已敲的 `o.user_i`，插入用
+                            // 主串裸列名——防别名重复）：平台的 prefixMatcher.prefixMatches(LookupElement)
+                            // 本就是「任一 lookup string 命中即放行」，语义不变。
+                            val sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result)
+                            // 前缀以平台算好的为准：注解字符串的 `offset` 只能按源码位置近似（含引号与转义），
+                            // 在其上重新正则匹配会得空串，进而触发「无前缀时过滤已出现关键字」，把 SELECT 剔掉。
+                            runCatching {
+                                SourceSqlCompleter.sqlCompletions(
+                                    text, caretInRaw, sourceContext,
+                                    typedPrefixOverride = prefix.prefix,
+                                )
+                            }.getOrElse { emptyList() }
+                                .forEach { item -> sqlResult.addElement(item) }
                         }
                     }
                 }

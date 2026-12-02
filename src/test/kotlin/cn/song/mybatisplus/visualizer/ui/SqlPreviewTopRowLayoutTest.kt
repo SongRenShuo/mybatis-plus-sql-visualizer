@@ -175,8 +175,10 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                 assertFalse("低频按钮 $key($folded) 不应直显", folded in directTexts)
             }
             assertEquals(
-                "「更多」菜单应恰为 回滚 SQL/导入参数/差异对比/分享/导出可移植 SQL/导出回放脚本/复制为 AI 上下文/复制为 AI 上下文（含表列名）/DML 影响面 九项且顺序稳定" +
-                    "（T-UiCoord F1 起回滚 SQL 居首；O-91 增导出可移植 SQL；R36 增导出回放脚本；R37 增复制为 AI 上下文；T-AiContextLegibility 增含表列名出口；R42 增 DML 影响面）",
+                "「更多」菜单应恰为 回滚 SQL/换源/导入参数/差异对比/分享/导出可移植 SQL/导出回放脚本/复制为 AI 上下文/复制为 AI 上下文（含表列名）/DML 影响面/查看计划树 十一项且顺序稳定" +
+                    "（T-UiCoord F1 起回滚 SQL 居首；O-91 增导出可移植 SQL；R36 增导出回放脚本；R37 增复制为 AI 上下文；T-AiContextLegibility 增含表列名出口；R42 增 DML 影响面；" +
+                    "T-DialectGatePassDeadChain 增换源常驻；D310 查看计划树移入更多并追加末位。" +
+                    "数错沿革：D310 之前的 message 曾把「换源」漏数（写「九项」而列表实为 10 个），D310 加末位又顺延写成「十项」；现按 GUI 实测逐项核对为十一项）",
                 listOf(
                     MpSqlVisualizerBundle.message("panel.rollbackSql"),
                     // T-DialectGatePassDeadChain：换源入口常驻（执行失败后状态行蓝字会被错误行顶掉）
@@ -189,13 +191,75 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                     MpSqlVisualizerBundle.message("panel.aiContext"),
                     MpSqlVisualizerBundle.message("panel.aiContext.identifiers"),
                     MpSqlVisualizerBundle.message("panel.dmlImpact"),
+                    // D310（2026-11-30）：D273 的直显按钮移入此处，追加在末位（既有十项顺序零扰动）
+                    MpSqlVisualizerBundle.message("panel.explain.planTree"),
                 ),
                 panel.moreActionsForTest(),
             )
+            // D310：归位断言——主按钮行不再有它，「更多」菜单里有它（上面十一项断言已覆盖后者，
+            // 这里显式再钉一次：任一方向被静默回退都会红）。
+            val planTreeText = MpSqlVisualizerBundle.message("panel.explain.planTree")
+            assertFalse("主按钮行不应再直显「查看计划树」（D310 已移入「更多」）", planTreeText in directTexts)
+            assertTrue("「更多」菜单应含「查看计划树」（D310）", planTreeText in panel.moreActionsForTest())
         } finally {
             panel.clear()
             panel.dispose()
         }
+    }
+
+    /**
+     * D310（2026-11-30）红线守位：点「更多」里的「查看计划树」**不得写任何设置项**。
+     *
+     * 这是 D273 红线的面板层断言——r47 册实施记录里记着「未做面板层『点击不写配置』断言」，
+     * 入口从按钮搬进菜单时补上（否则红线只活在文档里）。动作体仍是
+     * `explainSql(forceStructured = true)`，`decide()` 只跳过开关档、绝不写
+     * `explainStructuredRender`。
+     *
+     * 构造：绑定一个 MySQL 目标数据源 + 声明 Database 插件可用，而预览 SQL 里仍有未回填 `?`
+     * → `decide()` 落在 `DirectFallback(UNFILLED_PARAMS)`（不执行、不弹源选择器），这是链上
+     * 最安静的一支；断言无论走哪一支，配置项都没被写成 true。弹层用动作体直调，不弹真实菜单。
+     */
+    fun test更多菜单查看计划树_点击不写结构化渲染配置() {
+        val panel = newPanel()
+        val settings = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state
+        val previous = settings.explainStructuredRender
+        try {
+            settings.explainStructuredRender = false
+            explainBoundDsForTest = { MySqlTarget() }
+            explainDatabaseAvailableForTest = { true }
+            // 兜底：万一落到「无数据源/无插件」分支去开错误对话框，吞掉（本用例不验对话框）
+            explainDialogSinkForTest = { }
+            val action = panel.moreActions()
+                .firstOrNull { it.first == MpSqlVisualizerBundle.message("panel.explain.planTree") }
+                ?.second
+            assertNotNull("「更多」菜单必须含「查看计划树」动作", action)
+            val generationBefore = panel.explainStructuredGeneration
+            action!!.invoke()
+            waitForEdt()
+            // 非空绿：代际只在真进入 EXPLAIN 提交链时递增（早退分支不增）——用它证明本用例
+            // 真的跑到了 decide/回退那一侧，而不是在「没有 SQL 文本」这类前置早退处空过。
+            assertTrue(
+                "动作必须真的进入 EXPLAIN 提交链（explainStructuredGeneration 应递增，实际 $generationBefore → ${panel.explainStructuredGeneration}）",
+                panel.explainStructuredGeneration > generationBefore,
+            )
+            assertFalse(
+                "点「查看计划树」不得把 explainStructuredRender 写成 true（D273 红线：不写任何设置项）",
+                settings.explainStructuredRender,
+            )
+        } finally {
+            explainBoundDsForTest = null
+            explainDatabaseAvailableForTest = null
+            explainDialogSinkForTest = null
+            settings.explainStructuredRender = previous
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /** D310 红线用例的绑定目标：URL 认得出 MySQL，避免落到「目标方言未知」的阻断分支。 */
+    class MySqlTarget {
+        @Suppress("unused")
+        fun getUrl(): String = "jdbc:mysql://localhost:3306/demo"
     }
 
     fun test警示时复制错误按钮直显不折叠() {
@@ -207,6 +271,109 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
             assertNotNull("警示在场应有复制错误按钮", errorCopy)
             assertTrue("复制错误按钮应可见", errorCopy!!.isVisible)
             assertEquals("复制错误按钮应直挂工具栏（永不折叠）", panel.toolbarForTest(), errorCopy.parent)
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // D309：perfWarnings 纳入「复制错误信息」可复制面
+    // ------------------------------------------------------------------
+
+    /** 第 9 步靶子形态：perf 行原文（与 PerfRulesBatch4.DialectQuoteMismatchRule 同一参数形态）。 */
+    private fun dialectQuotePerfWarning() = PerfWarning(
+        "dialect_quote_mismatch",
+        PerfSeverity.WARN,
+        "perf.dialect_quote_mismatch_ansi_quotes",
+        listOf("\"", "MySQL", "`"),
+    )
+
+    private fun dialectQuotePerfText(): String =
+        "⚠ " + MpSqlVisualizerBundle.message("perf.dialect_quote_mismatch_ansi_quotes", "\"", "MySQL", "`")
+
+    fun test只有警示时复制内容为警示全文() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(makeResult(warning = "boom 解析失败"))
+            waitForEdt()
+            assertTrue("只有警示时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertTrue("只有警示时复制应返回 true", panel.copyError())
+            assertEquals("复制内容应为警示全文（无 perf 时不得掺入分段）", "boom 解析失败", clipboard.text())
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test只有性能建议时复制错误按钮可见且复制原文() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            // 第 9 步形态：warning 为空、只有 perfWarnings
+            panel.showResult(makeResult(perfWarnings = listOf(dialectQuotePerfWarning())))
+            waitForEdt()
+            val errorCopy = panel.errorCopyButtonForTest()
+            assertNotNull("性能建议在场也应有复制按钮", errorCopy)
+            assertTrue("只有性能建议时按钮必须可见（D309 核心缺口）", errorCopy!!.isVisible)
+            assertTrue("只有性能建议时复制应返回 true", panel.copyError())
+            assertEquals(
+                "复制内容必须含屏幕上那条 perf 原文（与 perf 行同源：前缀 + 本地化文案）",
+                dialectQuotePerfText(),
+                clipboard.text(),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test警示与性能建议皆空时复制按钮隐藏且不复制() {
+        // T-ClipboardIso：内存剪贴板 + 哨兵，验证「不动剪贴板」
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val sentinel = "__d309_sentinel__"
+        clipboard.seedText(sentinel)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(makeResult())
+            waitForEdt()
+            assertFalse("两者皆空时按钮应隐藏", panel.errorCopyButtonForTest()!!.isVisible)
+            assertFalse("两者皆空时复制应返回 false", panel.copyError())
+            assertEquals("返回 false 时不得动剪贴板", sentinel, clipboard.text())
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    fun test警示与性能建议并存时复制内容含两段且警示在前() {
+        // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(
+                makeResult(
+                    warning = "boom 解析失败",
+                    perfWarnings = listOf(
+                        dialectQuotePerfWarning(),
+                        PerfWarning("order_by_without_limit", PerfSeverity.WARN, "perf.order_by_without_limit"),
+                    ),
+                ),
+            )
+            waitForEdt()
+            assertTrue("两者并存时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertTrue("两者并存时复制应返回 true", panel.copyError())
+            val copied = clipboard.text().orEmpty()
+            val warningIndex = copied.indexOf("boom 解析失败")
+            val perf1Index = copied.indexOf(dialectQuotePerfText())
+            val perf2Index = copied.indexOf("⚠ " + MpSqlVisualizerBundle.message("perf.order_by_without_limit"))
+            assertTrue("复制内容应含警示全文：$copied", warningIndex >= 0)
+            assertTrue("复制内容应含第一条 perf 原文：$copied", perf1Index >= 0)
+            assertTrue("复制内容应含第二条 perf 原文：$copied", perf2Index >= 0)
+            assertTrue("警示应排在性能建议之前：$copied", warningIndex < perf1Index && perf1Index < perf2Index)
         } finally {
             panel.clear()
             panel.dispose()

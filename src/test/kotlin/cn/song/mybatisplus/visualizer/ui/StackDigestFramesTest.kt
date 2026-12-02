@@ -263,4 +263,41 @@ class StackDigestFramesTest {
         assertEquals(allInternal, StackDigestFrames.projectExcerpt(allInternal))
         assertEquals("", StackDigestFrames.projectExcerpt(""))
     }
+
+    /**
+     * T-StackFrameJumpAnchor S3：摘要段 → 落点档的端到端纯函数链（解析 → 决策）。
+     *
+     * `$Proxy` 反解后行号段本就缺席（代理帧行号恒 -1），`decodeForDisplay` 只换类名不造行号——
+     * 这一条把「摘要里没有行号」与「不得喂行号」钉在一起。
+     */
+    @Test
+    fun test代理帧反解后无行号段_落方法声明() {
+        val frame = StackDigestFrames.parseSegment("cn.song.mybatisplusdemo.mapper.UserMapper#selectById")
+        assertEquals(0, frame?.line)
+        val anchor = decideFrameAnchor(
+            hasSource = true,
+            line = frame!!.line,
+            lineCount = 100,
+            methodRange = 3..9,
+            classLine = 1,
+        )
+        assertEquals(FrameAnchor.AtMethod(JumpReason.METHOD_START), anchor)
+    }
+
+    /** 库类帧的字节码行号越界（`invoke:425` 远大于反编译文本行数）⇒ 落方法声明，不得夹到末行。 */
+    @Test
+    fun test库类越界行号段_落方法声明() {
+        val frame = StackDigestFrames.parseSegment(
+            "org.mybatis.spring.SqlSessionTemplate\$SqlSessionInterceptor#invoke:425",
+        )
+        assertEquals(425, frame?.line)
+        val anchor = decideFrameAnchor(
+            hasSource = false,
+            line = frame!!.line,
+            lineCount = 0,
+            methodRange = UNKNOWN_METHOD_RANGE,
+            classLine = CLASS_LINE_RESOLVED,
+        )
+        assertEquals(FrameAnchor.AtMethod(JumpReason.METHOD_START), anchor)
+    }
 }

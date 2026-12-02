@@ -71,6 +71,13 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
     // T-MergeFollowup-01：master T-PreviewTopOverlap 重构按钮行时把 dev 的 add 行删掉而注释残留，
     // explainSql() 全树零调用（合并语义丢失无冲突标记实锤）——补回，保持内联高频位（对齐 M37M38 文档 §2.3）。
     add(smallButton(MpSqlVisualizerBundle.message("panel.explain")) { explainSql() })
+    // D310（2026-11-30，用户原话「这个查看计划树按钮 移动到更多应该更合适吧」）：原 D273 的
+    // 「查看计划树」按钮已从本行移入「更多」折叠菜单（见 moreActions() 末项）。搬走的理由与
+    // D273 当初的定位一致：它与紧邻的「执行计划」是一对——后者走当前开关状态（高频、主路径），
+    // 前者是「这次换个看法」（低频、旁路），两者并排要用户在一排按钮里辨差别，正是按钮行拥挤的
+    // 来源。动作体一字未改（仍是 explainSql(forceStructured = true)），D273 红线不变。
+    // 相应地 updatePlanTreeButtonVisibility() 与 planTreeButton 字段一并删除：菜单项**常驻**，
+    // 不再有「按方言点亮」的可见性要刷新（理由见 moreActions() 末项注释）。
     // T-UiCoord F1（2026-09-21 用户要求）：回滚 SQL 折叠进「更多」——低频动作（只对
     // INSERT/UPDATE/DELETE 有意义）不再与格式化/刷新同列直显。**推翻** T-RollbackSql F3 与
     // T-MergeR2IntoMaster §3.2 的「一键直达 / 执行计划之后刷新之前」定案，改判依据见
@@ -81,10 +88,16 @@ internal fun SqlPreviewPanel.toolbar(): JBPanel<JBPanel<*>> = JBPanel<JBPanel<*>
 }
 
 /**
- * 「更多」折叠菜单的四项低频动作（文案键沿用原工具栏按钮，执行体一字不差）。
+ * 「更多」折叠菜单的低频动作（文案键沿用原工具栏按钮，执行体一字不差）。
  *
- * T-UiCoord F1：回滚 SQL 置于**首位**——四项里它最常用，而折叠会降低可发现性，
+ * T-UiCoord F1：回滚 SQL 置于**首位**——十一项里它最常用，而折叠会降低可发现性，
  * 首项是成本最低的补偿（对齐「菜单按使用频率排序」）。
+ *
+ * 当前十一项（历史叠加：T-UiCoord F1 的三项 → O-91 导出可移植 SQL → R36 导出回放脚本 →
+ * R37 复制为 AI 上下文 → T-AiContextLegibility 含表列名出口 → R42 DML 影响面 →
+ * T-DialectGatePassDeadChain 换源常驻 → D310 查看计划树）。旧注释写的「四项」是
+ * T-UiCoord 时代的读数，早已过期；「九项/十项」是漏数了「换源」的误读，已按 GUI
+ * 逐项核对为十一项（2026-11-30 真机验收）。
  */
 
 internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = listOf(
@@ -106,6 +119,21 @@ internal fun SqlPreviewPanel.moreActions(): List<Pair<String, () -> Unit>> = lis
         MpSqlVisualizerBundle.message("panel.aiContext.identifiers") to { copyAsAiContext(includeIdentifiers = true) },
         // R42（阶段二合并批）：DML 影响面预演——UPDATE/DELETE 执行前的只读 COUNT 试算
         MpSqlVisualizerBundle.message("panel.dmlImpact") to { estimateDmlImpact() },
+        // D310（2026-11-30）：D273 的「查看计划树」从主按钮行移到这里，**追加在末位**——
+        // 既有十项的顺序零扰动（守卫 SqlPreviewTopRowLayoutTest 钉着那十项的顺序），语义上也
+        // 与同族的「DML 影响面」相邻（都是一次性的只读旁路预演）。动作体一字未改。
+        //
+        // **常驻，不按方言过滤**（与 D273 原「只有支持的方言才点亮」是行为变更）：菜单项随方言
+        // 忽隐忽现比「点了给一个明确理由」更难理解——用户在一个 PG 预览里见过它，换个 Oracle
+        // 预览就找不到，只会怀疑是 bug。点击后走 explainSql(forceStructured = true) 内部既有的
+        // 降级链：`ExplainPanelChannel.decide()` 的格式白名单（TEXT/XML 档不硬解析）已经会回退，
+        // 并说明原因（`D273_强制也不能绕过不硬解析红线_*` 两例与 `D273_强制时*仍回退并给理由`
+        // 三例钉住这条）。
+        //
+        // 红线（D273，不能破）：动作体只读、**不写任何设置项**——不新增「记住用户选择」之类
+        // 的持久化。断言见 SqlPreviewTopRowLayoutTest 的
+        // `test更多菜单查看计划树_点击不写结构化渲染配置`。
+        MpSqlVisualizerBundle.message("panel.explain.planTree") to { explainSql(forceStructured = true) },
 )
 
 /**
@@ -760,6 +788,16 @@ internal fun SqlPreviewPanel.updateStmtTypeSwitch(result: PreviewResult) {
     button.text = MpSqlVisualizerBundle.message("panel.stmtType.button", stmtTypeKindLabelOf(stmtTypeCurrent))
 }
 
+/**
+ * D310（2026-11-30）：原 D273 的 `updatePlanTreeButtonVisibility()` 已**删除**，不保留空实现。
+ *
+ * 它存在的唯一职责是「按渲染方言点亮/隐藏那个直显按钮」；入口搬进「更多」菜单后，菜单项是
+ * 常驻的（不按方言过滤，理由见 [moreActions] 末项注释），没有任何可见性需要刷新。留一个空壳
+ * 函数只会成为「看起来还在管什么」的死代码诱饵——下次有人按它加过滤逻辑，菜单项就会重新
+ * 开始忽隐忽现。方言不支持时的出路是点击后的降级链（`ExplainPanelChannel.decide()` 的格式
+ * 白名单 + 三条回退理由），与 D273 原按钮「点了给理由」的收口口径一致。
+ */
+
 /** T-PreviewStmtTypeScope D-3：档位标签（null = 默认 SELECT，即该链上没有被消费改判）。 */
 internal fun stmtTypeKindLabelOf(kind: ConsumptionKind?): String =
     kind?.let { stmtTypeKindLabel(it) } ?: "SELECT"
@@ -891,6 +929,9 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         stmtTypeCandidatesSection(result)
     // T-PreviewStmtTypeScope D-3：同步「预览目标」切换入口（多档可见，单档隐藏）
     updateStmtTypeSwitch(result)
+    // D310：「查看计划树」自本条起是「更多」菜单的常驻项，方言支持与否由点击后的既有降级链
+    // 说明——不再有「按方言点亮/隐藏按钮」这道可见性要在这里刷新
+    // （原 D273 的 updatePlanTreeButtonVisibility() 已随入口迁移删除）。
     metaTooltipSuffix = dialectCapabilityTooltipSection(result)
     applyDialectStatusSegment()
     // T-StackBizFrame S3：线程名随快照一起喂弹层（标题展示；null 时标题退回纯「调用栈」）
@@ -901,8 +942,12 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     } else {
         JBUI.CurrentTheme.Label.foreground()
     }
-    // T-M25.3：错误复制按钮随警示可见
-    errorCopyButton?.isVisible = currentWarning != null
+    // T-M25.3：错误复制按钮随警示可见。
+    // D309：可见面扩到「渲染/解析警示 + 性能建议」两类——性能建议此前只有渲染没有出口
+    // （用户视角：屏幕上明明有一条 ⚠ 却拿不走）。判据抽成 [hasCopyableMessage]，与 copyError()
+    // 的复制内容同源；metaPerfSegments 在上面（buildPerfSegments 处）已按本轮 result 赋值，
+    // 故此处读到的不是上一轮的残留。
+    errorCopyButton?.isVisible = hasCopyableMessage()
     // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
     // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
     if (currentWarning != null) {
@@ -1091,10 +1136,36 @@ internal fun SqlPreviewPanel.localizeWarning(warning: PerfWarning): String {
 /**
  * T-M25.3：一键复制完整错误信息（用户实测：弹窗顶部 ⚠ 警示文本难以选中复制；
  * 复制内容为完整 warning——解析/渲染错误合并文本，非显示截断）。
+ *
+ * D309：性能建议纳入同一出口。此前 perf 行（[metaPerfSegments] → perfLabel）**只有渲染没有复制路径**，
+ * 用户想拿走屏幕上的那条建议只能手选 HTML 渲染的 label——粘出来带 `<font>` 标签残渣。现在复制文本
+ * 直接取 [metaPerfSegments]（＝与 perf 行同源的「⚠/ℹ 前缀 + [localizeWarning]」，不经宽度预算截断），
+ * 粘出来就是屏幕上那句话的原文；与可见性判据 [hasCopyableMessage] 同源，避免「按钮出现但复制空」。
+ *
+ * 分隔符用换行而非 perf 行可见的「；」：单条建议本身常含逗号与分号（如「标识符使用了 " 引用，
+ * {1} 方言默认不接受（其标识符引号是 {2}）。在 {1} 下，…；…，故该语句仍可能报语法错」），
+ * 继续用「；」会把多条黏成一句分不清边界的流水账；换行是复制给 issue/聊天/日志时的自然段落
+ * 边界，也与 warning 内部的既有分隔语言一致（日志链「执行报错 + 参数未还原」本身就是 "\n" 拼接）。
+ * 顺序：警示在前（真降级/报错更紧急），性能建议按 perf 行原顺序随后。
+ * 无警示也无性能建议时返回 false（不闪对号、不动剪贴板）。
  */
 
 internal fun SqlPreviewPanel.copyError(): Boolean {
-    val warning = currentWarning ?: return false
-    UiTextClipboard.copy(warning)
+    val lines = ArrayList<String>(1 + metaPerfSegments.size)
+    currentWarning?.let { lines += it }
+    metaPerfSegments.forEach { lines += it.text }
+    if (lines.isEmpty()) return false
+    UiTextClipboard.copy(lines.joinToString("\n"))
     return true
 }
+
+/**
+ * D309：可复制面判据——渲染/解析警示（[currentWarning]）或性能建议（[metaPerfSegments]）任一在场。
+ *
+ * 抽成单一函数是为了让**可见性**与 [copyError] 的**复制内容**同源：只放宽可见性而不改复制内容，
+ * 就会出现「按钮出现、点了复制出 null」的半截修法（用户点了等于没反应）。
+ * 调用点必须在 `metaPerfSegments` 按本轮结果赋值之后求值（[updateMeta] 内的既有顺序已满足）。
+ */
+
+internal fun SqlPreviewPanel.hasCopyableMessage(): Boolean =
+    currentWarning != null || metaPerfSegments.isNotEmpty()

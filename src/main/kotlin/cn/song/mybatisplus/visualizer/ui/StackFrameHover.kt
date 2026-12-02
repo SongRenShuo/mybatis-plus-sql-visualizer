@@ -3,17 +3,11 @@ package cn.song.mybatisplus.visualizer.ui
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.JBPopupListener
 import com.intellij.openapi.ui.popup.LightweightWindowEvent
-import com.intellij.openapi.util.Computable
-import com.intellij.psi.JavaPsiFacade
-import com.intellij.psi.PsiClass
-import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
@@ -49,8 +43,12 @@ import javax.swing.SwingUtilities
  * - 鼠标在「meta 行 ∪ 弹层」区域内移动不关；离开 300ms 宽限后判定当前指针位置再关（事件坐标
  *   是越界瞬间的旧值，判定用 [MouseInfo] 实时指针），ESC / 点击外部 / 其他弹层打开由平台 popup
  *   栈兜底关闭。
- * - 点击帧跳源码（D85 拍板纳入）：全项目域按类名解析，命中即 `OpenFileDescriptor` 直跳行号
- *   （与日志面板跳转同基建）；未命中**弹层保持不关**——不制造已跳转的假象，也无声无成功提示。
+ * - 点击帧跳源码（D85 拍板纳入；T-StackFrameJumpAnchor 校正落点）：类 → 方法逐级解析，落点由
+ *   [decideFrameAnchor] 的四档判据决定——**方法优先于行号**。解析到源码且行号落在该方法行区间内
+ *   才 `OpenFileDescriptor(line - 1)` 直跳；库类帧（jar 内 `.class`）与无行号帧（JDK 代理/CGLIB，
+ *   行号恒为 -1）一律落**方法声明**（反编译视图里同样能定位到方法），方法也找不到才落类声明。
+ *   无行号帧**不再喂行号**（旧实现落 offset 0＝文件第一行），库类帧**不再喂字节码行号**（旧实现
+ *   夹到末行或落到无关代码）。类都解析不到时给轻通知且**弹层保持不关**——不制造已跳转的假象。
  * - 底部「复制调用栈全文」复制原始快照串（原样，未解析）。
  *
  * 栈数据来源：[updateDigest] 由 [SqlPreviewPanel.updateMeta] 每次预览喂入；栈非空时 tooltip
@@ -76,6 +74,11 @@ internal fun buildStackPopupTitle(threadName: String?): String =
 internal class StackFrameHover(
     private val project: Project?,
     private val popupOpener: (() -> Unit)? = null,
+    /**
+     * 测试缝：替换实际导航动作（headless 无工程，弹层树也点不到）。收到的是决策完成后的
+     * [FrameJumpPlan]，测试据此断言「无行号帧与库类帧都不得产出带行号的跳转」。
+     */
+    private val navigateOpener: ((FrameJumpPlan) -> Unit)? = null,
 ) : Disposable {
 
     private var target: JComponent? = null
@@ -337,27 +340,23 @@ internal class StackFrameHover(
     }
 
     /**
-     * 点击帧跳源码：全项目域解析类名（库类落反编译视图，与调试器行为一致）；未命中静默返回
-     * （弹层不关——不制造已跳转假象）。行号换算 `line - 1`（[OpenFileDescriptor] 0 基），与
-     * 日志面板跳转链一致；无行号帧落类声明处。
+     * 点击帧跳源码（T-StackFrameJumpAnchor S2 / T-FrameJumpReadAction S1 第一段）：**点击即关弹层**，
+     * 解析 → 决策 → 读数 → 执行全在 [planFrameJump] / [openFrameJump]，**方法优先于行号**。
+     *
+     * 为什么「点击即关」：解析已挪到后台读动作（EDT 上 `findClass` 碰索引会触发
+     * `Slow operations are prohibited on EDT`），异步回来时弹层不该还挂在屏幕上——旧实现是
+     * 「导航前才关」，那条时序只适用于同步解析。解析不到时由 [planFrameJump] 在回 EDT 后发轻通知，
+     * 反馈走通知而不是「弹层不关」这个隐含信号。
+     *
+     * `owner = this`：弹层/面板已 dispose 时丢弃本次跳转（异步回来可能落在死对象上）。
      */
-    private fun navigateTo(frame: StackFrameEntry) {
-        val proj = project ?: return
-        val psiClass = ApplicationManager.getApplication().runReadAction(
-            Computable {
-                JavaPsiFacade.getInstance(proj).findClass(frame.fqcn, GlobalSearchScope.allScope(proj))
-            },
-        ) ?: return
-        val vf = ApplicationManager.getApplication().runReadAction(
-            Computable { psiClass.containingFile?.virtualFile },
-        )
+    internal fun navigateTo(frame: StackFrameEntry) {
         cancelPopup()
-        when {
-            vf != null && frame.line > 0 -> OpenFileDescriptor(proj, vf, frame.line - 1, 0).navigate(true)
-            vf != null -> OpenFileDescriptor(proj, vf).navigate(true)
-            else -> psiClass.navigate(true)
-        }
+        planFrameJump(project, frame, frameTargetResolver, navigateOpener, this)
     }
+
+    /** 测试缝：帧 → 解析产物的替身（headless 无工程/索引时替掉 PSI 解析，决策链保持生产实现）。 */
+    internal var frameTargetResolver: ((StackFrameEntry) -> FrameJumpTarget)? = null
 
     private companion object {
         /** 悬停延迟：见 [hoverTimer]。 */

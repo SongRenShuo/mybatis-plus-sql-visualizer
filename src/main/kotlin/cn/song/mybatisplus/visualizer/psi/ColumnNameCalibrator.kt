@@ -261,6 +261,14 @@ object ColumnNameCalibrator {
      * 两者归一化后仍不同（`baseqty` vs `qtybaseqty`），既有三步算法必然 0 候选。而本类 KDoc 列的
      * 适用场景里正有「工程自定义命名策略」一条，嵌入列此前是那条的盲区。
      *
+     * snake 化的**口径**是 JPA 域（`NamingStrategy.hibernateSnakeCase`，Hibernate
+     * `CamelCaseToUnderscoresNamingStrategy` 的「小写+大写+小写」夹心规则），不是 MP 域的
+     * `NamingStrategy.toSnakeCase`（每个非首位大写前插 `_`）。嵌入列名由 Hibernate 生成，口径必须与
+     * `JpaMetadataReader` 一致——两处对同一路径给出两个列名就是伪列（`aaf0a118e` / L123 的既定方向）。
+     * 两者在常规驼峰上同值（`qtyBaseQty` → `qty_base_qty`），只在缩写形态上分叉：
+     * `URLInfoPath` 的 Hibernate 口径是 `urlinfo_path`（`URLInfo` 段内无「小写+大写+小写」夹心），
+     * MP 口径会给出 `u_r_l_info_path`。
+     *
      * 安全口径照既有「宁缺不错」：
      *  - 只对 `embedded == true` 的列生效；
      *  - 当前列名**已精确存在于真实列集合**时该列在第 1 步就已按「无需改写」返回，走不到这里；
@@ -275,7 +283,7 @@ object ColumnNameCalibrator {
         if (!column.embedded) return null
         // 当前列名已是库中真名（[resolveName] 第 1 步的「无需改写」）→ 路径候选不得把它抢走
         if (column.columnName in realColumns) return null
-        val candidate = column.embeddedPath?.takeIf { it.isNotBlank() }?.let { NamingStrategy.toSnakeCase(it) }
+        val candidate = column.embeddedPath?.takeIf { it.isNotBlank() }?.let { NamingStrategy.hibernateSnakeCase(it) }
             ?: return null
         if (candidate.isBlank() || candidate == column.columnName) return null
         // 精确命中：库里就是这个字符串

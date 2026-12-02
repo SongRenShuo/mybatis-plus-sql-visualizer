@@ -28,10 +28,61 @@ interface Dialect {
     /**
      * 渲染完整分页子句（含关键字，如 `LIMIT 10` / `LIMIT 10 OFFSET 5`）。
      *
+     * **契约是「可追加的尾段」**：返回值拼在语句末尾（`sql + separator + renderLimit(limit)`）。
+     * 表达不了「把整条语句包起来」的形态（Oracle 5.x 的 ROWNUM 子查询就是这种）——那类形态走
+     * [renderWrappedLimit]，调用方**一律**经 [appendOrWrapLimit] 取产物，不自己拼尾段
+     * （T-OracleLimitShape 第二步，计划册 §三-2：手拼会让「有的链包装、有的链尾段」立刻分叉）。
+     *
      * @param limit 分页模型
      * @return 追加到 SQL 末尾的分页子句
      */
     fun renderLimit(limit: LimitClause): String
+
+    /**
+     * **包装形态**分页通道（T-OracleLimitShape 第二步 §三-1 / D-1）：把整条 [sql] 包进分页子查询。
+     *
+     * 默认 `null` = 本方言**不包装**（尾段形态够用），调用方回落 [renderLimit] 的现行为——其余 14 个
+     * 方言因此**零改动、零产物变化**（D-1：接口通用、只有 [OracleDialect] 覆写；SQL Server 的
+     * `OFFSET…FETCH` 与 PG 系 `LIMIT` 都是真尾段，不需要包装）。
+     *
+     * 覆写方（当前只有 Oracle）按「Hibernate 大版本 × 服务端版本」决定返回包装还是 null：
+     * 形态决策见 [OracleLimitShape]，版本探测见 [OracleLimitShapeProbe]，生效上下文见
+     * [OracleLimitShapeContext]。
+     *
+     * @param sql       已渲染好的语句（不含分页；可多行）
+     * @param limit     分页模型
+     * @param separator 包装各片段的分隔符（`\n` = 多行预览；`" "` = 压缩预览，与尾段同一口径）
+     * @return 包装后的整条 SQL；null = 本方言/本次形态不包装
+     */
+    fun renderWrappedLimit(sql: String, limit: LimitClause, separator: String = "\n"): String? = null
+
+    /**
+     * 分页渲染**统一入口**（T-OracleLimitShape 第二步 §三-2）：先问包装通道 [renderWrappedLimit]，
+     * 再回落尾段现行为 `sql + separator + renderLimit(limit)`。
+     *
+     * 8 处调用点（计划册 §4.1）全部走本方法——**不要**在调用点自己拼 `renderLimit`，否则
+     * Oracle 会出现「一条链包装、另一条链尾段」的分叉（与 T-PreviewChainNoise 同型坑）。
+     *
+     * 尾段分支**逐字节等于**旧写法（不 trim、不改分隔符）：`separator` 由调用点给（多行 `\n`、
+     * 压缩/模板内联 `" "`），故其余方言产物不变。
+     */
+    fun appendOrWrapLimit(sql: String, limit: LimitClause, separator: String = "\n"): String =
+        renderWrappedLimit(sql, limit, separator) ?: (sql + separator + renderLimit(limit))
+
+    /**
+     * **尾段形态的「一行分页文本」**（D-5 载体）：`PreviewResult.paginationLimitLine` 这类
+     * 「面板重渲染时把分页带回主 SQL 尾部」的载体要的正是这一段。
+     *
+     * 为什么单独开一个名字而不是让调用点直接调 [renderLimit]：包装形态（Oracle 5.x / 已知 ≤11g）
+     * **没有「一行尾段」**，载体只能为 null、改由 `paginationLimitClause` 承载；于是「取一行尾段文本」
+     * 成了一个**只在尾段形态成立**的概念，值得有个自述其边界的入口。同时它让计划册 §五-3 的静态守卫
+     * 可以写死「`renderLimit(` 只出现在本文件里」——没有这个入口，`ui/XmlPreviewService.kt` 就得直接
+     * 调 `renderLimit`，守卫只能给它开例外（而例外正是这类守卫烂掉的起点）。
+     *
+     * @param limit 分页模型
+     * @return 尾段文本（如 `LIMIT 10` / `FETCH FIRST 10 ROWS ONLY`），不含前导分隔符
+     */
+    fun limitTailLine(limit: LimitClause): String = renderLimit(limit)
 
     /**
      * 标识符引用（表名/列名包裹）。
@@ -240,6 +291,37 @@ interface Dialect {
      * （与分页子句的方言渲染策略一致）。
      */
     val supportsDeleteLimit: Boolean get() = false
+
+    /**
+     * UPDATE 语句是否支持 `LIMIT n` 尾段（D305）：默认跟随 [supportsDeleteLimit]。
+     *
+     * **真机证据（2026-11-30；语法层判据＝对不存在的表执行，看报错是「表不存在」还是「语法错误」；
+     * 语义层判据＝临时表 3 行 → `UPDATE ... LIMIT 1` → 断言只改 1 行）**：
+     *
+     * | 方言 | 实例 | 语法 | 语义 |
+     * |---|---|---|---|
+     * | MySQL | 8.4.6（DBX 20084） | 接受 | —（官方语义确定） |
+     * | MariaDB | 10.11.11（测试服务器 xc3-mariadb） | 接受（对照 `FOO` → 1064） | — |
+     * | DM（达梦） | DM8（DBX 20096） | 接受 | — |
+     * | OceanBase | CE 4.3.5 MySQL 模式（DBX 25881） | 接受 | — |
+     * | openGauss | 5.0.0（20105）、GaussDB Kernel 503.1.0（25882）、PanWeiDB A/B（26100/26101） | 接受 | **改 1 行（已验证）** |
+     * | Vastbase | G100 V3.0 A（25432）/ B（25433） | 接受 | **改 1 行（已验证）** |
+     * | HighGo | 6.0.1（25866） | **拒绝**（`syntax error at or near "LIMIT"`） | 不适用 |
+     * | KingBase | V8（DBX 20097） | **拒绝**（同上） | 不适用 |
+     * | GoldenDB | — | 未验证 | 未验证（无可用实例，环境不具备） |
+     *
+     * HighGo / KingBase 的拒绝同时说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+     * 族级推定已随本轮探针收敛：openGauss / GaussDB 两类的 [supportsDeleteLimit] 与
+     * [supportsUpdateLimit] 都在同一批临时表探针里验过（读数见 [OpenGaussDialect.supportsDeleteLimit]）。
+     *
+     * 不做成新的 [Capability] 枚举成员——那会牵动两套 i18n 键、能力矩阵与文档表守卫，而这里的
+     * 判定面与 DELETE 高度同族，独立成员收益不足以覆盖成本。
+     *
+     * 边界（渲染方守门，见 [cn.song.mybatisplus.visualizer.sql.SqlGenerator]）：
+     *  - MySQL 单表 UPDATE 只接受 `LIMIT row_count`，**不接受** `LIMIT offset, count`；
+     *  - 多表/联表 `UPDATE ... JOIN ... LIMIT` 在 MySQL 非法。
+     */
+    val supportsUpdateLimit: Boolean get() = supportsDeleteLimit
 
     /**
      * 分页子句是否**强制要求语句带 `ORDER BY`**（默认 false）。
@@ -499,6 +581,17 @@ object PostgreSQLDialect : Dialect {
  * 验证来源（P-立项-05）：分页/引用经 H2 Oracle 兼容模式实测（`DialectH2VerificationTest`）；
  * 保留字 [ORACLE_RESERVED] 为 Oracle 官方保留字全量；UPSERT 无原生简洁形态
  * （官方仅 MERGE INTO）→ null 降级纯 INSERT。
+ *
+ * **分页形态的版本边界（T-OracleLimitShape，真机依据）**：Hibernate **5.x 对 Oracle 一律用 ROWNUM 包装**
+ * ——包括 `Oracle12cDialect`（hibernate-core 5.6.4 的 `LimitHandler` 实跑：max only →
+ * `select * from ( <sql> ) where rownum <= ?`；offset + max → `select * from ( select row_.*,
+ * rownum rownum_ from ( <sql> ) row_ … ) where rownum_ > ?`），**从不输出 `FETCH FIRST`**；
+ * 只有 **6.x** 的 `OracleDialect`（12c+）才用 `OFFSET…FETCH`。故本类渲染形态对应 **12c+ 语法**，
+ * 与 5.x 真机**语义等价但不同形**，且 **11g 及以前不支持**。
+ *
+ * **第二步（T-OracleLimitShape 契约扩展）已落**：[renderWrappedLimit] 按 [OracleLimitShapeContext] 里
+ * 的形态档输出 ROWNUM 包装（5.x 或已知 ≤11g 时），未探测到形态则返回 null → [appendOrWrapLimit] 回落
+ * 本类的 `FETCH` 尾段（D-3：探测不到不猜 ROWNUM），预览侧 `oracleLimitShapeWarning` 的信息级提示照旧。
  */
 object OracleDialect : Dialect {
     override val name: String = "Oracle"
@@ -511,6 +604,41 @@ object OracleDialect : Dialect {
     override val transactionBegin: String? = null
 
     override fun renderLimit(limit: LimitClause): String = renderOracleStyleLimit(limit)
+
+    /**
+     * T-OracleLimitShape 第二步：ROWNUM 包装通道（形态由 [OracleLimitShapeContext] 决定）。
+     *
+     * 形态取自 hibernate-core **5.6.4** `LimitHandler` 的实测产物（计划册 §一；探针
+     * `tmp/oracle-limit-probe/` 可复跑）——**与真机同形**是这一步的唯一目的：
+     *
+     * | 档 | 5.6.4 产物（下方为本类输出，仅大小写/换行不同） |
+     * |---|---|
+     * | max only | `select * from ( <sql> ) where rownum <= ?` |
+     * | offset + max | `select * from ( select row_.*, rownum rownum_ from ( <sql> ) row_ where rownum <= ? ) where rownum_ > ?` |
+     *
+     * **字面量内联、非字面量 `?`**（与 `Pageable`/`page` 的占位口径一致，见 [renderLimitValue]）：
+     * 双层包装的内层界是 Hibernate 的 `offset + max`（`bindLimitParameters` 先绑合成值、再绑 offset）——
+     * 两个实参都是字面量时直接算成 `rownum <= 20`，任一是占位符时输出 `?`（参数行按 `?` 出现序对齐，
+     * 「内层 `?` 实为 offset+count」这一差异已在计划册 §七 登记，**不假装与真机逐字一致**）。
+     *
+     * `offset` 缺省或字面量 ≤ 0 → 单层（Hibernate 的 `RowSelection#getFirstRow() > 0` 判据）；
+     * 占位符 offset 判不出正负 → 双层（否则 `?` 个数与上游登记的参数对不上）。
+     */
+    override fun renderWrappedLimit(sql: String, limit: LimitClause, separator: String): String? {
+        if (!OracleLimitShapeContext.current().usesRownumWrapper) return null
+        val offsetValue = limit.offset
+        val offsetLiteral = (offsetValue as? SqlValue.Literal)?.raw?.trim()?.toLongOrNull()
+        if (offsetValue == null || (offsetLiteral != null && offsetLiteral <= 0)) {
+            return "SELECT * FROM ($separator$sql$separator) WHERE ROWNUM <= ${renderLimitValue(limit.count)}"
+        }
+        val inclusiveBound = when {
+            offsetLiteral == null -> "?" // 占位符 offset：内层界是 offset+count，静态不可算
+            else -> (limit.count as? SqlValue.Literal)?.raw?.trim()?.toLongOrNull()
+                ?.let { (offsetLiteral + it).toString() } ?: "?"
+        }
+        return "SELECT * FROM (${separator}SELECT row_.*, ROWNUM rownum_ FROM ($separator$sql$separator) row_" +
+            " WHERE ROWNUM <= $inclusiveBound$separator) WHERE rownum_ > ${renderLimitValue(offsetValue)}"
+    }
 
     override fun quoteIdentifier(identifier: String): String = "\"$identifier\""
 
@@ -922,23 +1050,27 @@ object OpenGaussDialect : Dialect {
     override val identifierFolding: IdentifierFolding = IdentifierFolding.LOWER
 
     /**
-     * DELETE 的 `LIMIT n` 尾段（T-GaussDbDialect 券 02）：**显式声明不支持**（非遗漏，与 Oracle 的
-     * [transactionBegin] 判无同款写法）。
+     * DELETE 的 `LIMIT n` 尾段（T-GaussDbDialect 券 02 / D308 后账）：**语义已真机验证，判支持**。
      *
-     * 2026-10-29 真机取证分三档，结论比原记录复杂：
-     *  - **语法层**：`EXPLAIN DELETE FROM db4ai.snapshot WHERE id = 1 LIMIT 1` →
-     *    `permission denied for relation snapshot`，即已过语法与分析阶段（同库对照组
-     *    `EXPLAIN INSERT … ON CONFLICT (id) …` 直接报 `syntax error at or near "CONFLICT ("`，
-     *    证明本通道能可靠区分语法错与权限拦）→ openGauss **接受**该语法；
-     *  - **语义层**：是否真的限行**未验证**——在册实例非超管且 `public` 无用户表，DML 全被权限拦下，
-     *    无从观察影响行数；
-     *  - **依据层**：此前 false 的理由是「PG 族无 DELETE LIMIT 尾段（真机佐证 `LIMIT 1,2` 按 PG
-     *    语义解析）」，该理由已被券 03 推翻（`LIMIT a, b` 是 MySQL 语义）。
+     * 2026-10-29 只走到语法层（`EXPLAIN ... LIMIT 1` 报 permission denied，说明已过语法阶段），
+     * 语义层当时卡在「在册实例非超管、`public` 无用户表，DML 全被权限拦下」。2026-11-30 用
+     * **临时表**绕开该卡点（建临时表只要 TEMP 权限，不需要 `public` 的 CREATE），语义读数如下：
      *
-     * 故保持 false 但换依据：「语法接受、语义未验证」。取舍不对称——渲染了而语义不生效，用户会
-     * 以为删除有界而实际无界；不渲染只是少一个尾段。拿到可写实例的语义读数后按实测翻转。
+     * | 实例 | `DELETE ... LIMIT 1` | `UPDATE ... LIMIT 1` |
+     * |---|---|---|
+     * | openGauss 5.0.0（DBX 20105） | 3 行表删 1 行（余 2） | 3 行表改 1 行（`count=1`） |
+     * | GaussDB Kernel 503.1.0（测试服务器 25882） | 同上 | 同上 |
+     * | PanWeiDB V3.0 B 模式（26100） | 同上 | 同上 |
+     * | PanWeiDB V3.0 A 模式（26101） | 同上 | 同上 |
+     * | PEV-openGauss 26000 | — | 改 1 行 |
+     *
+     * 对照组（同批）：HighGo 6.0.1 与 KingBase V8 对 `UPDATE ... LIMIT` 都报
+     * `syntax error at or near "LIMIT"`——所以「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族。
      */
-    override val supportsDeleteLimit: Boolean = false
+    override val supportsDeleteLimit: Boolean = true
+
+    /** D308：同上表，openGauss 族（openGauss / GaussDB / PanWeiDB）`UPDATE ... LIMIT` 语义已验证。 */
+    override val supportsUpdateLimit: Boolean = true
 
     override val reservedWords: Set<String> = OPENGAUSS_RESERVED
 
@@ -980,7 +1112,8 @@ object OpenGaussDialect : Dialect {
  *  - upsert `ON DUPLICATE KEY UPDATE col = VALUES(col)`：GaussDB 全模式支持；PG 的
  *    `ON CONFLICT` 官方明写「仅支持 PG 兼容性」，**默认 A（Oracle）兼容模式不可用**，故不取；
  *  - EXPLAIN `(FORMAT JSON)`：与 openGauss 真机同形（单列 `QUERY PLAN`，`[{"Plan":…}]`）；
- *  - 事务 `BEGIN`；DELETE 的 `LIMIT` 尾段显式判无（同 [OpenGaussDialect.supportsDeleteLimit]）；
+ *  - 事务 `BEGIN`；`DELETE`/`UPDATE` 的 `LIMIT` 尾段**判支持**（D308 后账：GaussDB Kernel 503.1.0
+ *    临时表语义探针，删 1 行 / 改 1 行；读数见 [OpenGaussDialect.supportsDeleteLimit]）；
  *  - identity 包装：不需要（GaussDB 无 `SET IDENTITY_INSERT` 形态）。
  *
  * ## 证据级别
@@ -1010,8 +1143,15 @@ object GaussDbDialect : Dialect {
     /** 裸标识符折小写（PG 系），与 openGauss/KingBase/PG 同族。 */
     override val identifierFolding: IdentifierFolding = IdentifierFolding.LOWER
 
-    /** 见 [OpenGaussDialect.supportsDeleteLimit]：语法接受但语义未验证，保守判无（非遗漏）。 */
-    override val supportsDeleteLimit: Boolean = false
+    /**
+     * 见 [OpenGaussDialect.supportsDeleteLimit] 的语义读数表：GaussDB Kernel 503.1.0 上
+     * `DELETE ... LIMIT 1` 真删 1 行、`UPDATE ... LIMIT 1` 真改 1 行（临时表探针，2026-11-30）。
+     * 商用 GaussDB V2.0-10.x 未直连，按同内核推定——若拿到商用实例读数不一致，在本类覆写并写明证据。
+     */
+    override val supportsDeleteLimit: Boolean = true
+
+    /** 同上（D308）：`UPDATE ... LIMIT` 语义已在 GaussDB Kernel 503.1.0 验证。 */
+    override val supportsUpdateLimit: Boolean = true
 
     override val reservedWords: Set<String> = GAUSSDB_RESERVED
 

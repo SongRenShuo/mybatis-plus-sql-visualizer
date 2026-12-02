@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.RepositoryBaseTypes
 import cn.song.mybatisplus.visualizer.sql.ParamHint
 import cn.song.mybatisplus.visualizer.sql.ParamQuote
+import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiElement
@@ -144,7 +145,7 @@ object QueryByExampleConverter {
         val conditions = mutableListOf<Condition>()
         for (field in probe.fields) {
             val columnInfo = table.columnByField(field.fieldName)
-            val columnName = columnInfo?.columnName ?: cn.song.mybatisplus.visualizer.util.NamingStrategy.toSnakeCase(field.fieldName)
+            val columnName = columnInfo?.columnName ?: NamingStrategy.hibernateSnakeCase(field.fieldName)
             if (matcher.isIgnored(field.fieldName, columnName)) continue
             val column = ColumnRef(columnName = columnName)
             val stringMatcher = matcher.matcherFor(field.fieldName)
@@ -379,11 +380,13 @@ object QueryByExampleConverter {
                 when (element) {
                     is PsiMethodCallExpression -> {
                         val name = element.methodExpression.referenceName ?: return
-                        if (!name.startsWith("set") || name.length <= 3) return
                         val qualifier = element.methodExpression.qualifierExpression as? PsiReferenceExpression ?: return
                         if (qualifier.referenceName != probeName) return
                         val arg = element.argumentList.expressions.firstOrNull() ?: return
-                        val fieldName = name.removePrefix("set").replaceFirstChar { it.lowercaseChar() }
+                        // Spring 侧 QBE 的属性名来自 JPA metamodel attribute 名（字段访问实体即字段名 `URL`），
+                        // 从 setter 反推时须按 JavaBeans 规则（setURL → URL，不是 uRL），
+                        // 否则 columnByField 精确匹配落空、withIgnorePaths/withMatcher 的键也对不上
+                        val fieldName = NamingStrategy.setterToProperty(name) ?: return
                         sink += ProbeField(fieldName, arg)
                     }
                     is com.intellij.psi.PsiAssignmentExpression -> {

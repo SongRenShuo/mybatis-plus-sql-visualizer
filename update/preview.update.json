@@ -1,7 +1,7 @@
 {
-  "version": "2026.11.27",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.11.27/mybatis-plus-sql-visualizer-2026.11.27.zip",
-  "changeNotes": "Mapper 接口方法行新增预览图标, 点图标或按 Alt+Shift+Q 直接预览对应 XML 语句, 让位时只让跳转预览保留\n自研 Wrapper 子类现在也能预览了, 沿类型父链识别 MPJ 套壳封装, 声明行与 selectJoinList 等调用行都能直接预览\n方法行两枚图标锁定为预览在左跳转在右, 改用 alignment 分列排布, 真机多轮复用与注册顺序不再影响左右序\n方法行的 Wrapper 参数不再多出一枚重复预览图标, 无方法体的接口参数只作占位符不标\n注解 SQL 的快捷键按方法定位, 光标停在方法声明行直接出该方法自己的 @Select 等语句, 不再弹全文件列表\n修复两个应用同时开着时先启动的那个不再丢 SQL, 捕获通道先于捕获开启装配, 先建的控制台也能自动生效\n修复预览链两处 UI 线程卡顿与一处回填丢失, 兜底锚点解析移到后台线程, 缺失片段选完即回填\n修复从日志面板点设置停在 SQL 日志页中间的问题, 只切页时落点复位到页顶, 带目标定位不受影响\njoin 消费族加了守卫, wrapper 未识别时不再输出 WHERE id IN 这类凭空条件的错误 SQL\n让位开关切换不再触发全项目重新分析, 只重算当前打开着的文件\n发现 SQL 自动打开日志窗不再顶掉正在用的面板, 同侧已有工具窗时不展开, 设置页新增让位子开关\ngutter 判定改为先做低成本判断, 补全上下文预热加了每项目次数上限",
-  "publishDate": "2026-11-27",
+  "version": "2026.12.1-beta.2",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.1-beta.2/mybatis-plus-sql-visualizer-2026.12.1-beta.2.zip",
+  "changeNotes": "结果区新增「查看计划树」按钮, 点它本次就以结构化视图看执行计划, 文本树与 XML 档方言不显示, 不改你的任何设置\n预览里的性能建议现在也能一键复制了, 复制内容与屏幕上那句话一致, 不再带 HTML 着色标签残渣\n实体有源码而嵌入值对象只在依赖 jar 里时, 嵌入列的列名段前缀不再丢, 预览列名与真实执行一致\n调用栈弹层点依赖内的帧不再跳到无关位置, 改为方法优先于行号, 无源码时落到方法声明\nSQL 补全小写前缀不再「No suggestions」, se na 这类小写输入照常出候选, 前缀以平台为准\nresultMap 形态语句恢复列名补全, 跨文件 ns.id extends 多跳与 typeAlias 别名都认\n工具类把列当形参传下去时条件不再整条消失, lambda 分组里再调工具类分组不再变空\n实体别名 命名策略与补全回退三处缓存换掉全域 PSI 版本戳, 新增同别名实体不再返回过期结果\n注解 SQL 补全不再把 SELECT 误杀, 注解链的 SELECT 照常补全\nMPJ 联表预览的合并表别名与真实执行一致, 无别名 join 按 t1 t2 全局序号渲染, 不再报列不存在\n另一大类 ORM 的条件与投影解析失败不再静默, 少列少条件会点名, 不给一条看着正常的全表 SQL\n连续大写缩写字段与 JPA 命名按上游口径解析, getURL 不再预览出 u_r_l 伪列\n写语句的 LIMIT 不再被静默丢掉, UPDATE LIMIT n 真的出现在预览与影响面读数里\nopenGauss GaussDB 的 DELETE LIMIT 与 UPDATE LIMIT 翻为支持, 临时表探针验证语义\n「查看计划树」从结果区主按钮行移进「更多」菜单并改为常驻, 主按钮行只留高频项",
+  "publishDate": "2026-12-01",
   "sinceBuild": "243"
 }

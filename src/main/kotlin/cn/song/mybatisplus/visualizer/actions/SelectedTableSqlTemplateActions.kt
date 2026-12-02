@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.execute.SqlExecutor
 import cn.song.mybatisplus.visualizer.model.LimitClause
 import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
 import com.intellij.notification.Notification
@@ -42,17 +43,29 @@ import com.intellij.openapi.vfs.VirtualFile
  */
 enum class SelectedTableTemplateKind { EXPLAIN, COUNT, SAMPLE }
 
-/** 按本次动作捕获的项目/来源方言渲染模板；null 表示该方言不支持对应形态。 */
+/**
+ * 按本次动作捕获的项目/来源方言渲染模板；null 表示该方言不支持对应形态。
+ *
+ * @param limitShapeProject T-OracleLimitShape 第二步：SAMPLE 模板的分页形态探测所依据的工程（null =
+ *   无工程上下文 → 形态未知 → Oracle 回落 `FETCH FIRST` 现行为）。只有 Oracle 方言会用到它。
+ */
 internal fun renderSelectedTableTemplate(
     kind: SelectedTableTemplateKind,
     tableName: String,
     dialect: Dialect,
     sampleLimit: Int,
+    limitShapeProject: com.intellij.openapi.project.Project? = null,
 ): String? = when (kind) {
     SelectedTableTemplateKind.EXPLAIN -> dialect.renderExplainStatement("SELECT * FROM $tableName")
     SelectedTableTemplateKind.COUNT -> "SELECT COUNT(*) FROM $tableName"
-    SelectedTableTemplateKind.SAMPLE ->
-        "SELECT * FROM $tableName ${dialect.renderLimit(LimitClause(count = sampleLimit.coerceIn(1, 10000).toLong()))}"
+    // T-OracleLimitShape 第二步：分页一律走统一入口（Oracle 5.x/11g 要包成 ROWNUM 子查询）
+    SelectedTableTemplateKind.SAMPLE -> dialect.withResolvedLimitShape(limitShapeProject) {
+        dialect.appendOrWrapLimit(
+            "SELECT * FROM $tableName",
+            LimitClause(count = sampleLimit.coerceIn(1, 10000).toLong()),
+            " ",
+        )
+    }
 }
 
 abstract class SelectedTableSqlTemplateAction(
@@ -73,7 +86,8 @@ abstract class SelectedTableSqlTemplateAction(
         val sampleLimit = runCatching {
             cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state.sampleLimit
         }.getOrDefault(10)
-        val sql = renderSelectedTableTemplate(templateKind, tableName, dialect, sampleLimit)
+        // T-OracleLimitShape 第二步：模板里的分页形态按本工程探测（Oracle 5.x/11g → ROWNUM 包装）
+        val sql = renderSelectedTableTemplate(templateKind, tableName, dialect, sampleLimit, project)
         // T-SqlTemplateUx P2：失败反馈与预览面板拉平——除气泡外挂「定位到出错语句」「复制错误信息」
         // 两个可操作项（做法②：不新建面板，直接给 Notification 挂 NotificationAction）。
         // 定位锚点在动作触发时（EDT）从**触发编辑器**捕获（用户选中表名处即语句来源）；

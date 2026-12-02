@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.xml
 
+import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -309,10 +310,12 @@ object OgnlEvaluator {
     private fun firstPropName(step: ChainStep): String? = when (step) {
         is ChainStep.Property -> step.name
         is ChainStep.Method -> when {
+            // OGNL 属性访问的形态判定沿用「前缀后首字符大写」；属性名还原走 JavaBeans 规则
+            // （`getURL()` ≡ `obj.URL`，不是 `obj.uRL`）
             step.name.length > 3 && step.name.startsWith("get") && step.name[3].isUpperCase() ->
-                step.name.substring(3).replaceFirstChar { it.lowercaseChar() }
+                NamingStrategy.getterToProperty(step.name)
             step.name.length > 2 && step.name.startsWith("is") && step.name[2].isUpperCase() ->
-                step.name.substring(2).replaceFirstChar { it.lowercaseChar() }
+                NamingStrategy.getterToProperty(step.name)
             else -> null
         }
         is ChainStep.Index -> null
@@ -644,12 +647,15 @@ object OgnlEvaluator {
         }
         if (known != null || name in KNOWN_METHODS) return known
         // getter 推断（OGNL 属性访问语义）：`obj.getTitle()` ≡ `obj.title`、`obj.isFlag()` ≡ `obj.flag`
-        if (name.length > 3 && name.startsWith("get") && name[3].isUpperCase()) {
-            return property(current, name.substring(3).replaceFirstChar { it.lowercaseChar() })
+        // 属性名还原走 JavaBeans 规则：`obj.getURL()` ≡ `obj.URL`
+        val getterProperty = when {
+            name.length > 3 && name.startsWith("get") && name[3].isUpperCase() ->
+                NamingStrategy.getterToProperty(name)
+            name.length > 2 && name.startsWith("is") && name[2].isUpperCase() ->
+                NamingStrategy.getterToProperty(name)
+            else -> null
         }
-        if (name.length > 2 && name.startsWith("is") && name[2].isUpperCase()) {
-            return property(current, name.substring(2).replaceFirstChar { it.lowercaseChar() })
-        }
+        if (getterProperty != null) return property(current, getterProperty)
         return null
     }
 

@@ -133,13 +133,16 @@ class DerivedQueryConverterTest {
 
     @Test
     fun `非嵌入拼接路径_仍走snake兜底不误判`() {
-        // updateInfoCreatedTimeNotMatch 故意不等于任何 parent+field 拼接 → 保持既有 snake 兜底
+        // updateInfoCreatedTimeX 故意不等于任何 parent+field 拼接 → 保持兜底
+        // T-GetterNamer 第二轮：JPA 域兜底改用 Hibernate 物理命名策略
+        // （`CamelCaseToUnderscoresNamingStrategy` 的循环到 len-2 为止，末尾单大写字母 `X` 不插下划线），
+        // 故期望 `update_info_created_timex` 而不是 MP 口径的 `update_info_created_time_x`
         val partTree = findTree(
             PredicatePart(Connector.AND, listOf(simpleProp("updateInfoCreatedTimeX")))
         )
         val statement = DerivedQueryConverter.convert(partTree, embeddedTable) as SelectStatement
         val sql = SqlGenerator.generate(statement)
-        assertTrue("未命中拼接应保持 snake 兜底: $sql", sql.contains("update_info_created_time_x"))
+        assertTrue("未命中拼接应保持 Hibernate 兜底: $sql", sql.contains("update_info_created_timex"))
     }
 
     // ------------------------------------------------------------------

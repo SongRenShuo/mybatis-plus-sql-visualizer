@@ -25,6 +25,13 @@ import cn.song.mybatisplus.visualizer.converter.EasyQueryConverter
 import cn.song.mybatisplus.visualizer.converter.MdsConverter
 import cn.song.mybatisplus.visualizer.converter.QuerydslConverter
 import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
+// D289：`last` 非 LIMIT 尾缀的共享判据（写族 converter 与实体更新分支同源，L117）
+import cn.song.mybatisplus.visualizer.converter.hasConditionFamilyTrace
+import cn.song.mybatisplus.visualizer.converter.isRawTailLabel
+import cn.song.mybatisplus.visualizer.converter.rawTailFragment
+// D295：留痕文案的共享纯函数——Wrapper 链与三条非 Wrapper 链共用同一实现（L117 判据同源）
+import cn.song.mybatisplus.visualizer.converter.unparsedSetsWarning
+import cn.song.mybatisplus.visualizer.converter.unknownMethodsWarning
 import cn.song.mybatisplus.visualizer.converter.jpa.CriteriaQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.DerivedQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
@@ -72,6 +79,8 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
+import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
@@ -378,16 +387,13 @@ class SqlPreviewService(internal val project: Project) {
             }
             val statement = when {
                 // 计数消费：service.count(wrapper) / selectJoinCount(wrapper) / lambdaQuery()...count() → SELECT COUNT(*) FROM ...（保留联表与条件）
-                located.chain.countConsumed && located.chain.wrapperType.isQueryLike() -> {
-                    val base = parseQueryLike(located.chain, table)
-                    SelectStatement(
-                        table,
-                        selectColumns = listOf(ColumnRef(columnName = "*", function = "COUNT")),
-                        tableAlias = base.tableAlias,
-                        joins = base.joins,
-                        conditions = base.conditions,
-                    )
-                }
+                // D289：变换走 [asCountStatement]（只覆盖 SELECT 列，其余 16 个字段继承）。
+                // 旧实现重建 SelectStatement 只搬 6/17 个字段，丢掉 distinct / groupBy / having /
+                // orderBy / limit / rawFirst(+Params) / rawAround(+Params) / comment / unions /
+                // fromSubQuery / fillClauses——最重的是 groupBy：`w.groupBy("status").count(qw)` 在 MP
+                // 里返回 N 行，预览渲染成 1 行全表计数，结果形状反向且零提示。
+                located.chain.countConsumed && located.chain.wrapperType.isQueryLike() ->
+                    asCountStatement(parseQueryLike(located.chain, table))
                 // exists 链式终结点消费：service.lambdaQuery()...exists() → SELECT EXISTS (子查询)（Q14-③，T-M15-01）
                 located.chain.existsConsumed && located.chain.wrapperType.isQueryLike() ->
                     parseQueryLike(located.chain, table)
@@ -399,7 +405,25 @@ class SqlPreviewService(internal val project: Project) {
                 // 走下方 else → ConverterRegistry.convert
                 located.chain.updateEntityConsumed &&
                     located.chain.wrapperType !in UPDATE_DELETE_JOIN_TYPES -> {
-                    val parsed = QueryWrapperParser(table).parse(located.chain)
+                    // D289（V3 实测结论）：本分支**必须**从实体造 SET 列（converter 拿不到「哪个实体实参、
+                    // 非主键列是哪些」这层上下文——`update(entity, w)` 的 SET 来源是实体字段不是 wrapper
+                    // 调用），所以绕开 converter 是必要的；但旧实现顺带把 converter 已经解析好的
+                    // 其余字段全丢了（只搬 4/9 个：丢 rawTail / tableAlias / joins / unparsedSets /
+                    // rawTailParams）。
+                    //
+                    // 正确形态 = 先让 converter 产出完整语句，再 `.copy(sets = 实体展开)`：
+                    //  - 写族（LambdaUpdate / Update / UpdateJoin）→ UpdateStatement：rawTail /
+                    //    tableAlias / joins / unparsedSets / rawTailParams 全部继承。`last("AND (... >= 0)")`
+                    //    这类防超发兜底条件此前**从来没被渲染过**（`grep rawTail SqlPreviewService.kt`
+                    //    零命中），预览看是正常 UPDATE、执行会超发。
+                    //  - 查询族（`update(entity, lambdaQuery()...)`，MP 的 IService.update(T, Wrapper<T>)
+                    //    形参就是 Wrapper<T>）→ 语义上仍是 UPDATE，converter 给的是 SelectStatement：
+                    //    取它的 conditions / unknownMethods，尾缀走共享判据 [rawTailFragment]。
+                    val converted = ConverterRegistry.convert(located.chain, table, project)
+                    val parsedBase = when (converted) {
+                        is UpdateStatement -> converted
+                        else -> QueryWrapperParser(table).parse(located.chain)
+                    }
                     // T-PreviewStmtTypeScope（用户 2026-11-13 真机）：SET 占位符**逐列**给出来源
                     // （`patch.order_no`）。此前六列共用 source "?"，面板按来源去重后只剩一行 `#?`，
                     // 填一个值就把整列 SET 全填成同一个数（真机产物 `order_no = '1', user_id = 1, …`）。
@@ -419,7 +443,28 @@ class SqlPreviewService(internal val project: Project) {
                                 value = SqlValue.Placeholder("$entityExpr.${it.columnName}"),
                             )
                         }
-                    UpdateStatement(table, sets, parsed.conditions)
+                    // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
+                    // D289：其余字段从 converter 产物继承——写族直接 copy；查询族拿不到 UpdateStatement
+                    // 形态，但尾缀与条件仍可搬（逐项显式映射，不重建整条语句）。
+                    when (parsedBase) {
+                        is UpdateStatement -> parsedBase.copy(sets = sets)
+                        else -> {
+                            val tail = rawTailFragment(located.chain)
+                            // 尾缀**已经渲染出来**了就不能再报「`last` 无法解析」——那是修好之前的错误红字
+                            // （写族 converter 本就把 last 排除在条件解析之外，只有查询族这条兜底路径需要滤）。
+                            // D299：留痕粒度升级为「方法名 + 实参摘要」，`last` 的标签形如 `last(AND x = 1)`——
+                            // 判据统一走 isRawTailLabel（判据两侧同源，L117），不在此处另写一份。
+                            val unknowns = parsedBase.unknownMethods.filterNot { isRawTailLabel(it) }
+                            UpdateStatement(
+                                table = table,
+                                sets = sets,
+                                conditions = parsedBase.conditions,
+                                rawTail = tail?.text,
+                                rawTailParams = tail?.params.orEmpty(),
+                                unknownMethods = if (tail != null) unknowns else parsedBase.unknownMethods,
+                            )
+                        }
+                    }
                 }
                 // MP 惯用删除写法：删除条件用 LambdaQueryWrapper 构造，`service.remove(wrapper)` / `mapper.delete(wrapper)` 消费；
                 // 链式删除 `service.lambdaUpdate()...remove()`（U11-⑤，T-M15-01）同为删除。
@@ -431,10 +476,74 @@ class SqlPreviewService(internal val project: Project) {
                     val parsed = QueryWrapperParser(table).parse(located.chain)
                     // O-8（缺陷 C）：`last("LIMIT n")` 尾段透传 DELETE 渲染（此前落在 SelectStatement
                     // 独有字段被静默丢弃；跨方言渲染与否由 SqlGenerator 按 [Dialect.supportsDeleteLimit] 决定）
-                    DeleteStatement(table, parsed.conditions, limit = parsed.limit)
+                    // D297：非 limit 尾缀（`last("AND version = 1")`）同样透传——MP 的 DELETE 模板拼
+                    // LAST_SQL_SEGMENT（AbstractMethod.java:249）。尾缀已渲染就不能再报「last 无法解析」。
+                    val tail = rawTailFragment(located.chain)
+                    // D278 缺口 C：未识别方法名随语句带出（本分支重建语句，不 copy 就会丢）
+                    DeleteStatement(
+                        table, parsed.conditions, limit = parsed.limit,
+                        rawTail = tail?.text,
+                        rawTailParams = tail?.params.orEmpty(),
+                        unknownMethods = if (tail != null) {
+                            // D299 粒度升级后标签形如 `last(AND flag = 1)`——判据统一走 isRawTailLabel
+                            parsed.unknownMethods.filterNot { isRawTailLabel(it) }
+                        } else {
+                            parsed.unknownMethods
+                        },
+                    )
                 }
                 // T-FS-04：显式传本服务绑定的 project（converter 内类名兜底推断的项目级表配置口径）
                 else -> ConverterRegistry.convert(located.chain, table, project) ?: return null
+            }
+            // D264 修0（wrapper 路径的最坏面）：**零条件 + 存在未识别的条件族链方法** = 我们不知道这条链
+            // 到底带了什么过滤条件，产出 `SELECT 全列 FROM 表`（无 WHERE）就是静默错误 SQL——
+            // 用户会以为该查询本就没有过滤条件（R10 实测产物）。
+            // 拒绝对口径同批量守卫：宁可无预览（但给出明确原因），不可输出错误 SQL。
+            // 只在此形态触发：链上没有未识别方法（`new LambdaQueryWrapper<>()` 空链）或已有其它
+            // 条件时照常产出（后者由修5的 warning 提示「还有方法没解析」）。
+            // 判据只认**条件族**留痕：`leftJoin(...)` / `orderBy(...)` 这类结构族丢失说明的是
+            // 「少了一段结构」，与 WHERE 是否存在无关——拿它当证据会把合法的无过滤查询整条拒掉
+            // （D301 的 Querydsl Q7 实证）。判据两侧同源，共用 converter 包的 `hasConditionFamilyTrace`（L117）。
+            val conditionlessUnknowns = (statement as? SelectStatement)
+                ?.takeIf { it.conditions.isEmpty() && hasConditionFamilyTrace(it.unknownMethods) }
+            // D264 集成期补洞（A×B 交互缺陷）：`mapper.selectList(util.buildQuery(1))` 这种
+            // 「实参是返回 Wrapper 的无 body 方法」形态——A 的修 4 把工具方法名当**伪条件**从链上剔除后，
+            // 链变空、`unknownMethods` 也空，上面那条守卫的前提（链上有未识别方法）随之消失，于是放行
+            // 产出无 WHERE 全表 SQL（实测 `SELECT id, status, device_name FROM device_info_entity`）。
+            // 补一条「链上空无一物 + 实参仍是 Wrapper」：条件确实全在工具类/被调方法体内、静态不可得，
+            // 与「有未识别方法」等价危险，必须一并拒绝。
+            // 只在该形态触发：`new LambdaQueryWrapper<>()` 这种用户显式不写条件的空链仍照常产出
+            // （其实参是 new 表达式而非方法调用，下面的判据取不到 Wrapper 实参）。
+            val conditionlessEmptyChain = (statement as? SelectStatement)?.takeIf { st ->
+                if (st.conditions.isNotEmpty() || located.chain.calls.isNotEmpty()) return@takeIf false
+                val consumerCall = generateSequence(anchor) { it.parent }
+                    .filterIsInstance<PsiMethodCallExpression>()
+                    .firstOrNull() ?: return@takeIf false
+                BatchOperationConverter.hasWrapperTypedArgument(consumerCall)
+            }
+            if (conditionlessUnknowns != null || conditionlessEmptyChain != null) {
+                val names = (conditionlessUnknowns?.unknownMethods ?: emptyList())
+                    .joinToString("、") { "`$it`" }
+                val reason = if (names.isNotEmpty()) {
+                    "链上 $names 无法静态展开，而其余调用不产生任何 WHERE 条件"
+                } else {
+                    "链上没有任何可识别条件（条件可能在工具类或被调方法体内）"
+                }
+                LOG.info("preview: REFUSE_CONDITIONLESS unknown=$names, anchor=${anchor.textRange}")
+                val refused = PreviewResult(
+                    sql = "",
+                    compactSql = "",
+                    unresolvedParams = emptyList(),
+                    paramTable = null,
+                    wrapperType = located.chain.wrapperType,
+                    tableName = table.tableName,
+                    warning = "⚠ 检测到 Wrapper，但无法解析其条件链：$reason。" +
+                        "为避免输出**缺少 WHERE 的全表 SQL**，此处不提供预览。",
+                    renderedDialect = dialect,
+                    dialectDecision = decision,
+                )
+                recordHistory(refused, anchor)
+                return refused
             }
             // 缺陷②修复：参数历史键指纹取「注入前」语句文本——下面这一串注入（逻辑删除 / 乐观锁 /
             // 多租户 / 数据权限 / 分页 LIMIT）都会改写 SQL 文本，而历史键原先是 SHA-256(SQL 全文)，
@@ -600,6 +709,32 @@ class SqlPreviewService(internal val project: Project) {
         }
         // T-M23-01/02：批量路径接线——逻辑删除注入开关（settings.injectLogicDelete）与变量求值开关
         // （settings.replaceParams，实参可静态求值时内联）对齐 Wrapper 路径；参数来源/回填提示透传面板
+        //
+        // D264 修0：**实参是 Wrapper，却走到了批量模板**——说明上面的 Wrapper 链路径（四顺位）全失败，
+        // 批量模板只会产出 `SELECT 全列 FROM 表`（无 WHERE）这种**静默错误 SQL**（D264 R10 实测产物
+        // `SELECT id, status, device_name FROM device_info_entity`，用户会以为该查询本就没有过滤条件）。
+        // 判据是类型级（[BatchOperationConverter.hasWrapperTypedArgument]：`detectWrapperTypeDeep` 的
+        // 名字前门 + 父链识别，**不做 ReferencesSearch**），成本与一次类型文本判定同量级。
+        // 处置口径同 join 族：[BatchOperationConverter.isJoinFamilyRejected]「宁可无预览，不可输出错误 SQL」。
+        if (batchCall != null && BatchOperationConverter.isWrapperArgumentUnsupportedBatch(batchCall)) {
+            val methodName = batchCall.methodExpression.referenceName ?: "?"
+            LOG.info("preview: WRAPPER_CHAIN_UNRESOLVED method=$methodName, table 兜底已拒绝, anchor=${anchor.textRange}")
+            val unresolved = PreviewResult(
+                sql = "",
+                compactSql = "",
+                unresolvedParams = emptyList(),
+                paramTable = null,
+                wrapperType = null,
+                tableName = null,
+                warning = "⚠ 检测到 Wrapper 实参，但无法解析其条件链：$methodName(...) 的过滤条件" +
+                    "（含工具类/跨方法追加的条件）静态不可得。为避免输出**缺少 WHERE 的错误 SQL**，" +
+                    "此处不提供批量模板预览。",
+                renderedDialect = dialect,
+                dialectDecision = decision,
+            )
+            recordHistory(unresolved, anchor)
+            return unresolved
+        }
         val batch = batchCall?.let {
             BatchOperationConverter.convert(
                 it,
@@ -786,6 +921,9 @@ class SqlPreviewService(internal val project: Project) {
                 tableName = table?.tableName
                     ?: info.entityClass?.name?.let { JpaEntityResolver.inferDecoratedTableName(it, project) } ?: "",
                 columns = table?.allColumnNames ?: emptyList(),
+                // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析）随原生预览一并显示
+                warning = mergeWarning(null, table?.degradations.orEmpty()),
+                degradations = table?.degradations.orEmpty(),
                 renderedDialect = dialect,
                 dialectDecision = decision,
             )
@@ -1078,8 +1216,9 @@ class SqlPreviewService(internal val project: Project) {
         val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }.ifEmpty {
             extractParamNamesFromHql(info.hql)
         }
-        // 解析实体表名（用于显示）
-        val tableName = resolveHqlEntityTable(info.entityClass) ?: info.entityClassName ?: ""
+        // 解析实体表名（用于显示）；T-EntityInheritanceMatrix E5：解析降级一并带出
+        val entityTable = info.entityClass?.let { JpaEntityResolver().resolve(it) }
+        val tableName = entityTable?.tableName ?: info.entityClassName ?: ""
         val decision = jpaSourceDecision(info.method ?: anchor)
         val dialect = dialectOf(decision)
         // T-J10/J15/J22：方法级增强（native 路径：EntityGraph 仅注释说明）
@@ -1101,6 +1240,9 @@ class SqlPreviewService(internal val project: Project) {
             duplicateParamNames = info.duplicateParamNames,
             // T-JpaParamOrder F6：native 链同样预填静态常量
             initialParamValues = staticParamValues(info.parameters),
+            // T-EntityInheritanceMatrix E5：实体解析降级随预览显示（父类不可解析 → 列可能不全）
+            warning = mergeWarning(null, entityTable?.degradations.orEmpty()),
+            degradations = entityTable?.degradations.orEmpty(),
             renderedDialect = dialect,
             dialectDecision = decision,
         )
@@ -1202,23 +1344,60 @@ class SqlPreviewService(internal val project: Project) {
             entityAlias = extractEntityNameFromHql(info.hql),
             context = info.method ?: anchor,
         )
-        val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }.ifEmpty {
-            extractParamNamesFromHql(info.hql)
-        }
         val decision = jpaSourceDecision(info.method ?: anchor)
+        val dialect = dialectOf(decision)
+        // T-CustomDaoPageArgs（D-1 真实分页渲染）：DAO 分页实参 → 方言分页行。转换产物已含分页子句时
+        // 以查询内为准、不重复追加（与 applyJpaMethodEnhancements 同口径）。
+        val limitApplied = info.limit != null &&
+            !JpaQueryEnhancer.containsTopLevelClause(result.sql, LIMIT_OFFSET_FETCH_CLAUSE)
+        val convertedSql = if (limitApplied) {
+            appendCustomDaoLimit(result.sql, info.limit, dialect)
+        } else {
+            result.sql
+        }
+        // D-3：非字面量实参走 `?` + 参数行——占位名按 `?` 出现顺序追加到既有参数名之后。
+        // T-OracleLimitShape 第二步：包装形态的 `?` 序是「内层界（offset + count）→ offset」，
+        // 与尾段形态的「offset → count」相反，故同一份来源清单要跟着换序（内层 `?` 实为合成值，
+        // 该语义差已登记在计划册 §七）。
+        val limitParamNames = when {
+            !limitApplied -> emptyList()
+            dialect.resolvedLimitShape(project).usesRownumWrapper -> info.limitParamNames.reversed()
+            else -> info.limitParamNames
+        }
+        val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }
+            .ifEmpty { extractParamNamesFromHql(info.hql) } + limitParamNames
         return buildJpaPreviewResult(
             statement = result.statement,
-            convertedSql = result.sql,
+            convertedSql = convertedSql,
             tableName = table?.tableName ?: "",
             paramNames = paramNames,
             method = info.method,
             inClauseParams = result.inClauseParams,
-            dialectOverride = dialectOf(decision),
+            dialectOverride = dialect,
             dialectDecision = decision,
-            placeholderParamNames = result.placeholderParamNames,
+            // 分页 `?` 混入后不再是「全部 `?` 均来自命名参数替换」→ 置空回退按序回填（PreviewResult 契约）
+            placeholderParamNames = if (limitParamNames.isEmpty()) result.placeholderParamNames else emptyList(),
             // T-JpaParamOrder F6：自定义 DAO 链同样预填静态常量
             initialParamValues = staticParamValues(info.parameters),
         )
+    }
+
+    /**
+     * T-CustomDaoPageArgs：把 DAO 分页实参渲染成方言分页行，追加到转换后 SQL 尾部。
+     *
+     * 渲染走 [Dialect.appendOrWrapLimit] 统一入口（T-OracleLimitShape 第二步 §三-2）：MySQL/H2 → `LIMIT`、
+     * SQL Server → `OFFSET…FETCH`、Oracle 12c → `FETCH FIRST` 是尾段形态；**Oracle 5.x / 已知 11g**
+     * 则由同一入口换成 ROWNUM 包装（形态按本工程探测，见 [withResolvedLimitShape]）。
+     * SQL Server 的 `OFFSET … FETCH` 必须跟在 `ORDER BY` 之后（T-SqlServerLimitOrder 真机实证），
+     * 转换产物无顶层排序时补语义中性的 `ORDER BY (SELECT NULL)`——与 [SqlGenerator] 同口径
+     * （排序补在**包装之前**，故包装形态下它落在内层查询里，语义正确）。
+     */
+    private fun appendCustomDaoLimit(sql: String, limit: LimitClause?, dialect: Dialect): String {
+        if (limit == null) return sql
+        val needsOrderBy = dialect.limitRequiresOrderBy &&
+            !JpaQueryEnhancer.containsTopLevelClause(sql, ORDER_BY_CLAUSE)
+        val baseSql = if (needsOrderBy) sql + "\nORDER BY (SELECT NULL)" else sql
+        return dialect.withResolvedLimitShape(project) { dialect.appendOrWrapLimit(baseSql, limit) }
     }
 
     /** T-J21：可读占位预览卡（优雅降级：无 SQL 模板时给出解释性注释，不抛异常）。 */
@@ -1779,14 +1958,19 @@ class SqlPreviewService(internal val project: Project) {
         }
         // T-UpdateSetSqlConcat：SET 片段解析失败留痕（`setSql(sqlVar)` 这类纯运行期片段静态不可还原）。
         // 省略是唯一正确选择，但不能静默产出「无 SET」的非法 SQL——用户至少要看到少了什么。
-        val setWarning = (statement as? UpdateStatement)
-            ?.takeIf { it.unparsedSets.isNotEmpty() }
-            ?.let {
-                "⚠ [预览] 有 ${it.unparsedSets.size} 处 SET 片段无法静态解析，已省略：" +
-                    it.unparsedSets.joinToString("；")
-            }
+        // D295：文案抽到 [unparsedSetsWarning]（converter 包纯函数），三条非 Wrapper 链共用同一实现——
+        // 同一事实只允许一种说法（L117）。
+        val setWarning = unparsedSetsWarning((statement as? UpdateStatement)?.unparsedSets.orEmpty())
+        // D264 修5（L9）：解析期未识别的链方法留痕——这些方法的条件没有进 WHERE，SQL 看起来「少了条件」。
+        // 与上面的 unparsedSets 同款口径：不猜语义、不静默，把方法名摊给用户（自研 wrapper 的语义化
+        // 链方法如 `statusEq` 就落在这里）。名字由 [QueryWrapperParser] 在分派时顺手收集，无额外遍历。
+        // D278 缺口 C：字段已上提到 [SqlStatement] 基类，SELECT / UPDATE / DELETE 全族直取——
+        // 此前 `(statement as? SelectStatement)` 把写族挡在这条可见性之外（少条件 UPDATE 完全静默）。
+        // D295：文案同样抽到 [unknownMethodsWarning]，三条非 Wrapper 链共用（这条水管此前根本不通）。
+        val unknownMethodWarning = unknownMethodsWarning(statement.unknownMethods)
         val dataPermissionWarning = DataPermissionPlaceholder.buildWarning(settings?.state?.dataPermissionHint ?: false)
-        return listOfNotNull(baseWarning, setWarning, dataPermissionWarning).joinToString("\n").ifBlank { null }
+        return listOfNotNull(baseWarning, setWarning, unknownMethodWarning, dataPermissionWarning)
+            .joinToString("\n").ifBlank { null }
     }
 
     /**
@@ -1839,6 +2023,30 @@ class SqlPreviewService(internal val project: Project) {
      */
     private fun parseQueryLike(chain: cn.song.mybatisplus.visualizer.model.WrapperChain, table: TableInfo): SelectStatement =
         (ConverterRegistry.convert(chain, table, project) as? SelectStatement) ?: QueryWrapperParser(table).parse(chain)
+
+    /**
+     * D289：计数消费的语句变换——**只覆盖 SELECT 列**，其余字段全部继承。
+     *
+     * 为什么必须是 `copy` 而不是新建 `SelectStatement(...)`：`SelectStatement` 现在 17 个字段，
+     * 旧实现逐个点名搬 6 个，丢掉 `distinct` / `groupBy` / `having` / `orderBy` / `limit` /
+     * `rawFirst(+Params)` / `rawAround(+Params)` / `comment` / `unions` / `fromSubQuery` /
+     * `fillClauses`。最重的后果是 `groupBy`：`w.groupBy("status").count(qw)` 在 MP 里返回 N 行，
+     * 预览却渲染成 1 行全表计数——结果形状反向。逐字段搬运是系统性风险源（未来加字段还会漏），
+     * `copy` 在结构上消除这一类。
+     *
+     * 为什么把 COUNT 变换抽成独立 function：它是纯函数、可脱离 PSI 直接断言——13 个非 SELECT
+     * 列字段的透传在模型层就能钉死，不必为每个字段都造一份 Java fixture（PSI 那条路径另有
+     * [CountBranchFieldPassthroughTest] 的端到端用例覆盖真正易错的几个语义）。
+     *
+     * V2 实测结论：`countConsumed` 与分页消费不共存（`applyPageLimit` 在
+     * [preview] 里对 count/exists 消费直接跳过），但 `base.limit` **可以**非空——
+     * `last("limit 10")` 经 [QueryWrapperParser.parseLimit] 落进 `limit` 字段。MP 的
+     * `SELECT_COUNT` 走 `${ew.sqlSegment}`（= normal + groupBy + having + orderBy + lastSql），
+     * 所以 LIMIT 在运行时**真的**会出现在 COUNT SQL 末尾（MySQL 语义：LIMIT 只限行数、
+     * 不影响计数）→ 这里原样透传，是对齐而非 bug。
+     */
+    internal fun asCountStatement(base: SelectStatement): SelectStatement =
+        base.copy(selectColumns = listOf(ColumnRef(columnName = "*", function = "COUNT")))
 
     /**
      * 逻辑删除注入状态（T-M20-05）：MPJ 官方六方法按源码顺序求值的结果，驱动 [injectLogicDeleteCondition]。

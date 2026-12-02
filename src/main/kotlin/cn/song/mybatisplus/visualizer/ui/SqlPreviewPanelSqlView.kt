@@ -251,7 +251,13 @@ internal fun SqlPreviewPanel.fillRuntimeSlots(sql: String): String {
  */
 
 internal fun SqlPreviewPanel.withPaginationLimitLine(baseSql: String): String =
-    appendPaginationLimitLine(baseSql, current?.paginationLimitLine)
+    appendPaginationLimit(
+        baseSql,
+        current?.paginationLimitClause,
+        current?.paginationLimitLine,
+        current?.effectiveDialect,
+        project,
+    )
 
 
 internal fun SqlPreviewPanel.renderSql() {        // T-WSC-01：写安全自愈闸——renderSql 是面板全部文档写入的唯一上游（showSql 三条分支
@@ -745,6 +751,10 @@ internal fun SqlPreviewPanel.clear() {
     currentWarningIsNote = false
     // T-PreviewActionRow D-5：缺失片段入口随清空隐藏（handler 保留——同一面板下次预览仍可补）
     refreshMissingFragmentHint(emptyList())
+    // D309：清空态**刻意**直写 false，不走 copyError 的同源判据 hasCopyableMessage()——
+    // 此刻 currentWarning 已置 null（上行），但 metaPerfSegments 要到下方才复位，两者不同步，
+    // 用同源判据会读到上一轮残留的 perf 段而误判为「可复制」；复位后也没有任何后续赋值把它改回来
+    // （真机后果＝清空后面板残留一个点了复制空的按钮）。终态两者皆空，直接隐藏是唯一正确的写法。
     errorCopyButton?.isVisible = false
     toggleSelectButton = null
     batchToggleSelectButton = null

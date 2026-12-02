@@ -16,9 +16,11 @@ import com.intellij.psi.PsiExpression
 import com.intellij.psi.PsiExpressionList
 import com.intellij.psi.PsiLambdaExpression
 import com.intellij.psi.PsiLiteralExpression
+import com.intellij.psi.PsiLocalVariable
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiMethodReferenceExpression
 import com.intellij.psi.PsiNewExpression
+import com.intellij.psi.PsiParameter
 import com.intellij.psi.PsiPolyadicExpression
 import com.intellij.psi.PsiPrefixExpression
 import com.intellij.psi.PsiReferenceExpression
@@ -59,7 +61,7 @@ object ArgResolver {
         // selectAs(Entity::getX, VO::getY)：第二参方法引用 → 目标 VO 属性名（别名）+ 返回类型
         if (asAlias && expression is PsiMethodReferenceExpression) {
             val name = expression.referenceName ?: return WrapperArg.ValueArg(SqlValue.Placeholder(expression.text))
-            val property = getterToProperty(name)
+            val property = NamingStrategy.getterToProperty(name)
             // Extract return type for diagram column type display
             val returnType = (expression.functionalInterfaceType as? PsiClassType)?.parameters?.firstOrNull()?.canonicalText
             return if (property != null) {
@@ -88,6 +90,47 @@ object ArgResolver {
         else ->
             resolveValueArg(expression, resolveVariables)
         }
+    }
+
+    /**
+     * D315：形参 → 调用点实参的**一层**替换（列位与值位共用）。
+     *
+     * 为什么需要它：跨方法展开把 helper 方法体里的条件调用搬进主链时，条件实参常常正是 helper 的形参
+     * （`applyNotIn(wrapper, Entity::getStationId, arr)` 的 `column` / `values`），
+     * 没有替换表时 `SFunction` 形参求不出列，条件整条丢（RQ9 的 `notIn` 只留 warning）。
+     *
+     * 口径（计划 §一 第 4 条 + 风险 R1）：
+     *  - 判据是 [PsiParameter] **身份**，不是名字——helper 内同名局部变量、别的方法同名形参都不会被换掉；
+     *  - 只做一层：替换结果本身还是形参时不再追（实参是上层形参的情形已在建表时就地展开，
+     *    见 `WrapperLocator.paramSubstitutions`），避免把嵌套工具类的形参链无限卷进来；
+     *  - 集合字面量包装（`Arrays.asList(values)` / `List.of(values)`）再下钻一层取元素位：
+     *    否则值位占位符会写上 helper 的形参名（调用点根本不存在这个名字，比不显示更误导）。
+     *
+     * @param expression 实参表达式
+     * @param substitutions 形参替换表（空表 = 无跨方法上下文，原样返回——既有调用点零影响）
+     */
+    internal fun substituteParameter(
+        expression: PsiExpression,
+        substitutions: Map<PsiParameter, PsiExpression>,
+    ): PsiExpression {
+        if (substitutions.isEmpty()) return expression
+        substitutedReference(expression, substitutions)?.let { return it }
+        val call = expression as? PsiMethodCallExpression ?: return expression
+        if (!isCollectionLiteralFactory(call)) return expression
+        val element = call.argumentList.expressions.singleOrNull() ?: return expression
+        return substitutedReference(element, substitutions) ?: expression
+    }
+
+    /** 表达式是**裸形参引用**且命中替换表时返回调用点实参；否则 null。 */
+    private fun substitutedReference(
+        expression: PsiExpression,
+        substitutions: Map<PsiParameter, PsiExpression>,
+    ): PsiExpression? {
+        val reference = expression as? PsiReferenceExpression ?: return null
+        // 带 qualifier 的引用（`this.x` / `holder.x`）不是形参本身，无需 resolve
+        if (reference.qualifierExpression != null) return null
+        val target = runCatching { reference.resolve() }.getOrNull() as? PsiParameter ?: return null
+        return substitutions[target]
     }
 
     /**
@@ -128,11 +171,13 @@ object ArgResolver {
     /**
      * 解析 `Entity::getXxx` / `Entity::isXxx` 方法引用为列引用。
      *
-     * getter 名 → 属性名 → 查实体字段映射；无实体信息时按命名策略兜底推断。
+     * getter 名 → 属性名（[NamingStrategy.getterToProperty]，与 MyBatis `PropertyNamer` 同规则）
+     * → 查实体字段映射；无实体信息时按命名策略兜底推断。
      */
     private fun resolveLambdaColumn(methodRef: PsiMethodReferenceExpression, table: TableInfo?): ColumnRef {
         val methodName = methodRef.referenceName ?: return ColumnRef(columnName = methodRef.text)
-        val propertyName = getterToProperty(methodName) ?: return ColumnRef(columnName = methodName)
+        val propertyName = NamingStrategy.getterToProperty(methodName)
+            ?: return ColumnRef(columnName = methodName)
 
         // 优先从实体字段映射取列名
         val mapped = table?.columnByField(propertyName)?.columnName
@@ -144,61 +189,187 @@ object ArgResolver {
         return ColumnRef(columnName = columnName, entityClass = entityClass)
     }
 
-    /**
-     * getter 方法名转属性名：`getStationId` → `shareSchemeId`，`isEnabled` → `enabled`。
-     * 非 getter/is 前缀返回 null。
-     */
-    private fun getterToProperty(methodName: String): String? {
-        val prefix = when {
-            methodName.startsWith("get") && methodName.length > 3 -> "get"
-            methodName.startsWith("is") && methodName.length > 2 -> "is"
-            else -> return null
-        }
-        val name = methodName.removePrefix(prefix)
-        // 首字母小写
-        return name.replaceFirstChar { it.lowercaseChar() }
-    }
-
     // ------------------------------------------------------------------
     // Lambda 体 → 嵌套调用链
     // ------------------------------------------------------------------
+
+    /**
+     * 嵌套 lambda 的最大祖先层数：超过即不再展开（配合逐层递归构成双保险，防病态嵌套栈溢出）。
+     * 与 `WRAPPER_SUPER_CHAIN_MAX_DEPTH`（类型父链语义）无关，故意独立成常量。
+     */
+    private const val NESTED_LAMBDA_MAX_DEPTH = 5
 
     /**
      * 解析 `and(w -> w.eq(...).like(...))` 的 Lambda 体为嵌套调用链。
      *
      * 支持两种体：
      *  - 表达式体（方法调用链）：直接收集链
-     *  - 代码块体：收集块内全部方法调用（按源码顺序）
+     *  - 代码块体：只收「qualifier 落在本 lambda 形参（或其直接别名）上的调用」，见 [collectBlockBodyCalls]
+     *
+     * D316：体内「把形参继续交给工具方法」的调用（`x -> helper.applyStationOnBase(x, id)`）
+     * 在收完体调用后按 [WrapperLocator.expandLambdaHelperFlows] 展开并与体调用合并——
+     * 展开与 `WrapperLocator.collectWrapperFlow` 同源（同一实参判据、同一深度/环防护），本函数不另立判据。
      */
     private fun resolveNestedLambda(lambda: PsiLambdaExpression, table: TableInfo?, entityClass: String?): WrapperChain {
-        val body = lambda.body ?: return WrapperChain(WrapperType.NESTED, entityClass, emptyList())
-        val calls = mutableListOf<PsiMethodCallExpression>()
+        val empty = WrapperChain(WrapperType.NESTED, entityClass, emptyList())
+        // 深度防护先于任何 resolve：超限直接放弃展开，深嵌套上不做无效的引用解析
+        if (lambdaAncestorDepth(lambda) > NESTED_LAMBDA_MAX_DEPTH) return empty
+        val body = lambda.body ?: return empty
 
-        when (body) {
+        val directCalls = when (body) {
             // 表达式体：w.eq(...).like(...)
-            is PsiMethodCallExpression -> calls += collectCallChain(body)
+            is PsiMethodCallExpression -> collectCallChain(body)
 
-            // 代码块体：只收「属于本 lambda 的顶层语句链」——
-            // ① 跳过嵌套 lambda 体内的调用（`o.or(x -> x.eq(B))` 的 x.eq(B) 已由递归
-            //    resolveNestedLambda 进入 or 的嵌套链，再混入本层即渲染重复条件，
-            //    T-HiddenBugPerfScan 券 A；与 collectChainFromInitializer 同一防线，
-            //    判据是「最近外围 lambda 就是本 lambda」而非任意 lambda）；
-            // ② 只取链尾（parent 不是另一调用的 qualifier 引用）回溯整链——
-            //    `o.eq(A).like(B)` 的 eq 是链中段，整链由 collectCallChain 补齐，不重复计。
-            else -> PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
-                .filter { call ->
-                    val owner = PsiTreeUtil.getParentOfType(call, PsiLambdaExpression::class.java)
-                    (owner == null || owner == lambda) &&
-                        !(call.parent is PsiReferenceExpression && call.parent.parent is PsiMethodCallExpression)
-                }
-                .sortedBy { it.textOffset }
-                .forEach { tail -> calls += collectCallChain(tail) }
+            // 代码块体：只收「属于本 lambda 的顶层语句链」（T-HiddenBugPerfScan 券 A 的语义已内聚到
+            // collectBlockBodyCalls / BlockBodyScan：遍历时整棵跳过嵌套 lambda 子树，只登记
+            // qualifier 命中本 lambda 形参/别名的链尾，链尾再回溯整链——故此处只需一条委托）。
+            else -> collectBlockBodyCalls(lambda, body)
         }
 
-        val wrapperCalls = calls
-            .distinctBy { it.textRange.endOffset }
-            .map { toWrapperCall(it, table, entityClass) }
+        // D316：lambda 体内的 helper 调用展开。helper 调用本身**不是条件**——表达式体里它已经被
+        // collectCallChain 当成链收进来了（那正是 D316 的现状：`applyStationOnBase` 挂在 warning 里），
+        // 这里按 PSI 身份剔除，避免既渲染成「未知链方法」又展开出真正的条件。
+        val expansions = WrapperLocator.expandLambdaHelperFlows(lambda)
+        val helperSites = expansions.mapTo(mutableSetOf()) { it.helperCall }
+
+        // 合并：以「体调用的自身位置 / 展开调用的 helper 调用点位置」为逻辑序（两者同属 lambda 所在文件，
+        // 与 WrapperLocator 用 orderOffset 而非调用自身偏移的理由一致），再按 (文件, 起止偏移) 去重（计划 R2）。
+        val merged = mutableListOf<NestedCallEntry>()
+        directCalls.filterNot { it in helperSites }.forEach {
+            merged += NestedCallEntry(it.textRange.startOffset, it, emptyMap())
+        }
+        expansions.forEach {
+            merged += NestedCallEntry(it.helperCall.textRange.startOffset, it.call, it.substitutions)
+        }
+        val wrapperCalls = merged
+            .distinctBy { Triple(it.call.containingFile, it.call.textRange.startOffset, it.call.textRange.endOffset) }
+            .sortedBy { it.order }
+            .map { toWrapperCall(it.call, table, entityClass, substitutions = it.substitutions) }
         return WrapperChain(WrapperType.NESTED, entityClass, wrapperCalls)
+    }
+
+    /** 嵌套链合并用的条目：逻辑序（[order]）+ 调用 + 该调用携带的形参替换表（D315/D316 共用）。 */
+    private class NestedCallEntry(
+        val order: Int,
+        val call: PsiMethodCallExpression,
+        val substitutions: Map<PsiParameter, PsiExpression>,
+    )
+
+    /** lambda 的祖先 lambda 层数（顶层 lambda 为 0）。 */
+    private fun lambdaAncestorDepth(lambda: PsiLambdaExpression): Int {
+        var depth = 0
+        var cursor: PsiElement? = lambda.parent
+        while (cursor != null) {
+            if (cursor is PsiLambdaExpression) depth++
+            cursor = cursor.parent
+        }
+        return depth
+    }
+
+    /**
+     * 代码块体 lambda 的条件收集（D264 修 7 / L11）。
+     *
+     * 旧实现对块内**所有**方法调用无差别入链：`trim()` / `log.info(...)` 这类非 wrapper 调用
+     * 也会变成 `WrapperCall`——下游按方法名分派，一旦撞上 `select` / `last` / `apply` 这类
+     * MP 条件名，就会渲染出语义完全错误的 SQL（比丢弃更坏），其余则静默丢弃。
+     *
+     * 现按「qualifier 落在本 lambda 形参（或其直接别名）」筛选，成本口径：
+     *  - 单遍 PSI 子节点遍历边遍历边筛，不做「全量收集 → 逐个 resolve → 过滤」；
+     *  - 语法前门：qualifier 必须是**裸引用**且名字命中本 lambda 形参名（字符串比较），
+     *    不命中立即返回、**不触发 resolve**——`log.info(...)`（名字 `log` 非形参）与
+     *    `trim()`（无 qualifier）都在这一层被挡掉；
+     *  - 命中的名字按名缓存 resolve 结论：同一 lambda 内一个名字最多 resolve 一次；
+     *  - 跳过嵌套 lambda 子树：其条件由 [resolveNestedLambda] 递归解析为独立 NestedArg，
+     *    本层再收一遍会造成重复条件（同族修复见 collectChainFromInitializer 的既有防线）；
+     *  - 只取链尾再回溯整链：`x.eq(a).ne(b)` 的 `eq` 由 [collectCallChain] 补齐，不重复计。
+     */
+    private fun collectBlockBodyCalls(lambda: PsiLambdaExpression, body: PsiElement): List<PsiMethodCallExpression> {
+        val paramByName = lambda.parameterList.parameters
+            .mapNotNull { parameter -> parameter.name?.let { it to parameter } }
+            .toMap()
+        if (paramByName.isEmpty()) return emptyList()
+        val scan = BlockBodyScan(paramByName)
+        scan.visit(body)
+        return scan.chainTails.sortedBy { it.textOffset }.flatMap { collectCallChain(it) }
+    }
+
+    /**
+     * 块体遍历状态：形参名 → resolve 结论缓存、形参直接别名集合、命中的链尾。
+     *
+     * 独立成类只为把可变状态圈在单次 lambda 解析内（不跨 lambda 复用缓存——
+     * 同名形参在不同 lambda 里可以指向不同参数，跨用会误判）。
+     */
+    private class BlockBodyScan(private val paramByName: Map<String, PsiParameter>) {
+
+        /** 命中「qualifier 是形参（或别名）」的链尾调用（源码顺序在调用方排）。 */
+        val chainTails = mutableListOf<PsiMethodCallExpression>()
+
+        /** 形参名 → 该名字的裸引用是否真的解析到本 lambda 形参（每个名字最多 resolve 一次）。 */
+        private val resolvedParams = HashMap<String, Boolean>()
+
+        /** 块内形参直接别名（`Wrapper w2 = x;` 的 `w2`）——纯语法判定，不 resolve。 */
+        private val aliasNames = mutableSetOf<String>()
+
+        /** 单遍子节点遍历：lambda 子树整棵跳过，其余容器递归。 */
+        fun visit(element: PsiElement) {
+            var child = element.firstChild
+            while (child != null) {
+                when {
+                    // 嵌套 lambda：条件归属它自己的 NestedArg，本层不重复收集
+                    child is PsiLambdaExpression -> Unit
+
+                    child is PsiLocalVariable -> {
+                        registerAlias(child)
+                        visit(child)
+                    }
+
+                    child is PsiMethodCallExpression -> {
+                        if (isChainTail(child) && isParamRooted(child)) chainTails += child
+                        // 继续下钻以覆盖调用实参里的 lambda（跳过）与链中段之外的语句容器
+                        visit(child)
+                    }
+
+                    else -> visit(child)
+                }
+                child = child.nextSibling
+            }
+        }
+
+        /** 形参直接别名：`T alias = x;`（右值是裸引用且名字是形参名）。 */
+        private fun registerAlias(variable: PsiLocalVariable) {
+            val initializer = variable.initializer as? PsiReferenceExpression ?: return
+            if (initializer.qualifierExpression != null) return
+            val target = initializer.referenceName ?: return
+            if (target in paramByName) aliasNames += variable.name
+        }
+
+        /** 是否为「另一调用 qualifier 引用」的调用（链中段）——只有链尾回溯整链，避免重复计。 */
+        private fun isChainTail(call: PsiMethodCallExpression): Boolean {
+            val parent = call.parent
+            return !(parent is PsiReferenceExpression && parent.parent is PsiMethodCallExpression)
+        }
+
+        /** 沿链式 qualifier 回溯到链首，判断链首的 qualifier 是否指向本 lambda 形参。 */
+        private fun isParamRooted(call: PsiMethodCallExpression): Boolean {
+            var current: PsiMethodCallExpression = call
+            while (true) {
+                when (val qualifier = current.methodExpression.qualifierExpression) {
+                    is PsiMethodCallExpression -> current = qualifier
+                    is PsiReferenceExpression -> return isParamReference(qualifier)
+                    else -> return false
+                }
+            }
+        }
+
+        /** 零成本前门：非裸引用 / 名字不命中形参名与别名 → 直接否；命中才 resolve，并按名缓存。 */
+        private fun isParamReference(reference: PsiReferenceExpression): Boolean {
+            // 带 qualifier 的引用（`this.x` / `holder.x`）不是形参的直接使用，且无需 resolve
+            if (reference.qualifierExpression != null) return false
+            val name = reference.referenceName ?: return false
+            if (name in aliasNames) return true
+            if (name !in paramByName) return false
+            return resolvedParams.getOrPut(name) { reference.resolve() === paramByName[name] }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -256,15 +427,31 @@ object ArgResolver {
         table: TableInfo?,
         entityClass: String?,
         resolveVariables: Boolean = true,
+        substitutions: Map<PsiParameter, PsiExpression> = emptyMap(),
     ): WrapperCall {
         val methodName = call.methodExpression.referenceName ?: call.methodExpression.text
-        val expressions = call.argumentList.expressions
+        // D315：跨方法展开进来的调用，先把「helper 形参」换成「调用点实参」再解析（一层，空表时零影响）。
+        // 整表一次性替换：所有按位置/形态分派的判据（类字面量位、集合字面量位、lambda 位）看到的是同一份实参。
+        val expressions = call.argumentList.expressions.map { substituteParameter(it, substitutions) }
         // T-M21-04：allEq 重载的 null2IsNull 尾参（`allEq(Map, null2IsNull)` / `allEq(boolean, Map, null2IsNull)`
         // 末位布尔字面量）；运行时布尔（变量）不可静态判定 → 恒 false（仅字面量 true 生效）
         val allEqNull2IsNull = methodName == "allEq" &&
             (expressions.lastOrNull() as? PsiLiteralExpression)?.value == true
+        // 每个实参表达式 → 若干实参（D296 的集合字面量展开会产出多条），最后拍平。
         val args = expressions.mapIndexed { index, expr ->
-            when {
+            // D296：MPJ Str 族的列名 **List 实参**展开——`List.of(...)` / `Arrays.asList(...)` /
+            // `listOf(...)` 在 PSI 层是**一个**方法调用，通用分支只会落成
+            // `ValueArg(Placeholder(表达式原文))`；而列位 `argAsColumn` 只认 `Literal`，于是整段
+            // List 零产出（GROUP BY / ORDER BY 子句消失 + 红字）。这里把集合字面量的元素逐个展开
+            // 成独立实参。
+            //
+            // 范围刻意只限这 4 个方法（官方签名里列名恒为 `List<String>`）：
+            // 值列表位置（`in(col, List.of(1, 2))` → `IN (?)`）的既有口径是 D292 V10 实测钉住的，
+            // 不随本任务改变。
+            if (methodName in STR_COLUMN_LIST_METHODS) {
+                expandStrColumnList(expr, table, entityClass, resolveVariables)?.let { return@mapIndexed it }
+            }
+            listOf(when {
                 // T-M21-04：allEq 的 Map 实参——Map.of / Map.ofEntries 调用静态展开键值对；
                 // 非布尔/非 lambda 实参（Map 变量、new HashMap 等）→ 空条目 MapArg（converter 渲染占位）
                 methodName == "allEq" && expr !is PsiLambdaExpression && !isBooleanLiteral(expr) ->
@@ -274,6 +461,18 @@ object ArgResolver {
                     resolveJoinClass(expr, resolveVariables)
                 methodName == SELECT_FILTER && index == 1 ->
                     resolveSelectPredicate(expr)
+                // D304：QueryWrapper.select(Class, Predicate)（MP 3.4.3.2+；MPJ 同签名已废弃但仍可用）
+                // 同样按「类字面量 / lambda」形态收窄——`select("col")` / `select(Entity::getX)`
+                // 等既有形态不命中。类解析不出时给无片段占位符：select 列位禁止把类名落成伪列
+                // （修复前 `select(AddressEntity.class, s -> ...)` 渲染 `SELECT AddressEntity`）。
+                methodName == SELECT && index == 0 && expr is PsiClassObjectAccessExpression ->
+                    (resolveJoinClass(expr, resolveVariables) as? WrapperArg.EntityRefArg)
+                        ?: WrapperArg.ValueArg(SqlValue.Placeholder(expr.text))
+                methodName == SELECT && index == 1 && expr is PsiLambdaExpression ->
+                    resolveSelectPredicate(expr)
+                // D303：selectAll(Class, ...) 首参实体类引用（联表实体按 join 别名展开列）
+                methodName == SELECT_ALL && index == 0 ->
+                    resolveJoinClass(expr, resolveVariables)
                 methodName in JOIN_METHODS && index == 0 ->
                     resolveJoinClass(expr, resolveVariables)
                 methodName == SELECT_AS_CLASS ->
@@ -313,9 +512,57 @@ object ArgResolver {
                 methodName == SELECT_FUNC && index == 2 ->
                     resolve(expr, table, entityClass, asAlias = true, resolveVariables = resolveVariables)
                 else -> resolve(expr, table, entityClass, resolveVariables = resolveVariables)
-            }
-        }
+            })
+        }.flatten()
         return WrapperCall(methodName, args)
+    }
+
+    // ------------------------------------------------------------------
+    // D296：MPJ Str 族的列名 List 实参展开
+    // ------------------------------------------------------------------
+
+    /**
+     * 官方签名里列名恒以 `List<String>` 传入的 MPJ 方法（`mybatis-plus-join-core` 1.5.8
+     * `com/github/yulichang/wrapper/interfaces/FuncStr.java`：`groupByStr` :328、`orderByStr` :449、
+     * `orderByAscStr` :359、`orderByDescStr` :394）。
+     *
+     * 只有这些方法的实参位才做集合字面量展开——其余位置的集合实参保持原口径
+     * （典型：`in(col, List.of(1, 2))` 渲染 `IN (?)`，D292 V10 实测钉住）。
+     */
+    private val STR_COLUMN_LIST_METHODS = setOf("groupByStr", "orderByStr", "orderByAscStr", "orderByDescStr")
+
+    /** 可静态展开的集合字面量工厂：`List.of` / `Arrays.asList` / `Collections.singletonList` / Kotlin `listOf`。 */
+    private val COLLECTION_LITERAL_FACTORIES: Map<String, Set<String>> = mapOf(
+        "of" to setOf("List", "ImmutableList", "Set", "ImmutableSet"),
+        "asList" to setOf("Arrays"),
+        "singletonList" to setOf("Collections"),
+        "listOf" to setOf(""),
+    )
+
+    /**
+     * 集合字面量 → 展开后的实参列表；非集合字面量返回 null（调用方走常规单实参解析）。
+     *
+     * 空字面量（`List.of()`）展开成空列表——官方语义即「零个列」，由解析器的零产出判据留痕。
+     * 元素沿用 [resolve]，故字符串字面量 → [WrapperArg.ValueArg] 的 `Literal`（列名可被
+     * `argAsColumn` 识别），运行时变量仍是占位符。
+     */
+    private fun expandStrColumnList(
+        expression: PsiExpression,
+        table: TableInfo?,
+        entityClass: String?,
+        resolveVariables: Boolean,
+    ): List<WrapperArg>? {
+        val call = expression as? PsiMethodCallExpression ?: return null
+        if (!isCollectionLiteralFactory(call)) return null
+        return call.argumentList.expressions.map { resolve(it, table, entityClass, resolveVariables = resolveVariables) }
+    }
+
+    /** [call] 是否为可静态展开的集合字面量工厂（`List.of` / `Arrays.asList` / Kotlin `listOf` 等）。 */
+    private fun isCollectionLiteralFactory(call: PsiMethodCallExpression): Boolean {
+        val methodName = call.methodExpression.referenceName ?: return false
+        val allowedReceivers = COLLECTION_LITERAL_FACTORIES[methodName] ?: return false
+        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: ""
+        return receiver in allowedReceivers
     }
 
     /** T-M21-04：布尔字面量实参（allEq 的条件标志 / null2IsNull 尾参，不做 Map 解析）。 */
@@ -332,7 +579,7 @@ object ArgResolver {
      *
      * 判定规则：当前实参是 PsiClassObjectAccessExpression（XxxEntity.class）即视为类参。
      */
-    private fun isCollectionClassArg(expr: PsiExpression, allArgs: Array<PsiExpression>, index: Int): Boolean {
+    private fun isCollectionClassArg(expr: PsiExpression, allArgs: List<PsiExpression>, index: Int): Boolean {
         if (expr !is PsiClassObjectAccessExpression) return false
         // prefix 形态：第 2 参（index=1）且第 1 参为字符串字面量
         if (index == 1 && allArgs.getOrNull(0) is PsiLiteralExpression) return true
@@ -348,7 +595,7 @@ object ArgResolver {
      *  - prefix 形态：第 3 参（index=2）为 VO getter
      *  - 普通形态：第 2 参（index=1）为 VO getter
      */
-    private fun isCollectionVoGetter(allArgs: Array<PsiExpression>, index: Int): Boolean {
+    private fun isCollectionVoGetter(allArgs: List<PsiExpression>, index: Int): Boolean {
         // prefix 形态：第 1 参为字符串字面量 → VO getter 在第 3 参
         if (allArgs.getOrNull(0) is PsiLiteralExpression) return index == 2
         // 普通形态：VO getter 在第 2 参
@@ -385,6 +632,12 @@ object ArgResolver {
 
     /** MPJ selectFilter 方法名（T-M21-01：第一参实体类引用、第二参谓词 lambda）。 */
     private const val SELECT_FILTER = "selectFilter"
+
+    /** QueryWrapper.select 方法名（D304：两参形态为 Class + Predicate，按实参形态收窄）。 */
+    private const val SELECT = "select"
+
+    /** MPJ selectAll 方法名（D303：第一参实体类引用，converter 按该实体 + 别名展开列）。 */
+    private const val SELECT_ALL = "selectAll"
 
     /** MPJ selectAsClass 方法名（两个实参均为实体类引用，converter 按字段交集映射）。 */
     private const val SELECT_AS_CLASS = "selectAsClass"

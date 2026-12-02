@@ -17,7 +17,6 @@ import com.intellij.psi.PsiType
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiShortNamesCache
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
@@ -322,7 +321,7 @@ internal object XmlCompletionSymbols {
      * key 不可见（需读文件内容，本轮不做）；`<settings>` 的 `name` 属性是设置项、不是变量，不入集。
      *
      * 回退：Registry `sqlvis.completion.nameIndexCache=false` → [legacyConfigPropertyKeys]（原现扫实现，
-     * 其失效戳是 `PsiModificationTracker.modificationCount`——击键即失效，等于没有）。
+     * 失效基准见该方法的 KDoc：逐文件内容指纹，不是击键即失效的 PSI 版本）。
      * 单文件纯函数 [propertyKeysOf] 保留供测试直测。
      */
     fun configPropertyKeys(project: Project): List<String> = runCatching {
@@ -338,29 +337,37 @@ internal object XmlCompletionSymbols {
      * 对方的缓存值（本轮补测发现的结构性缺陷，已改）。挂 project 后随 project 一起回收，无泄漏。
      * （现仅服务于 Registry 回退通道 [legacyConfigPropertyKeys]。）
      */
-    private val PROPS_CACHE_STAMP: Key<Long> = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_STAMP")
+    private val PROPS_CACHE_SIGNATURE: Key<Long> = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_SIGNATURE")
 
     private val PROPS_CACHE_VALUE: Key<List<String>> = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_VALUE")
 
     /**
      * 现扫实现（T-IndexScanSweep2 P1 前的原实现，**Registry 回退通道专用**，下一版删除）：
-     * `FileTypeIndex(XML)` 全项目逐个建 PSI，按 `PsiModificationTracker.modificationCount` 失效。
+     * `FileTypeIndex(XML)` 取全项目 XML 清单，**按逐文件指纹**命中缓存，未命中才逐个建 PSI 解析。
+     *
+     * 失效基准＝文件级内容指纹（L64，2026-11-30 订正）：`VirtualFile.path` 哈希 ⊕
+     * `VirtualFile.modificationStamp`（照 [XmlSymbolNameIndexCache] 的同款口径）。原先挂
+     * `PsiModificationTracker.modificationCount`（**病根**）：击键即递增 ⇒ 缓存等于没有，每次补全都
+     * 重建最多 500 个 XML 的 PSI，正是本服务存在的理由。改后最坏情况也只付一次索引查询 + 逐文件
+     * 代戳读，且「改 `<property name>`」在落盘后立刻生效（详情见 [XmlSymbolNameIndexCache] KDoc 的边界）。
      */
     private fun legacyConfigPropertyKeys(project: Project): List<String> = runCatching {
-        val stamp = PsiModificationTracker.getInstance(project).modificationCount
-        if (project.getUserData(PROPS_CACHE_STAMP) == stamp) {
+        val files = FileTypeIndex.getFiles(XmlFileType.INSTANCE, GlobalSearchScope.projectScope(project))
+            .asSequence()
+            .take(CROSS_FILE_CAP)
+            .toList()
+        val signature = files.fold(17L) { acc, file -> (acc * 1_000_003L + file.path.hashCode()) * 1_000_003L + file.modificationStamp }
+        if (project.getUserData(PROPS_CACHE_SIGNATURE) == signature) {
             return project.getUserData(PROPS_CACHE_VALUE) ?: emptyList()
         }
         val psiManager = PsiManager.getInstance(project)
-        val value = FileTypeIndex.getFiles(XmlFileType.INSTANCE, GlobalSearchScope.projectScope(project))
-            .asSequence()
-            .take(CROSS_FILE_CAP)
+        val value = files.asSequence()
             .mapNotNull { psiManager.findFile(it) as? XmlFile }
             .flatMap { propertyKeysOf(it).asSequence() }
             .distinct()
             .take(CAP)
             .toList()
-        project.putUserData(PROPS_CACHE_STAMP, stamp)
+        project.putUserData(PROPS_CACHE_SIGNATURE, signature)
         project.putUserData(PROPS_CACHE_VALUE, value)
         value
     }.getOrElse { emptyList() }

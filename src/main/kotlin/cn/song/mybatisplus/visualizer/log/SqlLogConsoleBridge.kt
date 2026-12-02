@@ -220,6 +220,14 @@ open class SqlLogConsoleBridge(
      * 即使 Spring Boot 停止也不消失——故检测「ConsoleViewImpl 主控制台消失」而非「所有控制台消失」。
      */
     open fun scanAll() {
+        // T-PerfSweep35 券06（第十二期 §4.5）：整拍探针打点。
+        // 本方法跑在 **EDT 的 Swing Timer** 上（常规 2s / 快速 500ms 起步），每拍做反射遍历
+        // RunContentManager 描述符 + 冲刷已闭合条目。此前只有 `handleLine` 的逐行探针，
+        // 没有"整拍耗时"读数——加这一处后可按名取分布：`LogPerfProbe.sampleStats("LogBridge.scanAll")`。
+        LogPerfProbe.measure("LogBridge.scanAll") { scanAllImpl() }
+    }
+
+    private fun scanAllImpl() {
         val hasMain = hasMainConsole()
         // 每轮状态日志（debug——诊断主控制台移除检测）
         LOG.debug("scanAll: hasMainConsole=$hasMain, lastHadMainConsole=$lastHadMainConsole")

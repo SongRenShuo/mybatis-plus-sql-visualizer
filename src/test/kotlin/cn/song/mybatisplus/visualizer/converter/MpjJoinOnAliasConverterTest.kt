@@ -17,8 +17,8 @@ import org.junit.Test
  * ★A47 定向测试：MPJ join 的 ON 两侧列**按列自己的实体类**定表别名。
  *
  * 缺陷（2026-10-12 录制 A13 时实测）：插件把 ON 右侧列一律按**主表别名**渲染，于是
- * `rightJoin(AreaDO.class, AreaDO::getId, AddressDO::getAreaId)` 渲染成 `ON areaDO.id = t.area_id`，
- * 而 MPJ 真实执行的是 `ON areaDO.id = addressDO.area_id`（该句在真库上报
+ * `rightJoin(AreaDO.class, AreaDO::getId, AddressDO::getAreaId)` 渲染成 `ON t1.id = t.area_id`，
+ * 而 MPJ 真实执行的是 `ON t2.id = t1.area_id`（该句在真库上报
  * `[42S22][1054] Unknown column 't.area_id' in 'on clause'`）。预览 SQL 与执行 SQL 不一致，
  * 正打在插件「看到真正执行的 SQL」的立身之本上。
  *
@@ -28,7 +28,10 @@ import org.junit.Test
  *    再 `getDefault(...)` → `tableList.getPrefix(index, clazz, false)` —— 别名按**列自己的实体类**解析，
  *    与「是不是主表」无关。
  *
- * 兼容边界：[ColumnRef.entityClass] 为空（PSI 未解析出接收者 / 手工构造的链）时回落修复前行为。
+ * D311：别名本身也翻新了——无显式别名时 MPJ 用的是 `t`+全局表序号（`t1`/`t2`），不是类名首字母小写。
+ * 本类断言里的 `t1`/`t2` 是**脱离数据源直接渲染 MPJ `getFrom()` 的实测值**（探针见计划册 D311 小节）。
+ *
+ * 兼容边界：[ColumnRef.entityClass] 为空（PSI 未解析出接收者 / 手工构造的链）时回落主表别名。
  */
 class MpjJoinOnAliasConverterTest {
 
@@ -97,7 +100,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("右侧列应归属 addressDO：\n$sql", sql.contains("ON areaDO.id = addressDO.area_id"))
+        assertTrue("右侧列应归属 t1：\n$sql", sql.contains("ON t2.id = t1.area_id"))
         assertFalse("不得再渲染成主表别名：\n$sql", sql.contains("t.area_id"))
     }
 
@@ -124,7 +127,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("on(...) 内右侧列应归属 addressDO：\n$sql", sql.contains("ON areaDO.id = addressDO.area_id"))
+        assertTrue("on(...) 内右侧列应归属 t1：\n$sql", sql.contains("ON t2.id = t1.area_id"))
         assertFalse("不得再渲染成主表别名：\n$sql", sql.contains("t.area_id"))
     }
 
@@ -147,7 +150,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("全限定名也应命中别名：\n$sql", sql.contains("ON areaDO.id = addressDO.area_id"))
+        assertTrue("全限定名也应命中别名：\n$sql", sql.contains("ON t2.id = t1.area_id"))
     }
 
     // ------------------------------------------------------------------
@@ -165,7 +168,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("右列属主表 → 仍为 t.id：\n$sql", sql.contains("ON addressDO.user_id = t.id"))
+        assertTrue("右列属主表 → 仍为 t.id：\n$sql", sql.contains("ON t1.user_id = t.id"))
     }
 
     @Test
@@ -179,7 +182,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("无实体类信息 → 保持修复前行为：\n$sql", sql.contains("ON addressDO.user_id = t.id"))
+        assertTrue("无实体类信息 → 仍按 join 序号 t1：\n$sql", sql.contains("ON t1.user_id = t.id"))
     }
 
     @Test
@@ -195,7 +198,7 @@ class MpjJoinOnAliasConverterTest {
                 ),
             ),
         )
-        assertTrue("显式右别名 u 生效：\n$sql", sql.contains("ON addressDO.user_id = u.id"))
+        assertTrue("显式右别名 u 生效（关联表侧仍是 join 序号 t1）：\n$sql", sql.contains("ON t1.user_id = u.id"))
     }
 
     @Test
@@ -220,7 +223,7 @@ class MpjJoinOnAliasConverterTest {
         )
         assertTrue(
             "自定义主别名 m 下两侧别名都应正确：$sql",
-            sql.contains("ON areaDO.id = addressDO.area_id") && sql.contains("ON addressDO.user_id = m.id"),
+            sql.contains("ON t2.id = t1.area_id") && sql.contains("ON t1.user_id = m.id"),
         )
     }
 }

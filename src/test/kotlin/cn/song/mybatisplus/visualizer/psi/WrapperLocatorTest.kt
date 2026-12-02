@@ -14,6 +14,7 @@ import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 
@@ -689,7 +690,7 @@ class WrapperLocatorTest : BasePlatformTestCase() {
         assertEquals(
             """
             UPDATE user_entity t
-            LEFT JOIN address_entity addressEntity ON addressEntity.user_id = t.id
+            LEFT JOIN address_entity t1 ON t1.user_id = t.id
             SET t.name = 'x'
             WHERE t.id = 1001
             """.trimIndent(),
@@ -987,5 +988,60 @@ class WrapperLocatorTest : BasePlatformTestCase() {
         assertTrue("行尾应不早于调用终点", end >= head.textRange.endOffset)
         val doc = myFixture.editor.document
         assertEquals("按行 offset 切出应与行文本一致", lineText, doc.getText(TextRange(start, end)).trim())
+    }
+
+    // ------------------------------------------------------------------
+    // T-GetterNamer：getter 名反解走 JavaBeans / MyBatis PropertyNamer 规则
+    // （连续大写缩写的 getter 不动首字母：getURL → URL，而不是 uRL）
+    // ------------------------------------------------------------------
+
+    fun testAcronymGetterColumnFromTableFieldAnnotation() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    new LambdaQueryWrapper<UrlEntity>().eq(UrlEntity::getURL, "x");
+                }
+
+                static class UrlEntity {
+                    @com.baomidou.mybatisplus.annotation.TableField("url_addr")
+                    private String URL;
+                }
+            }
+            """.trimIndent(),
+        )
+        val located = WrapperLocator.locateWithTable(anchor())!!
+        val statement = QueryWrapperParser(located.table!!).parse(located.chain)
+        val sql = SqlGenerator.generate(statement)
+        // 修复前：属性反解为 uRL → 查不中字段 URL → 兜底 u_r_l（WHERE 用伪列）
+        assertTrue("WHERE 应命中 @TableField 声明的列名: $sql", sql.contains("WHERE url_addr = 'x'"))
+        assertFalse("不应落到 snake 兜底伪列: $sql", sql.contains("WHERE u_r_l"))
+    }
+
+    fun testAcronymGetterColumnFallbackWithoutAnnotation() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    new LambdaQueryWrapper<UrlEntity>().eq(UrlEntity::getURL, "x");
+                }
+
+                static class UrlEntity {
+                    private String URL;
+                }
+            }
+            """.trimIndent(),
+        )
+        val located = WrapperLocator.locateWithTable(anchor())!!
+        val statement = QueryWrapperParser(located.table!!).parse(located.chain)
+        val sql = SqlGenerator.generate(statement)
+        // 无注解时两侧都落到朴素 snake 兜底，修复不得改变这一形态（反向对照）
+        assertTrue("无注解应保持 WHERE u_r_l 兜底: $sql", sql.contains("WHERE u_r_l = 'x'"))
     }
 }

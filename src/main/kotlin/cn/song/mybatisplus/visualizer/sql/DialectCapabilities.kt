@@ -137,8 +137,12 @@ object DialectCapabilities {
      * 语句里是否出现 DELETE 的 `LIMIT n` 尾段。
      *
      * 逐条拆分（[SqlStatementSplitter]，注释/字符串内分号安全）后只看首关键字为 DELETE 的语句，
-     * 且要求 `LIMIT` 后紧随数字（词边界）——`UPDATE ... LIMIT` 不在本能力范围（MySQL 亦不支持），
-     * `LIMIT` 作为列名/字面量（`WHERE note = 'limit'`）由引号内文本自然排除在词边界判定外。
+     * 且要求 `LIMIT` 后紧随数字（词边界）——`LIMIT` 作为列名/字面量（`WHERE note = 'limit'`）
+     * 由引号内文本自然排除在词边界判定外。
+     *
+     * 注意本判定**只管 DELETE**：MySQL 单表 `UPDATE ... LIMIT n` 是合法语法，其支持面由
+     * [Dialect.supportsUpdateLimit] 单独判定，不要拿本函数（或 [Capability.DELETE_LIMIT]）
+     * 去否证 UPDATE 的能力。
      */
     fun hasDeleteLimitTail(sql: String): Boolean {
         for (statement in SqlStatementSplitter.splitStripped(sql)) {

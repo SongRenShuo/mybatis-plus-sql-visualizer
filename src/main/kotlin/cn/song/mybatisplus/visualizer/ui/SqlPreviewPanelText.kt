@@ -21,6 +21,7 @@ import cn.song.mybatisplus.visualizer.sql.PlaceholderCardinality
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
 import cn.song.mybatisplus.visualizer.sql.interceptor.PaginationSimulator
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.share.ui.ShareDialog
 import cn.song.mybatisplus.visualizer.ui.components.CopyExecutableSqlAction
 import cn.song.mybatisplus.visualizer.ui.diagram.DiagramPanel
@@ -225,5 +226,32 @@ internal fun appendPaginationLimitLine(baseSql: String, limitLine: String?): Str
     if (limitLine == null) return baseSql
     if (PaginationSimulator.hasExistingLimit(baseSql)) return baseSql
     return baseSql.trimEnd() + "\n" + limitLine
+}
+
+/**
+ * T-OracleLimitShape 第二步（D-5）：按**分页模型**重渲染分页形态后再带回主 SQL。
+ *
+ * [appendPaginationLimitLine] 只能带回「一行尾段」，而 Oracle 5.x / 已知 ≤11g 的 ROWNUM 形态是整条
+ * 语句包装（没有尾段行）。故 [PreviewResult.paginationLimitClause] 非空时走本函数：用**当前方言**
+ * 经 [cn.song.mybatisplus.visualizer.sql.Dialect.appendOrWrapLimit] 重新产出分页形态——尾段方言的产物
+ * 与 [limitLine] 逐字一致（同一个 `LimitClause` + 同一方言），包装方言则得到包装后的整条 SQL。
+ *
+ * @param limitClause 分页模型（null → 回落尾段行路径）
+ * @param limitLine   尾段行（旧路径的兜底）
+ * @param dialect     当前渲染方言（null → 回落尾段行路径）
+ * @param project     面板所属工程（Oracle 形态探测依据；null = 形态未知 → 尾段）
+ */
+internal fun appendPaginationLimit(
+    baseSql: String,
+    limitClause: cn.song.mybatisplus.visualizer.model.LimitClause?,
+    limitLine: String?,
+    dialect: cn.song.mybatisplus.visualizer.sql.Dialect?,
+    project: com.intellij.openapi.project.Project?,
+): String {
+    if (PaginationSimulator.hasExistingLimit(baseSql)) return baseSql
+    if (limitClause == null || dialect == null) return appendPaginationLimitLine(baseSql, limitLine)
+    return dialect.withResolvedLimitShape(project) {
+        dialect.appendOrWrapLimit(baseSql.trimEnd(), limitClause)
+    }
 }
 

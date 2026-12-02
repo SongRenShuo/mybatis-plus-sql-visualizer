@@ -1,6 +1,8 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.PsiClass
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiJavaFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
@@ -116,6 +118,65 @@ class EntityAliasSweepTest : BasePlatformTestCase() {
             assertEquals("触顶结果已落缓存，第二次不得重扫", 1, EntityAliasSweep.scanCountForTest())
         } finally {
             EntityAliasSweep.scanLimitForTest = null
+        }
+    }
+
+    /**
+     * L64（2026-11-30 订正）**条目内容复核**：别名是正文内容，改了必须立刻失效，不能靠 TTL 兜。
+     *
+     * 判据：先扫一次落缓存（第二次命中不重扫），再把 `@Entity(name="Shared")` 改成 `Other`——
+     * 结构版本不会涨（改的是已有文件正文）、指针也不会失效（类没动），只有「命中时按条目重读别名」
+     * 这一道能判掉。摘掉 `aliasStillMatches` 的复核 → 第二次查询会拿到旧条目（`scanCount` 停在 1，
+     * 且返回了已改名的实体）本用例必红。
+     */
+    fun testAliasEditInvalidatesCachedEntry() {
+        val entityFile = myFixture.addFileToProject(
+            "Foo.java",
+            "@jakarta.persistence.Entity(name=\"Shared\") class Foo {}",
+        ) as PsiJavaFile
+        val context = myFixture.configureByText("Host.java", "class Host {}")
+        EntityAliasSweep.resetScanCountForTest()
+
+        assertNotNull(
+            "首次应按 @Entity(name) 别名反查到实体",
+            EntityAliasSweep.resolve(project, "Shared", context).psiClass,
+        )
+        assertEquals("首次应扫描一次", 1, EntityAliasSweep.scanCountForTest())
+        assertNotNull("同版本内第二次应命中缓存", EntityAliasSweep.resolve(project, "Shared", context).psiClass)
+        assertEquals("命中缓存不得重扫", 1, EntityAliasSweep.scanCountForTest())
+
+        val document = PsiDocumentManager.getInstance(project).getDocument(entityFile)
+        assertNotNull("应拿到实体文件文档", document)
+        WriteCommandAction.runWriteCommandAction(project) {
+            document!!.setText("@jakarta.persistence.Entity(name=\"Other\") class Foo {}")
+        }
+        PsiDocumentManager.getInstance(project).commitDocument(document!!)
+
+        assertNull(
+            "别名已改：旧条目必须失效（不得返回仍叫 Shared 的过期结果）",
+            EntityAliasSweep.resolve(project, "Shared", context).psiClass,
+        )
+        assertEquals("别名改动后必须重扫一次", 2, EntityAliasSweep.scanCountForTest())
+    }
+
+    /**
+     * L64：缓存的 TTL 档——结构版本看不见的修改（别的文件里新增一条别名）靠它兜底。
+     *
+     * 判据：`cacheTtlMs = 0`（每次查询都算过期）→ 两次查询各扫一次；生产 TTL（5 分钟）下只扫一次
+     * （由 [testTruncatedScanIsCachedAndNotRepeated] 从另一侧钉住）。
+     */
+    fun testExpiredCacheRescans() {
+        myFixture.addFileToProject("Foo.java", "@jakarta.persistence.Entity(name=\"Shared\") class Foo {}")
+        val context = myFixture.configureByText("Host.java", "class Host {}")
+        EntityAliasSweep.resetScanCountForTest()
+        val original = EntityAliasSweep.cacheTtlMs
+        EntityAliasSweep.cacheTtlMs = 0
+        try {
+            EntityAliasSweep.resolve(project, "Shared", context)
+            EntityAliasSweep.resolve(project, "Shared", context)
+            assertEquals("TTL 过期后必须重扫（缓存不得无限复用）", 2, EntityAliasSweep.scanCountForTest())
+        } finally {
+            EntityAliasSweep.cacheTtlMs = original
         }
     }
 

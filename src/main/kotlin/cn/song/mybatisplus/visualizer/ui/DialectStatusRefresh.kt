@@ -176,7 +176,7 @@ internal fun SqlPreviewPanel.adoptDialectForNeutralCarrier(
     if (!DialectGateRenderDialect.isDialectNeutralCarrier(
             hasPreviewModel = result.previewModel != null,
             hasBatchModel = result.batchModel != null,
-            hasPaginationLimitLine = result.paginationLimitLine != null,
+            hasPaginationLimitLine = result.hasPaginationLimit,
         )
     ) {
         return false

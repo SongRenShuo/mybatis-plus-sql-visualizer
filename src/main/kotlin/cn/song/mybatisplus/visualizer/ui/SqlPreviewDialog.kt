@@ -129,6 +129,11 @@ class SqlPreviewDialog(
         // 关闭按钮文案走插件 bundle（平台 cancelAction 随 IDE 语言包，插件语言设置独立于 IDE，避免中文环境显示英文 Cancel）
         setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"))
         // 弹窗默认尺寸（按屏幕比例自适应；环境异常兜底）
+        // T-PreviewDialogInitialSize：这两行被 T-DialogPasteReparse（`4504bc0d8`）顺手删过一次——
+        // 删掉就退回「按内容 pack」，首次打开横向铺满超屏、右侧按钮被裁（二次起走 DimensionService
+        // 记忆值，所以只有首次）。回归守卫 SqlPreviewDialogSizeGuardTest 钉住调用点。
+        val size = initialSize()
+        setSize(size.width, size.height)
         // 字体/尺寸兜底后进入「贴入即识别」待命（必须在 showResult 之后：面板编辑器此时才就位）
         if (autoParseOnPaste) armPasteReparse()
     }

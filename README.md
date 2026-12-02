@@ -1,4 +1,4 @@
-# SQL Visualizer
+# MyBatis SQL Visualizer
 
 [![SongRenShuo/mybatis-plus-sql-visualizer MCP server](https://glama.ai/mcp/servers/SongRenShuo/mybatis-plus-sql-visualizer/badges/score.svg)](https://glama.ai/mcp/servers/SongRenShuo/mybatis-plus-sql-visualizer) [![MyBatis SQL Visualizer MCP server](https://mcprush.com/badge/mybatis-sql-visualizer-mcp/compact.svg)](https://mcprush.com/to/mybatis-sql-visualizer-mcp?ref=badge)
 
@@ -12,6 +12,24 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 > If it saves you time, an honest review helps the next user find it: [Rate on JetBrains Marketplace](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer/reviews)
 
 支持 IntelliJ IDEA 2024.3 及以上版本。Community 版可使用静态预览、日志捕获、代码转换等核心能力；内嵌执行控制台与数据库表入口需要 Ultimate 的 Database Tools。MCP 接入需要 IDEA 2025.2+ 及可用的 MCP Server。
+
+## 几个常被问到的问题
+
+**MyBatis 的 N+1 怎么排查？**
+
+不用一条条数日志。判据是「同形状的 SQL 在同一线程、短时间窗内重复出现」：把 `?` 和参数抹掉后文本一致就算同形状，同一线程 60 秒内满 5 条即嫌疑。面板按参数化模板聚合计数，同线程满 3 条先给琥珀色「×N 同模板」，满 5 条升级成红色「疑似 N+1」；点开就是这一组，顶部给总数、首末时间、涉及线程，每条带真实参数、耗时和发起调用的源码位置。手边只有一份日志也能做：取 `Preparing:` 行（它本身就是模板），按线程分组计数即可。
+
+**不启动 Spring，怎么看 Wrapper 最终生成什么 SQL？**
+
+在 Mapper 调用行左侧点预览图标。插件静态还原 wrapper 链，动态条件可勾选、参数可回填，语句类型怎么判的直接写在面板上。不连库、不起服务、不等编译。
+
+**和 MyBatis Log Free / MyBatis Log Plugin 有什么区别？**
+
+那类插件解决的是「控制台日志里的 `?` 还原成带参 SQL」，前提是应用已经跑起来、日志也开着。本插件补两个方向：写代码时就静态预览最终 SQL（应用没启动也能看）；运行时在 JDBC 层挂 agent 采集真实参数、耗时、影响行数（不要求开日志）。两者不冲突，已经在用日志插件的，可以只在排查 N+1 和慢查询时切过来。
+
+**为什么日志里只有 `Preparing:` 没有 `Parameters:`？**
+
+`Parameters:` 那行默认要 TRACE 级别才打印。多数人包级别只开到 DEBUG，于是只剩占位符。要么把对应 mapper 包调到 TRACE，要么用本插件的增强捕获——它走 JDBC 层，不依赖日志级别。
 
 ## 能解决什么问题
 

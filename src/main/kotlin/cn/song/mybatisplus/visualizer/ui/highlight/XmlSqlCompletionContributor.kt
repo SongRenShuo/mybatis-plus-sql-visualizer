@@ -46,7 +46,8 @@ import com.intellij.util.ProcessingContext
  * **守卫（性能红线，O(1) 语法判定，零 resolve）**：position 祖先链上的**最近语句标签或 `<sql>` 片段**
  * 且根标签名属语句宿主（MyBatis `mapper` / iBatis `sqlMap`——T-Ibatis2Support 券 D 放宽），
  * 否则直接 return。iBatis 文件只走 SQL 文本补全分支（见 `addCompletions` 内 isIbatis 段的语义边界）。
- * 所有补全项 addElement 前经 `result.prefixMatcher.prefixMatches(...)` 过滤。
+ * 除 SQL 文本分支（f.）外，所有补全项 addElement 前经 `result.prefixMatcher.prefixMatches(...)` 过滤；
+ * SQL 文本分支不预过滤，改由**不区分大小写的结果集**统一过滤（见 [SqlCompletionResultSets]）。
  *
  * 设计决策（保留）：双语言注册 + 注入片段 caret 宿主还原（T-PerfSweep16/T-XmlCmplDispatch）。
  *
@@ -197,10 +198,15 @@ class XmlSqlCompletionContributor : CompletionContributor(), DumbAware {
     /**
      * 语句文本的 SQL 补全（原「f. SQL 补全」分支，T-Ibatis2Support 券 D 原样抽出供 iBatis 复用）。
      *
-     * 大小写口径（T-XmlGap 收口第三轮真机实测）：候选词表多为**大写**关键字/函数而平台前缀匹配器
-     * **区分大小写** ⇒ 小写键入无候选（用户观感「补全不灵」）。SQL 关键字/函数与未加引号的标识符
-     * 语义上都大小写不敏感，故本分支在平台匹配之外再补一次忽略大小写匹配；其余分支（参数名/实体
-     * 字段等 Java 侧标识符）保持平台原语义。
+     * 大小写口径（T-SqlCompletionCaseInsensitive，2026-12-01 真机实证）：候选词表多为**大写**
+     * 关键字/函数而平台前缀匹配器**区分大小写** ⇒ 小写键入无候选（用户观感「补全不灵」）。
+     * SQL 关键字/函数与未加引号的标识符语义上都大小写不敏感，故本分支把**结果集本身**切到不区分
+     * 大小写的匹配器（[SqlCompletionResultSets.caseInsensitiveForSqlText]），由平台那一道筛统一放行。
+     *
+     * 历史修法（已撤销）：曾在此处加 `candidate.startsWith(typedPrefix, ignoreCase = true)` 旁路——
+     * 那只影响「能不能 add 进去」，平台 `CompletionResultSet.addElement` 内部仍会用自带匹配器再筛一遍，
+     * 小写前缀依旧全被丢掉。现在候选**不再预过滤**，过滤权唯一收归结果集匹配器（见该助手 KDoc 的
+     * 平台源码出处）。其余分支（参数名/实体字段等 Java 侧标识符）保持平台原语义。
      *
      * iBatis 侧的降级说明：`resolveContext` 走根 `namespace` 找 Mapper 接口，iBatis 无 namespace
      * ⇒ 上下文恒空 ⇒ 表/列/实体候选为空，只出 SQL 关键字/函数与 `<resultMap>` 的
@@ -213,24 +219,19 @@ class XmlSqlCompletionContributor : CompletionContributor(), DumbAware {
         caretInStatement: Int,
         result: CompletionResultSet,
     ) {
-        val prefix = result.prefixMatcher
         val stripped = stripXmlTags(statementText)
         val sqlContext = resolveContext(enclosingTag)
         val projectionProperties = projectionProperties(enclosingTag, sqlContext)
         val quotedCandidates = quotedIdentifierCandidates(enclosingTag)
-        val typedPrefix = prefix.prefix
-        fun sqlMatches(candidate: String): Boolean =
-            prefix.prefixMatches(candidate) ||
-                (typedPrefix.isNotEmpty() && candidate.startsWith(typedPrefix, ignoreCase = true))
+        // 大小写口径：候选词表全大写 + 平台匹配器区分大小写 → 整条 SQL 文本分支切不区分大小写结果集
+        val sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result)
         SourceSqlCompleter.sqlCompletions(
             stripped,
             caretInStatement,
             sqlContext,
             projectionProperties,
             quotedCandidates,
-        ).forEach { item ->
-            if (item.allLookupStrings.any { sqlMatches(it) }) result.addElement(item)
-        }
+        ).forEach { item -> sqlResult.addElement(item) }
     }
 
     // ------------------------------------------------------------------

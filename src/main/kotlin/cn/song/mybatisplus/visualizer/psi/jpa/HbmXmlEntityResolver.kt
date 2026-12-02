@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiManager
@@ -30,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 3. 按实体类名（简单名或全限定名）索引。
  *
  * 缓存策略：按 (project, classQualifiedName) 缓存 [resolve] 结果，避免重复解析；
+ * 失效基准＝项目结构版本 + 逐文件内容指纹 + 显式代戳（见 [LookupCache]），**不挂 PSI 版本**。
  * 项目关闭时调用 [clearCache]。
  */
 object HbmXmlEntityResolver {
@@ -37,21 +39,63 @@ object HbmXmlEntityResolver {
     /** T-Perf-18：负命中缓存上限（超过整体清空）。 */
     private const val NEGATIVE_CACHE_MAX = 4096
 
+    /** 逐文件内容指纹的混合乘子（奇质数；与 `XmlSymbolNameIndexCache` 同口径）。 */
+    private const val SIGNATURE_PRIME = 1_000_003L
+
     private data class LookupKey(val name: String, val scope: GlobalSearchScope)
-    private class LookupCache(val psiStamp: Long, val rootStamp: Long, val generation: Long) {
+
+    /**
+     * hbm 解析缓存（project userData）。
+     *
+     * **失效基准＝结构版本 + 逐文件内容指纹 + 显式代戳**（L64，2026-11-30 订正）：
+     *  - 结构版本（[com.intellij.openapi.roots.ProjectRootModificationTracker]）——依赖/模块根变化；
+     *  - [contentSignature]——**真正需要的那一档**：hbm 映射是**文件内容**，所以要按文件级内容指纹失效
+     *    （文件集 ⊕ 逐文件代戳，照 `XmlSymbolNameIndexCache` 同款口径）。新增一个 `.hbm.xml`、改已有文件
+     *    里的 `<class>`/`<query>` 都会变，命中即不必重建 PSI；代戳优先取**已打开文档的文档戳**
+     *    （`FileDocumentManager.getCachedDocument`，不建 PSI、不加载文档），故编辑器里没保存的修改也认；
+     *  - [generation]——设置/缓存管理页的显式清空（[clearCache]）。
+     *
+     * **不再挂 `PsiModificationTracker`**：它对**任何** PSI 变化都递增，而预览链自己就会写 PSI（写 exec
+     * 文件、建临时 PsiFile、对话框改文档），挂上去等于「每次用户操作后重扫全部 hbm 文件 + 逐个建 PSI」。
+     * 换成文件级指纹后，这笔开销只剩一次索引查询 + 逐文件代戳读。
+     */
+    private class LookupCache(val rootStamp: Long, val contentSignature: Long, val generation: Long) {
         val classes = ConcurrentHashMap<LookupKey, List<HbmXmlMapping.ClassMapping>>()
         val queries = ConcurrentHashMap<LookupKey, List<HbmXmlMapping.NamedQuery>>()
     }
+
     private val CACHE_KEY = com.intellij.openapi.util.Key.create<LookupCache>("mp-visualizer.scopedHbmMappings")
     private val generation = java.util.concurrent.atomic.AtomicLong()
 
-    private fun cacheFor(project: Project): LookupCache {
-        val psi = com.intellij.psi.util.PsiModificationTracker.getInstance(project).modificationCount
+    private fun cacheFor(project: Project, scope: GlobalSearchScope): LookupCache {
         val roots = com.intellij.openapi.roots.ProjectRootModificationTracker.getInstance(project).modificationCount
         val epoch = generation.get()
+        val signature = contentSignature(project, scope)
         val previous = project.getUserData(CACHE_KEY)
-        if (previous != null && previous.psiStamp == psi && previous.rootStamp == roots && previous.generation == epoch) return previous
-        return LookupCache(psi, roots, epoch).also { project.putUserData(CACHE_KEY, it) }
+        if (previous != null && previous.rootStamp == roots && previous.generation == epoch &&
+            previous.contentSignature == signature
+        ) {
+            return previous
+        }
+        return LookupCache(roots, signature, epoch).also { project.putUserData(CACHE_KEY, it) }
+    }
+
+    /**
+     * hbm 文件集 + 逐文件内容代戳的指纹（顺序无关的累加和，避免索引返回顺序抖动造成无谓失效）。
+     *
+     * 走 [FileTypeIndex] 取候选（**只拿 `VirtualFile`，不建 PSI**），再按 `.hbm.xml` 后缀过滤——
+     * 与 [findHbmXmlFiles] 同一发现口径，只是不做 `PsiManager.findFile` 这一步。
+     */
+    private fun contentSignature(project: Project, scope: GlobalSearchScope): Long {
+        val xmlFileType = FileTypeManager.getInstance().getStdFileType("XML")
+        var signature = 0L
+        for (virtualFile in FileTypeIndex.getFiles(xmlFileType, scope)) {
+            if (!virtualFile.name.endsWith(".hbm.xml", ignoreCase = true)) continue
+            val stamp = FileDocumentManager.getInstance().getCachedDocument(virtualFile)?.modificationStamp
+                ?: virtualFile.modificationStamp
+            signature += virtualFile.path.hashCode().toLong() * SIGNATURE_PRIME + stamp
+        }
+        return signature
     }
 
     /**
@@ -69,7 +113,7 @@ object HbmXmlEntityResolver {
         if (entityClassName.isBlank() || com.intellij.openapi.project.DumbService.isDumb(project)) return null
         return try {
             val scope = cn.song.mybatisplus.visualizer.psi.EntityClassResolver.searchScope(project, context)
-            val cache = cacheFor(project).classes
+            val cache = cacheFor(project, scope).classes
             val key = LookupKey(entityClassName, scope)
             cache[key]?.let { return it.singleOrNull() }
             val matches = findHbmXmlFiles(project, scope).flatMap { parseHbmFile(it) }.filter {
@@ -114,7 +158,7 @@ object HbmXmlEntityResolver {
         if (queryName.isBlank() || com.intellij.openapi.project.DumbService.isDumb(project)) return emptyList()
         return try {
             val scope = cn.song.mybatisplus.visualizer.psi.EntityClassResolver.searchScope(project, context)
-            val cache = cacheFor(project).queries
+            val cache = cacheFor(project, scope).queries
             val key = LookupKey(queryName, scope)
             cache[key]?.let { return it }
             val matches = mutableListOf<HbmXmlMapping.NamedQuery>()
@@ -297,7 +341,7 @@ object HbmXmlEntityResolver {
         return tag.getAttributeValue("column")
     }
 
-    /** 清除实体与命名查询正/负缓存；PSI 或项目根变更也会自动失效，新增重复定义不会沿用旧首项。 */
+    /** 清除实体与命名查询正/负缓存；结构版本变化或 TTL 到点也会自动失效，新增重复定义不会沿用旧首项。 */
     fun clearCache() {
         generation.incrementAndGet()
     }

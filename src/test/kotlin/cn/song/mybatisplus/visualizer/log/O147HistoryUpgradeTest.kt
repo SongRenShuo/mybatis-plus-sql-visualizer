@@ -510,27 +510,25 @@ class O147HistoryUpgradeTest {
                 // 「AssertionError at ...:-1」盲区。对策：每轮失败先打印完整现场（exit/输出全文/
                 // log stat/磁盘），第一轮失败重试一次 fork；两轮均败才抛（两轮现场都在）。指纹
                 // 不符这类真缺陷两轮同败照常暴露，仅多付一次 fork；环境瞬态被吸收。
-                var firstFailure: String? = null
-                for (attempt in 0..1) {
-                    val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output).start()
-                    try {
+                // 20261201（T-L96ForkedChildRunner）：上面这段「现场自曝 + 一次有界重试」的**实现**抽到
+                // `log/ForkedChildRunner.kt`——本类与 `L96ForkedChildOutputRetryTest` 共用同一份代码，
+                // 规则因此被钉在真在用的链路上，而不是另写一份参考复刻。fork 参数、等待上限（300s）、
+                // 失败文案、重试次数与诊断目录拷贝逐字保留（CI 日志按这些措辞排障）。
+                ForkedChildRunner.run(
+                    ForkSpec(
+                        label = "O147 string-child",
+                        args = args,
+                        output = output,
+                        successMarkers = listOf("O147_STRING_OK"),
+                        failureHeadline = "O147 子 JVM 验证两轮均失败（指纹不符类真缺陷两轮同败照常暴露；" +
+                            "写丢失/读缺类 runner 瞬态已被一次重试吸收，仍败＝真异常）",
+                        // T-CiRelease（20261024 诊断自曝）：失败时打印的命令行就是落盘的那份命令文件。
+                        commandText = { File(root, "build/o147-string-child-command.txt").readText() },
+                        freeSpaceRoot = root,
                         // 原单文件子进程超时 90s；单 JVM 顺序解析全部登记文件（含 129MiB 大夹具），放宽到 300s。
-                        check(process.waitFor(300, java.util.concurrent.TimeUnit.SECONDS)) { "String child timeout: $output" }
-                        val childOutput = output.readText()
-                        val problems = buildList {
-                            if (process.exitValue() != 0) add("exit=${process.exitValue()}（期望 0）")
-                            if (!childOutput.contains("O147_STRING_OK")) add("输出缺 O147_STRING_OK 标记")
-                        }
-                        if (problems.isEmpty()) return
-                        val failure = "attempt ${attempt + 1}/2：${problems.joinToString("; ")}；" +
-                            "log size=${output.length()}B mtime=${output.lastModified()} " +
-                            "build/盘 free=${root.freeSpace / (1024 * 1024)}MB\n$childOutput"
-                        if (attempt == 0) {
-                            // T-CiRelease（20261024 诊断自曝）：失败时原样打印子进程输出与完整命令行，终结盲猜。
-                            println("=== O147 string-child FAILED（${problems.joinToString("; ")}）attempt 1，重试一次 ===")
-                            println(failure)
-                            println("=== command ===")
-                            println(File(root, "build/o147-string-child-command.txt").readText())
+                        timeoutSeconds = 300,
+                        timeoutMessage = { "String child timeout: $it" },
+                        onFirstFailure = {
                             // T-CiRelease（20261025）：把原始 test.sql 与命令行拷进 build/o147-diag——
                             // 失败工件上传后可拿到 runner 上的真实文件字节，供本地逐字节 diff。
                             runCatching {
@@ -542,17 +540,9 @@ class O147HistoryUpgradeTest {
                                 File(root, "build/o147-string-child-command.txt")
                                     .copyTo(File(diagDir, "string-child-command.txt"), overwrite = true)
                             }.onFailure { println("o147-diag copy failed: $it") }
-                            println("=== end O147 string-child diag ===")
-                            firstFailure = failure
-                        } else {
-                            throw AssertionError(
-                                "O147 子 JVM 验证两轮均失败（指纹不符类真缺陷两轮同败照常暴露；" +
-                                    "写丢失/读缺类 runner 瞬态已被一次重试吸收，仍败＝真异常）:\n" +
-                                    "first: $firstFailure\n\nsecond: $failure",
-                            )
-                        }
-                    } finally { if (process.isAlive) process.destroyForcibly() }
-                }
+                        },
+                    ),
+                )
             } finally {
                 // 大夹具目录延后到子验证结束再清理（原 @After 时机，T9 改类级；券05 的防泄漏语义不变）。
                 O147_DEFERRED_DIRS.forEach { runCatching { it.deleteRecursively() } }

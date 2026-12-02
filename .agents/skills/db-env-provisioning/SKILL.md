@@ -1,6 +1,6 @@
 ---
 name: db-env-provisioning
-description: 数据库真机环境搭建与验证作业法——在远程 Linux 靶机上用 Docker 部署国产/商业数据库（瀚高、海量、OceanBase、GaussDB、SQL Server、MariaDB、达梦、金仓、磐维 PanWeiDB 等）、选镜像源、找不到官方镜像时按矩阵取证并降级到第三方重打包镜像、配端口与凭据、登记 DBX，并用插件自己的渲染套件在真引擎上验证；外部连不上时按「宿主机端口→DNAT 目标→容器监听地址→pg_hba 来源」四层排查（§4.5）。当用户要求「装个 XX 数据库」「补真机环境」「部署测试实例」「镜像拉不动」「找不到官方镜像」「实例连不上」「真机读数怎么取」「外部连接被拒/握手断开」「整机重启后库不见了」时使用。
+description: 数据库真机环境搭建与验证作业法——在远程 Linux 靶机上用 Docker 部署国产/商业数据库（瀚高、海量、OceanBase、GaussDB、SQL Server、MariaDB、达梦、金仓、磐维 PanWeiDB 等）、选镜像源、找不到官方镜像时按矩阵取证并降级到第三方重打包镜像、配端口与凭据、登记 DBX，并用插件自己的渲染套件在真引擎上验证；外部连不上时按「宿主机端口→DNAT 目标→容器监听地址→pg_hba 来源」四层排查（§4.5），出现「容器还 Up 但库连不上/活锁」按 §2.6 治。当用户要求「装个 XX 数据库」「补真机环境」「部署测试实例」「镜像拉不动」「找不到官方镜像」「实例连不上」「真机读数怎么取」「外部连接被拒/握手断开」「整机重启后库不见了」「容器活着但库死了」时使用。
 ---
 
 # db-env-provisioning 数据库真机环境作业法
@@ -33,6 +33,9 @@ cat /etc/docker/daemon.json                                      # 已配的 mir
 字段见 §9），`.local/test-databases.md` 是连接、凭据与已知坑；`tmp/xc3-env-init/*.md`
 是每个实例的部署原文与探针读数。**先看有没有现成实例能用**，别上来就装——`114.66.55.245` 那台
 DBX 测试主机上本来就有一批（MySQL/PG/Oracle/DM/金仓/GBASE/虚谷/StarRocks/Doris…），很多时候只缺驱动。
+
+`docker ps` 的 `Up` 只说明**容器**活着，不说明**库**活着——引擎可能已死或活锁（本轮 Vastbase 两台静默
+故障 6 天），判据与处置见 §2.6。
 
 内存账（15G 宿主上在役实例的实际配法，超了会 OOM 或让引擎起不来）：
 
@@ -613,6 +616,84 @@ docker update --memory 512m --memory-swap 512m xc3-highgo    # 改回即恢复
 **量级别拍脑袋**：本轮按计划压到 64M，highgo 照常 `Up`（空闲只占 21~39MiB，`MemPerc` 分母已变成 64MiB、
 说明参数生效但它不缺内存），继续压到 16M 才 `OOMKilled=true`/`ExitCode=137`/`RestartCount=7`。
 压得不够低，验证的只是「docker 接受了这个参数」。
+
+## 2.6 运行期故障：「容器 Up」不等于「库活着」（2026-11-30 Vastbase 实录）
+
+编排成功 ≠ 长期可用。Vastbase 两台跑了 12 天，出事时**容器全 `Up`、端口全通**，但两台都不可用——
+故障面在容器里、在引擎里，不在 `docker ps` 里。
+
+### 故障形态与判据
+
+| 现象 | 真身 | 判据 |
+|---|---|---|
+| 端口可连、SQL 无响应（容器内本地 socket 的 `vsql` 也挂） | fd 耗尽后**活锁** | 日志 `out of file descriptors: Too many open files; release and retry`；`pg_log` 出现巨型文件（本轮 7.9 GB）；启动日志 `max_safe_fds ≈ 1000` |
+| 连接被拒 | **引擎进程已死，容器还活着** | `ps` 里没有引擎进程；PID1 是 entrypoint 末尾的 `tail -f /dev/null` |
+
+同源根因是 fd：
+
+- 镜像默认 `nofile` 软限 **1024**，引擎按 `max_files_per_process=1000` 去要 fd；
+- entrypoint 里 `ulimit -n 1000000` **必然失败**（硬限 524288）：
+  `ulimit: open files: cannot modify limit: Operation not permitted`；
+- A 模式：统计线程每秒上百行重试 → 日志刷到 7.9 GB → postmaster 不再 `comm_accept()`（活着但不接客）；
+- B 模式：checkpoint 在 `pg_logical/replorigin_checkpoint.tmp` 上 **PANIC** 退出，容器因为 PID1 是 tail
+  一直 `Up` 了 6 天，没人发现。
+
+### 三件套修复（顺序别反）
+
+1. **抬 fd 上限到 524288（软硬同值）**，两个落点缺一不可：
+   - compose：`ulimits: { nofile: { soft: 524288, hard: 524288 } }`（**重建容器时靠它**）；
+   - entrypoint：`ulimit -n 1000000` → `ulimit -n "$(ulimit -Hn)"`
+     （这处在容器可写层，`docker rm` 重建会丢，重建后要补）。
+2. **抬引擎侧上限**：`gs_guc set -D <datadir> -c "max_files_per_process=40960"`
+   （`postgresql.conf` 是 bind mount，重建保留）。
+3. **加看护脚本**（最关键：把「静默死亡」变成「60 秒自愈」）：60 秒一轮，引擎进程不在就 `gs_ctl start`；
+   起得来再 `vsql "select 1"`（20 秒超时）探活，连续 3 次失败就 `gs_ctl stop -m immediate` + `start`
+   （治「进程在但挂死」那种活锁）。实测 `kill -9` 引擎后 **55 秒自动拉回**、崩溃恢复 4 秒。
+
+### 别踩的三个坑
+
+- **引擎的 fd 上限取决于「谁把它启起来」**：`docker exec` 拿到的 `nofile` 软限是 **1024**（硬 524288），
+  在 exec 的 shell 里跑 `gs_ctl start` 等于把 fd 事故重新造一遍（启动日志 `max_safe_fds = 999`）。
+  要么 `docker restart` 让 entrypoint 去启（它先抬限），要么在 exec 里先 `ulimit -n 524288` 再 start。
+- **`gs_guc` 是追加写入**：同名参数堆在文件末尾、**最后一处生效**。连改两次会留下
+  `max_process_memory = 2GB` 与 `= 4GB` 并存这种迷惑行，改完必须
+  `grep -nE "^max_process_memory|^cstore_buffers|^work_mem" postgresql.conf` 核一遍。
+- **别 `grep` 整个 `pg_log/*.log`**：那个 7.9 GB 文件会把 30 秒的远程调用拖超时。先
+  `f=$(ls -t pg_log | head -1)` 限定到最新那个。
+
+### 内存天花板：先反推公式，别直接压
+
+Vastbase / openGauss 的 `max_process_memory` 有硬下限，想压到「和 cgroup 一样小」不行——设 2GB 时引擎
+**拒绝启动**并把公式打出来：
+
+```
+FATAL: the values of memory out of limit, the database failed to be started,
+max_process_memory (2048MB) must greater than 2GB + cstore_buffers(512MB) +
+(udf_memory_limit(200MB) - UDF_DEFAULT_MEMORY(200MB)) + shared_buffers(256MB) +
+preserved memory(1063MB) = 3879MB
+```
+
+做法：先降**不影响业务**的那一项（列存 `cstore_buffers` 512→128MB，地板降到 ≈3495MB），再把
+`max_process_memory` 定到合法最小值 **4GB**，`work_mem` 顺手 64→32MB；cgroup 给 **2560m** 兜底
+（实测常驻只有 ~0.5 GiB）。残余差额（4GB 天花板 vs 2.5GiB cgroup）交给看护脚本兜——真被 cgroup
+OOM 杀掉，60 秒内自动拉起走崩溃恢复。
+
+### 验数据面：临时表探针（只要 TEMP 权限）
+
+「这台能不能用」不要只看 `select 1`，要看**写语句语义**。实例非超管、`public` 下没有用户表也能做——
+`CREATE TEMPORARY TABLE` 只需 TEMP 权限：
+
+```sql
+CREATE TEMPORARY TABLE zzz_probe (id int, flag int);
+INSERT INTO zzz_probe VALUES (1,0),(2,0),(3,0);
+UPDATE zzz_probe SET flag = 1 LIMIT 1;           -- 期望：只改 1 行
+SELECT count(*) FROM zzz_probe WHERE flag = 1;   -- 期望：1
+DELETE FROM zzz_probe WHERE flag = 0 LIMIT 1;    -- 期望：只删 1 行
+SELECT count(*) FROM zzz_probe;                  -- 期望：2
+```
+
+这套探针同时是「方言能力面」的取证手段（`DELETE/UPDATE ... LIMIT` 是不是真只影响 n 行），
+不要用「语法被接受」代替语义验证。
 
 ## 3. 凭据与权限：真正卡人的都在这
 

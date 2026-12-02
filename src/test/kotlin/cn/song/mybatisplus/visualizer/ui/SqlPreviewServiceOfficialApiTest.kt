@@ -169,7 +169,7 @@ class SqlPreviewServiceOfficialApiTest : BasePlatformTestCase() {
             """
             SELECT t.id
             FROM order_entity t
-            FULL JOIN rel_entity relEntity ON relEntity.order_id = t.id
+            FULL JOIN rel_entity t1 ON t1.order_id = t.id
             CROSS JOIN rel t2 on t2.order_id = 1001
             LEFT JOIN (select * from station where station_id = 1) st
             WHERE t.id = 1001

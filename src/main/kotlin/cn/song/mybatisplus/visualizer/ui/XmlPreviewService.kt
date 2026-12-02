@@ -12,6 +12,8 @@ import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.ParamHint
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.sql.interceptor.PaginationSimulator
+import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
 import cn.song.mybatisplus.visualizer.xml.MockObject
 import cn.song.mybatisplus.visualizer.xml.XmlEwExpander
@@ -244,21 +246,42 @@ object XmlPreviewService {
         if (kind != XmlStatementKind.SELECT) return@runCatching result
         if (PaginationSimulator.hasExistingLimit(result.sql)) return@runCatching result
         val limitClause = PaginationSimulator.placeholderLimitClause(pageParamName)
-        val limitLine = (result.effectiveDialect ?: DialectRegistry.effective(project = project)).renderLimit(limitClause)
+        val dialect = result.effectiveDialect ?: DialectRegistry.effective(project = project)
+        // T-OracleLimitShape 第二步：Oracle 5.x / 已知 ≤11g 的分页不是尾段而是**整条语句包装**，
+        // 故多行与压缩两份产物都走统一入口（未包装时逐字节等于旧写法 `sql + sep + renderLimit`）。
+        val rownumWrapped = dialect.resolvedLimitShape(project).usesRownumWrapper
+        val sqlOut = dialect.withResolvedLimitShape(project) {
+            dialect.appendOrWrapLimit(result.sql.trimEnd(), limitClause)
+        }
+        val compactOut = dialect.withResolvedLimitShape(project) {
+            dialect.appendOrWrapLimit(result.compactSql.trimEnd(), limitClause, " ")
+        }
+        // 尾段形态仍记录「一行尾段」（既有断言与旧载体用）；包装形态没有这一行 → null，改由
+        // paginationLimitClause 承载、面板重渲染（D-5）。取尾段文本走 limitTailLine——计划册 §五-3
+        // 的静态守卫要求调用点不直接碰 renderLimit（防新链自己拼尾段）。
+        val limitLine = if (rownumWrapped) null else dialect.limitTailLine(limitClause)
         val countSql = if (paginationCountEnabled()) {
             PaginationSimulator.wrapCountSql(result.sql.replace(WHITESPACE_REGEX, " ").trim())
         } else {
             null
         }
-        val extraSources = PaginationSimulator.placeholderParamSources(pageParamName)
+        // 包装形态下 `?` 的出现序是「内层界（= offset + count）→ offset」，与尾段形态的
+        // 「offset → count」相反：参数来源按 SQL 里的真实顺序给，面板行才与 `?` 位置对齐
+        // （内层 `?` 实为 offset+count 的合成值，这一语义差已登记在计划册 §七，不假装逐字一致）。
+        val extraSources = if (rownumWrapped) {
+            PaginationSimulator.placeholderParamSources(pageParamName).reversed()
+        } else {
+            PaginationSimulator.placeholderParamSources(pageParamName)
+        }
         result.copy(
-            sql = result.sql.trimEnd() + "\n" + limitLine,
-            compactSql = result.compactSql.trimEnd() + " " + limitLine,
+            sql = sqlOut,
+            compactSql = compactOut,
             unresolvedParams = result.unresolvedParams + extraSources,
             paramTable = ParameterReplacer.buildParamTable(result.unresolvedParams + extraSources),
             paramHints = result.paramHints + extraSources.map { ParamHint(quote = false) },
             countSql = countSql,
             paginationLimitLine = limitLine,
+            paginationLimitClause = limitClause,
             paginationParamSources = extraSources,
         )
     }.getOrDefault(result)

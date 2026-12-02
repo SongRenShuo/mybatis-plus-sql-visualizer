@@ -61,7 +61,10 @@ import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
 import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
+import cn.song.mybatisplus.visualizer.sql.OracleDialect
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
+import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.sql.perf.PerfWarning
@@ -177,6 +180,9 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
     val dialect = dialectOverride ?: currentDialect()
     val notes = mutableListOf<String>()
     var enhanced = sql
+    // T-OracleLimitShape 第二步：分页形态（Oracle 5.x / 已知 ≤11g = 整条语句包装）要包住**最终**语句，
+    // 故包装形态先记下来、等 JOIN 行与 @Lock 子句都拼完再落（尾段形态仍在原位追加，产物逐字不变）。
+    var deferredWrapLimit: LimitClause? = null
 
     // T-J15：@EntityGraph → LEFT JOIN（JPQL/HQL 非原生路径；原生查询运行时不应用实体图）
     var joinLines: List<String> = emptyList()
@@ -211,8 +217,11 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
                     if (!limitAppliedInModel) {
                         notes += "查询内已含分页子句，方法分页参数以查询内为准（预览不重复追加）"
                     }
+                } else if (dialect.resolvedLimitShape(method.project).usesRownumWrapper) {
+                    // 包装形态：留到 JOIN 行 / @Lock 之后落（见 deferredWrapLimit 声明处的说明）
+                    deferredWrapLimit = limit
                 } else {
-                    enhanced += "\n" + dialect.renderLimit(limit)
+                    enhanced = dialect.appendOrWrapLimit(enhanced, limit)
                 }
             }
             if (pageSort.orderBy.isNotEmpty()) {
@@ -235,17 +244,48 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
         notes += note
         if (clause != null) enhanced += " $clause"
     }
+    // T-OracleLimitShape 第二步：包装形态的分页在**最终语句**上落（此刻 JOIN 行与 @Lock 都已就位，
+    // 包装不会把它们切到子查询外面）。统一入口，尾段形态此处是空操作（deferredWrapLimit 为 null）。
+    deferredWrapLimit?.let { limit ->
+        enhanced = dialect.withResolvedLimitShape(method.project) {
+            dialect.appendOrWrapLimit(enhanced.trimEnd(), limit)
+        }
+    }
     // T-J15：@QueryHints 逐条注释
     notes += JpaQueryEnhancer.queryHintNotes(method)
     // T-J22：返回类型 notes + Page 返回时展示 @Query.countQuery 的 count SQL
     notes += JpaQueryEnhancer.returnTypeNotes(method)
     notes += countQueryNotes(method, table)
 
+    // 既有口径（不改）：没有任何注释产出就退回原 SQL（尾段形态同样在此被丢弃——两种形态保持同一取舍）
     if (notes.isEmpty()) return@runCatching sql
     enhanced + notes.filter { it.isNotBlank() }.joinToString("") { "\n-- $it" }
 }.getOrDefault(sql)
 
 /** T-J22：@Query.countQuery → count SQL 注释行（Page 返回语义；转换失败降级原文注释）。 */
+
+/**
+ * T-OracleLimitShape：Oracle 分页形态的 **Hibernate 大版本**边界提示（只提示，不改渲染形态）。
+ *
+ * 真机依据（hibernate-core **5.6.4** 的 `LimitHandler` 实跑，探针可复跑）：
+ *  - Oracle 8i/9i/10g/12c 方言，max only → `select * from ( <sql> ) where rownum <= ?`；
+ *  - Oracle 8i/10g/12c 方言，offset + max → `select * from ( select row_.*, rownum rownum_
+ *    from ( <sql> ) row_ … ) where rownum_ > ?`；
+ *  - **5.x 对 Oracle 从不输出 `FETCH FIRST`**；只有 6.x 的 `OracleDialect`（12c+）才用 `OFFSET…FETCH`。
+ *
+ * 故 [OracleDialect] 产出的 `FETCH FIRST …` / `OFFSET … FETCH NEXT …` 是 **12c+ 合法形态**、语义与
+ * 5.x 的 ROWNUM 包装等价，但 11g 及以前不支持该语法、且与 5.x 真机不同形——预览不说这句，用户会把
+ * 预览当运行时 SQL 的唯一真相，拷去 11g 直接语法错。
+ *
+ * 判据复用既有 [LIMIT_OFFSET_FETCH_CLAUSE] + [JpaQueryEnhancer.containsTopLevelClause]（顶层分页子句），
+ * 不新造判定；返回 null 即无提示（非 Oracle 方言 / 产物无分页）。
+ */
+private fun oracleLimitShapeWarning(dialect: Dialect, sql: String): String? {
+    if (dialect !== OracleDialect) return null
+    if (!JpaQueryEnhancer.containsTopLevelClause(sql, LIMIT_OFFSET_FETCH_CLAUSE)) return null
+    return "Oracle 分页形态取决于 Hibernate 大版本：5.x（Spring Boot 2.x）一律包成 ROWNUM 子查询，" +
+        "6.x + 12c 才用 OFFSET…FETCH；Oracle 11g 及以前不支持 FETCH 语法"
+}
 
 internal fun SqlPreviewService.buildJpaPreviewResult(
     statement: SqlStatement,
@@ -284,6 +324,18 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
             ParamHint(quote = !isNumeric, inList = inList, temporal = isTemporalParam(method, name))
         }
     } else emptyList()
+    // T-OracleLimitShape：Oracle + 顶层分页子句 → 追加一条 Hibernate 版本边界说明。
+    // 「追加」不是「覆盖」：既有 BlockAttack 警示（UPDATE/DELETE 无 WHERE）原样保留，用「；」拼接。
+    val baseWarning = buildJpaWarning(statement)
+    val limitShapeWarning = oracleLimitShapeWarning(dialect, convertedSql)
+    val warning = when {
+        limitShapeWarning == null -> baseWarning
+        baseWarning.isNullOrBlank() -> limitShapeWarning
+        else -> "$baseWarning；$limitShapeWarning"
+    }
+    // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析等）必须随预览一起显示——
+    // 并入 warning（面板 ⚠ 横幅）+ degradations（惰性清单），不许静默丢列。
+    val tableDegradations = (statement.table as? TableInfo)?.degradations.orEmpty()
     return PreviewResult(
         sql = convertedSql,
         compactSql = convertedSql.replace(SQL_WHITESPACE_RUN, " ").trim(),
@@ -292,7 +344,10 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         paramHints = paramHints,
         wrapperType = null,
         tableName = tableName,
-        warning = buildJpaWarning(statement),
+        warning = mergeWarning(warning, tableDegradations),
+        // T-OracleLimitShape：本条提示是**信息级说明**（渲染本身完整、SQL 可执行），不是「预览未完整还原」
+        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级）时才升为信息级横幅（`ℹ`）。
+        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() && tableDegradations.isEmpty(),
         columns = (statement.table as? TableInfo)?.allColumnNames ?: emptyList(),
         previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
         renderedDialect = dialect,
@@ -305,9 +360,18 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         // T-PresetMethodScope：HQL/JPA 链路不落历史条目（recordHistory 未调用），作用域必须在此写入，
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         originScopeKey = cn.song.mybatisplus.visualizer.psi.PreviewOriginScope.of(method, project),
-        degradations = degradations,
+        degradations = degradations + tableDegradations,
     )
 }
+
+/**
+ * 合并两段警示文本（T-EntityInheritanceMatrix E5）：空段跳过、非空段以换行连接；
+ * 两段都为空返回 null（面板不显示横幅，既有链路零变化）。
+ */
+internal fun mergeWarning(base: String?, extra: List<String>): String? =
+    (listOfNotNull(base?.takeIf { it.isNotBlank() }) + extra.filter { it.isNotBlank() })
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString("\n")
 
 /**
  * 判断方法参数是否为数值类型（Integer/Long/BigDecimal 等）。

@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.model.WrapperChain
 import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -74,7 +75,9 @@ class MpjFillConverterTest {
     @Test
     fun `fill_基础形态2参`() {
         // fill(Device::getStationId, Station::getId) + leftJoin(StationEntity, "s", ...)
-        // → SELECT s.id, s.station_name FROM station s WHERE s.id IN (?)
+        // → SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)
+        // D311：fill 的渲染别名是**裸 t**（MPJ 内部新建独立 wrapper、无 join 序号），与 join 的显式别名 "s" 无关
+        // ——探针实测 MPJ 输出 `SELECT t.id,t.user_id FROM user_address ...`。
         val chain = WrapperChain(
             WrapperType.MPJ_LAMBDA, "DeviceEntity",
             listOf(
@@ -92,7 +95,7 @@ class MpjFillConverterTest {
 
         val fill = fills[0]
         assertEquals("station", fill.childTable.tableName)
-        assertEquals("s", fill.childAlias)
+        assertEquals("t", fill.childAlias)
         assertEquals("id", fill.tagField)
         assertNull(fill.limit)
         assertNull(fill.condition)
@@ -100,7 +103,7 @@ class MpjFillConverterTest {
 
         // 验证 SQL 渲染
         val fillSql = SqlGenerator.generateFill(fill)
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?)", fillSql)
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql)
     }
 
     // ------------------------------------------------------------------
@@ -110,7 +113,7 @@ class MpjFillConverterTest {
     @Test
     fun `fill_limit限制_4参`() {
         // fill(Device::getStationId, Station::getId, "id", 10)
-        // → SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 10
+        // → SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 10
         val chain = WrapperChain(
             WrapperType.MPJ_LAMBDA, "DeviceEntity",
             listOf(
@@ -134,7 +137,7 @@ class MpjFillConverterTest {
         assertNull(fill.data)
 
         val fillSql = SqlGenerator.generateFill(fill)
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 10", fillSql)
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 10", fillSql)
     }
 
     // ------------------------------------------------------------------
@@ -221,7 +224,7 @@ class MpjFillConverterTest {
     @Test
     fun `fill_limit_data_5参`() {
         // fill(Device::getStationId, Station::getId, "id", 5, dataObj)
-        // → SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 5
+        // → SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 5
         val chain = WrapperChain(
             WrapperType.MPJ_LAMBDA, "DeviceEntity",
             listOf(
@@ -245,7 +248,7 @@ class MpjFillConverterTest {
         assertNotNull(fill.data)
 
         val fillSql = SqlGenerator.generateFill(fill)
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 5", fillSql)
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 5", fillSql)
     }
 
     // ------------------------------------------------------------------
@@ -324,7 +327,7 @@ class MpjFillConverterTest {
 
         // fill 段独立渲染
         val fillSql = SqlGenerator.generateFill(fills[0])
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?)", fillSql)
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql)
 
         // T-UpdateSetSqlConcat（计划 11.5 fill 项显式关闭）：fill 段的 `IN (?)` 是运行时收集键集合的
         // **合成占位符**，没有可命名的来源；它由面板在主 SQL 回填之后才追加（appendFillSection），
@@ -428,5 +431,34 @@ class MpjFillConverterTest {
         // 第一次 fill 被跳过（condition=false），第二次保留
         assertEquals(1, fills!!.size)
         assertEquals("id", fills[0].tagField)
+    }
+
+    // ------------------------------------------------------------------
+    // D311：fill 渲染别名恒为裸 t（与 join 别名无关）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `D311_fill渲染使用裸t而非join别名或类名`() {
+        // 主查询用显式别名 "s" 的 join，fill 的渲染别名仍必须是裸 t：
+        // 探针实测 MPJ 的 fill 内部新建独立 wrapper（FillUtils.doFill），别名取
+        // ConfigProperties.tableAlias（"t"），不带 join 序号、也不是类名首字母小写。
+        val chain = WrapperChain(
+            WrapperType.MPJ_LAMBDA, "DeviceEntity",
+            listOf(
+                leftJoinWithAliasS(),
+                WrapperCall("fill", listOf(
+                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "t", columnName = "station_id")),
+                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "s", columnName = "id")),
+                )),
+            ),
+        )
+        val statement = MpjLambdaConverter.convert(chain, table) as SelectStatement
+        val fill = statement.fillClauses!!.single()
+        val fillSql = SqlGenerator.generateFill(fill)
+        // 钉住渲染形态本身（表名 + 裸 t），不只看 childAlias 字段
+        assertTrue("fill 渲染应为 FROM station t：$fillSql", fillSql.contains(" FROM station t "))
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql)
+        assertFalse("fill 不得复用 join 的显式别名：$fillSql", fillSql.contains(" s."))
+        assertFalse("fill 不得回落类名首字母小写：$fillSql", fillSql.contains("stationEntity"))
     }
 }

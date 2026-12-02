@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.converter
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.FillClause
+import cn.song.mybatisplus.visualizer.model.FromSubQuery
 import cn.song.mybatisplus.visualizer.model.JoinClause
 import cn.song.mybatisplus.visualizer.model.JoinType
 import cn.song.mybatisplus.visualizer.model.SqlFragment
@@ -59,8 +60,9 @@ object MpjLambdaConverter : WrapperConverter {
         val joinCalls = chain.calls.filter { it.methodName in JOIN_METHODS }
         // T-M21-03：selectCollection free 形态（首参 VO 方法引用 ColumnArg/AliasArg、无子表类）→
         // 结果映射标记不产生 SQL（子表不可知，文档化边界），从 collectionCalls 剔除（与 selectAssociation 同策略）
-        val collectionCalls = chain.calls.filter { it.methodName == SELECT_COLLECTION }
-            .filterNot { it.args.getOrNull(0) is WrapperArg.ColumnArg || it.args.getOrNull(0) is WrapperArg.AliasArg }
+        // D290：判据抽成 [isFreeFormCollection]——convert 的收集侧与失败留痕侧必须同源（L117），
+        // 否则 free 形态会被当成「解析失败」报到面板上（误报）。
+        val collectionCalls = chain.calls.filter { it.methodName == SELECT_COLLECTION && !isFreeFormCollection(it) }
         val selectAllCalls = chain.calls.filter { it.methodName == SELECT_ALL }
         // T-MpjFill：fill 调用收集（MPJ 1.5.1+）——独立于其余管线，不介入主查询形态
         val fillCalls = chain.calls.filter { it.methodName == FILL_METHOD }
@@ -80,8 +82,11 @@ object MpjLambdaConverter : WrapperConverter {
         }
 
         // Build alias → table and class → alias mappings (needed for selectAs column attribution)
-        val aliasToTable = buildAliasToTable(joinCalls)
-        val classToAlias = aliasToTable.entries.associate { (alias, ti) -> ti.entityClassName to alias }
+        // D311：序号按**链上全部 join** 分配（含随后被 selectCollection 去重掉的普通 join——它在 MPJ 里
+        // 依然存在且占号）；同一份结果同时喂 FROM 侧 parseJoin、列归属与 fill。
+        val joinAliases = assignMpjJoinAliases(joinCalls)
+        val aliasToTable = buildAliasToTable(joinAliases)
+        val classToAlias = joinAliases.classToAlias
 
         // T-MpjColAlias：MPJ 联表列归属——lambda 列接收者是关联实体（如
         // select(StationInfoEntity::getStationName)）时，列按 join 解析出的关联别名归属
@@ -89,7 +94,13 @@ object MpjLambdaConverter : WrapperConverter {
         // 别名（withTableAlias 仅空别名时补），不改解析器（单表/MPJ 共用语义不变），
         // 在委托前重写调用树 ColumnArg 的 tableAlias，覆盖 select/条件/orderBy 全部列入口。
         val attributedRest = restCalls.map { attributeJoinColumns(it, classToAlias, chain.entityClass) }
-        val base = QueryWrapperParser(table, mainAlias)
+        // D291：子语句（union/from/selectSub）与主链共用一个未识别方法收集器。
+        // `QueryWrapperParser.unknownMethodNames` 是解析器私有字段，子解析点拿不到它——这里把它提成
+        // converter 的局部变量，主解析器通过 sink 参数写入，子解析器也写进同一个集合。
+        // 注意 sink 的清空语义：传了 sink 的解析器**从不清它**（`parse()` 里只有自有时才 clear），
+        // 所以父链先收的名字不会被随后的子语句解析抹掉（顺序按出现先后自然保留）。
+        val unknownSink = LinkedHashSet<String>()
+        val base = QueryWrapperParser(table, mainAlias, unknownSink = unknownSink, silentFamily = chain.wrapperType)
             .parse(WrapperChain(chain.wrapperType, chain.entityClass, attributedRest))
 
         // selectAll(Class[, prefix][, exclude...])：主表全列（带主表别名前缀）+ 聚合列（selectSum 等，委托 base）
@@ -97,12 +108,12 @@ object MpjLambdaConverter : WrapperConverter {
         val selectAsColumns = selectAsCalls.flatMap { call ->
             when (call.methodName) {
                 SELECT_AS_CLASS -> parseSelectAsClass(call, mainAlias)
-                SELECT_SUB -> parseSelectSub(call)
+                SELECT_SUB -> parseSelectSub(call, unknownSink, chain.wrapperType)
                 else -> listOfNotNull(parseSelectAs(call, mainAlias, classToAlias))
             }
         }
         val selectColumns = if (selectAllCalls.isNotEmpty()) {
-            selectAllCalls.flatMap { parseSelectAll(it, mainAlias, table) } + base.selectColumns + selectAsColumns
+            selectAllCalls.flatMap { parseSelectAll(it, mainAlias, table, classToAlias) } + base.selectColumns + selectAsColumns
         } else {
             base.selectColumns + selectAsColumns
         }
@@ -112,34 +123,84 @@ object MpjLambdaConverter : WrapperConverter {
         // T-1800（Bug2 修复）：去重比较改为类名直接比较（不再比较推断表名 vs 真实表名，避免地址_d_o ≠ user_address 不匹配）。
         val collectionChildClasses = collectionCalls.mapNotNull { collectionChildClassOf(it) }
         val joins = mutableListOf<JoinClause>()
+        // D285/D290：解析失败的结构方法不能就这么消失（`?: continue` / `?.let {}` 的旧写法）。
+        // 少一张 join = 笛卡尔积、少一段 UNION = 结果集少一半、少一个 around = 首尾片段没了——
+        // SQL 语法照常合法，面板上看不出「少了什么」，比少一条 WHERE 更难自查。
+        // 名字带实参原文（`leftJoin(address t1)`），一条链上多个同类调用才分得清是谁。
+        // D290 泛化：本收集器不再只管 join，union/from/around/fill/selectCollection 一并进池。
+        val parseFailures = mutableListOf<String>()
         for (call in chain.calls) {
             when (call.methodName) {
                 in JOIN_METHODS -> {
                     // T-1800：先按类名比较去重（可靠），再 fallback 到表名比较（兼容旧逻辑）
                     if (collectionChildClasses.any { cls -> joinEntityClassName(call) == cls }) continue
-                    val join = parseJoin(call, mainAlias, project, classToAlias) ?: continue
-                    joins += join
+                    // 条件前缀 false 的 join 在 MPJ 里整条跳过——正确的空语义，不留痕
+                    if (isSkippedByConditionFlag(call)) continue
+                    val join = parseJoin(call, mainAlias, project, classToAlias, joinAliases)
+                    if (join != null) joins += join else parseFailures += callSummaryLabel(call)
                 }
-                SELECT_COLLECTION -> parseCollection(call, joinCalls, mainAlias, project, classToAlias)?.let { joins += it }
+                SELECT_COLLECTION -> {
+                    // free 形态是结果映射标记（合法跳过），不是失败——判据与上面 collectionCalls 同源
+                    if (isFreeFormCollection(call)) continue
+                    val collectionJoin = parseCollection(call, joinCalls, mainAlias, project, classToAlias, joinAliases)
+                    if (collectionJoin != null) joins += collectionJoin
+                    else parseFailures += callSummaryLabel(call)
+                }
             }
         }
 
         // UNION / UNION ALL 子查询（官方 API，M15 增补）：渲染子查询后追加
         val unions = chain.calls
             .filter { it.methodName in UNION_METHODS }
-            .mapNotNull { parseUnion(it) }
+            .mapNotNull { call ->
+                // D291：子解析共享 sink + 继承父家族（否则子链里的 MPJ 自有方法会误报）
+                // D290：UNION 段消失 = 结果集少一半，必须留痕
+                parseUnion(call, unknownSink, chain.wrapperType) ?: run {
+                    parseFailures += callSummaryLabel(call)
+                    null
+                }
+            }
 
         // T-M21-07：from(子查询主表)（官方 API）→ 主表替换为 (子查询) 外层别名
         val fromSubQuery = chain.calls.firstOrNull { it.methodName == FROM_METHOD }
-            ?.let { parseFrom(it, table, mainAlias) }
+            ?.let { call ->
+                // D290：from 失败 = 主表替换失效，FROM 退回原表（子查询整个没了）
+                parseFrom(call, table, mainAlias, unknownSink, chain.wrapperType) ?: run {
+                    parseFailures += callSummaryLabel(call)
+                    null
+                }
+            }
+
 
         // T-M21-09：around(firstSql, lastSql)（MPJ 1.4.11+）→ firstSql 并入 SQL 起始、lastSql 渲染于
         // ORDER BY 后、LIMIT 前（rawAround）
-        val around = chain.calls.firstOrNull { it.methodName == AROUND_METHOD }?.let { parseAround(it) }
+        val around = chain.calls.firstOrNull { it.methodName == AROUND_METHOD }?.let { call ->
+            // D290/V4：`around(boolean condition, firstSql, lastSql)`——条件前缀 false 时 MPJ 整条跳过
+            // （`Join.around` 内部 `first(condition)` + `last(condition)`，1.5.9 javap 实证）。
+            // 这是**正确的空语义**，与 join 的 false 前缀同档：既不该渲染、也不该留痕。
+            // 形态守卫：官方布尔重载**恰好三参**——不按「首参是 false 字面量」泛判，
+            // 否则 `around("false", "FOR UPDATE")`（首参是字符串片段）会被误当条件前缀吞掉。
+            if (call.args.size == 3 && isFalseLiteral(call.args.getOrNull(0))) return@let null
+            parseAround(call) ?: run {
+                // D290：around 失败 = 首尾片段消失
+                parseFailures += callSummaryLabel(call)
+                null
+            }
+        }
 
         // T-MpjFill：fill 调用解析（MPJ 1.5.1+）→ FillClause 列表（按调用顺序）；解析失败返回 null 不崩溃
+
         // aliasToTable already built above for selectAs attribution
-        val fillClauses = fillCalls.mapNotNull { parseFill(it, aliasToTable) }.ifEmpty { null }
+        // D290：fill 的 null 有两档——`fill(..., false)` 是合法跳过（与 join 的 false 前缀同档），
+        // 其余（无 join 上下文 / 参数量不足 / 字符串 tagField 无实体上下文）是真失败，必须留痕。
+        // D294：这条留痕同时补上了「fill 在白名单里、失败却零提示」的缺口（D290 的守卫更完整，故取本版）。
+        val fillClauses = fillCalls.mapNotNull { call ->
+            parseFill(call, aliasToTable) ?: run {
+                if (!isFillDisabledByCondition(call)) parseFailures += callSummaryLabel(call)
+
+                null
+            }
+        }.ifEmpty { null }
 
         return base.copy(
             tableAlias = mainAlias,
@@ -153,17 +214,51 @@ object MpjLambdaConverter : WrapperConverter {
             // T-UpdateSetSqlConcat：first 片段合并后来源同序拼接（base 的在前）
             rawFirstParams = if (around?.first != null) base.rawFirstParams + around.firstParams else base.rawFirstParams,
             fillClauses = fillClauses,
+            // D285/D290：解析失败的结构方法进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
+            // D291：清单取**共享 sink 的当前内容**而不是 `base.unknownMethods`——后者是主链解析
+            // 结束时的快照，子语句（selectSub/union/from）在那之后才写进 sink。
+            unknownMethods = unknownSink.toList() + parseFailures,
+
         )
     }
 
     /**
+     * D290：`selectCollection` 是否为 **free 形态**（首参是 VO 方法引用、没有子表类）。
+     *
+     * MPJ 的自由映射重载 `selectCollection(SFunction dtoField, MFunction<MybatisLabelFree.Builder>)`
+     * 只登记结果映射标签，**不产生 SQL**（子表不可知，文档化边界，见类 KDoc）。所以它既不该进
+     * 「解析处理集」，也不该进「失败留痕集」——两处必须用同一条判据（L117），否则 free 形态
+     * 会被报成「selectCollection 解析失败」的误报红字。
+     */
+    private fun isFreeFormCollection(call: WrapperCall): Boolean {
+        val first = call.args.getOrNull(0)
+        return first is WrapperArg.ColumnArg || first is WrapperArg.AliasArg
+    }
+
+    /**
+     * D290：`fill` 调用的第 4 参是否为 `false` 字面量（`fill(field, tagField, mapperTagField, false)`）。
+     *
+     * MPJ 语义：condition=false 时该次 fill 被禁用——与 `leftJoin(false, ...)` 同档的**合法空语义**，
+     * 不是解析失败。判据复用 [isFalseLiteral]（与 [isSkippedByConditionFlag] 同一实现，L117）。
+     */
+    private fun isFillDisabledByCondition(call: WrapperCall): Boolean =
+        call.args.size >= 4 && isFalseLiteral(call.args.getOrNull(3))
+
+    /**
      * 解析 union / unionAll（官方 API）：`union(SubClass.class, w -> w.selectAll().eq(...))`
      * → `UNION (SELECT ... FROM sub_entity WHERE ...)`。子查询独立解析（不继承主表别名），compact 单行渲染。
+     *
+     * D291：子链的未识别方法写进父收集器 [unknownSink]；子解析按 [silentFamily]（父家族）判定静默，
+     * 否则嵌套链的 `NESTED` 类型会让 `selectAll` 这类 MPJ 自有方法被误报。
      */
-    private fun parseUnion(call: WrapperCall): UnionClause? {
+    private fun parseUnion(call: WrapperCall, unknownSink: MutableSet<String>, silentFamily: WrapperType): UnionClause? {
         val subTable = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return null
         val nested = call.args.getOrNull(1) as? WrapperArg.NestedArg ?: return null
-        val subStatement = QueryWrapperParser(subTable).parse(nested.chain)
+        val subStatement = QueryWrapperParser(
+            subTable,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain)
         val keyword = if (call.methodName == "unionAll") "UNION ALL" else "UNION"
         // T-UpdateSetSqlConcat：子语句的占位符来源随子句一起带出（渲染点按序登记，否则主语句后面的参数错位）
         val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
@@ -180,16 +275,29 @@ object MpjLambdaConverter : WrapperConverter {
      * setAlias 不在 parser 分派表（else 忽略），但子查询主表别名由 statement.tableAlias 输出——
      * 解析后 copy(tableAlias) 注入，并带子别名前缀解析列与条件（对齐官方 `WHERE tb.id >= 0`）。
      *
-     * @return Pair(子查询 SQL, 外层别名)——SelectStatement.fromSubQuery
+     * @return [FromSubQuery]（子查询 SQL + 外层别名 + 占位符来源）——SelectStatement.fromSubQuery
      */
-    private fun parseFrom(call: WrapperCall, table: TableInfo, outerAlias: String): Pair<String, String>? {
+    private fun parseFrom(
+        call: WrapperCall,
+        table: TableInfo,
+        outerAlias: String,
+        unknownSink: MutableSet<String>,
+        silentFamily: WrapperType,
+    ): FromSubQuery? {
         val nested = call.args.getOrNull(0) as? WrapperArg.NestedArg ?: return null
         val subAlias = nested.chain.calls.firstOrNull { it.methodName == SET_ALIAS }
             ?.args?.firstOrNull()?.asValue()?.let { (it as? SqlValue.Literal)?.unquoted }
             ?: "tb"
-        val subStatement = QueryWrapperParser(table, subAlias).parse(nested.chain)
-            .copy(tableAlias = subAlias)
-        return SqlGenerator.generate(subStatement, compact = true) to outerAlias
+        // D291：子链写父收集器 + 继承父家族静默（同 parseUnion）
+        val subStatement = QueryWrapperParser(
+            table,
+            subAlias,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain).copy(tableAlias = subAlias)
+        // D291：子查询的占位符来源随结果一起带出（FROM 位渲染点按序登记，否则 WHERE 的参数整体错位）
+        val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
+        return FromSubQuery(generated.sql, outerAlias, generated.unresolvedParams)
     }
 
     /**
@@ -260,11 +368,31 @@ object MpjLambdaConverter : WrapperConverter {
         val tagField: String
         when (tagFieldArg) {
             is WrapperArg.ColumnArg -> {
-                // lambda 字段引用 → 取列的 tableAlias 作为关联表别名，从映射查找 TableInfo
-                val alias = tagFieldArg.column.tableAlias ?: return null
-                childTable = aliasToTable[alias] ?: return null
-                childAlias = alias
+                // lambda 字段引用 → 取列的 tableAlias 作为**查找键**定位关联表（该别名来自 join 的
+                // `t`+序号或显式别名），但**渲染别名不是它**——见下方 childAlias 的说明。
+                val lookupAlias = tagFieldArg.column.tableAlias ?: return null
+                childTable = aliasToTable[lookupAlias] ?: return null
+                // D311：fill 的渲染别名恒为裸 `t`（= `ConfigProperties.tableAlias` 默认值）。
+                // MPJ 的 fill 在内部新建 `new MPJLambdaWrapper<>(oneClass)`（`FillUtils.doFill`），
+                // 那是**另一条独立 wrapper**，没有 join 序号：探针实测渲染为
+                //   SELECT t.id,t.user_id FROM user_address ... WHERE t.id IN (...)
+                // 所以既不能用 join 的 `t1`（看似自洽、实则与 MPJ 不符），也不能用类名首字母小写。
+                childAlias = MpjDefaultJoinAlias.PREFIX
                 tagField = tagFieldArg.column.columnName
+            }
+            is WrapperArg.EntityRefArg -> {
+                // D294：MPJ 官方 3 参形态 `fill(SFunction field, Class<X> oneClass, SFunction tagField)`
+                // （Fill.java 重载 3/4）——关联表以**实体类字面量**传入，此前落 ValueArg/else 分支
+                // 直接 return null → 整段填充静默消失。现在直接取 PSI 解析出的 TableInfo。
+                childTable = tagFieldArg.tableInfo
+                if (childTable.columns.isEmpty()) return null
+                // D311：对齐 MPJ 真实渲染——fill 内部新建 `new MPJLambdaWrapper<>(oneClass)`，
+                // 别名取自 `ConfigProperties.tableAlias`（"t"）且**无 join 序号**（探针实测
+                // `SELECT t.id,t.user_id FROM user_address ...`），不是类名首字母小写。
+                childAlias = MpjDefaultJoinAlias.PREFIX
+                // 第 3 参为关联表 IN 条件列
+                val tagFieldCol = (args.getOrNull(2) as? WrapperArg.ColumnArg)?.column?.columnName ?: return null
+                tagField = tagFieldCol
             }
             is WrapperArg.ValueArg -> {
                 // 字符串列名形态（2/3/4/5/6）→ 无实体上下文，无法推断关联表（文档化边界）
@@ -327,23 +455,15 @@ object MpjLambdaConverter : WrapperConverter {
      *
      * 从 join 调用的 EntityRefArg（psi 解析实体）提取别名与 TableInfo 对应关系，
      * 供 [parseFill] 按 tagField 的 tableAlias 查找关联表。
-     * 四参显式别名（`leftJoin(Class, "st", ...)`）以显式别名为准，否则取实体类名首字母小写。
      *
-     * @param joinCalls join 调用列表
+     * D311：别名改由 [assignMpjJoinAliases] 统一分配（显式别名优先，否则 `t` + MPJ 全局表序号），
+     * 与 [parseJoin] / FROM 侧读**同一份** [MpjJoinAliases]——此前这里与 parseJoin 各算一份
+     * 「类名首字母小写」，既与 MPJ 真实 SQL 不符，也存在两处漂移风险。
+     *
+     * @param aliases 全链别名分配结果
      * @return 别名 → TableInfo 映射
      */
-    private fun buildAliasToTable(joinCalls: List<WrapperCall>): Map<String, TableInfo> {
-        val map = mutableMapOf<String, TableInfo>()
-        for (call in joinCalls) {
-            val tableInfo = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: continue
-            // 别名：四参显式别名（第 2 参为 ValueArg）> 实体类名首字母小写
-            val alias = (call.args.getOrNull(1) as? WrapperArg.ValueArg)?.value.let { value ->
-                (value as? SqlValue.Literal)?.unquoted?.takeIf { it.isNotEmpty() }
-            } ?: tableInfo.entityClassName.replaceFirstChar { it.lowercaseChar() }
-            map[alias] = tableInfo
-        }
-        return map
-    }
+    private fun buildAliasToTable(aliases: MpjJoinAliases): Map<String, TableInfo> = aliases.aliasToTable
 
     /**
      * T-MpjColAlias：委托 [QueryWrapperParser] 前重写调用树中的列别名归属——lambda 列接收者
@@ -397,8 +517,15 @@ object MpjLambdaConverter : WrapperConverter {
     /**
      * 解析 selectSub（官方 API）：`selectSub(SubClass.class, w -> w.select(...).eq(...), alias)`
      * → `(SELECT ... FROM sub_entity WHERE ...) AS alias` 子查询列。
+     *
+     * D291：子链写父收集器 [unknownSink]、按 [silentFamily] 判静默、占位符来源挂到
+     * [ColumnRef.rawParams]（SELECT 列表渲染点按序登记，否则 WHERE 的参数整体错位）。
      */
-    private fun parseSelectSub(call: WrapperCall): List<ColumnRef> {
+    private fun parseSelectSub(
+        call: WrapperCall,
+        unknownSink: MutableSet<String>,
+        silentFamily: WrapperType,
+    ): List<ColumnRef> {
         val subTable = (call.args.getOrNull(0) as? WrapperArg.EntityRefArg)?.tableInfo ?: return emptyList()
         val nested = call.args.getOrNull(1) as? WrapperArg.NestedArg ?: return emptyList()
         val alias = when (val arg = call.args.getOrNull(2)) {
@@ -407,9 +534,20 @@ object MpjLambdaConverter : WrapperConverter {
             is WrapperArg.ValueArg -> (arg.value as? SqlValue.Literal)?.unquoted
             else -> null
         } ?: return emptyList()
-        val subStatement = QueryWrapperParser(subTable).parse(nested.chain)
-        val subSql = SqlGenerator.generate(subStatement, compact = true)
-        return listOf(ColumnRef(columnName = subSql, rawExpr = "($subSql)", alias = alias))
+        val subStatement = QueryWrapperParser(
+            subTable,
+            unknownSink = unknownSink,
+            silentFamily = silentFamily,
+        ).parse(nested.chain)
+        val generated = SqlGenerator.generateWithParams(subStatement, compact = true)
+        return listOf(
+            ColumnRef(
+                columnName = generated.sql,
+                rawExpr = "(${generated.sql})",
+                alias = alias,
+                rawParams = generated.unresolvedParams,
+            ),
+        )
     }
 
     /**
@@ -493,13 +631,18 @@ object MpjLambdaConverter : WrapperConverter {
         mainAlias: String,
         project: Project?,
         classToAlias: Map<String, String>,
+        aliases: MpjJoinAliases? = null,
     ): JoinClause? {
         val type = when (call.methodName) {
             "leftJoin" -> JoinType.LEFT
             "innerJoin" -> JoinType.INNER
             "rightJoin" -> JoinType.RIGHT
             "fullJoin" -> JoinType.FULL
-            else -> JoinType.INNER // join(自定义关键字)
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            "join" -> JoinType.INNER
+            // D284：**不再兜底猜类型**。调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——
+            // 返回 null 由调用方（convert 的 joinFailures）留痕，不猜测。
+            else -> return null
         }
         val args = call.args
 
@@ -550,7 +693,11 @@ object MpjLambdaConverter : WrapperConverter {
         // T-FS-04：类名兜底推断显式传调用方 project——多项目同开且项目级表配置不同时，
         // 关联表名修饰不再受「首个打开项目」影响（null 时行为与改动前逐字节一致）
         var tableName = tableInfo?.tableName ?: EntityResolver.inferDecoratedTableName(className, project)
-        var alias = className.replaceFirstChar { it.lowercaseChar() }
+        // D311：别名优先取全链预分配值（显式别名 / MPJ 真实 `t`+序号），不再回落类名首字母小写。
+        // 子查询形态（子表 MConsumer / selectCollection）另有自己的别名规则，见对应分支覆盖。
+        var alias = aliases?.aliasOf(call)
+            ?: explicitJoinAlias(call)
+            ?: (MpjDefaultJoinAlias.PREFIX + 1)
         val onConditions = mutableListOf<Condition>()
         // T-M21-02：子表 MConsumer 子查询形态不携带逻辑删除列（与 selectCollection 子查询族一致——
         // 子查询内部已含自身过滤条件，外层不注入副表 deleted）
@@ -617,16 +764,22 @@ object MpjLambdaConverter : WrapperConverter {
                 args[3] is WrapperArg.ColumnArg -> {
                 val childTable = tableInfo ?: return null // 子查询渲染需子表 TableInfo（列展开/条件前缀）
                 val subChain = (args[1] as WrapperArg.NestedArg).chain
+                // D311：对齐 MPJ 真实渲染（1.5.8 探针实测）——
+                //   leftJoin(C.class, t -> t.selectAll(), 左, 右)
+                //     → LEFT JOIN (SELECT t.id ... FROM user_c t) t1 ON ...
+                //   子查询内别名走 fromInstance 的 `ConfigProperties.tableAlias`（"t"，**不带序号**），
+                //   外层别名走本 join 的序号（t1）；lambda 内 setAlias("tt") 只改内层（外层仍是 t1）。
                 val subAlias = subChain.calls.firstOrNull { it.methodName == SET_ALIAS }
                     ?.args?.firstOrNull()?.asValue()?.let { (it as? SqlValue.Literal)?.unquoted }
-                    ?: className.replaceFirstChar { it.lowercaseChar() }
+                    ?: MpjDefaultJoinAlias.PREFIX
+                val outerAlias = aliases?.aliasOf(call) ?: (MpjDefaultJoinAlias.PREFIX + 1)
                 val subStatement = QueryWrapperParser(childTable, subAlias).parse(subChain)
                     .copy(tableAlias = subAlias)
                 tableName = "(" + SqlGenerator.generate(subStatement, compact = true) + ")"
-                alias = subAlias
+                alias = outerAlias
                 logicDelete = null
                 onConditions += Condition.ColumnComparison(
-                    left = (args[2] as WrapperArg.ColumnArg).column.withTableAlias(subAlias),
+                    left = (args[2] as WrapperArg.ColumnArg).column.withTableAlias(outerAlias),
                     right = (args[3] as WrapperArg.ColumnArg).column
                         .withTableAlias(onColumnAlias((args[3] as WrapperArg.ColumnArg).column, classToAlias, mainAlias)),
                 )
@@ -689,20 +842,6 @@ object MpjLambdaConverter : WrapperConverter {
      */
     private fun renderJoinSql(template: SqlFragment, values: List<WrapperArg>): SqlFragment =
         renderSqlFragment(template, values.map { it.asValue() })
-
-    /** 首参是否为布尔条件前缀（true/false 字面量或运行时布尔表达式占位符）；列引用（ColumnArg）恒为列。 */
-    private fun isFlagArgument(arg: WrapperArg): Boolean {
-        if (arg is WrapperArg.ColumnArg) return false
-        val value = arg.asValue()
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
-        // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
-        if (value is SqlValue.Placeholder && arg.asSqlFragment() != null) return false
-        return when (value) {
-            is SqlValue.Literal -> value.unquoted == "true" || value.unquoted == "false"
-            is SqlValue.Placeholder -> true
-            else -> false
-        }
-    }
 
     /**
      * 解析 leftJoin(Class, on -> on.eq(...)) 的 lambda ON（清单 P13）。
@@ -821,13 +960,38 @@ object MpjLambdaConverter : WrapperConverter {
 
     /**
      * 解析 selectAll 调用（官方 API 全覆盖）：
-     *  - `selectAll(Class)` → 主表全列
-     *  - `selectAll(Class, "prefix")` → 列名加前缀
+     *  - 无参 `selectAll()` → 主表全列（`MPJLambdaWrapper.java:222-224`：`selectAll(getEntityClass())`）
+     *  - `selectAll(Class)` → **传入实体**的全列，前缀取该实体的 join 别名（D303）
+     *  - `selectAll(Class, "prefix")` → 传入实体全列 + 别名前缀（官方 `SelectNormal(..., true, prefix)`）
      *  - `selectAll(Class, Entity::getX, ...)` → 排除字段（exclude）
      *  - `selectAll(Class, "prefix", Entity::getX, ...)` → 前缀 + 排除
+     *
+     * D303：首参解析为实体引用（[WrapperArg.EntityRefArg]）的形态委托共享实现 [expandSelectAll]，
+     * 联表实体的别名取 [classToAlias] 的 join 别名而非主表别名；exclude 变长尾参由本处剔除。
+     * 首参不是实体引用（类名字面量 / 运行期变量）时沿用既有主表全列口径。
      */
-    private fun parseSelectAll(call: WrapperCall, mainAlias: String, table: TableInfo): List<ColumnRef> {
+    private fun parseSelectAll(
+        call: WrapperCall,
+        mainAlias: String,
+        table: TableInfo,
+        classToAlias: Map<String, String> = emptyMap(),
+    ): List<ColumnRef> {
         val args = call.args
+        val entityArg = args.getOrNull(0) as? WrapperArg.EntityRefArg
+        if (entityArg != null) {
+            val entityAlias = classToAlias[entityArg.tableInfo.entityClassName] ?: mainAlias
+            val expanded = expandSelectAll(call, table, entityAlias)
+            if (expanded != null) {
+                // 官方 exclude 是变长 SFunction 尾参：`selectAll(Class, exclude...)` 从第 2 参起、
+                // `selectAll(Class, prefix, exclude...)` 从第 3 参起。
+                val prefixPresent = (args.getOrNull(1).asValue() as? SqlValue.Literal)
+                    ?.unquoted?.isNotBlank() == true
+                val exclude = args.drop(if (prefixPresent) 2 else 1)
+                    .mapNotNull { it.asColumn()?.columnName }
+                    .toSet()
+                return expanded.filter { it.columnName !in exclude }
+            }
+        }
         // 第二参为字符串字面量（非 .class）→ 列前缀
         val second = args.getOrNull(1)
         val prefix = (second.asValue() as? SqlValue.Literal)
@@ -926,6 +1090,7 @@ object MpjLambdaConverter : WrapperConverter {
         mainAlias: String,
         project: Project?,
         classToAlias: Map<String, String>,
+        aliases: MpjJoinAliases? = null,
     ): JoinClause? {
         // T-M21-03：prefix 形态判定——第 2 参为类参（EntityRefArg 或类名字面量）
         // T-1800：兼容 EntityRefArg 形态（isPrefixForm 内部处理）
@@ -949,7 +1114,12 @@ object MpjLambdaConverter : WrapperConverter {
                 is WrapperArg.EntityRefArg -> classArg.tableInfo.entityClassName
                 else -> (classArg?.asValue() as? SqlValue.Literal)?.unquoted ?: return null
             }
-            alias = childClass.replaceFirstChar { it.lowercaseChar() }
+            // D311：普通形态的对齐目标只有「同子表 leftJoin 的别名」——MPJ 真实 SQL 里 selectCollection
+            // 只登记结果映射标签、不产生额外别名，实际 JOIN 别名就是那条 leftJoin 的 `t`+序号。
+            // 没有匹配 join 时（正常 MPJ 代码不允许，官方注释「必需要调用对应的 left join」）保持既有
+            // 类名兜底，不凭空发明一个链上不存在的 t 序号。
+            alias = aliases?.classToAlias?.get(childClass)
+                ?: childClass.replaceFirstChar { it.lowercaseChar() }
             mapIndex = 2
         }
         // T-1800（Bug1 修复）：优先从 EntityRefArg 取真实 @TableName，不再仅靠 snake_case 推断。
@@ -974,8 +1144,8 @@ object MpjLambdaConverter : WrapperConverter {
                 }
             }
             .flatMap { joinCall ->
-                val joinClause = parseJoin(joinCall, mainAlias, project, classToAlias) ?: return@flatMap emptyList<Condition>()
-                val joinAlias = joinClause.alias  // leftJoin 的默认别名（如 addressDO）
+                val joinClause = parseJoin(joinCall, mainAlias, project, classToAlias, aliases) ?: return@flatMap emptyList<Condition>()
+                val joinAlias = joinClause.alias  // leftJoin 的默认别名（显式别名或 t+序号）
                 joinClause.onConditions.map { cond ->
                     (cond as? Condition.ColumnComparison)?.let { cc ->
                         // 替换 leftJoin 别名为 collection 别名，使 ON 条件与子查询别名一致

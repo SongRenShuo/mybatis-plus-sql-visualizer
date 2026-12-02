@@ -107,7 +107,7 @@ class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN station_info stationInfoEntity ON stationInfoEntity.station_id = t.id
+            LEFT JOIN station_info t1 ON t1.station_id = t.id
             """.trimIndent(),
             sql,
         )
@@ -138,7 +138,7 @@ class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN station_info stationInfoEntity ON stationInfoEntity.id = t.station_id AND stationInfoEntity.station_name = 1
+            LEFT JOIN station_info t1 ON t1.id = t.station_id AND t1.station_name = 1
             """.trimIndent(),
             sql,
         )
@@ -147,9 +147,10 @@ class MpjJoinExtConverterTest {
     @Test
     fun `mpjJoin_子表MConsumer子查询join`() {
         // T-M21-02：leftJoin(Class, t -> t.setAlias("tt").selectAll().ge(...), 左列, 右列)
-        // → LEFT JOIN (SELECT ... FROM 子表 tt WHERE ...) tt ON tt.左列 = t.右列
+        // → LEFT JOIN (SELECT ... FROM 子表 tt WHERE ...) t1 ON t1.左列 = t.右列
         // 子查询用 QueryWrapperParser(子表 TableInfo) 解析嵌套链 compact 单行渲染；
-        // 子别名取 lambda 内 setAlias 值，无则类名首字母小写
+        // D311：内层别名取 lambda 内 setAlias 值（无则裸 t），**外层**别名是 join 序号 t1
+        // ——探针 F 实测：LEFT JOIN (SELECT tt.id ... FROM user_address tt) t1 ON (t1.user_id = t.id)
         val childTable = TableInfo(
             entityClassName = "OccupyRecordEntity",
             tableName = "occupy_record",
@@ -182,14 +183,15 @@ class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT tt.id, tt.device_id FROM occupy_record tt WHERE tt.device_id >= 1) tt ON tt.device_id = t.id
+            LEFT JOIN (SELECT tt.id, tt.device_id FROM occupy_record tt WHERE tt.device_id >= 1) t1 ON t1.device_id = t.id
             """.trimIndent(),
             sql,
         )
         // 子查询形态不携带逻辑删除列（与 selectCollection 子查询族一致，T-M21-02 边界）
         assertNull("子查询 join 不注入副表 deleted", statement.joins.single().logicDeleteColumn)
 
-        // 无 setAlias：子别名 = 类名首字母小写（occupyRecordEntity，全类名保留 Entity 后缀——项目既有惯例）
+        // 无 setAlias：子查询内层别名 = 裸 t（fromInstance 的 tableAlias），外层 = join 序号 t1
+        // （D311 探针实测：LEFT JOIN (SELECT t.id ... FROM occupy_record t) t1 ON ...）
         val noAliasChain = WrapperChain(
             WrapperType.MPJ_LAMBDA, "DeviceInfoEntity",
             listOf(
@@ -212,7 +214,7 @@ class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT occupyRecordEntity.id, occupyRecordEntity.device_id FROM occupy_record occupyRecordEntity WHERE occupyRecordEntity.device_id >= 1) occupyRecordEntity ON occupyRecordEntity.device_id = t.id
+            LEFT JOIN (SELECT t.id, t.device_id FROM occupy_record t WHERE t.device_id >= 1) t1 ON t1.device_id = t.id
             """.trimIndent(),
             noAliasSql,
         )
@@ -367,7 +369,7 @@ class MpjJoinExtConverterTest {
                 )),
                 WrapperCall("leftJoin", listOf(
                     WrapperArg.EntityRefArg(addressTable),  // 同子表 leftJoin
-                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "addressDO", columnName = "user_id")),
+                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "t1", columnName = "user_id")),  // D311：join 序号别名
                     WrapperArg.ColumnArg(ColumnRef(tableAlias = "t", columnName = "id")),
                 )),
             ),
@@ -397,20 +399,20 @@ class MpjJoinExtConverterTest {
                 )),
                 WrapperCall("leftJoin", listOf(
                     WrapperArg.EntityRefArg(addressTable),
-                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "addressDO", columnName = "user_id")),
+                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "t1", columnName = "user_id")),  // D311：join 序号别名
                     WrapperArg.ColumnArg(ColumnRef(tableAlias = "t", columnName = "id")),
                 )),
             ),
         )
         val sql = SqlGenerator.generate(MpjLambdaConverter.convert(chain, table))
-        // Bug3 修复：ON 条件应使用 collection 别名 user_address，而非 leftJoin 默认别名 addressDO
+        // Bug3 修复：ON 条件应使用 collection 别名 user_address，而非 leftJoin 的 join 序号别名（t1）
         assertTrue(
             "ON 条件应使用 collection 别名 user_address.user_id，实际 SQL:\n$sql",
             sql.contains("ON t.id = user_address.user_id") || sql.contains("ON user_address.user_id = t.id"),
         )
         assertFalse(
-            "ON 条件不应使用 leftJoin 默认别名 addressDO，实际 SQL:\n$sql",
-            sql.contains("addressDO.user_id"),
+            "ON 条件不应使用 leftJoin 的序号别名，实际 SQL:\n$sql",
+            sql.contains("t1.user_id"),
         )
     }
 
@@ -431,7 +433,8 @@ class MpjJoinExtConverterTest {
             ),
         )
         val sql = SqlGenerator.generate(MpjLambdaConverter.convert(chain, table))
-        // 普通形态别名 = 类名首字母小写（addressDO），表名 = 真实 @TableName（user_address）
+        // 普通形态且链上没有同子表 leftJoin（MPJ 官方注释说这种写法本身会报错）：
+        // 无 join 序号可对齐，保留类名兜底；表名取真实 @TableName（user_address）
         assertTrue("子查询表名应为用户真实表名", sql.contains("FROM user_address addressDO"))
         assertFalse("不应出现 snake_case 推断名 address_d_o", sql.contains("address_d_o"))
     }
@@ -449,7 +452,7 @@ class MpjJoinExtConverterTest {
                 )),
                 WrapperCall("leftJoin", listOf(
                     WrapperArg.EntityRefArg(addressTable),
-                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "addressDO", columnName = "user_id")),
+                    WrapperArg.ColumnArg(ColumnRef(tableAlias = "t1", columnName = "user_id")),  // D311：join 序号别名
                     WrapperArg.ColumnArg(ColumnRef(tableAlias = "t", columnName = "id")),
                 )),
             ),
@@ -458,7 +461,7 @@ class MpjJoinExtConverterTest {
         // selectAssociation 不产生子查询，leftJoin 正常渲染
         assertFalse("selectAssociation 不应产生 LEFT JOIN 子查询", sql.contains("LEFT JOIN (SELECT"))
         // leftJoin 应存在
-        assertTrue("leftJoin 应正常渲染", sql.contains("LEFT JOIN user_address addressDO"))
+        assertTrue("leftJoin 应正常渲染（join 序号 t1）", sql.contains("LEFT JOIN user_address t1"))
     }
 
     // ------------------------------------------------------------------
@@ -728,5 +731,109 @@ class MpjJoinExtConverterTest {
         )
         val sql = SqlGenerator.generate(MpjLambdaConverter.convert(chain, table))
         assertTrue("嵌套体内关联列归 st.：$sql", sql.contains("(st.station_name = ?)"))
+    }
+
+    // ------------------------------------------------------------------
+    // D311：无显式别名 join 的别名对齐 MPJ 真实 `t`+全局序号
+    // 期望值来源：脱离数据源直接渲染 MPJ 1.5.8 getFrom() 的实测读数（探针见计划册 D311 小节）。
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `D311_多个无别名join按全局序号t1t2`() {
+        val sql = SqlGenerator.generate(MpjLambdaConverter.convert(
+            WrapperChain(
+                WrapperType.MPJ_LAMBDA, "DeviceInfoEntity",
+                listOf(
+                    WrapperCall("selectAll", listOf(WrapperArg.ValueArg(SqlValue.Literal("DeviceInfoEntity")))),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(addressTable),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "user_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "id")),
+                    )),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(stationTable),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "station_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "station_id")),
+                    )),
+                ),
+            ),
+            table,
+        ))
+        assertTrue("第一张联表应为 t1：$sql", sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"))
+        assertTrue("第二张联表应为 t2：$sql", sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"))
+        assertFalse("不得再出现类名首字母小写别名：$sql", sql.contains("addressDO") || sql.contains("stationInfoEntity"))
+    }
+
+    @Test
+    fun `D311_显式别名优先但仍占用序号`() {
+        val sql = SqlGenerator.generate(MpjLambdaConverter.convert(
+            WrapperChain(
+                WrapperType.MPJ_LAMBDA, "DeviceInfoEntity",
+                listOf(
+                    WrapperCall("selectAll", listOf(WrapperArg.ValueArg(SqlValue.Literal("DeviceInfoEntity")))),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(addressTable),
+                        WrapperArg.ValueArg(SqlValue.Literal("addr")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "user_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "id")),
+                    )),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(stationTable),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "station_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "station_id")),
+                    )),
+                ),
+            ),
+            table,
+        ))
+        assertTrue("显式别名 addr 生效：$sql", sql.contains("LEFT JOIN user_address addr ON addr.user_id = t.id"))
+        assertTrue("显式别名仍占号 → 下一张是 t2：$sql", sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"))
+    }
+
+    @Test
+    fun `D311_字符串SQL join不占用序号`() {
+        val sql = SqlGenerator.generate(MpjLambdaConverter.convert(
+            WrapperChain(
+                WrapperType.MPJ_LAMBDA, "DeviceInfoEntity",
+                listOf(
+                    WrapperCall("selectAll", listOf(WrapperArg.ValueArg(SqlValue.Literal("DeviceInfoEntity")))),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.ValueArg(SqlValue.Literal("user_dept d ON d.user_id = t.id")),
+                    )),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(addressTable),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "user_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "id")),
+                    )),
+                ),
+            ),
+            table,
+        ))
+        assertTrue("raw join 原样透传：$sql", sql.contains("LEFT JOIN user_dept d ON d.user_id = t.id"))
+        assertTrue("raw join 不占号 → 类 join 仍是 t1：$sql", sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"))
+    }
+
+    @Test
+    fun `D311_from子查询不占用join序号`() {
+        val sql = SqlGenerator.generate(MpjLambdaConverter.convert(
+            WrapperChain(
+                WrapperType.MPJ_LAMBDA, "DeviceInfoEntity",
+                listOf(
+                    WrapperCall("selectAll", listOf(WrapperArg.ValueArg(SqlValue.Literal("DeviceInfoEntity")))),
+                    WrapperCall("from", listOf(
+                        WrapperArg.NestedArg(WrapperChain(WrapperType.NESTED, null, listOf(
+                            WrapperCall("selectAll", emptyList()),
+                        ))),
+                    )),
+                    WrapperCall("leftJoin", listOf(
+                        WrapperArg.EntityRefArg(addressTable),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "user_id")),
+                        WrapperArg.ColumnArg(ColumnRef(columnName = "id")),
+                    )),
+                ),
+            ),
+            table,
+        ))
+        assertTrue("from 子查询不占号 → join 是 t1：$sql", sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"))
     }
 }

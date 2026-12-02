@@ -154,6 +154,73 @@ class EmbeddedColumnNamingHostCascadeTest : BasePlatformTestCase() {
         assertEquals("probe-miss", "probe-miss", r.source)
     }
 
+    // ------------------------------------------------------------------
+    // 缓存口径（T-EmbeddedNamingProbeGap W4）：模块档按内容指纹失效，不清缓存也要立刻改判
+    // ------------------------------------------------------------------
+
+    /**
+     * 改模块内 `application.yml` 的**内容**（普通配置 → component-path）后，不显式清缓存再判一次必须
+     * 立刻改判。判据走 [HibernateNamingConfigProbe] 的模块档内容指纹（文件名 + 代戳）。
+     */
+    fun test模块配置内容改动_不清缓存立刻改判() {
+        val base = scaffold(
+            "mod/pom.xml" to "pom",
+            "mod/src/main/resources/application.yml" to "plain",
+            "mod/src/main/java/Entity.java" to "plain",
+        )
+        HibernateNamingConfigProbe.clearCacheForTest()
+        val entity = vf(base, "mod/src/main/java/Entity.java")
+        assertEquals(
+            "初始：普通配置 → 无前缀",
+            EmbeddedColumnNaming.NONE,
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming,
+        )
+        // 代戳精度兜底（Windows 的 lastModified 是毫秒级，同一毫秒内两次落盘可能同戳）
+        Thread.sleep(10)
+        File(base, "mod/src/main/resources/application.yml")
+            .writeText("spring:\n  jpa:\n    hibernate:\n      naming:\n        implicit_naming_strategy: component-path\n")
+        vf(base, "mod/src/main/resources/application.yml").refresh(false, false)
+        assertEquals(
+            "改配置内容后不清缓存也要立刻改判（内容指纹失效）",
+            EmbeddedColumnNaming.COMPONENT_PATH,
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming,
+        )
+    }
+
+    /**
+     * **新增** `bootstrap.yml`（不在 `application*` 白名单里）后，不显式清缓存再判一次必须立刻改判。
+     *
+     * 这条同时钉两件事：① W1 第 3 路（白名单外配置文件）真的在扫描面内；② 内容指纹按 resources 目录
+     * **全部**文件取——若照改前只按 `application*` 白名单取指纹，新增文件不会让指纹变，判定会停在
+     * 缓存里的旧值（「改了不生效」那一族）。
+     */
+    fun test模块新增bootstrap_yml_不清缓存立刻改判() {
+        val base = scaffold(
+            "mod/pom.xml" to "pom",
+            "mod/src/main/resources/application.yml" to "plain",
+            "mod/src/main/java/Entity.java" to "plain",
+        )
+        HibernateNamingConfigProbe.clearCacheForTest()
+        val entity = vf(base, "mod/src/main/java/Entity.java")
+        assertEquals(
+            "初始：没有命名配置 → 无前缀",
+            EmbeddedColumnNaming.NONE,
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming,
+        )
+        Thread.sleep(10)
+        File(base, "mod/src/main/resources/bootstrap.yml").writeText(
+            "spring:\n  jpa:\n    properties:\n      hibernate:\n" +
+                "        naming:\n          implicit-strategy: " +
+                "org.hibernate.boot.model.naming.ImplicitNamingStrategyComponentPathImpl\n",
+        )
+        vf(base, "mod/src/main/resources/bootstrap.yml").refresh(false, false)
+        assertEquals(
+            "新增 bootstrap.yml 后不清缓存也要立刻改判（指纹按目录全部文件取）",
+            EmbeddedColumnNaming.COMPONENT_PATH,
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming,
+        )
+    }
+
     fun test缓存按宿主维度隔离() {
         // JpaCacheKey 带宿主维度的回归钉（T-EmbeddedHostCascade）：同一实体在不同宿主下判出不同
         // 命名档时不得串缓存；回到原宿主须命中原条目（而非宿主 B 的解析结果）
