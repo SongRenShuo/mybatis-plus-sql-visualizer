@@ -4,7 +4,7 @@
 
 | 文件 | 大小 | 角色 |
 |---|---|---|
-| `jpa-jar-model-lib-1.0.0.jar` | 12050 B | 「实体/嵌入类/仓库接口来自依赖 JAR」的 JAR 态语料（`cn.song.jarlib.entity` / `cn.song.jarlib.repository`） |
+| `jpa-jar-model-lib-1.0.0.jar` | 12811 B | 「实体/嵌入类/仓库接口来自依赖 JAR」的 JAR 态语料（`cn.song.jarlib.entity` / `cn.song.jarlib.repository`） |
 | `jpa-jar-base-lib-1.0.0.jar` | 3792 B | 继承矩阵 **E4 的父类侧**：`SharedWmsBase`（`@MappedSuperclass`）+ `SharedQty`（`@Embeddable`），`cn.song.jarlib.base` |
 
 两件制品。它们给下面这些**平台型（Heavy）**用例挂库根用：
@@ -12,7 +12,8 @@
 - `psi/jpa/JpaInheritanceMatrixJarTest`（E1/E3：实体与父类同在 jar、类级注解沿继承链；
   E4：实体在 `jpa-jar-model-lib`、父类在 `jpa-jar-base-lib`——**两个库根一起挂**；
   E2：实体在 `jpa-jar-model-lib`、父类在 demo 仓 `jpa-jar-src-parent/src/main/java` 源码根，
-  不挂 `jpa-jar-src-parent` 的 jar）
+  不挂 `jpa-jar-src-parent` 的 jar；
+  E6：子类重声明父类同名字段——父子同在 `jpa-jar-model-lib` 内）
 - `psi/jpa/JpaJarEmbeddedPreviewChainTest`（实体本身在 jar → `@Embedded` 全链预览）
 - `psi/jpa/EmbeddedValueObjectInJarTest`（值对象在 jar → 嵌入列展平与命名策略）
 - `psi/jpa/JpaJarClassFileAnnotationTest`（二进制 PSI 的注解可见性普查）
@@ -37,19 +38,19 @@ CI 上三处**都不存在**——`dev-support/test-demo/setup-test-env.ps1` 只
 | 项 | 值 |
 |---|---|
 | 上游仓 | `mybatis-plus-sql-visualizer-demo`（GitHub `SongRenShuo/…` / Gitee `songrenshuo/…`，两处同历史） |
-| 提交 | `4e7a9438a7af3254bb768432ac5dbc330f73cdef`（`test(demo): 继承矩阵补两格夹具——父类在另一个 jar / 父类在源码模块`；本次两件制品都取自该提交，它包含上一提交 `298c9737` 的全部内容） |
+| 提交 | `dc757b0cb830ab54daa398e44de3b6b2317702a4`（`test(lib): 继承矩阵 E6 夹具——子类重声明父类同名字段（jar 态）`；本次**只重打 `jpa-jar-model-lib`**，它包含上一提交 `e256c251` / `4e7a9438` / `298c9737` 的全部内容；`jpa-jar-base-lib` 该提交未改，字节沿用上一版） |
 | 模块 | `jpa-jar-model-lib`（坐标 `cn.song:jpa-jar-model-lib:1.0.0`）、`jpa-jar-base-lib`（坐标 `cn.song:jpa-jar-base-lib:1.0.0`），均 `packaging=jar`、`maven.compiler.target=8` |
-| SHA-256 | `jpa-jar-model-lib-1.0.0.jar` = `0ac8c4dcae2044e4930d4f21677a75eb3109dd457e8793b210c36cd440d4abd4`；`jpa-jar-base-lib-1.0.0.jar` = `7e68047ba13587f211c23ee939f74012a05b13c5b58b19b0f0621b100a559aec` |
+| SHA-256 | `jpa-jar-model-lib-1.0.0.jar` = `bb3319191f6bab6f9bc3b2d7dc62ebccee4ceda559b8772208124f6d3cbab6b0`；`jpa-jar-base-lib-1.0.0.jar` = `7e68047ba13587f211c23ee939f74012a05b13c5b58b19b0f0621b100a559aec` |
 
-> 上一版钉的是 `298c9737`（`jpa-jar-model-lib` 9892 B）。T-EntityInheritanceMatrix 补 E2/E4 两格时，
-> demo 仓 `4e7a9438` 给 `jpa-jar-model-lib` 加了 `WmsInventoryFromBase` / `WmsInventoryFromSrcBase`
-> 两个实体、并新增 `jpa-jar-base-lib` 模块（E4 的第二个 jar），故夹具按新提交重打、两件一起进仓。
+> 上一版钉的是 `4e7a9438`（`jpa-jar-model-lib` 12050 B）。T-EntityInheritanceMatrix 补 **E6** 格
+> （jar 态「子类重声明父类同名字段」）时，demo 仓 `dc757b0c` 给 `jpa-jar-model-lib` 加了
+> `WmsInventoryDupEntity`，故按该提交重打这份制品（+761 B）；`jpa-jar-base-lib` 未改、字节不变。
 
 ## 重建命令
 
 ```bash
 # 1) 取该提交的两个模块源码（不碰工作区，避免带进未提交改动）
-git -C <demo 仓> archive 4e7a9438a7af3254bb768432ac5dbc330f73cdef \
+git -C <demo 仓> archive dc757b0cb830ab54daa398e44de3b6b2317702a4 \
     jpa-jar-model-lib jpa-jar-base-lib | tar -x -C /tmp/demo-pin
 
 # 2) 打包（只 package 不 install，别覆盖别人正在用的 ~/.m2 制品）
@@ -68,7 +69,7 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
 `JpaJarFixture.REQUIRED_CLASS_ENTRIES` / `REQUIRED_BASE_LIB_CLASS_ENTRIES` 全表，少一个就红
 ——demo 侧增删类而忘记重打夹具时，CI 会红在守卫上，而不是让 jar 轨用例静默验一个过期制品。
 
-## `jpa-jar-model-lib-1.0.0.jar` 内类清单（`4e7a9438` 的实际内容）
+## `jpa-jar-model-lib-1.0.0.jar` 内类清单（`dc757b0c` 的实际内容）
 
 | 类 | 角色 |
 |---|---|
@@ -83,6 +84,7 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
 | `cn.song.jarlib.entity.WmsInventory` | **空壳子类**（一行注解都没有，客户原文形态） |
 | `cn.song.jarlib.entity.WmsInventoryFromBase` | **E4**：`@Entity` + `@Table(name = "WMS_INVENTORY_SHARED")` + 自有 `@Id` / `@Column warehouse_id`；父类 `SharedWmsBase` 在**另一个 jar** |
 | `cn.song.jarlib.entity.WmsInventoryFromSrcBase` | **E2**：`@Entity` + `@Table(name = "WMS_INVENTORY_SRCBASE")` + 自有 `@Id` / `@Column box_no`；父类 `SourceWmsBase` 在 demo 仓 `jpa-jar-src-parent` 的**源码根** |
+| `cn.song.jarlib.entity.WmsInventoryDupEntity` | **E6**：`@Entity` + `@Table(name = "WMS_INVENTORY_DUP")`，`extends WmsInventoryBaseEntity`；**重声明**父类同名字段 `boxNo`（列名 `box_no_v2`）+ 新字段 `extraFlag`（`extra_flag`）。期望列：`id`(PK) / `base_qty` / `box_no_v2` / `extra_flag`，**不含** `box_no` |
 | `cn.song.jarlib.repository.WmsInventoryJarRepository` | Spring Data JPA 仓库（宿主 `@EnableJpaRepositories` 扫描目标） |
 
 嵌入类内部一律不写 `@Column` / `@AttributeOverride`——这是复现前提（列名只能由工程的隐式命名策略推导）。
