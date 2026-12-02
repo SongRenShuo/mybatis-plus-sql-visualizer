@@ -215,17 +215,18 @@ jar 轨读数非空绿：日志含 `[MatrixJar] fixture=F:\code\Java\Gitee\SongR
 
 - E2 / E4 两格待有现成第二个 jar 时补；
 - CI（`push-test.yml`）不 clone demo 仓 ⇒ jar 轨三格在 CI 上按仓内惯例「显式绿跳」（println 落盘、skipped 计 0），E1/E3 的覆盖结论以本地实跑为准（6.3 的读数即本地跑）；
-- 真机 GUI 验收（客户工程挂载预览面板看表名与列）未做——本批只到解析侧与预览结果对象；
-- 分支未合流：`t-jar-extends` 基于 `21928d8cf`，落后 `master`（`d0019158e`）若干提交，合流时需按常规 rebase/merge。
+- ~~真机 GUI 验收（客户工程挂载预览面板看表名与列）未做——本批只到解析侧与预览结果对象~~：**2026-12-02 已补做，两档均 PASS，见 §6.8**（合流后 `f78201d04` 的产物）；
+- 分支未合流：`t-jar-extends` 基于 `21928d8cf`，落后 `master`（`d0019158e`）若干提交，合流时需按常规 rebase/merge。（已合流：`f78201d04`，2026-12-02）
 
-### 6.8 真机 GUI 验收（2026-12-02，沙盒 `build/MPSV-INHERIT` / IU-2024.3.7.1）
+### 6.8 真机 GUI 验收（2026-12-02，继承档 + Oracle 档，两档 PASS）
 
-**语料**：demo 仓 `jpa-jar-model-demo/.../WmsInventoryInheritedQueryService.java` 的 `findByBoxNo`
-（HQL `from WmsInventory inv where inv.boxNo = :boxNo and inv.qty.baseQty > 0 order by inv.id`；
-`WmsInventory` 是 jar 里的空壳子类，`@Entity`/`@Table(name="WMS_INVENTORY")`/`@Id`/字段全在 jar 里的父类
-`WmsInventoryBaseEntity`）。
+**动线**：沙盒 `build/MPSV-INHERIT`（`master` = `a0a89f17a`，插件与 demo 工程同机）→ 打开 demo 工程 `mybatis-plus-sql-visualizer-demo` → 语料 `jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service/WmsInventoryInheritedQueryService.java` 的 `findByBoxNo`（HQL 走 `wmsJarCommonDao.findByQueryMaxNum(hql, names, values, 0, 10)`）→ 光标落在方法上触发预览。
 
-**真机产物**（预览面板「复制 SQL」原文）：
+#### 6.8.1 继承档（方言自动推断 = MySQL）
+
+面板头：**「方言: MySQL（项目配置文件的 JDBC URL）  表: WMS_INVENTORY」**（证据帧 `build/MPSV-INHERIT-shots/img05-preview.png.png`，12:31）。
+
+产物原文（`build/MPSV-INHERIT-shots/preview-sql.txt`，同一帧的落盘件）：
 
 ```sql
 SELECT
@@ -239,15 +240,43 @@ ORDER BY inv.id
 LIMIT 10
 ```
 
-判别点逐条：
-- **表名 `WMS_INVENTORY`** ← 父类 `@Table`（修前按子类名推断成 `wms_inventory`，即客户观感「extends 没识别」）；
-- **`inv.id` 主键列**在列清单里 ← 父类 `@Id` 沿链读；
-- **`inv.box_no`** ← 父类普通 `@Column`；
-- **`inv.qty_base_qty`** ← 父类 `@Embedded` 展平 + component-path 段前缀（本工程配了 component-path）；
-- `LIMIT 10` ← 同批 `T-CustomDaoPageArgs` 的分页实参（顺带验证）。
+#### 6.8.2 Oracle 档（同一工程，`.idea/mp-sql-visualizer-project.xml` 强制 `dialect=Oracle`）
 
-同一份语料换方言到 Oracle 后再验一次（见 `T-OracleLimitShape` §7.4），一次覆盖「继承表名 / 父类嵌入展平 / 分页形态」三件事。
+项目级设置实测落盘为 `useProjectSettings=true` / `dialectAuto=false` / `dialect=Oracle`；面板显示「方言: Oracle (手动指定)  表: WMS_INVENTORY」（用户现场记录，**无截图**——见下方「证据面」）。
 
-**证据**：`build/MPSV-INHERIT-shots/`（`img05-preview.png.png`、`preview-sql.txt`；沙盒容器已回收，证据帧保留）。
+产物原文（预览面板写盘件 `mybatis-plus-sql-visualizer-demo/.idea/sql-visualizer/preview/mpsql-preview-46364-1.sql`，12:45）：
 
-**结论**：真机闭环通过（证据级别＝真机 GUI 实测）。
+```sql
+SELECT
+    *
+FROM (
+    SELECT
+        inv.id, inv.box_no, inv.qty_base_qty
+    FROM WMS_INVENTORY inv
+    WHERE inv.box_no = ?
+        AND inv.qty_base_qty > 0
+    ORDER BY inv.id
+)
+WHERE ROWNUM <= 10
+```
+
+#### 6.8.3 判别点（三件事各钉在哪一列/哪一段）
+
+| 判别点 | 真机产物 | 修前/降级形态 | 钉住它的用例 |
+|---|---|---|---|
+| **表名**（类级 `@Table` 沿继承链读） | `FROM WMS_INVENTORY inv`（父类 `@Table(name = "WMS_INVENTORY")`） | `wms_inventory`（默认命名策略把类名转小写下划线，观感＝「`extends` 没识别」） | jar 轨 E1 空壳子类（`table=WMS_INVENTORY`）、源码轨 A2/A3/B1/B4/B5/F1–F3 |
+| **列**（父类 `@Embedded` 展平 + component-path 命名） | `inv.qty_base_qty`（`qty.baseQty` → `base_qty` → 段前缀 `qty_`） | 只出 `qty` 段本身、或丢段前缀成 `base_qty` | jar 轨 E1×D2（`baseQty→qty_base_qty`）、`JpaJarEmbeddedPreviewChainTest` |
+| **分页实参**（`findByQueryMaxNum(…, 0, 10)` 的 `start`/`max`） | MySQL 档 `LIMIT 10`；Oracle 档外层 `WHERE ROWNUM <= 10` | 分页段整段消失（`CustomDaoHqlLocator` 只取首参 HQL） | `CustomDaoPageArgsTest`、`OracleLimitShapeTest` 链路档 |
+
+#### 6.8.4 为什么 Oracle 档值得单独记一笔
+
+**Oracle 档是同一份语料换方言，一次验证三件事：继承表名、父类 `@Embedded` 展平、分页实参。** 换方言只改「形态渲染」这一层（`Dialect.appendOrWrapLimit`），解析侧（表名/列）与分页实参（`0, 10`）完全同源——所以 Oracle 档的表名仍是 `WMS_INVENTORY`、列仍是 `qty_base_qty`、内层界仍是 `10`，这三项任何一项错都会立刻在包装体里露出来；反过来，若只跑继承档（MySQL 尾段），「包装形态下解析结果是否还完整」这一格永远是空的。
+
+#### 6.8.5 证据面（如实登记缺口）
+
+| 档 | 面板帧 | 产物原文 |
+|---|---|---|
+| 继承档 | ✅ `build/MPSV-INHERIT-shots/img05-preview.png.png`（含面板头与整段 SQL） | ✅ `build/MPSV-INHERIT-shots/preview-sql.txt` |
+| Oracle 档 | ✅ `build/MPSV-INHERIT-shots/img06-oracle-preview.png`（用户 2026-12-02 12:44 提供的面板帧，含面板头「方言: Oracle（手动指定）」与整段 SQL） | ✅ 预览面板写盘件 `…demo/.idea/sql-visualizer/preview/mpsql-preview-46364-1.sql` |
+
+⇒ 两档的**面板帧**与**产物原文**都已齐（继承档本地截帧 + Oracle 档用户提供帧 + 面板写盘件）；唯一仍缺的是 Oracle 档那条**信息级横幅**的可读文本——帧里未包含，状态记「未确认」，不冒充已确认。
