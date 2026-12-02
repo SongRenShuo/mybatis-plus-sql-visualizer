@@ -100,7 +100,9 @@ javap -c FrameJumpAnchorKt.class
 
 **同一条早已在册**：`execute/DataSourceSelector.kt` 的重载选型注记写明「`compute(ThrowableComputable)` 仅 243 有——262 把它改名 `computeThrowable`（`run(ThrowableRunnable)` 同步改名 `runThrowable`）……编译期引用在 262 运行时直接 `NoSuchMethodError`（2026-11-02 用户真机二次实测）」。本轮首版没照这条办，把它当成了「243~262 交集」。
 
-**另有一条旁证**：`./gradlew runIde -PgifRecord=true`（平台切 2026.2.1）在本轮修复前**编译就失败**（`:compileKotlin` Compilation error）——旧重载在 262 平台连编译期都不存在。改成交集重载 `run(Runnable)` 后，同一命令可正常构建并起沙盒。
+**旁证订正（2026-12-02 11:30）**：先前记的「`runIde -PgifRecord=true` 修复前编译失败＝旧重载在新平台不存在」**不成立，已撤回**。那两次失败的真实原因是环境：① 11:22 的 `:compileKotlin` 报 `mcp/SqlVisualizerCheckSqlTool.kt` 的 `Unresolved reference 'mcpserver'`；② 11:27:57 报 `JpaInheritanceMatrixJarTest.kt:324 Unclosed comment`——同一时刻工作树里有**另一会话在并发改文件**（`TableInfo.kt` / `JpaEntityResolver.kt` / `JpaMetadataReader.kt` / `SqlPreviewService*.kt` 11:19 修改，`JpaInheritanceMatrixJarTest.kt` 11:27:38 仍在写），两路构建撞在一起。且 2026.2.1 平台实际**带** `plugins/mcpserver`（`idea-2026.2.1-win/build.txt` = `IU-262.9437.185`），模块本身不缺。
+
+真正成立的证据只有两条，够用：① 2026.3 `WriteIntentReadAction` 的方法表里没有 `run(ThrowableRunnable)`（javap）；② 我们的编译产物引用的是 `run:(Lcom/intellij/util/ThrowableRunnable;)V`（javap -c）。两者一对照即 `NoSuchMethodError`。
 
 **修法**：改用两平台都有的 `run(Runnable)`：
 
