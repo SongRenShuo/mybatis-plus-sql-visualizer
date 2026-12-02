@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.sql.perf.PerfSeverity
 import com.intellij.psi.PsiAnnotation
+import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
@@ -133,6 +134,57 @@ class PreviewPerfAdviceWiringTest : BasePlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
+    // JPA 链（previewHql → buildJpaPreviewResult）：HQL IN 越 Oracle 硬限 → 与面板同源报 ERROR
+    // ------------------------------------------------------------------
+
+    /**
+     * JPA 链专项断言（补 UI-1202-01 第五格）：`previewHql` → [buildJpaPreviewResult] 末尾的
+     * `.withPerfAdvice(project, anchor = method, statement = statement, dialectOf = { _, _, _ -> dialect })`
+     * 是否真把方言与 SQL 喂进分析器——不是「回归不红」冒充覆盖，而是直接钉住 `param_limit_exceeded` 三档读数。
+     *
+     * **方言读取层级（实证，不是猜）**：`previewHql` 走 `jpaSourceDecision(method)` →
+     * `DialectRegistry.decision(project, …)`（`Dialect.kt:1460`）——先取**项目级**
+     * [cn.song.mybatisplus.visualizer.config.ProjectPluginSettings] 的 `effectiveDialectAuto`/`effectiveDialect`，
+     * 项目设置未启用时回落**全局** [PluginSettings.State.dialect]（`Dialect.kt:1466`
+     * `manualName = projectManualDialectName(project) ?: settings?.dialect`）。本类 [setUp] 已在全局层置
+     * `dialectAuto=false` + `dialect="Oracle"`，测试项目默认 `useProjectSettings=false` → 生效即 Oracle。
+     * （注：`buildJpaPreviewResult` 自身 `dialectOverride ?: currentDialect()` 中 previewHql 已透传
+     * `dialectOverride`，故不落到 `currentDialect()`；两者最终同源于 `DialectRegistry` 同一条决定链。）
+     *
+     * 反向对照（**同一方法内**，与另四条链同族）：同一 HQL 换 **MySQL** → 无 IN 列表硬限，**不得**报
+     * `param_limit_exceeded`；但 1001 项仍应命中方言无关的 `in_clause_overflow`（阈值 100）——故意不断言
+     * `perfWarnings == null`，以证明「分析在跑、只是方言换了档」，而非整块建议被关掉的另一种假绿。
+     */
+    fun testJpaHqlSelectOracleHugeInReportsParamLimit() {
+        val service = project.getService(SqlPreviewService::class.java)
+            ?: SqlPreviewService(project)
+
+        // —— 主格：Oracle + 1001 项 IN → param_limit_exceeded（AST 路径 = ERROR，args=[1001, Oracle, 1000]）——
+        val oracle = service.previewHql(jpaHugeInCall(1001))
+        assertNotNull("JPA 链（previewHql）应识别 createQuery 并产出预览", oracle)
+        assertEquals(
+            "JPA 链的渲染方言必须与面板同源（全局手动 Oracle）",
+            "Oracle",
+            oracle!!.effectiveDialect?.name,
+        )
+        assertParamLimitExceeded("JPA 链", oracle)
+
+        // —— 反向对照：同 HQL 换 MySQL → 不报硬限；仍命中方言无关的 in_clause_overflow ——
+        PluginSettings.getInstance().state.dialect = "MySQL"
+        val mysql = service.previewHql(jpaHugeInCall(1001))
+        assertNotNull("MySQL 档 JPA 链仍应产出预览", mysql)
+        val mysqlRuleIds = perfRuleIds(mysql!!)
+        assertFalse(
+            "MySQL 无 IN 列表硬限，不得报 param_limit_exceeded（实际：$mysqlRuleIds）",
+            "param_limit_exceeded" in mysqlRuleIds,
+        )
+        assertTrue(
+            "1001 项应仍命中方言无关的 in_clause_overflow（分析在跑、只是不按 Oracle 硬限判），实际：$mysqlRuleIds",
+            "in_clause_overflow" in mysqlRuleIds,
+        )
+    }
+
+    // ------------------------------------------------------------------
     // 辅助
     // ------------------------------------------------------------------
 
@@ -155,6 +207,43 @@ class PreviewPerfAdviceWiringTest : BasePlatformTestCase() {
     /** `1000 + 1` 项 IN 列表（正好越过 Oracle 的 1000 硬限，D272 语料形态）。 */
     private fun hugeInSelect(count: Int): String =
         "select id from wms_inventory where id in (${(1..count).joinToString(", ")})"
+
+    /**
+     * JPA 链语料：内联 `@Entity class DemoEntity { @Id Long id; }` + `em.createQuery("from DemoEntity d
+     * where d.id in (1, …, count)", DemoEntity.class)`，返回 `createQuery` 的 [PsiMethodCallExpression]，
+     * 供 `service.previewHql(anchor)` 进入 `buildJpaPreviewResult`。
+     *
+     * 每次调用都会 `configureByText` **重写同一个虚拟文件**（反向对照要在 Oracle/MySQL 两档各取一次锚点），
+     * 上一条调用返回的预览结果是纯数据对象、不持有 PSI，故重配不会污染前一次断言。
+     * 1001 个整数字面量用代码拼串生成（不手敲），HQL 转换只替换 `:name`/`IN ?`，字面量列表原样保留。
+     */
+    private fun jpaHugeInCall(count: Int): PsiMethodCallExpression {
+        val items = (1..count).joinToString(", ")
+        myFixture.configureByText(
+            "DemoDao.java",
+            """
+            public class DemoDao {
+                public java.util.List<DemoEntity> load(EntityManager em) {
+                    return em.createQuery(
+                            "from DemoEntity d where d.id in ($items)", DemoEntity.class)
+                        .getResultList();
+                }
+                interface EntityManager { Query createQuery(String ql, Class resultClass); }
+                interface Query {
+                    Query setParameter(String name, Object value);
+                    java.util.List getResultList();
+                }
+                @Entity
+                class DemoEntity {
+                    @Id Long id;
+                }
+            }
+            """.trimIndent(),
+        )
+        val calls = PsiTreeUtil.collectElementsOfType(myFixture.file, PsiMethodCallExpression::class.java)
+        return calls.firstOrNull { it.methodExpression.referenceName == "createQuery" }
+            ?: error("测试文件缺少 createQuery 调用")
+    }
 
     private fun mapperXml(tag: String, sql: String): String =
         "<mapper namespace=\"n\"><$tag id=\"q1\" resultType=\"map\">$sql</$tag></mapper>"
