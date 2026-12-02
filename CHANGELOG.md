@@ -4,12 +4,14 @@
 
 ## [Unreleased]
 
+## [2026.12.2-beta.1] - 2026-12-02
+
 ### Fixed
 
 - **空壳子类不再丢父类的表名与主键（T-EntityInheritanceMatrix，`ba0626a3c`）**：`@Table`/`@Entity` 等类级注解沿继承链按最近声明读取，父类不可解析时预览显式提示列可能不全；见[计划册](docs/开发计划/20261202-1030-T-EntityInheritanceMatrix-实体继承形态矩阵与类级注解不沿链读-开发计划.md)。
 - **首次打开预览弹窗不再横向铺满、右侧按钮被裁（T-PreviewDialogInitialSize，`b3b997ad0`）**：默认尺寸调用点被上轮改动顺手删掉，弹窗退回按内容撑开；已补回并加守卫。见[计划册](docs/开发计划/20261202-0910-T-PreviewDialogInitialSize-预览弹窗首次打开宽度失控-开发计划.md)。
 - **调用栈逐帧跳转在 2026.3 不再「点了没反应」（T-FrameJumpReadAction，`349a14f61` + `d38777be0`）**：导航走写意图读动作、解析挪后台读动作，点击即关弹层。见[计划册](docs/开发计划/20261202-0850-T-FrameJumpReadAction-逐帧跳转在2026.3读动作断言下无反应-开发计划.md)。
-- **逐帧跳转不再让 IDE 弹「插件导致的慢操作」报错（T-FrameJumpSlowOp，`95f3a3444`）**：`navigate()` 内部取导航元素时会查 source mirror 索引，EDT 上被判慢操作且记在插件头上；改为在后台读动作里预热 `navigationElement`（走 `PsiDependentCache`，EDT 命中缓存不碰索引），并加守卫钉住预热点。
+- **逐帧跳转不再让 IDE 弹「插件导致的慢操作」报错（T-FrameJumpSlowOp，`95f3a3444`）**：导航元素取用会查 source mirror 索引、EDT 上被判慢操作；改为后台读动作预热并加守卫。见[计划册](docs/开发计划/20261202-0850-T-FrameJumpReadAction-逐帧跳转在2026.3读动作断言下无反应-开发计划.md)。
 
 > 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（2026-12-02 已合入 `master`，见 `[Unreleased] ### Added`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
 
