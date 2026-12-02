@@ -43,6 +43,9 @@ internal object JpaMetadataReader {
     // ------------------------------------------------------------------
 
     const val FQN_TABLE = "jakarta.persistence.Table"
+    const val FQN_ENTITY = "jakarta.persistence.Entity"
+    const val FQN_SECONDARY_TABLE = "jakarta.persistence.SecondaryTable"
+    const val FQN_PRIMARY_KEY_JOIN_COLUMN = "jakarta.persistence.PrimaryKeyJoinColumn"
     const val FQN_COLUMN = "jakarta.persistence.Column"
     const val FQN_TRANSIENT = "jakarta.persistence.Transient"
     const val FQN_ONE_TO_ONE = "jakarta.persistence.OneToOne"
@@ -231,17 +234,21 @@ internal object JpaMetadataReader {
         runCatching { readClassMetaInternal(clazz) }.getOrDefault(ClassMeta())
 
     private fun readClassMetaInternal(clazz: PsiClass): ClassMeta {
+        // 类级元数据一律沿继承链读（T-EntityInheritanceMatrix，nearest-wins）——与字段侧
+        // （EntityFieldCollector 沿 superClass 收集）口径对齐，避免「父类写了注解、子类是空壳」
+        // 时表名/主键/继承策略集体退化为按子类名推断。
         // @Table(schema/catalog)（T-J18）
-        val tableAnnotation = findFlex(clazz, FQN_TABLE)
+        val tableAnnotation = EntityClassMetaChain.nearest(clazz, FQN_TABLE)?.value
         val schema = tableAnnotation?.let { attrString(it, "schema") }
         val catalog = tableAnnotation?.let { attrString(it, "catalog") }
 
         // 静态限制子句（T-J8）：@SQLRestriction（6.3+）优先——它取代了 @Where；@Where 读 clause（Hibernate 5/6）value 兜底
-        val restrictionClause = findFlex(clazz, FQN_HIBERNATE_SQL_RESTRICTION)?.let { attrString(it, "value") }
-            ?: findFlex(clazz, FQN_HIBERNATE_WHERE)?.let { attrString(it, "clause", "value") }
+        val restrictionClause =
+            EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_RESTRICTION)?.value?.let { attrString(it, "value") }
+                ?: EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_WHERE)?.value?.let { attrString(it, "clause", "value") }
 
         // 软删除（T-J8 @SoftDelete）：默认列 deleted / 默认策略 DELETED（Hibernate 6.4 规范默认）
-        val softDelete = findFlex(clazz, FQN_HIBERNATE_SOFT_DELETE)?.let { sd ->
+        val softDelete = EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SOFT_DELETE)?.value?.let { sd ->
             SoftDeleteInfo(
                 columnName = attrString(sd, "columnName") ?: "deleted",
                 strategy = attrEnumText(sd, "strategy") ?: "DELETED",
@@ -250,10 +257,14 @@ internal object JpaMetadataReader {
 
         // 自定义 SQL 脚本（T-J8）：@SQLDelete 族属性名为 sql（value 兜底容错）
         val customSqlScripts = CustomSqlScripts(
-            sqlInsert = findFlex(clazz, FQN_HIBERNATE_SQL_INSERT)?.let { attrString(it, "sql", "value") },
-            sqlDelete = findFlex(clazz, FQN_HIBERNATE_SQL_DELETE)?.let { attrString(it, "sql", "value") },
-            sqlDeleteAll = findFlex(clazz, FQN_HIBERNATE_SQL_DELETE_ALL)?.let { attrString(it, "sql", "value") },
-            sqlUpdate = findFlex(clazz, FQN_HIBERNATE_SQL_UPDATE)?.let { attrString(it, "sql", "value") },
+            sqlInsert = EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_INSERT)?.value
+                ?.let { attrString(it, "sql", "value") },
+            sqlDelete = EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_DELETE)?.value
+                ?.let { attrString(it, "sql", "value") },
+            sqlDeleteAll = EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_DELETE_ALL)?.value
+                ?.let { attrString(it, "sql", "value") },
+            sqlUpdate = EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_UPDATE)?.value
+                ?.let { attrString(it, "sql", "value") },
         ).takeIf {
             it.sqlInsert != null || it.sqlDelete != null || it.sqlDeleteAll != null || it.sqlUpdate != null
         }
@@ -281,11 +292,8 @@ internal object JpaMetadataReader {
             )
         }
 
-        // 副表（T-J18 @SecondaryTable(s)）
-        val secondaryTables = (
-            directAnnotations(clazz, "SecondaryTable") +
-                (findFlex(clazz, FQN_SECONDARY_TABLES)?.let { attrAnnotationArray(it, "value") } ?: emptyList())
-            ).mapNotNull { st ->
+        // 副表（T-J18 @SecondaryTable(s)）——「哪一级声明就整组取那一级」（T-EntityInheritanceMatrix）
+        val secondaryTables = declaredAlongChain(clazz, "SecondaryTable", FQN_SECONDARY_TABLES).mapNotNull { st ->
             val name = attrString(st, "name") ?: return@mapNotNull null
             SecondaryTableInfo(
                 tableName = name,
@@ -295,19 +303,22 @@ internal object JpaMetadataReader {
             )
         }
 
-        // 类级 @PrimaryKeyJoinColumn(s)（T-J18，JOINED 继承场景）
-        val primaryKeyJoinColumns = (
-            directAnnotations(clazz, "PrimaryKeyJoinColumn") +
-                (findFlex(clazz, FQN_PRIMARY_KEY_JOIN_COLUMNS)?.let { attrAnnotationArray(it, "value") } ?: emptyList())
-            ).map { toPkJoinColumnRef(it) }
+        // 类级 @PrimaryKeyJoinColumn(s)（T-J18，JOINED 继承场景）——同上，整组取最近一级声明
+        val primaryKeyJoinColumns = declaredAlongChain(clazz, "PrimaryKeyJoinColumn", FQN_PRIMARY_KEY_JOIN_COLUMNS)
+            .map { toPkJoinColumnRef(it) }
 
         // 继承与判别（T-J18）：strategy 缺省即规范默认 SINGLE_TABLE；判别列缺省名 DTYPE
-        val inheritanceStrategy = findFlex(clazz, FQN_INHERITANCE)?.let { attrEnumText(it, "strategy") ?: "SINGLE_TABLE" }
-        val discriminatorColumn = findFlex(clazz, FQN_DISCRIMINATOR_COLUMN)?.let { attrString(it, "name") ?: "DTYPE" }
-        val discriminatorValue = findFlex(clazz, FQN_DISCRIMINATOR_VALUE)?.let { attrString(it, "value") }
+        // T-EntityInheritanceMatrix：三者均沿链读——父实体声明 @Inheritance/@DiscriminatorColumn 时，
+        // 子实体（或空壳子类）不再各自退化成「无继承策略」。
+        val inheritanceStrategy = EntityClassMetaChain.nearest(clazz, FQN_INHERITANCE)?.value
+            ?.let { attrEnumText(it, "strategy") ?: "SINGLE_TABLE" }
+        val discriminatorColumn = EntityClassMetaChain.nearest(clazz, FQN_DISCRIMINATOR_COLUMN)?.value
+            ?.let { attrString(it, "name") ?: "DTYPE" }
+        // 判别值比通用 nearest 收紧一档（判别值是每个实体类自己的值，见 EntityClassMetaChain 说明）
+        val discriminatorValue = EntityClassMetaChain.discriminatorValue(clazz)?.value
 
         // @IdClass 复合主键类（T-J18）：`UserPk.class` / `com.x.UserPk.class` → UserPk
-        val idClassType = findFlex(clazz, FQN_ID_CLASS)?.let { anno ->
+        val idClassType = EntityClassMetaChain.nearest(clazz, FQN_ID_CLASS)?.value?.let { anno ->
             anno.findAttributeValue("value")?.text
                 ?.removeSuffix(".class")
                 ?.substringAfterLast('.')
@@ -332,8 +343,28 @@ internal object JpaMetadataReader {
     }
 
     /**
+     * 「整组取最近一级声明」的类级结构收集（T-EntityInheritanceMatrix）：
+     * 自子类向上找第一处声明了 [simpleName]（直接标注）或 [containerFqn]（repeatable 容器）的类，
+     * 返回该级的全部实例；整条链都没有返回空列表。
+     *
+     * 用于 `@SecondaryTable(s)` / `@PrimaryKeyJoinColumn(s)` 这类**成组**声明：父子各写一组时
+     * 取子类那组（nearest-wins），而不是把两组拼成一张不存在的表结构。
+     */
+    private fun declaredAlongChain(clazz: PsiClass, simpleName: String, containerFqn: String): List<PsiAnnotation> {
+        for (type in EntityClassMetaChain.chain(clazz)) {
+            val annotations = directAnnotations(type, simpleName) +
+                (findFlex(type, containerFqn)?.let { attrAnnotationArray(it, "value") } ?: emptyList())
+            if (annotations.isNotEmpty()) return annotations
+        }
+        return emptyList()
+    }
+
+    /**
      * 生成器统一收集：类级直接标注 + 容器注解 + 字段级标注，
      * 按 [GeneratorInfo.name] 归并去重（同名生成器先见者优先——收集顺序即类级直接标注在容器之前）。
+     *
+     * T-EntityInheritanceMatrix：类级部分沿继承链收集（子类在前）——父类（含 `@MappedSuperclass`）
+     * 上声明的生成器对子实体同样生效，此前只读本类会漏；同名时子类声明先入表（先见者优先）。
      */
     private fun <T : GeneratorInfo> collectGenerators(
         clazz: PsiClass,
@@ -342,8 +373,10 @@ internal object JpaMetadataReader {
         toInfo: (PsiAnnotation) -> T?,
     ): List<T> {
         val annotations = buildList {
-            addAll(directAnnotations(clazz, simpleName))
-            findFlex(clazz, containerFqn)?.let { addAll(attrAnnotationArray(it, "value")) }
+            for (type in EntityClassMetaChain.chain(clazz)) {
+                addAll(directAnnotations(type, simpleName))
+                findFlex(type, containerFqn)?.let { addAll(attrAnnotationArray(it, "value")) }
+            }
             clazz.allFields.forEach { field -> addAll(directAnnotations(field, simpleName)) }
         }
         return annotations.mapNotNull(toInfo)
@@ -516,9 +549,13 @@ internal object JpaMetadataReader {
     /**
      * @Entity(name=...) 实体别名（T-HqlInhCols）：jakarta/javax 双包 + 短名三轨（findFlex）。
      * HQL/JPQL `FROM <实体名>` 可用该别名而非类名；未指定或读不到返回 null。
+     *
+     * T-EntityInheritanceMatrix：沿继承链读（nearest-wins）——父类 `@Entity(name="WmsInventory")`、
+     * 子类是空壳（无 `@Entity`）时，子类**就是**那个实体（D-3），别名应继承父类；子类自己声明
+     * `@Entity` 时以子类为准（未写 name 即返回 null，按类名兜底，不误取父类别名）。
      */
     fun entityNameOf(clazz: PsiClass): String? = runCatching {
-        findFlex(clazz, "jakarta.persistence.Entity")?.let { attrString(it, "name") }
+        EntityClassMetaChain.nearest(clazz, FQN_ENTITY)?.value?.let { attrString(it, "name") }
     }.getOrDefault(null)
 
     /**

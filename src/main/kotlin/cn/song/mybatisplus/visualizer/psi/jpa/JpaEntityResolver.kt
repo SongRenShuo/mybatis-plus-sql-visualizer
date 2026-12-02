@@ -118,8 +118,10 @@ class JpaEntityResolver {
         // 递归父类收集字段（支持 @MappedSuperclass 继承；父类字段在前、子类字段在后）
         val fields = collectFieldsIncludingSuper(entityClass)
         val ignoredFields = ignoredFieldNames(entityClass.project)
-        // 类级 @AttributeOverride（嵌入列名覆写，字段级覆写优先于类级，T-J18）
-        val classOverrides = JpaMetadataReader.attributeOverrides(entityClass)
+        // 类级 @AttributeOverride（嵌入列名覆写，字段级覆写优先于类级，T-J18）；
+        // T-EntityInheritanceMatrix：沿继承链合并（远→近，同名键子类覆盖父类）——父类上写的
+        // 类级覆写对子实体的继承嵌入字段同样生效
+        val classOverrides = EntityClassMetaChain.classAttributeOverrides(entityClass)
         // 按角色分组稳定排序（PRIMARY 置顶 → BUSINESS 居中 → AUDIT/SYSTEM 沉底，组内保持声明顺序）
         val columns = fields.flatMap { field -> resolveColumns(field, ignoredFields, classOverrides, hostAnchor) }
             .sortedWith(compareBy { it.role })
@@ -147,6 +149,9 @@ class JpaEntityResolver {
         val idColumns = columns.filter { it.isId }.map { it.columnName }
         val compositeIdColumns =
             if (hasEmbeddedId || classMeta.idClassType != null || idColumns.size > 1) idColumns else emptyList()
+        // E5（T-EntityInheritanceMatrix）：父类不可解析 → 显式降级说明。此时链在 superClass 处断掉，
+        // 父类字段与类级注解全部不可得——静默丢列是最难排查的一类缺陷，故必须留痕（预览侧展示）。
+        val degradations = unresolvedParentDegradation(entityClass)
         return TableInfo(
             entityClassName = className,
             tableName = tableName,
@@ -170,7 +175,20 @@ class JpaEntityResolver {
             discriminatorValue = classMeta.discriminatorValue,
             compositeIdColumns = compositeIdColumns,
             idClassType = classMeta.idClassType,
+            degradations = degradations,
         )
+    }
+
+    /**
+     * E5 降级说明：实体**显式继承了取不到的父类**时产出一句提示（否则空列表）。
+     *
+     * 判据收在 [EntityClassMetaChain.unresolvedSuperClassName] 一处——源码态（`extendsList`）与
+     * 二进制态（jar 类文件的 `superTypes`）两形态各有取证路径，缺一条就会在另一形态上静默。
+     * 只提示不猜列：父类字段拿不到就如实说「列可能不全」，不按命名策略凭空补。
+     */
+    private fun unresolvedParentDegradation(clazz: PsiClass): List<String> {
+        val parent = EntityClassMetaChain.unresolvedSuperClassName(clazz) ?: return emptyList()
+        return listOf("父类 $parent 不可解析（依赖 jar 不在模块 classpath 或源码缺失），列可能不全")
     }
 
     /**
@@ -319,8 +337,17 @@ class JpaEntityResolver {
         hostAnchor: VirtualFile? = null,
     ): List<ColumnInfo> {
         val fieldName = field.name
-        // 字段级 @AttributeOverride 优先于类级（合并顺序：右侧覆盖左侧同名键）
-        val overrides = classOverrides + JpaMetadataReader.attributeOverrides(field)
+        // 字段级 @AttributeOverride 优先于类级（T-J18 口径）。
+        //
+        // 实现要点（T-EntityInheritanceMatrix D3 钉住）：字段级覆写的键是**嵌入对象相对路径**
+        // （`code` / `zipcode.zip`），类级覆写的键是**实体根相对路径**（`meta.code`）。两者直接拼进
+        // 同一个 map 时键不同名、永远撞不上，而展平侧的查找顺序是「根相对 → 对象相对 → 裸名」——
+        // 于是类级总先命中，字段级形同失效。这里把字段级键**提升到实体根相对键空间**
+        // （`code` → `meta.code`），同名键才能真正由字段级覆盖类级。
+        val fieldOverrides = JpaMetadataReader.attributeOverrides(field).mapKeys { (key, _) ->
+            if (key == fieldName || key.startsWith("$fieldName.")) key else "$fieldName.$key"
+        }
+        val overrides = classOverrides + fieldOverrides
         // T-EmbeddedColPrefix：嵌入列命名约定按「显式设置 > 所在模块的 Hibernate 命名配置探测 > 无前缀」解析；
         // T-EmbeddedHostCascade：实体模块判不出时按查询宿主模块级联（实体在依赖 JAR/lib、策略配在宿主的形态）
         val namingResolution = EmbeddedColumnNamingResolver.resolveDetailed(
@@ -655,8 +682,21 @@ class JpaEntityResolver {
      * jakarta @Table 只有 name 属性（value 兜底天然落空），relational/Easy-Query/xbatis @Table
      * 以 value 简写为最常用形态（`@Table("t_user")`）。查找轨道：jakarta/javax FQN + relational
      * FQN + 短名兜底（findAnnotation/FQN_XBATIS_TABLE 显式轨）。
+     *
+     * T-EntityInheritanceMatrix：**沿继承链读、nearest-wins**——自子类向上找第一处能读出表名的
+     * 类。父类 `@Table(name="WMS_INVENTORY")`、子类是空壳（2026-12-02 客户形态）时，此前只读本类
+     * 会退化成「按子类名推断」，与真库表名对不上。同一类内的属性优先级（name→value、jakarta→
+     * relational→xbatis）逐字不变，链只是把「同一套规则」应用到每一级。
      */
     private fun tableAnnotationValue(psi: PsiClass): String? =
+        EntityClassMetaChain.nearestValue(psi) { ownTableName(it) }?.value
+
+    /**
+     * **单类内**的表名读取（属性优先级：`name` → `value`，注解轨：jakarta/javax →
+     * relational → xbatis）。沿继承链的先后由 [EntityClassMetaChain.nearestValue] 负责——
+     * 两件事分开写，规则只在一处。
+     */
+    private fun ownTableName(psi: PsiClass): String? =
         annotationAttributeValue(psi, TABLE_ANNOTATION, "name")
             ?: annotationAttributeValue(psi, TABLE_ANNOTATION, "value")
             ?: annotationAttributeValue(psi, JpaMetadataReader.FQN_RELATIONAL_TABLE, "name")

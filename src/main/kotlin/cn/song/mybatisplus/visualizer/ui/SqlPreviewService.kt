@@ -919,6 +919,9 @@ class SqlPreviewService(internal val project: Project) {
                 tableName = table?.tableName
                     ?: info.entityClass?.name?.let { JpaEntityResolver.inferDecoratedTableName(it, project) } ?: "",
                 columns = table?.allColumnNames ?: emptyList(),
+                // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析）随原生预览一并显示
+                warning = mergeWarning(null, table?.degradations.orEmpty()),
+                degradations = table?.degradations.orEmpty(),
                 renderedDialect = dialect,
                 dialectDecision = decision,
             )
@@ -1211,8 +1214,9 @@ class SqlPreviewService(internal val project: Project) {
         val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }.ifEmpty {
             extractParamNamesFromHql(info.hql)
         }
-        // 解析实体表名（用于显示）
-        val tableName = resolveHqlEntityTable(info.entityClass) ?: info.entityClassName ?: ""
+        // 解析实体表名（用于显示）；T-EntityInheritanceMatrix E5：解析降级一并带出
+        val entityTable = info.entityClass?.let { JpaEntityResolver().resolve(it) }
+        val tableName = entityTable?.tableName ?: info.entityClassName ?: ""
         val decision = jpaSourceDecision(info.method ?: anchor)
         val dialect = dialectOf(decision)
         // T-J10/J15/J22：方法级增强（native 路径：EntityGraph 仅注释说明）
@@ -1234,6 +1238,9 @@ class SqlPreviewService(internal val project: Project) {
             duplicateParamNames = info.duplicateParamNames,
             // T-JpaParamOrder F6：native 链同样预填静态常量
             initialParamValues = staticParamValues(info.parameters),
+            // T-EntityInheritanceMatrix E5：实体解析降级随预览显示（父类不可解析 → 列可能不全）
+            warning = mergeWarning(null, entityTable?.degradations.orEmpty()),
+            degradations = entityTable?.degradations.orEmpty(),
             renderedDialect = dialect,
             dialectDecision = decision,
         )
