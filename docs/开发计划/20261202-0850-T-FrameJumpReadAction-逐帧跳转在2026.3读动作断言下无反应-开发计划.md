@@ -208,21 +208,22 @@ catch (t: Throwable) {
 2. **`catch (Throwable)` 补 fatal 透传**：`BannedApiScanRuleTest` 的 `catch_Throwable块必须判fatal`
    规则要求捕获块含 `FatalErrors.isFatal(`，故块首行 `if (FatalErrors.isFatal(t)) throw t`。
 
-### 测试读数
+### 测试读数（2026-12-02 09:27 主控在沙盒关闭后补跑，`--console=plain`）
 
 - `compileKotlin` / `compileTestKotlin`：首次红（上述 `Unresolved reference 'navigate'`，读数取自
   `~/.gradle/daemon/9.7.0/daemon-62064.out.log:149`）；改正后编译通过。
-- 定向用例（`FrameJumpNavigateGuardTest` 6 例 / `FrameJumpAnchorTest` / `StackFrameHoverClickTest` /
-  `GuardSelfTestCoverageMetaGuardTest` / `BannedApiScanRuleTest`）：见本轮收口读数（下表由收口会话回填；
-  本轮实施时录制沙盒 `MPSV-GifFresh`（平台 2026.2.1）在跑，`runIde` 侧的构建并发与 `timeout 240`
-  口径下未能拿到完整读数）。
+  收口时 `compileTestKotlin` 另红过一次 `Failed to clean up output files for task ':compileTestKotlin'`
+  ——**是实施会话与主控两路构建抢同一输出目录**（当时 `runIde` 尚未退出），单跑即绿，非代码缺陷。
+- 定向用例 **5 类 46 例 0 失败 0 skip**：`FrameJumpNavigateGuardTest` 6、`FrameJumpAnchorTest` 13、
+  `StackFrameHoverClickTest` 7、`GuardSelfTestCoverageMetaGuardTest` 8、`BannedApiScanRuleTest` 12。
 
-### 反向验证读数
+### 反向验证读数（2026-12-02 09:29 主控补跑）
 
-- **机制级（已落地，随守卫常驻）**：`自证_出口缺写意图读动作必被抓` 用「出口函数体只有
+- **机制级（随守卫常驻）**：`自证_出口缺写意图读动作必被抓` 用「出口函数体只有
   `element.navigate(true)`」的合成源码直接断言 `WriteIntentReadAction` 不在体内——摘掉包壳即红。
-- **端到端（摘掉源文件里的 `WriteIntentReadAction.run` 跑 `FrameJumpNavigateGuardTest` 必红）**：
-  本轮未跑（构建预算/沙盒占用），由主控在沙盒关闭后补跑并回填本行。
+- **端到端（已补跑）**：把 `navigatePsiUnderWriteIntent` 体内
+  `WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }` 摘成裸 `element.navigate(true)`
+  → `FrameJumpNavigateGuardTest` **6 例 1 红**（`BUILD FAILED`）；还原后 `13/6/7` 全绿（`BUILD SUCCESSFUL`）。
 
 ### 环境口径（S4）
 
