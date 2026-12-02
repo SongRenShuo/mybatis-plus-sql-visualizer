@@ -28,10 +28,61 @@ interface Dialect {
     /**
      * 渲染完整分页子句（含关键字，如 `LIMIT 10` / `LIMIT 10 OFFSET 5`）。
      *
+     * **契约是「可追加的尾段」**：返回值拼在语句末尾（`sql + separator + renderLimit(limit)`）。
+     * 表达不了「把整条语句包起来」的形态（Oracle 5.x 的 ROWNUM 子查询就是这种）——那类形态走
+     * [renderWrappedLimit]，调用方**一律**经 [appendOrWrapLimit] 取产物，不自己拼尾段
+     * （T-OracleLimitShape 第二步，计划册 §三-2：手拼会让「有的链包装、有的链尾段」立刻分叉）。
+     *
      * @param limit 分页模型
      * @return 追加到 SQL 末尾的分页子句
      */
     fun renderLimit(limit: LimitClause): String
+
+    /**
+     * **包装形态**分页通道（T-OracleLimitShape 第二步 §三-1 / D-1）：把整条 [sql] 包进分页子查询。
+     *
+     * 默认 `null` = 本方言**不包装**（尾段形态够用），调用方回落 [renderLimit] 的现行为——其余 14 个
+     * 方言因此**零改动、零产物变化**（D-1：接口通用、只有 [OracleDialect] 覆写；SQL Server 的
+     * `OFFSET…FETCH` 与 PG 系 `LIMIT` 都是真尾段，不需要包装）。
+     *
+     * 覆写方（当前只有 Oracle）按「Hibernate 大版本 × 服务端版本」决定返回包装还是 null：
+     * 形态决策见 [OracleLimitShape]，版本探测见 [OracleLimitShapeProbe]，生效上下文见
+     * [OracleLimitShapeContext]。
+     *
+     * @param sql       已渲染好的语句（不含分页；可多行）
+     * @param limit     分页模型
+     * @param separator 包装各片段的分隔符（`\n` = 多行预览；`" "` = 压缩预览，与尾段同一口径）
+     * @return 包装后的整条 SQL；null = 本方言/本次形态不包装
+     */
+    fun renderWrappedLimit(sql: String, limit: LimitClause, separator: String = "\n"): String? = null
+
+    /**
+     * 分页渲染**统一入口**（T-OracleLimitShape 第二步 §三-2）：先问包装通道 [renderWrappedLimit]，
+     * 再回落尾段现行为 `sql + separator + renderLimit(limit)`。
+     *
+     * 8 处调用点（计划册 §4.1）全部走本方法——**不要**在调用点自己拼 `renderLimit`，否则
+     * Oracle 会出现「一条链包装、另一条链尾段」的分叉（与 T-PreviewChainNoise 同型坑）。
+     *
+     * 尾段分支**逐字节等于**旧写法（不 trim、不改分隔符）：`separator` 由调用点给（多行 `\n`、
+     * 压缩/模板内联 `" "`），故其余方言产物不变。
+     */
+    fun appendOrWrapLimit(sql: String, limit: LimitClause, separator: String = "\n"): String =
+        renderWrappedLimit(sql, limit, separator) ?: (sql + separator + renderLimit(limit))
+
+    /**
+     * **尾段形态的「一行分页文本」**（D-5 载体）：`PreviewResult.paginationLimitLine` 这类
+     * 「面板重渲染时把分页带回主 SQL 尾部」的载体要的正是这一段。
+     *
+     * 为什么单独开一个名字而不是让调用点直接调 [renderLimit]：包装形态（Oracle 5.x / 已知 ≤11g）
+     * **没有「一行尾段」**，载体只能为 null、改由 `paginationLimitClause` 承载；于是「取一行尾段文本」
+     * 成了一个**只在尾段形态成立**的概念，值得有个自述其边界的入口。同时它让计划册 §五-3 的静态守卫
+     * 可以写死「`renderLimit(` 只出现在本文件里」——没有这个入口，`ui/XmlPreviewService.kt` 就得直接
+     * 调 `renderLimit`，守卫只能给它开例外（而例外正是这类守卫烂掉的起点）。
+     *
+     * @param limit 分页模型
+     * @return 尾段文本（如 `LIMIT 10` / `FETCH FIRST 10 ROWS ONLY`），不含前导分隔符
+     */
+    fun limitTailLine(limit: LimitClause): String = renderLimit(limit)
 
     /**
      * 标识符引用（表名/列名包裹）。
@@ -525,8 +576,11 @@ object PostgreSQLDialect : Dialect {
  * `select * from ( <sql> ) where rownum <= ?`；offset + max → `select * from ( select row_.*,
  * rownum rownum_ from ( <sql> ) row_ … ) where rownum_ > ?`），**从不输出 `FETCH FIRST`**；
  * 只有 **6.x** 的 `OracleDialect`（12c+）才用 `OFFSET…FETCH`。故本类渲染形态对应 **12c+ 语法**，
- * 与 5.x 真机**语义等价但不同形**，且 **11g 及以前不支持**（预览侧由
- * `ui/SqlPreviewServiceEnhancements.kt` 的 `oracleLimitShapeWarning` 追加信息级提示，不改渲染）。
+ * 与 5.x 真机**语义等价但不同形**，且 **11g 及以前不支持**。
+ *
+ * **第二步（T-OracleLimitShape 契约扩展）已落**：[renderWrappedLimit] 按 [OracleLimitShapeContext] 里
+ * 的形态档输出 ROWNUM 包装（5.x 或已知 ≤11g 时），未探测到形态则返回 null → [appendOrWrapLimit] 回落
+ * 本类的 `FETCH` 尾段（D-3：探测不到不猜 ROWNUM），预览侧 `oracleLimitShapeWarning` 的信息级提示照旧。
  */
 object OracleDialect : Dialect {
     override val name: String = "Oracle"
@@ -542,6 +596,41 @@ object OracleDialect : Dialect {
         "OFFSET ${renderLimitValue(limit.offset)} ROWS FETCH NEXT ${renderLimitValue(limit.count)} ROWS ONLY"
     } else {
         "FETCH FIRST ${renderLimitValue(limit.count)} ROWS ONLY"
+    }
+
+    /**
+     * T-OracleLimitShape 第二步：ROWNUM 包装通道（形态由 [OracleLimitShapeContext] 决定）。
+     *
+     * 形态取自 hibernate-core **5.6.4** `LimitHandler` 的实测产物（计划册 §一；探针
+     * `tmp/oracle-limit-probe/` 可复跑）——**与真机同形**是这一步的唯一目的：
+     *
+     * | 档 | 5.6.4 产物（下方为本类输出，仅大小写/换行不同） |
+     * |---|---|
+     * | max only | `select * from ( <sql> ) where rownum <= ?` |
+     * | offset + max | `select * from ( select row_.*, rownum rownum_ from ( <sql> ) row_ where rownum <= ? ) where rownum_ > ?` |
+     *
+     * **字面量内联、非字面量 `?`**（与 `Pageable`/`page` 的占位口径一致，见 [renderLimitValue]）：
+     * 双层包装的内层界是 Hibernate 的 `offset + max`（`bindLimitParameters` 先绑合成值、再绑 offset）——
+     * 两个实参都是字面量时直接算成 `rownum <= 20`，任一是占位符时输出 `?`（参数行按 `?` 出现序对齐，
+     * 「内层 `?` 实为 offset+count」这一差异已在计划册 §七 登记，**不假装与真机逐字一致**）。
+     *
+     * `offset` 缺省或字面量 ≤ 0 → 单层（Hibernate 的 `RowSelection#getFirstRow() > 0` 判据）；
+     * 占位符 offset 判不出正负 → 双层（否则 `?` 个数与上游登记的参数对不上）。
+     */
+    override fun renderWrappedLimit(sql: String, limit: LimitClause, separator: String): String? {
+        if (!OracleLimitShapeContext.current().usesRownumWrapper) return null
+        val offsetValue = limit.offset
+        val offsetLiteral = (offsetValue as? SqlValue.Literal)?.raw?.trim()?.toLongOrNull()
+        if (offsetValue == null || (offsetLiteral != null && offsetLiteral <= 0)) {
+            return "SELECT * FROM ($separator$sql$separator) WHERE ROWNUM <= ${renderLimitValue(limit.count)}"
+        }
+        val inclusiveBound = when {
+            offsetLiteral == null -> "?" // 占位符 offset：内层界是 offset+count，静态不可算
+            else -> (limit.count as? SqlValue.Literal)?.raw?.trim()?.toLongOrNull()
+                ?.let { (offsetLiteral + it).toString() } ?: "?"
+        }
+        return "SELECT * FROM (${separator}SELECT row_.*, ROWNUM rownum_ FROM ($separator$sql$separator) row_" +
+            " WHERE ROWNUM <= $inclusiveBound$separator) WHERE rownum_ > ${renderLimitValue(offsetValue)}"
     }
 
     override fun quoteIdentifier(identifier: String): String = "\"$identifier\""

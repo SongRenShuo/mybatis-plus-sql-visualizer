@@ -63,6 +63,8 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.OracleDialect
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
+import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.sql.perf.PerfWarning
@@ -178,6 +180,9 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
     val dialect = dialectOverride ?: currentDialect()
     val notes = mutableListOf<String>()
     var enhanced = sql
+    // T-OracleLimitShape 第二步：分页形态（Oracle 5.x / 已知 ≤11g = 整条语句包装）要包住**最终**语句，
+    // 故包装形态先记下来、等 JOIN 行与 @Lock 子句都拼完再落（尾段形态仍在原位追加，产物逐字不变）。
+    var deferredWrapLimit: LimitClause? = null
 
     // T-J15：@EntityGraph → LEFT JOIN（JPQL/HQL 非原生路径；原生查询运行时不应用实体图）
     var joinLines: List<String> = emptyList()
@@ -212,8 +217,11 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
                     if (!limitAppliedInModel) {
                         notes += "查询内已含分页子句，方法分页参数以查询内为准（预览不重复追加）"
                     }
+                } else if (dialect.resolvedLimitShape(method.project).usesRownumWrapper) {
+                    // 包装形态：留到 JOIN 行 / @Lock 之后落（见 deferredWrapLimit 声明处的说明）
+                    deferredWrapLimit = limit
                 } else {
-                    enhanced += "\n" + dialect.renderLimit(limit)
+                    enhanced = dialect.appendOrWrapLimit(enhanced, limit)
                 }
             }
             if (pageSort.orderBy.isNotEmpty()) {
@@ -236,12 +244,20 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
         notes += note
         if (clause != null) enhanced += " $clause"
     }
+    // T-OracleLimitShape 第二步：包装形态的分页在**最终语句**上落（此刻 JOIN 行与 @Lock 都已就位，
+    // 包装不会把它们切到子查询外面）。统一入口，尾段形态此处是空操作（deferredWrapLimit 为 null）。
+    deferredWrapLimit?.let { limit ->
+        enhanced = dialect.withResolvedLimitShape(method.project) {
+            dialect.appendOrWrapLimit(enhanced.trimEnd(), limit)
+        }
+    }
     // T-J15：@QueryHints 逐条注释
     notes += JpaQueryEnhancer.queryHintNotes(method)
     // T-J22：返回类型 notes + Page 返回时展示 @Query.countQuery 的 count SQL
     notes += JpaQueryEnhancer.returnTypeNotes(method)
     notes += countQueryNotes(method, table)
 
+    // 既有口径（不改）：没有任何注释产出就退回原 SQL（尾段形态同样在此被丢弃——两种形态保持同一取舍）
     if (notes.isEmpty()) return@runCatching sql
     enhanced + notes.filter { it.isNotBlank() }.joinToString("") { "\n-- $it" }
 }.getOrDefault(sql)

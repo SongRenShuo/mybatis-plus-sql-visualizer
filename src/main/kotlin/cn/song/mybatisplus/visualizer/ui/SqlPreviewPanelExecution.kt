@@ -712,7 +712,7 @@ internal fun SqlPreviewPanel.executionDialectGateRequest(
     val untouched = currentText != null && currentText == lastRenderedSql
     // 只有模型/批量（CRUD）载体能按新方言从结构重新生成；XML/纯文本与分页后处理缺重建载体，
     // 宁可报 RERENDER_UNAVAILABLE，也不做字符串替换冒充无损。
-    val canRerender = result != null && result.xmlModel == null && result.paginationLimitLine == null &&
+    val canRerender = result != null && result.xmlModel == null && !result.hasPaginationLimit &&
         (result.previewModel != null || result.batchModel != null)
     return cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Request(
         renderMode = executionDialectRenderMode,
@@ -733,7 +733,7 @@ internal fun SqlPreviewPanel.executionDialectGateRequest(
             dialectNeutral = DialectGateRenderDialect.isDialectNeutralCarrier(
                 hasPreviewModel = result?.previewModel != null,
                 hasBatchModel = result?.batchModel != null,
-                hasPaginationLimitLine = result?.paginationLimitLine != null,
+                hasPaginationLimitLine = result?.hasPaginationLimit == true,
             ),
         ) ?: currentDialectDecision?.compatibilityFallbackName
             ?: cn.song.mybatisplus.visualizer.sql.MySqlDialect.name,
@@ -1258,7 +1258,7 @@ internal fun SqlPreviewPanel.rerenderForExecutionTarget(targetDialectName: Strin
     val target = cn.song.mybatisplus.visualizer.sql.DialectRegistry.dialects
         .firstOrNull { it.name.equals(targetDialectName, ignoreCase = true) } ?: return false
     val updated = when {
-        old.xmlModel != null || old.paginationLimitLine != null -> return false
+        old.xmlModel != null || old.hasPaginationLimit -> return false
         old.previewModel != null -> old.copy(
             previewModel = old.previewModel.copy(dialect = target),
             renderedDialect = target,

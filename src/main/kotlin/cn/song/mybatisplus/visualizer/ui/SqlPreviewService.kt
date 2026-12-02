@@ -79,6 +79,8 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
+import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
+import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
@@ -1346,8 +1348,15 @@ class SqlPreviewService(internal val project: Project) {
         } else {
             result.sql
         }
-        // D-3：非字面量实参走 `?` + 参数行——占位名按 `?` 出现顺序追加到既有参数名之后
-        val limitParamNames = if (limitApplied) info.limitParamNames else emptyList()
+        // D-3：非字面量实参走 `?` + 参数行——占位名按 `?` 出现顺序追加到既有参数名之后。
+        // T-OracleLimitShape 第二步：包装形态的 `?` 序是「内层界（offset + count）→ offset」，
+        // 与尾段形态的「offset → count」相反，故同一份来源清单要跟着换序（内层 `?` 实为合成值，
+        // 该语义差已登记在计划册 §七）。
+        val limitParamNames = when {
+            !limitApplied -> emptyList()
+            dialect.resolvedLimitShape(project).usesRownumWrapper -> info.limitParamNames.reversed()
+            else -> info.limitParamNames
+        }
         val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }
             .ifEmpty { extractParamNamesFromHql(info.hql) } + limitParamNames
         return buildJpaPreviewResult(
@@ -1369,20 +1378,19 @@ class SqlPreviewService(internal val project: Project) {
     /**
      * T-CustomDaoPageArgs：把 DAO 分页实参渲染成方言分页行，追加到转换后 SQL 尾部。
      *
-     * 渲染一律走 [Dialect.renderLimit]（MySQL/H2 → `LIMIT`，SQL Server → `OFFSET…FETCH`，
-     * Oracle 12c → `FETCH FIRST`），本任务不新增方言分支。
+     * 渲染走 [Dialect.appendOrWrapLimit] 统一入口（T-OracleLimitShape 第二步 §三-2）：MySQL/H2 → `LIMIT`、
+     * SQL Server → `OFFSET…FETCH`、Oracle 12c → `FETCH FIRST` 是尾段形态；**Oracle 5.x / 已知 11g**
+     * 则由同一入口换成 ROWNUM 包装（形态按本工程探测，见 [withResolvedLimitShape]）。
      * SQL Server 的 `OFFSET … FETCH` 必须跟在 `ORDER BY` 之后（T-SqlServerLimitOrder 真机实证），
-     * 转换产物无顶层排序时补语义中性的 `ORDER BY (SELECT NULL)`——与 [SqlGenerator] 同口径。
+     * 转换产物无顶层排序时补语义中性的 `ORDER BY (SELECT NULL)`——与 [SqlGenerator] 同口径
+     * （排序补在**包装之前**，故包装形态下它落在内层查询里，语义正确）。
      */
     private fun appendCustomDaoLimit(sql: String, limit: LimitClause?, dialect: Dialect): String {
         if (limit == null) return sql
         val needsOrderBy = dialect.limitRequiresOrderBy &&
             !JpaQueryEnhancer.containsTopLevelClause(sql, ORDER_BY_CLAUSE)
-        return buildString {
-            append(sql)
-            if (needsOrderBy) append("\nORDER BY (SELECT NULL)")
-            append("\n").append(dialect.renderLimit(limit))
-        }
+        val baseSql = if (needsOrderBy) sql + "\nORDER BY (SELECT NULL)" else sql
+        return dialect.withResolvedLimitShape(project) { dialect.appendOrWrapLimit(baseSql, limit) }
     }
 
     /** T-J21：可读占位预览卡（优雅降级：无 SQL 模板时给出解释性注释，不抛异常）。 */

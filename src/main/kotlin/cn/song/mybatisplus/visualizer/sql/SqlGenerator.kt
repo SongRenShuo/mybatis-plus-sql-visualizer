@@ -215,10 +215,14 @@ object SqlGenerator {
         }
 
         // LIMIT（分页子句按方言渲染；T-M29-03：分页运行时值占位符参与参数收集——面板回填）
+        // T-OracleLimitShape 第二步：走统一入口 appendOrWrapLimit（Oracle 的 ROWNUM 形态要包装整条语句，
+        // 尾段拼不出来）。未探测到形态时该入口逐字节等于旧写法 `sb + nl + renderLimit`。
         statement.limit?.let { limit ->
             collectLimitValue(limit.offset, paramSink, hintSink)
             collectLimitValue(limit.count, paramSink, hintSink)
-            sb.append(nl).append(dialect.renderLimit(limit))
+            val withLimit = dialect.appendOrWrapLimit(sb.toString(), limit, nl)
+            sb.setLength(0)
+            sb.append(withLimit)
         }
 
         // UNION / UNION ALL 子查询（MPJ 官方 API，M15 增补）
@@ -314,7 +318,13 @@ object SqlGenerator {
         if (!dialect.supportsUpdateLimit) return
         val singleTable = statement.joins.isEmpty() && statement.tableAlias == null
         when {
-            singleTable && limit.offset == null -> sb.append(nl).append(dialect.renderLimit(limit))
+            // T-OracleLimitShape 第二步：统一入口（Oracle 无 UPDATE LIMIT，`supportsUpdateLimit` 已挡在门外，
+            // 此处仍走入口只为「8 处调用点不许有一条自己拼尾段」的静态口径）
+            singleTable && limit.offset == null -> {
+                val withLimit = dialect.appendOrWrapLimit(sb.toString(), limit, nl)
+                sb.setLength(0)
+                sb.append(withLimit)
+            }
             statement.joins.isNotEmpty() -> sb.append(nl).append("/* 联表 UPDATE 不支持 LIMIT，未渲染 */")
             statement.tableAlias != null -> sb.append(nl).append("/* 带表别名的 UPDATE 不渲染 LIMIT，未渲染 */")
             else -> sb.append(nl).append("/* UPDATE 不支持 LIMIT offset, count，未渲染 */")
@@ -365,7 +375,11 @@ object SqlGenerator {
             sb.append(nl).append(it)
         }
         statement.limit?.takeIf { dialect.supportsDeleteLimit }?.let { limit ->
-            sb.append(nl).append(dialect.renderLimit(limit))
+            // T-OracleLimitShape 第二步：统一入口（同上——Oracle 的 `supportsDeleteLimit` 为 false，
+            // 这里只是把所有分页渲染收敛到同一处）
+            val withLimit = dialect.appendOrWrapLimit(sb.toString(), limit, nl)
+            sb.setLength(0)
+            sb.append(withLimit)
         }
         return sb.toString()
     }

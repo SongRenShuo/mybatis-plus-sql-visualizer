@@ -205,6 +205,172 @@
   还原后复绿 13/0。
 - 全量 `testShards` / `verifyGate` 未在本地跑（交 CI）。
 
-### 7.3 第二步（未实施）
+### 7.3 第二步（契约扩展 + 形态决策，本轮已落）
 
-§三 方案与 §五 验收判据待用户点名；D-1~D-5 需先拍板（尤其 D-2 版本探测口径与 D-3 默认形态）。
+#### 7.3.1 落了什么
+
+1. **契约扩展**（§三-1/§三-2，D-1）：`sql/Dialect.kt` 新增
+   `renderWrappedLimit(sql, limit, separator): String?`（**默认 null = 本方言不包装**，只有
+   `OracleDialect` 覆写）+ 统一入口 `appendOrWrapLimit(sql, limit, separator)`（先问包装、再回落
+   `sql + separator + renderLimit(limit)`）+ `limitTailLine(limit)`（**尾段形态的「一行分页文本」**，
+   D-5 载体的取数口子）。**既有 15 个方言的 `renderLimit` 实现一行未改**；尾段分支
+   不 trim、分隔符由调用点给（多行 `\n` / 压缩与模板内联 `" "`），故其余方言产物逐字节不变。
+   `limitTailLine` 是为了让 §五-3 的静态守卫能写死「`renderLimit(` 只出现在 `Dialect.kt`」——
+   否则 `ui/XmlPreviewService.kt` 取那一行尾段文本就得直接调 `renderLimit`，守卫只能给它开例外。
+2. **Oracle 覆写**：形态按 `OracleLimitShapeContext` 的档位输出 ROWNUM 包装——单层
+   `SELECT * FROM ( <sql> ) WHERE ROWNUM <= n`；`offset > 0` 双层
+   `SELECT * FROM ( SELECT row_.*, ROWNUM rownum_ FROM ( <sql> ) row_ WHERE ROWNUM <= n ) WHERE rownum_ > m`
+   （与 5.6.4 产物**同结构**，仅大小写/换行不同；探针读数见 §一）。
+3. **8 处调用点全部改走统一入口**（grep 复核 §4.1 清单无新增）：`SelectedTableSqlTemplateActions` /
+   `JpaCrudOperationConverter.existsById` / `SqlGenerator`×3（SELECT / UPDATE / DELETE 尾段）/
+   `SqlPreviewService.appendCustomDaoLimit` / `SqlPreviewServiceEnhancements.applyJpaMethodEnhancements` /
+   `XmlPreviewService.applyPaginationShared`。`SqlGenerator` 的三处是 StringBuilder 增量构建，
+   改法是「取当前缓冲 → 入口返回整条 → 回写缓冲」（尾段分支等价于原来的 `append(nl).append(...)`）。
+4. **形态决策**（§三-3，D-2/D-3）：新增 `sql/OracleLimitShape.kt`（**纯模型 + ThreadLocal 上下文，
+   零平台引用**——`engine-jar` 的源集投影会把引用 `com.intellij.*` 的文件整份剔除并连带剔除
+   「引用其声明」的 `sql/Dialect.kt`，故模型必须能进引擎源集）与 `sql/OracleLimitShapeProbe.kt`
+   （三档探测 + 缓存 + 两个接线扩展 `withResolvedLimitShape` / `resolvedLimitShape`）。
+   判据压成一行：**ROWNUM ⟺ 已知 5.x ∥ 已知 ≤11g**；其余（6.x + 12c/未知、全未知）维持 `FETCH`。
+5. **D-5**：`PreviewResult.paginationLimitClause`（分页模型）新增，面板 `appendPaginationLimit` 用
+   「当前方言 + 该模型」重渲染；`paginationLimitLine` 保留给尾段形态（既有断言不动），
+   `PreviewResult.hasPaginationLimit` 收敛三处面板判据（载体判定 / 目标方言重渲染闸门）。
+6. **`?` 序对齐**：包装形态下 `?` 出现序是「内层界（= offset+count）→ offset」，与尾段的
+   「offset → count」相反——XML 链与自定义 DAO 链的参数来源清单在包装档**换序**，参数行才与 `?`
+   位置对齐。
+
+#### 7.3.2 探测档位实况（D-2「强→弱」链，别按「计划写了三档」就当三档都能用）
+
+| 档 | 途径 | 实况 | 已登记边界 |
+|---|---|---|---|
+| ① | 依赖里的 `hibernate-core` 版本 | **已实现且用真实库条目验证**：逐模块读 `ModuleRootManager.orderEntries` 的 `LibraryOrderEntry.libraryName`（`Maven: org.hibernate:hibernate-core:5.6.4.Final` / Gradle 同形）。**只认库条目，不解析 `pom.xml`/`build.gradle` 正文**——IDE 解析出的库版本已是「构建文件坐标」的最终结果，读正文严格更弱（注释、`dependencyManagement`、属性占位符都会骗它）。 | 非 Maven/Gradle 命名的库、`provided` 升级/容器自带/fat jar 遮蔽读不到 → 本档未知，继续下一档；**不因此假定 6.x** |
+| ② | `javax.persistence` vs `jakarta.persistence` | **已实现**：`JavaPsiFacade.findClass` 查 `jakarta.persistence.Entity` / `javax.persistence.Entity`（`allScope`）。 | 两档同时可解析（6.0/6.1 混搭、`hibernate-core-jakarta` 变体）→ 本档未知（不猜） |
+| ③ | 配置里的 `hibernate.dialect` 类名 | **已实现**：`application*` / `bootstrap*` / `persistence.xml` / `hibernate.cfg.xml`，三种写法（点分键、XML 属性、YAML 嵌套块；注释行不算生效配置）。**只给 Oracle 版本维度**（`Oracle10g`→≤11g；`Oracle12c`/裸 `OracleDialect`→≥12c）。 | 不写方言（自动探测）→ 未知；profile 覆盖/多文件取值冲突 → 不猜；判不出 Hibernate 大版本（§三-4 已登记） |
+
+**没有实现的那一档与理由**：计划 §三-4 把「依赖 jar 里的 hibernate-core 版本」写成
+「External Libraries / 构建文件坐标 / jar `MANIFEST`」三选一——本轮取**库条目**这一路，
+**没有**另做「构建文件正文解析」与「jar MANIFEST 扫描」：前者弱于库条目（上面已说），后者要打开
+每个依赖 jar 读清单（成本高、且库条目名通常已带版本）。**没有**做「运行时版本」（容器自带 jar
+遮蔽）——静态不可得，如实标未知并回落 `FETCH`。
+
+**单测模式的闸**：`OracleLimitShapeProbe.enabled` 在单测环境为 `false`（语义用例走
+`configFilesForTest` / `shapeForTest` 缝）——理由同 `ProjectDialectEvidence`：测试 classpath 是插件
+测试自身（平台 jar + 测试依赖），不是用户工程，放它去读会把别的用例断言污染成任意档。
+
+**缓存**：`ProjectRootModificationTracker` 结构版本（库/模块/文件增删才涨，打字不涨）+ TTL 30s
+（改已有配置正文这类结构版本看不见的修改靠它兜底）+ 项目身份（弱引用，不持 `Project`）。
+
+#### 7.3.3 与真机的差异（**内联字面量 vs `?`**，如实登记，不假装逐字一致）
+
+- 真机 5.6.4 一律用绑定参数（`rownum <= ?`）；本仓预览对**字面量**实参内联成 `rownum <= 10`
+  （与 `LIMIT 10` 的既有预览口径一致，用户拷走可直接执行），对**非字面量**输出 `?`。
+- 双层包装的内层界在真机是 `offset + max` 的**合成绑定值**；本仓两个实参都是字面量时直接算成
+  `rownum <= 20`，任一是占位符时输出 `?`，并把参数来源按 `?` 出现序换序。于是「非字面量 + 有 offset」
+  这一格存在语义差：**内层 `?` 实为 offset+count 的合成值，参数行显示的是 count 的来源**。该差异
+  仅影响参数行标注，不影响 SQL 形态；用例 `test链路非字面量_问号与参数行` 钉住了顺序。
+- 包装形态的 `compactSql` 同样走包装（分隔符传 `" "`），故压缩视图里包装片段是内联的。
+
+#### 7.3.4 读数（本地，`--offline`）
+
+- **定向新增**（`psi/jpa/OracleLimitShapeTest`）：**24 例 0 失败**（矩阵 9 格 + 其余方言逐字不变 2 例 +
+  §五-3 调用点一致性静态守卫 1 例 + 探测三档 5 例 + 纯函数 2 例 + 预览链 5 例，含 XML 链的 D-5 断言）。
+  > 23 → 24 是 §7.3.7 补的守卫（原 23 例时 §五-3 未实施）。
+- **回归合并**（一次 `test --tests` 调用，**40 个类 / 465 例 0 失败 0 错误 0 跳过**）。逐类：
+  `OracleLimitShapeTest` 24 / `CustomDaoPageArgsTest` 13 / `CustomDaoHqlLocatorTest` 27 /
+  `Junit3SemanticsGuardTest` 5 / `BannedApiSourceScanTest` 15 / `OrmNamingStrategyDomainGuardTest` 3 /
+  `GuardSelfTestCoverageMetaGuardTest` 8 / `DialectTest` 21 / `DialectExplainTest` 26 /
+  `XmlPreviewSourceContextTest` 6 / `SqlGeneratorTest` 21 / `DialectGoldenDbTest` 11 /
+  `DialectXcFamilyTest` 15 / `DialectXcFamily3Test` 8 / `DialectRenderDumpTest` 1 /
+  `DialectH2VerificationTest` 14 / `DialectDocTableGuardTest` 9 / `DialectDocGoldenTest` 13 /
+  `DialectGateRenderDialectTest` 14 / `PaginationSimTest` 37 / `DeleteTailLimitPreviewTest` 3 /
+  `SqlPreviewPanelDialectGateUxTest` 9 / `SqlPreviewServiceJpaTest` 10 / `SqlPreviewServiceJpaQueryTest` 21 /
+  `SqlPreviewServiceJpaQueryDeepTest` 16 / `SqlPreviewServiceJpaCrudTest` 23 /
+  `SqlPreviewServiceJpaEmbeddedNestedPathTest` 4 / `XmlPreviewServiceProjectDialectTest` 1 /
+  `CrudSqlPreviewPanelRenderTest` 5 / `SampleSelectedTableActionLimitTest` 5 / `CrudSqlPreviewFlowTest` 4 /
+  `DeleteTailLimitTest` 9 / `UpdateLimitGeneratorD305Test` 7 / `UpdateTailLimitWrapperD305Test` 2 /
+  `UpdateLimitImpactD305Test` 3 / `MdsWriteLimitD305Test` 2 / `ExecutionDialectGateTest` 21 /
+  `LogEntryPreviewDialectTest` 4 / `PsiDialectTest` 1 / `PerfRulesBatch4Test` 24。
+  > **`--tests` 只认类名、不认文件名**：`WriteLimitD305Test.kt` 里声明的是
+  > `UpdateLimitGeneratorD305Test` / `UpdateTailLimitWrapperD305Test` / `UpdateLimitImpactD305Test` /
+  > `MdsWriteLimitD305Test` 四个类，按文件名写 `--tests "...WriteLimitD305Test"` **静默匹配零个类**
+  > 且不报错（其余 include 命中就不算失败）。本轮踩到并已按类名逐条写全——D305 族正好覆盖
+  > `SqlGenerator` 的 UPDATE / DELETE 尾段（本轮改过），漏掉会留下真空档。
+- 全量 `testShards` / `verifyGate` 未在本地跑（交 CI）。
+
+#### 7.3.5 三条反向验证（先红后绿，读数在册）
+
+**① `appendOrWrapLimit` 忽略包装、恒走尾段** → **恰红 10 例**（全部是 ROWNUM 族）：
+`test5x档_字面量0行10_单层ROWNUM包装`、`test5x档_字面量10行10_双层ROWNUM包装`、
+`test6x档_11g_ROWNUM包装`、`test未知Hibernate但已知11g_ROWNUM包装`、`test非字面量_问号占位与参数序`、
+`test链路5x_首行0_单层包装`、`test链路5x_首行10_双层包装`、`test链路6x11g_包成ROWNUM`、
+`test链路非字面量_问号与参数行`、`test链路XML_5x包装且D5改为携带模型`；**其余 13 例保持绿**（`6x档_12c_维持FETCH`、`全未知_维持FETCH现行为`、
+`链路6x12c_维持FETCH`、`链路形态未知_维持FETCH且警示仍在`、**其余方言尾段逐字不变 / 压缩分隔符逐字不变**
+两例、探测三档与闸关闭四例、配置文本/版本映射两例）。还原后复绿 23/0（本轮 ① 读数取自
+23 例的用例集——§7.3.7 的守卫当时还没写；补上守卫后的最终绿读数是 24/0，见 §7.3.4）。
+
+**② 版本探测恒返回「未知」**（`resolve` 无条件 `UNKNOWN`）→ **恰红 8 例**：
+`test链路5x_首行0_单层包装`、`test链路5x_首行10_双层包装`、`test链路6x11g_包成ROWNUM`、
+`test链路非字面量_问号与参数行`、**`test链路XML_5x包装且D5改为携带模型`**（链路档 5.x/11g 全红，
+含 XML 链——它同样经 `resolve` 取形态）+ `test探测档1_hibernateCore5库条目`、
+`test探测档1_hibernateCore6库条目`、`test探测档3_dialect配置给Oracle版本维度`（探测三档自身）；
+**`test链路6x12c_维持FETCH` 与 `test链路形态未知_维持FETCH且警示仍在` 仍绿**（正是 D-3 的判据：
+未知 → 维持 `FETCH`），Dialect 层 9 例（注入形态、不经探测）全绿。还原后复绿 24/0。
+> 口径订正：本行原记「恰红 7 例」并漏了 `test链路XML_5x包装且D5改为携带模型`。本轮实测该例同红
+> （XML 链的形态也走 `resolve`，与其余链路同源），故按实测改 8 例并补名。原 7 例的清单本身没错，
+> 只是少列了一例——不是判据变化。
+
+**③ Oracle 覆写恒返回 null** → **与 ① 同集合**：同为上述 10 例同名红、13 例绿（逐名比对过，
+不是「看起来一样」）。还原后复绿 23/0。
+
+**④ §五-3 调用点守卫的灵敏度**（计划册 §五「反向验证设计」第三条，本轮随守卫一并补跑）：
+把 `ui/XmlPreviewService.kt` 的尾段文本取数改回 `dialect.renderLimit(limitClause)` →
+`test调用点一致性守卫_限定renderLimit只在Dialect内出现` **恰红 1 例**，失败消息直接点名
+`XmlPreviewService.kt:262`；其余 23 例全绿（说明守卫只咬「调用点自己拼尾段」，不误伤产物断言）。
+还原后复绿 24/0。**这条证明守卫不是空壳**——没有它，8 处调用点任何一处回退成手拼尾段都不会有
+任何用例变红（其余 14 方言产物完全正常，功能用例全绿）。
+
+> 口径说明：任务书写「① → Oracle 5.x 两例恰红」。实测红面比两例大，因为用例集按 §五-1 的
+> **九格矩阵**写（5.x 两格 + 6.x×11g 两格 + 未知×11g 一格 + 非字面量一格 + 链路四格同源），
+> ①③ 会把「所有应当包装的格」一起打红、② 会把「所有依赖探测定档的格」一起打红——这正是
+> 「矩阵真的按版本分支」的证据；**FETCH 档与其余 14 方言的逐字对照在三条反向里始终绿**，
+> 说明用例既有区分力又没有波及面。
+
+#### 7.3.6 遗留项
+
+1. **文档站分页表**仍把 Oracle 写成 `OFFSET…FETCH` 一族（`sql/verify/DialectDocTableGuardTest` 解析的
+   兄弟文档站表格）。形态决策落地后「Oracle 从不写 ROWNUM」这句在**探测到 5.x/≤11g 时**已不成立，
+   但该守卫的 `PAGINATION_ROWNUM` 分类与两条自证用例（`漂移自证_ROWNUM写法被抓`）钉的是「文档表
+   不得把 ROWNUM 写成唯一形态」——本轮**不动**该守卫（改分类会把既有断言变成红，属改判据凑绿），
+   待文档站该行改成「按 Hibernate 版本分档」时一并订正 KDoc 口径。
+2. **反向生成**（SQL → Java `.last("…")`）遇到包装形态无法还原成分页实参，仍按已知边界降级（§4.3）。
+3. **运行时版本**（容器自带/fat jar 遮蔽的 hibernate-core）静态不可得，一律回落 `FETCH` + 既有警示。
+
+#### 7.3.7 收口轮（2026-12-02 11:00 应用重启中断后的续跑，读数与口径订正）
+
+上一轮在跑反向验证时被应用重启杀掉，进程没走到还原那一步，于是盘上留着一处**注入态**：
+
+- `sql/OracleLimitShapeProbe.kt` 的 `resolve` 首行残留 `if (true) return OracleLimitShape.UNKNOWN`。
+  这就是反向 ② 的注入本身（**不是**实现缺陷、也不是断言口径错）。后果与 ② 的读数完全一致：
+  `OracleLimitShapeTest` 读 **23 例 / 8 红 / 0 错 / 0 跳过**，8 条红全部是「应当包装却回落 `FETCH`」或
+  「探测应得 H5/H6 却得 null」——逐条与 §7.3.5 ② 的清单对得上（含 `test链路XML_5x包装且D5改为携带模型`）。
+  摘掉该行后复绿 **23/0**，随后补上守卫到 **24/0**。**教训**：反向注入必须带可检索标记并在同一命令里
+  成对还原，否则进程一死就变成「盘上的红」，下一个人会误判成实现没写完。
+
+同轮补上两件上一轮漏掉的东西：
+
+1. **§五-3 的静态守卫此前根本没写**（上一轮 §7.3.4 却按「已落」记了读数）。本轮新增
+   `test调用点一致性守卫_限定renderLimit只在Dialect内出现`：判据是「**限定**调用 `.renderLimit(` 在
+   `src/main` 只出现在 `sql/Dialect.kt`」——限定调用正是「调用点手上有个 `Dialect` 实例」的机器形态；
+   裸名字会误伤 `Dialect` 自身的声明/15 个 `override` 与 `reverse/JavaCodeGenerator` 的**私有**
+   `renderLimit`（不同符号，§4.1 明示不在契约内），逼守卫开例外。灵敏度已反向验证（§7.3.5 ④）。
+2. **`Dialect.limitTailLine(limit)`**：为了让上面那条守卫不必开例外而新增的取数口子——`ui/XmlPreviewService.kt`
+   取「一行尾段文本」装进 `paginationLimitLine` 时不再直接调 `renderLimit`。语义就是「尾段形态的
+   一行分页文本」，包装形态下该载体为 null、改由 `paginationLimitClause` 承载（D-5）。
+
+**一处既有守卫的口径订正**（`execute/ExecutionDialectGateTest.kt:290`，依据写在该行注释里）：
+它原本断言 `SelectedTableSqlTemplateActions.kt` 的源码文本含 `"renderLimit"`，而本轮把该文件的分页
+渲染收敛到 `appendOrWrapLimit` 后该字符串消失 → 红。**这不是「改断言凑绿」**：该行要守的不变式是
+「样例模板的分页必须走**捕获到的那个方言实例**的渲染器，而不是手写 SQL 或全局默认方言」，而
+§三-2 / §五-3 明确禁止调用点直接调 `renderLimit`——两条守卫若都保留会互相矛盾（合规反而红）。
+故判据跟到新入口 `appendOrWrapLimit`（只存在于 `Dialect` 上、尾段分支就是 `renderLimit(limit)`、
+包装分支也只读该实例形态，等价），捕获关系本身仍由紧邻的 `DialectRegistry.effective(project, sourceFile)`
+断言独立钉住。
