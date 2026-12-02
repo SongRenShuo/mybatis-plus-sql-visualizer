@@ -239,3 +239,37 @@ grep -c "Read access is allowed from inside read-action only" "$LOG"          # 
 grep -c "Plugin to blame: MyBatis SQL Visualizer" "$LOG"                      # 19
 grep -oE "FrameJumpAnchorKt\.[a-zA-Z]+\(FrameJumpAnchor.kt:[0-9]+\)" "$LOG" | sort | uniq -c   # 22 × openFrameJump:314
 ```
+
+### 七·补 S1 第一段实施记录（2026-12-02 10:1x，commit `d38777be0`）
+
+上一轮只做了 S1 的**第二段**（导航收进 `navigatePsiUnderWriteIntent`）。本轮补第一段：**解析挪出 EDT**。
+
+#### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchor.kt` | `planFrameJump` 改为**异步入口**：`ReadAction.nonBlocking { planFrameJumpUnderRead(...) }.inSmartMode(proj).expireWith(proj).expireWhen { Disposer.isDisposed(owner) }.finishOnUiThread(ModalityState.any()) { deliverFrameJump(...) }.submit(AppExecutorUtil.getAppExecutorService())`；拆出 `planFrameJumpUnderRead`（后台解析本体，**块体**）、`decideFrameJump`（决策 + 读数，不通知不导航）、`deliverFrameJump`（EDT 侧：解析不到发 `notifyJumpNotFound`，解析到调 `openFrameJump`）。`resolver` 测试缝给出替身时**同步**跑（替身不碰索引，单测不该起后台任务）。上一轮的 `navigatePsiUnderWriteIntent` 出口**原样保留** |
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/StackFrameHover.kt` | `navigateTo` 改为**点击即关弹层**（`cancelPopup()` 提到派发之前）再 `planFrameJump(project, frame, frameTargetResolver, navigateOpener, this)`；KDoc 说明「点击即关」的时序理由与 `owner = this` 的丢弃语义；类头 KDoc 里「解析不到弹层保持不关」改为「发轻通知」 |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpNavigateGuardTest.kt` | 新增**规则四**（`planFrameJump` 不得直调 `resolveFrameTarget(`；必须含 `ReadAction.nonBlocking` + `finishOnUiThread`；后台 lambda 必须委派 `planFrameJumpUnderRead`，且该函数体里真有 `resolveFrameTarget(`）+ 自证用例 `自证_解析留在EDT必被抓_后台读动作形态放行`（EDT 直调必抓 / 后台形态放行两态） |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/convention/GuardSelfTestCoverageMetaGuardTest.kt` | 登记表更新（本守卫条目补规则四说明；新增 `ui/SqlPreviewDialogSizeGuardTest.kt` 条目） |
+
+#### 关键实现选择（与计划的偏离与依据）
+
+1. **`inSmartMode(proj)` 计划里没写，本轮加上**：索引未就绪时 `JavaPsiFacade.findClass` 会抛 `IndexNotReadyException`，异常从后台 lambda 冒出去 ⇒ `finishOnUiThread` 不执行 ⇒ 又回到「点了没反应」。`inSmartMode` 让动作等到索引就绪再跑（仓内三处 `ReadAction.nonBlocking` 先例同口径），期间弹层已关、可被 `expireWhen`/`expireWith` 丢弃。
+2. **`planFrameJumpUnderRead` 写成块体**：规则四按花括号取函数体，表达式体会让守卫取不到（首次实跑即红一次，读数见下）。这条已在函数 KDoc 里写明，避免下次被「顺手简化」。
+3. **`owner: Disposable?` 用 `this`（`StackFrameHover`）**：弹层关闭不等于面板销毁——`StackFrameHover` 是面板级对象，`expireWhen` 只在面板真的 dispose 时丢弃，不会误杀正常跳转。
+
+#### 测试读数（2026-12-02 10:09，`--console=plain`，定向）
+
+- `compileKotlin` / `compileTestKotlin`：绿。
+- 首跑 `FrameJumpNavigateGuardTest` **8 例 1 红**：`规则四_…` 报「`planFrameJumpUnderRead` 里没有 `resolveFrameTarget(`」——根因是当时它是**表达式体**函数，守卫按 `{` 取体取到了下一个函数。改块体后转绿（该红是本轮守卫自己抓到自己的第一例，保留在案）。
+- 终跑 **5 类 38 例 0 失败 0 skip**：`FrameJumpNavigateGuardTest` 8、`FrameJumpAnchorTest` 13、`StackFrameHoverClickTest` 7、`SqlPreviewDialogSizeGuardTest` 2、`GuardSelfTestCoverageMetaGuardTest` 8。
+
+#### 反向验证读数
+
+- **端到端**：把 `planFrameJump` 的后台派发改回 EDT 直调（`deliverFrameJump(proj, decideFrameJump(frame, resolveFrameTarget(proj, frame)), opener)`）→ `FrameJumpNavigateGuardTest` **8 例 1 红**，红在 `规则四_解析必须在后台读动作里_planFrameJump不得直调解析函数`，报错原文点名 `resolveFrameTarget(` → `findClass` → `StubIndex` → `Slow operations are prohibited on EDT`；还原后转绿。
+- **机制级（随守卫常驻）**：`自证_解析留在EDT必被抓_后台读动作形态放行` 用合成源码直接断言「EDT 直调形态必被抓 + 后台形态放行」。
+
+#### 判据对照（§五 第 2 条第三项）
+
+「`Slow operations are prohibited on EDT` 里不再出现 `FrameJumpAnchorKt` 帧」**本地无法自证**：本地构建平台仍是 2024.3.7.1（该平台不做 EDT 慢操作门控到本条链路上），沙盒复验需 `runIde`（本轮按用户令**不跑**）。本轮能给的是**结构保证**：EDT 上再无 `findClass` 调用点（规则四钉住）+ 静态守卫反向必红。终判仍归用户 2026.3 真机（判据见 §五 第 1 条）。
