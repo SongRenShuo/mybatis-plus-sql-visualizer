@@ -361,7 +361,7 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         originScopeKey = cn.song.mybatisplus.visualizer.psi.PreviewOriginScope.of(method, project),
         degradations = degradations + tableDegradations,
-    )
+    ).withPerfAdvice(project, anchor = method, statement = statement, dialectOf = { _, _, _ -> dialect })
 }
 
 /**

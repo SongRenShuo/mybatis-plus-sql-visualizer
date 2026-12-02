@@ -25,7 +25,7 @@ List<Long> selectByHugeInList();
 
 | 文件:行 | 归属链 |
 |---|---|
-| `ui/SqlPreviewServiceEnhancements.kt:421` | `SqlPreviewService.buildPreviewResult`（Wrapper / JPA 共用） |
+| `ui/SqlPreviewServiceEnhancements.kt:421` | `SqlPreviewService.buildPreviewResult`（**Wrapper 链**；实施时实测 `buildJpaPreviewResult` 同样未赋值——立项时的「Wrapper/JPA 共用」判断有误，JPA 缺口本轮一并接入） |
 | `ui/standalone/StandaloneSqlSourceResolver.kt:283` | 日志 / 独立 SQL 回填 |
 
 三条预览服务**零引用**（`grep -c perfWarnings` 逐文件读数）：
@@ -65,6 +65,7 @@ ui/PagesXmlPreviewService.kt        : 0
    - `IbatisXmlPreviewService.toPreviewResult`
    - `PagesXmlPreviewService:204` 的 `PreviewResult(...)`
    三处都改成 `… .withPerfAdvice(project, anchor)` 收口。
+   实施时补第 4 处：`SqlPreviewService.buildJpaPreviewResult` 的返回构造同样接 `withPerfAdvice(…, statement = statement, dialectOf = { _, _, _ -> dialect })`——JPA 预览此前也无性能建议（同一缺陷的第五个入口）。
 
 3. **既有两处改走同一扩展**（`buildPreviewResult` 的 `perfWarnings = analyzePerf(...)` 与 standalone 回填），保证四条链只保留一份判定逻辑；`analyzePerf` 若不再被调用则删除，避免两套口径。
 
