@@ -101,6 +101,8 @@ internal object JpaJarFixture {
         // E2：实体在本 jar、父类在 jpa-jar-src-parent 的源码根——两个实体都必须在制品里）
         "cn/song/jarlib/entity/WmsInventoryFromBase.class",
         "cn/song/jarlib/entity/WmsInventoryFromSrcBase.class",
+        // JpaInheritanceMatrixJarTest（E6：子类重声明父类同名字段——父子同在 jar 内）
+        "cn/song/jarlib/entity/WmsInventoryDupEntity.class",
         // 宿主 @EnableJpaRepositories 的扫描目标（DAO 语料）
         "cn/song/jarlib/repository/WmsInventoryJarRepository.class",
     )

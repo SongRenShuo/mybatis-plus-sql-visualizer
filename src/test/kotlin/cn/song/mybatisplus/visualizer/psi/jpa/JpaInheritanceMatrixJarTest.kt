@@ -49,6 +49,7 @@ import java.nio.file.Files
  * | E2 | jar | **源码模块**（`jpa-jar-src-parent/src/main/java`） | 源码 | [testE2_实体在jar_父类在源码模块] |
  * | E3 | 源码 | jar | 二进制 | [testE3_实体在源码_父类在jar] 等两格 |
  * | E4 | jar | **另一个 jar**（`jpa-jar-base-lib`） | 二进制（跨 jar 解析） | [testE4_实体在jar_父类在另一个jar] |
+ * | E6 | jar | 同一个 jar（**父子同名字段**） | 二进制 | [testE6_jar态子类重声明父类同名字段] |
  *
  * 上一批曾试过「测试内 javac 编译夹具再打 jar」，实测走不通并已整体删除：IDE 平台测试跑在 JBR 上，
  * `ToolProvider.getSystemJavaCompiler()` 为 null（`IllegalStateException: 测试 JVM 应带 javac`）。
@@ -318,6 +319,57 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         noColumn(table, "tenant_id")
         assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
         assertIdColumn(table, "id")
+    }
+
+    // ==================================================================
+    // E6：子类重声明父类同名字段（父子同在 jar 内）
+    // ==================================================================
+
+    /**
+     * E6（jar 态）：**子类重声明父类同名字段**——父子同名共存。
+     *
+     * 客户真实形态：「新增字段时把类拷贝出来、在子类上加字段」。于是父类的 `boxNo`（`box_no`）还在，
+     * 子类又声明了一个同名的 `boxNo`（`box_no_v2`）。真机口径（Hibernate / MyBatis-Plus
+     * `excludeOverrideSuperField`）是**子类声明胜**：出 `box_no_v2`、不出 `box_no`，且同名字段只出
+     * **一列**——父子各出一列会让 SQL 多一个不存在的列。
+     *
+     * 与源码轨 [JpaInheritanceMatrixTest.testC5_子类重写父类同名字段] 同格位、不同呈现形态：那边父子都是
+     * 源码 PSI，这边父子都是**二进制 PSI**（同一个 jar）。判别性断言就是列名对：`box_no_v2` 在、
+     * `box_no` 不在——只看「列齐了」是分不出「子类优先」与「父子各出一列」的。
+     *
+     * 另两列见证去重没把父类整条链干掉：`base_qty`（父类 `@Embedded qty` 展平）与 `id`（父类 `@Id`）；
+     * `extra_flag` 则证明子类**新增**字段也照常进列（不是「子类一加字段就整体失联」）。
+     *
+     * **父类链只有 `id` / `boxNo` / `qty`**（`WmsInventoryBaseEntity`）——它没有 `tenantId`，
+     * 所以这里**不**断言 `tenant_id`：`tenant_id` 是 `AbstractWmsInventory` 那一支父类的字段
+     * （E1/E4 格）。给共享父类补 `tenantId` 会同时打破 E1 空壳子类与 E3 两格的精确列清单断言，
+     * 且与「父类同名字段」这一格位无关。
+     */
+    fun testE6_jar态子类重声明父类同名字段() {
+        if (skipIfNoFixture("E6")) return
+        val clazz = findClass("cn.song.jarlib.entity.WmsInventoryDupEntity")
+        dump(clazz, "E6")
+        val table = JpaEntityResolver().resolve(clazz)
+        println("[MatrixJar][E6] table=${table.tableName} columns=[${cols(table)}]")
+        assertEquals("实体自身 @Table 应读出（实际：${table.tableName}）", "WMS_INVENTORY_DUP", table.tableName)
+
+        // 判别性断言：子类声明胜（box_no_v2 在），父类同名被排除（box_no 不在）
+        hasColumn(table, "box_no_v2")
+        noColumn(table, "box_no")
+        // 子类新增字段照常进列
+        hasColumn(table, "extra_flag")
+        // 父类其它字段不受影响：@Embedded 展平列 + @Id 主键
+        hasColumn(table, "base_qty")
+        assertIdColumn(table, "id")
+        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+
+        // 同名字段保留的必须是**子类**那一份声明（EntityFieldCollector 子类优先契约）
+        val winner = EntityFieldCollector.collectColumns(clazz).first { it.name == "boxNo" }
+        assertEquals(
+            "同名字段应保留子类声明（EntityFieldCollector 子类优先；实际：${winner.containingClass?.qualifiedName}）",
+            "cn.song.jarlib.entity.WmsInventoryDupEntity",
+            winner.containingClass?.qualifiedName,
+        )
     }
 
     // ==================================================================
