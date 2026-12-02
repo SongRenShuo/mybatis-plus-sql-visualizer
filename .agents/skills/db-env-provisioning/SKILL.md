@@ -520,6 +520,24 @@ OceanBase 的两个坑：①`memory_limit` 不能低于 `sum(unit MEMORY_SIZE) +
 4. **Oracle `v$parameter` 查询的引号**：SQL 里的单引号经 `sh -c` 双引号嵌套被吃（`\047` 转义也翻车），
    用管道法：`echo "select ... in ('sga_max_size',...);" | docker exec -i <c> sqlplus -s "/ as sysdba"`。
 
+### 2026-12-02 补记：`--memory-swap == --memory` 会把 swap 落成 unlimited
+
+按「clamp 到 anon」治理时习惯 `docker update --memory <X> --memory-swap <X>`（文档语义是「不给额外 swap」），
+但实测 cgroup 侧落的是 **`memory.swap.max = max`（无限）**，不是 0：
+
+```
+docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' c  →  1610612736 1610612736
+cat /sys/fs/cgroup/system.slice/docker-<id>.scope/memory.swap.max       →  max
+```
+
+也就是说「以为关了 swap，其实给的是无上限 swap」——宿主 swap 只有 4G 时这是真隐患（容器能把宿主 swap 吃干）。
+**判断口径一律看 cgroup 文件，不看 `docker inspect` 的两个值相不相等**；要真限死就显式给差值
+（如 `--memory 2048m --memory-swap 2560m` → `memory.swap.max = 536870912`）。
+
+同一轮的教训：gaussdb 用 1536m/1536m 跑夜间全量矩阵，`memory.events` 里 `max` 累计 **1185 次**、`oom_kill 0`，
+引擎随后 soft lockup（宿主日志 `soft lockup - CPU#13 stuck for 22s! [gaussdb]`）并静默消失。
+⇒ cap 收紧后要看 `memory.events` 的 `max` 计数，它上千就意味着「一直在顶上限」，别只看 `docker stats` 的百分比。
+
 ### 哪些改法在线、哪些要重启
 
 - **在线**：OceanBase（`ALTER SYSTEM` / `ALTER RESOURCE UNIT`）、MySQL/MariaDB（`SET GLOBAL`）、
@@ -868,6 +886,7 @@ object file——那是环境问题，不是库装坏了，别按「库坏了」
 | 容器重启后 `FATAL: could not create listen socket for "172.17.0.x:17700"` | `listen_addresses` 写死了安装时的容器 IP，重启换了 IP | 启动脚本里按 `hostname -I` 重写 `postgresql.conf` 的 `listen_addresses`（`gs_guc` 不收 `*`/逗号值）；**2026-11-13 起 panweidb-ora/test 与 gaussdb 已直接写 `'*'`（改文件可行，`gs_guc` 的限制只约束它自己那条命令），不再依赖容器 IP** |
 | 外部连不上，容器内/localhost 正常，pgjdbc 报 `The connection attempt failed.`、DBX 报 `os error 10054` | **pg_hba 只放行容器网段**，外部源 IP 匹配不到任何规则 ⇒ 握手期被踢（不是 refused） | 打开 `pg_hba.conf` 确认有无覆盖外部源的规则；补 `host all all 0.0.0.0/0 sha256` + `::/0 sha256`，`gs_ctl reload` 生效（别 restart，会打断真机矩阵）。排查全链见 §4.5 |
 | 整机重启后容器 Up 但库连不上（gaussdb） | 镜像无 entrypoint，`Cmd` 只有 `tail -f /dev/null`，库进程不会自启 | `docker exec -u omm <容器> bash -lc 'export LD_LIBRARY_PATH=/opt/gaussdb/app/lib:$LD_LIBRARY_PATH; gs_ctl start -D /home/omm/probe/data'`；缺 `LD_LIBRARY_PATH` 会误报 `libpq.so.5.5` 缺失 |
+| **容器 Up 很久、restarts=0，但端口 refused、容器内无引擎进程（2026-12-02 实录）** | 引擎被静默杀掉：宿主日志只有 `soft lockup - CPU#13 stuck for 22s! [gaussdb]`，pg_log 最后一行是普通业务日志、无 shutdown 记录；cgroup `memory.events` 里 `oom_kill 0` 但 `max` 上千（1.5G cap + 无额外 swap 的持续压力）。无 entrypoint ⇒ 没人把它拉起来，**静默躺了 23 小时**，夜间全量方言腿读到 `Connection refused` 整条红 | 先按上一行手工拉起；**再补宿主 cron 看护**（`dev-support/db-env/gaussdb-watchdog.sh` → `/opt/xc3-gaussdb/watchdog.sh` + `/etc/cron.d/xc3-gaussdb`，60s 一轮）：进程不在就 `gs_ctl start`（exec 里先 `ulimit -n $(ulimit -Hn)`，否则按 1024 起等于重造 fd 事故），探活 3 次失败就 `stop -m immediate` + start。实测 `kill -9` 引擎后 15s 被拉起、35s 内探活通过。**判定口径：`docker ps` 的 Up 不算数，必须 `docker exec … pgrep -x gaussdb` + 客户端 `select 1` 两档都取** |
 | 起库报 `the values of memory out of limit ... = 5057MB` | `max_process_memory` 被压到引擎下限以下 | 抬回 ≥5GB（记账上限非预占），改压 `shared_buffers` |
 | `CREATE DATABASE … DBCOMPATIBILITY 'A'` 报 `option "dbcompatibility" not recognized` | 该产品的兼容档是**安装期**参数，不是建库选项 | 另起一个容器按目标档安装，别在单实例里切档 |
 

@@ -234,8 +234,11 @@ services:
     restart: unless-stopped
     network_mode: bridge
     init: true
-    mem_limit: 1536m
-    memswap_limit: 1536m
+    # 2026-12-02：cap 1536m→2048m、swap 给 512m 缓冲。原来 1536m/1536m 在夜间全量矩阵下反复顶到
+    # memory.max（cgroup memory.events max 累计 1185 次），引擎随后 soft lockup、静默消失、容器还 Up。
+    # 顺带修一个隐患：--memory-swap 与 --memory 相等时 docker 把 swap 落成 unlimited（memory.swap.max=max）。
+    mem_limit: 2048m
+    memswap_limit: 2560m
     shm_size: "2g"
     ports:
       - "25882:5432"

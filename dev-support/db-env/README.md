@@ -39,7 +39,7 @@ docker compose --env-file /root/db-env.env --profile heavy up -d
 
 | 档 | 容器 | cap | 空载 RSS |
 |---|---|---|---|
-| 轻档（默认） | mariadb / mysql8 / tidb / mssql / highgo / vastbase / vastbase-b / gaussdb / opengauss / oracle-free | 512m / 768m / 1536m / 1536m / 512m / 1536m / 1024m / 1536m / 1024m / 2500m | ≈ 4.6G |
+| 轻档（默认） | mariadb / mysql8 / tidb / mssql / highgo / vastbase / vastbase-b / gaussdb / opengauss / oracle-free | 512m / 768m / 1536m / 1536m / 512m / 1536m / 1024m / **2048m** / 1024m / 2500m | ≈ 4.6G |
 | heavy | oceanbase / panweidb-test / panweidb-ora | 5632m / 1536m / 1536m | ≈ 4.9G |
 
 两档全起约 9.5G RSS，宿主 16G 下 `available` 约 3~4G。**别被 cap 总和骗**：cap 是记账上限不是预占，
@@ -68,7 +68,7 @@ compose 只解决「容器怎么起」。下面这些必须按 skill 的对应�
 
 | 实例 | 后置步骤 | skill 参考 |
 |---|---|---|
-| **GaussDB** | 镜像无 entrypoint，起的是 tail 常驻容器。必须：`gs_initdb -D /home/omm/probe/data -U omm -w '<口令>' --nodename --host-ip --undostoragetype=page --dbcompatibility=A` → `gs_ctl start -Z single_node` → 建 xc3 角色与 xc3_test 库 + 授权。容器内 gsql 直连要 `LD_LIBRARY_PATH=/opt/gaussdb/app/lib` | §2 GaussDB 段 |
+| **GaussDB** | 镜像无 entrypoint，起的是 tail 常驻容器。必须：`gs_initdb -D /home/omm/probe/data -U omm -w '<口令>' --nodename --host-ip --undostoragetype=page --dbcompatibility=A` → `gs_ctl start -Z single_node` → 建 xc3 角色与 xc3_test 库 + 授权。容器内 gsql 直连要 `LD_LIBRARY_PATH=/opt/gaussdb/app/lib`。**还要装宿主 cron 看护**：`install -m 755 gaussdb-watchdog.sh /opt/xc3-gaussdb/watchdog.sh` + `/etc/cron.d/xc3-gaussdb`（60s 一轮，进程不在就 `gs_ctl start`，探活 3 次失败就 immediate stop+start）。没有 entrypoint 就没有任何人拉它：2026-12-02 引擎 soft lockup 后静默消失，容器 `Up` 了 23 小时而端口一直 refused，夜间全量方言腿因此红 | §2 GaussDB 段、§2.6 |
 | **Vastbase A/B** | entrypoint 自动解包初始化（约 150s），但宿主目录必须先 `chown 1000:1000`、`host_ips_names.txt` 就位；就绪后要 `GRANT CREATE,USAGE ON SCHEMA public TO xc3` + `ALTER SCHEMA public OWNER TO xc3` | §2 Vastbase 段、§3 public schema |
 | **磐维 A/B** | 首装约 10 分钟。三处补丁必须打在「解包之后、checkos 之前」：CPU 预检 `raise`→`pass`、`Common.py` 的 `checkDockerEnv()` 加 `/.dockerenv`、`run.sh` 按当前 IP 重写 `listen_addresses`。**`docker run -e dbcompatibility` 经 systemd 传不进去**，必须 `docker create` + `docker cp` 注入 `/root/.bashrc` 的 `export dbcompatibility=B|A` + `docker start`。装完 `ALTER USER pwadmin PASSWORD '<口令>'` | §2 磐维段、§9 |
 | **HighGo** | initdb 已建超管 highgo，但业务用户 xc3 因 passwordcheck 拒含姓名/下划线的口令 → 先建合规占位密码再直写 `pg_authid.rolpassword`，然后 `ALTER USER xc3 VALID UNTIL 'infinity'`；建 xc3_test 库并授权 | §3 瀚高段 |
