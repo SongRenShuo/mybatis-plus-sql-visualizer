@@ -39,16 +39,12 @@ class JpaJarEmbeddedPreviewChainTest : HeavyPlatformTestCase() {
 
     private fun fixtureReady(): Boolean = fixtureJar != null
 
-    private fun locateFixtureJar(): File? {
-        val candidates = buildList {
-            System.getProperty("mpv.w3.fixtureJar")?.let { add(File(it)) }
-            val userDir = File(System.getProperty("user.dir") ?: ".")
-            add(File(userDir, "../mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar"))
-            val home = System.getProperty("user.home") ?: "."
-            add(File(home, ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/jpa-jar-model-lib-1.0.0.jar"))
-        }
-        return candidates.firstOrNull { it.isFile }
-    }
+    /**
+     * 夹具 jar 定位——统一走 [JpaJarFixture.locate]（T-JarFixtureCi）：`-Dmpv.w3.fixtureJar=` →
+     * **仓内测试资源** `src/test/resources/fixtures/jpa-jar-model-lib-1.0.0.jar` → demo 仓 `target/` →
+     * 本机 m2。仓内资源优先，CI 与本机才验同一份字节（CI 上后两处都不存在，以前这里返回 null 就绿跳）。
+     */
+    private fun locateFixtureJar(): File? = JpaJarFixture.locate()
 
     private fun attachFixtureJar(jar: File) {
         val staged = File(File(System.getProperty("java.io.tmpdir")), "tmp-embed-probe-${jar.length()}.jar")

@@ -238,26 +238,15 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
             ?: error("类应可解析：$fqn")
 
     /**
-     * demo 仓夹具 jar：`-Dmpv.w3.fixtureJar=` 显式指定 → 同级 demo 仓 `target/` → 本地 m2。
+     * demo 仓夹具 jar 的定位口径——**统一走 [JpaJarFixture.locate]**（T-JarFixtureCi）。
      *
-     * 同级仓这条按**多级向上回退**找（工作树在 `.worktrees/<name>/` 下，`../demo` 与
-     * `../../demo` 都要试），与 `EmbeddedValueObjectInJarTest` / `JpaJarEmbeddedPreviewChainTest`
-     * 同源制品、同一套定位口径。
+     * 顺位：`-Dmpv.w3.fixtureJar=` 显式指定 → **仓内测试资源**
+     * `src/test/resources/fixtures/jpa-jar-model-lib-1.0.0.jar` → 同级 demo 仓 `target/`（多级向上回退，
+     * 工作树在 `.worktrees/<name>/` 下）→ 本机 m2。仓内资源排在 demo/m2 之前，是为了让 CI 与本机验的
+     * 是同一份字节：CI 上 demo `target/` 与 `~/.m2` 都不存在（`setup-test-env.ps1` 只 clone 不 install），
+     * 以前这里返回 null 就让整类用例显式绿跳。
      */
-    private fun locateDemoJar(): File? {
-        val relative = "mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar"
-        val candidates = buildList {
-            System.getProperty("mpv.w3.fixtureJar")?.let { add(File(it)) }
-            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
-            repeat(4) {
-                dir?.let { add(File(it, relative)) }
-                dir = dir?.parentFile
-            }
-            val home = System.getProperty("user.home") ?: "."
-            add(File(home, ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/jpa-jar-model-lib-1.0.0.jar"))
-        }
-        return candidates.firstOrNull { it.isFile }
-    }
+    private fun locateDemoJar(): File? = JpaJarFixture.locate()
 
     private fun attachJar(jar: File) {
         val staged = File(File(System.getProperty("java.io.tmpdir")), "matrix-jar-${jar.name}")
