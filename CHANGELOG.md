@@ -8,7 +8,8 @@
 
 ### Added
 
-- **Oracle 分页预览补 Hibernate 版本边界提示（T-OracleLimitShape，`cb2ce590e`）**：5.x 一律 ROWNUM 包装、6.x + 12c 才 `OFFSET…FETCH`，11g 及以前不支持 `FETCH`——只提示不改渲染，见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
+- **Oracle 分页预览按 Hibernate 版本改出 ROWNUM 子查询（T-OracleLimitShape 第二步，`a6f51e580`）**：`FETCH FIRST` 只在 6.x + 12c 成立，5.x 与 ≤11g 包成 ROWNUM，探测不到维持原样；见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
+- **Oracle 分页预览补 Hibernate 版本边界提示（T-OracleLimitShape，`cb2ce590e`）**：5.x 一律 ROWNUM 包装、6.x+12c 才 `OFFSET…FETCH`，11g 及以前无 `FETCH`——只提示不改渲染，见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
 - **自定义 DAO 的分页实参进预览 SQL（T-CustomDaoPageArgs，`e01687258`）**：`findByQueryMaxNum(hql, …, 0, 10)` 此前给无上限 SELECT，现按方言出分页行；识别口径与不覆盖边界见[开发计划册](docs/开发计划/20261202-0830-T-CustomDaoPageArgs-自定义DAO分页实参未进预览-开发计划.md)。
 
 ## [2026.12.1-beta.2] - 2026-12-01
