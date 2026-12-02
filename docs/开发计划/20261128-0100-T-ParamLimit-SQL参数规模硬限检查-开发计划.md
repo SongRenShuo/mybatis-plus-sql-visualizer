@@ -223,3 +223,53 @@ perf.param_limit_exceeded        （英）/ 参数规模超限（中）
 ### 9.4 与既有规则的边界（防重复立项）
 
 仓内已有 `in_clause_overflow` 规则（100 项阈值、无方言上下文、WARN），与本规则**不重叠**：前者管「经验上偏大」，本规则管「方言硬限会炸」。两者并存，互不替代。
+
+## 十、合流方案（2026-12-02 盘点，**未实施**）
+
+### 10.1 现状（实测）
+
+- 功能**只在分支上**：`t-d272-paramlimit`（3 笔 `f999a0daa` feat → `1c2790e32` test → `a75164afc` docs），origin + github **两个远端都已推**，本地工作树 `F:\code\Java\Gitee\SongRenShuo\mpvs-d272`。
+- **master 上零实现**：`git grep -l param_limit_exceeded master -- src` 命中 0 文件；`master:CHANGELOG.md` 命中 0 次；`src/.../sql/perf/rules/` 只有 `PerfRulesBatch1~4`，**没有 Batch5**。master 里只有本计划册（本册在 master，但此前**未登记进 `docs/索引/开发计划.md`**，属索引漂移，本次一并补登记）。
+- 分支落后 master **310 笔**（11-27 后没再跟版）。
+
+### 10.2 改动面（8 文件，+838 / −4）
+
+| 文件 | 变更 | 合流冲突预判（实测依据） |
+|---|---|---|
+| `sql/perf/rules/PerfRulesBatch5.kt` | +284（新） | **无冲突**——master 无此文件 |
+| `sql/perf/PerfRulesBatch5Test.kt` | +482（新） | **无冲突**——master 无此文件 |
+| `sql/SqlPerfAnalyzer.kt` | +6/−0（+1 import、+1 `registerAll(PerfRulesBatch5.all)`） | **无冲突**——master 该文件末次改动 `756ca70b4`（2026-10-12），与 merge-base 一致 |
+| `mcp/SqlVisualizerPerfAdviceTool.kt` | +4/−? | **无冲突**——merge-base 之后 master 对该文件 0 笔改动 |
+| `messages/MpSqlVisualizerBundle.properties` | +4（新键） | 低——纯新增键，可能相邻行上下文冲突 |
+| `messages/MpSqlVisualizerBundle_zh.properties` | +3（新键） | 低，同上 |
+| `CHANGELOG.md` | +4 | **必冲突**——两边都改 `## [Unreleased]`：分支多一个 `### Added` 段，master 该块以 `### Fixed` 起头 |
+| 本册 | +55（§九 实施记录） | 可能冲突——master 里该文件已有更早内容，取并集 |
+
+### 10.3 解冲突口径
+
+1. `CHANGELOG.md`：**按 Keep a Changelog 顺序**在 master 的 `## [Unreleased]` 里新开 `### Added` 段、置于 `### Fixed` **之前**，条目照抄分支那条（`批量 IN 列表超数据库上限时提前告警（T-ParamLimit，D272，f999a0daa）…`），不改写、不合并到 Fixed 段。
+2. 本册：取并集（master 已有内容 + 分支 §九 全部保留），不删任何一侧。
+3. 两个 bundle properties：保留全部新键，键不重名、`en/zh` 键集必须相等（§9.2 主控复核过 en 1567 / zh 1567）。
+
+### 10.4 实施步骤（拿到授权后）
+
+```
+git worktree add .worktrees/t-d272-merge -b t-d272-merge master
+git -C .worktrees/t-d272-merge merge --no-ff t-d272-paramlimit   # 解 10.3 的冲突
+# 主仓跑定向（工作树跑 Heavy 会卡 prepareTestSandbox，见 LESSONS L137）
+./gradlew test --tests "…sql.perf.PerfRulesBatch5Test" --tests "…sql.SqlPerfAnalyzerTest" --console=plain
+python -I dev-support/check-changelog-entry-length.py --strict
+# 全绿后合流 master → dev-support/push-all.ps1 → 盯 CI 8 job
+```
+
+### 10.5 验收判据
+
+- `git grep -l param_limit_exceeded master -- src` ≥ **2** 文件（规则 + 测试）
+- `master:CHANGELOG.md` 含该条且可见字符 ≤ 120（`check-changelog-entry-length.py` 绿）
+- `PerfRulesBatch5Test` **skipped = 0**、0 失败；CI 8 job 全绿
+- 规则**只报告不改写**的行为不被破坏（§三 红线）
+
+### 10.6 风险与如实登记
+
+- 分支基线旧（落后 310 笔）：merge commit 的形状基于 11-27，但**只新增文件 + 两处注册行**，不动 master 既有生产逻辑；`CHANGELOG`/本册以外的文件在 master 侧无改动，冲突面因此很小（10.2 已逐文件实测）。
+- §9.3 的「未做真机验证」不因合流改变：达梦/金仓两档仍是 WARN + 文案自曝前提，合流不等于已验。
