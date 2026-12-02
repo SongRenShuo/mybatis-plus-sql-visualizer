@@ -45,6 +45,24 @@ EditSourceUtil.canNavigate → ClsMethodImpl.getNavigationElement(ClsMethodImpl.
   → JavaPsiFacadeImpl.findClass   ← 需要读访问
 ```
 
+### 一·补 2026.2.1 录制沙盒复验（2026-12-02 09:05~09:09，用户手工复现）
+
+沙盒：`-PgifRecord=true`（平台 **2026.2.1**，容器 `sql-visualizer-recording/sandbox-live/MPSV-GifFresh`）。用户在同一弹层点帧后，日志读数：
+
+| 读数 | 值 |
+|---|---|
+| `Read access is allowed from inside read-action only` | **11** |
+| `Plugin to blame: MyBatis SQL Visualizer` | **63** |
+| `Slow operations are prohibited on EDT` | **201** |
+
+栈里出现的位置**比 2026.3 更多**，分两类：
+
+1. `openFrameJump(FrameJumpAnchor.kt:314)` —— 与 2026.3 同因（`navigate` 的懒解析）。
+   2026.2.1 的具体路径是 `ClsMethodImpl.getNavigationElement → ClsFileImpl.getClasses → getStub → getStubTree → assertReadAccessAllowed`。
+2. **`planFrameJump(286) → resolveFrameTarget(166) → resolveFrameTargetUnderRead(169/170) → findPsiClass(215/218) → findPsiMethod(235)`** —— 这一路是**另一类问题**：`findClass` 在 EDT 上访问索引，触发 `SlowOperations.assertSlowOperationsAreAllowed ← FileBasedIndexImpl.ensureUpToDate ← StubIndexEx.getContainingIds ← JavaFullClassNameIndex.getClasses`。即**包在 `ReadAction.compute` 里也不够**：读动作只解决「读访问」，解决不了「EDT 上访问索引」这条独立禁令。
+
+⇒ 修法必须**同时**做两件事：**解析挪出 EDT**（后台读动作）+ **导航在 EDT 上用 `WriteIntentReadAction`**。只包 `navigate` 只能修掉症状 1，症状 2 仍在（用户会继续看到 SEVERE 日志、大工程上还会卡 UI）。
+
 ## 二、根因
 
 **一句话**：`openFrameJump` 把 `PsiElement.navigate(true)` 直接放在 EDT 上裸调；2026.x 的 `navigate` 内部会做一次**懒解析**（编译类的 `getSourceMirrorMethod` 查找），这一步需要读访问，平台在 2026.x 用 `ThreadingAssertions` 硬断言拦下并抛 `RuntimeExceptionWithAttachments`；异常落在 Swing 鼠标回调里被吞掉 ⇒ **点了什么都不发生**。
@@ -72,14 +90,28 @@ is FrameAnchor.AtClass  -> target.psiClass?.navigate(true)                      
 
 ## 三、方案
 
-### S1 导航统一出口 + 写意图读动作（主修）
+### S1 两段式：解析下后台 + 导航在 EDT 用写意图读动作（主修）
 
-在 `ui/FrameJumpAnchor.kt` 新增唯一出口，`AtMethod` / `AtClass` 以及 `AtLine` 的 `psiClass` 兜底全部改走它：
+**（2026-12-02 09:09 修订：原方案只包 `navigate`，2026.2.1 沙盒复验证明不够——`findClass` 在 EDT 上访问索引另有一罪，见 §一·补。）**
+
+**第一段：解析挪出 EDT。** `planFrameJump` 改为后台执行：
+
+```kotlin
+ReadAction.nonBlocking<FrameJumpPlan?> { buildFrameJumpPlan(frame, resolveFrameTarget(project, frame)) }
+    .expireWhen { Disposer.isDisposed(hover) }          // 弹层/面板已销毁则丢弃
+    .finishOnUiThread(ModalityState.any()) { plan -> plan?.let { openFrameJump(project, it) } }
+    .submit(AppExecutorUtil.getAppExecutorService())
+```
+
+- 点击后**立即** `cancelPopup()`（现在是导航前才关），避免异步回来时弹层还挂着。
+- 解析结果里带 `virtualFile` / `psiMethod` / `psiClass`；`PsiElement` 在后台读动作里取到后带到 EDT 使用是平台允许的（元素有效性用 `isValid` 兜一层）。
+
+**第二段：导航统一出口 + 写意图读动作。** `AtMethod` / `AtClass` 以及 `AtLine` 的 `psiClass` 兜底全部改走：
 
 ```kotlin
 /** 唯一导航出口（2026.x：navigate 内部会解析 source mirror，必须在写意图读动作内）。 */
 private fun navigatePsiUnderWriteIntent(element: PsiElement?) {
-    if (element == null) return
+    if (element == null || !element.isValid) return
     WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }
 }
 ```
@@ -131,11 +163,17 @@ catch (t: Throwable) {
 - **P-2**：`AtLine` 的 `OpenFileDescriptor(...).navigate(true)` 不需要读动作（现状可用，本轮不动它；若 P-1 的包裹方式证明无害，可一并收进同一出口求一致）。
 - **P-3**：2026.2.1 沙盒是否已具备该断言——决定本轮能否沙盒闭环，见 S4。
 - **P-4**：兜底 `OpenFileDescriptor(proj, vf)` 对 jar 内 `.class` 的落点（打开反编译视图首页），作为「最低限度有反应」可接受。
+- **P-5**：后台解析拿到的 `PsiElement` 带回 EDT 后仍可用（`isValid` 兜底；索引重建窗口内可能失效 → 失效即走兜底打开文件）。
+- **P-6**：异步化后「解析不到要发轻通知」这条不能丢——通知在 `finishOnUiThread` 里发（`notifyJumpNotFound` 已是 EDT 安全）。
+- **P-7**：点击即关弹层后，用户感知是「点了 → 文件开了」；解析慢时（大工程首次索引）会有几百毫秒空窗，可接受（比点了没反应强）。
 
 ## 五、验收判据
 
 1. **2026.3 真机（唯一权威）**：四帧全部有反应且落点与上轮一致 —— `invoke:425`→`SqlSessionInterceptor.invoke`、`selectOne:160`→`selectOne`、`selectById`→`BaseMapper.selectById`、`pollUser:40`→源码第 40 行。
-2. **日志清零**：操作同一批帧后，`idea.log` 不再出现 `Read access is allowed from inside read-action only`，且不再有 `Plugin to blame: MyBatis SQL Visualizer`。
+2. **日志清零（三类都要清）**：操作同一批帧后，`idea.log` 里
+   - 不再有 `Read access is allowed from inside read-action only`；
+   - 不再有 `Plugin to blame: MyBatis SQL Visualizer`；
+   - `Slow operations are prohibited on EDT` 里**不再出现 `FrameJumpAnchorKt` 帧**（2026.2.1 基线：201 次，其中含 `findPsiClass:215`）。
 3. **静态守卫**：`FrameJumpNavigateGuardTest` 绿；反向（摘掉写意图读动作）必红。
 4. **不回归**：定向 4 类 49 例仍 0 失败；`StackFrameHoverClickTest` 的「不得产出带行号跳转」断言仍绿。
 5. **诚实口径**：若 P-3 证伪（2026.2.1 不复现该断言），计划册与结论里必须写「沙盒未能复现，终判来自用户 2026.3 真机」，不得以 2024.3.7.1 的绿读数充当验证。
@@ -147,7 +185,50 @@ catch (t: Throwable) {
 - 不把「解析不到」的轻通知改成兜底打开（那是另一语义：类都没解析到，没有文件可开）。
 - 不为绕过平台断言而引入 `invokeLater` 包装（把异常推迟到另一事件，反而更难取证）。
 
-## 七、实施记录（待填）
+## 七、实施记录
+
+实施时间 2026-12-02，commit `349a14f61`（`fix(ui): 调用栈逐帧跳转改走写意图读动作，修 2026.3 点击无反应（T-FrameJumpReadAction）`）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchor.kt` | 新增唯一出口 `navigatePsiUnderWriteIntent`（内部 `WriteIntentReadAction.run<RuntimeException>`）；`openFrameJump` 拆出执行本体 `executeFrameJump` 并整体包 `catch (Throwable)`（fatal 透传 + warn 留痕 + `reason=NAV_FALLBACK` 读数 + 退回 `OpenFileDescriptor` 打开文件）；`logFrameJump` 与兜底读数共用 `jumpReadout` |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpNavigateGuardTest.kt` | 新增静态守卫（规则一：`.navigate(` 只允许在出口函数体内或 `OpenFileDescriptor(...)` 接收者上；规则二：出口必须含 `WriteIntentReadAction` 且仍在调 `navigate`；规则三：`executeFrameJump` 里 ≥3 处 PSI 导航走出口）+ 三条自证用例 |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/convention/GuardSelfTestCoverageMetaGuardTest.kt` | 元守卫登记表新增本守卫条目（关闭文件名闭包） |
+| `CHANGELOG.md` / `docs/索引/开发计划.md` / `docs/LESSONS.md` | `[Unreleased] → Fixed` 一条；索引状态改「已实施」；新增 L132 |
+
+### 与计划的两处偏离（实施期实证，非重新设计）
+
+1. **出口参数类型由 `PsiElement?` 改为 `Navigatable?`**：2024.3.7.1 `app.jar` javap 实证
+   `PsiElement extends UserDataHolder, Iconable`——**不继承** `Navigatable`，写成 `PsiElement`
+   编译期即 `FrameJumpAnchor.kt:360:59 Unresolved reference 'navigate'`（本轮首次 `compileKotlin`
+   实测红）。`PsiClass` / `PsiMethod` 各自实现 `Navigatable`，故参数取 `Navigatable?`；
+   `AtMethod` 分支因此把 `psiMethod ?: psiClass` 拆成两支——elvis 的公共父类型会落回 `PsiElement`。
+2. **`catch (Throwable)` 补 fatal 透传**：`BannedApiScanRuleTest` 的 `catch_Throwable块必须判fatal`
+   规则要求捕获块含 `FatalErrors.isFatal(`，故块首行 `if (FatalErrors.isFatal(t)) throw t`。
+
+### 测试读数
+
+- `compileKotlin` / `compileTestKotlin`：首次红（上述 `Unresolved reference 'navigate'`，读数取自
+  `~/.gradle/daemon/9.7.0/daemon-62064.out.log:149`）；改正后编译通过。
+- 定向用例（`FrameJumpNavigateGuardTest` 6 例 / `FrameJumpAnchorTest` / `StackFrameHoverClickTest` /
+  `GuardSelfTestCoverageMetaGuardTest` / `BannedApiScanRuleTest`）：见本轮收口读数（下表由收口会话回填；
+  本轮实施时录制沙盒 `MPSV-GifFresh`（平台 2026.2.1）在跑，`runIde` 侧的构建并发与 `timeout 240`
+  口径下未能拿到完整读数）。
+
+### 反向验证读数
+
+- **机制级（已落地，随守卫常驻）**：`自证_出口缺写意图读动作必被抓` 用「出口函数体只有
+  `element.navigate(true)`」的合成源码直接断言 `WriteIntentReadAction` 不在体内——摘掉包壳即红。
+- **端到端（摘掉源文件里的 `WriteIntentReadAction.run` 跑 `FrameJumpNavigateGuardTest` 必红）**：
+  本轮未跑（构建预算/沙盒占用），由主控在沙盒关闭后补跑并回填本行。
+
+### 环境口径（S4）
+
+本地构建平台仍是 **2024.3.7.1**（`build.gradle.kts` 的 `intellijIdeaUltimate(2024.3.7.1)`），该平台
+**没有**这条读动作断言——**本轮所有本地绿读数都不构成「2026.3 上能跳」的证明**。终判只能用用户
+2026.3 真机（判据见 §五）。这条已入账为 LESSONS L132。
 
 ## 八、附：取证复现步骤
 

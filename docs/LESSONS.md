@@ -1932,3 +1932,10 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **证据**：2026-12-01 本轮第一次做反向验证 A（短路模块档的源码词索引）时 9 例全绿；查夹具才发现配置类写的是 `props.put("hibernate.implicit_naming_strategy", …)`——**这个字符串本身就被同档的「配置键词索引」命中**，短路源码路后仍由另一条路满足，绿得毫无信息量。把夹具改成 API 形态（`configuration.setImplicitNamingStrategy(…INSTANCE)`，不含该字符串）后，短路源码路恰 1 红。
 **正例**：反向验证前先问「我要短路的那条路，是不是这个夹具的唯一满足路径」；同族多路并集（多路扫描 / 多候选回落 / 多档降级）尤其要先查旁路。**反例**：把「短路后仍绿」当成「该修复多余、可以删」，删掉一条真实需要的路。
 **Seen 1×（2026-12-01）**——与 [S2](规范/编码与验收标准-规范.md#s2) 互补：S2 管「摘了要红」，本条管「红的是不是你摘的那条」。
+
+### L132 验收沙盒的平台版本必须与报障平台同代；跨版本的线程/读动作断言测不出来
+
+**执行者**：`FrameJumpNavigateGuardTest`（源码守卫：PSI 导航必须走 `navigatePsiUnderWriteIntent`，内部 `WriteIntentReadAction.run`），落地 2026-12-02
+**证据**：2026-12-01 上一轮修复（`711b82911`）在 `-PgifRobotServer=true` 沙盒（**平台 2024.3.7.1**）里四帧全中、`idea.log` 干净，收口据此写了「沙盒已验证」；2026-12-02 用户日常 **IDEA 2026.3**（`IU-263.7307.200`）复验，同一批帧帧帧抛 `RuntimeExceptionWithAttachments: Read access is allowed from inside read-action only`——`idea.log` 里该断言 **78 次**、`Plugin to blame: MyBatis SQL Visualizer` **19 次**、栈直指 `FrameJumpAnchorKt.openFrameJump(FrameJumpAnchor.kt:314)` **22 次**，点击一律无反应。根因是 2026.x 的 `PsiElement.navigate` 内部多了一次 source-mirror 懒解析（`ClsMethodImpl.getSourceMirrorMethod` → erasure → `findClass`）需要读访问，而 `ThreadingAssertions` 的硬断言只在 2026.x 生效——旧平台**结构性地**测不出这条，绿读数与「能不能跳」零相关。
+**正例**：验收前先把「沙盒平台版本 vs 报障平台版本」摆到台面上；不同代就必须在计划册与结论里写明「沙盒未能复现，终判来自用户真机」，不得用旧平台的绿充当验证；能换就换到同代（`-PgifRecord=true` → 2026.2.1），并先在 `idea.log` 里**确认断言能复现**，再谈修复有效。**反例**：把「沙盒四帧全中」当成「跨平台也成立」——线程/读动作/write-safe 这类**平台强加的时序契约**恰恰只在换代时收紧，旧平台的绿是零信息量的绿。
+**Seen 1×（2026-12-02）**
