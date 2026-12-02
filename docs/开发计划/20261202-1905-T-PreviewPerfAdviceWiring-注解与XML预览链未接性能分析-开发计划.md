@@ -94,3 +94,10 @@ ui/PagesXmlPreviewService.kt        : 0
 ## 八、变更记录
 
 - 2026-12-02 19:05 立项（真机验收 UI-1202-01）。
+- 2026-12-02 19:51 实施完成（分支 `t-perf-wiring`，`f99448af5`）：`PreviewResult.withPerfAdvice` 公共扩展 + 注解 / XML / iBatis / pages 四链接入；`analyzePerf` 与私有 `boundAnsiQuotesOrNull` 收编，全仓只剩一处判定。
+- 2026-12-02 19:59 补第 5 个入口（`43d89abd0`）：`buildJpaPreviewResult` 也从未赋值——**立项时「Wrapper/JPA 共用 buildPreviewResult」的取证有误**，§二 / §四 已据实更正。
+- 读数：`PreviewPerfAdviceWiringTest` 7/0/0/0（注解 Oracle 1001 项 → `param_limit_exceeded` ERROR、`messageArgs=[1001, Oracle, 1000]`、方言同源断言；XML / iBatis / pages 各一格；MySQL 1001 项不含该规则但仍命中 `in_clause_overflow`；MySQL 3 项 → null；UPDATE → null）；回归 `PreviewPerfAdviceWiringTest` + `psi.jpa.*` + `sql.perf.*` + `StandalonePerfCheckTest` = **554/0/0/0**；实施方批跑 231 类 2738/1 既有 skip/0 失败。
+- 反向验证三条（各恰红 1 例后还原复绿）：摘 XML 接线 → `testMapperXmlSelectOracleHugeInReportsParamLimit`；摘 iBatis 接线 → `testIbatisSelectOracleHugeInReportsParamLimit`；去掉 SELECT 判定 → `testAnnotationUpdateOracleHugeInKeepsPerfAdviceEmpty`。
+- 真机复验（2024.3 沙盒，在役包＝本版代码）：注解 `@Select` + 项目级 Oracle + 1001 项 `IN`，性能建议行出现；「复制错误信息」全文含 `IN 列表有 1001 项，Oracle 的每个 IN 列表最多 1000 项 —— …（ORA-01795 一族）`。证据 `build/MPSV-ACCEPT1202-shots/`（`img06-paramlimit-full.png.png`、`warn-copy.txt`）。
+- 2026-12-02 19:59 合流 master `b57a235e6`，随 `v2026.12.2-beta.2` 发行（tag `2026.12.2-beta.2`，release run 46878067166 16/16）。
+- **遗留（如实登记）**：JPA 链的接线只有「不做断言」的回归兜底（`JpaJar*` 不红），**没有 JPA 专项性能建议用例**——同一扩展同一判定，风险低但覆盖确实缺一格，后续补测。
