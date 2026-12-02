@@ -211,6 +211,25 @@ jar 轨读数非空绿：日志含 `[MatrixJar] fixture=F:\code\Java\Gitee\SongR
 5. **补一处「单一入口」落实**：原 `JpaEntityResolver.tableAnnotationValue` 自写了一遍链循环（表名的类内优先级 name→value、jakarta→relational→xbatis 与沿链先后混在同一个 for 里），与 §三.1「收敛成唯一入口」不符。本轮抽出 `EntityClassMetaChain.nearestValue` + `nearestOf`（唯一遍历实现），`tableAnnotationValue` 只留类内读取 `ownTableName`；副作用是反向 ② 从「两处各改一次」变成一处。
 6. **多覆盖两处交叉**：E1×D2（jar 父类 + component-path ⇒ `qty_base_qty`，客户截图真库列名）与 E3×F3（源码 jakarta 实体 + jar javax 父类混用）顺带覆盖，未单列格号。
 
+
+### 6.9 盲区与 CI 绿跳收口（2026-12-02 下午）
+
+**E2 / E4 不再是盲区**（原 §6.5 / §6.7 的登记作废）：
+- demo 仓 `4e7a9438` 新增 `jpa-jar-base-lib`（父类在**另一个 jar**）与 `jpa-jar-src-parent`（父类在**源码模块**），
+  `jpa-jar-model-lib` 加两个实体 `WmsInventoryFromBase`（`WMS_INVENTORY_SHARED`）/ `WmsInventoryFromSrcBase`（`WMS_INVENTORY_SRCBASE`）
+- 插件侧 `9a34f6768`（合流 `23e1df7d0`）补两格，`JpaInheritanceMatrixJarTest` **7 例 / 0 失败 / skipped 0**：
+  - E4 判别性证据：`superClass.containingFile = …jpa-jar-base-lib-1.0.0.jar!/cn/song/jarlib/base/SharedWmsBase.class`（**含 `.jar!`**）
+  - E2 判别性证据：`superClass.containingFile = …/matrix-demo-src-…/SourceWmsBase.java`（**不含 `.jar!`**，与 E3 相反）
+  - E2 的源码根是**临时拷贝**（`HibernateNamingConfigProbe.moduleLayout` 向上找 `pom.xml` 会越界，`VfsRootAccess` 三轮实测拦下），
+    字节来自 demo 仓、不编译不改写；判据（父类来自源码 PSI 而非 jar）不受影响
+
+**CI 绿跳已解决**（原 §6.7 第二条作废）：`58fdf2416`（合流 `f00b1516e`）把夹具制品入仓
+`src/test/resources/fixtures/`（`jpa-jar-model-lib` 12 050 B + `jpa-jar-base-lib` 3 792 B），
+新增 `JpaJarFixture`（单一定位口径：`-D` 参数 → 测试资源 classpath → 仓内 resources → demo `target/` → `~/.m2`）
+与 `JpaJarFixturePinTest`（类清单漂移守卫，两件制品各一条 + 缺类自证）。
+主仓实跑：`JpaInheritanceMatrixJarTest` 7、`JpaJarFixturePinTest` 5、`EmbeddedValueObjectInJarTest` 9、
+`JpaJarEmbeddedPreviewChainTest` 3 = **24 例 / 0 失败 / skipped 0**。
+
 ### 6.7 遗留
 
 - E2 / E4 两格待有现成第二个 jar 时补；
