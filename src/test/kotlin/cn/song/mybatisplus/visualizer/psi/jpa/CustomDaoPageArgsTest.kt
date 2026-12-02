@@ -2,9 +2,13 @@ package cn.song.mybatisplus.visualizer.psi.jpa
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.config.ProjectPluginSettings
+import cn.song.mybatisplus.visualizer.model.DeleteStatement
 import cn.song.mybatisplus.visualizer.model.PreviewResult
+import cn.song.mybatisplus.visualizer.model.TableInfo
+import cn.song.mybatisplus.visualizer.sql.OracleDialect
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
+import cn.song.mybatisplus.visualizer.ui.buildJpaPreviewResult
 import com.intellij.openapi.components.service
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
@@ -221,6 +225,92 @@ class CustomDaoPageArgsTest : BasePlatformTestCase() {
             assertEquals("查询内已有 limit 时不得把分页实参混进参数行", 1, sql.count { it == '?' })
             assertEquals(listOf("status"), result.unresolvedParams)
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T-OracleLimitShape：Oracle 分页形态的 Hibernate 版本边界提示
+    //
+    // 真机读数（hibernate-core 5.6.4 的 LimitHandler 实跑）：Oracle 8i/9i/10g/12c 方言一律把分页包成
+    // ROWNUM 子查询（max only → `select * from ( <sql> ) where rownum <= ?`），**5.x 对 Oracle 从不输出
+    // FETCH FIRST**；只有 6.x 的 OracleDialect（12c+）才用 OFFSET…FETCH。故本仓 `FETCH FIRST` /
+    // `OFFSET … FETCH NEXT` 渲染是 12c+ 合法形态，11g 及以前语法非法——预览必须说出来。
+    //
+    // 断言口径：只断关键短语（`ROWNUM` / `11g`），不断整句——文案微调不应把用例打红。
+    // ------------------------------------------------------------------
+
+    fun test_Oracle分页_警示含ROWNUM与11g() {
+        configureNoOrderByFixture("0, 10")
+        withDialect("Oracle") {
+            val result = preview()
+            val warning = result.warning
+            assertNotNull(
+                "Oracle + 分页应追加 Hibernate 版本边界提示，实际 warning=null；SQL=${result.sql}",
+                warning,
+            )
+            assertTrue("提示应点明 5.x 的 ROWNUM 包装形态，实际：$warning", warning!!.contains("ROWNUM"))
+            assertTrue("提示应点明 11g 及以前不支持 FETCH 语法，实际：$warning", warning.contains("11g"))
+            assertTrue(
+                "该提示是信息级说明（渲染完整、SQL 可执行），不应冒充「预览未完整还原」，实际：${result.informationalWarning}",
+                result.informationalWarning,
+            )
+        }
+    }
+
+    fun test_MySQL与H2分页_无Oracle分页形态警示() {
+        configureNoOrderByFixture("0, 10")
+        for (dialectName in listOf("MySQL", "H2")) {
+            withDialect(dialectName) {
+                val result = preview()
+                assertEquals(
+                    "$dialectName 分页与 Hibernate 版本边界无关，不得出该提示，实际：${result.warning}",
+                    null,
+                    result.warning,
+                )
+                assertFalse("$dialectName 不应标信息级警示", result.informationalWarning)
+            }
+        }
+    }
+
+    fun test_Oracle无分页_无该警示() {
+        // findByQuery：无分页形参 → 产物无分页子句 → 不出提示（判据是「顶层分页子句」而非方言本身）
+        configureFixture(
+            """
+            public java.util.List listAll(CommonDao commonDao) {
+                return commonDao.findByQuery(
+                    "select i from WmsInventory i where i.status = :status",
+                    new String[]{"status"}, new Object[]{"A"});
+            }
+            """,
+        )
+        withDialect("Oracle") {
+            val result = preview("findByQuery")
+            assertFalse("产物无分页子句，实际：${result.sql}", result.sql.contains("FETCH"))
+            assertEquals("Oracle 但无分页 → 不得出该提示，实际：${result.warning}", null, result.warning)
+        }
+    }
+
+    /**
+     * 「追加」不是「覆盖」：既有 BlockAttack 警示（DELETE 无 WHERE）必须原样保留。
+     *
+     * 走 `buildJpaPreviewResult` 直调而不是 PSI 夹具——自定义 DAO 链只解析 SELECT 形态的 HQL，
+     * 造不出「无 WHERE 的 bulk DELETE」；本用例的判据是构建器对两条 warning 的拼接口径。
+     * 反向验证口径：整段 Oracle 提示逻辑摘掉后本用例仍绿（原警示本就还在），变红只可能是
+     * 有人把 `warning = baseWarning` 改成了覆盖式赋值。
+     */
+    fun test_既有警示不被Oracle分页提示覆盖() {
+        val table = TableInfo(entityClassName = "WmsInventory", tableName = "wms_inventory", columns = emptyList())
+        val result = SqlPreviewService(project).buildJpaPreviewResult(
+            statement = DeleteStatement(table = table, conditions = emptyList()),
+            convertedSql = "delete from wms_inventory\nOFFSET 10 ROWS FETCH NEXT 10 ROWS ONLY",
+            tableName = table.tableName,
+            paramNames = emptyList(),
+            method = null,
+            dialectOverride = OracleDialect,
+        )
+        val warning = result.warning
+        assertNotNull("无 WHERE 的 DELETE 应有 BlockAttack 警示", warning)
+        assertTrue("既有 BlockAttack 警示不得被 Oracle 提示覆盖，实际：$warning", warning!!.contains("BlockAttack"))
+        assertTrue("BlockAttack 警示正文不得被截断，实际：$warning", warning.contains("将删除全表数据"))
     }
 
     // ------------------------------------------------------------------

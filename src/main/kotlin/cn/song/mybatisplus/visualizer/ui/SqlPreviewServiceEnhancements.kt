@@ -61,6 +61,7 @@ import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
 import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
+import cn.song.mybatisplus.visualizer.sql.OracleDialect
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
@@ -247,6 +248,29 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
 
 /** T-J22：@Query.countQuery → count SQL 注释行（Page 返回语义；转换失败降级原文注释）。 */
 
+/**
+ * T-OracleLimitShape：Oracle 分页形态的 **Hibernate 大版本**边界提示（只提示，不改渲染形态）。
+ *
+ * 真机依据（hibernate-core **5.6.4** 的 `LimitHandler` 实跑，探针可复跑）：
+ *  - Oracle 8i/9i/10g/12c 方言，max only → `select * from ( <sql> ) where rownum <= ?`；
+ *  - Oracle 8i/10g/12c 方言，offset + max → `select * from ( select row_.*, rownum rownum_
+ *    from ( <sql> ) row_ … ) where rownum_ > ?`；
+ *  - **5.x 对 Oracle 从不输出 `FETCH FIRST`**；只有 6.x 的 `OracleDialect`（12c+）才用 `OFFSET…FETCH`。
+ *
+ * 故 [OracleDialect] 产出的 `FETCH FIRST …` / `OFFSET … FETCH NEXT …` 是 **12c+ 合法形态**、语义与
+ * 5.x 的 ROWNUM 包装等价，但 11g 及以前不支持该语法、且与 5.x 真机不同形——预览不说这句，用户会把
+ * 预览当运行时 SQL 的唯一真相，拷去 11g 直接语法错。
+ *
+ * 判据复用既有 [LIMIT_OFFSET_FETCH_CLAUSE] + [JpaQueryEnhancer.containsTopLevelClause]（顶层分页子句），
+ * 不新造判定；返回 null 即无提示（非 Oracle 方言 / 产物无分页）。
+ */
+private fun oracleLimitShapeWarning(dialect: Dialect, sql: String): String? {
+    if (dialect !== OracleDialect) return null
+    if (!JpaQueryEnhancer.containsTopLevelClause(sql, LIMIT_OFFSET_FETCH_CLAUSE)) return null
+    return "Oracle 分页形态取决于 Hibernate 大版本：5.x（Spring Boot 2.x）一律包成 ROWNUM 子查询，" +
+        "6.x + 12c 才用 OFFSET…FETCH；Oracle 11g 及以前不支持 FETCH 语法"
+}
+
 internal fun SqlPreviewService.buildJpaPreviewResult(
     statement: SqlStatement,
     convertedSql: String,
@@ -284,6 +308,15 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
             ParamHint(quote = !isNumeric, inList = inList, temporal = isTemporalParam(method, name))
         }
     } else emptyList()
+    // T-OracleLimitShape：Oracle + 顶层分页子句 → 追加一条 Hibernate 版本边界说明。
+    // 「追加」不是「覆盖」：既有 BlockAttack 警示（UPDATE/DELETE 无 WHERE）原样保留，用「；」拼接。
+    val baseWarning = buildJpaWarning(statement)
+    val limitShapeWarning = oracleLimitShapeWarning(dialect, convertedSql)
+    val warning = when {
+        limitShapeWarning == null -> baseWarning
+        baseWarning.isNullOrBlank() -> limitShapeWarning
+        else -> "$baseWarning；$limitShapeWarning"
+    }
     return PreviewResult(
         sql = convertedSql,
         compactSql = convertedSql.replace(SQL_WHITESPACE_RUN, " ").trim(),
@@ -292,7 +325,10 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         paramHints = paramHints,
         wrapperType = null,
         tableName = tableName,
-        warning = buildJpaWarning(statement),
+        warning = warning,
+        // T-OracleLimitShape：本条提示是**信息级说明**（渲染本身完整、SQL 可执行），不是「预览未完整还原」
+        // ——仅在没有任何真降级警示时才升为信息级横幅（`ℹ`），有 BlockAttack 等真警示时仍走 `⚠`。
+        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank(),
         columns = (statement.table as? TableInfo)?.allColumnNames ?: emptyList(),
         previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
         renderedDialect = dialect,

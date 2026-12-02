@@ -519,6 +519,14 @@ object PostgreSQLDialect : Dialect {
  * 验证来源（P-立项-05）：分页/引用经 H2 Oracle 兼容模式实测（`DialectH2VerificationTest`）；
  * 保留字 [ORACLE_RESERVED] 为 Oracle 官方保留字全量；UPSERT 无原生简洁形态
  * （官方仅 MERGE INTO）→ null 降级纯 INSERT。
+ *
+ * **分页形态的版本边界（T-OracleLimitShape，真机依据）**：Hibernate **5.x 对 Oracle 一律用 ROWNUM 包装**
+ * ——包括 `Oracle12cDialect`（hibernate-core 5.6.4 的 `LimitHandler` 实跑：max only →
+ * `select * from ( <sql> ) where rownum <= ?`；offset + max → `select * from ( select row_.*,
+ * rownum rownum_ from ( <sql> ) row_ … ) where rownum_ > ?`），**从不输出 `FETCH FIRST`**；
+ * 只有 **6.x** 的 `OracleDialect`（12c+）才用 `OFFSET…FETCH`。故本类渲染形态对应 **12c+ 语法**，
+ * 与 5.x 真机**语义等价但不同形**，且 **11g 及以前不支持**（预览侧由
+ * `ui/SqlPreviewServiceEnhancements.kt` 的 `oracleLimitShapeWarning` 追加信息级提示，不改渲染）。
  */
 object OracleDialect : Dialect {
     override val name: String = "Oracle"
