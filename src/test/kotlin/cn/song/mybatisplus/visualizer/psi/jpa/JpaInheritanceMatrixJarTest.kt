@@ -15,8 +15,8 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * T-EntityInheritanceMatrix（jar 轨）：**文件位置维度** E1 / E3——实体与父类分居 jar / 源码时，
- * 字段与**类级注解**是否都沿继承链读通。
+ * T-EntityInheritanceMatrix（jar 轨）：**文件位置维度** E1 / E2 / E3 / E4——实体与父类分居 jar /
+ * 源码 / 另一个 jar 时，字段与**类级注解**是否都沿继承链读通。
  *
  * 为什么单独一条轨：jar 里的类是**二进制 PSI**（`ClsClassImpl`），字段/注解的可见性与源码态不同
  * （这正是客户报障的形态——两个类同在依赖 jar）。Light 沙盒挂不了库根，故走 [HeavyPlatformTestCase]。
@@ -29,18 +29,35 @@ import java.nio.file.Files
  *    `tenant_id` + `@Embedded qty`）、`WmsInventoryBaseEntity`（`@Entity`/`@Table(WMS_INVENTORY)`/
  *    `@Id`/`box_no`/`@Embedded` 全在父类）、`WmsInventory`（空壳子类，客户原文形态）、
  *    `WmsInventoryDerivedEntity`（自带类级注解、父类无注解）、`WmsInventoryQty`（`@Embeddable`）；
+ *    另含 E2/E4 两格的实体侧：`WmsInventoryFromBase`（父类 `SharedWmsBase` 在**另一个 jar**）、
+ *    `WmsInventoryFromSrcBase`（父类 `SourceWmsBase` 在 demo 仓的**源码根**）；
+ *  - **第二个现成 jar**（`jpa-jar-base-lib-1.0.0.jar`，`cn.song.jarlib.base.*`，**只 E4 挂**）：
+ *    `SharedWmsBase`（`@MappedSuperclass` + `@Column tenant_id` + `@Embedded SharedQty`）与
+ *    `SharedQty`（`@Embeddable`，字段 `baseQty`）——E4 的父类侧，与实体分属两个 jar；
  *  - **内联源码**（临时源根 + `PsiTestUtil.addSourceRoot`）：E3 的「源码侧」实体、以及
- *    component-path 命名配置的 `application.yml`。
+ *    component-path 命名配置的 `application.yml`；
+ *  - **demo 仓源码根**（`jpa-jar-src-parent/src/main/java`，直接挂真路径）：**E2 的父类侧**——
+ *    `SourceWmsBase`（`@MappedSuperclass` + `@Column src_tenant_id` + `@Embedded SourceQty`）。
+ *    E2 刻意**不挂** `jpa-jar-src-parent-1.0.0.jar`：挂上父类就变成二进制 PSI，E2 退化成 E4，
+ *    判别性断言失效。
+ *
+ * ## 分格依据（父类落在哪里）
+ *
+ * | 格 | 实体位置 | 父类位置 | 父类 PSI | 用例 |
+ * |---|---|---|---|---|
+ * | E1 | jar | 同一个 jar | 二进制 | [testE1_实体与父类同在jar] 等三格 |
+ * | E2 | jar | **源码模块**（`jpa-jar-src-parent/src/main/java`） | 源码 | [testE2_实体在jar_父类在源码模块] |
+ * | E3 | 源码 | jar | 二进制 | [testE3_实体在源码_父类在jar] 等两格 |
+ * | E4 | jar | **另一个 jar**（`jpa-jar-base-lib`） | 二进制（跨 jar 解析） | [testE4_实体在jar_父类在另一个jar] |
  *
  * 上一批曾试过「测试内 javac 编译夹具再打 jar」，实测走不通并已整体删除：IDE 平台测试跑在 JBR 上，
  * `ToolProvider.getSystemJavaCompiler()` 为 null（`IllegalStateException: 测试 JVM 应带 javac`）。
  *
  * ## 已知盲区（不在本类覆盖，理由见计划册 §六）
  *
- *  - **E2（实体在 jar、父类在源码）**：现成 jar 里每个实体的父类**都在同一个 jar**，没有「父类只在
- *    源码」的制品；要造这种制品就得在测试里编译打包（已废）或往 demo 仓再加一个模块——两者都不做。
- *  - **E4（实体在 jar、父类在另一个 jar）**：demo 仓只有一个 JPA 模型 jar（`jpa-jar-model-lib`），
- *    没有可供继承的第二个共享基类 jar。不伪造：拆 jar 等于自己造制品，读数不再代表真实制品形态。
+ *  - **E2/E4 已不再是盲区**（2026-12-02 补齐）：demo 仓 `4e7a9438` 给 `jpa-jar-model-lib` 加了两个实体、
+ *    并新增 `jpa-jar-base-lib`（第二个 jar）与 `jpa-jar-src-parent`（源码父类模块）——两格的夹具都是
+ *    **现成制品/源码**，本类不编译、不打包、不造 jar。
  *  - **E5（父类不可解析）**：不需要 jar——`class X extends MissingBase {}` 的内联源码里
  *    `superClass` 天然为 null，源码轨用例
  *    [JpaInheritanceMatrixTest.testE5_父类不可解析_显式降级提示] 已覆盖（含预览侧 warning 断言）。
@@ -204,6 +221,106 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
     }
 
     // ==================================================================
+    // E4：实体在 jar、父类在另一个 jar
+    // ==================================================================
+
+    /**
+     * E4：**实体在 `jpa-jar-model-lib`、父类在 `jpa-jar-base-lib`**——两个库根一起挂，父类必须经
+     * **跨 jar 依赖解析**拿到（既不是同 jar 条目，也不是源码 PSI）。
+     *
+     * 判别性断言就是父类的位置：`superClass.containingFile.virtualFile.path` 必须**含 `.jar!`**。
+     * 只看「父类非 null / 列齐了」是分不出 E1 与 E4 的——同 jar 也能出同样的列清单，只有路径能
+     * 证明父类来自**另一个** jar（E2 那一格则相反：必须**不含** `.jar!`）。
+     *
+     * 期望列（默认命名策略）：`id`(PK)、`warehouse_id`（子类自有）、`tenant_id`（父类 `@Column`）、
+     * `base_qty`（父类 `@Embedded SharedQty` 展平）。
+     */
+    fun testE4_实体在jar_父类在另一个jar() {
+        if (skipIfNoFixture("E4")) return
+        val baseLibJar = locateBaseLibJar() ?: return
+        println("[MatrixJar][E4] baseLibJar=${baseLibJar.absolutePath}")
+        attachJar(baseLibJar)
+
+        val clazz = findClass("cn.song.jarlib.entity.WmsInventoryFromBase")
+        dump(clazz, "E4")
+        val superClass = clazz.superClass
+        assertNotNull("父类应可解析（跨 jar：jpa-jar-base-lib）", superClass)
+        assertEquals(
+            "父类应是另一个 jar 里的 SharedWmsBase（实际：${superClass?.qualifiedName}）",
+            "cn.song.jarlib.base.SharedWmsBase",
+            superClass?.qualifiedName,
+        )
+        val superPath = superClass?.containingFile?.virtualFile?.path
+        println("[MatrixJar][E4] superClass.containingFile=$superPath")
+        assertTrue(
+            "E4 判别性断言：父类应来自 jar（路径含 .jar!）（实际：$superPath）",
+            superPath != null && superPath.contains(".jar!"),
+        )
+
+        val table = JpaEntityResolver().resolve(clazz)
+        println("[MatrixJar][E4] table=${table.tableName} columns=[${cols(table)}]")
+        assertEquals("实体自身 @Table 应读出（实际：${table.tableName}）", "WMS_INVENTORY_SHARED", table.tableName)
+        hasColumn(table, "id")
+        hasColumn(table, "warehouse_id")
+        hasColumn(table, "tenant_id")
+        hasColumn(table, "base_qty")
+        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+        assertIdColumn(table, "id")
+    }
+
+    // ==================================================================
+    // E2：实体在 jar、父类在源码模块
+    // ==================================================================
+
+    /**
+     * E2：**实体在 `jpa-jar-model-lib`、父类在 demo 仓 `jpa-jar-src-parent/src/main/java` 源码根**
+     * ——挂一个 jar + 一个源根，父类必须是**源码 PSI**。
+     *
+     * 与 E4 的区别只在父类的呈现形态，所以判别性断言正好相反：`superClass.containingFile` 的路径
+     * 必须**不含 `.jar!`**（与 E3「实体在源码、父类在 jar」同一条判据的反面）。
+     *
+     * 刻意**不挂** `jpa-jar-src-parent-1.0.0.jar`：挂上父类就变二进制 PSI，本格退化成 E4。
+     * 父类普通列是 `src_tenant_id`（E2 专属列名，与 E4 的 `tenant_id` 不同），列清单也能直接判读格位。
+     */
+    fun testE2_实体在jar_父类在源码模块() {
+        if (skipIfNoFixture("E2")) return
+        val srcRoot = locateDemoSrcParentRoot()
+        if (srcRoot == null) {
+            println("[MatrixJar][E2] SKIP 未找到 demo 仓源码根（jpa-jar-src-parent/src/main/java）")
+            return
+        }
+        println("[MatrixJar][E2] srcRoot=${srcRoot.absolutePath}")
+        addDemoSourceRoot(srcRoot)
+
+        val clazz = findClass("cn.song.jarlib.entity.WmsInventoryFromSrcBase")
+        dump(clazz, "E2")
+        val superClass = clazz.superClass
+        assertNotNull("父类应可解析（源码根：jpa-jar-src-parent）", superClass)
+        assertEquals(
+            "父类应是源码模块里的 SourceWmsBase（实际：${superClass?.qualifiedName}）",
+            "cn.song.jarlib.srcbase.SourceWmsBase",
+            superClass?.qualifiedName,
+        )
+        val superPath = superClass?.containingFile?.virtualFile?.path
+        println("[MatrixJar][E2] superClass.containingFile=$superPath")
+        assertTrue(
+            "E2 判别性断言：父类应来自源码而非 jar（路径不得含 .jar!）（实际：$superPath）",
+            superPath != null && !superPath.contains(".jar!"),
+        )
+
+        val table = JpaEntityResolver().resolve(clazz)
+        println("[MatrixJar][E2] table=${table.tableName} columns=[${cols(table)}]")
+        assertEquals("实体自身 @Table 应读出（实际：${table.tableName}）", "WMS_INVENTORY_SRCBASE", table.tableName)
+        hasColumn(table, "id")
+        hasColumn(table, "box_no")
+        hasColumn(table, "src_tenant_id")
+        hasColumn(table, "base_qty")
+        noColumn(table, "tenant_id")
+        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+        assertIdColumn(table, "id")
+    }
+
+    // ==================================================================
     // 辅助
     // ==================================================================
 
@@ -226,6 +343,12 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
     private fun assertColumns(table: TableInfo, vararg expected: String) =
         assertEquals("列清单不符（实际：${cols(table)}）", expected.toList(), table.allColumnNames)
 
+    /** 断言主键列存在且列名恰为 [column]（E2/E4 的主键都在**子类**自有的 `@Id` 上）。 */
+    private fun assertIdColumn(table: TableInfo, column: String) {
+        assertTrue("应存在主键列（实际：${cols(table)}）", table.columns.any { it.isId })
+        assertEquals("主键列名不符（实际：${cols(table)}）", column, table.columns.first { it.isId }.columnName)
+    }
+
     private fun dump(clazz: PsiClass, tag: String) {
         println("[MatrixJar][$tag] entity=${clazz.qualifiedName} superClass=${clazz.superClass?.qualifiedName}")
         println("[MatrixJar][$tag] ownFields=${clazz.fields.map { it.name }}")
@@ -247,6 +370,66 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
      * 以前这里返回 null 就让整类用例显式绿跳。
      */
     private fun locateDemoJar(): File? = JpaJarFixture.locate()
+
+    /**
+     * E4 的第二个 jar（`jpa-jar-base-lib-1.0.0.jar`）——定位口径与 [locateDemoJar] 同源，
+     * 统一走 [JpaJarFixture.locateBaseLib]（`-Dmpv.w3.baseLibJar` → 仓内资源 → demo `target/` → m2）。
+     *
+     * 返回 null 时**显式绿跳并落一条 SKIP 读数**：缺这件制品 E4 只能「没验」，不能伪装通过。
+     */
+    private fun locateBaseLibJar(): File? {
+        val jar = JpaJarFixture.locateBaseLib()
+        if (jar == null) {
+            println("[MatrixJar][E4] SKIP 未找到基类库夹具 jar（jpa-jar-base-lib-1.0.0.jar）")
+        }
+        return jar
+    }
+
+    /**
+     * E2 的源码根：demo 仓 `jpa-jar-src-parent/src/main/java`（父类 `SourceWmsBase` 与值对象
+     * `SourceQty` 在这里）。
+     *
+     * 候选口径与仓内既有约定一致（[cn.song.mybatisplus.visualizer.psi.WrapperRealWorldDemoPreviewTest]）：
+     * 系统属性 `mpDemoProjectDir` → 兄弟目录 `../`、`../../`、`../../../`（**工作树**在
+     * `.worktrees/<名>/` 下，比主仓深两层，剥掉才能回到兄弟目录）。命中判据是「目录里真有
+     * `cn/song/jarlib/srcbase/SourceWmsBase.java`」，避免拿一个空的同名目录当真。
+     */
+    private fun locateDemoSrcParentRoot(): File? {
+        val relative = "jpa-jar-src-parent/src/main/java"
+        val marker = "cn/song/jarlib/srcbase/SourceWmsBase.java"
+        val candidates = listOfNotNull(
+            System.getProperty("mpDemoProjectDir")?.let { File(it, relative) },
+            File("../mybatis-plus-sql-visualizer-demo").resolve(relative),
+            File("../../mybatis-plus-sql-visualizer-demo").resolve(relative),
+            File("../../../mybatis-plus-sql-visualizer-demo").resolve(relative),
+        )
+        return candidates.firstOrNull { File(it, marker).isFile }
+    }
+
+    /**
+     * 把 demo 仓 `jpa-jar-src-parent/src/main/java` 的**源码树原样搬到临时目录**再挂成源根
+     * （E2 的父类侧）。字节来自 demo 仓，不编译、不改写，只是换个落点。
+     *
+     * 为什么不直接挂 demo 仓的真路径（2026-12-02 三轮实测的结论）：命名策略探针
+     * `HibernateNamingConfigProbe.moduleLayout` 会从源根**向上找模块标记 `pom.xml`**，于是它去读
+     * demo 仓的 `jpa-jar-src-parent/pom.xml`——那在 `VfsRootAccess` 白名单之外，直接抛
+     * `VfsRootAccessNotAllowedError`（E2 的断言本身早已通过，红的是探针这一次越界读）。
+     * 把 `src/main/java` 搬进临时目录（`VfsRootAccess` 默认放行面）并在其根上落一个 `pom.xml`
+     * 模块标记后，探针向上找模块只在临时目录内活动，不再越界；这与本类既有 [addSourceRoot]
+     * 的临时源根口径一致。
+     *
+     * 形态未变：父类仍是**源码 PSI**（路径不含 `.jar!`），判别性断言照旧成立。
+     */
+    private fun addDemoSourceRoot(demoSrcRoot: File) {
+        val staged = Files.createTempDirectory("matrix-demo-src-").toFile()
+        demoSrcRoot.copyRecursively(staged, overwrite = true)
+        File(staged, "pom.xml").writeText("<project/>")
+        val rootVf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(staged)
+        assertNotNull("demo 源码根应可刷新：${staged.absolutePath}", rootVf)
+        PsiTestUtil.addSourceRoot(myModule, rootVf!!)
+        IndexingTestUtil.waitUntilIndexesAreReady(project)
+        JpaEntityResolver.clearCache()
+    }
 
     private fun attachJar(jar: File) {
         val staged = File(File(System.getProperty("java.io.tmpdir")), "matrix-jar-${jar.name}")
