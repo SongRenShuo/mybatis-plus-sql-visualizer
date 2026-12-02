@@ -298,6 +298,35 @@ catch (t: Throwable) {
 读数：`FrameJumpNavigateGuardTest` 由 8 例增至 **10 例**（含规则五 + 自证），定向 `10/13/7` 全绿；
 反向——把出口改回 `run<RuntimeException>` → **10 例 1 红**（规则五），还原后复绿。
 
+### 8.7 沙盒复验暴露的第三处：EDT 上访问索引（2026-12-02 10:51 用户实测）
+
+用户复验「跳转正常」，但 IDE 弹了一条报错。沙盒日志（`MPSV-GifFresh` / 2026.2.1）定位：
+
+```
+2026-12-02 10:51:28,494 SEVERE - #c.i.u.SlowOperations - Slow operations are prohibited on EDT
+2026-12-02 10:51:28,495 SEVERE - #c.i.u.SlowOperations - Plugin to blame: MyBatis SQL Visualizer version: 2026.12.1-beta.2
+  at com.intellij.util.indexing.FileBasedIndexImpl.ensureUpToDate(FileBasedIndexImpl.java:899)
+  ... StubTreeLoaderImpl.readFromVFile ← PsiJavaFileBaseImpl.getClasses
+  ← ClsClassImpl.getSourceMirrorClass ← ClsMethodImpl.calcSourceMirrorMethod
+  ← ClsMethodImpl.getNavigationElement ← EditSourceUtil.canNavigate ← PsiElementBase.navigate
+  at cn.song...FrameJumpAnchorKt.navigatePsiUnderWriteIntent(FrameJumpAnchor.kt:445)
+```
+
+**根因**：`navigate()` 内部取 `getNavigationElement()` 时，对 jar 内 `.class` 要查 source mirror →
+加载**源码文件** stub → 访问索引。这一步在 EDT 上必然被判「慢操作」，且平台把锅记在我们插件头上。
+把解析挪到后台（S1 第一段）只解决了「我们自己直接调 `findClass`」那一半，**管不到 `navigate` 内部这一跳**。
+
+**修法**：在后台读动作里**预热导航元素**（`FrameJumpTarget.navigationElement = warmNavigationElement(...)`）。
+`getNavigationElement` 走 `PsiDependentCache`，后台取一次即写入缓存，EDT 侧 `navigate()` 再取命中缓存，
+不再碰索引。执行侧 `AtMethod` / `AtClass` / `AtLine` 的 PSI 兜底三处统一优先用预热元素。
+
+**守卫**：`FrameJumpNavigateGuardTest` 新增**规则六**——`resolveFrameTargetUnderRead` 必须出现
+`warmNavigationElement`。反向：把预热改成 `navigationElement = null` → **11 例 1 红**，还原复绿。
+
+**读数**：守卫 10→**11 例**，定向 `11/13/7` 全绿。另记一条排障口径：改 `FrameJumpTarget` 构造器后
+测试报 `NoSuchMethodError: …<init>`，按 LESSONS 既有判据先 `rm -rf build/classes/kotlin/test` 再跑
+（本轮实测 9 红即此因，清产物后归零）。
+
 ## 八、附：取证复现步骤
 
 ```bash

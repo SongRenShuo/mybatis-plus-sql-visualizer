@@ -1946,3 +1946,10 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **证据**：2026-12-02 修「逐帧跳转点击无反应」时，`navigatePsiUnderWriteIntent` 写成 `WriteIntentReadAction.run<RuntimeException> { … }`——本地编译基准 2024.3.7.1 有 `run(ThrowableRunnable)`，编译全绿、定向 46 例全绿、沙盒（2024.3）四帧全中；但用户 2026.3 平台 javap 实证该重载自 2026.2 已改名 `runThrowable`，编译产物 `invokestatic …run:(Lcom/intellij/util/ThrowableRunnable;)V` 在 2026.3 运行期必 `NoSuchMethodError`，被 `catch (Throwable)` 兜成「只打开文件不落方法」的静默降级。旁证：修复前 `./gradlew runIde -PgifRecord=true`（平台 2026.2.1）连 `:compileKotlin` 都失败。同仓 `execute/DataSourceSelector.kt` 的重载选型注记早有此条（262 改 `computeThrowable` / `runThrowable`），本轮未照办。
 **正例**：引用平台 API 前先问「这个重载在**报障平台**上叫什么」——低版本编译基准只能证明「旧平台有」，不能证明「新平台还有」。拿不准就 `javap` 报障版本 distro 的 jar（`lib/intellij.platform.core.jar` 之类）核对方法表，只引用各代交集；对只差名字的重载改用 `Runnable`/`Computable` 这类稳定形态。守卫侧钉「源码里必须出现交集形态」，因为这类错**本地一切绿、只有真机/新平台编译才炸**。
 **Seen 1×（2026-12-02）**——与 L132 同族：L132 管「沙盒平台不同代测不出断言」，本条管「编译基准不同代看不出重载改名」。
+
+### L134 「把解析挪到后台」管不住平台 API 内部的那一跳：`navigate()` 自己会查索引，EDT 上必被判慢操作
+
+**执行者**：`FrameJumpNavigateGuardTest` 规则六（`resolveFrameTargetUnderRead` 必须调 `warmNavigationElement`），落地 2026-12-02
+**证据**：2026-12-02 10:51 用户沙盒复验「跳转正常但 IDE 报错」。日志 `Slow operations are prohibited on EDT` + `Plugin to blame: MyBatis SQL Visualizer`，栈顶 `FileBasedIndexImpl.ensureUpToDate ← StubTreeLoaderImpl.readFromVFile ← PsiJavaFileBaseImpl.getClasses ← ClsClassImpl.getSourceMirrorClass ← ClsMethodImpl.getNavigationElement ← EditSourceUtil.canNavigate ← PsiElementBase.navigate ← navigatePsiUnderWriteIntent`。上一轮已把**我们自己的** `findClass` 挪进后台读动作，但 `navigate()` 内部还会取一次 `getNavigationElement()`——对 jar 内 `.class` 要加载源码文件 stub、访问索引，这一步不受我们的后台化影响。
+**正例**：凡是「后台解析 + 回 EDT 执行」的改造，要问一句「回 EDT 调的那个平台 API 自己会不会再解析/查索引」。会的话就在后台把它需要的结果**预热**（本例 `navigationElement`，走 `PsiDependentCache`：后台取一次即缓存，EDT 命中缓存不碰索引），并把预热点写进静态守卫——否则现象是「功能对了，但 IDE 一直报错、锅记在我们插件头上」。
+**Seen 1×（2026-12-02）**——与 L132/L133 同族：L132 管沙盒平台不同代、L133 管重载改名，本条管「平台 API 内部还有一跳我们看不见的解析」。
