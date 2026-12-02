@@ -224,9 +224,11 @@ perf.param_limit_exceeded        （英）/ 参数规模超限（中）
 
 仓内已有 `in_clause_overflow` 规则（100 项阈值、无方言上下文、WARN），与本规则**不重叠**：前者管「经验上偏大」，本规则管「方言硬限会炸」。两者并存，互不替代。
 
-## 十、合流方案（2026-12-02 盘点，**未实施**）
+## 十、合流方案（2026-12-02 **已合流** `05192ff32`）
 
 ### 10.1 现状（实测）
+
+> **2026-12-02 已合流**（`05192ff32`）：下面这段是盘点当时的分支态现场，保留作对账依据。实际冲突与 10.2 预判**完全一致**——只有 `CHANGELOG.md` 与本册两处；`CHANGELOG` 按 Keep a Changelog 归位到 `[Unreleased]` 的 `### Added` 首位，本册取 master 侧（含 §九/§十，是分支版的超集）。
 
 - 功能**只在分支上**：`t-d272-paramlimit`（3 笔 `f999a0daa` feat → `1c2790e32` test → `a75164afc` docs），origin + github **两个远端都已推**，本地工作树 `F:\code\Java\Gitee\SongRenShuo\mpvs-d272`。
 - **master 上零实现**：`git grep -l param_limit_exceeded master -- src` 命中 0 文件；`master:CHANGELOG.md` 命中 0 次；`src/.../sql/perf/rules/` 只有 `PerfRulesBatch1~4`，**没有 Batch5**。master 里只有本计划册（本册在 master，但此前**未登记进 `docs/索引/开发计划.md`**，属索引漂移，本次一并补登记）。
