@@ -139,7 +139,7 @@
 | `lock(Object,LockModeType)` | 🟡 | J15 | FOR UPDATE / FOR SHARE；部分形态；M39 交付 |
 | `refresh(Object)` ×4 | ✅ | J6 | SELECT by id 重新物化（标注形态）；M39 交付 |
 | `detach/clear/contains/getLockMode/setFlushMode/setProperty/joinTransaction/unwrap/getDelegate/close/getTransaction` | ⬜ | 文档化边界 | 不产生 SQL |
-| `createQuery(String)` / `(String,Class)` | ✅ | — | 仅按方法名命中，不看 receiver（同名误报风险） |
+| `createQuery(String)` / `(String,Class)` | ✅ | — | 仅按方法名命中，不看 receiver（同名误报风险）。HQL 承载形态实测（`JpaJarInheritancePreviewHqlTest` 类注释在册）：字面量 / `+` 拼接 / 局部变量 / 字段常量 / 源码可见 helper 方法 / `sb.toString()` 均识别；**文档化边界**——`createQuery(String.format(...))` 等非源码可见方法产地不识别（`locate=null`，无预览），「首参为方法形参」降级成变量名（`tableName` 空、SQL 原样透传） |
 | `createQuery(CriteriaQuery/Update/Delete)` | ✅ | J6/J17 | Criteria 查询链路 + Update/Delete 语句模型全贯通；M39 交付 |
 | `createNamedQuery(String)` ×2 | 🟡 | J12 | JPQL 内容依赖 @NamedQuery 解析回查 |
 | `createNativeQuery(String)` ×3 重载 | ✅ / 🟡 | J16 | 第 3 参 @SqlResultSetMapping 名未消费 |
