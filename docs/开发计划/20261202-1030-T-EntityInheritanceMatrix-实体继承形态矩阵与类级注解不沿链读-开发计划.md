@@ -299,3 +299,61 @@ WHERE ROWNUM <= 10
 | Oracle 档 | ✅ `build/MPSV-INHERIT-shots/img06-oracle-preview.png`（用户 2026-12-02 12:44 提供的面板帧，含面板头「方言: Oracle（手动指定）」与整段 SQL） | ✅ 预览面板写盘件 `…demo/.idea/sql-visualizer/preview/mpsql-preview-46364-1.sql` |
 
 ⇒ 两档的**面板帧**与**产物原文**都已齐（继承档本地截帧 + Oracle 档用户提供帧 + 面板写盘件）；唯一仍缺的是 Oracle 档那条**信息级横幅**的可读文本——帧里未包含，状态记「未确认」，不冒充已确认。
+
+### 6.10 矩阵补格与预览链收口（2026-12-02 下午，用户追问驱动）
+
+用户拿客户原文追问两件事：①「有新增字段就拷贝到子类上加」这种**父子同名字段**形态有没有用例；②「子类在源码、父类在 jar」「实体在源码、`@Embedded` 值对象在 jar」这两形态**预览是否真的正常**。核完发现都只有一半：①jar 轨缺同名字段格；②两形态只有 `JpaEntityResolver().resolve` 级读数，`previewCustomDaoHql`/`previewHql` 调用次数为 0——**「解析对」不等于「预览对」**。
+
+#### 6.10.1 补的四组格位
+
+| 组 | 形态 | 用例 | 档 |
+|---|---|---|---|
+| **E6** | jar 态子类重声明父类同名字段（客户「拷贝出来加字段」） | `JpaInheritanceMatrixJarTest.testE6_jar态子类重声明父类同名字段` | 解析（`JpaEntityResolver`） |
+| **P1** | 源码子类 + jar 父类 | `JpaJarEmbeddedPreviewChainTest`（`SrcChild` 自带 `@Table` / `SrcChildShell` 只有 `@Entity`） | 端到端 `previewCustomDaoHql` |
+| **P2** | 源码实体 + jar `@Embedded` 值对象 | `JpaJarEmbeddedPreviewChainTest` | 端到端 `previewCustomDaoHql` |
+| **H1/H2** | 同上两形态 | `JpaJarInheritancePreviewHqlTest`（3 例：`SrcChild` / `SrcChildShell` / `SrcVoEntity`） | 端到端 `previewHql`（`em.createQuery` 轨） |
+
+#### 6.10.2 读数
+
+| 类 | tests | skipped | failures | errors |
+|---|---|---|---|---|
+| `JpaInheritanceMatrixJarTest` | 8 | **0** | 0 | 0 |
+| `JpaInheritanceMatrixTest` | 26 | **0** | 0 | 0 |
+| `JpaJarEmbeddedPreviewChainTest` | 5 | **0** | 0 | 0 |
+| `JpaJarInheritancePreviewHqlTest` | 3 | **0** | 0 | 0 |
+| `JpaJarFixturePinTest` | 5 | **0** | 0 | 0 |
+
+合流后在主仓复跑：`BUILD SUCCESSFUL`，合计 **47 例 / 0 失败 / 0 错误 / skipped 0**。
+
+#### 6.10.3 预览 SQL（产物级证据，非解析级）
+
+```sql
+-- P1-own（源码子类自带 @Table）
+SELECT c.id, c.box_no, c.base_qty, c.own_col from SRC_CHILD_T c where c.box_no = ? and c.base_qty > 0
+-- P1-shell / H1-②（空壳子类，表名只能沿链读 jar 父类）
+SELECT c.id, c.box_no, c.base_qty from WMS_INVENTORY c where c.box_no = ?
+-- P2 / H2（@Embedded 值对象在 jar + component-path）
+SELECT e.id, e.qty_base_qty from SRC_VO_T e where e.qty_base_qty > 0
+-- E6（父子同名字段，子类声明胜）
+columns=[id→id(PK), boxNo→box_no_v2, baseQty→base_qty, extraFlag→extra_flag]   table=WMS_INVENTORY_DUP
+```
+
+#### 6.10.4 反向验证（四条，各恰红 1 例后还原复绿）
+
+| # | 注入 | 恰红格 | 退化形态 |
+|---|---|---|---|
+| ① | `EntityFieldCollector` 去重改父类优先 | E6 | `box_no` 抢占，`box_no_v2` 消失 |
+| ② | `EntityClassMetaChain.chain` 只读本类 | P1-shell | 表名退化成 `src_child_shell` / `src_child` |
+| ③ | 宿主 `application.yml` 删 component-path | P2 | 列退化成 `base_qty`（丢段前缀） |
+| ④ | 同上（H 轨） | H2 | `e.base_qty` |
+
+#### 6.10.5 `previewHql` 链的已知边界（本轮实测登记，不是猜测）
+
+- **认**：字面量、`+` 拼接（含多目链）、局部变量 initializer、`private static final String` 常量、源码可见 helper（含带参 helper，静态不可求值片段以占位符入 SQL 且 `isLiteralHql=false`）、`sb.toString()`、`createQuery(hql, Xxx.class)` 第二参结果类型。
+- **不认**：`createQuery(String.format(...))` 等非源码可见方法产地 → `locate=false`，`previewHql` 返回 null（gutter 无预览）。
+- **最易误解**：首参是**方法形参**（`void q(EntityManager em, String hql)`）→ 仅凭类型是 `String` 放行，HQL 退化成变量名 `hql`，`tableName` 空、SQL 原样透传。
+- 登记位置：`docs/架构设计/JPA-Hibernate官方API覆盖矩阵.md` §2.1 `createQuery` 行备注。
+
+#### 6.10.6 这一轮得到的教训
+
+**「解析层绿」不能拿去回答「预览正常吗」。** ②③④ 三条反向注入都只让解析结果退化，若只有解析级用例，用户问「预览对不对」时我们只能答「解析是对的」——那是答非所问。E3 与 `EmbeddedValueObjectInJarTest` 就是这么躺了一整轮：它们一直绿，却不构成「预览正常」的证据。
