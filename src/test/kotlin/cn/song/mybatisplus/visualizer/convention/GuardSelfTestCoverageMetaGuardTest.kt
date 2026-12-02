@@ -1119,9 +1119,23 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "navigatePsiUnderWriteIntent（内部 WriteIntentReadAction.run）——裸调 navigate 在 2026.x " +
                     "会抛「Read access is allowed from inside read-action only」，异常被 Swing 回调吞掉 ⇒ " +
                     "逐帧跳转点了没反应（用户 2026.3 idea.log 78 次、栈直指 openFrameJump:314）。" +
+                    "规则四（同日补，S1 第一段）：planFrameJump 不得直调 resolveFrameTarget——" +
+                    "findClass 在 EDT 上访问索引是另一条独立禁令（2026.2.1 沙盒 Slow operations on EDT 201 次），" +
+                    "解析必须经 ReadAction.nonBlocking 委派 planFrameJumpUnderRead、finishOnUiThread 回 EDT。" +
                     "断言直接内联在 @Test；targetSource/navigateCallOffsets/functionBodyRange/" +
                     "openFileDescriptorReceiverStart 为夹具（均非 Boolean 谓词、非违规点集合形态），" +
-                    "自证=合成裸调 navigate 必被抓 / OpenFileDescriptor 形态不误报 / 出口缺 WIRA 可判别",
+                    "自证=合成裸调 navigate 必被抓 / OpenFileDescriptor 形态不误报 / 出口缺 WIRA 可判别 / " +
+                    "EDT 直调解析必被抓且后台读动作形态放行",
+            ),
+            GuardEntry(
+                "ui/SqlPreviewDialogSizeGuardTest.kt",
+                listOf(DecisionFn("sizeApplicationViolations", FnKind.VIOLATIONS)),
+                "T-PreviewDialogInitialSize 守卫（2026-12-02）：SqlPreviewDialog 的 initialSize() 是纯函数，" +
+                    "删掉调用点不编译失败也不报错，弹窗只是静默退回 DialogWrapper 的「按内容 pack」⇒ 首次打开" +
+                    "超屏、右侧按钮被裁（4504bc0d8 就这样删过一次，注释留在原地）。判定内核 " +
+                    "sizeApplicationViolations 返回违规说明集合（initialSize( 出现 <2 处 / init { } 块里缺 " +
+                    "initialSize( / init { } 块里缺 setSize(），跑在掩码文本上故注释里的说明不算数；" +
+                    "自证=删 setSize 那行必被抓 / 只剩注释必被抓 / 生产形态放行三态。",
             ),
             GuardEntry(
                 "config/PluginXmlStructureGuardTest.kt",

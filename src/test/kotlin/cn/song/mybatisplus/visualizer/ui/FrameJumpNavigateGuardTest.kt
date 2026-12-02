@@ -28,6 +28,12 @@ import org.junit.Test
  *   都会红（反向验证口径：摘掉 `WriteIntentReadAction.run` ⇒ 本类必红）。
  * - 规则三：`executeFrameJump` 里三处 PSI 导航（`AtLine` 兜底 / `AtMethod` / `AtClass`）全部
  *   改走出口——任一处回退成裸调都会让出口形同虚设（规则一仍绿，故必须单独钉）。
+ * - 规则四（T-FrameJumpReadAction S1 **第一段**，2026-12-02 补）：`planFrameJump` 内**不得直接调用**
+ *   `resolveFrameTarget`，必须经后台读动作（`ReadAction.nonBlocking`）委派给专门的解析函数，并用
+ *   `finishOnUiThread` 回 EDT 导航/发通知。规则一~三只管「导航在 EDT 的写意图读动作内」，管不住
+ *   **解析**——`findClass` 在 EDT 上访问索引是另一条独立禁令（`Slow operations are prohibited on EDT`，
+ *   2026.2.1 沙盒 **201 次**，栈为 `planFrameJump → resolveFrameTarget → findPsiClass → findClass`），
+ *   包 `ReadAction.compute` 也压不住。两条禁令必须各有一条规则钉住，否则只修一条另一条照旧复发。
  *
  * ## 已知边界（只漏报不误报）
  *
@@ -105,6 +111,52 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         )
     }
 
+    @Test
+    fun 规则四_解析必须在后台读动作里_planFrameJump不得直调解析函数() {
+        val masked = targetSource()
+        val body = functionBodyRange(masked, PLAN_FUNCTION)
+        assertTrue(
+            "$TARGET_FILE 的 $PLAN_FUNCTION 函数体定位失败——函数改名后本守卫须同步跟进",
+            body != null,
+        )
+        val bodyText = masked.substring(body!!.first, body.last + 1)
+        assertTrue(
+            "$PLAN_FUNCTION 直接调用 $RESOLVE_TOKEN —— 解析又回到 EDT 上了。$RESOLVE_TOKEN 会走 " +
+                "`JavaPsiFacade.findClass` → `StubIndex` → `FileBasedIndexImpl.ensureUpToDate`，" +
+                "EDT 上访问索引触发 `Slow operations are prohibited on EDT`（2026.2.1 沙盒 201 次，" +
+                "栈为 planFrameJump → resolveFrameTarget → findPsiClass）。包 `ReadAction.compute` 不管用：" +
+                "读动作只解决「读访问」，解决不了「EDT 上碰索引」。解析必须经 $PLAN_FUNCTION 里的 " +
+                "$NB_TOKEN 派到后台（委派 $READ_FUNCTION），回 EDT 只做导航与轻通知",
+            RESOLVE_TOKEN !in bodyText,
+        )
+        assertTrue(
+            "$PLAN_FUNCTION 丢失后台读动作 $NB_TOKEN —— 解析退回 EDT 后，2026.2.1 沙盒那 201 次 " +
+                "`Slow operations are prohibited on EDT`（含 findPsiClass:215）会原样复发",
+            NB_TOKEN in bodyText,
+        )
+        assertTrue(
+            "$PLAN_FUNCTION 丢失 $FINISH_TOKEN —— 异步解析的结果必须回 EDT 再导航/发通知：" +
+                "导航走写意图读动作、Notification 通知，两者都是 EDT 语义",
+            FINISH_TOKEN in bodyText,
+        )
+        assertTrue(
+            "$PLAN_FUNCTION 的后台 lambda 不再委派 $READ_FUNCTION —— 解析若挪到别处，就不在这个" +
+                "后台读动作的覆盖范围内了（$NB_TOKEN 成了摆设，规则四另两条也会被绕过）",
+            "$READ_FUNCTION(" in bodyText,
+        )
+        val readBody = functionBodyRange(masked, READ_FUNCTION)
+        assertTrue(
+            "$TARGET_FILE 的 $READ_FUNCTION 函数体定位失败——函数改名后本守卫须同步跟进",
+            readBody != null,
+        )
+        assertTrue(
+            "$READ_FUNCTION 里没有 $RESOLVE_TOKEN —— 后台读动作的 lambda 必须真的做解析，" +
+                "否则「解析在后台」只是名义上的（本守卫按花括号取函数体：若把它改写成表达式体 " +
+                "`fun $READ_FUNCTION(...) = …`，守卫取不到函数体会在这里红——请改回块体）",
+            RESOLVE_TOKEN in masked.substring(readBody!!.first, readBody.last + 1),
+        )
+    }
+
     // ------------------------------------------------------------------
     // 判定内核自证（合成源码直接喂判定函数）
     // ------------------------------------------------------------------
@@ -165,6 +217,43 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
             "自证：出口函数体缺 $WIRA_TOKEN 时规则二必须能判别出来（反向验证口径）",
             WIRA_TOKEN !in masked.substring(body!!.first, body.last + 1),
         )
+    }
+
+    @Test
+    fun 自证_解析留在EDT必被抓_后台读动作形态放行() {
+        // 反向验证口径（T-FrameJumpReadAction S1 第一段）：把后台执行改回 EDT 直调 ⇒ 规则四必红
+        val onEdt = """
+            internal fun planFrameJump(project: Project?, frame: StackFrameEntry) {
+                val target = resolveFrameTarget(project!!, frame)
+                openFrameJump(project, buildFrameJumpPlan(frame, target))
+            }
+        """.trimIndent()
+        val edtMasked = maskNonCode(onEdt)
+        val edtBody = functionBodyRange(edtMasked, PLAN_FUNCTION)
+        assertTrue("自证样本的 $PLAN_FUNCTION 函数体定位失败", edtBody != null)
+        val edtText = edtMasked.substring(edtBody!!.first, edtBody.last + 1)
+        assertTrue(
+            "自证：EDT 直调 $RESOLVE_TOKEN 时规则四必须能判别出来（否则守卫对这次回归是瞎的）",
+            RESOLVE_TOKEN in edtText,
+        )
+        assertTrue("自证：合成样本无 $NB_TOKEN 时必须判得出来", NB_TOKEN !in edtText)
+
+        // 生产形态（后台解析 + 回 EDT）必须放行——否则守卫会逼人改回错误写法
+        val background = """
+            internal fun planFrameJump(project: Project?, frame: StackFrameEntry) {
+                ReadAction.nonBlocking<FrameJumpPlan?> { planFrameJumpUnderRead(project!!, frame) }
+                    .finishOnUiThread(ModalityState.any()) { plan -> deliverFrameJump(project, plan, null) }
+                    .submit(AppExecutorUtil.getAppExecutorService())
+            }
+        """.trimIndent()
+        val bgMasked = maskNonCode(background)
+        val bgBody = functionBodyRange(bgMasked, PLAN_FUNCTION)
+        assertTrue("自证样本的 $PLAN_FUNCTION 函数体定位失败", bgBody != null)
+        val bgText = bgMasked.substring(bgBody!!.first, bgBody.last + 1)
+        assertTrue("自证：后台形态不得被判成「EDT 直调解析」", RESOLVE_TOKEN !in bgText)
+        assertTrue("自证：后台形态须含 $NB_TOKEN", NB_TOKEN in bgText)
+        assertTrue("自证：后台形态须含 $FINISH_TOKEN", FINISH_TOKEN in bgText)
+        assertTrue("自证：后台形态须委派 $READ_FUNCTION", "$READ_FUNCTION(" in bgText)
     }
 
     // ------------------------------------------------------------------
@@ -236,5 +325,12 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         private const val OFD_TOKEN = "OpenFileDescriptor"
         private const val EXIT_FUNCTION = "navigatePsiUnderWriteIntent"
         private const val EXECUTE_FUNCTION = "executeFrameJump"
+
+        /** 规则四：跳转入口 / 它的后台解析本体 / 后台读动作与回 EDT 的两个令牌 / 解析函数令牌。 */
+        private const val PLAN_FUNCTION = "planFrameJump"
+        private const val READ_FUNCTION = "planFrameJumpUnderRead"
+        private const val RESOLVE_TOKEN = "resolveFrameTarget("
+        private const val NB_TOKEN = "ReadAction.nonBlocking"
+        private const val FINISH_TOKEN = "finishOnUiThread"
     }
 }

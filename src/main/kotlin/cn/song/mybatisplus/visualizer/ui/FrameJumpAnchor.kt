@@ -4,13 +4,16 @@ import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.pom.Navigatable
 import com.intellij.psi.JavaPsiFacade
@@ -20,6 +23,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.util.concurrency.AppExecutorUtil
 import org.jetbrains.kotlin.psi.KtFile
 
 /**
@@ -39,6 +43,11 @@ import org.jetbrains.kotlin.psi.KtFile
  *
  * 分工：[decideFrameAnchor] 是纯函数（无 PSI、无平台类，headless 可测）；
  * [resolveFrameTarget] 负责 PSI 解析（类 → 方法 → 行区间），[openFrameJump] 负责执行。
+ *
+ * 线程分工（T-FrameJumpReadAction S1）：**解析在后台读动作里**（[planFrameJump]，EDT 上碰索引会触发
+ * `Slow operations are prohibited on EDT`），**导航在 EDT 的写意图读动作里**
+ * （[navigatePsiUnderWriteIntent]，2026.x 的 `navigate` 内部会解析 source mirror，裸调抛读动作断言）。
+ * 两条禁令各自独立，只修一条另一条照旧复发。
  */
 
 /** 落点档位（debug 读数与弹层反馈共用；[UNRESOLVED] 是唯一「点不动」的档）。 */
@@ -57,7 +66,7 @@ internal sealed class FrameAnchor {
     /** 类声明处。 */
     data class AtClass(override val reason: JumpReason) : FrameAnchor()
 
-    /** 类都解析不到——弹层保持不关 + 轻通知，不制造已跳转假象。 */
+    /** 类都解析不到——发轻通知，不制造已跳转假象（弹层在点击时已关，反馈只走通知）。 */
     data class Unresolved(override val reason: JumpReason) : FrameAnchor()
 }
 
@@ -154,7 +163,7 @@ internal fun buildFrameJumpPlan(frame: StackFrameEntry, target: FrameJumpTarget)
     )
 
 // ---------------------------------------------------------------------------
-// PSI 侧解析（全部在读动作内完成；EDT 点击入口直接调用即可）
+// PSI 侧解析（全部在读动作内完成；**只允许从后台读动作里调**，见 planFrameJump 的三条时序约束）
 // ---------------------------------------------------------------------------
 
 /**
@@ -276,24 +285,76 @@ private fun methodLineRange(document: Document, method: PsiMethod): IntRange? {
 // ---------------------------------------------------------------------------
 
 /**
- * 一帧的跳转前处理：解析 → 决策 → debug 读数。
+ * 一帧的跳转入口：**后台读动作里解析 → 回 EDT 决策与导航**（T-FrameJumpReadAction S1 第一段）。
  *
- * 返回 null 表示类解析不到（已发轻通知）：调用方**保持弹层不关**，不制造已跳转假象。
- * [resolver] 是测试缝——headless 无工程/索引时替掉 PSI 解析，决策链仍是生产实现。
+ * 为什么解析不能留在 EDT：`resolveFrameTarget` → `findPsiClass` → `JavaPsiFacade.findClass` 会走
+ * `StubIndex` → `FileBasedIndexImpl.ensureUpToDate`，**EDT 上访问索引**触发的是另一条独立禁令
+ * `Slow operations are prohibited on EDT`（2026.2.1 沙盒 201 次，栈为
+ * `planFrameJump(286) → resolveFrameTarget(166) → findPsiClass(215)`）。包 `ReadAction.compute`
+ * 只解决「读访问」，解决不了「EDT 上碰索引」——必须把整段解析挪到后台线程。
+ *
+ * 三个时序约束（都来自上轮沙盒读数）：
+ * 1. 解析在 `ReadAction.nonBlocking` 的 lambda 里跑（不持读锁等索引，可被写动作撤销）；
+ * 2. 弹层/面板已 dispose 则整条丢弃（`expireWhen`），异步回来时不再往死对象上贴 UI；
+ * 3. 回 EDT（`finishOnUiThread`）才发轻通知、才导航——`notifyJumpNotFound` 与
+ *    [openFrameJump] 里的写意图读动作都是 EDT 语义。
+ *
+ * [resolver] 是测试缝——headless 无工程/索引时替掉 PSI 解析，决策链仍是生产实现；给了替身就同步跑
+ * （替身不碰索引，没有「EDT 访问索引」问题，也不该在单测里起后台任务）。
+ *
+ * @param opener 执行缝（单测捕获落点用），回 EDT 后交给 [openFrameJump]。
+ * @param owner 弹层/面板的 Disposable；已 dispose 则丢弃本次跳转（异步回来后对象可能已死）。
  */
 internal fun planFrameJump(
     project: Project?,
     frame: StackFrameEntry,
     resolver: ((StackFrameEntry) -> FrameJumpTarget)? = null,
-): FrameJumpPlan? {
-    val target = resolver?.invoke(frame) ?: project?.let { resolveFrameTarget(it, frame) } ?: return null
-    val plan = buildFrameJumpPlan(frame, target)
-    logFrameJump(plan)
-    if (plan.anchor is FrameAnchor.Unresolved) {
-        notifyJumpNotFound(project)
-        return null
+    opener: ((FrameJumpPlan) -> Unit)? = null,
+    owner: Disposable? = null,
+) {
+    if (resolver != null) {
+        deliverFrameJump(project, decideFrameJump(frame, resolver.invoke(frame)), opener)
+        return
     }
-    return plan
+    val proj = project ?: return
+    if (owner != null && Disposer.isDisposed(owner)) return
+    ReadAction.nonBlocking<FrameJumpPlan?> { planFrameJumpUnderRead(proj, frame) }
+        .inSmartMode(proj)
+        .expireWith(proj)
+        .expireWhen { owner != null && Disposer.isDisposed(owner) }
+        .finishOnUiThread(ModalityState.any()) { plan -> deliverFrameJump(proj, plan, opener) }
+        .submit(AppExecutorUtil.getAppExecutorService())
+}
+
+/**
+ * 后台解析本体（**只在读动作里跑**）：解析 → 决策 → debug 读数。
+ *
+ * 刻意不发通知、不导航——两件事都要在 EDT 上做，由 [deliverFrameJump] 在 `finishOnUiThread` 里收口。
+ *
+ * 写成块体而不是表达式体：`FrameJumpNavigateGuardTest` 规则四按花括号取本函数体来断言「解析真的在
+ * 后台读动作的覆盖范围内」，表达式体会让它取不到（守卫会红并提示改回块体）。
+ */
+private fun planFrameJumpUnderRead(project: Project, frame: StackFrameEntry): FrameJumpPlan? {
+    val target = resolveFrameTarget(project, frame)
+    return decideFrameJump(frame, target)
+}
+
+/** 决策 + debug 读数（解析产物 → 计划）；「类解析不到」返回 null（轻通知由 [deliverFrameJump] 发）。 */
+private fun decideFrameJump(frame: StackFrameEntry, target: FrameJumpTarget): FrameJumpPlan? =
+    buildFrameJumpPlan(frame, target)
+        .also { logFrameJump(it) }
+        .takeIf { it.anchor !is FrameAnchor.Unresolved }
+
+/**
+ * 落点交付（**EDT**）：解析不到就发轻通知（[notifyJumpNotFound] 是 EDT 安全的一次性通知），
+ * 解析到就执行导航。点击已先关弹层，故「解析不到」不再靠弹层保持打开来暗示——以通知到位为准。
+ */
+private fun deliverFrameJump(project: Project?, plan: FrameJumpPlan?, opener: ((FrameJumpPlan) -> Unit)?) {
+    if (plan == null) {
+        notifyJumpNotFound(project)
+        return
+    }
+    openFrameJump(project, plan, opener)
 }
 
 /**

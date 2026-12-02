@@ -340,14 +340,19 @@ internal class StackFrameHover(
     }
 
     /**
-     * 点击帧跳源码（T-StackFrameJumpAnchor S2）：解析 → 决策 → 读数 → 执行全在 [planFrameJump] /
-     * [openFrameJump]，**方法优先于行号**。解析不到时 [planFrameJump] 已发轻通知，这里直接返回让
-     * 弹层**保持不关**——不制造已跳转假象。
+     * 点击帧跳源码（T-StackFrameJumpAnchor S2 / T-FrameJumpReadAction S1 第一段）：**点击即关弹层**，
+     * 解析 → 决策 → 读数 → 执行全在 [planFrameJump] / [openFrameJump]，**方法优先于行号**。
+     *
+     * 为什么「点击即关」：解析已挪到后台读动作（EDT 上 `findClass` 碰索引会触发
+     * `Slow operations are prohibited on EDT`），异步回来时弹层不该还挂在屏幕上——旧实现是
+     * 「导航前才关」，那条时序只适用于同步解析。解析不到时由 [planFrameJump] 在回 EDT 后发轻通知，
+     * 反馈走通知而不是「弹层不关」这个隐含信号。
+     *
+     * `owner = this`：弹层/面板已 dispose 时丢弃本次跳转（异步回来可能落在死对象上）。
      */
     internal fun navigateTo(frame: StackFrameEntry) {
-        val plan = planFrameJump(project, frame, frameTargetResolver) ?: return
         cancelPopup()
-        openFrameJump(project, plan, navigateOpener)
+        planFrameJump(project, frame, frameTargetResolver, navigateOpener, this)
     }
 
     /** 测试缝：帧 → 解析产物的替身（headless 无工程/索引时替掉 PSI 解析，决策链保持生产实现）。 */
