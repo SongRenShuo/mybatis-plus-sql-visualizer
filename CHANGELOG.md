@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [2026.12.2-beta.2] - 2026-12-02
+
+### Fixed
+
+- **注解 XML iBatis pages JPA 五条预览链也能出性能建议了（T-PreviewPerfAdviceWiring，`f99448af5` + `43d89abd0`）**：此前只有 Wrapper 链填该字段，同一条 SQL 换入口整行消失。见[计划册](docs/开发计划/20261202-1905-T-PreviewPerfAdviceWiring-注解与XML预览链未接性能分析-开发计划.md)。
+
 ## [2026.12.2-beta.1] - 2026-12-02
 
 ### Fixed
