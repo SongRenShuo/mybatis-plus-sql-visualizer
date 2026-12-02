@@ -1335,23 +1335,54 @@ class SqlPreviewService(internal val project: Project) {
             entityAlias = extractEntityNameFromHql(info.hql),
             context = info.method ?: anchor,
         )
-        val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }.ifEmpty {
-            extractParamNamesFromHql(info.hql)
-        }
         val decision = jpaSourceDecision(info.method ?: anchor)
+        val dialect = dialectOf(decision)
+        // T-CustomDaoPageArgs（D-1 真实分页渲染）：DAO 分页实参 → 方言分页行。转换产物已含分页子句时
+        // 以查询内为准、不重复追加（与 applyJpaMethodEnhancements 同口径）。
+        val limitApplied = info.limit != null &&
+            !JpaQueryEnhancer.containsTopLevelClause(result.sql, LIMIT_OFFSET_FETCH_CLAUSE)
+        val convertedSql = if (limitApplied) {
+            appendCustomDaoLimit(result.sql, info.limit, dialect)
+        } else {
+            result.sql
+        }
+        // D-3：非字面量实参走 `?` + 参数行——占位名按 `?` 出现顺序追加到既有参数名之后
+        val limitParamNames = if (limitApplied) info.limitParamNames else emptyList()
+        val paramNames = info.parameters.map { if (it.isPositional) it.valueExpr else it.paramName }
+            .ifEmpty { extractParamNamesFromHql(info.hql) } + limitParamNames
         return buildJpaPreviewResult(
             statement = result.statement,
-            convertedSql = result.sql,
+            convertedSql = convertedSql,
             tableName = table?.tableName ?: "",
             paramNames = paramNames,
             method = info.method,
             inClauseParams = result.inClauseParams,
-            dialectOverride = dialectOf(decision),
+            dialectOverride = dialect,
             dialectDecision = decision,
-            placeholderParamNames = result.placeholderParamNames,
+            // 分页 `?` 混入后不再是「全部 `?` 均来自命名参数替换」→ 置空回退按序回填（PreviewResult 契约）
+            placeholderParamNames = if (limitParamNames.isEmpty()) result.placeholderParamNames else emptyList(),
             // T-JpaParamOrder F6：自定义 DAO 链同样预填静态常量
             initialParamValues = staticParamValues(info.parameters),
         )
+    }
+
+    /**
+     * T-CustomDaoPageArgs：把 DAO 分页实参渲染成方言分页行，追加到转换后 SQL 尾部。
+     *
+     * 渲染一律走 [Dialect.renderLimit]（MySQL/H2 → `LIMIT`，SQL Server → `OFFSET…FETCH`，
+     * Oracle 12c → `FETCH FIRST`），本任务不新增方言分支。
+     * SQL Server 的 `OFFSET … FETCH` 必须跟在 `ORDER BY` 之后（T-SqlServerLimitOrder 真机实证），
+     * 转换产物无顶层排序时补语义中性的 `ORDER BY (SELECT NULL)`——与 [SqlGenerator] 同口径。
+     */
+    private fun appendCustomDaoLimit(sql: String, limit: LimitClause?, dialect: Dialect): String {
+        if (limit == null) return sql
+        val needsOrderBy = dialect.limitRequiresOrderBy &&
+            !JpaQueryEnhancer.containsTopLevelClause(sql, ORDER_BY_CLAUSE)
+        return buildString {
+            append(sql)
+            if (needsOrderBy) append("\nORDER BY (SELECT NULL)")
+            append("\n").append(dialect.renderLimit(limit))
+        }
     }
 
     /** T-J21：可读占位预览卡（优雅降级：无 SQL 模板时给出解释性注释，不抛异常）。 */

@@ -1,5 +1,8 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import cn.song.mybatisplus.visualizer.model.LimitClause
+import cn.song.mybatisplus.visualizer.model.SqlValue
+import cn.song.mybatisplus.visualizer.psi.ExpressionEvaluator
 import cn.song.mybatisplus.visualizer.psi.PreviewReceiverResolver
 import cn.song.mybatisplus.visualizer.psource.SqlStringConcatenator
 import com.intellij.psi.PsiBinaryExpression
@@ -11,6 +14,7 @@ import com.intellij.psi.PsiLocalVariable
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiNewExpression
+import com.intellij.psi.PsiParameter
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiVariable
 import com.intellij.psi.util.PsiTreeUtil
@@ -27,6 +31,10 @@ import com.intellij.psi.util.PsiTreeUtil
  * @param method         HQL 所在 PsiMethod
  * @param paramSource    参数传递方式（name-value 交替 / Map / 位置参数 / 无额外参数）
  * @param kind           查询承载类别（T-J12；默认 HQL，既有调用方语义不变）
+ * @param limit          分页实参模型（T-CustomDaoPageArgs；null＝未识别到分页形参 / `max<=0` 不设分页 /
+ *                       被调方法解析不到即 fail-open）。与 [cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer]
+ *                       的 Pageable 链同一模型、同一渲染入口（`Dialect.renderLimit`）
+ * @param limitParamNames 分页占位符名（升序＝SQL 中 `?` 出现顺序：先 offset 后 count）；字面量实参时为空
  */
 data class CustomDaoHqlInfo(
     val hql: String,
@@ -36,6 +44,8 @@ data class CustomDaoHqlInfo(
     val method: PsiMethod,
     val paramSource: ParamSource,
     val kind: DaoQueryKind = DaoQueryKind.HQL,
+    val limit: LimitClause? = null,
+    val limitParamNames: List<String> = emptyList(),
 )
 
 /**
@@ -223,6 +233,59 @@ object CustomDaoHqlLocator {
     private val NAMED_PARAM_PATTERN = Regex("""(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)""")
 
     // ------------------------------------------------------------------
+    // T-CustomDaoPageArgs：分页形参名白名单（D-2 参数名优先，未命中再走「末两个整型」兜底）
+    // ------------------------------------------------------------------
+
+    /**
+     * 分页形参名白名单——**offset 语义**（0 基「跳过多少行」，对应 Hibernate `setFirstResult`）。
+     *
+     * 与 [cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer] 的 Pageable 链同口径：
+     * `start <= 0` 只出行数限制、`> 0` 加 OFFSET（见 [pageLimitClause]）。
+     * 小写比较（[PsiParameter.getName] 原样大小写，形参名大小写各工程不一）。
+     */
+    private val PAGE_OFFSET_ARG_NAMES = setOf("firstresult", "firstrow", "start", "offset")
+
+    /**
+     * 分页形参名白名单——**行数语义**（最多返回多少行，对应 Hibernate `setMaxResults`）。
+     */
+    private val PAGE_COUNT_ARG_NAMES = setOf("maxresults", "max", "limit", "pagesize", "rows")
+
+    /**
+     * 分页形参名白名单——**1 基页码语义**（第几页，`offset = (pageNo - 1) * pageSize`）。
+     *
+     * 不能当 offset 直接用：`pageNo=1` 指的正是首行（offset 0），直接内联会得到 `OFFSET 1`（差一页）。
+     * 仅在「页码 + 行数」两个形参都认出时才换算（[pageNumberOffset]）。
+     */
+    private val PAGE_NUMBER_ARG_NAMES = setOf("pageno", "pagenum", "pageindex")
+
+    /** 「末两个整型兜底」认的整型形参类型（简名 / 全名两形态，去泛型后比较）。 */
+    private val INTEGRAL_PARAM_TYPES = setOf(
+        "int", "Integer", "long", "Long", "short", "Short", "byte", "Byte", "java.lang.Number",
+    )
+
+    /**
+     * 分页实参识别的最小实参个数。
+     *
+     * `findByQueryMaxNum(hql, names, values, start, max)`＝5；`findByQueryPaged(hql, start, max)`＝3。
+     * 少于 3 个实参不可能同时承载「查询 + 两个分页实参」——先按个数短路，避免为普通 DAO 调用白付
+     * 一次 `resolveMethod`（本定位器在 gutter 判定里被逐调用调用，解析成本要省）。
+     */
+    private const val MIN_ARGS_WITH_PAGING = 3
+
+    /** 分页实参在源码中的可静态求值形态：纯整数字面量（`0` / `10` / `10L`）。 */
+    private val INT_LITERAL = Regex("""-?\d+""")
+
+    /** 分页形参定位结果（T-CustomDaoPageArgs）。 */
+    private data class PagingParamPair(
+        /** offset 语义形参下标（[pageNumberStyle] 为 true 时是 1 基页码形参）。 */
+        val offsetIndex: Int,
+        /** 行数语义形参下标。 */
+        val countIndex: Int,
+        /** offset 形参实为 1 基页码（需换算 `(pageNo - 1) * pageSize`）。 */
+        val pageNumberStyle: Boolean = false,
+    )
+
+    // ------------------------------------------------------------------
     // 公开 API
     // ------------------------------------------------------------------
 
@@ -283,6 +346,8 @@ object CustomDaoHqlLocator {
         } else {
             DaoQueryKind.HQL
         }
+        // T-CustomDaoPageArgs：分页实参 → LimitClause（识别不出 / 方法解析不到 → null，维持既有产物）
+        val (limit, limitParamNames) = resolvePageLimit(call)
 
         return CustomDaoHqlInfo(
             hql = hql,
@@ -292,7 +357,141 @@ object CustomDaoHqlLocator {
             method = method,
             paramSource = paramSource,
             kind = kind,
+            limit = limit,
+            limitParamNames = limitParamNames,
         )
+    }
+
+    // ------------------------------------------------------------------
+    // T-CustomDaoPageArgs：分页实参 → LimitClause
+    // ------------------------------------------------------------------
+
+    /**
+     * 把自定义 DAO 调用的分页实参求成 [LimitClause]（T-CustomDaoPageArgs / D-1 真实分页渲染）。
+     *
+     * 只对**能解析到 [PsiMethod]** 的调用生效（解析不到一律 fail-open：不改写、不报错），
+     * 形参识别按 D-2（参数名白名单优先 → 末两个整型兜底 → 都落空不改写），
+     * 实参求值按 D-3（字面量内联、非字面量 `?` + 参数行）。
+     *
+     * 语义与 [cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer] 的 Pageable 链同口径
+     * （Hibernate `setFirstResult` / `setMaxResults`）：`start<=0` 只出行数、`start>0` 加 OFFSET、
+     * `max<=0` 不出分页（登记边界，见计划册 §三——真机 `setMaxResults(0)` 返回 0 行，不在这里猜）。
+     *
+     * @return Pair(分页模型, 分页占位符名)；不设分页时 `(null, emptyList())`
+     */
+    private fun resolvePageLimit(call: PsiMethodCallExpression): Pair<LimitClause?, List<String>> {
+        val noPaging: Pair<LimitClause?, List<String>> = null to emptyList()
+        val args = call.argumentList.expressions
+        if (args.size < MIN_ARGS_WITH_PAGING) return noPaging
+        // fail-open：解析不到被调方法（跨模块未编译、动态代理接口等）就维持现状，不加分页、不抛
+        val callee = runCatching { call.resolveMethod() }.getOrNull() ?: return noPaging
+        val params = callee.parameterList.parameters
+        val paging = matchPagingParams(params) ?: return noPaging
+        // 实参少于形参（可变参尾部形态等）→ 位置对不上，按「认不出」处理
+        val offsetArg = args.getOrNull(paging.offsetIndex) ?: return noPaging
+        val countArg = args.getOrNull(paging.countIndex) ?: return noPaging
+
+        val countValue = pageArgValue(countArg, params[paging.countIndex].name)
+        val countLiteral = (countValue as? SqlValue.Literal)?.unquoted?.toLongOrNull()
+        // §三 已登记边界：max <= 0 按「不设」处理（demo CommonDao KDoc 同口径）
+        if (countLiteral != null && countLiteral <= 0L) return noPaging
+
+        val offsetValue = if (paging.pageNumberStyle) {
+            pageNumberOffset(pageArgValue(offsetArg, params[paging.offsetIndex].name), countValue)
+        } else {
+            when (val startValue = pageArgValue(offsetArg, params[paging.offsetIndex].name)) {
+                // start <= 0 → 只出 count（与 PageRequest.of(0, size) 内联成 LIMIT size 同口径）
+                is SqlValue.Literal -> startValue.takeIf { startValue.unquoted.toLong() > 0L }
+                // 非字面量 → `?` 占位（D-3），值由面板参数行回填
+                is SqlValue.Placeholder -> startValue
+            }
+        }
+        val limit = LimitClause(offset = offsetValue, count = countValue)
+        // 占位名按 SQL 中 `?` 出现顺序给出（Dialect.renderLimit 恒先 offset 后 count）
+        val placeholderNames = listOfNotNull(
+            (offsetValue as? SqlValue.Placeholder)?.source,
+            (countValue as? SqlValue.Placeholder)?.source,
+        )
+        return limit to placeholderNames
+    }
+
+    /**
+     * 在形参表里定位「分页形参对」（D-2：白名单优先，未命中按末两个整型兜底）。
+     *
+     * 白名单命中要求形参是整型——名为 `start` 的 `String` 形参不是分页；
+     * 兜底要求最后两个形参都是整型，两者都不成立时返回 null（＝不改写）。
+     */
+    private fun matchPagingParams(params: Array<PsiParameter>): PagingParamPair? {
+        if (params.size < 2) return null
+        val nameOf = params.map { it.name?.lowercase() ?: "" }
+        val offsetIndex = params.indices.firstOrNull {
+            nameOf[it] in PAGE_OFFSET_ARG_NAMES && isIntegralParam(params[it])
+        }
+        val pageNumberIndex = params.indices.firstOrNull {
+            nameOf[it] in PAGE_NUMBER_ARG_NAMES && isIntegralParam(params[it])
+        }
+        val countIndex = params.indices.firstOrNull {
+            nameOf[it] in PAGE_COUNT_ARG_NAMES && isIntegralParam(params[it])
+        }
+        if (countIndex != null) {
+            if (pageNumberIndex != null && pageNumberIndex != countIndex) {
+                return PagingParamPair(pageNumberIndex, countIndex, pageNumberStyle = true)
+            }
+            if (offsetIndex != null && offsetIndex != countIndex) {
+                return PagingParamPair(offsetIndex, countIndex)
+            }
+        }
+        // 兜底：末两个整型形参（签名不规范但位置规矩的 DAO）
+        val startCandidate = params.size - 2
+        val countCandidate = params.size - 1
+        if (isIntegralParam(params[startCandidate]) && isIntegralParam(params[countCandidate])) {
+            return PagingParamPair(startCandidate, countCandidate)
+        }
+        return null
+    }
+
+    /** 形参是否为整型（去泛型后比简名/全名；`Integer`/`long` 等均收）。 */
+    private fun isIntegralParam(param: PsiParameter): Boolean {
+        val typeName = runCatching { param.type.canonicalText.substringBefore('<') }.getOrNull() ?: return false
+        return INTEGRAL_PARAM_TYPES.any { typeName == it || typeName.endsWith(".$it") }
+    }
+
+    /**
+     * 求值一个分页实参：可静态求值的整数字面量 → [SqlValue.Literal]；其余 → [SqlValue.Placeholder]。
+     *
+     * 占位名优先取调用点实参的引用名（`start`），退回形参名，再退回表达式源码文本——
+     * 面板参数行据此回填，与 `?` 位置一一对应（D-3）。
+     */
+    private fun pageArgValue(expr: PsiExpression, paramName: String?): SqlValue {
+        val literal = runCatching { ExpressionEvaluator.evaluate(expr) }
+            .getOrNull()
+            .let { (it as? SqlValue.Literal)?.unquoted }
+        if (literal != null && INT_LITERAL.matches(literal)) return SqlValue.Literal(literal)
+        val source = (expr as? PsiReferenceExpression)?.referenceName
+            ?: paramName?.takeIf { it.isNotBlank() }
+            ?: expr.text
+        return SqlValue.Placeholder(source)
+    }
+
+    /**
+     * 1 基页码 → offset 换算：`(pageNo - 1) * pageSize`。
+     *
+     * 双字面量时直接内联（`pageNo=3, pageSize=20` → offset 40）；任一为运行时值则给出占位符，
+     * 来源名写成算式文本（`(pageNo - 1) * pageSize`），保证 `?` 数与参数行条目数一致且可读。
+     * 换算结果 `<= 0`（首页）按「无 OFFSET」处理，与 `start<=0` 同口径。
+     */
+    private fun pageNumberOffset(pageValue: SqlValue, countValue: SqlValue): SqlValue? {
+        val pageLiteral = (pageValue as? SqlValue.Literal)?.unquoted?.toLongOrNull()
+        val sizeLiteral = (countValue as? SqlValue.Literal)?.unquoted?.toLongOrNull()
+        if (pageLiteral != null && sizeLiteral != null) {
+            val offset = (pageLiteral - 1L) * sizeLiteral
+            return if (offset > 0L) SqlValue.Literal(offset.toString()) else null
+        }
+        val pageSource = (pageValue as? SqlValue.Placeholder)?.source
+            ?: (pageValue as? SqlValue.Literal)?.unquoted ?: return null
+        val sizeSource = (countValue as? SqlValue.Placeholder)?.source
+            ?: (countValue as? SqlValue.Literal)?.unquoted ?: return null
+        return SqlValue.Placeholder("($pageSource - 1) * $sizeSource")
     }
 
     // ------------------------------------------------------------------
