@@ -83,17 +83,12 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
     // 夹具装配
     // ------------------------------------------------------------------
 
-    /** 夹具 jar：系统属性覆盖 → 同级 demo 仓 → 本机 m2 仓（后两条与具体盘符无关）。 */
-    private fun locateFixtureJar(): File? {
-        val candidates = buildList {
-            System.getProperty("mpv.w3.fixtureJar")?.let { add(File(it)) }
-            val userDir = File(System.getProperty("user.dir") ?: ".")
-            add(File(userDir, "../mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar"))
-            val home = System.getProperty("user.home") ?: "."
-            add(File(home, ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/jpa-jar-model-lib-1.0.0.jar"))
-        }
-        return candidates.firstOrNull { it.isFile }
-    }
+    /**
+     * 夹具 jar：系统属性覆盖 → **仓内测试资源** → 同级 demo 仓 → 本机 m2 仓（后三条与具体盘符无关）。
+     *
+     * 统一走 [JpaJarFixture.locate]（T-JarFixtureCi）：仓内资源排在 demo/m2 之前，CI 与本机验同一份字节。
+     */
+    private fun locateFixtureJar(): File? = JpaJarFixture.locate()
 
     /** 把夹具 jar 挂成测试模块的库根。 */
     private fun attachFixtureJar(jar: File) {
