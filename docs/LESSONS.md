@@ -1939,3 +1939,10 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **证据**：2026-12-01 上一轮修复（`711b82911`）在 `-PgifRobotServer=true` 沙盒（**平台 2024.3.7.1**）里四帧全中、`idea.log` 干净，收口据此写了「沙盒已验证」；2026-12-02 用户日常 **IDEA 2026.3**（`IU-263.7307.200`）复验，同一批帧帧帧抛 `RuntimeExceptionWithAttachments: Read access is allowed from inside read-action only`——`idea.log` 里该断言 **78 次**、`Plugin to blame: MyBatis SQL Visualizer` **19 次**、栈直指 `FrameJumpAnchorKt.openFrameJump(FrameJumpAnchor.kt:314)` **22 次**，点击一律无反应。根因是 2026.x 的 `PsiElement.navigate` 内部多了一次 source-mirror 懒解析（`ClsMethodImpl.getSourceMirrorMethod` → erasure → `findClass`）需要读访问，而 `ThreadingAssertions` 的硬断言只在 2026.x 生效——旧平台**结构性地**测不出这条，绿读数与「能不能跳」零相关。
 **正例**：验收前先把「沙盒平台版本 vs 报障平台版本」摆到台面上；不同代就必须在计划册与结论里写明「沙盒未能复现，终判来自用户真机」，不得用旧平台的绿充当验证；能换就换到同代（`-PgifRecord=true` → 2026.2.1），并先在 `idea.log` 里**确认断言能复现**，再谈修复有效。**反例**：把「沙盒四帧全中」当成「跨平台也成立」——线程/读动作/write-safe 这类**平台强加的时序契约**恰恰只在换代时收紧，旧平台的绿是零信息量的绿。
 **Seen 1×（2026-12-02）**
+
+### L133 跨平台引用平台 API 只能取「各代都在的交集重载」；改名后的旧名编译期绿、新平台运行期 NoSuchMethodError
+
+**执行者**：`FrameJumpNavigateGuardTest` 规则五（出口必须出现 `WriteIntentReadAction.run(Runnable`，禁 `WriteIntentReadAction.run<`，附自证用例），落地 2026-12-02
+**证据**：2026-12-02 修「逐帧跳转点击无反应」时，`navigatePsiUnderWriteIntent` 写成 `WriteIntentReadAction.run<RuntimeException> { … }`——本地编译基准 2024.3.7.1 有 `run(ThrowableRunnable)`，编译全绿、定向 46 例全绿、沙盒（2024.3）四帧全中；但用户 2026.3 平台 javap 实证该重载自 2026.2 已改名 `runThrowable`，编译产物 `invokestatic …run:(Lcom/intellij/util/ThrowableRunnable;)V` 在 2026.3 运行期必 `NoSuchMethodError`，被 `catch (Throwable)` 兜成「只打开文件不落方法」的静默降级。旁证：修复前 `./gradlew runIde -PgifRecord=true`（平台 2026.2.1）连 `:compileKotlin` 都失败。同仓 `execute/DataSourceSelector.kt` 的重载选型注记早有此条（262 改 `computeThrowable` / `runThrowable`），本轮未照办。
+**正例**：引用平台 API 前先问「这个重载在**报障平台**上叫什么」——低版本编译基准只能证明「旧平台有」，不能证明「新平台还有」。拿不准就 `javap` 报障版本 distro 的 jar（`lib/intellij.platform.core.jar` 之类）核对方法表，只引用各代交集；对只差名字的重载改用 `Runnable`/`Computable` 这类稳定形态。守卫侧钉「源码里必须出现交集形态」，因为这类错**本地一切绿、只有真机/新平台编译才炸**。
+**Seen 1×（2026-12-02）**——与 L132 同族：L132 管「沙盒平台不同代测不出断言」，本条管「编译基准不同代看不出重载改名」。

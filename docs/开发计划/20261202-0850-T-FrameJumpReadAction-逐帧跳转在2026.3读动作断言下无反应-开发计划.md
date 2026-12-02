@@ -63,6 +63,53 @@ EditSourceUtil.canNavigate → ClsMethodImpl.getNavigationElement(ClsMethodImpl.
 
 ⇒ 修法必须**同时**做两件事：**解析挪出 EDT**（后台读动作）+ **导航在 EDT 上用 `WriteIntentReadAction`**。只包 `navigate` 只能修掉症状 1，症状 2 仍在（用户会继续看到 SEVERE 日志、大工程上还会卡 UI）。
 
+### 一·补二 反编译用户 2026.3 平台取证（2026-12-02 10:22，用户要求佐证「本地证不了」的那一环）
+
+平台：`C:\Users\USER\AppData\Local\Programs\IntelliJ IDEA`，`build.txt` = **IU-263.7307.200**（与报障日志同版）。三处实证：
+
+**① 断言文案就是平台自己的**（`intellij.platform.core.jar` → `ThreadingAssertions.class` 常量池）：
+
+```
+Read access is allowed from inside read-action only (see Application.runReadAction())
+If you access or modify model on EDT consider wrapping your code in WriteIntentReadAction
+```
+
+**② `navigate` 确实会去解析 navigation element**（`EditSourceUtil.canNavigate` 字节码）：
+
+```
+16: invokeinterface  // InterfaceMethod com/intellij/psi/PsiElement.getNavigationElement:()Lcom/intellij/psi/PsiElement;
+```
+
+即「点一下 → canNavigate → 取导航元素」这一步就会碰到编译类的 source mirror 解析——与用户栈里 `ClsMethodImpl.getNavigationElement → getSourceMirrorMethod` 对得上。
+
+**③ 决定性发现：`WriteIntentReadAction` 的重载在 2026.3 改名，我们上一版的写法运行期必炸**
+
+| 平台 | `WriteIntentReadAction` 公开方法（javap） |
+|---|---|
+| 2024.3.7.1（编译基准） | `run(Runnable)`、**`run(ThrowableRunnable)`**、`compute`、`computeThrowable` |
+| 2026.3（报障平台） | `run(Runnable)`、**`runThrowable(ThrowableRunnable)`**、`compute`、`computeThrowable` |
+
+而上一版代码写的是 `WriteIntentReadAction.run<RuntimeException> { … }`，编译产物实证：
+
+```
+javap -c FrameJumpAnchorKt.class
+11: invokestatic  // Method com/intellij/openapi/application/WriteIntentReadAction.run:(Lcom/intellij/util/ThrowableRunnable;)V
+```
+
+**2026.3 里这个方法不存在** ⇒ 点帧时 `NoSuchMethodError` → 被 `catch (Throwable)` 兜住 → `warn` + 退回 `OpenFileDescriptor` **只打开文件、不落方法**。观感是「跳了但没定位到方法」的静默降级——比「点了没反应」更难发现。
+
+**同一条早已在册**：`execute/DataSourceSelector.kt` 的重载选型注记写明「`compute(ThrowableComputable)` 仅 243 有——262 把它改名 `computeThrowable`（`run(ThrowableRunnable)` 同步改名 `runThrowable`）……编译期引用在 262 运行时直接 `NoSuchMethodError`（2026-11-02 用户真机二次实测）」。本轮首版没照这条办，把它当成了「243~262 交集」。
+
+**另有一条旁证**：`./gradlew runIde -PgifRecord=true`（平台切 2026.2.1）在本轮修复前**编译就失败**（`:compileKotlin` Compilation error）——旧重载在 262 平台连编译期都不存在。改成交集重载 `run(Runnable)` 后，同一命令可正常构建并起沙盒。
+
+**修法**：改用两平台都有的 `run(Runnable)`：
+
+```kotlin
+WriteIntentReadAction.run(Runnable { element.navigate(true) })
+```
+
+并加**守卫规则五**（`FrameJumpNavigateGuardTest`）：出口函数体必须出现 `WriteIntentReadAction.run(Runnable`，不得出现 `WriteIntentReadAction.run<`（带类型实参）。反向：改回 `run<RuntimeException>` → **10 例 1 红**，还原复绿。
+
 ## 二、根因
 
 **一句话**：`openFrameJump` 把 `PsiElement.navigate(true)` 直接放在 EDT 上裸调；2026.x 的 `navigate` 内部会做一次**懒解析**（编译类的 `getSourceMirrorMethod` 查找），这一步需要读访问，平台在 2026.x 用 `ThreadingAssertions` 硬断言拦下并抛 `RuntimeExceptionWithAttachments`；异常落在 Swing 鼠标回调里被吞掉 ⇒ **点了什么都不发生**。
@@ -166,6 +213,7 @@ catch (t: Throwable) {
 - **P-5**：后台解析拿到的 `PsiElement` 带回 EDT 后仍可用（`isValid` 兜底；索引重建窗口内可能失效 → 失效即走兜底打开文件）。
 - **P-6**：异步化后「解析不到要发轻通知」这条不能丢——通知在 `finishOnUiThread` 里发（`notifyJumpNotFound` 已是 EDT 安全）。
 - **P-7**：点击即关弹层后，用户感知是「点了 → 文件开了」；解析慢时（大工程首次索引）会有几百毫秒空窗，可接受（比点了没反应强）。
+- **P-8（2026-12-02 反编译证实，已修）**：`WriteIntentReadAction` 的 `run(ThrowableRunnable)` / `compute(ThrowableComputable)` 自 2026.2 起分别改名 `runThrowable` / `computeThrowable`。本地编译基准 2024.3.7.1 只认旧名 ⇒ **编译期绿、2026.3 运行期 `NoSuchMethodError`**。跨平台只能引用两版都在的交集：`run(Runnable)` / `compute(Computable)`。判据由守卫规则五钉住。
 
 ## 五、验收判据
 
@@ -230,6 +278,25 @@ catch (t: Throwable) {
 本地构建平台仍是 **2024.3.7.1**（`build.gradle.kts` 的 `intellijIdeaUltimate(2024.3.7.1)`），该平台
 **没有**这条读动作断言——**本轮所有本地绿读数都不构成「2026.3 上能跳」的证明**。终判只能用用户
 2026.3 真机（判据见 §五）。这条已入账为 LESSONS L132。
+
+### 8.6 反编译佐证与重载修正（2026-12-02 10:22~10:37）
+
+用户在「本地证不了」之后指出可以反编译 2026.3 佐证，取证结果见 §一·补二：**确实证出一处致命错**——
+上一版 `WriteIntentReadAction.run<RuntimeException> { … }` 绑定的是 `run(ThrowableRunnable)`，
+该重载自 2026.2 改名 `runThrowable`，在 2026.3 运行期是 `NoSuchMethodError`（被 `catch (Throwable)`
+兜成「只打开文件、不落方法」的静默降级）。
+
+修正内容：
+
+| 改动 | 说明 |
+|---|---|
+| `navigatePsiUnderWriteIntent` 改 `WriteIntentReadAction.run(Runnable { … })` | `run(Runnable)` 是 2024.3.7.1 / 2026.2.1 / 2026.3 交集；字节码实证 `invokestatic …run:(Ljava/lang/Runnable;)V` |
+| KDoc 订正 | 原文「重载选 `run(ThrowableRunnable)`（243~262 交集）」是错的，按 `DataSourceSelector` 的在册注记改正 |
+| `FrameJumpNavigateGuardTest` 新增**规则五** | 出口必须出现 `WriteIntentReadAction.run(Runnable`，不得出现 `WriteIntentReadAction.run<`；附自证用例 |
+| 旁证 | 修复前 `./gradlew runIde -PgifRecord=true`（平台 2026.2.1）**编译直接失败**；修复后同一命令可构建并起沙盒 |
+
+读数：`FrameJumpNavigateGuardTest` 由 8 例增至 **10 例**（含规则五 + 自证），定向 `10/13/7` 全绿；
+反向——把出口改回 `run<RuntimeException>` → **10 例 1 红**（规则五），还原后复绿。
 
 ## 八、附：取证复现步骤
 

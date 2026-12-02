@@ -157,6 +157,31 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         )
     }
 
+    @Test
+    fun 规则五_写意图读动作必须走Runnable重载_不得带类型实参() {
+        val masked = targetSource()
+        val body = functionBodyRange(masked, EXIT_FUNCTION)
+        assertTrue(
+            "$TARGET_FILE 的 $EXIT_FUNCTION 函数体定位失败——函数改名后本守卫须同步跟进",
+            body != null,
+        )
+        val bodyText = masked.substring(body!!.first, body.last + 1)
+        assertTrue(
+            "$EXIT_FUNCTION 里没有 `$WIRA_TOKEN.run(Runnable { … })` 形态。" +
+                "2026.3 的 $WIRA_TOKEN 只有 run(Runnable) 与 runThrowable(ThrowableRunnable)——" +
+                "`run(ThrowableRunnable)` 自 262 起改名 runThrowable，写成 `run<RuntimeException> { … }`" +
+                "会让字节码引用 run(ThrowableRunnable)，在 2026.3 运行期直接 NoSuchMethodError，" +
+                "被 catch(Throwable) 兜成「只打开文件、不落方法」的静默降级" +
+                "（javap 双平台实证：2024.3.7.1 有 run(Runnable)/run(ThrowableRunnable)；" +
+                "2026.3 有 run(Runnable)/runThrowable）",
+            WIRA_RUN_RUNNABLE_TOKEN in bodyText,
+        )
+        assertTrue(
+            "$EXIT_FUNCTION 出现带类型实参的 `$WIRA_TYPED_RUN_TOKEN…`——该重载在新平台已改名，运行期必炸",
+            WIRA_TYPED_RUN_TOKEN !in bodyText,
+        )
+    }
+
     // ------------------------------------------------------------------
     // 判定内核自证（合成源码直接喂判定函数）
     // ------------------------------------------------------------------
@@ -182,6 +207,29 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
                 "${offenders.map { lineOf(masked, it) }}",
             1,
             offenders.size,
+        )
+    }
+
+    @Test
+    fun 自证_带类型实参的写意图读动作必被抓() {
+        val synthetic = """
+            private fun navigatePsiUnderWriteIntent(element: Navigatable?) {
+                if (element == null) return
+                WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }
+            }
+        """.trimIndent()
+        val masked = maskNonCode(synthetic)
+        val body = functionBodyRange(masked, EXIT_FUNCTION)
+        assertTrue("自证样本的 $EXIT_FUNCTION 函数体定位失败", body != null)
+        val bodyText = masked.substring(body!!.first, body.last + 1)
+        assertTrue(
+            "自证：`$WIRA_TYPED_RUN_TOKEN…` 形态必须被规则五抓到（该重载 262 起改名 runThrowable，" +
+                "2026.3 运行期 NoSuchMethodError）",
+            WIRA_TYPED_RUN_TOKEN in bodyText,
+        )
+        assertTrue(
+            "自证：带类型实参形态不得被误判成交集重载 `$WIRA_RUN_RUNNABLE_TOKEN…`",
+            WIRA_RUN_RUNNABLE_TOKEN !in bodyText,
         )
     }
 
@@ -322,6 +370,12 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         private const val TARGET_FILE = "ui/FrameJumpAnchor.kt"
         private const val NAVIGATE_TOKEN = ".navigate("
         private const val WIRA_TOKEN = "WriteIntentReadAction"
+
+        /** 跨平台交集重载：2024.3.7.1 与 2026.3 都有 `run(Runnable)`。 */
+        private const val WIRA_RUN_RUNNABLE_TOKEN = "WriteIntentReadAction.run(Runnable"
+
+        /** 带类型实参的 `run<…>` 形态：262 起该重载改名 `runThrowable`，运行期 NoSuchMethodError。 */
+        private const val WIRA_TYPED_RUN_TOKEN = "WriteIntentReadAction.run<"
         private const val OFD_TOKEN = "OpenFileDescriptor"
         private const val EXIT_FUNCTION = "navigatePsiUnderWriteIntent"
         private const val EXECUTE_FUNCTION = "executeFrameJump"

@@ -426,13 +426,23 @@ private fun executeFrameJump(proj: Project, plan: FrameJumpPlan) {
  * 选 `WriteIntentReadAction` 而非 `ReadAction` 的依据两条，都是硬证据：① 平台报错原文直接点名
  * `consider wrapping your code in WriteIntentReadAction`；② 本仓同性质先例同口径
  * （`execute/DataSourceSelector.kt` / `DataSourceSelectorConsole.kt` 在 EDT 上 attach 编辑器，
- * 注释写明「既非 plain ReadAction」）。重载选 `run(ThrowableRunnable)`（243~262 交集）：
- * `compute(ThrowableComputable)` 在 262 已改名 `computeThrowable`，编译期引用会在新平台运行时
- * `NoSuchMethodError`（见 `DataSourceSelector` 的重载选型注记）。
+ * 注释写明「既非 plain ReadAction」）。
+ *
+ * 重载口径（2026-12-02 反编译用户 2026.3 平台核正，纠正本轮首版写错的注记）：`run(Runnable)`
+ * 与 `compute(Computable)` 是 243~263 交集；`run(ThrowableRunnable)` / `compute(ThrowableComputable)`
+ * 自 262 起分别改名 `runThrowable` / `computeThrowable`，引用旧名在新平台运行期是
+ * `NoSuchMethodError`（`DataSourceSelector` 的重载选型注记早有此条）。
  */
 private fun navigatePsiUnderWriteIntent(element: Navigatable?) {
     if (element == null) return
-    WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }
+    // 重载必须显式写 Runnable：2026.3 的 WriteIntentReadAction 只余 run(Runnable) 与
+    // runThrowable(ThrowableRunnable)，`run<ThrowableRunnable>` 这一支在 262 起已改名
+    // `runThrowable`（javap 双平台实证：2024.3.7.1 有 run(Runnable)/run(ThrowableRunnable)；
+    // 2026.3 有 run(Runnable)/runThrowable(ThrowableRunnable)）。写成带类型实参的
+    // `run<RuntimeException> {}` 会让字节码引用 `run(ThrowableRunnable)`，在 2026.3 运行期
+    // 直接 `NoSuchMethodError` —— 被本函数的 catch 兜成「只打开文件、不落方法」的静默降级。
+    // 同仓同口径记载见 execute/DataSourceSelector.kt 的「重载选型（javap 双平台实证）」注记。
+    WriteIntentReadAction.run(Runnable { element.navigate(true) })
 }
 
 /** 解析不到时的轻通知（弹层不关）；单测模式经 [jumpNotFoundNoticeForTest] 捕获，不真发。 */
