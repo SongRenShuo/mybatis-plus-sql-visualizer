@@ -296,7 +296,10 @@ object AnnotationSqlPreviewService {
                     null
                 },
                 kind = kind,
-            )
+                // T-PreviewPerfAdviceWiring（UI-1202-01）：注解链此前不填 perfWarnings，面板「性能建议」
+                // 整行静默缺失（同一条 SQL 从 Wrapper 预览有、从这里没有）。收口到公共扩展：
+                // SELECT 判定 + 方言同源（本链已把 sourceDecision 的方言写进 renderedDialect）一次完成。
+            ).withPerfAdvice(project, anchor = method ?: sourceContext?.hostPsiFile, statement = null)
         } catch (e: XmlParseException) {
             nullResult(e.message ?: "SQL 解析失败。")
         } catch (e: XmlScriptException) {
