@@ -1,0 +1,159 @@
+# T-FrameJumpReadAction —— 逐帧跳转在 2026.3 读动作断言下「点了没反应」
+
+- 任务编号：T-FrameJumpReadAction
+- 立项时间：2026-12-02 08:50
+- 触发：用户 2026-12-02 08:48 报「上次修复的很多堆栈信息点击跳转都没有反应了」，日常 IDEA 2026.3 复现，附「调用栈 · scheduling-1」弹层截图（`invoke` / `selectOne` / `selectById` / `pollUser` 四帧可见）
+- 关联：T-StackFrameJumpAnchor（上一轮修复，`711b82911`）、T-StackHoverUi（弹层本体）
+- 报障版本：`MyBatis SQL Visualizer 2026.12.1-beta.2`（**已含上轮修复**），IDE `IntelliJ IDEA 2026.3 Build #IU-263.7307.200`，`JDK 25.0.4.1`
+
+---
+
+## 一、取证（用户 idea.log 原文，非推断）
+
+日志：`%LOCALAPPDATA%\JetBrains\IntelliJIdea2026.3\log\idea.log`
+
+| 读数 | 值 |
+|---|---|
+| `Read access is allowed from inside read-action only` 出现次数 | **78** |
+| `Plugin to blame: MyBatis SQL Visualizer version: 2026.12.1-beta.2` | **19** |
+| 栈里指向我们代码的行 | `FrameJumpAnchorKt.openFrameJump(FrameJumpAnchor.kt:314)` × **22** |
+
+异常头：
+
+```
+com.intellij.openapi.diagnostic.RuntimeExceptionWithAttachments: Read access is allowed from
+inside read-action only (see Application.runReadAction()); If you access or modify model on EDT
+consider wrapping your code in WriteIntentReadAction
+  at com.intellij.util.concurrency.ThreadingAssertions.createThreadAccessException(ThreadingAssertions.java:328)
+  ...
+  at com.intellij.ide.util.EditSourceUtil.canNavigate(EditSourceUtil.java:91)
+  at com.intellij.ide.util.EditSourceUtil.getDescriptor(EditSourceUtil.java:41)
+  at com.intellij.psi.impl.PsiElementBase.doNavigate(PsiElementBase.java:207)
+  at com.intellij.psi.impl.PsiElementBase.navigate(PsiElementBase.java:201)
+  at cn.song.mybatisplus.visualizer.ui.FrameJumpAnchorKt.openFrameJump(FrameJumpAnchor.kt:314)
+  at cn.song.mybatisplus.visualizer.ui.StackFrameHover.navigateTo(StackFrameHover.kt:350)
+  at cn.song.mybatisplus.visualizer.ui.StackFrameHover$buildContent$tree$1$2.mouseClicked(StackFrameHover.kt:259)
+```
+
+其中一条完整链暴露了断言触发点（编译类的方法导航要解析 source mirror）：
+
+```
+EditSourceUtil.canNavigate → ClsMethodImpl.getNavigationElement(ClsMethodImpl.java:293)
+  → ClsMethodImpl.getSourceMirrorMethod(ClsMethodImpl.java:267) → calcSourceMirrorMethod
+  → MethodSignatureUtil.areParametersErasureEqual → TypeConversionUtil.erasure
+  → PsiClassReferenceType.resolve → ClsJavaCodeReferenceElementImpl.resolveElement
+  → JavaPsiFacadeImpl.findClass   ← 需要读访问
+```
+
+## 二、根因
+
+**一句话**：`openFrameJump` 把 `PsiElement.navigate(true)` 直接放在 EDT 上裸调；2026.x 的 `navigate` 内部会做一次**懒解析**（编译类的 `getSourceMirrorMethod` 查找），这一步需要读访问，平台在 2026.x 用 `ThreadingAssertions` 硬断言拦下并抛 `RuntimeExceptionWithAttachments`；异常落在 Swing 鼠标回调里被吞掉 ⇒ **点了什么都不发生**。
+
+上一轮（`711b82911`）只把**类/方法解析**（`resolveFrameTarget`）包在 `ReadAction.compute` 里，**没有覆盖 `navigate()` 自身的那次解析**——这是漏点：
+
+```kotlin
+is FrameAnchor.AtMethod -> (target.psiMethod ?: target.psiClass)?.navigate(true)   // ← :314，无读动作
+is FrameAnchor.AtClass  -> target.psiClass?.navigate(true)                          // ← 同病
+```
+
+### 为什么只坏「很多」而不是「全部」
+
+| 分支 | 是否做 PSI 解析 | 2026.3 表现 |
+|---|---|---|
+| `AtLine`（源码 + 行号落在方法区间）→ `OpenFileDescriptor(...).navigate(true)` | 否 | **仍可用**（`pollUser:40` 这类正常） |
+| `AtMethod`（库类帧 / 无行号帧 / 越界帧）→ `psiMethod.navigate` | **是** | 抛断言 ⇒ 无反应 |
+| `AtClass`（方法没找到）→ `psiClass.navigate` | **是** | 同上 |
+
+用户看到的就是：`pollUser` 能跳，`invoke` / `selectOne` / `selectById` 这类全哑——与截图四帧的分档完全吻合。
+
+### 为什么上一轮沙盒验收没抓到（本轮最重要的教训）
+
+沙盒是 `-PgifRobotServer=true` 的**默认开发态 = 平台 2024.3.7.1**，该平台**没有**这条线程断言，所以四帧全中、日志干净。**验收环境（2024.3.7.1）≠ 报障环境（2026.3）**——跨平台的线程/读动作断言在新平台才生效，旧沙盒结构性地测不出来。这条必须进 `docs/LESSONS.md`（见 §六 S5）。
+
+## 三、方案
+
+### S1 导航统一出口 + 写意图读动作（主修）
+
+在 `ui/FrameJumpAnchor.kt` 新增唯一出口，`AtMethod` / `AtClass` 以及 `AtLine` 的 `psiClass` 兜底全部改走它：
+
+```kotlin
+/** 唯一导航出口（2026.x：navigate 内部会解析 source mirror，必须在写意图读动作内）。 */
+private fun navigatePsiUnderWriteIntent(element: PsiElement?) {
+    if (element == null) return
+    WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }
+}
+```
+
+选 `WriteIntentReadAction` 而不是 `ReadAction` 的依据有两条，都是硬证据：
+1. 平台报错原文直接点名 —— `consider wrapping your code in WriteIntentReadAction`；
+2. 本仓既有先例同口径 —— `execute/DataSourceSelector.kt` / `DataSourceSelectorConsole.kt` 在 EDT 上 attach 控制台（同为「导航/挂载编辑器」性质）就用 `WriteIntentReadAction.compute`，注释写明「既非 plain ReadAction」。
+   API 存在性已核（2024.3.7.1 的 `util-8.jar`）：`WriteIntentReadAction.run(ThrowableRunnable)` / `run(Runnable)` / `compute(Computable)` 四个入口齐全，编译期可用。
+
+### S2 「绝不静默」兜底（防复发成哑巴）
+
+`navigate` 是异步打开编辑器，失败没有返回值可判；因此把整个 `openFrameJump` 包一层：
+
+```kotlin
+try { ...原逻辑... }
+catch (t: Throwable) {
+    LOG.warn("[stack-jump] navigate failed, fallback to open file: ${plan.target.label}", t)
+    val vf = plan.target.virtualFile
+    if (vf != null) runCatching { OpenFileDescriptor(proj, vf).navigate(true) }
+}
+```
+
+原则：**任何导航异常至少要打开文件**，并在 debug 读数里留 `reason=NAV_FALLBACK`。上一轮的「不制造已跳转假象」针对的是「解析不到」，不适用于「解析到了但导航炸了」——后者必须留痕。
+
+### S3 静态守卫（把这次漏点钉住）
+
+新增 `src/test/kotlin/.../ui/FrameJumpNavigateGuardTest.kt`（源码扫描，同 `PluginXmlStructureGuardTest` / `BundleParityGuardTest` 风格）：
+
+- `ui/FrameJumpAnchor.kt` 里 `.navigate(` 的出现**只允许在 `navigatePsiUnderWriteIntent` 函数体内**（用函数切片断言，出现次数与位置双查）；
+- 该函数体必须含 `WriteIntentReadAction`；
+- 反向：把函数体里的 `WriteIntentReadAction.run` 摘成裸调用 → 守卫必红。
+
+### S4 验证环境必须换到 2026.x
+
+本轮**不能再用 2024.3.7.1 沙盒做终判**。两条路，建议都走：
+
+1. `./gradlew runIde -PgifRecord=true -PgifRobotServer=true --args=<demo>`（平台 **2026.2.1**，沙盒 `MPSV-GifFresh`）——先在 `idea.log` 里**确认该断言能复现**（关键：不复现就只能靠用户 2026.3 终判，此时不得声称「沙盒已验证」）；
+2. 用户 2026.3 真机复验（唯一权威判据）。
+
+### S5 账
+
+- `CHANGELOG.md` `[Unreleased]` 一条（用户可感修复，带哈希）；
+- 计划册 §八 实施记录 + 索引状态；
+- **`docs/LESSONS.md` 新增 L132**（标题拟：「验收沙盒的平台版本必须与报障平台同代；跨版本的线程断言测不出来」），证据引本轮日志读数与「2024.3.7.1 四帧全中 / 2026.3 帧帧抛断言」的对照。
+
+## 四、待验证前提（实施前先证伪）
+
+- **P-1**：`WriteIntentReadAction.run { element.navigate(true) }` 在 2026.x 上能解掉断言且真正打开编辑器（导航内部 attach 编辑器属写意图路径）。若仍抛，改为「先 `WriteIntentReadAction.compute { element.navigationElement }` 取导航元素，再在 EDT 上对导航元素 `navigate`」（二次解析命中 `PsiDependentCache`，不会再走断言路径）。
+- **P-2**：`AtLine` 的 `OpenFileDescriptor(...).navigate(true)` 不需要读动作（现状可用，本轮不动它；若 P-1 的包裹方式证明无害，可一并收进同一出口求一致）。
+- **P-3**：2026.2.1 沙盒是否已具备该断言——决定本轮能否沙盒闭环，见 S4。
+- **P-4**：兜底 `OpenFileDescriptor(proj, vf)` 对 jar 内 `.class` 的落点（打开反编译视图首页），作为「最低限度有反应」可接受。
+
+## 五、验收判据
+
+1. **2026.3 真机（唯一权威）**：四帧全部有反应且落点与上轮一致 —— `invoke:425`→`SqlSessionInterceptor.invoke`、`selectOne:160`→`selectOne`、`selectById`→`BaseMapper.selectById`、`pollUser:40`→源码第 40 行。
+2. **日志清零**：操作同一批帧后，`idea.log` 不再出现 `Read access is allowed from inside read-action only`，且不再有 `Plugin to blame: MyBatis SQL Visualizer`。
+3. **静态守卫**：`FrameJumpNavigateGuardTest` 绿；反向（摘掉写意图读动作）必红。
+4. **不回归**：定向 4 类 49 例仍 0 失败；`StackFrameHoverClickTest` 的「不得产出带行号跳转」断言仍绿。
+5. **诚实口径**：若 P-3 证伪（2026.2.1 不复现该断言），计划册与结论里必须写「沙盒未能复现，终判来自用户 2026.3 真机」，不得以 2024.3.7.1 的绿读数充当验证。
+
+## 六、不做 / 边界
+
+- 不改 digest 契约（agent 侧零改动）。
+- 不动日志面板的「位置」跳转链（`LogEntryJumpOps` / `EntryJumpResolver`）——它走 `OpenFileDescriptor`，不受本缺陷影响。
+- 不把「解析不到」的轻通知改成兜底打开（那是另一语义：类都没解析到，没有文件可开）。
+- 不为绕过平台断言而引入 `invokeLater` 包装（把异常推迟到另一事件，反而更难取证）。
+
+## 七、实施记录（待填）
+
+## 八、附：取证复现步骤
+
+```bash
+LOG=%LOCALAPPDATA%/JetBrains/IntelliJIdea2026.3/log/idea.log
+grep -c "Read access is allowed from inside read-action only" "$LOG"          # 78
+grep -c "Plugin to blame: MyBatis SQL Visualizer" "$LOG"                      # 19
+grep -oE "FrameJumpAnchorKt\.[a-zA-Z]+\(FrameJumpAnchor.kt:[0-9]+\)" "$LOG" | sort | uniq -c   # 22 × openFrameJump:314
+```
