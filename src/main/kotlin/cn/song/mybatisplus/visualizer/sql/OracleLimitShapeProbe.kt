@@ -150,6 +150,8 @@ object OracleLimitShapeProbe {
                 else -> ReadAction.compute<OracleLimitShape, Throwable> { probe(project) }
             }
         } catch (t: Throwable) {
+            // BannedApi 口径：fatal（OOM / 类加载失败等）必须重抛，不得吞成「形态未知」
+            if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw t
             OracleLimitShape.UNKNOWN
         }
         slot = Slot(WeakReference(project), stamp, now, shape)
