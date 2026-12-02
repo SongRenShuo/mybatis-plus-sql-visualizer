@@ -217,3 +217,37 @@ jar 轨读数非空绿：日志含 `[MatrixJar] fixture=F:\code\Java\Gitee\SongR
 - CI（`push-test.yml`）不 clone demo 仓 ⇒ jar 轨三格在 CI 上按仓内惯例「显式绿跳」（println 落盘、skipped 计 0），E1/E3 的覆盖结论以本地实跑为准（6.3 的读数即本地跑）；
 - 真机 GUI 验收（客户工程挂载预览面板看表名与列）未做——本批只到解析侧与预览结果对象；
 - 分支未合流：`t-jar-extends` 基于 `21928d8cf`，落后 `master`（`d0019158e`）若干提交，合流时需按常规 rebase/merge。
+
+### 6.8 真机 GUI 验收（2026-12-02，沙盒 `build/MPSV-INHERIT` / IU-2024.3.7.1）
+
+**语料**：demo 仓 `jpa-jar-model-demo/.../WmsInventoryInheritedQueryService.java` 的 `findByBoxNo`
+（HQL `from WmsInventory inv where inv.boxNo = :boxNo and inv.qty.baseQty > 0 order by inv.id`；
+`WmsInventory` 是 jar 里的空壳子类，`@Entity`/`@Table(name="WMS_INVENTORY")`/`@Id`/字段全在 jar 里的父类
+`WmsInventoryBaseEntity`）。
+
+**真机产物**（预览面板「复制 SQL」原文）：
+
+```sql
+SELECT
+    inv.id,
+    inv.box_no,
+    inv.qty_base_qty
+FROM WMS_INVENTORY inv
+WHERE inv.box_no = ?
+    AND inv.qty_base_qty > 0
+ORDER BY inv.id
+LIMIT 10
+```
+
+判别点逐条：
+- **表名 `WMS_INVENTORY`** ← 父类 `@Table`（修前按子类名推断成 `wms_inventory`，即客户观感「extends 没识别」）；
+- **`inv.id` 主键列**在列清单里 ← 父类 `@Id` 沿链读；
+- **`inv.box_no`** ← 父类普通 `@Column`；
+- **`inv.qty_base_qty`** ← 父类 `@Embedded` 展平 + component-path 段前缀（本工程配了 component-path）；
+- `LIMIT 10` ← 同批 `T-CustomDaoPageArgs` 的分页实参（顺带验证）。
+
+同一份语料换方言到 Oracle 后再验一次（见 `T-OracleLimitShape` §7.4），一次覆盖「继承表名 / 父类嵌入展平 / 分页形态」三件事。
+
+**证据**：`build/MPSV-INHERIT-shots/`（`img05-preview.png.png`、`preview-sql.txt`；沙盒容器已回收，证据帧保留）。
+
+**结论**：真机闭环通过（证据级别＝真机 GUI 实测）。

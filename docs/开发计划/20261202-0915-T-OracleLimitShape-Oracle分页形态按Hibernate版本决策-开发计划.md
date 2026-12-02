@@ -374,3 +374,35 @@
 故判据跟到新入口 `appendOrWrapLimit`（只存在于 `Dialect` 上、尾段分支就是 `renderLimit(limit)`、
 包装分支也只读该实例形态，等价），捕获关系本身仍由紧邻的 `DialectRegistry.effective(project, sourceFile)`
 断言独立钉住。
+
+### 7.4 真机 GUI 验收（2026-12-02，沙盒 `build/MPSV-INHERIT`，方言强制 Oracle）
+
+工程 `mybatis-plus-sql-visualizer-demo`，`.idea/mp-sql-visualizer-project.xml` 置
+`useProjectSettings=true` / `dialectAuto=false` / `dialect=Oracle`；面板角标读数
+「**方言: Oracle（手动指定）  表: WMS_INVENTORY**」。语料同上（`WmsInventoryInheritedQueryService.findByBoxNo`）。
+
+**真机产物**：
+
+```sql
+SELECT
+    *
+FROM (
+    SELECT
+        inv.id, inv.box_no, inv.qty_base_qty
+    FROM WMS_INVENTORY inv
+    WHERE inv.box_no = ?
+        AND inv.qty_base_qty > 0
+    ORDER BY inv.id
+)
+WHERE ROWNUM <= 10
+```
+
+判别点：
+- **`WHERE ROWNUM <= 10` 单层包装** ← 工程依赖 `hibernate-core 5.6.4`（探测档 ① 命中 H5）⇒ 走 ROWNUM，**不是** `FETCH FIRST`；
+- 内层 SELECT/WHERE/ORDER BY 与 H2 档逐字一致（继承修复与分页实参在包装形态下同样生效）；
+- 真机 `LimitHandler` 是 `rownum <= ?` 绑定参数，预览内联 `<= 10`——**这个差异 §7.3.3 已登记**，此处不重复；
+- 面板**信息级横幅（ℹ）**：本帧未截到横幅区域，**状态＝未确认**（不写成已确认）。
+
+**证据**：用户 2026-12-02 12:44 截图（预览面板全文）；证据帧目录 `build/MPSV-INHERIT-shots/`。
+
+**结论**：形态决策真机闭环通过（证据级别＝真机 GUI 实测）；横幅呈现级别＝未确认。

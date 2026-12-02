@@ -1953,3 +1953,25 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **证据**：2026-12-02 10:51 用户沙盒复验「跳转正常但 IDE 报错」。日志 `Slow operations are prohibited on EDT` + `Plugin to blame: MyBatis SQL Visualizer`，栈顶 `FileBasedIndexImpl.ensureUpToDate ← StubTreeLoaderImpl.readFromVFile ← PsiJavaFileBaseImpl.getClasses ← ClsClassImpl.getSourceMirrorClass ← ClsMethodImpl.getNavigationElement ← EditSourceUtil.canNavigate ← PsiElementBase.navigate ← navigatePsiUnderWriteIntent`。上一轮已把**我们自己的** `findClass` 挪进后台读动作，但 `navigate()` 内部还会取一次 `getNavigationElement()`——对 jar 内 `.class` 要加载源码文件 stub、访问索引，这一步不受我们的后台化影响。
 **正例**：凡是「后台解析 + 回 EDT 执行」的改造，要问一句「回 EDT 调的那个平台 API 自己会不会再解析/查索引」。会的话就在后台把它需要的结果**预热**（本例 `navigationElement`，走 `PsiDependentCache`：后台取一次即缓存，EDT 命中缓存不碰索引），并把预热点写进静态守卫——否则现象是「功能对了，但 IDE 一直报错、锅记在我们插件头上」。
 **Seen 1×（2026-12-02）**——与 L132/L133 同族：L132 管沙盒平台不同代、L133 管重载改名，本条管「平台 API 内部还有一跳我们看不见的解析」。
+
+### L135 进程被杀会把「反向注入」留在盘上：盘上的红不是缺陷，是未还原的验证态
+
+**执行者**：人工评审（收工前 `grep -rn "REVERSE-\|if (true) return" src/main` 必须零命中；反向注入一律带 `// REVERSE-N` 标记并在同一条命令里成对还原）
+**证据**：2026-12-02 11:00 应用重启杀掉子代理，`OracleLimitShapeProbe.resolve` 里残留 `if (true) return OracleLimitShape.UNKNOWN // REVERSE-2`——反向验证 ② 的注入本身。复跑时表现为 **8 条红**（FETCH 档回落、探测档 `expected:<H5> but was:<null>`），差点被当成新缺陷去改实现；逐条比对失败消息特征后才认出是同一注入的特征签名。摘掉该行即 23/0。
+**正例**：看到「一组红同时出现在互不相关的断言上、且都是『该生效的没生效』形态」时，先 grep 注入标记，再怀疑产品。
+**反例**：把「红」直接当缺陷、按失败消息去改实现——那会把验证探针当成 bug 修，越修越远。
+**Seen 1×（2026-12-02）**
+
+### L136 `gradle --tests` 只认类名，不认文件名：按 `.kt` 文件名写会静默匹配零个类
+
+**执行者**：`MechanismReplacementParallelSweepGuardTest` 同族纪律 + 人工评审（写 `--tests` 前先 `grep -h "^class " <file>` 核真实类名）
+**证据**：2026-12-02 收口轮，`WriteLimitD305Test.kt` 里实际声明的是 `UpdateLimitGeneratorD305Test` / `UpdateTailLimitWrapperD305Test` / `UpdateLimitImpactD305Test` / `MdsWriteLimitD305Test` 四个类。按文件名写 `--tests "…WriteLimitD305Test"` 时**不报错**（其它 include 命中就不算失败），该族四条用例根本没跑——而 D305 族正好覆盖本轮改过的 UPDATE/DELETE 尾段，差点漏成真空档。
+**正例**：`--tests` 一律按 `class` 声明名写；多类同文件时逐条列全，或跑完核对 `build/test-results/test/*.xml` 的类数是否等于预期。
+**Seen 1×（2026-12-02）**
+
+### L137 冷工作树跑 Heavy 平台用例：要么卡索引、要么卡 `prepareTestSandbox` 拷 jar
+
+**执行者**：人工评审（Heavy 桶一律在主仓跑；工作树只跑 Light 桶）
+**证据**：2026-12-02 同一天踩到两种形态——① `.worktrees/` 里 `waitUntilIndexesAreReady` 空转 14 分钟无进展（两次）；② `prepareTestSandbox` 拷 `database-lab/vendor/drivers/panweidb-jdbc-2.0.0.jar` 失败，随后测试 JVM 异常退出（`EXIT=127`）。同一批用例在主仓 1m58s 跑完（26 例 / skipped 0）。
+**正例**：Heavy 验证＝把改动临时拷进主仓跑、跑完立刻还原（`git checkout -- <paths>` + 删新增目录），并留 `git status` 干净的证据。
+**Seen 1×（2026-12-02）**
