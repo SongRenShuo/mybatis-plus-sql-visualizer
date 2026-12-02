@@ -1,15 +1,18 @@
 package cn.song.mybatisplus.visualizer.ui
 
+import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.pom.Navigatable
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiDocumentManager
@@ -293,7 +296,15 @@ internal fun planFrameJump(
     return plan
 }
 
-/** 执行落点：行档走 [OpenFileDescriptor]，方法/类档走 PSI 导航（反编译视图同样生效）。 */
+/**
+ * 执行落点：行档走 [OpenFileDescriptor]，方法/类档走 PSI 导航（反编译视图同样生效）。
+ *
+ * T-FrameJumpReadAction S2「绝不静默」：`navigate` 是**异步**打开编辑器，失败没有返回值可判——
+ * 异常落进 Swing 鼠标回调就被平台吞掉，用户侧观感就是「点了没反应」。因此整个执行段包一层
+ * [Throwable]：任何导航异常至少要**打开文件**（jar 内 `.class` 打开反编译首页也算「有反应」），
+ * 并留一条 `reason=NAV_FALLBACK` 读数。注意这与「解析不到」是两个语义——后者在
+ * [planFrameJump] 里已发轻通知且**不**制造已跳转假象（没有文件可开）。
+ */
 internal fun openFrameJump(
     project: Project?,
     plan: FrameJumpPlan,
@@ -304,17 +315,63 @@ internal fun openFrameJump(
         return
     }
     val proj = project ?: return
+    try {
+        executeFrameJump(proj, plan)
+    } catch (t: Throwable) {
+        // fatal 透传（T-FatalPassthrough）：导航失败属可降级面，但 OOM / 类加载失败不能被吞成一行 warn
+        if (FatalErrors.isFatal(t)) throw t
+        LOG.warn("[stack-jump] navigate failed, fallback to open file: ${plan.target.label}", t)
+        logFrameJumpFallback(plan)
+        plan.target.virtualFile?.let { vf -> runCatching { OpenFileDescriptor(proj, vf).navigate(true) } }
+    }
+}
+
+/** 落点执行本体：唯一出口是 [navigatePsiUnderWriteIntent]，行档的 [OpenFileDescriptor] 保持原样。 */
+private fun executeFrameJump(proj: Project, plan: FrameJumpPlan) {
     val target = plan.target
     when (val anchor = plan.anchor) {
         is FrameAnchor.AtLine -> {
             val vf = target.virtualFile
             if (vf != null) OpenFileDescriptor(proj, vf, anchor.line0, 0).navigate(true)
-            else target.psiClass?.navigate(true)
+            else navigatePsiUnderWriteIntent(target.psiClass)
         }
-        is FrameAnchor.AtMethod -> (target.psiMethod ?: target.psiClass)?.navigate(true)
-        is FrameAnchor.AtClass -> target.psiClass?.navigate(true)
+        is FrameAnchor.AtMethod -> {
+            // 分开写而不是 `psiMethod ?: psiClass`：两者都是 Navigatable 子接口，但 elvis 的
+            // 公共父类型只会落到 PsiElement（它不继承 Navigatable），编译期解不出 navigate
+            val method = target.psiMethod
+            if (method != null) navigatePsiUnderWriteIntent(method) else navigatePsiUnderWriteIntent(target.psiClass)
+        }
+        is FrameAnchor.AtClass -> navigatePsiUnderWriteIntent(target.psiClass)
         is FrameAnchor.Unresolved -> Unit
     }
+}
+
+/**
+ * PSI 导航的**唯一出口**（T-FrameJumpReadAction S1）：必须在**写意图读动作**内调 `navigate`。
+ *
+ * 2026.x 的 `Navigatable.navigate(true)`（`PsiClass` / `PsiMethod` 都实现它）内部会做一次
+ * source-mirror **懒解析**（`ClsMethodImpl.getNavigationElement` → `getSourceMirrorMethod` →
+ * erasure → resolve → `JavaPsiFacade.findClass`），这一步需要读访问；平台在 2026.x 用
+ * `ThreadingAssertions` 硬断言拦下并抛
+ * `RuntimeExceptionWithAttachments: Read access is allowed from inside read-action only`
+ * （用户 2026.3 `idea.log` 78 次，栈直指本文件 :314）。上一轮修复只把**类/方法解析**
+ * （[resolveFrameTarget]）包进 [ReadAction]，没有覆盖 `navigate` 自身那次解析——这是漏点。
+ *
+ * 参数类型取 [Navigatable] 而非 `PsiElement`：`PsiElement` 接口**不继承** `Navigatable`
+ * （2024.3.7.1 `app.jar` javap 实证：`PsiElement extends UserDataHolder, Iconable`），
+ * 只有 `PsiClass` / `PsiMethod` 这些子接口各自实现它——写成 `PsiElement` 会在编译期
+ * `Unresolved reference 'navigate'`。
+ *
+ * 选 `WriteIntentReadAction` 而非 `ReadAction` 的依据两条，都是硬证据：① 平台报错原文直接点名
+ * `consider wrapping your code in WriteIntentReadAction`；② 本仓同性质先例同口径
+ * （`execute/DataSourceSelector.kt` / `DataSourceSelectorConsole.kt` 在 EDT 上 attach 编辑器，
+ * 注释写明「既非 plain ReadAction」）。重载选 `run(ThrowableRunnable)`（243~262 交集）：
+ * `compute(ThrowableComputable)` 在 262 已改名 `computeThrowable`，编译期引用会在新平台运行时
+ * `NoSuchMethodError`（见 `DataSourceSelector` 的重载选型注记）。
+ */
+private fun navigatePsiUnderWriteIntent(element: Navigatable?) {
+    if (element == null) return
+    WriteIntentReadAction.run<RuntimeException> { element.navigate(true) }
 }
 
 /** 解析不到时的轻通知（弹层不关）；单测模式经 [jumpNotFoundNoticeForTest] 捕获，不真发。 */
@@ -346,11 +403,26 @@ private const val NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.previe
 /** debug 读数（真机复验与同类报障取证复用）：`[stack-jump] frame=… -> target=… line0=… reason=…`。 */
 internal fun logFrameJump(plan: FrameJumpPlan) {
     if (!LOG.isDebugEnabled) return
-    val frame = plan.frame
-    LOG.debug(
-        "[stack-jump] frame=${frame.fqcn}#${frame.method}:${frame.line} -> " +
-            "target=${plan.target.label} line0=${plan.line0} reason=${plan.anchor.reason}",
-    )
+    LOG.debug(jumpReadout(plan, plan.anchor.reason.name))
 }
+
+/**
+ * 兜底读数（S2）：`reason=NAV_FALLBACK` 沿用 `[stack-jump]` 同一格式，但走 **warn** 级——
+ * 导航失败本身就是需要取证的异常路径，而 debug 级读数在默认配置下不进 `idea.log`，
+ * 用户真机复验时根本查不到。
+ */
+private fun logFrameJumpFallback(plan: FrameJumpPlan) {
+    LOG.warn(jumpReadout(plan, NAV_FALLBACK_REASON))
+}
+
+/** 读数行本体（[logFrameJump] 与 [logFrameJumpFallback] 共用，避免两处格式漂移）。 */
+private fun jumpReadout(plan: FrameJumpPlan, reason: String): String {
+    val frame = plan.frame
+    return "[stack-jump] frame=${frame.fqcn}#${frame.method}:${frame.line} -> " +
+        "target=${plan.target.label} line0=${plan.line0} reason=$reason"
+}
+
+/** 导航炸了、已退回「只打开文件」的读数档位（与 [JumpReason] 四档并列，仅出现在读数里）。 */
+private const val NAV_FALLBACK_REASON = "NAV_FALLBACK"
 
 private val LOG = Logger.getInstance("cn.song.mybatisplus.visualizer.ui.FrameJumpAnchor")

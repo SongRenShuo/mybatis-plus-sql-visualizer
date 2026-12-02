@@ -1113,6 +1113,17 @@ class GuardSelfTestCoverageMetaGuardTest {
                 "断言直接内联在 @Test；repoRoot/stripComments/stripStrings/mainSources/stripXmlComments 为夹具",
             ),
             GuardEntry(
+                "ui/FrameJumpNavigateGuardTest.kt",
+                emptyList(),
+                "T-FrameJumpReadAction 守卫（2026-12-02）：ui/FrameJumpAnchor.kt 的 PSI 导航必须走" +
+                    "navigatePsiUnderWriteIntent（内部 WriteIntentReadAction.run）——裸调 navigate 在 2026.x " +
+                    "会抛「Read access is allowed from inside read-action only」，异常被 Swing 回调吞掉 ⇒ " +
+                    "逐帧跳转点了没反应（用户 2026.3 idea.log 78 次、栈直指 openFrameJump:314）。" +
+                    "断言直接内联在 @Test；targetSource/navigateCallOffsets/functionBodyRange/" +
+                    "openFileDescriptorReceiverStart 为夹具（均非 Boolean 谓词、非违规点集合形态），" +
+                    "自证=合成裸调 navigate 必被抓 / OpenFileDescriptor 形态不误报 / 出口缺 WIRA 可判别",
+            ),
+            GuardEntry(
                 "config/PluginXmlStructureGuardTest.kt",
                 listOf(
                     // 独立复核㉗：这三个此前完全不进登记面（该类以空 decisionFns 登记）。它们被下面的
