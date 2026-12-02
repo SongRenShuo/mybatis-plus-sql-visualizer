@@ -2,10 +2,10 @@ package cn.song.mybatisplus.visualizer.ui.standalone
 
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
-import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
 import cn.song.mybatisplus.visualizer.ui.IbatisXmlPreviewService
 import cn.song.mybatisplus.visualizer.ui.XmlPreviewService
+import cn.song.mybatisplus.visualizer.ui.withPerfAdvice
 import com.intellij.openapi.util.registry.Registry
 
 /**
@@ -273,14 +273,19 @@ object StandaloneSqlSourceResolver {
      * 性能建议渲染面直接消费——与 ORM 消费路径（SqlPreviewServiceEnhancements F-2）同一
      * 渲染面、同一规则引擎，**无双报**（面板只渲染 result 携带的一份）。
      *
-     * 分析是纯文本函数（[SqlPerfAnalyzer] 自带 LRU 缓存），方言取默认推断；失败静默返回
-     * 原载荷——体检是增强面，绝不影响识别主链。
+     * T-PreviewPerfAdviceWiring（UI-1202-01）：判定（SELECT 闸 + 空建议不占位）改走公共扩展
+     * [cn.song.mybatisplus.visualizer.ui.withPerfAdvice]，与 ORM/注解/XML/pages 四条链同一份口径，
+     * 避免「各链各写一份 SELECT 判定」再漂移。
+     *
+     * **方言仍是「无上下文」**（扩展的 `dialectOf` 显式返回 null）：裸 SQL 链没有项目也没有数据源，
+     * 贴进来的可能是任何方言——用全局兜底（MySQL）去判会把 PostgreSQL 的 `"列"` 引用误报成
+     * MySQL 引号错配。方言感知规则因此在裸链上自动不判，与接线前逐字一致。
      */
     private fun withPerfCheck(result: PreviewResult): PreviewResult {
         if (!perfCheckEnabledProvider()) return result
-        if (result.sql.isBlank()) return result
-        val warnings = runCatching { SqlPerfAnalyzer.analyze(result.sql) }.getOrNull() ?: return result
-        return result.copy(perfWarnings = warnings)
+        return runCatching {
+            result.withPerfAdvice(project = null, selectOnly = false, dialectOf = { _, _, _ -> null })
+        }.getOrDefault(result)
     }
 
     /**

@@ -215,7 +215,10 @@ object PagesXmlPreviewService {
             xmlModel = null,
             previewModel = null,
             pagesColumns = statement.columns.ifEmpty { null },
-        )
+            // T-PreviewPerfAdviceWiring（UI-1202-01）：pages 链此前不填 perfWarnings，面板「性能建议」
+            // 整行静默缺失。收口到公共扩展：只对 SELECT 分析（`<select>` 的 datasource 主体），
+            // 方言走结果自带值 → 项目决策链（与面板同源）。
+        ).withPerfAdvice(project)
     }
 
     /** 实体类推断：全限定名 → PSI findClass → EntityResolver → SqlCompletionContext。 */

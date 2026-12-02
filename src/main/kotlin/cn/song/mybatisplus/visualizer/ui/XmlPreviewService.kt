@@ -183,7 +183,9 @@ object XmlPreviewService {
             namespace = ref.first,
             statementId = ref.second,
             kind = ref.third,
-        )
+            // T-PreviewPerfAdviceWiring（UI-1202-01）：XML 链此前不填 perfWarnings，面板「性能建议」整行
+            // 静默缺失。收口到公共扩展——方言取本链已写入的 renderedDialect（与面板同源），只有 SELECT 分析。
+        ).withPerfAdvice(project, anchor = sourceContext?.hostPsiFile)
         // T-StartupReadLockFreeze §14.8：M2 已转后台 —— 带上等待 key，面板在解析落地后重算刷新。
         // 重算闭包与新结果都走同一入口；重算时缓存已热，`resolveCachedOnly` 直接命中，不会再转后台
         //（因此不会自激循环；万一仍未命中，新结果会再带一次 key，属于「再等一轮」而非空转）。

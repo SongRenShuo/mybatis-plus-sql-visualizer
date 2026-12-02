@@ -361,7 +361,7 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         originScopeKey = cn.song.mybatisplus.visualizer.psi.PreviewOriginScope.of(method, project),
         degradations = degradations + tableDegradations,
-    )
+    ).withPerfAdvice(project, anchor = method, statement = statement, dialectOf = { _, _, _ -> dialect })
 }
 
 /**
@@ -372,6 +372,125 @@ internal fun mergeWarning(base: String?, extra: List<String>): String? =
     (listOfNotNull(base?.takeIf { it.isNotBlank() }) + extra.filter { it.isNotBlank() })
         .takeIf { it.isNotEmpty() }
         ?.joinToString("\n")
+
+/**
+ * F-2 / T-PreviewPerfAdviceWiring（UI-1202-01）：性能建议的**单点事实源**。
+ *
+ * 面板只按字段渲染（`result.perfWarnings == null` ⇒ 整行不出现，不占高、不给提示），所以「性能建议」
+ * 必须是**预览结果的公共属性**，不能只在某条链上顺手补。此前它被当成 Wrapper 预览的附加物：注解 SQL /
+ * XML / maintainPage 三条文本链各自拼 [PreviewResult] 时谁也没传该字段，同一条 SQL 换个预览入口就静默
+ * 少一行（D272 真机证据：Oracle 档 + 1001 项 IN，注解预览无建议、Wrapper 预览有）。
+ *
+ * 判定口径（各链共用，禁止各写一份）：
+ *  - **方言与面板同源**：结果自带的渲染方言（面板 `withResolvedDialect` 的 `capturedDialect`；
+ *    模型载体的 `previewModel.dialect` / `batchModel.dialect` 同义）优先，缺席时才走
+ *    [DialectRegistry.decision] 那条既有证据链（数据源 → 项目配置/依赖 → SQL 语法特征 → 平台设置）。
+ *    不在这里另立一套判断——否则会出现「面板写 Oracle、分析按 MySQL」的二义：1001 项 IN 在 MySQL 下
+ *    不报，用户就以为 Oracle 也安全（D272 的风险项）；
+ *  - `ifEmpty { null }`：空建议不占位，与接线前逐字同口径；
+ *  - 分析本身复用 [SqlPerfAnalyzer]（自带 LRU 缓存：同 SQL + 同方言 + 同 ANSI_QUOTES 三态只算一次）。
+ *
+ * @param project 方言决策与绑定数据源探测用项目（null = 无项目上下文，仍可分析，方言按全局证据）
+ * @param anchor 锚点 PSI（宿主方法 / 标签 / 文件），仅用于方言决策链取来源文件与模块；可为 null
+ * @param statement 已知语句模型（Wrapper/JPA 链透传）；null 时回退 [PreviewResult.previewModel] 的语句，
+ *                  两者都没有才按 SQL 首关键字判 SELECT
+ * @param selectOnly 是否只在**能判出 SELECT** 时分析。默认 true = ORM/注解/XML/pages 链的既有边界
+ *                  （UPDATE / DELETE / INSERT 不跑性能建议——它们在各自链上另有 BlockAttack 警示，
+ *                  再来一份性能建议是双报）；裸 SQL 粘贴链传 false 保持「行为不变」（见 [dialectOf]）
+ * @param dialectOf 方言解析：返回 null = 本次无方言上下文（方言感知规则自动不判）。默认与面板同源；
+ *                  裸 SQL 链显式传 null
+ */
+internal fun PreviewResult.withPerfAdvice(
+    project: Project?,
+    anchor: PsiElement? = null,
+    statement: SqlStatement? = null,
+    selectOnly: Boolean = true,
+    dialectOf: (PreviewResult, Project?, PsiElement?) -> Dialect? = ::perfAdviceDialect,
+): PreviewResult {
+    if (sql.isBlank()) return this
+    if (selectOnly) {
+        val known = statement ?: previewModel?.statement
+        if (known != null) {
+            if (known !is SelectStatement) return this
+        } else if (!startsWithSelectKeyword(sql)) {
+            return this
+        }
+    }
+    val warnings = SqlPerfAnalyzer.analyze(sql, dialectOf(this, project, anchor), boundAnsiQuotesOrNull(project))
+    return copy(perfWarnings = warnings.ifEmpty { null })
+}
+
+/** 结果自带方言优先；缺席时走 [DialectRegistry.decision] 同一条证据链（与面板的 `withResolvedDialect` 同源）。 */
+private fun perfAdviceDialect(result: PreviewResult, project: Project?, anchor: PsiElement?): Dialect {
+    result.effectiveDialect?.let { return it }
+    val name = DialectRegistry.decision(
+        project = project,
+        sourceFile = anchor?.containingFile?.virtualFile,
+        sqlPsiFile = anchor?.containingFile,
+        sqlText = result.sql,
+    ).dialectName
+    return DialectRegistry.byName(name)
+}
+
+/**
+ * 文本链的 SELECT 判定：剥掉前导空白与注释后取首个关键字，**只认 `SELECT`**。
+ *
+ * 刻意不解析 SQL（JSqlParser 在 [SqlPerfAnalyzer] 里还会再解析一次，这里不该付两遍代价），也刻意不
+ * 猜形态：`WITH … SELECT`、`(SELECT …) UNION …` 这类首关键字不是 `SELECT` 的写法判不出就不分析——
+ * 漏一条建议比把 UPDATE 当 SELECT 报（假建议）更容易被用户接受；Wrapper/JPA 链有语句模型走模型判据，
+ * 不受此限。
+ */
+private fun startsWithSelectKeyword(sql: String): Boolean {
+    var i = 0
+    val n = sql.length
+    while (i < n) {
+        val c = sql[i]
+        when {
+            c.isWhitespace() -> i++
+            c == '-' && i + 1 < n && sql[i + 1] == '-' -> {
+                while (i < n && sql[i] != '\n') i++
+            }
+            c == '/' && i + 1 < n && sql[i + 1] == '*' -> {
+                i += 2
+                while (i + 1 < n && !(sql[i] == '*' && sql[i + 1] == '/')) i++
+                i = if (i + 1 < n) i + 2 else n
+            }
+            else -> {
+                val start = i
+                while (i < n && sql[i].isLetter()) i++
+                return i - start == "SELECT".length &&
+                    sql.regionMatches(start, "SELECT", 0, "SELECT".length, ignoreCase = true)
+            }
+        }
+    }
+    return false
+}
+
+/**
+ * T-DialectQuoteWarn §十二：绑定数据源是否**已声明** `sql_mode` 含 `ANSI_QUOTES`（三态：
+ * `true`/`false`/`null`＝未知）。性能分析的三态参数与面板指示行同源，见 [SqlPerfAnalyzer.analyze]。
+ *
+ * 绑定源与预览面板指示行**同源同优先级**（[cn.song.mybatisplus.visualizer.ui.boundDataSourceNameForDisplay]
+ * 的链）：活控制台绑定 [DataSourceSelector.boundConsoleDataSourceName] > last-used 记忆
+ * [DataSourceSelector.rememberedDataSourceName]（面板 `bindstate.associated`）> 未绑定（null）。
+ * 拿到名字后按名取 URL（[DataSourceUrlProbe.urlByName]），**不用** [DataSourceUrlProbe.firstUrl]
+ * ——首个数据源与绑定源可以不同且 `ANSI_QUOTES` 状态相反（本项目 demo：首个 jpa_demo、绑定 mpj_demo），
+ * 拿首个当绑定源会给出错误结论。
+ *
+ * 取不到名字/URL/无法判定 → null（未知），规则据此降级 WARN（不假装知道连接选项）。
+ * 全程 runCatching：无项目/无 Database 插件/反射失败一律回落 null，绝不影响预览主流程。
+ */
+internal fun boundAnsiQuotesOrNull(project: Project?): Boolean? {
+    val name = runCatching {
+        cn.song.mybatisplus.visualizer.execute.DataSourceSelector.boundConsoleDataSourceName()
+    }.getOrNull() ?: runCatching {
+        project?.let { cn.song.mybatisplus.visualizer.execute.DataSourceSelector.rememberedDataSourceName(it) }
+    }.getOrNull() ?: return null
+    val url = runCatching {
+        project?.let { cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe.urlByName(it, name) }
+    }.getOrNull() ?: return null
+    return runCatching { cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe.ansiQuotesFromUrl(url) }.getOrNull()
+}
 
 /**
  * 判断方法参数是否为数值类型（Integer/Long/BigDecimal 等）。
@@ -417,8 +536,6 @@ internal fun SqlPreviewService.buildPreviewResult(
         // F-1 修复：JOIN 图判据独立于 previewModel（无条件联表链 previewModel 为 null，但仍含 JOIN 可画图）
         diagramStatement = (statement as? SelectStatement)?.takeIf { it.joins.isNotEmpty() },
         paramHints = generated.paramHints,
-        // F-2：SQL 性能分析（仅 SELECT）：委托 [SqlPerfAnalyzer]；UPDATE/DELETE 走既有 buildWarning 路径
-        perfWarnings = analyzePerf(generated.sql, statement, dialect),
         // T-MpjFill：fill 附加查询子句（MPJ 1.5.1+）——透传至面板追加渲染
         fillClauses = (statement as? SelectStatement)?.fillClauses,
         // R12 T-PaginationSim：分页 COUNT 包裹（面板在主 SQL 后并列渲染第二条语句）
@@ -428,7 +545,9 @@ internal fun SqlPreviewService.buildPreviewResult(
         // T-PreviewStmtTypeScope：判型依据（面板 meta 行 + 悬停）
         decidingConsumption = decidingConsumption,
         otherConsumptions = otherConsumptions,
-    )
+        // F-2：SQL 性能分析（仅 SELECT）——T-PreviewPerfAdviceWiring 起与注解/XML/pages 链共用
+        // [withPerfAdvice] 单点判定（此处不再自带一份「SELECT + ifEmpty」逻辑）
+    ).withPerfAdvice(project, statement = statement)
 }
 
 /**

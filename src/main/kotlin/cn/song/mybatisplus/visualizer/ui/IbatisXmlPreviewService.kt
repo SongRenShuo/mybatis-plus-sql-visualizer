@@ -127,12 +127,13 @@ object IbatisXmlPreviewService {
             iteratePending = paramModel.iterateRows.isNotEmpty(),
             selectKeyRenders = selectKeyRenders,
             propertyHints = propertyHints,
+            project = project,
         )
         return baseline.copy(
             ibatisParamModel = paramModel,
             // T-IbatisFix2 修复三：闭包捕获基线结果——重渲染失败时回落到它（sql 保留降级文本），
             // 不再静默吞掉异常
-            rerender = { input -> rerender(statement, paramModel, baseline, input, propertyHints) },
+            rerender = { input -> rerender(statement, paramModel, baseline, input, propertyHints, project) },
         )
     }
 
@@ -152,6 +153,8 @@ object IbatisXmlPreviewService {
         input: PreviewRerenderInput,
         /** T-IbatisParamClassQuote：首屏按 parameterClass 解析好的属性 → 引号提示。 */
         propertyHints: Map<String, ParamHint> = emptyMap(),
+        /** T-PreviewPerfAdviceWiring：性能建议的方言决策用项目（null = 无项目上下文，按全局证据判）。 */
+        project: Project? = null,
     ): PreviewResult = try {
         val params = IbatisParamModelBuilder.assembleParams(paramModel, input)
         val rendered = SqlMapSqlRenderer().render(statement, params)
@@ -161,6 +164,7 @@ object IbatisXmlPreviewService {
             iteratePending = paramModel.iterateRows.any { input.collections[it.property].orEmpty().isEmpty() },
             selectKeyRenders = renderSelectKeys(statement, params),
             propertyHints = propertyHints,
+            project = project,
         )
     } catch (e: Throwable) {
         if (FatalErrors.isFatal(e)) throw e
@@ -325,6 +329,8 @@ object IbatisXmlPreviewService {
         selectKeyRenders: List<Pair<IbatisSelectKey, IbatisRenderResult>> = emptyList(),
         /** T-IbatisParamClassQuote：属性名 → 引号提示（来自 parameterClass 的字段类型）。 */
         propertyHints: Map<String, ParamHint> = emptyMap(),
+        /** T-PreviewPerfAdviceWiring：性能建议的方言决策用项目（null = 无项目上下文，按全局证据判）。 */
+        project: Project? = null,
     ): PreviewResult {
         // T-IbatisFix2 修复一：selectKey 块参与 sql/compactSql 组装与参数名序（pre 前 / post 后）
         val assembledSql = assembleMultiStatementSql(rendered, selectKeyRenders)
@@ -414,7 +420,9 @@ object IbatisXmlPreviewService {
                 rendered.dollarRawCount > 0 || selectKeyRenders.any { it.second.dollarRawCount > 0 } ||
                     statementHasRawSubstitutionSites || sql.contains("\${"),
             informationalWarning = failureWarnings.isEmpty() && warningsForLine.isNotEmpty(),
-        )
+            // T-PreviewPerfAdviceWiring（UI-1202-01）：iBatis 链此前不填 perfWarnings，面板「性能建议」
+            // 整行静默缺失。收口到公共扩展：只对 SELECT 分析，方言走结果自带值 → 项目决策链（与面板同源）。
+        ).withPerfAdvice(project)
     }
 
     /** UI-001：信息性告警判据（按产出点自带标记，见 [toPreviewResult] 内注释）。 */
