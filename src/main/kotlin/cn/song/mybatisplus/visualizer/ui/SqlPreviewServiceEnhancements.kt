@@ -333,6 +333,9 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         baseWarning.isNullOrBlank() -> limitShapeWarning
         else -> "$baseWarning；$limitShapeWarning"
     }
+    // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析等）必须随预览一起显示——
+    // 并入 warning（面板 ⚠ 横幅）+ degradations（惰性清单），不许静默丢列。
+    val tableDegradations = (statement.table as? TableInfo)?.degradations.orEmpty()
     return PreviewResult(
         sql = convertedSql,
         compactSql = convertedSql.replace(SQL_WHITESPACE_RUN, " ").trim(),
@@ -341,10 +344,10 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         paramHints = paramHints,
         wrapperType = null,
         tableName = tableName,
-        warning = warning,
+        warning = mergeWarning(warning, tableDegradations),
         // T-OracleLimitShape：本条提示是**信息级说明**（渲染本身完整、SQL 可执行），不是「预览未完整还原」
-        // ——仅在没有任何真降级警示时才升为信息级横幅（`ℹ`），有 BlockAttack 等真警示时仍走 `⚠`。
-        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank(),
+        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级）时才升为信息级横幅（`ℹ`）。
+        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() && tableDegradations.isEmpty(),
         columns = (statement.table as? TableInfo)?.allColumnNames ?: emptyList(),
         previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
         renderedDialect = dialect,
@@ -357,9 +360,18 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         // T-PresetMethodScope：HQL/JPA 链路不落历史条目（recordHistory 未调用），作用域必须在此写入，
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         originScopeKey = cn.song.mybatisplus.visualizer.psi.PreviewOriginScope.of(method, project),
-        degradations = degradations,
+        degradations = degradations + tableDegradations,
     )
 }
+
+/**
+ * 合并两段警示文本（T-EntityInheritanceMatrix E5）：空段跳过、非空段以换行连接；
+ * 两段都为空返回 null（面板不显示横幅，既有链路零变化）。
+ */
+internal fun mergeWarning(base: String?, extra: List<String>): String? =
+    (listOfNotNull(base?.takeIf { it.isNotBlank() }) + extra.filter { it.isNotBlank() })
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString("\n")
 
 /**
  * 判断方法参数是否为数值类型（Integer/Long/BigDecimal 等）。

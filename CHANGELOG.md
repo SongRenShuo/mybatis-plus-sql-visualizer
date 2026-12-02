@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- **空壳子类不再丢父类的表名与主键（T-EntityInheritanceMatrix，`ba0626a3c`）**：`@Table`/`@Entity` 等类级注解沿继承链按最近声明读取，父类不可解析时预览显式提示列可能不全；见[计划册](docs/开发计划/20261202-1030-T-EntityInheritanceMatrix-实体继承形态矩阵与类级注解不沿链读-开发计划.md)。
 - **首次打开预览弹窗不再横向铺满、右侧按钮被裁（T-PreviewDialogInitialSize，`b3b997ad0`）**：默认尺寸调用点被上轮改动顺手删掉，弹窗退回按内容撑开；已补回并加守卫。见[计划册](docs/开发计划/20261202-0910-T-PreviewDialogInitialSize-预览弹窗首次打开宽度失控-开发计划.md)。
 - **调用栈逐帧跳转在 2026.3 不再「点了没反应」（T-FrameJumpReadAction，`349a14f61` + `d38777be0`）**：导航走写意图读动作、解析挪后台读动作，点击即关弹层。见[计划册](docs/开发计划/20261202-0850-T-FrameJumpReadAction-逐帧跳转在2026.3读动作断言下无反应-开发计划.md)。
 - **逐帧跳转不再让 IDE 弹「插件导致的慢操作」报错（T-FrameJumpSlowOp，`95f3a3444`）**：`navigate()` 内部取导航元素时会查 source mirror 索引，EDT 上被判慢操作且记在插件头上；改为在后台读动作里预热 `navigationElement`（走 `PsiDependentCache`，EDT 命中缓存不碰索引），并加守卫钉住预热点。
