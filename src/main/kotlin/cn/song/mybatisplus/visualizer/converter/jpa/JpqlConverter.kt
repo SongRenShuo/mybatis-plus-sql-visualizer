@@ -57,13 +57,6 @@ object JpqlConverter {
         val sql: String,
         val statement: SqlStatement,
         val inClauseParams: Set<String> = emptySet(),
-        /**
-         * T-PagesHql / UI-1203-03 P0-A：转换降级清单（未映射路径 / 列名存疑等）。
-         *
-         * 与 [HqlConverter] 同源——都从产物 SQL 的可见标记反解，保证「条件被降级」这件事
-         * 在 @NamedQuery/JPQL 链上也进面板 warning，而不是只落在 SQL 注释里。
-         */
-        val degradations: List<String> = emptyList(),
     )
 
     /**
@@ -160,7 +153,6 @@ object JpqlConverter {
                     conditions = parsedDelete?.conditions ?: emptyList(),
                 ),
                 inClauseParams = inClauseParams,
-                degradations = HqlConverter.degradationsOf(sql, null),
             )
         }
 
@@ -177,7 +169,6 @@ object JpqlConverter {
                         tableAlias = parsed.tableAlias,
                     ),
                     inClauseParams = inClauseParams,
-                    degradations = HqlConverter.degradationsOf(sql, null),
                 )
             }
             // 头部结构异常（非法 JPQL）→ 维持历史 SelectStatement 透传，不抛异常
