@@ -159,6 +159,8 @@ final class WsSenderLoop implements Runnable {
         long connectedAtMs = lastOutboundMs;
         boolean configSeen = false;
         boolean watchdogFired = false;
+        // OpenIDEA 宿主的第一个数据帧一定是 BINARY；HELLO 补发只做一次。
+        boolean helloResent = false;
         // 出站 opcode：默认 TEXT（IntelliJ 客户端），首个入站数据帧若是 BINARY 就整场切成 BINARY。
         // 用单元素数组是因为 drainOverflow 的 lambda 要捕获它，局部变量不能既变又被捕获。
         final int[] outboundOpcode = {WsFrameCodec.OP_TEXT};
@@ -211,6 +213,17 @@ final class WsSenderLoop implements Runnable {
                         // 对端是谁（见类注释）。记住对端用哪种，后续出站镜像回去。
                         if (frame.opcode == WsFrameCodec.OP_BINARY) {
                             outboundOpcode[0] = WsFrameCodec.OP_BINARY;
+                            // OpenIDEA 宿主只把 BINARY 帧交给插件，会话开头那两条 TEXT
+                            // HELLO/HEARTBEAT 会被静默丢掉。对端既已用 BINARY 说话，补发一次
+                            // 同 opcode 的 HELLO（以及心跳）；IntelliJ 的 TEXT 客户端不受影响。
+                            if (!helloResent) {
+                                helloResent = true;
+                                writeEnvelope(out, WsFrameCodec.OP_BINARY, EventBus.CMD_HELLO,
+                                        "{\"pid\":" + pid() + "}");
+                                writeEnvelope(out, WsFrameCodec.OP_BINARY, EventBus.CMD_HEARTBEAT,
+                                        SenderLoop.heartbeatBody());
+                                lastOutboundMs = System.currentTimeMillis();
+                            }
                         }
                         fragments.write(frame.payload);
                         if (frame.fin) {
