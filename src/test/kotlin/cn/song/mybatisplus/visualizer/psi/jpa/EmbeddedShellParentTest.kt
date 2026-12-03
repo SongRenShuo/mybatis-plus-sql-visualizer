@@ -158,8 +158,17 @@ class EmbeddedShellParentTest : HeavyPlatformTestCase() {
             "warning 应点名父类 AbstractWmsInventoryQty，实际：$warning",
             warning.contains("AbstractWmsInventoryQty"),
         )
-        assertFalse("父类字段不可得，不应凭空出现 box_no，实际：${result.sql}", result.sql.contains("box_no"))
-        assertFalse("父类字段不可得，不应凭空出现 base_qty，实际：${result.sql}", result.sql.contains("base_qty"))
+        // UI-1203-04 合流后语义：**条件不许消失**。嵌入列元数据不可得时，路径按叶子属性推断出列名
+        // 渲染（`moveTool.boxNo` → `box_no`），并把不确定性放进上面的 warning —— 所以这里要求
+        // 「条件在」，而不是「条件被删」。若哪天推断不出来，也必须保留原路径文本，二者取其一。
+        assertTrue(
+            "断链形态下条件不得消失：应渲染 inv.box_no 或保留原路径 moveTool.boxNo，实际：${result.sql}",
+            result.sql.contains("inv.box_no") || result.sql.contains("moveTool.boxNo"),
+        )
+        assertTrue(
+            "断链形态下条件不得消失：应渲染 inv.base_qty 或保留原路径 qty.baseQty，实际：${result.sql}",
+            result.sql.contains("inv.base_qty") || result.sql.contains("qty.baseQty"),
+        )
     }
 
     // ==================================================================
