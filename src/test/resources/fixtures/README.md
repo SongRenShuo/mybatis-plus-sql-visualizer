@@ -4,7 +4,7 @@
 
 | 文件 | 大小 | 角色 |
 |---|---|---|
-| `jpa-jar-model-lib-1.0.0.jar` | 12811 B | 「实体/嵌入类/仓库接口来自依赖 JAR」的 JAR 态语料（`cn.song.jarlib.entity` / `cn.song.jarlib.repository`） |
+| `jpa-jar-model-lib-1.0.0.jar` | 13598 B | 「实体/嵌入类/仓库接口来自依赖 JAR」的 JAR 态语料（`cn.song.jarlib.entity` / `cn.song.jarlib.repository`） |
 | `jpa-jar-base-lib-1.0.0.jar` | 3792 B | 继承矩阵 **E4 的父类侧**：`SharedWmsBase`（`@MappedSuperclass`）+ `SharedQty`（`@Embeddable`），`cn.song.jarlib.base` |
 
 两件制品。它们给下面这些**平台型（Heavy）**用例挂库根用：
@@ -38,19 +38,20 @@ CI 上三处**都不存在**——`dev-support/test-demo/setup-test-env.ps1` 只
 | 项 | 值 |
 |---|---|
 | 上游仓 | `mybatis-plus-sql-visualizer-demo`（GitHub `SongRenShuo/…` / Gitee `songrenshuo/…`，两处同历史） |
-| 提交 | `dc757b0cb830ab54daa398e44de3b6b2317702a4`（`test(lib): 继承矩阵 E6 夹具——子类重声明父类同名字段（jar 态）`；本次**只重打 `jpa-jar-model-lib`**，它包含上一提交 `e256c251` / `4e7a9438` / `298c9737` 的全部内容；`jpa-jar-base-lib` 该提交未改，字节沿用上一版） |
+| 提交 | `ab48ec5e`（`test(lib): UI-1203-02 复现夹具——两个 @Embedded 同在抽象父类（jar 态）`；本次**只重打 `jpa-jar-model-lib`**，它包含上一提交 `dc757b0c` / `e256c251` / `4e7a9438` / `298c9737` 的全部内容；`jpa-jar-base-lib` 该提交未改，字节沿用上一版） |
 | 模块 | `jpa-jar-model-lib`（坐标 `cn.song:jpa-jar-model-lib:1.0.0`）、`jpa-jar-base-lib`（坐标 `cn.song:jpa-jar-base-lib:1.0.0`），均 `packaging=jar`、`maven.compiler.target=8` |
-| SHA-256 | `jpa-jar-model-lib-1.0.0.jar` = `bb3319191f6bab6f9bc3b2d7dc62ebccee4ceda559b8772208124f6d3cbab6b0`；`jpa-jar-base-lib-1.0.0.jar` = `7e68047ba13587f211c23ee939f74012a05b13c5b58b19b0f0621b100a559aec` |
+| SHA-256 | `jpa-jar-model-lib-1.0.0.jar` = `a2392340e8185ce24aae79a63ff948b4ceecac1ace5c3686f488068be8b55871`（仅供参考，守卫钉的是类清单）；`jpa-jar-base-lib-1.0.0.jar` = `7e68047ba13587f211c23ee939f74012a05b13c5b58b19b0f0621b100a559aec` |
 
-> 上一版钉的是 `4e7a9438`（`jpa-jar-model-lib` 12050 B）。T-EntityInheritanceMatrix 补 **E6** 格
-> （jar 态「子类重声明父类同名字段」）时，demo 仓 `dc757b0c` 给 `jpa-jar-model-lib` 加了
-> `WmsInventoryDupEntity`，故按该提交重打这份制品（+761 B）；`jpa-jar-base-lib` 未改、字节不变。
+> 上一版钉的是 `dc757b0c`（`jpa-jar-model-lib` 12811 B）。**UI-1203-02** 报障（「两个 `@Embedded`
+> 同在抽象父类，SELECT 全列里看不到展开列」）补复现夹具时，demo 仓 `ab48ec5e` 给
+> `AbstractWmsInventory` 加了第二个 `@Embedded moveTool`（值对象 `WmsMoveTool` 是新增类），
+> 故按该提交重打这份制品（+787 B）；`jpa-jar-base-lib` 未改、字节不变。
 
 ## 重建命令
 
 ```bash
 # 1) 取该提交的两个模块源码（不碰工作区，避免带进未提交改动）
-git -C <demo 仓> archive dc757b0cb830ab54daa398e44de3b6b2317702a4 \
+git -C <demo 仓> archive ab48ec5e \
     jpa-jar-model-lib jpa-jar-base-lib | tar -x -C /tmp/demo-pin
 
 # 2) 打包（只 package 不 install，别覆盖别人正在用的 ~/.m2 制品）
@@ -69,16 +70,17 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
 `JpaJarFixture.REQUIRED_CLASS_ENTRIES` / `REQUIRED_BASE_LIB_CLASS_ENTRIES` 全表，少一个就红
 ——demo 侧增删类而忘记重打夹具时，CI 会红在守卫上，而不是让 jar 轨用例静默验一个过期制品。
 
-## `jpa-jar-model-lib-1.0.0.jar` 内类清单（`dc757b0c` 的实际内容）
+## `jpa-jar-model-lib-1.0.0.jar` 内类清单（`ab48ec5e` 的实际内容）
 
 | 类 | 角色 |
 |---|---|
 | `cn.song.jarlib.entity.WmsInventoryEntity` | `@Entity`，表 `wms_inventory_jar_demo`；三个 `@Embedded` + 普通列 `warehouseId` |
 | `cn.song.jarlib.entity.WmsInventoryQty` | `@Embeddable`，字段 `baseQty` |
+| `cn.song.jarlib.entity.WmsMoveTool` | `@Embeddable`，字段 `boxNo`（**显式** `@Column(name="box_no")`）+ `toolNo`（无注解，列名靠隐式命名策略）。**UI-1203-02** 新增：`AbstractWmsInventory` 的第二个 `@Embedded` 值对象 |
 | `cn.song.jarlib.entity.WmsSku` | `@Embeddable`，字段 `inventoryStatus` |
 | `cn.song.jarlib.entity.WmsItemKey` | `@Embeddable`，内含 `@Embedded LotInfo lotInfo` |
 | `cn.song.jarlib.entity.WmsItemKey$LotInfo` | 静态嵌套 `@Embeddable`，字段 `receivedDate` |
-| `cn.song.jarlib.entity.AbstractWmsInventory` | 抽象父类，**刻意不加** `@MappedSuperclass`；`@Column tenant_id` + `@Embedded qty` |
+| `cn.song.jarlib.entity.AbstractWmsInventory` | 抽象父类，**刻意不加** `@MappedSuperclass`；`@Column tenant_id` + **两个** `@Embedded`（`moveTool` + `qty`，UI-1203-02 报障形态：两个嵌入字段同在抽象父类） |
 | `cn.song.jarlib.entity.WmsInventoryDerivedEntity` | `extends AbstractWmsInventory`，`@Entity`/`@Table` 在子类（常态对照） |
 | `cn.song.jarlib.entity.WmsInventoryBaseEntity` | `@Entity` + `@Table(name = "WMS_INVENTORY")` + `@Id` + 字段全在父类 |
 | `cn.song.jarlib.entity.WmsInventory` | **空壳子类**（一行注解都没有，客户原文形态） |
@@ -87,7 +89,30 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
 | `cn.song.jarlib.entity.WmsInventoryDupEntity` | **E6**：`@Entity` + `@Table(name = "WMS_INVENTORY_DUP")`，`extends WmsInventoryBaseEntity`；**重声明**父类同名字段 `boxNo`（列名 `box_no_v2`）+ 新字段 `extraFlag`（`extra_flag`）。期望列：`id`(PK) / `base_qty` / `box_no_v2` / `extra_flag`，**不含** `box_no` |
 | `cn.song.jarlib.repository.WmsInventoryJarRepository` | Spring Data JPA 仓库（宿主 `@EnableJpaRepositories` 扫描目标） |
 
-嵌入类内部一律不写 `@Column` / `@AttributeOverride`——这是复现前提（列名只能由工程的隐式命名策略推导）。
+嵌入类内部原则上不写 `@Column` / `@AttributeOverride`——这是「列名只能由工程的隐式命名策略推导」
+那批格子的复现前提。
+
+**唯一例外是 UI-1203-02 新增的 `WmsMoveTool`**：它刻意两个字段走两条轨——`boxNo` 带显式
+`@Column(name = "box_no")`（对齐报障截图里 WHERE 出现的 `inv.box_no`，而不是 `move_tool_box_no`），
+`toolNo` 不带注解（列名仍由隐式命名策略推导）。这样一次预览读数就能同时判「显式注解轨」与
+「命名策略轨」有没有进 SELECT 全列，两轨不会自洽地一起错。它不参与上面那批「零注解」格子的断言。
+
+### 本格新增说明（UI-1203-02，`ab48ec5e`）
+
+- **形态**：`AbstractWmsInventory`（抽象、无 `@MappedSuperclass`、在 jar 里）上**两个** `@Embedded`
+  ——`moveTool`（`WmsMoveTool`）+ `qty`（`WmsInventoryQty`），子实体 `WmsInventoryDerivedEntity`
+  一个字段都不加。报障原文正是这个形态：WHERE 里的 `inv.moveTool.boxNo` / `inv.qty.baseQty`
+  路径能翻译，但 SELECT 全列里看不到展开列。
+- **语料 HQL**：demo 仓 `jpa-jar-model-demo` 的
+  `cn.song.jarmodeldemo.service.WmsInventoryDerivedQueryService#findByBoxAndQty`
+  （`FROM WmsInventoryDerivedEntity inv WHERE inv.moveTool.boxNo = :boxNo AND inv.qty.baseQty > 0
+  AND inv.warehouseId = :warehouseId`）。
+- **守卫同步**：`JpaJarFixture.REQUIRED_CLASS_ENTRIES` 已加
+  `cn/song/jarlib/entity/WmsMoveTool.class`——少了它，`JpaJarFixturePinTest` 直接红。
+- **连带改的期望值**：`JpaInheritanceMatrixJarTest` 的 E1（`testE1_实体与父类同在jar`）与
+  E3-own（`testE3_源码实体自带类级注解_父类在jar`）两格原先钉「列数恰为 4」，父类多一个嵌入字段
+  后为 6（`tenant_id` / `box_no` / `tool_no` / `base_qty` 来自父类，`id` / `warehouse_id` 来自子类），
+  两格的列数与列清单断言随之更新。
 
 ### `jpa-jar-base-lib-1.0.0.jar` 内类清单
 

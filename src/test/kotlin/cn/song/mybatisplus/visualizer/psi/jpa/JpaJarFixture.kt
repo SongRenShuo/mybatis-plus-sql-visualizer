@@ -89,6 +89,9 @@ internal object JpaJarFixture {
         // JpaJarEmbeddedPreviewChainTest / EmbeddedValueObjectInJarTest / JpaJarClassFileAnnotationTest
         "cn/song/jarlib/entity/WmsInventoryEntity.class",
         "cn/song/jarlib/entity/WmsInventoryQty.class",
+        // UI-1203-02 复现夹具：父类 AbstractWmsInventory 上的**第二个** @Embedded 值对象
+        // （报障原文两个 @Embedded 同在抽象父类）；少它则「两个嵌入字段是否都进 SELECT」无从判读
+        "cn/song/jarlib/entity/WmsMoveTool.class",
         "cn/song/jarlib/entity/WmsSku.class",
         "cn/song/jarlib/entity/WmsItemKey.class",
         "cn/song/jarlib/entity/WmsItemKey\$LotInfo.class",

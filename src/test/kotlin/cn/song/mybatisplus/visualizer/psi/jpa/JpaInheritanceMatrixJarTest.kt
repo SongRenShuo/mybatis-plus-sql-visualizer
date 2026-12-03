@@ -26,7 +26,8 @@ import java.nio.file.Files
  * 只用**仓外现成制品 + 内联源码**两样东西，测试内**不编译、不打包、不造 jar**：
  *  - **demo 仓现成 jar**（`jpa-jar-model-lib-1.0.0.jar`，`cn.song.jarlib.entity.*`）：E1 三格与
  *    E3 两格的「jar 侧」都由它提供——`AbstractWmsInventory`（无类级注解的抽象父类，字段
- *    `tenant_id` + `@Embedded qty`）、`WmsInventoryBaseEntity`（`@Entity`/`@Table(WMS_INVENTORY)`/
+ *    `tenant_id` + **两个** `@Embedded`：`moveTool`（`WmsMoveTool`，UI-1203-02 报障形态）+ `qty`）、
+ *    `WmsInventoryBaseEntity`（`@Entity`/`@Table(WMS_INVENTORY)`/
  *    `@Id`/`box_no`/`@Embedded` 全在父类）、`WmsInventory`（空壳子类，客户原文形态）、
  *    `WmsInventoryDerivedEntity`（自带类级注解、父类无注解）、`WmsInventoryQty`（`@Embeddable`）；
  *    另含 E2/E4 两格的实体侧：`WmsInventoryFromBase`（父类 `SharedWmsBase` 在**另一个 jar**）、
@@ -106,7 +107,15 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         hasColumn(table, "warehouse_id")
         hasColumn(table, "tenant_id")
         hasColumn(table, "base_qty")
-        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+        // UI-1203-02：父类现在有**两个** @Embedded（moveTool + qty，报障原文形态）——
+        // box_no 来自 moveTool.boxNo 的显式 @Column，tool_no 来自 moveTool.toolNo 的命名策略推导
+        hasColumn(table, "box_no")
+        hasColumn(table, "tool_no")
+        assertEquals(
+            "列数应恰为 6——父类两个嵌入对象的展开列都要在（实际：${cols(table)}）",
+            6,
+            table.columns.size,
+        )
         assertTrue("父类 @Id 应保留主键角色（实际：${cols(table)}）", table.columns.any { it.isId })
     }
 
@@ -218,7 +227,14 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         hasColumn(table, "warehouse_id")
         hasColumn(table, "tenant_id")
         hasColumn(table, "base_qty")
-        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+        // UI-1203-02：父类两个 @Embedded（moveTool + qty）的展开列都要沿链读到
+        hasColumn(table, "box_no")
+        hasColumn(table, "tool_no")
+        assertEquals(
+            "列数应恰为 6——父类两个嵌入对象的展开列都要在（实际：${cols(table)}）",
+            6,
+            table.columns.size,
+        )
     }
 
     // ==================================================================
