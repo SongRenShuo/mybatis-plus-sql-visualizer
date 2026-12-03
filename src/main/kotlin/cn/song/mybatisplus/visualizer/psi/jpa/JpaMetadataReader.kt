@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.model.SoftDeleteInfo
 import cn.song.mybatisplus.visualizer.model.TableGeneratorInfo
 import cn.song.mybatisplus.visualizer.psi.EntityFieldCollector
 import cn.song.mybatisplus.visualizer.util.NamingStrategy
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiAnnotation
 import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiArrayInitializerMemberValue
@@ -20,6 +21,7 @@ import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiModifierListOwner
+import com.intellij.psi.search.GlobalSearchScope
 
 /**
  * JPA 元数据纯函数读取器（M39：T-J7 关联增强 / T-J8 软删除与动态 SQL / T-J14 主键生成值 / T-J18 映射深水区）。
@@ -782,8 +784,11 @@ internal object JpaMetadataReader {
     ): List<EmbeddedColumnSpec> {
         if (!seen.add(clazz)) return emptyList()
         val result = mutableListOf<EmbeddedColumnSpec>()
-        // D254：嵌入对象同样走实体列语义收集（同名合并取子类；static/transient 已由收集器排除）
-        for (field in EntityFieldCollector.collectColumns(clazz)) {
+        // D254：嵌入对象同样走实体列语义收集（同名合并取子类；static/transient 已由收集器排除）。
+        // T-EmbeddedShellParent：父类引用解析失败（`superClass == null`）时按全限定名重试一次——
+        // 空壳 `@Embeddable`（0 字段）+ 字段全在 `@MappedSuperclass` 父类上是最常见的分层写法，
+        // 父类解析一断就整组展开列消失，而 null 并不等于父类真的不在 classpath（索引/引用瞬态）。
+        for (field in EntityFieldCollector.collectColumns(clazz, ::resolveSuperClassRetrying)) {
             val fieldName = runCatching { field.name }.getOrNull() ?: continue
             // 第二道防线：serialVersionUID 归一化名字（规范形态为 static final，已被收集器过滤；
             // 保留判定以挡住非规范写法）
@@ -825,6 +830,30 @@ internal object JpaMetadataReader {
             )
         }
         return result
+    }
+
+    /**
+     * 嵌入对象父类解析（T-EmbeddedShellParent）：先走 PSI 引用（`superClass`），解析不出时**按全限定名
+     * 重试一次**（`superTypes` 的 canonicalText 带包名 → `JavaPsiFacade.findClass`）。
+     *
+     * 重试只覆盖「名字已知、引用瞬态失效」这一档（索引未就绪 / 二进制 PSI 引用未接线）；简单名
+     * （无包名，源码侧同包继承）不在重试面内——那种情况没有任何可靠证据指向哪个包，猜包会产出
+     * 错的列（宁可如实降级 + 面板提示，见 `JpaEntityResolver` 的降级说明）。
+     *
+     * 重试失败/无工程上下文一律返回 null，语义与改前逐字相同（不抛、不猜）。
+     */
+    private fun resolveSuperClassRetrying(clazz: PsiClass): PsiClass? {
+        runCatching { clazz.superClass }.getOrNull()?.let { return it }
+        val project = runCatching { clazz.project }.getOrNull() ?: return null
+        val qualifiedSuper = runCatching {
+            clazz.superTypes.asSequence()
+                .map { it.canonicalText.substringBefore('<').trim() }
+                .firstOrNull { it.contains('.') }
+        }.getOrNull() ?: return null
+        return runCatching {
+            JavaPsiFacade.getInstance(project)
+                .findClass(qualifiedSuper, GlobalSearchScope.allScope(project))
+        }.getOrNull()
     }
 
     /**
