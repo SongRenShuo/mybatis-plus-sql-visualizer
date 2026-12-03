@@ -1999,3 +1999,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：Heavy 用例第一次跑就 `Indexing timeout` 时，先看 `idea.log` 有没有 `VfsRootAccessNotAllowedError`，再决定是夹具问题还是代码问题；放行必须早于工程创建（`init`/`BeforeClass` 都太晚）。
 **反例**：把 `Indexing timeout` 当成「索引慢」去加超时或 `Thread.sleep` —— 扫描任务已经判失败，等多久都不会 ready。
 **Seen 1×（2026-12-03）**——与 L129（模块有无 `src/main/resources` 导致行为翻转）同属「环境态决定读数」。
+
+### L141 换共享夹具后的跑测面要按「谁 import 了夹具」圈，不能按文件名前缀圈
+
+**执行者**：人工评审（改动 `src/test/resources/fixtures/**` 后确认回归面时）
+**证据**：2026-12-03 把 `jpa-jar-model-lib-1.0.0.jar` 从 13,598 B 换成 15,256 B（`WmsInventoryQty` 的父类多了 `packQty`，类型 `Long`→`Double`）后，只跑了 `JpaJar*` + `JpaInheritanceMatrixJarTest` + `PinTest`，本地 38/0 全绿——但 master 推上去 CI `test (5)` 红：`EntityResolverJpaMetadataTest.test7_父类在jar上的Column读得到`，期望 `[id, base_qty, box_no_v2, extra_flag]`，实际 `[id, pack_qty, base_qty, box_no_v2, extra_flag]`。该测试**也 import 同一个夹具**（`JpaJarFixture`），但类名不带 `JpaJar` 前缀，被漏掉。另一同类风险件：`ReverseLookupJpaTableTest`（同样 import `JpaJarFixture`）。
+**正例**：改夹具后先 `git grep -l "JpaJarFixture" -- src/test`（或 grep 夹具文件名），把**所有使用者**列出来当回归面，而不是按 `JpaJar*` 通配。
+**反例**：把「子代理说跑了 jar 全族」当成覆盖证明——它跑的是我圈定的那批，圈子本身缺了东西。
+**Seen 1×（2026-12-03）**——与 L139/L140 同族：都属「验证面圈错」。

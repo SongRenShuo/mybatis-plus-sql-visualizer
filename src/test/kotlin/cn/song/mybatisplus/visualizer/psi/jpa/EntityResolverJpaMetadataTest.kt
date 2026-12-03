@@ -449,9 +449,13 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
         // 与 `EntityResolverInheritanceCacheHeavyTest` 的三处 allColumnNames 断言同向（父前子后、
         // 同名取子类声明）。别为「变绿」去动生产顺序：把 box_no_v2 挪回父类槽位会与这两处契约和夹具
         // 期望同时打架。
+        // 2026-12-03：夹具换成 UI-1203-03 形态（`jpa-jar-model-lib` 15256 B，demo `f6d72bbc`）后，
+        // `WmsInventoryQty` 的 `@MappedSuperclass` 父类多了 `packQty` 字段，父类段由 1 列变 2 列
+        // （声明序 packQty 在前）。本断言按新 jar 的真实形状订正，`fixtures/README.md` 的 E6 期望
+        // 已同步为同一张 5 列清单；顺序契约（父前子后、同名取子类声明）本身没动。
         assertEquals(
-            "列清单（主键置顶 → 父类段 id/qty 展平 → 子类段同名字段 box_no_v2 + 新增 extra_flag）",
-            listOf("id", "base_qty", "box_no_v2", "extra_flag"),
+            "列清单（主键置顶 → 父类段 id/packQty+baseQty 展平 → 子类段同名字段 box_no_v2 + 新增 extra_flag）",
+            listOf("id", "pack_qty", "base_qty", "box_no_v2", "extra_flag"),
             dupTable.allColumnNames,
         )
     }
