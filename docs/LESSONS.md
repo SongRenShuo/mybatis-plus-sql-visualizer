@@ -1973,7 +1973,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 **执行者**：人工评审（Heavy 桶一律在主仓跑；工作树只跑 Light 桶）
 **证据**：2026-12-02 同一天踩到两种形态——① `.worktrees/` 里 `waitUntilIndexesAreReady` 空转 14 分钟无进展（两次）；② `prepareTestSandbox` 拷 `database-lab/vendor/drivers/panweidb-jdbc-2.0.0.jar` 失败，随后测试 JVM 异常退出（`EXIT=127`）。同一批用例在主仓 1m58s 跑完（26 例 / skipped 0）。
-**正例**：Heavy 验证＝把改动临时拷进主仓跑、跑完立刻还原（`git checkout -- <paths>` + 删新增目录），并留 `git status` 干净的证据。
+**正例**：Heavy 验证＝把改动放进主仓跑、跑完立刻还原，并留 `git status` 干净的证据。**2026-12-03 修订**：放进主仓的方式改为 `git merge` 分支（不是 `cp` 文件），理由见 L138。
 **Seen 1×（2026-12-02）**
 
 ### L138 验证分支改动要「合并」，不要「拷文件进主仓」：拷贝会静默覆盖主仓其它改动，也验不出合并冲突
