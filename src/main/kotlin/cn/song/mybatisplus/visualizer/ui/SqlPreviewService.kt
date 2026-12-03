@@ -1155,8 +1155,6 @@ class SqlPreviewService(internal val project: Project) {
                     inClauseParams = result.inClauseParams,
                     dialectOverride = dialect,
                     dialectDecision = decision,
-                    // P0-A（UI-1203-03）：与 HQL gutter 链同口径——条件级降级必须进 warning
-                    degradations = result.degradations,
                 )
             }
             // T-H3：Java @NamedQuery 未命中 → hbm 命名查询 fallback（hbm 纯 POJO 项目无注解可查）
@@ -1202,9 +1200,6 @@ class SqlPreviewService(internal val project: Project) {
             duplicateParamNames = info.duplicateParamNames,
             // T-JpaParamOrder F6：字面量/枚举常量自动预填参数框（变量引用不入表，保持待填）
             initialParamValues = staticParamValues(info.parameters),
-            // P0-A（UI-1203-03）：转换降级清单随结果透传——条件级降级（属性路径未匹配到列 /
-            // 嵌入列列名存疑）由此进面板 ⚠ 横幅，不许「条件消失但一句提示都没有」
-            degradations = result.degradations,
         )
     }
 
