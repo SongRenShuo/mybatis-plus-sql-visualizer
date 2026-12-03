@@ -58,9 +58,9 @@ record/probe_key.py	29	一次性探针	删除	一次性微探针（skill 明定 
 record/probe_move.py	25	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
 record/probe_open_preview.py	59	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
 record/probe_openfile.py	43	辅助脚本（被 scene 引用）	保留	被保留场景 scene_a11_explain.py 注释引用（「见 probe_openfile.py」，坐标漂移取证）；按「宁可错留」保留
-record/probe_perf33_dialog.py	209	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
-record/probe_perf33_dialog2.py	140	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
-record/probe_perf33_dialog3.py	92	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
+record/probe_perf33_dialog.py	209	一次性探针	保留	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者 [2026-12-03 主控复核：memory-archive 明写「留档」，恢复]
+record/probe_perf33_dialog2.py	140	一次性探针	保留	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者 [2026-12-03 主控复核：memory-archive 明写「留档」，恢复]
+record/probe_perf33_dialog3.py	92	一次性探针	保留	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者 [2026-12-03 主控复核：memory-archive 明写「留档」，恢复]
 record/probe_rclick.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
 record/probe_replace.py	36	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
 record/probe_scroll.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
