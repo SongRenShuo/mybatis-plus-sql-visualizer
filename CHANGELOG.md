@@ -10,6 +10,8 @@
 
 - **HQL 条件不再静默消失（UI-1203-04）**：解析不出的属性路径保留并进面板 warning，不再整段删条件。见[计划册](docs/开发计划/20261203-1050-T-EmbeddedPathMapping-嵌入路径两段式匹配与静默丢弃治理-开发计划.md)。
 - **嵌入列展平失败会被点名（UI-1203-03）**：降级单列时 warning 点出宿主/字段/类型/降级列与排查方向。见[计划册](docs/开发计划/20261203-1030-T-EmbeddedShellParent-空壳嵌入类字段在父类时展平失效-开发计划.md)。
+- **表名反查认 JPA 注解与全大写表名（UI-1203-01）**：`@Table` 沿继承链读、`WMS_INVENTORY` 折驼峰，不再生成 `WMSINVENTORY`。见[计划册](docs/开发计划/20261203-0845-T-ReverseLookupJpaTable-表名反查不认JPA注解与全大写表名-开发计划.md)。
+- **MP 侧元数据补 JPA 口径（T-EntityResolverJpaMetadata）**：列名/主键/瞬态认 `@Column`/`@Id`/`@Transient`。见[计划册](docs/开发计划/20261203-0900-T-EntityResolverJpaMetadata-MP侧元数据扩JPA口径-开发计划.md)。
 - **命名档 AUTO 判不出时用数据源反证（UI-1203-05）**：新增第四档 `datasource-evidence`；两候选列都在库中不猜，显式设置不改判。见[计划册](docs/开发计划/20261203-1050-T-NamingDatasourceFallback-命名档AUTO判不出时用数据源反证-开发计划.md)。
 
 ## [2026.12.2-beta.2] - 2026-12-02
