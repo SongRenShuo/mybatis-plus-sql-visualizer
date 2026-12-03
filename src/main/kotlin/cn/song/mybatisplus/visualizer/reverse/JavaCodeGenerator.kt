@@ -1349,10 +1349,27 @@ object JavaCodeGenerator {
         }
     }
 
-    /** 表名 → 实体类名推断（下划线 → 驼峰首字母大写）：`car_device_info` → `CarDeviceInfo`。 */
+    /**
+     * 表名 → 实体类名推断（下划线 → 驼峰首字母大写）：`car_device_info` → `CarDeviceInfo`。
+     *
+     * UI-1203-01 / S1 + D2：**段内没有小写字母时先折成小写再首字母大写**。
+     * `replaceFirstChar { it.uppercase() }` 对全大写段是**空操作**，于是 Oracle/达梦/人大金仓
+     * 常态的大写表名推不出类名——`WMS_INVENTORY` 曾得到 `WMSINVENTORY`（类索引里没有这个短名，
+     * 反查整条快路径 0 命中），现在得到 `WmsInventory`。
+     *
+     * 折叠规则（D2 定稿）：
+     *  - 段内**含小写** → 原样保留（`wmsInventory` 段保持 `wmsInventory`，否则会得到 `Wmsinventory`）；
+     *  - 段内**无小写**（全大写 / 全数字）→ `lowercase()` 后首字母大写
+     *    （`WMS` → `Wms`，`T` → `T`，`2` → `2`）。
+     *
+     * 引号：`"…"` 由 `removeSurrounding` 剥掉；反引号/方括号由上游
+     * [cn.song.mybatisplus.visualizer.reverse.SqlReverseParser] 的 `stripQualified` 处理
+     * （`find` 拿到的已是裸表名，见 `EntityClassFinder.find` 的入参约定），故此处不加第二套剥离。
+     */
     internal fun entityClassName(tableName: String): String =
         tableName.removeSurrounding("\"").split('_').joinToString("") { seg ->
-            seg.replaceFirstChar { it.uppercase() }
+            (if (seg.any { it.isLowerCase() }) seg else seg.lowercase())
+                .replaceFirstChar { it.uppercase() }
         }
 
     /**
