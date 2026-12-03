@@ -48,6 +48,15 @@ internal object JpaMetadataReader {
     const val FQN_PRIMARY_KEY_JOIN_COLUMN = "jakarta.persistence.PrimaryKeyJoinColumn"
     const val FQN_COLUMN = "jakarta.persistence.Column"
     const val FQN_TRANSIENT = "jakarta.persistence.Transient"
+
+    /**
+     * T-EntityResolverJpaMetadata：主键注解全限定名（jakarta；[findFlex] 自动回落 javax 与短名）。
+     *
+     * MP 轨（`EntityResolver`）此前只认 `com.baomidou…TableId`，纯 JPA 实体的 `@Id` 被当成普通字段
+     * 解析（主键丢失 → 生成的 UPDATE/DELETE 缺 WHERE 主键条件）；本常量把两条轨的 `@Id` 判定收到
+     * 同一处，与 [JpaEntityResolver] 的 `jakarta.persistence.Id` 同源。
+     */
+    const val FQN_ID = "jakarta.persistence.Id"
     const val FQN_ONE_TO_ONE = "jakarta.persistence.OneToOne"
     const val FQN_ONE_TO_MANY = "jakarta.persistence.OneToMany"
     const val FQN_MANY_TO_ONE = "jakarta.persistence.ManyToOne"
@@ -571,7 +580,7 @@ internal object JpaMetadataReader {
             if (simple == "Entity" || simple == "Table") return@runCatching true
         }
         clazz.allFields.any { field ->
-            findFlex(field, "jakarta.persistence.Id") != null || findFlex(field, FQN_SD_ID) != null
+            findFlex(field, FQN_ID) != null || findFlex(field, FQN_SD_ID) != null
         }
     }.getOrDefault(false)
 

@@ -37,6 +37,10 @@ import java.util.concurrent.ConcurrentHashMap
  *  - 列名：优先 `@TableField("xxx")` 注解，否则按命名策略由字段名推断
  *  - 主键：`@TableId` 标记
  *  - `@TableField(exist = false)` 的字段（非表字段）跳过
+ *  - T-EntityResolverJpaMetadata：**纯 JPA 实体**（无 MP 注解）在 MP 侧同样拿到正确元数据——
+ *    列名 `@TableField`（MP 显式，短路优先）→ `@Column(name)`（JPA 显式）→ 命名策略推断；
+ *    主键 `@TableId` → `@Id`（javax/jakarta）→ `@EmbeddedId` 展平；瞬态 `@TableField(exist=false)`
+ *    → `@Transient`。表名侧仍只认 `@TableName`（JPA `@Table` 归并行券 UI-1203-01）。
  *  - T-M16.2-02：字段递归**父类**收集（父类字段在前，组内对齐 MP 声明顺序语义）——继承实体
  *    （如 `BaseEntity {id, createTime, deleted}`）的 SELECT 全列展开与 @TableLogic/@TableId/
  *    @Version（T-M22-02）识别同样生效
@@ -132,15 +136,18 @@ class EntityResolver {
             .sortedWith(compareBy { it.role })
         // T-M15-07：逻辑删除列（@TableLogic 标注字段，X07——真实项目 BaseEntity.deleted + 全局 logic-delete-field；
         // T-M16.2-02 修复：父类字段同样识别，继承实体的 deleted 不再丢失）
+        // T-EntityResolverJpaMetadata S1：列名走与 columns 同一个 [resolveColumnName]——该字段若同时带
+        // JPA `@Column(name=…)`，两处若各算一套（此处只认 @TableField + snake）就会产出「列清单是
+        // DEL_FLAG、DELETE 条件是 del_flag」这类自相矛盾的 SQL 字面。纯 MP 实体逐字不变。
         val logicDeleteColumn = fields
             .firstOrNull { hasAnnotation(it, TABLE_LOGIC) }
-            ?.let { annotationValue(it, TABLE_FIELD) ?: NamingStrategy.toSnakeCase(it.name) }
+            ?.let { resolveColumnName(it, it.name) }
         // T-M22-02：乐观锁版本列（@Version 标注字段——MP OptimisticLockerInnerInterceptor 语义：
         // UPDATE 自动追加 `version = version + 1` + `AND version = ?`；列名 = @TableField 值或 snake_case；
-        // 与 @TableLogic 同模式：父类字段同样识别）
+        // 与 @TableLogic 同模式：父类字段同样识别、同样走 [resolveColumnName]）
         val versionColumn = fields
             .firstOrNull { hasAnnotation(it, VERSION) }
-            ?.let { annotationValue(it, TABLE_FIELD) ?: NamingStrategy.toSnakeCase(it.name) }
+            ?.let { resolveColumnName(it, it.name) }
         // T-M16-05：表注释（类级注解 > javadoc > 行注释；schema 预留最高优先级，当前返回 null）
         val comment = resolveComment(entityClass)
         // T-Embedded D3：@EmbeddedId 展平列回填复合主键清单（isId 已在展平分支标记；
@@ -198,7 +205,7 @@ class EntityResolver {
 
     /**
      * 解析单个字段为列信息（T-Embedded D3 起可能展开为多列——嵌入对象展平）；
-     * 非表字段（@TableField(exist=false) / T-M19.4 忽略字段名配置）返回空列表。
+     * 非表字段（@TableField(exist=false) / JPA @Transient / T-M19.4 忽略字段名配置）返回空列表。
      */
     private fun resolveColumns(
         field: PsiField,
@@ -209,6 +216,12 @@ class EntityResolver {
         val tableFieldAnnotation = findAnnotation(field, TABLE_FIELD)
         // @TableField(exist = false)：非数据库字段，跳过（注解优先）
         if (annotationAttributeBoolean(tableFieldAnnotation, "exist") == false) {
+            return emptyList()
+        }
+        // T-EntityResolverJpaMetadata S3：jakarta/javax @Transient 瞬态字段同样不进列清单
+        // （与 @TableField(exist=false) 同效；走 findFlex，jar 类文件 PSI 与 javax/jakarta 双轨都适用）。
+        // 判据放在 @TableField 之后：MP 显式唯一「不存在」语义在前，两条各管各的 ORM 方言，语义等价。
+        if (JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_TRANSIENT) != null) {
             return emptyList()
         }
         // T-M19.4-03-②：忽略字段名（`;` 分隔，Java 字段名匹配）——与 @TableField(exist=false) 并存
@@ -231,9 +244,12 @@ class EntityResolver {
         if (annotationValue(field, TABLE_FIELD) == null && JpaMetadataReader.isEmbeddedField(field)) {
             return resolveEmbeddedColumns(field, classOverrides)
         }
-        val columnName = annotationValue(field, TABLE_FIELD)
-            ?: NamingStrategy.toSnakeCase(fieldName)
-        val isId = hasAnnotation(field, TABLE_ID)
+        val columnName = resolveColumnName(field, fieldName)
+        // T-EntityResolverJpaMetadata S2：主键来源 `@TableId` → `@Id`（javax/jakarta）→ 既有 @EmbeddedId
+        // 展平路径（后者在 resolveEmbeddedColumns / compositeIdColumns 处，本函数不重复）。
+        // isId 同时驱动 ColumnRole.PRIMARY（:219 角色分组）与 compositeIdColumns 的清单筛选，
+        // 二处因此自动与 JPA 轨同口径——不必另设标记。
+        val isId = hasAnnotation(field, TABLE_ID) || JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_ID) != null
         // T-M23-04：主键是否自增（@TableId(type = IdType.AUTO)）——取 type 属性文本判含 "AUTO"；
         // 注解类可解析且未显式写 type 时 findAttributeValue 返回默认值 IdType.NONE（不含 AUTO，恒勾选），
         // 与既有 fill 属性读取同一 API 形态
@@ -260,6 +276,33 @@ class EntityResolver {
         return listOf(
             ColumnInfo(fieldName, columnName, isId, idTypeAuto, fieldType, fill, comment, role)
         )
+    }
+
+    /**
+     * 普通字段的列名（T-EntityResolverJpaMetadata S1，三级优先级）：
+     * `@TableField`（MP 显式）→ `@Column(name=…)`（JPA 显式）→ 命名策略推断。
+     *
+     * **`@TableField` 必须短路在前**（先读它，非空立即返回），不能写成「两个都读再比大小」：MP+JPA
+     * 混合注解实体（MP 工程引入了 JPA 注解的存量类）上，`@TableField` 才是 MP 运行时真正生效的那个
+     * 列名，取 `@Column` 会让这批实体集体改列名——用例 2 就是钉这条。
+     *
+     * `@Column(name = "")` 按 **JPA 语义**视为「未指定」：`JpaMetadataReader.attrString` 跳过空白值，
+     * 因而回落命名策略推断，不产出空列名（`@TableField(fill=…)` 无 value 的同类问题在 MP 侧
+     * 早有先例，见 [attributeString] 的 T-M16.3-03）。
+     *
+     * 属性读 `name` → `value` 兜底：与 JPA 轨 [JpaMetadataReader.columnValueOrSnake] 同一口径
+     * （`findFlex` 的短名轨会把 spring-data-relational / easy-query 的 `@Column` 一并纳进来，
+     * 它们用 `value()`），两链对同一实体因此给出同一列名。
+     *
+     * 类级 `@AttributeOverride` 不在此处叠加：它只作用于嵌入字段展平（[resolveEmbeddedColumns]），
+     * 普通字段的覆写不存在（JPA 规范里 `@AttributeOverride` 的 name 必须指向嵌入属性）。
+     */
+    private fun resolveColumnName(field: PsiField, fieldName: String): String {
+        annotationValue(field, TABLE_FIELD)?.let { return it }
+        JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_COLUMN)
+            ?.let { JpaMetadataReader.attrString(it, "name", "value") }
+            ?.let { return it }
+        return NamingStrategy.toSnakeCase(fieldName)
     }
 
     /**
