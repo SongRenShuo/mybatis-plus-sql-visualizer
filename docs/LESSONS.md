@@ -1991,3 +1991,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：回退涉及签名变化的合流后，把「清 classes → 重编 → 复跑」当作回退流程的一部分，并把读数写进回执；否则会把编译残留误判成回退不干净，甚至去改本来正确的代码。
 **反例**：看到 `NoSuchMethodError` 就去翻生产代码找「谁调了旧签名」——那是编译产物的问题，源码里根本没有那个调用点。
 **Seen 1×（2026-12-03）**——与 L138 同族：都属「跨分支操作留下的状态」类坑。
+
+### L140 冷沙盒里 Heavy 测试先超时再「假红」：索引扫描读 `plugins-test` 里的 jar 被 VfsRootAccess 拦下，`setUp()` 里放行来不及
+
+**执行者**：人工评审（在工作树冷沙箱里跑 Heavy 用例时，第一条症状固定是 `AssertionError: Indexing timeout`）
+**证据**：2026-12-03 13:30 `EmbeddedShellParentTest` 在工作树冷沙箱每条都红，单例耗时 606s。`idea.log` 实证真因：初始扫描去读 `<sandbox>/plugins-test/<plugin>/lib/*.jar` 抛 `VfsRootAccessNotAllowedError` → 扫描任务判失败 → 索引永不 ready。把放行写进 `setUp()` 无效（建工程时扫描已排上队列），改成 **测试类 companion `init`（类加载即执行）调用 `VfsRootAccess.allowRootAccess`**，路径用 `PathManager.getPluginsPath()` 并上溯 `.intellijPlatform/sandbox` 兜底，之后扫描 `Task finished` 正常收尾，test1 从 607s/红降到 14s/绿。
+**正例**：Heavy 用例第一次跑就 `Indexing timeout` 时，先看 `idea.log` 有没有 `VfsRootAccessNotAllowedError`，再决定是夹具问题还是代码问题；放行必须早于工程创建（`init`/`BeforeClass` 都太晚）。
+**反例**：把 `Indexing timeout` 当成「索引慢」去加超时或 `Thread.sleep` —— 扫描任务已经判失败，等多久都不会 ready。
+**Seen 1×（2026-12-03）**——与 L129（模块有无 `src/main/resources` 导致行为翻转）同属「环境态决定读数」。
