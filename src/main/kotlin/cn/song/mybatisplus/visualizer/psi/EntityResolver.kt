@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.config.ProjectPluginSettings
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.ColumnRole
 import cn.song.mybatisplus.visualizer.model.TableInfo
+import cn.song.mybatisplus.visualizer.psi.jpa.EntityClassMetaChain
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader
 import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import cn.song.mybatisplus.visualizer.util.TableConfigSignature
@@ -26,7 +27,13 @@ import java.util.concurrent.ConcurrentHashMap
  * 实体类解析器（F-13）：从实体 [PsiClass] 解析出 [TableInfo]。
  *
  * 规则（对齐 MyBatis-Plus）：
- *  - 表名：优先 `@TableName("xxx")` 注解，否则按命名策略由类名推断（DeviceInfoEntity → device_info）
+ *  - 表名：三级优先级（UI-1203-01 / S2）——`@TableName("xxx")`（MP 显式，最高）→ JPA
+ *    `@Table(name = "xxx")`（**沿父类链**最近声明，见 [jpaTableName]）→ 按命名策略由类名推断
+ *    （DeviceInfoEntity → device_info）。补 JPA 一级的理由：反查拿本解析器的表名去校验候选类，
+ *    而 JPA 工程的真表名常写在 `@Table`（甚至写在父类上），只认 `@TableName` 会让
+ *    「同一份实体、正反两个方向对表名的判断不一样」（正向 JPA 预览链读 `@Table`，反查侧按类名
+ *    推断 ⇒ 用户选不到实体）。`@TableName` 与 `@Table` 同时存在时取 `@TableName`（延续本仓
+ *    「显式 MP 注解优先」口径，也用例钉死）
  *  - 列名：优先 `@TableField("xxx")` 注解，否则按命名策略由字段名推断
  *  - 主键：`@TableId` 标记
  *  - `@TableField(exist = false)` 的字段（非表字段）跳过
@@ -104,7 +111,11 @@ class EntityResolver {
         // T-M19.4（用户反馈：@TableName 应为最高优先级）：**显式 @TableName 即最终表名**——
         // 豁免推断策略与修饰链（添加/移除表名前缀后缀仅作用于**推断表名**；
         // T-M16.2-03 的「全局语义」按用户反馈收窄为推断语义）
+        // UI-1203-01（S2）：中间补一级 JPA `@Table(name)`（沿父类链）——与正向 JPA 预览链
+        // （JpaEntityResolver）的表名事实源对齐；`@Table` 同为**显式**声明，故同样豁免修饰链。
+        // 两注解并存取 `@TableName`（顺序即优先级，`?:` 已表达，别再写成合并）。
         val tableName = annotationValue(entityClass, TABLE_NAME)
+            ?: jpaTableName(entityClass)
             ?: decorateTableName(inferTableName(className, entityClass.project), entityClass.project)
 
         // T-M16.2-02：递归父类收集字段（父类字段在前；@TableLogic/@TableId/@TableField 标注随字段本身生效）
@@ -150,6 +161,29 @@ class EntityResolver {
             compositeIdColumns = embeddedIdColumns,
         )
     }
+
+    /**
+     * JPA 侧表名（UI-1203-01 / S2）：类级 `@Table(name = "xxx")`，**沿父类链读最近一处声明**。
+     *
+     * 复用既有口径而不是新写一套遍历：
+     *  - 沿链查找 = [EntityClassMetaChain.nearestValue]（与 `JpaEntityResolver` / `JpaMetadataReader`
+     *    读类级元数据同一条链，nearest-wins；空壳子类把 `@Table` 放父类上是本仓已验形态）；
+     *  - 单类内怎么读 = [JpaMetadataReader.findFlex]（`jakarta` → `javax` 双轨 + 短名兜底，
+     *    工程没接 JPA 依赖时按写入的名字认——反查热路径要救的正是这种工程）。
+     * 二者都不是新轨，故不引入 ASM/字节码读取：父类在 jar 时读的是二进制 PSI 上的注解，
+     * `JpaInheritanceMatrixJarTest`（E1/E3 格）已把这条轨钉住。
+     *
+     * 取值口径与 `@TableName` 一致（**只认字面量**）：`@Table(name = SOME_CONST)` 这类非字面量
+     * 取不到值（[JpaMetadataReader.attrString] 只认 `PsiLiteralExpression`），返回 null 由调用方
+     * 退回命名策略推断——与 `@TableName(SOME_CONST)` 的既有边界同形，不额外造规则。
+     *
+     * @return 表名字面量；无 `@Table`、无 `name`、或 `name` 非字面量/空白 → null
+     */
+    private fun jpaTableName(entityClass: PsiClass): String? =
+        EntityClassMetaChain.nearestValue(entityClass) { clazz ->
+            JpaMetadataReader.findFlex(clazz, JpaMetadataReader.FQN_TABLE)
+                ?.let { JpaMetadataReader.attrString(it, "name") }
+        }?.value
 
     /**
      * 继承链字段收集（T-M16.2-02；D254 起委托 [EntityFieldCollector.collectColumns]）：
