@@ -254,23 +254,58 @@ object HqlConverter {
             }
         }
         Degradations.DEGRADATION_MARKERS.forEach { (marker, note) ->
-            if (sql.contains(marker)) notes += note
+            if (!sql.contains(marker)) return@forEach
+            // P0-A：条件级降级把**具体路径**点出来（`inv.moveTool.boxNo`）——用户据此才知道哪条条件
+            // 没落列，只给一句「有未映射路径」等于让他在整句 SQL 里自己找
+            val paths = Degradations.annotatedPaths(sql, marker)
+            notes += if (paths.isEmpty()) note else "$note：${paths.joinToString("、")}"
         }
         return notes.toList()
     }
 
-    private object Degradations {
+    /**
+     * 转换降级标记表（P0-A，UI-1203-03）。
+     *
+     * 标记是**产物里真实存在的文案片段**（SQL 内联注解 / 语句 comment），文案是人话展示。
+     * 顺序即输出顺序，保证产物稳定可断言。
+     */
+    internal object Degradations {
         /** 标记 → 展示文案（顺序即输出顺序，保证产物稳定可断言）。 */
         val DEGRADATION_MARKERS: List<Pair<String, String>> = listOf(
             "关联字段，需 JOIN" to "关联字段路径需 JOIN（已保留原文）",
             "推断的ON条件，请验证" to "JOIN ON 条件为推断值，需人工验证",
             "实体不可解析" to "存在无法解析的实体（列清单未展开）",
             "ON 条件中的" to "ON 条件含未映射限定符",
+            // P0-A 新增：属性路径匹配不到列（嵌入属性未能落列 / 副表元数据缺失等）——
+            // 此前这一档只把路径原样留给下游，条件整段消失且无任何提示（UI-1203-03 用户报障）
+            JpaAliasPropertyMapper.UNMAPPED_PATH_MARKER to
+                "嵌入属性未能落列（属性路径未匹配到列，已保留原文并标注）",
+            // P0-B 新增：嵌入段已知、内层列元数据缺失 → 按命名档 NONE 渲染，列名可能与真实库不一致
+            JpaAliasPropertyMapper.NAMING_DOUBT_MARKER to
+                "嵌入列列名存疑（按命名档 NONE 渲染，可能与真实库不一致）",
             "HQL 高级特性" to "HQL 高级特性（CTE/UNION/INSERT-SELECT）仅透传",
             "@Inheritance(" to "继承策略与单表列口径不一致",
             "MEMBER OF" to "MEMBER OF 未转成 SQL",
             "副表" to "副表列元数据缺失，已按别名.* 降级",
         )
+
+        /** 条件级降级文案前缀：这档降级必须进面板 ⚠ 横幅（其余降级仍只进惰性清单）。 */
+        private val CONDITION_LOSS_PREFIXES = listOf("嵌入属性未能落列", "嵌入列列名存疑")
+
+        /**
+         * 该降级是否属于**条件级**（条件可能被弱化/列名可能不对，必须让用户看见）。
+         *
+         * 判据是展示文案前缀，与 [DEGRADATION_MARKERS] 的文案一一对应——两处必须同改。
+         */
+        internal fun isConditionLoss(note: String): Boolean =
+            CONDITION_LOSS_PREFIXES.any { note.startsWith(it) }
+
+        /** 从 SQL 内联注解里反解路径清单（注解文案的单一事实源在 [JpaAliasPropertyMapper]）。 */
+        internal fun annotatedPaths(sql: String, marker: String): List<String> =
+            Regex("/\\*\\s*${Regex.escape(marker)}([^*]*?)\\s*\\*/").findAll(sql)
+                .map { it.groupValues[1].trim() }
+                .distinct()
+                .toList()
     }
 
     // ------------------------------------------------------------------

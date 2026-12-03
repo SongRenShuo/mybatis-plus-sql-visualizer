@@ -336,6 +336,10 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
     // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析等）必须随预览一起显示——
     // 并入 warning（面板 ⚠ 横幅）+ degradations（惰性清单），不许静默丢列。
     val tableDegradations = (statement.table as? TableInfo)?.degradations.orEmpty()
+    // P0-A（UI-1203-03）：**条件级**降级（属性路径未匹配到列 / 嵌入列列名存疑）同样必须进横幅——
+    // 用户报障的形态正是「WHERE 里两个条件整段消失、面板一句提示都没有」；只躺在 degradations
+    // 惰性清单里等于没提示（用户不展开就不知道）。其余转换降级维持既有口径（只进清单）。
+    val conditionLossNotes = degradations.filter { HqlConverter.Degradations.isConditionLoss(it) }
     return PreviewResult(
         sql = convertedSql,
         compactSql = convertedSql.replace(SQL_WHITESPACE_RUN, " ").trim(),
@@ -344,10 +348,11 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         paramHints = paramHints,
         wrapperType = null,
         tableName = tableName,
-        warning = mergeWarning(warning, tableDegradations),
+        warning = mergeWarning(warning, tableDegradations + conditionLossNotes),
         // T-OracleLimitShape：本条提示是**信息级说明**（渲染本身完整、SQL 可执行），不是「预览未完整还原」
-        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级）时才升为信息级横幅（`ℹ`）。
-        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() && tableDegradations.isEmpty(),
+        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级 / 条件级降级）时才升为信息级横幅（`ℹ`）。
+        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() &&
+            tableDegradations.isEmpty() && conditionLossNotes.isEmpty(),
         columns = (statement.table as? TableInfo)?.allColumnNames ?: emptyList(),
         previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
         renderedDialect = dialect,
