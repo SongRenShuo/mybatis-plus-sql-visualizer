@@ -129,3 +129,29 @@ IDEA `2026.3.0.1`（IU-263.7307.353）、插件 `2026.12.2-beta.2`、Hibernate *
 - 代价：需要用户工程完整 classpath + 同版本 Hibernate（5.2/6 并存）+ 同 JDK（用户 1.8，插件 17）+ 类加载隔离，`MetadataSources` 构建虽可离线但仍要解析全部映射；一旦某依赖缺失就整体失败，比现在的「逐条推断」更脆。
 - 收益：命名策略能拿到真值 —— 但本单真正的杀伤点是**静默丢条件**，元模型也救不了「丢」这件事（丢在映射后处理，不在元数据）。
 - 结论：**不做运行时元模型**；改做「静态推断（探测面扩展）+ 数据源反证 + 永不静默丢弃」三件套，预计 1~2 天，覆盖同一类问题。
+## 十一、复现读数（2026-12-03 10:57，Light 探针，跑完已删）
+
+夹具：`WmsMoveTool`/`WmsInventoryQty` 为 `@Embeddable` **0 字段空壳**；字段 `boxNo`/`palletNo`、`baseQty`/`packQty`（`@Column` 无 name）在 `AbstractWmsMoveTool`/`AbstractWmsInventoryQty`（`@MappedSuperclass`）；`AbstractWmsInventory`（`@MappedSuperclass` + `@Access(FIELD)`）持两个 `@Embedded`；`WmsInventory` `@Entity @Table("WMS_INVENTORY")`。HQL 用报障原文。
+
+| 档 | 形态 | 列数 | SELECT 全列 | 空壳类读数 |
+|---|---|---|---|---|
+| A（对照，字段直写在嵌入类） | 父类可解析 | **6** | `id, warehouse_id, box_no, pallet_no, base_qty, pack_qty` | `superClass=AbstractWmsMoveTool`，`collectColumns=[boxNo, palletNo]` |
+| E1 | 空壳 + 父类同文件树 | **4** | `id, warehouse_id, move_tool, qty` | **`superClass=null`**，`extendsList` 里名字仍在，`collectColumns=[]` |
+| E2 | 空壳 + 父类在另一文件树 | **4** | 同上 | 同上 |
+| E3 | 父类完全不在工程 | **4** | 同上 | 同上 |
+
+E1/E2/E3 产物：`SELECT inv.id, inv.warehouse_id, inv.move_tool, inv.qty FROM WMS_INVENTORY inv WHERE inv.moveTool.boxNo = ? AND inv.qty.baseQty > 0 AND inv.warehouse_id = ?` —— 嵌入组整组降级成单列占位，`inv.moveTool.boxNo` 原样保留（随后被下游当未映射路径丢弃，正是 issue 的「条件消失」）。
+
+诊断日志实测：
+```
+[T-EmbeddedIdentify] 嵌入展平降级单列（类型不可解析/全被跳过） entity=AbstractWmsInventory
+  field=moveTool fieldType=WmsMoveTool naming=NONE/probe-miss overrides=0
+```
+
+**结论：R1 成立（`superClass == null` → 空壳类 0 字段 → 降级单列 → 下游丢条件）；R2 在本故障中不成立**（E1/E2 的命名档与对照档 A 同为 `NONE/probe-miss`，没有出现「有列但无前缀」）。命名档是独立的第二个缺陷（见 UI-1203-05）。
+
+## 十二、修复与待验
+
+- `9109ee394`：`resolveSuperClassRetrying`（`superClass` 为 null 且 `superTypes` 带全限定名时 `JavaPsiFacade.findClass` 重试一次；**只认带包名的名字，不猜包**）+ 降级时把「哪个父类解析不到」写进 `TableInfo.degradations`（面板可见）+ `collectColumns` 增可选 `superClassResolver`（实体列路径行为不变）。
+- 边界（S1 允许）：父类**真不在 classpath**（E3）时仍 4 列，但从「静默」变成「面板明说哪个父类解析不到」。
+- 待验：修后 E1/E2 是否 6 列、E3 是否「4 列 + warning 非空」、四格测试与三条反向（2026-12-03 11:20 由主控按合并方式复验）。
