@@ -54,6 +54,10 @@ dependencyResolutionManagement {
         // 127.0.0.1:7890）失效时 Maven Central 直连失败，新增测试依赖（H2/sqlite-jdbc 等）无法解析；
         // 镜像与 Central 同源同版本，代理恢复后不影响构建正确性。
         maven("https://maven.aliyun.com/repository/public")
+        // 2026-12-03：CI 实测 Maven Central 对本轮 runner 出口 IP 返 429（下载 ibatis-sqlmap 时），
+        // 阿里云未命中就会直落 Central。补腾讯 / 华为两档 Central 全量镜像作备胎，坐标与版本同源。
+        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        maven("https://repo.huaweicloud.com/repository/maven/")
 
         mavenCentral()
 
