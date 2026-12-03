@@ -1,0 +1,221 @@
+文件名	行数	分类	保留/删除	依据(引用点或重复对象)
+record/d273_measure_buttons.py	24	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_probe_buttons.py	55	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s1_open_preview.py	50	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s2_tooltip.py	55	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s2b_tooltip.py	55	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s3_click.py	102	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s3b_click_right.py	102	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s4_dbtree.py	45	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s5_connect_db.py	60	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s6_mainpath.py	69	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s7_clean.py	134	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s8_geom.py	88	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_s9_tooltip_sendinput.py	82	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/d273_warmup.py	72	一次性探针	删除	一次性走查步骤探针（D273 单轮 s1~s9/warmup），无 docs/skill 引用、无调用者
+record/dlg_detect.py	34	一次性探针	删除	一次性弹窗位置探测（绑定旧 region / perf 路径），无引用、无调用者
+record/drag_border.py	36	一次性探针	删除	一次性窗口边界拖拽校准（写死基线坐标），无引用、无调用者
+record/gate_goto_guard.py	60	一次性探针	删除	一次性计划闸门 linter（20261026-0330 计划 §5.2 专用），无引用、无调用者
+record/navyield_accept.py	23	一次性探针	删除	一次性验收脚本（navyield 单轮 accept/3/6），无 docs/skill 引用、无调用者
+record/navyield_accept3.py	34	一次性探针	删除	一次性验收脚本（navyield 单轮 accept/3/6），无 docs/skill 引用、无调用者
+record/navyield_accept6.py	22	一次性探针	删除	一次性验收脚本（navyield 单轮 accept/3/6），无 docs/skill 引用、无调用者
+record/nsj_accept.py	19	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/nsj_accept2.py	26	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/nsj_accept3.py	38	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/nsj_peer2.py	31	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/nsj_peer3.py	21	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/nsjx_accept.py	42	一次性探针	删除	一次性验收/对等探针（nsj/nsjx 单轮），无 docs/skill 引用、无调用者
+record/open_sqlvis.py	31	一次性探针	删除	一次性「激活 SQL Visualizer 窗口」探针（写死 REGION，v2 已取代 v1），无引用、无调用者
+record/open_sqlvis2.py	27	一次性探针	删除	一次性「激活 SQL Visualizer 窗口」探针（写死 REGION，v2 已取代 v1），无引用、无调用者
+record/perf_scene1.py	87	一次性探针	删除	一次性性能测量场景（perf_scene1~5），perf_scene7 才是落账的修复调查脚本；无引用、无调用者
+record/perf_scene2.py	76	一次性探针	删除	一次性性能测量场景（perf_scene1~5），perf_scene7 才是落账的修复调查脚本；无引用、无调用者
+record/perf_scene3.py	107	一次性探针	删除	一次性性能测量场景（perf_scene1~5），perf_scene7 才是落账的修复调查脚本；无引用、无调用者
+record/perf_scene4.py	69	一次性探针	删除	一次性性能测量场景（perf_scene1~5），perf_scene7 才是落账的修复调查脚本；无引用、无调用者
+record/perf_scene5.py	74	一次性探针	删除	一次性性能测量场景（perf_scene1~5），perf_scene7 才是落账的修复调查脚本；无引用、无调用者
+record/prep_b0.py	144	一次性探针	删除	一次性现场归一 prep（T-DemoGifFix1026 专用批次），复用模板为 prep_env.py；无引用、无调用者
+record/prep_restart.py	61	一次性探针	删除	一次性现场归一 prep（T-DemoGifFix1026 专用批次），复用模板为 prep_env.py；无引用、无调用者
+record/probe_a15_menu10.py	69	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu11.py	76	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu12.py	73	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu14.py	82	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu15.py	70	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu2.py	58	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu3.py	46	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu4.py	48	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu5.py	57	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu6.py	60	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu7.py	77	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu8.py	64	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a15_menu9.py	82	一次性探针	删除	一次性 A15 菜单几何探针（menu2~15 逐个试位），无 docs/skill 引用、无调用者
+record/probe_a5_transitions.py	56	一次性探针	删除	一次性 A5 转场探针，无 docs/skill 引用、无调用者
+record/probe_click.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_dclick.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_drag.py	37	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_drag2.py	35	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_goto.py	32	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_join.py	46	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_key.py	29	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_move.py	25	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_open_preview.py	59	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_openfile.py	43	辅助脚本（被 scene 引用）	保留	被保留场景 scene_a11_explain.py 注释引用（「见 probe_openfile.py」，坐标漂移取证）；按「宁可错留」保留
+record/probe_perf33_dialog.py	209	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
+record/probe_perf33_dialog2.py	140	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
+record/probe_perf33_dialog3.py	92	一次性探针	删除	一次性 perf33 弹窗探针，无 docs/skill 引用、无调用者
+record/probe_rclick.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_replace.py	36	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/probe_scroll.py	28	一次性探针	删除	一次性微探针（skill 明定 probe_*.py 属 throwaway，应放 record/tmp/），无 docs/skill 引用、无调用者
+record/restore_chrome_front_ide.py	55	辅助脚本（被 scene 引用）	保留	被保留场景 scene_a15_sql_snippets.py 运行时 subprocess 调用（恢复 Chrome 背景+抬 IDE 前台），删则破坏该场景
+record/scan_capture.py	34	一次性探针	删除	一次性捕捉按钮热区扫描探针，无引用、无调用者
+record/tmp_norm_r04.py	46	辅助脚本（被 scene 引用）	保留	保留场景 scene_r04_xml.py 的 prep 步骤（重录前点「全选」归一复选框状态），删则断 r04 重录配方
+record/scene_a10_join_diagram.py	93	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a11_explain.py	146	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a12_recent.py	52	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a13_execute_sql.py	180	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a14_ognl.py	65	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a15_sql_snippets.py	449	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: .agents/skills/ide-demo-gif/SKILL.md; docs/memory-archive/bug-fixes/project-docs-gif-rerecord-1025.md）
+record/scene_a16_param_chain.py	98	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a17_embedded.py	138	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a18_jpa_criteria.py	116	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a19_returntype.py	68	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a1_jump.py	38	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a21_batch_columns.py	108	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a22_dialect.py	121	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a23_logic_delete.py	127	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a24_danger.py	86	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a25_xml_exec_guard.py	124	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a26_write_path.py	138	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a27_capture_diagnostics.py	43	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a28_completion_datasource.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a29_mcp_gating.py	85	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a2_stackjump.py	42	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a34_pagination.py	99	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a36_export.py	162	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a37_compare.py	27	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a39_badge.py	38	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a3_history.py	39	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a40_logtosql.py	115	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a43_xml_highlight.py	90	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a45_inject.py	203	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a46_derived_query.py	116	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a4_enhanced.py	91	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a5_preview.py	61	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a6_suppress.py	47	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a7_tail_follow.py	84	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a8_list_display.py	60	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_a9_params.py	130	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/开发计划/20261024-1026-文档站演示动图录制事故修复-开发计划.md）
+record/scene_ib1_ibatis_preview.py	406	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_ib2_ibatis_nav.py	298	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_ib3_runtime_fill.py	269	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_imgR_enumwins.py	28	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-ibatis2-gap-fix-round.md）
+record/scene_imgR_exit.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-ibatis2-gap-fix-round.md）
+record/scene_m1c_agent.py	229	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n01_copy_close.py	78	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n01_mapper_nav.py	141	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n02_dml_impact.py	74	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_n02_xml_editing.py	81	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n03_ddl_type_color.py	96	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n03_explain_history.py	123	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_n04_fieldfill.py	100	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n04_preset_binding.py	137	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n05_replay.py	239	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: .agents/skills/ide-demo-gif/SKILL.md; docs/memory-archive/bug-fixes/project-docs-gif-rerecord-1025.md）
+record/scene_n05_stack_scheduler.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n06_ai_context.py	68	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n07_diag_report.py	196	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n08_dialect_gate.py	142	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-docs-gif-rerecord-1025.md; docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_n09_history_last.py	47	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_n10_community.py	245	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-dev-batch-20261031.md）
+record/scene_n11_rollback_snapshot.py	104	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_n12_display_mask.py	141	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_o148_tail_follow_probe.py	91	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/methodology/runide-demo-verify-workflow.md; docs/调研报告/20261013-2130-演示录制点击定位提效工具调研-调研报告.md）
+record/scene_r00_verify.py	50	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_r01_crudsql.py	94	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r02_wrapper.py	81	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r03_annotation.py	122	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r04_xml.py	181	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r05_jpa.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r06_batch.py	114	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r07_completion.py	95	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/开发计划/20261024-1026-文档站演示动图录制事故修复-开发计划.md; docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r08_sql2java.py	97	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r09_xml_rollback.py	108	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r10_mcp_agent.py	287	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-docs-gif-rerecord-1025.md; docs/开发计划/20261025-0115-竞品对比第二十九轮落地-开发计划.md; docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r11_sqllog.py	134	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_r12_execute.py	137	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/录制/演示GIF录制指南-说明文档.md）
+record/scene_s1_slow_query.py	101	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_s1_sqllog_focus.py	44	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_s2_perf_advice.py	127	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_s3_n1_badge.py	82	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_sql_log_native_preview.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_suppress_clean.py	80	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t1_jpa.py	85	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/经验总结/20260910-0100-IntelliJ演示GIF录制-经验总结.md）
+record/scene_t2_batch.py	79	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t3_completion.py	320	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-dev-batch-20261031.md）
+record/scene_t4_wrapper.py	59	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t5_sqllog.py	79	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t6_sql2java.py	84	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t7_annotation.py	65	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_t8_xml.py	60	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/经验总结/20260910-0100-IntelliJ演示GIF录制-经验总结.md）
+record/scene_t9_crudsql.py	224	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_trust_project.py	105	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；docs 引用: docs/memory-archive/bug-fixes/project-ibatis2-gap-fix-round.md）
+record/scene_wrapper_preview.py	123	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/scene_x1_xml_rollback.py	229	场景脚本	保留	可复用录制场景（skill 明列 scene_*.py 为可复用；功能/演示录制脚本，供重录）
+record/ac.py	332	基础设施/可复用	保留	公共件：被 2 个 record 脚本 import（prevorder_probe, probe_menu_pix）；docs/skill 引用（4）
+record/anchor.py	236	基础设施/可复用	保留	公共件：被 12 个 record 脚本 import（ac, bc_common, scene_a1_jump, scene_a27_capture_diagnostics, scene_a2_stackjump, scene_a37_compare…）；docs/skill 引用（14）
+record/assemble.py	239	基础设施/可复用	保留	公共件：docs/skill 引用（11）: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-demo-gif/scripts/assemble.py; .agents/skills/ide-demo-gif/scripts/deliver.py
+record/bc_common.py	514	基础设施/可复用	保留	公共件：被 12 个 record 脚本 import（close_sandbox_ide, d273_s1_open_preview, navyield_accept, navyield_accept3, navyield_accept6, nsj_accept…）；docs/skill 引用（3）
+record/black_underlay.py	60	基础设施/可复用	保留	公共件：docs/skill 引用（4）: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-demo-gif/scripts/black_underlay.py; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md
+record/bootstrap-robot-server.py	70	基础设施/可复用	保留	公共件：docs/skill 引用（8）: .agents/skills/ide-demo-gif/SKILL.md; docs/memory-archive/bug-fixes/project-magpie-research-gems.md; docs/memory-archive/methodology/runide-demo-verify-workflow.md
+record/clipread.py	37	基础设施/可复用	保留	公共件：被 2 个 record 脚本 import（f1_gui, scene_t3_completion）；docs/skill 引用（3）
+record/close_sandbox_ide.py	74	基础设施/可复用	保留	关沙盒 IDE 通用脚本（本任务由 close_1202_ide.py 提升的公共件，保留）
+record/doctor.py	218	基础设施/可复用	保留	公共件：docs/skill 引用（3）: .agents/skills/ide-ui-acceptance/SKILL.md; docs/开发计划/20261201-1755-T-EmbeddedNamingProbeGap-嵌入列丢段前缀与命名策略探测漏档-开发计划.md; docs/调研报告/20261130-2004-pstack技能包引入可行性-调研报告.md
+record/gifkit.py	393	基础设施/可复用	保留	公共件：被 101 个 record 脚本 import（b4_run, bc_common, dlg_detect, menu_pix, prep_b0, prep_restart…）；docs/skill 引用（12）
+record/locate.py	298	基础设施/可复用	保留	公共件：被 54 个 record 脚本 import（ac, bc_common, e2e_probe, perf_scene1, perf_scene2, perf_scene3…）；docs/skill 引用（9）
+record/mcp_probe_client.py	27	基础设施/可复用	保留	公共件：docs/skill 引用（1）: docs/验收文档/20260917-0753-master合入dev与第五轮竞品审计M55十六任务-验收文档.md
+record/mcpnav.py	223	基础设施/可复用	保留	公共件：被 27 个 record 脚本 import（l0_run, patch_openfile_mcp, scene_a11_explain, scene_a13_execute_sql, scene_a17_embedded, scene_a18_jpa_criteria…）；docs/skill 引用（8）
+record/menu_pix.py	99	基础设施/可复用	保留	公共件：docs/skill 引用（2）: docs/经验总结/20261027-1230-演示动图录制效率复盘与手段升级-经验总结.md; record/B4_STATUS.md
+record/probe_menu_pix.py	44	基础设施/可复用	保留	公共件：docs/skill 引用（4）: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-ui-acceptance/SKILL.md; docs/memory-archive/pitfalls/pitfall-record-tmp-syspath-after-move.md
+record/robot.py	261	基础设施/可复用	保留	公共件：被 71 个 record 脚本 import（ac, b4_run, bc_common, d273_measure_buttons, d273_s2_tooltip, d273_s2b_tooltip…）；docs/skill 引用（17）
+record/scene_m1_mcp.py	406	基础设施/可复用	保留	公共件：被 3 个 record 脚本 import（scene_m1c_agent, scene_r10_mcp_agent, scene_x1_xml_rollback）；docs/skill 引用（2）
+record/settings_nav.py	142	基础设施/可复用	保留	设置页导航原语模块（组件树版，可复用原语，供后续录制调用）
+record/shot.py	35	基础设施/可复用	保留	公共件：docs/skill 引用（5）: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-demo-gif/scripts/shot.py; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md
+record/verify.py	180	基础设施/可复用	保留	公共件：被 12 个 record 脚本 import（ac, bc_common, l0_run, scene_a13_execute_sql, scene_a21_batch_columns, scene_a26_write_path…）；docs/skill 引用（8）
+record/close_all_tabs.py	21	待定	待定	通用「关闭所有编辑器页签」prep 助手；疑似可复用但当前无调用者
+record/e2e_probe.py	113	待定	待定	通用 E2E 冒烟探针（开 mapper XML selectByExample 触发预览）；疑似可复用但当前无引用、无调用者
+record/smoke_maximize.py	88	待定	待定	通用「最大化+置顶」助手（含 SW_MAXIMIZE 踩坑注释）；疑似可复用但当前无调用者
+record/smoke_win.py	55	待定	待定	通用窗口定位/截图小工具（独立于 bc_common）；疑似可复用但当前无调用者、无 docs 引用
+record/underlay_strip.py	41	待定	待定	录制辅助「置顶黑条盖任务栏」，为高菜单录制可能复用；当前无调用者、无 docs 引用
+record/wheel_msg.py	39	待定	待定	通用 WM_MOUSEWHEEL 直投原语，绕合成输入队列；疑似可复用但当前无调用者
+record/preflight.py	238	模板/骨架	保留	模板/骨架（每轮录制/验收起点）；docs/skill 引用: .agents/skills/ide-demo-gif/SKILL.md; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; docs/经验总结/20261027-1230-演示动图录制效率复盘与手段升级-经验总结.md
+record/prep_env.py	81	模板/骨架	保留	模板/骨架（每轮录制/验收起点）；docs/skill 引用: .agents/skills/ide-demo-gif/SKILL.md; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; record/VERIFY_B4.md
+record/scene_template.py	102	模板/骨架	保留	模板/骨架（每轮录制/验收起点）；docs/skill 引用: .agents/skills/ide-demo-gif/SKILL.md; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; dev-support/acceptance/README.md
+record/test_robot.py	79	测试	保留	robot.py 单元测试（unittest），随公共件保留
+record/b4_run.py	148	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/经验总结/20261027-1230-演示动图录制效率复盘与手段升级-经验总结.md
+record/bring_ide_front.py	47	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/调研报告/20261026-GUI自动化工具选型-子报告A-框架对比.md
+record/f1_gui.py	433	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/memory-archive/bug-fixes/project-ibatis2-gap-fix-round.md
+record/finish_remaining.py	135	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/录制/演示GIF录制指南-说明文档.md
+record/force_front.py	27	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（3）: docs/memory-archive/methodology/runide-demo-verify-workflow.md; docs/开发计划/20261012-1552-T-XmlGap-mapperXML高亮补全导航差距收敛-开发计划.md; docs/调研报告/20261026-GUI自动化工具选型-子报告A-框架对比.md
+record/gate_frame_scan.py	105	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/经验总结/20261027-1230-演示动图录制效率复盘与手段升级-经验总结.md
+record/l0_run.py	101	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: record/B4_STATUS.md
+record/lib/nav.py	202	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（5）: .agents/skills/ide-demo-gif/SKILL.md; docs/开发计划/20261024-1026-文档站演示动图录制事故修复-开发计划.md; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md；并被 48 脚本 import
+record/patch_openfile_mcp.py	67	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（3）: docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; record/B4_STATUS.md; record/VERIFY_B4.md
+record/perf_scene7_guttercold.py	141	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（2）: docs/memory-archive/bug-fixes/project-gutter-first-open-delay-20261114.md; docs/开发计划/20261114-2131-T-GutterFirstOpenDelay-冷打开XML的gutter图标延迟与MP图标闪动-开发计划.md
+record/pos_frame.py	53	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/开发计划/20260911-1332-T-MergeR2DevIntoBackup-backup分支合入r2与dev增量合并-开发计划.md
+record/prevorder_judge.py	143	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/开发计划/20261126-1410-T-MapperPreviewDedupAndAnnotationShortcut-Mapper预览图标重复与注解快捷键定位-开发计划.md
+record/prevorder_probe.py	114	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/开发计划/20261126-1410-T-MapperPreviewDedupAndAnnotationShortcut-Mapper预览图标重复与注解快捷键定位-开发计划.md
+record/probe_panel_coords.py	100	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（2）: record/B4_STATUS.md; record/CHECKLIST_b4.md
+record/win_enum.py	33	辅助脚本（被 docs/skill 点名）	保留	docs/skill 引用（1）: docs/调研报告/20261026-GUI自动化工具选型-子报告A-框架对比.md
+record/B4_STATUS.md	42	配置/运行手册/工具	保留	record 内运行手册/状态文档；被引用: docs/开发计划/20261202-0812-T-AgentProtoGuard-agent参数跨侧守卫与验收产物-开发计划.md
+record/BASELINE.md	80	配置/运行手册/工具	保留	record 内运行手册/状态文档；被引用: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-demo-gif/scripts/scene_template.py; docs/memory-archive/bug-fixes/project-magpie-research-gems.md
+record/BC_RUNBOOK.md	108	配置/运行手册/工具	保留	record 内运行手册/状态文档；被引用: docs/memory-archive/methodology/runide-demo-verify-workflow.md; docs/memory-archive/pitfalls/pitfall-record-tmp-syspath-after-move.md; docs/开发计划/20261202-0812-T-AgentProtoGuard-agent参数跨侧守卫与验收产物-开发计划.md
+record/CHECKLIST_b4.md	33	配置/运行手册/工具	保留	record 内运行手册/状态文档；被引用: docs/开发计划/20261202-0812-T-AgentProtoGuard-agent参数跨侧守卫与验收产物-开发计划.md
+record/VERIFY_B4.md	56	配置/运行手册/工具	保留	record 内运行手册/状态文档；被引用: docs/开发计划/20261202-0812-T-AgentProtoGuard-agent参数跨侧守卫与验收产物-开发计划.md
+record/_run_elev.bat	10	配置/运行手册/工具	保留	提权/启动封装（skill 引用 _run_elev.bat 等）；引用: .agents/skills/ide-demo-gif/SKILL.md; .agents/skills/ide-ui-acceptance/SKILL.md; docs/memory-archive/methodology/runide-demo-verify-workflow.md
+record/_run_elev_ac.bat	10	配置/运行手册/工具	保留	提权/启动封装（skill 引用 _run_elev.bat 等）；引用: docs/memory-archive/pitfalls/pitfall-record-tmp-syspath-after-move.md; record/_run_elev_ac.bat
+record/_run_elev_fwd.bat	8	配置/运行手册/工具	保留	提权/启动封装（skill 引用 _run_elev.bat 等）；引用: docs/memory-archive/bug-fixes/project-ibatis2-gap-fix-round.md
+record/corpus-feed.sh	24	配置/运行手册/工具	保留	配置/工具；引用: docs/memory-archive/methodology/runide-demo-verify-workflow.md; docs/memory-archive/pitfalls/pitfall-record-tmp-syspath-after-move.md; dev-support/acceptance/README.md
+record/perf33-ambiguous-fragment.xml	1005	配置/运行手册/工具	保留	录制/测试夹具（perf33 歧义片段）
+record/run_elev_args.bat	8	配置/运行手册/工具	保留	提权/启动封装（skill 引用 _run_elev.bat 等）；引用: record/B4_STATUS.md
+record/sandbox.vmoptions	102	配置/运行手册/工具	保留	沙盒启动配置；引用: .agents/skills/ide-demo-gif/SKILL.md; docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; docs/录制/演示GIF录制指南-说明文档.md
+record/sandbox_start.cmd	29	配置/运行手册/工具	保留	提权/启动封装（skill 引用 _run_elev.bat 等）；引用: .agents/skills/ide-demo-gif/SKILL.md; docs/录制/演示GIF录制指南-说明文档.md; docs/经验总结/20260910-0100-IntelliJ演示GIF录制-经验总结.md
+record/t-loglstanchor-ui.init.gradle	23	配置/运行手册/工具	保留	沙盒启动配置；引用: docs/开发计划/20261029-1400-T-LogListAnchor-日志列表暂停锚定与关键字换行三行修复-开发计划.md; record/t-loglstanchor-ui.init.gradle
+record/tools/gif_spec_allow.json	9	配置/运行手册/工具	保留	配置/工具；引用: docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; docs/经验总结/20261031-1430-第十五轮演示动图补录与录制链根因-经验总结.md; record/tools/verify_gif.mjs
+record/tools/verify_gif.mjs	118	配置/运行手册/工具	保留	配置/工具；引用: docs/开发计划/20261031-1430-T-RecordSkillConsolidate-录制资产下沉插件仓与经验沉淀-开发计划.md; docs/录制/演示GIF录制指南-说明文档.md; docs/经验总结/20261031-1430-第十五轮演示动图补录与录制链根因-经验总结.md
