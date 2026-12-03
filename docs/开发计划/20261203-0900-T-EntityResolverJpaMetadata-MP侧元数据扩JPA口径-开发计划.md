@@ -103,3 +103,15 @@
 ## 八、变更记录
 
 - 2026-12-03 09:00 立项（由 UI-1203-01 的 D1 决策拆出；现状测绘见 §一，含「已有 JPA 支持」清单，避免重复实现）。
+- 2026-12-03 09:13 实施完成（`8cfc2ff70`，分支 `t-jpa-meta`）：`@Column(name)`（`resolveColumnName`，`@TableField` 短路在前）、`@Id`（`isId = @TableId || findFlex(FQN_ID)`，角色分组与复合主键自动对齐）、`@Transient`（`findFlex(FQN_TRANSIENT)` 与 `exist=false` 同效）；连带把 `logicDeleteColumn` / `versionColumn` 的派生列名也走同一个 `resolveColumnName`（否则 `@TableLogic` 字段带 `@Column` 时会出现「列清单 `DEL_FLAG`、DELETE 条件 `del_flag`」的自相矛盾 SQL）。缓存结论＝`inheritanceChainStamp`（D254）已含父类戳，**无需补维度**。
+- 2026-12-03 09:22 **主仓跑出 2 红**（`8/0/2/0`），退回子代理修：`3af7a3096`（仅测试文件改动，生产代码零改动）。
+  - `test6` 真因＝**断言错位**，不是实现缺：展平路径本来就认内部 `@Column`（`EntityResolver.resolveEmbeddedColumns:280` → `JpaMetadataReader.flattenEmbeddableClass:809`，口径正是 `@AttributeOverride` > `@Column` > 命名策略）。原夹具里 `street` 根本没有 `@Column`，实读 `street` 是正确值；`city_name` 属于已被字段级 `@AttributeOverride` 覆写成 `home_city` 的 `city`。修法＝把夹具补成三档各占一列（`street` 加 `@Column(name="street_name")` 作判别档、新增无注解 `district` 作推断档、`city` 保留覆写档），使该格**可证伪**。
+  - `test7` 真因＝**期望写反**：契约是「父类字段在前、同名子类字段占子类位」（`EntityFieldCollector` + 夹具 README + 三处既有 `allColumnNames` 断言同向），实测 `[id, base_qty, box_no_v2, extra_flag]` 才是契约值；只改期望，未动生产顺序。
+- 2026-12-03 09:30 合流 master `972881c94`。
+- 读数：`EntityResolverJpaMetadataTest` **8/0/0/0**；合流后定向总回归（两券 + `psi.EntityResolver*` + `psi.jpa.JpaJar*` + `psi.jpa.JpaInheritanceMatrix*` + `reverse.*`）**442/0/0/0**。
+- 反向验证四条（主控在主仓串行跑，各注入后完整还原）：
+  - R1 撤掉 `@Column` 读取 → **红 4 例**（`test1`/`test2`/`test7`/`test8`；`test2` 红是因为它同时断言「无 `@TableField` 的字段要取到 `@Column` 名」，比预期多 1 例）；
+  - R2 撤掉 `@Transient` 分支 → **红 2 例**（`test5`/`test8`）；
+  - R3 `isId` 退回只认 `@TableId` → **红 3 例**（`test4`/`test7`/`test8`）；
+  - R4 把 `@Column` 提到 `@TableField` 之前（优先级对调）→ **恰红 1 例** `test2` —— 证明优先级是被单独钉住的，不是靠覆盖实现。
+- 遗留（本券范围外，建议小券订正）：`EntityFieldCollector` 类 KDoc 写「同名冲突时输出子类字段对象、**占父类槽位**」，实现是「在最具体声明**自己的位置**产出」——`test7` 的期望写反很可能就源于这句。生产行为与夹具 README / 既有用例一致，故只订正测试期望。

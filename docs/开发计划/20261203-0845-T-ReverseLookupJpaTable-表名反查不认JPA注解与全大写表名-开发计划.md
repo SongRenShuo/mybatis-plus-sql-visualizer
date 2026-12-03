@@ -129,3 +129,11 @@ JpaEntityResolver（正向预览链路）.resolve(WmsInventory)     = "WMS_INVEN
 ## 八、变更记录
 
 - 2026-12-03 08:45 立项（来源：`JpaJarWithSourcesAttachedTest` 附带读数；探针实测已定位到 `entityClassName` 与 `EntityResolver.resolveInternal` 两处）。
+- 2026-12-03 09:10 实施完成（`04c9e3645`，分支 `t-revlookup`）：S1 改在 `JavaCodeGenerator.entityClassName` 这个唯一事实源上（全仓 11 处调用点已核，无一处依赖「全大写表名→全大写类名」旧行为；若只在 `candidateClassNames` 加候选，生成侧仍会写 `WMSINVENTORY`，正好是要消掉的两套口径）；S2 复用 `EntityClassMetaChain.nearestValue` + `JpaMetadataReader.findFlex`（与 `JpaEntityResolver` 同一条链，未引入 ASM）；缓存结论＝已有「文件戳 + 继承链戳（D254）+ 配置签名」三维，父类改 `@Table` 会变继承链戳，无需新增维度。
+- 2026-12-03 09:19 合流 master `03621a2e3`。
+- 读数：`ReverseLookupJpaTableTest` **8/0/0/0**（含矩阵 1~7 格 + 附加格「`find` 大小写两形态结果集相同」；每格配「只有本次改动才满足」的判别性断言——注解索引与全项目推断回补这两条既有路径会兜住 `find` 非空，故「`find` 非空」本身不作判据）。
+- 反向验证三条（主控在主仓串行跑，各注入后完整还原）：
+  - R1 撤掉段内折小写（`JavaCodeGenerator`）→ **恰红 1 例** `test1_全大写表名`；
+  - R2 撤掉 `?: jpaTableName(entityClass)` 一级 → **红 3 例**（`test3` 自身 `@Table`、`test4` 父类、`test5` jar 父类）；
+  - R3 把 `jpaTableName` 从沿链改成只读本类 → **红 2 例**（`test4`/`test5`），`test3` 仍绿 —— 证明「沿链」被单独覆盖，不是靠 `@Table` 一级整体兜住。
+- 合流后定向总回归（本券 + 另一券 + `psi.EntityResolver*` + `psi.jpa.JpaJar*` + `psi.jpa.JpaInheritanceMatrix*` + `reverse.*`）：**442/0/0/0**。
