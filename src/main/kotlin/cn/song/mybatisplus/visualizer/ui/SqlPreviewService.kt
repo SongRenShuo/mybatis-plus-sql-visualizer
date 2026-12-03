@@ -941,6 +941,8 @@ class SqlPreviewService(internal val project: Project) {
             inClauseParams = result.inClauseParams,
             dialectOverride = dialect,
             dialectDecision = decision,
+            // UI-1203-04：属性映射降级（未映射路径 / 列名存疑）随预览一并显示
+            degradations = result.degradations,
         )
     }
 
@@ -1155,6 +1157,8 @@ class SqlPreviewService(internal val project: Project) {
                     inClauseParams = result.inClauseParams,
                     dialectOverride = dialect,
                     dialectDecision = decision,
+                    // UI-1203-04：属性映射降级随预览一并显示
+                    degradations = result.degradations,
                 )
             }
             // T-H3：Java @NamedQuery 未命中 → hbm 命名查询 fallback（hbm 纯 POJO 项目无注解可查）
@@ -1200,6 +1204,8 @@ class SqlPreviewService(internal val project: Project) {
             duplicateParamNames = info.duplicateParamNames,
             // T-JpaParamOrder F6：字面量/枚举常量自动预填参数框（变量引用不入表，保持待填）
             initialParamValues = staticParamValues(info.parameters),
+            // UI-1203-04：属性映射降级（未映射路径 / 列名存疑）随预览一并显示
+            degradations = result.degradations,
         )
     }
 
@@ -1280,6 +1286,8 @@ class SqlPreviewService(internal val project: Project) {
             inClauseParams = result.inClauseParams,
             dialectOverride = dialectOf(decision),
             dialectDecision = decision,
+            // UI-1203-04：属性映射降级随预览一并显示
+            degradations = result.degradations,
         )
     }
 
@@ -1322,6 +1330,8 @@ class SqlPreviewService(internal val project: Project) {
                     inClauseParams = result.inClauseParams,
                     dialectOverride = dialectOf(decision),
                     dialectDecision = decision,
+                    // UI-1203-04：属性映射降级随预览一并显示
+                    degradations = result.degradations,
                 )
             }
             // T-H3：Java @NamedQuery 未命中 → hbm 命名查询 fallback（与 previewHql 同款）
@@ -1376,6 +1386,8 @@ class SqlPreviewService(internal val project: Project) {
             placeholderParamNames = if (limitParamNames.isEmpty()) result.placeholderParamNames else emptyList(),
             // T-JpaParamOrder F6：自定义 DAO 链同样预填静态常量
             initialParamValues = staticParamValues(info.parameters),
+            // UI-1203-04：属性映射降级（未映射路径 / 列名存疑）随预览一并显示
+            degradations = result.degradations,
         )
     }
 

@@ -18,6 +18,7 @@ import cn.song.mybatisplus.visualizer.converter.QueryWrapperParser
 import cn.song.mybatisplus.visualizer.converter.jpa.CriteriaQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.DerivedQueryConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
+import cn.song.mybatisplus.visualizer.converter.jpa.JpaAliasPropertyMapper
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaCrudOperationConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer
 import cn.song.mybatisplus.visualizer.converter.jpa.JpqlConverter
@@ -336,6 +337,15 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
     // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析等）必须随预览一起显示——
     // 并入 warning（面板 ⚠ 横幅）+ degradations（惰性清单），不许静默丢列。
     val tableDegradations = (statement.table as? TableInfo)?.degradations.orEmpty()
+    // UI-1203-04：属性映射降级（未映射路径 / 列名存疑）**必须进 warning**。[PreviewResult.degradations]
+    // 是惰性字段（JPA 链路只携带不展示），只塞清单等于用户看不见，而「条件被静默丢弃 / 列名存疑」
+    // 正是要让人看见的那类缺陷。其余降级种类（关联路径注释、实体清单未展开等）沿用既有惰性口径，
+    // 故只按标记词提升这两类；既有链路两者皆空 ⇒ warning 文本与改前逐字一致。
+    val mappingNotes = degradations.filter {
+        it.startsWith(JpaAliasPropertyMapper.UNMAPPED_MARKER) ||
+            it.startsWith(JpaAliasPropertyMapper.NAMING_DOUBT_MARKER)
+    }
+    val panelDegradations = tableDegradations + mappingNotes
     return PreviewResult(
         sql = convertedSql,
         compactSql = convertedSql.replace(SQL_WHITESPACE_RUN, " ").trim(),
@@ -344,10 +354,10 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
         paramHints = paramHints,
         wrapperType = null,
         tableName = tableName,
-        warning = mergeWarning(warning, tableDegradations),
+        warning = mergeWarning(warning, panelDegradations),
         // T-OracleLimitShape：本条提示是**信息级说明**（渲染本身完整、SQL 可执行），不是「预览未完整还原」
-        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级）时才升为信息级横幅（`ℹ`）。
-        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() && tableDegradations.isEmpty(),
+        // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级 / 属性映射降级）时才升为信息级横幅（`ℹ`）。
+        informationalWarning = limitShapeWarning != null && baseWarning.isNullOrBlank() && panelDegradations.isEmpty(),
         columns = (statement.table as? TableInfo)?.allColumnNames ?: emptyList(),
         previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
         renderedDialect = dialect,

@@ -242,6 +242,47 @@ class PreviewEndToEndTest : BasePlatformTestCase() {
         assertEquals("无 WHERE 的 UPDATE 应报全表更新警示", "⚠ [BlockAttack] 无 WHERE 条件，将更新全表数据！", result!!.warning)
     }
 
+    // ------------------------------------------------------------------
+    // UI-1203-04：属性映射降级必须冒到面板 warning（不是只躺在惰性 degradations 里）
+    // ------------------------------------------------------------------
+
+    fun testHqlUnmappedPath_panelWarningVisible() {
+        myFixture.configureByText("UserDao.java", """
+            public class UserDao {
+                public List findByGhost(EntityManager em) {
+                    return em.createQuery(
+                        "SELECT u FROM UserEntity u WHERE u.nope.x = ?1")
+                        .setParameter(1, 1)
+                        .getResultList();
+                }
+            }
+            interface EntityManager {
+                Query createQuery(String qlString);
+            }
+            interface Query {
+                Query setParameter(int position, Object value);
+                List getResultList();
+            }
+            @Entity
+            @Table(name = "user")
+            class UserEntity {
+                @Id
+                private Long id;
+                private String name;
+            }
+        """.trimIndent())
+        val call = findMethodCall("createQuery")
+        val result = service.previewHql(call)
+        assertNotNull("应识别", result)
+        // 条件不消失：原路径原样留在 SQL 里，且不许把注解塞进表达式
+        assertTrue("条件应保留原文: ${result!!.sql}", result.sql.contains("u.nope.x = ?"))
+        assertFalse("降级不许以注释形式进 SQL: ${result.sql}", result.sql.contains("/* 未映射"))
+        // 面板可见：warning（⚠ 横幅）必须带上该降级，且点名路径
+        assertTrue("warning 应带「未映射」降级: ${result.warning}", result.warning?.contains("未映射") == true)
+        assertTrue("warning 应点名具体路径: ${result.warning}", result.warning?.contains("u.nope.x") == true)
+        assertTrue("degradations 也应携带: ${result.degradations}", result.degradations.any { it.contains("u.nope.x") })
+    }
+
     fun testHqlUpdateWithWhere_noWarning() {
         myFixture.configureByText("UserDao.java", """
             public class UserDao {
