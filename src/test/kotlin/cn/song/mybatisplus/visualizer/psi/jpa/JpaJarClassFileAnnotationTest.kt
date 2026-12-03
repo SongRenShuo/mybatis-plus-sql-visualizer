@@ -279,8 +279,12 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
         read("flatten(itemKey, NONE)", keyNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
         read("flatten(itemKey, COMPONENT_PATH)", keyCp.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
 
-        assertEquals("qty 应展平出 1 列", listOf("base_qty"), qtyNone.map { it.columnName })
-        assertEquals("qty 嵌入路径", listOf("qtyBaseQty"), qtyNone.map { it.embeddedPath })
+        assertEquals(
+            "qty 应展平出 2 列（UI-1203-03：空壳 qty 的字段在 @MappedSuperclass 父类上，packQty + baseQty）",
+            listOf("pack_qty", "base_qty"),
+            qtyNone.map { it.columnName },
+        )
+        assertEquals("qty 嵌入路径", listOf("qtyPackQty", "qtyBaseQty"), qtyNone.map { it.embeddedPath })
         assertEquals(listOf("inventory_status"), skuNone.map { it.columnName })
         assertEquals(listOf("skuInventoryStatus"), skuNone.map { it.embeddedPath })
         assertEquals("嵌套两层应递归展平出内层列", listOf("received_date"), keyNone.map { it.columnName })
@@ -316,8 +320,8 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
 
             assertEquals("wms_inventory_jar_demo", table.tableName)
             assertEquals(
-                "列清单（嵌入展平 + serialVersionUID 跳过）",
-                listOf("id", "warehouse_id", "base_qty", "inventory_status", "received_date"),
+                "列清单（嵌入展平 + serialVersionUID 跳过；qty 是空壳 —— pack_qty + base_qty 两列）",
+                listOf("id", "warehouse_id", "pack_qty", "base_qty", "inventory_status", "received_date"),
                 table.columns.map { it.columnName },
             )
             assertEquals("主键列应置顶", "id", table.columns.first().columnName)
@@ -332,8 +336,16 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
             val table = JpaEntityResolver().resolve(entity)
             read("resolve(COMPONENT_PATH).columns", table.columns.map { it.columnName })
             assertEquals(
-                "component-path 档的列清单应与真库一致（demo 侧 /jar-model/columns 读数）",
-                listOf("id", "warehouse_id", "qty_base_qty", "sku_inventory_status", "item_key_lot_info_received_date"),
+                "component-path 档的列清单应与真库一致（demo 侧 /jar-model/columns 读数；" +
+                    "空壳 qty 展成 qty_pack_qty + qty_base_qty）",
+                listOf(
+                    "id",
+                    "warehouse_id",
+                    "qty_pack_qty",
+                    "qty_base_qty",
+                    "sku_inventory_status",
+                    "item_key_lot_info_received_date",
+                ),
                 table.columns.map { it.columnName },
             )
         }

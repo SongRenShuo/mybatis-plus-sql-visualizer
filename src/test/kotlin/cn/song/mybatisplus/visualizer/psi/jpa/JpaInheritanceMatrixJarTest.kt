@@ -25,8 +25,12 @@ import java.nio.file.Files
  *
  * 只用**仓外现成制品 + 内联源码**两样东西，测试内**不编译、不打包、不造 jar**：
  *  - **demo 仓现成 jar**（`jpa-jar-model-lib-1.0.0.jar`，`cn.song.jarlib.entity.*`）：E1 三格与
- *    E3 两格的「jar 侧」都由它提供——`AbstractWmsInventory`（无类级注解的抽象父类，字段
- *    `tenant_id` + **两个** `@Embedded`：`moveTool`（`WmsMoveTool`，UI-1203-02 报障形态）+ `qty`）、
+ *    E3 两格的「jar 侧」都由它提供——`AbstractWmsInventory`（无类级注解的抽象父类，`@Access(FIELD)`，
+ *    字段 `tenant_id` + **两个** `@Embedded`：`moveTool`（`WmsMoveTool`）+ `qty`（`WmsInventoryQty`）。
+ *    UI-1203-03 起两个值对象都是**空壳**：自身 0 字段，字段在 `@MappedSuperclass` 父类
+ *    `AbstractWmsMoveTool`（`boxNo` / `palletNo`，`@Column` 无 name）与 `AbstractWmsInventoryQty`
+ *    （`baseQty` / `packQty`，`@Column` 无 name）上——所以 moveTool 展平成 `box_no` + `pallet_no`、
+ *    qty 展平成 `base_qty` + `pack_qty`，`tool_no` 随报障原文一起下线）、
  *    `WmsInventoryBaseEntity`（`@Entity`/`@Table(WMS_INVENTORY)`/
  *    `@Id`/`box_no`/`@Embedded` 全在父类）、`WmsInventory`（空壳子类，客户原文形态）、
  *    `WmsInventoryDerivedEntity`（自带类级注解、父类无注解）、`WmsInventoryQty`（`@Embeddable`）；
@@ -107,13 +111,15 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         hasColumn(table, "warehouse_id")
         hasColumn(table, "tenant_id")
         hasColumn(table, "base_qty")
-        // UI-1203-02：父类现在有**两个** @Embedded（moveTool + qty，报障原文形态）——
-        // box_no 来自 moveTool.boxNo 的显式 @Column，tool_no 来自 moveTool.toolNo 的命名策略推导
+        hasColumn(table, "pack_qty")
+        // UI-1203-03：父类现在有**两个** @Embedded（moveTool + qty，报障原文形态），且两个值对象都是
+        // 空壳（字段在各自的 @MappedSuperclass 父类上、@Column 一律无 name）——
+        // box_no / pallet_no 来自 AbstractWmsMoveTool，base_qty / pack_qty 来自 AbstractWmsInventoryQty
         hasColumn(table, "box_no")
-        hasColumn(table, "tool_no")
+        hasColumn(table, "pallet_no")
         assertEquals(
-            "列数应恰为 6——父类两个嵌入对象的展开列都要在（实际：${cols(table)}）",
-            6,
+            "列数应恰为 7——父类两个嵌入对象（各两列）的展开列都要在（实际：${cols(table)}）",
+            7,
             table.columns.size,
         )
         assertTrue("父类 @Id 应保留主键角色（实际：${cols(table)}）", table.columns.any { it.isId })
@@ -137,7 +143,7 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
             "IDENTITY",
             table.columns.first { it.isId }.generatedValueStrategy,
         )
-        assertColumns(table, "id", "box_no", "base_qty")
+        assertColumns(table, "id", "box_no", "pack_qty", "base_qty")
     }
 
     /**
@@ -190,7 +196,7 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         val table = JpaEntityResolver().resolve(clazz)
         println("[MatrixJar][E3-shell] table=${table.tableName} columns=[${cols(table)}]")
         assertEquals("jar 内父类的 @Table 应沿链读到（实际：${table.tableName}）", "WMS_INVENTORY", table.tableName)
-        assertColumns(table, "id", "box_no", "base_qty")
+        assertColumns(table, "id", "box_no", "pack_qty", "base_qty")
         assertTrue("jar 内父类 @Id 应保留主键角色（实际：${cols(table)}）", table.columns.any { it.isId })
     }
 
@@ -227,12 +233,13 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         hasColumn(table, "warehouse_id")
         hasColumn(table, "tenant_id")
         hasColumn(table, "base_qty")
-        // UI-1203-02：父类两个 @Embedded（moveTool + qty）的展开列都要沿链读到
+        // UI-1203-03：父类两个 @Embedded（moveTool + qty，值对象都是空壳）的展开列都要沿链读到
         hasColumn(table, "box_no")
-        hasColumn(table, "tool_no")
+        hasColumn(table, "pallet_no")
+        hasColumn(table, "pack_qty")
         assertEquals(
-            "列数应恰为 6——父类两个嵌入对象的展开列都要在（实际：${cols(table)}）",
-            6,
+            "列数应恰为 7——父类两个嵌入对象（各两列）的展开列都要在（实际：${cols(table)}）",
+            7,
             table.columns.size,
         )
     }
@@ -353,7 +360,8 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
      * 源码 PSI，这边父子都是**二进制 PSI**（同一个 jar）。判别性断言就是列名对：`box_no_v2` 在、
      * `box_no` 不在——只看「列齐了」是分不出「子类优先」与「父子各出一列」的。
      *
-     * 另两列见证去重没把父类整条链干掉：`base_qty`（父类 `@Embedded qty` 展平）与 `id`（父类 `@Id`）；
+     * 另三列见证去重没把父类整条链干掉：`base_qty` + `pack_qty`（父类 `@Embedded qty` 展平，
+     * UI-1203-03 起空壳 qty 两列）与 `id`（父类 `@Id`）；
      * `extra_flag` 则证明子类**新增**字段也照常进列（不是「子类一加字段就整体失联」）。
      *
      * **父类链只有 `id` / `boxNo` / `qty`**（`WmsInventoryBaseEntity`）——它没有 `tenantId`，
@@ -374,10 +382,11 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         noColumn(table, "box_no")
         // 子类新增字段照常进列
         hasColumn(table, "extra_flag")
-        // 父类其它字段不受影响：@Embedded 展平列 + @Id 主键
+        // 父类其它字段不受影响：@Embedded 展平列（空壳 qty 两列）+ @Id 主键
         hasColumn(table, "base_qty")
+        hasColumn(table, "pack_qty")
         assertIdColumn(table, "id")
-        assertEquals("列数应恰为 4（实际：${cols(table)}）", 4, table.columns.size)
+        assertEquals("列数应恰为 5（实际：${cols(table)}）", 5, table.columns.size)
 
         // 同名字段保留的必须是**子类**那一份声明（EntityFieldCollector 子类优先契约）
         val winner = EntityFieldCollector.collectColumns(clazz).first { it.name == "boxNo" }

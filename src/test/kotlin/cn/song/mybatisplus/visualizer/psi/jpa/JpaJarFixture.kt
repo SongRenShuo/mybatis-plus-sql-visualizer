@@ -24,7 +24,7 @@ import java.util.jar.JarFile
  * 在场，**不跑 `mvn install`**，既没有 `target/` 下的 jar 也没有 `~/.m2` 条目 ⇒ `locate()` 返回 null
  * ⇒ 每个用例 `println SKIP` 后 return ⇒ **显式绿跳**，CI 上这些格子长期是「没验」而不是「验过」。
  *
- * 现在把两件制品（12.0 KB + 3.8 KB）提交进 `src/test/resources/fixtures/`，定位顺位改为：
+ * 现在把两件制品（14.9 KB + 3.7 KB）提交进 `src/test/resources/fixtures/`，定位顺位改为：
  *
  * 1. `-Dmpv.w3.fixtureJar=<path>` / `-Dmpv.w3.baseLibJar=<path>`（临时实验口，优先级最高，便于换制品做对照）；
  * 2. **测试资源 classpath** `fixtures/<制品名>`（本地与 CI 同一条路）；
@@ -92,6 +92,12 @@ internal object JpaJarFixture {
         // UI-1203-02 复现夹具：父类 AbstractWmsInventory 上的**第二个** @Embedded 值对象
         // （报障原文两个 @Embedded 同在抽象父类）；少它则「两个嵌入字段是否都进 SELECT」无从判读
         "cn/song/jarlib/entity/WmsMoveTool.class",
+        // UI-1203-03 复现夹具：两个 @Embeddable 具体类都是**空壳**，字段在各自的
+        // @MappedSuperclass 父类上（AbstractWmsMoveTool → pallet_no/box_no，
+        // AbstractWmsInventoryQty → pack_qty/base_qty）。少任一父类条目，jar 轨用例会读到
+        // 「嵌入对象零列」的旧制品，而不是报障原文的「字段在父类」形态
+        "cn/song/jarlib/entity/AbstractWmsMoveTool.class",
+        "cn/song/jarlib/entity/AbstractWmsInventoryQty.class",
         "cn/song/jarlib/entity/WmsSku.class",
         "cn/song/jarlib/entity/WmsItemKey.class",
         "cn/song/jarlib/entity/WmsItemKey\$LotInfo.class",

@@ -45,7 +45,7 @@ import java.util.zip.ZipOutputStream
  *
  * | 格 | 形态 | 断言 |
  * |---|---|---|
- * | 基线 | 只挂 class jar | `WmsInventory` 可解析；表名 `WMS_INVENTORY`、主键 `id`、列 `id/box_no/base_qty`（`@Embedded` 经父类链展平） |
+ * | 基线 | 只挂 class jar | `WmsInventory` 可解析；表名 `WMS_INVENTORY`、主键 `id`、列 `id/box_no/pack_qty/base_qty`（`@Embedded` 经父类链展平） |
  * | 附源 | 同一库里再挂一个 **sources jar**，其中 `WmsInventory.java` 故意与二进制冲突（`@Table(name="SRC_ONLY_WRONG")`、`@Column(name="src_wrong_col")`） | 源码根确实挂上且可读（`.java` 可见、文本含 `SRC_ONLY_WRONG`）；**实体解析逐字段与基线一致**，表名不是 `SRC_ONLY_WRONG` |
  * | 退化面 | sources jar 里有**只有源码、没有对应二进制**的 `SourceOnlyGhost.java` | 该源码文件在场且可解析，但 `JavaPsiFacade.findClass` / `PsiShortNamesCache`（即 [EntityClassFinder] 的类索引入口）**查不到**该类 |
  *
@@ -55,7 +55,7 @@ import java.util.zip.ZipOutputStream
  * |---|---|---|
  * | `containingFile` | `…!/cn/song/jarlib/entity/WmsInventory.class` | **不变**（仍读 `.class` 字节） |
  * | `navigationElement` | 同上 `.class` | **改指** `…!/cn/song/jarlib/entity/WmsInventory.java` |
- * | 表名 / 主键 / 列 | `WMS_INVENTORY` / `[id]` / `[id, box_no, base_qty]` | **逐字段一致** |
+ * | 表名 / 主键 / 列 | `WMS_INVENTORY` / `[id]` / `[id, box_no, pack_qty, base_qty]` | **逐字段一致** |
  * | 短名缓存候选 | `cn.song.jarlib.entity.WmsInventory@WmsInventory.class` | **仍只有 class 那一条**（源码不新增候选） |
  *
  * 也就是说：`ClsClassImpl` 的注解读取走 class 文件字节，源码里的 `@Table(name = "SRC_ONLY_WRONG")`
@@ -141,7 +141,11 @@ class JpaJarWithSourcesAttachedTest : HeavyPlatformTestCase() {
         // 表名 / 主键 / 列集合（读数以实际执行结果为准，此处钉住基线值）
         assertEquals("基线表名（父类 @Table）", "WMS_INVENTORY", baseline.tableName)
         assertEquals("基线主键列", listOf("id"), baseline.pkColumns)
-        assertEquals("基线列清单（id / box_no / @Embedded qty→base_qty）", listOf("id", "box_no", "base_qty"), baseline.columnNames)
+        assertEquals(
+            "基线列清单（id / box_no / @Embedded qty→pack_qty + base_qty，UI-1203-03 起空壳 qty 两列）",
+            listOf("id", "box_no", "pack_qty", "base_qty"),
+            baseline.columnNames,
+        )
         assertTrue("基线不应有解析降级说明：${baseline.degradations}", baseline.degradations.isEmpty())
 
         // 空壳子类自身的类级注解读数为空——这正是解析器**必须沿继承链读**的实测依据（同一实体两条路各一读数）
