@@ -106,18 +106,35 @@ foreach ($t in $targets) {
     $dir = $t.Dir
     $path = $dir.FullName
 
+    # 没有 .git 的目录不是工作树，只是一份拷贝。这里**绝不能**对它跑 `git -C`：.worktrees/ 在仓库
+    # 内部，git 会向上找到父仓，于是把主仓的分支/脏文件数当成本目录的读数（2026-12-03 实测踩到）。
+    $isOrphan = -not (Test-Path -LiteralPath (Join-Path $path '.git'))
+
     $branch = '(detached/none)'
     $dirty = 0
-    try { $branch = (& git -C $path rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1) } catch { }
-    try {
-        $dirty = (& git -C $path status --porcelain 2>$null | Where-Object { $_ -notmatch '^\?\?' } | Measure-Object).Count
-    } catch { $dirty = -1 }
+    if ($isOrphan) {
+        $branch = '(orphan-copy)'
+        $dirty = -2
+    } else {
+        try { $branch = (& git -C $path rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1) } catch { }
+        try {
+            $dirty = (& git -C $path status --porcelain 2>$null | Where-Object { $_ -notmatch '^\?\?' } | Measure-Object).Count
+        } catch { $dirty = -1 }
+    }
 
     $sizeMb = Get-DirectorySizeMb $path
+    # 精确匹配 git 登记的路径。**不能**用 StartsWith 前缀匹配：`.worktrees/x` 也以仓库根为前缀，
+    # 会把「没有任何 .git 的纯拷贝目录」误判成已登记工作树（2026-12-03 实测踩到）。
     $isRegistered = $false
-    foreach ($k in $registered.Keys) { if ($path.StartsWith($k, 'OrdinalIgnoreCase')) { $isRegistered = $true; break } }
+    foreach ($k in $registered.Keys) {
+        if ([string]::Equals($path.TrimEnd(''), $k.TrimEnd(''), 'OrdinalIgnoreCase')) { $isRegistered = $true; break }
+    }
+    if (-not $isRegistered -and -not (Test-Path -LiteralPath (Join-Path $path '.git'))) {
+        # 连 .git 文件都没有 —— 不是工作树，只是一份拷贝；仍然可以被删，但要标出来
+        $state = 'ORPHAN-COPY'
+    }
 
-    $state = if ($dirty -gt 0) { "DIRTY($dirty)" } elseif ($dirty -lt 0) { 'UNKNOWN' } else { 'clean' }
+    $state = if ($dirty -eq -2) { 'orphan-copy' } elseif ($dirty -gt 0) { "DIRTY($dirty)" } elseif ($dirty -lt 0) { 'UNKNOWN' } else { 'clean' }
     $tag = if ($t.Picked) { 'CLEAN' } else { 'skip ' }
 
     if (-not $t.Picked) {
