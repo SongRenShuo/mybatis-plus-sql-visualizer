@@ -59,7 +59,7 @@ import java.io.File
  *
  * | 注入 | 写法（落点见回执） | 预期红 |
  * |---|---|---|
- * | 撤 `@Column` 读取 | 删 `resolveColumnName` 里的 `findFlex(FQN_COLUMN)` 两行 | #1、#7、#8a、#8b、#8c 红；**#2 仍绿**（证明优先级不是靠覆盖 `@TableField` 实现的）、#3 仍绿（回落到推断）、#6 仍绿（嵌入展平走另一条 helper） |
+ * | 撤 `@Column` 读取 | 删 `resolveColumnName` 里的 `findFlex(FQN_COLUMN)` 两行 | #1、#7、#8a、#8b、#8c 红；**#2 仍绿**（证明优先级不是靠覆盖 `@TableField` 实现的）、#3 仍绿（回落到推断）、#6 仍绿（展平列的 `@Column` 由 helper `JpaMetadataReader.flattenEmbeddableColumns` 另读，与本处两行无关——#6 钉的是那条 helper） |
  * | 撤 `@Transient` 判定 | 删 `resolveColumns` 里的 `findFlex(FQN_TRANSIENT)` 分支 | #5、#8a、#8b 红 |
  * | 撤 `@Id` 支持 | `isId` 恢复成只读 `@TableId` | #4、#8a、#8b 红；#7 的 `isId` 断言红（列清单仍绿，见下） |
  * | 优先级写反（`@Column` 在前） | `resolveColumnName` 两段对调 | **仅 #2 红**（混合注解实体集体变列名） |
@@ -344,7 +344,10 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
                     @jakarta.persistence.Column(name = "city_name")
                     private String city;
 
+                    @jakarta.persistence.Column(name = "street_name")
                     private String street;
+
+                    private String district;
                 }
                 """,
             )
@@ -366,8 +369,12 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
                 jpaEmbedded.map { it.embeddedPath },
                 mpEmbedded.map { it.embeddedPath },
             )
-            assertEquals("类级覆写应生效", "home_city", mp.columnByField("city")?.columnName)
-            assertEquals("内部 @Column 应生效", "city_name", mp.columnByField("street")?.columnName)
+            // 三档优先级各占一列（覆写 > 内部 @Column > 推断）：city 上两档争抢、street 上只剩 @Column、
+            // district 无注解。city 的 @Column(name="city_name") 是被覆写吃掉的那一档——它仍留在夹具里，
+            // 就是为了钉住「覆写优先」而不是「按声明顺序谁先谁赢」。
+            assertEquals("覆写应生效（@AttributeOverride > 内部 @Column）", "home_city", mp.columnByField("city")?.columnName)
+            assertEquals("内部 @Column 应生效（无覆写照 @Column）", "street_name", mp.columnByField("street")?.columnName)
+            assertEquals("无注解字段回落推断档", "district", mp.columnByField("district")?.columnName)
             assertNull("嵌入字段本身不落伪列", mp.columnByField("address"))
         }
     }
@@ -433,9 +440,18 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
             dupTable.columns.any { it.columnName == "box_no" },
         )
         assertTrue("子类新增字段照常进列（extra_flag）", dupTable.columns.any { it.columnName == "extra_flag" })
+        // 顺序契约（M16.2-02）：**父类字段在前、子类字段在后**，且同名归属「最具体声明」的那个字段
+        // **在它自己的声明位置**产出——父类 `boxNo` 被剔除，子类 `boxNo`（`box_no_v2`）落在子类段。
+        // 于是父类段先出 id（@Id）与 qty（@Embedded → base_qty），子类段再出 box_no_v2、extra_flag。
+        // 独立旁证：`src/test/resources/fixtures/README.md` 对本格写死同一张清单
+        // 「期望列：`id`(PK) / `base_qty` / `box_no_v2` / `extra_flag`」——那是夹具进仓（demo dc757b0c）
+        // 时按 jar 字节算出的期望，与本券改动无关；`EntityFieldCollectorTest.testChildFieldHidesParentField`
+        // 与 `EntityResolverInheritanceCacheHeavyTest` 的三处 allColumnNames 断言同向（父前子后、
+        // 同名取子类声明）。别为「变绿」去动生产顺序：把 box_no_v2 挪回父类槽位会与这两处契约和夹具
+        // 期望同时打架。
         assertEquals(
-            "列清单（主键置顶 → 父类同名字段取子类声明 → 父类嵌入展平 → 子类新增）",
-            listOf("id", "box_no_v2", "base_qty", "extra_flag"),
+            "列清单（主键置顶 → 父类段 id/qty 展平 → 子类段同名字段 box_no_v2 + 新增 extra_flag）",
+            listOf("id", "base_qty", "box_no_v2", "extra_flag"),
             dupTable.allColumnNames,
         )
     }
