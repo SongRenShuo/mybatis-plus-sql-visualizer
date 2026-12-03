@@ -1983,3 +1983,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：验证 = `git merge --no-ff <branch>`（或在临时分支上合），跑测试，然后 `git reset --hard <起点>` 还原；既有 L137「Heavy 在主仓跑」仍然成立，但**进主仓的方式是合并，不是复制**。
 **反例**：`cp .worktrees/x/src/.../*.kt src/.../` → 跑绿 → `git checkout --` 还原。绿是绿的，但它证明的是「这些文件拼起来能编译」，不是「这个分支能合」。
 **Seen 1×（2026-12-03）**——与 L137 互补：L137 管「在哪跑」，本条管「怎么把改动放进那个地方」。
+
+### L139 回退合流后不清 `build/classes`：增量编译残留让整族用例 `NoSuchMethodError`，看起来像代码坏了
+
+**执行者**：人工评审（`git revert -m 1 <merge>` 之后，若被回退的提交动过**公开签名/默认参数**，先 `rm -rf build/classes/kotlin/{main,test}` 再跑测）
+**证据**：2026-12-03 12:00 回退 `t-shell-embed`（它给 `EntityFieldCollector.collectColumns` 加了带默认值的第二参数）后跑 `JpaInheritanceMatrixJarTest`：**8 例 7 红**，全是 `NoSuchMethodError: collectColumns$default(...)`。代码已经回到单参数版本，但 `build/classes` 里残留着按双参数编译的调用方，Gradle 增量编译没有把它们全部重编。清掉 `build/classes/kotlin/{main,test}` 重跑即 **8/0/0/0**。
+**正例**：回退涉及签名变化的合流后，把「清 classes → 重编 → 复跑」当作回退流程的一部分，并把读数写进回执；否则会把编译残留误判成回退不干净，甚至去改本来正确的代码。
+**反例**：看到 `NoSuchMethodError` 就去翻生产代码找「谁调了旧签名」——那是编译产物的问题，源码里根本没有那个调用点。
+**Seen 1×（2026-12-03）**——与 L138 同族：都属「跨分支操作留下的状态」类坑。
