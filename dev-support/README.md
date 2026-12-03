@@ -91,6 +91,7 @@
 
 | 文件 | 用途 |
 |---|---|
+| `clean-worktrees.ps1` | 批量清理 `.worktrees/*` 工作树：绕开 Windows 长路径（robocopy 空目录 `/MIR` 清空 + `worktree prune`）、默认**跳过有未提交改动**的（`-Force` 才清）、`-Branches` 顺带删已合入 master 的分支；不带参数是干跑清单（分支/脏否/体积） |
 | `audit_reachability.py` | 隐藏不可达 / 静默失效的四轴审计（T-ReachAudit 沉淀） |
 | `make-screenshot-placeholders.ps1` | 生成 1200×760 截图占位图（二维码居中）供 `docs/images` 用 |
 | `check_competitor_watch.ps1` | 竞品 Marketplace 更新哨兵（拉三个竞品插件最近版本做关键词扫描） |
