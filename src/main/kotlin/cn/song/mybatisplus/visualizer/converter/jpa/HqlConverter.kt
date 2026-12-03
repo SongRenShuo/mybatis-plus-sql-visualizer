@@ -243,7 +243,7 @@ object HqlConverter {
      * 这里按已知文案标记归一成人话清单——不改写任何转换行为，只让调用方能把「产物不可直接执行
      * 的原因」展示到面板上（用户不看 SQL 注释就不知道）。
      */
-    private fun degradationsOf(sql: String, statementComment: String?): List<String> {
+    internal fun degradationsOf(sql: String, statementComment: String?): List<String> {
         val notes = LinkedHashSet<String>()
         if (!statementComment.isNullOrBlank()) {
             val mapped = Degradations.DEGRADATION_MARKERS.firstOrNull { statementComment.contains(it.first) }
