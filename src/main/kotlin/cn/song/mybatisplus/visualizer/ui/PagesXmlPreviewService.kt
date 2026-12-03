@@ -184,9 +184,16 @@ object PagesXmlPreviewService {
         )
     }
 
-    /** 降级清单压成一行（面板 meta 单行渲染；超长截断，完整信息在日志与 SQL 注释里）。 */
+    /**
+     * 降级清单压成一行（面板 meta 单行渲染；超长截断，完整信息在日志与 SQL 注释里）。
+     *
+     * 已出现在 [base] 里的降级不再重复追加：`buildJpaPreviewResult` 会把属性映射降级
+     * （未映射路径 / 列名存疑）直接并进 `warning`，本链再合并同一份清单就会让同一条提示
+     * 在面板上出现两次。
+     */
     private fun mergeWarnings(base: String?, degradations: List<String>): String? =
-        (listOfNotNull(base?.takeIf { it.isNotBlank() }) + degradations.filter { it.isNotBlank() })
+        (listOfNotNull(base?.takeIf { it.isNotBlank() }) +
+            degradations.filter { it.isNotBlank() && base?.contains(it) != true })
             .distinct()
             .joinToString("；")
             .let { if (it.length > MAX_WARNING_CHARS) it.take(MAX_WARNING_CHARS) + "…" else it }
