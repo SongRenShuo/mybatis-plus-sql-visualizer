@@ -4,137 +4,35 @@
 
 ## [Unreleased]
 
-## [2026.12.2-beta.3] - 2026-12-03
+## [2026.12.3] - 2026-12-03
 
-### Fixed
-
-- **HQL 条件不再静默消失（UI-1203-04）**：解析不出的属性路径保留并进面板 warning，不再整段删条件。见[计划册](docs/开发计划/20261203-1050-T-EmbeddedPathMapping-嵌入路径两段式匹配与静默丢弃治理-开发计划.md)。
-- **嵌入列展平失败会被点名（UI-1203-03）**：降级单列时 warning 点出宿主/字段/类型/降级列与排查方向。见[计划册](docs/开发计划/20261203-1030-T-EmbeddedShellParent-空壳嵌入类字段在父类时展平失效-开发计划.md)。
-- **表名反查认 JPA 注解与全大写表名（UI-1203-01）**：`@Table` 沿继承链读、`WMS_INVENTORY` 折驼峰，不再生成 `WMSINVENTORY`。见[计划册](docs/开发计划/20261203-0845-T-ReverseLookupJpaTable-表名反查不认JPA注解与全大写表名-开发计划.md)。
-- **MP 侧元数据补 JPA 口径（T-EntityResolverJpaMetadata）**：列名/主键/瞬态认 `@Column`/`@Id`/`@Transient`。见[计划册](docs/开发计划/20261203-0900-T-EntityResolverJpaMetadata-MP侧元数据扩JPA口径-开发计划.md)。
-- **命名档 AUTO 判不出时用数据源反证（UI-1203-05）**：新增第四档 `datasource-evidence`；两候选列都在库中不猜，显式设置不改判。见[计划册](docs/开发计划/20261203-1050-T-NamingDatasourceFallback-命名档AUTO判不出时用数据源反证-开发计划.md)。
-
-## [2026.12.2-beta.2] - 2026-12-02
-
-### Fixed
-
-- **注解 XML iBatis pages JPA 五条预览链也能出性能建议了（T-PreviewPerfAdviceWiring，`f99448af5` + `43d89abd0`）**：此前只有 Wrapper 链填该字段，同一条 SQL 换入口整行消失。见[计划册](docs/开发计划/20261202-1905-T-PreviewPerfAdviceWiring-注解与XML预览链未接性能分析-开发计划.md)。
-
-## [2026.12.2-beta.1] - 2026-12-02
-
-### Fixed
-
-- **空壳子类不再丢父类的表名与主键（T-EntityInheritanceMatrix，`ba0626a3c`）**：`@Table`/`@Entity` 等类级注解沿继承链按最近声明读取，父类不可解析时预览显式提示列可能不全；见[计划册](docs/开发计划/20261202-1030-T-EntityInheritanceMatrix-实体继承形态矩阵与类级注解不沿链读-开发计划.md)。
-- **首次打开预览弹窗不再横向铺满、右侧按钮被裁（T-PreviewDialogInitialSize，`b3b997ad0`）**：默认尺寸调用点被上轮改动顺手删掉，弹窗退回按内容撑开；已补回并加守卫。见[计划册](docs/开发计划/20261202-0910-T-PreviewDialogInitialSize-预览弹窗首次打开宽度失控-开发计划.md)。
-- **调用栈逐帧跳转在 2026.3 不再「点了没反应」（T-FrameJumpReadAction，`349a14f61` + `d38777be0`）**：导航走写意图读动作、解析挪后台读动作，点击即关弹层。见[计划册](docs/开发计划/20261202-0850-T-FrameJumpReadAction-逐帧跳转在2026.3读动作断言下无反应-开发计划.md)。
-- **逐帧跳转不再让 IDE 弹「插件导致的慢操作」报错（T-FrameJumpSlowOp，`95f3a3444`）**：导航元素取用会查 source mirror 索引、EDT 上被判慢操作；改为后台读动作预热并加守卫。见[计划册](docs/开发计划/20261202-0850-T-FrameJumpReadAction-逐帧跳转在2026.3读动作断言下无反应-开发计划.md)。
-
-> 补账说明（L121）：本段是 `2026.11.27`（`ccedc5be1`）之后合流批的**编号对账**，不是一批新功能——用户可感增量已随 `[2026.11.30-beta.1]` 按能力面落账，这里只补「交付了但更新说明里没有编号」的那几条。回填 6 条：D245 / D250 / D263 / D279 / D287 / D307。逐号登记不回填的 12 个，免得下一个人重做一遍考古：D220（「dev 还是 insight 做主线」二选一，审计判定作废）、D258 / D260 / D265 / D270 / D274 / D275 / D276（计划册已立项但未实施，D260 由 D273 取代、D258 缩减为 D276）、D271（销号，已被 D264 修5 覆盖）、D272（2026-12-02 已合入 `master`，见 `[Unreleased] ### Added`）、D277 / D283（计划册「下一全新」指针句，不是任务号）。重算读数：`python -I dev-support/check-lesson-changelog-taskid.py --base 2026.11.27`。
+> 范围＝上一正式版 `2026.11.27`（`ccedc5be1`）之后到本版发行提交的全部用户可见增量，含六轮内测 `2026.11.30-beta.1` / `2026.12.1-beta.1` / `2026.12.1-beta.2` / `2026.12.2-beta.1` / `2026.12.2-beta.2` / `2026.12.2-beta.3` 全部内容（六段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 17 项。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，六轮内测逐条细目见 `docs/发行说明/` 六篇内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
 
 ### Added
 
-- **批量 `IN` 列表超方言硬限时提前告警（T-ParamLimit，D272，`f999a0daa`）**：Oracle 系 1000、SQL Server 2100、PG 族 65535 项，超限真机直接报错而非变慢；达梦/金仓未真机验，只 WARN。
-- **Oracle 分页预览按 Hibernate 版本改出 ROWNUM 子查询（T-OracleLimitShape 第二步，`a6f51e580`）**：`FETCH FIRST` 只在 6.x + 12c 成立，5.x 与 ≤11g 包成 ROWNUM，探测不到维持原样；见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
-- **Oracle 分页预览补 Hibernate 版本边界提示（T-OracleLimitShape，`cb2ce590e`）**：5.x 一律 ROWNUM 包装、6.x+12c 才 `OFFSET…FETCH`，11g 及以前无 `FETCH`——只提示不改渲染，见[计划册](docs/开发计划/20261202-0915-T-OracleLimitShape-Oracle分页形态按Hibernate版本决策-开发计划.md)。
-- **自定义 DAO 的分页实参进预览 SQL（T-CustomDaoPageArgs，`e01687258`）**：`findByQueryMaxNum(hql, …, 0, 10)` 此前给无上限 SELECT，现按方言出分页行；识别口径与不覆盖边界见[开发计划册](docs/开发计划/20261202-0830-T-CustomDaoPageArgs-自定义DAO分页实参未进预览-开发计划.md)。
-
-## [2026.12.1-beta.2] - 2026-12-01
-
-> 本版 2 条用户可感修复的落账（上一内测版 `2026.12.1-beta.1` 之后的新增量，不是编号对账）——`T-EmbeddedNamingProbeGap`（依赖 jar 里的 `@Embedded` 值对象丢列名段前缀）、`T-StackFrameJumpAnchor`（调用栈弹层点依赖内的帧跳错位置）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见各自的开发计划册；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
+- **结果区新增「查看计划树」入口，后收进「更多」菜单常驻（D273 / D310）**：结构化视图看执行计划，点它本次生效不改设置，不支持结构化渲染的方言按降级链说明原因并回退原生控制台。
+- **预览性能建议可一键复制（D309，`00f85ee20`）**：复制内容与屏幕一致，不再带 HTML 着色残渣。
+- **openGauss / GaussDB 的 DELETE / UPDATE ... LIMIT 转为支持（D308，`02cdd05ed`）**：临时表探针验证语义，HighGo / KingBase 仍判不支持，GoldenDB 按 MySQL 兼容族继承。
+- **分页预览补齐自定义 DAO 实参与 Oracle 分页形态（T-CustomDaoPageArgs / T-OracleLimitShape）**：起始行与条数进预览，Oracle 依 Hibernate 版本出 ROWNUM 或 FETCH，判不出维持原样。
+- **批量 IN 列表超方言硬限提前告警（T-ParamLimit，D272，`f999a0daa`）**：Oracle 系 1000、SQL Server 2100、PG 族 65535，超限真机直接报错而非变慢。
 
 ### Fixed
 
-- **依赖 jar 里的 `@Embedded` 值对象不再丢列名段前缀（T-EmbeddedNamingProbeGap，`5d8345032` + `6f999e291`）**：命名策略探测补齐模块档扫描面，嵌入列候选名对齐 Hibernate 命名策略；见[开发计划册](docs/开发计划/20261201-1755-T-EmbeddedNamingProbeGap-嵌入列丢段前缀与命名策略探测漏档-开发计划.md)。
-- **调用栈弹层点库类帧不再跳到无关位置（T-StackFrameJumpAnchor，`711b82911`）**：改为方法优先于行号，只有行号落在该方法区间内才按行跳，其余与代理帧一律落到方法声明；根因与读数见[开发计划册](docs/开发计划/20261201-1625-T-StackFrameJumpAnchor-调用栈弹层逐帧跳转落点校正-开发计划.md)。
-
-## [2026.12.1-beta.1] - 2026-12-01
-
-> 本版 4 条用户可感修复的落账（上一内测版 `2026.11.30-beta.1` 之后的新增量，不是编号对账）——`T-SqlCompletionCaseInsensitive`（补全小写前缀）、`T-ResultMapEntityResolve`（`resultMap` 形态语句的列名补全）、D315 / D316（工具类形参列与 lambda 体内 helper 展开）、LESSONS L64（三处缓存换掉全域 PSI 版本戳）、注解链 `35fe997a1`（注解 SQL 补全不再误杀 SELECT）。条目按 W8 收在 120 字内，根因、读数与不覆盖边界见 `docs/开发计划/` 三册（`20261201-0935-T-SqlCompletionCaseInsensitive-补全小写前缀修复-开发计划.md`、`20261201-1030-T-ResultMapEntityResolve-列名补全缺口-开发计划.md`、`20261201-1045-T-WrapperCrossMethodResidual-工具类形参列与lambda体内helper-开发计划.md`）；自查读数：`python -I dev-support/check-changelog-entry-length.py`。
+- **注解 / XML / iBatis / pages / JPA 五条预览链也能出性能建议（T-PreviewPerfAdviceWiring，`f99448af5` + `43d89abd0`）**：此前只有 Wrapper 链填该字段。
+- **实体与列名一批（T-EntityInheritanceMatrix / T-GetterNamer / D311）**：空壳子类沿继承链读父类表名主键，jar 内嵌入不丢列名前缀，getURL 不再出伪列，MPJ 无别名 join 用 t1 t2。
+- **按表名反查实体也认 JPA 的 `@Table`（UI-1203-01）**：声明写在父类也能查到，全大写表名折驼峰后不再反查不到实体。
+- **JPA 实体走 MyBatis 链预览补齐 JPA 元数据口径（T-EntityResolverJpaMetadata）**：列名取 `@Column` 名字，主键与 `@Transient` 字段照 JPA 口径处理。
+- **调用栈与逐帧跳转一批（T-FrameJumpReadAction / T-FrameJumpSlowOp / T-StackFrameJumpAnchor）**：2026.3 上点了不再没反应、不再报慢操作，点依赖内的帧落到方法声明。
+- **SQL 补全一批（T-SqlCompletionCaseInsensitive / T-ResultMapEntityResolve / 注解链）**：小写前缀照常出候选，resultMap 形态恢复列名补全，注解链 SELECT 不再被误杀。
+- **条件解析一批（D315 / D316 / D287 / D284~D302 ORM 留痕全族）**：工具类形参列与 lambda 分组不再整条消失，写语句 LIMIT 不再被丢，多家 ORM 链上条件/联表/ON/SET 解析失败都会点名。
+- **HQL 里解析不出的属性路径不再被整条删掉（UI-1203-04）**：条件照原样保留并在面板点名提示，不再悄悄少一个过滤条件。
+- **嵌入字段展平失败会被点名（UI-1203-03）**：提示直接给出宿主类、字段名、字段类型与降级后的列名。
+- **列名命名档判不出时改按数据源真实列名核对（UI-1203-05）**：新增 datasource-evidence 档，两个候选列都在库中就不猜，显式设置过的命名档不改判。
+- **首次打开 SQL 预览弹窗恢复按内容自适应的尺寸（T-PreviewDialogInitialSize，`b3b997ad0`）**：不再横向铺满屏幕、右侧按钮被裁。
 
 ### Changed
 
-- **插件市场分类换成 9 个官方 tag；自定义框架词 tag 申请被官方回了「暂不采纳」（D245，`d261b3a53` + `9315709ec`）**：工单 #9384256 建议改用 Database + Framework，这两项已在落库 tag 内。
-- **市场位次监控脚本入仓，12 个关键词的位次与下载数按日追加 CSV 基线（D250，`ddd6ada42`）**：只读抓 Marketplace 搜索与插件详情，单次取数失败记 ERR 行而不中断。
-- **插件页版面收口补记任务编号（D263，`a7d8063bb`）**：描述精简与两张二维码垂直对齐已随 `[2026.11.30-beta.1]` 落账为 T-PluginDescSlim / T-QrValign 两条，内容不重复。
-- **demo 锚点普查改按 PSI 取 wrapper 声明行，不再写死物理行号（D279，`c797fdb44`）**：断言由 3 行写死升级为全部声明行，文件头插空行让行号整体漂移后仍绿。
-- **ORM 覆盖矩阵补「标记口径」节，9 行 ✅ 降为 🟡（D307，`16ad4fd11`）**：✅ 只给真渲染，只出面板警示的行不得记 ✅——此前「只 `note` 不解析」被当成已支持。
-
-### Fixed
-
-- **工具类把列当形参传下去时，条件不再整条消失（D315，`96afe12d2`）**：`applyNotIn(w, Entity::getStationId, ids)` 这类写法此前 `NOT IN` 整条丢，现在把调用点实参按位绑到形参上再解析。
-- **lambda 分组里再调工具类，分组不再变空（D316，`96afe12d2`）**：`and(n -> Tool.applyX(n, id))` 此前组内为空，现在 lambda 体内 helper 调用与主链同源展开。
-
-- **删除语句尾段的 `LIMIT` 不再整段丢掉（D287，`ef1c54e44` + `fc1f8d07d`）**：`last("LIMIT 10")` 与联表 DELETE 的合法 LIMIT 此前解析成功却被丢弃，预览给出无上限 DELETE。
-- **实体别名 / 命名策略 / 补全回退三处缓存换掉全域 PSI 版本戳（LESSONS L64，`fb8b3dd8f`）**：改用结构版本 + 逐文件内容指纹 + 条目复核，新增同别名实体或 hbm 映射后不再返回过期结果。
-- **SQL 补全小写前缀不再「No suggestions」（T-SqlCompletionCaseInsensitive，`4b9e4bbdd`）**：`se` / `na` 此前全丢——关键字候选表全大写、被平台匹配器二次筛掉；现在按大小写不敏感匹配。
-- **`resultMap` 形态语句恢复列名补全（T-ResultMapEntityResolve，`b425511b8` + `abfdf42ed`）**：此前正文零列名候选；现按 `<resultMap>` 的 `type` 推主实体，跨文件 `ns.id`、`extends` 多跳与别名都认。
-- **注解 SQL 补全不再把 SELECT 误杀（注解链，`35fe997a1`）**：此前注解补全链把 `SELECT` 当成命中前提致使其被吃掉，现在前缀以平台为准，注解 SQL 的 `SELECT` 照常补全。
-
-## [2026.11.30-beta.1] - 2026-11-30
-
-> 范围＝上一正式版 `2026.11.27`（`ccedc5be1`）之后到本版发行提交的全部用户可见增量。区间内 `src/main` 有 50+ 文件用户可感改动，按能力面合并为 8 项——新功能 2（D273 结果区「查看计划树」按钮 / D309 性能建议可复制）、修复 5（D311 MPJ 默认别名 t+全局序号 / D284~D308 各家 ORM 留痕全族 / T-GetterNamer 连续大写缩写与 JPA 命名 / D305 写语句 LIMIT 不丢 / D308 openGauss 族 DML LIMIT 支持）、优化 1（D310 计划树移入「更多」并常驻）。其余内容营销 / 验收册 / skill / CI 测试类与测试红修复提交用户不可见，不进对外清单。逐条根因与真机读数见 `docs/发行说明/20261130-1915-计划树入口归位与ORM留痕全族-内测说明.md`。
-
-### Added
-
-- **结果区新增「查看计划树」按钮，一键看结构化执行计划（D273）**：此前点「执行计划」只走当前开关状态——默认把语句直送原生数据库控制台，计划树、索引建议、与上次计划的对比都看不到，想切过去只能去设置页改开关。现在结果区多一个按钮，只在**当前方言支持结构化渲染**时出现（MySQL / MariaDB / PostgreSQL / 金仓 / 达梦 / OceanBase / openGauss / GaussDB / Highgo / Vastbase 等十来种，即输出为表格行或 JSON 的那些）；点它本次就以结构化视图呈现，**不改你的任何设置**。文本树与 XML 档的方言（Oracle、SQL Server 等）不显示这个按钮——这些格式本来就不做硬解析，给了按钮点了也没用。缺数据源、没装 Database 插件、SQL 里还有没填的 `?` 时照旧如实回退并说明原因，不会给你一张空树。（`f7dc8c9c9`；验收文档 `1a8a40d10`、真机补验 `386fc40c4`）
-
-### Changed
-
-- **「查看计划树」从结果区主按钮行移进「更多」菜单，主按钮行回到高频项（D310）**：它与紧邻的「执行计划」本来是一对——后者按当前开关走（高频、主路径），前者是「这次换个看法」（低频、旁路），两个并排摆着要人先辨认差别，正是按钮行拥挤的来源。现在它作为「更多」菜单的第十一项（追加在末位，既有十项顺序不变）。同时**改为常驻、不再按方言显隐**：以前只有支持结构化渲染的方言才点亮这个按钮，换到 Oracle / SQL Server 这类方言它就消失；现在菜单项始终在场，点了不支持的结构化格式会按既有降级链说明原因并回退原生控制台。点它**不写任何设置**这条不变（D273 红线，本次同批补了面板层断言）。（`2688f5797`）
-
-- **插件页描述补一条 N+1 检测（GEO 优化，中英对称）**：原先描述里「N+1」出现 0 次——用户最常搜的问题之一在 Marketplace 页面上完全不可见，而 AI 检索（DeepSeek / 知乎直答等）抓竞品描述时正是按问句关键词命中。现在中英各加一条 `<li>`：同形状 SQL（抹掉 `?` 与参数后文本一致）同线程 60 秒滑窗计数、3 条琥珀 / 5 条红色的分级、点开可见命中总数与调用源码位置。不涉及方言数 / MCP 工具数 / 键位 / since-build 四项对账数字，`PluginXmlStructureGuardTest` 23 个用例全过（含双语同构与首 40 字符）。发版后生效（`preserveUIEdits=false`，包内 `plugin.xml` 权威）。
-
-- **插件页描述精简：中文条目 10 → 7，长枚举收敛到代表性子集（T-PluginDescSlim，`a7d8063bb`）**：Marketplace 与 IDE 插件页的描述正文从 7656 字符降到约 5100 字符。Wrapper 六种写法、SQL 来源十余种、国产库驱动八种、方言八个名字这类密集枚举各自收短，细节留在文档站；合并口径为「生成与转换 + CRUD 直出 + 一键回滚」并为一条、「调用栈悬停 + 工作流增强」并为一条。方言数、MCP 工具数、快捷键、最低支持版本四项声明仍与代码对账，守卫照旧。
-
-### Fixed
-
-- **MPJ 联表预览的合并表别名现在与真实执行一致，不再是插件自己编的 `addressDO` 这类名字（D311，`25f96f01f`）**：MyBatis-Plus-Join 的 `leftJoin(AddressDO.class, AddressDO::getUserId, UserDO::getId)` 这种不写别名的三参写法，MPJ 真实生成的是 `LEFT JOIN user_address t1 ON (t1.user_id = t.id)`——`t` 前缀加**全局表序号**（`ConfigProperties.tableAlias` 默认 `t`，`tableIndex` 从 1 起，渲染时才补序号）。本仓预览此前回落「实体类名首字母小写」，同一个查询显示成 `LEFT JOIN user_address addressDO ON (addressDO.user_id = t.id)`，粘到真库执行报 `Unknown column 'addressDO.user_id' in 'on clause'`——与早期 A47 修掉的 ON 列归属缺陷同一个错误类，只是 A47 只修了 ON 两侧的列归属、没修别名本身的默认值。现在两种写法都对：无别名按 `t1`/`t2`…（显式别名优先，但**仍占一个序号**，所以 `leftJoin(X, "addr", …)` 之后第一个无别名 join 是 `t2` 而不是 `t1`；字符串 SQL 形态的 join 走 MPJ 的另一条路径、**不占**序号；`from(子查询)` 也不消耗序号）。同批对齐的还有 `fill(...)` 的关联查询——MPJ 在 fill 内部新起一个独立 wrapper，别名是裸 `t` 没有序号（此前预览同样错成类名）；以及 `delete(Class)` / `deleteAll()` 的联表目标别名。断言的期望值不是推理出来的：用 MPJ 1.5.8 自己的 `getFrom()` / `getSqlSelect()` / `getDeleteSql()` 脱离数据源直接渲染取的读数，已逐条留档到计划册。已知边界：`selectCollection` 找不到对应 leftJoin 时、嵌套三层 collection 的孙表仍按类名（MPJ 官方要求必须有对应 left join，凭空造序号更错），用户全局改 `ConfigProperties.tableAlias` 前缀时不跟随。
-
-- **预览里的性能建议现在也能一键复制了（D309，`00f85ee20`）**：结果区那条性能建议（「标识符使用了 " 引用，MySQL 方言默认不接受…」「ORDER BY 无 LIMIT…」这一行）此前只有渲染没有出口——工具栏的「复制错误信息」只认渲染/解析警示，性能建议为空时按钮直接不出现，用户想拿走屏幕上那条 ⚠ 只能手选那一行，而它是 HTML 着色渲染的，粘出来带 `<font>` 标签残渣。现在这条建议也会点亮复制按钮，复制内容与屏幕上那句话一致（不经宽度预算截断）；只有警示或只有性能建议时按钮都出现，两者都在时先警示、再按顺序列性能建议，两样都没有才隐藏。清空预览后按钮照旧消失。
-
-- **openGauss / GaussDB 的 `DELETE ... LIMIT n` 与 `UPDATE ... LIMIT n` 现在会真的出现在预览里，执行前也不再误报「本方言不支持」（D308，`02cdd05ed`）**：这两条能力面此前都是「保守判无」——语法层真机早就证明 openGauss 接受 LIMIT，但语义（是否真的只删/改 n 行）没验证过，因为实例不是超管、`public` 下没有用户表，DML 全被权限拦。这次换**临时表**探针绕开权限卡点（建临时表只要 TEMP 权限）：3 行表执行 `DELETE ... LIMIT 1` 删 1 行余 2 行、`UPDATE ... LIMIT 1` 只改 1 行，openGauss 5.0.0 / GaussDB Kernel 503.1.0 / PanWeiDB A、B / Vastbase A、B 读数一致 → 两条能力面翻成支持。所以预览不再丢 LIMIT 尾段（丢尾段的方向是「预览比实际宽」，照预览复制会多删多改），能力矩阵里那句「本方言不支持 DELETE ... LIMIT」也不再出现。对照组：HighGo 6.0.1 与 KingBase V8 对 `UPDATE ... LIMIT` 都报 `syntax error at or near "LIMIT"`，保持判无——「PG 派生一律不支持」不能反推整个 openGauss 族；GoldenDB 仍无可用实例，按 MySQL 兼容族继承。
-- **`select(Address.class, s -> ...)` 不再把类名当列，谓词也不再被整段丢掉（D304，`bb567094a`）**：MyBatis-Plus 3.4.3.2+ 的 `QueryWrapper.select(Class, Predicate)`（以及 MyBatis-Plus-Join 同签名的旧接口）在真实代码里由两个特殊实参组成：类字面量决定取哪张表的列，lambda 是列的白/黑名单。本仓的解析层此前只给 `selectFilter` 配了这两条规则，`select` 没配，于是类字面量被当成一个普通字符串列名，预览出 `SELECT AddressEntity` 这种根本不存在的列，过滤谓词则无声消失——`select(Address.class, s -> !s.getColumn().equals("id"))` 的 SELECT 列表整段是错的。现在按实参形态认这两参（字符串列 `select("name")`、方法引用列 `select(Entity::getName)` 等写法不受影响），列集取传入实体并按谓词过滤；类解析不出（例如首参是运行期 `Class` 变量）时不再编造伪列，改为在面板点名这条 `select` 无法静态展开。已知残差：传入的是已 join 的关联表时，前缀仍用主表别名而非联表别名（与 `selectFilter` 同源，待后续统一）。
-
-- **MPJ 联表链的 `selectAll(关联实体.class)` 现在按指定实体 + join 别名展开列（D303，`29d90e045`）**：MyBatis-Plus-Join 的 `selectAll(Class[, String prefix])` 是按**传入的类**取列、前缀写该表的别名（官方 `Query.java:164-184`、渲染见 `MPJLambdaWrapper.java:328-346` 的 `tableAlias + "." + column`），本仓解析层此前根本没把首参当实体类，于是 `selectAll(Address.class)` 渲染的仍是主表全列，`selectAll(Address.class, "a")` 更把 "a" 当列名前缀直接拼成 `t.aid` 这种伪列——SELECT 列表整段语义错且零提示。现在首参按实体引用解析：列集取传入实体，前缀取该实体的 join 别名（`selectAll(Address.class)` → 关联表别名 `a`；`selectAll(主表.class)` 仍用主表别名），2 参形态的字符串也走别名而不是拼列名；无参 `selectAll()`（主表全列）与排除字段尾参的既有行为不变。
-- **Querydsl 的 `new BooleanBuilder(条件)` 初始条件不再丢，`select(...)` 投影解析不出时会点名（D306，`fd47649a8`）**：这两处此前都安静丢弃，最坏结果都是「预览看着完全正常的全表 SELECT」。①`BooleanBuilder builder = new BooleanBuilder(QUser.user.status.eq(1))` 是官方推荐的带初值写法，转换器只认 `new BooleanBuilder().and(条件)` 那种链式初值，构造器实参里的条件整条消失；若变量之后没有再 `.and()` / `.or()`，`where(builder)` 渲染出的就是没有 WHERE 的 SELECT，而且连红字都没有——用户会以为该查询本来就不筛选。现在两种初值写法都能解析，解析不出来时（初值是变量、静态展开不了）会点名并触发既有的「避免输出缺少 WHERE 的全表 SQL」拒绝产出，不再给一条看着正常的全表语句。②`select(列1, 列2)` 里只要有投影项解析不出来就被静默跳过，列名跟着从 SELECT 列表消失，而 SQL 本身语法完全合法。现在每个解析失败的投影项都会进面板警示（点名实参原文），能解析的列照常渲染。`new BooleanBuilder()` 无参空 builder 仍是合法的零初始条件，不报警。
-- **写语句的 `LIMIT` 不再被静默丢掉：`UPDATE ... LIMIT n` 现在真的出现在预览与影响面读数里（D305，`a58a619e5`）**：`UpdateStatement` 此前没有 `limit` 字段，MyBatis Dynamic SQL 的 `update(...).limit(n)`、MyBatis-Plus 的 `last("LIMIT n")` 即使解析成功也被整段丢弃——预览的 UPDATE 没有上限，用户以为只改 10 行、实际改的是全部命中行，方向是「改多了」，比漏条件更隐蔽。现在模型补 `limit`，生成器只在**单表**上渲染（MySQL 多表 `UPDATE ... JOIN ... LIMIT` 非法，`LIMIT offset, count` 也不是 UPDATE 语法——这两类形态不渲染，但在 SQL 末尾以注释留痕，不再无声消失）；方言支持面走新增的 `Dialect.supportsUpdateLimit`（默认随 `DELETE ... LIMIT` 的判定，不新增能力枚举）。同批接线 `deleteFrom(...).limit(n)` 与 `LambdaUpdateWrapper.last("LIMIT n")`（此前同样解析成功却被丢）。执行前的「影响面预演」也同步收窄——此前 UPDATE 带 LIMIT 时会说「命中行全改」，现在按 n 行试算。EasyQuery 的 `updatable(...).limit(n)` 未实装：3.2.16 官方源码里 `Updatable` 族没有 limit 方法（`.m2/.../sql-core-3.2.16-sources.jar` 取证），不存在这个 API。
-
-- **Easy-Query 链上解析失败不再静默：条件、联表、ON、SET 少了什么都会点名（D300，`bafd4b428`）**：Easy-Query（`easyEntityQuery.queryable(...)` 这条 proxy 链）此前对解析失败一律不吭声——最危险的是写路径：`updatable(entity).setColumns(...)` 里 SET 解析不出来时，预览会**降级成「实体全列 SET」**，用户明明只改一列，看到的是改全列，还没有任何提示。现在：①`setColumns` 只要出现过，就只按解析出的列渲染，绝不回填全列；一条都没解析出来时会给「SET 子句为空、语句不完整」的结论性警示，并逐条点名丢掉的 SET。②段级：`whereObject(dto)` 这类会整条吞掉 WHERE 的方法、`select` 投影、`groupBy` / `having` / `union` / `toPage` 都会把方法名列进警示（其中 `distinct()` 现在会真的渲染成 `SELECT DISTINCT`）。③条件级：谓词前没有列、未识别的带实参谓词、值还原不回来的 `eq` / `like` / `in`、范围条件缺端点，都不再从 WHERE 里悄悄消失。④联表级：副表或 ON lambda 解析失败时整张联表不再无声消失；ON 全部解析失败时会点名这条联表——`LEFT JOIN` 没有 ON 就是笛卡尔积，SQL 语法照常合法，肉眼很难发现。⑤`deletable(...).limit(n)` 的 LIMIT 现在会出现在 DELETE 里（此前被丢弃）。留痕只填模型字段，由既有警示通道统一显示。
-
-- **链上写多次 `last(...)` 时预览取错了那一条，删除语句的 `last("AND ...")` 尾缀也从不出现（T-EmitLossResidual，D297，`e1f80a303`）**：`last()` 在 MyBatis-Plus 里是单槽覆盖——limit 文本与非 limit 文本共用同一个 `lastSql`，只有最后一次生效。此前取的是「最后一条**非** limit」，于是 `last("AND x = 1").last("limit 10")` 会渲染出 MP 根本不执行的 `AND x = 1`（面板上是一条更窄的 UPDATE，运行时却是另一条带 LIMIT 的）。现在取最后一条：末条落在 LIMIT 语义位就交给 LIMIT 渲染，否则才进尾缀；两条判据收成 `isLimitTail` 一处实现（此前两侧各写一份且只有一侧 `trimStart`，`last("  LIMIT 10")` 能同时被渲染成 LIMIT 和尾缀）。删除族同时补上尾缀渲染——MP 的 DELETE 模板同样拼 `LAST_SQL_SEGMENT`（`AbstractMethod.java:249`），`lambdaUpdate()...last("AND version = 1").remove()` 运行时按这个条件删，预览此前完全不带它、显示的删除范围比实际更大；尾缀里的 `?` 也按序进参数表。同批修了 `or()` 后紧跟一条还原不出的条件时的挂载点：`or()` 在 MP 里是立即追加 OR 关键字、已被那条丢失的条件消耗，此前却顺延给下一条好条件，产出 `(a OR c)`——这是 MP `a OR bad AND c` 的真超集，写语句等于多改多删；现在复位为 `a AND c`（偏窄、偏安全的降级，条件丢失的红字照旧）。
-
-- **`selectFilter(Address.class, ...)` 现在按 Address 的列过滤，不再拿主表的列顶替（D298，`85511029f`）**：MyBatis-Plus-Join 的 `selectFilter(Class, Predicate)` 按**传入的类**取列缓存（官方 `Query.java:70-76` 的 `ColumnCache.getListField(entityClass)`），本仓此前完全没读首参、一律用主表的列——`selectFilter(Address.class, s -> !s.getColumn().equals("id"))` 实际把主表字段过滤了一遍再套主表别名，SELECT 列表整段语义错，而面板上看不出任何异常。现在按首参类的实体列做白/黑名单过滤；首参是运行期 Class 变量、静态还原不出时进面板警示，不再静默按主表列兜底。谓词把列全过滤掉（`x -> false`）仍是合法零列语义，不报。已知残差：传入类是已 join 的关联表时，官方用该联表的别名做列前缀，这里拿不到 join 别名表，仍用 wrapper 自身别名。
-- **EasyQuery / MyBatis Dynamic SQL / Querydsl 的条件解析失败会明确告诉你，不再给一条看起来正常的全表 SQL（T-EmitLossResidual，D295，`5baf6422b`）**：这三家有各自的解析器，走的是与 Wrapper 链不同的一条收口路——那条路只搬各家自己的警示文案、不接统一的警示管线。所以两种形态都没有提示：①链上的 `where` 段解析不出来时（`whereObject(dto)`、谓词存在变量里、`lower()` / `upper()` 这类表达式不支持），条件整段消失，预览照样渲染 `SELECT 全列 FROM 表`，用户会以为该查询本就没有过滤条件；②即使解析器记下了「这个方法没认出来」，面板也不显示。现在三家的未识别条件段与 MyBatis-Plus 的链走同一份文案（抽成一个纯函数，改一处两链同变）：还有其它条件时照常出 SQL，并红字点名漏掉的方法；**零条件 + 有未识别段**时拒绝产出并说明「链上的方法无法静态展开，为避免输出缺少 WHERE 的全表 SQL，此处不提供预览」，拒绝形态与 Wrapper 链一致（此前只有 Wrapper 链有这道闸门）。刻意不叠加「无 WHERE 将写全表」那句——本形态下用户写了条件、只是插件解析不了，两句互相矛盾。闸门只认「写了条件但解析不出」：`where(o -> {})` 这类空条件段、以及 `where(false, ...)` 这种静态关闭的段，照常产出全表查询，不会被拒（用户就是要查全表）。闸门也只管**查询**与**条件族**：UPDATE / DELETE 条件全丢时照常渲染并红字（与 BlockAttack 口径一致，用户至少看得到语句），只有分组 / 排序 / 联表这类结构段丢失不算「条件全丢」。逐条条件族的留痕明细仍由后续 D300/D301/D302 补齐。
-
-- **JPA / Spring Data 的命名同样对齐上游，`URL` 类字段在派生查询、Example 与接口投影里不再出错（T-GetterNamer 第二轮，`aaf0a118e`）**：与下一条同根，但这条是 JPA 域，且比「显示错文本」更重。①属性名三处：Spring Data 派生查询（`findByURLPath`）走 `Introspector.decapitalize`、接口投影走 JavaBeans `PropertyDescriptor.getName()`、QBE 的属性名在 Spring 侧直接取 JPA metamodel 属性名——三者对 `URL` 给出的都是 `URL`，本仓三处却无条件小写首字母，于是 `findByURLPath` 解析成 `uRLPath`、`probe.setURL()` 解析成 `uRL`，查实体字段精确匹配落空后走本地 snake 兜底，`@Column(name = "link")` 这类声明直接丢失（`WHERE u_r_l = ?`）；QBE 的 `withIgnorePaths("URL")` / `withMatcher("URL", …)` 也因键对不上而失效。②列名兜底：Spring Boot 默认的 `CamelCaseToUnderscoresNamingStrategy` 只在小写-大写-小写夹心处插下划线（`URL → url`、`URLPath → urlpath`、`orderID → orderid`），本仓 JPA 域借用了 MP 的口径（`u_r_l`），无数据源时直接出伪列，而且这条错列连数据源校正层都救不回来（错误属性名让查表走的是本地兜底，绕开了 `ColumnInfo`）。现在 JPA 域共用一套口径：属性名走 `NamingStrategy.decapitalize` / `setterToProperty`（与 MyBatis 域共用一份实现），列名与表名兜底走 `hibernateSnakeCase`，12 处落点全部收口（实体列、嵌入列、`@JoinColumn` 外键、集合表、各 converter 的查不中兜底、join 解析的主键/外键/目标表名）。MP 域仍用 `toSnakeCase`（与 MP 的 `camelToUnderline` 同形），两个域各按各的上游。已知边界：Hibernate 7.x 会把数字当断词边界（`user2Name → user2_name`），本仓按 5.6/6.x 口径；`tableNameInference` 设置驱动的表名推断不动（可用 `@Table(name)` 显式纠正）。
-
-- **Querydsl 的 where / set / columns 解析不出来时不再完全静默，写语句不会再「错列少列」或「没有 SET」（T-EmitLossResidual，D301，`6c2276199`）**：Querydsl 链此前失败一律安静丢掉，三种后果都看不出。①`insert(...).columns(a, b, c).values(1, 2, 3)` 里 `b` 解析失败时列清单被压成 `(a, c)`，而值仍按下标取——`c` 拿到 `b` 的值，产出**语法合法、数据错位**的 INSERT，比少列难查得多；现在列与值成对保留/成对剔除，下标绝不前移。②`update(...).set(解析不出的列, 值)` 全部失败时 SET 整段不渲染，预览就是 `UPDATE t_user WHERE id = 1`（语法非法），此前零提示；现在会告诉你哪几处 SET 无法静态解析、已省略。③`where(...)` 的变长谓词、`and/or/not` 的子谓词、`BooleanBuilder` 的每条累积条件、`orderBy` / `groupBy` / `having` 解析失败时，条件或排序列会从 SQL 里消失——少一个 AND 就是多返回、多改、多删，而 SQL 看起来完全正常；现在这些项都会点名列出（带实参摘要），GROUP BY / HAVING 也补上了渲染，不再整段消失。
-- **MyBatis Dynamic SQL 与 xbatis 的条件/SET 解析失败不再静默（T-EmitLossResidual，D302，`942c0d75a`）**：两家自有解析器有十几处在实参还原不出时把内容悄悄丢掉，而预览看着完全正常。MyBatis Dynamic SQL 侧影响最大：一是官方写法 `where(...).and(列, 谓词).or(列, 谓词)` 的后续条件**根本不进 SQL**（转换器只认写进 `where` 第二参的谓词链，链段级 `and`/`or` 落在空分支），demo 仓里就有这种写法；二是官方比较谓词工厂名带 `is` 前缀（`isGreaterThan` / `isLessThanOrEqualTo`），名字表却写成了没有 `is` 的形态，这四类比较条件一律消失；三是 `where(列, 谓词, and(...))` 的第 3 个起实参全丢；四是 `where(条件变量)` 这种整条 WHERE 还原不出的链，面板会说「无 WHERE 条件，将更新/删除全表」——用户明明写了 WHERE，看到的却是「你没写」。xbatis 侧两处：`empty`/`notEmpty` 在归一化阶段被主动删掉，DELETE 上少 `notEmpty` 意味着多删空串以外的行而面板零提示；UPDATE 的 SET 列或值还原不出时该列不写，全失败时还会产出没有 SET 的语法非法 UPDATE。另外未知的 `LikeMode` 枚举值此前静默按 `%v%` 渲染。现在统一按「不猜语义、把丢掉的原文摊出来」处理：还原不出的链段/谓词/SET 赋值进面板警示（SET 走既有 `unparsedSets` 文案，带调用原文），WHERE 解析失败改用独立文案与「没写 WHERE」区分，`OR` 缺少左操作数时不再被悄悄改写成 `AND`。合法的空语义保持不报：`build()`/`render()` 终端段、`select(表.allColumns())` 的全列语义、正常的 `set(列, 值)` 与已知 `LikeMode` 都不留痕。
-- **MPJ 的 `groupByStr` / `orderByStr` 与两个升降序别名现在按官方签名解析（D296，`9e0b5bc14`）**：这族方法的列名在 MPJ 里恒以 `List<String>` 传入——`groupByStr(List.of("t.a","t.b"))` 是官方唯一写法，而预览把它当成**一个**值占位符，列位只认字符串字面量，于是**一个列都产不出**：`GROUP BY` / `ORDER BY` 整段从 SQL 里消失，面板上再给一行「`groupByStr` 解析不出」的红字。`orderByAscStr` / `orderByDescStr` 这两个官方别名更彻底——名称不在链白名单里，被当伪条件从链上剔除，连红字都不给，排序静默缺失。此外 `orderByStr(condition, isAsc, List)` 的 `isAsc` 参数一直被忽略、恒按 ASC 渲染，写降序看不出问题但执行结果顺序是反的。现在集合字面量（`List.of` / `Arrays.asList` / `Collections.singletonList` / Kotlin `listOf`）在这四个方法的实参位逐个展开成列，布尔条件前缀按签名剥离（`groupByStr(false, ...)` 这类静态为 `false` 的条件整条不产出也**不报警**，与 MPJ `maybeDo(false, ...)` 一致），`isAsc` 决定 ASC/DESC；值列表位置（`in(col, List.of(1,2))` → `IN (?)`）的既有渲染口径不变。布尔前缀的判定同时收成一处（`orderBy` 与 Str 族共用同一谓词）。
-- **同一条链上多处条件解析失败时，面板不再只显示一条方法名（T-EmitLossResidual，D299，`3329adbf9`）**：链上两个 `eq`（列不同）都因实参还原不了而从 WHERE 消失时，警示按**方法名**去重，只留一条 `eq`——改掉一处红字就没了，另一处仍丢却不提示（「假消失」）。现在每条留痕都带实参摘要（`eq(colA, 1)`、`orderByStr(sortVar)`、`statusEq(1)`），与联表 / UNION 等结构方法早已使用的 `leftJoin(address t1)` 口径统一；方法 + 实参完全相同的重复失败仍只留一条，面板不会刷屏。条件族、结构分支与未识别方法名共用一个池、一套口径。
-
-- **`getURL` 这类连续大写缩写的字段不再预览出伪列（T-GetterNamer，`0123ace3e`）**：`Entity::getURL` 反解属性名时无条件小写首字母，得到 `uRL`，再按实体字段名精确匹配必然落空，于是走朴素 snake 兜底产出 `u_r_l`；而 MyBatis-Plus 走的是 MyBatis 的 `PropertyNamer.methodToProperty`——只有单字符或第二字符不是大写才小写首字母，正确属性是 `URL`。带 `@TableField` / `@TableId` 声明列名的实体后果最直接：`@TableField("url_addr") private String URL;` 的链预览出 `WHERE u_r_l = ?`，执行会报列不存在；`@TableId("id") private Long ID;` 同理出 `i_d`。现在这条规则收成 `NamingStrategy.getterToProperty` 一处实现，五个入口统一（lambda 列解析、文本兜底实体推断、参数求值占位符名、OGNL 属性路径与模拟求值两处）。单峰驼峰 getter（`getUserName`）与无注解字段的 snake 兜底（`URL → u_r_l`）都不变，后者与 MP 同形。
-
-- **子查询里的占位符不再顶掉后面的参数，写错的方法也会报出来（T-EmitLossSweep，D291，`28253a446`）**：MPJ 的几个子语句（`union` / `from` / `selectSub`，以及子表形式的 `leftJoin(Xxx.class, t -> ..., 左列, 右列)`）内部的条件此前有两处静默丢失。①子查询里用了自研链方法（`union(Refund.class, r -> r.eq(...).byKeyword(...))` 里那个 `byKeyword`）既不报也不留痕，用户看到的 UNION 子查询就是少了条件的样子，没有任何提示；②子查询里的 `?` 没有登记进参数表，参数面板按位置回填时会把**子查询的占位符当成后面条件的参数**——填进去的值落到错误的槽位，而 SQL 文本本身看着完全正常，很难自查。现在四类子语句的未识别方法名都会并回主查询的同一行警示，子查询的占位符也按它在 SQL 文本里的真实位置登记（`union` 本来就这样，`in`/`eq` 子查询、`from`、`selectSub`、子表 `leftJoin` 是这次补齐的）。同批还修了子查询误报：子语句里的 `selectAll` / `setAlias` 这类 MPJ 自有方法此前会因「子链类型与父链不同」被判成无法解析，现在子语句沿用父 Wrapper 的静默规则，正常查询不会冒出红字。
-- **`count()` 预览不再把分组统计显示成全表计数，实体更新的 `last("AND ...")` 兜底条件也不再消失（T-EmitLossSweep，D289，`3b8d062bf`）**：两个分支在构造语句时只搬了一部分字段，解析出来的东西被丢掉而面板上看不出。①计数消费（`service.count(w)` / `selectJoinCount(w)` / `lambdaQuery()...count()`）重建语句时只带 6/17 个字段，丢掉 `groupBy` / `having` / `distinct` / `orderBy` / `limit` / `union` / `from` 子查询 / `fill` 等；后果最重的是 `w.groupBy("status").count(qw)`——MyBatis-Plus 运行时返回 N 行（每个 status 一个计数），预览却渲染成 `SELECT COUNT(*) FROM x`（1 行全表计数），**结果形状完全相反且零提示**。现在改为只替换 SELECT 列为 `COUNT(*)`、其余字段全部继承，未来语句模型加字段也不会再漏。②实体更新消费（`service.update(entity, w)`）只搬 4/9 个字段，丢 `rawTail` / `tableAlias` / `joins` / `unparsedSets`；`w.last("AND (last_total - 1 >= 0)")` 这类防超发兜底条件**从来没被渲染过**——预览看是正常 UPDATE，执行会超发。现在先取转换器的完整产物再只覆盖 SET 列；`update(entity, lambdaQuery()...)` 这种查询族 wrapper 也照样带上尾缀。同批把「从链上取 `last` 非 LIMIT 尾缀」的判定收成一个函数（此前两个写族转换器各有一份逐字相同的副本、预览服务里完全没有）。
-
-- **字符串版 `MPJQueryWrapper` 的联表现在真的会出现在预览里，解析不出的也会告诉你（T-SilentLossSweep，D284 + D285，`8e7c42c49`）**：`MPJQueryWrapper` 的 join 处理与它的官方签名对不齐，三种情况都会让 SQL 少东西而面板看不出来。①`fullJoin` 和自定义关键字 `join("CROSS JOIN", ...)` 根本不在支持名单里，SQL 里没有这条联表（D278 之后至少会报一行红字，但拿不到正确的 SQL）；②`leftJoin("address t1 on t1.user_id = t.id")` 是官方真实写法、ON 写在与表名同一个字符串里，此前按空白切开只取前两段，`on t1.user_id = t.id` 整段被丢掉——渲染成 `LEFT JOIN address t1`，没有 ON，等于笛卡尔积，而 JOIN 明明还在，肉眼几乎不可能发现；③运行期变量拼出来的 join 解析失败后被直接过滤掉，JOIN 从 SQL 里消失且零提示。现在 `fullJoin` 渲染成 `FULL JOIN`（此前若只补名单不改分支会静默变成 `RIGHT JOIN`，语义错还不报错）、`join(关键字, ...)` 按你给的关键字原样连接、内联 ON 整段保留；解析失败的联表会进警告并点名具体是哪一条（`leftJoin(joinSql)` 这样带实参原文，一条链上多个 join 才分得清）。同批把三处联表解析入口（字符串版、lambda 版、联表 UPDATE/DELETE 共用的那处）的兜底从「猜一个类型」改成「不猜、留痕」，并收敛了四份逐字重复的参数判定函数。
-- **分组、排序、聚合列还原不出来时不再无声消失（T-SilentLossSweep，D286，`2cb7981a8`）**：D278 给「链上没认出来的方法」加了可见性，但「认出了名字、实参却还原不了」这一族当时只覆盖 `last` / `having` / `orderByStr` 三支，其余分支仍是赋值函数返回空就悄悄丢掉。最典型的是 `groupBy`：一个列都解析不出来时 `GROUP BY` 整条从预览里消失，而 `selectCount` 之类的聚合列还在，SQL 语义从「按 X 分组」变成「全表聚合」，行数差着量级却没有任何提示。现在 `groupBy` / `groupByStr`、`orderByAsc` / `orderByDesc` / `orderBy`、`selectMax` / `selectSum` / `selectMin` / `selectAvg` / `selectLen` / `selectCount`、`selectFunc` 这些分支在零产出时都会把方法名列进面板警示。判定挂在赋值函数的**返回值**上，所以 `orderByAsc("别名", ...)` 的别名早退路径和 `selectFunc` 的五条失败路径（第二参不是函数 lambda、枚举映射表外、枚举形态缺列、首参不是 SQL 模板、模板 `%s` 比 `accept` 的列多）一处不漏。反例守住了：`select()` 无实参表示全列、`in()` / `notIn()` 空集合、`select(Class, 谓词)` 过滤出零列都是合法空语义，仍然不报——加留痕会让完全正常的预览冒出红字。
-- **MPJ 的 union / from / around / fill / selectCollection 还原不出来时不再无声消失（T-EmitLossSweep，D290，`8162943a4`）**：D285 只给联表补了失败留痕，同一个转换器里其余几个「结构方法」失败时仍是 `?.let {}` / `mapNotNull` 一吞了之。它们各自的后果都不比少一张联表轻：`selectCollection` 是 MPJ 一对一/一对多关联的核心 API，失败时整张子查询表从 `LEFT JOIN` 里消失（那批字段全变 null，SQL 看起来完全合法）；`union` / `unionAll` 失败等于结果集少一半；`from(子查询主表)` 失败时主表替换没生效、FROM 悄悄退回原表；`around` 失败首尾片段没了；`fill` 失败附加查询不生成。现在这五处解析失败都会进面板警示，名字带实参原文（`union(RefundEntity)`、`selectCollection(…)`），一条链上多个同类调用也分得清。合法空语义仍然不报：`selectCollection` 的自由映射形态（首参是 VO 方法引用、本来就不产生 SQL）与 `fill(..., false)`、`around(false, ...)` 这种条件前缀关闭的同款都跳过——判定只认静态可判的 `false` 字面量，并且 `union(Class, boolean brackets, ...)` 的布尔是括号开关、不按条件前缀处理。同批把 xbatis（原 mybatis-mp）的 DELETE / UPDATE 条件解析补上了未识别方法名，此前只取条件列表、自研链方法（如 `byKeyword`）在写语句上零提示。
-
-- **条件从 WHERE 里掉出去时会点名是哪个方法，不再是少半句还看着正常的 SQL（T-EmitLossSweep，D292，`983507eda`）**：D278 起的可见性只覆盖「链上没认出来的方法名」，而条件族还有一类更隐蔽的走法——方法名认得、实参却还原不回来（列名是运行期变量拼的、实参是个还原不出 SQL 的 lambda 等），赋值函数返回 null 之后条件直接从 WHERE 消失，方法名早就被分派走、也不会进未识别名单，结果就是一条少了条件的 SQL 且零提示。查询条件少一条意味着多返回数据，写语句少一条意味着多改多删，危险性不低于查询。现在这类「实参不可还原」会让方法名进面板警示，并且换列名这类同一链上多次出现也能分别看清。合法的空语义保持不报：`eq(条件, 列, 值)` 首参静态为 `false` 的条件前缀、`and(w -> {})` / `or(w -> {})` 空嵌套、`apply` 取不到片段这些本来就不产出 SQL 的形态都跳过，正常预览不会冒红字。
-
-- **`first(...)` 片段整条丢失、链上写两次 `last(...)` 却渲染出不执行的那条（T-EmitLossSweep，D293，`91840336c`）**：两处都是「解析产物本来对、搬运时错了」。①`first("/*+ INDEX(...) */")` 的实参是纯运行期片段时，取值函数返回 null 而赋值写在 `?.let {}` 里——`let` 块根本不执行，`first` 既没进 SQL 也没进警示（分支被命中了，不算未识别）。现在改成显式判断，取不到就留痕；`comment` 结构不动（注释丢掉无害，留痕只会变噪音）。②`last()` 在 MyBatis-Plus 里是**覆盖**语义（`AbstractWrapper` 内部一个 `lastSql` 槽，多次调用只有最后一次生效，源码 `AbstractWrapper.java:264-269`），我方却取第一条非 LIMIT 尾缀——链上写两次 `last(...)` 时预览渲染的是用户实际**不执行**的那条条件，不是少渲染而是渲染错内容，而面板上看完全正常。现在取最后一条，与运行时一致。
-
-- **`selectAll(Address.class, "a")` 不再被渲染成主表全列，`fill(任意实体类)` 也不再整段消失（T-EmitLossSweep，D294，`e52ce64d4`）**：两条都是静默白名单自己的反例——名字进了「转换器有实现、可以静默」的名单，而转换器其实没实现，可见性机制对它完全无效。①MPJ 的 `selectAll(Class, String as)` 是按**指定实体 + 别名前缀**展开列（`MPJQueryWrapper.java:243-251`、`MPJLambdaQueryWrapper.java:222-230`），且根本没有无参重载；此前 `selectAll(Address.class, "a")` 被当成「全列」渲染成主表全列，SELECT 列表整段语义错，联表查询里字段名撞车时还会直接对不上。现在按实体 + 别名展开（解析不出实体时留痕），两处白名单里的 `selectAll` 一并移除。②MPJ 有两个 `fill` 重载把关联表类作为字面量传入，PSI 解析成实体引用，而 `fill` 的分支只认列名与值——整段附加查询从此消失。现在按已解析的实体取表信息。同批修掉自己引入的一处回归：第一版在 lambda 查询给 `selectAll` 加了提前返回，破坏 `selectAll(...) + selectIgnore(...)` 这个合法组合（MPJ 语义是先展开再剔除），改为串行处理。
-
-- **UPDATE / DELETE 少条件时也会给出警示，不再只警告 SELECT（T-UnknownMethodsWrite，D278，`41b79c292` + `bd3a74168`）**：D264 引入的「链上未识别方法」可见性此前只覆盖 SELECT 链，四个写族转换器完全没接——`new LambdaUpdateWrapper<X>().set(...).eq(...).someCustomFilter(...)` 里那条自研过滤条件既不在 SQL 里、也没有任何提示。少条件的 UPDATE 命中行数往往比查询更多，危险性不低于查询。现在 SELECT / UPDATE / DELETE 全族都会把未识别的链方法列进面板红字。同批还有三处：①子查询（`in(列, Sub.class, w -> ...)`）里的未识别方法此前与主链不相通、既不报也不留痕，现在会一起带出；②静默白名单原先按方法名全局共享，`MPJQueryWrapper.fullJoin(...)` / `.union(...)` 这类字符串版没有渲染实现的方法被静默吞掉、JOIN 与 UNION 真的从 SQL 消失，现在按 Wrapper 类型分区，只有「该家族确有渲染实现」的方法才静默（字符串版 `fullJoin` / `union` / `fill` / `from` / `around` 等会报出来）；③`last("AND flag = 1")`、解析不出的 `having`、零产出的 `orderByStr` 现在也会留痕（`last("limit abc")` 这类既有安全忽略口径保持不报）。
-
-- **Wrapper 交给工具类处理后，预览 SQL 不再丢条件或退化成全表查询（T-WrapperToolCrossMethod，D264）**：用户反馈「通过工具类对 QueryWrapper 处理之后，最终的 SQL 里少了这一部分；插件只处理简单的 if 判断，复杂一点就被舍弃」。复现确认这是**收集层与解析层两条独立缺陷**，且有比「少条件」更坏的形态——`mapper.selectList(FilterUtil.buildQuery(1))` 会产出**无 WHERE 的全表 SELECT 且无任何提示**，用户会以为查询本就没有过滤条件。现在：①工具类内再传一层、透传到别的方法、局部别名接住形参，都能把条件收全；②工具类构造并返回 wrapper（`return q` 裸变量、多 return 分支）能被识别并展开；③`w = decorate(w)` 这类自引用赋值不再切断前半段条件（此前会把 `eq` 一并切掉、只留后段）；④非条件方法不再被当成条件方法入链（此前 `buildQuery` 会作为伪条件名进入链）；⑤嵌套 lambda 代码块体按形参筛选，`trim()` / `log.info()` 这类非 wrapper 调用不再混进链（撞上 `select`/`last` 等 MP 方法名时会渲染出语义错误的 SQL）；⑥无法解析条件链时**拒绝产出**并给出明确原因，而不是静默输出无 WHERE SQL；⑦链上未识别的方法名会出现在警告里，用户能看到「少了什么」。
-
-- **XML 内嵌 SQL 预览不再把 `&gt;` / `&lt;` 带进产物（T-XmlEntityDecode，`b8e2fcfc7`）**：`<sql id>` 片段、自研框架 XML 载体（`<datasource>` / `<statement>` 等）、hbm 命名查询这三条链原先直接取 IntelliJ PSI 的源文本，XML 实体原样保留——预览面板与「复制 SQL / 执行 SQL」拿到的是 `WHERE o.update_time &gt;= #{fromTime}`，真机执行必然语法错误（用户报障截图形态，编辑器里 `&gt;` 还会被标红）。现在普通文本段按 XML 规则还原：五个标准实体（`&lt;` `&gt;` `&amp;` `&quot;` `&apos;`）加数字字符引用（`&#62;` / `&#x3E;`），单趟扫描只解一次（`&amp;gt;` 仍是 `&gt;`）；CDATA 段保持字面量，与 MyBatis 运行时一致。独立 SQL 预览工作台的「整段网页转义粘贴」解码收敛到同一实现，顺带补上数字引用与 CDATA 保护。mapper 语句与注解 `<script>` 走 DOM 解析，本来就正确，不受影响。
-
-- **两张二维码不再一高一低（T-QrValign，`a7d8063bb`）**：右码此前比左码整体低 7px。上一版按「两个 `<td>` 写同样 width」修，那只管水平轴；真因是 `<td>` 的 `align`/`valign` 都会被平台白名单剥掉（jsoup `Safelist.relaxed` 的 td 只留 abbr/axis/colspan/rowspan/width），默认 `vertical-align: middle` 下两列说明文字行数不同（3 行 vs 2 行）让内容各自居中，图片起点自然错开。现在表格单元格只放图片、说明文字移到表格外的独立段落：两列内容同高，垂直与水平都自然对齐，不再依赖任何会被剥掉的属性。已在 IDE 自带 JBR 25 的 Swing 渲染器（IDE 插件页同款）实测两码顶边齐平。
+- **实体别名 / 命名策略 / 补全回退三处缓存改为按内容失效（LESSONS L64，`fb8b3dd8f`）**：不再挂在全域 PSI 版本戳上，改一处不牵连全盘，也不会再返回过期结果。
 
 ## [2026.11.27] - 2026-11-27
 
