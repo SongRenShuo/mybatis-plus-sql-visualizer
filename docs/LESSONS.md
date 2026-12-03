@@ -2007,3 +2007,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：改夹具后先 `git grep -l "JpaJarFixture" -- src/test`（或 grep 夹具文件名），把**所有使用者**列出来当回归面，而不是按 `JpaJar*` 通配。
 **反例**：把「子代理说跑了 jar 全族」当成覆盖证明——它跑的是我圈定的那批，圈子本身缺了东西。
 **Seen 1×（2026-12-03）**——与 L139/L140 同族：都属「验证面圈错」。
+
+### L142 判「引擎活着没」不能按进程名猜：磐维的二进制叫 `panweidb`，不叫 `gaussdb`
+
+**执行者**：人工评审（远程排障、准备 `gs_ctl start` 之前）
+**证据**：2026-12-03 处理夜间方言腿 `Connection refused` 时，在 `panweidb-ora` 容器里跑 `pgrep -c gaussdb` 得 0，据此判定「引擎已死」，删了 `postmaster.pid` 准备重启——结果引擎其实活得好好的（进程名是 `/database/panweidb/app/bin/panweidb`，PID 190，已跑 16 天），删掉 pid 文件后 `gs_ctl status` 反而变成 `no server running`，管理命令全部失效，只能 `kill -TERM` 做一次干净重启把 pid 补回来（重启后 `select 1` 正常、外部端口 26101 通）。
+**正例**：判引擎存活用**三选一都可证伪**的方式——① `gs_ctl status -D <datadir>`（读 pid 文件，最权威）；② 容器内到引擎端口的 TCP 连接（`/dev/tcp/127.0.0.1/<port>`）；③ 按**引擎二进制名** `pgrep -x panweidb`（磐维）/`pgrep -x gaussdb`（GaussDB）/`pgrep -x vastbase`（海量），**逐产品名不同**。
+**反例**：拿 `pgrep gaussdb` 在磐维容器里查存活；名字对不上就得出「引擎死了」，进而删 pid 文件、跑 `gs_ctl start`——把好好的实例弄成管理面失效。
+**Seen 1×（2026-12-03）**——与 L140/L141 同族：都是「判据选错，读数骗人」。
