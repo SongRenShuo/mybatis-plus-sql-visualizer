@@ -160,9 +160,15 @@ class JpaEntityResolver {
         val classOverrides = EntityClassMetaChain.classAttributeOverrides(entityClass)
         // T-NamingDatasourceFallback：嵌入列命名档反证的解析痕迹（提示语 + 「反证挂起」标记）
         val namingTrace = EmbeddedNamingTrace()
+        // UI-1203-03：嵌入展平降级痕迹（类型/父类解析不出时点名，最终并入 degradations → 面板 warning）
+        val flattenTrace = EmbeddedFlattenTrace()
         // 按角色分组稳定排序（PRIMARY 置顶 → BUSINESS 居中 → AUDIT/SYSTEM 沉底，组内保持声明顺序）
         val columns = fields
-            .flatMap { field -> resolveColumns(field, ignoredFields, classOverrides, hostAnchor, tableName, namingTrace) }
+            .flatMap { field ->
+                resolveColumns(
+                    field, className, ignoredFields, classOverrides, hostAnchor, tableName, namingTrace, flattenTrace,
+                )
+            }
             .sortedWith(compareBy { it.role })
             // 去重：同一列名只保留第一个（简单字段优先于 @ManyToOne 关联字段）
             // D254：同名字段已在收集层合并（子类优先），这里只挡「不同字段撞同一列名」的用户代码形态
@@ -192,7 +198,10 @@ class JpaEntityResolver {
         // 父类字段与类级注解全部不可得——静默丢列是最难排查的一类缺陷，故必须留痕（预览侧展示）。
         // T-NamingDatasourceFallback：反证产生的提示（命名档歧义 / 与库列不符）并入同一清单——
         // 预览面板的 ⚠ 横幅直接消费 degradations，用户据此核对命名档。
-        val degradations = unresolvedParentDegradation(entityClass) + namingTrace.warnings
+        // UI-1203-03：嵌入字段展平降级（类型/父类解析不出 → 降级单列）同样并入——降级必须可见。
+        val degradations = unresolvedParentDegradation(entityClass) +
+            flattenTrace.degradations +
+            namingTrace.warnings
         return ResolvedEntity(
             TableInfo(
                 entityClassName = className,
@@ -237,6 +246,20 @@ class JpaEntityResolver {
     }
 
     /**
+     * 嵌入字段展平的降级痕迹（UI-1203-03：降级必须可见）。
+     *
+     * `@Embedded` 字段展不出列时，[flattenEmbeddedColumns] 会退化成**一列同名字段占位**（`moveTool` →
+     * `move_tool`）。这种产物拿去执行就是「列不存在」或漏数据，而用户从面板上看不出「本来该有 4 列」。
+     * 故每次降级都在这里留一条点名说明（宿主实体 + 字段名 + 字段类型文本 + 展不平的原因 + 降级列名 +
+     * 排查方向），最终并入 `TableInfo.degradations` → `PreviewResult.warning`（⚠ 横幅）。
+     *
+     * 用 [LinkedHashSet] 去重：同一句说明在多条字段上重复出现没有信息增量，反而把面板刷成噪音。
+     */
+    private class EmbeddedFlattenTrace {
+        val degradations = LinkedHashSet<String>()
+    }
+
+    /**
      * E5 降级说明：实体**显式继承了取不到的父类**时产出一句提示（否则空列表）。
      *
      * 判据收在 [EntityClassMetaChain.unresolvedSuperClassName] 一处——源码态（`extendsList`）与
@@ -260,14 +283,20 @@ class JpaEntityResolver {
     /**
      * 解析单个字段为列信息（可能展开为多列——嵌入对象展平，T-J18）；
      * 非持久化字段（@Transient / 集合关联注解 / mappedBy 侧 @OneToOne / 复合外键等）返回空列表。
+     *
+     * @param entityName 宿主实体类简单名（UI-1203-03：降级说明里点名「是哪个实体的哪个字段」——
+     *   字段可能声明在 `@MappedSuperclass` 父类上，只报声明类会让用户找不到位置）
+     * @param flattenTrace 嵌入展平降级痕迹（降级单列时在此留痕 → `TableInfo.degradations`）
      */
     private fun resolveColumns(
         field: PsiField,
+        entityName: String,
         ignoredFields: Set<String>,
         classOverrides: Map<String, String>,
         hostAnchor: VirtualFile?,
         tableName: String,
         namingTrace: EmbeddedNamingTrace,
+        flattenTrace: EmbeddedFlattenTrace,
     ): List<ColumnInfo> {
         val fieldName = field.name
 
@@ -327,12 +356,14 @@ class JpaEntityResolver {
             val sdPrefix = if (sdEmbedded) JpaMetadataReader.springDataEmbeddedPrefixOf(field) else ""
             return flattenEmbeddedColumns(
                 field = field,
+                entityName = entityName,
                 isPrimaryKey = isEmbeddedId,
                 classOverrides = classOverrides,
                 sdPrefix = sdPrefix,
                 hostAnchor = hostAnchor,
                 tableName = tableName,
                 namingTrace = namingTrace,
+                flattenTrace = flattenTrace,
             )
         }
 
@@ -398,12 +429,14 @@ class JpaEntityResolver {
      */
     private fun flattenEmbeddedColumns(
         field: PsiField,
+        entityName: String,
         isPrimaryKey: Boolean,
         classOverrides: Map<String, String>,
         sdPrefix: String,
         hostAnchor: VirtualFile?,
         tableName: String,
         namingTrace: EmbeddedNamingTrace,
+        flattenTrace: EmbeddedFlattenTrace,
     ): List<ColumnInfo> {
         val fieldName = field.name
         // 字段级 @AttributeOverride 优先于类级（T-J18 口径）。
@@ -485,11 +518,18 @@ class JpaEntityResolver {
         }
         if (specs.isEmpty()) {
             val fallbackType = runCatching { field.type.canonicalText }.getOrNull()
+            // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
+            val fallbackColumn = NamingStrategy.hibernateSnakeCase(fieldName)
+            // UI-1203-03（S1）：降级必须可见——展不出列时退化成单列占位，而用户从面板上看不出
+            // 「本来该有 N 列」。把原因、降级列名与排查方向点名写进 degradations（→ 面板 ⚠ 横幅）。
+            // 只在**有明确解析断点**（类型解析不出 / 父链断在父类）时发声：类型与父链都在、只是字段
+            // 全被跳过（全 static / 全 @Transient）属于用户显式声明，加提示就是噪音。
+            embeddedFlattenDegradation(entityName, field, fieldName, fallbackType, fallbackColumn)
+                ?.let { flattenTrace.degradations += it }
             return listOf(
                 ColumnInfo(
                     fieldName = fieldName,
-                    // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
-                    columnName = NamingStrategy.hibernateSnakeCase(fieldName),
+                    columnName = fallbackColumn,
                     isId = isPrimaryKey,
                     idTypeAuto = false,
                     fieldType = fallbackType,
@@ -522,6 +562,41 @@ class JpaEntityResolver {
                 embeddedPath = spec.embeddedPath,
             )
         }
+    }
+
+    /**
+     * 嵌入字段降级单列的**可见说明**（UI-1203-03 / 册 §五 S1）：展不平的成因 + 点名 + 排查方向。
+     *
+     * 两条成因而已，**都不猜类**（S1 边界：按名字猜包会产出错的列，猜错比不猜更糟）：
+     *  - **嵌入类型解析不出**（`field.type.resolve() == null`）：典型是嵌入类所在依赖 jar 不在模块
+     *    classpath，或该类的源码不在工程内；
+     *  - **父链断在父类**（类型可解析、但它的 `extends` 指向一个取不到的父类）：典型是「空壳
+     *    `@Embeddable` + 字段全在 `@MappedSuperclass` 父类上」而父类所在 jar 缺依赖——这时展平会
+     *    产出 0 列，整组展开列静默消失。
+     *
+     * 类型与父链都在、只是字段全被跳过（全 `static` / 全 `@Transient`）返回 null：那是用户显式声明，
+     * 加提示就是噪音（既有 `[T-EmbeddedIdentify]` WARN 日志仍在）。
+     *
+     * @return 一行降级说明；不该发声时 null
+     */
+    private fun embeddedFlattenDegradation(
+        entityName: String,
+        field: PsiField,
+        fieldName: String,
+        fieldTypeText: String?,
+        fallbackColumn: String,
+    ): String? {
+        val embeddedType = runCatching { (field.type as? PsiClassType)?.resolve() }.getOrNull()
+        val typeText = fieldTypeText?.takeIf { it.isNotBlank() } ?: "?"
+        val reason = if (embeddedType == null) {
+            "嵌入类型 $typeText 解析不出（该类型所在依赖不在模块 classpath，或源码缺失）"
+        } else {
+            val tail = runCatching { EntityClassMetaChain.chain(embeddedType).lastOrNull() }.getOrNull()
+            val brokenParent = tail?.let { EntityClassMetaChain.unresolvedSuperClassName(it) } ?: return null
+            "父类 $brokenParent 不可解析（依赖 jar 不在模块 classpath 或源码缺失），父类上的字段拿不到"
+        }
+        return "嵌入字段 $entityName.$fieldName（类型 $typeText）展平失败：$reason；" +
+            "已降级为单列 $fallbackColumn，列可能不全——请检查该类型所在依赖是否在模块 classpath"
     }
 
     /**
