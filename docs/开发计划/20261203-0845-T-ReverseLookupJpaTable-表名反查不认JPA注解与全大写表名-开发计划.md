@@ -120,11 +120,11 @@ JpaEntityResolver（正向预览链路）.resolve(WmsInventory)     = "WMS_INVEN
 - **沿链读注解进反查热路径**：`find` 对每个候选类做一次 `resolve`，沿链读注解可能多几次 PSI 访问 —— 必须靠既有三维缓存兜住（缓存键要含父类戳），并在用例里留一条「重复调用零额外解析」的读数。
 - **优先级冲突**：MP 与 JPA 注解同时存在时取 `@TableName`，这是本仓既有「显式优先」口径的延续，需在计划册与 changelog 写明，避免用户以为是 bug。
 
-## 七、未决项（需 D 决策）
+## 七、未决项（2026-12-03 09:00 已决策）
 
-- **D1**：S2 只修「反查/校验」，还是把 `EntityResolver` 的 `TableInfo`（它同时供列名、主键、逻辑删除用）整体扩到 JPA 口径？后者影响面大得多（列名策略、`@TableField` 与 `@Column` 并存），建议**本券只修表名**，其余另立。
-- **D2**：大小写折叠的边界 —— `WMS_INVENTORY` 折驼峰没问题，遇到 `T_WMS_INV` 这类缩写段（`T` → `T`）是否会与既有工程约定撞车？按 S1 的「段内无小写即折」规则，`T` 仍是 `T`，干净。
-- **D3**：`@Table(schema="wms", name="inventory")` 这种带 schema 的表名要不要参与匹配（当前 `find` 只按表名）。
+- **D1（已定）：本券只修表名**；`TableInfo` 的列名 / 主键 / 版本列 / 逻辑删除整体扩到 JPA 口径另立一券 —— `T-EntityResolverJpaMetadata`（`docs/开发计划/20261203-0900-T-EntityResolverJpaMetadata-MP侧元数据扩JPA口径-开发计划.md`）。理由：`EntityResolver.resolve` 有 41 处调用点、跨 8 个消费者（`BatchOperationConverter` / `JavaCodeGenerator` / `SqlToJavaConverter` / `CrudSqlGenerator` / `SqlPreviewService(Enhancements)` / `ColumnNameCalibrator` 等），列名口径一动会改「生成的 Java 代码字面」与「CRUD SQL 字面」，必须单独取证与单独验收。
+- **D2（已定）：S1 的折叠规则＝「段内无小写字母才折」** —— `T_WMS_INV` 的 `T` 段保持 `T`，`WMS` → `Wms`，`wmsInventory` 段内含小写故原样保留，避免 `Wmsinventory`。
+- **D3（已定）：schema 不参与匹配。** 依据是实测的链路事实：反查拿到的表名在解析阶段就被剥成裸表名了 —— `SqlReverseParser.parseTableName`（`reverse/SqlReverseParser.kt:663`）返回 `stripQualified(consumeQualified(cursor))`，而 `stripQualified`（同文件 `:1366`）是 `text.substringAfterLast('.').trim('`')`。所以 `wms.inventory` / `` `wms`.`inventory` `` 到 `EntityClassFinder.find` 时都已经是 `inventory`。要让 schema 参与，得先把限定名一路透传（解析器 → 候选 → 匹配 → 生成），改动面远大于收益；且 `@Table(schema=…)` 在真实工程里多用于 DBA 分区/多租户，运行期 schema 常由连接决定、与注解不一致，按注解匹配反而会**漏配**。留了后路：`TableInfo.schema` 字段已存在（`model/TableInfo.kt:97`），将来若要按 schema 消歧，先做「同表名多候选」的次级判据，不动主匹配。
 
 ## 八、变更记录
 
