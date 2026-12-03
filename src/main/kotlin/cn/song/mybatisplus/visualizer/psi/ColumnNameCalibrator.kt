@@ -343,6 +343,17 @@ object ColumnNameCalibrator {
     }
 
     /**
+     * 复用入口（T-NamingDatasourceFallback / UI-1203-05）：嵌入列命名档的数据源反证要的是**同一份**
+     * 「表 → 全列名」真值，故直接复用本类的生产取数路径（[realColumnsFromCache]：只读 schema 缓存
+     * 零遍历 + 未命中投递一次后台预热），不自建一套连接/遍历逻辑。
+     *
+     * 返回 null 的语义与 [realColumnsFromCache] 一致：无绑定数据源 / 数据源未连接 / 内省未完成 /
+     * 表不在库中——调用方据此保持原判定（宁可 NONE 也不猜）。
+     */
+    internal fun realColumnsFor(project: Project?, tableName: String): Set<String>? =
+        realColumnsFromCache(project, tableName)
+
+    /**
      * 投递一次后台预热。两道闸，任一未过即**本次不投递**（不阻塞、不等待）：
      *  1. 表名冷却窗口（[markPrefetchDispatched]，防同一张表在补全热路径上形成投递风暴）；
      *  2. 全局在途上限（[MAX_IN_FLIGHT_PREFETCH]）——只有冷却是不够的：20+ 个**不同**表名突发时

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **命名策略由框架 jar 编程式注入时，嵌入列不再被猜成裸列名（T-NamingDatasourceFallback，UI-1203-05）**：命名档 `AUTO` 探测不中后新增第四档「数据源反证」——用已绑定数据源的真实列反证该用无前缀还是组件路径（来源标签 `datasource-evidence`，面板提示与日志都带）；两候选列都在库中时**不猜**并给歧义提示，显式设置永不被改判。见[计划册](docs/开发计划/20261203-1050-T-NamingDatasourceFallback-命名档AUTO判不出时用数据源反证-开发计划.md)。
+
 ## [2026.12.2-beta.2] - 2026-12-02
 
 ### Fixed

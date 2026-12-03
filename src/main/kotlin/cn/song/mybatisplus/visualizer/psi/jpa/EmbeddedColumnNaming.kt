@@ -23,13 +23,22 @@ enum class EmbeddedColumnNaming { NONE, COMPONENT_PATH }
 /**
  * 嵌入列命名约定的解析入口（T-EmbeddedColPrefix 方案 A+B）。
  *
- * 优先级：**显式设置 > 工程配置探测 > 默认 [EmbeddedColumnNaming.NONE]**。
+ * 优先级：**显式设置 > 工程配置探测 > 数据源反证 > 默认 [EmbeddedColumnNaming.NONE]**。
  *
  * 默认（AUTO + 探测不中）取 NONE 而非 COMPONENT_PATH，是为了让 JPA 默认工程与既有用例逐字不回归；
  * 探测命中（工程里确实声明了组件路径命名策略）才改口径。设置项的存在则保证探测判不出的场景
  * （自定义 NamingStrategy 类、非标准配置键）用户仍能显式纠正。
+ *
+ * 第四档「数据源反证」（T-NamingDatasourceFallback / UI-1203-05）见
+ * [EmbeddedNamingDatasourceFallback]：命名策略由框架 jar 编程式注入时探测必然不中，此时用**已绑定
+ * 数据源的真实列**反证该用 NONE 还是 COMPONENT_PATH。反证需要「嵌入路径」输入，故它不由
+ * [resolveDetailed] 单方完成——展平现场（`JpaEntityResolver.flattenEmbeddedColumns`）先按探测档展平
+ * 拿到路径，再经 [applyDatasourceEvidence] 判一次，改判则重展平。
  */
 object EmbeddedColumnNamingResolver {
+
+    /** 显式设置来源标签（`NamingResolution.source` 取值之一，反证不得越过它）。 */
+    const val SOURCE_EXPLICIT = "explicit"
 
     /**
      * 命名档判定结果（T-EmbeddedIdentify 诊断日志用）。
@@ -46,9 +55,21 @@ object EmbeddedColumnNamingResolver {
      *  - `probe-hit-host`——实体模块判不出、查询宿主模块配置命中（实体在依赖 JAR/lib 模块、
      *    命名策略配在宿主 App 的形态；宿主档走与模块档同一实现，来源标签只记「宿主」这一层）；
      *  - `probe-miss`——探测未命中，回落默认无前缀；
+     *  - `datasource-evidence`——探测不中后由**已绑定数据源的真实列**反证改判为组件路径
+     *    （T-NamingDatasourceFallback / UI-1203-05，见 [EmbeddedNamingDatasourceFallback]）；
      *  - `default-no-project`——无工程上下文。
+     *
+     * @param warnings 需要冒到面板提示（`TableInfo.degradations`）的提示语（反证歧义 / 与库列不符等），
+     *   空 = 无提示
+     * @param evidenceAvailable 数据源反证是否真拿到了库列集参与判定（false = 无绑定数据源 / 未热 /
+     *   表名未知；调用方据此决定「等列集热了再重判一次」）
      */
-    data class NamingResolution(val naming: EmbeddedColumnNaming, val source: String)
+    data class NamingResolution(
+        val naming: EmbeddedColumnNaming,
+        val source: String,
+        val warnings: List<String> = emptyList(),
+        val evidenceAvailable: Boolean = false,
+    )
 
     /**
      * 带来源标签的完整判定（诊断日志用）。
@@ -68,8 +89,9 @@ object EmbeddedColumnNamingResolver {
     ): NamingResolution {
         val configured = runCatching { PluginSettings.getInstance().state.embeddedColumnNaming }.getOrNull()
         return when (configured) {
-            PluginSettings.EMBEDDED_NAMING_NONE -> NamingResolution(EmbeddedColumnNaming.NONE, "explicit")
-            PluginSettings.EMBEDDED_NAMING_COMPONENT_PATH -> NamingResolution(EmbeddedColumnNaming.COMPONENT_PATH, "explicit")
+            PluginSettings.EMBEDDED_NAMING_NONE -> NamingResolution(EmbeddedColumnNaming.NONE, SOURCE_EXPLICIT)
+            PluginSettings.EMBEDDED_NAMING_COMPONENT_PATH ->
+                NamingResolution(EmbeddedColumnNaming.COMPONENT_PATH, SOURCE_EXPLICIT)
             // AUTO（或取值不认识）：探测工程配置，判不出按 NONE
             else -> {
                 if (project == null) return NamingResolution(EmbeddedColumnNaming.NONE, "default-no-project")
@@ -86,6 +108,40 @@ object EmbeddedColumnNamingResolver {
                     NamingResolution(EmbeddedColumnNaming.NONE, "probe-miss")
                 }
             }
+        }
+    }
+
+    /**
+     * 第四档：**数据源反证**（T-NamingDatasourceFallback / UI-1203-05）——把前三档的结论
+     * [base] 与库列证据合起来给出最终判定。
+     *
+     * 只在 [base] 判到 [EmbeddedColumnNaming.NONE] 时才有动作（探测已命中组件路径就没有可反证的东西），
+     * 且显式设置（[SOURCE_EXPLICIT]）永不被改判——反证只用于给提示。判定规则、缓存与降级口径全在
+     * [EmbeddedNamingDatasourceFallback]。
+     *
+     * @param project    宿主工程（数据源按项目配置）
+     * @param base       前三档结论（[resolveDetailed] 的产物）
+     * @param tableName  宿主表名（实体 `@Table(name)` 或推断名）
+     * @param candidates 嵌入路径的两个候选列名（展平现场构造，或 [EmbeddedNamingDatasourceFallback.candidatesOf]）
+     */
+    fun applyDatasourceEvidence(
+        project: Project?,
+        base: NamingResolution,
+        tableName: String?,
+        candidates: Collection<EmbeddedNamingDatasourceFallback.PathCandidates>,
+    ): NamingResolution {
+        if (base.naming != EmbeddedColumnNaming.NONE) return base
+        val outcome = EmbeddedNamingDatasourceFallback.evaluate(
+            project = project,
+            tableName = tableName,
+            candidates = candidates,
+            current = base.naming,
+            explicit = base.source == SOURCE_EXPLICIT,
+        )
+        return if (outcome.changed) {
+            NamingResolution(outcome.naming, outcome.source ?: base.source, outcome.warnings, outcome.evidenceAvailable)
+        } else {
+            base.copy(warnings = outcome.warnings, evidenceAvailable = outcome.evidenceAvailable)
         }
     }
 

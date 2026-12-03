@@ -74,39 +74,75 @@ class JpaEntityResolver {
     fun resolve(entityClass: PsiClass, hostAnchor: PsiElement? = null): TableInfo {
         val className = entityClass.name ?: return TableInfo("", "", emptyList())
         val project = entityClass.project
+        val hostAnchorUrl = hostAnchorFile(hostAnchor)
         val file = entityClass.containingFile
-            ?: return ColumnNameCalibrator.calibrate(project, resolveInternal(entityClass, hostAnchorFile(hostAnchor)))
+            ?: return ColumnNameCalibrator.calibrate(project, resolveInternal(entityClass, hostAnchorUrl).table)
         val qName = entityClass.qualifiedName ?: className
         val configSig = TableConfigSignature.projectSignature(project)
-        val hostAnchorUrl = hostAnchorFile(hostAnchor)?.path
 
         // T-Perf-18：缓存键不持 PsiFile 强引用（VirtualFile.url 字符串标识）
-        val key = JpaCacheKey(file.virtualFile?.url, System.identityHashCode(file), qName, configSig, hostAnchorUrl)
+        val key = JpaCacheKey(
+            file.virtualFile?.url, System.identityHashCode(file), qName, configSig, hostAnchorUrl?.path,
+        )
         val stamp = file.modificationStamp
         // D254（M5）：父类链修改戳一并参与命中判定（与 EntityResolver 同口径）
         val inheritanceStamp = inheritanceChainStamp(entityClass)
         cache[key]?.let { entry ->
             if (entry.stamp == stamp && entry.inheritanceStamp == inheritanceStamp) {
+                // T-NamingDatasourceFallback：写入本条目时数据源列集还没热（反证无法判定），现在能定了
+                // → 重解析一次并覆写条目（只发生一次：新条目的列集已热，判定不会再挂起）。
+                if (entry.namingEvidencePending && datasourceEvidenceNowDecides(project, entry.value)) {
+                    val fresh = resolveInternal(entityClass, hostAnchorUrl)
+                    if (cache.size >= maxCacheEntries) cache.clear()
+                    cache[key] = JpaEntry(stamp, inheritanceStamp, fresh.table, fresh.namingEvidencePending)
+                    return ColumnNameCalibrator.calibrate(project, fresh.table)
+                }
                 return ColumnNameCalibrator.calibrate(project, entry.value)
             }
         }
 
-        val value = resolveInternal(entityClass, hostAnchorFile(hostAnchor))
+        val resolved = resolveInternal(entityClass, hostAnchorUrl)
         // 券02（T-PerfSweep27-02）：写入前容量守卫——超限整体清空再写（上限语义见 maxCacheEntries）。
         if (cache.size >= maxCacheEntries) cache.clear()
-        cache[key] = JpaEntry(stamp, inheritanceStamp, value)
-        return ColumnNameCalibrator.calibrate(project, value)
+        cache[key] = JpaEntry(stamp, inheritanceStamp, resolved.table, resolved.namingEvidencePending)
+        return ColumnNameCalibrator.calibrate(project, resolved.table)
     }
+
+    /**
+     * 反证现在能否把命名档定为组件路径（缓存命中路径用，T-NamingDatasourceFallback）。
+     *
+     * 只在「条目写入时反证挂起」（[ResolvedEntity.namingEvidencePending]）时才被问一次：读的是
+     * [EmbeddedNamingDatasourceFallback] 的列集/判定缓存（零遍历、零阻塞），故热路径代价是几次
+     * 集合查找；判定不出来就继续用缓存条目。
+     */
+    private fun datasourceEvidenceNowDecides(project: Project?, table: TableInfo): Boolean =
+        EmbeddedNamingDatasourceFallback.evaluate(
+            project = project,
+            tableName = table.tableName,
+            candidates = EmbeddedNamingDatasourceFallback.candidatesOf(table),
+            current = EmbeddedColumnNaming.NONE,
+            explicit = false,
+        ).changed
 
     /** 宿主锚点 → 其文件 VirtualFile（探测级联与缓存键用；解析异常一律 null 不改语义）。 */
     private fun hostAnchorFile(hostAnchor: PsiElement?): VirtualFile? =
         runCatching { hostAnchor?.containingFile?.virtualFile }.getOrNull()
 
     /**
+     * 内部解析产物（T-NamingDatasourceFallback）。
+     *
+     * @param table 表信息（嵌入列命名档已按「显式 > 探测 > 数据源反证 > 默认 NONE」定档）
+     * @param namingEvidencePending 本条目写入时**反证挂起**——有命名档相关的嵌入列、命名档仍按无前缀、
+     *   且拿不到库列集（数据源未绑定 / 未热）。缓存命中路径据此在列集到位后重解析一次；false 表示
+     *   判定已定（或该实体与嵌入列命名无关），缓存条目可长期复用。
+     */
+    private data class ResolvedEntity(val table: TableInfo, val namingEvidencePending: Boolean)
+
+    /**
      * 内部解析（完整 PSI 遍历，缓存未命中时调用）。
      */
-    private fun resolveInternal(entityClass: PsiClass, hostAnchor: VirtualFile? = null): TableInfo {
-        val className = entityClass.name ?: return TableInfo("", "", emptyList())
+    private fun resolveInternal(entityClass: PsiClass, hostAnchor: VirtualFile? = null): ResolvedEntity {
+        val className = entityClass.name ?: return ResolvedEntity(TableInfo("", "", emptyList()), false)
         // 类级元数据：schema/catalog、限制子句、软删除、自定义脚本、生成器、副表、继承与判别、@IdClass
         // （T-J8 / T-J14 / T-J18，读取失败整体降级为空元数据）
         val classMeta = JpaMetadataReader.readClassMeta(entityClass)
@@ -122,8 +158,11 @@ class JpaEntityResolver {
         // T-EntityInheritanceMatrix：沿继承链合并（远→近，同名键子类覆盖父类）——父类上写的
         // 类级覆写对子实体的继承嵌入字段同样生效
         val classOverrides = EntityClassMetaChain.classAttributeOverrides(entityClass)
+        // T-NamingDatasourceFallback：嵌入列命名档反证的解析痕迹（提示语 + 「反证挂起」标记）
+        val namingTrace = EmbeddedNamingTrace()
         // 按角色分组稳定排序（PRIMARY 置顶 → BUSINESS 居中 → AUDIT/SYSTEM 沉底，组内保持声明顺序）
-        val columns = fields.flatMap { field -> resolveColumns(field, ignoredFields, classOverrides, hostAnchor) }
+        val columns = fields
+            .flatMap { field -> resolveColumns(field, ignoredFields, classOverrides, hostAnchor, tableName, namingTrace) }
             .sortedWith(compareBy { it.role })
             // 去重：同一列名只保留第一个（简单字段优先于 @ManyToOne 关联字段）
             // D254：同名字段已在收集层合并（子类优先），这里只挡「不同字段撞同一列名」的用户代码形态
@@ -151,32 +190,50 @@ class JpaEntityResolver {
             if (hasEmbeddedId || classMeta.idClassType != null || idColumns.size > 1) idColumns else emptyList()
         // E5（T-EntityInheritanceMatrix）：父类不可解析 → 显式降级说明。此时链在 superClass 处断掉，
         // 父类字段与类级注解全部不可得——静默丢列是最难排查的一类缺陷，故必须留痕（预览侧展示）。
-        val degradations = unresolvedParentDegradation(entityClass)
-        return TableInfo(
-            entityClassName = className,
-            tableName = tableName,
-            columns = columns,
-            logicDeleteColumn = logicDeleteColumn,
-            versionColumn = versionColumn,
-            comment = comment,
-            associations = associations,
-            schema = classMeta.schema,
-            catalog = classMeta.catalog,
-            restrictionClause = classMeta.restrictionClause,
-            softDelete = classMeta.softDelete,
-            customSqlScripts = classMeta.customSqlScripts,
-            sequenceGenerators = classMeta.sequenceGenerators,
-            tableGenerators = classMeta.tableGenerators,
-            collectionAssociations = collectionAssociations,
-            secondaryTables = classMeta.secondaryTables,
-            primaryKeyJoinColumns = classMeta.primaryKeyJoinColumns,
-            inheritanceStrategy = classMeta.inheritanceStrategy,
-            discriminatorColumn = classMeta.discriminatorColumn,
-            discriminatorValue = classMeta.discriminatorValue,
-            compositeIdColumns = compositeIdColumns,
-            idClassType = classMeta.idClassType,
-            degradations = degradations,
+        // T-NamingDatasourceFallback：反证产生的提示（命名档歧义 / 与库列不符）并入同一清单——
+        // 预览面板的 ⚠ 横幅直接消费 degradations，用户据此核对命名档。
+        val degradations = unresolvedParentDegradation(entityClass) + namingTrace.warnings
+        return ResolvedEntity(
+            TableInfo(
+                entityClassName = className,
+                tableName = tableName,
+                columns = columns,
+                logicDeleteColumn = logicDeleteColumn,
+                versionColumn = versionColumn,
+                comment = comment,
+                associations = associations,
+                schema = classMeta.schema,
+                catalog = classMeta.catalog,
+                restrictionClause = classMeta.restrictionClause,
+                softDelete = classMeta.softDelete,
+                customSqlScripts = classMeta.customSqlScripts,
+                sequenceGenerators = classMeta.sequenceGenerators,
+                tableGenerators = classMeta.tableGenerators,
+                collectionAssociations = collectionAssociations,
+                secondaryTables = classMeta.secondaryTables,
+                primaryKeyJoinColumns = classMeta.primaryKeyJoinColumns,
+                inheritanceStrategy = classMeta.inheritanceStrategy,
+                discriminatorColumn = classMeta.discriminatorColumn,
+                discriminatorValue = classMeta.discriminatorValue,
+                compositeIdColumns = compositeIdColumns,
+                idClassType = classMeta.idClassType,
+                degradations = degradations,
+            ),
+            namingTrace.evidencePending,
         )
+    }
+
+    /**
+     * 嵌入列命名档反证的解析痕迹（T-NamingDatasourceFallback / UI-1203-05）。
+     *
+     * @param warnings 需冒到面板提示的提示语（去重：同一句话在多条嵌入字段上重复无意义）
+     * @param evidencePending 有命名档相关的嵌入列、命名档仍按无前缀、但**拿不到库列集**（数据源未绑定 /
+     *   未热）——缓存条目据此在列集到位后重解析一次（见 [datasourceEvidenceNowDecides]）。
+     *   反证已拿到列集（无论判出什么）时恒为 false：结论已定，重解析不会变。
+     */
+    private class EmbeddedNamingTrace {
+        val warnings = LinkedHashSet<String>()
+        var evidencePending = false
     }
 
     /**
@@ -208,7 +265,9 @@ class JpaEntityResolver {
         field: PsiField,
         ignoredFields: Set<String>,
         classOverrides: Map<String, String>,
-        hostAnchor: VirtualFile? = null,
+        hostAnchor: VirtualFile?,
+        tableName: String,
+        namingTrace: EmbeddedNamingTrace,
     ): List<ColumnInfo> {
         val fieldName = field.name
 
@@ -266,7 +325,15 @@ class JpaEntityResolver {
         val sdEmbedded = JpaMetadataReader.isSpringDataEmbeddedField(field)
         if (isEmbeddedId || sdEmbedded || JpaMetadataReader.isEmbeddedField(field)) {
             val sdPrefix = if (sdEmbedded) JpaMetadataReader.springDataEmbeddedPrefixOf(field) else ""
-            return flattenEmbeddedColumns(field, isPrimaryKey = isEmbeddedId, classOverrides, sdPrefix, hostAnchor)
+            return flattenEmbeddedColumns(
+                field = field,
+                isPrimaryKey = isEmbeddedId,
+                classOverrides = classOverrides,
+                sdPrefix = sdPrefix,
+                hostAnchor = hostAnchor,
+                tableName = tableName,
+                namingTrace = namingTrace,
+            )
         }
 
         // @JoinColumns 复合外键：多列外键无法以单列表达，完整清单记入 AssociationInfo.joinColumns（T-J7）
@@ -333,8 +400,10 @@ class JpaEntityResolver {
         field: PsiField,
         isPrimaryKey: Boolean,
         classOverrides: Map<String, String>,
-        sdPrefix: String = "",
-        hostAnchor: VirtualFile? = null,
+        sdPrefix: String,
+        hostAnchor: VirtualFile?,
+        tableName: String,
+        namingTrace: EmbeddedNamingTrace,
     ): List<ColumnInfo> {
         val fieldName = field.name
         // 字段级 @AttributeOverride 优先于类级（T-J18 口径）。
@@ -350,13 +419,50 @@ class JpaEntityResolver {
         val overrides = classOverrides + fieldOverrides
         // T-EmbeddedColPrefix：嵌入列命名约定按「显式设置 > 所在模块的 Hibernate 命名配置探测 > 无前缀」解析；
         // T-EmbeddedHostCascade：实体模块判不出时按查询宿主模块级联（实体在依赖 JAR/lib、策略配在宿主的形态）
-        val namingResolution = EmbeddedColumnNamingResolver.resolveDetailed(
-            runCatching { field.project }.getOrNull(),
-            runCatching { field.containingFile?.virtualFile }.getOrNull(),
-            hostAnchor,
-        )
-        val specs = runCatching { JpaMetadataReader.flattenEmbeddedColumns(field, overrides, namingResolution.naming) }
+        val project = runCatching { field.project }.getOrNull()
+        val anchor = runCatching { field.containingFile?.virtualFile }.getOrNull()
+        val baseResolution = EmbeddedColumnNamingResolver.resolveDetailed(project, anchor, hostAnchor)
+        var namingResolution = baseResolution
+        var specs = runCatching { JpaMetadataReader.flattenEmbeddedColumns(field, overrides, baseResolution.naming) }
             .getOrDefault(emptyList())
+        // T-NamingDatasourceFallback（UI-1203-05）：探测不中时用**已绑定数据源的真实列**反证命名档。
+        // 需要「嵌入路径」才能反证，而路径由展平产出 ⇒ 先按探测档展平拿路径，判出组件路径再重展平一次。
+        // 反证只做一次查表（结果按「表 + 命名档」缓存），预览热路径不重复查库。
+        if (baseResolution.naming == EmbeddedColumnNaming.NONE && specs.isNotEmpty()) {
+            val candidates = namingEvidenceCandidates(specs)
+            if (candidates.isNotEmpty()) {
+                namingResolution = EmbeddedColumnNamingResolver.applyDatasourceEvidence(
+                    project = project,
+                    base = baseResolution,
+                    tableName = tableName,
+                    candidates = candidates,
+                )
+                if (namingResolution.naming != baseResolution.naming) {
+                    specs = runCatching {
+                        JpaMetadataReader.flattenEmbeddedColumns(field, overrides, namingResolution.naming)
+                    }.getOrDefault(specs)
+                }
+                namingTrace.warnings.addAll(namingResolution.warnings)
+                if (namingResolution.naming == EmbeddedColumnNaming.NONE && !namingResolution.evidenceAvailable &&
+                    baseResolution.source != EmbeddedColumnNamingResolver.SOURCE_EXPLICIT
+                ) {
+                    namingTrace.evidencePending = true
+                }
+                logDatasourceEvidence(
+                    field = field,
+                    fieldName = fieldName,
+                    tableName = tableName,
+                    base = baseResolution,
+                    decided = namingResolution,
+                    candidates = candidates,
+                    skipReason = when {
+                        project == null -> "无工程上下文"
+                        tableName.isBlank() -> "表名未知"
+                        else -> "无绑定数据源 / 列集未热（下次预览会重判）"
+                    },
+                )
+            }
+        }
         // T-EmbeddedIdentify W1：嵌入列诊断日志——外部报障「@Embedded 不识别」的排障锚点。
         // 每个 @Embedded 字段一行 INFO（本函数只在嵌入分支被调用，天然免噪音）；展平失败降级单列升 WARN。
         runCatching {
@@ -415,6 +521,66 @@ class JpaEntityResolver {
                 embeddedParent = fieldName,
                 embeddedPath = spec.embeddedPath,
             )
+        }
+    }
+
+    /**
+     * 展平现场构造反证输入（T-NamingDatasourceFallback）：只收**命名档相关**的嵌入列。
+     *
+     * 两条排除：`@AttributeOverride` 与内层 `@Column(name=…)` 的列名是显式声明、不经过命名策略，
+     * 拿库列去反证它们只会得出错误结论（判据 `columnName == snake(fieldName)` 即 NONE 口径兜底形态，
+     * 与 [EmbeddedNamingDatasourceFallback.candidatesOf] 同一条）；单段路径（两候选同形）无区分度。
+     */
+    private fun namingEvidenceCandidates(
+        specs: List<JpaMetadataReader.EmbeddedColumnSpec>,
+    ): List<EmbeddedNamingDatasourceFallback.PathCandidates> =
+        specs.mapNotNull { spec ->
+            if (spec.fromAttributeOverride) return@mapNotNull null
+            val noneName = NamingStrategy.hibernateSnakeCase(spec.fieldName)
+            if (spec.columnName != noneName) return@mapNotNull null
+            val pathName = NamingStrategy.hibernateSnakeCase(spec.embeddedPath)
+            if (pathName == noneName) return@mapNotNull null
+            EmbeddedNamingDatasourceFallback.PathCandidates(spec.embeddedPath, noneName, pathName)
+        }
+
+    /**
+     * 反证诊断日志（T-NamingDatasourceFallback）：`source` 标签（`datasource-evidence`）与候选列
+     * 一并留痕，便于用户核对「为什么这个工程判成了组件路径 / 为什么没判」。
+     *
+     * 每个 @Embedded 字段至多一行（与既有 `[T-EmbeddedIdentify]` 同噪级）：
+     *  - 有提示语（歧义 / 与库列不符）→ WARN（面板也会展示同一句）；
+     *  - 改判 → INFO（带 `旧档/旧源→新档/新源`）；
+     *  - 未改判 → INFO 一行说明是「反证跳过（拿不到列集）」还是「库列无证据」。
+     */
+    private fun logDatasourceEvidence(
+        field: PsiField,
+        fieldName: String,
+        tableName: String,
+        base: EmbeddedColumnNamingResolver.NamingResolution,
+        decided: EmbeddedColumnNamingResolver.NamingResolution,
+        candidates: List<EmbeddedNamingDatasourceFallback.PathCandidates>,
+        skipReason: String,
+    ) {
+        runCatching {
+            val owner = runCatching { field.containingClass?.name }.getOrNull() ?: "?"
+            val head = "[T-NamingDatasourceFallback] entity=$owner field=$fieldName table=$tableName"
+            val pairs = candidates.joinToString(", ") { "${it.path}:${it.noneName}/${it.pathName}" }
+            when {
+                // 改判在前：改判也带一条面板提示（含来源标签），但那不是问题，日志级别按 INFO
+                decided.naming != base.naming -> LOG.info(
+                    "$head naming=${base.naming}/${base.source}→${decided.naming}/${decided.source} " +
+                        "candidates=[$pairs]",
+                )
+                decided.warnings.isNotEmpty() -> LOG.warn(
+                    "$head naming=${decided.naming}/${decided.source} candidates=[$pairs] " +
+                        "warnings=${decided.warnings}",
+                )
+                !decided.evidenceAvailable -> LOG.info("$head 反证跳过：$skipReason candidates=[$pairs]")
+                else -> LOG.info(
+                    "$head 反证无结论（库列不支持改判） naming=${decided.naming}/${decided.source} " +
+                        "candidates=[$pairs]",
+                )
+            }
         }
     }
 
@@ -762,8 +928,19 @@ class JpaEntityResolver {
             val hostAnchorPath: String? = null,
         )
 
-        /** 缓存条目：文件修改戳 + 父类链修改戳 + 解析结果。 */
-        private data class JpaEntry(val stamp: Long, val inheritanceStamp: Long, val value: TableInfo)
+        /**
+         * 缓存条目：文件修改戳 + 父类链修改戳 + 解析结果。
+         *
+         * @param namingEvidencePending 写入时嵌入列命名档的**数据源反证挂起**（列集还没热）——
+         *   T-NamingDatasourceFallback：命中路径据此在列集到位后重解析一次，否则「首屏冷、次屏热」
+         *   会让错误列名被缓存条目长期钉死。
+         */
+        private data class JpaEntry(
+            val stamp: Long,
+            val inheritanceStamp: Long,
+            val value: TableInfo,
+            val namingEvidencePending: Boolean = false,
+        )
 
         /** 缓存键 → 条目（项目级，跟随 JpaEntityResolver 生命周期）。 */
         private val cache = ConcurrentHashMap<JpaCacheKey, JpaEntry>()
