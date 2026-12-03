@@ -122,12 +122,8 @@ class JpaEntityResolver {
         // T-EntityInheritanceMatrix：沿继承链合并（远→近，同名键子类覆盖父类）——父类上写的
         // 类级覆写对子实体的继承嵌入字段同样生效
         val classOverrides = EntityClassMetaChain.classAttributeOverrides(entityClass)
-        // T-EmbeddedShellParent：嵌入展平降级清单（字段级产出，随 TableInfo.degradations 进预览面板）
-        val embeddedDegradations = mutableListOf<String>()
         // 按角色分组稳定排序（PRIMARY 置顶 → BUSINESS 居中 → AUDIT/SYSTEM 沉底，组内保持声明顺序）
-        val columns = fields.flatMap { field ->
-            resolveColumns(field, ignoredFields, classOverrides, hostAnchor, embeddedDegradations)
-        }
+        val columns = fields.flatMap { field -> resolveColumns(field, ignoredFields, classOverrides, hostAnchor) }
             .sortedWith(compareBy { it.role })
             // 去重：同一列名只保留第一个（简单字段优先于 @ManyToOne 关联字段）
             // D254：同名字段已在收集层合并（子类优先），这里只挡「不同字段撞同一列名」的用户代码形态
@@ -155,7 +151,7 @@ class JpaEntityResolver {
             if (hasEmbeddedId || classMeta.idClassType != null || idColumns.size > 1) idColumns else emptyList()
         // E5（T-EntityInheritanceMatrix）：父类不可解析 → 显式降级说明。此时链在 superClass 处断掉，
         // 父类字段与类级注解全部不可得——静默丢列是最难排查的一类缺陷，故必须留痕（预览侧展示）。
-        val degradations = unresolvedParentDegradation(entityClass) + embeddedDegradations
+        val degradations = unresolvedParentDegradation(entityClass)
         return TableInfo(
             entityClassName = className,
             tableName = tableName,
@@ -196,19 +192,6 @@ class JpaEntityResolver {
     }
 
     /**
-     * T-EmbeddedShellParent：嵌入字段的**父链断点**（断在哪个不可解析的父类名上）；链完整返回 null。
-     *
-     * 判据与字段收集同源——[EntityClassMetaChain.chain] 沿 `superClass` 走到第一个解析不出的位置就停，
-     * 尾节点上若还声明着父类，那个父类就是断点。**只读名字不猜列**：拿不到父类字段就如实降级提示，
-     * 不按命名策略凭空补列（§七 风险条款）。
-     */
-    private fun embeddedChainBrokenParent(field: PsiField): String? {
-        val embeddedClass = runCatching { (field.type as? PsiClassType)?.resolve() }.getOrNull() ?: return null
-        val tail = runCatching { EntityClassMetaChain.chain(embeddedClass).lastOrNull() }.getOrNull() ?: return null
-        return EntityClassMetaChain.unresolvedSuperClassName(tail)
-    }
-
-    /**
      * 继承链字段收集（支持 @MappedSuperclass 继承；D254 起委托 [EntityFieldCollector.collectColumns]）：
      *  - 父类字段在前、子类字段在后；同名冲突时输出子类字段对象、占父类槽位（子类优先，对齐 MP/Hibernate）；
      *  - 排除 `static` / `transient`（JPA 不持久化静态字段；Hibernate 亦忽略 Java `transient`）；
@@ -226,7 +209,6 @@ class JpaEntityResolver {
         ignoredFields: Set<String>,
         classOverrides: Map<String, String>,
         hostAnchor: VirtualFile? = null,
-        degradations: MutableList<String> = mutableListOf(),
     ): List<ColumnInfo> {
         val fieldName = field.name
 
@@ -284,9 +266,7 @@ class JpaEntityResolver {
         val sdEmbedded = JpaMetadataReader.isSpringDataEmbeddedField(field)
         if (isEmbeddedId || sdEmbedded || JpaMetadataReader.isEmbeddedField(field)) {
             val sdPrefix = if (sdEmbedded) JpaMetadataReader.springDataEmbeddedPrefixOf(field) else ""
-            return flattenEmbeddedColumns(
-                field, isPrimaryKey = isEmbeddedId, classOverrides, sdPrefix, hostAnchor, degradations,
-            )
+            return flattenEmbeddedColumns(field, isPrimaryKey = isEmbeddedId, classOverrides, sdPrefix, hostAnchor)
         }
 
         // @JoinColumns 复合外键：多列外键无法以单列表达，完整清单记入 AssociationInfo.joinColumns（T-J7）
@@ -355,7 +335,6 @@ class JpaEntityResolver {
         classOverrides: Map<String, String>,
         sdPrefix: String = "",
         hostAnchor: VirtualFile? = null,
-        degradations: MutableList<String> = mutableListOf(),
     ): List<ColumnInfo> {
         val fieldName = field.name
         // 字段级 @AttributeOverride 优先于类级（T-J18 口径）。
@@ -400,24 +379,11 @@ class JpaEntityResolver {
         }
         if (specs.isEmpty()) {
             val fallbackType = runCatching { field.type.canonicalText }.getOrNull()
-            // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
-            val fallbackColumn = NamingStrategy.hibernateSnakeCase(fieldName)
-            // T-EmbeddedShellParent S1：**空壳 @Embeddable + 字段在 @MappedSuperclass 父类**时，父类
-            // 一旦解析不出（`superClass == null`），整组展开列会静默变成一列同名占位列——生成的 SQL
-            // 拿去执行就是「列不存在」或漏数据，而面板一声不响。故此处把降级写进 `TableInfo.degradations`
-            // （预览侧并入 warning/degradations 展示），并点名解析不出的父类与可操作的排查方向。
-            // 只对「父链断在父类」这一档发提示：嵌入类型本身不可解析的既有形态保持原样（仅 WARN 日志），
-            // 避免给无映射的占位类型凭空加噪音。
-            embeddedChainBrokenParent(field)?.let { brokenParent ->
-                val embeddedType = runCatching { (field.type as? PsiClassType)?.resolve()?.qualifiedName }
-                    .getOrNull() ?: fallbackType
-                degradations += "嵌入字段 $fieldName（类型 $embeddedType）展平失败：父类 $brokenParent 不可解析" +
-                    "（依赖 jar 不在模块 classpath 或源码缺失），已降级为单列 $fallbackColumn，列可能不全"
-            }
             return listOf(
                 ColumnInfo(
                     fieldName = fieldName,
-                    columnName = fallbackColumn,
+                    // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
+                    columnName = NamingStrategy.hibernateSnakeCase(fieldName),
                     isId = isPrimaryKey,
                     idTypeAuto = false,
                     fieldType = fallbackType,

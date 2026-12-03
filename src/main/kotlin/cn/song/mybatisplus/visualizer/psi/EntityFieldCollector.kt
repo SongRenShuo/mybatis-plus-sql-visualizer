@@ -37,17 +37,10 @@ object EntityFieldCollector {
      * 实体列语义（MyBatis-Plus / JPA 映射）：同名合并（子类优先）+ 排除 `static` / `transient`。
      *
      * @param clazz 实体类（父类链沿 `superClass` 递归；接口字段不纳入，沿用既有语义）
-     * @param superClassResolver 父类解析器（默认 `PsiClass.superClass`）。T-EmbeddedShellParent：
-     *   嵌入对象展平调用点传入「引用解析失败时按全限定名重试一次」的实现——`superClass` 为 null
-     *   不等于父类真的不在 classpath（索引/引用瞬态），空壳 `@Embeddable` 的整组展开列会因此全丢。
-     *   默认值保持既有行为逐字不变（实体列收集路径不重试）。
      * @return 参与列映射的字段，顺序为「父类在前、子类在后」
      */
-    fun collectColumns(
-        clazz: PsiClass,
-        superClassResolver: (PsiClass) -> PsiClass? = { it.superClass },
-    ): List<PsiField> =
-        collect(clazz, superClassResolver) { field -> !isStaticOrTransient(field) }
+    fun collectColumns(clazz: PsiClass): List<PsiField> =
+        collect(clazz) { field -> !isStaticOrTransient(field) }
 
     /**
      * 参数属性语义（MyBatis 参数取值）：同名合并（子类优先）+ 仅排除真机取不到的名字。
@@ -57,13 +50,9 @@ object EntityFieldCollector {
      * `$` 前缀三类由 `Reflector.isValidPropertyName` 排除，真机取不到，故这里同样不产出键。
      */
     fun collectProperties(clazz: PsiClass): List<PsiField> =
-        collect(clazz, { it.superClass }) { field -> isReadablePropertyName(field.name) }
+        collect(clazz) { field -> isReadablePropertyName(field.name) }
 
-    private inline fun collect(
-        clazz: PsiClass,
-        superClassResolver: (PsiClass) -> PsiClass?,
-        keep: (PsiField) -> Boolean,
-    ): List<PsiField> {
+    private inline fun collect(clazz: PsiClass, keep: (PsiField) -> Boolean): List<PsiField> {
         // 1) 继承链：本类 → 直接父类 → …（seen 防异常 PSI 的循环继承）
         val chain = ArrayList<PsiClass>(4)
         val seen = HashSet<PsiClass>()
@@ -71,7 +60,7 @@ object EntityFieldCollector {
         while (current != null) {
             if (!seen.add(current)) break
             chain += current
-            current = superClassResolver(current)
+            current = current.superClass
         }
         // 2) 子类先占位：父类同名字段被排除（MP excludeOverrideSuperField / MyBatis Reflector 同向）
         val declaredByMostSpecific = LinkedHashMap<String, PsiField>()
