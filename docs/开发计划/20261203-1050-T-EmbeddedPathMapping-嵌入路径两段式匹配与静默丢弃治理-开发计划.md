@@ -63,3 +63,9 @@ select ... from WMS_INVENTORY inv where inv.WAREHOUSE_ID = ?
 ## 六、变更记录
 
 - 2026-12-03 10:50 立项并派工（分支 `t-no-silent-drop`）。
+## 七、收口（2026-12-03 14:20）
+
+- **第一版被退回**（`49e3bb105`，已 `git revert`）：标记插进表达式中间（`WHERE inv.nope.x /* 未映射 */ = ?`）产出非法 SQL，合流后 **30 例红 / 11 个类**；且分支自身编译不过（`JpqlConverter.Result.degradations` 不存在）、测试文件 KDoc 里 `/*` 造成块注释嵌套导致 `compileTestKotlin` 失败。
+- **重做后**（分支 `t-nosilent2` → 合流 `223f5d44a`，`b6e7f82f2`）：降级**只走面板 warning**，产物 SQL 零内联注释；两段式（属性路径匹配 + 列名渲染）不变；命名档不确定 → 渲染推断列名 + warning；路径确实不存在 → 保留原文 + warning。
+- 读数：`converter.jpa.*` 497/0/0/0 + `EmbeddedPathNoSilentDropTest` 10/0/0/0；反向三条各恰红（①标记进表达式 → 3 红；②条件消失 → 3 红；③动既有产物 → 11 红）。
+- 合流后主控独立验收与 UI-1203-03 同批：**969/0/0/0**。

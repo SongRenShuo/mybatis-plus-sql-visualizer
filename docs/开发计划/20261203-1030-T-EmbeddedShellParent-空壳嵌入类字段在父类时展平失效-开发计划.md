@@ -155,3 +155,11 @@ E1/E2/E3 产物：`SELECT inv.id, inv.warehouse_id, inv.move_tool, inv.qty FROM 
 - `9109ee394`：`resolveSuperClassRetrying`（`superClass` 为 null 且 `superTypes` 带全限定名时 `JavaPsiFacade.findClass` 重试一次；**只认带包名的名字，不猜包**）+ 降级时把「哪个父类解析不到」写进 `TableInfo.degradations`（面板可见）+ `collectColumns` 增可选 `superClassResolver`（实体列路径行为不变）。
 - 边界（S1 允许）：父类**真不在 classpath**（E3）时仍 4 列，但从「静默」变成「面板明说哪个父类解析不到」。
 - 待验：修后 E1/E2 是否 6 列、E3 是否「4 列 + warning 非空」、四格测试与三条反向（2026-12-03 11:20 由主控按合并方式复验）。
+
+## 十三、收口（2026-12-03 14:20）
+
+- **第一版被退回**（`9109ee394`/`ab56f9e9e`，已 `git revert`）：E1/E2 的「4 列」是**夹具伪影**——文件落在 `src/main/java/...` 这类非源根子目录时同包简单名引用解析不出（`field.type.resolve() == null`），注册真源根后**修前就是 6 列**；`resolveSuperClassRetrying` 是死代码（简单名被 `contains('.')` 守卫跳过，带包名时 `superClass` 本就能解析）；反向验证 ①② 都没红。
+- **重做后**（分支 `t-shell2` → 合流 `aef8531dd`，`3606cf26e`）：只保留「展平降级必须可见」——`degradations` 点名宿主实体 / 字段 / 类型 / 降级成的列名 / 排查方向，并入面板 warning；**未改** `EntityFieldCollector.collectColumns` 签名（第一版加默认参数导致二进制不兼容），无按名字猜类的重试。
+- 读数：`EmbeddedShellParentTest` 2/0/0/0（可解析 6 列且 `warning == null`；不可解析 4 列且降级点名），`JpaInheritanceMatrixJarTest` 8/0/0/0；撤降级 → 第 2 格恰红。
+- 合流后按 UI-1203-04 语义订正一条断言（`bba935342`）：断链形态要求「条件不消失」（渲染 `inv.box_no` 或保留原路径），不再要求「不出 `box_no`」。
+- 主控独立验收：`psi.jpa.*` + `converter.jpa.*` + `EmbeddedPathNoSilentDropTest` = **969/0/0/0**（66 类）。
