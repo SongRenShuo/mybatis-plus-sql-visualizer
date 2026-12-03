@@ -99,3 +99,33 @@ String hql = "FROM WmsInventory inv WHERE inv.moveTool.boxNo = :boxNo AND inv.qt
 ## 九、变更记录
 
 - 2026-12-03 10:30 立项（四档对照已排除 `@MappedSuperclass` / 跨模块两个维度；差异收敛到「空壳嵌入类 + 字段在父类」，R1/R2 待读数分派）。
+- 2026-12-03 10:41 用户补充完整 issue（含环境与复现代码），**新增第三层根因 R3 与一条口径修正**，见 §十。
+
+## 十、用户补充信息（2026-12-03 10:41 issue 原文要点）
+
+### 环境（比之前精确）
+IDEA `2026.3.0.1`（IU-263.7307.353）、插件 `2026.12.2-beta.2`、Hibernate **5.2.16.Final**、JDK 1.8、SQL Server 数据源（IDE 内可见 `WMS_INVENTORY`）。
+设置：**嵌入列命名 = AUTO（默认）**、按数据源校正列名 = 关、后台扫描依赖库 = 关。
+
+### 关键修正：不是「列少了」，是**条件整段被静默丢弃**
+实际输出：`select … from WMS_INVENTORY inv where inv.WAREHOUSE_ID = ?` —— `inv.moveTool.boxNo` 与 `inv.qty.baseQty` 两个条件**整段消失，且无任何降级提示**。这比「SELECT 少列」更严重：结果集从「某箱可拣库存」放大成「整仓正库存」。
+
+### 命名策略来自**代码注入**，配置文件里查不到
+`ThornNamingStrategyImpl extends ImplicitNamingStrategyJpaCompliantImpl`（在 `forest-dao-hibernate` jar），由 `BaseDataSourceConfig` 在构建 `MetadataSources` 时 `setImplicitNamingStrategy` 注入；工程内 `pom.xml` / `application*.yml` / `persistence.xml` / `hibernate.cfg.xml` / `orm.xml` **全无** `hibernate.implicit_naming_strategy` 或 `component_path` 字样。真库列是 `MOVE_TOOL_BOX_NO` / `QTY_BASE_QTY`（component-path + 大写）。
+
+### R3（新增，优先级最高）：任何条件都不许静默消失
+`JpaAliasTableResolver.mapProperties` 的落点链：`columnByField(field)` 取不到列 → `return@replace match.value`（保留原文），再由下游把「未映射路径」整段丢掉；`isFlattenedEmbeddedPath` 用**最终列名/embeddedParent** 反比路径，命名档一错就匹配不上。
+`HqlConverter$Degradations` 已有若干降级标记，但**没有「embedded 属性未能落列」这一条**。
+
+### 方案调整（本节覆盖 §五 的优先级）
+- **P0-A（R3）**：新增降级标记「embedded 属性未能落列」→ 输出 `/* 未映射: inv.moveTool.boxNo */` 或面板高亮。**先做这条**，它把「假成功」变成「可见失败」，与命名是否修好无关。
+- **P0-B（R2 强化）**：命名档改为「路径匹配、列名渲染」两段式 —— `属性路径 → ColumnInfo` 匹配（`moveTool.boxNo`），列名只用于渲染。这样命名档错最多「列名不对」，不会「条件消失」。
+- **P1（R2）**：`AUTO` 判不出时**用数据源反证**（用户 IDE 里已有数据源）：`box_no` 不存在、`move_tool_box_no` 存在且前缀能对上属性名 ⇒ 唯一确定 ⇒ 判 COMPONENT_PATH。比「判不出按无前缀」可靠。
+- **P1（探测面）**：扫 classpath 里继承 `ImplicitNamingStrategy*` 的自定义实现类，标记「疑似自定义命名策略」而不是判 NONE。
+- **P2（R1）**：空壳 `@Embeddable` 递归其 `@MappedSuperclass` 链（本券原 S1，仍在做，但优先级降到 P2）。
+- **口径确认**：`@Access(AccessType.FIELD)` + 用户把 `getMoveTool()/getQty()` 覆写成含懒初始化逻辑 —— 我方一直按 **PSI 读字段注解**，不走 getter，这条天然符合，无需改。
+
+### 关于「用 Hibernate 元模型替代注解推断」的评估（结论：不做）
+- 代价：需要用户工程完整 classpath + 同版本 Hibernate（5.2/6 并存）+ 同 JDK（用户 1.8，插件 17）+ 类加载隔离，`MetadataSources` 构建虽可离线但仍要解析全部映射；一旦某依赖缺失就整体失败，比现在的「逐条推断」更脆。
+- 收益：命名策略能拿到真值 —— 但本单真正的杀伤点是**静默丢条件**，元模型也救不了「丢」这件事（丢在映射后处理，不在元数据）。
+- 结论：**不做运行时元模型**；改做「静态推断（探测面扩展）+ 数据源反证 + 永不静默丢弃」三件套，预计 1~2 天，覆盖同一类问题。
