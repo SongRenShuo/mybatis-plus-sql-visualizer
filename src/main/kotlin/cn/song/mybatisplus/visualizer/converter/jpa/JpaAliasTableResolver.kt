@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.converter.jpa
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
+import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import com.intellij.openapi.project.Project
 import cn.song.mybatisplus.visualizer.psi.jpa.EntityAliasSweep
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -225,8 +226,41 @@ internal object JpaAliasTableResolver {
  * 点号），实测证明该排除使无别名/漏写前缀的 HQL 的 WHERE/SELECT 投影永不映射，产物必为
  * 无效 SQL，故推翻。O-57 的既有红线（不产生「原本会被替换、现在不替换」的回归）仍然成立：
  * 本次只新增替换面，点号路径的行为逐字未变。
+ *
+ * **P0-A/P0-B（UI-1203-03）**：属性路径的落点改成**两段式**——「属性路径 → [ColumnInfo]」的匹配
+ * 按**属性路径**做（`embeddedParent + "." + fieldName` / [ColumnInfo.embeddedPath] 全路径，以及普通
+ * `fieldName`），列名只用于最终渲染。此前匹配只看**列名**（`columnByField(fieldName)`），命名档一错
+ * （`box_no` vs `move_tool_box_no`）就连路径都认不出来，条件被原样丢给下游、整段消失且无提示。
+ * 同时新增「不许静默」红线：任何属性路径匹配不到列，都必须在 SQL 里留下内联注解
+ * （`/* 未映射: inv.moveTool.boxNo */` / `/* 列名存疑: … */`）并进降级清单——**不得**只是把条件删掉。
  */
 internal object JpaAliasPropertyMapper {
+
+    /**
+     * 「属性路径匹配不到列」的可见痕迹前缀（P0-A，UI-1203-03）。
+     *
+     * SQL 内联注解与降级清单**共用这一份文案**：注解形如 `/* 未映射: inv.moveTool.boxNo */`，
+     * 降级清单由 [HqlConverter.degradationsOf] 从注解反解（含具体路径），面板据此报 ⚠ 横幅。
+     * 判据只认「路径确实没有对应属性」——命名档不确定另见 [NAMING_DOUBT_MARKER]。
+     */
+    const val UNMAPPED_PATH_MARKER = "未映射: "
+
+    /**
+     * 「嵌入段已知、内层列元数据缺失」的可见痕迹前缀（P0-B，UI-1203-03）。
+     *
+     * 此时路径**是**真实属性（首段是实体的嵌入对象），只是展平没落到列（空壳 `@Embeddable`、
+     * 父类在不可解析的 jar 里等）——按命名档 NONE（无前缀）渲染出插件认为的列名，并声明
+     * 「列名可能与真实库不一致」。宁可列名不对、也不许条件消失。
+     */
+    const val NAMING_DOUBT_MARKER = "列名存疑: "
+
+    /** 上一轮产物里的可见降级注解（幂等：重跑前先摘掉，同一路径只标注一次）。 */
+    private val DEGRADATION_ANNOTATION = Regex(
+        "\\s*/\\*\\s*(?:${Regex.escape(UNMAPPED_PATH_MARKER)}|${Regex.escape(NAMING_DOUBT_MARKER)})[^*]*\\*/",
+    )
+
+    /** 点号两侧空白抹平（注解里的路径按 `a.b.c` 书写，便于阅读与反解）。 */
+    private val DOT_SPACES = Regex("\\s*\\.\\s*")
 
     /**
      * 单引号字符串字面量（本仓唯一一份口径，属性映射/ON 诊断/[JpqlConverter] 子查询检测共用）。
@@ -254,7 +288,7 @@ internal object JpaAliasPropertyMapper {
      * 捕获组（只属于属性分支）：1 限定符 | 2 空白+点号 | 3 中间段（每段自带其后的空白+点号）| 4 属性名。
      * 限定符与点号之间的空白允许且**原样保留**（`u .code` / `u\n.code` 是合法写法，
      * 不容忍就会从「旧实现会替换」变成「不替换」，即回归）；中间段同样允许并保留空白。
-     * 中间段本身按**解析出的列**的 `embeddedParent` 决定去留（见 [isFlattenedEmbeddedPath]）：
+     * 中间段本身按**解析出的列**的 `embeddedParent` / `embeddedPath` 决定去留（见 [resolveColumn]）：
      * `@Embedded` 展平列的路径要去掉嵌入段（`pickTicket.updateInfo.createdTime` → `pickTicket.created_time`），
      * 其余情况原样保留。
      */
@@ -295,44 +329,160 @@ internal object JpaAliasPropertyMapper {
     /**
      * 把 `限定符.属性` 映射为 `限定符.列名`，再对裸属性做同口径映射（O-71 T-01）。
      *
+     * 每个点号路径的落点按**两段式**走（P0-B）：先「属性路径 → [ColumnInfo]」（见 [resolveColumn]），
+     * 列名只用于最终渲染；路径确实没有对应属性时**不丢条件**，改为内联注解 + 降级清单（P0-A）。
+     *
      * @param sql 已完成实体名→表名映射的 SQL（限定符是别名，不受实体名替换影响）
      * @param rootTable 根实体表信息（未映射别名的兜底来源，也是裸词映射的唯一来源）
      * @param scope 别名作用域（见 [JpaAliasTableResolver]）
      */
     fun mapProperties(sql: String, rootTable: TableInfo, scope: JpaAliasScope): String {
-        val mapped = PROPERTY_OR_LITERAL.replace(sql) { match ->
-            // 字面量分支（无捕获组）→ 原样返回：引号内的路径不是属性引用
-            if (match.groupValues[1].isEmpty()) return@replace match.value
-            val qualifier = match.groupValues[1]
-            val dot = match.groupValues[2]
-            val middle = match.groupValues[3]
-            val field = match.groupValues[4]
-            val owner = scope.byAlias[qualifier]
-            // 已声明却解析失败（含歧义）的副表不能借用根表列；未知限定符/嵌入路径仍沿用旧契约。
-            if (owner == null && qualifier in scope.knownQualifiers) return@replace match.value
-            val column = (owner ?: rootTable).columnByField(field)
-            if (column == null || column.fieldName == column.columnName) {
-                match.value
-            } else if (owner == null && column.embeddedParent == qualifier) {
-                // O-71 T-02：无别名 HQL 下嵌入段占限定符位（`updateInfo.beDelete`）→ 剥离限定符
-                // 产出裸列名（嵌入对象没有自己的表，`updateInfo.BE_DELETE` 在 SQL 语义下被当成
-                // 「库.表」限定）。判据仍是列自身的 embeddedParent；带别名时 qualifier 是真别名
-                // （owner 命中），走下方 isFlattenedEmbeddedPath 分支，行为不变
-                column.columnName
-            } else if (isFlattenedEmbeddedPath(middle, column)) {
-                // @Embedded 展平（计划 §六 D2 已实施）：嵌入对象没有自己的表，其字段直接落在宿主表的列上，
-                // 故路径里的嵌入段必须去掉——`pickTicket.updateInfo.createdTime` 的正确产物是
-                // `pickTicket.created_time`；保留 `updateInfo.` 会产出无效 SQL（SQL 语义下
-                // `pickTicket.updateInfo` 被当成「库.表」）。判据取自**列自身的 embeddedParent**
-                // （展平时写入），而不是「中间段不是本表字段就丢掉」——后者会误删别的合法中间段。
-                "$qualifier$dot${column.columnName}"
-            } else {
-                // 只换属性名，限定符/中间段及其间空白原样拼回；替换产物是列名（小写 snake），
-                // 不再命中本规则，天然幂等
-                "$qualifier$dot$middle${column.columnName}"
-            }
+        // 幂等：上一轮产物里的可见降级注解先摘掉（路径本身照旧参与判定，注解重新生成一次），
+        // 否则同一句 SQL 二次转换会把注解叠成两层
+        val source = DEGRADATION_ANNOTATION.replace(sql, "")
+        val mapped = PROPERTY_OR_LITERAL.replace(source) { match ->
+            mapPropertyPath(match, rootTable, scope)
         }
         return appendUnmappedOnHint(mapBareProperties(mapped, rootTable, scope), scope)
+    }
+
+    /** 单个 `限定符.中间段.属性` 的映射（含不可映射时的可见降级）。 */
+    private fun mapPropertyPath(match: MatchResult, rootTable: TableInfo, scope: JpaAliasScope): String {
+        // 字面量分支（无捕获组）→ 原样返回：引号内的路径不是属性引用
+        if (match.groupValues[1].isEmpty()) return match.value
+        val qualifier = match.groupValues[1]
+        val dot = match.groupValues[2]
+        val middle = match.groupValues[3]
+        val field = match.groupValues[4]
+        val owner = scope.byAlias[qualifier]
+        // 已声明却解析失败（含歧义）的副表不能借用根表列；未知限定符/嵌入路径仍沿用旧契约。
+        // P0-A：不再静默——原样保留原文，但补「未映射」内联注解（副表元数据缺失正是最难排查的一档）
+        if (owner == null && qualifier in scope.knownQualifiers) {
+            return unmapped(match, qualifier, middle, field)
+        }
+        val table = owner ?: rootTable
+        val segments = middleSegments(middle)
+        // O-71 T-02：无别名 HQL 下嵌入段可能占限定符位（`updateInfo.beDelete`）——嵌入对象没有自己的表，
+        // 产物一律是裸列名（`updateInfo.BE_DELETE` 在 SQL 语义下被当成「库.表」限定）。判据是
+        // 「限定符本身是实体的嵌入属性」，据此把限定符并回路径段一起判定。
+        val qualifierIsEmbedded = owner == null && isEmbeddedAttribute(table, qualifier)
+        val pathSegments = if (qualifierIsEmbedded) listOf(qualifier) + segments else segments
+        val rawPath = match.value.replace(DOT_SPACES, ".")
+        return when (val resolved = resolveColumn(table, pathSegments, field)) {
+            is Resolved.Column -> {
+                val columnName = resolved.column.columnName
+                val rendered = when {
+                    // 嵌入段占限定符位 → 裸列名（嵌入对象没有自己的表）
+                    qualifierIsEmbedded -> columnName
+                    // @Embedded 展平：嵌入对象没有自己的表，其字段直接落在宿主表的列上，故路径里的
+                    // 嵌入段必须去掉——`pickTicket.updateInfo.createdTime` 的正确产物是
+                    // `pickTicket.created_time`；保留 `updateInfo.` 会产出无效 SQL（SQL 语义下
+                    // `pickTicket.updateInfo` 被当成「库.表」）。判据取自**列自身的 embeddedParent /
+                    // embeddedPath**（展平时写入），而不是「中间段不是本表字段就丢掉」——后者会误删
+                    // 别的合法中间段（`pickTicket.unknownMiddle.createdTime` 必须保留中间段）
+                    resolved.dropMiddle -> "$qualifier$dot$columnName"
+                    // 只换属性名，限定符/中间段及其间空白原样拼回；替换产物是列名（小写 snake），
+                    // 不再命中本规则，天然幂等
+                    else -> "$qualifier$dot$middle$columnName"
+                }
+                // 逐字相同（同名属性/列）时保留原文，避免无意义的重写
+                if (rendered == match.value) match.value else rendered
+            }
+            // 嵌入段已知、内层列元数据缺失（空壳 @Embeddable / 父类不可解析）：条件**必须保留**，
+            // 按命名档 NONE 渲染出插件认为的列名，并声明「列名可能与真实库不一致」——
+            // 这是 P0-B 的落点：命名档错最多列名不对，不会条件消失
+            is Resolved.NamingGuess -> {
+                val rendered = if (qualifierIsEmbedded) {
+                    resolved.columnName
+                } else {
+                    "$qualifier$dot${resolved.columnName}"
+                }
+                "$rendered /* $NAMING_DOUBT_MARKER$rawPath → ${resolved.columnName}" +
+                    "（命名档 NONE，未取到嵌入列元数据） */"
+            }
+            // 属性路径确实没有对应属性 → 保留原文 + 可见注解，绝不静默删条件
+            Resolved.Unmapped -> unmapped(match, qualifier, middle, field)
+        }
+    }
+
+    /**
+     * 路径解析产物（P0-B 两段式的第一段）。
+     *
+     * - [Column]：路径命中了列元数据，列名只用于渲染；[Column.dropMiddle] 表示路径里的嵌入段要去掉。
+     * - [NamingGuess]：路径**是**真实属性（首段是实体的嵌入对象），但内层列没有展平出来——按
+     *   命名档 NONE 渲染出插件认为的列名（[NamingGuess.columnName]），并附「列名存疑」注解。
+     * - [Unmapped]：路径确实没有对应属性 → 附「未映射」注解。
+     */
+    private sealed class Resolved {
+        class Column(val column: ColumnInfo, val dropMiddle: Boolean) : Resolved()
+        class NamingGuess(val columnName: String) : Resolved()
+        object Unmapped : Resolved()
+    }
+
+    /**
+     * 「属性路径 → [ColumnInfo]」（P0-B 核心）。
+     *
+     * 匹配按**属性路径**做，不靠最终列名反比路径——命名档（`box_no` / `move_tool_box_no` / 大写）
+     * 只影响 [ColumnInfo.columnName] 的渲染值，不影响「这条路径属于哪个属性」的判定：
+     *  1. [ColumnInfo.embeddedPath] 全路径等值（`moveTool.boxNo` → `moveToolBoxNo`，多级嵌入链同样命中）；
+     *  2. `embeddedParent` 与路径首段相等且 `fieldName` 相等（手搓 TableInfo 夹具 / 单级嵌入的
+     *     等价形态，`embeddedPath` 缺省时兜底）；
+     *  3. 普通字段名（既有口径）——中间段去留仍由列自身的 `embeddedParent` 决定，
+     *     `pickTicket.unknownMiddle.createdTime` 这类非嵌入中间段**原样保留**（不靠猜测删段）。
+     *
+     * 列元数据整段缺失（空壳 `@Embeddable`、父类在不可解析的 jar 里）时：首段是实体的嵌入对象
+     * ⇒ [Resolved.NamingGuess]（属性存在、列名待核对）；否则 [Resolved.Unmapped]。
+     */
+    private fun resolveColumn(table: TableInfo, segments: List<String>, field: String): Resolved {
+        if (segments.isNotEmpty()) {
+            table.columnByEmbeddedPath(embeddedPathOf(segments, field))?.let {
+                return Resolved.Column(it, dropMiddle = true)
+            }
+            val head = segments.first()
+            table.columns.firstOrNull { it.embedded && it.embeddedParent == head && it.fieldName == field }?.let {
+                return Resolved.Column(it, dropMiddle = true)
+            }
+        }
+        val plain = table.columnByField(field)
+        if (plain != null) {
+            val dropMiddle = segments.isNotEmpty() && plain.embeddedParent == segments.first()
+            return Resolved.Column(plain, dropMiddle)
+        }
+        return if (segments.isNotEmpty() && isEmbeddedAttribute(table, segments.first())) {
+            Resolved.NamingGuess(NamingStrategy.hibernateSnakeCase(field))
+        } else {
+            Resolved.Unmapped
+        }
+    }
+
+    /** 路径段 + 属性名 → [ColumnInfo.embeddedPath] 口径的驼峰全路径（`addr` + `zip` + `code` → `addrZipCode`）。 */
+    private fun embeddedPathOf(segments: List<String>, field: String): String =
+        segments.joinToString("") { it.replaceFirstChar { c -> c.uppercaseChar() } } +
+            field.replaceFirstChar { c -> c.uppercaseChar() }
+
+    /** 中间段（`middle` 自带其后的点号）→ 段清单；`moveTool.` → `[moveTool]`，空 → `[]`。 */
+    private fun middleSegments(middle: String): List<String> =
+        middle.split('.').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * [name] 是否为实体上的**嵌入对象属性**（`@Embedded` 字段本身，或某个展平列的嵌入父/嵌入路径首段）。
+     *
+     * 用于两处判定：限定符是否占了嵌入段位（`updateInfo.beDelete`），以及「列元数据缺失时该路径
+     * 是否仍是真实属性」（决定 `列名存疑` 还是 `未映射`）。
+     */
+    private fun isEmbeddedAttribute(table: TableInfo, name: String): Boolean =
+        table.columns.any { column ->
+            column.embedded && (
+                column.fieldName == name ||
+                    column.embeddedParent == name ||
+                    column.embeddedPath?.startsWith(name) == true
+                )
+        }
+
+    /** 未映射路径的可见降级：原样保留原文（条件不消失）+ 内联注解（降级清单由此反解）。 */
+    private fun unmapped(match: MatchResult, qualifier: String, middle: String, field: String): String {
+        val rawPath = (qualifier + "." + middle + field).replace(DOT_SPACES, ".")
+        return "${match.value} /* $UNMAPPED_PATH_MARKER$rawPath */"
     }
 
     /**
@@ -366,22 +516,6 @@ internal object JpaAliasPropertyMapper {
             val column = rootTable.columnByField(word)
             if (column == null || column.fieldName == column.columnName) match.value else column.columnName
         }
-
-    /**
-     * 该匹配是否为「嵌入对象路径」——即 [column] 是 [middle] 首个嵌入段的展平列。
-     *
-     * 只认**首个**段：嵌套 `@Embedded` 展平后列名已按 `@AttributeOverride` 链算准，
-     * 整条中间段都该丢；而 `@Embedded` 的字段名记录的是最外层那个字段（见
-     * [ColumnInfo.embeddedParent] 的写入点），故与首段比较即可。
-     *
-     * 中间段为空（普通两段路径）恒为 false；中间段首段与列的 `embeddedParent` 不等时为 false
-     * ——即**不丢**中间段，保持既有行为。
-     */
-    private fun isFlattenedEmbeddedPath(middle: String, column: ColumnInfo): Boolean {
-        val parent = column.embeddedParent ?: return false
-        if (middle.isBlank()) return false
-        return middle.trim().substringBefore('.') == parent
-    }
 
     /**
      * 收集文本里的属性路径限定符。
