@@ -88,7 +88,7 @@ degradationBanner.show(
 | 1 | `null` / `""` / `"   "` | `null`（不产生空横幅） |
 | 2 | 单行 `"预览未完整还原：缺少 FROM 片段"` | **逐字原样**（不追加计数） |
 | 3 | 4 行 | 首条 + 「（共 4 条，点击查看全部）」 |
-| 4 | 含 `；` 分隔的 2 条 | 视为 2 条（与 `\n` 同权） |
+| 4 | 单行内含全角 `；` | **不切分**（`；` 是中文散文标点，不是条目分隔）；只有 `\n` 算条目分隔 |
 | 5 | 含 `<` `&` `>` | HTML 版逐字转义为 `&lt;` `&amp;` `&gt;`；纯文本版不受影响 |
 | 6 | 尾部/中间有空行 | 空行被过滤，计数不含空项 |
 
@@ -123,3 +123,16 @@ degradationBanner.show(
 ## 七、变更记录
 
 - 2026-12-04 16:20 立项：现状测绘完成（交互已齐、只缺多行适配）；方案定为「摘要 + HTML tooltip」，明确四条不做。
+- 2026-12-04 16:45 **判据 4 修正**（实施中实测反馈）：原写「`；` 与 `\n` 同权」，实跑后踩到
+  `WarningVisibilityTest` 的既有用例——一句含全角 `；` 的散文警示被切成 2 条、横幅显示「共 2 条」，
+  即「按 `；` 切等于猜，猜错会让用户看到一条并不存在的第 2 条」。故改为**只按 `\n` 切**：
+  `mergePreviewWarnings` 的「；」多来源合并场景退化为「1 条不摘要」，等于改动前行为，不会更差。
+- 2026-12-04 16:47 实施完成（worktree `.worktrees/t-warnbanner` / 分支 `lane/warnbanner`，
+  提交 `cdccd5167`）：三函数 + 一处调用点 + 中英 bundle key + 6 例纯函数测试；顺带把
+  `WarningVisibilityTest.testBannerTooltipCarriesFullWarning` 的断言按新契约更新（tooltip 改 HTML
+  分行 + 可见面改摘要）。
+  - 读数：`BannerSummaryTest 6` + `WarningsTest 7` + `WarningVisibilityTest 4` + `DegradationBannerTest 5`
+    = **22 / 0 / 0 / 0**。
+  - 反向：`warningBannerSummary → = text` 红 4/6（命中用例 3、4）；`escapeWarningHtml → = text` 红 1/6
+    （命中用例 5）；还原后回 22/0。
+  - 未合并、未推送；worktree 保留待真机走查。
