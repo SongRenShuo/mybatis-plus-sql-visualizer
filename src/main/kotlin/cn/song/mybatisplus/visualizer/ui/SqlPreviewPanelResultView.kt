@@ -751,22 +751,91 @@ internal fun warningLines(text: String?): List<String> =
         ?: emptyList()
 
 /**
- * T-PreviewWarnBannerSummary：横幅**可见**文本——单行控件放不下多行。
+ * T-PreviewWarnBannerSummary2：横幅**可见**文本里首条正文的字符上限。
+ *
+ * 60 是**估算值，不是精确像素预算**：横幅 `JBLabel` 实测可见宽度 600–800px，中文 12px 字号下约
+ * 10–13 字符/100px，扣掉前缀（「⚠ 预览未完整还原（共 4 条）— 」）与尾部指引句占的份额，首条正文
+ * 大约只剩 50–70 字。取 60 是想让「常见中英混排的字段名 + 原因」基本能在一行里说完。
+ * 精确值要按字体度量算（[DegradationBanner] 的宽度预算走的是另一套），这里不做、也不值得为它引依赖；
+ * 重要的是**被裁掉的是正文尾部，不是条数**（条数已前置，见 [warningBannerSummary]）。
+ */
+internal const val BANNER_FIRST_LINE_MAX_CHARS = 60
+
+/**
+ * T-PreviewWarnBannerSummary2：横幅**可见**文本的正文段——只取首条，超长按字符数截断。
  *
  *  - 0 条（`null` / `""` / 纯空白）→ `null`，调用方据此不挂横幅；
- *  - 1 条 → **原样返回**（逐字不变：绝大多数场景只出一条警示，视觉零变化是本券的硬约束，
+ *  - 1 条 → **原样返回**（逐字不变：绝大多数场景只出一条警示，视觉零变化是硬约束，
  *    也保证单条场景的产物与改动前逐字一致）；
- *  - ≥2 条 → 首条 + `panel.banner.moreItems`（条数取 [warningLines] 的长度，空行不计）。
+ *  - ≥2 条 → 首条（超 [maxChars] 时截断后补 `…`）。
+ *
+ * **不再自己拼条数**（2026-12-04 二次修正）：上一版把「（共 N 条，点击查看全部）」拼在首条**之后**，
+ * 而首条实测 206–222 字符 ≈ 2400px、横幅可见宽度只有 600–800px——后缀落在第 220 字符处，用户永远
+ * 看不到，等于改动没生效。条数改由 `*Multi` 模板**前置**输出（见 [warningBannerText]），
+ * 本函数只负责「首条 + 截断」。
  */
-internal fun warningBannerSummary(text: String?): String? {
+internal fun warningBannerSummary(text: String?, maxChars: Int = BANNER_FIRST_LINE_MAX_CHARS): String? {
     if (text == null) return null
     val lines = warningLines(text)
     return when (lines.size) {
         0 -> null
         1 -> text
-        else -> lines.first() + MpSqlVisualizerBundle.message("panel.banner.moreItems", lines.size)
+        else -> {
+            val first = lines.first()
+            // trimEnd：截断点常落在中英混排的空格上，留着会出现「… 展平失败… 」这种半截词尾
+            if (first.length <= maxChars) first else first.take(maxChars).trimEnd() + "…"
+        }
     }
 }
+
+/**
+ * T-PreviewWarnBannerSummary2：横幅**可见全文**——按条数分流模板。
+ *
+ *  - 单条（绝大多数场景）→ `panel.banner.renderFailed` / `renderNote` + **原文直出**，
+ *    产物与改动前**逐字一致**（硬约束：视觉零变化）；
+ *  - 多条 → `panel.banner.renderFailedMulti` / `renderNoteMulti`，条数**前置**在前缀后面，
+ *    正文只留 [warningBannerSummary] 给的**截断首条**。
+ *
+ * **为什么条数必须前置**（2026-12-04 二次修正，实测取证）：上一版把「（共 4 条，点击查看全部）」
+ * 拼在首条之后，而首条实测 206–222 字符 ≈ 2400px、横幅 `JBLabel` 可见宽度只有 600–800px——
+ * 后缀落在第 220 字符处，**用户永远看不到**，「让用户知道有几条」这个目的完全没达成。
+ * 放在前缀后面，任何宽度下都先于正文被看到。
+ *
+ * 抽成纯函数（而不是把拼接留在 [SqlPreviewPanel.updateMeta] 里）是为了让这条护栏能被单测直接
+ * 钉住：测试若自己复述一遍模板拼接，自洽的复述不等于生产拼接正确。
+ *
+ * @param isNote UI-001 的信息级分档（ℹ 说明 / ⚠ 未完整还原），只切前缀、不切摘要策略
+ */
+internal fun warningBannerText(warning: String?, isNote: Boolean): String? {
+    // 0 条（null / 空串 / 纯空白）→ null：与 [warningBannerSummary] / [warningTooltipHtml] 同口径，
+    // 否则空白输入会渲染出「⚠ 预览未完整还原 —  可检查…」这种只有前缀和指引句的空横幅。
+    val lineCount = warningLines(warning).size
+    if (lineCount == 0) return null
+    return if (lineCount > 1) {
+        MpSqlVisualizerBundle.message(
+            if (isNote) "panel.banner.renderNoteMulti" else "panel.banner.renderFailedMulti",
+            warningBannerSummary(warning) ?: warning,
+            lineCount,
+        )
+    } else {
+        MpSqlVisualizerBundle.message(singleBannerKey(isNote), warning)
+    }
+}
+
+/**
+ * T-PreviewWarnBannerSummary2：tooltip 的事实源——**完整全文**套**单条**模板（前缀落首行、指引句
+ * 落末行），再交给 [warningTooltipHtml] 分行转义。
+ *
+ * 不能拿 [warningBannerText] 的产物当 tooltip 源：多条模板里只剩截断首条，悬停会把后面几条
+ * （连同被截掉的正文）整段丢掉——而 tooltip 存在的意义就是「正文被裁后还有路看全文」。
+ */
+internal fun warningTooltipSource(warning: String?, isNote: Boolean): String? =
+    warning?.takeIf { warningLines(it).isNotEmpty() }
+        ?.let { MpSqlVisualizerBundle.message(singleBannerKey(isNote), it) }
+
+/** UI-001 前缀分档：真降级「⚠ 预览未完整还原」/ 信息性说明「ℹ 说明」。 */
+private fun singleBannerKey(isNote: Boolean): String =
+    if (isNote) "panel.banner.renderNote" else "panel.banner.renderFailed"
 
 /**
  * T-PreviewWarnBannerSummary：横幅**悬停**提示——Swing tooltip 认 HTML，用 `<br>` 逐条分行。
@@ -999,23 +1068,19 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
     // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
     if (currentWarning != null) {
-        // UI-001：前缀分档——真降级（半截 SQL / 配置错配）保留「⚠ 预览未完整还原」；
-        // 信息性说明（parameterMap 引擎行为、iterate 待填值）用「ℹ」信息级前缀，不冒充失败
-        val bannerText = if (currentWarningIsNote) {
-            MpSqlVisualizerBundle.message("panel.banner.renderNote", currentWarning ?: "")
-        } else {
-            MpSqlVisualizerBundle.message("panel.banner.renderFailed", currentWarning ?: "")
-        }
+        val warning = currentWarning ?: ""
         degradationBanner.show(
             DegradationBanner.Kind.RENDER_WARNING,
-            // T-PreviewWarnBannerSummary：多行警示喂给单行 JLabel 会连成一条超长串、尾部被裁成
-            // 半句（用户既不知道有几条，也不知道后面还有什么）→ 可见面只留首条 + 「共 N 条」，
-            // 单条场景 [warningBannerSummary] 原样返回，产物逐字不变。
-            warningBannerSummary(bannerText) ?: bannerText,
+            // T-PreviewWarnBannerSummary2：可见全文（单条原文直出 / 多条条数前置 + 截断首条），
+            // 分流逻辑在 [warningBannerText]——抽成纯函数是为了让「计数前置」这条护栏能被单测
+            // 直接钉住，而不是在测试里复述一遍模板拼接（复述自洽 ≠ 生产拼接正确）。
+            warningBannerText(warning, currentWarningIsNote) ?: warning,
             // T-StandaloneHintAndWarning：横幅是单行 JLabel，超宽必被裁——tooltip 给完整文案，
             // 与「点击横幅看全文」两条路都通（组件早就支持第三参，此前调用点漏传）。
             // T-PreviewWarnBannerSummary：完整文案改为**分行** HTML（`<br>`），转义后悬停才看得清。
-            warningTooltipHtml(bannerText),
+            // T-PreviewWarnBannerSummary2：事实源始终是**完整全文**套单条模板——`*Multi` 模板里
+            // 只有截断首条，拿它做 tooltip 会把后面几条（连同被截掉的正文）整段丢掉。
+            warningTooltipHtml(warningTooltipSource(warning, currentWarningIsNote)),
         )
         // T-StandaloneHintAndWarning：横幅正文可点 → 完整提示对话框（可选中/复制/滚动）。
         // 回调只在有警示时挂，清除时摘掉（避免空点）。
