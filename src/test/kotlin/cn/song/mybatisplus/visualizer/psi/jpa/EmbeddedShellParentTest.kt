@@ -172,6 +172,57 @@ class EmbeddedShellParentTest : HeavyPlatformTestCase() {
     }
 
     // ==================================================================
+    // 第 3 格（T-EmbeddedShellParentUnresolved）：类型在、父类不可解析
+    // ==================================================================
+
+    /**
+     * 断点与第 2 格**不同**：`WmsMoveTool` 类型本身解析得出（`@Embeddable` 空壳的源文件在工程里），
+     * 断的是它自己的 `@MappedSuperclass` 父类（该文件真的不落盘）。
+     *
+     * 第 2 格覆盖「字段类型整个不在 ⇒ `field.type.resolve() == null`」这一档；本格覆盖
+     * 「类型在、但空壳类展平出 0 字段」那一档 —— 两者在 `flattenTrace` 里走不同分支，降级文本也
+     * 分别点名「字段类型」与「父类」。产品侧早已正确（4 列 + 点名父类 + warning），本格是防回退的
+     * 护栏：父链重试逻辑一旦退化成静默，这一格必须红。
+     *
+     * 口径按 UI-1203-04 合流后语义：条件**不得消失**，渲染成 `inv.box_no` 或保留原路径
+     * `moveTool.boxNo` 二者取其一即可（`NamingGuess` 分支只渲染列名、不删条件）。
+     */
+    fun test3_父类不可解析但类型在_4列且降级点名父类() {
+        stage(includeMoveToolType = true, includeMoveToolParent = false, includeQtyParent = false)
+
+        JpaEntityResolver.clearCache()
+        val table = JpaEntityResolver().resolve(entityClass())
+        assertEquals(
+            "空壳类型在、父类不在时仍按降级单列产出 4 列，实际：${columnNames(table)}",
+            DEGRADED_COLUMNS,
+            columnNames(table),
+        )
+
+        val hint = table.degradations.joinToString(" | ")
+        assertTrue("降级必须留痕（degradations 非空），实际：$hint", table.degradations.isNotEmpty())
+        assertTrue(
+            "降级说明应点名父类 AbstractWmsMoveTool（父链断在父类这一档），实际：$hint",
+            table.degradations.any { it.contains("AbstractWmsMoveTool") },
+        )
+        assertTrue(
+            "降级说明应点名父类 AbstractWmsInventoryQty（父链断在父类这一档），实际：$hint",
+            table.degradations.any { it.contains("AbstractWmsInventoryQty") },
+        )
+
+        val result = previewOf()
+        val warning = result.warning
+        assertNotNull("断链形态预览应带 warning（面板可见），实际 sql=${result.sql}", warning)
+        assertTrue(
+            "warning 应点名父类 AbstractWmsMoveTool，实际：$warning",
+            warning!!.contains("AbstractWmsMoveTool"),
+        )
+        assertTrue(
+            "断链形态下条件不得消失：应渲染 inv.box_no 或保留原路径 moveTool.boxNo，实际：${result.sql}",
+            result.sql.contains("inv.box_no") || result.sql.contains("moveTool.boxNo"),
+        )
+    }
+
+    // ==================================================================
     // 共用断言 / 夹具装置
     // ==================================================================
 
