@@ -728,6 +728,63 @@ internal fun mergePreviewWarnings(initial: String?, current: List<String>): Stri
         .distinct().joinToString("；").ifEmpty { null }
 
 /**
+ * T-PreviewWarnBannerSummary：警示文本 → 分行清单（**只按 `\n` 切**，trim 后过滤空项）。
+ *
+ * **为什么要分**：`PreviewResult.warning` 是**多行**字符串（降级原因逐条一行，见
+ * T-EmbeddedShellParentUnresolved 实测 4 行），而横幅 `JLabel` 与 Swing tooltip 都是单行控件，
+ * `\n` 在 Swing 里不换行，直接喂原文只会连成一条超长串、尾部被裁成半句。
+ *
+ * **为什么不用全角「；」当分隔**（2026-12-04 决策，已实测踩到）：[mergePreviewWarnings] 确实用
+ * 「；」连接**多来源**，但合并后来源边界已丢失，而中文技术文案里「；」本身就是常见标点——
+ * 实测既有 `WarningVisibilityTest` 的一句散文警示被误切成 2 条，横幅显示「共 2 条」。
+ * 按「；」切等于猜，猜错的代价是用户看到一条并不存在的「第 2 条」。
+ * 取舍：只认数据层真实表达「多条」的 `\n`；「；」合并的多来源场景退化为「1 条不摘要」，
+ * 等于改动前行为（通常也只有 2 句短文本，单行放得下），不会更差。
+ *
+ * 切分只在这里做：`currentWarning` 本身（复制按钮 / 点击弹框 / meta tooltip 的事实源）逐字不动，
+ * 多行是分层信息，压平后不可再分。
+ */
+internal fun warningLines(text: String?): List<String> =
+    text?.split('\n')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?: emptyList()
+
+/**
+ * T-PreviewWarnBannerSummary：横幅**可见**文本——单行控件放不下多行。
+ *
+ *  - 0 条（`null` / `""` / 纯空白）→ `null`，调用方据此不挂横幅；
+ *  - 1 条 → **原样返回**（逐字不变：绝大多数场景只出一条警示，视觉零变化是本券的硬约束，
+ *    也保证单条场景的产物与改动前逐字一致）；
+ *  - ≥2 条 → 首条 + `panel.banner.moreItems`（条数取 [warningLines] 的长度，空行不计）。
+ */
+internal fun warningBannerSummary(text: String?): String? {
+    if (text == null) return null
+    val lines = warningLines(text)
+    return when (lines.size) {
+        0 -> null
+        1 -> text
+        else -> lines.first() + MpSqlVisualizerBundle.message("panel.banner.moreItems", lines.size)
+    }
+}
+
+/**
+ * T-PreviewWarnBannerSummary：横幅**悬停**提示——Swing tooltip 认 HTML，用 `<br>` 逐条分行。
+ *
+ * 必须转义 `&` `<` `>`（**先 `&` 再 `<`/`>`**，顺序反了会把刚生成的 `&lt;` 二次转义成 `&amp;lt;`）：
+ * 警示文本里常出现 SQL 片段（`<`）、泛型（`<T>`）、`&&`，不转义会被 Swing 的 HTML 渲染吞掉或错乱。
+ * 切分后逐条拼接，**不再保留原换行**（否则 `<br>` 与原 `\n` 会重复出空行）。
+ */
+internal fun warningTooltipHtml(text: String?): String? {
+    val lines = warningLines(text)
+    if (lines.isEmpty()) return null
+    return "<html>" + lines.joinToString("<br>") { escapeWarningHtml(it) } + "</html>"
+}
+
+private fun escapeWarningHtml(text: String): String =
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+/**
  * T-PreviewStmtTypeScope：判型依据的可见行片段——「类型依据: remove() 消费（第 120 行）」。
  *
  * 行号取不到时（文档不可用 / 跨文件证据）退到不带行号的文案，不显示「第 0 行」这种噪声。
@@ -951,10 +1008,14 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         }
         degradationBanner.show(
             DegradationBanner.Kind.RENDER_WARNING,
-            bannerText,
+            // T-PreviewWarnBannerSummary：多行警示喂给单行 JLabel 会连成一条超长串、尾部被裁成
+            // 半句（用户既不知道有几条，也不知道后面还有什么）→ 可见面只留首条 + 「共 N 条」，
+            // 单条场景 [warningBannerSummary] 原样返回，产物逐字不变。
+            warningBannerSummary(bannerText) ?: bannerText,
             // T-StandaloneHintAndWarning：横幅是单行 JLabel，超宽必被裁——tooltip 给完整文案，
             // 与「点击横幅看全文」两条路都通（组件早就支持第三参，此前调用点漏传）。
-            bannerText,
+            // T-PreviewWarnBannerSummary：完整文案改为**分行** HTML（`<br>`），转义后悬停才看得清。
+            warningTooltipHtml(bannerText),
         )
         // T-StandaloneHintAndWarning：横幅正文可点 → 完整提示对话框（可选中/复制/滚动）。
         // 回调只在有警示时挂，清除时摘掉（避免空点）。
