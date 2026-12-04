@@ -127,3 +127,6 @@ dev-support/db-env/.env
 
 .cocal/
 .alma-snapshots
+
+# 本地多工作树根（git worktree 挂载点，含 demo 独立 clone 的软链；只在本机存在，不入库）
+.worktrees/
