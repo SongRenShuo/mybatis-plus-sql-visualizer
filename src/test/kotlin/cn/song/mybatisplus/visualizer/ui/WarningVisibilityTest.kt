@@ -90,12 +90,21 @@ class WarningVisibilityTest : BasePlatformTestCase() {
             )
             assertTrue("两条之间必须 <br> 分行：$tooltip", tooltip.contains("<br>"))
             assertFalse("原文 `<include` 不得裸进 HTML（会被渲染吞掉）：$tooltip", tooltip.contains("<include"))
-            // 可见面：单行控件放不下两段 → 首段 + 「共 2 条」。
-            val bannerText = MpSqlVisualizerBundle.message("panel.banner.renderFailed", longWarning)
+            // 可见面：单行控件放不下两段 → 「共 2 条」**前置** + 首段（T-PreviewWarnBannerSummary2）。
+            val visible = panel.degradationBannerForTest().textForTest()
             assertEquals(
-                "可见正文应为首段 + 条数后缀",
-                bannerText.substringBefore('\n') + MpSqlVisualizerBundle.message("panel.banner.moreItems", 2),
-                panel.degradationBannerForTest().textForTest(),
+                "可见正文应为多行摘要（条数前置 + 首条）",
+                warningBannerText(longWarning, isNote = false),
+                visible,
+            )
+            val countAt = visible.indexOf("共 2 条")
+            assertTrue(
+                "条数必须前置（尾部后缀会被 600–800px 的单行横幅裁掉）：$visible",
+                countAt in 0 until 30,
+            )
+            assertTrue(
+                "条数必须排在正文之前：$visible",
+                countAt < visible.indexOf(firstSegment.take(12)),
             )
         } finally {
             panel.clear()
