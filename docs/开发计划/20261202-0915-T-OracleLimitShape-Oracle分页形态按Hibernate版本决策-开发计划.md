@@ -341,6 +341,11 @@
    但该守卫的 `PAGINATION_ROWNUM` 分类与两条自证用例（`漂移自证_ROWNUM写法被抓`）钉的是「文档表
    不得把 ROWNUM 写成唯一形态」——本轮**不动**该守卫（改分类会把既有断言变成红，属改判据凑绿），
    待文档站该行改成「按 Hibernate 版本分档」时一并订正 KDoc 口径。
+   > ✅ **已于 2026-12-05 收口**（`T-DialectDocGuardTiering`，见
+   > `20261205-2150-T-DialectDocGuardTiering-文档守卫认Oracle分页按Hibernate版本分档-开发计划.md`）：
+   > 文档站中英两页已提交部署（`2f4661c` / `07db29d`）；守卫新增「分档」族，Oracle 实现族改为直接喂
+   > `OracleLimitShape.usesRownumWrapper` 求值；「无条件 ROWNUM」仍红、「只写 `OFFSET…FETCH`」判「未分档」。
+   > 反向验证 R1/R2/R3a/R3b 四轮全中，教训 L149。
 2. **反向生成**（SQL → Java `.last("…")`）遇到包装形态无法还原成分页实参，仍按已知边界降级（§4.3）。
 3. **运行时版本**（容器自带/fat jar 遮蔽的 hibernate-core）静态不可得，一律回落 `FETCH` + 既有警示。
 
