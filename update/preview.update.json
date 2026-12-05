@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.3",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.3/mybatis-plus-sql-visualizer-2026.12.3.zip",
-  "changeNotes": "结果区新增「查看计划树」入口, 一次以结构化视图看执行计划, 现已收进「更多」菜单常驻, 文本树与 XML 档方言不显示, 不改你的任何设置\n预览里的性能建议可以一键复制, 内容与屏幕上那句话一致, 不再带 HTML 着色残渣\nopenGauss GaussDB 的 DELETE LIMIT 与 UPDATE LIMIT 翻为支持, 临时表探针验证语义\n分页预览补齐两处: 自定义 DAO 的起始行与条数进预览并按方言渲染, Oracle 依 Hibernate 版本出 ROWNUM 或 FETCH, 判不出时给提示\n批量 IN 列表超方言硬限时提前告警, Oracle 系 1000 项, SQL Server 2100, PG 族 65535, 真机上是直接报错而非变慢\n注解 XML iBatis pages JPA 五条预览链现在也能看到性能建议, 此前只有 Wrapper 链有, 同一条 SQL 换个入口整行就消失\n实体与列名一批: 空壳子类沿继承链读父类表名与主键, jar 内嵌入值对象不丢列名段前缀, getURL 不再出 u_r_l 伪列, MPJ 无别名 join 按 t1 t2 渲染\n按表名反查实体时也认 JPA 的 @Table, 声明写在父类上一样能查到, 全大写的表名不再反查不到对应实体\nJPA 实体走 MyBatis 链预览时, 列名取 @Column 里写的名字, 主键与 @Transient 字段照 JPA 口径处理, 不再按字段名硬猜\n调用栈与逐帧跳转一批: 2026.3 上点了不再没反应, 也不再报插件慢操作, 点依赖内的帧落到方法声明\nSQL 补全一批: 小写前缀照常出候选, resultMap 形态恢复列名补全, 注解链的 SELECT 不再被误杀\n条件解析一批: 工具类形参列与 lambda 分组不再整条消失, 写语句的 LIMIT 不再被丢, 另一大类 ORM 解析失败会点名, 不再给一条看着正常的全表 SQL\nHQL 里解析不出的属性路径不再被整条删掉, 条件照原样保留并在面板点名提示, 不会再悄悄少一个过滤条件\n嵌入字段展平失败会被点名, 提示直接给出宿主类、字段名、字段类型与降级后的列名, 不再只出一个看不出所以然的列名\n列名命名档判不出时改按数据源里的真实列名核对, 两个候选列都在库里就不猜, 你显式设置过的命名档不会被改判\n首次打开 SQL 预览弹窗恢复按内容自适应的尺寸, 不再横向铺满屏幕、右侧按钮被裁\n实体别名、命名策略与补全回退三处缓存改为按内容失效, 不再挂在全域 PSI 版本戳上, 改一处不牵连全盘, 也不会再返回过期结果",
-  "publishDate": "2026-12-03",
+  "version": "2026.12.5-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.5-beta.1/mybatis-plus-sql-visualizer-2026.12.5-beta.1.zip",
+  "changeNotes": "Kotlin 工程里自定义 DAO 的 HQL 调用行也能直接预览了, 走与 Java 侧同一套渲染管道\n多行警示横幅现在把共 N 条放在最前面, 首条过长截断加省略号, 悬停逐条看全文, 此前计数拼在首条尾部被挤到看不见",
+  "publishDate": "2026-12-05",
   "sinceBuild": "243"
 }
