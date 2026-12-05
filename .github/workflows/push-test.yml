@@ -12,6 +12,9 @@
 # 374 类 / 4393 例由第 6 条 job（testFast）承载——两条腿覆盖的类互不重叠，合起来仍是全量。
 # 对比过的另一条路——单 job 跑「编译 + testFast 纯逻辑桶」：墙钟 10.7 分钟（缓存 2.6 + 编译 3 +
 # 4382 个用例 4.5），只覆盖一半测试。**同样的墙钟，5 片给的是全量**，故取 5 片 + 快桶腿。
+# agent 子项目测试（:sql-visualizer-agent:test，约 327 例）T-CiAgentTestWiring（2026-12-05）起挂在
+# 第 4 片的独立步骤上——此前只挂在聚合任务 testShards 上，而本 workflow 调的是叶子 testShardN，
+# 任务图到不了它，推送轮从未真正执行过。
 #
 # 与手动门禁的分工：
 #   - 推送 → 本 workflow 跑全量测试，约 11 分钟出结论；
@@ -143,14 +146,92 @@ jobs:
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File dev-support/test-demo/setup-test-env.ps1 -SkipDb
 
       - name: 分片 ${{ matrix.shard }}
-        # 与手动门禁同口径剔除三类真机依赖用例（本机 MySQL / 本机 JDK8 / agent 池）；
+        # 与手动门禁同口径剔除两类真机依赖用例（本机 MySQL / 本机 JDK8）；
         # 走 run-gradle-retry：同一处 Gradle zip 文件系统竞态也会打在配置期。
+        # ⚠️ 这条命令**到不了** agent 子项目测试：叶子任务 testShardN 不依赖 :sql-visualizer-agent:test，
+        # 只有聚合任务 testShards 才依赖（build.gradle.kts 的 testShards dependsOn）。所以下面那个
+        # -PagentTestExclude 在本命令里没有任何消费者——保留只为与手动门禁逐字同口径（防 diff 噪声），
+        # 真正跑 agent 测试的是紧随其后的独立步骤（T-CiAgentTestWiring）。
         timeout-minutes: 30
         run: >-
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
           ":testShard${{ matrix.shard }} -PgifRecord=false --console=plain
           -PtestShardExcludeClasses=cn.song.mybatisplus.visualizer.execute.DataSourceJdbcSmokeTest,cn.song.mybatisplus.visualizer.log.O147RealAgentAcceptanceTest
           -PagentTestExclude=cn.song.mybatisplus.sqlvis.agent.AttachPoolWarmGateTest"
+
+      # T-CiAgentTestWiring（2026-12-05）：agent 子项目测试在推送轮**从来没有真正执行过**。
+      # 根因：`:sql-visualizer-agent:test` 只挂在**聚合任务** testShards 上（build.gradle.kts:318），
+      # 而推送轮调的是**分片叶子** testShardN——任务图到不了它。上一条命令里虽然传了
+      # -PagentTestExclude，但参数被消费 ≠ 任务在跑：agent 子项目的 build 脚本只在 `test` 任务
+      # 配置时读这个参数，任务不进图就什么也没发生。后果：T-PortWindow（捕获端口窗口顺延）合入的
+      # WsSenderLoopPortWindowTest 5 例在推送轮绿着却零执行。
+      # 为什么是独立步骤、只挂一片：不把 agent 测试并进 testShardN 那条 gradle 命令（会改任务图与
+      # testShardN 的依赖语义，本地 releaseGate 的 testShards 聚合口径不能动）；也不新开一个 job
+      # （要多付一次检出 + JDK + 缓存恢复 + 编译，约 3 分钟 runner 时间）。
+      # 为什么挂第 4 片：分片是贪心装箱，5 片并不等重。2026-12-05 本机最近一轮 execSum 实测
+      # 256.6 / 260.0 / 244.1 / **215.9** / 238.7 秒——第 4 片最轻，挂上 agent 测试（子项目独立编译，
+      # 纯 JVM，实测约 2 分钟）后与最重片 260s 大致持平，不把这一片推成新的关键路径。
+      # 不选第 1 片：剪贴板亲和类（CopyPasteManager / systemClipboard）固定装进第 1 片，那一片有
+      # 全机剪贴板互斥的历史 flake，不该再叠一个子 JVM。
+      - name: agent 子项目测试（只在第 4 片跑）
+        # `!cancelled()` 而非默认 success()：分片那步红了 agent 腿仍要跑——两条结论互不遮蔽，
+        # 否则读数步会报「一例没跑」，把人引去查 agent 而真凶是分片。不用 always()：它在 job 被
+        # 取消（同分支新推送 cancel-in-progress）时也会执行，会在被腰斩的工作区上报出误导性读数。
+        if: ${{ !cancelled() && matrix.shard == '4' }}
+        # agent 子项目不需要 demo 源码与数据库；-PagentTestExclude 剔除需本机 MySQL 3306 的
+        # AttachPoolWarmGateTest（四格要真池直连，runner 上没有）。走 run-gradle-retry 与其它腿一致。
+        # 标记文件供读数步区分「没调 gradle」与「调了但零结果」——两者根因不同，报错不能含糊。
+        timeout-minutes: 15
+        env:
+          # 与 run-gradle-retry.ps1 的 Get-LogDir 同一兜底：RUNNER_TEMP 只在 runner 上有，本机试跑为空。
+          AGENT_LEG_MARKER: ${{ runner.temp }}/agent-leg-invoked.marker
+        run: |
+          if (-not $env:AGENT_LEG_MARKER) { $env:AGENT_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'agent-leg-invoked.marker' }
+          New-Item -ItemType File -Force -Path $env:AGENT_LEG_MARKER | Out-Null
+          $gradleArgs = (@(':sql-visualizer-agent:test') + @(
+            '-PgifRecord=false', '--console=plain',
+            '-PagentTestExclude=cn.song.mybatisplus.sqlvis.agent.AttachPoolWarmGateTest'
+          )) -join ' '
+          Write-Host "gradle args: $gradleArgs"
+          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $gradleArgs
+          exit $LASTEXITCODE
+
+      # 读数 + 防空跑硬断言（同一步骤）。`!cancelled()` 且与上一步同片：gradle 那步红了这个读数
+      # 仍要出——否则「测试红了」和「一例没跑」在日志里长得一模一样，都是一句 BUILD FAILED。
+      - name: agent 腿逐例读数 + 防空跑断言（tests / skipped / failures）
+        if: ${{ !cancelled() && matrix.shard == '4' }}
+        env:
+          AGENT_LEG_MARKER: ${{ runner.temp }}/agent-leg-invoked.marker
+        # 为什么需要这一步：推送轮此前「CI 传了排除参数、诊断步骤也扫 agent 结果目录」，看起来
+        # 在跑，实际任务图断着——绿了但零执行，日志里看不出。这一步把「真跑了」变成硬判据：
+        #   ① 结果目录里必须有 XML 且 tests > 0（任务被跳过、过滤写错这类静默失效）；
+        #   ② 必须出现 WsSenderLoopPortWindowTest——它是 T-PortWindow 新增的 5 例，正是这次
+        #      接线缺口漏掉的那一批；将来它被改名/删除时这里会红，提醒同步更新哨兵（故意不做成
+        #      「任意 agent 测试类」——那样任务被换掉一半也照样绿）。
+        # 写法对齐 nightly-full.yml 的「DB 腿逐例读数」；断言一律用 throw——裸 Write-Error 在
+        # `shell: pwsh` 下不置退出码，步骤照样绿（本机实测：Write-Error 后 exit 0，throw 后 exit 1）。
+        run: |
+          $dir = 'sub-projects/sql-visualizer-agent/build/test-results/test'
+          if (-not $env:AGENT_LEG_MARKER) { $env:AGENT_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'agent-leg-invoked.marker' }
+          $marker = $env:AGENT_LEG_MARKER
+          if (-not (Test-Path -LiteralPath $marker)) { throw 'agent 腿的 gradle 步骤没有执行（被条件跳过或 job 被掐）：读数无从谈起，不得按绿过关' }
+          $files = Get-ChildItem -Path $dir -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue
+          if (-not $files) { throw "没有 agent 测试结果（$dir 下无 TEST-*.xml）：gradle 调用成功却一例未跑（任务被过滤空/结果目录变了），不得按绿过关" }
+          $t = 0; $s = 0; $x = 0; $e = 0
+          foreach ($f in $files) {
+            [xml]$d = Get-Content -LiteralPath $f.FullName -Raw
+            $t += [int]$d.testsuite.tests
+            $s += [int]$d.testsuite.skipped
+            $x += [int]$d.testsuite.failures
+            $e += [int]$d.testsuite.errors
+          }
+          Write-Host ("agent 腿读数：files={0} tests={1} skipped={2} failures={3} errors={4}" -f $files.Count, $t, $s, $x, $e)
+          if ($t -le 0) { throw 'agent 腿读数 tests=0：一例都没跑，不得按绿过关' }
+          $sentinel = 'cn.song.mybatisplus.sqlvis.agent.transport.WsSenderLoopPortWindowTest'
+          if (-not (Test-Path -LiteralPath (Join-Path $dir "TEST-$sentinel.xml"))) {
+            throw "agent 腿结果里没有 $sentinel：agent 测试清单与预期不符（任务被换掉/哨兵类被改名或删除），不得按绿过关"
+          }
+          Write-Host "防空跑哨兵在位：$sentinel"
 
       - name: 失败诊断输出（断言消息打到任务日志）
         # Gradle 精简控制台不显示断言消息（expected/actual），失败时把它们直接打进任务日志。
