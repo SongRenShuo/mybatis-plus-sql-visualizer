@@ -652,8 +652,11 @@ jobs:
   # 约 2 分钟，整轮墙钟不增（代价只是多一个 runner）。
   # 口径与夜间腿一致（同样剔除需本机 MySQL 的 AttachPoolWarmGateTest），读数可逐字对比。
   # 契约由 convention/CiWorkflowCoverageGuardTest 钉住（腿被删/被塞回 build/口径漂移都会红）。
+  # T-CiAgentTestWiring（2026-12-05）：条件加 `tests` 模式——该模式自述「只跑全量分片测试」，但本 job
+  # 原先只在 gate/release 跑，于是 tests 模式下 agent 测试静默缺席（与 push-test 同型的缺口）。
+  # publish 不加：它只复用既有产物，不重测。
   agenttest:
-    if: ${{ !cancelled() && (inputs.mode == 'gate' || inputs.mode == 'release') }}
+    if: ${{ !cancelled() && (inputs.mode == 'gate' || inputs.mode == 'release' || inputs.mode == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -694,8 +697,14 @@ jobs:
 
       - name: agent 子项目测试
         # agent 子项目不需要 demo 源码与数据库；本腿只验「打进 zip 的 agent jar」的行为面。
+        # 标记文件供读数步区分「没调 gradle」与「调了但零结果」——两者根因不同，报错不能含糊。
         timeout-minutes: 15
+        env:
+          # 与 run-gradle-retry.ps1 的 Get-LogDir 同一兜底：RUNNER_TEMP 只在 runner 上有，本机试跑为空。
+          AGENT_LEG_MARKER: ${{ runner.temp }}/agent-leg-invoked.marker
         run: |
+          if (-not $env:AGENT_LEG_MARKER) { $env:AGENT_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'agent-leg-invoked.marker' }
+          New-Item -ItemType File -Force -Path $env:AGENT_LEG_MARKER | Out-Null
           $gradleArgs = (@(':sql-visualizer-agent:test') + @(
             '-PgifRecord=false', '--console=plain',
             '-PagentTestExclude=cn.song.mybatisplus.sqlvis.agent.AttachPoolWarmGateTest'
@@ -703,6 +712,43 @@ jobs:
           Write-Host "gradle args: $gradleArgs"
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $gradleArgs
           exit $LASTEXITCODE
+
+      # 读数 + 防空跑硬断言（同一步骤）。T-CiAgentTestWiring（2026-12-05）：本 job 此前只看 gradle
+      # 退出码——任务被过滤空、结果目录落空这类静默失效照样绿。`!cancelled()`：gradle 那步红了
+      # 这个读数仍要出。写法与 push-test.yml / nightly-full.yml 的同名步骤逐字一致，读数可逐字对比。
+      - name: agent 腿逐例读数 + 防空跑断言（tests / skipped / failures）
+        if: ${{ !cancelled() }}
+        env:
+          AGENT_LEG_MARKER: ${{ runner.temp }}/agent-leg-invoked.marker
+        # 为什么需要这一步：把「真跑了」变成硬判据——
+        #   ① 结果目录里必须有 XML 且 tests > 0（任务被跳过、过滤写错这类静默失效）；
+        #   ② 必须出现 WsSenderLoopPortWindowTest——T-PortWindow 新增的 5 例，推送轮接线缺口漏掉的那一批；
+        #      将来它被改名/删除时这里会红，提醒同步更新哨兵（故意不做成「任意 agent 测试类」——
+        #      那样任务被换掉一半也照样绿）。
+        # 断言一律用 throw——裸 Write-Error 在 `shell: pwsh` 下不置退出码，步骤照样绿
+        # （本机实测：Write-Error 后 exit 0，throw 后 exit 1）。
+        run: |
+          $dir = 'sub-projects/sql-visualizer-agent/build/test-results/test'
+          if (-not $env:AGENT_LEG_MARKER) { $env:AGENT_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'agent-leg-invoked.marker' }
+          $marker = $env:AGENT_LEG_MARKER
+          if (-not (Test-Path -LiteralPath $marker)) { throw 'agent 腿的 gradle 步骤没有执行（被条件跳过或 job 被掐）：读数无从谈起，不得按绿过关' }
+          $files = Get-ChildItem -Path $dir -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue
+          if (-not $files) { throw "没有 agent 测试结果（$dir 下无 TEST-*.xml）：gradle 调用成功却一例未跑（任务被过滤空/结果目录变了），不得按绿过关" }
+          $t = 0; $s = 0; $x = 0; $e = 0
+          foreach ($f in $files) {
+            [xml]$d = Get-Content -LiteralPath $f.FullName -Raw
+            $t += [int]$d.testsuite.tests
+            $s += [int]$d.testsuite.skipped
+            $x += [int]$d.testsuite.failures
+            $e += [int]$d.testsuite.errors
+          }
+          Write-Host ("agent 腿读数：files={0} tests={1} skipped={2} failures={3} errors={4}" -f $files.Count, $t, $s, $x, $e)
+          if ($t -le 0) { throw 'agent 腿读数 tests=0：一例都没跑，不得按绿过关' }
+          $sentinel = 'cn.song.mybatisplus.sqlvis.agent.transport.WsSenderLoopPortWindowTest'
+          if (-not (Test-Path -LiteralPath (Join-Path $dir "TEST-$sentinel.xml"))) {
+            throw "agent 腿结果里没有 $sentinel：agent 测试清单与预期不符（任务被换掉/哨兵类被改名或删除），不得按绿过关"
+          }
+          Write-Host "防空跑哨兵在位：$sentinel"
 
       - name: 失败诊断输出（断言消息打到任务日志）
         if: failure()
