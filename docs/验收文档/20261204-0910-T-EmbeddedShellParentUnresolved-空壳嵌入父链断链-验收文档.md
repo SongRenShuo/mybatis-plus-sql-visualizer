@@ -100,11 +100,15 @@ WARNING_HAS_NEWLINE = true
 
 ## 三、UI 验收路径（人工，约 5 分钟）
 
-**入口（两条任选）**：
+| 入口 | 触发 | 语义 |
+|---|---|---|
+| 行号槽 gutter 图标 | 方法名行 / 调用行左侧的 `<>` 图标 | 预览该方法的 SQL（自定义 DAO HQL 由 `CustomDaoHqlGutterLineMarkerProvider` 认领） |
+| 右键 →「Convert To SQL」（`Alt+Shift+Ctrl+C`） | 光标在 HQL 字符串或 `commonDao.findByQuery(...)` 调用内 | **光标处预览**（`tryHqlFallback`） |
+| `Alt+Shift+P` | 任意位置 | 打开**工作台**（读剪贴板，不读光标）——不是光标预览入口 |
 
-- 光标停在目标方法内 → 快捷键 **`Alt+Shift+P`**；
-- 或方法左侧行号槽的 SQL gutter 图标点一下；
-- 或菜单 `Tools` → 「打开 SQL 预览」。
+**「demo 语料的 `findByQuery` 形态由 gutter 图标认领；若图标不出现，先检查文件是否可编译。」**
+
+⚠ **但别把「图标在」当成「语料健康」**——2026-12-05 实测（`DemoCodeNamingReproAnchorTest` 反向验证）把 `WmsShellQueryService.java` 第 20 行断成两截后，IntelliJ 的**容错解析器仍能造出 `PsiMethod`**，图标读数**依旧是 1 枚**。也就是说：语法损坏时肉眼可见的入口可能还在，坏的可能是产物与后续解析。所以锚点门禁设了**两道门**——图标数门（`getLineMarkerInfo`）+ 语法健康门（`PsiErrorElement` 计数，断行时读到 4 处）。人工排查时同样要两步：先数图标，再看编辑器有没有报红。
 
 ### 路径 A：真实报障工程（推荐，最贴近用户现场）
 
@@ -163,3 +167,4 @@ WARNING_HAS_NEWLINE = true
 ## 六、变更记录
 
 - 2026-12-04 15:45 出文档：定向 3/0、回归 65 类 960 例全绿、反向 2 红、端到端探针读数入账；UI 走查待用户执行。
+- 2026-12-05 08:45 修正 §三 入口清单：`Alt+Shift+P` 是工作台入口（不读光标），光标处预览走右键「Convert To SQL」/ `Alt+Shift+Ctrl+C`；并补「语法损坏会导致全套入口静默」的排查提示（来源：T-DemoPreviewAnchorGuard 核实）。

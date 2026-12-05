@@ -103,7 +103,7 @@ ll> findInvByBoxNo(String boxNo, Long warehouseId) {
 | # | 项 | 期望 |
 |---|---|---|
 | 1 | 新增门禁测试正向 | 5 个用例全绿（2 正 + 3 反例） |
-| 2 | **反向验证（关键）** | 把 `WmsShellQueryService.java` 第 20 行人为断成 `List<WmsInventoryShe\nll>` → 用例 2 必须红；还原后复绿。**这一条就是 2026-12-04 事故的复现** |
+| 2 | **反向验证（关键）** | 把 `WmsShellQueryService.java` 第 20 行人为断成 `List<WmsInventoryShe\nll>` → 用例 2 必须红；还原后复绿。**注意（2026-12-05 实测订正）**：红来自**语法健康门**，不是图标数门——容错解析器在断行处仍造得出 `PsiMethod`，`getLineMarkerInfo` 读数**依旧是 1 枚**。故本券实施时补了第二道门 `assertCorpusSyntaxHealthy`（`PsiErrorElement` 计数，断行读到 4 处） |
 | 3 | 反向验证（第二条） | 把 `commonDao` 改名成 `helper` 且方法名取 `fetch`（两个名字层都失效）→ 用例 1 必须红 |
 | 4 | 「不动产品代码」 | `CustomDaoHqlLocator` / `CustomDaoHqlGutterLineMarkerProvider` 零改动 |
 | 5 | 既有回归 | `CustomDaoHqlGutterLineMarkerProviderTest` + `DemoEmbeddedPrefixReproAnchorTest` + `StringSqlMethodGutterLineMarkerProviderTest` 全绿 |
@@ -126,3 +126,21 @@ ll> findInvByBoxNo(String boxNo, Long warehouseId) {
 ## 七、变更记录
 
 - 2026-12-05 08:20 立项：核实结论入账（入口有 3 条、非缺口）；M1/M2/M3 三处误判来源登记；D1 门禁 + D2 文档修正 + D3 Kotlin 缺口（登记不实施）。
+- 2026-12-05 09:05 **D1 实施完成**（`lane/demogate` `5aa33501b`）：`DemoCodeNamingReproAnchorTest` 5 例
+  （2 正 + 3 反），正向 **5/0/0/0**、连跑 3 次稳定；同批回归 4 套全绿。
+  - **反证①（推翻了本券立项时的成因假设）**：把语料第 20 行断成两截后，`getLineMarkerInfo` **仍返回 1 枚**
+    ——容错解析器能恢复 `PsiMethod`，所以「断行 → locate 返回 null → 0 枚」不成立。补第二道门
+    `assertCorpusSyntaxHealthy`（`PsiErrorElement` 计数，断行读到 4 处）后，用例 2 才真正变红。
+  - **反证②**：只把 `commonDao` 改名 `helper` 仍是 1 枚（方法名层 `query` 仍命中）；名字层要**两层都失效**
+    （`helper.fetch(...)`）才红。
+  - 锚点口径澄清：provider 锚在**调用行的方法名 leaf**（`findByQuery`），不是宿主方法定义名 leaf
+    （`CustomDaoHqlGutterLineMarkerProvider` KDoc 已写明与 HqlGutter 的差异）。
+- 2026-12-05 09:05 **D2 实施完成**（待提交）：验收文档 §三 入口清单改三行表格 + 补「图标在 ≠ 语料健康」的实测提示；
+  §六 追加变更记录。
+- 2026-12-05 09:05 **D3 实施完成**（`lane/kotlin-customdao` `0cbfaabd5`）：可行性由「偏保守」转为**可行并已落地**——
+  `CustomDaoHqlInfo.method` 的全部消费点本就按可空写（`info.method ?: anchor`），改 `PsiMethod?` **零分支新增**。
+  改动 7 个文件（新增 `CustomDaoHqlKotlinLocator` + `CustomDaoHqlKotlinGutterLineMarkerProvider`，抽 5 个文本启发为单一事实源，
+  `SqlPreviewService` 拆 `previewCustomDaoHqlInfo`，`kotlin-optional.xml` 注册）。测试 7/0/0/0，反向摘注册红 1。
+  - **反证③（值得单开券）**：首轮反向验证是「空绿」——6 个用例直接 `new provider` 不走平台扩展点，摘掉注册仍全绿，
+    只证明了认领逻辑对、没证明真机有图标。补「读 `kotlin-optional.xml` 断言注册存在」的第 7 枚用例才真红。
+    同类「直接 new provider」的既有测试（含 Java 侧）可能都有此盲区。
