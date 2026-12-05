@@ -150,6 +150,12 @@ object EntityClassResolver {
                             matched.filterNot { it in kept }.joinToString { it.qualifiedName ?: "?" }
                         }]",
                 )
+                // T-EntityNameAmbiguityQuickFix P3 配套：判死**不等于**让用户蒙在鼓里。
+                // 若拓宽命中的同名类全部因「与宿主模块无依赖关系」被丢弃，仍然沿既有通知把候选列给用户，
+                // 并挂上 P2 的「改用完整类名」动作——否则本次修复会把「吵但能自助」变成「静默降级」，
+                // 用户只看到 `unknown_table` 却拿不到任何解释或一键修好。既有文案末句
+                // 「或检查实体名称及模块依赖」已经覆盖这一形态，无需新增文案。
+                if (kept.isEmpty()) notifyAmbiguityOnce(project, entityName, module, matched, context)
             }
             kept
         }

@@ -352,7 +352,13 @@ class ShadowEntityResolveTest : HeavyPlatformTestCase() {
             resolution.candidates.isEmpty(),
         )
         assertFalse("零候选是「未解析」，不是「歧义」", resolution.ambiguous)
-        assertTrue("无关候选不得触发歧义提示（实际 $notices）", notices.isEmpty())
+        // T-EntityNameAmbiguityQuickFix P3 配套：判死不等于静默。
+        // 无关候选不得被**采用**（上面两条已钉死），但仍须列给用户并挂「改用完整类名」动作，
+        // 否则本次收紧会把「吵但能自助」换成「只看到 unknown_table、无解释、无一键修」。
+        assertTrue(
+            "判死时仍须把候选列给用户（实际 $notices）",
+            notices.isNotEmpty() && notices.single().size == 2,
+        )
 
         val call = method.body!!
             .let { PsiTreeUtil.collectElementsOfType(it, PsiMethodCallExpression::class.java) }
