@@ -82,3 +82,40 @@
 - 反向（光标侧认领判据加 `|| true` 恒 false）：`BUILD FAILED in 58s`，**6 tests / 2 failures**，两个 Kotlin 正例恰红、反例与守卫仍绿。
 - 还原复绿 + gutter 回归：`BUILD SUCCESSFUL in 55s`，同轮 **18 tests / 0 failures / 0 errors**（定向 6 + gutter provider 7 + 注册门 5）。
 - 版本号未改；tag / push / 发行物料均未动。
+
+---
+
+## 八、同族续篇：入口内还有「hover 认领 / click 分发」两阶段——beta.3 图标能出但点击静默（2026-12-05）
+
+- 关联：`docs/开发计划/20261205-1455-T-KotlinGutterIconClick-图标点击navigate锚点形态与hover不一致-开发计划.md`；`docs/LESSONS.md` L145；版本 `2026.12.5-beta.3`
+- 一句话结论：**LineMarker 的 hover 锚点与 click 锚点可能是不同 PSI 节点形态；navigate handler 必须形态归一，不能只接 hover leaf。**
+
+### 8.1 真机读数（缺口实证）
+
+| 阶段 | beta.3 真机表现 | 代码现场 |
+|---|---|---|
+| gutter hover | `DaoQueryProbe.kt:3` 紫色图标 + tooltip「SQL Visualizer: 预览自定义 DAO HQL 的 SQL」正常 | `getLineMarkerInfo` 经 `locate(element)` 认领平台回调的 IDENTIFIER leaf |
+| gutter click | 同一图标单击后整行高亮，**无预览、无通知** | `navigate` 只调 `callExpressionOf(elt)`，形态不符即静默 `return` |
+| 光标入口 | Find Action「Convert to SQL」能弹预览（产物因实体歧义降级） | `KtDaoHqlTextDetector` 正常，故障只在 click 分发 |
+
+「图标出来了」只能证明 hover 那一阶段成功；用户真正点的是第二阶段。两阶段的锚点形态没有契约保证相同，这是 beta.2/beta.3 连续两次「入口覆盖不全」的第三种形态。
+
+### 8.2 修法：navigate 侧形态归一，判据仍单点复用
+
+新增 `CustomDaoHqlKotlinGutterLineMarkerProvider.callExpressionForNavigation`：`KtCallExpression` 直接用 → `KtNameReferenceExpression` 取 parent call 且 `calleeExpression === ref` → IDENTIFIER leaf 走原 `callExpressionOf` → 兜底向上最多 2 个 `KtCallExpression` 祖先。每个候选都交给既有 `CustomDaoHqlKotlinLocator.locateCall` 校验（名字启发 + HQL 文本），不新写判定逻辑；零 resolve、零全文件扫描。归一失败改走既有 `SqlPreviewService.showResult(project, null)` 轻通知，复用 `action.notFound.*` bundle key，不新增 i18n。
+
+### 8.3 防复发
+
+| 规则 | 落点 |
+|---|---|
+| 每个 LineMarker provider 的 navigate 测试必须喂 hover leaf 之外的形态 | 四形态用例（leaf / ref / call / 字符串 leaf） |
+| 归一不得放宽认领口径 | 非 HQL 调用 + lambda 实参全形态零认领反例 |
+| 失败不许静默 `return` | 归一失败走既有空结果轻通知（测试模式自动跳过） |
+| 反向验证必须让新用例红，反例仍绿 | 归一改回只接 leaf → 9/1 红；还原 9/0 |
+
+### 8.4 读数
+
+- 正向：`BUILD SUCCESSFUL in 52s`，`CustomDaoHqlKotlinGutterLineMarkerProviderTest` **9 tests / 0 failures / 0 errors**。
+- 反向（归一临时改回只接 leaf，保留 locateCall 校验以对齐原链路语义）：`BUILD FAILED in 56s`，**9 tests / 1 failure**，恰为新增的四形态用例红，反例仍绿。
+- 还原 + 三回归类同轮：`BUILD SUCCESSFUL in 57s`，**20 tests / 0 failures / 0 errors**（Kotlin gutter 9 + 注册门 5 + 光标入口 6）；收口前把兜底祖先搜索改为严格从 parent 起后复跑 `BUILD SUCCESSFUL in 54s`，仍 **20/0**。
+- 版本号未改；tag / push / 8 处发行物料 / `update/update.json` 均未动。

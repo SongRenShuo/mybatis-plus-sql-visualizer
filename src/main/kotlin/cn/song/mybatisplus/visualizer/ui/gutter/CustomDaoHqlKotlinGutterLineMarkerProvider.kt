@@ -11,7 +11,9 @@ import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.IconLoader
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import java.awt.event.MouseEvent
 import javax.swing.Icon
 
@@ -64,11 +66,18 @@ class CustomDaoHqlKotlinGutterLineMarkerProvider : LineMarkerProvider {
      * **认领判定在后台读动作里重做一次**（而不是把 `getLineMarkerInfo` 时刻的判定结果缓存到锚点上）：
      * 与 Java 侧 NavigationHandler 同口径——锚点 PSI 在点击时可能已随文档改动失效，重做是最省心的
      * 「判定与转换为同一份 PSI 版本」保证；重复成本只是 1 次名字启发 + 1 次内容正则。
+     *
+     * T-KotlinGutterIconClick：平台 hover 与 click 回调的 PSI 形态不保证一致，必须先经
+     * [callExpressionForNavigation] 归一；归一失败不再静默 `return`，走既有 null 结果轻通知。
      */
     private object CustomDaoHqlKotlinNavigationHandler : GutterIconNavigationHandler<PsiElement> {
         override fun navigate(e: MouseEvent?, elt: PsiElement) {
             val project: Project = elt.project
-            val call: KtCallExpression = CustomDaoHqlKotlinLocator.callExpressionOf(elt) ?: return
+            val call = callExpressionForNavigation(elt)
+            if (call == null) {
+                SqlPreviewService.showResult(project, null)
+                return
+            }
             val service = project.getService(SqlPreviewService::class.java)
             SqlPreviewService.previewAsync(project, {
                 val info = CustomDaoHqlKotlinLocator.locate(call)
@@ -82,5 +91,38 @@ class CustomDaoHqlKotlinGutterLineMarkerProvider : LineMarkerProvider {
     companion object {
         private val CUSTOM_DAO_HQL_KOTLIN_PREVIEW_ICON: Icon =
             IconLoader.getIcon("/icons/sqlGutter.svg", CustomDaoHqlKotlinGutterLineMarkerProvider::class.java)
+
+        /**
+         * navigate 锚点形态归一（T-KotlinGutterIconClick，供 handler 与测试共用）。
+         *
+         * 真机 beta.3 读数：hover 出图标、点击静默——`getLineMarkerInfo` 收到的是 IDENTIFIER leaf，
+         * 而 click 分发的 [PsiElement] 可能是方法名引用、调用表达式或实参内部的包装节点。
+         * 依次尝试四种形态；每个候选都交给既有 [CustomDaoHqlKotlinLocator.locateCall] 校验
+         * （callee 必须是 `findByQuery` 类方法且首参是 HQL 承载），不新写判定逻辑。
+         *
+         * 兜底只向上找**最多 2 个 [KtCallExpression] 祖先**，零 resolve、零全文件扫描。
+         */
+        fun callExpressionForNavigation(anchor: PsiElement): KtCallExpression? {
+            if (anchor is KtCallExpression && CustomDaoHqlKotlinLocator.locateCall(anchor) != null) return anchor
+
+            if (anchor is KtNameReferenceExpression) {
+                val direct = anchor.parent as? KtCallExpression
+                if (direct != null && direct.calleeExpression === anchor &&
+                    CustomDaoHqlKotlinLocator.locateCall(direct) != null
+                ) return direct
+            }
+
+            CustomDaoHqlKotlinLocator.callExpressionOf(anchor)?.let { call ->
+                if (CustomDaoHqlKotlinLocator.locateCall(call) != null) return call
+            }
+
+            var cursor: PsiElement? = anchor
+            repeat(2) {
+                val call = PsiTreeUtil.getParentOfType(cursor, KtCallExpression::class.java, true) ?: return null
+                if (CustomDaoHqlKotlinLocator.locateCall(call) != null) return call
+                cursor = call
+            }
+            return null
+        }
     }
 }

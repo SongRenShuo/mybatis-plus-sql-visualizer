@@ -2031,3 +2031,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：报障进来先列「入口（gutter / 光标 / MCP / 右键）× 语言（Java / Kotlin）」覆盖表逐格取证；光标侧补纯文本兜底 `KtDaoHqlTextDetector`（只按扩展名 + 源码文本，零 Kotlin PSI），在主 Action 无条件加载的红线下守好加载边界，并为每条入口各配正例、反例与接线守卫。
 **反例**：拿「beta.2 已修 Kotlin 自定义 DAO HQL」当全量结案证据——真机图标亮了就声称光标也好了；或为省事在主 `plugin.xml` 加载的类里直接 import `CustomDaoHqlKotlinLocator` / `org.jetbrains.kotlin.psi.*`，Kotlin 插件缺席时 `NoClassDefFoundError`。
 **Seen 1×（2026-12-05）**——与 L143 同族：L143 是「注册门禁用错字面量自对账」，本条是「同一能力只修了一个入口」；两者都属「证据面偏窄 ⇒ 真机半可用而 CI 全绿」。
+
+### L145 LineMarker 的 hover 锚点与 click 锚点可能是不同 PSI 节点形态：navigate handler 必须形态归一，不能只接 leaf
+
+**执行者**：人工评审（任何 `LineMarkerProvider` 的 `GutterIconNavigationHandler.navigate`，先核对 hover 收集锚点与 click 分发锚点是否同一形态；只测「直接 new provider + 手动传 hover leaf」不算覆盖点击）
+**证据**：2026-12-05 真机 IDEA 2026.3 / `2026.12.5-beta.3`：`DaoQueryProbe.kt:3` 的 `commonDao.findByQuery("FROM WmsInventory w WHERE w.boxNo = :boxNo")` 紫色图标与 tooltip 正常（hover 认领成功），单击却整行高亮、**无预览无通知**；同句 Find Action「Convert to SQL」能弹预览（`KtDaoHqlTextDetector` 正常）。代码侧 `getLineMarkerInfo` 用 IDENTIFIER leaf 认领，而 `navigate` 只调 `CustomDaoHqlKotlinLocator.callExpressionOf(elt)`（要求 `elt.parent is KtNameReferenceExpression` 且 `call.calleeExpression === ref`），形态不符就静默 `return`。修复后定向 **9 tests / 0 failures**（leaf / `KtNameReferenceExpression` / `KtCallExpression` / 字符串 leaf 四形态归一，非 HQL 与 lambda 反例零认领）；把归一临时改回只接 leaf 的原版 → **9 tests / 1 failure**（恰为新增的四形态用例红，反例仍绿）；还原复绿；三个回归类同轮 **20 tests / 0 failures**。读数见 `docs/开发计划/20261205-1455-T-KotlinGutterIconClick-图标点击navigate锚点形态与hover不一致-开发计划.md` §五。
+**正例**：navigate 侧做**形态归一**——`KtCallExpression` 直接用、方法名引用取 parent call、IDENTIFIER leaf 走原 `callExpressionOf`、都不命中则向上最多找 2 个调用祖先（零 resolve、零全文件扫），每个候选都用既有 `locateCall` 校验；归一失败走既有空结果轻通知，不静默 `return`。测试必须同时喂 hover leaf 与 click 可能的其它形态，并配反例防空绿。
+**反例**：只把 hover leaf 的形态写死在 `navigate` 里（「hover 能出图标，点击自然拿到同一节点」的想当然），或为兼容任意形态放宽成全文件找 call——前者真机静默无反应，后者触发性能红线并可能认领到别的调用。
+**Seen 1×（2026-12-05）**——与 L144 同族：L144 是「同一能力只修了一个入口」，本条是「同一入口只覆盖了一个回调阶段」；证据面都停在「图标出来了」，漏了用户真正点的那一步。

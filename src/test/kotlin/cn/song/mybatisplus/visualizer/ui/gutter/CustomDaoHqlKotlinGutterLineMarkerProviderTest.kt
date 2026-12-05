@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtPsiFactory
@@ -192,6 +193,82 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
         assertNotNull(
             "合成样本（内联字面量 + DAO qualifier）必须被认领——否则本类全部反例都可能是假绿",
             CustomDaoHqlKotlinLocator.locateCall(call),
+        )
+    }
+
+    /**
+     * T-KotlinGutterIconClick：真机 beta.3 的「hover 出图标、点击静默」最小复现。
+     *
+     * hover 锚点仍取平台回调的 IDENTIFIER leaf，先断言 provider 能产出 marker；再把 navigate 可能收到的
+     * 四种 PSI 形态（leaf / 方法名引用 / 调用表达式 / 首参字符串内部）逐一喂给 navigate 侧归一函数，
+     * 要求全部归位到同一个 [KtCallExpression] 且能产出预览 info。
+     */
+    fun testKotlin_navigate锚点四形态_均归位到同一调用并可预览() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun load(commonDao: CommonDao): List<Any> {
+                    return commonDao.findByQuery("FROM WmsInventory w WHERE w.boxNo = :boxNo")
+                }
+            }
+            """,
+        )
+        val leaf = methodNameLeaves(file, "findByQuery").single()
+        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf)
+        assertNotNull("hover 锚点必须照常产出图标（真机 tooltip 正常）", marker)
+
+        val call = file.collectDescendantsOfType<KtCallExpression>()
+            .first { it.calleeExpression?.text == "findByQuery" }
+        val ref = call.calleeExpression as KtNameReferenceExpression
+        val hqlLeaf = call.valueArguments.first().getArgumentExpression()!!.node.firstChildNode!!.psi
+        val shapes = listOf(
+            "IDENTIFIER leaf（hover 同形态）" to leaf,
+            "KtNameReferenceExpression" to ref,
+            "KtCallExpression" to call,
+            "首参字符串 leaf（向上归位）" to hqlLeaf,
+        )
+        for ((label, shape) in shapes) {
+            val normalized = CustomDaoHqlKotlinGutterLineMarkerProvider.callExpressionForNavigation(shape)
+            assertSame("$label 必须归位到同一调用，不能静默 return", call, normalized)
+
+            val info = CustomDaoHqlKotlinLocator.locateCall(normalized!!)
+            assertNotNull("$label 归位后必须能被既有 locateCall 认领", info)
+            assertEquals("FROM WmsInventory w WHERE w.boxNo = :boxNo", info!!.hql)
+            assertEquals(listOf("boxNo"), info.parameters.map { it.paramName })
+            val preview = SqlPreviewService(project).previewCustomDaoHqlInfo(info, normalized)
+            assertNotNull("$label 归位后必须能产出预览结果", preview)
+        }
+    }
+
+    /** 归一不得放宽认领口径：非 HQL 调用与 lambda 实参的所有形态都必须落空。 */
+    fun testKotlin_navigate反例_非HQL调用与lambda实参零认领() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun run(commonDao: CommonDao, helper: Helper) {
+                    helper.doWork("FROM WmsInventory w")
+                    commonDao.findByQuery({ "FROM WmsInventory w" })
+                }
+            }
+            """,
+        )
+        val shapes = file.collectDescendantsOfType<KtCallExpression>().flatMap { call ->
+            val ref = call.calleeExpression as? KtNameReferenceExpression
+            val calleeLeaf = ref?.node?.firstChildNode?.psi
+            val lambdaLeaf = (call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression)
+                ?.node?.firstChildNode?.psi
+            listOfNotNull(calleeLeaf, ref, call, lambdaLeaf)
+        }
+        assertTrue("反例夹具应覆盖两种调用的全部形态", shapes.size >= 6)
+        for (shape in shapes) {
+            assertNull(
+                "非 HQL 调用 / lambda 实参不得被 navigate 归一认领：${shape.text}",
+                CustomDaoHqlKotlinGutterLineMarkerProvider.callExpressionForNavigation(shape),
+            )
+        }
+        assertTrue(
+            "lambda 实参形态必须真的进入反例集合（防空绿）",
+            file.collectDescendantsOfType<KtLambdaExpression>().isNotEmpty(),
         )
     }
 }
