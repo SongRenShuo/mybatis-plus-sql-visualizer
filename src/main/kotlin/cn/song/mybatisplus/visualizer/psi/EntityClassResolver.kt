@@ -1,7 +1,9 @@
 package cn.song.mybatisplus.visualizer.psi
 
+import cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.diagnostic.Logger
@@ -107,7 +109,7 @@ object EntityClassResolver {
             else matched.filter { JpaMetadataReader.isLikelyMappedEntityClass(it) }.ifEmpty { matched }
         }.sortedWith(compareBy({ it.qualifiedName ?: it.name.orEmpty() }, { it.containingFile?.virtualFile?.url.orEmpty() }))
         if (candidates.isNotEmpty() || context == null || scope == GlobalSearchScope.allScope(project)) {
-            if (candidates.size > 1) notifyAmbiguityOnce(project, entityName, module, candidates)
+            if (candidates.size > 1) notifyAmbiguityOnce(project, entityName, module, candidates, context)
             return Resolution(candidates.singleOrNull(), candidates)
         }
         // T-ShadowEntityResolve W3：**零候选拓宽**。workspace 形态（Maven 多模块同载）下，宿主 DAO 在
@@ -130,16 +132,72 @@ object EntityClassResolver {
                 val explicitName = JpaMetadataReader.entityNameOf(clazz)?.takeIf { it.isNotEmpty() }
                 (explicitName ?: clazz.name) == entityName
             }
-        }.filter { JpaMetadataReader.isLikelyMappedEntityClass(it) }
+        }.filter { JpaMetadataReader.isLikelyMappedEntityClass(it) }.let { matched ->
+            // T-EntityNameAmbiguityQuickFix P3：**拓宽准入＝与宿主模块有依赖关系**。W3 的原意是补
+            // 「宿主看不见下游」这一格（宿主→候选 或 候选→宿主，必有依赖），但 `allScope` 本身不认识
+            // 依赖——它把**毫无依赖关系**的模块里的同名实体也端了上来（真机 20261205：宿主在
+            // `mybatis-plus-kotlin-demo`，两个候选分别来自 `code-naming-embedded-demo` / `jpa-jar-model-lib`，
+            // 三者互不依赖）。那种候选不是「看不见的正确答案」，而是与运行期 classpath 无关的陌生人：
+            // 把它们算进歧义只会把「未解析」包装成「有 2 个候选」，并诱导用户去猜。
+            // 准入判定只做**收缩**（关系不明＝不采用），不引入任何方向的偏好——依赖方向对跨 FQN 的
+            // 同短名**仍然不构成仲裁依据**（见 `:76-79` 的纪律：跨 FQN 同短名是 Hibernate 真重名冲突）。
+            val depsCache = HashMap<Module, Set<Module>>()
+            val kept = matched.filter { clazz -> isDependencyRelated(project, module, clazz, depsCache) }
+            if (kept.size != matched.size) {
+                LOG.info(
+                    "entity-name-widening: host=${module?.name} entity=$entityName " +
+                        "wide=${matched.size} related=${kept.size} dropped=[${
+                            matched.filterNot { it in kept }.joinToString { it.qualifiedName ?: "?" }
+                        }]",
+                )
+            }
+            kept
+        }
         return if (wideCandidates.size == 1) {
             Resolution(wideCandidates.single(), wideCandidates)
         } else {
             // 零个或多个宽候选：多命中属**全项目真歧义**——按既有纪律走「歧义终态」（不挑一个 +
             // 提示一次，LRU 去重），让用户看到候选清单而不是无声降级。
-            if (wideCandidates.size > 1) notifyAmbiguityOnce(project, entityName, module, wideCandidates)
+            if (wideCandidates.size > 1) notifyAmbiguityOnce(project, entityName, module, wideCandidates, context)
             Resolution(null, wideCandidates)
         }
     }
+
+    /**
+     * T-EntityNameAmbiguityQuickFix P3：W3 零候选拓宽的**准入判定**——候选类所在模块与宿主模块必须
+     * 存在**任一向**依赖关系（宿主→候选 或 候选→宿主），否则不予采用。
+     *
+     * 依据与 [preferDependentModule] 同源：模块依赖方向就是运行期 classpath 序，无依赖关系的两个模块
+     * 之间不存在「谁先命中」的问题——把它们摆成候选是同名巧合，不是可见性分歧。
+     *
+     * 边界（有意为之）：
+     *  - 宿主模块不可知（[hostModule] == null）时恒 `true`：保持既有行为，不放宽也不收紧
+     *    （`scope == allScope` 的早退已排除这条路径，此处只是不让判定成为新的不确定性来源）。
+     *  - 候选与宿主同模块：`true`（同模块内容天然在 classpath 上；走到拓宽说明索引层没给出它，
+     *    原因可能是索引时序，判死会误伤）。
+     *  - 候选模块不可知（库内 class / 未归属内容）：`false`。库内候选能出现在 `allScope` 却不在宿主
+     *    scope 里，本身就证明它不在宿主的依赖库集合内；关系无法证明 ⇒ 不采用（收缩方向安全）。
+     */
+    private fun isDependencyRelated(
+        project: Project,
+        hostModule: Module?,
+        clazz: PsiClass,
+        depsCache: MutableMap<Module, Set<Module>>,
+    ): Boolean {
+        if (hostModule == null) return true
+        val candidateModule = clazz.containingFile?.virtualFile
+            ?.let { ProjectFileIndex.getInstance(project).getModuleForFile(it) } ?: return false
+        if (candidateModule == hostModule) return true
+        return dependsEitherWay(depsCache, hostModule, candidateModule)
+    }
+
+    /** 两模块之间是否存在**任一向**依赖（含传递依赖）；[cache] 供同一次解析内复用。 */
+    private fun dependsEitherWay(cache: MutableMap<Module, Set<Module>>, a: Module, b: Module): Boolean =
+        dependenciesOf(cache, a).contains(b) || dependenciesOf(cache, b).contains(a)
+
+    /** 模块（传递）依赖集合，按模块缓存——`ModuleUtilCore.getDependencies` 有成本。 */
+    private fun dependenciesOf(cache: MutableMap<Module, Set<Module>>, module: Module): Set<Module> =
+        cache.getOrPut(module) { HashSet<Module>().also { ModuleUtilCore.getDependencies(module, it) } }
 
     /**
      * T-ShadowEntityResolve：同一 FQN 的多份定义里优先保留**工程内容**（content root）里的那份。
@@ -237,10 +295,9 @@ object EntityClassResolver {
         // 必须恰好两个模块且都可知；有库定义（module == null）时无法比方向
         if (byModule.size != 2 || byModule.containsKey(null)) return definitions
         val (moduleA, moduleB) = byModule.keys.filterNotNull()
-        val depsOfA = HashSet<Module>().also { ModuleUtilCore.getDependencies(moduleA, it) }
-        val depsOfB = HashSet<Module>().also { ModuleUtilCore.getDependencies(moduleB, it) }
-        val aDependsOnB = depsOfA.contains(moduleB)
-        val bDependsOnA = depsOfB.contains(moduleA)
+        val depsCache = HashMap<Module, Set<Module>>()
+        val aDependsOnB = dependenciesOf(depsCache, moduleA).contains(moduleB)
+        val bDependsOnA = dependenciesOf(depsCache, moduleB).contains(moduleA)
         return when {
             aDependsOnB == bDependsOnA -> definitions  // 互不依赖（或互为依赖）⇒ 不猜
             aDependsOnB -> byModule[moduleA].orEmpty()  // A 依赖 B ⇒ A 是依赖方，A 的那份生效
@@ -266,7 +323,13 @@ object EntityClassResolver {
 
     private data class NoticeKey(val module: Module?, val entityName: String, val candidates: List<String>)
 
-    private fun notifyAmbiguityOnce(project: Project, entityName: String, module: Module?, pool: List<PsiClass>) {
+    private fun notifyAmbiguityOnce(
+        project: Project,
+        entityName: String,
+        module: Module?,
+        pool: List<PsiClass>,
+        context: PsiElement?,
+    ) {
         // T-ShadowEntityResolve P2：**用户可见文案**带来源标签。同 FQN 双份时候选 FQN 完全相同，
         // 只列 FQN 等于打印「候选：A, A」——现场无法判断是「同名不同类」还是「同一个类的两份定义」。
         // 标签取「工程 / 库」，正是这两类形态的判别维度。
@@ -331,13 +394,27 @@ object EntityClassResolver {
             sink(project, entityName, scopeDescription, plainNames)
             return
         }
-        NotificationGroupManager.getInstance()
+        val notification = NotificationGroupManager.getInstance()
             .getNotificationGroup(PREVIEW_NOTIFICATION_GROUP)
             .createNotification(
                 MpSqlVisualizerBundle.message("preview.entityNameAmbiguity.title", entityName),
                 MpSqlVisualizerBundle.message("preview.entityNameAmbiguity.content", scopeDescription, labelledNames.joinToString(", ")),
                 NotificationType.WARNING,
-            ).notify(project)
+            )
+        // T-EntityNameAmbiguityQuickFix P2：歧义是终态，确定性只能由人提供——给每个候选挂一枚
+        // 「改用完整类名」动作，点了就把**这条 HQL 字面量**里的实体名换成该候选的 FQN（此后解析唯一命中）。
+        // 定位不到字面量（来源不是 DAO HQL 预览 / 字面量由拼接构成）时 actions 为空，保持既有纯文案。
+        val fixActions = entityNameFqnActions(pool.map { it.qualifiedName }, HqlEntityNameRewrite.locateTarget(context, entityName)) { target, fqn ->
+            if (!HqlEntityNameRewrite.apply(project, target, entityName, fqn)) {
+                HqlEntityNameRewrite.notifyRewriteFailed(project, entityName, fqn)
+            }
+        }
+        for (action in fixActions) {
+            notification.addAction(
+                NotificationAction.createSimpleExpiring(MpSqlVisualizerBundle.message(action.titleKey, action.fqn)) { action.run() },
+            )
+        }
+        notification.notify(project)
     }
 
     private val AMBIGUITY_NOTIFIED_KEY = Key.create<MutableMap<NoticeKey, Boolean>>("mp-visualizer.entityNameAmbiguityNotified")
@@ -361,3 +438,33 @@ object EntityClassResolver {
     /** F102 测试缝：去重集容量上界（与实现常量同源，避免用例写死数字漂移）。 */
     internal fun ambiguityNoticeMaxForTest(): Int = AMBIGUITY_NOTICE_MAX
 }
+
+/**
+ * T-EntityNameAmbiguityQuickFix P2：歧义通知里的一个可操作项（FQN + 文案 key + 点击行为）。
+ *
+ * 用「key + runnable」而非直接构造 [NotificationAction]，与本仓既有做法（`SqlTemplateErrorAction`，
+ * `actions/SelectedTableSqlTemplateActions.kt:365-398`）同源：让「挂了哪些动作、点了做什么」成为
+ * 不依赖真机即可断言的纯逻辑（[NotificationAction] 的点击回调只能由平台事件驱动）。
+ */
+internal class EntityNameFqnAction(val fqn: String, val titleKey: String, val run: () -> Unit)
+
+/**
+ * T-EntityNameAmbiguityQuickFix P2：歧义通知的动作清单——每个候选一枚「改用完整类名」。
+ *
+ * **定位不到 HQL 字面量时返回空清单**（[target] == null）：插件不知道要改哪段文本，就不能给一个
+ * 「点了什么都不发生」的按钮；此时通知保持既有纯文案（用户仍可按文案指引手改）。
+ * 候选按 FQN 排序后去重，保证动作顺序稳定（与 `Resolution.candidates` 的排序口径一致）。
+ */
+internal fun entityNameFqnActions(
+    candidateFqns: List<String?>,
+    target: HqlEntityNameRewrite.LiteralTarget?,
+    rewrite: (HqlEntityNameRewrite.LiteralTarget, String) -> Unit,
+): List<EntityNameFqnAction> {
+    if (target == null) return emptyList()
+    return candidateFqns.filterNotNull().distinct().sorted().map { fqn ->
+        EntityNameFqnAction(fqn, ENTITY_NAME_FQN_ACTION_KEY) { rewrite(target, fqn) }
+    }
+}
+
+/** 「改用完整类名」动作文案 key（`{0}` ＝该候选的 FQN）。 */
+private const val ENTITY_NAME_FQN_ACTION_KEY = "preview.entityNameAmbiguity.actionUseFqn"

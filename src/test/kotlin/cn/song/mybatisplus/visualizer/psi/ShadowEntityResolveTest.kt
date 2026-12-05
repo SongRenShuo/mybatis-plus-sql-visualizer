@@ -306,6 +306,61 @@ class ShadowEntityResolveTest : HeavyPlatformTestCase() {
         assertFalse(result.sql, result.sql.contains("unknown_table"))
     }
 
+    /**
+     * T-EntityNameAmbiguityQuickFix P3：**拓宽准入**——与宿主模块毫无依赖关系的模块，其同名实体不得被
+     * 端成候选。
+     *
+     * 真机形态（20261205）：宿主在 `mybatis-plus-kotlin-demo`，两个候选分别来自
+     * `code-naming-embedded-demo` / `jpa-jar-model-lib`，三者**互不依赖**。修复前 W3 把两个陌生人双双
+     * 端上来并提示「有 2 个候选」，用户只能猜；修复后维持「未解析」——降级不变，但**不再误导**。
+     */
+    fun testUnrelatedModulesAreNotWidenedIntoAmbiguity() {
+        val lib = createModule("shadow-lib-module")
+        writeProject(
+            lib, "com.acme", "CommonDao",
+            """
+            import java.util.List;
+            import java.util.Collections;
+            public class CommonDao {
+                public List<?> findByQuery(String hql, String[] paramNames, Object[] values) {
+                    return Collections.emptyList();
+                }
+                public List<?> beAllocateSuccess() {
+                    String hql = "FROM WmsTask task WHERE task.status = :status";
+                    return this.findByQuery(hql, new String[]{"status"}, new Object[]{"OP"});
+                }
+            }
+            """.trimIndent(),
+        )
+        projectEntity(myModule, "com.acme.a", "wms_task_a")
+        val stranger = createModule("shadow-stranger")
+        projectEntity(stranger, "com.acme.b", "wms_task_b")
+        // 有意不建任何依赖关系：宿主 lib 与两个候选模块互不可见
+        ready()
+
+        val notices = mutableListOf<List<String>>()
+        EntityClassResolver.ambiguitySinkForTest = { _, _, _, candidates -> notices += candidates }
+
+        val daoClass = com.intellij.psi.JavaPsiFacade.getInstance(project)
+            .findClass("com.acme.CommonDao", GlobalSearchScope.allScope(project))!!
+        val method = daoClass.findMethodsByName("beAllocateSuccess", false).single()
+
+        val resolution = EntityClassResolver.resolveByName(project, "WmsTask", method)
+        assertNull("无关候选不得被采用", resolution.psiClass)
+        assertTrue(
+            "无关模块候选不得再端给用户（实际 ${resolution.candidates.map { it.qualifiedName }}）",
+            resolution.candidates.isEmpty(),
+        )
+        assertFalse("零候选是「未解析」，不是「歧义」", resolution.ambiguous)
+        assertTrue("无关候选不得触发歧义提示（实际 $notices）", notices.isEmpty())
+
+        val call = method.body!!
+            .let { PsiTreeUtil.collectElementsOfType(it, PsiMethodCallExpression::class.java) }
+            .single { it.methodExpression.referenceName == "findByQuery" }
+        val result = SqlPreviewService(project).previewCustomDaoHql(call)!!
+        assertTrue("仍按未解析降级：${result.sql}", result.sql.contains("unknown_table"))
+    }
+
     /** 拓宽只认**唯一**命中：下游两个模块各有一个同名实体时仍 fail closed（不猜）。 */
     fun testDownstreamWideningStaysFailClosedWhenNotUnique() {
         val lib = createModule("shadow-lib-module")

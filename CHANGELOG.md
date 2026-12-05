@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名替换成 FQN，再预览即出真表名。
+
+### Changed
+
+- **W3 零候选拓宽准入收紧**：候选须与宿主模块存在任一向依赖关系，无关模块的同名实体不再被列为候选。
+
 ### Fixed
 
 - **Kotlin DAO HQL 预览图标点击弹「未找到 SQL 源」（T-KotlinGutterLocateMisuse）**：navigate 误用只吃 leaf 的 `locate` 取 `KtCallExpression` 信息恒为 null；改走 `locateCall`。

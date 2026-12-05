@@ -2048,6 +2048,15 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：`grep -c '<handler 类名>.navigate' idea.log` 读到 0 就宣布「未被调用 / 指针失效」，再顺着这个结论去改 marker 构造——本次照此连做两轮方案、连派两个子智能体（均 Generation stopped），白耗约 30 分钟；同期另一条同族误判是把调试堆栈里的 `at ...navigate$lambda$1` 当成 `navigate` 真被调用。
 **Seen 1×（2026-12-05）**——与 L140/L141/L142 同族：都是「判据选错，读数骗人」；本条特殊在**读数为 0 也有信息量假象**（没日志的代码 grep 恒 0）。
 
+### L148 `GlobalSearchScope.allScope` 不认识模块依赖关系，零候选拓宽会把毫无依赖关系的模块里的同名类端上来当候选
+
+**执行者**：人工评审（任何用宽度 scope 兜底查类的路径——`allScope` / `ProjectFileIndex` 全量遍历——采用结果前必须再判一次「与宿主有无 classpath 关系」）
+**证据**：2026-12-05 真机 `2026.12.5-beta.4`，T-EntityNameAmbiguityQuickFix：`EntityClassResolver` 的 W3「零候选拓宽」（`:113-146`）在宿主模块 `mybatis-plus-kotlin-demo` 内 0 命中后放宽到 `allScope`，把 `code-naming-embedded-demo` 与 `jpa-jar-model-lib` 两个模块的同名 `WmsInventory` 一起端上来 ⇒ 判歧义 ⇒ SQL 降级 `FROM unknown_table w`。而宿主模块的 `pom.xml` **不依赖这两个模块**，二者与运行期 classpath 毫无关系——它们不是「看不见的正确答案」，是同名巧合。真机诊断行：`entity-ambiguity[0] ... module=code-naming-embedded-demo` / `[1] ... module=jpa-jar-model-lib`。修复＝拓宽准入加 `isDependencyRelated`（宿主→候选 或 候选→宿主任一方向，复用 `preferDependentModule` 的 `depsCache` 写法）；无关者不采用，关系不明（宿主模块不可知 / 候选模块不可知）一律不收（收缩方向安全）。三读数：正向 `ShadowEntityResolveTest` 8 tests / 0 failures；反向把准入改成恒放行 ⇒ **1 red**（`testUnrelatedModulesAreNotWidenedIntoAmbiguity`）；还原复绿 + 五类回归全绿。
+**正例**：宽度 scope 的命中只能当**线索**，采用前按「宿主模块 ↔ 候选模块是否互为依赖」再筛一遍；W3 的原始正例天然满足——「宿主在 lib、影子实体在下游 demo」必存在 demo→lib 的反向依赖。
+**反例**：只看 `allScope` 命中数就判歧义。`allScope` 只是「项目里所有类」，不含任何 classpath 语义；把它当可见性用，会把「这个类根本没被依赖」包装成「有两个候选，你选一个」——诱导用户猜，而插件带执行入口，猜错即静默打错表。
+**Seen 1×（2026-12-05）**——与 L147 同一单的不同层：L147 是「拿到 call 后用错入口」，本条是「拿到候选后没验关系」；共同点是**上游给的集合不能直接当结论用**。
+
+
 ### L147 `CustomDaoHqlKotlinLocator.locate(anchor)` 与 `locateCall(call)` 入参语义不同，勿混用：`locate` 面向方法名 leaf，传 `KtCallExpression` 恒返回 null
 
 **执行者**：人工评审（任何调用 `CustomDaoHqlKotlinLocator` 的新入口，先看手上是**锚点 leaf** 还是**调用表达式**；`locate` 只接 leaf，`locateCall` 只接 `KtCallExpression`）
