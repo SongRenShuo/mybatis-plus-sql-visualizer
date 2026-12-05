@@ -56,6 +56,21 @@ final class WsSenderLoop implements Runnable {
     /** 握手读超时（毫秒）：插件连上后应立即发升级请求，给 5s 防半开连接。 */
     private static final int HANDSHAKE_TIMEOUT_MS = 5_000;
 
+    /**
+     * 端口顺延窗口：从请求的 {@code port} 起最多试这么多个端口。
+     *
+     * <p><b>为什么需要</b>：OpenIDEA 插件只有 WebSocket 客户端，端口只能由 agent 监听；而 manifest 的
+     * {@code javaAgents.args} 是静态串，装不下运行期协商的端口。默认端口被别的进程占住时（现场是
+     * {@code motty.exe} 占 17890），旧行为是一行 stderr 后永久放弃，插件面板只剩「未连接，走日志回落」。
+     * 顺延到邻居端口即可让两端自己对齐。
+     *
+     * <p><b>契约</b>：本常量与 OpenIDEA 插件仓 {@code src/capture/bridge.rs} 的 {@code PORT_SPAN} 必须同值
+     * （那边按同一窗口逐端口探测/拨号）；改一侧必须同时改另一侧，否则窗口错位、顺延失效。
+     * 包可见而非 private：跨仓常量契约由 {@code WsSenderLoopPortWindowTest} 直接断言值本身
+     * （行为用例只能证明「窗口 ≥ 10」或「窗口被走完」，钉不住确切宽度）。
+     */
+    static final int PORT_WINDOW = 10;
+
     /** 连续 accept 失败的最短退避（毫秒），防止监听套接字异常时忙轮询。 */
     private static final long ACCEPT_BACKOFF_MS = 200L;
 
@@ -70,8 +85,16 @@ final class WsSenderLoop implements Runnable {
 
     private final int serverPort;
 
+    /** 实际绑定到的端口；未绑定时为 -1（{@link #boundPort()} 可读）。 */
+    private volatile int boundPort = -1;
+
     WsSenderLoop(int serverPort) {
         this.serverPort = serverPort;
+    }
+
+    /** 实际绑定的端口；未绑定为 -1（诊断/测试可读）。 */
+    int boundPort() {
+        return boundPort;
     }
 
     /** 超限被丢弃的帧数（T4-3 背压观测口）。 */
@@ -83,14 +106,15 @@ final class WsSenderLoop implements Runnable {
     public void run() {
         ServerSocket server = null;
         try {
-            server = new ServerSocket();
-            server.setReuseAddress(true);
             // 显式 IPv4 loopback：插件侧契约只允许 ws://127.0.0.1，双栈机器上
             // InetAddress.getLoopbackAddress() 可能落到 ::1，导致插件连不上。
-            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), serverPort));
+            // T-PortWindow：默认端口被占时在窗口内顺延，而不是直接放弃监听。
+            server = bindInWindow();
         } catch (Throwable t) {
-            System.err.println("[SqlVisAgent] WsSenderLoop: 无法监听 loopback 端口 " + serverPort
-                    + "，WebSocket 捕获不可用（传输开关回落到 TCP 需重启目标应用）：" + t);
+            System.err.println("[SqlVisAgent] WsSenderLoop: 无法监听 loopback 端口 "
+                    + serverPort + "-" + Math.min(65_535, serverPort + PORT_WINDOW - 1)
+                    + "（整个窗口都被占用），WebSocket 捕获不可用"
+                    + "（传输开关回落到 TCP 需重启目标应用）：" + t);
             closeQuietly(server);
             return;
         }
@@ -123,6 +147,51 @@ final class WsSenderLoop implements Runnable {
         } finally {
             closeQuietly(server);
         }
+    }
+
+    /**
+     * 在 {@code [serverPort, serverPort + PORT_WINDOW)} 里绑第一个空闲的 loopback 端口。
+     *
+     * <p>每个候选**新建一个 {@code ServerSocket}**：一次失败的 {@code bind} 之后复用同一个套接字对象
+     * 在部分 JDK/平台上会留下半死状态，宁可多分配一个对象也不要赌。
+     *
+     * <p>只有整窗失败才抛出最后一次的异常——调用方仍走原来那条「打印一行 + 放弃监听」的出口，
+     * 失败口径与顺延前一致（只是错误文案里多出窗口范围）。
+     *
+     * <p>绑定成功即回填 {@link #boundPort}（{@code volatile}，其它线程与测试可读）并通知
+     * {@link EventBus#noteTransportBound(int)}——{@code AgentMain} 用它把
+     * {@code sqlvis.agent.active} 标记的值改成真实端口。
+     */
+    private ServerSocket bindInWindow() throws IOException {
+        final InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        final int lastPort = Math.min(65_535, serverPort + PORT_WINDOW - 1);
+        Throwable lastFailure = null;
+        for (int candidate = serverPort; candidate <= lastPort; candidate++) {
+            ServerSocket server = null;
+            try {
+                server = new ServerSocket();
+                server.setReuseAddress(true);
+                server.bind(new InetSocketAddress(loopback, candidate));
+                boundPort = candidate;
+                if (candidate != serverPort) {
+                    // 一行，且只在真的顺延时打：应用日志里能对上插件面板说的端口。
+                    System.err.println("[SqlVisAgent] WsSenderLoop: 端口 " + serverPort
+                            + " 被占用，已顺延到 " + candidate
+                            + "（窗口 " + serverPort + "-" + lastPort
+                            + "；插件按同一窗口扫描）");
+                }
+                EventBus.noteTransportBound(candidate);
+                return server;
+            } catch (Throwable t) {
+                lastFailure = t;
+                closeQuietly(server);
+            }
+        }
+        // 主源集按 Java 8 字节码编译（--release 8），不能用 instanceof 模式匹配
+        if (lastFailure instanceof IOException) {
+            throw (IOException) lastFailure;
+        }
+        throw new IOException("no free port in " + serverPort + "-" + lastPort, lastFailure);
     }
 
     /** 读升级请求并回 101；非法请求回 400 并返回 false。 */

@@ -67,6 +67,38 @@ public final class EventBus {
     private static volatile boolean started = false;
     private static volatile int port = 0;
 
+    /**
+     * 传输层绑定完成后的回调（T-PortWindow；目前只有 ws 传输会回调，TCP 路径不调用——TCP 是
+     * agent 拨 IDE，没有「本端监听端口」这个概念）。
+     *
+     * <p>为什么需要：{@link #start(int)} 起的发送线程是异步的，绑定结果要晚一步才知道；而
+     * {@code AgentMain} 在调用 {@code start} 之后立刻写 {@code sqlvis.agent.active} 标记，那时
+     * 只可能写「请求端口」。ws 顺延后该值会与真实监听端口不符（标记说 17890、实际 17891），
+     * 于是由发送线程回填。
+     */
+    private static volatile java.util.function.IntConsumer boundListener;
+
+    /** 注册绑定完成回调（后注册覆盖先注册；仅诊断用途，不是事件总线语义的一部分）。 */
+    public static void onTransportBound(java.util.function.IntConsumer listener) {
+        boundListener = listener;
+    }
+
+    /**
+     * 由传输层在绑定成功后调用（{@link WsSenderLoop} 的 {@code bindInWindow()}）。
+     * 回调异常一律吞掉：诊断出口失败绝不影响采集。
+     */
+    static void noteTransportBound(int boundPort) {
+        final java.util.function.IntConsumer listener = boundListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.accept(boundPort);
+        } catch (Throwable ignore) {
+            // 回调失败不影响采集
+        }
+    }
+
     public static synchronized void start(int serverPort) {
         if (started) {
             return;

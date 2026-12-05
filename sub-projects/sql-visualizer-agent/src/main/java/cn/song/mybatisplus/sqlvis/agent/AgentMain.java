@@ -112,6 +112,10 @@ public final class AgentMain {
         CatchAllMatcher.afterInstall(inst, premain);
         EventBus.start(args.getPort());
         System.setProperty(ACTIVE_MARKER, "port=" + args.getPort());
+        // T-PortWindow：ws 传输时端口可能顺延（默认端口被别的进程占住），绑定完成后由发送线程
+        // 把标记值改成实际端口——IntelliJ 侧只判标记存在，值更正不改变「已装」判定，只是让
+        // 「agent 到底监听在哪」在进程内可读（排障时不必再翻 stderr 顺延行）。
+        EventBus.onTransportBound(boundPort -> System.setProperty(ACTIVE_MARKER, "port=" + boundPort));
         installed = true;
     }
 
