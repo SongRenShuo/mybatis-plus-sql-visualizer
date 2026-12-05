@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [2026.12.5-beta.3] - 2026-12-05
+
+> 范围＝`2026.12.5-beta.2` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 光标/右键预览自定义 DAO HQL 不再报未找到）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1330-T-KotlinDaoHqlShortcut-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+
 ### Fixed
 
 - **Kotlin 文件光标预览自定义 DAO HQL 报未找到（T-KotlinDaoHqlShortcut）**：beta.2 只修好 gutter 图标，光标/右键仍走 Java 定位器；现补纯文本兜底，`.kt` 调用行与 HQL 字符串上按快捷键均可出预览。
