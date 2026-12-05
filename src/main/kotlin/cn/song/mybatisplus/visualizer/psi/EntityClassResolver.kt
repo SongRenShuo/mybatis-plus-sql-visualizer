@@ -142,7 +142,12 @@ object EntityClassResolver {
             // 准入判定只做**收缩**（关系不明＝不采用），不引入任何方向的偏好——依赖方向对跨 FQN 的
             // 同短名**仍然不构成仲裁依据**（见 `:76-79` 的纪律：跨 FQN 同短名是 Hibernate 真重名冲突）。
             val depsCache = HashMap<Module, Set<Module>>()
-            val kept = matched.filter { clazz -> isDependencyRelated(project, module, clazz, depsCache) }
+            // qualified（HQL 里写了完整类名）**不过**依赖准入：用户已经点名要哪一个，不存在「同名歧义」，
+            // 也就不需要用 classpath 关系去证明它是谁。真机 20261205 踩到过：P2 把 HQL 改写成 FQN 之后，
+            // 拓宽命中恰好只剩那一个（wide=1），却被本判定当成「无关模块」丢弃 ⇒ 仍然 unknown_table，
+            // 等于一键修复白做。依赖准入只适用于**短名消歧**场景（qualified == false）。
+            val kept = if (qualified) matched
+            else matched.filter { clazz -> isDependencyRelated(project, module, clazz, depsCache) }
             if (kept.size != matched.size) {
                 LOG.info(
                     "entity-name-widening: host=${module?.name} entity=$entityName " +

@@ -347,6 +347,35 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
     }
 
     /**
+     * T-EntityNameAmbiguityQuickFix：**完整类名（FQN）形式的实体名同样要能认领出图标**。
+     *
+     * 真机 20261205 踩到：P2 把 HQL 从 `FROM WmsInventory w` 改写成
+     * `FROM cn.song.jarlib.entity.WmsInventory w` 之后，图标直接消失（gutter 变成 IDEA 的灯泡）。
+     * 原因是 `HQL_CONTENT_PATTERNS` 的裸 FROM 分支只认单个标识符（`[A-Z][a-zA-Z0-9_]*`），
+     * 点号限定的 FQN 不匹配；而该语句又没有 SELECT，`SELECT.*FROM` 也落空
+     * ⇒ `hqlContentMatches` false ⇒ `locate` 不认领。
+     *
+     * 这条与 P2 是配套的：改写能修好解析，但若改写把入口弄没了，等于白修。
+     */
+    fun testKotlin_完整类名形式的HQL也必须认领出图标() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun load(commonDao: CommonDao): List<Any> {
+                    return commonDao.findByQuery("FROM cn.song.jarlib.entity.WmsInventory w WHERE w.boxNo = :boxNo")
+                }
+            }
+            """,
+        )
+        val leaf = methodNameLeaves(file, "findByQuery").single()
+        assertEquals(
+            "FQN 形式的 HQL 必须恰 1 枚图标（否则改写后入口消失）",
+            1,
+            iconCount(leaf),
+        )
+    }
+
+    /**
      * T-KotlinGutterLocateMisuse：navigate 取 info **必须**走 `previewInfoFor` → `locateCall(KtCallExpression)`。
      *
      * 真机 beta.4 定案（探针读数）：点击分派与归一都正常

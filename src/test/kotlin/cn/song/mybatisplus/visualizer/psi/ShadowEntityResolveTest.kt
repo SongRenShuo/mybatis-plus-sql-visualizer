@@ -367,6 +367,54 @@ class ShadowEntityResolveTest : HeavyPlatformTestCase() {
         assertTrue("仍按未解析降级：${result.sql}", result.sql.contains("unknown_table"))
     }
 
+    /**
+     * T-EntityNameAmbiguityQuickFix：**FQN 精确命中不过模块依赖准入**。
+     *
+     * 真机 20261205 踩到：P2 把 HQL 从短名改写成完整类名后，拓宽命中恰好只剩那一个（`wide=1`），
+     * 却被 P3 的「与宿主模块有依赖关系」判定当成无关模块丢弃 ⇒ 仍然 `unknown_table`，一键修复白做。
+     *
+     * 语义上 P3 只该管**短名消歧**：用户写了 FQN 就是点名要哪一个，不存在同名歧义，
+     * 也就不需要用 classpath 关系去证明它是谁。
+     */
+    fun testFqnIsAdoptedEvenWhenModuleIsUnrelated() {
+        val lib = createModule("shadow-lib-module")
+        writeProject(
+            lib, "com.acme", "CommonDao",
+            """
+            import java.util.List;
+            import java.util.Collections;
+            public class CommonDao {
+                public List<?> findByQuery(String hql, String[] paramNames, Object[] values) {
+                    return Collections.emptyList();
+                }
+                public List<?> beAllocateSuccess() {
+                    String hql = "FROM com.acme.b.WmsTask task WHERE task.status = :status";
+                    return this.findByQuery(hql, new String[]{"status"}, new Object[]{"OP"});
+                }
+            }
+            """.trimIndent(),
+        )
+        // 唯一候选放在一个与宿主**毫无依赖关系**的模块里
+        val stranger = createModule("shadow-stranger")
+        projectEntity(stranger, "com.acme.b", "wms_task_b")
+        ready()
+
+        val daoClass = com.intellij.psi.JavaPsiFacade.getInstance(project)
+            .findClass("com.acme.CommonDao", GlobalSearchScope.allScope(project))!!
+        val method = daoClass.findMethodsByName("beAllocateSuccess", false).single()
+
+        val resolution = EntityClassResolver.resolveByName(project, "com.acme.b.WmsTask", method)
+        assertNotNull("FQN 精确命中必须被采用（不受模块依赖准入影响）", resolution.psiClass)
+        assertEquals("com.acme.b.WmsTask", resolution.psiClass!!.qualifiedName)
+
+        val call = method.body!!
+            .let { PsiTreeUtil.collectElementsOfType(it, PsiMethodCallExpression::class.java) }
+            .single { it.methodExpression.referenceName == "findByQuery" }
+        val result = SqlPreviewService(project).previewCustomDaoHql(call)!!
+        assertTrue("FQN 应采用后出真表名：${result.sql}", result.sql.contains("wms_task_b"))
+        assertFalse("不应再降级：${result.sql}", result.sql.contains("unknown_table"))
+    }
+
     /** 拓宽只认**唯一**命中：下游两个模块各有一个同名实体时仍 fail closed（不猜）。 */
     fun testDownstreamWideningStaysFailClosedWhenNotUnique() {
         val lib = createModule("shadow-lib-module")
