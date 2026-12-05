@@ -166,21 +166,6 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 **追加口径（2026-11-14）**：**新增守卫/扫描类测试文件，定向清单必须含 `GuardSelfTestCoverageMetaGuardTest` 本身**——文件名含 `Guard`/`SourceScanTest` 就落在元守卫的文件名闭包扫描面（放 `convention/` 外的 `ui/gutter/` 也一样），漏登 `GUARD_CLASSES` 只在跑元守卫或 CI 全量时红。T-GutterFirstOpenDelay F1（`d3eb65079`）新增 `ui/gutter/MapperXmlSlowResolveFailGuardTest` 未登记，本地定向（含合并态四套件复跑）全绿，CI fast(1) `磁盘上存在未登记的守卫类` 才抓到（run 43606177980）；补登 `be43c4bf6` 同款先例已二现。
 **Seen 4× (2026-10-25, 2026-10-26, 2026-11-07, 2026-11-14)**
 
-### L126 守卫的口径要以生产代码的实际契约为准，不能按「更严格更好」想象
-
-**执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l126）
-**证据**：T-TestGateGems（2026-10-24）W3 动作矩阵第一版断言「空上下文下 `isVisible == false`」，实测 3 个选中类动作本来就设计成**常驻可见、按上下文灰置**（`SelectedTableSqlTemplateAction.update` 只设 `isEnabled`）⇒ 假红；自证用例又因「共用同一 `AnActionEvent` + 复位写反」二次假红。改断 `isEnabled == false` 后转绿，摘掉 `isEnabled` 赋值反向恰红。
-**正例**：先读被守卫代码的 `update()`/绘制方法体确认契约，再定断言；自证用例每条用独立夹具（事件/对象），别复用可变状态。
-**反例**：「不可见比不可用更严格，所以断言可见性更保险」——严格不等于正确，契约不对就是假红。
-**Seen 1× (2026-10-24)**
-
-### L127 PowerShell 脚本必须存 UTF-8 BOM，否则 PS 5.1 按 ANSI 解码中文注释
-
-**执行者**：dev-support/check-lesson-ps1-bom.py
-**证据**：T-TestGateGems（2026-10-24）`gate-readout.ps1` 无 BOM 落盘，PS 5.1 解析报「Missing closing '}'」且行号指向 `switch` 行（真实原因是中文注释的字节被 ANSI 解码后引号错配）；仓内既有 `push-all.ps1`/`ci-verify.ps1` 均带 BOM。
-**正例**：新建 `.ps1` 一律带 BOM；另注意 Git Bash 直调 `powershell -File` 会吞退出码，核验退出码须 `-Command "& '...ps1' ...; exit $LASTEXITCODE"`。
-**Seen 1× (2026-10-24)**
-
 ### L14 判「搜不到」之前必须先跑对照查询，证明搜索接口本身是好的
 
 **执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l14）
@@ -1906,6 +1891,21 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 | 2026-10-24 | L3 改 State/守卫类必须跑 testFast 整桶（Seen 3×；当日证据 4bccd331 漏登→06fe3953 补登揭潜伏红灯） | 并入 `规范/编码与验收标准-规范.md` S3（建账时正文已在），账本活跃区改指针 |
 | 2026-11-09 | L25 changeNotes 新块机器判据（评分句只留最新块 3×、本版块禁全角标点 1×） | 评分句半边升级 `规范/编码与验收标准-规范.md` **S11**；全角标点半边留活跃区继续累计 |
 
+### L126 守卫的口径要以生产代码的实际契约为准，不能按「更严格更好」想象
+
+**执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l126）
+**证据**：T-TestGateGems（2026-10-24）W3 动作矩阵第一版断言「空上下文下 `isVisible == false`」，实测 3 个选中类动作本来就设计成**常驻可见、按上下文灰置**（`SelectedTableSqlTemplateAction.update` 只设 `isEnabled`）⇒ 假红；自证用例又因「共用同一 `AnActionEvent` + 复位写反」二次假红。改断 `isEnabled == false` 后转绿，摘掉 `isEnabled` 赋值反向恰红。
+**正例**：先读被守卫代码的 `update()`/绘制方法体确认契约，再定断言；自证用例每条用独立夹具（事件/对象），别复用可变状态。
+**反例**：「不可见比不可用更严格，所以断言可见性更保险」——严格不等于正确，契约不对就是假红。
+**Seen 1× (2026-10-24)**
+
+### L127 PowerShell 脚本必须存 UTF-8 BOM，否则 PS 5.1 按 ANSI 解码中文注释
+
+**执行者**：dev-support/check-lesson-ps1-bom.py
+**证据**：T-TestGateGems（2026-10-24）`gate-readout.ps1` 无 BOM 落盘，PS 5.1 解析报「Missing closing '}'」且行号指向 `switch` 行（真实原因是中文注释的字节被 ANSI 解码后引号错配）；仓内既有 `push-all.ps1`/`ci-verify.ps1` 均带 BOM。
+**正例**：新建 `.ps1` 一律带 BOM；另注意 Git Bash 直调 `powershell -File` 会吞退出码，核验退出码须 `-Command "& '...ps1' ...; exit $LASTEXITCODE"`。
+**Seen 1× (2026-10-24)**
+
 ### L128 多车道并行必须各用独立工作树；同树并行时共享文件只能有一个所有者
 
 **执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l128）
@@ -2048,6 +2048,14 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：`grep -c '<handler 类名>.navigate' idea.log` 读到 0 就宣布「未被调用 / 指针失效」，再顺着这个结论去改 marker 构造——本次照此连做两轮方案、连派两个子智能体（均 Generation stopped），白耗约 30 分钟；同期另一条同族误判是把调试堆栈里的 `at ...navigate$lambda$1` 当成 `navigate` 真被调用。
 **Seen 1×（2026-12-05）**——与 L140/L141/L142 同族：都是「判据选错，读数骗人」；本条特殊在**读数为 0 也有信息量假象**（没日志的代码 grep 恒 0）。
 
+### L147 `CustomDaoHqlKotlinLocator.locate(anchor)` 与 `locateCall(call)` 入参语义不同，勿混用：`locate` 面向方法名 leaf，传 `KtCallExpression` 恒返回 null
+
+**执行者**：人工评审（任何调用 `CustomDaoHqlKotlinLocator` 的新入口，先看手上是**锚点 leaf** 还是**调用表达式**；`locate` 只接 leaf，`locateCall` 只接 `KtCallExpression`）
+**证据**：2026-12-05 真机 IDEA 2026.3 / `2026.12.5-beta.4`，T-KotlinGutterLocateMisuse：`CustomDaoHqlKotlinGutterLineMarkerProvider.kt:75` 的 `navigate` 里写的是 `CustomDaoHqlKotlinLocator.locate(call)`，而 `call` 是归一后的 `KtCallExpression`。`locate`（`CustomDaoHqlKotlinLocator.kt:72`）的第一句就是 `callExpressionOf(anchor)`，后者（同文件 `:91`）要求 `anchor.parent is KtNameReferenceExpression` 且 `ref.parent as? KtCallExpression`、`call.calleeExpression === ref`；`dao.findByQuery(...)` 的树形是 `KtDotQualifiedExpression(receiver=KtNameReferenceExpression(dao), selector=KtCallExpression(callee=findByQuery))`，故 `KtCallExpression.parent` 是 `KtDotQualifiedExpression`，归一必然落空 ⇒ `locate` 返回 null ⇒ `navigate` 走 `showResult(project, null)` ⇒ 用户看到「未在关联处找到可预览的 SQL 源」。真机探针读数：`navigate hit: eltClass=LeafPsiElement valid=true text=findByQuery` / `detail: parentClass=KtNameReferenceExpression parentText=findByQuery callExprOf=KtCallExpression call=true locateCall=true` / `preview: info=false`——即**分派、形态归一、leaf 指针全部正常，只有最后取信息那一步用错入口**。修复＝改走 `locateCall(call)` 并抽成 companion `internal fun previewInfoFor(call: KtCallExpression)` 供 handler 与测试共用（`CustomDaoHqlKotlinGutterLineMarkerProvider.kt:110`）。三读数：正向 `CustomDaoHqlKotlinGutterLineMarkerProviderTest` **12 tests / 0 failures**；反向把 `previewInfoFor` 改回 `locate(call)` 恰 **1 red**（`testKotlin_navigate取info_previewInfoFor必须能从调用表达式取到HQL`，其余 11 条仍绿——证明该用例真接生产实现、没被同义重写旁路）；还原后 **12/0** 复绿，四类回归同轮全绿。
+**正例**：手上有 `KtCallExpression` 就用 `locateCall`（零归一、直接 `locateFromCall`）；手上是 gutter 回调的 leaf 才用 `locate`。反向验证要点：把**生产实现**改错、让门禁直接调用生产实现（`internal fun previewInfoFor`）必须恰红一条——若测试在自己的文件里内联一份 `locateCall`，handler 改错也照样绿。
+**反例**：`locate(call)`——名字像「定位这个 call」，实际入参语义是「方法名 leaf」，`KtCallExpression.parent` 不是 `KtNameReferenceExpression`，恒 null；且失败形态是**静默 null → 轻通知**，不打异常、不留红，看起来像「认领没命中」，很容易被误诊成点击链路没启动（本次第一诊断就是如此，见 L146）。
+**Seen 1×（2026-12-05）**——与 L145 同族：L145 是「形态没归一」，本条是「归一之后又把结果喂给了只吃 leaf 的入口」；两处都在 navigate 这一段，说明该段每个函数都要按入参语义逐个对齐。
+
 ### L148 `GlobalSearchScope.allScope` 不认识模块依赖关系，零候选拓宽会把毫无依赖关系的模块里的同名类端上来当候选
 
 **执行者**：人工评审（任何用宽度 scope 兜底查类的路径——`allScope` / `ProjectFileIndex` 全量遍历——采用结果前必须再判一次「与宿主有无 classpath 关系」）
@@ -2056,14 +2064,6 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：只看 `allScope` 命中数就判歧义。`allScope` 只是「项目里所有类」，不含任何 classpath 语义；把它当可见性用，会把「这个类根本没被依赖」包装成「有两个候选，你选一个」——诱导用户猜，而插件带执行入口，猜错即静默打错表。
 **Seen 1×（2026-12-05）**——与 L147 同一单的不同层：L147 是「拿到 call 后用错入口」，本条是「拿到候选后没验关系」；共同点是**上游给的集合不能直接当结论用**。
 
-
-### L147 `CustomDaoHqlKotlinLocator.locate(anchor)` 与 `locateCall(call)` 入参语义不同，勿混用：`locate` 面向方法名 leaf，传 `KtCallExpression` 恒返回 null
-
-**执行者**：人工评审（任何调用 `CustomDaoHqlKotlinLocator` 的新入口，先看手上是**锚点 leaf** 还是**调用表达式**；`locate` 只接 leaf，`locateCall` 只接 `KtCallExpression`）
-**证据**：2026-12-05 真机 IDEA 2026.3 / `2026.12.5-beta.4`，T-KotlinGutterLocateMisuse：`CustomDaoHqlKotlinGutterLineMarkerProvider.kt:75` 的 `navigate` 里写的是 `CustomDaoHqlKotlinLocator.locate(call)`，而 `call` 是归一后的 `KtCallExpression`。`locate`（`CustomDaoHqlKotlinLocator.kt:72`）的第一句就是 `callExpressionOf(anchor)`，后者（同文件 `:91`）要求 `anchor.parent is KtNameReferenceExpression` 且 `ref.parent as? KtCallExpression`、`call.calleeExpression === ref`；`dao.findByQuery(...)` 的树形是 `KtDotQualifiedExpression(receiver=KtNameReferenceExpression(dao), selector=KtCallExpression(callee=findByQuery))`，故 `KtCallExpression.parent` 是 `KtDotQualifiedExpression`，归一必然落空 ⇒ `locate` 返回 null ⇒ `navigate` 走 `showResult(project, null)` ⇒ 用户看到「未在关联处找到可预览的 SQL 源」。真机探针读数：`navigate hit: eltClass=LeafPsiElement valid=true text=findByQuery` / `detail: parentClass=KtNameReferenceExpression parentText=findByQuery callExprOf=KtCallExpression call=true locateCall=true` / `preview: info=false`——即**分派、形态归一、leaf 指针全部正常，只有最后取信息那一步用错入口**。修复＝改走 `locateCall(call)` 并抽成 companion `internal fun previewInfoFor(call: KtCallExpression)` 供 handler 与测试共用（`CustomDaoHqlKotlinGutterLineMarkerProvider.kt:110`）。三读数：正向 `CustomDaoHqlKotlinGutterLineMarkerProviderTest` **12 tests / 0 failures**；反向把 `previewInfoFor` 改回 `locate(call)` 恰 **1 red**（`testKotlin_navigate取info_previewInfoFor必须能从调用表达式取到HQL`，其余 11 条仍绿——证明该用例真接生产实现、没被同义重写旁路）；还原后 **12/0** 复绿，四类回归同轮全绿。
-**正例**：手上有 `KtCallExpression` 就用 `locateCall`（零归一、直接 `locateFromCall`）；手上是 gutter 回调的 leaf 才用 `locate`。反向验证要点：把**生产实现**改错、让门禁直接调用生产实现（`internal fun previewInfoFor`）必须恰红一条——若测试在自己的文件里内联一份 `locateCall`，handler 改错也照样绿。
-**反例**：`locate(call)`——名字像「定位这个 call」，实际入参语义是「方法名 leaf」，`KtCallExpression.parent` 不是 `KtNameReferenceExpression`，恒 null；且失败形态是**静默 null → 轻通知**，不打异常、不留红，看起来像「认领没命中」，很容易被误诊成点击链路没启动（本次第一诊断就是如此，见 L146）。
-**Seen 1×（2026-12-05）**——与 L145 同族：L145 是「形态没归一」，本条是「归一之后又把结果喂给了只吃 leaf 的入口」；两处都在 navigate 这一段，说明该段每个函数都要按入参语义逐个对齐。
 
 ### L149 有意留的守卫尾巴必须登记成「CI 能抓到的待办」：只在特定环境才真跑的守卫（文档站在场 / 真库在场）在 CI 上是绿跳，遗留项只在本机显形、长期无人收
 
