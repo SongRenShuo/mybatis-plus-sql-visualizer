@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.actions
 
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.psi.KtDaoHqlTextDetector
 import cn.song.mybatisplus.visualizer.psi.KtWrapperDetector
 import cn.song.mybatisplus.visualizer.psi.WrapperLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.CriteriaQueryLocator
@@ -415,6 +416,15 @@ class ConvertToSqlAction : AnAction() {
         // 2. 自定义 DAO HQL：commonDao.findByQuery(...) / findByQueryUniqueResult(...) 等
         if (CustomDaoHqlLocator.locate(element) != null) {
             SqlPreviewService.previewAsync(project, { service.previewCustomDaoHql(element) }) { result ->
+                SqlPreviewService.showResult(project, result, sourceLocation)
+            }
+            return true
+        }
+        // 3. Kotlin 文件自定义 DAO HQL（T-KotlinDaoHqlShortcut）：Java locator 只接 PsiMethodCallExpression，
+        //    KtCallExpression 进不去；纯文本兜底只按扩展名 + 源码文本认领，主 Action 零 Kotlin PSI 依赖。
+        val kotlinInfo = KtDaoHqlTextDetector.detectAt(element.containingFile, element.textOffset)
+        if (kotlinInfo != null) {
+            SqlPreviewService.previewAsync(project, { service.previewCustomDaoHqlInfo(kotlinInfo, element) }) { result ->
                 SqlPreviewService.showResult(project, result, sourceLocation)
             }
             return true

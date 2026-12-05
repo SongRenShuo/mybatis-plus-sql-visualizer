@@ -46,3 +46,39 @@
 - 反向（改回大写 `Kotlin`）：`BUILD FAILED in 50s`，**12 tests / 3 failed**；主门禁报两条 `language=Kotlin，期望 kotlin`，特化断言与新反向判据各红一例。
 - 还原复绿：`BUILD SUCCESSFUL in 42s`，**12 tests / 0 failures / 0 errors**。
 - tag 前源码判据三条：`check-change-notes --version 2026.12.5-beta.2 --self-test` PASS（正对照绿 + 9 条反向样本各恰红）；`check-changelog-entry-length --strict` 首轮 127 字红，压短后 **116 字 / 超限 0 条 PASS**；`check-lessons-ids` PASS（143 条 / 最大 L143 / 重号 0 / 跳号无）。版本号未改。
+
+---
+
+## 七、同族续篇：入口覆盖不全——beta.2 只修了 gutter，光标入口仍是 Java 定位器（2026-12-05）
+
+- 关联：`docs/开发计划/20261205-1330-T-KotlinDaoHqlShortcut-光标入口补Kotlin自定义DAO-HQL支持-开发计划.md`；`docs/LESSONS.md` L144；版本 `2026.12.5-beta.2`
+- 一句话结论：**同一能力的多个入口（gutter / 光标 / MCP）必须各自对齐语言与 PSI 承载；修好一个入口不等于全修。**
+
+### 7.1 真机读数（缺口实证）
+
+| 入口 | beta.2 真机表现 | PSI 承载 |
+|---|---|---|
+| gutter 图标 | `CustomDaoHqlPreviewFixture.kt:29/35` 紫色图标已正常 | `KtCallExpression`（`CustomDaoHqlKotlinLocator`，只在 `kotlin-optional.xml` 门控下加载） |
+| 光标 / 右键 | 同一行 Alt+Shift+Ctrl+C 仍报「未在光标处找到可预览的 SQL 源」 | `ConvertToSqlAction.tryHqlFallback:407-428` 只调 Java 版 `CustomDaoHqlLocator.locate(PsiMethodCallExpression)` |
+
+两格用不同的定位器，beta.2 只动了 gutter 那格的注册语言 ID，光标这格连 Kotlin PSI 都没看过——「Kotlin 自定义 DAO HQL 已修好」的说法只对了一半。
+
+### 7.2 修法：守加载边界的纯文本兜底
+
+主 `plugin.xml`（:606）无条件加载 `ConvertToSqlAction`，Java-only 环境也在；直接 import `CustomDaoHqlKotlinLocator` 或 `org.jetbrains.kotlin.psi.*` 会 `NoClassDefFoundError`。照 `KtWrapperDetector` 的安全模式新增 `psi/KtDaoHqlTextDetector`：扩展名门 `kt`/`kts` → 光标所在行及邻近 ±1 行源码文本 → 复用 `CustomDaoHqlLocator` 的名字/HQL 文本判据 → 最小 `CustomDaoHqlInfo`（`method=null`、`paramSource=NONE`）→ 既有 `previewCustomDaoHqlInfo` 渲染。gutter 的 PSI 版能力保持不动，两边共用同一套判据与渲染出口。
+
+### 7.3 防复发
+
+| 规则 | 落点 |
+|---|---|
+| 报障先列「入口 × 语言」覆盖表，逐格取证，禁止按能力名结案 | L144 + 开发计划 §一 |
+| 无条件加载类只能引纯文本兜底；Kotlin PSI 只在可选描述文件门控下用 | 测试守卫「主 Action 零 Kotlin PSI / 零 Kotlin 专用 locator 引用」 |
+| 每条入口都要有自己的正例、反例与接线守卫，不能用另一条入口的绿代替 | `ConvertToSqlActionKotlinDaoHqlTest` 6 例 |
+| 反向验证必须让本入口正例红，不能只测共享内核 | 认领判据恒 false → 恰红 2 例（见下） |
+
+### 7.4 读数
+
+- 正向：`BUILD SUCCESSFUL in 2m 53s`，`ConvertToSqlActionKotlinDaoHqlTest` **6 tests / 0 failures / 0 errors**。
+- 反向（光标侧认领判据加 `|| true` 恒 false）：`BUILD FAILED in 58s`，**6 tests / 2 failures**，两个 Kotlin 正例恰红、反例与守卫仍绿。
+- 还原复绿 + gutter 回归：`BUILD SUCCESSFUL in 55s`，同轮 **18 tests / 0 failures / 0 errors**（定向 6 + gutter provider 7 + 注册门 5）。
+- 版本号未改；tag / push / 发行物料均未动。

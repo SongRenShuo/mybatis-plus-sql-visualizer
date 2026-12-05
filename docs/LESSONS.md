@@ -2023,3 +2023,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：注册门期望值抄宿主插件口径的小写 `kotlin`；再配一条「同一真实文件按大写 `Kotlin` 核对必须恰报 1 条」的可证伪反例（`LineMarkerRegistrationCensus.problems`），让「门禁用错字面量自对账」和「内核退化成大小写不敏感」两种复发都必红。
 **反例**：`language="Kotlin"`（大写 K）＋门禁也写 `expected="Kotlin"` → 真机零图标而 CI 全绿；或把内核改成 `equalsIgnoreCase` 来「兼容」两种写法——真机只认小写，放宽判据等于把缺陷合法化。
 **Seen 1×（2026-12-05）**——与 T-LineMarkerRegistrationGuard 的「裸测空绿」同族：那次缺的是注册门禁，这次是门禁本身期望值选错；两层叠加才让 P0 穿过全量门禁。
+
+### L144 同一能力的多个入口（gutter / 光标）必须各自对齐语言与 PSI 承载，修一个不等于全修
+
+**执行者**：人工评审（任何「某语言没有预览」的报障，先按「入口 × 语言」逐格列表取证，再动手；只凭「该能力已修过」结案属误判）
+**证据**：2026-12-05 真机 IDEA 2026.3 / `2026.12.5-beta.2`：`CustomDaoHqlPreviewFixture.kt` 的 `commonDao.findByQuery("FROM KOrder …")` **gutter 图标已正常**（beta.2 把 `kotlin-optional.xml` 的 `language` 改成小写 `kotlin` 后 `CustomDaoHqlKotlinGutterLineMarkerProvider` 才被回调），但同一行按 Alt+Shift+Ctrl+C / 右键 Convert To SQL 仍报「未在光标处找到可预览的 SQL 源」。根因：光标入口 `ConvertToSqlAction.tryHqlFallback:407-428` 的自定义 DAO HQL 分支只调 **Java** 版 `CustomDaoHqlLocator.locate(PsiMethodCallExpression)`，Kotlin 的 `KtCallExpression` 永远进不去；gutter 侧却走 Kotlin PSI 版 `CustomDaoHqlKotlinLocator`。两条入口的语言/PSI 承载从未对齐，修 gutter 那一格不会自动照亮光标这一格。修复后定向 **6 tests / 0 failures**；把光标侧认领判据改成恒 false → **6 tests / 2 failures**（两个 Kotlin 正例恰红、反例与守卫仍绿）；还原复绿，beta.2 两个 gutter 测试类 **12/0** 零回归。
+**正例**：报障进来先列「入口（gutter / 光标 / MCP / 右键）× 语言（Java / Kotlin）」覆盖表逐格取证；光标侧补纯文本兜底 `KtDaoHqlTextDetector`（只按扩展名 + 源码文本，零 Kotlin PSI），在主 Action 无条件加载的红线下守好加载边界，并为每条入口各配正例、反例与接线守卫。
+**反例**：拿「beta.2 已修 Kotlin 自定义 DAO HQL」当全量结案证据——真机图标亮了就声称光标也好了；或为省事在主 `plugin.xml` 加载的类里直接 import `CustomDaoHqlKotlinLocator` / `org.jetbrains.kotlin.psi.*`，Kotlin 插件缺席时 `NoClassDefFoundError`。
+**Seen 1×（2026-12-05）**——与 L143 同族：L143 是「注册门禁用错字面量自对账」，本条是「同一能力只修了一个入口」；两者都属「证据面偏窄 ⇒ 真机半可用而 CI 全绿」。
