@@ -150,3 +150,36 @@ tests=12 skipped=0 failures=0 errors=0
   （`7e636a5fe`），本次未推镜像（待用户定夺）。
 - `LESSONS.md` 末尾既有 `L145 → L146 → L148 → L147` 的乱序是上一轮锚点插入留下的，门禁
   `check-lessons-ids.py` 只查重号/跳号/引用悬空、不查顺序，现状 PASS；本次不动既有条目。
+
+### 6.1 合入后首跑 CI 红：漏登记元守卫（2026-12-05 23:31 推送轮 `47536646631`）
+
+合入 master 推送后，推送轮 `fast (1)` 腿红（其余 7 腿绿）：
+
+```
+已登记守卫类里存在未逐条登记的 Boolean 判定函数（形态谓词脱离覆盖率约束……）：
+sql/verify/DialectDocTableGuardTest.kt:133 isVersionTiered(): Boolean
+```
+
+**成因**：本仓有元守卫 `GuardSelfTestCoverageMetaGuardTest`，守卫测试类里每个类级 `Boolean` 返回函数
+都必须在它的登记表里逐条登记（判据 7）。本次新增的 `isVersionTiered(): Boolean` 没登记。
+**为什么本机没抓到**：§4 的验证只点名跑了 `DialectDocTableGuardTest` 与 `sql.*`，没跑「盯守卫类的
+那个测试」——改了守卫类却没跑元守卫，是验证盲区。
+
+**修复**：`GuardSelfTestCoverageMetaGuardTest.kt` 的 `DialectDocTableGuardTest` 登记项追加
+`DecisionFn("isVersionTiered", FnKind.HELPER, …, via = listOf("classifyPagination"))`——如实登记为
+「被 `classifyPagination` 转发调用的谓词」（`via` 是机器可校验的指称物：元守卫会校验被引用函数存在、
+函数体真的引用本函数）。`note` 里的自证语料清单同步补上新增三条。
+返回 `String` 的 `oracleImplementationFamily` / `oracleTieringSummary` 不是集合/Boolean 形态，不在元守卫约束内。
+
+**修复后读数**：`GuardSelfTestCoverageMetaGuardTest` 8/0/0、`DialectDocTableGuardTest` 12/0/0、
+`CiWorkflowCoverageGuardTest` 3/0/0。教训 L151。
+
+### 6.2 修复后全桶回归（CI `fast` 腿的完整等价物）
+
+```
+./gradlew testFast --no-daemon -PgifRecord=false      # 带 MPV_DOCS_ROOT
+testFast FULL: tests=5569 fail=0 err=0 skip=8 classes=494   BUILD SUCCESSFUL in 5m 24s
+```
+
+`skip=8` 与 CI 日志里的 `8 skipped` 同口径（既有的条件绿跳用例）；本机文档站在场，文档守卫 12 例真跑，
+覆盖面大于 CI。

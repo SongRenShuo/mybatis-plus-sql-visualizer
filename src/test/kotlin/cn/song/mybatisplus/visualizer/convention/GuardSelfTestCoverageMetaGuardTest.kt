@@ -1073,11 +1073,23 @@ class GuardSelfTestCoverageMetaGuardTest {
                     DecisionFn("docTableViolations", FnKind.VIOLATIONS),
                     DecisionFn("classifyPagination", FnKind.SITES),
                     DecisionFn("classifyUpsert", FnKind.SITES),
+                    // T-DialectDocGuardTiering：分档写法谓词，只被 classifyPagination 转发调用（判定面仍是
+                    // classifyPagination）；自证语料 `漂移自证_Oracle分档写法归分档族且与实现一致` /
+                    // `漂移自证_分档判定不给无措辞的混写放行` 经该转发边到达。返回 String 的
+                    // oracleImplementationFamily / oracleTieringSummary 不是集合/Boolean 形态，不在本表约束内。
+                    DecisionFn(
+                        "isVersionTiered",
+                        FnKind.HELPER,
+                        "分档写法谓词（ROWNUM 与 FETCH 同在且带分档措辞），判定内核 classifyPagination 的输入；自证经该转发边到达",
+                        via = listOf("classifyPagination"),
+                    ),
                 ),
                 "文档站方言表 ↔ Dialect 实现的族一致性守卫（T-DialectDocDrift，2026-10-26 三处已上线错误倒查所得）；" +
                     "两个 classify 是族归类器（文档与实现共用同一实现，族判定的唯一事实源），docTableViolations 是比对内核；" +
                     "自证语料：`漂移自证_分页族归错被抓` / `漂移自证_ROWNUM写法被抓` / `漂移自证_漏方言被抓` / " +
-                    "`漂移自证_upsert族归错被抓`（后者同时覆盖两个 classify 的归类灵敏度）。" +
+                    "`漂移自证_upsert族归错被抓`（后者同时覆盖两个 classify 的归类灵敏度）；" +
+                    "T-DialectDocGuardTiering 追加 `漂移自证_Oracle分档写法归分档族且与实现一致` / " +
+                    "`漂移自证_Oracle只写OFFSET_FETCH未分档被抓` / `漂移自证_分档判定不给无措辞的混写放行`。" +
                     "文档站不在场时四个文档表用例显式绿跳（外部贡献者只 clone 插件仓），但表格在场却解析不出内容必红。",
             ),
             GuardEntry(
