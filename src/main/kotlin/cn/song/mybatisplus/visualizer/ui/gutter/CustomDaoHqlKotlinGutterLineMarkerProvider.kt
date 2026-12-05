@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlInfo
 import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlKotlinLocator
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
@@ -80,7 +81,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProvider : LineMarkerProvider {
             }
             val service = project.getService(SqlPreviewService::class.java)
             SqlPreviewService.previewAsync(project, {
-                val info = CustomDaoHqlKotlinLocator.locate(call)
+                val info = previewInfoFor(call)
                 if (info == null) null else service.previewCustomDaoHqlInfo(info, call)
             }) { result ->
                 SqlPreviewService.showResult(project, result)
@@ -91,6 +92,23 @@ class CustomDaoHqlKotlinGutterLineMarkerProvider : LineMarkerProvider {
     companion object {
         private val CUSTOM_DAO_HQL_KOTLIN_PREVIEW_ICON: Icon =
             IconLoader.getIcon("/icons/sqlGutter.svg", CustomDaoHqlKotlinGutterLineMarkerProvider::class.java)
+
+        /**
+         * navigate 取预览信息——**必须走 [CustomDaoHqlKotlinLocator.locateCall]**（面向 `KtCallExpression`）。
+         *
+         * T-KotlinGutterLocateMisuse（真机 beta.4 定案）：此处曾误用 `CustomDaoHqlKotlinLocator.locate(call)`。
+         * `locate` 的入参语义是**锚点 leaf**（方法名标识符），内部第一句即 `callExpressionOf(anchor)`，
+         * 而 `KtCallExpression.parent` 是 `KtDotQualifiedExpression` 而非 `KtNameReferenceExpression`，
+         * 于是必然归一失败返回 null ⇒ navigate 走进 `showResult(project, null)`
+         * ⇒ 用户看到「未在关联处找到可预览的 SQL 源」，而点击分派、归一、handler 调用**全程正常**。
+         * 真机探针读数：`detail: parentClass=KtNameReferenceExpression call=true locateCall=true`
+         * 紧接 `preview: info=false`。
+         *
+         * 独立成函数是为了让门禁用例**直接调用生产实现**，反向验证才能生效
+         * （若只用测试内联 `locateCall`，handler 改错时测试依然绿）。
+         */
+        internal fun previewInfoFor(call: KtCallExpression): CustomDaoHqlInfo? =
+            CustomDaoHqlKotlinLocator.locateCall(call)
 
         /**
          * navigate 锚点形态归一（T-KotlinGutterIconClick，供 handler 与测试共用）。

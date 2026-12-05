@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Kotlin DAO HQL 预览图标点击弹「未找到 SQL 源」（T-KotlinGutterLocateMisuse）**：navigate 误用只吃 leaf 的 `locate` 取 `KtCallExpression` 信息恒为 null；改走 `locateCall`。
+
 ## [2026.12.5-beta.4] - 2026-12-05
 
 > 范围＝`2026.12.5-beta.3` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 预览图标点击无反应）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1455-T-KotlinGutterIconClick-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。

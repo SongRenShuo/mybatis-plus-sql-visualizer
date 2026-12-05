@@ -271,4 +271,120 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
             file.collectDescendantsOfType<KtLambdaExpression>().isNotEmpty(),
         )
     }
+
+    /**
+     * T-KotlinGutterPointerInvalid：钉住平台 `NavigateAction.actionPerformed` 调 handler 的**全部前置条件**。
+     *
+     * 平台源码（243 `com/intellij/codeInsight/daemon/NavigateAction.java`）：
+     * ```
+     * if (myInfo.getNavigationHandler() != null) {
+     *   T element = myInfo.getElement();
+     *   if (element == null || !element.isValid()) return;   // ← 任一不成立就静默 return
+     *   myInfo.getNavigationHandler().navigate(mouseEvent, element);
+     * }
+     * ```
+     * 以及 `LineMarkerInfo.getClickAction()` 在构造时 `navHandler != null` 才会 new 出 `NavigateAction`。
+     *
+     * 本用例把这三项（handler 非 null / clickAction 非 null / element 有效）一次性断言死：
+     * 任意一项退化，「图标能画、点击无反应」就会重现，且平台零日志零异常。
+     */
+    fun testKotlin_点击前置条件_handler与clickAction与有效锚点三者齐备() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun load(commonDao: CommonDao): List<Any> {
+                    return commonDao.findByQuery("FROM WmsInventory w WHERE w.boxNo = :boxNo")
+                }
+            }
+            """,
+        )
+        val leaf = methodNameLeaves(file, "findByQuery").single()
+        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf)
+        assertNotNull("前置：该 leaf 必须被认领出图标", marker)
+
+        // 条件 1：navHandler 非 null（否则 myNavigateAction 压根不会被创建）
+        assertNotNull("LineMarkerInfo.navigationHandler 必须非 null", marker!!.navigationHandler)
+
+        // 条件 2：clickAction 非 null（GutterIconRenderer.getClickAction 返回 myInfo.myNavigateAction）
+        val renderer = marker.createGutterRenderer()
+        assertNotNull("createGutterRenderer 必须非 null", renderer)
+        assertNotNull(
+            "GutterIconRenderer.clickAction 必须非 null，否则平台点击找不到可执行动作",
+            renderer!!.clickAction,
+        )
+
+        // 条件 3：getElement() 非 null 且 isValid（NavigateAction 的第二道门）
+        val element = marker.element
+        assertNotNull("LineMarkerInfo.element 必须能解析出 PSI", element)
+        assertTrue("LineMarkerInfo.element 必须 isValid", element!!.isValid)
+    }
+
+    /**
+     * 对照：同一 `findByQuery` leaf 上，`SqlGutterLineMarkerProvider`（Wrapper 链，注册在 kotlin 上）
+     * 不得抢在本 provider 之前产出图标——否则用户点的是它的图标，handler 天然不是我们的。
+     *
+     * 这条是「真机图标归属」的门禁：同类图标共存时，谁认领谁负责点击。
+     */
+    fun testKotlin_同锚点图标归属_本provider认领且Wrapper链不认领() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun load(commonDao: CommonDao): List<Any> {
+                    return commonDao.findByQuery("FROM WmsInventory w WHERE w.boxNo = :boxNo")
+                }
+            }
+            """,
+        )
+        val leaf = methodNameLeaves(file, "findByQuery").single()
+        assertNotNull(
+            "CustomDaoHql Kotlin provider 必须认领该 leaf",
+            CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf),
+        )
+        assertNull(
+            "SqlGutter(Wrapter 链) provider 不得在同一 leaf 也产出图标（否则图标归属混淆）",
+            SqlGutterLineMarkerProvider().getLineMarkerInfo(leaf),
+        )
+    }
+
+    /**
+     * T-KotlinGutterLocateMisuse：navigate 取 info **必须**走 `previewInfoFor` → `locateCall(KtCallExpression)`。
+     *
+     * 真机 beta.4 定案（探针读数）：点击分派与归一都正常
+     * （`detail: parentClass=KtNameReferenceExpression call=true locateCall=true`），
+     * 但紧接着 `preview: info=false` ⇒ 弹「未在关联处找到可预览的 SQL 源」。
+     * 原因是 navigate 内误用了 `CustomDaoHqlKotlinLocator.locate(call)`——`locate` 的入参语义是**锚点 leaf**，
+     * 内部先 `callExpressionOf(anchor)`，而 `KtCallExpression.parent` 是 `KtDotQualifiedExpression`，
+     * 必然归一失败返回 null。
+     *
+     * 本用例**直接调用生产实现** `previewInfoFor`：若有人把它改回 `locate(call)`，此断言即红。
+     */
+    fun testKotlin_navigate取info_previewInfoFor必须能从调用表达式取到HQL() {
+        val file = ktFile(
+            """
+            class DaoQueryUse {
+                fun load(commonDao: CommonDao): List<Any> {
+                    return commonDao.findByQuery("FROM WmsInventory w WHERE w.boxNo = :boxNo")
+                }
+            }
+            """,
+        )
+        val leaf = methodNameLeaves(file, "findByQuery").single()
+        val call = CustomDaoHqlKotlinGutterLineMarkerProvider.callExpressionForNavigation(leaf)
+        assertNotNull("锚点归一应得到 KtCallExpression", call)
+
+        val info = CustomDaoHqlKotlinGutterLineMarkerProvider.previewInfoFor(call!!)
+        assertNotNull("previewInfoFor 必须取到 HQL（为 null 即真机「未找到 SQL 源」）", info)
+        assertEquals(
+            "取到的 HQL 必须与源码字面量一致",
+            "FROM WmsInventory w WHERE w.boxNo = :boxNo",
+            info!!.hql,
+        )
+
+        // 守护：locate() 面向 leaf 锚点，对 KtCallExpression 必然 null——钉死这个语义差异，
+        // 防止后来者把 previewInfoFor 又「简化」回 locate(call)。
+        assertNull(
+            "locate(KtCallExpression) 语义不适用（其入参须为方法名 leaf），必为 null",
+            CustomDaoHqlKotlinLocator.locate(call),
+        )
+    }
 }
