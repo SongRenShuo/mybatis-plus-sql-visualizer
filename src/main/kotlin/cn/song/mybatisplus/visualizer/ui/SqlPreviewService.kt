@@ -42,6 +42,7 @@ import cn.song.mybatisplus.visualizer.converter.jpa.PartTreeParser
 import cn.song.mybatisplus.visualizer.converter.jpa.QueryByExampleConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.SpecificationQueryConverter
 import cn.song.mybatisplus.visualizer.psi.jpa.CriteriaQueryLocator
+import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlInfo
 import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.DaoQueryKind
 import cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameExtractor
@@ -1306,6 +1307,23 @@ class SqlPreviewService(internal val project: Project) {
      */
     fun previewCustomDaoHql(anchor: PsiElement): PreviewResult? {
         val info = CustomDaoHqlLocator.locate(anchor) ?: return null
+        return previewCustomDaoHqlInfo(info, anchor)
+    }
+
+    /**
+     * 自定义 DAO HQL 预览——**已拿到 [CustomDaoHqlInfo] 的入口**（T-DemoPreviewAnchorGuard D3）。
+     *
+     * Kotlin 侧的认领入口是 `KtCallExpression`（[cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlKotlinLocator]），
+     * 进不了 Java 的 `PsiMethodCallExpression` 路径，所以由调用方（Kotlin gutter provider）自行产出
+     * `info` 再送到这里——转换/渲染/降级文案与 Java 链路**逐字同源**，不复制第二份实现。
+     *
+     * 本方法不碰认领判定：`info` 是既成事实。这样共享类 [SqlPreviewService] 无需引用任何 Kotlin PSI
+     * （Kotlin 类只在 `kotlin-optional.xml` 门控下加载，Java-only 环境不加载也不会 `NoClassDefFoundError`）。
+     *
+     * @param info   认领产物（[CustomDaoHqlInfo.method] 可空：Kotlin 承载时恒为 null，消费点用 [anchor] 兜底上下文）
+     * @param anchor 触发元素（用于实体/模块/方言的证据上下文；Java 路径为方法调用表达式）
+     */
+    fun previewCustomDaoHqlInfo(info: CustomDaoHqlInfo, anchor: PsiElement): PreviewResult? {
         if (info.kind == DaoQueryKind.QBC) {
             return placeholderPreview(
                 "-- QBC/DetachedCriteria 形态暂不支持静态解析（条件树运行时构建）",
