@@ -108,3 +108,18 @@ private val REGISTRATIONS = listOf(
 ## 六、变更记录
 
 - 2026-12-05 09:25 立项：测绘读数入账（21 类 / 22 条注册 / 19 条无门禁 / 约 271 例裸测）；三个次生问题（伪门禁、共用测试类覆盖 6 个无专属测试 provider、三种读法不统一）；方案定为表驱动集中门禁 + 自证语料 + 收敛 2 处 + 修伪门禁。
+- 2026-12-05 09:45 **实施完成**（`lane/lmregguard` `0f929241a` → 合流 `32eb7a5f5`）：
+  - 新增 `LineMarkerProviderRegistrationTest`（4 例：22 条注册零 violation / 表覆盖度对账 20+2 /
+    合成语料三错形态各 1 条 + 正确形态 0 条）；判定内核 `LineMarkerRegistrationCensus`
+    抽在同一文件（**类名与函数名都刻意避开 `Guard` 与 `*Violations/*Hits` 等元门禁扫描面**）。
+  - 表按 `implementationClass` 逐条回读两个 xml 核对；**计划里的行号已漂移**（实际 259…776），
+    表以类名为准。
+  - 收敛 `CustomDaoHqlKotlinGutterLineMarkerProviderTest` 与 `MapperPreviewProviderOrderGuardTest` 两处；
+    后者保留 `previewIdx >= 0 && navIdx >= 0` 作为「下标缺失反而通过」的假绿防线（KDoc 注明存在性归新表）。
+  - **反向 5 条全部达预期**：①摘 CustomDaoHql → 2 失败（violation + 覆盖度 20→19）；②摘 SqlGutter Kotlin
+    → 2 失败（覆盖度 2→1）；③Jpa 的 language 改 Kotlin → 1 失败（只报 language 错、覆盖度不变，
+    证明两类判据互不掩盖）；④内核置恒空 → 自证用例 2 红而主门禁仍绿，**正是「空绿」signature**；
+    ⑤摘 `MapperJavaToXml` → `MapperNavCoexistUastReproTest` **6/6 红**，并做了「旧代码同位复现」
+    （把补注册分支加回 → 6/6 绿），双向证明伪门禁确实修好。
+  - 回归：`ui.gutter.*` + `convention.*` **99 类 / 509 例 / 0 失败**；`testFast` 5566 例 2 红仍是
+    `DialectDocTableGuardTest` 跨仓守卫（本地文档站仓在场才跑），无新增。
