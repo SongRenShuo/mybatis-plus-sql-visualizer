@@ -89,3 +89,13 @@ SQL 降级为 `FROM unknown_table w`，弹「实体名 WmsInventory 有多个同
   - **回归**：`HqlEntityNameRewriteTest` + `ShadowEntityResolveTest` + `EntityClassResolverHeavyTest` + `CustomDaoHqlKotlinGutterLineMarkerProviderTest` + `LineMarkerProviderRegistrationTest` 五类同轮 BUILD SUCCESSFUL；W3 原始两正例（`testEntityOnlyInDownstreamModuleResolvesFromWorkspaceHost` / `testDownstreamWideningStaysFailClosedWhenNotUnique`）保持绿。
   - **教训**：`docs/LESSONS.md` L148（`allScope` 不认识依赖关系，宽度 scope 命中只能当线索）。
   - **待真机验收**：通知是否按候选挂出动作、点击后 HQL 是否就地改写、再预览是否出真表名（沙盒执行）。
+- 2026-12-05 17:50 真机沙盒验收（IU-243，`DaoQueryProbe.kt` 临时改回简单名造歧义态，验完已还原 FQN）：
+
+  | # | 判据 | 结果 | 读数 |
+  |---|---|---|---|
+  | 1 | P3 判死无关模块候选 | ✅ | `entity-name-widening: host=mybatis-plus-kotlin-demo entity=WmsInventory wide=2 related=0 dropped=[cn.song.codenaming.entity.WmsInventory, cn.song.jarlib.entity.WmsInventory]` |
+  | 2 | 判死后仍弹通知并列候选 | ✅ | 紧接 `entity-ambiguity[0]` / `[1]`，界面通知「实体名 WmsInventory 有多个同名候选 … 候选：cn.song…」+ `More ⌄` |
+  | 3 | 通知上挂「改用完整类名」动作并可点击改写 | ⚠️ 未验到 | 坐标自动化点 `More` 时通知消失（一次误触到 IDE 关闭按钮，已 Cancel）。代码侧 `NotificationAction.createSimpleExpiring(message("preview.entityNameAmbiguity.actionUseFqn", fqn)){...}` + `addAction` 完整，改写纯函数 `HqlEntityNameRewriteTest` 9 例覆盖；真机按钮点击待人工确认 |
+
+  - **验收中发现并已修复的缺口**（`e4532f13f`）：P3 判死后 `candidates` 为空，P2 的动作再也不会挂出 ⇒ 用户只看到 `unknown_table` 而无解释、无自助修复。已补：拓宽准入判死（`kept` 空而 `matched` 非空）时仍走 `notifyAmbiguityOnce` 列出候选并挂动作；`ShadowEntityResolveTest#testUnrelatedModulesAreNotWidenedIntoAmbiguity` 的断言相应从「不得触发提示」改为「仍须列出 2 个候选」，采用与歧义两条断言保持不变。
+  - **演示效果对照**：P3 生效前 SQL 为 `FROM unknown_table w` + 弹歧义；P3 生效后同为 `unknown_table`，但提示明确指向「与当前模块无依赖关系的模块」并给出改 FQN 的入口。demo 语料已单独改为 FQN（demo 仓 `5229dfb1`），该场景在真实工程里不会再触发。
