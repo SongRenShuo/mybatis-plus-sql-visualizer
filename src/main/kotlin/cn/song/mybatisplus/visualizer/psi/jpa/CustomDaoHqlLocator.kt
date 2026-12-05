@@ -28,7 +28,13 @@ import com.intellij.psi.util.PsiTreeUtil
  * @param entityClassName 从 HQL 的 FROM 子句提取的实体类名（驼峰标识符）；null 表示未提取到。
  *                       [kind] 为 NAMED_QUERY 时恒为 null（实体须经 NamedQueryLocator.findByQueryName 按名回查）
  * @param parameters     参数列表（以 HQL 中 :paramName 为主，值从方法参数中按名匹配）
- * @param method         HQL 所在 PsiMethod
+ * @param method         HQL 所在 PsiMethod；**可空**（D3 起）——Java 认领路径恒非空（[CustomDaoHqlLocator.locateFromCall]
+ *                       拿不到宿主 `PsiMethod` 就返回 null，见 T-DemoPreviewAnchorGuard §五「不放宽 :337 的 PsiMethod 依赖」），
+ *                       Kotlin 承载路径（[cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlKotlinLocator]）恒为 null：
+ *                       Kotlin 的宿主是 `KtNamedFunction`（不是 `PsiMethod`），且 Kotlin 侧不做方法参数/分页解析。
+ *                       可空化的依据＝全部消费点早已按可空处理（`SqlPreviewService` 内一律 `info.method ?: anchor`，
+ *                       `buildJpaPreviewResult`/`isNumericParam`/`applyJpaMethodEnhancements`/`evaluatePageSort`/
+ *                       `PreviewOriginScope.of` 的形参类型本就是 `PsiMethod?`），未新增任何分支
  * @param paramSource    参数传递方式（name-value 交替 / Map / 位置参数 / 无额外参数）
  * @param kind           查询承载类别（T-J12；默认 HQL，既有调用方语义不变）
  * @param limit          分页实参模型（T-CustomDaoPageArgs；null＝未识别到分页形参 / `max<=0` 不设分页 /
@@ -41,7 +47,7 @@ data class CustomDaoHqlInfo(
     val isLiteralHql: Boolean,
     val entityClassName: String?,
     val parameters: List<HqlParameter>,
-    val method: PsiMethod,
+    val method: PsiMethod?,
     val paramSource: ParamSource,
     val kind: DaoQueryKind = DaoQueryKind.HQL,
     val limit: LimitClause? = null,
@@ -565,9 +571,46 @@ object CustomDaoHqlLocator {
     private fun matchesDaoQualifier(call: PsiMethodCallExpression): Boolean {
         val qualifier = call.methodExpression.qualifierExpression ?: return false
         val referenceExpr = qualifier as? PsiReferenceExpression ?: return false
-        val qualifierName = referenceExpr.referenceName ?: return false
-        return DAO_QUALIFIER_SUFFIXES.any { suffix -> qualifierName.endsWith(suffix) }
+        return daoQualifierSuffixMatches(referenceExpr.referenceName)
     }
+
+    // ------------------------------------------------------------------
+    // D3：Kotlin 侧（kotlin-optional 注册）复用的**纯文本**启发——单一事实源
+    // ------------------------------------------------------------------
+    //
+    // 以下 4 个函数是 Java 认领判定内核的文本层切片，供
+    // [CustomDaoHqlKotlinLocator]（KtCallExpression 入口）复用：Kotlin 的调用不是
+    // `PsiMethodCallExpression`，无法直接进 Java 路径，但**判定口径必须完全一致**——
+    // 否则同一段 `commonDao.findByQuery(...)` 在 .java 与 .kt 里会有两套认领标准
+    // （本仓已因「两套提取逻辑分叉」吃过 T-EmbeddedColPrefix 的亏，见 extractArgumentText KDoc）。
+    // 全是 O(1) 字符串/正则操作，零 PSI，Java-only 环境下加载无风险（不引用 Kotlin PSI）。
+
+    /** Kotlin 侧复用：qualifier 名是否以 DAO 后缀结尾（口径＝[DAO_QUALIFIER_SUFFIXES]）。 */
+    internal fun daoQualifierSuffixMatches(qualifierName: String?): Boolean =
+        qualifierName != null && DAO_QUALIFIER_SUFFIXES.any { qualifierName.endsWith(it) }
+
+    /** Kotlin 侧复用：方法名是否含具体查询关键字（口径＝[QUERY_METHOD_KEYWORDS]）。 */
+    internal fun queryMethodNameMatches(methodName: String?): Boolean =
+        methodName != null && QUERY_METHOD_KEYWORDS.any { methodName.contains(it, ignoreCase = true) }
+
+    /**
+     * Kotlin 侧复用的名字层总判定（= Java 路径 `matchesDaoQualifier || matchesQueryMethodName`）。
+     *
+     * 只覆盖 CUSTOM_DAO 家族的名字启发；HIBERNATE_TEMPLATE 家族（`getHibernateTemplate().find(...)`）
+     * 与 JDBC/JPA 家族分派依赖 Java 类型解析，Kotlin 最小子集不做（见 D3 报告「不做」清单）。
+     */
+    internal fun nameHeuristicMatches(methodName: String?, qualifierName: String?): Boolean =
+        queryMethodNameMatches(methodName) || daoQualifierSuffixMatches(qualifierName)
+
+    /** Kotlin 侧复用：文本是否匹配 HQL 内容模式（口径＝[HQL_CONTENT_PATTERNS]）。 */
+    internal fun hqlContentMatches(text: String?): Boolean =
+        text != null && HQL_CONTENT_PATTERNS.any { pattern -> pattern.containsMatchIn(text) }
+
+    /** Kotlin 侧复用：从 HQL 提取实体类名（口径＝[extractEntityClassNameFromHql]）。 */
+    internal fun entityNameOf(hql: String): String? = extractEntityClassNameFromHql(hql)
+
+    /** Kotlin 侧复用：从 HQL 提取命名参数名（口径＝[extractNamedParams]）。 */
+    internal fun namedParamNamesOf(hql: String): List<String> = extractNamedParams(hql)
 
     /**
      * 方法名启发检测。
@@ -577,10 +620,8 @@ object CustomDaoHqlLocator {
      * @param call 目标方法调用
      * @return 方法名是否包含查询关键字
      */
-    private fun matchesQueryMethodName(call: PsiMethodCallExpression): Boolean {
-        val methodName = call.methodExpression.referenceName ?: return false
-        return QUERY_METHOD_KEYWORDS.any { keyword -> methodName.contains(keyword, ignoreCase = true) }
-    }
+    private fun matchesQueryMethodName(call: PsiMethodCallExpression): Boolean =
+        queryMethodNameMatches(call.methodExpression.referenceName)
 
     /**
      * 内容启发检测。
@@ -602,8 +643,7 @@ object CustomDaoHqlLocator {
     private fun matchesHqlContent(call: PsiMethodCallExpression): Boolean {
         if (!PreviewReceiverResolver.isStringLikeFirstArg(call)) return false
         val firstArg = call.argumentList.expressions.firstOrNull() ?: return false
-        val text = extractArgumentText(firstArg) ?: return false
-        return HQL_CONTENT_PATTERNS.any { pattern -> pattern.containsMatchIn(text) }
+        return hqlContentMatches(extractArgumentText(firstArg))
     }
 
     // ------------------------------------------------------------------
