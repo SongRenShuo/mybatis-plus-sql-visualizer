@@ -3,14 +3,14 @@
     <!-- F-4：复用行标提供器接收 Kotlin PSI；当前无法可靠求表列的 Wrapper 链由提供器 fail-closed 隐藏，
          主动 Convert to SQL 入口另给非模态说明。仅在 Kotlin 插件存在、语言 ID 可解析时加载。 -->
     <extensions defaultExtensionNs="com.intellij">
-        <codeInsight.lineMarkerProvider language="Kotlin"
+        <codeInsight.lineMarkerProvider language="kotlin"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.SqlGutterLineMarkerProvider"/>
         <!-- T-DemoPreviewAnchorGuard D3：自定义 DAO HQL（`commonDao.findByQuery(hql, ...)`）的 Kotlin 入口。
              该 provider 静态引用 org.jetbrains.kotlin.psi（认领入口是 KtCallExpression，进不了 Java 侧的
              PsiMethodCallExpression 路径），故必须留在这份可选描述文件里：主 plugin.xml 无条件加载，
              Kotlin 插件缺席时会 NoClassDefFoundError。Java 侧同族 provider
              （CustomDaoHqlGutterLineMarkerProvider）仍只注册 language="JAVA"，两条入口互不重叠。 -->
-        <codeInsight.lineMarkerProvider language="Kotlin"
+        <codeInsight.lineMarkerProvider language="kotlin"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.CustomDaoHqlKotlinGutterLineMarkerProvider"/>
     </extensions>
 </idea-plugin>

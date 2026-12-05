@@ -76,9 +76,10 @@ class LineMarkerProviderRegistrationTest {
             Reg(GUTTER_PKG + "StringSqlMethodGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "IbatisXmlToJavaLineMarkerProvider", MAIN, "XML"),
             Reg(GUTTER_PKG + "IbatisJavaToXmlLineMarkerProvider", MAIN, "JAVA"),
-            // ---------- kotlin-optional.xml（2 条，均 Kotlin）----------
-            Reg(GUTTER_PKG + "SqlGutterLineMarkerProvider", KOTLIN, "Kotlin"),
-            Reg(GUTTER_PKG + "CustomDaoHqlKotlinGutterLineMarkerProvider", KOTLIN, "Kotlin"),
+            // ---------- kotlin-optional.xml（2 条，均小写 kotlin = 真机语言 ID）----------
+            // 大写 "Kotlin" 是已实证的真机零图标根因，不得写进期望值（见下方「自证_真机语言ID」用例）。
+            Reg(GUTTER_PKG + "SqlGutterLineMarkerProvider", KOTLIN, "kotlin"),
+            Reg(GUTTER_PKG + "CustomDaoHqlKotlinGutterLineMarkerProvider", KOTLIN, "kotlin"),
         )
     }
 
@@ -91,7 +92,7 @@ class LineMarkerProviderRegistrationTest {
      *
      * 违规**一次性收集**再 assert（不在第一条就中断）：摘掉两条注册时应当一眼看到两条，
      * 而不是修一条跑一次。文本形如：
-     *  - `plugin.xml: 缺 cn.…CustomDaoHqlGutterLineMarkerProvider（期望 language=Kotlin）`
+     *  - `plugin.xml: 缺 cn.…CustomDaoHqlGutterLineMarkerProvider（期望 language=kotlin）`
      *  - `plugin.xml: cn.…X language=Kotlin，期望 JAVA`
      */
     @Test
@@ -158,7 +159,8 @@ class LineMarkerProviderRegistrationTest {
         assertEquals("注册完全缺失必须报恰 1 条：$missing", 1, missing.size)
         assertTrue("缺失文本要点名 FQN 与期望 language：$missing", missing.single().contains(fqn) && missing.single().contains("JAVA"))
 
-        // ② language 写错
+        // ② language 写错（刻意用大写 Kotlin 冒充期望 JAVA 的注册：大写形态本身是已实证的真机零图标根因，
+        //    这里只作为「错 language」语料保留，不是任何一侧的期望值）
         val wrongLanguage = LineMarkerRegistrationCensus.inspect(
             "<extensions><codeInsight.lineMarkerProvider language=\"Kotlin\" implementationClass=\"$fqn\"/></extensions>",
             label,
@@ -208,7 +210,7 @@ class LineMarkerProviderRegistrationTest {
         val javaEntry = LineMarkerRegistrationCensus.problems(
             KOTLIN,
             GUTTER_PKG + "CustomDaoHqlGutterLineMarkerProvider",
-            "Kotlin",
+            "kotlin",
         )
         assertEquals(
             "kotlin-optional.xml 只注册 Kotlin 变体；注释里的裸类名与 FQN 前缀都不算注册：$javaEntry",
@@ -216,6 +218,39 @@ class LineMarkerProviderRegistrationTest {
             javaEntry.size,
         )
         assertTrue("违规文本应是「缺」：$javaEntry", javaEntry.single().contains("缺"))
+    }
+
+    /**
+     * 反向判据（真机语言 ID，**可证伪**）：真实 `kotlin-optional.xml` 必须只认小写 `kotlin`；
+     * 同一文件按大写 `Kotlin` 核对必须**恰报 1 条**。
+     *
+     * 背景：2026-12-05 真机零图标根因就是描述文件写了 `language="Kotlin"`（大写 K），
+     * 而平台语言 ID 大小写敏感、Kotlin 插件自身注册一律小写 `kotlin`。此前本表的两行期望值
+     * 也写成 `"Kotlin"`，与错误 xml 自对账全绿——所以这里刻意把大写留作**必须判红的反例**，
+     * 与主门禁的小写期望值配对。若内核被改成大小写不敏感，本用例红；若 xml 退回大写，
+     * 主门禁与本用例同时红。两条路都堵住「自己跟自己对账」。
+     */
+    @Test
+    fun `自证_真机语言ID必须小写kotlin_大写Kotlin写法必须判红`() {
+        val impls = listOf(
+            GUTTER_PKG + "SqlGutterLineMarkerProvider",
+            GUTTER_PKG + "CustomDaoHqlKotlinGutterLineMarkerProvider",
+        )
+        for (impl in impls) {
+            val real = LineMarkerRegistrationCensus.problems(KOTLIN, impl, "kotlin")
+            assertTrue("真机口径小写 kotlin 必须零违规：$impl / $real", real.isEmpty())
+
+            val uppercase = LineMarkerRegistrationCensus.problems(KOTLIN, impl, "Kotlin")
+            assertEquals(
+                "同一真实文件按大写 Kotlin 核对必须恰报 1 条（否则又变成拿错字面量自对账）：$impl / $uppercase",
+                1,
+                uppercase.size,
+            )
+            assertTrue(
+                "违规文本必须同时给出实际 kotlin 与期望 Kotlin：$uppercase",
+                uppercase.single().contains("language=kotlin") && uppercase.single().contains("期望 Kotlin"),
+            )
+        }
     }
 }
 

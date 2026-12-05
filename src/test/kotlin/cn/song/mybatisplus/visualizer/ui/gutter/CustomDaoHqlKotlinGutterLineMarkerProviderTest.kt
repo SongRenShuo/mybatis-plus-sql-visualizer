@@ -162,7 +162,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
     }
 
     /**
-     * 注册门禁：本 provider **必须** 注册在 `kotlin-optional.xml` 的 `language="Kotlin"` 上。
+     * 注册门禁：本 provider **必须** 注册在 `kotlin-optional.xml` 的 `language="kotlin"`（小写 k）上。
      *
      * 存在理由＝反向验证实测教训：本类的正向/反向用例都是**直接 new provider**（不经平台扩展点），
      * 首轮把 `kotlin-optional.xml` 的注册整段删掉后 6 个用例**全绿**——只断言图标数等于「测了个
@@ -170,14 +170,15 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
      *
      * T-LineMarkerRegistrationGuard：读资源/剥注释/按 `implementationClass` 定位注册块那段逻辑已收敛到
      * [LineMarkerRegistrationCensus]（22 行的表驱动主门禁见 [LineMarkerProviderRegistrationTest]），
-     * 本用例只保留「本 provider 必须挂在 Kotlin 上」这一条特化断言，避免两份实现各自漂移。
+     * 本用例只保留「本 provider 必须挂在小写 kotlin 上」这一条特化断言，避免两份实现各自漂移。
      */
     fun testKotlin_可选描述文件必须在Kotlin语言上注册本provider() {
         val implClass = "cn.song.mybatisplus.visualizer.ui.gutter.CustomDaoHqlKotlinGutterLineMarkerProvider"
-        val problems = LineMarkerRegistrationCensus.problems("META-INF/kotlin-optional.xml", implClass, "Kotlin")
+        val problems = LineMarkerRegistrationCensus.problems("META-INF/kotlin-optional.xml", implClass, "kotlin")
         assertTrue(
-            "kotlin-optional.xml 必须把 $implClass 注册在 language=\"Kotlin\" 上" +
-                "（去掉注册 = .kt 里自定义 DAO HQL 重新零入口）：\n  " + problems.joinToString("\n  "),
+            "kotlin-optional.xml 必须把 $implClass 注册在 language=\"kotlin\"（小写 k，真机语言 ID）上" +
+                "（写成大写 Kotlin = 真机零图标；去掉注册 = .kt 里自定义 DAO HQL 重新零入口）：\n  " +
+                problems.joinToString("\n  "),
             problems.isEmpty(),
         )
     }

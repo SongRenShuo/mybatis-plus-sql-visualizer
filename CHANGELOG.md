@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Kotlin 自定义 DAO HQL 预览图标在真机不显示（T-KotlinLineMarkerId）**：可选描述文件的语言 ID 写成大写 `Kotlin`，平台只认小写 `kotlin`，`.kt` 预览 provider 从未被调用；已改为小写并加固注册门禁。
+
 ## [2026.12.5-beta.1] - 2026-12-05
 
 > 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的 23 笔提交。用户可感增量 2 项（新增 1 / 修复 1），其余为计划册、验收护栏、门禁脚本、发行回填与工程环境类提交，用户不可见。逐条根因见各自开发计划册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。

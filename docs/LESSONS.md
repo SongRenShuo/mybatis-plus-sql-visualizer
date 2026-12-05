@@ -2015,3 +2015,11 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **正例**：判引擎存活用**三选一都可证伪**的方式——① `gs_ctl status -D <datadir>`（读 pid 文件，最权威）；② 容器内到引擎端口的 TCP 连接（`/dev/tcp/127.0.0.1/<port>`）；③ 按**引擎二进制名** `pgrep -x panweidb`（磐维）/`pgrep -x gaussdb`（GaussDB）/`pgrep -x vastbase`（海量），**逐产品名不同**。
 **反例**：拿 `pgrep gaussdb` 在磐维容器里查存活；名字对不上就得出「引擎死了」，进而删 pid 文件、跑 `gs_ctl start`——把好好的实例弄成管理面失效。
 **Seen 1×（2026-12-03）**——与 L140/L141 同族：都是「判据选错，读数骗人」。
+
+### L143 可选依赖描述文件的语言 ID 必须与宿主插件自身注册口径逐字符一致：Kotlin 是小写 `kotlin`，不能凭直觉大写
+
+**执行者**：人工评审（新增/修改 `META-INF/*optional*.xml` 或任何 `codeInsight.lineMarkerProvider` 等按 `language` 分发的注册时，逐字符对照宿主插件自己的 `plugin.xml`；Kotlin 侧期望值一律写小写 `kotlin`）
+**证据**：2026-12-05 真机 IDEA 2026.3 / `2026.12.5-beta.1`：`kotlin-optional.xml` 两条注册写 `language="Kotlin"`（大写 K），Kotlin 插件自身注册一律小写 `kotlin`，平台语言 ID 大小写敏感 ⇒ 描述文件已加载、jar 内 class 齐全、Java 侧 `WmsQueryService.java:20` 紫色预览图标正常，但 `CustomDaoHqlPreviewFixture.kt:29/35` 与逐字复刻的 `DaoQueryProbe.kt:3` **零图标**。两道门禁同时空绿：①定向测试直接 `new Provider()` 绕过平台 EP（T-LineMarkerRegistrationGuard 实证：整段删注册仍全绿）；②注册门 `LineMarkerProviderRegistrationTest` 的表与 `CustomDaoHqlKotlinGutterLineMarkerProviderTest` 的特化断言都把期望值也写成 `"Kotlin"`，与错误 xml 自对账。修复后正向两测试类 **12 tests / 0 failures**；把 xml 改回大写即 **12 tests / 3 failed**（主门禁、特化断言、新反向判据各红）；还原后 **12/0** 复绿（读数见 `docs/开发计划/20261205-1235-T-KotlinLineMarkerLanguageId-可选描述文件language大小写致真机零图标-开发计划.md` §四）。
+**正例**：注册门期望值抄宿主插件口径的小写 `kotlin`；再配一条「同一真实文件按大写 `Kotlin` 核对必须恰报 1 条」的可证伪反例（`LineMarkerRegistrationCensus.problems`），让「门禁用错字面量自对账」和「内核退化成大小写不敏感」两种复发都必红。
+**反例**：`language="Kotlin"`（大写 K）＋门禁也写 `expected="Kotlin"` → 真机零图标而 CI 全绿；或把内核改成 `equalsIgnoreCase` 来「兼容」两种写法——真机只认小写，放宽判据等于把缺陷合法化。
+**Seen 1×（2026-12-05）**——与 T-LineMarkerRegistrationGuard 的「裸测空绿」同族：那次缺的是注册门禁，这次是门禁本身期望值选错；两层叠加才让 P0 穿过全量门禁。
