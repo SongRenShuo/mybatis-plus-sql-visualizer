@@ -114,7 +114,11 @@ public class AgentArgsParityTest {
 
     /** 真实读侧：行为取自本子项目编译产物 {@code AgentArgs.parse}，键清单取自真实源码文件。 */
     private static Reader realReader() {
-        final List<String> keys = readerKeysOf(readerSource());
+        return realReaderWithKeys(readerKeysOf(readerSource()));
+    }
+
+    /** 行为取真解析器 {@code AgentArgs.parse}、键清单取 [keys] 的读侧。 */
+    private static Reader realReaderWithKeys(final List<String> keys) {
         return new Reader() {
             @Override
             public int portOf(String args) {
@@ -321,6 +325,22 @@ public class AgentArgsParityTest {
         assertEquals(Arrays.asList("port", "logLevel", "disable", "stackFrames"), realReader().keys());
     }
 
+    /**
+     * 自证用的<b>固定参考样本</b>（协议的字面量副本）。自证用例刻意不用实时读真实源码的
+     * {@link #realReader()} / {@link #writerTemplate()}：真实两侧一旦漂移，自证的「恰 N 处」会被
+     * 连带污染，报出与自证目标无关的键，排障读数就混了。固定样本让红只落在该落的地方——
+     * 真实漂移由主断言与键清单快照报，自证只证「判据对坏样本会红并点名」。
+     * 改协议时同步这里（{@link #读侧键清单快照} 与 {@link #写侧参数串实例化形态} 会提醒）。
+     */
+    private static final String REFERENCE_TEMPLATE = "port=$port;logLevel=$logLevel;stackFrames=$stackMaxFrames";
+    private static final List<String> REFERENCE_READER_KEYS =
+            Arrays.asList("port", "logLevel", "disable", "stackFrames");
+
+    /** 参考读侧：键清单取固定样本，行为仍取真解析器（自证要的是真解析器对坏串的真实反应）。 */
+    private static Reader referenceReader() {
+        return realReaderWithKeys(REFERENCE_READER_KEYS);
+    }
+
     // ------------------------------------------------------------------
     // 自证：合成坏样本 → 同一判据函数 → 必须红并点名
     // （守卫对坏形态不红就是空绿；本节把「判据本身有效」钉死）
@@ -329,8 +349,8 @@ public class AgentArgsParityTest {
     /** 自证 ①：写侧多出一个读侧不认识的键（如把 stackFrames 改名成 frames，或新增 sessions）。 */
     @Test
     public void 自证_写侧多出读侧不认识的键_必红并点名() {
-        final String badTemplate = writerTemplate() + ";frames=$stackMaxFrames";
-        final List<String> drift = parityDrift(badTemplate, instantiate(badTemplate), realReader());
+        final String badTemplate = REFERENCE_TEMPLATE + ";frames=$stackMaxFrames";
+        final List<String> drift = parityDrift(badTemplate, instantiate(badTemplate), referenceReader());
 
         assertEquals("写侧多出一个读侧不认得的键，必须恰报 1 处：" + join(drift), 1, drift.size());
         final String line = drift.get(0);
@@ -345,7 +365,7 @@ public class AgentArgsParityTest {
     @Test
     public void 自证_写侧缺失必填键_必红并点名() {
         final String noPort = "logLevel=$logLevel;stackFrames=$stackMaxFrames";
-        final List<String> drift = parityDrift(noPort, instantiate(noPort), realReader());
+        final List<String> drift = parityDrift(noPort, instantiate(noPort), referenceReader());
 
         assertEquals("写侧缺必填键 port，必须恰报 2 处（必填键缺失 + 幽灵键）：" + join(drift),
                 2, drift.size());
@@ -357,8 +377,8 @@ public class AgentArgsParityTest {
     /** 自证 ③：读侧把 stackFrames 的键名改成 frames（源码与行为一起改，即「改名并重新编译」）。 */
     @Test
     public void 自证_读侧改了键名_必红并点名() {
-        final String template = writerTemplate();
-        final List<String> drift = parityDrift(template, instantiate(template), readerWithRenamedKey("frames"));
+        final List<String> drift = parityDrift(REFERENCE_TEMPLATE, instantiate(REFERENCE_TEMPLATE),
+                readerWithRenamedKey("frames"));
 
         assertEquals("读侧改了 stackFrames 的键名，必须恰报 2 处（原键读侧不认得 + 新键是幽灵键）："
                 + join(drift), 2, drift.size());
@@ -374,7 +394,7 @@ public class AgentArgsParityTest {
      * 其余原样——即「读侧的分支键名换了，别的没变」）。
      */
     private static Reader readerWithRenamedKey(final String newKey) {
-        final List<String> keys = new ArrayList<String>(realReader().keys());
+        final List<String> keys = new ArrayList<String>(REFERENCE_READER_KEYS);
         keys.remove("stackFrames");
         keys.add(newKey);
         return new Reader() {
