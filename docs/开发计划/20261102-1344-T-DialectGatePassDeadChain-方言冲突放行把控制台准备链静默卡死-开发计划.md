@@ -266,6 +266,15 @@ A 修完后此问题自动消失，但要补一条用例钉住。
   但预览链的 `queuedIntent` 是否被别处复用需要读一遍 `prepareDefaultConsole` 才能确认。
 - **P-3**：GaussDB 渲染 + PostgreSQL 源是否**本应判 MATCH**（PG 兼容族）。这是产品语义问题，需用户定案；
   即便定成 MATCH，本缺陷也只是触发面收窄，其它冲突（MySQL 预览 + PG 源）仍会死。
+  **已定案（2026-12-07，用户授权助手按推荐定）：不判 MATCH，维持现状。** 判 MATCH 会让插件把按 GaussDB
+  规则渲染的 SQL 不经提示直送 PostgreSQL，而两边渲染有三处实质差异——upsert（GaussDB 出
+  `ON DUPLICATE KEY UPDATE`，PG 只认 `ON CONFLICT`）、`DELETE`/`UPDATE ... LIMIT`（GaussDB 判支持，PG 语法
+  错误）、保留字（130 对 86，`match`/`force`/`regexp`/`rlike` 在 GaussDB 被加引号）。本仓 2026-10-29 已就
+  同一件事做过一次判定（`Dialect.kt` `GaussDbDialect` 注释「形态不必分叉，身份必须分叉」：GaussDB 并入
+  openGauss 的方案被复核推翻，MyBatis-Plus 自 3.5.13 起也拆成 `GAUSS_DB` / `OPENGAUSS` 两个 `DbType`）。
+  与 L18「方言不影响执行」不矛盾：那条定案要求的是冲突时**不得卡死执行链**（走换源 / 重渲染提示），
+  不是冲突时静默放行。`ExecutionDialectGate.kt` 与 `DialectDecisionEngine.kt` 的 `MATCH` 均只认方言名
+  相等，无兼容族概念，本次不改代码。
 - **P-4**：13:29 那次 60s 内有没有别的入口能换源——已代码核实：预览弹窗没有；回滚弹窗有（`RollbackSqlDialog.kt:194`）。
 - **P-5**：`prepareConsole(forceChoose, forceChoosePopup)` 在 262 上能否稳定拿到**完整**源列表。W12 的历史结论是
   「自建列表第二次起被平台 forced 关联短路成单源」，但那是 `T-ConsoleBind`（`ExecFileBinding.realignExecBind`
@@ -315,4 +324,4 @@ P1-E（`executeOnConsole` 的 `BLOCKED` 吞掉一次性回执）无需改码—�
 ### 8.3 未覆盖 / 留给下一轮
 
 - 真机判据（`attachConsole ->` 是否出现、连点三次不排队、换源列表第二次是否仍全量）未做，属 GUI 验收范畴。
-- 待验证前提 P-1/P-2/P-3/P-5 仍待真机或产品定案。
+- 待验证前提 P-1/P-2/P-5 仍待真机；**P-3 已于 2026-12-07 定案**（不判 MATCH，不改代码，见 §七 P-3）。
