@@ -232,7 +232,7 @@ R7 实测 `[eq, and]`——块内 `ne` 丢了、`and` 只剩空壳。当前实�
 | 断言粒度 | 只断言「链上收集到的方法名序列」+ 个别断言 SQL 片段；不进 GUI | `callsAtConsumer()` / `sqlAtConsumer()` |
 | 金样矩阵（更贴近真实产物的装置，后续转绿建议迁过去） | `sql/spec/SqlPreviewSpecMatrixTest`（S11~，40 例）、`SqlPreviewSpecMatrixAdvancedTest`（S51+，44 例） | `docs/架构设计/03-开发与测试指南.md:134` |
 | 跑哪个桶 | 本类 import `com.intellij.*` → **不进 `testFast`**，属平台桶；定向一律用 `./gradlew test --tests` | `mpv-testing.gradle.kts:411-424` |
-| ⚠ 禁用 | **平台型类禁用 `testFast --tests`**——桶规则与 `--tests` 取交集，静默不跑且不改退出码 | `docs/LESSONS.md:971-977`（L86） |
+| ⚠ 禁用 | **平台型类禁用 `testFast --tests`**——桶规则与 `--tests` 取交集，静默不跑且不改退出码 | `docs/LESSONS.md` L86 |
 | ⚠ 单跑分片 | 单跑 `testShardN` 会重写时长权重表、改变后续分片组成 | `03-开发与测试指南.md:37` |
 | Kotlin 范围 | `locateWithTable` 对 `.kt/.kts` 直接 `return null` | `WrapperLocator.kt:81-82` |
 
