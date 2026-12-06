@@ -24,7 +24,10 @@
 #      历史：e2e 原连 secret MPV_DB_URL（103.36.220.245:25900），那台机 MySQL 一挂整条腿就红成
 #      「等应用就绪超时」，13 条连带断言把根因埋了；database 腿则在库不可达时「显式绿跳」，一直空绿。
 #   ② dialect 腿仍依赖远端测试服务器上的真引擎（103.36.220.245 的 panwei A:26101 / GaussDB:25882
-#      等），那台机的容器不起这条腿就红——环境问题，只能服务器侧修，代码侧绕不过去。
+#      等），那台机的容器不起时实例连不上。T-DialectUnavailableLenient（2026-12-06）起不再让整腿
+#      因单台掉线判红：建连失败按指数退避重试，仍不可达的实例记 `SKIP(不可达)` 并出 warning 注解
+#      （summary 工件里保留实例名与错误）。需要强制真机可达时 dispatch 勾选
+#      `requireDialectReachable=true`（测试侧等价于 -Dmpvs.external.requireReachable=true）。
 name: 夜间全量（自动）
 run-name: 夜间全量 · ${{ github.ref_name }} @ ${{ github.sha }}
 
@@ -33,6 +36,11 @@ on:
     # 02:00 北京时间（UTC 18:00）
     - cron: '0 18 * * *'
   workflow_dispatch:
+    inputs:
+      requireDialectReachable:
+        description: '强制要求真机方言实例可达（建连重试耗尽仍不可达 → 判红）'
+        type: boolean
+        default: false
 
 concurrency:
   group: plugin-ci-nightly-${{ github.ref_name }}
@@ -663,10 +671,34 @@ jobs:
         #   步骤 = max(每实例预算 900s = 15min) + 8min 余量 = 23 → 25min。
         #   **改子集或改矩阵实例预算都要按同一算式重算**；若把并发度压到小于实例数，
         #   算式回到 ceil(实例数/并发度) × max(预算)。前提是 secret 里的实例预算已下调为 ≤900s。
+        env:
+          # T-DialectUnavailableLenient（2026-12-06）：默认宽松——建连重试耗尽仍不可达的实例记
+          # SKIP(不可达)，不再让一台库掉线把整腿判红。需要强制真机可达时 dispatch 勾选
+          # requireDialectReachable=true（测试侧等价于 -Dmpvs.external.requireReachable=true）。
+          MPVS_EXTERNAL_REQUIRE_REACHABLE: ${{ inputs.requireDialectReachable }}
         timeout-minutes: 25
         run: >-
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
           ":dialectExternalVerify -PgifRecord=false --console=plain"
+      - name: 不可达实例告警注解（SKIP(不可达) 逐条）
+        # 2026-12-06：宽松口径下 job 可以是绿的，但「绿」必须能一眼看出少验了哪台库——否则就是
+        # L42 说的空绿。summary 在断言前落盘，成功/失败都有；逐条转成 GitHub warning 注解。
+        if: ${{ !cancelled() && steps.matrix.outputs.ready == 'true' }}
+        run: |
+          $summary = 'build/reports/dialectExternalVerify/summary.md'
+          if (-not (Test-Path -LiteralPath $summary)) {
+            Write-Host '::warning title=方言验证摘要缺失::未找到 summary.md，无法核对本轮是否有实例未验证'
+            exit 0
+          }
+          $hits = @(Get-Content -LiteralPath $summary -Encoding UTF8 | Where-Object { $_ -match 'SKIP\(不可达\)' })
+          if ($hits.Count -eq 0) {
+            Write-Host '本轮所有实例均可达（无 SKIP(不可达)）'
+            exit 0
+          }
+          foreach ($h in $hits) {
+            $msg = ($h -replace '^\s*-\s*', '').Trim()
+            Write-Host "::warning title=方言实例不可达::$msg"
+          }
       - name: 失败诊断输出（断言消息与 summary 打到任务日志）
         # A-08（2026-11-10）：run 23/24 的 dialect 腿红在
         # DialectExternalMatrixVerificationTest.kt:196（FAIL 桶断言），精简控制台只给

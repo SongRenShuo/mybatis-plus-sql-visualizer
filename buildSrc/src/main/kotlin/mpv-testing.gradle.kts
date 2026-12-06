@@ -571,6 +571,11 @@ tasks.register<Test>("dialectExternalVerify") {
         "mpvs.external.maxConcurrency",
         // T-DialectSweepSpeed2（2026-11-07）：单实例内词级并行度上限（1 = 关闭，反向验证用）
         "mpvs.external.wordWorkers",
+        // T-DialectUnavailableLenient（2026-12-06）：建连重试与可达性策略。默认宽松（重试耗尽 →
+        // SKIP(不可达)）；requireReachable=true 时不可达重新判红。环境变量入口不需要列在这里。
+        "mpvs.external.connectAttempts",
+        "mpvs.external.connectBackoffMs",
+        "mpvs.external.requireReachable",
         "mpvs.docker.tests.enabled",
         "mpvs.dialect.name",
         "mpvs.dialect.jdbcUrl",

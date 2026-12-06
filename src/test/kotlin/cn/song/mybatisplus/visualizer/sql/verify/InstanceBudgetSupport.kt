@@ -37,6 +37,10 @@ import java.util.concurrent.atomic.AtomicReference
  *     留一个挂起的 daemon 线程换整轮能收口）。
  *  5. 结局四桶由 [MatrixSummary.bucketOf] 归档：`PASS / SKIP / TIMEOUT / FAIL`。**超时不计 PASS**，
  *     也**不静默跳过**——只有矩阵条目显式 `optional=true` 才降级，且降级行写作 `SKIP(超时)`。
+ *  6. 建连不可达（[Outcome.UNAVAILABLE]，由 [InstanceConnectSupport] 重试耗尽产生）是**另一种**
+ *     降级来源：默认宽松，落 `SKIP(不可达)` 并在 summary/CI 注解里点名实例与错误；显式开关
+ *     `-Dmpvs.external.requireReachable=true`（或环境变量 `MPVS_EXTERNAL_REQUIRE_REACHABLE=true`）
+ *     可把它重新判红。它只覆盖「连不上」，连上之后的执行失败仍是 FAIL。
  */
 object InstanceBudgetSupport {
 
@@ -55,8 +59,11 @@ object InstanceBudgetSupport {
     /** 每实例工作线程名前缀（报告里取证线程名与 daemon 标记用）。 */
     const val THREAD_NAME_PREFIX = "mpv-matrix-"
 
-    /** 单实例结局。`SKIP` 只由 `optional=true` 降级产生，看门狗自身不产生它。 */
-    enum class Outcome { PASS, SKIP, TIMEOUT, FAIL }
+    /**
+     * 单实例结局。`SKIP` 只由 `optional=true` 降级产生；`UNAVAILABLE` 只由建连重试耗尽产生
+     * （是否降级由 [MatrixSummary] 的 `requireReachable` 决定），看门狗自身不产生两者。
+     */
+    enum class Outcome { PASS, SKIP, UNAVAILABLE, TIMEOUT, FAIL }
 
     /** 归档桶（[Outcome] 经 `optional` 折算后的落桶）。 */
     enum class Bucket { PASS, SKIP, TIMEOUT, FAIL }
@@ -126,10 +133,21 @@ object InstanceBudgetSupport {
                 // 看门狗本体。反向验证「摘掉看门狗」＝把这一行换成无参的 future.get()（见计划册 §五）。
                 val outcome = future.get(budgetSeconds, TimeUnit.SECONDS)
                 val elapsed = System.currentTimeMillis() - startedAt
-                if (outcome.error == null) {
-                    InstanceResult(key, Outcome.PASS, outcome.detail.orEmpty(), elapsed, budgetSeconds)
-                } else {
-                    InstanceResult(key, Outcome.FAIL, brief(outcome.error), elapsed, budgetSeconds)
+                val error = outcome.error
+                when {
+                    error == null ->
+                        InstanceResult(key, Outcome.PASS, outcome.detail.orEmpty(), elapsed, budgetSeconds)
+                    // 建连重试耗尽：单独成桶，避免被当成产品/渲染失败；是否判红由调用方的
+                    // requireReachable 决定（宽松 → SKIP(不可达)，严格 → FAIL）。
+                    error is InstanceUnavailableException ->
+                        InstanceResult(
+                            key,
+                            Outcome.UNAVAILABLE,
+                            error.message ?: brief(error),
+                            elapsed,
+                            budgetSeconds,
+                        )
+                    else -> InstanceResult(key, Outcome.FAIL, brief(error), elapsed, budgetSeconds)
                 }
             } catch (_: TimeoutException) {
                 val steps = mutableListOf<String>()
@@ -199,8 +217,9 @@ object InstanceBudgetSupport {
     /**
      * 整轮归档：四桶 + 汇总行 + 逐桶明细行。
      *
-     * 汇总行口径固定为 `通过 X / 跳过 Y / 超时 Z / 失败 W`；`optional=true` 是 TIMEOUT/FAIL 的**唯一**降级通道，
-     * 且超时降级行写成 `SKIP(超时)`（既保住 optional 的既有语义，又让「这里其实没验」在 summary 里一眼可见）。
+     * 汇总行口径固定为 `通过 X / 跳过 Y / 超时 Z / 失败 W`；`optional=true` 是 TIMEOUT/FAIL 的
+     * 显式降级通道，超时降级行写成 `SKIP(超时)`。建连不可达（[Outcome.UNAVAILABLE]）另有一条
+     * 默认宽松的通道：`requireReachable=false` 时落 `SKIP(不可达)`，为 true 时落 `FAIL(不可达)`。
      */
     class MatrixSummary {
         val passed = mutableListOf<String>()
@@ -216,9 +235,9 @@ object InstanceBudgetSupport {
          * ——[allLines] 是「桶序 + 桶内记账序」，锁不会替它排序。
          */
         @Synchronized
-        fun record(result: InstanceResult, optional: Boolean) {
-            val line = lineOf(result, optional)
-            when (bucketOf(result, optional)) {
+        fun record(result: InstanceResult, optional: Boolean, requireReachable: Boolean = false) {
+            val line = lineOf(result, optional, requireReachable)
+            when (bucketOf(result, optional, requireReachable)) {
                 Bucket.PASS -> passed += line
                 Bucket.SKIP -> skipped += line
                 Bucket.TIMEOUT -> timedOut += line
@@ -235,19 +254,29 @@ object InstanceBudgetSupport {
         val hasPass: Boolean get() = passed.isNotEmpty()
 
         companion object {
-            /** 落桶：PASS 恒 PASS（optional 不改判）；TIMEOUT/FAIL 在 optional 下降级为 SKIP。 */
-            fun bucketOf(result: InstanceResult, optional: Boolean): Bucket = when {
+            /**
+             * 落桶：PASS 恒 PASS（optional 不改判）；TIMEOUT/FAIL 在 optional 下降级为 SKIP。
+             * UNAVAILABLE 默认降级为 SKIP，`requireReachable=true` 时回到 FAIL（显式开关，
+             * 用于需要强制真机可达的轮次）；optional=true 仍可显式容忍。
+             */
+            fun bucketOf(result: InstanceResult, optional: Boolean, requireReachable: Boolean = false): Bucket = when {
                 result.outcome == Outcome.PASS -> Bucket.PASS
                 result.outcome == Outcome.SKIP -> Bucket.SKIP
                 optional -> Bucket.SKIP
+                result.outcome == Outcome.UNAVAILABLE && !requireReachable -> Bucket.SKIP
                 result.outcome == Outcome.TIMEOUT -> Bucket.TIMEOUT
                 else -> Bucket.FAIL
             }
 
-            /** 明细行：`<桶名>  <key>  <明细>[  耗时]`。超时降级行写作 `SKIP(超时)`。 */
-            fun lineOf(result: InstanceResult, optional: Boolean): String {
+            /**
+             * 明细行：`<桶名>  <key>  <明细>[  耗时]`。超时降级行写作 `SKIP(超时)`；
+             * 建连不可达按策略写作 `SKIP(不可达)` / `FAIL(不可达)`，实例与错误都留在明细里。
+             */
+            fun lineOf(result: InstanceResult, optional: Boolean, requireReachable: Boolean = false): String {
                 val word = when {
                     result.outcome == Outcome.PASS -> "PASS"
+                    result.outcome == Outcome.UNAVAILABLE && (optional || !requireReachable) -> "SKIP(不可达)"
+                    result.outcome == Outcome.UNAVAILABLE -> "FAIL(不可达)"
                     result.outcome == Outcome.TIMEOUT && optional -> "SKIP(超时)"
                     optional -> "SKIP"
                     result.outcome == Outcome.TIMEOUT -> "TIMEOUT"

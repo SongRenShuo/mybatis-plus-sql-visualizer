@@ -49,6 +49,12 @@ import java.util.concurrent.atomic.AtomicInteger
  *     [InstanceBudgetSupport.resolveBudgetSeconds] 给出的预算内没进展即落 TIMEOUT 桶，summary 与
  *     JUnit 输出都点名，整轮照常继续跑下一个实例；确需容忍某实例挂起的唯一通道是在该矩阵条目写
  *     `optional=true`（降级行写作 `SKIP(超时)`，可审计）。
+ *  6. **建连不可达（T-DialectUnavailableLenient，2026-12-06）默认不判红**：建连失败先按
+ *     [InstanceConnectSupport] 的指数退避重试；仍不可达的实例落 UNAVAILABLE，summary 写
+ *     `SKIP(不可达)` 并点名实例与错误，CI 侧再出 warning 注解。整轮仍要求至少一个 PASS，且
+ *     套件/扫描执行期的失败照常 FAIL。需要强制真机可达时用
+ *     `-Dmpvs.external.requireReachable=true` 或环境变量 `MPVS_EXTERNAL_REQUIRE_REACHABLE=true`
+ *     （不可达重新判红）。
  *
  * 实例级预算（本轮新增，理由见计划册 §一）：原实现只有 `DriverManager.setLoginTimeout(20)`，它只管
  * **登录**；实例一旦挂在登录之后的 socket 读里（`PGStream.receiveChar` → `SocketDispatcher.read0`），
@@ -140,6 +146,10 @@ class DialectExternalMatrixVerificationTest {
 
         DriverManager.setLoginTimeout(LOGIN_TIMEOUT_SECONDS)
         val summary = MatrixSummary()
+        // T-DialectUnavailableLenient（2026-12-06）：建连重试与可达性策略都在这里解析一次，
+        // 报告里逐行写明，避免「这轮到底有没有放宽」只能靠猜。
+        val retryPolicy = InstanceConnectSupport.resolveRetryPolicy()
+        val reachability = InstanceConnectSupport.resolveReachability()
         val globalBudget = InstanceBudgetSupport.resolveBudgetSeconds(null, System.getProperty(InstanceBudgetSupport.TIMEOUT_PROPERTY))
         // 预算说明按声明顺序生成（与 summary 同一口径，便于两处并排核对）
         val budgetNotes = keys.map { key ->
@@ -155,8 +165,10 @@ class DialectExternalMatrixVerificationTest {
         val (concurrency, concurrencyNote) = resolveConcurrency(props, keys.size)
         // T-DialectSweepSpeed2（2026-11-07）：实例内再按词并行；口径同上（上限 + 每实例与词数取 min）。
         val (wordWorkers, wordWorkersNote) = resolveWordWorkers(props)
-        val outcomes = runPlans(keys.map { planOf(props, it) }, concurrency)
-        keys.indices.forEach { index -> summary.record(outcomes[index].first, outcomes[index].second) }
+        val outcomes = runPlans(keys.map { planOf(props, it) }, concurrency, retryPolicy)
+        keys.indices.forEach { index ->
+            summary.record(outcomes[index].first, outcomes[index].second, reachability.requireReachable)
+        }
 
         // 反向验证 3 的钉子：桶内顺序必须是声明顺序。若把记账改成「完成即记账」，这里必红。
         val report = buildString {
@@ -166,6 +178,13 @@ class DialectExternalMatrixVerificationTest {
             appendLine()
             appendLine("实例并发：$concurrencyNote")
             appendLine("词级并行：$wordWorkersNote")
+            appendLine("建连重试：${retryPolicy.description}")
+            appendLine("真机可达性：${reachability.description}")
+            appendLine(
+                "不可达口径：重试耗尽后记 `SKIP(不可达)`（summary 保留实例与错误，CI 出 warning 注解）；" +
+                    "强制可达用 `-D${InstanceConnectSupport.REQUIRE_REACHABLE_PROPERTY}=true` 或环境变量 " +
+                    "`${InstanceConnectSupport.REQUIRE_REACHABLE_ENV}=true`",
+            )
             appendLine("实例级预算（超时看门狗）：默认 ${globalBudget.seconds}s（${globalBudget.source}）")
             budgetNotes.forEach { appendLine("- $it") }
             appendLine()
@@ -284,13 +303,19 @@ class DialectExternalMatrixVerificationTest {
      * → 默认 4。本池只负责「同时开跑」：每实例的预算看门狗仍由 [InstanceBudgetSupport.runWithBudget]
      * 自带的独立 daemon 线程负责，所以「到点判 TIMEOUT、坏实例不影响别的实例」语义一字不变。
      */
-    private fun runPlans(plans: List<InstancePlan>, concurrency: Int): List<Pair<InstanceResult, Boolean>> {
+    private fun runPlans(
+        plans: List<InstancePlan>,
+        concurrency: Int,
+        retryPolicy: InstanceConnectSupport.RetryPolicy,
+    ): List<Pair<InstanceResult, Boolean>> {
         val results = arrayOfNulls<Pair<InstanceResult, Boolean>>(plans.size)
         val pool = Executors.newFixedThreadPool(concurrency) { runnable ->
             Thread(runnable, RUNNER_THREAD_PREFIX + runnerSeq.incrementAndGet()).apply { isDaemon = true }
         }
         try {
-            val futures = plans.mapIndexed { index, plan -> index to pool.submit(Callable { executePlan(plan) }) }
+            val futures = plans.mapIndexed { index, plan ->
+                index to pool.submit(Callable { executePlan(plan, retryPolicy) })
+            }
             futures.forEach { (index, future) ->
                 val plan = plans[index]
                 results[index] = try {
@@ -308,13 +333,19 @@ class DialectExternalMatrixVerificationTest {
         }
     }
 
-    private fun executePlan(plan: InstancePlan): Pair<InstanceResult, Boolean> = when (plan) {
+    private fun executePlan(
+        plan: InstancePlan,
+        retryPolicy: InstanceConnectSupport.RetryPolicy,
+    ): Pair<InstanceResult, Boolean> = when (plan) {
         is InstancePlan.Reject -> plan.result to plan.optional
-        is InstancePlan.Run -> runInstance(plan) to plan.optional
+        is InstancePlan.Run -> runInstance(plan, retryPolicy) to plan.optional
     }
 
     /** 单实例：连接 → 方言套件 → 保留字扫描（全程受实例级预算看门狗约束）。 */
-    private fun runInstance(plan: InstancePlan.Run): InstanceResult {
+    private fun runInstance(
+        plan: InstancePlan.Run,
+        retryPolicy: InstanceConnectSupport.RetryPolicy,
+    ): InstanceResult {
         val dialectLabel = plan.spec.dialect.name
         // 句柄先发布再跑套件：看门狗线程靠 volatile 字段（而不是 worker 线程栈）拿到连接与正在执行的语句。
         val handle = InstanceJdbcHandle()
@@ -328,11 +359,14 @@ class DialectExternalMatrixVerificationTest {
         ) {
             // 批处理探测结论随明细进 summary：省了多少往返必须能取证（off 时带引擎原话）
             val notes = mutableListOf<String>()
-            val raw = if (plan.user.isNullOrBlank()) {
-                DriverManager.getConnection(plan.url)
-            } else {
-                DriverManager.getConnection(plan.url, plan.user, plan.password)
-            }
+            // 建连重试：只有建连失败会重试；耗尽后抛 InstanceUnavailableException，由
+            // InstanceBudgetSupport 记 UNAVAILABLE（默认 SKIP(不可达)，严格开关下 FAIL）。
+            val raw = InstanceConnectSupport.connectWithRetry(
+                plan.url,
+                plan.user,
+                plan.password,
+                retryPolicy,
+            )
             val conn = handle.publish(raw)
             conn.use { c ->
                 DialectVerifySupport.runTcSuite(c, plan.spec)
@@ -358,11 +392,12 @@ class DialectExternalMatrixVerificationTest {
                     notes,
                     plan.wordWorkers,
                 ) {
-                    val workerRaw = if (plan.user.isNullOrBlank()) {
-                        DriverManager.getConnection(plan.url)
-                    } else {
-                        DriverManager.getConnection(plan.url, plan.user, plan.password)
-                    }
+                    val workerRaw = InstanceConnectSupport.connectWithRetry(
+                        plan.url,
+                        plan.user,
+                        plan.password,
+                        retryPolicy,
+                    )
                     handle.publish(workerRaw)
                 }
                 assertTrue(

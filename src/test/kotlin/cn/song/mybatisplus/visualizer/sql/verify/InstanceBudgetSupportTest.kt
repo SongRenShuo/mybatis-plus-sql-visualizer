@@ -215,4 +215,62 @@ class InstanceBudgetSupportTest {
         assertEquals(Bucket.FAIL, MatrixSummary.bucketOf(fail, optional = false))
         assertEquals(Bucket.SKIP, MatrixSummary.bucketOf(fail, optional = true))
     }
+
+    @Test
+    fun `建连不可达默认落SKIP不可达_严格开关下判红_optional仍可显式容忍`() {
+        val unavailable = InstanceBudgetSupport.InstanceResult(
+            key = "panwei_a",
+            outcome = Outcome.UNAVAILABLE,
+            detail = "连接失败（尝试 3 次，退避 2000ms 起）：The connection attempt failed.",
+            elapsedMs = 6_200,
+            budgetSeconds = 600,
+        )
+
+        // 默认宽松：一台库掉线不把整轮判红，但 summary 必须点名实例与错误（不是静默跳过）
+        val lenient = MatrixSummary().apply { record(unavailable, optional = false) }
+        assertEquals(1, lenient.skipped.size)
+        assertEquals(0, lenient.failed.size)
+        assertTrue(lenient.skipped[0].startsWith("SKIP(不可达)  panwei_a  "))
+        assertTrue("降级行必须保留错误原文", lenient.skipped[0].contains("The connection attempt failed."))
+        assertEquals(Bucket.SKIP, MatrixSummary.bucketOf(unavailable, optional = false))
+        assertEquals(
+            "通过 0 / 跳过 1 / 超时 0 / 失败 0",
+            lenient.countsLine(),
+        )
+        assertFalse("全部不可达时没有证据力，不能算通过", lenient.hasPass)
+
+        // 显式开关：需要强制真机可达时，不可达重新判红
+        val strict = MatrixSummary().apply {
+            record(unavailable, optional = false, requireReachable = true)
+        }
+        assertEquals(1, strict.failed.size)
+        assertEquals(0, strict.skipped.size)
+        assertTrue(strict.failed[0].startsWith("FAIL(不可达)  panwei_a  "))
+        assertEquals(Bucket.FAIL, MatrixSummary.bucketOf(unavailable, optional = false, requireReachable = true))
+
+        // optional=true 是逐实例的显式容忍，优先于全局严格开关
+        assertEquals(
+            Bucket.SKIP,
+            MatrixSummary.bucketOf(unavailable, optional = true, requireReachable = true),
+        )
+        assertTrue(
+            MatrixSummary.lineOf(unavailable, optional = true, requireReachable = true)
+                .startsWith("SKIP(不可达)  panwei_a  "),
+        )
+    }
+
+    @Test
+    fun `runWithBudget把建连不可达映射为UNAVAILABLE而不是FAIL`() {
+        val result = InstanceBudgetSupport.runWithBudget("panwei_a", budgetSeconds = 30) {
+            throw InstanceUnavailableException("连接失败（尝试 3 次，退避 2000ms 起）：The connection attempt failed.")
+        }
+
+        assertEquals(Outcome.UNAVAILABLE, result.outcome)
+        assertTrue(result.detail.contains("The connection attempt failed."))
+        // 普通执行失败仍是 FAIL：不可达桶只认专用异常，不能把产品缺陷也放宽
+        val ordinary = InstanceBudgetSupport.runWithBudget("panwei_a", budgetSeconds = 30) {
+            throw IllegalStateException("渲染 SQL 在真引擎执行失败")
+        }
+        assertEquals(Outcome.FAIL, ordinary.outcome)
+    }
 }
