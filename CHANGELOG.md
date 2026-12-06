@@ -13,6 +13,7 @@
 ### Changed
 
 - **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。
+- **agent 参数串跨侧守卫（T-AgentProtoGuard B1）**：写侧下发键须读侧全认得、无幽灵键，改名必红并点名；`port` 缺失时 agent 不再静默放弃（`4470d6fa5`、`1a5c1ff4e`）。
 
 ## [2026.12.5-beta.5] - 2026-12-05
 
