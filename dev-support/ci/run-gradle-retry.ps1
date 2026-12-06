@@ -100,8 +100,10 @@ function Get-TestResultsRelPaths {
 }
 
 function Get-BackupDir {
-    # 首轮测试结果的备份落点。MPV_TEST_RESULTS_BACKUP 由 CI workflow 显式给定（job 级 env），
-    # 缺省落到 Get-LogDir（RUNNER_TEMP → 本机临时目录），同样在项目目录之外。
+    # 首轮测试结果的备份落点。MPV_TEST_RESULTS_BACKUP 由 CI workflow 显式给定（「测试腿」步骤的
+    # 步级 env——job 级 env 不允许引用 runner 上下文；该步把它写进 $GITHUB_OUTPUT，诊断 / artifact
+    # 两步按 steps.testleg.outputs.results_backup 取同一个值），缺省落到 Get-LogDir（RUNNER_TEMP →
+    # 本机临时目录），同样在项目目录之外。
     if ($env:MPV_TEST_RESULTS_BACKUP) { return $env:MPV_TEST_RESULTS_BACKUP }
     return Join-Path (Get-LogDir) 'test-results-backup'
 }
