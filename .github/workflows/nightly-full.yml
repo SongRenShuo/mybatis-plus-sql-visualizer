@@ -975,16 +975,14 @@ jobs:
             "-Pe2eJavaHome=$env:E2E_JAVA_HOME",
             "-Pe2eDemoDir=$joinDemo"
           )
-          # T-CiZipFsFlake-NightlyDb（2026-12-06）：与 database 腿同一处漏网——原先直连 ./gradlew.bat，
-          # 是「九处 Gradle 调用统一走 run-gradle-retry.ps1」迁移时仅剩的两处之一。这条腿同样要解析
-          # :testCompileClasspath（读 243 的 database-plugin.jar），对同一个 zip-FS 竞态暴露。
-          # 包装器按空白拆分 -GradleArgs，故两个路径变量都不能含空格（CI 上恒无空格）。
-          if ("$env:E2E_JAVA_HOME $joinDemo" -match '\s') {
-            throw "E2E_JAVA_HOME 或 joinDemo 路径含空格：run-gradle-retry.ps1 按空白拆分 -GradleArgs，会拆碎 -P 参数"
-          }
-          $gradleArgs = ($argList) -join ' '
-          Write-Host "gradle args: $gradleArgs"
-          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $gradleArgs
+          # T-CiZipFsFlake-NightlyDb（2026-12-06 / 2026-12-07 回退）：本腿**保持直连**。
+          # 曾改走 run-gradle-retry.ps1，实测 run 47694386389 当场红：包装器按**空白**拆分
+          # -GradleArgs，而 CI 上 E2E_JAVA_HOME = $env:JAVA_HOME = `"C:\Program Files\Java\...`"
+          # 含空格必然被拆碎（守卫在下一行抛错，e2e 一例没跑）。
+          # ⇒ 这条腿的重试保护要等包装器支持数组形参后再上；先保住绿。
+          # ALLOW-DIRECT-GRADLEW: E2E_JAVA_HOME 含空格，包装器无法承载（见上）
+          Write-Host "gradle args: $($argList -join ' ')"
+          ./gradlew.bat @argList
           exit $LASTEXITCODE
       - name: 上传 e2e 证据（失败诊断）
         # 首轮失败时只能看到「业务请求 500」而看不到 app.log；把证据挂出来，下次直接定位。

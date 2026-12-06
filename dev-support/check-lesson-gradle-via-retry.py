@@ -44,12 +44,19 @@ def find_violations(workflow_glob=WORKFLOW_GLOB):
     files = sorted(glob.glob(workflow_glob))
     for path in files:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            for lineno, raw in enumerate(fh, 1):
-                stripped = raw.strip()
-                if stripped.startswith("#"):
-                    continue  # 注释里提 ./gradlew.bat 是解释性文字，不是调用点
-                if DIRECT_CALL.search(raw):
-                    violations.append((path, lineno, stripped))
+            lines = fh.readlines()
+        for lineno, raw in enumerate(lines, 1):
+            stripped = raw.strip()
+            if stripped.startswith("#"):
+                continue  # 注释里提 ./gradlew.bat 是解释性文字，不是调用点
+            if not DIRECT_CALL.search(raw):
+                continue
+            # 豁免：紧邻上 3 行内有 ALLOW-DIRECT-GRADLEW 标记（必须带理由）。
+            # 现有唯一豁免：e2e 腿——E2E_JAVA_HOME 含空格，包装器按空白拆 -GradleArgs 承载不了。
+            window = lines[max(0, lineno - 4):lineno - 1]
+            if any("ALLOW-DIRECT-GRADLEW" in w for w in window):
+                continue
+            violations.append((path, lineno, stripped))
     return files, violations
 
 
