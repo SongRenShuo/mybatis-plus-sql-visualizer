@@ -164,13 +164,13 @@ AUTO-HANDICAP 因子重置为默认。这恰好是**想要的**——首轮在 C
 | A9 | `check-lesson-retry-log.py`（L101 判据，约束本脚本的独立日志形态）仍退出码 0 | §7.1 R9 |
 | A10 | `check-lesson-ps1-bom.py`（L127 判据）退出码 0 且基线收缩一行 | §7.1 R10 |
 
-### 5.2 必须等 gradle 空闲后才能取的（本单未做）
+### 5.2 必须等 gradle 空闲后才能取的（2026-12-06 18:11–18:55 已取，原始读数见 §7.3）
 
-| # | 判据 | 预期 |
-|---|---|---|
-| R0 | 修前·热态·必红 → 复现旧形态 | `No tests found`，XML 归零 |
-| R1 | 修后·热态·必红（flaky 情形） | 打印「已备份…」「已清空…」→ 重跑 `BUILD SUCCESSFUL`，脚本以 0 退出并打 flaky 放行 warning |
-| R2 | 修后·热态·真红（重跑仍红） | 脚本以非 0 退出，**报的是真断言**而不是 `No tests found`；备份 XML 仍在，诊断步骤打得出来 |
+| # | 判据 | 预期 | 实测 | 结论 |
+|---|---|---|---|---|
+| R0 | 修前·热态·必红 → 复现旧形态 | `No tests found`，XML 归零 | CI 语义那一轮：**XML 归零成立**（115→1），但**`No tests found` 未出现**（失败类重跑执行到红类、报真断言、exit 1）。另一轮（首轮在脚本外手动跑）失败类漂出，整片重跑**静默转绿**（exit 0、无 warning）。`No tests found` 本身由 §7.3.2 的 R1-b 对照直接复现 | **旧脚本不达标**（两种损害形态都实测到了）；与预期的差别如实登记在 §7.3.2 |
+| R1 | 修后·热态·必红（flaky 情形） | 打印「已备份…」「已清空…」→ 重跑 `BUILD SUCCESSFUL`，脚本以 0 退出并打 flaky 放行 warning | §7.3 原文构造走不到该支（读数不验修复，已登记）。改用拆分验证：同一热态、同一条 `--tests` 命令，**不清盘 → `No tests found`/exit 1**，**清盘 → `BUILD SUCCESSFUL`/exit 0、该类 4/4 绿** | **修复有效性达标**；**端到端的 flaky 判定（exit 0 + warning）本轮未取到**，该支仍只有 `-SelfTest` 覆盖 |
+| R2 | 修后·热态·真红（重跑仍红） | 脚本以非 0 退出，**报的是真断言**而不是 `No tests found`；备份 XML 仍在，诊断步骤打得出来 | 逐条成立：exit 1；`ComparisonFailure`（`No tests found` 0 次）；打印「已备份/已清空」；备份 115 个 XML 含 1 个 `<failure>`、在仓库外、未被重跑覆盖；两次尝试装箱**逐字相同** | **达标** |
 
 ## 六、不做什么
 
@@ -186,6 +186,11 @@ AUTO-HANDICAP 因子重置为默认。这恰好是**想要的**——首轮在 C
 
 > **本单停在车道上，§5.2 的红/绿读数一律未取**——原版仓当时有另一个会话在用 gradle daemon
 > （12:04 起有构建在跑），跑 `:testShard3` 会抢锁、可能把对方那一轮搞红。§5.1 的静态门禁全部已取。
+>
+> **更新（2026-12-06 18:55）**：§5.2 的 R0/R1/R2 已用真 gradle 补取，原始读数、现场清点与
+> 两处「与预期不符」的如实登记都在 **§7.3.1 / §7.3.2**。结论一句话：R2 达标；R1 修复有效性
+> 达标但端到端 flaky 判定未取到；R0 旧脚本不达标（这是预期的方向），但复现形态与原预期只对上一半。
+> 本条上方这段「未取」的说明保留原文，作为当时停下的原因记录。
 
 ### 7.1 静态门禁原始输出
 
@@ -292,10 +297,11 @@ CHANGELOG 条目长度检查：判定口径 visible，上限 120 字；分界 20
 
 （基线从 4 条收缩到 3 条：本脚本已不在名单里。）
 
-### 7.2 我为什么没跑 gradle
+### 7.2 我为什么当时没跑 gradle
 
 原版仓（master 工作区）当轮有他人会话在跑构建（12:04 起）。本单按要求全程 `--no-daemon` 也不足
-以免除抢锁——构建共用同一个 `~/.gradle` 与项目级 `.gradle/`。因此 §5.2 留待补。
+以免除抢锁——构建共用同一个 `~/.gradle` 与项目级 `.gradle/`。因此 §5.2 当时留待补。
+（**后已于同日 18:11–18:55 补取**，见 §7.3.1 / §7.3.2。）
 
 ### 7.3 补红/绿读数要跑的确切命令
 
@@ -337,7 +343,294 @@ pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 `
 #             $env:MPV_TEST_RESULTS_BACKUP 下仍能读到首轮的 TEST-*.xml
 ```
 
-三条读数落进本文档 §7.1 后再收口。
+三条读数已取，落在本文档 **§7.3.2**（取数时发现上面 R1 的构造方式走不到失败分支、R0 的预期
+形态与实测只对上一半，两处都如实登记在 §7.3.1 / §7.3.2，上面的命令保留原文不改）。
+
+### 7.3.1 取数现场清点（2026-12-06 18:00，跑之前）
+
+续跑前先把现场查清，四项读数如下（都是磁盘/git 事实，不靠记忆）：
+
+| 项 | 现场实况 |
+|---|---|
+| 车道工作树 `.worktrees/lane-gradle-retry-fix` | `git status --porcelain` 0 行，HEAD=`31ba9044b`；**没有待还原的 `.kt` 改动** |
+| 修前树 `.worktrees/lane-retry-baseline` | 挂在 `origin/master`=`24a1e1513`（detached）；**遗留 1 处未还原的 `.kt`**（`log/ProjectTypeDetectorTest.kt`，前一轮造的红），已 `git checkout --` 还原到 0 行 |
+| `build/test-results` | 车道：热态，115 个 XML 全在 `testShard3/`、mtime 16:45:32（16:36 那轮 `:testShard3` 的**绿**结果）；修前树：目录不存在（冷态） |
+| gradle daemon | PID 78572（9.7.0，12:04 起）存活但自 17:02:36 起**空闲**，之后只有心跳；无其它构建在跑 |
+
+**前两轮被中断前没有取到任何一组 R0/R1/R2**，三组都是本轮新取。依据：daemon 日志
+`daemon-78572.out.log` 里落在两条车道上的构建只有两次，且两次都是 `BUILD SUCCESSFUL`
+（16:36 车道 `in 9m 34s`、16:54 修前树 `in 7m 50s`）——首轮没红，说明红没造在会执行的类上。
+
+**为什么前一轮的红没造出来（已定位，影响取数方法）**：分片计划是配置期按权重贪心装箱
+算的（`mpv-testing.gradle.kts` 的 `durationWeights`：本地 `build/test-results` XML 的样本**优先**于
+入库画像 `dev-support/test-shard-weights.tsv`），类到片的映射在冷/热两态之间会整体重排；
+而 `:testShard3` 只执行 testShard3，红若造在**起跑那一态**不属于 testShard3 的类上，首轮照样绿。
+16:54 那轮修前树的装箱读数是 `shard1=243.2s/115 … shard5=243.2s/122classes`，它起跑时的冷/热
+状态已无法从磁盘确证（当时的 XML 被后续轮覆盖），**该轮红为何没出来本轮不下结论**；
+能确定的只有「首轮绿 ⇒ 重跑根本不会触发」。
+
+**两棵树的装箱不一样，选类必须按树分别算**：master 与车道的入库画像 `test-shard-weights.tsv`
+相差 1700+ 行，同一个类在两棵树里落位可以相反：
+
+| 类 | 修前树（master 画像）冷态 → 热态 | 车道树（车道画像）冷态 → 热态 |
+|---|---|---|
+| `log.ProjectTypeDetectorTest` | shard3 → shard5 | shard4 → shard3 |
+| `history.V75ParamSnapshotSerializerProbeTest` | shard2 → shard3 | shard3 → 漂出 |
+
+（本轮第一次 R0 首轮就是把车道树的结论套到修前树上、改了 `V75…` 才首轮不红的，
+`exit=0 / BUILD SUCCESSFUL in 4m 39s`；该次读数作废，不计入 R0。）
+
+**本轮选类方法（不靠推断，靠复算）**：按 `mpv-testing.gradle.kts` 原算法写只读模拟器复现装箱，
+在两棵树上都与真 gradle 日志逐字一致——车道树冷态
+`shard1=153.9s/116 … shard3=153.9s/115 shard4=153.9s/118 …`、修前树冷态
+`shard1=243.2s/115 … shard3=243.2s/115 shard4=243.2s/114 shard5=243.2s/122`；且冷态 shard3
+的 115 个类与各自磁盘上的 XML 清单**逐类相同**（模拟器在两棵树上都可信）。由此得到：
+
+- 修前树冷态 shard3 的 115 个类里，**91 个**在热态下漂出 testShard3（车道树是 88/115）——这才是旧缺陷的触发面；
+- R0（修前树）造红的类取 `cn.song.mybatisplus.visualizer.log.ProjectTypeDetectorTest`
+  （该树冷态在 shard3、热态漂到 shard5）；
+- R1/R2（车道树）造红的类取 `cn.song.mybatisplus.visualizer.history.V75ParamSnapshotSerializerProbeTest`
+  （该树冷态在 shard3、热态漂出；124 行、JUnit `@Test`、无剪贴板亲和）。
+
+造红手法：把该类一条断言改成必红（1 行改动），得到一条**真断言失败**；每组跑完
+`git checkout --` 还原，不留 `.kt` 改动。每组都从显式冷态起（先删 `build/test-results`），
+三条读数各自自洽、可解释。首轮命令在 §7.3 原命令基础上加了 `--max-workers=2`（本机限流要求）。
+
+### 7.3.2 R0/R1/R2 原始读数
+
+> 取数时间 2026-12-06 18:11–18:30，本机，daemon 9.7.0（PID 78572），`--max-workers=2`。
+> 每条 gradle 的完整输出留在系统临时目录（不进仓库），下面只摘关键行与 exit 码。
+
+**R0 修前基线（修前树 `.worktrees/lane-retry-baseline` = `origin/master` `24a1e1513`，旧脚本）**
+
+造红：`log/ProjectTypeDetectorTest.kt` 第 24 行断言改为 `assertTrue("T-GradleRetryScopedRerun-DETERMINISTIC-RED-R0", false)`。
+
+① 首轮（显式冷态：先删 `build/test-results`）：
+
+```
+./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=243.2s/115classes shard2=243.2s/115classes shard3=243.2s/115classes shard4=243.2s/114classes shard5=243.2s/122classes
+ProjectTypeDetectorTest > test空项目探测不抛异常_返回null或UNSUPPORTED兜底 FAILED
+    junit.framework.AssertionFailedError: T-GradleRetryScopedRerun-DETERMINISTIC-RED-R0
+        at cn.song.mybatisplus.visualizer.log.ProjectTypeDetectorTest.test空项目…(ProjectTypeDetectorTest.kt:24)
+1003 tests completed, 1 failed, 3 skipped
+> There were failing tests. See the report at: file:///…/lane-retry-baseline/build/reports/tests/testShard3/index.html
+BUILD FAILED in 4m 52s
+31 actionable tasks: 8 executed, 23 up-to-date
+exit=1   （18:19:26 → 18:24:19）
+```
+
+落地：`build/test-results/testShard3/` 115 个 XML；失败类 XML 含
+`<failure message="junit.framework.AssertionFailedError: T-GradleRetryScopedRerun-DETERMINISTIC-RED-R0" …>`。
+
+② 旧脚本重跑（紧接 ①，此时 `build/test-results` 有 115 个 XML = **热态**）：
+
+```
+pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs ":testShard3 -PgifRecord=false --console=plain --max-workers=2"
+run-gradle-retry: ./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+==> 第 1 次尝试（原始）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=247.4s/115classes shard2=247.4s/115classes shard3=247.4s/114classes shard4=247.4s/122classes shard5=247.4s/115classes
+BUILD SUCCESSFUL in 4m 39s
+exit=0   （18:25:12 → 18:29:53）
+```
+
+读数核对：本轮日志里 `ProjectTypeDetectorTest` 出现 **0 次**（整轮没执行）；跑完后
+`build/test-results/testShard3/` 114 个 XML、全部 mtime 18:29:51、含 `<failure>` 的 **0 个**——
+首轮的失败证据被覆盖。
+
+**R0 结论：旧脚本不达标，但复现的形态与 §5.2 预期的不一样，如实登记两种差别：**
+
+- 实测形态 = **真红被静默放行成绿**：热态下重新装箱，失败类漂出 testShard3，整片重跑不执行它，
+  `BUILD SUCCESSFUL`、脚本 exit 0，且**不打任何 `::warning::`**（日志里没有 warning 行）。
+  首轮 XML 同样归零。
+- §5.2 预期形态 = `No tests found` + XML 归零。**本轮没有走到这一步**：`No tests found` 只在
+  脚本的「`--tests <失败类>` 重跑」那一支才出现，而那一支的前提是脚本的第一次尝试也红；
+  本轮第一次尝试就绿了，直接 `exit 0`。
+- 差别来源（方法层面，如实说明）：§7.3 的命令把「首轮」和「脚本」拆成两次调用，于是脚本的
+  第一次尝试本身就是一次**热态整片重跑**；CI 上脚本的第一次尝试是冷态首轮（红），
+  失败类重跑是第二次尝试——路径不同。**CI 语义下的 R0（脚本一次调用包办首轮+失败类重跑）
+  本轮未取**，见下方补跑。
+
+（R1/R2 见下。）
+
+**R0 补跑：CI 语义（修前树，旧脚本，显式冷态起，脚本一次调用包办首轮 + 失败类重跑）**
+
+```
+pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs ":testShard3 -PgifRecord=false --console=plain --max-workers=2"
+==> 第 1 次尝试（原始）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=243.2s/115classes shard2=243.2s/115classes shard3=243.2s/115classes shard4=243.2s/114classes shard5=243.2s/122classes
+1003 tests completed, 1 failed, 3 skipped
+BUILD FAILED in 4m 19s
+::warning::测试失败（cn.song.mybatisplus.visualizer.log.ProjectTypeDetectorTest）：只重跑失败类一次（编译已 UP-TO-DATE）
+==> 第 2 次尝试（失败类重跑）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2 --tests cn.song.mybatisplus.visualizer.log.ProjectTypeDetectorTest
+testShards: 5 shards duration-balanced, loads=shard1=242.6s/122classes shard2=242.6s/114classes shard3=242.6s/115classes shard4=242.6s/115classes shard5=242.6s/115classes
+ProjectTypeDetectorTest > test空项目探测不抛异常_返回null或UNSUPPORTED兜底 FAILED
+2 tests completed, 1 failed
+BUILD FAILED in 29s
+exit=1   （18:31:02 → 18:35:53）
+```
+
+跑完后 `build/test-results/testShard3/` 只剩 **1 个** XML（`TEST-…ProjectTypeDetectorTest.xml`）——
+首轮 115 个被冲掉，**「XML 归零」这一半成立**。
+
+**R0 补跑结论：只复现了一半，如实登记——**
+
+| §5.2 对 R0 的预期 | 实测 |
+|---|---|
+| `No tests found` | **未出现**。失败类重跑实际执行了红类（`2 tests completed, 1 failed`），报的是真断言 |
+| XML 归零 | **成立**（115 → 1，首轮证据被冲掉） |
+| （隐含）脚本非 0 退出 | 成立，exit=1 |
+
+为什么这次没漂出：热态装箱吃的是「重跑那一刻磁盘上那批 XML 的逐类耗时」。第 2 次尝试的装箱
+确实是热态形态（`shard1=242.6s/122classes`——冷态时 122 类的那片是 shard5，整体重排了），
+但 `ProjectTypeDetectorTest` 在这次重排后**恰好仍落在 testShard3**，`--tests` 交集非空。
+对照：前面「② 旧脚本重跑」那一轮（样本是另一批耗时）它漂出了 shard3。**同一类、同一脚本，
+两轮结果相反** ⇒ `No tests found` 是随样本逐轮变化的**概率形态**，不是必现。
+
+对旧脚本损害面的如实归纳（两轮合并）：
+
+- 漂出时：整片重跑不执行失败类 → **静默转绿**（§7.3.2 ② 那轮，exit 0、无 warning）；
+  或在失败类重跑支线命中 `No tests found`（本单 §一/§三记录的历史形态，本轮未复现）；
+- 没漂出时：失败类重跑照常执行、报真断言（本轮）；
+- 两种情况**首轮 XML 都归零**，诊断步骤与 artifact 拿不到首轮全景。
+
+---
+
+**R1 修后·热态·flaky 情形（车道树 `.worktrees/lane-gradle-retry-fix` = `31ba9044b`，新脚本）**
+
+造红：`history/V75ParamSnapshotSerializerProbeTest.kt` 第 52 行 `assertEquals` 的期望值改为
+`"T-GradleRetryScopedRerun-DETERMINISTIC-RED"`。
+
+① 首轮（显式冷态：先删 `build/test-results`）：
+
+```
+./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=153.9s/116classes shard2=153.9s/116classes shard3=153.9s/115classes shard4=153.9s/118classes shard5=153.9s/116classes
+V75ParamSnapshotSerializerProbeTest > bare LinkedHashMap field round trips through real XmlSerializer FAILED
+    org.junit.ComparisonFailure: R22 特殊键（__chk__）应原样还原 expected:<[T-GradleRetryScopedRerun-DETERMINISTIC-RED]> but was:<[1]>
+939 tests completed, 1 failed, 6 skipped
+> There were failing tests. See the report at: file:///…/lane-gradle-retry-fix/build/reports/tests/testShard3/index.html
+BUILD FAILED in 3m 55s
+31 actionable tasks: 8 executed, 23 up-to-date
+exit=1   （18:37:22 → 18:41:18）
+```
+
+落地：`build/test-results/testShard3/` **115 个 XML**，其中带 `<failure>` 的**恰 1 个**
+（`TEST-cn.song.mybatisplus.visualizer.history.V75ParamSnapshotSerializerProbeTest.xml`）。
+
+② 新脚本重跑（按 §7.3 原文：把必红改回去 `git checkout --`，保持 `build/test-results` 热态 115 个 XML
+不动，再调脚本；`MPV_TEST_RESULTS_BACKUP` 指到仓库外的空目录）：
+
+```
+pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs ":testShard3 -PgifRecord=false --console=plain --max-workers=2"
+run-gradle-retry: ./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+==> 第 1 次尝试（原始）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=167.4s/115classes shard2=167.4s/115classes shard3=167.4s/115classes shard4=167.4s/116classes shard5=167.4s/120classes
+BUILD SUCCESSFUL in 3m 56s
+exit=0   （18:42:24 → 18:46:22）
+```
+
+**R1 ② 如实登记：这次读数没有验到修复，不达标。** 脚本只调了 **1 次** gradle（整片重跑），
+第 1 次尝试就绿、直接 `exit 0`——日志里**没有**「已备份」「已清空」、**没有** flaky warning，
+备份目录没有被创建。也就是备份/清盘/失败类重跑这一支**根本没被进入**。
+
+**原因在 §7.3 的构造方式，不在脚本**：§7.3 把「首轮红」放在脚本之外手动跑，再调脚本；
+但脚本的第 1 次尝试本身就是一次整片 `:testShard3`，此时断言已还原 ⇒ 必然绿 ⇒ 走不到失败分支。
+照 §7.3 原文跑出来的只是「整片绿 → exit 0」，与本单修复无关。§7.3 的 R1/R2 构造需要改。
+
+---
+
+**R2 修后·热态·真红情形（车道树 `31ba9044b`，新脚本，CI 语义：显式冷态起，脚本一次调用包办
+首轮 + 失败类重跑）——与 §5.2 预期逐条相符，达标**
+
+造红同 R1（`V75ParamSnapshotSerializerProbeTest.kt` 第 52 行，红**保持不还原**）。
+`MPV_TEST_RESULTS_BACKUP` 指到仓库外的空目录。
+
+```
+pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs ":testShard3 -PgifRecord=false --console=plain --max-workers=2"
+==> 第 1 次尝试（原始）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2
+testShards: 5 shards duration-balanced, loads=shard1=153.9s/116classes shard2=153.9s/116classes shard3=153.9s/115classes shard4=153.9s/118classes shard5=153.9s/116classes
+939 tests completed, 1 failed, 6 skipped
+BUILD FAILED in 3m 41s
+::warning::测试失败（cn.song.mybatisplus.visualizer.history.V75ParamSnapshotSerializerProbeTest）：只重跑失败类一次（编译已 UP-TO-DATE）
+已备份首轮测试结果到 C:\Users\USER\AppData\Local\Temp\mpv-retry-sim\backup-r2\build\test-results（诊断与 artifact 优先读这里）
+已清空 F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\lane-gradle-retry-fix\build\test-results（重跑回到冷态：分片/划桶计划与首轮逐位一致）
+==> 第 2 次尝试（失败类重跑）：./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2 --tests cn.song.mybatisplus.visualizer.history.V75ParamSnapshotSerializerProbeTest
+testShards: 5 shards duration-balanced, loads=shard1=153.9s/116classes shard2=153.9s/116classes shard3=153.9s/115classes shard4=153.9s/118classes shard5=153.9s/116classes
+    org.junit.ComparisonFailure: R22 特殊键（__chk__）应原样还原 expected:<[T-GradleRetryScopedRerun-DETERMINISTIC-RED]> but was:<[1]>
+4 tests completed, 1 failed
+BUILD FAILED in 21s
+exit=1   （18:48:22 → 18:52:27）
+```
+
+| §5.2 对 R2 的预期 | 实测 |
+|---|---|
+| 脚本以非 0 退出 | **成立**，exit=1 |
+| 报的是真断言，而不是 `No tests found` | **成立**：`ComparisonFailure … expected:<[…DETERMINISTIC-RED]> but was:<[1]>`；日志里 `No tests found` 0 次 |
+| 失败类真的被重跑执行到 | **成立**：`4 tests completed, 1 failed`（该类 4 个用例全跑） |
+| 打印「已备份…」「已清空…」 | **成立**（两行原文见上） |
+| 备份 XML 仍在、诊断步骤打得出来 | **成立**：备份目录在仓库外，`build\test-results\testShard3\` 下 **115 个 XML**，带 `<failure>` 的**恰 1 个**（`V75ParamSnapshotSerializerProbeTest`） |
+| 重跑结果不覆盖备份 | **成立**：跑完后活目录只剩重跑的 1 个 XML，备份仍是首轮的 115 个 |
+
+**修复机理的直接证据**：两次尝试的装箱读数**逐字相同**（都是 `153.9s/116/116/115/118/116`）。
+对照 R0 补跑（旧脚本、不清盘）第 2 次尝试的装箱是 `242.6s/122/114/115/115/115`——热态样本
+把整片计划重排了。清盘让重跑回到与首轮同态的冷态，失败类不漂，`--tests` 与片内 include 清单
+的交集才非空。
+
+---
+
+**R1 补取：flaky 情形的拆分验证（车道树，真 gradle；不是脚本端到端，见末尾说明）**
+
+「flaky = 同一份代码第 1 次红、第 2 次绿」无法用「源码红 + 脚本单次调用」确定性构造
+（脚本两次尝试之间源码不能变）。改把脚本失败分支的那一步**单独**用真 gradle 取证，并配一个
+**只差「清不清盘」**的对照：
+
+- 热态起点：把 R2 备份里的首轮原件（115 个 XML、含 1 个 `<failure>`）拷回 `build/test-results`；
+- 源码：`git checkout --` 已还原（绿）；
+- 命令：脚本第 2 次尝试的原样命令
+  `./gradlew.bat :testShard3 -PgifRecord=false --console=plain --max-workers=2 --tests cn.song.mybatisplus.visualizer.history.V75ParamSnapshotSerializerProbeTest`。
+
+**R1-b 对照（热态·不清盘 = 旧脚本行为）**
+
+```
+testShards: 5 shards duration-balanced, loads=shard1=165.2s/116classes shard2=165.2s/116classes shard3=165.2s/115classes shard4=165.2s/115classes shard5=165.2s/119classes
+* What went wrong:
+Execution failed for task ':testShard3'.
+> No tests found for given includes: [cn.song.mybatisplus.visualizer.ui.ParamSchemeManagerDialogTest, …
+BUILD FAILED in 18s
+exit=1   （18:53:41 → 18:54:00）
+```
+
+跑完后活目录 `build/test-results/testShard3/` **0 个 XML**（首轮 115 个被冲掉）。
+⇒ **`No tests found` + XML 归零**的旧形态在这里直接复现（R0 在 CI 语义下没碰到的那一半）。
+
+**R1-a 正向（热态·清盘 = 新脚本行为）**——同一热态起点、同一条命令，跑之前先删 `build/test-results`：
+
+```
+testShards: 5 shards duration-balanced, loads=shard1=153.9s/116classes shard2=153.9s/116classes shard3=153.9s/115classes shard4=153.9s/118classes shard5=153.9s/116classes
+BUILD SUCCESSFUL in 24s
+31 actionable tasks: 7 executed, 24 up-to-date
+exit=0   （18:54:24 → 18:54:49）
+```
+
+该类 XML：`tests="4" skipped="0" failures="0" errors="0"`（4 个用例全部执行且绿）。
+备份目录里首轮的 115 个原件未动。
+
+| | R1-b 热态·不清盘（旧） | R1-a 热态·清盘（新） |
+|---|---|---|
+| 装箱读数 | `165.2s/116/116/115/115/119`（被本地样本带偏） | `153.9s/116/116/115/118/116`（= 冷态，逐字同首轮） |
+| 结果 | `No tests found for given includes` | `BUILD SUCCESSFUL` |
+| exit / 耗时 | 1 / 18s | 0 / 24s |
+| 失败类是否执行 | 否 | 是，4/4 绿 |
+| 活目录 XML | 115 → **0** | 重跑的 1 个；备份 115 个完好 |
+
+**R1 结论，如实分两层：**
+
+- **修复有效性：达标。** 对照证明起作用的正是「重跑前清盘」这一个动作——`--tests` 从零匹配
+  变成执行到失败类并转绿；R2 又证明脚本在真 gradle 下确实会打印「已备份/已清空」并保住首轮 XML。
+- **端到端的 flaky 判定（脚本 exit 0 + `::warning::失败类重跑通过，判定为 flaky…`）：本轮未取到。**
+  §7.3 原文的构造走不到这一支（见上 R1 ②）；脚本单次调用内无法确定性造 flaky。
+  这一支目前只有 `-SelfTest` 的假 `gradlew.bat` 覆盖（§7.1 R4）。
 
 ## 八、回滚
 
