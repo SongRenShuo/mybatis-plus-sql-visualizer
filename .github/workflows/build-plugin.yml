@@ -543,7 +543,10 @@ jobs:
     # 否则分片计划吃掉首轮的本地样本、--tests 交集为空报 No tests found），首轮 XML 只留在脚本
     # 备份出去的那份里。备份路径由「测试腿」步骤的**步级** env 给出——job 级 env 不允许引用
     # `runner` 上下文，写了会让整份工作流在解析阶段被拒（run 47641680614 就是这么红的）。
-    # 诊断步骤与 artifact 读同一个值。
+    # 步级 env 只在那一步可见，「测试腿」于是把实际拿到的值写进 $GITHUB_OUTPUT（results_backup），
+    # 诊断步骤（步级 env）与 artifact（path）都按 steps.testleg.outputs.results_backup 引用——定义一次，
+    # 两处消费按名取值。消费端不再自己推导路径（2026-12-07 改）：此前诊断步兜底到 GetTempPath()、
+    # 脚本缺省读 RUNNER_TEMP，托管 runner 上两者恰好同目录才对得上，那是巧合不是契约。
     defaults:
       run:
         shell: pwsh
@@ -602,10 +605,16 @@ jobs:
         # 编译等其它失败立即红。旧版把多次尝试 append 进同一日志，首次竞态之后的任何失败都会被判成
         # 竞态并升级到全量重跑（run 45562438538 的 test(4) 因此多烧 5m44，还掩盖了一次 flaky 红）。
         # 详见脚本头注释与 `-SelfTest`。
+        id: testleg
         env:
           LEG: ${{ matrix.shard }}
+          # 备份目录在本文件里的唯一定义处：本步把它写进 results_backup 输出，诊断 / artifact 两步按名引用。
           MPV_TEST_RESULTS_BACKUP: ${{ runner.temp }}/test-results-backup
         run: |
+          # 备份目录是本步的步级 env，只在这一步可见：原样写进步输出，诊断与 artifact 两步按名引用。
+          # 先写输出再调脚本——输出落在跑测试之前，测试红不会让它丢。
+          "results_backup=$env:MPV_TEST_RESULTS_BACKUP" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "备份目录（已写进步输出 results_backup）：$env:MPV_TEST_RESULTS_BACKUP"
           $common = @('-PgifRecord=false', '--console=plain')
           if ($env:LEG -eq 'fast') {
             $gradleArgs = (@(':testFast') + $common + @(
@@ -626,17 +635,24 @@ jobs:
         # 冷态，否则分片计划吃掉首轮的本地样本、--tests 交集为空），所以首轮 XML 的**唯一**留存是
         # 脚本备份出去的那份。两段都打，且先打备份——只看当前目录会把「重跑仍红」误读成「这一轮
         # 只有这几条断言」。
+        # 备份目录取「测试腿」的步输出（2026-12-07 改）：本步读不到那一步的步级 env，原先兜底到
+        # GetTempPath()，与脚本缺省的 RUNNER_TEMP 同目录纯属巧合。输出为空时明说，不再自己推导。
         if: failure()
+        env:
+          MPV_TEST_RESULTS_BACKUP: ${{ steps.testleg.outputs.results_backup }}
         run: |
-          if (-not $env:MPV_TEST_RESULTS_BACKUP) { $env:MPV_TEST_RESULTS_BACKUP = Join-Path ([System.IO.Path]::GetTempPath()) 'test-results-backup' }
           $agentResults = 'sub-projects/sql-visualizer-agent/build/test-results'
           $passes = @()
-          $backupRoot = Join-Path $env:MPV_TEST_RESULTS_BACKUP 'build/test-results'
-          if (Test-Path -LiteralPath $backupRoot) {
-            $passes += [pscustomobject]@{
-              Title = "首轮原始失败（脚本备份：$backupRoot）"
-              Files = @(Get-ChildItem -Path $backupRoot, $agentResults -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue)
+          if ($env:MPV_TEST_RESULTS_BACKUP) {
+            $backupRoot = Join-Path $env:MPV_TEST_RESULTS_BACKUP 'build/test-results'
+            if (Test-Path -LiteralPath $backupRoot) {
+              $passes += [pscustomobject]@{
+                Title = "首轮原始失败（脚本备份：$backupRoot）"
+                Files = @(Get-ChildItem -Path $backupRoot, $agentResults -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue)
+              }
             }
+          } else {
+            Write-Host '===== 读数段：首轮原始失败 —— 「测试腿」没有给出备份目录（steps.testleg.outputs.results_backup 为空），跳过 ====='
           }
           $passes += [pscustomobject]@{
             Title = '当前结果目录（重跑结果；未走失败类重跑时即首轮）'
@@ -660,6 +676,9 @@ jobs:
       - name: 失败时上传测试报告（诊断通道）
         # T-GradleRetryScopedRerun（2026-12-06）：备份目录一并上传，否则走了失败类重跑之后
         # build/test-results 里只剩重跑那几个类，artifact 读不出首轮到底红在哪。
+        # 路径取「测试腿」的步输出，与诊断步同源（2026-12-07 改）。**单独成行、不带尾斜杠**：输出为空时
+        # 这一整行就是空行，upload-artifact 的 globber 直接跳过；写成 `${{ … }}/` 的话空输出会让整行
+        # 只剩一个 `/`——不再是空行，会被当成一条真实的 glob 模式。
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -667,7 +686,7 @@ jobs:
           path: |
             build/reports/tests/
             build/test-results/
-            ${{ runner.temp }}/test-results-backup/
+            ${{ steps.testleg.outputs.results_backup }}
             sub-projects/sql-visualizer-agent/build/test-results/
           if-no-files-found: ignore
 
