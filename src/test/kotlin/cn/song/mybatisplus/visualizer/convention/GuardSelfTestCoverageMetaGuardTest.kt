@@ -1911,6 +1911,29 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "与夹具本身进入同一张表——它退化成空转时（认不出函数/认错体区间）下游判据会静默变空。" +
                     "fnSites 的 via 指向直接消费它的判定内核 sharedFieldCarrierViolations（转发调用边真实存在）。",
             ),
+            GuardEntry(
+                "log/DiagnosticsTickAgentLookupGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep35 券04 守卫（2026-12-07）：SQL 日志面板诊断拍的两个取数点" +
+                    "（syncDiagnosticsImpl / syncCaptureStatusBar）不得为状态栏实例化 AgentManager，" +
+                    "须经 getServiceIfCreated 只读已建实例。判据是按方法体切片后先剥注释再数" +
+                    "（全文扫会误伤同文件暂停动作等用户主动入口的合法 getInstance）。" +
+                    "无「返回违规点集合」的具名判定函数（eagerCount / lazyCount 返回 Int、bodyOf / stripComments " +
+                    "返回 String，均无 Boolean 返回），故 decisionFns 留空；灵敏度=把任一取数点改回 " +
+                    "AgentManager.getInstance → 本类恰 1 红；另有合成样本自证用例钉住判据" +
+                    "（旧形态被识别、注释留痕不误报、签名缺失切片为空）。",
+            ),
+            GuardEntry(
+                "ui/highlight/SqlCompletionContributorContainerSyncGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep35 券05d 守卫（2026-12-07）：SqlCompletionContributor 伴生对象的 documentContexts / " +
+                    "completionLogBudget 两张弱键表必须是 Collections.synchronizedMap 包装、补全日志预算的" +
+                    "读-改-写整段持锁——registerContext 在 EDT 写、addCompletions 在补全线程读。" +
+                    "无「返回违规点集合」的具名判定函数（bareDeclCount / wrappedDeclCount 返回 Int、" +
+                    "budgetBlock / stripComments 返回 String，均无 Boolean 返回），故 decisionFns 留空；" +
+                    "灵敏度=把任一声明改回裸 WeakHashMap 或拆掉 synchronized 块 → 本类恰 1 红；" +
+                    "另有合成样本自证用例钉住判据（旧形态被识别、修复形态放行）。",
+            ),
         )
     }
 }

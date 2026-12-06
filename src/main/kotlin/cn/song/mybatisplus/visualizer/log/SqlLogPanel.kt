@@ -1837,8 +1837,10 @@ class SqlLogPanel(
                     entryCount = 0,
                     consolesAttached = manager.consoleBridge.attachedConsoles.size,
                     linesSeen = manager.consoleBridge.consoleLinesSeen.get(),
+                    // T-PerfSweep35 券04：与 [syncCaptureStatusBar] 同口径——只读已建实例。空态文案里
+                    // 增强段为 null ⇒ [captureDiagnosticsText] 按「增强未开启」叙事。
                     enhancedStatus = runCatching {
-                        AgentManager.getInstance(project).statusSummary()
+                        project.getServiceIfCreated(AgentManager::class.java)?.statusSummary()
                     }.getOrNull(),
                     // T-RA-03：两个「行去哪了」计数——守卫误丢行 / EP 短路后条目未落到本面板时，
                     // 它们是面板唯一可见的证据（此前生产侧零读取，故障被伪装成「控制台没输出」）。
@@ -1887,7 +1889,13 @@ class SqlLogPanel(
                 // 批量阈值、之后无新条目再触发）最迟 2s 补一次通知上屏，列表与追赶徽章不再滞留
                 // 「落后 N 条」。flushPendingNotify 走 notifyUi 合拍链，EDT 调用与既有生产线程同路径安全。
                 if (manager.entries.hasStalePendingNotify()) manager.entries.flushPendingNotify()
-                val am = AgentManager.getInstance(project)
+                // T-PerfSweep35 券04（第十二期 §4.4）：诊断拍只**读**已建的 AgentManager，不为
+                // 状态栏实例化它。本方法跑在捕捉期间 2s 一拍的 EDT 定时器上，旧写法
+                // `AgentManager.getInstance(project)` 首拍即实例化项目级服务（连带
+                // `DebuggerSuspendTracker.install()` + SETTINGS 订阅），增强捕获从未用过也照付。
+                // 服务未建 ⇒ 增强通道必然零会话，状态行取 [agentStatus = null] 分支（「增强：未开启」），
+                // 与该通道的真实状态一致；服务一旦被别处建起，后续各拍自然读到它。
+                val am = project.getServiceIfCreated(AgentManager::class.java)
                 // T-PanweiInsertCapture F2/F3：最近一次 agent 心跳上报（组装失败 / 门禁抑制 / 登记盲区），
                 // 留一个本地引用，避免状态栏每个字段各取一次原子读
                 val stats = cn.song.mybatisplus.visualizer.log.agent.AgentAttachReport.latest()
@@ -1896,9 +1904,9 @@ class SqlLogPanel(
                         capturing = true,
                         consolesAttached = manager.consoleBridge.attachedConsoles.size,
                         linesSeen = manager.consoleBridge.consoleLinesSeen.get(),
-                        agentStatus = am.statusSummary(),
-                        agentLivePids = am.healthyPids(),
-                        agentPaused = am.userPaused,
+                        agentStatus = am?.statusSummary(),
+                        agentLivePids = am?.healthyPids() ?: emptyList(),
+                        agentPaused = am?.userPaused == true,
                         agentEventsReceived = cn.song.mybatisplus.visualizer.log.agent.AgentEventAdapter.receivedEvents(),
                         // T-IbatisPanwei 券 D：未登记驱动具名事实（有界、只类名）——空态诊断行在
                         // 「控制台有产出」时不显示，这条事实只能靠常驻状态栏被看见
