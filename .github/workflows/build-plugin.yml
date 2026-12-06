@@ -541,11 +541,9 @@ jobs:
 
     # T-GradleRetryScopedRerun（2026-12-06）：失败类重跑前会把 build/test-results 清掉（回到冷态，
     # 否则分片计划吃掉首轮的本地样本、--tests 交集为空报 No tests found），首轮 XML 只留在脚本
-    # 备份出去的那份里。这个路径必须由 job 级 env 给出并让「重跑脚本 + 诊断步骤 + artifact」三处
-    # 读到同一个值：落在项目目录之外，才不会自己成为下一轮的时长权重样本。
-    env:
-      MPV_TEST_RESULTS_BACKUP: ${{ runner.temp }}/test-results-backup
-
+    # 备份出去的那份里。备份路径由「测试腿」步骤的**步级** env 给出——job 级 env 不允许引用
+    # `runner` 上下文，写了会让整份工作流在解析阶段被拒（run 47641680614 就是这么红的）。
+    # 诊断步骤与 artifact 读同一个值。
     defaults:
       run:
         shell: pwsh
@@ -606,6 +604,7 @@ jobs:
         # 详见脚本头注释与 `-SelfTest`。
         env:
           LEG: ${{ matrix.shard }}
+          MPV_TEST_RESULTS_BACKUP: ${{ runner.temp }}/test-results-backup
         run: |
           $common = @('-PgifRecord=false', '--console=plain')
           if ($env:LEG -eq 'fast') {
