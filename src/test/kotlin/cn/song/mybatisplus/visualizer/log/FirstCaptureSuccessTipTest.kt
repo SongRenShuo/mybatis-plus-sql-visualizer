@@ -14,11 +14,11 @@ import java.util.concurrent.TimeUnit
  * 首次捕获成功轻提示测试（D317；r48 落地册 §二验收判据 ②「首次弹 / 二次不弹 / 老用户不弹」三分支）。
  *
  * 三层：
- *  - [FirstCaptureSuccessTipTest]（裸 JUnit）：[FirstCaptureSuccessTip.shouldTip] 纯函数条件矩阵；
- *  - 本类 state 组：[FirstCaptureSuccessTip.claimAndMark] 在真实 PluginSettings 上的状态翻转——
+ *  - 决策纯函数：[FirstCaptureSuccessTip.shouldTip] 条件矩阵（三分支各一维）；
+ *  - 真实置位路径：[FirstCaptureSuccessTip.claimAndMark] 在真实 PluginSettings 上的状态翻转——
  *    「只出现一次」靠的是**持久标志被置位**，只断言布尔式证明不了它；
- *  - 本类 wiring 组：经真实 [SqlLogManager] 入队走到 onEntryAccepted 出口，本入口确实被挂上
- *    （出口里摘掉本入口 → 这组即红）；并发首捕只领取一次（「判定与置位同临界区」红线）。
+ *  - 真实接线：经 [SqlLogManager] 入队走到 onEntryAccepted 出口，本入口确实被挂上
+ *    （出口里摘掉本入口 → 接线用例即红）；并发首捕只领取一次（「判定与置位同临界区」红线）。
  *
  * 隔离：持久字段 setUp 存、tearDown 原样复位；object 级静态缝 [FirstCaptureSuccessTip.onDecideForTest]
  * 在 tearDown 显式置 null（LESSONS L152）。headless 下真实入口恒静默且不置位，故 wiring 组把
@@ -81,6 +81,18 @@ class FirstCaptureSuccessTipTest : BasePlatformTestCase() {
         assertEquals("领取后持久标志翻转为 true", true, s.firstCaptureSuccessTipShown)
         assertFalse("同安装第二次捕获不再领取（只出现一次）", claim())
         assertEquals("标志保持 true", true, s.firstCaptureSuccessTipShown)
+    }
+
+    /**
+     * 验收判据 ②「二次不弹」的端到端形态：不手喂 `alreadyShown`，而是同一个安装**连捕两条** SQL，
+     * 第二条到达时读到的必须是第一条留下的持久标志。摘掉 [FirstCaptureSuccessTip.claimAndMark]
+     * 里的置位行 → 本例必红（纯函数例 [test二次不弹_已展示过即静默] 对那一刀是失明的）。
+     */
+    fun test二次不弹_同安装第二条SQL到达时不再领取() {
+        val first = claim()
+        val second = claim()
+        assertTrue("第一条 SQL：首次捕获成功 → 弹", first)
+        assertFalse("第二条 SQL：只出现一次 → 不再弹", second)
     }
 
     fun test并发首捕_只领取一次() {
