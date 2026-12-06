@@ -41,6 +41,9 @@ public final class AgentMain {
     /** 降级说明前缀（宿主 stderr 唯一出口；不含 SQL 原文/凭据/全路径）。 */
     static final String DEGRADE_PREFIX = "[SqlVisAgent] install degraded: ";
 
+    /** 端口缺失/不可解析的放弃说明前缀（T-AgentProtoGuard W1-b；同样不含 SQL 原文/凭据/全路径）。 */
+    static final String NO_PORT_PREFIX = "[SqlVisAgent] install skipped: ";
+
     // 尽早定义 DriverRegistry（AgentMain 自身 <clinit> 内）——消除 attach 线程与并发
     // transform 调用对同一类的首次定义竞争窗口（实测双 define LinkageError 规避）。
     // T-JRebelPremainCrash：失败不再无声——预定义失败是「本进程内 ASM 可能不可见」的第一现场
@@ -86,7 +89,12 @@ public final class AgentMain {
         }
         final AgentArgs args = AgentArgs.parse(agentArgs);
         if (args.getPort() <= 0) {
-            // 无端口可上报：事件无处可发，直接放弃（IDE 侧 attach 前必下发端口）
+            // 无端口可上报：事件无处可发，直接放弃（IDE 侧 attach 前必下发端口）。
+            // T-AgentProtoGuard W1-b：此前静默 return——参数串键名漂移时端口解析不出来，agent
+            // 不安装且一行日志不留，IDE 侧只见「已开启，等待挂载」。行为不变（仍放弃），只让失败可见：
+            // 一行 stderr + 原始 args 串。只做字符串拼接与 System.err，不触达任何业务类。
+            System.err.println(NO_PORT_PREFIX + "port not supplied or unparsable; agent not installed"
+                    + " | args=" + agentArgs);
             return;
         }
         // 幂等（双保险之 agent 侧）：先于 transformer 安装检查
