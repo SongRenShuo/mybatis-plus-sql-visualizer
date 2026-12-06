@@ -33,7 +33,9 @@ SKIP_DIRS = {".git", "build", ".gradle", ".idea", ".intellijPlatform", ".local",
              ".worktrees", "node_modules", "bin", "tmp", "out", "logs", "target"}
 BASELINE = {
     # 2026-11-30 存量快照：含中文注释但未存 BOM。只许删不许加（见文件头「只许收缩」）。
-    "dev-support/ci/run-gradle-retry.ps1",
+    # 2026-12-06 收缩一行：dev-support/ci/run-gradle-retry.ps1 已补 BOM
+    # （T-GradleRetryScopedRerun 同批——该脚本在 PS 5.1 下因 ANSI 解码报「字符串未闭合」，
+    #  两处报错行号（L183/L190）都指不到真因，与本条 L127 的事故形态逐字同形）。
     "dev-support/verify-full.ps1",
     "dev-support/verify-smoke.ps1",
     "dev-support/weight-refresh.ps1",
