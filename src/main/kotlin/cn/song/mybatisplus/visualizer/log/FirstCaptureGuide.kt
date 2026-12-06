@@ -43,8 +43,10 @@ object FirstCaptureGuide {
      *
      * @param autoOpened 本次回调里 `maybeAutoShow()` 是否真的请求了自动展开——是则窗口自身已是
      *   「发现」，不再叠一条气球（T-NotifyTune 券 B / D-6）。
+     * @return 本次是否发了指路气球（D317：[FirstCaptureSuccessTip] 据此让位，同一格「首次成功」
+     *   信号只出一条；跳过与 headless 短路均返回 false）
      */
-    fun onEntryAccepted(project: Project, buffer: SqlLogEntryBuffer, autoOpened: Boolean = false) {
+    fun onEntryAccepted(project: Project, buffer: SqlLogEntryBuffer, autoOpened: Boolean = false): Boolean {
         val headless = ApplicationManager.getApplication()?.isUnitTestMode == true
         val settings = PluginSettings.getInstance().state
         // O(1) size 访问器——本回调在控制台流式灌入热路径上，禁用 snapshot() 全量拷贝
@@ -59,10 +61,10 @@ object FirstCaptureGuide {
                 autoOpened = autoOpened,
                 unitTestMode = headless,
             )
-        ) return
+        ) return false
         alreadyGuided = true
         settings.firstCaptureGuideShown = true
-        if (project.isDisposed) return
+        if (project.isDisposed) return false
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) return@invokeLater
             runCatching {
@@ -86,6 +88,7 @@ object FirstCaptureGuide {
                 notification.notify(project)
             }
         }
+        return true
     }
 
     /**

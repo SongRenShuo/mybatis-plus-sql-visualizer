@@ -778,6 +778,14 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
         var firstCaptureGuideShown: Boolean = false,
 
         /**
+         * D317（r48）：首次捕获成功轻提示已展示（每安装一次性持久化记忆，与
+         * [firstCaptureGuideShown] 同族）。只服务新装「第一公里」——展示过即置 true，此后全程静默。
+         * 老用户不弹：本会话用户已手动开过捕捉（`SqlLogManager.userArmed=true`）即跳过
+         * （判定见 FirstCaptureSuccessTip.shouldTip；领取与置位同临界区，并发首捕只弹一条）。
+         */
+        var firstCaptureSuccessTipShown: Boolean = false,
+
+        /**
          * T-ExplainConsoleFirst W6（2026-10-24 用户实测「为什么我点击执行计划还是弹窗了」）：
          * 「启用结构化并重试」推荐通知**只提示一次**。
          *

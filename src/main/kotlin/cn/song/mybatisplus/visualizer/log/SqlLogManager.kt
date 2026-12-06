@@ -237,7 +237,9 @@ class SqlLogManager(private val project: Project) : Disposable {
         // headless 静默）——零新增监听链，headless 下决策即短路。
         buffer.onEntryAccepted = {
             val autoOpened = autoShowBufferListener()
-            FirstCaptureGuide.onEntryAccepted(project, buffer, autoOpened)
+            val guideShown = FirstCaptureGuide.onEntryAccepted(project, buffer, autoOpened)
+            // D317：首次捕获成功轻提示——与指路同一出口、同一格信号；指路本次已弹则让位。
+            FirstCaptureSuccessTip.onEntryAccepted(project, buffer, guideShown, userArmed)
         }
 
         // T-LogPerf-04：设置变更事件驱动——取代逐行 configProvider/syncBufferConfig 同步
