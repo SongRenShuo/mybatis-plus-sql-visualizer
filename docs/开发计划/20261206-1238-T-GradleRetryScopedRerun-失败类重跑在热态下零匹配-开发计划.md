@@ -124,18 +124,45 @@ AUTO-HANDICAP 因子重置为默认。这恰好是**想要的**——首轮在 C
 对齐分片形态）、要改 CI 命令分派、还要给守卫测试补判据——改动面与「抢锁/并发写构造脚本」的风险
 都不对等。登记为后续项，本单只做最小修复。
 
-## 五、验收判据
+### 实施中顺带修掉的两处
+
+两处都是**这次不修就等于修法空转**的东西，不是随手清理：
+
+**① 单元素数组被 PowerShell 展平，`[0]` 取到的是第一个字符**
+
+`Get-TestResultsRelPaths` 返回 `@('build\test-results')`，而 PowerShell 对**单元素数组**的返回
+会**展平成标量**——于是 `(Get-TestResultsRelPaths)[0]` 拿到的是字符 `'b'`，`Join-Path` 拼出
+`<仓库根>\b` 这种不存在的路径，`Get-FailedTestClasses` 恒返回 0，整个「失败类重跑」分支**永远
+进不去**，脚本静默回到 `exit $last.Code`：安全网照旧不生效，而且比原来更隐蔽（连 `No tests found`
+都没有了）。
+
+这是用假 `gradlew.bat` 在临时树里端到端跑一遍才暴露的（`-SelfTest` 只调函数、不跑主流程，测不出）。
+修法：所有调用点用 `@(...)` 包一层；`-SelfTest` 补两条断言钉住这个用法。
+
+**② 脚本缺 UTF-8 BOM（L127 存量债），Windows PowerShell 5.1 下根本解析不了**
+
+`master` 上的这份脚本在 PS 5.1 下报 `The string is missing the terminator: ".`（L190）与
+`Missing closing '}'`（L183）——两处行号都指不到真因，正是 L127 事故形态的逐字重演（中文注释被
+按 ANSI 解码后引号错配）。它一直躺在 `check-lesson-ps1-bom.py` 的 `BASELINE` 存量豁免里。
+
+本单既然要求「两种 shell 都过一遍语法检查」，就把 BOM 补上、并把 `BASELINE` 里那一行删掉（该
+判据明文写着「只许收缩不许新增」，且会打 `[NOTE] 可收缩` 提醒）。补 BOM 对 `pwsh` 无影响，CI 实际
+用的也是 `pwsh`；收益是这脚本以后在 PS 5.1 下也能解析、本地排障不必先想「是不是编码问题」。
 
 ### 5.1 可在不跑 gradle 的前提下完成的（本单已做）
 
 | # | 判据 | 读数 |
 |---|---|---|
-| A1 | 脚本 pwsh 7 语法解析通过 | 见 §七 R-S1 |
-| A2 | 脚本 Windows PowerShell 5.1 语法解析通过 | 见 §七 R-S2 |
-| A3 | `-SelfTest` 全绿（含新增「热态 + 失败类重跑」场景） | 见 §七 R-S3 |
-| A4 | `check-lessons-ids.py` 退出码 0 | 见 §七 R-S4 |
-| A5 | `check-changelog-entry-length.py --strict` 退出码 0 | 见 §七 R-S5 |
-| A6 | `check-lesson-retry-log.py`（L101 判据，约束本脚本的独立日志形态）仍退出码 0 | 见 §七 R-S6 |
+| A1 | 脚本 pwsh 7 语法解析通过 | tokens=1779，0 error（§7.1 R1） |
+| A2 | 脚本 Windows PowerShell 5.1 语法解析通过 | tokens=1779，0 error（§7.1 R2，**需先补 BOM**，见 §4.4） |
+| A3 | `-SelfTest` 全绿（17 项，含新增「热态 + 失败类重跑」与「单元素数组展平」两组） | `SELFTEST PASSED`，exit 0（§7.1 R3） |
+| A4 | 假 `gradlew.bat` 端到端走通失败类重跑分支（**不跑真 gradle**） | 两场景行为全中（§7.1 R4）：总是红 → exit 1，备份留 2 个 XML；重跑转绿 → exit 0 + flaky warning |
+| A5 | 诊断步骤脚本「有备份 / 无备份」两段读数行为 | 见 §7.1 R5 |
+| A6 | `build-plugin.yml` 可被 YAML 解析，`test` job 的 env 与两步都在 | 9 个 job，R6 |
+| A7 | `check-lessons-ids.py` 退出码 0 | 152/152，无重号无跳号，§7.1 R7 |
+| A8 | `check-changelog-entry-length.py --strict` 退出码 0 | 26 条检查 / 0 超限 / 最长 119 字，§7.1 R8 |
+| A9 | `check-lesson-retry-log.py`（L101 判据，约束本脚本的独立日志形态）仍退出码 0 | §7.1 R9 |
+| A10 | `check-lesson-ps1-bom.py`（L127 判据）退出码 0 且基线收缩一行 | §7.1 R10 |
 
 ### 5.2 必须等 gradle 空闲后才能取的（本单未做）
 
@@ -160,11 +187,110 @@ AUTO-HANDICAP 因子重置为默认。这恰好是**想要的**——首轮在 C
 > **本单停在车道上，§5.2 的红/绿读数一律未取**——原版仓当时有另一个会话在用 gradle daemon
 > （12:04 起有构建在跑），跑 `:testShard3` 会抢锁、可能把对方那一轮搞红。§5.1 的静态门禁全部已取。
 
-（此处由实施轮填入门禁原始输出；红/绿读数待 gradle 空闲后补，确切命令见 §7.3。）
-
 ### 7.1 静态门禁原始输出
 
-见提交说明与本文档同批的回填。
+工作目录：`.worktrees/lane-gradle-retry-fix`（车道）。
+
+**R1 脚本 pwsh 7 语法解析**
+
+```
+pwsh 7.7.0 OK tokens=1779
+```
+
+**R2 脚本 Windows PowerShell 5.1 语法解析**
+
+```
+WindowsPowerShell 5.1.26100.9444 OK tokens=1779
+```
+
+（`master` 上同一份文件在 PS 5.1 下是 2 处错、解析失败，见 §4.4 ②。）
+
+**R3 `-SelfTest`（17 项）**
+
+```
+SELFTEST OK   竞态日志判为竞态
+SELFTEST OK   测试失败日志**不得**判为竞态（旧版误判根因）
+SELFTEST OK   测试失败日志判为测试失败
+SELFTEST OK   编译失败不得判为测试失败
+SELFTEST OK   竞态不得判为测试失败
+SELFTEST OK   失败类只挑出 1 个（实得 1）
+SELFTEST OK   失败类名取到 a.BFlaky
+SELFTEST OK   结果根相对路径 1 条（实得 1）
+SELFTEST OK   结果根相对路径取到完整串（实得「build\test-results」）
+SELFTEST OK   热态备份产出 1 个落点（实得 1）
+SELFTEST OK   备份里扫得到失败类 a.DHot
+SELFTEST OK   备份落点不在仓库目录内（否则它自己会成为时长权重样本）
+SELFTEST OK   清盘命中 1 个结果根（实得 1）
+SELFTEST OK   清盘后结果根不存在（重跑回到冷态）
+SELFTEST OK   清盘后本地样本扫不到失败类（不会再把分片计划带偏）
+SELFTEST OK   清盘后备份仍能读出失败类（首轮证据不丢）
+SELFTEST PASSED
+```
+
+**R4 假 `gradlew.bat` 端到端（不跑真 gradle）**
+
+临时树里放一个假 `gradlew.bat`（打印 `1117 tests completed, 1 failed` 并按需返回 0/1）+ 一份带
+失败 XML 的 `build/test-results/testShard3`，再用真脚本跑 `-GradleArgs ":testShard3 -PgifRecord=false --console=plain"`：
+
+| 场景 | 脚本退出码 | 打印 | `build/test-results` | 备份 XML |
+|---|---|---|---|---|
+| 总是红 | 1 | `::warning::测试失败（a.BFlaky）…` → `已备份首轮测试结果到 …` → `已清空 …（重跑回到冷态：分片/划桶计划与首轮逐位一致）` → 第 2 次尝试带 `--tests a.BFlaky` | 已清掉 | `TEST-a.BFlaky.xml`、`TEST-a.CGreen.xml`（2 个） |
+| 重跑转绿 | **0** | 同上，末尾多一行 `::warning::失败类重跑通过，判定为 flaky（已点名，未静默）：a.BFlaky` | 已清掉 | 同上 2 个 |
+
+**R5 诊断步骤两段读数（脚本从 YAML 原样抽出，不手抄）**
+
+| 场景 | 输出 |
+|---|---|
+| 有备份 | 先打 `读数段：首轮原始失败（脚本备份：…）` 段并打出**首轮**断言消息，再打 `读数段：当前结果目录…` 段打出**重跑**断言消息 |
+| 无备份 | 只有 `读数段：当前结果目录…` 一段 |
+
+（两段都 exit 0；备份目录不存在时不报错，只是少一段。）
+
+**R6 YAML 解析**
+
+```
+.github/workflows/build-plugin.yml OK jobs= 9
+test job env: {'MPV_TEST_RESULTS_BACKUP': '${{ runner.temp }}/test-results-backup'}
+失败时上传 的 path 含 ${{ runner.temp }}/test-results-backup/
+```
+
+**R7 `check-lessons-ids.py`**
+
+```
+条目数 152 / 去重编号 152 / 最大编号 L152
+[1] 重号：0 组
+[2] 跳号：无
+[3] 引用：解析成功 1817 处 / 确定悬空 0 处 / 疑似行号 113 处
+结论：PASS
+```
+
+**R8 `check-changelog-entry-length.py --strict`**
+
+```
+CHANGELOG 条目长度检查：判定口径 visible，上限 120 字；分界 2026-12-01 之后
+检查 26 条 / 超限 0 条 / 最长 119 字
+结论：分界之后没有超限条目（存量不追溯）。
+```
+
+**R9 `check-lesson-retry-log.py`（L101）**
+
+```
+[OK  ] dev-support/ci/run-gradle-retry.ps1 —— 每次尝试独立日志文件 + 无 -Append 累积
+重试脚本 1 个 / 违规 0 条
+结论：PASS —— 每次尝试的判据只读本次尝试的日志
+```
+
+**R10 `check-lesson-ps1-bom.py`（L127）**
+
+```
+扫描 .ps1 29 个 / 通过 26 / 存量豁免 3 / 违规 0
+  [DEBT] dev-support/verify-full.ps1 —— 存量豁免（2026-11-30 基线，待补 BOM）
+  [DEBT] dev-support/verify-smoke.ps1 —— 存量豁免（2026-11-30 基线，待补 BOM）
+  [DEBT] dev-support/weight-refresh.ps1 —— 存量豁免（2026-11-30 基线，待补 BOM）
+结论：PASS —— 没有「含非 ASCII 却无 BOM」的脚本
+```
+
+（基线从 4 条收缩到 3 条：本脚本已不在名单里。）
 
 ### 7.2 我为什么没跑 gradle
 

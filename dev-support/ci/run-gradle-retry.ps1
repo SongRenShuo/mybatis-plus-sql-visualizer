@@ -1,4 +1,4 @@
-# CI 用的 Gradle 调用包装：失败按「竞态 / 测试失败 / 其它」三类分流处置（2026-11-25 重写）。
+﻿# CI 用的 Gradle 调用包装：失败按「竞态 / 测试失败 / 其它」三类分流处置（2026-11-25 重写）。
 #
 # 背景一（T-CiZipFsFlake，2026-11-05 实证）：Gradle 配置期解析 IDE 自带插件
 # （com.intellij.database 来自 243 发行版的 DatabaseTools/lib/database-plugin.jar）时会偶发
@@ -21,11 +21,18 @@
 #   ② 测试失败（本次日志里有 "tests completed, N failed" / "There were failing tests"）→ 只重跑
 #      **失败类**一次（同一 job，编译已 UP-TO-DATE，约 1 分钟）；重跑通过则记 warning 放行，
 #      仍红则照常失败——失败类名进注解与日志，不静默。
+#      关键前置（T-GradleRetryScopedRerun，2026-12-06）：**重跑前必须清掉 build/test-results**。
+#      分片/划桶的类分配在配置期按上一轮落盘的 XML 算时长权重，首轮刚写的 XML 会把装箱整体带偏，
+#      而 --tests 与任务自身的 include 清单是**交集**——失败类一漂到别的片，交集为空即
+#      "No tests found"（旧版真实形态：两次真红都这样 6~7 秒退出，还顺手把首轮 XML 冲成 0）。
+#      清盘前先把首轮结果备份到项目目录之外（MPV_TEST_RESULTS_BACKUP，缺省 RUNNER_TEMP），
+#      否则诊断步骤与 artifact 没有东西可读。
 #   ③ 其它失败（编译错误、依赖解析失败等）→ 立即失败，不重试、不清盘。
 #
 # 用法：pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs ':testShard1 -PgifRecord=false'
 # 自检：pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -SelfTest
-#       （不跑 gradle，只验分类函数与失败类提取——旧版「陈旧竞态签名误判」形态就在自检里钉住）
+#       （不跑 gradle，只验分类函数、失败类提取、以及「热态 + 失败类重跑」的备份/清盘姿态——
+#        旧版「陈旧竞态签名误判」与「热态下 --tests 零匹配」两种形态都在自检里钉住）
 
 param(
     [string]$GradleArgs,
@@ -70,6 +77,70 @@ function Get-FailedTestClasses {
     return @($classes | Sort-Object -Unique)
 }
 
+# ---- 失败类重跑前的「备份 + 清盘」（T-GradleRetryScopedRerun）----
+#
+# 为什么必须清盘：分片/划桶的类分配是**配置期**算的，权重默认吃 build/test-results 里上一轮
+# 落盘的 XML（mpv-testing.gradle.kts 的 durationWeights）。首轮跑完 → XML 成了「本地样本」→
+# 重跑配置期按新样本重新装箱 → 类整体漂移。而 Gradle 的 --tests 与任务自身的
+# filter{includeTestsMatching} 是**交集**（两套 pattern 取 AND），失败类一旦被装到别的片，
+# 交集就是空 ⇒ "No tests found"，且报错在执行期抛、Gradle 已先清 stale output ⇒ 首轮 XML 归零。
+# 清盘让重跑回到与首轮同态的冷态（权重只剩入库画像），装箱逐位一致，交集才非空。
+#
+# 为什么先备份：清盘会连首轮唯一的证据一起抹掉，诊断步骤与 artifact 都会只剩空壳。备份落点
+# 必须在**项目目录之外**（缺省 RUNNER_TEMP），否则它自己又成了下一轮的权重样本。
+
+function Get-TestResultsRelPaths {
+    # 只收根项目的测试结果——与 Get-FailedTestClasses 的调用口径一致（agent 子项目的结果目录
+    # 不在其扫描面内，故其失败类重跑本就到不了，属既有形态，见计划册「不做什么」）。
+    # 返回仓库根下的相对路径，供备份镜像与清盘两处共用，避免两处各写一遍字面量。
+    # ⚠️ 调用方一律用 @(...) 包一层再取 [0]：PowerShell 会把**单元素数组**展平成标量返回，
+    # 直接 `(Get-TestResultsRelPaths)[0]` 取到的是第一个字符（'b'），Join-Path 于是拼出
+    # "...\<仓库根>\b" 这种不存在的路径，失败类一个都提不到（本轮 harness 实测踩过）。
+    return @('build\test-results')
+}
+
+function Get-BackupDir {
+    # 首轮测试结果的备份落点。MPV_TEST_RESULTS_BACKUP 由 CI workflow 显式给定（job 级 env），
+    # 缺省落到 Get-LogDir（RUNNER_TEMP → 本机临时目录），同样在项目目录之外。
+    if ($env:MPV_TEST_RESULTS_BACKUP) { return $env:MPV_TEST_RESULTS_BACKUP }
+    return Join-Path (Get-LogDir) 'test-results-backup'
+}
+
+function Backup-TestResults {
+    param([string]$RepoRoot)
+    # 返回实际备份出来的结果根列表（按仓库相对路径镜像到备份目录下，无内容时返回空数组）。
+    $backupRoot = Get-BackupDir
+    $saved = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in @(Get-TestResultsRelPaths)) {
+        $src = Join-Path $RepoRoot $rel
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        if ($saved.Count -eq 0) {
+            if (Test-Path -LiteralPath $backupRoot) {
+                Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+        }
+        $dst = Join-Path $backupRoot $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Path $dst -Parent) | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+        $saved.Add($dst)
+    }
+    return @($saved)
+}
+
+function Clear-TestResults {
+    param([string]$RepoRoot)
+    # 回到冷态：删掉结果根，让配置期的时长权重只剩入库画像（与首轮同态）。返回被删掉的根。
+    $cleared = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in @(Get-TestResultsRelPaths)) {
+        $p = Join-Path $RepoRoot $rel
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+        $cleared.Add($p)
+    }
+    return @($cleared)
+}
+
 # ---- 自检：不跑 gradle，只验判定逻辑 ----
 
 function Invoke-SelfTest {
@@ -105,6 +176,35 @@ function Invoke-SelfTest {
     $classes = @(Get-FailedTestClasses $resultsRoot)
     Assert-True ($classes.Count -eq 1) "失败类只挑出 1 个（实得 $($classes.Count)）"
     Assert-True ($classes -contains 'a.BFlaky') '失败类名取到 a.BFlaky'
+
+    # T-GradleRetryScopedRerun 的热态场景：热态 + 失败类重跑的真实姿态是「先提失败类 → 再备份 →
+    # 再清盘 → 再重跑」。清盘后本地样本必须消失（重跑才会回到冷态、装箱与首轮一致），而首轮证据
+    # 必须只从备份里仍然读得到。旧版不清盘，于是计划被本地样本带偏、--tests 交集为空。
+    # 单元素数组被 PowerShell 展平成标量的经典坑：`(Get-TestResultsRelPaths)[0]` 会取到 'b'，
+    # Join-Path 于是拼出 "<repo>\b" 这种不存在的路径、失败类零提取（本轮 harness 实测踩过）。
+    # 钉住「@(...) 包一层之后取得到完整相对路径」这个用法。
+    $relPaths = @(Get-TestResultsRelPaths)
+    Assert-True ($relPaths.Count -eq 1) "结果根相对路径 1 条（实得 $($relPaths.Count)）"
+    Assert-True ($relPaths[0] -eq 'build\test-results') "结果根相对路径取到完整串（实得「$($relPaths[0])」）"
+
+    $repoLike = Join-Path $tmp 'repo'
+    $hotRoot = Join-Path $repoLike 'build\test-results'
+    New-Item -ItemType Directory -Force -Path (Join-Path $hotRoot 'testShard3') | Out-Null
+    Set-Content -LiteralPath (Join-Path $hotRoot 'testShard3\TEST-a.DHot.xml') -Encoding UTF8 `
+        -Value '<testsuite><testcase name="x"><failure message="boom"/></testcase></testsuite>'
+    $prevBackupEnv = $env:MPV_TEST_RESULTS_BACKUP
+    $env:MPV_TEST_RESULTS_BACKUP = Join-Path $tmp 'backup'
+    $hotBackups = @(Backup-TestResults -RepoRoot $repoLike)
+    Assert-True ($hotBackups.Count -eq 1) "热态备份产出 1 个落点（实得 $($hotBackups.Count)）"
+    Assert-True (@(Get-FailedTestClasses $hotBackups[0]) -contains 'a.DHot') '备份里扫得到失败类 a.DHot'
+    Assert-True (-not ($hotBackups[0].StartsWith($repoLike))) '备份落点不在仓库目录内（否则它自己会成为时长权重样本）'
+    $clearedRoots = @(Clear-TestResults -RepoRoot $repoLike)
+    Assert-True ($clearedRoots.Count -eq 1) "清盘命中 1 个结果根（实得 $($clearedRoots.Count)）"
+    Assert-True (-not (Test-Path -LiteralPath $hotRoot)) '清盘后结果根不存在（重跑回到冷态）'
+    Assert-True (@(Get-FailedTestClasses $hotRoot).Count -eq 0) '清盘后本地样本扫不到失败类（不会再把分片计划带偏）'
+    Assert-True (@(Get-FailedTestClasses $hotBackups[0]) -contains 'a.DHot') '清盘后备份仍能读出失败类（首轮证据不丢）'
+    if ($null -eq $prevBackupEnv) { Remove-Item Env:\MPV_TEST_RESULTS_BACKUP -ErrorAction SilentlyContinue }
+    else { $env:MPV_TEST_RESULTS_BACKUP = $prevBackupEnv }
 
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     if ($script:selfTestFailed -gt 0) {
@@ -196,11 +296,24 @@ if (Test-RaceInLog $first.Log) {
 }
 
 # 非竞态失败：测试红只重跑失败类一次（编译已 UP-TO-DATE，约 1 分钟）；其它失败立即退出。
+# T-GradleRetryScopedRerun（2026-12-06）：重跑前必须「先提失败类 → 再备份 → 再清盘」。顺序不是
+# 风格问题：清盘会抹掉提取失败类的事实源，也会抹掉诊断步骤唯一的证据（见上方 Backup/Clear 注释）。
 if (Test-TestFailureInLog $last.Log) {
-    $failedClasses = @(Get-FailedTestClasses (Join-Path $repoRoot 'build/test-results'))
+    $resultsRoot = Join-Path $repoRoot (@(Get-TestResultsRelPaths)[0])
+    $failedClasses = @(Get-FailedTestClasses $resultsRoot)
     if ($failedClasses.Count -gt 0) {
         $list = ($failedClasses -join ', ')
         Write-Host "::warning::测试失败（$list）：只重跑失败类一次（编译已 UP-TO-DATE）"
+        $backups = @(Backup-TestResults -RepoRoot $repoRoot)
+        if ($backups.Count -gt 0) {
+            Write-Host "已备份首轮测试结果到 $($backups -join ', ')（诊断与 artifact 优先读这里）"
+        } else {
+            Write-Host '::warning::首轮没有落盘任何测试结果（build/test-results 不存在），重跑通过也无法与首轮读数对照'
+        }
+        $cleared = @(Clear-TestResults -RepoRoot $repoRoot)
+        if ($cleared.Count -gt 0) {
+            Write-Host "已清空 $($cleared -join ', ')（重跑回到冷态：分片/划桶计划与首轮逐位一致）"
+        }
         $scoped = @()
         foreach ($cls in $failedClasses) { $scoped += @('--tests', $cls) }
         $retry = Invoke-Attempt -ExtraArgs $scoped -Label '失败类重跑'
