@@ -67,6 +67,11 @@ class IbatisNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
             PluginSettings.getInstance().state.ibatisXmlEnabled = true
             // 竞品探针是 object 级全局缝（MapperNavCoexistGateTest 同口径）：用完必须复位
             MyBatisCompetitorGate.resetForTest()
+            // 静态查询钩子也是 object 级全局缝：本类在用例里把 `lookupOverrideForTest` 设成
+            // Unknown/Absent 未清，同 JVM 后续用例（如 McpSourceLocatorRenderAtLineTest）会恒读到
+            // 「不存在」⇒ SOURCE_NOT_FOUND。必须复位，否则分片重排把两类装进同一 JVM 就串味。
+            IbatisXmlStatementTargets.lookupOverrideForTest = null
+            IbatisJavaCallSites.lookupOverrideForTest = null
         } finally {
             super.tearDown()
         }

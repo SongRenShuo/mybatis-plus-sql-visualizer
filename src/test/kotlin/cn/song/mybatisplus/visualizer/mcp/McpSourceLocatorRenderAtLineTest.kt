@@ -118,8 +118,15 @@ class McpSourceLocatorRenderAtLineTest : BasePlatformTestCase() {
         }
     """.trimIndent()
 
-    private fun render(relPath: String, line: Int?): McpSourceLocator.Outcome =
-        McpSourceLocator.renderAtLine(project, relPath, line)
+    private fun render(relPath: String, line: Int?): McpSourceLocator.Outcome {
+        // 索引就绪点必须落在**所有夹具文件全部落盘之后**。iBatis Java 用例里 `writeMapper` 把 .java
+        // 写磁盘 + refresh VFS 会触发新一轮异步索引，2 核 CI 上慢到 render 时项目仍在 dumb：
+        // `lookupStatementAnchors` 判 dumb → Unknown → `resolveStatementAnchors` 塌缩成空 →
+        // MCP 报 SOURCE_NOT_FOUND。把等待放在 addSqlMap()（早于 writeMapper）会被这轮索引绕过，
+        // 故在真正解析前再等一次（同 JpaScopedConversionHeavyTest 的惯用法；就绪时为空操作）。
+        com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
+        return McpSourceLocator.renderAtLine(project, relPath, line)
+    }
 
     /**
      * sqlMap 用 `addFileToProject` 进项目索引（namespace → 文件解析走 `FileTypeIndex`）；
@@ -127,13 +134,7 @@ class McpSourceLocatorRenderAtLineTest : BasePlatformTestCase() {
      * 不查索引，所以没暴露）。Java DAO 仍写磁盘（`McpFilePathResolver` 按 basePath 解析绝对路径）。
      */
     private fun addSqlMap(): com.intellij.psi.PsiFile =
-        myFixture.addFileToProject("sqlmap/User.xml", sqlMap).also {
-            // `FileTypeIndex` 就绪是异步的：2 核 CI runner 上 addFileToProject 后立即查索引会落空，
-            // `lookupStatementAnchors` 判 dumb → Unknown → `resolveStatementAnchors` 塌缩成空 →
-            // MCP 报 SOURCE_NOT_FOUND（本地多核不复现）。等索引就绪再断言，消除竞态（同
-            // JpaScopedConversionHeavyTest 的 `IndexingTestUtil.waitUntilIndexesAreReady` 惯用法）。
-            com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
-        }
+        myFixture.addFileToProject("sqlmap/User.xml", sqlMap)
 
     fun testiBatis_sqlMap语句行走iBatis渲染() {
         // 本用例只走「路径 → PSI → 标签直渲」，不查 FileTypeIndex，写磁盘即可

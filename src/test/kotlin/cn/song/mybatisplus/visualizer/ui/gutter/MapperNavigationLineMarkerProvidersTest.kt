@@ -34,6 +34,9 @@ class MapperNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
         try {
             MapperXmlToJavaLineMarkerProvider.resetResolvedCacheForTest()
             MapperJavaToXmlLineMarkerProvider.resetClassCacheForTest()
+            // 静态查询钩子是 object 级全局缝：本类用例里设了 `lookupOverrideForTest` 未清，
+            // 同 JVM 后续用例会串味。必须复位（同 IbatisNavigationLineMarkerProvidersTest 口径）。
+            MapperXmlLocator.lookupOverrideForTest = null
         } finally {
             super.tearDown()
         }
