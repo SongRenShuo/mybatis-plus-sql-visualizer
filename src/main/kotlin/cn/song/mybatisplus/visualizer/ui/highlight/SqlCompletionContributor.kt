@@ -51,8 +51,14 @@ class SqlCompletionContributor : CompletionContributor() {
          *
          * 解决原生 SQL PSI 文件 commitDocument 重建后 PSI userData 丢失的问题：
          * 预览编辑器创建时存入，补全时按 Document 查找。
+         *
+         * T-PerfSweep35 券05d：必须 `synchronizedMap` 包装——[registerContext] 在 EDT（预览面板
+         * 创建 / 刷新）写入，`addCompletions` 在补全线程读取；裸 `WeakHashMap` 跨线程读写可致
+         * 内部表损坏（扩容成环）或上下文丢失。不得换 `ConcurrentHashMap`（不支持弱键，换了是真泄漏）。
          */
-        private val documentContexts = WeakHashMap<Document, SqlCompletionContext>()
+        private val documentContexts = java.util.Collections.synchronizedMap(
+            WeakHashMap<Document, SqlCompletionContext>(),
+        )
 
         /**
          * §三十一：列名候选的**别名形态**（原名 + snake + UPPER_SNAKE，去重、保序）。
@@ -86,8 +92,13 @@ class SqlCompletionContributor : CompletionContributor() {
         return linkedSetOf(name, snake, snake.uppercase()).filter { it.isNotBlank() }
         }
 
-        /** §二十七：每个文档已打过几次补全日志（WeakHashMap，最多记 5 次）。 */
-        private val completionLogBudget = WeakHashMap<Document, Int>()
+        /**
+         * §二十七：每个文档已打过几次补全日志（WeakHashMap，最多记 5 次）。
+         * T-PerfSweep35 券05d：与 [documentContexts] 同理须同步包装；读-改-写在 addCompletions 里整段持锁。
+         */
+        private val completionLogBudget = java.util.Collections.synchronizedMap(
+            WeakHashMap<Document, Int>(),
+        )
 
         fun registerContext(document: Document, ctx: SqlCompletionContext) {
             documentContexts[document] = ctx
@@ -142,9 +153,18 @@ class SqlCompletionContributor : CompletionContributor() {
                     // §二十七：补全是否真的被触发、加进去了几条——用户报「补全没反应」时不用再猜。
                     // 每个文档只记前 5 次（autopopup 每敲一个字符触发一次，全记会刷屏）。
                     val docKey = parameters.editor.document
-                    val logged = completionLogBudget[docKey] ?: 0
-                    val shouldLog = logged < 5
-                    if (shouldLog) completionLogBudget[docKey] = logged + 1
+                    // T-PerfSweep35 券05d：读-改-写整段持锁。synchronizedMap 只保证单次读写原子，
+                    // 三步不持锁时两个补全线程可同时读到同一计数、各写回 +1，预算被少记。
+                    // 互斥量就是 map 自身（SynchronizedMap 契约：复合操作须对 map 加锁）。
+                    val shouldLog = synchronized(completionLogBudget) {
+                        val logged = completionLogBudget[docKey] ?: 0
+                        if (logged < 5) {
+                            completionLogBudget[docKey] = logged + 1
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     var addedColumns = 0
                     var addedTable = 0
                     var addedAlias = 0

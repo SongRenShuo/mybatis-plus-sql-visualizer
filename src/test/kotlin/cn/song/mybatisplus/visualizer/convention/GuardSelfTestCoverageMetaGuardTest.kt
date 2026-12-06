@@ -1923,6 +1923,17 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "AgentManager.getInstance → 本类恰 1 红；另有合成样本自证用例钉住判据" +
                     "（旧形态被识别、注释留痕不误报、签名缺失切片为空）。",
             ),
+            GuardEntry(
+                "ui/highlight/SqlCompletionContributorContainerSyncGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep35 券05d 守卫（2026-12-07）：SqlCompletionContributor 伴生对象的 documentContexts / " +
+                    "completionLogBudget 两张弱键表必须是 Collections.synchronizedMap 包装、补全日志预算的" +
+                    "读-改-写整段持锁——registerContext 在 EDT 写、addCompletions 在补全线程读。" +
+                    "无「返回违规点集合」的具名判定函数（bareDeclCount / wrappedDeclCount 返回 Int、" +
+                    "budgetBlock / stripComments 返回 String，均无 Boolean 返回），故 decisionFns 留空；" +
+                    "灵敏度=把任一声明改回裸 WeakHashMap 或拆掉 synchronized 块 → 本类恰 1 红；" +
+                    "另有合成样本自证用例钉住判据（旧形态被识别、修复形态放行）。",
+            ),
         )
     }
 }

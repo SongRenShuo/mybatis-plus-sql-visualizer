@@ -117,8 +117,12 @@ class SqlMapConfigAliasIndex : ScalarIndexExtension<String>() {
          * 纯文本判定内核（可纯单测）：本文件产出的全部索引键；根不是 `<sqlMapConfig>` 时返回空集。
          */
         internal fun keysForText(text: String): Set<String> {
+            // T-PerfSweep35 券05b：类型判定前置并早退——此前非 config 文件（项目里 XML 的绝大多数）
+            // 要判两次：aliasEntriesFromText 首行一次、entries 为空时这里再一次。前置后非 config
+            // 只判一次；config 文件两次判定结果必然相同（纯函数、同一输入），返回值逐字不变。
+            // aliasEntriesFromText 首行的防御**保留**：它作为纯函数被单独调用时仍需自守。
+            if (!isSqlMapConfigFile(text)) return emptySet()
             val entries = aliasEntriesFromText(text)
-            if (entries.isEmpty() && !isSqlMapConfigFile(text)) return emptySet()
             val keys = LinkedHashSet<String>(entries.size + 1)
             keys.add(CONFIG_KEY)
             entries.keys.forEach { keys.add(ALIAS_PREFIX + it) }
