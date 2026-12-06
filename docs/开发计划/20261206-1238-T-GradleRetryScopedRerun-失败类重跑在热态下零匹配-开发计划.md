@@ -637,3 +637,190 @@ exit=0   （18:54:24 → 18:54:49）
 单文件脚本 + 两份 workflow 的局部改动，`git revert` 该提交即回到旧行为（安全网失效但不会造成
 新的失败形态）。备份/清盘动作都在脚本内部、只影响一次 job 的临时目录与 `build/` 产物，不产生
 跨轮副作用，无需额外清理。
+
+## 九、build-plugin 解析期验证（2026-12-07）
+
+> 登记时间：2026-12-07（Asia/Shanghai）· 车道 `lane/build-plugin-fix`（基于 master `4f77ddf9a`）
+> 性质：只改 `.github/workflows/build-plugin.yml` 与一句脚本注释；零 `src/`、零 gradle 配置
+> **本节的真实 CI 运行读数尚未取得**——`build-plugin.yml` 只有 `workflow_dispatch`，本轮未触发。下面是作业单。
+
+### 9.1 背景
+
+| 提交 | 事实 |
+|---|---|
+| `6196f31a2` | job 级 `env:` 写了 `${{ runner.temp }}`。push 触发的 run 47641680614 **解析期被拒**：`run_started_at` 与 `updated_at` 同为 `11:02:54Z`、`jobs=[]`（job 级 env 只允许 `github/needs/strategy/matrix/vars/inputs` 上下文） |
+| `4f77ddf9a` | 把 `MPV_TEST_RESULTS_BACKUP` 挪到「测试腿」的**步级** env。此后该文件零运行——**「能解析」至今没有真实运行证明** |
+| `4f77ddf9a` 的遗留缺口 | 步级 env 只在那一步可见，诊断步与 artifact 步读不到。诊断步兜底 `GetTempPath()`，脚本缺省读 `RUNNER_TEMP`：托管 runner 上两者恰好同目录，**三处路径靠巧合对齐** |
+
+上一节 §7.1 的 R6 读数（`test job env: {...}`）取自 `6196f31a2`，**已过期**：现在 job 级 env 是空的。
+
+### 9.2 改动（提交 `61faeec03`）
+
+选**形态 (a) 步输出**，不选 (b) 字面量常量。理由：诊断步是 shell 脚本，要的是 `$env` 里的值；
+字面量常量仍得在诊断步的步级 env 里再抄一遍，等于「两处定义靠人眼对齐」。步输出是一处定义、
+两处按名取值，改路径只动一行。
+
+三处现在怎么同源（`.github/workflows/build-plugin.yml`，`test` job）：
+
+| 处 | 行 | 现在 |
+|---|---|---|
+| 定义（测试腿） | L608–L617 | `id: testleg`；步级 env `MPV_TEST_RESULTS_BACKUP: ${{ runner.temp }}/test-results-backup`；**开跑前**先 `results_backup=<值>` 追加进 `$GITHUB_OUTPUT`，再调脚本 |
+| 消费（诊断步） | L633–L674 | 步级 env `MPV_TEST_RESULTS_BACKUP: ${{ steps.testleg.outputs.results_backup }}`（L642）；**删掉** `GetTempPath()` 兜底；输出为空时打一行明说并跳过备份段 |
+| 消费（artifact 步） | L676–L693 | `path:` 第 3 行 = `${{ steps.testleg.outputs.results_backup }}`（L689，**单独成行、不带尾斜杠**） |
+
+两个写法上的硬约束，都有实测依据：
+
+- **artifact 那一行不能写成 `${{ … }}/`**。输出为空时整行只剩 `/`，不是空行，会被当成一条真实
+  glob 模式。用 upload-artifact@v7 钉住的 `@actions/glob@0.6.1` 实测：`searchPaths=['C:\']`，
+  随后 `EPERM: realpath 'C:\$Recycle.Bin\…'` 抛错。单独成行不带尾斜杠时空行被 globber 跳过
+  （同版本实测：生效模式仍是 3 条）。
+- **输出在跑测试之前写**。测试红、超时都不影响诊断/artifact 拿到这个值。
+
+没有把任何 `runner.*` 放回 job 级 env。`run-gradle-retry.ps1` 只改 `Get-BackupDir` 的注释
+（「job 级 env」已过时），逻辑零变化。
+
+### 9.3 自检读数（不落盘，本机取）
+
+| # | 判据 | 读数 |
+|---|---|---|
+| 1 | 三份 workflow `PyYAML safe_load` | `build-plugin.yml` jobs=9 / `push-test.yml` jobs=3 / `nightly-full.yml` jobs=10，均 OK |
+| 2 | job 级 `env:` 值里出现 `${{ runner.` / `${{ env.` / `${{ steps.` / `${{ needs.` | **0 命中**（3 文件 / 22 job / 非空 job 级 env 块 0 个） |
+| 3 | 每个 `steps[].env` 值里的 `${{ env.X }}` 在本 job 可见 | 步级 env 里 `${{ env.X }}` 引用 **0 处**，无可解析性违规 |
+| 4 | `MPV_TEST_RESULTS_BACKUP` 每个引用点在定义可见范围内，或已改成显式输出 | 读该变量的 2 个步骤各自在**本步** env 里有定义；`steps.testleg.outputs.results_backup` 的 2 个引用都指向 `id: testleg` 且该步写了 `GITHUB_OUTPUT`；`runner.temp }}/test-results-backup` 全文件仅 1 行（唯一定义处）；test job 代码行 `GetTempPath` 0 处 |
+| 5 | `run-gradle-retry.ps1` PowerShell AST 解析 | Windows PowerShell 5.1.26100.9444：**errors=0**（tokens=1783）；pwsh 7.7.0：errors=0 |
+
+附带跑过的门禁（都过）：`check-lesson-ps1-bom.py` exit 0（BOM 在位，基线仍 3 条）、
+`check-lesson-retry-log.py` exit 0、`check-lessons-ids.py` exit 0、`check-changelog-entry-length.py --strict`
+exit 0、脚本 `-SelfTest` exit 0（`SELFTEST PASSED`）。
+
+**新旧对照仿真**（不跑 gradle：桩 `gradlew.bat` 每次写一份带 `<failure>` 的 XML 并返回 1；
+测试腿与诊断步脚本从 YAML 原样取出执行；包装脚本用工作树里的真文件；artifact 的 `path` 交给
+钉住版本的 `@actions/glob@0.6.1`）：
+
+| 场景 | 备份定义位置 | 新·诊断步看到首轮 | 旧·诊断步看到首轮 | 新·artifact 含备份 | 旧·artifact 含备份 |
+|---|---|---|---|---|---|
+| A | 与 `GetTempPath()` 同目录（托管 runner 现状） | 是 | 是 | 是 | 是 |
+| B | 与 `GetTempPath()` **不同**目录 | **是** | **否** | **是** | **否** |
+| 输出为空（测试腿没跑起来） | — | 明说跳过备份段，当前段照打 | — | 空行被跳过，只命中当前目录 | — |
+| fast 片 | — | 步输出正常写出 | — | — | — |
+
+场景 B 就是「巧合」的实证：布局一变，`4f77ddf9a` 的诊断步与 artifact 丢首轮 XML，新实现读得到。
+
+### 9.4 怎么拿真实运行证明（dispatch 作业单）
+
+**前提**：本轮**不发行**，不走 `mode=release`。两个分支都只跑测试，`publish`/`registry` 不会起。
+
+#### 推送（两段验证开始前各推一次）
+
+必须走令牌通路。**注意一个坑**：`dev-support/push-all.ps1` 用 `git rev-parse --show-toplevel` 取仓根，
+在**工作树里**跑时仓根是工作树根，而 `.local/github-token.json` 只在主仓根——脚本会打
+`…/.local/github-token.json not found (the GitHub side will be skipped)`、**只推 Gitee、照样 exit 0**。
+GitHub 收不到分支，dispatch 就无从谈起。所以**在主仓根执行**（脚本的 `-Branch` 是显式分支名，
+推的仍是工作树所在的 `lane/build-plugin-fix`）：
+
+```powershell
+cd F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer
+powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/push-all.ps1 -Branch lane/build-plugin-fix
+```
+
+判定读数：日志出现 `x-access-token:***@` 且全程无弹窗 = 走了令牌通路。看到裸 `git push github`
+就是又滑回 GUI 凭据了（AGENTS 第 10 条）。推完回读：
+
+```bash
+gh api repos/SongRenShuo/mybatis-plus-sql-visualizer/branches/lane/build-plugin-fix --jq .commit.sha
+# 预期 = 当时车道 tip
+```
+
+#### 验证一：能解析（最省，约 13 分钟，预期整轮绿）
+
+```bash
+gh workflow run build-plugin.yml --repo SongRenShuo/mybatis-plus-sql-visualizer --ref lane/build-plugin-fix -f mode=tests
+```
+
+- **只能证明「解析通过」**：`tests` 模式下诊断/artifact 步因 `if: failure()` 不执行。
+- 预期：run 的 `jobs` **不为空**（build + test×6 + agenttest；gate/publish/registry skipped），
+  对比 47641680614 的 `jobs=[]`。
+- 每个 `test (N)` 的「测试腿」步骤日志里应有一行
+  `备份目录（已写进步输出 results_backup）：D:\a\_temp\test-results-backup`
+  （`runner.temp` 在托管 Windows runner 上的实际值，由该步骤的 env 给出）。
+- 回读命令：`gh run view <id> --repo … --json jobs --jq '.jobs[] | "\(.conclusion)\t\(.name)"'`
+
+#### 验证二：贯通（故意红一次）
+
+**造红位**：新增一个**纯逻辑**测试类，让红必然落在 `test (fast)`，与分片画像无关
+（§7.3.1 已证：画像不同的树，同一个类落片会相反；`test (fast)` 是整桶 `:testFast`，不装箱）。
+
+1. 在车道上新建 `src/test/kotlin/cn/song/mybatisplus/visualizer/TmpBuildPluginRedTest.kt`：
+
+   ```kotlin
+   package cn.song.mybatisplus.visualizer
+
+   import org.junit.Assert.fail
+   import org.junit.Test
+
+   class TmpBuildPluginRedTest {
+       @Test
+       fun alwaysRed() {
+           fail("T-BUILDPLUGIN-RED")
+       }
+   }
+   ```
+
+   （零 `com.intellij` 引用 ⇒ 进快桶；JUnit4 plain 类，不继承平台基类 ⇒ 不触发 JUnit3 语义守卫。）
+
+2. 提交并推（**这是临时提交，只存在于 lane 分支，不进 master**）：
+
+   ```powershell
+   git -C F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\buildplugin add src/test/kotlin/cn/song/mybatisplus/visualizer/TmpBuildPluginRedTest.kt
+   git -C …\.worktrees\buildplugin commit -m "test(tmp): 临时必红用例——验证 build-plugin 备份路径贯通，验完即 revert"
+   cd F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer
+   powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/push-all.ps1 -Branch lane/build-plugin-fix
+   ```
+
+3. 再 dispatch 一次（命令同验证一）。预期 `test (fast)` **红**、其余腿绿，整轮 conclusion=failure。
+   在 `test (fast)` 的 job 日志里逐行核对：
+
+   | 步骤 | 预期日志行 |
+   |---|---|
+   | 测试腿 | `备份目录（已写进步输出 results_backup）：D:\a\_temp\test-results-backup` |
+   | 测试腿 | `::warning::测试失败（cn.song.mybatisplus.visualizer.TmpBuildPluginRedTest）：只重跑失败类一次（编译已 UP-TO-DATE）` |
+   | 测试腿 | `已备份首轮测试结果到 D:\a\_temp\test-results-backup\build\test-results（诊断与 artifact 优先读这里）` |
+   | 测试腿 | `已清空 D:\a\mybatis-plus-sql-visualizer\mybatis-plus-sql-visualizer\build\test-results（重跑回到冷态：分片/划桶计划与首轮逐位一致）` |
+   | 失败诊断输出 | `===== 读数段：首轮原始失败（脚本备份：D:\a\_temp\test-results-backup\build\test-results）（N 个结果文件）=====`，其后打出 `T-BUILDPLUGIN-RED` |
+   | 失败诊断输出 | `===== 读数段：当前结果目录（重跑结果；未走失败类重跑时即首轮）（1 个结果文件）=====` |
+   | 失败诊断输出 | **不得出现** `steps.testleg.outputs.results_backup 为空` |
+   | 失败时上传测试报告 | `Artifact test-reports-shardfast-<run_number> has been successfully uploaded!` |
+
+   **贯通的判据**：诊断步打出的备份路径与测试腿写出的路径**逐字相同**，且首轮段能打出断言。
+   这两行一个来自 `$GITHUB_OUTPUT`、一个来自脚本读到的同一个 env 值——同源才相等。
+
+4. 下载 artifact 确认备份目录真的在里面：
+
+   ```bash
+   gh run download <id> --repo SongRenShuo/mybatis-plus-sql-visualizer -n test-reports-shardfast-<run_number> -D "$RUNNER_TEMP_OR_TMP/mvp-dl"
+   # 解开后应同时存在：build/test-results/… 与 test-results-backup/build/test-results/testFast/TEST-…TmpBuildPluginRedTest.xml
+   ```
+
+5. **回滚**（验完立刻做，三个验证都做完也必须回到这里）：
+
+   ```powershell
+   git -C …\.worktrees\buildplugin revert --no-edit <临时必红提交的哈希>
+   cd F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer
+   powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/push-all.ps1 -Branch lane/build-plugin-fix
+   ```
+
+   回读 `…/branches/lane/build-plugin-fix --jq .commit.sha` 与本地一致，且
+   `git -C …\.worktrees\buildplugin show HEAD:src/test/kotlin/cn/song/mybatisplus/visualizer/TmpBuildPluginRedTest.kt` 应报路径不存在。
+
+#### 作业单本身的三个已知不确定项（如实登记）
+
+- `D:\a\_temp` 的依据是历史成功 run 的 runner 日志（`Temporarily overriding HOME='D:\a\_temp\…'`、
+  `D:\a\_temp\git-credentials-….config`，run 47510927908），即 runner 的 temp 根；工作区
+  `D:\a\mybatis-plus-sql-visualizer\mybatis-plus-sql-visualizer` 取自同轮 checkout 步的
+  `Working directory is '…'`。**都不是本 workflow 自己打印的**。首次真跑时以「备份目录（…）」
+  那一行的实际值为准；判据是三处逐字相同，具体是不是 `D:\a\_temp` 不是。
+- `:testFast` 整桶腿的失败类重跑会真的执行到红类并第二次红（`--tests` 与整桶 include 交集非空），
+  所以 `test (fast)` 的结论是 failure、**不会**走「flaky 放行」那一支。要看 flaky 放行，
+  得让同一份代码两次结果不同，脚本单次调用内无法确定性构造（§7.3.2 R1 的同一限制）。
+- **`test (fast)` 会不会因别的既有 flake 先红**不在本单控制内：若红的是别的类，日志里的类名
+  会不同，但「三处路径逐字相同」这条判据不变。
