@@ -4,63 +4,25 @@
 
 ## [Unreleased]
 
-> 工程侧改动（用户不可见）。CI 重试包装的安全网修复，逐条根因见 `docs/开发计划/20261206-1238-T-GradleRetryScopedRerun-失败类重跑在热态下零匹配-开发计划.md`。
+## [2026.12.7] - 2026-12-07
 
-### Changed
-
-- **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。
-
-## [2026.12.5-beta.5] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.4` 之后到本版发行提交的 4 笔改动（1 笔真根因修复 + 实体歧义一键改 FQN + 拓宽准入收紧 + FQN 精确命中放行）。**beta.4 的内测说明把根因写成「navigate 形态没归一」，实际根因是 handler 内 `locate`/`locateCall` 入参语义误用——本条在本版更正。** 条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含五轮内测 `2026.12.5-beta.1` ~ `beta.5` 全部内容（五段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 7 项（Kotlin 预览入口的两次点击修复合为一条）。agent 捕获端口顺延为 `beta.5` 之后新增，五个内测包均不含。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，五轮内测逐条细目见 `docs/发行说明/` 五篇内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
 
 ### Added
 
-- **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名替换成 FQN，再预览即出真表名。
+- **Kotlin 工程补上自定义 DAO HQL 的预览入口（T-DemoPreviewAnchorGuard D3，`0cbfaabd5`）**：`.kt` 调用行新增预览图标，走与 Java 侧同一渲染管道，Java 认领判定不变。
+- **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名换成完整类名，写全名即不再受模块依赖准入限制。`4b35d7a78` `e4532f13f` `88f8b0499`
 
 ### Changed
 
-- **W3 零候选拓宽准入收紧**：候选须与宿主模块存在任一向依赖关系，无关模块的同名实体不再被列为候选。
+- **W3 零候选拓宽准入收紧**：候选须与宿主模块有任一向依赖，无关模块的同名实体不再被采用；判死时仍列出候选并挂一键改写动作，不静默降级。`4b35d7a78` `e4532f13f`
+- **捕获端口在 10 端口窗口内顺延（T-PortWindow）**：默认端口被占时 agent 不再放弃监听，自动顺延到窗口内空闲端口并打日志说明；整窗被占才报错。`2a5963346`
+- **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。`31ba9044b` `4f77ddf9a`
 
 ### Fixed
 
-- **Kotlin DAO HQL 预览图标点击弹「未找到 SQL 源」（T-KotlinGutterLocateMisuse）**：navigate 误用只吃 leaf 的 `locate` 取 `KtCallExpression` 信息恒为 null；改走 `locateCall`。
-
-## [2026.12.5-beta.4] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.3` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 预览图标点击无反应）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1455-T-KotlinGutterIconClick-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 自定义 DAO HQL 预览图标点击无反应（T-KotlinGutterIconClick）**：点击锚点形态与 hover 不同致静默返回；navigate 归一四种形态，复用既有判据出预览。
-
-## [2026.12.5-beta.3] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.2` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 光标/右键预览自定义 DAO HQL 不再报未找到）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1330-T-KotlinDaoHqlShortcut-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 文件光标预览自定义 DAO HQL 报未找到（T-KotlinDaoHqlShortcut）**：beta.2 只修好 gutter 图标，光标/右键仍走 Java 定位器；现补纯文本兜底，`.kt` 调用行与 HQL 字符串上按快捷键均可出预览。
-
-## [2026.12.5-beta.2] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.1` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 自定义 DAO HQL 预览图标真机不显示）；开发计划、教训账本、经验总结与门禁加固用户不可见。逐条根因见 `docs/开发计划/20261205-1235-T-KotlinLineMarkerLanguageId-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 自定义 DAO HQL 预览图标在真机不显示（T-KotlinLineMarkerId）**：可选描述文件的语言 ID 写成大写 `Kotlin`，平台只认小写 `kotlin`，`.kt` 预览 provider 从未被调用；已改为小写并加固注册门禁。
-
-## [2026.12.5-beta.1] - 2026-12-05
-
-> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的 23 笔提交。用户可感增量 2 项（新增 1 / 修复 1），其余为计划册、验收护栏、门禁脚本、发行回填与工程环境类提交，用户不可见。逐条根因见各自开发计划册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Added
-
-- **Kotlin 工程补上自定义 DAO HQL 的预览入口（T-DemoPreviewAnchorGuard D3）**：`.kt` 调用行新增预览图标，走与 Java 侧同一渲染管道，Java 认领判定不变。
-
-### Fixed
-
-- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断，tooltip 逐条不裁。
+- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断。`cdccd5167` `4834e52fb`
+- **Kotlin 自定义 DAO HQL 预览入口三处真机缺陷（T-KotlinGutterLocateMisuse）**：图标不显示、光标入口只认 Java、点击取不到 HQL。`d466c718d` `3a7adf04e` `75d7b699f` `5691f26a4`
 
 ## [2026.12.3] - 2026-12-03
 
