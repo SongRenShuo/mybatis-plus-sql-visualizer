@@ -89,6 +89,17 @@ def main():
     time.sleep(0.8)
     bc.open_file(QUERY)
     time.sleep(0.6)
+    # 关键一步：让**编辑器缓冲区**与磁盘一致。
+    # 血训：探针曾往编辑器里打字（多余空行），只做 git checkout 只清磁盘；
+    # IDE 退出时又把它缓冲区的内容刷回磁盘（log: Saving global entities），
+    # 于是「自检读磁盘、触发读缓冲区」两者不一致，d/e/g 落到注释行 → 假零预览。
+    pyautogui.hotkey('ctrl', 'shift', 'a')
+    time.sleep(0.9)
+    pyautogui.typewrite('Reload from Disk', interval=0.03)
+    time.sleep(0.9)
+    pyautogui.press('enter')
+    time.sleep(1.5)
+    print('已执行 Reload from Disk：缓冲区应与磁盘一致')
 
     out = []
     for tag, line, method in ITEMS:
