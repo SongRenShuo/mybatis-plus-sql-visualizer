@@ -188,3 +188,27 @@
 2. `evidence.kind` 是否需要 `commit` 这一类（失败项的证据常常就是一个提交）？
 3. 批次文件名是否与验收 md 同名（`YYYYMMDD-HHmm`）？
 4. `record/acceptance/` 进不进版本库（JSON 文本小，建议进；截图仍留在 `build/`，只存路径）。
+
+---
+
+## 八、变更记录
+
+### 2026-12-07 B1 落地（`4470d6fa5` / `fadc4d719` / `1a5c1ff4e`，分支 `lane/dev-agentprotoguard`）
+
+- **W1-a 跨侧守卫**：新增 `sub-projects/sql-visualizer-agent/src/test/java/cn/song/mybatisplus/sqlvis/agent/AgentArgsParityTest.java`（6 例）。落点取 agent 侧而非计划册建议的 `AgentProtocolSyncTest` 旁——真实读侧解析器 `AgentArgs.parse` 的二进制只在 agent 子项目测试 classpath 上；写侧模板从真实源文件 `AgentProtocol.kt` 解析并按真实形参实例化。「认得」取**行为 ∧ 源码**的合取（计划册只写了源码文本比对，单看文本证不了运行期事实）。
+- **覆盖键**：`port`（必填）/ `logLevel` / `stackFrames`；白名单仅 `disable`（读侧认得、写侧走 CONFIG 帧下发，有意非对称）。另有白名单失联、必填键缺失两条判据。
+- **正向读数**：`:sql-visualizer-agent:test --tests AgentArgsParityTest` → 结果 XML `tests=6 skipped=0 failures=0 errors=0`。
+- **反向读数 1（读侧改键名）**：`AgentArgs.java` 的 `"stackFrames".equals(k)` → `"frames".equals(k)` → `tests=6 failures=3`，主断言点名「stackFrames：写侧下发的键读侧不认得」与「frames：幽灵键」，键清单快照红（期望 `[port, logLevel, disable, stackFrames]`，实际 `…frames`），自证_写侧缺失必填键连带红；3 个自证用例读数不受污染（自证①③仍只指向各自注入的坏键）。两侧分别 `git checkout --` 还原后重跑 `tests=6 failures=0`。
+- **反向读数 2（写侧改键名）**：`AgentProtocol.kt` 模板 `logLevel=` → `level=` → `tests=6 failures=2`，主断言点名「level：读侧不认得」+「logLevel：幽灵键」，实例化形态用例红；键清单快照与 3 个自证用例不红（读侧未动，符合预期）。
+- **W1-b 失败可见**：`AgentMain.installOrThrow` 的 `port<=0` 分支在 `return` 前打一行 stderr（`NO_PORT_PREFIX` + 原因 + 原始 args）。新增 `AgentNoPortDiagBehaviorTest`（3 例，独立加载器真跑 premain）。读数：6 个相关类共 29 例全绿；摘掉 stderr 行 → 新类恰 2 红（正对照仍绿）、其余 23 例不受影响；还原复绿。
+- **字节码目标结论**：改动类是 `AgentMain`（major 52），不碰引导类 `AgentShim`（major 50，有常量池扫描守卫）。补丁前后同一编译口径（javac `--release 8`）对比：major 52 / 52、`invokedynamic` 1 / 1（均为既有的 `EventBus.onTransportBound` lambda）、class 体积 5971 → 6167 字节。gradle 真实 fat jar 内 `AgentMain` major=52、`AgentShim` major=50。
+- **IDE 侧回归**：`PluginXmlStructureGuardTest`(23) / `BundleParityGuardTest`(4) / `SettingsRealityGuardTest`(5) / `PremainEntryClassVersionGuardTest`(4) / `AgentProtocolSyncTest`(5) / `PremainInjectionTest`(3) 共 44 例，`skipped=0 failures=0 errors=0`。
+- **验收判据对账**：判据 1 通过（读数形态为「主断言红并点名」，实际红数 3 而非计划册预估的「恰 1 红」——同一变异被主断言、键清单快照、实例化形态三个用例从不同角度看到）；判据 2 通过；判据 6 通过。
+- **未跑**：全量 `testShards` / `verifyGate` / `releaseGate`（按车道纪律交 CI）；agent 子项目全量 316 例未跑，只跑了上述 6 个类。
+
+### 2026-12-07 B2：未做（字段待用户拍板，见 §七）
+
+### 2026-12-07 B3：未做
+
+- 现状核实与计划册不符：§3.1 写 `record/` 203 个 `.py`，2026-12-07 实测 `find record -name '*.py' | wc -l` = **142**，`find record -type f | wc -l` = **158**。
+- 不做的原因：§3.2 的「疑似过期」判据（mtime 早于最近一次 `record/*.md` 更新且无人引用）与「能力层 / 一次性取证」分类都依赖一组需要人确认的规则；基线读数与计划册已差 61 个脚本，在规则未确认前生成索引，产出的「疑似过期」标记不可信。留给用户确认规则后再做（纯新增脚本 + 索引，零产品代码，估时不变）。
