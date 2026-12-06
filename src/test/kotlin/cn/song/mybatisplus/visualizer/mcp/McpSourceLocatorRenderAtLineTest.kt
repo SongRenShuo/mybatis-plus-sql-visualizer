@@ -126,7 +126,14 @@ class McpSourceLocatorRenderAtLineTest : BasePlatformTestCase() {
      * 磁盘 `writeMapper` 造的文件不保证进 **FileTypeIndex**（既有 mapper 用例只走「路径 → PSI」，
      * 不查索引，所以没暴露）。Java DAO 仍写磁盘（`McpFilePathResolver` 按 basePath 解析绝对路径）。
      */
-    private fun addSqlMap(): com.intellij.psi.PsiFile = myFixture.addFileToProject("sqlmap/User.xml", sqlMap)
+    private fun addSqlMap(): com.intellij.psi.PsiFile =
+        myFixture.addFileToProject("sqlmap/User.xml", sqlMap).also {
+            // `FileTypeIndex` 就绪是异步的：2 核 CI runner 上 addFileToProject 后立即查索引会落空，
+            // `lookupStatementAnchors` 判 dumb → Unknown → `resolveStatementAnchors` 塌缩成空 →
+            // MCP 报 SOURCE_NOT_FOUND（本地多核不复现）。等索引就绪再断言，消除竞态（同
+            // JpaScopedConversionHeavyTest 的 `IndexingTestUtil.waitUntilIndexesAreReady` 惯用法）。
+            com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
+        }
 
     fun testiBatis_sqlMap语句行走iBatis渲染() {
         // 本用例只走「路径 → PSI → 标签直渲」，不查 FileTypeIndex，写磁盘即可
