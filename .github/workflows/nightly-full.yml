@@ -800,10 +800,27 @@ jobs:
         # + root/root」（DbTestCredentials 的取值口径），与本地开发完全同源。
         # 注意这条腿的用例多数是「环境不满足就显式绿跳」，所以库没起来时它照样绿：上面两步
         # （起库 + 灌库）都是硬失败，就是为了别让这层伪装再出现。
+        #
+        # T-CiZipFsFlake-NightlyDb（2026-12-06）：改走 run-gradle-retry.ps1——本腿原先是**直连
+        # ./gradlew.bat**，是全仓「九处 Gradle 调用统一走包装器」迁移时漏掉的两处之一（另一处是
+        # 下方 e2e 腿）。漏掉的代价在 run 47688148932 实测到：配置期解析 :testCompileClasspath 读
+        # 243 发行版的 DatabaseTools/lib/database-plugin.jar 时命中 Gradle zip-FS 竞态
+        # （java.nio.file.ClosedFileSystemException → 被报成 "Could not find bundled plugin with ID:
+        # 'com.intellij.database'"），没有包装器就没人重跑，整腿直接红——而这套签名分流
+        # （①竞态重跑 ②失败类重跑 ③其它立即失败）本就是为它写的。
+        # 注意 -GradleArgs 在包装器里按**空白**split（run-gradle-retry.ps1 的 $argList），
+        # 故 demo 路径不能含空格；CI 上 runner 路径是 D:\a\... 恒无空格，本机试跑若含空格
+        # 会表现为 -P 参数被拆碎，而不是静默错连——这里显式挡一道，别让它变成难查的红。
+        env:
+          DB_LEG_MARKER: ${{ runner.temp }}/db-leg-invoked.marker
         run: |
+          if (-not $env:DB_LEG_MARKER) { $env:DB_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'db-leg-invoked.marker' }
+          New-Item -ItemType File -Force -Path $env:DB_LEG_MARKER | Out-Null
           $demo = Join-Path (Split-Path -Parent $PWD) 'mybatis-plus-sql-visualizer-demo'
-          $argList = @(':testDatabase', '-PgifRecord=false', '--console=plain', "-PmpDemoProjectDir=$demo")
-          ./gradlew.bat @argList
+          if ($demo -match '\s') { throw "demo 路径含空格（$demo）：run-gradle-retry.ps1 按空白拆分 -GradleArgs，会拆碎 -P 参数" }
+          $gradleArgs = (@(':testDatabase', '-PgifRecord=false', '--console=plain', "-PmpDemoProjectDir=$demo")) -join ' '
+          Write-Host "gradle args: $gradleArgs"
+          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $gradleArgs
           exit $LASTEXITCODE
       - name: DB 腿逐例读数（tests / skipped / failures）
         # 为什么需要这一步：testDb* 的用例大多是「环境不满足就显式绿跳」（println + return），而
@@ -811,10 +828,24 @@ jobs:
         # 日志里看不出来。2026-11-12 首轮本地库改造就是这样：绿了但读不出逐例口径。
         # 闸门只钉「检测本身失效」：files=0 或 tests=0 直接失败（任务被跳过、过滤写错这类静默失效）；
         # 跳过率**不设阈值**——老用例里有合理的环境门控，先把读数攒够再决定要不要收。
+        #
+        # T-CiZipFsFlake-NightlyDb（2026-12-06）：读数前先认标记文件，区分「gradle 根本没跑起来」
+        # 与「gradle 跑了但一例未出」。run 47688148932 的教训：:testDatabase 在**依赖解析期**就挂了
+        # （com.intellij.database 竞态），build/test-results 压根没生成，而本步 `if: always()` 照跑，
+        # 于是报出「任务被跳过或过滤写错」——把排查方向指向过滤/任务名，与真因（上游 gradle 失败）
+        # 完全无关。写法对齐 agent 腿（AGENT_LEG_MARKER）：先判标记，再判结果。
         if: always()
+        env:
+          DB_LEG_MARKER: ${{ runner.temp }}/db-leg-invoked.marker
         run: |
+          if (-not $env:DB_LEG_MARKER) { $env:DB_LEG_MARKER = Join-Path ([System.IO.Path]::GetTempPath()) 'db-leg-invoked.marker' }
           $files = Get-ChildItem -Path build/test-results -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue
-          if (-not $files) { throw '没有 test-results：DB 腿一例都没跑（任务被跳过或过滤写错），不得按绿过关' }
+          if (-not $files) {
+            if (-not (Test-Path -LiteralPath $env:DB_LEG_MARKER)) {
+              throw 'DB 腿的 gradle 步骤没有执行（被条件跳过或 job 被掐）：读数无从谈起，不得按绿过关'
+            }
+            throw '没有 test-results 且 gradle 步骤已执行：:testDatabase 在跑测试之前就失败了（编译/依赖解析/配置期，往上翻「DB 集成（testDatabase）」那一步的 FAILURE 段），不得按绿过关'
+          }
           $t = 0; $s = 0; $x = 0; $e = 0
           foreach ($f in $files) {
             [xml]$d = Get-Content -LiteralPath $f.FullName -Raw
@@ -944,7 +975,16 @@ jobs:
             "-Pe2eJavaHome=$env:E2E_JAVA_HOME",
             "-Pe2eDemoDir=$joinDemo"
           )
-          ./gradlew.bat @argList
+          # T-CiZipFsFlake-NightlyDb（2026-12-06）：与 database 腿同一处漏网——原先直连 ./gradlew.bat，
+          # 是「九处 Gradle 调用统一走 run-gradle-retry.ps1」迁移时仅剩的两处之一。这条腿同样要解析
+          # :testCompileClasspath（读 243 的 database-plugin.jar），对同一个 zip-FS 竞态暴露。
+          # 包装器按空白拆分 -GradleArgs，故两个路径变量都不能含空格（CI 上恒无空格）。
+          if ("$env:E2E_JAVA_HOME $joinDemo" -match '\s') {
+            throw "E2E_JAVA_HOME 或 joinDemo 路径含空格：run-gradle-retry.ps1 按空白拆分 -GradleArgs，会拆碎 -P 参数"
+          }
+          $gradleArgs = ($argList) -join ' '
+          Write-Host "gradle args: $gradleArgs"
+          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $gradleArgs
           exit $LASTEXITCODE
       - name: 上传 e2e 证据（失败诊断）
         # 首轮失败时只能看到「业务请求 500」而看不到 app.log；把证据挂出来，下次直接定位。
