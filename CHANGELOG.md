@@ -2,6 +2,14 @@
 
 # SQL Visualizer Changelog
 
+## [Unreleased]
+
+> 工程侧改动（用户不可见）。CI 重试包装的安全网修复，逐条根因见 `docs/开发计划/20261206-1238-T-GradleRetryScopedRerun-失败类重跑在热态下零匹配-开发计划.md`。
+
+### Changed
+
+- **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。
+
 ## [2026.12.5-beta.5] - 2026-12-05
 
 > 范围＝`2026.12.5-beta.4` 之后到本版发行提交的 4 笔改动（1 笔真根因修复 + 实体歧义一键改 FQN + 拓宽准入收紧 + FQN 精确命中放行）。**beta.4 的内测说明把根因写成「navigate 形态没归一」，实际根因是 handler 内 `locate`/`locateCall` 入参语义误用——本条在本版更正。** 条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
