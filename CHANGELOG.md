@@ -9,7 +9,7 @@
 ### Added
 
 - **首次捕获成功的一次性轻提示（D317）**：新装后第一次抓到 SQL 时弹一条「SQL 捕获已生效」气球，带「遇到问题？」动作直达反馈入口；每安装只弹一次，已手动开过捕捉的老用户不弹。
-- **自研 JPA Map 后缀算子预览（T-MSW）**：`findAllByParams(Map)` 等按 `name_like`/`id_eq` 生成 SELECT/UPDATE/DELETE，支持 eq/like/in/between/isNull/orderBy；未知后缀只提示不猜。
+- **自研 JPA Map 后缀算子预览（T-MSW）**：`findAllByParams(Map)` 等按 `name_like`/`id_eq` 生成 SELECT/UPDATE/DELETE，支持 eq/like/in/between 等；未知后缀只提示不猜。
 
 ### Changed
 
@@ -22,6 +22,26 @@
 
 - **Oracle 分页横幅在 5.x 形态下永不出现（T-RownumWarn）**：判据只认 `LIMIT|OFFSET|FETCH`，而 5.x 的 `WHERE ROWNUM <= ?` 包装恰好不含这三词；现纳入 `ROWNUM` 触发，文案不变。
 - **「显示执行控制台」点了没反应（T-ConsoleHintUx）**：未绑定数据源时准备链确实跑了却挂不上控制台、界面零提示；现由该入口给一次轻提示「未绑定数据源，请先在控制台执行一次查询」。
+
+## [2026.12.7-beta.1] - 2026-12-07
+
+> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含五轮内测 `2026.12.5-beta.1` ~ `beta.5` 全部内容（五段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 7 项（Kotlin 预览入口的两次点击修复合为一条）。agent 捕获端口顺延为 `beta.5` 之后新增，五个内测包均不含。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，五轮内测逐条细目见 `docs/发行说明/` 五篇内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+
+### Added
+
+- **Kotlin 工程补上自定义 DAO HQL 的预览入口（T-DemoPreviewAnchorGuard D3，`0cbfaabd5`）**：`.kt` 调用行新增预览图标，走与 Java 侧同一渲染管道，Java 认领判定不变。
+- **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名换成完整类名，写全名即不再受模块依赖准入限制。`4b35d7a78` `e4532f13f` `88f8b0499`
+
+### Changed
+
+- **W3 零候选拓宽准入收紧**：候选须与宿主模块有任一向依赖，无关模块的同名实体不再被采用；判死时仍列出候选并挂一键改写动作，不静默降级。`4b35d7a78` `e4532f13f`
+- **捕获端口在 10 端口窗口内顺延（T-PortWindow）**：默认端口被占时 agent 不再放弃监听，自动顺延到窗口内空闲端口并打日志说明；整窗被占才报错。`2a5963346`
+- **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。`31ba9044b` `4f77ddf9a`
+
+### Fixed
+
+- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断。`cdccd5167` `4834e52fb`
+- **Kotlin 自定义 DAO HQL 预览入口三处真机缺陷（T-KotlinGutterLocateMisuse）**：图标不显示、光标入口只认 Java、点击取不到 HQL。`d466c718d` `3a7adf04e` `75d7b699f` `5691f26a4`
 
 ## [2026.12.5-beta.5] - 2026-12-05
 
