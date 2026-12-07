@@ -458,8 +458,12 @@ private var sandboxRootsAllowed = false
  *  - 从 `user.dir` 上溯找到的 `.intellijPlatform/sandbox`（`PathManager` 未就绪或口径变化时的兜底）。
  *
  * 放行只解「访问许可」，不改变索引面（索引根由平台 provider 决定），故不放大扫描量。
+ *
+ * 可见性 `internal`（2026-12-07）：同模块其它 heavy 用例（`WrapperRealWorldDemoPreviewTest`）
+ * 同样直接 `extends HeavyPlatformTestCase`，冷沙箱下会踩**同一个**坑——放行必须共用同一份实现，
+ * 不能各写一份（两份白名单口径迟早漂开，其中一份失效时症状还是「索引超时」，仍要回读日志才发现）。
  */
-private fun allowSandboxPluginRoot() {
+internal fun allowSandboxPluginRoot() {
     if (sandboxRootsAllowed) return
     val roots = buildList {
         runCatching { PathManager.getPluginsPath() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(::add)
