@@ -755,6 +755,14 @@ object ArgResolver {
     data class ResolvedMapLiteral(
         val entries: List<Pair<String, SqlValue>>,
         val resolved: Boolean,
+        /**
+         * T-MSW：多值条目（`_in` / `_between` 用）。
+         *
+         * [entries] 一个 key 只带一个 [SqlValue]；`Map.of("id_in", List.of(1, 2))` 的单值形态
+         * 会把整个 `List.of(1, 2)` 变成一个占位符，拿不到两个元素。本字段把列表/数组字面量
+         * 展开成多值；非多值条目退化为单元素列表，与 [entries] 一一对应。
+         */
+        val multiEntries: List<Pair<String, List<SqlValue>>> = entries.map { it.first to listOf(it.second) },
     )
 
     /** 「是 Map 形态、内容不可知」的共享结果（不可变，可安全复用）。 */
@@ -888,6 +896,7 @@ object ArgResolver {
         resolveVariables: Boolean,
     ): ResolvedMapLiteral {
         val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
         var resolved = expressions.size % 2 == 0
         var index = 0
         while (index + 1 < expressions.size) {
@@ -896,10 +905,11 @@ object ArgResolver {
                 resolved = false
             } else {
                 entries += key to mapValueOf(expressions[index + 1], resolveVariables)
+                multiEntries += key to mapValuesOf(expressions[index + 1], resolveVariables)
             }
             index += 2
         }
-        return ResolvedMapLiteral(entries, resolved)
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
     }
 
     /** `Map.ofEntries(Map.entry(k, v), ...)`：每个实参必须是 `entry(k, v)` 调用。 */
@@ -908,6 +918,7 @@ object ArgResolver {
         resolveVariables: Boolean,
     ): ResolvedMapLiteral {
         val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
         var resolved = true
         for (expression in expressions) {
             val entryCall = expression as? PsiMethodCallExpression
@@ -923,9 +934,10 @@ object ArgResolver {
                 resolved = false
             } else {
                 entries += key to mapValueOf(entryArgs[1], resolveVariables)
+                multiEntries += key to mapValuesOf(entryArgs[1], resolveVariables)
             }
         }
-        return ResolvedMapLiteral(entries, resolved)
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
     }
 
     /**
@@ -958,6 +970,7 @@ object ArgResolver {
             if (!isMapBuilderRoot(rootQualifier)) return null
         }
         val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
         var resolved = true
         for (put in puts) {
             val args = put.argumentList.expressions
@@ -970,9 +983,10 @@ object ArgResolver {
                 resolved = false
             } else {
                 entries += key to mapValueOf(args[1], resolveVariables)
+                multiEntries += key to mapValuesOf(args[1], resolveVariables)
             }
         }
-        return ResolvedMapLiteral(entries, resolved)
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
     }
 
     /**
@@ -1009,6 +1023,7 @@ object ArgResolver {
             return if (hasConstructorArgs) UNRESOLVED_MAP else ResolvedMapLiteral(emptyList(), resolved = true)
         }
         val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
         var resolved = true
         for (initializer in initializers) {
             for (put in PsiTreeUtil.collectElementsOfType(initializer, PsiMethodCallExpression::class.java)) {
@@ -1023,10 +1038,11 @@ object ArgResolver {
                     resolved = false
                 } else {
                     entries += key to mapValueOf(args[1], resolveVariables)
+                    multiEntries += key to mapValuesOf(args[1], resolveVariables)
                 }
             }
         }
-        return ResolvedMapLiteral(entries, resolved)
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
     }
 
     /**
@@ -1049,6 +1065,35 @@ object ArgResolver {
             else -> null
         }
     }
+
+    /**
+     * Map 多值求值（T-MSW `_in` / `_between`）：把 `List.of(...)` / `Set.of(...)` /
+     * `Arrays.asList(...)` / 数组字面量展开成多个 [SqlValue]；其余表达式退化为单元素列表。
+     */
+    private fun mapValuesOf(expression: PsiExpression, resolveVariables: Boolean): List<SqlValue> {
+        val call = expression as? PsiMethodCallExpression
+        if (call != null) {
+            val name = call.methodExpression.referenceName
+            val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.')
+            if (receiver in MULTI_VALUE_RECEIVERS && name in MULTI_VALUE_METHODS) {
+                return call.argumentList.expressions.map { mapValueOf(it, resolveVariables) }
+            }
+        }
+        val newExpression = expression as? PsiNewExpression
+        val arrayInitializer = newExpression?.arrayInitializer
+        if (arrayInitializer != null) {
+            return arrayInitializer.initializers.map { mapValueOf(it, resolveVariables) }
+        }
+        return listOf(mapValueOf(expression, resolveVariables))
+    }
+
+    /** 多值静态工厂的接收者简单类名。 */
+    private val MULTI_VALUE_RECEIVERS = setOf("List", "Set", "Arrays", "CollUtil", "CollectionUtil")
+
+    /** 多值静态工厂的方法名。 */
+    private val MULTI_VALUE_METHODS = setOf(
+        "of", "asList", "newArrayList", "newHashSet", "singletonList", "singleton",
+    )
 
     /** Map 值求值：与常规实参同口径（开关关闭时恒占位符，源码常量恒内联）。 */
     private fun mapValueOf(expression: PsiExpression, resolveVariables: Boolean): SqlValue =
