@@ -264,37 +264,11 @@ class ConvertToSqlAction : AnAction() {
      * `tags` 是 [mapperXmlTagsFor] 在 `previewAsync` 的 compute 块里预解析的结果——本函数只做分发
      * （单条直预览 / 多变体弹选择器），不查索引（T-PreviewFallbackEdtSlowOps）。
      */
-    private fun tryMapperXmlMethodFallback(project: Project, tags: List<XmlTag>, sourceLocation: String?): Boolean {
-        if (tags.isEmpty()) return false
-        if (tags.size == 1) {
-            previewXmlStatementTag(project, tags[0], sourceLocation)
-            return true
-        }
-        val rows = tags.map { tag ->
-            val databaseId = tag.getAttributeValue("databaseId")
-            val line = tag.containingFile.viewProvider.document
-                ?.getLineNumber(tag.textRange.startOffset)?.plus(1) ?: 0
-            SqlSelectionDialog.Row.of(
-                buildString {
-                    append(tag.name)
-                    if (!databaseId.isNullOrBlank()) append(" [").append(databaseId).append(']')
-                    append("（XML 第 ").append(line).append(" 行）")
-                },
-                tag.text,
-            )
-        }
-        SqlSelectionDialog(project, tags, rows) { selected ->
-            previewXmlStatementTag(project, selected, sourceLocation)
-        }.show()
-        return true
-    }
-
-    /** 渲染一条 Mapper XML 语句（复用 XML 语句行 / 方法行预览图标同一条预览链）。 */
-    private fun previewXmlStatementTag(project: Project, tag: XmlTag, sourceLocation: String?) {
-        XmlSqlGutterLineMarkerProvider.previewStatementTag(project, sourceLocation) {
-            (tag.containingFile as? XmlFile)?.let { file -> file to tag }
-        }
-    }
+    private fun tryMapperXmlMethodFallback(project: Project, tags: List<XmlTag>, sourceLocation: String?): Boolean =
+        // 分发（0 未找到 / 1 直出 / 多弹选择器）与 Mapper 方法行预览图标**共用一份实现**
+        // （A5 任务 C：`XmlSqlGutterLineMarkerProvider.previewStatementTags`）——此前图标侧是
+        // `firstOrNull()`，结构上永不弹选择器，同 id 的 `databaseId` 变体永远渲染默认版。
+        XmlSqlGutterLineMarkerProvider.previewStatementTags(project, tags, sourceLocation)
 
     /**
      * Mapper 注解绑定兜底（T-MapperPreviewDedupAndAnnotationShortcut，2026-11-26 用户报障）：
@@ -874,7 +848,16 @@ class ConvertToSqlAction : AnAction() {
             val entity = src.main?.let { m ->
                 SqlCompletionContext(m.tableName, m.columns, m.tableAlias, m.columnComments, m.tableComment, src.candidates)
             }
-            XmlPreviewService.preview(file.text, tag.getAttributeValue("id"), project, entity, sourceContext = context)
+            XmlPreviewService.preview(
+                file.text,
+                tag.getAttributeValue("id"),
+                project,
+                entity,
+                sourceContext = context,
+                // A5 任务 B：同 id 的 `databaseId` 变体必须按**选中的那个 tag** 渲染，
+                // 只传 id 会让预览链取文档序首条（默认版）。
+                statementAnchor = XmlSqlGutterLineMarkerProvider.statementAnchorOf(tag),
+            )
         }) { result ->
             SqlPreviewService.showResult(project, result, sourceLocation, contextRef.get())
         }

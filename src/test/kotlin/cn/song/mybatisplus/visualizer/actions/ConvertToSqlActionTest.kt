@@ -449,6 +449,37 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
     }
 
     /**
+     * 数据面（T-...-A5DatabaseId，任务 A）：同 id 两条语句（默认版 + `databaseId="mysql"` 变体）时
+     * [ConvertToSqlAction.mapperXmlTagsFor] 必须把**两条都**交出——这是「多 → 弹选择器」分支的
+     * 前置条件。若这里读到 2，说明候选收集代码路径没问题，真机不弹选择器另有原因；
+     * 读到 1 则是候选丢失，属于本链缺陷。
+     */
+    fun testMapperXml兜底锚点解析_同id两方言变体全交出() {
+        myFixture.addFileToProject(
+            "mapper/UserMapper.xml",
+            """<mapper namespace="com.demo.UserMapper">
+                |<select id="selectById">SELECT ID FROM T_USER WHERE ID = #{id}</select>
+                |<select id="selectById" databaseId="mysql">SELECT ID, NAME FROM T_USER WHERE ID = #{id}</select>
+                |</mapper>""".trimMargin(),
+        )
+        val iface = myFixture.addFileToProject(
+            "com/demo/UserMapper.java",
+            """
+            package com.demo;
+            public interface UserMapper {
+                Object selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val methodName = PsiTreeUtil.findChildrenOfType(iface, com.intellij.psi.PsiIdentifier::class.java)
+            .first { it.text == "selectById" }
+        val tags = ConvertToSqlAction().mapperXmlTagsFor(methodName)
+        assertEquals("同 id 两方言变体应全部交出（默认版 + mysql 变体）", 2, tags.size)
+        assertEquals("默认版无 databaseId", null, tags[0].getAttributeValue("databaseId"))
+        assertEquals("mysql", tags[1].getAttributeValue("databaseId"))
+    }
+
+    /**
      * 结构守卫（与 [testMapperXml回落排在iBatis之前] 同族，源文本断言）：索引解析只许出现在
      * [ConvertToSqlAction.mapperXmlTagsFor] 辅助函数体内，EDT 回调链只消费预解析结果——
      * 把 `statementTagsFor` 调回回调里就等于让 `FileBasedIndex` 在 EDT 上跑

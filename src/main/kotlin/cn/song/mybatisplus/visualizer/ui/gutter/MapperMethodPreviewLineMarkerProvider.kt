@@ -14,7 +14,7 @@ import com.intellij.openapi.util.IconLoader
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiMethod
-import com.intellij.psi.xml.XmlFile
+import com.intellij.psi.xml.XmlTag
 import java.awt.event.MouseEvent
 import javax.swing.Icon
 
@@ -135,6 +135,12 @@ class MapperMethodPreviewLineMarkerProvider : LineMarkerProvider {
      * EDT 上只做锚点快照与来源行号；方法 → 语句标签的 PSI 解析放进后台 ReadAction，
      * 读取前用 [PsiSnapshot] 校验（T-PCP-02 跨线程 PSI 纪律）。索引未就绪时延后到 smart
      * 再执行一次——`MapperNavigationTargets.statementTagsFor` 在 dumb 期返回空，直接点会误报「未找到」。
+     *
+     * A5 任务 C（T-PreviewDatabaseIdAnchored）：候选分发与 {@code ConvertToSqlAction} 兜底同款——
+     * 0 → 「未找到」轻提示（保持现状）；1 → 直出；**多（同 id 的 `databaseId` 变体）→ 弹
+     * [cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog]**。此前是 `firstOrNull()`，
+     * 结构上永不弹选择器，用户选了方言也只能看到默认版（与规格 §2.13「2/2 入口」不符）。
+     * 分工照抄既有范式：候选解析在后台 ReadAction（索引，禁 EDT），选择器/预览在 EDT。
      */
     private object MapperMethodPreviewNavigationHandler : GutterIconNavigationHandler<PsiElement> {
         override fun navigate(e: MouseEvent?, elt: PsiElement) {
@@ -151,10 +157,24 @@ class MapperMethodPreviewLineMarkerProvider : LineMarkerProvider {
                 val line = document?.getLineNumber(method.textRange.startOffset)?.plus(1)
                 if (line != null) "${method.containingFile.name}:$line" else null
             }.getOrNull()
-            XmlSqlGutterLineMarkerProvider.previewStatementTag(project, sourceLocation) {
-                if (snapshot?.validate() is PsiSnapshot.Validity.Invalid) return@previewStatementTag null
-                MapperNavigationTargets.statementTagsFor(method).firstOrNull()?.let { tag ->
-                    (tag.containingFile as? XmlFile)?.let { file -> file to tag }
+            com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
+                // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（等同于「未找到」），
+                // fatal（VME/LinkageError/ThreadDeath）透传，不制造吞异常点。
+                val tags = try {
+                    ReadAction.compute<List<XmlTag>, Throwable> {
+                        if (snapshot?.validate() is PsiSnapshot.Validity.Invalid) emptyList()
+                        else MapperNavigationTargets.statementTagsFor(method)
+                    }
+                } catch (t: Throwable) {
+                    if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw t
+                    emptyList()
+                }
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    if (!XmlSqlGutterLineMarkerProvider.previewStatementTags(project, tags, sourceLocation)) {
+                        // 0 候选 → 保持现状：解析闭包返回 null，走同一条「未找到」提示。
+                        XmlSqlGutterLineMarkerProvider.previewStatementTag(project, sourceLocation) { null }
+                    }
                 }
             }
         }

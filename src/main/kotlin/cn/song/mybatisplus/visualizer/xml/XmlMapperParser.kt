@@ -18,7 +18,26 @@ data class XmlStatement(
      * 调用方回落文件全文。
      */
     val rawText: String? = null,
+    /**
+     * T-PreviewDatabaseIdAnchored（A5）：`databaseId` 属性值（多方言变体，如 `mysql`）；
+     * 无该属性 → null（默认版）。同一 `id` 可有多条语句、靠此属性区分（MyBatis `databaseId` 语义）。
+     */
+    val databaseId: String? = null,
 )
+
+/**
+ * 语句锚点（T-PreviewDatabaseIdAnchored / A5 任务 B）：把「用户**选中的是哪一个 tag**」带进
+ * [cn.song.mybatisplus.visualizer.ui.XmlPreviewService.preview] 这条纯文本链。
+ *
+ * 背景（真缺陷）：此前 gutter / 动作只把 `id`（字符串）传下去，[XmlPreviewService] 再
+ * 「按 id 取首条」——同 `id` 的多方言变体（`<select id="x">` + `<select id="x" databaseId="mysql">`）
+ * 因此永远渲染文档序第一条（默认版），用户选了 `[mysql]` 也看不到变体正文。
+ *
+ * 判据取 `id + databaseId` 而非行号：行号在纯文本链（[XmlMapperParser] 走 DOM，无 offset）
+ * 取不到；而同 `id` 的方言变体在 MyBatis 里本就由 `databaseId` 唯一区分，`databaseId == null`
+ * 即「默认版」，足够精确定位（同 id 同 databaseId 的非法配置按文档序首条处理）。
+ */
+data class XmlStatementAnchor(val id: String?, val databaseId: String?)
 
 /** mapper 文件解析结果（语句清单 + 解析期错误）。 */
 data class XmlMapperModel(
@@ -81,6 +100,7 @@ class XmlMapperParser {
                     node = XmlScriptBuilder().parse(element),
                     parameterType = element.getAttribute("parameterType").ifEmpty { null },
                     rawText = element.textContent,
+                    databaseId = element.getAttribute("databaseId").ifEmpty { null },
                 )
             }
         return XmlMapperModel(namespace, statements, errors)
