@@ -1059,15 +1059,8 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     } else {
         JBUI.CurrentTheme.Label.foreground()
     }
-    // T-M25.3：错误复制按钮随警示可见。
-    // D309：可见面扩到「渲染/解析警示 + 性能建议」两类——性能建议此前只有渲染没有出口
-    // （用户视角：屏幕上明明有一条 ⚠ 却拿不走）。判据抽成 [hasCopyableMessage]，与 copyError()
-    // 的复制内容同源；metaPerfSegments 在上面（buildPerfSegments 处）已按本轮 result 赋值，
-    // 故此处读到的不是上一轮的残留。
-    // D320：可见性之外**文案也随内容走**（错误→「复制错误信息」/ 只有诊断→「复制诊断信息」），
-    // 故一律走单一入口 [applyCopyButtonState]——文案、显隐、复制内容同出 [copyMessageKind]，
-    // 不再分别直写 isVisible 与 text。
-    applyCopyButtonState()
+    // T-M25.3：错误复制按钮的刷新放在横幅同步**之后**（见函数末尾）——D321 起横幅本身也是
+    // 分档来源（[copyMessageKind] 读 [errorTierBanner]），先刷按钮就会用上一帧的横幅状态定档。
     // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
     // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
     if (currentWarning != null) {
@@ -1123,6 +1116,13 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     } else {
         degradationBanner.clear(DegradationBanner.Kind.DOLLAR_INJECT)
     }
+    // T-M25.3 / D309 / D320 / D321：错误复制按钮随「屏幕上此刻的信息」可见——横幅同步完成后
+    // 才能定档，故这一处必须留在本函数**末尾**（全部横幅 show/clear 之后）。
+    // D309：可见面含性能建议（此前性能建议只有渲染没有出口——用户视角：屏幕上明明有一条 ⚠ 却拿不走）。
+    // D320：可见性之外**文案也随内容走**（错误→「复制错误信息」/ 只有诊断→「复制诊断信息」）。
+    // D321：只有横幅、没有警示槽时同样归错误档。
+    // 三者同出单一入口 [applyCopyButtonState]（→ [copyMessageKind]），文案、显隐、复制内容不各说各话。
+    applyCopyButtonState()
     // F3：复制错误按钮显隐改变工具栏理想宽，预算随显隐重算（lastMetaBudget 复位后应用）
     lastMetaBudget = -1
     applyMetaTruncation()
@@ -1278,7 +1278,10 @@ internal fun SqlPreviewPanel.copyError(): Boolean {
     // 旧实现在两者并存时把警示与 perf 段一起拼进剪贴板，与「文案写着错误信息」不符：用户
     // 复制一条报错去贴 issue，却连带粘上几句与报错无关的性能建议。
     val text = when (copyMessageKind()) {
-        CopyMessageKind.ERROR -> currentWarning.orEmpty()
+        // D321：错误档按「警示槽 > 横幅 > 诊断建议」取**唯一**来源（文案与内容同源，不拼接）。
+        // [errorCopySource] 在 ERROR 档下必然非 null（分档判据即「两个来源任一在场」），
+        // 兜底 `?: return false` 只为不把空串写进剪贴板。
+        CopyMessageKind.ERROR -> errorCopySource() ?: return false
         CopyMessageKind.DIAGNOSTICS -> metaPerfSegments.joinToString("\n") { it.text }
         CopyMessageKind.NONE -> return false
     }
@@ -1287,19 +1290,54 @@ internal fun SqlPreviewPanel.copyError(): Boolean {
 }
 
 /**
+ * D321：错误档的**唯一**复制来源——警示槽 [SqlPreviewPanel.currentWarning] 优先，其次才是
+ * 面板内嵌横幅里属于错误类的那一条（[errorTierBanner]）。
+ *
+ * 顺序即「屏幕上哪条更权威」：警示槽是同一轮 [SqlPreviewPanel.updateMeta] 里驱动横幅的源文本
+ * （横幅只是它在单行里被套了前缀/计数的呈现），所以警示槽在场时复制原文，不复制横幅的呈现文案。
+ */
+private fun SqlPreviewPanel.errorCopySource(): String? =
+    currentWarning ?: errorTierBanner()?.second
+
+/**
+ * D321：横幅里**算「错误信息」**的那一条（null = 没有，或只有不属于错误档的提示）。
+ *
+ * - 计入 [DegradationBanner.Kind.DEGRADED] / [DegradationBanner.Kind.WRITE_RISK] /
+ *   [DegradationBanner.Kind.RENDER_WARNING]：三者都在讲「产物本身有问题」（没完整还原、全表写、
+ *   渲染失败），屏幕上是一条 ⚠/降级横幅，用户要拿走的就是它；
+ * - **不计入** [DegradationBanner.Kind.DOLLAR_INJECT]：`${}` 直替是措辞中性的可关闭信息提示
+ *   （✕ 可关、橙色信息档），把它套上「复制错误信息」等于把中性提示说成本插件出错。
+ *
+ * 用白名单而非「排除 DOLLAR_INJECT」：将来新增类别时默认**不**冒充错误信息，误报比漏报贵。
+ * 同档多条并存时取横幅**当前显示**的那一条（优先级已由 [DegradationBanner.priority] 定序，
+ * 这里不重排）：DEGRADED > WRITE_RISK/RENDER_WARNING（同档后写者占位）。
+ */
+internal fun SqlPreviewPanel.errorTierBanner(): Pair<DegradationBanner.Kind, String>? =
+    degradationBanner.visibleProblem()?.takeIf { (kind, _) ->
+        when (kind) {
+            DegradationBanner.Kind.DEGRADED,
+            DegradationBanner.Kind.WRITE_RISK,
+            DegradationBanner.Kind.RENDER_WARNING,
+            -> true
+            DegradationBanner.Kind.DOLLAR_INJECT -> false
+        }
+    }
+
+/**
  * D320：工具栏复制按钮的**产物类别**——文案、可见性、复制内容三者的唯一事实源。
  *
  * 分档依据是「屏幕上此刻哪一类信息在场」：
  *  - [CopyMessageKind.ERROR]：警示槽 [SqlPreviewPanel.currentWarning] 非空（渲染/解析错误、
- *    降级告警（DEGRADED 链）、执行报错、`${}`/空剪贴板等行内提示，以及信息级 note）——
+ *    降级告警（DEGRADED 链）、执行报错、`${}`/空剪贴板等行内提示，以及信息级 note），
+ *    **或**面板内嵌横幅里属于错误类的那一条（D321，见 [errorTierBanner]）——
  *    屏幕上是一条 ⚠（或 ℹ）横幅/红字，用户要拿走的就是它 → 文案「复制错误信息」；
- *  - [CopyMessageKind.DIAGNOSTICS]：警示槽为空、只有性能/诊断建议
+ *  - [CopyMessageKind.DIAGNOSTICS]：上述两类皆空、只有性能/诊断建议
  *    ([SqlPreviewPanel.metaPerfSegments]，屏幕上是独立的「⚠/ℹ 建议」行）→ 文案「复制诊断信息」；
- *  - [CopyMessageKind.NONE]：两者皆空 → 按钮隐藏、点击不复制。
+ *  - [CopyMessageKind.NONE]：三者皆空 → 按钮隐藏、点击不复制。
  *
- * 错误优先：两者并存时归 [CopyMessageKind.ERROR]（真降级/报错比优化建议更紧急，且按钮只有
+ * 错误优先：并存时归 [CopyMessageKind.ERROR]（真降级/报错比优化建议更紧急，且按钮只有
  * 一个文案位）。这也意味着「文案是错误信息」时复制内容里**不会**出现诊断段——文案与复制内容
- * 不允许各说各话。
+ * 不允许各说各话。错误档内部同样只取**一个**来源（警示槽 > 横幅），见 [copyError]。
  */
 internal enum class CopyMessageKind {
     NONE,
@@ -1321,6 +1359,10 @@ internal fun SqlPreviewPanel.hasCopyableMessage(): Boolean =
 /** D320：单一分档判据（可见性 / 文案 / 复制内容共用）。 */
 internal fun SqlPreviewPanel.copyMessageKind(): CopyMessageKind = when {
     currentWarning != null -> CopyMessageKind.ERROR
+    // D321：屏幕上只有横幅（警示槽为空）时也算错误档——降级/写风险/渲染警示横幅本身就是
+    // 「产物有问题」的呈现，此时按钮若无来源就整条隐藏，用户看着一条 ⚠ 却拿不走
+    // （D309 修过的同款半截缺口，只是那时漏了横幅这条信道）。DOLLAR_INJECT 不算，见 [errorTierBanner]。
+    errorTierBanner() != null -> CopyMessageKind.ERROR
     metaPerfSegments.isNotEmpty() -> CopyMessageKind.DIAGNOSTICS
     else -> CopyMessageKind.NONE
 }

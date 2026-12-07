@@ -749,6 +749,9 @@ internal fun SqlPreviewPanel.assemblePreviewEditor(
                 // 否则到点还会把过期横幅弹出来（瞬时超时场景的横幅一次都不该出现）
                 cancelDegradedGraceTimer()
                 degradationBanner.clear(DegradationBanner.Kind.DEGRADED)
+                // D321：降级横幅是复制按钮分档的来源之一——横幅收掉即重算命中档（L49：派生的呈现态
+                // 在每条改它的路径上重算），否则按钮会停在「复制错误信息」而屏幕已无横幅。
+                applyCopyButtonState()
                 // T-PrewarmLateRecover F1：主路径装配 → 当前文档不再属于降级态
                 degradedPreviewDocument = null
                 previewTempFile = vFile
@@ -917,6 +920,8 @@ internal fun SqlPreviewPanel.showDegradedBanner(reason: PreviewDegradationReason
         // 面板复用（clear → showResult）时上一轮的降级横幅可能还挂着：本轮是「待披露」态，
         // 先收掉旧横幅，宽限期内保持静默，到点再按超时型显示。
         degradationBanner.clear(DegradationBanner.Kind.DEGRADED)
+        // D321：横幅收掉 ⇒ 复制按钮分档跟着回退（宽限期内屏幕无横幅，按钮不该还写着「复制错误信息」）
+        applyCopyButtonState()
         degradedGraceReason = reason
         val timer = javax.swing.Timer(DEGRADED_GRACE_MS.toInt()) { flushDegradedGrace() }.apply { isRepeats = false }
         degradedGraceTimer = timer
@@ -939,6 +944,9 @@ internal fun SqlPreviewPanel.showDegradedBannerNow(reason: PreviewDegradationRea
     // 真实 GUI 表现仍待沙盒定位，故把「未生效时点重试」这条出路放在悬停提示里，不写进单行正文。
     val tooltip = text + "\n" + MpSqlVisualizerBundle.message("panel.banner.degradedHint")
     degradationBanner.show(DegradationBanner.Kind.DEGRADED, text, tooltip = tooltip)
+    // D321：横幅挂上即重算复制按钮——本路径（预热降级）不走 [updateMeta]，不在这里刷，
+    // 「屏幕上只有一条降级横幅」这一帧的按钮就永远是上一次 updateMeta 的结论（多半是隐藏）。
+    applyCopyButtonState()
 }
 
 /** 宽限期到点：停表并显示超时型横幅（幂等；测试后门与 Timer 动作共用）。 */
