@@ -1064,7 +1064,10 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
     // （用户视角：屏幕上明明有一条 ⚠ 却拿不走）。判据抽成 [hasCopyableMessage]，与 copyError()
     // 的复制内容同源；metaPerfSegments 在上面（buildPerfSegments 处）已按本轮 result 赋值，
     // 故此处读到的不是上一轮的残留。
-    errorCopyButton?.isVisible = hasCopyableMessage()
+    // D320：可见性之外**文案也随内容走**（错误→「复制错误信息」/ 只有诊断→「复制诊断信息」），
+    // 故一律走单一入口 [applyCopyButtonState]——文案、显隐、复制内容同出 [copyMessageKind]，
+    // 不再分别直写 isVisible 与 text。
+    applyCopyButtonState()
     // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
     // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
     if (currentWarning != null) {
@@ -1263,19 +1266,49 @@ internal fun SqlPreviewPanel.localizeWarning(warning: PerfWarning): String {
  * 边界，也与 warning 内部的既有分隔语言一致（日志链「执行报错 + 参数未还原」本身就是 "\n" 拼接）。
  * 顺序：警示在前（真降级/报错更紧急），性能建议按 perf 行原顺序随后。
  * 无警示也无性能建议时返回 false（不闪对号、不动剪贴板）。
+ *
+ * D320 修订：上面这段「警示在前、性能建议随后」的拼接只适用于**只有诊断建议**时多段之间的
+ * 分隔与顺序；两类**并存**时不再拼接——错误优先，只复制警示（见 [copyMessageKind] 与函数体）。
  */
 
 internal fun SqlPreviewPanel.copyError(): Boolean {
-    val lines = ArrayList<String>(1 + metaPerfSegments.size)
-    currentWarning?.let { lines += it }
-    metaPerfSegments.forEach { lines += it.text }
-    if (lines.isEmpty()) return false
-    UiTextClipboard.copy(lines.joinToString("\n"))
+    // D320（2026-12-07，用户原话「应该根据内容动态显示的，例如有错误信息和诊断信息，
+    // 那就是错误信息优先」）：复制内容按 [copyMessageKind] 分档，与按钮文案/可见性同一判据——
+    // 有警示槽内容时**只**复制警示（错误优先，不掺诊断）；只有诊断建议时复制诊断原文。
+    // 旧实现在两者并存时把警示与 perf 段一起拼进剪贴板，与「文案写着错误信息」不符：用户
+    // 复制一条报错去贴 issue，却连带粘上几句与报错无关的性能建议。
+    val text = when (copyMessageKind()) {
+        CopyMessageKind.ERROR -> currentWarning.orEmpty()
+        CopyMessageKind.DIAGNOSTICS -> metaPerfSegments.joinToString("\n") { it.text }
+        CopyMessageKind.NONE -> return false
+    }
+    UiTextClipboard.copy(text)
     return true
 }
 
 /**
- * D309：可复制面判据——渲染/解析警示（[currentWarning]）或性能建议（[metaPerfSegments]）任一在场。
+ * D320：工具栏复制按钮的**产物类别**——文案、可见性、复制内容三者的唯一事实源。
+ *
+ * 分档依据是「屏幕上此刻哪一类信息在场」：
+ *  - [CopyMessageKind.ERROR]：警示槽 [SqlPreviewPanel.currentWarning] 非空（渲染/解析错误、
+ *    降级告警（DEGRADED 链）、执行报错、`${}`/空剪贴板等行内提示，以及信息级 note）——
+ *    屏幕上是一条 ⚠（或 ℹ）横幅/红字，用户要拿走的就是它 → 文案「复制错误信息」；
+ *  - [CopyMessageKind.DIAGNOSTICS]：警示槽为空、只有性能/诊断建议
+ *    ([SqlPreviewPanel.metaPerfSegments]，屏幕上是独立的「⚠/ℹ 建议」行）→ 文案「复制诊断信息」；
+ *  - [CopyMessageKind.NONE]：两者皆空 → 按钮隐藏、点击不复制。
+ *
+ * 错误优先：两者并存时归 [CopyMessageKind.ERROR]（真降级/报错比优化建议更紧急，且按钮只有
+ * 一个文案位）。这也意味着「文案是错误信息」时复制内容里**不会**出现诊断段——文案与复制内容
+ * 不允许各说各话。
+ */
+internal enum class CopyMessageKind {
+    NONE,
+    ERROR,
+    DIAGNOSTICS,
+}
+
+/**
+ * D309/D320：可复制面判据——渲染/解析警示（[currentWarning]）或性能建议（[metaPerfSegments]）任一在场。
  *
  * 抽成单一函数是为了让**可见性**与 [copyError] 的**复制内容**同源：只放宽可见性而不改复制内容，
  * 就会出现「按钮出现、点了复制出 null」的半截修法（用户点了等于没反应）。
@@ -1283,4 +1316,34 @@ internal fun SqlPreviewPanel.copyError(): Boolean {
  */
 
 internal fun SqlPreviewPanel.hasCopyableMessage(): Boolean =
-    currentWarning != null || metaPerfSegments.isNotEmpty()
+    copyMessageKind() != CopyMessageKind.NONE
+
+/** D320：单一分档判据（可见性 / 文案 / 复制内容共用）。 */
+internal fun SqlPreviewPanel.copyMessageKind(): CopyMessageKind = when {
+    currentWarning != null -> CopyMessageKind.ERROR
+    metaPerfSegments.isNotEmpty() -> CopyMessageKind.DIAGNOSTICS
+    else -> CopyMessageKind.NONE
+}
+
+/**
+ * D320：分档 → 按钮文案。文案只随类别变，不随条数/严重度变（[CopyMessageKind.NONE] 时按钮
+ * 隐藏，给「错误信息」作锚点文案，下次可见时由 [applyCopyButtonState] 立即改正）。
+ */
+internal fun copyButtonLabel(kind: CopyMessageKind): String = when (kind) {
+    CopyMessageKind.DIAGNOSTICS -> MpSqlVisualizerBundle.message("panel.copyDiagnostics")
+    CopyMessageKind.ERROR, CopyMessageKind.NONE -> MpSqlVisualizerBundle.message("panel.copyError")
+}
+
+/**
+ * D320：按钮「文案 + 可见性」的唯一刷新入口——两者出自同一个 [copyMessageKind]，结构上排除
+ * 「文案写错误信息、点的却是诊断」或「按钮现、复制空」这类不同源漂移。
+ *
+ * 每个改动了警示槽或 perf 段的路径都必须走这里（[updateMeta]、[showEmptyClipboardHint]）；
+ * [clear] 是唯一例外，理由见该处注释（此刻两槽不同步，直写 false 才是终态正确写法）。
+ */
+internal fun SqlPreviewPanel.applyCopyButtonState() {
+    val button = errorCopyButton ?: return
+    val kind = copyMessageKind()
+    button.isVisible = kind != CopyMessageKind.NONE
+    button.text = copyButtonLabel(kind)
+}

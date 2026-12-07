@@ -22,6 +22,9 @@ import javax.swing.JComponent
  *
  * 本对话框给出确定入口：整段文本、可全选复制、可滚动（超长警告不截断）。
  * 「复制错误信息」按钮仍是快捷路径（复制同一份 `currentWarning`），两者内容一致。
+ *
+ * D320 注：该按钮文案随内容走——只有性能/诊断建议（警示槽为空）时它显示「复制诊断信息」并
+ * 复制 perf 段原文，本对话框（警示全文）此时无入口、也不可见，故上面的「内容一致」不受影响。
  */
 class WarningDetailDialog(
     project: Project?,
