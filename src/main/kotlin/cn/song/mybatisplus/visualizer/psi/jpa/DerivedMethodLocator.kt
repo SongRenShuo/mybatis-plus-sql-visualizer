@@ -111,6 +111,10 @@ object DerivedMethodLocator {
         if (method.hasModifierProperty("static")) return false
 
         val methodName = method.name
+        // T-MSW：Map 参数封装的方法名（findAllByParams / updateByParams …）与 PartTree 的
+        // `findAll…By…` 形态撞名，但它们是调用点锚点、由 MapParamsQueryLocator 承载；
+        // 不排除会让接口声明行被派生查询分支标锚（MapParamsGutterTest 已固化）。
+        if (MapParamsQueryLocator.isMapParamsMethodName(methodName)) return false
         // 方法名必须包含 By 关键字（PartTree 分隔符）
         if (!methodName.contains("By")) {
             // T-J3：无 By 形态放行（findAll/count 等），但强制宿主为 Repository 接口——

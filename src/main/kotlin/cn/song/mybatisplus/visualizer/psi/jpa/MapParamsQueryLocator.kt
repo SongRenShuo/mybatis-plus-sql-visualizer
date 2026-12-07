@@ -151,6 +151,15 @@ object MapParamsQueryLocator {
     fun isAnchor(element: PsiElement): Boolean = locate(element) != null
 
     /**
+     * 方法名是否为 Map 参数封装的锚点名（纯 O(1) 集合判定，零 resolve）。
+     *
+     * `findAllByParams` / `updateByParams` 这类名字同时满足 PartTree 的 `findAll…By…` 形态，
+     * 但语义是「Map 后缀算子」而不是派生查询；派生判定必须先用本函数排除，否则接口声明行
+     * 会被派生查询分支标锚（T-MSW 真机用例 `MapParamsGutterTest` 已固化该边界）。
+     */
+    fun isMapParamsMethodName(name: String?): Boolean = name != null && METHOD_KINDS.containsKey(name)
+
+    /**
      * 从单个方法调用构建模型。
      *
      * @param call 目标调用表达式

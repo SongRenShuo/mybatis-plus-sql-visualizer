@@ -166,7 +166,9 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
      * 名字放行后仍要过 [MapParamsQueryLocator.isAnchor]（实参 Map 解析 + 后缀合法性）才算锚点。
      */
     private fun isMapParamsAnchorName(name: String?): Boolean {
-        if (name == null) return false
+        // T-MSW：名字必须在 Map 参数封装的锚点名单内（与 locator 同源），
+        // 不能只做「不在 executor/crud 名单」的反向放行——否则任意方法名都会进入下一层 resolve。
+        if (!MapParamsQueryLocator.isMapParamsMethodName(name)) return false
         if (isExecutorAnchorMethodName(name)) return false
         return name !in JpaCrudOperationConverter.crudAnchorMethodNames
     }
