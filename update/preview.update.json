@@ -1,6 +1,6 @@
 {
-  "version": "2026.12.7",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.7/mybatis-plus-sql-visualizer-2026.12.7.zip",
+  "version": "2026.12.7-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.7-beta.1/mybatis-plus-sql-visualizer-2026.12.7-beta.1.zip",
   "changeNotes": "Kotlin 工程里自定义 DAO 的 HQL 调用行也能直接预览了, 走与 Java 侧同一套渲染管道\n实体名有多个同名候选时, 通知里能一键改用完整类名, 写了完整类名就不再被模块依赖关系挡住\n修好 Kotlin 预览图标在真机上不显示的问题, 此前扩展点语言 ID 大小写写错, 图标从未被平台调用\nKotlin 文件里按快捷键或右键也能预览自定义 DAO 的 HQL 了, 此前光标入口只认 Java 调用\n修好 Kotlin 预览图标点了只弹「未找到 SQL 源」的问题, 根因是取 SQL 的入口传错了对象, 此前两版修的方向都不对\n多行警示横幅现在把共 N 条放在最前面, 首条过长截断加省略号, 悬停逐条看全文, 此前计数拼在首条尾部被挤到看不见\n与当前模块无依赖关系的同名实体不再被当成候选, 查不到实体时仍会列出候选并给出一键改用完整类名的入口\n增强捕获的默认端口被别的进程占用时, 不再直接放弃监听, 会自动顺延到附近的空闲端口",
   "publishDate": "2026-12-07",
   "sinceBuild": "243"
