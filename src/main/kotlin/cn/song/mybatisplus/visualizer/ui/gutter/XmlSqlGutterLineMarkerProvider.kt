@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.ui.gutter
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.ui.MbgExampleCallResolver
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
+import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.XmlPreviewService
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
 import cn.song.mybatisplus.visualizer.ui.XmlSqlCompletionContextResolver
@@ -112,11 +113,81 @@ class XmlSqlGutterLineMarkerProvider : LineMarkerProvider {
                 val entity = src?.main?.let { m ->
                     SqlCompletionContext(m.tableName, m.columns, m.tableAlias, m.columnComments, m.tableComment, src.candidates)
                 }
-                XmlPreviewService.preview(file.text, tag.getAttributeValue("id"), project, entity, sourceContext = context)
+                XmlPreviewService.preview(
+                    file.text,
+                    tag.getAttributeValue("id"),
+                    project,
+                    entity,
+                    sourceContext = context,
+                    // A5 任务 B：传**这个 tag 的锚点**（id + databaseId）——只传 id 时预览链会按 id 取
+                    // 文档序首条，同 id 的 `[mysql]` 变体永远渲染成默认版正文（真缺陷根因）。
+                    statementAnchor = statementAnchorOf(tag),
+                )
             }) { result ->
                 SqlPreviewService.showResult(project, result, sourceLocation = sourceLocation, sourceContext = contextRef.get())
             }
         }
+
+        /**
+         * A5 任务 B：mapper 语句 tag → 纯文本链的锚点（`id` + `databaseId`，空属性归一为 null）。
+         * 有 PSI 依赖，故不入 `xml` 纯文本包（[cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor] 只存数据）。
+         */
+        internal fun statementAnchorOf(tag: XmlTag): cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor =
+            cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor(
+                tag.getAttributeValue("id"),
+                tag.getAttributeValue("databaseId")?.takeIf { it.isNotBlank() },
+            )
+
+        /**
+         * A5 任务 C：候选分发（与 `ConvertToSqlAction.tryMapperXmlMethodFallback` 同款，两侧共用本函数）——
+         * 0 → false（调用方自决：「未找到」提示 or 继续回落）；1 → 直出预览 + true；
+         * 多 → 弹 [SqlSelectionDialog]（行文案见 [xmlStatementSelectionRows]），选中后预览 + true。
+         *
+         * **必须在 EDT 调用**（弹窗）；候选解析由调用方在 ReadAction / 后台线程里完成
+         * （与 `ConvertToSqlAction.mapperXmlTagsFor` 同款，L110 红线：EDT 不查索引）。
+         */
+        internal fun previewStatementTags(project: Project, tags: List<XmlTag>, sourceLocation: String?): Boolean {
+            when (candidateDispatch(tags)) {
+                StatementCandidateDispatch.NONE -> return false
+                StatementCandidateDispatch.SINGLE -> previewStatementTag(project, sourceLocation) { tagAndFile(tags[0]) }
+                StatementCandidateDispatch.MULTIPLE -> {
+                    val rows = xmlStatementSelectionRows(tags)
+                    SqlSelectionDialog(project, tags, rows) { selected ->
+                        previewStatementTag(project, sourceLocation) { tagAndFile(selected) }
+                    }.show()
+                }
+            }
+            return true
+        }
+
+        /** 候选数 → 分发档（拆成纯函数供单测断言「多 → 选择器 / 1 → 直出」；弹窗本身不便在测试里 show）。 */
+        internal fun candidateDispatch(tags: List<XmlTag>): StatementCandidateDispatch = when {
+            tags.isEmpty() -> StatementCandidateDispatch.NONE
+            tags.size == 1 -> StatementCandidateDispatch.SINGLE
+            else -> StatementCandidateDispatch.MULTIPLE
+        }
+
+        /**
+         * 候选行文案（A5 任务 C 抽公共：gutter 方法行与 `ConvertToSqlAction` 兜底**逐字一致**，
+         * 摘要形如 `select [mysql]（XML 第 12 行）`，详情为该语句正文）。
+         */
+        internal fun xmlStatementSelectionRows(tags: List<XmlTag>): List<SqlSelectionDialog.Row> = tags.map { tag ->
+            val databaseId = tag.getAttributeValue("databaseId")
+            val line = tag.containingFile.viewProvider.document
+                ?.getLineNumber(tag.textRange.startOffset)?.plus(1) ?: 0
+            SqlSelectionDialog.Row.of(
+                buildString {
+                    append(tag.name)
+                    if (!databaseId.isNullOrBlank()) append(" [").append(databaseId).append(']')
+                    append("（XML 第 ").append(line).append(" 行）")
+                },
+                tag.text,
+            )
+        }
+
+        /** tag → (文件, tag)：解析闭包只认 mapper 文件里的 tag，其余形态按「未找到」处理。 */
+        private fun tagAndFile(tag: XmlTag): Pair<XmlFile, XmlTag>? =
+            (tag.containingFile as? XmlFile)?.let { file -> file to tag }
 
         /**
          * M11 预取入口：只对 MBG Example 形态（`parameterType` 以 `Example` 结尾）的语句触发，
@@ -237,3 +308,11 @@ class XmlSqlGutterLineMarkerProvider : LineMarkerProvider {
                 .sortedBy { it.textRange.startOffset }
     }
 }
+
+/**
+ * A5 任务 C：同名语句候选的分发档（0 未找到 / 1 直出 / 多 弹选择器）。
+ *
+ * 从 [XmlSqlGutterLineMarkerProvider.previewStatementTags] 里拆出来只为可测：真实弹窗在单测里
+ * `show()` 会阻塞，行为面只能断言「多候选会走选择器分支」+ 行数/行文案，再配合源码守卫钉住分支。
+ */
+internal enum class StatementCandidateDispatch { NONE, SINGLE, MULTIPLE }

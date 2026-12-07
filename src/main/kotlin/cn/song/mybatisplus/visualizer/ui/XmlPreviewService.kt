@@ -22,6 +22,8 @@ import cn.song.mybatisplus.visualizer.xml.XmlParseException
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewProfile
 import cn.song.mybatisplus.visualizer.xml.XmlScriptException
+import cn.song.mybatisplus.visualizer.xml.XmlStatement
+import cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
@@ -38,7 +40,8 @@ import com.intellij.psi.xml.XmlTag
  * 纯函数（fileText 输入，无 PSI 依赖），gutter / Action 负责取文件文本与定位语句 id；
  * 弹窗与面板完全复用 [SqlPreviewService.showResult] 链路。
  *
- * - [statementId] 为 null 或未命中 → 取文件首个语句（多语句候选选择后续迭代）；
+ * - [statementId] 为 null 或未命中 → 取文件首个语句；同 id 多方言变体由 [XmlStatementAnchor]
+ *   精确锚定（「选中哪个 tag 就渲染哪个 tag」，见 [selectStatement]）；
  * - 解析失败（非 mapper / 非良构 / 未知标签）→ 返回带 warning 的空结果（面板红色提示，不抛异常）；
  * - 渲染期错误（foreach collection 为 null、未解析变量等）合并进 warning；
  * - 参数对照表复用 [ParameterReplacer.buildParamTable]（`#{}` 属性名清单，顺序对应 `?`）；
@@ -87,6 +90,14 @@ object XmlPreviewService {
         project: Project? = null,
         entityContext: SqlCompletionContext? = null,
         sourceContext: PreviewSourceContext? = null,
+        /**
+         * T-PreviewDatabaseIdAnchored（A5 任务 B）：用户**选中的**语句锚点（id + databaseId）。
+         *
+         * 传入时优先按锚点精确命中（`id` 与 `databaseId` 一并比对，`databaseId == null` 即默认版），
+         * 命中不到再退回既有「按 [statementId] 取首条」——旧调用方不传，行为逐字节不变。
+         * 缺此参数时同 `id` 的多方言变体永远渲染文档序第一条（默认版），是 A5 定性缺陷的根因。
+         */
+        statementAnchor: XmlStatementAnchor? = null,
     ): PreviewResult {
         // R12 T-PaginationSim：解析产物三元组（namespace/语句 id/语句类型）透出 try 块——分页模拟后处理用
         var parsedRef: Triple<String?, String, XmlStatementKind>? = null
@@ -100,7 +111,7 @@ object XmlPreviewService {
             val perfStart = System.currentTimeMillis()
             val crossNamespace = XmlCrossNsFragmentResolver.resolve(fileText, project)
             val parsed = XmlMapperParser().parse(fileText, crossNamespace)
-            val statement = parsed.statements.firstOrNull { it.id == statementId } ?: parsed.statements.firstOrNull()
+            val statement = selectStatement(parsed.statements, statementId, statementAnchor)
                 ?: return emptyResult("未找到可预览的 SQL 语句（mapper 中无 select/insert/update/delete）。")
             parsedRef = Triple(parsed.namespace, statement.id, statement.kind)
             val warnings = mutableListOf<String>()
@@ -192,7 +203,11 @@ object XmlPreviewService {
         m2AwaitKey?.let { key ->
             return finalResult.copy(
                 m2AwaitKey = key,
-                retryWhenIndexReady = { preview(fileText, statementId, project, entityContext, sourceContext) },
+                // A5 任务 B：重算必须带上同一个锚点，否则「索引落地后刷新」会把用户选中的方言变体
+                // 悄悄换回文档序第一条（默认版）——重算口径与首算一致。
+                retryWhenIndexReady = {
+                    preview(fileText, statementId, project, entityContext, sourceContext, statementAnchor)
+                },
             )
         }
         // T-PreviewOpenPerfM2 M9：索引未就绪时跳过过 M2 —— 挂「就绪后重算一次」的闭包，
@@ -200,11 +215,39 @@ object XmlPreviewService {
         //（冷态秒出骨架 + 索引就绪后自动补齐真实 Criterion，无需用户手动刷新）。
         return if (m2Skipped) {
             finalResult.copy(
-                retryWhenIndexReady = { preview(fileText, statementId, project, entityContext, sourceContext) },
+                // A5 任务 B：同为重算口径——锚点随闭包一起带下去（见上一条注释）。
+                retryWhenIndexReady = {
+                    preview(fileText, statementId, project, entityContext, sourceContext, statementAnchor)
+                },
             )
         } else {
             finalResult
         }
+    }
+
+    /**
+     * T-PreviewDatabaseIdAnchored（A5 任务 B）：从解析结果里取出要渲染的语句。
+     *
+     * 取值顺序（新增锚点只**插队**，不改变旧语义）：
+     *  1. [anchor] 精确命中：`id` 与 `databaseId` 同时相等（`databaseId == null` 即默认版）——
+     *     「选中哪个 tag 就渲染哪个 tag」；同 id 同 databaseId 的非法配置按文档序首条；
+     *  2. 退回既有规则：按 [statementId] 取首条；
+     *  3. 再退回文件首条语句（[statementId] 为 null / 未命中的历史行为）；
+     *  4. 一条语句都没有 → null（调用方给「mapper 中无语句」提示）。
+     *
+     * 锚点命中失败（例如文件被外部改成只有变体）走 2/3，绝不返回空结果——旧调用方的容错不变。
+     */
+    internal fun selectStatement(
+        statements: List<XmlStatement>,
+        statementId: String?,
+        anchor: XmlStatementAnchor? = null,
+    ): XmlStatement? {
+        val exact = anchor?.let { wanted ->
+            statements.firstOrNull { it.id == wanted.id && it.databaseId == wanted.databaseId }
+        }
+        return exact
+            ?: statements.firstOrNull { it.id == statementId }
+            ?: statements.firstOrNull()
     }
 
     /**
