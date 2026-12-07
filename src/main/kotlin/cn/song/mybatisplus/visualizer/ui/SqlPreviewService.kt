@@ -38,6 +38,8 @@ import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaCrudOperationConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer
 import cn.song.mybatisplus.visualizer.converter.jpa.JpqlConverter
+import cn.song.mybatisplus.visualizer.converter.jpa.MapParamsConverter
+import cn.song.mybatisplus.visualizer.converter.jpa.MapParamsWriteConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.PartTreeParser
 import cn.song.mybatisplus.visualizer.converter.jpa.QueryByExampleConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.SpecificationQueryConverter
@@ -73,6 +75,8 @@ import cn.song.mybatisplus.visualizer.psi.jpa.HbmXmlEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.HbmXmlMapping
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.JpqlQueryLocator
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsKind
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.NamedQueryLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
@@ -644,6 +648,15 @@ class SqlPreviewService(internal val project: Project) {
         // 名单内，后置会被渲染成「无 WHERE 全表 SELECT」（JpaCrudOperationConverter KDoc 建议的扩面方式：
         // 在 SqlPreviewService 侧新增前置分支，不改 Wave2 交付文件）
         if (batchCall != null) {
+            // T-MSW：Map 参数后缀查询前置派发（`findAllByParams(params)` / `findAll(map)` /
+            // `deleteByParams(map)` / `updateByParams(map)`）。
+            // **必须在 spec/QBE 与 JPA CRUD 家族判定之前**：`findAll` 同在
+            // [JpaCrudOperationConverter.crudAnchorMethodNames] 内，后置会被渲染成「无 WHERE 全表
+            // SELECT」——把 Map 里的过滤条件静默丢掉（与 `findAll(spec)` 被渲染成全表 SELECT 是同一
+            // 类错源，见该转换器 KDoc 建议的扩面方式「在 SqlPreviewService 侧新增前置分支」）。
+            // 门控（方法名名单 + 实参能否解析出 Map 后缀）全在 locator 内，非 Map 锚点返回 null
+            // ⇒ 普通 CRUD / MP 批量调用行为逐字不变。
+            previewMapParams(batchCall)?.let { return it }
             val specPreview = SpecificationQueryConverter.convert(batchCall, resolveVariables)
             if (specPreview != null) {
                 val result = PreviewResult(
@@ -1116,6 +1129,118 @@ class SqlPreviewService(internal val project: Project) {
         val allParamNames = paramNames + (pageSort?.extraParamNames ?: emptyList())
         return buildJpaPreviewResult(statement, enhancedSql, tableName, allParamNames, hostMethod,
             dialectOverride = dialect, dialectDecision = decision)
+    }
+
+    /**
+     * T-MSW：Map 参数后缀查询预览（`findAllByParams(map)` / `findAll(map)` / `deleteByParams(map)` /
+     * `updateByParams(map)` 等——后缀算子族见
+     * [cn.song.mybatisplus.visualizer.psi.jpa.MapSuffixOperator]）。
+     *
+     * 结果构造口径与 [previewCriteriaQuery] / [previewDerivedQuery] 同源：方言决策走
+     * [jpaSourceDecision]（源是持有该调用的 Java 文件，不能把生成的 SQL 伪装成 SqlFile），
+     * 参数名取宿主方法参数（过滤 Pageable/Sort/Limit），出口统一走 [buildJpaPreviewResult]。
+     * **刻意不做** [applyJpaMethodEnhancements] 的方法级增强：分页/排序/方言语义已由 B/C 车道
+     * 的转换器落在语句模型里，再叠一层 Pageable/Sort 文本后处理会出现「双子句」。
+     *
+     * 警示通道（`conversion.warnings` 的去处，本文件内唯一决定点）：
+     * [buildJpaPreviewResult] 没有 warnings 入参，它内部取的是 [buildJpaWarning]（只含
+     * UPDATE/DELETE 的 BlockAttack），**不走** [buildWarning] 那条读 [SqlStatement.unknownMethods]
+     * 的水管——把 warnings 塞进 `unknownMethods` 既语义不符（那里是「未识别的链方法名」），
+     * JPA 出口也根本没人读。故此处复用既有合并器 [mergeWarning] 把 warnings 并进
+     * [PreviewResult.warning]（面板 ⚠ 横幅），同时并入 [PreviewResult.degradations] 惰性清单，
+     * 不另造第二套警示通道。
+     *
+     * 供 gutter 图标点击、`ConvertToSqlAction` 与 [preview] 的 Map 前置分支调用。
+     * 非 Map 参数锚点返回 null（交回派生查询 / JPQL / Criteria 既有链）。
+     */
+    fun previewMapParams(anchor: PsiElement): PreviewResult? {
+        // 1. 定位：方法名门控 + 实参 Map 字面量后缀门控全在 locator 内（非 Map 参数锚点 → null）
+        val model = MapParamsQueryLocator.locate(anchor) ?: return null
+        // 2. 实体类 → TableInfo（@Table/@Column；解析不到不猜——顶层没有实体就无从出 SQL）
+        val table = model.entityClass?.let { JpaEntityResolver().resolve(it) }
+        // 3. 方言决策与来源证据（与 previewCriteriaQuery 同口径：锚点所在 Java 文件）
+        val decision = jpaSourceDecision(anchor)
+        val dialect = dialectOf(decision)
+        if (table == null) {
+            // 有转换模型但实体解析不出：只有「模型自己就宣告不可还原」时才给可见归因，
+            // 否则维持「非本锚点」语义（返回 null，交回既有链）。
+            return if (model.unresolved) {
+                mapParamsRefusal(listOfNotNull(model.unresolvedReason), null, dialect, decision)
+            } else {
+                null
+            }
+        }
+        // 4. 转换：写族（DELETE/UPDATE）走写转换器，读族（SELECT/COUNT/PAGE）走读转换器
+        val conversion = when (model.kind) {
+            MapParamsKind.DELETE, MapParamsKind.UPDATE -> MapParamsWriteConverter.convert(model, table, dialect)
+            MapParamsKind.SELECT, MapParamsKind.COUNT, MapParamsKind.PAGE -> MapParamsConverter.convert(model, table, dialect)
+        }
+        val statement = conversion.statement
+            ?: return mapParamsRefusal(
+                conversion.warnings.ifEmpty { listOfNotNull(model.unresolvedReason) },
+                table.tableName,
+                dialect,
+                decision,
+            )
+        // 5. 参数名：宿主方法参数（Pageable/Sort/Limit 本体不登记参数行，同 previewDerivedQuery 口径）
+        val hostMethod = PsiTreeUtil.getParentOfType(anchor, PsiMethod::class.java)
+        val paramNames = hostMethod?.parameterList?.parameters
+            ?.filterNot { param ->
+                val typeName = param.type.canonicalText.substringBefore('<')
+                JpaQueryEnhancer.isPageableType(typeName) ||
+                    JpaQueryEnhancer.isSortType(typeName) ||
+                    JpaQueryEnhancer.isLimitType(typeName)
+            }
+            ?.map { it.name }
+            .orEmpty()
+        // 6. 语句模型 → SQL（`?` 占位，与同族 JPA 链一致）→ 统一出口
+        val sql = SqlGenerator.generate(statement, compact = false, dialect = dialect)
+        val result = buildJpaPreviewResult(
+            statement,
+            sql,
+            table.tableName,
+            paramNames,
+            hostMethod,
+            dialectOverride = dialect,
+            dialectDecision = decision,
+        )
+        return if (conversion.warnings.isEmpty()) {
+            result
+        } else {
+            result.copy(
+                warning = mergeWarning(result.warning, conversion.warnings),
+                degradations = result.degradations + conversion.warnings,
+            )
+        }
+    }
+
+    /**
+     * T-MSW：Map 参数查询**转换不出语句**时的显式拒绝预览（空 SQL + 面板警示）。
+     *
+     * 口径同既有「宁可无预览，不可输出缺条件 SQL」族（Wrapper 链 REFUSE_CONDITIONLESS /
+     * WRAPPER_CHAIN_UNRESOLVED）：不返回 null——返回 null 会被入口当成「不是这个锚点」，
+     * 用户只看到「未找到可转换的 Wrapper」这种错源提示，真实原因（键/值静态不可解析、
+     * UPDATE 的 SET 段不可还原等）全部丢失。
+     */
+    private fun mapParamsRefusal(
+        reasons: List<String>,
+        tableName: String?,
+        dialect: Dialect,
+        decision: DialectDecisionEngine.Decision,
+    ): PreviewResult {
+        val detail = reasons.filter { it.isNotBlank() }.joinToString("；").ifBlank { "键/值静态不可解析" }
+        return PreviewResult(
+            sql = "",
+            compactSql = "",
+            unresolvedParams = emptyList(),
+            paramTable = null,
+            wrapperType = null,
+            tableName = tableName,
+            warning = "⚠ Map 参数查询无法静态还原：$detail。" +
+                "为避免输出**缺少条件/参数的错误 SQL**，此处不提供预览。",
+            renderedDialect = dialect,
+            dialectDecision = decision,
+        )
     }
 
     /**
