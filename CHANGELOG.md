@@ -12,7 +12,7 @@
 
 ### Changed
 
-- **同 id 方言变体（`databaseId`）选谁渲染谁（A5）**：`XmlStatement` 带出 `databaseId`，预览链按锚点 `id+databaseId` 精确定位语句；Mapper 方法行入口由 `firstOrNull()` 改为 0/1/多 分发，多候选弹 `SqlSelectionDialog`。
+- **方言变体（`databaseId`）按锚点渲染（A5）**：预览按 `id+databaseId` 定位语句；方法行入口改为 0/1/多 分发（`7d80fc0f9`）。
 - **agent 参数串跨侧守卫（T-AgentProtoGuard B1）**：写侧下发键须读侧全认得、无幽灵键，改名必红并点名；`port` 缺失时 agent 不再静默放弃（`4470d6fa5`、`1a5c1ff4e`）。
 
 ## [2026.12.5-beta.5] - 2026-12-05
