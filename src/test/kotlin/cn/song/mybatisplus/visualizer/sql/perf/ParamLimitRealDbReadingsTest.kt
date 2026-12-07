@@ -326,7 +326,7 @@ class ParamLimitRealDbReadingsTest {
         assertTrue(
             "真机读数（${r.passedN} 项通过）远高于插件阈值 $limit —— 插件偏保守，" +
                 "这是已知偏差而不是 bug 修复点",
-            r.passedN > limit,
+            r.passedN > limit!!,
         )
         assertNull("达梦上探到 ${r.passedN} 仍未取到失败点", r.failedN)
     }
@@ -343,7 +343,7 @@ class ParamLimitRealDbReadingsTest {
         val r = readingOf("KingBase（人大金仓）", "KingbaseES V8")
         assertTrue(
             "真机读数（${r.passedN} 项通过）远高于插件阈值 $limit —— 已知偏差",
-            r.passedN > limit,
+            r.passedN > limit!!,
         )
     }
 
