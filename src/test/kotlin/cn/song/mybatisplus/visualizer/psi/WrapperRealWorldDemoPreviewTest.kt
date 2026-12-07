@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.psi
 
 import cn.song.mybatisplus.visualizer.model.PreviewResult
+import cn.song.mybatisplus.visualizer.psi.jpa.allowSandboxPluginRoot
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import com.intellij.openapi.application.ApplicationManager
@@ -25,10 +26,19 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * D264 第二组语料（`WrapperRealWorldQueryService` 的 RQ1–RQ11）的**端到端**非 GUI 验证。
+ * D264 第二组语料的**端到端**非 GUI 验证，两个靶子：
+ *  - `WrapperRealWorldQueryService` → RQ1–RQ11（实例工具类 / 自查询 / 返回重赋值 / 内联实参 /
+ *    工厂内联 / 泛型形参 / 同名重载 / 变长参数 / 嵌套分组 / 调用点 lambda）；
+ *  - `WrapperToolClassQueryService` → RQ12–RQ14（工具类七形态里的 d / e / g：工厂返回 wrapper、
+ *    局部别名接形参、静态导入裸调）。
  *
  * <p>链路：demo 仓**真实源码树** → 真实 Java PSI（挂真实 JDK + demo pom 声明的依赖 jar）
  * → `WrapperLocator` 定位 → `SqlPreviewService.preview` → 断言 SQL 的 WHERE 子句与参数。</p>
+ *
+ * <p>为何 d / e / g 要单独补护栏：`20261207-0130-…-无人值守作业规格.md` §5.2.0 记的覆盖缺口——
+ * 真机 7/7 绿说明行为是对的，缺的只是这三形态 × demo 真实栈（四层自研 `CustomJoinWrapper` +
+ * `selectJoinList` MPJ join 消费）的自动化护栏；`WrapperToolClassReproTest` 覆盖形态但夹具是
+ * `LambdaQueryWrapper` + `selectList`，不是这条栈。</p>
  *
  * <p>与 `WrapperToolClassReproTest`（内联最小夹具）的分工：那边用假 MPJ/MP 类型隔离单个形态；
  * 这边加载真实语料，连 Lombok 实体、四层自研 wrapper、`@Component` 实例工具类一起过一遍，
@@ -61,6 +71,24 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     private var attachedJdk: Sdk? = null
 
     /**
+     * **构造函数期就放行沙箱根**，这是本格能否跑起来的关键。
+     *
+     * 时序实测（2026-12-07 冷沙箱首跑）：`HeavyPlatformTestCase.setUp()` 内的 `super.setUp()`
+     * 就把工程打开，平台的初始扫描 **`On project open`** 在 `setUp()` 返回**之前**已经起跑
+     * （日志：`Started scanning for indexing of testRQ5_… Reason: On project open`，
+     * 0.4 秒后 `Failed to execute task` + `VfsRootAccessNotAllowedError` 指向沙箱
+     * `plugins-test/…/mybatis-plus-sql-visualizer-…jar`，`Allowed roots:` 里没有沙箱）。
+     * 放行写在 `setUp()` 的 `super.setUp()` **之后**就晚了——扫描任务已判失败，索引永不 ready。
+     *
+     * 构造期（JUnit 实例化测试类）早于 `setUp()`，也早于工程创建，放行在这里才赶得上初始扫描。
+     * [allowSandboxPluginRoot] 幂等，`setUp()` 里再调一次只做兜底（平台未就绪时首次调用会被
+     * `runCatching` 吞掉且不置位）。
+     */
+    init {
+        allowSandboxPluginRoot()
+    }
+
+    /**
      * demo 仓根。候选按顺序取第一个存在的：
      *  1. 系统属性 `mpDemoProjectDir`（显式指定）
      *  2. `../mybatis-plus-sql-visualizer-demo`（主仓工作区）
@@ -85,6 +113,9 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        // 必须**早于任何索引等待**（本格 `prepareFixture()` 里也有一次等待）：放行晚于初始扫描，
+        // 扫描任务早已判失败，之后每次 `waitUntilIndexesAreReady` 都只能等到 `Indexing timeout`。
+        allowSandboxPluginRoot()
         PluginSettingsTestSupport.resetToFactoryDefaults()
         stagedRoot = Files.createTempDirectory("mpv-realworld-demo-").toFile()
         allowSandboxRootAccess()
@@ -93,13 +124,17 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     }
 
     /**
-     * 放行沙箱根（`VfsRootAccess` 白名单）。
+     * 放行沙箱根（`VfsRootAccess` 白名单）——本格自己的**补充**口径。
      *
      * 主仓里 `plugins-test` 恰好落在 VfsRootAccess 的默认放行面内，所以主仓跑得好好的；
      * **工作树**下平台扫描会抛 `VfsRootAccessNotAllowedError`（外部资源根指向
      * `…/.worktrees/<名>/.intellijPlatform/sandbox/…/plugins-test/…jar`），扫描任务被记为失败，
      * 索引永远不 ready —— 症状是 `waitUntilIndexesAreReady` **永久空转**（不是失败，是卡死）。
      * 2026-12-01 在工作树实测踩到，显式登记后不再依赖默认条目。
+     *
+     * 主放行由 [allowSandboxPluginRoot]（`psi/jpa/EmbeddedShellParentTest.kt` 同款实现）承担，
+     * 它按 `PathManager.getPluginsPath()` + `user.dir` 上溯两路取根；这里再按 `idea.config.path`
+     * 的父目录（= 沙箱 version 目录）补一条，覆盖 `user.dir` 口径漂移的情况。
      */
     private fun allowSandboxRootAccess() {
         val configPath = System.getProperty("idea.config.path") ?: return
@@ -327,17 +362,129 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
+    // RQ12 / RQ13 / RQ14：D264「工具类七形态」的 d / e / g，第二个服务类
+    // ------------------------------------------------------------------
+
+    /**
+     * RQ12 = 形态 d `viaHelperBuildsWrapper`（demo `WrapperToolClassQueryService:70`）。
+     *
+     * 栈与 RQ1~RQ11 同：四层自研 `CustomJoinWrapper` → `selectJoinList` → MPJ join 消费，
+     * 差别只在**构造来源**——wrapper 由工具类工厂 `WrapperFilters.buildQuery(schemeId)`
+     * 造好返回，调用方只做 `CustomJoinWrapper<T> wrapper = <工厂调用>`，本地链上没有任何条件。
+     *
+     * demo 语义（`WrapperFilters.buildQuery` 逐行）：`q.eq(shareSchemeId, schemeId)` +
+     * `q.isNotNull(deviceName)` → `WHERE t.share_scheme_id = ? AND t.device_name IS NOT NULL`。
+     *
+     * 负数护栏：`t.station_id` **本来就在 SELECT 列里**（demo 实体四个字段全展开），
+     * 所以只能对 **WHERE 段**断言「不含 station_id」。扫整条 SQL 会让这格永远假绿。
+     */
+    fun testRQ12_helperBuildsWrapper() {
+        if (!fixtureReady()) return
+        val result = assertWhere(
+            "viaHelperBuildsWrapper",
+            "WHERE t.share_scheme_id = ? AND t.device_name IS NOT NULL",
+            params = listOf("schemeId"),
+            owner = toolClassService(),
+        )
+        assertWhereExcludes(
+            result,
+            "station_id",
+            "形态 d 只该展开 buildQuery 的两条条件（eq + isNotNull(deviceName)）",
+        )
+    }
+
+    /**
+     * RQ13 = 形态 e `viaHelperLocalAlias`（demo `WrapperToolClassQueryService:81`）。
+     *
+     * 调用点自己 `eq(shareSchemeId)`，再把 wrapper 交给 `WrapperFilters.applyViaAlias`——
+     * 工具类内部先 `CustomJoinWrapper<T> target = wrapper`（**局部别名接住形参**），
+     * 再在别名 `target` 上 `ne(stationId, 0)`。即插件必须把「别名 resolve 回形参」这层看穿，
+     * 否则别名上的 `ne` 整条丢失（demo 注释记的正是这个失败形态）。
+     *
+     * 期望：`WHERE t.share_scheme_id = ? AND t.station_id <> 0`。
+     *
+     * 负数护栏：WHERE 段不含 `device_name`（本形态不碰 deviceName；`t.device_name` 只在 SELECT 列里）。
+     */
+    fun testRQ13_helperLocalAlias() {
+        if (!fixtureReady()) return
+        val result = assertWhere(
+            "viaHelperLocalAlias",
+            "WHERE t.share_scheme_id = ? AND t.station_id <> 0",
+            params = listOf("schemeId"),
+            owner = toolClassService(),
+        )
+        assertWhereExcludes(
+            result,
+            "device_name",
+            "形态 e 只该展开 applyViaAlias 的 ne(stationId, 0)（别名层不能多带条件）",
+        )
+    }
+
+    /**
+     * RQ14 = 形态 g `viaStaticImportHelper`（demo `WrapperToolClassQueryService:110`）。
+     *
+     * 与前两格的差别在**调用形态**：本类 `import static …WrapperFilters.applyActiveOnly;` 后
+     * **裸调**（无 qualifier），即 `applyActiveOnly(wrapper);` —— 这是 `expandHelperCalls`
+     * 依赖 `resolveMethod()` 的经典盲区（demo 注释：「静态导入形态待复核」）。
+     *
+     * 真实语义（demo `WrapperFilters.applyActiveOnly` 只有一行）：`wrapper.ne(stationId, 0)`，
+     * 故期望与形态 a 同形：`WHERE t.share_scheme_id = ? AND t.station_id <> 0`——两者展开后是
+     * 同一个 `ne(...)`，同形**符合预期**，不是「串读」。差别在护栏：本格确认裸调没有把
+     * `applyActiveOnly` 之外的条件也带进来（WHERE 段不含 `device_name`）。
+     */
+    fun testRQ14_staticImportHelper() {
+        if (!fixtureReady()) return
+        val result = assertWhere(
+            "viaStaticImportHelper",
+            "WHERE t.share_scheme_id = ? AND t.station_id <> 0",
+            params = listOf("schemeId"),
+            owner = toolClassService(),
+        )
+        assertWhereExcludes(
+            result,
+            "device_name",
+            "形态 g 只该展开 applyActiveOnly 的 ne(stationId, 0)（裸调不应带别的条件）",
+        )
+    }
+
+    // ------------------------------------------------------------------
     // 断言工具
     // ------------------------------------------------------------------
 
-    /** 预览 + 断言「表名 + FROM + WHERE 子句 + 参数名」，失败信息带完整 SQL。 */
-    private fun assertWhere(methodName: String, expectedWhere: String, params: List<String>) {
-        val result = preview(methodName)
+    /**
+     * 预览 + 断言「表名 + FROM + WHERE 子句 + 参数名」，失败信息带完整 SQL。
+     *
+     * @param owner 被测量的服务类，默认第一组语料的 `WrapperRealWorldQueryService`；
+     *   RQ12~RQ14 传 [toolClassService]。
+     * @return 预览结果（供调用点再做负数护栏，负断言一律只扫 WHERE 段）
+     */
+    private fun assertWhere(
+        methodName: String,
+        expectedWhere: String,
+        params: List<String>,
+        owner: PsiClass = serviceClass(),
+    ): PreviewResult {
+        val result = preview(methodName, owner)
         assertEquals("主表应解析：${result.sql}", "car_device_info", result.tableName)
         assertTrue("FROM 应指向 car_device_info：${result.sql}", result.sql.contains("FROM car_device_info t"))
         assertEquals("WHERE 子句不符：\n${result.sql}", expectedWhere, whereOf(result))
         assertEquals("参数名不符：\n${result.sql}", params, result.unresolvedParams)
         assertTrue("预期条件齐全，不应有降级告警：${result.warning}", result.warning == null)
+        return result
+    }
+
+    /**
+     * 负数护栏：**只扫 WHERE 段**。
+     *
+     * 不能扫整条 SQL —— 被选中的实体列全在 `SELECT` 列表里（`t.station_id` / `t.device_name`
+     * 都是），扫整条的话「WHERE 里混进了不该有的列」这个失败形态永远报不出来，断言恒绿。
+     */
+    private fun assertWhereExcludes(result: PreviewResult, token: String, why: String) {
+        val where = whereOf(result)
+        assertTrue(
+            "$why —— WHERE 段不应出现 `$token`：\n$where\n完整 SQL：\n${result.sql}",
+            !where.contains(token),
+        )
     }
 
     /** 取出 `WHERE …` 起的子句，空白归一（多行缩进不影响判定）。 */
@@ -348,11 +495,11 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
         return sql.substring(idx).replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun preview(methodName: String): PreviewResult {
-        val call = consumerCall(methodName)
+    private fun preview(methodName: String, owner: PsiClass = serviceClass()): PreviewResult {
+        val call = consumerCall(methodName, owner)
         val result = SqlPreviewService(project).preview(call)
         assertNotNull("方法 $methodName 的消费调用应能预览出 SQL（返回 null = 定位失败）", result)
-        readings += "$methodName | sql=${result!!.sql.replace("\n", " ⏎ ")} | params=${result.unresolvedParams} | warning=${result.warning}"
+        readings += "${owner.name}.$methodName | sql=${result!!.sql.replace("\n", " ⏎ ")} | params=${result.unresolvedParams} | warning=${result.warning}"
         return result
     }
 
@@ -360,26 +507,44 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     // 真实 demo 源码定位
     // ------------------------------------------------------------------
 
-    private fun serviceClass(): PsiClass {
-        val file = File(stagedRoot, "src/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java")
+    private fun serviceClass(): PsiClass = psiClassOf(
+        "src/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
+        "WrapperRealWorldQueryService",
+    )
+
+    /**
+     * D264 第二个靶子：工具类七形态所在的 `WrapperToolClassQueryService`（RQ12~RQ14）。
+     *
+     * 目录口径同 [serviceClass]：`stagedRoot/src` 就是 demo 模块 `src/main/java` 的拷贝，
+     * 故 demo 侧的 `src/main/java/cn/song/customwrapperdemo/service/…` 在这里是
+     * `src/cn/song/customwrapperdemo/service/…`（已按实际包路径核对）。
+     */
+    private fun toolClassService(): PsiClass = psiClassOf(
+        "src/cn/song/customwrapperdemo/service/WrapperToolClassQueryService.java",
+        "WrapperToolClassQueryService",
+    )
+
+    /** 从 staging 目录的 java 文件取类 PSI（refresh 后再 find，避免复用旧 VFS 条目）。 */
+    private fun psiClassOf(relPath: String, className: String): PsiClass {
+        val file = File(stagedRoot, relPath)
         assertTrue("真实 demo 服务类应存在: $file", file.isFile)
         val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)!!
         val psiFile = PsiManager.getInstance(project).findFile(vf) as PsiJavaFile
-        return psiFile.classes.single { it.name == "WrapperRealWorldQueryService" }
+        return psiFile.classes.single { it.name == className }
     }
 
-    private fun method(name: String): PsiMethod {
-        val hits = serviceClass().findMethodsByName(name, false)
-        assertEquals("方法应唯一: $name", 1, hits.size)
+    private fun method(name: String, owner: PsiClass = serviceClass()): PsiMethod {
+        val hits = owner.findMethodsByName(name, false)
+        assertEquals("方法应唯一: ${owner.name}.$name", 1, hits.size)
         return hits.single()
     }
 
-    /** 方法体里真正的消费调用（`selectJoinList`），预览锚点就是它。 */
-    private fun consumerCall(methodName: String): PsiMethodCallExpression {
-        val body = method(methodName).body ?: error("方法无方法体: $methodName")
+    /** 方法体里真正的消费调用（`selectJoinList`），预览锚点就是它（PSI 定位，不写行号）。 */
+    private fun consumerCall(methodName: String, owner: PsiClass = serviceClass()): PsiMethodCallExpression {
+        val body = method(methodName, owner).body ?: error("方法无方法体: ${owner.name}.$methodName")
         val calls = PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
             .filter { it.methodExpression.referenceName == "selectJoinList" }
-        assertEquals("方法体内应恰有 1 处 selectJoinList: $methodName", 1, calls.size)
+        assertEquals("方法体内应恰有 1 处 selectJoinList: ${owner.name}.$methodName", 1, calls.size)
         return calls.single()
     }
 
