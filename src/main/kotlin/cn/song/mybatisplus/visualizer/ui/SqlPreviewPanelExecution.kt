@@ -1520,6 +1520,97 @@ internal fun SqlPreviewPanel.maybeProbeDdlEffective(info: cn.song.mybatisplus.vi
 }
 
 /**
+ * T-ConsoleHintUx：「显示执行控制台」这条链**没挂上控制台**时该不该提示——纯函数，UI 只消费返回值。
+ *
+ * 为什么抽成纯函数：载体是平台 BALLOON 通知（单测模式不弹，见 [notifyConsoleUnavailable]），
+ * 弹窗本身在 headless 里断言不到；判定留在这里就能被单测逐条钉住（静默 / 提示一次）。
+ *
+ * `chooseAndPrepare` 的失败回调语义（源码逐分支读 + 2026-12 真机日志核对，**不是猜**）：
+ *  - **无数据源**（`runners.isEmpty()` + `EmptyRunnersReason.NO_DATASOURCE`）：先
+ *    `onError(execute.datasource.empty)`，再 `onSubmission(BLOCKED)`，最后 `callback(false)`——两条都走；
+ *  - **平台枚举失败** / **方言不匹配**：前者 `onError(platformCallFailed)`；后者本面板传了
+ *    `onDialectMismatchHint` ⇒ 走专用 hint 通道、**不投递 onError**（分支互斥），但两者都照旧
+ *    `callback(false)`——所以判定不能只认 onError；
+ *  - **预览多源无记忆**（UI-003 `PreviewPreparePick`）/ **用户取消选择器**：**不投递任何 onError**，
+ *    只有 `callback(false)`；
+ *  - **偏好源不存在** / **临时文件建链失败**：`onError(...)` + `callback(false)`。
+ * 结论：`onError` 与 `callback(false)` 两条都必须接，且同一次点击只能提示一次（[ConsoleHintGate]）。
+ *
+ * @param surfaceFailure 本条链是否要为「没挂上」出声（只有用户点「显示执行控制台」为 true；
+ *                       预览打开时的 eager 预热 / [recoverConsole] 一律 false ⇒ 恒静默）
+ * @param consoleAttached 控制台此刻是否已挂在本面板（[consoleAttachedToMe]）
+ * @param failureSeen 本次点击是否已观察到失败证据（`onError` / `callback(false)` / 取不到 SQL）
+ * @return 非 null = 这一次该提示；null = 静默
+ */
+internal fun consoleUnavailableHint(
+    surfaceFailure: Boolean,
+    consoleAttached: Boolean,
+    failureSeen: Boolean,
+): String? = when {
+    !surfaceFailure -> null
+    consoleAttached -> null
+    !failureSeen -> null
+    else -> MpSqlVisualizerBundle.message("panel.console.show.noDataSource")
+}
+
+/**
+ * T-ConsoleHintUx：「同一次点击最多提示一次」的一次性闸门（纯逻辑，单测可直接驱动）。
+ *
+ * 一次点击会收到**多路**证据——`onError`（无数据源 / 建链失败）、`callback(false)`（方言不匹配 /
+ * 多源无记忆 / 取消）、`onConsole`（挂上了）。任一失败路先到就领走唯一一次提示机会；此后的
+ * 第二路（无数据源时 `onError` 与 `callback(false)` 都会到）一律静默，不叠第二条文案。
+ *
+ * [settle] 是「已有别的可见反馈」的收口：方言不匹配走 `onDialectMismatchHint` 的专用提示
+ * （结果区「下一步」行），本次点击不再额外弹气球。
+ */
+internal class ConsoleHintGate(private val surfaceFailure: Boolean) {
+    private var settled = false
+    private var requested = false
+
+    /** 已有可见反馈 / 链已挂上控制台 → 本次点击后续不再提示。 */
+    fun settle() {
+        settled = true
+    }
+
+    /** 本次点击是否已领走提示机会（日志与测试读点）。 */
+    val hintRequested: Boolean get() = requested
+
+    /**
+     * 按当前证据请求一次提示。
+     * @return 非 null = 这一次该弹（保证同一次点击最多一次）；null = 静默
+     */
+    fun requestHint(consoleAttached: Boolean, failureSeen: Boolean = true): String? {
+        if (settled || requested) return null
+        val hint = consoleUnavailableHint(surfaceFailure, consoleAttached, failureSeen) ?: return null
+        requested = true
+        return hint
+    }
+}
+
+/**
+ * T-ConsoleHintUx：提示载体——复用本仓既有的预览 BALLOON 通知组
+ * （`SqlPreviewPanel.NOTIFICATION_GROUP_ID`，plugin.xml 里 `displayType="BALLOON"`，与复制/影响面
+ * 提示同款），**不弹模态框**，也不碰预览顶部横幅体系（D321 的地盘）。
+ *
+ * 单测模式不弹（与 `notifyDmlImpact` 同口径）——可断言的判定在 [consoleUnavailableHint] /
+ * [ConsoleHintGate]；日志留一行，真机复验时据此判「提示确实发出」。
+ */
+internal fun SqlPreviewPanel.notifyConsoleUnavailable(message: String) {
+    com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
+        .info("[M36] console unavailable hint surfaced: $message")
+    if (ApplicationManager.getApplication().isUnitTestMode) return
+    val proj = project ?: return
+    runCatching {
+        Notification(
+            NOTIFICATION_GROUP_ID,
+            MpSqlVisualizerBundle.message("panel.console.show.noDataSource.title"),
+            message,
+            NotificationType.INFORMATION,
+        ).notify(proj)
+    }
+}
+
+/**
  * M37.2：真实 EXPLAIN——按当前方言把预览 SQL 包装为 EXPLAIN 语句，走执行链提交原生控制台。
  * 结果展示与普通执行一致（内嵌控制台结果 Tab）；静态性能规则标注保留在顶部 meta 区，同屏对照。
  * EXPLAIN 归免确认类（[SqlTypeClassifier]），无 DML 二次确认；方言不支持（null）→ 提示降级。
@@ -2501,12 +2592,26 @@ internal fun SqlPreviewPanel.onNativeEditorReady(consoleEditor: com.intellij.ope
  *
  * T-RefreshDbSteal F4：兼作失联恢复入口 [recoverConsole]——回退编辑器在场时以回退编辑器
  * 的文本发起准备（准备链复用共享控制台会同步该 SQL），面板无任何编辑器时静默跳过。
+ *
+ * T-ConsoleHintUx（2026-12 真机复验 §6.10）：**静默只对「预览自动准备」成立**。用户亲手点
+ * 「显示执行控制台」（`mpsv.showConsoleLink`）时，未绑定数据源的准备链同样挂不上控制台，而旧
+ * 实现一个回调都没接（`onError = null`）——用户看到的现象就是「点了没反应」。故加 [surfaceFailure]：
+ * 只有显式入口传 true，没挂上时经 [ConsoleHintGate] 提示一次；默认 false ⇒ showResult 预热 /
+ * [recoverConsole] 等既有调用方行为逐字节不变（仍然静默）。
+ *
+ * @param surfaceFailure true = 本条链要为「没挂上控制台」出声一次（判定见 [consoleUnavailableHint]）
  */
 
-internal fun SqlPreviewPanel.prepareDefaultConsole() {
+internal fun SqlPreviewPanel.prepareDefaultConsole(surfaceFailure: Boolean = false) {
     // T-PreviewFast P8：控制台准备的耗时（弹窗构造期的最后一段）——决定要不要挪到 show 之后一拍
     val preparedAt = System.currentTimeMillis()
     val proj = project ?: return
+    // T-ConsoleHintUx：本次点击的「最多提示一次」闸门（surfaceFailure=false ⇒ 恒静默）
+    val hintGate = ConsoleHintGate(surfaceFailure)
+    fun surfaceConsoleHint(failureSeen: Boolean = true) {
+        val hint = hintGate.requestHint(consoleAttached = consoleAttachedToMe(), failureSeen = failureSeen) ?: return
+        notifyConsoleUnavailable(hint)
+    }
     // T-NativeSwitchTakeover：接管控制台工具栏的原生数据源下拉（幂等）——必须早于控制台创建，
     // 平台 header 是按 id 从 ActionManager 取 Console.Jdbc.Right 组件的。
     cn.song.mybatisplus.visualizer.execute.PreviewDataSourceActionHost.ensureInstalled()
@@ -2523,7 +2628,12 @@ internal fun SqlPreviewPanel.prepareDefaultConsole() {
         "[M36] prepareDefaultConsole: editor=${editor != null}, sqlLen=${sql?.length ?: -1}, " + "elapsed=${System.currentTimeMillis() - preparedAt}ms, " +
             "dbAvailable=${cn.song.mybatisplus.visualizer.execute.ExecuteSqlSupport.isAvailable()}",
     )
-    if (sql == null) return
+    if (sql == null) {
+        // T-ConsoleHintUx：连可进控制台的 SQL 都取不到，控制台必然挂不上——显式入口要给一句
+        // 可行动的下一步；自动预热链照旧静默（surfaceFailure=false 时闸门恒返回 null）。
+        surfaceConsoleHint()
+        return
+    }
     val gateRequest = executionDialectGateRequest(
         if (SqlTypeClassifier.isQuery(sql)) cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Intent.QUERY
         else cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Intent.DML,
@@ -2535,6 +2645,8 @@ internal fun SqlPreviewPanel.prepareDefaultConsole() {
         // 嵌入后 showEmpty 清空；执行路径走 onResultsReady（成功）清 / onError（失败）显示，
         // 与本预览回调互不影响。
         onConsole = { consoleComponent ->
+            // T-ConsoleHintUx：挂上了 ⇒ 本次点击不该再提示（即便此前已收到某条失败证据）。
+            hintGate.settle()
             // T-PerfSweep30 01b：**嵌入前**捕获「本面板是否首次嵌入」——判据必须早于 embedConsole，
             // 后者内部（:1487）就会把 lastConsoleEmbeddedId 赋成本次 id，事后判 `== null` 恒 false
             // 会让打点永不输出（接手复核实测）。
@@ -2572,12 +2684,31 @@ internal fun SqlPreviewPanel.prepareDefaultConsole() {
             }, com.intellij.openapi.application.ModalityState.nonModal())
         },
         onEditor = { consoleEditor -> onNativeEditorReady(consoleEditor) },
-        // 其余准备失败（无数据源等）静默——不打扰预览；方言冲突由专用回调诚实显示
-        onError = null,
+        // 其余准备失败（无数据源等）静默——不打扰预览；方言冲突由专用回调诚实显示。
+        // T-ConsoleHintUx：**用户显式点「显示执行控制台」时例外**（surfaceFailure=true）——失败
+        // 证据（onError / callback(false)）到达即请求一次提示，闸门保证同一次点击只提示一次；
+        // 默认路径仍传 null，行为与加参数前逐字节一致。
+        onError = if (surfaceFailure) {
+            { message ->
+                com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
+                    .info("[M36] prepareDefaultConsole onError: $message")
+                surfaceConsoleHint()
+            }
+        } else null,
+        // 无数据源分支 onError 与 callback(false) **都会**到；多源无记忆 / 取消选择器 / 方言不匹配
+        // 只到 callback(false)（详见 [consoleUnavailableHint]）——两条都接，靠闸门去重。
+        callback = if (surfaceFailure) {
+            { ok -> if (!ok) surfaceConsoleHint() }
+        } else null,
         dialectGateRequest = gateRequest,
         onDialectGate = { verdict -> onExecutionDialectGate(verdict) },
         // UI-049：但「方言不匹配」不再静默——预览打开即给「下一步」+ 可点入口（不改归因，只改呈现）。
-        onDialectMismatchHint = { hint -> showDialectMismatchHint(hint) },
+        onDialectMismatchHint = { hint ->
+            // T-ConsoleHintUx：方言不匹配已有专用可见提示（走本通道时 onError 不投递），
+            // 本次点击不再叠第二条气球文案。
+            hintGate.settle()
+            showDialectMismatchHint(hint)
+        },
     )
 }
 

@@ -61,7 +61,12 @@ class PreviewConsoleEagerTest : com.intellij.testFramework.fixtures.BasePlatform
             .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
             .replace(Regex("//[^\n]*"), "")
         assertTrue("bind-state 行必须有「显示执行控制台」链接", codeOnly.contains("panel.console.show"))
-        assertTrue("链接点击必须触发 prepareDefaultConsole", codeOnly.contains("prepareDefaultConsole()"))
+        // T-ConsoleHintUx：显式入口现在带实参（surfaceFailure = true，没挂上控制台要出声），
+        // 判据从「字面量带空参」放成「调用同名函数」——守卫意图（点击必须触发准备链）不变。
+        assertTrue(
+            "链接点击必须触发 prepareDefaultConsole",
+            Regex("prepareDefaultConsole\\s*\\(").containsMatchIn(codeOnly),
+        )
         assertTrue(
             "链接可见性必须受三档口径控制（否则 eager/SILENT 下会多出一个没用的入口）",
             codeOnly.contains("PreviewConsoleEager.showShowConsoleEntry()"),
