@@ -297,6 +297,72 @@ class MapperNavigationGutterGateTest : BasePlatformTestCase() {
         assertEquals("竞品不在位：接口类名图标基线 1", 1, classNameMarkerCount())
     }
 
+    // ---------- A3 让位两态（欠账清单第 11 条子项，T-MapperMethodSqlPreview A3） ----------
+
+    /**
+     * A3 的两态必须**只在「同类插件是否在位」这一点上不同**：让位开关两态都显式打开。
+     *
+     * 若只依赖 [PluginSettings.State.mapperNavYieldToCodeHelper] 的默认值，一旦默认值被改小，
+     * 「不在位」那态会因为开关关着而绿——它绿的理由不是「不在位所以不该让位」，而是「开关关着」，
+     * 这条用例就退化成空绿。故此处显式置 true，把两态的差集收敛成一个布尔。
+     */
+    private fun withYieldExplicitlyEnabled(block: () -> Unit) {
+        val settings = PluginSettings.getInstance()
+        val before = settings.state
+        try {
+            settings.loadState(before.copy(mapperNavYieldToCodeHelper = true))
+            block()
+        } finally {
+            settings.loadState(before)
+        }
+    }
+
+    /**
+     * 同类插件**在位**：Mapper 接口方法行**仍出预览图标**（[MapperMethodPreviewLineMarkerProvider]
+     * 的 marker 非空），导航图标（[MapperJavaToXmlLineMarkerProvider] 那条跳转箭头）**让位不出**。
+     *
+     * 判据取 `collectSlowLineMarkers` 的产物 [LineMarkerInfo] 本身（tooltip / icon 逐枚比对），
+     * 不读常量：预览图标是我方独有能力（三家竞品 Java 侧 provider 都是跳转箭头），让位只让跳转。
+     */
+    fun testA3让位_同类插件在位_方法行仍出预览图标且跳转图标让位() {
+        withYieldExplicitlyEnabled {
+            MyBatisCompetitorGate.probe = { true }
+            addMapperXmlForInterface()
+            myFixture.configureByText("UserMapper.java", javaFixture)
+            val leaves = methodNameLeaves()
+
+            val preview = collectMarkers(MapperMethodPreviewLineMarkerProvider(), leaves)
+            val navigation = collectMarkers(MapperJavaToXmlLineMarkerProvider(), leaves)
+
+            assertEquals("同类插件在位：方法行必须仍有 1 枚 SQL 预览图标（A3 判据「预览图标也消失＝不通过」）",
+                1, preview.count { it.lineMarkerTooltip == previewTooltip })
+            assertEquals("同类插件在位：跳转箭头必须让位，0 枚",
+                0, navigation.count { it.icon === MpvsIcons.MapperMethod })
+            assertTrue("同类插件在位：导航侧不得产出任何 marker（预览另属一个 provider）",
+                navigation.isEmpty())
+        }
+    }
+
+    /**
+     * 同类插件**不在位**：预览与跳转**两处都出**——让位的前提不成立，本插件图标全保留。
+     */
+    fun testA3让位_同类插件不在位_预览与跳转两处都出() {
+        withYieldExplicitlyEnabled {
+            MyBatisCompetitorGate.probe = { false }
+            addMapperXmlForInterface()
+            myFixture.configureByText("UserMapper.java", javaFixture)
+            val leaves = methodNameLeaves()
+
+            val preview = collectMarkers(MapperMethodPreviewLineMarkerProvider(), leaves)
+            val navigation = collectMarkers(MapperJavaToXmlLineMarkerProvider(), leaves)
+
+            assertEquals("同类插件不在位：预览图标 1 枚",
+                1, preview.count { it.lineMarkerTooltip == previewTooltip })
+            assertEquals("同类插件不在位：跳转箭头 1 枚",
+                1, navigation.count { it.icon === MpvsIcons.MapperMethod })
+        }
+    }
+
     /** 临时关闭让位开关执行 [block]（结束后恢复原 State）。 */
     private fun withYieldDisabled(block: () -> Unit) {
         val settings = PluginSettings.getInstance()
