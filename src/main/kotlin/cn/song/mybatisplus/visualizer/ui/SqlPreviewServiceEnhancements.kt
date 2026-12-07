@@ -106,6 +106,14 @@ private val SQL_WHITESPACE_RUN = Regex("\\s+")
 
 private val LIMIT_OFFSET_FETCH_CLAUSE = Regex("(?i)\\b(LIMIT|OFFSET|FETCH)\\b")
 
+// T-RownumWarn：Oracle 分页形态横幅的判据（[LIMIT_OFFSET_FETCH_CLAUSE] + `ROWNUM`）。
+// 为什么不复用 [LIMIT_OFFSET_FETCH_CLAUSE]：本文件那份还供 [applyJpaMethodEnhancements] 的「查询内已含
+// 分页子句 → 不重复追加方法分页」判定用，那是**决定要不要追加分页**的语义；把 `ROWNUM` 掺进去会改变
+// 追加行为（非本任务面）。同理 SqlPreviewService 伴生对象那份供自定义 DAO 追加判定，也不动。
+// 故横幅单列一条判据，只多认 Hibernate 5.x 的 `WHERE ROWNUM <= ?` 包装形态。
+// `\bROWNUM\b` 词边界：`rownum_`（5.x 双层包装的别名）/ `is_rownum` 这类列名不命中。
+private val ORACLE_LIMIT_SHAPE_CLAUSE = Regex("(?i)\\b(LIMIT|OFFSET|FETCH|ROWNUM)\\b")
+
 private val ORDER_BY_CLAUSE = Regex("(?i)\\bORDER\\s+BY\\b")
 
 internal fun SqlPreviewService.convertOtherOrm(call: PsiMethodCallExpression, resolveVariables: Boolean): PreviewResult? {
@@ -278,12 +286,14 @@ internal fun SqlPreviewService.applyJpaMethodEnhancements(
  * 5.x 的 ROWNUM 包装等价，但 11g 及以前不支持该语法、且与 5.x 真机不同形——预览不说这句，用户会把
  * 预览当运行时 SQL 的唯一真相，拷去 11g 直接语法错。
  *
- * 判据复用既有 [LIMIT_OFFSET_FETCH_CLAUSE] + [JpaQueryEnhancer.containsTopLevelClause]（顶层分页子句），
- * 不新造判定；返回 null 即无提示（非 Oracle 方言 / 产物无分页）。
+ * 判据＝顶层分页子句（[ORACLE_LIMIT_SHAPE_CLAUSE] + [JpaQueryEnhancer.containsTopLevelClause]），
+ * 关键词含 `LIMIT` / `OFFSET` / `FETCH` **与 `ROWNUM`**：文案同时解释 5.x 的 ROWNUM 包装与 6.x 的
+ * `OFFSET…FETCH`，只认后三词等于让横幅在它自己描述的 5.x 形态（`SELECT * FROM ( … ) WHERE ROWNUM <= ?`）
+ * 下永不出现（T-RownumWarn）。返回 null 即无提示（非 Oracle 方言 / 产物无分页）。
  */
 private fun oracleLimitShapeWarning(dialect: Dialect, sql: String): String? {
     if (dialect !== OracleDialect) return null
-    if (!JpaQueryEnhancer.containsTopLevelClause(sql, LIMIT_OFFSET_FETCH_CLAUSE)) return null
+    if (!JpaQueryEnhancer.containsTopLevelClause(sql, ORACLE_LIMIT_SHAPE_CLAUSE)) return null
     return "Oracle 分页形态取决于 Hibernate 大版本：5.x（Spring Boot 2.x）一律包成 ROWNUM 子查询，" +
         "6.x + 12c 才用 OFFSET…FETCH；Oracle 11g 及以前不支持 FETCH 语法"
 }

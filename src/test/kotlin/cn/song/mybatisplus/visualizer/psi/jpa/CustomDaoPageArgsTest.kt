@@ -4,7 +4,11 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.config.ProjectPluginSettings
 import cn.song.mybatisplus.visualizer.model.DeleteStatement
 import cn.song.mybatisplus.visualizer.model.PreviewResult
+import cn.song.mybatisplus.visualizer.model.SelectStatement
 import cn.song.mybatisplus.visualizer.model.TableInfo
+import cn.song.mybatisplus.visualizer.sql.Dialect
+import cn.song.mybatisplus.visualizer.sql.H2Dialect
+import cn.song.mybatisplus.visualizer.sql.MySqlDialect
 import cn.song.mybatisplus.visualizer.sql.OracleDialect
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
@@ -311,6 +315,84 @@ class CustomDaoPageArgsTest : BasePlatformTestCase() {
         assertNotNull("无 WHERE 的 DELETE 应有 BlockAttack 警示", warning)
         assertTrue("既有 BlockAttack 警示不得被 Oracle 提示覆盖，实际：$warning", warning!!.contains("BlockAttack"))
         assertTrue("BlockAttack 警示正文不得被截断，实际：$warning", warning.contains("将删除全表数据"))
+    }
+
+    // ------------------------------------------------------------------
+    // T-RownumWarn：Hibernate 5.x 的 ROWNUM 包装形态也必须触发同一条横幅
+    //
+    // 缺陷（真机验收 #17 判据③）：横幅前置只认 `LIMIT|OFFSET|FETCH`，而 5.x 对 Oracle 一律包成
+    // `SELECT * FROM ( … ) WHERE ROWNUM <= ?`——**文案描述的形态反而不触发**。拍板：纳入 ROWNUM，
+    // 文案不改。故本组用例正面钉 5.x 触发、背面钉 6.x 不回退 / 非 Oracle 不误报 / 列名干扰串不误报。
+    // ------------------------------------------------------------------
+
+    /** 横幅判据直调：[buildJpaPreviewResult] 只吃方言 + SQL 文本，无需 PSI 夹具（同上方用例口径）。 */
+    private fun bannerFor(dialect: Dialect, sql: String): PreviewResult {
+        val table = TableInfo(entityClassName = "WmsInventory", tableName = "wms_inventory", columns = emptyList())
+        return SqlPreviewService(project).buildJpaPreviewResult(
+            statement = SelectStatement(table = table),
+            convertedSql = sql,
+            tableName = table.tableName,
+            paramNames = emptyList(),
+            method = null,
+            dialectOverride = dialect,
+        )
+    }
+
+    fun test_Oracle5x的ROWNUM包装形态_出该警示() {
+        // Hibernate 5.x max only 的真机同形（hibernate-core 5.6.4 探针）：`select * from ( <sql> ) where rownum <= ?`
+        val result = bannerFor(
+            OracleDialect,
+            "SELECT * FROM (SELECT id FROM user ORDER BY id) WHERE ROWNUM <= 10",
+        )
+        val warning = result.warning
+        assertNotNull(
+            "5.x 的 ROWNUM 包装形态必须触发 Hibernate 版本边界提示（文案本身就解释 5.x），" +
+                "实际 warning=null；SQL=${result.sql}",
+            warning,
+        )
+        assertTrue("提示应点明 5.x 的 ROWNUM 包装形态，实际：$warning", warning!!.contains("ROWNUM"))
+        assertTrue("提示应点明 11g 及以前不支持 FETCH 语法，实际：$warning", warning.contains("11g"))
+        assertTrue(
+            "该提示仍是信息级说明（渲染完整、SQL 可执行），实际：${result.informationalWarning}",
+            result.informationalWarning,
+        )
+    }
+
+    fun test_Oracle6x的FETCH形态_仍出该警示() {
+        // 纳入 ROWNUM 不得挤掉既有 6.x 判据（FETCH / OFFSET 族逐形都还在）
+        val sixXShapes = listOf(
+            "select i.* from wms_inventory i order by i.id desc FETCH FIRST 10 ROWS ONLY",
+            "select i.* from wms_inventory i order by i.id desc OFFSET 10 ROWS FETCH NEXT 10 ROWS ONLY",
+            "select i.* from wms_inventory i order by i.id desc OFFSET 1 ROWS",
+        )
+        for (sql in sixXShapes) {
+            val warning = bannerFor(OracleDialect, sql).warning
+            assertNotNull("6.x 的 FETCH/OFFSET 形态不得因本次改动丢失提示，实际 warning=null；SQL=$sql", warning)
+            assertTrue("提示文案不改（仍点明 ROWNUM 与 11g），实际：$warning", warning!!.contains("ROWNUM"))
+        }
+    }
+
+    fun test_非Oracle方言的ROWNUM形态_无该警示() {
+        val rownumShape = "SELECT * FROM (SELECT id FROM user ORDER BY id) WHERE ROWNUM <= 10"
+        for (dialect in listOf(MySqlDialect, H2Dialect)) {
+            val result = bannerFor(dialect, rownumShape)
+            assertEquals(
+                "${dialect.name} 与 Hibernate 版本边界无关，不得出该提示，实际：${result.warning}",
+                null,
+                result.warning,
+            )
+            assertFalse("${dialect.name} 不应标信息级警示", result.informationalWarning)
+        }
+    }
+
+    fun test_列名含ROWNUM字样_不出该警示() {
+        // 干扰串：列名里出现 ROWNUM 字样（`rownum_flag` / `is_rownum`）——词边界 `\bROWNUM\b` 必须挡住
+        val result = bannerFor(
+            OracleDialect,
+            "select i.rownum_flag, i.is_rownum from wms_inventory i where i.id = ?",
+        )
+        assertEquals("列名里的 ROWNUM 字样不是分页形态，不得出该提示，实际：${result.warning}", null, result.warning)
+        assertFalse("列名干扰串不应标信息级警示", result.informationalWarning)
     }
 
     // ------------------------------------------------------------------
