@@ -113,6 +113,9 @@ object XmlPreviewService {
             val parsed = XmlMapperParser().parse(fileText, crossNamespace)
             val statement = selectStatement(parsed.statements, statementId, statementAnchor)
                 ?: return emptyResult("未找到可预览的 SQL 语句（mapper 中无 select/insert/update/delete）。")
+            // A5 后续（真机 §6.11 #11-A5）：meta 行回显「选中的是哪个 databaseId 变体」——
+            // 口径与锚点选择严格同源（[anchoredVariantDatabaseId]），旧回退路径不标。
+            val variantDatabaseId = anchoredVariantDatabaseId(statement, statementAnchor)
             parsedRef = Triple(parsed.namespace, statement.id, statement.kind)
             val warnings = mutableListOf<String>()
             // T-BindStaticRefCrossNs：静态常量扫描域必须与渲染域一致。跨命名空间 include 的片段在
@@ -168,6 +171,7 @@ object XmlPreviewService {
                 staticFieldValues = staticValues, extraBindings = ewBindings, paramTypes = paramTypes,
                 profile = profile,
                 collectionElements = collectionElements,
+                variantDatabaseId = variantDatabaseId,
             )
             logPreviewPerf(perfStart, perfCtxParsed, perfProfile, perfM2, always = profile != null)
             built to warnings
@@ -248,6 +252,26 @@ object XmlPreviewService {
         return exact
             ?: statements.firstOrNull { it.id == statementId }
             ?: statements.firstOrNull()
+    }
+
+    /**
+     * A5 后续（真机 §6.11 #11-A5 体验缺口）：meta 行要回显的 `databaseId` 变体名。
+     *
+     * 判据与 [selectStatement] 的**锚点精确命中**分支同源：只有「锚点给的 id 与 databaseId 都
+     * 恰好命中这条语句」且该语句带 `databaseId` 时才返回它（`mysql` → 面板拼 `[mysql]`）。
+     *
+     * 刻意不直接取 `statement.databaseId`：走「按 id 取首条」旧回退时（无锚点 / 锚点未命中，
+     * 例如文件只写了变体、调用方只传 id），用户**并没有做过选择**，此时标出变体会被读成
+     * 「选择器里挑过 mysql」——按 A5 验收口径属于不能有的第二处误导。默认语句
+     * （`databaseId == null`）恒 null，meta 逐字节等于改动前。
+     */
+    internal fun anchoredVariantDatabaseId(
+        statement: XmlStatement,
+        anchor: XmlStatementAnchor?,
+    ): String? {
+        if (anchor == null) return null
+        if (statement.id != anchor.id || statement.databaseId != anchor.databaseId) return null
+        return statement.databaseId?.takeIf { it.isNotBlank() }
     }
 
     /**

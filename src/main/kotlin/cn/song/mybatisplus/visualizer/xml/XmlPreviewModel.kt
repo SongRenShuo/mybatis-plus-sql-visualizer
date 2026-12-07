@@ -137,6 +137,16 @@ class XmlPreviewModel private constructor(
      * Criteria / Criterion；缺席时退回「展开 N 次的无属性元素」。
      */
     val collectionElements: Map<String, List<MockObject>> = emptyMap(),
+    /**
+     * A5 后续（真机 §6.11 #11-A5 体验缺口）：本次预览**经锚点选中**的语句的 `databaseId` 变体名
+     * （如 `mysql`；见 [cn.song.mybatisplus.visualizer.xml.XmlStatement.databaseId]）。
+     *
+     * 只在「用户在选择器里真的挑了哪个 tag」时才有值——由 [XmlPreviewService.preview] 的
+     * `statementAnchor` 精确命中口径决定；默认语句与「按 id 取首条」的旧回退路径**一律 null**
+     * （后一种情况用户没做过选择，标出变体会让人以为自己在选择器里挑过）。面板 meta 行据此
+     * 回显 `XML select: id [mysql]`，null 时逐字节等于改动前的 `XML select: id`。
+     */
+    val variantDatabaseId: String? = null,
     private val rootNode: SqlNode,
 ) {
 
@@ -412,6 +422,12 @@ class XmlPreviewModel private constructor(
             profile: XmlPreviewProfile? = null,
             /** T-MbgExamplePreview M2：集合表达式 → 调用点反推的元素级模拟值。 */
             collectionElements: Map<String, List<MockObject>> = emptyMap(),
+            /**
+             * A5 后续（真机 §6.11 #11-A5）：本次预览经锚点选中的 `databaseId` 变体名——只在
+             * [cn.song.mybatisplus.visualizer.ui.XmlPreviewService.preview] 锚点精确命中时传值，
+             * 其余调用方（注解链 / 直接构模型）不传即 null，面板不标变体。
+             */
+            variantDatabaseId: String? = null,
         ): XmlPreviewModel {
             val conditionViews = mutableListOf<XmlConditionView>()
             val forEachViews = mutableListOf<XmlForEachView>()
@@ -447,6 +463,7 @@ class XmlPreviewModel private constructor(
                 chooseGroups = chooseGroups,
                 profile = profile,
                 collectionElements = collectionElements,
+                variantDatabaseId = variantDatabaseId,
                 hasDollarRawSegments = dollarTokens.isNotEmpty(),
                 rootNode = statement.node,
             )
