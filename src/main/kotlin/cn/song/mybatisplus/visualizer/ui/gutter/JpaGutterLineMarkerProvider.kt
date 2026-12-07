@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer
 import cn.song.mybatisplus.visualizer.converter.jpa.QueryByExampleConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.SpecificationQueryConverter
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
@@ -42,6 +43,11 @@ private val JPA_SQL_PREVIEW_ICON: Icon =
  *  - **@Procedure 方法声明锚点**（T-J16）：Repository 接口中标注 @Procedure 的方法名。
  *  - T-J9 调用点反查（派生/@Query 方法的 service 层调用处）**刻意不做** gutter——反查需
  *    resolve + 类型链判定，超出快速路径预算，动作/快捷键路径（ConvertToSqlAction）承载。
+ *  - **T-MSW Map 参数后缀查询调用锚点**：`userRepository.findAllByParams(params)` /
+ *    `deleteByParams(map)` / `updateByParams(map)` 等（后缀算子族见
+ *    [cn.song.mybatisplus.visualizer.psi.jpa.MapSuffixOperator]）。方法名门控与既有家族**互斥**
+ *    （见 [isMapParamsAnchorName]），`findAll(map)` 由 crud 名单的场景 E 承载、`findAll(spec)`
+ *    由 executor 分支承载，同名方法不会双图标。
  */
 class JpaGutterLineMarkerProvider : LineMarkerProvider {
 
@@ -113,6 +119,26 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
                 { MpSqlVisualizerBundle.message("gutter.jpa.accessible.name") },
             )
         }
+
+        // T-MSW：Map 参数后缀查询调用锚点（`userRepository.findAllByParams(params)` /
+        // `deleteByParams(map)` / `updateByParams(map)` 等）。门控分两层，顺序即成本顺序：
+        //  ① 名字级互斥（[isMapParamsAnchorName]，纯 O(1) 集合判定，零 resolve）；
+        //  ② [MapParamsQueryLocator.isAnchor]——实参能否静态解析出 Map 且后缀合法（门控自带方法名
+        //     前门，非 Map 参数在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
+        if (call != null && call.methodExpression.referenceNameElement === element &&
+            isMapParamsAnchorName(call.methodExpression.referenceName) &&
+            MapParamsQueryLocator.isAnchor(call)
+        ) {
+            return LineMarkerInfo(
+                element,
+                element.textRange,
+                JPA_SQL_PREVIEW_ICON,
+                { MpSqlVisualizerBundle.message("gutter.jpa.tooltip") },
+                JpaGutterNavigationHandler,
+                GutterIconRenderer.Alignment.CENTER,
+                { MpSqlVisualizerBundle.message("gutter.jpa.accessible.name") },
+            )
+        }
         return null
     }
 
@@ -125,6 +151,24 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
         if (name == null) return false
         if (name in JpaCrudOperationConverter.crudAnchorMethodNames) return false
         return name in SpecificationQueryConverter.EXECUTOR_METHODS || name in QueryByExampleConverter.EXAMPLE_METHODS
+    }
+
+    /**
+     * T-MSW：Map 参数锚点的**名字级互斥**判定（零 resolve，纯 O(1) 集合判定）。
+     *
+     * 与两个既有家族严格让位，保证同一调用行只有一个图标：
+     *  - executor/QBE 分支（`findOne/…` 等）已承载的名字 → 让位；
+     *  - [JpaCrudOperationConverter.crudAnchorMethodNames] 由 `SqlGutterLineMarkerProvider` 场景 E 承载
+     *    → 让位。**`findAll(map)` 正落在这里**：图标由场景 E 提供，点击经
+     *    `SqlPreviewService.preview()` 的 Map 参数前置分支得到后缀 SQL（不是全表 SELECT）；
+     *    而 `findAll(spec)` 的实参不是 Map（`isAnchor` 为 false），两条形态各自只有一个图标、互不串味。
+     *
+     * 名字放行后仍要过 [MapParamsQueryLocator.isAnchor]（实参 Map 解析 + 后缀合法性）才算锚点。
+     */
+    private fun isMapParamsAnchorName(name: String?): Boolean {
+        if (name == null) return false
+        if (isExecutorAnchorMethodName(name)) return false
+        return name !in JpaCrudOperationConverter.crudAnchorMethodNames
     }
 
     /**
@@ -156,7 +200,11 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
             val call = PsiTreeUtil.getParentOfType(elt, PsiMethodCallExpression::class.java, false)
             if (call != null && call.methodExpression.referenceNameElement === elt) {
                 val resultProvider = {
-                    service.previewSpecification(elt) ?: service.previewQueryByExample(elt)
+                    // T-MSW：Map 参数后缀查询优先（非 Map 锚点返回 null，逐级回落既有 spec/QBE 链——
+                    // 三者锚点同族、判据互斥，不新增分发分支也不改动既有优先级语义）
+                    service.previewMapParams(elt)
+                        ?: service.previewSpecification(elt)
+                        ?: service.previewQueryByExample(elt)
                 }
                 SqlPreviewService.previewAsync(project, resultProvider) { result ->
                     SqlPreviewService.showResult(project, result)
