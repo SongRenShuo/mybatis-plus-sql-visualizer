@@ -19,7 +19,6 @@ import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import java.io.File
 
 /**
@@ -36,8 +35,10 @@ import java.io.File
  * 因此：文件缺失时默认跳过（打印 SKIP 原因），本地用
  * `MSW_DEMO_REQUIRED=1 ./gradlew test --tests ...` 强制要求夹具存在。
  */
-@Ignore("冷沙盒 VFS 根访问阻断：plugins-test 插件 jar 被 VFS 根白名单拦下，索引永不 ready；本测试已按约定写好，待沙盒修好或 CI 索引热后启用")
 class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
+
+    /** 放行 VFS 根的 Disposable；测试进程内长存，不随单个用例释放。 */
+    private val sandboxRootsDisposable: com.intellij.openapi.Disposable = com.intellij.openapi.Disposable { }
 
     private val demoRoot =
         File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
@@ -56,16 +57,10 @@ class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
 
     @Throws(Exception::class)
     override fun setUp() {
-        super.setUp()
-        // 环境阻断（2026-12-07 实测）：冷沙盒首扫读到 `.intellijPlatform/sandbox/.../plugins-test/...jar`，
-        // 被测试态 VFS 根白名单拦下 → 扫描任务失败 → 索引永不 ready（waitUntilIndexesAreReady 挂死）。
-        // `allowRootAccess` 在本工作树未生效（已按 EmbeddedShellParentTest 先例放行 plugins-test/sandbox，仍红）。
-        // 为避免本地/CI 意外挂死，默认 skip；显式设 MSW_DEMO_E2E=1 才尝试跑（需先修沙盒 VFS 根）。
-        if (System.getenv("MSW_DEMO_E2E") != "1") {
-            println("SKIP MapParamsDemoPipelineTest: 冷沙盒 VFS 根访问阻断（未设 MSW_DEMO_E2E=1）")
-            return
-        }
+        // T-MSW 修复（2026-12-07）：放行 VFS 根必须早于 `super.setUp()`——
+        // HeavyPlatformTestCase.setUp() 内部即触发首次索引扫描；等到 setUp 末尾再放行已经晚了。
         allowSandboxPluginRoot()
+        super.setUp()
         val missing = fixtureFiles.filterNot { File(demoRoot, it).exists() }
         if (missing.isNotEmpty()) {
             val required = System.getenv("MSW_DEMO_REQUIRED") == "1"
@@ -192,6 +187,9 @@ class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
             runCatching { PathManager.getPluginsPath() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(::add)
             // JVM 参数 `idea.plugins.path`（Gradle 测试 worker 实际注入的 plugins 路径）
             System.getProperty("idea.plugins.path")?.takeIf { it.isNotBlank() }?.let(::add)
+            // 沙盒版本目录（`.../IU-2024.3.7.1`）：一次覆盖 plugins-test / config-test / system-test
+            runCatching { PathManager.getConfigPath() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { add(File(it).parent) }
+            System.getProperty("idea.config.path")?.takeIf { it.isNotBlank() }?.let { add(File(it).parent) }
             var dir: File? = runCatching { File(System.getProperty("user.dir") ?: ".").absoluteFile }.getOrNull()
             while (dir != null) {
                 File(dir, ".intellijPlatform/sandbox").takeIf { it.isDirectory }?.let { add(it.absolutePath) }
@@ -200,7 +198,7 @@ class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
         }
         if (roots.isEmpty()) return
         println("[MapParamsDemo] allowRootAccess roots=${roots.joinToString("|")}")
-        runCatching { VfsRootAccess.allowRootAccess(testRootDisposable, *roots.toTypedArray()) }
+        runCatching { VfsRootAccess.allowRootAccess(sandboxRootsDisposable, *roots.toTypedArray()) }
             .onSuccess { println("[MapParamsDemo] allowRootAccess OK") }
             .onFailure { println("[MapParamsDemo] allowRootAccess 失败：$it") }
         }
