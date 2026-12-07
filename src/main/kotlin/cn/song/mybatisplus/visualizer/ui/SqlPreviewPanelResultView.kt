@@ -1000,7 +1000,13 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         result.decidingConsumption?.let { add(stmtTypeSourceText(it)) }
         // T-M24-04：XML 语句元信息（类型 + parameterType）
         result.xmlModel?.let { xml ->
-            add("XML ${xml.kind.name.lowercase()}: ${xml.statementId}")
+            // A5 后续（真机 §6.11 #11-A5）：同 id 的 `databaseId` 变体被选中时正文已切换，meta 却只写
+            // 语句 id——用户看不出自己选的是哪个变体。变体后缀与 gutter / 导航项同款 ` [mysql]`
+            // （见 XmlSqlGutterLineMarkerProvider.statementName / MapperNavigationGotoRelatedProvider）。
+            // `variantDatabaseId` 仅在锚点精确命中时非 null（见 XmlPreviewService.anchoredVariantDatabaseId），
+            // 默认语句与「按 id 取首条」旧回退路径不拼，逐字节等于改动前。
+            val variant = xml.variantDatabaseId?.let { " [$it]" }.orEmpty()
+            add("XML ${xml.kind.name.lowercase()}: ${xml.statementId}$variant")
             xml.parameterType?.let { add("parameterType: $it") }
         }
     }.joinToString("   ")
