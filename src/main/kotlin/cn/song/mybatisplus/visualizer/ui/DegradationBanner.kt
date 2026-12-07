@@ -168,6 +168,23 @@ class DegradationBanner : JBPanel<DegradationBanner>(BorderLayout()) {
         isVisible = false
     }
 
+    /**
+     * D321：只读访问器——当前**可见**的问题类别与原文（null = 无横幅）。
+     *
+     * 为什么要有它：横幅是屏幕上「此刻在说什么」的唯一事实源，而面板的复制按钮分档要按
+     * 「屏幕上到底有没有一条错误类提示」来判——此前只能靠 `currentWarning`（警示槽）猜，
+     * 于是「只有降级/写风险/渲染警示横幅、警示槽为空」这一帧在按钮看来等于『什么都没有』。
+     * 只读、只暴露**已显示**的那一条（`show` 的优先级已定序，这里不再重排），
+     * 不改 [show]/[clear] 语义与 [priority] 优先级。
+     */
+    internal fun visibleProblem(): Pair<Kind, String>? {
+        if (!isVisible) return null
+        val kind = currentKind ?: return null
+        val text = label.text
+        if (text.isEmpty()) return null
+        return kind to text
+    }
+
     /** 测试访问器：当前文案（显隐断言用 isVisible）。 */
     internal fun textForTest(): String = label.text
 

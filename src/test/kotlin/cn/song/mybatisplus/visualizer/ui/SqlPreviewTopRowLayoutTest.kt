@@ -33,6 +33,8 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         perfWarnings: List<PerfWarning>? = null,
         // D320：信息级 note 档（横幅以 ℹ 呈现）——用于钉住「note 归错误信息档」的边界契约
         informationalWarning: Boolean = false,
+        // D321：`${}` 直替站点数——非 XML 形态的 DOLLAR_INJECT 横幅判据（面板读产物计数）
+        dollarRawCount: Int = 0,
     ) = PreviewResult(
         sql = "SELECT id\nFROM user\nWHERE username = ?\nORDER BY id DESC",
         compactSql = "SELECT id FROM user WHERE username = ? ORDER BY id DESC",
@@ -44,7 +46,28 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         informationalWarning = informationalWarning,
         columns = listOf("id", "username"),
         perfWarnings = perfWarnings,
+        dollarRawCount = dollarRawCount,
     )
+
+    /**
+     * showResult + 收掉 headless 常驻的降级横幅（口径同 `DollarPlainSqlBannerTest`）。
+     *
+     * 沙盒里预览装配链（临时文件/PSI 不可用）会挂 DEGRADED 横幅，优先级(2)高于
+     * RENDER_WARNING(1)/DOLLAR_INJECT(0)——不先收掉，「另一类横幅在场」的分支永远拿不到显示位。
+     * 收掉后直调 [updateMeta] 重算横幅分支：被测的横幅同步逻辑在扩展函数内，与装配链解耦，
+     * 直调不失真。
+     */
+    private fun showResultClearingResidentDegraded(panel: SqlPreviewPanel, result: PreviewResult): PreviewResult {
+        panel.showResult(result)
+        waitForEdt()
+        val banner = panel.degradationBannerForTest()
+        if (banner.kindForTest() == DegradationBanner.Kind.DEGRADED) {
+            banner.clear(DegradationBanner.Kind.DEGRADED)
+            panel.updateMeta(result)
+            waitForEdt()
+        }
+        return result
+    }
 
     private fun newPanel() = SqlPreviewPanel(project).also {
         // T-PreviewFlash 语境下测试默认压缩关闭即可，与本测试无关，仅保持渲染确定性
@@ -516,6 +539,155 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                 "参数待填值，预览按空串渲染",
                 clipboard.text(),
             )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // D321：面板内嵌降级横幅纳入「复制错误信息」档
+    // ------------------------------------------------------------------
+
+    /**
+     * D321 主用例（用户真机形态）：屏幕上**只有一条降级横幅**——`currentWarning` 与
+     * `metaPerfSegments` 都空。改动前 `copyMessageKind()` 只看警示槽与诊断段，这一帧判 NONE ⇒
+     * 按钮整条隐藏，用户看着一条「预览未完整还原」横幅却拿不走。
+     *
+     * 现契约：横幅（DEGRADED/WRITE_RISK/RENDER_WARNING）本身即错误档来源 ⇒ 按钮可见、文案
+     * 「复制错误信息」、复制内容**恰为横幅原文**（文案与内容同源，不拼接、不改写）。
+     */
+    fun test仅降级横幅时按钮可见且复制横幅原文() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            // 前置：无警示、无诊断——屏幕上唯一的信息源就是接下来挂的横幅
+            showResultClearingResidentDegraded(panel, makeResult())
+            assertEquals("前置：警示槽应为空", null, panel.currentForTest()?.warning)
+            assertEquals("前置：无诊断段 ⇒ 此刻无任何可复制面", CopyMessageKind.NONE, panel.copyMessageKind())
+            panel.showDegradedBannerForTest(PreviewDegradationReason.FILE_UNAVAILABLE)
+            waitForEdt()
+            val banner = panel.degradationBannerForTest()
+            assertEquals("前置：应挂 DEGRADED 横幅", DegradationBanner.Kind.DEGRADED, banner.kindForTest())
+            val bannerText = banner.textForTest()
+            assertTrue("前置：横幅文案非空", bannerText.isNotEmpty())
+
+            val button = panel.errorCopyButtonForTest()
+            assertNotNull("只有横幅时复制按钮必须存在", button)
+            assertTrue("只有横幅时按钮必须可见（D321 核心缺口）", button!!.isVisible)
+            assertEquals(
+                "横幅属错误档 ⇒ 文案为「复制错误信息」",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                button.text,
+            )
+            assertTrue("只有横幅时复制应返回 true", panel.copyError())
+            assertEquals("复制内容必须与横幅同源（原文，不加前缀不拼接）", bannerText, clipboard.text())
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /**
+     * D321：横幅与诊断建议**并存**——仍归错误档（错误优先），且只复制横幅，不掺诊断段。
+     * 先把屏幕置成「只有诊断」档（按钮已是「复制诊断信息」），再挂横幅，验证分档当场切换。
+     */
+    fun test横幅与诊断建议并存时复制横幅原文且不掺诊断段() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            showResultClearingResidentDegraded(panel, makeResult(perfWarnings = listOf(dialectQuotePerfWarning())))
+            val button = panel.errorCopyButtonForTest()!!
+            assertEquals(
+                "前置：只有诊断建议时先落到诊断档",
+                MpSqlVisualizerBundle.message("panel.copyDiagnostics"),
+                button.text,
+            )
+
+            panel.showDegradedBannerForTest(PreviewDegradationReason.FILE_UNAVAILABLE)
+            waitForEdt()
+            val bannerText = panel.degradationBannerForTest().textForTest()
+            assertTrue("横幅在场按钮仍可见", button.isVisible)
+            assertEquals(
+                "横幅 + 诊断 ⇒ 错误优先，文案切回「复制错误信息」",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                button.text,
+            )
+            assertTrue(panel.copyError())
+            val copied = clipboard.text().orEmpty()
+            assertEquals("错误优先：只复制横幅原文：$copied", bannerText, copied)
+            assertFalse(
+                "文案是错误信息时不得把诊断段拼进来：$copied",
+                copied.contains(dialectQuotePerfText()),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /**
+     * D321 边界守护：`${}` 直替横幅（[DegradationBanner.Kind.DOLLAR_INJECT]）**不算**错误信息——
+     * 它是措辞中性的可关闭信息提示（带 ✕、橙色信息档），套「复制错误信息」等于把中性提示说成
+     * 插件出错。屏幕只有它时按钮应保持隐藏、`copyError()` 返回 false 且不动剪贴板。
+     */
+    fun test仅直替信息横幅时按钮隐藏且不复制() {
+        SqlPreviewPanel.resetDollarMarkForTest()
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val sentinel = "__d321_sentinel__"
+        clipboard.seedText(sentinel)
+        val panel = SqlPreviewPanel(project)
+        try {
+            // 非 XML 形态读产物计数（D252 口径）：两处 `${}` ⇒ DOLLAR_INJECT 挂起
+            showResultClearingResidentDegraded(panel, makeResult(dollarRawCount = 2))
+            val banner = panel.degradationBannerForTest()
+            assertEquals(
+                "前置：直替提示应挂起（headless 降级横幅已收）",
+                DegradationBanner.Kind.DOLLAR_INJECT,
+                banner.kindForTest(),
+            )
+            assertTrue("前置：横幅可见", banner.isVisible)
+            val button = panel.errorCopyButtonForTest()!!
+            assertFalse("DOLLAR_INJECT 不得套错误信息档：按钮应隐藏", button.isVisible)
+            assertFalse("屏幕无错误信息时 copyError() 应返回 false", panel.copyError())
+            assertEquals("返回 false 时不得动剪贴板", sentinel, clipboard.text())
+        } finally {
+            SqlPreviewPanel.resetDollarMarkForTest()
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /**
+     * D321 优先序：横幅与 `currentWarning` **并存**——警示槽优先（横幅只是警示的呈现文案，
+     * 带前缀/计数），复制的是警示原文，不得复制横幅呈现文案。
+     */
+    fun test横幅与警示并存时复制警示而非横幅() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            val warning = "boom 解析失败"
+            showResultClearingResidentDegraded(panel, makeResult(warning = warning))
+            val banner = panel.degradationBannerForTest()
+            assertEquals(
+                "前置：警示在场 ⇒ 渲染警示横幅",
+                DegradationBanner.Kind.RENDER_WARNING,
+                banner.kindForTest(),
+            )
+            val bannerText = banner.textForTest()
+            assertFalse("前置：横幅是呈现文案（带前缀），与警示槽原文不同", bannerText == warning)
+
+            val button = panel.errorCopyButtonForTest()!!
+            assertTrue("警示在场按钮应可见", button.isVisible)
+            assertEquals(
+                "并存时文案仍是「复制错误信息」",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                button.text,
+            )
+            assertTrue(panel.copyError())
+            val copied = clipboard.text().orEmpty()
+            assertEquals("优先序：警示槽 > 横幅，复制警示原文", warning, copied)
+            assertFalse("不得改复制横幅的呈现文案：$copied", copied == bannerText)
         } finally {
             panel.clear()
             panel.dispose()
