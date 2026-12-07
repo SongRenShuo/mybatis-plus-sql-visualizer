@@ -21,10 +21,13 @@ import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiMethodReferenceExpression
 import com.intellij.psi.PsiNewExpression
 import com.intellij.psi.PsiParameter
+import com.intellij.psi.PsiParenthesizedExpression
 import com.intellij.psi.PsiPolyadicExpression
 import com.intellij.psi.PsiPrefixExpression
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiType
+import com.intellij.psi.PsiVariable
+import com.intellij.psi.util.InheritanceUtil
 import com.intellij.psi.util.PsiTreeUtil
 
 /**
@@ -736,5 +739,372 @@ object ArgResolver {
             }
         }
         return WrapperArg.FuncArg(columns, values)
+    }
+
+    // ------------------------------------------------------------------
+    // T-MSW 车道 A：Map 字面量静态展开（自研 JPA Map 后缀算子预览的共同基础）
+    // ------------------------------------------------------------------
+
+    /**
+     * Map 字面量的静态展开结果。
+     *
+     * @param entries  有序键值对，**保持源码 put/of 顺序**（builder 链按语义反转，见 [resolveMapLiteral]）
+     * @param resolved false 表示「确认是 Map 形态但键或值不可静态解析」——调用方应据此降级为
+     *                 占位渲染 + warning，而不是把缺失的条目当成「没有条件」
+     */
+    data class ResolvedMapLiteral(
+        val entries: List<Pair<String, SqlValue>>,
+        val resolved: Boolean,
+        /**
+         * T-MSW：多值条目（`_in` / `_between` 用）。
+         *
+         * [entries] 一个 key 只带一个 [SqlValue]；`Map.of("id_in", List.of(1, 2))` 的单值形态
+         * 会把整个 `List.of(1, 2)` 变成一个占位符，拿不到两个元素。本字段把列表/数组字面量
+         * 展开成多值；非多值条目退化为单元素列表，与 [entries] 一一对应。
+         */
+        val multiEntries: List<Pair<String, List<SqlValue>>> = entries.map { it.first to listOf(it.second) },
+    )
+
+    /** 「是 Map 形态、内容不可知」的共享结果（不可变，可安全复用）。 */
+    private val UNRESOLVED_MAP = ResolvedMapLiteral(emptyList(), resolved = false)
+
+    /** 字面量 / 变量追踪的最大深度（防循环引用；与 [ExpressionEvaluator] 的追踪深度同量级）。 */
+    private const val MAP_LITERAL_MAX_DEPTH = 4
+
+    /** key 变量追踪的最大深度。 */
+    private const val MAP_KEY_MAX_DEPTH = 5
+
+    /** Hutool `MapBuilder` 的 put 方法名（链式，返回自身）。 */
+    private const val PUT_METHOD = "put"
+
+    /** `java.util.Map` 的全限定名（继承判定用）。 */
+    private const val JAVA_UTIL_MAP = "java.util.Map"
+
+    /** builder 链的终结方法：`build()` / Hutool `map()`。 */
+    private val MAP_BUILDER_TERMINALS = setOf("build", "map")
+
+    /** builder 链的起点方法名（`MapUtil.builder(...)` / `MapBuilder.create()`）。 */
+    private val MAP_BUILDER_ROOT_METHODS = setOf("builder", "create")
+
+    /** builder 链起点的接收者简单类名。 */
+    private val MAP_BUILDER_RECEIVERS = setOf("MapUtil", "MapBuilder", "ImmutableMap", "ImmutableSortedMap")
+
+    /** 静态工厂形态的接收者简单类名（`Map.of` / `MapUtil.of` / `ImmutableMap.of` 等）。 */
+    private val MAP_FACTORY_RECEIVERS = setOf("Map", "ImmutableMap", "MapUtil", "HashMap", "LinkedHashMap", "TreeMap")
+
+    /** 直接按类名识别的 Map 实现（类型解析失败时的兜底判据）。 */
+    private val MAP_TYPE_NAMES = setOf(
+        "Map", "SortedMap", "NavigableMap", "ConcurrentMap", "ConcurrentNavigableMap",
+        "HashMap", "LinkedHashMap", "TreeMap", "Hashtable", "WeakHashMap", "IdentityHashMap",
+        "EnumMap", "ConcurrentHashMap", "ConcurrentSkipListMap", "ImmutableMap", "ImmutableSortedMap",
+    )
+
+    /**
+     * T-MSW：把 Map 字面量表达式静态展开为有序键值对。
+     *
+     * 识别形态（其余表达式返回 null，表示「不是 Map，不认领」）：
+     *  1. `Map.of(k1, v1, k2, v2, ...)` / `Map.ofEntries(Map.entry(k, v), ...)`
+     *     （`ImmutableMap.of` / `MapUtil.of` 等同类静态工厂同口径）
+     *  2. `MapUtil.builder(...).put(a, 1).put(b, 2).build()` / `.map()`：PSI 链由外向内，
+     *     收集 put 后**反转成源码顺序**（[collectCallChain] 返回由内向外，恰好即源码顺序）
+     *  3. `new HashMap<>() {{ put(k, v); ... }}` 双括号初始化（块内语句按文档顺序）
+     *  4. 局部变量 / 字段引用 → 初始化表达式（仅 resolveVariables=true 时追踪）
+     *
+     * 键必须是字符串字面量或可追踪到字符串字面量的变量；键/值不可解析时仍返回结果，
+     * 但 `resolved=false` 且 `entries` 只含已解析部分。
+     *
+     * @param expression       待识别的表达式
+     * @param resolveVariables 是否追踪局部变量初始化（false 时变量实参一律返回 null，
+     *                         与 M14.6「替换 ? 占位符」配置口径一致）
+     */
+    fun resolveMapLiteral(expression: PsiExpression, resolveVariables: Boolean = true): ResolvedMapLiteral? =
+        resolveMapLiteral(expression, resolveVariables, 0)
+
+    private fun resolveMapLiteral(
+        expression: PsiExpression,
+        resolveVariables: Boolean,
+        depth: Int,
+    ): ResolvedMapLiteral? {
+        if (depth > MAP_LITERAL_MAX_DEPTH) return null
+        return when (expression) {
+            // 括号表达式：`(Map.of(...))` 剥一层括号再判
+            is PsiParenthesizedExpression ->
+                expression.expression?.let { resolveMapLiteral(it, resolveVariables, depth + 1) }
+
+            // Map.of / Map.ofEntries / MapUtil.of；不是静态工厂时再试 builder 链（build/map 终结）
+            is PsiMethodCallExpression ->
+                resolveMapFactoryCall(expression, resolveVariables)
+                    ?: resolveMapBuilderChain(expression, resolveVariables)
+
+            // new HashMap<>() / new HashMap<>() {{ put(...) }}
+            is PsiNewExpression -> resolveNewMapLiteral(expression, resolveVariables)
+
+            // 变量引用 → 初始化表达式（关闭变量追踪时不认领）
+            is PsiReferenceExpression ->
+                if (resolveVariables) resolveVariableMap(expression, resolveVariables, depth) else null
+
+            else -> null
+        }
+    }
+
+    /**
+     * 变量引用 → 初始化表达式递归解析。
+     *
+     * 初始化表达式不是 Map 字面量（或没有初始化，例如方法形参）时，只有**声明类型确为 Map**
+     * 才返回「Map 形态但不可解析」——类型不是 Map 的变量不认领（返回 null），避免把任意
+     * 变量实参当成 Map 条件容器。
+     */
+    private fun resolveVariableMap(
+        reference: PsiReferenceExpression,
+        resolveVariables: Boolean,
+        depth: Int,
+    ): ResolvedMapLiteral? {
+        val variable = runCatching { reference.resolve() }.getOrNull() as? PsiVariable ?: return null
+        val initializer = variable.initializer
+        if (initializer != null) {
+            resolveMapLiteral(initializer, resolveVariables, depth + 1)?.let { return it }
+        }
+        return if (isMapType(variable.type)) UNRESOLVED_MAP else null
+    }
+
+    /**
+     * 静态工厂形态：`Map.of` / `Map.ofEntries` / `MapUtil.of` / `MapUtil.newHashMap()`。
+     *
+     * 返回 null 表示「接收者/方法名不构成 Map 静态工厂」（交给 builder 链分支继续判）。
+     */
+    private fun resolveMapFactoryCall(
+        call: PsiMethodCallExpression,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral? {
+        val methodName = call.methodExpression.referenceName ?: return null
+        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: return null
+        if (receiver !in MAP_FACTORY_RECEIVERS) return null
+        return when (methodName) {
+            "of" -> entriesOfPairs(call.argumentList.expressions.asList(), resolveVariables)
+            "ofEntries" -> entriesOfEntries(call.argumentList.expressions.asList(), resolveVariables)
+            // Hutool MapUtil.newHashMap(...)：无实参 = 空 Map；带实参（容量/源 Map）内容不可知
+            "newHashMap", "newLinkedHashMap", "newTreeMap", "newConcurrentHashMap" ->
+                if (call.argumentList.expressions.isEmpty()) ResolvedMapLiteral(emptyList(), resolved = true)
+                else UNRESOLVED_MAP
+            else -> null
+        }
+    }
+
+    /** `Map.of(k1, v1, k2, v2, ...)`：实参两两一组；奇数个实参视为不可解析（源码不会编译过）。 */
+    private fun entriesOfPairs(
+        expressions: List<PsiExpression>,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral {
+        val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
+        var resolved = expressions.size % 2 == 0
+        var index = 0
+        while (index + 1 < expressions.size) {
+            val key = resolveMapKeyText(expressions[index])
+            if (key == null) {
+                resolved = false
+            } else {
+                entries += key to mapValueOf(expressions[index + 1], resolveVariables)
+                multiEntries += key to mapValuesOf(expressions[index + 1], resolveVariables)
+            }
+            index += 2
+        }
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
+    }
+
+    /** `Map.ofEntries(Map.entry(k, v), ...)`：每个实参必须是 `entry(k, v)` 调用。 */
+    private fun entriesOfEntries(
+        expressions: List<PsiExpression>,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral {
+        val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
+        var resolved = true
+        for (expression in expressions) {
+            val entryCall = expression as? PsiMethodCallExpression
+            val entryArgs = entryCall?.argumentList?.expressions
+            if (entryCall == null || entryCall.methodExpression.referenceName != "entry" ||
+                entryArgs == null || entryArgs.size < 2
+            ) {
+                resolved = false
+                continue
+            }
+            val key = resolveMapKeyText(entryArgs[0])
+            if (key == null) {
+                resolved = false
+            } else {
+                entries += key to mapValueOf(entryArgs[1], resolveVariables)
+                multiEntries += key to mapValuesOf(entryArgs[1], resolveVariables)
+            }
+        }
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
+    }
+
+    /**
+     * builder 链形态：`MapUtil.builder(...).put(a, 1).put(b, 2).build()` / `.map()`。
+     *
+     * 顺序：PSI 外层是**最后一次** put，[collectCallChain] 由内向外回溯，得到的 put 列表
+     * 恰好是源码顺序（`a` 在前），无需再反转。
+     *
+     * 链上与链首的对象识别：
+     *  - 链首若是 `MapUtil.builder(...)` / `MapBuilder.create()` 调用，从第二个元素起算 put；
+     *  - 链首落在**指向 builder 初始化的变量**上（`MapBuilder<K, V> b = MapUtil.builder(); b.put(...)`）
+     *    时按同一口径识别；
+     *  - 链上出现 put 以外的中段调用（`remove` / `extend` 等）、或链首不是上述两种形态，
+     *    一律返回 null（不猜语义，防止误吃 Lombok `Xxx.builder()...build()` 这类非 Map 链）。
+     */
+    private fun resolveMapBuilderChain(
+        call: PsiMethodCallExpression,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral? {
+        val terminal = call.methodExpression.referenceName ?: return null
+        if (terminal !in MAP_BUILDER_TERMINALS) return null
+        val chain = collectCallChain(call)
+        // 链首是否就是 builder 根调用（是则跳过它，它自己不是 put）
+        val rootIsCall = chain.size >= 2 && isMapBuilderRoot(chain[0])
+        val puts = chain.subList(if (rootIsCall) 1 else 0, chain.size - 1)
+        if (puts.any { it.methodExpression.referenceName != PUT_METHOD }) return null
+        if (!rootIsCall) {
+            // 链首不是 builder 根调用时，它必须挂在指向 builder 的变量/字段上
+            val rootQualifier = (puts.firstOrNull() ?: call).methodExpression.qualifierExpression
+            if (!isMapBuilderRoot(rootQualifier)) return null
+        }
+        val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
+        var resolved = true
+        for (put in puts) {
+            val args = put.argumentList.expressions
+            if (args.size < 2) {
+                resolved = false
+                continue
+            }
+            val key = resolveMapKeyText(args[0])
+            if (key == null) {
+                resolved = false
+            } else {
+                entries += key to mapValueOf(args[1], resolveVariables)
+                multiEntries += key to mapValuesOf(args[1], resolveVariables)
+            }
+        }
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
+    }
+
+    /**
+     * builder 链起点判定：`MapUtil.builder(...)` / `MapBuilder.create()`，
+     * 或指向这种初始化的局部变量（`MapBuilder<K, V> b = MapUtil.builder();` 之后的 `b.put(...)`）。
+     */
+    private fun isMapBuilderRoot(expression: PsiExpression?, depth: Int = 0): Boolean {
+        if (expression == null || depth > MAP_LITERAL_MAX_DEPTH) return false
+        if (expression is PsiReferenceExpression) {
+            val variable = runCatching { expression.resolve() }.getOrNull() as? PsiVariable ?: return false
+            return isMapBuilderRoot(variable.initializer, depth + 1)
+        }
+        val call = expression as? PsiMethodCallExpression ?: return false
+        val rootMethodName = call.methodExpression.referenceName ?: return false
+        if (rootMethodName !in MAP_BUILDER_ROOT_METHODS) return false
+        val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.') ?: return false
+        return receiver in MAP_BUILDER_RECEIVERS
+    }
+
+    /**
+     * `new HashMap<>()` / `new HashMap<>() {{ put(k, v); ... }}`。
+     *
+     *  - 无匿名类体：无实参 = 空 Map（可解析）；带实参（`new HashMap<>(source)`）内容不可知；
+     *  - 双括号初始化：块内 `put` 调用按**文档顺序**收集（就是源码顺序，不需反转）。
+     */
+    private fun resolveNewMapLiteral(
+        expression: PsiNewExpression,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral? {
+        if (!isMapType(expression.type)) return null
+        val initializers = expression.anonymousClass?.initializers.orEmpty()
+        if (initializers.isEmpty()) {
+            val hasConstructorArgs = expression.argumentList?.expressions?.isNotEmpty() == true
+            return if (hasConstructorArgs) UNRESOLVED_MAP else ResolvedMapLiteral(emptyList(), resolved = true)
+        }
+        val entries = mutableListOf<Pair<String, SqlValue>>()
+        val multiEntries = mutableListOf<Pair<String, List<SqlValue>>>()
+        var resolved = true
+        for (initializer in initializers) {
+            for (put in PsiTreeUtil.collectElementsOfType(initializer, PsiMethodCallExpression::class.java)) {
+                if (put.methodExpression.referenceName != PUT_METHOD) continue
+                val args = put.argumentList.expressions
+                if (args.size < 2) {
+                    resolved = false
+                    continue
+                }
+                val key = resolveMapKeyText(args[0])
+                if (key == null) {
+                    resolved = false
+                } else {
+                    entries += key to mapValueOf(args[1], resolveVariables)
+                    multiEntries += key to mapValuesOf(args[1], resolveVariables)
+                }
+            }
+        }
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
+    }
+
+    /**
+     * Map key → 字符串：只认字符串字面量，或**可追踪到字符串字面量**的变量/字段引用
+     * （`static final String K = "name_like";`）。追踪不到 → null（调用方置 resolved=false）。
+     *
+     * key 是结构信息（决定列与算子），不受 resolveVariables 开关影响——关掉变量替换只影响
+     * **值**是否内联，不该让整条条件消失。
+     */
+    private fun resolveMapKeyText(expression: PsiExpression, depth: Int = 0): String? {
+        if (depth > MAP_KEY_MAX_DEPTH) return null
+        return when (expression) {
+            is PsiLiteralExpression -> expression.value as? String
+            is PsiParenthesizedExpression -> expression.expression?.let { resolveMapKeyText(it, depth + 1) }
+            is PsiReferenceExpression -> {
+                val variable = runCatching { expression.resolve() }.getOrNull() as? PsiVariable ?: return null
+                val initializer = variable.initializer ?: return null
+                resolveMapKeyText(initializer, depth + 1)
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Map 多值求值（T-MSW `_in` / `_between`）：把 `List.of(...)` / `Set.of(...)` /
+     * `Arrays.asList(...)` / 数组字面量展开成多个 [SqlValue]；其余表达式退化为单元素列表。
+     */
+    private fun mapValuesOf(expression: PsiExpression, resolveVariables: Boolean): List<SqlValue> {
+        val call = expression as? PsiMethodCallExpression
+        if (call != null) {
+            val name = call.methodExpression.referenceName
+            val receiver = call.methodExpression.qualifierExpression?.text?.substringAfterLast('.')
+            if (receiver in MULTI_VALUE_RECEIVERS && name in MULTI_VALUE_METHODS) {
+                return call.argumentList.expressions.map { mapValueOf(it, resolveVariables) }
+            }
+        }
+        val newExpression = expression as? PsiNewExpression
+        val arrayInitializer = newExpression?.arrayInitializer
+        if (arrayInitializer != null) {
+            return arrayInitializer.initializers.map { mapValueOf(it, resolveVariables) }
+        }
+        return listOf(mapValueOf(expression, resolveVariables))
+    }
+
+    /** 多值静态工厂的接收者简单类名。 */
+    private val MULTI_VALUE_RECEIVERS = setOf("List", "Set", "Arrays", "CollUtil", "CollectionUtil")
+
+    /** 多值静态工厂的方法名。 */
+    private val MULTI_VALUE_METHODS = setOf(
+        "of", "asList", "newArrayList", "newHashSet", "singletonList", "singleton",
+    )
+
+    /** Map 值求值：与常规实参同口径（开关关闭时恒占位符，源码常量恒内联）。 */
+    private fun mapValueOf(expression: PsiExpression, resolveVariables: Boolean): SqlValue =
+        if (resolveVariables) ExpressionEvaluator.evaluate(expression) else SqlValue.Placeholder(expression.text)
+
+    /** 类型是否为 Map：先按类名（`resolve()` 失败时用 presentableText 兜底），再按继承链判定。 */
+    private fun isMapType(type: PsiType?): Boolean {
+        if (type == null) return false
+        val className = (type as? PsiClassType)?.resolve()?.name
+            ?: type.presentableText.substringBefore('<').substringAfterLast('.')
+        if (className in MAP_TYPE_NAMES) return true
+        return runCatching { InheritanceUtil.isInheritor(type, JAVA_UTIL_MAP) }.getOrDefault(false)
     }
 }

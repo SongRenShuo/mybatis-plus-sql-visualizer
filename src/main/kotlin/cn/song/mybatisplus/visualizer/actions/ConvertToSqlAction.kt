@@ -9,6 +9,7 @@ import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.HqlQueryLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.JpqlQueryLocator
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.NamedQueryLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
@@ -179,7 +180,7 @@ class ConvertToSqlAction : AnAction() {
         // ReadAction）里做；放到下面的 onResult 回调里就是在 EDT 上查索引。回调只消费这里的预解析结果。
         val mapperXmlTags = java.util.concurrent.atomic.AtomicReference<List<XmlTag>>(emptyList())
         // T-PerfSweep34 券01（2026-11-26 第十一期性能调研 §4.1）：L110 只修了九条兜底里的第一条
-        // （Mapper XML），第 8 条 tryJpaFallback 的第 5 步仍在 EDT 上同步跑
+        // （Mapper XML），第 8 条 tryJpaFallback 的第 6 步仍在 EDT 上同步跑
         // `previewRepositoryDeclaration` → JpaEntityResolver.resolve → HibernateNamingConfigProbe
         // （FilenameIndex 索引查询 + readText 读盘），与 L110 是同一回调、同一类操作。此处前置到
         // compute 块：回调只消费结果。该预计算不记历史（computeRepositoryDeclaration 无副作用），
@@ -463,7 +464,8 @@ class ConvertToSqlAction : AnAction() {
     }
 
     /**
-     * JPA 三态回落（波次一）：派生查询 / @Query / CriteriaQuery —— 命中任一即触发预览并返回 true。
+     * JPA 回落（波次一 + T-MSW）：@Query / Map 参数后缀查询 / 派生查询 / CriteriaQuery
+     * —— 命中任一即触发预览并返回 true。
      * 调用方在返回 true 后立即 return，不再走 MyBatis 注解候选回落。
      */
     private fun tryJpaFallback(
@@ -481,23 +483,35 @@ class ConvertToSqlAction : AnAction() {
             }
             return true
         }
-        // 2. JPA 回落：派生查询（无 @Query 的方法名推导）
+        // 2. JPA 回落（T-MSW）：Map 参数后缀查询（`findAllByParams(params)` / `findAll(map)` /
+        //    `deleteByParams(map)` / `updateByParams(map)`）。**必须排在派生查询判定之前**——
+        //    `findAllByParams` / `deleteByParams` 这类方法名同样满足 PartTree 派生形态，
+        //    后置会被 `previewDerivedQuery` 抢走并把 Map 实参当成单个绑定值，输出条件全丢的错误 SQL。
+        //    `isAnchor` 自己完成方法名 + 实参 Map 后缀门控（非 Map 参数一律不认领），
+        //    故 @Query 分支仍在其前面（有 @Query 时注解语义优先）。
+        if (MapParamsQueryLocator.isAnchor(element)) {
+            SqlPreviewService.previewAsync(project, { service.previewMapParams(element) }) { result ->
+                SqlPreviewService.showResult(project, result, sourceLocation)
+            }
+            return true
+        }
+        // 3. JPA 回落：派生查询（无 @Query 的方法名推导）
         if (method != null && DerivedMethodLocator.isDerivedQuery(method)) {
             SqlPreviewService.previewAsync(project, { service.previewDerivedQuery(method) }) { result ->
                 SqlPreviewService.showResult(project, result, sourceLocation)
             }
             return true
         }
-        // 3. JPA 回落：CriteriaQuery
+        // 4. JPA 回落：CriteriaQuery
         if (CriteriaQueryLocator.locate(element) != null) {
             SqlPreviewService.previewAsync(project, { service.previewCriteriaQuery(element) }) { result ->
                 SqlPreviewService.showResult(project, result, sourceLocation)
             }
             return true
         }
-        // 4. JPA 回落（T-J9 调用点锚点）：service/controller 中调用 Repository 派生/@Query/@Procedure 方法处
+        // 5. JPA 回落（T-J9 调用点锚点）：service/controller 中调用 Repository 派生/@Query/@Procedure 方法处
         if (tryRepositoryCallSiteFallback(service, project, element, sourceLocation)) return true
-        // 5. JPA 回落（F-1 修复）：Repository **接口方法声明行**——`deleteAllInBatch()` 这类 bulk 形态
+        // 6. JPA 回落（F-1 修复）：Repository **接口方法声明行**——`deleteAllInBatch()` 这类 bulk 形态
         //    既不在派生查询线（无 `By`、`*All` 词干白名单不放行 `InBatch`）也无调用表达式，
         //    声明行光标下零可达；此处按接口泛型解析实体后走同一条 CRUD 模板线。
         //    T-PerfSweep34 券01：实体解析（FilenameIndex 索引查询 + 读配置）已在 compute 块预计算，
@@ -522,9 +536,10 @@ class ConvertToSqlAction : AnAction() {
         element: PsiElement,
     ): SqlPreviewService.RepositoryDeclarationProbe? {
         val method = PsiTreeUtil.getParentOfType(element, PsiMethod::class.java, false) ?: return null
-        // 与 tryJpaFallback 的前四步同一口径：@Query / 派生查询 / CriteriaQuery 优先，
-        // 它们命中时第 5 步本就不会走到——此处提前排除，省掉白算。
+        // 与 tryJpaFallback 的前五步同一口径：@Query / Map 参数 / 派生查询 / CriteriaQuery 优先，
+        // 它们命中时第 6 步本就不会走到——此处提前排除，省掉白算。
         if (JpqlQueryLocator.hasQueryAnnotation(method)) return null
+        if (MapParamsQueryLocator.isAnchor(element)) return null
         if (DerivedMethodLocator.isDerivedQuery(method)) return null
         if (CriteriaQueryLocator.locate(element) != null) return null
         val iface = method.containingClass ?: return null
@@ -534,7 +549,7 @@ class ConvertToSqlAction : AnAction() {
     }
 
     /**
-     * F-1 修复：Repository 接口**声明行**回落（[tryJpaFallback] 第 5 步）。
+     * F-1 修复：Repository 接口**声明行**回落（[tryJpaFallback] 第 6 步）。
      *
      * 只认接口声明（实现类方法由既有路径覆盖），实体解析走 `resolveRepositoryEntityFromClass` 的
      * 严格基类判定——非 Repository 接口返回 null，不会误亮普通接口方法。
