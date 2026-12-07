@@ -157,7 +157,8 @@ object MapParamsQueryLocator {
      * 但语义是「Map 后缀算子」而不是派生查询；派生判定必须先用本函数排除，否则接口声明行
      * 会被派生查询分支标锚（T-MSW 真机用例 `MapParamsGutterTest` 已固化该边界）。
      */
-    fun isMapParamsMethodName(name: String?): Boolean = name != null && METHOD_KINDS.containsKey(name)
+    fun isMapParamsMethodName(name: String?): Boolean =
+        name != null && name != FIND_ALL && METHOD_KINDS.containsKey(name)
 
     /**
      * 从单个方法调用构建模型。

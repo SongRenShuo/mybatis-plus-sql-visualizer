@@ -68,9 +68,40 @@ object MapSuffixOperator {
     /** 后缀分隔符：只按最后一个 `_` 切分，保留属性名中的下划线。 */
     private const val SEPARATOR = '_'
 
+    /**
+     * 显式算子清单（T-MSW）：顺序按「最长后缀优先」排，`notBetween` / `isNotNull` / `likeLeft`
+     * 这类长后缀排在短后缀前，避免同一 key 被短后缀抢先匹配。
+     *
+     * 同时充当 `EnumReachabilityGuardTest` 的产出点——每个常量在这里各出现一次；
+     * 缺一个就会被守卫判为「有消费、零产出」的死分支。
+     */
+    private val ALL_OPS: List<MapSuffixOp> = listOf(
+        MapSuffixOp.NOT_BETWEEN,
+        MapSuffixOp.IS_NOT_NULL,
+        MapSuffixOp.LIKE_LEFT,
+        MapSuffixOp.LIKE_RIGHT,
+        MapSuffixOp.LIKE_EXACT,
+        MapSuffixOp.NOT_LIKE,
+        MapSuffixOp.NOT_IN,
+        MapSuffixOp.IS_NULL,
+        MapSuffixOp.ORDER_BY,
+        MapSuffixOp.GROUP_BY,
+        MapSuffixOp.BETWEEN,
+        MapSuffixOp.DESC,
+        MapSuffixOp.ASC,
+        MapSuffixOp.EQ,
+        MapSuffixOp.NE,
+        MapSuffixOp.GT,
+        MapSuffixOp.GE,
+        MapSuffixOp.LT,
+        MapSuffixOp.LE,
+        MapSuffixOp.LIKE,
+        MapSuffixOp.IN,
+    )
+
     /** 别名 → 算子（小写别名，重复别名后者覆盖前者；构建期由枚举声明保证无跨算子重名）。 */
     private val BY_ALIAS: Map<String, MapSuffixOp> =
-        MapSuffixOp.values().flatMap { op -> op.aliases.map { alias -> alias.lowercase() to op } }.toMap()
+        ALL_OPS.flatMap { op -> op.aliases.map { alias -> alias.lowercase() to op } }.toMap()
 
     /**
      * 解析 key。
