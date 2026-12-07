@@ -31,6 +31,8 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
     private fun makeResult(
         warning: String? = null,
         perfWarnings: List<PerfWarning>? = null,
+        // D320：信息级 note 档（横幅以 ℹ 呈现）——用于钉住「note 归错误信息档」的边界契约
+        informationalWarning: Boolean = false,
     ) = PreviewResult(
         sql = "SELECT id\nFROM user\nWHERE username = ?\nORDER BY id DESC",
         compactSql = "SELECT id FROM user WHERE username = ? ORDER BY id DESC",
@@ -39,6 +41,7 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         wrapperType = WrapperType.LAMBDA_QUERY,
         tableName = "user",
         warning = warning,
+        informationalWarning = informationalWarning,
         columns = listOf("id", "username"),
         perfWarnings = perfWarnings,
     )
@@ -300,6 +303,12 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
             panel.showResult(makeResult(warning = "boom 解析失败"))
             waitForEdt()
             assertTrue("只有警示时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            // D320：有错误信息 ⇒ 文案走「复制错误信息」
+            assertEquals(
+                "只有警示时文案应为复制错误信息",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                panel.errorCopyButtonForTest()!!.text,
+            )
             assertTrue("只有警示时复制应返回 true", panel.copyError())
             assertEquals("复制内容应为警示全文（无 perf 时不得掺入分段）", "boom 解析失败", clipboard.text())
         } finally {
@@ -308,7 +317,12 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         }
     }
 
-    fun test只有性能建议时复制错误按钮可见且复制原文() {
+    /**
+     * D320（用户原话「应该根据内容动态显示的，例如有错误信息和诊断信息，那就是错误信息优先」）：
+     * 只有性能建议（＝诊断信息）时，按钮文案必须是「复制诊断信息」——此前恒为「复制错误信息」，
+     * 名不符实（屏幕上没有任何错误信息）。可见性与复制原文的意图沿用 D309 用例，只把断言换成新文案。
+     */
+    fun test只有性能建议时按钮文案为复制诊断信息且复制诊断原文() {
         // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
         val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
         val panel = SqlPreviewPanel(project)
@@ -319,10 +333,53 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
             val errorCopy = panel.errorCopyButtonForTest()
             assertNotNull("性能建议在场也应有复制按钮", errorCopy)
             assertTrue("只有性能建议时按钮必须可见（D309 核心缺口）", errorCopy!!.isVisible)
+            assertEquals(
+                "只有诊断信息时文案必须切到「复制诊断信息」",
+                MpSqlVisualizerBundle.message("panel.copyDiagnostics"),
+                errorCopy.text,
+            )
+            assertFalse(
+                "此时不得仍显示「复制错误信息」（名不符实正是本次改动要修的问题）",
+                errorCopy.text == MpSqlVisualizerBundle.message("panel.copyError"),
+            )
             assertTrue("只有性能建议时复制应返回 true", panel.copyError())
             assertEquals(
                 "复制内容必须含屏幕上那条 perf 原文（与 perf 行同源：前缀 + 本地化文案）",
                 dialectQuotePerfText(),
+                clipboard.text(),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /** D320：多条诊断建议按 perf 行原顺序、换行分隔复制（与屏幕一一对应，不黏成流水账）。 */
+    fun test多条诊断信息按行序换行分隔复制() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(
+                makeResult(
+                    perfWarnings = listOf(
+                        dialectQuotePerfWarning(),
+                        PerfWarning("order_by_without_limit", PerfSeverity.WARN, "perf.order_by_without_limit"),
+                    ),
+                ),
+            )
+            waitForEdt()
+            assertEquals(
+                "只有诊断信息时文案为复制诊断信息",
+                MpSqlVisualizerBundle.message("panel.copyDiagnostics"),
+                panel.errorCopyButtonForTest()!!.text,
+            )
+            assertTrue(panel.copyError())
+            assertEquals(
+                "多条诊断建议应按行序、换行分隔复制",
+                listOf(
+                    dialectQuotePerfText(),
+                    "⚠ " + MpSqlVisualizerBundle.message("perf.order_by_without_limit"),
+                ).joinToString("\n"),
                 clipboard.text(),
             )
         } finally {
@@ -349,7 +406,14 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
         }
     }
 
-    fun test警示与性能建议并存时复制内容含两段且警示在前() {
+    /**
+     * D320 契约变更（有意，非回归）：两类并存时**不再拼接**——错误优先，只复制警示。
+     *
+     * 旧契约是「警示在前、perf 随后一起复制」，可它和「文案写着复制错误信息」自相矛盾：用户
+     * 复制一条报错去贴 issue，却连带粘上几句与报错无关的性能建议。现断言收紧为精确等值
+     * （原先只查 index 次序，比现在宽松）：剪贴板**恰为**警示全文，且不含任何诊断段原文。
+     */
+    fun test警示与性能建议并存时文案为复制错误信息且只复制警示() {
         // T-ClipboardIso：内存剪贴板（不碰系统剪贴板）
         val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
         val panel = SqlPreviewPanel(project)
@@ -365,15 +429,93 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
             )
             waitForEdt()
             assertTrue("两者并存时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertEquals(
+                "错误优先：并存时文案仍是复制错误信息",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                panel.errorCopyButtonForTest()!!.text,
+            )
             assertTrue("两者并存时复制应返回 true", panel.copyError())
             val copied = clipboard.text().orEmpty()
-            val warningIndex = copied.indexOf("boom 解析失败")
-            val perf1Index = copied.indexOf(dialectQuotePerfText())
-            val perf2Index = copied.indexOf("⚠ " + MpSqlVisualizerBundle.message("perf.order_by_without_limit"))
-            assertTrue("复制内容应含警示全文：$copied", warningIndex >= 0)
-            assertTrue("复制内容应含第一条 perf 原文：$copied", perf1Index >= 0)
-            assertTrue("复制内容应含第二条 perf 原文：$copied", perf2Index >= 0)
-            assertTrue("警示应排在性能建议之前：$copied", warningIndex < perf1Index && perf1Index < perf2Index)
+            assertEquals("错误优先：并存时只复制警示全文：$copied", "boom 解析失败", copied)
+            assertFalse(
+                "文案是错误信息时不得把诊断段也拼进去：$copied",
+                copied.contains(dialectQuotePerfText()) ||
+                    copied.contains("⚠ " + MpSqlVisualizerBundle.message("perf.order_by_without_limit")),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /**
+     * D320：空剪贴板行内提示（`showEmptyClipboardHint`）占用警示槽且**不经 updateMeta**——
+     * 文案必须一起刷新，否则上一轮「复制诊断信息」会残留在一条错误提示上（点了复制的是提示，
+     * 文案却写着诊断）。这是本次改动最容易漏的同源缺口。
+     */
+    fun test提示态按钮文案回到复制错误信息且复制提示原文() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(makeResult(perfWarnings = listOf(dialectQuotePerfWarning())))
+            waitForEdt()
+            assertEquals(
+                "前置：先落到诊断档",
+                MpSqlVisualizerBundle.message("panel.copyDiagnostics"),
+                panel.errorCopyButtonForTest()!!.text,
+            )
+            panel.showEmptyClipboardHint()
+            waitForEdt()
+            val button = panel.errorCopyButtonForTest()!!
+            assertTrue("提示态按钮应可见", button.isVisible)
+            assertEquals(
+                "提示占警示槽 ⇒ 文案必须回到复制错误信息，不得残留诊断文案",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                button.text,
+            )
+            assertTrue(panel.copyError())
+            assertEquals(
+                "错误优先：复制内容为提示原文，不掺诊断段",
+                MpSqlVisualizerBundle.message("panel.param.import.result.empty"),
+                clipboard.text(),
+            )
+        } finally {
+            panel.clear()
+            panel.dispose()
+        }
+    }
+
+    /**
+     * D320 边界守护（`currentWarningIsNote` 信息级提示）：警示槽里除了真错误，也住着信息级
+     * note（如「待填值」降级提示、XML/iBatis 引擎行为说明，横幅以 ℹ 而非 ⚠ 呈现）。
+     * 本次改动按用户口径只分两档文案，note 归「错误信息」档——本用例把这层取舍钉成可见契约：
+     * 屏幕上有横幅/红字（不论 ⚠ 还是 ℹ）就是「复制错误信息」，只有无横幅的建议行才是
+     * 「复制诊断信息」。若将来要给 note 单开第三档文案，本用例会红，提醒同步改 [copyMessageKind]。
+     */
+    fun test信息级提示仍归错误信息档() {
+        val clipboard = cn.song.mybatisplus.visualizer.testutil.installFakeClipboard(testRootDisposable)
+        val panel = SqlPreviewPanel(project)
+        try {
+            panel.showResult(
+                makeResult(
+                    warning = "参数待填值，预览按空串渲染",
+                    informationalWarning = true,
+                    perfWarnings = listOf(dialectQuotePerfWarning()),
+                ),
+            )
+            waitForEdt()
+            assertTrue("信息级提示在场时按钮应可见", panel.errorCopyButtonForTest()!!.isVisible)
+            assertEquals(
+                "信息级 note 归错误信息档（本次口径：只有建议行才算诊断信息）",
+                MpSqlVisualizerBundle.message("panel.copyError"),
+                panel.errorCopyButtonForTest()!!.text,
+            )
+            assertTrue(panel.copyError())
+            assertEquals(
+                "复制内容为 note 原文",
+                "参数待填值，预览按空串渲染",
+                clipboard.text(),
+            )
         } finally {
             panel.clear()
             panel.dispose()

@@ -2239,9 +2239,14 @@ internal fun SqlPreviewPanel.showEmptyClipboardHint() {
     // D309 结论：这里**保持直写 true**，不改成 hasCopyableMessage()。本函数上一行已把
     // currentWarning 置成提示文案——它是「警示槽的临时占用者」（toast 语义，下次 updateMeta 覆盖），
     // 因此两种写法恒等价，改用判据只是多一层间接；且本提示与 perf 无因果关系，perf 段是否在场
-    // 不该成为本按钮出现的理由（真实理由是 alert 槽非空）。copyError() 此时会复制「提示 + 当前
-    // perf 段」——与屏幕一致（perf 行独立、不随提示清空），不存在「按钮出现但复制空」。
-    errorCopyButton?.isVisible = true
+    // 不该成为本按钮出现的理由（真实理由是 alert 槽非空）。copyError() 此时复制提示本身
+    // （警示槽非空 → 错误优先，D320 前是「提示 + 当前 perf 段」），不存在「按钮出现但复制空」。
+    //
+    // D320 修订：可见性之外**文案必须一起刷**——本函数不走 updateMeta，若只写 isVisible，
+    // 上一轮只有诊断建议时留下的「复制诊断信息」文案会残留在这条提示上（提示属警示槽，
+    // 该显示「复制错误信息」），点下去的复制内容也会是警示槽而非诊断。故改调单一入口
+    // [applyCopyButtonState]（D309 的「恒等价」结论不变：此处 kind 恒为 ERROR）。
+    applyCopyButtonState()
     applyMetaTruncation()
 }
 
