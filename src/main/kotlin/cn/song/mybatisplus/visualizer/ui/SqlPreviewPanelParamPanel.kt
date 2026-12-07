@@ -623,7 +623,9 @@ internal fun SqlPreviewPanel.buildBindStateRow(): JComponent {
     val showConsoleLink = LinkLabel<Any>(
         MpSqlVisualizerBundle.message("panel.console.show"), null,
     ) { _, _ ->
-        prepareDefaultConsole()
+        // T-ConsoleHintUx：这是**用户显式**要控制台，没挂上必须出声（未绑定数据源时给一次轻提示）；
+        // 其余调用方（预览打开的 eager 预热 / 失联恢复）保持静默，故只有这里传 surfaceFailure。
+        prepareDefaultConsole(surfaceFailure = true)
         refreshBindStateRow()
     }.apply {
         name = BIND_STATE_SHOW_CONSOLE_NAME
