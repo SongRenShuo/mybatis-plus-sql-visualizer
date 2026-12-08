@@ -1,0 +1,211 @@
+# 自定义插件仓库清单 `update/plugins.xml`（生成器 + 校验器 + 用法）
+
+计划出处：`docs/开发计划/20261208-1350-T-UpdateSource-插件页无法更新与安装来源缺失-开发计划.md`
+§四 B + §五 T5。要解决的问题：插件页那句黄字「无法更新插件。请选择其安装来源以接收更新」
+不是插件发的，是平台按「`options/pluginUpdateSources.xml` 里没有这个 pluginId 的条目」发的；
+自定义仓库是唯一能把来源**语义正确地**指向我们内测通道（Gitee Release）的入口。
+
+| 文件 | 作用 |
+|---|---|
+| `update/plugins.xml` | **产物**，JetBrains 自定义仓库清单，由生成器写出，勿手改 |
+| `dev-support/repo/gen-plugins-xml.py` | 生成器：从真包读事实源，按 `update/update.json` 的 URL 规则拼下载地址 |
+| `dev-support/repo/validate-plugins-xml.py` | 校验器：格式/字段/与包内事实源一致/URL 规则/本地 HTTP 真取一次 |
+| `dev-support/repo/README.md` | 本文（格式核对结论 + 用法 + 取舍 + 风险） |
+
+IDE 里要登记的地址就是**这个文件本身**：
+
+```
+https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/plugins.xml
+```
+
+---
+
+## 一、用法
+
+### 1.1 生成
+
+```bash
+python dev-support/repo/gen-plugins-xml.py
+```
+
+- 事实源：`build/distributions/mybatis-plus-sql-visualizer-<ver>.zip` →
+  包内 `mybatis-plus-sql-visualizer/lib/mybatis-plus-sql-visualizer-<ver>.jar` 的
+  `META-INF/plugin.xml`（id / version / name / vendor / idea-version / description / change-notes）。
+  **版本号一律从包里读**，不手填；包名版本与包内 `<version>` 不一致时直接报错退出。
+- 下载地址：只读 `update/update.json` 的 `downloadUrl`，把版本号换成 `{version}` 反推模板，
+  再断言形状仍是 `…/releases/download/{version}/mybatis-plus-sql-visualizer-{version}.zip`；
+  形状变了就报错，绝不自己拼地址。
+- 默认只写**最新版本一条**；`--all-versions` 把目录里每个包都列一条（体积见 §四）。
+- 幂等：输出无时间戳，条目按语义序升序，重跑字节一致（实测两次 sha256 相同）。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--repo-root DIR` | 从脚本位置向上找 `settings.gradle.kts` + `update/update.json` | 沙盒/工作树验证用 |
+| `--dist-dir DIR` | `<repo>/build/distributions`，工作树里没有 `build/` 时自动退回**主工作树** | gradle 产物在主工作树，脚本自己找 |
+| `--out FILE` | `<repo>/update/plugins.xml` | 直接覆盖 |
+| `--all-versions` | 关 | 列出目录里全部版本 |
+
+### 1.2 校验
+
+```bash
+python dev-support/repo/validate-plugins-xml.py
+```
+
+判据（缺一条即退出码 1；**夹具缺件也算失败**，空绿不算证据）：
+
+1. 文件存在、XML well-formed、根元素是 `<plugins>`；
+2. 每条 `<plugin>` 必填齐全：`id` / `url` / `version` 属性，
+   `<idea-version since-build until-build>` / `<name>` / `<description>` /
+   `<change-notes>` / `<vendor>`（vendor 文本非空）；
+3. 条目按语义序升序、无重复 `(id, version)`；
+4. 与包内事实源对齐：本地包必须存在，包内 `plugin.xml` 的 id / version / since-build / until-build
+   与清单一致（包内没写 until-build 时清单须写 `*`），`size` 等于真包字节数；
+5. 下载 URL 命名规则与 `update/update.json` 一致，且最新条目地址就是 `update.json` 的 `downloadUrl`；
+6. 起 `python -m http.server`（`127.0.0.1` + 随机端口，后台，跑完必杀）真取三条 URL，
+   都必须是 200，并把状态码打进报告（见 §三）。
+
+| 参数 | 说明 |
+|---|---|
+| `--file FILE` | 待校验清单（默认 `update/plugins.xml`），反向验证时指向改坏的副本 |
+| `--dist-dir DIR` | 同生成器 |
+| `--no-http` | 跳过 HTTP 检查（报告里写「已跳过，不算通过」） |
+
+退出码：`0` = 全部通过 / `1` = 有失败项。
+
+### 1.3 发布后的人工动作（本车道不做）
+
+- 清单随 `update/update.json` 一起进 `master`，Gitee raw 地址即生效；
+- 用户侧一次性引导：Settings → Plugins → ⚙ → **Manage Plugin Repositories** → `+` → 填上面那个
+  `raw/master/update/plugins.xml` → OK → **重启后生效**（计划 §2.6：仓库配置写 `options/updates.xml`）；
+- 按计划 §八，**不自动改**用户的全局仓库配置。
+
+---
+
+## 二、清单格式：核对结论（不是凭记忆）
+
+核对对象：本机 `C:\Users\USER\AppData\Local\Programs\IntelliJ IDEA`，`build.txt` = `IU-263.7307.200`。
+方法：`python zipfile` 扫 `lib/*.jar` 里所有 `.class` 的字节，按 `download-url` / `idea-version` /
+`until-build` 字面量定位解析器，再用自写的最小 class 文件解析器（常量池 + `Code` 属性反汇编）
+读出 `startElement` / `endElement` 的分支与常量。**JBR 里没有 `javap`，所以没用 javap。**
+
+### 2.1 读清单的是哪个类
+
+| jar | 类 | 作用 |
+|---|---|---|
+| `intellij.platform.ide.impl.jar` | `com/intellij/ide/plugins/marketplace/RepositoryContentHandler` | 清单的 SAX 解析器：元素/属性名全在这里 |
+| `intellij.platform.ide.impl.jar` | `com/intellij/ide/plugins/RepositoryHelper` | `loadPluginModels` 决定**请求哪个 URL**；`process` 决定**哪些记录会被丢掉** |
+| `intellij.platform.ide.impl.jar` | `com/intellij/ide/plugins/marketplace/MarketplaceRequests$Companion` | `parsePluginList` → `RepositoryContentHandler`；`readOrUpdateFile`（带 ETag 缓存） |
+| `intellij.platform.core.impl.jar` | `com/intellij/ide/plugins/PluginCompatibilityUtils` | `checkBuildNumberCompatibility`：since/until 怎么判兼容 |
+
+### 2.2 元素与属性（逐条来自 `RepositoryContentHandler` 的字节码分支）
+
+| 我们写 | 平台侧读取处 | 备注 |
+|---|---|---|
+| `<plugins>` 根 | `startDocument` 只初始化两个 list，**不校验根元素名** | 解析器不挑根名，但 `<plugins>` 是 JetBrains 约定，我们照约定写 |
+| `<plugin id url version size>` | `startElement`：`getValue("id")`（缺省 `unknown`）→ `PluginId.getId`；`getValue("url")` → `setDownloadUrl`；`getValue("version")` → `setVersion`；`getValue("size")` → `setSize` | **下载地址读的是 `url` 属性**；`downloads` / `date` / `updatedDate` 也是属性，我们不用 |
+| `<idea-version since-build until-build/>` | `startElement`：`setSinceBuild` / `setUntilBuild`（后者过 `convertExplicitBigNumberInUntilBuildToStar`） | 必须是**子元素 + 属性**，不是 `<plugin>` 的属性 |
+| `<name>` `<description>` `<change-notes>` `<vendor>` | `endElement`：元素文本 → `setName` / `setDescription` / `setChangeNotes` / `setVendor` | 取的是文本；我们给 `description` / `change-notes` 套 CDATA |
+| `<vendor url email>` | `startElement`：属性 `url` → `setVendorUrl`、`email` → `setVendorEmail` | 名称来自文本，链接来自属性 |
+| `</plugin>` | `endElement`：`setIsFromMarketPlace(true)` → `plugins.add(builder.build())` | **收尾标签才建模型**；`<idea-plugin>` 老式根也走同一分支 |
+
+同一分支里还认 `<id>` `<version>` `<depends>` `<rating>` `<tags>` `<productCode>` 子元素文本、
+以及 `<downloadUrl>` / `<download-url>` 子元素文本（也能设下载地址）。我们统一用 `url` 属性 + 子元素
+的写法，只写必要字段。
+
+### 2.3 三个容易踩的结论（都从字节码读出来的）
+
+1. **平台不会自动补 `/plugins.xml`。**
+   `RepositoryHelper#loadPluginModels` 里：非 Marketplace 分支是
+   `Urls.newFromEncoded(host)` → `addParameters({build, os, arch})` → `toExternalForm()` →
+   `MarketplaceRequests.readOrUpdateFile(cachePath, url, …)`。也就是说**登记的 URL 被原样请求**，
+   只多三个查询参数。→ 用户在 Manage Plugin Repositories 里必须填到**文件本身的完整 URL**，
+   填目录没用。（这也解释了我们为什么要额外校验 `GET /plugins.xml?build=…&os=…&arch=…` 也是 200。）
+2. **`process` 会静默丢记录**：id 为 `unknown`、下载地址为空、或按 build 判为不兼容的记录都会被丢掉
+   （日志 `Malformed plugin record` / `Incompatible plugin`）。→ `id` 与 `url` 实际上都是必填。
+3. **`until-build` 的取值**：包内 `plugin.xml` 没写 `until-build`，而 `checkBuildNumberCompatibility`
+   对解析不出 build 的 `untilBuild` 直接跳过（不判不兼容）。清单里我们写 `until-build="*"`，
+   与「包内未写」等价，同时满足「属性必须存在」的判据。
+
+> 未在 jar 内核对到的部分：无。上面每个元素/属性名都能在 `RepositoryContentHandler` 的常量池 +
+> `startElement` / `endElement` 分支里指出来；`RepositoryHelper` 的 URL 拼装与 `process` 的丢弃规则
+> 同样来自字节码。
+
+---
+
+## 三、本机实测读数（生成 + 校验）
+
+生成（默认模式，只列最新版本）：
+
+```
+[gen] 发现 8 个包，语义序：2026.12.2-beta.3 → 2026.12.3 → 2026.12.5-beta.1 → … → 2026.12.7-beta.1
+[gen] 下载 URL 模板（反推自 update/update.json）：
+      https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/{version}/mybatis-plus-sql-visualizer-{version}.zip
+[gen] 写入 update/plugins.xml：1 条 plugin，53109 字节，已更新
+[gen]   2026.12.7-beta.1  since-build=243 until-build=*  size=8894346
+```
+
+重跑一次 → `内容一致（幂等）`，两次 `sha256` 均为 `844add003782543f…`。
+
+校验（19 条判据全过，退出码 0），HTTP 部分是本地 `python -m http.server`：
+
+```
+[ OK ] GET /plugins.xml 返回 200：HTTP 200，53109 字节
+[ OK ] GET /plugins.xml 响应体与磁盘一致且可解析：Content-Type=text/xml
+[ OK ] GET /plugins.xml?build=…&os=…&arch=… 返回 200（平台会追加这三个参数）：HTTP 200，53109 字节
+[ OK ] GET releases/download/2026.12.7-beta.1/mybatis-plus-sql-visualizer-2026.12.7-beta.1.zip 返回 200 且是真 zip：
+       HTTP 200，Content-Length=8894346（真包 8894346 字节），magic=b'PK'
+```
+
+> zip 的模拟口径：把**本地真包**按清单 URL 的相对路径（`releases/download/<ver>/<artifact>-<ver>.zip`）
+> 摆进临时目录，只把 host 换成 `127.0.0.1`。字节数、magic、`Content-Length` 都是真的；
+> **它证明的是「路径 + 字节可用」，不证明 Gitee 上那个文件真的存在**（见 §六）。
+
+---
+
+## 四、设计取舍
+
+| 取舍 | 选择 | 理由 |
+|---|---|---|
+| 列几个版本 | 默认只列**最新一条**（53 KB）；`--all-versions` 8 条（414 KB） | 8 个包的 `since-build` 都是 243，没有兼容性梯度，多列只增大清单体积；平台 `process` 按 id 去重取最高版本，单条已够用 |
+| description / change-notes | **逐字**取包内 `plugin.xml`（不裁剪、不改写、套 CDATA） | 裁剪就是二次创作；体积代价换来「清单里的文案就是插件自己声明的文案」 |
+| 排序 | 语义序**升序**（旧 → 新），无时间戳 | 幂等：重跑字节一致 |
+| `size` | 真包字节数 | 校验器能拿它跟真包比对，多一道「清单与包没串号」的判据 |
+| 换行 | 写 `\n`（仓库 `.gitattributes` 归一为 LF，检出 CRLF） | 跨平台幂等 |
+| 校验器复用生成器助手 | `importlib` 载入 `gen-plugins-xml.py` 复用仓库根/包目录/语义序/plugin.xml 解析 | 避免「生成规则」与「校验规则」两份实现漂移；判据本身仍是独立代码 |
+
+---
+
+## 五、反向验证（改坏点 → 期望恰红，实测都恰红）
+
+| 改坏点 | 实测 |
+|---|---|
+| `</plugins>` 删掉 | `[FAIL] XML well-formed：no element found` |
+| 根元素改 `<plugin-repository>` | `[FAIL] 根元素是 <plugins>：实际 <plugin-repository>` |
+| `id` 改 `cn.song.wrong` | `[FAIL] id 与包内 plugin.xml 一致` |
+| 清单 `version` 改 `2026.12.7-beta.9` | `[FAIL] 本地包存在` + `[FAIL] 下载 URL 符合命名规则`（2 红） |
+| 下载地址文件名改坏 | `[FAIL] 下载 URL 符合命名规则` + `[FAIL] 最新条目地址与 update.json 一致` |
+| `size` 属性删掉 | `[FAIL] size 属性缺失` |
+| `change-notes` / `vendor` / `name` / `description` 删掉 | `[FAIL] 必填字段齐全：缺 …`（各 1 红） |
+| `since-build` 改 233 / `until-build` 改 `233.*` | `[FAIL] 与包内一致` |
+| 8 条倒序 | `[FAIL] 条目按语义序升序` |
+| 重复条目 | `[FAIL] 无重复 (id, version)：8/9 唯一` |
+| 清单 8 条但包目录只有 1 个包 | `通过 29 / 失败 7`，退出码 1（夹具缺件不放过） |
+| 生成器：包名版本 ≠ 包内 `<version>` | `[FAIL] … 不一致，拒绝猜` |
+| 生成器：`update.json` 的 `downloadUrl` 形状变了 | `[FAIL] … 形状已变` / `[FAIL] … 反推模板不匹配命名规则` |
+| 生成器：包目录不存在 | `[FAIL] 包目录不存在` |
+
+---
+
+## 六、未完成项与风险
+
+1. **Gitee 侧真实可达性没验**：本机只起 `127.0.0.1` 模拟，`raw/master/update/plugins.xml` 与
+   Release 资产的 HTTPS 可达性、CDN 缓存、`raw` 是否被墙，都要等发布后真机验一次（计划 §九「仓库 XML
+   格式与平台解析不符」的处置也是这条路）。
+2. **清单要用户手动登记**：不登记时平台来源只能落 Marketplace，计划 §4.1 的「通道串台」风险仍在
+   （平台更新按钮指向稳定版）。这条靠计划 T3/T4（安装收尾写来源 + 关于页状态行）兜，本车道不做。
+3. **平台内部实现会变**：`RepositoryContentHandler` / `RepositoryHelper` 都是内部类，升级 IDEA 后建议
+   按 §二的方法重跑一次取证；本 README 的结论只对 `IU-263.7307.200` 负责。
+4. **CI 未接入**：这两个脚本目前手动跑，没有进 `push-test.yml`（本车道不碰 CI）。要接的话建议
+   在发行流程里跑 `gen` + `validate`（`--no-http` 也能覆盖 5 类判据里的 1~5）。
+5. **`--all-versions` 的包是否都已发布**：脚本只保证 URL 命名规则，不保证 Gitee 上真有那个 Release
+   资产（本机无法在离线态验证）。默认只列最新一条就是为降低这个风险。
