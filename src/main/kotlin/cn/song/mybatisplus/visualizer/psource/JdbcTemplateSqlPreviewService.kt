@@ -51,6 +51,11 @@ object JdbcTemplateSqlPreviewService {
      * 聚合成功的调用（按文件偏移升序，与方法内出现顺序一致）。聚合失败的调用
      * （SQL 为参数传递 / 运行时构造形态）不在候选内——MVP 边界，见开发计划「已知边界」。
      *
+     * T-JdbcNonSqlLiteral（二轮）：**裸命令名让位**与 gutter 热路径同一判据
+     * （[CommandNameLiteralGate]）——`execute("deleteTasks", payload)` 这类命令派发不进候选，
+     * 否则方法定义行点击（及 `Alt+Shift+Q` 方法定义回落）会列出 `[deleteTasks, pushProcess]`
+     * 这种伪 SQL 候选，选中后还要再被 `isLikelySql` 拒一次，提示链两段都误导。
+     *
      * @param method 目标方法
      * @return 候选调用列表（可能为空）
      */
@@ -58,6 +63,7 @@ object JdbcTemplateSqlPreviewService {
         val body = method.body ?: return emptyList()
         return PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
             .filter { JdbcTemplateMethodDetector.isStringSqlMethodCandidate(it.methodExpression.referenceName) }
+            .filter { !CommandNameLiteralGate.isCommandNameCall(it) }
             .mapNotNull { JdbcTemplateSqlLocator.locateFromCall(it) }
             .sortedBy { it.callExpression.textRange.startOffset }
     }

@@ -124,3 +124,45 @@ isBareCommandNameLiteral(text) =
 - 真实 JDBC SQL 调用（含拼接 / 变量形态）图标不回归；
 - `compileKotlin` + `compileTestKotlin` + 上述定向测试类全绿（0 skip）；
 - 不 push、不 merge、不打 tag。
+
+---
+
+## 七、二轮补丁（2026-12-08 验收回补：方法定义行入口漏修）
+
+### 7.1 现场
+
+用户在 demo `mybatis-plus-demo/.../repro/CommandDispatchRepro.java` 里验收：两行 `execute("命令名", …)`
+的**调用行**已零图标，但 `handle` 的**方法定义行**（第 56 行方法名）仍亮 1 枚预览图标。
+
+### 7.2 根因
+
+漏修了第二条入口：`ui/gutter/StringSqlMethodGutterLineMarkerProvider`（T-DaoSql-04 方法定义锚点）按
+「方法体内是否存在候选调用」判定，候选判据是 `isStringSqlMethodCandidate(方法名) + hasStringLikeArg(实参)`
++ iBatis/家族守卫——同样不看字符串内容，`execute("deleteTasks", …)` 因此让整个方法「被认定含 SQL」。
+配套的候选收集 `JdbcTemplateSqlPreviewService.collectMethodCandidates` 同样把命令名调用当候选
+（`handle` 方法定义点击 / `Alt+Shift+Q` 会列出 `[deleteTasks, pushProcess]` 两条伪 SQL）。
+
+### 7.3 修法
+
+两处接同一判据 `psource/CommandNameLiteralGate.isCommandNameCall(call)`（纯语法 O(1)，与调用行入口同源）：
+
+- `StringSqlMethodGutterLineMarkerProvider.hasStringSqlCall`：命中即 `return@any false`（方法定义零图标）；
+- `JdbcTemplateSqlPreviewService.collectMethodCandidates`：命中即从候选里剔除（不再弹伪 SQL 选择框）。
+
+### 7.4 回归与反向验证
+
+- 新增用例（`JdbcTemplateNonSqlLiteralGateTest`，5 例）：
+  `test方法定义行_内部封装命令派发_零图标`（修复前实际 `[handle]`）、
+  `test方法体候选收集_命令名不算候选`（修复前实际 `[deleteTasks, pushProcess]`）、
+  `test方法定义行_真实SQL调用_仍然出图标`（对照）；
+- 修复后定向读数：`JdbcTemplateNonSqlLiteralGateTest` 5、`StringSqlMethodGutterLineMarkerProviderTest` 10、
+  `StringSqlMethodBodyPrescanTest` 2、`GutterIconDedupTest` 16、`JdbcTemplateIbatisMutualExclusionTest` 5、
+  `JdbcTemplateSqlPreviewServiceTest` 13 —— 合计 51 例，0 失败 0 skip；
+- 反向探针：把两处让位各自短路（`false &&` / `.filter { true }`）→ 同批 5 例中 **2 红**，红例恰为上述两条
+  新增用例；还原后复跑同批全绿。
+
+### 7.5 已知边界（与首轮一致）
+
+含空白的非 SQL 字面量（`execute("hello world")`）在方法定义行仍会亮图标（方法体扫描是引号预筛 + 结构遍历，
+不做内容判定），点击期由 `isLikelySql` 词边界拒掉；若要收紧需给方法锚点也加「内容判定」成本，
+留作后续评估。

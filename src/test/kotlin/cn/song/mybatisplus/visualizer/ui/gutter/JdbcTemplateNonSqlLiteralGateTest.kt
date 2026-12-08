@@ -1,10 +1,12 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiMethod
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
@@ -28,11 +30,15 @@ class JdbcTemplateNonSqlLiteralGateTest : BasePlatformTestCase() {
 
     private val jdbc = JdbcTemplateSqlGutterLineMarkerProvider()
 
+    /** 方法定义行入口（T-DaoSql-04）：方法体内有字符串 SQL 调用时在方法名行出图标。 */
+    private val methodLevel = StringSqlMethodGutterLineMarkerProvider()
+
     override fun setUp() {
         super.setUp()
         PluginSettings.getInstance().state.showGutterIcon = true
         PluginSettings.getInstance().state.jdbcSqlPreviewEnabled = true
         PluginSettings.getInstance().state.gutterGroupJdbc = true
+        PluginSettings.getInstance().state.gutterGroupOther = true
     }
 
     private fun fastMarkers(provider: LineMarkerProvider, file: PsiFile): List<LineMarkerInfo<*>> =
@@ -88,6 +94,54 @@ class JdbcTemplateNonSqlLiteralGateTest : BasePlatformTestCase() {
         assertEquals(
             "SQL 字面量调用必须保留图标：实际 " + markers.map { (it.element as PsiElement).text },
             2,
+            markers.size,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 方法定义行入口（T-DaoSql-04 StringSqlMethodGutterLineMarkerProvider）：
+    // 它按「方法体内是否存在候选调用」判定，修复前同一个命令名实参让 `handle` 方法名行也亮一枚
+    // ------------------------------------------------------------------
+
+    fun test方法定义行_内部封装命令派发_零图标() {
+        val file = addDispatcher()
+        val markers = fastMarkers(methodLevel, file)
+        assertEquals(
+            "方法体内只有命令名派发时，方法定义行必须零图标（实际 " +
+                markers.map { (it.element as PsiElement).text } + "）",
+            0,
+            markers.size,
+        )
+    }
+
+    fun test方法体候选收集_命令名不算候选() {
+        val file = addDispatcher()
+        val handle = PsiTreeUtil.findChildrenOfType(file, PsiMethod::class.java)
+            .first { it.name == "handle" }
+        val candidates = JdbcTemplateSqlPreviewService.collectMethodCandidates(handle)
+        assertEquals(
+            "handle 方法体里的 execute(\"deleteTasks\"/\"pushProcess\", …) 不是 SQL 候选：实际 " +
+                candidates.map { it.sqlString },
+            0,
+            candidates.size,
+        )
+    }
+
+    fun test方法定义行_真实SQL调用_仍然出图标() {
+        val file = myFixture.addFileToProject(
+            "com/demo/PlainJdbcRepo3.java",
+            """
+            package com.demo;
+            public class PlainJdbcRepo3 {
+                private Object jdbcTemplate;
+                public Object del(String id) { return jdbcTemplate.execute("DELETE FROM T_USER WHERE ID = ?"); }
+            }
+            """.trimIndent(),
+        )
+        val markers = fastMarkers(methodLevel, file)
+        assertEquals(
+            "方法体内有真 SQL 调用时方法定义行仍出图标：实际 " + markers.map { (it.element as PsiElement).text },
+            1,
             markers.size,
         )
     }
