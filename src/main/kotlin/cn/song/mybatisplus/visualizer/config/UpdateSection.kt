@@ -52,7 +52,22 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     internal var state: State = State.Idle
         private set
 
-    internal enum class State { Idle, Checking, UpToDate, Available, Downloading, Installed, InstalledLive, Failed }
+    internal enum class State {
+        Idle,
+        Checking,
+        UpToDate,
+        Available,
+        Downloading,
+        Installed,
+        InstalledLive,
+
+        /**
+         * T-MultiCopy T2：安装被「同 id 多副本」前置门拦下——本次不卸载/不替换，什么都没装。
+         * 与 [Failed] 分开：不是「装坏了」，而是「为了不装成半死态，先不装」；载荷见 [blockedCopyDirs]。
+         */
+        BlockedByCopies,
+        Failed,
+    }
 
     /**
      * 本次（最近一次）检查走的通道（T-DevUpdateChannel / T-LocalUpdateDir）：决定读哪个来源
@@ -74,6 +89,15 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
 
     /** T-DevUpdateChannel：最近一次安装失败是否「包还没发布」（404/410，友好文案 + 发布页链接）。 */
     private var notPublished: Boolean = false
+
+    /**
+     * T-MultiCopy T2：最近一次安装被「同 id 多副本」前置门拦下时探测到的副本目录
+     * （[State.BlockedByCopies] 的载荷）。enum 状态带不了数据，沿用本类既有旁路字段纪律
+     * （同 [failureReason] / [notPublished]）；副本表 + 「隔离并重试」按钮属 T3 车道，
+     * 本批只按这份读数渲染一行纯文本状态。
+     */
+    internal var blockedCopyDirs: List<String> = emptyList()
+        private set
 
     /** R62：最近一次检查失败的分类（渲染文案与兜底链接可见性分流）。 */
     private var failureKind: PluginUpdateRunner.FailureKind? = null
@@ -670,16 +694,18 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             ?.value?.toIntOrNull()
 
     /**
-     * 安装结果渲染（EDT；测试直接调用）。四分支：热生效 / 回退重启 / 未发布（404 友好态）/ 失败
-     * （保留 pendingManifest 区分文案）。
+     * 安装结果渲染（EDT；测试直接调用）。五分支：热生效 / 回退重启 / 未发布（404 友好态）/
+     * 多副本拦下（T-MultiCopy T2）/ 失败（保留 pendingManifest 区分文案）。
      */
     internal fun renderInstall(result: InstallResult) {
         failureReason = (result as? InstallResult.Failed)?.message
         notPublished = result is InstallResult.NotPublished
+        blockedCopyDirs = (result as? InstallResult.BlockedByCopies)?.dirs.orEmpty()
         state = when (result) {
             is InstallResult.InstalledDynamic -> State.InstalledLive
             is InstallResult.InstalledRestartRequired -> State.Installed
             is InstallResult.NotPublished -> State.Failed
+            is InstallResult.BlockedByCopies -> State.BlockedByCopies
             is InstallResult.Failed -> State.Failed
         }
         renderState()
@@ -707,6 +733,12 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             State.Downloading -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.downloading")
             State.Installed -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installed")
             State.InstalledLive -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installedLive")
+            // T-MultiCopy T2：被多副本前置门拦下——本批只一行纯文本（复用通用失败文案，不新增 key），
+            // 副本表 + 「隔离并重试」按钮由 T3 车道接上
+            State.BlockedByCopies -> statusLabel.text = MpSqlVisualizerBundle.message(
+                "settings.update.installFailed",
+                blockedCopyDirs.joinToString(", "),
+            )
             State.Failed -> statusLabel.text = when {
                 pendingManifest == null -> {
                     // R62：检查失败按 [PluginUpdateRunner.FailureKind] 分流文案（三态可诊断）；

@@ -7,6 +7,7 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
@@ -131,6 +132,8 @@ class StartupUpdateCheck : ProjectActivity {
                         is PluginUpdateRunner.InstallResult.Failed -> showInstallFailed(project, result.message)
                         // 本地通道不存在「包未发布」态（无 HTTP）——sealed 全覆盖占位
                         is PluginUpdateRunner.InstallResult.NotPublished -> Unit
+                        // T-MultiCopy T2：同 id 多副本前置门拦下——本地通道同样只报警，不装作「已装」
+                        is PluginUpdateRunner.InstallResult.BlockedByCopies -> showBlockedByCopies(project, result.dirs)
                     }
                 }
             }
@@ -223,6 +226,9 @@ class StartupUpdateCheck : ProjectActivity {
                             project,
                             MpSqlVisualizerBundle.message("settings.update.notPublished").trimEnd('：', ':'),
                         )
+                        // T-MultiCopy T2：同 id 多副本前置门拦下（本次不卸载、不替换）——必须报警
+                        // 而非静默（「装没装进去」正是 R3 的假象来源）
+                        is PluginUpdateRunner.InstallResult.BlockedByCopies -> showBlockedByCopies(project, result.dirs)
                     }
                 }
             }
@@ -257,6 +263,23 @@ class StartupUpdateCheck : ProjectActivity {
         runCatching { notification.notify(project) }
     }
 
+    /**
+     * 「安装被同 id 多副本拦下」提示（T-MultiCopy T2）：前置门刻意不做卸载/替换（避免平台卸载
+     * 被否决的半死态），所以本次**什么都没装**——必须让用户看见，不许静默。
+     *
+     * 两级出口：① [LOG] WARN 逐条打印副本目录（真机对账靠这条，日志里能直接抄路径去隔离）；
+     * ② 走既有「安装失败」通用提示（复用 `settings.update.installFailed`，不新增 i18n key），
+     * 正文带上副本目录清单，用户可据此手动移出 `plugins/` 后重试。副本表与「隔离并重试」按钮
+     * 属 T3 车道，本批不加控件。
+     */
+    private fun showBlockedByCopies(project: Project, dirs: List<String>) {
+        LOG.warn(
+            "dynamic install blocked by same-id plugin copies (count=${dirs.size}): " +
+                dirs.joinToString(", "),
+        )
+        showInstallFailed(project, dirs.joinToString(", "))
+    }
+
     private fun showInstallFailed(project: Project, message: String) {
         val notification = NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
@@ -272,6 +295,8 @@ class StartupUpdateCheck : ProjectActivity {
 
     companion object {
         const val NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.updates"
+
+        private val LOG = Logger.getInstance(StartupUpdateCheck::class.java)
 
         /** 应用级单次守卫（postStartupActivity 每项目触发——一个会话只检查一次）。 */
         @Volatile

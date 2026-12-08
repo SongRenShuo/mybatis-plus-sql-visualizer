@@ -60,6 +60,12 @@ object PluginUpdateRunner {
          */
         data class NotPublished(val status: Int) : InstallResult
 
+        /**
+         * 安装被「同 id 多副本」前置门拦下（T-MultiCopy T2）：为避免平台卸载被否决导致半死态，
+         * 本次不做卸载/替换；[dirs] 是探测到的非正式副本目录绝对路径（含点号目录），供 UI 一键隔离。
+         */
+        data class BlockedByCopies(val dirs: List<String>) : InstallResult
+
         data class Failed(val message: String) : InstallResult
     }
 
