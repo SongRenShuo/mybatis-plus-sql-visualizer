@@ -1,0 +1,26 @@
+diff --git a/src/main/kotlin/cn/song/mybatisplus/visualizer/psource/JdbcTemplateSqlPreviewService.kt b/src/main/kotlin/cn/song/mybatisplus/visualizer/psource/JdbcTemplateSqlPreviewService.kt
+index adf599f27..585185c92 100644
+--- a/src/main/kotlin/cn/song/mybatisplus/visualizer/psource/JdbcTemplateSqlPreviewService.kt
++++ b/src/main/kotlin/cn/song/mybatisplus/visualizer/psource/JdbcTemplateSqlPreviewService.kt
+@@ -63,7 +63,7 @@ object JdbcTemplateSqlPreviewService {
+         val body = method.body ?: return emptyList()
+         return PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
+             .filter { JdbcTemplateMethodDetector.isStringSqlMethodCandidate(it.methodExpression.referenceName) }
+-            .filter { !CommandNameLiteralGate.isCommandNameCall(it) }
++            .filter { true } // REVERSE-PROBE M2
+             .mapNotNull { JdbcTemplateSqlLocator.locateFromCall(it) }
+             .sortedBy { it.callExpression.textRange.startOffset }
+     }
+diff --git a/src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/StringSqlMethodGutterLineMarkerProvider.kt b/src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/StringSqlMethodGutterLineMarkerProvider.kt
+index 2a23da9ee..b8d630e16 100644
+--- a/src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/StringSqlMethodGutterLineMarkerProvider.kt
++++ b/src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/StringSqlMethodGutterLineMarkerProvider.kt
+@@ -111,7 +111,7 @@ class StringSqlMethodGutterLineMarkerProvider : LineMarkerProvider {
+             // T-JdbcNonSqlLiteral（二轮）：裸命令名让位——方法体里只有 `execute("deleteTasks", payload)`
+             // 这类命令派发时，方法定义行同样不得亮预览图标（用户 2026-12-08 验收现场：`handle` 方法名
+             // 行一枚，调用行已零图标）。判据与调用行入口共用 [CommandNameLiteralGate]，纯语法 O(1)。
+-            if (CommandNameLiteralGate.isCommandNameCall(call)) return@any false
++            if (false && CommandNameLiteralGate.isCommandNameCall(call)) return@any false // REVERSE-PROBE M2
+             PreviewReceiverResolver.hasStringLikeArg(call) &&
+                 when (PreviewReceiverResolver.classify(call)) {
+                     PreviewReceiverResolver.Family.CUSTOM_DAO,
