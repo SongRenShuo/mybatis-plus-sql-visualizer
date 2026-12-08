@@ -77,8 +77,16 @@ object PluginCopies {
     /** 隔离根目录名（在配置目录下，即 `plugins/` 根之外）。 */
     internal const val QUARANTINE_DIR_NAME = "mpvs-quarantine"
 
-    /** 单份 `plugin.xml` 读取上限：实测 KB 级，64KB 已足够；超限视为异常候选并跳过。 */
-    internal const val MAX_DESCRIPTOR_BYTES = 64 * 1024
+    /**
+     * 单份 `plugin.xml` 读取上限。
+     *
+     * **不能用「KB 级」估**：本插件的描述符实测 **114,676 字节**（Marketplace 全量描述 + 中文条目都写在
+     * `plugin.xml` 里），早期按 64KB 设上限，`readBounded` 直接返回 null → 一个副本都认不出来 →
+     * 前置门形同不存在（2026-12-08 沙盒真机实证：`plugins/` 下明明有两份同 id 目录，安装仍落到
+     * 「重启生效」）。现与 [DynamicInstallSupport.MAX_DESCRIPTOR_XML_BYTES] 对齐取 1 MiB，
+     * 并由 `PluginCopiesTest` 的「大描述符」用例与一致性断言双守。
+     */
+    internal const val MAX_DESCRIPTOR_BYTES = DynamicInstallSupport.MAX_DESCRIPTOR_XML_BYTES
 
     /** jar 内描述符精确路径查不到时的兜底扫描条目上限（与 [DynamicInstallSupport.MAX_INNER_ENTRIES] 同量级）。 */
     private const val MAX_INNER_ENTRIES = 2000

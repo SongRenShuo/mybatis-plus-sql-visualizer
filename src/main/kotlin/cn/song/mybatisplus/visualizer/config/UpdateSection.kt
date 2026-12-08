@@ -712,9 +712,19 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             null -> lastSourceHost
         }
         lastSourceHost = host
+        // 服务缺失（243 等旧平台没有 PluginUpdateSourceService）时必须**说明为什么点了没变化**，
+        // 否则「修复来源」看起来就是个坏按钮（2026-12-08 沙盒真机反馈）。
+        val unsupported = outcome is PluginUpdateSourceSync.Outcome.Unavailable
+        val unsupportedSuffix = if (unsupported) {
+            " · " + MpSqlVisualizerBundle.message("settings.update.source.unsupported")
+        } else {
+            ""
+        }
         sourceLabel.text = MpSqlVisualizerBundle.message("settings.update.source") + ": " +
-            (host ?: MpSqlVisualizerBundle.message("settings.update.source.missing"))
-        sourceLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.source.tip")
+            (host ?: MpSqlVisualizerBundle.message("settings.update.source.missing")) + unsupportedSuffix
+        sourceLabel.toolTipText = MpSqlVisualizerBundle.message(
+            if (unsupported) "settings.update.source.unsupported.tip" else "settings.update.source.tip",
+        )
         fixSourceButton.isVisible = host == null
         fixSourceButton.isEnabled = host == null
     }

@@ -604,6 +604,20 @@ class UpdateSectionTest : BasePlatformTestCase() {
         assertTrue(section.fixSourceButton.isEnabled)
     }
 
+    fun testSourceRowExplainsUnsupportedPlatform() {
+        // 2026-12-08 沙盒真机（243）：平台没有 PluginUpdateSourceService，点「修复来源」不会有变化。
+        // 必须把「为什么没变化」写在行上，否则按钮看起来是坏的。
+        section.currentSourceHost = { null }
+        section.renderUpdateSource(PluginUpdateSourceSync.Outcome.Unavailable)
+        assertTrue(
+            "服务缺失时必须给出「当前 IDE 不支持」的说明（实得：${section.sourceLabel.text}）",
+            section.sourceLabel.text.contains(
+                MpSqlVisualizerBundle.message("settings.update.source.unsupported"),
+            ),
+        )
+        assertTrue("不支持时修复按钮仍在（用户可重试/升级 IDE）", section.fixSourceButton.isVisible)
+    }
+
     fun testSourceRowSurvivesUpdateTexts() {
         // P-3 钉子同源：rebuild 只重建文本，来源行按最近读数重渲染，且不重打平台服务
         section.currentSourceHost = { UpdateSourceHosts.REPO_URL }

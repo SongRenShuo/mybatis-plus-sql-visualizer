@@ -289,4 +289,49 @@ class PluginCopiesTest {
         assertFalse(copies.hasDuplicates)
         assertFalse(copies.formalMissingButOthersPresent)
     }
+
+    // ------------------------------------------------------------------
+    // 真机形态：描述符本身就超过 64KB（Marketplace 全量描述写在 plugin.xml 里）
+    // ------------------------------------------------------------------
+
+    /**
+     * 2026-12-08 沙盒真机回归：真实 `plugin.xml` 实测 **114,676 字节**，而早期上限是 64KB
+     * → `readBounded` 直接返回 null → 一个副本都认不出来 → 前置门形同不存在（安装仍落到「重启生效」）。
+     *
+     * 本用例把描述符撑到 120KB 复现真机形态：只要 id 在，就必须被认出来。
+     * **这是本轮真因的回归判据**——把 [PluginCopies.MAX_DESCRIPTOR_BYTES] 改回 64KB 时本用例必红。
+     */
+    @Test
+    fun detectsDescriptorLargerThan64Kb() {
+        val plugins = pluginsRoot
+        val big = pluginXml().replace(
+            "</idea-plugin>",
+            "<description>${"x".repeat(120 * 1024)}</description>\n</idea-plugin>",
+        )
+        assertTrue(
+            "夹具描述符必须真的超过 64KB，否则用例失去判别力（实得 ${big.toByteArray().size} B）",
+            big.toByteArray().size > 64 * 1024,
+        )
+
+        val formal = Files.createDirectories(plugins.resolve(UpdateSource.INSTALL_DIR_NAME))
+        writeJar(formal.resolve("lib").resolve("mybatis-plus-sql-visualizer-2026.12.7-beta.1.jar"), big)
+        val backup = Files.createDirectories(plugins.resolve(".backup-mybatis-beta1-20261208"))
+        writeJar(backup.resolve("lib").resolve("mybatis-plus-sql-visualizer-2026.12.7-beta.1.jar"), big)
+
+        val copies = PluginCopies.detect(plugins)
+
+        assertEquals(formal, copies.formal?.dir)
+        assertEquals(listOf(backup), copies.others.map { it.dir })
+        assertTrue("大描述符现场必须判定为多副本（前置门的触发条件）", copies.hasDuplicates)
+    }
+
+    /** 阈值一致性：副本体检与安装包校验读的是同一种文件，上限漂移会把门悄悄关掉（本轮真因）。 */
+    @Test
+    fun descriptorBoundMatchesInstallValidation() {
+        assertEquals(DynamicInstallSupport.MAX_DESCRIPTOR_XML_BYTES, PluginCopies.MAX_DESCRIPTOR_BYTES)
+        assertTrue(
+            "上限必须容得下真实描述符（2026-12-08 实测 114,676 B）",
+            PluginCopies.MAX_DESCRIPTOR_BYTES >= 200 * 1024,
+        )
+    }
 }
