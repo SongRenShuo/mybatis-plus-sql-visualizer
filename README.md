@@ -195,6 +195,18 @@ SQL → Java 的快捷键为 `Alt+Shift+J`。快捷键可在 Keymap 或插件设
 - **提示缺少 Database Tools**：它不是静态预览、日志、SQL → Java 的必需条件；数据库执行相关能力才依赖该模块。旧版安装提示请结合当前插件版本判断。
 - **数据库驱动无法下载**：这是 IDE 数据源配置的依赖准备步骤。内网环境可在 Database 数据源属性里指定本地驱动 JAR，或配置内网 Maven 私服。
 
+### 内测通道（自定义插件仓库）
+
+想让 **IDE 自带的插件页**也能看到内测版，可以在 `Settings → Plugins → ⚙ → Manage Plugin Repositories` 里加一条自定义仓库，地址填清单文件本身：
+
+```text
+https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/plugins.xml
+```
+
+两点说明：平台会**原样请求**登记的地址（不会自动补 `/plugins.xml`），所以填的必须是文件 URL；仓库加完需重启 IDE 生效。该通道只挂内测版，稳定版仍走 JetBrains Marketplace。
+
+插件每次自更新后会顺手把「更新来源」写回平台的记账（`options/pluginUpdateSources.xml`）：登记了上面的仓库就指向该仓库，没登记则回落到 Marketplace。没登记仓库也不影响插件内置更新器工作。
+
 ## 内网、离线与数据边界
 
 SQL 静态预览、代码转换、日志还原、关系图和 CRUD 生成在本地完成，不需要把源码或 SQL 上传到外部服务。执行与 EXPLAIN 需要连接你选择的数据库；增强捕获会监听本机回环端口，用于与应用 JVM 通信。
