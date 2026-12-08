@@ -107,6 +107,7 @@ Registry: update.source.initialization.enabled    // 总开关
 - 平台侧读取入口：`RepositoryHelper.getCustomPluginRepositoryHosts()`（`RepositoryHelper$CustomPluginRepositorySource` 读 `STORED_SETTINGS`，即 `updates.xml` 的 repositories）+ 系统属性 `IDEA_PLUGIN_HOSTS_PROPERTY` / `CUSTOM_BUILT_IN_REPOSITORY_PROPERTY`。
 - 查询侧：`CustomPluginRepositoryService`（按 host 拉插件列表、按版本比较）。
 - **没有公开的「加仓库」API**；UI 入口是 Settings → Plugins → ⚙ → Manage Plugin Repositories（写 `updates.xml`，重启后全量生效）。
+- **登记 URL 就是 `plugins.xml` 文件本身**（2026-12-08 反编译实证，修正此前「URL 指目录、平台自动补 `/plugins.xml`」的假设）：`RepositoryHelper#loadPluginModels` 的非 Marketplace 分支是 `Urls.newFromEncoded(host)` → `addParameters({build, os, arch})` → 原样请求，**不会追加 `/plugins.xml`**。清单解析器是 `com/intellij/ide/plugins/marketplace/RepositoryContentHandler`（SAX）：`<plugin>` 读 `id`/`url`/`version`/`size`/`downloads`/`date`，`<idea-version>` 读 `since-build`/`until-build`，`<name>`/`<description>`/`<change-notes>`/`<vendor>` 取文本；根元素名不校验（`<plugins>` 是约定）。取证方法与逐元素对照见 `dev-support/repo/README.md` §二。
 
 ---
 
@@ -192,8 +193,8 @@ host 来源：系统属性 `mpvs.update.repo.host`（新增，沙盒验证用）
 
 ### T5 发布 `update/plugins.xml`（自定义仓库）
 
-- 格式：JetBrains 自定义仓库约定（URL 指向目录，平台取该目录下 `plugins.xml`），每条 `<plugin id version download-url …/>`；构建脚本生成，随发行流程更新。
-- 发布位置：`https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/`（与 `update.json` 同目录）。
+- 格式：JetBrains 自定义仓库清单 `plugins.xml`，每条 `<plugin id url version size>` + `<idea-version since-build until-build>` + `<name>/<description>/<change-notes>/<vendor>`；由 `dev-support/repo/gen-plugins-xml.py` 从 `build/distributions` 的真实包生成（版本/id 一律从包内 `plugin.xml` 读，不手写），`dev-support/repo/validate-plugins-xml.py` 做 19 条判据校验（含本地 HTTP 真取）。
+- 发布位置：`https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/plugins.xml`（与 `update.json` 同目录）——**登记的就是这个文件 URL 本身**，平台原样请求、不补路径（§2.6 实证）。
 - 一次性引导：README + 关于页「如何添加内测仓库」；**不自动改用户全局仓库配置**（命令 A-1）。
 
 ### T6 兜底 C：装完触发平台初始化
@@ -249,6 +250,22 @@ host 来源：系统属性 `mpvs.update.repo.host`（新增，沙盒验证用）
 
 - `docs/索引/开发计划.md` 顶部新增本行。
 - 实施完成后回填：改动文件表、正向读数、反向验证读数、`git log --oneline -1`。
+
+---
+
+## 十一、实施记录（2026-12-08 14:00–14:25，三条车道）
+
+| 车道 | 分支 | 提交 | 内容 | 读数 |
+|---|---|---|---|---|
+| us-core | `t-us-core`（并入 master `f56b787a1`） | `ab81f2329` / `5330cfbce` | T1 `PluginUpdateSourceSync`（408 行，反射面 `SourceApi` + `ReflectiveSourceApi`）+ T6 兜底 + 单测 19 例 | 定向 19-0-0-0；反向 Rv1（注释 `setPluginUpdateSourceId` 调用）19-1-0-0 恰 1 红，还原 19-0-0-0 |
+| us-repo | `t-us-repo`（并入 master `dee3309b9`） | `1a2149112` | B：`update/plugins.xml` + `dev-support/repo/{gen,validate}-plugins-xml.py` + README | 校验 19/19 通过、退出码 0；本地 HTTP `GET /plugins.xml` / 带 `?build&os&arch` / `GET <release zip>` 全 200；生成幂等（sha256 两次一致）；14 个改坏点全恰红 |
+| us-wiring | `t-us-wiring` | 待回填 | T2 接线 + T3 可达性预检 + T4 关于页来源行与修复按钮 | 待回填 |
+
+**合并后 master 复验**：`./gradlew compileKotlin compileTestKotlin test --tests "…PluginUpdateSourceSyncTest"` → BUILD SUCCESSFUL（2m34s）。
+**本机 E2E**：`python dev-support/repo/validate-plugins-xml.py --no-http` → 通过 15 / 失败 0（HTTP 段按参数跳过，已在车道报告里另行取证）。
+**格式修正**：`plugins.xml` 的登记 URL 是**文件本身**（`…/update/plugins.xml`），平台不补路径（§2.6）。
+
+**仍未完成**：真机 A1/A2 读数（装完不重启即无黄字）、Gitee 侧 HTTPS 可达性、用户手动登记仓库那一步的引导文案。
 
 ---
 
