@@ -61,10 +61,21 @@ object PlatformPluginInstaller {
 
     /**
      * 兜底安装（T-DynUpdate 改名自 install，语义不变）：调度启动脚本替换，重启生效。
-     * 开发态安装拒绝（返回 Failed）；脚本调度成功返回 [PluginUpdateRunner.InstallResult.InstalledRestartRequired]。
+     * 开发态安装拒绝（返回 Failed）；同 id 多副本现场拒绝（返回
+     * [PluginUpdateRunner.InstallResult.BlockedByCopies]，T-MultiCopy T2）；
+     * 脚本调度成功返回 [PluginUpdateRunner.InstallResult.InstalledRestartRequired]。
      */
     fun installRestartScript(zip: Path): PluginUpdateRunner.InstallResult = runCatching {
         devGuardOrFailure()?.let { return it }
+
+        // T-MultiCopy T2：重启路径同样先过副本前置门。多副本时 DeleteCommand 只删一个目录、
+        // UnzipCommand 只装回一份，下次启动照样加载剩下的副本（真机版本打乒乓 beta.2 → beta.1），
+        // 用户看到的就是「卸载不掉 / 装了没变」。所以发现副本即**不调度任何脚本动作**，
+        // 直接把清单交回去让 UI 一键隔离，隔离后再重试。
+        DynamicInstallSupport.copiesGate()?.let {
+            DynamicInstallSupport.logCopiesBlocked("restart-script install", it)
+            return it
+        }
 
         val persistent = persistZip(zip)
         LOG.info("installRestartScript: persistent=$persistent")

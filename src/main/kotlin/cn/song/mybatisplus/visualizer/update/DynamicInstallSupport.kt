@@ -107,6 +107,17 @@ object DynamicInstallSupport {
         // 2. 开发态守卫（runIde/测试从 build/classes 加载，卸载/替换会误删构建产物）
         PlatformPluginInstaller.devGuardOrFailure()?.let { return it }
 
+        // 2.5 副本前置门（T-MultiCopy T2）：plugins/ 下存在多份同 id 副本时**不做卸载/替换**。
+        //     平台动态卸载只排掉一份描述符，后置校验（new plugins state did not meet expectations）
+        //     必否决 → 恒回退重启，这正是「热更新退化成必须重启」的假象来源（计划 §2.1）。
+        //     所以先体检再决定：命中即返回 BlockedByCopies（带副本清单，供 UI 一键隔离），
+        //     **不静默回退重启脚本**——回退重启会把多副本现场一次次装回来（真机版本打乒乓）。
+        //     放在能力探测之前：多副本与平台能力无关，早拦早省钱，也避免探测日志掩盖真因。
+        copiesGate()?.let {
+            logCopiesBlocked("dynamic install", it)
+            return it
+        }
+
         // 3. 平台能力探测：任一入口缺失（未来版本签名漂移/裁剪发行版）即回退；缺失项全量进日志
         val api = PlatformApis.probe()
         if (api == null) {
@@ -146,6 +157,52 @@ object DynamicInstallSupport {
     private fun fallbackToRestartScript(zip: Path, reason: String): PluginUpdateRunner.InstallResult {
         LOG.info("dynamic install not applicable — falling back to restart script: $reason")
         return PlatformPluginInstaller.installRestartScript(zip)
+    }
+
+    // ------------------------------------------------------------------
+    // 同 id 多副本前置门（T-MultiCopy T2）
+    // ------------------------------------------------------------------
+
+    /**
+     * 安装前置门（纯入口，单测直接调用；两条安装路径共用同一个判据）。
+     *
+     * 判据（[PluginCopies.Copies] 的两个现场特征任一命中即拦）：
+     * - [PluginCopies.Copies.hasDuplicates]（`others` 非空）——正式目录在不在都算，凡是同 id 的
+     *   第二份目录都足以让平台后置校验否决卸载；
+     * - [PluginCopies.Copies.formalMissingButOthersPresent]——正式目录已消失、插件却还在跑，
+     *   说明加载来源就是那些副本（真机 13:04/13:16 两次加载），此时重启只会把副本装回来。
+     *
+     * 返回值：[PluginUpdateRunner.InstallResult.BlockedByCopies]（`dirs` 取 `others` 的目录绝对路径
+     * 字符串，顺序即 [PluginCopies.detect] 的稳定排序）；不命中返回 null。
+     *
+     * 异常一律收敛（要求 4）：[PluginCopies.detect] 抛异常时**不**阻断安装——回落既有行为并记
+     * `LOG.warn`。体检只是「提前拦下必败的卸载」，它自己坏掉不能把本来正常的安装搞挂。
+     *
+     * @param pluginsDir 插件根目录（默认平台 `PathManager.getPluginsDir()`；单测注入临时目录）。
+     */
+    internal fun copiesGate(
+        pluginsDir: Path = com.intellij.openapi.application.PathManager.getPluginsDir(),
+    ): PluginUpdateRunner.InstallResult.BlockedByCopies? {
+        val copies = try {
+            PluginCopies.detect(pluginsDir)
+        } catch (e: Exception) {
+            LOG.warn("copies gate skipped — plugin copy scan failed (${e.javaClass.simpleName}: ${e.message})", e)
+            return null
+        }
+        if (!copies.hasDuplicates && !copies.formalMissingButOthersPresent) return null
+        return PluginUpdateRunner.InstallResult.BlockedByCopies(copies.others.map { it.dir.toString() })
+    }
+
+    /**
+     * 把「被副本拦下」翻成中文可操作句并逐条打印副本清单（计划 §四 T2 日志要求）：
+     * 用户/我们 grep idea.log 时能直接看到是哪几份目录、各是什么版本、下一步该干什么。
+     */
+    internal fun logCopiesBlocked(path: String, blocked: PluginUpdateRunner.InstallResult.BlockedByCopies) {
+        LOG.warn(
+            "$path blocked by duplicate plugin copies: 发现 ${blocked.dirs.size} 份同 id 插件副本，" +
+                "卸载会被平台否决；先隔离再重试",
+        )
+        blocked.dirs.forEach { LOG.warn("$path blocked — duplicate copy: $it") }
     }
 
     /**
