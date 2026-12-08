@@ -663,6 +663,140 @@ class UpdateSectionTest : BasePlatformTestCase() {
         assertTrue("失败后必须能重试", section.fixSourceButton.isVisible)
     }
 
+    // ------------------------------------------------------------------
+    // T-MultiCopy T3：副本表 + 一键隔离并重试
+    // ------------------------------------------------------------------
+
+    /** 造一份「被拦下」的安装结果，装载到 BlockedByCopies 态。 */
+    private fun armBlockedByCopies(dirs: List<String>): Unit {
+        section.renderCheck(
+            CheckResult.Available(UpdateManifest("2026.12.1", "https://example.com/p.zip", null, null, null)),
+        )
+        section.renderInstall(InstallResult.BlockedByCopies(dirs))
+    }
+
+    /** ① 渲染出副本目录（≥2 条）+ 标题含份数 + 按钮可见可点。 */
+    fun testBlockedByCopies渲染副本目录至少两条() {
+        val dirs = listOf(
+            "/plugins/mybatis-plus-sql-visualizer",
+            "/plugins/.backup-mybatis-beta1-20261205",
+            "/plugins/.backup-mybatis-beta2-20261207",
+        )
+        armBlockedByCopies(dirs)
+
+        assertEquals(UpdateSection.State.BlockedByCopies, section.state)
+        assertTrue("副本表应可见", section.copiesContainer.isVisible)
+        val listText = section.copiesListLabel.text
+        for (dir in dirs) {
+            assertTrue("副本目录清单应包含 $dir，实际=「$listText」", listText.contains(dir))
+        }
+        assertTrue(
+            "标题应报出副本份数，实际=「${section.copiesTitleLabel.text}」",
+            section.copiesTitleLabel.text.contains("3"),
+        )
+        assertTrue("隔离按钮应可见", section.quarantineCopiesButton.isVisible)
+        assertTrue("隔离按钮此时应可点", section.quarantineCopiesButton.isEnabled)
+        assertTrue(section.quarantineCopiesButton.actionListeners.isNotEmpty())
+        // 状态行不再倒出整串目录（清单在副本表里，一行状态只要份数）
+        assertFalse(
+            "状态行不该再塞整串目录：${section.statusLabel.text}",
+            section.statusLabel.text.contains(".backup-mybatis-beta1-20261205"),
+        )
+    }
+
+    /** ② 超过 5 条只渲染 5 条，其余折成「等 N 项」。 */
+    fun testBlockedByCopies超过五条显示折叠计数() {
+        val dirs = (1..8).map { "/plugins/.backup-copy-$it" }
+        armBlockedByCopies(dirs)
+
+        val listText = section.copiesListLabel.text
+        val shown = dirs.count { listText.contains(it) }
+        assertEquals("目录清单最多渲染 5 条，实际=$shown 文本=「$listText」", 5, shown)
+        assertTrue("5 条之外要折成「等 3 项」，实际=「$listText」", listText.contains("3"))
+        assertFalse("第 6 条起不得出现在清单里", listText.contains("/plugins/.backup-copy-6"))
+        // 完整清单仍在 tooltip 里（不丢读数）
+        assertEquals(dirs.joinToString("\n"), section.copiesListLabel.toolTipText)
+    }
+
+    /** ③ 点「隔离并重试」：隔离 seam 收到被拦下的路径 + 安装 seam 被再调用一次并就地刷新。 */
+    fun test隔离并重试_隔离seam收到预期路径且安装seam重跑一次() {
+        val formalDir = java.nio.file.Path.of("/plugins/mybatis-plus-sql-visualizer")
+        val backupDir = java.nio.file.Path.of("/plugins/.backup-mybatis-beta1-20261205")
+        armBlockedByCopies(listOf(formalDir.toString(), backupDir.toString()))
+
+        var detectCalls = 0
+        // 体检只认得其中一份（模拟另一份已被用户手动挪走）：假的那份按路径重建
+        section.copiesDetector = {
+            detectCalls++
+            cn.song.mybatisplus.visualizer.update.Copies(
+                cn.song.mybatisplus.visualizer.update.PluginCopy(formalDir, formalDir.resolve("lib/plugin.jar"), "2026.11.1"),
+                emptyList(),
+            )
+        }
+        val quarantined = ArrayList<List<java.nio.file.Path>>()
+        section.copiesQuarantiner = { others ->
+            quarantined += others.map { it.dir }
+            java.nio.file.Path.of("/config/mpvs-quarantine/20261208-120000")
+        }
+        var installCalls = 0
+        section.installRunner = { _, _ -> installCalls++; InstallResult.InstalledDynamic("2026.12.1") }
+        var localCalls = 0
+        section.localInstallRunner = { _, _ -> localCalls++; InstallResult.InstalledRestartRequired }
+
+        section.quarantineCopiesButton.doClick()
+        waitForState(UpdateSection.State.InstalledLive)
+
+        assertEquals("隔离前必须重新体检一次", 1, detectCalls)
+        assertEquals("隔离 seam 应收到被拦下的两份副本", 1, quarantined.size)
+        assertEquals(
+            "只隔离被拦下的路径（顺序按 blockedCopyDirs）",
+            listOf(formalDir, backupDir),
+            quarantined.single(),
+        )
+        assertEquals("隔离成功后必须自动重跑一次安装", 1, installCalls)
+        assertEquals("远端通道不得走本地安装 seam", 0, localCalls)
+        assertEquals(
+            "新结果就地刷新状态行",
+            MpSqlVisualizerBundle.message("settings.update.installedLive"),
+            section.statusLabel.text,
+        )
+        assertFalse("隔离成功后副本表收起", section.copiesContainer.isVisible)
+    }
+
+    /** ④ 隔离抛异常：状态行给失败文案，按钮仍可点（不吞异常）。 */
+    fun test隔离失败_状态行给出原因且按钮仍可点() {
+        armBlockedByCopies(listOf("/plugins/.backup-mybatis-beta1-20261205"))
+        section.copiesDetector = { cn.song.mybatisplus.visualizer.update.Copies(null, emptyList()) }
+        section.copiesQuarantiner = { throw java.io.IOException("目标卷只读") }
+        var installCalls = 0
+        section.installRunner = { _, _ -> installCalls++; InstallResult.InstalledDynamic("2026.12.1") }
+
+        section.quarantineCopiesButton.doClick()
+
+        waitForCondition { section.statusLabel.text.contains("目标卷只读") }
+        assertTrue(
+            "失败原因必须出现在状态行：${section.statusLabel.text}",
+            section.statusLabel.text.contains(MpSqlVisualizerBundle.message("settings.update.installFailed", "目标卷只读")),
+        )
+        assertEquals("隔离失败不得继续安装", 0, installCalls)
+        assertEquals("状态仍停在被拦下（副本还在原地）", UpdateSection.State.BlockedByCopies, section.state)
+        assertTrue("失败后按钮必须还能再点", section.quarantineCopiesButton.isEnabled)
+        assertTrue("副本表仍在", section.copiesContainer.isVisible)
+    }
+
+    /** ④b SecurityException 同口径（不是只有 IOException 才报）。 */
+    fun test隔离安全异常_同样给出原因不静默() {
+        armBlockedByCopies(listOf("/plugins/.backup-x"))
+        section.copiesDetector = { cn.song.mybatisplus.visualizer.update.Copies(null, emptyList()) }
+        section.copiesQuarantiner = { throw SecurityException("越界拒绝") }
+        section.installRunner = { _, _ -> InstallResult.InstalledDynamic("2026.12.1") }
+
+        section.quarantineCopiesButton.doClick()
+
+        waitForCondition { section.statusLabel.text.contains("越界拒绝") }
+        assertTrue(section.quarantineCopiesButton.isEnabled)
+    }
+
     private fun waitForSourceText(expected: String) {
         val deadline = System.currentTimeMillis() + 8_000
         while (section.sourceLabel.text != expected && System.currentTimeMillis() < deadline) {

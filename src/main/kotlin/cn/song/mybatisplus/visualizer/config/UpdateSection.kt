@@ -1,9 +1,12 @@
 package cn.song.mybatisplus.visualizer.config
 
+import cn.song.mybatisplus.visualizer.update.Copies
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode
 import cn.song.mybatisplus.visualizer.update.LocalPackage
 import cn.song.mybatisplus.visualizer.update.LocalPackageScanner
 import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
+import cn.song.mybatisplus.visualizer.update.PluginCopies
+import cn.song.mybatisplus.visualizer.update.PluginCopy
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.CheckResult
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.InstallResult
@@ -93,14 +96,23 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /**
      * T-MultiCopy T2：最近一次安装被「同 id 多副本」前置门拦下时探测到的副本目录
      * （[State.BlockedByCopies] 的载荷）。enum 状态带不了数据，沿用本类既有旁路字段纪律
-     * （同 [failureReason] / [notPublished]）；副本表 + 「隔离并重试」按钮属 T3 车道，
-     * 本批只按这份读数渲染一行纯文本状态。
+     * （同 [failureReason] / [notPublished]）。
+     *
+     * T3：这份读数是**副本表**的行来源（最多渲染 [MAX_COPY_ROWS] 条，其余折成「等 N 项」），
+     * 也是「隔离并重试」只动哪几份副本的**白名单**——按钮不碰用户没被拦在这儿的目录。
      */
     internal var blockedCopyDirs: List<String> = emptyList()
         private set
 
     /** R62：最近一次检查失败的分类（渲染文案与兜底链接可见性分流）。 */
     private var failureKind: PluginUpdateRunner.FailureKind? = null
+
+    /**
+     * T-MultiCopy T3：最近一次「隔离并重试」失败的原因（null = 没失败过）。
+     * 与 [failureReason] 分开：隔离失败时状态仍是 [State.BlockedByCopies]（副本还在原地，安装还是没做），
+     * 文案要在副本表这一支里叠加显示，而不是走「更新失败」那支。
+     */
+    private var quarantineFailure: String? = null
 
     /**
      * 检查编排 seam（T-M28.1）：测试注入 fake 不触网；默认走 [PluginUpdateRunner.check] 真实实现。
@@ -129,6 +141,19 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /** 本地安装编排 seam（T-LocalUpdateDir：测试注入 fake 不触平台安装；默认真实 [PluginUpdateRunner.installFromLocal]）。 */
     internal var localInstallRunner: (LocalPackage, ProgressIndicator?) -> PluginUpdateRunner.InstallResult =
         { pkg, indicator -> PluginUpdateRunner.installFromLocal(pkg, indicator) }
+
+    /**
+     * 副本体检 seam（T-MultiCopy T3）：隔离前重新取一次「当前到底有哪些同 id 副本」。
+     * 默认 [PluginCopies.detect]（只读文件系统）；测试注入 fake 不触盘。
+     */
+    internal var copiesDetector: () -> Copies = { PluginCopies.detect() }
+
+    /**
+     * 隔离 seam（T-MultiCopy T3）：把待隔离副本移出插件根，返回隔离落点根。
+     * 默认 [PluginCopies.quarantine]（真实移动，失败抛 `SecurityException`/`IOException`，
+     * 由 [runQuarantineAndRetry] 转成状态行文案——**不吞异常**）；测试注入 fake 断言入参。
+     */
+    internal var copiesQuarantiner: (List<PluginCopy>) -> java.nio.file.Path = { others -> PluginCopies.quarantine(others) }
 
     /**
      * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。
@@ -236,6 +261,36 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     internal val installedLabel = JBLabel()
     internal val restartButton = JButton()
 
+    // ------------------------------------------------------------------
+    // 同 id 多副本（T-MultiCopy T3）：副本表 + 「隔离并重试」
+    // ------------------------------------------------------------------
+
+    /** 副本表标题（「发现 N 份同 id 插件副本，本次未执行替换」；N = [blockedCopyDirs] 条数）。 */
+    internal val copiesTitleLabel = JBLabel()
+
+    /**
+     * 副本目录清单（最多 [MAX_COPY_ROWS] 行，超出折成「等 N 项」）。
+     *
+     * 为什么用不可编辑的 [JBTextArea] 而不是列表控件：这些路径是**读数**不是可选项——用户在这一行
+     * 要看到「到底哪几个目录在捣乱」，选中/滚动都不该被引入；多行 label 在 GridBag 里会被压成一行。
+     */
+    internal val copiesListLabel = JBTextArea(3, 42)
+
+    /** 「隔离并重试」按钮（[State.BlockedByCopies] 时可见、可点）。 */
+    internal val quarantineCopiesButton = JButton()
+
+    /** 副本表容器（标题 + 目录清单 + 按钮 + 隔离结果行）。 */
+    internal val copiesContainer = JPanel(BorderLayout(0, 4)).apply {
+        isOpaque = false
+        isVisible = false
+        add(copiesTitleLabel, BorderLayout.NORTH)
+        add(copiesListLabel, BorderLayout.CENTER)
+        add(JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+            isOpaque = false
+            add(quarantineCopiesButton)
+        }, BorderLayout.SOUTH)
+    }
+
     /** 变更日志标题（T-M28.4：标题行 = 左标题 + 右 Gitee 发布页链接）。 */
     internal val notesTitleLabel = JBLabel().apply { name = "notesTitle" }
 
@@ -299,6 +354,12 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         notesArea.isEditable = false
         notesArea.lineWrap = true
         notesArea.wrapStyleWord = true
+        // T-MultiCopy T3：副本目录清单是读数（路径可能很长，自动换行 + 不可编辑 + 背景跟面板）
+        copiesListLabel.isEditable = false
+        copiesListLabel.lineWrap = true
+        copiesListLabel.wrapStyleWord = true
+        copiesListLabel.isOpaque = false
+        copiesListLabel.border = null
         // T-M28.1：三按钮事件绑定（此前缺失——用户实测点击检查更新无反应；测试盲区：只测渲染未测交互）
         checkButton.addActionListener { runCheck(Channel.STABLE) }
         checkPreviewButton.addActionListener { runCheck(Channel.PREVIEW) }
@@ -310,6 +371,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         localCheckButton.addActionListener { runCheck(Channel.LOCAL) }
         // T-UpdateSource T4：未登记时的一键修复（后台同步 + 就地刷新，绝不阻塞 EDT）
         fixSourceButton.addActionListener { runFixUpdateSource() }
+        // T-MultiCopy T3：隔离多出来的副本 → 自动重跑一次安装（全程 BGT，不占 EDT）
+        quarantineCopiesButton.addActionListener { runQuarantineAndRetry() }
         localDirField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
             override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = scheduleLocalDirValidation()
             override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = scheduleLocalDirValidation()
@@ -366,6 +429,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         row(localDirStatusLabel)
         row(autoCheckCheck)
         row(progressBar)
+        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
+        row(copiesContainer)
         row(notesContainer)
         row(doneContainer)
         // R62：通道 404 兜底链接行（仅该态可见）
@@ -701,6 +766,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         failureReason = (result as? InstallResult.Failed)?.message
         notPublished = result is InstallResult.NotPublished
         blockedCopyDirs = (result as? InstallResult.BlockedByCopies)?.dirs.orEmpty()
+        // 新一次安装结果落地：上一次隔离失败的痕迹必须清掉，否则重试成功后还挂着旧报错
+        quarantineFailure = null
         state = when (result) {
             is InstallResult.InstalledDynamic -> State.InstalledLive
             is InstallResult.InstalledRestartRequired -> State.Installed
@@ -725,6 +792,10 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         progressBar.isIndeterminate = true
         notesContainer.isVisible = s == State.Available
         doneContainer.isVisible = s == State.Installed
+        // T-MultiCopy T3：副本表只在「本次被多副本拦下」时出现；按钮始终可点（隔离失败必须能重试）
+        copiesContainer.isVisible = s == State.BlockedByCopies
+        quarantineCopiesButton.isEnabled = s == State.BlockedByCopies
+        if (s == State.BlockedByCopies) renderCopiesList()
         when (s) {
             State.Checking -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.checking")
             State.UpToDate -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.upToDate")
@@ -733,12 +804,15 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             State.Downloading -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.downloading")
             State.Installed -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installed")
             State.InstalledLive -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installedLive")
-            // T-MultiCopy T2：被多副本前置门拦下——本批只一行纯文本（复用通用失败文案，不新增 key），
-            // 副本表 + 「隔离并重试」按钮由 T3 车道接上
-            State.BlockedByCopies -> statusLabel.text = MpSqlVisualizerBundle.message(
-                "settings.update.installFailed",
-                blockedCopyDirs.joinToString(", "),
-            )
+            // T-MultiCopy T2/T3：被多副本前置门拦下——状态行只报「N 份副本、本次没替换」这一句，
+            // 目录清单与一键隔离在副本表（[copiesContainer]）里；隔离失败的原因叠在这里
+            // （副本还在原地、安装仍未做，所以状态仍是这一支，按钮也就还点得动）
+            State.BlockedByCopies -> statusLabel.text = buildString {
+                append(MpSqlVisualizerBundle.message("settings.update.copies.blocked", blockedCopyDirs.size))
+                quarantineFailure?.let {
+                    append('\n').append(MpSqlVisualizerBundle.message("settings.update.installFailed", it))
+                }
+            }
             State.Failed -> statusLabel.text = when {
                 pendingManifest == null -> {
                     // R62：检查失败按 [PluginUpdateRunner.FailureKind] 分流文案（三态可诊断）；
@@ -772,6 +846,124 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         fallbackLinksContainer.isVisible = s == State.Failed && (
             (pendingManifest == null && failureKind == PluginUpdateRunner.FailureKind.CHANNEL_MISSING) || notPublished
             )
+    }
+
+    // ------------------------------------------------------------------
+    // 同 id 多副本（T-MultiCopy T3）：副本表渲染 + 一键隔离并重试
+    // ------------------------------------------------------------------
+
+    /**
+     * 副本表渲染（EDT 单点；[renderState] 在 [State.BlockedByCopies] 时调用）。
+     *
+     * 目录清单最多 [MAX_COPY_ROWS] 条（计划口径），超出折成「等 N 项」——真机现场通常 2~3 份，
+     * 但用户手动备份可能堆到十几份，不设上限会把设置页顶出窗口。完整清单进 tooltip。
+     */
+    private fun renderCopiesList() {
+        copiesTitleLabel.text = MpSqlVisualizerBundle.message("settings.update.copies.blocked", blockedCopyDirs.size)
+        copiesTitleLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.copies.blocked.tip")
+        val shown = blockedCopyDirs.take(MAX_COPY_ROWS)
+        copiesListLabel.text = buildString {
+            shown.forEach { append(it).append('\n') }
+            val hidden = blockedCopyDirs.size - shown.size
+            if (hidden > 0) {
+                append(MpSqlVisualizerBundle.message("settings.update.copies.more", hidden))
+            } else {
+                // 末行不留空行（label 多一行会把布局拉高一格）
+                setLength(length - 1)
+            }
+        }
+        copiesListLabel.toolTipText = blockedCopyDirs.joinToString("\n").ifEmpty { null }
+        quarantineCopiesButton.text = MpSqlVisualizerBundle.message("settings.update.copies.quarantine")
+        quarantineCopiesButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.copies.quarantine.tip")
+    }
+
+    /**
+     * 一键隔离并重试（T-MultiCopy T3，全程 BGT——禁占 EDT）：
+     * 1. [copiesDetector] 重新体检磁盘（旧读数里的副本可能已被用户手动挪走）；
+     * 2. 只保留路径命中 [blockedCopyDirs] 的那些（这是「本次真正拦下安装」的白名单，
+     *    体检新出现的副本不动——用户没被它拦住，不该替用户做决定）；体检取不到的按路径构造
+     *    [PluginCopy]（`jar=null, version=""`）——[PluginCopies.quarantine] 只用 `dir`，
+     *    路径本身就是从安装门的读数里来的，重建不丢信息；
+     * 3. [copiesQuarantiner] 移出插件根；
+     * 4. 隔离成功后**自动重跑一次安装**——复用本类既有安装 seam（按通道走
+     *    [localInstallRunner] / [installRunner]），不新造网络路径；EDT 用新结果就地刷新状态。
+     *
+     * 失败语义：`SecurityException` / `IOException`（及其它未预期异常）都**不吞**——原因写进
+     * [quarantineFailure]，[renderState] 叠到状态行上，状态仍停在 [State.BlockedByCopies]，
+     * 按钮保持可点（用户可修好权限/挪走占用后再点）。
+     */
+    internal fun runQuarantineAndRetry() {
+        if (state != State.BlockedByCopies) return
+        val targets = blockedCopyDirs.toList()
+        val channelSnapshot = channel
+        val manifestSnapshot = pendingManifest
+        val localPackageSnapshot = pendingLocalPackage
+        quarantineFailure = null
+        statusLabel.text = MpSqlVisualizerBundle.message("settings.update.copies.quarantining")
+        quarantineCopiesButton.isEnabled = false
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val quarantined: Result<java.nio.file.Path> = runCatching {
+                val present = runCatching { copiesDetector() }.getOrNull()
+                val wanted = targets.toSet()
+                val fromDetect = present?.let { copies -> (listOfNotNull(copies.formal) + copies.others) }
+                    .orEmpty()
+                    .filter { it.dir.toString() in wanted }
+                    .associateBy { it.dir.toString() }
+                val others = targets.map { dir ->
+                    fromDetect[dir] ?: PluginCopy(java.nio.file.Path.of(dir), null, "")
+                }
+                copiesQuarantiner(others)
+            }
+            quarantined.fold(
+                onSuccess = {
+                    // 隔离成功才重跑安装；失败就什么都不装（副本还在原地，装了也是半死态）
+                    val installed = rerunInstallAfterQuarantine(channelSnapshot, manifestSnapshot, localPackageSnapshot)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (isDisplayable) {
+                            renderInstall(installed)
+                            revalidate()
+                            repaint()
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    ApplicationManager.getApplication().invokeLater {
+                        if (isDisplayable) {
+                            quarantineFailure = error.message ?: error.toString()
+                            renderState()
+                            revalidate()
+                            repaint()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * 隔离后的自动重装：**复用既有安装 seam**（[localInstallRunner] / [installRunner]），
+     * 与 [runInstall] 同一分流口径，唯一的差别是**不经过状态机**（不回 Downloading 再回装，
+     * 避免隔离刚成功又闪一次进度条）。
+     *
+     * 拿不到待装包（例如冷启动后的 BlockedByCopies 没有 pendingManifest）就如实报
+     * [InstallResult.Failed]——不给「什么都没发生」的假成功。
+     */
+    private fun rerunInstallAfterQuarantine(
+        channel: Channel,
+        manifest: UpdateManifest?,
+        localPackage: LocalPackage?,
+    ): InstallResult = if (channel == Channel.LOCAL) {
+        val pkg = localPackage
+            ?: return PluginUpdateRunner.InstallResult.Failed(MpSqlVisualizerBundle.message("settings.update.copies.noTarget"))
+        runCatching { localInstallRunner(pkg, null) }.getOrElse { error ->
+            PluginUpdateRunner.InstallResult.Failed(error.message ?: error.toString())
+        }
+    } else {
+        val target = manifest
+            ?: return PluginUpdateRunner.InstallResult.Failed(MpSqlVisualizerBundle.message("settings.update.copies.noTarget"))
+        runCatching { installRunner(target, null) }.getOrElse { error ->
+            PluginUpdateRunner.InstallResult.Failed(error.message ?: error.toString())
+        }
     }
 
     /** 版本行/开关/日志与按钮文本刷新（语言切换 rebuild 时调用，仿 ShortcutEditor.updateTexts）。 */
@@ -811,6 +1003,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         } else {
             renderLocalDirStatus(scan)
         }
+        // T-MultiCopy T3：副本表的按钮/提示文案随语言切换重建（目录清单由末尾 renderState 按读数重渲染）
+        quarantineCopiesButton.text = MpSqlVisualizerBundle.message("settings.update.copies.quarantine")
+        quarantineCopiesButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.copies.quarantine.tip")
         // P-3 的钉子：rebuild 只重建文本，可见性必须按**当前解锁态**重算，否则切语言按钮消失
         applyDevVisibility()
         renderState()
@@ -838,6 +1033,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         failureReason = null
         failureKind = null
         notPublished = false
+        // T-MultiCopy T3：Reset 清掉上一次的副本读数与隔离失败痕迹（副本表随之收起）
+        blockedCopyDirs = emptyList()
+        quarantineFailure = null
         channel = Channel.STABLE
         state = State.Idle
         // T-LocalUpdateDir：本地目录回填 + 状态行复位 + 立即校验一次（防抖 400ms 后出结果）
@@ -972,3 +1170,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
 
 /** 本地目录输入防抖间隔（计划 §3.5：400ms 内连续输入只触发最后一次）。 */
 private const val LOCAL_DIR_DEBOUNCE_MS = 400
+
+/**
+ * T-MultiCopy T3：副本目录清单最多渲染多少条（其余折成「等 N 项」）。
+ * 真机现场通常 2~3 份；用户手动备份堆到十几份时，不设上限会把设置页顶出窗口。
+ */
+private const val MAX_COPY_ROWS = 5
