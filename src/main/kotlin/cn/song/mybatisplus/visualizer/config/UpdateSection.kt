@@ -7,10 +7,12 @@ import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.CheckResult
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.InstallResult
+import cn.song.mybatisplus.visualizer.update.PluginUpdateSourceSync
 import cn.song.mybatisplus.visualizer.update.PluginVersion
 import cn.song.mybatisplus.visualizer.update.ScanResult
 import cn.song.mybatisplus.visualizer.update.UpdateManifest
 import cn.song.mybatisplus.visualizer.update.UpdateSource
+import cn.song.mybatisplus.visualizer.update.UpdateSourceHosts
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.SafeBrowser
 import com.intellij.openapi.application.ApplicationInfo
@@ -157,6 +159,46 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     }
 
     /**
+     * 「更新来源」行（T-UpdateSource T4，计划 §五 T4）：平台 `pluginUpdateSources.xml` 里本插件的
+     * 来源记账如实显示——有登记显示 host，无登记显示「未登记」并给一键修复按钮。
+     *
+     * 为什么显示**平台记账**而不是我们的自定义通道：T-UpdateSource 的黄字判据就是这条账
+     *（`getPluginUpdateSourceId(id) == null` → 「无法更新插件。请选择其安装来源」），与自研更新器
+     * 读 `update/update.json` 是两套账。用户在这里能一眼确认「平台认为它从哪儿更新」。
+     */
+    internal val sourceLabel = JBLabel(" ")
+
+    /** 「修复来源」按钮（未登记时可见）：同步记账 → 就地刷新状态行，不用等平台自己自愈。 */
+    internal val fixSourceButton = JButton()
+
+    /** 来源行容器（标签自带，同 [localDirRow] 的内嵌标签形态）。 */
+    internal val sourceRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+        isOpaque = false
+        add(sourceLabel)
+        add(fixSourceButton)
+    }
+
+    /**
+     * 来源读取 seam（T4：测试注入 fake，不触平台内部服务）。
+     * 默认读真实记账（[PluginUpdateSourceSync.currentHost]，内部 runCatching 兜底，不抛）。
+     */
+    internal var currentSourceHost: () -> String? = { PluginUpdateSourceSync.currentHost() }
+
+    /** 来源修复 seam（T4：测试注入 fake 断言参数与调用次数；默认走同一套 [PluginUpdateSourceSync.apply]）。 */
+    internal var sourceFixer: (String?) -> PluginUpdateSourceSync.Outcome = { host ->
+        PluginUpdateSourceSync.apply(host)
+    }
+
+    /**
+     * 自定义仓库可达性 seam（T4/T3：修复时决定写自定义 host 还是回落 Marketplace）。
+     * 默认 [UpdateSourceHosts.reachable]（3s 超时 HEAD）；测试注入 fake 不触网。
+     */
+    internal var sourceReachability: (String) -> Boolean = { url -> UpdateSourceHosts.reachable(url) }
+
+    /** 最近一次读到的来源 host（null = 未登记）；语言切换 rebuild 按它重渲染，不重打平台服务。 */
+    private var lastSourceHost: String? = null
+
+    /**
      * 「检测更新（开发版）」按钮（T-DevUpdateChannel）：构造即隐藏，`DevUpdateMode.isEnabled()`
      * 为真时可见。构造之后的可见性**只由 [applyDevVisibility] 决定**（[updateTexts] 与解锁回调
      * 都走它），不在别处直接赋值——否则语言切换 rebuild 会把按钮弄丢。
@@ -242,6 +284,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         browseLocalDirButton.addActionListener { browseLocalDir() }
         openLocalDirButton.addActionListener { openLocalDir() }
         localCheckButton.addActionListener { runCheck(Channel.LOCAL) }
+        // T-UpdateSource T4：未登记时的一键修复（后台同步 + 就地刷新，绝不阻塞 EDT）
+        fixSourceButton.addActionListener { runFixUpdateSource() }
         localDirField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
             override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = scheduleLocalDirValidation()
             override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = scheduleLocalDirValidation()
@@ -291,6 +335,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             add(installButton)
             add(statusLabel)
         })
+        // T-UpdateSource T4：更新来源行（版本信息正下方——平台认为「从哪儿更新」与版本同读）
+        row(sourceRow)
         // T-LocalUpdateDir：本地安装包目录行（版本信息正下方，计划 §3.5）
         row(localDirRow)
         row(localDirStatusLabel)
@@ -552,6 +598,61 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         localDirDebounceTimer.stop()
     }
 
+    // ------------------------------------------------------------------
+    // 更新来源行（T-UpdateSource T4：状态如实显示 + 一键修复）
+    // ------------------------------------------------------------------
+
+    /** 重读平台记账并渲染来源行（[resetState] / 修复后调用；EDT）。 */
+    internal fun refreshUpdateSource() {
+        lastSourceHost = runCatching { currentSourceHost() }.getOrNull()
+        renderUpdateSource(null)
+    }
+
+    /**
+     * 来源行渲染（EDT 单点）。[outcome] 非空 = 刚跑完修复，直接采用其结果（不再重读平台服务，
+     * 避免「写成功但读侧慢一拍」把状态画回未登记）；null = 按 [lastSourceHost] 缓存重渲染
+     *（语言切换 [updateTexts] 走这条，与 localDirStatusLabel 的 P-3 钉子同源）。
+     */
+    internal fun renderUpdateSource(outcome: PluginUpdateSourceSync.Outcome? = null) {
+        val host = when (outcome) {
+            is PluginUpdateSourceSync.Outcome.Applied -> outcome.host
+            is PluginUpdateSourceSync.Outcome.AlreadySet -> outcome.host
+            // 写失败/服务缺失：记账仍是空的（或仍是旧值），按「未登记」如实显示并留着修复按钮
+            is PluginUpdateSourceSync.Outcome.Failed -> null
+            PluginUpdateSourceSync.Outcome.Unavailable -> null
+            null -> lastSourceHost
+        }
+        lastSourceHost = host
+        sourceLabel.text = MpSqlVisualizerBundle.message("settings.update.source") + ": " +
+            (host ?: MpSqlVisualizerBundle.message("settings.update.source.missing"))
+        sourceLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.source.tip")
+        fixSourceButton.isVisible = host == null
+        fixSourceButton.isEnabled = host == null
+    }
+
+    /**
+     * 一键修复来源（T4）：后台线程做可达性预检 + 记账同步，EDT 回渲染——**不阻塞 EDT**
+     *（预检默认 3s 超时，即便有缓存也不在 EDT 上打网络）。
+     *
+     * 与安装路径同一套优先级（计划 §4.1 保护 1）：自定义仓库清单可达才写它，否则回落 Marketplace。
+     */
+    private fun runFixUpdateSource() {
+        fixSourceButton.isEnabled = false
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val host = if (sourceReachability(UpdateSourceHosts.REPO_URL)) UpdateSourceHosts.REPO_URL else null
+            val outcome = runCatching { sourceFixer(host) }.getOrElse { failure ->
+                PluginUpdateSourceSync.Outcome.Failed(failure.message ?: failure.toString())
+            }
+            ApplicationManager.getApplication().invokeLater {
+                if (isDisplayable) {
+                    renderUpdateSource(outcome)
+                    revalidate()
+                    repaint()
+                }
+            }
+        }
+    }
+
     /** 日志区内容：changeNotes + 兼容性警告（sinceBuild 高于当前 IDE 构建时提示不阻塞）。 */
     private fun renderNotes(manifest: UpdateManifest): String = buildString {
         append(manifest.changeNotes ?: "—")
@@ -664,6 +765,10 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         localDirLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.localDir.tip")
         browseLocalDirButton.text = MpSqlVisualizerBundle.message("settings.update.localDir.browse")
         browseLocalDirButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.localDir.browse.tip")
+        // T-UpdateSource T4：来源行按最近读数重渲染（rebuild 只重建文本，不重打平台服务）
+        fixSourceButton.text = MpSqlVisualizerBundle.message("settings.update.source.fix")
+        fixSourceButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.source.fix.tip")
+        renderUpdateSource(null)
         openLocalDirButton.text = MpSqlVisualizerBundle.message("settings.update.localDir.open")
         localCheckButton.text = MpSqlVisualizerBundle.message("settings.update.localDir.check")
         localCheckButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.localDir.check.tip")
@@ -709,6 +814,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         pendingLocalPackage = null
         localDirStatusLabel.text = " "
         localDirStatusLabel.toolTipText = null
+        // T-UpdateSource T4：来源行重读平台记账（打开设置页/Reset 时刷新一次）
+        refreshUpdateSource()
         scheduleLocalDirValidation()
         applyDevVisibility()
         renderState()

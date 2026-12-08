@@ -248,6 +248,9 @@ class SettingsPanelSearchableGuardTest : BasePlatformTestCase() {
         // T-LocalUpdateDir：本地安装包目录的扫描/校验状态行（动态文案：目录合法性与包计数随输入变化，
         // 不是固定设置项；行标签 settings.update.localDir 已在搜索索引登记，搜索面不缺）
         panel.updateSection.localDirStatusLabel,
+        // T-UpdateSource T4：平台「更新来源」记账行（值 = 平台当前登记的 host 或「未登记」，运行期取值；
+        // 文案前缀 settings.update.source 供人阅读，无静态设置值可被搜出——修复动作在旁边的按钮上）
+        panel.updateSection.sourceLabel,
     )
 
     // ------------------------------------------------------------------
