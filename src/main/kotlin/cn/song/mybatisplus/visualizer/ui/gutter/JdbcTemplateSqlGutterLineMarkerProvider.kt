@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.psource.CommandNameLiteralGate
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateMethodDetector
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
@@ -80,6 +81,15 @@ class JdbcTemplateSqlGutterLineMarkerProvider : LineMarkerProvider {
         // T-DaoSql-02：存在字符串形态实参（自研框架 (Class, sql, ...) 形态 SQL 在第 2 参），
         // 杜绝 `execute(callback)` / MP select 族（Wrapper 实参）误标
         if (!PreviewReceiverResolver.hasStringLikeArg(grandParent)) return null
+
+        // T-JdbcNonSqlLiteral：**裸命令名让位**——首参是字面量且内容无空白、无 SQL 结构字符
+        // （且不是 BEGIN/COMMIT/CALL 这类单关键字语句）时，该字符串在语法上不可能是 SQL，
+        // 直接零图标。判据是纯语法 O(1)（见 [CommandNameLiteralGate]）：一次实参取首项 +
+        // 一次 `value` 读 + 一次短扫描，零 resolve / 零 PSI 遍历 / 零索引。
+        // 现场：内部封装的命令派发 `execute("deleteTasks", payload)` / `execute("pushProcess", update)`
+        // （`execute` ∈ JDBC 模板白名单、iBatis 让位门不覆盖它，修复前两行各出 1 枚图标）。
+        // 非字面量实参（变量 / 拼接 / `toString()` / 方法返回值）不受影响，仍走原乐观路径。
+        if (CommandNameLiteralGate.isCommandNameCall(grandParent)) return null
 
         // 开关关闭时不显示。F36（T-PerfSweep16）：单次取 state——本 provider 在总闸之外还受
         // jdbcSqlPreviewEnabled 约束（原 gutterEnabled 语义等价保留：失败回退按 true），总闸/组显隐/

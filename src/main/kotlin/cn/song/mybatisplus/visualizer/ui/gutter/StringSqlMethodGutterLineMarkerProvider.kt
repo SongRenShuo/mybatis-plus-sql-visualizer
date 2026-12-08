@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.ui.gutter
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.psi.PreviewReceiverResolver
 import cn.song.mybatisplus.visualizer.psi.PsiSnapshot
+import cn.song.mybatisplus.visualizer.psource.CommandNameLiteralGate
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateMethodDetector
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
@@ -107,6 +108,10 @@ class StringSqlMethodGutterLineMarkerProvider : LineMarkerProvider {
             // 方法定义行会亮一枚「预览」图标，点开却没有任何 SQL（statementId 不是 SQL）。
             // 判据与调用行那份让位门（[IbatisCallYieldGate]）同一个函数：纯语法 O(1)。
             if (IbatisCallYieldGate.isIbatisStatementIdCall(call, methodName)) return@any false
+            // T-JdbcNonSqlLiteral（二轮）：裸命令名让位——方法体里只有 `execute("deleteTasks", payload)`
+            // 这类命令派发时，方法定义行同样不得亮预览图标（用户 2026-12-08 验收现场：`handle` 方法名
+            // 行一枚，调用行已零图标）。判据与调用行入口共用 [CommandNameLiteralGate]，纯语法 O(1)。
+            if (CommandNameLiteralGate.isCommandNameCall(call)) return@any false
             PreviewReceiverResolver.hasStringLikeArg(call) &&
                 when (PreviewReceiverResolver.classify(call)) {
                     PreviewReceiverResolver.Family.CUSTOM_DAO,

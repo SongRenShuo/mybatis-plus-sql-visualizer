@@ -51,6 +51,11 @@ object JdbcTemplateSqlPreviewService {
      * 聚合成功的调用（按文件偏移升序，与方法内出现顺序一致）。聚合失败的调用
      * （SQL 为参数传递 / 运行时构造形态）不在候选内——MVP 边界，见开发计划「已知边界」。
      *
+     * T-JdbcNonSqlLiteral（二轮）：**裸命令名让位**与 gutter 热路径同一判据
+     * （[CommandNameLiteralGate]）——`execute("deleteTasks", payload)` 这类命令派发不进候选，
+     * 否则方法定义行点击（及 `Alt+Shift+Q` 方法定义回落）会列出 `[deleteTasks, pushProcess]`
+     * 这种伪 SQL 候选，选中后还要再被 `isLikelySql` 拒一次，提示链两段都误导。
+     *
      * @param method 目标方法
      * @return 候选调用列表（可能为空）
      */
@@ -58,6 +63,7 @@ object JdbcTemplateSqlPreviewService {
         val body = method.body ?: return emptyList()
         return PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression::class.java)
             .filter { JdbcTemplateMethodDetector.isStringSqlMethodCandidate(it.methodExpression.referenceName) }
+            .filter { !CommandNameLiteralGate.isCommandNameCall(it) }
             .mapNotNull { JdbcTemplateSqlLocator.locateFromCall(it) }
             .sortedBy { it.callExpression.textRange.startOffset }
     }
@@ -169,16 +175,54 @@ object JdbcTemplateSqlPreviewService {
      * 防误成分略（对齐 T-M20-08）：`insert`/`delete`/`update` 等是通用方法名，
      * `list.insert("x")`、`log.delete("...")` 这类第 1 实参为普通字符串的调用不应触发
      * SQL 预览。判定规则（大小写不敏感，去掉首尾空白后）：
-     *  - 以 SQL 语句关键字开头（select/insert/update/delete/with...）
+     *  - 以 SQL 语句关键字**整词**开头（select/insert/update/delete/with...）
      *  - 或含语句内结构词（from/into/set/where/join...）——覆盖以 `(`/注释开头的情形
      * 两者皆不满足 → false（非 SQL，不预览）。
+     *
+     * T-JdbcNonSqlLiteral：两条路径都**按词边界匹配**，不做裸 `startsWith` / `contains`。
+     * 修复前 `lower.startsWith("delete")` 让 `"deleteTasks"` 命中 → 点开真渲染伪 SQL `deleteTasks;`
+     * （用户报障的命令派发方法 `execute("deleteTasks", …)`，比 gutter 误标更误导）；
+     * `contains` 同理会让 `"updated rows"`、`"deleteFromCache"` 这类文本假命中。
+     * 词边界 = 关键字前后紧邻非标识符字符（或字符串首尾）。
      */
     private fun isLikelySql(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
         val lower = t.lowercase()
-        if (SQL_KEYWORDS.any { lower.startsWith(it) }) return true
-        if (SQL_FRAGMENTS.any { lower.contains(it) }) return true
+        if (SQL_KEYWORDS.any { lower.startsWithWord(it) }) return true
+        if (SQL_FRAGMENTS.any { lower.containsWord(it) }) return true
+        return false
+    }
+
+    /** 标识符字符（词边界判定的「非边界」集合；`_` / `$` 算标识符，`-` 不算）。 */
+    private fun Char.isIdentifierChar(): Boolean = isLetterOrDigit() || this == '_' || this == '$'
+
+    /**
+     * 整词前缀匹配：`this` 以 [keyword] 开头，且其后**紧跟非标识符字符或字符串结束**。
+     *
+     * 例：`"delete from t"` 命中 `delete`；`"deleteTasks"` / `"deletes"` 不命中。
+     */
+    private fun String.startsWithWord(keyword: String): Boolean {
+        if (!startsWith(keyword)) return false
+        if (length == keyword.length) return true
+        return !this[keyword.length].isIdentifierChar()
+    }
+
+    /**
+     * 整词包含匹配：`this` 里的 [keyword]（可含首尾空格，空格本身即边界）前后都是边界字符。
+     *
+     * 例：`"x from t"` 命中 `" from "`；`"updated rows"` 不命中 `" update "`（前置字符 `d` 不是边界）。
+     */
+    private fun String.containsWord(keyword: String): Boolean {
+        if (keyword.isEmpty()) return false
+        var idx = indexOf(keyword)
+        while (idx >= 0) {
+            val beforeOk = idx == 0 || !this[idx - 1].isIdentifierChar()
+            val endIdx = idx + keyword.length
+            val afterOk = endIdx == length || !this[endIdx].isIdentifierChar()
+            if (beforeOk && afterOk) return true
+            idx = indexOf(keyword, idx + 1)
+        }
         return false
     }
 

@@ -24,6 +24,7 @@
 - **Oracle 分页横幅在 5.x 形态下永不出现（T-RownumWarn）**：判据只认 `LIMIT|OFFSET|FETCH`，而 5.x 的 `WHERE ROWNUM <= ?` 包装恰好不含这三词；现纳入 `ROWNUM` 触发，文案不变。
 - **「显示执行控制台」点了没反应（T-ConsoleHintUx）**：未绑定数据源时准备链确实跑了却挂不上控制台、界面零提示；现由该入口给一次轻提示「未绑定数据源，请先在控制台执行一次查询」。
 - **插件页「无法更新插件」黄字装完即消（T-UpdateSource T2，`5ebdfb2cb`）**：动态热替换与重启脚本两条安装收尾都补写平台来源记账，不再等平台自愈。
+- **命令派发被当成 SQL 出图标（T-JdbcNonSqlLiteral，`68d4c6e68`）**：`execute("deleteTasks", payload)` 这类命令名在调用行与方法定义行都不再出图标，点开也不再渲染伪 SQL。
 
 ## [2026.12.7-beta.1] - 2026-12-07
 

@@ -263,6 +263,63 @@ class JdbcTemplateSqlPreviewServiceTest : BasePlatformTestCase() {
         assertTrue("SQL 应含 deleted", result.sql.contains("deleted"))
     }
 
+    // ------------------------------------------------------------------
+    // T-JdbcNonSqlLiteral：命令名字面量在点击期也不得渲染伪 SQL
+    // ------------------------------------------------------------------
+
+    fun testPreview_命令名字面量_返回null() {
+        // 用户报障现场：内部封装的命令派发方法 `execute(String operation, Object payload)`，
+        // 首参 `"deleteTasks"` 是命令名。修复前 `isLikelySql` 用无词边界的
+        // `startsWith("delete")` 命中 → 点开真渲染伪 SQL `deleteTasks;`。
+        myFixture.configureByText("Demo.java", """
+            import java.util.Map;
+            public class Demo {
+                private Object identity(Map<String, Object> model) { return model; }
+                public void handle(Map<String, Object> model) {
+                    execute("deleteTasks", identity(model));
+                    execute("pushProcess", model);
+                }
+                private Object execute(String operation, Object payload) { return null; }
+            }
+        """.trimIndent())
+        val call = findFirstCall("execute")!!
+        assertNull(
+            "命令名字面量必须返回 null（点击期不渲染伪 SQL）",
+            previewOfCall(call),
+        )
+    }
+
+    fun testPreview_词边界_updated不命中update() {
+        // 词边界：`updated rows` 不得被 `update` 子串误命中
+        myFixture.configureByText("Demo.java", """
+            public class Demo {
+                public void log(DbHelper db) {
+                    db.update("updated rows");
+                }
+                static class DbHelper {
+                    public int update(String sql) { return 0; }
+                }
+            }
+        """.trimIndent())
+        val call = findFirstCall("update")!!
+        assertNull("`updated rows` 不是 SQL（词边界）", previewOfCall(call))
+    }
+
+    fun testPreview_词边界_真实SQL仍命中() {
+        // 对照条：词边界化不得放过真实 SQL（`UPDATE t SET …` / `DELETE FROM t …`）
+        myFixture.configureByText("Demo.java", """
+            public class Demo {
+                private Object jdbcTemplate;
+                public int upd(int id) {
+                    return jdbcTemplate.update("UPDATE t SET name = ? WHERE id = ?", id, id);
+                }
+            }
+        """.trimIndent())
+        val call = findFirstCall("update")!!
+        val result = previewOfCall(call)
+        assertNotNull("真实 UPDATE 语句必须仍可预览", result)
+    }
+
     fun testPreview_dbHelperInsertNamedParam() {
         // DbHelper.insert(sql, paramMap) 同样应被识别（方法名 insert）
         myFixture.configureByText("Demo.java", """
