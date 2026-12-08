@@ -97,6 +97,7 @@ object DynamicInstallSupport {
     }
 
     private fun doInstall(zip: Path): PluginUpdateRunner.InstallResult {
+        lastQuarantinedCopies = 0
         // 1. zip 前置校验（纯函数）：防半截包/错包进入热替换（快速失败，不触平台）
         val artifact = validateArtifact(zip)
         if (artifact is ArtifactCheck.Invalid) {
@@ -156,7 +157,16 @@ object DynamicInstallSupport {
     /** 兜底：调度启动脚本替换（M28 路径），失败原因记日志供 idea.log 排查。 */
     private fun fallbackToRestartScript(zip: Path, reason: String): PluginUpdateRunner.InstallResult {
         LOG.info("dynamic install not applicable — falling back to restart script: $reason")
-        return PlatformPluginInstaller.installRestartScript(zip)
+        val result = PlatformPluginInstaller.installRestartScript(zip)
+        return if (result is PluginUpdateRunner.InstallResult.InstalledRestartRequired && lastQuarantinedCopies > 0) {
+            LOG.info(
+                "restart is required partly because $lastQuarantinedCopies quarantined copies are still " +
+                    "registered in the platform's in-memory plugin set — one restart clears them",
+            )
+            result.copy(quarantinedCopies = lastQuarantinedCopies)
+        } else {
+            result
+        }
     }
 
     // ------------------------------------------------------------------
@@ -210,8 +220,18 @@ object DynamicInstallSupport {
             "auto-quarantined ${copies.others.size} duplicate plugin copies -> $quarantined — install continues",
         )
         dirs.forEach { LOG.info("auto-quarantined duplicate copy: $it") }
+        lastQuarantinedCopies = copies.others.size
         return null
     }
+
+    /**
+     * 本次安装前自动隔离了几份副本（0 = 没隔离）。由 [copiesGate] 写、[doInstall] 清零——
+     * 隔离只移动磁盘文件，平台内存插件集里那份描述符要**重启一次**才消失，所以回退重启时把它
+     * 带进 [PluginUpdateRunner.InstallResult.InstalledRestartRequired]，让 UI 能说清「为什么还要重启」。
+     */
+    @Volatile
+    internal var lastQuarantinedCopies: Int = 0
+        private set
 
     /**
      * 自动隔离动作（T4）。默认走 [PluginCopies.quarantine]（移到 `<config>/mpvs-quarantine/<stamp>`）；

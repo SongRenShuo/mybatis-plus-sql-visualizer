@@ -99,7 +99,7 @@ object PlatformPluginInstaller {
         LOG.info("installRestartScript: commands scheduled successfully — InstalledRestartRequired")
         // T-UpdateSource T2：重启后用新版，装完立刻补「更新来源」记账（失败只记日志、不影响安装结果）
         syncUpdateSource()
-        PluginUpdateRunner.InstallResult.InstalledRestartRequired
+        PluginUpdateRunner.InstallResult.InstalledRestartRequired()
     }.getOrElse { error ->
         LOG.warn("plugin update install failed — ${error.message}", error)
         PluginUpdateRunner.InstallResult.Failed(error.message ?: error.toString())

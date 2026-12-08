@@ -128,7 +128,7 @@ class UpdateZipGuardTest {
                     manualZip("bomb.bin", actualBytes = 64 * 1024, declaredUncompressed = 16),
                 )
             },
-            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
         )
         assertTrue(result is PluginUpdateRunner.InstallResult.Failed)
         assertFalse("守卫拒绝不得触达 install", installCalled)

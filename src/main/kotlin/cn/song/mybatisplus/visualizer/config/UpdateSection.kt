@@ -115,6 +115,17 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     private var quarantineFailure: String? = null
 
     /**
+     * 本次安装前自动隔离了几份副本（T-MultiCopy T3+，来自
+     * [PluginUpdateRunner.InstallResult.InstalledRestartRequired.quarantinedCopies]）。
+     *
+     * 用途只有一件：**把「为什么还要重启」说清**。平台在启动时就把副本描述符登记进内存插件集，
+     * 隔离只移动磁盘文件，所以这一场会话必然重启一次——真机 17:30 实证
+     * `new plugins state did not meet expectations … was included in the module graph`。
+     * 大于 0 时状态行追加一句解释，否则不改变原有文案。
+     */
+    private var restartQuarantinedCopies: Int = 0
+
+    /**
      * 检查编排 seam（T-M28.1）：测试注入 fake 不触网；默认走 [PluginUpdateRunner.check] 真实实现。
      * 与按钮绑定配套——交互测试经 doClick 驱动全链路。
      *
@@ -776,6 +787,7 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         failureReason = (result as? InstallResult.Failed)?.message
         notPublished = result is InstallResult.NotPublished
         blockedCopyDirs = (result as? InstallResult.BlockedByCopies)?.dirs.orEmpty()
+        restartQuarantinedCopies = (result as? InstallResult.InstalledRestartRequired)?.quarantinedCopies ?: 0
         // 新一次安装结果落地：上一次隔离失败的痕迹必须清掉，否则重试成功后还挂着旧报错
         quarantineFailure = null
         state = when (result) {
@@ -812,7 +824,17 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             State.Available -> statusLabel.text =
                 MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() ?: "?")
             State.Downloading -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.downloading")
-            State.Installed -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installed")
+            State.Installed -> statusLabel.text = buildString {
+                append(MpSqlVisualizerBundle.message("settings.update.installed"))
+                if (restartQuarantinedCopies > 0) {
+                    append('\n').append(
+                        MpSqlVisualizerBundle.message(
+                            "settings.update.installed.quarantineHint",
+                            restartQuarantinedCopies,
+                        ),
+                    )
+                }
+            }
             State.InstalledLive -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.installedLive")
             // T-MultiCopy T2/T3：被多副本前置门拦下——状态行只报「N 份副本、本次没替换」这一句，
             // 目录清单与一键隔离在副本表（[copiesContainer]）里；隔离失败的原因叠在这里

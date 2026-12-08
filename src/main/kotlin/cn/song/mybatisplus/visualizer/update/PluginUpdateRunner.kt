@@ -49,8 +49,15 @@ object PluginUpdateRunner {
         /** 已动态热生效：旧版已卸载、新版已装载，无需重启（T-DynUpdate 主路径成功）。 */
         data class InstalledDynamic(val version: String) : InstallResult
 
-        /** 已调度启动脚本替换（平台否决/动态链失败回退——重启生效，M28 原行为）。 */
-        data object InstalledRestartRequired : InstallResult
+        /**
+         * 已调度启动脚本替换（平台否决/动态链失败回退——重启生效，M28 原行为）。
+         *
+         * [quarantinedCopies]：本次安装前自动隔离的同 id 副本份数（0 = 没隔离过）。平台把启动时
+         * 扫到的副本描述符登记在内存插件集里，隔离只移动磁盘文件，所以**这一场会话仍必须重启一次**
+         * 才能把它忘掉；UI 据此把「为什么还要重启」说给用户（2026-12-08 真机实证：
+         * `new plugins state did not meet expectations … was included in the module graph`）。
+         */
+        data class InstalledRestartRequired(val quarantinedCopies: Int = 0) : InstallResult
 
         /**
          * 更新包尚未发布（T-DevUpdateChannel，HTTP 404/410）：清单已指向某版本，但 Release 附件

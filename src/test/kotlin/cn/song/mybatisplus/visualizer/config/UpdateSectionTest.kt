@@ -133,7 +133,7 @@ class UpdateSectionTest : BasePlatformTestCase() {
     fun testRenderInstalled() {
         val manifest = UpdateManifest("2026.8.15", "https://example.com/p.zip", null, null, null)
         section.renderCheck(CheckResult.Available(manifest))
-        section.renderInstall(InstallResult.InstalledRestartRequired)
+        section.renderInstall(InstallResult.InstalledRestartRequired())
 
         assertEquals(UpdateSection.State.Installed, section.state)
         assertEquals(MpSqlVisualizerBundle.message("settings.update.installed"), section.statusLabel.text)
@@ -141,6 +141,23 @@ class UpdateSectionTest : BasePlatformTestCase() {
         assertTrue(section.restartButton.isVisible)
         assertFalse(section.installButton.isVisible)
         assertFalse(section.checkButton.isEnabled)
+    }
+
+    fun testRenderInstalledExplainsWhyRestartWhenCopiesQuarantined() {
+        // T-MultiCopy T3+：本次自动隔离过副本 → 状态行必须说清「为什么还要重启一次」，
+        // 而不是只留一句笼统的「重启 IDE 后生效」（真机 17:30 平台内存仍持副本登记）。
+        val manifest = UpdateManifest("2026.8.15", "https://example.com/p.zip", null, null, null)
+        section.renderCheck(CheckResult.Available(manifest))
+        section.renderInstall(InstallResult.InstalledRestartRequired(quarantinedCopies = 2))
+
+        assertEquals(UpdateSection.State.Installed, section.state)
+        val text = section.statusLabel.text
+        assertTrue("仍要保留基础文案", text.startsWith(MpSqlVisualizerBundle.message("settings.update.installed")))
+        assertTrue(
+            "隔离过副本时必须追加解释（含份数），实际: $text",
+            text.contains(MpSqlVisualizerBundle.message("settings.update.installed.quarantineHint", 2)),
+        )
+        assertFalse("解释里不该出现未渲染的占位符: $text", text.contains("{0}"))
     }
 
     fun testRenderInstalledLive() {
@@ -213,7 +230,7 @@ class UpdateSectionTest : BasePlatformTestCase() {
 
     fun testInstallButtonClickDownloadsAndInstalls() {
         var calls = 0
-        section.installRunner = { _, _ -> calls++; InstallResult.InstalledRestartRequired }
+        section.installRunner = { _, _ -> calls++; InstallResult.InstalledRestartRequired() }
         section.renderCheck(CheckResult.Available(UpdateManifest("2026.8.15", "https://example.com/p.zip", null, null, null)))
         section.installButton.doClick()
         // 瞬态观测存在调度竞态：EDT 线程可能在本断言前已派发 invokeLater 的 renderInstall
@@ -232,7 +249,7 @@ class UpdateSectionTest : BasePlatformTestCase() {
         var restarts = 0
         section.restartAction = { restarts++ }
         section.renderCheck(CheckResult.Available(UpdateManifest("1.0", "https://x/p.zip", null, null, null)))
-        section.renderInstall(InstallResult.InstalledRestartRequired)
+        section.renderInstall(InstallResult.InstalledRestartRequired())
         section.restartButton.doClick()
         assertEquals(1, restarts)
     }
@@ -368,7 +385,7 @@ class UpdateSectionTest : BasePlatformTestCase() {
         var remoteCalls = 0
         section.localScanRunner = { ScanResult.Available(localPkg(), total = 1, skipped = 0) }
         section.localInstallRunner = { _, _ -> localCalls++; InstallResult.InstalledDynamic("2026.11.12") }
-        section.installRunner = { _, _ -> remoteCalls++; InstallResult.InstalledRestartRequired }
+        section.installRunner = { _, _ -> remoteCalls++; InstallResult.InstalledRestartRequired() }
         section.localCheckButton.doClick()
         waitForState(UpdateSection.State.Available)
         section.installButton.doClick()
@@ -755,7 +772,7 @@ class UpdateSectionTest : BasePlatformTestCase() {
         var installCalls = 0
         section.installRunner = { _, _ -> installCalls++; InstallResult.InstalledDynamic("2026.12.1") }
         var localCalls = 0
-        section.localInstallRunner = { _, _ -> localCalls++; InstallResult.InstalledRestartRequired }
+        section.localInstallRunner = { _, _ -> localCalls++; InstallResult.InstalledRestartRequired() }
 
         section.quarantineCopiesButton.doClick()
         waitForState(UpdateSection.State.InstalledLive)

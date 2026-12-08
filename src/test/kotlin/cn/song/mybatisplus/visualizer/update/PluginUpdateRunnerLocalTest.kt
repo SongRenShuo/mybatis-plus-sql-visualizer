@@ -242,10 +242,10 @@ class PluginUpdateRunnerLocalTest {
         val zip = writeIpgpZip(tmp.root.toPath().resolve("new.zip"), pluginXml("2026.11.12"))
         val result = PluginUpdateRunner.installFromLocal(
             localPkg(zip),
-            install = { PluginUpdateRunner.InstallResult.InstalledRestartRequired },
+            install = { PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
             currentIdeBaseline = { currentBaseline },
         )
-        assertEquals(PluginUpdateRunner.InstallResult.InstalledRestartRequired, result)
+        assertEquals(PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result)
     }
 
     @Test
