@@ -28,6 +28,34 @@ object PlatformPluginInstaller {
 
     private val LOG = Logger.getInstance(PlatformPluginInstaller::class.java)
 
+    /**
+     * 测试缝（T-UpdateSource T2）：安装成功收尾的「更新来源」记账同步。
+     *
+     * 默认真实 [PluginUpdateSourceSync.apply]；单测注入 fake，断言「成功路径调用一次、失败路径不调用、
+     * 参数为预检后的 host」（[syncUpdateSource]）。
+     */
+    @Volatile
+    internal var syncHook: (String?) -> PluginUpdateSourceSync.Outcome = PluginUpdateSourceSync::apply
+
+    /**
+     * 启动脚本调度成功后的来源记账同步（T-UpdateSource T2/T3）。
+     *
+     * 本路径改的是**磁盘**：重启后平台读到的就是新版，故调度成功即视为「安装成功」，装完立刻补记账
+     *（否则那段空窗期一直挂插件页黄字）。动态热替换成功分支由 [DynamicInstallSupport.syncUpdateSource]
+     * 负责——两条路径互斥（动态失败才回退到这里），一次成功安装只同步一次。
+     *
+     * host 决策与动态路径同源：自定义仓库清单可达则用它，否则 null（落 Marketplace，计划 §4.1 保护 1）。
+     * 结果只记日志：**绝不影响安装返回值**（来源记账失败的唯一后果是黄字多留一会儿）。
+     */
+    internal fun syncUpdateSource(): PluginUpdateSourceSync.Outcome {
+        val host = if (UpdateSourceHosts.reachable(UpdateSourceHosts.REPO_URL)) UpdateSourceHosts.REPO_URL else null
+        val outcome = runCatching { syncHook(host) }.getOrElse { failure ->
+            PluginUpdateSourceSync.Outcome.Failed(failure.message ?: failure.toString())
+        }
+        LOG.info("update source sync after restart-script install: $outcome (preferred=${host ?: "marketplace fallback"})")
+        return outcome
+    }
+
     /** 待安装包持久化目录（启动脚本在下次 IDE 启动时执行，临时目录可能被系统清理）。 */
     private const val PENDING_DIR = "mpvs-update"
 
@@ -58,6 +86,8 @@ object PlatformPluginInstaller {
             StartupActionScriptManager.UnzipCommand(persistent, unzipTargetDir())
         )
         LOG.info("installRestartScript: commands scheduled successfully — InstalledRestartRequired")
+        // T-UpdateSource T2：重启后用新版，装完立刻补「更新来源」记账（失败只记日志、不影响安装结果）
+        syncUpdateSource()
         PluginUpdateRunner.InstallResult.InstalledRestartRequired
     }.getOrElse { error ->
         LOG.warn("plugin update install failed — ${error.message}", error)

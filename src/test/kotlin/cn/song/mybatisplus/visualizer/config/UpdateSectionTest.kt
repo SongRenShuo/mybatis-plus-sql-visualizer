@@ -6,9 +6,11 @@ import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.CheckResult
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.InstallResult
+import cn.song.mybatisplus.visualizer.update.PluginUpdateSourceSync
 import cn.song.mybatisplus.visualizer.update.PluginVersion
 import cn.song.mybatisplus.visualizer.update.ScanResult
 import cn.song.mybatisplus.visualizer.update.UpdateManifest
+import cn.song.mybatisplus.visualizer.update.UpdateSourceHosts
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
@@ -570,6 +572,113 @@ class UpdateSectionTest : BasePlatformTestCase() {
             settings.state.localUpdateDir = old
             section.disposeUiResources()
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T-UpdateSource T4：更新来源行（如实显示平台记账）+ 一键修复
+    // ------------------------------------------------------------------
+
+    private fun sourceText(value: String): String =
+        MpSqlVisualizerBundle.message("settings.update.source") + ": " + value
+
+    fun testSourceRowShowsRegisteredHost() {
+        section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
+        section.refreshUpdateSource()
+        assertEquals(
+            "已登记时如实显示平台记账的 host（与 pluginUpdateSources.xml 条目一致）",
+            sourceText(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            section.sourceLabel.text,
+        )
+        assertFalse("已登记就不给「修复来源」按钮", section.fixSourceButton.isVisible)
+    }
+
+    fun testSourceRowShowsMissingWithFixButton() {
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        assertEquals(
+            "未登记时显示「未登记」而不是空行",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.missing")),
+            section.sourceLabel.text,
+        )
+        assertTrue("未登记时必须给一键修复入口", section.fixSourceButton.isVisible)
+        assertTrue(section.fixSourceButton.isEnabled)
+    }
+
+    fun testSourceRowSurvivesUpdateTexts() {
+        // P-3 钉子同源：rebuild 只重建文本，来源行按最近读数重渲染，且不重打平台服务
+        section.currentSourceHost = { UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        section.currentSourceHost = { null }
+        section.updateTexts()
+        assertEquals(
+            "语言切换不得把来源行打回未登记（缓存重渲染）",
+            sourceText(UpdateSourceHosts.REPO_URL),
+            section.sourceLabel.text,
+        )
+    }
+
+    fun testFixSourceButtonAppliesRepoHostWhenReachable() {
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        val probed = ArrayList<String>()
+        val applied = ArrayList<String?>()
+        section.sourceReachability = { url -> probed += url; true }
+        section.sourceFixer = { host ->
+            applied += host
+            PluginUpdateSourceSync.Outcome.Applied(host ?: PluginUpdateSourceSync.MARKETPLACE_HOST)
+        }
+        section.fixSourceButton.doClick()
+        waitForSourceText(sourceText(UpdateSourceHosts.REPO_URL))
+        assertEquals("修复前必须预检自定义仓库地址", listOf(UpdateSourceHosts.REPO_URL), probed)
+        assertEquals("可达 → 写自定义仓库 host", listOf<String?>(UpdateSourceHosts.REPO_URL), applied)
+        assertFalse("修复成功后按钮收起", section.fixSourceButton.isVisible)
+    }
+
+    fun testFixSourceButtonFallsBackToMarketplaceWhenUnreachable() {
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        val applied = ArrayList<String?>()
+        section.sourceReachability = { false }
+        section.sourceFixer = { host ->
+            applied += host
+            PluginUpdateSourceSync.Outcome.Applied(host ?: PluginUpdateSourceSync.MARKETPLACE_HOST)
+        }
+        section.fixSourceButton.doClick()
+        waitForSourceText(sourceText(PluginUpdateSourceSync.MARKETPLACE_HOST))
+        assertEquals("不可达 → 回落 Marketplace（decideHost(null) 语义）", listOf<String?>(null), applied)
+    }
+
+    fun testFixSourceFailureKeepsRowMissing() {
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        section.sourceReachability = { false }
+        section.sourceFixer = { PluginUpdateSourceSync.Outcome.Failed("denied by policy") }
+        section.fixSourceButton.doClick()
+        // 写失败后记账仍是空的：如实停在「未登记」，按钮重新可用（可重试）
+        waitForCondition { section.fixSourceButton.isEnabled }
+        assertEquals(
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.missing")),
+            section.sourceLabel.text,
+        )
+        assertTrue("失败后必须能重试", section.fixSourceButton.isVisible)
+    }
+
+    private fun waitForSourceText(expected: String) {
+        val deadline = System.currentTimeMillis() + 8_000
+        while (section.sourceLabel.text != expected && System.currentTimeMillis() < deadline) {
+            UIUtil.dispatchAllInvocationEvents()
+            Thread.sleep(20)
+        }
+        assertEquals(expected, section.sourceLabel.text)
+    }
+
+    private fun waitForCondition(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 8_000
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            UIUtil.dispatchAllInvocationEvents()
+            Thread.sleep(20)
+        }
+        assertTrue("等待条件超时", condition())
     }
 
     private fun waitForLocalStatusContains(needle: String) {

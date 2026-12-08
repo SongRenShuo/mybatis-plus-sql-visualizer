@@ -58,6 +58,36 @@ object DynamicInstallSupport {
     private val LOG = Logger.getInstance(DynamicInstallSupport::class.java)
 
     /**
+     * 测试缝（T-UpdateSource T2）：安装成功收尾的「更新来源」记账同步。
+     *
+     * 默认真实 [PluginUpdateSourceSync.apply]；单测注入 fake，断言「成功路径调用一次、失败路径不调用、
+     * 参数为预检后的 host」（[syncUpdateSource]）。
+     */
+    @Volatile
+    internal var syncHook: (String?) -> PluginUpdateSourceSync.Outcome = PluginUpdateSourceSync::apply
+
+    /**
+     * 安装成功后的来源记账同步（T-UpdateSource T2/T3，计划 §五 T2/T3、§4.1 保护 1）。
+     *
+     * **只在成功分支调用**（[doInstall] 返回 [PluginUpdateRunner.InstallResult.InstalledDynamic] 之前；
+     * 失败分支与回退路径由 [PlatformPluginInstaller.installRestartScript] 自己的收尾负责，故一次成功
+     * 安装恰好同步一次）。调用方都在后台线程（[PluginUpdateRunner] 的 `Task.Backgroundable`），
+     * 本函数不做 EDT 判定、不碰 UI。
+     *
+     * host 决策 = 自定义仓库清单可达则用它，否则 null（[PluginUpdateSourceSync.decideHost] 落 Marketplace）。
+     * 结果只记日志：**绝不影响安装返回值**——来源记账失败的唯一后果是插件页黄字多留一会儿，
+     * 不能把一次成功的安装判失败（计划 T2-3 失败语义）。
+     */
+    internal fun syncUpdateSource(): PluginUpdateSourceSync.Outcome {
+        val host = if (UpdateSourceHosts.reachable(UpdateSourceHosts.REPO_URL)) UpdateSourceHosts.REPO_URL else null
+        val outcome = runCatching { syncHook(host) }.getOrElse { failure ->
+            PluginUpdateSourceSync.Outcome.Failed(failure.message ?: failure.toString())
+        }
+        LOG.info("update source sync after dynamic install: $outcome (preferred=${host ?: "marketplace fallback"})")
+        return outcome
+    }
+
+    /**
      * 安装入口：zip 前置校验 → 开发态守卫 → 平台能力探测 → 卸载预检 → EDT 卸载旧版 + 装载新版；
      * 任何失败回退启动脚本路径。全链 runCatching 兜底——崩溃也不劣化 M28 行为。
      */
@@ -103,6 +133,8 @@ object DynamicInstallSupport {
         val (unloaded, installed) = api.unloadAndInstallOnEdt(current, zip, newDescriptor)
         return if (installed) {
             LOG.info("dynamic install succeeded — plugin hot-reloaded to $version (zip=$zip)")
+            // T-UpdateSource T2：装完立刻补「更新来源」记账（后台线程、失败只记日志、不影响安装结果）
+            syncUpdateSource()
             PluginUpdateRunner.InstallResult.InstalledDynamic(version)
         } else {
             val reason = if (unloaded) "old version unloaded but dynamic load failed" else "dynamic unload failed"
