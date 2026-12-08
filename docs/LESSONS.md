@@ -280,7 +280,9 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 修完一处要把矩阵其余格逐个写成「现在谁认领 / 修后谁认领」，并在**每个格子**补真实入口用例。
 **证据**：2026-11-10 内测轮连续两次踩同一形态——`beta.3` 只让位了调用行，`UserDaoImpl` 的方法定义行（`StringSqlMethodGutterLineMarkerProvider` 扫方法体字符串 SQL 调用，iBatis 语句 id 命中白名单、接收者归类 UNKNOWN）照旧亮一枚点开没有 SQL 的图标；券 B 只接了 gutter 箭头点击与 Java→XML 的 GTD，XML→Java 的 GTD 从未实现（`psi.referenceContributor` 只造 `refid`/`resultMap`/`parameterMap` 的引用），于是用户第二次报「还是有」「反之不行」。两处修复见 `63853e5d`。
 **正例**：修前先列矩阵，修复按格落地；用例优先走**平台真实入口**（`GotoDeclarationAction.findAllTargetElements` + `GotoDeclarationOrUsageHandler2.testGTDUOutcome`，且必须在真 pooled thread 上跑——`Navigatable.navigationRequest` 有 BGT 断言，`ReadAction.nonBlocking().executeSynchronously()` 在 EDT 会内联），因为直调 handler 绿 ≠ 真实分派绿。**反例**：只跑被指出那个 provider 的单测就收工，下一轮真机再报一次同类。
-**Seen 1× (2026-11-10)**——一次内测轮内两种锚点形态各犯一次，按「同类两例」记账。
+**2026-12-08 复发（T-JdbcNonSqlLiteral）**：用户报内部封装命令派发 `execute("deleteTasks", payload)` 被误标成 SQL。一轮只修了调用行让位（`68d4c6e68`，`CommandNameLiteralGate` 接进 `JdbcTemplateSqlGutterLineMarkerProvider`），用户真机验收时 `handle` **方法名行**仍亮 1 枚——`StringSqlMethodGutterLineMarkerProvider.hasStringSqlCall` 与候选收集 `JdbcTemplateSqlPreviewService.collectMethodCandidates` 都没接同一判据；点方法定义还会列出 `[deleteTasks, pushProcess]` 两条伪候选。二轮 `319d9b35d` 补这两处，新增 3 条用例（修复前读数 `实际 [handle]` / `实际 [deleteTasks, pushProcess]`），51 例 0 失败 0 skip。锚点矩阵这次只核了「调用行」一格。
+
+**Seen 2× (2026-11-10, 2026-12-08)**——两次都是「改完一个锚点就交卷」，且两次都出在同一对 provider（调用行 vs 方法定义行）上。
 
 ### L27 发行版正文里的 `@注解名` 必须用 `<code>` 包裹，`&#64;` 与反引号都挡不住
 

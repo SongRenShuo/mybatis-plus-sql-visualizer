@@ -19,7 +19,7 @@
 | 反向验证（二轮：方法定义行让位门） | ✅ 已执行 | `jdbc-commandname-disable-method-anchor.patch` → 5 例 2 红（`实际 [handle]`、`实际 [deleteTasks, pushProcess]`），真 SQL 对照仍绿；还原后复跑 51/0/0 |
 | demo 语料 | ✅ 已执行 | `mvnd -o -q -f mybatis-plus-demo/pom.xml -DskipTests compile` 通过；语料与用例文档已双端推送到 demo 仓 master（`56d25549`） |
 | **UI 真机** | ✅ 已执行（用户手验） | 沙盒 `MPSV-JdbcFP`（IU-2024.3.7.1 / 平台 243，插件 jar 部署 15:20:24，晚于修复提交 13:11）；`handle` 方法名行与两行命令派发 **0 图标**，三条对照各 2 枚（方法定义行 + 调用行） |
-| CI 门禁 | ⏳ 待回填 | 合流后 master `build-plugin.yml mode=gate` 运行中，链接与结论回填本节 |
+| CI 门禁 | ✅ 已执行 | master gate [run 48012370973](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/48012370973) **success**（16 job：`test (1..5)` + `test (fast)` + `build` + `verifyplugin` + `verify`×3 + `marketplace`×3 + `agenttest` + `gate`；`publish`/`registry` 按 gate 模式 skipped）；push-test [run 48012341034](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/48012341034) **success** |
 
 ---
 
@@ -92,6 +92,7 @@ cd .worktrees/jdbc-fp
 2. **单关键字白名单是有限集**：`execute("TRUNCATE")` / `execute("DECLARE")` 会被判命令名让位（本就不是可执行完整语句）。
 3. **方法定义行入口只对字面量命令名让位**：候选收集 `collectMethodCandidates` 已同口径过滤；变量/拼接形态保持乐观。
 4. `CHANGELOG` 条目受 120 可见字符上限约束，已收短（校验器 0 超限）。
+5. 教训已回填 `docs/LESSONS.md` **L26（按锚点矩阵逐格核）**，Seen 计到 **2× (2026-11-10, 2026-12-08)**——本轮首轮只修调用行、方法定义行漏修，与 11-10 那轮同源、同一对 provider。
 
 ---
 
