@@ -1,0 +1,624 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mybatis-plus-sql-visualizer —— JetBrains 自定义插件仓库清单（内测通道）。
+  由 dev-support/repo/gen-plugins-xml.py 生成，请勿手工编辑；改清单请改生成器后重跑。
+  IDE 里登记的地址就是这个文件本身：https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/plugins.xml
+  格式已核对（IDEA IU-263.7307.200）：RepositoryContentHandler 解析 <plugin id url version size>
+  属性与 <idea-version since-build until-build> / <name> / <description> / <change-notes> / <vendor>
+  子元素；条目按语义序升序（旧 → 新）。取证见 dev-support/repo/README.md。
+-->
+<plugins>
+  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.7-beta.1/mybatis-plus-sql-visualizer-2026.12.7-beta.1.zip" version="2026.12.7-beta.1" size="8894346">
+    <idea-version since-build="243" until-build="*" />
+    <name>MyBatis SQL Visualizer</name>
+    <description><![CDATA[<p><b>MyBatis SQL preview with real parameters.</b> Renders MyBatis-Plus, JPA, JdbcTemplate and iBatis queries into executable SQL with real parameter values, before the server starts.</p>
+        <p><b>服务未启，SQL 先知</b>——在 IntelliJ IDEA 内把 MyBatis-Plus、JPA、JdbcTemplate 查询还原为可执行 SQL，参数自动回填。</p>
+        <p><a href="https://sql-visualizer.jvtools.cn">中文文档</a> · <a href="https://sql-visualizer.jvtools.cn/en/">English Docs</a> · <a href="https://sql-visualizer.jvtools.cn/about/feedback">需求池 / Feedback</a> · <a href="https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer">Screenshots</a></p>
+
+        <h3>中文</h3>
+        <ul>
+            <li><b>编码期预览 · 全 SQL 来源</b>：Wrapper 链（Lambda / Query / Update / Delete、MPJ 联表）、mapper XML 动态标签、<code>@Select</code> 注解、Spring Data / JPA / HQL、JdbcTemplate、Querydsl、iBatis 2.x 全覆盖，还原为可执行 SQL；XML、注解与 Wrapper 链内补全表名列名与 <code>#{}</code> 参数</li>
+            <li><b>真实参数回填</b>：<code>?</code> 换成实际值（LIKE 自动通配、按类型加引号），命名参数按名回填；逻辑删除 / 乐观锁 / 多租户按 MyBatis-Plus 拦截器语义还原；内置格式化覆盖 15 种数据库方言（达梦、人大金仓、GaussDB、OceanBase、GoldenDB 等）</li>
+            <li><b>运行期捕获（默认开启）</b>：向运行中的应用挂轻量 agent 采集真实执行——目标库、耗时、影响行数、报错，慢查询标红并给静态建议，真实源码位置一键跳回；不依赖日志格式，控制台日志（MyBatis / iBatis / Hibernate / JdbcTemplate）作为不改工程的回落通道</li>
+            <li><b>N+1 检测与定位</b>：同形状 SQL（抹掉 <code>?</code> 与参数后文本一致）在同一线程 60 秒滑窗内重复出现即计数，满 3 条给琥珀色「×N 同模板」，满 5 条升级红色「疑似 N+1」；点开即见命中总数、涉及线程、每条真实参数与发起调用的源码位置，改完重跑同一场景即可复验</li>
+            <li><b>生成与回滚</b>：SQL 反向生成可编译的 QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper 代码；实体类或表右键直出 CRUD SQL；INSERT 预览推导逆向 DELETE，UPDATE / DELETE 支持快照回填</li>
+            <li><b>执行与分析</b>：内嵌 Database 控制台执行，一键 EXPLAIN 按方言提交，JOIN 关系图导出 PNG / SVG；执行前有 <code>${}</code> 注入确认、无界写清单与超时护栏（需 Ultimate）</li>
+            <li><b>工作流增强</b>：mapper XML 语法高亮、动态标签折叠与双向跳转；SQL 快捷模板；历史记录钉住 / 正则检索 / 导出 / 版本对比；参数预设按方法隔离；分页模拟 LIMIT 与 COUNT 分别控制</li>
+            <li><b>面向 AI · MCP 工具</b>：11 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
+        </ul>
+        <p>触发方式：代码左侧 gutter 图标 / 右键菜单 / <code>Alt+Shift+Q</code>。</p>
+        <p>要求：IntelliJ IDEA 2024.3 及之后全部版本（基线 2026.x）；执行 SQL、EXPLAIN 与原生 JOIN 图需 Ultimate；MCP 工具需平台 MCP Server。</p>
+
+        <h3>English</h3>
+        <ul>
+            <li><b>Preview &middot; every SQL source</b>: Wrapper chains (Lambda / Query / Update / Delete, MPJ joins), mapper XML dynamic tags, <code>@Select</code> annotations, Spring Data / JPA / HQL, JdbcTemplate, Querydsl and iBatis 2.x &mdash; rendered as executable SQL, with table / column / <code>#{}</code> completion in mapper XML, annotations and Wrapper chains</li>
+            <li><b>Real parameters</b>: <code>?</code> replaced with actual values (LIKE auto-wildcard, type-aware quoting), named parameters <code>:name</code>; logic-delete / optimistic-lock / multi-tenant replayed as MyBatis-Plus interceptors would; a built-in formatter covering 15 database dialects (DM, KingbaseES, GaussDB, OceanBase, GoldenDB and more)</li>
+            <li><b>Runtime capture (on by default)</b>: a lightweight agent attached to the running app collects real executions &mdash; target database, duration, affected rows, errors; slow queries flagged red with static advice, one-click jump back to the real call site. No log format required; console logs (MyBatis / iBatis / Hibernate / JdbcTemplate) remain as the no-code-change fallback</li>
+            <li><b>N+1 detection</b>: statements of the same shape (identical text once <code>?</code> and parameters are stripped) are counted per thread inside a 60-second sliding window &mdash; an amber &times;N same-template badge from 3 occurrences, a red suspected-N+1 badge from 5; open it to see the total hits, the threads involved, each statement&rsquo;s real parameters and the calling source location, then re-run the same scenario to verify the fix</li>
+            <li><b>Generate &amp; rollback</b>: turn SQL back into compilable QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper code; right-click an entity or table for CRUD SQL; derive the reverse DELETE for an INSERT preview, snapshot recovery for UPDATE / DELETE</li>
+            <li><b>Execute &amp; analyze</b>: run SQL in the embedded Database console, one-click EXPLAIN per dialect, JOIN diagram export to PNG / SVG; <code>${}</code> injection confirmation, unbounded-write findings and a timeout guard (Ultimate)</li>
+            <li><b>Workflow</b>: mapper XML highlighting, dynamic-tag folding and two-way jumps; SQL quick templates; history pinning / regex search / export / two-entry diff; parameter presets scoped to the declaring method; pagination simulation with LIMIT and COUNT controlled separately</li>
+            <li><b>AI agents &middot; MCP tools</b>: 11 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
+        </ul>
+        <p>Trigger: gutter icon / context menu / <code>Alt+Shift+Q</code> (rebindable).</p>
+        <p>Requirements: IntelliJ IDEA 2024.3+ (baseline 2026.x); Execute SQL, EXPLAIN and the native JOIN diagram need Ultimate; MCP tools need the platform MCP Server.</p>
+        <h3>作者微信 / 交流群</h3>
+        <p>两张二维码用途不同，请对照下方说明选择扫码（二维码为限时码）。</p>
+        <table>
+            <tr>
+                <td><img src="https://sql-visualizer.jvtools.cn/wechat-qr.jpg" width="180" height="180" alt="作者微信二维码"/></td>
+                <td><img src="https://sql-visualizer.jvtools.cn/group-qr.jpg" width="180" height="180" alt="交流群二维码"/></td>
+            </tr>
+        </table>
+        <p><b>作者微信</b>：扫码添加作者为朋友，欢迎交流插件使用与开发话题；加好友时请备注「SQL Visualizer」。</p>
+        <p><b>交流群</b>：扫码加入 SQL Visualizer 交流群；群码失效时可添加作者微信。</p>]]></description>
+    <change-notes><![CDATA[<h2>v2026.12.7-beta.1</h2>
+<ul>
+    <li>Kotlin 工程里自定义 DAO 的 HQL 调用行也能直接预览了, 走与 Java 侧同一套渲染管道</li>
+    <li>实体名有多个同名候选时, 通知里能一键改用完整类名, 写了完整类名就不再被模块依赖关系挡住</li>
+    <li>Kotlin 文件里按快捷键或右键也能预览自定义 DAO 的 HQL 了, 此前光标入口只认 Java 调用</li>
+    <li>修好 Kotlin 预览图标在真机上不显示的问题, 此前扩展点语言 ID 大小写写错, 图标从未被平台调用</li>
+    <li>修好 Kotlin 预览图标点了只弹「未找到 SQL 源」的问题, 根因是取 SQL 的入口传错了对象, 此前两版修的方向都不对</li>
+    <li>多行警示横幅现在把共 N 条放在最前面, 首条过长截断加省略号, 悬停逐条看全文, 此前计数拼在首条尾部被挤到看不见</li>
+    <li>与当前模块无依赖关系的同名实体不再被当成候选, 查不到实体时仍会列出候选并给出一键改用完整类名的入口</li>
+    <li>增强捕获的默认端口被别的进程占用时, 不再直接放弃监听, 会自动顺延到附近的空闲端口</li>
+    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
+</ul>
+<h2>v2026.12.3</h2>
+<ul>
+    <li>结果区新增「查看计划树」入口, 一次以结构化视图看执行计划, 现已收进「更多」菜单常驻, 文本树与 XML 档方言不显示, 不改你的任何设置</li>
+    <li>预览里的性能建议可以一键复制, 内容与屏幕上那句话一致, 不再带 HTML 着色残渣</li>
+    <li>openGauss GaussDB 的 DELETE LIMIT 与 UPDATE LIMIT 翻为支持, 临时表探针验证语义</li>
+    <li>分页预览补齐两处: 自定义 DAO 的起始行与条数进预览并按方言渲染, Oracle 依 Hibernate 版本出 ROWNUM 或 FETCH, 判不出时给提示</li>
+    <li>批量 IN 列表超方言硬限时提前告警, Oracle 系 1000 项, SQL Server 2100, PG 族 65535, 真机上是直接报错而非变慢</li>
+    <li>注解 XML iBatis pages JPA 五条预览链现在也能看到性能建议, 此前只有 Wrapper 链有, 同一条 SQL 换个入口整行就消失</li>
+    <li>实体与列名一批: 空壳子类沿继承链读父类表名与主键, jar 内嵌入值对象不丢列名段前缀, getURL 不再出 u_r_l 伪列, MPJ 无别名 join 按 t1 t2 渲染</li>
+    <li>按表名反查实体时也认 JPA 的 <code>@Table</code>, 声明写在父类上一样能查到, 全大写的表名不再反查不到对应实体</li>
+    <li>JPA 实体走 MyBatis 链预览时, 列名取 <code>@Column</code> 里写的名字, 主键与 <code>@Transient</code> 字段照 JPA 口径处理, 不再按字段名硬猜</li>
+    <li>调用栈与逐帧跳转一批: 2026.3 上点了不再没反应, 也不再报插件慢操作, 点依赖内的帧落到方法声明</li>
+    <li>SQL 补全一批: 小写前缀照常出候选, resultMap 形态恢复列名补全, 注解链的 SELECT 不再被误杀</li>
+    <li>条件解析一批: 工具类形参列与 lambda 分组不再整条消失, 写语句的 LIMIT 不再被丢, 另一大类 ORM 解析失败会点名, 不再给一条看着正常的全表 SQL</li>
+    <li>HQL 里解析不出的属性路径不再被整条删掉, 条件照原样保留并在面板点名提示, 不会再悄悄少一个过滤条件</li>
+    <li>嵌入字段展平失败会被点名, 提示直接给出宿主类、字段名、字段类型与降级后的列名, 不再只出一个看不出所以然的列名</li>
+    <li>列名命名档判不出时改按数据源里的真实列名核对, 两个候选列都在库里就不猜, 你显式设置过的命名档不会被改判</li>
+    <li>首次打开 SQL 预览弹窗恢复按内容自适应的尺寸, 不再横向铺满屏幕、右侧按钮被裁</li>
+    <li>实体别名、命名策略与补全回退三处缓存改为按内容失效, 不再挂在全域 PSI 版本戳上, 改一处不牵连全盘, 也不会再返回过期结果</li>
+</ul>
+<h2>v2026.11.27</h2>
+<ul>
+    <li>Mapper 接口方法行新增预览图标, 点图标或按 Alt+Shift+Q 直接预览对应 XML 语句, 让位时只让跳转预览保留</li>
+    <li>自研 Wrapper 子类现在也能预览了, 沿类型父链识别 MPJ 套壳封装, 声明行与 selectJoinList 等调用行都能直接预览</li>
+    <li>方法行两枚图标锁定为预览在左跳转在右, 改用 alignment 分列排布, 真机多轮复用与注册顺序不再影响左右序</li>
+    <li>方法行的 Wrapper 参数不再多出一枚重复预览图标, 无方法体的接口参数只作占位符不标</li>
+    <li>注解 SQL 的快捷键按方法定位, 光标停在方法声明行直接出该方法自己的 <code>@Select</code> 等语句, 不再弹全文件列表</li>
+    <li>修复两个应用同时开着时先启动的那个不再丢 SQL, 捕获通道先于捕获开启装配, 先建的控制台也能自动生效</li>
+    <li>修复预览链两处 UI 线程卡顿与一处回填丢失, 兜底锚点解析移到后台线程, 缺失片段选完即回填</li>
+    <li>修复从日志面板点设置停在 SQL 日志页中间的问题, 只切页时落点复位到页顶, 带目标定位不受影响</li>
+    <li>join 消费族加了守卫, wrapper 未识别时不再输出 WHERE id IN 这类凭空条件的错误 SQL</li>
+    <li>让位开关切换不再触发全项目重新分析, 只重算当前打开着的文件</li>
+    <li>发现 SQL 自动打开日志窗不再顶掉正在用的面板, 同侧已有工具窗时不展开, 设置页新增让位子开关</li>
+    <li>gutter 判定改为先做低成本判断, 补全上下文预热加了每项目次数上限</li>
+</ul>
+<h2>v2026.11.25</h2>
+<ul>
+    <li>Mapper XML 根标签也加跳转图标, 点击或 Ctrl+B 或 Ctrl+Alt+Home 跳到接口类, 接口无方法也能跳</li>
+    <li>Mapper 接口类名也加跳转图标, 点击或 Ctrl+B 或 GotoRelated 跳到 XML 根标签, 对齐同类插件类级箭头</li>
+    <li>让位覆盖 XML 与 Mapper 两侧, 同类插件在位时只留对方图标, 切开关后立即重算, 让位登记扩到 MyBatisX 与 MyBatisPlus</li>
+</ul>
+<h2>v2026.11.23</h2>
+<ul>
+    <li>插件显示名改为 MyBatis SQL Visualizer, 补上名称里的 mybatis 搜索词, 插件 ID 与界面品牌文案不变</li>
+    <li>Marketplace 描述关键词批: 首行 40 字符关键词句, 补 iBatis/GoldenDB/openGauss 词面与搜索短语</li>
+    <li>描述补国产库增强捕获覆盖句: 达梦/人大金仓/GaussDB/磐维/OceanBase/GoldenDB 等, 中英双语同步</li>
+    <li>裸 SQL 也加直接替换风险横幅: 工作台或弹窗粘贴的纯 SQL 含未转义 ${} 时, 结果区顶部提示直替处数</li>
+    <li>修复实体字段识别: 静态常量不再当表列, 父子类同名字段只留子类声明, 参数提示与 XML 补全同步去噪</li>
+    <li>修复 setEntity 预览每个条件独立填值: 逐列独立参数键, 改哪个框只影响对应条件, 清除即时清空</li>
+    <li>修复无数据源执行失败结果区整块绿空白: 结果区容器自带不透明底色, 失败收口用最近结果重建预览编辑器</li>
+</ul>
+<h2>v2026.11.21</h2>
+<ul>
+    <li>新增 SQL 预览独立工作台: 粘贴 SQL 或 mapper XML 片段即可格式化/填值/执行/复制, 支持 iBatis 2 语法</li>
+    <li>工作台粘贴即体检: 解析后自动跑静态性能检查, SELECT * / 缺 WHERE 直接出现在性能建议行</li>
+    <li>工作台底部新增动作行, 页签里即可一键复制可执行 SQL; 缺 sql 片段可点提示当场补齐重解析</li>
+    <li>SQL 日志新增疑似 N+1 红色徽章与聚合视图, 耗时按测量来源分档并补偿调试器挂起时段</li>
+    <li>MCP 工具输出新增可选摘要档, 数据源记忆新增指纹兜底, 调用栈代理帧反解为业务类型</li>
+    <li>修复 IDEA 2026.3 上 MCP 工具清单只剩 1 个的问题, 2025.3/2026.2 同链一并修; 子页改动无需重启生效</li>
+    <li>MCP 加固: 未知契约自动不注册并熔断摘除, 总开关关后不碰平台过滤链, 设置页给门控状态行与逃生开关; 公开工具灰字描述改为双语简介</li>
+    <li>修复 IDE 被第三方长读锁卡住时插件跟着卡死; 关掉 SQL 去重后 N+1 检测与聚合不再失效</li>
+    <li>修复补齐片段框点从文件选择没反应的问题, 选择器此前被模态框压住或干脆不显示</li>
+    <li>修复多模块并行只挂一个 agent 时另一模块控制台 SQL 被让位吞掉的问题; 老驱动建连接的内部语句不再混进增强捕获日志</li>
+    <li>增强捕获状态行对目标 JDK 低于 8 的项目如实说明已跳过注入并回落控制台捕获, 状态行以本次运行事实为准</li>
+    <li>修复交流群弹窗二维码图片引用, 统一改用站点 jpg 版防部分客户端拒渲染</li>
+    <li>优化: 聚合摘要行排版重做与 iBatis 别名表索引化等一批预览提速与稳定性修复, 详见发行说明</li>
+    <li>优化: 预览识别与文件读盘移出界面线程, 结果区信息分区, 性能建议独占一行不再被挤成半句</li>
+    <li>优化: N+1 嫌疑戳登记加双帽兜底, EXPLAIN 前置预热对齐同内容跳写, 从文件加载入口移到工作台</li>
+</ul>
+<h2>v2026.11.17</h2>
+<ul>
+    <li>iBatis 自研语句名里的 @ 不再让快捷键预览误报未找到</li>
+    <li>JDBC 通道认领却渲染为空时, 自动再按 iBatis 语句解析一次</li>
+</ul>
+<h2>v2026.11.16</h2>
+<ul>
+    <li>Mapper 与 iBatis 的跳转图标改走自定义索引, 大工程冷开毫秒级定位</li>
+    <li>索引未就绪时的瞬时解析失败不再摘掉已显示的跳转图标</li>
+    <li>目标删掉或改名后图标会收回, iBatis 箭头不再跨命名空间认领同名语句</li>
+    <li>打开 mapper 的预热延后到工程就绪后, 不再刷读权限报错, sqlvis.gutter.warmDelayMs 可调</li>
+    <li>跨命名空间公共片段改按索引查询, 改了立刻生效</li>
+    <li>片段里的 bind 静态常量与父类接口常量现在都能认出</li>
+    <li>SQL 日志工具窗首次打开少一条无害告警</li>
+    <li>mapper 补全的跨文件片段名与 config 变量名改为索引一次构建, 不再每次按键重扫全项目 XML</li>
+</ul>
+<h2>v2026.11.14</h2>
+<ul>
+    <li>打开 mapper 就在后台预热预览, 大工程里预览先出骨架、条件随后自动补齐, 点开更快</li>
+    <li>打开预览不再把工程短暂拖进重索引, 补全不再跟着失灵; 执行控制台第一次执行时才准备, 设置页可调三档口径</li>
+    <li>表名反查索引大幅提速: 建索引挪到后台, 候选源改走注解索引, 启动期不再重复建 7 次; 按 ORM 分源后 JPA 工程同样适用</li>
+    <li>预览会说清语句类型是怎么判出来的, 同一个 wrapper 多处复用时可点「语句」下拉切换; 实体更新的 SET 各列可以逐列填值</li>
+    <li>一个 wrapper 在多处被复用、重新赋值或遇到同名的普通集合调用时, 不再把查询链误判成删除</li>
+    <li>SQL 补全一组修复与提速: 敲 DEL_F 能补出 DEL_FLAG, 插入形态跟随输入大小写, 删掉几个字符后照常给出列名, MBG 查询不再给假列, 改实体注解立刻生效</li>
+    <li>2026.11.12 在 Linux 上打开即卡死、预览白屏的问题已修; 数据源切换记忆不再写坏工程文件, 升级后会自动修好被旧版本写坏的文件</li>
+    <li>方言实在推断不出来时会主动提示一次, 可直达设置; 「已捕获到第一条 SQL」的引导改成每台机器只提示一次</li>
+    <li>预览里的 INSERT 列名提示让位 IDEA 自带的同类提示, 不再重复显示</li>
+    <li>本地安装包目录重启后不再丢失; 热更新后设置页报错、数据源按钮刷日志告警、退出报内存泄漏等问题已修</li>
+</ul>
+<h2>v2026.11.12</h2>
+<ul>
+    <li>MBG Example 预览在真实大工程里也能还原条件: 从调用点反推列名与操作符, <code>example.or()</code> 按 OR 分组, 一批条件里等值与区间各按自己的类型出占位符, 只剩删除和更新这类没有调用点的语句也保留可读骨架</li>
+    <li>预览左栏既能填也能看懂: 按条件直接生成可填行, 行名就是条件本身; 点「清除」不再残留旧值; 条件对象容器的值框一律只读并说明该去哪里填, 本轮没走到的分支标「本轮未展开, 填了不影响产物」; 行名不再被截成 criteria.crit…, 放不下时可悬停看全名</li>
+    <li>提示跟着本轮产物走: 改完勾选横幅立即重算, 不再挂着上一轮的「未完整还原」; 产物变成没有 WHERE 的全表删除或更新时顶部直接警示</li>
+    <li>首次打开更快: 打开 mapper 时后台预取条件解析, 数据源的 schema 预热在 60 秒内对同一张表只做一次, 不再每次打开都重扫全部数据源</li>
+    <li>预览与复制不再改坏 SQL: 字符串拼接、类型强转、JSON 取值等多字符运算符保持原样; 复制可执行 SQL 时产物头部另用带计数的注释写明哪些是待替换的预览占位</li>
+    <li>执行失败不再只剩红字: 按原因给出可点入口, 命中文件类型忽略、gitignore 或方言问题时直达对应设置页; 临时文件落点建不出 PSI 时说明原因, 并可一键改用项目根落点重试</li>
+    <li>顺带修复: iBatis DAO 调用行可直接预览 SQL 且裸参数按 parameterClass 决定引号; 关于页新增本地安装包目录, 放入插件 zip 即自动识别最高版本并直接安装; 数据源列表末尾新增「添加数据源…」并收掉了那个点了会报错的 unknown 死项; OceanBase 的 EXPLAIN 计划树也给出与 MySQL 同口径的索引建议; 控制台里 MyBatis 与 Hibernate 的最后几条 SQL 不再等下一次执行才上屏</li>
+</ul>
+<h2>v2026.11.11</h2>
+<ul>
+    <li>抓不到某类 SQL 时不再只有空白，状态栏会直接说明是让位丢弃、组装失败、门禁抑制还是登记盲区</li>
+    <li>一条语句抛异常之后，同一线程后续的 SQL 不再整片消失，出错那条语句也会如实上榜并标记错误</li>
+    <li>MyBatis 的 STATEMENT 语句与 iBatis 普通 Statement 语句的日志都能识别</li>
+    <li>iBatis 批处理不产生日志这件事会在面板上说清楚，不再像插件坏了</li>
+    <li>pg 家族存储过程、华为兼容模式批处理、读写分离连接等增强捕获登记缺口补齐</li>
+    <li>状态栏新增「门禁陈旧」读数，长事务合法嵌套不再被误报</li>
+    <li>Mac 与 UOS 上点执行 SQL 恒报 findPsi 的问题已修</li>
+    <li>预览执行写语句成功后不再被误报等待结果超时</li>
+    <li>iBatis 动态条件面板的全选与清除按钮生效，SQL 预览随勾选实时重渲染</li>
+</ul>
+<h2>v2026.11.10</h2>
+<ul>
+    <li>iBatis 2.x 全面支持，sqlMap 的预览、着色、折叠、补全与双向跳转都到位，DTD 随插件内置、离线可用</li>
+    <li>iBatis 预览参数可填值，动态条件按行勾选、iterate 可填值列表，SQL 随填值变化</li>
+    <li>iBatis 语句 id 与 DAO 调用点之间的 Ctrl+B 与 Ctrl+Click 双向都通，装了别的跳转插件也不受影响</li>
+    <li>新增中兴 GoldenDB 方言，连接、角标与增强捕获已接全，方言总数达 15 种</li>
+    <li>SQL 列表追赶与风暴期刷新优化，高并发抓取不再卡顿，控制台清屏后自动恢复</li>
+</ul>
+<h2>v2026.11.8</h2>
+<ul>
+    <li>2026.3 上切换数据源不再只剩当前一个源，也不会静默跑到旧库</li>
+    <li>选了平台不提供的数据源会直接阻断并说明原因，不再悄悄换源执行</li>
+    <li>日期时间参数改用标准类型字面量，Oracle 预览执行不再报 ORA-01843</li>
+    <li>面板、复制可执行 SQL、捕获列表与模型链的日期参数统一口径</li>
+    <li>SQL Server 与 SQLite 维持引号形态，行为不变</li>
+</ul>
+<h2>v2026.11.7</h2>
+<ul>
+    <li>自研框架页面的数据源自动识别 HQL 并转成可执行 SQL</li>
+    <li>Mapper 接口与 XML 语句支持 Ctrl+B 双向跳转</li>
+    <li>空 Wrapper 与 JPA 的删除、更新调用也有预览图标</li>
+    <li>新增磐维 PanWeiDB 的增强捕获与方言支持，未登记驱动会点名</li>
+    <li>运行期拼接的 SQL 支持自己填值，填完即可执行</li>
+    <li>新增开发者模式，构建号连点 7 次可检测预览版更新</li>
+    <li>日志列表可选显示「类名#方法名」，默认关闭</li>
+    <li>同一次执行的 SQL 不再在日志列表留两条，耗时与位置齐了</li>
+    <li>运行期拼接的 SQL 预览不再吃掉括号与引号</li>
+    <li>iBatis 参数不再带方括号，INSERT 不再整片 NULL</li>
+    <li>2026.3 上更新插件恢复免重启热替换</li>
+    <li>增强捕获被保守策略停采时会说清原因，不再静默</li>
+    <li>括号三元能被识别，注释里的问号不再算 JDBC 参数</li>
+    <li>可选片段填值不再重复前缀，也不会留下悬空条件</li>
+    <li>更新包未发布时给友好提示，被拒时日志给确定原因</li>
+    <li>工具语句与更新语句成功完成不再误报超时</li>
+    <li>循环内的降级占位会显示循环体追加内容的摘要</li>
+</ul>
+<h2>v2026.11.4</h2>
+<ul>
+    <li>增强捕获修好 Oracle，MyBatis 业务 SQL 不再只剩连接校验那一条，失败语句也不再重复上报</li>
+    <li>打开预览不再自动弹出数据源选择列表，没有唯一目标时保持未绑定，点「执行 SQL」时再选源</li>
+    <li>改了 IDEA 方言并刷新预览后，底部方言提示不再按旧方言报冲突，与顶部状态和实际渲染同源</li>
+    <li>修掉三处界面线程上的重活，预览与执行不再卡顿，IDE 日志也不再刷告警</li>
+    <li>没有匹配方言的数据源时，直接点名该给哪个源启用方言，并给出「打开数据源属性」入口</li>
+</ul>
+<h2>v2026.11.3</h2>
+<ul>
+    <li>修复执行 SQL 后预览面板下半区空白、连原生控制台工具栏都不出现的问题，结果不再只落在 Database 工具窗</li>
+    <li>修复预览结果栏跨预览残留，没执行就出现上一次的结果页签</li>
+    <li>修复折叠结果区后约 2.5 秒又自己长回来、放大窗口时结果区反被撑大的问题</li>
+    <li>修复方言冲突点「放行」后报数据库控制台准备超时、预览窗里找不到切换数据源的问题</li>
+    <li>修复方言冲突状态行渲染时卡顿、面板停在执行中转圈的问题</li>
+    <li>修复注解预览打开后一直显示未绑定数据源、要点一次执行才挂上控制台的问题</li>
+    <li>控制台工具栏的数据源下拉改为只换源不执行，点选不再绕过二次确认与方言闸直接提交 SQL</li>
+    <li>数据源下拉按钮现在显示数据源名，弹层贴着按钮弹出，名字里的下划线不再丢失</li>
+    <li>「更多」菜单常驻切换数据源入口，执行失败后也能就地换源</li>
+    <li>预览打开速度优化，每次省 1.7 到 2.0 秒</li>
+    <li>增强捕获的登记盲区告警改为系统性才报，单条盲区默认静默</li>
+</ul>
+<h2>v2026.11.2</h2>
+<ul>
+    <li>修复 IDEA 2026.2 上预览窗「执行 SQL」提示没有匹配的已配置数据源、点了也执行不了的问题，现在平台侧出错会如实报出原因，不再一律归到方言不匹配</li>
+    <li>修复 selectList 等非分页查询带 last("limit N") 时预览凭空多出一条分页 COUNT 的问题</li>
+    <li>修复预览面板已打开控制台时，勾选参数或返回预览会弹 Access is allowed from write thread only 异常、预览 SQL 也写不进执行文件的问题</li>
+</ul>
+<h2>v2026.10.31</h2>
+<ul>
+    <li>新增 GaussDB、瀚高 HighGo、海量 Vastbase 三种方言，可格式化的数据库方言总数 11 → 14 种；GaussDB 在设置页、日志角标与 MCP 方言名独立显示，不再并入 openGauss</li>
+    <li>增强捕获增加按 JDBC 接口匹配的兜底通道，未登记驱动类名的数据库也能采到 SQL；兜底带扫描上限、耗时预算与连败熔断，连续失败三次自动退回纯白名单，不拖慢也不影响应用启动</li>
+    <li>增强捕获在线但零事件、且控制台已解析到 SQL 时自动回落到控制台通道，不再整链静默</li>
+    <li>补齐人大金仓、OceanBase、MariaDB、SQLite 的增强捕获登记，此前分别只有部分面或完全无事件</li>
+    <li>修复 PostgreSQL 系与人大金仓的保留字缺项，is、procedure、rownum、enckey 等列名不再被误判为语法错；金仓 PG 协议版驱动不再被认成 PostgreSQL</li>
+    <li>修复 GaussDB、达梦、瀚高、海量四种方言下预览恒降级、表与列补全不可用的问题，根因是这四种方言缺了平台需要的语法解析器注册；同批消除每次打开预览都往 IDEA 日志写一条点名本插件的严重错误</li>
+    <li>修复 premain 补挂线程延迟单位写错导致永不执行的问题，未知驱动的兜底补挂此前从未跑起来</li>
+    <li>修复 SQL Server 无排序分页渲染出非法 T-SQL，现自动补 ORDER BY (SELECT NULL) 占位</li>
+    <li>修复 mapper XML 动态标签体内敲 # 或 $ 不自动补全花括号的问题，此前只有单层标签下生效</li>
+    <li>修复 OceanBase 执行计划档位错判，改按文本档位呈现，与真机返回形态一致</li>
+    <li>优化增强捕获在应用控制台的输出，默认静默只保留真实降级与熔断提示，排查时把 logLevel 设为 debug 即可恢复明细</li>
+    <li>优化日志列表多行模式的取源，缓存命中时零取源，滚动与重绘更轻</li>
+</ul>
+<h2>v2026.10.30</h2>
+<ul>
+    <li>装了 MyBatisCodeHelperPro 等同类插件时，Mapper 双向跳转图标不再和对方的跳转箭头叠在同一行</li>
+    <li>新增开关「与同类 MyBatis 导航插件共存时让出 Mapper 跳转图标」，默认开，关掉即恢复本插件图标</li>
+    <li>只让出跳转图标，SQL 预览等其余左侧图标不受影响</li>
+    <li>修复方言冲突时预览悬停证据丢失候选数据源的问题，此前只显示无精确绑定</li>
+</ul>
+<h2>v2026.10.29</h2>
+<ul>
+    <li>修复 IDEA 2026.1.x 启用 MCP Server 后内置服务对所有客户端不可用、必须卸载插件才恢复的问题</li>
+    <li>定时任务等后台线程里，增强捕获的调用栈摘要与弹层现在能看到项目代码，弹层标题还带线程名</li>
+    <li>日志列表暂停后不再被新 SQL 顶动，关键字换行模式正常显示三行</li>
+    <li>智能方言推断不再被 Redis 等非 SQL 数据源带偏，日志与历史预览沿用本次执行方言</li>
+    <li>多模块工程按来源模块与激活 profile 取方言证据，推断更准</li>
+    <li>调用栈折叠名单补入驱动与 MyBatis 内部包，行内栈摘要先取景再截断，长栈下也能看到项目类</li>
+    <li>Mapper 双向跳转的图标判定加接口前置与结果缓存，编辑大工程更轻</li>
+    <li>字符串 SQL 方法 gutter 改用方法体引号预筛，大文件检查开销下降</li>
+    <li>Hibernate 命名探测缓存与预览窗口登记改为有界，长会话不再缓慢累积内存</li>
+</ul>
+<h2>v2026.10.28</h2>
+<ul>
+    <li>Mapper 接口方法与 XML 语句之间新增双向跳转，点行号旁的图标即可互跳</li>
+    <li>DDL 语句纳入类型着色与筛选，建表改表与删表清空各成一档，色条用虚线区分</li>
+    <li>预览面板执行 SQL 不再因方言不一致被拦下，改为提示后继续执行</li>
+    <li>增强捕获不再替换应用拿到的数据库连接，修复部分数据库工程启动即报 ClassCastException</li>
+    <li>修复预览头部显示已绑定某库、实际却在另一个库上执行的问题</li>
+    <li>修复日志列表头部信息顺序与类名被截断，以及自动滚动无法恢复</li>
+    <li>修复时间显示格式不跟随设置，宽栏与窄栏显示成两种形态</li>
+    <li>修复设置页切到具体方言后状态行文案不刷新</li>
+    <li>日志头部行渲染加缓存，长列表滚动更流畅</li>
+</ul>
+<h2>v2026.10.26</h2>
+<ul>
+    <li>实体打包进 JAR/lib 模块且该模块无命名配置时，嵌入列前缀按查询宿主模块判定，<code>@Embedded</code> 不再丢前缀</li>
+    <li>嵌入列解析新增诊断日志，报障时可在 idea.log 按关键词定位判定链路</li>
+</ul>
+<h2>v2026.10.23</h2>
+<ul>
+    <li>插件设置接入 IDE 自带设置搜索，搜「脱敏」「预设」等关键词可直接定位到对应设置项</li>
+    <li>实体类来自 jar 且工程里另有同名类时，HQL 预览能正确解析，不再降级为 task.*</li>
+    <li>实体解析兼容 jar 位于模块资源目录、跨模块同全限定名等形态，按源码形态与模块依赖收窄</li>
+    <li>方言不一致不再阻断执行，仍提示不一致并可切换数据源；只有方言未知时才拦</li>
+    <li>没有可用 Runner 时按目标数据源方言重映射再枚举一次，数据源连着就能正常执行</li>
+    <li>预览执行按目标数据源方言出 Runner，真实执行前核对来源方言与执行目标，冲突时给出就地修复入口</li>
+    <li>只读动作改走旁路，预估影响行数、EXPLAIN 与回滚快照不再替换预览编辑器里的 SQL</li>
+    <li>回滚快照支持表格与文本双态，并可在 CSV 编辑器中打开；无数据源时直接弹选择器</li>
+    <li>参数预设与参数历史按声明方法隔离，预设永久绑定方法，改 SQL 不再丢参数</li>
+    <li>EXPLAIN 计划可跨会话保存并对比两次执行的变化，预览可标注无法解析的列</li>
+    <li>AI 上下文复制新增「含表列名」出口，日志与导出支持选择性脱敏</li>
+    <li>FieldFill 字段填充可安全模拟字面量，不执行用户 Handler</li>
+    <li>新增执行前 Schema 预检、方言能力自检、DML 影响面试算与一键诊断报告</li>
+    <li>预览面板底部新增「复制 SQL 并关闭」，一次复制当前 SQL 并关掉面板</li>
+    <li>增强捕获默认开启，打开即授权；与 JRebel 等第三方 agent 共存时不再导致应用启动失败</li>
+    <li>结构化执行计划支持未存密码时交平台原生密码框，认证失败给出可行动指引</li>
+    <li>预览执行链的平台内部错误告警收口，退出 IDE 不再报内存泄漏</li>
+    <li>执行计划默认回到预览窗内嵌原生控制台，换源交还平台原生工具栏，根治取源与换源十二轮问题</li>
+    <li>执行计划按表归属与模块学习自动选源，选错源时就地引导换源，不再弹模态框打断</li>
+    <li>上次使用的数据源按模块隔离，多模块工程不再串用其他模块的数据源</li>
+    <li>SQL 日志工具栏动作组改走后台线程更新，消除每次抢占编辑线程 3~4 秒的卡顿</li>
+    <li>SQL 转 Java 条件组不再吞 OR、保留子组 NOT，逻辑删除条件不重复生成</li>
+    <li>历史检索与日志列表性能优化，大历史目录不再卡顿</li>
+    <li>SQL 日志时间、ShardingSphere 路由、反向转换与设置页一批问题修复</li>
+    <li>分发包补齐 LICENSE 与第三方声明，体积减少约 20%</li>
+</ul>
+<h2>v2026.10.16</h2>
+<ul>
+    <li>SQL 日志与历史列表跟随编辑器配色，窄侧栏展示更紧凑</li>
+    <li>单击列表只选中，快速预览按需打开，双击完整预览保持不变</li>
+    <li>手动浏览暂停尾部跟随，点击滚动到底部即可恢复</li>
+    <li>新增同结构聚类与按目标库分组排序，以及只看慢查询筛选</li>
+    <li>日志工具窗页签保持单行，历史首次进入即加载已有文件</li>
+    <li>调用栈优先显示业务帧，内部帧可展开，摘要可单击打开</li>
+    <li>修复 SQL 日志与历史列表的正常耗时颜色被灰色覆盖</li>
+    <li>修复预览准备期后台预热导致 IDE 卡死，预热增加超时兜底</li>
+    <li>移除校验报告中的三项仅供覆写 API 直接调用</li>
+    <li>同名实体按查询所在模块解析，不再误选其他模块的同名类</li>
+    <li>依赖 JAR 内实体可按表名反查，嵌入列命名约定可跨模块识别</li>
+    <li>SQL 日志工具栏新增交流群入口，扫码说明按需加载</li>
+</ul>
+<h2>v2026.10.13</h2>
+<ul>
+    <li>增强捕获与控制台对同一 SQL 的观测融合，补齐源码跳转与耗时信息</li>
+    <li>增强捕获接管瞬间同一次执行重复成两行修复</li>
+    <li>原生控制台结果组件无收益摘取收敛</li>
+    <li>SQL 快捷模板失败反馈不再静默</li>
+    <li>历史与 XML 编辑性能优化</li>
+    <li>mapper XML 高亮与补全再收敛，新增引用导航、代码折叠与颜色设置</li>
+    <li>方言引号不匹配静态告警</li>
+    <li>SQL 快捷模板支持光标压在表名上使用</li>
+    <li>更多 SQL 承载形态可预览，含同工程方法返回与 StringBuffer 拼接</li>
+    <li>嵌入列名前缀按工程 Hibernate 命名策略解析，预览列名与真库一致</li>
+    <li>首次点执行 SQL 看不到结果的问题修复</li>
+    <li>MPJ 联表 ON 两侧列别名与 JOIN 图标签页若干修复</li>
+    <li>mapper XML 语法高亮与列名补全</li>
+    <li>SQL 历史工作流，条目钉住、正则检索、多格式导出与版本对比</li>
+    <li>预览参数预设，按语句隔离并可折叠</li>
+    <li>分页拦截器模拟，LIMIT 与 COUNT 可分别控制</li>
+    <li>EXPLAIN 结构化渲染，新增 Oracle 与 SQL Server 模板</li>
+    <li>MCP 新增本地 SQL 历史检索工具</li>
+    <li>增强捕获支持 PostgreSQL / Oracle / SQL Server / 达梦运行中应用</li>
+    <li>原生 MyBatis 拦截器自动注入</li>
+    <li>数据源上下文角标，可切换仅显示数据库类型</li>
+    <li>动态 SQL 条件求值结果标注与 N+1 同模板计数徽章</li>
+    <li>CRUD 与回滚 SQL 可移植导出，日志转 SQL 支持从剪贴板读取</li>
+    <li>设置落地页能力矩阵与引导通知试用按钮</li>
+    <li>空态与引导链接点击定位设置项</li>
+</ul>
+<h2>v2026.10.9</h2>
+<ul>
+    <li>预览面板调用栈悬停调试器风格弹层，帧数可配置</li>
+    <li>最近执行记录弹框化，支持多选批量复制与右侧面板可编辑</li>
+    <li>弹框右键菜单六件与编辑器按钮图标化</li>
+    <li>SQL 历史标签页常驻，自定义保存目录下的历史文件不再看不到</li>
+    <li>SQL → Java 反向转换全覆盖，支持 groupBy/having/UNION 等子句</li>
+    <li>Map 响应形态支持与 VO 列别名驱动</li>
+    <li>返回类型自由输入与选类按钮</li>
+    <li>SQL 复制快捷键全界面统一，单击预览浮层复制失效修复</li>
+    <li>exists 双语义撞名修复</li>
+    <li>调用栈快照尾部穿透补 spring web/boot</li>
+    <li>单条错误上报点提交没反应修复</li>
+    <li>代码左侧 SQL 预览图标重复与点击后弹框卡住修复</li>
+</ul>
+<h2>v2026.10.7</h2>
+<ul>
+    <li>JPA 链式 setParameter 参数预览错位修复，参数按名回填与书写顺序解耦</li>
+    <li>参数字面量与枚举常量自动预填参数框</li>
+    <li>SQL 日志工具栏新增滚动到底部动作与尾部跟随</li>
+    <li>并发 SQL 日志监听与历史加载性能优化</li>
+    <li>参数占位启发式复合词误报修复</li>
+    <li>帮助页与 Marketplace 自定义页文案精简</li>
+</ul>
+<h2>v2026.10.6</h2>
+<ul>
+    <li><code>@Embedded</code> 嵌入值对象识别补全，JPA 点路径覆写、Spring Data 形态与 prefix、MP 混合注解实体展平</li>
+    <li>SQL 日志屏蔽，右键一键屏蔽保活心跳类 SQL，管理对话框支持结构匹配与拖拽缩放</li>
+    <li>新增 OceanBase 与 openGauss 方言，方言扩至 11 种，执行计划与连接串推断同步支持</li>
+    <li>通用 XML 内嵌 SQL 识别，自研框架自定义标签内的 SQL 与 HQL 可直接预览</li>
+    <li>XML 预览 List 参数按签名拆分多值渲染</li>
+    <li>空参数填充策略三态化，默认保留 ? 占位提示，可切换 NULL 与空字符串</li>
+    <li>注入无法识别项目类型时改引导开启增强捕获</li>
+    <li>无别名 HQL 裸属性与嵌入段限定符位列名映射修复</li>
+    <li>嵌入段驼峰路径在派生查询中的伪列修复</li>
+    <li>foreach 集合元素值渲染修复，数值元素不再误加引号、所填值不再丢失</li>
+    <li>XML 预览无 Wrapper 参数语句误报红色警示修复</li>
+    <li>控制台通道在仅有语句行的工程零产出修复</li>
+    <li>premain 注入范围收窄，不再落入 Gradle 测试与 IDE 任务的 fork 进程</li>
+    <li>T-SQL 控制流批次切分误合并修复</li>
+    <li>回滚产物含 identity 包装时静态检查误报与默认执行不完整修复</li>
+    <li>MCP 只读闸门误杀同名标量函数修复，SQL Server 方括号语句不再整类拒绝</li>
+    <li>SQL Server 方括号语句在性能建议与批量合并链不再静默降级</li>
+    <li>agent 通道慢拨号不再被误判为正常掉线</li>
+</ul>
+<h2>v2026.9.23</h2>
+<ul>
+    <li>增强捕获默认开启，条目显示目标库、日志原始时间、耗时与影响行数</li>
+    <li>增强捕获控制通道解析错位、30 秒掉线与停采后恢复失效三项根治，新增回执确认与看门狗</li>
+    <li>预览面板一键生成回滚 SQL，SQL Server 与达梦自增列包装打通</li>
+    <li>新增 MCP 能力，十个确定性只读工具接入平台 MCP Server，设置页可总开关与逐项门控</li>
+    <li>错误定位全链修复，含 Oracle 报错位置识别与 PostgreSQL 执行计划索引建议生效</li>
+    <li>数据库方言智能推断，跟随数据源自动判定，全局与项目级可配</li>
+    <li>实体列名按数据源真实列集校正，非标准命名不再产出不可执行 SQL</li>
+    <li>执行前确认列出无界写发现，含替换片段的语句执行前需确认</li>
+    <li>启动即捕获，应用启动阶段的 SQL 直接进增强通道</li>
+    <li>捕获源码位置不再被首个查询钉死</li>
+    <li>空白符可视化开关与 INSERT 目标列提示</li>
+    <li>foreach 集合快捷别名与跨命名空间 include 片段解析</li>
+    <li>参数面板按签名给类型提示，空参数填充策略可配</li>
+    <li>执行链超时护栏、XML 内联 DTD 膨胀防护与更新包解压有界化</li>
+    <li>错误上报默认脱敏，异常全文降为可勾选附加</li>
+    <li>设置导入不再静默重置未导出的配置</li>
+    <li>服务端报错进预览面板错误条，Oracle 标识符按大小写来源引用</li>
+    <li>HQL 副表别名与嵌入对象路径列名映射修复</li>
+    <li>JOIN 图整表列口径与数据源字段补全恢复</li>
+    <li>子类加载器下织入失效修复，覆盖 fat jar 部署</li>
+    <li>执行错误同列展示与日志直跳 mapper XML，新增方法与请求级聚焦页签</li>
+    <li>断连后 DDL 生效性探测与批量等值删除合并参考</li>
+    <li>SQL 快捷模板与多语句执行确认浮层</li>
+    <li>EXPLAIN 包装链硬化，仅放行只读查询表达式</li>
+    <li>项目级设置新增重置为跟随全局，设置搜索收录项目级条目</li>
+    <li>缺源码跳转引导按增强捕获状态分支，未开启时一键开启</li>
+    <li>预览链 2 秒阻塞消除与捕获链路性能收敛</li>
+    <li>三条控制台日志链路并发分桶配对修复</li>
+    <li>界面组件全面原生化首轮，含原生搜索、平台通知、右键菜单、工具栏与加载态</li>
+    <li>SQL 历史全量化与历史打开防卡顿，历史文件保留上限防磁盘膨胀</li>
+    <li>设置项真实性收敛，项目级设置全面生效</li>
+    <li>日志与历史列表时间来源切换、行号时间搜索与排序方式选择器</li>
+    <li>捕捉开关回归日志面板工具栏，帧过滤前缀输入框可见性修复</li>
+    <li>预览参数区背景丢失修复、JOIN 图默认自适应居中与连线丢失修复</li>
+    <li>预览控制台格式化显示回归修复与会话库上下文对齐</li>
+    <li>执行文件缓冲区冲突与写入上下文报错根治</li>
+    <li>增删改语句源码位置捕获修复与汇聚入口跳源码上溯</li>
+    <li>IN 字面量参数识别与 IN 列表全量竖向排列</li>
+    <li>HQL 继承与抽象类实体列信息降级修复</li>
+    <li>JdbcTemplate 集合参数方括号误入 SQL 修复</li>
+    <li>批量错误报告合并为单个弹窗，历史裁剪不再误删用户 SQL 文件</li>
+    <li>定时回归任务不再弹出系统浏览器</li>
+</ul>
+<h2>v2026.9.14</h2>
+<ul>
+    <li>SQL 列表 CRUD 类型颜色标记</li>
+    <li>gutter 左键直接预览与最近执行反查</li>
+    <li>真实 EXPLAIN 执行计划</li>
+    <li>错误与反馈一键上报官网需求池</li>
+    <li>SQL 列表三种显示模式</li>
+    <li>更多 ORM 预览支持</li>
+    <li>大日志列表性能优化</li>
+    <li>实体类与数据库表右键生成 CRUD SQL</li>
+    <li>SQL 预览字段列表自动折叠</li>
+    <li>全选全不选双按钮合一为状态切换按钮</li>
+    <li>SQL 列表多选批量复制</li>
+    <li>多模块注入勾选选择</li>
+    <li>插件市场内部 API 整改</li>
+    <li>执行计划首点结果缺失修复</li>
+    <li>报告提交失败原因可见与多条错误合并上报</li>
+    <li>设置页子项顺序随语言漂移修复</li>
+    <li>SQL 转 Java 选类重渲染异常逃逸修复</li>
+    <li>MPJ 括号条件反向转换退化修复</li>
+    <li>262 预览控制台静默挂载失败修复</li>
+</ul>
+<h2>v2026.9.11</h2>
+<ul>
+    <li>自更新免重启热替换</li>
+    <li>SQL 历史页参数识别丢失根治</li>
+    <li>无占位符 SQL 字面量参数恢复</li>
+    <li>262 平台热替换探测失败回退修复</li>
+    <li>更新通知入口去重与卸载警告缓解</li>
+</ul>
+<h2>v2026.9.10</h2>
+<ul>
+    <li>双击日志预览弹窗加载卡顿根治</li>
+    <li>预览打开 EDT 读权限断言刷屏全库排雷</li>
+    <li>Hibernate 双份日志参数分裂根治</li>
+    <li>竖向排列 VALUES 行尾列名标注配置项 + IN 列表展开阈值</li>
+    <li>预览顶部元信息压按钮行修复</li>
+    <li>执行 SQL 首次静默不执行修复 + 预览显示模式持久化</li>
+    <li>更新检查版本比较改用 IDEA 内置比较器</li>
+    <li>SQL 日志列表行号两处续修</li>
+</ul>
+<h2>v2026.9.9</h2>
+<ul>
+    <li>SQL 日志列表增加行号：会话内捕获序号，项目启动清零</li>
+    <li>预览刷新后内嵌 Database 丢失根治：多弹窗僵尸监听抢共享控制台</li>
+    <li>执行临时文件失败可见化 + 复制错误信息按钮对号反馈</li>
+    <li>预览点击侧边栏闪烁根治：日志重放守卫 + EDT 慢操作消解</li>
+    <li>三处弃用 API 换现代等价物：三平台兼容性报告再收敛</li>
+    <li>单击预览四轮优化：编辑器高亮与列表同色 + 可编辑焦点修复</li>
+    <li>单击预览复制按钮点击换对号反馈</li>
+    <li>双击预览无数据源时不再抢占侧边栏</li>
+    <li>2026.2 平台兼容性修复：插件市场发布受阻解除</li>
+    <li>发现 SQL 自动打开日志窗口假开关复活</li>
+    <li>dev 已修转换语义/定位误报/导入导出反馈批量移植</li>
+    <li>INSERT 租户列子开关接线 + 关闭工具窗停止监听开关转正</li>
+    <li>启动项目清除自动展开会话抑制</li>
+</ul>
+<h2>v2026.9.8</h2>
+<ul>
+    <li>SQL 日志列表 EDT 冻结 16 秒根治</li>
+    <li>SQL 列表悬停卡顿改单击预览：SQL 高亮可编辑编辑器，临时改字段值再复制</li>
+    <li>多行 JdbcTemplate 日志漏捕获修复</li>
+    <li>SQL 日志去重失效 + MP 分页计数误标双根因修复</li>
+    <li>SQL 日志双击预览平台断言硬抛崩溃修复</li>
+    <li>自研 DAO 字符串 SQL 预览 + 方法定义处锚点贯通</li>
+    <li>「项目启动时自动开始监听」联动失效与手动停止后永不自动捕捉修复</li>
+    <li>设置页缓存信息恒 0 B 修复</li>
+</ul>
+<h2>v2026.9.4</h2>
+<ul>
+    <li>JdbcTemplate / NamedParameterJdbcTemplate SQL 字符串源码预览</li>
+    <li>JOIN 图换用 IDEA 原生图框架</li>
+    <li>JOIN 图渲染对齐 Database 原生显示图</li>
+    <li>JOIN 图 B 路径：直接内嵌 Database 原生显示图 + 虚拟外键 JOIN 线</li>
+    <li>非 Wrapper 预览快捷键贯通 + <code>@NamedQuery</code> 实体级预览</li>
+    <li>SQL 日志列表 EDT 冻结修复 + 自动保存历史 SQL 无限递归修复</li>
+    <li>SqlFormatter 关键字分派修复 + SQL 预览关键字选择粘连修复</li>
+</ul>
+<h2>v2026.9.2</h2>
+<ul>
+    <li>SQL 预览面板原生 Database 控制台内嵌</li>
+    <li>SQL 预览原生语法高亮 + 智能补全</li>
+    <li>JPA/Hibernate：HQL 关联字段解析 + Hibernate XML 映射支持 + maintainPage XML 预览</li>
+    <li>SQL 日志合并主侧边栏 + 精确跳转源码 + 自动保存历史 + 两级导航</li>
+    <li>JOIN 关系图自绘 Swing 引擎</li>
+    <li>Spring JdbcTemplate SQL 日志捕获</li>
+    <li>设置页左侧树导航 + 折叠面板 + 搜索过滤</li>
+</ul>
+<h2>v2026.8.21</h2>
+<ul>
+    <li>JPA/Hibernate SQL 预览支持</li>
+    <li>Hibernate/JPA SQL 日志捕获支持</li>
+    <li>SQL→Java 反向子查询 JOIN 解析 + MConsumer 形态</li>
+    <li>JPA 分页修复（Pageable → LIMIT）+ <code>@Query</code> 路由优先</li>
+    <li>JPQL IN 子句三层修复 + 复制时剥离注释</li>
+</ul>
+<h2>v2026.8.20</h2>
+<ul>
+    <li>参数导入交互体验升级</li>
+    <li>内存泄漏修复（面板 Disposer 树注册）</li>
+    <li>SQL 监听手动启动无需等待项目运行 + 解析兼容前缀与 SQL 分行形态</li>
+    <li>插件自更新静默失败修复</li>
+    <li>SQL→Java 调用类校验+ 当前打开类智能识别</li>
+    <li>MPJ 工厂链 selectAll 双图标修复</li>
+    <li>IN 子句参数多值回填 + 关键字换行格式化</li>
+    <li>ReadAction.compute 废弃 API 修复</li>
+</ul>
+<h2>v2026.8.19</h2>
+<ul>
+    <li>废弃API全量清理 + 插件更新机制修复</li>
+    <li>IService 内置 CRUD 方法预览支持无 Entity 后缀实体类</li>
+    <li>功能截图替换 + Marketplace Custom Page</li>
+</ul>
+<h2>v2026.8.18</h2>
+<ul>
+    <li>监听启动时机修正</li>
+    <li>关闭工具窗口时停止监听设置生效</li>
+    <li>SQL 日志列表改为正序 + 工具栏捕捉按钮状态实时刷新</li>
+    <li>项目停止后监听不关闭修复</li>
+    <li>第一条 SQL 丢失修复 + 手动停止后重启不再自动开启</li>
+    <li>SQL→Java 联表反向转换修复</li>
+    <li>invocationHasMpj 接口继承 + 泛型超类型误判修复</li>
+    <li>selectAs 字符串联接 + VO-only + VO 属性方法引用修复</li>
+    <li>实体选择弹窗唯一推断时跳过+ notificationGroup schema 报错修复</li>
+</ul>
+<h2>v2026.8.17</h2>
+<ul>
+    <li>SQL→Java 生成代码三改进</li>
+    <li>调用方法按调用类真实 API 选择</li>
+    <li>UPSERT 按方言渲染与反向分页宽容</li>
+    <li>日志五项修复</li>
+    <li>三处图标统一优化 + 功能截图 5 张入库</li>
+    <li>SQL→Java 右键预览高亮 + 快捷键可配置</li>
+    <li>SQL→Java 调用形态按 MPJ 1.5.6 实证重写 + 性能修复</li>
+    <li>手动选择实体类 + AUTO 形态 <code>@TableName</code> 反查 + ? 占位符反向识别</li>
+</ul>
+<h2>v2026.8.16</h2>
+<ul>
+    <li>SQL 日志工具窗口 + SQL→Java 双向转换</li>
+    <li>反向联表修复</li>
+    <li>invocationHasMpj 接口继承 + 泛型超类型误判修复</li>
+    <li>实体选择弹窗唯一推断时跳过 + notificationGroup schema 报错修复</li>
+</ul>
+<h2>v2026.8.15</h2>
+<ul>
+    <li>XML + 注解动态 SQL 预览引擎</li>
+    <li>更新链路全面兼容</li>
+    <li>SQL→Java 反向 ? 占位符识别缺陷修复</li>
+</ul>
+<h2>v2026.8.14</h2>
+<ul>
+    <li>官方 API 全覆盖 + 批量参数增强</li>
+    <li>SQL→Java 反向转换增强 + 方言全兼容</li>
+</ul>
+<h2>v2026.8.13</h2>
+<ul>
+    <li>首发版本：MP SQL 预览弹窗 + Gutter 图标 + 工具窗口</li>
+    <li>基础正向渲染 + 历史参数召回</li>
+</ul>]]></change-notes>
+    <vendor url="https://gitee.com/SongRenShuo">SongRenShuo</vendor>
+  </plugin>
+</plugins>
