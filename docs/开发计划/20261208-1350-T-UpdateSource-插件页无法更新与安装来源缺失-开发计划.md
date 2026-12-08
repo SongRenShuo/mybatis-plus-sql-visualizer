@@ -259,9 +259,10 @@ host 来源：系统属性 `mpvs.update.repo.host`（新增，沙盒验证用）
 |---|---|---|---|---|
 | us-core | `t-us-core`（并入 master `f56b787a1`） | `ab81f2329` / `5330cfbce` | T1 `PluginUpdateSourceSync`（408 行，反射面 `SourceApi` + `ReflectiveSourceApi`）+ T6 兜底 + 单测 19 例 | 定向 19-0-0-0；反向 Rv1（注释 `setPluginUpdateSourceId` 调用）19-1-0-0 恰 1 红，还原 19-0-0-0 |
 | us-repo | `t-us-repo`（并入 master `dee3309b9`） | `1a2149112` | B：`update/plugins.xml` + `dev-support/repo/{gen,validate}-plugins-xml.py` + README | 校验 19/19 通过、退出码 0；本地 HTTP `GET /plugins.xml` / 带 `?build&os&arch` / `GET <release zip>` 全 200；生成幂等（sha256 两次一致）；14 个改坏点全恰红 |
-| us-wiring | `t-us-wiring` | 待回填 | T2 接线 + T3 可达性预检 + T4 关于页来源行与修复按钮 | 待回填 |
+| us-wiring | `t-us-wiring`（并入 master `bec6315f8`） | `5ebdfb2cb` / `afeb785b4` | T2 两条安装收尾接线（`syncHook` seam）+ T3 `UpdateSourceHosts`（HEAD 预检、3s、按 host 缓存）+ T4 关于页来源行与「修复来源」+ 中英双份 5 个 key + 测试 | 定向 109-0-0-0（含 `UpdateSectionTest` 44、`UpdateSourceHostsTest` 8、`InstallSourceSyncWiringTest` 8、`SettingsPanelSearchableGuardTest` 4、`PluginSettingsPanelBindingTest` 17、`BundleParityGuardTest` 5、`SettingsRealityGuardTest` 4）；反向 Rv（摘掉成功分支 `syncUpdateSource()`）8-1-0-0 恰 1 红 → 还原 8-0-0-0 |
 
 **合并后 master 复验**：`./gradlew compileKotlin compileTestKotlin test --tests "…PluginUpdateSourceSyncTest"` → BUILD SUCCESSFUL（2m34s）。
+**三支合流后 master 定向复验**：`compileKotlin compileTestKotlin` + `UpdateSectionTest` / `UpdateSourceHostsTest` / `PluginUpdateSourceSyncTest` / `SettingsPanelSearchableGuardTest` → BUILD SUCCESSFUL（1m6s），测试结果 XML 汇总 **75 tests / 0 skipped / 0 failures / 0 errors**；`BundleParityGuardTest` 5-0-0-0 同批通过（该用例不产 XML 统计行）。
 **本机 E2E**：`python dev-support/repo/validate-plugins-xml.py --no-http` → 通过 15 / 失败 0（HTTP 段按参数跳过，已在车道报告里另行取证）。
 **格式修正**：`plugins.xml` 的登记 URL 是**文件本身**（`…/update/plugins.xml`），平台不补路径（§2.6）。
 
