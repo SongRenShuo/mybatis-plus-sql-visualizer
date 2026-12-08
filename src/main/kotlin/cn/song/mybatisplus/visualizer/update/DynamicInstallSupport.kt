@@ -190,7 +190,35 @@ object DynamicInstallSupport {
             return null
         }
         if (!copies.hasDuplicates && !copies.formalMissingButOthersPresent) return null
-        return PluginUpdateRunner.InstallResult.BlockedByCopies(copies.others.map { it.dir.toString() })
+
+        // T-MultiCopy T4（自动隔离）：用户点「安装」即已授权改动插件目录，而副本只是**移出**
+        // （不删除，落 `<config>/mpvs-quarantine/<stamp>`，可手动移回）——所以能移就直接移完放行，
+        // 不让用户为一件必然要做的事多点一次「隔离并重试」；只有移不动（jar 被占用 / 权限不足）
+        // 才退回手动态，把清单交给 UI。
+        val dirs = copies.others.map { it.dir.toString() }
+        val quarantined = try {
+            copiesQuarantiner(copies.others, pluginsDir)
+        } catch (e: Exception) {
+            LOG.warn(
+                "auto-quarantine of ${copies.others.size} duplicate plugin copies failed " +
+                    "(${e.javaClass.simpleName}: ${e.message}) — fall back to manual retry",
+                e,
+            )
+            return PluginUpdateRunner.InstallResult.BlockedByCopies(dirs)
+        }
+        LOG.info(
+            "auto-quarantined ${copies.others.size} duplicate plugin copies -> $quarantined — install continues",
+        )
+        dirs.forEach { LOG.info("auto-quarantined duplicate copy: $it") }
+        return null
+    }
+
+    /**
+     * 自动隔离动作（T4）。默认走 [PluginCopies.quarantine]（移到 `<config>/mpvs-quarantine/<stamp>`）；
+     * 单测注入假实现，避免用例往真实配置目录写盘。
+     */
+    internal var copiesQuarantiner: (List<PluginCopy>, Path) -> Path = { others, pluginsDir ->
+        PluginCopies.quarantine(others, pluginsDir)
     }
 
     /**

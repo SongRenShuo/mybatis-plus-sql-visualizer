@@ -1,12 +1,15 @@
 package cn.song.mybatisplus.visualizer.update
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -23,9 +26,14 @@ import java.util.zip.ZipOutputStream
  * 现场造法照真机（计划 §2.3/§十）：`plugins/` 下除正式目录外还有携带同一 `<id>` 的 `.backup-*`
  * 目录，263 平台扫目录时**没有点号过滤**，于是这些副本照样被加载——它们必须在安装被放行前先被拦下。
  *
+ * T4 之后门的行为分两段：命中副本先**自动隔离**（[DynamicInstallSupport.copiesQuarantiner]），
+ * 移得动就放行让安装继续（不再要求用户点「隔离并重试」），移不动才返回 `BlockedByCopies`。
+ * 用例里默认把接缝换成「抛异常」＝模拟副本被占用，所以「应拦」用例断言的正是**回退路径**；
+ * [autoQuarantinesThenAllowsInstall] 用假接缝断言自动路径。
+ *
  * 反向验证纪律（计划 §六 Rv2 口径）：把 [DynamicInstallSupport.copiesGate] 改成恒返回 null 后，
- * [blocksFormalPlusTwoDotCopies] / [blocksDotCopiesWithoutFormalDir] 两条「应拦」用例会红——
- * 这正是「门被摘掉」应有的读数（其余用例断言的是「不拦」，不受影响）。
+ * [blocksFormalPlusTwoDotCopies] / [blocksDotCopiesWithoutFormalDir] 两条「应拦」用例会红；
+ * 把自动隔离那段删掉（直接返回 BlockedByCopies）后，[autoQuarantinesThenAllowsInstall] 会红。
  */
 class PluginCopiesGateTest {
 
@@ -33,6 +41,22 @@ class PluginCopiesGateTest {
     val tmp = TemporaryFolder()
 
     private val ourId = UpdateSource.PLUGIN_ID
+
+    /** 用例跑完把接缝还原成生产实现，免得污染同 JVM 的其他用例。 */
+    private lateinit var productionQuarantiner: (List<PluginCopy>, Path) -> Path
+
+    @Before
+    fun stubQuarantineAsLocked() {
+        productionQuarantiner = DynamicInstallSupport.copiesQuarantiner
+        // 默认模拟「副本被占用、移不动」：这样既不会让用例往真实配置目录写盘，
+        // 也让所有「应拦」用例稳定走回退路径。
+        DynamicInstallSupport.copiesQuarantiner = { _, _ -> throw IOException("用例内不移动目录") }
+    }
+
+    @After
+    fun restoreQuarantiner() {
+        DynamicInstallSupport.copiesQuarantiner = productionQuarantiner
+    }
 
     /** 每个用例独立的临时插件根。 */
     private val pluginsRoot: Path
@@ -160,5 +184,58 @@ class PluginCopiesGateTest {
 
         assertTrue("插件根不存在时不得抛出: $blocked", blocked.isSuccess)
         assertNull(blocked.getOrNull())
+    }
+
+    // ------------------------------------------------------------------
+    // ⑥ T4 自动隔离：移得动就直接放行，不让用户再点一次「隔离并重试」
+    // ------------------------------------------------------------------
+
+    @Test
+    fun autoQuarantinesThenAllowsInstall() {
+        val plugins = pluginsRoot
+        pluginDir(plugins, UpdateSource.INSTALL_DIR_NAME, "2026.12.7-beta.1")
+        val backup = pluginDir(plugins, ".backup-mybatis-beta1-20261208", "2026.12.7-beta.1")
+
+        val moved = mutableListOf<String>()
+        DynamicInstallSupport.copiesQuarantiner = { others, _ ->
+            moved += others.map { it.dir.toString() }
+            tmp.root.toPath().resolve("quarantine/20261208-171139")
+        }
+
+        val blocked = DynamicInstallSupport.copiesGate(plugins)
+
+        assertNull("自动隔离成功就该直接放行安装，不该再拦", blocked)
+        assertEquals("自动隔离必须把副本清单整份交给隔离动作，不得漏项", listOf(backup.toString()), moved)
+    }
+
+    /** 只有副本、正式目录缺失时同样自动隔离后放行（否则重启只会把副本装回来）。 */
+    @Test
+    fun autoQuarantinesWhenFormalDirMissing() {
+        val plugins = pluginsRoot
+        val copy = pluginDir(plugins, ".backup-mybatis-beta2-20261205", "2026.12.5-beta.2")
+
+        val moved = mutableListOf<String>()
+        DynamicInstallSupport.copiesQuarantiner = { others, _ ->
+            moved += others.map { it.dir.toString() }
+            tmp.root.toPath().resolve("quarantine/20261208-171200")
+        }
+
+        assertNull(DynamicInstallSupport.copiesGate(plugins))
+        assertEquals(listOf(copy.toString()), moved)
+    }
+
+    /** 单份正式安装不该触发隔离动作（别为正常现场白建隔离目录）。 */
+    @Test
+    fun normalInstallNeverCallsQuarantiner() {
+        pluginDir(pluginsRoot, UpdateSource.INSTALL_DIR_NAME, "2026.12.7-beta.1")
+
+        var called = false
+        DynamicInstallSupport.copiesQuarantiner = { _, _ ->
+            called = true
+            tmp.root.toPath()
+        }
+
+        assertNull(DynamicInstallSupport.copiesGate(pluginsRoot))
+        assertTrue("正常现场不该调用隔离动作", !called)
     }
 }
