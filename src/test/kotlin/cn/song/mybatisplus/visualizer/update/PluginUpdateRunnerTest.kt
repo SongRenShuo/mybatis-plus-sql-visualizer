@@ -240,6 +240,23 @@ class PluginUpdateRunnerTest {
         assertTrue((result as PluginUpdateRunner.InstallResult.Failed).message.contains("connection reset"))
     }
 
+    // ---------- T-MultiCopy T2：多副本前置门的「拦下」结果必须原样透传 ----------
+
+    @Test
+    fun downloadAndInstallBlockedByCopiesPassesThrough() {
+        val dirs = listOf("/a", "/b")
+        val result = PluginUpdateRunner.downloadAndInstall(manifest, null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { PluginUpdateRunner.InstallResult.BlockedByCopies(dirs) },
+        )
+        // 透传，不降级成 Failed / InstalledRestartRequired——「拦下」与「装完了」是两回事，
+        // 编排层不得替安装层改判（否则启动通知会说「重启生效」，正是 R3 的假象）
+        assertEquals(
+            PluginUpdateRunner.InstallResult.BlockedByCopies(dirs),
+            result,
+        )
+    }
+
     // ---------------- isValidZip ----------------
 
     @Test
