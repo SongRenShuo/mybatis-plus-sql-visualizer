@@ -1,0 +1,94 @@
+package cn.song.mybatisplus.visualizer.ui.gutter
+
+import cn.song.mybatisplus.visualizer.config.PluginSettings
+import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.codeInsight.daemon.LineMarkerProvider
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import org.junit.Assert.assertEquals
+
+/**
+ * 复现用户报障（2026-12-08）：内部封装的 `execute("deleteTasks", …)` 被 JDBC 模板通道误认领。
+ *
+ * 现场（用户截图）：
+ * ```
+ * JSONObject update = process(model, history, complete);
+ * if (!removed.isEmpty()) {
+ *     execute("deleteTasks", identity(model, …));
+ * }
+ * execute("pushProcess", update);
+ * ```
+ * `execute` 是类内部封装的命令派发方法，**没有 SQL**；首参 `"deleteTasks"` 只是命令名。
+ * 修复前：两行 `execute` 各出 1 枚 SQL 预览图标（JDBC 通道只查方法名 ∈ 白名单 + 存在字符串实参，
+ * 完全不看字符串内容）。
+ */
+class JdbcTemplateNonSqlLiteralGateTest : BasePlatformTestCase() {
+
+    private val jdbc = JdbcTemplateSqlGutterLineMarkerProvider()
+
+    override fun setUp() {
+        super.setUp()
+        PluginSettings.getInstance().state.showGutterIcon = true
+        PluginSettings.getInstance().state.jdbcSqlPreviewEnabled = true
+        PluginSettings.getInstance().state.gutterGroupJdbc = true
+    }
+
+    private fun fastMarkers(provider: LineMarkerProvider, file: PsiFile): List<LineMarkerInfo<*>> =
+        PsiTreeUtil.collectElements(file) { it.firstChild == null }
+            .mapNotNull { provider.getLineMarkerInfo(it) }
+
+    private fun addDispatcher(): PsiFile = myFixture.addFileToProject(
+        "com/demo/WorkflowCommandDispatcher.java",
+        """
+        package com.demo;
+        import java.util.List;
+        import java.util.Map;
+        public class WorkflowCommandDispatcher {
+            public Object handle(Map<String, Object> model, List<String> history, boolean complete, List<Object> removed) {
+                Object update = process(model, history, complete);
+                if (!removed.isEmpty()) {
+                    execute("deleteTasks", identity(model));
+                }
+                execute("pushProcess", update);
+                return update;
+            }
+            private Object process(Object... args) { return null; }
+            private Object identity(Object o) { return o; }
+            private Object execute(Object... args) { return null; }
+        }
+        """.trimIndent(),
+    )
+
+    fun test内部封装execute_命令名字符串_零图标() {
+        val file = addDispatcher()
+        val markers = fastMarkers(jdbc, file)
+        assertEquals(
+            "内部封装的 execute 命令派发（首参是命令名而非 SQL）必须零图标：实际 " +
+                markers.map { (it.element as PsiElement).text },
+            0,
+            markers.size,
+        )
+    }
+
+    fun testSQL字面量_仍然出图标() {
+        val file = myFixture.addFileToProject(
+            "com/demo/PlainJdbcRepo2.java",
+            """
+            package com.demo;
+            public class PlainJdbcRepo2 {
+                private Object jdbcTemplate;
+                public Object del() { return jdbcTemplate.execute("DELETE FROM T_USER WHERE ID = ?"); }
+                public Object lst() { return jdbcTemplate.queryForList("SELECT ID FROM T_USER"); }
+            }
+            """.trimIndent(),
+        )
+        val markers = fastMarkers(jdbc, file)
+        assertEquals(
+            "SQL 字面量调用必须保留图标：实际 " + markers.map { (it.element as PsiElement).text },
+            2,
+            markers.size,
+        )
+    }
+}
