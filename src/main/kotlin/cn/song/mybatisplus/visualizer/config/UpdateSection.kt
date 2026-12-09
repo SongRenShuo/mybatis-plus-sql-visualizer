@@ -838,8 +838,18 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             ""
         }
         sourceLabel.text = sourceTextOf(host) + unsupportedSuffix
+        // T-ChannelBridge T5（评审定稿）：提示按**当前态**给，一段话讲三种态会让用户读 80% 无关内容；
+        // 「市场被排除」这个后果只在自定义态成立，写在别的态就是噪音（工具提示同理，别让悬停也念错）。
         sourceLabel.toolTipText = MpSqlVisualizerBundle.message(
-            if (unsupported) "settings.update.source.unsupported.tip" else "settings.update.source.tip",
+            if (unsupported) {
+                "settings.update.source.unsupported.tip"
+            } else {
+                when (sourceKindOf(host)) {
+                    SourceKind.MARKETPLACE -> "settings.update.source.tip.marketplace"
+                    SourceKind.CUSTOM -> "settings.update.source.tip.custom"
+                    SourceKind.MISSING -> "settings.update.source.tip.missing"
+                }
+            },
         )
         fixSourceButton.isVisible = host == null
         fixSourceButton.isEnabled = host == null

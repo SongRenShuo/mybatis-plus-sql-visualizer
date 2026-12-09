@@ -634,6 +634,32 @@ class UpdateSectionTest : BasePlatformTestCase() {
         )
     }
 
+    /**
+     * 来源行**工具提示**也必须按态给（T5 定稿口径）：一段话讲三种态，会让用户读 80% 与自己无关的
+     * 内容；而「市场正式版被排除」这个后果**只在自定义态成立**，写在别的态就是噪音。
+     *
+     * 反向验证读数：把 `renderUpdateSource` 里的 toolTipText 改成恒用
+     * `settings.update.source.tip.marketplace` → 本用例**恰 1 条**转红；还原后复绿。
+     */
+    fun testSourceRowTooltipFollowsState() {
+        val cases = listOf(
+            "Marketplace" to (PluginUpdateSourceSync.MARKETPLACE_HOST to "settings.update.source.tip.marketplace"),
+            "自定义仓库" to (UpdateSourceHosts.REPO_URL to "settings.update.source.tip.custom"),
+            "未登记" to (null to "settings.update.source.tip.missing"),
+        )
+        for ((label, pair) in cases) {
+            val host = pair.first
+            val key = pair.second
+            section.currentSourceHost = { host }
+            section.refreshUpdateSource()
+            assertEquals(
+                "$label 态的工具提示必须是 $key",
+                MpSqlVisualizerBundle.message(key),
+                section.sourceLabel.toolTipText,
+            )
+        }
+    }
+
     fun testSourceRowShowsRegisteredHost() {
         section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
         section.refreshUpdateSource()
