@@ -8,6 +8,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,7 +20,7 @@ import org.junit.Assert.assertTrue
  * Light 环境不可用（M27 实证：Light 跨文件 resolve/FileBasedIndex 不可用），故用
  * [HeavyPlatformTestCase]（磁盘项目 + 索引；文件经 createTestProjectStructure 落磁盘）。
  */
-class EntityClassFinderHeavyTest : HeavyPlatformTestCase() {
+class EntityClassFinderHeavyTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 根下创建 Java 源文件（磁盘 + 索引），返回 PsiClass。 */
     private fun addClassFile(name: String, content: String): PsiClass {

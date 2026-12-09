@@ -9,6 +9,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -21,7 +22,7 @@ import org.junit.Assert.assertNotNull
  *
  * Light 沙盒跨文件 resolve 不可用（子类 extends 父类解析不到），故走 Heavy（磁盘 + 索引）。
  */
-class EntityResolverInheritanceCacheHeavyTest : HeavyPlatformTestCase() {
+class EntityResolverInheritanceCacheHeavyTest : SandboxHeavyPlatformTestCase() {
 
     /**
      * 项目源根（**只创建一次**）：`createTestProjectStructure()` 每次调用会新建结构，

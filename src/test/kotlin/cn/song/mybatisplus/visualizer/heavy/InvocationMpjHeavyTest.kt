@@ -7,6 +7,7 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertTrue
 
@@ -16,7 +17,7 @@ import org.junit.Assert.assertTrue
  * Heavy 环境（磁盘项目 + 索引）；Light 环境跨文件 resolve 不可用（M27 实证）。
  * （invocationHasMpj 的按名索引检索路径 = getClassesByName + hasMpjInterface，真机行为一致。）
  */
-class InvocationMpjHeavyTest : HeavyPlatformTestCase() {
+class InvocationMpjHeavyTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 下按包路径创建 Java 源文件（磁盘 + 索引；路径与包声明匹配——
      * 同包引用按包目录解析，路径不符会解析失败实证），返回 PsiClass。 */
