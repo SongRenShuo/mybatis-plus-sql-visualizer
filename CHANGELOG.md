@@ -4,116 +4,42 @@
 
 ## [Unreleased]
 
-> 用户可感增量 7 项（首次捕获成功的一次性轻提示；只有降级横幅时也能复制；「显示执行控制台」未绑定数据源时不再静默；自研 JPA Map 后缀算子预览；插件页「无法更新插件」黄字装完即消；设置页「更新来源」行与一键修复；插件多副本现场给出清单与一键隔离重试）；另有工程侧改动（用户不可见）。逐条根因见 `docs/开发计划/20261203-1332-竞品对比第四十八轮落地-开发计划.md`（D317）、`docs/开发计划/20261206-1238-T-GradleRetryScopedRerun-失败类重跑在热态下零匹配-开发计划.md`、`docs/开发计划/20261208-1350-T-UpdateSource-插件页无法更新与安装来源缺失-开发计划.md` 与 `docs/开发计划/20261208-1325-T-MultiCopy-热更新退化必须重启与插件卸载不掉-开发计划.md`。
+## [2026.12.9] - 2026-12-09
 
-### Added
-
-- **首次捕获成功的一次性轻提示（D317）**：新装后第一次抓到 SQL 时弹一条「SQL 捕获已生效」气球，带「遇到问题？」动作直达反馈入口；每安装只弹一次，已手动开过捕捉的老用户不弹。
-- **自研 JPA Map 后缀算子预览（T-MSW）**：`findAllByParams(Map)` 等按 `name_like`/`id_eq` 生成 SELECT/UPDATE/DELETE，支持 eq/like/in/between 等；未知后缀只提示不猜。
-- **设置页「更新来源」行与一键修复（T-UpdateSource T4，`5ebdfb2cb`）**：显示平台登记的来源，未登记时一键补写并就地刷新。
-
-### Changed
-
-- **方言变体（`databaseId`）按锚点渲染（A5）**：预览按 `id+databaseId` 定位语句；方法行入口改为 0/1/多 分发（`7d80fc0f9`）。
-- **只有降级横幅时也能复制（D321，`101673388`）**：屏幕仅有横幅、无警示槽/诊断建议时，复制按钮由隐藏改为可见、文案「复制错误信息」，复制横幅原文；`${}` 直替提示仍不算错误。
-- **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。
-- **agent 参数串跨侧守卫（T-AgentProtoGuard B1）**：写侧下发键须读侧全认得、无幽灵键，改名必红并点名；`port` 缺失时 agent 不再静默放弃（`4470d6fa5`、`1a5c1ff4e`）。
-
-### Fixed
-
-- **Oracle 分页横幅在 5.x 形态下永不出现（T-RownumWarn）**：判据只认 `LIMIT|OFFSET|FETCH`，而 5.x 的 `WHERE ROWNUM <= ?` 包装恰好不含这三词；现纳入 `ROWNUM` 触发，文案不变。
-- **「显示执行控制台」点了没反应（T-ConsoleHintUx）**：未绑定数据源时准备链确实跑了却挂不上控制台、界面零提示；现由该入口给一次轻提示「未绑定数据源，请先在控制台执行一次查询」。
-- **插件页「无法更新插件」黄字装完即消（T-UpdateSource T2，`5ebdfb2cb`）**：动态热替换与重启脚本两条安装收尾都补写平台来源记账，不再等平台自愈。
-- **同 id 多副本致「免重启」退化为「必须重启」（T-MultiCopy T1–T3，`41c609f82`/`3901fd47e`）**：安装前体检 `plugins` 目录（含点号备份目录，按描述符 `<id>` 认），命中多副本时不再静默回退重启，而是列出副本并给「隔离并重试」；隔离移到 `mpvs-quarantine/` 不删数据。
-- **命令派发被当成 SQL 出图标（T-JdbcNonSqlLiteral，`68d4c6e68`）**：`execute("deleteTasks", payload)` 这类命令名在调用行与方法定义行都不再出图标，点开也不再渲染伪 SQL。
-
-## [2026.12.8-beta.2] - 2026-12-08
-
-> 范围＝`2026.12.7-beta.1`（`93f2b2fb7`）之后到本版发行提交的 3 笔产品提交，用户可感增量 3 项（副本体检描述符上限、命中副本后自动移出、重启提示附带原因）；`724b08bcd` 只抬版本号、`0e992f32e` 与 `3ab3849b5` 为计划册回填，均用户不可见。逐条根因与真机读数见 `docs/开发计划/20261208-1325-T-MultiCopy-热更新退化必须重启与插件卸载不掉-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **副本体检漏认描述符，多副本门真机失效（T-MultiCopy T1，`b647dcd0a`）**：读取上限原设 64KB，而本插件 `plugin.xml` 实测 114,676 字节，读取回 null，同 id 副本全认不出。上限改用安装包校验的 1MiB 常量。
-
-### Changed
-
-- **命中同 id 副本自动移出，不再要用户手点「隔离并重试」（T-MultiCopy T4，`eda106376`）**：检出副本就把多出来的目录移到 `mpvs-quarantine/`（保留不删）后继续安装；移不动才回退副本表，文案改为「自动移出失败」。
-
-### 优化
-
-- **「重启后生效」说清为什么还要重启（T-MultiCopy T4，`564fa12f9`）**：启动时就存在的副本被平台登记进内存，隔离只动磁盘文件，这一场会话仍需重启一次；更新页状态行附上本次隔离份数。
-
-## [2026.12.7-beta.1] - 2026-12-07
-
-> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含五轮内测 `2026.12.5-beta.1` ~ `beta.5` 全部内容（五段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 7 项（Kotlin 预览入口的两次点击修复合为一条）。agent 捕获端口顺延为 `beta.5` 之后新增，五个内测包均不含。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，五轮内测逐条细目见 `docs/发行说明/` 五篇内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含两轮内测 `2026.12.7-beta.1`（`93f2b2fb7`）与 `2026.12.8-beta.2`（`c5b5f2770`）以及 beta.2 之后压在 `[Unreleased]` 的 7 项改动（两轮内测段与 `[Unreleased]` 由本节取代，内测发行版保留共存）。按最终能力面合并为 20 项（CI 失败类重跑在 beta.1 与 Unreleased 各记一次合为一条；T-MultiCopy 四笔按 W8 上限拆为三条，逐条根因见 T-MultiCopy 计划册）。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，两轮内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
 
 ### Added
 
 - **Kotlin 工程补上自定义 DAO HQL 的预览入口（T-DemoPreviewAnchorGuard D3，`0cbfaabd5`）**：`.kt` 调用行新增预览图标，走与 Java 侧同一渲染管道，Java 认领判定不变。
 - **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名换成完整类名，写全名即不再受模块依赖准入限制。`4b35d7a78` `e4532f13f` `88f8b0499`
+- **首次捕获成功的一次性轻提示（D317）**：新装后第一次抓到 SQL 时弹一条「SQL 捕获已生效」气球，带「遇到问题？」动作直达反馈入口；每安装只弹一次，已手动开过捕捉的老用户不弹。
+- **自研 JPA Map 后缀算子预览（T-MSW）**：`findAllByParams(Map)` 等按 `name_like`/`id_eq` 生成 SELECT/UPDATE/DELETE，支持 eq/like/in/between 等；未知后缀只提示不猜。
+- **设置页「更新来源」行与一键修复（T-UpdateSource T4，`5ebdfb2cb`）**：显示平台登记的来源，未登记时一键补写并就地刷新。
+
+### Fixed
+
+- **插件页「无法更新插件」黄字装完即消（T-UpdateSource T2，`5ebdfb2cb`）**：动态热替换与重启脚本两条安装收尾都补写平台来源记账，不再等平台自愈。
+- **同 id 多副本致「免重启」退化为「必须重启」（T-MultiCopy T1–T3）**：安装前按描述符 `<id>` 体检 `plugins` 目录（含备份目录），命中副本即列清单并给「隔离并重试」，移到隔离目录不删。`41c609f82` `3901fd47e`
+- **副本体检漏认描述符致多副本门真机失效（T-MultiCopy T1，`b647dcd0a`）**：读取上限原设 64KB，而本插件 `plugin.xml` 实测 114,676 字节，读取回 null，同 id 副本全认不出；上限改用安装包校验的 1MiB 常量。
+- **命中同 id 副本自动移出并说清重启原因（T-MultiCopy T4，`eda106376`/`564fa12f9`）**：检出副本即移到 `mpvs-quarantine/`（保留不删）后续装，移不动才回退手点；更新页附隔离份数与重启原因。
+- **命令派发被当成 SQL 出图标（T-JdbcNonSqlLiteral，`68d4c6e68`）**：`execute("deleteTasks", payload)` 这类命令名在调用行与方法定义行都不再出图标，点开也不再渲染伪 SQL。
+- **Oracle 分页横幅在 5.x 形态下永不出现（T-RownumWarn）**：判据只认 `LIMIT|OFFSET|FETCH`，而 5.x 的 `WHERE ROWNUM <= ?` 包装恰好不含这三词；现纳入 `ROWNUM` 触发，文案不变。
+- **「显示执行控制台」点了没反应（T-ConsoleHintUx）**：未绑定数据源时准备链确实跑了却挂不上控制台、界面零提示；现由该入口给一次轻提示「未绑定数据源，请先在控制台执行一次查询」。
+- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断。`cdccd5167` `4834e52fb`
+- **Kotlin 自定义 DAO HQL 预览入口三处真机缺陷（T-KotlinGutterLocateMisuse）**：图标不显示、光标入口只认 Java、点击取不到 HQL。`d466c718d` `3a7adf04e` `75d7b699f` `5691f26a4`
 
 ### Changed
 
 - **W3 零候选拓宽准入收紧**：候选须与宿主模块有任一向依赖，无关模块的同名实体不再被采用；判死时仍列出候选并挂一键改写动作，不静默降级。`4b35d7a78` `e4532f13f`
 - **捕获端口在 10 端口窗口内顺延（T-PortWindow）**：默认端口被占时 agent 不再放弃监听，自动顺延到窗口内空闲端口并打日志说明；整窗被占才报错。`2a5963346`
+- **方言变体（`databaseId`）按锚点渲染（A5，`7d80fc0f9`）**：预览按 `id+databaseId` 定位语句；方法行入口改为 0/1/多 分发。
+- **只有降级横幅时也能复制（D321，`101673388`）**：屏幕仅有横幅、无警示槽/诊断建议时，复制按钮由隐藏改为可见、文案「复制错误信息」，复制横幅原文；`${}` 直替提示仍不算错误。
+
+### 优化
+
 - **CI 失败类重跑在热态下零匹配（T-GradleRetryScopedRerun）**：重跑前先备份首轮结果再清空结果目录回到冷态，安全网恢复生效。`31ba9044b` `4f77ddf9a`
+- **agent 参数串跨侧守卫（T-AgentProtoGuard B1）**：写侧下发键须读侧全认得、无幽灵键，改名必红并点名；`port` 缺失时 agent 不再静默放弃（`4470d6fa5`、`1a5c1ff4e`）。
 
-### Fixed
-
-- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断。`cdccd5167` `4834e52fb`
-- **Kotlin 自定义 DAO HQL 预览入口三处真机缺陷（T-KotlinGutterLocateMisuse）**：图标不显示、光标入口只认 Java、点击取不到 HQL。`d466c718d` `3a7adf04e` `75d7b699f` `5691f26a4`
-
-## [2026.12.5-beta.5] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.4` 之后到本版发行提交的 4 笔改动（1 笔真根因修复 + 实体歧义一键改 FQN + 拓宽准入收紧 + FQN 精确命中放行）。**beta.4 的内测说明把根因写成「navigate 形态没归一」，实际根因是 handler 内 `locate`/`locateCall` 入参语义误用——本条在本版更正。** 条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Added
-
-- **实体名歧义一键改用完整类名（T-EntityNameAmbiguityQuickFix）**：歧义通知按候选挂动作，点击把 HQL 里的实体名替换成 FQN，再预览即出真表名。
-
-### Changed
-
-- **W3 零候选拓宽准入收紧**：候选须与宿主模块存在任一向依赖关系，无关模块的同名实体不再被列为候选。
-
-### Fixed
-
-- **Kotlin DAO HQL 预览图标点击弹「未找到 SQL 源」（T-KotlinGutterLocateMisuse）**：navigate 误用只吃 leaf 的 `locate` 取 `KtCallExpression` 信息恒为 null；改走 `locateCall`。
-
-## [2026.12.5-beta.4] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.3` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 预览图标点击无反应）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1455-T-KotlinGutterIconClick-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 自定义 DAO HQL 预览图标点击无反应（T-KotlinGutterIconClick）**：点击锚点形态与 hover 不同致静默返回；navigate 归一四种形态，复用既有判据出预览。
-
-## [2026.12.5-beta.3] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.2` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 光标/右键预览自定义 DAO HQL 不再报未找到）；开发计划、教训账本、经验总结与定向测试用户不可见。逐条根因见 `docs/开发计划/20261205-1330-T-KotlinDaoHqlShortcut-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 文件光标预览自定义 DAO HQL 报未找到（T-KotlinDaoHqlShortcut）**：beta.2 只修好 gutter 图标，光标/右键仍走 Java 定位器；现补纯文本兜底，`.kt` 调用行与 HQL 字符串上按快捷键均可出预览。
-
-## [2026.12.5-beta.2] - 2026-12-05
-
-> 范围＝`2026.12.5-beta.1` 之后到本版发行提交的 1 笔产品修复。用户可感增量 1 项（Kotlin 自定义 DAO HQL 预览图标真机不显示）；开发计划、教训账本、经验总结与门禁加固用户不可见。逐条根因见 `docs/开发计划/20261205-1235-T-KotlinLineMarkerLanguageId-...-开发计划.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Fixed
-
-- **Kotlin 自定义 DAO HQL 预览图标在真机不显示（T-KotlinLineMarkerId）**：可选描述文件的语言 ID 写成大写 `Kotlin`，平台只认小写 `kotlin`，`.kt` 预览 provider 从未被调用；已改为小写并加固注册门禁。
-
-## [2026.12.5-beta.1] - 2026-12-05
-
-> 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的 23 笔提交。用户可感增量 2 项（新增 1 / 修复 1），其余为计划册、验收护栏、门禁脚本、发行回填与工程环境类提交，用户不可见。逐条根因见各自开发计划册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
-
-### Added
-
-- **Kotlin 工程补上自定义 DAO HQL 的预览入口（T-DemoPreviewAnchorGuard D3）**：`.kt` 调用行新增预览图标，走与 Java 侧同一渲染管道，Java 认领判定不变。
-
-### Fixed
-
-- **多行警示横幅改为条数前置 + 首条摘要 + 分行悬停全文（T-PreviewWarnBannerSummary）**：原先计数拼在首条尾部，首条过长就看不到；现在共 N 条在首，首条超 60 字截断，tooltip 逐条不裁。
 
 ## [2026.12.3] - 2026-12-03
 
