@@ -1046,3 +1046,85 @@ HighGo 口令直写、OceanBase 业务用户补建、TiDB/MSSQL/Oracle 的内部
 逐实例给了步骤与本文对应章节号。`docker compose config --quiet` 是语法门禁；`--dry-run up -d` 可看计划
 （dry-run 的 `Creating/Created` 只是计划文本，实测不落盘真正资源）。
 
+## 11. 复用经验：Alma Relay 自建中继（2026-12-07/08 实战）
+
+完整模板与逐命令作业手册在个人 skill `~/.config/alma/skills/alma-relay-deploy/SKILL.md`；
+本节只沉淀与环境部署通用作业法相关的可复用结论，不复制凭据与机器专属全文。
+
+### 11.1 仍是「勘察 → 计划 → 确认 → 执行」
+
+中继部署同样先只读查 `docker ps`、`ss -tlnp`、compose labels、nginx include 目录、CF 记录/权限，
+把方案写进工作区根目录计划文件（如 `ALMA_RELAY_DEPLOY_PLAN.md`），用户确认后才动服务器/云控制台。
+本机已有编排习惯照抄：`/opt/<服务>-docker/compose.yml` + `.env`(600)、compose 顶部 `name:`、
+`restart: unless-stopped`、json-file 日志滚动、显式内存 cap。别新造目录层级或手写 `docker run`。
+
+### 11.2 镜像源与服务方文档优先
+
+- 用户给 `https://xuanyuan.cloud/agents.md` 且要求遵守时，先读文档再生成 pull 命令。
+- ghcr 用 `{PREFIX}-ghcr.xuanyuan.run/<原路径>`，docker.io 主专属域 `{PREFIX}.xuanyuan.run/<原路径>`；
+  专属域免 login；pull 失败按错误分类处理，**不默认换官方源**。
+- **按 tag pull 可能在 OCI index 的 attestation manifest（unknown/unknown、`vnd.in-toto`）上报 502**，
+  curl 直取同 URL 往往是 200。解法：取 index 找 amd64 manifest digest，按 digest pull 后
+  `docker tag` 回计划中的 canonical tag；版本仍钉死。
+- MCP SSH 单次调用约 50s 上限，长 pull 用 `ssh_run_bg + ssh_task_status`，别在前台干等。
+
+### 11.3 端口映射不是越多越好
+
+安全组只放 20000–29999 时，所有对外端口压在该段。coturn 曾因 `ports: 24000-24999:24000-24999/udp`
+生成 1600+ 个 `docker-proxy`，宿主 load 飙到 300+，dockerd 重启把现有容器带崩。
+**改成 `network_mode: host` 直绑**，监听端口 20478、UDP 中继 24000–24999，负载立刻回落。
+这是个通用教训：千端口级映射在 Docker Compose 里要先算 docker-proxy 成本。
+
+### 11.4 nginx 反代的三处必改
+
+GMSSH 管理的二进制 nginx，vhost 生效目录是 `/.__gmssh/data/plugin/xz/site/data/nginx/conf/vhost/*.conf`，
+不是 `/opt/gm/nginx/conf/vhost/`；Docker 里的 nginx 容器不碰。
+全局 `proxy.conf` 已有 `proxy_cache cache_one` 与 60s 超时，所以 server 块必须显式：
+`proxy_cache off`、`proxy_buffering off`、`proxy_request_buffering off`、
+`proxy_http_version 1.1`、Upgrade/Connection map、读写超时 3600s、`gzip off`。
+否则 WebSocket/SSE 会被缓冲或断流。
+
+### 11.5 云代理与证书：国内免费 CF 不一定适合长连接
+
+走 CF 免费套餐代理的国内访问实测 TCP 0.203s + TLS 0.443s = 1.46s；灰云直连源站约 0.09s。
+官方建议「别再套一层 CDN」。长期方案：A 记录改 `proxied=false`，CF 只做 DNS；
+Let's Encrypt DNS-01 证书装源站 nginx，客户端 URL 带自定义端口。
+acme.sh 的 dns_cf 需要把 `dnsapi/dns_cf.sh` 一并安装，只装主脚本会报
+`Cannot find DNS API hook for: dns_cf`；后台任务里用 `. envfile` 不是 `source`。
+`--install-cert` + `--install-cronjob` 才能让续期自动部署并 reload。
+
+**DNS 缓存坑**：本机 DNS 114 会缓存旧 CF IP 约 30 分钟，`ipconfig /flushdns` 清不掉上游缓存。
+用管理员权限写 hosts 立刻生效；`nslookup` 仍显示旧 IP 属正常（它不读 hosts）。
+
+### 11.6 STUN 测试报文别写错
+
+自写 Python STUN Binding Request 时，20 字节头是
+`type(2) + length(2) + magic cookie 0x2112A442(4) + transaction id(12)`。
+曾把 4 个零字节放在 transaction id 之后，导致服务器正常也超时，误判「UDP 被防火墙挡了」。
+先用 `turnutils_stunclient` 或正确报文确认，再下防火墙结论。
+
+### 11.7 客户端凭据不进聊天
+
+中继注册密钥、TURN_SECRET、CF token 一律不回显、不写计划/日志。
+需要第二台电脑接入时，只给 URL；要么让用户自己在服务器读 `.env`，
+要么直接写进目标电脑的本地设置（本机 API `PUT /api/settings` 需传完整 settings 对象）。
+换中继地址后手机必须重新扫码配对。
+
+### 11.8 验证读数要成组留
+
+容器内 healthz → nginx:端口 healthz → 公网 healthz → CF 记录回读 → STUN → 客户端日志
+`state connected` → 容器全 Up → load/内存。每组都留数，别只说「部署成功」。
+
+### 11.9 实时画面卡的排查顺序（别一上来怪服务器）
+
+1. 先分场景：对话/出字慢 = relay 路径；实时画面卡 = WebRTC 路径。
+2. 看带宽上限（该机 2 Mbit/s 是硬顶）、CF 代理、nginx 缓冲、客户端版本。
+3. coturn 日志若只有 STUN 探测、无带用户名的 Allocate，说明 ICE 走 host/srflx，TURN 没被选中。
+4. `viewer: picture froze` 来自手机上报的 `viewer_stats.freezes`，桌面端只打印；
+   同时看 `video fps/rtt/capture old` 与 `viewer fps` 才能判断是链路还是端侧。
+5. Windows 无物理显示器 + 多个虚拟显示适配器时，`desktopCapturer.getSources` 可能选到不重绘的虚拟屏；
+   日志缺 displayId/分辨率时要求上游补 `onSource` 参数输出。Linux/X11 上日志可能出现
+   `video source: canvas`，但这不一定代表假画布——用户确认手机看到真实桌面，说明 Linux 路径可能
+   把真实 X11 桌面经 canvas 通道传输；先以手机实际画面为准，别只看日志字面量。
+   本次从 gnome-shell 会话用 `gtk-launch alma` 重启后 freeze 归 0、RTT 降到 11–91ms，问题恢复。
+
