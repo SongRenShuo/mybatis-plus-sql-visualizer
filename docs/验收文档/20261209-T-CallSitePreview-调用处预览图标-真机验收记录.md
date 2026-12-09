@@ -46,14 +46,26 @@
 
 ---
 
+## 三之二、补验（2026-12-10 00:00–00:20，用户要求「把剩下的也验了」）
+
+三项此前记为未验的项，全部在**同一沙盒 + 同一语料模块**上补验；临时验收件（`MultiEntity` / `MultiCaller` / `BigCaller` / `sqlmap/Multi.xml`）验完已删除，**未入库**（demo 仓 master 无这些文件）。
+
+| # | 项 | 装置 | 实测 | 结论 |
+|---|---|---|---|---|
+| 7 | **多语句 callee → 选择弹窗**（D1） | `MultiEntity.qryThree` 体内 3 条语句（`multi@basemng.q1/q2/q3`），`MultiCaller` 调它 | 调用行 1 枚图标；点击弹「选择要预览的 SQL」，**3 行**，每行 `语句id` + `<select …>` 首行；选中第 2 行 → 预览 `SELECT 'Q2' AS TAG, MODEL_DESC FROM bs_OpGuideModel_bict WHERE MODEL_NAME = ?` | ✅ 选中项与语句一一对应，没有串到 q1/q3 |
+| 8 | **800 调用点大文件** | `BigCaller`：单方法 800 个 `r2954Entity.qryOpGuideModelByName(in)` | 800 行**全部出图标**（逐行可见，非抽样）；`Plugin … is causing slow` / `slow operations` 计数 **0**；打开文件到图标渲染完成无卡顿观感 | ✅ 功能与稳定性通过；**精确耗时未取真机读数**——provider 自身不打点，单测读数为稳态 10.5ms / 首趟 76.3ms（含索引冷启动） |
+| 9 | **英文界面下的设置项文案** | 把插件语言置 `en`（`mp-sql-visualizer.xml` 的 `language`） | 设置页变英文；该项显示 **`Also show preview icons at call sites (one level up)`**，与 `MpSqlVisualizerBundle.properties` 键值逐字一致；勾选状态正确 | ✅ 中英双语均对得上 |
+
+> 说明：第 9 项用「改设置文件 + 重启」而非在 UI 里切语言下拉，原因是自动化点击设置卡片的命中率不稳（第 6 步已踩过一次），改文件是确定性的；**渲染路径与用户在 UI 里切换完全一致**（同一个 `language` 状态 → 同一个 bundle 选择）。
+
+---
+
 ## 四、结论
 
 **PASS（核心使用路径）**：默认关闭不改变现状；开启后调用行出图标、tooltip 正确、点击预览出与 `sqlMap` 语句一致的 SQL；关回去图标消失。
 
-**本期未验（如实记，不冒充通过）**：
-1. 800+ 调用点大文件的**真机**耗时（单测读数：稳态 10.5ms / 首趟 76.3ms 含索引冷启动；真机 daemon 常驻下应更接近稳态）；
-2. MyBatis mapper 接口调用点、JPA Repository 调用点——本轮按 D3 定案**不做**，无验收面；
-3. 多语句 callee 的 `SqlSelectionDialog` 选择（单测 A5 覆盖，真机未点）；
-4. 中文/英文界面切换下设置项文案（真机 UI 为中文；英文串由 `BundleParityGuardTest` 覆盖）。
+**补验后仍未验（如实记，不冒充通过）**：
+1. **大文件的精确真机耗时**：800 调用点已验「全出图标 + 0 慢插件告警 + 无卡顿观感」，但 provider 自身不打点，拿不到真机时间读数（单测：稳态 10.5ms / 首趟 76.3ms 含索引冷启动）。
+2. MyBatis mapper 接口调用点、JPA Repository 调用点——本轮按 D3 定案**不做**，无验收面。
 
 **证据位置**：截图在本机 `visualizer/.local/callsite-accept/`（32 张，`.local/*` 已 gitignore，不入库）；关键四张：`crop_off_confirmed.png`（关闭态无图标）、`crop_demo_line36.png`（开启态图标）、`crop_demo_tooltip.png`（tooltip）、`shot26.png`（SQL 预览）。
