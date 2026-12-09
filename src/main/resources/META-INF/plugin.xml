@@ -433,6 +433,13 @@
                            displayType="BALLOON"/>
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.update.StartupUpdateCheck"/>
 
+        <!-- T-ChannelBridge T3：存量「更新来源」记账迁移。**应用级**活动（StartupActivity，非
+             ProjectActivity）——一次应用启动跑一次，不读 autoCheckUpdate 等任何用户开关：
+             迁移要的是「账本写着我们自己写的 Gitee 来源就纠正成 Marketplace」，与用户开不开自动
+             检查、开几个工程都无关；挂在项目级活动上会让关掉自动检查的用户永远卡在 Gitee 来源
+             （收不到市场正式版）。后台线程、一会话一次、失败静默都在 UpdateSourceMigration 内部。 -->
+        <postStartupActivity implementation="cn.song.mybatisplus.visualizer.update.UpdateSourceMigrationActivity"/>
+
         <!-- T-M31.14 日志自动监听：设置「项目启动时自动开始监听」开启时项目打开即挂载控制台监听 -->
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.log.LogStartupCapture"/>
 
