@@ -105,6 +105,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
+import com.intellij.psi.PsiTypeParameter
 import com.intellij.psi.util.PsiTreeUtil
 
 /**
@@ -1157,17 +1158,35 @@ class SqlPreviewService(internal val project: Project) {
         // 1. 定位：方法名门控 + 实参 Map 字面量后缀门控全在 locator 内（非 Map 参数锚点 → null）
         val model = MapParamsQueryLocator.locate(anchor) ?: return null
         // 2. 实体类 → TableInfo（@Table/@Column；解析不到不猜——顶层没有实体就无从出 SQL）
-        val table = model.entityClass?.let { JpaEntityResolver().resolve(it) }
+        //
+        // 泛型类型变量（`T`）不是实体：`JpaEntityResolver` 对任何 PsiClass 都会按类名兜底推表名，
+        // 实测「泛型基类 + 子类调用点」得到 `entityClass = PsiTypeParameter(T)` → `tableName = t`
+        // → 渲染出 `SELECT … FROM t WHERE username LIKE ?` 这种**错表 SQL**（比静默 null 更坏：
+        // 用户会以为预览正确）。故类型变量与「取不到实体」同档处理，走 refusal 归因。
+        val concreteEntity = model.entityClass?.takeUnless { it is PsiTypeParameter }
+        val table = concreteEntity?.let { JpaEntityResolver().resolve(it) }
         // 3. 方言决策与来源证据（与 previewCriteriaQuery 同口径：锚点所在 Java 文件）
         val decision = jpaSourceDecision(anchor)
         val dialect = dialectOf(decision)
         if (table == null) {
-            // 有转换模型但实体解析不出：只有「模型自己就宣告不可还原」时才给可见归因，
-            // 否则维持「非本锚点」语义（返回 null，交回既有链）。
-            return if (model.unresolved) {
-                mapParamsRefusal(listOfNotNull(model.unresolvedReason), null, dialect, decision)
-            } else {
-                null
+            // 实体解析不出时的三档归因（T-JpaGenericCoreMapParams T5）：
+            //  1) 模型自己宣告不可还原 → 原有 refusal；
+            //  2) 模型认为可还原、但没有**具体实体**（`entityClass == null`，或只剩泛型类型变量
+            //     `T`——典型是泛型基类的 `T` 未在子类实参上绑定）→ 可见 refusal。原先这一档静默
+            //     `return null`，用户看到 gutter 图标、点开却没有任何提示（PR #2「没有完整复现」
+            //     的体感来源之一）；
+            //  3) 实体 PSI 在、只是 @Table/@Column 映射解析不出 → 仍返回 null 交回既有链
+            //     （「非本锚点」语义不变，不抢其它转换链的锚点）。
+            return when {
+                model.unresolved ->
+                    mapParamsRefusal(listOfNotNull(model.unresolvedReason), null, dialect, decision)
+                concreteEntity == null -> mapParamsRefusal(
+                    listOf(MAP_PARAMS_ENTITY_UNRESOLVED_REASON),
+                    null,
+                    dialect,
+                    decision,
+                )
+                else -> null
             }
         }
         // 4. 转换：写族（DELETE/UPDATE）走写转换器，读族（SELECT/COUNT/PAGE）走读转换器
@@ -2387,6 +2406,17 @@ class SqlPreviewService(internal val project: Project) {
 
         /** 默认租户列名（T-TenantLine）：tenantColumnName 空白时回退此值。 */
         internal const val DEFAULT_TENANT_COLUMN = "tenant_id"
+
+        /**
+         * T-JpaGenericCoreMapParams T5：Map 参数查询**实体类型解析不出**时的可见归因文案。
+         *
+         * 触发面：`MapParamsQueryLocator` 认领了调用点（有图标）但 `entityClass == null` 且模型
+         * 未宣告阻断（典型是泛型基类的 `T` 没在子类实参上绑定）。此时 [previewMapParams] 返回
+         * 空 SQL + 本文案的 refusal，而不是静默 `null`——后者会被入口当成「不是这个锚点」，
+         * 用户只看到图标点开无任何提示。
+         */
+        internal const val MAP_PARAMS_ENTITY_UNRESOLVED_REASON: String =
+            "实体类型无法解析：泛型 T 未绑定到具体实体（请在子类调用点或显式声明实体类型）"
 
         /** SQL 子句关键字（detectMainAlias 探测主表别名时排除的关键字形态）。 */
         private val SQL_CLAUSE_KEYWORDS = setOf(
