@@ -2214,7 +2214,9 @@ internal fun SqlPreviewPanel.checkBoxMaxWidth(
     val chrome = checkboxChromeWidthPx()
     val fixed = CONDITION_ROW_INSET_LR_PX * 2 + rowHgap * (rowChildCount - 1).coerceAtLeast(0) +
         chrome + rowExtraWidth
-    return (effectiveViewport - fixed).coerceIn(MIN_CHECKBOX_TEXT_WIDTH, CHECKBOX_BUDGET_MAX_PX)
+    // 视口已知时不设 280 上限：上限的存在意义只是「未布局时别无限放大」，宽面板下继续截断标签
+    // 与「预算按行实测」的目标相反（800px 分栏实测曾被这条截成 `...an…ation_id = ?`）。
+    return (effectiveViewport - fixed).coerceAtLeast(MIN_CHECKBOX_TEXT_WIDTH)
 }
 
 /**
