@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **自研 JPA 通用基类 Map 查询（T-JpaGenericCoreMapParams）**：子类调用可按实体实参解析，支持 likeR/likeL 等用户算子，实体解析失败时给出可见原因。
+
 ## [2026.12.9] - 2026-12-09
 
 > 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含两轮内测 `2026.12.7-beta.1`（`93f2b2fb7`）与 `2026.12.8-beta.2`（`c5b5f2770`）以及 beta.2 之后压在 `[Unreleased]` 的 7 项改动（两轮内测段与 `[Unreleased]` 由本节取代，内测发行版保留共存）。按最终能力面合并为 20 项（CI 失败类重跑在 beta.1 与 Unreleased 各记一次合为一条；T-MultiCopy 四笔按 W8 上限拆为三条，逐条根因见 T-MultiCopy 计划册）。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，两轮内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。

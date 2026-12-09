@@ -10,6 +10,26 @@
 
 ---
 
+## 〇、实施分道与状态（2026-12-09 起）
+
+状态口径：**未开工 / 实施中 / 待验收 / 已合流**。本表只在主控合流并验收通过后才允许写「已合流」，
+任何车道**不得提前自评「已交付」**；实施中的车道以本表 + 各自分支提交为准。
+
+| 车道 | 分支 | 工作树 | 内容 | 状态 |
+|---|---|---|---|---|
+| A | `lane/jpa-generic-map-a-entity` | `.worktrees/jpa-gm-a` | T1 泛型实体解析（接收者类 → 声明方法类的类型替换）+ 单测 | 实施中 |
+| B | `lane/jpa-generic-map-b-ops` | `.worktrees/jpa-gm-b` | T2 方法名清单 + T3 算子别名表（含转换 warning）+ 单测 | 实施中 |
+| C | `lane/jpa-generic-map-c-nested-ux` | `.worktrees/jpa-gm-c` | T4 嵌套路径 `-`/`MM` + T5 实体解析失败可见归因 | 实施中 |
+| D | `lane/jpa-generic-map-d-docs` | `.worktrees/jpa-gm-d` | T6 永久 E2E + 反向探针 + 文档/契约回填 | 实施中 |
+| 集成 | `lane/jpa-generic-map-integration` | `.worktrees/jpa-gm-integration` | 合流口，A→B→C→D 顺序 `--no-ff`，主控执行 | 未开工 |
+
+- 依赖不变（§六）：A 是 B/C 的前置，D 跟随 A/B/C 收口。
+- 车道 D 本轮只做文档：接口契约 `20261207-1235-T-MSW-接口契约与并行分道.md` §3.2（实体解析 3a、
+  方法名、算子别名表、嵌套路径边界、失败归因）+ `CHANGELOG.md` `[Unreleased]`；
+  E2E / 反向探针等 A/B/C 代码落地后再补。
+
+---
+
 ## 一、用户场景（PR #2 原样，8 文件 / 459 行）
 
 ```
@@ -237,3 +257,4 @@ JUnit 读数：`3 tests completed, 2 failed`（实体解析、SQL 生成两条�
 | 日期 | 变更 |
 |---|---|
 | 2026-12-09 | 立项：PR #2 复现读数（3 tests / 2 failed，entityClass=null、图标 1 枚）；根因定位到泛型基类未做类型替换，附算子/方法名/嵌套路径/静默失败四项差距 |
+| 2026-12-09 | 分道实施：A/B/C/D 四车道开工（分支与工作树见 §〇，状态均为「实施中」）；车道 D 回填接口契约 §3.2——实体解析补「接收者类 → 声明方法类」泛型替换（含隐式 `this` 同口径）、方法名补 `findOneByParams`/`getByParams`/`findEntityByParams`、算子别名表补 `likeR`/`likeL`/`*FormatDate*`/`sgt·slt·sge·sle`/`dgt·dlt·dge·dle`/`inInteger`/CriteriaBuilder 方法名（日期与整数转换只映射运算符、不复现转换、必带 warning）、嵌套路径 `-` 与 `MM` 边界（`MM` 不猜 SQL）、实体解析失败可见归因；`CHANGELOG.md` `[Unreleased]` 加一条用户可感修复。E2E 与反向探针待 A/B/C 代码落地 |
