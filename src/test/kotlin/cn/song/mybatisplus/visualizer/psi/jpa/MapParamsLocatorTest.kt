@@ -39,6 +39,10 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
                 List<UserEntity> findAll(Map<String, Object> params);
                 List<UserEntity> findAll(Specification<UserEntity> spec);
                 List<UserEntity> findAllByParamsNoMap(String name);
+                UserEntity findOneByParams(Map<String, Object> params);
+                UserEntity findOneByParams(String name);
+                UserEntity getByParams(Map<String, Object> params);
+                UserEntity findEntityByParams(Map<String, Object> params);
                 long countByParams(Map<String, Object> params);
                 List<UserEntity> pageByParams(Map<String, Object> params, Pageable pageable);
                 void deleteByParams(Map<String, Object> params);
@@ -98,8 +102,16 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
                         .put("name_eq", "张")
                         .put("age_in", Arrays.asList(1, 2))
                         .build();
+                    Map<String, Object> oneParams = Map.of("username_like", "wang");
+                    Map<String, Object> transformParams = Map.of("create_time_gtFormatDate", "2026-01-01", "id_inInteger", "1,2,3");
+                    String rawName = "wang";
                     Sort sortVar = Sort.by(Sort.Direction.DESC, "name");
 
+                    UserEntity one = userRepository.findOneByParams(oneParams);
+                    UserEntity oneByName = userRepository.findOneByParams(rawName);
+                    UserEntity got = userRepository.getByParams(oneParams);
+                    UserEntity foundEntity = userRepository.findEntityByParams(oneParams);
+                    List<UserEntity> transformList = userRepository.findAllByParams(transformParams);
                     List<UserEntity> a = userRepository.findAllByParams(params);
                     List<UserEntity> b = userRepository.findAllByParams(paramsWithSort, Sort.by("createTime").descending());
                     List<UserEntity> c = userRepository.findAllByParams(paramsWithSortVar, sortVar);
@@ -207,6 +219,77 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
         // findAll(Specification) 不认领（不得抢现有 Specification 预览）
         val withSpec = findCall("findAll", argumentCount = 1, firstArgContains = "Specification")
         assertNull(MapParamsQueryLocator.locateCall(withSpec))
+    }
+
+    // ------------------------------------------------------------------
+    // 用户框架方法名（T-JpaGenericCoreMapParams T2）
+    // ------------------------------------------------------------------
+
+    fun testFindOneByParamsRecognizedAsSelect() {
+        val model = located(findCall("findOneByParams", "oneParams", 1))
+        assertEquals("findOneByParams", model.methodName)
+        assertEquals(MapParamsKind.SELECT, model.kind)
+        val entry = model.whereEntries.single()
+        assertEquals("username_like", entry.rawKey)
+        assertEquals("username", entry.propertyPath)
+        assertEquals(MapSuffixOp.LIKE, entry.op)
+        assertNull("单条查询不应带降级说明: ${model.unresolvedReason}", model.unresolvedReason)
+    }
+
+    fun testUserFrameworkSingleQueryNamesRecognized() {
+        listOf("getByParams", "findEntityByParams").forEach { name ->
+            val model = located(findCall(name, "oneParams", 1))
+            assertEquals(name, model.methodName)
+            assertEquals("$name 应判为 SELECT", MapParamsKind.SELECT, model.kind)
+        }
+    }
+
+    fun testNewSelectNamesStillRequireMapArgument() {
+        // 同名重载但不带 Map 实参（findOneByParams(String)）→ 不认领：T2 只加名字，门控不变
+        assertNull(
+            "非 Map 实参不得认领",
+            MapParamsQueryLocator.locateCall(findCall("findOneByParams", "rawName", 1)),
+        )
+        assertFalse(MapParamsQueryLocator.isAnchor(findCall("findOneByParams", "rawName", 1)))
+    }
+
+    fun testLegacyFindAllBehaviorUnchanged() {
+        // T2 不碰 findAll 的 Map 实参门控：带 Map 认领、带 Specification 仍不认领
+        assertEquals(MapParamsKind.SELECT, located(findCall("findAll", "params", 1)).kind)
+        assertNull(
+            MapParamsQueryLocator.locateCall(
+                findCall("findAll", argumentCount = 1, firstArgContains = "Specification"),
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 值转换族 warning（T3 语义标注：只加提示，不改条件语义）
+    // ------------------------------------------------------------------
+
+    fun testValueTransformWarningsVisibleAndSemanticsUnchanged() {
+        val model = located(findCall("findAllByParams", "transformParams", 1))
+        val reason = model.unresolvedReason
+        assertNotNull("值转换族应带可见说明", reason)
+        assertTrue(
+            "应提示日期格式转换未复现: $reason",
+            reason!!.contains("日期格式转换未复现（值按字面量保留）: create_time_gtFormatDate"),
+        )
+        assertTrue(
+            "应提示整数转换未复现: $reason",
+            reason.contains("整数转换未复现（值按逗号拆分）: id_inInteger"),
+        )
+        assertFalse("值转换提示不是阻断性降级", model.unresolved)
+
+        // 语义不变：算子照旧映射，值仍是单条（不做 DateUtil.parse / Integer.valueOf 复现）
+        val dateEntry = model.whereEntries.first { it.rawKey == "create_time_gtFormatDate" }
+        assertEquals(MapSuffixOp.GT, dateEntry.op)
+        assertEquals("create_time", dateEntry.propertyPath)
+        assertEquals(1, dateEntry.values.size)
+        val inEntry = model.whereEntries.first { it.rawKey == "id_inInteger" }
+        assertEquals(MapSuffixOp.IN, inEntry.op)
+        assertEquals("id", inEntry.propertyPath)
+        assertEquals(1, inEntry.values.size)
     }
 
     // ------------------------------------------------------------------
