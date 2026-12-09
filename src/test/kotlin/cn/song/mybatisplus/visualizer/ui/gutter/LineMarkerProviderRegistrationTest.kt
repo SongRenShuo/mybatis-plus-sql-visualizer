@@ -9,7 +9,7 @@ import org.junit.Test
  *
  * ## 为什么需要（空绿的实证）
  *
- * `ui/gutter/` 下 22 个 provider、23 条注册项，约 271 例测试**绝大多数直接 `new Provider()`**
+ * `ui/gutter/` 下 23 个 provider、24 条注册项，约 271 例测试**绝大多数直接 `new Provider()`**
  * （不经平台扩展点）。这种测法只证明「判定逻辑对」，不证明「它在真机上被注册过」——
  * `T-DemoPreviewAnchorGuard` D3 的反向验证是直接证据：把 `kotlin-optional.xml` 里
  * `CustomDaoHqlKotlinGutterLineMarkerProvider` 的注册**整段删掉**，该类的 6 个用例**仍然全绿**。
@@ -25,7 +25,7 @@ import org.junit.Test
  * `GuardSelfTestCoverageMetaGuardTest` 的「磁盘守卫类必须全部登记」按**文件名**筛
  * （`base.contains("Guard") || base.endsWith("SourceScanTest")`），命中即强制登记进 `GUARD_CLASSES`
  * 并按 `:252`/`:444` 配自证语料与 `DecisionFn`。本类刻意起名 `...RegistrationTest`
- * （判据 §四 风险 1）：代价是不在元门禁的保护网里，收益是不必把 23 行表拆成 23 条登记项。
+ * （判据 §四 风险 1）：代价是不在元门禁的保护网里，收益是不必把 24 行表拆成 24 条登记项。
  * **改名会连带要求登记**，改之前先读计划 §四。
  *
  * ## 自证语料（防空绿）
@@ -40,7 +40,7 @@ class LineMarkerProviderRegistrationTest {
     private data class Reg(val implementationClass: String, val descriptor: String, val language: String)
 
     private companion object {
-        /** 22 个 provider 全在同一个包里。 */
+        /** 23 个 provider 全在同一个包里。 */
         const val GUTTER_PKG = "cn.song.mybatisplus.visualizer.ui.gutter."
 
         const val MAIN = "META-INF/plugin.xml"
@@ -49,13 +49,13 @@ class LineMarkerProviderRegistrationTest {
         const val KOTLIN = "META-INF/kotlin-optional.xml"
 
         /**
-         * 注册面全表：`plugin.xml` 21 行 + `kotlin-optional.xml` 2 行 = **23 行**。
+         * 注册面全表：`plugin.xml` 22 行 + `kotlin-optional.xml` 2 行 = **24 行**。
          *
          * 顺序照描述文件里的出现顺序（不是字母序），便于人眼对账；判定本身与顺序无关
          * （顺序语义归 [MapperPreviewProviderOrderGuardTest]）。
          */
         val REGISTRATIONS = listOf(
-            // ---------- plugin.xml（21 条）----------
+            // ---------- plugin.xml（22 条）----------
             Reg(GUTTER_PKG + "SqlGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "AnnotationSqlGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "XmlSqlGutterLineMarkerProvider", MAIN, "XML"),
@@ -91,7 +91,7 @@ class LineMarkerProviderRegistrationTest {
     // ------------------------------------------------------------------
 
     /**
-     * 主门禁：表里 23 条注册项必须**逐条**在对应描述文件里出现，且 language 与表一致。
+     * 主门禁：表里 24 条注册项必须**逐条**在对应描述文件里出现，且 language 与表一致。
      *
      * 违规**一次性收集**再 assert（不在第一条就中断）：摘掉两条注册时应当一眼看到两条，
      * 而不是修一条跑一次。文本形如：
@@ -99,7 +99,7 @@ class LineMarkerProviderRegistrationTest {
      *  - `plugin.xml: cn.…X language=Kotlin，期望 JAVA`
      */
     @Test
-    fun `23条注册项必须逐条出现在描述文件里且language与表一致`() {
+    fun `24条注册项必须逐条出现在描述文件里且language与表一致`() {
         val problems = REGISTRATIONS.flatMap { reg ->
             LineMarkerRegistrationCensus.problems(reg.descriptor, reg.implementationClass, reg.language)
         }
@@ -137,8 +137,8 @@ class LineMarkerProviderRegistrationTest {
             counted,
             inTable,
         )
-        // 当前注册面读数：23 条。改这个数字＝一次有意的注册面变更（照上一条用例的修法说明同步表行）。
-        assertEquals("当前 lineMarker 注册面读数（plugin.xml 21 + kotlin-optional.xml 2）", 23, counted.values.sum())
+        // 当前注册面读数：24 条。改这个数字＝一次有意的注册面变更（照上一条用例的修法说明同步表行）。
+        assertEquals("当前 lineMarker 注册面读数（plugin.xml 22 + kotlin-optional.xml 2）", 24, counted.values.sum())
     }
 
     /**
