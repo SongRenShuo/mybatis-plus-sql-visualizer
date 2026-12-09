@@ -525,9 +525,14 @@ internal fun boundAnsiQuotesOrNull(project: Project?): Boolean? {
  * 内联链 / 方法实参（`mapper.query(new QueryWrapper<>().eq("id", 1))`）返回 null——
  * 那种形态没有变量名，判定层按「第一个 Wrapper 形参」兜底（见 locator KDoc）。
  */
-internal fun wrapperVariableName(anchor: PsiElement): String? =
+internal fun wrapperVariableName(anchor: PsiElement): String? {
     (anchor as? com.intellij.psi.PsiReferenceExpression)?.referenceName
         ?.takeIf { it.isNotBlank() }
+        ?.let { return it }
+    // 声明锚点（`QueryWrapper<Order> qw = new QueryWrapper<>();` 上的标识符）：变量名挂在父节点上。
+    // 真机实测（2026-12-10）：这条路径此前直接返回 null ⇒ 消费调用一个都匹配不上 ⇒ 注解模版从不生效。
+    return (anchor.parent as? com.intellij.psi.PsiVariable)?.name?.takeIf { it.isNotBlank() }
+}
 
 /**
  * 注解模版骨架里 `#{}` / `${}` 的方法参数 mock 名。
@@ -560,9 +565,21 @@ internal fun SqlPreviewService.resolveAnnotationTemplate(
     val method = PsiTreeUtil.getParentOfType(anchor, com.intellij.psi.PsiMethod::class.java, false) ?: return null
     // 锚点本身可能就是消费调用的实参（内联链 / 变量引用），否则向内层找最近的调用表达式
     val calls = if (anchor is PsiMethodCallExpression) listOf(anchor) else emptyList()
+    // 声明锚点要把「实参里对那个变量的引用」也算命中：`mapper.query(qw)` 里的 `qw` 是 PsiReferenceExpression，
+    // 与变量声明的标识符既非祖先也非相等（真机实测：只按 ancestry 判，候选调用列表恒为空，判定层根本没被调用过）。
+    val anchorVariable = PsiTreeUtil.getParentOfType(
+        anchor, com.intellij.psi.PsiVariable::class.java, false,
+    )
     val bodyCalls = PsiTreeUtil.collectElementsOfType(method, PsiMethodCallExpression::class.java)
         .asSequence()
-        .filter { call -> call.argumentList.expressions.any { arg -> PsiTreeUtil.isAncestor(arg, anchor, false) || arg == anchor } }
+        .filter { call ->
+            call.argumentList.expressions.any { arg ->
+                arg == anchor ||
+                    PsiTreeUtil.isAncestor(arg, anchor, false) ||
+                    (wrapperName != null && arg.text.trim() == wrapperName) ||
+                    (anchorVariable != null && arg is com.intellij.psi.PsiReferenceExpression && arg.resolve() == anchorVariable)
+            }
+        }
         .toList()
     // 优先「锚点作为实参」的调用；同一方法内命中多处时取文件中靠前者（与 XmlEwResolver「取第一处」口径一致）
     val candidates = (calls + bodyCalls).distinct().sortedBy { it.textRange.startOffset }
