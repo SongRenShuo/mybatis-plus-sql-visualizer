@@ -184,6 +184,29 @@ class HqlForwardedCallSiteGutterLineMarkerProvider : LineMarkerProvider {
         /** 被调方法体文本长度护栏（字符）：超限跳过（同 `StringSqlMethodGutterLineMarkerProvider` 口径）。 */
         private const val MAX_BODY_TEXT_LENGTH = 200_000
 
+        // ------------------------------------------------------------------
+        // 成本取证缝（T-HqlPassthroughPreview 收口券，照 CustomDaoHqlLocator.path1Runs 范式）
+        //
+        // 生产侧纯自增计数、无行为影响；供 HqlForwardedCallSiteCostTest 断言「每候选只 resolve 一次、
+        // 被调方法体只扫一次（其余趟走缓存）」——成本退化不改变行为，行为用例看不出来（LESSONS 的假绿形态）。
+        // ------------------------------------------------------------------
+
+        /** 走过 `call.resolveMethod()` 的次数（慢趟每候选 1 次，缓存命中不解）。 */
+        internal val resolveCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 真正遍历被调方法体（`collectForwardedParamIndices`）的次数；缓存命中不增。 */
+        internal val calleeBodyScans = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 通过零 resolve 预筛（[PreviewReceiverResolver.hasStringLikeArg]）的候选调用数。 */
+        internal val candidateCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 测试缝：清零三段计数。 */
+        internal fun resetCostCountersForTest() {
+            resolveCalls.set(0)
+            calleeBodyScans.set(0)
+            candidateCalls.set(0)
+        }
+
         /**
          * 测试缝：通道开关（生产＝`Registry.is(REGISTRY_KEY, true)`；键未登记时直接返回默认值）。
          *
@@ -244,16 +267,25 @@ class HqlForwardedCallSiteGutterLineMarkerProvider : LineMarkerProvider {
         ): ForwardedHql? {
             // ① 零 resolve 预筛：实参里至少一个字符串形态
             if (!PreviewReceiverResolver.hasStringLikeArg(call)) return null
+            candidateCalls.incrementAndGet() // 成本取证缝：预筛放行数
+            // ①.5（收口成本券）：**先在调用处把实参求成 HQL 文本**，一个都求不出就直接退出——
+            // 把成本主项 `resolveMethod()` 从「预筛放行数」压到「实参真能求成 HQL 的调用数」。
+            // 行为等价：原路径在 ⑤ 对同一批实参做同一份求值，求不出 HQL 时必然返回 null；
+            // 这里只是把这次求值提前，跳过注定为空的 resolve + callee 体扫描。
+            // 注意：`resolveCalls` 缝因此记的是「真正需要 resolve 的候选数」，正是要盯的成本项。
+            val args = call.argumentList.expressions
+            val argTexts = args.map { CustomDaoHqlLocator.extractHqlTextForPreview(it) }
+            val hasHqlArg = argTexts.any { (text, _) -> CustomDaoHqlLocator.hqlContentMatches(text) }
+            if (!hasHqlArg) return null
             // ② 被调方法（每个候选 1 次 resolve，慢趟允许）；解析不到＝jar/动态代理形态 → 不认领
+            resolveCalls.incrementAndGet() // 成本取证缝：resolve 次数
             val target = call.resolveMethod() ?: return null
             // ③④ 被调方法体内「形参透传给 DAO HQL 调用」的形参下标（正结果缓存）
             val paramIndices = index.paramIndicesOf(target) { collectForwardedParamIndices(target) }
             if (paramIndices.isEmpty()) return null
-            // ⑤ 形参下标 → 调用处实参求值 → HQL 内容判定
-            val args = call.argumentList.expressions
+            // ⑤ 形参下标 → 已求好的实参文本 → HQL 内容判定
             for (paramIndex in paramIndices) {
-                val arg = args.getOrNull(paramIndex) ?: continue
-                val (text, isLiteral) = CustomDaoHqlLocator.extractHqlTextForPreview(arg)
+                val (text, isLiteral) = argTexts.getOrNull(paramIndex) ?: continue
                 if (text == null) continue
                 if (!CustomDaoHqlLocator.hqlContentMatches(text)) continue
                 return ForwardedHql(text, isLiteral, target)
@@ -270,6 +302,7 @@ class HqlForwardedCallSiteGutterLineMarkerProvider : LineMarkerProvider {
             // 无源码体（接口 / 抽象 / jar 内）→ 本通道不认领
             val body = target.body ?: return emptyList()
             if (body.textLength > MAX_BODY_TEXT_LENGTH) return emptyList()
+            calleeBodyScans.incrementAndGet() // 成本取证缝：真正扫体次数（缓存命中不进本函数）
             val params = target.parameterList.parameters
             if (params.isEmpty()) return emptyList()
             val indices = LinkedHashSet<Int>()

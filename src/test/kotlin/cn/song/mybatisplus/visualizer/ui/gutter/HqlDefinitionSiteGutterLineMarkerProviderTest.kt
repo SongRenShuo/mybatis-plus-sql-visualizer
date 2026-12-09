@@ -163,4 +163,46 @@ class HqlDefinitionSiteGutterLineMarkerProviderTest : BasePlatformTestCase() {
         )
         assertEquals(0, iconAt(methodNameId(interfaceFile, "m")))
     }
+
+    /**
+     * 成本取证（收口券补）：**预筛不过时方法体子树遍历必须零触达**。
+     *
+     * 判据是 `bodyScanCount`（生产侧纯自增缝），不是行为——把 `passesBodyPrefilter` 删掉后行为用例全绿
+     * （无 HQL 变量的方法照样 0 枚），只有这条会红。这是 LESSONS 里「成本退化不改变行为」的假绿形态。
+     */
+    fun test预筛不过时零方法体扫描() {
+        val file = javaFile("class A { void m() { int x = 1; } }") // 无引号、无 from/select
+        HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.set(0)
+        assertEquals(0, iconAt(methodNameId(file, "m")))
+        assertEquals(
+            "预筛不过（无引号 / 无 from-select）时不得进入方法体子树遍历",
+            0,
+            HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get(),
+        )
+    }
+
+    /**
+     * 成本取证（收口券补）：预筛放行的方法**一趟只扫一次体**（不是每 leaf 一次）。
+     *
+     * 同一方法名 leaf 由 daemon 反复回调，若判定写成逐次全扫即为 N×M；本断言把「每个方法名 leaf 一次」钉住。
+     */
+    fun test预筛放行时每个方法名leaf只扫一次体() {
+        val file = javaFile(
+            """
+            class A {
+                void getBooking(String code) {
+                    String hql = "from WmsDock where code = :code";
+                    helper(hql);
+                }
+                void helper(String hql) { }
+            }
+            """,
+        )
+        HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.set(0)
+        assertEquals(1, iconAt(methodNameId(file, "getBooking")))
+        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get())
+        // 第二个方法体无 HQL 局部变量 → 预筛放行（引号? 无）→ 扫描 0 次
+        assertEquals(0, iconAt(methodNameId(file, "helper")))
+        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get())
+    }
 }
