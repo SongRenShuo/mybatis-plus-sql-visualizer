@@ -303,7 +303,7 @@ NIGHTLY     : semanticPriority=3 | name=JetBrains Marketplace
 ## 十、索引登记
 
 - `docs/索引/开发计划.md` 顶部已登记（2026-12-09 13:16）。
-- 实施完成后回填：改动文件表、正向读数、反向验证读数、`git log --oneline -1`。
+- 实施完成后回填：改动文件表、正向读数、反向验证读数、`git log --oneline -1` —— **已于 2026-12-09 15:20 回填，见 §十三**。
 
 ---
 
@@ -313,7 +313,7 @@ NIGHTLY     : semanticPriority=3 | name=JetBrains Marketplace
 |---|---|---|
 | P-1 | 真机上把来源从 Gitee 直接改成 Marketplace，平台是否接受？更新按钮是否**不重启**就出现？ | **已闭合**（§2.7 V3/V4） |
 | P-2 | 四个 Registry 键的默认值 | **已闭合**（§2.6：全部 `defaultValue="true"`，过滤是 263 默认行为） |
-| P-3 | 市场 API `since`/`until` 口径与包内 `plugin.xml` 的 `<idea-version>` 是否逐字一致 | 待对照：2026.12.9 的 `since=243.0` / `until` 空 vs 包内 `since-build="243"`（当前看一致，只差 `.0` 后缀，需确认比较口径） |
+| P-3 | 市场 API `since`/`until` 口径与包内 `plugin.xml` 的 `<idea-version>` 是否逐字一致 | **已闭合**（T4 实施口径：两边都取主构建号 `substringBefore('.')` 再比，`243.0` 与 `243` 等价；见 `MarketplaceUpdateProbe.baselineOf`） |
 
 ---
 
@@ -329,6 +329,82 @@ NIGHTLY     : semanticPriority=3 | name=JetBrains Marketplace
 | M6 | §4.1 未写静默升级 | 补「beta 用户被静默换成正式版」一行 + T5 双向出口与通知文案 | `PLUGINS_AUTO_UPDATE=true` |
 | M7 | §2.6「灰度期侥幸」 | 四个键 `defaultValue="true"`，过滤是默认行为 | 两份模块描述符读数 |
 | M8 | T1 用 `PluginSettings.state.updateSourcePolicy` 做用户设置项；T5 给两个出口 | 取消设置项与持久化，策略只读系统属性 `mpvs.update.source`；T5 只留「改用市场更新」 | 没有用户会选「只用内测」，该场景不存在；内网/离线用 `-D` 属性即可 |
+
+
+---
+
+## 十三、实施记录（2026-12-09 15:20 回填）
+
+### 13.1 提交
+
+| 分支 | 提交 | 内容 |
+|---|---|---|
+| `lane/channelbridge` | `733cebe40` | 第一批：T1 策略 / T2 安装收尾 / T3 迁移 + 启动活动 / T6 单调守卫 / T7 守卫 |
+| `lane/cb-t4` | `0e9bcea23` | T4：`MarketplaceUpdateProbe` 市场正式版探针 + `PluginUpdateRunner.mergeWithMarketplace` 双源合并 |
+| `lane/cb-t4` | `dbcc740a5` | T4 修订：探测开关由 `PluginSettings` 字段改为系统属性 `mpvs.update.probe` |
+| `lane/cb-t5` | `4fc6859a5` | T5：来源三态 + 「改用市场更新」出口 + 静默升级提示 |
+| `lane/cb-t5` | `aa0bf0c43` | T5 修订：来源提示按态给（三个短键） |
+| `lane/channelbridge` | `ec4b7959f` / `42a207482` | 合流（`--no-ff`，零冲突；两条车道文件零重叠） |
+
+### 13.2 改动文件（20 个，`git diff --name-only ddc17a0c2..HEAD`）
+
+| 任务 | 文件 |
+|---|---|
+| T1 | `update/UpdateSourcePolicy.kt`（新）、`update/UpdateSourcePolicyTest.kt`（新） |
+| T2 | `update/PlatformPluginInstaller.kt`、`update/PluginUpdateRunner.kt` |
+| T3 | `update/UpdateSourceMigration.kt`（新）、`update/UpdateSourceMigrationActivity.kt`（新）、`META-INF/plugin.xml` |
+| T4 | `update/MarketplaceUpdateProbe.kt`（新）、`update/PluginUpdateRunner.kt`、`update/MarketplaceUpdateProbeTest.kt`（新）、`PluginUpdateRunnerTest`、`UpdateCheckDiagnosisTest`、`heavy/UpdateFlowHeavyTest` |
+| T5 | `config/UpdateSection.kt`、`messages/MpSqlVisualizerBundle.properties`、`messages/MpSqlVisualizerBundle_zh.properties`、`config/UpdateSectionTest.kt` |
+| T6 | `update/DynamicInstallSupport.kt`、`update/DynamicInstallSupportTest.kt` |
+| T7 | `update/UpdateSourceHostsTest.kt`、`update/UpdateSourceMigrationTest.kt`（含启动路径静态守卫） |
+
+> `config/PluginSettings.kt` 在 T4 首版加过 `marketplaceProbeEnabled`，13.6-2 改属性后**净改动为零**，故不在上表。
+
+### 13.3 正向读数（本地，2026-12-09）
+
+| 阶段 | 范围 | tests / skipped / failures / errors |
+|---|---|---|
+| 第一批 | 定向 6 类 | 74 / 0 / 0 / 0 |
+| 第一批 | `update` 包全量（27 类） | 282 / 0 / 0 / 0 |
+| T4 车道 | `update.*` + 持久化 + heavy（30 类） | 314 / 0 / 0 / 0 |
+| T5 车道 | `config.*` + bundle 对账 + 迁移（30 类） | 287 / 0 / 0 / 0 |
+| **合流后** | `update.*` + `config.*` + bundle + heavy（58 类） | **572 / 0 / 0 / 0** |
+
+### 13.4 反向验证读数（全部「恰 1 红 → 还原复绿」）
+
+| 探针 | 改坏点 | 实测 |
+|---|---|---|
+| Rv1 | `UpdateSourcePolicy` 恒返回 `Custom(REPO_URL)` | 3 中 1 红 |
+| Rv2 | 摘掉启动活动里的迁移调用 | 9 中 1 红 |
+| Rv3 | `mergeWithMarketplace` 末尾恒 `return single`（丢弃市场结果） | 恰 1 红（双源合并表） |
+| Rv3b | `UpdateSourcePolicy.probeEnabled()` 恒 `true` | 恰 1 红（探测开关默认开_显式关才关） |
+| Rv5 | T5 `sourceTextOf` 恒返回 marketplace 键 | 恰 1 红（testSourceRowThreeStates） |
+| Rv5b | T5 tooltip 恒用 marketplace 键 | 恰 1 红（testSourceRowTooltipFollowsState） |
+
+### 13.5 真机验收读数（本机 IU-263.7307.200，合流构建 `2026.12.9`）
+
+| # | 判据 | 结果 |
+|---|---|---|
+| A4 | 老用户账本 = Gitee，不重装、重启后迁移 | ✅ `15:18:32,784 UpdateSourceMigrationActivity - update source migration activity started`；`15:19:04,867 UpdateSourceMigration - … gitee… -> https://plugins.jetbrains.com/pluginManager (Applied(…))` |
+| A4b | 关掉「自动检查更新」后照样迁移 | ✅ 同上（当时 `autoCheckUpdate` 为关） |
+| A1（内存态） | 平台记账被写成 marketplace | ✅ `15:19:04,856 PluginUpdateSourceSync - plugin update source set: https://plugins.jetbrains.com/pluginManager (previous=…gitee…)` |
+| A1（落盘） | 正常退出后 `pluginUpdateSources.xml` = marketplace | ✅ 文件 `15:20:22` 重写，条目为 `host="https://plugins.jetbrains.com/pluginManager"`（Alt+F4 正常退出，非强杀） |
+| A2 | 该状态下插件页无黄字 | ✅ 关于页「更新来源: https://plugins.jetbrains.com/pluginManager」，插件页无「无法更新插件」 |
+| A3 | 市场有更高正式版时插件页出现更新按钮 | ✅ 装 `2026.12.8` + 迁移成 marketplace → 插件页本插件行出现「更新」按钮（14:41 截图），`14:32:18` 平台紧接着跑了 `MarketplaceRequests - Looking for the last compatible plugin updates` |
+| A5 | `-Dmpvs.update.source=custom` 时来源仍写 Gitee | 未验（需带属性起沙盒） |
+| A6 | 市场 API 不可达时自研检查更新不劣化 | 单测覆盖；真机未验 |
+| A7 | 市场版本更高时自研「检查更新」发现并安装市场包 | 单测覆盖；真机未验 |
+| A8 | 同版本重装不被守卫拦 | 单测覆盖 |
+
+### 13.6 偏差与遗留
+
+1. **A1 的「内存态」与「落盘」必须分开取数**：平台记账是 `PersistentStateComponent`，XML 只在正常退出/设置保存时刷盘。第一轮以强杀收尾时文件仍是 Gitee（迁移只在内存生效），容易误判成「迁移没生效」；本轮改用 Alt+F4 正常退出后闭合。
+2. **探测开关不是设置项**：T4 原计划给 `PluginSettings` 加字段，按评审口径（M8 同源）改成系统属性 `mpvs.update.probe`——只有显式 `false/0/off/no` 才关，空白与未知值按开。
+3. **来源提示是 tooltip，不是可见行**：`settings.update.source.tip` 拆成 `.tip.marketplace/.tip.custom/.tip.missing` 三个短键；「市场正式版被排除」这个后果只写在它成立的自定义态里。
+4. **市场下载地址拼法**：接口 `file` 字段本身是相对 `/files/` 的完整路径（`33633/1234554/…zip`），实现为 `FILES_BASE + "/" + file`，与 §2.7 V5 的示例地址逐字等价。
+5. **自研更新器通知文案未改**：T5 边界不碰 `PluginUpdateRunner`，M6 要求的「通知里也说一句可能被静默升级」目前只落在设置页。留作后续。
+6. **单测环境闸**：`MarketplaceUpdateProbe.isEnabledBySettings()` 要求 `getApplication() != null && !isUnitTestMode`。不闸时测试 JVM 读得到构建号，会真打 `plugins.jetbrains.com`，读数随网络与市场当前版本漂移（实测：不注入时 4 个既有用例因市场 `2026.12.9` 而红）。
+7. **改 `PluginSettings.State` 构造参数后测试类不重编会炸**：表现为 20 条 `NoSuchMethodError`（Kotlin 增量编译陈旧类）。取读数前须 `rm -rf build/classes/kotlin/test`。
 
 ---
 
