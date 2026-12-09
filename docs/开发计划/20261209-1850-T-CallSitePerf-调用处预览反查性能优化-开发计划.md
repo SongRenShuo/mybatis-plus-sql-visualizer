@@ -158,6 +158,16 @@ T1+T2 达标后重测：
 | B 首趟 | 1 | 40（40 个 callee） | 40 | 40 |
 | B 第二趟 | 1 | 40（趟内 memo 每趟重建） | 0（项目级缓存命中） | 0（L2 命中） |
 
+**真机读数（2026-12-10 00:16，沙盒 IU-2024.3.7.1，800 调用点语料；为取数新增按需 `[gutter-perf]` 行）**：
+
+| 场景 | 真机 |
+|---|---|
+| 首次打开 · 可见区趟 | `candidates=31 markers=31 elapsed=27ms` |
+| 首次打开 · 全文件趟 | `candidates=769 markers=769 elapsed=27ms` |
+| 编辑后重算（暖态稳态） | `candidates=769 markers=769 elapsed=`**`7ms`** |
+
+观测点：候选 ≥ 50 或单趟 ≥ 10ms 才打 INFO（`PERF_LOG_MIN_CANDIDATES` / `PERF_LOG_MIN_MS`），日常文件零日志。
+
 **判读**：
 1. 三处「按 marker 的重复付费」全部消失——800 个同签名调用点从 800 次 resolve / 800 次语句查询降到 **1 / 1**。
 2. 剩下的首趟成本 ≈ **冷启动**（`SqlMapNamespaceIndex` 初始化 + XML/Java PSI 物化），与候选数无强相关；
@@ -203,4 +213,5 @@ T1+T2 达标后重测：
 | 日期 | 内容 |
 |---|---|
 | 2026-12-09 18:50 | 立项：探针拆解 P2/P3（`IbatisCallSitePerfProbeTest` 读数见 §二），定位两处按 marker 重复付费（语句查询 508µs×N、resolve 57µs×N），设计 T1 语句解析缓存 + T2 预解析签名去重，明确不建 Java 侧索引的理由与签名去重的残余风险。 |
+| 2026-12-10 00:20 | **真机读数补齐**（用户 00:11「唯一未验的 验掉」）：新增按需观测点 `[gutter-perf] call-site pass`（候选 ≥50 或耗时 ≥10ms 才打 INFO），沙盒实测 800 调用点＝首次 27ms+27ms（可见区+全文件）、**编辑后重算 7ms**；日常文件零日志。单测回归 50 例全绿。验收记录 §8-b 同步。 |
 | 2026-12-09 19:00 | **实施完成**：T1（趟内 memo + 项目级 `CachedValue(MODIFICATION_COUNT)`，`Unknown` 不入缓存）+ T2（签名去重 + 单重载守卫，并且把 `findMethodsByName` 从「每 marker 一次」改成「解析时一次」——这一条是多 callee 语料从 158ms 降到 129ms 的关键）+ 三枚计数器（`resolveCallCount`/`lookupQueryCount`/`scanPassCount`）。**修正测量口径**：原 738/52ms 含 `PsiTreeUtil.collectElements` 的 PSI 物化成本，修正后基线 114.6/45.8ms，优化后 76.3/**10.5ms**（A）、129.1/**5.0ms**（B）、45.3/**2.8ms**（Q5）。计数器证明 800 调用点只 resolve/lookup/scan 各 1 次。密度门默认值 400 → **2000**；Q1/Q3 首趟未达预算的成因是索引冷启动（与候选数无关），记真机待验。 |

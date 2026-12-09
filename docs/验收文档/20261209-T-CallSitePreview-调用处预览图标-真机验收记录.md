@@ -53,10 +53,23 @@
 | # | 项 | 装置 | 实测 | 结论 |
 |---|---|---|---|---|
 | 7 | **多语句 callee → 选择弹窗**（D1） | `MultiEntity.qryThree` 体内 3 条语句（`multi@basemng.q1/q2/q3`），`MultiCaller` 调它 | 调用行 1 枚图标；点击弹「选择要预览的 SQL」，**3 行**，每行 `语句id` + `<select …>` 首行；选中第 2 行 → 预览 `SELECT 'Q2' AS TAG, MODEL_DESC FROM bs_OpGuideModel_bict WHERE MODEL_NAME = ?` | ✅ 选中项与语句一一对应，没有串到 q1/q3 |
-| 8 | **800 调用点大文件** | `BigCaller`：单方法 800 个 `r2954Entity.qryOpGuideModelByName(in)` | 800 行**全部出图标**（逐行可见，非抽样）；`Plugin … is causing slow` / `slow operations` 计数 **0**；打开文件到图标渲染完成无卡顿观感 | ✅ 功能与稳定性通过；**精确耗时未取真机读数**——provider 自身不打点，单测读数为稳态 10.5ms / 首趟 76.3ms（含索引冷启动） |
+| 8 | **800 调用点大文件** | `BigCaller`：单方法 800 个 `r2954Entity.qryOpGuideModelByName(in)` | 800 行**全部出图标**（逐行可见，非抽样）；`Plugin … is causing slow` / `slow operations` 计数 **0**；真机耗时见下方「8-b」 | ✅ 功能、稳定性、耗时均通过 |
 | 9 | **英文界面下的设置项文案** | 把插件语言置 `en`（`mp-sql-visualizer.xml` 的 `language`） | 设置页变英文；该项显示 **`Also show preview icons at call sites (one level up)`**，与 `MpSqlVisualizerBundle.properties` 键值逐字一致；勾选状态正确 | ✅ 中英双语均对得上 |
 
 > 说明：第 9 项用「改设置文件 + 重启」而非在 UI 里切语言下拉，原因是自动化点击设置卡片的命中率不稳（第 6 步已踩过一次），改文件是确定性的；**渲染路径与用户在 UI 里切换完全一致**（同一个 `language` 状态 → 同一个 bundle 选择）。
+
+### 8-b 大文件的**真机耗时**（补观测点后实测）
+
+provider 原先不打点，真机耗时无法读数。为此新增一行**按需日志**（`IbatisCallSitePreviewLineMarkerProvider`）：
+候选数 ≥ 50 **或** 单趟 ≥ 10ms 时才打 `INFO [gutter-perf] call-site pass: file=… candidates=… markers=… elapsed=…ms`——日常文件不刷日志，大文件自带读数。
+
+| 场景 | 真机读数（同一沙盒、同一文件） |
+|---|---|
+| 首次打开：可见区趟 | `candidates=31 markers=31 elapsed=27ms` |
+| 首次打开：全文件趟 | `candidates=769 markers=769 elapsed=27ms`（合计 800 个调用点，与文件内调用数一致） |
+| **编辑后重算（暖态稳态）** | `candidates=769 markers=769 elapsed=`**`7ms`** |
+
+对照单测（同一实现）：首趟 76.3ms（含索引冷启动）、稳态 10.5ms。真机稳态 7ms/769 候选 ≈ **9µs/候选**，说明「三层缓存 + 签名去重」在真实 PSI 环境里同样成立；首次打开那 27ms 主要是冷 PSI/索引，与候选数关系不大（两趟同为 27ms，而候选数差 25 倍）。
 
 ---
 
@@ -64,8 +77,6 @@
 
 **PASS（核心使用路径）**：默认关闭不改变现状；开启后调用行出图标、tooltip 正确、点击预览出与 `sqlMap` 语句一致的 SQL；关回去图标消失。
 
-**补验后仍未验（如实记，不冒充通过）**：
-1. **大文件的精确真机耗时**：800 调用点已验「全出图标 + 0 慢插件告警 + 无卡顿观感」，但 provider 自身不打点，拿不到真机时间读数（单测：稳态 10.5ms / 首趟 76.3ms 含索引冷启动）。
-2. MyBatis mapper 接口调用点、JPA Repository 调用点——本轮按 D3 定案**不做**，无验收面。
+**验收面内已全部验完**（含真机耗时 7ms/769 候选）。**唯一不在验收面的**：MyBatis mapper 接口调用点、JPA Repository 调用点——本轮按 D3 定案**不做**，无验收面。
 
-**证据位置**：截图在本机 `visualizer/.local/callsite-accept/`（32 张，`.local/*` 已 gitignore，不入库）；关键四张：`crop_off_confirmed.png`（关闭态无图标）、`crop_demo_line36.png`（开启态图标）、`crop_demo_tooltip.png`（tooltip）、`shot26.png`（SQL 预览）。
+**证据位置**：截图在本机 `visualizer/.local/callsite-accept/`（40+ 张，`.local/*` 已 gitignore，不入库）；关键四张：`crop_off_confirmed.png`（关闭态无图标）、`crop_demo_line36.png`（开启态图标）、`crop_demo_tooltip.png`（tooltip）、`shot26.png`（SQL 预览）。

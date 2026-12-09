@@ -165,8 +165,21 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         // 「语句键 → 三态查询结果」（同一条语句一趟只查一次索引）。二者都必须先于各自的付费动作。
         val resolveMemo = HashMap<String, CalleeResolution>()
         val lookupMemo = HashMap<String, IbatisXmlStatementTargets.Lookup>()
+        val startedAt = System.nanoTime()
+        val markersBefore = result.size
         for (call in candidates) {
             markerFor(call, memo, resolveMemo, lookupMemo)?.let(result::add)
+        }
+        // T-CallSitePerf 观测点：**大文件才打**，日常文件不刷日志。
+        // 存在的理由：这个 provider 的耗时只能由它自己报——真机验收时若只靠「看起来不卡」，
+        // 性能结论就不可证伪（P2/P3 的 738/52ms 教训）。阈值＝候选 ≥50 或单趟 ≥10ms。
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+        if (candidates.size >= PERF_LOG_MIN_CANDIDATES || elapsedMs >= PERF_LOG_MIN_MS) {
+            LOG.info(
+                "[gutter-perf] call-site pass: file=${elements.firstOrNull()?.containingFile?.name} " +
+                    "candidates=${candidates.size} markers=${result.size - markersBefore} " +
+                    "elapsed=${elapsedMs}ms",
+            )
         }
     }
 
@@ -587,6 +600,12 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
 
         /** P5 密度门 Registry 键（`plugin.xml` 的 `<registryKey>` 已登记，默认见 [DEFAULT_MAX_CANDIDATES]）。 */
         internal const val MAX_CANDIDATES_REGISTRY_KEY = "sqlvis.gutter.callSiteMaxCandidates"
+
+        /** `[gutter-perf]` 观测阈值：候选数达到这个量才打行（日常文件不打）。 */
+        internal const val PERF_LOG_MIN_CANDIDATES = 50
+
+        /** `[gutter-perf]` 观测阈值：单趟耗时达到这个毫秒数才打行（与候选数取「或」）。 */
+        internal const val PERF_LOG_MIN_MS = 10L
 
         /**
          * 密度门默认阈值：单趟单文件的候选调用上限（0/负数＝关闭）。
