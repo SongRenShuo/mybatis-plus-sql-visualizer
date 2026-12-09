@@ -222,9 +222,42 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 
 CI 侧的诚实结论（不减环节，只记录，不建议为了省时动）：关键路径是 `build → verify(263)`；verify(263) 比 243 慢约 4.4 min 是 IDE 263 每轮重解包（验证腿 `cache-read-only: true`、写权限只在 build，且 build 早就只跑 `:buildPlugin` 不再产出 263 的 transform）。一次性把 263 解包预置进共享 Gradle 缓存可净省约 2.5 min（估算，验证口径一字不改）。**不推荐**让验证腿与 build 并行各自重编译：各腿重打包的 zip 带新 `MPV-Build` 时间戳，会破坏「验过的字节 = 发的字节」不变量（`mpv-verification.gradle.kts:427-429`、`nightly-full.yml:81-83`）。test 腿已被覆盖、不是地板，压它没有收益。
 
+## 9c. 时间预算与并行窗口（2026-12-09 复盘：一次 52 分钟的发行）
+
+§9b 的结论是「压缩空间在 CI 之外」，今天这次反过来验证了它——**但暴露了三种新的失控形态**，都不是物料慢。
+
+实际墙钟（本地时间，内测 `2026.12.10-beta.1`）：
+
+| 段 | 实测 | 性质 |
+|---|---|---|
+| 物料准备 → 发行提交 → tag → push | 16:18:59 → 16:27:59，**9 min** | 正常，§9b 的模板预置生效 |
+| push-test（`48261220040`） | **11 min 06 s** | 回归门，**不该等** |
+| release CI（`48261357765`，16/16 绿） | **12 min 35 s** | 产物门，**必须等** |
+| 双端建版 + 9 MB 资产上传 + 两端下载回来算 sha256 | ≈**24 min** | 大头，且**本来 3 分钟能完** |
+| 落账 + 回填 | 17:06:34 | 正常 |
+
+四段里只有两段是硬成本，另外 30 分钟是三个可避免的坑：
+
+1. **GitHub 走直连**：本机实测 `codeload.github.com` 直连 **26 KB/s**、走本地代理（mihomo `127.0.0.1:7890`）**241 KB/s**，差 9 倍。9 MB 资产按直连算单次 6 分钟，上传 + 两端下载校验 = 三次传输 ≈ 18 分钟。代理提示在开工 37 分钟后才到位，最慢那段已经跑完了。
+2. **把 push-test 当发行前置门**：`push-test` 11 分钟、`release CI` 12.6 分钟，两条并行但都要等。**发布真正需要的是产物**（`build-plugin.yml mode=release` 出的 zip），`push-test` 是回归门——它绿不绿不决定这个包能不能发，只决定 master 健不健康。
+3. **发行与开发共用同一工作树**：发行期间别的会话还在同一棵树里提交并 push（今天 16:24、17:09 各一次），每次 push 都触发一轮 push-test，而 Actions 的并发组会把上一轮**取消**——实测 `f1935c990`、`5c0fd0dd8` 两条 push-test 都是 `cancelled`。发布要的是「干净树 + 稳定 HEAD」，和并行开发的车道挤在一起是结构性冲突。
+
+五条对策（下次直接用）：
+
+1. **GitHub 段一律挂代理，Gitee 段直连**。给 `release-beta.ps1` / `push-all.ps1` 加 `-Proxy <url>`（默认读 `HTTPS_PROXY`），只作用于 GitHub 相关命令；**不写进 `.git/config`、不写进脚本默认值**。Gitee 挂代理反而慢。
+2. **分清两类门**：产物门 = `build-plugin.yml mode=release` 绿；回归门 = `push-test`。发布只等前者，后者在报告里写「已触发，run id = X，状态 Y」即可，**不阻塞收尾**。
+3. **发行用独立工作树**（`.worktrees/t-release`），发行期间冻结提交；开工先 `git status`，只允许出现发行相关文件。发现别的会话在写同一棵树，立刻切工作树而不是硬着头皮发。
+4. **给发行任务一个墙钟预算**（建议 15 分钟）：到点先交半成品报告（版本 / tag / 产物 / 本地 sha256 / 各 run id），CI 结论后补。**不允许闷头等**。
+5. **验收口径写成「产物 + tag + 双端 release + 本地算的 sha256 三方一致」**，而不是「CI 全绿」。今天这次 CI 与产物其实都成了，但主控等了 30 分钟才确认——等的不是必要信息。
+
+另一条今天学到的：**子智能体崩溃 ≠ 发布失败**。这次它在写最终报告时因「工具结果丢失」挂掉，而仓库与远端状态显示发布已经全部完成（tag 双端一致、GitHub Release `474889842`、Gitee 发行版 `1428458`、sha256 三方 `b4a0f72a…` / 8,997,132 字节）。报告丢了就**用仓库与远端状态重建结论**：`git ls-remote --tags` + `gh release view --json` + 两端各下一次算 sha256，四步就能自证，不必重发。
+
 ## 10. 不得自动做的事
 
-- 不改 `update/update.json`（只用户本人，`AGENTS.md:11`）。
+- 不改 `update/update.json`（只用户本人，`AGENTS.md:11`）。**注意**：看到它处于 `M` 状态**不等于**有人违规——用户本人会改它，且往往就在发行前后改。先查证据（发行落账里有没有写「本轮未改动」、diff 内容是否就是本版号）再下结论，别张口就指责。
+- 不把 `push-test` 绿当发行前置门（回归门 ≠ 产物门，见 §9c）；发行等的是 `build-plugin.yml mode=release` 的产物。
+- 不在共享工作树里发行（别的会话一 push 就会取消你的 push-test，CI 永远追不上 HEAD，见 §9c）；发行走独立工作树并冻结。
+- GitHub 段不裸奔：有本地代理就挂（`-Proxy` / `HTTPS_PROXY`），Gitee 段直连；只作用于命令级，不写进 `.git/config`。
 - 不自动 push 远端、建 tag、发行、上传 Marketplace、外发内容；合流 dev↔master / insight→dev 同样等用户点名（`AGENTS.md:9`）。
 - 不裸 `git push github`；推送 GitHub 一律走项目令牌（`AGENTS.md:10`）；调 GitHub API 也别用 `git credential fill`，直接读 `.local/github-token.json`。
 - 不跑全量门禁冒充 CI 结论、不在报告里写没跑过的读数；不把 `buildPlugin` 成功当门禁（L28）。
