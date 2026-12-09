@@ -6,6 +6,7 @@ import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -102,6 +103,106 @@ class SqlPreviewServiceMapParamsTest : BasePlatformTestCase() {
         assertNotNull("preview() 的 Map 参数前置分支应认领该调用", result)
         assertEquals("t_user", result!!.tableName)
         assertTrue("不应退化成全表 SELECT：${result.sql}", result.sql.contains("WHERE"))
+    }
+
+    /**
+     * T-JpaGenericCoreMapParams T5：**实体类型解析不出**（`entityClass == null`）且模型未宣告阻断时，
+     * 必须返回带归因的 refusal（非 null），不再静默 `return null`。
+     *
+     * 夹具刻意用「泛型实参静态不可定」的形态（返回类型 `List<?>`）：无论后续是否补齐泛型替换，
+     * 该调用的实体类型都解析不出来，故本用例只钉 T5 的呈现口径，不依赖实体解析能力的进展。
+     */
+    fun testEntityTypeUnresolvedYieldsVisibleRefusal() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import java.util.HashMap;
+            import java.util.List;
+            import java.util.Map;
+
+            public class Demo {
+                private Repo repo;
+
+                public Object ops() {
+                    return repo.findAllByParams(new HashMap<String, Object>() {{
+                        put("userName_like", "ad");
+                    }});
+                }
+            }
+
+            interface Repo {
+                List<?> findAllByParams(Map<String, Object> params);
+            }
+            """.trimIndent(),
+        )
+        val result = newService().previewMapParams(call("findAllByParams"))
+        assertNotNull("实体解析不出时必须给可见归因，不得静默返回 null（图标在、点开无提示）", result)
+        assertEquals("归因 refusal 不产出 SQL", "", result!!.sql)
+        val warning = result.warning.orEmpty()
+        assertTrue("归因须点明泛型未绑定：$warning", warning.contains("泛型 T 未绑定"))
+        assertTrue("归因须给出出路（子类调用点 / 显式声明实体）：$warning", warning.contains("子类调用点"))
+        assertTrue("归因须走既有 refusal 文案族：$warning", warning.contains("无法静态还原"))
+    }
+
+    /**
+     * T-JpaGenericCoreMapParams T5：泛型基类 + 子类调用点（用户 PR #2 的真实形态）——定位器把
+     * 泛型类型变量 `T` 当成实体返回时，**不得**渲染成 `FROM t` 这种错表 SQL，必须走可见归因。
+     *
+     * 实测读数（本 head，未合车道 A）：`entityClass = PsiTypeParameterImpl(T)`、
+     * `JpaEntityResolver` 按类名兜底推出 `tableName = t`、SQL 为
+     * `SELECT … FROM t WHERE username LIKE '%wang%'`。错表 SQL 比静默 null 更坏，故
+     * [SqlPreviewService.previewMapParams] 把「类型变量」与「取不到实体」同档处理。
+     *
+     * 车道 A 合入后本夹具会解析出 `UserEntity` → 走真 SQL 分支；此时本用例退化为
+     * 「认领了就不许返回 null」这条不变式（下方 if 分支），仍然成立。
+     */
+    fun testGenericBaseClassTypeParameterNeverRendersBogusTable() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import java.util.HashMap;
+            import java.util.List;
+            import java.util.Map;
+
+            public class Demo {
+                private UserService userService;
+
+                public Object ops() {
+                    return userService.findAllByParams(new HashMap<String, Object>() {{
+                        put("username_like", "wang");
+                    }});
+                }
+            }
+
+            class CoreCurdService<T> {
+                public List<T> findAllByParams(Map<String, Object> params) { return null; }
+            }
+
+            class UserService extends CoreCurdService<UserEntity> {}
+
+            @javax.persistence.Entity
+            @javax.persistence.Table(name = "t_user")
+            class UserEntity {
+                @javax.persistence.Id
+                private Long id;
+                private String username;
+            }
+            """.trimIndent(),
+        )
+        val result = newService().previewMapParams(call("findAllByParams"))
+        assertNotNull("Map 调用点已认领，不得静默返回 null（图标在、点开无提示）", result)
+        if (result!!.sql.isEmpty()) {
+            // 实体仍解析不出（本 head 的现状）：必须是带归因的 refusal，且不得把类型变量名当表名
+            assertTrue(
+                "空 SQL 必须带可见归因：${result.warning}",
+                result.warning.orEmpty().contains("泛型 T 未绑定"),
+            )
+            assertNull("类型变量不是表名，refusal 不得回填假表名: ${result.tableName}", result.tableName)
+        } else {
+            // 车道 A 合入后走这里：真 SQL 不得使用类型变量名兜底出来的假表 `t`
+            assertFalse("不得渲染成假表 t：${result.sql}", result.sql.contains("FROM t"))
+            assertFalse("不得出现空 SELECT 列表：${result.sql}", result.sql.contains("SELECT \nFROM"))
+        }
     }
 
     fun testNonMapParamsAnchorReturnsNull() {

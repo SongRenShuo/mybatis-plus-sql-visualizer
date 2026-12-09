@@ -285,6 +285,65 @@ class MapParamsConverterTest {
         assertEquals("name", (result.conditions.single() as Condition.Like).column.columnName)
     }
 
+    /**
+     * T-JpaGenericCoreMapParams T4：`-` 是用户框架（`CoreCurdService` `split(name, "-")`）的
+     * 关联路径分隔符，`user-name` 与 `user.name` 必须解析到同一个列名。
+     *
+     * 本版**不展开 join**（用户那边是 `path.get("name")`，谓词落在关联路径上；我们只给平表列名），
+     * 故 `-` 路径命中后额外留一条 warning——这条 warning 是「已解析但语义不完整」的唯一可见信号，
+     * 与 `user.name` 的静默取末段刻意不同（`.` 是既有口径，不在此车道改）。
+     */
+    @Test
+    fun testNestedDashPathResolvesLikeDotPath() {
+        val dashed = buildOne(entry("user-name_eq", "user-name", MapSuffixOp.EQ, literal("'张'")))
+        val dashedColumn = (dashed.conditions.single() as Condition.Simple).column.columnName
+        assertEquals("`user-name` 应解析到末段列 name", "name", dashedColumn)
+        assertTrue(
+            "`-` 路径应说明 join 未展开: ${dashed.warnings}",
+            dashed.warnings.any { it.contains("未展开 join") && it.contains("user-name") },
+        )
+
+        val dotted = buildOne(entry("user.name_eq", "user.name", MapSuffixOp.EQ, literal("'张'")))
+        assertEquals(
+            "`user-name` 与 `user.name` 必须落到同一列",
+            (dotted.conditions.single() as Condition.Simple).column.columnName,
+            dashedColumn,
+        )
+        assertTrue("既有 `.` 路径行为不得变（不新增 warning）: ${dotted.warnings}", dotted.warnings.isEmpty())
+    }
+
+    /**
+     * T-JpaGenericCoreMapParams T4：首段之后的 `MM` 前缀是多对多 `root.joinSet(...)` 语义。
+     *
+     * 静态无从还原 join，**不猜 SQL**：整条条件跳过 + 明确 warning（猜一个平表列名会把「多对多
+     * 过滤」静默降级成「主表列过滤」）。`roles-MMname` 是用户框架的原生写法（`MM` 紧贴属性名），
+     * `roles-MM-name` 是同一语义的另一种拼法，两者都必须命中；首段带 `MM` 不命中（用户那边它是
+     * `root.get("MMroles")`，不是 joinSet）。
+     */
+    @Test
+    fun testManyToManyPathSkippedWithWarning() {
+        for (propertyPath in listOf("roles-MMname", "roles-MM-name")) {
+            val rawKey = "${propertyPath}_eq"
+            val result = buildOne(entry(rawKey, propertyPath, MapSuffixOp.EQ, literal("'r'")))
+            assertTrue("多对多 joinSet 不得猜 SQL: $rawKey → ${result.conditions}", result.conditions.isEmpty())
+            assertTrue(
+                "应有 joinSet 警告: ${result.warnings}",
+                result.warnings.contains("多对多 joinSet 暂不支持静态还原: $rawKey"),
+            )
+        }
+
+        // 首段带 MM 不是 joinSet 语义（用户：root.get("MMroles").get("name")）→ 仍按嵌套路径解析
+        val firstSegmentMm = buildOne(entry("MMroles-name_eq", "MMroles-name", MapSuffixOp.EQ, literal("'r'")))
+        assertTrue(
+            "首段 MM 不应被当成 joinSet 跳过: ${firstSegmentMm.warnings}",
+            firstSegmentMm.conditions.isNotEmpty(),
+        )
+        assertTrue(
+            "首段 MM 不得出 joinSet 警告: ${firstSegmentMm.warnings}",
+            firstSegmentMm.warnings.none { it.contains("joinSet") },
+        )
+    }
+
     @Test
     fun testUnmatchedColumnKeepsNameAndWarns() {
         val result = buildOne(entry("nickname_eq", "nickname", MapSuffixOp.EQ, literal("'x'")))
