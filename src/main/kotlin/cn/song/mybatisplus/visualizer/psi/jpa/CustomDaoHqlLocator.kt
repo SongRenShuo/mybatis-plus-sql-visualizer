@@ -740,6 +740,20 @@ object CustomDaoHqlLocator {
     }
 
     /**
+     * T-HqlPassthroughPreview（定义处 / 调用处两个 gutter provider 的**共用出口**）：
+     * 把任意表达式按与认领判定**同一实现**求成 HQL 文本。
+     *
+     * 只暴露求值结果，不改任何判据。调用方用它把「局部变量初始化式」「调用处实参」求成 HQL 文本，
+     * 再配 [hqlContentMatches] 做内容判定——禁止在 provider 里复制第二份提取逻辑
+     * （本仓已因两套提取逻辑分叉吃过 T-EmbeddedColPrefix 的亏，见 [extractArgumentText] KDoc）。
+     *
+     * @param expression 待求值表达式（字面量 / `+` 拼接 / 变量引用 / 源码可见方法返回值 / StringBuilder 承载）
+     * @return Pair(HQL 文本, 是否纯字面量)；不可静态求值时为 `(null, false)`
+     */
+    internal fun extractHqlTextForPreview(expression: PsiExpression): Pair<String?, Boolean> =
+        extractHqlString(expression)
+
+    /**
      * T-HqlBufConcat：借用 [SqlStringConcatenator] 聚合 StringBuilder/StringBuffer 承载的 SQL
      * （`sb` 变量 / `sb.toString()` / `sb.append(x).toString()`）。
      *
