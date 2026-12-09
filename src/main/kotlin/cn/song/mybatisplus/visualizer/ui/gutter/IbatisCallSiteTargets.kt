@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiLiteralExpression
@@ -58,10 +59,13 @@ internal object IbatisCallSiteTargets {
     /**
      * 单 callee 体的 PSI 元素预算（计划 §5.4 P4 判据）。
      *
-     * 超过即放弃该 callee、返回**已收集到的那部分**（不抛异常、不刷日志）——「大方法里突然
-     * 没图标」比「偶尔少一条候选」更难解释，所以宁可少收，也不让慢趟在巨型方法体上失控。
+     * 超过即放弃该 callee、返回**已收集到的那部分**（不抛异常；每方法留一条 debug 痕迹，
+     * 见 [logBudgetOnce]）——「大方法里突然没图标」比「偶尔少一条候选」更难解释，所以宁可少收，
+     * 也不让慢趟在巨型方法体上失控。
      */
     const val MAX_BODY_ELEMENTS: Int = 2000
+
+    private val LOG = Logger.getInstance(IbatisCallSiteTargets::class.java)
 
     /** 单方法体最多收集的语句条数（多语句走 `SqlSelectionDialog`，再多就是选不过来了）。 */
     private const val MAX_STATEMENTS_PER_BODY: Int = 8
@@ -114,8 +118,12 @@ internal object IbatisCallSiteTargets {
         val stack = ArrayDeque<PsiElement>()
         stack.addLast(body)
         var visited = 0
+        var budgetExhausted = false
         while (stack.isNotEmpty()) {
-            if (visited >= MAX_BODY_ELEMENTS) break
+            if (visited >= MAX_BODY_ELEMENTS) {
+                budgetExhausted = true
+                break
+            }
             val element = stack.removeLast()
             visited++
             if (element is PsiMethodCallExpression) {
@@ -132,7 +140,22 @@ internal object IbatisCallSiteTargets {
                 child = child.prevSibling
             }
         }
+        // P4（2026-12-09 收口）：预算耗尽必须**留一条痕迹**——否则「这个 callee 为什么没图标」
+        // 只剩「静默返回空列表」一种解释。每方法只记一次（daemon 每趟都会重算，不去重会刷屏）。
+        if (budgetExhausted) logBudgetOnce(method, visited)
         return refs
+    }
+
+    /** 预算耗尽日志去重集（键＝类限定名#方法名，不持有 PSI）。 */
+    private val budgetLoggedKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    private fun logBudgetOnce(method: PsiMethod, visited: Int) {
+        val key = "${method.containingClass?.qualifiedName ?: "?"}#${method.name}"
+        if (!budgetLoggedKeys.add(key)) return
+        LOG.debug(
+            "[gutter] call-site body budget exhausted: $key visited=$visited " +
+                "(MAX_BODY_ELEMENTS=$MAX_BODY_ELEMENTS) — 该 callee 的调用处不出图标",
+        )
     }
 
     /** 单个调用表达式 → [StmtRef]；不满足「入口方法名 + 首参非空 String 字面量」返回 `null`。 */

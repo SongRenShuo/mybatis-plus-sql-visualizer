@@ -808,11 +808,16 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
      *
      * P2 预算 ≤ 30ms（首趟，冷缓存）；P3 预算 ≤ 5ms（同文件第二趟，L2 callee 级缓存命中）。
      * 读数同机同进程 `System.nanoTime()`，打印在用例输出里。
+     *
+     * **必须显式关掉 P5 密度门**（`maxCandidatesProvider = { 0 }`）：800 调用点已超默认阈值 400，
+     * 门一开整趟零产出，这里测的就变成「门生效了」而不是「每候选的真实成本」——两个读数会在
+     * 同一份语料上互相掩盖。门的边界行为由 [IbatisCallSitePreviewGateTest] 的三条用例单独钉住。
      */
     fun testP2P3大文件800调用点首趟与第二趟耗时() {
         addSqlMap()
         addEntity()
         val caller = addBigCaller(800)
+        IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider = { 0 }
 
         val firstStart = System.nanoTime()
         val first = markers(callSite, caller).size

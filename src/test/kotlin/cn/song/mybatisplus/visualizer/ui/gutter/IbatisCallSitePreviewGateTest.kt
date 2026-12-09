@@ -206,6 +206,49 @@ class IbatisCallSitePreviewGateTest : BasePlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
+    // P5 密度门（D5 收口：实测 P2/P3 超标后补的兜底门）
+    // ------------------------------------------------------------------
+
+    /**
+     * 候选数**超过**阈值 ⇒ 整趟放弃（不是「尾部不出图标」）。
+     *
+     * 反向自证锚：把 `collectSlowLineMarkers` 里的密度门整段删掉 → 本用例恰红。
+     * 夹具的调用方有两个候选（`qryOpGuideModelByName` + `plainHelper`），阈值给 1 即超限。
+     */
+    fun test密度门_候选数超上限整趟零图标() {
+        addSqlMap()
+        addEntity()
+        val caller = addCaller()
+        IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider = { 1 }
+
+        assertEquals(
+            "候选调用数 > 上限时必须整趟放弃（半残形态无法解释「为什么只有前 N 个调用有图标」）",
+            0,
+            markers(callSite, caller).size,
+        )
+    }
+
+    /** 候选数**等于**阈值 ⇒ 照常产出（门是 `>` 不是 `>=`，边界不算超限）。 */
+    fun test密度门_候选数等于上限照常产出() {
+        addSqlMap()
+        addEntity()
+        val caller = addCaller()
+        IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider = { 2 }
+
+        assertEquals("候选数等于上限不属于超限", 1, markers(callSite, caller).size)
+    }
+
+    /** 阈值 0 ＝关闭密度门（真机 A/B 回退通道）：超限语料照常产出。 */
+    fun test密度门_阈值零关闭密度门() {
+        addSqlMap()
+        addEntity()
+        val caller = addCaller()
+        IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider = { 0 }
+
+        assertEquals("阈值 0 表示关闭密度门（回退通道）", 1, markers(callSite, caller).size)
+    }
+
+    // ------------------------------------------------------------------
     // 驱动
     // ------------------------------------------------------------------
 

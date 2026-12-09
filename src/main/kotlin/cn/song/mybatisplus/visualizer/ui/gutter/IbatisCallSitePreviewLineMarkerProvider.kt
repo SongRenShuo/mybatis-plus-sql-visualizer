@@ -19,6 +19,7 @@ import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
@@ -136,27 +137,43 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         val project = elements.firstOrNull()?.project ?: return
         // G0 项目门：工程内没有 sqlMap 语句映射文件 ⇒ 整趟零产出（每工程一次缓存，P1 预算）
         if (!projectHasIbatisProvider(project)) return
+        // G2 元素门**先整体过一遍**（零 resolve）：① 后面密度门要用候选数，② 命中率在真实文件里很低
+        // （每行可能有好几个叶子元素，但只有调用名是候选），先筛一遍能省掉循环里的重复父链判定。
+        val candidates = ArrayList<PsiMethodCallExpression>()
+        for (element in elements) {
+            IbatisCallSiteTargets.candidateCall(element)?.let(candidates::add)
+        }
+        if (candidates.isEmpty()) return
+        // P5 密度门（D5 收口，2026-12-09 实测后补）：本趟候选调用数超上限即**整趟放弃**。
+        // 实测（计划 §7.3）：800 调用点文件首趟 738ms / 稳态 52ms —— 主成本是每调用点一次
+        // `resolveMethod()`，L1/L2 只省子树扫描、不省 resolve。病态大文件（生成代码）里给图标
+        // 意义有限，但每趟 700ms 是用户能直接感知的卡顿，故设上限；超限整趟放弃而不是「尾部不再
+        // 产出」——半残形态无法向用户解释「为什么这个文件只有前 400 个调用有图标」。
+        // 阈值 0/负数＝关闭密度门（回到 D5 前行为，真机 A/B 用）。
+        val maxCandidates = maxCandidatesProvider()
+        if (maxCandidates > 0 && candidates.size > maxCandidates) {
+            logDensityOnce(project, candidates.size, maxCandidates)
+            return
+        }
         // L1：趟内 memo（N 个调用点指向同一 callee 时只 resolve + 扫描 1 次）
         val memo = HashMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>()
-        for (element in elements) {
-            createMarkers(element, memo)?.let(result::add)
+        for (call in candidates) {
+            markerFor(call, memo)?.let(result::add)
         }
     }
 
     /**
-     * 一个元素 → 至多一枚调用处预览图标；不是候选、callee 无可达语句、或目标语句确实不存在时返回 null。
+     * 一个候选调用 → 至多一枚调用处预览图标；callee 无可达语句、或目标语句确实不存在时返回 null。
      *
-     * 判定序（计划 §5.2）：G2 元素门（零 resolve）→ dumb 窗早退 → G3 解析门 → L1/L2 → G5 三态。
+     * 判定序（计划 §5.2）：G2 由调用方整体筛过 → dumb 窗早退 → G3 解析门 → L1/L2 → G5 三态。
      * **不 catch 任何异常**：`ProcessCanceledException` 必须上抛让本趟作废，吞掉等于把「没算完」
      * 写成「没有」（与 [IbatisJavaToXmlLineMarkerProvider.createMarkers] 同一契约）。
      */
-    private fun createMarkers(
-        element: PsiElement,
+    private fun markerFor(
+        call: PsiMethodCallExpression,
         memo: MutableMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>,
     ): LineMarkerInfo<*>? {
-        // G2 元素门：叶子 identifier → 有**限定符**的调用表达式，且方法名 ∉ 定义处入口方法表
-        val call = IbatisCallSiteTargets.candidateCall(element) ?: return null
-        val project = element.project
+        val project = call.project
         // dumb 窗（计划 §七 N8）：不产出、不写缓存——此时 resolveMethod() 不可靠，乐观产出会指向错方法，
         // 且 L2 会把这份错结果固化成「确定没有」的负缓存（理由见类 KDoc「dumb 窗不产出」）
         if (isDumbProvider(project)) return null
@@ -413,6 +430,35 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         /** 测试缝：G0 项目门（生产＝工程内有 sqlMap 语句映射文件，按项目结构版本缓存）。 */
         internal var projectHasIbatisProvider: (Project) -> Boolean = DEFAULT_PROJECT_HAS_IBATIS
 
+        /** P5 密度门 Registry 键（`plugin.xml` 的 `<registryKey>` 已登记，默认 400）。 */
+        internal const val MAX_CANDIDATES_REGISTRY_KEY = "sqlvis.gutter.callSiteMaxCandidates"
+
+        /** 密度门默认阈值：单趟单文件的候选调用上限（0/负数＝关闭）。 */
+        internal const val DEFAULT_MAX_CANDIDATES = 400
+
+        /** 生产默认阈值读取（键未登记等异常兜底回默认值，形态承 [GutterWarmScheduler.readDelayMs]）。 */
+        private val DEFAULT_MAX_CANDIDATES_PROVIDER: () -> Int = {
+            runCatching { Registry.intValue(MAX_CANDIDATES_REGISTRY_KEY, DEFAULT_MAX_CANDIDATES) }
+                .getOrDefault(DEFAULT_MAX_CANDIDATES)
+        }
+
+        /** 测试缝：P5 密度门阈值（0/负数＝关闭密度门）。 */
+        internal var maxCandidatesProvider: () -> Int = DEFAULT_MAX_CANDIDATES_PROVIDER
+
+        /**
+         * 密度门日志去重集（每条「文件 + 候选数 + 阈值」只记一次）。
+         *
+         * 不做去重就会在超限大文件里**每趟刷一条**——daemon 每趟都会重新判定，日志会被刷屏，
+         * 与 `IbatisJavaToXmlLineMarkerProvider.optimisticLoggedKeys` 同一纪律。
+         */
+        private val densityLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** 密度门触发：一次 debug 日志（见 [densityLoggedKeys] 的去重口径）。 */
+        private fun logDensityOnce(project: Project, candidates: Int, max: Int) {
+            if (!densityLoggedKeys.add("${project.locationHash}|$candidates|$max")) return
+            LOG.debug("[gutter] call-site skipped: candidates=$candidates > max=$max (density gate)")
+        }
+
         /**
          * L3 正缓存键：`locationHash|` + 语句身份（`ns.id` 形态直接用语句 id；裸 id 带上
          * `ownerNamespace`——同一个裸 id 在不同 DAO 上可能偏好不同的 sqlMap 文件）。
@@ -428,8 +474,10 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         internal fun resetForTest() {
             resolvedCallSiteKeys.clear()
             projectGateCache.clear()
+            densityLoggedKeys.clear()
             isDumbProvider = DEFAULT_IS_DUMB
             projectHasIbatisProvider = DEFAULT_PROJECT_HAS_IBATIS
+            maxCandidatesProvider = DEFAULT_MAX_CANDIDATES_PROVIDER
         }
 
         /**
