@@ -598,7 +598,7 @@ class SqlPreviewService(internal val project: Project) {
             // T-MapperAnnotationWrapperTemplate（D323 T2-3）：点击时**一次**判定注解模版（就地扫方法体，
             // 不用 ReferencesSearch——dumb 模式会卡），结果随模型进面板；面板每帧只做「生成片段 + 套模版」。
             // 未命中（含判定层桩返回 null）→ annotationTemplate=null，产物逐字节等于接线前。
-            val annotationTemplate = resolveAnnotationTemplate(anchor, wrapperVariableName(located))
+            val annotationTemplate = resolveAnnotationTemplate(anchor, wrapperVariableName(anchor))
             val result = buildPreviewResult(
                 located.chain.wrapperType, table, pagedStatement, countSql,
                 historyFingerprintSeed = historyFingerprintSeed,

@@ -46,9 +46,6 @@ import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.AssociationInfo
 import cn.song.mybatisplus.visualizer.model.MapperAnnotationTemplate
 import cn.song.mybatisplus.visualizer.psi.MapperAnnotationTemplateLocator
-import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiMethodCallExpression
-import com.intellij.psi.util.PsiTreeUtil
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.UpdateStatement
 import cn.song.mybatisplus.visualizer.model.WrapperType

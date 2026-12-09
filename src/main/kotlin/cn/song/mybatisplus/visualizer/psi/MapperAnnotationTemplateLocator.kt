@@ -133,9 +133,10 @@ object MapperAnnotationTemplateLocator {
      * wrapper 实参 → 形参（对齐 `XmlEwResolver.findWrapperParam` 的口径，方向相反：这里从调用处出发）。
      *
      * 多参调用时的定位口径（三条，按优先级）：
-     *  1. **调用方指名**：`wrapperName` 非空时，按「实参文本 == 变量名」或「形参 @Param 名 == 变量名」锁定位置，
-     *     再要求该形参名与变量名自洽；对不上就返回 null，**不改换其它实参**——调用方既然指名了，
-     *     指错等于判不出来，宁可降级也不猜；
+     *  1. **调用方指名**：`wrapperName` 非空时，按「实参文本 == 变量名」锁**位置**即可，**不校验形参名**——
+     *     调用处的局部变量名与 Mapper 形参名本来就不必相同（Service 里 `qw`、Mapper 里 `@Param("ew") wrapper`
+     *     是常态）。占位匹配只认形参的 @Param 名/形参名，见 [resolve] 第 4 步；
+     *     实参文本对不上（内联链等）→ 退回按形参名匹配，再不行交给下面的兜底，不擅自换位置；
      *  2. **注解指名**：无名时在「形参类型简单名含 Wrapper」的候选里，优先取「实参文本与 @Param 名都等于
      *     某个占位变量名」的那个位置（这正是注解 `${x...}` 要展开的变量）；
      *  3. **兜底**：候选里 @Param 名命中任一占位者，其次第一个 Wrapper 类型形参
@@ -155,14 +156,16 @@ object MapperAnnotationTemplateLocator {
         val described = parameters.map { describe(it) }
 
         if (wrapperName != null) {
-            // 先按实参文本（调用处所见）锁位置，再按形参名（@Param 优先）兜位置
-            val byArgument = arguments.withIndex()
+            // 实参文本（调用处所见）锁位置；**不校验形参名**——局部变量名与 Mapper 形参名本来就不必相同，
+            // 占位匹配在 resolve 第 4 步只认形参的 @Param 名/形参名（2026-12-10 集成实测：
+            // Service 变量 `qw` + `@Param("ew") UpdateWrapper wrapper` 曾被这条误杀）
+            arguments.withIndex()
                 .firstOrNull { (_, argument) -> argument.text.trim() == wrapperName }
-                ?.index
-            val index = byArgument ?: described.indexOfFirst { it.first == wrapperName }
-            if (index < 0 || index >= parameters.size) return null
-            // 指名的实参与形参必须自洽：形参名对不上 wrapper 变量名 ⇒ 不是这根 wrapper
-            return parameters[index].takeIf { described[index].first == wrapperName }
+                ?.let { return parameters.getOrNull(it.index) }
+            // 实参不是裸变量（内联链 / 表达式）→ 按形参名兜位置，仍对不上交给下面的兜底
+            described.indexOfFirst { it.first == wrapperName }
+                .takeIf { it >= 0 && it < parameters.size }
+                ?.let { return parameters[it] }
         }
 
         val candidates = described.withIndex().filter { (_, info) -> info.second }

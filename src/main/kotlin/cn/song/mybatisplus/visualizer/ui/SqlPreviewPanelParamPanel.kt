@@ -49,11 +49,15 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
+import kotlin.math.max
 import java.awt.Insets
 import java.awt.FontMetrics
 import javax.swing.border.Border
+import javax.swing.AbstractButton
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JCheckBox
@@ -932,17 +936,62 @@ internal fun SqlPreviewPanel.fieldFillOverlay(): FieldFillSimulation.Overlay {
  * 长文本截断后按钮不再被推出视口）。
  */
 
-internal fun SqlPreviewPanel.sectionHeaderRow(title: String, buttons: List<JButton> = emptyList()): JBPanel<JBPanel<*>> {
-    val row = JBPanel<JBPanel<*>>(BorderLayout())
-    row.add(TitledSeparator(title), BorderLayout.CENTER)
-    if (buttons.isNotEmpty()) {
-        row.add(JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 2, 2)).apply {
-            buttons.forEach { add(it) }
-        }, BorderLayout.EAST)
+internal fun SqlPreviewPanel.sectionHeaderRow(title: String, buttons: List<AbstractButton> = emptyList()): JBPanel<JBPanel<*>> {
+    val titleComponent = TitledSeparator(title)
+    val actionsComponent = if (buttons.isEmpty()) null else JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 2, 2)).apply {
+        buttons.forEach { add(it) }
     }
+    val row = JBPanel<JBPanel<*>>(BorderLayout())
     row.border = JBUI.Borders.empty(0, 8, 2, 8)
+    if (actionsComponent == null) {
+        row.add(titleComponent, BorderLayout.CENTER)
+        return row
+    }
+    val stacked = headerShouldStack(titleComponent, actionsComponent)
+    if (stacked) {
+        row.add(titleComponent, BorderLayout.NORTH)
+        row.add(actionsComponent, BorderLayout.SOUTH)
+    } else {
+        row.add(titleComponent, BorderLayout.CENTER)
+        row.add(actionsComponent, BorderLayout.EAST)
+    }
+    // 视口后续变宽/变窄：重新判定并换位（不在 layout 里换，避免两趟才收敛）
+    row.addComponentListener(object : java.awt.event.ComponentAdapter() {
+        override fun componentResized(e: java.awt.event.ComponentEvent) = reflowHeaderRow(row, titleComponent, actionsComponent)
+    })
     return row
 }
+
+/**
+ * D322（FR-0049 布局收口）：标题行「放不下就换行」的判定。
+ *
+ * 500px 分栏实测（`SqlPreviewPanelFixedScopeTest#testFixedScopeLayoutAt500PxSplit`）：加一个「含固定」
+ * 复选框后操作组右缘到 290px、视口只有 250px ⇒ 参数面板被撑出横向滚动条、标题被挤没。砍控件（去掉
+ * 「清除」）或砍标签（只留方框）都会丢信息，所以改成**换行**：标题独占一行、操作组整组下移，两个动作
+ * 按钮的相邻关系与顺序完全不变。
+ *
+ * 判据用**视口宽**而不是行宽——行宽由 preferredSize 决定，用行宽判会自证「放得下」（面板被撑宽后
+ * 行宽就变宽了）。视口未布局（width<=0）按不换行处理，行为同旧版。
+ */
+private fun SqlPreviewPanel.headerShouldStack(title: Component, actions: Component): Boolean {
+    val available = paramScroll.viewport.width
+    if (available <= 0) return false
+    return available < title.preferredSize.width + actions.preferredSize.width + HEADER_STACK_GAP_PX
+}
+
+/** 视口尺寸变化后重排标题行：判定与构建期同源，只在状态翻转时换位并 revalidate。 */
+private fun SqlPreviewPanel.reflowHeaderRow(row: JBPanel<*>, title: Component, actions: Component) {
+    val layout = row.layout as? BorderLayout ?: return
+    val currentlyStacked = layout.getLayoutComponent(BorderLayout.SOUTH) === actions
+    if (headerShouldStack(title, actions) == currentlyStacked) return
+    row.remove(actions)
+    row.add(actions, if (currentlyStacked) BorderLayout.EAST else BorderLayout.SOUTH)
+    row.revalidate()
+    row.repaint()
+}
+
+/** 标题行换行余量：行内边距 16 + 8，贴着极限换行会让标题末尾与按钮组视觉粘连。 */
+private const val HEADER_STACK_GAP_PX = 24
 
 /**
  * 批量「参数列」分区标题行（T-M23.2 回归，T-M26.3 TitledSeparator 化）：左侧分区标题 +
@@ -1030,7 +1079,7 @@ internal fun SqlPreviewPanel.conditionSectionHeader(): JBPanel<JBPanel<*>> {
         clearButton = null
         return sectionHeaderRow(MpSqlVisualizerBundle.message("panel.condition.section"))
     }
-    val actions = mutableListOf<JButton>()
+    val actions = mutableListOf<AbstractButton>()
     if (hasFixed) {
         fixedScopeCheckBox = JCheckBox(
             MpSqlVisualizerBundle.message("panel.condition.includeFixed"),

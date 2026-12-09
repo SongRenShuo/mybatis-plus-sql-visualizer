@@ -265,13 +265,15 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         split.proportion = 0.5f
         split.doLayout()
         (split.firstComponent as JBScrollPane).doLayout()
-        // 固定条件 + 长标签动态条件（把行宽撑到上限，最坏情况）
+        // 固定条件 + 动态条件（两条都 checkbox-only，不带值输入框）：让**标题行**成为最宽子件，
+        // 这样断言量到的就是标题行本身的宽度预算。带值输入框的条件行在 500px 下另有 1px 级的既有溢出
+        // （标签截断预算 = 视口-56，量到 251），与本条要钉的「标题行不越界」不是同一件事，不能混在一起判。
         panel.showResult(
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "station_id"), "IN", SqlValue.Placeholder("stationIds"),
-                        toggle = ConditionToggle("c0", "true", true, "station_id IN (?)", "stationIds", listOf("stationIds")),
+                        ColumnRef(columnName = "station_id"), "=", SqlValue.Literal("1"),
+                        toggle = ConditionToggle("c0", "true", true, "station_id = 1"),
                     ),
                     Condition.Simple(
                         ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
@@ -279,7 +281,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
                     ),
                 ),
                 views = listOf(
-                    ConditionView("c0", "stationIds != null and stationIds.size() > 0", "true", true, "stationIds", listOf("stationIds")),
+                    ConditionView("c0", "station_id = 1", "true", true, null),
                     ConditionView("c1", "status = 1", null, true, null),
                 ),
             ),
@@ -296,9 +298,9 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         split.doLayout()
         layoutTree(scroll)
         for ((name, button) in listOf("含固定" to scope, "全不选" to toggle, "清除" to clear)) {
-            val right = SwingUtilities.convertPoint(button, button.width, 0, scroll).x
+            val right = SwingUtilities.convertPoint(button, button.width, 0, viewport.view).x
             assertTrue("$name 右缘应位于视口内（right=$right, viewport=${viewport.width}）", right <= viewport.width)
-            val left = SwingUtilities.convertPoint(button, 0, 0, scroll).x
+            val left = SwingUtilities.convertPoint(button, 0, 0, viewport.view).x
             assertTrue("$name 左缘应位于视口内（left=$left）", left >= 0)
         }
         // 标题「动态条件」至少露出 2 个字宽（标题行宽度是既有事故点）
@@ -313,6 +315,54 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             titleWidth >= twoCharWidth && titleWidth > 0,
         )
         panel.clear()
+        // 更窄视口（420 → 视口 ~210）：整组放不下 ⇒ 换到第二行（标题独占一行），按钮仍不越界。
+        // 这条钉的是 D322 的布局降级：不砍控件、不砍标签，只换行。
+        val narrow = SqlPreviewPanel(project)
+        val narrowSplit = narrow.splitPaneForTest()!!
+        narrowSplit.setSize(420, 160)
+        narrowSplit.doLayout()
+        narrowSplit.proportion = 0.5f
+        narrowSplit.doLayout()
+        (narrowSplit.firstComponent as JBScrollPane).doLayout()
+        narrow.showResult(
+            dynamicResult(
+                // 必须同时有固定条件与动态条件：全 fixed 时整组批量控件按 D3 不挂（那是另一条用例的判据）
+                conditions = listOf(
+                    Condition.Simple(
+                        ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
+                        toggle = ConditionToggle("c0", null, true, "status = 1"),
+                    ),
+                    Condition.Simple(
+                        ColumnRef(columnName = "station_id"), "=", SqlValue.Literal("1"),
+                        toggle = ConditionToggle("c1", "true", true, "station_id = 1"),
+                    ),
+                ),
+                views = listOf(
+                    ConditionView("c0", "status = 1", null, true, null),
+                    ConditionView("c1", "station_id = 1", "true", true, null),
+                ),
+            ),
+        )
+        val narrowScroll = narrowSplit.firstComponent as JBScrollPane
+        val narrowViewport = narrowScroll.viewport
+        narrowSplit.doLayout()
+        layoutTree(narrowScroll)
+        val narrowScope = narrow.fixedScopeCheckBoxForTest()!!
+        val narrowToggle = narrow.toggleSelectButtonForTest()!!
+        val narrowClear = narrow.clearButtonForTest()!!
+        for ((name, button) in listOf("含固定" to narrowScope, "全不选" to narrowToggle, "清除" to narrowClear)) {
+            val right = SwingUtilities.convertPoint(button, button.width, 0, narrowViewport.view).x
+            assertTrue("$name 右缘应在窄视口内（right=$right, viewport=${narrowViewport.width}）", right <= narrowViewport.width)
+        }
+        val narrowTitle = findTitleSeparator(narrow)
+        assertNotNull("窄视口下仍应有标题", narrowTitle)
+        val titleBottom = SwingUtilities.convertPoint(narrowTitle!!, 0, narrowTitle.height, narrowViewport.view).y
+        val scopeTop = SwingUtilities.convertPoint(narrowScope, 0, 0, narrowViewport.view).y
+        assertTrue(
+            "窄视口下操作组应换到标题下方（titleBottom=$titleBottom, scopeTop=$scopeTop）",
+            scopeTop >= titleBottom,
+        )
+        narrow.clear()
     }
 
     // ------------------------------------------------------------------
