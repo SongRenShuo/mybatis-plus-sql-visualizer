@@ -7,9 +7,14 @@ import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiExpression
 import com.intellij.psi.PsiLiteralExpression
+import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiReferenceExpression
+import com.intellij.psi.PsiSubstitutor
+import com.intellij.psi.PsiType
+import com.intellij.psi.PsiTypeParameter
 import com.intellij.psi.PsiVariable
+import com.intellij.psi.util.PsiTreeUtil
 
 /**
  * Map 参数（后缀算子）查询定位器（T-MSW 车道 B，契约 §3.2）。
@@ -27,8 +32,9 @@ import com.intellij.psi.PsiVariable
  *  1. 方法名命中固定清单（大小写敏感）；`findAll` 额外要求**任一实参是 Map 字面量**，
  *     以免抢走既有的 CRUD / `Specification` 形态；
  *  2. 至少一个实参能被 [ArgResolver.resolveMapLiteral] 认成 Map；
- *  3. 实体 = receiver 的 `PsiClassType` 第一个泛型参数 → 方法返回类型（`List<Entity>` /
- *     `Optional<Entity>` / `Page<Entity>`）的第一个泛型参数 → 都没有则 null（**不猜**）；
+ *  3. 实体 = receiver 的 `PsiClassType` 第一个泛型参数 → 「接收者 → 方法声明类」泛型替换后的
+ *     返回类型实参（泛型基类 + 子类调用，见 [resolveEntityViaSubstitution]）→ 方法返回类型
+ *     （`List<Entity>` / `Optional<Entity>` / `Page<Entity>`）的第一个泛型参数 → 都没有则 null（**不猜**）；
  *  4. 种类由方法名派生（见 [MapParamsKind]）；
  *  5. `UPDATE` 的 SET / WHERE 分工见 [classifyUpdateRole]；
  *  6. `Pageable` / `PageRequest.of(page, size)` / `Sort` 实参 → [MapParamsQueryModel.page] /
@@ -113,6 +119,14 @@ object MapParamsQueryLocator {
 
     /** 变量追踪最大层数（防循环引用）。 */
     private const val MAX_TRACE_DEPTH = 3
+
+    /**
+     * 接收者 → 方法声明类的父类型遍历深度上限（T1）。
+     *
+     * 现实继承链（类 + 接口）通常 ≤5 层；给到 8 是留出 `ServiceImpl → AbstractService →
+     * CoreCurdService → BaseCrud → …` 这类深链，同时把「走不到声明类」的异常结构挡住。
+     */
+    private const val MAX_SUPERS_DEPTH = 8
 
     /** SET 侧参数名关键字（契约 §3.2 规则 5）。 */
     private val SET_NAME_KEYWORDS: List<String> = listOf("set", "value", "entity", "update")
@@ -496,33 +510,188 @@ object MapParamsQueryLocator {
     /**
      * 实体解析（契约 §3.2 规则 3，**不猜**）。
      *
-     * 顺序：receiver 的 `PsiClassType` 第一个泛型参数 → 方法返回类型（`List<Entity>` /
-     * `Optional<Entity>` / `Page<Entity>` / 裸实体）的第一个泛型参数 → null。
+     * 顺序：
+     *  1. receiver 的 `PsiClassType` 第一个泛型参数（既有口径，具体类场景走这条）；
+     *  2. 「接收者 → 方法声明类」泛型替换后的返回类型实参（见 [resolveEntityViaSubstitution]，
+     *     覆盖**泛型基类 + 子类调用**）；
+     *  3. 未替换的返回类型（`List<Entity>` / `Optional<Entity>` / `Page<Entity>` / 裸实体）的第一个泛型参数；
+     *  4. `resolveMethod()` 不可用时的「名字 + 实参个数」候选方法（见 [resolveEntityViaCandidateMethods]）；
+     *  5. 都不成立 → null。
+     *
+     * 类型形参（`T`）不算实体，绝不拿 `T` 去猜表；候选方法给出**不同**实体时同样返回 null（歧义不猜）。
      */
     private fun resolveEntity(call: PsiMethodCallExpression): EntityRef? {
         val receiverType = call.methodExpression.qualifierExpression?.type as? PsiClassType
         firstTypeArgument(receiverType)?.let { return it }
 
-        val method = call.resolveMethod() ?: return null
+        call.resolveMethod()?.let { method ->
+            resolveEntityViaSubstitution(call, method)?.let { return it }
+            resolveEntityViaReturnType(method)?.let { return it }
+        }
+        return resolveEntityViaCandidateMethods(call)
+    }
+
+    /** 旧口径：直接看方法返回类型（`List<Entity>` / `Page<Entity>` 的第一实参，或裸实体）。 */
+    private fun resolveEntityViaReturnType(method: PsiMethod): EntityRef? {
         val returnType = method.returnType as? PsiClassType ?: return null
-        val directClass = returnType.resolve()
-        if (directClass != null && !isCommonType(directClass) && returnType.parameters.isEmpty()) {
+        if (returnType.parameters.isEmpty()) {
+            val directClass = returnType.resolve() ?: return null
+            if (isCommonType(directClass) || isTypeParameter(directClass)) return null
             return EntityRef(directClass, directClass.name)
         }
         return firstTypeArgument(returnType)
     }
 
-    /** 取类型实参列表的第一个（拒绝常见类型——`List<String>` 不是实体）。 */
-    private fun firstTypeArgument(classType: PsiClassType?): EntityRef? {
-        if (classType == null) return null
-        val first = classType.parameters.firstOrNull() as? PsiClassType ?: return null
-        val resolved = first.resolve()
+    /**
+     * 候选方法兜底：`resolveMethod()` 取不到时（实参类型不可静态解析 → 重载歧义），
+     * 按「方法名 + 实参个数」在接收者继承链上枚举同名方法，逐个做泛型替换。
+     *
+     * 只接受**唯一**实体：多个候选给出不同实体时返回 null（不猜）。用户 demo 场景里
+     * `findAllByParams(MapUtil.builder(...).build())` 的实参是 Hutool 构建链（工程无 Hutool 类路径时
+     * 类型不可解析），`findAllByParams(QueryForm)` 与 `findAllByParams(Map)` 两个重载都只剩 `T`，
+     * 替换后同为 `TestUserEntity`——因此这里能定论而不是靠猜。
+     */
+    private fun resolveEntityViaCandidateMethods(call: PsiMethodCallExpression): EntityRef? {
+        val name = call.methodExpression.referenceName ?: return null
+        val arity = call.argumentList.expressions.size
+        val receiver = receiverClassRef(call) ?: return null
+        val candidates = receiver.psiClass.findMethodsByName(name, true)
+            .filter { it.parameterList.parametersCount == arity }
+        val found = LinkedHashMap<String, EntityRef>()
+        for (candidate in candidates) {
+            val entity = resolveEntityViaSubstitution(call, candidate) ?: continue
+            val key = entity.psiClass?.qualifiedName ?: entity.className ?: continue
+            found.putIfAbsent(key, entity)
+            if (found.size > 1) return null
+        }
+        return found.values.firstOrNull()
+    }
+
+    /** 实体解析用的接收者：类 + 该类自身类型形参的实参绑定（裸类型时为空替换器）。 */
+    private class ReceiverRef(val psiClass: PsiClass, val substitutor: PsiSubstitutor)
+
+    /**
+     * 泛型基类场景的实体解析（T-JpaGenericCoreMapParams T1）。
+     *
+     * 用户形态：
+     * ```java
+     * class TestUserService extends CoreCurdService<TestUserEntity, TestUserRepository> {
+     *     void run() { findAllByParams(MapUtil.builder().put("username_like", "wang").build()); }
+     * }
+     * // 基类：List<T> findAllByParams(Map<String, Object> map)
+     * ```
+     * 无限定名调用（隐式 `this`）时 receiver 是子类，方法声明在泛型基类，返回类型里只有类型形参 `T`。
+     * 这里沿 `PsiClass.superTypes` 从接收者走到声明类，逐层累计 [PsiSubstitutor]，再替换返回类型，
+     * 把 `List<T>` 换成 `List<TestUserEntity>` 后取第一个实参。
+     *
+     * **替换粒度是「类型实参」而不是「整个返回类型」**：实测（2024.3.7.1）对裸类型形参
+     * `substitutor.substitute(T)` 有效，但 `substitutor.substitute(List<T>)` 不会递归进实参、
+     * 原样返回 `List<T>`——三种来源（自建复合 / `resolveGenerics` 的 / 
+     * `TypeConversionUtil.getSuperClassSubstitutor` 的）表现一致，故按实参逐个替换。
+     *
+     * 边界（刻意保守，失败一律回落旧逻辑）：
+     *  - 接收者 / 声明类 / 方法返回类型任一取不到 → null；
+     *  - 继承链深度上限 [MAX_SUPERS_DEPTH]，超限或走不到声明类 → null；
+     *  - 替换后仍是类型形参（`T` 未绑定）→ null（不猜）。
+     */
+    private fun resolveEntityViaSubstitution(call: PsiMethodCallExpression, method: PsiMethod): EntityRef? {
+        val declaringClass = method.containingClass ?: return null
+        val receiver = receiverClassRef(call) ?: return null
+        val substitutor = substitutorToSuper(receiver.psiClass, receiver.substitutor, declaringClass, 0) ?: return null
+        val returnType = method.returnType as? PsiClassType ?: return null
+
+        // 裸实体返回（`T findOneByParams(Map)`）：直接替换返回类型本身
+        if (returnType.parameters.isEmpty()) return entityRefOf(substitutor.substitute(returnType))
+        // `List<T>` / `Page<T>` / `Optional<T>`：替换第一个类型实参后取实体
+        return entityRefOf(substitutor.substitute(returnType.parameters.first()))
+    }
+
+    /** 类型 → 实体引用（拒绝常见类型与未绑定的类型形参；类不可 resolve 时只留类名）。 */
+    private fun entityRefOf(type: PsiType?): EntityRef? {
+        val classType = type as? PsiClassType ?: return null
+        val resolved = classType.resolve()
         if (resolved != null) {
-            if (isCommonType(resolved)) return null
+            if (isCommonType(resolved) || isTypeParameter(resolved)) return null
             return EntityRef(resolved, resolved.name)
         }
-        return EntityRef(null, first.className)
+        return EntityRef(null, classType.className)
     }
+
+    /**
+     * 调用接收者 → [ReceiverRef]。
+     *
+     * 有 qualifier 且是 [PsiClassType] → 该类型（连同它自己的实参绑定）；
+     * 无限定名（隐式 `this`）→ 调用所在的类（类型形参保持未绑定，由 [PsiSubstitutor.EMPTY] 表达）。
+     */
+    private fun receiverClassRef(call: PsiMethodCallExpression): ReceiverRef? {
+        val qualifier = call.methodExpression.qualifierExpression
+        if (qualifier == null) {
+            val containingClass = PsiTreeUtil.getParentOfType(call, PsiClass::class.java) ?: return null
+            return ReceiverRef(containingClass, PsiSubstitutor.EMPTY)
+        }
+        val receiverType = qualifier.type as? PsiClassType ?: return null
+        val resolved = receiverType.resolveGenerics()
+        val psiClass = resolved.element ?: return null
+        return ReceiverRef(psiClass, resolved.substitutor)
+    }
+
+    /**
+     * 从 [current]（含 [currentSubstitutor] 绑定）沿父类型递归走到 [target]，返回 target 视角的替换器。
+     *
+     * 每层用 `superType.resolveGenerics()` 取「父类型形参 → 当前类形参」的原始绑定，再用
+     * [currentSubstitutor] 复合出「父类型形参 → 真实实参」的绑定（见 [composeSubstitutor]），
+     * 因此类继承、接口实现、多层泛型链都按同一口径处理。走不到 target（含深度超限）返回 null。
+     */
+    private fun substitutorToSuper(
+        current: PsiClass,
+        currentSubstitutor: PsiSubstitutor,
+        target: PsiClass,
+        depth: Int,
+    ): PsiSubstitutor? {
+        if (sameClass(current, target)) return currentSubstitutor
+        if (depth >= MAX_SUPERS_DEPTH) return null
+        for (superType in current.superTypes) {
+            val raw = superType.resolveGenerics()
+            val superClass = raw.element ?: continue
+            val superSubstitutor = composeSubstitutor(superClass, raw.substitutor, currentSubstitutor)
+            substitutorToSuper(superClass, superSubstitutor, target, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * 替换器复合：`父类型形参 → 当前类形参`（[rawSubstitutor]）再套一层 `当前类形参 → 实参`（[outer]）。
+     *
+     * 例：`UserDaoImpl → UserDao → GenericDao<T>`，走第二层时 raw 是 `T→TestUserEntity`，
+     * outer 是上一层复合结果（本层为空绑定），输出即 `T→TestUserEntity`。
+     */
+    private fun composeSubstitutor(
+        superClass: PsiClass,
+        rawSubstitutor: PsiSubstitutor,
+        outer: PsiSubstitutor,
+    ): PsiSubstitutor {
+        var result = PsiSubstitutor.EMPTY
+        for (parameter in superClass.typeParameters) {
+            val rawArgument = rawSubstitutor.substitute(parameter) ?: continue
+            val composed = outer.substitute(rawArgument) ?: continue
+            result = result.put(parameter, composed)
+        }
+        return result
+    }
+
+    /** PSI 类同一性（匿名类无 qualifiedName，退化为引用相等）。 */
+    private fun sameClass(left: PsiClass, right: PsiClass): Boolean {
+        if (left === right || left == right) return true
+        val leftName = left.qualifiedName ?: return false
+        return leftName == right.qualifiedName
+    }
+
+    /** 类型形参（`T` / `R`）不是实体——`PsiTypeParameter` 也是 [PsiClass]，必须显式排除。 */
+    private fun isTypeParameter(clazz: PsiClass): Boolean = clazz is PsiTypeParameter
+
+    /** 取类型实参列表的第一个（拒绝常见类型——`List<String>` 不是实体；拒绝未绑定的类型形参）。 */
+    private fun firstTypeArgument(classType: PsiClassType?): EntityRef? =
+        entityRefOf(classType?.parameters?.firstOrNull())
 
     // ------------------------------------------------------------------
     // 分页 / 排序实参
