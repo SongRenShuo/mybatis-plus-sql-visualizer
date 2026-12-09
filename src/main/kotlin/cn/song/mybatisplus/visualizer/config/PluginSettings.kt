@@ -115,6 +115,21 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
         var ibatisXmlEnabled: Boolean = true,
 
         /**
+         * T-CallSitePreview（默认**关**）：调用处上一层预览 SQL 图标开关。
+         *
+         * 开启后，调用方里的 `entity.qryXxx(...)` 这类**调用行**也会出 SQL 预览图标：插件解析
+         * 被调方法的方法体，找到其中按语句 id 的 DAO 调用再预览（反查方向与
+         * `IbatisJavaCallSites` 相反，靠 PSI resolve 而非词索引；开关关闭时该 provider 零产出，
+         * 不留任何扫描开销）。
+         *
+         * 默认关闭的两个理由：① 反查会**多一次方法解析**（每个候选调用行都要 resolve 被调方法）；
+         * ② 一个方法里含多条语句时图标含义不唯一（点击会让用户选）。
+         *
+         * 消费点见 `IbatisCallSitePreviewLineMarkerProvider`（T1，同批合流）。
+         */
+        var callSiteSqlPreviewEnabled: Boolean = false,
+
+        /**
          * T-PagesHql（默认 [PAGES_SOURCE_AUTO]）：maintainPage `<datasource>` 的源语言判定档。
          *
          * - [PAGES_SOURCE_AUTO]：按 `type` 属性 / 根标识符与 entityClass 的关系自动推断（默认 SQL 保守）；
