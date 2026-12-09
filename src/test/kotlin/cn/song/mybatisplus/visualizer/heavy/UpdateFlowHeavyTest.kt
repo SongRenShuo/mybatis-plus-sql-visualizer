@@ -74,7 +74,10 @@ class UpdateFlowHeavyTest : HeavyPlatformTestCase() {
         System.setProperty(UpdateSource.MANIFEST_URL_OVERRIDE, "${base()}/update.json")
 
         // ① 真实 HTTP 检查：发现新版本
-        val result = PluginUpdateRunner.check(PluginVersion.current())
+        // probe = { null }：本用例只考「Gitee 清单 → 下载 → 安装」这一条链路，市场侧显式关闭，
+        // 否则真打 plugins.jetbrains.com（本机联网时市场 2026.12.9 可能高于清单里的 9999.1.1 之外
+        // 的版本，读数随环境漂移；见 PluginUpdateRunnerTest 类头 T-ChannelBridge T4 说明）
+        val result = PluginUpdateRunner.check(PluginVersion.current(), probe = { null })
         assertTrue("应发现新版本，实际: $result", result is PluginUpdateRunner.CheckResult.Available)
         assertEquals("9999.1.1", (result as PluginUpdateRunner.CheckResult.Available).manifest.version)
 
@@ -101,7 +104,7 @@ class UpdateFlowHeavyTest : HeavyPlatformTestCase() {
         serveZip(valid = false)
         System.setProperty(UpdateSource.MANIFEST_URL_OVERRIDE, "${base()}/update.json")
 
-        val result = PluginUpdateRunner.check(PluginVersion.current())
+        val result = PluginUpdateRunner.check(PluginVersion.current(), probe = { null })
         assertTrue(result is PluginUpdateRunner.CheckResult.Available)
         val install = PluginUpdateRunner.downloadAndInstall(
             (result as PluginUpdateRunner.CheckResult.Available).manifest, null,

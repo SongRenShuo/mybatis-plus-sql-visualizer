@@ -290,6 +290,24 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
         var localUpdateDir: String = "",
 
         /**
+         * 市场正式版兜底探测开关（T-ChannelBridge T4，默认**开**）。
+         *
+         * 开启时自研「检查更新」（[cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.check]）
+         * 在读完内测清单后，再问一次
+         * Marketplace「当前 IDE 装得上的最高正式版」，取两者较高者——内测清单只推 `-beta.N`，
+         * 正式版在市场上，平台不推时用户点检查也能拿到正式版（计划 §四 方案 C）。
+         *
+         * 关闭后**一个市场请求都不发**，行为与 T-ChannelBridge 之前逐字一致（纯内测通道）。
+         * 存在的意义是企业内网/离线环境：那里 plugins.jetbrains.com 不可达，多发一次注定失败的
+         * 请求只是白等超时（虽然失败本身已静默降级，见
+         * [cn.song.mybatisplus.visualizer.update.MarketplaceUpdateProbe] 失败语义）。
+         *
+         * 只在系统属性 `mpvs.update.source=custom` 之外还有独立价值：`custom` 是「来源写哪儿」的
+         * 部署档，本开关是「要不要多问一句市场」的读数档，两者正交。
+         */
+        var marketplaceProbeEnabled: Boolean = true,
+
+        /**
          * SQL 反向转换的默认 Wrapper 形态（T-M36.3）：[REVERSE_AUTO] 自动 /
          * [REVERSE_QUERY] 字符串列名 / [REVERSE_LAMBDA] Lambda / [REVERSE_MPJ_LAMBDA] MPJ。
          * 分发逻辑见 [cn.song.mybatisplus.visualizer.reverse.resolveWrapperFormat]。

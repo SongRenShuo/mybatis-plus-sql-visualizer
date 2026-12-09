@@ -77,21 +77,35 @@ object PluginUpdateRunner {
     }
 
     /**
-     * 检查更新：拉取清单 → 解析 → 与当前版本比较。
+     * 检查更新：拉取清单 → 解析 → 与当前版本比较 →（可选）与市场最高正式版合并取高者。
      *
      * R62：fetch seam 改 [UpdateApi.FetchOutcome]（网络/HTTP 状态分层），失败按 [FailureKind]
      * 映射——404/410 → CHANNEL_MISSING（通道缺失，设置页给兜底链接），其余 HTTP 错误 →
      * NETWORK（消息带状态码，诚实降级不冒充通道缺失）。
      *
+     * T-ChannelBridge T4（方案 C）：内测清单只推 `-beta.N`，正式版在 Marketplace——平台不推时
+     * 我们自己也得能发现正式版，故在清单结果之上再合并一次 [MarketplaceUpdateProbe] 的读数
+     *（规则见 [mergeWithMarketplace]）。**这一步完全受 [UpdateSourcePolicy] 约束**：`custom` 档
+     * 一次市场请求都不发（用户/企业明确选了只走内测，不能反手把他升到正式版，计划 §十二 M3）。
+     *
      * @param currentVersion 当前插件版本（[PluginVersion.current]）；不可读视为失败。
      * @param manifestUrl 本次读取的清单地址（T-DevUpdateChannel：开发版通道传
      *   [UpdateSource.previewManifestUrl]）。**刻意排在 `fetch` 之前**——Kotlin 的尾随 lambda
      *   绑定最后一个形参，放在末尾会让既有 `check(x) { … }` 全部编译失败（P-1 实证结论）。
+     *   新增的三个市场侧 seam 同样插在 `fetch` 之前，理由相同。
+     * @param policy 当前更新来源策略 seam（默认 [UpdateSourcePolicy.policy]，只读系统属性）
+     * @param probeEnabled 市场探测开关 seam（默认读
+     *   [cn.song.mybatisplus.visualizer.config.PluginSettings.State.marketplaceProbeEnabled]，默认开；
+     *   企业内网可关）。**在调用 `probe` 之前判定**——关掉时一个请求都不发。
+     * @param probe 市场探测 seam（默认 [MarketplaceUpdateProbe.probe]；返回 null = 不可用/不可达）
      * @param fetch 清单获取 seam（默认 [UpdateApi.fetchOutcome]）。
      */
     fun check(
         currentVersion: String?,
         manifestUrl: String = UpdateSource.manifestUrl(),
+        policy: () -> String = { UpdateSourcePolicy.policy() },
+        probeEnabled: () -> Boolean = { MarketplaceUpdateProbe.isEnabledBySettings() },
+        probe: () -> MarketplaceUpdateProbe.Release? = { MarketplaceUpdateProbe.probe() },
         fetch: (String) -> UpdateApi.FetchOutcome = { UpdateApi.fetchOutcome(it) },
     ): CheckResult {
         if (!VersionComparator.isRecognizable(currentVersion)) {
@@ -99,7 +113,7 @@ object PluginUpdateRunner {
         }
         val url = manifestUrl
         UpdateSource.logOverrideIfAny(url)
-        return when (val outcome = fetch(url)) {
+        val single = when (val outcome = fetch(url)) {
             is UpdateApi.FetchOutcome.NetworkError ->
                 CheckResult.Failure(FailureKind.NETWORK, outcome.description)
             is UpdateApi.FetchOutcome.HttpError ->
@@ -118,6 +132,51 @@ object PluginUpdateRunner {
                 }
             }
         }
+        return mergeWithMarketplace(single, currentVersion, policy, probeEnabled, probe)
+    }
+
+    /**
+     * 双源合并（T-ChannelBridge T4，计划 §五 T4 + §十二 M3）：`policy = marketplace` 时取
+     * `max(市场最高, 内测清单最高)`，市场胜出则返回**市场包地址**的 [CheckResult.Available]。
+     *
+     * 逐条对齐计划口径：
+     * - **相等或市场更低 → 维持原结果**（`UpToDate` / 原 `Available`）——「同版本不打扰」是既有
+     *   `check` 的语义，市场侧不得把它变成「有更新」；
+     * - **`custom` 档只读内测清单，不查市场**（M3）：否则用户/企业选了「只走内测」也会被强行
+     *   升到正式版，策略形同虚设。`normalize` 后的未知取值按 marketplace 处理——与
+     *   [UpdateSourcePolicy.decide] 的「空白/未知 → Marketplace」完全同口径，不另立一套判定；
+     * - **市场侧任何失败 → 完全退回今天的行为**：`probe` 返回 null 即原样返回 `single`，
+     *   不新增失败态、不改 [FailureKind] 语义（验收 A6：市场 API 挂了，检查更新照旧只读 Gitee）；
+     * - **清单侧失败（[CheckResult.Failure]）不合并**：Gitee 通道 404/断网时今天会如实报错，
+     *   市场侧读数不该把「你的内测通道断了」这个事实盖掉。这是计划未覆盖的取舍，取最保守的一支
+     *   （不改变任何既有用户可见行为）；若将来要「Gitee 挂了就用市场兜底」，改动点只在这一行。
+     *
+     * @param single 仅内测清单得出的结果
+     * @param currentVersion 当前版本（`UpToDate` 分支的比较基线；此处必非空，见 [check] 前置校验）
+     */
+    private fun mergeWithMarketplace(
+        single: CheckResult,
+        currentVersion: String?,
+        policy: () -> String,
+        probeEnabled: () -> Boolean,
+        probe: () -> MarketplaceUpdateProbe.Release?,
+    ): CheckResult {
+        if (single is CheckResult.Failure) return single
+        if (UpdateSourcePolicy.normalize(policy()) == UpdateSourcePolicy.CUSTOM) return single
+        // 开关判定在读设置失败时按「开」处理（附加读数的开关，取默认值比取环境相关值可预测）；
+        // 真正的网络动作还有构建号那道闸——纯单测环境无应用 ⇒ 探针直接返回 null，不触网
+        if (!runCatching { probeEnabled() }.getOrDefault(true)) return single
+        val release = runCatching { probe() }.getOrNull() ?: return single
+        val baseline = when (single) {
+            is CheckResult.Available -> single.manifest.version
+            else -> currentVersion
+        }
+        if (VersionComparator.compare(release.version, baseline) <= 0) return single
+        LOG.info(
+            "check: marketplace release ${release.version} (updateId=${release.updateId}) " +
+                "beats manifest $baseline — offering marketplace package",
+        )
+        return CheckResult.Available(release.toManifest())
     }
 
     /**
