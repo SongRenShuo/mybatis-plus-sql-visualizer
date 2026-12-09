@@ -2128,3 +2128,45 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：①「两侧都编译通过、都有测试」当作协议没漂移；②守卫在测试里复述一份期望键清单再去比对——那是第三份字面量，不是读任一侧的真实产物；③锚点找不到时 `assumeTrue` 跳过或返回空集合——守卫失去目标站点却照样绿（L149 同族），本例锚点丢失一律硬失败；④预期读数想当然——「写侧删 port 恰 1 处」实际是 2 处（必填键缺失 + 幽灵键，同一个键同时触发两条判据），跑出来才知道。
 
 **Seen 1×（2026-12-07）**——与 L149 同族（覆盖面有一个洞）：L149 是同一守卫漏了一个环境，本条是两侧守卫各漏了对侧。可迁移的判别动作：`grep -rnE '"[a-zA-Z]+"\.equals\(' sub-projects/*/src/main` 列出解析器的键分支，再找写侧的拼装点，确认至少有一个测试同时触达两者。
+
+### L156 持久化组件的「内存态」与「落盘」是两个观测面：验「写进去了」必须走正常退出再读文件，强杀收尾只能证明内存
+
+**执行者**：人工评审（任何 `PersistentStateComponent` / `options/*.xml` 相关改动的真机验收）＋ 验收表里把「内存态」「落盘」拆成两行取数（样板：`docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §13.5 的 A1）
+
+**规则**：平台的设置类组件是内存对象 + 退出时刷盘。判据写「文件里是 X」时，取数路径必须是**正常退出**（关窗口 / Alt+F4，让平台走 saveSettings）；用 `Stop-Process -Force`、任务管理器结束进程这类方式收尾，读到的永远是**上一次**落盘值，它证明不了本次写入。反过来，「内存态已写入」也有价值（日志里的 `Applied(…)` / `set: …`），但要单独记一行，不能和落盘混成一条判据。
+
+**证据**：2026-12-09 T-ChannelBridge 验证更新来源迁移。14:23 与 14:32 两轮日志都读到 `PluginUpdateSourceSync - plugin update source set: https://plugins.jetbrains.com/pluginManager` 与 `Applied(host=…)`，但两轮都以强杀收尾，`options/pluginUpdateSources.xml` 里条目仍是 Gitee——当时据此怀疑「迁移只在内存生效、根本没写进去」，还手工改了 XML 让环境看起来对。改用 Alt+F4 正常退出后，文件在 `15:20:22` 被重写，条目变成 `host="https://plugins.jetbrains.com/pluginManager"`，A1 的落盘一半才真正闭合。
+
+**正例**：验收表把「内存态」与「落盘」拆成两行分别取数；强杀只用来快速看日志，不用来断言持久化；手工改过的值单独标注，绝不当作迁移证据。
+
+**反例**：① 拿强杀后的文件内容断言「没写进去」，回头去改代码修一个不存在的 bug；② 手工改 XML 让环境「看起来对」，然后把这份手工值当成迁移生效的证据；③ 反过来，只验内存态就宣布持久化没问题。
+
+**Seen 1×（2026-12-09）**——与 L64 同族（都先问「这条链路实际怎么走」）：L64 问「链路会不会改 PSI」，本条问「这条写入到底什么时候落到磁盘」。
+
+### L157 沙盒隔离：`-Didea.config.path` 只隔离 config —— `bin/idea.properties` 里写死的 system/plugins 路径会让插件仍从真实目录加载
+
+**执行者**：人工评审（任何「起一个干净沙盒 IDE 验插件」的方案）＋ 用 `IDEA_PROPERTIES` 同时覆盖四路径的启动方式
+
+**规则**：IDEA 的四个路径（config / system / plugins / log）各自有属性键，`bin/idea.properties` 里如果已经写死了其中某几个，命令行 `-D` 未必能覆盖它（该文件在启动早期被读，写法与版本有关）。判「隔离成功」的判据不是「插件没加载」，而是**四个路径都指向临时目录且目录真的被创建/写入**——插件没加载可能只是版本不兼容，那是另一种事故。
+
+**证据**：2026-12-09 T-ChannelBridge 想用 `-Didea.config.path` 起一个隔离沙盒验迁移，实测该安装的 `bin/idea.properties` 把 `idea.system.path` / `idea.plugins.path` 写成了全局路径，插件仍从 `%APPDATA%\JetBrains\IntelliJIdea2026.3\plugins` 加载——沙盒里跑的其实是真机插件，读数与真机同源。
+
+**正例**：准备一份临时 `idea.properties`，用 `IDEA_PROPERTIES` 指过去，同时覆盖 `idea.config.path` / `idea.system.path` / `idea.plugins.path` / `idea.log.path`；启动后先看日志里这四个路径，确认全部落在临时目录，再谈验证结论。
+
+**反例**：① 只给 `-Didea.config.path` 就当沙盒，结果测的是真机环境；② 看到「插件没加载」就以为隔离成功——那多半是版本不兼容；③ 隔离失败后仍把沙盒读数写进验收表。
+
+**Seen 1×（2026-12-09）**——与 L149 同族（覆盖面有一个洞）：L149 是守卫漏了一个环境，本条是「隔离」漏了三个路径。
+
+### L158 改 data class / 构造参数后，Kotlin 增量编译可能不重编依赖它的测试类——表现是一批 `NoSuchMethodError`，不是回归
+
+**执行者**：`./gradlew test` 取读数前（本次改动动过 `PluginSettings.State` 这类构造参数时）先 `rm -rf build/classes/kotlin/test build/tmp/compileTestKotlin`；评审时看到「整批同一异常 + 行号集中在类顶部」按本条处理
+
+**规则**：Kotlin 增量编译的依赖跟踪在「主源码改了构造签名、测试源码没动」时可能漏重编测试类，旧 class 里还是旧签名的 `invoke`/`copy` 调用，运行期抛 `NoSuchMethodError`。判据：**一批用例同时红、异常类型全是 `NoSuchMethodError`/`NoClassDefFoundError`、栈顶行号指向测试类顶部或构造调用**——这形态是陈旧类，不是断言失败。处置是清测试类重编再读，不要先动代码。
+
+**证据**：2026-12-09 T-ChannelBridge T4 修订，删掉 `PluginSettings.State.marketplaceProbeEnabled` 后跑 `PluginSettingsPersistenceTest` 等 20 条全红，全是 `java.lang.NoSuchMethodError at PluginSettingsPersistenceTest.kt:18`；`rm -rf build/classes/kotlin/test build/tmp/compileTestKotlin` 后同一命令 314 tests / 0 failures / 0 errors。
+
+**正例**：先看失败形态再动手——整批同一异常 + 行号集中，先清一次编译产物；清完仍红才是真回归。
+
+**反例**：① 把 `NoSuchMethodError` 当「改坏了」去回滚正确的改动；② 逐条给 20 个用例改断言去迁就陈旧类；③ 把这次读数写进验收表（会得出「改动导致 20 条红」的错误结论）。
+
+**Seen 1×（2026-12-09）**——与 L152 同族（都是「测试环境的假象被当成被测对象的缺陷」）：L152 是静态缝泄漏，本条是编译产物陈旧。
