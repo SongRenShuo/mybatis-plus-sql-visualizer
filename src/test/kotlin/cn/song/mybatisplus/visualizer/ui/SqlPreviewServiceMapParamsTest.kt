@@ -200,7 +200,11 @@ class SqlPreviewServiceMapParamsTest : BasePlatformTestCase() {
             assertNull("类型变量不是表名，refusal 不得回填假表名: ${result.tableName}", result.tableName)
         } else {
             // 车道 A 合入后走这里：真 SQL 不得使用类型变量名兜底出来的假表 `t`
-            assertFalse("不得渲染成假表 t：${result.sql}", result.sql.contains("FROM t"))
+            // （词边界匹配：`FROM t_user` 是合法表名，不能被 `contains("FROM t")` 误杀）
+            assertFalse(
+                "不得渲染成假表 t：${result.sql}",
+                Regex("FROM\\s+`?t`?\\b").containsMatchIn(result.sql),
+            )
             assertFalse("不得出现空 SELECT 列表：${result.sql}", result.sql.contains("SELECT \nFROM"))
         }
     }
