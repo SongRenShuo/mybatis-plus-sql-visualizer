@@ -2170,3 +2170,20 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：① 把 `NoSuchMethodError` 当「改坏了」去回滚正确的改动；② 逐条给 20 个用例改断言去迁就陈旧类；③ 把这次读数写进验收表（会得出「改动导致 20 条红」的错误结论）。
 
 **Seen 1×（2026-12-09）**——与 L152 同族（都是「测试环境的假象被当成被测对象的缺陷」）：L152 是静态缝泄漏，本条是编译产物陈旧。
+
+### L159 字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道
+
+**执行者**：仅记性（待补）
+**规则**：**「字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道，否则调用行与定义处会同时零图标。」** 判据不是「HQL 内容对不对、参数形态对不对、实体能不能解析」——这三样在跨边界前后**完全一样**，变的是求值链能不能走通。所以报障进来先问一句：这条 SQL 的**字面量与执行点是不是同一个方法体**？不是就属于本族，别去查 HQL 正则、别去查实体解析、也别用「形参叫 `hql`/`sql` 就认领」这种弱启发补图标（只有图标没有内容比没图标更差）。
+
+**证据**（T-HqlPassthroughPreview，2026-12-09）：
+- 报障形态：HQL 在业务方法内多行 `+` 拼接 → 交给泛型 helper → helper 内 `commonDao.findByQuery(hql, names, values)`。三处锚点（方法名行 / helper 调用行 / DAO 调用行）**全 0 枚**，用户原话「没有显示图标」。
+- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
+- 探针读数（`BasePlatformTestCase`，用户形态夹具）：`line=23 name=findByQuery custom=false methodAnchor=false hql=false jdbc=false`、`line=18 name=uniqueResult custom=false methodAnchor=false hql=false jdbc=false`、`line=4 name=findOne custom=false methodAnchor=false hql=false jdbc=false`，且 `locator@findByQuery = null`；**同方法内直接调 DAO 的正向对照 `CONTROL findByQuery custom=true`**（`info=from WmsDock where updateInfo.beDelete = …`）。唯一差别就是方法边界 ⇒ 根因不在内容/参数/实体。
+- 正向对照的**方法名行同样是 0**（`CONTROL findInline methodAnchor=false`）：`StringSqlMethodGutterLineMarkerProvider` 对 CUSTOM_DAO 家族显式让位。这条读数决定了任何「方法名行」补图标方案都必须带**同语句让位**规则，否则同一条 HQL 会双亮。
+- 计划册：[`开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md`](开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md)（§二读数、§三根因三层、§六负例表）。
+
+**正例**：跨边界通道**复用同一个提取出口**——`CustomDaoHqlLocator.extractHqlTextForPreview`（`psi/jpa/CustomDaoHqlLocator.kt:753`，与认领判定 `extractHqlString` 同一实现）同时被两个新 provider（定义处 / 调用行）调用：调用方只负责「拿到哪个表达式」（局部变量初始化式 / 调用处实参），求值永远走这一处。
+**反例**：在 provider 里另写一份「字面量 + `+` 拼接」的提取逻辑——本仓已有两套提取逻辑分叉的先例（T-EmbeddedColPrefix，`extractArgumentText` 的 KDoc 记着这笔），分叉后两处对 `StringBuilder` 承载、方法返回值、常量字段的处理必然不同步，同一条 HQL 在两个入口给出不同结果。
+
+**Seen 1× (2026-12-09)**——与 L122（同一段纯逻辑复制多份＝没修）互补：L122 讲「别复制」，本条讲「哪些地方**必须**有显式通道」；可迁移的判别动作：任何「字符串 SQL 认领/预览」类判据改动，先问「这条 SQL 的求值链跨不跨方法边界」，跨就必须同时给定义处与调用行两个锚点，并让两者共用同一提取出口。
