@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [2026.12.10-beta.1] - 2026-12-09
+
+> 范围＝上一正式版 `2026.12.9`（`d47bd6adc` 之后到本版发行提交）的全部用户可感增量，收口为 7 项（T-ChannelBridge 全批）。基号抬到 `2026.12.10` 而非 `2026.12.9-beta.N`：`2026.12.9` 正式版已上架，同日 beta 排序低于同日正式版，装正式版的用户会被 `DynamicInstallSupport.monotonicGate` 永久挡掉，且手装 beta 会被平台拉回正式版产生版本乒乓。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动；区间内其余提交为计划册、验收回填与文案修订，用户不可见。逐条根因与真机读数见 `docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §十三。
+
+### Added
+
+- **自研「检查更新」改双源探测（T-ChannelBridge T4，`0e9bcea23` `dbcc740a5`）**：内测清单之外再问一次 Marketplace 正式版，取较高者提示；开关是系统属性 `mpvs.update.probe`，显式关才关。
+- **关于页「更新来源」三态与「改用市场更新」出口（T-ChannelBridge T5，`4fc6859a5` `aa0bf0c43`）**：按 marketplace / custom / missing 三态给说明，自定义态多一个一键交回平台的按钮。
+
+### Fixed
+
+- **内测版收不到 Marketplace 正式版更新（T-ChannelBridge T1，`733cebe40`）**：平台每个插件只有一条更新来源，自研安装器把它写成了 Gitee，市场版本在平台过滤层就被排除。
+- **存量用户的错误来源自动纠正（T-ChannelBridge T3，`733cebe40`）**：新增应用级启动活动把旧的 Gitee 来源改成 Marketplace，不读「自动检查更新」开关，幂等。
+- **同版本重装被版本守卫拦下（T-ChannelBridge T6，`733cebe40`）**：Install from Disk 与热替换同版本包都不再被拦。
+
+### Changed
+
+- **安装收尾恒写 Marketplace（T-ChannelBridge T2，`733cebe40`）**：来源策略只读系统属性 `mpvs.update.source`，默认 marketplace；默认档不再每次安装都 HEAD 一次 Gitee。
+- **「发现新版本」通知补静默升级提示（T-ChannelBridge M6，`6d247b547`）**：与设置页那句提示对齐。
+
 ## [2026.12.9] - 2026-12-09
 
 > 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含两轮内测 `2026.12.7-beta.1`（`93f2b2fb7`）与 `2026.12.8-beta.2`（`c5b5f2770`）以及 beta.2 之后压在 `[Unreleased]` 的 7 项改动（两轮内测段与 `[Unreleased]` 由本节取代，内测发行版保留共存）。按最终能力面合并为 20 项（CI 失败类重跑在 beta.1 与 Unreleased 各记一次合为一条；T-MultiCopy 四笔按 W8 上限拆为三条，逐条根因见 T-MultiCopy 计划册）。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，两轮内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
