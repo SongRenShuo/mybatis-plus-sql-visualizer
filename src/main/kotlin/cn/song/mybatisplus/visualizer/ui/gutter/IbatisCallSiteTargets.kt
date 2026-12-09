@@ -67,6 +67,13 @@ internal object IbatisCallSiteTargets {
 
     private val LOG = Logger.getInstance(IbatisCallSiteTargets::class.java)
 
+    /**
+     * T-CallSitePerf：`scanStatements` 的实际调用次数（测试/探针读数用，生产零成本）。
+     *
+     * 用途不是装饰：性能结论必须能证明「这趟真的只扫描了 N 次」，否则「优化了」只是体感。
+     */
+    internal val scanCallCount: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()
+
     /** 单方法体最多收集的语句条数（多语句走 `SqlSelectionDialog`，再多就是选不过来了）。 */
     private const val MAX_STATEMENTS_PER_BODY: Int = 8
 
@@ -112,6 +119,7 @@ internal object IbatisCallSiteTargets {
      *   `IbatisJavaToXmlLineMarkerProvider.createMarkers` 里的同款注释）。
      */
     fun scanStatements(method: PsiMethod): List<StmtRef> {
+        scanCallCount.incrementAndGet()
         val body = method.body ?: return emptyList()
         val refs = ArrayList<StmtRef>(4)
         val seen = HashSet<String>(MAX_STATEMENTS_PER_BODY)

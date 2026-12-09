@@ -369,6 +369,11 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
 | P4 | callee 体 > 2000 元素 | 放弃 + 一次 debug 日志 | 3000 元素体：`scanStatements` 返回空列表、不抛异常（`MAX_BODY_ELEMENTS=2000`） | **部分达标**：放弃 + 不抛已证；「一次 debug 日志」实现面未加（不在本车道白名单），记未验 |
 | **P5** | 单文件候选调用数 > 400（密度门，2026-12-09 收口补） | 整趟放弃 + 一次 debug 日志（每「文件+候选数+阈值」一条） | 阈值＝1、夹具 2 个候选 ⇒ 0 枚；阈值＝2 ⇒ 1 枚（`>` 不是 `>=`）；阈值＝0 ⇒ 关闭门照常产出。`IbatisCallSitePreviewGateTest` 三例钉住 | **达标（门自身）**；**P2/P3 的 738ms/52ms 由此门兜住**——但代价是「病态大文件整文件无图标」，属 D5 定案时接受的取舍 |
 
+> **⚠️ 测量口径修正（2026-12-09 19:00，见 [T-CallSitePerf](20261209-1850-T-CallSitePerf-调用处预览反查性能优化-开发计划.md) §7.2）**：
+> 本表 P2/P3 的 738ms / 52ms **把 `PsiTreeUtil.collectElements` 的 PSI 物化成本算进了整趟**（真实慢趟里元素表由平台提供）。
+> 同语料同 provider、元素表预先备好的基线是 **114.6ms / 45.8ms**；本表数值只能当「含收集成本」的旧口径。
+> 优化后的真实读数为 76.3ms / 10.5ms，密度门默认值已由 400 上调到 2000。
+>
 > **P2/P3 超标的处理结论**：不改判定链（`resolveMethod()` 是唯一可靠判据），改为**密度门 + Registry 可调**
 > （`sqlvis.gutter.callSiteMaxCandidates`，默认 400）。400 的取值依据＝实测每调用点 ≈0.9ms，400 × 0.9ms ≈ 360ms
 > 上限仍在「可感知」区间，故真实工程里横切的 2000 行/800 调用点文件会整趟让位；普通业务文件（<400 调用点）

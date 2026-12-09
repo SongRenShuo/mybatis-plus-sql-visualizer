@@ -20,13 +20,16 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
+import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.util.CachedValue
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.psi.xml.XmlTag
 import java.awt.event.MouseEvent
@@ -126,6 +129,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         elements: MutableList<out PsiElement>,
         result: MutableCollection<in LineMarkerInfo<*>>,
     ) {
+        scanPassCount.incrementAndGet()
         // 券01（T-PerfSweep28-01）同款门形：方法头单次取 state，四道开关共用
         val gutterState = runCatching { PluginSettings.getInstance().state }.getOrNull()
         // G1 设置门：新开关默认关，必须**显式读到 true**（state 不可读时不继续——默认关是硬要求）
@@ -157,8 +161,12 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         }
         // L1：趟内 memo（N 个调用点指向同一 callee 时只 resolve + 扫描 1 次）
         val memo = HashMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>()
+        // T-CallSitePerf T1/T2：两本**趟内**账——「签名 → callee」（resolve 之前去重）与
+        // 「语句键 → 三态查询结果」（同一条语句一趟只查一次索引）。二者都必须先于各自的付费动作。
+        val resolveMemo = HashMap<String, CalleeResolution>()
+        val lookupMemo = HashMap<String, IbatisXmlStatementTargets.Lookup>()
         for (call in candidates) {
-            markerFor(call, memo)?.let(result::add)
+            markerFor(call, memo, resolveMemo, lookupMemo)?.let(result::add)
         }
     }
 
@@ -172,18 +180,20 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
     private fun markerFor(
         call: PsiMethodCallExpression,
         memo: MutableMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>,
+        resolveMemo: MutableMap<String, CalleeResolution>,
+        lookupMemo: MutableMap<String, IbatisXmlStatementTargets.Lookup>,
     ): LineMarkerInfo<*>? {
         val project = call.project
         // dumb 窗（计划 §七 N8）：不产出、不写缓存——此时 resolveMethod() 不可靠，乐观产出会指向错方法，
         // 且 L2 会把这份错结果固化成「确定没有」的负缓存（理由见类 KDoc「dumb 窗不产出」）
         if (isDumbProvider(project)) return null
         // G3 解析门：非空、有方法体（接口/抽象在此淘汰）、在本地文件系统（排除 jar/库方法）
-        val callee = resolveCallee(call) ?: return null
+        val callee = resolveCalleeCached(call, resolveMemo) ?: return null
         // L1 趟内 memo → L2 callee 级 CachedValue（负结果也缓存：空列表＝确定没有）
         val statements = memo.getOrPut(callee) { cachedStatementsOf(callee) }
         if (statements.isEmpty()) return null
         // G5 存在性三态：Found 保留 + 入正缓存 / Absent 剔除 + 收回正缓存 / Unknown 仅正缓存命中时保留
-        val reached = survivingStatements(project, statements)
+        val reached = survivingStatements(project, statements, lookupMemo)
         if (reached.isEmpty()) return null
         // 锚必须是**叶子**：平台要求 LineMarker 注册在 leaf 元素（"LineMarker is supposed to be
         // registered for leaf elements"），被调方法名的 referenceNameElement 正是那个 identifier leaf
@@ -198,6 +208,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
      * 「解析失败」，吞掉会把本趟写成「没有」。
      */
     private fun resolveCallee(call: PsiMethodCallExpression): PsiMethod? {
+        resolveCallCount.incrementAndGet()
         val method = try {
             call.resolveMethod()
         } catch (e: ProcessCanceledException) {
@@ -211,6 +222,115 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         // 库 / jar 里的方法（反编译视图）不反查：不是用户能改的源码，且扫描成本不可控
         if (method.containingFile?.virtualFile?.isInLocalFileSystem != true) return null
         return method
+    }
+
+    /**
+     * T-CallSitePerf T2：**resolve 之前**按签名去重。
+     *
+     * 实测（本计划 §二）：800 个调用点只有 **1 个** `(外层类, qualifier 文本, 方法名, 实参个数)` 签名，
+     * 却做了 800 次 `resolveMethod()`（稳态 57µs/次 ≈ 45ms/趟）。同签名的调用点指向同一个 callee 是
+     * 常态（生成代码、批量转调），所以把「签名 → callee（可为 null）」记在**本趟**：
+     * 一次 resolve 供同签名所有调用点使用。
+     *
+     * ## 复用前的安全守卫（防重载被合并）
+     *
+     * 命中缓存后还要确认「该 callee 的类上此方法名唯一」——`findMethodsByName(name, true).size == 1`。
+     * 有重载就不复用，退回逐元素 resolve：`entity.qry(a)` 与 `entity.qry(b)` 实参静态类型不同时可能
+     * 落到不同重载，单看签名分不出来。
+     *
+     * ## 已知残余风险（刻意接受，不粉饰）
+     *
+     * 同一外层类、同一方法内若有 **lambda/匿名类的同名变量遮蔽**，且两边类上该方法名都唯一，
+     * 会把外层 callee 复用到内层调用上——概率极低（要求变量名、方法名、实参个数三者全同），后果是
+     * 某一行图标指向另一条语句（不是崩溃）。代价对照：语料 A 省 45ms/趟（见本计划 §5.2）。
+     */
+    private fun resolveCalleeCached(
+        call: PsiMethodCallExpression,
+        resolveMemo: MutableMap<String, CalleeResolution>,
+    ): PsiMethod? {
+        val key = signatureKeyOf(call) ?: return resolveCallee(call)
+        val cached = resolveMemo[key]
+        if (cached != null) {
+            // 可复用才复用；有重载（或首次就没解析出来）→ 退回逐元素解析
+            return if (cached.reusableBySignature) cached.method else resolveCallee(call)
+        }
+        val resolved = resolveCallee(call)
+        // 「方法名在该类上是否唯一」**只在解析成功时算一次**：`findMethodsByName` 是索引查询，
+        // 按 marker 调会在多 callee 语料里退化成每枚一次索引（实测 400 枚 ≈ 100ms）
+        resolveMemo[key] = CalleeResolution(resolved, isUniqueNameInOwner(resolved))
+        return resolved
+    }
+
+    /** 方法名在其声明类上唯一（无重载）⇒ 同签名复用安全。 */
+    private fun isUniqueNameInOwner(method: PsiMethod?): Boolean {
+        if (method == null) return false
+        val owner = method.containingClass ?: return false
+        return owner.findMethodsByName(method.name, true).size == 1
+    }
+
+    /** 签名去重的一条结果：callee 本体 + 「同签名能否复用」的预判。 */
+    private class CalleeResolution(val method: PsiMethod?, val reusableBySignature: Boolean)
+
+    /**
+     * T2 的签名键：`外层类限定名|qualifier 文本|方法名|实参个数`。
+     *
+     * 缺一不可：外层类防跨类串味（内部类/匿名类是独立作用域）；qualifier 文本区分 `a.qry()` 与
+     * `b.qry()`；实参个数把同名不同参的调用分开（剩余的重载歧义由 [resolveCalleeCached] 的守卫兜住）。
+     * 任一段拿不到（无 qualifier、无类、无方法名）⇒ 返回 null，调用方退回完整解析（不去重）。
+     */
+    private fun signatureKeyOf(call: PsiMethodCallExpression): String? {
+        val ref = call.methodExpression as? PsiReferenceExpression ?: return null
+        val name = ref.referenceName ?: return null
+        val qualifier = ref.qualifierExpression?.text ?: return null
+        val owner = PsiTreeUtil.getParentOfType(call, PsiClass::class.java)?.qualifiedName ?: return null
+        val arity = call.argumentList?.expressions?.size ?: 0
+        return "$owner|$qualifier|$name|$arity"
+    }
+
+    /**
+     * T-CallSitePerf T1：语句三态查询的**两级缓存**（趟内 memo → 项目级 `CachedValue`）。
+     *
+     * 实测：`lookupStatementAnchors` 单次 508µs（索引查询 + `PsiManager.findFile` + 语句锚遍历），
+     * 而现状是**每个 marker 查一次**——800 调用点/1 条语句 = 800 次 = 64.5ms，400 调用点/40 条 =
+     * 400 次 ≈ 200ms（语料 B 首趟 266.7ms 的主体）。
+     *
+     * 缓存纪律：
+     * - **`Unknown` 不入缓存**（索引重建中 / 候选 PSI 瞬时取不到）：缓存它等于把「暂时查不了」
+     *   固化成「没有」，正是 P2.1 报障（改 namespace 图标不消失）的反面；
+     * - 项目级容器依赖 `PsiModificationTracker.MODIFICATION_COUNT`：`Found` 里持有 `XmlAttributeValue`
+     *   PSI，而容器与 PSI 由**同一个事件**失效（任何 PSI 改动），不会留下失效 PSI；
+     * - 键与 L3 正缓存同源（[cacheKey]，带 `locationHash`），跨工程不串味。
+     */
+    private fun lookupOf(
+        project: Project,
+        statement: IbatisCallSiteTargets.StmtRef,
+        key: String,
+        lookupMemo: MutableMap<String, IbatisXmlStatementTargets.Lookup>,
+    ): IbatisXmlStatementTargets.Lookup {
+        // 测试缝优先：`lookupOverrideForTest` 在位时**绕过两级缓存**。
+        // 否则「删语句 → 下一趟图标消失」（N7）这类用例会被项目级缓存挡成假红/假绿：
+        // override 只换查询函数、不改 PSI，而项目级缓存的失效依赖正是 PSI 改动。
+        if (IbatisXmlStatementTargets.lookupOverrideForTest != null) {
+            return IbatisXmlStatementTargets.lookupStatementAnchors(
+                project,
+                statement.statementId,
+                statement.ownerNamespace,
+            )
+        }
+        return lookupMemo.getOrPut(key) {
+            val projectCache = projectLookupCache(project)
+            projectCache[key] ?: run {
+                lookupQueryCount.incrementAndGet()
+                val fresh = IbatisXmlStatementTargets.lookupStatementAnchors(
+                    project,
+                    statement.statementId,
+                    statement.ownerNamespace,
+                )
+                // Unknown 是「暂时查不了」，不入任何缓存（见函数 KDoc）
+                if (fresh !== IbatisXmlStatementTargets.Lookup.Unknown) projectCache[key] = fresh
+                fresh
+            }
+        }
     }
 
     /**
@@ -243,12 +363,13 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
     private fun survivingStatements(
         project: Project,
         statements: List<IbatisCallSiteTargets.StmtRef>,
+        lookupMemo: MutableMap<String, IbatisXmlStatementTargets.Lookup>,
     ): List<ReachedStatement> {
         val surviving = ArrayList<ReachedStatement>(statements.size)
         for (statement in statements) {
             val key = cacheKey(project, statement.statementId, statement.ownerNamespace)
             val snapshot = ReachedStatement(statement.statementId, statement.ownerNamespace)
-            when (IbatisXmlStatementTargets.lookupStatementAnchors(project, statement.statementId, statement.ownerNamespace)) {
+            when (lookupOf(project, statement, key, lookupMemo)) {
                 // ① 确定存在：入正缓存并保留
                 is IbatisXmlStatementTargets.Lookup.Found -> {
                     resolvedCallSiteKeys.add(key)
@@ -398,6 +519,14 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
     companion object {
 
         /**
+         * T-CallSitePerf 计数（测试/探针读数用，生产只多一次自增）：把「优化了」变成可证伪的读数——
+         * 800 个同签名调用点，[resolveCallCount] 必须显著小于 800；同一条语句，[lookupQueryCount] 必须为 1。
+         */
+        internal val resolveCallCount: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()
+        internal val lookupQueryCount: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()
+        internal val scanPassCount: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger()
+
+        /**
          * L3 语句级正缓存（应用级；键见 [cacheKey]）。
          *
          * 语义边界与定义处 [IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys] 完全一致：
@@ -410,6 +539,32 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         /** L2 缓存键（值挂在 `PsiMethod` 元素自身的 user data 上，静态键不会跨元素串值）。 */
         private val CALLEE_STATEMENTS_KEY =
             Key.create<CachedValue<List<IbatisCallSiteTargets.StmtRef>>>("Mpvs.ibatisCallSite.statements")
+
+        /**
+         * T1 项目级语句查询缓存（键 → 三态结果）。
+         *
+         * 挂在 `Project` 的 user data 上、依赖 `PsiModificationTracker.MODIFICATION_COUNT`：
+         * 任何 PSI 改动（Java 或 XML）都会整体丢弃——`Found` 里的 `XmlAttributeValue` 因此
+         * 不会比缓存活得更久。
+         */
+        private val LOOKUP_CACHE_KEY =
+            Key.create<CachedValue<MutableMap<String, IbatisXmlStatementTargets.Lookup>>>(
+                "Mpvs.ibatisCallSite.lookupCache",
+            )
+
+        /** 取（必要时建）项目级语句查询缓存。非线程安全场景由慢趟单线程使用，容器本身用并发 map 兜底。 */
+        private fun projectLookupCache(project: Project): MutableMap<String, IbatisXmlStatementTargets.Lookup> =
+            CachedValuesManager.getManager(project).getCachedValue(
+                project,
+                LOOKUP_CACHE_KEY,
+                CachedValueProvider {
+                    CachedValueProvider.Result.create(
+                        ConcurrentHashMap<String, IbatisXmlStatementTargets.Lookup>(),
+                        PsiModificationTracker.MODIFICATION_COUNT,
+                    )
+                },
+                false,
+            )
 
         /** G0 每工程一次缓存：`locationHash|rootModCount` → 工程内是否有 sqlMap 语句映射文件。 */
         private val projectGateCache: MutableMap<String, Boolean> = ConcurrentHashMap()
@@ -430,11 +585,17 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         /** 测试缝：G0 项目门（生产＝工程内有 sqlMap 语句映射文件，按项目结构版本缓存）。 */
         internal var projectHasIbatisProvider: (Project) -> Boolean = DEFAULT_PROJECT_HAS_IBATIS
 
-        /** P5 密度门 Registry 键（`plugin.xml` 的 `<registryKey>` 已登记，默认 400）。 */
+        /** P5 密度门 Registry 键（`plugin.xml` 的 `<registryKey>` 已登记，默认见 [DEFAULT_MAX_CANDIDATES]）。 */
         internal const val MAX_CANDIDATES_REGISTRY_KEY = "sqlvis.gutter.callSiteMaxCandidates"
 
-        /** 密度门默认阈值：单趟单文件的候选调用上限（0/负数＝关闭）。 */
-        internal const val DEFAULT_MAX_CANDIDATES = 400
+        /**
+         * 密度门默认阈值：单趟单文件的候选调用上限（0/负数＝关闭）。
+         *
+         * `T-CallSitePerf` 收口后从 400 上调到 2000：实测优化后稳态 ≈12.5µs/候选（800 候选 = 10.5ms），
+         * 400 会把「800 调用点的生成文件」整份挡掉、白白浪费已经摊平的成本。2000 对应最坏稳态
+         * ≈25ms，仍在后台 pass 可接受区间；再往上就是生成代码，整份让位。
+         */
+        internal const val DEFAULT_MAX_CANDIDATES = 2000
 
         /** 生产默认阈值读取（键未登记等异常兜底回默认值，形态承 [GutterWarmScheduler.readDelayMs]）。 */
         private val DEFAULT_MAX_CANDIDATES_PROVIDER: () -> Int = {
@@ -475,6 +636,9 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
             resolvedCallSiteKeys.clear()
             projectGateCache.clear()
             densityLoggedKeys.clear()
+            resolveCallCount.set(0)
+            lookupQueryCount.set(0)
+            scanPassCount.set(0)
             isDumbProvider = DEFAULT_IS_DUMB
             projectHasIbatisProvider = DEFAULT_PROJECT_HAS_IBATIS
             maxCandidatesProvider = DEFAULT_MAX_CANDIDATES_PROVIDER
