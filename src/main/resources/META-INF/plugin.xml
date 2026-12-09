@@ -782,5 +782,11 @@
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisXmlToJavaLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisJavaToXmlLineMarkerProvider"/>
+        <!-- T-CallSitePreview T1（车道 A）：调用处（上一层）预览 SQL 图标——锚被调方法名的 identifier，
+             点击预览被调方法体内那条 iBatis 语句的 SQL。默认关闭（设置项「在调用处也显示预览图标」），
+             判定全在慢趟（getLineMarkerInfo 恒 null），G2 方法名互斥保证不与上一条的箭头/预览双图标。
+             位置紧跟 IbatisJavaToXmlLineMarkerProvider，不改既有图标左右顺序。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisCallSitePreviewLineMarkerProvider"/>
     </extensions>
 </idea-plugin>
