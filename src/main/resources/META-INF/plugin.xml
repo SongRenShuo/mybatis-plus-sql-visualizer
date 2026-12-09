@@ -325,6 +325,13 @@
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.CustomDaoHqlGutterLineMarkerProvider"/>
 
+        <!-- T-HqlPassthroughPreview 券1（D2 定义处锚点）：HQL 在本方法内拼好后经 helper 透传执行时，
+             在**方法名行**（PsiMethod.nameIdentifier）显示预览图标。判据＝方法体内存在 HQL 局部变量且该变量
+             被当实参传给某个方法调用，且方法体内无已被现有 provider 认领的 DAO HQL 调用（同语句让位防双图标）。
+             快路径全 O(1) 预筛 + 一次方法体子树遍历，见 provider KDoc。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.HqlDefinitionSiteGutterLineMarkerProvider"/>
+
         <!-- JDBC 模板 SQL 字符串预览：queryForList/update 等方法的字符串 SQL 实参行显示预览图标（O(1) 方法名判定） -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.JdbcTemplateSqlGutterLineMarkerProvider"/>
