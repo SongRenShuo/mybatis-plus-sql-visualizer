@@ -1,0 +1,458 @@
+package cn.song.mybatisplus.visualizer.ui.gutter
+
+import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
+import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
+import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapNamespaceIndex
+import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
+import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.codeInsight.daemon.LineMarkerProvider
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.markup.GutterIconRenderer
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.IndexNotReadyException
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.util.Key
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiMethod
+import com.intellij.psi.PsiMethodCallExpression
+import com.intellij.psi.util.CachedValue
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.psi.xml.XmlAttributeValue
+import com.intellij.psi.xml.XmlTag
+import java.awt.event.MouseEvent
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * T-CallSitePreview（T1 骨架 + T3 三态/三层缓存 + T4 图标与点击）：**调用处（上一层）预览 SQL 图标**。
+ *
+ * 用户现场（2026-12-09 Finder 反馈）：`baseDao.queryForObject("…qOpGuideModelByName", in)` 那一行
+ * 早就有预览图标，但调用方 `r2954Entity.qryOpGuideModelByName(uInQModel)` 那一行没有——要跳到被调方法
+ * 体里才能预览。本 provider 把那枚图标补到**调用行**（锚 = 被调方法名的叶子 identifier），点击产物与
+ * 定义处**逐字节同源**（同一个 [IbatisStatementPreview.previewResolved] 装配入口）。
+ *
+ * ## 判据是行为级的，不是类型识别
+ *
+ * 「这个调用能不能预览 SQL」＝「被调方法体里有没有一处 `入口方法("语句id", …)` 且该 id 能解析到真实
+ * `<sqlMap>` 语句」（判据层见 [IbatisCallSiteTargets]）。所以不需要实体类注解、不需要命名规律——
+ * 用户已明确否定这两条（计划 §1.3 R4）；名字叫 `XxxEntity` 但体内无 DAO 调用的类不会误出图标，
+ * 无注解的普通 POJO 体内有 DAO 调用照样出（计划 §七 N3/N4 成对钉住）。
+ *
+ * ## 锚点互斥：与 [IbatisJavaToXmlLineMarkerProvider] 不重复认领（G2）
+ *
+ * 定义处的预览图标锚**首参字面量**、跳转箭头锚**方法名 identifier**，两者都由
+ * [IbatisJavaToXmlLineMarkerProvider] 产出。本 provider 也锚方法名 identifier，若两边都认领同一行
+ * 就会双图标。互斥由判据层的 G2 硬挡：**方法名 ∈ [IbatisXmlStatementTargets.STATEMENT_ENTRY_METHODS]
+ * 的调用一律跳过**（`IbatisCallSiteTargets.candidateCall` 第 4 条判据），那批调用已由定义处 provider
+ * 认领。反向锚：`IbatisCallSiteTargetsTest` 的「入口方法名调用一律跳过」用例。
+ *
+ * ## 只用慢趟：`getLineMarkerInfo` 恒 null
+ *
+ * 判定链要 `resolveMethod()` + 子树遍历 + 索引查询，**不可能**放进平台逐元素的键盘热路径
+ * （`getLineMarkerInfo` 每到达一个叶子就被调一次）。故本类 `getLineMarkerInfo` 只有一行 `= null`，
+ * 全部工作在 [collectSlowLineMarkers]（慢趟，可 resolve、可查索引）。
+ * `IbatisGutterHotPathTest` 的扫描面因此只覆盖 `getLineMarkerInfo`，不得整文件扫——本类的慢趟**合法**
+ * 使用 `.resolve(` 与索引查询，整文件扫会把正确实现判红（计划 T6 的注意事项）。
+ *
+ * ## dumb 窗**不产出**（与定义处的乐观产出刻意不同）
+ *
+ * [IbatisJavaToXmlLineMarkerProvider] 在 dumb 窗**乐观产出**（锚在字面量上，语句 id 已经拿到，猜错
+ * 代价只是点了提示「语句未找到」）。本 provider 恰恰相反：调用行能不能出图标**取决于 resolve 结果**，
+ * 而 dumb 窗（工程刚打开 / 重建索引）的 `resolveMethod()` 不可靠——乐观产出会指向**另一个方法**，
+ * 把别的语句的图标挂在这一行（比没有图标更坏）。故 dumb 窗整趟零产出、零缓存写入（计划 §七 N8、
+ * §九 R-4）。代价是「首开几秒没图标」，语义由 N8 用例固定。
+ *
+ * ## 三层缓存（计划 §5.3）
+ *
+ * | 层 | 内容 | 失效 | 作用 |
+ * |---|---|---|---|
+ * | **L1 趟内 memo** | `HashMap<PsiMethod, List<StmtRef>>`（[collectSlowLineMarkers] 局部变量） | 趟结束丢弃 | N 个调用点指向同一 callee ⇒ 只 resolve + 扫描 1 次 |
+ * | **L2 callee 级 CachedValue** | `CachedValuesManager` + `PsiModificationTracker.MODIFICATION_COUNT` | PSI 任意改动（含改语句 id 字面量） | 跨趟零重算；**负结果也缓存**（空列表 = 确定没有） |
+ * | **L3 语句级正缓存** | [resolvedCallSiteKeys]（应用级，键带 `locationHash`） | **只在 `Absent` 时收回** | 索引重建/瞬时取不到 PSI 时不摘已确认图标 |
+ *
+ * L2 是本 provider 与定义处 provider 的关键差异：定义处每元素只查一次词条级索引，L2 收益不大；
+ * 这里 L2 命中的是**子树遍历**（贵 10~100 倍），必须上（计划 §5.3 末段）。
+ *
+ * ## 三态不可折叠（与定义处同一口径）
+ *
+ * G5 走 [IbatisXmlStatementTargets.lookupStatementAnchors] 的三态：`Found` 入正缓存并保留、
+ * `Absent` 收回正缓存并剔除、`Unknown` 只在正缓存命中时保留（不摘图标、不动缓存）。把 `Unknown`
+ * 当 `Absent` 会让图标「粘性缺席」，把 `Absent` 当 `Unknown` 会给已删语句续命——两次真机报障的原始教训。
+ *
+ * ## 深度只 1 层（不递归）
+ *
+ * 只反查**一层**：调用方 → 被调方法体。`a() → b() → baseDao` 时，`a` 里调 `b` 的那行**不出**图标
+ * （`b` 内的 DAO 行照旧有）。多层要跨文件找调用方，成本不可控且图标会沿调用链撒满；用户诉求是
+ * 「最开始处能预览」，1 层已满足（计划 §八.2、§九 D2 定案深度 = 1，写死为常量不暴露配置）。
+ *
+ * ## 开关与分组
+ *
+ * 总闸 `showGutterIcon` + 分组 `mapperXml`（[GutterGroups]）+ `ibatisXmlEnabled` +
+ * **`callSiteSqlPreviewEnabled`（新增，默认 `false`）** 四道全开才产出。默认关是用户明确定的
+ * （「这个我不做成默认」）：反查要多一次方法解析，且一个方法里多条语句时图标含义不唯一
+ * （点击弹选择）。设置服务不可读时（state == null）其余门按既有失败回退语义视为全开，但
+ * **`callSiteSqlPreviewEnabled` 必须显式读到 `true`** 才继续——默认关是硬要求（计划 §1.3 R2）。
+ *
+ * ## 竞品不让位（同 iBatis 族）
+ *
+ * 与 [IbatisJavaToXmlLineMarkerProvider] 同一判断：竞品 MyBatisCodeHelperPro **没有 iBatis 能力**
+ * （发行包解包扫描 iBatis 命中为 0），iBatis 调用行上不存在图标冲突，故不读
+ * `mapperNavYieldToCodeHelper`、不走 [MyBatisCompetitorGate]。共用让位门只会把竞品根本不画的
+ * iBatis 图标白白藏掉。
+ *
+ * 注册见 `plugin.xml` 的 `<codeInsight.lineMarkerProvider language="JAVA" …/>`（紧跟
+ * `IbatisJavaToXmlLineMarkerProvider` 之后，不改既有图标左右顺序）。
+ */
+class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
+
+    /**
+     * 快速路径恒 null：本 provider 的判定全部在慢趟（理由见类 KDoc「只用慢趟」）。
+     *
+     * **本函数体只允许这一行**：`IbatisGutterHotPathTest` 按此形态扫描热路径禁用词表，多一行
+     * 就可能在键盘热路径上引入 resolve / 索引查询。
+     */
+    override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? = null
+
+    override fun collectSlowLineMarkers(
+        elements: MutableList<out PsiElement>,
+        result: MutableCollection<in LineMarkerInfo<*>>,
+    ) {
+        // 券01（T-PerfSweep28-01）同款门形：方法头单次取 state，四道开关共用
+        val gutterState = runCatching { PluginSettings.getInstance().state }.getOrNull()
+        // G1 设置门：新开关默认关，必须**显式读到 true**（state 不可读时不继续——默认关是硬要求）
+        if (gutterState == null || !gutterState.callSiteSqlPreviewEnabled) return
+        if (!gutterState.showGutterIcon) return
+        // iBatis 预览开关同样管住调用处（文案是「预览 iBatis 语句」，调用处预览就是预览）
+        if (!gutterState.ibatisXmlEnabled) return
+        if (!GutterGroups.enabledFor(javaClass, gutterState)) return // R2 分组显隐＝mapperXml 组
+        val project = elements.firstOrNull()?.project ?: return
+        // G0 项目门：工程内没有 sqlMap 语句映射文件 ⇒ 整趟零产出（每工程一次缓存，P1 预算）
+        if (!projectHasIbatisProvider(project)) return
+        // L1：趟内 memo（N 个调用点指向同一 callee 时只 resolve + 扫描 1 次）
+        val memo = HashMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>()
+        for (element in elements) {
+            createMarkers(element, memo)?.let(result::add)
+        }
+    }
+
+    /**
+     * 一个元素 → 至多一枚调用处预览图标；不是候选、callee 无可达语句、或目标语句确实不存在时返回 null。
+     *
+     * 判定序（计划 §5.2）：G2 元素门（零 resolve）→ dumb 窗早退 → G3 解析门 → L1/L2 → G5 三态。
+     * **不 catch 任何异常**：`ProcessCanceledException` 必须上抛让本趟作废，吞掉等于把「没算完」
+     * 写成「没有」（与 [IbatisJavaToXmlLineMarkerProvider.createMarkers] 同一契约）。
+     */
+    private fun createMarkers(
+        element: PsiElement,
+        memo: MutableMap<PsiMethod, List<IbatisCallSiteTargets.StmtRef>>,
+    ): LineMarkerInfo<*>? {
+        // G2 元素门：叶子 identifier → 有**限定符**的调用表达式，且方法名 ∉ 定义处入口方法表
+        val call = IbatisCallSiteTargets.candidateCall(element) ?: return null
+        val project = element.project
+        // dumb 窗（计划 §七 N8）：不产出、不写缓存——此时 resolveMethod() 不可靠，乐观产出会指向错方法，
+        // 且 L2 会把这份错结果固化成「确定没有」的负缓存（理由见类 KDoc「dumb 窗不产出」）
+        if (isDumbProvider(project)) return null
+        // G3 解析门：非空、有方法体（接口/抽象在此淘汰）、在本地文件系统（排除 jar/库方法）
+        val callee = resolveCallee(call) ?: return null
+        // L1 趟内 memo → L2 callee 级 CachedValue（负结果也缓存：空列表＝确定没有）
+        val statements = memo.getOrPut(callee) { cachedStatementsOf(callee) }
+        if (statements.isEmpty()) return null
+        // G5 存在性三态：Found 保留 + 入正缓存 / Absent 剔除 + 收回正缓存 / Unknown 仅正缓存命中时保留
+        val reached = survivingStatements(project, statements)
+        if (reached.isEmpty()) return null
+        // 锚必须是**叶子**：平台要求 LineMarker 注册在 leaf 元素（"LineMarker is supposed to be
+        // registered for leaf elements"），被调方法名的 referenceNameElement 正是那个 identifier leaf
+        val anchor = call.methodExpression.referenceNameElement ?: return null
+        return buildMarker(anchor, reached)
+    }
+
+    /**
+     * G3 解析门：调用 → 被调方法（非空、有方法体、在本地文件系统）。
+     *
+     * `runCatching` 只包 `resolveMethod()` 本身，且**不吞 `ProcessCanceledException`**——取消不是
+     * 「解析失败」，吞掉会把本趟写成「没有」。
+     */
+    private fun resolveCallee(call: PsiMethodCallExpression): PsiMethod? {
+        val method = try {
+            call.resolveMethod()
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (e: Throwable) {
+            LOG.debug("[gutter] call-site callee resolve failed: ${e.message}")
+            null
+        } ?: return null
+        // 接口 / 抽象方法没有方法体：G3 在此自然淘汰（计划 §七 A6），不做额外类型判定
+        if (method.body == null) return null
+        // 库 / jar 里的方法（反编译视图）不反查：不是用户能改的源码，且扫描成本不可控
+        if (method.containingFile?.virtualFile?.isInLocalFileSystem != true) return null
+        return method
+    }
+
+    /**
+     * L2：callee 级 `CachedValuesManager` 缓存（依赖 `PsiModificationTracker.MODIFICATION_COUNT`）。
+     *
+     * 用显式 [CALLEE_STATEMENTS_KEY]（而非按 provider 类派生的隐式键）——同一元素上若还有别处的
+     * CachedValue，隐式键有互相覆盖的风险。`trackValue = false`：值是不可变 `List`，不需要平台跟踪值级修改。
+     */
+    private fun cachedStatementsOf(method: PsiMethod): List<IbatisCallSiteTargets.StmtRef> =
+        CachedValuesManager.getManager(method.project).getCachedValue(
+            method,
+            CALLEE_STATEMENTS_KEY,
+            CachedValueProvider {
+                CachedValueProvider.Result.create(
+                    IbatisCallSiteTargets.scanStatements(method),
+                    PsiModificationTracker.MODIFICATION_COUNT,
+                )
+            },
+            false,
+        )
+
+    /**
+     * G5：逐条走 [IbatisXmlStatementTargets.lookupStatementAnchors] 的三态，返回仍然成立的语句。
+     *
+     * 三态处理与定义处 provider 逐条对齐（见类 KDoc「三态不可折叠」）：缓存只能扛「暂时查不了」，
+     * **不扛**「目标已经没了」——`Absent` 必须收回正缓存，否则改语句 id / 删语句后图标续命不消失。
+     *
+     * 返回值直接收成 [ReachedStatement]（纯数据），marker 的点击 handler 只持有它，不持有慢趟 PSI。
+     */
+    private fun survivingStatements(
+        project: Project,
+        statements: List<IbatisCallSiteTargets.StmtRef>,
+    ): List<ReachedStatement> {
+        val surviving = ArrayList<ReachedStatement>(statements.size)
+        for (statement in statements) {
+            val key = cacheKey(project, statement.statementId, statement.ownerNamespace)
+            val snapshot = ReachedStatement(statement.statementId, statement.ownerNamespace)
+            when (IbatisXmlStatementTargets.lookupStatementAnchors(project, statement.statementId, statement.ownerNamespace)) {
+                // ① 确定存在：入正缓存并保留
+                is IbatisXmlStatementTargets.Lookup.Found -> {
+                    resolvedCallSiteKeys.add(key)
+                    surviving.add(snapshot)
+                }
+                // ② 暂时查不了（索引重建中 / 候选 PSI 瞬时取不到）：本会话确认过的继续显示，
+                //    不摘图标、不动缓存
+                IbatisXmlStatementTargets.Lookup.Unknown ->
+                    if (resolvedCallSiteKeys.contains(key)) surviving.add(snapshot)
+                // ③ 确定不存在（语句被删/改名、namespace 改了）：收回缓存并剔除——缓存不得给
+                //    不存在的目标续命
+                IbatisXmlStatementTargets.Lookup.Absent -> {
+                    resolvedCallSiteKeys.remove(key)
+                }
+            }
+        }
+        return surviving
+    }
+
+    /** 单枚图标的构造（三条产出路径共用同一形态：同一图标、同一 alignment、同一 accessible name）。 */
+    private fun buildMarker(
+        anchor: PsiElement,
+        reached: List<ReachedStatement>,
+    ): LineMarkerInfo<*> =
+        LineMarkerInfo(
+            anchor,
+            anchor.textRange,
+            // 与定义处、XML 语句行预览同一枚图标实例（同一动作同一图标，避免两枚样式漂移）
+            IbatisXmlGutterLineMarkerProvider.SQL_PREVIEW_ICON,
+            { tooltipOf(reached) },
+            CallSitePreviewHandler(reached),
+            GutterIconRenderer.Alignment.CENTER,
+            { MpSqlVisualizerBundle.message("gutter.callSitePreview.accessible.name") },
+        )
+
+    /**
+     * tooltip：单条给语句 id（用户能直接认出是哪条语句），多条给条数 + 「点击选择」
+     * （计划 §5.5；两个键都是单参 `{0}`）。
+     */
+    private fun tooltipOf(reached: List<ReachedStatement>): String =
+        if (reached.size == 1) {
+            MpSqlVisualizerBundle.message("gutter.callSitePreview.tooltip", reached[0].statementId)
+        } else {
+            MpSqlVisualizerBundle.message("gutter.callSitePreview.tooltip.multi", reached.size)
+        }
+
+    /**
+     * 一条「该调用处可达的语句」的**纯数据快照**。
+     *
+     * 点击期只带它进后台（不跨线程持有慢趟算出的 PSI：慢趟的 `StmtRef.call` 到点击时可能已失效，
+     * 而 `(statementId, ownerNamespace)` 是字符串，永远可重新解析）。
+     */
+    private data class ReachedStatement(val statementId: String, val ownerNamespace: String?)
+
+    /**
+     * 点击处理：1 条直接预览；多条后台解析候选锚 + EDT 弹 [SqlSelectionDialog]，选中后走同一条
+     * `previewAsync → IbatisStatementPreview.previewResolved` 链路（与定义处预览逐字节同源）。
+     *
+     * 解析/弹窗失败一律不抛穿（`ProcessCanceledException` 除外——取消必须上抛），最坏结果是
+     * 「点了没反应」，不会把异常丢进 EDT。
+     */
+    private class CallSitePreviewHandler(
+        private val reached: List<ReachedStatement>,
+    ) : GutterIconNavigationHandler<PsiElement> {
+
+        override fun navigate(e: MouseEvent?, elt: PsiElement) {
+            val project = elt.project
+            if (reached.size == 1) {
+                preview(project, reached[0])
+                return
+            }
+            openSelection(project)
+        }
+
+        /** 单条预览：只把字符串带进后台块（PSI 不跨线程读；解析链自己持读锁）。 */
+        private fun preview(project: Project, statement: ReachedStatement) {
+            val statementId = statement.statementId
+            val ownerNamespace = statement.ownerNamespace
+            SqlPreviewService.previewAsync(project, {
+                IbatisStatementPreview.previewResolved(project, statementId, ownerNamespace)
+            }) { result ->
+                SqlPreviewService.showResult(project, result)
+            }
+        }
+
+        /**
+         * 多条：后台 ReadAction 里把每条语句解析成 `id` 属性值元素并预计算弹窗行（摘要＝语句 id，
+         * 详情＝语句标签首行片段），EDT 只构造纯 UI（[SqlSelectionDialog] 构造不碰 PSI）。
+         */
+        private fun openSelection(project: Project) {
+            val snapshot = reached.toList()
+            ApplicationManager.getApplication().executeOnPooledThread {
+                @Suppress("DEPRECATION") // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
+                val resolved = guarded<List<Pair<ReachedStatement, XmlAttributeValue>>> {
+                    ReadAction.compute<List<Pair<ReachedStatement, XmlAttributeValue>>, Throwable> {
+                        snapshot.mapNotNull { statement ->
+                            IbatisXmlStatementTargets
+                                .resolveStatementAnchors(project, statement.statementId, statement.ownerNamespace)
+                                .firstOrNull()
+                                ?.let { anchor -> statement to anchor }
+                        }
+                    }
+                } ?: return@executeOnPooledThread
+                // 全都没解析出来（期间被删/改名）：不弹空弹窗，静默收工
+                if (resolved.isEmpty()) return@executeOnPooledThread
+                @Suppress("DEPRECATION")
+                val rows = guarded<List<SqlSelectionDialog.Row>> {
+                    ReadAction.compute<List<SqlSelectionDialog.Row>, Throwable> {
+                        resolved.map { (statement, anchor) ->
+                            SqlSelectionDialog.Row.of(statement.statementId, statementTagFirstLine(anchor))
+                        }
+                    }
+                } ?: return@executeOnPooledThread
+                ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    SqlSelectionDialog(project, resolved.map { it.second }, rows) { anchor ->
+                        // 选中项按**锚元素身份**回映射到原语句（不用 anchor 的 id 反推：`ns.id` 形态的
+                        // 语句 id 与锚上的裸 id 不同，跨 namespace 同名 id 会串到别家语句）
+                        resolved.firstOrNull { it.second === anchor }?.let { preview(project, it.first) }
+                    }.show()
+                }
+            }
+        }
+
+        /** 语句标签首行片段（弹窗详情行）：`<select id="…" …>` 这一行；超长由 [SqlSelectionDialog.Row.of] 截断。 */
+        private fun statementTagFirstLine(anchor: XmlAttributeValue): String {
+            // id 属性值元素 → 属性 → 语句标签（与 IbatisStatementPreview.resolveStatementTag 同一上爬）
+            val tag = anchor.parent?.parent as? XmlTag ?: return anchor.value
+            return tag.text.lineSequence().firstOrNull()?.trim() ?: ""
+        }
+
+        /**
+         * 后台解析的失败收口：`ProcessCanceledException` 上抛（取消 ≠ 失败），其余异常一律吞成 null。
+         * 本函数只在**用户点击**路径上跑，吞异常＝「点了没反应」，比把栈丢进 EDT 安全。
+         */
+        private fun <T> guarded(block: () -> T): T? =
+            try {
+                block()
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (e: Throwable) {
+                LOG.debug("[gutter] call-site selection failed: ${e.message}")
+                null
+            }
+    }
+
+    companion object {
+
+        /**
+         * L3 语句级正缓存（应用级；键见 [cacheKey]）。
+         *
+         * 语义边界与定义处 [IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys] 完全一致：
+         * 只扛「暂时查不了不摘图标」，**不扛**「目标已经没了」——`Absent` 一律收回。
+         */
+        internal val resolvedCallSiteKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        private val LOG = Logger.getInstance(IbatisCallSitePreviewLineMarkerProvider::class.java)
+
+        /** L2 缓存键（值挂在 `PsiMethod` 元素自身的 user data 上，静态键不会跨元素串值）。 */
+        private val CALLEE_STATEMENTS_KEY =
+            Key.create<CachedValue<List<IbatisCallSiteTargets.StmtRef>>>("Mpvs.ibatisCallSite.statements")
+
+        /** G0 每工程一次缓存：`locationHash|rootModCount` → 工程内是否有 sqlMap 语句映射文件。 */
+        private val projectGateCache: MutableMap<String, Boolean> = ConcurrentHashMap()
+
+        /** 生产默认 dumb 判定（形态承 [IbatisJavaToXmlLineMarkerProvider.isDumbProvider]）。 */
+        private val DEFAULT_IS_DUMB: (Project) -> Boolean = { project ->
+            runCatching { DumbService.isDumb(project) }.getOrDefault(false)
+        }
+
+        /** 生产默认 G0 项目门（见 [hasSqlMapStatements]）。 */
+        private val DEFAULT_PROJECT_HAS_IBATIS: (Project) -> Boolean = { project ->
+            hasSqlMapStatements(project)
+        }
+
+        /** 测试缝：dumb 判定（生产＝`DumbService.isDumb`）。 */
+        internal var isDumbProvider: (Project) -> Boolean = DEFAULT_IS_DUMB
+
+        /** 测试缝：G0 项目门（生产＝工程内有 sqlMap 语句映射文件，按项目结构版本缓存）。 */
+        internal var projectHasIbatisProvider: (Project) -> Boolean = DEFAULT_PROJECT_HAS_IBATIS
+
+        /**
+         * L3 正缓存键：`locationHash|` + 语句身份（`ns.id` 形态直接用语句 id；裸 id 带上
+         * `ownerNamespace`——同一个裸 id 在不同 DAO 上可能偏好不同的 sqlMap 文件）。
+         *
+         * 与 [IbatisJavaToXmlLineMarkerProvider.cacheKey] 同口径：`locationHash` 前缀消除跨工程撞键
+         * （应用级静态容器、项目关闭不清理）。
+         */
+        internal fun cacheKey(project: Project, statementId: String, ownerNamespace: String?): String =
+            "${project.locationHash}|" +
+                if (statementId.contains('.')) statementId else "$statementId@${ownerNamespace ?: ""}"
+
+        /** 测试缝：清空三层缓存并恢复生产默认的门（生产代码不调用）。 */
+        internal fun resetForTest() {
+            resolvedCallSiteKeys.clear()
+            projectGateCache.clear()
+            isDumbProvider = DEFAULT_IS_DUMB
+            projectHasIbatisProvider = DEFAULT_PROJECT_HAS_IBATIS
+        }
+
+        /**
+         * G0 项目门：工程里存在 iBatis 语句映射文件（自定义索引 [SqlMapNamespaceIndex] 的 `all` 键）。
+         *
+         * 为什么用「有 `<sqlMap>` 语句映射文件」而不是 classpath 探针：本功能要预览的是**语句**，
+         * 工程里有 iBatis jar 但一条 `<sqlMap>` 都没有时反查注定零命中（计划 §七 N5 的负例口径就是
+         * 「无 `<sqlMap>`」）。缓存键带 `locationHash` + [ProjectRootModificationTracker] 版本——
+         * 模块/依赖/库根或文件增删才重算，其余时间零索引查询（计划 §5.4 P1）。
+         */
+        private fun hasSqlMapStatements(project: Project): Boolean {
+            val key = "${project.locationHash}|${ProjectRootModificationTracker.getInstance(project).modificationCount}"
+            projectGateCache[key]?.let { return it }
+            val has = try {
+                SqlMapNamespaceIndex.getAllSqlMapFiles(project).isNotEmpty()
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (e: IndexNotReadyException) {
+                // 索引未就绪（dumb 竞态）：判否且**不缓存**——慢趟在 dumb 窗本就不产出（N8）
+                return false
+            }
+            projectGateCache[key] = has
+            return has
+        }
+    }
+}
