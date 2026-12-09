@@ -46,6 +46,9 @@ object GutterGroups {
         // T-DemoPreviewAnchorGuard D3：自定义 DAO HQL 的 Kotlin 入口（kotlin-optional.xml 注册）——
         // 与 Java 侧同族同组，设置页「JPA/HQL」开关一次性管住两种语言的同一语句
         "CustomDaoHqlKotlinGutterLineMarkerProvider" to "jpaHql",
+        // T-HqlPassthroughPreview 券2（D1）：HQL 经泛型 helper 透传的**调用行**图标——同属 HQL 语义家族，
+        // 归 jpaHql 组（设置页「JPA/HQL」开关一并管住，不新增组/开关）
+        "HqlForwardedCallSiteGutterLineMarkerProvider" to "jpaHql",
         "JdbcTemplateSqlGutterLineMarkerProvider" to "jdbc",
         "XmlInlineSqlGutterLineMarkerProvider" to "inlineFallback",
         "SqlGutterLineMarkerProvider" to "other",
