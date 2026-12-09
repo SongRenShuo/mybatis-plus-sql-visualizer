@@ -248,3 +248,29 @@ CONTROL findInline   methodAnchor=false
 
 券3 的三份文档已回填：[`../架构设计/预览触发面清单-说明文档.md`](../架构设计/预览触发面清单-说明文档.md)（入口矩阵第 19/20 行 + 已知边界段）、
 [`../LESSONS.md`](../LESSONS.md) L159、[`../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md`](../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md)。
+
+## 十二、实施记录（代码面，2026-12-09）
+
+三条车道并行落地，合入集成分支 `lane/hpp-integration`（**未合 master**）：
+
+| 车道 | 分支 | 提交 | 内容 |
+|---|---|---|---|
+| 券1（D2 定义处） | `lane/hpp-def` | `cfc0b451f` | `HqlDefinitionSiteGutterLineMarkerProvider`（快趟，O(1) 预筛 + 一次 body 遍历 + 同语句让位）+ 注册/分组/中英文案/7 例 |
+| 券2（D1 调用行） | `lane/hpp-call` | `160eddbd6` | `HqlForwardedCallSiteGutterLineMarkerProvider`（只走慢趟）+ `HqlForwardedParamIndex`（正缓存）+ 让位门 + 注册/分组/中英文案/10 例 |
+| 券3（文档） | `lane/hpp-docs` | `4554e5c40` | 触发面清单第 19/20 行、LESSONS L159、真机验收手册 |
+| 合流修正 | `lane/hpp-integration` | `045c4e1b5` | 注册面读数 23→24（两条车道各 +1 行，数字需一次对账） |
+
+集成探针读数（临时夹具，跑完即删）：用户形态 `findOne` 方法名行 **1 枚**、`uniqueResult` 调用行 **1 枚**、
+`uniqueResult`/`findInline`/`checkText` 方法名行 **0 枚**，慢趟 markers=1；正向对照 `findInline` 的 DAO 调用行仍由
+`CustomDaoHqlGutterLineMarkerProvider` 认领（`customDao=true`），未双标。
+
+定向测试（集成分支，后台跑）：`compileKotlin + compileTestKotlin` 通过；
+10 个测试类合计 **90 例 / 0 失败 / 0 skip**（含两车道新增 17 例、注册门禁 5 例、绑定与热路径守卫）。
+
+**与本计划的两处偏离**：
+1. 券2 的通道开关改走 Registry `sqlvis.gutter.hqlCallSitePreview`（默认开）而不是复用 `callSiteSqlPreviewEnabled`——
+   该设置项在 T-CallSitePreview 并行车道里尚未落地，同批改 `PluginSettings` 会撞文件；`plugin.xml` 已登记该键并在
+   注释里写明「设置项落地后下线本键，改读设置项（D5，一行改动）」。
+2. 计划 §五 要求的三组性能读数（`bodyScanCount` 增量、慢趟 P2/P3、`resolveMethod` 次数）本轮未采集——
+   留给收口/真机轮。已知成本面：券2 的慢趟按文件扫全部 `PsiMethodCallExpression`，每候选 1 次 `resolveMethod()`，
+   正结果走缓存，负结果重算；若读数超标，优先加「文件级文本闸（file.text 无 from/select 直接跳过）」。

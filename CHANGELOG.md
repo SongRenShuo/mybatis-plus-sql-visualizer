@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **HQL 定义处方法名行补预览图标（T-HqlPassthroughPreview 券1，`cfc0b451f`）**：方法内拼好 HQL 后经 helper 外传时，方法名行出图标；同方法体内已有 DAO 调用则让位，防同语句双图标。
+- **HQL 经泛型 helper 透传的调用行有预览图标（券2，`160eddbd6`）**：被调方法有源码且 HQL 形参直通 DAO 时亮图标；开关 Registry `sqlvis.gutter.hqlCallSitePreview`。
+
 ## [2026.12.10-beta.1] - 2026-12-09
 
 > 范围＝上一正式版 `2026.12.9`（`d47bd6adc` 之后到本版发行提交）的全部用户可感增量，收口为 7 项（T-ChannelBridge 全批）。基号抬到 `2026.12.10` 而非 `2026.12.9-beta.N`：`2026.12.9` 正式版已上架，同日 beta 排序低于同日正式版，装正式版的用户会被 `DynamicInstallSupport.monotonicGate` 永久挡掉，且手装 beta 会被平台拉回正式版产生版本乒乓。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动；区间内其余提交为计划册、验收回填与文案修订，用户不可见。逐条根因与真机读数见 `docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §十三。
