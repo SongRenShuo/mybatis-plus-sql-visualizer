@@ -1231,9 +1231,12 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         val valueFieldsReserve = valueFieldsPreferredWidth(valueSources)
         val rowExtraWidth = outcomeReserve + valueFieldsReserve
         val rowChildCount = 1 + (if (outcomeLabel != null) 1 else 0) + valueSources.size
+        // D324-A：既然条件行放不下会换行，标签就不再替值输入框让位——只与图标、行尾标注分享首行，
+        // 值输入框排不下时整块折到第二行（信息不丢）。旧口径把字段宽度从预算里扣，是为了「一行塞下」；
+        // 换行落地后继续扣只会让 800px 分栏也白截一段标签（实测 211 < 216）。
         val displayLabel = checkBoxText(
             rawLabel,
-            checkBoxMaxWidth(rowExtraWidth, CONDITION_ROW_HGAP, rowChildCount),
+            checkBoxMaxWidth(outcomeReserve, CONDITION_ROW_HGAP, rowChildCount),
         )
     val checkBox = JCheckBox(displayLabel, view.id in enabledIds).apply {
         // T-M26.3：标签被截断时 tooltip 展示表达式原文（否则保留 flagSource 提示）
@@ -1254,7 +1257,7 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         // 不可标注时补 null 占位——本表按 **条件行下标** 与 [conditionCheckBoxes] 对齐，
         // 「跳着加」会让下标错位到别的条件上（前置无标志条件把后面的标注整段前移）。
         conditionOutcomeLabels.add(outcomeLabel)
-    return JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+    return conditionRowPanel().apply {
         add(checkBox)
             outcomeLabel?.let { add(it) }
         // M19.5：多值条件（between 等）每个 source 一个输入框；valueSources 为空时回退单值（旧路径兼容）
@@ -2104,7 +2107,7 @@ internal fun SqlPreviewPanel.relabelParamLabels() {
             ref.box,
             ref.fullText,
             checkBoxMaxWidth(
-                ref.reservePx + ref.valueFieldsReservePx,
+                ref.reservePx,
                 CONDITION_ROW_HGAP,
                 ref.rowChildCount,
             ),
@@ -2193,6 +2196,43 @@ internal fun SqlPreviewPanel.ellipsize(text: String, metrics: FontMetrics, maxWi
  * 单一来源仍是本函数，调用点不变（[buildConditionRow] / [buildXmlConditionRow] /
  * [buildIbatisConditionRow] / [relabelParamLabels]）。
  */
+/**
+ * D324-A（用户拍板）：条件行容器——流式排布，放不下就按视口宽换行。
+ *
+ * 天然 preferred 宽是「所有子件排一行」之和；带值输入框 + 行尾探镜标注的行在 500px 分栏
+ * （视口 250）下实测 261 > 250，会把参数面板撑出横向滚动条。标签预算已经压到下限
+ * （`MIN_CHECKBOX_TEXT_WIDTH`）仍差 11px，物理上排不下——所以这里把 preferred 宽**钳到视口**，
+ * 并按 FlowLayout 同一套规则算出换行后的高度：信息一点不丢，只是折成两行（与标题行 D322 同思路）。
+ *
+ * 视口未布局（<=0）或天然宽度本来就放得下时，行为与旧版逐像素一致。
+ */
+internal fun SqlPreviewPanel.conditionRowPanel(): JBPanel<JBPanel<*>> =
+    object : JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, CONDITION_ROW_HGAP, 2)) {
+        override fun getPreferredSize(): Dimension {
+            val natural = super.getPreferredSize()
+            val viewportWidth = paramScroll.viewport.width
+            if (viewportWidth <= 0 || natural.width <= viewportWidth) return natural
+            val contentWidth = viewportWidth - insets.left - insets.right
+            if (contentWidth <= 0) return natural
+            var lineWidth = 0
+            var lineHeight = 0
+            var total = insets.top
+            for (child in components) {
+                if (!child.isVisible) continue
+                val childSize = child.preferredSize
+                if (lineWidth > 0 && lineWidth + CONDITION_ROW_HGAP + childSize.width > contentWidth) {
+                    total += lineHeight + (layout as FlowLayout).vgap
+                    lineWidth = 0
+                    lineHeight = 0
+                }
+                lineWidth += (if (lineWidth == 0) 0 else CONDITION_ROW_HGAP) + childSize.width
+                lineHeight = maxOf(lineHeight, childSize.height)
+            }
+            total += lineHeight + insets.bottom
+            return Dimension(viewportWidth, maxOf(total, natural.height))
+        }
+    }
+
 internal fun SqlPreviewPanel.checkBoxMaxWidth(
     /** 本行除复选框以外的子件（值输入框 / 行尾标注 / 提示标注）——按实测宽度从视口里扣。 */
     rowExtraWidth: Int = 0,

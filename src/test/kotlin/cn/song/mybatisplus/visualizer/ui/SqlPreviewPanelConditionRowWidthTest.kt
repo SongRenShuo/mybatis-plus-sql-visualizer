@@ -155,6 +155,6 @@ class SqlPreviewPanelConditionRowWidthTest : BasePlatformTestCase() {
 
     private companion object {
         /** 216px @ Dialog bold 12 —— 足够长到撞上 500px 分栏（视口 250）的预算上限。 */
-        const val FULL_LABEL = "station_id is not null and station_id = ?"
+        const val FULL_LABEL = "station_id is not null and station_id = ? and status = 1"
     }
 }
