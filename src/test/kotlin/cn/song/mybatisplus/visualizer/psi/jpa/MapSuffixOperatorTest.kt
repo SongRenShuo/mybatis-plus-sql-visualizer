@@ -107,6 +107,99 @@ class MapSuffixOperatorTest {
         assertParsed("id_sort", MapSuffixOp.ORDER_BY, "id")
     }
 
+    // ------------------------------------------------------------------
+    // 用户薄封装框架的实际后缀（T-JpaGenericCoreMapParams T3）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `用户框架 likeR 与 likeL 别名`() {
+        // 用户实现：likeR → val + "%"（右通配）、likeL → "%" + val（左通配）
+        assertParsed("username_likeR", MapSuffixOp.LIKE_RIGHT, "username")
+        assertParsed("username_likeL", MapSuffixOp.LIKE_LEFT, "username")
+        assertEquals(LikePosition.RIGHT, MapSuffixOperator.likePosition(MapSuffixOp.LIKE_RIGHT))
+        assertEquals(LikePosition.LEFT, MapSuffixOperator.likePosition(MapSuffixOp.LIKE_LEFT))
+    }
+
+    @Test
+    fun `用户框架日期格式族别名映射到比较算子`() {
+        assertParsed("create_time_gtFormatDate", MapSuffixOp.GT, "create_time")
+        assertParsed("create_time_gtFormatDateTime", MapSuffixOp.GT, "create_time")
+        assertParsed("create_time_ltFormatDate", MapSuffixOp.LT, "create_time")
+        assertParsed("create_time_ltFormatDateTime", MapSuffixOp.LT, "create_time")
+        assertParsed("create_time_geFormatDate", MapSuffixOp.GE, "create_time")
+        assertParsed("create_time_geFormatDateTime", MapSuffixOp.GE, "create_time")
+        assertParsed("create_time_leFormatDate", MapSuffixOp.LE, "create_time")
+        assertParsed("create_time_leFormatDateTime", MapSuffixOp.LE, "create_time")
+    }
+
+    @Test
+    fun `用户框架 s 与 d 简写别名映射到比较算子`() {
+        assertParsed("age_sgt", MapSuffixOp.GT, "age")
+        assertParsed("age_slt", MapSuffixOp.LT, "age")
+        assertParsed("age_sge", MapSuffixOp.GE, "age")
+        assertParsed("age_sle", MapSuffixOp.LE, "age")
+        assertParsed("create_time_dgt", MapSuffixOp.GT, "create_time")
+        assertParsed("create_time_dlt", MapSuffixOp.LT, "create_time")
+        assertParsed("create_time_dge", MapSuffixOp.GE, "create_time")
+        assertParsed("create_time_dle", MapSuffixOp.LE, "create_time")
+    }
+
+    @Test
+    fun `用户框架 inInteger 映射到 IN`() {
+        assertParsed("id_inInteger", MapSuffixOp.IN, "id")
+        // 原 in 不受影响
+        assertParsed("id_in", MapSuffixOp.IN, "id")
+    }
+
+    @Test
+    fun `CriteriaBuilder 常见方法名别名`() {
+        assertParsed("name_equal", MapSuffixOp.EQ, "name")
+        assertParsed("name_notEqual", MapSuffixOp.NE, "name")
+        assertParsed("age_greaterThan", MapSuffixOp.GT, "age")
+        assertParsed("age_greaterThanOrEqualTo", MapSuffixOp.GE, "age")
+        assertParsed("age_lessThan", MapSuffixOp.LT, "age")
+        assertParsed("age_lessThanOrEqualTo", MapSuffixOp.LE, "age")
+        assertParsed("name_notLike", MapSuffixOp.NOT_LIKE, "name")
+    }
+
+    @Test
+    fun `未覆盖的用户后缀仍按未知后缀拒绝`() {
+        // 不做前缀猜测：只认确定语义的名字
+        listOf("likeX", "gtFormatYear", "inLong", "ignoreXxx", "sgeDate").forEach { suffix ->
+            val parsed = MapSuffixOperator.parse("name_$suffix")
+            assertNull("未覆盖后缀不得猜语义: $suffix", parsed.op)
+            assertEquals("name", parsed.propertyPath)
+            assertEquals(suffix, parsed.unsupportedSuffix)
+        }
+    }
+
+    @Test
+    fun `值转换族按后缀识别`() {
+        // 日期格式族：全名与 s/d 简写都算
+        listOf(
+            "create_time_gtFormatDate", "create_time_gtFormatDateTime",
+            "create_time_ltFormatDate", "create_time_ltFormatDateTime",
+            "create_time_geFormatDate", "create_time_geFormatDateTime",
+            "create_time_leFormatDate", "create_time_leFormatDateTime",
+            "create_time_sgt", "create_time_slt", "create_time_sge", "create_time_sle",
+            "create_time_dgt", "create_time_dlt", "create_time_dge", "create_time_dle",
+        ).forEach {
+            assertEquals("应识别为日期格式族: $it", MapSuffixValueTransform.DATE_FORMAT, MapSuffixOperator.valueTransform(it))
+        }
+        assertEquals(MapSuffixValueTransform.INTEGER, MapSuffixOperator.valueTransform("id_inInteger"))
+        // 后缀大小写不敏感
+        assertEquals(MapSuffixValueTransform.DATE_FORMAT, MapSuffixOperator.valueTransform("create_time_GTFORMATDATE"))
+    }
+
+    @Test
+    fun `纯算子映射的后缀没有值转换提示`() {
+        listOf("age_gt", "age_ge", "id_in", "name_like", "name_likeR", "name_likeL", "id_notIn")
+            .forEach { assertNull("不应有值转换提示: $it", MapSuffixOperator.valueTransform(it)) }
+        // 无后缀 / 未知后缀同样没有
+        assertNull(MapSuffixOperator.valueTransform("name"))
+        assertNull(MapSuffixOperator.valueTransform("name_foo"))
+    }
+
     @Test
     fun `枚举声明的别名集合无跨算子重名`() {
         // 重名会让 BY_ALIAS 静默覆盖（后声明者胜），这里显式守住「别名全局唯一」

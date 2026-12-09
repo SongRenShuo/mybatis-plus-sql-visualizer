@@ -29,8 +29,9 @@ import com.intellij.psi.util.PsiTreeUtil
  * 定语句种类、解析实体与分页/排序列。
  *
  * 门控（契约 §3.2）：
- *  1. 方法名命中固定清单（大小写敏感）；`findAll` 额外要求**任一实参是 Map 字面量**，
- *     以免抢走既有的 CRUD / `Specification` 形态；
+ *  1. 方法名命中固定清单（大小写敏感，见 [SELECT_METHODS]——含用户框架的单条查询入口
+ *     `findOneByParams` / `getByParams` / `findEntityByParams`）；`findAll` 额外要求
+ *     **任一实参是 Map 字面量**，以免抢走既有的 CRUD / `Specification` 形态；
  *  2. 至少一个实参能被 [ArgResolver.resolveMapLiteral] 认成 Map；
  *  3. 实体 = receiver 的 `PsiClassType` 第一个泛型参数 → 「接收者 → 方法声明类」泛型替换后的
  *     返回类型实参（泛型基类 + 子类调用，见 [resolveEntityViaSubstitution]）→ 方法返回类型
@@ -47,10 +48,17 @@ import com.intellij.psi.util.PsiTreeUtil
  */
 object MapParamsQueryLocator {
 
-    /** SELECT 类方法名（契约 §3.2 规则 1 默认清单，大小写敏感）。 */
+    /**
+     * SELECT 类方法名（契约 §3.2 规则 1 默认清单，大小写敏感）。
+     *
+     * 末尾三个名字来自用户薄封装框架（`CoreCurdService`，T-JpaGenericCoreMapParams T2）：
+     * 单条/实体查询入口 `findOneByParams` / `getByParams` / `findEntityByParams`。
+     * 只收**语义确定**的名字，不做 `*ByParams` 前缀猜测——泛化会让派生查询与自研 DAO 互相抢锚。
+     */
     private val SELECT_METHODS: Set<String> = setOf(
         "findAllByParams", "findByParams", "findListByParams", "listByParams",
         "queryByParams", "selectByParams",
+        "findOneByParams", "getByParams", "findEntityByParams",
     )
 
     /** COUNT 类方法名。 */
@@ -282,6 +290,10 @@ object MapParamsQueryLocator {
      *
      * 后缀拆解走 [MapSuffixOperator.parse]；多值算子（IN / BETWEEN）额外尝试把
      * 「集合字面量求值成的单个占位符」展开成多值——见 [expandCollectionValue]。
+     *
+     * 值转换族（[MapSuffixOperator.valueTransform]）只追加**可见 warning**，不改变条件语义：
+     * 用户框架的 `DateUtil.parse` / `Integer.valueOf` 不复现，值原样进条件，由提示说明差异
+     * （T-JpaGenericCoreMapParams T3「语义标注」）。
      */
     private fun toEntries(
         literal: ArgResolver.ResolvedMapLiteral,
@@ -292,6 +304,7 @@ object MapParamsQueryLocator {
             val parsed = MapSuffixOperator.parse(rawKey)
             // 契约 §2.1：无 `_` 的键按等值处理，由调用方追加 warning——此处聚合登记，避免每键一条噪声
             if (!rawKey.contains('_')) missingSuffixKeys += rawKey
+            appendValueTransformNote(rawKey, notes)
             MapParamsEntry(
                 rawKey = rawKey,
                 propertyPath = parsed.propertyPath,
@@ -305,6 +318,22 @@ object MapParamsQueryLocator {
             notes += "以下键无后缀，按等值处理: ${missingSuffixKeys.joinToString(", ")}"
         }
         return entries
+    }
+
+    /**
+     * 值转换族的可见提示（T-JpaGenericCoreMapParams T3）。
+     *
+     * 只登记 warning，不动值：`gtFormatDate` 的值仍是字面量、`inInteger` 的值仍按原文本进条件。
+     * 提示粒度到**单键**（与 `多值算子的值未做静态展开` 同口径），用户能直接对着 key 改。
+     */
+    private fun appendValueTransformNote(rawKey: String, notes: MutableList<String>) {
+        when (MapSuffixOperator.valueTransform(rawKey)) {
+            MapSuffixValueTransform.DATE_FORMAT ->
+                notes += "日期格式转换未复现（值按字面量保留）: $rawKey"
+            MapSuffixValueTransform.INTEGER ->
+                notes += "整数转换未复现（值按逗号拆分）: $rawKey"
+            null -> Unit
+        }
     }
 
     /** 该算子的值列表（多值算子尝试展开集合字面量）。 */

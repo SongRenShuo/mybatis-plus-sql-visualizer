@@ -15,22 +15,34 @@ import cn.song.mybatisplus.visualizer.model.LikePosition
  *  - 无 `_` 的 key 视为等值（EQ），由调用方补 warning；
  *  - 未知后缀不猜语义（[ParsedMapSuffixKey.op] = null + [ParsedMapSuffixKey.unsupportedSuffix]）。
  *
+ * 别名来源有两族（T-JpaGenericCoreMapParams T3）：
+ *  - **通用约定**：`likeLeft` / `likeRight` / `startswith` / `contains` 这类语义化写法；
+ *  - **用户薄封装框架的实际后缀**（`CoreCurdService.initPredicate`）：`likeR` / `likeL`、
+ *    `gtFormatDate` / `gtFormatDateTime`（及 `lt` / `ge` / `le` 同族）、`sgt` / `slt` / `sge` / `sle`、
+ *    `dgt` / `dlt` / `dge` / `dle`、`inInteger`，以及 `invokeMethod` 兜底的 CriteriaBuilder 方法名
+ *    （`equal` / `notEqual` / `greaterThan` / `greaterThanOrEqualTo` / `lessThan` / `lessThanOrEqualTo` /
+ *    `notLike`）。
+ *
+ * 只做「后缀 → 算子」映射：用户框架在这些分支里对**值**做的转换（`DateUtil.parse` 格式化、
+ * `Integer.valueOf`）**不复现**，由 [MapSuffixOperator.valueTransform] 标出并在定位器侧给可见 warning。
+ * 未知后缀仍按「不猜」处理。
+ *
  * @param aliases    该算子的后缀别名集合（声明侧全小写，[MapSuffixOperator.parse] 比对时对输入做 lowercase）
  * @param queryLevel true 表示该算子作用于查询级子句（ORDER BY / GROUP BY），不进 WHERE
  */
 enum class MapSuffixOp(val aliases: Set<String>, val queryLevel: Boolean = false) {
     EQ(setOf("eq", "equal", "is")),
-    NE(setOf("ne", "neq", "noteq")),
-    GT(setOf("gt", "greaterthan")),
-    GE(setOf("ge", "gte")),
-    LT(setOf("lt", "lessthan")),
-    LE(setOf("le", "lte")),
+    NE(setOf("ne", "neq", "noteq", "notequal")),
+    GT(setOf("gt", "greaterthan", "gtformatdate", "gtformatdatetime", "sgt", "dgt")),
+    GE(setOf("ge", "gte", "greaterthanorequalto", "geformatdate", "geformatdatetime", "sge", "dge")),
+    LT(setOf("lt", "lessthan", "ltformatdate", "ltformatdatetime", "slt", "dlt")),
+    LE(setOf("le", "lte", "lessthanorequalto", "leformatdate", "leformatdatetime", "sle", "dle")),
     LIKE(setOf("like", "contains", "contain")),
-    LIKE_LEFT(setOf("likeleft", "endswith", "endwith")),
-    LIKE_RIGHT(setOf("likeright", "startswith", "startwith")),
+    LIKE_LEFT(setOf("likeleft", "likel", "endswith", "endwith")),
+    LIKE_RIGHT(setOf("likeright", "liker", "startswith", "startwith")),
     LIKE_EXACT(setOf("likeexact", "streq")),
     NOT_LIKE(setOf("notlike", "notcontains")),
-    IN(setOf("in")),
+    IN(setOf("in", "ininteger")),
     NOT_IN(setOf("notin")),
     IS_NULL(setOf("isnull", "null")),
     IS_NOT_NULL(setOf("isnotnull", "notnull")),
@@ -56,6 +68,28 @@ data class ParsedMapSuffixKey(
     val op: MapSuffixOp?,
     val unsupportedSuffix: String? = null,
 )
+
+/**
+ * 后缀背后的「值转换族」——算子映射之外的**值**处理（T-JpaGenericCoreMapParams T3）。
+ *
+ * 用户薄封装框架（`CoreCurdService.initPredicate`）在部分算子分支里先对值做转换再进
+ * `CriteriaBuilder`：
+ *  - `gtFormatDate` / `ltFormatDateTime` / `sgt` / `dgt` 一族 → `DateUtil.parse(...)` 按格式解析；
+ *  - `inInteger` → `split(str, ",")` 后逐项 `Integer.valueOf(...)`。
+ *
+ * 本插件只映射**算子**，不复现值转换（不复现 `DateUtil.parse` / `Integer.valueOf`），
+ * 由 [MapSuffixOperator.valueTransform] 标出族别，定位器据此在 `unresolvedReason` 里给可见 warning。
+ */
+enum class MapSuffixValueTransform {
+    /** 日期格式转换族：不复现，值按字面量保留。 */
+    DATE_FORMAT,
+
+    /**
+     * 整数转换族（`inInteger`）：不复现 `Integer.valueOf`（用户框架先按逗号拆分、再逐项整数化），
+     * 本插件只把值原样当 IN 的值传入，差异由定位器 warning 说明。
+     */
+    INTEGER,
+}
 
 /**
  * Map key 后缀解析器。
@@ -158,4 +192,41 @@ object MapSuffixOperator {
 
     /** 是否作用于查询级子句（ORDER BY / GROUP BY），true 时不该进 WHERE。 */
     fun isQueryLevel(op: MapSuffixOp): Boolean = op.queryLevel
+
+    /**
+     * 该 key 的后缀是否属于「值转换族」（用户框架对值做了转换、本插件不复现的那一族）。
+     *
+     * 只做**后缀级**判定，不看算子：`gt` 与 `gtFormatDate` 都映射到 [MapSuffixOp.GT]，
+     * 但只有后者需要提示「日期格式转换未复现」——算子粒度不足以区分，故按后缀原文比对。
+     *
+     * @param rawKey 原始 key（大小写不敏感；无 `_` 的 key 返回 null，与 [parse] 的等值口径一致）
+     * @return [MapSuffixValueTransform] 族别；无需提示时 null
+     */
+    fun valueTransform(rawKey: String): MapSuffixValueTransform? {
+        val separatorIndex = rawKey.lastIndexOf(SEPARATOR)
+        if (separatorIndex < 0) return null
+        val suffix = rawKey.substring(separatorIndex + 1).lowercase()
+        return when {
+            suffix in DATE_FORMAT_SUFFIXES -> MapSuffixValueTransform.DATE_FORMAT
+            suffix in INTEGER_SUFFIXES -> MapSuffixValueTransform.INTEGER
+            else -> null
+        }
+    }
+
+    /**
+     * 日期格式族后缀（声明侧全小写）：`*FormatDate` / `*FormatDateTime` 全名 +
+     * 用户框架的 `s*`（直接比较）与 `d*`（补 `00:00:00` / `23:59:59`）简写。
+     * 三者都走 `DateUtil.parse`，故同属「日期格式转换未复现」。
+     */
+    private val DATE_FORMAT_SUFFIXES: Set<String> = setOf(
+        "gtformatdate", "gtformatdatetime",
+        "ltformatdate", "ltformatdatetime",
+        "geformatdate", "geformatdatetime",
+        "leformatdate", "leformatdatetime",
+        "sgt", "slt", "sge", "sle",
+        "dgt", "dlt", "dge", "dle",
+    )
+
+    /** 整数转换族后缀（`inInteger`：用户框架逐项 `Integer.valueOf`）。 */
+    private val INTEGER_SUFFIXES: Set<String> = setOf("ininteger")
 }
