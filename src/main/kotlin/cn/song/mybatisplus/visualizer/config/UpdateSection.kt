@@ -16,6 +16,7 @@ import cn.song.mybatisplus.visualizer.update.ScanResult
 import cn.song.mybatisplus.visualizer.update.UpdateManifest
 import cn.song.mybatisplus.visualizer.update.UpdateSource
 import cn.song.mybatisplus.visualizer.update.UpdateSourceHosts
+import cn.song.mybatisplus.visualizer.update.UpdateSourceMigration
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.SafeBrowser
 import com.intellij.openapi.application.ApplicationInfo
@@ -81,6 +82,24 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /** 最近一次检查所用通道（渲染时给状态行加「（开发版通道）」「（本地目录）」后缀）。 */
     internal var channel: Channel = Channel.STABLE
         private set
+
+    /**
+     * 平台「更新来源」记账的三态（T-ChannelBridge T5）。
+     *
+     * 三态是**用户决策面**，不是实现细节：平台每个插件只留一条来源、且来源之间不能串
+     *（计划 §2.1/§2.7 V1），所以「来源 = 自定义仓库」意味着**市场正式版已经被排除**——这一点
+     * 必须让用户看得见，否则他只会觉得「插件页怎么没有更新按钮」。
+     */
+    internal enum class SourceKind {
+        /** Marketplace 语义（`createMarketplacePluginUpdateSourceId()`；正式版由插件页推送）。 */
+        MARKETPLACE,
+
+        /** 某个自定义仓库（我们自己写的 Gitee 内测仓库，或企业/用户自己配的仓库）。 */
+        CUSTOM,
+
+        /** 未登记（平台记账里没有这个插件 → 插件页挂「无法更新插件」黄字）。 */
+        MISSING,
+    }
 
     private var pendingManifest: UpdateManifest? = null
 
@@ -219,23 +238,60 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     }
 
     /**
-     * 「更新来源」行（T-UpdateSource T4，计划 §五 T4）：平台 `pluginUpdateSources.xml` 里本插件的
-     * 来源记账如实显示——有登记显示 host，无登记显示「未登记」并给一键修复按钮。
+     * 「更新来源」行（T-UpdateSource T4 落地；T-ChannelBridge T5 升级为三态）：
+     * 平台 `pluginUpdateSources.xml` 里本插件的来源记账如实显示——
+     * [SourceKind.MARKETPLACE] / [SourceKind.CUSTOM]（host）/ [SourceKind.MISSING]。
      *
      * 为什么显示**平台记账**而不是我们的自定义通道：T-UpdateSource 的黄字判据就是这条账
      *（`getPluginUpdateSourceId(id) == null` → 「无法更新插件。请选择其安装来源」），与自研更新器
      * 读 `update/update.json` 是两套账。用户在这里能一眼确认「平台认为它从哪儿更新」。
+     *
+     * 三态而不是原样倒 URL（T5）：来源决定了**用户还能不能收到市场正式版**——平台给每个插件只留一条
+     * 来源且来源之间不能串（计划 §2.1/§2.7 V1）。原样显示 `https://gitee.com/…/plugins.xml` 时用户
+     * 看不出「我已经被排除在 Market 之外」，三态文案把这个后果说出来。
      */
     internal val sourceLabel = JBLabel(" ")
 
     /** 「修复来源」按钮（未登记时可见）：同步记账 → 就地刷新状态行，不用等平台自己自愈。 */
     internal val fixSourceButton = JButton()
 
+    /**
+     * 「改用市场更新」出口（T5，计划 §五 T5「只留一个出口」）：
+     * **只在来源是我们自己写的 [UpdateSourceHosts.REPO_URL] 时可见/可用**——其它自定义 host 是
+     * 用户/企业的域（计划 §八），插件不替他们决定；未登记态的出口是隔壁的 [fixSourceButton]。
+     *
+     * 点击调 T3 的同一个迁移函数（[UpdateSourceMigration.migrate]，幂等、只改写 REPO_URL 一个值），
+     * 成功后就地刷新来源行——改来源不需要重启（计划 §2.7 V3/V4），所以不整页重建。
+     *
+     * 刻意**不做**「只用内测」反向出口（评审 M8）：那个场景不存在，内网/离线要锁 Gitee 用系统属性
+     * `-Dmpvs.update.source=custom`（见 `update/UpdateSourcePolicy.kt`，不进 UI）。
+     */
+    internal val switchToMarketplaceButton = JButton()
+
     /** 来源行容器（标签自带，同 [localDirRow] 的内嵌标签形态）。 */
     internal val sourceRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
         isOpaque = false
         add(sourceLabel)
         add(fixSourceButton)
+        add(switchToMarketplaceButton)
+    }
+
+    /**
+     * 静默升级提示行（T5，计划 §4.1 最后一行 + §五 T5）：
+     * 「来源 = Marketplace 且当前运行的是 `-beta.N`」时说明两件事——平台更新按钮给的是稳定版；
+     * 开启平台自动更新时，IDE 可能**自动**把内测版换成更高的正式版，用户会某天发现「我不在内测了」。
+     *
+     * 为什么用不可编辑的 [JBTextArea] 而不是 JBLabel：这句话要换行才读得下去（长句 + 一条属性名），
+     * 多行只读文案在仓库里的既有形态就是它（同 [copiesListLabel] / [notesArea]）；顺带也不会被
+     * `SettingsPanelSearchableGuardTest` 当成「搜不到的设置项」——它不是设置，是披露。
+     */
+    internal val silentUpgradeHint = JBTextArea(2, 42).apply {
+        isEditable = false
+        lineWrap = true
+        wrapStyleWord = true
+        isOpaque = false
+        border = null
+        isVisible = false
     }
 
     /**
@@ -255,8 +311,50 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
      */
     internal var sourceReachability: (String) -> Boolean = { url -> UpdateSourceHosts.reachable(url) }
 
+    /**
+     * 「改用市场更新」出口的迁移 seam（T5）：默认调 T3 的同一个 [UpdateSourceMigration.migrate]——
+     * 幂等、只改写 [UpdateSourceHosts.REPO_URL] 一个值、`custom` 策略下不动（回滚档）。
+     * 测试注入 fake 断言「点一下确实走了迁移」且不触平台服务。
+     */
+    internal var sourceMigrator: () -> UpdateSourceMigration.Result = { UpdateSourceMigration.migrate() }
+
+    /**
+     * 运行版本 seam（T5 静默升级提示的触发判据）：默认读自身 `META-INF/plugin.xml`
+     *（[PluginVersion.current]，非打包/异常环境返回 null）。测试注入 `-beta.N` 版本。
+     */
+    internal var runningVersion: () -> String? = { PluginVersion.current() }
+
     /** 最近一次读到的来源 host（null = 未登记）；语言切换 rebuild 按它重渲染，不重打平台服务。 */
     private var lastSourceHost: String? = null
+
+    /** 来源三态判定（纯函数；null/空白 = 未登记）。host 等价口径沿用 [PluginUpdateSourceSync.sameHost]。 */
+    internal fun sourceKindOf(host: String?): SourceKind {
+        val trimmed = host?.trim()
+        if (trimmed.isNullOrEmpty()) return SourceKind.MISSING
+        return if (PluginUpdateSourceSync.sameHost(trimmed, PluginUpdateSourceSync.MARKETPLACE_HOST)) {
+            SourceKind.MARKETPLACE
+        } else {
+            SourceKind.CUSTOM
+        }
+    }
+
+    /**
+     * 来源行文案（三态 → 一句人话；[renderUpdateSource] 与单测共用，纯函数）。
+     *
+     * 反向验证锚点（T5）：把这里改成恒返回 `settings.update.source.marketplace`（忽略 [host]）后，
+     * `UpdateSectionTest.testSourceRowThreeStates` 应**恰 1 条**转红——其余来源相关用例要么只断言
+     * 行为（按钮可见性/迁移 seam），要么用「点前点后文本相同」的写法，不受显示口径影响。
+     */
+    internal fun sourceTextOf(host: String?): String {
+        val prefix = MpSqlVisualizerBundle.message("settings.update.source") + ": "
+        return prefix + when (sourceKindOf(host)) {
+            SourceKind.MARKETPLACE -> MpSqlVisualizerBundle.message("settings.update.source.marketplace")
+            // host 已在 sourceKindOf 里判过非空白，这里 trim 只为去掉记账里可能带的尾随空白
+            SourceKind.CUSTOM ->
+                MpSqlVisualizerBundle.message("settings.update.source.custom", host?.trim().orEmpty())
+            SourceKind.MISSING -> MpSqlVisualizerBundle.message("settings.update.source.missing")
+        }
+    }
 
     /**
      * 「检测更新（开发版）」按钮（T-DevUpdateChannel）：构造即隐藏，`DevUpdateMode.isEnabled()`
@@ -382,6 +480,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         localCheckButton.addActionListener { runCheck(Channel.LOCAL) }
         // T-UpdateSource T4：未登记时的一键修复（后台同步 + 就地刷新，绝不阻塞 EDT）
         fixSourceButton.addActionListener { runFixUpdateSource() }
+        // T-ChannelBridge T5：来源是我们自己写的 Gitee 时的唯一出口——改回市场更新
+        switchToMarketplaceButton.addActionListener { runSwitchToMarketplace() }
         // T-MultiCopy T3：隔离多出来的副本 → 自动重跑一次安装（全程 BGT，不占 EDT）
         quarantineCopiesButton.addActionListener { runQuarantineAndRetry() }
         localDirField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
@@ -435,6 +535,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         })
         // T-UpdateSource T4：更新来源行（版本信息正下方——平台认为「从哪儿更新」与版本同读）
         row(sourceRow)
+        // T-ChannelBridge T5：静默升级提示（来源=Marketplace 且跑 -beta.N 时才有内容，其余态隐藏）
+        row(silentUpgradeHint)
         // T-LocalUpdateDir：本地安装包目录行（版本信息正下方，计划 §3.5）
         row(localDirRow)
         row(localDirStatusLabel)
@@ -699,7 +801,7 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     }
 
     // ------------------------------------------------------------------
-    // 更新来源行（T-UpdateSource T4：状态如实显示 + 一键修复）
+    // 更新来源行（T-UpdateSource T4 状态如实显示 + 一键修复；T-ChannelBridge T5 三态 + 出口 + 提示）
     // ------------------------------------------------------------------
 
     /** 重读平台记账并渲染来源行（[resetState] / 修复后调用；EDT）。 */
@@ -709,9 +811,13 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     }
 
     /**
-     * 来源行渲染（EDT 单点）。[outcome] 非空 = 刚跑完修复，直接采用其结果（不再重读平台服务，
-     * 避免「写成功但读侧慢一拍」把状态画回未登记）；null = 按 [lastSourceHost] 缓存重渲染
+     * 来源行渲染（EDT 单点）。[outcome] 非空 = 刚跑完修复/迁移，直接采用其结果（不再重读平台服务，
+     * 避免「写成功但读侧慢一拍」把状态画回旧值）；null = 按 [lastSourceHost] 缓存重渲染
      *（语言切换 [updateTexts] 走这条，与 localDirStatusLabel 的 P-3 钉子同源）。
+     *
+     * 三个控件都由**同一个 host 读数**驱动，不各自读一次平台服务：
+     * 状态行（三态文案）、修复按钮（未登记才有）、改用市场按钮（只有我们自己写的 Gitee 才有）、
+     * 静默升级提示（Marketplace + `-beta.N`）。
      */
     internal fun renderUpdateSource(outcome: PluginUpdateSourceSync.Outcome? = null) {
         val host = when (outcome) {
@@ -731,13 +837,63 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         } else {
             ""
         }
-        sourceLabel.text = MpSqlVisualizerBundle.message("settings.update.source") + ": " +
-            (host ?: MpSqlVisualizerBundle.message("settings.update.source.missing")) + unsupportedSuffix
+        sourceLabel.text = sourceTextOf(host) + unsupportedSuffix
         sourceLabel.toolTipText = MpSqlVisualizerBundle.message(
             if (unsupported) "settings.update.source.unsupported.tip" else "settings.update.source.tip",
         )
         fixSourceButton.isVisible = host == null
         fixSourceButton.isEnabled = host == null
+        // T5 出口：只在我们自己写的 Gitee 来源上给——别人的自定义 host 不越权（计划 §八），
+        // 未登记态的出口是 fixSourceButton（补一条 Marketplace），两态互斥。
+        val canSwitchToMarketplace = PluginUpdateSourceSync.sameHost(host, UpdateSourceHosts.REPO_URL)
+        switchToMarketplaceButton.isVisible = canSwitchToMarketplace
+        switchToMarketplaceButton.isEnabled = canSwitchToMarketplace
+        // T5 静默升级提示：来源已回到 Marketplace、而当前跑的是 -beta.N 时，用户随时可能被平台的
+        // 自动更新换成正式版（计划 §4.1 最后一行）——这句话必须在他还没被换掉时就能看到。
+        renderSilentUpgradeHint(host)
+    }
+
+    /**
+     * 静默升级提示的可见性/文案（EDT；[renderUpdateSource] 末尾调用，语言切换亦经此重渲染）。
+     *
+     * 触发条件两个都要满足：来源 = Marketplace（否则平台压根不会推正式版）且运行版本是 `-beta.N`
+     *（正式版用户没有「不在内测了」这回事，多一句只会变成噪音）。
+     */
+    private fun renderSilentUpgradeHint(host: String?) {
+        val beta = sourceKindOf(host) == SourceKind.MARKETPLACE && isBetaChannelVersion(runningVersion())
+        silentUpgradeHint.isVisible = beta
+        silentUpgradeHint.text = if (beta) MpSqlVisualizerBundle.message("settings.update.source.betaHint") else ""
+    }
+
+    /**
+     * 「改用市场更新」出口（T5）：后台线程调 T3 的同一个迁移函数，EDT 就地刷新来源行——**不整页重建**
+     *（改来源不需要重启：平台文案与 `PluginUpdateSourceFilter` 的流式重算已证，计划 §2.7 V3/V4）。
+     *
+     * 成功（[UpdateSourceMigration.Result.Migrated]）按迁移的写入值直接渲染，不重读平台服务——
+     * 与 [runFixUpdateSource] 同一条「写成功但读侧慢一拍」纪律。没改成（策略是 `custom` 的回滚档 /
+     * 服务不可用 / 写失败）就如实重读一次：行上显示什么，就是账本里真实的样子，按钮保持可点可重试。
+     */
+    private fun runSwitchToMarketplace() {
+        switchToMarketplaceButton.isEnabled = false
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val result = runCatching { sourceMigrator() }.getOrElse { failure ->
+                UpdateSourceMigration.Result.Skipped(failure.message ?: failure.toString())
+            }
+            ApplicationManager.getApplication().invokeLater {
+                if (isDisplayable) {
+                    if (result is UpdateSourceMigration.Result.Migrated) {
+                        // migrate() 的写入值恒为 Marketplace 语义（apply(null)），不拼 host 字符串
+                        renderUpdateSource(
+                            PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+                        )
+                    } else {
+                        refreshUpdateSource()
+                    }
+                    revalidate()
+                    repaint()
+                }
+            }
+        }
     }
 
     /**
@@ -1024,6 +1180,10 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         // T-UpdateSource T4：来源行按最近读数重渲染（rebuild 只重建文本，不重打平台服务）
         fixSourceButton.text = MpSqlVisualizerBundle.message("settings.update.source.fix")
         fixSourceButton.toolTipText = MpSqlVisualizerBundle.message("settings.update.source.fix.tip")
+        // T-ChannelBridge T5：出口按钮文案 + 静默升级提示的可见性/文案都在 renderUpdateSource 里重算
+        switchToMarketplaceButton.text = MpSqlVisualizerBundle.message("settings.update.source.switchToMarketplace")
+        switchToMarketplaceButton.toolTipText =
+            MpSqlVisualizerBundle.message("settings.update.source.switchToMarketplace.tip")
         renderUpdateSource(null)
         openLocalDirButton.text = MpSqlVisualizerBundle.message("settings.update.localDir.open")
         localCheckButton.text = MpSqlVisualizerBundle.message("settings.update.localDir.check")
@@ -1202,6 +1362,19 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
 
 /** 本地目录输入防抖间隔（计划 §3.5：400ms 内连续输入只触发最后一次）。 */
 private const val LOCAL_DIR_DEBOUNCE_MS = 400
+
+/**
+ * 内测版版本号形态（T-ChannelBridge T5）：`-beta.<数字>`，如 `2026.12.8-beta.2`。
+ *
+ * 只认 `-beta` 段带数字的形态——`VersionComparator` 的口径就是「`-beta.N` 低于同号正式版」，
+ * 与这里「是否属于内测通道」的判定同源；正式版（`2026.12.9`）一律不匹配，避免给稳定版用户
+ * 显示「你可能被换成正式版」这种莫名其妙的提示。
+ */
+private val BETA_VERSION = Regex("""-beta[.\-]?\d+""", RegexOption.IGNORE_CASE)
+
+/** 当前运行版本是否内测版（null/空白/非 `-beta.N` 形态 → false；纯函数，单测直接覆盖）。 */
+internal fun isBetaChannelVersion(version: String?): Boolean =
+    version?.trim()?.takeIf { it.isNotEmpty() }?.let { BETA_VERSION.containsMatchIn(it) } ?: false
 
 /**
  * T-MultiCopy T3：副本目录清单最多渲染多少条（其余折成「等 N 项」）。
