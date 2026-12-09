@@ -13,6 +13,12 @@ import java.util.zip.ZipOutputStream
 /**
  * 更新编排单测（T-M28-02）：check / downloadAndInstall 全分支——fetch/download/install
  * 均为注入 seam（**不触达网络与平台安装**），临时文件清理断言。
+ *
+ * T-ChannelBridge T4：`check` 增加了「与市场最高正式版合并」这一步（默认接线 = 真探测）。本文件
+ * 的用例**全部只考单源（Gitee 清单）语义**，故显式注入 `probe = { null }`（市场侧不可用）。
+ * 不注入的话它们会真去打 `plugins.jetbrains.com`——读数取决于「本机能不能上网」和「市场上有没有
+ * 更高版本」，这正是必须避免的环境依赖（2026-12-09 实测：不注入时 `checkNewerVersionIsAvailable`
+ * 因市场 2026.12.9 更高而红）。双源合并本身的用例在 [MarketplaceUpdateProbeTest]。
  */
 class PluginUpdateRunnerTest {
 
@@ -23,6 +29,9 @@ class PluginUpdateRunnerTest {
         publishDate = null,
         sinceBuild = null,
     )
+
+    /** 市场侧「不可用」的探针替身：单源语义用例一律用它，保证不触网、不随市场版本漂移。 */
+    private val NO_MARKETPLACE: () -> MarketplaceUpdateProbe.Release? = { null }
 
     // ---------------- check ----------------
 
@@ -46,7 +55,7 @@ class PluginUpdateRunnerTest {
 
     @Test
     fun checkNewerVersionIsAvailable() {
-        val result = PluginUpdateRunner.check("2026.8.14") {
+        val result = PluginUpdateRunner.check("2026.8.14", probe = NO_MARKETPLACE) {
             UpdateApi.FetchOutcome.Success(
                 """{"version":"2026.8.15","downloadUrl":"https://example.com/plugin.zip"}""",
             )
@@ -56,12 +65,12 @@ class PluginUpdateRunnerTest {
 
     @Test
     fun checkSameOrOlderIsUpToDate() {
-        val same = PluginUpdateRunner.check("2026.8.15") {
+        val same = PluginUpdateRunner.check("2026.8.15", probe = NO_MARKETPLACE) {
             UpdateApi.FetchOutcome.Success(
                 """{"version":"2026.8.15","downloadUrl":"https://example.com/plugin.zip"}""",
             )
         }
-        val older = PluginUpdateRunner.check("2026.8.16") {
+        val older = PluginUpdateRunner.check("2026.8.16", probe = NO_MARKETPLACE) {
             UpdateApi.FetchOutcome.Success(
                 """{"version":"2026.8.15","downloadUrl":"https://example.com/plugin.zip"}""",
             )
@@ -76,7 +85,7 @@ class PluginUpdateRunnerTest {
     fun checkUsesInjectedManifestUrl() {
         val preview = "https://example.com/update/preview.update.json"
         var seen: String? = null
-        val result = PluginUpdateRunner.check("2026.8.14", preview) { url ->
+        val result = PluginUpdateRunner.check("2026.8.14", preview, probe = NO_MARKETPLACE) { url ->
             seen = url
             UpdateApi.FetchOutcome.Success(
                 """{"version":"2026.8.15","downloadUrl":"https://example.com/plugin.zip"}""",
@@ -90,12 +99,40 @@ class PluginUpdateRunnerTest {
     fun checkDefaultManifestUrlIsStableChannel() {
         // 不传第三参时仍读正式清单（回归：分流不得污染正式通道）
         var seen: String? = null
-        PluginUpdateRunner.check("2026.8.14") { url ->
+        PluginUpdateRunner.check("2026.8.14", probe = NO_MARKETPLACE) { url ->
             seen = url
             UpdateApi.FetchOutcome.Success("""{"version":"2026.8.14","downloadUrl":"https://example.com/p.zip"}""")
         }
         assertEquals(UpdateSource.manifestUrl(), seen)
         assertFalse("正式通道不得读预览清单", seen!!.contains("preview.update.json"))
+    }
+
+    // ---------- T-ChannelBridge T4：市场侧读数不得改写「清单侧失败」 ----------
+
+    @Test
+    fun checkManifestFailureIsNotOverriddenByMarketplace() {
+        // 计划 §五 T4 只规定「市场侧失败 → 退回今天的行为」，未规定反向。
+        // 取最保守的一支：内测通道 404/断网时如实报错，市场有更高版本也不改写失败态——
+        // 用户该知道「你的内测通道断了」，而不是被市场包糊过去；探针连调都不调（先判失败再判策略）。
+        var probed = false
+        val result = PluginUpdateRunner.check(
+            "2026.8.14",
+            probe = {
+                probed = true
+                MarketplaceUpdateProbe.Release(
+                    version = "2026.12.9",
+                    downloadUrl = "https://example.com/market.zip",
+                    updateId = 1234554,
+                    since = "243.0",
+                    until = null,
+                )
+            },
+        ) { UpdateApi.FetchOutcome.HttpError(404) }
+        assertEquals(
+            PluginUpdateRunner.FailureKind.CHANNEL_MISSING,
+            (result as PluginUpdateRunner.CheckResult.Failure).kind,
+        )
+        assertFalse("失败态不改写，市场侧不必探测", probed)
     }
 
     // ---------------- downloadAndInstall ----------------
