@@ -19,6 +19,9 @@ class AnnotationSqlParser {
      * @param paramNames 方法参数 mock 名（@Param 值优先 + 实际名 + param1..N）
      * @param staticFieldValues 静态字段值（T-M25.2）：`@class@field` → 值
      * @param paramTypes T-PT-01：参数名 → 类型类别（占位提示 / mock 值分派；缺省为空 = 无类型信息）
+     * @param extraBindings 额外模拟绑定（T2-3 / FR-0050）：`ew` → [MockObject]（`customSqlSegment` /
+     *   `sqlSelect` / `sqlSet` 片段），透传给 [XmlPreviewModel.from]，使 `${ew.xxx}` 求值为真实片段而
+     *   不是空占位。缺省为空 = 升级前行为（注解链只有占位）。
      */
     fun parse(
         sqlText: String,
@@ -26,6 +29,7 @@ class AnnotationSqlParser {
         paramNames: List<String>,
         staticFieldValues: Map<String, Any?> = emptyMap(),
         paramTypes: Map<String, ParamTypeInfo> = emptyMap(),
+        extraBindings: Map<String, Any?> = emptyMap(),
     ): XmlPreviewModel {
         val node = if (sqlText.startsWith("<script>")) {
             parseScript(sqlText)
@@ -36,6 +40,7 @@ class AnnotationSqlParser {
         return XmlPreviewModel.from(
             statement, emptyList(),
             extraParamProps = paramNames.toSet(), staticFieldValues = staticFieldValues, paramTypes = paramTypes,
+            extraBindings = extraBindings,
         )
     }
 

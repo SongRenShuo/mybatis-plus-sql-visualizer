@@ -44,7 +44,11 @@ import cn.song.mybatisplus.visualizer.model.SqlPreviewModel
 import cn.song.mybatisplus.visualizer.model.SqlStatement
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.AssociationInfo
-import cn.song.mybatisplus.visualizer.model.ColumnInfo
+import cn.song.mybatisplus.visualizer.model.MapperAnnotationTemplate
+import cn.song.mybatisplus.visualizer.psi.MapperAnnotationTemplateLocator
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiMethodCallExpression
+import com.intellij.psi.util.PsiTreeUtil
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.UpdateStatement
 import cn.song.mybatisplus.visualizer.model.WrapperType
@@ -519,6 +523,102 @@ internal fun boundAnsiQuotesOrNull(project: Project?): Boolean? {
  * 支持 Collection<NumericType>、NumericType[] 等集合/数组形态。
  */
 
+/**
+ * 锚点对应的 wrapper 变量名（判定层定位形参用）：锚点若是 `qw` 这样的引用表达式取 `qw`；
+ * 内联链 / 方法实参（`mapper.query(new QueryWrapper<>().eq("id", 1))`）返回 null——
+ * 那种形态没有变量名，判定层按「第一个 Wrapper 形参」兜底（见 locator KDoc）。
+ */
+internal fun wrapperVariableName(anchor: PsiElement): String? =
+    (anchor as? com.intellij.psi.PsiReferenceExpression)?.referenceName
+        ?.takeIf { it.isNotBlank() }
+
+/**
+ * 注解模版骨架里 `#{}` / `${}` 的方法参数 mock 名。
+ *
+ * 模版是纯数据契约（[MapperAnnotationTemplate] 不带 `PsiMethod`），故这里只能提供**占位变量名本身**：
+ * 骨架里其余 `#{}` 的名字在注解原文里可直接读到，回填层按 source 名字定位参数行，不必在此穷举；
+ * 强行替它猜一堆 `param1..N` 反而会多出用户没有的参数行。
+ */
+internal fun templateParamNames(template: MapperAnnotationTemplate): List<String> =
+    listOf(template.variable)
+
+/**
+ * T-MapperAnnotationWrapperTemplate / D323（T2-3）：在锚点所在**方法体内就地扫描**实参含该 wrapper 的
+ * 消费调用，交给判定层 [MapperAnnotationTemplateLocator] 取注解模版；未命中返回 null。
+ *
+ * 为什么不用 `ReferencesSearch`：那条链依赖索引，索引构建期会同步等待（`XmlEwResolver` 已有 dumb 降级
+ * 先例），把索引风险引到 Wrapper 预览链上是计划 §六明确排除的。就地扫描只看当前方法体的 AST——锚点
+ * 一定在某处方法里，`new QueryWrapper<>().eq(...)` 的内联链则退到最近的调用表达式（它自己就是实参）。
+ *
+ * 判定层当前是**桩实现**（返回 null，由判定层车道落地），故本函数在接线完成前恒返回 null ——
+ * 既有产物逐字节不变（`annotationTemplate == null` 走原路径）。
+ *
+ * @param anchor      预览锚点（wrapper 变量 / 内联链所在表达式）
+ * @param wrapperName wrapper 变量名（同一方法内多处消费时定位用；null = 判定层取第一个 Wrapper 形参）
+ */
+internal fun SqlPreviewService.resolveAnnotationTemplate(
+    anchor: PsiElement,
+    wrapperName: String?,
+): MapperAnnotationTemplate? {
+    val method = PsiTreeUtil.getParentOfType(anchor, com.intellij.psi.PsiMethod::class.java, false) ?: return null
+    // 锚点本身可能就是消费调用的实参（内联链 / 变量引用），否则向内层找最近的调用表达式
+    val calls = if (anchor is PsiMethodCallExpression) listOf(anchor) else emptyList()
+    val bodyCalls = PsiTreeUtil.collectElementsOfType(method, PsiMethodCallExpression::class.java)
+        .asSequence()
+        .filter { call -> call.argumentList.expressions.any { arg -> PsiTreeUtil.isAncestor(arg, anchor, false) || arg == anchor } }
+        .toList()
+    // 优先「锚点作为实参」的调用；同一方法内命中多处时取文件中靠前者（与 XmlEwResolver「取第一处」口径一致）
+    val candidates = (calls + bodyCalls).distinct().sortedBy { it.textRange.startOffset }
+    for (call in candidates) {
+        val template = MapperAnnotationTemplateLocator.resolve(project, call, wrapperName)
+        if (template != null) return template
+    }
+    return null
+}
+
+/**
+ * 判定注解模版命中后，用它算出**模版骨架**的初始 SQL 与参数来源（T2-3）。
+ *
+ * 片段此刻由 `SqlGenerator.generateWithParams` 产出（**绝不**再走 [SqlPreviewService.preview]——
+ * 那会回到本条链的入口，是递归面；见计划 §3.2 第 1 条与 §七 R2）。面板之后的每次勾选/输入变化，
+ * 都按同一公式重算（[AnnotationTemplateRenderer] 纯函数），所以这里与重渲染路径必须共用它。
+ *
+ * @param template  注解模版
+ * @param statement 已跑完全部注入（逻辑删除 / 乐观锁 / 租户 / 分页）的最终语句模型
+ * @param dialect   渲染方言
+ * @param compact   是否压缩输出（面板格式设置）
+ * @param paramNames 方法参数 mock 名（骨架里其余 `#{}` 与 `${}` 变量据此建占位）
+ * @return 骨架渲染产物；**片段全缺失**（例如 `sqlSet` 用在 SELECT 上，骨架要的片段一个也取不到）时
+ *         返回 null，调用方保持现状渲染——那种产物只会是骨架原文，比现状更不可信
+ */
+internal fun SqlPreviewService.renderAnnotationTemplateSql(
+    template: MapperAnnotationTemplate,
+    statement: SqlStatement,
+    dialect: cn.song.mybatisplus.visualizer.sql.Dialect,
+    compact: Boolean,
+    paramNames: List<String> = emptyList(),
+    enabledConditionIds: Set<String>? = null,
+): AnnotationTemplateRenderer.Rendered? {
+    val wrapperSql = SqlGenerator.generateWithParams(
+        statement = statement,
+        compact = compact,
+        dialect = dialect,
+        enabledConditionIds = enabledConditionIds,
+    ).sql
+    val rendered = AnnotationTemplateRenderer.render(template, wrapperSql, paramNames)
+    // 片段结构性全缺失 = 一个也没注入成 → 不接管（保持现状渲染）。注意 `customSqlSegment` 取到空串
+    // 不算缺失——那是「wrapper 无条件」的合法形态，产物就该是「骨架去掉占位」（对齐 MP，不补 WHERE）。
+    val total = template.fragmentKinds().size
+    return rendered.takeIf { it.missingFragments.size < total }
+}
+
+/** 模版声明的片段种类（按变量同名的占位去重）；无占位返回空。 */
+private fun MapperAnnotationTemplate.fragmentKinds(): List<String> =
+    cn.song.mybatisplus.visualizer.xml.XmlEwExpander.placeholders(sqlText)
+        .filter { it.variable == variable }
+        .map { it.kind }
+        .distinct()
+
 internal fun SqlPreviewService.buildPreviewResult(
     wrapperType: cn.song.mybatisplus.visualizer.model.WrapperType?,
     table: cn.song.mybatisplus.visualizer.model.TableInfo,
@@ -531,16 +631,31 @@ internal fun SqlPreviewService.buildPreviewResult(
     /** T-PreviewStmtTypeScope：判型依据（消费调用）与全部候选；面板 meta 行/悬停展示。 */
     decidingConsumption: cn.song.mybatisplus.visualizer.model.WrapperConsumption? = null,
     otherConsumptions: List<cn.song.mybatisplus.visualizer.model.WrapperConsumption> = emptyList(),
+    /**
+     * T-MapperAnnotationWrapperTemplate（D323）：命中 Mapper 注解模版时非 null——产物改用注解 SQL 当骨架、
+     * wrapper 只出片段；null 时逐字节等于接线前的产物。
+     */
+    annotationTemplate: cn.song.mybatisplus.visualizer.model.MapperAnnotationTemplate? = null,
+    /** 命中注解模版时骨架里 `#{}` / `${}` 的方法参数 mock 名（`@Param` 值 / 实际名 / `param1..N`）。 */
+    annotationParamNames: List<String> = emptyList(),
 ): PreviewResult {
     val compact = !formatSql()
     val generated = SqlGenerator.generateWithParams(statement, compact = compact, dialect = dialect)
     // 动态条件视图（扁平化，含嵌套组内）；无动态条件时 previewModel 为 null → 面板走旧文本渲染路径
     val views = collectConditionViews(statement)
+    // T-MapperAnnotationWrapperTemplate：命中注解模版时产物换骨架（列清单/WHERE 都来自注解 + wrapper 片段），
+    // 未命中保持原有产物逐字不变。片段走 SqlGenerator 直出，不经 preview（递归面）。
+    val templated = annotationTemplate?.let {
+        renderAnnotationTemplateSql(it, statement, dialect, compact, annotationParamNames)
+    }
     return PreviewResult(
-        sql = generated.sql,
-        compactSql = SqlGenerator.generate(statement, compact = true, dialect = dialect),
-        unresolvedParams = generated.unresolvedParams,
-        paramTable = ParameterReplacer.buildParamTable(generated.unresolvedParams),
+        sql = templated?.sql ?: generated.sql,
+        compactSql = if (templated != null) {
+            renderAnnotationTemplateSql(annotationTemplate, statement, dialect, true, annotationParamNames)?.sql
+                ?: templated.sql
+        } else SqlGenerator.generate(statement, compact = true, dialect = dialect),
+        unresolvedParams = templated?.unresolvedParams ?: generated.unresolvedParams,
+        paramTable = ParameterReplacer.buildParamTable(templated?.unresolvedParams ?: generated.unresolvedParams),
         wrapperType = wrapperType,
         tableName = table.tableName,
         warning = buildWarning(statement),
@@ -550,7 +665,14 @@ internal fun SqlPreviewService.buildPreviewResult(
             col.comment?.takeIf { it.isNotBlank() }?.let { col.columnName to it }
         }.toMap(),
         tableComment = table.comment,
-        previewModel = if (views.isEmpty()) null else SqlPreviewModel(statement, dialect, formatSql(), views),
+        // T-MapperAnnotationWrapperTemplate：模版随模型进面板——勾选/输入变化时面板据此重算骨架
+        // （见 SqlPreviewPanelSqlView 的 `model != null` 分支）。null 时构造与接线前逐值相同。
+        previewModel = if (views.isEmpty()) {
+            // 无动态条件时既有面板走旧文本路径，模型为 null；命中模版则仍需模型（重渲染分支靠它取 statement）
+            annotationTemplate?.let { SqlPreviewModel(statement, dialect, formatSql(), views, it) }
+        } else {
+            SqlPreviewModel(statement, dialect, formatSql(), views, annotationTemplate)
+        },
         renderedDialect = dialect,
         dialectDecision = dialectDecision,
         // F-1 修复：JOIN 图判据独立于 previewModel（无条件联表链 previewModel 为 null，但仍含 JOIN 可画图）
