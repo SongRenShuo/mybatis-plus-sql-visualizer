@@ -243,3 +243,8 @@ CONTROL findInline   methodAnchor=false
 - 不改 `CustomDaoHqlLocator` 现有判据语义（只开一个 internal 提取出口）；
 - 不为本任务新增设置项（复用 `callSiteSqlPreviewEnabled`）；
 - 不动 Kotlin 侧（`CustomDaoHqlKotlinLocator` 的同类缺口另立券，本轮 Java 先行）。
+
+## 十一、实施记录（文档面，2026-12-09）
+
+券3 的三份文档已回填：[`../架构设计/预览触发面清单-说明文档.md`](../架构设计/预览触发面清单-说明文档.md)（入口矩阵第 19/20 行 + 已知边界段）、
+[`../LESSONS.md`](../LESSONS.md) L159、[`../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md`](../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md)。
