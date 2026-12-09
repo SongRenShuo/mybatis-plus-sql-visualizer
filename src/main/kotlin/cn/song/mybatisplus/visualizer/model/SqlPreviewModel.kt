@@ -9,12 +9,16 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
  * @param dialect        方言（重生成分页子句用）
  * @param formatSql      多行/压缩设置（false=压缩），面板据此对齐初始 compactMode
  * @param conditionViews 动态条件行（扁平化，含嵌套组内），供左栏复选框渲染
+ * @param annotationTemplate T-MapperAnnotationWrapperTemplate（D323 契约）：非 null 时产物以该 Mapper 注解
+ *        SQL 为骨架、wrapper 只提供 `${variable.xxx}` 片段；null = 按 wrapper 自身语义渲染（既有行为）。
+ *        字段由集成分支预置，生产方是 `psi/MapperAnnotationTemplateLocator`，消费方是面板重渲染分支。
  */
 data class SqlPreviewModel(
     val statement: SqlStatement,
     val dialect: Dialect,
     val formatSql: Boolean,
     val conditionViews: List<ConditionView>,
+    val annotationTemplate: MapperAnnotationTemplate? = null,
 )
 
 /**
