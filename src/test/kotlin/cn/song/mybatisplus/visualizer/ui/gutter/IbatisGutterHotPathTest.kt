@@ -40,6 +40,16 @@ class IbatisGutterHotPathTest {
         "src/main/kotlin/cn/song/mybatisplus/visualizer/xml/XmlInlineSqlDetector.kt"
 
     /**
+     * T-CallSitePreview（T6 扩面）：调用处预览 provider 的扫描面。
+     *
+     * **只扫 `getLineMarkerInfo`**（`= null` 单行，热路径本体），不得整文件扫——本文件里
+     * `collectSlowLineMarkers` / `createMarkers` 是慢趟，**合法**使用 `.resolve(` 与 `PsiTreeUtil`
+     * （判定链要 resolve 被调方法 + 子树遍历）。整文件扫会把正确实现判红（计划 T6 注意事项）。
+     */
+    private val callSitePreviewProviderRelativePath =
+        "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProvider.kt"
+
+    /**
      * T-Ibatis2Gap 券 B 扩面：两个跳转 provider 的扫描面。
      *
      * 只扫**函数体**（`collectSlowLineMarkers` 慢趟门控 + `createMarker` 锚定判定），不做整文件扫描。
@@ -96,6 +106,22 @@ class IbatisGutterHotPathTest {
         val body = extractBracedBody(stripComments(source), "internal fun isStatementAnchor")
             ?: error("无法提取 isStatementAnchor 函数体（签名形态漂移？）——扫描面失效按红处理")
         assertNoForbidden("isStatementAnchor", body)
+    }
+
+    /**
+     * T-CallSitePreview（T6 扩面）：新 provider 的 `getLineMarkerInfo` 同样零 resolve / 零索引查询 /
+     * 零全文件遍历。
+     *
+     * 只扫 `getLineMarkerInfo`（表达式体 `= null`）一个函数：本文件的慢趟
+     * `collectSlowLineMarkers` / `createMarkers` **合法**使用 `.resolve(` 与 `PsiTreeUtil`
+     * （判定链要 resolve 被调方法 + 子树遍历），整文件扫会把正确实现判红（计划 T6 注意事项）。
+     */
+    @Test
+    fun `provider热路径_调用处预览getLineMarkerInfo零resolve零索引查询`() {
+        val source = readMain(callSitePreviewProviderRelativePath)
+        val body = extractBracedBody(stripComments(source), "override fun getLineMarkerInfo")
+            ?: error("无法提取 IbatisCallSitePreviewLineMarkerProvider.getLineMarkerInfo 方法体（签名形态漂移？）——扫描面失效按红处理")
+        assertNoForbidden("IbatisCallSitePreviewLineMarkerProvider.getLineMarkerInfo", body)
     }
 
     /** 让位判定同样跑在热路径上（每个 XML_NAME token 一次），口径与接管方一致。 */
@@ -213,6 +239,32 @@ class IbatisGutterHotPathTest {
         assertEquals("零 resolve 形态不得被误报：${forbiddenHitsIn(sample)}", emptyList<String>(), forbiddenHitsIn(sample))
     }
 
+    /**
+     * T-CallSitePreview（T6 反向自证）：`getLineMarkerInfo` 若改成**表达式体**并塞一次 `.resolve(`，
+     * 必须被抓出；`= null` 必须放行。
+     *
+     * 若提取器只认配平花括号，表达式体会被误取到下一个函数（`collectSlowLineMarkers`）的花括号体，
+     * 把慢趟合法 resolve 当成热路径违规——直接误红（车道 A 报告的已知坑）。
+     */
+    @Test
+    fun `自证_调用处预览热路径表达式体含resolve样本必抓`() {
+        val dirty = """
+            override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? = (element as? PsiReferenceExpression)?.resolve()
+        """.trimIndent()
+        val dirtyBody = extractBracedBody(dirty, "override fun getLineMarkerInfo")
+            ?: error("表达式体提取失败——提取器退化成只认花括号")
+        assertTrue(
+            "判定器必须看得见表达式体里的 resolve（否则扩面守卫是空绿）：$dirtyBody",
+            forbiddenHitsIn(dirtyBody).isNotEmpty(),
+        )
+        val clean = """
+            override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? = null
+        """.trimIndent()
+        val cleanBody = extractBracedBody(clean, "override fun getLineMarkerInfo")
+            ?: error("表达式体提取失败——提取器退化成只认花括号")
+        assertEquals("零 resolve 的表达式体不得被误报：${forbiddenHitsIn(cleanBody)}", emptyList<String>(), forbiddenHitsIn(cleanBody))
+    }
+
     // ------------------------------------------------------------------
     // 判定内核与工具
     // ------------------------------------------------------------------
@@ -235,11 +287,43 @@ class IbatisGutterHotPathTest {
         return file.readText()
     }
 
-    /** 取 [marker] 之后第一个配平花括号块（跑在剥注释后的文本上，注释里的花括号不干扰配平）。 */
+    /**
+     * 取 [marker] 之后第一个配平花括号块（跑在剥注释后的文本上，注释里的花括号不干扰配平）。
+     *
+     * T-CallSitePreview（T6 扩面）：新增 provider 的 `getLineMarkerInfo` 是**表达式体** `= null`，
+     * 且其后紧邻的 `collectSlowLineMarkers` 带花括号块。若只认配平花括号，会把慢趟的花括号体
+     * 误当成热路径本体（那里**合法**使用 `.resolve(` / `PsiTreeUtil`），直接误红。
+     * 故先判表达式体：`marker` 之后、第一个 `{` 之前出现 `=` ⇒ 取 `=` 到行尾。
+     * （本类被扫的表达式体都是单行；多行表达式体会被截断，需改成块体或扩展本提取器。）
+     */
     private fun extractBracedBody(code: String, marker: String): String? {
         val start = code.indexOf(marker)
         if (start < 0) return null
-        val open = code.indexOf('{', start + marker.length)
+        val afterMarker = start + marker.length
+        val open = code.indexOf('{', afterMarker)
+        val eq = code.indexOf('=', afterMarker)
+        if (eq >= 0 && (open < 0 || eq < open)) {
+            // 表达式体：按括号配平 + 行尾续行（上一行以 `=` / `.` / `?:` 等结尾时不断行）取到表达式结束。
+            // 只认「单行 = null」会把多行表达式体（`=\n expr.resolve()`）截成 `=`，让塞进来的 resolve 漏网。
+            var depth = 0
+            var i = eq
+            while (i < code.length) {
+                when (code[i]) {
+                    '(', '{', '[' -> depth++
+                    ')', '}', ']' -> depth--
+                    '\n' -> if (depth == 0) {
+                        val tail = code.substring(eq, i).trimEnd()
+                        if (!tail.endsWith("=") && !tail.endsWith(".") && !tail.endsWith("?") &&
+                            !tail.endsWith(":") && !tail.endsWith("&&") && !tail.endsWith("||")
+                        ) {
+                            return code.substring(eq, i)
+                        }
+                    }
+                }
+                i++
+            }
+            return code.substring(eq)
+        }
         if (open < 0) return null
         var depth = 0
         for (i in open until code.length) {
