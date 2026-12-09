@@ -391,10 +391,12 @@ NIGHTLY     : semanticPriority=3 | name=JetBrains Marketplace
 | A1（落盘） | 正常退出后 `pluginUpdateSources.xml` = marketplace | ✅ 文件 `15:20:22` 重写，条目为 `host="https://plugins.jetbrains.com/pluginManager"`（Alt+F4 正常退出，非强杀） |
 | A2 | 该状态下插件页无黄字 | ✅ 关于页「更新来源: https://plugins.jetbrains.com/pluginManager」，插件页无「无法更新插件」 |
 | A3 | 市场有更高正式版时插件页出现更新按钮 | ✅ 装 `2026.12.8` + 迁移成 marketplace → 插件页本插件行出现「更新」按钮（14:41 截图），`14:32:18` 平台紧接着跑了 `MarketplaceRequests - Looking for the last compatible plugin updates` |
-| A5 | `-Dmpvs.update.source=custom` 时来源仍写 Gitee | 未验（需带属性起沙盒） |
-| A6 | 市场 API 不可达时自研检查更新不劣化 | 单测覆盖；真机未验 |
-| A7 | 市场版本更高时自研「检查更新」发现并安装市场包 | 单测覆盖；真机未验 |
+| A5 | `-Dmpvs.update.source=custom` 时来源仍写 Gitee | **未做真机**：需在 custom 档下走一次真实安装才能观测「安装收尾写了 Gitee」，属回滚档、日常不用。逻辑由 `UpdateSourcePolicyTest`（3 例决策表）+ `UpdateSourceMigrationTest`（custom 档 `REPO_URL` → `UpToDate`）覆盖 |
+| A6 | 市场 API 不可达时自研检查更新不劣化 | **未做真机**：`MarketplaceUpdateProbe.UPDATES_URL` 是硬编码常量，没有运行期覆写缝，真机只能靠 hosts/防火墙屏蔽域名（需管理员）。由 `MarketplaceUpdateProbeTest`（失败一律 `null`、不发请求、不改写清单结果）+ `PluginUpdateRunnerTest`（清单侧失败不被市场改写）覆盖 |
+| A7 | 市场版本更高时自研「检查更新」发现并安装市场包 | ✅ **全链闭合**（合流构建，装 `2026.12.8` 起）：`15:30:45,738 PluginUpdateRunner - check: marketplace release 2026.12.9 (updateId=1234554) beats manifest 2026.12.8 — offering marketplace package`（内测清单最高只到 `2026.12.7-beta.1`，所以这个 `2026.12.9` 只能来自市场探针）；关于页出现「发现可用更新 2026.12.9」+「下载并安装」→ 点击后 `15:37:20` 插件目录变成 `…-2026.12.9.jar`，且该 jar 内**不含** `MarketplaceUpdateProbe`/`UpdateSourcePolicy`/`UpdateSourceMigration` ⇒ 装的是市场包，不是本地构建 |
 | A8 | 同版本重装不被守卫拦 | 单测覆盖 |
+
+| A4（合流构建复验） | 合流后重新走一遍老用户链路 | ✅ `15:18:32,784` activity started → `15:19:04,867` `Applied(…)`；`15:30:34,135` 再启动时 `nothing to do (host=…/pluginManager)`（幂等，不会反复重写） |
 
 ### 13.6 偏差与遗留
 
