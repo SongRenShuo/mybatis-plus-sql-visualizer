@@ -243,9 +243,10 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             // T-NotifyTune：方言死路提示开关（dialectTipCheck，界面节）+1 后为 50；
             // 首次捕获引导开关（firstCaptureGuideCheck，界面节）+1 后为 51。
             // T-AutoShowYield：自动展开让位子开关（logAutoOpenYieldCheck，SQL 日志节）+1 后为 52。
+            // T-CallSitePreview T5：调用处上一层预览开关（callSiteSqlPreviewCheck，界面节）+1 后为 53。
             // 同步先例 ccd0f74（R2 设置页六组 gutter 复选框曾 31→37 同步）
             assertTrue(texts.any { it.contains("Retain raw EXPLAIN plans") })
-            assertEquals("复选框总数应为 52", 52, texts.size)
+            assertEquals("复选框总数应为 53", 53, texts.size)
         } finally {
             settings.state.language = old
         }
