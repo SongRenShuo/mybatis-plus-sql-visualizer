@@ -368,6 +368,29 @@ internal fun SqlPreviewPanel.renderSql() {        // T-WSC-01：写安全自愈�
             val overlay = fieldFillOverlay()
             showSql(backfillParamsBySource(sql, batch.orderedSources(active), batch.orderedHints(active), overlay.literals))
         }
+        // T-MapperAnnotationWrapperTemplate（D323 T2-3）：命中 Mapper 注解模版时，产物以注解 SQL 为骨架、
+        // wrapper 只供片段——每次勾选/输入变化都用**当前** enabledIds 重生成片段并重套骨架（列清单来自
+        // 注解、WHERE 来自 wrapper），再走既有参数回填。片段只走 SqlGenerator（不经 SqlPreviewService.preview
+        // ⇒ 不递归）；模版本身在点击时已判定并存在 model 里，此帧零 PSI resolve（计划 §七 R3）。
+        model.annotationTemplate != null -> {
+            val generated = SqlGenerator.generateWithParams(
+                statement = model.statement,
+                compact = compactMode,
+                dialect = model.dialect,
+                enabledConditionIds = enabledIds.toSet(),
+            )
+            val rendered = AnnotationTemplateRenderer.render(
+                template = model.annotationTemplate,
+                wrapperSql = generated.sql,
+            )
+            showSql(
+                backfillParamsBySource(
+                    applyRuntimeSlotsAndNamedParams(withPaginationLimitLine(rendered.sql)),
+                    rendered.unresolvedParams,
+                    generated.paramHints,
+                ),
+            )
+        }
         model != null -> {
             // 模型级重生成：按动态条件启用集合重新生成 SQL（含回填提示），再按 source 回填参数
             val generated = SqlGenerator.generateWithParams(
