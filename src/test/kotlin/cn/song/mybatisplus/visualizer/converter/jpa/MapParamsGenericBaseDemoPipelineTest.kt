@@ -51,7 +51,9 @@ import java.io.File
  *  4. [MapParamsConverter] + [SqlGenerator] 的 SQL 含 `username LIKE` 且含参数值 `wang`。
  *
  * 夹具来源：demo 仓的兄弟目录（CI 用 `dev-support/test-demo/setup-test-env.ps1` 克隆 master 到固定位置）。
- * 这 7 个文件已合入 demo master，因此**不设跳过**——缺失即失败，避免守卫悄悄失效。
+ * 这 7 个文件已合入 demo master；但 CI 的 testShards 并不保证克隆 demo 仓，因此与
+ * [MapParamsDemoPipelineTest] 同口径：夹具缺失时默认跳过并打印原因，本地/CI 需要硬校验时
+ * 设 `MSW_DEMO_REQUIRED=1` 强制失败。
  */
 class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
 
@@ -99,6 +101,14 @@ class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
         allowSandboxPluginRoot()
         super.setUp()
         cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport.resetToFactoryDefaults()
+        val missing = fixtureFiles.filterNot { File(demoRoot, it).exists() }
+        if (missing.isNotEmpty()) {
+            val required = System.getenv("MSW_DEMO_REQUIRED") == "1"
+            val message = "SKIP MapParamsGenericBaseDemoPipelineTest: demo 夹具缺失（CI 未克隆 demo 仓）: $missing"
+            if (required) error(message)
+            println(message)
+            return
+        }
         val root = createTestProjectStructure()
         val src = WriteCommandAction.runWriteCommandAction<VirtualFile>(project, Computable {
             root.findChild("src") ?: root.createChildDirectory(this, "src")
@@ -143,6 +153,7 @@ class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
 
     /** 1) 入口图标：调用行恰 1 枚 JPA 图标，且 crud 场景 E 不重复认领。 */
     fun testUserScenarioCallHasExactlyOneJpaGutterIcon() {
+        if (!::hostFile.isInitialized) return
         val call = userScenarioCall()
         val jpaProvider: LineMarkerProvider = JpaGutterLineMarkerProvider()
         val crudProvider: LineMarkerProvider = SqlGutterLineMarkerProvider()
@@ -152,6 +163,7 @@ class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
 
     /** 2) 实体解析：泛型基类的 `T` 按子类实参替换成 `TestUserEntity`（T1 的核心断言）。 */
     fun testGenericBaseEntityResolvedToSubclassTypeArgument() {
+        if (!::hostFile.isInitialized) return
         val call = userScenarioCall()
         val model = MapParamsQueryLocator.locate(call)
         assertNotNull("findAllByParams(MapUtil...) 应被定位器认领", model)
@@ -168,6 +180,7 @@ class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
 
     /** 3) 表名：`TestUserEntity` 的 `@Table(name = "user")`。 */
     fun testEntityTableNameIsUser() {
+        if (!::hostFile.isInitialized) return
         val model = MapParamsQueryLocator.locate(userScenarioCall())!!
         val entityClass = model.entityClass
         assertNotNull("实体类应可 resolve", entityClass)
@@ -178,6 +191,7 @@ class MapParamsGenericBaseDemoPipelineTest : HeavyPlatformTestCase() {
 
     /** 4) 全链：定位 → 实体 → 表 → 条件 → SQL。 */
     fun testSqlContainsUsernameLikeAndValue() {
+        if (!::hostFile.isInitialized) return
         val model: MapParamsQueryModel = MapParamsQueryLocator.locate(userScenarioCall())!!
         // 先断言实体可解析：泛型替换失效时这里给出可读的 expected/actual，而不是后面 `!!` 的裸 NPE
         assertNotNull("实体类应可 resolve（entityClassName=${model.entityClassName}）", model.entityClass)
