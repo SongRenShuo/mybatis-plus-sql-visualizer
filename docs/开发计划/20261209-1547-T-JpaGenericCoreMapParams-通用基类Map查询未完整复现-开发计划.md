@@ -17,11 +17,25 @@
 
 | 车道 | 分支 | 工作树 | 内容 | 状态 |
 |---|---|---|---|---|
-| A | `lane/jpa-generic-map-a-entity` | `.worktrees/jpa-gm-a` | T1 泛型实体解析（接收者类 → 声明方法类的类型替换）+ 单测 | 实施中 |
-| B | `lane/jpa-generic-map-b-ops` | `.worktrees/jpa-gm-b` | T2 方法名清单 + T3 算子别名表（含转换 warning）+ 单测 | 实施中 |
-| C | `lane/jpa-generic-map-c-nested-ux` | `.worktrees/jpa-gm-c` | T4 嵌套路径 `-`/`MM` + T5 实体解析失败可见归因 | 实施中 |
-| D | `lane/jpa-generic-map-d-docs` | `.worktrees/jpa-gm-d` | T6 永久 E2E + 反向探针 + 文档/契约回填 | 实施中 |
-| 集成 | `lane/jpa-generic-map-integration` | `.worktrees/jpa-gm-integration` | 合流口，A→B→C→D 顺序 `--no-ff`，主控执行 | 未开工 |
+| A | `lane/jpa-generic-map-a-entity` | `.worktrees/jpa-gm-a` | T1 泛型实体解析（接收者类 → 声明方法类的类型替换）+ 单测 | 已合流 `fe875dc1c` |
+| B | `lane/jpa-generic-map-b-ops` | `.worktrees/jpa-gm-b` | T2 方法名清单 + T3 算子别名表（含转换 warning）+ 单测 | 已合流 `7c38f1cb9` |
+| C | `lane/jpa-generic-map-c-nested-ux` | `.worktrees/jpa-gm-c` | T4 嵌套路径 `-`/`MM` + T5 实体解析失败可见归因 | 已合流 `ac5f15e` |
+| D | `lane/jpa-generic-map-d-docs` | `.worktrees/jpa-gm-d` | T6 永久 E2E + 反向探针 + 文档/契约回填 | 已合流 `48fc8a4f6` |
+| 集成 | `lane/jpa-generic-map-integration` | `.worktrees/jpa-gm-integration` | 合流口，A→B→C→D 顺序 `--no-ff`，主控执行 | 已合流 `87f1d43fd`（未推远端、未合 master） |
+
+### 〇.1 合流与验收读数（2026-12-09）
+
+- 合流顺序 A→B→C→D，均 `--no-ff`；合流修正 `87f1d43fd`：C 的负例断言
+  `!sql.contains("FROM t")` 会把正确表 `t_user` 误判成假表 `t`，改为词边界
+  `FROM\s+`?t`?\b`。
+- 定向 13 类：**181 tests / 0 failures / 0 errors / 0 skipped**。
+- `testFast`：**505 类 / 5692 tests / 0 failures / 0 errors / 8 skipped**。
+- 真实 PR #2 E2E 实跑读数：
+  `entityClassName=TestUserEntity table=user where=[username_like->username/LIKE]`
+  `sql=SELECT id, create_time, username FROM `user` WHERE username LIKE '%wang%'`；
+  调用行 JPA gutter **1 枚**。
+- 反向探针：A 摘泛型替换 → 8 例 6 红；B 摘 `likeR` → 1 红、摘 `findOneByParams` → 1 红；
+  C 三组（`-` 解析 / 类型变量守卫 / 失败归因）各自恰红；均还原复绿。
 
 - 依赖不变（§六）：A 是 B/C 的前置，D 跟随 A/B/C 收口。
 - 车道 D 本轮只做文档：接口契约 `20261207-1235-T-MSW-接口契约与并行分道.md` §3.2（实体解析 3a、
@@ -258,3 +272,4 @@ JUnit 读数：`3 tests completed, 2 failed`（实体解析、SQL 生成两条�
 |---|---|
 | 2026-12-09 | 立项：PR #2 复现读数（3 tests / 2 failed，entityClass=null、图标 1 枚）；根因定位到泛型基类未做类型替换，附算子/方法名/嵌套路径/静默失败四项差距 |
 | 2026-12-09 | 分道实施：A/B/C/D 四车道开工（分支与工作树见 §〇，状态均为「实施中」）；车道 D 回填接口契约 §3.2——实体解析补「接收者类 → 声明方法类」泛型替换（含隐式 `this` 同口径）、方法名补 `findOneByParams`/`getByParams`/`findEntityByParams`、算子别名表补 `likeR`/`likeL`/`*FormatDate*`/`sgt·slt·sge·sle`/`dgt·dlt·dge·dle`/`inInteger`/CriteriaBuilder 方法名（日期与整数转换只映射运算符、不复现转换、必带 warning）、嵌套路径 `-` 与 `MM` 边界（`MM` 不猜 SQL）、实体解析失败可见归因；`CHANGELOG.md` `[Unreleased]` 加一条用户可感修复。E2E 与反向探针待 A/B/C 代码落地 |
+| 2026-12-09 | 四车道合流完成（`fe875dc1c` / `7c38f1cb9` / `ac5f15e` / `48fc8a4f6`），集成分支 HEAD `87f1d43fd`；合流修正 C 的 `FROM t` 断言词边界；定向 181/0/0/0、testFast 5692/0/0/8；真实 PR #2 E2E 出 `TestUserEntity` / `user` / `username LIKE '%wang%'`；未推远端、未合 master |
