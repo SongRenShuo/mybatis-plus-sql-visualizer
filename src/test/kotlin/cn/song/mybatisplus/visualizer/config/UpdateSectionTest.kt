@@ -11,6 +11,7 @@ import cn.song.mybatisplus.visualizer.update.PluginVersion
 import cn.song.mybatisplus.visualizer.update.ScanResult
 import cn.song.mybatisplus.visualizer.update.UpdateManifest
 import cn.song.mybatisplus.visualizer.update.UpdateSourceHosts
+import cn.song.mybatisplus.visualizer.update.UpdateSourceMigration
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
@@ -593,17 +594,78 @@ class UpdateSectionTest : BasePlatformTestCase() {
 
     // ------------------------------------------------------------------
     // T-UpdateSource T4：更新来源行（如实显示平台记账）+ 一键修复
+    // T-ChannelBridge T5：三态文案 + 唯一出口「改用市场更新」+ 静默升级提示
     // ------------------------------------------------------------------
 
     private fun sourceText(value: String): String =
         MpSqlVisualizerBundle.message("settings.update.source") + ": " + value
 
+    /**
+     * T5 反向验证锚点：来源行的**三态文案**（本文件唯一断言三态显示口径的用例）。
+     *
+     * 反向验证读数：把 `UpdateSection.sourceTextOf` 改成恒返回 `settings.update.source.marketplace`
+     *（忽略 currentHost()）→ 本用例**恰 1 条**转红；其余来源相关用例只断言行为（按钮可见性 /
+     * 迁移 seam）或「点前点后文本一致」，不受显示口径影响。还原后复绿。
+     */
+    fun testSourceRowThreeStates() {
+        // ① Marketplace 记账 → 说人话（不再原样倒 host URL）
+        section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
+        section.refreshUpdateSource()
+        assertEquals(
+            "Marketplace 记账应显示「JetBrains Marketplace」",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.marketplace")),
+            section.sourceLabel.text,
+        )
+        // ② 自定义仓库 → 「自定义仓库（host）」：用户要能对账 pluginUpdateSources.xml 里的条目
+        section.currentSourceHost = { UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        assertEquals(
+            "自定义仓库应显示带 host 的「自定义仓库（…）」",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.custom", UpdateSourceHosts.REPO_URL)),
+            section.sourceLabel.text,
+        )
+        // ③ 未登记 → 「未登记」（不是空行、也不是默认当成 Marketplace）
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        assertEquals(
+            "未登记应显示「未登记」而不是空行",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.missing")),
+            section.sourceLabel.text,
+        )
+    }
+
+    /**
+     * 来源行**工具提示**也必须按态给（T5 定稿口径）：一段话讲三种态，会让用户读 80% 与自己无关的
+     * 内容；而「市场正式版被排除」这个后果**只在自定义态成立**，写在别的态就是噪音。
+     *
+     * 反向验证读数：把 `renderUpdateSource` 里的 toolTipText 改成恒用
+     * `settings.update.source.tip.marketplace` → 本用例**恰 1 条**转红；还原后复绿。
+     */
+    fun testSourceRowTooltipFollowsState() {
+        val cases = listOf(
+            "Marketplace" to (PluginUpdateSourceSync.MARKETPLACE_HOST to "settings.update.source.tip.marketplace"),
+            "自定义仓库" to (UpdateSourceHosts.REPO_URL to "settings.update.source.tip.custom"),
+            "未登记" to (null to "settings.update.source.tip.missing"),
+        )
+        for ((label, pair) in cases) {
+            val host = pair.first
+            val key = pair.second
+            section.currentSourceHost = { host }
+            section.refreshUpdateSource()
+            assertEquals(
+                "$label 态的工具提示必须是 $key",
+                MpSqlVisualizerBundle.message(key),
+                section.sourceLabel.toolTipText,
+            )
+        }
+    }
+
     fun testSourceRowShowsRegisteredHost() {
         section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
         section.refreshUpdateSource()
         assertEquals(
-            "已登记时如实显示平台记账的 host（与 pluginUpdateSources.xml 条目一致）",
-            sourceText(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            "已登记 Marketplace 时显示平台语义名（与 pluginUpdateSources.xml 条目一致）",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.marketplace")),
             section.sourceLabel.text,
         )
         assertFalse("已登记就不给「修复来源」按钮", section.fixSourceButton.isVisible)
@@ -612,13 +674,11 @@ class UpdateSectionTest : BasePlatformTestCase() {
     fun testSourceRowShowsMissingWithFixButton() {
         section.currentSourceHost = { null }
         section.refreshUpdateSource()
-        assertEquals(
-            "未登记时显示「未登记」而不是空行",
-            sourceText(MpSqlVisualizerBundle.message("settings.update.source.missing")),
-            section.sourceLabel.text,
-        )
+        // 三态文案本体在 testSourceRowThreeStates；这里只钉「未登记态的两个按钮语义」
+        assertTrue("未登记时行上必须有内容（不是空行）", section.sourceLabel.text.isNotBlank())
         assertTrue("未登记时必须给一键修复入口", section.fixSourceButton.isVisible)
         assertTrue(section.fixSourceButton.isEnabled)
+        assertFalse("未登记态的出口是「修复来源」，不是「改用市场更新」", section.switchToMarketplaceButton.isVisible)
     }
 
     fun testSourceRowExplainsUnsupportedPlatform() {
@@ -636,16 +696,15 @@ class UpdateSectionTest : BasePlatformTestCase() {
     }
 
     fun testSourceRowSurvivesUpdateTexts() {
-        // P-3 钉子同源：rebuild 只重建文本，来源行按最近读数重渲染，且不重打平台服务
+        // P-3 钉子同源：rebuild 只重建文本，来源行按最近读数重渲染，且不重打平台服务。
+        // 口径用「点前点后文本一致」而不是硬编码三态文案：显示口径由 testSourceRowThreeStates 独占，
+        // 这里只钉「rebuild 不得把行打回平台现读值（null → 未登记）」这一条不变量。
         section.currentSourceHost = { UpdateSourceHosts.REPO_URL }
         section.refreshUpdateSource()
+        val before = section.sourceLabel.text
         section.currentSourceHost = { null }
         section.updateTexts()
-        assertEquals(
-            "语言切换不得把来源行打回未登记（缓存重渲染）",
-            sourceText(UpdateSourceHosts.REPO_URL),
-            section.sourceLabel.text,
-        )
+        assertEquals("语言切换不得把来源行打回未登记（缓存重渲染）", before, section.sourceLabel.text)
     }
 
     fun testFixSourceButtonAppliesRepoHostWhenReachable() {
@@ -659,10 +718,11 @@ class UpdateSectionTest : BasePlatformTestCase() {
             PluginUpdateSourceSync.Outcome.Applied(host ?: PluginUpdateSourceSync.MARKETPLACE_HOST)
         }
         section.fixSourceButton.doClick()
-        waitForSourceText(sourceText(UpdateSourceHosts.REPO_URL))
+        waitForCondition { !section.fixSourceButton.isVisible }
         assertEquals("修复前必须预检自定义仓库地址", listOf(UpdateSourceHosts.REPO_URL), probed)
         assertEquals("可达 → 写自定义仓库 host", listOf<String?>(UpdateSourceHosts.REPO_URL), applied)
         assertFalse("修复成功后按钮收起", section.fixSourceButton.isVisible)
+        assertTrue("写进 Gitee 后「改用市场更新」出口必须出现", section.switchToMarketplaceButton.isVisible)
     }
 
     fun testFixSourceButtonFallsBackToMarketplaceWhenUnreachable() {
@@ -675,23 +735,135 @@ class UpdateSectionTest : BasePlatformTestCase() {
             PluginUpdateSourceSync.Outcome.Applied(host ?: PluginUpdateSourceSync.MARKETPLACE_HOST)
         }
         section.fixSourceButton.doClick()
-        waitForSourceText(sourceText(PluginUpdateSourceSync.MARKETPLACE_HOST))
+        // 等行为（按钮收起）而不是等文本：文本在三态下都可能先命中，等文本会抢在后台线程前面断言
+        waitForCondition { !section.fixSourceButton.isVisible }
         assertEquals("不可达 → 回落 Marketplace（decideHost(null) 语义）", listOf<String?>(null), applied)
+        assertEquals(
+            "不可达时行上显示 Marketplace",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.marketplace")),
+            section.sourceLabel.text,
+        )
     }
 
     fun testFixSourceFailureKeepsRowMissing() {
         section.currentSourceHost = { null }
         section.refreshUpdateSource()
+        val before = section.sourceLabel.text
         section.sourceReachability = { false }
         section.sourceFixer = { PluginUpdateSourceSync.Outcome.Failed("denied by policy") }
         section.fixSourceButton.doClick()
-        // 写失败后记账仍是空的：如实停在「未登记」，按钮重新可用（可重试）
+        // 写失败后记账仍是空的：行上读数不变（仍是未登记态），按钮重新可用（可重试）
         waitForCondition { section.fixSourceButton.isEnabled }
+        assertEquals("写失败后行上读数不变（如实停在未登记）", before, section.sourceLabel.text)
+        assertTrue("失败后必须能重试", section.fixSourceButton.isVisible)
+    }
+
+    // ------------------------------------------------------------------
+    // T-ChannelBridge T5：唯一出口「改用市场更新」+ 静默升级提示
+    // ------------------------------------------------------------------
+
+    /**
+     * 出口只在「来源 = 我们自己写的 Gitee」时给（评审 M8：只留一个出口）。
+     * 别人的自定义 host 不越权（计划 §八），未登记态的出口是「修复来源」，两态互斥。
+     */
+    fun testSwitchToMarketplaceButtonOnlyForGiteeSource() {
+        section.currentSourceHost = { UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        assertTrue("来源是我们自己写的 Gitee 时必须给出口", section.switchToMarketplaceButton.isVisible)
+        assertTrue(section.switchToMarketplaceButton.isEnabled)
+        assertTrue("有文案才算可用按钮", section.switchToMarketplaceButton.text.isNotBlank())
+
+        section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
+        section.refreshUpdateSource()
+        assertFalse("来源已是 Marketplace 就不需要出口", section.switchToMarketplaceButton.isVisible)
+
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        assertFalse("未登记态不给这个按钮", section.switchToMarketplaceButton.isVisible)
+
+        section.currentSourceHost = { "https://plugins.example.com/internal/plugins.xml" }
+        section.refreshUpdateSource()
+        assertFalse("企业/用户自己的仓库不越权改写", section.switchToMarketplaceButton.isVisible)
+    }
+
+    /** 点出口：走 T3 的同一迁移函数；成功后就地刷新（不重读平台服务 = 不整页重建）。 */
+    fun testSwitchToMarketplaceMigratesAndRefreshesInPlace() {
+        var reads = 0
+        section.currentSourceHost = { reads++; UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        assertEquals("打开面板先读一次平台记账", 1, reads)
+        var migrations = 0
+        section.sourceMigrator = { migrations++; UpdateSourceMigration.Result.Migrated }
+
+        section.switchToMarketplaceButton.doClick()
+
+        waitForCondition { !section.switchToMarketplaceButton.isVisible }
+        assertEquals("点一次只跑一次迁移", 1, migrations)
         assertEquals(
-            sourceText(MpSqlVisualizerBundle.message("settings.update.source.missing")),
+            "成功后行上就地显示 Marketplace",
+            sourceText(MpSqlVisualizerBundle.message("settings.update.source.marketplace")),
             section.sourceLabel.text,
         )
-        assertTrue("失败后必须能重试", section.fixSourceButton.isVisible)
+        assertEquals("就地刷新不得重读平台服务（写成功但读侧慢一拍会画回旧值）", 1, reads)
+        assertFalse("来源已不是 Gitee，出口自身收起", section.switchToMarketplaceButton.isVisible)
+        assertFalse("已登记态不给「修复来源」", section.fixSourceButton.isVisible)
+    }
+
+    /** 迁移没成（策略 custom / 服务不可用 / 写失败）：如实重读平台记账，出口保持可点可重试。 */
+    fun testSwitchToMarketplaceSkippedRefreshesFromPlatform() {
+        var reads = 0
+        section.currentSourceHost = { reads++; UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        val before = section.sourceLabel.text
+        section.sourceMigrator = { UpdateSourceMigration.Result.NoAction("up to date") }
+
+        section.switchToMarketplaceButton.doClick()
+
+        waitForCondition { section.switchToMarketplaceButton.isEnabled }
+        assertEquals("没改成就要重读平台记账（行上显示真实状态）", 2, reads)
+        assertEquals("账本没变，行上读数也不该变", before, section.sourceLabel.text)
+        assertTrue("出口保持可见（用户可再试）", section.switchToMarketplaceButton.isVisible)
+    }
+
+    /** 静默升级提示：只有「来源 = Marketplace」且「运行的是 -beta.N」才出现（计划 §4.1 最后一行）。 */
+    fun testBetaHintOnlyForMarketplaceWithBetaVersion() {
+        val beta = "2026.12.9-beta.2"
+        section.runningVersion = { beta }
+        section.currentSourceHost = { PluginUpdateSourceSync.MARKETPLACE_HOST }
+        section.refreshUpdateSource()
+        assertTrue(
+            "Marketplace + 内测版：必须提示「平台可能自动换成正式版」",
+            section.silentUpgradeHint.isVisible,
+        )
+        assertEquals(
+            "提示文案取自 bundle（中英双份，不硬编码）",
+            MpSqlVisualizerBundle.message("settings.update.source.betaHint"),
+            section.silentUpgradeHint.text,
+        )
+
+        section.runningVersion = { "2026.12.9" }
+        section.refreshUpdateSource()
+        assertFalse("正式版用户没有「不在内测了」这回事，不提示", section.silentUpgradeHint.isVisible)
+        assertEquals("隐藏时不留在旧文案", "", section.silentUpgradeHint.text)
+
+        section.runningVersion = { beta }
+        section.currentSourceHost = { UpdateSourceHosts.REPO_URL }
+        section.refreshUpdateSource()
+        assertFalse("来源不是 Marketplace 时平台压根不推正式版，不提示", section.silentUpgradeHint.isVisible)
+
+        section.currentSourceHost = { null }
+        section.refreshUpdateSource()
+        assertFalse("未登记态先修来源，不叠加提示", section.silentUpgradeHint.isVisible)
+    }
+
+    /** 内测版形态判定（纯函数）：`-beta.N` 才算内测，正式版/其它预览段都不算。 */
+    fun testIsBetaChannelVersion() {
+        assertTrue(isBetaChannelVersion("2026.12.9-beta.2"))
+        assertTrue(isBetaChannelVersion("2026.12.9-BETA.10"))
+        assertFalse(isBetaChannelVersion("2026.12.9"))
+        assertFalse(isBetaChannelVersion("2026.12.9-preview.1"))
+        assertFalse(isBetaChannelVersion(null))
+        assertFalse(isBetaChannelVersion("   "))
     }
 
     // ------------------------------------------------------------------
@@ -826,15 +998,6 @@ class UpdateSectionTest : BasePlatformTestCase() {
 
         waitForCondition { section.statusLabel.text.contains("越界拒绝") }
         assertTrue(section.quarantineCopiesButton.isEnabled)
-    }
-
-    private fun waitForSourceText(expected: String) {
-        val deadline = System.currentTimeMillis() + 8_000
-        while (section.sourceLabel.text != expected && System.currentTimeMillis() < deadline) {
-            UIUtil.dispatchAllInvocationEvents()
-            Thread.sleep(20)
-        }
-        assertEquals(expected, section.sourceLabel.text)
     }
 
     private fun waitForCondition(condition: () -> Boolean) {

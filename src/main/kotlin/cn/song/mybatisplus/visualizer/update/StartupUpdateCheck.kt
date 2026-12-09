@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.update
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.config.isBetaChannelVersion
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.notification.BrowseNotificationAction
 import com.intellij.notification.NotificationAction
@@ -169,7 +170,7 @@ class StartupUpdateCheck : ProjectActivity {
             .createNotification(
                 // 标题只带插件名，不含版本号（版本号移到正文第一行）
                 MpSqlVisualizerBundle.message("update.notification.title", pluginName),
-                notificationContent(manifest),
+                notificationContent(manifest, isBetaOnMarketplace()),
                 NotificationType.INFORMATION,
             )
         // T-DynUpdate：点击先过期本通知——动作闭包持有本类实例（旧 classloader），且通知在事件
@@ -327,8 +328,11 @@ class StartupUpdateCheck : ProjectActivity {
          * 正文末尾原内嵌「查看 Gitee 发布页」链接与动作行重复已移除。纯函数（单测直接覆盖）。
          *
          * @param manifest 可用更新的清单（版本号 + 变更日志）。
+         * @param betaOnMarketplace 当前跑的是 `-beta.N` **且**平台来源已回到 Marketplace 时置 true：
+         *   平台可能在后台把这个内测版直接换成更高的正式版（评审 M6）。用户未必会打开设置页，
+         *   所以这句必须出现在「发现新版本」的通知里，而不是只写在设置页的提示行。
          */
-        internal fun notificationContent(manifest: UpdateManifest): String {
+        internal fun notificationContent(manifest: UpdateManifest, betaOnMarketplace: Boolean = false): String {
             val versionLine = MpSqlVisualizerBundle.message("update.notification.versionLine", manifest.version)
             val titles = manifest.changeNotes?.lineSequence()
                 ?.map { stripVersionPrefix(it.trim()) }
@@ -343,8 +347,26 @@ class StartupUpdateCheck : ProjectActivity {
                     "<li>" + title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</li>"
                 } + "</ol>"
             }
-            return versionLine + "<br>" + changeNotesHtml
+            val betaHint = if (betaOnMarketplace) {
+                "<br>" + MpSqlVisualizerBundle.message("update.notification.betaOnMarketplace")
+            } else {
+                ""
+            }
+            return versionLine + "<br>" + changeNotesHtml + betaHint
         }
+
+        /**
+         * 当前是否「内测版 + 平台来源 = Marketplace」（通知里那句静默升级提示的触发条件）。
+         *
+         * 两个条件缺一不可：正式版用户没有「被换成正式版」这回事；来源不是 Marketplace 时平台压根
+         * 不会推正式版。读来源失败按 false 收口——宁可不提示，也不要在不确定的环境里吓用户。
+         */
+        internal fun isBetaOnMarketplace(): Boolean =
+            isBetaChannelVersion(PluginVersion.current()) &&
+                PluginUpdateSourceSync.sameHost(
+                    runCatching { PluginUpdateSourceSync.currentHost() }.getOrNull(),
+                    PluginUpdateSourceSync.MARKETPLACE_HOST,
+                )
 
         /** 剥离行首版本号前缀（`v2026.8.15：` / `2026.8.15:`，容忍有无 v 与中英文冒号）。 */
         internal fun stripVersionPrefix(line: String): String =

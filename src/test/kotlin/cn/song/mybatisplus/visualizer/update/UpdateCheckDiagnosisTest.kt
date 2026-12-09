@@ -10,6 +10,10 @@ import org.junit.Test
  * 三态＝网络不通（NETWORK）/ 通道 404（CHANNEL_MISSING）/ 已最新（UpToDate）；
  * V114③ 已 javap 实证 243 基线 HttpRequests$HttpStatusException.getStatusCode() 可得，
  * 故无需降级。fetch seam 注入 FetchOutcome（不触网）。
+ *
+ * T-ChannelBridge T4：`check` 多了「与市场最高正式版合并」一步（默认接线 = 真探测）。本文件考的是
+ * **单源三态映射**，故凡是会走到合并那一步的用例（清单取数成功）都显式注入 `probe = { null }`——
+ * 否则读数会取决于本机网络与市场当前版本，属环境依赖（同 [PluginUpdateRunnerTest] 类头说明）。
  */
 class UpdateCheckDiagnosisTest {
 
@@ -17,6 +21,9 @@ class UpdateCheckDiagnosisTest {
         """{"version":"2026.8.15","downloadUrl":"https://example.com/plugin.zip"}"""
     private val sameManifest =
         """{"version":"2026.8.14","downloadUrl":"https://example.com/plugin.zip"}"""
+
+    /** 市场侧「不可用」的探针替身（单源语义用例专用，不触网）。 */
+    private val NO_MARKETPLACE: () -> MarketplaceUpdateProbe.Release? = { null }
 
     // ---------- 三态各一例（V121.3） ----------
 
@@ -46,7 +53,7 @@ class UpdateCheckDiagnosisTest {
 
     @Test
     fun 清单同版_已最新态() {
-        val result = PluginUpdateRunner.check("2026.8.14") {
+        val result = PluginUpdateRunner.check("2026.8.14", probe = NO_MARKETPLACE) {
             UpdateApi.FetchOutcome.Success(sameManifest)
         }
         assertTrue(result is PluginUpdateRunner.CheckResult.UpToDate)
@@ -86,7 +93,7 @@ class UpdateCheckDiagnosisTest {
 
     @Test
     fun 更新可用态不受影响() {
-        val result = PluginUpdateRunner.check("2026.8.14") {
+        val result = PluginUpdateRunner.check("2026.8.14", probe = NO_MARKETPLACE) {
             UpdateApi.FetchOutcome.Success(newerManifest)
         }
         assertTrue(result is PluginUpdateRunner.CheckResult.Available)

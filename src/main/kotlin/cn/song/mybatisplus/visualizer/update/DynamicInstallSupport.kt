@@ -74,16 +74,18 @@ object DynamicInstallSupport {
      * 安装恰好同步一次）。调用方都在后台线程（[PluginUpdateRunner] 的 `Task.Backgroundable`），
      * 本函数不做 EDT 判定、不碰 UI。
      *
-     * host 决策 = 自定义仓库清单可达则用它，否则 null（[PluginUpdateSourceSync.decideHost] 落 Marketplace）。
+     * host 决策交给 [UpdateSourcePolicy.targetHostForInstall]（T-ChannelBridge T2）：默认策略返回 null
+     *（[PluginUpdateSourceSync.decideHost] 落 Marketplace），**默认路径不发任何网络请求**；只有显式
+     * `custom` 策略才走 [UpdateSourceHosts.reachable] 预检（回滚档）。
      * 结果只记日志：**绝不影响安装返回值**——来源记账失败的唯一后果是插件页黄字多留一会儿，
      * 不能把一次成功的安装判失败（计划 T2-3 失败语义）。
      */
     internal fun syncUpdateSource(): PluginUpdateSourceSync.Outcome {
-        val host = if (UpdateSourceHosts.reachable(UpdateSourceHosts.REPO_URL)) UpdateSourceHosts.REPO_URL else null
+        val host = UpdateSourcePolicy.targetHostForInstall()
         val outcome = runCatching { syncHook(host) }.getOrElse { failure ->
             PluginUpdateSourceSync.Outcome.Failed(failure.message ?: failure.toString())
         }
-        LOG.info("update source sync after dynamic install: $outcome (preferred=${host ?: "marketplace fallback"})")
+        LOG.info("update source sync after dynamic install: $outcome (preferred=${host ?: "marketplace"})")
         return outcome
     }
 
@@ -107,6 +109,14 @@ object DynamicInstallSupport {
 
         // 2. 开发态守卫（runIde/测试从 build/classes 加载，卸载/替换会误删构建产物）
         PlatformPluginInstaller.devGuardOrFailure()?.let { return it }
+
+        // 2.4 跨通道单调守卫（T-ChannelBridge T6）：待装版本不高于当前版本就不装。
+        //     排在副本门之前——版本不单调时连隔离动作都不必做（不产生副作用）；
+        //     排在开发态守卫之后——开发态的拒绝文案更具体，不该被版本判据抢走。
+        monotonicGate(version)?.let { blocked ->
+            LOG.info("dynamic install skipped by monotonic gate — ${blocked.message}")
+            return blocked
+        }
 
         // 2.5 副本前置门（T-MultiCopy T2）：plugins/ 下存在多份同 id 副本时**不做卸载/替换**。
         //     平台动态卸载只排掉一份描述符，后置校验（new plugins state did not meet expectations）
@@ -276,6 +286,59 @@ object DynamicInstallSupport {
                 "（本插件声明的 EP 与平台版本分界见 PlatformEpDynamism）"
         }
     }
+
+    // ------------------------------------------------------------------
+    // 跨通道单调守卫（T-ChannelBridge T6）
+    // ------------------------------------------------------------------
+
+    /**
+     * 安装前置门之二：待装版本**低于**当前版本就不装（防跨通道版本回退/乒乓，计划 §2.5）。
+     *
+     * 为什么需要：来源改成 Marketplace 后，平台会把内测用户升到正式版；此后若自研更新器又拿到
+     * 一个**更低**的 `-beta.N`（内测通道先发 beta、正式版号更大时极易出现），用户就会在两条通道
+     * 之间来回跳版本——平台升上去、自研降回来，插件目录与平台内存插件集每轮都要重装一次。
+     * 平台比较器认 `-beta` 预发布段（[VersionComparator] 委托 `VersionComparatorUtil`：`beta.N < 正式版`，
+     * 数值段仍按数字比），所以「版本号只升不降」这一条约束就是防乒乓的充分条件。
+     *
+     * **同版本必须放行**（判据是 `< 0` 而非 `<= 0`）：仓库里有「同版本重装」的正当场次——
+     * 多副本隔离后重装同一版本（T-MultiCopy 的「隔离并重试」）、热替换把当前版本重装一遍修掉半死态、
+     * 用户拿同一个包再装一次。这些都不是乒乓，拦下来等于把修复路径一起关死。同版本只记一条 info
+     * 日志（对账时能看出「这是一次同版本重装」），返回放行。
+     *
+     * **判不出就放行**（任一版本不可识别时不拦）：开发态（runIde/未打包 classes）当前版本读不到，
+     * 此时拦下来等于让更新永久失效——与既有守卫「无法判断时不得误拒」
+     *（见 [PlatformPluginInstaller.isDevInstallation]）同一条纪律。
+     *
+     * @param incoming 待装包版本（zip 内 `plugin.xml` 的 `<version>`）
+     * @param current 当前已装版本（默认 [PluginVersion.current]）
+     * @return 拦下时返回 [PluginUpdateRunner.InstallResult.Failed]（带面向用户的解释），放行返回 null
+     */
+    internal fun monotonicGate(
+        incoming: String?,
+        current: String? = PluginVersion.current(),
+    ): PluginUpdateRunner.InstallResult.Failed? {
+        if (!VersionComparator.isRecognizable(incoming) || !VersionComparator.isRecognizable(current)) return null
+        val order = VersionComparator.compare(incoming, current)
+        if (order == 0) {
+            LOG.info("install gate: same version $current — allowed (reinstall/repair path, not a channel ping-pong)")
+            return null
+        }
+        if (order > 0) return null
+        LOG.info("install skipped — incoming version $incoming is lower than current $current")
+        return PluginUpdateRunner.InstallResult.Failed(
+            "安装包版本 $incoming 低于当前版本 $current，已跳过安装（避免内测/正式通道来回降版本）",
+        )
+    }
+
+    /**
+     * [monotonicGate] 的 zip 入口（启动脚本路径用）：从包里读版本再判。
+     *
+     * 读不出包（[ArtifactCheck.Invalid]）时**放行**——校验本身由各路径自己负责（动态路径在
+     * [doInstall] 第 1 步就拒绝了坏包；脚本路径的历史行为是把坏包交给持久化/解压环节去失败），
+     * 守卫只负责「版本不单调」这一条，不在这里抢别人的职责。
+     */
+    internal fun monotonicGate(zip: Path): PluginUpdateRunner.InstallResult.Failed? =
+        monotonicGate((validateArtifact(zip) as? ArtifactCheck.Ok)?.version)
 
     // ------------------------------------------------------------------
     // zip 前置校验（纯 java.util.zip，单测直接覆盖）

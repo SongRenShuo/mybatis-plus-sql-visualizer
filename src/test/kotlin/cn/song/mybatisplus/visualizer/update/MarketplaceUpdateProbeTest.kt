@@ -1,0 +1,331 @@
+package cn.song.mybatisplus.visualizer.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 市场正式版兜底探测 + 双源合并用例（T-ChannelBridge T4 / 方案 C，计划 §五 T4、§七 Rv3）。
+ *
+ * 覆盖四组：
+ * 1. **探测表**（[MarketplaceUpdateProbe.probe]）：通道过滤、`since`/`until` 与当前构建号的兼容性
+ *    过滤、取版本最高一条、下载地址拼装——**一行 JSON 里同时放六种该被丢掉的条目**，让「过滤条件
+ *    少写一条」必然红（分开放会让漏判的条目刚好不在场，形成空绿）；
+ * 2. **失败一律 null**（计划验收 A6）：不可达/非 2xx/非数组 JSON/构建号读不到 → null，且
+ *    **构建号读不到时连请求都不发**；
+ * 3. **双源合并表**（[PluginUpdateRunner.check] + 市场读数）：市场更高 / 清单更高 / 相等 /
+ *    市场更低 / 市场不可达——这是反向验证 Rv3 的**唯一红线**（把合并结果恒丢弃应恰红这一条）；
+ * 4. **probe 关闭与 custom 策略一次请求都不发**（计划 §十二 M3）：`custom` 档若还去问市场，
+ *    「用户/企业选了只走内测」这条语义就形同虚设。
+ *
+ * 全部注入 seam，**不触网、不启平台应用**：`fetch`/`currentBuild` 直接喂假数据；
+ * [PluginUpdateRunner.check] 的默认探针在无平台应用时读不到构建号 → 直接返回 null（见
+ * [MarketplaceUpdateProbe] 类 KDoc），所以既有 `PluginUpdateRunnerTest` 用例不必逐个注入。
+ */
+class MarketplaceUpdateProbeTest {
+
+    // ------------------------------------------------------------------
+    // 1. 探测表
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `探测表_通道与构建号过滤后取版本最高`() {
+        // 本机主构建号固定 243（与计划 §2.7 V5 实测的 since=243.0 同档）；
+        // file 一律按接口真实形态给（相对 /files/ 的完整路径，2026-12-09 直连复核）
+        val json = """
+            [
+              {"id":111,"version":"2026.11.1","since":"243.0","until":"","channel":"","file":"33633/111/mpvs-2026.11.1.zip"},
+              {"id":222,"version":"2026.12.9","since":"243.0","until":"","channel":"","file":"33633/222/mpvs-2026.12.9.zip"},
+              {"id":333,"version":"2027.1.1","since":"251.0","until":"","channel":"","file":"33633/333/mpvs-2027.1.1.zip"},
+              {"id":444,"version":"2027.2.1","since":"243.0","until":"231.*","channel":"","file":"33633/444/mpvs-2027.2.1.zip"},
+              {"id":555,"version":"2027.3.1","since":"243.0","until":"","channel":"eap","file":"33633/555/mpvs-2027.3.1.zip"},
+              {"id":666,"version":"2027.4.1","since":"243.0","until":"","channel":"","file":null},
+              {"id":777,"version":"2026.10.1","since":"243.0","until":"243.*","channel":null,"file":"33633/777/mpvs-2026.10.1.zip"}
+            ]
+        """.trimIndent()
+
+        val release = MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { json })
+
+        // 333（since 高于本机）、444（until 低于本机）、555（非默认通道）、666（缺 file）全被丢掉；
+        // 777 的 until=243.* 与本机相等必须**放行**（计划口径：until ≥ 当前构建号即可）；
+        // 剩下 111/222/777 里取版本最高 → 222
+        assertEquals(
+            MarketplaceUpdateProbe.Release(
+                version = "2026.12.9",
+                downloadUrl = "${MarketplaceUpdateProbe.FILES_BASE}/33633/222/mpvs-2026.12.9.zip",
+                updateId = 222,
+                since = "243.0",
+                until = null,
+            ),
+            release,
+        )
+    }
+
+    @Test
+    fun `下载地址拼装_两种file形态都指向真实对象`() {
+        // 实测形态：file 已是相对 /files/ 的完整路径 → 直接拼
+        assertEquals(
+            "https://downloads.marketplace.jetbrains.com/files/33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip",
+            MarketplaceUpdateProbe.downloadUrlOf(
+                MarketplaceUpdateProbe.MarketEntry(
+                    id = 1234554,
+                    file = "33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip",
+                ),
+            ),
+        )
+        // 兜底形态：只给文件名 → 用插件 id + updateId 补路径（不拼出 404 假地址）
+        assertEquals(
+            "https://downloads.marketplace.jetbrains.com/files/33633/1234554/mpvs-2026.12.9.zip",
+            MarketplaceUpdateProbe.downloadUrlOf(
+                MarketplaceUpdateProbe.MarketEntry(id = 1234554, file = "mpvs-2026.12.9.zip"),
+            ),
+        )
+    }
+
+    @Test
+    fun `构建号解析_点分段一律取主构建号`() {
+        // 计划 §十一 P-3 的对照口径：市场 since=243.0 vs 包内 since-build=243
+        assertEquals(243, MarketplaceUpdateProbe.baselineOf("243.0"))
+        assertEquals(243, MarketplaceUpdateProbe.baselineOf("243.*"))
+        assertEquals(243, MarketplaceUpdateProbe.baselineOf(" 243.12345.7 "))
+        assertNull(MarketplaceUpdateProbe.baselineOf(null))
+        assertNull(MarketplaceUpdateProbe.baselineOf(""))
+        // 非数字主段（`243-rc` / `eap`）解析不出 ⇒ 调用方按「不放行」丢条目（保守）
+        assertNull(MarketplaceUpdateProbe.baselineOf("243-rc"))
+        assertNull(MarketplaceUpdateProbe.baselineOf("eap"))
+        // 年份式写法能解析成整数段（2024 > 243 ⇒ 判不兼容被丢），这是保守方向，不必特判
+        assertEquals(2024, MarketplaceUpdateProbe.baselineOf("2024.1"))
+    }
+
+    @Test
+    fun `市场接口常量与插件页同源`() {
+        // 数值 id 单列常量后必须与展示 URL 保持一致（防两处漂移）
+        assertTrue(
+            "UpdateSource.MARKETPLACE_URL 应含数值 id ${MarketplaceUpdateProbe.PLUGIN_NUMERIC_ID}",
+            UpdateSource.MARKETPLACE_URL.contains(MarketplaceUpdateProbe.PLUGIN_NUMERIC_ID),
+        )
+        assertEquals(
+            "https://plugins.jetbrains.com/api/plugins/33633/updates?size=20",
+            MarketplaceUpdateProbe.UPDATES_URL,
+        )
+        assertEquals(
+            "https://downloads.marketplace.jetbrains.com/files",
+            MarketplaceUpdateProbe.FILES_BASE,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 2. 失败一律 null（验收 A6：不劣化、不抛、不记 error）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `失败一律null_不抛且构建号缺失时不发请求`() {
+        // 连接层失败
+        assertNull(
+            "fetch 抛异常（超时/拒绝连接）必须降级为 null",
+            MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { throw java.net.SocketTimeoutException() }),
+        )
+        // 非 2xx（真实实现里 throwStatusCodeException 会抛；seam 层等价于拿到空响应）
+        assertNull(MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { null }))
+        assertNull(MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { "" }))
+        // 解析失败：不是 JSON 数组（错误页 / 单个对象）
+        assertNull(MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { "<html>503</html>" }))
+        assertNull(MarketplaceUpdateProbe.probe(currentBuild = { 243 }, fetch = { """{"id":1}""" }))
+        // 响应里没有任何兼容条目
+        assertNull(
+            MarketplaceUpdateProbe.probe(
+                currentBuild = { 243 },
+                fetch = { """[{"id":1,"version":"2027.1.1","since":"251.0","file":"x.zip"}]""" },
+            ),
+        )
+
+        // 构建号读不到：判不了兼容性 ⇒ null，且**一个请求都不发**（纯单测/平台 API 变化时的兜底）
+        var fetches = 0
+        assertNull(
+            MarketplaceUpdateProbe.probe(
+                currentBuild = { null },
+                fetch = { fetches++; """[{"id":1,"version":"2026.12.9","since":"243.0","file":"x.zip"}]""" },
+            ),
+        )
+        assertEquals("构建号读不到时不得发请求", 0, fetches)
+
+        // 构建号读取本身抛异常同样收敛为 null
+        assertNull(
+            MarketplaceUpdateProbe.probe(
+                currentBuild = { throw IllegalStateException("no application") },
+                fetch = { fetches++ ; "[]" },
+            ),
+        )
+        assertEquals(0, fetches)
+    }
+
+    @Test
+    fun `测试环境默认探针必须关闭`() {
+        // 环境闸自证：本文件跑在测试 JVM 里，默认接线必须判「不探测」——否则任何用默认 seam 调
+        // [PluginUpdateRunner.check] 的用例都会真打市场接口，读数随本机网络与市场当前版本漂移
+        //（2026-12-09 实测：不注入时 4 个既有用例因市场 2026.12.9 而红）。
+        assertFalse("测试/无应用环境默认探针必须关闭", MarketplaceUpdateProbe.isEnabledBySettings())
+        assertFalse("无真实 IDE 环境不得探测", MarketplaceUpdateProbe.isRealIde())
+    }
+
+    @Test
+    fun `探测开关默认开_显式关才关`() {
+        // 默认（属性未设置）必须开：内测用户看不到正式版才是真问题
+        assertTrue("未设置时必须默认开", UpdateSourcePolicy.probeEnabled())
+
+        // 显式关闭的四种写法都认（内网/离线部署的写法习惯不一）
+        for (off in listOf("false", "FALSE", "0", "off", "no")) {
+            System.setProperty(UpdateSourcePolicy.PROBE_PROPERTY, off)
+            try {
+                assertFalse("显式 $off 必须关", UpdateSourcePolicy.probeEnabled())
+            } finally {
+                System.clearProperty(UpdateSourcePolicy.PROBE_PROPERTY)
+            }
+        }
+
+        // 空白与未知值一律按开（保守方向：探测可用，失败会静默降级成纯 Gitee 通道）
+        for (on in listOf("", "  ", "true", "1", "yes", "whatever")) {
+            System.setProperty(UpdateSourcePolicy.PROBE_PROPERTY, on)
+            try {
+                assertTrue("值 '$on' 必须按开处理", UpdateSourcePolicy.probeEnabled())
+            } finally {
+                System.clearProperty(UpdateSourcePolicy.PROBE_PROPERTY)
+            }
+        }
+        assertTrue("清理后必须回到默认开", UpdateSourcePolicy.probeEnabled())
+    }
+
+    // ------------------------------------------------------------------
+    // 3. 双源合并表（Rv3 唯一红线）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `双源合并表`() {
+        var probed = 0
+
+        // ① 市场更高 + 清单已最新 ⇒ 市场胜出，载荷指向市场包地址
+        val marketWins = checkWith(giteeSame, market = market("2026.12.9"), onProbe = { probed++ })
+        assertMarketWon(marketWins, "2026.12.9")
+        assertEquals("默认档（marketplace + 开关开）必须真的探测一次", 1, probed)
+
+        // ② 市场更高 + 清单也更高 ⇒ 取 max（市场）
+        assertMarketWon(checkWith(giteeNewer, market = market("2026.12.9")), "2026.12.9")
+
+        // ③ 清单更高 ⇒ 维持清单结果（版本与下载地址都不许被市场侧替换）
+        val giteeWins = checkWith(giteeHighest, market = market("2026.8.15"))
+        val giteeAvailable = giteeWins as PluginUpdateRunner.CheckResult.Available
+        assertEquals("2026.12.9", giteeAvailable.manifest.version)
+        assertEquals(
+            "清单更高时必须仍用清单包地址",
+            "https://gitee.example/mpvs-2026.12.9.zip",
+            giteeAvailable.manifest.downloadUrl,
+        )
+
+        // ④ 相等 ⇒ 维持原结果（同版本不打扰：不因市场也有同版就改换下载源）
+        val tie = checkWith(giteeHighest, market = market("2026.12.9"))
+        assertEquals(
+            "同版本时保持清单结果",
+            "https://gitee.example/mpvs-2026.12.9.zip",
+            (tie as PluginUpdateRunner.CheckResult.Available).manifest.downloadUrl,
+        )
+
+        // ⑤ 市场更低 + 清单已最新 ⇒ UpToDate（市场侧不得凭空造出「有更新」）
+        assertTrue(checkWith(giteeSame, market = market("2026.8.1")) is PluginUpdateRunner.CheckResult.UpToDate)
+
+        // ⑥ 市场不可达（探针 null）⇒ 完全退回今天的行为
+        assertTrue(checkWith(giteeSame, market = null) is PluginUpdateRunner.CheckResult.UpToDate)
+        assertEquals(
+            "2026.8.15",
+            (checkWith(giteeNewer, market = null) as PluginUpdateRunner.CheckResult.Available).manifest.version,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 4. probe 关闭 / custom 策略：一次市场请求都不发
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `probe关闭与custom策略不发市场请求`() {
+        // 非空绿：上一组 ① 已断言默认档确实探测一次（probed == 1），所以下面的 0 是真实拦截
+        var probed = 0
+        val release = market("2026.12.9")
+
+        // 企业内网关掉探测
+        val off = checkWith(giteeSame, market = release, probeEnabled = false, onProbe = { probed++ })
+        assertTrue(off is PluginUpdateRunner.CheckResult.UpToDate)
+        assertEquals("probe 关闭时一个市场请求都不许发", 0, probed)
+
+        // custom 策略（内网/回滚档：用户/企业明确只走内测）
+        val custom = checkWith(
+            giteeSame,
+            market = release,
+            policy = UpdateSourcePolicy.CUSTOM,
+            onProbe = { probed++ },
+        )
+        assertTrue(custom is PluginUpdateRunner.CheckResult.UpToDate)
+        assertEquals("custom 档一次市场请求都不许发（否则 policy 形同虚设）", 0, probed)
+
+        // 未知取值按 marketplace 处理（与 UpdateSourcePolicy.decide 同口径，不另立判定）：
+        // 本组只断言「有没有探测」，结果形态归上一组考——这样反向验证 Rv3（合并结果恒丢弃）
+        // 只会红那一条，读数才说得清守卫盯住了什么
+        checkWith(giteeSame, market = release, policy = "whatever", onProbe = { probed++ })
+        assertEquals("未知策略值按默认档处理，仍应探测", 1, probed)
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private val giteeSame =
+        """{"version":"2026.8.14","downloadUrl":"https://gitee.example/mpvs-2026.8.14.zip"}"""
+    private val giteeNewer =
+        """{"version":"2026.8.15","downloadUrl":"https://gitee.example/mpvs-2026.8.15.zip"}"""
+    private val giteeHighest =
+        """{"version":"2026.12.9","downloadUrl":"https://gitee.example/mpvs-2026.12.9.zip"}"""
+
+    /** 当前插件版本（固定值，市场侧比较基线）。 */
+    private val currentVersion = "2026.8.14"
+
+    /** 市场探针读数（`updateId` 用计划 §2.7 V5 实测的 1234554，便于对账真实地址形态）。 */
+    private fun market(version: String): MarketplaceUpdateProbe.Release = MarketplaceUpdateProbe.Release(
+        version = version,
+        downloadUrl = marketUrl(version),
+        updateId = 1234554,
+        since = "243.0",
+        until = null,
+    )
+
+    /** 市场包地址（接口实测形态：`/files/<插件 id>/<updateId>/<文件名>`）。 */
+    private fun marketUrl(version: String): String =
+        "${MarketplaceUpdateProbe.FILES_BASE}/33633/1234554/mpvs-$version.zip"
+
+    /** 只换市场侧/策略侧读数，清单侧固定喂 [giteeJson]。 */
+    private fun checkWith(
+        giteeJson: String,
+        market: MarketplaceUpdateProbe.Release?,
+        policy: String = UpdateSourcePolicy.MARKETPLACE,
+        probeEnabled: Boolean = true,
+        onProbe: () -> Unit = {},
+    ): PluginUpdateRunner.CheckResult = PluginUpdateRunner.check(
+        currentVersion = currentVersion,
+        policy = { policy },
+        probeEnabled = { probeEnabled },
+        probe = { onProbe(); market },
+        fetch = { UpdateApi.FetchOutcome.Success(giteeJson) },
+    )
+
+    /** 断言「市场胜出」的载荷形态：版本、市场包地址、无编造变更日志、since 透传。 */
+    private fun assertMarketWon(result: PluginUpdateRunner.CheckResult, expectedVersion: String) {
+        val available = result as PluginUpdateRunner.CheckResult.Available
+        assertEquals(expectedVersion, available.manifest.version)
+        assertEquals(
+            "市场胜出时下载地址必须指向市场包",
+            marketUrl(expectedVersion),
+            available.manifest.downloadUrl,
+        )
+        assertNull("市场接口不返回变更日志——不编造文案", available.manifest.changeNotes)
+        assertEquals("since 原文透传（已过兼容性过滤）", "243.0", available.manifest.sinceBuild)
+    }
+}
