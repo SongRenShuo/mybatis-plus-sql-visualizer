@@ -144,6 +144,7 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **robot.py**（8580）：`/xpath/components` XPath 必须唯一；返回 x/y **相对父组件**，沿祖先链累加到屏幕。**对 JBPopup 弹层（ListPopup/右键菜单/More 菜单）不可达**——弹层直接换下一条路线。Find Action（Ctrl+Shift+A）**不索引插件自定义 Action**，插件动作走快捷键/菜单。
 - **anchor.py**：`cv2.matchTemplate` 图像模板，免疫漂移与 CJK 双宽；纯色模板会退化（低方差拒绝）；先在 IDE 悬停使控件渲染再取模板。
 - **像素带菜单定位**（弹层唯一可靠定位，`record/probe_menu_pix.py`）：打开菜单截帧 A → `Down×1` 截帧 B → `ImageChops.difference(A,B).getbbox()`＝首项高亮带 → 首项 y＝菜单区 origin_y+bbox.top、项高＝bbox 高（24px，padding 带为 48px 取半）→ 第 n 项 y＝首项 y+(n−1)×项高+项高/2。**键盘路线并行可用：ListPopup 初始选中＝第一项，`Down×(n−1)+Enter` 命中第 n 项**（右键菜单的键盘导航不可靠，别用）。
+- **ai-hands 兜底路线**（robot-server 起不来时）：`screenshot --region x,y,w,h` 裁一块已知区域反推屏幕坐标，**不要**拿 `screenshot --handle` 的输出乘缩放比——窗口最大化时截图会被缩放（实测 1920→1600），未最大化时又常是 1:1，两种口径混用必偏。gutter 图标只有 ~14px，点偏 3px 就变成选中整行，先裁图看清图标中心再点。
 - **几何**：`window_rect(pid=/title=)`（对话框不是主窗口，必须 EnumWindows）；弹窗按钮行 y＝底边−39；preview 类浮窗 rect 要做**视口过滤**（最小 600×400 + 上限≤1600×950，防把 IDE 内部 content frame 当浮窗）；注意 rect 语义是 `(l,t,r,b)` 四元组不是 (x,y,w,h)。
 
 **双判据护栏**：开文件/弹窗类断言用「像素 diff<阈值 **OR** robot 文本命中」双判据——深色半透明弹窗下纯像素 diff 会假阴性。同目标连点两次（首击被「点击聚焦」吞掉）。
@@ -203,6 +204,13 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **robot 按类名查控件先核真实类名**：转换输入框实际是 `EditorComponentImpl`（`EditorTextField/JBTextField` 均不存在）——用 robot 逐个类名探一遍再写死。
 - **Paste 落点自证**：粘贴类操作必须带「面板已变化」自证（像素指纹/文本 diff），工具回执不算落地证据；Esc 误关面板后样本可能粘进编辑器内存——磁盘是否污染以 `git status` 为准，内存污染杀 IDE 即弃。
 - **GUI 改设置三条路全堵的兜底**：滚轮 no-op＋搜索对自定义 Configurable 无索引（"Nothing to show"）＋对话框拉到上限仍装不下时，改读沙盒 `config/options/<plugin>.xml` 记录状态并如实标注「XML 兜底记录，非 GUI 操作」。
+
+### 2026-12-10 FR-0049/FR-0050 真机验收新增三条（详见 LESSONS L159–L161）
+
+- **残留模态框会吞掉全部合成输入**：`Ctrl+G`（Go to Line）、Trust Project、重命名预览等都是 `SunAwtDialog`；只要有一个还开着，主框架对后续每个 `key`/`type` **毫无反应**，表现是「点击有效、快捷键全失效」。动键盘前先 `EnumWindows` 扫 `SunAwt*`，有对话框先 `Esc`。本轮为此白耗 ~20 分钟。
+- **全屏 webview 窗口压在 z 序最上层会吃点击**：点击前用 `WindowFromPoint(x,y)` 校验落点进程就是目标 IDE（本机 `msedgewebview2` 常在最上层）。表现是「窗口是前台，但点击没反应/点到了别处」。
+- **`--args <目录>` 打开工程时没有工程模型**（不会自动导入 Maven）：`src/main/java` 不是源码根、依赖 jar 不在模型里 ⇒ **同模块的类都解析不了**，功能静默降级到兜底分支。判据是编辑器里 `import` 标红。临时装置：手写 `.idea/modules.xml` + `<module>.iml`（`sourceFolder` + `module-library` 把 `target/acceptance-cp.txt` 的 jar 全列上），**验完删掉**，别留脚手架。
+- **每层单测绿 ≠ 链路通**：本轮判定层 6 例 + 渲染层 5 例 + 接线层 5 例全绿，真机上注解模版从不生效——锚点是「变量声明」时与调用实参的 `PsiReferenceExpression` 既非祖先也非相等，候选调用列表恒空。真机红时先分「环境 or 代码」：**补完环境仍复现才是代码问题**；补环境前就下结论会把真 bug 带进发版。
 
 ## 缺陷登记与修复流程
 
