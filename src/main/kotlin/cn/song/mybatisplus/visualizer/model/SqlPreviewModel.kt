@@ -30,6 +30,9 @@ data class SqlPreviewModel(
  * @param defaultEnabled 默认勾选态
  * @param valueSource    关联值输入框来源（首值）；null 表示 checkbox-only（无输入框）
  * @param valueSources   关联值输入框来源全集（M19.5：between 双值 → 两个输入框，每个 source 一个）
+ * @param fixed          固定条件标志（D322 / FR-0049）：**无判断条件**，运行时恒参与；
+ *                       批量全选/全不选不影响（面板批量动作的作用域判据）。
+ *                       默认表达式与 [ConditionToggle.fixed] 同源，构造点不传即自动带出正确值。
  */
 data class ConditionView(
     val id: String,
@@ -38,4 +41,5 @@ data class ConditionView(
     val defaultEnabled: Boolean,
     val valueSource: String?,
     val valueSources: List<String> = emptyList(),
+    val fixed: Boolean = flagSource == null,
 )

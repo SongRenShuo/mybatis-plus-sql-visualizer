@@ -740,6 +740,8 @@ internal fun SqlPreviewPanel.clear() {
     // （真机后果＝清空后面板残留一个点了复制空的按钮）。终态两者皆空，直接隐藏是唯一正确的写法。
     errorCopyButton?.isVisible = false
     toggleSelectButton = null
+    // D322：批量作用域复选框引用随清空复位（勾选态本身在 PreviewUiState，属会话态、不清）
+    fixedScopeCheckBox = null
     batchToggleSelectButton = null
     paramPanel.removeAll()
     // O-4：重置会话缓存

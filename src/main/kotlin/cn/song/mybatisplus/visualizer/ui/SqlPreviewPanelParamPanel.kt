@@ -174,6 +174,8 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
     xmlForEachInertLabels.clear()
     // T-M26.3：按钮随场景重建（标题行右侧）——先清空上次场景的残留引用
     toggleSelectButton = null
+    // D322：作用域复选框同口径随场景重建（上次场景有固定条件、这次没有 ⇒ 不能残留引用）
+    fixedScopeCheckBox = null
     clearButton = null
     batchToggleSelectButton = null
     batchClearButton = null
@@ -973,20 +975,87 @@ internal fun SqlPreviewPanel.setAllBatchColumns(enabled: Boolean) {
     renderSql()
 }
 
+/** D322：批量作用域复选框的组件名（测试与 UI 走查的锚点）。 */
+internal const val FIXED_SCOPE_CHECKBOX_NAME: String = "includeFixedConditions"
+
+/**
+ * D322（D7）：读会话级「含固定条件」批量作用域——挂在 [PreviewUiState]（APP 级、内存态、不落盘）。
+ *
+ * 测试 / 无 Application 的环境（`BasePlatformTestCase` 之外的纯组件场景、early startup）取不到
+ * 服务时**兜底 false**（= 安全默认：批量只切动态条件），不抛异常。
+ */
+
+internal fun bulkIncludeFixedState(): Boolean = runCatching {
+    com.intellij.openapi.application.ApplicationManager.getApplication()
+        ?.getService(PreviewUiState::class.java)
+        ?.bulkIncludesFixedConditions
+}.getOrNull() ?: false
+
+/** D322（D7）：写回会话级「含固定条件」批量作用域（跨预览窗口粘住；IDE 重启回默认 false）。 */
+
+internal fun writeBulkIncludeFixedState(value: Boolean) {
+    runCatching {
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            ?.getService(PreviewUiState::class.java)
+            ?.bulkIncludesFixedConditions = value
+    }
+}
+
 /**
  * 动态条件分区标题行（T-M26.3）：TitledSeparator「动态条件」+ 右侧单个全选/全不选切换按钮
  * （T-M23.2 形态回归，IDEA 组操作惯例，T-SelToggle 双按钮合一；XML 条件开关同样复用，见 T-M24-04）。
+ *
+ * D322（FR-0049）：存在固定条件时，在切换按钮**左侧**挂一个默认不勾的 `[☐含固定]` 作用域复选框，
+ * 顺序 `[☐含固定] [全不选] [清除]`——范围先于动作（中文语序），且不把非动作控件插进两个动作按钮中间
+ * （按钮相邻关系与先后保持不变，FR-0049 的提交人点的是「全不选」，它的位置不能动）。
+ * 标签取 3 字、5 字全称放 tooltip：500px 分栏下 `[☐含固定条件][全不选][清除]` ≈165px 会把标题
+ * 挤到 44px 以下（§8.3 实测），3 字 ≈143px 才有余量。
+ *
+ * **显示判据唯一一条**：`current?.previewModel?.conditionViews.any { it.fixed }`。
+ * - false（老场景：只有动态条件 / XML / iBatis）⇒ 复选框**不构建**（不是置灰），
+ *   标题行与布局逐字节同今天；也**不改写** [PreviewUiState] 已记住的勾选态。
+ * - 有固定条件但没有任何动态条件（全 fixed）⇒ **整套批量组（复选框 + 两个按钮）都不挂**，
+ *   只剩标题行：按钮点了没有可切对象＝空转，这类场景固定条件通常就 1~3 条，单条点几下即可。
  */
 
 internal fun SqlPreviewPanel.conditionSectionHeader(): JBPanel<JBPanel<*>> {
+    // D322：每次重建先复位作用域控件引用，避免上一份预览（有固定条件）的复选框残留
+    fixedScopeCheckBox = null
+    val views = current?.previewModel?.conditionViews.orEmpty()
+    val hasFixed = views.any { it.fixed }
+    // 全固定场景：连「清除」也不必留（无可切的动态条件，批量组整体不挂），标题行原样返回
+    val hasToggleable = views.any { !it.fixed }
+    if (hasFixed && !hasToggleable) {
+        toggleSelectButton = null
+        clearButton = null
+        return sectionHeaderRow(MpSqlVisualizerBundle.message("panel.condition.section"))
+    }
+    val actions = mutableListOf<JButton>()
+    if (hasFixed) {
+        fixedScopeCheckBox = JCheckBox(
+            MpSqlVisualizerBundle.message("panel.condition.includeFixed"),
+            bulkIncludeFixedState(),
+        ).apply {
+            name = FIXED_SCOPE_CHECKBOX_NAME
+            toolTipText = MpSqlVisualizerBundle.message("panel.condition.includeFixed.tooltip")
+            // 字形与分区按钮同源（避开非整数磅值的次像素发虚，见 compactButton 注释）
+            font = buttonFont()
+            margin = JBUI.insets(0, 4, 0, 4)
+            addActionListener {
+                // 勾选变化即时写回会话级服务（跨预览粘住）→ 重渲染收尾刷文案与产物
+                writeBulkIncludeFixedState(isSelected)
+                renderSql()
+            }
+        }
+        actions += fixedScopeCheckBox!!
+    }
     toggleSelectButton = compactButton(MpSqlVisualizerBundle.message("panel.condition.selectAll")) {
-        setAllConditions(!conditionCheckBoxes.all { it.isSelected })
+        setAllConditions(!toggleableConditionBoxes().all { it.isSelected })
     }
     clearButton = compactButton(MpSqlVisualizerBundle.message("panel.param.clear")) { clearConditionValues() }
-    return sectionHeaderRow(
-        MpSqlVisualizerBundle.message("panel.condition.section"),
-        listOf(toggleSelectButton!!, clearButton!!),
-    )
+    actions += toggleSelectButton!!
+    actions += clearButton!!
+    return sectionHeaderRow(MpSqlVisualizerBundle.message("panel.condition.section"), actions)
 }
 
 /** 左栏分区内的紧凑按钮（比工具栏按钮更小，避免挤压复选框行）。
@@ -1013,14 +1082,35 @@ internal fun SqlPreviewPanel.toggleLabel(boxes: List<JCheckBox>): String =
     )
 
 /**
+ * D322：当前作用域内**可批量**的动态条件复选框——「含固定」未勾时排除固定条件行。
+ *
+ * 文案必须只看这一组：固定条件不受批量动作影响，若把它的勾选态也算进来，
+ * 用户手动取消一条固定条件后文案会从「全不选」跳成「全选」（点了也没反应），
+ * 全选/全不选之间来回抖。勾上「含固定」时作用域＝全量，固定条件自然参与判定。
+ *
+ * XML / iBatis 条件行没有 fixed 概念，原样保留在结果里（它们始终参与批量动作）。
+ */
+
+internal fun SqlPreviewPanel.toggleableConditionBoxes(): List<JCheckBox> {
+    if (bulkIncludeFixedState()) return conditionCheckBoxes
+    val fixedIds = current?.previewModel?.conditionViews.orEmpty().filter { it.fixed }.map { it.id }.toSet()
+    if (fixedIds.isEmpty()) return conditionCheckBoxes
+    return conditionCheckBoxes.filter { cb ->
+        val id = cb.getClientProperty(PROP_TOGGLE_ID) as? String
+        id == null || id !in fixedIds
+    }
+}
+
+/**
  * T-SelToggle：切换按钮文案随勾选态刷新——挂在 [renderSql] 末尾单点收口
  * （三个勾选入口——切换按钮自身、批量列行/动态条件行/XML 条件行 listener——均以 renderSql 收尾）。
  * 文案未变化不 setText，避免每次重渲染触发标题行 FlowLayout 无谓重排。
+ * D322：动态条件区只看 [toggleableConditionBoxes]（排除批量动作用不到的固定条件行）。
  */
 
 internal fun SqlPreviewPanel.syncToggleSelectLabels() {
     toggleSelectButton?.let {
-        val label = toggleLabel(conditionCheckBoxes)
+        val label = toggleLabel(toggleableConditionBoxes())
         if (it.text != label) it.text = label
     }
     batchToggleSelectButton?.let {
@@ -1036,16 +1126,33 @@ internal fun SqlPreviewPanel.syncToggleSelectLabels() {
  * T-IbatisSelectAll：iBatis 预览的条件行（id = `ibatis-cond-N`，[IbatisParamModel] 持有）
  * 一并处理——此前只枚举 Wrapper/XML 两份 conditionViews，iBatis 链两份皆空 ⇒ 勾选态改了
  * UI、[enabledIds] 一个没动，重渲染与基线逐字节相同（20261111 录制现场实测）。
+ *
+ * D322（FR-0049）：**动作作用域收窄**——`eq("status", 1)` 这类没有判断条件的固定条件
+ * （[ConditionView.fixed]）运行时恒参与，点「全不选」不该把它连 DELETE/UPDATE 唯一的那道
+ * WHERE 一起关掉。作用域＝「含固定」复选框（[bulkIncludeFixedState]）未勾时排除 `fixedIds`，
+ * 勾上时全量（保留用户对外说的「全不选这种模式还是要保留」）。
+ * XML / iBatis 的条件行**没有 fixed 概念**，始终全量参与（口径不变）。
  */
 
 internal fun SqlPreviewPanel.setAllConditions(enabled: Boolean) {
     val views = current?.previewModel?.conditionViews.orEmpty()
     val xmlViews = current?.xmlModel?.conditionViews.orEmpty()
     val ibatisRows = current?.ibatisParamModel?.conditionRows.orEmpty()
-    views.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
+    // D322：先算固定条件 id 集合，再按当前作用域决定目标集合（未勾「含固定」＝只切动态条件）
+    val fixedIds = views.filter { it.fixed }.map { it.id }.toSet()
+    val scopedViews = if (bulkIncludeFixedState()) views else views.filter { it.id !in fixedIds }
+    scopedViews.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
     xmlViews.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
     ibatisRows.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
-    conditionCheckBoxes.forEach { it.isSelected = enabled }
+    // D322：复选框同步走同一集合（按 PROP_TOGGLE_ID 反查 id），作用域外的保持原状——
+    // 不能继续 `isSelected = enabled` 全量刷，否则 UI 与 enabledIds 会当场背离。
+    val scopedIds = scopedViews.map { it.id }.toSet() +
+        xmlViews.map { it.id }.toSet() +
+        ibatisRows.map { it.id }.toSet()
+    conditionCheckBoxes.forEach { cb ->
+        val id = cb.getClientProperty(PROP_TOGGLE_ID) as? String
+        if (id == null || id in scopedIds) cb.isSelected = enabled
+    }
     renderSql()
 }
 
@@ -1173,11 +1280,17 @@ internal fun SqlPreviewPanel.clearBatchValues() {
     saveToHistory()
 }
 
-/** 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。 */
+/**
+ * 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。
+ *
+ * D322（FR-0049）：固定条件（无判断条件、`flagSource == null`）没有源码可展示，tooltip 改成
+ * 「无判断条件，运行时恒参与；未勾『含固定』时批量全选/全不选不影响」——不然它的 tooltip 是空的，
+ * 用户点得动却看不出这条为什么在批量动作里纹丝不动（D2 定案：只补 tooltip，不加行尾标注省宽度）。
+ */
 
 internal fun SqlPreviewPanel.conditionTooltip(view: ConditionView): String = view.flagSource?.let {
     MpSqlVisualizerBundle.message("panel.condition.flag", it)
-} ?: ""
+} ?: if (view.fixed) MpSqlVisualizerBundle.message("panel.condition.fixed.tooltip") else ""
 
 /**
  * 动态条件值变更（M13：复选框纯手动）：仅更新按 source 绑定的参数值并重渲染，
