@@ -336,6 +336,14 @@
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.JdbcTemplateSqlGutterLineMarkerProvider"/>
 
+        <!-- T-HqlPassthroughPreview 券2（D1，2026-12-09）：HQL 经泛型 helper 透传的**调用行**预览图标
+             （`oneOrThrow(label, hql, names, values)` 行）。只走慢趟 collectSlowLineMarkers
+             （getLineMarkerInfo 恒 null——快路径零 resolve 红线）；判定＝调用行实参 ↔ 被调方法形参
+             反查 + 被调方法体内 DAO HQL 调用，见 provider KDoc。通道开关走 Registry
+             `sqlvis.gutter.hqlCallSitePreview`（默认开），设置项落地后改读 callSiteSqlPreviewEnabled。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.HqlForwardedCallSiteGutterLineMarkerProvider"/>
+
         <!-- T-PreviewShortcut：实体级 @NamedQuery/@NamedQueries 预览图标（锚 @NamedQuery 注解的 @ token） -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.NamedQueryGutterLineMarkerProvider"/>
@@ -572,6 +580,14 @@
              代码读取：ui/gutter/IbatisXmlToJavaLineMarkerProvider.requiresCallerProvider。 -->
         <registryKey key="sqlvis.gutter.ibatisXmlArrowRequiresCaller" defaultValue="true"
                      description="Show the iBatis XML-statement navigation arrow only when a Java call site actually references that statement. Disable to draw the arrow unconditionally (legacy behavior: the target is resolved on click)."/>
+        <!-- T-HqlPassthroughPreview 券2（D1）：HQL 经泛型 helper 透传时**调用行**的预览图标
+             （`oneOrThrow(label, hql, …)` 这一行）。默认 true＝补盲（该行此前零图标）；本通道只在
+             「被调方法源码可见 + 形参透传给 DAO HQL 调用 + 调用处实参可静态求值」三条件同时成立才亮。
+             **临时通道**：T-CallSitePreview 的 `callSiteSqlPreviewEnabled` 设置项落地后本键下线、
+             改读设置项（计划 D5，一行改动）。代码读取：
+             ui/gutter/HqlForwardedCallSiteGutterLineMarkerProvider.enabledProvider。 -->
+        <registryKey key="sqlvis.gutter.hqlCallSitePreview" defaultValue="true"
+                     description="Show the SQL preview gutter icon on a call line whose HQL is forwarded to a DAO query through a generic helper method (e.g. oneOrThrow(label, hql, names, values)). Disable to hide this call-site channel."/>
         <!-- T-IndexScanSweep2 P1：补全候选「项目级名称清单」（跨文件 <sql id> / mybatis-config <properties> key）
              是否走一次构建并缓存的服务。默认 true＝按索引状态失效、补全期零 PSI 全扫；false＝回到每次补全
              现扫（FileTypeIndex 全项目 XML + 逐个建 PSI）的旧行为，供真机 A/B。回退通道，下一版删除。

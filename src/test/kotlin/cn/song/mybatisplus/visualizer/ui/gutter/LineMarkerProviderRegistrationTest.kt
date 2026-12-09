@@ -73,6 +73,8 @@ class LineMarkerProviderRegistrationTest {
             Reg(GUTTER_PKG + "CustomDaoHqlGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "HqlDefinitionSiteGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "JdbcTemplateSqlGutterLineMarkerProvider", MAIN, "JAVA"),
+            // T-HqlPassthroughPreview 券2（D1）：HQL 经泛型 helper 透传的调用行预览（只走慢趟）
+            Reg(GUTTER_PKG + "HqlForwardedCallSiteGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "NamedQueryGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "StringSqlMethodGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "IbatisXmlToJavaLineMarkerProvider", MAIN, "XML"),
