@@ -170,6 +170,33 @@ class MarketplaceUpdateProbeTest {
         assertFalse("无真实 IDE 环境不得探测", MarketplaceUpdateProbe.isRealIde())
     }
 
+    @Test
+    fun `探测开关默认开_显式关才关`() {
+        // 默认（属性未设置）必须开：内测用户看不到正式版才是真问题
+        assertTrue("未设置时必须默认开", UpdateSourcePolicy.probeEnabled())
+
+        // 显式关闭的四种写法都认（内网/离线部署的写法习惯不一）
+        for (off in listOf("false", "FALSE", "0", "off", "no")) {
+            System.setProperty(UpdateSourcePolicy.PROBE_PROPERTY, off)
+            try {
+                assertFalse("显式 $off 必须关", UpdateSourcePolicy.probeEnabled())
+            } finally {
+                System.clearProperty(UpdateSourcePolicy.PROBE_PROPERTY)
+            }
+        }
+
+        // 空白与未知值一律按开（保守方向：探测可用，失败会静默降级成纯 Gitee 通道）
+        for (on in listOf("", "  ", "true", "1", "yes", "whatever")) {
+            System.setProperty(UpdateSourcePolicy.PROBE_PROPERTY, on)
+            try {
+                assertTrue("值 '$on' 必须按开处理", UpdateSourcePolicy.probeEnabled())
+            } finally {
+                System.clearProperty(UpdateSourcePolicy.PROBE_PROPERTY)
+            }
+        }
+        assertTrue("清理后必须回到默认开", UpdateSourcePolicy.probeEnabled())
+    }
+
     // ------------------------------------------------------------------
     // 3. 双源合并表（Rv3 唯一红线）
     // ------------------------------------------------------------------

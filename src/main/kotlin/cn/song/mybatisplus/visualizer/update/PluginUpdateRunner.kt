@@ -94,9 +94,8 @@ object PluginUpdateRunner {
      *   绑定最后一个形参，放在末尾会让既有 `check(x) { … }` 全部编译失败（P-1 实证结论）。
      *   新增的三个市场侧 seam 同样插在 `fetch` 之前，理由相同。
      * @param policy 当前更新来源策略 seam（默认 [UpdateSourcePolicy.policy]，只读系统属性）
-     * @param probeEnabled 市场探测开关 seam（默认读
-     *   [cn.song.mybatisplus.visualizer.config.PluginSettings.State.marketplaceProbeEnabled]，默认开；
-     *   企业内网可关）。**在调用 `probe` 之前判定**——关掉时一个请求都不发。
+     * @param probeEnabled 市场探测开关 seam（默认 [UpdateSourcePolicy.probeEnabled]，读系统属性
+     *   `mpvs.update.probe`，默认开；企业内网可关）。**在调用 `probe` 之前判定**——关掉时一个请求都不发。
      * @param probe 市场探测 seam（默认 [MarketplaceUpdateProbe.probe]；返回 null = 不可用/不可达）
      * @param fetch 清单获取 seam（默认 [UpdateApi.fetchOutcome]）。
      */

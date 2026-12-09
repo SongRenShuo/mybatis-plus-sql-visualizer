@@ -210,8 +210,10 @@ object MarketplaceUpdateProbe {
         build?.trim()?.substringBefore('.')?.takeIf { it.isNotEmpty() }?.toIntOrNull()
 
     /**
-     * 探测开关（[cn.song.mybatisplus.visualizer.config.PluginSettings.State.marketplaceProbeEnabled]，
-     * 默认开；企业内网可关）**并且**只在真实 IDE 里成立。
+     * 探测开关（系统属性 `mpvs.update.probe`，默认开；企业内网可关）**并且**只在真实 IDE 里成立。
+     *
+     * 为什么是系统属性而不是设置项：它和 `mpvs.update.source` 服务同一类部署场景，那个已经是属性了；
+     * 给用户再加一个 checkbox，等于用两套机制表达同一件事（计划 §十二 M8 同一口径）。
      *
      * ## 为什么还要一道「真实 IDE」闸
      *
@@ -227,9 +229,7 @@ object MarketplaceUpdateProbe {
      */
     internal fun isEnabledBySettings(): Boolean {
         if (!isRealIde()) return false
-        return runCatching {
-            cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state.marketplaceProbeEnabled
-        }.getOrDefault(true)
+        return runCatching { UpdateSourcePolicy.probeEnabled() }.getOrDefault(true)
     }
 
     /**

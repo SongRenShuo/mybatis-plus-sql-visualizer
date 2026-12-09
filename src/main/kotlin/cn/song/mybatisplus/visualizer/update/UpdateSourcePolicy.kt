@@ -51,6 +51,17 @@ object UpdateSourcePolicy {
     const val POLICY_PROPERTY = "mpvs.update.source"
 
     /**
+     * 市场双源探测开关的系统属性（内网/离线部署可关；空白、未知值一律视为开）。
+     *
+     * 为什么不是设置项：它和 [POLICY_PROPERTY] 服务同一类场景（内网/离线），而那个已经是属性了；
+     * 再加一个用户可见开关，就是用两套机制表达同一件事（与 §十二 M8 同一口径）。
+     */
+    const val PROBE_PROPERTY = "mpvs.update.probe"
+
+    /** [PROBE_PROPERTY] 的「关闭」取值（大小写不敏感）。 */
+    private val PROBE_OFF_VALUES = setOf("false", "0", "off", "no")
+
+    /**
      * 决策结果：只有两态——Marketplace 语义，或某个自定义仓库 host。
      *
      * [Marketplace] 刻意**不携带 host**：携带就等于给了调用方写死字符串的机会。
@@ -70,6 +81,19 @@ object UpdateSourcePolicy {
      * 刻意**不读 [cn.song.mybatisplus.visualizer.config.PluginSettings]**：这是部署形态，不是用户偏好。
      */
     fun policy(): String = normalize(System.getProperty(POLICY_PROPERTY)) ?: MARKETPLACE
+
+    /**
+     * 市场双源探测是否开启（默认开）。
+     *
+     * 只有显式的 `false` / `0` / `off` / `no` 才关，空白与未知值一律按开：探测本身失败会静默降级成
+     * 纯 Gitee 通道（[cn.song.mybatisplus.visualizer.update.MarketplaceUpdateProbe] 失败语义），
+     * 所以「多探一次」的最坏后果只是一次注定失败的超时，而「少探一次」的后果是内测用户看不到正式版。
+     */
+    fun probeEnabled(): Boolean {
+        val raw = System.getProperty(PROBE_PROPERTY)?.trim()?.lowercase() ?: return true
+        if (raw.isEmpty()) return true
+        return raw !in PROBE_OFF_VALUES
+    }
 
     /**
      * 来源决策（纯函数，表驱动单测覆盖）：只有 [CUSTOM] 且目标 host 可达才返回 [Target.Custom]。
