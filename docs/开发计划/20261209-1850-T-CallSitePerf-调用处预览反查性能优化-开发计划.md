@@ -129,6 +129,11 @@ T1+T2 达标后重测：
 
 `IbatisCallSitePreviewLineMarkerProviderTest`（17）+ `IbatisCallSitePreviewGateTest`（7）+ `IbatisCallSiteTargetsTest`（15）**逐例全绿**，一条都不许改断言——缓存只能改变「算几次」，不能改变「算出什么」。
 
+**扩面回归**：`*Ibatis*` + `*Gutter*` 全族 **502 例**（1 skipped）——**501 绿、1 红**。红的是
+`IbatisModuleNarrowingHeavyTest.testSameNameEntityNarrowedToStatementModule`，失败信息是
+`Indexing timeout`（`HeavyPlatformTestCase.createModuleAt` 等索引超时），与本改动无关；
+**单独复跑该用例通过**（`BUILD SUCCESSFUL`，28s），判定为并行构建负载下的重型测试抖动，不是回归。
+
 ### 7.2 性能读数（实施轮实测，同机同进程 `System.nanoTime()`）
 
 > **测量口径修正（重要）**：实施轮发现 `T-CallSitePreview` 的 738ms / 52ms **把 `PsiTreeUtil.collectElements`
