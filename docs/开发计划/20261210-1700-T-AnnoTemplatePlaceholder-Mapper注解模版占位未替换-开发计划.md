@@ -426,3 +426,27 @@ public List<Order> run(String orderNo) {
 - **U3** 真机工程当时的索引状态（是否 dumb）：不影响根因（缺的是接线，不是索引），但会影响 `ReferencesSearch` 是否可用 ⇒ 修完需实测一次冷启动首点。
 - **U4** 真机面板第 5 行的**字形**（`${ … }` 还是 `{{…}}`）：本册按 `{{ew.customSqlSegment}}` 归因（`TextSqlNode.kt:56` + `AnnotationSqlParserTest:45` 同形态断言）；
   若确为 `${ … }`，说明真机所装构建的占位模式与 master 不同（同 U1），修法不变。
+---
+
+## 十、沙盒验收读数（2026-12-10 19:45，IDEA 2024.3.7.1 沙盒）
+
+装置：`./gradlew runIde -PgifRobotServer=true --args="<demo 仓根>"`；工程元数据由 IDE 重新导入
+（demo 仓 `.idea/modules.xml` 原本为空 ⇒ 无模块、`src` 非源码根、文件索引为空，搜索恒 "Nothing found"；
+原 `.idea` 已备份为 `.idea.bak-accept`）。
+
+夹具 `mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/accept/AnnoEwAcceptMapper.java`，
+两枚注解预览图标分别在第 **29** 行（`@Select` + `@Param("ew")`）与第 **32** 行（`@Select` + `@Param(Constants.WRAPPER)`）。
+
+| 项 | 期望 | 实测（截图 `record/tmp/out/d328-panel-1.png` / `d328-panel-2.png`） |
+|---|---|---|
+| 面板 SQL（第 29 行图标） | `select id, order_no, status from t_order t1 WHERE (order_no = ? AND status = 1)` | **逐字一致**：`SELECT id, order_no, status FROM t_order t1` + `WHERE (order_no = ? AND status = 1)` |
+| 列清单来源 | 注解三列，不是实体全列 | **是注解三列** |
+| 占位残留 | 不得出现 `${` / `{{` | **无残留**；状态行「无未解析参数」 |
+| 第 32 行图标（D325 等价性） | 与第 29 行产物一致 | **一致** |
+| 横幅 | 不应出现「预览未完整还原」 | **未出现**（仅一条「预览含 1 处 `${}` 直接替换」的安全提示，属预期） |
+
+结论：**D328 沙盒通过**，与 E1 的期望值逐字吻合；D325 的 `@Param(Constants.WRAPPER)` 等价性在真 IDE 同框复验通过。
+
+> 装置踩坑（供下次复用）：demo 仓根 `.idea/modules.xml` 为空会让整个工程「有目录、无模块」——
+> 表现是 `Ctrl+Shift+N` / `Find in Files` 全都搜不到任何 `.java`，而 Maven 面板里工程列表却是全的。
+> 判据：日志里没有 `updateAllMavenProjects`。处置：备份 `.idea` 后让它按 pom 重新导入。
