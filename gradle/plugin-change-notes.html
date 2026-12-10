@@ -1,3 +1,13 @@
+<h2>v2026.12.11</h2>
+<ul>
+    <li>「全不选」不再动固定条件, 新增「含固定」作用域复选框, 窄面板自动换到第二行</li>
+    <li>Mapper 注解 SQL 当模版预览, <code>@Select/@Update</code> 里的 ${ew.customSqlSegment} 由调用处片段填充</li>
+    <li><code>@Param</code> 支持常量引用形态, <code>@Param(Constants.WRAPPER)</code> 与 <code>@Param("ew")</code> 等价</li>
+    <li>HQL 定义处方法名行补预览图标, 经泛型 helper 透传时也能亮, 同方法体内 DAO 调用让位防双图标</li>
+    <li>2026.2 上「更新来源」恒显示「不支持登记」已修, 现新旧两形态都认, 对不上时改说「来源探测失败(详见 idea.log)」</li>
+    <li>关于页的披露与说明文案改为灰色, 与正文区分, 不误当设置项</li>
+    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
+</ul>
 <h2>v2026.12.10</h2>
 <ul>
     <li>自研「检查更新」改为双源探测, 内测清单之外再问一次 Marketplace 正式版, 取较高者提示并可装市场包</li>
@@ -7,7 +17,6 @@
     <li>同版本重装不再被版本守卫拦下, Install from Disk 与热替换同版本包都能正常装</li>
     <li>安装收尾改为恒写 Marketplace, 只读系统属性 <code>mpvs.update.source</code>, 默认档不再每次安装都 HEAD 一次 Gitee</li>
     <li>「发现新版本」通知补一句内测版可能被静默升级, 与设置页的提示对齐</li>
-    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
 </ul>
 <h2>v2026.12.9</h2>
 <ul>
