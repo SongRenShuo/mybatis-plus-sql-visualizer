@@ -292,6 +292,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         isOpaque = false
         border = null
         isVisible = false
+        // 披露文案不是正文：走平台「上下文帮助」灰（T-UiHintGray，2026-12-10 用户真机反馈），
+        // 与 McpConfigurable / PluginSettingsPanelSections 的既有灰字口径一致
+        foreground = UIUtil.getContextHelpForeground()
     }
 
     /**
@@ -644,6 +647,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             ScanResult.Disabled -> {
                 localDirStatusLabel.text = MpSqlVisualizerBundle.message("settings.update.local.disabled")
                 localDirStatusLabel.toolTipText = null
+                // 「未设置（此项关闭）」是说明而非读数：同样走上下文帮助灰（T-UiHintGray）
+                localDirStatusLabel.foreground = UIUtil.getContextHelpForeground()
                 return
             }
             is ScanResult.DirInvalid -> status = describeLocalDirCheck(result.check)
@@ -659,6 +664,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         }
         localDirStatusLabel.text = status
         localDirStatusLabel.toolTipText = buildLocalStatusTooltip(result)
+        // 扫描读数（「已找到 N 个安装包」等）是正文，回到常规前景色——避免从 Disabled 态
+        // 切过来时残留灰（T-UiHintGray）
+        localDirStatusLabel.foreground = UIUtil.getLabelForeground()
     }
 
     /** 状态行 tooltip：跳过明细 + 截断提示（计划 §3.3 规则 2「不静默吞」）。 */
@@ -823,28 +831,35 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         val host = when (outcome) {
             is PluginUpdateSourceSync.Outcome.Applied -> outcome.host
             is PluginUpdateSourceSync.Outcome.AlreadySet -> outcome.host
-            // 写失败/服务缺失：记账仍是空的（或仍是旧值），按「未登记」如实显示并留着修复按钮
+            // 写失败/服务缺失/探测失败：记账仍是空的（或仍是旧值），按「未登记」如实显示并留着修复按钮
             is PluginUpdateSourceSync.Outcome.Failed -> null
             PluginUpdateSourceSync.Outcome.Unavailable -> null
+            PluginUpdateSourceSync.Outcome.Unsupported -> null
+            is PluginUpdateSourceSync.Outcome.ProbeFailed -> null
             null -> lastSourceHost
         }
         lastSourceHost = host
         // 服务缺失（243 等旧平台没有 PluginUpdateSourceService）时必须**说明为什么点了没变化**，
         // 否则「修复来源」看起来就是个坏按钮（2026-12-08 沙盒真机反馈）。
-        val unsupported = outcome is PluginUpdateSourceSync.Outcome.Unavailable
-        val unsupportedSuffix = if (unsupported) {
-            " · " + MpSqlVisualizerBundle.message("settings.update.source.unsupported")
-        } else {
-            ""
+        // T-SourceProbe262 T3 把这句话拆两档：平台**确实**没能力（类缺失 / 能力开关关闭）才说
+        // 「不支持登记」；服务在却对不上方法形态属**我们**的探测失败，说「探测失败，详见 idea.log」
+        // 并保留「修复来源」可重试——旧代码把后者也打成「不支持」，把用户劝退在一个能修的故障上。
+        val unsupported = outcome is PluginUpdateSourceSync.Outcome.Unavailable ||
+            outcome is PluginUpdateSourceSync.Outcome.Unsupported
+        val probeFailed = outcome is PluginUpdateSourceSync.Outcome.ProbeFailed
+        val stateSuffix = when {
+            unsupported -> " · " + MpSqlVisualizerBundle.message("settings.update.source.unsupported")
+            probeFailed -> " · " + MpSqlVisualizerBundle.message("settings.update.source.probeFailed")
+            else -> ""
         }
-        sourceLabel.text = sourceTextOf(host) + unsupportedSuffix
+        sourceLabel.text = sourceTextOf(host) + stateSuffix
         // T-ChannelBridge T5（评审定稿）：提示按**当前态**给，一段话讲三种态会让用户读 80% 无关内容；
         // 「市场被排除」这个后果只在自定义态成立，写在别的态就是噪音（工具提示同理，别让悬停也念错）。
         sourceLabel.toolTipText = MpSqlVisualizerBundle.message(
-            if (unsupported) {
-                "settings.update.source.unsupported.tip"
-            } else {
-                when (sourceKindOf(host)) {
+            when {
+                unsupported -> "settings.update.source.unsupported.tip"
+                probeFailed -> "settings.update.source.probeFailed.tip"
+                else -> when (sourceKindOf(host)) {
                     SourceKind.MARKETPLACE -> "settings.update.source.tip.marketplace"
                     SourceKind.CUSTOM -> "settings.update.source.tip.custom"
                     SourceKind.MISSING -> "settings.update.source.tip.missing"

@@ -51,7 +51,7 @@ class UpdateSourceMigrationTest {
     /** 走真实反射面：读当前 host、写来源都落在这个 fake 平台上。 */
     private fun useFakePlatform(current: String? = null): FakeSourceApi {
         val api = FakeSourceApi(current)
-        PluginUpdateSourceSync.apiFactory = { api }
+        PluginUpdateSourceSync.apiFactory = { PluginUpdateSourceSync.Probe.Available(api) }
         return api
     }
 
@@ -141,7 +141,7 @@ class UpdateSourceMigrationTest {
 
     @Test
     fun `服务不可用时静默`() {
-        PluginUpdateSourceSync.apiFactory = { null }
+        PluginUpdateSourceSync.apiFactory = { PluginUpdateSourceSync.Probe.Unavailable("no service in test") }
 
         val result = migrate(UpdateSourcePolicy.MARKETPLACE)
 
