@@ -124,8 +124,9 @@ object XmlEwResolver {
         // 1. @Param 名匹配
         placeholders.forEach { ph ->
             params.firstOrNull { param ->
-                param.annotations.any { it.qualifiedName?.substringAfterLast('.') == "Param" &&
-                    it.findAttributeValue(null)?.text?.trim('"') == ph.variable }
+                // 2026-12-10 需求池补充：`@Param(Constants.WRAPPER)` 必须常量求值，
+                // 直接取 text 会得到 "Constants.WRAPPER"，与占位变量 ew 永远对不上。
+                cn.song.mybatisplus.visualizer.psi.ParamAnnotationName.of(param) == ph.variable
             }?.let { return it }
         }
         // 2. 类型简单名含 Wrapper（LambdaQueryWrapper/QueryWrapper/UpdateWrapper/AbstractWrapper 等；
@@ -136,8 +137,7 @@ object XmlEwResolver {
     }
 
     /** wrapper 参数名（@Param 值优先，用于 mock 变量名对齐占位）。 */
-    fun wrapperParamName(param: PsiParameter): String {
-        val paramAnno = param.annotations.firstOrNull { it.qualifiedName?.substringAfterLast('.') == "Param" }
-        return paramAnno?.findAttributeValue(null)?.text?.trim('"')?.takeIf { it.isNotEmpty() } ?: param.name
-    }
+    fun wrapperParamName(param: PsiParameter): String =
+        // 同上：`@Param(Constants.WRAPPER)` 走常量求值；求值失败才回退形参名
+        cn.song.mybatisplus.visualizer.psi.ParamAnnotationName.of(param) ?: param.name
 }

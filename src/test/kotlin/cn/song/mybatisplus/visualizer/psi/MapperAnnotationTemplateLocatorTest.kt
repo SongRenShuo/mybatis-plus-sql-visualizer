@@ -254,6 +254,45 @@ class MapperAnnotationTemplateLocatorTest : BasePlatformTestCase() {
      * @param methodName 被调方法名（`mapper.<methodName>(...)`）
      * @param wrapperName wrapper 变量名
      */
+    /**
+     * 需求池补充（2026-12-10）`@Param(LocalConstants.WRAPPER)`：常量引用形态同样要命中。
+     *
+     * 旧实现只认 `PsiLiteralExpression`，引用形态会退回形参名 ⇒ 与占位 `${ew...}` 对不上 ⇒ 静默不命中。
+     * 夹具用同文件常量类：Light 沙箱没有 MP jar，`com.baomidou...Constants` 解析不了（`QueryWrapper` 一直是按短名判的），
+     * 但求值机制与真实 `Constants.WRAPPER` 完全同一路径（resolve → PsiField → initializer）。
+     */
+    fun testParamViaConstantsWrapperReference() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+            import org.apache.ibatis.annotations.Param;
+            import org.apache.ibatis.annotations.Select;
+            import java.util.List;
+
+            class LocalConstants { public static final String WRAPPER = "ew"; }
+
+            public class Demo {
+                private DemoMapper mapper;
+
+                public void query() {
+                    QueryWrapper<Object> qw = new QueryWrapper<>();
+                    qw.eq("id", 1);
+                    mapper.query(qw);
+                }
+            }
+
+            interface DemoMapper {
+                @Select("select c1, c2 from table1 t1 ${'$'}{ew.customSqlSegment}")
+                List<Object> query(@Param(LocalConstants.WRAPPER) QueryWrapper<Object> qw);
+            }
+            """.trimIndent(),
+        )
+        val template = resolveAt("query", "qw")
+        assertNotNull("@Param(LocalConstants.WRAPPER) 形态应命中注解模版", template)
+        assertEquals("占位变量名应经常量求值得 ew", "ew", template!!.variable)
+    }
+
     private fun resolveAt(methodName: String, wrapperName: String) = MapperAnnotationTemplateLocator.resolve(
         null,
         callOf(methodName),

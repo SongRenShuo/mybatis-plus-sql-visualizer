@@ -188,9 +188,9 @@ object MapperAnnotationTemplateLocator {
      * 其次形参名；第二项为「类型简单名含 Wrapper」（候选筛选用，不要求全限定名解析）。
      */
     private fun describe(param: PsiParameter): Pair<String, Boolean> {
-        val paramAnnotation = param.annotations.firstOrNull { it.qualifiedName?.substringAfterLast('.') == "Param" }
-        val literal = paramAnnotation?.findAttributeValue(null) as? PsiLiteralExpression
-        val annotationName = literal?.value?.toString()?.takeIf { it.isNotEmpty() }
+        // 2026-12-10 需求池补充：`@Param(Constants.WRAPPER)` 是引用表达式，不能按字面量取
+        // （旧实现退回形参名 ⇒ 与占位 `${ew...}` 对不上 ⇒ 判定静默失败）。统一走常量求值。
+        val annotationName = ParamAnnotationName.of(param)
         val wrapperTyped = param.type.canonicalText.substringAfterLast('.').contains("Wrapper")
         return (annotationName ?: param.name) to wrapperTyped
     }
