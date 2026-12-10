@@ -69,6 +69,20 @@ provider 原先不打点，真机耗时无法读数。为此新增一行**按需
 | 首次打开：全文件趟 | `candidates=769 markers=769 elapsed=27ms`（合计 800 个调用点，与文件内调用数一致） |
 | **编辑后重算（暖态稳态）** | `candidates=769 markers=769 elapsed=`**`7ms`** |
 
+### 8-c 结构收口后复测（2026-12-10 09:29，拆掉跨趟 `CachedValue` 的构建）
+
+合入 master 时 `CacheInvalidationStampGuardTest` 判红——守卫禁止缓存载体挂 `PsiModificationTracker`（L64：插件自己写 PSI ⇒ 缓存每次都被判旧）。按 §5.5 拆掉跨趟缓存、只保留趟内去重后**整套重测**：
+
+| 场景 | 真机读数 |
+|---|---|
+| 首开 · 可见区趟 | `candidates=31 markers=31 elapsed=159ms`（冷 JVM，含类加载/JIT） |
+| 首开 · 全文件趟 | `candidates=769 markers=769 elapsed=100ms`（冷索引/PSI） |
+| 紧随其后的重算（暖态） | `candidates=769 markers=769 elapsed=`**`8ms`** |
+
+稳态 **8ms vs 拆前 7ms**，无回归；800 枚图标全出、0 慢插件告警。单测复测：A 语料稳态 11.4–20.4ms、B 语料 11.3ms、Q5 6.4ms，每趟计数恒为 `resolve=1 / lookup=1 / scan=1`。
+
+> 上面 8-b 的 27/27/7ms 是**拆缓存前**构建的读数，保留作历史对照。
+
 对照单测（同一实现）：首趟 76.3ms（含索引冷启动）、稳态 10.5ms。真机稳态 7ms/769 候选 ≈ **9µs/候选**，说明「三层缓存 + 签名去重」在真实 PSI 环境里同样成立；首次打开那 27ms 主要是冷 PSI/索引，与候选数关系不大（两趟同为 27ms，而候选数差 25 倍）。
 
 ---

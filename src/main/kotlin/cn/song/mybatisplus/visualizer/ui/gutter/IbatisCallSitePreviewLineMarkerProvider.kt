@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
+import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapNamespaceIndex
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
@@ -25,10 +26,6 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiReferenceExpression
-import com.intellij.psi.util.CachedValue
-import com.intellij.psi.util.CachedValueProvider
-import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.psi.xml.XmlTag
@@ -74,16 +71,18 @@ import java.util.concurrent.ConcurrentHashMap
  * 把别的语句的图标挂在这一行（比没有图标更坏）。故 dumb 窗整趟零产出、零缓存写入（计划 §七 N8、
  * §九 R-4）。代价是「首开几秒没图标」，语义由 N8 用例固定。
  *
- * ## 三层缓存（计划 §5.3）
+ * ## 缓存面：两本趟内账 + 一个跨趟正缓存（计划 §5.3）
  *
  * | 层 | 内容 | 失效 | 作用 |
  * |---|---|---|---|
- * | **L1 趟内 memo** | `HashMap<PsiMethod, List<StmtRef>>`（[collectSlowLineMarkers] 局部变量） | 趟结束丢弃 | N 个调用点指向同一 callee ⇒ 只 resolve + 扫描 1 次 |
- * | **L2 callee 级 CachedValue** | `CachedValuesManager` + `PsiModificationTracker.MODIFICATION_COUNT` | PSI 任意改动（含改语句 id 字面量） | 跨趟零重算；**负结果也缓存**（空列表 = 确定没有） |
+ * | **趟内 memo ×2** | `HashMap<PsiMethod, List<StmtRef>>` + `HashMap<String, Lookup>`（[collectSlowLineMarkers] 局部变量） | 趟结束丢弃 | N 个调用点指向同一 callee / 同一条语句 ⇒ 每趟只 resolve、扫描、查询各 1 次 |
  * | **L3 语句级正缓存** | [resolvedCallSiteKeys]（应用级，键带 `locationHash`） | **只在 `Absent` 时收回** | 索引重建/瞬时取不到 PSI 时不摘已确认图标 |
  *
- * L2 是本 provider 与定义处 provider 的关键差异：定义处每元素只查一次词条级索引，L2 收益不大；
- * 这里 L2 命中的是**子树遍历**（贵 10~100 倍），必须上（计划 §5.3 末段）。
+ * **跨趟 `CachedValue` 已拆**（T-CallSitePerf 收口后）：仓库守卫
+ * [cn.song.mybatisplus.visualizer.convention.CacheInvalidationStampGuardTest] 禁止缓存载体挂
+ * `PsiModificationTracker`（L64：本插件自己写 PSI ⇒ 每次用户操作都判旧），换成「结构版本 + TTL」
+ * 又会让「删语句后图标续命」回来（N7 已验语义）。读数上不亏：趟内去重后跨趟缓存每趟只省
+ * ≈0.5ms（推导见 [lookupOf] KDoc）。
  *
  * ## 三态不可折叠（与定义处同一口径）
  *
@@ -202,8 +201,8 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         if (isDumbProvider(project)) return null
         // G3 解析门：非空、有方法体（接口/抽象在此淘汰）、在本地文件系统（排除 jar/库方法）
         val callee = resolveCalleeCached(call, resolveMemo) ?: return null
-        // L1 趟内 memo → L2 callee 级 CachedValue（负结果也缓存：空列表＝确定没有）
-        val statements = memo.getOrPut(callee) { cachedStatementsOf(callee) }
+        // L1 趟内 memo：同一 callee 一趟只 resolve + 扫描一次（**不做跨趟缓存**，理由见 [lookupOf] KDoc）
+        val statements = memo.getOrPut(callee) { IbatisCallSiteTargets.scanStatements(callee) }
         if (statements.isEmpty()) return null
         // G5 存在性三态：Found 保留 + 入正缓存 / Absent 剔除 + 收回正缓存 / Unknown 仅正缓存命中时保留
         val reached = survivingStatements(project, statements, lookupMemo)
@@ -227,6 +226,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Throwable) {
+            if (FatalErrors.isFatal(e)) throw e
             LOG.debug("[gutter] call-site callee resolve failed: ${e.message}")
             null
         } ?: return null
@@ -301,69 +301,41 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
     }
 
     /**
-     * T-CallSitePerf T1：语句三态查询的**两级缓存**（趟内 memo → 项目级 `CachedValue`）。
+     * T-CallSitePerf T1：语句三态查询的**趟内去重**（一句/一趟只查一次）。
      *
      * 实测：`lookupStatementAnchors` 单次 508µs（索引查询 + `PsiManager.findFile` + 语句锚遍历），
-     * 而现状是**每个 marker 查一次**——800 调用点/1 条语句 = 800 次 = 64.5ms，400 调用点/40 条 =
-     * 400 次 ≈ 200ms（语料 B 首趟 266.7ms 的主体）。
+     * 而原状是**每个 marker 查一次**——800 调用点/1 条语句 = 800 次 = 64.5ms，400 调用点/40 条 =
+     * 400 次 ≈ 200ms（语料 B 首趟 266.7ms 的主体）。趟内去重把这两条分别压到 **1 次 / 40 次**。
      *
-     * 缓存纪律：
-     * - **`Unknown` 不入缓存**（索引重建中 / 候选 PSI 瞬时取不到）：缓存它等于把「暂时查不了」
-     *   固化成「没有」，正是 P2.1 报障（改 namespace 图标不消失）的反面；
-     * - 项目级容器依赖 `PsiModificationTracker.MODIFICATION_COUNT`：`Found` 里持有 `XmlAttributeValue`
-     *   PSI，而容器与 PSI 由**同一个事件**失效（任何 PSI 改动），不会留下失效 PSI；
-     * - 键与 L3 正缓存同源（[cacheKey]，带 `locationHash`），跨工程不串味。
+     * ## 为什么**不**做跨趟缓存（原设计的 L2 项目级 `CachedValue` 已拆）
+     *
+     * 仓库守卫 [cn.song.mybatisplus.visualizer.convention.CacheInvalidationStampGuardTest] 明令：
+     * 缓存载体文件里**不得**出现 `PsiModificationTracker`。理由（L64 真机教训）是本插件自己就会写
+     * PSI（预览写 exec 文件、临时 PsiFile、对话框改文档），拿「任意 PSI 改动」当失效基准 ⇒ 每次用户
+     * 操作都把缓存判旧，缓存退化成「每次重扫」。
+     *
+     * 换基准（结构版本 + TTL）对本函数**不成立**：`Found` 里持有 `XmlAttributeValue` PSI，TTL 窗口内
+     * 语句被删/改名时图标会续命，直接违反「缓存不得给不存在的目标续命」这条已验收语义（N7）。
+     * 折中读数：跨趟缓存每趟只省 **1 次 resolve + 1 次扫描 + 1 次查询 ≈ 0.5ms**（T1/T2 已把开销摊成
+     * 「每趟每语句一次」），而 800 调用点整趟实测 10.5ms（单测稳态）/ 7ms（真机暖态）——省下的
+     * 0.5ms 换不来上面那条语义风险，故**只保留趟内去重**。
+     *
+     * 缓存纪律：`Unknown` 只在**本趟内**复用（同一趟里索引状态不会变），不落任何跨趟容器。
      */
     private fun lookupOf(
         project: Project,
         statement: IbatisCallSiteTargets.StmtRef,
         key: String,
         lookupMemo: MutableMap<String, IbatisXmlStatementTargets.Lookup>,
-    ): IbatisXmlStatementTargets.Lookup {
-        // 测试缝优先：`lookupOverrideForTest` 在位时**绕过两级缓存**。
-        // 否则「删语句 → 下一趟图标消失」（N7）这类用例会被项目级缓存挡成假红/假绿：
-        // override 只换查询函数、不改 PSI，而项目级缓存的失效依赖正是 PSI 改动。
-        if (IbatisXmlStatementTargets.lookupOverrideForTest != null) {
-            return IbatisXmlStatementTargets.lookupStatementAnchors(
+    ): IbatisXmlStatementTargets.Lookup =
+        lookupMemo.getOrPut(key) {
+            lookupQueryCount.incrementAndGet()
+            IbatisXmlStatementTargets.lookupStatementAnchors(
                 project,
                 statement.statementId,
                 statement.ownerNamespace,
             )
         }
-        return lookupMemo.getOrPut(key) {
-            val projectCache = projectLookupCache(project)
-            projectCache[key] ?: run {
-                lookupQueryCount.incrementAndGet()
-                val fresh = IbatisXmlStatementTargets.lookupStatementAnchors(
-                    project,
-                    statement.statementId,
-                    statement.ownerNamespace,
-                )
-                // Unknown 是「暂时查不了」，不入任何缓存（见函数 KDoc）
-                if (fresh !== IbatisXmlStatementTargets.Lookup.Unknown) projectCache[key] = fresh
-                fresh
-            }
-        }
-    }
-
-    /**
-     * L2：callee 级 `CachedValuesManager` 缓存（依赖 `PsiModificationTracker.MODIFICATION_COUNT`）。
-     *
-     * 用显式 [CALLEE_STATEMENTS_KEY]（而非按 provider 类派生的隐式键）——同一元素上若还有别处的
-     * CachedValue，隐式键有互相覆盖的风险。`trackValue = false`：值是不可变 `List`，不需要平台跟踪值级修改。
-     */
-    private fun cachedStatementsOf(method: PsiMethod): List<IbatisCallSiteTargets.StmtRef> =
-        CachedValuesManager.getManager(method.project).getCachedValue(
-            method,
-            CALLEE_STATEMENTS_KEY,
-            CachedValueProvider {
-                CachedValueProvider.Result.create(
-                    IbatisCallSiteTargets.scanStatements(method),
-                    PsiModificationTracker.MODIFICATION_COUNT,
-                )
-            },
-            false,
-        )
 
     /**
      * G5：逐条走 [IbatisXmlStatementTargets.lookupStatementAnchors] 的三态，返回仍然成立的语句。
@@ -524,6 +496,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
             } catch (e: ProcessCanceledException) {
                 throw e
             } catch (e: Throwable) {
+                if (FatalErrors.isFatal(e)) throw e
                 LOG.debug("[gutter] call-site selection failed: ${e.message}")
                 null
             }
@@ -548,36 +521,6 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         internal val resolvedCallSiteKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val LOG = Logger.getInstance(IbatisCallSitePreviewLineMarkerProvider::class.java)
-
-        /** L2 缓存键（值挂在 `PsiMethod` 元素自身的 user data 上，静态键不会跨元素串值）。 */
-        private val CALLEE_STATEMENTS_KEY =
-            Key.create<CachedValue<List<IbatisCallSiteTargets.StmtRef>>>("Mpvs.ibatisCallSite.statements")
-
-        /**
-         * T1 项目级语句查询缓存（键 → 三态结果）。
-         *
-         * 挂在 `Project` 的 user data 上、依赖 `PsiModificationTracker.MODIFICATION_COUNT`：
-         * 任何 PSI 改动（Java 或 XML）都会整体丢弃——`Found` 里的 `XmlAttributeValue` 因此
-         * 不会比缓存活得更久。
-         */
-        private val LOOKUP_CACHE_KEY =
-            Key.create<CachedValue<MutableMap<String, IbatisXmlStatementTargets.Lookup>>>(
-                "Mpvs.ibatisCallSite.lookupCache",
-            )
-
-        /** 取（必要时建）项目级语句查询缓存。非线程安全场景由慢趟单线程使用，容器本身用并发 map 兜底。 */
-        private fun projectLookupCache(project: Project): MutableMap<String, IbatisXmlStatementTargets.Lookup> =
-            CachedValuesManager.getManager(project).getCachedValue(
-                project,
-                LOOKUP_CACHE_KEY,
-                CachedValueProvider {
-                    CachedValueProvider.Result.create(
-                        ConcurrentHashMap<String, IbatisXmlStatementTargets.Lookup>(),
-                        PsiModificationTracker.MODIFICATION_COUNT,
-                    )
-                },
-                false,
-            )
 
         /** G0 每工程一次缓存：`locationHash|rootModCount` → 工程内是否有 sqlMap 语句映射文件。 */
         private val projectGateCache: MutableMap<String, Boolean> = ConcurrentHashMap()
