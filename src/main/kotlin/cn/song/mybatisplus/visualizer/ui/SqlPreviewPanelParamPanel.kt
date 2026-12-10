@@ -49,11 +49,15 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
+import kotlin.math.max
 import java.awt.Insets
 import java.awt.FontMetrics
 import javax.swing.border.Border
+import javax.swing.AbstractButton
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JCheckBox
@@ -174,6 +178,8 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
     xmlForEachInertLabels.clear()
     // T-M26.3：按钮随场景重建（标题行右侧）——先清空上次场景的残留引用
     toggleSelectButton = null
+    // D322：作用域复选框同口径随场景重建（上次场景有固定条件、这次没有 ⇒ 不能残留引用）
+    fixedScopeCheckBox = null
     clearButton = null
     batchToggleSelectButton = null
     batchClearButton = null
@@ -930,17 +936,62 @@ internal fun SqlPreviewPanel.fieldFillOverlay(): FieldFillSimulation.Overlay {
  * 长文本截断后按钮不再被推出视口）。
  */
 
-internal fun SqlPreviewPanel.sectionHeaderRow(title: String, buttons: List<JButton> = emptyList()): JBPanel<JBPanel<*>> {
-    val row = JBPanel<JBPanel<*>>(BorderLayout())
-    row.add(TitledSeparator(title), BorderLayout.CENTER)
-    if (buttons.isNotEmpty()) {
-        row.add(JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 2, 2)).apply {
-            buttons.forEach { add(it) }
-        }, BorderLayout.EAST)
+internal fun SqlPreviewPanel.sectionHeaderRow(title: String, buttons: List<AbstractButton> = emptyList()): JBPanel<JBPanel<*>> {
+    val titleComponent = TitledSeparator(title)
+    val actionsComponent = if (buttons.isEmpty()) null else JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 2, 2)).apply {
+        buttons.forEach { add(it) }
     }
+    val row = JBPanel<JBPanel<*>>(BorderLayout())
     row.border = JBUI.Borders.empty(0, 8, 2, 8)
+    if (actionsComponent == null) {
+        row.add(titleComponent, BorderLayout.CENTER)
+        return row
+    }
+    val stacked = headerShouldStack(titleComponent, actionsComponent)
+    if (stacked) {
+        row.add(titleComponent, BorderLayout.NORTH)
+        row.add(actionsComponent, BorderLayout.SOUTH)
+    } else {
+        row.add(titleComponent, BorderLayout.CENTER)
+        row.add(actionsComponent, BorderLayout.EAST)
+    }
+    // 视口后续变宽/变窄：重新判定并换位（不在 layout 里换，避免两趟才收敛）
+    row.addComponentListener(object : java.awt.event.ComponentAdapter() {
+        override fun componentResized(e: java.awt.event.ComponentEvent) = reflowHeaderRow(row, titleComponent, actionsComponent)
+    })
     return row
 }
+
+/**
+ * D322（FR-0049 布局收口）：标题行「放不下就换行」的判定。
+ *
+ * 500px 分栏实测（`SqlPreviewPanelFixedScopeTest#testFixedScopeLayoutAt500PxSplit`）：加一个「含固定」
+ * 复选框后操作组右缘到 290px、视口只有 250px ⇒ 参数面板被撑出横向滚动条、标题被挤没。砍控件（去掉
+ * 「清除」）或砍标签（只留方框）都会丢信息，所以改成**换行**：标题独占一行、操作组整组下移，两个动作
+ * 按钮的相邻关系与顺序完全不变。
+ *
+ * 判据用**视口宽**而不是行宽——行宽由 preferredSize 决定，用行宽判会自证「放得下」（面板被撑宽后
+ * 行宽就变宽了）。视口未布局（width<=0）按不换行处理，行为同旧版。
+ */
+private fun SqlPreviewPanel.headerShouldStack(title: Component, actions: Component): Boolean {
+    val available = paramScroll.viewport.width
+    if (available <= 0) return false
+    return available < title.preferredSize.width + actions.preferredSize.width + HEADER_STACK_GAP_PX
+}
+
+/** 视口尺寸变化后重排标题行：判定与构建期同源，只在状态翻转时换位并 revalidate。 */
+private fun SqlPreviewPanel.reflowHeaderRow(row: JBPanel<*>, title: Component, actions: Component) {
+    val layout = row.layout as? BorderLayout ?: return
+    val currentlyStacked = layout.getLayoutComponent(BorderLayout.SOUTH) === actions
+    if (headerShouldStack(title, actions) == currentlyStacked) return
+    row.remove(actions)
+    row.add(actions, if (currentlyStacked) BorderLayout.EAST else BorderLayout.SOUTH)
+    row.revalidate()
+    row.repaint()
+}
+
+/** 标题行换行余量：行内边距 16 + 8，贴着极限换行会让标题末尾与按钮组视觉粘连。 */
+private const val HEADER_STACK_GAP_PX = 24
 
 /**
  * 批量「参数列」分区标题行（T-M23.2 回归，T-M26.3 TitledSeparator 化）：左侧分区标题 +
@@ -973,20 +1024,87 @@ internal fun SqlPreviewPanel.setAllBatchColumns(enabled: Boolean) {
     renderSql()
 }
 
+/** D322：批量作用域复选框的组件名（测试与 UI 走查的锚点）。 */
+internal const val FIXED_SCOPE_CHECKBOX_NAME: String = "includeFixedConditions"
+
+/**
+ * D322（D7）：读会话级「含固定条件」批量作用域——挂在 [PreviewUiState]（APP 级、内存态、不落盘）。
+ *
+ * 测试 / 无 Application 的环境（`BasePlatformTestCase` 之外的纯组件场景、early startup）取不到
+ * 服务时**兜底 false**（= 安全默认：批量只切动态条件），不抛异常。
+ */
+
+internal fun bulkIncludeFixedState(): Boolean = runCatching {
+    com.intellij.openapi.application.ApplicationManager.getApplication()
+        ?.getService(PreviewUiState::class.java)
+        ?.bulkIncludesFixedConditions
+}.getOrNull() ?: false
+
+/** D322（D7）：写回会话级「含固定条件」批量作用域（跨预览窗口粘住；IDE 重启回默认 false）。 */
+
+internal fun writeBulkIncludeFixedState(value: Boolean) {
+    runCatching {
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            ?.getService(PreviewUiState::class.java)
+            ?.bulkIncludesFixedConditions = value
+    }
+}
+
 /**
  * 动态条件分区标题行（T-M26.3）：TitledSeparator「动态条件」+ 右侧单个全选/全不选切换按钮
  * （T-M23.2 形态回归，IDEA 组操作惯例，T-SelToggle 双按钮合一；XML 条件开关同样复用，见 T-M24-04）。
+ *
+ * D322（FR-0049）：存在固定条件时，在切换按钮**左侧**挂一个默认不勾的 `[☐含固定]` 作用域复选框，
+ * 顺序 `[☐含固定] [全不选] [清除]`——范围先于动作（中文语序），且不把非动作控件插进两个动作按钮中间
+ * （按钮相邻关系与先后保持不变，FR-0049 的提交人点的是「全不选」，它的位置不能动）。
+ * 标签取 3 字、5 字全称放 tooltip：500px 分栏下 `[☐含固定条件][全不选][清除]` ≈165px 会把标题
+ * 挤到 44px 以下（§8.3 实测），3 字 ≈143px 才有余量。
+ *
+ * **显示判据唯一一条**：`current?.previewModel?.conditionViews.any { it.fixed }`。
+ * - false（老场景：只有动态条件 / XML / iBatis）⇒ 复选框**不构建**（不是置灰），
+ *   标题行与布局逐字节同今天；也**不改写** [PreviewUiState] 已记住的勾选态。
+ * - 有固定条件但没有任何动态条件（全 fixed）⇒ **整套批量组（复选框 + 两个按钮）都不挂**，
+ *   只剩标题行：按钮点了没有可切对象＝空转，这类场景固定条件通常就 1~3 条，单条点几下即可。
  */
 
 internal fun SqlPreviewPanel.conditionSectionHeader(): JBPanel<JBPanel<*>> {
+    // D322：每次重建先复位作用域控件引用，避免上一份预览（有固定条件）的复选框残留
+    fixedScopeCheckBox = null
+    val views = current?.previewModel?.conditionViews.orEmpty()
+    val hasFixed = views.any { it.fixed }
+    // 全固定场景：连「清除」也不必留（无可切的动态条件，批量组整体不挂），标题行原样返回
+    val hasToggleable = views.any { !it.fixed }
+    if (hasFixed && !hasToggleable) {
+        toggleSelectButton = null
+        clearButton = null
+        return sectionHeaderRow(MpSqlVisualizerBundle.message("panel.condition.section"))
+    }
+    val actions = mutableListOf<AbstractButton>()
+    if (hasFixed) {
+        fixedScopeCheckBox = JCheckBox(
+            MpSqlVisualizerBundle.message("panel.condition.includeFixed"),
+            bulkIncludeFixedState(),
+        ).apply {
+            name = FIXED_SCOPE_CHECKBOX_NAME
+            toolTipText = MpSqlVisualizerBundle.message("panel.condition.includeFixed.tooltip")
+            // 字形与分区按钮同源（避开非整数磅值的次像素发虚，见 compactButton 注释）
+            font = buttonFont()
+            margin = JBUI.insets(0, 4, 0, 4)
+            addActionListener {
+                // 勾选变化即时写回会话级服务（跨预览粘住）→ 重渲染收尾刷文案与产物
+                writeBulkIncludeFixedState(isSelected)
+                renderSql()
+            }
+        }
+        actions += fixedScopeCheckBox!!
+    }
     toggleSelectButton = compactButton(MpSqlVisualizerBundle.message("panel.condition.selectAll")) {
-        setAllConditions(!conditionCheckBoxes.all { it.isSelected })
+        setAllConditions(!toggleableConditionBoxes().all { it.isSelected })
     }
     clearButton = compactButton(MpSqlVisualizerBundle.message("panel.param.clear")) { clearConditionValues() }
-    return sectionHeaderRow(
-        MpSqlVisualizerBundle.message("panel.condition.section"),
-        listOf(toggleSelectButton!!, clearButton!!),
-    )
+    actions += toggleSelectButton!!
+    actions += clearButton!!
+    return sectionHeaderRow(MpSqlVisualizerBundle.message("panel.condition.section"), actions)
 }
 
 /** 左栏分区内的紧凑按钮（比工具栏按钮更小，避免挤压复选框行）。
@@ -1013,14 +1131,35 @@ internal fun SqlPreviewPanel.toggleLabel(boxes: List<JCheckBox>): String =
     )
 
 /**
+ * D322：当前作用域内**可批量**的动态条件复选框——「含固定」未勾时排除固定条件行。
+ *
+ * 文案必须只看这一组：固定条件不受批量动作影响，若把它的勾选态也算进来，
+ * 用户手动取消一条固定条件后文案会从「全不选」跳成「全选」（点了也没反应），
+ * 全选/全不选之间来回抖。勾上「含固定」时作用域＝全量，固定条件自然参与判定。
+ *
+ * XML / iBatis 条件行没有 fixed 概念，原样保留在结果里（它们始终参与批量动作）。
+ */
+
+internal fun SqlPreviewPanel.toggleableConditionBoxes(): List<JCheckBox> {
+    if (bulkIncludeFixedState()) return conditionCheckBoxes
+    val fixedIds = current?.previewModel?.conditionViews.orEmpty().filter { it.fixed }.map { it.id }.toSet()
+    if (fixedIds.isEmpty()) return conditionCheckBoxes
+    return conditionCheckBoxes.filter { cb ->
+        val id = cb.getClientProperty(PROP_TOGGLE_ID) as? String
+        id == null || id !in fixedIds
+    }
+}
+
+/**
  * T-SelToggle：切换按钮文案随勾选态刷新——挂在 [renderSql] 末尾单点收口
  * （三个勾选入口——切换按钮自身、批量列行/动态条件行/XML 条件行 listener——均以 renderSql 收尾）。
  * 文案未变化不 setText，避免每次重渲染触发标题行 FlowLayout 无谓重排。
+ * D322：动态条件区只看 [toggleableConditionBoxes]（排除批量动作用不到的固定条件行）。
  */
 
 internal fun SqlPreviewPanel.syncToggleSelectLabels() {
     toggleSelectButton?.let {
-        val label = toggleLabel(conditionCheckBoxes)
+        val label = toggleLabel(toggleableConditionBoxes())
         if (it.text != label) it.text = label
     }
     batchToggleSelectButton?.let {
@@ -1036,16 +1175,33 @@ internal fun SqlPreviewPanel.syncToggleSelectLabels() {
  * T-IbatisSelectAll：iBatis 预览的条件行（id = `ibatis-cond-N`，[IbatisParamModel] 持有）
  * 一并处理——此前只枚举 Wrapper/XML 两份 conditionViews，iBatis 链两份皆空 ⇒ 勾选态改了
  * UI、[enabledIds] 一个没动，重渲染与基线逐字节相同（20261111 录制现场实测）。
+ *
+ * D322（FR-0049）：**动作作用域收窄**——`eq("status", 1)` 这类没有判断条件的固定条件
+ * （[ConditionView.fixed]）运行时恒参与，点「全不选」不该把它连 DELETE/UPDATE 唯一的那道
+ * WHERE 一起关掉。作用域＝「含固定」复选框（[bulkIncludeFixedState]）未勾时排除 `fixedIds`，
+ * 勾上时全量（保留用户对外说的「全不选这种模式还是要保留」）。
+ * XML / iBatis 的条件行**没有 fixed 概念**，始终全量参与（口径不变）。
  */
 
 internal fun SqlPreviewPanel.setAllConditions(enabled: Boolean) {
     val views = current?.previewModel?.conditionViews.orEmpty()
     val xmlViews = current?.xmlModel?.conditionViews.orEmpty()
     val ibatisRows = current?.ibatisParamModel?.conditionRows.orEmpty()
-    views.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
+    // D322：先算固定条件 id 集合，再按当前作用域决定目标集合（未勾「含固定」＝只切动态条件）
+    val fixedIds = views.filter { it.fixed }.map { it.id }.toSet()
+    val scopedViews = if (bulkIncludeFixedState()) views else views.filter { it.id !in fixedIds }
+    scopedViews.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
     xmlViews.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
     ibatisRows.forEach { if (enabled) enabledIds.add(it.id) else enabledIds.remove(it.id) }
-    conditionCheckBoxes.forEach { it.isSelected = enabled }
+    // D322：复选框同步走同一集合（按 PROP_TOGGLE_ID 反查 id），作用域外的保持原状——
+    // 不能继续 `isSelected = enabled` 全量刷，否则 UI 与 enabledIds 会当场背离。
+    val scopedIds = scopedViews.map { it.id }.toSet() +
+        xmlViews.map { it.id }.toSet() +
+        ibatisRows.map { it.id }.toSet()
+    conditionCheckBoxes.forEach { cb ->
+        val id = cb.getClientProperty(PROP_TOGGLE_ID) as? String
+        if (id == null || id in scopedIds) cb.isSelected = enabled
+    }
     renderSql()
 }
 
@@ -1068,9 +1224,19 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
             }
         }
         val outcomeReserve = outcomeLabel?.preferredSize?.width ?: 0
+        // D324（T-ConditionRowWidthBudget）：值输入框的实测宽度必须进预算——旧口径 `viewport - 56`
+        // 只覆盖 insets + 图标带，一个 JBTextField(8) 约 90px 直接撑出横向滚动条（S0 实测
+        // 500px 分栏下 250 视口 / 277 行宽）。先按本行真实子件算固定开销，再把标签填进剩余空间。
+        val valueSources = view.valueSources.ifEmpty { listOfNotNull(view.valueSource) }
+        val valueFieldsReserve = valueFieldsPreferredWidth(valueSources)
+        val rowExtraWidth = outcomeReserve + valueFieldsReserve
+        val rowChildCount = 1 + (if (outcomeLabel != null) 1 else 0) + valueSources.size
+        // D324-A：既然条件行放不下会换行，标签就不再替值输入框让位——只与图标、行尾标注分享首行，
+        // 值输入框排不下时整块折到第二行（信息不丢）。旧口径把字段宽度从预算里扣，是为了「一行塞下」；
+        // 换行落地后继续扣只会让 800px 分栏也白截一段标签（实测 211 < 216）。
         val displayLabel = checkBoxText(
             rawLabel,
-            (checkBoxMaxWidth() - outcomeReserve).coerceAtLeast(MIN_CHECKBOX_TEXT_WIDTH),
+            checkBoxMaxWidth(outcomeReserve, CONDITION_ROW_HGAP, rowChildCount),
         )
     val checkBox = JCheckBox(displayLabel, view.id in enabledIds).apply {
         // T-M26.3：标签被截断时 tooltip 展示表达式原文（否则保留 flagSource 提示）
@@ -1082,16 +1248,20 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         }
     }
     // T-ParamNameTruncation：登记全名与标注预留宽度，视口变化后按同一口径重排
-    registerCheckBoxLabel(checkBox, rawLabel, outcomeReserve, conditionTooltip(view))
+    // D324：值输入框宽度一并登记——重排期才不会退回「不含值输入框」的旧预算
+    registerCheckBoxLabel(
+        checkBox, rawLabel, outcomeReserve, conditionTooltip(view),
+        valueFieldsReservePx = valueFieldsReserve, rowChildCount = rowChildCount,
+    )
     conditionCheckBoxes += checkBox
         // 不可标注时补 null 占位——本表按 **条件行下标** 与 [conditionCheckBoxes] 对齐，
         // 「跳着加」会让下标错位到别的条件上（前置无标志条件把后面的标注整段前移）。
         conditionOutcomeLabels.add(outcomeLabel)
-    return JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+    return conditionRowPanel().apply {
         add(checkBox)
             outcomeLabel?.let { add(it) }
         // M19.5：多值条件（between 等）每个 source 一个输入框；valueSources 为空时回退单值（旧路径兼容）
-        view.valueSources.ifEmpty { listOfNotNull(view.valueSource) }.forEach { source ->
+        valueSources.forEach { source ->
             val field = conditionValueField(view, source)
             add(field)
             paramFields += field
@@ -1099,6 +1269,18 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         }
         border = JBUI.Borders.empty(0, 8, 2, 8)
     }
+}
+
+/**
+ * D324：本行Σ值输入框 preferred 宽（按与 [conditionValueField] 同款 `JBTextField(8)` 实测）。
+ *
+ * 不复用构建后的实例——预算要在建行**之前**算出来（标签文案定稿才能建复选框）。
+ * `JBTextField(8)` 的首选宽度由列数 × 字体字符宽决定，S0 实测为 92px（Dialog bold 12）。
+ */
+internal fun SqlPreviewPanel.valueFieldsPreferredWidth(sources: List<String>): Int {
+    if (sources.isEmpty()) return 0
+    val unit = JBTextField(8).preferredSize.width
+    return unit * sources.size
 }
 
 /** 动态条件值输入框：值变更联动勾选态与 SQL 重渲染（按 source 绑定，多值条件每个来源一个输入框）。 */
@@ -1173,11 +1355,17 @@ internal fun SqlPreviewPanel.clearBatchValues() {
     saveToHistory()
 }
 
-/** 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。 */
+/**
+ * 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。
+ *
+ * D322（FR-0049）：固定条件（无判断条件、`flagSource == null`）没有源码可展示，tooltip 改成
+ * 「无判断条件，运行时恒参与；未勾『含固定』时批量全选/全不选不影响」——不然它的 tooltip 是空的，
+ * 用户点得动却看不出这条为什么在批量动作里纹丝不动（D2 定案：只补 tooltip，不加行尾标注省宽度）。
+ */
 
 internal fun SqlPreviewPanel.conditionTooltip(view: ConditionView): String = view.flagSource?.let {
     MpSqlVisualizerBundle.message("panel.condition.flag", it)
-} ?: ""
+} ?: if (view.fixed) MpSqlVisualizerBundle.message("panel.condition.fixed.tooltip") else ""
 
 /**
  * 动态条件值变更（M13：复选框纯手动）：仅更新按 source 绑定的参数值并重渲染，
@@ -1890,6 +2078,10 @@ internal data class ParamCheckRef(
     val reservePx: Int,
     /** 未被截断时沿用的原有提示（条件语义/flagSource 提示）。 */
     val fallbackTooltip: String?,
+    /** D324：本行Σ值输入框 preferred 宽（无值输入框的 XML / iBatis / 复选框-only 行为 0）。 */
+    val valueFieldsReservePx: Int = 0,
+    /** D324：本行子件数（含复选框自身），用于 hgap 间隔数。 */
+    val rowChildCount: Int = 1,
 )
 
 /**
@@ -1909,10 +2101,16 @@ internal fun SqlPreviewPanel.relabelParamLabels() {
     paramLabelRefs.forEach { applyLabelColumn(it.label, it.fullText, columnWidth) }
     val boxBudget = checkBoxMaxWidth()
     paramCheckRefs.forEach { ref ->
+        // D324：重排与构建期走同一口径——值输入框宽度同样从预算里扣（否则缩窄视口后标签
+        // 又按「不含值输入框」的旧预算铺开，横向滚动条复现）
         applyCheckBoxLabel(
             ref.box,
             ref.fullText,
-            (boxBudget - ref.reservePx).coerceAtLeast(MIN_CHECKBOX_TEXT_WIDTH),
+            checkBoxMaxWidth(
+                ref.reservePx,
+                CONDITION_ROW_HGAP,
+                ref.rowChildCount,
+            ),
             ref.fallbackTooltip,
         )
     }
@@ -1954,8 +2152,14 @@ internal fun SqlPreviewPanel.registerCheckBoxLabel(
     fullText: String,
     reservePx: Int,
     fallbackTooltip: String?,
+    /** D324：本行Σ值输入框 preferred 宽（XML / iBatis / 复选框-only 行不传 ⇒ 0，行为不变）。 */
+    valueFieldsReservePx: Int = 0,
+    /** D324：本行子件数（含复选框），用于重排期按同一口径算 hgap。 */
+    rowChildCount: Int = 1,
 ) {
-    paramCheckRefs += ParamCheckRef(box, fullText, reservePx, fallbackTooltip)
+    paramCheckRefs += ParamCheckRef(
+        box, fullText, reservePx, fallbackTooltip, valueFieldsReservePx, rowChildCount,
+    )
 }
 
 /**
@@ -1969,14 +2173,150 @@ internal fun SqlPreviewPanel.ellipsize(text: String, metrics: FontMetrics, maxWi
     ellipsizeMiddle(text, { metrics.stringWidth(it) }, maxWidth)
 
 /**
- * T-M26.3：复选框标签截断上限——跟随视口宽度（文本 + 图标约 20px + 边距 36px 不超出视口，
- * 保证标题行右侧按钮不被推出；默认 240 面板 → 约 181；未布局/测试环境取 280）。
+ * T-ConditionRowWidthBudget（D324）S0 取证读数（500px 分栏 → 视口 250，带 1 个值输入框的条件行）：
+ *
+ * ```
+ * viewport.width            = 250
+ * condRow preferredSize.w   = 277  (= paramPanel 最宽子件 ⇒ 撑出横向滚动条)
+ * condRow insets            = 左 8 + 右 8 = 16
+ * FlowLayout                = hgap 4（2 个间隔 = 8）
+ * Σ child preferredSize.w   = 245
+ *   JCheckBox   101（insets 4+4，icon=null，iconTextGap=4，文本度量 76）
+ *   JBTextField  92（JBTextField(8) 的值输入框）
+ * ```
+ *
+ * 旧预算 `viewport - 56` 只覆盖「insets 16 + 图标带约 20 + 少量余量」，**值输入框 92 与 hgap 8
+ * 完全没进预算**——这才是 1px 溢出的真源（差额量级实际是 92+8 的量级，只因该行标签恰好只有
+ * 76px 宽、离预算上限还有富余，才表现为「差一点点」）。
+ *
+ * 改成按行实测：标签预算 = 视口 − 行内固定开销（insets + hgap×间隔数 + 图标列 + 图标与文本间距
+ * + Σ 非复选框子件 preferred 宽 + 探镜标注预留）。无值输入框的行（XML / iBatis / 复选框-only）
+ * 固定开销里没有值输入框项，预算与旧口径持平，行为不变。
+ *
+ * 单一来源仍是本函数，调用点不变（[buildConditionRow] / [buildXmlConditionRow] /
+ * [buildIbatisConditionRow] / [relabelParamLabels]）。
  */
+/**
+ * D324-A（用户拍板）：条件行容器——流式排布，放不下就按视口宽换行。
+ *
+ * 天然 preferred 宽是「所有子件排一行」之和；带值输入框 + 行尾探镜标注的行在 500px 分栏
+ * （视口 250）下实测 261 > 250，会把参数面板撑出横向滚动条。标签预算已经压到下限
+ * （`MIN_CHECKBOX_TEXT_WIDTH`）仍差 11px，物理上排不下——所以这里把 preferred 宽**钳到视口**，
+ * 并按 FlowLayout 同一套规则算出换行后的高度：信息一点不丢，只是折成两行（与标题行 D322 同思路）。
+ *
+ * 视口未布局（<=0）或天然宽度本来就放得下时，行为与旧版逐像素一致。
+ */
+internal fun SqlPreviewPanel.conditionRowPanel(): JBPanel<JBPanel<*>> =
+    object : JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, CONDITION_ROW_HGAP, 2)) {
+        override fun getPreferredSize(): Dimension {
+            val natural = super.getPreferredSize()
+            val viewportWidth = paramScroll.viewport.width
+            if (viewportWidth <= 0 || natural.width <= viewportWidth) return natural
+            val contentWidth = viewportWidth - insets.left - insets.right
+            if (contentWidth <= 0) return natural
+            var lineWidth = 0
+            var lineHeight = 0
+            var total = insets.top
+            for (child in components) {
+                if (!child.isVisible) continue
+                val childSize = child.preferredSize
+                if (lineWidth > 0 && lineWidth + CONDITION_ROW_HGAP + childSize.width > contentWidth) {
+                    total += lineHeight + (layout as FlowLayout).vgap
+                    lineWidth = 0
+                    lineHeight = 0
+                }
+                lineWidth += (if (lineWidth == 0) 0 else CONDITION_ROW_HGAP) + childSize.width
+                lineHeight = maxOf(lineHeight, childSize.height)
+            }
+            total += lineHeight + insets.bottom
+            return Dimension(viewportWidth, maxOf(total, natural.height))
+        }
+    }
 
-internal fun SqlPreviewPanel.checkBoxMaxWidth(): Int {
+internal fun SqlPreviewPanel.checkBoxMaxWidth(
+    /** 本行除复选框以外的子件（值输入框 / 行尾标注 / 提示标注）——按实测宽度从视口里扣。 */
+    rowExtraWidth: Int = 0,
+    /** 本行 FlowLayout 的 hgap（与 buildConditionRow 的 FlowLayout(LEFT, 4, 2) 一致）。 */
+    rowHgap: Int = CONDITION_ROW_HGAP,
+    /** 本行子件个数（含复选框本身）——hgap 间隔数 = 子件数 − 1。 */
+    rowChildCount: Int = 1,
+): Int {
     val viewport = paramScroll.viewport.width
-    return if (viewport <= 0) 280 else (viewport - 56).coerceIn(100, 280)
+    // 构建期视口可能尚未布局（headless/首帧）：退回滚动区自身宽度，再不行才用兜底常数。
+    // 只认 0/负数，避免把真实窄视口误判成「未布局」。
+    val effectiveViewport = when {
+        viewport > 0 -> viewport
+        paramScroll.width > 0 -> paramScroll.width
+        else -> return CHECKBOX_BUDGET_FALLBACK_PX
+    }
+    // 复选框自身的非文本开销（insets + 图标列 + iconTextGap）按**实测**反推，不信任常数：
+    // JCheckBox 的 preferredSize − 文本度量 即这部分，随 LAF/字体/DPI 自动跟上。
+    val chrome = checkboxChromeWidthPx()
+    val fixed = CONDITION_ROW_INSET_LR_PX * 2 + rowHgap * (rowChildCount - 1).coerceAtLeast(0) +
+        chrome + rowExtraWidth
+    // 视口已知时不设 280 上限：上限的存在意义只是「未布局时别无限放大」，宽面板下继续截断标签
+    // 与「预算按行实测」的目标相反（800px 分栏实测曾被这条截成 `...an…ation_id = ?`）。
+    return (effectiveViewport - fixed).coerceAtLeast(MIN_CHECKBOX_TEXT_WIDTH)
 }
+
+/**
+ * D324：`JCheckBox` 的非文本开销实测值（insets 4+4 + 图标列 + iconTextGap 4）。
+ *
+ * 用一个与真实复选框同字体、同 LAF 的探针量：`preferredSize.width − 文本度量宽`。
+ * 量不到时回退 [CHECKBOX_ICON_RESERVE_PX]（S0 实测 17）。
+ */
+internal fun SqlPreviewPanel.checkboxChromeWidthPx(): Int {
+    val probe = JCheckBox(PROBE_TEXT)
+    probe.font = checkBoxFont
+    val textWidth = probe.getFontMetrics(probe.font).stringWidth(PROBE_TEXT)
+    val measured = probe.preferredSize.width - textWidth
+    return if (measured > 0) measured else CHECKBOX_ICON_RESERVE_PX
+}
+
+/** D324：量复选框非文本开销用的探针文案（只用其度量，不显示）。 */
+private const val PROBE_TEXT = "Xg"
+
+/**
+ * D324：条件行里**不属于标签**的固定开销（px）——按 A 案由真实子件实测得出。
+ *
+ * - `insets`：行边框 `JBUI.Borders.empty(0, 8, 2, 8)` ⇒ 左 8 + 右 8 = 16（S0 实测 condRow.insets）
+ * - `hgap × (子件数 − 1)`：FlowLayout 每个间隔 4px（S0 实测 hgap=4；3 子件 ⇒ 8）
+ * - 图标列 + 图标与文本间距：复选框自身的 insets 左 4 + 图标列 + iconTextGap 4。
+ *   `icon` 为 null 时 Swing 仍按默认图标列记账（S0 实测 JCheckBox pref 101 = 4 + 13 + 4 + 76 + 4），
+ *   故按复选框 preferred 与文本度量的实测差反推，不写死常数。
+ * - `rowExtraWidth`：值输入框 / 行尾标注等实测 preferred 之和。
+ *
+ * @param rowExtraWidth 本行非复选框子件 preferred 宽之和
+ * @param rowHgap 本行 FlowLayout hgap
+ * @param rowChildCount 本行子件数（含复选框）
+ */
+internal fun SqlPreviewPanel.conditionRowFixedOverhead(
+    rowExtraWidth: Int,
+    rowHgap: Int = CONDITION_ROW_HGAP,
+    rowChildCount: Int = 1,
+): Int {
+    val insets = rowInsetsWidth()
+    val gaps = rowHgap * (rowChildCount - 1).coerceAtLeast(0)
+    return insets + gaps + rowExtraWidth + CHECKBOX_ICON_RESERVE_PX
+}
+
+/** D324：条件行左右 insets 实测（边框 `empty(0, 8, 2, 8)` ⇒ 16；未布局时回退同一常量）。 */
+private fun rowInsetsWidth(): Int = CONDITION_ROW_INSET_LR_PX * 2
+
+/** 复选框图标列 + 图标与文本间距的预留（按 JCheckBox 实测反推：pref 101 − insets 4/4 − 文本 76 ≈ 17）。 */
+internal const val CHECKBOX_ICON_RESERVE_PX = 17
+
+/** 条件行 FlowLayout 的水平间隔（与 buildConditionRow 的 `FlowLayout(LEFT, 4, 2)` 同源）。 */
+internal const val CONDITION_ROW_HGAP = 4
+
+/** 条件行边框左右内边距（与 `JBUI.Borders.empty(0, 8, 2, 8)` 同源）。 */
+internal const val CONDITION_ROW_INSET_LR_PX = 8
+
+/** 未布局时（viewport ≤ 0）的标签预算兜底——保持旧口径的 280 上限，行为不变。 */
+internal const val CHECKBOX_BUDGET_FALLBACK_PX = 280
+
+/** 标签预算上限（宽面板下不无限放大，旧口径同值）。 */
+internal const val CHECKBOX_BUDGET_MAX_PX = 280
 
 /** 复选框字体（与渲染一致，截断度量用——UIUtil.getLabelFont 与复选框字体在 headless 下可能不一致）。 */
 

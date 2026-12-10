@@ -595,6 +595,10 @@ class SqlPreviewService(internal val project: Project) {
             // R12 T-PaginationSim：分页 COUNT 包裹预览（D1=A 预览附第二条语句；D2=A 基础包裹形态；
             // D3=A searchCount=false 跳过；count/exists 消费不产 COUNT——复用 T-M29-02/03 分页消费口径）
             val countSql = paginationCountSql(located.chain, pagedStatement, dialect)
+            // T-MapperAnnotationWrapperTemplate（D323 T2-3）：点击时**一次**判定注解模版（就地扫方法体，
+            // 不用 ReferencesSearch——dumb 模式会卡），结果随模型进面板；面板每帧只做「生成片段 + 套模版」。
+            // 未命中（含判定层桩返回 null）→ annotationTemplate=null，产物逐字节等于接线前。
+            val annotationTemplate = resolveAnnotationTemplate(anchor, wrapperVariableName(anchor))
             val result = buildPreviewResult(
                 located.chain.wrapperType, table, pagedStatement, countSql,
                 historyFingerprintSeed = historyFingerprintSeed,
@@ -604,6 +608,8 @@ class SqlPreviewService(internal val project: Project) {
                 // UPDATE/DELETE」在面板上可见（来自哪条语句的哪个消费方法），不再让用户猜。
                 decidingConsumption = located.chain.decidingConsumption,
                 otherConsumptions = located.chain.allConsumptions.filterNot { it == located.chain.decidingConsumption },
+                annotationTemplate = annotationTemplate,
+                annotationParamNames = annotationTemplate?.let { templateParamNames(annotationTemplate) }.orEmpty(),
             )
             recordHistory(result, anchor)
             // T-PreviewStmtTypeScope D-3：同一 wrapper 上出现多种消费写法时，不替用户拍板——把可切换的

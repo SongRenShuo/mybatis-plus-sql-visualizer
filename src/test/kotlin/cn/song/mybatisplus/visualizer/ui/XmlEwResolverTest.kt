@@ -81,6 +81,36 @@ class XmlEwResolverTest : BasePlatformTestCase() {
         assertEquals("SELECT * FROM t_user WHERE (id = 1 AND name = 'x')", result.sql.replace(Regex("\\s+"), " ").trim())
     }
 
+    /**
+     * 需求池补充（2026-12-10）`@Param(LocalConstants.WRAPPER)`：XML 链的形参名同样要常量求值。
+     *
+     * 旧实现取 `findAttributeValue(null).text.trim('"')`，得到 `"Constants.WRAPPER"`，
+     * 与占位变量 `ew` 永远对不上 ⇒ XML 侧 ew 片段解析不到 wrapper。
+     */
+    fun testWrapperParamNameResolvesConstantsReference() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+            import org.apache.ibatis.annotations.Param;
+
+            class LocalConstants { public static final String WRAPPER = "ew"; }
+
+            interface DemoMapper {
+                Object query(@Param(LocalConstants.WRAPPER) QueryWrapper<Object> qw);
+            }
+            """.trimIndent(),
+        )
+        val param = com.intellij.psi.util.PsiTreeUtil
+            .collectElementsOfType(myFixture.file, com.intellij.psi.PsiParameter::class.java)
+            .first()
+        assertEquals(
+            "@Param(LocalConstants.WRAPPER) 应求值成 ew",
+            "ew",
+            cn.song.mybatisplus.visualizer.ui.XmlEwResolver.wrapperParamName(param),
+        )
+    }
+
     fun testEwNoCallDegradesWithWarning() {
         // 接口存在但无调用处 → 降级提示（占位保持空）
         myFixture.addFileToProject(

@@ -290,6 +290,10 @@ class SqlPreviewPanel(
     // T-SelToggle：全选/全不选合并为单个状态切换按钮——全勾时文案「全不选」点击清空，
     // 其余态文案「全选」点击填满；文案随勾选态翻转（renderSql 末尾单点同步）。
     internal var toggleSelectButton: JButton? = null
+    // D322（FR-0049）：动态条件分区标题行左侧的「含固定」批量作用域复选框——只在存在固定条件
+    // 且有可切动态条件时才构建（null＝本预览没有这个控件；全 fixed 时整套批量组不挂）。
+    // 勾选态不存这里（存 PreviewUiState，跨预览共享），控件只是该会话态的显式入口。
+    internal var fixedScopeCheckBox: JCheckBox? = null
     internal var clearButton: JButton? = null        // 动态条件分区清除按钮
     internal var batchClearButton: JButton? = null    // 批量参数列分区清除按钮
     // T-M23.2：批量「参数列」区全选/全不选切换按钮（T-SelToggle 合并单按钮）
@@ -1473,6 +1477,20 @@ class SqlPreviewPanel(
     internal fun batchToggleSelectButtonForTest(): JButton? = batchToggleSelectButton
     internal fun enabledIdsForTest(): Set<String> = enabledIds.toSet()
     internal fun toggleSelectButtonForTest(): JButton? = toggleSelectButton
+    /**
+     * D322 测试缝：「含固定」批量作用域复选框（存在固定条件且有可切动态条件时才构建；
+     * 老场景 / 全 fixed 场景返回 null —— 这两条正是 T1-B / T1-E 的断言面）。
+     */
+    internal fun fixedScopeCheckBoxForTest(): JCheckBox? = fixedScopeCheckBox
+    /** D322 测试缝：当前动态条件行数（= 渲染出的复选框条数）。 */
+    internal fun conditionCheckBoxCountForTest(): Int = conditionCheckBoxes.size
+    /** D322 测试缝：动态条件分区标题行（断言「全 fixed 时只剩标题行」）。 */
+    internal fun conditionSectionHeaderForTest(): JBPanel<JBPanel<*>>? =
+        paramPanel.components.filterIsInstance<JBPanel<*>>().firstOrNull { row ->
+            row.components.any {
+                it is TitledSeparator && it.text == MpSqlVisualizerBundle.message("panel.condition.section")
+            }
+        } as? JBPanel<JBPanel<*>>
     internal fun clearButtonForTest(): JButton? = clearButton
     internal fun batchClearButtonForTest(): JButton? = batchClearButton
 

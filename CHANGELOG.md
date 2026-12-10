@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### Added
+- **「全不选」不再动固定条件（FR-0049 / D322，`94beaa732`）**：没有判断条件的 `eq("status", 1)` 恒参与；标题行新增「含固定」作用域复选框（默认不勾、跨预览记忆），窄面板自动换到第二行。
+- **Mapper 注解 SQL 当模版预览（FR-0050 / D323，`446aefd51`）**：`@Select/@Update` 等注解里的 `${ew.customSqlSegment}` 由调用处 wrapper 片段填充，列清单以注解为准。
+- **`@Param` 支持常量引用形态（D325，`ee17e1084`）**：`@Param(Constants.WRAPPER)` 与 `@Param("ew")` 等价，判定层与 XML 链统一按常量求值取形参名。
 
 - **HQL 定义处方法名行补预览图标（T-HqlPassthroughPreview 券1，`cfc0b451f`）**：方法内拼好 HQL 后经 helper 外传时，方法名行出图标；同方法体内已有 DAO 调用则让位，防同语句双图标。
 - **HQL 经泛型 helper 透传的调用行有预览图标（券2，`160eddbd6`）**：被调方法有源码且 HQL 形参直通 DAO 时亮图标；开关复用设置项 `callSiteSqlPreviewEnabled`（设置页「调用处也显示预览图标（上一层）」，默认关）。

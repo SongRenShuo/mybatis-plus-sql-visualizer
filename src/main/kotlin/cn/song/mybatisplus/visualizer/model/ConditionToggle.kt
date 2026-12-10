@@ -13,6 +13,12 @@ package cn.song.mybatisplus.visualizer.model
  * @param valueSource    关联的未解析参数来源（该条件有值输入框时非 null，用于按 source 绑定）；
  *                       多值条件（between 等）取第一个来源，完整列表见 [valueSources]
  * @param valueSources   关联的未解析参数来源全集（M19.5：between 双值 → 两个输入框，每个 source 一个）
+ * @param fixed          固定条件标志（D322 / FR-0049）：**无判断条件**（`flagSource == null`，如
+ *                       `qw.eq("status", 1)`），运行时恒参与、批量全选/全不选不影响。
+ *                       用显式字段而不是拿 `flagSource == null` 隐式推断——语义若押在可空字段上，
+ *                       将来谁给 flagSource 补默认值就会静默改掉批量行为。
+ *                       默认表达式引用前面的参数，解析层唯一构造点 `QueryWrapperParser.bindToggle`
+ *                       自动带出正确值；`EasyQueryConverter.toggleOf` 的 flagSource 恒非空 ⇒ `fixed = false`。
  */
 data class ConditionToggle(
     val id: String,
@@ -21,4 +27,5 @@ data class ConditionToggle(
     val label: String,
     val valueSource: String? = null,
     val valueSources: List<String> = emptyList(),
+    val fixed: Boolean = flagSource == null,
 )
