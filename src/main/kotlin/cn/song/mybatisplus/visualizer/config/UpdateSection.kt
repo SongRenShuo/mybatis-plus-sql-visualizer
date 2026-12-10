@@ -292,6 +292,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         isOpaque = false
         border = null
         isVisible = false
+        // 披露文案不是正文：走平台「上下文帮助」灰（T-UiHintGray，2026-12-10 用户真机反馈），
+        // 与 McpConfigurable / PluginSettingsPanelSections 的既有灰字口径一致
+        foreground = UIUtil.getContextHelpForeground()
     }
 
     /**
@@ -644,6 +647,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             ScanResult.Disabled -> {
                 localDirStatusLabel.text = MpSqlVisualizerBundle.message("settings.update.local.disabled")
                 localDirStatusLabel.toolTipText = null
+                // 「未设置（此项关闭）」是说明而非读数：同样走上下文帮助灰（T-UiHintGray）
+                localDirStatusLabel.foreground = UIUtil.getContextHelpForeground()
                 return
             }
             is ScanResult.DirInvalid -> status = describeLocalDirCheck(result.check)
@@ -659,6 +664,9 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         }
         localDirStatusLabel.text = status
         localDirStatusLabel.toolTipText = buildLocalStatusTooltip(result)
+        // 扫描读数（「已找到 N 个安装包」等）是正文，回到常规前景色——避免从 Disabled 态
+        // 切过来时残留灰（T-UiHintGray）
+        localDirStatusLabel.foreground = UIUtil.getLabelForeground()
     }
 
     /** 状态行 tooltip：跳过明细 + 截断提示（计划 §3.3 规则 2「不静默吞」）。 */
