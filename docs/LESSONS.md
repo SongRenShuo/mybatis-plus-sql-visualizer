@@ -2229,3 +2229,27 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：在 provider 里另写一份「字面量 + `+` 拼接」的提取逻辑——本仓已有两套提取逻辑分叉的先例（T-EmbeddedColPrefix，`extractArgumentText` 的 KDoc 记着这笔），分叉后两处对 `StringBuilder` 承载、方法返回值、常量字段的处理必然不同步，同一条 HQL 在两个入口给出不同结果。
 
 **Seen 1× (2026-12-09)**——与 L122（同一段纯逻辑复制多份＝没修）互补：L122 讲「别复制」，本条讲「哪些地方**必须**有显式通道」；可迁移的判别动作：任何「字符串 SQL 认领/预览」类判据改动，先问「这条 SQL 的求值链跨不跨方法边界」，跨就必须同时给定义处与调用行两个锚点，并让两者共用同一提取出口。
+
+### L162 `PsiConstantEvaluationHelper.computeConstantExpression` 对**限定引用**（`Constants.WRAPPER`）返回 null —— 常量求值要先 resolve 到 `PsiField`
+
+**执行者**：任何在注解/表达式里求 `@Param(Constants.X)`、`@TableName(Const.TABLE)` 这类常量引用的代码
+
+**规则**：平台求值器对字面量、拼接、同文件常量变量都能算，但**限定引用**（`类名.字段`）会直接返回 null，
+即便 `reference.resolve()` 能正常拿到 `PsiField`、其 initializer 就是 `"ew"`。正确姿势是两步：
+
+```kotlin
+val field = (expr as? PsiReferenceExpression)?.resolve() as? PsiField
+val value = field?.initializer?.let { helper.computeConstantExpression(it) }
+    ?: helper.computeConstantExpression(expr)   // 兜底：字面量/拼接
+```
+
+判据：**求值返回 null 时先打点看 `resolve()` 拿没拿到 `PsiField`**——拿到了就不是「引用不可解析」，是「求值器不认限定形态」。
+
+**证据**：2026-12-10 D325（`@Param(Constants.WRAPPER)`）。两条链改走常量求值后仍红，S0 打点显示
+`valueClass=PsiReferenceExpressionImpl`、`resolve=PsiFieldImpl`、`computed=null`；改为对 initializer 求值后两条用例立刻绿。
+
+**正例**：先 resolve 到声明再求值；把「求值失败」与「解析失败」分别打点，别混成一个 null。
+
+**反例**：① 看到 null 就认定「常量类不在 classpath」；② 退回按 `text` 做字符串匹配猜变量名（`Constants.WRAPPER` 的常量值不一定等于字段名）。
+
+**Seen 1×（2026-12-10）**——与 L159 同族（都是「工具没报错，但结果不是你以为的那个」）。
