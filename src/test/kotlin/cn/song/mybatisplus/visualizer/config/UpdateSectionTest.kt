@@ -695,6 +695,48 @@ class UpdateSectionTest : BasePlatformTestCase() {
         assertTrue("不支持时修复按钮仍在（用户可重试/升级 IDE）", section.fixSourceButton.isVisible)
     }
 
+    /**
+     * T-SourceProbe262 T3：文案拆两档——「平台确实没能力」才说「不支持登记」，
+     * 「服务在但我们对不上方法形态」说「来源探测失败（详见 idea.log）」并保留「修复来源」可重试。
+     *
+     * 反向验证读数：把 `renderUpdateSource` 的 `probeFailed` 分支去掉（并入 unsupported）→
+     * 本用例**恰 1 条**转红；还原后复绿。
+     */
+    fun testSourceRowDistinguishesProbeFailureFromUnsupported() {
+        section.currentSourceHost = { null }
+        section.renderUpdateSource(PluginUpdateSourceSync.Outcome.ProbeFailed("createRepository 缺失"))
+        assertTrue(
+            "探测失败必须给新文案（实得：${section.sourceLabel.text}）",
+            section.sourceLabel.text.contains(MpSqlVisualizerBundle.message("settings.update.source.probeFailed")),
+        )
+        assertFalse(
+            "探测失败**不许**说成「当前 IDE 版本不支持登记」（旧行为正是本单的故障）",
+            section.sourceLabel.text.contains(MpSqlVisualizerBundle.message("settings.update.source.unsupported")),
+        )
+        assertEquals(
+            "探测失败的工具提示要指向 idea.log",
+            MpSqlVisualizerBundle.message("settings.update.source.probeFailed.tip"),
+            section.sourceLabel.toolTipText,
+        )
+        assertTrue("探测失败可重试：修复按钮必须还在", section.fixSourceButton.isVisible)
+        assertTrue(section.fixSourceButton.isEnabled)
+    }
+
+    /** 能力开关关闭（`isFunctionalitySupported() == false`）：与「服务类缺失」同档文案。 */
+    fun testSourceRowTreatsUnsupportedAsPlatformLimitation() {
+        section.currentSourceHost = { null }
+        section.renderUpdateSource(PluginUpdateSourceSync.Outcome.Unsupported)
+        assertTrue(
+            "平台明说不支持时保持原文案（实得：${section.sourceLabel.text}）",
+            section.sourceLabel.text.contains(MpSqlVisualizerBundle.message("settings.update.source.unsupported")),
+        )
+        assertEquals(
+            MpSqlVisualizerBundle.message("settings.update.source.unsupported.tip"),
+            section.sourceLabel.toolTipText,
+        )
+        assertTrue("仍给重试入口（升级 IDE 后再点）", section.fixSourceButton.isVisible)
+    }
+
     fun testSourceRowSurvivesUpdateTexts() {
         // P-3 钉子同源：rebuild 只重建文本，来源行按最近读数重渲染，且不重打平台服务。
         // 口径用「点前点后文本一致」而不是硬编码三态文案：显示口径由 testSourceRowThreeStates 独占，

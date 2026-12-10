@@ -124,6 +124,10 @@ object UpdateSourceMigration {
                         Result.Skipped("write failed — ${outcome.reason}")
                     PluginUpdateSourceSync.Outcome.Unavailable ->
                         Result.Skipped("update source service unavailable")
+                    PluginUpdateSourceSync.Outcome.Unsupported ->
+                        Result.Skipped("update source functionality not supported by this IDE build")
+                    is PluginUpdateSourceSync.Outcome.ProbeFailed ->
+                        Result.Skipped("update source probe failed — ${outcome.reason}")
                 }
             }
         }
