@@ -2253,3 +2253,20 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 看到 null 就认定「常量类不在 classpath」；② 退回按 `text` 做字符串匹配猜变量名（`Constants.WRAPPER` 的常量值不一定等于字段名）。
 
 **Seen 1×（2026-12-10）**——与 L159 同族（都是「工具没报错，但结果不是你以为的那个」）。
+
+### L163 反射调用平台 API：「能力存在」与「某个版本恰好有的工厂方法名」必须分开判，否则会把「我认不出」说成「平台不支持」
+
+**执行者**：仅记性（待补）——机器可做的形态：反射探测类都要有一份「只有新形态 / 只有旧形态 / 两者皆无 / 能力开关为假」的四形态替身用例；缺哪一形态，对应探针必须红。
+
+**规则**：**「反射探测平台能力时，判『有没有这个能力』只能看服务类/读写方法在不在；『怎么造对象』是第二个独立维度，任何单个版本才有的工厂方法名都不许当能力的必要条件。」** 判据顺序固定：服务类在不在 → `isFunctionalitySupported()` 是否为真 → 读写方法齐不齐 → 工厂形态（旧 `create*` / 新门面）→ 都没有才判「平台无此能力」。附则两条：① 失败必须能说出「卡在第几步」，别用 `runCatching{}.getOrNull()` 把原因吞成 null；② 面向用户的文案里出现「当前 IDE 版本不支持 X」之前，先去平台 jar 里把 X 的方法表打出来——这句话把锅甩给平台，一旦甩错，bug 会静默潜伏一整个大版本。
+
+**证据**（T-SourceProbe262，2026-12-10）：
+- 真 jar 七版对照（JetBrains maven `com.jetbrains.intellij.platform:ide-impl`，逐版解析 class 方法表 + 全 jar 扫类名）：243 / 251 / 252 / 253 / 261 **整条 `PluginUpdateSource` 能力都不存在**（0 命中）；**2026.2 全线**（262.8665.258 / 262.9437.185 / 262.10315.125 / 262.10968.63 / 262.11879.100 / 262.13037.15）有服务但 `createMarketplacePluginUpdateSourceId` / `createCustomRepositoryPluginUpdateSourceId` **全部 0 命中**，只有门面 `PluginUpdateSourceServiceImplKt.createRepository(String)`；2026.3（263.7307.200）两种都有。
+- 用户真机截图（IDEA 2026.2.4 + 插件 2026.12.10）：关于页「更新来源：未登记 · **当前 IDE 版本不支持登记**」；真机日志同形：`plugin update source service unavailable — skip update source bookkeeping`（info 级、无 detail），连带安装收尾写来源 / 存量迁移 / 「修复来源」/「改用市场更新」四条全静默失效。
+- 修复后真机日志（2026.2.4 `262.11879.100`，2026-12-10 14:44:58）：`plugin update source set: https://plugins.jetbrains.com/pluginManager (previous=https://gitee.com/songrenshuo/…/update/plugins.xml)` + `update source migration: legacy self-installer source — … (Applied(…))` ⇒ 新形态在真机端到端走通。
+- 文档：调研报告 [`调研报告/20261210-1330-IntelliJ平台插件更新来源能力-版本矩阵-调研报告.md`](调研报告/20261210-1330-IntelliJ平台插件更新来源能力-版本矩阵-调研报告.md)；立项册 [`开发计划/20261210-1315-T-SourceProbe262-…-开发计划.md`](开发计划/20261210-1315-T-SourceProbe262-平台更新来源API在2026.2补丁线缺失致来源记账全链失效-开发计划.md)（§九实施记录）。
+
+**正例**：`ReflectiveSourceApi.Probe` 密封态把「能力」与「形态」拆成两步；先问 `isFunctionalitySupported()`，再按形态挑工厂；新形态**按形参类型**挑重载（`parameterTypes[0].isAssignableFrom(String::class.java)`），不靠「名字 + 参数个数」。
+**反例**：① 原 `create()` 把两个 `create*` 当硬门，缺一个就 `return null` ⇒ 判「平台无能力」；② 守卫替身只按**一种**形态手写（我们的 `FakeModernSourceFacade` 起初只有 `createRepository(String)` 一个重载，而真门面有 `(String)` 与 `(PluginUiModel)` 两个 arity=1 重载，`Class.getMethods()` 顺序无保证）⇒ 用例恒绿、真机有概率绑错重载抛 `argument type mismatch`。**替身必须与真类同构，重载形态也算同构的一部分。**
+
+**Seen 1×（2026-12-10）**——可迁移的判别动作：任何「反射探测 + 降级文案」的组合改动，先问两句——「这个判据是能力还是形态？」「我拿的那份 jar 里，这类名到底有几个重载？」。同族参考 L122（纯逻辑复制多份＝没修）、L159（工具没报错但结果不是你以为的）。
