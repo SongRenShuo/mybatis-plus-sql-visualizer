@@ -36,6 +36,9 @@ object GutterGroups {
         // T-Ibatis2Gap 券 B：iBatis <sqlMap> 双向跳转（预览图标同组先例拍板 D-8，语义同源）
         "IbatisXmlToJavaLineMarkerProvider" to "mapperXml",
         "IbatisJavaToXmlLineMarkerProvider" to "mapperXml",
+        // T-CallSitePreview T1（车道 A）：调用处（上一层）预览图标——与上面两条同族同组（都是
+        // 「iBatis 语句」），不新增组（计划 §5.6、§九 D4：单总开关 + 归 mapperXml，不再加组）
+        "IbatisCallSitePreviewLineMarkerProvider" to "mapperXml",
         "AnnotationSqlGutterLineMarkerProvider" to "annotation",
         "NamedQueryGutterLineMarkerProvider" to "annotation",
         "JpaGutterLineMarkerProvider" to "jpaHql",

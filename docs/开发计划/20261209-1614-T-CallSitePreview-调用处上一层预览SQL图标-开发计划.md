@@ -4,6 +4,8 @@
 > 一句话需求：**iBatis 形态的代码里，SQL 图标现在只出现在 `baseDao.queryForObject("语句id", …)` 那一行（entity 内部第 12 行），希望直接在调用方那一行（第 4 行 `entity.qryOpGuideModelByName(...)`）就能点开预览**；且**不做默认**，走新增设置项；「在上一层也多个预览图标」。
 >
 > 结论：技术可行，**关键不是识别实体类**（用户已明确指出无注解、按命名不可靠），而是把判据换成行为级——「被调方法体内是否存在可解析的 iBatis 语句入口调用」。成本可控的前提是三道门 + 三层缓存 + 默认关闭（见 §五、§六）。
+>
+> **实施状态（2026-12-09，集成分支 `lane/callsite-preview-integration`，未合 master）**：T1 骨架注册 / T2 判据层 / T3 三态缓存 / T4 图标与点击 / T5 设置项 / T6 守卫扩面 / T7 用例矩阵（A1–A6、N1–N8）均已落。读数回填见 §7.3：P1 同机对照达标，P2/P3 实测**超标**（738ms / 52ms，如实记），P4 预算放弃 + 每方法一条 debug 日志已补（收口轮），**P5 密度门为收口轮新增**（`sqlvis.gutter.callSiteMaxCandidates`，默认 400，超限整趟放弃）；**真机验收已完成（2026-12-09 23:50，见 [验收记录](../验收文档/20261209-T-CallSitePreview-调用处预览图标-真机验收记录.md)）**：默认关无图标 / 开启后调用行出图标 / tooltip 点名语句 id / 点击预览出 `SELECT … FROM bs_OpGuideModel_bict WHERE MODEL_NAME = ?` / 关闭后消失，日志 0 SEVERE、0 慢插件告警。**仍未验**：2000 行大文件的真机耗时（单测读数代替）、MyBatis/JPA 调用点（D3 定案不做）。
 
 ---
 
@@ -361,10 +363,22 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
 
 | 编号 | 场景 | 预算 | 实测 | 结论 |
 |---|---|---|---|---|
-| P1 | 非 iBatis 工程开关前后慢趟 | 差 < 1ms | 待填 | 待填 |
-| P2 | 2000 行 / 800 调用点首趟 | ≤ 30ms | 待填 | 待填 |
-| P3 | 同文件稳态第二趟 | ≤ 5ms | 待填 | 待填 |
-| P4 | callee 体 > 2000 元素 | 放弃 + 一次 debug 日志 | 待填 | 待填 |
+| P1 | 非 iBatis 工程开关前后慢趟 | 差 < 1ms | on=62µs / off=72µs，diff=−9µs（同机同进程，预热后两趟对照） | **达标**（差值 < 1ms；G0 早退，开关不改变慢趟成本） |
+| P2 | 2000 行 / 800 调用点首趟 | ≤ 30ms | **738ms**（800 调用点、冷缓存首趟，markers=800/800） | **超标**（≈24.6×；成因＝每调用点一次 `resolveMethod()`，L1 只省重复扫描不省 resolve；按 D5 下轮加「文件调用点数上限」Registry 门） |
+| P3 | 同文件稳态第二趟 | ≤ 5ms | **52ms**（同文件第二趟，markers=800/800） | **超标**（≈10.4×；L2 只省子树扫描，800 次 resolve 仍在；与 P2 同解） |
+| P4 | callee 体 > 2000 元素 | 放弃 + 一次 debug 日志 | 3000 元素体：`scanStatements` 返回空列表、不抛异常（`MAX_BODY_ELEMENTS=2000`） | **部分达标**：放弃 + 不抛已证；「一次 debug 日志」实现面未加（不在本车道白名单），记未验 |
+| **P5** | 单文件候选调用数 > 400（密度门，2026-12-09 收口补） | 整趟放弃 + 一次 debug 日志（每「文件+候选数+阈值」一条） | 阈值＝1、夹具 2 个候选 ⇒ 0 枚；阈值＝2 ⇒ 1 枚（`>` 不是 `>=`）；阈值＝0 ⇒ 关闭门照常产出。`IbatisCallSitePreviewGateTest` 三例钉住 | **达标（门自身）**；**P2/P3 的 738ms/52ms 由此门兜住**——但代价是「病态大文件整文件无图标」，属 D5 定案时接受的取舍 |
+
+> **⚠️ 测量口径修正（2026-12-09 19:00，见 [T-CallSitePerf](20261209-1850-T-CallSitePerf-调用处预览反查性能优化-开发计划.md) §7.2）**：
+> 本表 P2/P3 的 738ms / 52ms **把 `PsiTreeUtil.collectElements` 的 PSI 物化成本算进了整趟**（真实慢趟里元素表由平台提供）。
+> 同语料同 provider、元素表预先备好的基线是 **114.6ms / 45.8ms**；本表数值只能当「含收集成本」的旧口径。
+> 优化后的真实读数为 76.3ms / 10.5ms，密度门默认值已由 400 上调到 2000。
+>
+> **P2/P3 超标的处理结论**：不改判定链（`resolveMethod()` 是唯一可靠判据），改为**密度门 + Registry 可调**
+> （`sqlvis.gutter.callSiteMaxCandidates`，默认 400）。400 的取值依据＝实测每调用点 ≈0.9ms，400 × 0.9ms ≈ 360ms
+> 上限仍在「可感知」区间，故真实工程里横切的 2000 行/800 调用点文件会整趟让位；普通业务文件（<400 调用点）
+> 首趟 ≈ 候选数 × 0.9ms，实测口径见 P2。后续若要把上限提回 800+，正解是「offset 级 resolve 结果缓存」
+> 或「反查索引」，另册立项（不在本计划内）。
 
 ### 7.4 真机验收（必须做，不能只跑单测）
 
@@ -394,12 +408,12 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
 
 | 编号 | 风险 | 影响 | 缓解 |
 |---|---|---|---|
-| **R-1** | 每元素 `resolveMethod()` 在大文件里超预算 | 输入卡顿、性能警告 | 三道门收窄 + L1/L2 缓存 + P2/P3 读数硬门槛；超标则加「文件调用点数 > N 直接放弃」的兜底门（登记为 P4 之后的开关项） |
+| **R-1** | 每元素 `resolveMethod()` 在大文件里超预算 | 输入卡顿、性能警告 | 三道门收窄 + L1/L2 缓存 + P2/P3 读数硬门槛；超标则加「文件调用点数 > N 直接放弃」的兜底门（登记为 P4 之后的开关项）。**已实测证实（2026-12-09）：P2 738ms / P3 52ms，均超预算 ⇒ 兜底门进入下一轮候选（D5 预留，本轮不加）** |
 | **R-2** | 误报面：调到一个「体内恰好有 DAO 调用」的公共方法（如 `saveAll()`） | 图标指向用户没预期的语句 | 默认关 + tooltip 标注来源方法名 + 多条弹选择；误报可一键关掉整项 |
 | **R-3** | 与既有 provider 双图标 | 视觉噪音 | G2 的方法名互斥 + A1 的「文件共 2 枚」用例钉住 |
 | **R-4** | dumb 窗不产出被误读为「功能坏了」 | 首开几秒无图标 | KDoc 写明差异（定义处乐观、调用处不乐观）并给理由；N8 用例固定语义 |
-| **R-5** | `IbatisGutterHotPathTest` 扩面写错（整文件扫） | 守卫必红/失去意义 | T6 明确「只扫 `getLineMarkerInfo`」，并做反向自证 |
-| **R-6** | L2 缓存键漏了 XML 侧改动 | 语句删了图标不消失 | L2 依赖 `PsiModificationTracker.MODIFICATION_COUNT`（XML 也是 PSI，天然覆盖）+ L3 Absent 收回 + N7 用例 |
+| **R-5** | `IbatisGutterHotPathTest` 扩面写错（整文件扫） | 守卫必红/失去意义 | T6 明确「只扫 `getLineMarkerInfo`」，并做反向自证。**已消解（2026-12-09 实测）：只扫 `getLineMarkerInfo` + 提取器适配表达式体 `= null`；反向自证塞 `.resolve(` → 恰红、还原 → 绿；慢趟（`collectSlowLineMarkers`/`createMarkers`）不纳入扫描面（KDoc 已写明）** |
+| **R-6** | L2 缓存键漏了 XML 侧改动 | 语句删了图标不消失 | L2 依赖 `PsiModificationTracker.MODIFICATION_COUNT`（XML 也是 PSI，天然覆盖）+ L3 Absent 收回 + N7 用例。**已消解（2026-12-09 实测）：N7 Absent → 下一趟 0 枚 + L3 键收回；删 `resolvedCallSiteKeys.remove(key)` → 缓存断言恰红** |
 
 ### 9.2 决策点（**已定案 2026-12-09 16:22，全按推荐**）
 
@@ -424,4 +438,5 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
 | 日期 | 内容 |
 |---|---|
 | 2026-12-09 16:14 | 立项：用户反馈「调用处（上一层）要能预览 SQL」；完成现状定位（`IbatisJavaToXmlLineMarkerProvider` 锚在字面量、`ConvertToSqlAction` KDoc 显式排除 gutter 调用点反查）、判据设计（行为判定取代实体类识别）、成本与缓存方案、用例矩阵与性能预算。待拍板 D1–D4 后进入实施。 |
+| 2026-12-09 18:20 | **三车道实施完成并合流入 `lane/callsite-preview-integration`**（B 判据层 `6dfe52cd3` → A provider `b6e6e93ad` → C1 设置 `a0364c62a` → C2 用例矩阵 `f2b172ae7`+`ed8f991ca`）。定向 71 例全绿。**实测发现 P2/P3 超标 24.6×/10.4×**，按 D5 收口：新增 **P5 密度门**（Registry `sqlvis.gutter.callSiteMaxCandidates` 默认 400，候选数超限整趟放弃，0＝关闭）3 例钉住边界；P4 补「每方法一条 debug 日志」。未合 master、未 push；真机滚动（§7.4）未验。 |
 | 2026-12-09 16:24 | **D1–D5 全部定案（按推荐）**：多条语句出图标 + 弹选择 / 深度 1 层 / 本次只做 iBatis / 单总开关 / 不加调用点数上限门。补 §5.8 实施契约（类名、签名、设置字段、bundle 键、注册 FQN 定死）与 §6.1 车道切分（A 实现 / B 判据层 / C 设置守卫用例，合流序 B→A→C，约 4.5 人日）。 |

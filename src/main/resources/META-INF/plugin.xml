@@ -565,6 +565,12 @@
              代码读取：ui/gutter/IbatisXmlToJavaLineMarkerProvider.requiresCallerProvider。 -->
         <registryKey key="sqlvis.gutter.ibatisXmlArrowRequiresCaller" defaultValue="true"
                      description="Show the iBatis XML-statement navigation arrow only when a Java call site actually references that statement. Disable to draw the arrow unconditionally (legacy behavior: the target is resolved on click)."/>
+        <!-- T-CallSitePreview P5 密度门（T-CallSitePerf 收口后上调 400 → 2000）：调用处预览图标每趟每文件
+             最多反查多少个候选调用；超过即整趟放弃（0/负数＝关闭密度门）。优化后稳态 ≈12.5µs/候选
+             （800 候选 = 10.5ms、2000 候选 ≈ 25ms），故 2000 只用来挡生成代码级别的怪物文件。
+             代码读取：ui/gutter/IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider。 -->
+        <registryKey key="sqlvis.gutter.callSiteMaxCandidates" defaultValue="2000"
+                     description="Maximum number of candidate calls the call-site SQL preview gutter resolves per file per pass. Whole-pass yield above this limit (0 or negative disables the density gate)."/>
         <!-- T-IndexScanSweep2 P1：补全候选「项目级名称清单」（跨文件 <sql id> / mybatis-config <properties> key）
              是否走一次构建并缓存的服务。默认 true＝按索引状态失效、补全期零 PSI 全扫；false＝回到每次补全
              现扫（FileTypeIndex 全项目 XML + 逐个建 PSI）的旧行为，供真机 A/B。回退通道，下一版删除。
@@ -782,5 +788,11 @@
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisXmlToJavaLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisJavaToXmlLineMarkerProvider"/>
+        <!-- T-CallSitePreview T1（车道 A）：调用处（上一层）预览 SQL 图标——锚被调方法名的 identifier，
+             点击预览被调方法体内那条 iBatis 语句的 SQL。默认关闭（设置项「在调用处也显示预览图标」），
+             判定全在慢趟（getLineMarkerInfo 恒 null），G2 方法名互斥保证不与上一条的箭头/预览双图标。
+             位置紧跟 IbatisJavaToXmlLineMarkerProvider，不改既有图标左右顺序。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisCallSitePreviewLineMarkerProvider"/>
     </extensions>
 </idea-plugin>

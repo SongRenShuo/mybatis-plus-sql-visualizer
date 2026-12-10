@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **新增设置项：在调用处也显示预览图标（上一层）**：iBatis 调用方 `entity.qryXxx(...)` 那一行也出 SQL 预览图标，产物与定义处同源；默认关闭，设置页勾选开启。`a0364c62a` `b6e6e93ad` `f2b172ae7`
+
 ## [2026.12.10] - 2026-12-10
 
 > 范围＝上一正式版 `2026.12.9`（`0421f1e91`）之后到本版发行提交的全部用户可见增量，即内测 `2026.12.10-beta.1`（`b47ed278b`）7 项（T-ChannelBridge 全批）原样转正（内测发行版保留共存）。beta 之后到本版发行提交的 8 笔为 skill / 教训 / 立项 / 发行回填与版本号，用户不可见、零源码改动。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。逐条根因、改动文件与真机读数见 `docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §十三，内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
@@ -23,7 +27,6 @@
 
 - **安装收尾恒写 Marketplace（T-ChannelBridge T2，`733cebe40`）**：来源策略只读系统属性 `mpvs.update.source`，默认 marketplace；默认档不再每次安装都 HEAD 一次 Gitee。
 - **「发现新版本」通知补静默升级提示（T-ChannelBridge M6，`6d247b547`）**：与设置页那句提示对齐。
-
 ## [2026.12.9] - 2026-12-09
 
 > 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含两轮内测 `2026.12.7-beta.1`（`93f2b2fb7`）与 `2026.12.8-beta.2`（`c5b5f2770`）以及 beta.2 之后压在 `[Unreleased]` 的 7 项改动（两轮内测段与 `[Unreleased]` 由本节取代，内测发行版保留共存）。按最终能力面合并为 20 项（CI 失败类重跑在 beta.1 与 Unreleased 各记一次合为一条；T-MultiCopy 四笔按 W8 上限拆为三条，逐条根因见 T-MultiCopy 计划册）。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，两轮内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
