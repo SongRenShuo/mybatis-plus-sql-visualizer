@@ -2230,30 +2230,6 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 **Seen 1× (2026-12-09)**——与 L122（同一段纯逻辑复制多份＝没修）互补：L122 讲「别复制」，本条讲「哪些地方**必须**有显式通道」；可迁移的判别动作：任何「字符串 SQL 认领/预览」类判据改动，先问「这条 SQL 的求值链跨不跨方法边界」，跨就必须同时给定义处与调用行两个锚点，并让两者共用同一提取出口。
 
-### L162 `PsiConstantEvaluationHelper.computeConstantExpression` 对**限定引用**（`Constants.WRAPPER`）返回 null —— 常量求值要先 resolve 到 `PsiField`
-
-**执行者**：任何在注解/表达式里求 `@Param(Constants.X)`、`@TableName(Const.TABLE)` 这类常量引用的代码
-
-**规则**：平台求值器对字面量、拼接、同文件常量变量都能算，但**限定引用**（`类名.字段`）会直接返回 null，
-即便 `reference.resolve()` 能正常拿到 `PsiField`、其 initializer 就是 `"ew"`。正确姿势是两步：
-
-```kotlin
-val field = (expr as? PsiReferenceExpression)?.resolve() as? PsiField
-val value = field?.initializer?.let { helper.computeConstantExpression(it) }
-    ?: helper.computeConstantExpression(expr)   // 兜底：字面量/拼接
-```
-
-判据：**求值返回 null 时先打点看 `resolve()` 拿没拿到 `PsiField`**——拿到了就不是「引用不可解析」，是「求值器不认限定形态」。
-
-**证据**：2026-12-10 D325（`@Param(Constants.WRAPPER)`）。两条链改走常量求值后仍红，S0 打点显示
-`valueClass=PsiReferenceExpressionImpl`、`resolve=PsiFieldImpl`、`computed=null`；改为对 initializer 求值后两条用例立刻绿。
-
-**正例**：先 resolve 到声明再求值；把「求值失败」与「解析失败」分别打点，别混成一个 null。
-
-**反例**：① 看到 null 就认定「常量类不在 classpath」；② 退回按 `text` 做字符串匹配猜变量名（`Constants.WRAPPER` 的常量值不一定等于字段名）。
-
-**Seen 1×（2026-12-10）**——与 L159 同族（都是「工具没报错，但结果不是你以为的那个」）。
-
 ### L163 反射调用平台 API：「能力存在」与「某个版本恰好有的工厂方法名」必须分开判，否则会把「我认不出」说成「平台不支持」
 
 **执行者**：仅记性（待补）——机器可做的形态：反射探测类都要有一份「只有新形态 / 只有旧形态 / 两者皆无 / 能力开关为假」的四形态替身用例；缺哪一形态，对应探针必须红。
@@ -2304,3 +2280,27 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 搜不到文件就断言「插件没生效」（本轮差一步就这么判）；② 为绕过导入失败手写 `modules.xml` + `.iml` 脚手架——能跑，但验完必须删，且下次换个模块又得重造；③ 依赖 `SetForegroundWindow` 的返回值（它不返回失败信号）。
 
 **Seen 1×（2026-12-10）**——与 L159–L161（真机验收的期望模型/模态框/webview 三坑）同族：**先疑装置，再疑插件**；本条补的是「装置里最容易被 Maven 面板假象掩盖的那一层」。
+
+### L166 `PsiConstantEvaluationHelper.computeConstantExpression` 对**限定引用**（`Constants.WRAPPER`）返回 null —— 常量求值要先 resolve 到 `PsiField`
+
+**执行者**：任何在注解/表达式里求 `@Param(Constants.X)`、`@TableName(Const.TABLE)` 这类常量引用的代码
+
+**规则**：平台求值器对字面量、拼接、同文件常量变量都能算，但**限定引用**（`类名.字段`）会直接返回 null，
+即便 `reference.resolve()` 能正常拿到 `PsiField`、其 initializer 就是 `"ew"`。正确姿势是两步：
+
+```kotlin
+val field = (expr as? PsiReferenceExpression)?.resolve() as? PsiField
+val value = field?.initializer?.let { helper.computeConstantExpression(it) }
+    ?: helper.computeConstantExpression(expr)   // 兜底：字面量/拼接
+```
+
+判据：**求值返回 null 时先打点看 `resolve()` 拿没拿到 `PsiField`**——拿到了就不是「引用不可解析」，是「求值器不认限定形态」。
+
+**证据**：2026-12-10 D325（`@Param(Constants.WRAPPER)`）。两条链改走常量求值后仍红，S0 打点显示
+`valueClass=PsiReferenceExpressionImpl`、`resolve=PsiFieldImpl`、`computed=null`；改为对 initializer 求值后两条用例立刻绿。
+
+**正例**：先 resolve 到声明再求值；把「求值失败」与「解析失败」分别打点，别混成一个 null。
+
+**反例**：① 看到 null 就认定「常量类不在 classpath」；② 退回按 `text` 做字符串匹配猜变量名（`Constants.WRAPPER` 的常量值不一定等于字段名）。
+
+**Seen 1×（2026-12-10）**——与 L159 同族（都是「工具没报错，但结果不是你以为的那个」）。
