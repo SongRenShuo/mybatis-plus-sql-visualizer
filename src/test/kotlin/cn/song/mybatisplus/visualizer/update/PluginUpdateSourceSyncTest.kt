@@ -359,6 +359,34 @@ class PluginUpdateSourceSyncTest {
     }
 
     /**
+     * 门面重载消歧（T1 收口，2026-12-10 复核发现）：真门面有**两个** arity=1 的
+     * `public static createRepository` —— `(String)` 与 `(PluginUiModel)`（262.11879.100 实测）。
+     * 只按「名字 + 参数个数」取 `firstOrNull` 会绑到 `PluginUiModel` 那个，`invoke(null, host)`
+     * 抛 `argument type mismatch`，在 2026.2 上表现为「来源写入随机失败」。
+     *
+     * 假门面里 `PluginUiModel` 那个重载故意排在前面且调用即抛：判据一旦退回「名字 + 个数」，
+     * 这条必红，不依赖 `Class.getMethods()` 的偶然顺序。
+     */
+    @Test
+    fun `反射面_门面有两个重载时只绑String形参那个`() {
+        val probe = probeOf(FakeModernPluginUpdateSourceService::class.java, MODERN_FACADE_CLASS)
+        assertTrue("两个重载并存时也必须探测成功（实得：$probe）", probe is PluginUpdateSourceSync.Probe.Available)
+
+        PluginUpdateSourceSync.apiFactory = {
+            probeOf(FakeModernPluginUpdateSourceService::class.java, MODERN_FACADE_CLASS)
+        }
+        assertEquals(
+            "绑错重载会在 invoke 时抛 argument type mismatch（实得见失败栈）",
+            PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            PluginUpdateSourceSync.apply(null),
+        )
+        assertEquals(
+            PluginUpdateSourceSync.MARKETPLACE_HOST,
+            FakeModernPluginUpdateSourceService.getInstance().writesSnapshot().single().second.getHost(),
+        )
+    }
+
+    /**
      * marketplace 语义判定（T1）：平台自报 `isMarketplace()` 优先；拿不到（方法缺失）才退回
      * host 等价判定——字符串兜底只允许是退路，不许是主判据。
      */

@@ -597,9 +597,32 @@ internal class ReflectiveSourceApi private constructor(
             val facade = runCatching {
                 Class.forName(facadeClassName, false, ReflectiveSourceApi::class.java.classLoader)
             }.getOrNull() ?: return null
-            val createRepository = methodOf(facade, "createRepository", 1, staticOnly = true) ?: return null
+            val createRepository = stringRepositoryFactory(facade) ?: return null
             return SourceFactory.Repository(createRepository)
         }
+
+        /**
+         * 门面上的 `createRepository` —— **必须按参数类型挑 String 那个**，不能只按名字 + 个数。
+         *
+         * 真门面（`PluginUpdateSourceServiceImplKt`，262.11879.100 实测）有**两个** arity=1 的
+         * `public static createRepository`：
+         *   `createRepository(String): PluginUpdateSourceId`
+         *   `createRepository(PluginUiModel): PluginUpdateSourceId`
+         * `Class.getMethods()` 的返回顺序没有规范保证，只按「名字 + 参数个数」取 `firstOrNull` 会
+         * 有概率绑到 `PluginUiModel` 那个，`invoke(null, host)` 直接抛
+         * `IllegalArgumentException: argument type mismatch` —— 2026.2 上的来源写入会以「随机失败」
+         * 的形态复现，比原 bug 更难查。
+         *
+         * 判据取「形参能接受 String」（`isAssignableFrom`），比死比 `== String::class.java` 宽容一档：
+         * 平台若改成 `CharSequence` / `Object` 形参仍然可用，而 `PluginUiModel` 必然被排除。
+         */
+        private fun stringRepositoryFactory(facade: Class<*>): Method? =
+            facade.methods.firstOrNull { candidate ->
+                candidate.name == "createRepository" &&
+                    candidate.parameterCount == 1 &&
+                    Modifier.isStatic(candidate.modifiers) &&
+                    candidate.parameterTypes[0].isAssignableFrom(String::class.java)
+            }
 
         /** 异常 → 一行原因（反射链先解包 `InvocationTargetException`，否则只剩一句 "null"）。 */
         private fun describe(failure: Throwable): String {
