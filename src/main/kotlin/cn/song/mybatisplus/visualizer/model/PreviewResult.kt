@@ -269,6 +269,17 @@ data class PreviewResult(
      * 空表 = 无缺失（真实文件来源通常由跨命名空间解析补齐，默认空表 ⇒ 既有链路零感知）。
      */
     val missingFragmentIds: List<String> = emptyList(),
+    /**
+     * D328 D3：注解链的 MP 占位**片段来源**摘要（`MP 片段: wrapper（已注入 N 段）` /
+     * `MP 片段: wrapper 未产生此片段`）。
+     *
+     * 为什么需要它：注解链的状态行 `XML select: annotation` 对「注解直显（无片段来源）」与
+     * 「注解 + wrapper 片段注入」两路**完全相同**，排障时看不出片段到底有没有进来（本缺陷就被
+     * 这一点拖过一轮）。失败原因不在这里——它们走 [warning] 横幅；本字段只回答「有没有注入」。
+     *
+     * null = 本链没有 MP 占位（XML/Wrapper/JPA 链一律 null，既有 meta 行逐字不变）。
+     */
+    val ewFragmentSource: String? = null,
 ) {
     val effectiveDialect: Dialect? get() = previewModel?.dialect ?: batchModel?.dialect ?: renderedDialect
 
