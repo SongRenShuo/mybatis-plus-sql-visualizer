@@ -2269,4 +2269,21 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **正例**：`ReflectiveSourceApi.Probe` 密封态把「能力」与「形态」拆成两步；先问 `isFunctionalitySupported()`，再按形态挑工厂；新形态**按形参类型**挑重载（`parameterTypes[0].isAssignableFrom(String::class.java)`），不靠「名字 + 参数个数」。
 **反例**：① 原 `create()` 把两个 `create*` 当硬门，缺一个就 `return null` ⇒ 判「平台无能力」；② 守卫替身只按**一种**形态手写（我们的 `FakeModernSourceFacade` 起初只有 `createRepository(String)` 一个重载，而真门面有 `(String)` 与 `(PluginUiModel)` 两个 arity=1 重载，`Class.getMethods()` 顺序无保证）⇒ 用例恒绿、真机有概率绑错重载抛 `argument type mismatch`。**替身必须与真类同构，重载形态也算同构的一部分。**
 
-**Seen 1×（2026-12-10）**——可迁移的判别动作：任何「反射探测 + 降级文案」的组合改动，先问两句——「这个判据是能力还是形态？」「我拿的那份 jar 里，这类名到底有几个重载？」。同族参考 L122（纯逻辑复制多份＝没修）、L159（工具没报错但结果不是你以为的）。
+**Seen 1×（2026-12-10）**——可迁移的判别动作：任何「反射探测 + 降级文案」的组合改动，先问两句——「这个判据是能力还是形态？」「我拿的那份 jar 里，这类名到底有几个重载？」。同族参考 L122（纯逻辑复制多份＝没修）、L159（工具没报错但结果不是你以为的）；同一病根在**时序**维度上的镜像见 L164（把「我现在查不了」说成「根本没有」）。
+
+### L164 降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档文案也必须可区分
+
+**执行者**：仅记性（待补）——机器可做的形态：每个降级返回点都配**一对**用例（临时不可用态断言 A 档文案、真没有态断言 B 档文案，两档互相断言对方的关键词不出现），再加一次反向探针把判据挪回旧位置，确认 A 档那条恰红、B 档仍绿。
+
+**规则**：**降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档的文案也必须可区分；把二者压成一个空返回值，等于让 UI 把临时状态说成永久缺陷。**
+
+**证据**（D329，2026-12-10）：
+- 病根 `02a236a79:48-58`：`callFinder` 在 dumb 期 `return emptyList()`——同一个空列表既表示「查过了，没有」也表示「没法查（索引还没建好）」。上层无从区分，只能按「没有」写文案，于是横幅把「索引未就绪」说成「未找到 Mapper 方法 … 的调用」，把用户引去查一个根本不存在的调用处。
+- D328 把 dumb 判据提到所有 PSI 解析之前（`XmlEwResolver:120-130`），横幅改说「索引未就绪（dumb 模式），暂不展开 MP 占位 …；索引就绪后重试或点「刷新」」；`EwResolution` 四态（`Resolved` / `FoundWithoutFragment` / `NotFound` / `ArgUnavailable`）让「找到但为空」与「没找到来源」在**类型上**分开。E7 读数：dumb ⇒ `NotFound`，reason 含「索引未就绪」、不含「未找到」。
+- D329 补守卫：W1（dumb 态，横幅恰 1 条）+ W2（smart 态真无调用处，仍说「未找到 Mapper 方法 … 的调用」）成对钉住两档；反向探针两形态均 **W1 恰红、W2 仍绿**——P1 把判据挪回 `callFinder` 内部（恢复 `emptyList()`）⇒ W1 红在 `findWrapperParam` 的 `IndexNotReadyException`；P2 只把文案改回「未找到」⇒ W1 红在「必须说索引未就绪」断言。
+- 同单实测（如实登记）：XML 链 `resolve` 首段 `JavaPsiFacade.findClass`（`XmlEwResolver.kt:85`）在 dumb 期抛 `IndexNotReadyException`，故「XML 链的 dumb 文案」在 243 上**走不到**，W1 因此打在 `resolveForMethod`。⇒ **「临时不可用」这一档在 UI 上能不能被看见，本身取决于判据放在哪一层**：判据晚一层，用户看到的不是错文案，而是异常 + `runWhenSmart` 重试。
+
+**正例**：`EwResolution` 四态做成密封接口；dumb 落 `NotFound` 但 reason 明写「索引未就绪」，`FoundWithoutFragment`（wrapper 无条件＝合法空）不进横幅、只在面板 meta 留一句可查的交代。
+**反例**：① `callFinder` 返回 `emptyList()` 同时表示两种语义；② **两档都写成同一句话**——只钉一档的用例抓不到（这正是 W2 存在的理由：只钉 W1 的话，把「真的没有」也写成「索引未就绪」照样绿）。
+
+**Seen 1×（2026-12-10）**——与 **L163** 同族（同一病根：把**认知/时序上的局限**说成**客观事实**；那次是「我认不出这个 API」说成「平台不支持」，这次是「我现在查不了」说成「根本没有」）。判别动作：写降级文案前先问一句「这个失败是**此刻**没有，还是**永远**没有？」——答不出，说明返回值已经丢了一维。
