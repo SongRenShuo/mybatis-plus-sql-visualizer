@@ -279,3 +279,55 @@ Remove-Item "F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.local\e
 5. **Docker 编译脚手架已清**（2026-12-10 14:13）：C 工具链就位后，`openidea-build:latest` 镜像（3.4GB）、`~/src/openidea-v0.1.58`（3.2GB 源码与编译产物）、`~/docker`（999MB 构建脚本与 cargo 缓存）全部删除；部分文件由 root 容器写入，用 dbx Quick Sudo 清理。CLI 已独立装在 `~/.local/bin`，清理后复验 `0.1.58 (plugin API 1.21.0)` 正常。根分区可用从 55G 回到 58G。
 6. **没有执行任何 push / merge / tag**：git 凭据已就绪（Windows 生成的 ed25519 公钥已加入 Ubuntu 的 authorized_keys），但按约定推送前需你确认。
 7. **非交互 shell 的 PATH**：`cargo`（`~/.cargo/bin`）与 `mvn`（`~/.local/bin`）在 `ssh lan-ubuntu "cmd"` 这种非交互会话里不在 PATH，要用绝对路径或先 `export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"`。交互登录 shell 里 `.profile` 会加。
+
+
+---
+
+## 12. 跨机 Alma 记忆同步层（2026-12-10 14:25–15:04）
+
+> 本节回填的是环境初始化完成后的后续决定，来源消息：2026-12-10 14:25（UTC+8，原始 sent-at `2026-12-10T06:25:22.718Z`, UTC）起，用户连续追问「Alma 记忆有没有长期同步方法 / 不同步影响多大 / 两边同时开发是否该建小文本记忆 / 要不要双向」。
+
+### 12.1 调研结论（实测）
+
+| 项 | Windows | Ubuntu |
+|---|---|---|
+| Alma 版本 | 0.4.2239 | 0.4.1915 |
+| `alma memory stats` | 914 条（910 auto / 4 manual） | **0 条** |
+| 文件层 `MEMORY.md` / `USER.md` / `SOUL.md` / `memory/` | 调研前均不存在 | 调研前均不存在 |
+
+- Alma **没有内建记忆同步**。实验性 Cloud Sync 只把 settings 写到本地 `snapshot.json`，不含记忆/线程，且当前未启用。
+- `alma export/import` 不适合做同步：默认只导出 100 条（实际 914）、导出包含明文密钥、导入重建 id 会重复、CLI 的导出→导入往返不闭环。
+- SQLite 语义记忆由每台机器本地的 auto-extraction 追加，**不会跨机流动**；`memory/*.md` 这些纯文本 Alma 只读不写，必须由助手显式写。
+- 会话自动归档（`conversation-snapshots/*.md` / `workspaces/*/threads/*.md`）是各机本地线程归档，不在同步白名单里。
+
+### 12.2 已落地的方案（用户 2026-12-10 15:02 拍板：先保持单向主写）
+
+Windows 主写、Ubuntu 只读 + 本地笔记回流，不引入 git 裸仓：
+
+| 文件 | 位置 | 权限 |
+|---|---|---|
+| `MEMORY.md` | `~/.config/alma/`（Win 主写 → Ubuntu 只读副本） | 双向文件分发靠 scp 白名单 |
+| `USER.md` | 同上 | 同上 |
+| `memory/YYYY-MM-DD.md` | 同上（Windows 主写日记） | 同上 |
+| `memory/linux-YYYY-MM-DD.md` | Ubuntu 本地写，回 Windows 的 `memory/from-linux/` | 单向回流 |
+| `bin/alma-memory-sync.sh` | Windows `~/.config/alma/bin/` | scp 白名单同步脚本 |
+
+同步命令（Windows 上跑）：
+
+```bash
+bash ~/.config/alma/bin/alma-memory-sync.sh
+```
+
+已实测两轮：两端文件与 mtime 对齐；Ubuntu 上 `grep -R "T-LinuxEnvInit" ~/.config/alma/memory ~/.config/alma/MEMORY.md` 能命中。Ubuntu 默认没装 `rg`，用 `grep -R`。
+
+### 12.3 明确不做
+
+- ❌ 不同步 `chat_threads.db*`（WAL 半事务、版本差、明文凭据、冲突无解）。
+- ❌ 不同步 `device-id` / `mcp.json` / provider keys / cron / tasks / selfies。
+- ❌ 暂不上 LAN git 裸仓双向方案。触发条件：**Ubuntu 侧真的开始写长期记忆**；届时现有文本层文件可直接迁入 git 仓，不必推倒重来。
+
+### 12.4 影响评估（用户问「不同步影响多大」）
+
+- 短期低：插件项目事实主要在仓库 `AGENTS.md` / `docs/`，今天的环境计划也已入库推双端。
+- 中期中高：跨项目的个人约定（push/merge 前确认、lane 工作流、日期按原消息 sent-at/时区、镜像源与本机路径）在 Ubuntu 侧完全缺失，需要重复解释；两边各自积累会造成事实分叉，且越晚补越难合并。
+- 文本层只解决「新对话能读到同样事实」，**不解决** `alma memory search` 的语义检索——Ubuntu 侧 `alma memory stats` 仍是 0，只能 `grep -R` 关键词查。
