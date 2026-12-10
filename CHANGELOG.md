@@ -6,6 +6,9 @@
 
 ### Added
 
+- **HQL 定义处方法名行补预览图标（T-HqlPassthroughPreview 券1，`cfc0b451f`）**：方法内拼好 HQL 后经 helper 外传时，方法名行出图标；同方法体内已有 DAO 调用则让位，防同语句双图标。
+- **HQL 经泛型 helper 透传的调用行有预览图标（券2，`160eddbd6`）**：被调方法有源码且 HQL 形参直通 DAO 时亮图标；开关复用设置项 `callSiteSqlPreviewEnabled`（设置页「调用处也显示预览图标（上一层）」，默认关）。
+
 - **新增设置项：在调用处也显示预览图标（上一层）**：iBatis 调用方 `entity.qryXxx(...)` 那一行也出 SQL 预览图标，产物与定义处同源；默认关闭，设置页勾选开启。`a0364c62a` `b6e6e93ad` `f2b172ae7`
 
 ## [2026.12.10] - 2026-12-10

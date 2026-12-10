@@ -189,6 +189,29 @@ CONTROL findInline   methodAnchor=false
 | 缓存 | 正结果缓存 + 文件改量失效；跨工程撞键用 `project.locationHash` 前缀（T-CallSitePreview §四.3 同口径） |
 | 读数 | 收口时给三组：`bodyScanCount` 增量、慢趟单文件耗时 P2/P3、`resolveMethod` 次数（沿用 T-CallSitePreview 读数脚本） |
 
+### 5.1 实测读数（收口券，2026-12-09）
+
+夹具：`HqlForwardedCallSiteCostTest`（`BasePlatformTestCase` 内生成 **2168 行 / 1621 调用点**的 Java 文件，
+每方法 1 个「HQL 局部变量 → `helper(h, names, values)`」+ 8 个带 String 实参的普通调用；helper 体内是
+`dao.findByQuery(hql, names, values)`）。耗时只计 provider 本体，**元素收集在计时外**（真实 daemon 由平台提供 elements）。
+
+| 项 | 首趟（PSI 冷） | 稳态第二趟（缓存热） | 判据 |
+|---|---|---|---|
+| 图标数 | 180 | 180 | 两趟一致 |
+| 预筛放行（候选） | 1621 | 1621 | — |
+| **`resolveMethod()` 次数** | **180** | **180** | 求值闸（①.5）后为候选数的 11% |
+| **callee 体扫描次数** | **1** | **0** | 首趟 1 次（180 个调用点共用正缓存）/ 稳态零 |
+| 墙钟 | 1235 ms | **58 ms** | 合成巨文件；折合 ~36 µs/调用点 ⇒ 常规 300 行文件（~200 调用）≈ 7 ms/趟 |
+
+`CustomDaoHqlLocator` 的成本读数（`path1Runs`/`path3Runs`/`bodyScanCalls`）本任务**未新增调用路径**：
+两个 provider 都走 `extractHqlTextForPreview`（纯提取）与 `nameHeuristicMatches`（纯文本），不进 `locate` 的路径 3。
+
+券1 的 `bodyScanCount` 断言（新增两个用例）：预筛不过 → 计数 **0**；预筛放行的方法名 leaf → **恰好 1 次/趟**。
+
+**结论 / 是否加闸**：稳态 58 ms 属「合成巨文件」上限量级，常规文件落在个位数 ms，**本轮不加文件级文本闸**；
+若真机大文件出现输入卡顿，第一刀是「`file.text` 无 from/select 直接跳文件」，第二刀是「预筛与取文本合并成一次 resolve」
+（当前每调用点 2 次 resolve：`hasStringLikeArg` 一次 + 取文本一次）。
+
 ## 六、负例边界（必须钉在用例里）
 
 | 形态 | 期望 |
@@ -243,3 +266,36 @@ CONTROL findInline   methodAnchor=false
 - 不改 `CustomDaoHqlLocator` 现有判据语义（只开一个 internal 提取出口）；
 - 不为本任务新增设置项（复用 `callSiteSqlPreviewEnabled`）；
 - 不动 Kotlin 侧（`CustomDaoHqlKotlinLocator` 的同类缺口另立券，本轮 Java 先行）。
+
+## 十一、实施记录（文档面，2026-12-09）
+
+券3 的三份文档已回填：[`../架构设计/预览触发面清单-说明文档.md`](../架构设计/预览触发面清单-说明文档.md)（入口矩阵第 19/20 行 + 已知边界段）、
+[`../LESSONS.md`](../LESSONS.md) L159、[`../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md`](../验收文档/20261209-1730-T-HqlPassthroughPreview-真机验收手册.md)。
+
+## 十二、实施记录（代码面，2026-12-09）
+
+三条车道并行落地，合入集成分支 `lane/hpp-integration`（**未合 master**）：
+
+| 车道 | 分支 | 提交 | 内容 |
+|---|---|---|---|
+| 券1（D2 定义处） | `lane/hpp-def` | `cfc0b451f` | `HqlDefinitionSiteGutterLineMarkerProvider`（快趟，O(1) 预筛 + 一次 body 遍历 + 同语句让位）+ 注册/分组/中英文案/7 例 |
+| 券2（D1 调用行） | `lane/hpp-call` | `160eddbd6` | `HqlForwardedCallSiteGutterLineMarkerProvider`（只走慢趟）+ `HqlForwardedParamIndex`（正缓存）+ 让位门 + 注册/分组/中英文案/10 例 |
+| 券3（文档） | `lane/hpp-docs` | `4554e5c40` | 触发面清单第 19/20 行、LESSONS L159、真机验收手册 |
+| 合流修正 | `lane/hpp-integration` | `045c4e1b5` | 注册面读数 23→24（两条车道各 +1 行，数字需一次对账） |
+
+集成探针读数（临时夹具，跑完即删）：用户形态 `findOne` 方法名行 **1 枚**、`uniqueResult` 调用行 **1 枚**、
+`uniqueResult`/`findInline`/`checkText` 方法名行 **0 枚**，慢趟 markers=1；正向对照 `findInline` 的 DAO 调用行仍由
+`CustomDaoHqlGutterLineMarkerProvider` 认领（`customDao=true`），未双标。
+
+定向测试（集成分支，后台跑）：`compileKotlin + compileTestKotlin` 通过；
+10 个测试类合计 **90 例 / 0 失败 / 0 skip**（含两车道新增 17 例、注册门禁 5 例、绑定与热路径守卫）。
+
+**与本计划的两处偏离**：
+1. 券2 的通道开关**落地时**临时走 Registry `sqlvis.gutter.hqlCallSitePreview`（默认开）：`callSiteSqlPreviewEnabled`
+   当时还在 T-CallSitePreview 车道里没进 master，同批改 `PluginSettings` 会撞文件。
+   **2026-12-10 合流 master 时已按 D5 切回设置项**（默认关）：`enabledProvider` 改读
+   `PluginSettings.State.callSiteSqlPreviewEnabled`、`plugin.xml` 的临时 `<registryKey>` 下线、
+   用例改走生产接线（设置项关 → 0 枚 / 开 → 1 枚）。
+2. 计划 §五 要求的三组性能读数**已由收口券补齐**（`5e38d67b0`，读数见 §5.1）：`bodyScanCount` 两处断言、
+   慢趟首趟/稳态墙钟、`resolveMethod` 次数（1621 候选 → 180 次，求值闸前置）。结论是**本轮不加文件级文本闸**，
+   留给真机大文件读数说话；超标时的两刀顺序已写进 §5.1。
