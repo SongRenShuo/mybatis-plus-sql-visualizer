@@ -1,7 +1,7 @@
 {
   "version": "2026.12.11",
   "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.11/mybatis-plus-sql-visualizer-2026.12.11.zip",
-  "changeNotes": "「全不选」不再动固定条件, 新增「含固定」作用域复选框, 窄面板自动换到第二行\nMapper 注解 SQL 当模版预览, @Select/@Update 里的 ${ew.customSqlSegment} 由调用处片段填充\n@Param 支持常量引用形态, @Param(Constants.WRAPPER) 与 @Param(\"ew\") 等价\nHQL 定义处方法名行补预览图标, 经泛型 helper 透传时也能亮, 同方法体内 DAO 调用让位防双图标\n2026.2 上「更新来源」恒显示「不支持登记」已修, 现新旧两形态都认, 对不上时改说「来源探测失败(详见 idea.log)」\n关于页的披露与说明文案改为灰色, 与正文区分, 不误当设置项",
+  "changeNotes": "「全不选」不再动固定条件, 新增「含固定」作用域复选框, 窄面板自动换到第二行\nMapper 注解 SQL 当模版预览, @Select/@Update 里的 ${ew.customSqlSegment} 由调用处片段填充\n@Param 支持常量引用形态, @Param(Constants.WRAPPER) 与 @Param(\"ew\") 等价\nHQL 定义处方法名行补预览图标, 经泛型 helper 透传时也能亮, 同方法体内 DAO 调用让位防双图标\n2026.2 上「更新来源」恒显示「不支持登记」已修, 现新旧两形态都认, 对不上时改说「来源探测失败(详见 idea.log)」\n调用行出现两枚重复预览图标已修, 慢趟改为逐元素认领, 同一行恒一枚\n注解模版预览里 ${ew.customSqlSegment} 未被替换已修, 现在 WHERE 段也按调用处 wrapper 填充\n关于页的披露与说明文案改为灰色, 与正文区分, 不误当设置项\n索引构建期不再说「未找到调用」, 改说「索引未就绪, 稍后重试或点刷新」, 不把临时状态说成永久缺陷",
   "publishDate": "2026-12-10",
   "sinceBuild": "243"
 }
