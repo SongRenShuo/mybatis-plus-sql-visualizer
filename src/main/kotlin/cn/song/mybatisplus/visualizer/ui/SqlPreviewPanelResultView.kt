@@ -998,6 +998,10 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         // T-PreviewStmtTypeScope：判型依据——语句类型来自哪一次消费调用（方法名 + 行号）。
         // 用户报障「查询链被识别成 UPDATE」的真实成因是判型依据落在同方法另一条语句上，本段把它摆到明面。
         result.decidingConsumption?.let { add(stmtTypeSourceText(it)) }
+        // D328 D3：注解链的 MP 占位片段来源。`XML select: annotation` 对「注解直显」与
+        // 「注解 + wrapper 片段注入」两路逐字相同，排障时看不出片段到底有没有进来；
+        // 失败原因仍走横幅（warning 唯一事实源），本行只说「有没有注入」。
+        result.ewFragmentSource?.let { add(it) }
         // T-M24-04：XML 语句元信息（类型 + parameterType）
         result.xmlModel?.let { xml ->
             // A5 后续（真机 §6.11 #11-A5）：同 id 的 `databaseId` 变体被选中时正文已切换，meta 却只写

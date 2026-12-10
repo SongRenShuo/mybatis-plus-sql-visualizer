@@ -314,6 +314,29 @@ class SqlPreviewService(internal val project: Project) {
         anchor: PsiElement,
         sourceContext: PreviewSourceContext? = null,
         preferredConsumption: cn.song.mybatisplus.visualizer.model.ConsumptionKind? = null,
+    ): PreviewResult? = previewInternal(anchor, sourceContext, preferredConsumption, buildAnnotationTemplate = true)
+
+    /**
+     * D328 §四 R2：**关掉注解模版**的 wrapper 预览——只给 MP 占位片段生成（`XmlEwResolver`）用。
+     *
+     * 递归面（必须守住）：`XmlEwResolver.resolveForMethod → preview(实参) → wrapper 链 →
+     * resolveAnnotationTemplate(锚点) → 命中同一个 @Select 模版 → 产物换成「注解骨架 + 已注入片段」`。
+     * 那样 `XmlEwExpander.extractWhere` 抽到的不再是纯 wrapper SQL 的 WHERE，而是骨架里的 WHERE
+     * （骨架自带 `where` 时会抽到「骨架 WHERE」再被注入回骨架 ⇒ 双 WHERE / 骨架泄漏）。
+     *
+     * 故片段生成一律走本入口：`annotationTemplate` 恒为 null ⇒ wrapper 链产物逐字节等于 D323 接线前的
+     * 纯 wrapper SQL。公开 [preview] 的默认行为不变（仍建模版），面板与 gutter 走它。
+     */
+    internal fun previewWithoutAnnotationTemplate(
+        anchor: PsiElement,
+        sourceContext: PreviewSourceContext? = null,
+    ): PreviewResult? = previewInternal(anchor, sourceContext, null, buildAnnotationTemplate = false)
+
+    private fun previewInternal(
+        anchor: PsiElement,
+        sourceContext: PreviewSourceContext?,
+        preferredConsumption: cn.song.mybatisplus.visualizer.model.ConsumptionKind?,
+        buildAnnotationTemplate: Boolean,
     ): PreviewResult? {
         // JDBC 模板 SQL 字符串预览（正向）：queryForList/update 等方法的字符串 SQL 实参 → 预览
         // 放在最前：JDBC 分支不写 Wrapper 缓存、不依赖实体解析，与既有路径完全隔离
@@ -598,7 +621,12 @@ class SqlPreviewService(internal val project: Project) {
             // T-MapperAnnotationWrapperTemplate（D323 T2-3）：点击时**一次**判定注解模版（就地扫方法体，
             // 不用 ReferencesSearch——dumb 模式会卡），结果随模型进面板；面板每帧只做「生成片段 + 套模版」。
             // 未命中（含判定层桩返回 null）→ annotationTemplate=null，产物逐字节等于接线前。
-            val annotationTemplate = resolveAnnotationTemplate(anchor, wrapperVariableName(anchor))
+            // D328 R2：片段生成入口（previewWithoutAnnotationTemplate）必须跳过本步，否则自激。
+            val annotationTemplate = if (buildAnnotationTemplate) {
+                resolveAnnotationTemplate(anchor, wrapperVariableName(anchor))
+            } else {
+                null
+            }
             val result = buildPreviewResult(
                 located.chain.wrapperType, table, pagedStatement, countSql,
                 historyFingerprintSeed = historyFingerprintSeed,

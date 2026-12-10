@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.context.PreviewSourceOrigin
 import cn.song.mybatisplus.visualizer.context.SqlPsiResolution
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
+import cn.song.mybatisplus.visualizer.ui.XmlEwResolver.EwResolution
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.xml.AnnotationSqlParser
 import cn.song.mybatisplus.visualizer.xml.ParamTypeInfo
@@ -282,12 +283,21 @@ object AnnotationSqlPreviewService {
         }
         return try {
             val staticValues = XmlPreviewService.resolveStaticFields(sql, project, warnings)
-            val model = AnnotationSqlParser().parse(sql, kind, paramTypes.keys.toList(), staticValues, paramTypes)
+            // D328：MP 占位（${ew.customSqlSegment} 等）的**片段来源**——注解链此前把注解文本整条当
+            // SQL 渲染，却没有任何片段可注入，`${ew.customSqlSegment}` 必然求值 null 并落成
+            // `{{ew.customSqlSegment}}`（骨架即全部）。片段来自「注解所属方法 → 调用处 → wrapper 实参」，
+            // 与 XML 链同一个 [XmlEwResolver]，只是入口从「namespace+id」换成「方法」。
+            val ewResolution = resolveEwBindings(sql, project, method, warnings)
+            val model = AnnotationSqlParser().parse(
+                sql, kind, paramTypes.keys.toList(), staticValues, paramTypes, ewResolution.bindings,
+            )
             val dialectDecision = sourceDecision(project, sourceContext)
             XmlPreviewService.applyPaginationShared(
                 XmlPreviewService.toResult(model, warnings).copy(
                     renderedDialect = dialectDecision?.let { DialectRegistry.byName(it.dialectName) },
                     dialectDecision = dialectDecision,
+                    // D328 D3：片段来源进 meta 行（失败原因已进横幅，这里只说「有没有注入」）
+                    ewFragmentSource = ewResolution.resolution?.metaSummary(),
                 ),
                 project = project,
                 pageParamName = if (XmlPreviewService.paginationSimEnabled()) {
@@ -306,6 +316,54 @@ object AnnotationSqlPreviewService {
             nullResult(e.message ?: "SQL 脚本解析失败。")
         }
     }
+
+    /**
+     * D328：注解链的 MP 占位片段来源（`${ew.customSqlSegment}` / `sqlSelect` / `sqlSet`）。
+     *
+     * 与 XML 链同一个 [XmlEwResolver]，入口换成「注解所属 `PsiMethod` → 调用处」（[XmlEwResolver.resolveForMethod]）：
+     * `previewLiteral` 早就把 `method` 取到了（`:135`），直接下传，零额外 PSI。
+     *
+     * 三条边界（计划 §五 S2 / §八 R4）：
+     *  1. `project == null`（纯文本 / Light 夹具）→ 空表，产物逐字等于接线前；
+     *  2. 注解文本无 `${x.kind}` 占位 → **不进 resolver**（`@Select("select 1")` 不挂「未找到调用」）；
+     *  3. 只注入本模版自己声明的片段种类（[EwResolution.FoundWithoutFragment] 注入空串），
+     *     `${ew.otherProp}` 之类其余属性仍是 mock 行为，不被 `extraBindings` 压成 null。
+     *
+     * 失败原因由 resolver 直接写进 [warnings]（横幅唯一事实源），本函数不再二次包装——
+     * 「没找到调用」「实参不可用」「wrapper 无条件」三种情形在 UI 上必须可区分（用户红线）。
+     */
+    private fun resolveEwBindings(
+        sql: String,
+        project: Project?,
+        method: PsiMethod?,
+        warnings: MutableList<String>,
+    ): EwBindings {
+        if (project == null || method == null) return EwBindings(emptyMap(), null)
+        val placeholders = cn.song.mybatisplus.visualizer.xml.XmlEwExpander.placeholders(sql)
+        if (placeholders.isEmpty()) return EwBindings(emptyMap(), null)
+        val resolution = XmlEwResolver.resolveForMethod(method, placeholders, project, warnings)
+        val bindings: Map<String, Any?> = when (resolution) {
+            is EwResolution.Resolved -> resolution.fragments.mapValues { (_, fragments) ->
+                cn.song.mybatisplus.visualizer.xml.MockObject(fragments)
+            }
+            // wrapper 无条件 = MP `getCustomSqlSegment` 的空串语义（不补 WHERE）：注入空串让占位消失，
+            // 而不是留 `{{ew.customSqlSegment}}`（那是「没有来源」的形态，两者必须分开）。
+            is EwResolution.FoundWithoutFragment -> mapOf(
+                resolution.variable to
+                    cn.song.mybatisplus.visualizer.xml.MockObject(resolution.kinds.associateWith { "" }),
+            )
+            is EwResolution.NotFound, is EwResolution.ArgUnavailable -> emptyMap()
+        }
+        return EwBindings(bindings, resolution)
+    }
+
+    /**
+     * 片段绑定 + 解析结果（后者只供 meta 行；`resolution == null` = 本链没有 MP 占位）。
+     */
+    private data class EwBindings(
+        val bindings: Map<String, Any?>,
+        val resolution: EwResolution?,
+    )
 
     private fun sourceDecision(project: Project?, context: PreviewSourceContext?):
         cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision? {
