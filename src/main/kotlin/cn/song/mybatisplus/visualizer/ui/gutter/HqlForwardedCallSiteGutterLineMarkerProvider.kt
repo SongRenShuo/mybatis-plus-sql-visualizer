@@ -17,7 +17,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
@@ -68,7 +67,28 @@ import javax.swing.Icon
  *
  * [getLineMarkerInfo] **一律返回 null**——本通道的全部判定都要 `resolveMethod()` + 被调方法体遍历，
  * 放进逐 leaf 回调的热路径就是性能事故（计划 §五：D1 不进快趟）。图标全部由
- * [collectSlowLineMarkers] 产出；慢趟每个文件只遍历一次方法调用集（同文件多个元素去重）。
+ * [collectSlowLineMarkers] 产出，且**逐元素认领**（见下节）。
+ *
+ * ## 慢趟必须逐元素认领（平台一个高亮 pass 会把本函数调用两次）
+ *
+ * 平台 `LineMarkersPass` 把一个文件的元素按「脏区 / 可见区」切成两份，**分别**调一次慢趟 provider：
+ * `queryProviders(elements.inside(), …)`（`LineMarkersPass.java:108`）与
+ * `queryProviders(elements.outside(), …)`（`:114`），两次都落到
+ * `provider.collectSlowLineMarkers(…)`（`:222`）；切分本身在 `LineMarkersPass.java:104`
+ * （`Divider.divideInsideAndOutsideInOneRoot`）。由此推出三条硬约束：
+ *
+ * 1. **每个 leaf 在一个 pass 里只出现在 `inside` / `outside` 之一** ⇒ 逐元素认领天然幂等：
+ *    一个 anchor 在一个 pass 里恰 1 枚；
+ * 2. **禁止「整文件扫描 + 调用级去重集」**（D327 的根因）：`HashSet<PsiFile>` 的生命周期是
+ *    「一次 provider 调用」，比平台的「一个 pass 两次调用」短一级 ⇒ 两次各扫一遍全文件、
+ *    同一个 anchor 各产一枚；普通 `LineMarkerInfo` 不参与 `mergeLineMarkers`
+ *    （`LineMarkersPass.java:130-141`），两枚都进 gutter ⇒ 同行两枚图标；
+ * 3. **禁止任何跨调用的去重状态**：平台不向 provider 暴露 `passId`，跨调用的登记要么重复
+ *    （pass 边界变了），要么把图标「粘性吞掉」（下一次 pass 不产出）。幂等性只能来自
+ *    「逐元素认领」这个形态本身。
+ *
+ * 元素门 [candidateCall] 是 O(1) 语法判定（零 resolve、零子树遍历），形态照
+ * `IbatisCallSiteTargets.candidateCall`。
  *
  * ## 与既有 provider 的边界
  *
@@ -114,14 +134,12 @@ class HqlForwardedCallSiteGutterLineMarkerProvider : LineMarkerProvider {
 
         val project = elements.first().project
         val index = project.getService(HqlForwardedParamIndex::class.java)
-        // 同一文件在 elements 里会出现很多次（平台按文件一次性喂全部元素）：每个文件只扫一趟
-        val scannedFiles = HashSet<PsiFile>()
+        // 逐元素认领（平台契约见类 KDoc「一个 pass 两次调用」）：只对 elements 里**自己这一枚** leaf
+        // 认领，一个 leaf 只属于 inside / outside 之一 ⇒ 同一 anchor 每 pass 恰 1 枚。
+        // 反例（D327）：整文件扫描 + 调用级 scannedFiles 会让两次调用各产一枚。
         for (element in elements) {
-            val file = element.containingFile ?: continue
-            if (!scannedFiles.add(file)) continue
-            for (call in PsiTreeUtil.collectElementsOfType(file, PsiMethodCallExpression::class.java)) {
-                createMarker(call, index)?.let(result::add)
-            }
+            val call = candidateCall(element) ?: continue
+            createMarker(call, index)?.let(result::add)
         }
     }
 
@@ -241,6 +259,35 @@ class HqlForwardedCallSiteGutterLineMarkerProvider : LineMarkerProvider {
                 if (call != null && call.methodExpression === ref && ref.referenceNameElement === anchor) return call
             }
             return PsiTreeUtil.getParentOfType(anchor, PsiMethodCallExpression::class.java, false)
+        }
+
+        /**
+         * **元素门**（D327）：`elements` 里的一枚 leaf → 它自己认领的那个调用表达式；不是候选返回 null
+         * （**零 resolve、零子树遍历、零字符串求值**）。
+         *
+         * 形态照 [IbatisCallSiteTargets.candidateCall] 的前三道判据，三条都是 O(1) 语法级：
+         * 1. 叶子必须是 [PsiIdentifier]，且是某个 [PsiReferenceExpression] 的 `referenceNameElement`
+         *    —— 排除限定符里的同名标识符（`a.b()` 里的 `a`）、变量名、类名、实参里的同名引用；
+         * 2. 该引用表达式**就是**某个 [PsiMethodCallExpression] 的 `methodExpression`
+         *    —— 排除实参 / 限定符位置的子表达式（它们同样挂在 `PsiReferenceExpression` 下）；
+         * 3. 返回值与 [createMarker] 的锚点判据（`call.methodExpression.referenceNameElement`）
+         *    **逐字对齐**：门放行的 leaf ⇔ createMarker 能挂的 leaf。两处必须同源，否则会出现
+         *    「门吃掉合法 leaf ⇒ 图标变少」的新缺陷（计划 R-1，`candidateCall完备性` 用例钉住）。
+         *
+         * **不做**「实参里有字符串形态」这一道：它需要读实参表与求值，属于重判定的第一道门，
+         * 留在 [resolveForwardedHql] ①（那条缝同时要记 `candidateCalls` 成本读数）。
+         * **不做** qualifier / 方法名白名单那两道（iBatis 通道的语义约束，与本通道无关）：
+         * 用户形态 `oneOrThrow(...)` 正是**裸调用**，加了限定符要求就会漏标。
+         */
+        internal fun candidateCall(element: PsiElement): PsiMethodCallExpression? {
+            val identifier = element as? PsiIdentifier ?: return null
+            val ref = identifier.parent as? PsiReferenceExpression ?: return null
+            // 限定符里的同名标识符也挂在 PsiReferenceExpression 下，但不是 referenceNameElement
+            if (ref.referenceNameElement !== identifier) return null
+            val call = ref.parent as? PsiMethodCallExpression ?: return null
+            // 必须是被调方法的那个引用表达式，不是实参/限定符位置的子表达式
+            if (call.methodExpression !== ref) return null
+            return call
         }
 
         /** 该调用所属工程的形参下标缓存。 */
