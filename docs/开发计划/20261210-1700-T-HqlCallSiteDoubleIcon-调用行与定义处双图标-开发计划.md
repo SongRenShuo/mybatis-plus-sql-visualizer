@@ -367,3 +367,21 @@ internal fun candidateCall(element: PsiElement): PsiMethodCallExpression? {
 | iBatis 全项目门 | `IbatisCallSitePreviewLineMarkerProvider.kt:142`、`:617-621`；`IbatisCallSiteTargets.kt:93-104`、`:172` |
 | demo 工程 iBatis 语料 | `mybatis-plus-sql-visualizer-demo/cust-big-demo/cust-order/src/main/resources/sqlmap/*.xml` |
 | 现有用例全绿 | `HqlForwardedCallSiteGutterLineMarkerProviderTest` 11/0/0、`HqlDefinitionSiteGutterLineMarkerProviderTest` 9/0/0（本单实测） |
+---
+
+## 十、沙盒验收读数（2026-12-10 19:20，IDEA 2024.3.7.1 沙盒）
+
+装置：`./gradlew runIde -PgifRobotServer=true --args="<demo>/jpa-hibernate-demo"`，沙盒 config 预置
+`MpSqlVisualizerSettings.callSiteSqlPreviewEnabled=true`（**只改沙盒 config，不改仓库代码**），
+窗口 1400×992，文件 `WmsBookingLookupSupport.java`。
+
+| 位置 | 期望 | 实测 | 判据 |
+|---|---|---|---|
+| 第 **50** 行（`public WmsBookingDockBooking getBooking(...)`） | 1 枚（券1） | **1 枚** | 截图 `record/tmp/out/d327-window.png`，gutter 条带放大 5x 为 `d327-gutter-zoom.png` |
+| 第 **62** 行（`return oneOrThrow(label: field + "[" + status + "]", hql,`） | 1 枚（券2） | **1 枚** | 同上；**用户报障形态「两枚」未复现** |
+
+结论：**D327 沙盒通过**。像素判据另有一份读数（`probe_d327_d328.py` 的 blob 检测在暗色主题下对
+`sqlGutter.svg` 的绿色描边不敏感，最终以**放大截图人工计数**为准，属技能「证据分级」里最高一级）。
+
+未覆盖：滚动到文件中部使 `outside()` 非空这一条件由本次视口天然满足（62 行在屏内、55~70 行区间外仍有内容），
+但未单独构造「outside 为空」的对照——该对照由 `test平台契约双趟` 用例在测试面覆盖。
