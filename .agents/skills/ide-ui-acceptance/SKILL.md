@@ -81,6 +81,12 @@ GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧
 3. **提权与输入**：沙盒 IDE 是提权进程，非提权 SendInput 被 UIPI 拦（光标能动、点击/按键全无效）。**整条探针提权跑**：`record/_run_elev.bat`（内容必须纯 ASCII）+ `Start-Process -Verb RunAs -WindowStyle Hidden`。提权进程杀得掉别的提权进程；非提权杀不掉。
 4. **验收前置检查**：IDE 全屏+置顶（`SetWindowPos(HWND_TOPMOST)` 后读回 ex=0x8 才算落实）；demo 工程干净、端口无监听；**沙盒在役包核验**（重大）：javap 沙盒 `plugins/<plugin>/lib/*.jar` 确认被验修复符号在役（JDK8 javap 读不了 21 字节码，用 `~/.jdks/ms-21`），jar mtime 必须晚于修复提交且早于 IDE 启动——**「javap 过 build 产物」不作数**，installPlugin 时点与探针时点错位 2 小时即全盘误诊（实锤过）。
 5. **IDE 状态归一**：等索引完成（右上 Analyzing 消失，轮询区域亮度，最多 90s）再触发动作；关闭 Distraction Free Mode（`Ctrl+Shift+A → Exit Distraction Free Mode`）；工具窗被收起时用 Find Action 搜工具窗名重开；重启后会话页签自动恢复可直接用。
+6. **工程模型真的导入了吗（2026-12-10 新增前置，详见 LESSONS L165）**：起完沙盒先做两条**机器判定**，不过就别进 GUI——
+   ① demo 仓 `.idea/modules.xml` **非空**；② 沙盒日志 `grep -c updateAllMavenProjects` **> 0**。
+   缺任一条时 `Ctrl+Shift+N` / `Find in Files` 恒返回空，**但 Maven 工具窗照样把全部工程列得整整齐齐**（假象），
+   足以把装置问题误判成「插件没装 / 功能没生效」。修法：备份 `.idea` 让它按 pom 重导（比手写 `modules.xml` + `.iml` 脚手架省事，也不用事后清脚手架）。
+   **需要非默认设置时**（如 `callSiteSqlPreviewEnabled` 默认关），直接写沙盒 `config/options/<plugin>.xml`
+   （`<component name="MpSqlVisualizerSettings">`）+ 重启，一次到位，不赌 GUI 勾选。
 
 **2026-11-30 补的五条实测坑（冒烟走查踩到，逐条都有读数）**
 
@@ -211,6 +217,14 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **全屏 webview 窗口压在 z 序最上层会吃点击**：点击前用 `WindowFromPoint(x,y)` 校验落点进程就是目标 IDE（本机 `msedgewebview2` 常在最上层）。表现是「窗口是前台，但点击没反应/点到了别处」。
 - **`--args <目录>` 打开工程时没有工程模型**（不会自动导入 Maven）：`src/main/java` 不是源码根、依赖 jar 不在模型里 ⇒ **同模块的类都解析不了**，功能静默降级到兜底分支。判据是编辑器里 `import` 标红。临时装置：手写 `.idea/modules.xml` + `<module>.iml`（`sourceFolder` + `module-library` 把 `target/acceptance-cp.txt` 的 jar 全列上），**验完删掉**，别留脚手架。
 - **每层单测绿 ≠ 链路通**：本轮判定层 6 例 + 渲染层 5 例 + 接线层 5 例全绿，真机上注解模版从不生效——锚点是「变量声明」时与调用实参的 `PsiReferenceExpression` 既非祖先也非相等，候选调用列表恒空。真机红时先分「环境 or 代码」：**补完环境仍复现才是代码问题**；补环境前就下结论会把真 bug 带进发版。
+
+### 2026-12-10 D327/D328 验收新增五条（装置侧，详见 LESSONS L165）
+
+- **`SetForegroundWindow` 会静默失败 ⇒ 合成键打空**：IDE 在后台、别的窗口在前台时，`ImageGrab(bbox=IDE rect)` 抓到的其实是**前台窗口**的画面，键盘也打进前台窗口（本轮第一次探针把 `Ctrl+Shift+N` 打进了浏览器）。**每次键盘/点击前断言 `GetForegroundWindow()==hwnd`**，兜底 `ShowWindow(SW_MINIMIZE)` + `SW_RESTORE` 强抢；拿不到就抛异常中止，绝不盲打。它**不返回失败信号**，别信返回值。
+- **`Ctrl+Shift+N` 搜不到时的替代路径**：Project 树速搜——点树 → 直接输入文件名 → **立刻回车**。速搜弹窗有 idle 超时，等 2 秒再回车弹窗已关，回车就落到树的当前选中节点上（本轮因此误选中了别的模块）。
+- **`Ctrl+Shift+A` 弹窗未关时，后续 `typewrite` 会打进它的搜索框**：本轮把 `ReloadAllMavenProjects` 和文件名拼成了一句。动键盘前 `Esc` 两三次 + 截图确认无弹窗（同「残留模态框吞输入」那条，但这里是**Find Action 自己的输入框**在吃字符）。
+- **默认关的设置项：写沙盒 `config/options/<plugin>.xml` + 重启，比 GUI 勾选稳**（见「环境就位」第 6 条）。GUI 勾选要同时处理搜索索引、滚动定位、控件形态三重不确定性。
+- **像素判据只作辅助，判据先落截图**：暗色主题下 `sqlGutter.svg` 的绿描边与背景对比度不足，本轮 blob 计数恒 0（`x<220` 扫全高也只捞到状态栏的绿块）；最终结论靠**放大 5x 的 gutter 截图人工计数**。像素法用来交叉验证，不用来当唯一判据。
 
 ## 缺陷登记与修复流程
 

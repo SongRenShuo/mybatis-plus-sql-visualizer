@@ -2287,3 +2287,20 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① `callFinder` 返回 `emptyList()` 同时表示两种语义；② **两档都写成同一句话**——只钉一档的用例抓不到（这正是 W2 存在的理由：只钉 W1 的话，把「真的没有」也写成「索引未就绪」照样绿）。
 
 **Seen 1×（2026-12-10）**——与 **L163** 同族（同一病根：把**认知/时序上的局限**说成**客观事实**；那次是「我认不出这个 API」说成「平台不支持」，这次是「我现在查不了」说成「根本没有」）。判别动作：写降级文案前先问一句「这个失败是**此刻**没有，还是**永远**没有？」——答不出，说明返回值已经丢了一维。
+
+### L165 沙盒验收前先证「工程模型真的导入了」：`.idea/modules.xml` 非空 **且** 日志有 `updateAllMavenProjects`；缺一条时搜索恒空，而 Maven 面板可能仍列出全部工程
+
+**执行者**：仅记性（待补）——机器可做的形态：沙盒起完后先跑一条前置检查（`test -s <demo>/.idea/modules.xml && grep -c updateAllMavenProjects <沙盒日志>`），不满足直接判「装置未就位」并中止验收，不进 GUI。
+
+**规则**：**「起沙盒 → 开文件 → 点图标」这条链有一个隐含前提：工程模型已经导入。前提不成立时，`Ctrl+Shift+N` 与 `Find in Files` 会恒返回空，但 Maven 工具窗照样把工程列得整整齐齐**——这个假象足以让人把装置问题误判成插件缺陷（「插件没装」「功能没生效」）。判据只有两条，都可在动 GUI 之前机器判定：① demo 仓 `.idea/modules.xml` **非空**；② 沙盒日志出现 `updateAllMavenProjects`。缺任一条，先修装置再验收。
+
+**证据**（2026-12-10 D327/D328 沙盒验收）：
+- 现场：demo 仓根 `.idea/modules.xml` **是空文件** ⇒ 工程「有目录、无模块」，`src/main/java` 不是源码根、文件索引为空。
+- 读数：`grep -c updateAllMavenProjects` 沙盒日志 = **0**；`Ctrl+Shift+N` 搜 `AnnoEwAcceptMapper` 只命中 `accept` **目录**，`Find in Files` 搜 `customSqlSegment` 恒 "Nothing found"；同时 Maven 面板里 4 个工程（含 `mybatis-plus-sql-visualizer-demo`）**全部列出**。
+- 反证：备份 `.idea` 让它按 pom 重导后，日志出现 **2 条** `updateAllMavenProjects`，同一搜索立刻命中 `AnnoEwAcceptMapper.java` 全路径，随后两枚注解图标的预览面板都正常产出。
+- 另附同轮两条装置坑（都属「输入打空」族）：`SetForegroundWindow` 静默失败 ⇒ `ImageGrab` 抓到的是前台浏览器、合成键打进浏览器（必须断言 `GetForegroundWindow()==hwnd`，兜底 `minimize+restore`）；Project 树速搜弹窗有 idle 超时，输入后**等 2 秒再回车**会关掉弹窗、回车落到树的当前节点上（本轮因此误选中别的模块）。
+
+**正例**：起沙盒 → 查 `.idea/modules.xml` 与 `updateAllMavenProjects` → 通过后再搜文件；需要非默认设置就直接写沙盒 `config/options/<plugin>.xml` 并重启（一次到位，不赌 GUI 勾选）。
+**反例**：① 搜不到文件就断言「插件没生效」（本轮差一步就这么判）；② 为绕过导入失败手写 `modules.xml` + `.iml` 脚手架——能跑，但验完必须删，且下次换个模块又得重造；③ 依赖 `SetForegroundWindow` 的返回值（它不返回失败信号）。
+
+**Seen 1×（2026-12-10）**——与 L159–L161（真机验收的期望模型/模态框/webview 三坑）同族：**先疑装置，再疑插件**；本条补的是「装置里最容易被 Maven 面板假象掩盖的那一层」。
