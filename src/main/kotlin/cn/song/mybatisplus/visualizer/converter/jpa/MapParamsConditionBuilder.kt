@@ -39,6 +39,14 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
  * （Map 键常写驼峰实体字段名，契约只写了 columnName 一轨，这是显式补强）→ 取路径最后一段
  * （`user.name` → `name`）重试 → 仍失败则原样用最后一段作列名 + warning。
  *
+ * 嵌套路径（T-JpaGenericCoreMapParams T4，对齐用户 `CoreCurdService` 的 key 口径）：
+ *  - `-` 是**关联路径分隔符**（用户 `split(name, "-")`）：`user-name` 与 `user.name` 同义，
+ *    先整段（`user.name`）试匹配、再退末段（`name`）。本版**只解析列名、不展开 join**，
+ *    故命中后补一条 warning 说明 join 未展开（避免用户以为拿到了关联表的限定列）；
+ *  - 首段之后的段以 `MM` 开头是多对多 `root.joinSet(...)` 语义（`roles-MMname` / `roles-MM-name`）：
+ *    join 展开不在本版能力面，**不猜 SQL**——整条条件跳过 + warning
+ *    「多对多 joinSet 暂不支持静态还原: <rawKey>」。
+ *
  * [Dialect] 目前不参与条件构建（列名/值都由模型层给出，标识符引用与分页由
  * `SqlGenerator` 按方言负责）；参数保留以固定跨车道签名。
  */
@@ -59,8 +67,24 @@ object MapParamsConditionBuilder {
         val warnings: List<String>,
     )
 
-    /** 列名解析结果。 */
-    private class ColumnResolution(val columnName: String, val unmatched: Boolean)
+    /**
+     * 列名解析结果。
+     *
+     * @param columnName 命中的列名；未命中时为路径末段原文
+     * @param unmatched  true 表示未在实体列/字段中匹配到，按原样使用并告警
+     * @param warnings   解析期的非阻断说明（`-` 嵌套路径未展开 join），并入 [Result.warnings]
+     */
+    private class ColumnResolution(
+        val columnName: String,
+        val unmatched: Boolean,
+        val warnings: List<String> = emptyList(),
+    )
+
+    /** 用户 `CoreCurdService` 的嵌套关联分隔符：`user-name` 等价 `user.name`（`split(name, "-")`）。 */
+    private const val NESTED_SEPARATOR = '-'
+
+    /** 用户 `CoreCurdService.MANY_TO_MANY_SPLIT`：嵌套段以它开头即 `root.joinSet(...)`。 */
+    private const val MANY_TO_MANY_PREFIX = "MM"
 
     /** 双向后缀名 → 符号的映射（`<>` 与 `!=` 取 `<>`，与契约表一致）。 */
     private val COMPARISON_OPS: Map<MapSuffixOp, String> = mapOf(
@@ -99,7 +123,13 @@ object MapParamsConditionBuilder {
                 warnings += "不支持的后缀: ${entry.unsupportedSuffix ?: entry.rawKey}"
                 continue
             }
+            // 多对多 joinSet（用户 `root.joinSet(...)` 语义）：静态无从还原 join，不猜 SQL → 整条跳过
+            if (isManyToManyPath(entry.propertyPath)) {
+                warnings += "多对多 joinSet 暂不支持静态还原: ${entry.rawKey}"
+                continue
+            }
             val resolution = resolveColumn(entry.propertyPath, table)
+            warnings += resolution.warnings
             if (resolution.unmatched) {
                 warnings += "列名未在实体中匹配到，按原样使用: ${resolution.columnName}（键 ${entry.rawKey}）"
             }
@@ -213,15 +243,58 @@ object MapParamsConditionBuilder {
     /**
      * 属性路径 → 列名（见类注释的匹配顺序）。
      *
-     * 全路径先试；失败再试最后一段（`user.name` → `name`）；仍失败按最后一段原样用并标记未匹配。
+     * 全路径先试；`-` 关联路径按 `user.name` 再试一次（用户 `split(name, "-")` 口径）；失败再试
+     * 最后一段（`user.name` / `user-name` → `name`）；仍失败按最后一段原样用并标记未匹配。
+     *
+     * **不展开 join**：`user-name` 只是列名解析（用户那边是 `path.get("name")`，等价于取关联对象
+     * 的属性；本版不生成 join，故按末段列名还原并留一条 warning，见 [nestedPathWarning]）。
      */
     private fun resolveColumn(propertyPath: String, table: TableInfo): ColumnResolution {
         matchColumn(propertyPath, table)?.let { return ColumnResolution(it, unmatched = false) }
-        val lastSegment = propertyPath.substringAfterLast('.')
-        if (lastSegment != propertyPath) {
-            matchColumn(lastSegment, table)?.let { return ColumnResolution(it, unmatched = false) }
+
+        val nestedPath = propertyPath.replace(NESTED_SEPARATOR, '.')
+        val hasNestedSeparator = nestedPath != propertyPath
+        if (hasNestedSeparator) {
+            matchColumn(nestedPath, table)?.let { return ColumnResolution(it, unmatched = false) }
         }
-        return ColumnResolution(lastSegment, unmatched = true)
+        val lastSegment = nestedPath.substringAfterLast('.')
+        if (lastSegment != propertyPath) {
+            matchColumn(lastSegment, table)?.let {
+                return ColumnResolution(it, unmatched = false, warnings = nestedPathWarning(propertyPath, it))
+            }
+        }
+        return ColumnResolution(
+            columnName = lastSegment,
+            unmatched = true,
+            warnings = nestedPathWarning(propertyPath, lastSegment),
+        )
+    }
+
+    /**
+     * 嵌套路径（`-` 分隔）命中时的说明：本版只解析列名、不展开 join。
+     *
+     * 用户 `CoreCurdService` 对 `names[1]` 走 `path.get(names[1])`，生成的是**关联路径**上的
+     * 谓词；我们只能给出一条平表列名，两者在关联列名与主表列名不一致时会产出错 SQL，
+     * 因此这里显式留痕，而不是静默当成普通列。
+     */
+    private fun nestedPathWarning(propertyPath: String, columnName: String): List<String> =
+        if (propertyPath.indexOf(NESTED_SEPARATOR) < 0) {
+            emptyList()
+        } else {
+            listOf("嵌套关联路径未展开 join（- 分隔），按末段列名还原: $propertyPath → $columnName")
+        }
+
+    /**
+     * 多对多路径判定：`-` 切分后**首段之后**的任一段以 [MANY_TO_MANY_PREFIX] 开头
+     * （与用户实现同口径 `names[1].startsWith("MM")` → `root.joinSet(names[0]).get(去掉 MM 的段)`）。
+     *
+     * 命中即代表用户要的是集合关联上的属性，本版不做 join 展开，故调用方整条跳过——猜一个平表
+     * 列名会把「多对多过滤」静默降级成「主表列过滤」，是最坏的一类错 SQL。
+     * `MMroles-name` 这类首段带 `MM` 的写法不命中（用户那边它是 `root.get("MMroles")`）。
+     */
+    private fun isManyToManyPath(propertyPath: String): Boolean {
+        val segments = propertyPath.split(NESTED_SEPARATOR)
+        return segments.size > 1 && segments.drop(1).any { it.startsWith(MANY_TO_MANY_PREFIX) }
     }
 
     /** 单次匹配：列名（大小写不敏感）→ 实体字段名（大小写不敏感）。 */

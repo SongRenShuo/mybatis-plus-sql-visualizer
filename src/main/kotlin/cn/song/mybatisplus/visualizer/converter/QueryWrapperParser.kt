@@ -823,11 +823,18 @@ class QueryWrapperParser(
             return subQueryCondition(call, if (negated) "NOT IN" else "IN")
         }
         val values = call.args.drop(1).mapNotNull { argAsValue(it) }
-        // D292 V10：`values.isEmpty()` 早退**保持原样、不加留痕**——真实源码形态
-        // `in(col, List.of())` 在 psi 层是 `ValueArg(Placeholder("List.of()"))`（非空），
-        // 本行只在手工夹具 `WrapperCall("in", listOf(ColumnArg))` 时才可达；
-        // 且 MP 的 `inExpression` 对空集合产 `IN ()`（多数方言语法错），省略条件接近安全口径。
-        if (values.isEmpty()) return null
+        // D331-D2（FR-0051）：空集合字面量展开成**零个值** → 条件省略 + 留痕。
+        //
+        // 原契约（D292 V10 实测钉住）：真实源码 `in(col, List.of())` 在 psi 层是
+        // `ValueArg(Placeholder("List.of()"))`（非空），本行「仅手工夹具可达」，故保持
+        // 静默 `return null`、不加留痕——那时静默是安全的，因为真实源码走不到这里。
+        //
+        // 新契约（D331-D1 翻转 psi 层展开后）：`List.of()` / `Arrays.asList()` 展开成零个实参，
+        // 本行成为**真实源码可达**路径。此时再静默省略，用户看到的是「我明明写了 in(...)，
+        // 条件却凭空消失」——与 FR-0051 的诉求（条件不能没有）冲突。故改为 [noteAndNull]：
+        // 条件仍然省略（MP 的 `inExpression` 对空集合产 `IN ()`，多数方言语法错，省略更接近
+        // 安全口径），但必须走既有 `unknownMethods` 红字通道留痕，不许静默。
+        if (values.isEmpty()) return noteAndNull(call)
         return Condition.In(column, negated, values)
     }
 
@@ -1072,15 +1079,18 @@ class QueryWrapperParser(
      *  2. **只对 A 档调用**。B 档（条件语义本来就为空）调用它就是用户可见的假告警：
      *     - `and/or/nested/not` 体内**零调用**（`and(w -> {})`，MP 自身也会拼出非法 `AND ()`，省略更安全）
      *     - `selectFilter` 过滤出零列（上一册 §9.1 已论证）、`apply("")`（渲染层空串剔除）
-     *     - `in/notIn` 空集合：`inList` 的 `values.isEmpty()` 早退**仅手工夹具可达**，真实源码
-     *       `in(col, List.of())` 经 psi 层是 `ValueArg(Placeholder("List.of()"))`（非空）→ 渲染 `IN (?)`，
-     *       故该早退保持原样、不加留痕（D292 V10 实测）。
+     *
+     * ⚠ `in/notIn` 空集合**已从本清单移出**（D331-D2）：D292 V10 时 `in(col, List.of())` 经 psi 层是
+     * `ValueArg(Placeholder("List.of()"))`（非空）→ 渲染 `IN (?)`，`inList` 的 `values.isEmpty()` 早退
+     * 「仅手工夹具可达」，故当时不加留痕是安全的。D331-D1 翻转 psi 层后集合字面量逐元素展开，
+     * `List.of()` / `Arrays.asList()` 变成零个实参，该早退成为**真实源码可达**路径——静默省略就成了
+     * 用户可见的「条件凭空消失」。现在它是 A 档：走 [noteAndNull] 留痕。
      *
      * 已接入（A 档）：`apply` / `exists` / `notExists`（纯运行期片段）、`applyFunc`、
      * `inSql/notInSql` 与 `eqSql/gtSql/geSql/ltSql/leSql` 的片段位、`setEntity`（实体表无列）、
      * `eq/ne/gt/ge/lt/le`（[simple] 列/值还原不出）、`eqOrIsNull`、`allEq`、`like` 六支、
-     * `between`、`in/notIn` 的列位、`isNull/isNotNull`、`not` / `and/or/nested` 的实参位与
-     * 「体内有调用但全失败」的组。
+     * `between`、`in/notIn` 的列位与**空值集合**（D331-D2）、`isNull/isNotNull`、`not` /
+     * `and/or/nested` 的实参位与「体内有调用但全失败」的组。
      */
     private fun noteDroppedCondition(call: WrapperCall) = noteParseFailure(call)
 

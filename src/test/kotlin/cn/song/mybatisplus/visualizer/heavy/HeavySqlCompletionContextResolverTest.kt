@@ -8,6 +8,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlTag
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -27,7 +28,7 @@ import org.junit.Assert.assertTrue
  *    classpath，JavaAnnotationIndex 按 FQN 文本命中 stub 索引）；
  *  - 文件经 createTestProjectStructure() 落磁盘、VFS 写包 WriteCommandAction。
  */
-class HeavySqlCompletionContextResolverTest : HeavyPlatformTestCase() {
+class HeavySqlCompletionContextResolverTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 根下创建源文件（磁盘 + 索引），返回 PsiFile（HeavyAnchorSemanticsTest 同款）。 */
     private fun addSourceFile(name: String, content: String): PsiFile {

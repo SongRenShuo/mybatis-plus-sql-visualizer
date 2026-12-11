@@ -15,6 +15,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.IndexingTestUtil
 import org.junit.Assert.assertEquals
@@ -33,7 +34,7 @@ import org.junit.Assert.assertTrue
  *
  * 依赖真实索引（PsiShortNamesCache），使用 [HeavyPlatformTestCase]。
  */
-class EntityClassFinderIntegrationTest : HeavyPlatformTestCase() {
+class EntityClassFinderIntegrationTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 根下创建 Java 源文件（磁盘 + 索引），返回 PsiClass。 */
     private fun addClassFile(name: String, content: String): PsiClass {

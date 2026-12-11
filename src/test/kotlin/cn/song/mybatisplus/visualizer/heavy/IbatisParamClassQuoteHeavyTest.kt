@@ -13,6 +13,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiShortNamesCache
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import cn.song.mybatisplus.visualizer.ui.IbatisParameterClassResolver
 import org.junit.Assert.assertEquals
@@ -27,7 +28,7 @@ import org.junit.Assert.assertTrue
  *
  * 端到端口径与面板同源：`preview` → `paramHints` → [ParameterReplacer.buildExecutableSql]。
  */
-class IbatisParamClassQuoteHeavyTest : HeavyPlatformTestCase() {
+class IbatisParamClassQuoteHeavyTest : SandboxHeavyPlatformTestCase() {
 
     private val xml =
         """<?xml version="1.0" encoding="UTF-8"?>
