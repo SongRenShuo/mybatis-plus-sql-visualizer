@@ -15,6 +15,7 @@ import cn.song.mybatisplus.visualizer.sql.interceptor.PaginationSimulator
 import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.xml.MockObject
 import cn.song.mybatisplus.visualizer.xml.XmlEwExpander
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser
@@ -22,6 +23,7 @@ import cn.song.mybatisplus.visualizer.xml.XmlParseException
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewProfile
 import cn.song.mybatisplus.visualizer.xml.XmlScriptException
+import cn.song.mybatisplus.visualizer.xml.XmlSelectKey
 import cn.song.mybatisplus.visualizer.xml.XmlStatement
 import cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
@@ -508,6 +510,10 @@ object XmlPreviewService {
         val rendered = model.renderSql()
         val errors = model.errors + extraWarnings + if (includeRenderErrors) rendered.errors else emptyList()
         val sql = rendered.sql
+        // D330（拍板 2）：合法位 `<selectKey>` 被摘除后必须留痕，否则用户以为插件把这段 SQL 吞了。
+        // 走 UI-001 既有分档（同 iBatis 链 `failureWarnings` / `noteWarnings` 口径）：
+        // 有失败档（含 DTD 非法位诊断）时只显示失败档且 ⚠；纯「引擎行为说明」时才走 ℹ。
+        val warningsForLine = if (errors.isEmpty()) selectKeyNotes(model.selectKeys) else errors
         return PreviewResult(
             sql = sql,
             compactSql = sql.replace(WHITESPACE_REGEX, " ").trim(),
@@ -520,12 +526,39 @@ object XmlPreviewService {
             columns = entityContext?.columns.orEmpty(),
             columnComments = entityContext?.columnComments.orEmpty(),
             tableComment = entityContext?.tableComment,
-            warning = errors.joinToString("；").ifEmpty { null },
+            warning = warningsForLine.joinToString("；").ifEmpty { null },
             xmlModel = model,
             // T-InjectionGate T-IG-01：`${}` raw 拼接事实透传（解析期 token 收集，非最终文本 regex——
             // 成功替换为模拟值后文本里已无 `${}` 痕迹）
             hasDollarRawSegments = model.hasDollarRawSegments,
+            // UI-001：ℹ 档判据＝「只有信息级说明、没有失败档」——D330 的摘除说明是唯一新增来源。
+            informationalWarning = errors.isEmpty() && warningsForLine.isNotEmpty(),
         )
+    }
+
+    /**
+     * D330（拍板 2）：被摘除的 `<selectKey>` 的信息级说明（面板横幅走 `ℹ`，见
+     * `SqlPreviewPanelResultView.kt:1021` 的 `informationalWarning` 分支）。
+     *
+     * 文案口径（拍板 3）：回显 `order` **原文** + 一句引擎语义；`order` 缺省时写「order 未写（按 AFTER）」——
+     * `executeBefore = "BEFORE".equals(order)` 是引擎的确定映射（`XMLStatementBuilder:153`），
+     * **不做** iBatis 2 那种「按位置推断 pre/post」。
+     */
+    internal fun selectKeyNotes(selectKeys: List<XmlSelectKey>): List<String> =
+        selectKeys.map { key ->
+            MpSqlVisualizerBundle.message("xml.preview.selectKeySkipped.note", key.id, selectKeyOrderPhrase(key))
+        }
+
+    /** `order` 语义短语：原文回显 + 相对主语句的执行时机（缺省按 AFTER）。 */
+    private fun selectKeyOrderPhrase(key: XmlSelectKey): String {
+        val timing = MpSqlVisualizerBundle.message(
+            if (key.runBefore) "xml.preview.selectKeyOrder.before" else "xml.preview.selectKeyOrder.after",
+        )
+        return if (key.order == null) {
+            MpSqlVisualizerBundle.message("xml.preview.selectKeyOrder.default")
+        } else {
+            MpSqlVisualizerBundle.message("xml.preview.selectKeyOrder.explicit", key.order, timing)
+        }
     }
 
     private fun emptyResult(message: String): PreviewResult = PreviewResult(

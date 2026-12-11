@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mem.MemAccountMapper">
+    <sql id="memAccountColumn">
+        <selectKey keyProperty="accountId" order="BEFORE" resultType="java.lang.String">
+            SELECT SYS_GUID() FROM DUAL
+        </selectKey>
+        MI.ID, MI.ID_TYPE, MI.IDENTITY, MI.STATUS
+    </sql>
+    <sql id="memBaseInfoColumn">BI.CUST_ID, BI.CUST_NAME</sql>
+    <sql id="memInfoColumn">MN.MEM_NO</sql>
+    <select id="findOneBaseInfoByMem" resultType="java.util.Map">
+        select
+        <include refid="memAccountColumn"/>,
+        <include refid="memBaseInfoColumn"/>,
+        <include refid="memInfoColumn"/>
+        from mem_member_account MA LEFT join mem_info MI on MI.ID = MA.ID
+        where MA.tenant_id = #{subSubject,jdbcType=BIGINT}
+        <if test="custId != null"> and BI.CUST_ID = #{custId}</if>
+    </select>
+</mapper>
