@@ -29,7 +29,7 @@
              服务，LightEdit（单文件启动、无 project）下 server 正常监听但 postStartupActivity
              不触发——262 录制沙盒实测全部插件启动活动零日志、tools/list 零 sqlv_。本入口与下方
              ProjectActivity 共用同一个幂等 McpGateRegistrationController.sync，不重复注册。 -->
-        <applicationActivity implementation="cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar"/>
+        <applicationInitializedListener implementation="cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar"/>
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.mcp.McpGateFilterRegistrar"/>
     </extensions>
 </idea-plugin>

@@ -25,7 +25,7 @@ class McpApplicationStartupRegistrationTest {
         assertTrue(
             "缺应用级入口：LightEdit 下 postStartupActivity 不触发，tools/list 会零 sqlv_",
             xml.contains(
-                "<applicationActivity implementation=\"cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar\"/>",
+                "<applicationInitializedListener implementation=\"cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar\"/>",
             ),
         )
         assertTrue(
@@ -43,7 +43,7 @@ class McpApplicationStartupRegistrationTest {
     @Test
     fun `应用级入口必须复用幂等同步器而非自建注册`() {
         val src = appRegistrar.readText()
-        assertTrue("必须实现平台应用级启动活动契约", src.contains(": ApplicationActivity"))
+        assertTrue("必须实现平台应用级启动监听器契约", src.contains(": ApplicationInitializedListener"))
         assertTrue("必须覆盖 execute()", src.contains("override suspend fun execute()"))
         assertTrue(
             "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
