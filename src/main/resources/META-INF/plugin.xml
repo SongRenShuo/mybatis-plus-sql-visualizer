@@ -325,9 +325,24 @@
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.CustomDaoHqlGutterLineMarkerProvider"/>
 
+        <!-- T-HqlPassthroughPreview 券1（D2 定义处锚点）：HQL 在本方法内拼好后经 helper 透传执行时，
+             在**方法名行**（PsiMethod.nameIdentifier）显示预览图标。判据＝方法体内存在 HQL 局部变量且该变量
+             被当实参传给某个方法调用，且方法体内无已被现有 provider 认领的 DAO HQL 调用（同语句让位防双图标）。
+             快路径全 O(1) 预筛 + 一次方法体子树遍历，见 provider KDoc。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.HqlDefinitionSiteGutterLineMarkerProvider"/>
+
         <!-- JDBC 模板 SQL 字符串预览：queryForList/update 等方法的字符串 SQL 实参行显示预览图标（O(1) 方法名判定） -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.JdbcTemplateSqlGutterLineMarkerProvider"/>
+
+        <!-- T-HqlPassthroughPreview 券2（D1，2026-12-09）：HQL 经泛型 helper 透传的**调用行**预览图标
+             （`oneOrThrow(label, hql, names, values)` 行）。只走慢趟 collectSlowLineMarkers
+             （getLineMarkerInfo 恒 null——快路径零 resolve 红线）；判定＝调用行实参 ↔ 被调方法形参
+             反查 + 被调方法体内 DAO HQL 调用，见 provider KDoc。通道开关复用 T-CallSitePreview 的
+             设置项 `callSiteSqlPreviewEnabled`（设置页「调用处也显示预览图标（上一层）」，默认关，D5）。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.HqlForwardedCallSiteGutterLineMarkerProvider"/>
 
         <!-- T-PreviewShortcut：实体级 @NamedQuery/@NamedQueries 预览图标（锚 @NamedQuery 注解的 @ token） -->
         <codeInsight.lineMarkerProvider language="JAVA"
@@ -432,6 +447,13 @@
                            key="notification.group.repair"
                            displayType="BALLOON"/>
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.update.StartupUpdateCheck"/>
+
+        <!-- T-ChannelBridge T3：存量「更新来源」记账迁移。**应用级**活动（StartupActivity，非
+             ProjectActivity）——一次应用启动跑一次，不读 autoCheckUpdate 等任何用户开关：
+             迁移要的是「账本写着我们自己写的 Gitee 来源就纠正成 Marketplace」，与用户开不开自动
+             检查、开几个工程都无关；挂在项目级活动上会让关掉自动检查的用户永远卡在 Gitee 来源
+             （收不到市场正式版）。后台线程、一会话一次、失败静默都在 UpdateSourceMigration 内部。 -->
+        <postStartupActivity implementation="cn.song.mybatisplus.visualizer.update.UpdateSourceMigrationActivity"/>
 
         <!-- T-M31.14 日志自动监听：设置「项目启动时自动开始监听」开启时项目打开即挂载控制台监听 -->
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.log.LogStartupCapture"/>
@@ -558,6 +580,12 @@
              代码读取：ui/gutter/IbatisXmlToJavaLineMarkerProvider.requiresCallerProvider。 -->
         <registryKey key="sqlvis.gutter.ibatisXmlArrowRequiresCaller" defaultValue="true"
                      description="Show the iBatis XML-statement navigation arrow only when a Java call site actually references that statement. Disable to draw the arrow unconditionally (legacy behavior: the target is resolved on click)."/>
+        <!-- T-CallSitePreview P5 密度门（T-CallSitePerf 收口后上调 400 → 2000）：调用处预览图标每趟每文件
+             最多反查多少个候选调用；超过即整趟放弃（0/负数＝关闭密度门）。优化后稳态 ≈12.5µs/候选
+             （800 候选 = 10.5ms、2000 候选 ≈ 25ms），故 2000 只用来挡生成代码级别的怪物文件。
+             代码读取：ui/gutter/IbatisCallSitePreviewLineMarkerProvider.maxCandidatesProvider。 -->
+        <registryKey key="sqlvis.gutter.callSiteMaxCandidates" defaultValue="2000"
+                     description="Maximum number of candidate calls the call-site SQL preview gutter resolves per file per pass. Whole-pass yield above this limit (0 or negative disables the density gate)."/>
         <!-- T-IndexScanSweep2 P1：补全候选「项目级名称清单」（跨文件 <sql id> / mybatis-config <properties> key）
              是否走一次构建并缓存的服务。默认 true＝按索引状态失效、补全期零 PSI 全扫；false＝回到每次补全
              现扫（FileTypeIndex 全项目 XML + 逐个建 PSI）的旧行为，供真机 A/B。回退通道，下一版删除。
@@ -775,5 +803,11 @@
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisXmlToJavaLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisJavaToXmlLineMarkerProvider"/>
+        <!-- T-CallSitePreview T1（车道 A）：调用处（上一层）预览 SQL 图标——锚被调方法名的 identifier，
+             点击预览被调方法体内那条 iBatis 语句的 SQL。默认关闭（设置项「在调用处也显示预览图标」），
+             判定全在慢趟（getLineMarkerInfo 恒 null），G2 方法名互斥保证不与上一条的箭头/预览双图标。
+             位置紧跟 IbatisJavaToXmlLineMarkerProvider，不改既有图标左右顺序。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.IbatisCallSitePreviewLineMarkerProvider"/>
     </extensions>
 </idea-plugin>

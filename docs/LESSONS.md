@@ -2128,3 +2128,211 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 **反例**：①「两侧都编译通过、都有测试」当作协议没漂移；②守卫在测试里复述一份期望键清单再去比对——那是第三份字面量，不是读任一侧的真实产物；③锚点找不到时 `assumeTrue` 跳过或返回空集合——守卫失去目标站点却照样绿（L149 同族），本例锚点丢失一律硬失败；④预期读数想当然——「写侧删 port 恰 1 处」实际是 2 处（必填键缺失 + 幽灵键，同一个键同时触发两条判据），跑出来才知道。
 
 **Seen 1×（2026-12-07）**——与 L149 同族（覆盖面有一个洞）：L149 是同一守卫漏了一个环境，本条是两侧守卫各漏了对侧。可迁移的判别动作：`grep -rnE '"[a-zA-Z]+"\.equals\(' sub-projects/*/src/main` 列出解析器的键分支，再找写侧的拼装点，确认至少有一个测试同时触达两者。
+
+### L156 持久化组件的「内存态」与「落盘」是两个观测面：验「写进去了」必须走正常退出再读文件，强杀收尾只能证明内存
+
+**执行者**：人工评审（任何 `PersistentStateComponent` / `options/*.xml` 相关改动的真机验收）＋ 验收表里把「内存态」「落盘」拆成两行取数（样板：`docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §13.5 的 A1）
+
+**规则**：平台的设置类组件是内存对象 + 退出时刷盘。判据写「文件里是 X」时，取数路径必须是**正常退出**（关窗口 / Alt+F4，让平台走 saveSettings）；用 `Stop-Process -Force`、任务管理器结束进程这类方式收尾，读到的永远是**上一次**落盘值，它证明不了本次写入。反过来，「内存态已写入」也有价值（日志里的 `Applied(…)` / `set: …`），但要单独记一行，不能和落盘混成一条判据。
+
+**证据**：2026-12-09 T-ChannelBridge 验证更新来源迁移。14:23 与 14:32 两轮日志都读到 `PluginUpdateSourceSync - plugin update source set: https://plugins.jetbrains.com/pluginManager` 与 `Applied(host=…)`，但两轮都以强杀收尾，`options/pluginUpdateSources.xml` 里条目仍是 Gitee——当时据此怀疑「迁移只在内存生效、根本没写进去」，还手工改了 XML 让环境看起来对。改用 Alt+F4 正常退出后，文件在 `15:20:22` 被重写，条目变成 `host="https://plugins.jetbrains.com/pluginManager"`，A1 的落盘一半才真正闭合。
+
+**正例**：验收表把「内存态」与「落盘」拆成两行分别取数；强杀只用来快速看日志，不用来断言持久化；手工改过的值单独标注，绝不当作迁移证据。
+
+**反例**：① 拿强杀后的文件内容断言「没写进去」，回头去改代码修一个不存在的 bug；② 手工改 XML 让环境「看起来对」，然后把这份手工值当成迁移生效的证据；③ 反过来，只验内存态就宣布持久化没问题。
+
+**Seen 1×（2026-12-09）**——与 L64 同族（都先问「这条链路实际怎么走」）：L64 问「链路会不会改 PSI」，本条问「这条写入到底什么时候落到磁盘」。
+
+### L157 沙盒隔离：`-Didea.config.path` 只隔离 config —— `bin/idea.properties` 里写死的 system/plugins 路径会让插件仍从真实目录加载
+
+**执行者**：人工评审（任何「起一个干净沙盒 IDE 验插件」的方案）＋ 用 `IDEA_PROPERTIES` 同时覆盖四路径的启动方式
+
+**规则**：IDEA 的四个路径（config / system / plugins / log）各自有属性键，`bin/idea.properties` 里如果已经写死了其中某几个，命令行 `-D` 未必能覆盖它（该文件在启动早期被读，写法与版本有关）。判「隔离成功」的判据不是「插件没加载」，而是**四个路径都指向临时目录且目录真的被创建/写入**——插件没加载可能只是版本不兼容，那是另一种事故。
+
+**证据**：2026-12-09 T-ChannelBridge 想用 `-Didea.config.path` 起一个隔离沙盒验迁移，实测该安装的 `bin/idea.properties` 把 `idea.system.path` / `idea.plugins.path` 写成了全局路径，插件仍从 `%APPDATA%\JetBrains\IntelliJIdea2026.3\plugins` 加载——沙盒里跑的其实是真机插件，读数与真机同源。
+
+**正例**：准备一份临时 `idea.properties`，用 `IDEA_PROPERTIES` 指过去，同时覆盖 `idea.config.path` / `idea.system.path` / `idea.plugins.path` / `idea.log.path`；启动后先看日志里这四个路径，确认全部落在临时目录，再谈验证结论。
+
+**反例**：① 只给 `-Didea.config.path` 就当沙盒，结果测的是真机环境；② 看到「插件没加载」就以为隔离成功——那多半是版本不兼容；③ 隔离失败后仍把沙盒读数写进验收表。
+
+**Seen 1×（2026-12-09）**——与 L149 同族（覆盖面有一个洞）：L149 是守卫漏了一个环境，本条是「隔离」漏了三个路径。
+
+### L158 改 data class / 构造参数后，Kotlin 增量编译可能不重编依赖它的测试类——表现是一批 `NoSuchMethodError`，不是回归
+
+**执行者**：`./gradlew test` 取读数前（本次改动动过 `PluginSettings.State` 这类构造参数时）先 `rm -rf build/classes/kotlin/test build/tmp/compileTestKotlin`；评审时看到「整批同一异常 + 行号集中在类顶部」按本条处理
+
+**规则**：Kotlin 增量编译的依赖跟踪在「主源码改了构造签名、测试源码没动」时可能漏重编测试类，旧 class 里还是旧签名的 `invoke`/`copy` 调用，运行期抛 `NoSuchMethodError`。判据：**一批用例同时红、异常类型全是 `NoSuchMethodError`/`NoClassDefFoundError`、栈顶行号指向测试类顶部或构造调用**——这形态是陈旧类，不是断言失败。处置是清测试类重编再读，不要先动代码。
+
+**证据**：2026-12-09 T-ChannelBridge T4 修订，删掉 `PluginSettings.State.marketplaceProbeEnabled` 后跑 `PluginSettingsPersistenceTest` 等 20 条全红，全是 `java.lang.NoSuchMethodError at PluginSettingsPersistenceTest.kt:18`；`rm -rf build/classes/kotlin/test build/tmp/compileTestKotlin` 后同一命令 314 tests / 0 failures / 0 errors。
+
+**正例**：先看失败形态再动手——整批同一异常 + 行号集中，先清一次编译产物；清完仍红才是真回归。
+
+**反例**：① 把 `NoSuchMethodError` 当「改坏了」去回滚正确的改动；② 逐条给 20 个用例改断言去迁就陈旧类；③ 把这次读数写进验收表（会得出「改动导致 20 条红」的错误结论）。
+
+**Seen 1×（2026-12-09）**——与 L152 同族（都是「测试环境的假象被当成被测对象的缺陷」）：L152 是静态缝泄漏，本条是编译产物陈旧。
+
+### L159 桌面自动化点不开 IDE 的 gutter 图标时，先查「有没有残留模态框」——合成按键会被它整段吞掉
+
+**执行者**：任何用 pyautogui / ai-hands / SendKeys 驱动 IDE 做真机验收的人
+
+**规则**：IDE 主框架对合成输入的响应有一条隐性前提——**没有开着的模态对话框**。一旦某个 `SunAwtDialog`（`Ctrl+G` 的 Go to Line、Trust Project、重命名预览等）还开着，后续所有 `key`/`type` 都会进那个对话框，主框架既不报错也不响应，表现为「点击有效、快捷键全失效」。排查顺序固定为：① 枚举该进程的全部顶层窗口（`EnumWindows` + `GetClassName` 找 `SunAwt*`），有对话框就先 `Esc` 掉；② 用 `WindowFromPoint(x,y)` 确认落点窗口就是目标（本机实测有全屏 `msedgewebview2` 窗口压在最上层吃点击）；③ 坐标别按「截图缩放比」算，用 `screenshot --region` 裁一块已知区域反推，或先用 1:1 截图对齐。
+
+**证据**：2026-12-10 T-FR0049/FR0050 真机验收，`Ctrl+G` 弹出「Go to Line:Column」后没关，接下来 6 次快捷键（`Ctrl+Shift+N`、`Alt+Shift+Q`、`Ctrl+E`）全部无响应，白耗 ~20 分钟；`Esc` 关掉后第一次点 gutter 图标就打开了预览面板。
+
+**正例**：动键盘前先 `EnumWindows` 扫一遍 `SunAwt*`；点击前先 `WindowFromPoint` 校验；坐标用 `--region` 二分校准。
+
+**反例**：① 认为「窗口是前台就一定能收键」；② 反复重试快捷键而不查窗口栈；③ 按截图缩放比直接乘算屏幕坐标（实测偏 1–2 行）。
+
+**Seen 1×（2026-12-10）**——与 L157 同族（都是「环境不是你以为的那个环境」）。
+
+### L160 每一层单测全绿 ≠ 链路通：跨层的「桥」必须单独钉一条用例
+
+**执行者**：多车道并行（各自写自己那层用例）后的中央收口人
+
+**规则**：把一条链路拆给多个车道时，每层的用例只能证明「这层的输入→输出」对，**证明不了上游真的会把正确输入递过来**。收口时必须为每个「跨层接缝」补一条用例：造一个真实形态的上游输入（不是直接调下游函数），断言下游被调用且产出正确。判据：如果某条用例是「直接构造 X 调 Y」，那它就覆盖不了「X 从哪来」。
+
+**证据**：2026-12-10 T-FR0049/FR0050。判定层 6 例、渲染层 5 例、接线层 5 例全绿，真机上注解模版**从不生效**——因为 `resolveAnnotationTemplate` 只按「实参 == 锚点 / 实参是锚点祖先」匹配消费调用，而真机锚点是**变量声明**上的标识符，调用实参是 `PsiReferenceExpression`，两者既非祖先也非相等 ⇒ 候选列表恒空。补 `WrapperAnchorTemplateResolutionTest`（声明锚点 → 命中）后，摘掉判据即转红。
+
+**正例**：链路上的每个接缝（锚点→调用、调用→判定、判定→渲染、渲染→面板）各有一条「真实形态」用例；至少一条从锚点起步。
+
+**反例**：① 满足于「每层都绿」；② 用「直接调下游」的用例冒充端到端；③ 真机红时先怪环境（本例确实先怪了 Maven 模型，补完仍红才回头看代码）。
+
+**Seen 1×（2026-12-10）**——与 [`经验总结/20260919-2345-多路并行开发中的验证盲区与收口陷阱.md`](经验总结/20260919-2345-多路并行开发中的验证盲区与收口陷阱.md) 同族（并行车道的验证盲区）。
+
+### L161 沙盒 `--args <目录>` 直接开目录时没有工程模型：解析全废，`--args` 打开 pom 目录也不会自动导入 Maven
+
+**执行者**：用 `./gradlew runIde --args=<路径>` 做真机验收的人
+
+**规则**：`runIde --args` 传目录只会「按目录打开」，不会走 Maven/Gradle 导入；没有 `.idea/modules.xml` 与 `.iml` 时，`src/main/java` 不是源码根，**同模块的类都解析不了**（`call.resolveMethod()` 返回 null，插件相关功能静默降级）。两种补法：① 打开**根 pom** 所在目录并让 IDE 导入 Maven（慢，多模块要等几分钟）；② 验收装置的临时做法——手写 `.idea/modules.xml` + `<module>.iml`（`sourceFolder` + `orderEntry type="module-library"` 把 `target/acceptance-cp.txt` 里的 jar 全列上），一次即可让解析恢复正常，**验完把 `.iml`/`modules.xml` 删掉**（它们会污染用户自己的工程模型）。判「解析是否正常」看编辑器里 import 是否还标红，别只看功能表现。
+
+**证据**：2026-12-10 真机验收 FR-0050，`--args` 打开 `mybatis-plus-demo` 后 `AnnoEwAcceptMapper` 不可解析；写 `.iml` + 86 个 jar 后恢复正常（该次仍红是代码 bug，见 L160）。
+
+**正例**：验收前先确认「源码根 + 依赖 jar 都在模型里」；用 `target/acceptance-cp.txt` 这类现成 classpath 落盘生成 iml。
+
+**反例**：① 把「功能没生效」直接归因为环境；② 往用户仓库里留下 `.iml`/`modules.xml`；③ 在无模型工程里跑需要类型解析的验收。
+
+**Seen 1×（2026-12-10）**——与 L157 同族（沙盒隔离/环境认知）。
+
+### L162 字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道
+
+**执行者**：仅记性（待补）
+**规则**：**「字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道，否则调用行与定义处会同时零图标。」** 判据不是「HQL 内容对不对、参数形态对不对、实体能不能解析」——这三样在跨边界前后**完全一样**，变的是求值链能不能走通。所以报障进来先问一句：这条 SQL 的**字面量与执行点是不是同一个方法体**？不是就属于本族，别去查 HQL 正则、别去查实体解析、也别用「形参叫 `hql`/`sql` 就认领」这种弱启发补图标（只有图标没有内容比没图标更差）。
+
+**证据**（T-HqlPassthroughPreview，2026-12-09）：
+- 报障形态：HQL 在业务方法内多行 `+` 拼接 → 交给泛型 helper → helper 内 `commonDao.findByQuery(hql, names, values)`。三处锚点（方法名行 / helper 调用行 / DAO 调用行）**全 0 枚**，用户原话「没有显示图标」。
+- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
+- 探针读数（`BasePlatformTestCase`，用户形态夹具）：`line=23 name=findByQuery custom=false methodAnchor=false hql=false jdbc=false`、`line=18 name=uniqueResult custom=false methodAnchor=false hql=false jdbc=false`、`line=4 name=findOne custom=false methodAnchor=false hql=false jdbc=false`，且 `locator@findByQuery = null`；**同方法内直接调 DAO 的正向对照 `CONTROL findByQuery custom=true`**（`info=from WmsDock where updateInfo.beDelete = …`）。唯一差别就是方法边界 ⇒ 根因不在内容/参数/实体。
+- 正向对照的**方法名行同样是 0**（`CONTROL findInline methodAnchor=false`）：`StringSqlMethodGutterLineMarkerProvider` 对 CUSTOM_DAO 家族显式让位。这条读数决定了任何「方法名行」补图标方案都必须带**同语句让位**规则，否则同一条 HQL 会双亮。
+- 计划册：[`开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md`](开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md)（§二读数、§三根因三层、§六负例表）。
+
+**正例**：跨边界通道**复用同一个提取出口**——`CustomDaoHqlLocator.extractHqlTextForPreview`（`psi/jpa/CustomDaoHqlLocator.kt:753`，与认领判定 `extractHqlString` 同一实现）同时被两个新 provider（定义处 / 调用行）调用：调用方只负责「拿到哪个表达式」（局部变量初始化式 / 调用处实参），求值永远走这一处。
+**反例**：在 provider 里另写一份「字面量 + `+` 拼接」的提取逻辑——本仓已有两套提取逻辑分叉的先例（T-EmbeddedColPrefix，`extractArgumentText` 的 KDoc 记着这笔），分叉后两处对 `StringBuilder` 承载、方法返回值、常量字段的处理必然不同步，同一条 HQL 在两个入口给出不同结果。
+
+**Seen 1× (2026-12-09)**——与 L122（同一段纯逻辑复制多份＝没修）互补：L122 讲「别复制」，本条讲「哪些地方**必须**有显式通道」；可迁移的判别动作：任何「字符串 SQL 认领/预览」类判据改动，先问「这条 SQL 的求值链跨不跨方法边界」，跨就必须同时给定义处与调用行两个锚点，并让两者共用同一提取出口。
+
+### L163 反射调用平台 API：「能力存在」与「某个版本恰好有的工厂方法名」必须分开判，否则会把「我认不出」说成「平台不支持」
+
+**执行者**：仅记性（待补）——机器可做的形态：反射探测类都要有一份「只有新形态 / 只有旧形态 / 两者皆无 / 能力开关为假」的四形态替身用例；缺哪一形态，对应探针必须红。
+
+**规则**：**「反射探测平台能力时，判『有没有这个能力』只能看服务类/读写方法在不在；『怎么造对象』是第二个独立维度，任何单个版本才有的工厂方法名都不许当能力的必要条件。」** 判据顺序固定：服务类在不在 → `isFunctionalitySupported()` 是否为真 → 读写方法齐不齐 → 工厂形态（旧 `create*` / 新门面）→ 都没有才判「平台无此能力」。附则两条：① 失败必须能说出「卡在第几步」，别用 `runCatching{}.getOrNull()` 把原因吞成 null；② 面向用户的文案里出现「当前 IDE 版本不支持 X」之前，先去平台 jar 里把 X 的方法表打出来——这句话把锅甩给平台，一旦甩错，bug 会静默潜伏一整个大版本。
+
+**证据**（T-SourceProbe262，2026-12-10）：
+- 真 jar 七版对照（JetBrains maven `com.jetbrains.intellij.platform:ide-impl`，逐版解析 class 方法表 + 全 jar 扫类名）：243 / 251 / 252 / 253 / 261 **整条 `PluginUpdateSource` 能力都不存在**（0 命中）；**2026.2 全线**（262.8665.258 / 262.9437.185 / 262.10315.125 / 262.10968.63 / 262.11879.100 / 262.13037.15）有服务但 `createMarketplacePluginUpdateSourceId` / `createCustomRepositoryPluginUpdateSourceId` **全部 0 命中**，只有门面 `PluginUpdateSourceServiceImplKt.createRepository(String)`；2026.3（263.7307.200）两种都有。
+- 用户真机截图（IDEA 2026.2.4 + 插件 2026.12.10）：关于页「更新来源：未登记 · **当前 IDE 版本不支持登记**」；真机日志同形：`plugin update source service unavailable — skip update source bookkeeping`（info 级、无 detail），连带安装收尾写来源 / 存量迁移 / 「修复来源」/「改用市场更新」四条全静默失效。
+- 修复后真机日志（2026.2.4 `262.11879.100`，2026-12-10 14:44:58）：`plugin update source set: https://plugins.jetbrains.com/pluginManager (previous=https://gitee.com/songrenshuo/…/update/plugins.xml)` + `update source migration: legacy self-installer source — … (Applied(…))` ⇒ 新形态在真机端到端走通。
+- 文档：调研报告 [`调研报告/20261210-1330-IntelliJ平台插件更新来源能力-版本矩阵-调研报告.md`](调研报告/20261210-1330-IntelliJ平台插件更新来源能力-版本矩阵-调研报告.md)；立项册 [`开发计划/20261210-1315-T-SourceProbe262-…-开发计划.md`](开发计划/20261210-1315-T-SourceProbe262-平台更新来源API在2026.2补丁线缺失致来源记账全链失效-开发计划.md)（§九实施记录）。
+
+**正例**：`ReflectiveSourceApi.Probe` 密封态把「能力」与「形态」拆成两步；先问 `isFunctionalitySupported()`，再按形态挑工厂；新形态**按形参类型**挑重载（`parameterTypes[0].isAssignableFrom(String::class.java)`），不靠「名字 + 参数个数」。
+**反例**：① 原 `create()` 把两个 `create*` 当硬门，缺一个就 `return null` ⇒ 判「平台无能力」；② 守卫替身只按**一种**形态手写（我们的 `FakeModernSourceFacade` 起初只有 `createRepository(String)` 一个重载，而真门面有 `(String)` 与 `(PluginUiModel)` 两个 arity=1 重载，`Class.getMethods()` 顺序无保证）⇒ 用例恒绿、真机有概率绑错重载抛 `argument type mismatch`。**替身必须与真类同构，重载形态也算同构的一部分。**
+
+**Seen 1×（2026-12-10）**——可迁移的判别动作：任何「反射探测 + 降级文案」的组合改动，先问两句——「这个判据是能力还是形态？」「我拿的那份 jar 里，这类名到底有几个重载？」。同族参考 L122（纯逻辑复制多份＝没修）、L159（工具没报错但结果不是你以为的）；同一病根在**时序**维度上的镜像见 L164（把「我现在查不了」说成「根本没有」）。
+
+### L164 降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档文案也必须可区分
+
+**执行者**：仅记性（待补）——机器可做的形态：每个降级返回点都配**一对**用例（临时不可用态断言 A 档文案、真没有态断言 B 档文案，两档互相断言对方的关键词不出现），再加一次反向探针把判据挪回旧位置，确认 A 档那条恰红、B 档仍绿。
+
+**规则**：**降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档的文案也必须可区分；把二者压成一个空返回值，等于让 UI 把临时状态说成永久缺陷。**
+
+**证据**（D329，2026-12-10）：
+- 病根 `02a236a79:48-58`：`callFinder` 在 dumb 期 `return emptyList()`——同一个空列表既表示「查过了，没有」也表示「没法查（索引还没建好）」。上层无从区分，只能按「没有」写文案，于是横幅把「索引未就绪」说成「未找到 Mapper 方法 … 的调用」，把用户引去查一个根本不存在的调用处。
+- D328 把 dumb 判据提到所有 PSI 解析之前（`XmlEwResolver:120-130`），横幅改说「索引未就绪（dumb 模式），暂不展开 MP 占位 …；索引就绪后重试或点「刷新」」；`EwResolution` 四态（`Resolved` / `FoundWithoutFragment` / `NotFound` / `ArgUnavailable`）让「找到但为空」与「没找到来源」在**类型上**分开。E7 读数：dumb ⇒ `NotFound`，reason 含「索引未就绪」、不含「未找到」。
+- D329 补守卫：W1（dumb 态，横幅恰 1 条）+ W2（smart 态真无调用处，仍说「未找到 Mapper 方法 … 的调用」）成对钉住两档；反向探针两形态均 **W1 恰红、W2 仍绿**——P1 把判据挪回 `callFinder` 内部（恢复 `emptyList()`）⇒ W1 红在 `findWrapperParam` 的 `IndexNotReadyException`；P2 只把文案改回「未找到」⇒ W1 红在「必须说索引未就绪」断言。
+- 同单实测（如实登记）：XML 链 `resolve` 首段 `JavaPsiFacade.findClass`（`XmlEwResolver.kt:85`）在 dumb 期抛 `IndexNotReadyException`，故「XML 链的 dumb 文案」在 243 上**走不到**，W1 因此打在 `resolveForMethod`。⇒ **「临时不可用」这一档在 UI 上能不能被看见，本身取决于判据放在哪一层**：判据晚一层，用户看到的不是错文案，而是异常 + `runWhenSmart` 重试。
+
+**正例**：`EwResolution` 四态做成密封接口；dumb 落 `NotFound` 但 reason 明写「索引未就绪」，`FoundWithoutFragment`（wrapper 无条件＝合法空）不进横幅、只在面板 meta 留一句可查的交代。
+**反例**：① `callFinder` 返回 `emptyList()` 同时表示两种语义；② **两档都写成同一句话**——只钉一档的用例抓不到（这正是 W2 存在的理由：只钉 W1 的话，把「真的没有」也写成「索引未就绪」照样绿）。
+
+**Seen 1×（2026-12-10）**——与 **L163** 同族（同一病根：把**认知/时序上的局限**说成**客观事实**；那次是「我认不出这个 API」说成「平台不支持」，这次是「我现在查不了」说成「根本没有」）。判别动作：写降级文案前先问一句「这个失败是**此刻**没有，还是**永远**没有？」——答不出，说明返回值已经丢了一维。
+
+### L165 沙盒验收前先证「工程模型真的导入了」：`.idea/modules.xml` 非空 **且** 日志有 `updateAllMavenProjects`；缺一条时搜索恒空，而 Maven 面板可能仍列出全部工程
+
+**执行者**：仅记性（待补）——机器可做的形态：沙盒起完后先跑一条前置检查（`test -s <demo>/.idea/modules.xml && grep -c updateAllMavenProjects <沙盒日志>`），不满足直接判「装置未就位」并中止验收，不进 GUI。
+
+**规则**：**「起沙盒 → 开文件 → 点图标」这条链有一个隐含前提：工程模型已经导入。前提不成立时，`Ctrl+Shift+N` 与 `Find in Files` 会恒返回空，但 Maven 工具窗照样把工程列得整整齐齐**——这个假象足以让人把装置问题误判成插件缺陷（「插件没装」「功能没生效」）。判据只有两条，都可在动 GUI 之前机器判定：① demo 仓 `.idea/modules.xml` **非空**；② 沙盒日志出现 `updateAllMavenProjects`。缺任一条，先修装置再验收。
+
+**证据**（2026-12-10 D327/D328 沙盒验收）：
+- 现场：demo 仓根 `.idea/modules.xml` **是空文件** ⇒ 工程「有目录、无模块」，`src/main/java` 不是源码根、文件索引为空。
+- 读数：`grep -c updateAllMavenProjects` 沙盒日志 = **0**；`Ctrl+Shift+N` 搜 `AnnoEwAcceptMapper` 只命中 `accept` **目录**，`Find in Files` 搜 `customSqlSegment` 恒 "Nothing found"；同时 Maven 面板里 4 个工程（含 `mybatis-plus-sql-visualizer-demo`）**全部列出**。
+- 反证：备份 `.idea` 让它按 pom 重导后，日志出现 **2 条** `updateAllMavenProjects`，同一搜索立刻命中 `AnnoEwAcceptMapper.java` 全路径，随后两枚注解图标的预览面板都正常产出。
+- 另附同轮两条装置坑（都属「输入打空」族）：`SetForegroundWindow` 静默失败 ⇒ `ImageGrab` 抓到的是前台浏览器、合成键打进浏览器（必须断言 `GetForegroundWindow()==hwnd`，兜底 `minimize+restore`）；Project 树速搜弹窗有 idle 超时，输入后**等 2 秒再回车**会关掉弹窗、回车落到树的当前节点上（本轮因此误选中别的模块）。
+
+**正例**：起沙盒 → 查 `.idea/modules.xml` 与 `updateAllMavenProjects` → 通过后再搜文件；需要非默认设置就直接写沙盒 `config/options/<plugin>.xml` 并重启（一次到位，不赌 GUI 勾选）。
+**反例**：① 搜不到文件就断言「插件没生效」（本轮差一步就这么判）；② 为绕过导入失败手写 `modules.xml` + `.iml` 脚手架——能跑，但验完必须删，且下次换个模块又得重造；③ 依赖 `SetForegroundWindow` 的返回值（它不返回失败信号）。
+
+**Seen 1×（2026-12-10）**——与 L159–L161（真机验收的期望模型/模态框/webview 三坑）同族：**先疑装置，再疑插件**；本条补的是「装置里最容易被 Maven 面板假象掩盖的那一层」。
+
+### L166 `PsiConstantEvaluationHelper.computeConstantExpression` 对**限定引用**（`Constants.WRAPPER`）返回 null —— 常量求值要先 resolve 到 `PsiField`
+
+**执行者**：任何在注解/表达式里求 `@Param(Constants.X)`、`@TableName(Const.TABLE)` 这类常量引用的代码
+
+**规则**：平台求值器对字面量、拼接、同文件常量变量都能算，但**限定引用**（`类名.字段`）会直接返回 null，
+即便 `reference.resolve()` 能正常拿到 `PsiField`、其 initializer 就是 `"ew"`。正确姿势是两步：
+
+```kotlin
+val field = (expr as? PsiReferenceExpression)?.resolve() as? PsiField
+val value = field?.initializer?.let { helper.computeConstantExpression(it) }
+    ?: helper.computeConstantExpression(expr)   // 兜底：字面量/拼接
+```
+
+判据：**求值返回 null 时先打点看 `resolve()` 拿没拿到 `PsiField`**——拿到了就不是「引用不可解析」，是「求值器不认限定形态」。
+
+**证据**：2026-12-10 D325（`@Param(Constants.WRAPPER)`）。两条链改走常量求值后仍红，S0 打点显示
+`valueClass=PsiReferenceExpressionImpl`、`resolve=PsiFieldImpl`、`computed=null`；改为对 initializer 求值后两条用例立刻绿。
+
+**正例**：先 resolve 到声明再求值；把「求值失败」与「解析失败」分别打点，别混成一个 null。
+
+**反例**：① 看到 null 就认定「常量类不在 classpath」；② 退回按 `text` 做字符串匹配猜变量名（`Constants.WRAPPER` 的常量值不一定等于字段名）。
+
+**Seen 1×（2026-12-10）**——与 L159 同族（都是「工具没报错，但结果不是你以为的那个」）。
+
+### L167 平台的一次「扫描」不等于一次回调：同一元素可能被分两趟叫到，去重判据必须落在**元素级幂等**，不能靠「每趟新建的已扫描集合」
+
+**执行者**：仅记性（待补）——机器可做的形态：给慢趟写一条「同元素喂两遍」的用例（构造一次 pass 拆成 inside/outside 两批元素，各调一次），断言产出条数 = 元素数而非调用次数；再反向把判据挪回「每趟新建 set」，确认该用例恰红。
+
+**规则**：**任何挂在平台 pass 回调上的产出，幂等性要由「这个元素我认领过没有」保证，而不是「这个文件我这趟扫过没有」。** 平台把一次逻辑扫描拆成多次回调是它的自由（本轮实测是同一 pass 对同一文件分 inside/outside 两次），凡是「每次调用新建状态」的去重都在这个裂缝上失效。
+
+**证据**（D327，2026-12-10）：
+- 病根：平台 `LineMarkersPass:104-114` → `:222` 在**一个高亮 pass 内两次**调 `collectSlowLineMarkers`；券2 的慢趟用「每次调用新建」的 `scannedFiles` 判「这个文件扫过没有」⇒ 同一 anchor 被认领两次，调用行出**两枚**图标。普通 `LineMarkerInfo` 不参与 `mergeLineMarkers`（`:130-141`），平台不会替你合并。
+- 修法（`e8dffe66c`）：慢趟改**逐元素认领**，删掉整文件扫描与 `scannedFiles`——幂等性从「文件级」下沉到「元素级」，成本反而下降（不再整文件扫）。
+- 读数：探针 P1「双趟用例」在修复前恰红 2/4 枚，修复后 `17/0/0/0`；沙盒 243 真机第 50 行 1 枚 / 第 62 行 1 枚。
+
+**正例**：`Element` 作 key 的 `HashSet` 认领（或对元素自身做标记），重复喂同一元素天然幂等。
+**反例**：① 「每趟新建」的 `scannedFiles` 当去重集；② 指望平台的 `mergeLineMarkers` 兜底——它只处理特定类型的 marker。
+
+**Seen 1×（2026-12-10）**——与 **L153**（「重跑失败类」的安全网判据不是「跑了」而是「真的重跑」）同族：都在说「你以为发生了一次的事，实际发生了两次/没发生」。
+
+### L168 给链路上的可选参数配默认值 = 给「漏传」留一条静默降级通道；守卫要断言「跨链产物一致」，不是「不抛异常」
+
+**执行者**：仅记性（待补）——机器可做的形态：同一个输入分别走两条链（注解链 / XML 链）断言**产物逐字相同**；再反向把某条链的实参删掉，确认该断言恰红。只断言「不抛异常 / 有非空结果」的守卫抓不到本类缺陷。
+
+**规则**：**带默认值的可选参数一旦被跨模块复用，漏传就是静默降级**——调用点少传一个实参既不报错也不告警，只是悄悄走默认分支，产出一个「看起来像结果」的残缺结果。因此新链路上线时，判据必须是「两条链对同一输入给出同一产物」，而不是「新链路能跑通」。
+
+**证据**（D328，2026-12-10）：
+- 病根：`AnnotationSqlPreviewService.kt:285` 调 `AnnotationSqlParser.parse` 只传 5 个实参，第 6 参 `extraBindings: Map<String, Any?> = emptyMap()` 走默认空；而 `${ew.*}` 片段的唯一来源 `resolveEwPlaceholders → XmlEwResolver.resolve` 全仓只在 XML 链（`XmlPreviewService.kt:135`）调用 ⇒ 注解链上 `ew` 是空 mock，`TextSqlNode.kt:52/56` 原样输出 `{{ew.customSqlSegment}}`。
+- 为什么「通过」过：首轮沙盒点的是 Service 里 `qw` 变量声明（走 wrapper 链，`model != null` 分支），不是 Mapper 注解图标（走注解链，`xml != null` 分支）——**锚点不同 ⇒ 两条链被当成一条**。
+- 修法（`437e8be98`）：调用处反查 wrapper 实参作第 6 参传入；`XmlEwResolver` 三处静默返回改成带 cause 的 `EwResolution`；`previewWithoutAnnotationTemplate` 防二次注入。读数：两枚注解图标（`@Param("ew")` 与 `@Param(Constants.WRAPPER)`）产物逐字一致、无 `{{` / `${` 残留。
+
+**正例**：可选参数默认值只在**同一条链内部**使用；跨链复用时把「这条链必须提供什么」写成必填或类型化返回值（`EwResolution` 四态）。
+**反例**：① 默认 `emptyMap()` 当「没有也正常」；② 验收锚点随手挑一处就宣布链路通（与 **L160**「每一层单测全绿 ≠ 链路通」同族，本条补的是「锚点挑错 = 链选错」）。
+
+**Seen 1×（2026-12-10）**——判别动作：给函数加可选参数时先问「谁会漏传？漏传后它会安静地做什么？」；答不出，就别给默认值。

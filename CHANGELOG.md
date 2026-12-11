@@ -8,6 +8,48 @@
 
 - **自研 JPA 通用基类 Map 查询（T-JpaGenericCoreMapParams）**：子类调用可按实体实参解析，支持 likeR/likeL 等用户算子，实体解析失败时给出可见原因。
 
+## [2026.12.11] - 2026-12-11
+
+> **撤版后重发**：本版今日曾以发行提交 `29e85abf4` 发布（CI run `48496171483`、GitHub Release `RE_kwDOVS_pps4cZB8Q`、Gitee 发行版 `1432541`），随后因真机发现 D327 / D328 两个缺陷**整版撤掉**（两端发行版与三端 tag 全部删除，已回读确认）。两条缺陷均已修复并合入 master，本段按修复后重写：新增 D327 / D328 两条修复与 D329 一条文案优化。其余条目内容与范围不变。
+
+### Added
+- **「全不选」不再动固定条件（FR-0049 / D322，`94beaa732`）**：没有判断条件的 `eq("status", 1)` 恒参与；标题行新增「含固定」作用域复选框（默认不勾、跨预览记忆），窄面板自动换到第二行。
+- **Mapper 注解 SQL 当模版预览（FR-0050 / D323，`446aefd51`）**：`@Select/@Update` 等注解里的 `${ew.customSqlSegment}` 由调用处 wrapper 片段填充，列清单以注解为准。
+- **`@Param` 支持常量引用形态（D325，`ee17e1084`）**：`@Param(Constants.WRAPPER)` 与 `@Param("ew")` 等价，判定层与 XML 链统一按常量求值取形参名。
+
+- **HQL 定义处方法名行补预览图标（T-HqlPassthroughPreview 券1，`cfc0b451f`）**：方法内拼好 HQL 后经 helper 外传时，方法名行出图标；同方法体内已有 DAO 调用则让位，防同语句双图标。
+- **HQL 经泛型 helper 透传的调用行有预览图标（券2，`160eddbd6`）**：被调方法有源码且 HQL 形参直通 DAO 时亮图标；开关复用设置项 `callSiteSqlPreviewEnabled`（设置页「调用处也显示预览图标（上一层）」，默认关）。
+
+- **新增设置项：在调用处也显示预览图标（上一层）**：iBatis 调用方 `entity.qryXxx(...)` 那一行也出 SQL 预览图标，产物与定义处同源；默认关闭，设置页勾选开启。`a0364c62a` `b6e6e93ad` `f2b172ae7`
+
+### Fixed
+- **2026.2 上「更新来源」恒显示「不支持登记」（T-SourceProbe262 / D326）**：平台把造来源对象的工厂方法挪到了另一个类，插件误判成「平台没这能力」；现新旧两形态都认，对不上时改说「来源探测失败（详见 idea.log）」。
+- **调用行出现两枚重复预览图标（D327，`e8dffe66c`）**：平台一个高亮 pass 会分两次回调慢趟，而慢趟原用「每次调用新建」的 `scannedFiles` 整文件扫一遍；现改逐元素认领，同一行恒一枚。
+- **Mapper 注解模版预览里 `${ew.customSqlSegment}` 未被替换（D328，`437e8be98`）**：`parse` 少传第 6 参 `extraBindings`，片段来源只在 XML 链；现注解链补上，WHERE 段与列清单一致。
+
+### Changed
+- **关于页的披露与说明文案改灰色（T-UiHintGray，`7132c7453`）**：内测提示段落与「未设置（此项关闭）」改走平台的上下文帮助灰，与正文区分，不再像设置项；扫描读数保持正文色。
+- **索引构建期展开 MP 占位不再说「未找到调用」（D329，`befeeceec`）**：改说「索引未就绪，稍后重试或点刷新」——旧文案把临时状态说成永久缺陷。
+
+## [2026.12.10] - 2026-12-10
+
+> 范围＝上一正式版 `2026.12.9`（`0421f1e91`）之后到本版发行提交的全部用户可见增量，即内测 `2026.12.10-beta.1`（`b47ed278b`）7 项（T-ChannelBridge 全批）原样转正（内测发行版保留共存）。beta 之后到本版发行提交的 8 笔为 skill / 教训 / 立项 / 发行回填与版本号，用户不可见、零源码改动。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。逐条根因、改动文件与真机读数见 `docs/开发计划/20261209-1320-T-ChannelBridge-内测渠道接收市场更新-开发计划.md` §十三，内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+
+### Added
+
+- **自研「检查更新」改双源探测（T-ChannelBridge T4，`0e9bcea23` `dbcc740a5`）**：内测清单之外再问一次 Marketplace 正式版，取较高者提示；开关是系统属性 `mpvs.update.probe`，显式关才关。
+- **关于页「更新来源」三态与「改用市场更新」出口（T-ChannelBridge T5，`4fc6859a5` `aa0bf0c43`）**：按 marketplace / custom / missing 三态给说明，自定义态多一个一键交回平台的按钮。
+
+### Fixed
+
+- **内测版收不到 Marketplace 正式版更新（T-ChannelBridge T1，`733cebe40`）**：平台每个插件只有一条更新来源，自研安装器把它写成了 Gitee，市场版本在平台过滤层就被排除。
+- **存量用户的错误来源自动纠正（T-ChannelBridge T3，`733cebe40`）**：新增应用级启动活动把旧的 Gitee 来源改成 Marketplace，不读「自动检查更新」开关，幂等。
+- **同版本重装被版本守卫拦下（T-ChannelBridge T6，`733cebe40`）**：Install from Disk 与热替换同版本包都不再被拦。
+
+### Changed
+
+- **安装收尾恒写 Marketplace（T-ChannelBridge T2，`733cebe40`）**：来源策略只读系统属性 `mpvs.update.source`，默认 marketplace；默认档不再每次安装都 HEAD 一次 Gitee。
+- **「发现新版本」通知补静默升级提示（T-ChannelBridge M6，`6d247b547`）**：与设置页那句提示对齐。
 ## [2026.12.9] - 2026-12-09
 
 > 范围＝上一正式版 `2026.12.3`（`e47b67426`）之后到本版发行提交的全部用户可见增量，含两轮内测 `2026.12.7-beta.1`（`93f2b2fb7`）与 `2026.12.8-beta.2`（`c5b5f2770`）以及 beta.2 之后压在 `[Unreleased]` 的 7 项改动（两轮内测段与 `[Unreleased]` 由本节取代，内测发行版保留共存）。按最终能力面合并为 20 项（CI 失败类重跑在 beta.1 与 Unreleased 各记一次合为一条；T-MultiCopy 四笔按 W8 上限拆为三条，逐条根因见 T-MultiCopy 计划册）。无新增能力类别，`plugin.xml` 描述与市场页功能矩阵不动。其余计划册、教训账本、发行回填、内容营销与 CI/测试类提交用户不可见。逐条根因见各开发计划册，两轮内测逐条细目见 `docs/发行说明/` 对应内测说明留档。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。

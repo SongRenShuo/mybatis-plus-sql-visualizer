@@ -116,19 +116,26 @@ class UpdateSourceHostsTest {
  *
  * 成功态走**收尾函数**直接驱动（动态热替换与启动脚本的成功分支都要求真实平台服务/可解压的发行包，
  * 单测打不到，见 [DynamicInstallSupport] 类 KDoc）；失败态走真实
- * [DynamicInstallSupport.install] / [PlatformPluginInstaller.installRestartScript]（坏包/不存在的包）
+ * [DynamicInstallSupport.install] / `PlatformPluginInstaller.installRestartScript`（坏包/不存在的包）
  * ——「一次都不调用」由此断言；「成功分支确实调用了收尾函数」由源码静态断言兜住（成功分支不可达，
  * 否则「接线被摘掉」这条回归在单测里看不见）。
+ *
+ * T-ChannelBridge T2 之后这里盯的是**新语义**：默认策略（`marketplace`）下入参是 `null`
+ *（= `decideHost` 的 Marketplace 语义）且**一次网络都不打**；只有显式 `custom` 策略才走可达性预检，
+ * 行为与改动前逐字一致（回滚档）。
  */
 class InstallSourceSyncWiringTest : BasePlatformTestCase() {
 
     private var savedDynamicHook: ((String?) -> PluginUpdateSourceSync.Outcome)? = null
     private var savedRestartHook: ((String?) -> PluginUpdateSourceSync.Outcome)? = null
+    private var savedPolicyProperty: String? = null
 
     override fun setUp() {
         super.setUp()
         savedDynamicHook = DynamicInstallSupport.syncHook
         savedRestartHook = PlatformPluginInstaller.syncHook
+        savedPolicyProperty = System.getProperty(UpdateSourcePolicy.POLICY_PROPERTY)
+        System.clearProperty(UpdateSourcePolicy.POLICY_PROPERTY)
         UpdateSourceHosts.resetForTest()
     }
 
@@ -136,46 +143,81 @@ class InstallSourceSyncWiringTest : BasePlatformTestCase() {
         try {
             savedDynamicHook?.let { DynamicInstallSupport.syncHook = it }
             savedRestartHook?.let { PlatformPluginInstaller.syncHook = it }
+            if (savedPolicyProperty == null) {
+                System.clearProperty(UpdateSourcePolicy.POLICY_PROPERTY)
+            } else {
+                System.setProperty(UpdateSourcePolicy.POLICY_PROPERTY, savedPolicyProperty!!)
+            }
             UpdateSourceHosts.resetForTest()
         } finally {
             super.tearDown()
         }
     }
 
-    /** 记录注入 hook 的入参（null = 未预检通过 → 回落 Marketplace）。 */
+    /** 记录注入 hook 的入参（null = Marketplace 语义 → `decideHost(null)`）。 */
     private fun recordingHook(seen: MutableList<String?>): (String?) -> PluginUpdateSourceSync.Outcome = { host ->
         seen += host
         PluginUpdateSourceSync.Outcome.Applied(host ?: PluginUpdateSourceSync.MARKETPLACE_HOST)
     }
 
-    // ---------- 成功态：预检后的 host 进 hook，恰好一次 ----------
+    // ---------- 成功态：默认策略写 Marketplace，且不探测网络 ----------
 
-    fun test动态安装收尾_可达时同步自定义仓库host() {
-        UpdateSourceHosts.probe = { _, _ -> true }
+    fun test动态安装收尾_默认策略写Marketplace且不探测网络() {
+        var probes = 0
+        UpdateSourceHosts.probe = { _, _ -> probes++; true }
         val seen = ArrayList<String?>()
         DynamicInstallSupport.syncHook = recordingHook(seen)
 
         val outcome = DynamicInstallSupport.syncUpdateSource()
 
-        assertEquals("成功路径必须同步来源，且参数是预检通过的仓库地址", listOf(UpdateSourceHosts.REPO_URL), seen)
-        assertEquals(PluginUpdateSourceSync.Outcome.Applied(UpdateSourceHosts.REPO_URL), outcome)
-    }
-
-    fun test动态安装收尾_不可达时回落Marketplace() {
-        UpdateSourceHosts.probe = { _, _ -> false }
-        val seen = ArrayList<String?>()
-        DynamicInstallSupport.syncHook = recordingHook(seen)
-
-        val outcome = DynamicInstallSupport.syncUpdateSource()
-
-        assertEquals("不可达必须回落 Marketplace（decideHost(null) 语义）", listOf<String?>(null), seen)
+        assertEquals("默认策略必须写 Marketplace（null = decideHost 的 Marketplace 语义）", listOf<String?>(null), seen)
+        assertEquals("默认路径不得发任何网络请求（旧实现每次安装都 HEAD 一次 Gitee）", 0, probes)
         assertEquals(
             PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             outcome,
         )
     }
 
-    fun test重启脚本收尾_可达时同步自定义仓库host() {
+    fun test重启脚本收尾_默认策略写Marketplace且不探测网络() {
+        var probes = 0
+        UpdateSourceHosts.probe = { _, _ -> probes++; true }
+        val seen = ArrayList<String?>()
+        PlatformPluginInstaller.syncHook = recordingHook(seen)
+
+        val outcome = PlatformPluginInstaller.syncUpdateSource()
+
+        assertEquals(listOf<String?>(null), seen)
+        assertEquals(0, probes)
+        assertEquals(PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST), outcome)
+    }
+
+    // ---------- 回滚档（custom）：行为与改动前逐字一致 ----------
+
+    fun test动态安装收尾_custom策略可达时写自定义仓库host() {
+        System.setProperty(UpdateSourcePolicy.POLICY_PROPERTY, UpdateSourcePolicy.CUSTOM)
+        UpdateSourceHosts.probe = { _, _ -> true }
+        val seen = ArrayList<String?>()
+        DynamicInstallSupport.syncHook = recordingHook(seen)
+
+        assertEquals(PluginUpdateSourceSync.Outcome.Applied(UpdateSourceHosts.REPO_URL), DynamicInstallSupport.syncUpdateSource())
+        assertEquals("custom 档参数仍是预检通过的仓库地址", listOf(UpdateSourceHosts.REPO_URL), seen)
+    }
+
+    fun test动态安装收尾_custom策略不可达时回落Marketplace() {
+        System.setProperty(UpdateSourcePolicy.POLICY_PROPERTY, UpdateSourcePolicy.CUSTOM)
+        UpdateSourceHosts.probe = { _, _ -> false }
+        val seen = ArrayList<String?>()
+        DynamicInstallSupport.syncHook = recordingHook(seen)
+
+        assertEquals(
+            PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            DynamicInstallSupport.syncUpdateSource(),
+        )
+        assertEquals("不可达必须回落 Marketplace（decideHost(null) 语义）", listOf<String?>(null), seen)
+    }
+
+    fun test重启脚本收尾_custom策略可达时写自定义仓库host() {
+        System.setProperty(UpdateSourcePolicy.POLICY_PROPERTY, UpdateSourcePolicy.CUSTOM)
         UpdateSourceHosts.probe = { _, _ -> true }
         val seen = ArrayList<String?>()
         PlatformPluginInstaller.syncHook = recordingHook(seen)
@@ -184,7 +226,8 @@ class InstallSourceSyncWiringTest : BasePlatformTestCase() {
         assertEquals(listOf(UpdateSourceHosts.REPO_URL), seen)
     }
 
-    fun test重启脚本收尾_不可达时回落Marketplace() {
+    fun test重启脚本收尾_custom策略不可达时回落Marketplace() {
+        System.setProperty(UpdateSourcePolicy.POLICY_PROPERTY, UpdateSourcePolicy.CUSTOM)
         UpdateSourceHosts.probe = { _, _ -> false }
         val seen = ArrayList<String?>()
         PlatformPluginInstaller.syncHook = recordingHook(seen)
@@ -199,7 +242,6 @@ class InstallSourceSyncWiringTest : BasePlatformTestCase() {
     // ---------- 收尾同步不得影响安装返回值 ----------
 
     fun test同步抛异常也不改变安装收尾返回值() {
-        UpdateSourceHosts.probe = { _, _ -> true }
         DynamicInstallSupport.syncHook = { throw IllegalStateException("sync boom") }
 
         val outcome = DynamicInstallSupport.syncUpdateSource()

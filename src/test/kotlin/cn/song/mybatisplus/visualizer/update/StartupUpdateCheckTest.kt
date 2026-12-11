@@ -89,6 +89,22 @@ class StartupUpdateCheckTest {
     }
 
     @Test
+    fun notificationContentCarriesBetaHintOnlyWhenBetaOnMarketplace() {
+        // 评审 M6：内测版 + 平台来源 Marketplace 时，平台可能在后台把它换成正式版。
+        // 这句只在这种情况下出现——正式版用户没有「被换成正式版」这回事。
+        val manifest = UpdateManifest("2026.12.10", "https://example.com/p.zip", "v2026.12.10：修复", null, null)
+        val hint = MpSqlVisualizerBundle.message("update.notification.betaOnMarketplace")
+
+        assertFalse(
+            "默认（非内测版或来源非 Marketplace）不得出现静默升级提示",
+            StartupUpdateCheck.notificationContent(manifest).contains(hint),
+        )
+        val withHint = StartupUpdateCheck.notificationContent(manifest, betaOnMarketplace = true)
+        assertTrue("内测版 + Marketplace 来源时必须带上静默升级提示", withHint.contains(hint))
+        assertTrue("提示应接在正文之后", withHint.endsWith(hint))
+    }
+
+    @Test
     fun stripVersionPrefixVariants() {
         assertEquals("功能A", StartupUpdateCheck.stripVersionPrefix("v2026.8.15：功能A"))
         assertEquals("功能A", StartupUpdateCheck.stripVersionPrefix("2026.8.15: 功能A"))

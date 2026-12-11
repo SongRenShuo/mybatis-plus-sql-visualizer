@@ -36,6 +36,9 @@ object GutterGroups {
         // T-Ibatis2Gap 券 B：iBatis <sqlMap> 双向跳转（预览图标同组先例拍板 D-8，语义同源）
         "IbatisXmlToJavaLineMarkerProvider" to "mapperXml",
         "IbatisJavaToXmlLineMarkerProvider" to "mapperXml",
+        // T-CallSitePreview T1（车道 A）：调用处（上一层）预览图标——与上面两条同族同组（都是
+        // 「iBatis 语句」），不新增组（计划 §5.6、§九 D4：单总开关 + 归 mapperXml，不再加组）
+        "IbatisCallSitePreviewLineMarkerProvider" to "mapperXml",
         "AnnotationSqlGutterLineMarkerProvider" to "annotation",
         "NamedQueryGutterLineMarkerProvider" to "annotation",
         "JpaGutterLineMarkerProvider" to "jpaHql",
@@ -43,9 +46,14 @@ object GutterGroups {
         "CriteriaQueryGutterLineMarkerProvider" to "jpaHql",
         "HqlGutterLineMarkerProvider" to "jpaHql",
         "CustomDaoHqlGutterLineMarkerProvider" to "jpaHql",
+        // T-HqlPassthroughPreview 券1（D2 定义处锚点）：HQL 经 helper 透传的方法名行预览，与自定义 DAO HQL 同族同组
+        "HqlDefinitionSiteGutterLineMarkerProvider" to "jpaHql",
         // T-DemoPreviewAnchorGuard D3：自定义 DAO HQL 的 Kotlin 入口（kotlin-optional.xml 注册）——
         // 与 Java 侧同族同组，设置页「JPA/HQL」开关一次性管住两种语言的同一语句
         "CustomDaoHqlKotlinGutterLineMarkerProvider" to "jpaHql",
+        // T-HqlPassthroughPreview 券2（D1）：HQL 经泛型 helper 透传的**调用行**图标——同属 HQL 语义家族，
+        // 归 jpaHql 组（设置页「JPA/HQL」开关一并管住，不新增组/开关）
+        "HqlForwardedCallSiteGutterLineMarkerProvider" to "jpaHql",
         "JdbcTemplateSqlGutterLineMarkerProvider" to "jdbc",
         "XmlInlineSqlGutterLineMarkerProvider" to "inlineFallback",
         "SqlGutterLineMarkerProvider" to "other",

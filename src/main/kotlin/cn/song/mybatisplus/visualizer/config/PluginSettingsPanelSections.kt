@@ -666,6 +666,11 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                 text = MpSqlVisualizerBundle.message("settings.ibatisXml")
                 toolTipText = MpSqlVisualizerBundle.message("settings.ibatisXml.tip")
             })
+            // T-CallSitePreview T5：调用处上一层预览开关（默认关；紧邻 iBatis 语句预览，同一语义族）
+            addRow(p, g, "", callSiteSqlPreviewCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.callSitePreview")
+                toolTipText = MpSqlVisualizerBundle.message("settings.callSitePreview.tip")
+            })
             // T-PreviewExecWriteDefer：控制台准备档（惰性 / 惰性无入口 / 打开即准备）——
             // 惰性＝预览打开不建控制台（不写带方言映射的 exec 文件，避免工程短暂进 dumb）。
             addRow(p, g, MpSqlVisualizerBundle.message("settings.consolePrep"), consolePrepCombo.apply {

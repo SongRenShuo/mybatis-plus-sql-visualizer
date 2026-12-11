@@ -44,15 +44,18 @@ object PlatformPluginInstaller {
      *（否则那段空窗期一直挂插件页黄字）。动态热替换成功分支由 [DynamicInstallSupport.syncUpdateSource]
      * 负责——两条路径互斥（动态失败才回退到这里），一次成功安装只同步一次。
      *
-     * host 决策与动态路径同源：自定义仓库清单可达则用它，否则 null（落 Marketplace，计划 §4.1 保护 1）。
+     * host 决策交给 [UpdateSourcePolicy.targetHostForInstall]（T-ChannelBridge T2）：默认策略返回 null
+     * = Marketplace 语义，**且默认路径不发任何网络请求**——旧实现每次安装都 HEAD 一次 Gitee，并把
+     * 来源写成自定义 host，等于在平台判定层把市场更新排除掉（计划 §2.1/§2.7 V1）。只有显式 `custom`
+     * 策略才会走可达性预检（回滚档，行为与 T-ChannelBridge 之前一致）。
      * 结果只记日志：**绝不影响安装返回值**（来源记账失败的唯一后果是黄字多留一会儿）。
      */
     internal fun syncUpdateSource(): PluginUpdateSourceSync.Outcome {
-        val host = if (UpdateSourceHosts.reachable(UpdateSourceHosts.REPO_URL)) UpdateSourceHosts.REPO_URL else null
+        val host = UpdateSourcePolicy.targetHostForInstall()
         val outcome = runCatching { syncHook(host) }.getOrElse { failure ->
             PluginUpdateSourceSync.Outcome.Failed(failure.message ?: failure.toString())
         }
-        LOG.info("update source sync after restart-script install: $outcome (preferred=${host ?: "marketplace fallback"})")
+        LOG.info("update source sync after restart-script install: $outcome (preferred=${host ?: "marketplace"})")
         return outcome
     }
 
@@ -75,6 +78,14 @@ object PlatformPluginInstaller {
         DynamicInstallSupport.copiesGate()?.let {
             DynamicInstallSupport.logCopiesBlocked("restart-script install", it)
             return it
+        }
+
+        // T-ChannelBridge T6：跨通道单调守卫（版本不高于当前版本就不装）。动态路径已在
+        // DynamicInstallSupport.doInstall 第 2.4 步判过一次，这里是**直连本入口**（回退链/未来
+        // 调用方）的同一道门；排在持久化之前，不为一台注定要被拦下的安装写盘。
+        DynamicInstallSupport.monotonicGate(zip)?.let { blocked ->
+            LOG.info("installRestartScript: skipped by monotonic gate — ${blocked.message}")
+            return blocked
         }
 
         val persistent = persistZip(zip)
