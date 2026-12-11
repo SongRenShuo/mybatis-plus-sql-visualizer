@@ -36,6 +36,43 @@
 - 纯文本工具（render_logs / check_sql / rollback_plan / perf_advice / reverse_sql / mapper_check 带 snippet 时）不依赖项目，agent 在任何会话都能调。
 - 调用审计：每次调用记入 idea.log（INFO 级，grep `[MCP-AUDIT]`），含工具名、状态、耗时和不超过 120 字符的入参摘要（只记 SQL 文本摘要，不记参数值）。
 
+### 2.1 覆盖度自证字段（D331）
+
+`sqlv_explain`、`sqlv_mapper_check` 的**成功响应**正文末尾新增两行机判字段（工具数不变，失败响应仍为既有 `[错误码] 文本`）：
+
+| 字段 | 形态 | 含义 |
+|------|------|------|
+| `checksExecuted` | `checksExecuted=[码1,码2]` | 本次实际执行的检查码，逗号分隔；全部执行仍可能跳过部分检查，以本字段为准 |
+| `checksSkipped` | `checksSkipped=[码:原因,...]` | 本次有意未做的检查及原因，逗号分隔；无跳过时为 `[]` |
+
+检查码为小写下划线标识（如 `select_guard`、`explain_execution`、`write_risk`）；原因内不含逗号、冒号、方括号，便于 agent 直接按分隔符解析。示例（`sqlv_explain`，全执行态）：
+
+```
+id | plan
+1 | SIMPLE
+
+dialect: MySQL
+notices:
+- Using index
+
+checksExecuted=[select_guard,datasource_lookup,dialect_dispatch,explain_execution,plan_render,notice_section,index_advice]
+checksSkipped=[]
+```
+
+示例（`sqlv_mapper_check`，有跳过态，未开 `simulate`）：
+
+```
+statements: 1
+
+-- statement #1: s1 [SELECT]
+    #{} parameters: 1, ${} substitutions: 0
+
+checksExecuted=[mapper_xml_parse,statement_inventory,parameter_count,sql_render]
+checksSkipped=[simulate_render:simulate=false,write_risk:simulate=false,perf_analysis:simulate=false]
+```
+
+跳过原因示例：`simulate=false`（未开启渲染分析）、`动态SQL分支无法静态穷举`（空参模拟覆盖不到全部分支）、`SQLServer的ShowplanXML未采集`（方言计划格式未纳入本通道）。这两行是对已有正文的追加，按行读取即可机判本次检查覆盖，不改变正文语义。
+
 ## 三、逐工具说明
 
 ### 3.1 sqlv_render_sql — 源码渲染
@@ -93,7 +130,7 @@
 | dialect | string | 否 | 方言覆盖 |
 | maxRows | int | 否 | 计划行数上限，默认 200，硬顶 1000；越界静默钳制不报错 |
 
-调用时机：已拿到 SQL（通常来自 sqlv_render_sql 或 sqlv_render_logs）、想看执行计划时。严格只读，拒绝 fail-closed。
+调用时机：已拿到 SQL（通常来自 sqlv_render_sql 或 sqlv_render_logs）、想看执行计划时。严格只读，拒绝 fail-closed。成功响应末尾附覆盖度字段（见 §2.1），可机判 notice 节与索引建议是否跳过。
 
 失败语义：`MCP_READ_ONLY`（语句本身是写语句——结构判定优先）；`SQL_BLOCKED`（形态违规：多条语句、锁读 FOR UPDATE/SHARE、非单条纯 SELECT）；`DATASOURCE_NOT_FOUND` / `DATASOURCE_UNREACHABLE`；`DIALECT_UNSUPPORTED`。
 
@@ -169,7 +206,7 @@
 | filePath | string | 二选一 | mapper 文件路径（项目相对或项目内绝对） |
 | simulate | bool | 否 | 默认 false；true 时渲染并分析 |
 
-调用时机：review mapper 文件、评估注入面、要「渲染产物级」证据时。校验器给置信度评分，这里给确定性证据——静态校验器产不出的渲染产物实证。
+调用时机：review mapper 文件、评估注入面、要「渲染产物级」证据时。校验器给置信度评分，这里给确定性证据——静态校验器产不出的渲染产物实证。成功响应末尾附覆盖度字段（见 §2.1），`simulate=false` 与动态分支无法静态穷举都会给出跳过原因。
 
 失败语义：`INVALID_ARGUMENT`（两个都没给 / 不是合法 mapper XML）；`SOURCE_NOT_FOUND`。
 
