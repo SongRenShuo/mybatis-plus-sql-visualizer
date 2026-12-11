@@ -1,8 +1,8 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.sql.MultiValueInput
+import cn.song.mybatisplus.visualizer.sql.RuntimeSlotValues
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
-import cn.song.mybatisplus.visualizer.util.UiTextClipboard
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.JBLabel
@@ -12,6 +12,9 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Dimension
+import java.awt.event.ActionEvent
+import javax.swing.AbstractAction
+import javax.swing.KeyStroke
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.event.DocumentEvent
@@ -33,7 +36,13 @@ import javax.swing.event.DocumentListener
  *
  * ## 交互口径
  *
- * - 初值优先取**系统剪贴板**文本（`从 DBX 复制一列` 后点按钮即免粘贴），剪贴板为空则空；
+ * - 初值 = **调用方传入的值框当前文本**（D333-D1：值框为空就是空串）；**不读系统剪贴板**——
+ *   没有粘贴动作时去读用户剪贴板属越界（里面可能是密码/令牌），且旧口径正是「打开对话框看到的
+ *   不是我填的东西」这个报障的成因。用户要粘贴时 `Ctrl+V` 进文本域是平台标准动作；
+ * - 标题自适应（D333）：空框「粘贴多个值」/ 非空「编辑多个值」——有内容时它确实是在编辑；
+ * - 光标置末尾、**不选中**（D333-D3）：回显是为了续写/微调，全选会让「随手一敲」清空全部值；
+ * - 底部灰字实时显示「已识别 N 项」，超 [RuntimeSlotValues.MAX_LOOP_ITEMS] 时改说「仅取前 N 项」
+ *   ——顺带补上 `MultiValueInput.parse` 截断的可见性；
  * - 确定按钮的可用性 = 「[MultiValueInput.parse] 能解析出 ≥1 项」（空白 / 只有分隔符时禁用）；
  * - **只解析出 1 项也允许写回**：[MultiValueInput.normalize] 在 1 项时原样返回，写回去与用户
  *   手输逐字相同——这里的 ≥2 项闸门是**误伤防护**（拦普通 Ctrl+V），而本对话框是用户的显式动作，
@@ -48,11 +57,33 @@ internal class MultiValuePasteDialog(
     private val textArea = JBTextArea(initialText, ROWS, COLUMNS).apply {
         lineWrap = true
         wrapStyleWord = false
+        // D333-D3：光标钉在末尾且不选中——回显是「在现有内容上续写/微调」，不是「整体替换」
+        caretPosition = text.length
+    }
+
+    /** 底部灰字读数（「已识别 N 项」/「仅取前 N 项」），随文本域内容实时刷新。 */
+    private val countLabel = JBLabel().apply {
+        foreground = UIUtil.getContextHelpForeground()
+        putClientProperty("html.disable", true)
     }
 
     init {
-        title = MpSqlVisualizerBundle.message("panel.multiValue.paste.title")
+        // D333：标题自适应——空框是在「粘贴」，有内容是在「编辑」（回显上线后的常态）
+        title = MpSqlVisualizerBundle.message(
+            if (initialText.isBlank()) "panel.multiValue.paste.title" else "panel.multiValue.edit.title",
+        )
         init()
+        // D333 真机走查补充：文本域里 Enter 是**换行**（「一行一个值」的输入模型要求如此），
+        // 于是 DialogWrapper 的默认按钮吃不到 Enter——用户会以为「敲回车就能确定」。补 Ctrl+Enter。
+        textArea.inputMap.put(KeyStroke.getKeyStroke("ctrl ENTER"), "multiValueConfirm")
+        textArea.actionMap.put(
+            "multiValueConfirm",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) {
+                    if (isOKActionEnabled) doOKAction()
+                }
+            },
+        )
         textArea.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = refreshOkState()
             override fun removeUpdate(e: DocumentEvent?) = refreshOkState()
@@ -74,15 +105,36 @@ internal class MultiValuePasteDialog(
             border = JBUI.Borders.empty(10, 12)
             add(hint, BorderLayout.NORTH)
             add(scroll, BorderLayout.CENTER)
+            add(countLabel, BorderLayout.SOUTH)
         }
     }
 
     override fun getPreferredFocusedComponent(): JComponent = textArea
 
-    /** 确定按钮可用性：解析出 ≥1 项才可点（空白 / 纯分隔符 ⇒ 禁用）。 */
+    /** 确定按钮可用性 + 底部读数：解析出 ≥1 项才可点（空白 / 纯分隔符 ⇒ 禁用）。 */
     private fun refreshOkState() {
-        isOKActionEnabled = MultiValueInput.parse(textArea.text).isNotEmpty()
+        val total = MultiValueInput.tokenize(textArea.text).size
+        isOKActionEnabled = total > 0
+        countLabel.text = countText(total)
     }
+
+    /**
+     * 底部灰字读数。
+     *
+     * 按**全量**项数（[MultiValueInput.tokenize]）判超限，而不是拿 [MultiValueInput.parse] 的返回
+     * 长度比上限——`parse` 已截断到 [RuntimeSlotValues.MAX_LOOP_ITEMS]，比上限永远不成立，用户就
+     * 看不到「后面还有 N 项被丢了」这条唯一提示（面板层仍无 ℹ 通道）。
+     */
+    private fun countText(total: Int): String =
+        if (total > RuntimeSlotValues.MAX_LOOP_ITEMS) {
+            MpSqlVisualizerBundle.message(
+                "panel.multiValue.paste.count.truncated",
+                RuntimeSlotValues.MAX_LOOP_ITEMS,
+                total,
+            )
+        } else {
+            MpSqlVisualizerBundle.message("panel.multiValue.paste.count", total)
+        }
 
     /** 用户确认的文本（原文，未规范化——规范化由 [applyMultiValuePasteText] 单点负责）。 */
     internal fun pastedText(): String = textArea.text
@@ -97,6 +149,18 @@ internal class MultiValuePasteDialog(
 
     internal fun okEnabledForTest(): Boolean = isOKActionEnabled
 
+    /** 测试访问器：Ctrl+Enter 的确认动作（Enter 在文本域里是换行，见 init 里的绑定说明）。 */
+    internal fun confirmActionForTest(): javax.swing.Action? = textArea.actionMap.get("multiValueConfirm")
+
+    /** 打开瞬间的光标位置（D333-D3：应为文本长度，且无选中）。 */
+    internal fun caretForTest(): Int = textArea.caretPosition
+
+    /** 打开瞬间的选中文本（D333-D3：必须为空串——全选会让「随手一敲」清空全部值）。 */
+    internal fun selectionForTest(): String = textArea.selectedText.orEmpty()
+
+    /** 底部灰字读数（「已识别 N 项」/「仅取前 N 项」）。 */
+    internal fun countTextForTest(): String = countLabel.text
+
     companion object {
         /** 文本域行数（约 8 行高，够看一列几十个值）。 */
         private const val ROWS = 8
@@ -106,13 +170,5 @@ internal class MultiValuePasteDialog(
         private const val DIALOG_WIDTH = 420
 
         private const val DIALOG_HEIGHT = 170
-
-        /**
-         * 对话框初值：系统剪贴板文本（无文本内容 / 读取失败 ⇒ 空串）。
-         *
-         * 走 [UiTextClipboard] 与全仓剪贴板读写同轨（平台 `CopyPasteManager`，与编辑器复制栈互通）；
-         * 读取失败只可能让「预填」这一步退化，不该把对话框开不出来，故 runCatching 兜住。
-         */
-        internal fun clipboardSeed(): String = runCatching { UiTextClipboard.readText() }.getOrNull().orEmpty()
     }
 }
