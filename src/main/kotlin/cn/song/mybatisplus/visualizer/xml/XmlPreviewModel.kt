@@ -147,6 +147,14 @@ class XmlPreviewModel private constructor(
      * 回显 `XML select: id [mysql]`，null 时逐字节等于改动前的 `XML select: id`。
      */
     val variantDatabaseId: String? = null,
+    /**
+     * D330：合法位被摘除的 `<selectKey>`（引擎里是独立 `<语句id>!selectKey` 语句，不参与主 SQL）。
+     *
+     * 透传到面板层的唯一用途是**留痕**：摘除必须是可见的（否则用户以为插件吞了这段 SQL），
+     * [cn.song.mybatisplus.visualizer.ui.XmlPreviewService.toResult] 据此产出 ℹ 档说明
+     * （`PreviewResult.informationalWarning = true`）。空表＝行为与改动前逐字节一致。
+     */
+    val selectKeys: List<XmlSelectKey> = emptyList(),
     private val rootNode: SqlNode,
 ) {
 
@@ -465,6 +473,7 @@ class XmlPreviewModel private constructor(
                 collectionElements = collectionElements,
                 variantDatabaseId = variantDatabaseId,
                 hasDollarRawSegments = dollarTokens.isNotEmpty(),
+                selectKeys = statement.selectKeys,
                 rootNode = statement.node,
             )
         }

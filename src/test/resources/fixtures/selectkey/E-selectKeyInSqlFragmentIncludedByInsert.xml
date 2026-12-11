@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mem.MemAccountMapper">
+    <sql id="memAccountColumn">
+        <selectKey keyProperty="accountId" order="BEFORE" resultType="java.lang.String">
+            SELECT SYS_GUID() FROM DUAL
+        </selectKey>
+        MI.ID, MI.ID_TYPE
+    </sql>
+    <insert id="insertWithIncludeSelectKey">
+        insert into mem_member_account (ID, TENANT_ID) values (#{id}, #{tenantId})
+        <include refid="memAccountColumn"/>
+    </insert>
+</mapper>

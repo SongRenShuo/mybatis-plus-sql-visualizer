@@ -23,6 +23,12 @@ data class XmlStatement(
      * 无该属性 → null（默认版）。同一 `id` 可有多条语句、靠此属性区分（MyBatis `databaseId` 语义）。
      */
     val databaseId: String? = null,
+    /**
+     * D330：语句**合法位**（`<insert>` / `<update>` 直接子级）上的 `<selectKey>`——引擎在
+     * `removeSelectKeyNodes` 后把它们注册成独立的 `<语句id>!selectKey` 语句，不参与主 SQL 渲染。
+     * 默认空表：既有构造点（含注解 `<script>` 链）零影响。
+     */
+    val selectKeys: List<XmlSelectKey> = emptyList(),
 )
 
 /**
@@ -68,6 +74,8 @@ data class XmlIncludeScan(
  *
  * - 先收集 `<sql id>` 片段供 include 展开（[XmlIncludeExpander]，同文件）；
  * - 语句解析前展开 include（就地修改 DOM）；
+ * - D330：展开后摘除 `<selectKey>`（[stripSelectKeys]＝引擎 `removeSelectKeyNodes` 复刻）——
+ *   合法位（insert/update 直接子级）收集进 [XmlStatement.selectKeys]，非法位照样摘下并给 DTD 诊断；
  * - 根元素非 `<mapper>` → [XmlParseException]；非良构 XML → 异常带解析器错误信息。
  *
  * T-IC-02：入参 [CrossNamespaceFragments] 为跨命名空间片段表（由 psi 层
@@ -109,19 +117,31 @@ class XmlMapperParser {
 
         val fragments: Map<String, Element> = childElements(root)
             .filter { it.tagName == "sql" && it.getAttribute("id").isNotEmpty() }
+            // D330：`<sql>` 片段体内的 `<selectKey>` 是 DTD 非法位（`sql` 内容模型不含 selectKey，
+            // `mybatis-3-mapper.dtd:255`）——真机在 `Error creating document instance` 阶段就整份 mapper
+            // 加载失败。必须在 include 展开**之前**摘掉：展开会把片段子节点整段拷进语句，之后 selectKey
+            // 的父元素就变成 `insert`（看着像合法位），既丢不掉也不报，位置诊断还会指错父元素。
+            .onEach { stripSelectKeys(it, null, errors) }
             .associateBy { it.getAttribute("id") }
 
         val statements = childElements(root)
             .filter { it.tagName in STATEMENT_TAGS }
             .map { element ->
+                val kind = kindOf(element.tagName)
+                val databaseId = element.getAttribute("databaseId").ifEmpty { null }
                 XmlIncludeExpander.expand(element, fragments, errors, crossNamespace)
+                // D330（＝引擎 `XMLStatementBuilder` 的 `removeSelectKeyNodes:126-131`）：include 展开**之后**、
+                // 语句体解析**之前**摘除 selectKey——合法位（insert/update 直接子级）收集进 selectKeys，
+                // 非法位照样摘下但产出结构化 warning（主 SQL 仍能渲染，不整条判死）。
+                val selectKeys = stripSelectKeys(element, kind, errors, databaseId)
                 XmlStatement(
                     id = element.getAttribute("id"),
-                    kind = kindOf(element.tagName),
+                    kind = kind,
                     node = XmlScriptBuilder().parse(element),
                     parameterType = element.getAttribute("parameterType").ifEmpty { null },
                     rawText = element.textContent,
-                    databaseId = element.getAttribute("databaseId").ifEmpty { null },
+                    databaseId = databaseId,
+                    selectKeys = selectKeys,
                 )
             }
         return XmlMapperModel(namespace, statements, errors)
