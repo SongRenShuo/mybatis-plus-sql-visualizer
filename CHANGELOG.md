@@ -5,10 +5,10 @@
 ## [Unreleased]
 
 ### Added
-- **MCP 覆盖度自证（D331）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
+- **MCP 覆盖度自证（D334）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
 
 ### Changed
-- **预览长 SQL 可读性补丁（D332）**：预览编辑器按视口软折行，长子句给出缩进提示；SQL 文本与复制产物逐字不变。
+- **预览长 SQL 可读性补丁（D335）**：预览编辑器按视口软折行，长子句给出缩进提示；SQL 文本与复制产物逐字不变。
 
 ## [2026.12.12] - 2026-12-11
 

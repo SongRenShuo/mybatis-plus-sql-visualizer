@@ -11,7 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 
 /**
- * D332 预览可读性最小补丁：展示层软折行纯函数 + 复制产物零影响的回归断言。
+ * D335 预览可读性最小补丁：展示层软折行纯函数 + 复制产物零影响的回归断言。
  *
  * 复制链取编辑器文档原文（`SqlPreviewPanel.copySql` / `CopyExecutableSqlAction.assembleProduct`），
  * [SqlReadability.softWrap] 只产出展示文本；这里同时断言纯函数契约与端到端复制一致性。

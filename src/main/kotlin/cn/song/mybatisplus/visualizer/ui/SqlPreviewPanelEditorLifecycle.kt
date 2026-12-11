@@ -841,9 +841,9 @@ internal fun SqlPreviewPanel.assemblePreviewEditor(
         settings.isFoldingOutlineShown = true
         settings.isIndentGuidesShown = false
         settings.isAdditionalPageAtBottom = false
-        // D332：长 SQL 按视口软折行——只改视图，不写文档；复制/执行仍取 document 原文逐字不变。
+        // D335：长 SQL 按视口软折行——只改视图，不写文档；复制/执行仍取 document 原文逐字不变。
         settings.isUseSoftWraps = true
-        // D332：悬停提示给出按子句折行 + 缩进的可读性视图（纯函数，仅此展示位调用）。
+        // D335：悬停提示给出按子句折行 + 缩进的可读性视图（纯函数，仅此展示位调用）。
         // 短 SQL 不挂提示，避免给原生编辑器加无意义 tooltip。
         val wrapped = SqlReadability.softWrap(sql)
         component.toolTipText = if (wrapped == sql) null else "<html><pre>" +

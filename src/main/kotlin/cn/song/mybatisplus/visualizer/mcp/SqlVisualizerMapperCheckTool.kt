@@ -106,7 +106,7 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
                 ),
             )
         }
-        // D331 覆盖度：静态契约层恒执行；simulate 关时分析层整体跳过；开时空参模拟不枚举
+        // D334 覆盖度：静态契约层恒执行；simulate 关时分析层整体跳过；开时空参模拟不枚举
         // 动态分支（`<if>/<choose>/<foreach>` 等），如实登记为跳过原因。
         val executed = mutableListOf(
             McpCoverage.MAPPER_PARSE, McpCoverage.STATEMENT_INVENTORY,

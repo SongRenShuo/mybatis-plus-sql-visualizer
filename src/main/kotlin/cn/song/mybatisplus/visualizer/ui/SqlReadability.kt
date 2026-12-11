@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
 /**
- * D332 预览可读性最小补丁（纯展示层）。
+ * D335 预览可读性最小补丁（纯展示层）。
  *
  * [softWrap] 只在预览展示位调用：按 SQL 语句结构（子句 / 逗号清单 / 动态标签）给出折行与缩进提示。
  * 它**只插入换行与缩进字符**，不改写原 SQL 的任何字符，也不参与解析、复制、执行、分享链——
@@ -148,7 +148,7 @@ object SqlReadability {
 
     /**
      * 无结构化折行点时的兜底：优先在空白/逗号后断，绝不在受保护区间内部硬断。
-     * 整段受保护（如超宽动态标签）时返回 -1——宁可超宽也不切断标签，守住 D332 红线。
+     * 整段受保护（如超宽动态标签）时返回 -1——宁可超宽也不切断标签，守住 D335 红线。
      */
     private fun safeHardCut(line: String, protected: BooleanArray, start: Int, limit: Int): Int {
         for (i in limit downTo start + 1) {

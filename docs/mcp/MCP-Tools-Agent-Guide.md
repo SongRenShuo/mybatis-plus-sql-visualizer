@@ -36,7 +36,7 @@
 - 纯文本工具（render_logs / check_sql / rollback_plan / perf_advice / reverse_sql / mapper_check 带 snippet 时）不依赖项目，agent 在任何会话都能调。
 - 调用审计：每次调用记入 idea.log（INFO 级，grep `[MCP-AUDIT]`），含工具名、状态、耗时和不超过 120 字符的入参摘要（只记 SQL 文本摘要，不记参数值）。
 
-### 2.1 覆盖度自证字段（D331）
+### 2.1 覆盖度自证字段（D334）
 
 `sqlv_explain`、`sqlv_mapper_check` 的**成功响应**正文末尾新增两行机判字段（工具数不变，失败响应仍为既有 `[错误码] 文本`）：
 

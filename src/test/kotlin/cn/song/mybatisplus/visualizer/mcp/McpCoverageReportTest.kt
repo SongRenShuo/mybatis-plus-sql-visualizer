@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * D331 — MCP 覆盖度契约：直接读两个受影响工具的实际成功响应文本，
+ * D334 — MCP 覆盖度契约：直接读两个受影响工具的实际成功响应文本，
  * 断言 `checksExecuted` / `checksSkipped` 两字段存在且「全执行」「有跳过」两态可机判区分。
  * 不新增工具、不触执行链；纯渲染入口无需真数据源。
  */

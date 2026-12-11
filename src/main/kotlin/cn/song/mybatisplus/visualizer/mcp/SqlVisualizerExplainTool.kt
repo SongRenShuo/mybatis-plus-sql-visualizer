@@ -46,7 +46,7 @@ open class SqlVisualizerExplainTool : McpToolsetSupport("sqlv_explain") {
         renderExplainResponse(raw, ExplainRenderTarget(target.dialectName, target.maxRows))
     }
 
-    /** EXPLAIN 成功响应的纯渲染入口（D331）：正文同旧链逐字不变，末尾追加覆盖度节尾。
+    /** EXPLAIN 成功响应的纯渲染入口（D334）：正文同旧链逐字不变，末尾追加覆盖度节尾。
      *  抽成内部函数让协议字段可由单测直接读实际返回文本，无需真数据源。 */
     internal fun renderExplainResponse(
         raw: McpExplainFormatter.RawResult,

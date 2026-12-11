@@ -4,7 +4,7 @@ import cn.song.mybatisplus.visualizer.sql.ExplainOutputFormat
 import cn.song.mybatisplus.visualizer.sql.ExplainSupport
 
 /**
- * D331 — MCP 覆盖度契约（纯只读协议层）。
+ * D334 — MCP 覆盖度契约（纯只读协议层）。
  *
  * 成功响应末尾追加两行机判字段（不新增工具、不触执行链、不改既有正文）：
  *
