@@ -4,9 +4,9 @@
 
 ## [Unreleased]
 
-## [2026.12.12-beta.1] - 2026-12-11
+## [2026.12.12] - 2026-12-11
 
-> 范围＝上一正式版 `2026.12.11`（撤版重发物料 `a977c6c1d`）之后到本版发行提交的全部用户可见增量，即 `[Unreleased]` 积压的 D330 与 T-PreviewParseOnce 两项，本发内测抢先验收；内测发行版保留共存，转正时由下一正式版段吸收。两条的用户可见文案已同步到 change-notes 本版块与 `preview.update.json`，逐条根因与读数见 `docs/开发计划/20261211-0950-T-MybatisSelectKey-MyBatis链selectKey被判UnknownElement致预览全空-开发计划.md` 与 T-PreviewParseOnce 立项册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
+> 范围＝上一正式版 `2026.12.11`（撤版重发物料 `a977c6c1d`）之后到本版发行提交的全部用户可见增量，即内测 `2026.12.12-beta.1` 已抢先验收的 D330 与 T-PreviewParseOnce 两项，本版原样转正（内测发行版保留共存）。beta 之后到本版发行提交的提交用户不可见、零 `src/main`/`src/test` 改动，门禁按 RC-P1c 沿用内测分片读数、产物门本轮重跑。两条的用户可见文案已同步到 change-notes 本版块与 `preview.update.json`，逐条根因与读数见 `docs/开发计划/20261211-0950-T-MybatisSelectKey-MyBatis链selectKey被判UnknownElement致预览全空-开发计划.md` 与 T-PreviewParseOnce 立项册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
 
 ### Fixed
 - **`<selectKey>` 不再让整条 SQL 预览变空（D330，`3e6eb1d29`）**：合法位置（`<insert>`/`<update>` 直接子级）按真机口径先摘除再建树；DTD 不允许的位置（如 `<sql>` 里）改说「真机会整份加载失败」并给改法，SQL 照常渲染。

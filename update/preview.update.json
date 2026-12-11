@@ -1,6 +1,6 @@
 {
-  "version": "2026.12.12-beta.1",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.12-beta.1/mybatis-plus-sql-visualizer-2026.12.12-beta.1.zip",
+  "version": "2026.12.12",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.12/mybatis-plus-sql-visualizer-2026.12.12.zip",
   "changeNotes": "MyBatis 的 selectKey 不再让整条 SQL 预览变空, 合法位置先摘除再建树, DTD 不允许的位置改说真机整份加载失败并给改法\nXML 预览每次只解析一遍文件, 跨命名空间扫描与语句建模共用同一份 DOM, 零 include 连扫描也省, 结果与警示逐字不变",
   "publishDate": "2026-12-11",
   "sinceBuild": "243"
