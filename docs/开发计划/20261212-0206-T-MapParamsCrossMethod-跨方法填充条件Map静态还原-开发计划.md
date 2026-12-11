@@ -13,7 +13,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | **已立项，待实施** |
+| 状态 | **已立项，暂缓实施**（2026-12-12 02:09 用户按推荐决定：先收口前两档 `putAll` + 可见 warning，出现真实 helper 形态报障再启动；若启动先只做 M1） |
 | 立项日 | 2026-12-12 |
 | 依赖 | 无（前两档可并行；本册不依赖 `lane/map-params-putall` 的代码） |
 | 建议车道 | `lane/map-params-cross-method`，工作树 `.worktrees/lane-map-params-cross-method` |
