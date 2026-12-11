@@ -17,6 +17,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -48,7 +49,7 @@ import java.io.File
  * 不可用（见 EntityClassFinderHeavyTest 头注），故照其先例用 [HeavyPlatformTestCase]
  * （磁盘项目 + 真实索引，文件经 createTestProjectStructure 落盘）。
  */
-class DemoJpaSqlPipelineTest : HeavyPlatformTestCase() {
+class DemoJpaSqlPipelineTest : SandboxHeavyPlatformTestCase() {
 
     private val demoRoot =
         File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")

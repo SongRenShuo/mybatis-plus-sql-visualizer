@@ -9,6 +9,7 @@ import com.intellij.psi.PsiLocalVariable
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiParameter
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -38,7 +39,7 @@ import org.junit.Assert.assertSame
  * 速度约束：Heavy 类初始化较慢（完整平台启动 + 索引构建），**用例数严格控制**——
  * 每个里程碑的语义敏感逻辑在此补黄金用例（见 docs/开发计划/20260814-1648-Heavy语义黄金用例测试-开发计划.md）。
  */
-class HeavyAnchorSemanticsTest : HeavyPlatformTestCase() {
+class HeavyAnchorSemanticsTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 根下创建 Java 源文件（磁盘 + 索引），返回 PsiFile。 */
     private fun addSourceFile(name: String, content: String): PsiFile {
