@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`<selectKey>` 不再让整条 SQL 预览变空（D330，`3e6eb1d29`）**：合法位置（`<insert>`/`<update>` 直接子级）按真机口径先摘除再建树；DTD 不允许的位置（如 `<sql>` 里）改说「真机会整份加载失败」并给改法，SQL 照常渲染。
+
 ### Changed
 - **XML 预览每次只解析一遍文件（T-PreviewParseOnce，`21f260d61`）**：原先每点一次预览都整份解析两遍（跨命名空间扫描 + 语句建模），现共用同一份 DOM；零 include 连扫描也省，结果与警示逐字不变。
 

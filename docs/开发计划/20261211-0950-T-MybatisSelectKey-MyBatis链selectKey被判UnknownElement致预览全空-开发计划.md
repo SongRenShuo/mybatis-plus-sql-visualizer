@@ -6,7 +6,7 @@
   「用户反馈 xml 中 selectKey 在 include 里导致预览失败 现在需要先在 demo 中复现用户的问题再分析问题原因生成开发计划文件」，并附真机截图
   （`select id="findOneBaseInfoByMem"` 三个 `<include>`，面板红字 `预览未完整还原 — Unknown element <selectKey> in SQL statement. 可检查参数或调整条件勾选顺序【用例】重试。`，SQL 区空白，参数区「无解析参数」）。
 - **基线**：`master` @ `45ac5b8da`（工作区干净）。
-- **状态**：**已拍板 · 实施中**（2026-12-11 09:58 用户「可以 更新开发计划后提交 派多个子智能体独立分支和工作树去实施 最后你来合流清理」；§九 四项已定稿）。
+- **状态**：**已实施 · 已合流（本地 master，未 push）**。拍板于 2026-12-11 09:58；实施 `3e6eb1d29`（Lane A）+ `b3403087f`（Lane B），合流 `78ff24dae` / `4132ec032`；读数见 §十。
 - **关联**：
   - `20261109-1130-T-Ibatis2Support-…`（iBatis 链的 `<selectKey>` 子语句展示，本次是对照物）；
   - `docs/LESSONS.md` **L163**（把「我认不出」说成「平台不支持」——本次同族：把**结构性错误**说成「参数/条件没选好」）。
@@ -280,3 +280,39 @@ data class XmlSelectKey(
 | 4 | demo 夹具 | **合法形态进 `native-mybatis-demo` 且不注册进 `mybatis-config.xml`；A/E 非法形态只留 `src/test/resources`** | 该 config 是逐文件 `<mapper resource=…>` 注册，放文件不注册既保住 demo 可启动、又保住语料 |
 
 **未决（P2 留档）**：展示块最终取 C3 还是 C2；块注释是否一并回显 `keyProperty`（当前倾向：回显）。
+
+---
+
+## 十、实施记录与读数（2026-12-11 11:1x，主会话独立复核）
+
+**落地形态**（与 §五 车道的差异只有一处：Lane B 的两个子智能体实例先后被「流空闲看门狗 + Go server nil-deref panic」打断，最终由主会话在 `lane/selectkey-guard` 上收口提交）。
+
+| 提交 | 内容 |
+|---|---|
+| `3e6eb1d29` | Lane A 生产修复：`xml/XmlSelectKey.kt`（新，125 行：`<sql>` 片段展开**前**预扫 + 语句体展开**后**摘除 + DTD 位置矩阵 + databaseId 两趟过滤 + 非法位诊断点名实际父元素）、`XmlMapperParser` 两处调用、`XmlStatement.selectKeys`、`XmlPreviewModel` 透传、`XmlPreviewService` ℹ 分档、中英 bundle 各 +12、`MybatisSelectKeyPreviewTest`（264 行，11 例）、9 个夹具 |
+| `b3403087f` | Lane B 边界守卫：`MybatisSelectKeyBoundaryTest`（4 例：建树层未知元素 ×2、注解 `<script>` 链同源 + 两条对照、零回归逐字节） |
+| `78ff24dae` / `4132ec032` | 依次 `--no-ff` 合入 master（与另一车道的 `T-PreviewParseOnce` 改动**零冲突**：它改 `parse` 签名/`scanIncludes`，本单只在语句循环里插两行） |
+
+**门禁读数（主会话自跑，不引用子智能体数字）**
+
+| 检查 | 读数 |
+|---|---|
+| `compileKotlin compileTestKotlin` | EXIT=0（BUILD SUCCESSFUL 29s） |
+| `MybatisSelectKeyPreviewTest` + `MybatisSelectKeyBoundaryTest`（合流后 master） | **15 例 / 0 失败 / 0 错误 / 0 跳过**（11 + 4） |
+| 子智能体自跑（Lane A，合流前） | `MybatisSelectKeyPreviewTest` 11/0/0/0；`xml.*` + `ui.XmlPreviewServiceTest` 474/0/0/0；`i18n.*` + `convention.*` 全绿 |
+| 回归子集 `xml.*` + `ui.XmlPreview*` + `i18n.*` + `convention.*`（合流后 master） | `736 tests completed, 1 failed` —— 唯一红是 `convention.GuardSelfTestCoverageMetaGuardTest`，点名 `xml/XmlPreviewParseOnceGuardTest.kt` 未登记 `GUARD_CLASSES`。**该红来自另一车道 `0ddaf3600`**（`git show 0ddaf3600:…/GuardSelfTestCoverageMetaGuardTest.kt | grep -c XmlPreviewParseOnceGuardTest` = **0**，且本单两笔提交未触碰该文件/该类）⇒ 非 D330 引入，未越界代修，已如实登记 |
+| 反向验证（子智能体做，主会话复核记录） | 删掉 `XmlMapperParser` 两处 `stripSelectKeys` 调用 ⇒ 11/11 全红；按 md5 还原 ⇒ 11/11 全绿 |
+| `check-changelog-entry-length.py` | 57 条 / 超限 0 / 最长 120 字 |
+
+**与计划的偏离（均已确认合理）**
+
+1. **`<sql>` 片段采用「展开前预扫」**：计划只写「展开后摘除」，实现补了片段侧先摘——展开会把片段子节点拷进语句，父元素由 `sql` 变成 `insert`，之后既丢不掉、诊断也会指错父元素。这是实现侧的正确补强，已写进 `XmlSelectKey` KDoc。
+2. **非法位 warning 是 mapper 级**：`<sql>` 里的坏 selectKey 进 `model.errors`，因此同文件的其它语句也会带上这条 warning——与「真机整份 mapper 加载失败」的语义一致；若嫌吵需做语句级 error 归属，属另开单。
+3. **E6 断言依赖默认 locale=zh**（断言中文「order 未写（按 AFTER）」），与仓内既有 15 处中文断言同款，未额外 `Locale.setDefault`。
+
+**仍未做**
+
+- T5 demo 语料（合法形态进 `native-mybatis-demo`、不注册 `mybatis-config`；非法形态留 `src/test/resources`）——本轮未动 demo 仓。
+- P2：selectKey 展示块（C3 显示层追加）+ 横幅后缀按错误类型分档。
+- 真机 runIde 走查（面板 ℹ/⚠ 两档的实际观感）。
+- **未 push**：本地 master 已含两笔合流，等用户点头再推双端。

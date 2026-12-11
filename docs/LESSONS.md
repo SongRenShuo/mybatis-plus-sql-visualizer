@@ -2353,3 +2353,37 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 多个可能失败的命令（`worktree add` / `cd` / `merge`）串在一条 `&&` 链里，且第一个的输出接了管道；② 把「目录存在」当成「工作树可用」；③ 清理工作树只删目录不看 `git worktree list` 与 `git branch`，留下空壳和孤立分支喂养下一次事故。
 
 **Seen 1×（2026-12-11）**——与 **L153**（「重跑失败类」的判据不是「跑了」而是「真的重跑」）同族：都在说「以为动作发生在 A 处，实际发生在 B 处」。
+
+### L170 复刻引擎的解析链要连**前置摘除/预处理**一起复刻——只抄「解析 + 未知标签报错」等于给合法写法造一个假阳性
+
+**执行者**：`xml/MybatisSelectKeyPreviewTest`（E1–E6 + 真 MyBatis 3.5.19 对照，11 例；反向：删掉 `XmlMapperParser` 两处 `stripSelectKeys` 调用后 11/11 全红）+ `xml/MybatisSelectKeyBoundaryTest`（反向守卫 4 例：谁把 `selectKey` 加进建树层 `XmlScriptBuilder`、或把摘除下探进 `<if>` 就红）。
+
+**规则**：复刻 X 的某条解析链时，X 的**语句级预处理**是这条链的一部分，不能只抄首尾。MyBatis 3.5.19 `XMLStatementBuilder.parseStatementNode` 的真实顺序是 `applyIncludes`(`:73-75`) → `processSelectKeyNodes`/`removeSelectKeyNodes`(`:126-131`) → `createSqlSource`(`:98`)；只抄首尾两段，`<selectKey>` 就落到 `XMLScriptBuilder` 的未知标签兜底分支——而它在 DTD 合法位（`<insert>` / `<update>` 直接子级，`mybatis-3-mapper.dtd:190/215`）本来是真机能跑的。**合法性判据要用目标版本自带的 DTD 内容模型做位置矩阵**（`sql`/`select`/`delete`/`if`/`trim`… 都不含 selectKey，`:170/230/255/262/290`），不能用「我在别的项目里见过这种写法」或「我认不出 ⇒ 平台不支持」。
+
+**证据**（2026-12-11，线程 `mxibail1a46qepdttcp`，D330）：
+- 用户报障面板：`⚠ 预览未完整还原 — Unknown element <selectKey> in SQL statement.`，SQL 区空白、参数区「无解析参数」。
+- 真引擎对照（`RealEngineDriver`，3.5.19）：`<selectKey>` 直接挂 `<insert>`、以及 `<selectKey>` 体内 `<include>` —— **真机正常**（`insert into … values (?, ?)`，`props=[id, tenantId]`）；`<selectKey>` 落在 `<sql>` 片段里 —— 真机在 `Error creating document instance` 阶段**整份 mapper 加载失败**（`SAXParseException line 9 col 11`，「元素类型为 sql 的内容必须匹配 …」）。
+- 于是同一句 `Unknown element` 同时盖住了「我真机跑得起来、插件判死」（假阳性 P0：任何用 selectKey 的工程，插入/更新预览全空）与「真机整份加载不了、插件只说一句英文」（错误归因）。
+- 修复 `3e6eb1d29`（摘除只发生在解析层 `XmlMapperParser`，`XmlScriptBuilder` 零改动）；读数 11/0/0/0 + 回归 474/0/0/0。
+
+**正例**：先读目标版本 sources jar 里那条链的函数体与注释（`// Include Fragments before parsing` / `// Parse selectKey after includes and remove them.`），再对照它自带 DTD 的内容模型列出「允许/不允许」矩阵，最后按矩阵写「合法位摘除 + 非法位诊断」。
+**反例**：① 把「未知标签 → 抛 Unknown element」当完整对齐（只对齐了报错形态，没对齐**谁该被摘掉**）；② 用别的链路（iBatis 2 的「按位置推断 pre/post」）的语义去套 MyBatis 3（它只有 `order` 缺省 AFTER）；③ 修一处就在建树层加白名单——会把共用该层的注解 `<script>` 链一起放行，与真机 `XMLLanguageDriver`（不走 `XMLStatementBuilder`）分叉。
+
+**Seen 1×（2026-12-11）**——与 **L163**（「能力存在」≠「某个版本恰好有的工厂方法名」）同族：都是把**一半的对齐**当成对齐，然后拿假象去解释现象。
+
+### L171 共享工作区里裸 `git commit` 会把**别人已暂存**的改动一起带走——提交要带路径（`git commit -- <paths>`）
+
+**执行者**：仅记性（待补）——机器可做的形态：提交后立刻断言 `git show --name-only HEAD` ⊆ 本次声明的文件清单（`dev-support/check-commit-scope.py <期望路径…>`，不符即 FAIL）。
+
+**规则**：多会话共用同一工作区（本例：多个 Alma 线程共用 `F:/code/Java/…/mybatis-plus-sql-visualizer`）时，**索引是共享资源**。「我只 `git add` 了自己那份」不等于「提交里只有我的文件」——别的会话可能已经 `git add` 了它在途的改动，裸 `git commit` 会把它们一起带走。提交必须把路径写在命令上：`git commit -m … -- <path1> <path2>`；提交后立刻 `git show --stat --oneline HEAD` 核对文件清单，不符就 `git reset --soft HEAD~1` + `git restore --staged <他人路径>` 重提。
+
+**证据**（2026-12-11 11:0x，线程 `mxibail1a46qepdttcp`）：
+- 另一个线程正在做 `T-PreviewParseOnce`，已把 `docs/开发计划/20261211-1002-T-PreviewParseOnce-…md` 与 `src/test/…/XmlPreviewParseCostProbeTest.kt` 暂存。
+- 我 `git add <我的 D330 计划 md>` 后裸 `git commit -m "docs(plan): D330 细化 E4 口径 …"` ⇒ 提交里混进 3 文件 / +450（我只有 4 行改动）。
+- 发现：`git show --stat --oneline HEAD` 列出他人两文件。处置：`git reset --soft HEAD~1` → `git restore --staged` 那两个路径 → `git commit -m … -- <我的 md>` 重提 `ff89585`，复核 `1 file changed, 4 insertions(+), 1 deletion(-)`。
+- 附带读数：同一轮里还出现过一次 `git status` 显示他人 `M docs/索引/开发计划.md`——说明该文件当时也在被别人改，**任何 `git add -A` 都会把索引表写坏**。
+
+**正例**：`git commit -- <paths>` 显式限定；提交后核对 `git show --stat`；跨会话协作时先 `git status --porcelain` 看有没有别人的 `M `/`A ` 在暂存区。
+**反例**：① `git add <mine> && git commit -m …`（索引共享，别人的暂存跟着走）；② `git add -A` / `git add .` / `git commit -a`；③ 把「我 add 的是自己的文件」当成「提交里只有自己的文件」。
+
+**Seen 1×（2026-12-11）**——与 **L169**（空目录不是沙盒）同族：都在说「你以为边界在 A，实际共享面比你想的大」。
