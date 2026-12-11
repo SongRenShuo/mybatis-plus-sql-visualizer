@@ -106,7 +106,26 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
                 ),
             )
         }
-        return buildString {
+        // D331 覆盖度：静态契约层恒执行；simulate 关时分析层整体跳过；开时空参模拟不枚举
+        // 动态分支（`<if>/<choose>/<foreach>` 等），如实登记为跳过原因。
+        val executed = mutableListOf(
+            McpCoverage.MAPPER_PARSE, McpCoverage.STATEMENT_INVENTORY,
+            McpCoverage.PARAMETER_COUNT, McpCoverage.SQL_RENDER,
+        )
+        val skipped = mutableListOf<McpCoverage.Skipped>()
+        if (!simulate) {
+            skipped += listOf(
+                McpCoverage.Skipped(McpCoverage.SIMULATE_RENDER, "simulate=false"),
+                McpCoverage.Skipped(McpCoverage.WRITE_RISK, "simulate=false"),
+                McpCoverage.Skipped(McpCoverage.PERF_ANALYSIS, "simulate=false"),
+            )
+        } else if (Regex("<(if|choose|when|otherwise|foreach)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            skipped += McpCoverage.Skipped(
+                McpCoverage.DYNAMIC_BRANCH_ENUMERATION, "动态SQL分支无法静态穷举",
+            )
+        }
+        var simulatedStatements = 0
+        val body = buildString {
             append("statements: ").append(parsed.statements.size).append('\n')
             if (parsed.errors.isNotEmpty()) {
                 append("parse errors:\n")
@@ -131,6 +150,7 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
                     if (rendered.sql.isBlank()) {
                         append("    simulate: (empty under empty-parameter context — dynamic branches all closed)\n")
                     } else {
+                        simulatedStatements++
                         val risk = UnboundedWriteDetector.detect(rendered.sql)
                         append("    simulate sql: ").append(rendered.sql.replace('\n', ' ')).append('\n')
                         append("    simulate risk: ")
@@ -168,5 +188,19 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
                 append("sqlv_render_sql for production-shaped evidence)")
             }
         }.trimEnd()
+        if (simulate && simulatedStatements > 0) {
+            executed += listOf(McpCoverage.SIMULATE_RENDER, McpCoverage.WRITE_RISK, McpCoverage.PERF_ANALYSIS)
+        }
+        if (simulate && simulatedStatements == 0) {
+            executed.removeAll(
+                listOf(McpCoverage.SIMULATE_RENDER, McpCoverage.WRITE_RISK, McpCoverage.PERF_ANALYSIS),
+            )
+            skipped += listOf(
+                McpCoverage.Skipped(McpCoverage.SIMULATE_RENDER, "空参数语境下语句全空"),
+                McpCoverage.Skipped(McpCoverage.WRITE_RISK, "空参数语境下语句全空"),
+                McpCoverage.Skipped(McpCoverage.PERF_ANALYSIS, "空参数语境下语句全空"),
+            )
+        }
+        return McpCoverage.append(body, executed, skipped)
     }
 }

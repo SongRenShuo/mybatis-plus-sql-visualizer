@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **MCP 覆盖度自证（D331）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
+
 ## [2026.12.12] - 2026-12-11
 
 > 范围＝上一正式版 `2026.12.11`（撤版重发物料 `a977c6c1d`）之后到本版发行提交的全部用户可见增量，即内测 `2026.12.12-beta.1` 已抢先验收的 D330 与 T-PreviewParseOnce 两项，本版原样转正（内测发行版保留共存）。beta 之后到本版发行提交的提交用户不可见、零 `src/main`/`src/test` 改动，门禁按 RC-P1c 沿用内测分片读数、产物门本轮重跑。两条的用户可见文案已同步到 change-notes 本版块与 `preview.update.json`，逐条根因与读数见 `docs/开发计划/20261211-0950-T-MybatisSelectKey-MyBatis链selectKey被判UnknownElement致预览全空-开发计划.md` 与 T-PreviewParseOnce 立项册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
