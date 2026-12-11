@@ -29,7 +29,9 @@ import org.junit.Test
  *    默认重载 → `select(true, columns)` → `doSelect` 判 `isNotEmpty(columns)` 才写 sqlSelect，
  *    空数组等于不写 → 全列）。加留痕会让一条完全正常的预览出现「无法解析 select」。
  *  - `in()` / `notIn()`：空集合在 MP 侧渲染成 `IN ()`（`inExpression` 对空集合返回 `"()"`），
- *    即「命中零行」的**已知语义**，不是解析失败。本仓渲染为省略该条件（安全口径），同样属已知。
+ *    本仓渲染为省略该条件（安全口径）。**D331-D2 起这条不再静默**：psi 层逐元素展开集合字面量后，
+ *    `in(col, List.of())` 真的产出零个值，静默省略就是用户可见的「条件凭空消失」，故改为
+ *    「省略 + 留痕」（A 档，见 `缺口E_in空集合省略条件但留痕`）。渲染产物仍不变。
  *
  * 关键约束：加留痕**只加可见性**，不得改渲染产物——每条用例都断言 SQL 不变。
  */
@@ -277,21 +279,29 @@ class UnknownMethodsStructuralBranchTest {
     }
 
     /**
-     * `in()` / `notIn()` 空集合：MP 渲染 `IN ()`（`inExpression` 对空集合返回 `"()"`），
-     * 语义是「命中零行」的已知结果，**不是解析失败**。本仓渲染为省略该条件（安全口径）。
+     * `in()` / `notIn()` 空集合：MP 渲染 `IN ()`（`inExpression` 对空集合返回 `"()"`，多数方言
+     * 语法错），本仓渲染为**省略该条件**（安全口径）——这一点不变。
+     *
+     * D331-D2 翻转的是**可见性**：D292 V10 时这条早退「仅手工夹具可达」（真实源码
+     * `in(col, List.of())` 在 psi 层是 `ValueArg(Placeholder("List.of()"))`，非空），所以静默是安全的；
+     * D331-D1 让 psi 层把集合字面量逐元素展开后，空字面量真的产出零个实参，静默省略就成了用户
+     * 可见的「我写的 in 条件凭空消失了」。故现在条件仍省略、但必须留痕（A 档）。
      */
     @Test
-    fun `缺口E_in空集合是合法空语义不留痕`() {
+    fun `缺口E_in空集合省略条件但留痕`() {
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("in", listOf(WrapperArg.ColumnArg(ColumnRef(columnName = "status")))),
             WrapperCall("notIn", listOf(WrapperArg.ColumnArg(ColumnRef(columnName = "status")))),
         )
         assertEquals(
-            "in/notIn 空集合是合法语义，不得留痕：${statement.unknownMethods}",
-            emptyList<String>(),
+            "in/notIn 空集合必须留痕（D331-D2）：${statement.unknownMethods}",
+            listOf("in(status)", "notIn(status)"),
             statement.unknownMethods,
         )
+        val sql = SqlGenerator.generate(statement)
+        assertTrue("条件仍应省略（不产出 IN ()）：$sql", !sql.contains("IN"))
+        assertTrue("其余条件照常渲染：$sql", sql.contains("WHERE id = 1"))
     }
 
     /**
