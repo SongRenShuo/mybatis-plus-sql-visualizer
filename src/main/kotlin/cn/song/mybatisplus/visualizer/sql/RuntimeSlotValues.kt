@@ -197,12 +197,16 @@ data class RuntimeSlotValues(private val values: Map<String, SlotValue> = emptyM
         fun of(vararg pairs: Pair<String, SlotValue>): RuntimeSlotValues = RuntimeSlotValues(pairs.toMap())
 
         /**
-         * 多值拆分（LOOP / LIST 共用）：逗号与换行，两端空白丢弃，空项丢弃。
+         * 多值拆分（LOOP / LIST 共用）：分隔符 `,` `，` 换行，两端空白丢弃，空项丢弃。
          *
-         * 值本身含逗号时请用换行分隔（[SlotValue.list] 就是这么编码的）。
+         * FR-0052 / D332：拆分口径统一委派 [MultiValueInput]（引号感知 + 剥一层引号 + `IN (...)` 外壳剥离），
+         * 与面板侧四个输入框同源——原先这里是 5 份各自实现中的一份，双引号与引号内分隔符都不认。
+         *
+         * 走 [MultiValueInput.tokenize] 而**不是** `parse`：本函数下游有三处「超限即拒绝并提示」
+         * （[validate] 与 `ParameterReplacer` 的两个 fill 分支），解析层先截断会让那三处永远不可达。
+         * 值本身含逗号时请用引号包住或换行分隔（[SlotValue.list] 用换行编码）。
          */
-        fun splitList(text: String): List<String> =
-            text.split(',', '\n', '\r', '，').map { it.trim() }.filter { it.isNotEmpty() }
+        fun splitList(text: String): List<String> = MultiValueInput.tokenize(text)
     }
 }
 

@@ -2427,3 +2427,26 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 不设 JAVA_HOME 直接 `./gradlew runIde`（JVM 8 当场失败）；② 只配镜像不预置 idea.key（等半小时后启动即退，误判成镜像没生效）；③ 看到 `sandboxCacheHygiene` 的 `powershell.exe` 失败就以为沙盒起不来（IDE 本体其实是好的）；④ 把 Code With Me 的 `Manage Licenses` 弹窗当成主许可失效，去折腾 javaagent（本仓 agent 是录制态专用，243 常规态不需要）。
 
 **Seen 1×（2026-12-11）**——与 **L172**（约束面比你想的宽）同族：都是「启动链路上有多个隐藏前置，漏一个就前功尽弃」；也与 **L163**（能力存在 ≠ 形态可用）同族——许可 split 成「主 IDEA key」与「bundled 付费插件」两笔，别混为一谈。
+
+### L174 反向验证的「还原」不能对**未提交**文件用 `git checkout --`——它回的是 HEAD，不是「改坏之前」
+
+> 编号说明：本条最初写成 L173，合 master 时发现 L173 已被「Ubuntu 首启 runIde 四关」占用，故改为 L174（提交 `465f8a1eb` 的提交信息仍写 L173，历史不改写）。
+
+**执行者**：主会话人工复核（2026-12-11，FR-0052 走查修复轮）。
+
+**规则**：反向验证的标准动作是「改坏 → 看恰红 → 还原 → 看复绿」。第三拍的还原方式必须与**改动是否已落盘**挂钩：
+
+1. **已提交**的改动：`git checkout -- <file>` 安全（HEAD 里就是好版本）。
+2. **未提交**的改动：`git checkout -- <file>` 会把**整份未提交实现**一起清掉——它恢复的是 HEAD，不是「你改坏之前的工作区状态」。这时只能用 ①先提交再改坏；②`git diff > /tmp/x.patch` 存补丁后改坏，还原用 `git apply`；③`git stash push -- <file>`。
+3. **救不回来**：未提交的编辑不进对象库，`git fsck --lost-found` / `git reflog` 都找不到。唯一出路是让作者（或带上下文的子智能体 resume）按记忆重放，并**这次先提交**。
+
+**证据**（2026-12-11 20:0x，集成分支 `lane/fr0051-fr0052-integration`）：
+- 子智能体把 FR-0052 的「粘贴多值…」实现（`SqlPreviewPanelParamPanel.kt` 里 5 处接线 + 删除死代码 + 宽度预算注释）做完但**未提交**，工作区是 `M` 状态。
+- 我为了做反向验证，把 `applyMultiValuePasteText` 的 `normalize(...)` 改成裸文本，跑出 8/10 恰红；随后执行 `git checkout -- src/main/kotlin/.../SqlPreviewPanelParamPanel.kt` 想还原那一行——**整份实现当场消失**，`git status` 里该文件直接不再出现在 modified 列表。
+- 恢复代价：resume 子智能体按上下文重放（它自己也要重跑定向 + `testFast` 5m6s），最终以 `39311f216` + `b98897603` 两笔补回；期间还多踩了一个「`const val` 键被内联进旧测试字节码」的假红。
+- 对照读数：重放后定向 48/48 绿、`testFast` 5788 例 0 失败 8 跳过；反向重做（改坏 normalize）8/14 红、（少挂一枚按钮）1/14 红，均还原复绿。
+
+**正例**：改坏之前先 `git commit`（哪怕是个 WIP 提交，事后 `git reset --soft` 合并）；或 `git diff > $TEMP/probe.patch` 并在还原时 `git apply` 后 `cmp` 校验逐字节一致。
+**反例**：① 对着 `M` 状态的文件敲 `git checkout --`（本条成因）；② 以为「只改了一行，checkout 就还原那一行」——checkout 是**整文件**粒度；③ 事后想用 `git fsck` 捞回来（未提交编辑不在对象库，捞不到）。
+
+**Seen 1×（2026-12-11）**——与 **L169**（空目录不是沙盒）、**L171**（暂存面比你以为的大）同族：都是「你以为作用域是 A，实际是 B」。

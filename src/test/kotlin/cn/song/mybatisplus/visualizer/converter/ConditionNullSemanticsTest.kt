@@ -25,12 +25,17 @@ import org.junit.Test
  *  **A 档 —— 实参形态不可静态还原（真丢，必须留痕）**
  *  `apply`/`exists`/`notExists`/`applyFunc` 的纯运行期片段、`inSql`/`compareSql` 的片段位、
  *  `setEntity` 实体表无列、`simple`（eq/ne/gt/ge/lt/le）列或值还原不出、`eqOrIsNull`、`allEq`、
- *  `like` 六支、`between`、`in/notIn` 列位、`isNull/isNotNull` 列位、`and/or/nested/not/func`
+ *  `like` 六支、`between`、`in/notIn` 列位与空值集合（D331-D2）、`isNull/isNotNull` 列位、`and/or/nested/not/func`
  *  的实参位与「体内有调用但全失败」的组。
  *
  *  **B 档 —— 条件语义本来就为空（合法，绝不能留痕）**
  *  `and/or/nested/not/func` 体内**零调用**（`and(w -> {})`）、`apply("")`（`Condition.Raw("")`
- *  由生成层空串剔除）、`in/notIn` 的空集合早退（真实源码形态走不到，见 V10）。
+ *  由生成层空串剔除）。
+ *
+ *  **D331-D2 变动**：`in/notIn` 的**空值集合**早退原本列在 B 档（V10：真实源码走不到，只有手工
+ *  夹具可达）。D331-D1 让 psi 层把集合字面量逐元素展开后，空字面量展开成零个实参，该早退成为
+ *  真实源码可达路径——静默省略会变成用户可见的「条件凭空消失」，故它已移入 A 档
+ *  （见 `A_in空值集合省略并留痕`）。
  *
  * 两条硬约束（本类每条用例都在守）：
  *  1. 留痕**只加可见性**、不进条件列表 —— 因此 [Condition] 条数、SQL 渲染产物都不变；
@@ -411,21 +416,35 @@ class ConditionNullSemanticsTest {
     }
 
     @Test
-    fun `B_in空集合早退不留痕`() {
-        // V10：真实源码 `in(col, List.of())` 在 psi 层是 ValueArg(Placeholder("List.of()"))（非空）
-        // → 渲染 IN (?)；本行只手工夹具可达。既有的「空集合是已知语义」口径保持不变。
+    fun `A_in空值集合省略并留痕`() {
+        // D331-D2 翻转：D292 V10 时 `in(col, List.of())` 经 psi 层是
+        // ValueArg(Placeholder("List.of()"))（非空）→ 渲染 IN (?)，本早退「仅手工夹具可达」，
+        // 故当时不留痕（B 档）。D331-D1 让 psi 层把集合字面量逐元素展开后，空字面量变成
+        // **零个实参**，本早退成为真实源码可达路径——静默省略就是用户可见的「条件凭空消失」，
+        // 因此它现在是 A 档：条件仍省略（IN () 多数方言语法错），但必须留痕。
         val statement = parse(eqCall("id", "1"), WrapperCall("in", listOf(col("status"))))
-        assertEquals("in 空集合早退保持原样、不加留痕", emptyList<String>(), statement.unknownMethods)
+        assertEquals(
+            "in 空值集合必须留痕（D331-D2）：${statement.unknownMethods}",
+            listOf("in(status)"),
+            statement.unknownMethods,
+        )
+        assertTrue(
+            "条件仍应省略（不产出 IN ()）：${SqlGenerator.generate(statement)}",
+            !SqlGenerator.generate(statement).contains("IN"),
+        )
     }
 
     @Test
-    fun `B_in真实源码形态渲染为IN占位符`() {
-        // 钉住 V10 的实测结论：`in(col, List.of())` 经 psi 层是**一个**非空占位值 → `IN (?)`
+    fun `B_in不可静态求值的集合值渲染为IN占位符`() {
+        // 钉住 psi 层**展开不了**的形态：值位是整段不可静态求值的表达式（集合变量、方法调用等）
+        // → 仍是一个非空占位值 → `IN (?)`，用户可在值框里填。
+        // 注：D331 起真实源码的集合**字面量**（List.of / Arrays.asList …）已被 psi 层展开，
+        // 走不到本形态；本用例守的是「展开判据不得误伤非字面量表达式」。
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("in", listOf(col("status"), opaque("List.of()"))),
         )
-        assertEquals("真实源码形态不是「空集合」，不得留痕", emptyList<String>(), statement.unknownMethods)
+        assertEquals("不可静态求值的集合值不是「空集合」，不得留痕", emptyList<String>(), statement.unknownMethods)
         assertTrue(
             "应渲染 IN (?)：${SqlGenerator.generate(statement)}",
             SqlGenerator.generate(statement).contains("status IN (?)"),

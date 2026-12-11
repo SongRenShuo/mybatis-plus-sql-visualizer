@@ -407,9 +407,34 @@ class SqlPreviewService(internal val project: Project) {
                         dialectDecision = decision,
                     )
                 }
-                LOG.info("preview: RETURN_NULL table=null, wrapperType=${located.chain.wrapperType}, " +
+                // D331（FR-0051 次因 / D331-D3 T3）：**解析出了 wrapper 链却拿不到表**不再静默。
+                //
+                // 原契约：本分支（既非服务链解析失败、也非 Kotlin 文件）`return null` + 一条 LOG.info。
+                // 但 `null` 在调用侧只有一个含义——「这不是 wrapper 锚点」，面板据此什么都不显示。
+                // 于是 `new QueryWrapper()`（无实体泛型）+ `mapper.selectList(qw)` 这种最常见的手写
+                // 形态，用户侧看到的是「预览什么都不给、连提示都没有」（FR-0051 反馈的第二层）。
+                //
+                // 新契约：只要 located != null（= 确实是 wrapper 链）就必须给出归因——降级成带
+                // warning 的空结果，与上面 O-8 缺陷 B 的服务链降级同形。「返回 null = 非 wrapper 锚点」
+                // 的契约不变：非 wrapper 锚点的 located 是 null，走不到本 let 块，行为零变化。
+                //
+                // 实体回推（mapper 返回类型泛型 / 形参泛型 / `BaseMapper<T>` 父链）本单**不做**
+                // （D331-D3：T4 另立单），所以这里只能给归因、不能替用户补出表名。
+                LOG.info("preview: DEGRADE_NO_ENTITY table=null, wrapperType=${located.chain.wrapperType}, " +
                          "anchor=${anchor.textRange}")
-                return null
+                return PreviewResult(
+                    sql = "",
+                    compactSql = "",
+                    unresolvedParams = emptyList(),
+                    paramTable = null,
+                    wrapperType = located.chain.wrapperType,
+                    tableName = null,
+                    warning = "⚠ Wrapper 链未携带实体类型：无法推断表名，SQL 无法生成" +
+                        "（给 Wrapper 补上实体泛型，如 `new QueryWrapper<User>()` / " +
+                        "`new LambdaQueryWrapper<User>()`；或改用实体 Mapper / Service 的消费方法）",
+                    renderedDialect = dialect,
+                    dialectDecision = decision,
+                )
             }
             val statement = when {
                 // 计数消费：service.count(wrapper) / selectJoinCount(wrapper) / lambdaQuery()...count() → SELECT COUNT(*) FROM ...（保留联表与条件）
