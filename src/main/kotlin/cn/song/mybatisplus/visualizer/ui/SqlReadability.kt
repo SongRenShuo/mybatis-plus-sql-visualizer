@@ -63,11 +63,14 @@ object SqlReadability {
             val allowance = (width - indentLen).coerceAtLeast(1)
             if (line.length - start <= allowance) break
             val hardLimit = (start + allowance).coerceAtMost(line.length)
-            val preferred = start + ((hardLimit - start) / 2).coerceAtLeast(1)
-            val inRange = candidates.filter { it.pos > start && it.pos <= hardLimit }
-            val chosen = inRange.filter { it.pos >= preferred && it.priority >= 2 }.maxByOrNull { it.pos }
-                ?: inRange.filter { it.pos >= preferred }.maxByOrNull { it.pos }
-                ?: inRange.maxByOrNull { it.pos }
+            val inRange = candidates.filter {
+                it.pos > start && it.pos <= hardLimit && !protected[it.pos]
+            }
+            // 结构化折行点（子句 / 动态标签）优先且取窗口内最靠前者，让 FROM / WHERE / ORDER BY 各自顶格；
+            // 取靠后点会把 `updated_at FROM` 挤在同一行，违背按子句折行的语义。
+            // 没有结构化点时才退到逗号、空白，绝不在受保护区段内落点。
+            val chosen = inRange.filter { it.priority >= 2 }.minByOrNull { it.pos }
+                ?: inRange.minByOrNull { it.pos }
             val cut = chosen?.pos ?: safeHardCut(line, protected, start, hardLimit)
             if (cut <= start) break
             out.append(line, start, cut)
@@ -143,12 +146,15 @@ object SqlReadability {
         return mask
     }
 
-    /** 无结构化折行点时的兜底：优先在空白/逗号后断，绝不在受保护区间内部硬断。 */
+    /**
+     * 无结构化折行点时的兜底：优先在空白/逗号后断，绝不在受保护区间内部硬断。
+     * 整段受保护（如超宽动态标签）时返回 -1——宁可超宽也不切断标签，守住 D332 红线。
+     */
     private fun safeHardCut(line: String, protected: BooleanArray, start: Int, limit: Int): Int {
         for (i in limit downTo start + 1) {
             if (!protected[i] && (line[i - 1].isWhitespace() || line[i - 1] == ',')) return i
         }
         for (i in limit downTo start + 1) if (!protected[i]) return i
-        return limit
+        return -1
     }
 }
