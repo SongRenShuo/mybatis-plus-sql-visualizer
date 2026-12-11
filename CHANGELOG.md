@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+- **`in(col, 集合字面量)` 预览出真值（FR-0051 / D331，`de27706f2`）**：`Arrays.asList` / `List.of` 等逐元素展开成 `IN ('a', 'b')`；空字面量省略条件但留痕；无实体泛型改给可见警示。
+- **集合值输入支持「粘贴多值…」（FR-0052 / D332，`39311f216`）**：五个列表值框新增按钮，弹窗粘多行/带引号文本，规范化成单行逗号写回；单值原样不改写。
+
 ## [2026.12.12] - 2026-12-11
 
 > 范围＝上一正式版 `2026.12.11`（撤版重发物料 `a977c6c1d`）之后到本版发行提交的全部用户可见增量，即内测 `2026.12.12-beta.1` 已抢先验收的 D330 与 T-PreviewParseOnce 两项，本版原样转正（内测发行版保留共存）。beta 之后到本版发行提交的提交用户不可见、零 `src/main`/`src/test` 改动，门禁按 RC-P1c 沿用内测分片读数、产物门本轮重跑。两条的用户可见文案已同步到 change-notes 本版块与 `preview.update.json`，逐条根因与读数见 `docs/开发计划/20261211-0950-T-MybatisSelectKey-MyBatis链selectKey被判UnknownElement致预览全空-开发计划.md` 与 T-PreviewParseOnce 立项册。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py`。
