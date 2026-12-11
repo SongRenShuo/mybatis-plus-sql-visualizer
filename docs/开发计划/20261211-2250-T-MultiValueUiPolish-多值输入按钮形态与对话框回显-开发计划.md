@@ -311,6 +311,8 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 
 **修法**：给文本域绑 `Ctrl+Enter` → `doOKAction()`（受 `isOKActionEnabled` 同一闸门），并在 hint 里明示「Ctrl+Enter 或点确定」。新增用例 `testCtrlEnterBindingConfirmsOnlyWithContent`（空内容不关闭 / 有内容关闭）。Enter 仍保持换行，不动输入模型。
 
+**复验（23:5x，沙盒 `MPSV-FR0053` 重启后）**：值框 `a4,b4` → 点图标开对话框 → `Ctrl+Enter` ⇒ 对话框关闭、值框 `a4,b4`、SQL `WHERE username IN ('a4', 'b4')` ✓；悬停图标出 tooltip「编辑多个值：打开对话框，在当前值上续写或微调（一行一个值）」✓。
+
 ### 12.4 顺带清理：删死代码
 
 `PROP_MULTI_VALUE_APPLY` / `MultiValueApplyAction` 与 5 处 `putClientProperty` 登记在 D333 早退上线后**生产路径零读者**（`grep getClientProperty(PROP_MULTI_VALUE_APPLY) src/main` = 0）。按上一单的规矩（「死代码会骗后来人」）整组删除；早退用例改用**文档事件计数**取证（早退 ⇒ 0 次；文本真变 ⇒ >0 次），判别力不减。
