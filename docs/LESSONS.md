@@ -2450,3 +2450,25 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 对着 `M` 状态的文件敲 `git checkout --`（本条成因）；② 以为「只改了一行，checkout 就还原那一行」——checkout 是**整文件**粒度；③ 事后想用 `git fsck` 捞回来（未提交编辑不在对象库，捞不到）。
 
 **Seen 1×（2026-12-11）**——与 **L169**（空目录不是沙盒）、**L171**（暂存面比你以为的大）同族：都是「你以为作用域是 A，实际是 B」。
+
+### L175 远端名不要凭印象敲——git 报的「权限/仓库存在」十有八九是名字错，别急着换凭据形态
+
+**执行者**：2026-12-11 22:2x 主会话，FR-0051/FR-0052 合 master 后清理三条 lane 分支。
+
+**规则**：
+1. **敲远端名前先 `git remote -v`**。本仓只有 `origin`（Gitee）和 `github` 两个远端；`git push gitee --delete x` 的报错**尾部**是 `Please make sure you have the correct access rights and the repository exists.`，而**第一行**才是 `fatal: 'gitee' does not appear to be a git repository`。
+2. **读到「权限 / 仓库不存在」先怀疑名字与 URL，不要先换凭据形态**。换形态会把一个错误繁殖成三个：`https://user:token@` → `remote: The token username invalid` + 403；Gitee OpenAPI 删分支 → `405 Not Allowed`（v5 根本没这个端点）；把 token 当用户名 `https://$TOKEN@gitee.com/...` → 挂在交互式凭据输入上等 180s 超时。
+3. **可能等交互输入的命令一律带 `GIT_TERMINAL_PROMPT=0` + `timeout N`**，否则失败表现为「卡住」而不是「报错」。
+4. **两端能力不同**：GitHub 有 `DELETE /repos/{o}/{r}/git/refs/heads/{b}`，Gitee v5 **没有**删分支 API，只能 `git push origin --delete <branch>`。
+
+**证据**（2026-12-11 22:2x，三条 lane 分支清理，累计约 5 分钟）：
+- `git push gitee --delete lane/...` → `'gitee' does not appear to be a git repository`（我读了最后一行，判成认证失败）
+- `https://SongRenShuo:<token>@gitee.com/...` → `remote: [session-b24b8f9e] The token username invalid` + `403`
+- `curl -X DELETE /api/v5/repos/.../branches/lane%2F...` → `{"message":"405 Not Allowed"}`
+- `https://<token>@gitee.com/...` → 无 `GIT_TERMINAL_PROMPT=0`，180s 超时
+- 最终 `git push origin --delete lane/fr0051-fr0052-integration` → **4.8s 成功**
+
+**正例**：动手前 `git remote -v` 一眼；报错先读**第一行**（git 的 fatal 链是「原因在前、建议在后」）；所有网络侧命令默认 `GIT_TERMINAL_PROMPT=0`。
+**反例**：① 只看报错最后一行就定性；② 定性成认证问题后连续换三种凭据形态（每一种都产生一个**新**错误，把排查面越摊越大）；③ 拿 GitHub 的 API 形状去套 Gitee。
+
+**Seen 1×（2026-12-11）**——与 **L174**（还原的对象搞错）同族：都是「动作打在了错的目标上」，只是这次目标错在远端名，代价是 5 分钟与三条误判。
