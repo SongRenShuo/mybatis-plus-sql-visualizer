@@ -106,6 +106,9 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
                     Map<String, Object> transformParams = Map.of("create_time_gtFormatDate", "2026-01-01", "id_inInteger", "1,2,3");
                     String rawName = "wang";
                     Sort sortVar = Sort.by(Sort.Direction.DESC, "name");
+                    /** 条件块内 put：静态不可知，只能给可见 warning。 */
+                    Map<String, Object> conditionalParams = Map.of("name_like", "张");
+                    if (sortVar != null) conditionalParams.put("age_ge", 18);
 
                     UserEntity one = userRepository.findOneByParams(oneParams);
                     UserEntity oneByName = userRepository.findOneByParams(rawName);
@@ -118,6 +121,7 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
                     List<UserEntity> d = userRepository.findAllByParams(built);
                     List<UserEntity> e = userRepository.findAllByParams(unresolvedParams);
                     List<UserEntity> k = userRepository.findAllByParams(unknownSuffixParams);
+                    List<UserEntity> m = userRepository.findAllByParams(conditionalParams);
                     List<UserEntity> f = userRepository.findAll(params);
                     List<UserEntity> g = userRepository.findAll((Specification<UserEntity>) null);
                     List<UserEntity> h = genericRepository.findAllByParams(params);
@@ -375,6 +379,24 @@ class MapParamsLocatorTest : BasePlatformTestCase() {
         val model = located(findCall("findAllByParams", "unresolvedParams", 1))
         assertTrue("键非字符串字面量应阻断", model.unresolved)
         assertNotNull("应带降级说明", model.unresolvedReason)
+    }
+
+    // ------------------------------------------------------------------
+    // 不确定形态的可见 warning（ArgResolver 的 notes 必须能进 model.unresolvedReason，
+    // 否则面板上只剩「无 WHERE 条件」，用户看不出条件是被静态还原漏掉的）
+    // ------------------------------------------------------------------
+
+    fun testConditionalPutWarningSurfacesInUnresolvedReason() {
+        val model = located(findCall("findAllByParams", "conditionalParams", 1))
+        assertEquals("条件块内的 put 不猜内容", listOf("name_like"), model.whereEntries.map { it.rawKey })
+        assertFalse("warning 不是阻断性降级", model.unresolved)
+        val reason = model.unresolvedReason
+        assertNotNull("条件块内的 put 应留下可见说明", reason)
+        assertTrue(
+            "应带条件块 warning: $reason",
+            reason!!.contains("条件块/循环内的 put 未静态还原，条件可能不完整") &&
+                reason.contains("conditionalParams"),
+        )
     }
 
     // ------------------------------------------------------------------

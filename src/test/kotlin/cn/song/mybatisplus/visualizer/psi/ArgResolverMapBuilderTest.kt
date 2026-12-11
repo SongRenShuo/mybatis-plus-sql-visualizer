@@ -365,7 +365,9 @@ class ArgResolverMapBuilderTest : BasePlatformTestCase() {
         assertTrue("条件语句里的 put 不一定执行，不猜", literal.entries.isEmpty())
     }
 
-    fun test重新赋值后不猜() {
+    fun test重新赋值后保留已知条目并给warning() {
+        // 重新赋值后的内容归属不明（`other` 静态不可知）：不猜新内容，但也不把已还原的条目丢掉——
+        // 真丢掉就退回「无 WHERE 条件」，正是本次要修的形态；warning 负责说明可能不完整。
         configure(
             """
                 void demo(Map<String, Object> other) {
@@ -377,10 +379,63 @@ class ArgResolverMapBuilderTest : BasePlatformTestCase() {
             """.trimIndent(),
         )
         val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
-        assertTrue("重新赋值后内容归属不明，只保留初始化结论", literal.entries.isEmpty())
+        assertKeys(listOf("name_like"), literal)
+        assertTrue("重新赋值 warning 不是阻断", literal.resolved)
+        assertTrue(
+            "应提示重新赋值: ${literal.notes}",
+            literal.notes.any {
+                it.contains("局部变量在调用前被重新赋值或交给其他方法，未静态还原") && it.contains("params")
+            },
+        )
     }
 
-    fun testputAll不收集() {
+    // ------------------------------------------------------------------
+    // putAll（可静态解析的源要合并；不可解析的源保留已知条目 + 可见 warning）
+    // ------------------------------------------------------------------
+
+    fun testPutAll合并Map字面量并保持源码顺序() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    params.putAll(Map.of("age_gt", 18, "id_in", List.of(1, 2)));
+                    params.put("status_eq", 1);
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("name_like", "age_gt", "id_in", "status_eq"), literal)
+        assertTrue("源是 Map.of 字面量，结论可静态解析", literal.resolved)
+        assertEquals(
+            "putAll 的条目必须与 multiEntries 一一对应（顺序不得错位）",
+            literal.entries.map { it.first },
+            literal.multiEntries.map { it.first },
+        )
+        assertEquals("putAll 里的集合字面量也要展开成多值", 2, literal.multiEntries.first { it.first == "id_in" }.second.size)
+        assertTrue("源可静态解析时不留 warning: ${literal.notes}", literal.notes.isEmpty())
+    }
+
+    fun testPutAll合并已解析的局部变量() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> base = Map.of("age_gt", 18);
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    params.putAll(base);
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("name_like", "age_gt"), literal)
+        assertTrue(literal.resolved)
+        assertTrue("源变量可追踪到 Map.of 时不留 warning: ${literal.notes}", literal.notes.isEmpty())
+    }
+
+    fun testPutAll源不可解析时保留已知条目并给warning() {
         configure(
             """
                 void demo(Map<String, Object> other) {
@@ -392,7 +447,100 @@ class ArgResolverMapBuilderTest : BasePlatformTestCase() {
             """.trimIndent(),
         )
         val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
-        assertTrue("putAll 的内容静态不可知，整段放弃（不返回半份条件）", literal.entries.isEmpty())
+        assertKeys(listOf("name_like"), literal)
+        assertTrue("warning 不是阻断：已知条目照常出", literal.resolved)
+        assertTrue(
+            "应提示 putAll 源不可静态解析: ${literal.notes}",
+            literal.notes.any {
+                it.contains("putAll 的源不可静态解析，条件可能不完整") && it.contains("params.putAll(other)")
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 不确定形态 → 可见 warning（不猜 SQL，但也不能只显示「无 WHERE 条件」）
+    // ------------------------------------------------------------------
+
+    fun test条件块内put给出可见warning() {
+        configure(
+            """
+                void demo(boolean flag) {
+                    Map<String, Object> params = new HashMap<>();
+                    if (flag) params.put("name_like", "abc");
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("条件块里的 put 不一定执行，不猜内容", literal.entries.isEmpty())
+        assertTrue("条件块 warning 不是阻断", literal.resolved)
+        assertTrue(
+            "应提示条件块内的 put: ${literal.notes}",
+            literal.notes.any { it.contains("条件块/循环内的 put 未静态还原，条件可能不完整") && it.contains("params") },
+        )
+    }
+
+    fun test循环内put给出可见warning() {
+        configure(
+            """
+                void demo(List<String> keys) {
+                    Map<String, Object> params = new HashMap<>();
+                    for (String key : keys) {
+                        params.put(key, 1);
+                    }
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("循环里的 put 次数与顺序静态不可知，不猜内容", literal.entries.isEmpty())
+        assertTrue("循环 warning 不是阻断", literal.resolved)
+        assertTrue(
+            "应提示循环内的 put: ${literal.notes}",
+            literal.notes.any { it.contains("条件块/循环内的 put 未静态还原，条件可能不完整") && it.contains("params") },
+        )
+    }
+
+    fun test把变量交给其他方法给出可见warning() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    fill(params);
+                    anchor(params);
+                }
+
+                void fill(Map<String, Object> target) { }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("name_like"), literal)
+        assertTrue(
+            "应提示变量被交给其他方法: ${literal.notes}",
+            literal.notes.any {
+                it.contains("局部变量在调用前被重新赋值或交给其他方法，未静态还原") && it.contains("params")
+            },
+        )
+    }
+
+    fun test其他Map变更方法给出可见warning() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    params.remove("age_gt");
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("name_like"), literal)
+        assertTrue(
+            "应提示其他变更方法: ${literal.notes}",
+            literal.notes.any { it.contains("其他变更方法") && it.contains("params.remove(\"age_gt\")") },
+        )
     }
 
     fun testMap类型形参不可静态解析() {
