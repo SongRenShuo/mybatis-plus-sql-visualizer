@@ -841,6 +841,13 @@ internal fun SqlPreviewPanel.assemblePreviewEditor(
         settings.isFoldingOutlineShown = true
         settings.isIndentGuidesShown = false
         settings.isAdditionalPageAtBottom = false
+        // D332：长 SQL 按视口软折行——只改视图，不写文档；复制/执行仍取 document 原文逐字不变。
+        settings.isUseSoftWraps = true
+        // D332：悬停提示给出按子句折行 + 缩进的可读性视图（纯函数，仅此展示位调用）。
+        // 短 SQL 不挂提示，避免给原生编辑器加无意义 tooltip。
+        val wrapped = SqlReadability.softWrap(sql)
+        component.toolTipText = if (wrapped == sql) null else "<html><pre>" +
+            wrapped.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</pre></html>"
         // T-PreviewWhitespaceToggle O-44a：空白符可视化（默认关=不设置该属性、继承 IDE 全局）
         EditorWhitespaceSettings.applyTo(this)
         setPlaceholder(previewEmptyHint) // T-UxOnboard T-UX-02：空态提示原生件（LogToSqlPanel T-UN-14 同款）
