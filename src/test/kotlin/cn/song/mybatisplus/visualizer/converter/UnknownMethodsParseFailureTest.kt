@@ -168,18 +168,47 @@ class UnknownMethodsParseFailureTest {
         assertEquals("只有非 limit 的那条留痕（D299：带实参摘要）", listOf("last(order by name)"), statement.unknownMethods)
     }
 
-    /** 空语义分支不得被误当成失败（`select()` 无参、`in()` 空集合保持零留痕）。 */
+    /**
+     * 空语义分支不得被误当成失败（`select()` 无参保持零留痕）。
+     *
+     * D331-D2 变动：`in()` **空值集合**原本也在本用例里（D292 V10 口径：真实源码走不到，只手工
+     * 夹具可达，故静默是安全的）。D331-D1 让 psi 层逐元素展开集合字面量后，`in(col, List.of())`
+     * 会真的产出「零个值」，静默省略就成了用户可见的「条件凭空消失」——它已移入 A 档留痕，
+     * 断言随之拆到 [缺口E_in空值集合留痕]。
+     */
     @Test
     fun `缺口E_空语义分支不留痕`() {
         val statement = parse(
             eqCall("id", "1"),
             WrapperCall("select", emptyList()),
+        )
+        assertEquals(
+            "select() 返回 null 是正确的空语义（合法全列），不得留痕：${statement.unknownMethods}",
+            emptyList<String>(),
+            statement.unknownMethods,
+        )
+    }
+
+    /**
+     * D331-D2：`in` / `notIn` 的**空值集合**必须留痕（条件仍省略，但不许静默）。
+     *
+     * 与 [缺口E_空语义分支不留痕] 成对：同一个「零产出」结果，`select()` 是合法空语义、
+     * `in(空集合)` 是用户写下的条件凭空消失——两者的可见性口径必须相反。
+     */
+    @Test
+    fun `缺口E_in空值集合留痕`() {
+        val statement = parse(
+            eqCall("id", "1"),
             WrapperCall("in", listOf(WrapperArg.ColumnArg(ColumnRef(columnName = "status")))),
         )
         assertEquals(
-            "select()/in() 返回 null 是正确的空语义，不得留痕：${statement.unknownMethods}",
-            emptyList<String>(),
+            "in 空值集合必须留痕（D331-D2）：${statement.unknownMethods}",
+            listOf("in(status)"),
             statement.unknownMethods,
+        )
+        assertTrue(
+            "条件仍应省略（不产出 IN ()）：${SqlGenerator.generate(statement)}",
+            !SqlGenerator.generate(statement).contains("IN"),
         )
     }
 

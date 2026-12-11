@@ -276,10 +276,10 @@ class MpjStrFamilyPsiTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
 
     fun testInWithArraysAsListStillRendersInList() {
-        // 现有链路：`in(col, Arrays.asList("a","b"))` 经 psi 是单个 Placeholder → 渲染 IN (?)。
-        // D292 V10 实测并固化了这个口径（ConditionNullSemanticsTest）。本任务若把集合字面量
-        // 无差别展开，这里会变成 IN ('a','b')——语义上更准，但会推翻既有钉住的口径，
-        // 且值列表位置的展开属另一个任务范畴。本用例保证「至少不退回成空条件 / 不报红字」。
+        // D296 任务当时钉的是「D296 的列名展开不得把 IN 改坏」。D331（FR-0051）已**翻转**值位口径：
+        // `in(col, Arrays.asList("a","b"))` 现在逐元素展开 → `IN ('a', 'b')`（原口径是单个
+        // Placeholder → `IN (?)`，D292 V10）。本用例保留为跨任务护栏，判据取两侧都成立的形态：
+        // IN 条件仍在、不是空括号、不报红字——展开与否都不许把这条条件弄没。
         val statement = parse("""
             .in(UserEntity::getStationId, Arrays.asList("a", "b"))
         """.trimIndent())

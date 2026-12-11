@@ -1949,6 +1949,19 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "灵敏度=把任一声明改回裸 WeakHashMap 或拆掉 synchronized 块 → 本类恰 1 红；" +
                     "另有合成样本自证用例钉住判据（旧形态被识别、修复形态放行）。",
             ),
+            GuardEntry(
+                "converter/InCollectionLiteralExpandGuardTest.kt",
+                emptyList(),
+                "D331（FR-0051）守卫（2026-12-11）：`in`/`notIn` 值位集合字面量必须逐元素展开" +
+                    "（`Arrays.asList(\"a\",\"b\")` → `IN ('a', 'b')`、无值框），空集合字面量必须" +
+                    "省略条件**且留痕**，变参/集合变量/子查询/inSql 四种形态零变化，" +
+                    "raw Wrapper（无实体泛型）必须给出可见归因而不是静默 return null。" +
+                    "全部断言走真实 PSI 链路（configureByText → WrapperLocator → SqlPreviewService.preview），" +
+                    "类中没有 Boolean 返回的形态谓词、也没有「返回违规点/站点集合」的具名判定内核，" +
+                    "故 decisionFns 留空。灵敏度（均实跑）：把展开判据改成 `if (false && …)` → " +
+                    "Arrays.asList 展开例、notIn 展开例、变量元素例恰红（SQL/参数各 1）；" +
+                    "把 SqlPreviewService 的无表分支还原成 `return null` → raw Wrapper 归因例恰红。",
+            ),
         )
     }
 }
