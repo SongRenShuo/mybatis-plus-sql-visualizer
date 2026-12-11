@@ -220,9 +220,12 @@ data class XmlSelectKey(
 | E1 | C：`<insert>` + 直接 `<selectKey>` | `sql` 与真引擎逐字节一致（`insert into mem_member_account (ID, TENANT_ID) values (?, ?)`）；`unresolvedParams == [id, tenantId]`；`warning` 不含 `Unknown element` |
 | E2 | D：`<selectKey>` 体内 `<include>` | 同 E1（片段展开不影响主语句） |
 | E3 | `<update>` + `<selectKey>`（DTD 另一合法位） | 同 E1 |
-| E4 | A/E：`selectKey` 在 `<sql>` 内 | `sql` **非空**且等于「去掉 selectKey 后的语句」；`warning` 含 `DTD`、父元素名（`sql`）与「整份 mapper 加载失败」；**不含** `可检查参数值或调整条件勾选`（结构性错误不得套用可操作后缀） |
+| E4 | A/E：`selectKey` 在 `<sql>` 内 | `sql` **非空**且等于「去掉 selectKey 后的语句」；`unresolvedParams` 照常出；`warning` 含 `DTD`、父元素名（`sql`）与「整份 mapper 加载失败」，且**不再出现** `Unknown element <selectKey>`；`informationalWarning == false` |
 | E5 | 真机对照 | `RealEngineDriver`：C/D/E3 → OK 且 `sql` 与 E1 一致；A/E → `BuilderException` + `SAXParseException`（登记为「真机也不可用」的事实基线） |
 | E6 | C 的 ℹ 说明（拍板 2） | `informationalWarning == true`；`warning` 含 `!selectKey` 与 `order=BEFORE`；面板横幅走 `panel.banner.renderNote`（ℹ，不是 ⚠） |
+
+> 横幅固定后缀「可检查参数值或调整条件勾选后点『刷新』重试」（`panel.banner.renderFailed`）对所有 ⚠ 一律追加，
+> 按错误类型分档属 **P2**（随方案 C）。本单只保证 **warning 文案本身**不再错误归因（E4 钉住措辞）。
 
 **反向（必须恰红）**
 
