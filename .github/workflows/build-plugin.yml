@@ -1115,12 +1115,21 @@ jobs:
           }
 
           # ---- 5. 回读校验：正文必须带本版首条与末条变更（切片没切偏、没被覆盖成旧正文）----
+          # 自证：needle 取自剥标签后的纯文本，回读正文必须按同一口径剥标签才可比；同时确认旧版正文仍不命中。
+          $sample = 'MyBatis 的 <code>selectKey</code> 不再让整条 SQL 预览变空, 合法位置先摘除再建树'
+          $sampleNeedle = (($sample -replace '<[^>]+>', '').Trim()).Substring(0, 24)
+          $sampleHit = ((('<li>' + $sample + '</li>') -replace '<[^>]+>', '').Contains($sampleNeedle))
+          $sampleOld = ((('<li>上一版的老条目, 与本次修复无关的旧版说明文字</li>') -replace '<[^>]+>', '').Contains($sampleNeedle))
+          if (-not $sampleHit -or $sampleOld) { throw '回读校验自证失败：含 inline 标签的本版条目应命中、旧版正文应不命中' }
+
           $plain = @($bullets | ForEach-Object { (($_.Groups[1].Value -replace '<[^>]+>', '').Trim()) })
           foreach ($n in @($plain[0], $plain[-1])) {
             $needle = if ($n.Length -gt 24) { $n.Substring(0, 24) } else { $n }
             $body = (gh release view $tag --json body --jq '.body') -join "`n"
             if ($LASTEXITCODE -ne 0) { throw 'gh release view 回读失败' }
-            if (-not $body.Contains($needle)) {
+            # 正文里的 <code>/<b> 等 inline 标签会把 needle 切断，按生成 $plain 的同一口径剥标签再比对
+            $bodyPlain = $body -replace '<[^>]+>', ''
+            if (-not $bodyPlain.Contains($needle)) {
               throw "回读校验失败：Release 正文缺少本版变更条目「$needle…」"
             }
           }
