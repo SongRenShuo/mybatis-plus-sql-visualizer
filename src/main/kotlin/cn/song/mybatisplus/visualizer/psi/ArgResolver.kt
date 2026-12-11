@@ -11,9 +11,11 @@ import cn.song.mybatisplus.visualizer.util.NamingStrategy
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiClassType
+import com.intellij.psi.PsiCodeBlock
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiExpression
 import com.intellij.psi.PsiExpressionList
+import com.intellij.psi.PsiExpressionStatement
 import com.intellij.psi.PsiLambdaExpression
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiLocalVariable
@@ -25,6 +27,7 @@ import com.intellij.psi.PsiParenthesizedExpression
 import com.intellij.psi.PsiPolyadicExpression
 import com.intellij.psi.PsiPrefixExpression
 import com.intellij.psi.PsiReferenceExpression
+import com.intellij.psi.PsiStatement
 import com.intellij.psi.PsiType
 import com.intellij.psi.PsiVariable
 import com.intellij.psi.util.InheritanceUtil
@@ -844,7 +847,8 @@ object ArgResolver {
      *  2. `MapUtil.builder(...).put(a, 1).put(b, 2).build()` / `.map()`：PSI 链由外向内，
      *     收集 put 后**反转成源码顺序**（[collectCallChain] 返回由内向外，恰好即源码顺序）
      *  3. `new HashMap<>() {{ put(k, v); ... }}` 双括号初始化（块内语句按文档顺序）
-     *  4. 局部变量 / 字段引用 → 初始化表达式（仅 resolveVariables=true 时追踪）
+     *  4. 局部变量 / 字段引用 → 初始化表达式（仅 resolveVariables=true 时追踪），
+     *     并上「变量声明之后、调用点之前」的逐条 `变量.put(k, v)`（见 [appendLocalPuts]）
      *
      * 键必须是字符串字面量或可追踪到字符串字面量的变量；键/值不可解析时仍返回结果，
      * 但 `resolved=false` 且 `entries` 只含已解析部分。
@@ -884,7 +888,7 @@ object ArgResolver {
     }
 
     /**
-     * 变量引用 → 初始化表达式递归解析。
+     * 变量引用 → 初始化表达式递归解析，再并上**变量声明之后、调用点之前**的逐条 `put`。
      *
      * 初始化表达式不是 Map 字面量（或没有初始化，例如方法形参）时，只有**声明类型确为 Map**
      * 才返回「Map 形态但不可解析」——类型不是 Map 的变量不认领（返回 null），避免把任意
@@ -898,9 +902,116 @@ object ArgResolver {
         val variable = runCatching { reference.resolve() }.getOrNull() as? PsiVariable ?: return null
         val initializer = variable.initializer
         if (initializer != null) {
-            resolveMapLiteral(initializer, resolveVariables, depth + 1)?.let { return it }
+            val base = resolveMapLiteral(initializer, resolveVariables, depth + 1)
+            if (base != null) {
+                // 初始化内容不可知（`new HashMap<>(source)` / `MapUtil.newHashMap(capacity)`）时保持原结论：
+                // 此时后续 put 只是**部分**内容，合并进来会把「部分条件」伪装成「全部条件」，比不还原更误导
+                if (!base.resolved) return base
+                return appendLocalPuts(base, variable, reference, resolveVariables)
+            }
         }
         return if (isMapType(variable.type)) UNRESOLVED_MAP else null
+    }
+
+    /**
+     * 把「局部变量逐条 `put`」并进初始化结果（初始化条目在前，put 按源码顺序追加）。
+     *
+     * 场景（用户代码里最常见的形态，`CoreCurdService.findById` 同形）：
+     * ```
+     * Map<String, Object> params = new HashMap<>();
+     * params.put("username_like", username);
+     * params.put("status_eq", status);
+     * return repository.findAllByParams(params);
+     * ```
+     * 修复前只取 `variable.initializer`，空 `new HashMap<>()` 被当成**空 Map**——WHERE 整段消失、
+     * 面板退化成全表查询。这里按 [collectLocalPuts] 的保守判据把 put 语句并进来；
+     * 判据不成立时原样返回 [base]（宁可不还原，也不猜）。
+     */
+    private fun appendLocalPuts(
+        base: ResolvedMapLiteral,
+        variable: PsiVariable,
+        reference: PsiReferenceExpression,
+        resolveVariables: Boolean,
+    ): ResolvedMapLiteral {
+        val scan = collectLocalPuts(variable, reference)
+        if (scan.uncertain || scan.puts.isEmpty()) return base
+        val entries = base.entries.toMutableList()
+        val multiEntries = base.multiEntries.toMutableList()
+        var resolved = base.resolved
+        for (put in scan.puts) {
+            val args = put.argumentList.expressions
+            val key = if (args.size < 2) null else resolveMapKeyText(args[0])
+            if (key == null) {
+                resolved = false
+                continue
+            }
+            entries += key to mapValueOf(args[1], resolveVariables)
+            multiEntries += key to mapValuesOf(args[1], resolveVariables)
+        }
+        return ResolvedMapLiteral(entries, resolved, multiEntries)
+    }
+
+    /**
+     * 局部变量逐条 `put` 的收集结果。
+     *
+     * @param puts      按源码顺序的 `变量.put(k, v)` 调用（只收「代码块顶层的表达式语句」）
+     * @param uncertain true 表示代码块里出现了本函数不敢静态判定的形态（重新赋值 / 条件块或循环里改这个变量 /
+     *                  非 `put` 的 Map 变更方法 / 把变量交给别的方法等）——调用方据此保守返回初始化结论
+     */
+    private class LocalPutScan(
+        val puts: List<PsiMethodCallExpression>,
+        val uncertain: Boolean,
+    )
+
+    /**
+     * 收集「变量声明之后、引用表达式之前」的局部逐条 `put`。
+     *
+     * 保守口径（宁可少还原，不可猜错）：
+     *  - 只认**同一个 [PsiCodeBlock]** 内、变量声明语句之后、调用语句之前的 put；
+     *  - put 必须是该代码块的**顶层表达式语句**、qualifier 按 PSI 身份解析到本变量；
+     *  - 调用点本身也必须落在同一代码块（其直接语句是块的孩子）——条件块 / 循环 / 嵌套 lambda 里的
+     *    调用与 put 的相对顺序不可静态判定，直接放弃；
+     *  - 块内出现「提到本变量的其他顶层语句」（重新赋值、`putAll` / `remove`、把变量传给别的方法）
+     *    或任何非顶层语句提到本变量（`if (x) params.put(...)` / `for (...) { params.put(...) }`）
+     *    → [LocalPutScan.uncertain]，交调用方保守返回初始化结论。
+     */
+    private fun collectLocalPuts(variable: PsiVariable, reference: PsiReferenceExpression): LocalPutScan {
+        val uncertain = LocalPutScan(emptyList(), uncertain = true)
+        // 局部变量：`PsiLocalVariable` 的父是声明语句、祖父才是代码块；字段/形参/for-init 都落不到代码块
+        val block = variable.parent?.parent as? PsiCodeBlock ?: return uncertain
+        val declaration = variable.parent
+        val callStatement = PsiTreeUtil.getParentOfType(reference, PsiStatement::class.java) ?: return uncertain
+        if (callStatement.parent !== block) return uncertain
+        val puts = mutableListOf<PsiMethodCallExpression>()
+        for (statement in block.statements) {
+            if (statement === declaration) continue
+            if (statement === callStatement) break
+            val call = (statement as? PsiExpressionStatement)?.expression as? PsiMethodCallExpression
+            if (call != null && refersToVariable(call.methodExpression.qualifierExpression, variable)) {
+                // 只认 put；`params.putAll(...)` / `params.remove(...)` 同样改了内容但静态不可知
+                if (call.methodExpression.referenceName != PUT_METHOD) return uncertain
+                puts += call
+                continue
+            }
+            // 语句里别处提到本变量（重新赋值 / 传给别的方法 / 别的方法改它）→ 不猜
+            if (mentionsVariable(statement, variable)) return uncertain
+        }
+        return LocalPutScan(puts, uncertain = false)
+    }
+
+    /** [element] 是否为「裸引用且解析到 [variable]」（按 PSI 身份判定，不看名字）。 */
+    private fun refersToVariable(element: PsiElement?, variable: PsiVariable): Boolean {
+        val reference = element as? PsiReferenceExpression ?: return false
+        if (reference.qualifierExpression != null) return false
+        if (reference.referenceName != variable.name) return false
+        return runCatching { reference.resolve() }.getOrNull() === variable
+    }
+
+    /** [element] 子树内是否出现解析到 [variable] 的引用（先按名字筛，命中才 resolve）。 */
+    private fun mentionsVariable(element: PsiElement, variable: PsiVariable): Boolean {
+        val name = variable.name
+        return PsiTreeUtil.collectElementsOfType(element, PsiReferenceExpression::class.java)
+            .any { it.referenceName == name && runCatching { it.resolve() }.getOrNull() === variable }
     }
 
     /**

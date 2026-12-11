@@ -279,6 +279,122 @@ class ArgResolverMapBuilderTest : BasePlatformTestCase() {
         assertNull(ArgResolver.resolveMapLiteral(anchorArgument(), resolveVariables = false))
     }
 
+    // ------------------------------------------------------------------
+    // 局部变量逐条 put（T-MSW 变量分支补全）
+    //
+    // 用户代码最常见的形态：先声明空 Map、逐条 put、再把变量传给 DAO 方法
+    // （`CoreCurdService.findById` 与 demo `MapParamsJpaServiceImpl.findAllByParamsByVariables` 同形）。
+    // 只取 `variable.initializer` 会把空 `new HashMap<>()` 当成空 Map——WHERE 整段消失。
+    // ------------------------------------------------------------------
+
+    fun test局部变量逐条put并入初始化() {
+        configure(
+            """
+                void demo(Object username, Object status) {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("username_like", username);
+                    params.put("status_eq", status);
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("username_like", "status_eq"), literal)
+        assertTrue("键都是字面量，结构可解析", literal.resolved)
+        assertTrue("运行时值降级为占位符", literal.entries[0].second.isPlaceholder)
+    }
+
+    fun test初始化条目在前put按源码顺序追加() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> params = new HashMap<String, Object>() {{
+                        put("age_gt", 18);
+                    }};
+                    params.put("name_like", "abc");
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertKeys(listOf("age_gt", "name_like"), literal)
+        assertTrue(literal.resolved)
+    }
+
+    fun test调用点之后的put不计入() {
+        configure(
+            """
+                void demo() {
+                    Map<String, Object> params = new HashMap<>();
+                    anchor(params);
+                    params.put("name_like", "abc");
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("调用点之后的 put 与本次调用无关", literal.entries.isEmpty())
+    }
+
+    fun test循环内put不收集() {
+        configure(
+            """
+                void demo(List<String> keys) {
+                    Map<String, Object> params = new HashMap<>();
+                    for (String key : keys) {
+                        params.put(key, 1);
+                    }
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("循环里的 put 数量与顺序静态不可知，不猜", literal.entries.isEmpty())
+    }
+
+    fun test条件块内put不收集() {
+        configure(
+            """
+                void demo(boolean flag) {
+                    Map<String, Object> params = new HashMap<>();
+                    if (flag) params.put("name_like", "abc");
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("条件语句里的 put 不一定执行，不猜", literal.entries.isEmpty())
+    }
+
+    fun test重新赋值后不猜() {
+        configure(
+            """
+                void demo(Map<String, Object> other) {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    params = other;
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("重新赋值后内容归属不明，只保留初始化结论", literal.entries.isEmpty())
+    }
+
+    fun testputAll不收集() {
+        configure(
+            """
+                void demo(Map<String, Object> other) {
+                    Map<String, Object> params = new HashMap<>();
+                    params.put("name_like", "abc");
+                    params.putAll(other);
+                    anchor(params);
+                }
+            """.trimIndent(),
+        )
+        val literal = requireLiteral(ArgResolver.resolveMapLiteral(anchorArgument()))
+        assertTrue("putAll 的内容静态不可知，整段放弃（不返回半份条件）", literal.entries.isEmpty())
+    }
+
     fun testMap类型形参不可静态解析() {
         configure(
             """
