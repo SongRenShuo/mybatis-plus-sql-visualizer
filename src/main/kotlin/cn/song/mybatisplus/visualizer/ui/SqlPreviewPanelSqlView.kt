@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.execute.SqlTypeClassifier
 import cn.song.mybatisplus.visualizer.execute.SqlExecutor
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.model.PreviewRerenderInput
+import cn.song.mybatisplus.visualizer.sql.MultiValueInput
 import cn.song.mybatisplus.visualizer.sql.MySqlDialect
 import cn.song.mybatisplus.visualizer.sql.ParamHint
 import cn.song.mybatisplus.visualizer.sql.interceptor.PaginationSimulator
@@ -281,9 +282,10 @@ internal fun SqlPreviewPanel.renderSql() {        // T-WSC-01：写安全自愈�
             val input = PreviewRerenderInput(
                 params = paramValues.toMap(),
                 enabledConditionIds = enabledIds.toSet(),
-                collections = ibatisIterateValues.mapValues { (_, text) ->
-                    text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                },
+                // FR-0052 / D332：拆分委派 [MultiValueInput]——原先只认 `,` 与 `\n`：中文逗号整段不拆；
+                // 双引号形态（JSON 拷来的 `"a","b"`）连引号一起当值，`#ids[0]#` 渲染成 `'"a"'`；
+                // 引号内的逗号（`'a,b'`）被拆成两项。统一后三种形态与其它输入框同口径。
+                collections = ibatisIterateValues.mapValues { (_, text) -> MultiValueInput.parse(text) },
             )
             val fresh = runCatching { ibatisRerender(input) }.getOrElse { e ->
                 ibatisRenderWarnings = listOf(e.message ?: e.javaClass.simpleName)

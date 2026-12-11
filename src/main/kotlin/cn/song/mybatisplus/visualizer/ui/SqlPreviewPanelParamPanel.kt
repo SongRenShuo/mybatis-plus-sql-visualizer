@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.model.FieldFillSimulation
 import cn.song.mybatisplus.visualizer.model.ConditionView
 import cn.song.mybatisplus.visualizer.model.LikePosition
 import cn.song.mybatisplus.visualizer.model.PreviewResult
+import cn.song.mybatisplus.visualizer.sql.MultiValueInput
 import cn.song.mybatisplus.visualizer.sql.ParamHint
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.sql.PlaceholderCardinality
@@ -53,9 +54,13 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import javax.swing.text.JTextComponent
 import kotlin.math.max
 import java.awt.Insets
 import java.awt.FontMetrics
+import javax.swing.TransferHandler
 import javax.swing.border.Border
 import javax.swing.AbstractButton
 import javax.swing.DefaultComboBoxModel
@@ -1494,6 +1499,8 @@ internal fun SqlPreviewPanel.buildXmlForEachRow(
         if (locked) emptyText.text = if (injectedCount != null) "已还原 $injectedCount 项" else "按条件对象展开"
         // D9：元素对象由调用点还原的集合不可改写（填值会冲掉还原出来的对象）
         isEnabled = !locked
+        // FR-0052 / D332-D4：foreach 集合值框的多值粘贴规范化（换行/引号形态 → 单行逗号形态）
+        if (!locked) installMultiValuePaste()
         toolTipText = when {
             injectedCount != null ->
                 "该集合已按调用点还原 $injectedCount 项对象，不能在此填值——" +
@@ -1559,7 +1566,9 @@ internal fun SqlPreviewPanel.onXmlForEachValuesChanged(view: XmlForEachView, tex
 /** foreach 值应用（由防抖 Timer 调度）：存状态 + 设展开次数 + 单次渲染（播种在渲染帧内）。 */
 
 internal fun SqlPreviewPanel.applyXmlForEachValues(view: XmlForEachView, text: String) {
-    val values = text.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    // FR-0052 / D332：拆分委派 [MultiValueInput]——原先只认逗号，从 DBX 复制一列（换行）
+    // 会整段变成一个集合项，展开次数也停在 1
+    val values = MultiValueInput.parse(text)
     xmlForEachValues[view.collectionExpr] = values
     xmlForEachCounts[view.collectionExpr] =
         if (values.isEmpty()) XmlPreviewModel.DEFAULT_FOREACH_SIZE else values.size
@@ -1619,6 +1628,77 @@ internal fun forEachExpandedThisRound(item: String?, mappingProperties: List<Str
     return mappingProperties.any { it.startsWith(prefix) }
 }
 
+// ------------------------------------------------------------------
+// FR-0052 / D332-D4：多值输入框的粘贴规范化（T0 实测驱动的必要件）
+// ------------------------------------------------------------------
+
+/**
+ * 给「列表输入框」挂粘贴拦截：**剪贴板文本先规范化再落进文档**。
+ *
+ * ## 为什么必须有这一层（T0 读数，2026-12-11 本机实测）
+ *
+ * `JBTextField` 是单行控件，平台在**任何**写入路径上把 `\n` 换成空格——`setText` /
+ * `TransferHandler.importData` / `replaceSelection` / 真实 `paste()` 四条路读数一致：
+ * `"a\nb\nc"` 落进文档后是 `a b c`（码点 `61,20,62,20,63`）。也就是说「从 DBX 复制一列」
+ * 不做拦截时**不是**变成一个含换行的值，而是被拼成 `a b c` 一个值——用户看到 `IN ('a b c')`。
+ * 故 D332-D4 的「若平台已保留换行则解析层就够」在本平台不成立，拦截器是必要件。
+ *
+ * ## 为什么是「≥2 项闸门 + 兜底」而不是无条件改写
+ *
+ * dbx 的同类能力（`sqlInListPaste.ts`）走的是**显式命令**（工具栏/菜单，快捷键默认空绑定），
+ * 正说明改写普通粘贴有误伤风险。我们夹在 `TransferHandler` 里，唯一能拿到的信号就是
+ * 「拆出了几项」——[MultiValueInput.normalize] 只在 ≥2 项时改写，单值（`O'Reilly`、一段普通文本）
+ * 原样交给默认处理器，绝不静默重排。
+ */
+internal fun JBTextField.installMultiValuePaste() {
+    val field = this
+    val delegate = transferHandler
+    transferHandler = object : TransferHandler() {
+        override fun getSourceActions(component: JComponent?): Int =
+            delegate?.getSourceActions(component) ?: NONE
+
+        override fun canImport(support: TransferSupport): Boolean = delegate?.canImport(support) ?: false
+
+        /**
+         * **旧 API 重写是必须的**：真实 Ctrl+V 走 `JTextComponent.paste()` →
+         * `getTransferHandler().importData(JComponent, Transferable)`（旧签名），而 `TransferHandler`
+         * 的旧签名默认实现**直接 return false**、不会转发到 [importData] 的新签名。只重写新签名时
+         * 拦截器在真机上一次都不会触发（本仓实测：面板用例里旧签名返回 false、文档纹丝不动）。
+         */
+        override fun importData(comp: JComponent?, t: Transferable?): Boolean {
+            val target = comp as? JTextComponent ?: field
+            if (importNormalized(textOf(t), target)) return true
+            return delegate?.importData(comp, t) ?: false
+        }
+
+        override fun importData(support: TransferSupport): Boolean {
+            val text = if (support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                textOf(support.transferable)
+            } else {
+                null
+            }
+            val target = support.component as? JTextComponent ?: field
+            if (importNormalized(text, target)) return true
+            return delegate?.importData(support) ?: false
+        }
+
+        /** 拆出 ≥2 项才改写；1 项 / 0 项 / 非文本剪贴板返回 false，交回默认处理器原样插入。 */
+        private fun importNormalized(text: String?, target: JTextComponent): Boolean {
+            if (text == null) return false
+            val normalized = MultiValueInput.normalize(text)
+            if (normalized == text) return false
+            target.replaceSelection(normalized)
+            return true
+        }
+    }
+}
+
+/** 剪贴板文本（非文本形态 / 读取失败返回 null，交给默认处理器）。 */
+private fun textOf(transferable: Transferable?): String? {
+    if (transferable == null) return null
+    return runCatching { transferable.getTransferData(DataFlavor.stringFlavor) as? String }.getOrNull()
+}
+
 /** 普通参数行：`#<source>` 标签 + 值输入框（T-PT-02：按签名类型类别挂占位提示与行尾校验警示）。 */
 
 internal fun SqlPreviewPanel.buildParamRow(
@@ -1638,6 +1718,8 @@ internal fun SqlPreviewPanel.buildParamRow(
         text = paramValues[source] ?: ""
         putClientProperty(PROP_FIELD_SOURCE, source) // T-DevAcceptFix ⑤：召回回写的 source 锚点
         emptyText.text = paramEmptyText(source, kind)
+        // FR-0052 / D332-D4：条件/参数值框的多值粘贴规范化（单行控件会把换行吞成空格）
+        installMultiValuePaste()
         // 长值超框宽时光标钉回首字符，视口停在头部；完整值以 tooltip 兜底
         if (text.isNotEmpty()) caretPosition = 0
         toolTipText = tooltipOverride ?: paramTooltip(source, text)
@@ -1759,6 +1841,8 @@ internal fun SqlPreviewPanel.buildIbatisIterateRow(row: IbatisIterateRow, labelW
         text = ibatisIterateValues[row.property].orEmpty()
         toolTipText = MpSqlVisualizerBundle.message("panel.ibatis.iterate.tooltip")
         putClientProperty(PROP_FIELD_SOURCE, row.property)
+        // FR-0052 / D332-D4：iterate 值框的多值粘贴规范化（换行/引号形态 → 单行逗号形态）
+        installMultiValuePaste()
         document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
             override fun removeUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
@@ -2702,7 +2786,8 @@ internal fun SqlPreviewPanel.recallFromHistory() {
                 // 「框里有值但改不动」，反而更像 bug）。
                 val injected = current?.xmlModel?.collectionElements?.containsKey(expr) == true
                 if (recovered == null && !injected) {
-                    val values = value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    // FR-0052 / D332：快照里的值可能是 `'a', 'b'` / 换行形态（与写入侧同源解析）
+                    val values = MultiValueInput.parse(value)
                     if (values.isNotEmpty()) {
                         xmlForEachValues[expr] = values
                         // 首次召回尚无字段监听，必须在渲染映射前同步展开长度，不能依赖文本变更补齐。
@@ -2912,11 +2997,13 @@ internal fun SqlPreviewPanel.renderParamValue(v: String?, hint: ParamHint?, sour
     // 参数**生效；无类型信息（UNKNOWN）恒 `?` 占位提示（宁缺勿错）
     if (v.isBlank()) return if (hasSignatureTypeInfo(source)) emptyParamLiteral() else "?"
     val like = hint?.likePosition
-    // M19.6（用户实测）：IN 列表多值回填——逗号分割，每个值独立渲染（引号规则同单值），
+    // M19.6（用户实测）：IN 列表多值回填——多值拆分后每个值独立渲染（引号规则同单值），
     // 输入 `1,2` → `('1','2')`（原实现拼成 `'1,2'` 单值）
+    // FR-0052 / D332：拆分委派 [MultiValueInput]（逗号/中文逗号/换行 + 剥引号 + `IN (...)` 外壳），
+    // 用户从 DBX 复制一列、从 JSON 拷 `"a","b"`、从别处拷整段 `IN ('a','b')` 都落到这里
     if (hint?.inList == true) {
-        val parts = v.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        // 逗号分割后无有效值（如 `,` 形态）：按空输入档处理
+        val parts = MultiValueInput.parse(v)
+        // 拆分后无有效值（如 `,` 形态）：按空输入档处理
         if (parts.isEmpty()) return if (hasSignatureTypeInfo(source)) emptyParamLiteral() else "?"
         return parts.joinToString(", ") { renderSingleValue(it, hint) }
     }
