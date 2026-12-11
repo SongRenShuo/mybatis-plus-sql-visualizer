@@ -159,3 +159,71 @@ val parsed = XmlMapperParser().parse(document, crossNamespace)     // 同一份�
 - 分支 `lane/preview-parse-once`，工作树 `.worktrees/lane-preview-parse-once`（从含本计划的 master 提交拉出）。
 - 派 **Developer 子智能体**在 lane 内实施 T1–T6；主会话独立复核（不信自述）：自己跑 E1–E5 + R1–R3 三轮反向，读数亲自读。
 - 合流前需用户点头；本单**默认只做本地提交**。
+
+## §十 施工回填（2026-12-11，lane `lane/preview-parse-once`）
+
+施工提交 `21f260d61`（`perf(xml): 预览链单次解析——scanIncludes 预筛 + Document 复用`），基线 `3d6e7eeda`。
+**只做本地提交**，未 push / 未 merge / 未打 tag。
+
+### 10.1 落点（T1–T6 全落）
+
+| # | 文件 | 落点 |
+|---|---|---|
+| T1 | `xml/XmlMapperParser.kt` | `scanIncludes(fileText)` 头部预筛 → 委托 `containsIncludeTag`（companion，判据单源）；KDoc 完备性论证 |
+| T2 | `xml/XmlMapperParser.kt` | `parse(Document, …)` / `scanIncludes(Document)` 新负载（internal），旧字符串签名委托之；DOM 扫描改用 `getElementsByTagName("include")`（取值集合与旧全树递归完全相同） |
+| T3 | `psi/XmlCrossNsFragmentResolver.kt` | `resolve(scan: XmlIncludeScan?, project)`，旧签名委托 |
+| T4 | `ui/XmlPreviewService.kt` | 一次 `parseDocument` → `scanIncludes(document)` → `resolve(scan, project)` → `parse(document, …)`；零 include 时连走树也省 |
+| T5 | `xml/SecureXml.kt` | `internal val parseInvocationCount`（`AtomicLong`，仅测试观测） |
+| T6 | `xml/XmlPreviewParseOnceGuardTest.kt`（新）/ `XmlPreviewParseCostProbeTest.kt` / `psi/XmlCrossNsFragmentResolverTest.kt` | E1/E2/E3 守卫 13 例；探针补「IDE 路径」配对读数段；平台侧补 IDE 路径解析计数 1 例 |
+
+### 10.2 E1–E5 读数（实跑）
+
+- **E1**：`XmlPreviewParseOnceGuardTest` 4 例 —— 零 include 文本 ⇒ `scanIncludes` 返回 null 且 `parseInvocationCount` 增量 **0**；同形态带 include ⇒ 非 null 且增量 **1**；带全限定 refid ⇒ 增量 1 且 `dottedRefIds = {com.demo.BaseMapper.cols}`；判据本身不会被假阴性误杀。
+- **E2**：同文件 6 例 —— 四形态（本地 / 跨命名空间 / 循环 / 缺片段）「旧：`scanIncludes(fileText)` + `collect`」与「新：`parseDocument` → `scanIncludes(document)` + `collect`」的 `fragments` 与 `failures` **逐字相等**，另附语句 id 清单 / 语句原文 / `errors` / namespace 全等；「顺序硬约束」例钉住 `expand` 就地改写 DOM 后扫描必空；`resolve(fileText, project)` 与 `resolve(scan, project)` 在 `project == null` 时同为空表。
+- **E3**：纯文本链（`project == null`）`preview` 1 次；**IDE 路径**（`project` 非空，`psi/XmlCrossNsFragmentResolverTest.testT_PreviewParseOnce_IDE路径每次预览恰一次整份解析`）增量 **1**（R2 实测回退后为 **2**，即基线）。
+- **E4**：见 10.3。
+- **E5**：`compileKotlin` + `compileTestKotlin` EXIT=0；定向筛 `cn.song.mybatisplus.visualizer.xml.*` + `ui.Xml*` + `psi.XmlCrossNsFragmentResolverTest` = **59 类 / 587 例 / 0 失败 0 错误 0 跳过**（3 分内）。
+
+### 10.3 E4 读数表（探针「IDE 路径」段，逐对配对法，同 JVM 纳秒计时）
+
+「基线」= master 的两次整份解析（`scanIncludes(fileText)` + `parse(fileText)`）；「本单」= 一次 `parseDocument` + 走树 + 建模。
+零 include 样本的基线按组合等价重建（预筛已把旧出口短路）。降幅按**逐对**计算后取中位；「较差侧」是同一批配对的下四分位。
+
+| 轮次 | 518 KB / 600 语句（基线 p50 → 本单 p50） | 降幅 p50 | 真实 37 KB / 15 语句（基线 p50 → 本单 p50） | 降幅 p50 |
+|---|---|---|---|---|
+| 轮1（配对实现首版，6 对） | 43.19 → 33.31 ms | 19.8% | 3.70 → 1.89 ms | 43.5% |
+| 轮2（6 对） | 39.57 → 26.68 ms | 38.1% | 3.24 → 1.81 ms | 28.8% |
+| 轮3（12 对） | 33.07 → 22.18 ms | 33.7% | 3.42 → 1.77 ms | 44.5% |
+| 轮4（12 对） | 42.42 → 26.99 ms | 36.4% | 4.07 → 1.88 ms | 49.3% |
+| 轮5（12 对，全筛同 JVM） | 52.52 → 32.58 ms | 37.8% | 4.45 → 2.78 ms | 31.9% |
+
+- 探针配对数下限已提到 **12**（逐对降幅取中位；6 对时中位本身在 20%~38% 间跳）。
+- 口径提醒：本单只去掉**一次整份 DOM**，语句建模段（计划 §七 C，明确不做）不参与优化，故降幅的
+  算术上界是 `dom / (2·dom + build + walk)`——518 KB 样本因 `build ≈ dom` 而上界 ≈ 30%~33%，
+  计划 §三 的「预期 45–50%」在自报基线下不可达（其基线 35 ms 里 scan（9.7~14.1）+ parse（17.6~30.6）
+  分量本身不支持 45%+）。真实 37 KB 文件里 DOM 占比更高，实测 32%~49%。
+- 零 include 样本（175 KB / 200 语句）：基线 10.90~14.46 ms → 本单 6.83~11.31 ms，降幅 34%~42%，
+  且 `scanIncludes(fileText)` 从 4.7~5.1 ms（§三）降到 **0.02~0.03 ms**（预筛生效）。
+
+### 10.4 反向验证（逐轮实跑，均为「改回去 → 跑 → 见红 → 还原 → 复绿」）
+
+| 轮 | 改动 | 红例 | 复绿 |
+|---|---|---|---|
+| R1 | 撤掉 T1 预筛 | `XmlPreviewParseOnceGuardTest` 13 例 **1 红**：`E1 零include文本_预筛返回null且零次解析`（返回了 `XmlIncludeScan(dottedRefIds=[])` 而非 null） | 还原后 13 例全绿 |
+| R2 | `XmlPreviewService` 恢复两次 `parseDocument` | `psi/XmlCrossNsFragmentResolverTest` 18 例 **1 红**：`testT_PreviewParseOnce_IDE路径每次预览恰一次整份解析`（`expected:<1> but was:<2>`）；`XmlPreviewParseOnceGuardTest` 13 例 0 红（见下「口径缺口」） | 还原后全绿 |
+| R3 | `scanIncludes(document)` 挪到 `parse(document, …)` 之后 | `psi/XmlCrossNsFragmentResolverTest` 18 例 **12 红**：全部跨命名空间形态（`test跨文件命中_*` / `property穿透` / 动态 refid / 歧义 / 缺失 / 索引化三例 / bind 两例），失败文案一律 `cross-namespace include is not supported.`（片段表静默变空）；`XmlPreviewParseOnceGuardTest` 13 例 0 红（其 E2 四形态是「扫描实现比对」，自身顺序写死，见下） | 还原后全绿（59 类 / 587 例 0 红） |
+
+**两处口径缺口（如实登记，非缺陷）**
+
+1. **E3 的纯 JUnit 版挡不住 R2**：`project == null` 时旧 `resolve(fileText, project)` 直接早退、
+   根本不扫描，所以纯文本链「改动前」也只有 1 次解析。IDE 路径的「基线 2 次」只能在 `project` 非空时
+   出现 ⇒ E3 的真正判别器是平台用例（R2 实测红在它身上），纯 JUnit 那一例只挡「preview 内部又加解析」。
+2. **E2 的纯 JUnit 四形态不随预览链顺序变红**：它们比对的是「文本扫描 vs DOM 扫描」两条实现，
+   自身顺序写死；顺序硬约束由 `E2 顺序硬约束_建模会就地吃掉include`（API 侧）+ 平台跨命名空间用例
+   （R3 实测 12 红）钉住。
+
+### 10.5 未做 / 不做
+
+- 计划 §七 三项（懒建树 / 按文件缓存 / StAX 重写）**均未做**，理由不变。
+- 未跑全量 `./gradlew test` / `testShards`（AGENTS.md 执行纪律：全量门禁交 CI），只跑定向 `--tests`。
+- 真实语料只经环境变量 `PROBE_REAL_MAPPER` 读取（本机 `F:/code/Java/QiHang/SuanTiTiSyS/src/main/resources/mapper/TDingdanxiangqingMapper.xml`，36987 字节 / 829 行 / 15 语句 / 4 处 include），未入库。
