@@ -2406,3 +2406,24 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 只跑定向测试 + 编译就合流（本条的成因）；② 把 `testFast` 当每次合流的必备门禁（5.5 分钟 × 每次，且与 CI 重复）；③ 登记时无脑 `emptyList()`，却没先确认类里真的有 Boolean 形态谓词（判据 7 会再红一次）；④ 看到 CI 红的是 `fast` 而不是 `test`，就以为与自己的改动无关。
 
 **Seen 1×（2026-12-11）**——与 **L171**（共享工作区的暂存面比你以为的大）同族：都是「你以为边界在 A，实际约束面比你想的宽」；也与 **L153**（判据是「真的跑了」而不是「跑了」）同族。
+
+### L173 Ubuntu 首启 `runIde` 是「下载链 + 平台 + 凭证 + 收尾脚本」四关串联，任一关没前置就会白等半小时——镜像置顶、key 预置、Windows 收尾跳过要一次性做完
+
+**执行者**：2026-12-11 Ubuntu（局域网开发机）首次启动 243 常规沙盒；`settings.gradle.kts` / `gradle.properties` 镜像配置 + 沙盒 `config/idea.key` + `-x sandboxCacheHygiene`。
+
+**规则**：在 Ubuntu 上首次 `./gradlew runIde` 前，四条前置缺一不可，否则表现为「卡很久 / 启动即退 / 构建假失败」三种误导性症状：
+1. **JDK**：系统默认 `java` 是 8，Gradle 9.7 直接报 `requires JVM 17`；必须显式 `export JAVA_HOME=~/.jdks/temurin-17`（常规态 toolchain 17）。
+2. **下载链**：默认仓库顺序里 JetBrains 平台坐标要先经阿里云/腾讯云轮询，本机实测腾讯云对 JetBrains 坐标 5s（华为 0.126s）；走 7890 代理下载 IDEA Ultimate 平台包（1.5GB tar.gz）要用 36 分钟，且最后卡在 `kotlin-compiler-embeddable-2.3.20.jar` 的 TLS 握手（`Remote host terminated the handshake`）失败。**华为仓 `repo.huaweicloud.com/repository/maven` 同时镜像 Central 依赖和 JetBrains 平台包**（128MB 抽样直连 15.2MB/s，对比代理链路单包 0.97MB/s ≈ 15×），置顶它并把国内域名加 `nonProxyHosts` 直连，重试后同一 jar 秒下、从「36 分钟失败」降到「30 秒到 runIde」。
+3. **凭证**：沙盒用独立 config 目录，读不到日常 IDEA 的 license——日志 `License required; details: N/A` 后 10 秒走 `IDE SHUTDOWN`（exit 7）。须把 `~/.config/JetBrains/IntelliJIdea<ver>/idea.key` 复制进沙盒 `config/`（本仓标准做法，见 `docs/memory-archive/pitfalls/pitfall-sandbox-license-needs-ideakey.md`；key 实体让主许可 Active，javaagent 只绕过签名校验）。`build/` 被 clean 沙盒重建后 key 会丢，须重放此步。Code With Me 等 bundled 付费插件另需授权，弹 `Manage Licenses` 对话框但**不影响主 IDE 与本项目插件**，可在 `config/disabled_plugins.txt` 写 `com.jetbrains.codeWithMe` 关掉弹窗。
+4. **收尾脚本**：`mpv-runide.gradle.kts` 的 `sandboxCacheHygiene` 写死 `powershell.exe`（WMI 查进程），Linux 上必然 `IOException: 没有那个文件或目录`，虽是 `finalizedBy` 仍把构建标记失败——用 `-x sandboxCacheHygiene` 跳过，不影响 IDE 本体。
+
+**证据**（2026-12-11，本地实测读数）：
+- 平台包下载：`~/.gradle/.tmp/gradle_download*` 从 0 涨到 1.5GB 落地 `ideaIU-2024.3.7.1.tar.gz`，两轮 36 分钟；换镜像后重跑全 `UP-TO-DATE`、30 秒进 `runIde`。
+- 吞吐三档：华为镜像直连 15.2MB/s（经代理 19.3MB/s）、官方 CDN 直连 3.65MB/s（经代理 0.152MB/s 且超时）、原 gradle 两包合计 1.94MB/s。
+- 凭证判定：截图 `Manage Licenses` 显示 `IntelliJ IDEA Active until January 5, 2027`（主许可 OK）+ `Code With Me Activate to enable`（bundled 付费插件未授权，无关本项目）；本轮 IDE 会话零 `IDE SHUTDOWN`。
+- 环境差异：本机 master 曾落后 gitee 48 笔 / github 47 笔，本地 LESSONS 只到 L163、远端到 L172——同步要走 `git stash → merge --ff-only → stash pop`，避免基于旧 HEAD 提交造成编号撞车。
+
+**正例**：一次性备好「JDK17 + 华为仓置顶 + nonProxyHosts + idea.key 预置 + `-x sandboxCacheHygiene`」再启动；用 `xdotool` 找 `Manage Licenses` 窗口截图判许可，而不是只看 IDE 没退出。
+**反例**：① 不设 JAVA_HOME 直接 `./gradlew runIde`（JVM 8 当场失败）；② 只配镜像不预置 idea.key（等半小时后启动即退，误判成镜像没生效）；③ 看到 `sandboxCacheHygiene` 的 `powershell.exe` 失败就以为沙盒起不来（IDE 本体其实是好的）；④ 把 Code With Me 的 `Manage Licenses` 弹窗当成主许可失效，去折腾 javaagent（本仓 agent 是录制态专用，243 常规态不需要）。
+
+**Seen 1×（2026-12-11）**——与 **L172**（约束面比你想的宽）同族：都是「启动链路上有多个隐藏前置，漏一个就前功尽弃」；也与 **L163**（能力存在 ≠ 形态可用）同族——许可 split 成「主 IDEA key」与「bundled 付费插件」两笔，别混为一谈。

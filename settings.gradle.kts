@@ -31,6 +31,12 @@ buildCache {
 }
 
 pluginManagement {
+    // T-MirrorAccel（2026-12-11）：插件 marker 走阿里云 gradle-plugin 仓（本机实测 IPGP 2.18.1
+    // marker 0.095s/200），gradlePluginPortal 保留兜底——mirror 缺 marker 时能回源。
+    repositories {
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        gradlePluginPortal()
+    }
     plugins {
         id("org.jetbrains.kotlin.jvm") version "2.3.20"
         id("org.jetbrains.changelog") version "2.5.0"
@@ -50,14 +56,17 @@ plugins {
 dependencyResolutionManagement {
     // Configure all projects' repositories
     repositories {
-        // P-立项-05：阿里云公共镜像（Central 全量镜像）置前——本机代理（gradle.properties systemProp
-        // 127.0.0.1:7890）失效时 Maven Central 直连失败，新增测试依赖（H2/sqlite-jdbc 等）无法解析；
-        // 镜像与 Central 同源同版本，代理恢复后不影响构建正确性。
-        maven("https://maven.aliyun.com/repository/public")
-        // 2026-12-03：CI 实测 Maven Central 对本轮 runner 出口 IP 返 429（下载 ibatis-sqlmap 时），
-        // 阿里云未命中就会直落 Central。补腾讯 / 华为两档 Central 全量镜像作备胎，坐标与版本同源。
-        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        // T-MirrorAccel（2026-12-11）：华为仓置顶——实测它同时镜像了 Central 依赖和 JetBrains
+        // 平台包（ideaIU 2024.3.7.1 pom 0.126s/200），且是本机唯一直连可达的快源（128MB 抽样
+        // 15.2MB/s，对比当前代理链路 1.94MB/s）。原顺序里它在第三位，JetBrains 坐标要先经
+        // 阿里云/腾讯云轮询，首次 runIde 因此 36 分钟才拉完并卡在 kotlin-compiler jar 的 TLS 握手。
+        // 保留 mavenCentral() 兜底，坐标版本不变。
         maven("https://repo.huaweicloud.com/repository/maven/")
+        // P-立项-05：阿里云公共镜像（Central 全量镜像），代理失效时解析新增测试依赖（H2 等）。
+        maven("https://maven.aliyun.com/repository/public")
+        // 2026-12-03：CI 实测 Central 对部分 runner IP 返 429，补腾讯备胎；本机实测腾讯对
+        // JetBrains 坐标延迟 5s（见下华为 0.126s），故降到华为之后，不再首轮轮询。
+        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
 
         mavenCentral()
 
