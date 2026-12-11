@@ -4,7 +4,7 @@
 - **基线**：`master f954d34cb`（FR-0051/FR-0052 合流后）。本文档行号以此为准。
 - **来源消息**：2026-12-11 22:43（UTC+8；原始 sent-at `2026-12-11T14:43:49.901Z`, UTC）——
   > 「我看到关于 in 的问题，sql 预览窗口目前是输入框右边一个按钮按钮里是三个点，这个 ui 应该进行优化并且弹框里应该进行回显当前填写的内容，现在分析需求生成开发计划文件」
-- **状态**：**已立项，待拍板**（§七 有 5 个待定项；**未改 `src/`**）。
+- **状态**：**已拍板（2026-12-11 22:53，用户「可以按推荐」+ 追加「不要主动读剪贴板是不是更合理」）**——§七 已改拍板结论，D333-D1 按用户意见修订为**不读剪贴板**。**未改 `src/`**，从 T1 开始。
 
 ---
 
@@ -107,15 +107,19 @@ public class com.intellij.ui.components.fields.ExtendableTextField
 
 ## 五、方案设计（R2 + A 的落位）
 
-### 5.1 对话框初值：回显优先、剪贴板兜底（D333-D1）
+### 5.1 对话框初值：只回显值框，**不自动读剪贴板**（D333-D1，2026-12-11 22:53 按用户意见修订）
 
 ```
-seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
+seed = field.text        // 值框为空就是空串，不去碰剪贴板
 ```
 
 - **原样回显**（不做任何拆行/改引号）：用户看到的就是现在生效的那段，零语义漂移；确定后 `normalize` 往返幂等（`normalize` 对已规范化文本是不动点）。
-- **空框回落剪贴板**：保留 D332 时代的 DBX 工作流（复制一列 → 点按钮 → 直接确定）。
-- 备选 **D2 拆行回显**（`parse` 后一行一个值）：更好逐行编辑，但 `parse` 会剥引号/去空白，`O'Reilly`、`'abc'` 这类形态往返**不幂等**，必须先加往返守卫测试才能上。**不建议本轮做**。
+- **删掉 `clipboardSeed()` 这条路径**。用户原话「不要主动读用户剪贴板是不是更合理」——是，理由三条：
+  1. 剪贴板里可能是密码/令牌，插件在**没有粘贴动作**时去读属越界；
+  2. 上一版「打开对话框看到的不是我填的东西」这个报障，本身就是它造成的（§2.4）；
+  3. 用户想粘贴时 `Ctrl+V` 进文本域是平台标准动作，我们一行代码都不用写。
+- 代价：DBX「复制一列 → 点按钮 → 直接确定」从一步变两步（点按钮 + `Ctrl+V`）。可接受；若日后确实要一键，加一枚**显式**「从剪贴板粘贴」按钮（仍由用户点击触发），本轮不做。
+- 备选 **D2 拆行回显**（`parse` 后一行一个值）：更好逐行编辑，但 `parse` 会剥引号/去空白，`O'Reilly`、`'abc'` 这类形态往返**不幂等**，必须先加往返守卫测试才能上。**本轮不做**。
 
 ### 5.2 光标位置（D333-D3）
 
@@ -140,21 +144,22 @@ seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
 | 文件 | 改动 | 规模 |
 |---|---|---|
 | `ui/SqlPreviewPanelParamPanel.kt` | `newMultiValuePasteButton()` → `installMultiValueExtension(field)`；5 个构造点换 `ExtendableTextField`；5 个挂载点改调用；`applyMultiValuePasteText` 早退 | 中 |
-| `ui/MultiValuePasteDialog.kt` | 构造参数改 `initialText` 由调用方算；光标置末尾；可选「N 项」行 | 小 |
+| `ui/MultiValuePasteDialog.kt` | **删 `clipboardSeed()`**（不再读剪贴板）；构造参数 `initialText` 由调用方传值框文本；光标置末尾；「N 项」行；空态 `emptyText` 提示「一行一个值，也可直接 Ctrl+V」 | 小 |
 | `resources/messages/MpSqlVisualizerBundle*.properties` | tooltip 文案改「编辑多个值…」（回显后不再是纯粘贴）；可选 hint 微调 | 4 键 ×2 语言 |
 | 测试 3 个文件 | 枚举口径 + 回显两例 + 早退一例 + 宽度复测 | 中 |
 
 ---
 
-## 七、待拍板（5 项）
+## 七、拍板结论（2026-12-11 22:53，用户「可以按推荐」+ 追加一条）
 
-| # | 问题 | 选项 | 我的建议 |
+| # | 项 | 结论 | 理由 |
 |---|---|---|---|
-| 1 | R1 形态 | A 内嵌图标 / B 图标按钮 / C 浏览按钮 | **A**（唯一省宽且全走平台扩展点）；B 作 A 真机不可点的退路 |
-| 2 | R2 回显口径 | D1 原样回显 / D2 拆行回显 | **D1**（零语义漂移）；D2 需先加往返守卫，另立 |
-| 3 | 是否加「已识别 N 项」 | 加 / 不加 | **加**（顺带补 200 项截断的可见性） |
-| 4 | 文案 | 保留「粘贴多个值」/ 改「编辑多个值」 | **改**（回显后它的语义已是「编辑」，`粘贴` 只覆盖空框场景） |
-| 5 | 图标 | `MenuPaste`（粘贴图）/ `MoreHorizontal`（…） | **`MenuPaste`**（语义直给）；空框态若想强调「粘贴」也可同图 |
+| 1 | R1 形态 | **A 内嵌图标**（`ExtendableTextField` + `Extension`） | 唯一省宽且全走平台扩展点；B（独立图标按钮）作 A 真机不可点的退路 |
+| 2 | R2 回显口径 | **D1 原样回显**，且**不读剪贴板**（用户追加） | 零语义漂移；剪贴板可能是密码/令牌，无粘贴动作时读属越界（§5.1） |
+| 3 | 「已识别 N 项」 | **加** | 顺带补 200 项截断的可见性 |
+| 4 | 文案 | **自适应**：空框「粘贴多个值」/ 非空「编辑多个值」 | 空框时它确实是粘贴，有内容时才是编辑；两键都留 |
+| 5 | 图标 | **`AllIcons.Actions.AddList`**（列表+加号，IU-243 javap 实测存在） | 一眼是「列表」而非「更多操作」；次选 `General.InlineAdd`/`InlineAddHover`（平台自带 hover 对） |
+| 6 | 「打开→确定」早退 | **做**，但 T2 先确认那条防御分支防什么 | 回显后这是高频路径；现在文本没变仍重跑变更链，可能丢焦点/滚动位置 |
 
 ---
 
@@ -164,7 +169,7 @@ seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
 |---|---|---|---|
 | **T1 形态探针（先做，真机）** | 沙盒里给一个 `ExtendableTextField` 挂 `Extension`，robot 点图标 + 读组件树 | ① 点击能开对话框；② 值框宽度前后读数（预期 +≥40px）；③ 截图对照边框外观 | 只读，不改生产代码 |
 | **T2 生产改造** | 5 个值框换 `ExtendableTextField` + 装扩展；删 `newMultiValuePasteButton()` 与 `multiValuePasteButton()`；`applyMultiValuePasteText` 早退（按 §5.4 结论） | 编译通过；`PROP_MULTI_VALUE_BUTTON` 的替代锚点可枚举（见 T4） | `./gradlew compileKotlin compileTestKotlin` |
-| **T3 对话框回显** | 初值 = 值框文本（空则剪贴板）；光标末尾；可选「N 项」行 | 打开对话框即看到值框内容；空框仍是剪贴板 | 定向用例 |
+| **T3 对话框回显** | 初值 = 值框文本（**空则留空，不读剪贴板**）；删 `clipboardSeed()`；光标末尾；「N 项」行 + 空态提示 | 打开即看到值框内容；空框时对话框为空、OK 禁用、`Ctrl+V` 可粘 | 定向用例 |
 | **T4 测试改造** | ① `multiValueButtons()` 改枚举 `ExtendableTextField.extensions`（或保留 client property 挂在字段上）；② `testInitialTextComesFromSystemClipboard` → `testInitialTextEchoesFieldContent` + `testEmptyFieldFallsBackToClipboard`；③ 新增早退用例；④ 宽度用例复测 | 14 例（改造后条数只增不减）全绿 | 新增 `*Guard*` 类须**同提交**登记 `GUARD_CLASSES`（L172） |
 | **T5 文案与账** | bundle 4 键 ×2 语言；CHANGELOG `[Unreleased]` 一条（≤120 字）；本册回填读数；索引行状态更新 | `check-changelog-entry-length.py --strict` 超限 0；`BundleParityGuardTest` 绿 | 同左 |
 
@@ -176,7 +181,7 @@ seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
 
 1. **形态**：组件树里 `JButton` 形态的「…」按钮计数 = **0**；5 个值框各挂 1 个 extension（读数写进册）。
 2. **宽度**：800px 分栏下值框宽度 ≥ 改造前 + 40px（同一夹具、同一视口，前后读数并列）；标签预算 303px 不变。
-3. **回显**：5 个值框分别填 `1,2,3` / `"a4","b4"` / `O'Reilly` 后打开对话框，文本域内容**逐字等于**值框内容；清空值框后打开，内容 = 剪贴板。
+3. **回显**：5 个值框分别填 `1,2,3` / `"a4","b4"` / `O'Reilly` 后打开对话框，文本域内容**逐字等于**值框内容；清空值框后打开，文本域**为空**且 OK 禁用——同时把剪贴板预置成哨兵文本 `SENTINEL-CLIP`，验证它**没有被读进对话框**。
 4. **早退**：值框 `1,2,3` 打开对话框直接确定 → 面板不重建（焦点/滚动位置不变），SQL 输出不变。
 5. **不退化**：D332 真机 B1–B4 四组复跑全通过（foreach 三行、双引号、单引号、单值不改写）。
 6. **门禁**：CHANGELOG 长度超限 0；bundle 中英 key 集合全等；`testFast` 全绿。
@@ -201,4 +206,5 @@ seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
 | extension 图标 16px 命中区在真机上点不中 | R1 方案 A 不可行 | **T1 先验**；不通即退方案 B（图标按钮），两者共用同一套落位与测试改造 |
 | `ExtendableTextField` 边框绘制与其它 `JBTextField` 不一致 | 面板视觉割裂 | T1 截图对照；必要时 `border` 显式对齐 |
 | 早退改动动到既有防御分支 | 权威态与框内文本脱节 | 先确认该分支的真实用例（§5.4）；无覆盖则早退 + 新增用例锁行为 |
-| 回显后用户「打开→确定」频率上升 | 若早退未做，会频繁重跑变更链 | D5 拍板 + 第 4 条验收 |
+| 回显后用户「打开→确定」频率上升 | 若早退未做，会频繁重跑变更链 | §七 #6 已定做 + 第 4 条验收 |
+| 不读剪贴板后 DBX 一键流程变两步 | 老手感变化（本单唯一的功能性取舍） | 空态 `emptyText` 明确写「可直接 Ctrl+V」；真机走查确认这条提示看得见 |
