@@ -2339,7 +2339,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L169 `git worktree add` 失败 ≠ 什么都没发生：残留路径会让它**先建分支再报错**，而随后 `cd` 进那个空目录执行 git，会落到**外层主仓**
 
-**执行者**：仅记性（待补）——机器可做的形态：任何「试合并 / 试编译」脚本开头断言 `git -C <dir> rev-parse --show-toplevel` 等于预期的临时工作树路径，且 `git worktree add` 的**退出码**单独判定（不接管道）；反向样本＝把 `worktree add` 的目标指向一个已有的空目录，脚本必须在 `cd` 之前就失败退出，而不是把 `merge` 打进主仓。
+**执行者**：`dev-support/check-lesson-worktree-isolation.py`（`python -I … <dir> [--expect <path>]`；三条判据：`rev-parse --show-toplevel` 必须成功、toplevel 必须逐字等于目标目录、`.git` 必须存在且 gitdir 指针目标存活）。试合并 / 试编译脚本开头先跑它，失败即退出，别 `cd` 进去再试。自证 `--self-test` 四例：系统临时目录 → FAIL、仓内嵌套空目录（本事故原形）→ FAIL、仓根 → PASS、gitdir 指向已删工作树 → FAIL。
 
 **规则**：`git` 会向上级目录找 `.git`，**一个空目录不是沙盒**。「在临时工作树里做的事」必须先证明隔离成立：① `git worktree add` 的退出码要检查（`| tail -1` 这类写法会把退出码吞成管道的）；② 进目录后 `git rev-parse --show-toplevel` 必须逐字等于预期临时路径，不等就停。否则 `git merge` / `git checkout` / `git reset` 会静默作用在**主仓**的索引与工作区上——而你在「临时目录」里看输出，看不出它跑在哪棵树。
 
