@@ -63,17 +63,21 @@ SqlPreviewService.previewAsync {
 
 ### S1（T1）零 include 文本预筛 —— 先摘掉纯浪费
 
-`psi/XmlCrossNsFragmentResolver.resolve` 开头加一道**必要条件的文本级预筛**：
+预筛**下沉到扫描器**（`xml/XmlMapperParser.kt:135` `scanIncludes(fileText)` 的开头），而不是放在 `resolve()`：
 
 ```kotlin
-fun resolve(fileText: String, project: Project?): CrossNamespaceFragments {
-    if (project == null) return CrossNamespaceFragments.EMPTY
-    // 带 `.` 的 refid 只可能来自 <include>；无 include ⇒ dottedRefIds 必空 ⇒ 此前那次整份 DOM 纯浪费。
-    // 本判据是「必要条件筛」，允许假阳性（注释/文本里出现 <include 时照旧解析），不允许假阴性。
-    if (!fileText.contains("<include")) return CrossNamespaceFragments.EMPTY
+internal fun scanIncludes(fileText: String): XmlIncludeScan? {
+    // 带 `.` 的 refid 只可能来自 <include>；无 include ⇒ dottedRefIds 必空 ⇒ 此前的整份 DOM 纯浪费。
+    // 本判据是「必要条件筛」：允许假阳性（注释/文本里出现 <include 时照旧解析），不允许假阴性。
+    // 返回 null 与既有「根不是 <mapper> / 文本非良构」同义——调用方（resolve）已把 null 当 EMPTY，
+    // 两条出口的**结果完全相同**（零 include 时 dottedRefIds 本就必空）。
+    if (!fileText.contains("<include")) return null
+    val root = runCatching { parseDocument(fileText).documentElement }.getOrNull() ?: return null
     …
 }
 ```
+
+**为什么下沉而不是放在 `resolve()`**：`resolve` 的第一参是 `Project`，纯 JUnit 测试里造不出真 `Project`（无 `Application`），预筛就变成不可断言的一行；放在 `scanIncludes(fileText)` 上，守卫可以**直接**用计数缝断言「零 include 文本 ⇒ 返回 null 且 `parseDocument` 调用数 +0」，无需任何平台桩。
 
 **完备性论证**（写进 KDoc，防后人当优化删掉）：`collectDottedRefIds` 只认 `child.tagName == "include"` 的元素节点（`xml/XmlMapperParser.kt:146-160`）；XML 标签必然以字面量 `<include` 开头（`<` 与元素名之间不允许空白），故「文本不含 `<include`」⇒「不存在 include 元素」⇒ 不存在任何 refid，含 `.` 的更不可能。假阳性只多付一次原本就会付的解析，不影响正确性。
 
@@ -109,7 +113,7 @@ val parsed = XmlMapperParser().parse(document, crossNamespace)     // 同一份�
 
 | # | 任务 | 落点 | 判据 |
 |---|---|---|---|
-| **T1** | `resolve(fileText, project)` 头部加 `contains("<include")` 预筛 + 完备性 KDoc | `psi/XmlCrossNsFragmentResolver.kt:52-58` | 编译通过；E1 绿 |
+| **T1** | `scanIncludes(fileText)` 头部加 `contains("<include")` 预筛 + 完备性 KDoc（两条 null 出口结果等价） | `xml/XmlMapperParser.kt:135` | 编译通过；E1 绿 |
 | **T2** | `XmlMapperParser` 拆出 `scanIncludes(Document)` / `parse(Document, …)` 重载，旧签名委托新重载，行为逐字不变 | `xml/XmlMapperParser.kt:79-145` | 既有 `XmlMapperParser*` / `XmlIncludeExpander*` 测试全绿 |
 | **T3** | `XmlCrossNsFragmentResolver` 新增 `resolve(scan: XmlIncludeScan, project)` 重载（纯逻辑归并 `collect` 不动），旧 `resolve(fileText, project)` 委托之 | `psi/XmlCrossNsFragmentResolver.kt` | E2 绿 |
 | **T4** | 预览链改为「一次 DOM + 一次 walk + 一次建模」 | `ui/XmlPreviewService.kt:103-121` | E3 绿 |
@@ -118,7 +122,7 @@ val parsed = XmlMapperParser().parse(document, crossNamespace)     // 同一份�
 
 ## §六 验收项
 
-- **E1（预筛生效）** 对「200 语句、零 `<include>`」样本调 `XmlCrossNsFragmentResolver.resolve(text, project)`（测试内用 `Project` 桩或计数缝直接断言）：`parseInvocationCount` 增量 **= 0**，返回 `CrossNamespaceFragments.EMPTY`。
+- **E1（预筛生效）** 对「200 语句、零 `<include>`」样本调 `XmlMapperParser().scanIncludes(text)`：返回 **null**，且 `SecureXml.parseInvocationCount` 增量 **= 0**；再用「200 语句、带 include」样本调同一方法：返回非 null 且计数增量 **= 1**（证明预筛没有把真 include 一起吃掉）。
 - **E2（有 include 时语义不动）** 同一批夹具（含本地 include / 跨命名空间 include / 循环 include / 缺片段四形态）走新旧两条 `resolve` 路径，`CrossNamespaceFragments` 的 **fragments 与 failures 逐字相等**。
 - **E3（单次解析）** IDE 路径每次 `preview` 的 `parseInvocationCount` 增量 **= 1**（基线为 2）。
 - **E4（读数）** 真实文件 37 KB 与合成 518 KB 样本：「IDE 路径」段耗时相对 master 下降 **≥30%**（预期 45–50%）。
