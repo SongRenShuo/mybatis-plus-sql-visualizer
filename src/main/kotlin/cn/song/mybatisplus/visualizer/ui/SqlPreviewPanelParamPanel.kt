@@ -1305,11 +1305,6 @@ internal fun SqlPreviewPanel.conditionValueField(view: ConditionView, source: St
         toolTipText = "#$source"
         text = paramValues[source] ?: ""
         putClientProperty(PROP_FIELD_SOURCE, source) // T-DevAcceptFix ⑤：召回回写的 source 锚点
-        // FR-0052 / D332-D4（改方案）：该框的变更链登记（早退语义的取证入口，见 PROP_MULTI_VALUE_APPLY）
-        putClientProperty(
-            PROP_MULTI_VALUE_APPLY,
-            MultiValueApplyAction { onConditionValueChanged(view, source, it) },
-        )
         document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = onConditionValueChanged(view, source, this@apply.text)
             override fun removeUpdate(e: DocumentEvent?) = onConditionValueChanged(view, source, this@apply.text)
@@ -1537,10 +1532,6 @@ internal fun SqlPreviewPanel.buildXmlForEachRow(
     }
     // FR-0052 / D332-D4（改方案）：只有可填的值框才挂写回动作与多值入口——只读行没有可写对象
     if (!locked) {
-        valuesField.putClientProperty(
-            PROP_MULTI_VALUE_APPLY,
-            MultiValueApplyAction { onXmlForEachValuesChanged(view, it) },
-        )
         // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标）
         installMultiValueExtension(valuesField)
     }
@@ -1659,21 +1650,6 @@ internal fun forEachExpandedThisRound(item: String?, mappingProperties: List<Str
 // FR-0053 / D333：入口从独立 JButton 改为值框**内嵌图标**（ExtendableTextField 扩展点）
 // ------------------------------------------------------------------
 
-/**
- * 值框上登记的写回动作（规范化文本 → 该框自己的变更链）。
- *
- * 各接线点闭包捕获自己的变更链（参数框 / 条件值框 / foreach / iterate / 占位符各不相同）。
- *
- * **D333 起生产路径不再调用它**：[applyMultiValuePasteText] 在「文本未变」时直接早退，而文本变了
- * 自有文档监听器触发同一条变更链。保留登记有两个用处——它是「该框变更链」唯一的显式入口，早退
- * 语义（文本未变时不得跑变更链）由 `SqlPreviewPanelMultiValueInputTest` 拿它取证。
- */
-internal const val PROP_MULTI_VALUE_APPLY = "mpSqlVisualizer.multiValuePasteApply"
-
-/** 写回动作：各接线点闭包捕获自己的变更链（参数框 / 条件值框 / foreach / iterate / 占位符各不相同）。 */
-internal fun interface MultiValueApplyAction {
-    fun apply(text: String)
-}
 
 /**
  * 多值写回：**先规范化，再写回原单行框**——D332-D4 改方案 + D333-D5 早退的单点实现。
@@ -1689,8 +1665,9 @@ internal fun interface MultiValueApplyAction {
  *
  * ## 为什么文本未变就早退（D333-D5，实测无依赖）
  *
- * 回显上线后「打开对话框 → 直接点确定」变成高频路径。旧实现在文本未变时仍显式跑一遍
- * [PROP_MULTI_VALUE_APPLY]（理由是「`setText` 不产生文档事件，权威态会与框内文本脱节」）。本轮
+ * 回显上线后「打开对话框 → 直接点确定」变成高频路径。D332 时代的实现在文本未变时仍显式跑一遍
+ * 登记的写回动作（理由是「`setText` 不产生文档事件，权威态会与框内文本脱节」；该登记随 D333 一并
+ * 删除——生产路径不再有读者，早退语义改由用例的文档事件计数取证）。本轮
  * 把权威态的每一处写入都过了一遍，**没有一条依赖这个分支**：
  *  - 召回 `syncParamFieldText`、导入 `importParams`、foreach 快照恢复 `SNAPSHOT_FEV` 都是
  *    「先写权威态，再（或同时）写值框文本」，或在建框时用权威态当初始文本；
@@ -1763,11 +1740,6 @@ internal fun SqlPreviewPanel.buildParamRow(
             override fun changedUpdate(e: DocumentEvent?) = onParamFieldText(source, this@apply, warnLabel, kind)
         })
     }
-    // FR-0052 / D332-D4（改方案）：该框的变更链登记（早退语义的取证入口，见 PROP_MULTI_VALUE_APPLY）
-    field.putClientProperty(
-        PROP_MULTI_VALUE_APPLY,
-        MultiValueApplyAction { onParamFieldText(source, field, warnLabel, kind) },
-    )
     // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标，不再旁挂按钮）
     installMultiValueExtension(field)
     paramFields += field
@@ -1881,11 +1853,6 @@ internal fun SqlPreviewPanel.buildIbatisIterateRow(row: IbatisIterateRow, labelW
         text = ibatisIterateValues[row.property].orEmpty()
         toolTipText = MpSqlVisualizerBundle.message("panel.ibatis.iterate.tooltip")
         putClientProperty(PROP_FIELD_SOURCE, row.property)
-        // FR-0052 / D332-D4（改方案）：该框的变更链登记（早退语义的取证入口，见 PROP_MULTI_VALUE_APPLY）
-        putClientProperty(
-            PROP_MULTI_VALUE_APPLY,
-            MultiValueApplyAction { onIbatisIterateValuesChanged(row, it) },
-        )
         document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
             override fun removeUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
@@ -1913,11 +1880,6 @@ internal fun SqlPreviewPanel.buildIbatisPlaceholderRow(row: IbatisPlaceholderRow
     val field = ExtendableTextField(16).apply {
         text = paramValues[row.name] ?: ""
         putClientProperty(PROP_FIELD_SOURCE, row.name)
-        // FR-0052 / D332-D4（改方案）：该框的变更链登记（早退语义的取证入口，见 PROP_MULTI_VALUE_APPLY）
-        putClientProperty(
-            PROP_MULTI_VALUE_APPLY,
-            MultiValueApplyAction { onParamFieldText(row.name, this) },
-        )
         emptyText.text = ibatisEmptyTextHint(row.jdbcType)
         toolTipText = if (row.jdbcType != null) "#${row.name}:${row.jdbcType}" else "#${row.name}"
         if (text.isNotEmpty()) caretPosition = 0

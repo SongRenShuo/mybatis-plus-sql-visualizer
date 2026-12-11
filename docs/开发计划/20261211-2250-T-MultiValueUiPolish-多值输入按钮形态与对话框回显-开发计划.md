@@ -273,4 +273,53 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 | 早退改动动到既有防御分支 | 权威态与框内文本脱节 | 先确认该分支的真实用例（§5.4）；无覆盖则早退 + 新增用例锁行为 |
 | 回显后用户「打开→确定」频率上升 | 若早退未做，会频繁重跑变更链 | §七 #6 已定做 + 第 4 条验收 |
 | 不读剪贴板后 DBX 一键流程变两步 | 老手感变化（本单唯一的功能性取舍） | 顶部 hint 已写「也可直接 Ctrl+V 粘贴整列」（`JBTextArea` 无 `emptyText`，故并入 hint）；真机走查确认这条提示看得见 |
-| `PROP_MULTI_VALUE_APPLY` 生产路径已无读者 | 留着一处「只在测试里被调用」的登记 | 刻意保留：它是「该框变更链」唯一显式入口，早退语义靠它取证；后续若确认无用可单独清掉（本单不顺手删，避免动 5 处接线） |
+| `PROP_MULTI_VALUE_APPLY` 生产路径已无读者 | 留着一处「只在测试里被调用」的登记 | **已清（见 §十二）**：生产无读者即死代码，与上一单删 `installMultiValuePaste()` 同理；早退用例改挂文档事件计数 |
+
+---
+
+## 十二、真机走查读数（T1，2026-12-11 23:2x–23:5x）
+
+沙盒 `MPSV-FR0053`（IntelliJ 2024.3.7.1，robot-server 8580），夹具＝demo 仓 `mpsv-walk-proj`（`probe.Fr5152Walk` / `mapper/WalkInMapper.xml`）。坐标与几何全部取自 robot 组件树，文本真值用 Ctrl+A/Ctrl+C 读回核对（不靠目测）。
+
+### 12.1 形态读数（落点① wrapper 条件值框）
+
+| 读数 | 改造前（D332） | 改造后（D333） |
+|---|---|---|
+| 值框组件 | `JBTextField` | **`ExtendableTextField`**（robot 按类名枚举：`ExtendableTextField` 1 个 / `JBTextField` 0 个） |
+| 值框几何 | 与按钮共占一行 | **94×34**，中心 (569,355) |
+| 独立按钮 | `JButton("…")` pref 26px + hgap 4px | **0 枚**（面板 12 枚 `JButton` 全是工具栏/底部按钮，无 `…` 文案） |
+| 行宽 | — | **−30px**（26 + 4） |
+
+### 12.2 交互读数
+
+| # | 动作 | 读数 |
+|---|---|---|
+| 1 | 点图标（框右缘内 12px，x=604） | **对话框打开** ✓（16px 命中区真机可点，方案 A 成立，不需要退 B） |
+| 2 | 值框真值 | `a4,b4`（Ctrl+A/Ctrl+C 读回） |
+| 3 | 对话框文本域内容 | `a4,b4` —— **逐字相同**（回显成立） |
+| 4 | 标题 | 非空 ⇒「编辑多个值」；空框 ⇒「粘贴多个值」（自适应成立） |
+| 5 | 底部读数 | 「已识别 2 项」 |
+| 6 | 空框 + 剪贴板预置 `SENTINEL-CLIP` | 文本域**空**、Enter 无效（OK 禁用）、哨兵未被读入 ✓ |
+| 7 | 写回 | `a4,b4` → `WHERE username IN ('a4', 'b4')` ✓ |
+| 8 | 落点③ XML `<foreach>` 值框 | `ExtendableTextField` ×1、94px、图标在位 ✓ |
+
+落点②④⑤（普通参数行 / iBatis iterate / iBatis 占位符）本轮未逐个真机点开，由 `SqlPreviewPanelMultiValueInputTest` 的组件树枚举覆盖（5 处各 1 个 extension、只读 foreach 行 0 个）。
+
+### 12.3 真机缺陷 UI-001（已修）
+
+**现象**：文本域里按 Enter **是换行**（「一行一个值」的输入模型要求如此），于是 `DialogWrapper` 的默认按钮吃不到 Enter——用户敲回车毫无反应，只能去点「确定」。实测：空内容按 Enter 无反应（符合预期，OK 禁用）；有内容按 Enter 只是多一个空行。
+
+**修法**：给文本域绑 `Ctrl+Enter` → `doOKAction()`（受 `isOKActionEnabled` 同一闸门），并在 hint 里明示「Ctrl+Enter 或点确定」。新增用例 `testCtrlEnterBindingConfirmsOnlyWithContent`（空内容不关闭 / 有内容关闭）。Enter 仍保持换行，不动输入模型。
+
+### 12.4 顺带清理：删死代码
+
+`PROP_MULTI_VALUE_APPLY` / `MultiValueApplyAction` 与 5 处 `putClientProperty` 登记在 D333 早退上线后**生产路径零读者**（`grep getClientProperty(PROP_MULTI_VALUE_APPLY) src/main` = 0）。按上一单的规矩（「死代码会骗后来人」）整组删除；早退用例改用**文档事件计数**取证（早退 ⇒ 0 次；文本真变 ⇒ >0 次），判别力不减。
+
+### 12.5 本单门禁读数（含清理后）
+
+| 门禁 | 读数 |
+|---|---|
+| `compileKotlin compileTestKotlin` | BUILD SUCCESSFUL |
+| 定向 6 类 | **62 例 / 0 失败 / 0 错误**（13 + 10 + 24 + 2 + 8 + 5） |
+| `testFast` | **514 类 / 5790 例 / 0 失败 / 0 错误 / 8 跳过**（5m13s） |
+| CHANGELOG 长度 | 61 条 / 超限 0 / 最长 120 字（`--strict` exit 0） |

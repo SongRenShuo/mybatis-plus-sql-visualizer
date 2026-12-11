@@ -7,6 +7,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 
 /**
@@ -88,6 +89,22 @@ class MultiValuePasteDialogTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
     // 标题与读数（D333：标题自适应 + 「已识别 N 项」）
     // ------------------------------------------------------------------
+
+    /**
+     * D333 真机走查补充：文本域里 Enter 是**换行**（「一行一个值」要求如此），DialogWrapper 的默认
+     * 按钮吃不到 Enter——必须另给 Ctrl+Enter，否则用户会以为「回车就能确定」却毫无反应。
+     */
+    fun testCtrlEnterBindingConfirmsOnlyWithContent() {
+        val empty = MultiValuePasteDialog(null, "")
+        val emptyAction = empty.confirmActionForTest()
+        assertNotNull("Ctrl+Enter 绑定必须存在（否则只能点按钮）", emptyAction)
+        emptyAction!!.actionPerformed(null)
+        assertFalse("空内容时 Ctrl+Enter 不得关闭对话框（与确定按钮同闸门）", empty.isOK)
+
+        val filled = MultiValuePasteDialog(null, "1,2")
+        filled.confirmActionForTest()!!.actionPerformed(null)
+        assertTrue("有内容时 Ctrl+Enter 应确认关闭", filled.isOK)
+    }
 
     fun testTitleAdaptsToEmptyOrNonEmptyValue() {
         val empty = MultiValuePasteDialog(project, "")

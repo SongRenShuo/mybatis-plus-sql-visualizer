@@ -12,6 +12,9 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Dimension
+import java.awt.event.ActionEvent
+import javax.swing.AbstractAction
+import javax.swing.KeyStroke
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.event.DocumentEvent
@@ -70,6 +73,17 @@ internal class MultiValuePasteDialog(
             if (initialText.isBlank()) "panel.multiValue.paste.title" else "panel.multiValue.edit.title",
         )
         init()
+        // D333 真机走查补充：文本域里 Enter 是**换行**（「一行一个值」的输入模型要求如此），
+        // 于是 DialogWrapper 的默认按钮吃不到 Enter——用户会以为「敲回车就能确定」。补 Ctrl+Enter。
+        textArea.inputMap.put(KeyStroke.getKeyStroke("ctrl ENTER"), "multiValueConfirm")
+        textArea.actionMap.put(
+            "multiValueConfirm",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) {
+                    if (isOKActionEnabled) doOKAction()
+                }
+            },
+        )
         textArea.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = refreshOkState()
             override fun removeUpdate(e: DocumentEvent?) = refreshOkState()
@@ -134,6 +148,9 @@ internal class MultiValuePasteDialog(
     }
 
     internal fun okEnabledForTest(): Boolean = isOKActionEnabled
+
+    /** 测试访问器：Ctrl+Enter 的确认动作（Enter 在文本域里是换行，见 init 里的绑定说明）。 */
+    internal fun confirmActionForTest(): javax.swing.Action? = textArea.actionMap.get("multiValueConfirm")
 
     /** 打开瞬间的光标位置（D333-D3：应为文本长度，且无选中）。 */
     internal fun caretForTest(): Int = textArea.caretPosition

@@ -26,6 +26,8 @@ import com.intellij.ui.components.fields.ExtendableTextField
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
+import javax.swing.event.DocumentEvent
+import javax.swing.event.DocumentListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -377,30 +379,34 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
      * D333-D5：回显上线后「打开对话框 → 直接点确定」是高频路径，文本没变**不得**重跑变更链
      * （重跑只是重渲染一次，可能丢焦点/滚动位置）。
      *
-     * 取证方式：把 [PROP_MULTI_VALUE_APPLY] 换成一枚计数器——它是「该框变更链」唯一的显式入口，
-     * 早退路径下调用次数必须为 0；而文本真变了的那条路走文档监听器（不经过它），故同一枚计数器
-     * 还能当判别力对照（③ 里框内文本与 SQL 都变了，计数仍为 0）。
+     * 取证方式：在值框上挂一枚**文档事件**计数器——变更链只可能由文档事件或显式写回触发，早退
+     * 路径下两者都不该发生，故计数必须为 0；③ 里文本真变了，同一枚计数器必须 > 0，构成判别力对照
+     * （D333 起生产侧不再有「文本未变也显式跑一遍」的写回登记，故用文档事件取证）。
      */
     fun testUnchangedTextSkipsApplyChainButChangedTextStillWritesThrough() {
         val p = openInListPanel()
         val field = p.paramFieldForTest(0)!!
         field.text = "a,b,c"
-        var applyCalls = 0
-        field.putClientProperty(PROP_MULTI_VALUE_APPLY, MultiValueApplyAction { applyCalls++ })
+        var docEvents = 0
+        field.document.addDocumentListener(object : DocumentListener {
+            override fun insertUpdate(e: DocumentEvent?) { docEvents++ }
+            override fun removeUpdate(e: DocumentEvent?) { docEvents++ }
+            override fun changedUpdate(e: DocumentEvent?) { docEvents++ }
+        })
 
         // ① 打开 → 直接确定：对话框回显的就是 a,b,c，规范化结果与框内文本逐字相同 ⇒ 早退
         applyDialogText(field, "a,b,c")
-        assertEquals("文本未变不得重跑变更链（D333-D5 早退）", 0, applyCalls)
+        assertEquals("文本未变不得重跑变更链（D333-D5 早退）", 0, docEvents)
         assertEquals("框内文本保持不变", "a,b,c", field.text)
 
         // ② 换行形态但语义相同：normalize 后仍与框内文本逐字相同 ⇒ 同样早退
         applyDialogText(field, "a\nb\nc")
-        assertEquals("规范化后与框内文本相同，同样早退", 0, applyCalls)
+        assertEquals("规范化后与框内文本相同，同样早退", 0, docEvents)
         assertEquals("a,b,c", field.text)
 
         // ③ 判别力：文本真变了就必须写回并重渲染（走文档监听器，不经 apply action）
         applyDialogText(field, "x,y")
-        assertEquals("文本变了不走 apply action（那是文本未变时的显式通道）", 0, applyCalls)
+        assertTrue("文本变了必须产生文档事件（变更链靠它触发），实测 $docEvents", docEvents > 0)
         assertEquals("新值写回框内", "x,y", field.text)
         assertTrue("重渲染已生效：${sqlText(p)}", sqlText(p).contains("IN ('x','y')"))
     }
