@@ -54,13 +54,9 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.Transferable
-import javax.swing.text.JTextComponent
 import kotlin.math.max
 import java.awt.Insets
 import java.awt.FontMetrics
-import javax.swing.TransferHandler
 import javax.swing.border.Border
 import javax.swing.AbstractButton
 import javax.swing.DefaultComboBoxModel
@@ -1236,6 +1232,9 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         val valueFieldsReserve = valueFieldsPreferredWidth(valueSources)
         val rowExtraWidth = outcomeReserve + valueFieldsReserve
         val rowChildCount = 1 + (if (outcomeLabel != null) 1 else 0) + valueSources.size
+        // FR-0052 / D332-D4（改方案）：「粘贴多值…」按钮的宽度与它那一个 hgap **不进**标签预算。
+        // 条件行放不下时整块折行（D324-A：[conditionRowPanel] 已把 preferred 宽钳到视口），行宽由换行
+        // 兜住；再按按钮宽度去扣标签，只会让 800px 分栏也白截一段（同 D324-A 实测的 211 < 216 形态）。
         // D324-A：既然条件行放不下会换行，标签就不再替值输入框让位——只与图标、行尾标注分享首行，
         // 值输入框排不下时整块折到第二行（信息不丢）。旧口径把字段宽度从预算里扣，是为了「一行塞下」；
         // 换行落地后继续扣只会让 800px 分栏也白截一段标签（实测 211 < 216）。
@@ -1269,6 +1268,7 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
         valueSources.forEach { source ->
             val field = conditionValueField(view, source)
             add(field)
+            add(multiValuePasteButton(field)) // FR-0052 / D332-D4（改方案）：多值输入的唯一入口
             paramFields += field
             conditionValueFields += field
         }
@@ -1281,6 +1281,9 @@ internal fun SqlPreviewPanel.buildConditionRow(view: ConditionView): JBPanel<JBP
  *
  * 不复用构建后的实例——预算要在建行**之前**算出来（标签文案定稿才能建复选框）。
  * `JBTextField(8)` 的首选宽度由列数 × 字体字符宽决定，S0 实测为 92px（Dialog bold 12）。
+ *
+ * FR-0052 / D332-D4（改方案）：只算**值输入框**——旁边那枚「粘贴多值…」按钮的宽度**不进**这里，
+ * 理由见 [buildConditionRow] 里 `rowChildCount` 那段的注释（行宽由折行兜住，不靠压标签腾位置）。
  */
 internal fun SqlPreviewPanel.valueFieldsPreferredWidth(sources: List<String>): Int {
     if (sources.isEmpty()) return 0
@@ -1293,6 +1296,11 @@ internal fun SqlPreviewPanel.valueFieldsPreferredWidth(sources: List<String>): I
 internal fun SqlPreviewPanel.conditionValueField(view: ConditionView, source: String): JBTextField = JBTextField(8).apply {        toolTipText = "#$source"
     text = paramValues[source] ?: ""
     putClientProperty(PROP_FIELD_SOURCE, source) // T-DevAcceptFix ⑤：召回回写的 source 锚点
+    // FR-0052 / D332-D4（改方案）：多值写回后显式跑条件值变更链（文本未变时文档事件不触发）
+    putClientProperty(
+        PROP_MULTI_VALUE_APPLY,
+        MultiValueApplyAction { onConditionValueChanged(view, source, it) },
+    )
     document.addDocumentListener(object : DocumentListener {
         override fun insertUpdate(e: DocumentEvent?) = onConditionValueChanged(view, source, this@apply.text)
         override fun removeUpdate(e: DocumentEvent?) = onConditionValueChanged(view, source, this@apply.text)
@@ -1499,8 +1507,6 @@ internal fun SqlPreviewPanel.buildXmlForEachRow(
         if (locked) emptyText.text = if (injectedCount != null) "已还原 $injectedCount 项" else "按条件对象展开"
         // D9：元素对象由调用点还原的集合不可改写（填值会冲掉还原出来的对象）
         isEnabled = !locked
-        // FR-0052 / D332-D4：foreach 集合值框的多值粘贴规范化（换行/引号形态 → 单行逗号形态）
-        if (!locked) installMultiValuePaste()
         toolTipText = when {
             injectedCount != null ->
                 "该集合已按调用点还原 $injectedCount 项对象，不能在此填值——" +
@@ -1518,7 +1524,15 @@ internal fun SqlPreviewPanel.buildXmlForEachRow(
             override fun changedUpdate(e: DocumentEvent?) = onXmlForEachValuesChanged(view, this@apply.text)
         })
     }
+    // FR-0052 / D332-D4（改方案）：只有可填的值框才挂「粘贴多值…」与写回动作——只读行没有可写对象
+    if (!locked) {
+        valuesField.putClientProperty(
+            PROP_MULTI_VALUE_APPLY,
+            MultiValueApplyAction { onXmlForEachValuesChanged(view, it) },
+        )
+    }
     row.add(valuesField)
+    if (!locked) row.add(multiValuePasteButton(valuesField))
     paramFields += valuesField
     xmlForEachValueFields += view.collectionExpr to valuesField // R22 T-03：召回时按 expr 同步字段文本
     // T-ForEachInert：值框本轮到底会不会参与渲染取决于**分支**有没有被走到（例如 `criterion.value`
@@ -1629,75 +1643,79 @@ internal fun forEachExpandedThisRound(item: String?, mappingProperties: List<Str
 }
 
 // ------------------------------------------------------------------
-// FR-0052 / D332-D4：多值输入框的粘贴规范化（T0 实测驱动的必要件）
+// FR-0052 / D332-D4（改方案）：集合多值输入 = 显式「粘贴多值…」命令
 // ------------------------------------------------------------------
 
+/** 「粘贴多值…」按钮的 client property：值是它服务的那一个单行值框（用例按它枚举落点）。 */
+internal const val PROP_MULTI_VALUE_BUTTON = "mpSqlVisualizer.multiValuePasteButton"
+
 /**
- * 给「列表输入框」挂粘贴拦截：**剪贴板文本先规范化再落进文档**。
+ * 值框上登记的写回动作（规范化文本 → 该框自己的变更链）。
  *
- * ## 为什么必须有这一层（T0 读数，2026-12-11 本机实测）
- *
- * `JBTextField` 是单行控件，平台在**任何**写入路径上把 `\n` 换成空格——`setText` /
- * `TransferHandler.importData` / `replaceSelection` / 真实 `paste()` 四条路读数一致：
- * `"a\nb\nc"` 落进文档后是 `a b c`（码点 `61,20,62,20,63`）。也就是说「从 DBX 复制一列」
- * 不做拦截时**不是**变成一个含换行的值，而是被拼成 `a b c` 一个值——用户看到 `IN ('a b c')`。
- * 故 D332-D4 的「若平台已保留换行则解析层就够」在本平台不成立，拦截器是必要件。
- *
- * ## 为什么是「≥2 项闸门 + 兜底」而不是无条件改写
- *
- * dbx 的同类能力（`sqlInListPaste.ts`）走的是**显式命令**（工具栏/菜单，快捷键默认空绑定），
- * 正说明改写普通粘贴有误伤风险。我们夹在 `TransferHandler` 里，唯一能拿到的信号就是
- * 「拆出了几项」——[MultiValueInput.normalize] 只在 ≥2 项时改写，单值（`O'Reilly`、一段普通文本）
- * 原样交给默认处理器，绝不静默重排。
+ * 变更链挂在文档监听器上，文本**没变**时 setText 不产生文档事件、监听器不触发——此时靠这条动作
+ * 显式跑一遍，权威态才不会与框内文本脱节（见 [applyMultiValuePasteText]）。
  */
-internal fun JBTextField.installMultiValuePaste() {
-    val field = this
-    val delegate = transferHandler
-    transferHandler = object : TransferHandler() {
-        override fun getSourceActions(component: JComponent?): Int =
-            delegate?.getSourceActions(component) ?: NONE
+internal const val PROP_MULTI_VALUE_APPLY = "mpSqlVisualizer.multiValuePasteApply"
 
-        override fun canImport(support: TransferSupport): Boolean = delegate?.canImport(support) ?: false
+/** 写回动作：各接线点闭包捕获自己的变更链（参数框 / 条件值框 / foreach / iterate / 占位符各不相同）。 */
+internal fun interface MultiValueApplyAction {
+    fun apply(text: String)
+}
 
-        /**
-         * **旧 API 重写是必须的**：真实 Ctrl+V 走 `JTextComponent.paste()` →
-         * `getTransferHandler().importData(JComponent, Transferable)`（旧签名），而 `TransferHandler`
-         * 的旧签名默认实现**直接 return false**、不会转发到 [importData] 的新签名。只重写新签名时
-         * 拦截器在真机上一次都不会触发（本仓实测：面板用例里旧签名返回 false、文档纹丝不动）。
-         */
-        override fun importData(comp: JComponent?, t: Transferable?): Boolean {
-            val target = comp as? JTextComponent ?: field
-            if (importNormalized(textOf(t), target)) return true
-            return delegate?.importData(comp, t) ?: false
-        }
-
-        override fun importData(support: TransferSupport): Boolean {
-            val text = if (support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
-                textOf(support.transferable)
-            } else {
-                null
-            }
-            val target = support.component as? JTextComponent ?: field
-            if (importNormalized(text, target)) return true
-            return delegate?.importData(support) ?: false
-        }
-
-        /** 拆出 ≥2 项才改写；1 项 / 0 项 / 非文本剪贴板返回 false，交回默认处理器原样插入。 */
-        private fun importNormalized(text: String?, target: JTextComponent): Boolean {
-            if (text == null) return false
-            val normalized = MultiValueInput.normalize(text)
-            if (normalized == text) return false
-            target.replaceSelection(normalized)
-            return true
-        }
+/**
+ * 粘贴多值写回：**先规范化，再写回原单行框**——D332-D4 改方案的单点实现。
+ *
+ * ## 为什么不再是「粘贴拦截」（真机结论，勿再退回旧方案）
+ *
+ * 旧实现 `JBTextField.installMultiValuePaste()` 给值框套 `TransferHandler`，想在粘贴进入文档
+ * **之前**把换行规范成逗号。真机沙盒四种挂法全部无效（`TransferHandler` 新旧两个 `importData` /
+ * 字段级 `InputMap` / AWT `KeyEventDispatcher` / `JBTextField` 子类重写 `paste()`，读数一律
+ * `1 2 3` 而不是三行值）：`JBTextField` 把换行换成空格发生在**进入文档之前**，任何拦截点都在那
+ * 之后，那条路是死代码，已删。用户点「粘贴多值…」是显式表达「这一段是多个值」，于是把
+ * [MultiValueInput.normalize] 的结果写回单行框，等价于用户自己手输了一遍单行形态。
+ *
+ * ## 为什么写回后还要显式跑一遍变更链
+ *
+ * 文本变了 → `setText` 产生文档事件 → 监听器（[onParamFieldText] / [onConditionValueChanged] /
+ * [onXmlForEachValuesChanged] / [onIbatisIterateValuesChanged]）负责权威态与重渲染；文本**没变**时
+ * 没有任何事件，故显式调用登记在 [PROP_MULTI_VALUE_APPLY] 上的动作。两条路互斥，不会双跑。
+ *
+ * 闸门仍在 [MultiValueInput.normalize] 里（1 项原样返回）：本函数不自己判项数，单值写回与手输
+ * 逐字相同（`O'Reilly` 不重排、`'abc'` 不被剥成 `abc`）。
+ */
+internal fun applyMultiValuePasteText(field: JBTextField, text: String) {
+    val normalized = MultiValueInput.normalize(text)
+    if (field.text == normalized) {
+        (field.getClientProperty(PROP_MULTI_VALUE_APPLY) as? MultiValueApplyAction)?.apply(normalized)
+    } else {
+        field.text = normalized
     }
 }
 
-/** 剪贴板文本（非文本形态 / 读取失败返回 null，交给默认处理器）。 */
-private fun textOf(transferable: Transferable?): String? {
-    if (transferable == null) return null
-    return runCatching { transferable.getTransferData(DataFlavor.stringFlavor) as? String }.getOrNull()
-}
+/**
+ * 「粘贴多值…」按钮：集合值框旁**唯一**的多值输入入口（粘贴拦截已删，漏挂一枚 = 那个框不能多值输入）。
+ *
+ * 点击 → [MultiValuePasteDialog]（初值取系统剪贴板，DBX 里复制一列后点按钮即免粘贴）→ 确定 →
+ * [applyMultiValuePasteText]。文案用紧凑的 `…`（bundle `panel.multiValue.paste.button`），完整说明
+ * 进 tooltip——值框所在行在窄分栏下本就吃紧，按钮不能按文字宽度抢位置。
+ */
+internal fun SqlPreviewPanel.multiValuePasteButton(field: JBTextField): JButton =
+    newMultiValuePasteButton().apply {
+        putClientProperty(PROP_MULTI_VALUE_BUTTON, field)
+        addActionListener {
+            val dialog = MultiValuePasteDialog(project, MultiValuePasteDialog.clipboardSeed())
+            if (dialog.showAndGet()) applyMultiValuePasteText(field, dialog.pastedText())
+        }
+    }
+
+/** 未接线的「粘贴多值…」按钮（文案 / 提示 / 紧凑内边距）——落点用 [PROP_MULTI_VALUE_BUTTON] 指定服务对象。 */
+internal fun newMultiValuePasteButton(): JButton =
+    JButton(MpSqlVisualizerBundle.message("panel.multiValue.paste.button")).apply {
+        toolTipText = MpSqlVisualizerBundle.message("panel.multiValue.paste.tooltip")
+        isFocusable = false
+        // 默认 JButton 的 margin（左右各 14px）会把条件行撑宽一截，压到最小
+        margin = Insets(2, 4, 2, 4)
+    }
 
 /** 普通参数行：`#<source>` 标签 + 值输入框（T-PT-02：按签名类型类别挂占位提示与行尾校验警示）。 */
 
@@ -1718,8 +1736,6 @@ internal fun SqlPreviewPanel.buildParamRow(
         text = paramValues[source] ?: ""
         putClientProperty(PROP_FIELD_SOURCE, source) // T-DevAcceptFix ⑤：召回回写的 source 锚点
         emptyText.text = paramEmptyText(source, kind)
-        // FR-0052 / D332-D4：条件/参数值框的多值粘贴规范化（单行控件会把换行吞成空格）
-        installMultiValuePaste()
         // 长值超框宽时光标钉回首字符，视口停在头部；完整值以 tooltip 兜底
         if (text.isNotEmpty()) caretPosition = 0
         toolTipText = tooltipOverride ?: paramTooltip(source, text)
@@ -1730,12 +1746,18 @@ internal fun SqlPreviewPanel.buildParamRow(
             override fun changedUpdate(e: DocumentEvent?) = onParamFieldText(source, this@apply, warnLabel, kind)
         })
     }
+    // FR-0052 / D332-D4（改方案）：多值写回后跑同一条变更链（文本未变时文档事件不触发，靠它兜住）
+    field.putClientProperty(
+        PROP_MULTI_VALUE_APPLY,
+        MultiValueApplyAction { onParamFieldText(source, field, warnLabel, kind) },
+    )
     paramFields += field
     paramWarnLabels += warnLabel
     // T-M19.4-01：FlowLayout 间距 (4,2) → (8,6)——参数名较长时视觉"贴太近"（用户实测）
     return JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, 8, 6)).apply {
         add(if (labelOverride != null) columnLabel(labelOverride, labelWidth) else paramLabel(source, labelWidth))
         add(field)
+        add(multiValuePasteButton(field)) // FR-0052 / D332-D4（改方案）：多值输入的唯一入口
         add(warnLabel)
         border = JBUI.Borders.empty(0, 8, 2, 8)
     }
@@ -1841,8 +1863,11 @@ internal fun SqlPreviewPanel.buildIbatisIterateRow(row: IbatisIterateRow, labelW
         text = ibatisIterateValues[row.property].orEmpty()
         toolTipText = MpSqlVisualizerBundle.message("panel.ibatis.iterate.tooltip")
         putClientProperty(PROP_FIELD_SOURCE, row.property)
-        // FR-0052 / D332-D4：iterate 值框的多值粘贴规范化（换行/引号形态 → 单行逗号形态）
-        installMultiValuePaste()
+        // FR-0052 / D332-D4（改方案）：多值写回后显式跑 iterate 变更链（文本未变时文档事件不触发）
+        putClientProperty(
+            PROP_MULTI_VALUE_APPLY,
+            MultiValueApplyAction { onIbatisIterateValuesChanged(row, it) },
+        )
         document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
             override fun removeUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
@@ -1850,6 +1875,7 @@ internal fun SqlPreviewPanel.buildIbatisIterateRow(row: IbatisIterateRow, labelW
         })
     }
     panel.add(field)
+    panel.add(multiValuePasteButton(field)) // FR-0052 / D332-D4（改方案）：多值输入的唯一入口
     paramFields += field
     panel.border = JBUI.Borders.empty(0, 8, 2, 8)
     return panel
@@ -1868,6 +1894,11 @@ internal fun SqlPreviewPanel.buildIbatisPlaceholderRow(row: IbatisPlaceholderRow
     val field = JBTextField(16).apply {
         text = paramValues[row.name] ?: ""
         putClientProperty(PROP_FIELD_SOURCE, row.name)
+        // FR-0052 / D332-D4（改方案）：多值写回后显式跑占位符变更链（文本未变时文档事件不触发）
+        putClientProperty(
+            PROP_MULTI_VALUE_APPLY,
+            MultiValueApplyAction { onParamFieldText(row.name, this) },
+        )
         emptyText.text = ibatisEmptyTextHint(row.jdbcType)
         toolTipText = if (row.jdbcType != null) "#${row.name}:${row.jdbcType}" else "#${row.name}"
         if (text.isNotEmpty()) caretPosition = 0
@@ -1879,6 +1910,7 @@ internal fun SqlPreviewPanel.buildIbatisPlaceholderRow(row: IbatisPlaceholderRow
     }
     paramFields += field
     panel.add(field)
+    panel.add(multiValuePasteButton(field)) // FR-0052 / D332-D4（改方案）：多值输入的唯一入口
     panel.border = JBUI.Borders.empty(0, 8, 2, 8)
     return panel
 }
