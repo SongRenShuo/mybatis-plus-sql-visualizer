@@ -1,0 +1,67 @@
+package cn.song.mybatisplus.visualizer.mcp
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * T-McpLightEditRegistration（20261211）：MCP 注册入口补应用级钩子的结构钉子。
+ *
+ * 262 录制沙盒把单个 mapper XML 作为启动参数打开 → LightEditProject；平台 postStartupActivity
+ * 不为 LightEdit 触发，插件所有项目级启动活动零日志，11 个 sqlv_ 工具一个都没注册。修复是在
+ * mcp-optional.xml 增加 applicationActivity，与既有 postStartupActivity 共用同一个幂等同步器。
+ * 本类只做低依赖的结构断言（沿用本仓注册守卫的源码/描述符对账口径），不碰平台类。
+ */
+class McpApplicationStartupRegistrationTest {
+
+    private val mcpOptional = File("src/main/resources/META-INF/mcp-optional.xml")
+    private val appRegistrar = File("src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpApplicationStartupRegistrar.kt")
+    private val projectRegistrar = File("src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpGateFilterRegistrar.kt")
+
+    @Test
+    fun `应用级与项目级注册入口必须同时在册`() {
+        val xml = mcpOptional.readText()
+        assertTrue(
+            "缺应用级入口：LightEdit 下 postStartupActivity 不触发，tools/list 会零 sqlv_",
+            xml.contains(
+                "<applicationActivity implementation=\"cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar\"/>",
+            ),
+        )
+        assertTrue(
+            "项目级入口必须保留：真实项目打开/重建时仍需增量同步",
+            xml.contains(
+                "<postStartupActivity implementation=\"cn.song.mybatisplus.visualizer.mcp.McpGateFilterRegistrar\"/>",
+            ),
+        )
+        assertFalse(
+            "toolset 仍须动态注册，XML 静态声明会重新引入 243/251 verifier 兼容问题",
+            xml.contains("mcpServer.mcpToolset"),
+        )
+    }
+
+    @Test
+    fun `应用级入口必须复用幂等同步器而非自建注册`() {
+        val src = appRegistrar.readText()
+        assertTrue("必须实现平台应用级启动活动契约", src.contains(": ApplicationActivity"))
+        assertTrue("必须覆盖 execute()", src.contains("override suspend fun execute()"))
+        assertTrue(
+            "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
+            src.contains("McpGateRegistrationController.sync()"),
+        )
+        assertFalse("不得自行定义注册逻辑", src.contains("registerExtension"))
+        assertFalse("不得自行探测平台类（探测仍在统一同步器内）", src.contains("Class.forName"))
+    }
+
+    @Test
+    fun `项目级入口仍走同一同步器`() {
+        val src = projectRegistrar.readText()
+        assertTrue("项目级入口必须仍是 ProjectActivity", src.contains(": ProjectActivity"))
+        assertTrue("两条入口必须共用同一个同步器", src.contains("McpGateRegistrationController.sync()"))
+        assertTrue(
+            "同步器必须幂等（两入口在真实项目里都会触发）",
+            File("src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetDynamicRegistrar.kt")
+                .readText().contains("if (registered.get()) return"),
+        )
+    }
+}
