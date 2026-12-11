@@ -25,6 +25,11 @@
              253 无此 EP 会拒载本文件；亦不得为本 EP 加第二条 mcpServer
              depends——verifier 判 duplicated dependency 结构缺陷）。
              T-McpDynamicToolset：同一入口顺带完成十 toolset 的动态壳注册（见上）。 -->
+        <!-- T-McpLightEditRegistration（20261211）：应用级注册入口。平台 MCP Server 是应用级
+             服务，LightEdit（单文件启动、无 project）下 server 正常监听但 postStartupActivity
+             不触发——262 录制沙盒实测全部插件启动活动零日志、tools/list 零 sqlv_。本入口与下方
+             ProjectActivity 共用同一个幂等 McpGateRegistrationController.sync，不重复注册。 -->
+        <applicationInitializedListener implementation="cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar"/>
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.mcp.McpGateFilterRegistrar"/>
     </extensions>
 </idea-plugin>
