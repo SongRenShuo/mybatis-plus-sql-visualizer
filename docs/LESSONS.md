@@ -2336,3 +2336,20 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 默认 `emptyMap()` 当「没有也正常」；② 验收锚点随手挑一处就宣布链路通（与 **L160**「每一层单测全绿 ≠ 链路通」同族，本条补的是「锚点挑错 = 链选错」）。
 
 **Seen 1×（2026-12-10）**——判别动作：给函数加可选参数时先问「谁会漏传？漏传后它会安静地做什么？」；答不出，就别给默认值。
+
+### L169 `git worktree add` 失败 ≠ 什么都没发生：残留路径会让它**先建分支再报错**，而随后 `cd` 进那个空目录执行 git，会落到**外层主仓**
+
+**执行者**：仅记性（待补）——机器可做的形态：任何「试合并 / 试编译」脚本开头断言 `git -C <dir> rev-parse --show-toplevel` 等于预期的临时工作树路径，且 `git worktree add` 的**退出码**单独判定（不接管道）；反向样本＝把 `worktree add` 的目标指向一个已有的空目录，脚本必须在 `cd` 之前就失败退出，而不是把 `merge` 打进主仓。
+
+**规则**：`git` 会向上级目录找 `.git`，**一个空目录不是沙盒**。「在临时工作树里做的事」必须先证明隔离成立：① `git worktree add` 的退出码要检查（`| tail -1` 这类写法会把退出码吞成管道的）；② 进目录后 `git rev-parse --show-toplevel` 必须逐字等于预期临时路径，不等就停。否则 `git merge` / `git checkout` / `git reset` 会静默作用在**主仓**的索引与工作区上——而你在「临时目录」里看输出，看不出它跑在哪棵树。
+
+**证据**（2026-12-11，本轮自有事故，非推演）：
+- 前一次试合并留下的空壳 `.worktrees/_mergecheck`（只有空 `buildSrc/`、无 `.git`）。`git worktree add .worktrees/_mergecheck -b _mergecheck master` 报 `fatal: '.worktrees/_mergecheck' already exists`，但**分支已先被建出来**（留下孤立分支 `_mergecheck` @ 旧 master）。
+- 命令链是 `git worktree add … | tail -1 && cd .worktrees/_mergecheck && git merge --no-commit --no-ff lane/jpa-…`：第一个命令的退出码被管道吞掉，`cd` 因目录存在而成功，于是 `git merge` 从空目录向上发现主仓 `.git`，**在主仓里**开了一次合并——`MERGE_HEAD=d72f5151329f…`、27 个文件进索引、`CHANGELOG.md` 冲突（`UU`）。
+- 发现与处置：`git merge --abort` 回滚到 `1d84db8e4`，复核 `MERGE_HEAD` 已清除、`git status --porcelain` 为空；另删孤立分支 `_mergecheck`。「主仓干净」是 abort **之后**的读数，abort **之前**它也干净过——这正是本条要防的错觉。
+- 正确做法（随后重做时采用）：`git worktree add .worktrees/_mc2 -b _mc2 master` → `test -f .worktrees/_mc2/.git` → `git rev-parse --show-toplevel` 逐字确认 → 才 `git merge`；结论与回滚前那次一致（唯一冲突仍是 `CHANGELOG.md`，合并后 `compileKotlin + compileTestKotlin` EXIT=0）。
+
+**正例**：`set -e`；`git worktree add` 单独成句判退出码；用 `git -C "$WT" <cmd>` 把目标路径显式钉住；进目录先 `rev-parse --show-toplevel` 断言。
+**反例**：① 多个可能失败的命令（`worktree add` / `cd` / `merge`）串在一条 `&&` 链里，且第一个的输出接了管道；② 把「目录存在」当成「工作树可用」；③ 清理工作树只删目录不看 `git worktree list` 与 `git branch`，留下空壳和孤立分支喂养下一次事故。
+
+**Seen 1×（2026-12-11）**——与 **L153**（「重跑失败类」的判据不是「跑了」而是「真的重跑」）同族：都在说「以为动作发生在 A 处，实际发生在 B 处」。
