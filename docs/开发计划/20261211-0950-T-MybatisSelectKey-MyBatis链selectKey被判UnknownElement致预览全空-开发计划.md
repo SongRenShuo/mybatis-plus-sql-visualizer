@@ -300,7 +300,8 @@ data class XmlSelectKey(
 | `compileKotlin compileTestKotlin` | EXIT=0（BUILD SUCCESSFUL 29s） |
 | `MybatisSelectKeyPreviewTest` + `MybatisSelectKeyBoundaryTest`（合流后 master） | **15 例 / 0 失败 / 0 错误 / 0 跳过**（11 + 4） |
 | 子智能体自跑（Lane A，合流前） | `MybatisSelectKeyPreviewTest` 11/0/0/0；`xml.*` + `ui.XmlPreviewServiceTest` 474/0/0/0；`i18n.*` + `convention.*` 全绿 |
-| 回归子集 `xml.*` + `ui.XmlPreview*` + `i18n.*` + `convention.*`（合流后 master） | `736 tests completed, 1 failed` —— 唯一红是 `convention.GuardSelfTestCoverageMetaGuardTest`，点名 `xml/XmlPreviewParseOnceGuardTest.kt` 未登记 `GUARD_CLASSES`。**该红来自另一车道 `0ddaf3600`**（`git show 0ddaf3600:…/GuardSelfTestCoverageMetaGuardTest.kt | grep -c XmlPreviewParseOnceGuardTest` = **0**，且本单两笔提交未触碰该文件/该类）⇒ 非 D330 引入，未越界代修，已如实登记 |
+| 回归子集 `xml.*` + `ui.XmlPreview*` + `i18n.*` + `convention.*`（合流后 master） | `736 tests completed, 1 failed` —— 唯一红是 `convention.GuardSelfTestCoverageMetaGuardTest`，点名 `xml/XmlPreviewParseOnceGuardTest.kt` 未登记 `GUARD_CLASSES`。**该红来自另一车道 `0ddaf3600`**（`git show 0ddaf3600:…/GuardSelfTestCoverageMetaGuardTest.kt | grep -c XmlPreviewParseOnceGuardTest` = **0**，且本单两笔提交未触碰该文件/该类）⇒ 非 D330 引入，未越界代修。**已由该车道自行修复**：`b9d7c61cc`（登记进 GUARD_CLASSES），主会话复跑 `GuardSelfTestCoverageMetaGuardTest` = **8/0/0/0** 绿 |
+| `testFast`（合流后 master，513 类快桶） | **5763 例 / 0 失败 / 0 错误 / 8 跳过**，`BUILD SUCCESSFUL` 7m18s |
 | 反向验证（子智能体做，主会话复核记录） | 删掉 `XmlMapperParser` 两处 `stripSelectKeys` 调用 ⇒ 11/11 全红；按 md5 还原 ⇒ 11/11 全绿 |
 | `check-changelog-entry-length.py` | 57 条 / 超限 0 / 最长 120 字 |
 
