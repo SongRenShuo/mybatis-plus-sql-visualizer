@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.converter.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator
@@ -40,8 +41,7 @@ class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
     /** 放行 VFS 根的 Disposable；测试进程内长存，不随单个用例释放。 */
     private val sandboxRootsDisposable: com.intellij.openapi.Disposable = com.intellij.openapi.Disposable { }
 
-    private val demoRoot =
-        File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
+    private val demoRoot = DemoLayout.demoPath("jpa-hibernate-demo", "src/main/java/cn/song/jpademo")
 
     private lateinit var srcRoot: VirtualFile
     private lateinit var hostFile: PsiFile

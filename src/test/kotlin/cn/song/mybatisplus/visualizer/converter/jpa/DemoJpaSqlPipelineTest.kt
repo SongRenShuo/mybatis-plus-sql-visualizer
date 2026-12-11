@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.converter.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.DeleteStatement
 import cn.song.mybatisplus.visualizer.model.TableInfo
@@ -50,8 +51,7 @@ import java.io.File
  */
 class DemoJpaSqlPipelineTest : HeavyPlatformTestCase() {
 
-    private val demoRoot =
-        File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
+    private val demoRoot = DemoLayout.demoPath("jpa-hibernate-demo", "src/main/java/cn/song/jpademo")
 
     private lateinit var srcRoot: VirtualFile
 

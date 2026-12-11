@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,10 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class HbmXmlEntityResolverLargeProjectCostTest : BasePlatformTestCase() {
 
-    private val demoXmlDir = File(
-        "..",
-        "mybatis-plus-sql-visualizer-demo/cust-big-demo/cust-metadata/src/main/resources/mapper",
-    )
+    private val demoXmlDir =
+        DemoLayout.demoPath("cust-big-demo", "cust-metadata/src/main/resources/mapper")
 
     /** demo 里真实的 mapper XML（每个 ~16KB）。 */
     private fun demoSources(): List<File> {

@@ -11,8 +11,8 @@
 
 - `psi/jpa/JpaInheritanceMatrixJarTest`（E1/E3：实体与父类同在 jar、类级注解沿继承链；
   E4：实体在 `jpa-jar-model-lib`、父类在 `jpa-jar-base-lib`——**两个库根一起挂**；
-  E2：实体在 `jpa-jar-model-lib`、父类在 demo 仓 `jpa-jar-src-parent/src/main/java` 源码根，
-  不挂 `jpa-jar-src-parent` 的 jar；
+  E2：实体在 `jpa/jpa-jar-model-lib`、父类在 demo 仓 `jpa/jpa-jar-src-parent/src/main/java` 源码根，
+  不挂 `jpa/jpa-jar-src-parent` 的 jar；
   E6：子类重声明父类同名字段——父子同在 `jpa-jar-model-lib` 内）
 - `psi/jpa/JpaJarEmbeddedPreviewChainTest`（实体本身在 jar → `@Embedded` 全链预览）
 - `psi/jpa/EmbeddedValueObjectInJarTest`（值对象在 jar → 嵌入列展平与命名策略）
@@ -24,9 +24,9 @@ E2 就退化成 E4（父类变成二进制 PSI，判别性断言失效）。
 ## 为什么进仓（T-JarFixtureCi 起因）
 
 这些用例原先只认三处仓外位置：`-Dmpv.w3.fixtureJar`、同级 demo 仓
-`mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/`、本机 `~/.m2`。
+`mybatis-plus-sql-visualizer-demo/jpa/jpa-jar-model-lib/target/`、本机 `~/.m2`。
 CI 上三处**都不存在**——`dev-support/test-demo/setup-test-env.ps1` 只 clone demo 并校验
-`jpa-jar-model-lib/pom.xml` 在场（第 125 行是「必需文件清单」的一条），**不跑 `mvn install`**，
+`jpa/jpa-jar-model-lib/pom.xml` 在场（第 125 行是「必需文件清单」的一条），**不跑 `mvn install`**，
 `target/` 里没有 jar，`~/.m2` 也没有 ⇒ `locateFixtureJar()` 返回 null ⇒ 用例 `println SKIP` 后 return，
 形成**显式绿跳**：CI 上这些格子永远是「没验」，不是「验过」。
 
@@ -52,17 +52,18 @@ CI 上三处**都不存在**——`dev-support/test-demo/setup-test-env.ps1` 只
 
 ```bash
 # 1) 取该提交的两个模块源码（不碰工作区，避免带进未提交改动）
+# 下列为分层后路径；钉版 f6d72bbc 是旧布局时把 jpa/ 段去掉。
 git -C <demo 仓> archive f6d72bbc \
-    jpa-jar-model-lib jpa-jar-base-lib | tar -x -C /tmp/demo-pin
+    jpa/jpa-jar-model-lib jpa/jpa-jar-base-lib | tar -x -C /tmp/demo-pin
 
 # 2) 打包（只 package 不 install，别覆盖别人正在用的 ~/.m2 制品）
-cd /tmp/demo-pin/jpa-jar-base-lib   && <mvnd 或 mvn> -o -q -DskipTests package
-cd /tmp/demo-pin/jpa-jar-model-lib  && <mvnd 或 mvn> -o -q -DskipTests package
+cd /tmp/demo-pin/jpa/jpa-jar-base-lib   && <mvnd 或 mvn> -o -q -DskipTests package
+cd /tmp/demo-pin/jpa/jpa-jar-model-lib  && <mvnd 或 mvn> -o -q -DskipTests package
 
 # 3) 覆盖仓内夹具（两件都要）
-cp /tmp/demo-pin/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar \
+cp /tmp/demo-pin/jpa/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar \
    <插件仓>/src/test/resources/fixtures/jpa-jar-model-lib-1.0.0.jar
-cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
+cp /tmp/demo-pin/jpa/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
    <插件仓>/src/test/resources/fixtures/jpa-jar-base-lib-1.0.0.jar
 ```
 
@@ -108,7 +109,7 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
   `AbstractWmsInventoryQty`：`packQty` / `baseQty`）上，`@Column` 一律无 `name`。报障原文正是
   「IS_AUTO_GENERATED / 字段在父类 → 嵌入列整段消失」的形态；插件若只读具体类自身字段，
   `moveTool` / `qty` 展平会是**零列**（不是列名错）。
-- **命名策略只在代码里注入**：demo 宿主 `jpa-jar-model-demo` 的 `application.yml` 里
+- **命名策略只在代码里注入**：demo 宿主 `jpa/jpa-jar-model-demo` 的 `application.yml` 里
   `implicit_naming_strategy` 零命中，改为 `ComponentPathNamingConfig`（`HibernatePropertiesCustomizer`
   + `AvailableSettings.IMPLICIT_NAMING_STRATEGY`）编程式注入 `ComponentPathNamingStrategy`
   （`extends ImplicitNamingStrategyJpaCompliantImpl`）。插件侧的对应判据是
@@ -131,7 +132,7 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
   ——`moveTool`（`WmsMoveTool`）+ `qty`（`WmsInventoryQty`），子实体 `WmsInventoryDerivedEntity`
   一个字段都不加。报障原文正是这个形态：WHERE 里的 `inv.moveTool.boxNo` / `inv.qty.baseQty`
   路径能翻译，但 SELECT 全列里看不到展开列。
-- **语料 HQL**：demo 仓 `jpa-jar-model-demo` 的
+- **语料 HQL**：demo 仓 `jpa/jpa-jar-model-demo` 的
   `cn.song.jarmodeldemo.service.WmsInventoryDerivedQueryService#findByBoxAndQty`
   （`FROM WmsInventoryDerivedEntity inv WHERE inv.moveTool.boxNo = :boxNo AND inv.qty.baseQty > 0
   AND inv.warehouseId = :warehouseId`）。
@@ -151,7 +152,7 @@ cp /tmp/demo-pin/jpa-jar-base-lib/target/jpa-jar-base-lib-1.0.0.jar \
 
 `jpa-jar-model-lib` 的 pom 把这两个模块声明为 **`provided`** 依赖：父类库不传递进宿主，
 插件侧才能分别挂「实体 jar + 基类 jar」（E4）与「实体 jar + 源码根」（E2），形态不被 workspace 代换掉。
-E2 要用的源码根是 demo 仓 `jpa-jar-src-parent/src/main/java`（`SourceWmsBase` + `SourceQty`）。
+E2 要用的源码根是 demo 仓 `jpa/jpa-jar-src-parent/src/main/java`（`SourceWmsBase` + `SourceQty`）。
 
 ## 别做的事
 

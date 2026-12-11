@@ -58,7 +58,7 @@ docker compose --env-file /root/db-env.env --profile heavy up -d
 | `VASTBASE_PASS` | `VB_PASS` | xc3-vastbase / -b |
 | `OPENGAUSS_PASS` | `OG_PASS` | xc3-opengauss |
 | `OCEANBASE_SYS_PASS` / `OCEANBASE_TENANT_PASS` | `OB_SYS_PASS` / `OB_PASS` | xc3-oceanbase |
-| `ORACLE_PROBE_PASS` | （demo 工作树 `oracle-demo/application.yml`） | xc3-oracle-free |
+| `ORACLE_PROBE_PASS` | （demo 工作树 `runtime/oracle-demo/application.yml`，旧布局去掉 `runtime/` 段） | xc3-oracle-free |
 
 口令的**唯一权威台账**是 `.local/test-databases.md`（gitignored）；`.local/db-env.env` 是它的派生文件。
 

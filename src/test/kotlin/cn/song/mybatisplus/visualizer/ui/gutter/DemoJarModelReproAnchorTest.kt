@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.util.PsiTreeUtil
@@ -20,10 +21,8 @@ import java.io.File
  */
 class DemoJarModelReproAnchorTest : BasePlatformTestCase() {
 
-    private val serviceDir = File(
-        "..",
-        "mybatis-plus-sql-visualizer-demo/jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service",
-    )
+    private val serviceDir =
+        DemoLayout.demoPath("jpa-jar-model-demo", "src/main/java/cn/song/jarmodeldemo/service")
 
     /** 复现用例只该由自定义 DAO HQL 通道认领（HQL 承载 + DAO qualifier）。 */
     private val providers = listOf(CustomDaoHqlGutterLineMarkerProvider())

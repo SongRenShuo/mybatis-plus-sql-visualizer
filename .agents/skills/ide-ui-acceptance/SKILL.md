@@ -94,7 +94,7 @@ GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧
 - **`Ctrl+G` 在这版 IDE 是模态对话框，Enter 未必提交**：输入行号后要再发一次 Enter（或点 OK）；提交成功的判据是**状态栏 `行:列`** 变化 + 面包屑出现目标方法名（截图确认），不是「回车了就算」。
 - **顺序：先点编辑器取焦，再 `Ctrl+G`**。反过来（跳完行再点编辑器）会把光标从目标行挪走，`Alt+Shift+Q` 于是弹「未在光标处找到可预览的 SQL 源」，而**预览面板还停在上一次的旧结果上**——极易被误读成「这次预览产出了旧 SQL」（本轮就这么误判过一轮）。
 - **读预览 SQL 别用 `bc_common.clipboard_get_text()`**：它把 `GlobalLock` 指针直接交给 `ctypes.wstring_at` 且不限长，实测抛 `OSError: access violation`。改用 `record/clipread.read_clip(maxlen=...)`（按 `GlobalSize` 截断）。另外点击读文本前先确认**点的是预览面板正文**：点偏到主编辑器时 `Ctrl+A/C` 拿到的是源码原文——本轮第 6 步就这样把 XML 原文当成了「预览输出」。
-- **同名文件会开错模块**：`Ctrl+Shift+N` 只打文件名，遇到仓内多份同名文件会打开**首个**（不一定是目标模块）。demo 仓 `UserMapper.xml` 就有三份（`mybatis-plus-demo` / `jdk16-demo` / `native-mybatis-demo`），实测开到了 `jdk16-demo` 那份。**要么给唯一文件名（如 `RoleMapper.xml`），要么搜索串带模块段路径**，并在打开后用窗口标题/面包屑核对模块名。
+- **同名文件会开错模块**：`Ctrl+Shift+N` 只打文件名，遇到仓内多份同名文件会打开**首个**（不一定是目标模块）。demo 仓 `UserMapper.xml` 就有三份（`orm/mybatis-plus-demo` / `legacy/jdk16-demo` / `legacy/native-mybatis-demo`；旧布局去掉族段），实测开到了 `jdk16-demo` 那份。**要么给唯一文件名（如 `RoleMapper.xml`），要么搜索串带模块段路径**，并在打开后用窗口标题/面包屑核对模块名。
 
 **预览面板可能停靠在底部而不是浮窗**：`bc_common.preview_rect()` 只认浮窗，本轮面板停靠在编辑器下 60% 全宽区域，
 调它只会得到 `None`（于是被判「预览没出来」）。先用全屏帧确认面板形态；停靠态下按「主窗下半部」几何读取，

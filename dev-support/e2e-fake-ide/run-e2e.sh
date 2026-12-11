@@ -55,7 +55,14 @@ AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/
 # demo 工程与 Maven 不再写死本机路径（T-LocalEnvOverride 2026-10-10）：
 # DEMO_DIR 优先显式传入，其次由 MPSV_DEMO_ROOT 派生（demo 根下的 join 演示子工程）；
 # MVN 优先显式传入，其次 MPSV_MVN，最后 PATH 上的 mvnd / mvn。缺一则报错退出。
-DEMO_DIR="${DEMO_DIR:-${MPSV_DEMO_ROOT:+$MPSV_DEMO_ROOT/mybatis-plus-join-demo}}"
+# T-DemoLayoutSync：join 模块可能物理分层到 orm/，走权威布局表双布局探测。
+_join_rel="mybatis-plus-join-demo"
+if [ -n "${MPSV_DEMO_ROOT:-}" ]; then
+  # shellcheck source=../test-demo/demo-layout.sh
+  . "$REPO_ROOT/dev-support/test-demo/demo-layout.sh"
+  _join_rel="$(demo_layout_rel "$MPSV_DEMO_ROOT" mybatis-plus-join-demo)"
+fi
+DEMO_DIR="${DEMO_DIR:-${MPSV_DEMO_ROOT:+$MPSV_DEMO_ROOT/$_join_rel}}"
 if [ -z "$DEMO_DIR" ]; then
   echo "缺少 DEMO_DIR：请设 MPSV_DEMO_ROOT（见 .local/local.env.example），或直接 DEMO_DIR=<join demo 路径>。" >&2
   exit 3
@@ -73,7 +80,8 @@ PROBE_PORT="${PROBE_PORT:-53999}"
 APP_PORT="${APP_PORT:-8082}"
 LOGLEVEL="${LOGLEVEL:-info}"
 # T-IbatisPanwei：被测应用可换（默认仍是 join-demo + mysql）。换 profile / 探针脚本 / 主类三件一起给，
-# 例如磐维驱动 + GaussDB：DEMO_DIR=<demo>/mybatis-plus-demo DEMO_PROFILE=panwei-gaussdb
+# 例如磐维驱动 + GaussDB：DEMO_DIR=<demo>/orm/mybatis-plus-demo DEMO_PROFILE=panwei-gaussdb
+# （旧布局下该模块没有 orm/ 段，直接 <demo>/mybatis-plus-demo）
 #   APP_MAIN=cn.song.mybatisplusdemo.MybatisPlusDemoApplication E2E_SCRIPT=$HERE/script-panwei-gaussdb.txt
 DEMO_PROFILE="${DEMO_PROFILE:-mysql}"
 APP_MAIN="${APP_MAIN:-cn.song.mpjdemo.MybatisPlusJoinDemoApplication}"

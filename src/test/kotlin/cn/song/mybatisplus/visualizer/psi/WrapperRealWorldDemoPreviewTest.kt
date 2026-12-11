@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.psi.jpa.allowSandboxPluginRoot
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
@@ -109,7 +110,7 @@ class WrapperRealWorldDemoPreviewTest : HeavyPlatformTestCase() {
     )
 
     private val demoModule: File
-        get() = File(demoProjectRoot, "custom-wrapper-demo")
+        get() = DemoLayout.resolveIn(demoProjectRoot, "custom-wrapper-demo")
 
     override fun setUp() {
         super.setUp()

@@ -958,7 +958,22 @@ jobs:
         timeout-minutes: 45
         run: |
           $demo = Join-Path (Split-Path -Parent $PWD) 'mybatis-plus-sql-visualizer-demo'
-          $joinDemo = Join-Path $demo 'mybatis-plus-join-demo'
+          # T-DemoLayoutSync：读权威 TSV，双布局探测 join 模块的相对路径。
+          # <demo>/<family>/<module> 存在 ⇒ 新布局加族前缀；否则保持旧布局（CI 钉版）。
+          $demoLayout = @{}
+          foreach ($line in (Get-Content -LiteralPath 'dev-support/test-demo/demo-layout.tsv' -Encoding UTF8)) {
+            if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) { continue }
+            $cols = $line -split "`t"
+            if ($cols.Count -lt 2) { continue }
+            $demoLayout[$cols[0].Trim()] = $cols[1].Trim()
+          }
+          $joinModule = 'mybatis-plus-join-demo'
+          $joinRel = $joinModule
+          $joinFamily = $demoLayout[$joinModule]
+          if ($joinFamily -and (Test-Path -LiteralPath (Join-Path $demo (Join-Path $joinFamily $joinModule)))) {
+            $joinRel = Join-Path $joinFamily $joinModule
+          }
+          $joinDemo = Join-Path $demo $joinRel
           # 2026-11-12：改指 runner 本地实例（与 demo application.yml 的默认值同源，只是把
           # localhost 写成 127.0.0.1 免得 IPv6 反解差异）。URL 含 `&`，走文件注入而不是 -P 参数。
           $dbUrl = 'jdbc:mysql://127.0.0.1:3306/mpj_demo?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&sessionVariables=sql_mode=ANSI_QUOTES'
