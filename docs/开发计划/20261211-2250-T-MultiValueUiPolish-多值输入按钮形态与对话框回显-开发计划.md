@@ -1,0 +1,204 @@
+# T-MultiValueUiPolish —— 多值输入按钮形态优化与对话框回显
+
+- **编号声明**：本册新占 **D333（FR-0053）**。`grep -rl "D333" docs src buildSrc` 实测 0 命中（仅本册自述）；当前最高为 D332（FR-0052，同日已合 master `f954d34cb`）。FR 编号当前最高 FR-0052 ⇒ 本册取 **FR-0053**。
+- **基线**：`master f954d34cb`（FR-0051/FR-0052 合流后）。本文档行号以此为准。
+- **来源消息**：2026-12-11 22:43（UTC+8；原始 sent-at `2026-12-11T14:43:49.901Z`, UTC）——
+  > 「我看到关于 in 的问题，sql 预览窗口目前是输入框右边一个按钮按钮里是三个点，这个 ui 应该进行优化并且弹框里应该进行回显当前填写的内容，现在分析需求生成开发计划文件」
+- **状态**：**已立项，待拍板**（§七 有 5 个待定项；**未改 `src/`**）。
+
+---
+
+## 一、需求拆解（用户原话 → 可验收的三条）
+
+| # | 诉求（原话） | 拆成可验收的判据 |
+|---|---|---|
+| R1 | 「输入框右边一个按钮，按钮里是三个点，这个 ui 应该进行优化」 | 值框旁不再是一个带边框、占位与值框相当的**独立按钮**；控件形态与 IDE 内既有「框内小图标」一致；值框因此拿回被吃掉的宽度 |
+| R2 | 「弹框里应该进行回显当前填写的内容」 | 打开对话框时，文本域内容是**当前值框里正在生效的那段文本**；值框为空时才回落剪贴板 |
+| R3 | 「现在分析需求生成开发计划文件」 | 本册（含方案对比、待拍板项、实施拆分、验收判据）；**不动代码**，等拍板 |
+
+R1 / R2 都只动 UI 层与对话框初值，**不碰** `MultiValueInput` 的解析语义（D332-D1..D6 已定，改它等于推翻上一单）。
+
+---
+
+## 二、现状（读数，非推测）
+
+### 2.1 控件形态
+
+`SqlPreviewPanelParamPanel.kt:1713` 的 `newMultiValuePasteButton()`：
+
+```kotlin
+JButton(MpSqlVisualizerBundle.message("panel.multiValue.paste.button"))  // 文案 = 「…」
+    .apply {
+        toolTipText = ...tooltip
+        isFocusable = false
+        margin = Insets(2, 4, 2, 4)   // 默认左右各 14px 会把条件行撑宽，已压到 4px
+    }
+```
+
+即：**一个真实的 JButton**，文案是单个省略号字符，带完整按钮边框与内边距。真机形态见 `.local/acceptance/fr5152/b2-01-preview.png`：条件行 `☑ username IN (?) [值框] [ … ]`，值框被压到只剩约一行文字宽，右侧按钮边框醒目、与值框视觉重量不对称。
+
+### 2.2 五个挂载点（漏挂一枚 = 那个框不能多值输入）
+
+| # | 行号 | 位置 | 值框构造点 |
+|---|---|---|---|
+| 1 | `1271` | 普通参数行（wrapper `inList` / XML `#{}`） | `buildParamRow` 内 `JBTextField(16)` |
+| 2 | `1535` | wrapper 条件值框 | 条件行内 `JBTextField` |
+| 3 | `1760` | XML `<foreach>` 值框 | `JBTextField` |
+| 4 | `1878` | iBatis `iterate` 值框 | `JBTextField` |
+| 5 | `1913` | iBatis 占位符值框 | `JBTextField` |
+
+### 2.3 宽度预算现状
+
+- `1235` / `1285` 两处注释写明：**按钮宽度与它那一个 hgap 不进标签预算**（当初为了不让 800px 用例当场红）。
+- 于是按钮的宽度只能从**值框**里出：`SqlPreviewPanelConditionRowWidthTest` 的 800px 分栏用例实测标签 299px / 预算 303px（只差 4px），值框被压到极限。
+- 结论：按钮改成**不占宽**的形态，等于同时修 R1 与「值框过窄」这个既有问题——这是本单唯一一处可以给出**量化收益**的地方。
+
+### 2.4 对话框初值现状（R2 的病灶）
+
+`MultiValuePasteDialog.kt:118` 全文 118 行；初值来自 `clipboardSeed()`：
+
+```kotlin
+MultiValuePasteDialog(project, MultiValuePasteDialog.clipboardSeed())
+```
+
+即**永远取系统剪贴板**，与值框里当前内容无关。真机证据 `.local/acceptance/fr5152/b2-02-dialog.png`：值框里是 `"a4","b4"`，对话框里却是剪贴板里的另一段文本——用户看到的是「打开对话框，我填的东西没了」，这正是 R2 报的问题。
+
+用例 `MultiValuePasteDialogTest.testInitialTextComesFromSystemClipboard`（第 23 行）**把这个口径写死了**，改回显必须同步改写该用例。
+
+### 2.5 测试耦合面（改形态会红在哪）
+
+| 测试 | 耦合点 | 改形态后的处置 |
+|---|---|---|
+| `SqlPreviewPanelMultiValueInputTest`（14 例） | `multiValueButtons()`（L200-205）遍历组件树取 `JButton` + `PROP_MULTI_VALUE_BUTTON`；L352/361/368/374 四处 `single()` / `map` 断言 | 枚举口径要改（见 §五 T4） |
+| `MultiValuePasteDialogTest` | `testInitialTextComesFromSystemClipboard` | 改写成「回显值框内容 / 空框回落剪贴板」两例 |
+| `MultiValueInputGuardTest` | 只测解析，不碰 UI | 不动 |
+| `SqlPreviewPanelConditionRowWidthTest` | 800px 标签预算读数 | 形态变了要复测（预期值框变宽、标签不变） |
+
+---
+
+## 三、平台能力核实（javap 实测 IU-243，不是查文档）
+
+在 `ideaIU-2024.3.7.1-win/lib/app-client.jar` 上直接 `javap`：
+
+```
+public class com.intellij.ui.components.fields.ExtendableTextField
+        extends com.intellij.ui.components.JBTextField
+        implements com.intellij.ui.components.fields.ExtendableTextComponent
+```
+
+- **继承自 `JBTextField`** ⇒ 现有所有把值框当 `JBTextField` 用的代码（`PROP_MULTI_VALUE_APPLY`、`text` 监听、`emptyText`、`paramFields` 集合）**无需改签名**，只需把 5 个构造点换成 `ExtendableTextField`。
+- 可用 API：`addExtension(Extension)` / `setExtensions(...)` / `getExtensions()`；
+  `Extension.create(Icon, Icon, String tooltip, Runnable action)`（含 hover 图标形态）、`getActionOnClick()`、`getTooltip()`、`getIconGap()`、`getButtonSize()`。
+- 图标常量实测存在：`AllIcons.Actions.MenuPaste`、`AllIcons.Actions.More`、`AllIcons.Actions.MoreHorizontal`、`AllIcons.General.InlineAdd`。
+
+---
+
+## 四、方案对比（R1）
+
+| 方案 | 形态 | 省宽 | 原生度 | 风险 | 判 |
+|---|---|---|---|---|---|
+| **A 值框内嵌扩展图标** | `ExtendableTextField` + `Extension`（图标贴在框内右缘，同「清空 X」「搜索框内图标」） | **≈ 整个按钮宽度**（按钮消失，值框吃回） | 高（平台标准组件 + 标准扩展点） | 图标命中区仅 16px（真机可点性待验）；`ExtendableTextField` 会接管边框绘制，外观需与其它 `JBTextField` 对齐 | **推荐** |
+| B 独立图标按钮 | `JButton(AllIcons.Actions.MenuPaste)` + 去边框 + rollover 高亮 | 约一半（≈24px 仍占宽） | 中（无边框按钮不是平台唯一惯例，hover 要自己拼） | 自绘 hover 有 L117「同源实现两份」的味 | 退路 |
+| C `TextFieldWithBrowseButton` | 平台「框 + …浏览按钮」组合 | 不省（按钮约 30px） | 高 | 语义是「浏览/选择」，用于「编辑多值」属借用；内部自管 `BorderLayout`，嵌进现有 `FlowLayout` 行要验 | 不取 |
+
+**推荐 A**：它同时是唯一能给出量化收益的方案（值框宽度 +≈按钮宽度），且完全走平台扩展点、不新增自绘代码。
+
+---
+
+## 五、方案设计（R2 + A 的落位）
+
+### 5.1 对话框初值：回显优先、剪贴板兜底（D333-D1）
+
+```
+seed = if (field.text.isNotBlank()) field.text else clipboardSeed()
+```
+
+- **原样回显**（不做任何拆行/改引号）：用户看到的就是现在生效的那段，零语义漂移；确定后 `normalize` 往返幂等（`normalize` 对已规范化文本是不动点）。
+- **空框回落剪贴板**：保留 D332 时代的 DBX 工作流（复制一列 → 点按钮 → 直接确定）。
+- 备选 **D2 拆行回显**（`parse` 后一行一个值）：更好逐行编辑，但 `parse` 会剥引号/去空白，`O'Reilly`、`'abc'` 这类形态往返**不幂等**，必须先加往返守卫测试才能上。**不建议本轮做**。
+
+### 5.2 光标位置（D333-D3）
+
+打开时**光标置末尾、不选中**。理由：回显的意义是「在现有内容上续写/微调」，全选会让「随手一敲」清空全部值——误伤代价远大于「整体替换」的便利（整体替换仍有 `Ctrl+A`）。
+
+### 5.3 「已识别 N 项」读数（D333-D4，可选）
+
+对话框底部加一行灰字：`已识别 3 项 → 将写回 3 个值`，由 `MultiValueInput.parse(text).size` 实时刷新。
+顺带补上一单的遗留：`parse` 上限 `RuntimeSlotValues.MAX_LOOP_ITEMS`（200），超限时这行改说「仅取前 200 项」（面板层仍无 ℹ 通道，但对话框里能说清）。
+
+### 5.4 「打开→确定」不改内容时早退（D333-D5，必须拍板）
+
+回显上线后，「打开对话框 → 直接点确定」变成**高频路径**。当前 `applyMultiValuePasteText` 在文本未变时仍会跑 `PROP_MULTI_VALUE_APPLY`（`SqlPreviewPanelParamPanel.kt:1686-1693`），等于重跑一次变更链（可能重建参数区、丢焦点/滚动位置）。
+
+- 建议：`if (field.text == normalized) return`（早退）。
+- 但那条分支当初的注释理由是「文本没变时 setText 不产生文档事件，权威态才不会与框内文本脱节」——**本轮 grep 未找到任何用例覆盖它**，需在 T2 里确认它到底防的是什么；若确有必要（例如召回回写路径），则改成「显式点击确定才跑、文本未变不跑」的区分语义。
+
+---
+
+## 六、改动清单（预估）
+
+| 文件 | 改动 | 规模 |
+|---|---|---|
+| `ui/SqlPreviewPanelParamPanel.kt` | `newMultiValuePasteButton()` → `installMultiValueExtension(field)`；5 个构造点换 `ExtendableTextField`；5 个挂载点改调用；`applyMultiValuePasteText` 早退 | 中 |
+| `ui/MultiValuePasteDialog.kt` | 构造参数改 `initialText` 由调用方算；光标置末尾；可选「N 项」行 | 小 |
+| `resources/messages/MpSqlVisualizerBundle*.properties` | tooltip 文案改「编辑多个值…」（回显后不再是纯粘贴）；可选 hint 微调 | 4 键 ×2 语言 |
+| 测试 3 个文件 | 枚举口径 + 回显两例 + 早退一例 + 宽度复测 | 中 |
+
+---
+
+## 七、待拍板（5 项）
+
+| # | 问题 | 选项 | 我的建议 |
+|---|---|---|---|
+| 1 | R1 形态 | A 内嵌图标 / B 图标按钮 / C 浏览按钮 | **A**（唯一省宽且全走平台扩展点）；B 作 A 真机不可点的退路 |
+| 2 | R2 回显口径 | D1 原样回显 / D2 拆行回显 | **D1**（零语义漂移）；D2 需先加往返守卫，另立 |
+| 3 | 是否加「已识别 N 项」 | 加 / 不加 | **加**（顺带补 200 项截断的可见性） |
+| 4 | 文案 | 保留「粘贴多个值」/ 改「编辑多个值」 | **改**（回显后它的语义已是「编辑」，`粘贴` 只覆盖空框场景） |
+| 5 | 图标 | `MenuPaste`（粘贴图）/ `MoreHorizontal`（…） | **`MenuPaste`**（语义直给）；空框态若想强调「粘贴」也可同图 |
+
+---
+
+## 八、实施拆分
+
+| 任务 | 内容 | 验收判据 | 门禁 |
+|---|---|---|---|
+| **T1 形态探针（先做，真机）** | 沙盒里给一个 `ExtendableTextField` 挂 `Extension`，robot 点图标 + 读组件树 | ① 点击能开对话框；② 值框宽度前后读数（预期 +≥40px）；③ 截图对照边框外观 | 只读，不改生产代码 |
+| **T2 生产改造** | 5 个值框换 `ExtendableTextField` + 装扩展；删 `newMultiValuePasteButton()` 与 `multiValuePasteButton()`；`applyMultiValuePasteText` 早退（按 §5.4 结论） | 编译通过；`PROP_MULTI_VALUE_BUTTON` 的替代锚点可枚举（见 T4） | `./gradlew compileKotlin compileTestKotlin` |
+| **T3 对话框回显** | 初值 = 值框文本（空则剪贴板）；光标末尾；可选「N 项」行 | 打开对话框即看到值框内容；空框仍是剪贴板 | 定向用例 |
+| **T4 测试改造** | ① `multiValueButtons()` 改枚举 `ExtendableTextField.extensions`（或保留 client property 挂在字段上）；② `testInitialTextComesFromSystemClipboard` → `testInitialTextEchoesFieldContent` + `testEmptyFieldFallsBackToClipboard`；③ 新增早退用例；④ 宽度用例复测 | 14 例（改造后条数只增不减）全绿 | 新增 `*Guard*` 类须**同提交**登记 `GUARD_CLASSES`（L172） |
+| **T5 文案与账** | bundle 4 键 ×2 语言；CHANGELOG `[Unreleased]` 一条（≤120 字）；本册回填读数；索引行状态更新 | `check-changelog-entry-length.py --strict` 超限 0；`BundleParityGuardTest` 绿 | 同左 |
+
+**合流前最小门禁**（按 2026-12-11 拍板口径）：默认只跑 `GuardSelfTestCoverageMetaGuardTest`；本单**新增/改写了测试类** ⇒ 加跑 `testFast`（约 5m30s）。定向面：`SqlPreviewPanelMultiValueInputTest` + `MultiValuePasteDialogTest` + `MultiValueInputGuardTest` + `SqlPreviewPanelConditionRowWidthTest`。
+
+---
+
+## 九、验收判据（可量化）
+
+1. **形态**：组件树里 `JButton` 形态的「…」按钮计数 = **0**；5 个值框各挂 1 个 extension（读数写进册）。
+2. **宽度**：800px 分栏下值框宽度 ≥ 改造前 + 40px（同一夹具、同一视口，前后读数并列）；标签预算 303px 不变。
+3. **回显**：5 个值框分别填 `1,2,3` / `"a4","b4"` / `O'Reilly` 后打开对话框，文本域内容**逐字等于**值框内容；清空值框后打开，内容 = 剪贴板。
+4. **早退**：值框 `1,2,3` 打开对话框直接确定 → 面板不重建（焦点/滚动位置不变），SQL 输出不变。
+5. **不退化**：D332 真机 B1–B4 四组复跑全通过（foreach 三行、双引号、单引号、单值不改写）。
+6. **门禁**：CHANGELOG 长度超限 0；bundle 中英 key 集合全等；`testFast` 全绿。
+
+---
+
+## 十、不做 / 另立
+
+| 项 | 原因 |
+|---|---|
+| 改 `MultiValueInput` 解析语义（分隔符、剥壳、JSON 数组） | D332-D1..D6 已定，改它等于推翻上一单 |
+| 换成多行控件（`JBTextArea` 直接嵌在参数行里） | 用户要的是「按钮形态 + 回显」，不是换控件；且行高会破坏 800px 布局预算 |
+| 反向「复制为 IN 列表」 | D332-D6 已明确另立 |
+| 面板层 ℹ 通道（截断可见性） | 本单只在对话框里给「N 项 / 仅取前 200」；面板层仍缺，留原单 §13.6 |
+
+---
+
+## 十一、风险
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| extension 图标 16px 命中区在真机上点不中 | R1 方案 A 不可行 | **T1 先验**；不通即退方案 B（图标按钮），两者共用同一套落位与测试改造 |
+| `ExtendableTextField` 边框绘制与其它 `JBTextField` 不一致 | 面板视觉割裂 | T1 截图对照；必要时 `border` 显式对齐 |
+| 早退改动动到既有防御分支 | 权威态与框内文本脱节 | 先确认该分支的真实用例（§5.4）；无覆盖则早退 + 新增用例锁行为 |
+| 回显后用户「打开→确定」频率上升 | 若早退未做，会频繁重跑变更链 | D5 拍板 + 第 4 条验收 |
