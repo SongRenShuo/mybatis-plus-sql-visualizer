@@ -2387,3 +2387,22 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① `git add <mine> && git commit -m …`（索引共享，别人的暂存跟着走）；② `git add -A` / `git add .` / `git commit -a`；③ 把「我 add 的是自己的文件」当成「提交里只有自己的文件」。
 
 **Seen 1×（2026-12-11）**——与 **L169**（空目录不是沙盒）同族：都在说「你以为边界在 A，实际共享面比你想的大」。
+### L172 文件名里的 `Guard` 是**约束**不是修饰——新增守卫类必须同提交登记 `GUARD_CLASSES`；合流前最小门禁只付「单类」的钱
+
+**执行者**：`convention/GuardSelfTestCoverageMetaGuardTest`（`磁盘守卫类必须全部登记_防新守卫类整体脱离扫描面` / `命名兜底面命中的判定形状函数必须全部登记` / `已登记守卫类里的Boolean判定函数必须逐条登记` 三条判据）+ 本次修复 `b9d7c61cc`。
+
+**规则**：本仓把「文件名含 `Guard`（或以 `SourceScanTest` 结尾）」当作**必须登记**的信号——这个命名一落下，该类就自动进入元守卫的扫描面，未登记即红。所以：
+1. 新增 `*GuardTest` 时，`GUARD_CLASSES` 的登记必须与测试文件**同一个提交**；登记不是"补个名字"——类里有 Boolean 返回的形态谓词、或返回违规点/站点集合的判定内核，必须逐条进 `decisionFns`（判据 7）；纯断言类（判定内联在 `@Test`）才允许 `decisionFns = emptyList()` + `note` 写依据与灵敏度读数。
+2. 合流前的最小门禁**默认只跑这个元守卫单类**，不跑全量 `testFast`。实测成本：本地 `./gradlew testFast` **5m25s（326s）**；CI 单分片 `fast (1)` **7m26s** / `fast (2)` **6m36s**；而单跑元守卫类**含编译约 34s**（纯测试十几秒）。每次 push 本来就会触发完整 CI，本地付 5.5 分钟换不来新信息。
+3. 升级条件：本次改动**新增/改名了测试类**时（尤其命中 `Guard` / `SourceScanTest` 命名），才把 `testFast` 加上；纯生产代码改动跑定向测试 + 编译即可。
+
+**证据**（2026-12-11，线程 `mxibexb06lravss6voq`）：
+- 合流 `0ddaf3600`（T-PreviewParseOnce）时我只跑了定向测试（守卫 13 例 + psi 解析器 18 例）与 `compileKotlin/compileTestKotlin`，漏了元守卫。
+- CI run `48704008507`（master@0ddaf3600）：`fast (1)` 红，`GuardSelfTestCoverageMetaGuardTest.kt:400` —— `磁盘上存在未登记的守卫类（整体脱离自证覆盖率扫描面）：[xml/XmlPreviewParseOnceGuardTest.kt]`；同轮 `test (1)~(5)` 全绿，说明**只有 fast 桶这一层在拦这类问题**。
+- 修复 `b9d7c61cc`（只加登记项 + 依据，15 行）：本地复跑元守卫 **8/0/0**；CI run `48706055232` 全绿（`fast (1)(2)` + `test (1)~(5)`）。
+- 命名边界读数：同日新增的 `xml/XmlPreviewParseCostProbeTest`（名字里没有 `Guard`、也不以 `SourceScanTest` 结尾）**没有被点名**——触发面只认这两个命名形状。
+
+**正例**：加守卫类与 `GuardEntry` 同一个提交；提交前跑 `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.GuardSelfTestCoverageMetaGuardTest"`（~34s）；`GuardEntry` 的 note 里写清「判定面是什么 / 为什么留空 / 反向验证哪一顿会红」。
+**反例**：① 只跑定向测试 + 编译就合流（本条的成因）；② 把 `testFast` 当每次合流的必备门禁（5.5 分钟 × 每次，且与 CI 重复）；③ 登记时无脑 `emptyList()`，却没先确认类里真的有 Boolean 形态谓词（判据 7 会再红一次）；④ 看到 CI 红的是 `fast` 而不是 `test`，就以为与自己的改动无关。
+
+**Seen 1×（2026-12-11）**——与 **L171**（共享工作区的暂存面比你以为的大）同族：都是「你以为边界在 A，实际约束面比你想的宽」；也与 **L153**（判据是「真的跑了」而不是「跑了」）同族。
