@@ -11,13 +11,14 @@ import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import cn.song.mybatisplus.visualizer.log.SourcePathResolver
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PsiTestUtil
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.io.File
 
-class ModuleIdentityResolverTest : HeavyPlatformTestCase() {
+class ModuleIdentityResolverTest : SandboxHeavyPlatformTestCase() {
 
     override fun setUp() {
         super.setUp()

@@ -13,6 +13,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlTag
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.IndexingTestUtil
 import com.intellij.testFramework.PsiTestUtil
@@ -33,7 +34,7 @@ import java.nio.file.Files
  *    （这正是首版 `cb4ec1ed3` 的真机形态：多候选 ⇒ 弃权 ⇒ 引号修复从不生效）；
  *  - 模块传 null（接线断掉）⇒ 同一条变红（对照组 [testWithoutModuleContextAbstains] 给出红的原因）。
  */
-class IbatisModuleNarrowingHeavyTest : HeavyPlatformTestCase() {
+class IbatisModuleNarrowingHeavyTest : SandboxHeavyPlatformTestCase() {
 
     private val roots = mutableMapOf<Module, VirtualFile>()
     private val temporaryDirs = mutableListOf<File>()

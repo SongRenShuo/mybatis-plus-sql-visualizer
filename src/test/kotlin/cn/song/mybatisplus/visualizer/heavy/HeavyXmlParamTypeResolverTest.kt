@@ -15,6 +15,7 @@ import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +30,7 @@ import org.junit.Assert.assertTrue
  * 跨文件类型引用 resolve() 恒 null——mapper 接口（namespace → findClass）必须在 Heavy
  * 沙盒（磁盘文件 + 真实索引）解析，与 HeavySqlCompletionContextResolverTest 同款。
  */
-class HeavyXmlParamTypeResolverTest : HeavyPlatformTestCase() {
+class HeavyXmlParamTypeResolverTest : SandboxHeavyPlatformTestCase() {
 
     /** 在项目 src 根下创建源文件（磁盘 + 索引），返回 PsiFile（Heavy 测试同款）。 */
     private fun addSourceFile(name: String, content: String): PsiFile {
