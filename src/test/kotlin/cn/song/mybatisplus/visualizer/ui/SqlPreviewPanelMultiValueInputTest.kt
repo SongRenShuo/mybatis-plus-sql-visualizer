@@ -22,11 +22,12 @@ import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextField
+import com.intellij.ui.components.fields.ExtendableTextField
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 
 /**
@@ -42,9 +43,10 @@ import org.junit.Assert.assertTrue
  *
  * ## 现在的通道
  *
- * 用户点「粘贴多值…」→ [MultiValuePasteDialog] 多行文本域 → 确定 → [applyMultiValuePasteText]
- * （规范化 + 显式触发该框的变更链）。面板级用例直接调这个 internal 函数，不真弹窗（headless 下
- * 点不了确定）；对话框自身（初值取剪贴板 / 确定可用性）由 `MultiValuePasteDialogTest` 钉。
+ * 用户点值框里的多值图标 → [MultiValuePasteDialog] 多行文本域（回显框内当前值）→ 确定 →
+ * [applyMultiValuePasteText]。面板级用例直接调这个 internal 函数，不真弹窗（headless 下点不了
+ * 确定）；对话框自身（初值 = 传入文本 / 确定可用性 / 「已识别 N 项」读数）由
+ * `MultiValuePasteDialogTest` 钉。
  *
  * 断言落在**字段文本 + 预览产物**上（`a,b,c` / `IN ('a', 'b', 'c')` / foreach 展开项数 / iterate
  * 参数名），而不是「解析函数返回了什么」——纯逻辑口径由 `sql/MultiValueInputGuardTest` 钉。
@@ -187,9 +189,9 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     }
 
     /**
-     * 走「粘贴多值…」对话框的**确定路径**（不弹窗）：规范化后写回原单行框 + 显式触发该框变更链。
+     * 走多值对话框的**确定路径**（不弹窗）：规范化后写回原单行框（文本变了才写，见 D333-D5 早退）。
      *
-     * 这就是用户点按钮 → 在多行框里确认 → 点确定的全部效果，只是把「弹窗 + 点确定」换成直接调用。
+     * 这就是用户点值框里的图标 → 在多行框里确认 → 点确定的全部效果，只是把「弹窗 + 点确定」换成直接调用。
      */
     private fun applyDialogText(field: JBTextField, text: String) = applyMultiValuePasteText(field, text)
 
@@ -197,11 +199,50 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     private fun sqlText(p: SqlPreviewPanel): String =
         p.editorForTest()!!.document.text.replace(Regex("\\s+"), " ").replace(", ", ",").trim()
 
-    /** 组件树里挂了 [PROP_MULTI_VALUE_BUTTON] 的按钮（= 全部「粘贴多值…」按钮）。 */
-    private fun multiValueButtons(p: SqlPreviewPanel): List<JButton> {
+    /**
+     * 组件树里的全部值框（D333 形态 A：多值入口是值框**内嵌的扩展图标**，不再是旁挂按钮）。
+     *
+     * 枚举口径从「`JButton` + client property」改成「[ExtendableTextField] + 它自己的 `extensions`」：
+     * 形态变了，锚点必须跟着变，否则用例会在按钮删掉之后仍然「找不到按钮 = 0 枚」地假绿。
+     */
+    private fun valueFields(p: SqlPreviewPanel): List<ExtendableTextField> {
+        val out = mutableListOf<ExtendableTextField>()
+        fun walk(c: Component) {
+            if (c is ExtendableTextField) out += c
+            if (c is Container) c.components.forEach { walk(it) }
+        }
+        walk(p)
+        return out
+    }
+
+    /** 挂了多值扩展的值框（= 全部多值输入入口）。 */
+    private fun multiValueFields(p: SqlPreviewPanel): List<ExtendableTextField> =
+        valueFields(p).filter { it.extensions.isNotEmpty() }
+
+    /** 值框必须是 [ExtendableTextField]（内嵌扩展图标的载体），否则返回 null 让断言给出可读理由。 */
+    private fun extendable(field: JBTextField?, what: String): ExtendableTextField? {
+        assertTrue(
+            "$what 必须是 ExtendableTextField（D333 形态 A：多值入口是框内扩展图标）",
+            field is ExtendableTextField,
+        )
+        return field as? ExtendableTextField
+    }
+
+    /** 值框上必须恰好 1 个扩展：tooltip 非空（说明它是干什么的）、点击动作非 null（真能开对话框）。 */
+    private fun assertOneMultiValueExtension(field: ExtendableTextField?, what: String) {
+        assertNotNull("$what 不存在", field)
+        val extensions = field!!.extensions
+        assertEquals("$what 应恰好挂 1 个扩展图标", 1, extensions.size)
+        val extension = extensions.single()
+        assertTrue("$what 的扩展应有说明文案（tooltip）", !extension.tooltip.isNullOrBlank())
+        assertNotNull("$what 的扩展点击必须接上动作", extension.actionOnClick)
+    }
+
+    /** 组件树里文案为 `…` 的按钮（旧形态的「粘贴多值…」按钮，D333 之后计数必须为 0）。 */
+    private fun ellipsisButtons(p: SqlPreviewPanel): List<JButton> {
         val out = mutableListOf<JButton>()
         fun walk(c: Component) {
-            if (c is JButton && c.getClientProperty(PROP_MULTI_VALUE_BUTTON) != null) out += c
+            if (c is JButton && c.text == "…") out += c
             if (c is Container) c.components.forEach { walk(it) }
         }
         walk(p)
@@ -329,53 +370,129 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     }
 
     // ------------------------------------------------------------------
-    // 按钮落点：每个列表值框旁都要有「粘贴多值…」
+    // 早退：打开 → 直接确定不重跑变更链（D333-D5）
     // ------------------------------------------------------------------
 
     /**
-     * FR-0052（改方案）：**每个列表值框**旁都要挂「粘贴多值…」按钮——按钮是这条能力唯一的入口
-     * （粘贴拦截已删），漏挂一个就等于那个框不能多值输入。
+     * D333-D5：回显上线后「打开对话框 → 直接点确定」是高频路径，文本没变**不得**重跑变更链
+     * （重跑只是重渲染一次，可能丢焦点/滚动位置）。
+     *
+     * 取证方式：把 [PROP_MULTI_VALUE_APPLY] 换成一枚计数器——它是「该框变更链」唯一的显式入口，
+     * 早退路径下调用次数必须为 0；而文本真变了的那条路走文档监听器（不经过它），故同一枚计数器
+     * 还能当判别力对照（③ 里框内文本与 SQL 都变了，计数仍为 0）。
+     */
+    fun testUnchangedTextSkipsApplyChainButChangedTextStillWritesThrough() {
+        val p = openInListPanel()
+        val field = p.paramFieldForTest(0)!!
+        field.text = "a,b,c"
+        var applyCalls = 0
+        field.putClientProperty(PROP_MULTI_VALUE_APPLY, MultiValueApplyAction { applyCalls++ })
+
+        // ① 打开 → 直接确定：对话框回显的就是 a,b,c，规范化结果与框内文本逐字相同 ⇒ 早退
+        applyDialogText(field, "a,b,c")
+        assertEquals("文本未变不得重跑变更链（D333-D5 早退）", 0, applyCalls)
+        assertEquals("框内文本保持不变", "a,b,c", field.text)
+
+        // ② 换行形态但语义相同：normalize 后仍与框内文本逐字相同 ⇒ 同样早退
+        applyDialogText(field, "a\nb\nc")
+        assertEquals("规范化后与框内文本相同，同样早退", 0, applyCalls)
+        assertEquals("a,b,c", field.text)
+
+        // ③ 判别力：文本真变了就必须写回并重渲染（走文档监听器，不经 apply action）
+        applyDialogText(field, "x,y")
+        assertEquals("文本变了不走 apply action（那是文本未变时的显式通道）", 0, applyCalls)
+        assertEquals("新值写回框内", "x,y", field.text)
+        assertTrue("重渲染已生效：${sqlText(p)}", sqlText(p).contains("IN ('x','y')"))
+    }
+
+    // ------------------------------------------------------------------
+    // 入口落点：每个列表值框内嵌 1 个多值扩展图标
+    // ------------------------------------------------------------------
+
+    /**
+     * D333 形态 A：**每个列表值框**内嵌 1 个多值扩展图标——图标是这条能力唯一的入口（粘贴拦截已删），
+     * 漏挂一个就等于那个框不能多值输入。
      *
      * 落点枚举（= 旧 `installMultiValuePaste()` 的三个调用点 + 同类条件值框 / iBatis 占位符值框）：
      * 普通参数值框、wrapper 条件值框、XML foreach 值框、iBatis iterate 值框、iBatis 占位符值框。
-     * 只读的 foreach 行（元素是调用点还原出来的对象）**不该**有按钮——没有可写对象。
+     * 只读的 foreach 行（元素是调用点还原出来的对象）**不该**有图标——没有可写对象。
      */
-    fun testEveryListValueBoxCarriesMultiValuePasteButton() {
+    fun testEveryListValueBoxCarriesOneMultiValueExtension() {
         // ① 普通参数值框（wrapper `inList` / XML `#{}`）
         val inList = openInListPanel()
-        val paramField = inList.paramFieldForTest(0)!!
-        val paramButtons = multiValueButtons(inList)
-        assertEquals("普通参数值框应挂 1 枚「粘贴多值…」", 1, paramButtons.size)
-        assertSame(
-            "按钮必须指向它服务的那个值框",
-            paramField,
-            paramButtons.single().getClientProperty(PROP_MULTI_VALUE_BUTTON),
-        )
-        assertTrue("按钮应有说明文案", !paramButtons.single().toolTipText.isNullOrBlank())
+        assertOneMultiValueExtension(extendable(inList.paramFieldForTest(0), "普通参数值框"), "普通参数值框")
+        assertEquals("面板里只有这 1 个多值入口", 1, multiValueFields(inList).size)
 
         // ② wrapper 条件值框
         val wrapper = openWrapperConditionPanel()
-        val condField = wrapper.conditionValueFieldForTest(0)!!
-        val condButtons = multiValueButtons(wrapper)
-        assertEquals("条件值框应挂 1 枚「粘贴多值…」", 1, condButtons.size)
-        assertSame(condField, condButtons.single().getClientProperty(PROP_MULTI_VALUE_BUTTON))
+        assertOneMultiValueExtension(
+            extendable(wrapper.conditionValueFieldForTest(0), "条件值框"),
+            "条件值框",
+        )
 
         // ③ XML foreach 值框
         val foreach = openForEachPanel()
-        val forEachField = foreach.paramFieldForTest(0)!!
-        val forEachButtons = multiValueButtons(foreach)
-        assertEquals("foreach 值框应挂 1 枚「粘贴多值…」", 1, forEachButtons.size)
-        assertSame(forEachField, forEachButtons.single().getClientProperty(PROP_MULTI_VALUE_BUTTON))
+        assertOneMultiValueExtension(extendable(foreach.paramFieldForTest(0), "foreach 值框"), "foreach 值框")
 
-        // ④ iBatis iterate 值框 + ⑤ iBatis 占位符值框（同一面板两个框各一枚）
+        // ④ iBatis iterate 值框 + ⑤ iBatis 占位符值框（同一面板两个框各 1 个）
         val ibatis = openIbatisPanel()
-        val ibatisButtons = multiValueButtons(ibatis)
-        assertEquals("iBatis 面板应挂 2 枚「粘贴多值…」（iterate + 占位符行）", 2, ibatisButtons.size)
-        val served = ibatisButtons.mapNotNull { it.getClientProperty(PROP_MULTI_VALUE_BUTTON) }
-        assertEquals("两枚按钮各自指向不同的值框", served.size, served.distinct().size)
+        val ibatisFields = multiValueFields(ibatis)
+        assertEquals("iBatis 面板应有 2 个多值入口（iterate + 占位符行）", 2, ibatisFields.size)
+        ibatisFields.forEach { assertOneMultiValueExtension(it, "iBatis 值框") }
         assertTrue(
-            "iterate 值框必须被某枚按钮服务",
-            served.any { it === ibatis.paramFieldForTest(0) },
+            "iterate 值框必须被挂上入口",
+            ibatisFields.any { it === ibatis.paramFieldForTest(0) },
         )
+    }
+
+    /** D333 形态 A 的形态判据：值框旁**不再有**独立按钮（文案 `…` 的 JButton 计数 = 0）。 */
+    fun testNoStandaloneMultiValueButtonRemains() {
+        assertEquals("普通参数面板不该再有独立「…」按钮", 0, ellipsisButtons(openInListPanel()).size)
+        assertEquals("条件面板不该再有独立「…」按钮", 0, ellipsisButtons(openWrapperConditionPanel()).size)
+        assertEquals("foreach 面板不该再有独立「…」按钮", 0, ellipsisButtons(openForEachPanel()).size)
+        assertEquals("iBatis 面板不该再有独立「…」按钮", 0, ellipsisButtons(openIbatisPanel()).size)
+    }
+
+    /**
+     * 夹具：`item="criterion"` 的 foreach 行——元素是**条件对象**，D14 口径下整行只读
+     * （填值会把还原出来的对象冲掉），因此不该挂多值入口。
+     */
+    private fun openLockedForEachPanel(): SqlPreviewPanel {
+        val xml = """
+            <mapper namespace="com.example.ProbeMapper">
+              <select id="probe">
+                SELECT * FROM t_order
+                WHERE id IN
+                <foreach collection="criterionList" item="criterion" open="(" separator="," close=")">#{criterion.value}</foreach>
+              </select>
+            </mapper>
+        """.trimIndent()
+        val parsed = XmlMapperParser().parse(xml)
+        val model = XmlPreviewModel.from(
+            parsed.statements.single(), parsed.errors,
+            paramTypes = mapOf("criterionList" to ParamTypeInfo(ParamKind.COLLECTION, elementKind = ParamKind.TEXT)),
+        )
+        val rendered = model.renderSql()
+        return openPanel(
+            PreviewResult(
+                sql = rendered.sql,
+                compactSql = rendered.sql.replace(Regex("\\s+"), " ").trim(),
+                unresolvedParams = rendered.mappings.map { it.property },
+                paramTable = ParameterReplacer.buildParamTable(rendered.mappings.map { it.property }),
+                wrapperType = null,
+                tableName = null,
+                xmlModel = model,
+            ),
+        )
+    }
+
+    fun testReadOnlyForEachFieldHasNoMultiValueExtension() {
+        val p = openLockedForEachPanel()
+        val lockedField = (0 until 8).mapNotNull { p.paramFieldForTest(it) }
+            .filterIsInstance<ExtendableTextField>()
+            .firstOrNull { !it.isEnabled }
+        assertNotNull("应存在只读的 foreach 值框（item 是条件对象）", lockedField)
+        assertEquals("只读行没有可写对象，不该挂多值入口", 0, lockedField!!.extensions.size)
+        assertEquals("面板里不应有任何多值入口", 0, multiValueFields(p).size)
     }
 }

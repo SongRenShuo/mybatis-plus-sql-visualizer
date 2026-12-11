@@ -4,7 +4,8 @@
 - **基线**：`master f954d34cb`（FR-0051/FR-0052 合流后）。本文档行号以此为准。
 - **来源消息**：2026-12-11 22:43（UTC+8；原始 sent-at `2026-12-11T14:43:49.901Z`, UTC）——
   > 「我看到关于 in 的问题，sql 预览窗口目前是输入框右边一个按钮按钮里是三个点，这个 ui 应该进行优化并且弹框里应该进行回显当前填写的内容，现在分析需求生成开发计划文件」
-- **状态**：**已拍板（2026-12-11 22:53，用户「可以按推荐」+ 追加「不要主动读剪贴板是不是更合理」）**——§七 已改拍板结论，D333-D1 按用户意见修订为**不读剪贴板**。**未改 `src/`**，从 T1 开始。
+- **状态**：**已拍板（2026-12-11 22:53，用户「可以按推荐」+ 追加「不要主动读剪贴板是不是更合理」）**——§七 已改拍板结论，D333-D1 按用户意见修订为**不读剪贴板**。
+- **实施状态（2026-12-12，车道 `lane/fr0053-multivalue-ui`）**：T2/T3/T4/T5 **已完成**（`src/main` 5 个值框换 `ExtendableTextField` + 内嵌 `AllIcons.Actions.AddList` 扩展、删按钮与 `clipboardSeed()`、对话框回显 + 早退 + 读数行、测试改造 13/9 例、bundle 与 CHANGELOG）。**T1 形态探针与真机走查未做**——GUI 归主会话（同一时刻只允许一个 GUI 操作者）。逐项读数见 §八 / §九。
 
 ---
 
@@ -137,6 +138,25 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 - 建议：`if (field.text == normalized) return`（早退）。
 - 但那条分支当初的注释理由是「文本没变时 setText 不产生文档事件，权威态才不会与框内文本脱节」——**本轮 grep 未找到任何用例覆盖它**，需在 T2 里确认它到底防的是什么；若确有必要（例如召回回写路径），则改成「显式点击确定才跑、文本未变不跑」的区分语义。
 
+**T2 调查结论（2026-12-12，已核实无依赖 ⇒ 直接早退）**
+
+那条防御分支防的是「权威态被写、值框文本没写」导致的分叉，本轮把权威态的每一处写入都过了一遍，
+**没有任何一条只写权威态而不写值框**：
+
+| 写入点 | 是否同时落值框文本 |
+|---|---|
+| 召回 `syncParamFieldText(source, value)` | 是（`paramFields.forEach { if (source 匹配 && text != value) text = value }`） |
+| 导入 `importParams` → `paramValues[source] = value` | 是（紧接着 `syncParamFieldText`） |
+| foreach 快照恢复 `SNAPSHOT_FEV` | 是（`xmlForEachValues[expr]` + `xmlForEachValueFields[…].text = value`） |
+| 普通召回分支 → `paramValues[source] = value` | 是（`syncParamFieldText`） |
+| 建框期初值 | 值框文本本身取自权威态（`paramValues` / `xmlForEachValues` / `ibatisIterateValues`） |
+
+于是「文本已等于规范化结果」只可能发生在用户**没有改动**对话框内容时——此时权威态本就等于框内文本，
+再跑一遍变更链只是重渲染一次（可能丢焦点/滚动位置），是纯损耗。故按原建议**直接早退**，
+不需要退到「显式点确定才跑」的区分语义。`PROP_MULTI_VALUE_APPLY` 的登记保留下来当
+「该框变更链」的显式入口，早退语义由 `SqlPreviewPanelMultiValueInputTest
+#testUnchangedTextSkipsApplyChainButChangedTextStillWritesThrough` 拿它取证（文本未变时调用次数必须为 0）。
+
 ---
 
 ## 六、改动清单（预估）
@@ -144,7 +164,7 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 | 文件 | 改动 | 规模 |
 |---|---|---|
 | `ui/SqlPreviewPanelParamPanel.kt` | `newMultiValuePasteButton()` → `installMultiValueExtension(field)`；5 个构造点换 `ExtendableTextField`；5 个挂载点改调用；`applyMultiValuePasteText` 早退 | 中 |
-| `ui/MultiValuePasteDialog.kt` | **删 `clipboardSeed()`**（不再读剪贴板）；构造参数 `initialText` 由调用方传值框文本；光标置末尾；「N 项」行；空态 `emptyText` 提示「一行一个值，也可直接 Ctrl+V」 | 小 |
+| `ui/MultiValuePasteDialog.kt` | **删 `clipboardSeed()`**（不再读剪贴板）；构造参数 `initialText` 由调用方传值框文本；光标置末尾；标题自适应；「N 项」行；Ctrl+V 提示（`JBTextArea` 没有 `emptyText`，提示并入顶部 hint 文案） | 小 |
 | `resources/messages/MpSqlVisualizerBundle*.properties` | tooltip 文案改「编辑多个值…」（回显后不再是纯粘贴）；可选 hint 微调 | 4 键 ×2 语言 |
 | 测试 3 个文件 | 枚举口径 + 回显两例 + 早退一例 + 宽度复测 | 中 |
 
@@ -167,11 +187,11 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 
 | 任务 | 内容 | 验收判据 | 门禁 |
 |---|---|---|---|
-| **T1 形态探针（先做，真机）** | 沙盒里给一个 `ExtendableTextField` 挂 `Extension`，robot 点图标 + 读组件树 | ① 点击能开对话框；② 值框宽度前后读数（预期 +≥40px）；③ 截图对照边框外观 | 只读，不改生产代码 |
-| **T2 生产改造** | 5 个值框换 `ExtendableTextField` + 装扩展；删 `newMultiValuePasteButton()` 与 `multiValuePasteButton()`；`applyMultiValuePasteText` 早退（按 §5.4 结论） | 编译通过；`PROP_MULTI_VALUE_BUTTON` 的替代锚点可枚举（见 T4） | `./gradlew compileKotlin compileTestKotlin` |
-| **T3 对话框回显** | 初值 = 值框文本（**空则留空，不读剪贴板**）；删 `clipboardSeed()`；光标末尾；「N 项」行 + 空态提示 | 打开即看到值框内容；空框时对话框为空、OK 禁用、`Ctrl+V` 可粘 | 定向用例 |
-| **T4 测试改造** | ① `multiValueButtons()` 改枚举 `ExtendableTextField.extensions`（或保留 client property 挂在字段上）；② `testInitialTextComesFromSystemClipboard` → `testInitialTextEchoesFieldContent` + `testEmptyFieldFallsBackToClipboard`；③ 新增早退用例；④ 宽度用例复测 | 14 例（改造后条数只增不减）全绿 | 新增 `*Guard*` 类须**同提交**登记 `GUARD_CLASSES`（L172） |
-| **T5 文案与账** | bundle 4 键 ×2 语言；CHANGELOG `[Unreleased]` 一条（≤120 字）；本册回填读数；索引行状态更新 | `check-changelog-entry-length.py --strict` 超限 0；`BundleParityGuardTest` 绿 | 同左 |
+| **T1 形态探针（先做，真机）** | 沙盒里给一个 `ExtendableTextField` 挂 `Extension`，robot 点图标 + 读组件树 | ① 点击能开对话框；② 值框宽度前后读数（预期 +≥40px）；③ 截图对照边框外观 | 只读，不改生产代码。**本轮未做**——GUI 归主会话（同一时刻只允许一个 GUI 操作者），本车道只做非 GUI 部分 |
+| **T2 生产改造** ✅ | 5 个值框换 `ExtendableTextField` + 装扩展；删 `newMultiValuePasteButton()` / `multiValuePasteButton()` / `PROP_MULTI_VALUE_BUTTON`；`applyMultiValuePasteText` 早退（§5.4 结论：实测无依赖，直接早退） | 编译通过；落点改由 `ExtendableTextField.extensions` 枚举（见 T4）；早退调查结论见 §5.4 补记 | `compileKotlin compileTestKotlin` **绿**（BUILD SUCCESSFUL, 3m34s） |
+| **T3 对话框回显** ✅ | 初值 = 值框文本（**空则留空，不读剪贴板**）；删 `clipboardSeed()`；光标末尾不选中；标题自适应；「已识别 N 项 / 仅取前 200 项」行 | 打开即看到值框内容；空框时对话框为空、OK 禁用、`Ctrl+V` 可粘（提示并入顶部 hint） | 定向用例 9 例全绿 |
+| **T4 测试改造** ✅ | ① `multiValueButtons()` → `valueFields()` / `multiValueFields()`（按 `ExtendableTextField.extensions` 枚举）；② 剪贴板两例 → `testInitialTextEchoesGivenValueVerbatim` + `testEmptyInitialTextStaysEmptyAndIgnoresClipboard`（哨兵 `SENTINEL-CLIP`）；③ 新增早退用例 + 无独立按钮用例 + 只读 foreach 无扩展用例；④ 宽度用例复测 | 面板用例 10 → **13** 例（只增不减）；对话框用例 4 → **9** 例；全绿 | 未新增 `*Guard*` / `*SourceScanTest` 类 ⇒ 无需登记 `GUARD_CLASSES`（`GuardSelfTestCoverageMetaGuardTest` 8 例仍绿） |
+| **T5 文案与账** ✅ | bundle：删 `panel.multiValue.paste.button`，新增 `panel.multiValue.edit.title` / `panel.multiValue.paste.count` / `panel.multiValue.paste.count.truncated`（中英各一份），改 `paste.tooltip` / `paste.hint`；CHANGELOG `[Unreleased]` 一条；本册回填读数 | `check-changelog-entry-length.py --strict` 超限 **0**（最长 120 字）；`BundleParityGuardTest` 5 例绿 | 同左 |
 
 **合流前最小门禁**（按 2026-12-11 拍板口径）：默认只跑 `GuardSelfTestCoverageMetaGuardTest`；本单**新增/改写了测试类** ⇒ 加跑 `testFast`（约 5m30s）。定向面：`SqlPreviewPanelMultiValueInputTest` + `MultiValuePasteDialogTest` + `MultiValueInputGuardTest` + `SqlPreviewPanelConditionRowWidthTest`。
 
@@ -180,11 +200,56 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 ## 九、验收判据（可量化）
 
 1. **形态**：组件树里 `JButton` 形态的「…」按钮计数 = **0**；5 个值框各挂 1 个 extension（读数写进册）。
+
+   **实测（2026-12-12，非 GUI 部分）**：`SqlPreviewPanelMultiValueInputTest` 逐落点枚举
+   `ExtendableTextField.extensions`，5 个落点各 **1** 个扩展（tooltip 非空、action 非 null）：
+   ① 普通参数值框 1；② wrapper 条件值框 1；③ XML foreach 值框 1；④ iBatis iterate 1；⑤ iBatis 占位符 1。
+   只读 foreach（`item="criterion"`）**0** 个。文案为 `…` 的 JButton 在四个夹具面板里计数均为 **0**
+   （`testNoStandaloneMultiValueButtonRemains`）。真机可点性（T1）仍待主会话 GUI 走查。
+
 2. **宽度**：800px 分栏下值框宽度 ≥ 改造前 + 40px（同一夹具、同一视口，前后读数并列）；标签预算 303px 不变。
+
+   **实测（`SqlPreviewPanelConditionRowWidthTest`，同夹具同视口）——与本条预期不符，按实测订正**：
+
+   | 读数 | 800px 分栏（视口 400） | 500px 分栏（视口 250） |
+   |---|---|---|
+   | 行 `preferredSize.width` | 400（= 视口，D324-A 钳制） | 250（= 视口） |
+   | 标签文本自然宽 / 复选框 pref | 299px / **324px（未截断）** | 截断，**173px**（≥ `MIN_CHECKBOX_TEXT_WIDTH`） |
+   | 值框 `preferredSize.width` / 实宽 | **94px / 94px** | 94px / 94px |
+   | 行内子件 | JCheckBox / 空行尾标注 / ExtendableTextField = **3**（旧形态 4，多一枚按钮） | 同左 |
+
+   - **值框宽度并没有 +40px**：条件行是 `FlowLayout(LEFT)`，子件不拉伸，值框首选宽由列数决定
+     （`JBTextField(8)` 92px → `ExtendableTextField(8)` **94px**，+2px 是 UI/边框差异）。
+     真正让出来的是**行宽**：旧形态多一枚 `JButton("…")`（实测 pref **26px**）+ 一个 hgap（4px）
+     ⇒ 本行少 **30px**，窄分栏下更不容易折行。
+   - 标签预算口径未变：`relabelParamLabels` 走的那条路径（`ref.reservePx` 为行尾标注预留）里
+     值输入框宽本来就没被扣，故 800px 下标签仍是完整 299px 文本（未截断），与改造前一致。
+   - 顺带订正一处：`valueFieldsPreferredWidth` 的探针由 `JBTextField(8)`（92px）换成同型
+     `ExtendableTextField(8)`（94px），构建期预算不再少留 2px。
+
 3. **回显**：5 个值框分别填 `1,2,3` / `"a4","b4"` / `O'Reilly` 后打开对话框，文本域内容**逐字等于**值框内容；清空值框后打开，文本域**为空**且 OK 禁用——同时把剪贴板预置成哨兵文本 `SENTINEL-CLIP`，验证它**没有被读进对话框**。
+
+   **实测**：`MultiValuePasteDialogTest` 三形态逐字回显各 1 例；空初值 ⇒ `pastedText()==""` + OK 禁用；
+   剪贴板置 `SENTINEL-CLIP` 后「空初值」「非空初值」两例都断言哨兵**未出现**在对话框内容里。
+   另加：光标 = `text.length` 且无选中；标题空/非空自适应；读数行 `已识别 3 项` / 引号内逗号算 1 项 /
+   只有分隔符算 0 项；`MAX_LOOP_ITEMS+1` 项 ⇒ `仅取前 200 项（输入共 201 项）`。
+
 4. **早退**：值框 `1,2,3` 打开对话框直接确定 → 面板不重建（焦点/滚动位置不变），SQL 输出不变。
+
+   **实测**（`testUnchangedTextSkipsApplyChainButChangedTextStillWritesThrough`）：把
+   `PROP_MULTI_VALUE_APPLY` 换成计数器后，① `a,b,c` → `a,b,c`、② `a,b,c` → `a\nb\nc`（规范化后逐字相同）
+   两次调用计数均为 **0**；③ `a,b,c` → `x,y` 计数仍 0 但框内文本变 `x,y` 且 SQL 出 `IN ('x','y')`
+   （证明文本真变的那条路走文档监听器，不经 apply action）。
+
 5. **不退化**：D332 真机 B1–B4 四组复跑全通过（foreach 三行、双引号、单引号、单值不改写）。
+
+   **本轮状态**：非 GUI 口径等价覆盖全绿（`SqlPreviewPanelMultiValueInputTest` 13 例含 foreach 三行展开 /
+   双引号 / 单引号 / 单值不改写）；真机 B1–B4 由主会话走查。
+
 6. **门禁**：CHANGELOG 长度超限 0；bundle 中英 key 集合全等；`testFast` 全绿。
+
+   **实测**：`check-changelog-entry-length.py --strict` ⇒ 检查 61 条 / 超限 **0** / 最长 120 字；
+   `BundleParityGuardTest` 5 例全绿（删 1 键 + 加 3 键，中英同步）；`testFast` 见提交说明。
 
 ---
 
@@ -207,4 +272,5 @@ seed = field.text        // 值框为空就是空串，不去碰剪贴板
 | `ExtendableTextField` 边框绘制与其它 `JBTextField` 不一致 | 面板视觉割裂 | T1 截图对照；必要时 `border` 显式对齐 |
 | 早退改动动到既有防御分支 | 权威态与框内文本脱节 | 先确认该分支的真实用例（§5.4）；无覆盖则早退 + 新增用例锁行为 |
 | 回显后用户「打开→确定」频率上升 | 若早退未做，会频繁重跑变更链 | §七 #6 已定做 + 第 4 条验收 |
-| 不读剪贴板后 DBX 一键流程变两步 | 老手感变化（本单唯一的功能性取舍） | 空态 `emptyText` 明确写「可直接 Ctrl+V」；真机走查确认这条提示看得见 |
+| 不读剪贴板后 DBX 一键流程变两步 | 老手感变化（本单唯一的功能性取舍） | 顶部 hint 已写「也可直接 Ctrl+V 粘贴整列」（`JBTextArea` 无 `emptyText`，故并入 hint）；真机走查确认这条提示看得见 |
+| `PROP_MULTI_VALUE_APPLY` 生产路径已无读者 | 留着一处「只在测试里被调用」的登记 | 刻意保留：它是「该框变更链」唯一显式入口，早退语义靠它取证；后续若确认无用可单独清掉（本单不顺手删，避免动 5 处接线） |
