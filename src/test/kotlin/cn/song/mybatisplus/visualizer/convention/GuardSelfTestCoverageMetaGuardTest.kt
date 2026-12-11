@@ -1949,6 +1949,22 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "灵敏度=把任一声明改回裸 WeakHashMap 或拆掉 synchronized 块 → 本类恰 1 红；" +
                     "另有合成样本自证用例钉住判据（旧形态被识别、修复形态放行）。",
             ),
+            GuardEntry(
+                "sql/MultiValueInputGuardTest.kt",
+                emptyList(),
+                "FR-0052 / D332 守卫（2026-12-11）：集合类型参数值的多值输入解析（`sql/MultiValueInput.kt`）——" +
+                    "面板里同语义的「多值拆分」原有 5 份各自实现（`renderParamValue` 的 inList 分支 / " +
+                    "`RuntimeSlotValues.splitList` / `applyXmlForEachValues` / 历史快照召回 / iBatis iterate），" +
+                    "能力互不相同：双引号 5 处全不认、引号内分隔符 5 处全拆断、换行只有 2 处认。本守卫钉住统一后的" +
+                    "18 条输入→值序矩阵（含 `IN (...)` 外壳剥离、`it's` 词中撇号不进引号态、双引号内 `\\` 跳过、" +
+                    "JSON 数组整段）+ 粘贴规范化的 ≥2 项闸门与往返安全 + `splitList` 委派后的上限语义。" +
+                    "断言全部内联在 `@Test` 里（无 Boolean 形态谓词、无「返回违规点/站点集合」的具名判定内核），" +
+                    "故 decisionFns 留空。灵敏度（四组反向探针均实跑，读数见计划实施记录）：" +
+                    "①`parse` 换回 `split(\",\")` → 15 例红（矩阵 2/3/4/6/7/8/9/10/13/14/16/17/18 + JSON + 规范化往返）；" +
+                    "②「只有 token 首字符进引号态」改回「任意引号即进引号态」→ 恰 1 例红（矩阵 15 `it's,ok`）；" +
+                    "③去掉外壳剥离 → 3 例红（矩阵 7 的带括号形态 + 13 + 14）；" +
+                    "④去掉粘贴闸门（1 项也改写）→ 面板级「单值不改写」恰 1 例红（`'abc'` 那条；`O'Reilly` 两种口径同结果）。",
+            ),
         )
     }
 }
