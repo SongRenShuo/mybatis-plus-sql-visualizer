@@ -134,6 +134,41 @@ class MapParamsDemoPipelineTest : HeavyPlatformTestCase() {
         assertTrue("SQL 应含 ORDER BY age DESC: $sql", sql.contains("ORDER BY age DESC", ignoreCase = true))
     }
 
+    /**
+     * 读：`findAllByParamsByVariables` —— 条件 Map 先落**局部变量**、逐条 `params.put(...)`，再传变量。
+     *
+     * 这条形态与 `findAllByParams`（双括号初始化，调用点内联）**同语义不同形态**：
+     * `ArgResolver.resolveMapLiteral` 的变量分支若只取 `variable.initializer`，空
+     * `new HashMap<>()` 就被当成空 Map，WHERE 整段丢失、面板退化成全表查询
+     * （真机读数：`SELECT ... FROM \`user\``，无 WHERE）。
+     *
+     * 判据取「逐条算子都在场」而不是完整 SQL 字符串：列顺序 / 换行 / 表名格式化都会让断言变脆。
+     */
+    fun testReadFindAllByParamsByVariables() {
+        if (!::hostFile.isInitialized) return
+        val call = findCall("findAllByParamsByVariables", "findAllByParams")
+        val model = MapParamsQueryLocator.locate(call)
+        assertNotNull("findAllByParamsByVariables 内的 findAllByParams(params) 应被定位器认领", model)
+        val table = resolveUserTable(model!!)
+        assertEquals("语句种类", cn.song.mybatisplus.visualizer.psi.jpa.MapParamsKind.SELECT, model.kind)
+        assertTrue(
+            "局部变量逐条 put 应可静态还原，不该判为不可解析：${model.unresolvedReason}",
+            !model.unresolved,
+        )
+
+        val conversion = MapParamsConverter.convert(model, table)
+        val statement = conversion.statement
+        assertNotNull("读路径应产出语句模型；warnings=${conversion.warnings}", statement)
+        val sql = normalize(SqlGenerator.generate(statement!!))
+        println("[MapParamsDemo] findAllByParamsByVariables → $sql")
+        assertTrue("SQL 应含 username LIKE: $sql", sql.contains("username LIKE", ignoreCase = true))
+        assertTrue("SQL 应含 status =: $sql", sql.contains("status =", ignoreCase = true))
+        assertTrue("SQL 应含 age BETWEEN: $sql", sql.contains("age BETWEEN", ignoreCase = true))
+        assertTrue("SQL 应含 email IS NULL: $sql", sql.contains("email IS NULL", ignoreCase = true))
+        assertTrue("SQL 应含 ORDER BY age ASC: $sql", sql.contains("ORDER BY age ASC", ignoreCase = true))
+        assertTrue("不应退化为全表查询（WHERE 缺失）: $sql", sql.contains("WHERE", ignoreCase = true))
+    }
+
     /** 写：`deleteByParams` → DELETE + 条件。 */
     fun testWriteDeleteByParams_endToEnd() {
         if (!::hostFile.isInitialized) return
