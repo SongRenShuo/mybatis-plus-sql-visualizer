@@ -654,6 +654,21 @@ class GuardSelfTestCoverageMetaGuardTest {
          */
         val GUARD_CLASSES = listOf(
             GuardEntry(
+                "xml/XmlPreviewParseOnceGuardTest.kt",
+                emptyList(),
+                "T-PreviewParseOnce 守卫（2026-12-11）：IDE 预览链每次预览只做一次整份 XML 解析——" +
+                    "①`scanIncludes(fileText)` 的零 include 文本必要条件预筛（返回 null 且 " +
+                    "`SecureXml.parseInvocationCount` 增量为 0；同形态带 include 的增量 1，证明没有假阴性）；" +
+                    "②`scanIncludes(Document)` / `parse(Document,…)` 让跨命名空间扫描与语句建模共用调用方已建的 " +
+                    "DOM（旧字符串签名纯委托）；③四形态 include 夹具（本地 / 跨命名空间 / 循环 / 缺片段）" +
+                    "新旧两条扫描路径的 fragments / failures 逐字相等；④IDE 路径每次 `preview` 的整份解析次数 = 1" +
+                    "（基线 2）。断言全部内联在 `@Test` 里，类中没有 Boolean 返回的形态谓词、也没有" +
+                    "「返回违规点/站点集合」的具名判定内核，故 decisionFns 留空。灵敏度（均实跑、见计划 §10.4）：" +
+                    "撤掉预筛 → E1 恰 1 红；预览链恢复两次 `parseDocument` → psi 平台例 1 红" +
+                    "（`expected:<1> but was:<2>`）；把 `scanIncludes(document)` 挪到 expand 之后 → " +
+                    "跨命名空间 12 例红（片段表静默变空）。",
+            ),
+            GuardEntry(
                 "convention/PsiConditionWhitelistCoverageGuardTest.kt",
                 listOf(
                     DecisionFn("uncoveredSettMethods", FnKind.VIOLATIONS),
