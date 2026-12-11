@@ -299,6 +299,12 @@ object MapParamsQueryLocator {
         literal: ArgResolver.ResolvedMapLiteral,
         notes: MutableList<String>,
     ): List<MapParamsEntry> {
+        // 车道 A 静态还原时判不了的形态（条件块/循环里的 put、重新赋值、putAll 源不可解析…）
+        // 必须在这里露出来：否则面板上只剩「无 WHERE 条件」，用户看不出条件是被还原漏掉的。
+        // 去重保序——同一变量多条不确定语句会给出同一条说明。
+        for (note in literal.notes) {
+            if (notes.none { it == note }) notes += note
+        }
         val missingSuffixKeys = mutableListOf<String>()
         val entries = literal.entries.map { (rawKey, value) ->
             val parsed = MapSuffixOperator.parse(rawKey)
