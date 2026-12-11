@@ -15,6 +15,11 @@ import java.io.File
  *  2. `scanIncludes` 在**文件里一条 include 都没有**时是否照样付一次全文件 DOM（若成立=纯浪费）；
  *  3. 文本级预筛（`indexOf("<include")`）有多便宜——它是「跳过无用 parse」的可行性前提。
  *
+ * T-PreviewParseOnce（T6）追加第 4 问：**IDE 路径**（`resolve` 的扫描 + `preview` 的建模）在
+ * 「两次整份 DOM」与「一次 DOM + walk + 建模」两种落点下各是多少——这是 E4 的验收读数，两段在同一
+ * 轮里背靠背测，除了解析次数没有其它变量。零 include 样本的基线按**组合等价重建**
+ * （预筛已把旧出口短路，见 [measureIdePath]）。
+ *
  * 只打读数，除冒烟断言外不做性能断言（墙钟不进 CI 判据）。
  */
 class XmlPreviewParseCostProbeTest {
@@ -166,6 +171,96 @@ class XmlPreviewParseCostProbeTest {
 
     private fun fmt(v: Double): String = String.format(java.util.Locale.ROOT, "%8.2f", v)
 
+    /**
+     * T-PreviewParseOnce（T6 / E4）：**IDE 路径**两段对照，与 `XmlPreviewService.preview` 的落点同构。
+     *
+     * - 基线（master）：`resolve(fileText)` 内的 `scanIncludes(fileText)` 建一次整份 DOM，
+     *   `parse(fileText)` 再建一次 ⇒ 两次整份解析；
+     * - 本单：一次 `parseDocument` + 一次 DOM 走树（`scanIncludes(document)`）+ 一次建模
+     *   `parse(document, …)` ⇒ 一次整份解析。
+     *
+     * 分母都是「同 JVM 内的纳秒计时」。**配对**测法：每一轮内基线与本单**背靠背**跑、且逐轮交换先后
+     * 顺序（先跑的一侧独吃 JIT/GC 的便宜），降幅按**逐对**计算后取中位与最差值——机器抖动对两侧同向
+     * 施加，逐对比逐段比稳得多，也避免「拿两次独立采样相减」把噪声算成收益。
+     */
+    private class IdePathReading(
+        val baselineP50Ms: Double,
+        val nowP50Ms: Double,
+        val dropP50Percent: Double,
+        val dropp25Percent: Double,
+    )
+
+    private fun measureIdePath(
+        text: String,
+        requestedReps: Int,
+        warmup: Int,
+        includeBearing: Boolean,
+    ): IdePathReading {
+        // 配对样本数下限 12：逐对降幅要取中位，样本太少时中位本身就在抖（实测 6 对时 p50 降幅在
+        // 20%~38% 之间跳）；12 对（偶数，前后顺序各占一半）在同样的墙钟预算下稳得多。
+        val reps = maxOf(requestedReps, 12)
+        // 带 include 的文本：预筛放行 ⇒ 旧 `scanIncludes(fileText)` 与 master 逐字同工，直接组合即可。
+        // 零 include 的文本：预筛已把旧出口短路，故按**组合等价**重建基线（旧 scanIncludes 的实际工作
+        // = 解析 + 走树 = parseDocument + scanIncludes(document)），否则会拿本单的优化去当自己的基线。
+        val baseline: () -> Unit = {
+            if (includeBearing) {
+                XmlMapperParser().scanIncludes(text)
+            } else {
+                val parser = XmlMapperParser()
+                parser.scanIncludes(parser.parseDocument(text))
+            }
+            XmlMapperParser().parse(text)
+        }
+        // 与 `XmlPreviewService.preview` 的 T4 落点逐字同构（含「零 include 连走树也省」那道预筛）
+        val now: () -> Unit = {
+            val parser = XmlMapperParser()
+            val document = parser.parseDocument(text)
+            if (XmlMapperParser.containsIncludeTag(text)) parser.scanIncludes(document)
+            parser.parse(document, CrossNamespaceFragments.EMPTY)
+        }
+        repeat(warmup) { baseline(); now() }
+
+        val baselineSamples = LongArray(reps)
+        val nowSamples = LongArray(reps)
+        val drops = DoubleArray(reps)
+        for (i in 0 until reps) {
+            val start = System.nanoTime()
+            val split: Long
+            if (i % 2 == 0) {
+                baseline()
+                split = System.nanoTime()
+                now()
+            } else {
+                now()
+                split = System.nanoTime()
+                baseline()
+            }
+            val end = System.nanoTime()
+            val first = split - start
+            val second = end - split
+            baselineSamples[i] = if (i % 2 == 0) first else second
+            nowSamples[i] = if (i % 2 == 0) second else first
+            drops[i] = (baselineSamples[i] - nowSamples[i]) * 100.0 / baselineSamples[i]
+        }
+        val sortedDrops = drops.sorted()
+        fun p50Ms(samples: LongArray) = samples.sorted()[reps / 2] / 1_000_000.0
+        return IdePathReading(
+            baselineP50Ms = p50Ms(baselineSamples),
+            nowP50Ms = p50Ms(nowSamples),
+            dropP50Percent = sortedDrops[reps / 2],
+            dropp25Percent = sortedDrops[reps / 4],
+        )
+    }
+
+    private fun idePathLines(ide: IdePathReading, label: String): List<String> = listOf(
+        "  IDE 路径基线（两次整份 DOM，$label）  p50=${fmt(ide.baselineP50Ms)} ms",
+        "  IDE 路径本单（一次 DOM+walk+建模）    p50=${fmt(ide.nowP50Ms)} ms",
+        "  IDE 路径降幅（逐对配对）：p50 " +
+            String.format(java.util.Locale.ROOT, "%.1f%%", ide.dropP50Percent) +
+            " / 较差侧（p25） " +
+            String.format(java.util.Locale.ROOT, "%.1f%%", ide.dropp25Percent),
+    )
+
     // ---------------------------------------------------------------- 探针
 
     @Test
@@ -200,13 +295,21 @@ class XmlPreviewParseCostProbeTest {
             val dom = measure("dom", reps, warmup) { SecureXml.parse(text) }
             val full = measure("parse", reps, warmup) { XmlMapperParser().parse(text) }
             val scan = measure("scan", reps, warmup) { XmlMapperParser().scanIncludes(text) }
+            // DOM 已有时的走树成本（T-PreviewParseOnce 之后唯一剩下的扫描开销）：scanIncludes 只读不写，
+            // 同一份 DOM 可反复走，不会像 parse(document) 那样被就地改写。
+            val prebuilt = XmlMapperParser().parseDocument(text)
+            val walk = measure("walk", reps, warmup) { XmlMapperParser().scanIncludes(prebuilt) }
             val preview = measure("preview", reps, warmup) {
                 XmlPreviewService.preview(text, "selectByCondition0", null)
             }
             line("  SecureXml.parse（整份 DOM）        min=${fmt(dom.minMs)} p50=${fmt(dom.p50Ms)} ms")
             line("  XmlMapperParser.parse（DOM+全语句） min=${fmt(full.minMs)} p50=${fmt(full.p50Ms)} ms")
             line("  scanIncludes（第二次整份 DOM）      min=${fmt(scan.minMs)} p50=${fmt(scan.p50Ms)} ms")
+            line("  scanIncludes（DOM 已有，仅走树）    min=${fmt(walk.minMs)} p50=${fmt(walk.p50Ms)} ms")
             line("  XmlPreviewService.preview 端到端    min=${fmt(preview.minMs)} p50=${fmt(preview.p50Ms)} ms")
+
+            // T-PreviewParseOnce（T6 / E4）：IDE 路径（= resolve 的扫描 + preview 的建模）前后对照
+            idePathLines(measureIdePath(text, reps, warmup, includeBearing = true), "两次完整解析").forEach { line(it) }
 
             val perStatement = (full.p50Ms - dom.p50Ms)
             val lazyFloor = dom.p50Ms + perStatement / statementCount
@@ -240,10 +343,14 @@ class XmlPreviewParseCostProbeTest {
         line("  scanIncludes（结果必为 EMPTY）      min=${fmt(scanB.minMs)} p50=${fmt(scanB.p50Ms)} ms")
         line("  文本级预筛 indexOf(\"<include\") 全扫 min=${fmt(guardB.minMs)} p50=${fmt(guardB.p50Ms)} ms")
         line(
-            "  结论读数：零 include 时 scanIncludes 仍付 ${fmt(scanB.p50Ms)} ms（≈ 整份 DOM 的 " +
+            "  结论读数：零 include 时基线 scanIncludes 付 ${fmt(scanB.p50Ms)} ms（≈ 整份 DOM 的 " +
                 "${String.format(java.util.Locale.ROOT, "%.0f%%", scanB.p50Ms * 100 / domB.p50Ms)}），" +
-                "而预筛只需 ${fmt(guardB.p50Ms)} ms",
+                "而预筛只需 ${fmt(guardB.p50Ms)} ms" +
+                if (scanB.p50Ms < domB.p50Ms / 2) "（T1 预筛已生效：本构建的 scanIncludes 已短路）" else "（预筛未生效）",
         )
+        // T-PreviewParseOnce（T6 / E4）：零 include 文件的 IDE 路径前后对照（基线按组合等价重建）
+        idePathLines(measureIdePath(noIncText, 12, 3, includeBearing = false), "零 include：基线按组合等价重建")
+            .forEach { line(it) }
 
         // 样本 C：真实工程里的大 mapper（可选，经环境变量 PROBE_REAL_MAPPER 传入，缺省跳过）
         System.getenv("PROBE_REAL_MAPPER")?.takeIf { it.isNotBlank() }?.let { path ->
@@ -274,6 +381,11 @@ class XmlPreviewParseCostProbeTest {
                     "  IDE 路径估算（scanIncludes + parse）= " +
                         "${fmt(scanC.p50Ms + fullC.p50Ms)} ms（p50 相加，仅作量级参考）",
                 )
+                // T-PreviewParseOnce（T6 / E4）：真实文件上的 IDE 路径前后对照（实测，非相加估算）
+                idePathLines(
+                    measureIdePath(real, 20, 5, includeBearing = incs > 0),
+                    if (incs > 0) "两次完整解析" else "零 include：基线按组合等价重建",
+                ).forEach { line(it) }
             }
         }
 

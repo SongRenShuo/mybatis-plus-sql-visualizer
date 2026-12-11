@@ -109,8 +109,17 @@ object XmlPreviewService {
             // T-IC-02：跨命名空间 include 片段表（无 project → 空表，纯文本链行为不变）
             // T-MbgPreviewParityAndOpenPerf P5：分段计时（把「打开慢」归因到具体一段）
             val perfStart = System.currentTimeMillis()
-            val crossNamespace = XmlCrossNsFragmentResolver.resolve(fileText, project)
-            val parsed = XmlMapperParser().parse(fileText, crossNamespace)
+            // T-PreviewParseOnce（T4）：整份 DOM **只建一次**，跨命名空间扫描与语句建模共用它。
+            // 此前这里是 `resolve(fileText, …)` + `parse(fileText, …)`，同一份文本被整份解析两遍。
+            // **顺序硬约束**：scan 必须在 parse 之前——`XmlIncludeExpander.expand` 就地改写 DOM
+            // （include 元素被展开内容替换），先建模后扫描会扫不到 refid、片段表静默变空。
+            val parser = XmlMapperParser()
+            val document = parser.parseDocument(fileText)
+            // 零 include 的文件（真实语料里是多数）连这趟全树走查也不做：判据与 `scanIncludes` 的
+            // 文本预筛同源（[XmlMapperParser.containsIncludeTag]，必要条件筛，允许假阳性）。
+            val scan = if (XmlMapperParser.containsIncludeTag(fileText)) parser.scanIncludes(document) else null
+            val crossNamespace = XmlCrossNsFragmentResolver.resolve(scan, project)
+            val parsed = parser.parse(document, crossNamespace)
             val statement = selectStatement(parsed.statements, statementId, statementAnchor)
                 ?: return emptyResult("未找到可预览的 SQL 语句（mapper 中无 select/insert/update/delete）。")
             // A5 后续（真机 §6.11 #11-A5）：meta 行回显「选中的是哪个 databaseId 变体」——

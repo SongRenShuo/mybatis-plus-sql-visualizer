@@ -76,8 +76,29 @@ data class XmlIncludeScan(
  */
 class XmlMapperParser {
 
-    fun parse(fileText: String, crossNamespace: CrossNamespaceFragments = CrossNamespaceFragments.EMPTY): XmlMapperModel {
-        val document = parseDocument(fileText)
+    /**
+     * 文本入口（旧签名，**行为逐字不变**）：解析文本为 DOM 后委托 [parse]（Document 重载）。
+     *
+     * T-PreviewParseOnce（T2）：调用方已有 DOM 时改用 Document 重载，避免为同一份文本建两次树。
+     */
+    fun parse(fileText: String, crossNamespace: CrossNamespaceFragments = CrossNamespaceFragments.EMPTY): XmlMapperModel =
+        parse(parseDocument(fileText), crossNamespace)
+
+    /**
+     * DOM 入口（T-PreviewParseOnce / T2）：在**调用方已建好的** [org.w3c.dom.Document] 上建语句模型，
+     * 不再解析文本——与 [parse] 的字符串重载逐字同源（后者只是「解析 + 委托本方法」）。
+     *
+     * **`Document` 是一次性消耗品**：本方法会经 [XmlIncludeExpander.expand] **就地改写**传入的 DOM
+     * （include 元素被片段内容原地替换），同一 `Document` **不得二次建模**（第二次建模读到的是已展开
+     * 的内容，rawText / 错误汇总都会失真）。需要两份模型就解析两份 DOM。
+     *
+     * **顺序硬约束**：调用方若还要扫描 include（[scanIncludes] 的 Document 重载），**必须先扫后建模**——
+     * expand 会移除 include 元素，建模后再扫就扫不到任何 refid（跨命名空间片段表因此必为空）。
+     */
+    internal fun parse(
+        document: org.w3c.dom.Document,
+        crossNamespace: CrossNamespaceFragments = CrossNamespaceFragments.EMPTY,
+    ): XmlMapperModel {
         val root: Element = document.documentElement ?: throw XmlParseException("XML 文档为空。")
         if (root.tagName != "mapper") {
             throw XmlParseException("不是 MyBatis mapper 文件：根元素为 <${root.tagName}>（期望 <mapper>）。")
@@ -131,31 +152,55 @@ class XmlMapperParser {
      * include refid 集（refid 中的 `${name}` 已按 include 自带 property 静态替换，与展开期同语义）。
      *
      * 根元素非 `<mapper>` 或文本非良构 → null（调用方不做跨命名空间收集，沿用既有降级）。
+     *
+     * **必要条件预筛（T-PreviewParseOnce / T1）**：文本里连字面量 `<include` 都不出现时直接返回 null，
+     * 不建 DOM。完备性论证（**别当多余优化删掉**）：
+     *  - [collectDottedRefIds] 只认 `child.tagName == "include"` 的**元素节点**；XML 标签必然以字面量
+     *    `<include` 开头（`<` 与元素名之间不允许空白）⇒ 文本不含 `<include` ⇒ 不存在 include 元素
+     *    ⇒ `dottedRefIds` 必空（更不可能有带 `.` 的 refid）。
+     *  - 返回 null 与既有两条 null 出口（根不是 `<mapper>` / 文本非良构）**结果完全等价**：调用方
+     *    （[cn.song.mybatisplus.visualizer.psi.XmlCrossNsFragmentResolver.resolve]）一律把 null 当
+     *    `CrossNamespaceFragments.EMPTY`，而零 include 时扫描结果本来就是「零 dotted refid ⇒ EMPTY」。
+     *  - 判据是**必要条件筛**：允许假阳性（注释/文本/属性值里出现 `<include` 时照旧解析，只多付一次
+     *    本来就要付的解析），**禁止假阴性**（真有 include 元素的文件必须继续解析）。
      */
     internal fun scanIncludes(fileText: String): XmlIncludeScan? {
-        val root = runCatching { parseDocument(fileText).documentElement }.getOrNull() ?: return null
+        if (!containsIncludeTag(fileText)) return null
+        val document = runCatching { parseDocument(fileText) }.getOrNull() ?: return null
+        return scanIncludes(document)
+    }
+
+    /**
+     * DOM 入口（T-PreviewParseOnce / T2）：在已建好的 [org.w3c.dom.Document] 上做 include 扫描，
+     * **不解析文本**——预览链因此可与语句建模共用同一份 DOM（只有一次整份解析）。
+     *
+     * **顺序硬约束**：本方法必须在 [parse]（Document 重载）**之前**调用。后者经
+     * [XmlIncludeExpander.expand] 就地改写 DOM（include 元素被展开内容替换/移除），先建模后扫描会扫不到
+     * 任何 refid，跨命名空间片段表静默变空（预览不报错、只是 SQL 少了一段，反向验证 R3 钉这条）。
+     *
+     * 根元素不是 `<mapper>` → null（与文本重载同义）。
+     */
+    internal fun scanIncludes(document: org.w3c.dom.Document): XmlIncludeScan? {
+        val root = document.documentElement ?: return null
         if (root.tagName != "mapper") return null
         val localIds = childElements(root)
             .filter { it.tagName == "sql" && it.getAttribute("id").isNotEmpty() }
             .mapTo(mutableSetOf()) { it.getAttribute("id") }
         val dotted = mutableSetOf<String>()
-        collectDottedRefIds(root, localIds, dotted)
-        return XmlIncludeScan(root.getAttribute("namespace").ifEmpty { null }, localIds, dotted)
-    }
-
-    private fun collectDottedRefIds(element: Element, localIds: Set<String>, out: MutableSet<String>) {
-        val children = element.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i) as? Element ?: continue
-            if (child.tagName == "include") {
-                val refid = XmlIncludeExpander.resolveRefid(
-                    child.getAttribute("refid"),
-                    XmlIncludeExpander.propertyMap(child),
-                )
-                if (refid.contains('.') && refid !in localIds) out += refid
-            }
-            collectDottedRefIds(child, localIds, out)
+        // 只取 include 元素（平台 DOM 的名字检索，顺序无关——结果是 Set）：旧实现是逐节点递归，
+        // 每个文本节点/非 include 元素都要过一次 Kotlin 函数调用；10k 行级 mapper 上这段走树实测
+        // 2~4 ms，占了「解析次数已降到 1」之后剩下的全部扫描开销。两者**取值集合完全相同**：
+        // 旧实现在全树里找 `tagName == "include"` 的元素，这里找全树里同名的元素，且扫描期不写 DOM。
+        val includes = document.getElementsByTagName("include")
+        for (i in 0 until includes.length) {
+            val include = includes.item(i) as? Element ?: continue
+            val refid = XmlIncludeExpander.resolveRefid(
+                include.getAttribute("refid"),
+                XmlIncludeExpander.propertyMap(include),
+            )
+            if (refid.contains('.') && refid !in localIds) dotted += refid
         }
+        return XmlIncludeScan(root.getAttribute("namespace").ifEmpty { null }, localIds, dotted)
     }
 
     /**
@@ -229,5 +274,22 @@ class XmlMapperParser {
 
     companion object {
         val STATEMENT_TAGS = setOf("select", "insert", "update", "delete")
+
+        /**
+         * include 标签起始字面量（T-PreviewParseOnce / T1 预筛判据）。
+         * XML 标签的 `<` 与元素名之间不允许空白 ⇒ 「文本含 include 元素」必然蕴含「文本含本字面量」。
+         */
+        private const val INCLUDE_TAG_OPEN = "<include"
+
+        /**
+         * T-PreviewParseOnce（T1）预筛判据的**唯一出口**：文本里可能出现 `<include` 吗。
+         *
+         * 必要条件筛——假阳性可以接受（多付一次本来就要付的解析/走树），假阴性不可接受（真有 include
+         * 元素却被判成没有）。完备性论证见 [scanIncludes]（文本重载）的 KDoc。
+         *
+         * 两处共用同一判据：`scanIncludes(fileText)` 用来省掉整份 DOM；预览链（[XmlPreviewService]）
+         * 用来省掉「DOM 已有但文件里根本没有 include」时的那趟全树走查。
+         */
+        internal fun containsIncludeTag(fileText: String): Boolean = fileText.contains(INCLUDE_TAG_OPEN)
     }
 }

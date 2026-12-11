@@ -161,6 +161,31 @@ class XmlCrossNsFragmentResolverTest : BasePlatformTestCase() {
         )
     }
 
+    // ===== T-PreviewParseOnce（E3）：真 IDE 路径（project 非空）每次预览只整份解析一次 =====
+
+    /**
+     * 判别器用计数缝 `SecureXml.parseInvocationCount`：`preview` 的 IDE 路径（[project] 非空、
+     * 语句里带 `<include>` 因而走得到扫描）在改动前是 **2 次**整份解析（`resolve` 里
+     * `scanIncludes(fileText)` 一次 + `parse(fileText)` 一次），本单后必须恰为 **1 次**。
+     *
+     * 夹具刻意用**本地** include：跨命名空间形态在展开期为每个片段另建一次包装 DOM
+     * （`XmlIncludeExpander`）+ 目标文件片段收集各解析一次，那不属于「当前文件整份解析」的口径。
+     */
+    fun testT_PreviewParseOnce_IDE路径每次预览恰一次整份解析() {
+        val text = """
+            <mapper namespace="com.demo.OrderMapper">
+              <sql id="cols">id, name</sql>
+              <select id="s1">SELECT <include refid="cols"/> FROM t</select>
+            </mapper>
+        """.trimIndent()
+        val before = cn.song.mybatisplus.visualizer.xml.SecureXml.parseInvocationCount.get()
+        val result = preview(text)
+        val delta = cn.song.mybatisplus.visualizer.xml.SecureXml.parseInvocationCount.get() - before
+        assertNull("本地 include 应正常展开：${result.warning}", result.warning)
+        assertEquals("SELECT id, name FROM t", result.sql.replace(Regex("\\s+"), " ").trim())
+        assertEquals("一次预览应恰整份解析 1 次（改动前基线 2 次）", 1L, delta)
+    }
+
     fun test同文件裸id_行为不变() {
         addMapper("src/main/resources/mapper/BaseMapper.xml", baseMapper)
         val result = preview("""

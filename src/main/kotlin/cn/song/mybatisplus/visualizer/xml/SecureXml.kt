@@ -65,6 +65,15 @@ class XmlEntityExpansionException(message: String) : RuntimeException(message)
  */
 internal object SecureXml {
 
+    /**
+     * 真正走 [parse] 的次数（T-PreviewParseOnce / T5）。
+     *
+     * **仅供测试观测，不参与任何分支判断**：守卫用它断言「零 include 文本不建 DOM」「一次预览恰解析
+     * 1 次」，读数缝之外无其它读者。`AtomicLong` 而非 `Int` 是因为解析发生在任意线程（预览走后台线程池、
+     * 测试也可并发），自增必须无竞争丢失。**不得**据此做缓存/短路/降级——它不是业务状态。
+     */
+    internal val parseInvocationCount = java.util.concurrent.atomic.AtomicLong()
+
     // ---------------------------------------------------------------- feature 常量
 
     /** DOCTYPE 声明放行开关（false = 放行，T-M25.1 定案；防回退守卫钉住本值）。 */
@@ -114,6 +123,9 @@ internal object SecureXml {
 
     /** 解析 XML 文本：先过膨胀预扫（[checkEntityExpansion]），再走安全配置解析器。 */
     fun parse(fileText: String, onUnsupportedFeature: (String) -> Unit = DEFAULT_ON_UNSUPPORTED): Document {
+        // T-PreviewParseOnce T5：观测计数（仅测试读，见 [parseInvocationCount]）——入口即自增，
+        // 被判拒的解析同样算「真的进过解析器」，防线读数才不会被漏计。
+        parseInvocationCount.incrementAndGet()
         // 预扫**不受**工厂/构建器缓存影响：文本级静态扫描，每次解析照跑（T-PS6-03 的硬约束）
         checkEntityExpansion(fileText)
         return newDocumentBuilder(onUnsupportedFeature).parse(InputSource(StringReader(fileText)))

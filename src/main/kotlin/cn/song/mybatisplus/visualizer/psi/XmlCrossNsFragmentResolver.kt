@@ -46,7 +46,11 @@ import com.intellij.psi.xml.XmlFile
 object XmlCrossNsFragmentResolver {
 
     /**
-     * 解析当前 mapper 文本中的跨命名空间 include 片段。
+     * 解析当前 mapper 文本中的跨命名空间 include 片段（旧签名，**行为逐字不变**）。
+     *
+     * T-PreviewParseOnce（T3）：本方法现在只是「文本 → 扫描结果」，再委托 [resolve]（扫描结果重载）。
+     * 调用方已经为别的用途建好 DOM（预览链）→ 改用 `scanIncludes(document)` 拿扫描结果再调重载，
+     * 免掉本方法内部那一次整份解析。
      *
      * @param fileText 当前 mapper 文件文本（PSI 链取 `file.text`；纯文本链无 project 时直接返回空表）
      * @param project  当前项目；null 表示无 IDE 上下文（纯文本链）→ 空表
@@ -55,6 +59,19 @@ object XmlCrossNsFragmentResolver {
         if (project == null) return CrossNamespaceFragments.EMPTY
         val scan = runCatching { XmlMapperParser().scanIncludes(fileText) }.getOrNull()
             ?: return CrossNamespaceFragments.EMPTY
+        return resolve(scan, project)
+    }
+
+    /**
+     * T-PreviewParseOnce（T3）：用**调用方已经算好的** include 扫描结果解析跨命名空间片段，
+     * 不再自己解析文本（[XmlMapperParser.scanIncludes] 的 Document 重载已有同一语义的扫描结果）。
+     *
+     * @param scan    当前 mapper 的 include 扫描结果；null（文本非良构 / 根不是 `<mapper>`，或调用方
+     *                预筛判为零 include）→ 空表，与旧签名里 `scanIncludes` 返回 null 的降级逐字一致
+     * @param project 当前项目；null 表示无 IDE 上下文（纯文本链）→ 空表
+     */
+    fun resolve(scan: XmlIncludeScan?, project: Project?): CrossNamespaceFragments {
+        if (project == null || scan == null) return CrossNamespaceFragments.EMPTY
         if (scan.dottedRefIds.isEmpty()) return CrossNamespaceFragments.EMPTY
         val targets = scan.dottedRefIds.mapTo(mutableSetOf()) { it.substringBeforeLast('.') }
         val files = runCatching {
