@@ -446,11 +446,27 @@ object ArgResolver {
             // List 零产出（GROUP BY / ORDER BY 子句消失 + 红字）。这里把集合字面量的元素逐个展开
             // 成独立实参。
             //
-            // 范围刻意只限这 4 个方法（官方签名里列名恒为 `List<String>`）：
-            // 值列表位置（`in(col, List.of(1, 2))` → `IN (?)`）的既有口径是 D292 V10 实测钉住的，
-            // 不随本任务改变。
+            // 范围刻意只限这 4 个方法（官方签名里列名恒为 `List<String>`）。
             if (methodName in STR_COLUMN_LIST_METHODS) {
-                expandStrColumnList(expr, table, entityClass, resolveVariables)?.let { return@mapIndexed it }
+                expandCollectionLiteral(expr, table, entityClass, resolveVariables)?.let { return@mapIndexed it }
+            }
+            // D331（FR-0051）：`in` / `notIn` 的**值位**集合字面量也展开（index>=1；index=0 是列位）。
+            //
+            // 原契约（D292 V10 实测钉住）：值位集合字面量**不**展开，整段 `Arrays.asList("a","b")`
+            // 落成一个 `ValueArg(Placeholder(表达式原文))` → 渲染 `IN (?)`。面板不知道括号里有什么，
+            // 只能给一个**空**输入框——用户看到的就是「这条条件没有值 / 条件消失了」（FR-0051 原文）。
+            //
+            // 新契约（D331-D1 翻转）：字面量逐元素展开 → `IN ('a', 'b')`；元素该是字面量就是字面量、
+            // 该是占位符（变量元素）就是占位符（D331-D4：`Arrays.asList(x, "b")` → `IN (?, 'b')`）。
+            // 为什么翻转：V10 的顾虑是「没有用户输入时不臆造值」，而集合字面量里的元素是**源码里写死的**，
+            // 展开不是臆造；反过来不展开，等于让「固定条件」在预览里恒为空，与 FR-0051 的诉求直接冲突。
+            //
+            // 判据与 D296 同源（同一张 [COLLECTION_LITERAL_FACTORIES] + 同一 [isCollectionLiteralFactory]
+            // 形态判定），范围只限 in/notIn：`inSql` / `notInSql` / `between` / `allEq` / `apply` 以及
+            // 子查询形态（`in(col, Sub.class, w -> …)` 的 index=1 是类字面量、index=2 是 NestedArg）
+            // 都不是集合字面量形态，走原分支，行为零变化。
+            if (methodName in IN_VALUE_LIST_METHODS && index >= 1) {
+                expandCollectionLiteral(expr, table, entityClass, resolveVariables)?.let { return@mapIndexed it }
             }
             listOf(when {
                 // T-M21-04：allEq 的 Map 实参——Map.of / Map.ofEntries 调用静态展开键值对；
@@ -510,7 +526,7 @@ object ArgResolver {
     }
 
     // ------------------------------------------------------------------
-    // D296：MPJ Str 族的列名 List 实参展开
+    // D296 / D331：集合字面量实参展开（D296 列名位、D331 in/notIn 值位）
     // ------------------------------------------------------------------
 
     /**
@@ -518,27 +534,47 @@ object ArgResolver {
      * `com/github/yulichang/wrapper/interfaces/FuncStr.java`：`groupByStr` :328、`orderByStr` :449、
      * `orderByAscStr` :359、`orderByDescStr` :394）。
      *
-     * 只有这些方法的实参位才做集合字面量展开——其余位置的集合实参保持原口径
-     * （典型：`in(col, List.of(1, 2))` 渲染 `IN (?)`，D292 V10 实测钉住）。
+     * 这些方法的列名实参位做集合字面量展开（D296）。
      */
     private val STR_COLUMN_LIST_METHODS = setOf("groupByStr", "orderByStr", "orderByAscStr", "orderByDescStr")
 
-    /** 可静态展开的集合字面量工厂：`List.of` / `Arrays.asList` / `Collections.singletonList` / Kotlin `listOf`。 */
+    /**
+     * D331（FR-0051）：值位集合字面量需要展开的条件方法。
+     *
+     * 只认**基底名** `in` / `notIn`。MPJ 的变体后缀族（`inIfNotEmpty` / `notInIfNotEmpty`）不在本表内：
+     * 后缀归一化在 `WrapperLocator.stripConditionVariantSuffix` 与 `QueryWrapperParser` 各有一处
+     * 同源实现（L117：判据两侧同源、不得出现第三份规则），而 [toWrapperCall] 拿到的是**原始**方法名。
+     * 故变体族本单保持 `IN (?)` 旧口径——它至少与 D292 V10 一致，不是新引入的静默丢失。
+     */
+    private val IN_VALUE_LIST_METHODS = setOf("in", "notIn")
+
+    /**
+     * 可静态展开的集合字面量工厂：`List.of` / `Arrays.asList` / `Collections.singletonList` /
+     * `Collections.singleton` / Kotlin `listOf`（D331 起 `singleton` 也收——它是同族的单元素工厂，
+     * 此前只服务 D296 的列名位，值位展开需要它，加进本表即两处同时生效，不另立白名单）。
+     */
     private val COLLECTION_LITERAL_FACTORIES: Map<String, Set<String>> = mapOf(
         "of" to setOf("List", "ImmutableList", "Set", "ImmutableSet"),
         "asList" to setOf("Arrays"),
         "singletonList" to setOf("Collections"),
+        "singleton" to setOf("Collections"),
         "listOf" to setOf(""),
     )
 
     /**
      * 集合字面量 → 展开后的实参列表；非集合字面量返回 null（调用方走常规单实参解析）。
      *
-     * 空字面量（`List.of()`）展开成空列表——官方语义即「零个列」，由解析器的零产出判据留痕。
-     * 元素沿用 [resolve]，故字符串字面量 → [WrapperArg.ValueArg] 的 `Literal`（列名可被
-     * `argAsColumn` 识别），运行时变量仍是占位符。
+     * 空字面量（`List.of()` / `Arrays.asList()`）展开成空列表：D296 的列名位由解析器的零产出判据
+     * 留痕；D331 的值位则让 `in` / `notIn` 落到「零个值」分支（条件省略 + 留痕，见
+     * `QueryWrapperParser.inList`）。
+     *
+     * 元素沿用 [resolve]，故字符串字面量 → [WrapperArg.ValueArg] 的 `Literal`（列名位可被
+     * `argAsColumn` 识别，值位可直接渲染成 `'a'`），运行时变量仍是占位符。
+     *
+     * 两处调用点共用本实现（D296 列名位 / D331 值位）——形态判定只有一份，
+     * 不要为任一侧另写集合工厂白名单。
      */
-    private fun expandStrColumnList(
+    private fun expandCollectionLiteral(
         expression: PsiExpression,
         table: TableInfo?,
         entityClass: String?,
