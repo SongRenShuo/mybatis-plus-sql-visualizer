@@ -57,6 +57,7 @@ oceanbase-client = { module = "com.oceanbase:oceanbase-client", version.ref = "o
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 # T-M23.13：真实 MP jar 进测试 classpath（Heavy 语义黄金用例的方法签名/注解元数据来源；
 # 与官方 API 覆盖矩阵基准一致；仅测试依赖，插件运行时零依赖不变）。
-# 注：MPJ 1.5.x 不在 Maven Central（实证 1.5.7~1.5.9 均 404，Central 最新 1.4.13），
-# 锚点/定位黄金用例所需签名（and(Consumer)/注解类）均由 mp-core 提供，暂不加 MPJ。
+# 注：MPJ 在 Maven Central 上是 com.github.yulichang:mybatis-plus-join-core（2026-12-13 复核 latest 1.5.10，
+# 1.5.7 起的版本都在；早先写的「1.5.x 不在 Central、最新 1.4.13」不成立）。这里仍不加 MPJ：锚点/定位
+# 黄金用例所需签名（and(Consumer)/注解类）均由 mp-core 提供。
 mp-core = { module = "com.baomidou:mybatis-plus-core", version.ref = "mp" }

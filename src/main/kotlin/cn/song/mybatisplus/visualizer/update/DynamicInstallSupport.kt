@@ -110,7 +110,7 @@ object DynamicInstallSupport {
         // 2. 开发态守卫（runIde/测试从 build/classes 加载，卸载/替换会误删构建产物）
         PlatformPluginInstaller.devGuardOrFailure()?.let { return it }
 
-        // 2.4 跨通道单调守卫（T-ChannelBridge T6）：待装版本不高于当前版本就不装。
+        // 2.4 跨通道单调守卫（T-ChannelBridge T6）：待装版本低于当前版本就不装（同版本放行，见 monotonicGate）。
         //     排在副本门之前——版本不单调时连隔离动作都不必做（不产生副作用）；
         //     排在开发态守卫之后——开发态的拒绝文案更具体，不该被版本判据抢走。
         monotonicGate(version)?.let { blocked ->

@@ -1000,8 +1000,10 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
      *    封装进别的助手（此时须把助手登记进 [psiValidationTokens]）。
      *  - **过报**：块内对**块内新解析**的对象读 `textRange`（非捕获元素）也会命中——当前仓内 0 例，
      *    遇到时应把该读挪出块外或加 `psi-capture:` 标注说明其非捕获元素。
-     *  - 覆盖的执行原语只有 `executeOnPooledThread`（仓内唯一在用的池化原语，42 处）；
-     *    `runAsync`/`supplyAsync`/`ReadAction.nonBlocking` 不在扫描面（仓内 0 处，见计划 §一「非问题」）。
+     *  - 覆盖的执行原语只有 `executeOnPooledThread`（[pooledThreadSites] 只提取它的站点）。
+     *    `ReadAction.nonBlocking` 自带读锁，块内读 PSI 不构成违规（它的 `submit(池)` 派发形态另见
+     *    `DelayedDispatchPsiReadGuardTest`）；`CompletableFuture.runAsync`、`schedule` 这类裸池化原语
+     *    不在扫描面里（2026-12-13 仓内 2 / 9 处），要纳入得先给 [pooledThreadSites] 补站点提取。
      */
     internal fun psiCaptureOffenders(
         sources: List<Pair<String, String>>,

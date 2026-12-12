@@ -2487,7 +2487,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **证据**（2026-12-13 文档对账时发现）：
 - 采集器五处修复的提交 `a8e8e6d09`（11-13 08:32 落定，260 行，blob `f6517ef93`）；同日 11:35 的合并 `d25e2a653`（并入 t-merge-preview-trio）：第一父是修复版，第二父是 11-12 的旧版（blob `7aa51b7a`，234 行），合并结果取了旧版。`git diff d25e2a653^1 d25e2a653 -- dev-support/svbackup/svbackup-collect.sh` 是 18 增 44 删。
 - `git log -- dev-support/svbackup/svbackup-collect.sh` 只列出 11-12 的 `88ea0d2ca`；加 `--full-history` 才出现 `d25e2a653` 和 `a8e8e6d09`。
-- 此后到 12-13，仓库里的采集器一直没有这五处修复（拿 `mysqldump` 当枚举客户端、`gs_dump` 不认 `PGPASSWORD` 等），照它重新部署会把 11-13 演练前修掉的 bug 带回去。找回时从当时的会话记录重放 11 次编辑，sha256 `fcf221dd…`，与 `a8e8e6d09` 的 blob 逐字节一致。经过见 `docs/架构设计/测试服务器备份与恢复体系-说明文档.md` §九。
+- 此后到 12-13，仓库里的采集器一直没有这五处修复（拿 `mysqldump` 当枚举客户端、`gs_dump` 不认 `PGPASSWORD` 等），照它重新部署会把 11-13 演练前修掉的 bug 带回去。找回时从当时的会话记录重放 11 次编辑，sha256 `fcf221dd…`，与 `a8e8e6d09` 的 blob 逐字节一致。找回与后续修复提交在 `434b25843`，经过见 `docs/架构设计/测试服务器备份与恢复体系-说明文档.md` §九。
 
 **正例**：合并后对第一父 diff 一眼，空的才往下走；运维脚本配本地自测，改完先跑。
 **反例**：① 以为「脚本入了库」就万无一失；② 用 `git log -- 路径` 判断改动还在；③ 合并后只跑编译和测试就宣布没有回退。
