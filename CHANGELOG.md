@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
 - **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。
 - **条件 Map 先落局部变量、再逐条 `put` 的写法不再丢 WHERE（`2f34000`）**：`params.put(...)` 逐条并入还原，预览出完整条件与排序，不再退化成全表查询。
 - **自研 JPA 通用基类 Map 查询（T-JpaGenericCoreMapParams）**：子类调用可按实体实参解析，支持 likeR/likeL 等用户算子，实体解析失败时给出可见原因。
