@@ -37,6 +37,14 @@ python dev-support/repo/gen-plugins-xml.py
   形状变了就报错，绝不自己拼地址。
 - 默认只写**最新版本一条**；`--all-versions` 把目录里每个包都列一条（体积见 §四）。
 - 幂等：输出无时间戳，条目按语义序升序，重跑字节一致（实测两次 sha256 相同）。
+- **正式版发出去之后别用默认参数**：默认取包目录里语义序最新的一个，此时最新的是正式版包，会把
+  正式版写进内测清单（2026-12-13 实测：生成器打 `[WARN] 最新包 2026.12.12 与 update/update.json 的
+  2026.12.12-beta.1 不同`，随后校验判红）。要给某个内测版重生成，把该版本的 zip 单独放进一个目录，
+  用 `--dist-dir` 指过去；这份 zip 要与 Gitee 发行版上的资产逐字节一致（下载后比 sha256）。
+- **发内测版时两件一起推进**：`update/update.json` 与本清单指向同一个内测版，发完跑一遍 §1.2 的校验。
+  2026-12-13 实测清单停在 `2026.12.10-beta.1`、`update.json` 已是 `2026.12.12-beta.1`——其后唯一的一个
+  内测版（中间跨了 `2026.12.10` / `2026.12.11` 两个正式版）没有重生成，线上 raw 清单也还是旧条目；
+  当时这一档只报 `[INFO]`，没人察觉。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
@@ -60,7 +68,9 @@ python dev-support/repo/validate-plugins-xml.py
 3. 条目按语义序升序、无重复 `(id, version)`；
 4. 与包内事实源对齐：本地包必须存在，包内 `plugin.xml` 的 id / version / since-build / until-build
    与清单一致（包内没写 until-build 时清单须写 `*`），`size` 等于真包字节数；
-5. 下载 URL 命名规则与 `update/update.json` 一致，且最新条目地址就是 `update.json` 的 `downloadUrl`；
+5. 下载 URL 命名规则与 `update/update.json` 一致，且最新条目的版本与地址就是 `update.json` 的
+   `version` / `downloadUrl`——清单落后于 `update.json` 同样退出码 1（2026-12-13 起；此前版本不同
+   只报 `[INFO]`，与「缺一条即失败」的写法不符）；
 6. 起 `python -m http.server`（`127.0.0.1` + 随机端口，后台，跑完必杀）真取三条 URL，
    都必须是 200，并把状态码打进报告（见 §三）。
 
@@ -160,6 +170,25 @@ python dev-support/repo/validate-plugins-xml.py
 > 摆进临时目录，只把 host 换成 `127.0.0.1`。字节数、magic、`Content-Length` 都是真的；
 > **它证明的是「路径 + 字节可用」，不证明 Gitee 上那个文件真的存在**（见 §六）。
 
+2026-12-13 重生成（清单推进到 `2026.12.12-beta.1`，`--dist-dir` 指向只放了该包的目录）：
+
+```
+[gen] 发现 1 个包，语义序：2026.12.12-beta.1
+[gen] 写入 update/plugins.xml：1 条 plugin，57010 字节，已更新
+[gen]   2026.12.12-beta.1  since-build=243 until-build=*  size=9130995
+```
+
+事实源取的是从 Gitee 发行版下载回来的那份 zip：匿名 `curl -L` 得 HTTP 200、9130995 字节（302 到
+`foruda.gitee.com` 的 attach 地址），与本机 `build/distributions` 里同名包的 sha256 一致
+（`0f2f89e0fa583520…`），包内 `<version>` 为 `2026.12.12-beta.1`。校验 `通过 20 / 失败 0`、退出码 0，
+HTTP 部分 `GET /plugins.xml` 与带平台三参数各 200（57049 字节），
+`GET releases/download/2026.12.12-beta.1/…zip` 返回 200、`Content-Length=9130995`、magic=`b'PK'`
+（57049 而不是 57010，是生成之后又做了 §七 的两行文案勘误）。
+
+同日另取了线上读数：`raw/master/update/plugins.xml` 匿名 HTTP 200（`text/plain; charset=utf-8`，
+55428 字节），带 `?build=…&os=…&arch=…` 也是 200，内容与当时 `origin/master` 的清单 sha256 一致
+（`23fc8a59…`），条目是 `2026.12.10-beta.1`——本地未推送的改动不会出现在线上，推送后要再看一次。
+
 ---
 
 ## 四、设计取舍
@@ -193,14 +222,16 @@ python dev-support/repo/validate-plugins-xml.py
 | 生成器：包名版本 ≠ 包内 `<version>` | `[FAIL] … 不一致，拒绝猜` |
 | 生成器：`update.json` 的 `downloadUrl` 形状变了 | `[FAIL] … 形状已变` / `[FAIL] … 反推模板不匹配命名规则` |
 | 生成器：包目录不存在 | `[FAIL] 包目录不存在` |
+| 清单停在旧内测版（`2026.12.10-beta.1`，而 `update.json` 是 `2026.12.12-beta.1`） | `[FAIL] 最新条目版本与 update/update.json 一致：清单 2026.12.10-beta.1 / update.json 2026.12.12-beta.1`，`通过 14 / 失败 1`，退出码 1（2026-12-13 实测；这一档此前只报 `[INFO]`） |
+| 生成器默认运行把正式版 `2026.12.12` 写进清单（`--out` 到临时文件再校验） | 同一判据 `[FAIL] … 清单 2026.12.12 / update.json 2026.12.12-beta.1`，`通过 14 / 失败 1`，退出码 1 |
 
 ---
 
 ## 六、未完成项与风险
 
-1. **Gitee 侧真实可达性没验**：本机只起 `127.0.0.1` 模拟，`raw/master/update/plugins.xml` 与
-   Release 资产的 HTTPS 可达性、CDN 缓存、`raw` 是否被墙，都要等发布后真机验一次（计划 §九「仓库 XML
-   格式与平台解析不符」的处置也是这条路）。
+1. **Gitee 侧真实可达性只验了一半**：2026-12-13 实测 Release 资产与 `raw/master/update/plugins.xml` 匿名
+   都能取到（读数见 §三）；没验的是推送后 raw 的缓存刷新时效（要等一次真正推送后再比 sha256）与
+   `raw` 在其它网络环境下是否可达（计划 §九「仓库 XML 格式与平台解析不符」的处置也是这条路）。
 2. **清单要用户手动登记**：不登记时平台来源只能落 Marketplace，计划 §4.1 的「通道串台」风险仍在
    （平台更新按钮指向稳定版）。这条靠计划 T3/T4（安装收尾写来源 + 关于页状态行）兜，本车道不做。
 3. **平台内部实现会变**：`RepositoryContentHandler` / `RepositoryHelper` 都是内部类，升级 IDEA 后建议
@@ -221,8 +252,9 @@ python dev-support/repo/validate-plugins-xml.py
 | 日期 | 条目 | 改了什么 | 为什么不重跑生成器 |
 |---|---|---|---|
 | 2026-12-13 | `2026.12.10-beta.1` | description 里「N+1 检测与定位」一句，中英各一处：琥珀徽章「×N 同模板」改成界面现行的「同结构 N 条」（面板全量同结构条目满 3 条），红色「疑似 N+1」写明是同线程 60 秒滑窗满 5 条、两枚并存而不是「升级」。id / url / version / size / change-notes 未动 | 源头 `src/main/resources/META-INF/plugin.xml` 同批订正，但 `2026.12.10-beta.1` 的包是旧源码打的 |
+| 2026-12-13 | `2026.12.12-beta.1` | 同一句、同样两处（条目本身是按 §1.1 重生成的；新条目的 description 仍带旧文案，再手工改这两行）。id / url / version / size / change-notes 都是生成器产物，未动 | 这个包同样是旧源码打的；下一个带着订正后描述的内测包发出来，重生成即自然覆盖 |
 
-勘误只动文案，不动条目指向：校验器不比对 description 文本，勘误前后
+勘误只动文案，不动条目指向：校验器不比对 description 文本，`2026.12.10-beta.1` 那次勘误前后
 `python -I dev-support/repo/validate-plugins-xml.py --no-http` 读数一致（通过 14 / 失败 0）。
-清单停在哪个版本仍以生成器为准，不手工推进——本机 `update/update.json` 已指向更新的内测版而
-清单没跟时，校验器只报 `[INFO]`（§1.2 第 5 条只在两者版本相同时才判红），要推进就重跑生成器。
+清单指向哪个版本只由重跑生成器改变，不手改 `version` / `url` / `size`；清单落后于
+`update/update.json` 时校验器直接判红（§1.2 第 5 条）。

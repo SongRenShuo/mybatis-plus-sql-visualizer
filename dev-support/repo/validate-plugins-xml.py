@@ -11,8 +11,8 @@
   4. 与包内事实源对齐：本地 `build/distributions/<artifact>-<ver>.zip` 必须存在，
      包内 `META-INF/plugin.xml` 的 id / version / since-build 与清单一致，
      until-build 一致（包内未写时清单须写 `*`），`size` 等于真包字节数；
-  5. 下载 URL 命名规则与 `update/update.json`（只读）一致，且最新版本的地址就是
-     update.json 的 downloadUrl；
+  5. 下载 URL 命名规则与 `update/update.json`（只读）一致，且最新条目的版本与地址就是
+     update.json 的 version / downloadUrl（清单落后于 update.json 同样判失败）；
   6. 起 `python -m http.server`（127.0.0.1 + 随机端口，后台，跑完必杀）真取一次：
      GET `/plugins.xml`、GET `/plugins.xml?build=…&os=…&arch=…`（平台会追加这三个查询参数，
      见 `RepositoryHelper#loadPluginModels`）、GET 一条 zip 下载地址，三条都必须是 200。
@@ -270,12 +270,18 @@ def validate(repo_root, plugins_path, dist_dir, do_http, gen, report):
                      entry["url"] if entry["url"] == expected else f"期望 {expected}，实际 {entry['url']}")
     newest = max(versions, key=gen.semver_key) if versions else None
     newest_entry = next((e for e in entries if e["version"] == newest), None)
-    if newest == update_version:
+    # 两个通道必须指向同一个内测版。2026-12-13 实测：清单停在 2026.12.10-beta.1 而
+    # update.json 已是 2026.12.12-beta.1，这一档当时只报 [INFO]，没人察觉。
+    # 现在版本不同直接判失败：发内测版时 update.json 与清单要一起推进，发完跑一遍本脚本。
+    same_version = report.check(
+        newest == update_version,
+        "最新条目版本与 update/update.json 一致",
+        f"清单 {newest} / update.json {update_version}"
+        + ("" if newest == update_version else "（先推进 update/update.json，或对最新内测包重跑生成器）"),
+    )
+    if same_version:
         report.check(newest_entry is not None and newest_entry["url"] == update_url,
                      "最新条目地址与 update/update.json 的 downloadUrl 一致", update_url)
-    else:
-        report.note("最新条目版本与 update/update.json 不同",
-                    f"清单 {newest} / update.json {update_version}（自研更新器与平台通道暂时指向不同版本）")
 
     # 6. 真起一次 HTTP 服务
     if not do_http:
