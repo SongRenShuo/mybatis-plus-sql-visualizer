@@ -10,7 +10,7 @@ import java.io.File
  *
  * 262 录制沙盒把单个 mapper XML 作为启动参数打开 → LightEditProject；平台 postStartupActivity
  * 不为 LightEdit 触发，插件所有项目级启动活动零日志，11 个 sqlv_ 工具一个都没注册。修复是在
- * mcp-optional.xml 增加 applicationActivity，与既有 postStartupActivity 共用同一个幂等同步器。
+ * mcp-optional.xml 增加 applicationInitializedListener（applicationActivity 是平台 allowlist-only，插件不可用），与既有 postStartupActivity 共用同一个幂等同步器。
  * 本类只做低依赖的结构断言（沿用本仓注册守卫的源码/描述符对账口径），不碰平台类。
  */
 class McpApplicationStartupRegistrationTest {
