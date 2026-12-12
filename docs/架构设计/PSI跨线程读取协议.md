@@ -1,9 +1,9 @@
 # PSI 跨线程读取协议
 
-> 适用：插件内一切「在非 EDT 线程读 PSI / Document」的代码，以及「在 EDT 上做文件/文档 I/O」的代码（第 5 节，2026-10-23 补）。
+> 适用：插件内一切「在非 EDT 线程读 PSI / Document」的代码，以及「在 EDT 上做文件/文档 I/O」的代码（第 5 节，2026-10-23 补），以及「在 EDT 上直读 PSI 或做导航」的代码（第 7 节，2026-12-13 补）。
 > 出处：T-PsiCaptureProtocol（竞品第八轮报告 §9.4 O-35，来源 §7.2 Z-16）。
-> 工具与守卫：`psi/PsiSnapshot.kt`（两段式快照，`capture(element)` 捕获 + `validate()` 校验）、`convention/BannedApiSourceScanTest`（psiCapture / edtReadContract 两条规则）。
-> 最后核实：2026-11-17（`PsiSnapshot` 的 `capture` / `validate` / `Valid` 形态未变；第 4 节池化原语清单与形态 B 的 nonBlocking 变体按当轮实况刷新）。
+> 工具与守卫：`psi/PsiSnapshot.kt`（两段式快照，`capture(element)` 捕获 + `validate()` 校验）；守卫分两处——`convention/BannedApiScanRuleTest`（`psiCapture` / `edtReadContract` 两条规则，用例名「池化线程内读PSI须走两段式快照校验或登记豁免」「跳转族调用点须持读权限_后台调用须包ReadAction」）与 `convention/BannedApiSourceScanTest`（「跳转族读权限运行期断言锚点」）。
+> 最后核实：2026-12-13（`PsiSnapshot` 的 `capture` / `validate` / `Validity.Valid` 形态未变；豁免表仍是 `ConvertToSqlAction.kt` 4 处；池化原语计数、守卫落点按当轮实况刷新；新增第 7 节）。
 
 ---
 
@@ -35,6 +35,8 @@ IDEA 的 PSI / Document 读取有两条独立约束，容易被混为一谈：
 要点：
 
 - EDT 天然持有读权限，**不需要**包 `ReadAction`；包了也无害（`compute` 在 EDT 内联执行）。
+- 「EDT 合法」在 2026.2 / 2026.3 上只是编译目标（243）上的说法：新平台对 EDT 上直读 PSI 有硬断言，
+  连 `PsiElement.navigate` 这类平台入口内部的懒解析都会抛，见第 7 节。
 - 「EDT 合法」不等于「可以慢」：PSI 定位/解析在 2025.3+ 属慢操作，EDT 上跑会被
   `Slow operations are prohibited on EDT` 拦下——所以形态 A 只适合 O(1) 纯语法判定
   （`WrapperAnchorDetector.anchorElement` 这类零 resolve 的快速路径）。
@@ -52,7 +54,7 @@ IDEA 的 PSI / Document 读取有两条独立约束，容易被混为一谈：
   但保留，仓内统一 `@Suppress("DEPRECATION")`）或 `ReadAction.nonBlocking`。
 - 代表：`log/CallerMethodRangeResolver.kt`（自包 `ReadAction`，EDT 与后台均可直调）、
   `log/MapperXmlLocator.kt`、`ui/SqlPreviewService.previewAsync`。
-- **nonBlocking 变体（2026-11 起在用，现 19 处）**：`ReadAction.nonBlocking{}.inSmartMode(project)
+- **nonBlocking 变体（2026-11 起在用，现 src/main 10 处代码调用）**：`ReadAction.nonBlocking{}.inSmartMode(project)
   .expireWith(project).coalesceBy(...)`——等待 smart mode 期间不占阻塞读锁、可被写请求撤销
   （代表：`MbgExampleCallResolver` 预取、`EntityClassFinder` 反查索引建立）。撤销/失败的语义必须
   **如实降级 + 冷却重试**（反查索引 `INDEX_RETRY_COOLDOWN_MS=10s`、MBG 预取 10s 冷却 + 耗时熔断），
@@ -113,10 +115,13 @@ app.executeOnPooledThread {
 它要的是「调用方持读权限」这一条：
 
 - 现网调用面全部合规：`log/SqlLogPanel.kt` 与 `log/HistorySqlLogPanel.kt` 的右键跳转在 EDT；
-  `log/CallerMethodRangeResolver.kt` 自包 `ReadAction`（属形态 B）。
+  `log/CallerMethodRangeResolver.kt` 自包 `ReadAction`（属形态 B）；
+  `log/LogEntryJumpOps.kt` 是三处右键菜单共用的跳转转接件（T-RecentExecMenu），同样只在 EDT 上被调。
 - 该约定自 T-PCP-03 起有双重保障：`SourcePathResolver.resolveVirtualFile` 入口
   `assertReadAccessAllowed()` 硬断言（后台裸调即抛，违约暴露在调用点），
-  加上守卫规则 `edtReadContract`（调用点文件须含 `ReadAction` 或登记在 EDT 白名单）。
+  加上守卫规则 `edtReadContract`（调用点文件须含 `ReadAction` 或登记在 EDT 白名单，白名单即上面四个文件）。
+  运行期硬断言另有两处入口也带（`context/ActualSqlPsiResolver.kt`、`context/ModuleIdentityResolver.kt`，
+  O-145），守卫只钉了 `SourcePathResolver` 那一处。
 
 反例：将来把「跳转到源码」挂到后台索引回调里裸调 `EntryJumpResolver.resolve`——
 源码级规则与运行期断言都会拦下。
@@ -125,15 +130,15 @@ app.executeOnPooledThread {
 
 | 规则 | 位置 | 拦什么 |
 |---|---|---|
-| `psiCapture` | `convention/BannedApiSourceScanTest` | `executeOnPooledThread` 池化块内出现 PSI 读令牌（`containingFile` / `viewProvider.document` / `.textRange` / `.textLength`）却无校验令牌（`PsiSnapshot` / `validatedRecentAnchor(` / `validatedMethodRows(`），且无 `// psi-capture: <理由>` 标注、文件不在豁免表 |
-| `edtReadContract` | 同上 | 跳转族调用点文件既无 `ReadAction` 又不在 EDT 白名单 |
-| 断言锚点 | 同上 | `SourcePathResolver.resolveVirtualFile` 丢失 `assertReadAccessAllowed()` |
+| `psiCapture` | `convention/BannedApiScanRuleTest` | `executeOnPooledThread` 池化块内出现 PSI 读令牌（`containingFile` / `viewProvider.document` / `.textRange` / `.textLength`）却无校验令牌（`PsiSnapshot` / `validatedRecentAnchor(` / `validatedMethodRows(`），且无 `// psi-capture: <理由>` 标注、文件不在豁免表 |
+| `edtReadContract` | 同上 | 跳转族调用点文件既无 `ReadAction` 又不在 EDT 白名单（`jumpFamilyReadAllowedFiles`） |
+| 断言锚点 | `convention/BannedApiSourceScanTest` | `SourcePathResolver.resolveVirtualFile` 丢失 `assertReadAccessAllowed()` |
 
-`psiCapture` 的边界（如实登记，两个方向都有；2026-11-17 按当轮实况刷新）：
+`psiCapture` 的边界（如实登记，两个方向都有；2026-12-13 按当轮实况刷新）：
 
 - 漏报：PSI 读被挪进池化块**调用的另一个函数**即脱离扫描面（规则只看池化块本体）。
-  扫描面也**只盖 `executeOnPooledThread` 一种池化原语**（现 src/main 74 处）——仓内另有两种在用
-  原语守卫看不见：`ReadAction.nonBlocking`（19 处，块自带读权限但仍是后台线程，元素有效性问题
+  扫描面也**只盖 `executeOnPooledThread` 一种池化原语**（现 src/main 79 处代码调用）——仓内另有两种在用
+  原语守卫看不见：`ReadAction.nonBlocking`（10 处代码调用，块自带读权限但仍是后台线程，元素有效性问题
   同样存在）与 `AppExecutorUtil.getAppScheduledExecutorService().schedule` 延迟派发（4 处，
   代表 `GutterWarmScheduler`——派发体跨过任意长的延迟后再碰 PSI，捕获元素存活与否完全不在
   守卫视野内）。这两种原语上的 PSI 读**合规靠自律**：nonBlocking 块内只用块内解析的对象，
@@ -177,3 +182,43 @@ app.executeOnPooledThread {
   而是补形态 C 的失效校验与守卫。
 - 真机走查（留人工）：快速编辑 mapper 文件（触发写）同时观察 gutter 标记——无异常、无错值标记；
   日志面板右键跳转在文件被外部修改后行为如实（不跳到错位置）。
+
+## 7. 丁类：2026.2 / 2026.3 上 EDT 直读 PSI 的硬断言（T-FrameJumpReadAction，2026-12-02）
+
+形态 A 的「EDT 天然持有读权限」在编译目标 243 上成立，在 2026.2 / 2026.3 上不成立：新平台对 EDT 上直读
+PSI 有硬断言（`Read access is allowed from inside read-action only … consider wrapping your code in
+WriteIntentReadAction`）。断言不一定出在自己的代码里——平台 API 内部的懒解析同样会触发。
+
+调用栈弹层逐帧跳转（`ui/StackFrameHover` → `ui/FrameJumpAnchor`）是现成实例：`element.navigate(true)`
+里 `EditSourceUtil.canNavigate → ClsMethodImpl.getNavigationElement → JavaPsiFacadeImpl.findClass`
+这一路要读权限，用户 2026.3 的 idea.log 里 78 次断言、19 次 `Plugin to blame`，现象是「点了没反应」。
+只给 `navigate` 包上读动作也不够：同一条链上 `JavaFullClassNameIndex.getClasses` 在 EDT 上访问索引，
+另触发 `Slow operations are prohibited on EDT`。
+
+合规形态是两段式（`FrameJumpAnchor.navigatePsiUnderWriteIntent` 是 PSI 导航的唯一出口）：
+
+1. **解析在后台读动作里做**：`ReadAction.nonBlocking<FrameJumpPlan?> { planFrameJumpUnderRead(project, frame) }`
+   ——不持读锁等索引，可被写动作撤销；导航元素也在这一步预热，回 EDT 后不再碰索引。
+2. **回 EDT 决策与导航**：`WriteIntentReadAction.run(Runnable { element.navigate(true) })`。用写意图读动作
+   而不是普通 `ReadAction`，依据是平台报错原文点名它，以及仓内 `execute/DataSourceSelector.kt` 在 EDT 上
+   attach 控制台的同性质先例。
+
+两条容易踩的 API 事实：
+
+- `WriteIntentReadAction.run(ThrowableRunnable)` / `compute(ThrowableComputable)` 自 2026.2 起改名为
+  `runThrowable` / `computeThrowable`。按 243 编译写 `run<RuntimeException> { … }` 能编过，到 2026.3
+  运行期是 `NoSuchMethodError`。跨平台只能引用两版都有的交集：`run(Runnable)` / `compute(Computable)`，
+  重载要显式写 `Runnable`。
+- `navigate` 是异步打开编辑器，失败没有返回值可判——出口整体 `catch (Throwable)`，fatal 透传、其余记 warn
+  并退回 `OpenFileDescriptor` 打开文件，不让跳转静默失效。
+
+守卫：`ui/FrameJumpNavigateGuardTest`（`.navigate(` 只允许出现在出口函数体内或 `OpenFileDescriptor(...)`
+接收者上；出口必须含 `WriteIntentReadAction.run(Runnable`、不得出现带类型实参的 `WriteIntentReadAction.run<`；
+执行本体里的 PSI 导航必须走出口）。
+
+验证口径：这类断言在 243 的 headless 测试里不出现，243 的绿不能当证据；验收要在 2026.x 的 runIde 沙盒
+或真机上看 idea.log 的断言与 `Plugin to blame` 计数。
+
+同族的另一条（T-PreviewFallbackEdtSlowOps，2026-11-26）：`previewAsync(project, compute) { onResult }` 的
+`onResult` 在 EDT 上执行，只能分发与渲染；凡走 `FileBasedIndex`（含自定义索引 `MapperNamespaceIndex`）/
+`ProjectFileIndex` / VFS 的解析一律放进 `compute` 块，用 holder 传给回调。守卫 `PreviewCallbackRenderOnlyGuardTest`。

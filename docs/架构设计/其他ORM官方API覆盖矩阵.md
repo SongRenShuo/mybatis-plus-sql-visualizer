@@ -11,6 +11,8 @@
 > **任务编号**：SD=Spring Data JDBC/R2DBC，JO=jOOQ，QD=Querydsl，EQ=Easy-Query，JM=Jimmer，XB=xbatis，DS=MyBatis Dynamic SQL，FM=Fluent MyBatis，DV=dbVisitor，BS/ST=BeetlSQL/sqltoy。均为预分配，立项时启用。
 >
 > **已转正备忘（不走本矩阵号段）**：iBatis 2.x 于 2026-11-10 以 **T-Ibatis2Support 系**独立交付（`<sqlMap>` 结构认领 + 20 形态官方 2.3.4.726 引擎逐字节黄金对照 + 双向跳转/交互式参数/编辑期能力），不属于「候选框架」——链路见《02-核心流程详解》§3之二、触发面见《预览触发面清单》#15/#16；同批交付的 MBG Example 条件还原（T-MbgExamplePreview，2026-11-12）走 mapper XML 既有管线，见《预览触发面清单》一之二。
+>
+> **版本复核（2026-12-13）**：§0 的「最新版」一列是 2026-09 的读数，没有整表重查。当天抽查 Maven Central：Spring Data JDBC 4.2.0、jOOQ 3.21.10、dbVisitor 6.8.3、Jimmer 0.12.6、sqltoy 6.0.18、xbatis 1.10.16（矩阵里依次是 4.1.1 / 3.21.8 / 6.7.0 / 0.9.96 / 5.6.94.RC6 / 1.10.8），MyBatis Dynamic SQL 2.0.0 与 Fluent MyBatis 1.10.1 没变；Querydsl（openfeign fork）、Easy-Query、BeetlSQL 的坐标没核对。已适配的框架里只有 xbatis 动了版本（1.10.8 → 1.10.16），方法名面有没有漂移没有做 jar 差分。
 
 ---
 
@@ -140,7 +142,7 @@
 | ComparableExpression：gt/goe/lt/loe/between/notBetween/min/max/coalesce | 🟡 | QD2 | gt/goe/lt/loe/between/notBetween 真渲染；**min/max/coalesce 在转换器零命中，未建模**（函数包裹后的 receiver 也过不了 `resolvePath`，QuerydslConverter.kt:641） |
 | StringExpression：like/notLike/likeIgnoreCase/contains/startsWith/endsWith/lower/upper/trim/substring/concat | 🟡 | QD2 | like/notLike/likeIgnoreCase/contains/startsWith/endsWith（receiver 为普通路径）真渲染，LikePosition 直接对应；**lower/upper/trim/substring/concat 的 receiver 是方法调用**，`resolvePath` 只沿 `PsiReferenceExpression` 走、方法调用直接返回 null（QuerydslConverter.kt:641）→ 整条谓词进留痕（:558-566），SQL 不含该条件 |
 | NumberExpression：add/subtract/multiply/divide/mod/abs/sum/avg | 🟡 | QD3 | Raw 或算术 RawExpr |
-| BooleanExpression and/or/not/isTrue/isFalse + BooleanBuilder 动态累积 | ✅ | QD2 | Group；BooleanBuilder 链式 and/or 可静态收集 |
+| BooleanExpression and/or/not/isTrue/isFalse + BooleanBuilder 动态累积 | ✅ | QD2 | Group；BooleanBuilder 链式 and/or 可静态收集。D306（`fd47649a8`，2026-11-30）补了两处静默丢失：`new BooleanBuilder(pred)` 的初始谓词照常进 WHERE，`select` 投影解析失败会点名而不是悄悄换成全列 |
 | **表达式树 walker**（where 实参是 Operation mixin 表达式树而非平铺链） | ✅ | QD4 | 唯一新件：Predicate→Condition 递归收集器（量级小） |
 | Q 类（EntityPathBase + BeanPath.createString/Number/... 属性名字面量） | ✅ | QD5 | APT 源在 generated-sources/annotations，PSI 可读；字段类型名→StringPath/NumberPath 可判；列名映射走实体 @Table/@Column（复用 JpaEntityResolver） |
 | JPAExpressions 子查询（select/selectFrom/avg/max/min/treat/type） | ⬜ | QD6 | 复用子查询渲染 |
@@ -214,7 +216,7 @@
 | SqlTable.of("t_user") / table.column("id", JDBCType) 手写常量 | ✅ | DS2 | 列名直接可读（无生成代码） |
 | VisitableCondition 谓词 50+（isEqualTo/isNotEqualTo/isIn/notIn/isLike/isBetween/isNotNull/isNull/...） | 🟡 | DS3 | 已建模 20 个：比较 10（isEqualTo/isNotEqualTo/isGreaterThan 系 + 4 个别名）、isIn/isNotIn/in/notIn、isNull/isNotNull、isLike/isNotLike、isBetween/isNotBetween（MdsConverter.kt:113-137）；其余谓词落 `noteUnparsed` 留痕（:368），SQL 不含该条件 |
 | RenderingStrategy：MyBatis3（#{} / p1,p2）与 SpringNamedParameter（:name） | ✅ | DS4 | 占位符形态与插件参数面板两套对齐 |
-| orderBy(descending)/groupBy/having/limit/fetchFirst/offsetWhenPresent/union/join(JoinType,...) | 🟡 | DS1 | **仅 orderBy/limit 真渲染**（MdsConverter.kt:208-209）；groupBy/having/fetchFirst/offsetWhenPresent/union/join 全部落 `else -> noteUnparsed`（:222-223），SQL 里没有这些子句 |
+| orderBy(descending)/groupBy/having/limit/fetchFirst/offsetWhenPresent/union/join(JoinType,...) | 🟡 | DS1 | **仅 orderBy/limit 真渲染**（MdsConverter.kt:208-209）；groupBy/having/fetchFirst/offsetWhenPresent/union/join 全部落 `else -> noteUnparsed`（:222-223），SQL 里没有这些子句。D305（`a58a619e5`，2026-11-30）起写语句上的 limit 也不再丢：`update(...)` / `deleteFrom(...)` 链的 limit 段进语句模型的 `limit` 字段，渲染与否由方言的 `supportsUpdateLimit` 与语句形态决定，形态不合法时在 SQL 末尾注释留痕 |
 | update/delete/insert(+multiple/insertSelect) DSL + build().render() | 🟡 | DS5 | update/deleteFrom 链已建模（`ENTRY_METHODS` 含 deleteFrom/update，MdsConverter.kt:104）；**insert/insertMultiple/insertSelect 不在 `ENTRY_METHODS`，整链不认领、无预览**；build/render 是终态，不参与 SQL 拼装 |
 | **成本结论** | — | — | **5-15%**；P0 候选 |
 
@@ -277,3 +279,4 @@
 | 2026-10-27 | **合并状态订正**：核实 `a3ccca6c`（M44 第一批）已在 master 历史，`converter/` 下 EasyQuery/Xbatis/Mds/Querydsl 四个转换器均在主线且后续有修复（`e8909d70` SPI 穿 project、`4d6a976f` flagSource 口径统一、`6062c26d` 同构普查）；原「分支未合并 master」表述作废。矩阵状态列无变化（仍待立项项不变） |
 | 2026-11-13 | **iBatis 2.x 转正备忘**：登记 iBatis 2.x 已于 2026-11-10（v2026.11.10）以 T-Ibatis2Support 系交付、MBG Example 条件还原于 2026-11-12（v2026.11.12）交付——两者不经本矩阵任务号段（见头部「已转正备忘」），矩阵状态列仍只反映候选框架 |
 | 2026-11-30 | **标记口径补节 + 9 行 ✅ 降 🟡（D307）**：新增「标记口径」三档定义（✅=真渲染 / 🟡=留痕或部分 / ⬜=未做），明确「留痕」不等于支持；按代码实况降级——§3 QD1 join 族（QuerydslConverter.kt:204、:229）、QD2 StringExpression 函数族与 eqAny/eqAll/count/countDistinct/min/max/coalesce（:545-551、:641、转换器零命中）、§4 EQ5 whereObject/union（EasyQueryConverter.kt:253）、§7 DS1 groupBy/having/fetchFirst/offsetWhenPresent/union/join（MdsConverter.kt:222-223）、DS5 insert 族（:104）、DS3 谓词面 20/50+（:113-137、:368）；原「与 MP 1:1」「fetchJoin→JOIN FETCH」「EntityPageAble1」等备注同步改写 |
+| 2026-12-13 | **架构文档同步时核对**：四个转换器（EasyQuery / Xbatis / Mds / Querydsl）自 2026-11-30 的 D305、D306 之后没有再改，矩阵状态列不变。补记两条已落地但表里没写的行为：§7 DS1 行加 D305（`update` / `deleteFrom` 链上的 limit 进语句模型，按方言与语句形态决定渲染）；§3 QD2 行加 D306（`new BooleanBuilder(pred)` 初始谓词进 WHERE、`select` 投影失败点名）。另在头部加各框架最新版的抽查读数（只查版本号，没做 jar 差分） |

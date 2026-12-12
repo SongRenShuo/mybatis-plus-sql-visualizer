@@ -2,7 +2,7 @@
 
 > **文档用途**：本矩阵是「MyBatis-Plus SQL Visualizer」插件对 **MyBatis-Plus（MP）与 MyBatis-Plus-Join（MPJ）官方全部 API** 的覆盖矩阵，作为**全量兼容测试语料基座**（对应开发计划 **T-M20-01**）：每行一个「API → 目标状态 → 对应任务 → 备注」，用于批量生成 fixture 测试（已支持 API 断言 SQL 文本；未支持 API 断言不抛异常 + 可读占位提示），并作为各里程碑验收的对照清单。
 >
-> **版本基线**：MP **3.5.15**（真实项目）/ 最新 **3.5.17**（2026-07-08 发布）；MPJ **1.5.6**（真实项目）/ 最新 **1.5.9**。插件为 PSI 静态分析（不依赖用户工程 classpath），**按最新稳定版 API 方法名超集收录**，旧版本项目天然兼容（子集）；API 引入版本见 §2.7 与备注。
+> **版本基线**：MP **3.5.15**（真实项目）/ 最新 **3.5.19**（2026-12-01 发布，中间还有 3.5.18 / 3.5.18.1）；MPJ **1.5.6**（真实项目）/ 最新 **1.5.10**（2026-12-06 上架 Maven Central）。矩阵条目按 3.5.17 / 1.5.9 的 API 收录；2026-12-13 用 javap 对 3.5.17 → 3.5.19（core / extension / annotation 三个 jar）与 1.5.9 → 1.5.10（join-core）做了公开签名差分，差异逐条落在对应行，汇总见 §5。插件为 PSI 静态分析（不依赖用户工程 classpath），**按最新稳定版 API 方法名超集收录**，旧版本项目天然兼容（子集）；API 引入版本见 §2.7 与备注。
 >
 > **状态图例**：✅ = 已支持（目标达成）；🟡 = 部分支持（形态有限制）；⬜ = 暂不支持 / 文档化边界（远期或外部依赖）。
 >
@@ -26,7 +26,7 @@
 | `eqOrIsNull`（3.5.17 新增） | ✅ | T-M20-09 | 值可静态判定 null → `col IS NULL`，否则 `= ?`；boolean 重载同 |
 | `between/notBetween` | ✅ | —（既有能力） | lo/hi 双占位符参数面板 |
 | `like/notLike/likeLeft/likeRight/notLikeLeft/notLikeRight` | ✅ | —（既有能力） | like 六族全支持；LIKE 字面量引号渲染 |
-| `in/notIn`（Collection / varargs） | ✅ | —（既有能力） | IN 多值参数面板（逗号分割、逐值引号） |
+| `in/notIn`（Collection / varargs） | ✅ | —（既有能力）/ FR-0051（D331） | IN 多值参数面板（逗号分割、逐值引号）。值位是集合字面量时逐元素展开成 `IN ('a', 'b')`：认 `List.of` / `Set.of` / Guava `ImmutableList.of` / `ImmutableSet.of` / `Arrays.asList` / `Collections.singletonList` / `Collections.singleton` / Kotlin `listOf`（`psi/ArgResolver.expandCollectionLiteral`，MPJ 列名位 D296 与值位 D331 共用这一份工厂判定）；空字面量省略条件但留痕；元素是运行时变量时仍是占位符。MPJ 的 `inIfNotEmpty` / `notInIfNotEmpty` 不在此列（见 §2.4）。守卫 `converter/InCollectionLiteralExpandGuardTest` |
 | `inSql/notInSql` | ✅ | —（既有能力） | `col IN (sql 片段)` 原样透传 |
 | `eqSql/gtSql/geSql/ltSql/leSql`（3.5.6+） | ✅ | —（既有能力） | `col op (sql)` |
 | `isNull/isNotNull` | ✅ | —（既有能力） | 可挂条件开关 |
@@ -43,7 +43,8 @@
 | `set` / `setSql` / `setIncrBy` / `setDecrBy`（UpdateWrapper，3.5.6+） | ✅ | —（既有能力） | setIncrBy/DecrBy 官方 API 补充 |
 | `setEntity(entity)` | ✅ | T-M21-05 | 实体非 null 字段追加等值条件（复用实体字段展开逻辑） |
 | `lambda()` 转换 | ✅ | —（既有能力） | QueryWrapper → LambdaQueryWrapper |
-| `checkSqlInjection`（3.5.3.2+） | ✅ | —（语义开关） | SQL 片段注入校验开关；静态分析无实际注入面，按开关接受、不生成 SQL 差异 |
+| `enableAutoMapping` / `disableAutoMapping`（Lambda Wrapper，3.5.18+） | 🟡 | — | 自动映射开关，不改 SQL 文本。插件没有显式处理，行为与下一行的 `checkSqlInjection` 相同（2026-12-13 真实 PSI 实测同样出红字） |
+| `checkSqlInjection`（3.5.3.2+） | 🟡 | — | SQL 片段注入校验开关，静态分析没有注入面、SQL 文本无差异。但插件源码里没有显式处理（`src/` 全文零命中），也不在解析器的静默清单 `QueryWrapperParser.SILENT_METHOD_NAMES_COMMON` 里。2026-12-13 真实 PSI 实测（夹具里 `QueryWrapper` 可解析，等同依赖已索引的真实工程）：`qw.eq("code", "a").checkSqlInjection()` 预览 SQL 不变，`warning` 为「⚠ [预览] 有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」——对纯开关来说这句话不准确。MP 依赖解析不到的环境下该调用被 `WrapperLocator.isPseudoConditionCall` 当伪条件剔掉，不出红字。原登记 ✅「按开关接受」在代码里找不到对应实现，降为 🟡；收进静默清单还是单列说明，待定 |
 | `clear()` | ✅ | —（既有能力） | M19.5：clear 前条件截断丢弃 |
 
 ### 1.2 Wrapper 类型与工厂
@@ -55,16 +56,16 @@
 | `Wrappers` 工厂 5 方法：`query/lambdaQuery/update/lambdaUpdate/emptyWrapper`（3.5.9+ 位于 core.toolkit） | ✅ | —（既有能力） | 含 `Wrappers.<T>lambdaQuery()` 泛型形态 |
 | 链族 4 类：`QueryChainWrapper` / `LambdaQueryChainWrapper` / `UpdateChainWrapper` / `LambdaUpdateChainWrapper` | ✅ | —（既有能力） | 内部委托普通 Wrapper，SQL 生成复用 |
 | `ChainWrappers` 工厂：`queryChain/lambdaQueryChain/updateChain/lambdaUpdateChain/deleteChain/lambdaDeleteChain` | ✅ | —（P1-05，M19.5） | 6 方法 |
-| Kotlin 侧：`KtQueryWrapper` / `KtUpdateWrapper` | 🟡 | T-M22-06 | ktQuery/ktUpdate 扩展链已支持（KtWrapperDetector 文本正则 MVP）；两 Wrapper 类直接构造形态仍缺 Kotlin PSI 解析 |
+| Kotlin 侧：`KtQueryWrapper` / `KtUpdateWrapper` | 🟡 | T-M22-06 | ktQuery/ktUpdate 扩展链已支持（KtWrapperDetector 文本正则 MVP）；两 Wrapper 类直接构造形态仍缺 Kotlin PSI 解析。上游 3.5.19 起把 Kotlin 专用 Wrapper 与 `Db` 的 Kotlin 链式入口标为弃用（迁移到 Lambda Wrapper 与链式 API），插件侧维持现状 |
 
 ### 1.3 链式调用（ChainQuery / ChainUpdate / IService 链入口）
 
 | 方法 / 重载形态 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
-| `ChainQuery` 终结点 7 个：`list()` / `list(IPage)` / `one()` / `oneOpt()` / `count()` / `exists()` / `page(P)` | ✅ | —（既有能力） | 赋值形态锚点（结果变量）已修复（M19.5） |
+| `ChainQuery` 终结点 7 个：`list()` / `list(IPage)` / `one()` / `oneOpt()` / `count()` / `exists()` / `page(P)` | ✅ | —（既有能力） | 赋值形态锚点（结果变量）已修复（M19.5）。终结点按方法名识别（`WrapperLocator.chainTerminalMethodNames`），3.5.18 新增的 `one(boolean throwEx)` 重载天然同路径 |
 | `ChainUpdate` 终结点 3 个：`update()` / `update(T)` / `remove()` | ✅ | —（P1-04，M19.5） | 链上 `update(T)` 实体字段展开 SET |
 | IService 链入口 5 个：`query()` / `lambdaQuery()` / `lambdaQuery(T)` / `update()` / `lambdaUpdate()` | ✅ | —（T-M15-01 / P1-03，M19.5） | 字符串链与 lambda 链；`isServiceChainStart` 守卫区分消费调用 |
-| IService 链入口 2 个：`ktQuery()` / `ktUpdate()` | ✅ | T-M22-06 | KtWrapperDetector 文本正则识别（映射 LAMBDA_QUERY/LAMBDA_UPDATE），PSI 级续链远期深化 |
+| IService 链入口 2 个：`ktQuery()` / `ktUpdate()` | ✅ | T-M22-06 | KtWrapperDetector 文本正则识别（映射 LAMBDA_QUERY/LAMBDA_UPDATE），PSI 级续链远期深化；上游 3.5.19 起已弃用这对入口，插件继续认 |
 
 ### 1.4 IService / IRepository（3.5.9 重构：IRepository 承载 CRUD，IService 保留便捷方法）
 
@@ -73,14 +74,14 @@
 | `save` / `saveBatch` | ✅ | —（M19.5 / T-M15-08） | INSERT 全列模板；T-M23-02 参数面板每 `?` 登记 `实体.列名` 输入行；T-M23-04 参数列级勾选——`@TableId(type = IdType.AUTO)` 主键默认不勾选（对齐 MP：自增主键不进 INSERT 列清单）；T-M23.3 列顺序角色分组（主键置顶/业务居中/fill 与逻辑删除沉底，面板同序）；T-M23.4 保留字按方言引用（`table` → `` `table` ``，列清单/表名/ON CONFLICT/EXCLUDED） |
 | `saveOrUpdate` / `saveOrUpdateBatch` | ✅ | —（T-M15-08） | UPSERT 模板；T-M23.2 主键**可选**（toggle 列默认勾选渲染完整 upsert，取消 → 纯 INSERT 新记录路径），非主键列可勾选（取消 → 同步退出 INSERT 列清单与冲突子句）；**T-M43 冲突子句按方言渲染**——MySQL 系 `ON DUPLICATE KEY UPDATE 列 = VALUES(列)`、PG 系 `ON CONFLICT (主键) DO UPDATE SET 列 = EXCLUDED.列`、Oracle/SQL Server/DM 降级纯 INSERT（无原生简洁 upsert） |
 | `saveOrUpdate(T, Wrapper)` | ✅ | T-M20-10 | UPSERT + wrapper 条件 + 实体字段展开 SET |
-| `removeById` / `removeByIds` / `remove` / `removeByMap` | ✅ | —（T-M15-08 / T-M20-07） | removeByMap：Map 等值链（字面量展开 / 变量占位）；T-M23-01 @TableLogic 实体软删除（UPDATE SET deleted=1 + AND deleted=0，无 @TableLogic 维持 DELETE）；T-M23-02 实参字面量内联 / 变量参数行 |
+| `removeById` / `removeByIds` / `remove` / `removeByMap` | ✅ | —（T-M15-08 / T-M20-07） | removeByMap：WHERE 固定占位 `<Map 等值条件: col = ? AND col = ? ...>`，Map 的键值不展开（字面量 Map 也一样，见 §1.5 `selectByMap`）；T-M23-01 @TableLogic 实体软删除（UPDATE SET deleted=1 + AND deleted=0，无 @TableLogic 维持 DELETE）；T-M23-02 实参字面量内联 / 变量参数行 |
 | `updateById` | ✅ | —（既有能力） | UPDATE 主键等值；T-M23-04 SET 列级勾选（默认全勾选，可按需取消——近似 NOT_NULL"只更新需要修改的字段"），WHERE 主键固定 |
 | `update(Wrapper)` / `update(T, Wrapper)` | ✅ | —（T-M15-04） | 实体字段展开 SET + wrapper WHERE |
 | `updateBatchById(Collection)` | ✅ | T-M20-10 | 批量 UPDATE 主键 IN（IService 便捷重载核对） |
 | `getById` / `getOptById` | ✅ | —（M19.5）/ T-M20-10 | getOptById → SELECT 主键等值（Optional 返回）；T-M23-01 @TableLogic 追加 `AND deleted = 0`；T-M23-02 实参字面量内联 / 变量参数行 |
 | `getOne` / `getOne(w, false)` / `getOneOpt` | ✅ | T-M20-06 | 双参 / 三参形态核对与锚点 |
 | `getMap` / `getObj` | ✅ | T-M20-06 | SQL 形态同 selectList，仅返回差异 |
-| `list` / `listByIds` / `listByMap` / `listMaps` / `listObjs` | ✅ | —（M19.5）/ T-M20-06、T-M20-07 | listByMap Map 等值链；listMaps/listObjs 返回差异；T-M23-01 @TableLogic 批量查询追加 `AND deleted = 0` |
+| `list` / `listByIds` / `listByMap` / `listMaps` / `listObjs` | ✅ | —（M19.5）/ T-M20-06、T-M20-07 | listByMap：SELECT 全列 + WHERE 固定占位（同 `selectByMap`，键值不展开）；listMaps/listObjs 返回差异；T-M23-01 @TableLogic 批量查询追加 `AND deleted = 0` |
 | `count` / `exists` | ✅ | T-M20-06 | exists 消费锚点与 SQL 形态核对 |
 | `page` / `pageMaps` | ✅ | T-M20-06 | pageMaps SQL 同 page |
 | 便捷 4 方法：`saveBatch` / `saveOrUpdateBatch` / `removeBatchByIds` / `updateBatchById`（IService 3.5.9+ 仅剩默认方法，无 batchSize 版） | ✅ | —（T-M15-08 / T-M20-10） | 批量模板；与 IRepository 同名方法（含 batchSize 重载）同模板 |
@@ -91,17 +92,17 @@
 |------|:----:|------|------|
 | `insert` | ✅ | —（既有能力） | INSERT 全列 |
 | `deleteById` | ✅ | —（既有能力） | DELETE 主键等值（逻辑删除转 UPDATE，T-M23-01 落地：@TableLogic 实体软删除） |
-| `deleteByMap` | ✅ | T-M20-07 | DELETE + Map 等值链（T-M23-01 @TableLogic 转软删除） |
+| `deleteByMap` | ✅ | T-M20-07 | DELETE + WHERE 固定占位 `<Map 等值条件: col = ? AND col = ? ...>`（T-M23-01 @TableLogic 转软删除） |
 | `delete` | ✅ | —（既有能力） | DELETE + wrapper |
-| `deleteBatchIds`（旧名） / `deleteByIds`（新名，3.5.9+） | ✅ | —（P1-02，M19.5） | 新旧双名同模板；逻辑删除批量 → UPDATE SET del=1 WHERE id IN（T-M23-01 落地） |
+| `deleteBatchIds`（旧名） / `deleteByIds`（新名，3.5.9+） | ✅ | —（P1-02，M19.5） | 新旧双名同模板；逻辑删除批量 → UPDATE SET del=1 WHERE id IN（T-M23-01 落地）。上游 3.5.19 已把 `BaseMapper.deleteBatchIds` 这个 default 方法删掉，只留 `deleteByIds(Collection)` 与 `deleteByIds(Collection, boolean)`；插件继续认旧名，迁没迁移的项目都能预览 |
 | `updateById` / `update` | ✅ | —（既有能力） | 实体字段展开 SET |
 | `selectById` | ✅ | —（M19.5） | SELECT 主键等值（Operation.SELECT；T-M23-01 @TableLogic 追加 AND deleted = 0） |
-| `selectBatchIds`（旧名） / `selectByIds`（新名，3.5.9+） | ✅ | —（P1-02，M19.5） | SELECT 主键 IN（T-M23-01 @TableLogic 追加 AND deleted = 0） |
-| `selectByMap` | ✅ | T-M20-07 | SELECT 全列 + Map 等值链（T-M23-01 @TableLogic 追加 AND deleted = 0） |
+| `selectBatchIds`（旧名） / `selectByIds`（新名，3.5.9+） | ✅ | —（P1-02，M19.5） | SELECT 主键 IN（T-M23-01 @TableLogic 追加 AND deleted = 0）。旧名 `selectBatchIds(Collection)` 在 3.5.19 仍在（default 方法），被删的只是它的 `ResultHandler` 重载 |
+| `selectByMap` | ✅ | T-M20-07 | SELECT 全列 + WHERE 固定占位 `<Map 等值条件: col = ? AND col = ? ...>`（`psi/BatchOperationConverter.buildMapConditionBatch`：Map 键值按运行时数据对待、不展开，传 `Map.of("id", 1)` 这样的字面量也是占位——2026-12-13 真实 PSI 实测 `selectByMap(Map.of("id", 1))` 产出 `WHERE <Map 等值条件: col = ? AND col = ? ...>`；字面量 Map 展开目前只在 Wrapper 的 `allEq` 上有；T-M23-01 @TableLogic 追加 AND deleted = 0） |
 | `selectOne` / `selectOne(w, false)` | ✅ | T-M20-06 | 双参形态核对（追加 LIMIT 1 语义） |
 | `exists` | ✅ | T-M20-06 | SELECT EXISTS/1 形态 |
 | `selectCount` | ✅ | —（既有能力） | SELECT COUNT(*) |
-| `selectList` | ✅ | —（既有能力） | SELECT 全列 + wrapper；T-M23.3 列顺序角色分组（`id, 业务字段…, create_time, update_time, deleted`——主键置顶/业务居中/审计沉底，组内声明顺序）；T-M23.4 保留字按方言引用（列名/表名命中本方言保留字 → 按方言符号包裹；raw 形态 apply/子查询为文档化边界）；T-M23.5 批量 SELECT/DELETE/Map 模板与 setIncrBy/selectFunc/applyFunc 解析期拼接同规则补齐 |
+| `selectList` | ✅ | —（既有能力） | SELECT 全列 + wrapper；T-M23.3 列顺序角色分组（`id, 业务字段…, create_time, update_time, deleted`——主键置顶/业务居中/审计沉底，组内声明顺序）；T-M23.4 保留字按方言引用（列名/表名命中本方言保留字 → 按方言符号包裹；raw 形态 apply/子查询为文档化边界）；T-M23.5 批量 SELECT/DELETE/Map 模板与 setIncrBy/selectFunc/applyFunc 解析期拼接同规则补齐。3.5.19 新增抽象重载 `selectList(Wrapper, RowBounds)`，按方法名识别、与 `ResultHandler` 重载同路径（2026-12-13 真实 PSI 实测 `selectList(qw, new RowBounds(0, 10))` 预览与单参形态一致、无警示） |
 | `selectMaps` / `selectObjs` | ✅ | T-M20-06 | SQL 同 selectList，仅返回差异 |
 | `selectPage` / `selectMapsPage` | ✅ | T-M20-06 | 分页 SQL（LIMIT/OFFSET 按方言） |
 | `selectWithCursor`（3.5.17 新增） | ✅ | T-M20-06/09 | SELECT + ResultHandler 游标消费形态 |
@@ -125,18 +126,18 @@
 
 ### 1.7 内置 SqlInjector（无 XML 内置 SQL 模板面）
 
-**DefaultSqlInjector 默认注入 19 个 core 方法**（与 §1.5 BaseMapper 同名同模板）：
+**DefaultSqlInjector 默认实例化 13 个方法类**（`getMethodList` 字节码，3.5.17 与 3.5.19 一致；下表按 BaseMapper 方法名列出，与 §1.5 同名同模板）。`SelectOne` / `SelectPage` / `SelectMapsPage` / `SelectByMap` / `DeleteByMap` 不在默认注入清单里——它们在 BaseMapper 上是 default 方法，委托给上述方法（`deleteByMap` / `selectByMap` 的字节码是 `Wrappers.query().allEq(map)` 再走 `delete` / `selectList`），3.5.19 起这几个兼容方法类连同 `SelectBatchByIds` / `DeleteBatchByIds` 从 jar 里移除。原文写的「默认注入 19 个 core 方法」把 jar 里存在的方法类数当成了默认注入数，已订正：
 
 | core 方法 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
 | `Insert` | ✅ | —（既有能力） | insert 模板 |
-| `Delete` / `DeleteById` / `DeleteBatchByIds` / `DeleteByIds` | ✅ | —（既有能力 / P1-02） | 逻辑删除自动转 UPDATE |
-| `DeleteByMap` | ✅ | T-M20-07 | |
+| `Delete` / `DeleteById` / `DeleteByIds` | ✅ | —（既有能力 / P1-02） | 逻辑删除自动转 UPDATE |
+| `DeleteByMap` | ✅ | T-M20-07 | 同 §1.5 `deleteByMap`（固定占位）；3.5.19 起不再有独立方法类 |
 | `Update` / `UpdateById` | ✅ | —（既有能力） | |
-| `SelectById` / `SelectBatchByIds` / `SelectByIds` | ✅ | —（既有能力 / P1-02） | |
-| `SelectByMap` | ✅ | T-M20-07 | |
-| `SelectOne` / `SelectCount` | ✅ | —（既有能力） | |
-| `SelectList` / `SelectMaps` / `SelectObjs` / `SelectPage` / `SelectMapsPage` | ✅ | —（既有能力 / T-M20-06） | |
+| `SelectById` / `SelectByIds` | ✅ | —（既有能力 / P1-02） | `SelectBatchByIds` 兼容类 3.5.19 起移除，方法本身仍在 |
+| `SelectByMap` | ✅ | T-M20-07 | 同 §1.5 `selectByMap`（固定占位）；3.5.19 起不再有独立方法类 |
+| `SelectOne` / `SelectCount` | ✅ | —（既有能力） | `SelectOne` 是 BaseMapper 上的 default 方法，3.5.19 起不再有独立方法类 |
+| `SelectList` / `SelectMaps` / `SelectObjs` / `SelectPage` / `SelectMapsPage` | ✅ | —（既有能力 / T-M20-06） | `SelectPage` / `SelectMapsPage` 是 default 方法，3.5.19 起不再有独立方法类 |
 
 **extension 选装（自定义 SqlInjector 方法，用户工程装哪套注入哪套）**：
 
@@ -144,9 +145,9 @@
 |------|:----:|------|------|
 | `InsertBatchSomeColumn` | ✅ | —（T-M15-08） | 批量插入自定义列 |
 | `AlwaysUpdateSomeColumnById` | ✅ | —（静态近似） | 与 updateById 同模板，列集合语义静态近似 |
-| `LogicDeleteBatchByIds` | ✅ | —（静态近似） | 逻辑删除批量 → UPDATE SET del=1 WHERE id IN |
+| `LogicDeleteBatchByIds` | ✅ | —（静态近似） | 逻辑删除批量 → UPDATE SET del=1 WHERE id IN；上游 3.5.19 起这个选装类被移除 |
 | `Upsert`（3.5.13+） | ✅ | T-M20-08 | 复用 UPSERT 模板（对应 insertOrUpdate 全重载） |
-| `LogicDeleteByIdWithFill` | ⬜ | T-M22-02 补列 | ext jar 3.5.15 实证存在（2026-09-04 增量核验补列）；逻辑删除带 fill 字段 UPDATE 模板 |
+| `LogicDeleteByIdWithFill` | ⬜ | T-M22-02 补列 | ext jar 3.5.15 实证存在（2026-09-04 增量核验补列）；逻辑删除带 fill 字段 UPDATE 模板。上游 3.5.19 起这个选装类被移除，维持 ⬜ 不再投入 |
 
 ### 1.8 拦截器（模拟 = 在预览 SQL 中注入拦截器的 SQL 改写效果）
 
@@ -159,13 +160,16 @@
 | `IllegalSQLInnerInterceptor` | ⬜ | T-M22-02 | **不模拟**（文档化边界）：运行时 SQL 合法性校验，非 SQL 生成面 |
 | `DynamicTableNameInnerInterceptor` | ✅ | T-M22-02 | **已模拟**（F-6 交付，DynamicTableNameProcessor.kt 正则表名替换引擎） |
 | `DataPermissionInterceptor`（3.5.9+） | ✅ | T-M22-02 | **已模拟**（F-6 交付，DataPermissionPlaceholder.kt 占位提示形态） |
+| `ShardingInnerInterceptor`（3.5.18+，多数据源分片） | ⬜ | — | **不模拟**（文档化边界）：只做数据源路由（字节码里只调 `changeDatasource`），不改写 SQL 文本，预览没有可见差异 |
 
 ### 1.9 其他 SQL 生成面
 
 | 面 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
 | `Page` 构造（无参 / current,size / 带 OrderItem）与 `addOrder` / `optimizeCountSql` / `maxLimit` | ✅ | —（既有能力） | 分页渲染驱动；addOrder → ORDER BY；optimizeCountSql/maxLimit 语义开关近似 |
-| XML `${ew.customSqlSegment}` / `${ew.sqlSelect}` / `${ew.sqlSet}`（配套 `@Param("ew")`） | ✅ | T-M22-05（M26-B） | M26-B：Java↔XML 关联（Mapper `@Param("ew")` 解析 + WrapperLocator 展开 + 语句 id 关联） |
+| XML `${ew.customSqlSegment}` / `${ew.sqlSelect}` / `${ew.sqlSet}`（配套 `@Param("ew")`） | ✅ | T-M22-05（M26-B） | M26-B：Java↔XML 关联（Mapper `@Param("ew")` 解析 + WrapperLocator 展开 + 语句 id 关联）。`@Param(Constants.WRAPPER)` 这类常量引用与 `@Param("ew")` 等价（D325，`psi/ParamAnnotationName` 先 resolve 到字段再对 initializer 求值） |
+| Mapper 注解 SQL + Wrapper 形参（`@Select("… ${ew.customSqlSegment}")` 等） | ✅ | FR-0050（D323，D328 修复） | 预览以注解 SQL 为骨架、wrapper 产物为片段，列清单以注解为准（`psi/MapperAnnotationTemplateLocator` + `ui/AnnotationTemplateRenderer`）；只认 `@Select` / `@Insert` / `@Update` / `@Delete` 字面量注解，占位名须等于 wrapper 形参的 `@Param` 名；与 MP 运行时对齐，wrapper 取不到 WHERE 时按空串注入 |
+| 自研 Wrapper 子类（对官方 Wrapper 的再封装，如 `CustomJoinWrapper extends AbstractLambdaJoinBaseWrapper<…>`） | ✅ | T-ServiceJoinWrapperPreview（D256） | `WrapperLocator` 沿类型父链识别（`detectWrapperTypeDeep`：FQN 前缀 / 接口同名组合 / 依赖未索引时按链方法兜底）；声明行与 `selectJoinList` 等 join 消费调用行可预览，wrapper 未识别时 join 消费族不输出凭空条件。测试 `psi/WrapperTypeSuperChainTest` |
 | `Db` kit（`Db.getById/list/remove/update/saveBatch` 等静态 CRUD） | ✅ | T-M22-04 | 已交付：WrapperLocator.wrapperFactoryClassNames 含 "Db"，实体模板消费 |
 | `SimpleQuery`（`keyMap` / `map` / `group`） | ✅ | T-M22-04（M22） | wrapper 消费形态（默认 SELECT）；另有 list/list2List/list2Map/listGroupBy/peekStream（3.5.15 jar 增量核验补记） |
 | ActiveRecord（`AbstractModel.insert()/updateById()/deleteById()/selectAll()`） | ✅ | T-M22-04（M22） | qualifier 实体类型解析（无参形态）+ 注册表；另有 selectById/selectOne/selectPage/selectCount/selectList/delete/insertOrUpdate/update（3.5.15 jar 增量核验补记，3.5.15 无独立 Model 类） |
@@ -209,7 +213,7 @@
 
 | 方法 / 重载形态 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
-| `leftJoin` / `innerJoin` / `rightJoin` / `fullJoin`（各 **18 重载**，4 类同形态） | ✅ | —（既有能力）/ T-M21-02 | fullJoin 文档称无独立方法已过时，**按源码支持**（与 leftJoin 同 18 重载）；主表默认别名 t、副表 t1/t2... |
+| `leftJoin` / `innerJoin` / `rightJoin` / `fullJoin`（各 **18 重载**，4 类同形态） | ✅ | —（既有能力）/ T-M21-02 | fullJoin 文档称无独立方法已过时，**按源码支持**（与 leftJoin 同 18 重载）；主表默认别名 t、副表 t1/t2...。D311：无显式别名的类 join 渲染 `t` + 全局表序号（`t1`、`t2`…），不是实体类名首字母小写；显式别名的类 join 仍占一个序号，字符串 SQL 形态的 join 不占（`converter/WrapperConverter` 的 `MpjDefaultJoinAlias`，与 MPJ 1.5.8 真实渲染逐字核对） |
 | — 3 参单条件（`leftJoin(Class, left, right)`） | ✅ | —（既有能力） | 列对列比较识别 |
 | — 4 参别名（`leftJoin(Class, alias, left, right)`） | ✅ | —（既有能力） | M19.6 修复 on 双字符串 eq 列对列比较 |
 | — on lambda 多条件（`leftJoin(Class, on -> ...)`） | ✅ | —（既有能力） | parseOnLambda 字符串列 / apply 子查询支持 |
@@ -223,11 +227,11 @@
 
 | 方法 / 重载形态 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
-| MP 条件族全继承 + 每方法 alias 参数重载（eq 族 / like 六族 / between / in 族 / isNull / isNotNull / exists / apply / last / groupBy / having / orderBy 族等） | ✅ | —（既有能力） | 列自动带 t./t1. 前缀；`groupByStr/orderByStr` 字符串形态归一（T-M20-04） |
+| MP 条件族全继承 + 每方法 alias 参数重载（eq 族 / like 六族 / between / in 族 / isNull / isNotNull / exists / apply / last / groupBy / having / orderBy 族等） | ✅ | —（既有能力） | 列自动带 t./t1. 前缀；`groupByStr/orderByStr` 字符串形态归一（T-M20-04）。D296：`groupByStr` / `orderByStr` / `orderByAscStr` / `orderByDescStr` 的列名实参位做集合字面量展开，工厂判定与 §1.1 `in/notIn` 值位共用同一份 |
 | 子查询条件 12 个：`eq/ne/gt/ge/lt/le/in/notIn/exists/notExists/isNull/isNotNull(col, Class, wrapper)`（1.5.2+） | ✅ | —（M15 增补） | 独立解析器渲染 `t.id IN (SELECT ...)` |
 | IfExists 族 12 个（`eqIfExists` 等，1.4.9+） | ✅ | —（既有能力） | 归一为普通条件 |
 | `betweenIfExists` / `notBetweenIfExists`（1.5.6+） | ✅ | —（既有能力） | 归一为普通条件 |
-| `inIfNotEmpty` / `notInIfNotEmpty`（1.5.6+） | ✅ | T-M21-09 | IfNotEmpty 后缀归一 |
+| `inIfNotEmpty` / `notInIfNotEmpty`（1.5.6+） | ✅ | T-M21-09 | IfNotEmpty 后缀归一。值位**不做**集合字面量展开——值位展开只认基底名 `in` / `notIn`（`ArgResolver.IN_VALUE_LIST_METHODS`），这两个变体仍是 `IN (?)` 占位，与 §1.1 的 `in/notIn` 不同 |
 | `applyFunc`（`%s` 列 + `{0}` 参数，1.4.13+） | ✅ | —（既有能力） | |
 | `allEqStr`（字符串列 allEq 变体） | ⬜ | T-M21-04 补列 | 1.5.8 jar 增量核验补列（2026-09-04）：JoinAbstractWrapper/JoinAbstractLambdaWrapper 均有；复用 MapArg 模型 |
 | `around`（1.4.11+） | ✅ | T-M21-09 | 渲染位置对照 MPJ 源码 `getSqlAround()` 确认（ORDER BY 前后） |
@@ -246,7 +250,7 @@
 | `setTableName(Function)` 动态表名（1.4.4+） | ✅ | T-M21-09 | 动态不可求值 → 表名占位/提示 |
 | `pageByMain()` 主表分页 | ✅ | T-M21-09 | 渲染同 page |
 | `fill` 6 形态（1.5.1+ 关联填充） | ✅ | T-M22-01 | 已交付（MpjLambdaConverter 六形态解析 + MpjFillConverterTest）；主查询 + 关联键 IN 附加查询两段渲染 |
-| `checkSqlInjection` | ✅ | —（语义开关） | 同 MP，按开关接受 |
+| `checkSqlInjection` | 🟡 | — | 同 MP（§1.1）：SQL 文本无差异，但没有显式处理、不在静默清单，面板会出「无法静态解析」红字 |
 
 ### 2.6 消费方法与链终结点
 
@@ -265,7 +269,7 @@
 | DeleteJoin 链终结点：`deleteJoin()` | ✅ | T-M21-08 | |
 | 原生方法混用（MPJ wrapper 直接喂 `getOne/count/remove/update` 等原生消费方法） | ✅ | —（既有能力） | MPJ wrapper 继承 MP Wrapper，可喂原生消费 |
 
-> 注：官方确认**不存在** `selectJoinOnePage` 与 `insertJoin`，无需支持。
+> 注：官方确认**不存在** `selectJoinOnePage` 与 `insertJoin`，无需支持。MPJ 1.5.10 的 join-core 公开签名相对 1.5.9 无变化（2026-12-13 javap 差分），只删了跟随 MP 内部调整的三个注入方法类（`method.mp.SelectMapsPage` / `SelectOne` / `SelectPage`），Mapper 方法都在。
 
 ### 2.7 版本备注（各 API 引入版本）
 
@@ -284,7 +288,7 @@
 | `fill` / `selectSub` 字符串别名 | 1.5.1 | |
 | 子查询条件 12 个 / `from` / join `{0}` 参数化 / selectFunc 子查询占位 | 1.5.2 | 大版本（子查询族） |
 | `betweenIfExists` / `notBetweenIfExists` / `inIfNotEmpty` / `notInIfNotEmpty` | 1.5.6 | |
-| 最新版本 | 1.5.9 | 2026-07-10 发布（2026-09-04 核验修正，双渠道 GitHub atom + Maven Central lastUpdated），对应 MP 3.5.17+；1.5.8 ↔ MP 3.1.2~3.5.16 |
+| 最新版本 | 1.5.10 | 2026-12-06 上架 Maven Central（GitHub 上没有对应的 Release 说明页）；公开签名相对 1.5.9 无新增，见 §2.6 注。上一个版本 1.5.9 为 2026-07-10 发布（2026-09-04 核验修正，双渠道 GitHub atom + Maven Central lastUpdated），对应 MP 3.5.17+；1.5.8 ↔ MP 3.1.2~3.5.16 |
 
 ---
 
@@ -296,6 +300,7 @@
 |------|:----:|------|
 | 绝大多数行（计划内全部实现） | ✅ | 本矩阵即 T-M20-01 语料基座；实现一项、对应行标 ✅ 并新增 A 段 fixture 测试（断言 SQL 文本） |
 | `select(Class, Predicate)` / `selectFilter` 谓词精确求值 | 🟡 | 静态近似（T-M21-01）：psi 层识别 predicate lambda 体的字段白/黑名单，复杂谓词回退全列 |
+| `checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 纯开关 | 🟡 | SQL 文本无差异；插件没有显式处理，也不在解析器静默清单里，依赖可解析的真实工程里面板会出一条「无法静态解析」红字（2026-12-13 实测订正，原按 ✅「按开关接受」登记） |
 | `fill` 6 形态 | ✅ | T-M22-01 已交付（MpjLambdaConverter 六形态 + MpjFillConverterTest，见 §2.5）；MP 实体 `@TableField(fill=…)` 另由 FieldFill 安全模拟覆盖（显式字面量，不仿真 `MetaObjectHandler`；UPSERT 不模拟） |
 | `@Version` 乐观锁 / 拦截器模拟 | ✅ | T-M22-02（M22）——@Version 注入已交付；Tenant/DataPermission/DynamicTableName 已随 F-6 交付 ✅、BlockAttack 警示形态 🟡 |
 | 方言扩展（SQL Server / H2 / SQLite / MariaDB / 达梦 / KingBase） | ✅ | T-M22-03（M22），未知方言回退 MySQL；T-M43 补 upsert 按方言（MySQL 系 ON DUPLICATE KEY UPDATE / PG 系 ON CONFLICT / Oracle·SQLServer·DM 降级纯 INSERT）+ 达梦分页官方实证 + 反向解析分页三形态宽容（LIMIT..OFFSET / OFFSET..FETCH / FETCH FIRST） |
@@ -314,7 +319,8 @@
 | GitHub：baomidou/mybatis-plus | https://github.com/baomidou/mybatis-plus | 本地 **3.5.15 jar（javap 反编译）** + **v3.5.9 / v3.5.17 tag 源码**，与官方文档三方交叉核实 |
 | MPJ 官方文档 | https://mybatis-plus-join.github.io | 43 页文档（md 源） |
 | GitHub：yulichang/mybatis-plus-join | https://github.com/yulichang/mybatis-plus-join | master 分支源码（wrapper/query/base/interfaces/segments 40+ 文件逐行核对）；fullJoin 等文档/源码出入按源码为准 |
-| 版本信息 | GitHub releases/tags + Maven Central | MP 3.5.17（2026-07-08 发布）；MPJ 1.5.9（2026-07-10 发布）；各 API 引入版本见 §2.7 |
+| 版本信息 | GitHub releases/tags + Maven Central | MP 3.5.19（2026-12-01 发布；3.5.18 为 2026-10-25、3.5.18.1 为 2026-10-27）；MPJ 1.5.10（2026-12-06 上架 Maven Central）；各 API 引入版本见 §2.7 |
+| 上游增量差分（2026-12-13） | Maven Central jar + javap | MP 3.5.17 → 3.5.19 的 core / extension / annotation、MPJ 1.5.9 → 1.5.10 的 join-core，逐类比对公开成员（下载包 SHA1 与仓库 `.sha1` 一致）；只比对签名，发行说明里的行为修复未逐条验证 |
 
 ---
 
@@ -322,6 +328,7 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-13 | **按代码订正 + 上游增量**（插件 master@a43ba31a6）。① **状态订正**：`checkSqlInjection`（§1.1 / §2.5）由 ✅ 降为 🟡——插件源码里零命中、也不在解析器静默清单；真实 PSI 实测（`QueryWrapper` 可解析的夹具）SQL 不变但面板出「有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」，原文「按开关接受」找不到对应实现；新增 3.5.18 的 `enableAutoMapping` / `disableAutoMapping` 一行，实测同样出红字，同样 🟡；§3 规则表补一行。② **备注如实化**：§1.4 / §1.5 / §1.7 的 `*ByMap` 各处，WHERE 恒为固定占位文本、键值不展开（实测 `selectByMap(Map.of("id", 1))` 也是占位；原文「字面量展开 / 变量占位」「Map 等值链」与 `BatchOperationConverter.buildMapConditionBatch` 不符），状态不变；§1.7「默认注入 19 个 core 方法」订正为默认实例化 13 个方法类。③ **11-26 之后的插件增量**：§1.1 `in/notIn` 值位集合字面量展开（FR-0051 / D331）；§2.3 join 默认别名（D311）；§2.4 `groupByStr` 族列名位展开（D296）与 `inIfNotEmpty` 族不展开的边界；§1.9 新增「Mapper 注解 SQL + Wrapper 形参」（FR-0050 / D323）与「自研 Wrapper 子类」（D256）两行；XML `${ew.*}` 行补 `@Param` 常量引用（D325）。④ **上游增量**（javap 差分，§4）：MP 3.5.18 / 3.5.18.1 / 3.5.19 与 MPJ 1.5.10——`deleteBatchIds` 被删，`selectBatchIds` 只删了 `ResultHandler` 重载，新增 `selectList(Wrapper, RowBounds)` 与 `ChainQuery.one(boolean)`，Kotlin 专用 Wrapper 与 `Db` 的 Kotlin 链入口弃用，`LogicDeleteBatchByIds` / `LogicDeleteByIdWithFill` 等选装类移除，新增 `ShardingInnerInterceptor`（§1.8 ⬜ 不模拟）；MPJ 公开签名无变化。⑤ 版本基线由 3.5.17 / 1.5.9 更新为 3.5.19 / 1.5.10。 |
 | 2026-10-27 | **时效性复核（矩阵状态列无变化）**：核对 2026-10-20 之后 `converter/` 与 `psi/` 的提交，无影响 API 覆盖面者，三条均属实现加固——`f69f75fe`/`58dd0c23` 补 SQL 片段入口的字符串拼接实参与 `select`/`first`/`around`/`UNION`/`LIMIT` 占位符来源登记（§1.9 消费面，不新增 API）；`8267394d` 增 `[T-EmbeddedIdentify]` 嵌入展平诊断日志（INFO 级、不改语义）。另确认反向链路条件组修复 `661019b6`（OR 组不吞 OR、子组保留 NOT、`@TableLogic` 条件不重复生成）属 §1 条件构造器已有行的语义修正，不涉及新方法。 |
 | 2026-10-20 | **现状回填**：修正交付记录摘要「剩余 ⬜」旧口径——Tenant/DataPermission/DynamicTableName 已随 F-6 交付 ✅（§1.8）、MPJ `fill` 6 形态已随 T-M22-01 交付 ✅（§2.5/§3）；实体 `@TableField(fill=…)` 新增 **FieldFill 安全模拟**（显式字面量覆盖、不加载用户 `MetaObjectHandler`、UPSERT 不模拟、INSERT/UPDATE 模拟值优先，T-FieldFillPriority），按「部分覆盖」描述而非全仿真。 |
 | 2026-09-04 | **二轮时效性核验（四智能体 jar javap + releases 双渠道）**：① 确认 MP 3.5.17 / MPJ 1.5.9 仍为最新，修正 MPJ 1.5.9 发布日期为 2026-07-10（§2.7/§4）；② 过期行回填 8 处——§1.2 Kotlin 🟡、§1.3 ktQuery/ktUpdate ✅、§1.8 Tenant/DynamicTableName/DataPermission ✅ + BlockAttack 🟡、§1.9 Db kit ✅（SimpleQuery/ActiveRecord 备注补全）、§2.5 fill ✅；③ 新增行 5 处——§1.6 MP @OrderBy/@SqlCondition、§1.7 LogicDeleteByIdWithFill、§2.1 MPJBaseJoin、§2.4 allEqStr、§2.6 UpdateJoin setUpdateEntity 族/deleteAll（均注「增量核验补列」，引入版本待考证）；④ Kotlin 侧 §3 规则表同步 🟡。同日新建姊妹文档《JPA-Hibernate官方API覆盖矩阵》 |
