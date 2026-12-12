@@ -14,7 +14,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | **已立项，待实施**（P2；预计 1 行生产修复 + 2 条测试） |
+| 状态 | **已实施并合流**（`072565d8f`，2026-12-12；1 行生产修复 + 3 条测试 + 反向验证） |
 | 立项日 | 2026-12-12 |
 | 影响面 | `MapParamsWriteConverter`（UPDATE / DELETE 预览） |
 | 风险级别 | 低（只补 warning 透出，不改 SQL 生成/条件语义） |
@@ -129,7 +129,21 @@ model.unresolvedReason?.let { warnings += it }
 
 ---
 
-## 五、备注
+## 五、实施记录（2026-12-12）
+
+- 生产改动：`MapParamsWriteConverter.convert` 补
+  `model.unresolvedReason?.takeIf { it.isNotBlank() }?.let { warnings += it }`；类 KDoc 补非阻断口径。
+- 测试：`MapParamsWriteConverterTest` 新增 WW-1 DELETE / WW-2 UPDATE / WW-3 空白 reason；
+  修复前 **16 例 / 2 失败**（DELETE/UPDATE 两条），修复后 **16/0/0**。
+- 反向验证：摘掉透出行 → **2 红**；还原 → 复绿。
+- 定向 9 类：**130 例 / 0 失败 / 0 跳过**（含写转换器 16、读转换器 30、定位器 25 等）。
+- `testFast`（合流态）：**5800 例 / 8 跳过 / 0 失败 / 0 错误**。
+- 合流：`2dbdb23eb`（lane）→ `75d92ac50`（merge）→ `072565d8f`（EP 豁免 + 发行说明）。
+- CI：首轮 `48961730844` 红在既有 MCP `applicationInitializedListener` 非 dynamic（远端
+  `6027e4cd0` 的 run `48960604775` 同红，非本改动引入）；按守卫提示做 restart-only 豁免后，
+  最终 run `48963178128` **8/8 success**。
+
+## 六、备注
 
 - 修复点只有一行，但属于「读/写转换器口径分叉」这一类问题；建议后续在
   `Conversion` 工厂或公共基类里收敛「非阻断 reason 自动并入 warnings」，
