@@ -164,6 +164,29 @@ class UnknownMethodsSilentByFamilyTest {
         assertEquals(emptyList<String>(), inLambda.unknownMethods)
     }
 
+    /**
+     * MP 3.5.x 的三个纯开关：`checkSqlInjection`（运行期的注入校验）、`enableAutoMapping` / `disableAutoMapping`
+     * （3.5.18 起，只影响结果集自动映射）。它们不产出任何 SQL 片段，不属于「条件没进 SQL」，任何家族都不该报。
+     * 真实 PSI 形态的端到端用例见 [WrapperPureSwitchChainPsiTest]。
+     */
+    @Test
+    fun `纯开关方法在任何家族都静默`() {
+        listOf(
+            WrapperType.LAMBDA_QUERY, WrapperType.MPJ_LAMBDA, WrapperType.MPJ_QUERY, WrapperType.MPJ_LAMBDA_QUERY,
+            WrapperType.LAMBDA_UPDATE, WrapperType.LAMBDA_DELETE, WrapperType.QUERY, WrapperType.UPDATE,
+            WrapperType.UPDATE_JOIN, WrapperType.DELETE_JOIN,
+        ).forEach { type ->
+            listOf("checkSqlInjection", "enableAutoMapping", "disableAutoMapping").forEach { name ->
+                val statement = parse(type, eqCall("id", "1"), WrapperCall(name, emptyList()))
+                assertEquals(
+                    "$type 下 $name 是不产出 SQL 片段的纯开关，报出来就是误报",
+                    emptyList<String>(),
+                    statement.unknownMethods,
+                )
+            }
+        }
+    }
+
     /** 业务未知方法在任何家族都要报（分区不得把 else 分支收窄成「只报 MPJ」）。 */
     @Test
     fun `缺口D_业务未知方法在任何家族都报出`() {

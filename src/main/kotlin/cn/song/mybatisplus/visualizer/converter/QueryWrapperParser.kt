@@ -121,7 +121,9 @@ class QueryWrapperParser(
      * 集合内容的来源：
      *  - MP 类型互转标记（`lambda` / `stringQuery`）——两个 converter 家族都会先剔除大部分；
      *  - 写族 set 方法（`set` / `setSql` / …）——SET 子句来源，非 WHERE 条件；
-     *  - MPJ 逻辑删除控制（`disableLogicDel` 等六方法）——语义已知，由 SqlPreviewService 消费。
+     *  - MPJ 逻辑删除控制（`disableLogicDel` 等六方法）——语义已知，由 SqlPreviewService 消费；
+     *  - MP 纯开关（`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping`）——不产出 SQL 片段，
+     *    任何家族都没有、也不需要渲染实现。
      *
      * 只有**业务语义未知**的名字（自研 wrapper 的 `statusEq` / `byKeyword`、未来 MP 新方法）
      * 才会漏到 [unknownMethods]。
@@ -129,6 +131,11 @@ class QueryWrapperParser(
     private val SILENT_METHOD_NAMES_COMMON: Set<String> = setOf(
         // MP / MPJ 类型互转标记（两族都可能有）
         "lambda", "stringQuery",
+        // MP 纯开关：`checkSqlInjection`（3.5.3.2+）是运行期的注入校验，`enableAutoMapping` /
+        // `disableAutoMapping`（3.5.18+）只影响结果集自动映射。三个都不产出 SQL 片段，报出来是误报——
+        // MP 依赖可解析的真实工程里，链上带它们时面板会出「有 N 个链方法无法静态解析」的红字，
+        // 用户以为条件丢了，其实 SQL 一个字没少（2026-12-13 真实 PSI 复现）。
+        "checkSqlInjection", "enableAutoMapping", "disableAutoMapping",
         // 写族 set 方法（SET 子句来源，非 WHERE 条件）
         "set", "setSql", "setIncrBy", "setDecrBy", "setIfExists", "setApply",
         "setUpdateEntity", "setUpdateEntityAndNull",

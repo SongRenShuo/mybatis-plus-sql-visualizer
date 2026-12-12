@@ -43,8 +43,8 @@
 | `set` / `setSql` / `setIncrBy` / `setDecrBy`（UpdateWrapper，3.5.6+） | ✅ | —（既有能力） | setIncrBy/DecrBy 官方 API 补充 |
 | `setEntity(entity)` | ✅ | T-M21-05 | 实体非 null 字段追加等值条件（复用实体字段展开逻辑） |
 | `lambda()` 转换 | ✅ | —（既有能力） | QueryWrapper → LambdaQueryWrapper |
-| `enableAutoMapping` / `disableAutoMapping`（Lambda Wrapper，3.5.18+） | 🟡 | — | 自动映射开关，不改 SQL 文本。插件没有显式处理，行为与下一行的 `checkSqlInjection` 相同（2026-12-13 真实 PSI 实测同样出红字） |
-| `checkSqlInjection`（3.5.3.2+） | 🟡 | — | SQL 片段注入校验开关，静态分析没有注入面、SQL 文本无差异。但插件源码里没有显式处理（`src/` 全文零命中），也不在解析器的静默清单 `QueryWrapperParser.SILENT_METHOD_NAMES_COMMON` 里。2026-12-13 真实 PSI 实测（夹具里 `QueryWrapper` 可解析，等同依赖已索引的真实工程）：`qw.eq("code", "a").checkSqlInjection()` 预览 SQL 不变，`warning` 为「⚠ [预览] 有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」——对纯开关来说这句话不准确。MP 依赖解析不到的环境下该调用被 `WrapperLocator.isPseudoConditionCall` 当伪条件剔掉，不出红字。原登记 ✅「按开关接受」在代码里找不到对应实现，降为 🟡；收进静默清单还是单列说明，待定 |
+| `enableAutoMapping` / `disableAutoMapping`（Lambda Wrapper，3.5.18+） | ✅ | — | 自动映射开关，只影响结果集映射，不改 SQL 文本。已收进解析器静默清单 `QueryWrapperParser.SILENT_METHOD_NAMES_COMMON`（2026-12-13），链上带它不出红字；用例 `UnknownMethodsSilentByFamilyTest` 与 `WrapperPureSwitchChainPsiTest` |
+| `checkSqlInjection`（3.5.3.2+） | ✅ | — | SQL 片段注入校验开关，运行期行为，静态分析没有注入面、SQL 文本无差异。已收进解析器静默清单（2026-12-13）：`qw.eq("code", "a").checkSqlInjection()` 预览 SQL 不变且不出红字。收之前，依赖可解析的真实工程里会出「有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」；依赖解析不到的环境下该调用被 `WrapperLocator.isPseudoConditionCall` 当伪条件剔掉，本来就不出红字 |
 | `clear()` | ✅ | —（既有能力） | M19.5：clear 前条件截断丢弃 |
 
 ### 1.2 Wrapper 类型与工厂
@@ -250,7 +250,7 @@
 | `setTableName(Function)` 动态表名（1.4.4+） | ✅ | T-M21-09 | 动态不可求值 → 表名占位/提示 |
 | `pageByMain()` 主表分页 | ✅ | T-M21-09 | 渲染同 page |
 | `fill` 6 形态（1.5.1+ 关联填充） | ✅ | T-M22-01 | 已交付（MpjLambdaConverter 六形态解析 + MpjFillConverterTest）；主查询 + 关联键 IN 附加查询两段渲染 |
-| `checkSqlInjection` | 🟡 | — | 同 MP（§1.1）：SQL 文本无差异，但没有显式处理、不在静默清单，面板会出「无法静态解析」红字 |
+| `checkSqlInjection` | ✅ | — | 同 MP（§1.1）：已收进静默清单（2026-12-13），任何家族都不出红字 |
 
 ### 2.6 消费方法与链终结点
 
@@ -300,7 +300,7 @@
 |------|:----:|------|
 | 绝大多数行（计划内全部实现） | ✅ | 本矩阵即 T-M20-01 语料基座；实现一项、对应行标 ✅ 并新增 A 段 fixture 测试（断言 SQL 文本） |
 | `select(Class, Predicate)` / `selectFilter` 谓词精确求值 | 🟡 | 静态近似（T-M21-01）：psi 层识别 predicate lambda 体的字段白/黑名单，复杂谓词回退全列 |
-| `checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 纯开关 | 🟡 | SQL 文本无差异；插件没有显式处理，也不在解析器静默清单里，依赖可解析的真实工程里面板会出一条「无法静态解析」红字（2026-12-13 实测订正，原按 ✅「按开关接受」登记） |
+| `checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 纯开关 | ✅ | SQL 文本无差异；已收进解析器静默清单（2026-12-13），依赖可解析的真实工程里也不出「无法静态解析」红字。当日上午实测时它还不在清单里（原按 ✅「按开关接受」登记，代码里找不到对应实现，一度降 🟡），同日修复后恢复 ✅ |
 | `fill` 6 形态 | ✅ | T-M22-01 已交付（MpjLambdaConverter 六形态 + MpjFillConverterTest，见 §2.5）；MP 实体 `@TableField(fill=…)` 另由 FieldFill 安全模拟覆盖（显式字面量，不仿真 `MetaObjectHandler`；UPSERT 不模拟） |
 | `@Version` 乐观锁 / 拦截器模拟 | ✅ | T-M22-02（M22）——@Version 注入已交付；Tenant/DataPermission/DynamicTableName 已随 F-6 交付 ✅、BlockAttack 警示形态 🟡 |
 | 方言扩展（SQL Server / H2 / SQLite / MariaDB / 达梦 / KingBase） | ✅ | T-M22-03（M22），未知方言回退 MySQL；T-M43 补 upsert 按方言（MySQL 系 ON DUPLICATE KEY UPDATE / PG 系 ON CONFLICT / Oracle·SQLServer·DM 降级纯 INSERT）+ 达梦分页官方实证 + 反向解析分页三形态宽容（LIMIT..OFFSET / OFFSET..FETCH / FETCH FIRST） |
@@ -328,6 +328,8 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-13 | **纯开关收进静默清单**（接下一行同日上午的订正）：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 三行（§1.1 / §2.5）由上午订正的 🟡 回到 ✅，§3 规则表同步。三个名字进了 `QueryWrapperParser.SILENT_METHOD_NAMES_COMMON`，链上带它们不再出「无法静态解析」红字。新增两处用例：真实 PSI 的 `WrapperPureSwitchChainPsiTest`（走 gutter 同一入口 `SqlPreviewService.preview`，断言三个开关下 SQL 与不加时逐字一致、无告警，对照用例 `statusEq(1)` 照样报出）与家族维度的 `UnknownMethodsSilentByFamilyTest`。修复前两处用例均红、对照通过；修复后相关 120 例全过。 |
+| 2026-11-30 | **`selectAll` 行补现状**（D303 `29d90e045`，说明提交 `7c9669cf2`）：§2.2 带 Class 的形态按传入实体取列、前缀取该实体的 join 别名（`selectAll(Address.class)` → `a.id`）；修前首参不被当实体类，渲染主表全列、或把字符串前缀拼成 `t.aid`。状态列不变，另记一处残留：首参是运行期 `Class` 变量时仍走「主表全列 + 字符串前缀」且不留痕，待与 `selectFilter` 的留痕口径统一。 |
 | 2026-12-13 | **按代码订正 + 上游增量**（插件 master@a43ba31a6）。① **状态订正**：`checkSqlInjection`（§1.1 / §2.5）由 ✅ 降为 🟡——插件源码里零命中、也不在解析器静默清单；真实 PSI 实测（`QueryWrapper` 可解析的夹具）SQL 不变但面板出「有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」，原文「按开关接受」找不到对应实现；新增 3.5.18 的 `enableAutoMapping` / `disableAutoMapping` 一行，实测同样出红字，同样 🟡；§3 规则表补一行。② **备注如实化**：§1.4 / §1.5 / §1.7 的 `*ByMap` 各处，WHERE 恒为固定占位文本、键值不展开（实测 `selectByMap(Map.of("id", 1))` 也是占位；原文「字面量展开 / 变量占位」「Map 等值链」与 `BatchOperationConverter.buildMapConditionBatch` 不符），状态不变；§1.7「默认注入 19 个 core 方法」订正为默认实例化 13 个方法类。③ **11-26 之后的插件增量**：§1.1 `in/notIn` 值位集合字面量展开（FR-0051 / D331）；§2.3 join 默认别名（D311）；§2.4 `groupByStr` 族列名位展开（D296）与 `inIfNotEmpty` 族不展开的边界；§1.9 新增「Mapper 注解 SQL + Wrapper 形参」（FR-0050 / D323）与「自研 Wrapper 子类」（D256）两行；XML `${ew.*}` 行补 `@Param` 常量引用（D325）。④ **上游增量**（javap 差分，§4）：MP 3.5.18 / 3.5.18.1 / 3.5.19 与 MPJ 1.5.10——`deleteBatchIds` 被删，`selectBatchIds` 只删了 `ResultHandler` 重载，新增 `selectList(Wrapper, RowBounds)` 与 `ChainQuery.one(boolean)`，Kotlin 专用 Wrapper 与 `Db` 的 Kotlin 链入口弃用，`LogicDeleteBatchByIds` / `LogicDeleteByIdWithFill` 等选装类移除，新增 `ShardingInnerInterceptor`（§1.8 ⬜ 不模拟）；MPJ 公开签名无变化。⑤ 版本基线由 3.5.17 / 1.5.9 更新为 3.5.19 / 1.5.10。 |
 | 2026-10-27 | **时效性复核（矩阵状态列无变化）**：核对 2026-10-20 之后 `converter/` 与 `psi/` 的提交，无影响 API 覆盖面者，三条均属实现加固——`f69f75fe`/`58dd0c23` 补 SQL 片段入口的字符串拼接实参与 `select`/`first`/`around`/`UNION`/`LIMIT` 占位符来源登记（§1.9 消费面，不新增 API）；`8267394d` 增 `[T-EmbeddedIdentify]` 嵌入展平诊断日志（INFO 级、不改语义）。另确认反向链路条件组修复 `661019b6`（OR 组不吞 OR、子组保留 NOT、`@TableLogic` 条件不重复生成）属 §1 条件构造器已有行的语义修正，不涉及新方法。 |
 | 2026-10-20 | **现状回填**：修正交付记录摘要「剩余 ⬜」旧口径——Tenant/DataPermission/DynamicTableName 已随 F-6 交付 ✅（§1.8）、MPJ `fill` 6 形态已随 T-M22-01 交付 ✅（§2.5/§3）；实体 `@TableField(fill=…)` 新增 **FieldFill 安全模拟**（显式字面量覆盖、不加载用户 `MetaObjectHandler`、UPSERT 不模拟、INSERT/UPDATE 模拟值优先，T-FieldFillPriority），按「部分覆盖」描述而非全仿真。 |
