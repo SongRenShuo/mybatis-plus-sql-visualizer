@@ -17,7 +17,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 **MyBatis 的 N+1 怎么排查？**
 
-不用一条条数日志。判据是「同形状的 SQL 在同一线程、短时间窗内重复出现」：把 `?` 和参数抹掉后文本一致就算同形状，同一线程 60 秒内满 5 条即嫌疑。面板按参数化模板聚合计数，同线程满 3 条先给琥珀色「×N 同模板」，满 5 条升级成红色「疑似 N+1」；点开就是这一组，顶部给总数、首末时间、涉及线程，每条带真实参数、耗时和发起调用的源码位置。手边只有一份日志也能做：取 `Preparing:` 行（它本身就是模板），按线程分组计数即可。
+不用一条条数日志。判据是「同形状的 SQL 在同一线程、短时间窗内重复出现」：把 `?` 和参数抹掉后文本一致就算同形状，同一线程 60 秒内满 5 条即嫌疑。面板按 SQL 结构聚合计数，同形状的条目满 3 条，行尾先给琥珀色「同结构 N 条」；同线程满 5 条再标红色「疑似 N+1」。点红色徽章，列表按这一组过滤，顶部给命中条数、首末时间、涉及线程，每条带真实参数、耗时和发起调用的源码位置。手边只有一份日志也能做：取 `Preparing:` 行（它本身就是模板），按线程分组计数即可。
 
 **不启动 Spring，怎么看 Wrapper 最终生成什么 SQL？**
 
@@ -41,6 +41,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 | 找到了慢 SQL，却不知道是谁调用的 | 从日志跳转 Java / Mapper XML，展开调用栈逐帧定位，按方法或请求聚焦 |
 | 想立即验证生成的 SQL | 在预览中选数据源执行，查看 EXPLAIN、性能建议和 JOIN 关系图 |
 | SQL 已调好，还要重新写 Wrapper | 将 SQL 转为 QueryWrapper、LambdaQueryWrapper、Wrappers 或 MPJ 代码 |
+| 手里只有一段 SQL 或 XML 片段，不挂在工程里 | 打开 SQL 预览工作台（`Alt+Shift+P`）粘贴，格式化、填值、复制可执行 SQL，或直接执行 |
 | 让 AI 帮忙排查 SQL，但不能只靠猜 | 通过 MCP 提供源码渲染、表结构、执行计划、历史检索与静态核查结果 |
 
 ## 功能演示
@@ -51,7 +52,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 ### 1. Wrapper → SQL：不启动服务，也能看见最终语句
 
-支持 MyBatis-Plus 查询、更新、删除与服务链，以及 MyBatis-Plus-Join 联表查询。动态条件可勾选，参数可回填，并可保存为按语句隔离的参数预设。语句类型怎么判的直接写在面板上，同一 wrapper 被多处消费时可在工具栏切换预览目标；`update(entity, wrapper)` 的 SET 参数逐列独立填值。
+支持 MyBatis-Plus 查询、更新、删除与服务链，以及 MyBatis-Plus-Join 联表查询（含把 MPJ 再包一层的自研 Wrapper 子类）。动态条件可勾选，参数可回填，并可保存为按语句隔离的参数预设。语句类型怎么判的直接写在面板上，同一 wrapper 被多处消费时可在工具栏切换预览目标；`update(entity, wrapper)` 的 SET 参数逐列独立填值。
 
 <img src="https://sql-visualizer.jvtools.cn/demo/wrapper-preview.gif" width="800" alt="Wrapper SQL 预览：勾选动态条件并回填参数"/>
 
@@ -59,7 +60,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 ### 2. SQL 日志：真实参数、耗时与错误放在一起看
 
-增强捕获是默认通道，授权后在应用运行时采集 JDBC 执行信息，不要求应用开启 SQL 日志。列表支持慢查询筛选、同结构聚类、按目标库分组、去重和屏蔽；单击选中，工具栏「快速预览」打开底部可编辑 SQL，双击进入完整预览。
+增强捕获是默认通道，授权后在应用运行时采集 JDBC 执行信息，不要求应用开启 SQL 日志。列表支持慢查询筛选、同结构聚类、按目标库分组、去重和屏蔽；同形状 SQL 在同一线程 60 秒内反复出现时标红色「疑似 N+1」徽章，点开即见这一组的全貌。单击选中，工具栏「快速预览」打开底部可编辑 SQL，双击进入完整预览。
 
 <img src="https://sql-visualizer.jvtools.cn/demo/sql-log.gif" width="800" alt="新版 SQL 日志列表：筛选、选中条目与底部快速预览"/>
 
@@ -91,7 +92,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 ### 6. XML 动态 SQL：条件、集合与参数一起预览
 
-支持 `if`、`choose`、`where`、`set`、`foreach`、`bind` 与跨文件 `include`，可查看条件求值结果；MyBatis Generator 生成的 Example 查询按调用点的 `and*` / `or*` 调用还原条件。注解 SQL、自研框架 XML 中的 SQL / HQL 也有对应入口；iBatis 2.x 的 `<sqlMap>` 语句同样可预览，`#name#` 占位与动态条件可交互；MPJ 联表则沿 Wrapper 入口预览。
+支持 `if`、`choose`、`where`、`set`、`foreach`、`bind` 与跨文件 `include`，可查看条件求值结果；MyBatis Generator 生成的 Example 查询按调用点的 `and*` / `or*` 调用还原条件。注解 SQL、自研框架 XML 中的 SQL / HQL 也有对应入口；iBatis 2.x 的 `<sqlMap>` 语句同样可预览，`#name#` 占位与动态条件可交互；MPJ 联表则沿 Wrapper 入口预览。Mapper 接口方法行也有预览图标；注解里的 `${ew.customSqlSegment}` 按调用处的 wrapper 展开。
 
 <img src="https://sql-visualizer.jvtools.cn/demo/xml-preview.gif" width="800" alt="MyBatis XML 动态 SQL 预览：条件切换、集合展开与参数回填"/>
 
@@ -99,7 +100,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 ### 7. JPA / Hibernate：从实体查询到数据库 SQL
 
-支持 Spring Data 派生方法、Repository CRUD、JPQL、Criteria、Specification、Query by Example、HQL 与 hbm 命名查询。嵌入实体字段按映射展开，支持属性覆写与组件路径列名前缀。
+支持 Spring Data 派生方法、Repository CRUD、JPQL、Criteria、Specification、Query by Example、HQL 与 hbm 命名查询。嵌入实体字段按映射展开，支持属性覆写与组件路径列名前缀。自研 DAO 用 `Map` 传条件时，`name_like` / `id_eq` 这类 key 的后缀算子同样能还原成 SQL。
 
 <img src="https://sql-visualizer.jvtools.cn/demo/jpa-preview.gif" width="800" alt="JPA 与 Hibernate 查询静态转换为数据库 SQL"/>
 
@@ -119,23 +120,24 @@ Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server
 
 ### 编码期：静态预览与编辑辅助
 
-- **MyBatis-Plus / MPJ**：Lambda 与字符串 Wrapper、服务链、联表、批量操作；Java 支持静态预览；Kotlin Wrapper 尚不能可靠还原表和列/值，因此不显示预览图标，主动使用 Convert to SQL/快捷键时说明限制且不生成猜测 SQL。支持逻辑删除、乐观锁、多租户 / 数据权限模拟，以及分页 LIMIT 与可独立关闭的 COUNT 模拟；空 Wrapper（`delete(null)` / `remove(null)` / `update(entity, null)`）也有预览入口。语句类型的判定依据直接写在预览 meta 行，同一 wrapper 变量被多处消费时（先 `update(entity, w)`、重新赋值后再 `delete(w)`）工具栏出现「语句: UPDATE」切换入口，列出全部消费档位，按需切换预览目标；重新赋值即分段，JDK 容器上的同名 `remove` 不参与判型。`update(entity, wrapper)` 的 SET 参数逐列独立（如 `patch.order_no`），填哪列改哪列。
-- **MyBatis XML / 注解**：动态标签、OGNL 条件、集合参数、跨命名空间 SQL 片段（按 namespace 走项目索引，改动立即生效；被 include 片段里的 `<bind>` 静态引用 `@类@常量` 也能求值，常量声明在父类或接口上时支持 `@子类@常量`）、`@Select` / `@Update` / `@Delete` / `@Insert` 与 Provider；MyBatis Generator 生成的 Example 查询按调用点的 `and*` / `or*` 调用还原条件，`${criterion.condition}` 落成真实列名与操作符。自研 XML 的自定义标签内嵌 SQL / HQL 可按内容识别，自研框架 `<pages>` 页面数据源里的 HQL 也按实体映射转换成数据库 SQL。
-- **iBatis 2.x**：`<sqlMap>` 语句预览（`#name#` 占位按 `parameterClass` 类型定引号、14 种动态条件标签、`<iterate>`、`<selectKey>`，渲染口径以官方 2.3.4.726 引擎做逐字节对照）、SQL 注入着色与折叠、关键字补全；XML 内部引用与「Java DAO ↔ XML 语句」双向跳转，DAO 调用行点图标直接预览。MCP `sqlv_render_sql` 同样支持。
-- **JPA / Hibernate**：派生查询、JPQL / 原生 `@Query`、Criteria、Specification、QBE、HQL、hbm 映射；支持 `@Embedded` / `@EmbeddedId`、嵌套 `@AttributeOverride`、Spring Data 嵌入前缀。组件路径命名可从工程配置探测或手动指定；实体所在模块无法确定或实体打包在依赖 JAR / lib 模块中时，按「实体所在模块 → 查询宿主模块」级联判定，仍判不出再从工程配置与源码信号探测。
+- **MyBatis-Plus / MPJ**：Lambda 与字符串 Wrapper、服务链、联表、批量操作，把 MPJ 再包一层的自研 Wrapper 子类沿类型父链识别，声明行与 `selectJoinList` 等调用行都能预览；Java 支持静态预览；Kotlin Wrapper 尚不能可靠还原表和列/值，因此不显示预览图标，主动使用 Convert to SQL/快捷键时说明限制且不生成猜测 SQL。支持逻辑删除、乐观锁、多租户 / 数据权限模拟，以及分页 LIMIT 与可独立关闭的 COUNT 模拟；空 Wrapper（`delete(null)` / `remove(null)` / `update(entity, null)`）也有预览入口。语句类型的判定依据直接写在预览 meta 行，同一 wrapper 变量被多处消费时（先 `update(entity, w)`、重新赋值后再 `delete(w)`）工具栏出现「语句: UPDATE」切换入口，列出全部消费档位，按需切换预览目标；重新赋值即分段，JDK 容器上的同名 `remove` 不参与判型。`update(entity, wrapper)` 的 SET 参数逐列独立（如 `patch.order_no`），填哪列改哪列。`in(col, Arrays.asList(...))` / `List.of(...)` 这类集合字面量逐元素展开成 `IN (…)`，空字面量省略该条件并留痕；UPDATE / DELETE 尾部的 LIMIT 按方言能力渲染，不再静默丢弃。链上有解析不了的方法会点名提示，不会静默消失；查询链的条件全部丢失且没有任何已知条件时不提供预览，面板写明「为避免输出缺少 WHERE 的全表 SQL，此处不提供预览」。
+- **MyBatis XML / 注解**：动态标签、OGNL 条件、集合参数、跨命名空间 SQL 片段（按 namespace 走项目索引，改动立即生效；被 include 片段里的 `<bind>` 静态引用 `@类@常量` 也能求值，常量声明在父类或接口上时支持 `@子类@常量`）、`@Select` / `@Update` / `@Delete` / `@Insert` 与 Provider；MyBatis Generator 生成的 Example 查询按调用点的 `and*` / `or*` 调用还原条件，`${criterion.condition}` 落成真实列名与操作符。自研 XML 的自定义标签内嵌 SQL / HQL 可按内容识别，自研框架 `<pages>` 页面数据源里的 HQL 也按实体映射转换成数据库 SQL。Mapper 注解里的 `${ew.customSqlSegment}` 由调用处的 wrapper 片段填充，列清单以注解为准，`@Param(Constants.WRAPPER)` 与 `@Param("ew")` 等价；`<selectKey>` 按引擎口径先摘除再建模、不参与主语句，位置不合法时给出诊断；同一 id 的多方言（`databaseId`）变体按 `id + databaseId` 定位，方法行入口遇到多个变体时弹选择器。
+- **iBatis 2.x**：`<sqlMap>` 语句预览（`#name#` 占位按 `parameterClass` 类型定引号、14 种动态条件标签、`<iterate>`、`<selectKey>`，渲染口径以官方 2.3.4.726 引擎做逐字节对照）、SQL 注入着色与折叠、关键字补全；XML 内部引用与「Java DAO ↔ XML 语句」双向跳转，DAO 调用行点图标直接预览。MCP `sqlv_render_sql` 同样支持。开启设置项「在调用处也显示预览图标（上一层）」后，`entity.qryXxx(...)` 这类调用行也出图标（默认关闭）。
+- **JPA / Hibernate**：派生查询、JPQL / 原生 `@Query`、Criteria、Specification、QBE、HQL、hbm 映射；支持 `@Embedded` / `@EmbeddedId`、嵌套 `@AttributeOverride`、Spring Data 嵌入前缀。组件路径命名可从工程配置探测或手动指定；实体所在模块无法确定或实体打包在依赖 JAR / lib 模块中时，按「实体所在模块 → 查询宿主模块」级联判定，仍判不出再从工程配置与源码信号探测，还判不出时用已绑定数据源里的真实列名反证；两个候选列都在库里就不猜，显式设置过的命名档不改判。自研 DAO 用 `Map<String, Object>` 传条件时，`name_like` / `id_eq` 这类 key 的后缀算子也能还原成 SQL，未知后缀只提示不猜；条件 Map 先落局部变量再逐条 `put`、或 `putAll` 另一个 Map 的写法照样还原，条件块 / 循环里的 `put`、重新赋值这类判不了的形态保留已知条件并提示条件可能不完整。HQL 实体名撞上多个同名类时，通知里可一键改用完整类名；Kotlin 工程里自定义 DAO 的 HQL 调用行也有预览图标。方法内拼好 HQL 再交给 helper 外传的，方法名行同样出图标；经泛型 helper 透传的调用行在开启「在调用处也显示预览图标（上一层）」后也会亮。
 - **其他 SQL 来源**：JdbcTemplate、命名参数、自研 DAO 字符串 SQL，以及 xbatis、Easy-Query、MyBatis Dynamic SQL、Querydsl。支持可静态分析的字符串拼接、StringBuilder / StringBuffer 和源码可见的辅助方法返回值；多分支结果不一致或无法求值时不猜运行结果。
-- **参数与预设**：按类型回填标量、集合与日期；未填写的参数默认保留 `?`，也可切换为 NULL / 空字符串。运行期拼接产生的占位（单值、循环、三元、可选片段）可逐个填值，填完即得可执行 SQL。参数值、条件勾选与 foreach 值可保存为本条语句的命名预设。
+- **参数与预设**：按类型回填标量、集合与日期；未填写的参数默认保留 `?`，也可切换为 NULL / 空字符串。运行期拼接产生的占位（单值、循环、三元、可选片段）可逐个填值，填完即得可执行 SQL。参数值、条件勾选与 foreach 值可保存为本条语句的命名预设。「全选 / 全不选」默认只作用于带判断条件的动态条件，勾上「含固定」才连 `eq("status", 1)` 这类固定条件一起处理。集合值框可点框内图标打开「编辑多个值」对话框：一行一个值，也可直接粘贴整列，逗号分隔、带引号或整段 `IN (...)` 都认，写回成单行逗号形态。
 - **方言推断**：预览方言由数据源、项目配置、依赖坐标与语法特征综合推断；推断走到死路（既无数据源与配置也无依赖坐标可依）时，打开含 SQL 的文件会在后台判一次并主动提示——说明按 MySQL 兜底渲染，给「去设置方言」「本项目不再提示」两个动作，每台机器至多一条，歧义或冲突不弹。
-- **XML 编辑辅助**：SQL 语法高亮、`#{}` / `${}` 区分、表列与参数补全（列名候选同时收录原名 / snake / UPPER_SNAKE 形态，敲 `DEL_F` 能出 `DEL_FLAG`，插入形态跟随输入大小写）、resultMap 属性补全、引用导航、查找用法和动态标签折叠；Mapper 接口方法与 XML 语句双向跳转走平台原生 Ctrl+B / Ctrl+Click，跳转与补全用的语句清单按项目索引一次构建，大工程不再逐次全项目扫描；与同类导航插件在位时按设置让位图标；与其他 SQL 注入器按实际着色区间让位。
+- **独立预览工作台**：主侧边栏的「SQL 预览」页签（Tools 菜单或 `Alt+Shift+P`），粘贴 SQL、mapper XML 或 iBatis 2 片段即可格式化、填值、复制可执行 SQL，也可从工程里加载 mapper XML；解析后自动跑一遍静态性能检查，可直接「执行 SQL」（与语句预览同一条执行链，数据源选择与写操作确认一并生效），缺 `<sql>` 片段时就地补齐。输入上限 10 万字符。
+- **XML 编辑辅助**：SQL 语法高亮、`#{}` / `${}` 区分、表列与参数补全（列名候选同时收录原名 / snake / UPPER_SNAKE 形态，敲 `DEL_F` 能出 `DEL_FLAG`，插入形态跟随输入大小写）、resultMap 属性补全、引用导航、查找用法和动态标签折叠；Mapper 接口方法行有预览图标（预览在左、跳转在右），点图标或把光标停在方法名上按 `Alt+Shift+Q` 可直接预览对应的 XML 语句，注解 SQL 的快捷键同样按方法定位；方法与 XML 语句、XML 根标签与接口类名之间都能跳转，走平台原生 Ctrl+B / Ctrl+Click，跳转与补全用的语句清单按项目索引一次构建，大工程不再逐次全项目扫描；与同类导航插件在位时按设置让位图标（方法行只让跳转、预览保留）；与其他 SQL 注入器按实际着色区间让位。
 
 静态预览不等于运行结果：运行时分支、数据库内容、无法静态求值的变量需要手动提供参数。代码中的常量可能直接内联，而 ORM 实际执行时仍使用占位符绑定；请用运行期捕获核对真实执行。
 
 ### 运行期：捕获、筛选、溯源与历史
 
-- **增强捕获**：默认开启，无需确认即向应用 JVM 接入 agent；可在设置页关闭并回落控制台捕获。正常随应用启动的通道可采集启动期 SQL；对已运行应用的热挂载能力受驱动与语句创建时机限制，必要时重启应用完整采集。默认不脱敏，可在设置中开启参数打码。
+- **增强捕获**：默认开启，无需确认即向应用 JVM 接入 agent；可在设置页关闭并回落控制台捕获。正常随应用启动的通道可采集启动期 SQL；对已运行应用的热挂载能力受驱动与语句创建时机限制，必要时重启应用完整采集。默认不脱敏，可在设置中开启参数打码。目标工程用 JDK 6 / 7 时跳过注入并回落控制台捕获（agent 是 Java 8 字节码），状态行会如实说明；默认端口被占时自动顺延到空闲端口。
 - **控制台回落**：支持 MyBatis、iBatis、Hibernate、JdbcTemplate 日志；按线程分桶还原并发日志。ShardingSphere 的 Logic SQL 可作为主语句，Actual SQL 作为路由附注；「日志 → SQL」页签支持粘贴整段日志或主动点击「从剪贴板读取」。
-- **新版列表**：SQL 高亮跟随 IDE 编辑器配色；单击只选中，底部快速预览按需打开，双击打开完整弹窗。支持类型筛选、搜索与大小写开关、多选复制、慢查询筛选、同结构聚类和按目标库分组。手动向上浏览暂停跟随，点击「滚动到底部」恢复。
-- **降噪与定位**：精确 / 结构匹配屏蔽刷屏 SQL；同模板计数辅助排查 N+1。可按调用方法、请求或模板聚焦；增强捕获使用真实调用栈定位，JAR 业务包可单独登记，避免跳转停在框架入口；控制台与增强捕获对同一次执行产生的两条目自动折叠为一条，由信息更全的一方合并升级。
+- **新版列表**：SQL 高亮跟随 IDE 编辑器配色；单击只选中，底部快速预览按需打开，双击打开完整弹窗。支持类型筛选、搜索与大小写开关、多选复制、慢查询筛选、同结构聚类和按目标库分组。手动向上浏览暂停跟随，点击「滚动到底部」恢复。耗时按测量来源分档：增强捕获为精确计时，控制台日志解析出的近似耗时带 `~` 前缀，被调试器断点挂起的时间从耗时里扣除。自动展开日志窗时，同一侧栏已有别的面板在用就不抢前台。
+- **降噪与定位**：精确 / 结构匹配屏蔽刷屏 SQL；同结构计数与「疑似 N+1」徽章辅助排查 N+1，判据见文首 FAQ。可按调用方法、请求或模板聚焦；增强捕获使用真实调用栈定位，JAR 业务包可单独登记，避免跳转停在框架入口；控制台与增强捕获对同一次执行产生的两条目自动折叠为一条，由信息更全的一方合并升级。
 - **最近执行记录**：从代码左侧图标右键打开浏览对话框，左侧可多选记录，右侧 SQL 可编辑、复制，双击继续进入完整预览。
 - **历史与导出**：开启自动保存后全量落盘，按文件与条目两级浏览；支持正则 / 大小写检索、条目钉住防淘汰、两条 SQL 差异对比。日志与历史均可导出 SQL / CSV / TSV / 文本；SQL 格式包含回填参数、时间 / 来源 / 耗时注释与语句分号。
 
@@ -143,11 +145,11 @@ Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server
 
 ### 验证与生成：执行计划、关系图、风险提示
 
-- **执行 SQL**：预览内嵌 IDEA 原生数据库控制台，可选择数据源并查看结果表格与报错。需要 Ultimate + Database Tools；无此环境仍可预览、复制 SQL。
-- **EXPLAIN 与性能建议**：15 种方言中 14 种提供计划入口（GoldenDB 暂不支持）；MySQL 与 OceanBase 的计划树附索引建议。验证情况分别为 9 种真机 / 引擎级实证、瀚高与海量为社区镜像引擎级实证、OceanBase 与 GaussDB 文档级验证、SQL Server 官方文法级落地待真机。默认由原生控制台呈现；MySQL / PostgreSQL 结构化结果是默认关闭的实验选项。静态建议不是实际执行计划，也不能替代真实索引与数据分布验证。
+- **执行 SQL**：预览内嵌 IDEA 原生数据库控制台，可选择数据源并查看结果表格与报错。需要 Ultimate + Database Tools；无此环境仍可预览、复制 SQL。预览里的长 SQL 按视口软折行，悬停可看按子句折行加缩进的可读视图；复制与执行仍取原文。
+- **EXPLAIN 与性能建议**：15 种方言中 14 种提供计划入口（GoldenDB 暂不支持）。验证情况：MySQL、MariaDB、PostgreSQL、人大金仓、达梦、openGauss、Oracle 为真机实证，H2 与 SQLite 为引擎级单测，SQL Server 为官方镜像引擎级实证，OceanBase、瀚高、海量为社区镜像引擎级实证，GaussDB 仅官方文档级验证。Oracle 与 SQL Server 的计划不走单语句通道：前者只登记进会话级 PLAN_TABLE，面板给出同连接查看的语句；后者的计划是附加结果集，要在 IDE 控制台里看。默认由原生控制台呈现；设置页可开启 MySQL 家族与 PostgreSQL 家族的面板内结构化渲染（实验选项，默认关闭），不想改设置时点预览面板「更多」菜单的「查看计划树」可单次查看，文本树与 XML 档的方言没有结构化渲染、会说明原因并回退原生控制台。MySQL 家族的表格计划、PostgreSQL / 人大金仓的 JSON 计划与 OceanBase 的计划树附索引建议（全表扫描、未用索引、filesort 等，只提示不改 SQL）。Wrapper、注解、XML、iBatis、pages 与 JPA 各条预览链都会给静态性能建议，独占一行，可一键复制；批量 IN 列表超过方言硬限（Oracle 系 1000、SQL Server 2100、PostgreSQL 系 65535）会提前告警。静态建议不是实际执行计划，也不能替代真实索引与数据分布验证。
 - **SQL 快捷模板**：选中表名，或将光标停在表名上，通过右键运行 EXPLAIN / COUNT / 抽样查询；抽样默认 10 行，可在设置中调整。
 - **JOIN 关系图**：查看联表与列信息，可导出 PNG / SVG；Community 环境使用降级绘图。
-- **写入风险与回滚预案**：`${}` 直接替换有注入提示与确认，无界 UPDATE / DELETE 有风险清单，预览产物是无 WHERE 的全表写时顶部横幅直接警示，执行前可先只读试算影响行数，MCP 直连执行有超时护栏，IDE 原生控制台不受插件该护栏保护。INSERT 可推导逆向 DELETE；UPDATE / DELETE 缺少修改前数据时不会凭空生成恢复 SQL，需先查询快照、再按实际数据回填。回滚预案不是事务回滚，也不会自动执行。
+- **写入风险与回滚预案**：`${}` 直接替换有注入提示与确认，无界 UPDATE / DELETE 有风险清单，预览产物是无 WHERE 的全表写时顶部横幅直接警示，执行前可先只读试算影响行数，MCP 直连执行有超时护栏，IDE 原生控制台不受插件该护栏保护。独立工作台或弹窗里直接粘贴的纯 SQL 含未转义 `${...}` 时，结果区顶部同样提示直替处数。INSERT 可推导逆向 DELETE；UPDATE / DELETE 缺少修改前数据时不会凭空生成恢复 SQL，需先查询快照、再按实际数据回填。回滚预案不是事务回滚，也不会自动执行。
 - **SQL → Java**：支持单表与 MPJ JOIN、分组聚合、HAVING、DISTINCT、FOR UPDATE 及 Map / Object / VO 返回形态。复杂条件可用 `apply()` 透传；UNION 在 Java 生成层有降级提示，不能承诺所有 SQL 都一键变成等价 Wrapper。
 - **CRUD 与分享**：实体 / 数据库表生成 CRUD，按映射处理自增、逻辑删除、乐观锁，MetaObjectHandler 填充字段可安全模拟填充值（不执行用户 Handler）；支持可移植 SQL 与回放脚本导出、与上次预览对比、Markdown / HTML 分享，以及复制为 AI 上下文。
 
@@ -161,7 +163,7 @@ Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server
 | 生成 CRUD、Java 代码与回滚预案 | `sqlv_crud_sql`、`sqlv_reverse_sql`、`sqlv_rollback_plan` |
 | 检索本地 SQL 历史 | `sqlv_history_search` |
 
-工具不提供任意写 SQL 执行入口。`sqlv_explain` 会访问配置的数据源，并对输入做只读查询校验；其他生成 / 预案工具不会自动执行生成结果。多数据源场景建议显式传 `dataSource`，表结构输出会披露实际使用的数据源。接入步骤与参数见 [MCP 文档](https://sql-visualizer.jvtools.cn/features/mcp) 和 [Agent 使用指南](docs/mcp/MCP-Tools-Agent-Guide.md)。
+工具不提供任意写 SQL 执行入口。`sqlv_explain` 会访问配置的数据源，并对输入做只读查询校验；其他生成 / 预案工具不会自动执行生成结果。多数据源场景建议显式传 `dataSource`，表结构输出会披露实际使用的数据源。`sqlv_render_logs` 与 `sqlv_history_search` 可传 `detail=false` 取紧凑清单，省 AI 上下文；`sqlv_explain` 与 `sqlv_mapper_check` 的成功响应末尾列出 `checksExecuted` / `checksSkipped`，写明执行了哪些检查、跳过了什么及原因。以单个文件启动的 LightEdit 模式下同样会注册工具。接入步骤与参数见 [MCP 文档](https://sql-visualizer.jvtools.cn/features/mcp) 和 [Agent 使用指南](docs/mcp/MCP-Tools-Agent-Guide.md)。
 
 ## 安装与开始使用
 
@@ -170,7 +172,7 @@ Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server
 3. 在预览左侧切换条件、填写参数，右侧查看或复制 SQL。需要执行时先在 Database 工具窗口配置数据源。
 4. 要查看真实执行，直接运行应用即可（增强捕获默认开启）；在「SQL Visualizer」工具窗口查看日志。若在设置中关闭了增强捕获，可开启应用 SQL 日志后使用控制台通道。
 
-SQL → Java 的快捷键为 `Alt+Shift+J`。快捷键可在 Keymap 或插件设置页修改；预览图标可按 Wrapper、XML、注解、JPA / HQL 等来源分组开关。
+SQL → Java 的快捷键为 `Alt+Shift+J`，打开 SQL 预览工作台为 `Alt+Shift+P`。快捷键可在 Keymap 或插件设置页修改；预览图标可按 Wrapper、XML、注解、JPA / HQL 等来源分组开关。
 
 全局设置在 `Settings → Tools → SQL Visualizer`；项目级设置 `SQL Visualizer（当前项目）` 可覆盖方言、增强捕获、逻辑删除、表名映射等，未覆盖项沿用全局。大多数设置无需重启 IDE；agent 接入及已有应用的采集边界请按实际提示处理。
 
@@ -189,11 +191,12 @@ SQL → Java 的快捷键为 `Alt+Shift+J`。快捷键可在 Keymap 或插件设
 
 ### 更新与安装问题
 
-稳定版通过 JetBrains Marketplace 更新。需要抢先体验时，可在插件设置的「更新与诊断」中启用 Gitee 更新通道（默认关闭），或手动检查更新；支持忽略某个版本，热替换不可用时会提示重启。
+稳定版通过 JetBrains Marketplace 更新。需要抢先体验时，可在插件设置的「更新与诊断」中启用 Gitee 更新通道（默认关闭），或手动「检查更新」；内置更新器在内测清单之外也会再问一次 Marketplace 正式版，取较高的版本提示。支持忽略某个版本，热替换不可用时会提示重启。
 
 - **市场下载出现 TLS 握手错误**：先重试并检查 IDE 的 HTTP Proxy / 网络设置；仍失败时下载插件 ZIP，使用 `Install Plugin from Disk` 安装。
 - **提示缺少 Database Tools**：它不是静态预览、日志、SQL → Java 的必需条件；数据库执行相关能力才依赖该模块。旧版安装提示请结合当前插件版本判断。
 - **数据库驱动无法下载**：这是 IDE 数据源配置的依赖准备步骤。内网环境可在 Database 数据源属性里指定本地驱动 JAR，或配置内网 Maven 私服。
+- **更新后提示必须重启**：插件目录下有多份带同一插件 id 的副本时，免重启热替换会退化为重启生效。安装前会列出副本并自动移到隔离文件夹（保留不删）后继续安装；被隔离过的那一次仍需重启，之后恢复免重启。
 
 ### 内测通道（自定义插件仓库）
 
@@ -205,7 +208,7 @@ https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/plug
 
 两点说明：平台会**原样请求**登记的地址（不会自动补 `/plugins.xml`），所以填的必须是文件 URL；仓库加完需重启 IDE 生效。该通道只挂内测版，稳定版仍走 JetBrains Marketplace。
 
-插件每次自更新后会顺手把「更新来源」写回平台的记账（`options/pluginUpdateSources.xml`）：登记了上面的仓库就指向该仓库，没登记则回落到 Marketplace。没登记仓库也不影响插件内置更新器工作。
+插件每次自更新后，会把平台的「更新来源」（`options/pluginUpdateSources.xml`）记回 JetBrains Marketplace：正式版由插件页推送，内测版由插件内置更新器推送。平台每个插件只记一条来源，来源若被钉在这条自定义仓库上，插件页就收不到市场正式版——这时设置页「更新与诊断」的「更新来源」一行会给出说明，并提供「改用市场更新」一键交回平台。内网或离线部署需要让来源一直停在这条内测仓库上时，在 IDE 的 vmoptions 里加 `-Dmpvs.update.source=custom`（仓库不可达时回落 Marketplace）。
 
 ## 内网、离线与数据边界
 
@@ -227,10 +230,10 @@ SQL 静态预览、代码转换、日志还原、关系图和 CRUD 生成在本�
 
 ```json
 {
-  "version": "2026.11.17",
-  "downloadUrl": "http://nexus.intranet.local/plugins/mybatis-plus-sql-visualizer-2026.11.17.zip",
+  "version": "2026.12.12",
+  "downloadUrl": "http://nexus.intranet.local/plugins/mybatis-plus-sql-visualizer-2026.12.12.zip",
   "changeNotes": "本次更新说明",
-  "publishDate": "2026-11-17",
+  "publishDate": "2026-12-11",
   "sinceBuild": "243"
 }
 ```
