@@ -2428,6 +2428,8 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 **Seen 1×（2026-12-11）**——与 **L172**（约束面比你想的宽）同族：都是「启动链路上有多个隐藏前置，漏一个就前功尽弃」；也与 **L163**（能力存在 ≠ 形态可用）同族——许可 split 成「主 IDEA key」与「bundled 付费插件」两笔，别混为一谈。
 
+**Seen 2×（2026-12-12，Linux 变体）**：同一条「key 预置」在 Ubuntu 上再次卡住，但这次不是「没拷」，而是**拷错形态**——把 Windows 263 全局 5300 字节 `<certificate-key>` 盖到 243 沙盒，隐藏 `Manage Licenses` 占死 EDT；正解是 Windows 243 沙盒的 32872 字节 `JetProfile`，262 live 又是 18284 字节。判窗要 `xwininfo -root -tree`，`xdotool --onlyvisible` 会漏掉未映射弹窗。详见 `docs/经验总结/20261025-0830-录制沙盒许可失效新真因idea.key缺失-经验总结.md` §十。
+
 ### L174 反向验证的「还原」不能对**未提交**文件用 `git checkout --`——它回的是 HEAD，不是「改坏之前」
 
 > 编号说明：本条最初写成 L173，合 master 时发现 L173 已被「Ubuntu 首启 runIde 四关」占用，故改为 L174（提交 `465f8a1eb` 的提交信息仍写 L173，历史不改写）。
