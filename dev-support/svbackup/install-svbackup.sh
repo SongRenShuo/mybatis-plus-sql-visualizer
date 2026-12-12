@@ -23,7 +23,7 @@ SYSD=/etc/systemd/system
 echo "== install svbackup from $SRC =="
 [ -x /root/.local/bin/restic ] || echo "WARN: 缺 /root/.local/bin/restic（需先装 0.19.1）"
 [ -r /etc/svbackup/credentials ] || echo "WARN: 缺 /etc/svbackup/credentials"
-[ -r /etc/svbackup/pass ] || echo "WARN: 缺 /etc/svbackup/pass（旧仓库口令，重装后无法读旧快照）"
+[ -r /etc/svbackup/pass ] || echo "WARN: 缺 /etc/svbackup/pass（restic 仓库口令；重装后要从离线副本恢复，缺了备份跑不了）"
 [ -r /etc/svbackup/db.env ] || echo "WARN: 缺 /etc/svbackup/db.env"
 
 for f in svbackup-collect.sh svbackup-run.sh svbackup-notify.sh; do

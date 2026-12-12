@@ -2474,3 +2474,41 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 只看报错最后一行就定性；② 定性成认证问题后连续换三种凭据形态（每一种都产生一个**新**错误，把排查面越摊越大）；③ 拿 GitHub 的 API 形状去套 Gitee。
 
 **Seen 1×（2026-12-11）**——与 **L174**（还原的对象搞错）同族：都是「动作打在了错的目标上」，只是这次目标错在远端名，代价是 5 分钟与三条误判。
+
+### L176 合并之后拿 `git diff <合并>^1 <合并> -- <路径>` 把自己刚改过的非代码资产对一遍——`git log -- 路径` 看不到合并里的回退，编译和测试也不会红
+
+**执行者**：仅记性（待补）
+
+**规则**：
+1. **合并提交落下之后，对自己在合并前改过的非代码资产（`dev-support/` 脚本、systemd 单元、清单、文档）逐个跑 `git diff <合并>^1 <合并> -- <路径>`**。输出应当为空；出现「自己这边的行被改回去」，就是合并把改动冲回了旧版，当场修。
+2. **判断「某笔改动还在不在」不要用 `git log -- <路径>`**。默认的历史简化只跟着最终结果走：一次把改动冲回去的合并，连同被冲掉的那笔提交本身，都不会出现在清单里。要看得加 `--full-history`，或者直接比 blob：`git ls-tree <合并>^1 <合并>^2 <合并> -- <路径>`。
+3. **编译通过、定向全绿，不能当作非代码资产没被冲回的证据**。shell 脚本和配置不参与编译，也没有测试跟着红。入库的运维脚本要有能在本机跑的自测（本例事后补了 `dev-support/svbackup/test-svbackup.sh`），否则回退了多久都没人知道。
+
+**证据**（2026-12-13 文档对账时发现）：
+- 采集器五处修复的提交 `a8e8e6d09`（11-13 08:32 落定，260 行，blob `f6517ef93`）；同日 11:35 的合并 `d25e2a653`（并入 t-merge-preview-trio）：第一父是修复版，第二父是 11-12 的旧版（blob `7aa51b7a`，234 行），合并结果取了旧版。`git diff d25e2a653^1 d25e2a653 -- dev-support/svbackup/svbackup-collect.sh` 是 18 增 44 删。
+- `git log -- dev-support/svbackup/svbackup-collect.sh` 只列出 11-12 的 `88ea0d2ca`；加 `--full-history` 才出现 `d25e2a653` 和 `a8e8e6d09`。
+- 此后到 12-13，仓库里的采集器一直没有这五处修复（拿 `mysqldump` 当枚举客户端、`gs_dump` 不认 `PGPASSWORD` 等），照它重新部署会把 11-13 演练前修掉的 bug 带回去。找回时从当时的会话记录重放 11 次编辑，sha256 `fcf221dd…`，与 `a8e8e6d09` 的 blob 逐字节一致。经过见 `docs/架构设计/测试服务器备份与恢复体系-说明文档.md` §九。
+
+**正例**：合并后对第一父 diff 一眼，空的才往下走；运维脚本配本地自测，改完先跑。
+**反例**：① 以为「脚本入了库」就万无一失；② 用 `git log -- 路径` 判断改动还在；③ 合并后只跑编译和测试就宣布没有回退。
+
+**Seen 1×（2026-12-13）**——与 **L92**（解冲突「整份取 theirs」会把对方已死的入口一起带回来）同族：都是合并把旧东西带回来，区别在这次的对象不参与编译，L92 的「合流后必须编译 + grep 已删入口」抓不到它。
+
+### L177 `BasePlatformTestCase` 子类的用例写成 `testXxx`、不加 `@Test`——`@Test` 配反引号名一个都发现不了，点名跑时是一条「No tests found」的失败，容易被当成修复前读数
+
+**执行者**：仅记性（待补）
+
+**规则**：
+1. **平台测试类（`BasePlatformTestCase` 及任何 `TestCase` 子类）的用例写成 `fun testXxx()`，不加 `@Test`**。JUnit 先按 JUnit 3 认 `TestCase` 子类，只收 `test` 前缀的方法；`@Test` 加反引号名的写法只用于不继承 `TestCase` 的普通 JUnit 4 类。
+2. **新写的测试第一次跑，先确认它真的执行了**：`build/test-results/test/TEST-<类名>.xml` 里要有自己的用例名。控制台出现 `<类名> > junit.framework.TestSuite$1.warning FAILED`、正文是 `No tests found in <类名>`，是用例没被发现，不是红读数。
+3. **修复前的读数要能说出「红的是哪条用例、报的什么」**，说不出的红不算数。
+
+**证据**（2026-12-13，`WrapperPureSwitchChainPsiTest` 首跑）：
+- 首跑 `13 tests completed, 2 failed`：一条是纯逻辑用例（真红），另一条是 `WrapperPureSwitchChainPsiTest > junit.framework.TestSuite$1.warning FAILED`；结果文件里 `<testcase name="warning">`，堆栈走 `JUnit38ClassRunner`。
+- 改成 `testPureSwitchesNoWarningSqlUnchanged` / `testUnknownMethodWithConditionStillReported` 后 `14 tests completed, 2 failed`，红的是 PSI 用例本身（`checkSqlInjection() 是纯开关，不该被报成无法静态解析`）和纯逻辑用例，对照用例通过；修复后相关 120 例 0 失败（`bb4a70266`）。
+- 同仓 510 个 `BasePlatformTestCase` 子类里 491 个是纯 `testXxx` 写法，首版新类是唯一一个只写 `@Test` 的。
+
+**正例**：照仓内惯例写 `fun testXxx()`；跑完先看结果文件里有没有自己的用例名。
+**反例**：① 给 `BasePlatformTestCase` 子类写 `@Test` 加反引号用例名；② 把 `No tests found` 的失败当修复前读数写进提交说明。
+
+**Seen 1×（2026-12-13）**——与 **L153**（`--tests` 与任务自身过滤是交集，零匹配同样表现为 `No tests found`）同族：都要求「点名了」不等于「跑了」。
