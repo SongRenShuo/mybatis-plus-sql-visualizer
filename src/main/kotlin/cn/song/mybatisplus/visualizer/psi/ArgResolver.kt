@@ -12,10 +12,14 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiCodeBlock
+import com.intellij.psi.PsiDoWhileStatement
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiExpression
 import com.intellij.psi.PsiExpressionList
 import com.intellij.psi.PsiExpressionStatement
+import com.intellij.psi.PsiForStatement
+import com.intellij.psi.PsiForeachStatement
+import com.intellij.psi.PsiIfStatement
 import com.intellij.psi.PsiLambdaExpression
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiLocalVariable
@@ -28,8 +32,10 @@ import com.intellij.psi.PsiPolyadicExpression
 import com.intellij.psi.PsiPrefixExpression
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiStatement
+import com.intellij.psi.PsiSwitchStatement
 import com.intellij.psi.PsiType
 import com.intellij.psi.PsiVariable
+import com.intellij.psi.PsiWhileStatement
 import com.intellij.psi.util.InheritanceUtil
 import com.intellij.psi.util.PsiTreeUtil
 
@@ -802,6 +808,15 @@ object ArgResolver {
          * 展开成多值；非多值条目退化为单元素列表，与 [entries] 一一对应。
          */
         val multiEntries: List<Pair<String, List<SqlValue>>> = entries.map { it.first to listOf(it.second) },
+        /**
+         * 可见降级说明（**非阻断**）：静态还原时遇到的「不确定形态」——条件块/循环里的 put、
+         * 变量重新赋值或交给别的方法、`putAll` 源不可解析、其他 Map 变更方法等。
+         *
+         * 与 `resolved=false` 的分工：`resolved=false` 表示「结构本身不可知」→ 调用方阻断；
+         * [notes] 表示「已知条目照常出，但条件可能不完整」→ 调用方照常出 SQL 并把说明当 warning
+         * 呈现（`MapParamsQueryLocator` 会把它们并进 `unresolvedReason`）。
+         */
+        val notes: List<String> = emptyList(),
     )
 
     /** 「是 Map 形态、内容不可知」的共享结果（不可变，可安全复用）。 */
@@ -815,6 +830,12 @@ object ArgResolver {
 
     /** Hutool `MapBuilder` 的 put 方法名（链式，返回自身）。 */
     private const val PUT_METHOD = "put"
+
+    /** `java.util.Map.putAll`：源可静态解析时按源码位置合并（见 [appendPutAllChanges]）。 */
+    private const val PUT_ALL_METHOD = "putAll"
+
+    /** 多行调用文本压成一行用的空白切分（warning 文案不保留换行）。 */
+    private val WHITESPACE = Regex("\\s+")
 
     /** `java.util.Map` 的全限定名（继承判定用）。 */
     private const val JAVA_UTIL_MAP = "java.util.Map"
@@ -907,96 +928,179 @@ object ArgResolver {
                 // 初始化内容不可知（`new HashMap<>(source)` / `MapUtil.newHashMap(capacity)`）时保持原结论：
                 // 此时后续 put 只是**部分**内容，合并进来会把「部分条件」伪装成「全部条件」，比不还原更误导
                 if (!base.resolved) return base
-                return appendLocalPuts(base, variable, reference, resolveVariables)
+                return appendLocalPuts(base, variable, reference, resolveVariables, depth)
             }
         }
         return if (isMapType(variable.type)) UNRESOLVED_MAP else null
     }
 
     /**
-     * 把「局部变量逐条 `put`」并进初始化结果（初始化条目在前，put 按源码顺序追加）。
+     * 把「局部变量逐条 `put` / `putAll`」并进初始化结果（初始化条目在前，其余按源码顺序追加）。
      *
      * 场景（用户代码里最常见的形态，`CoreCurdService.findById` 同形）：
      * ```
      * Map<String, Object> params = new HashMap<>();
      * params.put("username_like", username);
+     * params.putAll(baseParams);              // 源可静态解析 → 按源码位置合并
      * params.put("status_eq", status);
      * return repository.findAllByParams(params);
      * ```
      * 修复前只取 `variable.initializer`，空 `new HashMap<>()` 被当成**空 Map**——WHERE 整段消失、
-     * 面板退化成全表查询。这里按 [collectLocalPuts] 的保守判据把 put 语句并进来；
-     * 判据不成立时原样返回 [base]（宁可不还原，也不猜）。
+     * 面板退化成全表查询。这里按 [collectLocalPuts] 的保守判据把 put / putAll 语句并进来；
+     * 静态判不了的形态（条件块/循环里的 put、重新赋值、`putAll` 源不可解析、其他变更方法）
+     * **不猜内容**，只把说明写进 [ResolvedMapLiteral.notes]——已知条目照常出，warning 说明条件
+     * 可能不完整（这些 warning **不得**把 `resolved` 置 false，否则整条 SQL 都不出了）。
      */
     private fun appendLocalPuts(
         base: ResolvedMapLiteral,
         variable: PsiVariable,
         reference: PsiReferenceExpression,
         resolveVariables: Boolean,
+        depth: Int,
     ): ResolvedMapLiteral {
-        val scan = collectLocalPuts(variable, reference)
-        if (scan.uncertain || scan.puts.isEmpty()) return base
+        val scan = collectLocalPuts(variable, reference, resolveVariables, depth)
+        val notes = (base.notes + scan.notes).distinct()
+        if (scan.items.isEmpty()) return if (notes.isEmpty()) base else base.copy(notes = notes)
         val entries = base.entries.toMutableList()
         val multiEntries = base.multiEntries.toMutableList()
         var resolved = base.resolved
-        for (put in scan.puts) {
-            val args = put.argumentList.expressions
-            val key = if (args.size < 2) null else resolveMapKeyText(args[0])
-            if (key == null) {
-                resolved = false
-                continue
+        for (item in scan.items) {
+            when (item) {
+                is LocalChange.Put -> {
+                    val args = item.call.argumentList.expressions
+                    val key = if (args.size < 2) null else resolveMapKeyText(args[0])
+                    if (key == null) {
+                        resolved = false
+                        continue
+                    }
+                    entries += key to mapValueOf(args[1], resolveVariables)
+                    multiEntries += key to mapValuesOf(args[1], resolveVariables)
+                }
+                is LocalChange.Entries -> {
+                    entries += item.entries
+                    multiEntries += item.multiEntries
+                }
             }
-            entries += key to mapValueOf(args[1], resolveVariables)
-            multiEntries += key to mapValuesOf(args[1], resolveVariables)
         }
-        return ResolvedMapLiteral(entries, resolved, multiEntries)
+        return ResolvedMapLiteral(entries, resolved, multiEntries, notes)
     }
 
     /**
-     * 局部变量逐条 `put` 的收集结果。
+     * 局部变量在调用前的**可静态合并**变更（按源码顺序）。
      *
-     * @param puts      按源码顺序的 `变量.put(k, v)` 调用（只收「代码块顶层的表达式语句」）
-     * @param uncertain true 表示代码块里出现了本函数不敢静态判定的形态（重新赋值 / 条件块或循环里改这个变量 /
-     *                  非 `put` 的 Map 变更方法 / 把变量交给别的方法等）——调用方据此保守返回初始化结论
+     *  - [Put]：一条 `变量.put(k, v)`
+     *  - [Entries]：`变量.putAll(source)` 且 source 已静态展开成键值对
      */
-    private class LocalPutScan(
-        val puts: List<PsiMethodCallExpression>,
-        val uncertain: Boolean,
-    )
+    private sealed class LocalChange {
+        class Put(val call: PsiMethodCallExpression) : LocalChange()
+
+        class Entries(
+            val entries: List<Pair<String, SqlValue>>,
+            val multiEntries: List<Pair<String, List<SqlValue>>>,
+        ) : LocalChange()
+    }
 
     /**
-     * 收集「变量声明之后、引用表达式之前」的局部逐条 `put`。
+     * 局部变量变更的收集结果。
+     *
+     * @param items 按源码顺序、可静态合并的变更（`put` / 可解析的 `putAll`）
+     * @param notes 静态判不了但**必须让用户看见**的降级说明（条件块或循环里的 put、重新赋值、
+     *              `putAll` 源不可解析、其他 Map 变更方法等）——不阻断，只说明条件可能不完整
+     */
+    private class LocalChangeScan(
+        val items: List<LocalChange>,
+        val notes: List<String>,
+    )
+
+    /** 「收不到任何变更、也没有 warning」的共享结果（字段 / 形参 / for-init 落不到代码块的形态）。 */
+    private val EMPTY_LOCAL_CHANGE = LocalChangeScan(emptyList(), emptyList())
+
+    /**
+     * 收集「变量声明之后、引用表达式之前」的局部 Map 变更。
      *
      * 保守口径（宁可少还原，不可猜错）：
-     *  - 只认**同一个 [PsiCodeBlock]** 内、变量声明语句之后、调用语句之前的 put；
-     *  - put 必须是该代码块的**顶层表达式语句**、qualifier 按 PSI 身份解析到本变量；
-     *  - 调用点本身也必须落在同一代码块（其直接语句是块的孩子）——条件块 / 循环 / 嵌套 lambda 里的
-     *    调用与 put 的相对顺序不可静态判定，直接放弃；
-     *  - 块内出现「提到本变量的其他顶层语句」（重新赋值、`putAll` / `remove`、把变量传给别的方法）
+     *  - 只认**同一个 [PsiCodeBlock]** 内、变量声明语句之后、调用语句之前的语句；
+     *  - `变量.put(k, v)` 直接收；`变量.putAll(source)` 只在 source 能用 [resolveMapLiteral]
+     *    静态展开时收（按源码位置合并），否则保留已知条目 + warning；
+     *  - 调用点本身也必须落在同一代码块（其直接语句是块的孩子）——条件块 / 循环 / 嵌套 lambda
+     *    里的调用与 put 的相对顺序不可静态判定，内容一律从初始化结论起算，只给 warning；
+     *  - 块内出现「提到本变量的其他顶层语句」（重新赋值、`remove` / `clear`、把变量传给别的方法）
      *    或任何非顶层语句提到本变量（`if (x) params.put(...)` / `for (...) { params.put(...) }`）
-     *    → [LocalPutScan.uncertain]，交调用方保守返回初始化结论。
+     *    → 记一条 [LocalChangeScan.notes]，**不丢弃已收集到的条目**。
      */
-    private fun collectLocalPuts(variable: PsiVariable, reference: PsiReferenceExpression): LocalPutScan {
-        val uncertain = LocalPutScan(emptyList(), uncertain = true)
+    private fun collectLocalPuts(
+        variable: PsiVariable,
+        reference: PsiReferenceExpression,
+        resolveVariables: Boolean,
+        depth: Int,
+    ): LocalChangeScan {
         // 局部变量：`PsiLocalVariable` 的父是声明语句、祖父才是代码块；字段/形参/for-init 都落不到代码块
-        val block = variable.parent?.parent as? PsiCodeBlock ?: return uncertain
+        val block = variable.parent?.parent as? PsiCodeBlock ?: return EMPTY_LOCAL_CHANGE
         val declaration = variable.parent
-        val callStatement = PsiTreeUtil.getParentOfType(reference, PsiStatement::class.java) ?: return uncertain
-        if (callStatement.parent !== block) return uncertain
-        val puts = mutableListOf<PsiMethodCallExpression>()
+        val callStatement = PsiTreeUtil.getParentOfType(reference, PsiStatement::class.java)
+            ?: return EMPTY_LOCAL_CHANGE
+        if (callStatement.parent !== block) {
+            return LocalChangeScan(emptyList(), listOf(noteCallNotTopLevel(variable)))
+        }
+        val items = mutableListOf<LocalChange>()
+        val notes = mutableListOf<String>()
         for (statement in block.statements) {
             if (statement === declaration) continue
             if (statement === callStatement) break
             val call = (statement as? PsiExpressionStatement)?.expression as? PsiMethodCallExpression
             if (call != null && refersToVariable(call.methodExpression.qualifierExpression, variable)) {
-                // 只认 put；`params.putAll(...)` / `params.remove(...)` 同样改了内容但静态不可知
-                if (call.methodExpression.referenceName != PUT_METHOD) return uncertain
-                puts += call
+                when (call.methodExpression.referenceName) {
+                    PUT_METHOD -> items += LocalChange.Put(call)
+                    PUT_ALL_METHOD -> appendPutAllChanges(call, items, notes, resolveVariables, depth)
+                    // `params.remove(...)` / `params.clear()` 同样改了内容，静态不可知
+                    else -> notes += noteOtherMutation(call)
+                }
                 continue
             }
-            // 语句里别处提到本变量（重新赋值 / 传给别的方法 / 别的方法改它）→ 不猜
-            if (mentionsVariable(statement, variable)) return uncertain
+            appendMentionNote(statement, variable, notes)
         }
-        return LocalPutScan(puts, uncertain = false)
+        return LocalChangeScan(items, notes.distinct())
+    }
+
+    /**
+     * `变量.putAll(source)` 的合并。
+     *
+     *  - source 可静态展开 → 按**源码位置**并入（前面的 put 在前、后面的 put 在后，顺序由
+     *    [collectLocalPuts] 的循环保证），source 自身的 warning 一并带出；
+     *  - source 不可解析（`null`）或只部分可解析 → 已解析条目照样并入，另加一条 warning。
+     *
+     * 部分可解析（`resolved=false` 但已有条目，例如源 Map 里混了运行时 key）**不**把
+     * `resolved` 置 false：那会让整条 SQL 都不出，用户连已解析的那几条也看不到；这里靠
+     * warning 说明「条件可能不完整」。
+     */
+    private fun appendPutAllChanges(
+        call: PsiMethodCallExpression,
+        items: MutableList<LocalChange>,
+        notes: MutableList<String>,
+        resolveVariables: Boolean,
+        depth: Int,
+    ) {
+        val source = call.argumentList.expressions.singleOrNull()
+        val literal = source?.let { resolveMapLiteral(it, resolveVariables, depth + 1) }
+        if (literal != null) {
+            if (literal.entries.isNotEmpty()) {
+                items += LocalChange.Entries(literal.entries, literal.multiEntries)
+            }
+            notes += literal.notes
+            if (literal.resolved) return
+        }
+        notes += "putAll 的源不可静态解析，条件可能不完整: ${oneLine(call.text)}"
+    }
+
+    /** 非顶层语句里提到本变量时的可见说明（条件块/循环 vs 重新赋值/交给别的方法）。 */
+    private fun appendMentionNote(statement: PsiElement, variable: PsiVariable, notes: MutableList<String>) {
+        val references = variableReferences(statement, variable)
+        if (references.isEmpty()) return
+        notes += if (references.any { isInsideConditionalOrLoop(it, statement) }) {
+            "条件块/循环内的 put 未静态还原，条件可能不完整: ${variable.name}"
+        } else {
+            "局部变量在调用前被重新赋值或交给其他方法，未静态还原: ${variable.name}"
+        }
     }
 
     /** [element] 是否为「裸引用且解析到 [variable]」（按 PSI 身份判定，不看名字）。 */
@@ -1007,12 +1111,44 @@ object ArgResolver {
         return runCatching { reference.resolve() }.getOrNull() === variable
     }
 
-    /** [element] 子树内是否出现解析到 [variable] 的引用（先按名字筛，命中才 resolve）。 */
-    private fun mentionsVariable(element: PsiElement, variable: PsiVariable): Boolean {
+    /** [element] 子树内解析到 [variable] 的引用（先按名字筛，命中才 resolve）。 */
+    private fun variableReferences(element: PsiElement, variable: PsiVariable): List<PsiReferenceExpression> {
         val name = variable.name
         return PsiTreeUtil.collectElementsOfType(element, PsiReferenceExpression::class.java)
-            .any { it.referenceName == name && runCatching { it.resolve() }.getOrNull() === variable }
+            .filter { it.referenceName == name && runCatching { it.resolve() }.getOrNull() === variable }
     }
+
+    /**
+     * [reference] 与 [boundary] 之间是否隔着条件 / 循环 / 闭包结构——隔着时该变更在运行期可能
+     * 执行 0 次或多次，条目数与顺序都不可静态判定。
+     */
+    private fun isInsideConditionalOrLoop(reference: PsiElement, boundary: PsiElement): Boolean {
+        var current: PsiElement? = reference
+        while (current != null) {
+            // 边界语句自身就是条件/循环时（`if (x) params.put(...)` / `for (…) params.put(...)`）
+            // 也属于「可能执行 0 次或多次」——先判类型再看是否走到边界
+            if (current is PsiIfStatement || current is PsiForStatement || current is PsiForeachStatement ||
+                current is PsiWhileStatement || current is PsiDoWhileStatement || current is PsiSwitchStatement ||
+                current is PsiLambdaExpression
+            ) {
+                return true
+            }
+            if (current === boundary) return false
+            current = current.parent
+        }
+        return false
+    }
+
+    /** 调用点不在代码块顶层（`if (x) repo.findByParams(params)`）：与 put 的相对顺序不可静态判定。 */
+    private fun noteCallNotTopLevel(variable: PsiVariable): String =
+        "调用点不在代码块顶层，变量填充未静态还原，条件可能不完整: ${variable.name}"
+
+    /** 变量上的其他变更方法（`remove` / `clear` / `replaceAll`…）：内容静态不可知。 */
+    private fun noteOtherMutation(call: PsiMethodCallExpression): String =
+        "局部变量的其他变更方法未静态还原，条件可能不完整: ${oneLine(call.text)}"
+
+    /** 多行调用文本压成一行（warning 是面板上的一句话，不保留换行与缩进）。 */
+    private fun oneLine(text: String): String = text.split(WHITESPACE).joinToString(" ").trim()
 
     /**
      * 静态工厂形态：`Map.of` / `Map.ofEntries` / `MapUtil.of` / `MapUtil.newHashMap()`。
