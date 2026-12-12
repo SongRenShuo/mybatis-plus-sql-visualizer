@@ -45,6 +45,20 @@ class PluginXmlExtensionPointResolutionTest {
     )
 
     /**
+     * 平台 EP 非 dynamic、但能力**必须**落在应用启动阶段（无 dynamic 替代点位）：
+     * 接受插件热更新时回落「重启生效」，并在发行说明中标注。
+     *
+     * 每条必须写明为什么不能换 dynamic 点位；不得用来掩盖普通注册。
+     */
+    private val restartOnlyEps = setOf(
+        // T-McpLightEditRegistration：LightEdit（无 project）下 postStartupActivity 不触发，
+        // MCP Server 是应用级服务，只能在 applicationInitializedListener 注册；平台该 EP
+        // 声明为 dynamic=false（2024.3/2026.x 同形）。热更新时新监听器不会执行，回落重启；
+        // 发行说明已标注「LightEdit MCP 注册需重启生效」。
+        "com.intellij.applicationInitializedListener",
+    )
+
+    /**
      * 由测试环境未加载的插件贡献的 EP 限定名（真机/发布环境存在）。
      * 每条注明贡献方；新增豁免必须给出「哪个插件声明了它」的证据，否则就是掩盖真 bug。
      */
@@ -311,7 +325,7 @@ class PluginXmlExtensionPointResolutionTest {
             for ((ns, tag) in epTagsUsedIn(resource(name)).distinct()) {
                 val q = qualified(ns, tag)
                 val dynamic = flags[q] ?: continue   // 平台侧无声明：不归本条管
-                if (!dynamic) violations += "$name: <$tag> → $q"
+                if (!dynamic && q !in restartOnlyEps) violations += "$name: <$tag> → $q"
             }
         }
         assertTrue(

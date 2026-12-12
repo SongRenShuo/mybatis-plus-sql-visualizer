@@ -44,6 +44,10 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
  * 降级原则：**宁可少一条 SET 并警示，也不猜值**。列对列 / 函数赋值（模型中只能以
  * [MapParamsEntry.valueText] 表达）与多值算子（`IN` / `BETWEEN`）在 SET 位置都不成立，
  * 一律 warning + 跳过。
+ *
+ * 非阻断降级说明：`model.unresolved=false` 时，[MapParamsQueryModel.unresolvedReason] 是
+ * 条件可能不完整的提示（条件块/循环内 put、`putAll` 源不可解析、无后缀键等）。本转换器与
+ * [MapParamsConverter] 同口径把它并入 `warnings`；**不**因此阻断语句生成。
  */
 object MapParamsWriteConverter {
 
@@ -83,6 +87,10 @@ object MapParamsWriteConverter {
 
         val where = MapParamsConditionBuilder.build(model.whereEntries, table, dialect)
         val warnings = where.warnings.toMutableList()
+        // 与读转换器同口径：unresolved=false 时 unresolvedReason 是**非阻断**降级说明
+        // （条件块/循环 put、putAll 源不可解析、无后缀键等），必须并入 warnings，否则写预览会
+        // 让用户误以为条件完整。unresolved=true 已在上方提前 return，不会重复。
+        model.unresolvedReason?.takeIf { it.isNotBlank() }?.let { warnings += it }
         if (where.orderBy.isNotEmpty() || where.groupBy.isNotEmpty()) {
             warnings += WARNING_QUERY_LEVEL_DROPPED
         }
