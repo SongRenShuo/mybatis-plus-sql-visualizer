@@ -77,6 +77,8 @@ class MapParamsWriteConverterTest {
         methodName: String,
         whereEntries: List<MapParamsEntry> = emptyList(),
         setEntries: List<MapParamsEntry> = emptyList(),
+        unresolved: Boolean = false,
+        unresolvedReason: String? = null,
     ): MapParamsQueryModel = MapParamsQueryModel(
         methodName = methodName,
         kind = kind,
@@ -84,6 +86,8 @@ class MapParamsWriteConverterTest {
         entityClassName = "UserEntity",
         whereEntries = whereEntries,
         setEntries = setEntries,
+        unresolved = unresolved,
+        unresolvedReason = unresolvedReason,
     )
 
     private fun literal(text: String) = SqlValue.Literal(text, text)
@@ -435,6 +439,77 @@ class MapParamsWriteConverterTest {
         assertTrue(
             "应留痕 ORDER BY / GROUP BY 被忽略，实际 ${conversion.warnings}",
             conversion.warnings.any { it.contains("ORDER BY") },
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // 非阻断降级说明（T-MapParamsWriteWarnings）
+    // ------------------------------------------------------------------
+
+    /** DELETE：`unresolved=false` 的 reason 是降级说明，必须透出到 warnings，且不阻断语句。 */
+    @Test
+    fun `delete 非阻断降级说明并入 warning 且仍出语句`() {
+        val reason = "条件块/循环内的 put 未静态还原，条件可能不完整"
+        val conversion = MapParamsWriteConverter.convert(
+            model(
+                kind = MapParamsKind.DELETE,
+                methodName = "deleteByParams",
+                whereEntries = listOf(entry("id", MapSuffixOp.EQ, literal("1"))),
+                unresolvedReason = reason,
+            ),
+            userTable,
+        )
+
+        assertNotNull("非阻断说明不应阻断语句", conversion.statement)
+        assertTrue(conversion.statement is DeleteStatement)
+        assertTrue(
+            "DELETE 预览应透出非阻断降级说明，实际 ${conversion.warnings}",
+            conversion.warnings.any { it == reason },
+        )
+    }
+
+    /** UPDATE：同一口径透出，且 SET / WHERE 仍正常生成。 */
+    @Test
+    fun `update 非阻断降级说明并入 warning 且 SET WHERE 正常`() {
+        val reason = "putAll 的源不可静态解析，条件可能不完整"
+        val conversion = MapParamsWriteConverter.convert(
+            model(
+                kind = MapParamsKind.UPDATE,
+                methodName = "updateByParams",
+                whereEntries = listOf(entry("id", MapSuffixOp.EQ, literal("1"))),
+                setEntries = listOf(entry("status", MapSuffixOp.EQ, literal("2"))),
+                unresolvedReason = reason,
+            ),
+            userTable,
+        )
+
+        val statement = conversion.statement
+        assertTrue("非阻断说明不应阻断语句", statement is UpdateStatement)
+        val update = statement as UpdateStatement
+        assertEquals("SET 仍应正常生成", 1, update.sets.size)
+        assertEquals("WHERE 仍应正常生成", 1, update.conditions.size)
+        assertTrue(
+            "UPDATE 预览应透出非阻断降级说明，实际 ${conversion.warnings}",
+            conversion.warnings.any { it == reason },
+        )
+    }
+
+    /** 空/空白 reason 不应产生空串 warning。 */
+    @Test
+    fun `空白非阻断说明不产生空 warning`() {
+        val conversion = MapParamsWriteConverter.convert(
+            model(
+                kind = MapParamsKind.DELETE,
+                methodName = "deleteByParams",
+                whereEntries = listOf(entry("id", MapSuffixOp.EQ, literal("1"))),
+                unresolvedReason = "   ",
+            ),
+            userTable,
+        )
+
+        assertTrue(
+            "空白 reason 不应进入 warnings，实际 ${conversion.warnings}",
+            conversion.warnings.none { it.isBlank() },
         )
     }
 }
