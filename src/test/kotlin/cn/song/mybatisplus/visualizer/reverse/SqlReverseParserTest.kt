@@ -25,7 +25,9 @@ class SqlReverseParserTest {
     fun `无条件_表名与星号列`() {
         val result = SqlReverseParser.parse("SELECT * FROM user")
         assertEquals("user", result.tableName)
-        assertNull(result.selectColumns)
+        // T-SelectStarProjection：星号收集为可辨识星号项，不再放弃整张投影清单
+        // （旧契约 assertNull 是「星号把整张清单丢掉」的产物，JOIN 下会连副表列一起静默丢）
+        assertEquals(listOf(SelectColumn(expr = "*")), result.selectColumns)
         assertTrue(result.conditions.isEmpty())
         assertTrue(result.orderBy.isEmpty())
         assertNull(result.limit)
@@ -216,7 +218,11 @@ class SqlReverseParserTest {
         val result = SqlReverseParser.parse("SELECT * FROM t WHERE a LIKE 'abc'")
         val raw = result.conditions.single() as Condition.Raw
         assertEquals("a LIKE 'abc'", raw.sqlText)
-        assertEquals(1, result.warnings.size)
+        // LIKE 降级 1 条 + SELECT * 星号降级 1 条（T-SelectStarProjection）；两条来源都钉住，
+        // 单纯计数无法区分「一条 LIKE 降级 + 一条星号」与「两条 LIKE 降级」
+        assertEquals("LIKE 降级与星号降级各一条：${result.warnings}", 2, result.warnings.size)
+        assertTrue(result.warnings.any { it.contains("已用 apply() 透传") })
+        assertTrue(result.warnings.any { it.contains("全列语义") })
     }
 
     @Test
@@ -427,7 +433,11 @@ class SqlReverseParserTest {
         val result = SqlReverseParser.parse("SELECT * FROM t WHERE DATE_FORMAT(create_time, '%Y') = '2024'")
         val raw = result.conditions.single() as Condition.Raw
         assertEquals("DATE_FORMAT(create_time, '%Y') = '2024'", raw.sqlText)
-        assertEquals(1, result.warnings.size)
+        // 函数降级 1 条 + SELECT * 星号降级 1 条（T-SelectStarProjection）；两条来源都钉住，
+        // 单纯计数无法区分「一条函数降级 + 一条星号」与「两条函数降级」
+        assertEquals("函数降级与星号降级各一条：${result.warnings}", 2, result.warnings.size)
+        assertTrue(result.warnings.any { it.contains("已用 apply() 透传") })
+        assertTrue(result.warnings.any { it.contains("全列语义") })
     }
 
     @Test
@@ -522,7 +532,10 @@ class SqlReverseParserTest {
         val simple = result.conditions.single() as Condition.Simple
         assertEquals("=", simple.op)
         assertTrue(simple.value is SqlValue.Placeholder)
-        assertEquals(0, result.warnings.size)
+        // 占位符本身不降级（0 条）；SELECT * 现留一条星号降级痕（T-SelectStarProjection），
+        // 故只允许这一条，且必须正是星号那条——不能是占位符被降级顶出来的
+        assertEquals("占位符不降级，唯一留痕应来自星号：${result.warnings}", 1, result.warnings.size)
+        assertTrue(result.warnings.single().contains("全列语义"))
     }
 
     @Test
@@ -535,7 +548,10 @@ class SqlReverseParserTest {
             assertEquals(ops[i], simple.op)
             assertTrue("第 $i 个条件应为占位符", simple.value is SqlValue.Placeholder)
         }
-        assertEquals(0, result.warnings.size)
+        // 占位符本身不降级（0 条）；SELECT * 现留一条星号降级痕（T-SelectStarProjection），
+        // 故只允许这一条，且必须正是星号那条——不能是占位符被降级顶出来的
+        assertEquals("占位符不降级，唯一留痕应来自星号：${result.warnings}", 1, result.warnings.size)
+        assertTrue(result.warnings.single().contains("全列语义"))
     }
 
     @Test
@@ -593,7 +609,11 @@ class SqlReverseParserTest {
         assertEquals(2, result.conditions.size)
         assertTrue((result.conditions[0] as Condition.Simple).value is SqlValue.Placeholder)
         assertTrue(result.conditions[1] is Condition.Raw)
-        assertEquals(1, result.warnings.size)
+        // 函数降级 1 条 + SELECT * 星号降级 1 条（T-SelectStarProjection）；两条来源都钉住——
+        // 占位符那条仍未降级，只能由函数与星号各贡献一条
+        assertEquals("函数降级与星号降级各一条：${result.warnings}", 2, result.warnings.size)
+        assertTrue(result.warnings.any { it.contains("已用 apply() 透传") })
+        assertTrue(result.warnings.any { it.contains("全列语义") })
     }
 
     @Test
@@ -608,7 +628,10 @@ class SqlReverseParserTest {
         assertTrue(andGroup.children[0] is Condition.Raw)
         assertEquals("a", (andGroup.children[1] as Condition.Simple).column.columnName)
         assertEquals("b", (group.children[1] as Condition.Simple).column.columnName)
-        assertEquals(1, result.warnings.size)
+        // 函数降级 1 条 + SELECT * 星号降级 1 条（T-SelectStarProjection）；两条来源都钉住
+        assertEquals("函数降级与星号降级各一条：${result.warnings}", 2, result.warnings.size)
+        assertTrue(result.warnings.any { it.contains("已用 apply() 透传") })
+        assertTrue(result.warnings.any { it.contains("全列语义") })
     }
 
     @Test

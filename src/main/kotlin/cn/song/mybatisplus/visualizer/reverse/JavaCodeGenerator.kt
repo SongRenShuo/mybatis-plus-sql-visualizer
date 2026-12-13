@@ -179,12 +179,19 @@ object JavaCodeGenerator {
             val conditions = filterConditions(result.conditions, entity)
             if (isJoin) {
                 // 多表：主表 selectAll（列清单未显式指定时）——MPJ 语义
-                if (selectColumns == null || selectColumns.isEmpty()) {
+                // T-SelectStarProjection：星号投影项降级为 selectAll(主实体)，其余列逐条
+                // select(...) 追加（MPJ 的 select 是追加语义）——副表列与表达式列不再整段丢失
+                val projection = selectColumns.orEmpty()
+                val starProjection = projection.any { isStarColumn(it) }
+                if (selectColumns == null || projection.isEmpty() || starProjection) {
                     append("\n    .selectAll(")
                         .append(entity?.className ?: entityClassName(result.tableName))
                         .append(".class)")
+                    projection.filterNot { isStarColumn(it) }.forEach {
+                        append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode))
+                    }
                 } else {
-                    selectColumns.forEach {
+                    projection.forEach {
                         append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode))
                     }
                 }
@@ -209,16 +216,21 @@ object JavaCodeGenerator {
                 // serialVersionUID）两条路径都把 DISTINCT 静默吞掉。MP core 无 selectDistinct，
                 // DISTINCT 只能靠单串 select("DISTINCT …") 承载；清单为空时用 `DISTINCT *`
                 // 保住语义（等同 MP 全列）。
+                // T-SelectStarProjection：非 JOIN 单表下星号等同全列——含星号时不生成
+                // .select()（维持 MP 全列语义），其余列被星号覆盖，语义等价
+                val projection = selectColumns.orEmpty()
+                val starProjection = projection.any { isStarColumn(it) }
                 if (result.distinct) {
                     // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
-                    val distinctRaw = selectColumns.orEmpty()
-                        .takeIf { it.isNotEmpty() }
+                    val explicit = projection.filterNot { isStarColumn(it) }
+                    val distinctRaw = explicit
+                        .takeIf { it.isNotEmpty() && !starProjection }
                         ?.joinToString(", ") { renderSelectRaw(it) }
                         ?: "*"
                     append("\n    .select(")
                         .append(javaString("DISTINCT $distinctRaw"))
                         .append(")")
-                } else if (selectColumns != null && selectColumns.isNotEmpty()) {
+                } else if (selectColumns != null && selectColumns.isNotEmpty() && !starProjection) {
                     if (stringCore) {
                         // MP core select 是覆盖，不是追加；所有投影必须在一次调用中提交。
                         append("\n    .select(")
@@ -261,7 +273,9 @@ object JavaCodeGenerator {
      * 根本没有「全部投影及别名」可保留，DISTINCT 被吞时这句更是误导。现在按投影现状如实描述。
      */
     private fun stringFallbackComment(result: SqlReverseResult, selectColumns: List<SelectColumn>?): String {
-        val projection = selectColumns.orEmpty()
+        // T-SelectStarProjection：星号项降级为全列，不算「显式投影」——只有星号项时
+        // 仍属「投影清单为空」分支，不得宣称「保留全部投影及别名」（那是在保留 * 本身）
+        val projection = selectColumns.orEmpty().filterNot { isStarColumn(it) }
         if (projection.isNotEmpty()) {
             return "// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n"
         }
@@ -1018,6 +1032,10 @@ object JavaCodeGenerator {
         return javaString(qualified)
     }
 
+    /** 星号投影项（T-SelectStarProjection）：`*` 与 `别名.*`——渲染时降级为全列。 */
+    private fun isStarColumn(sel: SelectColumn): Boolean =
+        sel.expr == "*" || sel.expr.endsWith(".*")
+
     /** SELECT 列列引用（T-M37 列归属）：原文拆分别名前缀后走列归属；反引号剥壳。 */
     private fun renderSelectRef(sel: SelectColumn, entity: EntityTarget?): String {
         val expr = sel.expr
@@ -1062,7 +1080,8 @@ object JavaCodeGenerator {
      * 判定与渲染共用 [resolveColumn]（主表 + 对应副表 + 唯一副实体兜底）——避免「渲染已归属副实体却仍误报」。 */
     private fun unmappedColumns(result: SqlReverseResult, entity: EntityTarget): List<String> {
         val used = mutableListOf<String>()
-        result.selectColumns?.let { used.addAll(it.map { c -> c.expr }) }
+        // 星号投影项降级为全列，不是「未映射列」（T-SelectStarProjection）
+        result.selectColumns?.filterNot { isStarColumn(it) }?.let { used.addAll(it.map { c -> c.expr }) }
         fun collect(condition: Condition) {
             when (condition) {
                 is Condition.Simple -> used.add(condition.column.qualifiedName)

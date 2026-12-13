@@ -60,8 +60,17 @@ object ReverseRoundTripCorpus {
         // SELECT 基础与条件算子全家桶
         // ------------------------------------------------------------------
         RoundTripCorpusCase("select_basic", "SELECT id, name FROM member WHERE status = 1", RoundTripExpectation.ROUND_TRIP),
+        // T-SelectStarProjection：星号不再放弃整张投影清单（那会让 JOIN 下的副表列静默丢），
+        // 而是收集为可辨识星号项，由生成器降级为 MP 全列语义并留痕。
         RoundTripCorpusCase("select_all", "SELECT * FROM member", RoundTripExpectation.PARSE_OK,
-            assertResult = { r -> assert(r.selectColumns == null) { "SELECT * 应建模为 selectColumns=null（MP 全列语义）" } }),
+            assertResult = { r ->
+                assert(r.selectColumns?.map { it.expr } == listOf("*")) {
+                    "SELECT * 应建模为星号项 [*]（MP 全列语义由生成器降级承载），实际 ${r.selectColumns}"
+                }
+                assert(r.warnings.any { it.contains("全列语义") }) {
+                    "星号降级为全列必须留痕，实际 ${r.warnings}"
+                }
+            }),
         RoundTripCorpusCase("select_no_where", "SELECT id FROM member ORDER BY id DESC", RoundTripExpectation.ROUND_TRIP),
         RoundTripCorpusCase("select_where_ops",
             "SELECT id FROM member WHERE a = 1 AND b != 2 AND c <> 3 AND d > 4 AND e >= 5 AND f < 6 AND g <= 7",
