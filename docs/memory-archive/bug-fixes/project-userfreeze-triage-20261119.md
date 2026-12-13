@@ -13,7 +13,7 @@ metadata:
 - 与本插件无关：4 个 `mps-agent-*` 全停在 socket accept/read，EDT 与两条 `JobScheduler FJ pool` 栈里 0 帧本方代码。
 - 真凶：IDE 自带 `com.jetbrains.clones.DuplicateInspection`（「重复代码片段」）在检查器读动作里为「提取重复方法」quickfix 预先算可提取性，一路走到 `InputVariables` → `bulkProcessElementsWithWord` **全工程词条搜索**并持读锁。
 - 放大：Cool Request `MainBottomHTTPResponseView.clearResponseAndWait` 在 `beginSend` 前置用无超时 `SwingUtilities.invokeAndWait` 等 EDT ⇒ 发送链路挂死。**改它只能救「请求发不出去」，救不了界面假死**（任何 EDT 写都要等那把读锁）。
-- 可复用手法：`docs/支持/线程转储自查-怎么看是不是本插件.md`（三步：grep 我方线程 → 查 EDT/JobScheduler 栈有无本方帧 → 看栈顶包名判持锁方）。
+- 可复用手法：`docs/经验总结/20261119-1526-线程转储自查三步法-经验总结.md`（三步：grep 我方线程 → 查 EDT/JobScheduler 栈有无本方帧 → 看栈顶包名判持锁方）。
 
 **本仓落地**（分支 `t-userfreeze-triage`，自 master `00aaa05c6`，**未推、未合**）
 
