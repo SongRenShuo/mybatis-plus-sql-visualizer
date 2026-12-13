@@ -15,7 +15,7 @@
 |---|---|---|---|
 | T-SelectStarProjection | `*` 让**整张投影清单**被放弃：单表无害（退化成全列），**JOIN 形态副表列与表达式列整段丢失，且零 warning** | 跑代码（生成文本 + 真实 MP `getSqlSelect()`） | **2 高**（静默丢数据） |
 | T-FromAliasResidue | 生成器**从不渲染主表别名**，但列引用保留 `u.` 前缀 ⇒ 产物 `SELECT u.id FROM user WHERE (u.id = ?)`，真库必报错；**MCP 入口 100% 命中** | 跑代码 + **H2 真库实测** | **2 高**（按可见性可降 3 中，已拍板取 2 高） |
-| T-MpjWrapperApi | MPJ 分支把 `groupBy`/`orderBy`/条件渲染成 SFunction，而 `MPJQueryWrapper` 的列类型是 String ⇒ **生成代码编译失败** | `javap` API 实测 + 编译失败复现 | **2 高**（错误显眼，可手改绕过） |
+| T-MpjWrapperApi | JOIN 链**回落 `MPJQueryWrapper`**（字符串 Wrapper）时，`where`/`groupBy`/`orderBy` 仍渲染成 SFunction ⇒ **生成代码 javac 编译失败**；`MPJ_LAMBDA` 形态本身编译正常 | `javap` API 实测 + javac 实测（MP 3.5.17 + MPJ 1.5.8） | **3 中**（初判 2 高，核实后收窄：需「至少一个 JOIN 不可 lambda 化」才触发；按触发面上限可回 2 高） |
 
 两条都只在「SQL → Java」反向链上；正向链（SQL 预览 / gutter / Wrapper 转换）不受影响（调用点 grep 实证：只有 `reverse/`、`log/SqlToJavaPanel`、`actions/ConvertSqlToJavaAction`、`mcp/SqlVisualizerReverseSqlTool` 引用这两个类）。
 
@@ -59,6 +59,8 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 **代价（在册）**：动 JOIN 投影主路径；`JavaCodeGeneratorJoinTest`（39 例）与 `JavaCodeGeneratorMapResultTest`（40 例）里对 `selectAll` 的断言要改；测试依赖无 MPJ jar，只能文本断言（见 §四 未验证项）。实施时必须逐例核对被改断言的语义，不许放宽。
 
 **不做**：保守档（只补 warning）已不作为交付形态，但第 4 点「留痕」保留为完整档的一部分。
+
+**同车道必须一起做的（核实后新增）**：`T-DistinctStar`（§3.1）——`JavaCodeGenerator.kt:182-198` 的 JOIN 分支整段没有 `result.distinct` 渲染，即使投影清单完整也不生成 DISTINCT；它和本条的写集**完全重叠**，单做星号会留下 C1-4 那条。实施顺序：C2 → C1 → A 主体。
 
 ### 1.4 验收判据（实施时）
 
@@ -117,21 +119,70 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 
 ---
 
-## 三、同类候选（**用户拍板并入本册**；核实读数待回填）
+## 三、三条同类候选 —— 核实完成，已并入本册（2026-12-14 02:0x 回填）
 
-> 2026-12-14 01:45 用户「顺带登记的派子智能体去核实，确认后立项」「3 并进去」⇒ 下表三条同类候选并入本册，各占一个 T- 任务；核实员正在跑独立探针，读数回填后本节转为正式任务条目。
-> 任务名：**T-DistinctStar（#1）/ T-ExpressionColumn（#2）/ T-SerialVersionUid（#3）**；#4–#6 判为不同类（报错或有留痕），不入册。
+> 核实方式：临时 detached worktree @ `796aebb5f`，探针直调 `SqlReverseParser.parse` + `JavaCodeGenerator.generate`，再用**真 MP 3.5.17 运行期 `getSqlSelect()`** 与 **javac（MP 3.5.17 + MPJ 1.5.8）** 双实证；工作树已删、主仓零改动。原始读数 501 行留在工作区外。
+> 任务名：**T-DistinctStar / T-ExpressionColumn / T-SerialVersionUid**（#4–#6 仍判不同类：报错型或有留痕）。
 
-| # | 现象 | 位置 | 读数 | 同类判定 |
+### 3.1 T-DistinctStar（建议 **3 中**）
+
+**核实纠正了立项时的两点**：① 不是「星号路径独有」——`selectColumns` 为 null **或过滤后为空**的路径都丢；② **JOIN 分支无条件丢 DISTINCT**，即使投影清单完整（`selectColumns=[t.id, a.street]` 也不生成 DISTINCT）——`JavaCodeGenerator.kt:182-198` 整段没有 `result.distinct` 渲染，非 JOIN 分支才有（`:204`）。
+
+| # | SQL | distinct | selectColumns | 生成关键行 | 真 MP `getSqlSelect()` |
+|---|---|---|---|---|---|
+| C1-1 | `SELECT DISTINCT * FROM user` | true | **null** | 无 `.select` | `null` |
+| C1-2 | `SELECT DISTINCT id FROM user`（对照） | true | `[id]` | `.select("DISTINCT id")` | `DISTINCT id` ✅ |
+| C1-3 | `SELECT DISTINCT t.*, a.street … JOIN` | true | **null** | `.selectAll(User.class).leftJoin(…)` | — |
+| C1-4 | **`SELECT DISTINCT t.id, a.street … JOIN`（清单完整）** | true | `[t.id, a.street]` | `.select(...).select(...)` — **无 DISTINCT** | — |
+| C1-5 | `SELECT DISTINCT (id + 1)` | true | null | 无 `.select` | — |
+| C1-6 | `SELECT DISTINCT serialVersionUID` | true | `[serialVersionUID]`→空 | 无 `.select` | — |
+
+**留痕**：不是零留痕，而是**误导性留痕**——实体形态会打印「整条查询已回落字符串 Wrapper，**保留全部投影及别名**」，而此时投影为空、DISTINCT 被吞。比零留痕更差。
+
+**写集**：与 A **完全重叠**（`JavaCodeGenerator.kt:182-198` + `:203-207`），并入 A 车道，**不单开**。A 若只做「星号进投影项」而不动 DISTINCT，C1-4 那条仍会留着。
+
+### 3.2 T-ExpressionColumn（建议 **2 高**）
+
+**核实纠正**：只有**裸括号**（列首 token 为 `(`）会静默丢弃；`id + 1` / `id * 2` / `||` / `CASE WHEN` / `-id` 都是**可见 parse 错误**（另一类，不入册）。
+
+| # | SQL | selectColumns | 生成关键行 | 真 MP |
 |---|---|---|---|---|
-| 1 | `SELECT DISTINCT * FROM user` → **DISTINCT 整个丢失** | `SqlReverseParser.kt:576` + `JavaCodeGenerator.kt:203`（distinct 分支被包在 `if (selectColumns != null …)` 内） | `distinct=true` 但生成 `new QueryWrapper<User>();`、warnings `[]` | ✅ 同类（静默少一个 DISTINCT） |
-| 2 | `SELECT (id + 1) FROM user` → **表达式列被换成全列** | `SqlReverseParser.kt:568-571`（裸括号 → `anyComplex`） | `selectColumns=null`、无 `.select`、warnings `[]` | ✅ 同类（用户以为拿到 `id+1`，实际全列） |
-| 3 | `serialVersionUID` 投影被静默剔除 | `JavaCodeGenerator.kt:143-144` `filterNot { isIgnoredColumn(...) }` | 代码级（未跑读数） | ✅ 同类（逻辑删除列有注释，这个没有） |
-| 4 | `SELECT id FROM user ORDER BY LENGTH(name)` → 抛错 | `isClauseStart` 未覆盖表达式 | PARSE THROWS | ❌ 不同类（用户看得见） |
-| 5 | `SELECT x.id FROM (SELECT …) x` → 抛 `KEY_UNSUPPORTED` | `requireConcreteTable` | THROWS | ❌ 不同类 |
-| 6 | UNION → 有 `// 注意` 注释 | `JavaCodeGenerator.kt:863` | 注释在 | ❌ 不同类（有留痕） |
+| C2-1 | `SELECT (id + 1) FROM user` | **null** | 无 `.select` | `null`（全列） |
+| C2-2 | `SELECT (id + 1) AS next_id` | **null**（**别名也丢**） | 无 `.select` | — |
+| C2-3 | `SELECT id, (id + 1)` | **null**（**标量列 `id` 一起丢**） | 无 `.select` | `null` |
+| C2-4 | `SELECT COUNT(*)` / `COUNT(*) AS cnt`（对照） | 保留 | `.select("COUNT(*)")` | — |
 
-**附带发现（同区域，建议再单独一单）**：`MPJ_QUERY` 形态下 `groupBy` / `orderBy` / 条件被渲染成 **SFunction 引用**（A7 实测 `new MPJQueryWrapper<>(User.class)…groupBy(User::getId)`），而 `MPJQueryWrapper` 是字符串形态 Wrapper ⇒ 用本地 MP 3.5.17 + MPJ 1.5.9 拼 classpath **编译失败**。这是编译期错误（用户能看见），与本册两条不同类。
+**留痕**：零留痕。**写集**：`SqlReverseParser.kt:568-571`（同 `parseSelectColumns` 函数，与 A 行区间不冲突）⇒ 与 A 同车道**顺序提交**。
+
+### 3.3 T-SerialVersionUid（建议 **4 低**）
+
+**核实确认零留痕**，且它是**唯一「既不保留列、也不留注释」的列类型**：
+- 普通未映射列 → **保留为字符串** + `// 注意：以下列未在实体中找到对应字段…`（C3-7）
+- 逻辑删除列 → 剔除但**有注释**（且无条件打印，C3-5/C3-6）
+- `serialVersionUID` → 剔除，**且被 `unmappedColumns` 的 `filterNot { isIgnoredColumn }`（`:1051`）排除在「未映射」提示之外** ⇒ 双保险无痕
+
+| # | SQL | selectColumns（解析→剔除后） | 生成关键行 |
+|---|---|---|---|
+| C3-1 | `SELECT serialVersionUID` | `[…]`→**空** | 无 `.select`（**静默放宽成全列**） |
+| C3-2 | `SELECT id, serialVersionUID` | `[id, serialVersionUID]`→`[id]` | `.select(User::getId)`（**静默收窄**） |
+| C3-3 | `SELECT serial_version_u_i_d`（snake） | →空 | 无 `.select` |
+| C3-4 | 同上无实体 | →`[id]` | `.select("id")`，真 MP `getSqlSelect()=="id"` |
+
+**写集**：`JavaCodeGenerator.kt:149` / `:907` / `:1051`，与 A、B **行区间均不相交** ⇒ **可独立车道**。
+
+### 3.4 车道安排（按写集重叠度排）
+
+| 车道 | 任务 | 理由 |
+|---|---|---|
+| 车道 1 | **C2 → C1 → A 主体**（同一条车道顺序提交） | 三者同 `parseSelectColumns` / `generateSelect` 面，A 与 C1 行区间完全重叠，C2 同函数 |
+| 车道 2 | **B（表别名残留）** | 只动 `renderColumnRef`，与车道 1 不相交 |
+| 车道 3 | **C3（serialVersionUID）** | 与 A/B 行区间均不相交，可并行 |
+| 车道 4 | **C4（MPJ）** | 与 A/B 都重叠（JOIN 渲染块 + `renderColumnRef`），**必须排在 A/B 之后串行** |
+
+### 3.5 附带观察（新登记，未立项）
+
+**JOIN key 左右颠倒**：解析侧 `Condition.ColumnComparison(left=先出现, right=后出现)`（`SqlReverseParser.kt:1041`），生成侧假设 `left=副表 / right=主表`（`renderJoins` 里 `leftField = sub.columnToField[key.left]`、`rightField = entity.columnToField[key.right]`）。实证：`ON t.id = a.user_id` → `leftJoin(Address.class, Address::getId, User::getUserId)`（应为 `Address::getUserId, User::getId`）。
+**现实影响被掩盖**：真实 `user` 实体通常无 `user_id` 列 ⇒ `rightField == null` ⇒ `canLambdaJoin=false` ⇒ 回落字符串 join（正确）。只有两表列名交叉命中时才**静默生成错误 JOIN**。证据等级：生成文本（未跑真库）。**未立项，建议后续单开。**
 
 ---
 
@@ -152,7 +203,7 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | 1 | A 走哪一档 | **完整档** | `*` 进投影项 + JOIN 逐列 select；要改 79 例断言，实施时逐例核对语义 |
 | 2 | B 严重度 | **2 高** | 我推荐 2 高的理由：命中即产出「能编译、能跑、真库必报错」的代码，属「主要功能失效 + 存在绕过方式（改用 lambda / 去掉别名）」；不到 1 严重是因为错误响亮、不静默返回错数据；若按纯可见性加权可降 3 中，但 SQL→Java 是主功能、别名写法极常见，按 2 高更贴近档位定义 |
 | 3 | 三条同类候选 | **并入本册** | T-DistinctStar / T-ExpressionColumn / T-SerialVersionUid；核实读数回填 §三 |
-| 4 | MPJ SFunction 渲染 | **立项（T-MpjWrapperApi，2 高）** | 2026-12-14 01:58 用户「可以 就按你的推荐」⇒ 走 §六 方案 (a)：保持 `MPJQueryWrapper`、MPJ 分支改吐字符串列名；配套把 MPJ jar 加进测试编译夹具 + 新增「MPJ 产物必须能编译」门禁；不选 (b) 换 `MPJLambdaWrapper` |
+| 4 | MPJ SFunction 渲染 | **立项（T-MpjWrapperApi，3 中）** | 2026-12-14 01:58 用户「可以 就按你的推荐」⇒ 走 §六 方案 (a)：保持 `MPJQueryWrapper`、MPJ 分支改吐字符串列名；配套把 MPJ jar 加进测试编译夹具 + 新增「MPJ 产物必须能编译」门禁；不选 (b) 换 `MPJLambdaWrapper`。**02:0x 核实后严重度由 2 高收窄为 3 中**（MPJ_LAMBDA 形态编译正常，只有 JOIN 不可 lambda 化回落字符串 Wrapper 时才炸）——若要维持 2 高说一声 |
 
 **仍未授权**：本册只立项，未改任何生产代码；开工需用户明确点头。
 
@@ -173,9 +224,23 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | **(a) 推荐** | 保持 `MPJQueryWrapper`，MPJ 分支的 `groupBy` / `orderBy` / 条件统一渲染**字符串列名**（`groupBy("t.id")`、`eq("u.id", 1)`） | 改动集中在一处「按 Wrapper 形态选列表达式」的分支；与同一行已有的 `leftJoin("address a ON …")`、`selectAll(User.class)` 风格一致 |
 | (b) 不推荐 | 换 `MPJLambdaWrapper` 让 SFunction 合法 | **一行改类型不够**：现有 join 是字符串形态，要整块改成 Class+SFunction 配对，还得要实体字段映射；改动面远大于 (a) |
 
-### 6.3 建议（**2026-12-14 01:58 已拍板，全部采纳**）
+### 6.3 建议（**2026-12-14 01:58 已拍板采纳**；严重度经 02:0x 核实后由 2 高收窄为 3 中）
 
-1. 单独立项 **T-MpjWrapperApi**（并入本册），严重度 **2 高**：产物编译不过＝主功能失效，但错误显眼、可手改绕过。
+1. 单独立项 **T-MpjWrapperApi**（并入本册），严重度 **3 中**：产物编译不过＝主功能失效，但错误在 IDE 里粘贴即见（非静默），且**触发前提比原先估计窄**——见 6.4。
 2. 修法走 **(a)**：MPJ 分支只吐字符串列名，SFunction 仅留给 lambda 分支。
 3. **配套门禁（关键）**：把 MPJ jar 加进测试编译夹具（`GeneratedProjectionCompiler`）的 classpath，新增「MPJ 产物必须能编译」用例 —— 现在全仓对 MPJ 产物**只有文本断言**，这正是这个坑能活到今天的根因。
 4. **反例**：不要选 (b)。
+
+### 6.4 核实修正（2026-12-14 02:0x，javac 实测 MP 3.5.17 + MPJ 1.5.8）
+
+原判断「MPJ 分支渲染 SFunction ⇒ 必编译失败」**过宽**，实测收窄为：
+
+| # | 场景 | 生成形态 | javac |
+|---|---|---|---|
+| C4-1 | 题面 SQL + 完整实体 → **MPJ_LAMBDA** | `.leftJoin(Address.class, …)` + `.groupBy(User::getId)` + `.orderByAsc(User::getId)` | **exit=0 通过** |
+| C4-2 | 同 SQL 强制 MPJ_QUERY | `MPJQueryWrapper` + SFunction 列 | **exit=1**（`StringJoin.leftJoin(String,Object...) is not applicable`） |
+| C4-3 | **JOIN 无别名 → 自然回落 MPJ_QUERY** | `.leftJoin("address ON …")` + `.eq(User::getStatus, 1)` + `.groupBy(User::getId)` | **exit=1**（`incompatible types: String is not a functional interface`） |
+| C4-4 | MPJ_LAMBDA + 未映射 groupBy 列 | `.groupBy("t.unknown_col")` | exit=0（lambda 有 String 重载，**不是缺陷**） |
+| C4-6a/b/c | 隔离：`MPJQueryWrapper` 的 `eq(SFunction)` / `groupBy(SFunction)` / `orderByAsc(SFunction)` | — | 全部 **exit=1**；只有 `(String)` / `(List<String>)` 重载 |
+
+⇒ **真实触发条件**：**至少一个 JOIN 不能 lambda 化**（副表别名不在 `subEntities`、ON 不是「恰好一个列等值对」、join key 列未映射）导致整链回落 `MPJQueryWrapper`，此时 where/groupBy/orderBy 仍吐 SFunction 才编译失败。多条件 ON、无别名 JOIN 在真实 SQL 里很常见，所以覆盖面仍不小——但确实不是「一进 MPJ 模式就炸」。
