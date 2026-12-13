@@ -5,7 +5,7 @@
 - **来源**：2026-12-14 00:49（UTC+8）用户「单独评估派子智能体去」→ 评估确认 BB-0007 的 `t.*` 副作用是幻影，但顺带挖出两条**改前就存在**的既有缺陷；2026-12-14 01:25 用户「单独立项，既有问题派子智能体去核实」。
 - **核实方式**：独立子智能体在临时 detached worktree（基线 `lane/bounty-bb0004-0008-integration` @ `1385d62d8`）写探针跑真代码，另用 H2 2.2.232 `MODE=MySQL` 实测真库语义；工作树已删，主仓零改动。
 - **基线**：本册立项基线 `master 8887fdb69`（车道 `lane/select-star-projection`）。
-- **状态**：**已立项 · 未实施**（2026-12-14 01:45 用户拍板：A 走**完整档** / B 定 **2 高** / 三条同类候选**并入本册**；实施尚未授权）。
+- **状态**：**实施中**——2026-12-14 01:45 拍板（A 完整档 / B 2 高 / 三条同类候选并入），02:07 开工；**第一批（C2 / C1 / A / B / C3）已合入集成分支 `lane/select-star-projection` @ `8bf78c195`**，合并回归 15 类 318 例 0 失败；**C4（MPJ）车道在跑**，详见 §七。
 
 ---
 
@@ -244,3 +244,42 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | C4-6a/b/c | 隔离：`MPJQueryWrapper` 的 `eq(SFunction)` / `groupBy(SFunction)` / `orderByAsc(SFunction)` | — | 全部 **exit=1**；只有 `(String)` / `(List<String>)` 重载 |
 
 ⇒ **真实触发条件**：**至少一个 JOIN 不能 lambda 化**（副表别名不在 `subEntities`、ON 不是「恰好一个列等值对」、join key 列未映射）导致整链回落 `MPJQueryWrapper`，此时 where/groupBy/orderBy 仍吐 SFunction 才编译失败。多条件 ON、无别名 JOIN 在真实 SQL 里很常见，所以覆盖面仍不小——但确实不是「一进 MPJ 模式就炸」。
+
+---
+
+## 七、实施记录 · 第一批（2026-12-14 02:07—03:2x）
+
+### 7.1 车道与提交
+
+| 车道 | 任务 | 提交 | 新测试（修前 → 修后） | 反向验证 |
+|---|---|---|---|---|
+| `lane/star-projection-fix` | C2 裸括号表达式列 | `25315e55b` | `ExpressionColumnTest` 10 例：7 红 → 0 红 | 还原 `anyComplex` ⇒ 7 例恰红；复绿 |
+| 同上 | C1 DISTINCT | `1d7f6ed4c` | `DistinctProjectionTest` 9 例：5 红 → 0 红 | ① DISTINCT 退回门内 ⇒ 3 例恰红；② JOIN 分支去掉 `.distinct()` ⇒ 2 例恰红 |
+| 同上 | A 星号投影（完整档） | `5ba638f6d` | `SelectStarProjectionTest` 11 例：0 红（新契约） | 还原 `anyComplex → null` ⇒ JOIN 两条恰红 |
+| `lane/from-alias-fix` | B 表别名残留 | `dd210400f` | `FromAliasResidueTest` 7 例：4 红 → 0 红 | 禁用剥除 ⇒ B1/B3a/B3b/B5 恰红；复绿 |
+| `lane/serial-uid-fix` | C3 serialVersionUID 留痕 | `c46c5cada` | `SerialVersionUidProjectionTest` 5 例：4 红 → 0 红 | 注释逻辑置 false ⇒ 3 例恰红；两条对照仍绿 |
+
+### 7.2 合流
+
+`ea6828e02`（C3）→ `3069775be`（B）→ **`9184005e0`（A，冲突按「保留双方」解）** → `8bf78c195`（合流后断言修正）
+
+- **冲突**：`JavaCodeGenerator.kt` 同位置各自新增——from-alias 的 `withoutTableAliasResidue` / `PLAIN_IDENTIFIER` 与 star-projection 的 `isStarColumn`，两块都留，无语义交叉。
+- **合流后新暴露 1 处**：`DistinctProjectionTest.DISTINCT被过滤列_投影为空也保留DISTINCT` 断言 `code.contains("serialVersionUID")` 被 C3 新增的合法注释误伤（注释里就写着「列 serialVersionUID 不是数据库列」）。改为**先剔注释行再断言**，钉的仍是「不得作为列引用出现」，未放宽。
+- **集成分支合并回归**：15 类 / **318 例 / 0 失败 0 错误 0 skip**（`--tests "*SelectStarProjection*" "*DistinctProjection*" "*ExpressionColumn*" "*FromAliasResidue*" "*SerialVersionUid*" "*SqlReverseParser*" "*JavaCodeGenerator*" "*SqlTokenizer*" "*ReverseRoundTripGate*" "*SqlToJavaRoundTrip*" "*AliasDualTrackDefense*"`，BUILD SUCCESSFUL 2m44s）。
+
+### 7.3 既有断言改动清单（12 处，全部为收紧或语义修正，无放宽）
+
+| 车道 | 文件 | 处数 | 说明 |
+|---|---|---|---|
+| A | `SqlReverseParserTest` | 7 | 1 例 `selectColumns` 契约 `null → [*]`；6 例 `SELECT *` 现在多一条星号留痕 warning（`warnings.size` +1，属**新增真实留痕**） |
+| A | `ReverseRoundTripCorpus` | 1 | `select_all` 用例期望文案改为星号项契约 |
+| A | `SqlToJavaRoundTripTest` | 1 | 同上（warnings 计数） |
+| B | `AliasDualTrackDefenseTest` | 1 | 路径3c：`t.unknown_col AS total` → `unknown_col AS total`（去掉表限定，语义修正） |
+| B | `JavaCodeGeneratorJoinTest` | 1 | `SELECT列带别名_生成selectAs`：单表形态不再带 `t.` 前缀 |
+| C3 | `JavaCodeGeneratorMapResultTest` | 1 | `.select(` 子串断言 → `\n    .select` 链式行（新注释含「未生成 .select(...)」字样） |
+
+### 7.4 在册风险（新增）
+
+1. **B 只剥单表语句**：联表形态按 MPJ 的 `t` 语义保留主表前缀，若原 SQL 主表别名不是 `t`（`FROM user u … JOIN`），`u.` 仍会带出——与 §3.5「JOIN key 左右颠倒」同源，未立项。
+2. **A 的 `DISTINCT *` 判定**：星号项使投影非空，`stringFallbackComment` 需把「只有星号项」视同投影为空（已按此修，见 `5ba638f6d`）。
+3. **C3 注释用规范名**：snake/带别名形态下注释不显示用户原列名（为不破坏「生成物不含 snake 列名」的既有断言），精确度略降。
