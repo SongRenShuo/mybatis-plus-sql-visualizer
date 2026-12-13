@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.reverse
 
+import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.Connector
 import cn.song.mybatisplus.visualizer.model.LikePosition
@@ -98,11 +99,13 @@ object JavaCodeGenerator {
     ): String {
         // 派生表无实体上下文时无法推断类名——在分发前拦下，避免产出不可编译代码
         requireConcreteTable(result.tableName, entity)
-        return when (result.kind) {
-            ReverseStatementKind.SELECT -> generateSelect(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.UPDATE -> generateUpdate(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.DELETE -> generateDelete(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.INSERT -> generateInsert(result, entity, wrapperKind, invocation)
+        // T-FromAliasResidue：单表语句的列限定一律剥除（MP Wrapper 无表别名 API，见该函数 KDoc）
+        val effective = withoutTableAliasResidue(result)
+        return when (effective.kind) {
+            ReverseStatementKind.SELECT -> generateSelect(effective, entity, wrapperKind, invocation)
+            ReverseStatementKind.UPDATE -> generateUpdate(effective, entity, wrapperKind, invocation)
+            ReverseStatementKind.DELETE -> generateDelete(effective, entity, wrapperKind, invocation)
+            ReverseStatementKind.INSERT -> generateInsert(effective, entity, wrapperKind, invocation)
         }
     }
 
@@ -998,6 +1001,77 @@ object JavaCodeGenerator {
         }
         val qualified = if (alias != null) "$alias.$columnName" else columnName
         return javaString(qualified)
+    }
+
+    /** 裸标识符形态（表别名）：`u` / `T1` / `_t`。`COUNT(u` 这类函数前缀不是别名。 */
+    private val PLAIN_IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_$]*")
+
+    /**
+     * 表别名残留剥除（T-FromAliasResidue，立项册 20261214-0125 §二）。
+     *
+     * MP 的 `QueryWrapper` / `LambdaQueryWrapper` **没有表别名 API**——生成侧从不渲染
+     * [SqlReverseResult.tableAlias]，但解析侧会把 FROM 别名保留进列引用（`ColumnRef.tableAlias`），
+     * 字符串回落时原样拼成 `"u.id"`，产物 `SELECT u.id FROM user WHERE (u.id = ?)` 在真库必报
+     * `Column "U.ID" not found`（H2 2.2.232 `MODE=MySQL` 实测），而原 SQL 合法。MCP 入口
+     * （`SqlVisualizerReverseSqlTool` 恒传 `entity = null`）100% 命中，面板/右键选了实体则因
+     * 列归属走 SFunction 而不命中。
+     *
+     * 判定口径：
+     *  - **单表语句**（无 JOIN）：列限定只可能指主表，而主表别名 MP 一样表达不了 ⇒ 前缀一律剥掉。
+     *    不按「是否等于 `result.tableAlias`」筛：`SELECT u.id FROM user WHERE u.id = 1`（SQL 本无
+     *    别名，`u` 无处声明）实测与带别名形态**逐字同产物**，同样只能剥；副表别名只存在于 JOIN 语句。
+     *  - **联表语句**：不剥。副表别名（`a.street`）是真实 SQL 片段，剥了就错；主表前缀 `t` 又是
+     *    MPJ 渲染的主表别名（`leftJoin("address a ON t.id = a.user_id")` 即以此为准），也不能动。
+     *  - 大小写：两侧别名都已由解析层剥掉反引号/双引号；未加引号的标识符在 MySQL / PostgreSQL 中
+     *    大小写不敏感（PG 折叠为小写），故前缀判定按裸标识符形态做，不做大小写改写（剥除后不带前缀，
+     *    大小写差异自然消失）。
+     *  - 函数/表达式列（`COUNT(u.id)`、`t.id + 1`）不在剥除面内：`split('.')` 后前缀不是裸标识符即跳过。
+     *
+     * 剥除信息以 warnings 形式挂到结果副本上，由 [appendHeader] 统一渲染成 `// 注意：…`（与其它
+     * 降级留痕同一通道）；副本只在 [generate] 内部使用，不外泄到调用方。
+     */
+    private fun withoutTableAliasResidue(result: SqlReverseResult): SqlReverseResult {
+        if (result.joins.isNotEmpty()) return result
+        val stripped = linkedSetOf<String>()
+
+        fun strip(column: ColumnRef): ColumnRef {
+            val alias = column.tableAlias ?: return column
+            stripped.add(alias)
+            return column.copy(tableAlias = null)
+        }
+
+        fun stripConditions(condition: Condition): Condition = when (condition) {
+            is Condition.Simple -> condition.copy(column = strip(condition.column))
+            is Condition.Unary -> condition.copy(column = strip(condition.column))
+            is Condition.In -> condition.copy(column = strip(condition.column))
+            is Condition.Between -> condition.copy(column = strip(condition.column))
+            is Condition.Like -> condition.copy(column = strip(condition.column))
+            is Condition.Group -> condition.copy(children = condition.children.map { stripConditions(it) })
+            else -> condition
+        }
+
+        // SELECT 列是原文串（可能含 AS 别名、函数、反引号），只剥「裸别名.列名」两段形态
+        fun stripExpr(expr: String): String {
+            val parts = expr.split('.')
+            if (parts.size != 2) return expr
+            val prefix = parts[0].trim('`')
+            if (!PLAIN_IDENTIFIER.matches(prefix)) return expr
+            stripped.add(prefix)
+            return parts[1]
+        }
+
+        val normalized = result.copy(
+            selectColumns = result.selectColumns?.map { it.copy(expr = stripExpr(it.expr)) },
+            conditions = result.conditions.map { stripConditions(it) },
+            groupBy = result.groupBy.map { strip(it) },
+            having = result.having?.let { stripConditions(it) },
+            orderBy = result.orderBy.map { it.copy(column = strip(it.column)) },
+        )
+        if (stripped.isEmpty()) return result
+        return normalized.copy(
+            warnings = normalized.warnings +
+                "MP 无法表达表别名，已剥除 ${stripped.joinToString("、") { "$it." }}",
+        )
     }
 
     /** SELECT 列列引用（T-M37 列归属）：原文拆分别名前缀后走列归属；反引号剥壳。 */
