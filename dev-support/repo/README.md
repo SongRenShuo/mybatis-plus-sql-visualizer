@@ -11,6 +11,7 @@
 | `dev-support/repo/gen-plugins-xml.py` | 生成器：从真包读事实源，按 `update/update.json` 的 URL 规则拼下载地址 |
 | `dev-support/repo/validate-plugins-xml.py` | 校验器：格式/字段/与包内事实源一致/URL 规则/本地 HTTP 真取一次 |
 | `dev-support/repo/README.md` | 本文（格式核对结论 + 用法 + 取舍 + 风险） |
+| `src/test/kotlin/cn/song/mybatisplus/visualizer/update/UpdateChannelSyncGuardTest.kt` | 守卫测试：清单最新条目与 `update/update.json` 同版同址，随 `testFast` 每次推送都跑 |
 
 IDE 里要登记的地址就是**这个文件本身**：
 
@@ -232,6 +233,8 @@ max-age=60`，边缘缓存最长 60 秒，推送后至多等这么久。
 | 生成器：包目录不存在 | `[FAIL] 包目录不存在` |
 | 清单停在旧内测版（`2026.12.10-beta.1`，而 `update.json` 是 `2026.12.12-beta.1`） | `[FAIL] 最新条目版本与 update/update.json 一致：清单 2026.12.10-beta.1 / update.json 2026.12.12-beta.1`，`通过 14 / 失败 1`，退出码 1（2026-12-13 实测；这一档此前只报 `[INFO]`） |
 | 生成器默认运行把正式版 `2026.12.12` 写进清单（`--out` 到临时文件再校验） | 同一判据 `[FAIL] … 清单 2026.12.12 / update.json 2026.12.12-beta.1`，`通过 14 / 失败 1`，退出码 1 |
+| 守卫测试：喂 `574a94471^` 当时那对真脱节的文件（临时探针用例，与主用例同一条断言） | 恰 1 红：`内测清单最新条目是 2026.12.10-beta.1，update/update.json 是 2026.12.12-beta.1`（11 例 1 红，整份 55KB 的真实清单解析无碍） |
+| 守卫测试：判定内核第一行改成恒返回空 | 11 例 7 红：要求报出违规的自证全红；主用例照绿——光有主用例，守卫死了也看不出来 |
 
 ---
 
