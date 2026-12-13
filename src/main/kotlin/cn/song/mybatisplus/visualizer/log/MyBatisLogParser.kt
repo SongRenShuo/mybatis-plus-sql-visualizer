@@ -674,7 +674,12 @@ private const val IBATIS_NULL_LITERAL = "null"
  * `(java.lang.Long)`、`type=null`，与控制台还原后的字面量形态分叉（`LogSqlRestorer.PLAIN_TYPES`
  * 本就有 `java.lang.*` 条目，但解析器从不产出这种形态，那段映射等于死代码）。
  * 真实 MyBatis 日志打简单类名，故现场不可达；放宽只为关掉这个边界并让既有映射真正生效。
+ *
+ * BB-0005：值分组由 `(.+?)` 放宽为 `(.*?)`。`PreparedStatementLogger` 打印形态是
+ * `参数.toString()(类型别名)`，String 不加引号，空串因此是裸 `(String)`；值分组要求至少 1 字符时
+ * 非贪婪引擎会右移到下一个参数的类型标记才凑齐右边界，`(String), 7(Integer)` 被吞成
+ * 值 `(String), 7` / 类型 `Integer` 一个参数 → 后续参数整体错位、还原 SQL 不可执行。
  */
 private val PARAM_REGEX = Regex(
-    """(?:\A|,\s*)(null)(?=,\s*|\z)|(?:\A|,\s*)(.+?)\(([A-Za-z_$][\w$.]*(?:\[\])*)\)(?=,\s*|\z)""",
+    """(?:\A|,\s*)(null)(?=,\s*|\z)|(?:\A|,\s*)(.*?)\(([A-Za-z_$][\w$.]*(?:\[\])*)\)(?=,\s*|\z)""",
 )
