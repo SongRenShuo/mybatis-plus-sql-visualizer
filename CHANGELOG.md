@@ -135,7 +135,7 @@
 - **按表名反查实体也认 JPA 的 `@Table`（UI-1203-01）**：声明写在父类也能查到，全大写表名折驼峰后不再反查不到实体。
 - **JPA 实体走 MyBatis 链预览补齐 JPA 元数据口径（T-EntityResolverJpaMetadata）**：列名取 `@Column` 名字，主键与 `@Transient` 字段照 JPA 口径处理。
 - **调用栈与逐帧跳转一批（T-FrameJumpReadAction / T-FrameJumpSlowOp / T-StackFrameJumpAnchor）**：2026.3 上点了不再没反应、不再报慢操作，点依赖内的帧落到方法声明。
-- **SQL 补全一批（T-SqlCompletionCaseInsensitive / T-ResultMapEntityResolve / 注解链）**：小写前缀照常出候选，resultMap 形态恢复列名补全，注解链 SELECT 不再被误杀。
+- **SQL 补全一批（T-SqlCompletionCaseInsensitive / T-ResultMapEntityResolve / 注解链 `35fe997a1`）**：小写前缀照常出候选，resultMap 恢复列名补全，注解链 SELECT 不再被误杀。
 - **条件解析一批（D315 / D316）**：工具类把列当形参传下去时条件不再整条消失，lambda 分组里再调工具类时分组不再变空。
 - **经工具类处理的 Wrapper 不再丢条件（D264 / D278，`f058c285a`）**：helper 里的链递归展开，链上认不出的方法红字点名（UPDATE / DELETE 同样），实参是 Wrapper 却解析不了时不产无 WHERE 的 SQL。
 - **`select(Class, Predicate)` 与 MPJ `selectAll(Class, alias)` 按传入类展开（D303 / D304）**：前者真实 PSI 下不再出伪列，后者别名取该实体的 join 别名并剔除 exclude 尾参。
@@ -208,7 +208,7 @@
 
 ## [2026.11.25] - 2026-11-25
 
-> 范围＝`2026.11.23` 正式版之后到本版发行提交的全部用户可见增量（含内测 `2026.11.24-beta.1` 与 `2026.11.25-beta.1` 全部内容；两段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 3 项：Mapper 根标签跳接口类、接口类名跳 XML、两侧让位定稿；11.24 让位分侧口径已被 11.25 两侧让位取代。其余为内容营销 / 计划 / 调研 / 探针 / 索引类提交。逐条根因、真机读数与反向验证见 `docs/发行说明/20261125-1130-Mapper根标签与类级跳转及两侧让位转正-发行说明.md` 与 `docs/发行说明/` 两篇内测说明留档
+> 范围＝`2026.11.23` 正式版之后到本版发行提交的全部用户可见增量（含内测 `2026.11.24-beta.1` 与 `2026.11.25-beta.1` 全部内容；两段内测段由本节取代，内测发行版保留共存）。按最终能力面合并为 3 项：Mapper 根标签跳接口类、接口类名跳 XML、两侧让位定稿；内测 `2026.11.24-beta.1` 的让位分侧口径（T-MapperNavYieldBySide，后改名 T-MapperNavYieldJavaSideKeep，`beef3fa18`）已被 11.25 两侧让位取代，不单独成条。其余为内容营销 / 计划 / 调研 / 探针 / 索引类提交。逐条根因、真机读数与反向验证见 `docs/发行说明/20261125-1130-Mapper根标签与类级跳转及两侧让位转正-发行说明.md` 与 `docs/发行说明/` 两篇内测说明留档
 
 ### Added
 - **Mapper XML 根标签也能跳接口类（T-MapperNavNamespaceJump，`6f6907655`）**：`<mapper namespace="...">` 根标签行新增「跳 Mapper 接口类」图标，点击 / Ctrl+B / Ctrl+Alt+Home 都能跳到对应接口类，接口里没有方法也能跳；让位登记同步扩到 MyBatisX / MyBatisPlus
