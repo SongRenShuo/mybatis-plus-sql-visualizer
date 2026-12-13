@@ -523,9 +523,10 @@ object SqlReverseParser {
     /**
      * 解析 SELECT 与 FROM 之间的列清单。
      *
-     * 收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）与「函数/聚合列」
-     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文，不再放弃）；`*` 或裸括号
-     * 表达式时整体放弃（返回 null——生成器不生成 select() 调用，MP 全列语义）。
+     * 收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）、「函数/聚合列」
+     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文）与「裸括号表达式列」
+     * （T-ExpressionColumn：`(id + 1)` / `(id + 1) AS next_id` 收集原文，与其它列并存）；
+     * 只有 `*` 仍整体放弃（返回 null——生成器不生成 select() 调用，MP 全列语义）。
      * T-M37：保留原文（含表别名前缀与反引号）——多表列归属由生成器拆分（renderSelectRef）。
      * T-M46：捕获 AS 别名（SelectColumn.alias）——生成 selectAs。
      * 返回 (列清单, DISTINCT)（T-SqlToJavaPromote G3：DISTINCT 建模为 distinct=true，不放弃列）。
@@ -566,9 +567,11 @@ object SqlReverseParser {
                     columns.add(SelectColumn(expr = expr, alias = alias))
                 }
                 t.type == TokenType.SYMBOL && t.text == "(" -> {
-                    // 裸括号表达式（少见）→ 放弃 select 生成，整体跳过
-                    anyComplex = true
-                    skipBalanced(cursor)
+                    // 裸括号表达式列（T-ExpressionColumn）：`(id + 1)` / `(id + 1) AS next_id`
+                    // 收集原文为表达式列，与其它列并存——不再置 anyComplex 让整张清单被放弃
+                    val expr = collectParenExpr(cursor)
+                    val alias = consumeSelectAlias(cursor)
+                    columns.add(SelectColumn(expr = expr, alias = alias))
                 }
                 else -> break
             }
@@ -642,8 +645,12 @@ object SqlReverseParser {
         }
     }
 
-    /** 跳过一对平衡括号（当前 token 为 `(`）。 */
-    private fun skipBalanced(cursor: Cursor) {
+    /**
+     * 收集裸括号表达式原文（当前 token 为 `(`）：平衡括号整段，如 `(id + 1)`。
+     * 消费到匹配的顶层 `)` 结束；返回源文本（不含 AS 别名）——T-ExpressionColumn。
+     */
+    private fun collectParenExpr(cursor: Cursor): String {
+        val start = cursor.current?.offset ?: return ""
         var depth = 0
         while (true) {
             val t = cursor.advance() ?: break
@@ -653,6 +660,9 @@ object SqlReverseParser {
                 if (depth == 0) break
             }
         }
+        val last = cursor.tokens.getOrNull(cursor.pos - 1)
+        val end = if (last != null) last.offset + last.text.length else cursor.source.length
+        return cursor.source.substring(start, end)
     }
 
     // ------------------------------------------------------------------
