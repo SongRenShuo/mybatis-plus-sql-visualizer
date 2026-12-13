@@ -154,3 +154,27 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | 4 | MPJ SFunction 渲染 | **待定** | 未在本次拍板范围内；核实读数回来后单独提一句供你决定 |
 
 **仍未授权**：本册只立项，未改任何生产代码；开工需用户明确点头。
+
+---
+
+## 六、#4 MPJ SFunction 渲染 —— 建议（2026-12-14 01:5x 补，待拍板）
+
+### 6.1 实测 API 形态（`javap` MPJ 1.5.9，`~/.m2/.../mybatis-plus-join-core-1.5.9.jar`）
+
+- `com.github.yulichang.query.MPJQueryWrapper<T> extends AbstractWrapper<T, String, MPJQueryWrapper<T>>`
+  ⇒ 列类型是 **String**：`groupBy/orderBy/eq` 只吃字符串列名；`select(String...)`、`selectAll(Class)`、`leftJoin(String)` 也都是字符串/Class 形态。
+- `com.github.yulichang.wrapper.MPJLambdaWrapper`：有 `selectAll(Class)`、有 lambda `orderBy`，但 join 只有 `QueryJoin` 的 20 个 `leftJoin(Class, SFunction…, SFunction…)` 重载，**没有字符串 join**。
+
+### 6.2 两条路
+
+| 方案 | 做法 | 代价 |
+|---|---|---|
+| **(a) 推荐** | 保持 `MPJQueryWrapper`，MPJ 分支的 `groupBy` / `orderBy` / 条件统一渲染**字符串列名**（`groupBy("t.id")`、`eq("u.id", 1)`） | 改动集中在一处「按 Wrapper 形态选列表达式」的分支；与同一行已有的 `leftJoin("address a ON …")`、`selectAll(User.class)` 风格一致 |
+| (b) 不推荐 | 换 `MPJLambdaWrapper` 让 SFunction 合法 | **一行改类型不够**：现有 join 是字符串形态，要整块改成 Class+SFunction 配对，还得要实体字段映射；改动面远大于 (a) |
+
+### 6.3 建议
+
+1. 单独立项 **T-MpjWrapperApi**（可并入本册），严重度 **2 高**：产物编译不过＝主功能失效，但错误显眼、可手改绕过。
+2. 修法走 **(a)**：MPJ 分支只吐字符串列名，SFunction 仅留给 lambda 分支。
+3. **配套门禁（关键）**：把 MPJ jar 加进测试编译夹具（`GeneratedProjectionCompiler`）的 classpath，新增「MPJ 产物必须能编译」用例 —— 现在全仓对 MPJ 产物**只有文本断言**，这正是这个坑能活到今天的根因。
+4. **反例**：不要选 (b)。
