@@ -82,6 +82,10 @@ python dev-support/repo/validate-plugins-xml.py
 
 退出码：`0` = 全部通过 / `1` = 有失败项。
 
+判据 5 的「两份清单同版同址」另有一条守卫测试 `UpdateChannelSyncGuardTest`（`update` 包，快桶成员）：
+读仓库里的两份文件做同样的比对，不依赖 zip，随每次推送的 `testFast` 跑。校验器管发版当时的全量判据，
+守卫管两次发版之间有没有人对了一份忘了另一份。
+
 ### 1.3 发布后的人工动作（本车道不做）
 
 - 清单随 `update/update.json` 一起进 `master`，Gitee raw 地址即生效；

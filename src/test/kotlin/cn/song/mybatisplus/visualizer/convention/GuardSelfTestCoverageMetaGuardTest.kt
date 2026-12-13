@@ -1266,6 +1266,15 @@ class GuardSelfTestCoverageMetaGuardTest {
                 "断言经 assertDenied(:17)/assertAllowed(:24) 助手内联在 @Test",
             ),
             GuardEntry(
+                "update/UpdateChannelSyncGuardTest.kt",
+                listOf(DecisionFn("channelDriftViolations", FnKind.VIOLATIONS)),
+                "内测通道两份清单同步守卫（2026-12-13）：update/plugins.xml（自定义插件仓库清单）最新条目与 " +
+                    "update/update.json 必须同版同址——实测清单停在 2026.12.10-beta.1 而 update.json 已是 " +
+                    "2026.12.12-beta.1，当时校验器只打 [INFO]。判定内核 channelDriftViolations 返回违规说明集合；" +
+                    "自证语料为同文件的「自证_」用例（事故形态 / 清单更新 / 同版不同址 / 语义序取最新 / " +
+                    "描述里的仿冒条目 / 坏输入不放行）。",
+            ),
+            GuardEntry(
                 "update/UpdateZipGuardTest.kt",
                 emptyList(),
                 "断言直接内联在 @Test；withTempZip/manualZip/concatManualZips 为夹具",
