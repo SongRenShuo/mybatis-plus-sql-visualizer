@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **参数导入不再丢掉嵌套值之后的同级参数（BB-0004，`e332280a4`）**：JSON 首个对象/数组之后的标量照常导入，不再整份截断。
+- **日志还原遇空字符串参数不再吞掉后一个参数（BB-0005，`aecba3518`）**：`(String)` 与后续参数分开还原，SQL 不再错位。
+- **JPA 派生查询多列排序不再合成不存在的列（BB-0006，`5a1312816`）**：`OrderByScoreDescIdAsc` 拆成两列，`OrderNumber` 等属性名不再被切断。
+- **SQL 转 Java 不再把 `t."signal"` 的列名当别名（BB-0007，`2fe9fc6b8`）**：投影与 ORDER BY / GROUP BY 都按整列还原。
+- **HAVING 的 OR/NOT 与括号分组不再被拍平（BB-0008，`d1081a1a8`）**：连接词与取反按原样渲染，嵌套子组补括号。
 - **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
 - **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
 - **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。
