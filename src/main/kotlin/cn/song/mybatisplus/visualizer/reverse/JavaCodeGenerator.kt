@@ -168,7 +168,7 @@ object JavaCodeGenerator {
         }
         appendHeader(sb, result, entity, effectiveKind, invocation)
         if (effectiveKind != wrapperKind && !isJoin && !voQuery && wrapperKind !in JOIN_WRAPPERS) {
-            sb.append("// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n")
+            sb.append(stringFallbackComment(result, selectColumns))
         }
         // 字符串形态只改变列渲染，不丢弃实体类型或调用上下文。
         val stringCore = effectiveKind == GeneratedWrapper.QUERY || effectiveKind == GeneratedWrapper.WRAPPERS_QUERY ||
@@ -188,6 +188,10 @@ object JavaCodeGenerator {
                         append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode))
                     }
                 }
+                // T-DistinctStar：JOIN 分支原先整段没有 DISTINCT 渲染——即使投影清单完整
+                // （SELECT DISTINCT t.id, a.street … JOIN）也丢。MPJ 两个 Wrapper 均有 distinct()，
+                // 直接渲染，不依赖投影清单是否为空。
+                if (result.distinct) append("\n    .distinct()")
                 renderJoins(result, entity).forEach { append("\n    .").append(it) }
                 conditions.forEach { append("\n    .").append(renderCondition(it, columnEntity)) }
                 renderGroupBy(result, columnEntity).forEach { append("\n    .").append(it) }
@@ -200,13 +204,22 @@ object JavaCodeGenerator {
                     append("\n    .last(\"FOR UPDATE\")")
                 }
             } else {
-                if (selectColumns != null && selectColumns.isNotEmpty()) {
-                    if (result.distinct) {
-                        // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
-                        append("\n    .select(")
-                            .append(javaString("DISTINCT " + selectColumns.joinToString(", ") { renderSelectRaw(it) }))
-                            .append(")")
-                    } else if (stringCore) {
+                // T-DistinctStar：DISTINCT 不再依赖投影清单是否为空——原先它被包在
+                // 「清单非 null 且非空」的门内，星号/整表（清单 null）与过滤后为空（如
+                // serialVersionUID）两条路径都把 DISTINCT 静默吞掉。MP core 无 selectDistinct，
+                // DISTINCT 只能靠单串 select("DISTINCT …") 承载；清单为空时用 `DISTINCT *`
+                // 保住语义（等同 MP 全列）。
+                if (result.distinct) {
+                    // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
+                    val distinctRaw = selectColumns.orEmpty()
+                        .takeIf { it.isNotEmpty() }
+                        ?.joinToString(", ") { renderSelectRaw(it) }
+                        ?: "*"
+                    append("\n    .select(")
+                        .append(javaString("DISTINCT $distinctRaw"))
+                        .append(")")
+                } else if (selectColumns != null && selectColumns.isNotEmpty()) {
+                    if (stringCore) {
                         // MP core select 是覆盖，不是追加；所有投影必须在一次调用中提交。
                         append("\n    .select(")
                             .append(selectColumns.joinToString(", ") { javaString(renderSelectRaw(it)) })
@@ -239,6 +252,25 @@ object JavaCodeGenerator {
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, effectiveKind, chain, invocation) {
             selectInvocation(result, entity, invocation!!)
         }
+    }
+
+    /**
+     * 字符串 Wrapper 回落留痕（T-DistinctStar）。
+     *
+     * 旧文案无条件写「保留全部投影及别名」——投影清单为空（星号/整表，或被过滤后为空）时
+     * 根本没有「全部投影及别名」可保留，DISTINCT 被吞时这句更是误导。现在按投影现状如实描述。
+     */
+    private fun stringFallbackComment(result: SqlReverseResult, selectColumns: List<SelectColumn>?): String {
+        val projection = selectColumns.orEmpty()
+        if (projection.isNotEmpty()) {
+            return "// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n"
+        }
+        val projectionState = if (result.distinct) {
+            "投影清单为空，DISTINCT 由 select(\"DISTINCT *\") 承载（等同 MP 全列）"
+        } else {
+            "投影清单为空，未生成显式 select(...) 投影（等同 MP 全列）"
+        }
+        return "// 注意：需要字符串列的语义无法用 lambda 表达，整条查询已回落字符串 Wrapper；$projectionState\n"
     }
 
     // ------------------------------------------------------------------
