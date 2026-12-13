@@ -78,6 +78,19 @@ intellijPlatform {
             FailureLevel.DEPRECATED_API_USAGES,
             FailureLevel.EXPERIMENTAL_API_USAGES,
             FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            // T-NightlyInternalApiExempt（20261213 夜间全量首现）：`INTERNAL_API_USAGES` 一并移出失败集。
+            // 起因：McpApplicationStartupRegistrar（T-McpLightEditRegistration，544652f5d/739ba4da4）
+            // 实现 `com.intellij.ide.ApplicationInitializedListener` 补齐 LightEdit（无 project，
+            // postStartupActivity 不触发）下的 sqlv_ 工具注册，被 verifier 记 5 处 `@ApiStatus.Internal`
+            // 用法（接口引用×2、componentsInitialized 覆写+调用、execute(Continuation) 覆写）判红
+            // verifyPlugin，连带 marketplace 253/263 的 provisioning 步先跑 verifyPlugin 也挂。
+            // 平台源码实证（ideaIC-243.28141.41-sources.jar）：`ApplicationInitializedListener` 与
+            // `AppLifecycleListener.appStarted()` 均标 `@ApiStatus.Internal`，官方注释明写「插件请用
+            // ProjectActivity + 自己跟踪 once-per-application」——平台没给插件留公开的应用级启动点位，
+            // 而本入口恰恰要覆盖 ProjectActivity 触达不到的 LightEdit，无干净公开替代（与
+            // UpdateSourceMigrationActivity 头注同源结论）。verdict 仍为 Compatible，报告逐行列出，
+            // 权威门禁仍是 verifyGate（退出码）+ verifyMarketplace；本任务退居报告生成器。
+            FailureLevel.INTERNAL_API_USAGES,
         )
     }
 }

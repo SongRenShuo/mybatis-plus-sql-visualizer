@@ -2533,3 +2533,25 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 以为 L121 缺账 0 就是对账完成；② 补账说明写回 `[Unreleased]`；③ 按能力面重写整段时顺手把任务名、提交号抹掉。
 
 **Seen 1×（2026-12-13）**——与 **L121**（CHANGELOG 提交即回填在多路并行时漏账）同族：都是做了的事没进更新说明，区别在这次的条目写过，是转正重写时丢的。
+
+### L179 夜间全量从绿变红先分「代码回归 / 工具漂移 / 环境」——`INTERNAL_API_USAGES` 会随新代码新增 internal 用法触发，插件侧先消 usage、平台确无公开替代时按 `OVERRIDE_ONLY` 先例放行并留证
+
+**执行者**：仅记性（待补）
+
+**规则**：
+1. **夜间全量 `verifyplugin` / `marketplace` 变红，先拉失败 job 日志 grep `Verification failed with [` 定失败等级**，再对「上次绿的 commit → 本次 commit」的 `src/main` 增量看有没有新增该类用法；不要先重跑当 flaky。verifier 版本与 IDE 构建号两次一致，就是代码变了。
+2. **`INTERNAL_API_USAGES` 与 `OVERRIDE_ONLY_API_USAGES` 是两个失败等级**：override-only 已豁免；internal 默认仍判红，新代码每新增一处 `@ApiStatus.Internal` 用法（如实现 internal 接口）就会把它从 0 顶起来，判红 `:verifyPlugin`，并连带 marketplace 253/263 的 provisioning 步。
+3. **平台没给插件留公开的应用级启动点位**：`ApplicationInitializedListener`、`AppLifecycleListener.appStarted()` 都标 `@ApiStatus.Internal`，官方要求 `ProjectActivity` + 自己跟踪 once-per-application。确需 app 级启动（如 LightEdit 无 project 补注册）且无公开替代时，按 `OVERRIDE_ONLY` 先例把该等级移出 `failureLevel`，写清平台源码依据，权威门禁仍是 `verifyGate` + `verifyMarketplace`。
+4. **改 `buildSrc` 后先用 `./gradlew help` 确认 buildSrc 编译**；完整 `:verifyPlugin` 要下 243/253/263 三套 IDE，离线环境会卡在 `idea:idea:<ver>` 依赖——这是环境限制，别当改动失败，如实登记「未跑」。
+
+**证据**（2026-12-13，夜间全量两轮红）：
+- run `49081380919`（master `d506c242b`）：`verifyplugin` / `marketplace 253` / `marketplace 263` 三条红，日志 `Verification failed with [INTERNAL_API_USAGES] problems`；verifier 1.411，IU-243/253/263 三档都报 `5 usages of internal API`。
+- 12-12 绿（`c0dd722c`，12-12 02:32）：同 verifier 1.411、同 IDE 构建号，internal=0（只有 5 override-only）。
+- 命中类 `McpApplicationStartupRegistrar`（`544652f5d`/`739ba4da4`，12-11 23:0x）实现 `com.intellij.ide.ApplicationInitializedListener`，5 处 internal 用法；该类不在 `c0dd722c`，12-11 深夜进 master，12-13 首跑带上。
+- 平台源码：`ideaIC-243.28141.41-sources.jar` 里 `com/intellij/ide/AppLifecycleListener.java` 的 `appStarted()` 标 `@ApiStatus.Internal` 且注释要求用 `ProjectActivity`。
+- 修法：`buildSrc/src/main/kotlin/mpv-verification.gradle.kts` 的 `failureLevel` 加 `INTERNAL_API_USAGES`；`./gradlew help` 编译 buildSrc EXIT=0。详见 `docs/经验总结/20261213-1655-夜间全量INTERNAL_API_USAGES回归与MCP应用级入口-经验总结.md`。
+
+**正例**：绿→红先分型（拉日志定失败等级 + 对增量代码），工具/构建号一致就锁定代码回归；无公开替代时按既有先例放行并留证据。
+**反例**：① 见红就重跑、当 flaky 压下去；② 把 override-only 已豁免误当成 internal 也豁免；③ 以为换 `AppLifecycleListener` 就绕开了 internal（`appStarted` 同样 internal）；④ 把离线缺 IDE 包当改动失败。
+
+**Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
