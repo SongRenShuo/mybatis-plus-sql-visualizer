@@ -283,3 +283,18 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 1. **B 只剥单表语句**：联表形态按 MPJ 的 `t` 语义保留主表前缀，若原 SQL 主表别名不是 `t`（`FROM user u … JOIN`），`u.` 仍会带出——与 §3.5「JOIN key 左右颠倒」同源，未立项。
 2. **A 的 `DISTINCT *` 判定**：星号项使投影非空，`stringFallbackComment` 需把「只有星号项」视同投影为空（已按此修，见 `5ba638f6d`）。
 3. **C3 注释用规范名**：snake/带别名形态下注释不显示用户原列名（为不破坏「生成物不含 snake 列名」的既有断言），精确度略降。
+
+## 八、实施记录 · C4（MPJ，2026-12-14 03:06—03:36）
+
+| 项 | 内容 |
+|---|---|
+| 提交 | `48bee0246`（test(build)：MPJ jar 进测试 classpath）、`87275fc3b`（fix(reverse)：MPJ_QUERY 不再吐 SFunction） |
+| 生产改动 | `JavaCodeGenerator.kt`：`columnEntity` 在 `rawMode`（MPJ_QUERY）下取 null（条件/groupBy/having/orderBy 与 select 同走字符串）；`renderJoins` 新增 `rawMode` 形参 + 抽出 `stringJoin()`，MPJ_QUERY 下一律字符串 join（DeleteJoinWrapper 分支仍 lambda） |
+| 门禁 | `GeneratedProjectionCompiler.compile(code, mpj)` + `assertMpjCompiles` / `assertMpjDoesNotCompile`；`build.gradle.kts` 加 `testImplementation(libs.mpj.core)`（MPJ 1.5.9，对齐 MP 3.5.17），**仅测试依赖，运行时零依赖不变** |
+| 自检 | 新增 `门禁自检_MPJQueryWrapper吐SFunction必须编译失败`（`assertMpjDoesNotCompile`）——javac 层确实拒绝 SFunction，夹具缺件时会立刻红而非空转 |
+| 读数 | `MpjWrapperApiTest` 8 例：4 红 → 0 红；`reverse.*` + `*Mpj*` 全包 **530 例 0 失败** |
+| 反向验证 | ① 去掉 `columnEntity` 的 rawMode 分支 ⇒ 4 例恰红；② 只去掉 `renderJoins` 的 rawMode 接线 ⇒ 混合 JOIN 链 1 例恰红 |
+| 超任务改动 | `renderJoins` 的 rawMode 化（不修则「一条 JOIN 可 lambda + 一条不可」的混合链仍编译不过）；因此改了 `SqlToJavaRoundTripTest` 1 例——原断言锁的正是「MPJQueryWrapper + 4 参 lambda join」这个编译不过的形态 |
+| 遗留 | MPJ 产物只断言**编译**，未跑运行态语义（需 `TableInfo` 注册）；`t.` 前缀语义未连真库 |
+
+**集成分支合并回归（C4 并入后，`b9203e451`）**：`cn.song.mybatisplus.visualizer.reverse.*` + `*SqlToJavaRoundTrip*` + `*AliasDualTrackDefense*` + `*Mpj*` = **43 类 / 530 例 / 0 失败 0 错误 0 skip**。

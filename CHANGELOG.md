@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- **星号投影不再丢副表列与表达式列（T-SelectStarProjection，`5ba638f6d`）**：`t.*, a.street` / `t.*, COUNT(...)` 的其余列照常生成，降级到全列时留痕。
+- **DISTINCT 不再被吞（T-DistinctStar，`1d7f6ed4c`）**：投影为空或联表形态也保留 DISTINCT，「保留全部投影」的误导文案改为如实描述。
+- **SQL 转 Java 的括号表达式列不再被换成全列（T-ExpressionColumn，`25315e55b`）**：`SELECT (id + 1)` 与混排的标量列都按原样投影。
+- **生成代码不再带主表别名前缀（T-FromAliasResidue，`dd210400f`）**：单表语句剥掉 `u.`，产物在真库不再报列不存在。
+- **serialVersionUID 被剔除时不再静默（T-SerialVersionUid，`c46c5cada`）**：生成代码补「不是数据库列，已从投影移除」注释。
+- **MPJ 回落字符串 Wrapper 时不再吐 SFunction（T-MpjWrapperApi，`87275fc3b`）**：groupBy/orderBy/条件改字符串列名，生成代码可编译。
 - **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
 - **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
 - **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。
