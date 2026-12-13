@@ -14,7 +14,8 @@ L121 的编号对账只查提交信息里的 D 编号，T- 任务名、提交号
   在场          条目自带的编号或提交号仍在本段（正文或段首说明）里；
   在场·提交号   条目里的任务名在本区间对应的提交，或写下这条的提交（提交即回填），哈希仍在本段
                 （并条时换了任务名、提交信息里也没写任务号的情况）；
-  在场·同题      去掉编号与提交号后，标题与本段某条现存条目相同（同一条修复换引了后一笔提交）；
+  在场·同题      去掉编号与提交号后，标题与本段某条现存条目相同，且现存那条自己带着编号或
+                提交号（同一条修复换引了后一笔提交；标题没变、编号被抹掉的不算）；
   在别的段      以上都不中，但编号或提交号出现在 CHANGELOG 别的段里（只提示，不算丢）；
   丢            整份 CHANGELOG 里都找不到。
 段首说明同理：它列过的编号现在整份都找不到才算丢。内测期被后续方案取代、不该进正式版的
@@ -158,7 +159,8 @@ def audit(root, version, base=None, tip=None, at=None):
     seen, notes = historical(root, base, tip)
 
     section_text = "\n".join(target[1] + target[2])
-    section_titles = {norm_title(e) for e in target[1]} - {""}
+    # 同题认人的前提：现存那条自己也带着编号或提交号——标题没变、编号被抹掉的算丢
+    section_titles = {norm_title(e) for e in target[1] if tokens_of(e)} - {""}
     hash_cache = {}
 
     def task_hashes(name):
@@ -265,8 +267,8 @@ def report(root, version=None, base=None, tip=None, audit_all=False, at=None):
 
 def self_test():
     """内联样例自证（临时 git 仓）：①压掉三条恰红 ②补回原条目转绿 ③并条换名按提交号在场
-    （任务对应的提交 / 写下这条的提交两种）④同题换提交号在场 ⑤只在别的段算提示 ⑥段首说明
-    登记即在场 ⑦被取代却没登记判红 ⑧坏引用退 2。"""
+    （任务对应的提交 / 写下这条的提交两种）④同题换提交号在场、同题抹编号算丢 ⑤只在别的段算提示
+    ⑥段首说明登记即在场 ⑦被取代却没登记判红 ⑧坏引用退 2。"""
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -339,6 +341,12 @@ def self_test():
         r = audit(tmp, "2026.1.2")
         assert r["counts"]["in_title"] == 1 and r["counts"]["in_hash"] == 2, r["counts"]     # ④
         print("  样例：乙换引了另一笔提交、标题不变，按同题认出 -> PASS")
+
+        write_log(section(entry_a + "- **乙修复**：乙的样子\n" + merged + merged_e,
+                          "> 对账（L121）：T-D 并进甲条\n"))
+        r = audit(tmp, "2026.1.2")
+        assert len(r["dropped"]) == 1 and "T-B" in r["dropped"][0][1], r["dropped"]           # ④b
+        print("  样例：乙标题没变、编号被抹掉，同题也不认，照样算丢 -> PASS")
 
         write_log("## [2026.1.3]\n\n### Fixed\n\n" + entry_b + "\n"
                   + section(entry_a + merged + merged_e, "> 对账（L121）：T-D 并进甲条\n"))
