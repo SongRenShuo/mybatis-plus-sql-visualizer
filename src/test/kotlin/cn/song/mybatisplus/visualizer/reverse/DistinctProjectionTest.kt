@@ -73,7 +73,12 @@ class DistinctProjectionTest {
         assertTrue(result.distinct)
 
         val code = JavaCodeGenerator.generate(result)
-        assertFalse("不得把 serialVersionUID 渲染成列引用：\n$code", code.contains("serialVersionUID"))
+        // C3 落地后，注释里会合法地出现列名（「列 serialVersionUID 不是数据库列，已从投影中移除」）；
+        // 这里只钉「不得作为列引用出现」，故先剔掉注释行再断言。
+        val codeWithoutComments = code.lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        assertFalse("不得把 serialVersionUID 渲染成列引用：\n$code", codeWithoutComments.contains("serialVersionUID"))
         assertTrue("投影过滤为空也必须渲染 DISTINCT：\n$code", code.contains(".select(\"DISTINCT *\")"))
         GeneratedProjectionCompiler.assertProjection(code, "DISTINCT *")
     }
