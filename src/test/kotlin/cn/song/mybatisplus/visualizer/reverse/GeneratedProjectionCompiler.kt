@@ -41,6 +41,32 @@ internal object GeneratedProjectionCompiler {
         }
     }
 
+    /**
+     * MPJ 产物必须编译（T-MpjWrapperApi 门禁，立项册 20261214-0125 §六）。
+     *
+     * 门禁缺口正是缺陷存活到今天的根因：全仓对 MPJ 产物**只有文本断言**，而
+     * `MPJQueryWrapper` 的列参数是 String（`AbstractWrapper<T, String, …>`），
+     * 生成器吐 SFunction 时文本断言照样通过、javac 却 `incompatible types`。
+     *
+     * 与其它断言同一套 javac 夹具，只多两件事：classpath 追加 MPJ 家族 jar（锚点类定位），
+     * 源码补 MPJ 导入 + 联表副实体桩（`Address`）。**只断言编译**（exit=0），不运行产物——
+     * MPJ wrapper 运行需先注册 TableInfo，非本门禁目标（列形态由本文件配套的文本断言锁）。
+     */
+    fun assertMpjCompiles(code: String) {
+        compile(code, mpj = true) { exit, diagnostics, _, _ ->
+            assertEquals("MPJ generated Java must compile:\n$code\n$diagnostics", 0, exit)
+        }
+    }
+
+    /** 门禁自检：MPJ 产物里出现 SFunction 列**必须**编译失败（否则本门禁是空转）。
+     *  锁定立项册 §6.4 C4-3 的实测形态——`MPJQueryWrapper` 只吃字符串列，这是门禁存在的理由。 */
+    fun assertMpjDoesNotCompile(code: String) {
+        compile(code, mpj = true) { exit, diagnostics, _, _ ->
+            assertTrue("Expected an MPJ API compilation error:\n$code\n$diagnostics", exit != 0)
+            assertTrue(diagnostics, diagnostics.contains("error:"))
+        }
+    }
+
     /** 生成代码在真实 MP 上渲染出的条件段原文（`Wrapper.getSqlSegment()`）——供语义签名比对用。 */
     fun sqlSegmentOf(code: String): String {
         var segment: String? = null
@@ -121,13 +147,24 @@ internal object GeneratedProjectionCompiler {
             ?: error("Verified JDK17+ java/javac unavailable; set mpsv.reverse.jdkHome; checked=${configured + installed}")
     }
 
-    private fun compile(code: String, check: (Int, String, File, List<File>) -> Unit) {
+    /** MPJ 家族 jar 锚点类（T-MpjWrapperApi）：每个 jar 取一个类，[locateArtifact] 按类资源反查 jar。
+     *  core 依赖 annotation / adapter-base / wrapper-ext（compile 范围）——三件都进 classpath，
+     *  javac 解析 MPJQueryWrapper 的超类型链时才不会缺件。 */
+    private val MPJ_ANCHORS = listOf(
+        "com.github.yulichang.query.MPJQueryWrapper",
+        "com.github.yulichang.wrapper.MPJLambdaWrapper",
+        "com.github.yulichang.annotation.EntityMapping",
+        "com.github.yulichang.adapter.base.IAdapter",
+        "com.github.yulichang.wrapper.ext.Ext",
+    )
+
+    private fun compile(code: String, mpj: Boolean = false, check: (Int, String, File, List<File>) -> Unit) {
         // 可固定到本机 3.5.7；默认使用项目测试依赖中的真实 MP（不是替身 API）。
         val anchors = listOf(
             "com.baomidou.mybatisplus.core.conditions.Wrapper",
             "com.baomidou.mybatisplus.annotation.TableName",
             "org.apache.ibatis.session.Configuration",
-        )
+        ) + if (mpj) MPJ_ANCHORS else emptyList()
         val classpath = System.getProperty("mpsv.reverse.mpClasspath")?.let { explicit ->
             explicit.split(File.pathSeparator).map { path ->
                 require(path.isNotBlank()) { "Empty entry in mpsv.reverse.mpClasspath" }
@@ -145,11 +182,25 @@ internal object GeneratedProjectionCompiler {
         val root = Files.createTempDirectory("mpsv-projection-").toFile()
         try {
             val source = File(root, "GeneratedProjection.java")
+            // MPJ 产物需要 MPJ 导入与联表副实体桩（Address）；非 MPJ 产物保持原夹具逐字不变
+            val mpjImports = if (mpj) """
+                import com.github.yulichang.query.MPJQueryWrapper;
+                import com.github.yulichang.wrapper.MPJLambdaWrapper;
+            """.trimIndent() else ""
+            val mpjStubs = if (mpj) """
+                    /** MPJ 联表副实体桩：leftJoin(Address.class, Address::getUserId, User::getId)。 */
+                    public static class Address {
+                        public Long getId() { return 1L; }
+                        public Long getUserId() { return 1L; }
+                        public String getStreet() { return "x"; }
+                    }
+            """.trimIndent() else ""
             source.writeText("""
                 import com.baomidou.mybatisplus.core.conditions.Wrapper;
                 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
                 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
                 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+                $mpjImports
                 public class GeneratedProjection {
                     public static class User {
                         public Long getId() { return 1L; }
@@ -159,6 +210,7 @@ internal object GeneratedProjectionCompiler {
                     public static class UiProbe extends User {}
                     /** 往返语料统一用 member 表——实体名由表名推断为 Member，故夹具需同名类。 */
                     public static class Member extends User {}
+                $mpjStubs
                     public static String[] inspect() {
                         Wrapper<?> wrapper =
                         $code

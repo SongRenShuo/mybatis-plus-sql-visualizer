@@ -176,8 +176,14 @@ object JavaCodeGenerator {
         // 字符串形态只改变列渲染，不丢弃实体类型或调用上下文。
         val stringCore = effectiveKind == GeneratedWrapper.QUERY || effectiveKind == GeneratedWrapper.WRAPPERS_QUERY ||
             (effectiveKind == GeneratedWrapper.LAMBDA && entity == null)
-        val columnEntity = if (stringCore) null else entity
         val rawMode = effectiveKind == GeneratedWrapper.MPJ_QUERY
+        // T-MpjWrapperApi：MPJ_QUERY 的列类型是 String（`MPJQueryWrapper<T> extends
+        // AbstractWrapper<T, String, …>`，javap 实证：eq/groupBy/orderByAsc 只有 String 重载，
+        // 无 SFunction 重载），故条件/分组/排序列必须与 select 一样走字符串——否则
+        // `eq(User::getId, 1)` 在 javac 处即 `String is not a functional interface`，产物编译不过。
+        // 触发面：至少一个 JOIN 不能 lambda 化（无别名 / ON 非「单列等值对 + 副表简单条件」/
+        // join key 未映射）导致整链回落 MPJ_QUERY。MPJ_LAMBDA 分支不受影响（仍吐 SFunction）。
+        val columnEntity = if (stringCore || rawMode) null else entity
         val chain = buildString {
             val conditions = filterConditions(result.conditions, entity)
             if (isJoin) {
@@ -202,7 +208,7 @@ object JavaCodeGenerator {
                 // （SELECT DISTINCT t.id, a.street … JOIN）也丢。MPJ 两个 Wrapper 均有 distinct()，
                 // 直接渲染，不依赖投影清单是否为空。
                 if (result.distinct) append("\n    .distinct()")
-                renderJoins(result, entity).forEach { append("\n    .").append(it) }
+                renderJoins(result, entity, rawMode).forEach { append("\n    .").append(it) }
                 conditions.forEach { append("\n    .").append(renderCondition(it, columnEntity)) }
                 renderGroupBy(result, columnEntity).forEach { append("\n    .").append(it) }
                 result.having?.let { append("\n    .").append(renderHaving(it, columnEntity)) }
@@ -307,9 +313,15 @@ object JavaCodeGenerator {
      * `leftJoin(副实体.class, 副::getX, 主::getY)`；否则字符串 raw join
      * `leftJoin("address t1 ON <原文>")`（仅 StringJoin 形态——MPJQueryWrapper 合法，
      * MPJLambdaWrapper 无 leftJoin(String)，1.5.6 实证；形态分发见 generateSelect.canLambdaJoin）。
+     *
+     * T-MpjWrapperApi：[rawMode]（整链回落 MPJ_QUERY）时**一律**字符串 join——混合链里可 lambda 化
+     * 的那条若照旧吐 `leftJoin(Address.class, Address::getUserId, User::getId)`，javac 会报
+     * `StringJoin.leftJoin(String,Object...) is not applicable`（javap 实证：MPJQueryWrapper 只实现
+     * StringJoin，无 Class+SFunction 重载），一条不可 lambda 化的 JOIN 会把整条链拖成不可编译。
      */
-    private fun renderJoins(result: SqlReverseResult, entity: EntityTarget?): List<String> =
+    private fun renderJoins(result: SqlReverseResult, entity: EntityTarget?, rawMode: Boolean = false): List<String> =
         result.joins.map { join ->
+            if (rawMode) return@map stringJoin(join)
             // 优先尝试 MConsumer 子查询形态
             if (join.subQuery != null && entity != null) {
                 val mConsumer = renderMConsumerJoin(join, entity)
@@ -335,9 +347,13 @@ object JavaCodeGenerator {
                     "$base,\n            ext -> $extChain)"
                 }
             } else {
-                "${joinMethod(join.type)}(\"${javaEscape(joinString(join))}\")"
+                stringJoin(join)
             }
         }
+
+    /** 字符串联接形态（StringJoin）：`leftJoin("address t1 ON …")`。 */
+    private fun stringJoin(join: ReverseJoin): String =
+        "${joinMethod(join.type)}(\"${javaEscape(joinString(join))}\")"
 
     /**
      * 渲染 MConsumer 子查询 JOIN 形态。

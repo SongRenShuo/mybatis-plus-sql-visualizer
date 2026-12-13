@@ -26,6 +26,9 @@ opengauss-jdbc = "6.0.0-og"
 oceanbase-client = "2.4.19"
 # T-DialectLabMatrix：方言 Lab 配方一致性守卫的 YAML 解析（仅测试 classpath）
 snakeyaml = "2.2"
+# T-MpjWrapperApi（立项册 20261214-0125 §六）：MPJ 版本对齐 mp = 3.5.17（1.5.9 的
+# mybatis-plus-* 依赖为 provided 3.5.17），仅测试 classpath。
+mpj = "1.5.9"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
@@ -61,3 +64,7 @@ snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 # 1.5.7 起的版本都在；早先写的「1.5.x 不在 Central、最新 1.4.13」不成立）。这里仍不加 MPJ：锚点/定位
 # 黄金用例所需签名（and(Consumer)/注解类）均由 mp-core 提供。
 mp-core = { module = "com.baomidou:mybatis-plus-core", version.ref = "mp" }
+# T-MpjWrapperApi：MPJ jar 进**测试 classpath**——反向链 MPJ 产物做真 javac 编译门禁用
+# （此前全仓对 MPJ 产物只有文本断言，正是「MPJQueryWrapper 只吃字符串列」这一缺陷存活的根因）。
+# 仅测试依赖，插件运行时零依赖不变；core 会带 annotation / adapter-base / wrapper-ext 三件。
+mpj-core = { module = "com.github.yulichang:mybatis-plus-join-core", version.ref = "mpj" }
