@@ -58,6 +58,14 @@
   - **内测版不豁免（2026-11-11 用户明确要求）**：`-beta.N` 同样必须过 CI 门禁——正路是**打 tag 之前**派 `build-plugin.yml mode=gate`（L28 口径），绿了再发；若已先发了，**事后立刻补派一次** `mode=gate` 并把 run id 写进 `docs/变更记录.md` 的发行条目。定向测试 + 反向验证照做，但**不能替代**门禁：内测包同样会被用户当成「已修好」的凭据装进真实 IDE，而门禁（243/253/263 兼容 + 五片全量 + fast）是唯一覆盖跨版本兼容与全仓回归的读数。反例：`2026.11.12-beta.1` 只跑了定向就发了，发行说明里只能如实标「未跑 releaseGate」。
 - [ ] RC-P1b 真机方言验证（外部实例，2026-10-31 定例）：`./gradlew dialectExternalVerify`。判据：BUILD SUCCESSFUL，且 `build/reports/dialectExternalVerify/summary.md` 里**每个非 optional 实例均为 PASS**、保留字词表规模 ≥ 50；标了 `optional` 的 SKIP 项必须在发行说明里写明原因与实例口径（含版本号），**不得**把 SKIP 写成「已验证」。Docker 版 `DialectDockerVerificationTest` 默认关、不承担发版判据；DBX 只做临时探测，读数不作为门禁证据。
 - [ ] RC-P2 版本号核对：`gradle.properties` 满足 §1.1 三条硬约束；CHANGELOG `[Unreleased]` 已改名为 `[{版本}] - {日期}`。
+- [ ] RC-P2b **CHANGELOG 转正对账**（2026-12-13 增，L178）：内测段与 `[Unreleased]` 并进正式版段之后、`git tag` 之前跑下面三条，前两条必须退出 0。
+  1. `python -I dev-support/check-lesson-changelog-taskid.py --base <上一个正式版 tag>`：区间内提交信息里的 D 编号都得在 CHANGELOG 落账（L121）。
+  2. `python -I dev-support/check-lesson-changelog-mergedrop.py`：内测段与 `[Unreleased]` 里出现过的条目、段首对账说明，转正重写后不能丢。内测期被后续方案取代、不该进正式版的，在**本版段首**的对账说明里点名即算在场。
+  3. `python -I dev-support/check-lesson-changelog-unwritten.py`：区间里改了 `src/main` 却从没进过 CHANGELOG 的提交清单，**逐条过目**。它只出清单、退出码恒 0（未引用不等于漏账）；用户可感的补进本版段。
+  - 为什么是三条：`2026.12.3` 转正时按能力面重写整段，六轮内测段里有编号的 87 条，发行当时有 38 条整份找不到；L121 只认提交信息里的 D 编号，T- 任务名和提交号它看不见；另有两处用户可见的改动连内测段都没进过，靠第三条才找出来。
+  - 补账说明和「不单独成条」的登记写在**正式版段**的段首。放 `[Unreleased]` 或内测段，下次转正重写会一并压掉。
+  - 文档站和 README 的同步轮都是按 CHANGELOG 逐条对源码，这里漏一条，那边也想不起来去核。改过的条目仍受 W8 约束，收尾跑 `python -I dev-support/check-changelog-entry-length.py --strict`。
+  - 审历史段用 `--all --base <起始正式版 tag>`（2026-12-13 存量已清到 0 丢）。
 - [ ] RC-P2c **升级 IPGP 后必须同步 verifier-cli 钉子**（2026-11-05 定例，T-CiMarketSplit）：
   - 背景：CI 的 `verify` / `marketplace` 六条腿不再靠跑 `:verifyPlugin` 顺带获得 verifier-cli，而是按 `dev-support/verifier-cli-version.txt` 里的版本从 Maven Central 直取后播种进 gradle 缓存（拆腿提速的前提）。版本号本身由 IPGP 内部决定，我们只能钉。
   - **风险形态**：IPGP 升级（改 `settings.gradle.kts:36` 的 `org.jetbrains.intellij.platform.settings` 版本）后若不同步改钉子，CI 会**继续用旧版 verifier 跑判定且不报错**——门禁绿不代表按新版口径验过。
