@@ -461,11 +461,16 @@ class SqlToJavaRoundTripTest {
             subEntities = mapOf("t1" to addressSub, "t2" to areaSub),
         )
         val code = JavaCodeGenerator.generate(result, entity)
-        // 第一个 JOIN：ext 条件 lambda 化
-        assertTrue("第一个 JOIN 应生成 4 参 leftJoin", code.contains("leftJoin(AddressDO.class,"))
-        assertTrue("第一个 JOIN 应包含 status ext", code.contains("ext.eq(AddressDO::getStatus,"))
         // 第二个 JOIN：right 字段在 address 副实体（非主实体）→ canLambdaJoin 回落字符串
-        assertTrue("第二个 JOIN 应为字符串形态", code.contains("(SELECT") || code.contains("leftJoin(\"area t2 ON"))
+        // ⇒ 整链回落 MPJQueryWrapper（字符串 Wrapper）。T-MpjWrapperApi：MPJQueryWrapper 只实现
+        // StringJoin（javap 实证：无 leftJoin(Class, SFunction, SFunction) 重载），混合链里可 lambda
+        // 化的第一个 JOIN 也必须字符串形态——旧断言锁的 4 参 lambda 形态在 javac 处必失败
+        // （`StringJoin.leftJoin(String,Object...) is not applicable`），故随之更正。
+        assertTrue(code, code.contains("new MPJQueryWrapper<>(UserDO.class)"))
+        assertTrue("第一个 JOIN 也应字符串形态：\n$code", code.contains("leftJoin(\"user_address t1 ON t1.user_id = t.id AND t1.status = 1\")"))
+        assertTrue("第二个 JOIN 应为字符串形态：\n$code", code.contains("(SELECT") || code.contains("leftJoin(\"area t2 ON"))
+        assertFalse("MPJQueryWrapper 链不得出现 lambda join：\n$code", code.contains("leftJoin(AddressDO.class"))
+        assertFalse("条件列不得为 SFunction：\n$code", code.contains("::get"))
     }
 
     // ------------------------------------------------------------------
