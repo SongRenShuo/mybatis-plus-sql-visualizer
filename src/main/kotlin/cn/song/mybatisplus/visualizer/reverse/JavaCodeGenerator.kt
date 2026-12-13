@@ -851,6 +851,20 @@ object JavaCodeGenerator {
                 sb.append("// 逻辑删除列 $column 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影\n")
             }
         }
+        // T-SerialVersionUid：serialVersionUID 系列列不是数据库列（static final 序列化字段，MP 官方
+        // 不映射），投影中必须继续剔除；但剔除必须留痕——它是唯一「既不保留列、也不留注释」的列类型
+        // （普通未映射列保留为字符串 + 未映射提示、逻辑删除列剔除但有注释）。无痕后果：
+        // `SELECT serialVersionUID` 剔除后投影为空 ⇒ 不生成 .select ⇒ 静默放宽成全列；
+        // `SELECT id, serialVersionUID` ⇒ 静默收窄成只 id。措辞固定为「不是数据库列」，
+        // 与「未在实体中找到对应字段」区分（后者是回落字符串列名，语义不同）。
+        val droppedSerialUid = result.selectColumns.orEmpty().filter { isIgnoredColumn(it.expr) }
+        if (droppedSerialUid.isNotEmpty()) {
+            sb.append("// 注意：列 serialVersionUID 不是数据库列，已从投影中移除\n")
+            if (droppedSerialUid.size == result.selectColumns.orEmpty().size) {
+                // 剩余投影为空时 Wrapper 不带 .select ⇒ 查询会退化为全列，这层后果一并交代
+                sb.append("// 注意：投影已为空，未生成 .select(...)，本次查询将返回全部列\n")
+            }
+        }
         if (wrapperKind == GeneratedWrapper.MPJ_LAMBDA && entity != null) {
             sb.append("// 需引入 MyBatis-Plus-Join（MPJ）依赖\n")
         }
