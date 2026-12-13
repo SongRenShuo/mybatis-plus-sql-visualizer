@@ -23,6 +23,17 @@ internal object GeneratedProjectionCompiler {
         }
     }
 
+    /** 真实 MP 读数：未生成 select 投影时 `getSqlSelect()` 必须为 null（全列语义）。 */
+    fun assertNoProjection(code: String) {
+        compile(code) { exit, diagnostics, output, classpath ->
+            assertEquals("Generated Java must compile:\n$code\n$diagnostics", 0, exit)
+            URLClassLoader((listOf(output) + classpath).map { it.toURI().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
+                val actual = loader.loadClass("GeneratedProjection").getMethod("inspect").invoke(null) as Array<*>
+                assertEquals("$code 应保持 MP 全列语义（getSqlSelect 为 null）", null, actual[0])
+            }
+        }
+    }
+
     fun assertDoesNotCompile(code: String) {
         compile(code) { exit, diagnostics, _, _ ->
             assertTrue("Expected an API compilation error:\n$code\n$diagnostics", exit != 0)

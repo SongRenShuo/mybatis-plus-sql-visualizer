@@ -224,7 +224,11 @@ class SqlToJavaRoundTripTest {
         )) {
             val parsed = SqlReverseParser.parse(sqlText)
             val raw = parsed.conditions.single() as Condition.Raw
-            assertEquals(1, parsed.warnings.size)
+            // Raw 降级 1 条 + SELECT * 星号降级 1 条（T-SelectStarProjection）；两条来源都钉住，
+            // 单纯计数无法区分「一条 Raw 降级 + 一条星号」与「两条 Raw 降级」
+            assertEquals("$sqlText 应有 Raw 降级与星号降级各一条：${parsed.warnings}", 2, parsed.warnings.size)
+            assertTrue(parsed.warnings.any { it.contains("已用 apply() 透传") })
+            assertTrue(parsed.warnings.any { it.contains("全列语义") })
             val sql2 = SqlGenerator.generate(
                 SelectStatement(
                     table = table,
