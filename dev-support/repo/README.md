@@ -185,9 +185,13 @@ HTTP 部分 `GET /plugins.xml` 与带平台三参数各 200（57049 字节），
 `GET releases/download/2026.12.12-beta.1/…zip` 返回 200、`Content-Length=9130995`、magic=`b'PK'`
 （57049 而不是 57010，是生成之后又做了 §七 的两行文案勘误）。
 
-同日另取了线上读数：`raw/master/update/plugins.xml` 匿名 HTTP 200（`text/plain; charset=utf-8`，
+推送前取的线上读数：`raw/master/update/plugins.xml` 匿名 HTTP 200（`text/plain; charset=utf-8`，
 55428 字节），带 `?build=…&os=…&arch=…` 也是 200，内容与当时 `origin/master` 的清单 sha256 一致
-（`23fc8a59…`），条目是 `2026.12.10-beta.1`——本地未推送的改动不会出现在线上，推送后要再看一次。
+（`23fc8a59…`），条目是 `2026.12.10-beta.1`——未推送的本地改动不会出现在线上。
+
+推送后（`4091f6512`，2026-12-13 13:08）21 秒再取：HTTP 200、57049 字节，sha256 `a7056d80…` 与已推送
+提交里的清单一致，条目是 `2026.12.12-beta.1`；带平台三参数同样。响应头 `Cache-Control: public,
+max-age=60`，边缘缓存最长 60 秒，推送后至多等这么久。
 
 ---
 
@@ -230,8 +234,8 @@ HTTP 部分 `GET /plugins.xml` 与带平台三参数各 200（57049 字节），
 ## 六、未完成项与风险
 
 1. **Gitee 侧真实可达性只验了一半**：2026-12-13 实测 Release 资产与 `raw/master/update/plugins.xml` 匿名
-   都能取到（读数见 §三）；没验的是推送后 raw 的缓存刷新时效（要等一次真正推送后再比 sha256）与
-   `raw` 在其它网络环境下是否可达（计划 §九「仓库 XML 格式与平台解析不符」的处置也是这条路）。
+   都能取到，推送后 21 秒 raw 已是新内容（读数见 §三）；没验的是 `raw` 在其它网络环境下是否可达
+   （计划 §九「仓库 XML 格式与平台解析不符」的处置也是这条路）。
 2. **清单要用户手动登记**：不登记时平台来源只能落 Marketplace，计划 §4.1 的「通道串台」风险仍在
    （平台更新按钮指向稳定版）。这条靠计划 T3/T4（安装收尾写来源 + 关于页状态行）兜，本车道不做。
 3. **平台内部实现会变**：`RepositoryContentHandler` / `RepositoryHelper` 都是内部类，升级 IDEA 后建议
