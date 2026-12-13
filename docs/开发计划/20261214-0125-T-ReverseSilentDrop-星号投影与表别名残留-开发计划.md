@@ -14,7 +14,8 @@
 | 任务 | 缺陷 | 证据等级 | 建议严重度 |
 |---|---|---|---|
 | T-SelectStarProjection | `*` 让**整张投影清单**被放弃：单表无害（退化成全列），**JOIN 形态副表列与表达式列整段丢失，且零 warning** | 跑代码（生成文本 + 真实 MP `getSqlSelect()`） | **2 高**（静默丢数据） |
-| T-FromAliasResidue | 生成器**从不渲染主表别名**，但列引用保留 `u.` 前缀 ⇒ 产物 `SELECT u.id FROM user WHERE (u.id = ?)`，真库必报错；**MCP 入口 100% 命中** | 跑代码 + **H2 真库实测** | **2 高**（按可见性可降 3 中） |
+| T-FromAliasResidue | 生成器**从不渲染主表别名**，但列引用保留 `u.` 前缀 ⇒ 产物 `SELECT u.id FROM user WHERE (u.id = ?)`，真库必报错；**MCP 入口 100% 命中** | 跑代码 + **H2 真库实测** | **2 高**（按可见性可降 3 中，已拍板取 2 高） |
+| T-MpjWrapperApi | MPJ 分支把 `groupBy`/`orderBy`/条件渲染成 SFunction，而 `MPJQueryWrapper` 的列类型是 String ⇒ **生成代码编译失败** | `javap` API 实测 + 编译失败复现 | **2 高**（错误显眼，可手改绕过） |
 
 两条都只在「SQL → Java」反向链上；正向链（SQL 预览 / gutter / Wrapper 转换）不受影响（调用点 grep 实证：只有 `reverse/`、`log/SqlToJavaPanel`、`actions/ConvertSqlToJavaAction`、`mcp/SqlVisualizerReverseSqlTool` 引用这两个类）。
 
@@ -151,7 +152,7 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | 1 | A 走哪一档 | **完整档** | `*` 进投影项 + JOIN 逐列 select；要改 79 例断言，实施时逐例核对语义 |
 | 2 | B 严重度 | **2 高** | 我推荐 2 高的理由：命中即产出「能编译、能跑、真库必报错」的代码，属「主要功能失效 + 存在绕过方式（改用 lambda / 去掉别名）」；不到 1 严重是因为错误响亮、不静默返回错数据；若按纯可见性加权可降 3 中，但 SQL→Java 是主功能、别名写法极常见，按 2 高更贴近档位定义 |
 | 3 | 三条同类候选 | **并入本册** | T-DistinctStar / T-ExpressionColumn / T-SerialVersionUid；核实读数回填 §三 |
-| 4 | MPJ SFunction 渲染 | **待定** | 未在本次拍板范围内；核实读数回来后单独提一句供你决定 |
+| 4 | MPJ SFunction 渲染 | **立项（T-MpjWrapperApi，2 高）** | 2026-12-14 01:58 用户「可以 就按你的推荐」⇒ 走 §六 方案 (a)：保持 `MPJQueryWrapper`、MPJ 分支改吐字符串列名；配套把 MPJ jar 加进测试编译夹具 + 新增「MPJ 产物必须能编译」门禁；不选 (b) 换 `MPJLambdaWrapper` |
 
 **仍未授权**：本册只立项，未改任何生产代码；开工需用户明确点头。
 
@@ -172,9 +173,9 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | **(a) 推荐** | 保持 `MPJQueryWrapper`，MPJ 分支的 `groupBy` / `orderBy` / 条件统一渲染**字符串列名**（`groupBy("t.id")`、`eq("u.id", 1)`） | 改动集中在一处「按 Wrapper 形态选列表达式」的分支；与同一行已有的 `leftJoin("address a ON …")`、`selectAll(User.class)` 风格一致 |
 | (b) 不推荐 | 换 `MPJLambdaWrapper` 让 SFunction 合法 | **一行改类型不够**：现有 join 是字符串形态，要整块改成 Class+SFunction 配对，还得要实体字段映射；改动面远大于 (a) |
 
-### 6.3 建议
+### 6.3 建议（**2026-12-14 01:58 已拍板，全部采纳**）
 
-1. 单独立项 **T-MpjWrapperApi**（可并入本册），严重度 **2 高**：产物编译不过＝主功能失效，但错误显眼、可手改绕过。
+1. 单独立项 **T-MpjWrapperApi**（并入本册），严重度 **2 高**：产物编译不过＝主功能失效，但错误显眼、可手改绕过。
 2. 修法走 **(a)**：MPJ 分支只吐字符串列名，SFunction 仅留给 lambda 分支。
 3. **配套门禁（关键）**：把 MPJ jar 加进测试编译夹具（`GeneratedProjectionCompiler`）的 classpath，新增「MPJ 产物必须能编译」用例 —— 现在全仓对 MPJ 产物**只有文本断言**，这正是这个坑能活到今天的根因。
 4. **反例**：不要选 (b)。
