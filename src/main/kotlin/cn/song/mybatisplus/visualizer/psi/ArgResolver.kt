@@ -860,6 +860,75 @@ object ArgResolver {
     )
 
     /**
+     * T-PerfSweep36 券03：`resolveMapLiteral` 的 **O(1) 前置**——实参表达式「是不是 Map 形态」的
+     * 纯文本浅判定，零 resolve、零变量追踪、零块内回扫（gutter 快趟专用，性能分析第十一期 §5.2 #2）。
+     *
+     * 判据与 [resolveMapLiteral] 认领的形态**同源**（复用同一组接收者/类名/方法名常量），保证：
+     *  - 门放行的形态 resolveMapLiteral 大概率认领（点击链拿到预览，无死图标）；
+     *  - 门拒掉的形态 resolveMapLiteral 也必拒（无漏图标：文本形态本就解析不出 Map）；
+     *  - 少数门放行但内容解析不出的形态（如 `String params` 变量名巧合）由点击链兜底——
+     *    **宁可漏判去点击链补判，不在快趟误付 resolve**（计划 T6 保守方向）。
+     *
+     * 逐形态判据（对应 [resolveMapLiteral] 的形态 1~4，全部取**文本**）：
+     *  1. 静态工厂 `Map.of(...)` / `Map.ofEntries(...)` / `Maps.newHashMap(...)`：调用文本头
+     *     `接收者.方法`，接收者 ∈ [MAP_FACTORY_RECEIVERS] 且方法名 ∈ [MAP_FACTORY_METHOD_NAMES]；
+     *  2. builder 链 `MapUtil.builder(...).put(...).build()`：文本头接收者 ∈ [MAP_BUILDER_RECEIVERS]
+     *     且方法名 ∈ [MAP_BUILDER_ROOT_METHODS]；
+     *  3. `new HashMap<...>(...)` / `new HashMap<>() {{ ... }}`：`new` 后类名 ∈ [MAP_TYPE_NAMES]；
+     *  4. 变量/字段引用 `params`：引用名词根含 `param` / `map`（demo 形态二 `params` 的真实命名；
+     *     取类型名须 resolve，快趟不付——变量类型不是 Map 时点击链 locate 返回 null 兜底）。
+     *
+     * @param expression 实参表达式（可 null——null 直接放行，交给点击链定论）
+     * @return true = 可能是 Map 形态（快趟照常出标记，点击链完整判定）；false = 必不是（快趟早退）
+     */
+    fun looksLikeMapArgument(expression: PsiExpression?): Boolean {
+        if (expression == null) return true
+        var current = expression
+        if (current is PsiParenthesizedExpression) {
+            current = current.expression ?: return true
+        }
+        when (current) {
+            is PsiMethodCallExpression -> {
+                // 文本头 = 首个 `(` 之前的部分：`Map.of` / `MapUtil.builder` / 链式调用的链首
+                val head = current.text.trim().substringBefore('(').trim()
+                val dot = head.lastIndexOf('.')
+                if (dot <= 0) return false
+                val receiver = head.substring(0, dot).substringAfterLast('.')
+                val method = head.substring(dot + 1)
+                return (receiver in MAP_FACTORY_RECEIVERS && method in MAP_FACTORY_METHOD_NAMES) ||
+                    (receiver in MAP_BUILDER_RECEIVERS && method in MAP_BUILDER_ROOT_METHODS)
+            }
+            is PsiNewExpression -> {
+                // `new HashMap<String, Object>() {{ ... }}` → 类名取 `new ` 后、`<`/`(` 前
+                val text = current.text.trim()
+                if (!text.startsWith("new ")) return false
+                val className = text.removePrefix("new ").trim()
+                    .substringBefore('<').substringBefore('(').trim().substringAfterLast('.')
+                return className in MAP_TYPE_NAMES
+            }
+            is PsiReferenceExpression -> {
+                val name = current.referenceName ?: return false
+                return name.contains(MAP_VAR_ROOT_PARAM) || name.contains(MAP_VAR_ROOT_MAP)
+            }
+            else -> {
+                // 字面量/数组/lambda/方法引用等：resolveMapLiteral 对这些形态同样一律不认领
+                return false
+            }
+        }
+    }
+
+    /** 静态工厂形态的方法名（与 [resolveMapFactoryCall] 的 when 分支同源）。 */
+    private val MAP_FACTORY_METHOD_NAMES = setOf(
+        "of", "ofEntries", "newHashMap", "newLinkedHashMap", "newTreeMap", "newConcurrentHashMap",
+    )
+
+    /** 变量名词根之一：`params` / `param` / `queryParams`（demo 形态二的真实命名）。 */
+    private const val MAP_VAR_ROOT_PARAM = "param"
+
+    /** 变量名词根之二：`...Map` / `map`（`dataMap` / `conditionMap` 等）。 */
+    private const val MAP_VAR_ROOT_MAP = "map"
+
+    /**
      * T-MSW：把 Map 字面量表达式静态展开为有序键值对。
      *
      * 识别形态（其余表达式返回 null，表示「不是 Map，不认领」）：
