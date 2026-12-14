@@ -158,3 +158,33 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 - 选帧弹层的 UI；
 - 帧前缀的 agent 侧算法（`StackLocator`），除 H3 需实测确认外不改；
 - 跳转链本身的候选排序策略。
+
+## 九、实施记录（lane `lane/fr53-frame-prefix`，2026-12-14）
+
+| 券 | 状态 | 提交 | 落点 |
+|---|---|---|---|
+| **F3** | **已实施** | `f16bb367f` | `StackLocator#locatePrefilteredFallback`（pool 剔空时回退「剔除前原始主位置」）+ `Frame#prefixFallback` + 协议键 `ff` + `LogSqlEntry#sourceFrameFallback` + `formatSourceFragment` 后缀 + pd 载荷 `fb` 键回环 |
+| **F2** | **已实施** | `271ac3d1d` | 标签列宽 +24px 余量（下限 200px）+ 全文 tooltip；两框各包 `JBScrollPane`（保底高落在滚动容器上）；守卫补三条实测判据 |
+| **F1** | **未实施**（本轮登记） | — | 见下 |
+
+### F3 关键定案（与 §四 建议的一处偏离，须记录）
+
+§四 建议「前缀剔空时回退原始主位置」，实施时把「原始」精确化为**未登记前缀时的 L1 口径**：在
+「只被用户登记前缀剔掉」的帧里按 `isSelectableBusinessFrame` 取首个（目录来源优先于 JAR），未命中才
+退池内首帧——不是简单取栈序第一帧（框架自带 JAR 内核帧时，取它会指进 JAR）。内置前缀剔掉的帧
+**不回退**（JDK/库/驱动帧，显示即噪音且无法跳转）。回退**不写判定缓存**（T-SourceJumpFunnel P0-3
+冻结形态）。标记位走**协议键**而不是 IDE 侧用「源文件包名 ∩ 当前前缀表」反推：反推是第二套数据源，
+用户改前缀后历史条目标记会翻转、业务代码落在宽包（如 `com.alibaba.`）时会误标。
+
+### F1 阻塞点（如实登记，未做即未做）
+
+- **不是**「拿不到 Project」：入库点 `AgentSessionSupport.kt:579` 处 `project` 在作用域内
+  （`sqlLogManagerIfCreated(project)` 同一行就在用）。§四 设想的保守档前提因此不成立。
+- **真阻塞在并发与成本**：入库发生在 agent 监听线程（非 EDT），`SourcePathResolver.resolveVirtualFile`
+  需 read action（含多源根容错扫描），逐事件付费；且 `EntryJumpResolver` 的候选序解析当前在跳转点击时
+  才跑（低频），前移到入库点即变成每事件都跑（高频）。要做必须先定案「解析成本如何摊销」
+  （按 `sourceFile` 指纹做负缓存？按候选集哈希缓存？）与「监听线程起 read action 的取消/阻塞口径」，
+  这两条都是设计定案而非改几行——本轮未动，避免在验证不充分的情况下改高频路径。
+- 现状风险仍在（F1 本体未修）：主位置解析不到时，**显示**停在框架帧、**跳转**按候选回退到业务帧，
+  即用户报障的「日志说框架、点击进业务」。F3 只覆盖「前缀剔空」这一支，F1 的另一支（框架在 JAR、
+  前缀未覆盖）仍需本券。
