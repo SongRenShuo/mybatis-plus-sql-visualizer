@@ -227,6 +227,21 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **默认关的设置项：写沙盒 `config/options/<plugin>.xml` + 重启，比 GUI 勾选稳**（见「环境就位」第 6 条）。GUI 勾选要同时处理搜索索引、滚动定位、控件形态三重不确定性。
 - **像素判据只作辅助，判据先落截图**：暗色主题下 `sqlGutter.svg` 的绿描边与背景对比度不足，本轮 blob 计数恒 0（`x<220` 扫全高也只捞到状态栏的绿块）；最终结论靠**放大 5x 的 gutter 截图人工计数**。像素法用来交叉验证，不用来当唯一判据。
 
+### 2026-12-14 沙盒全功能验收（§8 三波改动）新增十条（详见 LESSONS L183）
+
+- **长驻 IDE 不能挂工具层 timeout**：后台起 `runIde` 时**不要给工具 `timeout`**——到点会把 IDE 整个进程树杀掉，日志戛然而止、窗口消失，看起来像崩溃（本轮把 10 分钟上限给了启动 shell，直接把在验 IDE 杀了）。沙盒是长驻进程，边界交给脚本里 `timeout` 包住**单个子步骤**。
+- **前台判定按 pid，不按 hwnd**：模态对话框（选择实体 / Trust / Confirm Exit）是**独立顶层窗口但同 pid**。`ensure_front()` 用 `GetWindowThreadProcessId(GetForegroundWindow()) == ide_pid` 判「前台是 IDE」，否则一有对话框就误报「抢不到前台」并放弃输入；**已有模态在前台时不要再 raise 主窗**（会把对话框顶到后面）。
+- **截图坐标按真实像素算**：`pyautogui.screenshot` 出的是 1920×1080，多模态看图会被缩成 1600×900 —— 照看图的坐标点会整体偏 ≈1.2 倍（本轮连点三次错页签、点到断点槽）。要么按真实像素换算，要么先 `crop` 放大再读字。
+- **工具窗自绘列表 robot 读不到文本**：`//div[contains(@text,'JarSqlInterceptor')]` 恒 0 命中（自定义渲染单元格）。判据改「裁切 + 放大截图读字」，必要时把面板拉宽。
+- **Settings 搜不到插件的自定义 Configurable**（输 "SQL Visualizer"/"MyBatis" 都是 `Nothing to show`）：GUI 改设置基本堵死。**正常退出 IDE 后**改沙盒 `config/options/<plugin>.xml` —— 本仓是 `<component name="MpSqlVisualizerSettings"><option name="sourceFrameSkipPrefixes" value="com.corp.jarengine." /></component>` —— 再重跑 `runIde`。
+- **沙盒占着 JBR 锁时照样能跑定向测试**：`./gradlew` 因 transform 目录 `Device or resource busy` 直接失败且**零 XML**（看着像没跑）。用隔离 home 复用已下载依赖：`export GRADLE_USER_HOME=C:/Users/USER/glane GRADLE_RO_DEP_CACHE=C:/Users/USER/.gradle/caches`，再按**具体类名** `--tests`。
+- **关沙盒是三段式**：`Alt+F4` → 「Confirm Exit」→ 「Process … Is Running：Terminate / Disconnect / Cancel」→ 若卡在「Waiting for process detach」点「Kill process」；出现确认框死循环就选 Disconnect，再补一次 `Alt+F4` 即可干净退出。**遗留应用进程按端口捞 PID**（`netstat -ano | grep :8086` → `taskkill //F //PID`），否则下次起服务端口被占。
+- **缺语料直接补 demo，别记成「平台受限」**：本轮给 demo 加了**独立构建、刻意不列进根聚合 `<modules>`** 的模块 `selfdev-jar-framework-lib`（只以依赖 JAR 上 classpath ⇒ IDE 里没有源码），才第一次在真机把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。步骤：`mvnd -f <模块>/pom.xml install -DskipTests` → 依赖方 pom 加依赖 → IDE `Reload All Maven Projects` → 端点触发。
+- **同能力的多个入口要分别验收**：Action 修好 ≠ 工具窗修好。本轮 `T-QueryModeEntityType` 只修了右键 Action，工具窗口面板 `SqlToJavaPanel` 仍留早退分支（代码注释自称「未完成项」），计划册写着「已实施」、测试也全绿都没抓到 —— 验收清单要**按入口列**，代码里「未完成项 / 暂时落在 X 入口」这类注释就是待办信号。
+- **极窄按钮（多值输入「…」扩展图标）合成点击点不中时不要死磕**：按「GUI 阻塞的替代收口」走定向测试 + 明确披露「面板交互未走到」，并把它单独记成待真机人工一次点击，别把没验洗成验过。
+
+配两条装置小抄：Find Action 搜到目标后要**连按两次 Enter** 才执行（第一次常被补全列表吃掉）；输入框里残留上一次的字符会污染后续 paste —— 先 `Ctrl+A` 再 `Delete`，用截图确认清空。
+
 ## 缺陷登记与修复流程
 
 1. **登记**：UI-0xx 行＝发现批次/用例｜复现（实际 vs 预期，带 frame）｜修复分支/提交｜定向验证（含反向红数）｜沙盒复验。登记≠修复，先登记继续验收。
