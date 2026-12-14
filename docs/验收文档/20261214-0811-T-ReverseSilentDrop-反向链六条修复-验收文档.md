@@ -6,7 +6,9 @@
 - **基线**：`master 8887fdb69`；集成分支 **`lane/select-star-projection` @ `8fa4f053e`**（已推 Gitee + GitHub，三处 HEAD 一致）
 - **CI**：GitHub Actions `build-plugin.yml` `mode=gate`，run **`49155725352`**（head `91effe26b`）= **15 success / 2 skipped（`registry`、`publish`）/ 0 failure**（含 243/253/263 三版 `verify` + `marketplace` 矩阵、5 个测试分片、fast、agenttest）
 - **本地读数**：reverse 全包 **43 类 530 例 0 失败**；收口 `testFast` **523 类 5861 例 0 失败 0 错误 8 skip**
-- **未合 master、未打 tag、未改 `update/update.json`**
+- **合流状态（2026-12-14 17:xx 更新）**：本册六条已随 `lane/select-star-projection` 于 `--no-ff` 合入 **master `b67f61350`**，并推 Gitee + GitHub（三处 HEAD 一致 `4b755cae6`）。**未打 tag、未改 `update/update.json`**。
+- **合流后复验**：`testFast` **530 类 5927 例 0 失败 0 错误 8 跳过（6m08s）**；push-test run **`49258028065`**（head `4b755cae6`）自动触发。
+- **本册验收面已扩**：同一批并入 master 的还有反向链 UI 一致性三条、`T-SourceFrameAlignment`、悬赏 `BB-0004~BB-0008` 五条 —— 见 **§八**（原 §三 的三处问题已全部实施，见 §3.1 更新）。
 
 ---
 
@@ -21,7 +23,7 @@
 | 5 | `T-SerialVersionUid` | `SELECT serialVersionUID …` 被静默剔除：或放宽成全列、或收窄成其余列，零提示 | 补 `// 注意：列 serialVersionUID 不是数据库列，已从投影中移除` |
 | 6 | `T-MpjWrapperApi` | JOIN 不可 lambda 化回落 `MPJQueryWrapper` 时仍吐 `groupBy(User::getId)` → **生成代码编译不过** | 回落形态一律字符串列名（`groupBy("t.id")`）；新增 MPJ 产物**真 javac** 门禁 |
 
-**已验**：沙盒真机六项（§二）+ 用户补验的三条未验项（§三）**全部 PASS**；补验暴露的 3 处问题已单独立项/登记，不在本册修复范围。
+**已验**：沙盒真机六项（§二）+ 用户补验的三条未验项（§三）**全部 PASS**；补验暴露的 3 处问题（JOIN key 颠倒 / 弹窗标签 / QUERY 档类型参数）**已于 2026-12-14 晚全部实施并合入 master**，验收步骤见 §8.1。同批并入的还有 `T-SourceFrameAlignment`（§8.2）与悬赏五条（§8.3）。
 
 ---
 
@@ -107,13 +109,15 @@ GROUP BY t.id ORDER BY t.id
 | 2 | 右键 Action 入口 | **PASS** | 右键菜单触发，预览对话框正常；`SELECT DISTINCT id FROM t_order` 的预览保留 `DISTINCT id` |
 | 3 | 形态下拉逐档（5 档） | **PASS** | 自动→`LambdaQueryWrapper<Order>`；QueryWrapper→`QueryWrapper<TOrder>` + `.select("id")`；LambdaQueryWrapper→`LambdaQueryWrapper<Order>`；Wrappers 工厂→`Wrappers.<Order>lambdaQuery()`；MPJLambdaWrapper→`MPJLambdaWrapper<Order>`。**五档均无 `o.` 前缀** |
 
-### 3.1 补验暴露的三处问题（不在本册修复范围，已单独立项/登记）
+### 3.1 补验暴露的三处问题（**2026-12-14 晚已全部实施并合 master**）
 
-| # | 问题 | 处置 |
-|---|---|---|
-| 1 | **① 必须把 ON 写成反序才能摸到 lambda 分支**：`ON t.id = a.user_id`（自然语序）⇒ `rightField = DeviceInfoEntity.columnToField["user_id"]` = null ⇒ `canLambdaJoin=false` ⇒ 回落 `MPJQueryWrapper` + 字符串 join；写成 `ON a.user_id = t.id` 才走 `MPJLambdaWrapper` | 册 §3.5「JOIN key 左右颠倒」，**建议立项 `T-JoinKeySwap`（待拍板）** |
-| 2 | **实体选择弹窗两行都显示「未指定」**，用户被迫手选（功能本身没坏，产物正确） | 已立项 `T-EntityDialogPreselectLabel`（3 中），见 [20261214-1442 册](../开发计划/20261214-1442-T-ReverseChainUiConsistency-实体弹窗预选与QUERY档类型参数-开发计划.md)。**根因已定案 H1**：预选状态其实成立（既有绿测 `EntitySelectionDialogTest:41-42` 钉住状态），但 `EntitySelectionDialog.kt:84-88` 的标签渲染早于 `selections` 赋值且此后无 refresh ⇒ 标签停在「未指定」；H2（候选为空）经沙盒 `idea.log` 时间线排除（14:31/14:32 两次 dumb mode 均 0.6s 内退出） |
-| 3 | **QUERY 档类型参数用表名推断** `QueryWrapper<TOrder>` 并提示「请按实际类名调整」，同一 SQL 自动档给 `Order` | 已立项 `T-QueryModeEntityType`（建议 4 低），同一册 |
+| # | 问题 | 原处置 | 现在（已实施） |
+|---|---|---|---|
+| 1 | **① 必须把 ON 写成反序才能摸到 lambda 分支**：`ON t.id = a.user_id`（自然语序）⇒ `rightField = DemoEntity.columnToField["user_id"]` = null ⇒ `canLambdaJoin=false` ⇒ 回落 `MPJQueryWrapper` + 字符串 join；写成 `ON a.user_id = t.id` 才走 MPJ_LAMBDA | 册 §3.5「JOIN key 左右颠倒」→ 立项 `T-JoinKeySwap`（3 中） | **已修** `f68df11f3`：生成侧新增 `normalizeJoinKey`（别名优先 → 字段回退 → 都不成立原样），`renderJoins` / `renderMConsumerJoin` / `canLambdaJoin` 三处同用；解析侧契约未动 ⇒ **两种语序产物一致**，自然语序也能走 lambda |
+| 2 | **实体选择弹窗两行都显示「未指定」**，用户被迫手选（状态其实已预选） | 立项 `T-EntityDialogPreselectLabel`（3 中）；根因定案 **H1**（`EntitySelectionDialog.kt:84-88` 标签渲染早于 `selections` 赋值且此后无 refresh） | **已修** `390b9b769`：标签改在预选赋值后统一 refresh，「改选择」收成唯一写入口 `applySelection`；补 `selectionLabelForTest` 钉**标签文本**（既有测试只钉状态才让 bug 逃逸） |
+| 3 | **QUERY 档类型参数用表名推断** `QueryWrapper<TOrder>` 并提示「请按实际类名调整」，同一 SQL 自动档给 `Order` | 立项 `T-QueryModeEntityType`（4 低）；须先跑矩阵确认列名仍是字符串 | **已修** `afd20b3de`：新增 `JavaCodeGenerator.EntityUsage`（QUERY 档 `TYPE_ONLY`）与 `SqlToJavaConverter.resolveGeneratedWrapper` —— 实体只用于类型参数与注释；矩阵 120 格，其余四档 96 格逐字不变 |
+
+三条验收步骤见 **§8.1**。
 
 ### 3.2 快捷键备注
 
@@ -156,11 +160,24 @@ GROUP BY t.id ORDER BY t.id
 | 4 | 表别名剥除 | PASS（沙盒） | | |
 | 5 | serialVersionUID 留痕 | PASS（沙盒） | | |
 | 6 | MPJ 回落可编译 | PASS（沙盒 + javac 门禁） | | |
-| 7 | MPJ_LAMBDA 分支 | PASS（用户补验 14:42） | | 需把 ON 写成反序 `a.user_id = t.id`，见 §三 #1 |
+| 7 | MPJ_LAMBDA 分支 | PASS（用户补验 14:42） | | ON 反序限制已由 `T-JoinKeySwap` 修掉，见 §8.1 |
 | 8 | 右键 Action 入口 | PASS（用户补验） | | 右键入口正常；快捷键见 §3.2 |
 | 9 | 形态下拉逐档 | PASS（用户补验，5 档全过） | | 见 §三 |
+| 10 | JOIN key 归一（`T-JoinKeySwap`） | PASS（自动化，零冲突合流） | | 自然语序 `ON t.id = a.user_id` 现在也应走 lambda，见 §8.1 #1 |
+| 11 | 弹窗预选标签（`T-EntityDialogPreselectLabel`） | PASS（自动化钉标签文本） | | 打开弹窗应直接显示已预选实体，不用手选，见 §8.1 #2 |
+| 12 | QUERY 档实体类型参数（`T-QueryModeEntityType`） | PASS（矩阵 120 格，其余四档逐字不变） | | 应给 `QueryWrapper<Order>`，见 §8.1 #3 |
+| 13 | F1 显示与跳转同源（`T-SourceFrameAlignment`） | PASS（`SourceFrameAlignmentTest` 16 例） | | 需 agent 捕获 + 框架在 JAR 才有差异，见 §8.2 |
+| 14 | F3 (c2) 无源码时明示不可跳转 | PASS（自动化） | | 来源段 `⚠无源码，不可跳转`，见 §8.2 |
+| 15 | BB-0004 参数导入嵌套截断 | PASS（修前红→修后绿→摘掉必红） | | 见 §8.3 |
+| 16 | BB-0005 日志空字符串吞参 | PASS（同上三读数） | | 见 §8.3 |
+| 17 | BB-0006 JPA 多列排序合成伪列 | PASS（同上） | | 见 §8.3 |
+| 18 | BB-0007 `t."signal"` 被当别名 | PASS（同上） | | 见 §8.3；**合流后曾出现 2 例过期断言，已对齐**（`4b755cae6`） |
+| 19 | BB-0008 HAVING 的 OR/NOT 与嵌套括号 | PASS（提交人改法只到 6/7，本仓补到 7/7） | | 见 §8.3 |
 
-**下一步（等你点头）**：①合 master（`--no-ff`，合完跑一次全量确认）；②打 tag / 进发行清单；③先做补验时新立项的两条（`T-EntityDialogPreselectLabel` / `T-QueryModeEntityType`）再合。**三条未验项已于 2026-12-14 14:42 全部补验通过**，不构成合并阻塞。默认**不合、不打 tag**。
+**下一步（2026-12-14 17:xx 更新）**：
+- ~~①合 master~~ → **已合**（`b67f61350`），并推双端 `4b755cae6`；本地 `testFast` 530 类 5927 例 0/0/8。
+- ② 打 tag / 进发行清单：**待你点头**（按 17:30 的决定，需求池/悬赏的关单与新版本 tag 绑定，见 §8.4）。
+- ~~③先做补验时新立项的两条再合~~ → **已实施并合入**（另加 `T-JoinKeySwap`，三条一起）。
 
 ---
 
@@ -169,9 +186,10 @@ GROUP BY t.id ORDER BY t.id
 - **正向链**（SQL 预览 / gutter / Wrapper→SQL 转换）：本次零改动，不在验收面。
 - **`id + 1` / `id * 2` / `||` / `CASE WHEN` / `-id` 这些非括号表达式**：修复前就是**可见的解析报错**（不是静默丢弃），本次未改，仍会报错。
 - **联表语句的主表别名**：按 MPJ 的 `t` 语义保留，不剥（若原 SQL 主表别名不是 `t`，`u.` 仍会带出）——这是册 §3.5 登记的既有缺陷，**未立项**，不在本次验收面。
-- **JOIN key 左右颠倒**（`ON t.id = a.user_id` 生成 `leftJoin(Address, getId, getUserId)`）：同样登记未立项，不在本次验收面；真实实体下会被 `rightField == null` 回落掩盖。
+- ~~**JOIN key 左右颠倒**（`ON t.id = a.user_id` 生成 `leftJoin(Address, getId, getUserId)`）~~ → **已修**（`T-JoinKeySwap`，`f68df11f3`），现在两种语序产物一致，验收步骤见 §8.1 #1。
 - **MPJ 产物的运行态语义**（列名/参数在真库跑出来的结果）：本次只断言**编译通过**，未连库跑。
 - **性能 / 内存 / 并发**：本次不涉及。
+- **工程内部项（用户无需点验）**：CI/门禁脚本改动、`check-lessons-ids.py` 校验、`LESSONS` L180/L181/L182（编译残留、后台执行纪律、跨车道断言互斥）、派活清单的流程条款、`SqlTokenizerQuotedColumnTest` 的断言契约对齐（`4b755cae6`，**零用户可见变化** —— 生成产物本来就是剥除别名的形态，只是断言没跟上）。
 
 ---
 
@@ -240,3 +258,86 @@ GROUP BY t.id ORDER BY t.id
 - **`t_order` 在 demo 里有两个同名实体**（mp-demo 的 `Order`、jpa-hibernate-demo 的 `OrderEntity`），会弹「选择要预览的 SQL」，取第 1 项 `Order` 即可。
 - **附件/缓存类干扰**：若你之前用旧插件跑过同样 SQL，IDE 可能命中缓存，重启沙盒再试。
 - **`serialVersionUID` 那条不会有 `.select`**：它本来就不是 DB 列，判据是那条 `// 注意` 注释，不是投影。
+
+---
+
+## 八、后续三波并入 master 的改动（2026-12-14 晚，新增验收面）
+
+本册原范围是「反向链六条」。合 master 时同一批还进了三波改动，凡涉及**用户可见行为**的都列在这里，逐条给了判据。三波各自的逐条读数与取证在其立项册里，本文只做验收指引。
+
+### 8.0 合流与读数
+
+| 项 | 值 |
+|---|---|
+| master | `b67f61350`（本册六条 + 三波改动，`--no-ff`） |
+| 收口提交 | `4b755cae6`（含 `SqlTokenizerQuotedColumnTest` 断言对齐） |
+| 远端 | Gitee + GitHub 三处 HEAD 一致 `4b755cae6` |
+| 本地 | `testFast` **530 类 5927 例 0 失败 0 错误 8 跳过（6m08s）** |
+| CI | push-test run `49258028065`（head `4b755cae6`）= **8 腿全 success**（`nightly-nudge` + `fast`×2 + `test`×5） |
+| 未做 | 未打 tag、未改 `update/update.json` |
+
+### 8.1 反向链 UI 一致性三条（原 §3.1 的三处问题）
+
+**#1 JOIN key 归一（`T-JoinKeySwap`，`f68df11f3`，3 中）**
+
+用 §7.1 那条 SQL，但**故意写成自然语序**：
+
+```sql
+SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = a.user_id
+```
+- **期望（修复后）**：和反序写法产物一致 —— 出现 `.select(AddressDO::getAddress)` + `.leftJoin(AddressDO.class, …)`（lambda 形态），**不再回落 `MPJQueryWrapper` + 字符串 join**。
+- **修复前**：自然语序必然回落字符串 join（`rightField == null` ⇒ `canLambdaJoin=false`）。
+- **判据补充**：副表那栏仍要**手动选成 `AddressDO`**；两列方向（谁在左）不再影响结果。
+
+**#2 弹窗预选标签（`T-EntityDialogPreselectLabel`，`390b9b769`，3 中）**
+
+用 §2.1 的星号投影 SQL 点转换，让弹窗弹出来：
+- **期望（修复后）**：两行**直接显示已解析/已预选的实体名**（如 `DeviceInfoEntity`），不是「未指定」；直接点「确定」即可，产物走「匹配」路径。
+- **修复前**：状态层其实已预选，但标签停在「未指定」，用户被迫手选。
+- **判读陷阱**：产物头部注释对手选与预选是**同一模板**，不能用它当「预选存在」的证据 —— 要看弹窗里的**标签文本**。
+- **自动化**：`EntitySelectionDialogTest` 现钉标签文本（`selectionLabelForTest`），不只是状态。
+
+**#3 QUERY 档实体类型参数（`T-QueryModeEntityType`，`afd20b3de`，4 低）**
+
+形态下拉切到 **QueryWrapper（恒字符串列名）** 档，SQL 用 `SELECT id FROM t_order`：
+- **期望（修复后）**：`QueryWrapper<Order>`（已解析实体），不再是 `QueryWrapper<TOrder>` +「请按实际类名调整」。
+- **关键不变项**：该档**列名仍恒字符串**（`.select("id")`），实体只进类型参数与注释 —— 若某档突然变成 SFunction，那是回归。
+- **自动化**：矩阵 120 格，其余四档 96 格逐字不变。
+
+### 8.2 T-SourceFrameAlignment —— 日志来源与点击跳转同源（F1）+ 无源码明示（F3 (c2)）
+
+立项册：[20261214-1517-T-SourceFrameAlignment-显示与跳转同源对齐-开发计划.md](../开发计划/20261214-1517-T-SourceFrameAlignment-显示与跳转同源对齐-开发计划.md)
+
+**这波要看的是 SQL 日志面板，不是 SQL→Java 面板。** 前置条件比较苛刻，先说清楚：
+
+| 判据 | 现象 |
+|---|---|
+| **F1 生效** | 同一条日志条目，来源段显示的文件行 **= 点击后跳到的文件行**（修复前会「显示框架帧、点一下进业务帧」） |
+| **F3 (c2) 生效** | 框架在 JAR、工程里没有它的源码时，来源段显示 **`⚠无源码，不可跳转`**，点击**不再跳到别处** |
+| 前缀过滤留下的回退帧 | 显示 **`⚠已按前缀过滤`**（文案已去掉「框架帧」——回退帧可能是业务帧，不是框架帧） |
+
+- **触发条件**：必须走 **agent 增强捕获通道**（插件内置 agent attach 到应用），且框架在 **JAR** 里（工程内源码形态本来就不分叉，测不出差异）。
+- **前提**：需要在「源码捕获帧过滤前缀」里登记框架包前缀；详见立项册 §七（沙盒 `selfdev-framework-demo` 的 H 组两个端点就是为此造的：`/selfdev/health/framework-probe`（框架线程）+ `-sync`（请求线程对照））。
+- **自动化**：`SourceFrameAlignmentTest` 16 例；入库期换帧按 `sourceFile` 负缓存，成本实测 miss 27.58 µs/条、按负缓存摊销≈0。
+- **可跳过**：这条的差异只在「框架在 JAR + 前缀未覆盖」的工程形态出现；你的日常工程如果是源码形态，**这条自然通过**（修复前后都落同一个帧）。
+
+### 8.3 悬赏 BB-0004~BB-0008 五条（官网 Bug 悬赏修复）
+
+立项册：[20261213-2345-T-BountyBB0004-0008-悬赏缺陷修复-开发计划.md](../开发计划/20261213-2345-T-BountyBB0004-0008-悬赏缺陷修复-开发计划.md)（§4.3 遗留风险）
+
+| 编号 | 症状（修复前） | 复现输入 | 修复后判据 |
+|---|---|---|---|
+| BB-0004 | 参数导入时，JSON 首个对象/数组之后的同级标量**整份截断** | 参数串 `[{"a":1}], 2, 3` 一类嵌套后接标量的形态 | 后面的标量照常导入，不再丢；`skipValue` 跨类型嵌套仍是已知风险（`[{"a":[1]}]`） |
+| BB-0005 | 日志还原遇**空字符串参数**，把后一个参数吞掉/错位 | `(String)` 类占位与后续参数混合的日志行 | 两参数分开还原，SQL 不错位 |
+| BB-0006 | JPA 派生查询**多列排序**合成不存在的列 | `OrderByScoreDescIdAsc` | 拆成 `score desc, id asc` 两列；属性名以 Asc/Desc 开头（`OrderNumber`）不再被切断 |
+| BB-0007 | SQL→Java 把 `t."signal"` 的**列名当别名** | `SELECT t."signal" FROM user t` | 投影与 `ORDER BY` / `GROUP BY` 都按整列还原（双引号列名保留，不再出现 `t. AS "signal"`） |
+| BB-0008 | `HAVING` 的 **OR/NOT 与括号分组被拍平** | `HAVING a = 1 OR b = 2 AND NOT (c = 3 OR d = 4)` 一类 | 连接词与取反按原样渲染，嵌套子组补括号；根组不加多余括号 |
+
+- **BB-0007 与别名剥除的交互（重要）**：`T-FromAliasResidue` 之后生成侧统一剥除主表别名，所以 BB-0007 的产物是 `.select("\"signal\"", "id")` / `.orderByDesc("\"signal\"")` —— **判断点是双引号列名没变成 `AS` 别名且不带 `t.` 前缀**，不要按「保留 `t.`」去判（合流时曾因此出现 2 例过期断言，已在 `4b755cae6` 对齐，零用户可见变化）。
+- **每条都有三读数**（原版红 → 打补丁绿 → 摘掉必红），明细见各车道提交与册 §四。
+
+### 8.4 判读陷阱与边界（这一批特有）
+
+- **`⚠已按前缀过滤` vs `⚠无源码，不可跳转`**：两句话必须互斥 —— 前者表示「有位置但被过滤，点击仍能到」，后者表示「点一下到不了」。若发现同一句既暗示能跳又暗示不能跳，那是 bug，直接报。
+- **FR-0056 / FR-0053 / FR-0054 / FR-0055 的站内状态仍是「处理中」**：按 17:30 的决定，**关单与新版本 tag 绑定** —— 修复已进 master，但要等正式版发出去才置「已修复」，避免提前宣布到货。悬赏 BB-0004~0008 的 status=3「待发放」同样随发版结算。
+- **未合入 master 的 `lane/demo-layout-sync` 与本册无关**：那是 demo 仓物理 Maven 分层的适配车道（双布局探测），自己在 commit message 里写明「不并入 master」，**不在任何验收面**。
