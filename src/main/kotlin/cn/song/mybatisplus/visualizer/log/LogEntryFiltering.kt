@@ -110,6 +110,22 @@ internal fun resolveContextMenuSelection(selectedIndices: IntArray, hitIndex: In
 internal fun batchCopySql(entries: List<LogSqlEntry>): String =
     entries.joinToString("\n") { withTerminator(it.restoredSql) }
 
+/**
+ * 批量复制文本（按当前列表显示模式，T-CopySqlDisplayMode 方案 A）：仅供右键「复制 SQL（按显示模式）」
+ * 这条**新增**入口使用；旧签名 [batchCopySql] 与 Ctrl+C 仍恒原始 SQL（T-ListPreviewCopy 契约不动）。
+ *
+ * 分号收尾与旧签名同源（[withTerminator]），再经 [prepareSqlForList] 只做**文本重排**：
+ * `SINGLE_LINE` 原样全文、`KEYWORD_WRAP` 主子句换行、`FORMATTED` 全展开。
+ *
+ * 三条硬约束（计划 §四/§六）：
+ *  - **不得改用** [displaySqlForList]：该函数 `SINGLE_LINE` 档返回 160 字摘要 + `…`，复制出来不可执行；
+ *  - **不得带** `DisplayMasker`：脱敏只作用于屏幕，否则复制出的 SQL 带 `***` 不可执行；
+ *  - **不改**旧签名产物：默认档 `KEYWORD_WRAP` 下若让旧入口跟随显示模式，全体用户复制产物会
+ *    立刻变成多行 + 关键字大写。
+ */
+internal fun batchCopySql(entries: List<LogSqlEntry>, mode: SqlListDisplayMode): String =
+    entries.joinToString("\n") { prepareSqlForList(withTerminator(it.restoredSql), mode) }
+
 /** 复制菜单项文案（T-ListPreviewCopy）：多选带条数走 [selectedKey]（`{0}`=条数），单选沿用 [baseKey]。 */
 internal fun copyMenuText(baseKey: String, selectedKey: String, count: Int): String =
     if (count > 1) MpSqlVisualizerBundle.message(selectedKey, count.toString())
