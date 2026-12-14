@@ -50,14 +50,20 @@ class SqlTokenizerQuotedColumnTest {
     @Test
     fun `生成投影_双引号列名不应变成 AS 别名`() {
         val code = JavaCodeGenerator.generate(SqlReverseParser.parse("""SELECT t."signal", id FROM user t"""))
-        GeneratedProjectionCompiler.assertProjection(code, "t.\"signal\",id")
+        // T-FromAliasResidue（dd210400f）之后生成侧统一剥除主表别名（MP 无法表达表别名），
+        // 本用例只钉「双引号列名不被当成 AS 别名」，别名前缀已由那条修复剥掉。
+        GeneratedProjectionCompiler.assertProjection(code, "\"signal\",id")
+        // 注意别写成 contains("t.")：文件头注释里就有「已剥除 t.」，要看的是 Java 字符串字面量的开头
+        assertFalse("生成代码不应带主表别名前缀：\n$code", code.contains("\"t."))
     }
 
     @Test
     fun `生成排序_双引号列名应按列排序`() {
         val code = JavaCodeGenerator.generate(SqlReverseParser.parse("""SELECT id FROM user t ORDER BY t."signal" DESC"""))
         assertTrue("生成代码应含 orderByDesc：\n$code", code.contains("orderByDesc("))
-        assertTrue("排序列应保留双引号列名：\n$code", code.contains("t.\\\"signal\\\""))
+        // 同上：排序列保留双引号列名本身，但主表别名已被 T-FromAliasResidue 剥除。
+        assertTrue("排序列应保留双引号列名：\n$code", code.contains(".orderByDesc(\"\\\"signal\\\"\")"))
+        assertFalse("排序列不应带主表别名前缀：\n$code", code.contains("\"t."))
     }
 
     // ------------------------------------------------------------------
