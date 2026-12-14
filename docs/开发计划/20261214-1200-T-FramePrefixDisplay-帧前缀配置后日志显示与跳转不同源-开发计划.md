@@ -188,3 +188,19 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 - 现状风险仍在（F1 本体未修）：主位置解析不到时，**显示**停在框架帧、**跳转**按候选回退到业务帧，
   即用户报障的「日志说框架、点击进业务」。F3 只覆盖「前缀剔空」这一支，F1 的另一支（框架在 JAR、
   前缀未覆盖）仍需本券。
+
+## 十、实施记录（2026-12-14 14:05，集成分支 `lane/feedback-20261214-integration`）
+
+**车道**：`lane/fr53-frame-prefix`（基线 `340a83ff1`），三提交 `--no-ff` 合入，零冲突。
+
+| 提交 | 内容 | 读数 |
+|---|---|---|
+| `f16bb367f` | **F3**：`StackLocator` 池空改走 `locatePrefilteredFallback`（只认**用户前缀**剔掉的帧；主位置口径＝未登记前缀时的 L1，目录优先于 JAR；排除无调试信息与 `<generated>` 帧；该路径不写判定缓存），新 `via=PREFIX_FALLBACK` + `Frame#prefixFallback`；协议 `SqlEvent#frameFallback` ↔ JSON `ff`（仅 true 时写）；IDE 来源段追加 `⚠框架帧（已按前缀过滤）`，pd 载荷 `fb` 键落盘回环 | 修前 `StackLocatorPrefixedFallbackTest` 3/7 红 → 修后 7/7 绿；摘 agent 回退 3 红、摘 IDE 标记 1 红 |
+| `271ac3d1d` | **F2**：实测取数（skip 标签 need 183/分配 185，biz 185/185 ⇒ 零余量）后，标签列宽＝max(自然宽)+24 且挂全文 tooltip；两框改包 `JBScrollPane`（保底高移到滚动容器）；守卫改「标签分配宽 ≥ 文本宽+24 / 灌 20 行末行落在视口内（取 view 恰为本框的 scroll）/ 按字段身份定位」 | 修后 6/6 + `StorageRowLayoutTest` 3/3 + `SettingsPanelSearchableGuardTest` 4/4 + `PluginSettingsPanel*` 34/34；摘修复 2/6 红（余量 2px<24、max=100==可见 100） |
+| `fbce8b1e8` | 计划册回填（F3/F2 读数 + F1 阻塞点） | — |
+
+**F1 未实施（阻塞点如实登记见 §九）**：不是拿不到 `project`（`AgentSessionSupport.kt:579` 作用域内就有），而是「入库期逐事件 VFS 解析的成本摊销」与「监听线程起 read action 的取消/阻塞口径」两条需设计定案。**F1 本体风险仍在**：框架在 JAR、前缀未覆盖时，显示停框架帧、跳转按候选落业务帧——F3 只覆盖「前缀剔空」这一支。
+
+**合流后主控复验**（我在集成分支上跑，不采信子代理读数）：IDE 侧 11 类 **110 例 0 失败 0 错误 0 跳过**（含 `SourceFrameFallbackMarkTest` 8、`FrameSkipPrefixesFieldVisibilityTest` 6、`GuardSelfTestCoverageMetaGuardTest` 8）；agent 子项目 **60 类 343 例 0 失败 1 跳过**。CHANGELOG 长度检查：98 条 0 超限。
+
+**机械坑（新）**：`sub-projects/sql-visualizer-agent` 的 `test` 任务配了 `setFailOnNoMatchingTests(false)` —— 用包通配（`...agent.util.*`）过滤时若匹配不到会**静默 BUILD SUCCESSFUL 且零 XML**，看起来全绿。必须按**具体类名**过滤并核对 `build/test-results/test/TEST-*.xml` 是否真的生成；或用 `--rerun-tasks` 跑全量。

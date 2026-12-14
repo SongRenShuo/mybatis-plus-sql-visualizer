@@ -104,3 +104,14 @@ batchCopySql identical across 3 modes = true
 - 显示模式本身的渲染（`SqlListFragmentRenderer`）；
 - 预览面板的「复制可执行 SQL」（`CopyExecutableSqlAction.kt`，与列表显示模式无关）；
 - 脱敏链。
+
+## 九、实施记录（2026-12-14 14:05，集成分支）
+
+**车道**：`lane/fr54-copy-mode`，单提交 `6ac683198`，`--no-ff` 合入，零冲突。
+
+- `LogEntryFiltering.kt:126` 新增 `batchCopySql(entries, mode)`；**旧签名 `:110` 一字未改**。
+- 日志页 `SqlLogPanelActions.kt:191`、历史页 `HistorySqlLogPanel.kt:938/:1111` 各接一个「复制 SQL（按显示模式）」，动作在 `SqlLogPanel.kt:2654`。
+- bundle 新增 `log.panel.copyByDisplayMode` / `log.history.copyByDisplayMode`（中英成对，`BundleParityGuardTest` 绿）。
+- 未用 `displaySqlForList`（会 160 字截断）、未带 `DisplayMasker`；`SqlEntryList.textFor` 与 Ctrl+C 零改动。
+- 读数（我在集成分支复跑）：`SqlLogListCopyTest` 15、`BundleParityGuardTest` 5、`HibernateLogParserDualCopyTest` 7 —— **27 例 0 失败**。反向探针（子代理侧）：接回旧入口 ⇒ 3 红；`SINGLE_LINE` 换 `displaySqlForList` ⇒ 3 红。
+- **遗留（待产品拍板）**：新菜单项**不带「（N 条）」计数**（只加了 2 个键）。若要与相邻项齐平，需补计数量 bundle 键。

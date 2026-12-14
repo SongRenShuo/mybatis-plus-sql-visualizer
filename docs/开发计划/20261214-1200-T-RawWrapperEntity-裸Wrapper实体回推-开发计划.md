@@ -122,3 +122,20 @@ if (entityClass == null && typeArgName == null && detectWrapperType(variable.typ
 - `@Param(Constants.WRAPPER)` 的常量求值（D325 / `ee17e1084` 已修；探针确认与本条断点无关，本条点的是**变量声明侧**，该链不读 `@Param`）；
 - mapper 形参上出图标（T-MapperPreviewDedup 有意为之）；
 - `v2026.12.11` 旧构建回放。
+
+## 十、实施记录（2026-12-14 14:05，集成分支）
+
+**车道**：`lane/fr55-raw-wrapper`，两提交 `--no-ff` 合入，零冲突。
+
+| 提交 | 内容 |
+|---|---|
+| `b89220baa` | **P0**：`WrapperLocator.kt:1316-1332` 门放宽——`declaredWithoutTypeArg`（`parameters.isNullOrEmpty()`）时也走 `entityInfoFromInitializerChain`，修好夹具 E |
+| `59b9fad7a` | **P1**：实体取不到时从消费调用实参位置的**形参类型**回推（`consumedParamEntity` / `ParamEntityHit` / `:1395-1409` 收集、`:1485-1509` 收口），实体冲突不猜；`WrapperEntityOrigin` 一路透到面板 meta 行（`panel.meta.entityFromParam(NoLine)` 中英） |
+
+**五形态终态**：A 出真 SQL + `origin=(search, QueryWrapper<XxEntity>, XxEntity, line 11)`；B 仍空 + 可见 warning；C/D 不变；E 出真 SQL。
+
+**一处与计划册预测不符（据实登记）**：§八 预判 `InCollectionLiteralExpandGuardTest:286/:298` 需改契约，**实测不需要**——`:286` 夹具的形参本身是裸 `QueryWrapper`（行 B，无可回推泛型）；`:298` 用自带 `interface Wrapper<T>` + 未代换的 `PsiTypeParameter`，两道门都按设计拒绝，仍 `sql=""` + warning。故一行未改，`:342` 契约不动。P1 的新契约载体是 `RawWrapperEntityBackfillTest` 的 A 与「冲突不猜」两例。
+
+**读数**（我在集成分支复跑）：`RawWrapperEntityBackfillTest` 6、`WrapperLocatorTest` 33 全绿。子代理侧另一轮 9 类全绿 + 三条反向探针（还原旧门+短路 ⇒ 2 红；warning 分支改回 null ⇒ 4 红）。
+
+**遗留（不在本条）**：泛型基类/接口上的 `Wrapper<T>` 仍推不出（不做类型代换，门②按设计拒绝）；mapper `List<X>` 返回类型与 `BaseMapper<T>` 父链未做（T4 后续单）。
