@@ -11,19 +11,30 @@ import java.util.Objects;
  * @param dialect        方言（重生成分页子句用）
  * @param formatSql      多行/压缩设置（false=压缩），面板据此对齐初始 compactMode
  * @param conditionViews 动态条件行（扁平化，含嵌套组内），供左栏复选框渲染
+ * @param annotationTemplate T-MapperAnnotationWrapperTemplate（D323 契约）：非 null 时产物以该 Mapper 注解
+ *        SQL 为骨架、wrapper 只提供 {@code ${variable.xxx}} 片段；null = 按 wrapper 自身语义渲染（既有行为）。
+ *        字段由集成分支预置，生产方是 {@code psi/MapperAnnotationTemplateLocator}，消费方是面板重渲染分支。
  */
 public final class SqlPreviewModel {
     private final SqlStatement statement;
     private final Dialect dialect;
     private final boolean formatSql;
     private final List<ConditionView> conditionViews;
+    private final MapperAnnotationTemplate annotationTemplate;
 
     public SqlPreviewModel(SqlStatement statement, Dialect dialect, boolean formatSql,
                            List<ConditionView> conditionViews) {
+        this(statement, dialect, formatSql, conditionViews, null);
+    }
+
+    /** Kotlin 默认参数等价重载：{@code annotationTemplate} 缺省 null（D323）。 */
+    public SqlPreviewModel(SqlStatement statement, Dialect dialect, boolean formatSql,
+                           List<ConditionView> conditionViews, MapperAnnotationTemplate annotationTemplate) {
         this.statement = statement;
         this.dialect = dialect;
         this.formatSql = formatSql;
         this.conditionViews = conditionViews;
+        this.annotationTemplate = annotationTemplate;
     }
 
     public SqlStatement getStatement() {
@@ -46,14 +57,18 @@ public final class SqlPreviewModel {
         return conditionViews;
     }
 
+    public MapperAnnotationTemplate getAnnotationTemplate() {
+        return annotationTemplate;
+    }
+
     public SqlPreviewModel copy(SqlStatement statement, Dialect dialect, boolean formatSql,
                                 List<ConditionView> conditionViews) {
-        return new SqlPreviewModel(statement, dialect, formatSql, conditionViews);
+        return new SqlPreviewModel(statement, dialect, formatSql, conditionViews, annotationTemplate);
     }
 
     /** 目标方言无损重渲染：仅替换方言，其余字段原样。 */
     public SqlPreviewModel withDialect(Dialect target) {
-        return new SqlPreviewModel(statement, target, formatSql, conditionViews);
+        return new SqlPreviewModel(statement, target, formatSql, conditionViews, annotationTemplate);
     }
 
     @Override
@@ -73,7 +88,7 @@ public final class SqlPreviewModel {
 
     @Override
     public int hashCode() {
-        return Objects.hash(statement, dialect, formatSql, conditionViews);
+        return Objects.hash(statement, dialect, formatSql, conditionViews, annotationTemplate);
     }
 
     @Override
