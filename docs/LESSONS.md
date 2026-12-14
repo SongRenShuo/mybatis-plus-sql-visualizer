@@ -2555,3 +2555,34 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 见红就重跑、当 flaky 压下去；② 把 override-only 已豁免误当成 internal 也豁免；③ 以为换 `AppLifecycleListener` 就绕开了 internal（`appStarted` 同样 internal）；④ 把离线缺 IDE 包当改动失败。
 
 **Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
+
+### L180 多条车道各自编译过、合流后大批 `NoSuchMethodError` 是 Kotlin 增量编译残留，不是回归——`--rerun-tasks` 清不掉，必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results` 再读 XML
+
+**背景**（2026-12-14，三条反向链 UI 一致性车道 `390b9b769` / `afd20b3de` / `f68df11f3` 合流）：`JavaCodeGenerator.generate(...)` 新增了 `EntityUsage` 参数（带默认值 ⇒ 生成新的 `generate$default` 桥）。三条车道在各自 worktree 里编译、测试全绿；`--no-ff` 合入集成分支后首次跑定向回归，**24 类 481 例里 144 例红**，报错统一为：
+
+```
+java.lang.NoSuchMethodError: 'java.lang.String ...JavaCodeGenerator.generate$default(..., int, java.lang.Object)'
+```
+
+**误判路径（我踩的）**：先怀疑「三车道语义冲突」，接着怀疑「合并丢了改动」，再试 `--rerun-tasks` 重跑——**仍然 144 红**（`--rerun-tasks` 只重跑任务，不清 Kotlin 增量缓存）。
+
+**正解**：删编译产物再跑，一次转绿：
+
+```bash
+rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/compileKotlin
+./gradlew test --offline --tests "..." --console=plain
+```
+
+**第二个坑（同一次）**：清缓存后我读到「7 类 174 例、1 例 `NoClassDefFoundError: ...Test$用例名$Case`」，看着像真 bug——实际是 `build/test-results/test` 里**上一轮的旧 XML** 没清，读到了过期结果。过滤跑 `--tests` 时 Gradle 未必清空结果目录，必须 `rm -rf build/test-results/<task>` 再读。
+
+**证据**：
+- 合流后首跑：`classes=24 tests=481 fail=144`，全部 `NoSuchMethodError ... generate$default`；
+- `--rerun-tasks` 重跑：同样 `fail=144`；
+- 删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 后：`classes=24 tests=481 fail=0`；
+- 中途误读旧 XML 的读数：`classes=7 tests=174 fail=1`（`NoClassDefFoundError ...$Case`），清 `build/test-results/test` 后消失；
+- 收口 `testFast`：`524 类 5868 例 0 失败 8 skip`。
+
+**正例**：多车道合流后大批同构 `NoSuchMethodError` / `NoClassDefFoundError`（且错误描述符带 `$default`、`$Case` 这类编译器生成名）⇒ 先当**编译产物残留**处理，删产物全量重编，再判是否真回归。
+**反例**：① 见 144 红就去翻三条车道的 diff 找「语义冲突」；② 以为 `--rerun-tasks` 能清增量缓存；③ 清完缓存直接读 `build/test-results` 下残留 XML 当结论；④ 把 `NoClassDefFoundError` 当成测试代码写错。
+
+**Seen 1×（2026-12-14）**
