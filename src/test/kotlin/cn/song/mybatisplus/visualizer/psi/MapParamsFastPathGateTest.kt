@@ -8,6 +8,7 @@ import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 
 /**
@@ -24,6 +25,11 @@ import org.junit.Assert.assertTrue
  *    （文本形态本就解析不出 Map，无漏图标）；
  *  - **放行面**（同源）：Map 形态实参（demo 真实语料的全部四种形态）——门 true 且 locate 认领
  *    （门放行 → 点击链必出预览，无死图标）。
+ *
+ * 另有**真机验收回归**一组（2026-12-14）：形态 4（变量引用）的门是**两级**——名字词根门 +
+ * 声明类型文本门。`countByParams(String paramStr)` + `countByParams(paramStr)` 这条真机读数里，
+ * `paramStr` 命中 `param` 词根，若只有名字门就会放行 → 快趟出图标、点击链 locate 返回 null
+ * → **死图标**。故本组断言「门 false **且** locateCall null」（后者证明点击链本来就无 SQL 可出）。
  */
 class MapParamsFastPathGateTest : BasePlatformTestCase() {
 
@@ -154,5 +160,146 @@ class MapParamsFastPathGateTest : BasePlatformTestCase() {
     /** 反向自证（计划 E7）：门放行面与早退面的分界确实由本判定驱动——null 实参直接放行交点击链。 */
     fun testGate_nullArgumentPassesThrough() {
         assertTrue("null 实参直接放行（快趟不替点击链定论）", ArgResolver.looksLikeMapArgument(null))
+    }
+
+    // ------------------------------------------------------------------
+    // 真机验收回归（2026-12-14）：形态 4 的名字词根门必须再过声明类型文本门
+    // ------------------------------------------------------------------
+
+    /**
+     * 真机读数复现（demo `MapParamsJpaController` 探针）：`countByParams` 在
+     * [MapParamsQueryLocator] 的方法名单内 → 名字门放行；实参 `paramStr` 含全小写词根 `param`
+     * → 只做名字门时 `looksLikeMapArgument` 为 true → gutter 出图标；但点击链
+     * `MapParamsQueryLocator.locateCall` 返回 null → **死图标**。
+     *
+     * 修复后：声明类型文本门读到 `String`（非 Map）→ 门 false。`locateCall` 为 null 同时证明
+     * 快趟放行在这条形态上必然换来死图标（不是「门放行→点击链认领」）。
+     */
+    fun testGate_rejectsStringParameterWhoseNameHitsParamRoot() {
+        myFixture.configureByText("MapParamsJpaController.java", REGRESSION_FIXTURE)
+        val (call, arg) = callArgOf("countByParams")
+        assertTrue(
+            "countByParams 应在 Map 参数方法名单内（名字门放行）",
+            MapParamsQueryLocator.isMapParamsMethodName("countByParams"),
+        )
+        assertFalse(
+            "String paramStr 名字词根命中但声明类型不是 Map → 门必须拒（否则死图标）",
+            ArgResolver.looksLikeMapArgument(arg),
+        )
+        assertNull(
+            "点击链 locateCall 本就无 SQL 可出（旧口径放行即死图标）",
+            MapParamsQueryLocator.locateCall(call),
+        )
+    }
+
+    /** 局部变量同款：`String paramsJson = ...`（全小写词根 + 声明在块内）→ 声明类型文本门拒。 */
+    fun testGate_rejectsStringLocalVariableWhoseNameHitsParamRoot() {
+        myFixture.configureByText("MapParamsJpaController.java", REGRESSION_FIXTURE)
+        val (call, arg) = callArgOf("findByParams")
+        assertFalse(
+            "String paramsJson（局部变量，声明类型非 Map）→ 门必须拒",
+            ArgResolver.looksLikeMapArgument(arg),
+        )
+        assertNull("点击链 locateCall 无 SQL 可出", MapParamsQueryLocator.locateCall(call))
+    }
+
+    /** 放行面补测：字段声明 `Map<String, Object> queryMap` → 类型文本门读字段声明类型放行。 */
+    fun testGate_passesForMapTypedField() {
+        myFixture.configureByText("MapParamsJpaController.java", REGRESSION_FIXTURE)
+        val (call, arg) = callArgOf("countAllByParams")
+        assertTrue("字段 queryMap（声明 Map<String, Object>）应放行", ArgResolver.looksLikeMapArgument(arg))
+        assertNotNull("点击链 locate 应认领（无死图标）", MapParamsQueryLocator.locateCall(call))
+    }
+
+    /**
+     * 声明取不到（带非 `this` 限定符的跨类引用 `other.params`）→ 按 KDoc 口径**保守拒**：
+     * 宁可漏判去点击链补判，不出死图标。本用例把该取舍钉住（改回「名字命中即放行」会红）。
+     */
+    fun testGate_rejectsQualifiedReferenceWithUnreadableDeclaration() {
+        myFixture.configureByText("MapParamsJpaController.java", REGRESSION_FIXTURE)
+        val (_, arg) = callArgOf("pageByParams")
+        assertFalse(
+            "跨类限定引用 other.params 取不到声明类型 → 保守拒",
+            ArgResolver.looksLikeMapArgument(arg),
+        )
+    }
+
+    /**
+     * 词根门大小写不敏感后的反向自证：驼峰 `pageParam`（大写 P）同样进 ② 类型门，声明是
+     * `String` → 仍必须拒。没有 ② 时放宽词根门会立刻变成新的死图标来源。
+     */
+    fun testGate_rejectsCamelCaseParamRootWithNonMapType() {
+        myFixture.configureByText("MapParamsJpaController.java", REGRESSION_FIXTURE)
+        val (call, arg) = callArgOf("deleteByParams")
+        assertFalse(
+            "String pageParam（驼峰词根命中 + 非 Map 声明类型）→ 门必须拒",
+            ArgResolver.looksLikeMapArgument(arg),
+        )
+        assertNull("点击链 locateCall 无 SQL 可出", MapParamsQueryLocator.locateCall(call))
+    }
+
+    /** 取指定方法名的首个调用及其首实参（回归组三个方法各只有一个同名调用）。 */
+    private fun callArgOf(methodName: String): Pair<PsiMethodCallExpression, PsiExpression> {
+        val javaFile = myFixture.file as PsiJavaFile
+        val call = PsiTreeUtil.findChildrenOfType(javaFile, PsiMethodCallExpression::class.java)
+            .filter { it.methodExpression.referenceName == methodName }
+            .sortedBy { it.textRange.startOffset }
+            .first()
+        return call to call.argumentList.expressions.first()
+    }
+
+    private companion object {
+        /**
+         * 真机读数夹具（对应 demo `MapParamsJpaController` 的临时探针形态）：
+         *  - `countByParams(paramStr)`：`paramStr` 是 `String` 形参，名字词根命中 `param`；
+         *  - `findByParams(paramsJson)`：`paramsJson` 是 `String` 局部变量，名字词根同样命中；
+         *  - `countAllByParams(queryMap)`：`queryMap` 是 `Map<String, Object>` 字段（放行面对照，
+         *    驼峰命名，靠大小写不敏感的词根门进 ② 类型门）；
+         *  - `pageByParams(other.params)`：跨类限定引用，声明类型取不到（保守拒对照）；
+         *  - `deleteByParams(pageParam)`：驼峰词根 + `String` 声明（词根放宽后的反向自证）。
+         */
+        val REGRESSION_FIXTURE = """
+            import java.util.List;
+            import java.util.Map;
+
+            public class MapParamsJpaController {
+                private InnerRepository repository;
+                private Other other;
+                private Map<String, Object> queryMap;
+
+                public long countByParams(String paramStr) {
+                    return repository.countByParams(paramStr);
+                }
+
+                public List<Object> findByParams() {
+                    String paramsJson = "{}";
+                    return repository.findByParams(paramsJson);
+                }
+
+                public long countAllByParams() {
+                    return repository.countAllByParams(queryMap);
+                }
+
+                public List<Object> pageByParams() {
+                    return repository.pageByParams(other.params);
+                }
+
+                public int deleteByParams(String pageParam) {
+                    return repository.deleteByParams(pageParam);
+                }
+
+                interface InnerRepository {
+                    long countByParams(Object params);
+                    List<Object> findByParams(Object params);
+                    long countAllByParams(Object params);
+                    List<Object> pageByParams(Object params);
+                    int deleteByParams(Object params);
+                }
+
+                class Other {
+                    String params;
+                }
+            }
+        """.trimIndent()
     }
 }

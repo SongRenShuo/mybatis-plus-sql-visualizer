@@ -54,11 +54,15 @@ private val JPA_SQL_PREVIEW_ICON: Icon =
  * [cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator.isAnchor] 在快趟内对每个实参跑
  * [cn.song.mybatisplus.visualizer.psi.ArgResolver.resolveMapLiteral]（变量实参 = resolve +
  * initializer 递归 + 块内 put 回扫）与 classifyArgument 的 `PsiClassType.resolve()`——快趟内做
- * resolve 属红线边缘（性能分析第十一期 §5.2 #2）。收口后快趟只付两层 O(1) 前门（方法名互斥 +
- * [ArgResolver.looksLikeMapArgument] 文本浅判定），`isAnchor` 级完整判定留给**点击链**
+ * resolve 属红线边缘（性能分析第十一期 §5.2 #2）。收口后快趟只付两层前门（方法名互斥 +
+ * [ArgResolver.looksLikeMapArgument] 零 resolve 文本判定），`isAnchor` 级完整判定留给**点击链**
  * （[JpaGutterNavigationHandler] → `SqlPreviewService.previewMapParams` →
  * `MapParamsQueryLocator.locate`，原路径不动，预览池线程不受影响）。快趟 ② 层是「形似」判定，
  * 宁可漏判去点击链补判、不在快趟误付 resolve（计划 T6 保守方向）。
+ *
+ * **2026-12-14 真机验收回归修复**：② 层对变量实参只做名字词根门时，`String paramStr` 这类
+ * 名字巧合会被放行 → 快趟出图标、点击链 locate 拿不到 SQL → **死图标**。现补一级「声明类型
+ * 文本门」（零 resolve，见 [ArgResolver.looksLikeMapArgument] 形态 4 KDoc）。
  */
 class JpaGutterLineMarkerProvider : LineMarkerProvider {
 
@@ -134,13 +138,15 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
         // T-MSW：Map 参数后缀查询调用锚点（`userRepository.findAllByParams(params)` /
         // `deleteByParams(map)` / `updateByParams(map)` 等）。门控分两层，顺序即成本顺序：
         //  ① 名字级互斥（[isMapParamsAnchorName]，纯 O(1) 集合判定，零 resolve）；
-        //  ② [ArgResolver.looksLikeMapArgument]——实参「Map 形态」O(1) 文本浅判定
-        //     （T-PerfSweep36 券03：零 resolve、零变量追踪、零块内回扫，判据与 resolveMapLiteral
-        //     同源；非 Map 形态在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
+        //  ② [ArgResolver.looksLikeMapArgument]——实参「Map 形态」零 resolve 文本判定
+        //     （T-PerfSweep36 券03：零 resolve、零类型推断，判据与 resolveMapLiteral 同源；
+        //     变量实参 = 名字词根门 + 声明类型文本门，真机验收回归修复 2026-12-14；
+        //     非 Map 形态在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
         // 完整判定（resolveMapLiteral 变量追踪 + classifyArgument 的 PsiClassType.resolve）**不进快趟**
         // ——留给点击链：锚点出标记后点击经 [JpaGutterNavigationHandler] →
-        // `SqlPreviewService.previewMapParams` → [MapParamsQueryLocator.locate]（原路径不动），
-        // 快趟 ② 层只是「形似」判定，宁可放行多付一次点击链判定、不在快趟误付 resolve。
+        // `SqlPreviewService.previewMapParams` → [MapParamsQueryLocator.locate]（原路径不动）。
+        // 快趟 ② 层只是「形似」判定：判据拿不到证据时按保守方向**拒**（宁可漏判去点击链补判，
+        // 不在快趟误付 resolve，也不出点了没反应的死图标——计划 T6 保守方向）。
         if (call != null && call.methodExpression.referenceNameElement === element &&
             isMapParamsAnchorName(call.methodExpression.referenceName) &&
             ArgResolver.looksLikeMapArgument(call.argumentList.expressions.firstOrNull())
