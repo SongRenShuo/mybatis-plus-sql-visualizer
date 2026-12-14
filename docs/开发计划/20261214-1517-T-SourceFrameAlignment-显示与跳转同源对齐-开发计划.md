@@ -143,7 +143,9 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 
 ⇒ (a)/(c2-iv) 是 §四 换帧的两个有效目标；(c2) 是 §六 处置 2 的**唯一**目标。
 
+---
 
+## 四、方案 A（推荐）：入库期换帧
 
 ### 4.1 为什么不是渲染期
 
@@ -163,6 +165,25 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 | ④ | `log/agent/AgentSessionSupport.kt:579` | 一行接入（`project` 在该作用域内，同一行 `sqlLogManagerIfCreated(project)` 已在用） |
 
 **③ 必须清 F3 标记**：换帧后若留着 `sourceFrameFallback=true`，会变成第三种误导——「标着框架帧却指向业务帧」。
+
+#### 4.3.1 实施结果（2026-12-14，本车道落地，提交 `90e28df48`）
+
+四处全部照册落地，另加两处册子未列但必需的改动（共 6 处，全部 IDE 侧，agent 零改动、协议不升版）：
+
+| # | 文件:行 | 改动 |
+|---|---|---|
+| ① | `log/agent/AgentEvent.kt:35`、`:95`、`parseCandidateRows:117-140` | 新增 `candidateMethods`；`CandidateRow` 加 `method`（第 4 列，缺列 null）；解析恢复第 4 列 |
+| ② | `log/agent/AgentEventAdapter.kt:68`、`log/LogSqlModels.kt:140` | 透传到 `LogSqlEntry.candidateMethods`（展示性字段，不入 `dedupeKey`；不落历史载荷——换帧在入库期一次定死，读回的条目已无换帧需求） |
+| ③ | **新增** `log/SourceFrameAlignment.kt`（`align:65`、负缓存 `isPrimaryResolvable:94`、`candidateMethodKey:119`、`CACHE_MAX:38`） | 主位置可解析性负缓存（按 `sourceFile`，上限 512，`ProjectRootModificationTracker` 变化或切工程即整表作废）+ `runReadAction { EntryJumpResolver.resolveCandidateFrame(...) }`；命中则 `copy(sourceFile, sourceLine, sourceFrameFallback=false, mapperStatement=类名#方法名)` |
+| ④ | `log/agent/AgentSessionSupport.kt:584` | 入库点一行接入 |
+| ⑤ | `log/EntryJumpResolver.kt:40`、`:73` | **册外必需**：抽出 `resolveCandidateFrame`（带候选原始身份——换帧要写回协议形态的相对路径与 1-based 行号，`JumpTarget.Precise` 只有 `VirtualFile` + 0-based 行，反推要靠「相对哪个 source root」猜）；`resolveCandidates` 转发同一份顺序 |
+| ⑥ | `src/test/.../convention/BannedApiScanRuleTest.kt:1190` | **册外必需**：把 `EntryJumpResolver.resolveCandidateFrame(` 登记进 `jumpFamilyCallTokens`——不登记则新调用点落在 `edtReadContract` 扫描面之外，读权限约定对该入口静默失效 |
+
+三处与册子的偏差，均已定案：
+
+1. **`mapperStatement` 换帧后拿不到方法名时置 null（不是保留原值）**：`candidateClasses`/`candidateMethods` 都是 `mapNotNull` 派生的，候选行缺第 3/4 列会少项、下标错位；错位时取到的是别的帧的类名。故三列对齐才取值，否则置 null（`mapperStatementLabel` 对 null 不显示方法段）。旧 agent（三列）走的就是这一支：只换位置、不显示方法名。
+2. **缓存只存「主位置可解析性」，不存「换到哪一帧」**：候选列逐条来自各自那条事件的真实栈，同一 `sourceFile` 的不同事件候选不同；缓存结果帧正是 `StackLocator` P0-3「一次错=处处错」的缺陷形态。
+3. **`sourceFile == null` 原样返回**：无缓存键，且该形态只出现在 F3 之前的旧 agent 事件（新 agent 已由 F3 回退带出位置）。
 
 ### 4.4 负缓存的形状
 
@@ -191,6 +212,31 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 
 **推荐：3 + 2 组合** —— F1 能换就换（拿到业务位置，两链同源）；换不了就明示不可跳转（两链一致）。**不采用 1**：把已修好的「有来源」退回「没来源」是倒退。
 
+### 6.1 最终处置（2026-12-14，提交 `a5831485f`）
+
+**结论：3 + 2 组合，且 2 不是兜底而是 (c2) 的唯一解**（实测依据见 §3.4/§3.6：回退路径的候选恒为空——`buildFrame` 按 `x[0].equals(primary[0])` 去重，同一 `.java` 的外层/内层帧只留主位置；`raw` 又只收被用户前缀剔掉的帧，故 (c2) 一条业务候选都没有）。
+
+| 形态 | 走哪条 | 落点 |
+|---|---|---|
+| (a) 前缀未登记 + 框架在 JAR | **3 换帧** | 显示与跳转同指业务帧 |
+| (c2-iv) 宽前缀 + 业务类 JAR 来源（源码在工程里） | **3 换帧** | 同上 |
+| (c2) 前缀只覆盖框架 + 框架在 JAR | **2 明示不可跳转** | 显示 `⚠框架帧（JAR，无源码）`；跳转 `NotFound` 且**不带候选** |
+| (b)/(c1) | 零动作 | 两链本来就同源（框架帧） |
+| (c2-iii) 宽前缀 + 业务目录来源 | 零动作 | 主位置已是业务帧，两链同源（仅标记措辞不准，见 §3.6(3)） |
+
+载体与文案（本册自定，满足「旧历史条目无该字段时行为与修复前一致」）：
+
+- 字段：`LogSqlEntry.sourceFrameJarOnly: Boolean = false`（`LogSqlModels.kt:153-171`）。置位时机 = F3 回退帧 + 主位置解析不到 + 无可解析候选（`SourceFrameAlignment.kt:87`）。与 `sourceFrameFallback` 可同时为 true（一个陈述「位置来自前缀剔空回退」，一个陈述「该位置工程内无源码」），渲染期 jar-only 优先。
+- 文案：`SOURCE_FRAME_JAR_ONLY_MARK = "⚠框架帧（JAR，无源码）"`（`LogEntryRendering.kt:353`），**优先于** `SOURCE_PREFIX_FALLBACK_MARK`（`:371`）——同一句话不能既表示「点一下能到」又表示「点一下找不到」。(c1) 的前缀标记逐字不变。
+- 跳转：`EntryJumpResolver.resolve` 读到该标记即 `NotFound(sourceFile, emptyList())`（`:58`），**不做候选回退**：候选全是用户自己登记前缀剔掉的帧，指过去等于把「你让我别用的帧」再摆给用户看。
+- 落盘：pd 载荷键 `fj`（`SqlLogParamCodec.kt:79/133/193/277`）+ 读回恢复（`SqlLogFileReader.kt:372`）+ pd 行条件（`SqlLogAutoSaver.kt:519`）——不落盘则同一条 SQL 在日志页说不可跳转、在历史页仍说「已按前缀过滤」（F3 的 `fb` 键同款教训）。旧 payload 无此键 → false，旧文件不迁移。
+
+**反向探针读数（摘掉本笔处置）**：摘掉 `EntryJumpResolver` 的标记判定 + 渲染期 jar-only 分支 ⇒ `test形态c2_跳转读到标记就不做候选回退` 红（`NotFound(..., candidates=[(com/corp/engine/t7/…)])`，即候选又被摆出来了）+ `test形态c2_框架在JAR_置不可跳转标记并改标显示` 红（显示退回前缀标记）。其余 14 例仍绿——证明这两条断言确实钉在本笔改动上。
+
+### 6.2 为什么没采用处置 1
+
+`isSelectableBusinessFrame` 之外再排「JAR 且无源码」会让 (c2) 退回「来源段整段消失」——F3 修好的东西又弄丢，且用户失去「这条 SQL 来自框架线程池」这一唯一线索。实测 (c2) 的显示/跳转在 F3 之后是「给了位置 / 点一下找不到」，两链仍不同源但**方向相反地诚实**：本册把它收成「明说跳不过去」。
+
 ---
 
 ## 七、验收判据
@@ -200,6 +246,44 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 3. **反向探针**：摘掉 `SourceFrameAlignment` 的换帧 ⇒ (a)/(c2) 必须变红；摘掉 (c2) 的不可跳转处置 ⇒ (c2) 的跳转断言必须变红。
 4. **性能**：负缓存命中路径不得引入 EDT 读动作；`BannedApiSourceScanTest` 的 `edtReadContract` 必须过（新调用点文本上包在 `runReadAction` 里）。
 5. **不回归**：`SourceFrameFallbackMarkTest` 8 例、`FrameSkipPrefixesFieldVisibilityTest` 6 例、`GuardSelfTestCoverageMetaGuardTest` 8 例必须绿；CHANGELOG 单条 ≤120 字。
+
+### 7.1 验收回填（2026-12-14）
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| 1. 四形态 × 显示/跳转一致 | **成立** | (a)/(c2-iv)：换帧后两链同指业务帧（`SourceFrameAlignmentTest` 形态 a 两例）；(c2)：显示 `⚠框架帧（JAR，无源码）` + 跳转 `NotFound` 不带候选（c2 三例）；(b)/(c1)：零动作，两链同源（两例）；(c2-iii)：主位置已是业务帧，两链同源（§3.7 读数，仅标记措辞不准，见 §3.6(3)） |
+| 2. F3 不回退 | **成立** | `test形态c1_F3回退但主位置可解析_保留标记与框架帧`（`assertSame` + 前缀标记逐字）；`SourceFrameFallbackMarkTest` 8 例全绿 |
+| 3. 反向探针 | **两条都红** | 摘换帧 ⇒ 4 例红（形态 a 位置/显示跳转同源/旧 agent 位置/负缓存）；摘 (c2) 处置 ⇒ 2 例红（跳转候选 + 显示标记），读数见 §6.1 |
+| 4. 性能与读权限 | **成立** | 负缓存命中路径零解析（`test负缓存_…` 断言 memo 命中后结论沿用）；`BannedApiSourceScanTest` 15 例全绿（`edtReadContract` 令牌表已登记新入口，`SourceFrameAlignment` 文本内含 `runReadAction`） |
+| 5. 不回归 | **成立** | 定向批 12 类 112 例：`skipped=0 failures=0 errors=0`（明细见 §7.2）；CHANGELOG 两条 `python -I dev-support/check-changelog-entry-length.py` → 检查 100 条 / 超限 0 条 |
+
+### 7.2 定向批读数（XML 逐类，`build/test-results/test/TEST-*.xml` 真实生成）
+
+| 类 | 例数 | 失败 | 跳过 |
+|---|---|---|---|
+| `SourceFrameAlignmentTest`（新增） | 16 | 0 | 0 |
+| `SourceFrameFallbackMarkTest` | 8 | 0 | 0 |
+| `FrameSkipPrefixesFieldVisibilityTest` | 6 | 0 | 0 |
+| `EntryJumpResolverTest` | 6 | 0 | 0 |
+| `LogSqlEntryTest` | 4 | 0 | 0 |
+| `AgentEventAdapterTest` | 19 | 0 | 0 |
+| `LogMethodNameFragmentTest` | 10 | 0 | 0 |
+| `SourcePathResolverTest` | 4 | 0 | 0 |
+| `SqlLogPanelLiveJumpWithSourceTest` | 10 | 0 | 0 |
+| `HistorySqlLogPanelJumpToSourceTest` | 6 | 0 | 0 |
+| `GuardSelfTestCoverageMetaGuardTest` | 8 | 0 | 0 |
+| `BannedApiSourceScanTest` | 15 | 0 | 0 |
+| **合计** | **112** | **0** | **0** |
+
+### 7.3 没跑的项（逐条原因）
+
+1. **`testShards` / 打包门禁 / `verifyGate`**：未跑。任务边界明确「交 CI」；本车道只跑定向批（分片会占满机器数十分钟且与其它车道抢 Gradle）。
+2. **`runIde` 沙盒真机走查（真实 attach + 面板点跳转）**：未跑。形态由协议 JSON + 真平台 VFS 在测试里复现（`BasePlatformTestCase` + 真磁盘源码树），真机沙盒需要另起 IDE 窗口；面板层的跳转分支由既有 `SqlLogPanelLiveJumpWithSourceTest` / `HistorySqlLogPanelJumpToSourceTest` 覆盖。
+3. **agent 子项目全量测试**：未跑全量，只跑了本册探针 6 例（`SrcFrameShapeProbeTest`）与编译。原因：本册 **agent 零改动**（`git diff --stat` 证明），agent 侧全量回归对本次改动无鉴别力。
+4. **性能压测（65 / 1000 条每秒）**：未跑。负缓存路径的正确性由用例锁定，量级沿用计划册 §2.4 的既有实测读数（27.58 µs miss / 命中≈0）；真正压测需要真机 agent 灌流。
+5. **多模块工程（真 `createAdditionalModule`）**：未跑。`SourcePathResolver` 的模块枚举面未变（本册未改解析器），沿用 `SourcePathResolverTest` 既有三级策略读数。
+
+
 
 ---
 
