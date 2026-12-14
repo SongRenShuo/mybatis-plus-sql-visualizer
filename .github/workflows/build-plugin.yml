@@ -515,12 +515,23 @@ jobs:
         # （快桶腿不跑子项目，无需传）；-PtestShardExcludeClasses **要传**——testFast 与分片同源尊重
         # 该清单（O147RealAgentAcceptanceTest 属纯逻辑类，不传就会在没有本机 JDK8/agent 池的 runner 上红）。
         timeout-minutes: 30
-        # T-CiZipFsFlake（2026-11-05）：Gradle 配置期解析 243 的 database-plugin.jar 时偶发
-        # ClosedFileSystemException（约 4/25 片）。原地重跑无效——Gradle daemon 跨调用复用，
-        # 关闭状态留在 daemon 里，所以包装脚本会先 `--stop` 再重跑一次（详见脚本头注释）。
+        # T-CiZipFsFlake（2026-11-05）+ T-CiRetryClassify（2026-11-25）：Gradle 配置期解析 243 的
+        # database-plugin.jar 时偶发 ClosedFileSystemException（约 4/25 片）。原地重跑无效——daemon
+        # 跨调用复用，关闭状态留在 daemon 里。包装脚本按**本次尝试**的输出分流：竞态才停 daemon +
+        # 清项目侧 IPGP 缓存重跑（仍命中才退干净工作树）；测试红只重跑失败类一次（约 1 分钟）；
+        # 编译等其它失败立即红。旧版把多次尝试 append 进同一日志，首次竞态之后的任何失败都会被判成
+        # 竞态并升级到全量重跑（run 45562438538 的 test(4) 因此多烧 5m44，还掩盖了一次 flaky 红）。
+        # 详见脚本头注释与 `-SelfTest`。
+        id: testleg
         env:
           LEG: ${{ matrix.shard }}
+          # 备份目录在本文件里的唯一定义处：本步把它写进 results_backup 输出，诊断 / artifact 两步按名引用。
+          MPV_TEST_RESULTS_BACKUP: ${{ runner.temp }}/test-results-backup
         run: |
+          # 备份目录是本步的步级 env，只在这一步可见：原样写进步输出，诊断与 artifact 两步按名引用。
+          # 先写输出再调脚本——输出落在跑测试之前，测试红不会让它丢。
+          "results_backup=$env:MPV_TEST_RESULTS_BACKUP" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "备份目录（已写进步输出 results_backup）：$env:MPV_TEST_RESULTS_BACKUP"
           $common = @('-PgifRecord=false', '--console=plain')
           if ($env:LEG -eq 'fast') {
             $gradleArgs = (@(':testFast') + $common + @(
@@ -537,22 +548,54 @@ jobs:
           exit $LASTEXITCODE
 
       - name: 失败诊断输出（断言消息打到任务日志）
+        # T-GradleRetryScopedRerun（2026-12-06）：失败类重跑会先清空 build/test-results（重跑必须回到
+        # 冷态，否则分片计划吃掉首轮的本地样本、--tests 交集为空），所以首轮 XML 的**唯一**留存是
+        # 脚本备份出去的那份。两段都打，且先打备份——只看当前目录会把「重跑仍红」误读成「这一轮
+        # 只有这几条断言」。
+        # 备份目录取「测试腿」的步输出（2026-12-07 改）：本步读不到那一步的步级 env，原先兜底到
+        # GetTempPath()，与脚本缺省的 RUNNER_TEMP 同目录纯属巧合。输出为空时明说，不再自己推导。
         if: failure()
+        env:
+          MPV_TEST_RESULTS_BACKUP: ${{ steps.testleg.outputs.results_backup }}
         run: |
-          $files = Get-ChildItem -Path build/test-results, sub-projects/sql-visualizer-agent/build/test-results -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue
-          foreach ($f in $files) {
-            $content = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
-            $failMatches = [regex]::Matches($content, '<(?:failure|error) message="([^"]*)"', 'Singleline')
-            if ($failMatches.Count -gt 0) {
-              Write-Host "===== $($f.Name) ====="
-              foreach ($m in $failMatches) {
-                Write-Host ([System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value))
-                Write-Host '-----'
+          $agentResults = 'sub-projects/sql-visualizer-agent/build/test-results'
+          $passes = @()
+          if ($env:MPV_TEST_RESULTS_BACKUP) {
+            $backupRoot = Join-Path $env:MPV_TEST_RESULTS_BACKUP 'build/test-results'
+            if (Test-Path -LiteralPath $backupRoot) {
+              $passes += [pscustomobject]@{
+                Title = "首轮原始失败（脚本备份：$backupRoot）"
+                Files = @(Get-ChildItem -Path $backupRoot, $agentResults -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue)
+              }
+            }
+          } else {
+            Write-Host '===== 读数段：首轮原始失败 —— 「测试腿」没有给出备份目录（steps.testleg.outputs.results_backup 为空），跳过 ====='
+          }
+          $passes += [pscustomobject]@{
+            Title = '当前结果目录（重跑结果；未走失败类重跑时即首轮）'
+            Files = @(Get-ChildItem -Path build/test-results, $agentResults -Recurse -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue)
+          }
+          foreach ($pass in $passes) {
+            Write-Host "===== 读数段：$($pass.Title)（$($pass.Files.Count) 个结果文件）====="
+            foreach ($f in $pass.Files) {
+              $content = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
+              $failMatches = [regex]::Matches($content, '<(?:failure|error) message="([^"]*)"', 'Singleline')
+              if ($failMatches.Count -gt 0) {
+                Write-Host "===== $($f.Name) ====="
+                foreach ($m in $failMatches) {
+                  Write-Host ([System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value))
+                  Write-Host '-----'
+                }
               }
             }
           }
 
       - name: 失败时上传测试报告（诊断通道）
+        # T-GradleRetryScopedRerun（2026-12-06）：备份目录一并上传，否则走了失败类重跑之后
+        # build/test-results 里只剩重跑那几个类，artifact 读不出首轮到底红在哪。
+        # 路径取「测试腿」的步输出，与诊断步同源（2026-12-07 改）。**单独成行、不带尾斜杠**：输出为空时
+        # 这一整行就是空行，upload-artifact 的 globber 直接跳过；写成 `${{ … }}/` 的话空输出会让整行
+        # 只剩一个 `/`——不再是空行，会被当成一条真实的 glob 模式。
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -560,6 +603,7 @@ jobs:
           path: |
             build/reports/tests/
             build/test-results/
+            ${{ steps.testleg.outputs.results_backup }}
             sub-projects/sql-visualizer-agent/build/test-results/
           if-no-files-found: ignore
 
@@ -571,8 +615,21 @@ jobs:
   # marketplace / test 全在等 build，关键路径白付 2 分钟；独立腿与 build 同时起跑，实测本腿
   # 约 2 分钟，整轮墙钟不增（runner 并发成本以外）。
   # 口径与夜间腿一致（同样剔除需本机 MySQL 的 AttachPoolWarmGateTest），读数可逐字对比。
+  # T-SyncK2JMaster180（2026-11-20）：agent 子项目测试独立并行腿。
+  # 背景：`agentFatJar` 把 agent 打进插件 zip，但此前 gate 只编不测——全仓唯一读数在
+  # nightly-full.yml（`:testExternal :sql-visualizer-agent:test`），而那条腿既可能因「当日无代码
+  # 提交」整条 skip，也不阻断发版。180 轮实测该腿 1 红 3 skip 全靠人工本地补跑才发现
+  # （磐维 V1/V2 夹具 jar 曾缺整棵 database-lab/vendor 子树）。
+  # 为什么独立 job 而不是串进 build：串行会把 build 的 3.3 分钟拉到 5 分钟，而下游 verify /
+  # marketplace / test 全在等 build，关键路径白付 2 分钟；独立腿与 build 同时起跑，实测本腿
+  # 约 2 分钟，整轮墙钟不增（代价只是多一个 runner）。
+  # 口径与夜间腿一致（同样剔除需本机 MySQL 的 AttachPoolWarmGateTest），读数可逐字对比。
+  # 契约由 convention/CiWorkflowCoverageGuardTest 钉住（腿被删/被塞回 build/口径漂移都会红）。
+  # T-CiAgentTestWiring（2026-12-05）：条件加 `tests` 模式——该模式自述「只跑全量分片测试」，但本 job
+  # 原先只在 gate/release 跑，于是 tests 模式下 agent 测试静默缺席（与 push-test 同型的缺口）。
+  # publish 不加：它只复用既有产物，不重测。
   agenttest:
-    if: ${{ !cancelled() && (inputs.mode == 'gate' || inputs.mode == 'release') }}
+    if: ${{ !cancelled() && (inputs.mode == 'gate' || inputs.mode == 'release' || inputs.mode == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -940,16 +997,101 @@ jobs:
           }
 
           # ---- 5. 回读校验：正文必须带本版首条与末条变更（切片没切偏、没被覆盖成旧正文）----
+          # 自证：needle 取自剥标签后的纯文本，回读正文必须按同一口径剥标签才可比；同时确认旧版正文仍不命中。
+          $sample = 'MyBatis 的 <code>selectKey</code> 不再让整条 SQL 预览变空, 合法位置先摘除再建树'
+          $sampleNeedle = (($sample -replace '<[^>]+>', '').Trim()).Substring(0, 24)
+          $sampleHit = ((('<li>' + $sample + '</li>') -replace '<[^>]+>', '').Contains($sampleNeedle))
+          $sampleOld = ((('<li>上一版的老条目, 与本次修复无关的旧版说明文字</li>') -replace '<[^>]+>', '').Contains($sampleNeedle))
+          if (-not $sampleHit -or $sampleOld) { throw '回读校验自证失败：含 inline 标签的本版条目应命中、旧版正文应不命中' }
+
           $plain = @($bullets | ForEach-Object { (($_.Groups[1].Value -replace '<[^>]+>', '').Trim()) })
           foreach ($n in @($plain[0], $plain[-1])) {
             $needle = if ($n.Length -gt 24) { $n.Substring(0, 24) } else { $n }
             $body = (gh release view $tag --json body --jq '.body') -join "`n"
             if ($LASTEXITCODE -ne 0) { throw 'gh release view 回读失败' }
-            if (-not $body.Contains($needle)) {
+            # 正文里的 <code>/<b> 等 inline 标签会把 needle 切断，按生成 $plain 的同一口径剥标签再比对
+            $bodyPlain = $body -replace '<[^>]+>', ''
+            if (-not $bodyPlain.Contains($needle)) {
               throw "回读校验失败：Release 正文缺少本版变更条目「$needle…」"
             }
           }
           Write-Host "回读校验通过：本版首末条变更均在正文中"
 
           "GitHub Release ``$tag``：分支 $env:RELEASE_BRANCH @ $headSha，正文＝本版 change notes（$($bullets.Count) 条）+ 历史折叠（$historyVersions 版 / $historyBullets 条）+ 元信息与反馈，完整说明 $notesUrl" |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+  registry:
+    # 与 publish 并行：两者只共享 gate 这一个前置，谁先跑完都不影响对方，发行总时长不变。
+    # 为什么不挂在 publish 末尾：publish 要传 8MB 附件 + 回读正文，已经是最慢的一段；
+    # Registry 同步还要下载 ~8MB 的 publisher 二进制再发一次网络请求，串上去会白加一到两分钟。
+    needs: [gate]
+    if: ${{ !cancelled() && (inputs.mode == 'publish' || (inputs.mode == 'release' && needs.gate.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # id-token: write 只给本 job——MCP Registry 用 GitHub OIDC 认发布者身份，无需在仓库存任何 secret。
+    # 不放在全局，避免 build/verify/test 那些 job 也多拿一个可签发 OIDC 令牌的能力。
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 同步到 MCP Registry
+        # 为什么要这一步：mcprush 这类目录**不自己存版本号**，跟随 MCP Registry 记录。
+        # 2026-11-27 查出 11-25/11-26 四次发行漏同步，页面一直停在 2026.11.24-beta.1。
+        # 失败不阻断发行：GitHub Release 与插件包此时已经发出，漏同步只是「目录显示旧版」，补一次即可。
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $version = ((Get-Content 'gradle.properties' | Where-Object { $_ -match '^version=' } | Select-Object -First 1) -replace '^version=', '').Trim()
+          if (-not $version) { throw '未能从 gradle.properties 解析出 version=' }
+
+          $manifest = 'dev-support/mcp-registry/server.json'
+          if (-not (Test-Path -LiteralPath $manifest)) { throw "Registry 清单不存在：$manifest" }
+
+          # 版本号以 gradle.properties 为准，写进清单再发布。清单里的 version 只是上一次的残留值，
+          # 不靠人工记得改——本次连漏四版就是因为靠人记。
+          $json = Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json
+          $json.version = $version
+          $rendered = $json | ConvertTo-Json -Depth 8
+          Set-Content -LiteralPath $manifest -Value $rendered -Encoding utf8NoBOM
+          Write-Host "Registry 清单版本改写为 $version"
+
+          # publisher 二进制走 GitHub Release 取，不用 npm 上同名包（那个是第三方浏览器自动化工具，不是官方的）
+          $pubDir = Join-Path $env:RUNNER_TEMP 'mcp-publisher'
+          New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
+          $tarball = Join-Path $pubDir 'mcp-publisher.tar.gz'
+          $url = 'https://github.com/modelcontextprotocol/registry/releases/download/v1.8.16/mcp-publisher_linux_amd64.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing
+          tar -xzf $tarball -C $pubDir
+          $exe = Join-Path $pubDir 'mcp-publisher'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "解压后没有 mcp-publisher：$pubDir" }
+          chmod +x $exe
+          & $exe --version
+
+          # OIDC 登录：GitHub Actions 专用，凭 id-token: write 换 Registry JWT。
+          # publish 默认读 ./server.json，所以在清单目录下执行。
+          Push-Location (Split-Path -Parent $manifest)
+          try {
+            & $exe login github-oidc
+            if ($LASTEXITCODE -ne 0) { throw 'login github-oidc 失败（检查本 job 的 id-token: write 权限）' }
+            & $exe publish
+            if ($LASTEXITCODE -ne 0) { throw 'publish 失败' }
+          } finally {
+            Pop-Location
+          }
+
+          # 回读校验：Registry 必须收录本版
+          Start-Sleep -Seconds 3
+          $resp = Invoke-RestMethod -Uri 'https://registry.modelcontextprotocol.io/v0/servers?search=mybatis-plus-sql-visualizer' -UseBasicParsing
+          $hit = @($resp.servers) | Where-Object {
+            $_.server.version -eq $version -and $_.server.name -eq 'io.github.SongRenShuo/mybatis-plus-sql-visualizer'
+          } | Select-Object -First 1
+          if (-not $hit) { throw "Registry 回读没找到 $version，发布可能未生效" }
+          Write-Host "Registry 已收录 $version"
+
+          "MCP Registry：已同步 $version（login github-oidc，无 secret），回读命中。" |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

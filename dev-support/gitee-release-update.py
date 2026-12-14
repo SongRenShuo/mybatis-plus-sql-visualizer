@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""同 tag 重发但**保留发行版创建时间**：PATCH 更新正文 + 删旧附件后上传新附件。
+"""Re-publish on the same tag while **keeping the release creation time**: PATCH the body, delete the
+old asset, then upload the new one.
 
-与 `gitee-release.py --replace` 的区别：后者 DELETE 整版再重建，创建时间会被刷新；
-本脚本原地更新，`created_at` 保持不变（Gitee 无 created_at 入参，PATCH 后自动保留原值）。
+Difference from `gitee-release.py --replace`: that one DELETEs the whole release and rebuilds it, which
+refreshes the creation time; this script updates in place so `created_at` stays put (Gitee takes no
+created_at parameter, and a PATCH keeps the original value automatically).
 
-用法：
-  python dev-support/gitee-release-update.py --version 2026.10.23 --notes docs/发行说明/xxx.md
+Usage:
+  python dev-support/gitee-release-update.py --version 2026.10.23 --notes docs/release-notes/<version>.md
   python dev-support/gitee-release-update.py --version 2026.10.23 --verify-only
 
-前置：远端标签已 push、`build/distributions/mybatis-plus-sql-visualizer-{version}.zip` 已构建。
+NOTE: the real release-notes directory and file suffixes are Chinese words; the path above is an ASCII
+placeholder so this script stays pure ASCII (LESSONS L47).
+
+Prerequisites: the remote tag is pushed and
+`build/distributions/mybatis-plus-sql-visualizer-{version}.zip` is built.
 """
 import argparse
 import hashlib
@@ -21,6 +27,9 @@ import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+# Target repository name: one module-level constant. Never trust the `repo` field of a credential
+# file (it is often copied from another repo, which is exactly how L47 shipped A's commits to B).
+REPO_NAME = "mybatis-plus-sql-visualizer"
 
 
 def load_config():
@@ -32,9 +41,9 @@ def load_config():
             return (
                 cfg["gitee_personal_access_token"],
                 cfg.get("owner", "songrenshuo"),
-                cfg.get("repo", "mybatis-plus-sql-visualizer"),
+                REPO_NAME,
             )
-    raise SystemExit("找不到 .local/gitee-token.json")
+    raise SystemExit("cannot find .local/gitee-token.json")
 
 
 def api(owner, repo):
@@ -52,11 +61,11 @@ def find_release(token, owner, repo, version):
 
 
 def patch_release(token, owner, repo, rid, version, name, body_md, prerelease):
-    """PATCH 更新发行版。Gitee 无 created_at 入参，创建时间自动保持原值。
+    """PATCH the release. Gitee takes no created_at parameter, so the creation time keeps its value.
 
-    坑位（20261025 实测）：Gitee 的 PATCH 要求 **tag_name 与 name 同时在场**，
-    只传 body 报 400 `{"messages":["tag_name is missing","name is missing"]}`
-    —— 与 GitHub 的「部分更新」语义不同，必须把全量字段带上。
+    Pitfall (measured 20261025): Gitee's PATCH requires **tag_name and name to be present together**;
+    sending only body returns 400 `{"messages":["tag_name is missing","name is missing"]}` - unlike
+    GitHub's partial-update semantics, the full set of fields must be sent.
     """
     url = f"{api(owner, repo)}/releases/{rid}"
     data = urllib.parse.urlencode({
@@ -106,12 +115,12 @@ def main():
 
     token, owner, repo = load_config()
     ver = args.version
-    zip_name = f"mybatis-plus-sql-visualizer-{ver}.zip"
+    zip_name = f"{REPO_NAME}-{ver}.zip"
     zip_path = os.path.join(REPO_ROOT, "build", "distributions", zip_name)
 
     rel = find_release(token, owner, repo, ver)
     if rel is None:
-        print(f"ERROR: tag {ver} 无发行版", file=sys.stderr)
+        print(f"ERROR: tag {ver} has no release", file=sys.stderr)
         sys.exit(1)
     rid = rel["id"]
     created_before = rel.get("created_at")
@@ -119,7 +128,7 @@ def main():
 
     if args.verify_only:
         if not os.path.exists(zip_path):
-            print(f"ERROR: 本地 zip 不存在: {zip_path}", file=sys.stderr)
+            print(f"ERROR: local zip missing: {zip_path}", file=sys.stderr)
             sys.exit(1)
         rel2 = find_release(token, owner, repo, ver)
         expected = f"https://gitee.com/{owner}/{repo}/releases/download/{ver}/{zip_name}"
@@ -132,33 +141,35 @@ def main():
         if local != remote:
             print(f"ERROR: sha256 mismatch local={local[:16]} remote={remote[:16]}", file=sys.stderr)
             sys.exit(1)
-        print(f"  artifact sha256 OK ({remote[:16]}…, {len(data)} bytes)")
-        print(f"  created_at={rel2.get('created_at')} (应保持 {created_before})")
+        print(f"  artifact sha256 OK ({remote[:16]}..., {len(data)} bytes)")
+        print(f"  created_at={rel2.get('created_at')} (should stay {created_before})")
         return
 
     if not args.notes:
-        print("ERROR: --notes 必填", file=sys.stderr)
+        print("ERROR: --notes is required", file=sys.stderr)
         sys.exit(1)
     notes_path = args.notes if os.path.isabs(args.notes) else os.path.join(REPO_ROOT, args.notes)
     with open(notes_path, encoding="utf-8") as f:
         body_md = f.read()
 
-    print("[1/3] PATCH 更新发行版正文（创建时间保持不变）...")
+    print("[1/3] PATCH the release body (creation time stays unchanged) ...")
     patch_release(token, owner, repo, rid, ver, rel.get("name"), body_md,
                   bool(rel.get("prerelease")))
-    print("[2/3] 删旧附件 + 上传新附件 ...")
-    # 坑位（20261025 实测）：发行版详情里的 `assets` 只有 name/browser_download_url，
-    # **没有 id**；删除必须用 `GET /releases/{id}/attach_files` 拿 id，否则 KeyError。
-    # 另：同名附件允许并存（不自动覆盖），下载会命中先传的那个 —— 必须先删旧的再传新的，
-    # 否则线上会一直发旧包（sha256 对不上）。
+    print("[2/3] delete the old asset + upload the new one ...")
+    # Pitfall (measured 20261025): `assets` in the release detail only carries name /
+    # browser_download_url and **no id**; deleting therefore needs
+    # `GET /releases/{id}/attach_files` to obtain the id, otherwise KeyError.
+    # Also: same-named assets are allowed to coexist (no automatic overwrite) and a download hits the
+    # one uploaded first - so the old one must be deleted before uploading, or the published package
+    # stays the old one (sha256 never matches).
     assets = json.load(urllib.request.urlopen(
         f"{api(owner, repo)}/releases/{rid}/attach_files?access_token={token}", timeout=60))
     for a in assets:
         if a.get("name") == zip_name:
             st = delete_asset(token, owner, repo, rid, a["id"])
-            print(f"  旧附件 id={a['id']} ({a.get('size')} 字节) 已删除 (HTTP {st})")
+            print(f"  old asset id={a['id']} ({a.get('size')} bytes) deleted (HTTP {st})")
     upload_zip(token, owner, repo, rid, zip_path)
-    print("[3/3] 回读校验 ...")
+    print("[3/3] read back and verify ...")
     rel2 = find_release(token, owner, repo, ver)
     expected = f"https://gitee.com/{owner}/{repo}/releases/download/{ver}/{zip_name}"
     urls = {a["browser_download_url"] for a in rel2.get("assets", [])}
@@ -168,10 +179,10 @@ def main():
     remote = hashlib.sha256(data).hexdigest()
     assert local == remote, f"sha256 mismatch local={local[:16]} remote={remote[:16]}"
     created_after = rel2.get("created_at")
-    print(f"  sha256 OK ({remote[:16]}…, {len(data)} bytes)")
+    print(f"  sha256 OK ({remote[:16]}..., {len(data)} bytes)")
     print(f"  created_at: {created_before} -> {created_after}")
     if created_after != created_before:
-        print("  WARN: 创建时间发生变化", file=sys.stderr)
+        print("  WARN: the creation time changed", file=sys.stderr)
     print(f"  Release URL: https://gitee.com/{owner}/{repo}/releases/{rid}")
 
 

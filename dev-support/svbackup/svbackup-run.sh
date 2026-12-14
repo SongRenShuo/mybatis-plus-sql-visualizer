@@ -7,18 +7,24 @@
 # 仓库口令走 /etc/svbackup/pass（600，--password-file），AK/SK 走 /etc/svbackup/credentials。
 # 口令不落脚本、不落 shell 历史；口令丢失时 restic 会报 wrong password or no key found，
 # 此时本脚本 rc=1 并告警，不会静默假绿。
+# 采集器的退出码就是它那一轮的异常项数（0 = 正常）：大于 0 发 warn 告警，流程继续。两个脚本要一起部署。
+# 本地自测：bash dev-support/svbackup/test-svbackup.sh
 
 set -uo pipefail
 
-CRED=/etc/svbackup/credentials
-PASSFILE=/etc/svbackup/pass
-NOTIFY=/usr/local/bin/svbackup-notify.sh
-COLLECT=/usr/local/bin/svbackup-collect.sh
-R=/root/.local/bin/restic
+# 路径可用环境变量覆盖（默认就是服务器上的位置），自测脚本靠它换成假命令与临时目录
+CONF="${SVBACKUP_CONF:-/etc/svbackup}"
+BIN="${SVBACKUP_BIN:-/usr/local/bin}"
+BASE="${SVBACKUP_BASE:-/var/backups/svbackup}"
+CRED="$CONF/credentials"
+PASSFILE="$CONF/pass"
+NOTIFY="$BIN/svbackup-notify.sh"
+COLLECT="$BIN/svbackup-collect.sh"
+R="${SVBACKUP_RESTIC:-/root/.local/bin/restic}"
 O="-o s3.region=cn-east-1"
 LIMIT=$((9*1024*1024*1024))          # 9GB 容量闸门（七牛免费额度 0-10GB）
 KEEP=7
-LOGDIR=/var/backups/svbackup/logs
+LOGDIR="$BASE/logs"
 RUNLOG="$LOGDIR/run-$(date -u +%Y%m%d-%H%M%S).log"
 mkdir -p "$LOGDIR"
 
@@ -29,16 +35,22 @@ fail() { log "FAIL $*"; [ -x "$NOTIFY" ] && "$NOTIFY" high "备份失败" "$*" >
 [ -r "$PASSFILE" ] || fail "缺 $PASSFILE（restic 仓库口令，重装后需从离线副本恢复）"
 [ -x "$R" ] || fail "缺 $R"
 set -a; . "$CRED"; set +a
-export HOME=/root XDG_CACHE_HOME=/root/.cache
+export HOME="${SVBACKUP_HOME:-/root}"
+export XDG_CACHE_HOME="$HOME/.cache"
 
 # ── 1/4 采集 ────────────────────────────────────────────────────────────────
 log "1/4 采集"
-"$COLLECT" >>"$RUNLOG" 2>&1 || log "采集器返回非 0，继续（单库失败不阻断）"
+"$COLLECT" >>"$RUNLOG" 2>&1
+COLLECT_RC=$?
 DATE="$(date -u +%F)"
-SRC="/var/backups/svbackup/dumps/$DATE"
+SRC="$BASE/dumps/$DATE"
 [ -d "$SRC" ] || fail "采集产物不存在：$SRC"
-grep -q 'FAIL ' "$LOGDIR/collect-$DATE.log" 2>/dev/null && \
-  [ -x "$NOTIFY" ] && "$NOTIFY" warn "备份采集有失败项" "见 collect-$DATE.log" >/dev/null 2>&1 || true
+# 采集器退出码 = 本轮异常项数（0 = 正常）。单库失败不阻断上传，但要告警。
+# 别改回「grep 日志里有没有 FAIL」：旧采集器收尾的汇总行固定带「FAIL 条目 N」字样，那样失败数为 0 也天天报，
+# 而找不到导出工具、未知族被跳过这类真漏备反倒匹配不上。
+if [ "$COLLECT_RC" -gt 0 ] && [ -x "$NOTIFY" ]; then
+  "$NOTIFY" warn "备份采集有异常" "采集器报 ${COLLECT_RC} 项异常，见 collect-$DATE.log" >/dev/null 2>&1 || true
+fi
 
 # ── 2/4 上传 ────────────────────────────────────────────────────────────────
 log "2/4 上传 $SRC"
@@ -56,6 +68,7 @@ log "3/4 forget --keep-last $KEEP --prune"
 # ── 4/4 容量闸门 ────────────────────────────────────────────────────────────
 # stats 输出形如 "     Total Size: 12.343 KiB"；$3 是数值、$4 是单位。
 # 旧版把整行当 $3 再 tr，会因前导空格让 case 匹配不上「KiB」，实测踩过。
+log "4/4 容量闸门"
 read -r num unit <<<"$($R $O --password-file "$PASSFILE" stats --mode raw-data 2>/dev/null \
   | awk '/Total Size:/{print $3, $4}')"
 bytes="${num} ${unit}"

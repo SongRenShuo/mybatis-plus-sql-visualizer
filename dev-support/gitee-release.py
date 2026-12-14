@@ -1,41 +1,51 @@
 #!/usr/bin/env python3
 """
-Gitee 自动发行脚本（可复用）
+Gitee release automation (reusable).
 
-用法:
-  # 新建发行版（首次发布）
-  python dev-support/gitee-release.py --version 2026.10.6 --notes docs/发行说明/xxx-发行说明.md
-  # 内测通道
-  python dev-support/gitee-release.py --version 2026.10.6-beta.1 --notes docs/发行说明/xxx.md --prerelease
-  # 重发（同 tag 已有发行版时先删后重建；源码树变了要换附件走这条）
-  python dev-support/gitee-release.py --version 2026.10.9 --notes docs/发行说明/xxx.md --replace
-  # 只回读校验现有发行版（含附件 sha256 与本地 zip 逐字节比对）
+Usage:
+  # Create a release (first publication)
+  python dev-support/gitee-release.py --version 2026.10.6 --notes docs/release-notes/<version>-notes.md
+  # Beta channel
+  python dev-support/gitee-release.py --version 2026.10.6-beta.1 --notes docs/release-notes/<version>.md --prerelease
+  # Re-publish (an existing release on the same tag is deleted and rebuilt; use this when the source
+  # tree changed and the asset has to be replaced)
+  python dev-support/gitee-release.py --version 2026.10.9 --notes docs/release-notes/<version>.md --replace
+  # Read back and verify the existing release only (asset sha256 compared against the local zip)
   python dev-support/gitee-release.py --version 2026.10.9 --verify-only
-  # 只删发行版（不动 tag）
+  # Delete the release only (the tag is untouched)
   python dev-support/gitee-release.py --version 2026.10.9 --delete-only
-  # 从 GitHub Release 取附件同步到 Gitee（发布流水线在 GitHub 侧跑完后用这条：不重新打包，
-  # 附件就是门禁验过的那一份；默认要在终端里输入 yes 确认，非交互环境须显式 --yes）
-  python dev-support/gitee-release.py --version 2026.10.9 --notes docs/发行说明/xxx.md --from-github
+  # Take the asset from the GitHub Release and sync it to Gitee (used after the pipeline ran on the
+  # GitHub side: nothing is rebuilt, the asset is the one the gates verified; a "yes" confirmation is
+  # required on a terminal, non-interactive runs must pass --yes explicitly)
+  python dev-support/gitee-release.py --version 2026.10.9 --notes docs/release-notes/<version>.md --from-github
 
-功能（对应《Gitee自动发行工作流-说明文档.md》第三节）:
-  1. 建发行版（POST /releases，body 参数名坑位已在实现内规避）
-  2. 上传 zip 附件（POST /releases/{id}/attach_files，multipart 字段 file + access_token）
-  3. 回读校验（GET /releases/{id}，断言附件 browser_download_url 与预期 downloadUrl 逐字一致）
-  4. 附件 sha256 比对（下载线上附件与 build/distributions 的同名 zip 对哈希——证明线上下发的
-     就是本地这一份；--verify-only 下不一致即失败，建版流程下只告警，见 verify_artifact）
-  5. --replace / --delete-only / --verify-only 三个重发与核查模式（按 tag 查发行版走
-     GET /releases/tags/{tag}，实测受支持）
-  6. --from-github：把 GitHub Release 的同名附件同步成 Gitee 发行版（本地不重新打包）。
-     沿用 GitHub 侧的预发布标记；建版前打印摘要并要求人工确认，除非显式 --yes。
-     不动 update/update.json——内测通道数据源仍由 writeUpdateManifest 本地维护。
+NOTE: the real release-notes directory and its file suffixes are Chinese words; the paths above are
+ASCII placeholders so this script stays pure ASCII (LESSONS L47).
 
-依赖:
-  - .local/gitee-token.json（字段: gitee_personal_access_token / owner / repo；已 gitignore。
-    2026-10-10 起由仓库根迁入 .local/，本脚本保留根目录旧路径作回退）
-  - .local/github-token.json（--from-github 需要：github_personal_access_token / owner / repo）
-  - build/distributions/mybatis-plus-sql-visualizer-{version}.zip 已构建（buildPlugin）
-    或由 --from-github 从 GitHub Release 下载
-  - 远端标签 {version} 已 push 到 Gitee（否则建发行版 400；--from-github 会先检查并给出指引）
+What it does (section 3 of the Gitee release workflow document):
+  1. Create the release (POST /releases; the body parameter name pitfall is handled below)
+  2. Upload the zip asset (POST /releases/{id}/attach_files, multipart fields file + access_token)
+  3. Read back and verify (GET /releases/{id}; assert the asset browser_download_url matches the
+     expected downloadUrl character for character)
+  4. Compare the asset sha256 (download the published asset and hash it against the same-named zip in
+     build/distributions - proof that what ships online is this local file; a mismatch is a hard
+     failure under --verify-only and only a warning in the create flow, see verify_artifact)
+  5. Three re-publish and audit modes: --replace / --delete-only / --verify-only (looking a release up
+     by tag goes through GET /releases/tags/{tag}, verified to be supported)
+  6. --from-github: sync the same-named asset of the GitHub Release into a Gitee release (no local
+     rebuild). The prerelease flag from the GitHub side is reused; a summary is printed before the
+     release is created and human confirmation is required unless --yes is given.
+     update/update.json is never touched - the beta channel data source stays owned by
+     writeUpdateManifest, which maintains it locally.
+
+Dependencies:
+  - .local/gitee-token.json (fields: gitee_personal_access_token / owner / repo; gitignored.
+    Moved from the repo root into .local/ on 2026-10-10; the old root path is kept as a fallback)
+  - .local/github-token.json (needed by --from-github: github_personal_access_token / owner / repo)
+  - build/distributions/mybatis-plus-sql-visualizer-{version}.zip already built (buildPlugin)
+    or downloaded from the GitHub Release by --from-github
+  - the remote tag {version} already pushed to Gitee (otherwise creating the release returns 400;
+    --from-github checks this first and prints the fix)
 """
 import argparse
 import hashlib
@@ -50,11 +60,14 @@ import urllib.parse
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+# Target repository name: one module-level constant. Never trust the `repo` field of a credential
+# file (it is often copied from another repo, which is exactly how L47 shipped A's commits to B).
+REPO_NAME = "mybatis-plus-sql-visualizer"
 
 
 def load_config():
-    # 2026-10-10 迁移：令牌优先读 .local/gitee-token.json，回退仓库根旧路径（已迁移的
-    # 机器与未迁移的机器都能跑）。
+    # 2026-10-10 migration: the token is read from .local/gitee-token.json first, falling back to the
+    # old repo-root path (so both migrated and not-yet-migrated machines work).
     candidates = [
         os.path.join(REPO_ROOT, ".local", "gitee-token.json"),
         os.path.join(REPO_ROOT, "gitee-token.json"),
@@ -62,21 +75,22 @@ def load_config():
     token_path = next((p for p in candidates if os.path.exists(p)), None)
     if token_path is None:
         raise SystemExit(
-            "找不到令牌文件。请创建以下任一路径：\n  - "
+            "token file not found; create one of these paths:\n  - "
             + "\n  - ".join(candidates)
-            + "\n内容示例：{\"gitee_personal_access_token\": \"...\", \"owner\": \"...\", \"repo\": \"...\"}"
+            + "\ncontent example: {\"gitee_personal_access_token\": \"...\", \"owner\": \"...\", \"repo\": \"...\"}"
         )
     with open(token_path, encoding="utf-8") as f:
         cfg = json.load(f)
     return (
         cfg["gitee_personal_access_token"],
         cfg.get("owner", "songrenshuo"),
-        cfg.get("repo", "mybatis-plus-sql-visualizer"),
+        REPO_NAME,
     )
 
 
 def create_release(token, owner, repo, version, name, body_md, prerelease=False):
-    """建发行版。坑位：参数名是 body 不是 description（Gitee 与 GitHub API 不兼容）。"""
+    """Create the release. Pitfall: the parameter is named body, not description (the Gitee and
+    GitHub APIs are not compatible here)."""
     url = f"https://gitee.com/api/v5/repos/{owner}/{repo}/releases"
     data = urllib.parse.urlencode({
         "access_token": token,
@@ -93,8 +107,8 @@ def create_release(token, owner, repo, version, name, body_md, prerelease=False)
 
 
 def upload_zip(token, owner, repo, release_id, zip_path):
-    """上传附件。坑位：端点只有 attach_files（upload_files / assets 均 404）；
-    附件 filename 直接决定下载 URL 尾段。"""
+    """Upload the asset. Pitfalls: the only endpoint is attach_files (upload_files / assets both
+    return 404); the attachment filename directly decides the tail of the download URL."""
     zip_name = os.path.basename(zip_path)
     boundary = "----UploadBoundary"
     with open(zip_path, "rb") as f:
@@ -116,7 +130,8 @@ def upload_zip(token, owner, repo, release_id, zip_path):
 
 
 def verify_release(token, owner, repo, release_id, version, zip_name, prerelease):
-    """回读校验：prerelease 标记、附件在场、downloadUrl 与预期逐字一致。"""
+    """Read back and verify: prerelease flag, asset present, downloadUrl matches character for
+    character."""
     url = f"https://gitee.com/api/v5/repos/{owner}/{repo}/releases/{release_id}?access_token={token}"
     resp = json.load(urllib.request.urlopen(url, timeout=60))
     assert resp.get("prerelease") == prerelease, \
@@ -133,7 +148,8 @@ def _api(owner, repo):
 
 
 def find_release_by_tag(token, owner, repo, version):
-    """按标签查发行版；不存在返回 None（`/releases/tags/{tag}` 实测受支持，省去翻页）。"""
+    """Look the release up by tag; returns None when absent (`/releases/tags/{tag}` is verified to
+    be supported, which saves paging through the list)."""
     url = f"{_api(owner, repo)}/releases/tags/{version}?access_token={token}"
     try:
         return json.load(urllib.request.urlopen(url, timeout=60))
@@ -144,7 +160,8 @@ def find_release_by_tag(token, owner, repo, version):
 
 
 def delete_release(token, owner, repo, release_id):
-    """删发行版（不动远端标签）。Gitee 无编辑接口，换附件只能删了重建。"""
+    """Delete the release (the remote tag is untouched). Gitee has no asset-edit endpoint, so
+    replacing an attachment means delete and rebuild."""
     url = f"{_api(owner, repo)}/releases/{release_id}?access_token={token}"
     req = urllib.request.Request(url, method="DELETE")
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -159,22 +176,25 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-# 附件下载参数：块大小 1MB（块级 flush 才能续传）、总轮次上限、连续「零进展」轮次上限
+# Asset download parameters: chunk size 1MB (only a per-chunk flush makes resume work), an overall
+# round cap, and a cap on consecutive rounds that made no progress at all.
 ASSET_CHUNK = 1 << 20
 ASSET_MAX_ROUNDS = 24
 ASSET_MAX_STALLED = 3
 
 
 def _download_asset_resumable(asset_url, token, partial_path, expected_size):
-    """可续传下载 GitHub Release 附件，返回落盘字节数。
+    """Download a GitHub Release asset resumably; returns the number of bytes on disk.
 
-    为什么不再一次 `urlopen(...).read()`（2026-11-12 实测）：单次 read 没有续传语义，
-    8MB 附件在这类链路上经常一到 1~2MB 就被掐（`http.client.IncompleteRead`），
-    此时「重试」只是把同一个失败从头再演一遍——本轮连试 3 次分别停在 0.83MB / 1.78MB /
-    1.97MB。改成 `Range` 从本地已落字节续拉、块级 flush 后，同一份文件靠多轮累积拉完。
+    Why not a single `urlopen(...).read()` any more (measured 2026-11-12): one read has no resume
+    semantics, and an 8MB asset on this kind of link is regularly cut at 1~2MB
+    (`http.client.IncompleteRead`); "retrying" then just replays the same failure from the start -
+    three consecutive attempts stopped at 0.83MB / 1.78MB / 1.97MB. With `Range` resuming from the
+    bytes already on disk plus a per-chunk flush, the same file accumulates across rounds.
 
-    判据三档：实际字节数 == GitHub 报的 size；连续 [ASSET_MAX_STALLED] 轮一个字节都没多
-    ⇒ 判定链路不可用并给出替代通道；总轮次 [ASSET_MAX_ROUNDS] 兜底防死循环。
+    Three criteria: the byte count equals the size GitHub reports; [ASSET_MAX_STALLED] consecutive
+    rounds that add nothing means the link is unusable and an alternative channel is printed; the
+    overall [ASSET_MAX_ROUNDS] cap prevents an endless loop.
     """
     have = os.path.getsize(partial_path) if os.path.exists(partial_path) else 0
     rounds = 0
@@ -184,8 +204,10 @@ def _download_asset_resumable(asset_url, token, partial_path, expected_size):
             return have
         if rounds >= ASSET_MAX_ROUNDS or stalled >= ASSET_MAX_STALLED:
             raise SystemExit(
-                f"ERROR: 附件下载反复中断（已落 {have}/{expected_size} 字节，轮次 {rounds}）。\n"
-                f"  链路一直掐断时改走另一条通道取同一份字节，再走本地 zip 分支建版：\n"
+                f"ERROR: asset download keeps breaking off ({have}/{expected_size} bytes on disk, "
+                f"round {rounds}).\n"
+                f"  If the link keeps cutting, fetch the same bytes over another channel and then "
+                f"create the release from the local zip branch:\n"
                 f"    gh run download <release-run-id> -n plugin-<n> -D build/distributions\n"
                 f"    python dev-support/gitee-release.py --version <ver> --notes <md> --prerelease --yes"
             )
@@ -202,7 +224,8 @@ def _download_asset_resumable(asset_url, token, partial_path, expected_size):
             resp = urllib.request.urlopen(
                 urllib.request.Request(asset_url, headers=headers), timeout=120
             )
-            # 206 = 续传被接受；200 = 服务端忽略 Range（从头给），必须清空本地避免拼接错位
+            # 206 = resume accepted; 200 = the server ignored Range (sends from the start), so the
+            # local file must be truncated to avoid splicing at the wrong offset
             if have and getattr(resp, "status", 200) != 206:
                 have = 0
             with open(partial_path, "ab" if have else "wb") as f:
@@ -213,15 +236,17 @@ def _download_asset_resumable(asset_url, token, partial_path, expected_size):
                     f.write(chunk)
                     f.flush()
         except (http.client.IncompleteRead, urllib.error.URLError, OSError, TimeoutError) as e:  # noqa: BLE001
-            print(f"  .. 下载中断（已落 {os.path.getsize(partial_path) if os.path.exists(partial_path) else 0} 字节）：{type(e).__name__}")
+            print(f"  .. download interrupted ({os.path.getsize(partial_path) if os.path.exists(partial_path) else 0} bytes on disk): {type(e).__name__}")
         have = os.path.getsize(partial_path) if os.path.exists(partial_path) else 0
         stalled = stalled + 1 if have <= before else 0
 
 
 # ---------------------------------------------------------------------------
-# --from-github：把 GitHub Release 的同名附件同步成 Gitee 发行版
-# 设计约束（用户 2026-10-26 定）：Gitee 仍是主仓，GitHub 触发的发布只能**经人确认**后才
-# 落一份到 Gitee；本脚本不自动跑、也不由 CI 调用，且不碰 update/update.json（内测通道数据源）。
+# --from-github: sync the same-named asset of the GitHub Release into a Gitee release.
+# Design constraint (set by the repo owner on 2026-10-26): Gitee is still the main repository, and a
+# GitHub-triggered publication only lands a copy on Gitee **after a human confirmed it**; this script
+# never runs automatically, is never called by CI, and never touches update/update.json (the beta
+# channel data source).
 # ---------------------------------------------------------------------------
 
 def load_github_config():
@@ -232,15 +257,16 @@ def load_github_config():
     token_path = next((p for p in candidates if os.path.exists(p)), None)
     if token_path is None:
         raise SystemExit(
-            "找不到 GitHub 令牌文件（--from-github 需要）：\n  - " + "\n  - ".join(candidates)
-            + "\n字段示例：{\"github_personal_access_token\": \"...\", \"owner\": \"...\", \"repo\": \"...\"}"
+            "GitHub token file not found (required by --from-github):\n  - "
+            + "\n  - ".join(candidates)
+            + "\nfield example: {\"github_personal_access_token\": \"...\", \"owner\": \"...\", \"repo\": \"...\"}"
         )
     with open(token_path, encoding="utf-8") as f:
         cfg = json.load(f)
     return (
         cfg["github_personal_access_token"],
         cfg.get("owner", "SongRenShuo"),
-        cfg.get("repo", "mybatis-plus-sql-visualizer"),
+        REPO_NAME,
     )
 
 
@@ -259,91 +285,100 @@ def _github_get(url, token):
 
 
 def ensure_gitee_tag(version):
-    """建版要求 tag 已在 Gitee（否则 Gitee 返回 400）。只读检查，不自动推 tag。"""
+    """Creating a release requires the tag to exist on Gitee (otherwise Gitee returns 400). This is a
+    read-only check - it never pushes a tag."""
     try:
         proc = subprocess.run(
             ["git", "-C", REPO_ROOT, "ls-remote", "--tags", "origin", f"refs/tags/{version}"],
             capture_output=True, text=True, timeout=60,
         )
-    except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001 - 环境缺 git 时只告警
-        print(f"  WARN: 无法执行 git（{type(e).__name__}），跳过 tag 前置检查")
+    except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001 - warn only when git is missing
+        print(f"  WARN: cannot run git ({type(e).__name__}), skipping the tag pre-check")
         return
     if proc.returncode != 0:
-        print(f"  WARN: git ls-remote 失败（{proc.stderr.strip()[:120]}），跳过 tag 前置检查")
+        print(f"  WARN: git ls-remote failed ({proc.stderr.strip()[:120]}), skipping the tag pre-check")
         return
     if not proc.stdout.strip():
         raise SystemExit(
-            f"ERROR: Gitee 上没有 tag {version}，建发行版会 400。\n"
-            f"  先在本地打 tag 并推到两端：git tag {version} <目标提交> && "
+            f"ERROR: Gitee has no tag {version}; creating the release would return 400.\n"
+            f"  Tag it locally first and push to both remotes: git tag {version} <target-commit> && "
             f"powershell -NoProfile -File dev-support/push-all.ps1 -Tags"
         )
 
 
 def fetch_github_zip(version, zip_name, dest):
-    """取 GitHub Release 里与 zip_name 同名的附件写入 dest，不重新打包。
+    """Fetch the asset named zip_name from the GitHub Release into dest, without rebuilding.
 
-    返回 (prerelease, sha256, size)。本地已有同名文件且哈希一致时直接复用；
-    哈希不同则拒绝覆盖（避免静默改掉本地构建产物）。
+    Returns (prerelease, sha256, size). When a same-named local file already exists with a matching
+    hash it is reused as-is; a different hash refuses to overwrite (so a local build artifact is never
+    silently replaced).
     """
     token, gh_owner, gh_repo = load_github_config()
     rel = _github_get(f"https://api.github.com/repos/{gh_owner}/{gh_repo}/releases/tags/{version}", token)
     if rel is None:
         raise SystemExit(
-            f"ERROR: GitHub 上没有 tag {version} 的发行版。\n"
-            f"  先在 Actions 跑 build-plugin.yml：mode=release（门禁后审批发布）或 mode=publish（复用门禁产物）"
+            f"ERROR: GitHub has no release for tag {version}.\n"
+            f"  Run build-plugin.yml in Actions first: mode=release (approve after the gates) or "
+            f"mode=publish (reuse the gated artifact)"
         )
     if rel.get("draft"):
-        raise SystemExit(f"ERROR: GitHub 发行版 {version} 仍是草稿，先正式发布再同步")
+        raise SystemExit(f"ERROR: the GitHub release {version} is still a draft; publish it first, then sync")
     assets = rel.get("assets") or []
     asset = next((a for a in assets if a.get("name") == zip_name), None)
     if asset is None:
-        names = "、".join(a.get("name", "?") for a in assets) or "（无附件）"
-        raise SystemExit(f"ERROR: GitHub 发行版 {version} 里没有附件 {zip_name}；现有：{names}")
+        names = ", ".join(a.get("name", "?") for a in assets) or "(no assets)"
+        raise SystemExit(f"ERROR: the GitHub release {version} has no asset {zip_name}; present: {names}")
     expected = int(asset.get("size") or 0)
-    # T-AssetResume：可续传下载落到 `.partial`，校验通过才挪到 dest——这样「本地已有同名 zip
-    # 但内容不同就拒绝覆盖」这条守卫仍然成立（不会先被下载写坏再比哈希）。
+    # T-AssetResume: the resumable download lands in `.partial` and only moves to dest once verified -
+    # that keeps the "a same-named local zip with different content refuses to overwrite" guard intact
+    # (the download can never corrupt it before the hash comparison).
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     partial = dest + ".partial"
     size = _download_asset_resumable(asset["url"], token, partial, expected)
     if expected and size != expected:
         os.remove(partial)
-        raise SystemExit(f"ERROR: 下载长度不符：GitHub 报 {expected} 字节，实际 {size} 字节")
+        raise SystemExit(f"ERROR: download length mismatch: GitHub reports {expected} bytes, got {size}")
     sha = _sha256_file(partial)
-    # 首选判据：GitHub API 自己给的 digest（`sha256:…`）——比「长度相等」强，且不用信本地算的对不对
+    # Preferred criterion: the digest GitHub itself declares (`sha256:...`) - stronger than "equal
+    # length", and it does not depend on trusting our own computation.
     declared = (asset.get("digest") or "").strip().lower()
     if declared.startswith("sha256:") and declared.split(":", 1)[1] != sha:
         os.remove(partial)
         raise SystemExit(
-            f"ERROR: 附件 sha256 与 GitHub 声明不一致（声明 {declared.split(':', 1)[1][:16]}… / 实算 {sha[:16]}…），"
-            f"已删除半截文件，请重跑"
+            f"ERROR: asset sha256 does not match the GitHub declaration (declared "
+            f"{declared.split(':', 1)[1][:16]}... / computed {sha[:16]}...); "
+            f"the half-written file was removed, rerun"
         )
     if os.path.exists(dest):
         local_sha = _sha256_file(dest)
         if local_sha != sha:
             os.remove(partial)
             raise SystemExit(
-                f"ERROR: 本地已有同名 zip 但内容不同（本地 {local_sha[:16]}… / GitHub {sha[:16]}…）。\n"
-                f"  确认以 GitHub 为准就先把它移走：{dest}"
+                f"ERROR: a same-named local zip exists with different content (local {local_sha[:16]}... / "
+                f"GitHub {sha[:16]}...).\n"
+                f"  If GitHub is authoritative, move it away first: {dest}"
             )
         os.remove(partial)
-        print(f"  本地已存在同名 zip，sha256 与 GitHub 一致（{sha[:16]}…），直接复用")
+        print(f"  a same-named local zip already exists and its sha256 matches GitHub ({sha[:16]}...), reusing it")
         return bool(rel.get("prerelease")), sha, size
     os.replace(partial, dest)
-    print(f"  已从 GitHub 下载 {zip_name}（{size} 字节，sha256 {sha[:16]}…）")
+    print(f"  downloaded {zip_name} from GitHub ({size} bytes, sha256 {sha[:16]}...)")
     return bool(rel.get("prerelease")), sha, size
 
 
 def verify_artifact(token, owner, repo, version, zip_path, strict):
-    """下载线上附件与本地 zip 对 sha256——比 URL 串比对强一级，证明下发的是本地这一份。
+    """Compare the published asset against the local zip by sha256 - one notch stronger than comparing
+    URL strings, because it proves that what ships is this local file.
 
-    同名附件重传后 CDN 可能仍缓存旧包：建版流程下只告警（strict=False），
-    隔一会儿用 --verify-only 复查（strict=True，不一致即失败）。
+    After a same-named attachment is re-uploaded the CDN may still serve the old package: the create
+    flow only warns (strict=False), and a --verify-only run a bit later is the hard check
+    (strict=True, a mismatch fails).
     """
     zip_name = os.path.basename(zip_path)
     url = f"https://gitee.com/{owner}/{repo}/releases/download/{version}/{zip_name}"
     try:
         data = urllib.request.urlopen(url, timeout=600).read()
-    except Exception as e:  # noqa: BLE001 - 网络层任意异常都归为「下不下来」
+    except Exception as e:  # noqa: BLE001 - any transport error just means "cannot download it"
         msg = f"artifact download failed: {type(e).__name__}: {e}"
         if strict:
             raise AssertionError(msg)
@@ -351,85 +386,96 @@ def verify_artifact(token, owner, repo, version, zip_path, strict):
         return
     local, remote = _sha256_file(zip_path), hashlib.sha256(data).hexdigest()
     if local == remote:
-        print(f"  artifact sha256 OK ({remote[:16]}…, {len(data)} bytes)")
+        print(f"  artifact sha256 OK ({remote[:16]}..., {len(data)} bytes)")
         return
-    msg = (f"artifact sha256 mismatch: local={local[:16]}… remote={remote[:16]}… "
-           f"(同名附件重传后 CDN 可能仍缓存旧包，稍后用 --verify-only 复查)")
+    msg = (f"artifact sha256 mismatch: local={local[:16]}... remote={remote[:16]}... "
+           f"(the CDN may still cache the old package after a same-named re-upload; "
+           f"re-check with --verify-only later)")
     if strict:
         raise AssertionError(msg)
     print("  WARN:", msg)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Gitee 自动发行脚本")
+    parser = argparse.ArgumentParser(description="Gitee release automation")
     parser.add_argument("--version", required=True,
-                        help="版本号，逐字等于 gradle.properties（如 2026.10.6 或 2026.10.6-beta.1）")
+                        help="version string, character for character the one in gradle.properties "
+                             "(e.g. 2026.10.6 or 2026.10.6-beta.1)")
     parser.add_argument("--notes", required=False,
-                        help="发行说明 markdown 路径（全文作为发行版正文 body；建版必填）")
+                        help="path to the release-notes markdown (its whole text becomes the release "
+                             "body; required when creating a release)")
     parser.add_argument("--name", default=None,
-                        help="发行版标题（默认: 🎉 SQL Visualizer v{version}，内测加「 内测版」请显式传）")
-    parser.add_argument("--prerelease", action="store_true", help="标记为预览版本（内测通道）")
-    parser.add_argument("--skip-upload", action="store_true", help="跳过附件上传（仅建发行版）")
-    parser.add_argument("--skip-verify", action="store_true", help="跳过回读校验")
+                        help="release title (default: SQL Visualizer v{version}; pass an explicit "
+                             "title to mark a beta)")
+    parser.add_argument("--prerelease", action="store_true", help="mark as a preview (beta channel)")
+    parser.add_argument("--skip-upload", action="store_true", help="skip the asset upload (create only)")
+    parser.add_argument("--skip-verify", action="store_true", help="skip the read-back verification")
     parser.add_argument("--skip-sha256", action="store_true",
-                        help="跳过附件 sha256 比对（建版流程默认比对但只告警；--verify-only 下为硬失败）")
+                        help="skip the asset sha256 comparison (the create flow compares but only "
+                             "warns; a hard failure under --verify-only)")
     parser.add_argument("--replace", action="store_true",
-                        help="同 tag 已有发行版时先删除再重建（源码树变了要换附件走这条）")
+                        help="delete and rebuild an existing release on the same tag (use this when "
+                             "the source tree changed and the asset must be replaced)")
     parser.add_argument("--delete-only", action="store_true",
-                        help="只删除该 tag 的发行版（不动远端标签）后退出")
+                        help="delete the release of that tag (the remote tag is untouched) and exit")
     parser.add_argument("--verify-only", action="store_true",
-                        help="不建版不传附件，只回读校验现有发行版")
+                        help="create nothing, upload nothing - only read back and verify the existing release")
     parser.add_argument("--from-github", action="store_true",
-                        help="从 GitHub Release 取同名附件同步到 Gitee（不重新打包；建版前需人工确认）")
+                        help="take the same-named asset from the GitHub Release and sync it to Gitee "
+                             "(no rebuild; human confirmation required before creating)")
     parser.add_argument("--yes", action="store_true",
-                        help="--from-github 时跳过人工确认；非交互环境必须显式给")
+                        help="skip the human confirmation for --from-github; mandatory when non-interactive")
     args = parser.parse_args()
 
     version = args.version
-    zip_name = f"mybatis-plus-sql-visualizer-{version}.zip"
+    zip_name = f"{REPO_NAME}-{version}.zip"
     zip_path = os.path.join(REPO_ROOT, "build", "distributions", zip_name)
     name = args.name or f"\U0001f389 SQL Visualizer v{version}"
 
     token, owner, repo = load_config()
     existing = find_release_by_tag(token, owner, repo, version)
 
-    # ① 只删（换附件/撤版用；不动远端标签——删标签才会连坐删发行版）
+    # (1) delete only (used to replace an asset or withdraw a release; the remote tag is untouched -
+    # only deleting the tag would cascade into deleting the release)
     if args.delete_only:
         if existing is None:
-            print(f"tag {version} 没有发行版，无需删除")
+            print(f"tag {version} has no release, nothing to delete")
             return
         rid = existing["id"]
         status = delete_release(token, owner, repo, rid)
-        print(f"已删除发行版 id={rid} (HTTP {status})；远端标签 {version} 未动")
+        print(f"deleted release id={rid} (HTTP {status}); remote tag {version} untouched")
         return
 
-    # ①.5 同步来源：从 GitHub Release 取附件（本地不重新打包；CI 不走这条，只能人手动跑）
+    # (1.5) sync source: take the asset from the GitHub Release (no local rebuild; CI never takes this
+    # path, only a human does)
     if args.from_github:
         gh_prerelease, gh_sha, gh_size = fetch_github_zip(version, zip_name, zip_path)
         if gh_prerelease and not args.prerelease:
             args.prerelease = True
-            print("  沿用 GitHub 侧的预发布标记（内测版）")
+            print("  reusing the prerelease flag from the GitHub side (beta)")
         if not args.verify_only:
             ensure_gitee_tag(version)
-            print("\n即将把上述 GitHub 附件同步为 Gitee 发行版：")
-            print(f"  版本   : {version}")
-            print(f"  附件   : {zip_name}（{gh_size} 字节，sha256 {gh_sha[:16]}…）")
-            print(f"  预发布 : {'是' if args.prerelease else '否'}")
-            print(f"  正文   : {args.notes or '（缺 --notes，建版会失败）'}")
-            print(f"  Gitee  : https://gitee.com/{owner}/{repo}/releases/tag/{version}")
+            print("\nabout to sync the GitHub asset above into a Gitee release:")
+            print(f"  version   : {version}")
+            print(f"  asset     : {zip_name} ({gh_size} bytes, sha256 {gh_sha[:16]}...)")
+            print(f"  prerelease: {'yes' if args.prerelease else 'no'}")
+            print(f"  body      : {args.notes or '(missing --notes, creating the release will fail)'}")
+            print(f"  Gitee     : https://gitee.com/{owner}/{repo}/releases/tag/{version}")
             if not args.yes:
                 if not sys.stdin.isatty():
-                    raise SystemExit("ERROR: 非交互环境下同步到 Gitee 需显式加 --yes（这是有意的二次确认）")
-                if input("确认上传到 Gitee 吗？输入 yes 继续：").strip().lower() != "yes":
-                    raise SystemExit("已取消：未对 Gitee 做任何写操作")
+                    raise SystemExit("ERROR: syncing to Gitee in a non-interactive shell requires "
+                                     "--yes explicitly (the double confirmation is intentional)")
+                if input("upload to Gitee? type yes to continue: ").strip().lower() != "yes":
+                    raise SystemExit("cancelled: nothing was written to Gitee")
 
-    # ② 只校验（发布后复查，尤其同名附件重传后确认 CDN 已换新）
+    # (2) verify only (post-release re-check, especially after a same-named asset was re-uploaded and
+    # the CDN has to be confirmed to serve the new bytes)
     if args.verify_only:
         if existing is None:
-            print(f"ERROR: tag {version} 没有发行版", file=sys.stderr)
+            print(f"ERROR: tag {version} has no release", file=sys.stderr)
             sys.exit(1)
         if not os.path.exists(zip_path):
-            print(f"ERROR: 本地 zip 不存在，无法做附件比对: {zip_path}", file=sys.stderr)
+            print(f"ERROR: local zip missing, cannot compare the asset: {zip_path}", file=sys.stderr)
             sys.exit(1)
         rid = existing["id"]
         print(f"[1/3] Verifying release id={rid} ...")
@@ -442,13 +488,13 @@ def main():
         print(f"  Release URL : https://gitee.com/{owner}/{repo}/releases/{rid}")
         return
 
-    # ③ 建版：首次发布，或 --replace 重发
+    # (3) create the release: first publication, or a re-publish via --replace
     if not args.notes:
-        print("ERROR: --notes 必填（建发行版需要发行说明正文）", file=sys.stderr)
+        print("ERROR: --notes is required (creating a release needs the release-notes body)", file=sys.stderr)
         sys.exit(1)
     notes_path = args.notes if os.path.isabs(args.notes) else os.path.join(REPO_ROOT, args.notes)
     if not os.path.exists(zip_path):
-        print(f"ERROR: zip not found: {zip_path}\n  先跑 ./gradlew buildPlugin", file=sys.stderr)
+        print(f"ERROR: zip not found: {zip_path}\n  run ./gradlew buildPlugin first", file=sys.stderr)
         sys.exit(1)
     if not os.path.exists(notes_path):
         print(f"ERROR: notes not found: {notes_path}", file=sys.stderr)
@@ -456,12 +502,14 @@ def main():
 
     if existing is not None:
         if not args.replace:
-            print(f"ERROR: tag {version} 已有发行版 id={existing['id']}——同 tag 再建报 400。\n"
-                  f"  重发加 --replace（先删后重建）；只想删用 --delete-only。", file=sys.stderr)
+            print(f"ERROR: tag {version} already has release id={existing['id']} - creating another on "
+                  f"the same tag returns 400.\n"
+                  f"  Add --replace to re-publish (delete then rebuild); use --delete-only to just delete.",
+                  file=sys.stderr)
             sys.exit(1)
         old_id = existing["id"]
         status = delete_release(token, owner, repo, old_id)
-        print(f"[0/4] 旧发行版 id={old_id} 已删除 (HTTP {status})，按同 tag 重建")
+        print(f"[0/4] old release id={old_id} deleted (HTTP {status}), rebuilding on the same tag")
 
     with open(notes_path, encoding="utf-8") as f:
         body_md = f.read()

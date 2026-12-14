@@ -39,7 +39,7 @@ docker compose --env-file /root/db-env.env --profile heavy up -d
 
 | 档 | 容器 | cap | 空载 RSS |
 |---|---|---|---|
-| 轻档（默认） | mariadb / mysql8 / tidb / mssql / highgo / vastbase / vastbase-b / gaussdb / opengauss / oracle-free | 512m / 768m / 1536m / 1536m / 512m / 1536m / 1024m / 1536m / 1024m / 2500m | ≈ 4.6G |
+| 轻档（默认） | mariadb / mysql8 / tidb / mssql / highgo / vastbase / vastbase-b / gaussdb / opengauss / oracle-free | 512m / 768m / 1536m / 1536m / 512m / 1536m / 1024m / **2048m** / 1024m / 2500m | ≈ 4.6G |
 | heavy | oceanbase / panweidb-test / panweidb-ora | 5632m / 1536m / 1536m | ≈ 4.9G |
 
 两档全起约 9.5G RSS，宿主 16G 下 `available` 约 3~4G。**别被 cap 总和骗**：cap 是记账上限不是预占，
@@ -68,7 +68,7 @@ compose 只解决「容器怎么起」。下面这些必须按 skill 的对应�
 
 | 实例 | 后置步骤 | skill 参考 |
 |---|---|---|
-| **GaussDB** | 镜像无 entrypoint，起的是 tail 常驻容器。必须：`gs_initdb -D /home/omm/probe/data -U omm -w '<口令>' --nodename --host-ip --undostoragetype=page --dbcompatibility=A` → `gs_ctl start -Z single_node` → 建 xc3 角色与 xc3_test 库 + 授权。容器内 gsql 直连要 `LD_LIBRARY_PATH=/opt/gaussdb/app/lib` | §2 GaussDB 段 |
+| **GaussDB** | 镜像无 entrypoint，起的是 tail 常驻容器。必须：`gs_initdb -D /home/omm/probe/data -U omm -w '<口令>' --nodename --host-ip --undostoragetype=page --dbcompatibility=A` → `gs_ctl start -Z single_node` → 建 xc3 角色与 xc3_test 库 + 授权。容器内 gsql 直连要 `LD_LIBRARY_PATH=/opt/gaussdb/app/lib`。**还要装宿主 cron 看护**：`install -m 755 gaussdb-watchdog.sh /opt/xc3-gaussdb/watchdog.sh` + `/etc/cron.d/xc3-gaussdb`（60s 一轮，进程不在就 `gs_ctl start`，探活 3 次失败就 immediate stop+start）。没有 entrypoint 就没有任何人拉它：2026-12-02 引擎 soft lockup 后静默消失，容器 `Up` 了 23 小时而端口一直 refused，夜间全量方言腿因此红 | §2 GaussDB 段、§2.6 |
 | **Vastbase A/B** | entrypoint 自动解包初始化（约 150s），但宿主目录必须先 `chown 1000:1000`、`host_ips_names.txt` 就位；就绪后要 `GRANT CREATE,USAGE ON SCHEMA public TO xc3` + `ALTER SCHEMA public OWNER TO xc3` | §2 Vastbase 段、§3 public schema |
 | **磐维 A/B** | 首装约 10 分钟。三处补丁必须打在「解包之后、checkos 之前」：CPU 预检 `raise`→`pass`、`Common.py` 的 `checkDockerEnv()` 加 `/.dockerenv`、`run.sh` 按当前 IP 重写 `listen_addresses`。**`docker run -e dbcompatibility` 经 systemd 传不进去**，必须 `docker create` + `docker cp` 注入 `/root/.bashrc` 的 `export dbcompatibility=B|A` + `docker start`。装完 `ALTER USER pwadmin PASSWORD '<口令>'` | §2 磐维段、§9 |
 | **HighGo** | initdb 已建超管 highgo，但业务用户 xc3 因 passwordcheck 拒含姓名/下划线的口令 → 先建合规占位密码再直写 `pg_authid.rolpassword`，然后 `ALTER USER xc3 VALID UNTIL 'infinity'`；建 xc3_test 库并授权 | §3 瀚高段 |
@@ -119,3 +119,84 @@ compose 只解决「容器怎么起」。下面这些必须按 skill 的对应�
 | `dev-support/svbackup/` | 备份体系（采集/上传/恢复），与实例重建是两件事 |
 | `.local/db-env-instances.tsv` | 实例索引（无凭据）：回答「该有哪些实例」 |
 | `.local/test-databases.md` | 凭据台账：回答「口令是什么」 |
+
+## 七、Vastbase 两台：fd 上限与看护（2026-11-30 事故修复）
+
+**事故现象**：A 模式（`xc3-vastbase`，25432）容器 Up、端口可连，但任何 SQL 30 秒无响应；B 模式
+（`xc3-vastbase-b`，25433）容器 Up，但**引擎进程根本不存在**（连接被拒）。两台都是「容器活着、库死了」。
+
+**根因（同源，与内存无关）**：镜像默认 `nofile` 软限 **1024**，而引擎按 `max_files_per_process = 1000`
+（内置默认）去要 fd；`entrypoint.sh` 里想抬到 1000000 又必然失败（超过硬限 524288，日志里
+`ulimit: open files: cannot modify limit: Operation not permitted`）。11-24 起 fd 耗尽：
+
+- A：统计采集线程 `out of file descriptors: ... release and retry` 每秒上百行死循环，把
+  `pg_log/postgresql-2026-11-24_000000.log` 刷到 **7.9 GB**，postmaster 不再 `comm_accept()`
+  → TCP 握手成功但 SQL 不响应（活锁）。
+- B：checkpoint 在 `pg_logical/replorigin_checkpoint.tmp` 上 **PANIC** 退出（`Too many open files`），
+  PID1 是 `bash entrypoint.sh` 末尾的 `tail -f /dev/null`，**引擎死了容器照样 Up**，6 天没人发现。
+
+证伪内存说：`docker inspect` 两台 `OOMKilled=false`、cgroup `memory.events` 的 `oom_kill 0`、宿主 dmesg
+无 OOM；实际占用 A 519MiB/1.5GiB、B 517MiB/1GiB。
+
+**已落的三处修复**（本 compose 文件已同步前两处）：
+
+| 落点 | 内容 | 持久性 |
+|---|---|---|
+| `postgresql.conf`（bind mount `/opt/xc3-vastbase{,-b}/data/`） | `max_files_per_process = 40960`（原内置默认 1000） | 重启与**重建都保留** |
+| 本 compose 的 `ulimits.nofile` | soft/hard 都 524288 | 重建时由 compose 生效 |
+| 容器内 `/entrypoint.sh`（=`/opt/script/entrypoint.sh` 软链） | `ulimit -n 1000000` → `ulimit -n "$(ulimit -Hn)"`；`gs_ctl start` 后追加 `nohup bash /home/omm/vbdata/watchdog.sh &` | **仅容器可写层**，`docker rm` 重建会丢 |
+
+**看护脚本** `watchdog.sh`（bind mount 在 `/opt/xc3-vastbase{,-b}/watchdog.sh`，容器内
+`/home/omm/vbdata/watchdog.sh`）：60 秒一轮，引擎进程不在就 `gs_ctl start`；再 `vsql "select 1"`
+（20 秒超时）探活，连续 3 次失败就 `gs_ctl stop -m immediate` + `start`（治 A 那种「进程在但挂死」）。
+实测 `kill -9` 引擎后 **55 秒内自动拉回**，崩溃恢复 4 秒。
+
+**重建容器时的清单**（谁重建谁照做，否则 fd 事故复发）：
+
+1. 用本 compose（`ulimits` 已在），别用裸 `docker run`；若必须裸跑，带
+   `--ulimit nofile=524288:524288`；
+2. 重建后确认 `postgresql.conf` 里 `max_files_per_process = 40960` 还在（bind mount，正常会在）；
+3. 重启看护：`docker exec -d xc3-vastbase bash -lc 'nohup bash /home/omm/vbdata/watchdog.sh >> /home/omm/vbdata/log/watchdog.out 2>&1 &'`
+   （B 同理）；
+4. 验证：`docker exec ... vsql -U xc3 -d xc3_test -c "show max_files_per_process"` 应为 40960；
+   `ps` 里应有 `watchdog.sh`；跑一次「临时表 3 行 + `UPDATE/DELETE ... LIMIT 1`」的语义探针。
+
+**排障提示**：`docker restart` 不会把 SIGTERM 传给引擎，引擎是被 SIGKILL 后靠崩溃恢复起来的
+（`gs_ctl` 日志里没有 `gs_ctl stopped` 行）——看到这个别误以为是干净关机。
+
+**内存天花板：为什么最后是「cgroup 2.5GiB + max_process_memory 4GB」**（2026-11-30 拍板落地）
+
+引擎对 `max_process_memory` 有硬下限公式，想压到「跟 cgroup 一样小」是做不到的。设成 2GB 时引擎直接拒绝启动：
+
+```
+FATAL: the values of memory out of limit, the database failed to be started,
+max_process_memory (2048MB) must greater than 2GB + cstore_buffers(512MB) +
+(udf_memory_limit(200MB) - UDF_DEFAULT_MEMORY(200MB)) + shared_buffers(256MB) +
+preserved memory(1063MB) = 3879MB
+```
+
+按公式反推：先把 `cstore_buffers` 512MB→128MB（列存，本插件测试用不到），地板降到
+`2048 + 128 + 0 + 256 + 1063 = 3495MB`，于是 `max_process_memory = 4GB`（4096MB）合法。
+`work_mem` 顺带 64MB→32MB（测试查询都很小，降低单条排序的瞬时占用）。
+
+最终口径（两台一致，已实测）：
+
+| 项 | 值 | 落点 |
+|---|---|---|
+| 容器 `mem_limit` / `memswap_limit` | 2560m | 本 compose（`docker update` 已对现有容器生效） |
+| `max_process_memory` | 4GB | `postgresql.conf`（gs_guc，bind mount） |
+| `cstore_buffers` | 128MB | 同上 |
+| `work_mem` | 32MB | 同上 |
+| 实测常驻 | A 508MiB / B 482MiB（cgroup 上限 2.5GiB） | `docker stats` |
+
+**为什么不再往上抬 cgroup**：宿主 15.6GiB 已经超配（容器内存上限总和远超物理内存，11-29~11-30 出现过
+多次全 16 核 soft lockup，波及 tidb/oceanbase/oracle，与这两台无关但说明整体吃紧）。引擎真实常驻只有
+0.5GiB，把 cgroup 抬到 4GiB+ 只是给「异常时能长多大」开口子。现在这档的剩余不匹配（4GB 天花板 vs
+2.5GiB cgroup）由看护脚本兜底：真被 cgroup OOM 杀掉，60 秒内自动拉起，走崩溃恢复。
+
+**注意**：`gs_guc` 是**追加**式写入——参数会出现在文件末尾并覆盖前面同名的行（最后一处生效）。改过参数后
+`grep -nE "^max_process_memory|^cstore_buffers|^work_mem" postgresql.conf` 检查别留下互相矛盾的重复行。
+
+A 那台 7.9G 的日志 `pg_log/postgresql-2026-11-24_000000.log`（8,438,915,509 字节）已于 2026-11-30 删除
+（删前确认无进程持有句柄），释放约 8G：`pg_log` 目录现 21MB（B 那台 96MB），磁盘余量 113G→121G。
+事故读数已记在上面，不必留文件。

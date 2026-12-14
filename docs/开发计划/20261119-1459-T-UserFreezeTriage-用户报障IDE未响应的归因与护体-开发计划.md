@@ -131,7 +131,7 @@ waiting on EventQueue$1AWTInvocationLock
 
 ### P1 报障自助解析（预计 2 小时）
 
-把本次读法固化成 `docs/支持/线程转储自查-怎么看是不是本插件.md`，可照抄三步：
+把本次读法固化成 `docs/经验总结/20261119-1526-线程转储自查三步法-经验总结.md`，可照抄三步：
 
 1. `grep -c 'cn.song.mybatisplus.visualizer' <dump>` —— 只看命中的线程名（`mps-agent-*`）。
 2. 在 `AWT-EventQueue-0` 段与所有 `JobScheduler` 段里 `grep` 本插件包名 —— 命中才可能与本方有关。
@@ -213,7 +213,7 @@ waiting on EventQueue$1AWTInvocationLock
   用户点安装时的单次阻塞），在守卫白名单里带理由登记。
 - **P0-3**：`convention.EdtBoundedWaitGuardTest`——`src/main` 除白名单外禁 `invokeAndWait`，
   外加一条**防空绿**用例钉住「有界派发器必须真被接线」（接线被撤或派发器被删时不会静默恒绿）。
-- **P1**：`docs/支持/线程转储自查-怎么看是不是本插件.md`（三步判定 + 回复用户的取证口径）。
+- **P1**：`docs/经验总结/20261119-1526-线程转储自查三步法-经验总结.md`（三步判定 + 回复用户的取证口径）。
 - **定向读数**：`EdtDispatchTest` 4/0/0/0、`EdtBoundedWaitGuardTest` 3/0/0/0、
   `DynamicUnloadWriteSafeTest` 6/0/0/0（合计 13/0/0/0）；全量未跑＝not run（按纪律交 CI）。
 - **反向验证（真代码，两次读数）**：把 `SqlPreviewPanel` 调用点改回 `app.invokeAndWait(update)`、

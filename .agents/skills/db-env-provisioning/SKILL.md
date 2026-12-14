@@ -1,6 +1,6 @@
 ---
 name: db-env-provisioning
-description: 数据库真机环境搭建与验证作业法——在远程 Linux 靶机上用 Docker 部署国产/商业数据库（瀚高、海量、OceanBase、GaussDB、SQL Server、MariaDB、达梦、金仓、磐维 PanWeiDB 等）、选镜像源、找不到官方镜像时按矩阵取证并降级到第三方重打包镜像、配端口与凭据、登记 DBX，并用插件自己的渲染套件在真引擎上验证；外部连不上时按「宿主机端口→DNAT 目标→容器监听地址→pg_hba 来源」四层排查（§4.5）。当用户要求「装个 XX 数据库」「补真机环境」「部署测试实例」「镜像拉不动」「找不到官方镜像」「实例连不上」「真机读数怎么取」「外部连接被拒/握手断开」「整机重启后库不见了」时使用。
+description: 数据库真机环境搭建与验证作业法——在远程 Linux 靶机上用 Docker 部署国产/商业数据库（瀚高、海量、OceanBase、GaussDB、SQL Server、MariaDB、达梦、金仓、磐维 PanWeiDB 等）、选镜像源、找不到官方镜像时按矩阵取证并降级到第三方重打包镜像、配端口与凭据、登记 DBX，并用插件自己的渲染套件在真引擎上验证；外部连不上时按「宿主机端口→DNAT 目标→容器监听地址→pg_hba 来源」四层排查（§4.5），出现「容器还 Up 但库连不上/活锁」按 §2.6 治。当用户要求「装个 XX 数据库」「补真机环境」「部署测试实例」「镜像拉不动」「找不到官方镜像」「实例连不上」「真机读数怎么取」「外部连接被拒/握手断开」「整机重启后库不见了」「容器活着但库死了」时使用。
 ---
 
 # db-env-provisioning 数据库真机环境作业法
@@ -33,6 +33,9 @@ cat /etc/docker/daemon.json                                      # 已配的 mir
 字段见 §9），`.local/test-databases.md` 是连接、凭据与已知坑；`tmp/xc3-env-init/*.md`
 是每个实例的部署原文与探针读数。**先看有没有现成实例能用**，别上来就装——`114.66.55.245` 那台
 DBX 测试主机上本来就有一批（MySQL/PG/Oracle/DM/金仓/GBASE/虚谷/StarRocks/Doris…），很多时候只缺驱动。
+
+`docker ps` 的 `Up` 只说明**容器**活着，不说明**库**活着——引擎可能已死或活锁（本轮 Vastbase 两台静默
+故障 6 天），判据与处置见 §2.6。
 
 内存账（15G 宿主上在役实例的实际配法，超了会 OOM 或让引擎起不来）：
 
@@ -517,6 +520,24 @@ OceanBase 的两个坑：①`memory_limit` 不能低于 `sum(unit MEMORY_SIZE) +
 4. **Oracle `v$parameter` 查询的引号**：SQL 里的单引号经 `sh -c` 双引号嵌套被吃（`\047` 转义也翻车），
    用管道法：`echo "select ... in ('sga_max_size',...);" | docker exec -i <c> sqlplus -s "/ as sysdba"`。
 
+### 2026-12-02 补记：`--memory-swap == --memory` 会把 swap 落成 unlimited
+
+按「clamp 到 anon」治理时习惯 `docker update --memory <X> --memory-swap <X>`（文档语义是「不给额外 swap」），
+但实测 cgroup 侧落的是 **`memory.swap.max = max`（无限）**，不是 0：
+
+```
+docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' c  →  1610612736 1610612736
+cat /sys/fs/cgroup/system.slice/docker-<id>.scope/memory.swap.max       →  max
+```
+
+也就是说「以为关了 swap，其实给的是无上限 swap」——宿主 swap 只有 4G 时这是真隐患（容器能把宿主 swap 吃干）。
+**判断口径一律看 cgroup 文件，不看 `docker inspect` 的两个值相不相等**；要真限死就显式给差值
+（如 `--memory 2048m --memory-swap 2560m` → `memory.swap.max = 536870912`）。
+
+同一轮的教训：gaussdb 用 1536m/1536m 跑夜间全量矩阵，`memory.events` 里 `max` 累计 **1185 次**、`oom_kill 0`，
+引擎随后 soft lockup（宿主日志 `soft lockup - CPU#13 stuck for 22s! [gaussdb]`）并静默消失。
+⇒ cap 收紧后要看 `memory.events` 的 `max` 计数，它上千就意味着「一直在顶上限」，别只看 `docker stats` 的百分比。
+
 ### 哪些改法在线、哪些要重启
 
 - **在线**：OceanBase（`ALTER SYSTEM` / `ALTER RESOURCE UNIT`）、MySQL/MariaDB（`SET GLOBAL`）、
@@ -586,6 +607,84 @@ docker update --memory 512m --memory-swap 512m xc3-highgo    # 改回即恢复
 **量级别拍脑袋**：本轮按计划压到 64M，highgo 照常 `Up`（空闲只占 21~39MiB，`MemPerc` 分母已变成 64MiB、
 说明参数生效但它不缺内存），继续压到 16M 才 `OOMKilled=true`/`ExitCode=137`/`RestartCount=7`。
 压得不够低，验证的只是「docker 接受了这个参数」。
+
+## 2.6 运行期故障：「容器 Up」不等于「库活着」（2026-11-30 Vastbase 实录）
+
+编排成功 ≠ 长期可用。Vastbase 两台跑了 12 天，出事时**容器全 `Up`、端口全通**，但两台都不可用——
+故障面在容器里、在引擎里，不在 `docker ps` 里。
+
+### 故障形态与判据
+
+| 现象 | 真身 | 判据 |
+|---|---|---|
+| 端口可连、SQL 无响应（容器内本地 socket 的 `vsql` 也挂） | fd 耗尽后**活锁** | 日志 `out of file descriptors: Too many open files; release and retry`；`pg_log` 出现巨型文件（本轮 7.9 GB）；启动日志 `max_safe_fds ≈ 1000` |
+| 连接被拒 | **引擎进程已死，容器还活着** | `ps` 里没有引擎进程；PID1 是 entrypoint 末尾的 `tail -f /dev/null` |
+
+同源根因是 fd：
+
+- 镜像默认 `nofile` 软限 **1024**，引擎按 `max_files_per_process=1000` 去要 fd；
+- entrypoint 里 `ulimit -n 1000000` **必然失败**（硬限 524288）：
+  `ulimit: open files: cannot modify limit: Operation not permitted`；
+- A 模式：统计线程每秒上百行重试 → 日志刷到 7.9 GB → postmaster 不再 `comm_accept()`（活着但不接客）；
+- B 模式：checkpoint 在 `pg_logical/replorigin_checkpoint.tmp` 上 **PANIC** 退出，容器因为 PID1 是 tail
+  一直 `Up` 了 6 天，没人发现。
+
+### 三件套修复（顺序别反）
+
+1. **抬 fd 上限到 524288（软硬同值）**，两个落点缺一不可：
+   - compose：`ulimits: { nofile: { soft: 524288, hard: 524288 } }`（**重建容器时靠它**）；
+   - entrypoint：`ulimit -n 1000000` → `ulimit -n "$(ulimit -Hn)"`
+     （这处在容器可写层，`docker rm` 重建会丢，重建后要补）。
+2. **抬引擎侧上限**：`gs_guc set -D <datadir> -c "max_files_per_process=40960"`
+   （`postgresql.conf` 是 bind mount，重建保留）。
+3. **加看护脚本**（最关键：把「静默死亡」变成「60 秒自愈」）：60 秒一轮，引擎进程不在就 `gs_ctl start`；
+   起得来再 `vsql "select 1"`（20 秒超时）探活，连续 3 次失败就 `gs_ctl stop -m immediate` + `start`
+   （治「进程在但挂死」那种活锁）。实测 `kill -9` 引擎后 **55 秒自动拉回**、崩溃恢复 4 秒。
+
+### 别踩的三个坑
+
+- **引擎的 fd 上限取决于「谁把它启起来」**：`docker exec` 拿到的 `nofile` 软限是 **1024**（硬 524288），
+  在 exec 的 shell 里跑 `gs_ctl start` 等于把 fd 事故重新造一遍（启动日志 `max_safe_fds = 999`）。
+  要么 `docker restart` 让 entrypoint 去启（它先抬限），要么在 exec 里先 `ulimit -n 524288` 再 start。
+- **`gs_guc` 是追加写入**：同名参数堆在文件末尾、**最后一处生效**。连改两次会留下
+  `max_process_memory = 2GB` 与 `= 4GB` 并存这种迷惑行，改完必须
+  `grep -nE "^max_process_memory|^cstore_buffers|^work_mem" postgresql.conf` 核一遍。
+- **别 `grep` 整个 `pg_log/*.log`**：那个 7.9 GB 文件会把 30 秒的远程调用拖超时。先
+  `f=$(ls -t pg_log | head -1)` 限定到最新那个。
+
+### 内存天花板：先反推公式，别直接压
+
+Vastbase / openGauss 的 `max_process_memory` 有硬下限，想压到「和 cgroup 一样小」不行——设 2GB 时引擎
+**拒绝启动**并把公式打出来：
+
+```
+FATAL: the values of memory out of limit, the database failed to be started,
+max_process_memory (2048MB) must greater than 2GB + cstore_buffers(512MB) +
+(udf_memory_limit(200MB) - UDF_DEFAULT_MEMORY(200MB)) + shared_buffers(256MB) +
+preserved memory(1063MB) = 3879MB
+```
+
+做法：先降**不影响业务**的那一项（列存 `cstore_buffers` 512→128MB，地板降到 ≈3495MB），再把
+`max_process_memory` 定到合法最小值 **4GB**，`work_mem` 顺手 64→32MB；cgroup 给 **2560m** 兜底
+（实测常驻只有 ~0.5 GiB）。残余差额（4GB 天花板 vs 2.5GiB cgroup）交给看护脚本兜——真被 cgroup
+OOM 杀掉，60 秒内自动拉起走崩溃恢复。
+
+### 验数据面：临时表探针（只要 TEMP 权限）
+
+「这台能不能用」不要只看 `select 1`，要看**写语句语义**。实例非超管、`public` 下没有用户表也能做——
+`CREATE TEMPORARY TABLE` 只需 TEMP 权限：
+
+```sql
+CREATE TEMPORARY TABLE zzz_probe (id int, flag int);
+INSERT INTO zzz_probe VALUES (1,0),(2,0),(3,0);
+UPDATE zzz_probe SET flag = 1 LIMIT 1;           -- 期望：只改 1 行
+SELECT count(*) FROM zzz_probe WHERE flag = 1;   -- 期望：1
+DELETE FROM zzz_probe WHERE flag = 0 LIMIT 1;    -- 期望：只删 1 行
+SELECT count(*) FROM zzz_probe;                  -- 期望：2
+```
+
+这套探针同时是「方言能力面」的取证手段（`DELETE/UPDATE ... LIMIT` 是不是真只影响 n 行），
+不要用「语法被接受」代替语义验证。
 
 ## 3. 凭据与权限：真正卡人的都在这
 
@@ -787,6 +886,7 @@ object file——那是环境问题，不是库装坏了，别按「库坏了」
 | 容器重启后 `FATAL: could not create listen socket for "172.17.0.x:17700"` | `listen_addresses` 写死了安装时的容器 IP，重启换了 IP | 启动脚本里按 `hostname -I` 重写 `postgresql.conf` 的 `listen_addresses`（`gs_guc` 不收 `*`/逗号值）；**2026-11-13 起 panweidb-ora/test 与 gaussdb 已直接写 `'*'`（改文件可行，`gs_guc` 的限制只约束它自己那条命令），不再依赖容器 IP** |
 | 外部连不上，容器内/localhost 正常，pgjdbc 报 `The connection attempt failed.`、DBX 报 `os error 10054` | **pg_hba 只放行容器网段**，外部源 IP 匹配不到任何规则 ⇒ 握手期被踢（不是 refused） | 打开 `pg_hba.conf` 确认有无覆盖外部源的规则；补 `host all all 0.0.0.0/0 sha256` + `::/0 sha256`，`gs_ctl reload` 生效（别 restart，会打断真机矩阵）。排查全链见 §4.5 |
 | 整机重启后容器 Up 但库连不上（gaussdb） | 镜像无 entrypoint，`Cmd` 只有 `tail -f /dev/null`，库进程不会自启 | `docker exec -u omm <容器> bash -lc 'export LD_LIBRARY_PATH=/opt/gaussdb/app/lib:$LD_LIBRARY_PATH; gs_ctl start -D /home/omm/probe/data'`；缺 `LD_LIBRARY_PATH` 会误报 `libpq.so.5.5` 缺失 |
+| **容器 Up 很久、restarts=0，但端口 refused、容器内无引擎进程（2026-12-02 实录）** | 引擎被静默杀掉：宿主日志只有 `soft lockup - CPU#13 stuck for 22s! [gaussdb]`，pg_log 最后一行是普通业务日志、无 shutdown 记录；cgroup `memory.events` 里 `oom_kill 0` 但 `max` 上千（1.5G cap + 无额外 swap 的持续压力）。无 entrypoint ⇒ 没人把它拉起来，**静默躺了 23 小时**，夜间全量方言腿读到 `Connection refused` 整条红 | 先按上一行手工拉起；**再补宿主 cron 看护**（`dev-support/db-env/gaussdb-watchdog.sh` → `/opt/xc3-gaussdb/watchdog.sh` + `/etc/cron.d/xc3-gaussdb`，60s 一轮）：进程不在就 `gs_ctl start`（exec 里先 `ulimit -n $(ulimit -Hn)`，否则按 1024 起等于重造 fd 事故），探活 3 次失败就 `stop -m immediate` + start。实测 `kill -9` 引擎后 15s 被拉起、35s 内探活通过。**判定口径：`docker ps` 的 Up 不算数，必须 `docker exec … pgrep -x gaussdb` + 客户端 `select 1` 两档都取** |
 | 起库报 `the values of memory out of limit ... = 5057MB` | `max_process_memory` 被压到引擎下限以下 | 抬回 ≥5GB（记账上限非预占），改压 `shared_buffers` |
 | `CREATE DATABASE … DBCOMPATIBILITY 'A'` 报 `option "dbcompatibility" not recognized` | 该产品的兼容档是**安装期**参数，不是建库选项 | 另起一个容器按目标档安装，别在单实例里切档 |
 
@@ -945,4 +1045,86 @@ OceanBase + 磐维 A/B（RSS ≈ 4.9G）。分档就是为「控制内存不撑�
 HighGo 口令直写、OceanBase 业务用户补建、TiDB/MSSQL/Oracle 的内部参数）不在 compose 里，README 第四节
 逐实例给了步骤与本文对应章节号。`docker compose config --quiet` 是语法门禁；`--dry-run up -d` 可看计划
 （dry-run 的 `Creating/Created` 只是计划文本，实测不落盘真正资源）。
+
+## 11. 复用经验：Alma Relay 自建中继（2026-12-07/08 实战）
+
+完整模板与逐命令作业手册在个人 skill `~/.config/alma/skills/alma-relay-deploy/SKILL.md`；
+本节只沉淀与环境部署通用作业法相关的可复用结论，不复制凭据与机器专属全文。
+
+### 11.1 仍是「勘察 → 计划 → 确认 → 执行」
+
+中继部署同样先只读查 `docker ps`、`ss -tlnp`、compose labels、nginx include 目录、CF 记录/权限，
+把方案写进工作区根目录计划文件（如 `ALMA_RELAY_DEPLOY_PLAN.md`），用户确认后才动服务器/云控制台。
+本机已有编排习惯照抄：`/opt/<服务>-docker/compose.yml` + `.env`(600)、compose 顶部 `name:`、
+`restart: unless-stopped`、json-file 日志滚动、显式内存 cap。别新造目录层级或手写 `docker run`。
+
+### 11.2 镜像源与服务方文档优先
+
+- 用户给 `https://xuanyuan.cloud/agents.md` 且要求遵守时，先读文档再生成 pull 命令。
+- ghcr 用 `{PREFIX}-ghcr.xuanyuan.run/<原路径>`，docker.io 主专属域 `{PREFIX}.xuanyuan.run/<原路径>`；
+  专属域免 login；pull 失败按错误分类处理，**不默认换官方源**。
+- **按 tag pull 可能在 OCI index 的 attestation manifest（unknown/unknown、`vnd.in-toto`）上报 502**，
+  curl 直取同 URL 往往是 200。解法：取 index 找 amd64 manifest digest，按 digest pull 后
+  `docker tag` 回计划中的 canonical tag；版本仍钉死。
+- MCP SSH 单次调用约 50s 上限，长 pull 用 `ssh_run_bg + ssh_task_status`，别在前台干等。
+
+### 11.3 端口映射不是越多越好
+
+安全组只放 20000–29999 时，所有对外端口压在该段。coturn 曾因 `ports: 24000-24999:24000-24999/udp`
+生成 1600+ 个 `docker-proxy`，宿主 load 飙到 300+，dockerd 重启把现有容器带崩。
+**改成 `network_mode: host` 直绑**，监听端口 20478、UDP 中继 24000–24999，负载立刻回落。
+这是个通用教训：千端口级映射在 Docker Compose 里要先算 docker-proxy 成本。
+
+### 11.4 nginx 反代的三处必改
+
+GMSSH 管理的二进制 nginx，vhost 生效目录是 `/.__gmssh/data/plugin/xz/site/data/nginx/conf/vhost/*.conf`，
+不是 `/opt/gm/nginx/conf/vhost/`；Docker 里的 nginx 容器不碰。
+全局 `proxy.conf` 已有 `proxy_cache cache_one` 与 60s 超时，所以 server 块必须显式：
+`proxy_cache off`、`proxy_buffering off`、`proxy_request_buffering off`、
+`proxy_http_version 1.1`、Upgrade/Connection map、读写超时 3600s、`gzip off`。
+否则 WebSocket/SSE 会被缓冲或断流。
+
+### 11.5 云代理与证书：国内免费 CF 不一定适合长连接
+
+走 CF 免费套餐代理的国内访问实测 TCP 0.203s + TLS 0.443s = 1.46s；灰云直连源站约 0.09s。
+官方建议「别再套一层 CDN」。长期方案：A 记录改 `proxied=false`，CF 只做 DNS；
+Let's Encrypt DNS-01 证书装源站 nginx，客户端 URL 带自定义端口。
+acme.sh 的 dns_cf 需要把 `dnsapi/dns_cf.sh` 一并安装，只装主脚本会报
+`Cannot find DNS API hook for: dns_cf`；后台任务里用 `. envfile` 不是 `source`。
+`--install-cert` + `--install-cronjob` 才能让续期自动部署并 reload。
+
+**DNS 缓存坑**：本机 DNS 114 会缓存旧 CF IP 约 30 分钟，`ipconfig /flushdns` 清不掉上游缓存。
+用管理员权限写 hosts 立刻生效；`nslookup` 仍显示旧 IP 属正常（它不读 hosts）。
+
+### 11.6 STUN 测试报文别写错
+
+自写 Python STUN Binding Request 时，20 字节头是
+`type(2) + length(2) + magic cookie 0x2112A442(4) + transaction id(12)`。
+曾把 4 个零字节放在 transaction id 之后，导致服务器正常也超时，误判「UDP 被防火墙挡了」。
+先用 `turnutils_stunclient` 或正确报文确认，再下防火墙结论。
+
+### 11.7 客户端凭据不进聊天
+
+中继注册密钥、TURN_SECRET、CF token 一律不回显、不写计划/日志。
+需要第二台电脑接入时，只给 URL；要么让用户自己在服务器读 `.env`，
+要么直接写进目标电脑的本地设置（本机 API `PUT /api/settings` 需传完整 settings 对象）。
+换中继地址后手机必须重新扫码配对。
+
+### 11.8 验证读数要成组留
+
+容器内 healthz → nginx:端口 healthz → 公网 healthz → CF 记录回读 → STUN → 客户端日志
+`state connected` → 容器全 Up → load/内存。每组都留数，别只说「部署成功」。
+
+### 11.9 实时画面卡的排查顺序（别一上来怪服务器）
+
+1. 先分场景：对话/出字慢 = relay 路径；实时画面卡 = WebRTC 路径。
+2. 看带宽上限（该机 2 Mbit/s 是硬顶）、CF 代理、nginx 缓冲、客户端版本。
+3. coturn 日志若只有 STUN 探测、无带用户名的 Allocate，说明 ICE 走 host/srflx，TURN 没被选中。
+4. `viewer: picture froze` 来自手机上报的 `viewer_stats.freezes`，桌面端只打印；
+   同时看 `video fps/rtt/capture old` 与 `viewer fps` 才能判断是链路还是端侧。
+5. Windows 无物理显示器 + 多个虚拟显示适配器时，`desktopCapturer.getSources` 可能选到不重绘的虚拟屏；
+   日志缺 displayId/分辨率时要求上游补 `onSource` 参数输出。Linux/X11 上日志可能出现
+   `video source: canvas`，但这不一定代表假画布——用户确认手机看到真实桌面，说明 Linux 路径可能
+   把真实 X11 桌面经 canvas 通道传输；先以手机实际画面为准，别只看日志字面量。
+   本次从 gnome-shell 会话用 `gtk-launch alma` 重启后 freeze 归 0、RTT 降到 11–91ms，问题恢复。
 

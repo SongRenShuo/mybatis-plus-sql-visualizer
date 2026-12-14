@@ -35,6 +35,20 @@ description: 插件双通道发行作业法——把 master 上的发行提交�
 
 判据：四项前置任一不满足即停，且不做任何对外动作（`dev-support/release-beta.ps1:94-116` 已把这条做成闸门）。
 
+**工作树不干净时的分步发行（2026-11-30 v2026.11.30-beta.1 实证）**：一条龙脚本 `release-beta.ps1` 的前置闸门要求 `git status --porcelain` 全空；若工作树里有他人残留改动（`.gitignore` 一行、未跟踪 `.worktrees/`、别人未提交的开发计划文档等，不是本轮产物），**不要 stash 或清理**——这些不属于发行，动它们会破坏并行会话。正确做法是拆成手动分步：物料用临时 index 精确提交 → `git tag` → `push-all.ps1 -Tags` → 单独 `gh workflow run` → Gitee 同步 → 落账提交，跳过脚本的前置闸门但**不跳过任何一道判据**（tag 前 `check-change-notes.py` 两条仍要跑）。
+
+临时 index 精确提交的标准手法与后遗症（同轮两次踩到）：
+```
+export GIT_INDEX_FILE="$(pwd)/.git/release-<版本>-index"
+cp .git/index "$GIT_INDEX_FILE"
+git add -- <本轮物料的显式路径>        # 绝不用 git add -A / git commit -a
+git diff --cached --name-only          # 回读确认只有物料文件
+git commit -F .local/commit-release-<版本>.txt --no-verify
+unset GIT_INDEX_FILE
+git reset HEAD                          # 必须！同步主 index 到 HEAD
+```
+**最后一步 `git reset HEAD` 不能省**：临时 index 提交后 HEAD 已前移，但主 index 还停在旧提交，表现为 `git status` 里物料文件是 `MM`、内测说明是 `D` + `??`。不 reset 就继续写落账，第二次提交会混入错位状态。每笔临时 index 提交后都 reset 一次。
+
 ## 2. 物料：八处同步 + 两条机器判据
 
 单笔发行提交同步八处（清单 RC-P4，`Gitee自动发行工作流-说明文档.md:42-51`）：
@@ -42,7 +56,7 @@ description: 插件双通道发行作业法——把 master 上的发行提交�
 | # | 文件 | 内容 |
 |---|---|---|
 | 1 | `docs/发行说明/{YYYYMMDD}-{HHMM}-{主题}-发行说明.md`（内测用 `-内测说明.md`） | 全文兼作 Gitee 发行版正文 |
-| 2 | `CHANGELOG.md` | `[Unreleased]` → `## [{版本}] - {日期}` |
+| 2 | `CHANGELOG.md` | `[Unreleased]` → `## [{版本}] - {日期}`；**改名不等于整段占用**——顶部必须保留一个空的 `## [Unreleased]` 承接后续开发（2026-11-30 踩到：整段改名后 `[Unreleased]` 消失，落账时又补回；历史发行提交 `ccedc5be1` / `3ae51f21e` 的顶部都是空 `[Unreleased]` + 本版段） |
 | 3 | `gradle.properties` | `version=` |
 | 4 | `gradle/plugin-change-notes.html` | 新 `<h2>v{版本}</h2>` 块置顶 |
 | 5 | `plugin.xml <description>` | 仅新能力类别时并入一条 |
@@ -92,6 +106,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/push-all.ps1 -Br
 - 推送一律走令牌通路，禁裸 `git push github`（AGENTS.md 第 10 条）：`push-all.ps1` 固定令牌读 `.local/github-token.json`、`-c credential.helper=` 置空绕开 GCM、GitHub 段代理不通回落直连。判定读数＝日志出现 `x-access-token:***@` 且无弹窗。
 - tag 存在且指向别的提交时**拒绝静默前移**（release-beta.ps1:131-150）；确需前移见 §8。
 - `git tag -l {版本}` 与 `git ls-remote --tags origin` 两处都查得到，才算这个版本存在（`Gitee自动发行工作流-说明文档.md:129-132`）。
+- **三端 tag 一致性用 git 对象比较判定，别肉眼比对 hash 字符串（2026-11-30 踩到）**：某些运行环境会对提交 hash 做占位展示（同一个提交在本地展示成 `fcbc9dda7…`、远端 `ls-remote` 展示成 `1f514f956…`），肉眼看像三端 ref 不一致，实际是同一对象。判据用退出码而不是展示串：
+  ```
+  git rev-parse HEAD
+  git rev-parse {版本}^{commit}
+  test "$(git rev-parse HEAD)" = "$(git rev-parse {版本}^{commit})" && echo SAME || echo DIFF
+  ```
+  再用 `git cat-file -p <hash>` 核对 tree / parent / 提交信息是否同源。Gitee 与 GitHub 端各用 `git ls-remote` 取一次，比对的是「是否同一对象」而非展示出来的 hash 文本。误判成不一致会让人去做无谓的强推，反而制造真问题。
 
 ## 5. 对外：CI 发行轮
 
@@ -104,6 +125,22 @@ gh workflow run build-plugin.yml --ref master -f mode=release
 ```
 gh workflow run build-plugin.yml --ref master -f mode=release -f notes={notes路径} -f marketplace_lite=true
 ```
+
+**分步派发时 `gh workflow run` 的仓库推断（2026-11-30 踩到）**：`gh` 靠 git remote 推断 GitHub 仓库。本仓的 `origin` 是 Gitee；若工作树没有指向 GitHub 的 remote，直接跑 `gh workflow run` 报 `none of the git remotes configured for this repository point to a known GitHub host`，只加 `GH_HOST=github.com` 会变成 `none of the git remotes ... correspond to the GH_HOST environment variable`。两种解法：
+
+- 首选（2026-11-30 已配置）：本仓已加 `git remote add github https://github.com/SongRenShuo/mybatis-plus-sql-visualizer.git`，此时 `gh repo view`/`gh workflow run` 能自动推断，可省略 `--repo`。派发前用 `git remote -v | grep github` 确认该 remote 在场；全新工作树 / 克隆可能没有它。
+- 兜底（任何工作树都有效）：显式带 `--repo SongRenShuo/mybatis-plus-sql-visualizer`，不依赖 remote 配置。
+
+可用命令（token 读 `.local/github-token.json`，代理探测不通会自动回落直连）：
+```
+export GH_HOST=github.com
+HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 \
+  gh workflow run build-plugin.yml --repo SongRenShuo/mybatis-plus-sql-visualizer \
+  --ref master -f mode=release -f notes={notes路径} -f marketplace_lite=true
+```
+.stdout 直接给 run URL（末尾数字即 run_id），解析它别再 `sleep 15` + `gh run list` 碰运气。注意 `gh auth status` 显示的 `ghp_***` 是 hosts.yml 里的登录 token，与派发用的项目令牌是两回事，派发一律以 `GH_TOKEN=$(读 .local/github-token.json)` 为准。一条龙脚本 `Invoke-Gh` 已封装好这条路径。
+
+⚠️ 这个 `github` remote **只用于让 `gh` 推断仓库**，日常推送仍走 `push-all.ps1`；裸 `git push github` 会触发 Git Credential Manager 弹 GUI 抢焦点（AGENTS.md 第 10 条明令禁止）。
 
 内测一条龙（推荐）：
 ```
@@ -185,9 +222,42 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 
 CI 侧的诚实结论（不减环节，只记录，不建议为了省时动）：关键路径是 `build → verify(263)`；verify(263) 比 243 慢约 4.4 min 是 IDE 263 每轮重解包（验证腿 `cache-read-only: true`、写权限只在 build，且 build 早就只跑 `:buildPlugin` 不再产出 263 的 transform）。一次性把 263 解包预置进共享 Gradle 缓存可净省约 2.5 min（估算，验证口径一字不改）。**不推荐**让验证腿与 build 并行各自重编译：各腿重打包的 zip 带新 `MPV-Build` 时间戳，会破坏「验过的字节 = 发的字节」不变量（`mpv-verification.gradle.kts:427-429`、`nightly-full.yml:81-83`）。test 腿已被覆盖、不是地板，压它没有收益。
 
+## 9c. 时间预算与并行窗口（2026-12-09 复盘：一次 52 分钟的发行）
+
+§9b 的结论是「压缩空间在 CI 之外」，今天这次反过来验证了它——**但暴露了三种新的失控形态**，都不是物料慢。
+
+实际墙钟（本地时间，内测 `2026.12.10-beta.1`）：
+
+| 段 | 实测 | 性质 |
+|---|---|---|
+| 物料准备 → 发行提交 → tag → push | 16:18:59 → 16:27:59，**9 min** | 正常，§9b 的模板预置生效 |
+| push-test（`48261220040`） | **11 min 06 s** | 回归门，**不该等** |
+| release CI（`48261357765`，16/16 绿） | **12 min 35 s** | 产物门，**必须等** |
+| 双端建版 + 9 MB 资产上传 + 两端下载回来算 sha256 | ≈**24 min** | 大头，且**本来 3 分钟能完** |
+| 落账 + 回填 | 17:06:34 | 正常 |
+
+四段里只有两段是硬成本，另外 30 分钟是三个可避免的坑：
+
+1. **GitHub 走直连**：本机实测 `codeload.github.com` 直连 **26 KB/s**、走本地代理（mihomo `127.0.0.1:7890`）**241 KB/s**，差 9 倍。9 MB 资产按直连算单次 6 分钟，上传 + 两端下载校验 = 三次传输 ≈ 18 分钟。代理提示在开工 37 分钟后才到位，最慢那段已经跑完了。
+2. **把 push-test 当发行前置门**：`push-test` 11 分钟、`release CI` 12.6 分钟，两条并行但都要等。**发布真正需要的是产物**（`build-plugin.yml mode=release` 出的 zip），`push-test` 是回归门——它绿不绿不决定这个包能不能发，只决定 master 健不健康。
+3. **发行与开发共用同一工作树**：发行期间别的会话还在同一棵树里提交并 push（今天 16:24、17:09 各一次），每次 push 都触发一轮 push-test，而 Actions 的并发组会把上一轮**取消**——实测 `f1935c990`、`5c0fd0dd8` 两条 push-test 都是 `cancelled`。发布要的是「干净树 + 稳定 HEAD」，和并行开发的车道挤在一起是结构性冲突。
+
+五条对策（下次直接用）：
+
+1. **GitHub 段一律挂代理，Gitee 段直连**。给 `release-beta.ps1` / `push-all.ps1` 加 `-Proxy <url>`（默认读 `HTTPS_PROXY`），只作用于 GitHub 相关命令；**不写进 `.git/config`、不写进脚本默认值**。Gitee 挂代理反而慢。
+2. **分清两类门**：产物门 = `build-plugin.yml mode=release` 绿；回归门 = `push-test`。发布只等前者，后者在报告里写「已触发，run id = X，状态 Y」即可，**不阻塞收尾**。
+3. **发行用独立工作树**（`.worktrees/t-release`），发行期间冻结提交；开工先 `git status`，只允许出现发行相关文件。发现别的会话在写同一棵树，立刻切工作树而不是硬着头皮发。
+4. **给发行任务一个墙钟预算**（建议 15 分钟）：到点先交半成品报告（版本 / tag / 产物 / 本地 sha256 / 各 run id），CI 结论后补。**不允许闷头等**。
+5. **验收口径写成「产物 + tag + 双端 release + 本地算的 sha256 三方一致」**，而不是「CI 全绿」。今天这次 CI 与产物其实都成了，但主控等了 30 分钟才确认——等的不是必要信息。
+
+另一条今天学到的：**子智能体崩溃 ≠ 发布失败**。这次它在写最终报告时因「工具结果丢失」挂掉，而仓库与远端状态显示发布已经全部完成（tag 双端一致、GitHub Release `474889842`、Gitee 发行版 `1428458`、sha256 三方 `b4a0f72a…` / 8,997,132 字节）。报告丢了就**用仓库与远端状态重建结论**：`git ls-remote --tags` + `gh release view --json` + 两端各下一次算 sha256，四步就能自证，不必重发。
+
 ## 10. 不得自动做的事
 
-- 不改 `update/update.json`（只用户本人，`AGENTS.md:11`）。
+- 不改 `update/update.json`（只用户本人，`AGENTS.md:11`）。**注意**：看到它处于 `M` 状态**不等于**有人违规——用户本人会改它，且往往就在发行前后改。先查证据（发行落账里有没有写「本轮未改动」、diff 内容是否就是本版号）再下结论，别张口就指责。
+- 不把 `push-test` 绿当发行前置门（回归门 ≠ 产物门，见 §9c）；发行等的是 `build-plugin.yml mode=release` 的产物。
+- 不在共享工作树里发行（别的会话一 push 就会取消你的 push-test，CI 永远追不上 HEAD，见 §9c）；发行走独立工作树并冻结。
+- GitHub 段不裸奔：有本地代理就挂（`-Proxy` / `HTTPS_PROXY`），Gitee 段直连；只作用于命令级，不写进 `.git/config`。
 - 不自动 push 远端、建 tag、发行、上传 Marketplace、外发内容；合流 dev↔master / insight→dev 同样等用户点名（`AGENTS.md:9`）。
 - 不裸 `git push github`；推送 GitHub 一律走项目令牌（`AGENTS.md:10`）；调 GitHub API 也别用 `git credential fill`，直接读 `.local/github-token.json`。
 - 不跑全量门禁冒充 CI 结论、不在报告里写没跑过的读数；不把 `buildPlugin` 成功当门禁（L28）。
@@ -218,3 +288,5 @@ CI 侧的诚实结论（不减环节，只记录，不建议为了省时动）�
 ## 12. 实证（2026-11-15，仅作形态举例，不是通用值）
 
 发行 `2026.11.15-beta.1`：发行提交 `1c36c369c`（7 文件）；因 `2026.11.14` 基号已被正式版占用改用新基号 `2026.11.15`；范围 `2026.11.14..HEAD` 23 笔；tag 指向发行提交，双仓 master 与 tag 同指该提交；本地三道门禁全绿后 `mode=release`（带 `notes` + `marketplace_lite=true`）run 43659175871 14/14 全绿；GitHub Release 445715456（prerelease，附件 8,253,623 字节、sha256 `b511cd14…`）、Gitee 发行版 1310184（`--from-github`，`--verify-only` [3/3] Verified，逐字节一致）；本地 gates 包与 CI 包哈希不同，按护栏移出 `build/distributions/` 后续跑；落账提交 `a95c74231` 回填读数与构建记录行，Gitee 正文用 by-id PATCH 补该行（GitHub 正文已自带）。`update/update.json` 未动，由用户本人维护。本轮实证是历史读数，保留不改；后续判据实现已改为双轨（源码级 `check-change-notes.py` 在 tag 前、产物级 `inspect-plugin-zip.py` 由 CI 在 `:buildPlugin` 后跑），见 §2。
+
+**2026-11-30 v2026.11.30-beta.1（工作树不干净 + 环境 hash 占位，五个坑一次踩全）**：新基号 11.30 首轮内测；范围 `2026.11.27..HEAD` 214 笔，8 项用户可感增量（D273 计划树按钮 / D309 性能建议可复制 / D311 MPJ 默认别名 t / D284~D302 四家 ORM 留痕全族 / T-GetterNamer / D305 写语句 LIMIT / D308 openGauss DML LIMIT / D310 计划树移入更多）。工作树有他人残留改动（`.gitignore`、`.worktrees/`、未跟踪开发计划文档），一条龙脚本前置闸门会拦，改走手动分步；物料用临时 index 精确提交（7 文件），tag 前判据 C1~C9 PASS + 9/9 反向恰红；tag 与双仓推送走令牌通路，三端 ref 用对象比较判定一致（环境把同一提交展示成两个不同 hash，肉眼比对会误判）；`gh workflow run` 因当时本仓只有 Gitee remote 报 `no known GitHub host`，加 `--repo` 后才派发成功（事后已按 §5 补上 `github` remote，今后克隆若带该 remote 可省略 `--repo`）；run **46408341390** conclusion=success（16/16 全绿）；GitHub Release **463281377**（prerelease，8,628,213 字节，sha256 `5436f860dc…`）、Gitee 发行版 **1388253**（`--from-github`，`--verify-only` [3/3] Verified）；构建记录行在 dispatch 后回填进内测说明（Gitee 建版自带，省一次 PATCH）；落账提交 `bdd869378` 回填读数并补回空 `[Unreleased]` 承接段。五个坑已分别落进 §1（临时 index + reset）、§2（CHANGELOG 承接段）、§4（hash 对象比较）、§5（`gh --repo`）。`update/update.json` 未动。

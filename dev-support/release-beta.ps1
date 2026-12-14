@@ -1,11 +1,14 @@
 # release-beta.ps1 - one command for an internal beta release (gates -> tag -> push -> CI release -> GitHub/Gitee readings)
 #
 # Usage (run from the repo root or any sub directory):
-#   pwsh -File dev-support/release-beta.ps1 -Version 2026.11.12-beta.5 -Notes "docs/发行说明/xxx-内测说明.md"
+#   pwsh -File dev-support/release-beta.ps1 -Version 2026.11.12-beta.5 -Notes "docs/<release-notes>/<version>-beta-notes.md"
 #   pwsh -File dev-support/release-beta.ps1 -Version ... -Notes ... -DryRun      # print only, run nothing
 #   pwsh -File dev-support/release-beta.ps1 -Version ... -Notes ... -SkipGates    # rerun from tag step
 #   pwsh -File dev-support/release-beta.ps1 -Version ... -Notes ... -SkipCi -SkipGitee   # tag+push only
 #   pwsh -File dev-support/release-beta.ps1 -Version ... -Notes ... -MarketplaceLite     # beta round: marketplace leg 243 only
+#
+# NOTE (L47): the real release-notes directory and the beta-notes file suffix are Chinese words; the
+# ASCII paths in the examples above are placeholders so this script stays pure ASCII.
 #
 # -MarketplaceLite passes `marketplace_lite=true` to the release workflow: the marketplace leg is the
 # floor of the whole run (it hangs off `needs: build`, build 7.0min + marketplace(263) 10.3min ~= 17.3min
@@ -21,8 +24,9 @@
 #   - update/update.json belongs to the repo owner. This script never touches it.
 #   - The GitHub asset download inside gitee-release.py is resumable now; if it still cannot finish,
 #     the script falls back to the same bytes from the release run artifact (also L51).
-#   - The beta notes file is named `-内测说明.md`, while the publish job only auto-matches
-#     `docs/发行说明/*-发行说明.md`. So -Notes is always forwarded to the workflow as the `notes`
+#   - The beta notes file suffix is the Chinese word for "beta notes", while the publish job only
+#     auto-matches the Chinese "release notes" suffix under the release notes directory.
+#     So -Notes is always forwarded to the workflow as the `notes`
 #     input; without it `publish` cannot find the body and the whole release run goes red (RC-P4c).
 #   - Local gates are source-level and Python-only (no Gradle). changeNotes checks live in
 #     dev-support/check-change-notes.py; the Kotlin guard still runs in CI testFast and the
@@ -47,6 +51,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
+# Target repository name: one constant, displayed only (L47 - never read it back from a credential file).
+$repoName = 'mybatis-plus-sql-visualizer'
 
 $repoRoot = (git -C $PSScriptRoot rev-parse --show-toplevel 2>$null)
 if (-not $repoRoot) { Write-Host "cannot locate git repo root" -ForegroundColor Red; exit 1 }
@@ -120,7 +127,7 @@ Write-Note ("HEAD = {0}" -f $headSha)
 if ($script:failed.Count -gt 0) { Write-Fail "aborting before any outward action"; exit 1 }
 
 # ---------------------------------------------------------------- 1. gates (source-level change notes checks, no Gradle)
-# Both tag-before criteria from T-ReleaseChecklist §1.2 are static checks on
+# Both tag-before criteria from T-ReleaseChecklist section 1.2 are static checks on
 # gradle/plugin-change-notes.html + update/preview.update.json. The old Kotlin guard
 # (3m35s on a cold configuration cache) and the local buildPlugin + inspect-plugin-zip
 # are NOT removed: the Kotlin guard still runs in CI testFast, and inspect-plugin-zip.py
@@ -177,11 +184,13 @@ if (-not $SkipCi) {
         $env:GH_TOKEN = (Get-Content -LiteralPath $tokenFile -Raw | ConvertFrom-Json).github_personal_access_token
     }
     if ($script:failed.Count -eq 0) {
-        # marketplace 腿挂在 build 之后，是整轮墙钟的地板（build 7.0 + marketplace(263) 10.3 ≈ 17.3min）。
-        # -MarketplaceLite 只把这条腿压到 243（约 5.1min），逐目标 API 兼容仍由 verify×3 全覆盖；
-        # 默认不带，正式版走原样三条腿。
+        # The marketplace leg hangs off build, so it is the floor of the whole wall clock
+        # (build 7.0 + marketplace(263) 10.3 ~= 17.3min). -MarketplaceLite only squeezes that leg
+        # down to 243 (~5.1min); per-target API compatibility stays fully covered by verify x3.
+        # Off by default: a formal release still runs all three legs as-is.
         $dispatchArgs = @("workflow", "run", "build-plugin.yml", "--ref", $Branch, "-f", "mode=release")
-        # CI 的工作目录＝仓库根，路径必须是仓库相对（且用正斜杠）才认得到；绝对路径先折回来。
+        # CI's working directory is the repo root, so paths must be repo-relative (and use forward
+        # slashes) to be recognised; convert an absolute path back to relative first.
         $notesForCi = $Notes
         if ([System.IO.Path]::IsPathRooted($notesForCi)) {
             $notesForCi = [System.IO.Path]::GetRelativePath($repoRoot, $notesForCi)
@@ -258,10 +267,10 @@ if (-not $SkipGitee) {
 # ---------------------------------------------------------------- 7. summary
 Write-Step "summary"
 Write-Host ("    done    : {0}" -f ($(if ($script:done.Count) { $script:done -join ', ' } else { "-" })))
-if ($script:runId) { Write-Host ("    ci run  : https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/{0}" -f $script:runId) }
+if ($script:runId) { Write-Host ("    ci run  : https://github.com/SongRenShuo/{0}/actions/runs/{1}" -f $repoName, $script:runId) }
 Write-Host ("    tag     : {0} @ {1}" -f $Version, $headSha)
 if ($ghRelease) { Write-Host ("    github  : id={0} url={1}" -f $ghRelease.databaseId, $ghRelease.url) }
-Write-Host ("    gitee   : https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/tag/{0}" -f $Version)
+Write-Host ("    gitee   : https://gitee.com/songrenshuo/{0}/releases/tag/{1}" -f $repoName, $Version)
 Write-Host "    reminder: update/update.json is owner-only - this script never touches it" -ForegroundColor DarkGray
 
 if ($script:failed.Count -gt 0) {
