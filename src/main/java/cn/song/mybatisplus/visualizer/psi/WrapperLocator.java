@@ -44,8 +44,10 @@ import kotlin.Pair;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -65,6 +67,79 @@ import java.util.WeakHashMap;
 public final class WrapperLocator {
 
     private WrapperLocator() {}
+
+    /**
+     * D264 修 4：链内出现「非条件方法」时的留痕通道。
+     *
+     * <p>只在预览链路（buildChain 等 private 收集函数）里写，不进 gutter 热路径；
+     * 留痕的意义是让「某个调用被判定为伪条件而剔除」这件事可被查证——
+     * 计划 §二 L16 指出核心四文件原本零 Logger，本轮在此开一个口子（仅 debug）。</p>
+     */
+    private static final com.intellij.openapi.diagnostic.Logger LOG =
+        com.intellij.openapi.diagnostic.Logger.getInstance(WrapperLocator.class);
+
+    /**
+     * D264 修 1：跨方法展开（helper 递归 / return 裸变量 / 参数链递归）的<b>独立</b>深度上限。
+     *
+     * <p>与 {@code WRAPPER_SUPER_CHAIN_MAX_DEPTH}（类型父链语义，8）刻意分开：两者语义不同，
+     * 复用会让类型链的调整牵制条件展开深度（计划 §六之二「低」区已点名）。
+     * 量级对齐 {@code ExpressionEvaluator.MAX_TRACE_DEPTH} = 5。</p>
+     */
+    private static final int WRAPPER_CROSS_METHOD_MAX_DEPTH = 5;
+
+    /**
+     * D264：链上一条调用 + 它在<b>锚点文件坐标系</b>里的逻辑位置。
+     *
+     * <p>跨方法展开出来的调用，其 {@code textRange} 属于 helper 文件，与调用方的赋值点偏移<b>不可比</b>——
+     * 这正是 R4 实测 {@code [ne]}、R8 实测 {@code []}（同语料只因类声明顺序不同而结果不同）的根因。
+     * 因此所有排序与重新赋值分段一律用 {@link #orderOffset}/{@link #subOrder}（锚点文件的逻辑坐标），
+     * 不用调用自身的源码偏移。</p>
+     */
+    private static final class ChainCallEntry {
+        final PsiMethodCallExpression call;
+        /** 逻辑位置：本地调用取其自身 endOffset，展开调用取 helper 调用点的 endOffset。 */
+        final int orderOffset;
+        /** 同一逻辑位置内的展开顺序（helper 体内「自上而下 + 递归就地插入」的序号）。 */
+        final int subOrder;
+        /** 展开路径留痕（{@code 调用点@offset>helper方法名/...}），仅用于排障与去重诊断。 */
+        final String path;
+        /** D315：本次展开携带的「形参 → 调用点实参」替换表（空 = 本地调用，零影响）。 */
+        final Map<PsiParameter, PsiExpression> argSubstitutions;
+
+        ChainCallEntry(PsiMethodCallExpression call, int orderOffset, int subOrder, String path) {
+            this(call, orderOffset, subOrder, path, Map.of());
+        }
+
+        ChainCallEntry(PsiMethodCallExpression call, int orderOffset, int subOrder, String path,
+                       Map<PsiParameter, PsiExpression> argSubstitutions) {
+            this.call = call;
+            this.orderOffset = orderOffset;
+            this.subOrder = subOrder;
+            this.path = path;
+            this.argSubstitutions = argSubstitutions;
+        }
+    }
+
+    /**
+     * D316：lambda 体内的跨方法展开产物（供 {@link ArgResolver#resolveNestedLambda} 消费）。
+     *
+     * @param call          展开得到的 helper 方法体条件调用
+     * @param substitutions 该调用携带的形参替换表（与 D315 同一套，helper 内的列/值形参同样能回填）
+     * @param helperCall    展开入口——lambda 体内那次「把形参交给工具方法」的调用。
+     *                      它不是条件：表达式体 lambda 里它会被当成链收进来，消费方按身份剔除。
+     */
+    static final class ExpandedFlowCall {
+        final PsiMethodCallExpression call;
+        final Map<PsiParameter, PsiExpression> substitutions;
+        final PsiMethodCallExpression helperCall;
+
+        ExpandedFlowCall(PsiMethodCallExpression call, Map<PsiParameter, PsiExpression> substitutions,
+                         PsiMethodCallExpression helperCall) {
+            this.call = call;
+            this.substitutions = substitutions;
+            this.helperCall = helperCall;
+        }
+    }
 
     // ------------------------------------------------------------------
     // 定位入口
@@ -653,16 +728,77 @@ public final class WrapperLocator {
      */
     private static PsiMethodCallExpression findWrapperFactoryCall(PsiElement anchor) {
         for (PsiMethodCallExpression call : PsiTreeUtil.collectElementsOfType(anchor, PsiMethodCallExpression.class)) {
-            if (isWrapperFactoryCall(call)) return call;
+            if (isWrapperFactoryCall(call) || isWrapperReturningToolCall(call)) return call;
         }
         PsiElement current = anchor;
         while (current != null) {
-            if (current instanceof PsiMethodCallExpression && isWrapperFactoryCall((PsiMethodCallExpression) current)) {
-                return (PsiMethodCallExpression) current;
+            if (current instanceof PsiMethodCallExpression) {
+                PsiMethodCallExpression call = (PsiMethodCallExpression) current;
+                if (isWrapperFactoryCall(call) || isWrapperReturningToolCall(call)) return call;
             }
             current = current.getParent();
         }
         return null;
+    }
+
+    /**
+     * D264 修 2（R6 形态）：调用是否为「返回 Wrapper 的工具方法」——{@code mapper.selectList(FilterUtil.buildQuery(1))}
+     * 的内联消费，工具调用本身不落变量、方法名也不在工厂名集合内，旧逻辑四顺位全落空 → 整链不可预览。
+     *
+     * <p>判定必须靠<b>返回类型</b>（不是方法名启发）：返回类型经 {@link #detectWrapperTypeDeep} 认作 Wrapper 才算。
+     * 这条只在 {@link #findWrapperFactoryCall}（预览路径）里用，不进 isSqlCandidate/isChainHeadCall
+     * 等入口判定——那四处一动就会破 {@code testPlainMethodChainNotMisdetected} 与候选数断言（计划 §六之二 高区）。</p>
+     */
+    private static boolean isWrapperReturningToolCall(PsiMethodCallExpression call) {
+        if (isWrapperFactoryCall(call)) return false;
+        // 必须排除「链的延续」——链上条件/结构/联表/终结点方法返回的也是 Wrapper 本身，它们不是
+        // 待展开的工具方法。误认的后果不是少一个条件，而是整链归零：buildChainFromFactory 里
+        // toolCall=true → 改走 expandWrapperToolCall 展开该方法体内的链，而
+        // `ChainWrappers.lambdaQueryChain(m).eq(...).one()` 的 `eq` 体内没有链 → 条件全丢。
+        // D264 集成实证：锚点在 `one`/`eq` 时 findWrapperFactoryCall 先命中 `eq`
+        // （返回 LambdaQueryChainWrapper），整条 SELECT 变无条件（CI 分片 2/3/4 红）。
+        String name = call.getMethodExpression().getReferenceName();
+        if (name == null) return false;
+        if (CONDITION_CHAIN_METHOD_NAMES.contains(name)) return false;
+        if (JOIN_CHAIN_METHOD_NAMES.contains(name)) return false;
+        if (MPJ_STRUCTURE_METHOD_NAMES.contains(name)) return false;
+        if (CHAIN_TERMINAL_METHOD_NAMES.contains(name)) return false;
+        // 自研链方法（`w.statusEq(1)`）名字白名单挡不住，靠 qualifier 静态类型兜：是 Wrapper 即链延续。
+        // 工具调用的 qualifier 是工具类/工具实例，不会命中。
+        PsiExpression qualifier = call.getMethodExpression().getQualifierExpression();
+        if (qualifier != null) {
+            PsiType qualifierType = null;
+            try {
+                qualifierType = qualifier.getType();
+            } catch (Throwable e) {
+                // runCatching 语义
+            }
+            if (detectWrapperTypeDeep(qualifierType) != null) return false;
+        }
+        PsiType returnType = null;
+        try {
+            returnType = call.getType();
+        } catch (Throwable e) {
+            return false;
+        }
+        return detectWrapperTypeDeep(returnType) != null;
+    }
+
+    /**
+     * D264 修 2（R2/R5/R10 形态）：{@code w = FilterUtil.decorate(w, 1)} / {@code LambdaQueryWrapper<X> w = FilterUtil.buildQuery(1)}
+     * 的工具调用展开——把工具方法体里的条件链（含 {@code return q} 裸变量）并进主链。
+     *
+     * <p>与 {@link #expandFactoryCalls} 的差别只在<b>入口判定</b>：那条路要求 qualifier 为 null（裸调用），
+     * 这条路接受带 qualifier 的工具调用（{@code FilterUtil.buildQuery(...)}），靠返回类型确认。
+     * 内部完全复用同一套 return 链解析与深度/环防护。</p>
+     */
+    private static List<PsiMethodCallExpression> expandWrapperToolCall(PsiMethodCallExpression call) {
+        if (!isWrapperReturningToolCall(call)) return List.of();
+        PsiMethod method = call.resolveMethod();
+        if (method == null) return List.of();
+        Set<PsiMethod> visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        if (!visited.add(method)) return List.of();
+        return findFactoryReturnChain(method, 0, visited);
     }
 
     /**
@@ -685,7 +821,12 @@ public final class WrapperLocator {
      */
     private static LocatedWrapper buildChainFromFactory(PsiMethodCallExpression factoryCall, boolean resolveVariables,
                                                         PsiElement anchor, ConsumptionKind preferredConsumption) {
-        WrapperType wrapperType = factoryWrapperType(factoryCall);
+        // D264 修 2（R6）：`mapper.selectList(FilterUtil.buildQuery(1))` —— 工厂调用实为「返回 Wrapper 的工具方法」，
+        // 类型从返回类型取（方法名不在工厂名集合里，factoryWrapperType 会返回 null）
+        boolean toolCall = isWrapperReturningToolCall(factoryCall);
+        WrapperType wrapperType = toolCall
+            ? detectWrapperTypeDeep(factoryCall.getType())
+            : factoryWrapperType(factoryCall);
         if (wrapperType == null) return null;
         // 实体类优先取显式类型实参（`Wrappers.<MerchantEntity>lambdaQuery()`），失败时用类名按命名策略兜底；
         // 服务链（`service.lambdaQuery()`，无类型实参）回退到调用表达式返回类型（LambdaQueryChainWrapper<T>），
@@ -745,6 +886,14 @@ public final class WrapperLocator {
             chainCalls.add(call);
         }
         chainCalls.sort(Comparator.comparingInt(c -> c.getTextRange().getEndOffset()));
+        // D264 修 2（R6）：工具方法返回 Wrapper 且内联消费时，链在工具方法体内（`return q` / `return w.eq()`），
+        // 把该链展开前置——否则 `mapper.selectList(buildQuery(1))` 整条链为空
+        if (toolCall) {
+            List<PsiMethodCallExpression> toolChain = expandWrapperToolCall(factoryCall);
+            List<PsiMethodCallExpression> merged = new ArrayList<>(toolChain);
+            merged.addAll(chainCalls);
+            chainCalls = merged;
+        }
 
         // 链式终结点（Q17/U07-④⑤/U11-⑤，T-M15-01）：`service.lambdaQuery()...one()` / `service.lambdaUpdate()...remove()`。
         // 终结点是链的消费方法（非 Wrapper 操作），从链中剔除并记录消费语义。
@@ -1178,21 +1327,25 @@ public final class WrapperLocator {
     // ------------------------------------------------------------------
 
     /**
-     * M19.6（2026-08-13 用户实测）：wrapper 作为实参传入自定义 helper 方法
+     * D264 修 1：wrapper 作为实参传入自定义 helper 方法
      * （{@code applyBusinessOpenInfoFilter(wrapper, dto)}，清单 P16 "wrapper 作为方法入参就地修改"形态）——
-     * 展开方法体内对该形参的<b>直接链式调用</b>并入主链（helper 内追加的 apply/in/eq 等条件参与 SQL 生成）。
+     * 展开方法体内对该形参的链式调用并入主链，并<b>递归</b>跟进到更深的方法边界。
      *
-     * <p>规则：</p>
+     * <p>相比 M19.6 的「只展开一层」，本次补三件事（用户反馈「跳转到其他方法就被舍弃」）：</p>
      * <ul>
-     *  <li>仅收集链首 qualifier resolve 到对应形参的调用（{@code wrapper.apply(...)} / {@code wrapper.in(...)}）；</li>
-     *  <li>lambda 体内调用（{@code wrapper.and(w -> w.eq(...))}）的 w 是 lambda 参数，不在此收集（由 NestedArg 解析）；</li>
-     *  <li>只展开一层（helper 内不再递归传参）；</li>
-     *  <li>展开调用的逻辑位置由调用方锚定在 helper <b>调用点</b>之后（文件偏移可能早于主链）。</li>
+     *  <li>递归：helper 体内把 wrapper 继续传给另一个方法时，跟进那个方法体（{@code applyStatus → applyTenantScope}）；</li>
+     *  <li>别名：helper 体内 {@code target = w} 的直接赋值视为形参别名（只跳一层，不追多层变换）；</li>
+     *  <li>防护：深度上限 {@link #WRAPPER_CROSS_METHOD_MAX_DEPTH} + 方法身份 visited 门，互递归 helper 有限步终止。</li>
      * </ul>
+     *
+     * <p>成本口径（M10 性能红线）：只被 {@code buildChain}（预览路径）调用；每次展开对方法体做一次
+     * {@code collectElementsOfType}，visited 门保证同一方法体只遍历一次，故总遍历次数上界 = 不同方法数。
+     * 不引入 {@code ReferencesSearch}，递归链不进入 gutter 热路径。</p>
+     *
+     * @param callSiteOffset 调用点在<b>锚点文件</b>里的逻辑位置（展开结果全部锚定在此，不取 helper 内偏移）
      */
-    private static List<PsiMethodCallExpression> expandHelperCalls(PsiMethodCallExpression call, PsiReferenceExpression ref) {
-        PsiMethod method = call.resolveMethod();
-        if (method == null || method.getBody() == null) return List.of();
+    private static List<ChainCallEntry> expandHelperCalls(PsiMethodCallExpression call, PsiReferenceExpression ref,
+                                                          int callSiteOffset) {
         PsiExpression[] expressions = call.getArgumentList().getExpressions();
         int paramIndex = -1;
         for (int i = 0; i < expressions.length; i++) {
@@ -1202,22 +1355,261 @@ public final class WrapperLocator {
             }
         }
         if (paramIndex < 0) return List.of();
-        // Kotlin getParameter(index) 越界返回 null（→ emptyList）；Java 数组访问须显式边界检查
-        // （调用点实参数可能多于方法形参数：varargs/重载解析差异）
+        PsiMethod method = call.resolveMethod();
+        if (method == null) return List.of();
         PsiParameter[] parameters = method.getParameterList().getParameters();
         if (paramIndex >= parameters.length) return List.of();
         PsiParameter param = parameters[paramIndex];
-        List<PsiMethodCallExpression> result = new ArrayList<>();
-        for (PsiMethodCallExpression inner : PsiTreeUtil.collectElementsOfType(method.getBody(), PsiMethodCallExpression.class)) {
-            List<PsiMethodCallExpression> chain = ArgResolver.collectCallChain(inner);
-            if (chain.isEmpty()) continue;
-            PsiExpression headQualifier = chain.get(0).getMethodExpression().getQualifierExpression();
-            if (headQualifier instanceof PsiReferenceExpression
-                && ((PsiReferenceExpression) headQualifier).resolve() == param) {
-                result.addAll(chain);
+        List<ChainCallEntry> out = new ArrayList<>();
+        collectWrapperFlow(method, param, 0,
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()),
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()),
+            callSiteOffset,
+            (call.getMethodExpression().getReferenceName() != null ? call.getMethodExpression().getReferenceName() : "?")
+                + "@" + callSiteOffset,
+            paramSubstitutions(method, call),
+            out);
+        return out;
+    }
+
+    /**
+     * D315：把调用点实参按位置绑定到被调方法的形参
+     * （{@code applyNotIn(wrapper, Entity::getStationId, arr)} → {@code {column=Entity::getStationId, values=arr}}）。
+     *
+     * <p>这张表就是「工具类的列/值形参」能被解析的唯一来源：helper 体内的 {@code notIn(column, …)} 里
+     * {@code column} 恒为 {@code PsiParameter}，没有替换表时 ArgResolver 求不出列，条件整条丢（RQ9）。</p>
+     *
+     * <p>口径：只认 {@link PsiParameter} <b>身份</b>，不认名字；变长参数位（形参少于实参）逐个绑到
+     * <b>最后一个</b>（varargs）形参，同一位多次写入取最后一次；继承表（{@code inherited}）先作用一层。</p>
+     */
+    private static Map<PsiParameter, PsiExpression> paramSubstitutions(PsiMethod method, PsiMethodCallExpression call) {
+        return paramSubstitutions(method, call, Map.of());
+    }
+
+    private static Map<PsiParameter, PsiExpression> paramSubstitutions(PsiMethod method, PsiMethodCallExpression call,
+                                                                       Map<PsiParameter, PsiExpression> inherited) {
+        PsiExpression[] args = call.getArgumentList().getExpressions();
+        PsiParameter[] params = method.getParameterList().getParameters();
+        if (args.length == 0 || params.length == 0) return Map.of();
+        Map<PsiParameter, PsiExpression> substitutions = new LinkedHashMap<>();
+        for (int index = 0; index < args.length; index++) {
+            PsiParameter param;
+            if (index < params.length) {
+                param = params[index];
+            } else if (params[params.length - 1].isVarArgs()) {
+                param = params[params.length - 1];
+            } else {
+                continue;
+            }
+            substitutions.put(param, ArgResolver.substituteParameter(args[index], inherited));
+        }
+        return substitutions;
+    }
+
+    /**
+     * D316：lambda 体内的跨方法展开——与 {@link #collectWrapperFlow} <b>同源</b>（同一实参判据、同一深度上限、
+     * 同一方法身份 visited 门），不另写一套判据。
+     *
+     * <p>形态：{@code wrapper.and(nested -> WrapperStaticHelpers.applyStationOnBase(nested, stationId));}
+     * ——lambda 体把形参继续交给工具方法。旧实现只把 lambda 体当链收（表达式体 collectCallChain /
+     * 块体 collectBlockBodyCalls），这条调用于是变成「未知链方法」被丢弃（D264 计划 §四 已登记的旁路）。</p>
+     *
+     * <p>判据与 {@code collectWrapperFlow} 的实参分支一字不差：调用实参里有<b>裸引用</b>解析到本 lambda 形参。
+     * 嵌套 lambda 子树整棵跳过——它的条件归它自己的 NestedArg，本层再收一遍会重复。</p>
+     */
+    static List<ExpandedFlowCall> expandLambdaHelperFlows(PsiLambdaExpression lambda) {
+        PsiElement body = lambda.getBody();
+        if (body == null) return List.of();
+        PsiParameter[] params = lambda.getParameterList().getParameters();
+        if (params.length == 0) return List.of();
+        List<PsiMethodCallExpression> calls = new ArrayList<>();
+        for (PsiMethodCallExpression call : PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class)) {
+            if (PsiTreeUtil.getParentOfType(call, PsiLambdaExpression.class) != lambda) continue;
+            calls.add(call);
+        }
+        calls.sort(Comparator.comparingInt(PsiElement::getTextRangeStartOffset));
+        List<ExpandedFlowCall> out = new ArrayList<>();
+        for (PsiMethodCallExpression call : calls) {
+            int argIndex = -1;
+            PsiExpression[] args = call.getArgumentList().getExpressions();
+            for (int i = 0; i < args.length; i++) {
+                if (!(args[i] instanceof PsiReferenceExpression reference)) continue;
+                if (reference.getQualifierExpression() != null) continue;
+                com.intellij.psi.PsiElement target;
+                try {
+                    target = reference.resolve();
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (target == null) continue;
+                boolean hits = false;
+                for (PsiParameter param : params) {
+                    if (param == target) {
+                        hits = true;
+                        break;
+                    }
+                }
+                if (hits) {
+                    argIndex = i;
+                    break;
+                }
+            }
+            if (argIndex < 0) continue;
+            PsiMethod method = call.resolveMethod();
+            if (method == null) continue;
+            PsiParameter[] methodParams = method.getParameterList().getParameters();
+            if (argIndex >= methodParams.length) continue;
+            PsiParameter param = methodParams[argIndex];
+            List<ChainCallEntry> entries = new ArrayList<>();
+            collectWrapperFlow(method, param, 0,
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()),
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()),
+                call.getTextRange().getStartOffset(),
+                (call.getMethodExpression().getReferenceName() != null ? call.getMethodExpression().getReferenceName() : "?")
+                    + "@" + call.getTextRange().getStartOffset(),
+                paramSubstitutions(method, call),
+                entries);
+            for (ChainCallEntry entry : entries) {
+                out.add(new ExpandedFlowCall(entry.call, entry.argSubstitutions, call));
             }
         }
-        return result;
+        return out;
+    }
+
+    /**
+     * D264 修 1：在 {@code method} 方法体内收集「wrapper 变量 {@code wrapperVar} 上发生的条件调用」，
+     * 并对「把 wrapper 继续传给另一个方法」的调用递归展开。
+     *
+     * <p>三条收集规则：</p>
+     * <ol>
+     *  <li>链首 qualifier resolve 到 {@code wrapperVar}（或其别名）→ 收集整条链（{@code w.eq(a).like(b)} 全收）；</li>
+     *  <li>{@code wrapperVar} 出现在某调用的<b>直接实参</b>里 → 递归展开该调用的对应形参；</li>
+     *  <li>其它调用（{@code log.info(...)} / 纯计算）不收集——伪条件的过滤另由 {@link #isPseudoConditionCall} 兜底。</li>
+     * </ol>
+     *
+     * <p>lambda 体内的调用不在本函数收（由 ArgResolver.resolveNestedLambda 负责），
+     * 否则 {@code w.and(x -> x.eq(...))} 会被重复计入。</p>
+     */
+    private static void collectWrapperFlow(PsiMethod method, PsiVariable wrapperVar, int depth,
+                                           Set<PsiMethod> visitedMethods, Set<PsiVariable> visitedVars,
+                                           int callSiteOffset, String path,
+                                           Map<PsiParameter, PsiExpression> substitutions,
+                                           List<ChainCallEntry> out) {
+        // 环防护：add 的返回值即门——重入直接返回，方法体遍历次数严格等于「不同 method 数」
+        if (!visitedMethods.add(method)) return;
+        if (depth >= WRAPPER_CROSS_METHOD_MAX_DEPTH) return;
+        PsiElement body = method.getBody();
+        if (body == null) return;
+
+        List<PsiVariable> aliases = directAliasesOf(body, wrapperVar);
+        List<PsiMethodCallExpression> bodyCalls = new ArrayList<>();
+        for (PsiMethodCallExpression call : PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class)) {
+            if (PsiTreeUtil.getParentOfType(call, PsiLambdaExpression.class) != null) continue;
+            bodyCalls.add(call);
+        }
+        bodyCalls.sort(Comparator.comparingInt(PsiElement::getTextRangeStartOffset));
+
+        Set<PsiMethodCallExpression> emitted =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        String bodyPath = path + "/" + method.getName();
+        for (PsiMethodCallExpression bodyCall : bodyCalls) {
+            if (emitted.contains(bodyCall)) continue;
+            // ① wrapper 变量（或别名）上的条件链
+            List<PsiMethodCallExpression> chain = ArgResolver.collectCallChain(bodyCall);
+            PsiMethodCallExpression head = chain.isEmpty() ? null : chain.get(0);
+            PsiExpression headQualifier = head != null ? head.getMethodExpression().getQualifierExpression() : null;
+            com.intellij.psi.PsiElement headTarget = null;
+            if (headQualifier instanceof PsiReferenceExpression) {
+                try {
+                    headTarget = ((PsiReferenceExpression) headQualifier).resolve();
+                } catch (Throwable e) {
+                    headTarget = null;
+                }
+            }
+            if (headTarget != null && isFlowTarget(headTarget, wrapperVar, aliases)) {
+                for (PsiMethodCallExpression wrapperCall : collectExtendingChain(bodyCall)) {
+                    if (emitted.add(wrapperCall)) {
+                        out.add(new ChainCallEntry(wrapperCall, callSiteOffset, out.size(), bodyPath, substitutions));
+                    }
+                }
+                continue;
+            }
+            // ② wrapper 继续传给另一个方法 → 递归（先判深度，再 resolve）
+            int argIndex = -1;
+            PsiExpression[] args = bodyCall.getArgumentList().getExpressions();
+            for (int i = 0; i < args.length; i++) {
+                if (!(args[i] instanceof PsiReferenceExpression reference)) continue;
+                com.intellij.psi.PsiElement target;
+                try {
+                    target = reference.resolve();
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (target != null && isFlowTarget(target, wrapperVar, aliases)) {
+                    argIndex = i;
+                    break;
+                }
+            }
+            if (argIndex >= 0) {
+                if (depth + 1 >= WRAPPER_CROSS_METHOD_MAX_DEPTH) continue;
+                PsiMethod nested = bodyCall.resolveMethod();
+                if (nested == null) continue;
+                PsiParameter[] nestedParams = nested.getParameterList().getParameters();
+                if (argIndex >= nestedParams.length) continue;
+                collectWrapperFlow(nested, nestedParams[argIndex], depth + 1, visitedMethods, visitedVars,
+                    callSiteOffset, bodyPath,
+                    // D315：内层替换表就地展开外层形参，解析期因此只需做一层替换
+                    paramSubstitutions(nested, bodyCall, substitutions), out);
+            }
+        }
+    }
+
+    /** D264 修 1：{@code target} 是否就是 {@code wrapperVar} 本身或其<b>直接</b>别名（身份比较）。 */
+    private static boolean isFlowTarget(com.intellij.psi.PsiElement target, PsiVariable wrapperVar,
+                                        List<PsiVariable> aliases) {
+        if (target == wrapperVar) return true;
+        for (PsiVariable alias : aliases) {
+            if (alias == target) return true;
+        }
+        return false;
+    }
+
+    /**
+     * D264 修 1：方法体内由 {@code wrapperVar} <b>直接</b>赋值的局部别名（{@code W target = w;} / {@code target = w;}）。
+     * 只跳一层——{@code target2 = target} 这种多层别名变换不追，避免过度推断把无关变量卷进链。
+     */
+    private static List<PsiVariable> directAliasesOf(PsiElement body, PsiVariable wrapperVar) {
+        List<PsiVariable> aliases = new ArrayList<>();
+        for (PsiLocalVariable local : PsiTreeUtil.collectElementsOfType(body, PsiLocalVariable.class)) {
+            if (!(local.getInitializer() instanceof PsiReferenceExpression init)) continue;
+            com.intellij.psi.PsiElement resolved;
+            try {
+                resolved = init.resolve();
+            } catch (Throwable e) {
+                continue;
+            }
+            if (resolved == wrapperVar) aliases.add(local);
+        }
+        for (PsiAssignmentExpression assign : PsiTreeUtil.collectElementsOfType(body, PsiAssignmentExpression.class)) {
+            if (!(assign.getRExpression() instanceof PsiReferenceExpression rhs)) continue;
+            com.intellij.psi.PsiElement resolved;
+            try {
+                resolved = rhs.resolve();
+            } catch (Throwable e) {
+                continue;
+            }
+            if (resolved != wrapperVar) continue;
+            if (assign.getLExpression() instanceof PsiReferenceExpression lhsRef) {
+                com.intellij.psi.PsiElement lhs;
+                try {
+                    lhs = lhsRef.resolve();
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (lhs instanceof PsiVariable lhsVar) aliases.add(lhsVar);
+            }
+        }
+        return aliases;
     }
 
     /**
@@ -1272,14 +1664,19 @@ public final class WrapperLocator {
                 : resolveTableInfo(entityClass, typeArgName, variable.getProject());
         String constructorAlias = extractConstructorAlias(variable.getInitializer());
 
-        // (调用, 逻辑顺序锚点) 对；锚点=所属主链调用的 endOffset
-        List<Object[]> callElements = new ArrayList<>();
+        // D264：条目化链收集（调用 + 锚点文件坐标系的逻辑位置 + 形参替换表）
+        List<ChainCallEntry> callElements = new ArrayList<>();
         // T-PreviewStmtTypeScope：消费识别产物是**证据清单**（档位 + 方法名 + 行号 + 语句区间），四个标志
         // 由 decideConsumption 按锚点位置单点决定，见循环内注释。
         List<WrapperConsumption> consumptions = new ArrayList<>();
         // T-PreviewStmtTypeScope：重新赋值点（赋值 LHS 是该变量）——wrapper 被重新赋值即开启一段新的
         // 条件生命周期，filterCallsToAnchorSegment 据此只收锚点所在段的链上调用。
         List<Integer> assignmentOffsets = new ArrayList<>();
+        // D264 修 3：`w = decorate(w, ...)` 这类**自引用赋值**（RHS 引用了 LHS 同一个变量）不是生命周期重置——
+        // 它是对同一 wrapper 的继续加工，若按重置切段会把此前的 eq 全滤掉（R4 实测从 [eq,ne] 变 [ne]）。
+        // 只放行自引用赋值，不放宽到所有赋值：`w = new LambdaQueryWrapper<>()` 必须仍然切段
+        // （PreviewStmtTypeScopeTest:168/218/226 钉住「delete 段不得带 update 段条件」）。
+        Set<Integer> selfRefAssignments = new java.util.HashSet<>();
         // XB（M44）：DeleteChain 变量分步形态（`DeleteChain c = DeleteChain.of(mapper, X.class); c.eq(...)`)
         // → DELETE 语义（XbatisConverter 按 deleteConsumed 分派）；删除语义来自链类型本身而非引用消费，
         // 按变量声明位置记为证据（锚点在声明语句内即命中）。
@@ -1291,17 +1688,33 @@ public final class WrapperLocator {
         // R12 T-PaginationSim：连同 searchCount 标志一并解析（D3=A，默认 true 对齐 MP Page 默认）
         LimitClause pageLimit = null;
         boolean pageSearchCount = true;
+        com.intellij.psi.PsiFile anchorFile = variable.getContainingFile();
 
         // 1. 初始化表达式中的链式调用；若链首为工厂方法调用（baseJoinWrapper()），展开其方法体内的 wrapper 链（P03）；
-        //    Wrappers 静态工厂调用（Wrappers.<T>lambdaQuery()）不是 Wrapper 操作，从链中剔除
+        //    Wrappers 静态工厂调用（Wrappers.<T>lambdaQuery()）不是 Wrapper 操作，从链中剔除。
+        //    D264 修 2：`LambdaQueryWrapper<X> w = FilterUtil.buildQuery(1)` 这类「工具方法返回 wrapper」
+        //    的初始化（qualifier 非 null，expandFactoryCalls 够不着）改走 expandWrapperToolCall。
         if (variable.getInitializer() != null) {
+            PsiExpression init = variable.getInitializer();
             List<PsiMethodCallExpression> initCalls =
-                ArgResolver.collectChainFromInitializer(variable.getInitializer());
+                ArgResolver.collectChainFromInitializer(init);
             // dropWhile { isWrapperFactoryCall(it) }
             int start = 0;
             while (start < initCalls.size() && isWrapperFactoryCall(initCalls.get(start))) start++;
-            for (PsiMethodCallExpression call : expandFactoryCalls(initCalls.size() > start ? initCalls.subList(start, initCalls.size()) : java.util.List.of())) {
-                callElements.add(new Object[]{call, call.getTextRange().getEndOffset()});
+            List<PsiMethodCallExpression> restCalls = initCalls.size() > start
+                ? initCalls.subList(start, initCalls.size()) : java.util.List.of();
+            List<PsiMethodCallExpression> toolChain = null;
+            if (init instanceof PsiMethodCallExpression && isWrapperReturningToolCall((PsiMethodCallExpression) init)) {
+                toolChain = expandWrapperToolCall((PsiMethodCallExpression) init);
+            }
+            List<PsiMethodCallExpression> expanded =
+                (toolChain != null && !toolChain.isEmpty()) ? toolChain : expandFactoryCalls(restCalls);
+            Integer anchorOffset = initCalls.isEmpty() ? null : initCalls.get(0).getTextRange().getEndOffset();
+            for (PsiMethodCallExpression call : expanded) {
+                // 跨文件展开（工厂方法在别的文件）锚定在调用点；本地链沿用自身偏移（与赋值点同坐标系）
+                Integer offset = call.getContainingFile() == anchorFile
+                    ? call.getTextRange().getEndOffset() : anchorOffset;
+                callElements.add(new ChainCallEntry(call, offset != null ? offset : 0, callElements.size(), "init"));
             }
         }
 
@@ -1314,7 +1727,11 @@ public final class WrapperLocator {
             PsiElement refParent = refExpression.getParent();
             if (refParent instanceof PsiAssignmentExpression
                     && ((PsiAssignmentExpression) refParent).getLExpression() == refExpression) {
-                assignmentOffsets.add(refExpression.getTextRange().getStartOffset());
+                int offset = refExpression.getTextRange().getStartOffset();
+                assignmentOffsets.add(offset);
+                if (assignmentRhsReferences((PsiAssignmentExpression) refParent, variable)) {
+                    selfRefAssignments.add(offset);
+                }
             }
             PsiMethodCallExpression consumerCall = consumerCallOf(refExpression);
             if (consumerCall != null) {
@@ -1348,72 +1765,87 @@ public final class WrapperLocator {
             PsiExpression qualifier = call.getMethodExpression().getQualifierExpression();
             boolean isDirect = qualifier == refExpression;
             if (isDirect) {
+                int anchorOffset = call.getTextRange().getEndOffset();
                 for (PsiMethodCallExpression c : collectExtendingChain(call)) {
-                    callElements.add(new Object[]{c, call.getTextRange().getEndOffset()});
+                    callElements.add(new ChainCallEntry(c, anchorOffset, callElements.size(), "direct"));
                 }
             }
             boolean isLambdaConverted = qualifier instanceof PsiMethodCallExpression
                 && "lambda".equals(((PsiMethodCallExpression) qualifier).getMethodExpression().getReferenceName())
                 && ((PsiMethodCallExpression) qualifier).getMethodExpression().getQualifierExpression() == refExpression;
             if (isLambdaConverted) {
-                callElements.add(new Object[]{call, call.getTextRange().getEndOffset()});
+                callElements.add(new ChainCallEntry(call, call.getTextRange().getEndOffset(), callElements.size(), "lambda"));
             }
-            // M19.6（2026-08-13 用户实测）：wrapper 作为<b>实参</b>传入自定义 helper 方法
-            // （`applyBusinessOpenInfoFilter(wrapper, dto)`，清单 P16 "wrapper 作为方法入参就地修改"）——
-            // 展开方法体内对该形参的链式调用；展开调用<b>锚定在 helper 调用点</b>（逻辑顺序，而非文件偏移）
+            // M19.6（2026-08-13 用户实测）/ D264 修 1：wrapper 作为实参传入自定义 helper 方法
+            // （`applyBusinessOpenInfoFilter(wrapper, dto)`，清单 P16）——递归展开方法体内对该形参的链式调用；
+            // 展开调用一律锚定在 helper 调用点（逻辑顺序，源码偏移可能属于别的文件）
             for (PsiExpression arg : call.getArgumentList().getExpressions()) {
                 if (arg == refExpression) {
-                    for (PsiMethodCallExpression c : expandHelperCalls(call, refExpression)) {
-                        callElements.add(new Object[]{c, call.getTextRange().getEndOffset()});
-                    }
+                    callElements.addAll(expandHelperCalls(call, refExpression, call.getTextRange().getEndOffset()));
                     break;
                 }
             }
         }
 
-        // 合并去重（注意：链式调用表达式的 textOffset 可能相同——都从 new 起始，
-        // 必须用 endOffset 区分）；按**逻辑顺序**排序：主链按源码偏移，跨方法展开的调用
-        // 锚定其 helper 调用点（M19.6），组内按自身源码偏移
-        LinkedHashSet<Integer> seenEnds = new LinkedHashSet<>();
-        List<Object[]> distinctElements = new ArrayList<>();
-        for (Object[] pair : callElements) {
-            int endOffset = ((PsiMethodCallExpression) pair[0]).getTextRange().getEndOffset();
-            if (seenEnds.add(endOffset)) distinctElements.add(pair);
+        // 合并去重：D264 起按（文件, 调用表达式）身份去重——distinctBy(endOffset) 不含文件判定，
+        // 跨文件展开时两条不同调用可能因 endOffset 相同而互相挤掉（条件永久消失）。
+        // 展开路径（ChainCallEntry.path）刻意不进键：同一 helper 对同一变量调两次时，方法体内的调用
+        // 表达式是同一个 PSI 元素，按路径分会重复计入（V6 要求 P1/P2 的收集结果不变）。
+        Set<String> seenCallKeys = new java.util.HashSet<>();
+        List<ChainCallEntry> distinctElements = new ArrayList<>();
+        for (ChainCallEntry entry : callElements) {
+            String key = (entry.call.getContainingFile() != null ? entry.call.getContainingFile().getName() : "?")
+                + "@" + entry.call.getTextRange().getStartOffset() + "-" + entry.call.getTextRange().getEndOffset();
+            if (seenCallKeys.add(key)) distinctElements.add(entry);
         }
-        distinctElements.sort(Comparator
-            .comparingInt((Object[] pair) -> (Integer) pair[1])
-            .thenComparingInt(pair -> ((PsiMethodCallExpression) pair[0]).getTextRange().getEndOffset()));
-        List<PsiMethodCallExpression> sortedCalls = new ArrayList<>();
-        for (Object[] pair : distinctElements) sortedCalls.add((PsiMethodCallExpression) pair[0]);
+        List<ChainCallEntry> sortedCalls = new ArrayList<>(distinctElements);
+        sortedCalls.sort(Comparator
+            .comparingInt((ChainCallEntry e) -> e.orderOffset)
+            .thenComparingInt(e -> e.subOrder));
 
         // M19.6（2026-08-13 用户实测）：wrapper.clear() 截断——MP 语义清空全部条件；
         // 按源码顺序遇 clear() 丢弃此前已收集的调用（clear 自身不入链）
-        List<PsiMethodCallExpression> truncatedCalls = new ArrayList<>();
-        for (PsiMethodCallExpression call : sortedCalls) {
-            if (CLEAR_METHOD.equals(call.getMethodExpression().getReferenceName())) {
+        List<ChainCallEntry> truncatedCalls = new ArrayList<>();
+        for (ChainCallEntry entry : sortedCalls) {
+            if (CLEAR_METHOD.equals(entry.call.getMethodExpression().getReferenceName())) {
                 truncatedCalls.clear();
             } else {
-                truncatedCalls.add(call);
+                truncatedCalls.add(entry);
             }
         }
 
-        // P15（T-M15-05）：if/else 互斥分支——排序后（源码序）同一 if 语句内的调用只保留第一个分支
-        // （then），避免 `if (x) { w.eq(...) } else { w.in(...) }` 合并成 AND 双条件
-        Set<PsiIfStatement> seenIfStatements = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        List<PsiMethodCallExpression> dedupedCalls = new ArrayList<>();
-        for (PsiMethodCallExpression call : truncatedCalls) {
-            PsiIfStatement enclosingIf = PsiTreeUtil.getParentOfType(call, PsiIfStatement.class, false);
-            if (enclosingIf == null || seenIfStatements.add(enclosingIf)) dedupedCalls.add(call);
+        // D264 修 4：伪条件守卫——非条件/非结构/非工厂方法不得静默入链（R5 的 `[buildQuery]`：
+        // 工具方法名被 ArgResolver 当成 wrapper 条件方法，属「宁可不识别，不可出错误 SQL」的违例）。
+        // 自研链方法（`w.statusEq(...)`）的 qualifier 解析到 wrapper 变量，属真条件，放行。
+        List<ChainCallEntry> conditionCalls = new ArrayList<>();
+        for (ChainCallEntry entry : truncatedCalls) {
+            if (isPseudoConditionCall(entry.call)) {
+                LOG.debug("D264 剔除伪条件调用: " + entry.call.getText() + " @"
+                    + (entry.call.getContainingFile() != null ? entry.call.getContainingFile().getName() : "?"));
+            } else {
+                conditionCalls.add(entry);
+            }
         }
+
+        // P15（T-M15-05）/ D264 修 6：if/else 互斥分支——同一 if 语句内只保留锚点所在分支的调用
+        // （锚点不在该 if 内时沿用源码序第一分支的既有口径）。同分支内的多个调用必须全部保留——
+        // 旧实现是「同一 if 只留源码序第一个调用」，会杀掉 `if (x) { w.eq(a); w.ne(b); }` 的 ne。
+        List<ChainCallEntry> dedupedCalls = dedupeIfBranches(conditionCalls, anchor);
 
         // T-PreviewStmtTypeScope：重新赋值分段——锚点落在哪一段条件生命周期，就只收那一段的链上调用
         // （demo 语料 WrapperReuseRepro：重新赋值行的锚点若收全量，DELETE 会带上 update 段的 user_id/status）
-        List<PsiMethodCallExpression> segmentCalls =
-            filterCallsToAnchorSegment(dedupedCalls, assignmentOffsets, anchorOffsetOf(anchor));
+        List<Integer> filteredAssignments = new ArrayList<>();
+        for (Integer offset : assignmentOffsets) {
+            if (!selfRefAssignments.contains(offset)) filteredAssignments.add(offset);
+        }
+        List<ChainCallEntry> segmentCalls =
+            filterEntriesToAnchorSegment(dedupedCalls, filteredAssignments, anchorOffsetOf(anchor));
+        // D315：展开调用带着「形参 → 调用点实参」替换表进解析层，工具类的列/值形参据此回填
         List<WrapperCall> wrapperCalls = new ArrayList<>();
-        for (PsiMethodCallExpression call : segmentCalls) {
-            wrapperCalls.add(ArgResolver.toWrapperCall(call, table,
-                info.entityClass != null ? info.entityClass.getName() : null, resolveVariables));
+        for (ChainCallEntry entry : segmentCalls) {
+            wrapperCalls.add(ArgResolver.toWrapperCall(entry.call, table,
+                info.entityClass != null ? info.entityClass.getName() : null, resolveVariables,
+                entry.argSubstitutions));
         }
         // T-PreviewStmtTypeScope M2（D-2）：从全部消费证据里按锚点位置选一条决定语句类型；
         // D-3 的强制档位（面板切换）优先于 D-2。

@@ -1,5 +1,8 @@
 package cn.song.mybatisplus.visualizer.psi.jpa;
 
+import cn.song.mybatisplus.visualizer.model.LimitClause;
+import cn.song.mybatisplus.visualizer.model.SqlValue;
+import cn.song.mybatisplus.visualizer.psi.ExpressionEvaluator;
 import cn.song.mybatisplus.visualizer.psi.PreviewReceiverResolver;
 import cn.song.mybatisplus.visualizer.psource.SqlStringConcatenator;
 import com.intellij.psi.PsiArrayInitializerExpression;
@@ -127,8 +130,60 @@ public final class CustomDaoHqlLocator {
     /** HQL 命名参数正则。匹配 `:paramName` 形式的命名参数（排除 `::` 类型转换运算符）。 */
     private static final Pattern NAMED_PARAM_PATTERN = Pattern.compile("(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)");
 
+    // ------------------------------------------------------------------
+    // T-CustomDaoPageArgs：分页形参名白名单（D-2 参数名优先，未命中再走「末两个整型」兜底）
+    // ------------------------------------------------------------------
+
+    /**
+     * 分页形参名白名单——<b>offset 语义</b>（0 基「跳过多少行」，对应 Hibernate {@code setFirstResult}）。
+     *
+     * <p>与 converter/jpa 的 JpaQueryEnhancer 的 Pageable 链同口径：
+     * {@code start <= 0} 只出行数限制、{@code > 0} 加 OFFSET（见 {@link #resolvePageLimit}）。
+     * 小写比较（{@link PsiParameter#getName()} 原样大小写，形参名大小写各工程不一）。</p>
+     */
+    private static final Set<String> PAGE_OFFSET_ARG_NAMES = Set.of("firstresult", "firstrow", "start", "offset");
+
+    /** 分页形参名白名单——<b>行数语义</b>（最多返回多少行，对应 Hibernate {@code setMaxResults}）。 */
+    private static final Set<String> PAGE_COUNT_ARG_NAMES = Set.of("maxresults", "max", "limit", "pagesize", "rows");
+
+    /**
+     * 分页形参名白名单——<b>1 基页码语义</b>（第几页，{@code offset = (pageNo - 1) * pageSize}）。
+     *
+     * <p>不能当 offset 直接用：{@code pageNo=1} 指的正是首行（offset 0），直接内联会得到
+     * {@code OFFSET 1}（差一页）。仅在「页码 + 行数」两个形参都认出时才换算（{@link #pageNumberOffset}）。</p>
+     */
+    private static final Set<String> PAGE_NUMBER_ARG_NAMES = Set.of("pageno", "pagenum", "pageindex");
+
+    /** 「末两个整型兜底」认的整型形参类型（简名 / 全名两形态，去泛型后比较）。 */
+    private static final Set<String> INTEGRAL_PARAM_TYPES = Set.of(
+            "int", "Integer", "long", "Long", "short", "Short", "byte", "Byte", "java.lang.Number");
+
+    /**
+     * 分页实参识别的最小实参个数。
+     *
+     * <p>{@code findByQueryMaxNum(hql, names, values, start, max)}＝5；{@code findByQueryPaged(hql, start, max)}＝3。
+     * 少于 3 个实参不可能同时承载「查询 + 两个分页实参」——先按个数短路，避免为普通 DAO 调用白付
+     * 一次 {@code resolveMethod}（本定位器在 gutter 判定里被逐调用调用，解析成本要省）。</p>
+     */
+    private static final int MIN_ARGS_WITH_PAGING = 3;
+
+    /** 分页实参在源码中的可静态求值形态：纯整数字面量（{@code 0} / {@code 10} / {@code 10L}）。 */
+    private static final Pattern INT_LITERAL = Pattern.compile("-?\\d+");
+
     /** 单例（保持对 Kotlin `CustomDaoHqlLocator.method()` 调用的二进制兼容）。 */
     public static final CustomDaoHqlLocator INSTANCE = new CustomDaoHqlLocator();
+
+    // T-PerfSweep35 券01 取证缝（package-private：仅供测试读数，不参与任何分支判断）
+    final java.util.concurrent.atomic.AtomicInteger path1Runs = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.AtomicInteger path3Runs = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.AtomicInteger bodyScanCalls = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** T-PerfSweep35 券01：测试前清零取证缝（master resetCostCountersForTest 等价）。 */
+    void resetCostCountersForTest() {
+        path1Runs.set(0);
+        path3Runs.set(0);
+        bodyScanCalls.set(0);
+    }
 
     private CustomDaoHqlLocator() {
     }
@@ -148,6 +203,7 @@ public final class CustomDaoHqlLocator {
     public static CustomDaoHqlInfo locate(@NotNull PsiElement anchor) {
         // 路径 1：anchor 是 PsiMethodCallExpression → 精确匹配该调用
         if (anchor instanceof PsiMethodCallExpression) {
+            path1Runs.incrementAndGet(); // T-PerfSweep35 券01 取证缝
             return locateFromCall((PsiMethodCallExpression) anchor);
         }
 
@@ -158,8 +214,14 @@ public final class CustomDaoHqlLocator {
         PsiCodeBlock body = method.getBody();
         if (body == null) return null;
 
+        java.util.List<PsiMethodCallExpression> allCalls =
+                new ArrayList<>(PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class));
+        // T-PerfSweep35 券01 取证缝：路径 3 的成本 = 体内调用总数（下面对每个 call 各判一次）
+        path3Runs.incrementAndGet();
+        bodyScanCalls.addAndGet(allCalls.size());
+
         // 路径 3：扫描方法体内全部方法调用，识别自定义 DAO HQL 调用
-        for (PsiMethodCallExpression call : PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class)) {
+        for (PsiMethodCallExpression call : allCalls) {
             CustomDaoHqlInfo info = locateFromCall(call);
             if (info != null) return info;
         }
@@ -192,8 +254,205 @@ public final class CustomDaoHqlLocator {
                         classifyHibernateTemplateMethod(call.getMethodExpression().getReferenceName()),
                         DaoQueryKind.HQL)
                 : DaoQueryKind.HQL;
+        // T-CustomDaoPageArgs：分页实参 → LimitClause（识别不出 / 方法解析不到 → null，维持既有产物）
+        PageLimitResult pageLimit = resolvePageLimit(call);
 
-        return new CustomDaoHqlInfo(hql, result.literal(), entityClassName, parameters, method, paramSource, kind);
+        return new CustomDaoHqlInfo(hql, result.literal(), entityClassName, parameters, method, paramSource, kind,
+                pageLimit.limit(), pageLimit.limitParamNames());
+    }
+
+    // ------------------------------------------------------------------
+    // T-CustomDaoPageArgs：分页实参 → LimitClause
+    // ------------------------------------------------------------------
+
+    /** 分页形参定位结果（T-CustomDaoPageArgs；master private data class PagingParamPair）。 */
+    private record PagingParamPair(int offsetIndex, int countIndex, boolean pageNumberStyle) {
+        PagingParamPair(int offsetIndex, int countIndex) {
+            this(offsetIndex, countIndex, false);
+        }
+    }
+
+    /** {@link #resolvePageLimit} 的返回载体（Java 侧 Pair(LimitClause?, List&lt;String&gt;) 等价物）。 */
+    private record PageLimitResult(LimitClause limit, List<String> limitParamNames) {
+        static final PageLimitResult NO_PAGING = new PageLimitResult(null, List.of());
+    }
+
+    /**
+     * 把自定义 DAO 调用的分页实参求成 {@link LimitClause}（T-CustomDaoPageArgs / D-1 真实分页渲染）。
+     *
+     * <p>只对<b>能解析到 {@link PsiMethod}</b> 的调用生效（解析不到一律 fail-open：不改写、不报错），
+     * 形参识别按 D-2（参数名白名单优先 → 末两个整型兜底 → 都落空不改写），
+     * 实参求值按 D-3（字面量内联、非字面量 {@code ?} + 参数行）。</p>
+     *
+     * <p>语义与 converter/jpa 的 JpaQueryEnhancer 的 Pageable 链同口径
+     * （Hibernate {@code setFirstResult} / {@code setMaxResults}）：{@code start<=0} 只出行数、
+     * {@code start>0} 加 OFFSET、{@code max<=0} 不出分页（登记边界——真机 {@code setMaxResults(0)}
+     * 返回 0 行，不在这里猜）。</p>
+     *
+     * @return 分页模型 + 分页占位符名；不设分页时 {@code (null, emptyList())}
+     */
+    private static PageLimitResult resolvePageLimit(PsiMethodCallExpression call) {
+        var args = call.getArgumentList().getExpressions();
+        if (args.length < MIN_ARGS_WITH_PAGING) return PageLimitResult.NO_PAGING;
+        // fail-open：解析不到被调方法（跨模块未编译、动态代理接口等）就维持现状，不加分页、不抛
+        PsiMethod callee;
+        try {
+            callee = call.resolveMethod();
+        } catch (Throwable e) {
+            return PageLimitResult.NO_PAGING;
+        }
+        if (callee == null) return PageLimitResult.NO_PAGING;
+        var params = callee.getParameterList().getParameters();
+        PagingParamPair paging = matchPagingParams(params);
+        if (paging == null) return PageLimitResult.NO_PAGING;
+        // 实参少于形参（可变参尾部形态等）→ 位置对不上，按「认不出」处理
+        if (paging.offsetIndex() >= args.length || paging.countIndex() >= args.length) return PageLimitResult.NO_PAGING;
+        PsiExpression offsetArg = args[paging.offsetIndex()];
+        PsiExpression countArg = args[paging.countIndex()];
+
+        SqlValue countValue = pageArgValue(countArg, params[paging.countIndex()].getName());
+        Long countLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
+        // §三 已登记边界：max <= 0 按「不设」处理（demo CommonDao KDoc 同口径）
+        if (countLiteral != null && countLiteral <= 0L) return PageLimitResult.NO_PAGING;
+
+        SqlValue offsetValue;
+        if (paging.pageNumberStyle()) {
+            offsetValue = pageNumberOffset(pageArgValue(offsetArg, params[paging.offsetIndex()].getName()), countValue);
+        } else {
+            SqlValue startValue = pageArgValue(offsetArg, params[paging.offsetIndex()].getName());
+            if (startValue instanceof SqlValue.Literal startLit) {
+                // start <= 0 → 只出 count（与 PageRequest.of(0, size) 内联成 LIMIT size 同口径）
+                Long startLong = tryParseLong(startLit.unquoted());
+                offsetValue = (startLong != null && startLong > 0L) ? startLit : null;
+            } else if (startValue instanceof SqlValue.Placeholder startPh) {
+                // 非字面量 → `?` 占位（D-3），值由面板参数行回填
+                offsetValue = startPh;
+            } else {
+                offsetValue = null;
+            }
+        }
+        LimitClause limit = new LimitClause(offsetValue, countValue);
+        // 占位名按 SQL 中 `?` 出现顺序给出（Dialect.renderLimit 恒先 offset 后 count）
+        List<String> placeholderNames = new ArrayList<>();
+        if (offsetValue instanceof SqlValue.Placeholder p) placeholderNames.add(p.getSource());
+        if (countValue instanceof SqlValue.Placeholder p) placeholderNames.add(p.getSource());
+        return new PageLimitResult(limit, List.copyOf(placeholderNames));
+    }
+
+    /** Kotlin {@code String.toLongOrNull()} 等价：解析失败返回 null。 */
+    private static Long tryParseLong(String text) {
+        try {
+            return Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 在形参表里定位「分页形参对」（D-2：白名单优先，未命中按末两个整型兜底）。
+     *
+     * <p>白名单命中要求形参是整型——名为 {@code start} 的 {@code String} 形参不是分页；
+     * 兜底要求最后两个形参都是整型，两者都不成立时返回 null（＝不改写）。</p>
+     */
+    private static PagingParamPair matchPagingParams(com.intellij.psi.PsiParameter[] params) {
+        if (params.length < 2) return null;
+        List<String> nameOf = new ArrayList<>(params.length);
+        for (com.intellij.psi.PsiParameter param : params) {
+            String n = param.getName();
+            nameOf.add(n == null ? "" : n.toLowerCase(java.util.Locale.ROOT));
+        }
+        Integer offsetIndex = null;
+        Integer pageNumberIndex = null;
+        Integer countIndex = null;
+        for (int i = 0; i < params.length; i++) {
+            if (offsetIndex == null && PAGE_OFFSET_ARG_NAMES.contains(nameOf.get(i)) && isIntegralParam(params[i])) {
+                offsetIndex = i;
+            }
+            if (pageNumberIndex == null && PAGE_NUMBER_ARG_NAMES.contains(nameOf.get(i)) && isIntegralParam(params[i])) {
+                pageNumberIndex = i;
+            }
+            if (countIndex == null && PAGE_COUNT_ARG_NAMES.contains(nameOf.get(i)) && isIntegralParam(params[i])) {
+                countIndex = i;
+            }
+        }
+        if (countIndex != null) {
+            if (pageNumberIndex != null && !pageNumberIndex.equals(countIndex)) {
+                return new PagingParamPair(pageNumberIndex, countIndex, true);
+            }
+            if (offsetIndex != null && !offsetIndex.equals(countIndex)) {
+                return new PagingParamPair(offsetIndex, countIndex);
+            }
+        }
+        // 兜底：末两个整型形参（签名不规范但位置规矩的 DAO）
+        int startCandidate = params.length - 2;
+        int countCandidate = params.length - 1;
+        if (isIntegralParam(params[startCandidate]) && isIntegralParam(params[countCandidate])) {
+            return new PagingParamPair(startCandidate, countCandidate);
+        }
+        return null;
+    }
+
+    /** 形参是否为整型（去泛型后比简名/全名；{@code Integer}/{@code long} 等均收）。 */
+    private static boolean isIntegralParam(com.intellij.psi.PsiParameter param) {
+        String typeName;
+        try {
+            typeName = param.getType().getCanonicalText();
+        } catch (Throwable e) {
+            return false;
+        }
+        int generic = typeName.indexOf('<');
+        if (generic >= 0) typeName = typeName.substring(0, generic);
+        for (String t : INTEGRAL_PARAM_TYPES) {
+            if (typeName.equals(t) || typeName.endsWith("." + t)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 求值一个分页实参：可静态求值的整数字面量 → {@link SqlValue.Literal}；其余 → {@link SqlValue.Placeholder}。
+     *
+     * <p>占位名优先取调用点实参的引用名（{@code start}），退回形参名，再退回表达式源码文本——
+     * 面板参数行据此回填，与 {@code ?} 位置一一对应（D-3）。</p>
+     */
+    private static SqlValue pageArgValue(PsiExpression expr, String paramName) {
+        String literal = null;
+        try {
+            SqlValue evaluated = ExpressionEvaluator.evaluate(expr);
+            if (evaluated instanceof SqlValue.Literal lit) literal = lit.unquoted();
+        } catch (Throwable e) {
+            // runCatching 语义：求值失败按非字面量处理
+        }
+        if (literal != null && INT_LITERAL.matcher(literal).matches()) {
+            return new SqlValue.Literal(literal);
+        }
+        String source = null;
+        if (expr instanceof PsiReferenceExpression ref) source = ref.getReferenceName();
+        if (source == null && paramName != null && !paramName.isBlank()) source = paramName;
+        if (source == null) source = expr.getText();
+        return new SqlValue.Placeholder(source);
+    }
+
+    /**
+     * 1 基页码 → offset 换算：{@code (pageNo - 1) * pageSize}。
+     *
+     * <p>双字面量时直接内联（{@code pageNo=3, pageSize=20} → offset 40）；任一为运行时值则给出占位符，
+     * 来源名写成算式文本（{@code (pageNo - 1) * pageSize}），保证 {@code ?} 数与参数行条目数一致且可读。
+     * 换算结果 {@code <= 0}（首页）按「无 OFFSET」处理，与 {@code start<=0} 同口径。</p>
+     */
+    private static SqlValue pageNumberOffset(SqlValue pageValue, SqlValue countValue) {
+        Long pageLiteral = pageValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
+        Long sizeLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
+        if (pageLiteral != null && sizeLiteral != null) {
+            long offset = (pageLiteral - 1L) * sizeLiteral;
+            return offset > 0L ? new SqlValue.Literal(Long.toString(offset)) : null;
+        }
+        String pageSource = pageValue instanceof SqlValue.Placeholder p ? p.getSource()
+                : pageValue instanceof SqlValue.Literal l ? l.unquoted() : null;
+        if (pageSource == null) return null;
+        String sizeSource = countValue instanceof SqlValue.Placeholder p ? p.getSource()
+                : countValue instanceof SqlValue.Literal l ? l.unquoted() : null;
+        if (sizeSource == null) return null;
+        return new SqlValue.Placeholder("(" + pageSource + " - 1) * " + sizeSource);
     }
 
     // ------------------------------------------------------------------
@@ -269,12 +528,84 @@ public final class CustomDaoHqlLocator {
     private static boolean matchesDaoQualifier(@NotNull PsiMethodCallExpression call) {
         PsiExpression qualifier = call.getMethodExpression().getQualifierExpression();
         if (!(qualifier instanceof PsiReferenceExpression)) return false;
-        String qualifierName = ((PsiReferenceExpression) qualifier).getReferenceName();
+        return daoQualifierSuffixMatches(((PsiReferenceExpression) qualifier).getReferenceName());
+    }
+
+    // ------------------------------------------------------------------
+    // D3：Kotlin 侧（kotlin-optional 注册）复用的纯文本启发——单一事实源
+    // ------------------------------------------------------------------
+    //
+    // 以下函数是 Java 认领判定内核的文本层切片，供 CustomDaoHqlKotlinLocator
+    // （KtCallExpression 入口）与 KtDaoHqlTextDetector（光标纯文本入口）复用：Kotlin 的调用不是
+    // PsiMethodCallExpression，无法直接进 Java 路径，但判定口径必须完全一致——
+    // 否则同一段 `commonDao.findByQuery(...)` 在 .java 与 .kt 里会有两套认领标准
+    // （本仓已因「两套提取逻辑分叉」吃过 T-EmbeddedColPrefix 的亏，见 extractArgumentText KDoc）。
+    // 全是 O(1) 字符串/正则操作，零 PSI，Java-only 环境下加载无风险（不引用 Kotlin PSI）。
+
+    /** Kotlin 侧复用：qualifier 名是否以 DAO 后缀结尾（口径＝{@link #DAO_QUALIFIER_SUFFIXES}）。 */
+    static boolean daoQualifierSuffixMatches(@Nullable String qualifierName) {
         if (qualifierName == null) return false;
         for (String suffix : DAO_QUALIFIER_SUFFIXES) {
             if (qualifierName.endsWith(suffix)) return true;
         }
         return false;
+    }
+
+    /** Kotlin 侧复用：方法名是否含具体查询关键字（口径＝{@link #QUERY_METHOD_KEYWORDS}）。 */
+    static boolean queryMethodNameMatches(@Nullable String methodName) {
+        if (methodName == null) return false;
+        String lower = methodName.toLowerCase(Locale.ROOT);
+        for (String keyword : QUERY_METHOD_KEYWORDS) {
+            if (lower.contains(keyword.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Kotlin 侧复用的名字层总判定（= Java 路径 {@code matchesDaoQualifier || matchesQueryMethodName}）。
+     *
+     * <p>只覆盖 CUSTOM_DAO 家族的名字启发；HIBERNATE_TEMPLATE 家族（{@code getHibernateTemplate().find(...)}）
+     * 与 JDBC/JPA 家族分派依赖 Java 类型解析，Kotlin 最小子集不做（见 D3 报告「不做」清单）。</p>
+     */
+    static boolean nameHeuristicMatches(@Nullable String methodName, @Nullable String qualifierName) {
+        return queryMethodNameMatches(methodName) || daoQualifierSuffixMatches(qualifierName);
+    }
+
+    /** Kotlin 侧复用：文本是否匹配 HQL 内容模式（口径＝{@link #HQL_CONTENT_PATTERNS}）。 */
+    static boolean hqlContentMatches(@Nullable String text) {
+        if (text == null) return false;
+        for (Pattern pattern : HQL_CONTENT_PATTERNS) {
+            if (pattern.matcher(text).find()) return true;
+        }
+        return false;
+    }
+
+    /** Kotlin 侧复用：从 HQL 提取实体类名（口径＝{@link #extractEntityClassNameFromHql}）。 */
+    @Nullable
+    static String entityNameOf(@NotNull String hql) {
+        return extractEntityClassNameFromHql(hql);
+    }
+
+    /** Kotlin 侧复用：从 HQL 提取命名参数名（口径＝{@link #extractNamedParams}）。 */
+    @NotNull
+    static List<String> namedParamNamesOf(@NotNull String hql) {
+        return extractNamedParams(hql);
+    }
+
+    /**
+     * T-HqlPassthroughPreview（定义处 / 调用处两个 gutter provider 的<b>共用出口</b>）：
+     * 把任意表达式按与认领判定<b>同一实现</b>求成 HQL 文本。
+     *
+     * <p>只暴露求值结果，不改任何判据。调用方用它把「局部变量初始化式」「调用处实参」求成 HQL 文本，
+     * 再配 {@link #hqlContentMatches} 做内容判定——禁止在 provider 里复制第二份提取逻辑
+     * （本仓已因两套提取逻辑分叉吃过 T-EmbeddedColPrefix 的亏，见 extractArgumentText KDoc）。</p>
+     *
+     * @param expression 待求值表达式（字面量 / {@code +} 拼接 / 变量引用 / 源码可见方法返回值 / StringBuilder 承载）
+     * @return Pair(HQL 文本, 是否纯字面量)；不可静态求值时为 {@code (null, false)}
+     */
+    @NotNull
+    static HqlStringResult extractHqlTextForPreview(@NotNull PsiExpression expression) {
+        return extractHqlString(expression);
     }
 
     /**
@@ -286,13 +617,7 @@ public final class CustomDaoHqlLocator {
      * @return 方法名是否包含查询关键字
      */
     private static boolean matchesQueryMethodName(@NotNull PsiMethodCallExpression call) {
-        String methodName = call.getMethodExpression().getReferenceName();
-        if (methodName == null) return false;
-        String lower = methodName.toLowerCase(Locale.ROOT);
-        for (String keyword : QUERY_METHOD_KEYWORDS) {
-            if (lower.contains(keyword.toLowerCase(Locale.ROOT))) return true;
-        }
-        return false;
+        return queryMethodNameMatches(call.getMethodExpression().getReferenceName());
     }
 
     /**
@@ -316,12 +641,7 @@ public final class CustomDaoHqlLocator {
         if (!PreviewReceiverResolver.isStringLikeFirstArg(call)) return false;
         PsiExpression[] args = call.getArgumentList().getExpressions();
         if (args.length == 0) return false;
-        String text = extractArgumentText(args[0]);
-        if (text == null) return false;
-        for (Pattern pattern : HQL_CONTENT_PATTERNS) {
-            if (pattern.matcher(text).find()) return true;
-        }
-        return false;
+        return hqlContentMatches(extractArgumentText(args[0]));
     }
 
     // ------------------------------------------------------------------
