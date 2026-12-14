@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.converter.jpa.JpaCrudOperationConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer
 import cn.song.mybatisplus.visualizer.converter.jpa.QueryByExampleConverter
 import cn.song.mybatisplus.visualizer.converter.jpa.SpecificationQueryConverter
+import cn.song.mybatisplus.visualizer.psi.ArgResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator
 import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
@@ -48,6 +49,16 @@ private val JPA_SQL_PREVIEW_ICON: Icon =
  *    [cn.song.mybatisplus.visualizer.psi.jpa.MapSuffixOperator]）。方法名门控与既有家族**互斥**
  *    （见 [isMapParamsAnchorName]），`findAll(map)` 由 crud 名单的场景 E 承载、`findAll(spec)`
  *    由 executor 分支承载，同名方法不会双图标。
+ *
+ * **T-PerfSweep36 券03（快趟/点击链分工）**：Map 参数分支此前的完整判定
+ * [cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator.isAnchor] 在快趟内对每个实参跑
+ * [cn.song.mybatisplus.visualizer.psi.ArgResolver.resolveMapLiteral]（变量实参 = resolve +
+ * initializer 递归 + 块内 put 回扫）与 classifyArgument 的 `PsiClassType.resolve()`——快趟内做
+ * resolve 属红线边缘（性能分析第十一期 §5.2 #2）。收口后快趟只付两层 O(1) 前门（方法名互斥 +
+ * [ArgResolver.looksLikeMapArgument] 文本浅判定），`isAnchor` 级完整判定留给**点击链**
+ * （[JpaGutterNavigationHandler] → `SqlPreviewService.previewMapParams` →
+ * `MapParamsQueryLocator.locate`，原路径不动，预览池线程不受影响）。快趟 ② 层是「形似」判定，
+ * 宁可漏判去点击链补判、不在快趟误付 resolve（计划 T6 保守方向）。
  */
 class JpaGutterLineMarkerProvider : LineMarkerProvider {
 
@@ -123,11 +134,16 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
         // T-MSW：Map 参数后缀查询调用锚点（`userRepository.findAllByParams(params)` /
         // `deleteByParams(map)` / `updateByParams(map)` 等）。门控分两层，顺序即成本顺序：
         //  ① 名字级互斥（[isMapParamsAnchorName]，纯 O(1) 集合判定，零 resolve）；
-        //  ② [MapParamsQueryLocator.isAnchor]——实参能否静态解析出 Map 且后缀合法（门控自带方法名
-        //     前门，非 Map 参数在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
+        //  ② [ArgResolver.looksLikeMapArgument]——实参「Map 形态」O(1) 文本浅判定
+        //     （T-PerfSweep36 券03：零 resolve、零变量追踪、零块内回扫，判据与 resolveMapLiteral
+        //     同源；非 Map 形态在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
+        // 完整判定（resolveMapLiteral 变量追踪 + classifyArgument 的 PsiClassType.resolve）**不进快趟**
+        // ——留给点击链：锚点出标记后点击经 [JpaGutterNavigationHandler] →
+        // `SqlPreviewService.previewMapParams` → [MapParamsQueryLocator.locate]（原路径不动），
+        // 快趟 ② 层只是「形似」判定，宁可放行多付一次点击链判定、不在快趟误付 resolve。
         if (call != null && call.methodExpression.referenceNameElement === element &&
             isMapParamsAnchorName(call.methodExpression.referenceName) &&
-            MapParamsQueryLocator.isAnchor(call)
+            ArgResolver.looksLikeMapArgument(call.argumentList.expressions.firstOrNull())
         ) {
             return LineMarkerInfo(
                 element,
@@ -163,7 +179,8 @@ class JpaGutterLineMarkerProvider : LineMarkerProvider {
      *    `SqlPreviewService.preview()` 的 Map 参数前置分支得到后缀 SQL（不是全表 SELECT）；
      *    而 `findAll(spec)` 的实参不是 Map（`isAnchor` 为 false），两条形态各自只有一个图标、互不串味。
      *
-     * 名字放行后仍要过 [MapParamsQueryLocator.isAnchor]（实参 Map 解析 + 后缀合法性）才算锚点。
+     * 名字放行后仍要过 [ArgResolver.looksLikeMapArgument]（实参 Map 形态文本判定，T-PerfSweep36
+     * 券03 起）才算锚点；resolve 级完整判定（resolveMapLiteral + 后缀合法性）留给点击链。
      */
     private fun isMapParamsAnchorName(name: String?): Boolean {
         // T-MSW：名字必须在 Map 参数封装的锚点名单内（与 locator 同源），
