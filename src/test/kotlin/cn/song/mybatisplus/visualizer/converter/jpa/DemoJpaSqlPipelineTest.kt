@@ -17,6 +17,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -45,10 +46,10 @@ import java.io.File
  * 为什么是 Heavy 而不是 Light（BasePlatformTestCase）：实体解析要按短名跨文件检索
  * （PsiShortNamesCache / JavaPsiFacade.findClass 命中另两个文件里的 WmsDockBooking，
  * 嵌入字段还要 resolve 到 UpdateInfo）——M27 实证 Light 环境跨文件 resolve/FileBasedIndex
- * 不可用（见 EntityClassFinderHeavyTest 头注），故照其先例用 [HeavyPlatformTestCase]
+ * 不可用（见 EntityClassFinderHeavyTest 头注），故照其先例用 [SandboxHeavyPlatformTestCase]
  * （磁盘项目 + 真实索引，文件经 createTestProjectStructure 落盘）。
  */
-class DemoJpaSqlPipelineTest : HeavyPlatformTestCase() {
+class DemoJpaSqlPipelineTest : SandboxHeavyPlatformTestCase() {
 
     private val demoRoot =
         File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
