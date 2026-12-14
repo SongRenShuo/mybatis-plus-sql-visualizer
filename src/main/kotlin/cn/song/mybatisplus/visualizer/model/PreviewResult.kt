@@ -280,6 +280,17 @@ data class PreviewResult(
      * null = 本链没有 MP 占位（XML/Wrapper/JPA 链一律 null，既有 meta 行逐字不变）。
      */
     val ewFragmentSource: String? = null,
+    /**
+     * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：表名里的实体是**从消费方法形参**读出来的
+     * （`QueryWrapper qw = new QueryWrapper();` + `search(QueryWrapper<XxEntity> wrapper)`）。
+     *
+     * 为什么必须随结果走：这种表名**不是用户亲手写的泛型**，面板若只说「表: xx_entity」，
+     * 用户无从判断插件是读对了形参还是在猜。meta 行据此出「实体来源: 方法形参 `QueryWrapper<XxEntity>`
+     * （search 第 N 行）」，与 `decidingConsumption`（判型依据）同一可解释性口径。
+     *
+     * null = 实体来自源码里明写的泛型（声明 / 构造 / 工厂），既有链路逐字不变。
+     */
+    val entityOrigin: WrapperEntityOrigin? = null,
 ) {
     val effectiveDialect: Dialect? get() = previewModel?.dialect ?: batchModel?.dialect ?: renderedDialect
 

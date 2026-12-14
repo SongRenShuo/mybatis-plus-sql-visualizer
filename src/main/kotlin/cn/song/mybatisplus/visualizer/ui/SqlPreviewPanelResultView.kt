@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.model.SelectStatement
 import cn.song.mybatisplus.visualizer.model.SourceLanguage
 import cn.song.mybatisplus.visualizer.model.WrapperConsumption
+import cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin
 import cn.song.mybatisplus.visualizer.sql.JoinDiagramGenerator
 import cn.song.mybatisplus.visualizer.sql.withResolvedDialect
 import cn.song.mybatisplus.visualizer.ui.diagram.DiagramPanel
@@ -865,6 +866,19 @@ internal fun stmtTypeSourceText(evidence: WrapperConsumption): String =
         MpSqlVisualizerBundle.message("panel.meta.stmtTypeSourceNoLine", evidence.methodName)
     }
 
+/**
+ * T-RawWrapperEntity P1：实体回推来历的可见行片段——「实体来源: 方法形参 `QueryWrapper<XxEntity>`
+ * （search 第 12 行）」。
+ *
+ * 行号取不到时退到不带行号的文案（不显示「第 0 行」这种噪声），与 [stmtTypeSourceText] 同口径。
+ */
+internal fun entityOriginText(origin: WrapperEntityOrigin): String =
+    if (origin.line > 0) {
+        MpSqlVisualizerBundle.message("panel.meta.entityFromParam", origin.paramTypeText, origin.methodName, origin.line)
+    } else {
+        MpSqlVisualizerBundle.message("panel.meta.entityFromParamNoLine", origin.paramTypeText, origin.methodName)
+    }
+
 /** T-PreviewStmtTypeScope：判型档位 → 产物语句形态标签（SQL 关键字，双语不译）。 */
 internal fun stmtTypeKindLabel(kind: ConsumptionKind): String = when (kind) {
     ConsumptionKind.DELETE -> "DELETE"
@@ -998,6 +1012,9 @@ internal fun SqlPreviewPanel.updateMeta(result: PreviewResult) {
         // T-PreviewStmtTypeScope：判型依据——语句类型来自哪一次消费调用（方法名 + 行号）。
         // 用户报障「查询链被识别成 UPDATE」的真实成因是判型依据落在同方法另一条语句上，本段把它摆到明面。
         result.decidingConsumption?.let { add(stmtTypeSourceText(it)) }
+        // T-RawWrapperEntity P1：实体回推来历——裸 wrapper 的表名来自消费方法形参的泛型，
+        // 不是用户写的；meta 行把这件事摆明，用户不必怀疑插件在猜。
+        result.entityOrigin?.let { add(entityOriginText(it)) }
         // D328 D3：注解链的 MP 占位片段来源。`XML select: annotation` 对「注解直显」与
         // 「注解 + wrapper 片段注入」两路逐字相同，排障时看不出片段到底有没有进来；
         // 失败原因仍走横幅（warning 唯一事实源），本行只说「有没有注入」。

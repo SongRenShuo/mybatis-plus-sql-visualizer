@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- **裸 `QueryWrapper` 的实体从消费方法形参回推（T-RawWrapperEntity P1，FR-0055）**：`QueryWrapper qw = new QueryWrapper();` + `search(@Param(Constants.WRAPPER) QueryWrapper<XxEntity> wrapper)` 这类「泛型只写在消费侧」的写法现在能出真 SQL（运行时 MP 正是按形参泛型取表，回推 = 对齐运行时）。面板 meta 行明示「实体来源: 方法形参 …」，不让用户以为表名是自己写的泛型；形参也裸时仍给可见降级归因；多处消费实体冲突时不猜。
+- **「声明裸、构造带泛型」的 Wrapper 预览出真 SQL（T-RawWrapperEntity P0，FR-0055，`b89220baa`）**：`QueryWrapper qw = new QueryWrapper<User>()` 此前定位成功但解析不到实体（`table` 为 null），只能看到「未携带实体类型」降级提示；现在构造上的实体泛型会被读出来，与 `QueryWrapper<User> qw = new QueryWrapper<>()` 同产物。声明已写泛型的形态逐字不变。
 - **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
 - **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
 - **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。

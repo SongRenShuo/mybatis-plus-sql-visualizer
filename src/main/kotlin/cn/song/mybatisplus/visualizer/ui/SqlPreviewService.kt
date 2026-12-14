@@ -418,8 +418,11 @@ class SqlPreviewService(internal val project: Project) {
                 // warning 的空结果，与上面 O-8 缺陷 B 的服务链降级同形。「返回 null = 非 wrapper 锚点」
                 // 的契约不变：非 wrapper 锚点的 located 是 null，走不到本 let 块，行为零变化。
                 //
-                // 实体回推（mapper 返回类型泛型 / 形参泛型 / `BaseMapper<T>` 父链）本单**不做**
-                // （D331-D3：T4 另立单），所以这里只能给归因、不能替用户补出表名。
+                // 实体回推（mapper 返回类型泛型 / `BaseMapper<T>` 父链 / 泛型基类代换）仍不做
+                // （D331-D3：T4 后续单）。**形参泛型**这一路已在 T-RawWrapperEntity P1 接上
+                // （`psi/WrapperLocator.consumedParamEntity`，闸门是「形参必须是 MP Wrapper 且类型实参
+                // 已绑定」）——能回推到的都已在 `located.table` 里，走到本分支就是真的推不出，
+                // 所以这里只给归因、不替用户补表名。
                 LOG.info("preview: DEGRADE_NO_ENTITY table=null, wrapperType=${located.chain.wrapperType}, " +
                          "anchor=${anchor.textRange}")
                 return PreviewResult(
@@ -662,6 +665,8 @@ class SqlPreviewService(internal val project: Project) {
                 // UPDATE/DELETE」在面板上可见（来自哪条语句的哪个消费方法），不再让用户猜。
                 decidingConsumption = located.chain.decidingConsumption,
                 otherConsumptions = located.chain.allConsumptions.filterNot { it == located.chain.decidingConsumption },
+                // T-RawWrapperEntity P1：实体回推来历随结果进面板（meta 行），null = 实体来自明写的泛型
+                entityOrigin = located.entityOrigin,
                 annotationTemplate = annotationTemplate,
                 annotationParamNames = annotationTemplate?.let { templateParamNames(annotationTemplate) }.orEmpty(),
             )

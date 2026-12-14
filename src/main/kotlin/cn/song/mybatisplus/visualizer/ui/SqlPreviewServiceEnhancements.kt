@@ -652,6 +652,11 @@ internal fun SqlPreviewService.buildPreviewResult(
     annotationTemplate: cn.song.mybatisplus.visualizer.model.MapperAnnotationTemplate? = null,
     /** 命中注解模版时骨架里 `#{}` / `${}` 的方法参数 mock 名（`@Param` 值 / 实际名 / `param1..N`）。 */
     annotationParamNames: List<String> = emptyList(),
+    /**
+     * T-RawWrapperEntity P1：实体来自**消费方法形参**的来历（回推成功时非 null）——
+     * 面板 meta 行据此明示「表名是谁给的」，不让用户以为是自己写的泛型。
+     */
+    entityOrigin: cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin? = null,
 ): PreviewResult {
     val compact = !formatSql()
     val generated = SqlGenerator.generateWithParams(statement, compact = compact, dialect = dialect)
@@ -701,6 +706,8 @@ internal fun SqlPreviewService.buildPreviewResult(
         // T-PreviewStmtTypeScope：判型依据（面板 meta 行 + 悬停）
         decidingConsumption = decidingConsumption,
         otherConsumptions = otherConsumptions,
+        // T-RawWrapperEntity P1：实体回推来历（面板 meta 行；声明/构造写好泛型的链路恒 null）
+        entityOrigin = entityOrigin,
         // F-2：SQL 性能分析（仅 SELECT）——T-PreviewPerfAdviceWiring 起与注解/XML/pages 链共用
         // [withPerfAdvice] 单点判定（此处不再自带一份「SELECT + ifEmpty」逻辑）
     ).withPerfAdvice(project, statement = statement)
