@@ -2633,3 +2633,19 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 3. 冲突若是**契约演进**造成的，改断言而不是回退产品行为；同时把旧契约的残留检查（不带别名）显式补上，避免下一次只改一半。
 
 **Seen 1×（2026-12-14）**
+
+### L183 同一能力的两个入口要分别验收：修好 Action 不等于修好工具窗（`SqlToJavaPanel` 的 QUERY 早退分支曾漏改）；跑 GUI 验收前先把「缺的语料」补进 demo
+
+**现象**（2026-12-14 沙盒验收）：`T-QueryModeEntityType` 只改了**右键 Action** 入口（`ConvertSqlToJavaAction:81-95`：QUERY 档也查主表实体），**工具窗口面板**仍留早退分支 `SqlToJavaPanel.kt:1115`（注释自称「未完成项」）⇒ 同一 SQL 在两个入口产物不同：面板给 `QueryWrapper<CarDeviceInfo>`（表名推断占位类），Action 给真实实体。计划册写「已实施」、测试也全绿，因为测试只覆盖生成层与 Action 路径。
+
+**口径**：
+1. **验收清单要按「入口」列，不按「能力」列**：同一能力有几个入口（工具窗 / 右键 Action / 快捷键 / 设置页）就要几行，各自有判据。只验一个入口就宣布通过，等于把另一个入口的缺陷留到线上。
+2. 代码里出现「未完成项」「暂时落在 X 入口」这类注释，本身就是待办信号——grep 这类词比读计划册更早暴露缺口。
+
+**配套两条机械坑**：
+- **`Settings` 搜索索引不到插件的自定义 Configurable**（输 "SQL Visualizer"/"MyBatis" 都 "Nothing to show"），GUI 改设置这条路基本堵死。可靠做法：正常退出 IDE 后直接改沙盒 `config/options/<plugin>.xml`（本仓 `mp-sql-visualizer.xml`，`<component name="MpSqlVisualizerSettings">` 下加 `<option name="sourceFrameSkipPrefixes" value="..."/>`）再重启。
+- **合成点击的坐标必须按真实像素算**：`pyautogui.screenshot` 出的是 1920×1080，但把图丢给多模态看会被缩放成 1600×900——按看到的位置估坐标会整体偏 1.2 倍，点出来的却是别的页签/别的控件（本轮白点了三次页签）。
+
+**另**：验收需要的形态在 demo 里没有时，直接补语料比「记录为平台受限」划算——本轮给 demo 加了独立构建的 `selfdev-jar-framework-lib`（刻意不列进根聚合 `modules`，只以依赖 JAR 上 classpath），才第一次在真机上把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。
+
+**Seen 1×（2026-12-14）**
