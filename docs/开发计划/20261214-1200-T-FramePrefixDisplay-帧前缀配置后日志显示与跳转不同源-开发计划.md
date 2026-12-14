@@ -1,0 +1,121 @@
+# T-FramePrefixDisplay：帧过滤前缀配置后，SQL 日志的「来源位置 / 类名#方法名」仍停在框架帧，而跳转能落到业务代码
+
+- **立项日**：2026-12-14 12:00（Asia/Shanghai）
+- **基线**：master `8887fdb69`
+- **分支**：`lane/feedback-20261214-plans`（本册只立项，未实施）
+- **来源**：站内需求池 **FR-0053**（体验优化，提交人 `javalover123`，IDE 2026.2，插件 v2026.12.11，提交时间 2026-12-14 10:12 Asia/Shanghai）
+- **编号提示**：仓库内 `docs/开发计划/20261211-2250-T-MultiValueUiPolish-…md` 曾把 **FR-0053 / D333** 用作「多值输入 UI」的内部编号，与站内本条 FR-0053 **撞号**。回帖、CHANGELOG、后续册子一律以「站内 FR-0053」或 **T-FramePrefixDisplay** 指代本条，勿再用 FR-0053 当内部任务号。
+
+## 一、用户原话与截图取证
+
+> 配置 源码捕获帧过滤前缀 以后，SQL 日志 显示的 类名#方法名 还是显示公共包。没有显示 业务代码，跳转到Java 是正常的。
+> 另外，SQL Log 配置页面，源码捕获帧过滤前缀 显示不全
+
+两张附件已下载逐像素核对（`/api/v1/feedback/files/…`，443×131 / 875×192）：
+
+| 图 | 尺寸 | 实际内容 | 结论 |
+|---|---|---|---|
+| `图片 2026-12-14 101002.png` | 443×131 | 设置页一行：`调用栈快照帧数（12~64）：24`、`已挂载 pid=25244；已开启，等待…`，下方红框圈出 **`源码捕获帧过滤前缀（一行一…`** | 「显示不全」= **标签文本被省略号截断**（不是文本框内容滚不动，也不是输入框塌陷） |
+| `图片 2026-12-14 100357.png` | 875×192 | SQL 日志条目：`#1 [09:54:04] 298ms [MySQL] ×4` + **`[SqlPrintInterceptor.java:196]`** + **`[SqlPrintInterceptor$StatementHandler#invoke]`**，SQL = `SELECT 1 FROM DUAL;` | 来源段与方法段**都**落在同一个框架类；`SELECT 1 FROM DUAL` 是框架健康检查 ⇒ 命中面是「框架内部执行的 SQL」 |
+
+**这张图把子智能体的一处推测纠正了**：它曾判断「大概率是控制台桥通道，显示的是 `MappedStatement.getId()`，帧前缀设计上改不了」。截图否掉了这个分支 —— 桥通道产出的是 `com.corp.common.mapper.XxxMapper.selectById` 形态，**绝不会**是 `SqlPrintInterceptor$StatementHandler#invoke`（带 `$` 内部类的栈帧方法键）。这是 **agent 增强捕获通道**，`mapperStatement` 就是 `StackLocator.simpleMethodKey(primary[2]#primary[3])`，与 `sourceFile` **同一帧**。
+
+## 二、现状取证（全部带 file:line，静态追踪实测）
+
+### 2.1 显示链：零帧选择，只读冻结字段
+
+```
+entry.mapperStatement / entry.sourceFile   ← 捕获时刻冻结
+  └─ formatSourceFragment()        LogEntryRendering.kt:336-345   只读 sourceFile/sourceLine，无候选回退
+  └─ formatMethodFragment()        LogEntryRendering.kt:389-393   门控 showMethodInLogList（默认关）
+       └─ mapperStatementLabel()   LogEntryRendering.kt:363-385   纯字符串切片，无 PSI
+       └─ 唯一出口 headerSourceFragments()  SqlEntryPresentation.kt:140
+            └─ RailCellRendererBase.kt:285   日志页与历史页共用
+```
+
+`entry.sourceCandidates` 在 `src/main` 里**没有任何渲染消费点**（除跳转解析、选帧弹层、落盘编解码）——grep 实测。
+
+### 2.2 跳转链：两级选择
+
+```kotlin
+// EntryJumpResolver.kt:42-57
+val vf = SourcePathResolver.resolveVirtualFile(project, entry.sourceFile)
+if (vf != null) return JumpTarget.Precise(vf, maxOf(0, entry.sourceLine - 1))
+return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选栈序取首个工程内可解析的
+```
+
+**这就是「显示公共包、跳转正常」的机制**：截图里主位置是 `SqlPrintInterceptor.java:196`（JAR 内的框架类，工程 VFS 解析不到）⇒ 跳转自动回退到候选里的业务帧；显示链没有回退，永远停在主位置。
+
+### 2.3 帧过滤前缀：IDE 侧零消费，只在 agent 取帧那一刻生效
+
+| 消费点 | 性质 |
+|---|---|
+| `PluginSettings.kt:823` | State 字段声明 |
+| `PluginSettingsPanel.kt` 多处 + `PluginSettingsFolderConfigurable.kt:666` + `SourceFramePrefixesValidator.kt:46-48` | 设置页读写 / 搜索索引 / 校验 |
+| **`AgentSessionSupport.kt:638-642`** | **唯一生产消费**：拼进 CONFIG 热下发 agent |
+
+下发后 agent 侧：`SenderLoop.java:619` → `StackLocator.setExtraSkipPrefixes` → `isFrameworkFrame`（`startsWith` 命中）→ **把该帧从 pool 剔除**。取完写进 `mapperStatement` / `sourceFile` 就固化。
+
+### 2.4 一个尚未解释的疑点（必须先验，别急着改渲染）
+
+截图里主位置**仍是框架帧**，说明 `SqlPrintInterceptor` 那一帧没被剔除。两种可能，处置完全不同：
+
+- **H1 下发没到**：CONFIG 未生效或 `skipPrefixes=N` 为 0（`AgentSessionSupport.kt:604-606` 会打 `CONFIG 已生效 … skipPrefixes=N`）⇒ 是运维/链路问题，不是渲染缺陷；
+- **H2 前缀没匹配**：用户登记的前缀与 `SqlPrintInterceptor` 实际包名不一致（大小写、末尾点、内部类 `$` 形态都可能踩）⇒ 文案/校验问题；
+- **H3 剔除只作用于候选、不作用于主帧**：需实测确认 `StackLocator` 的 primary 与 candidates 是否同一 pool。
+
+## 三、结论（分两条，写集不相交）
+
+- **F1（真缺陷，截图定案）**：显示链与跳转链**帧选择不同源** —— 同一条 entry，显示永远停在捕获期主位置，跳转可以回退到候选。用户看到的就是「日志说框架、点击进业务」。
+- **F2（真缺陷，截图定案）**：「源码捕获帧过滤前缀」**标签被截断**（`源码捕获帧过滤前缀（一行一…`），用户看不到完整标签，也不知道单位是「一行一个」。子智能体另发现同一控件**没有滚动容器**（`PluginSettingsPanel.kt` 内 `JBScrollPane` 命中 0，可见区恒 5 行）——这是次要问题，需真机确认是否也构成「显示不全」。
+
+## 四、方案
+
+### F0（前置，半天内可出读数）
+按 §2.4 三假设取证：让用户提供 IDE 日志里 `CONFIG 已生效` 那一行（看 `skipPrefixes=N`），并核对登记的前缀文本与 `SqlPrintInterceptor` 实际包名。**若 H1 成立，F1 仍要修**（不同源是独立缺陷），但严重度下调、且要先解决下发。
+
+### F1 主修（推荐）：把「换帧」从渲染期挪到入库期
+在 `AgentEventAdapter.toEntry` 之后、`SqlLogEntryBuffer.addEntry` 之前（已有后台线程 + `ReadAction` 语境）跑一次 `EntryJumpResolver.resolveCandidates`：
+
+- 命中 ⇒ 用候选帧覆盖 `sourceFile` / `sourceLine`，同时用 `candidateClasses[i]` 覆盖 `mapperStatement`（候选类名已随事件到达，`LogSqlModels.kt:132`，不需要额外 PSI）；
+- 之后显示链与跳转链**天然同源**，渲染期零改动、零 VFS 解析。
+
+**禁止**在 `formatSourceFragment` 里做 VFS 解析：它在渲染热路径（`RailCellRendererBase.kt:285`，每次首绘/设置变更重算），`SourcePathResolver.resolveVirtualFile` 入口有 `assertReadAccessAllowed()` 且是 O(模块数) 查找。
+
+### F1 备选（保守档，零行为变更）
+显示链在有 `sourceCandidates` 且主位置不可解析时，来源段追加一个可点击标记「跳转将落到 <候选>」，或方法段后加 `⚠`。不改显示内容，只补可解释性 —— 成本低，但「两套数据源」还在。
+
+### F2 修法
+1. 标签不截断：`PluginSettingsPanel.kt:472-495` 的 label 固定 206px 宽（`BorderLayout.WEST`），改两行标签或缩短文案（如「帧过滤前缀（一行一个）」），并同步中英 bundle（`settings.sourceFrameSkipPrefixes`）；
+2. 顺带确认输入框可达性：两框各包 `JBScrollPane`（`horizontal=NEVER`，`vertical=AS_NEEDED`）；
+3. **守卫补判据**（本次真正的教训）：`FrameSkipPrefixesFieldVisibilityTest` 只断言「在组件树 + 高度不塌」，一条「内容可达 / 标签完整」都没断言。补：① label 实际渲染宽度 ≥ 文本 preferred 宽度（或断言不含省略号）；② 灌 20 行前缀后末行 `modelToView` 落在可视矩形内或存在可用纵向滚动条；③ `areas.first()` 换成按 `emptyText`/标签配对定位，别依赖遍历顺序。
+
+## 五、待拍板
+
+| # | 决策点 | 建议 |
+|---|---|---|
+| D1 | F1 走主修（入库期换帧）还是保守档（只加标记） | 主修。两套数据源迟早再出同类误报，且主修改动集中在一个入口 |
+| D2 | F2 是否并入本册同车道 | 并入（同属本反馈），但**单独提交**，便于回滚 |
+| D3 | 是否顺带补「桥通道的 `类名#方法名` 是 mapper id、不受前缀影响」的文案边界 | 补，一行 tip；截图已排除本条，但同类误判会再来 |
+| D4 | 严重度 | F1 **3 中**（纯展示误导，不丢数据；但用户会反复怀疑配置没生效）；F2 **3 中**（真实可用性缺陷，且会放大 F1 的误判） |
+
+## 六、验收口径
+
+- **E1**：构造「主位置不可解析 + 候选含业务帧」的 entry，断言列表来源段与方法段**都**是业务帧（修前红、修后绿）。
+- **E2**：主位置可解析时，行为与现状**逐字节一致**（防过度回退）。
+- **E3**：F2 守卫三项新判据（标签完整 / 内容可达 / 定位不依赖遍历顺序）。
+- **反向探针**：① 把入库期换帧摘掉 ⇒ E1 恰红；② 把 label 宽度还原 ⇒ 标签判据恰红。
+- **真机**：沙盒里用 agent 捕获 + 登记前缀跑一条框架内部 SQL（`SELECT 1 FROM DUAL` 同形态），断言列表显示业务帧、跳转落点与显示一致。
+
+## 七、影响面（既有测试类）
+
+`log/LogMethodNameFragmentTest`、`log/SqlEntryPresentationTest`、`log/HeaderFragmentCacheTest`、`log/HistoryCellRendererTest`、`log/EntryJumpResolverTest`、`log/agent/AgentEventAdapterTest`、`log/CrossChannelDedupeTest`、`config/FrameSkipPrefixesFieldVisibilityTest`、`config/SettingsPanelSearchableGuardTest`、`config/StorageRowLayoutTest`、`config/PluginSettingsPersistenceTest`。
+
+> 新增文件名含 `Guard` 或以 `SourceScanTest` 结尾的测试类，必须与测试文件**同一提交**登记进 `GuardSelfTestCoverageMetaGuardTest` 的 `GUARD_CLASSES`（L172）。
+
+## 八、不在范围
+
+- 控制台桥通道 `mapperStatement` 的语义（那是 mapper id，不是栈帧）；
+- 选帧弹层的 UI；
+- 帧前缀的 agent 侧算法（`StackLocator`），除 H3 需实测确认外不改；
+- 跳转链本身的候选排序策略。
