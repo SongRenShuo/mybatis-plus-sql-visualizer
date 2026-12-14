@@ -238,7 +238,9 @@ public final class SqlLogManager implements Disposable {
         // headless 静默）——零新增监听链，headless 下决策即短路。
         buffer.setOnEntryAccepted(() -> {
             final boolean autoOpened = autoShowBufferListener.getAsBoolean();
-            FirstCaptureGuide.onEntryAccepted(project, buffer, autoOpened);
+            final boolean guideShown = FirstCaptureGuide.onEntryAccepted(project, buffer, autoOpened);
+            // D317：首次捕获成功轻提示——与指路同一出口、同一格信号；指路本次已弹则让位。
+            FirstCaptureSuccessTip.onEntryAccepted(project, buffer, guideShown, userArmed);
         });
         // T-LogPerf-04：设置变更事件驱动——取代逐行 configProvider/syncBufferConfig 同步
         // （捕捉中改前缀/去重/过滤仍即时生效）；连接绑定服务 Disposable，dispose 自动注销

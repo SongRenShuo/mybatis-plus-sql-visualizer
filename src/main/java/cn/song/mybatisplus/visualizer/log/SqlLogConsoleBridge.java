@@ -351,6 +351,17 @@ public class SqlLogConsoleBridge {
      * 遍历 RunContentManager 全部运行描述符，对每个 console 挂载 filter（幂等）。
      */
     public void scanAll() {
+        // T-PerfSweep35 券06（第十二期 §4.5）：整拍探针打点。
+        // 本方法跑在 **EDT 的 Swing Timer** 上（常规 2s / 快速 500ms 起步），每拍做反射遍历
+        // RunContentManager 描述符 + 冲刷已闭合条目。此前只有 `handleLine` 的逐行探针，
+        // 没有"整拍耗时"读数——加这一处后可按名取分布：`LogPerfProbe.sampleStats("LogBridge.scanAll")`。
+        LogPerfProbe.measure("LogBridge.scanAll", (java.util.function.Supplier<Void>) () -> {
+            scanAllImpl();
+            return null;
+        });
+    }
+
+    private void scanAllImpl() {
         boolean hasMain = hasMainConsole();
         LOG.debug("scanAll: hasMainConsole=" + hasMain + ", lastHadMainConsole=" + lastHadMainConsole);
         // T-LPC-05：控制台解析的静默失效计数周期上报（零增量零输出）——解析器内部无 IDE 依赖，
@@ -411,7 +422,8 @@ public class SqlLogConsoleBridge {
             }
         }
         lastHadMainConsole = hasMain;
-    }
+        }
+
 
     /** 组件树中查找 ConsoleView 实现并挂载（供 contentAdded 与扫描复用）。 */
     public void scanComponent(Component component) {

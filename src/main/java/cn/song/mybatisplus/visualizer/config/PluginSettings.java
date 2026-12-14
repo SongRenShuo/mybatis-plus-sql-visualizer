@@ -636,6 +636,12 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         private boolean firstCaptureGuideShown = false;
 
         /**
+         * D317：首次捕获成功轻提示已展示（每安装一次性，跨会话/跨项目）。
+         * 展示权领取与置位在同一临界区（{@code FirstCaptureSuccessTip.claimAndMark}），并发首捕只弹一条。
+         */
+        private boolean firstCaptureSuccessTipShown = false;
+
+        /**
          * T-ExplainConsoleFirst W6（2026-10-24 用户实测「为什么我点击执行计划还是弹窗了」）：
          * 「启用结构化并重试」推荐通知<b>只提示一次</b>。
          *
@@ -1029,6 +1035,9 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         /** T-NotifyTune 券 B：首次捕获引导已展示（每安装一次性）。 */
         public boolean getFirstCaptureGuideShown() { return firstCaptureGuideShown; }
         public void setFirstCaptureGuideShown(boolean firstCaptureGuideShown) { this.firstCaptureGuideShown = firstCaptureGuideShown; }
+
+        public boolean getFirstCaptureSuccessTipShown() { return firstCaptureSuccessTipShown; }
+        public void setFirstCaptureSuccessTipShown(boolean firstCaptureSuccessTipShown) { this.firstCaptureSuccessTipShown = firstCaptureSuccessTipShown; }
 
         public boolean getExplainStructuredOfferedShown() { return explainStructuredOfferedShown; }
         public void setExplainStructuredOfferedShown(boolean explainStructuredOfferedShown) { this.explainStructuredOfferedShown = explainStructuredOfferedShown; }
