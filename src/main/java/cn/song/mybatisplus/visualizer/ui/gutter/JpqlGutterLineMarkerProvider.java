@@ -40,9 +40,15 @@ public class JpqlGutterLineMarkerProvider implements LineMarkerProvider {
     @Override
     @Nullable
     public LineMarkerInfo<PsiElement> getLineMarkerInfo(@NotNull PsiElement element) {
-        // F36（T-PerfSweep16）：组显隐门前置——组关时 isDerivedQuery/hasQueryAnnotation 重活
-        // 零触达（原门在重活判定之后，组关省不掉重活）；单次取 state，总闸与组显隐共用
-        // （原双路径每到达元素 3 次 app 级查找收敛为 1 次）
+        // LineMarker 必须注册在 leaf 元素：注解的 `@` token。
+        // T-PerfSweep34 券04：最便宜的 O(1) 类型早退提到**设置读取之前**——Java 文件里绝大多数
+        // leaf 不是 `@` token，原顺序让它们每个都先付一次 `PluginSettings` 应用级服务查找 +
+        // runCatching。组显隐门仍前置于重活（isDerivedQuery / hasQueryAnnotation）之前，
+        // F36「组关时重活零触达」的语义不变。
+        if (!(element instanceof PsiJavaToken)) return null;
+        PsiJavaToken token = (PsiJavaToken) element;
+        if (token.getTokenType() != JavaTokenType.AT) return null;
+        // F36（T-PerfSweep16）：单次取 state，总闸与组显隐共用（每到达元素 3 次 app 级查找收敛为 1 次）
         PluginSettings.State gutterState;
         try {
             gutterState = PluginSettings.getInstance().getState();
@@ -51,10 +57,6 @@ public class JpqlGutterLineMarkerProvider implements LineMarkerProvider {
         }
         if (gutterState != null && !gutterState.getShowGutterIcon()) return null;
         if (!GutterGroups.enabledFor(getClass(), gutterState)) return null; // R2 分组显隐
-        // LineMarker 必须注册在 leaf 元素：注解的 `@` token
-        if (!(element instanceof PsiJavaToken)) return null;
-        PsiJavaToken token = (PsiJavaToken) element;
-        if (token.getTokenType() != JavaTokenType.AT) return null;
         PsiAnnotation annotation = PsiTreeUtil.getParentOfType(token, PsiAnnotation.class, false);
         if (annotation == null) return null;
         // 注解名末段 = Query（Spring Data @Query / 短名兜底）

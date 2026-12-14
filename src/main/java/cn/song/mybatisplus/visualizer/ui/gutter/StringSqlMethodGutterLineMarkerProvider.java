@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.ui.gutter;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
+import cn.song.mybatisplus.visualizer.psource.CommandNameLiteralGate;
 import cn.song.mybatisplus.visualizer.psi.PreviewReceiverResolver;
 import cn.song.mybatisplus.visualizer.psi.PsiSnapshot;
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateMethodDetector;
@@ -72,9 +73,16 @@ public class StringSqlMethodGutterLineMarkerProvider implements LineMarkerProvid
 
     @Override
     public @Nullable LineMarkerInfo<?> getLineMarkerInfo(@NotNull PsiElement element) {
-        // F36（T-PerfSweep16）：组显隐门前置——组关时 hasStringSqlCall 方法体扫描重活零触达
-        // （原门在重活判定之后，组关省不掉重活）；单次取 state，总闸与组显隐共用
-        // （原双路径每到达元素 3 次 app 级查找收敛为 1 次）
+        // LineMarker 框架只传递 leaf 元素：锚点为方法定义名 PsiIdentifier。
+        // T-PerfSweep34 券04：最便宜的 O(1) 类型早退提到**设置读取之前**——Java 文件里绝大多数
+        // leaf 不是 PsiIdentifier（更不是方法名），原顺序让它们每个都先付一次 `PluginSettings`
+        // 应用级服务查找 + runCatching。组显隐门仍前置于重活（hasStringSqlCall 方法体扫描）之前，
+        // F36「组关时重活零触达」的语义不变。
+        if (!(element instanceof PsiIdentifier)) return null;
+        if (!(element.getParent() instanceof PsiMethod)) return null;
+        PsiMethod method = (PsiMethod) element.getParent();
+        if (method.getNameIdentifier() != element) return null;
+        // F36（T-PerfSweep16）：单次取 state，总闸与组显隐共用（每到达元素 3 次 app 级查找收敛为 1 次）
         PluginSettings.State gutterState;
         try {
             gutterState = PluginSettings.getInstance().getState();
@@ -83,11 +91,6 @@ public class StringSqlMethodGutterLineMarkerProvider implements LineMarkerProvid
         }
         if (gutterState != null && !gutterState.getShowGutterIcon()) return null;
         if (!GutterGroups.enabledFor(getClass(), gutterState)) return null; // R2 分组显隐
-        // LineMarker 框架只传递 leaf 元素：锚点为方法定义名 PsiIdentifier
-        if (!(element instanceof PsiIdentifier)) return null;
-        if (!(element.getParent() instanceof PsiMethod)) return null;
-        PsiMethod method = (PsiMethod) element.getParent();
-        if (method.getNameIdentifier() != element) return null;
         PsiCodeBlock body = method.getBody();
         if (body == null) return null;
 
@@ -127,6 +130,12 @@ public class StringSqlMethodGutterLineMarkerProvider implements LineMarkerProvid
             String methodName = call.getMethodExpression().getReferenceName();
             if (methodName != null
                     && IbatisCallYieldGate.INSTANCE.isIbatisStatementIdCall(call, methodName)) {
+                continue;
+            }
+            // T-JdbcNonSqlLiteral（二轮）：裸命令名让位——方法体里只有 `execute("deleteTasks", payload)`
+            // 这类命令派发时，方法定义行同样不得亮预览图标（用户 2026-12-08 验收现场：`handle` 方法名
+            // 行一枚，调用行已零图标）。判据与调用行入口共用 CommandNameLiteralGate，纯语法 O(1)。
+            if (CommandNameLiteralGate.INSTANCE.isCommandNameCall(call)) {
                 continue;
             }
             if (JdbcTemplateMethodDetector.isStringSqlMethodCandidate(call.getMethodExpression().getReferenceName())
