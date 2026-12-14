@@ -341,3 +341,20 @@ SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = 
 - **`⚠已按前缀过滤` vs `⚠无源码，不可跳转`**：两句话必须互斥 —— 前者表示「有位置但被过滤，点击仍能到」，后者表示「点一下到不了」。若发现同一句既暗示能跳又暗示不能跳，那是 bug，直接报。
 - **FR-0056 / FR-0053 / FR-0054 / FR-0055 的站内状态仍是「处理中」**：按 17:30 的决定，**关单与新版本 tag 绑定** —— 修复已进 master，但要等正式版发出去才置「已修复」，避免提前宣布到货。悬赏 BB-0004~0008 的 status=3「待发放」同样随发版结算。
 - **未合入 master 的 `lane/demo-layout-sync` 与本册无关**：那是 demo 仓物理 Maven 分层的适配车道（双布局探测），自己在 commit message 里写明「不并入 master」，**不在任何验收面**。
+
+### 8.5 真机验收读数（2026-12-14 18:2x–19:5x，沙盒 `build/MPSV-ACCEPT1214`，全屏最大化）
+
+沙盒：IU-2024.3.7.1 + demo 工程（`mybatis-plus-sql-visualizer-demo`），沙盒目录 `build/MPSV-ACCEPT1214`，窗口最大化 + 置顶；证据帧在 `build/MPSV-ACCEPT1214-shots/`（build 生命周期，不入 git）。
+
+| 项 | 结论 | 读数 / 证据 |
+|---|---|---|
+| 8.1 #1 JOIN key 归一（自然语序） | **PASS** | `SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = a.user_id` → `new MPJLambdaWrapper<DeviceInfoEntity>()` + `.selectAll(DeviceInfoEntity.class)` + `.select(AddressDO::getAddress)` + `.leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId);` |
+| 8.1 #1 反序对照 | **PASS** | 把 ON 写成 `a.user_id = t.id` → 产物**逐字节相同**（两语序一致） |
+| 8.1 #2 弹窗预选标签 | **PASS** | 两次打开「选择实体类」弹窗均直接显示 `主表 car_device_info DeviceInfoEntity` / `联表 user_address AddressDO`（不是「未指定」），可不动手直接 OK |
+| 8.1 #3 QUERY 档实体类型参数 | **FAIL → 已派修** | 形态切到 QueryWrapper 档，`SELECT id FROM car_device_info` → `new QueryWrapper<CarDeviceInfo>()`（表名推断占位类），底部提示「未找到对应实体，已生成字符串列名 QueryWrapper」。**根因**：工具窗口面板 `SqlToJavaPanel.kt:1115` 的 QUERY 早退分支不查实体（源码注释自称「未完成项」），右键 Action 入口（`ConvertSqlToJavaAction:81-95`）已修 ⇒ **两入口不一致**。已在 `lane/query-panel-entity` 派修 |
+| 8.2 T-SourceFrameAlignment（F1 / F3 c2） | **PASS（真机）** | 给 demo 补了 JAR 态语料 `selfdev-jar-framework-lib`（独立构建、不在聚合 modules 里，IDE 无源码）+ 端点 37/38；沙盒挂 agent（`已挂载 pid`）后：**F1**——请求线程条目显示 `[SelfDevFrameworkController.jav…]`（业务帧），点 调用栈 里 `jarFrameworkProbeSync … SelfDevFrameworkController:415` 跳到 `SelfDevFrameworkController.java:415` ⇒ 显示=跳转同源；**F3(c2)**——JAR 框架线程条目显示 `[JarSqlInterceptor.java:78] ⚠无源码，不可跳转`。另：预览对话框的「调用栈」仍列原始 JAR 帧（捕获原文），与来源段显示不同源属设计使然 |
+| 8.3 BB-0004 参数导入嵌套 | **未真机（待定向测试收口）** | 多值输入对话框的值框右侧图标合成点击点不中（按钮太窄），GUI 路径未走到；改由 `ParamImportNestedSiblingTest` 定向测试收口（沙盒占用 JBR 锁，等收沙盒后跑） |
+| 8.3 BB-0005 日志空串吞参 | **PASS** | 「日志 → SQL」页签粘 `==> Parameters: (String), 7(Integer)` → 还原 `WHERE status = '' AND name = 7 ;`（空串成 `''`，7 没被吞） |
+| 8.3 BB-0006 JPA 多列排序 | **PASS** | demo 临时加 `findByNameOrderByIdDescNameAsc(String name)` 预览 → `ORDER BY id DESC, name ASC`（拆成两列；临时语料验完已 `git checkout` 还原） |
+| 8.3 BB-0007 `t."signal"` 列名 | **PASS** | `SELECT t."signal", id FROM t_order t` → `.select("\"signal\"", "id")`：双引号列名保留、没变 `AS` 别名、无 `t.` 前缀 |
+| 8.3 BB-0008 HAVING 的 OR/NOT | **PASS** | `HAVING a = 1 OR b = 2 AND NOT (c = 3 OR d = 4)` → `.having("a = 1 OR (b = 2 AND NOT (c = 3 OR d = 4))")`（OR/NOT 保留、子组补括号） |
