@@ -1777,17 +1777,24 @@ public class SqlLogPanel extends JPanel implements Disposable {
                 if (manager.getEntries().hasStalePendingNotify()) {
                     manager.getEntries().flushPendingNotify();
                 }
+                // T-PerfSweep35 券04（第十二期 §4.4）：诊断拍只<b>读</b>已建的 AgentManager，不为
+                // 状态栏实例化它。本方法跑在捕捉期间 2s 一拍的 EDT 定时器上，旧写法
+                // `AgentManager.getInstance(project)` 首拍即实例化项目级服务（连带
+                // `DebuggerSuspendTracker.install()` + SETTINGS 订阅），增强捕获从未用过也照付。
+                // 服务未建 ⇒ 增强通道必然零会话，状态行取 {@code agentStatus = null} 分支（「增强：未开启」），
+                // 与该通道的真实状态一致；服务一旦被别处建起，后续各拍自然读到它。
                 cn.song.mybatisplus.visualizer.log.agent.AgentManager am =
-                        cn.song.mybatisplus.visualizer.log.agent.AgentManager.getInstance(project);
+                        project.getServiceIfCreated(cn.song.mybatisplus.visualizer.log.agent.AgentManager.class);
+                cn.song.mybatisplus.visualizer.log.agent.AgentManager amnn = am;
                 cn.song.mybatisplus.visualizer.log.agent.AgentAttachStats attachStats =
                         cn.song.mybatisplus.visualizer.log.agent.AgentAttachReport.latest();
                 texts = CaptureStatusBar.captureStatusLineText(new CaptureStatusBar.CaptureStatusLine(
                         true,
                         manager.getConsoleBridge().attachedConsoles.size(),
                         manager.getConsoleBridge().consoleLinesSeen.get(),
-                        am.statusSummary(),
-                        am.healthyPids(),
-                        am.isUserPaused(),
+                        amnn != null ? amnn.statusSummary() : null,
+                        amnn != null ? amnn.healthyPids() : List.of(),
+                        amnn != null && amnn.isUserPaused(),
                         cn.song.mybatisplus.visualizer.log.agent.AgentEventAdapter.receivedEvents(),
                         // T-IbatisPanwei 券 D：未登记驱动具名事实（有界、只类名）——空态诊断行在
                         // 「控制台有产出」时不显示，这条事实只能靠常驻状态栏被看见
@@ -1847,6 +1854,18 @@ public class SqlLogPanel extends JPanel implements Disposable {
     }
 
     private void syncDiagnostics() {
+        // T-PerfSweep35 券06（第十二期 §4.6）：整拍探针打点。
+        // 本方法跑在 **EDT 的 2s Swing Timer** 上，捕捉期间常跑；拍内会取
+        // `AgentManager.getInstance(project)`（可能实例化项目级服务）+ statusSummary + healthyPids。
+        // 此前无任何耗时读数。加打点后可按名取分布：
+        // `LogPerfProbe.sampleStats("SqlLogPanel.syncDiagnostics")`。
+        LogPerfProbe.measure("SqlLogPanel.syncDiagnostics", (java.util.function.Supplier<Void>) () -> {
+            syncDiagnosticsImpl();
+            return null;
+        });
+    }
+
+    private void syncDiagnosticsImpl() {
         // R53：定时器捕捉期间常跑（状态栏持续刷新）；空态判定改 O(1) size() 而非 snapshot() 全量拷贝
         syncCaptureStatusBar();
         boolean active = manager.isCapturing() && manager.getEntries().size() == 0;
@@ -1854,7 +1873,11 @@ public class SqlLogPanel extends JPanel implements Disposable {
         if (active) {
             String enhancedStatus;
             try {
-                enhancedStatus = cn.song.mybatisplus.visualizer.log.agent.AgentManager.getInstance(project).statusSummary();
+                // T-PerfSweep35 券04：与 {@link #syncCaptureStatusBar} 同口径——只读已建实例。空态文案里
+                // 增强段为 null ⇒ {@code captureDiagnosticsText} 按「增强未开启」叙事。
+                cn.song.mybatisplus.visualizer.log.agent.AgentManager amCreated =
+                        project.getServiceIfCreated(cn.song.mybatisplus.visualizer.log.agent.AgentManager.class);
+                enhancedStatus = amCreated != null ? amCreated.statusSummary() : null;
             } catch (Throwable ignored) {
                 enhancedStatus = null; // runCatching 等价
             }
@@ -1910,7 +1933,8 @@ public class SqlLogPanel extends JPanel implements Disposable {
             }
             diagnosticsTimer = null;
         }
-    }
+        }
+
 
     // ---------- 条目列表 ----------
 
