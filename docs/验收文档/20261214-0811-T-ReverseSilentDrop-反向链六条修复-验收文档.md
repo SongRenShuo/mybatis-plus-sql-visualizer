@@ -103,7 +103,7 @@ GROUP BY t.id ORDER BY t.id
 |---|---|---|---|
 | 1 | **MPJ_LAMBDA 分支**（`SELECT t.*, a.address …` 走 `.select(AddressDO::getAddress)` + `leftJoin(AddressDO.class, …)` 的形态） | 实体弹窗里**副表默认「未指定」**，整链就落到了字符串分支（MPJ_QUERY）；要覆盖 lambda 分支必须在「选择实体类」里手动把副表选成 `AddressDO` | 复跑 §2.1 的 SQL，在弹窗里**手动选中副表实体** `AddressDO`，然后看：期望 `.select(AddressDO::getAddress)` + `leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)`，且代码能编译 |
 | 2 | **右键 Action 入口**（`ConvertSqlToJavaAction`，选中 SQL 后 Alt+Shift+J / 右键菜单） | 只验了工具窗「SQL → Java」页签；两者共用同一个 `SqlToJavaConverter` 编排，但入口本身没点 | 在编辑器里选中 §2.2 的 SQL → 按 Alt+Shift+J（或右键 → 生成 SQL 转 Java）→ 看弹出的预览对话框里是否同样保留 DISTINCT |
-| 3 | **形态下拉逐档**（自动 / Lambda / 字符串 / MPJ 四档显式切换） | 六项都在默认「自动（有实体→Lambda，无实体→字符串列名）」下取值，没有逐档切 | 对 §2.4 的 SQL 分别把形态切到「字符串」和「Lambda」，确认：字符串档产出 `.select("id").eq("id", 1)`（无 `o.`），Lambda 档产出 `.select(Order::getId)`；两档都不应回退到旧行为 |
+| 3 | **形态下拉逐档**（面板选项行第一行的 `formatCombo`，**共 5 档**：`自动（有实体 → Lambda，无实体 → 字符串列名）` / `QueryWrapper（恒字符串列名）` / `LambdaQueryWrapper（实体不可用时回落字符串列名）` / `Wrappers 工厂（Wrappers.lambdaQuery / Wrappers.query）` / `MPJLambdaWrapper（MyBatis-Plus-Join，需 MPJ 依赖；实体不可用时回落字符串列名）`） | 六项都在默认「自动」档下取值，没有逐档切 | 对 §2.4 的 SQL（`SELECT o.id FROM t_order o WHERE o.id = 1`）逐档切：`QueryWrapper` 档产出 `.select("id").eq("id", 1)`（无 `o.`）、`LambdaQueryWrapper` 档产出 `.select(Order::getId).eq(Order::getId, 1)`、`Wrappers 工厂` 档产出 `Wrappers.lambdaQuery(Order.class)` 系形态、`MPJLambdaWrapper` 档无 JOIN 时回落字符串；**任何一档都不得回退到旧行为**（带 `o.` 前缀） |
 
 > 这三条不影响本次交付结论：六条修复本身在**默认路径**上全部验证通过；未验的是**同一机制的另一入口/另一形态**。
 
@@ -170,3 +170,63 @@ GROUP BY t.id ORDER BY t.id
 - 生产代码：`reverse/SqlReverseParser.kt`（投影收集、星号项、DISTINCT、括号表达式）、`reverse/JavaCodeGenerator.kt`（JOIN 投影、DISTINCT 渲染、别名剥除、serialVersionUID 留痕、MPJ 列形态、`renderJoins` rawMode）
 - 测试：新增 6 个测试类（`SelectStarProjectionTest` / `DistinctProjectionTest` / `ExpressionColumnTest` / `FromAliasResidueTest` / `SerialVersionUidProjectionTest` / `MpjWrapperApiTest`），同步 12 处既有断言（全部为收紧或语义修正，逐条记在册 §7.3）
 - 构建：`build.gradle.kts` + `gradle/libs.versions.toml` 加 `testImplementation(mybatis-plus-join-core:1.5.9)`（**仅测试依赖，运行时零依赖不变**）
+
+---
+
+## 七、接手补验的完整步骤（三条未验项，2026-12-14 14:0x 补）
+
+### 7.0 准备（约 3 分钟）
+
+1. 工作树：`cd F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/.worktrees/lane-select-star-projection`（分支 `lane/select-star-projection`）。
+2. 起沙盒（二选一）：
+   - 用固定沙盒目录：`./gradlew runIde -I .local/revsilent.init.gradle --args=F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo`
+   - 或用你日常的 runIde 沙盒，只要插件是本分支构建的即可。
+3. 沙盒起来后打开 demo 工程（`F:/code/.../mybatis-plus-sql-visualizer-demo`），首启会弹 **Trust and Open Project**，点 Trust。
+4. 打开工具窗：**View → Tool Windows → SQL Visualizer → 「SQL → Java」页签**。
+
+> 默认档位就是「自动（有实体 → Lambda，无实体 → 字符串列名）」，三条未验项都从这个默认态起步。
+
+### 7.1 未验项 #1 —— MPJ_LAMBDA 分支
+
+1. 粘进输入区：`SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = a.user_id`
+2. 点「转换」。会弹「选择实体类」：主表一般已自动解析成 `DeviceInfoEntity`；**副表那一栏默认是「未指定」——手动把它选成 `AddressDO`**（这是关键，不选就还是走字符串分支，等于没测到这一项）。
+3. 看结果区，逐条判：
+   - ✅ 出现 `.select(AddressDO::getAddress)`（副表列以 **SFunction** 形式出现）→ 说明真的走了 lambda 分支
+   - ✅ 出现 `.leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)`（或等价的类 + 两个 SFunction）
+   - ⚠️ 如果 join 的两个 SFunction **左右颠倒**（写成 `DeviceInfoEntity::getId, AddressDO::getUserId` 之类），那是册 §3.5 登记的 **JOIN key 颠倒** 既有缺陷，**不算本项失败**，记下来单独报
+   - ❌ 若副表列仍是 `.select("a.address")`（字符串）⇒ 副表没选上，重来一次
+4. 把生成的代码粘到 IDE 里编译一遍（应有 MPJ 依赖，demo 的 join-demo 模块具备），**能编译 = 通过**。
+
+### 7.2 未验项 #2 —— 右键 Action 入口
+
+1. 在编辑器里随便打开一个 `.sql` 文件（或任何含 SQL 文本的文件），选中一段：`SELECT DISTINCT id FROM t_order`
+2. 按 **Alt+Shift+J**（macOS：`⌘⇧J`），或右键 → 菜单**最后一项**（`EditorPopupMenu` 末尾）。
+3. 期望：弹「Java 代码预览」对话框，内容与面板生成一致 —— **含 `DISTINCT id`**。
+4. 再选中 `SELECT o.id FROM t_order o WHERE o.id = 1` → 同一入口，预览里**不带 `o.`**（并有一行 `// 注意：MP 无法表达表别名，已剥除 o.`）。
+5. 注意：**多语句**输入时不会弹实体选择弹窗（`ConvertSqlToJavaAction.kt:107` 明写），所以别用多条语句去测弹窗行为。
+
+### 7.3 未验项 #3 —— 形态下拉逐档（5 档）
+
+用同一条 SQL：`SELECT o.id FROM t_order o WHERE o.id = 1`，在面板选项行第一行的**形态下拉**里逐档切：
+
+| 档位文案 | 期望产物 | 判定 |
+|---|---|---|
+| 自动（有实体 → Lambda，无实体 → 字符串列名） | `.select(Order::getId).eq(Order::getId, 1)` | 通过 |
+| QueryWrapper（恒字符串列名） | `.select("id").eq("id", 1)`，**无 `o.`** | 通过 |
+| LambdaQueryWrapper（实体不可用时回落字符串列名） | `.select(Order::getId)` 系 | 通过 |
+| Wrappers 工厂（Wrappers.lambdaQuery / Wrappers.query） | `Wrappers.lambdaQuery(Order.class)` 系形态 | 通过 |
+| MPJLambdaWrapper（MyBatis-Plus-Join，需 MPJ 依赖；实体不可用时回落字符串列名） | 该 SQL 无 JOIN ⇒ 回落到字符串列名形态 | 通过 |
+
+**统一判据**：任何一档**都不得回退到旧行为**（带 `o.` 前缀）。若某档带出了 `o.`，那一档就是失败项，请记下档位名。
+
+### 7.4 记录与回填
+
+1. 每条截一张结果区图，并把生成代码复制到 `.local/revsilent-user-accept/0N-*.txt`（`.local/` 已 gitignore）。
+2. 回到本文档 §四 的 9 行回填表，把第 7/8/9 行填上 `pass` / `fail` / `未跑`。
+3. 有 fail 把档位名或 SQL 原文一并写上——我按现象派子智能体修。
+
+### 7.5 已知会干扰判断的三件事
+
+- **`t_order` 在 demo 里有两个同名实体**（mp-demo 的 `Order`、jpa-hibernate-demo 的 `OrderEntity`），会弹「选择要预览的 SQL」，取第 1 项 `Order` 即可。
+- **附件/缓存类干扰**：若你之前用旧插件跑过同样 SQL，IDE 可能命中缓存，重启沙盒再试。
+- **`serialVersionUID` 那条不会有 `.select`**：它本来就不是 DB 列，判据是那条 `// 注意` 注释，不是投影。
