@@ -159,6 +159,23 @@ public class SqlVisualizerMapperCheckTool extends McpToolsetSupport {
                 )
             );
         }
+        // D334 覆盖度：静态契约层恒执行；simulate 关时分析层整体跳过；开时空参模拟不枚举
+        // 动态分支（`<if>/<choose>/<foreach>` 等），如实登记为跳过原因。
+        java.util.List<String> executed = new java.util.ArrayList<>(java.util.List.of(
+            McpCoverage.MAPPER_PARSE, McpCoverage.STATEMENT_INVENTORY,
+            McpCoverage.PARAMETER_COUNT, McpCoverage.SQL_RENDER));
+        java.util.List<McpCoverage.Skipped> skipped = new java.util.ArrayList<>();
+        if (!simulate) {
+            skipped.addAll(java.util.List.of(
+                new McpCoverage.Skipped(McpCoverage.SIMULATE_RENDER, "simulate=false"),
+                new McpCoverage.Skipped(McpCoverage.WRITE_RISK, "simulate=false"),
+                new McpCoverage.Skipped(McpCoverage.PERF_ANALYSIS, "simulate=false")));
+        } else if (java.util.regex.Pattern.compile("<(if|choose|when|otherwise|foreach)\\b",
+                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text).find()) {
+            skipped.add(new McpCoverage.Skipped(
+                McpCoverage.DYNAMIC_BRANCH_ENUMERATION, "动态SQL分支无法静态穷举"));
+        }
+        int simulatedStatements = 0;
         StringBuilder out = new StringBuilder();
         out.append("statements: ").append(parsed.statements().size()).append('\n');
         if (!parsed.errors().isEmpty()) {
@@ -195,6 +212,7 @@ public class SqlVisualizerMapperCheckTool extends McpToolsetSupport {
                 if (rendered.sql().isBlank()) {
                     out.append("    simulate: (empty under empty-parameter context — dynamic branches all closed)\n");
                 } else {
+                    simulatedStatements++;
                     UnboundedWriteDetector.WriteRisk risk = UnboundedWriteDetector.detect(rendered.sql());
                     out.append("    simulate sql: ")
                         .append(rendered.sql().replace('\n', ' ')).append('\n');
@@ -236,10 +254,21 @@ public class SqlVisualizerMapperCheckTool extends McpToolsetSupport {
                 out.append('\n');
             }
         }
+        if (simulate && simulatedStatements > 0) {
+            executed.addAll(List.of(McpCoverage.SIMULATE_RENDER, McpCoverage.WRITE_RISK, McpCoverage.PERF_ANALYSIS));
+        }
+        if (simulate && simulatedStatements == 0) {
+            executed.removeAll(List.of(McpCoverage.SIMULATE_RENDER, McpCoverage.WRITE_RISK, McpCoverage.PERF_ANALYSIS));
+            skipped.addAll(List.of(
+                new McpCoverage.Skipped(McpCoverage.SIMULATE_RENDER, "空参数语境下语句全空"),
+                new McpCoverage.Skipped(McpCoverage.WRITE_RISK, "空参数语境下语句全空"),
+                new McpCoverage.Skipped(McpCoverage.PERF_ANALYSIS, "空参数语境下语句全空")));
+        }
         if (simulate) {
             out.append("\n(simulation uses an empty-parameter context; pass real parameter forms via ");
             out.append("sqlv_render_sql for production-shaped evidence)");
         }
-        return McpExplainFormatter.trimEnd(out.toString());
+        String body = McpExplainFormatter.trimEnd(out.toString());
+        return McpCoverage.append(body, executed, skipped);
     }
 }
