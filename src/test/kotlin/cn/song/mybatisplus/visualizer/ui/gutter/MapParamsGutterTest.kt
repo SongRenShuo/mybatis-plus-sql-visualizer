@@ -205,4 +205,42 @@ class MapParamsGutterTest : BasePlatformTestCase() {
         val leaf = callIdentifier("findAllByParams")
         assertNull("实参不是 Map 时不应产生 Map 参数图标", jpaProvider.getLineMarkerInfo(leaf))
     }
+
+    /**
+     * 真机验收回归（2026-12-14，死图标）：方法名 `countByParams` 在 Map 参数名单内（名字门放行），
+     * 实参 `paramStr` 是 `String` 变量——全小写词根 `param` 命中快趟的名字门。快趟的声明类型文本门
+     * 必须拒：否则 gutter 出图标，点击链 `MapParamsQueryLocator.locateCall` 却拿不到 SQL → 死图标
+     * （券03 之前 `isAnchor(call)` 会 resolve 出 `String` 而拒，故属券03 引入的回归）。
+     */
+    fun testStringParamArgumentIsNotAnchor() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                private UserRepository userRepository;
+
+                private long countByParams(String paramStr) {
+                    return userRepository.countByParams(paramStr);
+                }
+            }
+
+            interface UserRepository extends JpaRepository<UserEntity, Long> {
+                long countByParams(Object params);
+            }
+            class JpaRepository<T, ID> {}
+
+            @javax.persistence.Entity
+            @javax.persistence.Table(name = "t_user")
+            class UserEntity {
+                @javax.persistence.Id
+                private Long id;
+            }
+            """.trimIndent(),
+        )
+        val leaf = callIdentifier("countByParams")
+        assertNull(
+            "实参是 String paramStr（名字词根巧合）时不应产生 Map 参数图标——否则是死图标",
+            jpaProvider.getLineMarkerInfo(leaf),
+        )
+    }
 }
