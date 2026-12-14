@@ -16,6 +16,15 @@ import java.util.Objects;
  *              纯运行期片段静态不可还原，只能省略；此处留痕供 UI 警示，
  *              避免静默产出「无 SET」的非法 SQL
  * @param rawTailParams {@code rawTail} 中占位符 {@code ?} 的来源（按出现顺序，T-UpdateSetSqlConcat）
+ * @param unknownMethods D278 缺口 C：解析期未识别的链方法名（写族同样需要可见性——少条件的
+ *              UPDATE 命中行数往往比查询更多）。默认空表，既有构造点零改动。
+ * @param limit 尾段（D305）：更新链上的 {@code limit n}（MyBatis Dynamic SQL 的
+ *              {@code update(...).limit(n)}、MyBatis-Plus 的 {@code last("LIMIT n")}）——MySQL 语义
+ *              {@code UPDATE ... LIMIT n}；渲染与否由方言
+ *              （{@link cn.song.mybatisplus.visualizer.sql.Dialect#getSupportsUpdateLimit()}）与语句形态
+ *              （单表、无 OFFSET）共同决定，形态不合法时由生成器在 SQL 末尾注释留痕
+ *              （不静默丢，见 {@link cn.song.mybatisplus.visualizer.sql.SqlGenerator}）。
+ *              放在参数表末尾：既有构造点全部按位置传参，追加默认参数可零改动。
  */
 public final class UpdateStatement extends SqlStatement {
     private final TableInfo table;
@@ -26,10 +35,19 @@ public final class UpdateStatement extends SqlStatement {
     private final List<JoinClause> joins;
     private final List<String> unparsedSets;
     private final List<String> rawTailParams;
+    private final List<String> unknownMethods;
+    private final LimitClause limit;
 
     public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
                            String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
                            List<String> rawTailParams) {
+        this(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams, List.of(), null);
+    }
+
+    /** Kotlin 默认参数等价重载：{@code unknownMethods} 缺省空表、{@code limit} 缺省 null（D278/D305）。 */
+    public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
+                           String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
+                           List<String> rawTailParams, List<String> unknownMethods, LimitClause limit) {
         this.table = table;
         this.sets = sets;
         this.conditions = conditions;
@@ -38,6 +56,8 @@ public final class UpdateStatement extends SqlStatement {
         this.joins = joins;
         this.unparsedSets = unparsedSets == null ? List.of() : List.copyOf(unparsedSets);
         this.rawTailParams = rawTailParams == null ? List.of() : List.copyOf(rawTailParams);
+        this.unknownMethods = unknownMethods == null ? List.of() : List.copyOf(unknownMethods);
+        this.limit = limit;
     }
 
     public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
@@ -94,10 +114,27 @@ public final class UpdateStatement extends SqlStatement {
         return rawTailParams;
     }
 
+    public List<String> getUnknownMethods() {
+        return unknownMethods;
+    }
+
+    public LimitClause getLimit() {
+        return limit;
+    }
+
     public UpdateStatement copy(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
                                 String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
                                 List<String> rawTailParams) {
-        return new UpdateStatement(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams);
+        return new UpdateStatement(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams,
+                unknownMethods, limit);
+    }
+
+    /** D278/D305：全字段 copy（带 unknownMethods 与 limit）。 */
+    public UpdateStatement copy(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
+                                String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
+                                List<String> rawTailParams, List<String> unknownMethods, LimitClause limit) {
+        return new UpdateStatement(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams,
+                unknownMethods, limit);
     }
 
     public UpdateStatement copy(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
@@ -121,18 +158,21 @@ public final class UpdateStatement extends SqlStatement {
                 && Objects.equals(tableAlias, that.tableAlias)
                 && Objects.equals(joins, that.joins)
                 && Objects.equals(unparsedSets, that.unparsedSets)
-                && Objects.equals(rawTailParams, that.rawTailParams);
+                && Objects.equals(rawTailParams, that.rawTailParams)
+                && Objects.equals(unknownMethods, that.unknownMethods)
+                && Objects.equals(limit, that.limit);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams);
+        return Objects.hash(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams, unknownMethods, limit);
     }
 
     @Override
     public String toString() {
         return "UpdateStatement(table=" + table + ", sets=" + sets + ", conditions=" + conditions + ", rawTail="
                 + rawTail + ", tableAlias=" + tableAlias + ", joins=" + joins + ", unparsedSets=" + unparsedSets
-                + ", rawTailParams=" + rawTailParams + ")";
+                + ", rawTailParams=" + rawTailParams + ", unknownMethods=" + unknownMethods
+                + ", limit=" + limit + ")";
     }
 }
