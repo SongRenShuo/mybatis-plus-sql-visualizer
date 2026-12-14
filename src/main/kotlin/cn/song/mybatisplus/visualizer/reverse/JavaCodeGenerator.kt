@@ -367,8 +367,11 @@ object JavaCodeGenerator {
             if (canLambdaJoin(join, entity)) {
                 val sub = entity!!.subEntities[join.alias]!!
                 val info = extractJoinKey(join, sub)!!
-                val leftField = sub.columnToField[info.key.left.columnName]!!.replaceFirstChar { it.uppercase() }
-                val rightField = entity.columnToField[info.key.right.columnName]!!.replaceFirstChar { it.uppercase() }
+                // T-JoinKeySwap：解析侧只记原文左右顺序，这里归一到「left=副表列、right=主表列」
+                // ——否则自然语序 `ON t.id = a.user_id` 会交叉取空（副表找 id、主表找 user_id）
+                val key = normalizeJoinKey(info.key, join.alias, sub, entity)
+                val leftField = sub.columnToField[key.left.columnName]!!.replaceFirstChar { it.uppercase() }
+                val rightField = entity.columnToField[key.right.columnName]!!.replaceFirstChar { it.uppercase() }
                 val base = "${joinMethod(join.type)}(${sub.className}.class, " +
                     "${sub.className}::get$leftField, " +
                     "${entity.className}::get$rightField"
@@ -407,8 +410,10 @@ object JavaCodeGenerator {
             ?: return null
 
         // 提取 join key（ON 等值列对）
-        val key = extractJoinKey(join, sub)?.key ?: join.onConditions.filterIsInstance<Condition.ColumnComparison>().singleOrNull()
+        val rawKey = extractJoinKey(join, sub)?.key ?: join.onConditions.filterIsInstance<Condition.ColumnComparison>().singleOrNull()
             ?: return null
+        // T-JoinKeySwap：与 renderJoins / canLambdaJoin 同款归一（派生表无外层别名时用子查询别名判定）
+        val key = normalizeJoinKey(rawKey, join.alias ?: subQuery.alias, sub, entity)
         val leftField = sub.columnToField[key.left.columnName]?.replaceFirstChar { it.uppercase() } ?: return null
         val rightField = entity.columnToField[key.right.columnName]?.replaceFirstChar { it.uppercase() } ?: return null
 
@@ -468,9 +473,48 @@ object JavaCodeGenerator {
     private fun canLambdaJoin(join: ReverseJoin, entity: EntityTarget?): Boolean {
         val sub = join.alias?.let { entity?.subEntities?.get(it) } ?: return false
         val info = extractJoinKey(join, sub) ?: return false
-        val leftField = sub.columnToField[info.key.left.columnName]
-        val rightField = entity?.columnToField?.get(info.key.right.columnName)
+        // T-JoinKeySwap：与 renderJoins 同款归一——两处若不一致，会出现「说能 lambda、渲染却取不到字段」
+        val key = normalizeJoinKey(info.key, join.alias, sub, entity)
+        val leftField = sub.columnToField[key.left.columnName]
+        val rightField = entity?.columnToField?.get(key.right.columnName)
         return leftField != null && rightField != null
+    }
+
+    /**
+     * 把等值列对归一到「left=副表列、right=主表列」的角色语义（T-JoinKeySwap）。
+     *
+     * 解析侧（[SqlReverseParser] 的 `parseBinary`）只如实记录 SQL 原文左右顺序，**不带角色语义**；
+     * 「谁是副表」只有生成侧知道（[joinAlias] + [sub]）。缺了这层归一，用户按自然语序写
+     * `ON t.id = a.user_id`（主表列在前）就会交叉取空（副表找 id、主表找 user_id），被判
+     * 「不可 lambda 化」→ 回落字符串 join；只有反序 `ON a.user_id = t.id` 才摸得到 MPJ lambda 形态。
+     *
+     * 判定顺序（先强后弱，避免误判）：
+     *  1. **别名优先**：left 属副表而 right 不属 → 原样；反之 → 交换；两侧都属/都不属 → 第 2 步；
+     *  2. **字段回退**：副实体有 left 列且（无主实体 或 主实体有 right 列）→ 原样；
+     *     否则副实体有 right 列且主实体有 left 列 → 交换；
+     *  3. **都不成立 → 原样**（保持既有行为：`canLambdaJoin` 自然判 false 走字符串 join，不凭空造错）。
+     *
+     * 等值 join 对称，交换只影响 SFunction 左右实参顺序，语义完全等价；[Condition.ColumnComparison]
+     * 本身不可变，故交换即新建对象（原对象原样返回时不做拷贝）。
+     */
+    private fun normalizeJoinKey(
+        key: Condition.ColumnComparison,
+        joinAlias: String?,
+        sub: EntityTarget,
+        entity: EntityTarget?,
+    ): Condition.ColumnComparison {
+        val leftIsSub = joinAlias != null && key.left.tableAlias == joinAlias
+        val rightIsSub = joinAlias != null && key.right.tableAlias == joinAlias
+        if (leftIsSub != rightIsSub) {
+            return if (leftIsSub) key else Condition.ColumnComparison(key.right, key.left, key.toggle)
+        }
+        val subHasLeft = sub.columnToField.containsKey(key.left.columnName)
+        val subHasRight = sub.columnToField.containsKey(key.right.columnName)
+        if (subHasLeft && (entity == null || entity.columnToField.containsKey(key.right.columnName))) return key
+        if (subHasRight && entity != null && entity.columnToField.containsKey(key.left.columnName)) {
+            return Condition.ColumnComparison(key.right, key.left, key.toggle)
+        }
+        return key
     }
 
     /** JOIN 键信息：等值列对（key）+ 副表额外 ext 条件。 */
