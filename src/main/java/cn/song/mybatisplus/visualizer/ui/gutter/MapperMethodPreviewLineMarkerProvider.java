@@ -19,6 +19,7 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiIdentifier;
 import com.intellij.psi.PsiMethod;
+import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import org.jetbrains.annotations.NotNull;
@@ -93,22 +94,56 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
         if (namespace == null) return null;
         var project = element.getProject();
         String key = MapperXmlToJavaLineMarkerProvider.cacheKey(project, namespace, method.getName());
+        // T-MapperPreviewOrder：判定用方法名 leaf，**图标锚点取同行前一叶**——gutter 缓存按
+        // highlighter 的 startOffset 归行并排序（EditorGutterComponentImpl.buildGutterRenderersCache
+        // 走 processRangeHighlighters 顺序），同 offset 的两枚顺序受 daemon 增量复用影响会翻转
+        // （用户实测「首次在右、过一会到左」）。offset 小一档即恒排跳转箭头左侧。
+        PsiElement anchor = previewAnchor(method, element);
         // 五段式（与跳转 provider 同构）：dumb 乐观 → Found 入正缓存 → Unknown 命中缓存仍出 →
         // Absent 收回缓存并摘图标 → 其余不出。注意不 catch ProcessCanceledException（平台契约禁吞 PCE）。
-        if (MapperXmlToJavaLineMarkerProvider.isDumbProvider.apply(project)) return buildPreviewMarker(element);
+        if (MapperXmlToJavaLineMarkerProvider.isDumbProvider.apply(project)) return buildPreviewMarker(anchor);
         MapperXmlLocator.Lookup lookup =
                 MapperXmlLocator.existsOrUnknown(project, namespace + "." + method.getName());
         if (lookup instanceof MapperXmlLocator.Found) {
             MapperXmlToJavaLineMarkerProvider.resolvedStatementKeys.add(key);
-            return buildPreviewMarker(element);
+            return buildPreviewMarker(anchor);
         }
         if (lookup instanceof MapperXmlLocator.Unknown) {
             return MapperXmlToJavaLineMarkerProvider.resolvedStatementKeys.contains(key)
-                    ? buildPreviewMarker(element) : null;
+                    ? buildPreviewMarker(anchor) : null;
         }
         // Absent：确定不存在 → 收回正缓存、摘图标
         MapperXmlToJavaLineMarkerProvider.resolvedStatementKeys.remove(key);
         return null;
+    }
+
+    /**
+     * 预览图标的锚点：方法名<b>同行的前一个非空白 leaf</b>（startOffset 更小 → gutter 排序恒在左）。
+     * 取不到（方法名是该行首叶、或前叶在上一行）时退回方法名本身。
+     */
+    @Nullable
+    private static PsiElement previewAnchor(@NotNull PsiMethod method, @NotNull PsiElement nameLeaf) {
+        var containingFile = method.getContainingFile();
+        var document = containingFile != null && containingFile.getViewProvider() != null
+                ? containingFile.getViewProvider().getDocument() : null;
+        if (document == null) return nameLeaf;
+        int nameLine;
+        try {
+            nameLine = document.getLineNumber(nameLeaf.getTextRange().getStartOffset());
+        } catch (Throwable t) {
+            return nameLeaf;
+        }
+        PsiElement prev = com.intellij.psi.util.PsiTreeUtil.prevLeaf(nameLeaf);
+        while (prev != null && (prev.getTextLength() == 0 || prev instanceof com.intellij.psi.PsiWhiteSpace)) {
+            prev = com.intellij.psi.util.PsiTreeUtil.prevLeaf(prev);
+        }
+        if (prev == null) return nameLeaf;
+        try {
+            if (document.getLineNumber(prev.getTextRange().getStartOffset()) != nameLine) return nameLeaf;
+        } catch (Throwable t) {
+            return nameLeaf;
+        }
+        return prev;
     }
 
     @NotNull
@@ -119,7 +154,13 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
                 SQL_PREVIEW_ICON,
                 elt -> MpSqlVisualizerBundle.message("gutter.mapperMethodPreview.tooltip"),
                 MapperMethodPreviewNavigationHandler.INSTANCE,
-                GutterIconRenderer.Alignment.CENTER,
+                // T-MapperPreviewOrder（2026-11-26 用户第三次报障）：用 **LEFT** 而不是 CENTER。
+                // 平台 `EditorGutterComponentImpl.processIconsRowForY` 按 Alignment 分列：先从左依次排
+                // 所有 LEFT 图标，再把 CENTER 图标整体排在 LEFT 之后（居中），RIGHT 从右侧倒排。
+                // 跳转箭头保持 CENTER ⇒ 预览（LEFT）在几何上恒在跳转左侧，与 marker 收集顺序、
+                // daemon 增量复用、provider 注册顺序全部无关。此前的「锚点 offset 小一档」只是让排序
+                // 恰好偏向自己，在真机多轮 daemon 复用下仍会翻。
+                GutterIconRenderer.Alignment.LEFT,
                 () -> MpSqlVisualizerBundle.message("gutter.mapperMethodPreview.accessible.name")
         );
     }
@@ -137,7 +178,8 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
 
         @Override
         public void navigate(@Nullable MouseEvent e, PsiElement elt) {
-            PsiMethod method = elt.getParent() instanceof PsiMethod ? (PsiMethod) elt.getParent() : null;
+            // 锚点是方法名同行前一叶（返回类型/修饰符），不能再用 elt.parent 直取 PsiMethod。
+            PsiMethod method = PsiTreeUtil.getParentOfType(elt, PsiMethod.class, false);
             if (method == null) return;
             var project = elt.getProject();
             boolean dumb;
@@ -165,13 +207,31 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
                 sourceLocation = null;
             }
             String finalSourceLocation = sourceLocation;
-            XmlSqlGutterLineMarkerProvider.previewStatementTag(project, finalSourceLocation, () -> {
-                if (snapshot != null && snapshot.validate() instanceof PsiSnapshot.Validity.Invalid) return null;
-                List<XmlTag> tags = MapperNavigationTargets.statementTagsFor(method);
-                if (tags.isEmpty()) return null;
-                XmlTag tag = tags.get(0);
-                return tag.getContainingFile() instanceof XmlFile
-                        ? new kotlin.Pair<>((XmlFile) tag.getContainingFile(), tag) : null;
+            // A5 任务 C（T-PreviewDatabaseIdAnchored）：候选分发与 ConvertToSqlAction 兜底同款——
+            // 0 → 「未找到」轻提示（保持现状）；1 → 直出；多（同 id 的 databaseId 变体）→ 弹
+            // SqlSelectionDialog。此前是取首条，结构上永不弹选择器，用户选了方言也只能看到默认版。
+            // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（fatal 透传，不制造吞异常点）。
+            com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                List<XmlTag> tags;
+                try {
+                    tags = ReadAction.compute(() -> {
+                        if (snapshot != null && snapshot.validate() instanceof PsiSnapshot.Validity.Invalid) {
+                            return List.of();
+                        }
+                        return MapperNavigationTargets.statementTagsFor(method);
+                    });
+                } catch (Throwable t) {
+                    if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw (Error) t;
+                    tags = List.of();
+                }
+                List<XmlTag> finalTags = tags;
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(() -> {
+                    if (project.isDisposed()) return;
+                    if (!XmlSqlGutterLineMarkerProvider.previewStatementTags(project, finalTags, finalSourceLocation)) {
+                        // 0 候选 → 保持现状：解析闭包返回 null，走同一条「未找到」提示。
+                        XmlSqlGutterLineMarkerProvider.previewStatementTag(project, finalSourceLocation, () -> null);
+                    }
+                });
             });
         }
     }
