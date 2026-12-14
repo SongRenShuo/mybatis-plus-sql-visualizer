@@ -127,8 +127,14 @@ class McpSourceLocatorRenderAtLineTest : BasePlatformTestCase() {
         }
     """.trimIndent()
 
-    private fun render(relPath: String, line: Int?): McpSourceLocator.Outcome =
-        McpSourceLocator.renderAtLine(project, relPath, line)
+    private fun render(relPath: String, line: Int?): McpSourceLocator.Outcome {
+        // master 增量（20261206）：索引就绪点必须落在**所有夹具文件全部落盘之后**。iBatis Java 用例里
+        // `writeMapper` 把 .java 写磁盘 + refresh VFS 会触发新一轮异步索引，2 核 CI 上慢到 render 时
+        // 项目仍在 dumb。k2j 的锚点测试缝已令本测试对 dumb/索引时序免疫（见 addSqlMap 注），但
+        // MapperXmlLocator 走真实 FileTypeIndex 的路径不受该缝覆盖——就绪时为空操作，补一次无害。
+        com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
+        return McpSourceLocator.renderAtLine(project, relPath, line)
+    }
 
     /**
      * sqlMap 用 `addFileToProject` 进项目索引（namespace → 文件解析走 `FileTypeIndex`）；
