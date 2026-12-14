@@ -221,6 +221,13 @@ class SqlToJavaPanel(
     internal var entityDialogForTest:
         ((List<EntitySelectionDialog.TableRow>, (Map<String, PsiClass?>) -> Unit) -> Unit)? = null
 
+    /**
+     * T-QueryModeEntityType 测试缝：注入主表实体候选（Light 索引无法提供真实实体夹具，见 M27 实证，
+     * EntityClassFinderHeavyTest 头注）。仅替换主表候选查询结果，解析、副表查询、缓存回填和渲染
+     * 仍走同一生产闭包——供「QUERY 档查到实体 ⇒ 类型参数用实体名」这条面板级判别性断言使用。
+     */
+    internal var mainCandidatesForTest: ((String) -> List<SqlToJavaConverter.EntityCandidate>)? = null
+
     private fun dispatchBackground(block: () -> Unit) {
         val dispatcher = backgroundDispatcherForTest
         if (dispatcher != null) dispatcher(block)
@@ -1112,17 +1119,24 @@ class SqlToJavaPanel(
         cacheText = text
         cacheResult = result
         val format = request.format
-        // T-QueryModeEntityType 未完成项：QUERY 档仍走同步路径（不查实体）——见本面板
-        // convert 的 QUERY 分支说明。类型参数修正目前落在 ConvertSqlToJavaAction 入口。
+        // T-QueryModeEntityType：QUERY 档查主表实体用于类型参数——列名仍恒字符串（生成侧
+        // [SqlToJavaConverter.generateCode] 按 QUERY → TYPE_ONLY 处理），实体只进类型参数与头部
+        // 「由表名匹配」注释。此前此处早退渲染空候选，同一 SQL 在该档退化为「表名推断占位类 + 请按
+        // 实际类名调整」，与右键 Action 入口（afd20b3de）行为不一致。
+        //
+        // 查询沿用 QUERY 档既有**同步**调度契约（ReadAction 直读，无后台派发）：UI010 排序用例以
+        // 「QUERY 同步渲染、不派发后台」为参照基准，且 QUERY 档**不缓存**候选（cacheCandidates 保持
+        // null，切到其它档时仍走完整后台流程，不拿过期候选）。
         if (format == ReverseWrapperFormat.QUERY) {
             cacheCandidates = null
-            render(result, emptyList(), format, request = request)
+            render(result, findMainCandidatesSynchronously(result), format, request = request)
             return
         }
         dispatchBackground {
             val payload = try {
                 ReadAction.compute<Triple<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>, Pair<Boolean, Set<String>>>, Throwable> {
-                    val candidates = SqlToJavaConverter.findCandidates(project, result.tableName)
+                    val candidates = mainCandidatesForTest?.invoke(result.tableName)
+                        ?: SqlToJavaConverter.findCandidates(project, result.tableName)
                     // T-M37 P1：副表**全部**候选（alias → 列表；零/无别名 → 空），EDT 层按 joins 顺序分发
                     val subCandidates = SqlToJavaConverter.findSubEntityCandidates(project, result.joins)
                     // 调用类 MPJ 能力（继承链实证）——VO 查询/多表生成据此选合法方法
@@ -1242,6 +1256,26 @@ class SqlToJavaPanel(
         mainCandidates: List<SqlToJavaConverter.EntityCandidate>,
         subCandidates: Map<String, List<SqlToJavaConverter.EntityCandidate>>,
     ): Boolean = mainCandidates.size == 1 && subCandidates.values.all { it.size == 1 }
+
+    /**
+     * T-QueryModeEntityType：QUERY 档主表候选**同步**查找（ReadAction 直读，不派发后台）——
+     * 与 [convert] 其它档的后台查找同源（[SqlToJavaConverter.findCandidates]），仅调用时机不同：
+     * QUERY 档保持「同步渲染、无后台派发」的既有调度契约（UI010 排序用例以此为参照基准）。
+     * PSI 读失败降级为「无候选」（JVM 级 fatal 仍透传，与后台路径同口径）。
+     */
+    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
+    private fun findMainCandidatesSynchronously(
+        result: SqlReverseResult,
+    ): List<SqlToJavaConverter.EntityCandidate> = try {
+        ReadAction.compute<List<SqlToJavaConverter.EntityCandidate>, Throwable> {
+            mainCandidatesForTest?.invoke(result.tableName)
+                ?: SqlToJavaConverter.findCandidates(project, result.tableName)
+        }
+    } catch (t: Throwable) {
+        // T-FP-03 收口：JVM 级 fatal 透传（PSI 读失败才降级为「无候选」）
+        if (FatalErrors.isFatal(t)) throw t
+        emptyList()
+    }
 
     /**
      * 实体选择弹窗（自动推断兜底/多表一次多选）：
@@ -1422,16 +1456,15 @@ class SqlToJavaPanel(
         }
         val format = reverseFormat()
         val candidates = cacheCandidates
-        if (format == ReverseWrapperFormat.QUERY || candidates == null) {
-            // QUERY 形态或从未查过实体（QUERY 切换来）→ 重新走完整流程（同步/后台自适应）
-            if (format == ReverseWrapperFormat.QUERY) {
-                render(cacheResult!!, emptyList(), format, request = request)
-            } else {
-                convert()
-            }
+        if (candidates == null) {
+            // 从未查过实体（实体查找尚未完成就切档，或缓存已被输入变更清空）→ 重新走完整流程
+            convert()
             return
         }
-        render(cacheResult!!, candidates, format, cacheSubEntities, request)
+        // T-QueryModeEntityType：QUERY 档复用已查到的候选（类型参数用实体名，列名仍恒字符串），
+        // 副实体不参与该档渲染；其余档沿用缓存的副实体归属。
+        val subEntities = if (format == ReverseWrapperFormat.QUERY) emptyMap() else cacheSubEntities
+        render(cacheResult!!, candidates, format, subEntities, request)
     }
 
     /** T-M37：多表 JOIN 状态提示（生成 MPJ 形态说明）。 */

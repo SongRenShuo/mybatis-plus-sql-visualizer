@@ -114,18 +114,81 @@ class SqlToJavaPanelTest : BasePlatformTestCase() {
     }
 
     fun testConvertQueryFormatSyncPath() {
-        // QUERY 形态：跳过实体查找（同步路径直测）
+        // QUERY 形态：同步查主表实体（Light 无实体 → 表名推断回落），同步渲染
         val state = PluginSettings.getInstance().state
         val original = state.reverseWrapperFormat
         state.reverseWrapperFormat = PluginSettings.REVERSE_QUERY
         try {
             panel.inputEditorForTest().setSql("SELECT * FROM user WHERE age > 18")
             panel.convertForTest()
-            val result = panel.resultTextForTest()
+            val result = awaitResult()
             assertTrue(result, result.contains("new QueryWrapper<User>()"))
             assertTrue(result, result.contains(".gt(\"age\", 18)"))
         } finally {
             state.reverseWrapperFormat = original
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // T-QueryModeEntityType：QUERY 档也必须查主表实体（判别性——摘掉修复必红）
+    // ------------------------------------------------------------------
+
+    /**
+     * QUERY 档 + 主表查到实体 → 类型参数用真实实体名，列名仍恒字符串（不冒 SFunction）。
+     *
+     * 反向验证：把 convert() 的 QUERY 分支改回早退渲染空候选，本用例必红——结果退化为
+     * 表名推断占位类 `CarDeviceInfo` 而非 `DeviceInfoEntity`。
+     */
+    fun testConvertQueryFormatUsesResolvedEntityTypeWithStringColumns() {
+        val state = PluginSettings.getInstance().state
+        val originalFormat = state.reverseWrapperFormat
+        val originalManual = state.reverseManualEntitySelection
+        state.reverseWrapperFormat = PluginSettings.REVERSE_QUERY
+        // 即便「手动选择实体」开关开启，QUERY 档也不弹窗（与 Action 入口同口径）
+        state.reverseManualEntitySelection = true
+        panel.mainCandidatesForTest = { tableName ->
+            if (tableName == "car_device_info") listOf(mockCandidate("DeviceInfoEntity")) else emptyList()
+        }
+        try {
+            panel.inputEditorForTest().setSql("SELECT id FROM car_device_info")
+            panel.convertForTest()
+            val result = awaitResult()
+            assertTrue(result, result.contains("new QueryWrapper<DeviceInfoEntity>()"))
+            assertTrue(result, result.contains(".select(\"id\")"))
+            // 不得回落表名推断占位类；列名恒字符串零 SFunction
+            assertFalse(result, result.contains("CarDeviceInfo"))
+            assertFalse(result, result.contains("::get"))
+            // 状态行明示匹配到的实体
+            assertTrue(panel.statusForTest(), panel.statusForTest().contains("DeviceInfoEntity"))
+        } finally {
+            panel.mainCandidatesForTest = null
+            state.reverseWrapperFormat = originalFormat
+            state.reverseManualEntitySelection = originalManual
+        }
+    }
+
+    /**
+     * QUERY 档 + 零候选 → 回落表名推断占位类，不崩、文案不变（回归守门）。
+     */
+    fun testConvertQueryFormatZeroCandidatesFallsBackToTableInference() {
+        val state = PluginSettings.getInstance().state
+        val originalFormat = state.reverseWrapperFormat
+        val originalManual = state.reverseManualEntitySelection
+        state.reverseWrapperFormat = PluginSettings.REVERSE_QUERY
+        state.reverseManualEntitySelection = true
+        panel.mainCandidatesForTest = { emptyList() }
+        try {
+            panel.inputEditorForTest().setSql("SELECT id FROM car_device_info")
+            panel.convertForTest()
+            val result = awaitResult()
+            assertTrue(result, result.contains("new QueryWrapper<CarDeviceInfo>()"))
+            assertTrue(result, result.contains(".select(\"id\")"))
+            // 零候选不弹实体选择框（QUERY 档口径），沿用既有回落文案
+            assertTrue(panel.statusForTest(), panel.statusForTest().contains("未找到对应实体"))
+        } finally {
+            panel.mainCandidatesForTest = null
+            state.reverseWrapperFormat = originalFormat
+            state.reverseManualEntitySelection = originalManual
         }
     }
 
@@ -426,7 +489,8 @@ class SqlToJavaPanelTest : BasePlatformTestCase() {
 
             panel.inputEditorForTest().setSql("SELECT id, name FROM user WHERE name = '张三'")
             panel.convertForTest()
-            val queryResult = panel.resultTextForTest()
+            // QUERY 档同步查主表实体（Light 无实体 → 表名推断回落）
+            val queryResult = awaitResult()
             assertTrue(queryResult, queryResult.contains("new QueryWrapper<User>()"))
 
             // 模拟用户下拉选择 WRAPPERS → 写穿设置 + 立即重生成（无实体 → Wrappers.query 字符串形态）
@@ -505,7 +569,8 @@ class SqlToJavaPanelTest : BasePlatformTestCase() {
             panel.refreshFormatFromSettings()
             panel.inputEditorForTest().setSql("SELECT id, name FROM user WHERE name = '张三'")
             panel.convertForTest()
-            assertTrue(panel.resultTextForTest().contains("new QueryWrapper"))
+            // QUERY 档同步查主表实体后渲染
+            assertTrue(awaitResult().contains("new QueryWrapper"))
             // 选中调用类 → 自动重新生成（已有转换结果时；含调用语句）——T-FixMpjStale 起为
             // 后台反查 MPJ 能力后异步重生成，轮询等目标片段
             panel.callerFieldForTest().pickForTest("UserService", "com.demo.UserService")
