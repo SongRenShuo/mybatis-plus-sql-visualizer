@@ -35,18 +35,21 @@
       .leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId);
   ```
 
-### 2.2 两种可能，尚未定案（本册不把推断当结论）
+### 2.2 根因定案：**H1（预选存在，标签未刷新）**，H2 已排除
 
-| 假设 | 内容 | 若成立，不点任何东西直接 OK 的产物头部 |
+三条证据：
+
+| # | 证据 | 结论 |
 |---|---|---|
-| **H1 标签未刷新** | 候选其实是有的、`selections` 也预选了，只是标签渲染早于赋值（代码见 2.3），用户被「未指定」骗去手点 | `// 实体类 DeviceInfoEntity 由表名 car_device_info 匹配`（entity 非空） |
-| **H2 候选真为空** | `findCandidates("car_device_info")` 返回空 ⇒ 真的没有可预选的实体 | `// 实体类名 XxxEntity 由表名 car_device_info 推断，请按实际类名调整`（entity 为空） |
+| 1 | **既有绿测** `EntitySelectionDialogTest.testRowsPreSelectFirstCandidate`（`src/test/.../ui/EntitySelectionDialogTest.kt:41-42`）断言 `dialog.selectedForTest(MAIN_KEY) == 第一个候选`，且该测试在本分支 5861 例全绿中通过 | **状态层预选确实成立** |
+| 2 | `EntitySelectionDialog.kt:84-88`：`buildRow(row)`（内部 `refreshRow` 读 `selections`）先执行，`selections[row.key] = row.candidates.firstOrNull()` 后执行，此后**无任何 refresh** | **显示层不刷新** ⇒ 标签停在「未指定」 |
+| 3 | 沙盒 `idea.log`：`14:31:32.399 enter dumb mode` → `14:31:32.615 exit`、`14:32:32.085 enter` → `14:32:32.686 exit`，均在 0.6s 内退出；用户 14:33 操作时**不在 dumb 态** | 排除 H2 的一条主要机制——`EntityClassFinder.find` 的 dumb 早退（`EntityClassFinder.kt:65`）当时不会命中 |
 
-**支持 H2 需要额外解释的读数**：同一沙盒、同一工程下 `SELECT o.id FROM t_order o WHERE o.id = 1` 在「自动」档直接给到 `// 实体类 Order 由表名 t_order 匹配`（无弹窗、单候选直出）⇒ 说明工程索引与 `EntityClassFinder` 本身是好的，`car_device_info` 为空就另有原因（多模块同名 `@TableName` 去重、或候选被某处过滤）。
+用户看到「未指定」后去手选，属**被标签误导**；产物从头到尾是对的（第一轮 `MPJQueryWrapper` 的头部同样写着「实体类 DeviceInfoEntity 由表名 car_device_info 匹配」＝ entity 非空）。
 
-**决定性读数（一次就够，约 10 秒）**：重开该 SQL 的「选择实体类」弹窗，**不点任何东西直接 OK**，看产物头部是「匹配」还是「推断」——前者判 H1，后者判 H2。这条读数落地前，本册两条假设并存。
+> **教训（写进用例要求）**：既有测试只钉了**状态**（`selectedForTest`），没钉**显示**（标签文本），所以「状态对、显示错」这类 bug 一直逃逸。本单必须补标签断言。
 
-### 2.3 已确认存在的代码缺陷（无论 H1/H2 都该修）
+### 2.3 代码缺陷与改法（H1 的直接原因）
 
 `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/EntitySelectionDialog.kt:82-90`
 
@@ -75,7 +78,7 @@ for (row in currentRows) {
 
 **反向验证**：还原成「先 buildRow 后赋值且不 refresh」⇒ 用例 1/2 恰红，3/4/5 仍绿。
 
-> 若决定性读数判为 **H2（候选真为空）**，则本册需追加一例：`findCandidates("car_device_info")` 在 demo 工程内必须返回 2 个候选（两个模块各一个 `DeviceInfoEntity`）；该例若红，问题在实体查找而非弹窗显示，需另立单（`T-EntityFinderMultiModule`）并重估严重度。
+**关键要求**：用例 1/2 必须断言**标签文本**，不能只断言 `selectedForTest`——既有测试正是只断言状态才让这个 bug 逃逸。现有访问器只有 `selectedForTest(key)`（`EntitySelectionDialog.kt:257`），需**同步补一个 `selectionLabelForTest(key): String`**（读 `selectionLabels[key]?.text`），否则测不到显示层。
 
 ### 2.5 风险
 
