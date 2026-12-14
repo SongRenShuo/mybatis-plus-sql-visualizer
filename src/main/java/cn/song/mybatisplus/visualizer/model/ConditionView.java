@@ -12,6 +12,9 @@ import java.util.Objects;
  * @param defaultEnabled 默认勾选态
  * @param valueSource    关联值输入框来源（首值）；null 表示 checkbox-only（无输入框）
  * @param valueSources   关联值输入框来源全集（M19.5：between 双值 → 两个输入框，每个 source 一个）
+ * @param fixed          固定条件标志（D322 / FR-0049）：<b>无判断条件</b>，运行时恒参与；
+ *                       批量全选/全不选不影响（面板批量动作的作用域判据）。
+ *                       默认表达式与 {@link ConditionToggle#isFixed()} 同源，构造点不传即自动带出正确值。
  */
 public final class ConditionView {
     private final String id;
@@ -20,15 +23,23 @@ public final class ConditionView {
     private final boolean defaultEnabled;
     private final String valueSource;
     private final List<String> valueSources;
+    private final boolean fixed;
 
     public ConditionView(String id, String label, String flagSource, boolean defaultEnabled,
                          String valueSource, List<String> valueSources) {
+        this(id, label, flagSource, defaultEnabled, valueSource, valueSources, flagSource == null);
+    }
+
+    /** Kotlin 默认参数等价重载：{@code fixed} 缺省 = {@code flagSource == null}（D322 / FR-0049）。 */
+    public ConditionView(String id, String label, String flagSource, boolean defaultEnabled,
+                         String valueSource, List<String> valueSources, boolean fixed) {
         this.id = id;
         this.label = label;
         this.flagSource = flagSource;
         this.defaultEnabled = defaultEnabled;
         this.valueSource = valueSource;
         this.valueSources = valueSources;
+        this.fixed = fixed;
     }
 
     public ConditionView(String id, String label, String flagSource, boolean defaultEnabled,
@@ -68,9 +79,17 @@ public final class ConditionView {
         return valueSources;
     }
 
+    public boolean isFixed() {
+        return fixed;
+    }
+
+    public boolean getFixed() {
+        return fixed;
+    }
+
     public ConditionView copy(String id, String label, String flagSource, boolean defaultEnabled,
                               String valueSource, List<String> valueSources) {
-        return new ConditionView(id, label, flagSource, defaultEnabled, valueSource, valueSources);
+        return new ConditionView(id, label, flagSource, defaultEnabled, valueSource, valueSources, flagSource == null);
     }
 
     @Override
@@ -92,13 +111,13 @@ public final class ConditionView {
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, label, flagSource, defaultEnabled, valueSource, valueSources);
+        return Objects.hash(id, label, flagSource, defaultEnabled, valueSource, valueSources, fixed);
     }
 
     @Override
     public String toString() {
         return "ConditionView(id=" + id + ", label=" + label + ", flagSource=" + flagSource
                 + ", defaultEnabled=" + defaultEnabled + ", valueSource=" + valueSource
-                + ", valueSources=" + valueSources + ")";
+                + ", valueSources=" + valueSources + ", fixed=" + fixed + ")";
     }
 }
