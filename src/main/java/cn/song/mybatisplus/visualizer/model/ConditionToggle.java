@@ -16,6 +16,12 @@ import java.util.Objects;
  * @param valueSource    关联的未解析参数来源（该条件有值输入框时非 null，用于按 source 绑定）；
  *                       多值条件（between 等）取第一个来源，完整列表见 valueSources
  * @param valueSources   关联的未解析参数来源全集（M19.5：between 双值 → 两个输入框，每个 source 一个）
+ * @param fixed          固定条件标志（D322 / FR-0049）：<b>无判断条件</b>（{@code flagSource == null}，如
+ *                       {@code qw.eq("status", 1)}），运行时恒参与、批量全选/全不选不影响。
+ *                       用显式字段而不是拿 {@code flagSource == null} 隐式推断——语义若押在可空字段上，
+ *                       将来谁给 flagSource 补默认值就会静默改掉批量行为。
+ *                       默认表达式引用前面的参数，解析层唯一构造点 {@code QueryWrapperParser.bindToggle}
+ *                       自动带出正确值；{@code EasyQueryConverter.toggleOf} 的 flagSource 恒非空 ⇒ {@code fixed = false}。
  */
 public final class ConditionToggle {
     private final String id;
@@ -24,15 +30,22 @@ public final class ConditionToggle {
     private final String label;
     private final String valueSource;
     private final List<String> valueSources;
+    private final boolean fixed;
 
     public ConditionToggle(String id, String flagSource, boolean defaultEnabled, String label,
                            String valueSource, List<String> valueSources) {
+        this(id, flagSource, defaultEnabled, label, valueSource, valueSources, flagSource == null);
+    }
+
+    public ConditionToggle(String id, String flagSource, boolean defaultEnabled, String label,
+                           String valueSource, List<String> valueSources, boolean fixed) {
         this.id = id;
         this.flagSource = flagSource;
         this.defaultEnabled = defaultEnabled;
         this.label = label;
         this.valueSource = valueSource;
         this.valueSources = valueSources;
+        this.fixed = fixed;
     }
 
     public ConditionToggle(String id, String flagSource, boolean defaultEnabled, String label) {
@@ -71,6 +84,11 @@ public final class ConditionToggle {
 
     public List<String> getValueSources() {
         return valueSources;
+    }
+
+    /** D322 / FR-0049：固定条件标志（无判断条件 {@code flagSource == null} 即 true）。 */
+    public boolean isFixed() {
+        return fixed;
     }
 
     public ConditionToggle copy(String id, String flagSource, boolean defaultEnabled, String label,
