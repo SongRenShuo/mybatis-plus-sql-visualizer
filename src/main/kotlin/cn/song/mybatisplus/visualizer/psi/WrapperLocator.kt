@@ -2362,6 +2362,40 @@ object WrapperLocator {
     private val wrapperSuperChainCacheLock = Any()
 
     /**
+     * 链方法启发（D256 M1 规则 4）的**变量级 memo**（T-PerfSweep36 券02）：键 = [PsiVariable]。
+     *
+     * 形态照 [wrapperSuperChainCache]：弱键随变量 PSI 释放自动回收；否定结果也缓存
+     * （gutter 快趟对前门命中变量的否定询问同样是每 daemon 趟重问）。
+     *
+     * 失效策略（T-PerfSweep36 券02）：条目记写入时的 `PsiModificationTracker.modificationCount`
+     * 快照，命中时**比对现值**——不一致即视为陈旧重算（短期 memo 语义）：
+     *  - PSI 一动（含本插件自己写临时 SQL 文档，L64 场景）计数即涨 ⇒ 条目立即失效，
+     *    不存在「改了代码还看旧判定」的窗口（准确优先于省钱）；
+     *  - 插件自写 PSI 会让 memo 失配，但失配的后果只是回到现状（重付一次单变量引用搜索），
+     *    不是 L64 里「全库反查缓存挂 PSI 版本退化成每次重扫」的病态；daemon 趟的常态
+     *    （两次击键之间的连续高亮/滚动重绘）正是本 memo 要兜的主场景。
+     *
+     * 容量帽 [CHAIN_METHOD_MEMO_MAX_ENTRIES]：超帽整包清空（不设 LRU：条目极轻，清空比重排便宜，
+     * 同 `HqlForwardedParamIndex` 口径）。变量数级上界，正常工程远达不到。
+     */
+    private class ChainMethodMemoEntry(val psiModCount: Long, val type: WrapperType?)
+
+    private val chainMethodMemo = WeakHashMap<PsiVariable, ChainMethodMemoEntry>()
+    private val chainMethodMemoLock = Any()
+
+    /** memo 容量帽：超过即整包清空（条目极轻，清空比重排便宜）。 */
+    private const val CHAIN_METHOD_MEMO_MAX_ENTRIES = 256
+
+    /** 测试缝（T-PerfSweep36 券02）：计算体执行次数——同修改计数内的重复询问应命中 memo 不再执行。 */
+    internal var chainMethodMemoComputeCountForTest: Int = 0
+
+    /** 测试缝（T-PerfSweep36 券02）：清空 memo 与计数（`BasePlatformTestCase` 复用 project 会跨用例串缓存）。 */
+    internal fun resetChainMethodMemoForTest() {
+        synchronized(chainMethodMemoLock) { chainMethodMemo.clear() }
+        chainMethodMemoComputeCountForTest = 0
+    }
+
+    /**
      * T-ServiceJoinWrapperPreview（D256 M1）：Wrapper 类型识别——先走浅层白名单
      * （[detectWrapperType]，命中时零额外成本），未命中时按**父链**识别，覆盖自研子类
      * （`CustomJoinWrapper extends ... -> MPJLambdaWrapper`）。
@@ -2477,8 +2511,34 @@ object WrapperLocator {
      * （用户现场 `w = new CustomJoinWrapper<>(); w.eq(...)` 的链在后续语句，只看 initializer 会漏）。
      * 与 [WrapperAnchorDetector] 的 `BATCH_CHAIN_COLLISION_NAMES` 变量 resolve 同款文档化例外；
      * 预览链路 [buildChain] 本就要为同一变量做一次引用扫描，实际增量有限。
+     *
+     * T-PerfSweep36 券02：gutter 快趟（[WrapperAnchorDetector.anchorElement] 场景 B）经
+     * [isWrapperVariable] 对前门命中变量每个 daemon 趟都会走到这里，引用搜索从「预览一次」
+     * 变成「每趟重付」——现按 variable + psiModCount 加短期 memo（形态与失效策略见
+     * [chainMethodMemo]），daemon 趟只在 PSI 变化后的第一趟付费，其余趟命中缓存。
      */
     private fun wrapperTypeFromChainMethods(variable: PsiVariable): WrapperType? {
+        // T-PerfSweep36 券02：先查变量级 memo（命中即免掉 ReferencesSearch + initializer 遍历）。
+        // 取不到项目（纯单测/无 PSI 上下文）或读不到计数 ⇒ 无失效基准，退化为不缓存直接算。
+        val psiModCount = runCatching {
+            com.intellij.psi.util.PsiModificationTracker.getInstance(variable.project).modificationCount
+        }.getOrNull() ?: return computeWrapperTypeFromChainMethods(variable)
+        synchronized(chainMethodMemoLock) {
+            chainMethodMemo[variable]?.let { entry ->
+                if (entry.psiModCount == psiModCount) return entry.type
+            }
+        }
+        val result = computeWrapperTypeFromChainMethods(variable)
+        chainMethodMemoComputeCountForTest++
+        synchronized(chainMethodMemoLock) {
+            if (chainMethodMemo.size >= CHAIN_METHOD_MEMO_MAX_ENTRIES) chainMethodMemo.clear()
+            chainMethodMemo[variable] = ChainMethodMemoEntry(psiModCount, result)
+        }
+        return result
+    }
+
+    /** [wrapperTypeFromChainMethods] 的计算体（memo 未命中时执行；T-PerfSweep36 券02 拆出）。 */
+    private fun computeWrapperTypeFromChainMethods(variable: PsiVariable): WrapperType? {
         val methodNames = mutableSetOf<String>()
         // ① 初始化表达式内的链（`new X().eq(...)` / `Wrappers.lambdaQuery()...`）
         variable.initializer?.let { init ->
