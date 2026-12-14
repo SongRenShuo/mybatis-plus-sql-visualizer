@@ -1,11 +1,13 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.psi.EntityClassFinder
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.openapi.application.ReadAction
 import com.intellij.psi.PsiClass
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -75,6 +77,99 @@ class EntitySelectionDialogTest : BasePlatformTestCase() {
         dialog.doOKAction()
         assertNotNull(result)
         assertNull("清除行回调应为 null（调用方回落字符串列名）", result!![EntitySelectionDialog.MAIN_KEY])
+    }
+
+    // ------------------------------------------------------------------
+    // T-EntityDialogPreselectLabel：预选必须**显示**出来（钉标签文本，不只钉状态）
+    //
+    // 旧用例只断言 selectedForTest（状态），所以「状态层预选了、显示层没刷新」这条
+    // bug 一直逃逸：createCenterPanel 里 buildRow 先跑（内部 refreshRow 读 selections
+    // 还是 null），赋值在后且此后无 refresh ⇒ 标签永久停在「未指定」。
+    // ------------------------------------------------------------------
+
+    /** 占位文案（= 「未指定（回落字符串列名）」）：标签停在它上面就是显示层没刷新。 */
+    private fun noneLabel(): String = MpSqlVisualizerBundle.message("dialog.selectEntity.none")
+
+    fun testPreselectedLabelShowsOnlyCandidate() {
+        val main = entityClass("DeviceInfoEntity")
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(
+                EntitySelectionDialog.TableRow(EntitySelectionDialog.MAIN_KEY, "主表 car_device_info", listOf(main)),
+            ),
+        ) {}
+
+        val label = dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY)
+        assertNotNull("预选行必须有标签", label)
+        assertNotEquals("单候选行标签不得停在未指定", noneLabel(), label)
+        // 标签取简单类名，全限定名放 tooltip（refreshRow 的既有口径）——两者都指向同一候选
+        assertEquals("标签应显示预选候选", "DeviceInfoEntity", label)
+        assertEquals("tooltip 应携带该候选全限定名", main.qualifiedName, dialog.selectionLabelToolTipForTest(EntitySelectionDialog.MAIN_KEY))
+    }
+
+    fun testPreselectedLabelShowsFirstCandidateWhenMultiple() {
+        val first = entityClass("AddressDO")
+        val second = entityClass("AddressEntity")
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(
+                EntitySelectionDialog.TableRow("t1", "联表 t1 user_address", listOf(first, second)),
+            ),
+        ) {}
+
+        val label = dialog.selectionLabelForTest("t1")
+        assertNotEquals("多候选行标签不得停在未指定", noneLabel(), label)
+        assertEquals("标签应显示第一个候选", "AddressDO", label)
+        assertEquals("状态与显示一致", first, dialog.selectedForTest("t1"))
+    }
+
+    fun testLabelFallsBackToNoneWhenNoCandidate() {
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(
+                EntitySelectionDialog.TableRow("t2", "联表 t2 org", emptyList()),
+            ),
+        ) {}
+
+        assertEquals("无候选行标签应为未指定占位", noneLabel(), dialog.selectionLabelForTest("t2"))
+        assertNull("无候选行不应有 tooltip", dialog.selectionLabelToolTipForTest("t2"))
+    }
+
+    fun testLabelReturnsToNoneAfterClear() {
+        val main = entityClass("DeviceInfoEntity")
+        // 刻意用「无候选 + 手选」造出非占位标签：这样本用例只钉 ✕ 清空路径，
+        // 不依赖预选修复（预选 bug 在不在，本用例都该绿）。
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(
+                EntitySelectionDialog.TableRow(EntitySelectionDialog.MAIN_KEY, "主表 car_device_info", emptyList()),
+            ),
+        ) {}
+        assertEquals("手选前标签为未指定", noneLabel(), dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+        dialog.selectForTest(EntitySelectionDialog.MAIN_KEY, main)
+        assertEquals("手选后标签显示所选类", "DeviceInfoEntity", dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+
+        dialog.clearSelectionForTest(EntitySelectionDialog.MAIN_KEY)
+
+        assertEquals("✕ 清空后标签应回未指定", noneLabel(), dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+        assertNull("✕ 清空后 tooltip 应清掉", dialog.selectionLabelToolTipForTest(EntitySelectionDialog.MAIN_KEY))
+        assertNull("✕ 清空后状态为未指定", dialog.selectedForTest(EntitySelectionDialog.MAIN_KEY))
+    }
+
+    fun testLabelFollowsManualSelection() {
+        val manual = entityClass("ManualPickEntity")
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(
+                EntitySelectionDialog.TableRow(EntitySelectionDialog.MAIN_KEY, "主表 car_device_info", emptyList()),
+            ),
+        ) {}
+        assertEquals("手选前标签为未指定", noneLabel(), dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+
+        dialog.selectForTest(EntitySelectionDialog.MAIN_KEY, manual)
+
+        assertEquals("手选后标签应显示所选类", "ManualPickEntity", dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+        assertEquals("手选后状态为所选类", manual, dialog.selectedForTest(EntitySelectionDialog.MAIN_KEY))
     }
 
     // ------------------------------------------------------------------
