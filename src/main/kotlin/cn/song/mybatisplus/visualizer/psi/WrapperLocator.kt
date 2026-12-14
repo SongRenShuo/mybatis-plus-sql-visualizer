@@ -1314,7 +1314,16 @@ object WrapperLocator {
         // 从 initializer 链头补实体解析（`var w = Wrappers.<Device>query()` 显式类型实参 /
         // `var w = new QueryWrapper<Device>()` 构造类型），与工厂路径实体解析同源
         var (entityClass, typeArgName) = entityInfoFromType(variable.type)
-        if (entityClass == null && typeArgName == null && detectWrapperType(variable.type) == null) {
+        // T-RawWrapperEntity P0：声明类型**没有泛型实参**（裸 `QueryWrapper qw = new QueryWrapper<User>()`）
+        // 时也要走构造链兜底。原门只判 `detectWrapperType(variable.type) == null`——裸 `QueryWrapper`
+        // 本身是**能识别**的（非 null），于是整段兜底被跳过，构造上写的 `<User>` 永远读不到
+        // （FR-0055 夹具 E：声明裸、构造带泛型 ⇒ 定位成功但 table=null、预览只剩归因 warning）。
+        // 门收窄到「声明类型无类型实参」：`QueryWrapper<User> qw = new QueryWrapper<>()` 声明已有实参，
+        // 不进兜底（既有行为逐字不变，夹具 C 由 WrapperLocatorTest 与本类钉住）。
+        val declaredWithoutTypeArg = (variable.type as? PsiClassType)?.parameters.isNullOrEmpty() ?: true
+        if (entityClass == null && typeArgName == null &&
+            (detectWrapperType(variable.type) == null || declaredWithoutTypeArg)
+        ) {
             val (initEntity, initTypeArg) = entityInfoFromInitializerChain(variable.initializer)
             entityClass = initEntity
             typeArgName = initTypeArg
