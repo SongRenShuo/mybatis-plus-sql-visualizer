@@ -2644,6 +2644,26 @@ class SqlLogPanel(
         }
     }
 
+    /**
+     * 复制 SQL（按显示模式，T-CopySqlDisplayMode 方案 A）：与 [CopySqlAction] 并列的**新增**入口——
+     * 产物按当前「SQL 显示模式」重排（[batchCopySql] 的 mode 重载）。
+     *
+     * 旧「复制 SQL」与 Ctrl+C 产物零变化（A 案契约）；本入口复用 [prepareSqlForList] 而非
+     * `displaySqlForList`——`SINGLE_LINE` 档后者是 160 字摘要，复制出来不可执行；也不带脱敏。
+     */
+    internal inner class CopySqlByDisplayModeAction(private val entries: List<LogSqlEntry>) : AnAction() {
+        override fun update(e: AnActionEvent) {
+            e.presentation.text = MpSqlVisualizerBundle.message("log.panel.copyByDisplayMode")
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            UiTextClipboard.copy(copyText(PluginSettings.getInstance().sqlListDisplayMode()))
+        }
+
+        /** 复制载荷（按指定模式）——抽成函数供单测直接断言三档产物（不经剪贴板仍可比字）。 */
+        internal fun copyText(mode: SqlListDisplayMode): String = batchCopySql(entries, mode)
+    }
+
     /** 复制时间戳：显示开关关闭时无片段可复制 → update 置灰。 */
     internal inner class CopyTimestampAction(private val entries: List<LogSqlEntry>, private val clip: String) : AnAction() {
         override fun update(e: AnActionEvent) {
