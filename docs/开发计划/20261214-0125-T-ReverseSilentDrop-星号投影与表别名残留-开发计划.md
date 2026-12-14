@@ -329,7 +329,11 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 2. **右键 Action 入口**（`ConvertSqlToJavaAction`）：只验工具窗页签（与 Action 共用 `SqlToJavaConverter`），未单独点右键。
 3. **形态下拉逐档**（自动/Lambda/字符串/MPJ）未逐档验证，六项均在默认「自动」下取值。
 
-### 9.4 收尾状态
+### 9.4 验收入口
+
+集中验收材料见 [20261214-0811-T-ReverseSilentDrop-反向链六条修复-验收文档.md](../验收文档/20261214-0811-T-ReverseSilentDrop-反向链六条修复-验收文档.md)：六条逐项 UI 路径与逐字判据、三条未验项的补验操作、三种接收力度与回填表、不在验收面清单。
+
+### 9.5 收尾状态
 
 - 集成分支 `lane/select-star-projection` @ `91effe26b` 已推双端（本地 / origin / github 三处一致），CI gate 全绿。
 - 四条车道工作树已删、`parallel_tasks` 登记已注销，分支保留备查；主仓 `master 8887fdb69` 未动。
