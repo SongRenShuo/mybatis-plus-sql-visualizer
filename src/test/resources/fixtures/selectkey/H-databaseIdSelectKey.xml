@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mem.MemAccountMapper">
+    <insert id="insertVariant" databaseId="mysql">
+        <selectKey keyProperty="id" order="BEFORE" resultType="java.lang.Long" databaseId="mysql">
+            SELECT NEXT_ID FROM DUAL
+        </selectKey>
+        insert into mem_member_account (ID) values (#{id})
+    </insert>
+    <insert id="insertDefault">
+        <selectKey keyProperty="id" order="BEFORE" resultType="java.lang.Long" databaseId="mysql">
+            SELECT NEXT_ID FROM DUAL
+        </selectKey>
+        insert into mem_member_account (ID) values (#{id})
+    </insert>
+</mapper>
