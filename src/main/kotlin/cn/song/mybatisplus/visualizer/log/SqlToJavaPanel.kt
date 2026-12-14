@@ -1112,6 +1112,8 @@ class SqlToJavaPanel(
         cacheText = text
         cacheResult = result
         val format = request.format
+        // T-QueryModeEntityType 未完成项：QUERY 档仍走同步路径（不查实体）——见本面板
+        // convert 的 QUERY 分支说明。类型参数修正目前落在 ConvertSqlToJavaAction 入口。
         if (format == ReverseWrapperFormat.QUERY) {
             cacheCandidates = null
             render(result, emptyList(), format, request = request)
@@ -1555,8 +1557,10 @@ class SqlToJavaPanel(
                 )
             }
             else -> {
-                // 开关关闭 → 不弹任何选择框，取第一个（纯自动推断）
-                if (!manualEntitySelectionEnabled()) {
+                // 开关关闭 → 不弹任何选择框，取第一个（纯自动推断）；
+                // T-QueryModeEntityType：QUERY 档同样不弹（列名恒字符串，选哪个实体只影响类型参数，
+                // 多候选按首项取并明示，与开关关闭路径同一口径）
+                if (format == ReverseWrapperFormat.QUERY || !manualEntitySelectionEnabled()) {
                     val code = generateCodeOrReport(result, candidates[0], format, subEntities) ?: return
                     setResultText(code, request)
                     // T-FixEntityAmbiguity：多候选静默取首须明示——真机实证同表多实体（User/UserDO）
