@@ -608,9 +608,9 @@ public final class ProjectDialectEvidence {
      * 传了 {@code module} 时<b>只收该模块的文件</b>（多模块各自连不同库时互不干扰）。
      * 读失败的文件静默跳过（推断是可选能力，不得影响预览主链）。</p>
      */
-    private static List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
-                                                     java.util.function.Predicate<VirtualFile> accept,
-                                                     List<String> byName, List<String> byExtensions) {
+    List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
+                                      java.util.function.Predicate<VirtualFile> accept,
+                                      List<String> byName, List<String> byExtensions, int maxTextChars) {
         return ReadAction.compute(() -> {
             if (project.isDisposed()) return List.of();
             GlobalSearchScope scope = GlobalSearchScope.projectScope(project);
@@ -639,7 +639,7 @@ public final class ProjectDialectEvidence {
                 if (module != null && ModuleUtilCore.findModuleForFile(file, project) != module) continue;
                 taken++;
                 try {
-                    if (file.getLength() > MAX_TEXT_CHARS) continue;
+                    if (file.getLength() > maxTextChars) continue;
                     out.add(new ConfigFile(file.getName(), VfsUtilCore.loadText(file)));
                 } catch (Throwable ignored) {
                     // 读失败的文件静默跳过
