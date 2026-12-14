@@ -1399,7 +1399,25 @@ public final class JavaCodeGenerator {
         return sb.toString();
     }
 
-    /** 表名 → 实体类名推断（下划线 → 驼峰首字母大写）：`car_device_info` → `CarDeviceInfo`。 */
+    /**
+     * 表名 → 实体类名推断（下划线 → 驼峰首字母大写）：{@code car_device_info} → {@code CarDeviceInfo}。
+     *
+     * <p>UI-1203-01 / S1 + D2：<b>段内没有小写字母时先折成小写再首字母大写</b>。
+     * {@code replaceFirstChar { it.uppercase() }} 对全大写段是<b>空操作</b>，于是 Oracle/达梦/人大金仓
+     * 常态的大写表名推不出类名——{@code WMS_INVENTORY} 曾得到 {@code WMSINVENTORY}（类索引里没有这个短名，
+     * 反查整条快路径 0 命中），现在得到 {@code WmsInventory}。</p>
+     *
+     * <p>折叠规则（D2 定稿）：</p>
+     * <ul>
+     *  <li>段内<b>含小写</b> → 原样保留（{@code wmsInventory} 段保持 {@code wmsInventory}，否则会得到 {@code Wmsinventory}）；</li>
+     *  <li>段内<b>无小写</b>（全大写 / 全数字）→ {@code lowercase()} 后首字母大写
+     *      （{@code WMS} → {@code Wms}，{@code T} → {@code T}，{@code 2} → {@code 2}）。</li>
+     * </ul>
+     *
+     * <p>引号：{@code "…"} 由 {@code removeSurrounding} 剥掉；反引号/方括号由上游
+     * {@link cn.song.mybatisplus.visualizer.reverse.SqlReverseParser} 的 {@code stripQualified} 处理
+     * （{@code find} 拿到的已是裸表名，见 {@code EntityClassFinder.find} 的入参约定），故此处不加第二套剥离。</p>
+     */
     public static String entityClassName(String tableName) {
         // 带引号表名（`"user"`）先剥包裹再分段驼峰（Kotlin removeSurrounding("\"") 语义）
         String name = tableName;
@@ -1408,7 +1426,13 @@ public final class JavaCodeGenerator {
         }
         StringBuilder sb = new StringBuilder();
         for (String seg : name.split("_")) {
-            if (!seg.isEmpty()) sb.append(seg.substring(0, 1).toUpperCase()).append(seg.substring(1));
+            if (seg.isEmpty()) continue;
+            boolean hasLowercase = false;
+            for (int i = 0; i < seg.length(); i++) {
+                if (Character.isLowerCase(seg.charAt(i))) { hasLowercase = true; break; }
+            }
+            String normalized = hasLowercase ? seg : seg.toLowerCase(java.util.Locale.ROOT);
+            sb.append(Character.toUpperCase(normalized.charAt(0))).append(normalized.substring(1));
         }
         return sb.toString();
     }
