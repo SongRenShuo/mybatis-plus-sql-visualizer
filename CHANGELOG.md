@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
+- **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
+- **JOIN 的 ON 把主表列写在前也能生成 lambda join（T-JoinKeySwap，`f68df11f3`）**：等值列对按副表/主表角色归一，两种写法产物一致。
 - **星号投影不再丢副表列与表达式列（T-SelectStarProjection，`5ba638f6d`）**：`t.*, a.street` / `t.*, COUNT(...)` 的其余列照常生成，降级到全列时留痕。
 - **DISTINCT 不再被吞（T-DistinctStar，`1d7f6ed4c`）**：投影为空或联表形态也保留 DISTINCT，「保留全部投影」的误导文案改为如实描述。
 - **SQL 转 Java 的括号表达式列不再被换成全列（T-ExpressionColumn，`25315e55b`）**：`SELECT (id + 1)` 与混排的标量列都按原样投影。

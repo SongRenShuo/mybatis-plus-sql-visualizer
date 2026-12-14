@@ -3,7 +3,7 @@
 - **立项日期**：2026-12-14 14:42（UTC+8）
 - **基线**：`lane/select-star-projection` @ `487b72324`（= 反向链六条修复的集成分支，CI gate 绿在 `91effe26b`）
 - **来源**：2026-12-14 14:26–14:42 用户真机补验「三条未验项」时发现（沙盒 `build/MPSV-REVSILENT`，IU-2024.3.7.1，demo 工程）
-- **状态**：**已立项 · 已授权实施**（2026-12-14 14:42 两条立项；14:48 用户「把 T-JoinKeySwap 也立项一起做」⇒ 三条一并实施）
+- **状态**：**已实施 · 待推送**（2026-12-14 14:42 两条立项、14:48 加 `T-JoinKeySwap` 一起做；15:5x 三条全部合入集成分支 `lane/select-star-projection` @ `977206be3`，主控复验 24 类 481 例 0 失败，详见 §七）
 - **关联册**：[20261214-0125-T-ReverseSilentDrop-星号投影与表别名残留-开发计划.md](20261214-0125-T-ReverseSilentDrop-星号投影与表别名残留-开发计划.md)（本册两条都是那轮补验的副产品，不在六条修复范围内）
 
 ---
@@ -232,3 +232,33 @@ private fun normalizeJoinKey(
 - 不改解析侧 `ColumnComparison` 的 left/right 语义（归一化只在生成侧做，避免连带改 `SqlReverseParserTest` 契约）；
 - 不碰反向链六条修复已交付的任何行为；
 - 不 push、不合 master、不动 `update/update.json`。
+
+---
+
+## 七、实施记录（2026-12-14 14:48—15:55）
+
+### 7.1 车道与提交
+
+| 车道 | 任务 | 提交 | 读数（车道自报） |
+|---|---|---|---|
+| `lane/dlg-preselect-fix` | T-EntityDialogPreselectLabel | `390b9b769` | 新用例 5 条（标签文本）+ 既有 11 例全绿；回归 EntitySelectionDialog + SqlToJavaPanel 四类 99 例 0 失败；**零产物变化**（纯显示层） |
+| `lane/query-entity-type-fix` | T-QueryModeEntityType | `afd20b3de` | 副作用矩阵 120 格逐格对拍：其余四档 96 格**逐字不变**；QUERY 无候选 24 格逐字不变；QUERY 有候选 12 格仅类型参数（`TOrder`→`Order`）与头部措辞（推断→匹配）变化，列名/条件/投影零变化 |
+| `lane/join-key-swap-fix` | T-JoinKeySwap | `f68df11f3` | 新用例 7 条；修前 1/2/4/6 红、3/5/7 绿；回归 JavaCodeGenerator 族 141 + SqlReverseParser 84 + SqlToJavaRoundTrip 21 + ReverseRoundTripGate 7 + SelectStarProjection 11 + MpjWrapperApi 8 + SqlToJavaConverter/JoinDiagram 133，**既有期望值零改动** |
+
+### 7.2 实施中的设计判断（都要在册）
+
+1. **弹窗**：改法取「循环后统一 refresh」而非「把赋值挪前」，并把「改选择」收成唯一写入口 `applySelection(row, psiClass?)`（选择回调 / ✕ 清空 / 测试缝共用），杜绝「只改 `selections` 漏刷标签」再犯。测试访问器补了 `selectionLabelForTest` / `selectionLabelToolTipForTest` / `selectForTest`。
+2. **QUERY 档**：单传实体不够——实测让实体参与**映射**会顺带打开逻辑删除跳过（静默丢 `AND deleted = 0`）、未映射列提示、UPDATE/DELETE 列名变 SFunction、多表 DELETE 变 `DeleteJoinWrapper`，全部与「恒字符串列名」档位语义冲突。因此新增 `JavaCodeGenerator.EntityUsage`（QUERY 档声明 `TYPE_ONLY`），实体只进 wrapper 类型参数与头部注释；同时新增 `SqlToJavaConverter.resolveGeneratedWrapper` 统一形态分发，保证 QUERY 档 JOIN 走 `MPJQueryWrapper`（字符串 join）而不是被实体带入 MPJ_LAMBDA。**QUERY 档不弹实体选择框**（多候选取首）。
+3. **JOIN key**：归一化只在生成侧（新增 `normalizeJoinKey(key, joinAlias, sub, entity)`），三处调用点（`renderJoins` / `renderMConsumerJoin` / `canLambdaJoin`）同时使用；判定顺序「别名优先 → 字段回退 → 都不成立保持原样」；解析侧 `ColumnComparison` 契约一行未动。
+
+### 7.3 合流与主控复验
+
+- 合流：`03074e06c`（弹窗）→ `f3eeadad0`（QUERY）→ `977206be3`（JOIN），**零冲突**。
+- **主控复验**：`--tests "*EntitySelectionDialog*" "*QueryModeEntityType*" "*JoinKeyDirection*" "cn.song.mybatisplus.visualizer.reverse.*" "*SqlToJavaPanel*" "*SqlToJavaRoundTrip*"` = **24 类 / 481 例 / 0 失败 0 错误 0 skip**。
+- **踩坑（写进 LESSONS 候选）**：三条车道各自编译过、合流后首跑出现 **144 例 `NoSuchMethodError: JavaCodeGenerator.generate$default(...)`** —— 不是真失败，是 Kotlin 增量编译产物残留（`generate` 签名新增参数，旧测试字节码仍指向旧 default 桥）。`--rerun-tasks` **清不掉**；必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results/test` 再读 XML，否则读到的是上一轮的旧 XML（我第一次读到的 1 例 `NoClassDefFoundError` 就是旧 XML）。
+
+### 7.4 遗留
+
+1. `Alt+Shift+J` 在本机未触发（右键入口正常、`plugin.xml:659` 已声明、日志无冲突）⇒ 疑 keymap/输入法，未列为插件缺陷。
+2. QUERY 档不弹实体选择框是本次的设计取舍：多候选取首、副表实体不参与该档渲染；若产品上希望该档也能手选，需另开单。
+3. JOIN key 归一未覆盖「两表同名列」的歧义场景（刻意保持原样，见 §4.4 #7）。
