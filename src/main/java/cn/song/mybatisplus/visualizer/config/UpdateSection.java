@@ -2,11 +2,17 @@ package cn.song.mybatisplus.visualizer.config;
 
 import cn.song.mybatisplus.visualizer.feedback.FeedbackApi;
 import cn.song.mybatisplus.visualizer.feedback.FeedbackReporting;
+import cn.song.mybatisplus.visualizer.update.Copies;
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode;
+import cn.song.mybatisplus.visualizer.update.PluginCopies;
+import cn.song.mybatisplus.visualizer.update.PluginCopy;
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner;
+import cn.song.mybatisplus.visualizer.update.PluginUpdateSourceSync;
 import cn.song.mybatisplus.visualizer.update.PluginVersion;
 import cn.song.mybatisplus.visualizer.update.UpdateManifest;
 import cn.song.mybatisplus.visualizer.update.UpdateSource;
+import cn.song.mybatisplus.visualizer.update.UpdateSourceHosts;
+import cn.song.mybatisplus.visualizer.update.UpdateSourceMigration;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import cn.song.mybatisplus.visualizer.util.SafeBrowser;
 import com.intellij.openapi.application.ApplicationInfo;
@@ -51,7 +57,40 @@ public class UpdateSection extends JPanel {
     /** 分区状态（internal 供测试断言；状态渲染集中 {@link #renderState}）。 */
     private State state = State.Idle;
 
-    public enum State { Idle, Checking, UpToDate, Available, Downloading, Installed, InstalledLive, Failed }
+    public enum State {
+        Idle,
+        Checking,
+        UpToDate,
+        Available,
+        Downloading,
+        Installed,
+        InstalledLive,
+
+        /**
+         * T-MultiCopy T2：安装被「同 id 多副本」前置门拦下——本次不卸载/不替换，什么都没装。
+         * 与 {@link #Failed} 分开：不是「装坏了」，而是「为了不装成半死态，先不装」；载荷见 {@link #blockedCopyDirs}。
+         */
+        BlockedByCopies,
+        Failed,
+    }
+
+    /**
+     * 平台「更新来源」记账的三态（T-ChannelBridge T5）。
+     *
+     * <p>三态是**用户决策面**，不是实现细节：平台每个插件只留一条来源、且来源之间不能串
+     * （计划 §2.1/§2.7 V1），所以「来源 = 自定义仓库」意味着**市场正式版已经被排除**——这一点
+     * 必须让用户看得见，否则他只会觉得「插件页怎么没有更新按钮」。</p>
+     */
+    public enum SourceKind {
+        /** Marketplace 语义（{@code createMarketplacePluginUpdateSourceId()}；正式版由插件页推送）。 */
+        MARKETPLACE,
+
+        /** 某个自定义仓库（我们自己写的 Gitee 内测仓库，或企业/用户自己配的仓库）。 */
+        CUSTOM,
+
+        /** 未登记（平台记账里没有这个插件 → 插件页挂「无法更新插件」黄字）。 */
+        MISSING,
+    }
 
     /**
      * 本次（最近一次）检查走的通道（T-DevUpdateChannel / T-LocalUpdateDir）：决定读哪个来源
@@ -75,6 +114,41 @@ public class UpdateSection extends JPanel {
 
     /** T-DevUpdateChannel：最近一次安装失败是否「包还没发布」（404/410，友好文案 + 发布页链接）。 */
     private boolean notPublished = false;
+
+    /**
+     * T-MultiCopy T2：最近一次安装被「同 id 多副本」前置门拦下时探测到的副本目录
+     * （{@link State#BlockedByCopies} 的载荷）。enum 状态带不了数据，沿用本类既有旁路字段纪律
+     * （同 {@link #failureReason} / {@code notPublished}）。
+     *
+     * <p>T3：这份读数是**副本表**的行来源（最多渲染 {@link #MAX_COPY_ROWS} 条，其余折成「等 N 项」），
+     * 也是「隔离并重试」只动哪几份副本的**白名单**——按钮不碰用户没被拦在这儿的目录。</p>
+     */
+    private java.util.List<String> blockedCopyDirs = java.util.List.of();
+
+    public java.util.List<String> getBlockedCopyDirs() {
+        return blockedCopyDirs;
+    }
+
+    /** R62：最近一次检查失败的分类（渲染文案与兜底链接可见性分流）。 */
+    private PluginUpdateRunner.FailureKind failureKind = null;
+
+    /**
+     * T-MultiCopy T3：最近一次「隔离并重试」失败的原因（null = 没失败过）。
+     * 与 {@link #failureReason} 分开：隔离失败时状态仍是 {@link State#BlockedByCopies}（副本还在原地，安装还是没做），
+     * 文案要在副本表这一支里叠加显示，而不是走「更新失败」那支。
+     */
+    private String quarantineFailure = null;
+
+    /**
+     * 本次安装前自动隔离了几份副本（T-MultiCopy T3+，来自
+     * {@code InstallResult.InstalledRestartRequired.quarantinedCopies()}）。
+     *
+     * <p>用途只有一件：**把「为什么还要重启」说清**。平台在启动时就把副本描述符登记进内存插件集，
+     * 隔离只移动磁盘文件，所以这一场会话必然重启一次——真机 17:30 实证
+     * {@code new plugins state did not meet expectations … was included in the module graph}。
+     * 大于 0 时状态行追加一句解释，否则不改变原有文案。</p>
+     */
+    private int restartQuarantinedCopies = 0;
 
     /**
      * 检查编排 seam（T-M28.1）：测试注入 fake 不触网；默认走 {@link PluginUpdateRunner#check} 真实实现。
@@ -163,6 +237,37 @@ public class UpdateSection extends JPanel {
     }
 
     /**
+     * 副本体检 seam（T-MultiCopy T3）：隔离前重新取一次「当前到底有哪些同 id 副本」。
+     * 默认 {@link PluginCopies#detect()}（只读文件系统）；测试注入 fake 不触盘。
+     */
+    private java.util.function.Supplier<Copies> copiesDetector = () -> {
+        try {
+            return PluginCopies.detect();
+        } catch (Throwable e) {
+            return new Copies(null, java.util.List.of());
+        }
+    };
+
+    /** 测试缝（包内）：注入副本体检实现。 */
+    void setCopiesDetector(java.util.function.Supplier<Copies> detector) {
+        this.copiesDetector = detector;
+    }
+
+    /**
+     * 隔离 seam（T-MultiCopy T3）：把待隔离副本移出插件根，返回隔离落点根。
+     * 默认 {@link PluginCopies#quarantine}（真实移动，失败抛 {@code SecurityException}/{@code IOException}，
+     * 由 {@link #runQuarantineAndRetry} 转成状态行文案——**不吞异常**）；测试注入 fake 断言入参。
+     */
+    private java.util.function.BiFunction<List<PluginCopy>, java.nio.file.Path, java.nio.file.Path> copiesQuarantiner =
+        (others, pluginsDir) -> PluginCopies.quarantine(others, pluginsDir);
+
+    /** 测试缝（包内）：注入隔离动作。 */
+    void setCopiesQuarantiner(
+        java.util.function.BiFunction<List<PluginCopy>, java.nio.file.Path, java.nio.file.Path> quarantiner) {
+        this.copiesQuarantiner = quarantiner;
+    }
+
+    /**
      * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。默认走平台 ShowFilePathAction.openFile——
      * 它按操作系统的<b>文件管理器</b>打开路径；此前用 BrowserUtil.open(URI) 在 Windows 上是
      * <b>静默无效</b>（真机 2026-11-12 反馈「点打开没反应」：浏览器不处理目录 URI，失败也不抛）。
@@ -184,6 +289,165 @@ public class UpdateSection extends JPanel {
 
     public final javax.swing.JTextField localDirField = new com.intellij.ui.components.JBTextField(26);
 
+    // ------------------------------------------------------------------
+    // 更新来源行（T-UpdateSource T4 落地；T-ChannelBridge T5 升级为三态）
+    // ------------------------------------------------------------------
+
+    /**
+     * 「更新来源」行（T-UpdateSource T4 落地；T-ChannelBridge T5 升级为三态）：
+     * 平台 {@code pluginUpdateSources.xml} 里本插件的来源记账如实显示——
+     * {@link SourceKind#MARKETPLACE} / {@link SourceKind#CUSTOM}（host）/ {@link SourceKind#MISSING}。
+     *
+     * <p>为什么显示**平台记账**而不是我们的自定义通道：T-UpdateSource 的黄字判据就是这条账
+     * （{@code getPluginUpdateSourceId(id) == null} → 「无法更新插件。请选择其安装来源」），与自研更新器
+     * 读 {@code update/update.json} 是两套账。用户在这里能一眼确认「平台认为它从哪儿更新」。</p>
+     *
+     * <p>三态而不是原样倒 URL（T5）：来源决定了**用户还能不能收到市场正式版**——平台给每个插件只留一条
+     * 来源且来源之间不能串（计划 §2.1/§2.7 V1）。原样显示 {@code https://gitee.com/…/plugins.xml} 时用户
+     * 看不出「我已经被排除在 Market 之外」，三态文案把这个后果说出来。</p>
+     */
+    public final JBLabel sourceLabel = new JBLabel(" ");
+
+    /** 「修复来源」按钮（未登记时可见）：同步记账 → 就地刷新状态行，不用等平台自己自愈。 */
+    public final JButton fixSourceButton = new JButton();
+
+    /**
+     * 「改用市场更新」出口（T5，计划 §五 T5「只留一个出口」）：
+     * **只在来源是我们自己写的 {@link UpdateSourceHosts#REPO_URL} 时可见/可用**——其它自定义 host 是
+     * 用户/企业的域（计划 §八），插件不替他们决定；未登记态的出口是隔壁的 {@link #fixSourceButton}。
+     *
+     * <p>点击调 T3 的同一个迁移函数（{@link UpdateSourceMigration#migrate()}，幂等、只改写 REPO_URL 一个值），
+     * 成功后就地刷新来源行——改来源不需要重启（计划 §2.7 V3/V4），所以不整页重建。</p>
+     *
+     * <p>刻意**不做**「只用内测」反向出口（评审 M8）：那个场景不存在，内网/离线要锁 Gitee 用系统属性
+     * {@code -Dmpvs.update.source=custom}（见 {@code update/UpdateSourcePolicy}，不进 UI）。</p>
+     */
+    public final JButton switchToMarketplaceButton = new JButton();
+
+    /** 来源行容器（标签自带，同 {@link #localDirRow} 的内嵌标签形态）。 */
+    public final JPanel sourceRow = buildSourceRow();
+
+    private JPanel buildSourceRow() {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        row.setOpaque(false);
+        row.add(sourceLabel);
+        row.add(fixSourceButton);
+        row.add(switchToMarketplaceButton);
+        return row;
+    }
+
+    /**
+     * 静默升级提示行（T5，计划 §4.1 最后一行 + §五 T5）：
+     * 「来源 = Marketplace 且当前运行的是 {@code -beta.N}」时说明两件事——平台更新按钮给的是稳定版；
+     * 开启平台自动更新时，IDE 可能**自动**把内测版换成更高的正式版，用户会某天发现「我不在内测了」。
+     *
+     * <p>为什么用不可编辑的 {@link JBTextArea} 而不是 JBLabel：这句话要换行才读得下去（长句 + 一条属性名），
+     * 多行只读文案在仓库里的既有形态就是它（同 {@link #copiesListLabel} / {@code notesArea}）；顺带也不会被
+     * {@code SettingsPanelSearchableGuardTest} 当成「搜不到的设置项」——它不是设置，是披露。</p>
+     */
+    public final JBTextArea silentUpgradeHint = buildSilentUpgradeHint();
+
+    private JBTextArea buildSilentUpgradeHint() {
+        JBTextArea area = new JBTextArea(2, 42);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setOpaque(false);
+        area.setBorder(null);
+        area.setVisible(false);
+        // 披露文案不是正文：走平台「上下文帮助」灰（T-UiHintGray，2026-12-10 用户真机反馈），
+        // 与 McpConfigurable / PluginSettingsPanelSections 的既有灰字口径一致
+        area.setForeground(UIUtil.getContextHelpForeground());
+        return area;
+    }
+
+    /** 来源读取 seam（T4：测试注入 fake，不触平台内部服务）。默认读真实记账（不抛）。 */
+    private java.util.function.Supplier<String> currentSourceHost = () -> {
+        try {
+            return PluginUpdateSourceSync.currentHost();
+        } catch (Throwable e) {
+            return null;
+        }
+    };
+
+    /** 测试缝（包内）：注入来源读取。 */
+    void setCurrentSourceHost(java.util.function.Supplier<String> reader) {
+        this.currentSourceHost = reader;
+    }
+
+    /** 来源修复 seam（T4：测试注入 fake 断言参数与调用次数；默认走同一套 {@link PluginUpdateSourceSync#apply}）。 */
+    private java.util.function.Function<String, PluginUpdateSourceSync.Outcome> sourceFixer =
+        host -> PluginUpdateSourceSync.apply(host);
+
+    /** 测试缝（包内）：注入来源修复。 */
+    void setSourceFixer(java.util.function.Function<String, PluginUpdateSourceSync.Outcome> fixer) {
+        this.sourceFixer = fixer;
+    }
+
+    /**
+     * 自定义仓库可达性 seam（T4/T3：修复时决定写自定义 host 还是回落 Marketplace）。
+     * 默认 {@link UpdateSourceHosts#reachable}（3s 超时 HEAD）；测试注入 fake 不触网。
+     */
+    private java.util.function.Predicate<String> sourceReachability = url -> UpdateSourceHosts.reachable(url);
+
+    /** 测试缝（包内）：注入可达性预检。 */
+    void setSourceReachability(java.util.function.Predicate<String> reachability) {
+        this.sourceReachability = reachability;
+    }
+
+    /**
+     * 「改用市场更新」出口的迁移 seam（T5）：默认调 T3 的同一个 {@link UpdateSourceMigration#migrate()}——
+     * 幂等、只改写 {@link UpdateSourceHosts#REPO_URL} 一个值、{@code custom} 策略下不动（回滚档）。
+     */
+    private java.util.function.Supplier<UpdateSourceMigration.Result> sourceMigrator =
+        UpdateSourceMigration::migrate;
+
+    /** 测试缝（包内）：注入迁移动作。 */
+    void setSourceMigrator(java.util.function.Supplier<UpdateSourceMigration.Result> migrator) {
+        this.sourceMigrator = migrator;
+    }
+
+    /**
+     * 运行版本 seam（T5 静默升级提示的触发判据）：默认读自身 {@code META-INF/plugin.xml}
+     * （{@link PluginVersion#current()}，非打包/异常环境返回 null）。测试注入 {@code -beta.N} 版本。
+     */
+    private java.util.function.Supplier<String> runningVersion = PluginVersion::current;
+
+    /** 测试缝（包内）：注入运行版本。 */
+    void setRunningVersion(java.util.function.Supplier<String> version) {
+        this.runningVersion = version;
+    }
+
+    /** 最近一次读到的来源 host（null = 未登记）；语言切换 rebuild 按它重渲染，不重打平台服务。 */
+    private String lastSourceHost = null;
+
+    /** 来源三态判定（纯函数；null/空白 = 未登记）。host 等价口径沿用 {@link PluginUpdateSourceSync#sameHost}。 */
+    SourceKind sourceKindOf(String host) {
+        String trimmed = host == null ? null : host.trim();
+        if (trimmed == null || trimmed.isEmpty()) return SourceKind.MISSING;
+        return PluginUpdateSourceSync.sameHost(trimmed, PluginUpdateSourceSync.MARKETPLACE_HOST)
+            ? SourceKind.MARKETPLACE
+            : SourceKind.CUSTOM;
+    }
+
+    /**
+     * 来源行文案（三态 → 一句人话；{@link #renderUpdateSource} 与单测共用，纯函数）。
+     *
+     * <p>反向验证锚点（T5）：把这里改成恒返回 {@code settings.update.source.marketplace}（忽略 host）后，
+     * {@code UpdateSectionTest.testSourceRowThreeStates} 应**恰 1 条**转红——其余来源相关用例要么只断言
+     * 行为（按钮可见性/迁移 seam），要么用「点前点后文本相同」的写法，不受显示口径影响。</p>
+     */
+    String sourceTextOf(String host) {
+        String prefix = MpSqlVisualizerBundle.message("settings.update.source") + ": ";
+        return switch (sourceKindOf(host)) {
+            case MARKETPLACE -> prefix + MpSqlVisualizerBundle.message("settings.update.source.marketplace");
+            // host 已在 sourceKindOf 里判过非空白，这里 trim 只为去掉记账里可能带的尾随空白
+            case CUSTOM -> prefix + MpSqlVisualizerBundle.message(
+                "settings.update.source.custom", host == null ? "" : host.trim());
+            case MISSING -> prefix + MpSqlVisualizerBundle.message("settings.update.source.missing");
+        };
+    }
+
     /** 行内标签（面板统一标签列装不下嵌套行，这里自带一个；搜索索引经同 key 配对）。 */
     public final JBLabel localDirLabel = new JBLabel();
 
@@ -203,8 +467,40 @@ public class UpdateSection extends JPanel {
     /** 本地安装包目录行容器（标签 + 字段 + 浏览 + 打开 + 检测；状态行单独一行）。 */
     public final JPanel localDirRow;
 
-    /** R62：最近一次检查失败的分类（渲染文案与兜底链接可见性分流）。 */
-    private PluginUpdateRunner.FailureKind failureKind = null;
+    // ------------------------------------------------------------------
+    // 同 id 多副本（T-MultiCopy T3）：副本表 + 「隔离并重试」
+    // ------------------------------------------------------------------
+
+    /** 副本表标题（「发现 N 份同 id 插件副本，本次未执行替换」；N = {@link #blockedCopyDirs} 条数）。 */
+    public final JBLabel copiesTitleLabel = new JBLabel();
+
+    /**
+     * 副本目录清单（最多 {@link #MAX_COPY_ROWS} 行，超出折成「等 N 项」）。
+     *
+     * <p>为什么用不可编辑的 {@link JBTextArea} 而不是列表控件：这些路径是**读数**不是可选项——用户在这一行
+     * 要看到「到底哪几个目录在捣乱」，选中/滚动都不该被引入；多行 label 在 GridBag 里会被压成一行。</p>
+     */
+    public final JBTextArea copiesListLabel = new JBTextArea(3, 42);
+
+    /** 「隔离并重试」按钮（{@link State#BlockedByCopies} 时可见、可点）。 */
+    public final JButton quarantineCopiesButton = new JButton();
+
+    /** 副本表容器（标题 + 目录清单 + 按钮）。 */
+    public final JPanel copiesContainer = buildCopiesContainer();
+
+    private JPanel buildCopiesContainer() {
+        JPanel container = new JPanel(new BorderLayout(0, 4));
+        container.setOpaque(false);
+        container.setVisible(false);
+        container.add(copiesTitleLabel, BorderLayout.NORTH);
+        container.add(copiesListLabel, BorderLayout.CENTER);
+        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        buttonRow.setOpaque(false);
+        buttonRow.add(quarantineCopiesButton);
+        container.add(buttonRow, BorderLayout.SOUTH);
+        return container;
+    }
+
 
     /** R62：兜底链接行（Marketplace + Gitee 双源）——只在「检查失败且通道缺失」态可见。 */
     private final JPanel fallbackLinksContainer = buildFallbackLinks();
@@ -256,12 +552,24 @@ public class UpdateSection extends JPanel {
         notesArea.setEditable(false);
         notesArea.setLineWrap(true);
         notesArea.setWrapStyleWord(true);
+        // T-MultiCopy T3：副本目录清单是读数（路径可能很长，自动换行 + 不可编辑 + 背景跟面板）
+        copiesListLabel.setEditable(false);
+        copiesListLabel.setLineWrap(true);
+        copiesListLabel.setWrapStyleWord(true);
+        copiesListLabel.setOpaque(false);
+        copiesListLabel.setBorder(null);
         // T-M28.1：三按钮事件绑定（此前缺失——用户实测点击检查更新无反应；测试盲区：只测渲染未测交互）
         checkButton.addActionListener(e -> runCheck(Channel.STABLE));
         checkPreviewButton.addActionListener(e -> runCheck(Channel.PREVIEW));
         checkPreviewButton.setVisible(false);
         installButton.addActionListener(e -> runInstall());
         restartButton.addActionListener(e -> restartIde());
+        // T-UpdateSource T4：未登记时的一键修复（后台同步 + 就地刷新，绝不阻塞 EDT）
+        fixSourceButton.addActionListener(e -> runFixUpdateSource());
+        // T-ChannelBridge T5：来源是我们自己写的 Gitee 时的唯一出口——改回市场更新
+        switchToMarketplaceButton.addActionListener(e -> runSwitchToMarketplace());
+        // T-MultiCopy T3：隔离多出来的副本 → 自动重跑一次安装（全程 BGT，不占 EDT）
+        quarantineCopiesButton.addActionListener(e -> runQuarantineAndRetry());
         // T-ErrReport：报告问题（手动形态，无异常预填）
         reportProblemButton.addActionListener(e -> FeedbackReporting.openManualDialog());
         // T-LocalUpdateDir：本地目录行控件编排 + 交互绑定（浏览/打开/检测 + 输入防抖校验）
@@ -313,7 +621,13 @@ public class UpdateSection extends JPanel {
         addRow(versionRow, gbc);
         addRow(autoCheckCheck, gbc);
         addRow(progressBar, gbc);
+        // T-UpdateSource T4：更新来源行（版本信息正下方——平台认为「从哪儿更新」与版本同读）
+        addRow(sourceRow, gbc);
+        // T-ChannelBridge T5：静默升级提示（来源=Marketplace 且跑 -beta.N 时才有内容，其余态隐藏）
+        addRow(silentUpgradeHint, gbc);
         addRow(notesContainer, gbc);
+        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
+        addRow(copiesContainer, gbc);
         addRow(doneContainer, gbc);
         // T-LocalUpdateDir：本地安装包目录行（版本信息正下方，计划 §3.5）
         addRow(localDirRow, gbc);
@@ -364,6 +678,154 @@ public class UpdateSection extends JPanel {
         renderState();
     }
 
+    // ------------------------------------------------------------------
+    // 更新来源行（T-UpdateSource T4 状态如实显示 + 一键修复；T-ChannelBridge T5 三态 + 出口 + 提示）
+    // ------------------------------------------------------------------
+
+    /** 重读平台记账并渲染来源行（{@link #resetState} / 修复后调用；EDT）。 */
+    void refreshUpdateSource() {
+        try {
+            lastSourceHost = currentSourceHost.get();
+        } catch (Throwable e) {
+            lastSourceHost = null;
+        }
+        renderUpdateSource(null);
+    }
+
+    /**
+     * 来源行渲染（EDT 单点）。{@code outcome} 非空 = 刚跑完修复/迁移，直接采用其结果（不再重读平台服务，
+     * 避免「写成功但读侧慢一拍」把状态画回旧值）；null = 按 {@link #lastSourceHost} 缓存重渲染
+     * （语言切换 {@link #updateTexts} 走这条，与 localDirStatusLabel 的 P-3 钉子同源）。
+     *
+     * <p>三个控件都由**同一个 host 读数**驱动，不各自读一次平台服务：
+     * 状态行（三态文案）、修复按钮（未登记才有）、改用市场按钮（只有我们自己写的 Gitee 才有）、
+     * 静默升级提示（Marketplace + {@code -beta.N}）。</p>
+     */
+    void renderUpdateSource(PluginUpdateSourceSync.Outcome outcome) {
+        String host;
+        if (outcome instanceof PluginUpdateSourceSync.Applied applied) {
+            host = applied.host();
+        } else if (outcome instanceof PluginUpdateSourceSync.AlreadySet alreadySet) {
+            host = alreadySet.host();
+        } else if (outcome == null) {
+            host = lastSourceHost;
+        } else {
+            // 写失败/服务缺失/探测失败：记账仍是空的（或仍是旧值），按「未登记」如实显示并留着修复按钮
+            host = null;
+        }
+        lastSourceHost = host;
+        // 服务缺失（243 等旧平台没有 PluginUpdateSourceService）时必须**说明为什么点了没变化**，
+        // 否则「修复来源」看起来就是个坏按钮（2026-12-08 沙盒真机反馈）。
+        // T-SourceProbe262 T3 把这句话拆两档：平台**确实**没能力（类缺失 / 能力开关关闭）才说
+        // 「不支持登记」；服务在却对不上方法形态属**我们**的探测失败，说「探测失败，详见 idea.log」
+        // 并保留「修复来源」可重试——旧代码把后者也打成「不支持」，把用户劝退在一个能修的故障上。
+        boolean unsupported = outcome instanceof PluginUpdateSourceSync.Unavailable
+            || outcome instanceof PluginUpdateSourceSync.Unsupported;
+        boolean probeFailed = outcome instanceof PluginUpdateSourceSync.ProbeFailed;
+        String stateSuffix = unsupported
+            ? " · " + MpSqlVisualizerBundle.message("settings.update.source.unsupported")
+            : probeFailed
+                ? " · " + MpSqlVisualizerBundle.message("settings.update.source.probeFailed")
+                : "";
+        sourceLabel.setText(sourceTextOf(host) + stateSuffix);
+        // T-ChannelBridge T5（评审定稿）：提示按**当前态**给，一段话讲三种态会让用户读 80% 无关内容；
+        // 「市场被排除」这个后果只在自定义态成立，写在别的态就是噪音（工具提示同理，别让悬停也念错）。
+        sourceLabel.setToolTipText(MpSqlVisualizerBundle.message(
+            unsupported ? "settings.update.source.unsupported.tip"
+                : probeFailed ? "settings.update.source.probeFailed.tip"
+                : switch (sourceKindOf(host)) {
+                    case MARKETPLACE -> "settings.update.source.tip.marketplace";
+                    case CUSTOM -> "settings.update.source.tip.custom";
+                    case MISSING -> "settings.update.source.tip.missing";
+                }));
+        fixSourceButton.setVisible(host == null);
+        fixSourceButton.setEnabled(host == null);
+        // T5 出口：只在我们自己写的 Gitee 来源上给——别人的自定义 host 不越权（计划 §八），
+        // 未登记态的出口是 fixSourceButton（补一条 Marketplace），两态互斥。
+        boolean canSwitchToMarketplace = PluginUpdateSourceSync.sameHost(host, UpdateSourceHosts.REPO_URL);
+        switchToMarketplaceButton.setVisible(canSwitchToMarketplace);
+        switchToMarketplaceButton.setEnabled(canSwitchToMarketplace);
+        // T5 静默升级提示：来源已回到 Marketplace、而当前跑的是 -beta.N 时，用户随时可能被平台的
+        // 自动更新换成正式版（计划 §4.1 最后一行）——这句话必须在他还没被换掉时就能看到。
+        renderSilentUpgradeHint(host);
+    }
+
+    /**
+     * 静默升级提示的可见性/文案（EDT；{@link #renderUpdateSource} 末尾调用，语言切换亦经此重渲染）。
+     *
+     * <p>触发条件两个都要满足：来源 = Marketplace（否则平台压根不会推正式版）且运行版本是 {@code -beta.N}
+     * （正式版用户没有「不在内测了」这回事，多一句只会变成噪音）。</p>
+     */
+    private void renderSilentUpgradeHint(String host) {
+        boolean beta = sourceKindOf(host) == SourceKind.MARKETPLACE
+            && isBetaChannelVersion(runningVersion.get());
+        silentUpgradeHint.setVisible(beta);
+        silentUpgradeHint.setText(beta ? MpSqlVisualizerBundle.message("settings.update.source.betaHint") : "");
+    }
+
+    /**
+     * 「改用市场更新」出口（T5）：后台线程调 T3 的同一个迁移函数，EDT 就地刷新来源行——**不整页重建**
+     * （改来源不需要重启：平台文案与 {@code PluginUpdateSourceFilter} 的流式重算已证，计划 §2.7 V3/V4）。
+     *
+     * <p>成功（{@code UpdateSourceMigration.Result.Migrated}）按迁移的写入值直接渲染，不重读平台服务——
+     * 与 {@link #runFixUpdateSource} 同一条「写成功但读侧慢一拍」纪律。没改成（策略是 {@code custom} 的回滚档 /
+     * 服务不可用 / 写失败）就如实重读一次：行上显示什么，就是账本里真实的样子，按钮保持可点可重试。</p>
+     */
+    private void runSwitchToMarketplace() {
+        switchToMarketplaceButton.setEnabled(false);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            UpdateSourceMigration.Result result;
+            try {
+                result = sourceMigrator.get();
+            } catch (Throwable failure) {
+                result = new UpdateSourceMigration.Skipped(
+                    failure.getMessage() != null ? failure.getMessage() : failure.toString());
+            }
+            UpdateSourceMigration.Result resultFinal = result;
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (isDisplayable()) {
+                    if (resultFinal instanceof UpdateSourceMigration.Migrated) {
+                        // migrate() 的写入值恒为 Marketplace 语义（apply(null)），不拼 host 字符串
+                        renderUpdateSource(
+                            new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST));
+                    } else {
+                        refreshUpdateSource();
+                    }
+                    revalidate();
+                    repaint();
+                }
+            });
+        });
+    }
+
+    /**
+     * 一键修复来源（T4）：后台线程做可达性预检 + 记账同步，EDT 回渲染——**不阻塞 EDT**
+     * （预检默认 3s 超时，即便有缓存也不在 EDT 上打网络）。
+     *
+     * <p>与安装路径同一套优先级（计划 §4.1 保护 1）：自定义仓库清单可达才写它，否则回落 Marketplace。</p>
+     */
+    private void runFixUpdateSource() {
+        fixSourceButton.setEnabled(false);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            String host = sourceReachability.test(UpdateSourceHosts.REPO_URL) ? UpdateSourceHosts.REPO_URL : null;
+            PluginUpdateSourceSync.Outcome outcome;
+            try {
+                outcome = sourceFixer.apply(host);
+            } catch (Throwable failure) {
+                outcome = new PluginUpdateSourceSync.Failed(
+                    failure.getMessage() != null ? failure.getMessage() : failure.toString());
+            }
+            PluginUpdateSourceSync.Outcome outcomeFinal = outcome;
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (isDisplayable()) {
+                    renderUpdateSource(outcomeFinal);
+                    revalidate();
+                    repaint();
+                }
+            });
+        });
+    }
+
     /** 日志区内容：changeNotes + 兼容性警告（sinceBuild 高于当前 IDE 构建时提示不阻塞）。 */
     private String renderNotes(UpdateManifest manifest) {
         StringBuilder sb = new StringBuilder();
@@ -392,16 +854,27 @@ public class UpdateSection extends JPanel {
     }
 
     /**
-     * 安装结果渲染（EDT；测试直接调用）。四分支：热生效 / 回退重启 / 未发布（404 友好态）/ 失败
-     * （保留 pendingManifest 区分文案）。
+     * 安装结果渲染（EDT；测试直接调用）。五分支：热生效 / 回退重启 / 未发布（404 友好态）/
+     * 多副本拦下（T-MultiCopy T2）/ 失败（保留 pendingManifest 区分文案）。
      */
     public void renderInstall(PluginUpdateRunner.InstallResult result) {
         failureReason = result instanceof PluginUpdateRunner.InstallResult.Failed f ? f.message() : null;
         notPublished = result instanceof PluginUpdateRunner.InstallResult.NotPublished;
+        blockedCopyDirs = result instanceof PluginUpdateRunner.InstallResult.BlockedByCopies blocked
+            ? blocked.dirs()
+            : java.util.List.of();
+        restartQuarantinedCopies =
+            result instanceof PluginUpdateRunner.InstallResult.InstalledRestartRequired restart
+                ? restart.quarantinedCopies()
+                : 0;
+        // 新一次安装结果落地：上一次隔离失败的痕迹必须清掉，否则重试成功后还挂着旧报错
+        quarantineFailure = null;
         if (result instanceof PluginUpdateRunner.InstallResult.InstalledDynamic) {
             state = State.InstalledLive;
         } else if (result instanceof PluginUpdateRunner.InstallResult.InstalledRestartRequired) {
             state = State.Installed;
+        } else if (result instanceof PluginUpdateRunner.InstallResult.BlockedByCopies) {
+            state = State.BlockedByCopies;
         } else if (result instanceof PluginUpdateRunner.InstallResult.NotPublished) {
             state = State.Failed;
         } else {
@@ -423,6 +896,10 @@ public class UpdateSection extends JPanel {
         progressBar.setIndeterminate(true);
         notesContainer.setVisible(s == State.Available);
         doneContainer.setVisible(s == State.Installed);
+        // T-MultiCopy T3：副本表只在「本次被多副本拦下」时出现；按钮始终可点（隔离失败必须能重试）
+        copiesContainer.setVisible(s == State.BlockedByCopies);
+        quarantineCopiesButton.setEnabled(s == State.BlockedByCopies);
+        if (s == State.BlockedByCopies) renderCopiesList();
         // R62：兜底链接行在「检查失败且通道缺失」或「包未发布」态可见（网络态/其他安装失败/其他态隐藏）
         fallbackLinksContainer.setVisible(s == State.Failed && (
             (pendingManifest == null && failureKind == PluginUpdateRunner.FailureKind.CHANNEL_MISSING) || notPublished
@@ -433,8 +910,25 @@ public class UpdateSection extends JPanel {
             case Available -> statusLabel.setText(
                 MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() != null ? pendingVersion() : "?"));
             case Downloading -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.downloading"));
-            case Installed -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.installed"));
+            case Installed -> {
+                statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.installed"));
+                if (restartQuarantinedCopies > 0) {
+                    statusLabel.setText(statusLabel.getText() + "\n" + MpSqlVisualizerBundle.message(
+                        "settings.update.installed.quarantineHint", restartQuarantinedCopies));
+                }
+            }
             case InstalledLive -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.installedLive"));
+            // T-MultiCopy T2/T3：被多副本前置门拦下——状态行只报「N 份副本、本次没替换」这一句，
+            // 目录清单与一键隔离在副本表（{@link #copiesContainer}）里；隔离失败的原因叠在这里
+            // （副本还在原地、安装仍未做，所以状态仍是这一支，按钮也就还点得动）
+            case BlockedByCopies -> {
+                statusLabel.setText(MpSqlVisualizerBundle.message(
+                    "settings.update.copies.blocked", blockedCopyDirs.size()));
+                if (quarantineFailure != null) {
+                    statusLabel.setText(statusLabel.getText() + "\n" + MpSqlVisualizerBundle.message(
+                        "settings.update.installFailed", quarantineFailure));
+                }
+            }
             case Failed -> {
                 // R62：检查失败按 FailureKind 分流文案（三态可诊断）；安装失败（pendingManifest 非空）另走下面两支
                 if (pendingManifest == null && failureKind != null) {
@@ -469,6 +963,159 @@ public class UpdateSection extends JPanel {
         return pendingLocalPackage != null ? pendingLocalPackage.version() : null;
     }
 
+    // ------------------------------------------------------------------
+    // 同 id 多副本（T-MultiCopy T3）：副本表渲染 + 一键隔离并重试
+    // ------------------------------------------------------------------
+
+    /**
+     * 副本表渲染（EDT 单点；{@link #renderState} 在 {@link State#BlockedByCopies} 时调用）。
+     *
+     * <p>目录清单最多 {@link #MAX_COPY_ROWS} 条（计划口径），超出折成「等 N 项」——真机现场通常 2~3 份，
+     * 但用户手动备份可能堆到十几份，不设上限会把设置页顶出窗口。完整清单进 tooltip。</p>
+     */
+    private void renderCopiesList() {
+        copiesTitleLabel.setText(MpSqlVisualizerBundle.message(
+            "settings.update.copies.blocked", blockedCopyDirs.size()));
+        copiesTitleLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.update.copies.blocked.tip"));
+        int shownCount = Math.min(MAX_COPY_ROWS, blockedCopyDirs.size());
+        StringBuilder sb = new StringBuilder();
+        for (String dir : blockedCopyDirs.subList(0, shownCount)) {
+            sb.append(dir).append('\n');
+        }
+        int hidden = blockedCopyDirs.size() - shownCount;
+        if (hidden > 0) {
+            sb.append(MpSqlVisualizerBundle.message("settings.update.copies.more", hidden));
+        } else if (sb.length() > 0) {
+            // 末行不留空行（label 多一行会把布局拉高一格）
+            sb.setLength(sb.length() - 1);
+        }
+        copiesListLabel.setText(sb.toString());
+        copiesListLabel.setToolTipText(
+            blockedCopyDirs.isEmpty() ? null : String.join("\n", blockedCopyDirs));
+        quarantineCopiesButton.setText(MpSqlVisualizerBundle.message("settings.update.copies.quarantine"));
+        quarantineCopiesButton.setToolTipText(MpSqlVisualizerBundle.message("settings.update.copies.quarantine.tip"));
+    }
+
+    /**
+     * 一键隔离并重试（T-MultiCopy T3，全程 BGT——禁占 EDT）：
+     * 1. {@link #copiesDetector} 重新体检磁盘（旧读数里的副本可能已被用户手动挪走）；
+     * 2. 只保留路径命中 {@link #blockedCopyDirs} 的那些（这是「本次真正拦下安装」的白名单，
+     *    体检新出现的副本不动——用户没被它拦住，不该替用户做决定）；体检取不到的按路径构造
+     *    {@link PluginCopy}（{@code jar=null, version=""}）——{@link PluginCopies#quarantine} 只用 {@code dir()}，
+     *    路径本身就是从安装门的读数里来的，重建不丢信息；
+     * 3. {@link #copiesQuarantiner} 移出插件根；
+     * 4. 隔离成功后**自动重跑一次安装**——复用本类既有安装 seam（按通道走
+     *    {@link #localInstallRunner} / {@code installRunner}），不新造网络路径；EDT 用新结果就地刷新状态。
+     *
+     * <p>失败语义：{@code SecurityException} / {@code IOException}（及其它未预期异常）都**不吞**——原因写进
+     * {@link #quarantineFailure}，{@link #renderState} 叠到状态行上，状态仍停在 {@link State#BlockedByCopies}，
+     * 按钮保持可点（用户可修好权限/挪走占用后再点）。</p>
+     */
+    void runQuarantineAndRetry() {
+        if (state != State.BlockedByCopies) return;
+        List<String> targets = new java.util.ArrayList<>(blockedCopyDirs);
+        Channel channelSnapshot = channel;
+        UpdateManifest manifestSnapshot = pendingManifest;
+        cn.song.mybatisplus.visualizer.update.LocalPackageScannerKt.LocalPackage localPackageSnapshot =
+            pendingLocalPackage;
+        quarantineFailure = null;
+        statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.copies.quarantining"));
+        quarantineCopiesButton.setEnabled(false);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            java.nio.file.Path quarantinedPath = null;
+            String failureMessage = null;
+            try {
+                Copies present = null;
+                try {
+                    present = copiesDetector.get();
+                } catch (Throwable ignored) {
+                    // 体检取不到就按路径重建（见方法 KDoc 第 2 步）
+                }
+                java.util.Set<String> wanted = new java.util.HashSet<>(targets);
+                java.util.Map<String, PluginCopy> fromDetect = new java.util.HashMap<>();
+                if (present != null) {
+                    List<PluginCopy> all = new java.util.ArrayList<>();
+                    if (present.formal() != null) all.add(present.formal());
+                    all.addAll(present.others());
+                    for (PluginCopy copy : all) {
+                        if (wanted.contains(copy.dir().toString())) {
+                            fromDetect.put(copy.dir().toString(), copy);
+                        }
+                    }
+                }
+                List<PluginCopy> others = new java.util.ArrayList<>();
+                for (String dir : targets) {
+                    PluginCopy detected = fromDetect.get(dir);
+                    others.add(detected != null
+                        ? detected
+                        : new PluginCopy(java.nio.file.Path.of(dir), null, ""));
+                }
+                quarantinedPath = copiesQuarantiner.apply(others, null);
+            } catch (Throwable error) {
+                failureMessage = error.getMessage() != null ? error.getMessage() : error.toString();
+            }
+            final boolean success = failureMessage == null;
+            final String failureMessageFinal = failureMessage;
+            if (success) {
+                // 隔离成功才重跑安装；失败就什么都不装（副本还在原地，装了也是半死态）
+                PluginUpdateRunner.InstallResult installed =
+                    rerunInstallAfterQuarantine(channelSnapshot, manifestSnapshot, localPackageSnapshot);
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (isDisplayable()) {
+                        renderInstall(installed);
+                        revalidate();
+                        repaint();
+                    }
+                });
+            } else {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (isDisplayable()) {
+                        quarantineFailure = failureMessageFinal;
+                        renderState();
+                        revalidate();
+                        repaint();
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * 隔离后的自动重装：**复用既有安装 seam**（{@link #localInstallRunner} / {@code installRunner}），
+     * 与 {@link #runInstall} 同一分流口径，唯一的差别是**不经过状态机**（不回 Downloading 再回装，
+     * 避免隔离刚成功又闪一次进度条）。
+     *
+     * <p>拿不到待装包（例如冷启动后的 BlockedByCopies 没有 pendingManifest）就如实报
+     * {@code InstallResult.Failed}——不给「什么都没发生」的假成功。</p>
+     */
+    private PluginUpdateRunner.InstallResult rerunInstallAfterQuarantine(
+        Channel channel,
+        UpdateManifest manifest,
+        cn.song.mybatisplus.visualizer.update.LocalPackageScannerKt.LocalPackage localPackage) {
+        if (channel == Channel.LOCAL) {
+            if (localPackage == null) {
+                return new PluginUpdateRunner.InstallResult.Failed(
+                    MpSqlVisualizerBundle.message("settings.update.copies.noTarget"));
+            }
+            try {
+                return localInstallRunner.apply(localPackage, null);
+            } catch (Throwable error) {
+                return new PluginUpdateRunner.InstallResult.Failed(
+                    error.getMessage() != null ? error.getMessage() : error.toString());
+            }
+        }
+        if (manifest == null) {
+            return new PluginUpdateRunner.InstallResult.Failed(
+                MpSqlVisualizerBundle.message("settings.update.copies.noTarget"));
+        }
+        try {
+            return installRunner.invoke(manifest, null);
+        } catch (Throwable error) {
+            return new PluginUpdateRunner.InstallResult.Failed(
+                error.getMessage() != null ? error.getMessage() : error.toString());
+        }
+    }
+
     /** 版本行/开关/日志与按钮文本刷新（语言切换 rebuild 时调用，仿 ShortcutEditor.updateTexts）。 */
     public void updateTexts() {
         String cv = PluginVersion.current();
@@ -493,6 +1140,14 @@ public class UpdateSection extends JPanel {
         localDirLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.update.localDir.tip"));
         browseLocalDirButton.setText(MpSqlVisualizerBundle.message("settings.update.localDir.browse"));
         browseLocalDirButton.setToolTipText(MpSqlVisualizerBundle.message("settings.update.localDir.browse.tip"));
+        // T-UpdateSource T4：来源行按最近读数重渲染（rebuild 只重建文本，不重打平台服务）
+        fixSourceButton.setText(MpSqlVisualizerBundle.message("settings.update.source.fix"));
+        fixSourceButton.setToolTipText(MpSqlVisualizerBundle.message("settings.update.source.fix.tip"));
+        // T-ChannelBridge T5：出口按钮文案 + 静默升级提示的可见性/文案都在 renderUpdateSource 里重算
+        switchToMarketplaceButton.setText(MpSqlVisualizerBundle.message("settings.update.source.switchToMarketplace"));
+        switchToMarketplaceButton.setToolTipText(
+            MpSqlVisualizerBundle.message("settings.update.source.switchToMarketplace.tip"));
+        renderUpdateSource(null);
         openLocalDirButton.setText(MpSqlVisualizerBundle.message("settings.update.localDir.open"));
         localCheckButton.setText(MpSqlVisualizerBundle.message("settings.update.localDir.check"));
         localCheckButton.setToolTipText(MpSqlVisualizerBundle.message("settings.update.localDir.check.tip"));
@@ -503,13 +1158,13 @@ public class UpdateSection extends JPanel {
         } else {
             renderLocalDirStatus(lastLocalScan);
         }
+        // T-MultiCopy T3：副本表的按钮/提示文案随语言切换重建（目录清单由末尾 renderState 按读数重渲染）
+        quarantineCopiesButton.setText(MpSqlVisualizerBundle.message("settings.update.copies.quarantine"));
+        quarantineCopiesButton.setToolTipText(MpSqlVisualizerBundle.message("settings.update.copies.quarantine.tip"));
         // P-3 的钉子：rebuild 只重建文本，可见性必须按**当前解锁态**重算，否则切语言按钮消失
         applyDevVisibility();
         renderState();
     }
-
-    /** 本地目录输入防抖间隔（计划 §3.5：400ms 内连续输入只触发最后一次）。 */
-    private static final int LOCAL_DIR_DEBOUNCE_MS = 400;
 
     /** 输入防抖入口：重置单发定时器（400ms 内连续输入只触发最后一次，计划 §3.5）。 */
     private void scheduleLocalDirValidation() {
@@ -682,6 +1337,8 @@ public class UpdateSection extends JPanel {
         if (result.isDisabled()) {
             localDirStatusLabel.setText(MpSqlVisualizerBundle.message("settings.update.local.disabled"));
             localDirStatusLabel.setToolTipText(null);
+            // 「未设置（此项关闭）」是说明而非读数：同样走上下文帮助灰（T-UiHintGray）
+            localDirStatusLabel.setForeground(UIUtil.getContextHelpForeground());
             return;
         }
         if (result.isDirInvalid()) {
@@ -701,6 +1358,9 @@ public class UpdateSection extends JPanel {
         }
         localDirStatusLabel.setText(status);
         localDirStatusLabel.setToolTipText(buildLocalStatusTooltip(result));
+        // 扫描读数（「已找到 N 个安装包」等）是正文，回到常规前景色——避免从 Disabled 态
+        // 切过来时残留灰（T-UiHintGray）
+        localDirStatusLabel.setForeground(UIUtil.getLabelForeground());
     }
 
     /** 状态行 tooltip：跳过明细 + 截断提示（计划 §3.3 规则 2「不静默吞」）。 */
@@ -754,6 +1414,9 @@ public class UpdateSection extends JPanel {
         failureReason = null;
         failureKind = null;
         notPublished = false;
+        // T-MultiCopy T3：Reset 清掉上一次的副本读数与隔离失败痕迹（副本表随之收起）
+        blockedCopyDirs = java.util.List.of();
+        quarantineFailure = null;
         channel = Channel.STABLE;
         state = State.Idle;
         applyDevVisibility();
@@ -765,6 +1428,8 @@ public class UpdateSection extends JPanel {
         pendingLocalPackage = null;
         localDirStatusLabel.setText(" ");
         localDirStatusLabel.setToolTipText(null);
+        // T-UpdateSource T4：来源行重读平台记账（打开设置页/Reset 时刷新一次）
+        refreshUpdateSource();
         scheduleLocalDirValidation();
     }
 
@@ -981,4 +1646,30 @@ public class UpdateSection extends JPanel {
             });
         }
     }
+
+    /** 本地目录输入防抖间隔（计划 §3.5：400ms 内连续输入只触发最后一次）。 */
+    private static final int LOCAL_DIR_DEBOUNCE_MS = 400;
+
+    /**
+     * 内测版版本号形态（T-ChannelBridge T5）：{@code -beta.<数字>}，如 {@code 2026.12.8-beta.2}。
+     *
+     * <p>只认 {@code -beta} 段带数字的形态——{@code VersionComparator} 的口径就是「{@code -beta.N} 低于同号正式版」，
+     * 与这里「是否属于内测通道」的判定同源；正式版（{@code 2026.12.9}）一律不匹配，避免给稳定版用户
+     * 显示「你可能被换成正式版」这种莫名其妙的提示。</p>
+     */
+    private static final Pattern BETA_VERSION = Pattern.compile("-beta[.\\-]?\\d+", Pattern.CASE_INSENSITIVE);
+
+    /** 当前运行版本是否内测版（null/空白/非 {@code -beta.N} 形态 → false；纯函数，单测直接覆盖）。 */
+    static boolean isBetaChannelVersion(String version) {
+        if (version == null) return false;
+        String trimmed = version.trim();
+        if (trimmed.isEmpty()) return false;
+        return BETA_VERSION.matcher(trimmed).find();
+    }
+
+    /**
+     * T-MultiCopy T3：副本目录清单最多渲染多少条（其余折成「等 N 项」）。
+     * 真机现场通常 2~3 份；用户手动备份堆到十几份时，不设上限会把设置页顶出窗口。
+     */
+    private static final int MAX_COPY_ROWS = 5;
 }
