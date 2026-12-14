@@ -36,7 +36,7 @@ import java.util.Set;
  *  <li>upsert {@code ON DUPLICATE KEY UPDATE col = VALUES(col)}：GaussDB 全模式支持；PG 的
  *      {@code ON CONFLICT} 官方明写「仅支持 PG 兼容性」，<b>默认 A（Oracle）兼容模式不可用</b>，故不取；</li>
  *  <li>EXPLAIN {@code (FORMAT JSON)}：与 openGauss 真机同形（单列 {@code QUERY PLAN}，{@code [{"Plan":…}]}）；</li>
- *  <li>事务 {@code BEGIN}；DELETE 的 {@code LIMIT} 尾段显式判无（同 {@link OpenGaussDialect#getSupportsDeleteLimit()}）；</li>
+ *  <li>事务 {@code BEGIN}；{@code DELETE}/{@code UPDATE} 的 {@code LIMIT} 尾段<b>判支持</b>（D308 后账：GaussDB Kernel 503.1.0 临时表语义探针，删 1 行 / 改 1 行；读数见 {@link OpenGaussDialect#getSupportsDeleteLimit()}）；</li>
  *  <li>identity 包装：不需要（GaussDB 无 {@code SET IDENTITY_INSERT} 形态）。</li>
  * </ul>
  *
@@ -90,10 +90,20 @@ public final class GaussDbDialect implements Dialect {
         return IdentifierFolding.LOWER;
     }
 
-    /** 见 {@link OpenGaussDialect#getSupportsDeleteLimit()}：语法接受但语义未验证，保守判无（非遗漏）。 */
+    /**
+     * 见 {@link OpenGaussDialect#getSupportsDeleteLimit()} 的语义读数表：GaussDB Kernel 503.1.0 上
+     * {@code DELETE ... LIMIT 1} 真删 1 行、{@code UPDATE ... LIMIT 1} 真改 1 行（临时表探针，2026-11-30）。
+     * 商用 GaussDB V2.0-10.x 未直连，按同内核推定——若拿到商用实例读数不一致，在本类覆写并写明证据。
+     */
     @Override
     public boolean getSupportsDeleteLimit() {
-        return false;
+        return true;
+    }
+
+    /** 同上（D308）：{@code UPDATE ... LIMIT} 语义已在 GaussDB Kernel 503.1.0 验证。 */
+    @Override
+    public boolean getSupportsUpdateLimit() {
+        return true;
     }
 
     @Override

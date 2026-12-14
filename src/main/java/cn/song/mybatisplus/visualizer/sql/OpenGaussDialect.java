@@ -1,7 +1,7 @@
 // T-SyncK2JMaster187 自 master sql/Dialect.kt（OpenGaussDialect object）移植
 // （master 的 Kotlin 源把全部方言 object 写在同一 Dialect.kt；Java 侧 public 顶层类须独立文件，沿用 k2j 既有布局）
 // T-SyncK2JMaster175 afd3d09 增量：T-GaussDbDialect（券01 保留字换 OPENGAUSS_RESERVED；券03 LIMIT 语义订正；
-// 券04 与 GaussDB 拆分）+ supportsDeleteLimit 显式声明（语法接受、语义未验证）
+// 券04 与 GaussDB 拆分）+ supportsDeleteLimit/supportsUpdateLimit 显式声明（D308 后账：临时表语义探针，删 1 行 / 改 1 行，判支持）
 package cn.song.mybatisplus.visualizer.sql;
 
 import cn.song.mybatisplus.visualizer.model.LimitClause;
@@ -94,27 +94,31 @@ public final class OpenGaussDialect implements Dialect {
     }
 
     /**
-     * DELETE 的 {@code LIMIT n} 尾段（T-GaussDbDialect 券 02）：<b>显式声明不支持</b>（非遗漏，与 Oracle 的
-     * {@code transactionBegin} 判无同款写法）。
+     * DELETE 的 {@code LIMIT n} 尾段（T-GaussDbDialect 券 02 / D308 后账）：<b>语义已真机验证，判支持</b>。
      *
-     * <p>2026-10-29 真机取证分三档，结论比原记录复杂：</p>
-     * <ul>
-     *  <li><b>语法层</b>：{@code EXPLAIN DELETE FROM db4ai.snapshot WHERE id = 1 LIMIT 1} →
-     *      {@code permission denied for relation snapshot}，即已过语法与分析阶段（同库对照组
-     *      {@code EXPLAIN INSERT … ON CONFLICT (id) …} 直接报 {@code syntax error at or near "CONFLICT ("}，
-     *      证明本通道能可靠区分语法错与权限拦）→ openGauss <b>接受</b>该语法；</li>
-     *  <li><b>语义层</b>：是否真的限行<b>未验证</b>——在册实例非超管且 {@code public} 无用户表，DML 全被权限拦下，
-     *      无从观察影响行数；</li>
-     *  <li><b>依据层</b>：此前 false 的理由是「PG 族无 DELETE LIMIT 尾段（真机佐证 {@code LIMIT 1,2} 按 PG
-     *      语义解析）」，该理由已被券 03 推翻（{@code LIMIT a, b} 是 MySQL 语义）。</li>
-     * </ul>
+     * <p>2026-10-29 只走到语法层（{@code EXPLAIN ... LIMIT 1} 报 permission denied，说明已过语法阶段），
+     * 语义层当时卡在「在册实例非超管、{@code public} 无用户表，DML 全被权限拦下」。2026-11-30 用
+     * <b>临时表</b>绕开该卡点（建临时表只要 TEMP 权限，不需要 {@code public} 的 CREATE），语义读数如下：</p>
      *
-     * <p>故保持 false 但换依据：「语法接受、语义未验证」。取舍不对称——渲染了而语义不生效，用户会
-     * 以为删除有界而实际无界；不渲染只是少一个尾段。拿到可写实例的语义读数后按实测翻转。</p>
+     * <table border=1><tr><th>实例</th><th>{@code DELETE ... LIMIT 1}</th><th>{@code UPDATE ... LIMIT 1}</th></tr>
+     * <tr><td>openGauss 5.0.0（DBX 20105）</td><td>3 行表删 1 行（余 2）</td><td>3 行表改 1 行（{@code count=1}）</td></tr>
+     * <tr><td>GaussDB Kernel 503.1.0（测试服务器 25882）</td><td>同上</td><td>同上</td></tr>
+     * <tr><td>PanWeiDB V3.0 B 模式（26100）</td><td>同上</td><td>同上</td></tr>
+     * <tr><td>PanWeiDB V3.0 A 模式（26101）</td><td>同上</td><td>同上</td></tr>
+     * <tr><td>PEV-openGauss 26000</td><td>—</td><td>改 1 行</td></tr></table>
+     *
+     * <p>对照组（同批）：HighGo 6.0.1 与 KingBase V8 对 {@code UPDATE ... LIMIT} 都报
+     * {@code syntax error at or near "LIMIT"}——所以「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族。</p>
      */
     @Override
     public boolean getSupportsDeleteLimit() {
-        return false;
+        return true;
+    }
+
+    /** D308：同上表，openGauss 族（openGauss / GaussDB / PanWeiDB）{@code UPDATE ... LIMIT} 语义已验证。 */
+    @Override
+    public boolean getSupportsUpdateLimit() {
+        return true;
     }
 
     @Override
