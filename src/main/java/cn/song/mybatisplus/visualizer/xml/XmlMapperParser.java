@@ -24,8 +24,52 @@ public class XmlMapperParser {
     /** 语句标签集合。 */
     public static final Set<String> STATEMENT_TAGS = Set.of("select", "insert", "update", "delete");
 
+    /**
+     * include 标签起始字面量（T-PreviewParseOnce / T1 预筛判据）。
+     * XML 标签的 {@code <} 与元素名之间不允许空白 ⇒ 「文本含 include 元素」必然蕴含「文本含本字面量」。
+     */
+    private static final String INCLUDE_TAG_OPEN = "<include";
+
+    /**
+     * T-PreviewParseOnce（T1）预筛判据的唯一出口：文本里可能出现 {@code <include} 吗。
+     *
+     * <p>必要条件筛——假阳性可以接受（多付一次本来就要付的解析/走树），假阴性不可接受（真有 include
+     * 元素却被判成没有）。两处共用同一判据：{@link #scanIncludes(String)} 用来省掉整份 DOM；
+     * 预览链（ui 层 XmlPreviewService）用来省掉「DOM 已有但文件里根本没有 include」时的那趟全树走查。</p>
+     */
+    public static boolean containsIncludeTag(String fileText) {
+        return fileText.contains(INCLUDE_TAG_OPEN);
+    }
+
+    /**
+     * 文本入口（旧签名，<b>行为逐字不变</b>）：解析文本为 DOM 后委托 {@link #parse(Document, CrossNamespaceFragments)}。
+     *
+     * <p>T-PreviewParseOnce（T2）：调用方已有 DOM 时改用 Document 重载，避免为同一份文本建两次树。</p>
+     */
     public XmlMapperModel parse(String fileText, CrossNamespaceFragments crossNamespace) {
-        Document document = parseDocument(fileText);
+        return parse(parseDocument(fileText), crossNamespace);
+    }
+
+    /** Kotlin 默认参数等价重载：crossNamespace 缺省为空表（不做跨命名空间解析）。 */
+    public XmlMapperModel parse(String fileText) {
+        return parse(fileText, CrossNamespaceFragments.EMPTY);
+    }
+
+    /**
+     * DOM 入口（T-PreviewParseOnce / T2）：在<b>调用方已建好的</b> {@link Document} 上建语句模型，
+     * 不再解析文本——与 {@link #parse(String, CrossNamespaceFragments)} 的字符串重载逐字同源
+     * （后者只是「解析 + 委托本方法」）。
+     *
+     * <p><b>{@code Document} 是一次性消耗品</b>：本方法会经 {@link XmlIncludeExpander#expand}
+     * <b>就地改写</b>传入的 DOM（include 元素被片段内容原地替换），同一 {@code Document}
+     * <b>不得二次建模</b>（第二次建模读到的是已展开的内容，rawText / 错误汇总都会失真）。
+     * 需要两份模型就解析两份 DOM。</p>
+     *
+     * <p><b>顺序硬约束</b>：调用方若还要扫描 include（{@link #scanIncludes(Document)}），
+     * <b>必须先扫后建模</b>——expand 会移除 include 元素，建模后再扫就扫不到任何 refid
+     * （跨命名空间片段表因此必为空）。</p>
+     */
+    XmlMapperModel parse(Document document, CrossNamespaceFragments crossNamespace) {
         Element root = document.getDocumentElement();
         if (root == null) {
             throw new XmlParseException("XML 文档为空。");
@@ -37,33 +81,45 @@ public class XmlMapperParser {
         String namespaceRaw = root.getAttribute("namespace");
         String namespace = namespaceRaw.isEmpty() ? null : namespaceRaw;
 
-        Map<String, Element> fragments = new LinkedHashMap<>();
+        List<Element> fragmentElements = new ArrayList<>();
         for (Element it : childElements(root)) {
             if (it.getTagName().equals("sql") && !it.getAttribute("id").isEmpty()) {
-                fragments.put(it.getAttribute("id"), it);
+                fragmentElements.add(it);
             }
+        }
+        Map<String, Element> fragments = new LinkedHashMap<>();
+        for (Element it : fragmentElements) {
+            // D330：`<sql>` 片段体内的 `<selectKey>` 是 DTD 非法位（`sql` 内容模型不含 selectKey）——
+            // 真机在 `Error creating document instance` 阶段就整份 mapper 加载失败。必须在 include 展开
+            // 之前摘掉：展开会把片段子节点整段拷进语句，之后 selectKey 的父元素就变成 `insert`
+            // （看着像合法位），既丢不掉也不报，位置诊断还会指错父元素。
+            errors.addAll(XmlSelectKeyKt.stripSelectKeys(it, null, new ArrayList<>(), null));
+            fragments.put(it.getAttribute("id"), it);
         }
 
         List<XmlStatement> statements = childElements(root).stream()
                 .filter(it -> STATEMENT_TAGS.contains(it.getTagName()))
                 .map(element -> {
+                    XmlStatementKind kind = kindOf(element.getTagName());
+                    String databaseId = element.getAttribute("databaseId").isEmpty() ? null : element.getAttribute("databaseId");
                     XmlIncludeExpander.expand(element, fragments, errors, crossNamespace);
+                    // D330（＝引擎 XMLStatementBuilder 的 removeSelectKeyNodes:126-131）：include 展开
+                    // 之后、语句体解析之前摘除 selectKey——合法位（insert/update 直接子级）收集进
+                    // selectKeys，非法位照样摘下但产出结构化 warning（主 SQL 仍能渲染，不整条判死）。
+                    List<XmlSelectKey> selectKeys = XmlSelectKeyKt.stripSelectKeys(element, kind, errors, databaseId);
                     return new XmlStatement(
                             element.getAttribute("id"),
-                            kindOf(element.getTagName()),
+                            kind,
                             new XmlScriptBuilder().parse(element),
                             element.getAttribute("parameterType").isEmpty() ? null : element.getAttribute("parameterType"),
                             // O-77 T-EwStatementScope：语句原文（include 展开后的 textContent，实体已解码）
-                            element.getTextContent()
+                            element.getTextContent(),
+                            databaseId,
+                            selectKeys
                     );
                 })
                 .toList();
         return new XmlMapperModel(namespace, statements, errors);
-    }
-
-    /** Kotlin 默认参数等价重载：crossNamespace 缺省为空表（不做跨命名空间解析）。 */
-    public XmlMapperModel parse(String fileText) {
-        return parse(fileText, CrossNamespaceFragments.EMPTY);
     }
 
     /**
@@ -101,14 +157,41 @@ public class XmlMapperParser {
      * include refid 集（refid 中的 {@code ${name}} 已按 include 自带 property 静态替换，与展开期同语义）。
      *
      * <p>根元素非 {@code <mapper>} 或文本非良构 → null（调用方不做跨命名空间收集，沿用既有降级）。</p>
+     *
+     * <p><b>必要条件预筛（T-PreviewParseOnce / T1）</b>：文本里连字面量 {@code <include} 都不出现时直接返回
+     * null，不建 DOM。完备性论证（<b>别当多余优化删掉</b>）：
+     * {@code collectDottedRefIds}（现 DOM 重载里的名字检索）只认 {@code tagName == "include"} 的元素节点；
+     * XML 标签必然以字面量 {@code <include} 开头（{@code <} 与元素名之间不允许空白）⇒ 文本不含
+     * {@code <include} ⇒ 不存在 include 元素 ⇒ {@code dottedRefIds} 必空。返回 null 与既有两条 null 出口
+     * （根不是 {@code <mapper>} / 文本非良构）结果完全等价：调用方一律把 null 当
+     * {@code CrossNamespaceFragments.EMPTY}，而零 include 时扫描结果本来就是
+     * 「零 dotted refid ⇒ EMPTY」。判据是必要条件筛：允许假阳性（注释/文本/属性值里出现 {@code <include}
+     * 时照旧解析，只多付一次本来就要付的解析），禁止假阴性（真有 include 元素的文件必须继续解析）。</p>
      */
     public XmlIncludeScan scanIncludes(String fileText) {
-        Element root;
+        if (!containsIncludeTag(fileText)) return null;
+        Document document;
         try {
-            root = parseDocument(fileText).getDocumentElement();
+            document = parseDocument(fileText);
         } catch (Throwable e) { // Kotlin runCatching.getOrNull() 语义
             return null;
         }
+        return scanIncludes(document);
+    }
+
+    /**
+     * DOM 入口（T-PreviewParseOnce / T2）：在已建好的 {@link Document} 上做 include 扫描，
+     * <b>不解析文本</b>——预览链因此可与语句建模共用同一份 DOM（只有一次整份解析）。
+     *
+     * <p><b>顺序硬约束</b>：本方法必须在 {@link #parse(Document, CrossNamespaceFragments)} <b>之前</b>调用。
+     * 后者经 {@link XmlIncludeExpander#expand} 就地改写 DOM（include 元素被展开内容替换/移除），
+     * 先建模后扫描会扫不到任何 refid，跨命名空间片段表静默变空（预览不报错、只是 SQL 少了一段，
+     * 反向验证 R3 钉这条）。</p>
+     *
+     * <p>根元素不是 {@code <mapper>} → null（与文本重载同义）。</p>
+     */
+    XmlIncludeScan scanIncludes(Document document) {
+        Element root = document.getDocumentElement();
         if (root == null || !root.getTagName().equals("mapper")) return null;
         Set<String> localIds = new java.util.LinkedHashSet<>();
         for (Element it : childElements(root)) {
@@ -117,23 +200,20 @@ public class XmlMapperParser {
             }
         }
         Set<String> dotted = new java.util.LinkedHashSet<>();
-        collectDottedRefIds(root, localIds, dotted);
-        return new XmlIncludeScan(root.getAttribute("namespace").isEmpty() ? null : root.getAttribute("namespace"), localIds, dotted);
-    }
-
-    private static void collectDottedRefIds(Element element, Set<String> localIds, Set<String> out) {
-        NodeList children = element.getChildNodes();
-        for (int i = 0; i < children.getLength(); i++) {
-            if (!(children.item(i) instanceof Element child)) continue;
-            if (child.getTagName().equals("include")) {
-                String refid = XmlIncludeExpander.resolveRefid(
-                        child.getAttribute("refid"),
-                        XmlIncludeExpander.propertyMap(child)
-                );
-                if (refid.contains(".") && !localIds.contains(refid)) out.add(refid);
-            }
-            collectDottedRefIds(child, localIds, out);
+        // 只取 include 元素（平台 DOM 的名字检索，顺序无关——结果是 Set）：旧实现是逐节点递归，
+        // 每个文本节点/非 include 元素都要过一次函数调用；10k 行级 mapper 上这段走树实测 2~4 ms，
+        // 占了「解析次数已降到 1」之后剩下的全部扫描开销。两者取值集合完全相同：旧实现在全树里找
+        // tagName == "include" 的元素，这里找全树里同名的元素，且扫描期不写 DOM。
+        NodeList includes = document.getElementsByTagName("include");
+        for (int i = 0; i < includes.getLength(); i++) {
+            if (!(includes.item(i) instanceof Element include)) continue;
+            String refid = XmlIncludeExpander.resolveRefid(
+                    include.getAttribute("refid"),
+                    XmlIncludeExpander.propertyMap(include)
+            );
+            if (refid.contains(".") && !localIds.contains(refid)) dotted.add(refid);
         }
+        return new XmlIncludeScan(root.getAttribute("namespace").isEmpty() ? null : root.getAttribute("namespace"), localIds, dotted);
     }
 
     /**

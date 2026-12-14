@@ -76,6 +76,24 @@ public class XmlPreviewModel {
      * 缺席时退回「展开 N 次的无属性元素」。
      */
     private final Map<String, List<MockObject>> collectionElements;
+    /**
+     * A5 后续（真机 §6.11 #11-A5 体验缺口）：本次预览<b>经锚点选中</b>的语句的 {@code databaseId} 变体名
+     * （如 {@code mysql}；见 {@link XmlStatement#databaseId}）。
+     *
+     * <p>只在「用户在选择器里真的挑了哪个 tag」时才有值——由 ui 层 XmlPreviewService.preview 的
+     * statementAnchor 精确命中口径决定；默认语句与「按 id 取首条」的旧回退路径<b>一律 null</b>
+     * （后一种情况用户没做过选择，标出变体会让人以为自己在选择器里挑过）。面板 meta 行据此
+     * 回显 {@code XML select: id [mysql]}，null 时逐字节等于改动前的 {@code XML select: id}。</p>
+     */
+    private final String variantDatabaseId;
+    /**
+     * D330：合法位被摘除的 {@code <selectKey>}（引擎里是独立 {@code <语句id>!selectKey} 语句，不参与主 SQL）。
+     *
+     * <p>透传到面板层的唯一用途是<b>留痕</b>：摘除必须是可见的（否则用户以为插件吞了这段 SQL），
+     * ui 层 XmlPreviewService.toResult 据此产出 ℹ 档说明（{@code PreviewResult.informationalWarning}）。
+     * 空表＝行为与改动前逐字节一致。</p>
+     */
+    private final List<XmlSelectKey> selectKeys;
     private final SqlNode rootNode;
 
     private XmlPreviewModel(
@@ -96,6 +114,8 @@ public class XmlPreviewModel {
             List<XmlChooseGroup> chooseGroups,
             XmlPreviewProfile profile,
             Map<String, List<MockObject>> collectionElements,
+            String variantDatabaseId,
+            List<XmlSelectKey> selectKeys,
             SqlNode rootNode
     ) {
         this.statementId = statementId;
@@ -115,6 +135,8 @@ public class XmlPreviewModel {
         this.chooseGroups = List.copyOf(chooseGroups);
         this.profile = profile;
         this.collectionElements = Map.copyOf(collectionElements);
+        this.variantDatabaseId = variantDatabaseId;
+        this.selectKeys = List.copyOf(selectKeys);
         this.rootNode = rootNode;
     }
 
@@ -197,6 +219,16 @@ public class XmlPreviewModel {
     /** 集合表达式 → 元素级模拟值（T-MbgExamplePreview M2）。 */
     public Map<String, List<MockObject>> getCollectionElements() {
         return collectionElements;
+    }
+
+    /** A5：本次预览经锚点选中的 {@code databaseId} 变体名（null＝默认语句/非锚点路径，不标变体）。 */
+    public String getVariantDatabaseId() {
+        return variantDatabaseId;
+    }
+
+    /** D330：语句合法位上摘除的 {@code <selectKey>}（留痕用；空表＝无 selectKey）。 */
+    public List<XmlSelectKey> getSelectKeys() {
+        return selectKeys;
     }
 
     public SqlNode getRootNode() {
@@ -572,7 +604,8 @@ public class XmlPreviewModel {
             Map<String, Boolean> paramQuotes,
             Map<String, ParamTypeInfo> paramTypes,
             XmlPreviewProfile profile,
-            Map<String, List<MockObject>> collectionElements
+            Map<String, List<MockObject>> collectionElements,
+            String variantDatabaseId
     ) {
         List<XmlConditionView> conditionViews = new ArrayList<>();
         List<XmlForEachView> forEachViews = new ArrayList<>();
@@ -615,6 +648,8 @@ public class XmlPreviewModel {
                 chooseGroups,
                 profile,
                 collectionElements,
+                variantDatabaseId,
+                statement.selectKeys(),
                 statement.node()
         );
     }
@@ -629,7 +664,7 @@ public class XmlPreviewModel {
             Map<String, ParamTypeInfo> paramTypes
     ) {
         return from(statement, errors, extraParamProps, staticFieldValues, extraBindings, paramQuotes,
-                paramTypes, null, Map.of());
+                paramTypes, null, Map.of(), null);
     }
 
     public static XmlPreviewModel from(XmlStatement statement, List<String> errors, Set<String> extraParamProps, Map<String, Object> staticFieldValues, Map<String, Object> extraBindings, Map<String, Boolean> paramQuotes) {
