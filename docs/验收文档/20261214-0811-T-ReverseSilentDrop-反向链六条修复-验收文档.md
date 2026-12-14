@@ -21,7 +21,7 @@
 | 5 | `T-SerialVersionUid` | `SELECT serialVersionUID …` 被静默剔除：或放宽成全列、或收窄成其余列，零提示 | 补 `// 注意：列 serialVersionUID 不是数据库列，已从投影中移除` |
 | 6 | `T-MpjWrapperApi` | JOIN 不可 lambda 化回落 `MPJQueryWrapper` 时仍吐 `groupBy(User::getId)` → **生成代码编译不过** | 回落形态一律字符串列名（`groupBy("t.id")`）；新增 MPJ 产物**真 javac** 门禁 |
 
-**已验**：沙盒真机六项全部 PASS（下表 §二）。**未验 3 项**：见 §三。
+**已验**：沙盒真机六项（§二）+ 用户补验的三条未验项（§三）**全部 PASS**；补验暴露的 3 处问题已单独立项/登记，不在本册修复范围。
 
 ---
 
@@ -97,17 +97,27 @@ GROUP BY t.id ORDER BY t.id
 
 ---
 
-## 三、如实登记的**三条未验项**（这次没验，别当成验过）
+## 三、三条未验项 —— 已由用户补验（2026-12-14 14:26–14:42）
 
-| # | 未验项 | 为什么没验 | 怎么补验（具体操作） |
+用户在沙盒 `build/MPSV-REVSILENT`（IU-2024.3.7.1 + demo 工程）逐条补验，三条**全部通过**：
+
+| # | 未验项 | 补验结果 | 读数 |
 |---|---|---|---|
-| 1 | **MPJ_LAMBDA 分支**（`SELECT t.*, a.address …` 走 `.select(AddressDO::getAddress)` + `leftJoin(AddressDO.class, …)` 的形态） | 实体弹窗里**副表默认「未指定」**，整链就落到了字符串分支（MPJ_QUERY）；要覆盖 lambda 分支必须在「选择实体类」里手动把副表选成 `AddressDO` | 复跑 §2.1 的 SQL，在弹窗里**手动选中副表实体** `AddressDO`，然后看：期望 `.select(AddressDO::getAddress)` + `leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)`，且代码能编译 |
-| 2 | **右键 Action 入口**（`ConvertSqlToJavaAction`，选中 SQL 后 Alt+Shift+J / 右键菜单） | 只验了工具窗「SQL → Java」页签；两者共用同一个 `SqlToJavaConverter` 编排，但入口本身没点 | 在编辑器里选中 §2.2 的 SQL → 按 Alt+Shift+J（或右键 → 生成 SQL 转 Java）→ 看弹出的预览对话框里是否同样保留 DISTINCT |
-| 3 | **形态下拉逐档**（面板选项行第一行的 `formatCombo`，**共 5 档**：`自动（有实体 → Lambda，无实体 → 字符串列名）` / `QueryWrapper（恒字符串列名）` / `LambdaQueryWrapper（实体不可用时回落字符串列名）` / `Wrappers 工厂（Wrappers.lambdaQuery / Wrappers.query）` / `MPJLambdaWrapper（MyBatis-Plus-Join，需 MPJ 依赖；实体不可用时回落字符串列名）`） | 六项都在默认「自动」档下取值，没有逐档切 | 对 §2.4 的 SQL（`SELECT o.id FROM t_order o WHERE o.id = 1`）逐档切：`QueryWrapper` 档产出 `.select("id").eq("id", 1)`（无 `o.`）、`LambdaQueryWrapper` 档产出 `.select(Order::getId).eq(Order::getId, 1)`、`Wrappers 工厂` 档产出 `Wrappers.lambdaQuery(Order.class)` 系形态、`MPJLambdaWrapper` 档无 JOIN 时回落字符串；**任何一档都不得回退到旧行为**（带 `o.` 前缀） |
+| 1 | MPJ_LAMBDA 分支 | **PASS** | `new MPJLambdaWrapper<DeviceInfoEntity>()` + `.selectAll(DeviceInfoEntity.class)` + **`.select(AddressDO::getAddress)`** + `.leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)` |
+| 2 | 右键 Action 入口 | **PASS** | 右键菜单触发，预览对话框正常；`SELECT DISTINCT id FROM t_order` 的预览保留 `DISTINCT id` |
+| 3 | 形态下拉逐档（5 档） | **PASS** | 自动→`LambdaQueryWrapper<Order>`；QueryWrapper→`QueryWrapper<TOrder>` + `.select("id")`；LambdaQueryWrapper→`LambdaQueryWrapper<Order>`；Wrappers 工厂→`Wrappers.<Order>lambdaQuery()`；MPJLambdaWrapper→`MPJLambdaWrapper<Order>`。**五档均无 `o.` 前缀** |
 
-> 这三条不影响本次交付结论：六条修复本身在**默认路径**上全部验证通过；未验的是**同一机制的另一入口/另一形态**。
+### 3.1 补验暴露的三处问题（不在本册修复范围，已单独立项/登记）
 
----
+| # | 问题 | 处置 |
+|---|---|---|
+| 1 | **① 必须把 ON 写成反序才能摸到 lambda 分支**：`ON t.id = a.user_id`（自然语序）⇒ `rightField = DeviceInfoEntity.columnToField["user_id"]` = null ⇒ `canLambdaJoin=false` ⇒ 回落 `MPJQueryWrapper` + 字符串 join；写成 `ON a.user_id = t.id` 才走 `MPJLambdaWrapper` | 册 §3.5「JOIN key 左右颠倒」，**建议立项 `T-JoinKeySwap`（待拍板）** |
+| 2 | **实体选择弹窗两行都显示「未指定」**，用户被迫手选（功能本身没坏，产物正确） | 已立项 `T-EntityDialogPreselectLabel`（建议 3 中），见 [20261214-1442 册](../开发计划/20261214-1442-T-ReverseChainUiConsistency-实体弹窗预选与QUERY档类型参数-开发计划.md)。**根因两假设并存**（标签刷新顺序缺陷 H1 / 候选真为空 H2），决定性读数：重开弹窗不点任何东西直接 OK，看产物头部是「匹配」还是「推断」 |
+| 3 | **QUERY 档类型参数用表名推断** `QueryWrapper<TOrder>` 并提示「请按实际类名调整」，同一 SQL 自动档给 `Order` | 已立项 `T-QueryModeEntityType`（建议 4 低），同一册 |
+
+### 3.2 快捷键备注
+
+`Alt+Shift+J` 在用户本机未触发（右键入口正常）。插件确实声明了该键位（`plugin.xml:659`，`keymap="$default"`），IDE 日志无键位冲突记录 ⇒ 疑为本机 keymap 覆盖或输入法拦截，需在 **Settings → Keymap** 搜「SQL Visualizer」自查；**不构成插件缺陷判定**。
 
 ## 四、你如何接收验收（三种力度，挑一个）
 
@@ -132,7 +142,7 @@ GROUP BY t.id ORDER BY t.id
 
 ### 方式 C：全量 6 条 + 补 3 条未验（约 15 分钟）
 
-按 §二 全跑一遍，再按 §三 的「怎么补验」把三条未验项补掉。补完这一册就是**零未验**，可以直接进发行流程。
+按 §二 全跑一遍。三条未验项已由用户于 2026-12-14 14:42 补验通过（§三），**这一册现在零未验**，可以直接进发行流程。
 
 ### 回填位置
 
@@ -146,11 +156,11 @@ GROUP BY t.id ORDER BY t.id
 | 4 | 表别名剥除 | PASS（沙盒） | | |
 | 5 | serialVersionUID 留痕 | PASS（沙盒） | | |
 | 6 | MPJ 回落可编译 | PASS（沙盒 + javac 门禁） | | |
-| 7 | MPJ_LAMBDA 分支 | 未验 | | 见 §三 #1 |
-| 8 | 右键 Action 入口 | 未验 | | 见 §三 #2 |
-| 9 | 形态下拉逐档 | 未验 | | 见 §三 #3 |
+| 7 | MPJ_LAMBDA 分支 | PASS（用户补验 14:42） | | 需把 ON 写成反序 `a.user_id = t.id`，见 §三 #1 |
+| 8 | 右键 Action 入口 | PASS（用户补验） | | 右键入口正常；快捷键见 §3.2 |
+| 9 | 形态下拉逐档 | PASS（用户补验，5 档全过） | | 见 §三 |
 
-**下一步（等你点头）**：①合 master（`--no-ff`，合完跑一次全量确认）；②打 tag / 进发行清单；③把 §三 三条未验补掉再合。默认**不合、不打 tag**。
+**下一步（等你点头）**：①合 master（`--no-ff`，合完跑一次全量确认）；②打 tag / 进发行清单；③先做补验时新立项的两条（`T-EntityDialogPreselectLabel` / `T-QueryModeEntityType`）再合。**三条未验项已于 2026-12-14 14:42 全部补验通过**，不构成合并阻塞。默认**不合、不打 tag**。
 
 ---
 
