@@ -74,6 +74,53 @@ public final class DynamicInstallSupport {
     private static final Logger LOG = Logger.getInstance(DynamicInstallSupport.class);
 
     /**
+     * 测试缝（T-UpdateSource T2）：安装成功收尾的「更新来源」记账同步。
+     *
+     * <p>默认真实 {@link PluginUpdateSourceSync#apply}；单测注入 fake，断言「成功路径调用一次、失败路径不调用、
+     * 参数为预检后的 host」（{@link #syncUpdateSource}）。</p>
+     */
+    private static volatile SyncHook syncHook = PluginUpdateSourceSync::apply;
+
+    /** 来源同步函数形态（Kotlin {@code (String?) -> PluginUpdateSourceSync.Outcome} 的 Java 对应）。 */
+    interface SyncHook {
+        @NotNull
+        PluginUpdateSourceSync.Outcome apply(@Nullable String host);
+    }
+
+    /** 测试缝（包内）：注入来源同步 hook。 */
+    static void setSyncHook(@NotNull SyncHook hook) {
+        syncHook = hook;
+    }
+
+    /**
+     * 安装成功后的来源记账同步（T-UpdateSource T2/T3，计划 §五 T2/T3、§4.1 保护 1）。
+     *
+     * <p>**只在成功分支调用**（{@link #doInstall} 返回 {@code InstalledDynamic} 之前；
+     * 失败分支与回退路径由 {@link PlatformPluginInstaller#installRestartScript} 自己的收尾负责，故一次成功
+     * 安装恰好同步一次）。调用方都在后台线程（{@link PluginUpdateRunner} 的 {@code Task.Backgroundable}），
+     * 本函数不做 EDT 判定、不碰 UI。</p>
+     *
+     * <p>host 决策交给 {@link UpdateSourcePolicy#targetHostForInstall}（T-ChannelBridge T2）：默认策略返回 null
+     * （{@link PluginUpdateSourceSync#decideHost} 落 Marketplace），**默认路径不发任何网络请求**；只有显式
+     * {@code custom} 策略才走 {@link UpdateSourceHosts#reachable} 预检（回滚档）。
+     * 结果只记日志：**绝不影响安装返回值**——来源记账失败的唯一后果是插件页黄字多留一会儿，
+     * 不能把一次成功的安装判失败（计划 T2-3 失败语义）。</p>
+     */
+    static PluginUpdateSourceSync.Outcome syncUpdateSource() {
+        String host = UpdateSourcePolicy.targetHostForInstall();
+        PluginUpdateSourceSync.Outcome outcome;
+        try {
+            outcome = syncHook.apply(host);
+        } catch (Throwable failure) {
+            outcome = new PluginUpdateSourceSync.Failed(
+                failure.getMessage() != null ? failure.getMessage() : failure.toString());
+        }
+        LOG.info("update source sync after dynamic install: " + outcome
+            + " (preferred=" + (host == null ? "marketplace" : host) + ")");
+        return outcome;
+    }
+
+    /**
      * 安装入口：zip 前置校验 → 开发态守卫 → 平台能力探测 → 卸载预检 → EDT 卸载旧版 + 装载新版；
      * 任何失败回退启动脚本路径。全链 runCatching 兜底——崩溃也不劣化 M28 行为。
      */
@@ -87,6 +134,7 @@ public final class DynamicInstallSupport {
     }
 
     private static PluginUpdateRunner.InstallResult doInstall(Path zip) {
+        lastQuarantinedCopies = 0;
         // 1. zip 前置校验（纯函数）：防半截包/错包进入热替换（快速失败，不触平台）
         ArtifactCheck artifact = validateArtifact(zip);
         if (artifact instanceof ArtifactCheck.Invalid invalid) {
@@ -97,6 +145,27 @@ public final class DynamicInstallSupport {
         // 2. 开发态守卫（runIde/测试从 build/classes 加载，卸载/替换会误删构建产物）
         PluginUpdateRunner.InstallResult.Failed guard = PlatformPluginInstaller.devGuardOrFailure();
         if (guard != null) return guard;
+
+        // 2.4 跨通道单调守卫（T-ChannelBridge T6）：待装版本低于当前版本就不装（同版本放行，见 monotonicGate）。
+        //     排在副本门之前——版本不单调时连隔离动作都不必做（不产生副作用）；
+        //     排在开发态守卫之后——开发态的拒绝文案更具体，不该被版本判据抢走。
+        PluginUpdateRunner.InstallResult.Failed blocked = monotonicGate(version);
+        if (blocked != null) {
+            LOG.info("dynamic install skipped by monotonic gate — " + blocked.message());
+            return blocked;
+        }
+
+        // 2.5 副本前置门（T-MultiCopy T2）：plugins/ 下存在多份同 id 副本时**不做卸载/替换**。
+        //     平台动态卸载只排掉一份描述符，后置校验（new plugins state did not meet expectations）
+        //     必否决 → 恒回退重启，这正是「热更新退化成必须重启」的假象来源（计划 §2.1）。
+        //     所以先体检再决定：命中即返回 BlockedByCopies（带副本清单，供 UI 一键隔离），
+        //     **不静默回退重启脚本**——回退重启会把多副本现场一次次装回来（真机版本打乒乓）。
+        //     放在能力探测之前：多副本与平台能力无关，早拦早省钱，也避免探测日志掩盖真因。
+        PluginUpdateRunner.InstallResult.BlockedByCopies copiesBlocked = copiesGate();
+        if (copiesBlocked != null) {
+            logCopiesBlocked("dynamic install", copiesBlocked);
+            return copiesBlocked;
+        }
 
         // 3. 平台能力探测：任一入口缺失（未来版本签名漂移/裁剪发行版）即回退；缺失项全量进日志
         PlatformApi api = PlatformApis.probe();
@@ -124,6 +193,8 @@ public final class DynamicInstallSupport {
         UnloadInstallResult outcome = api.unloadAndInstallOnEdt(current, zip, newDescriptor);
         if (outcome.installed()) {
             LOG.info("dynamic install succeeded — plugin hot-reloaded to " + version + " (zip=" + zip + ")");
+            // T-UpdateSource T2：装完立刻补「更新来源」记账（后台线程、失败只记日志、不影响安装结果）
+            syncUpdateSource();
             return new PluginUpdateRunner.InstallResult.InstalledDynamic(version);
         }
         String reason = outcome.unloaded() ? "old version unloaded but dynamic load failed" : "dynamic unload failed";
@@ -136,7 +207,180 @@ public final class DynamicInstallSupport {
     /** 兜底：调度启动脚本替换（M28 路径），失败原因记日志供 idea.log 排查。 */
     private static PluginUpdateRunner.InstallResult fallbackToRestartScript(Path zip, String reason) {
         LOG.info("dynamic install not applicable — falling back to restart script: " + reason);
-        return PlatformPluginInstaller.installRestartScript(zip);
+        PluginUpdateRunner.InstallResult result = PlatformPluginInstaller.installRestartScript(zip);
+        if (result instanceof PluginUpdateRunner.InstallResult.InstalledRestartRequired restart
+            && lastQuarantinedCopies > 0) {
+            LOG.info(
+                "restart is required partly because " + lastQuarantinedCopies + " quarantined copies are still "
+                    + "registered in the platform's in-memory plugin set — one restart clears them");
+            return restart.copy(lastQuarantinedCopies);
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------
+    // 同 id 多副本前置门（T-MultiCopy T2）
+    // ------------------------------------------------------------------
+
+    /**
+     * 安装前置门（纯入口，单测直接调用；两条安装路径共用同一个判据）。
+     *
+     * <p>判据（{@link Copies} 的两个现场特征任一命中即拦）：</p>
+     * <ul>
+     * - {@link Copies#hasDuplicates()}（{@code others} 非空）——正式目录在不在都算，凡是同 id 的
+     *   第二份目录都足以让平台后置校验否决卸载；
+     * - {@link Copies#formalMissingButOthersPresent()}——正式目录已消失、插件却还在跑，
+     *   说明加载来源就是那些副本（真机 13:04/13:16 两次加载），此时重启只会把副本装回来。
+     * </ul>
+     *
+     * <p>返回值：{@link PluginUpdateRunner.InstallResult.BlockedByCopies}（{@code dirs} 取 {@code others} 的目录绝对路径
+     * 字符串，顺序即 {@link PluginCopies#detect} 的稳定排序）；不命中返回 null。</p>
+     *
+     * <p>异常一律收敛（要求 4）：{@link PluginCopies#detect} 抛异常时**不**阻断安装——回落既有行为并记
+     * {@code LOG.warn}。体检只是「提前拦下必败的卸载」，它自己坏掉不能把本来正常的安装搞挂。</p>
+     *
+     * @param pluginsDir 插件根目录（默认平台 {@code PathManager.getPluginsDir()}；单测注入临时目录）。
+     */
+    static PluginUpdateRunner.InstallResult.BlockedByCopies copiesGate(Path pluginsDir) {
+        Copies copies;
+        try {
+            copies = PluginCopies.detect(pluginsDir);
+        } catch (Exception e) {
+            LOG.warn("copies gate skipped — plugin copy scan failed ("
+                + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+            return null;
+        }
+        if (!copies.hasDuplicates() && !copies.formalMissingButOthersPresent()) return null;
+
+        // T-MultiCopy T4（自动隔离）：用户点「安装」即已授权改动插件目录，而副本只是**移出**
+        // （不删除，落 `<config>/mpvs-quarantine/<stamp>`，可手动移回）——所以能移就直接移完放行，
+        // 不让用户为一件必然要做的事多点一次「隔离并重试」；只有移不动（jar 被占用 / 权限不足）
+        // 才退回手动态，把清单交给 UI。
+        List<String> dirs = new ArrayList<>();
+        for (PluginCopy copy : copies.others()) {
+            dirs.add(copy.dir().toString());
+        }
+        Path quarantined;
+        try {
+            quarantined = copiesQuarantiner.apply(copies.others(), pluginsDir);
+        } catch (Exception e) {
+            LOG.warn(
+                "auto-quarantine of " + copies.others().size() + " duplicate plugin copies failed ("
+                    + e.getClass().getSimpleName() + ": " + e.getMessage() + ") — fall back to manual retry",
+                e);
+            return new PluginUpdateRunner.InstallResult.BlockedByCopies(dirs);
+        }
+        LOG.info(
+            "auto-quarantined " + copies.others().size() + " duplicate plugin copies -> " + quarantined
+                + " — install continues");
+        for (String dir : dirs) {
+            LOG.info("auto-quarantined duplicate copy: " + dir);
+        }
+        lastQuarantinedCopies = copies.others().size();
+        return null;
+    }
+
+    /** Kotlin 默认参数等价重载（平台插件根）。 */
+    static PluginUpdateRunner.InstallResult.BlockedByCopies copiesGate() {
+        return copiesGate(com.intellij.openapi.application.PathManager.getPluginsDir());
+    }
+
+    /**
+     * 本次安装前自动隔离了几份副本（0 = 没隔离）。由 {@link #copiesGate} 写、{@link #doInstall} 清零——
+     * 隔离只移动磁盘文件，平台内存插件集里那份描述符要**重启一次**才消失，所以回退重启时把它
+     * 带进 {@code InstalledRestartRequired}，让 UI 能说清「为什么还要重启」。
+     */
+    private static volatile int lastQuarantinedCopies = 0;
+
+    /** 包内只读入口（测试断言用）。 */
+    static int getLastQuarantinedCopies() {
+        return lastQuarantinedCopies;
+    }
+
+    /** 自动隔离动作 seam（T4；单测注入假实现，避免用例往真实配置目录写盘）。 */
+    private static volatile CopiesQuarantiner copiesQuarantiner = PluginCopies::quarantine;
+
+    /** 隔离函数形态（Kotlin {@code (List<PluginCopy>, Path) -> Path} 的 Java 对应）。 */
+    interface CopiesQuarantiner {
+        @NotNull
+        Path quarantine(@NotNull List<PluginCopy> others, @NotNull Path pluginsDir) throws Exception;
+    }
+
+    /** 测试缝（包内）：注入隔离动作。 */
+    static void setCopiesQuarantiner(@NotNull CopiesQuarantiner quarantiner) {
+        copiesQuarantiner = quarantiner;
+    }
+
+    /**
+     * 把「被副本拦下」翻成中文可操作句并逐条打印副本清单（计划 §四 T2 日志要求）：
+     * 用户/我们 grep idea.log 时能直接看到是哪几份目录、各是什么版本、下一步该干什么。
+     */
+    static void logCopiesBlocked(String path, PluginUpdateRunner.InstallResult.BlockedByCopies blocked) {
+        LOG.warn(
+            path + " blocked by duplicate plugin copies: 发现 " + blocked.dirs().size()
+                + " 份同 id 插件副本，卸载会被平台否决；先隔离再重试");
+        for (String dir : blocked.dirs()) {
+            LOG.warn(path + " blocked — duplicate copy: " + dir);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 跨通道单调守卫（T-ChannelBridge T6）
+    // ------------------------------------------------------------------
+
+    /**
+     * 安装前置门之二：待装版本**低于**当前版本就不装（防跨通道版本回退/乒乓，计划 §2.5）。
+     *
+     * <p>为什么需要：来源改成 Marketplace 后，平台会把内测用户升到正式版；此后若自研更新器又拿到
+     * 一个**更低**的 {@code -beta.N}（内测通道先发 beta、正式版号更大时极易出现），用户就会在两条通道
+     * 之间来回跳版本——平台升上去、自研降回来，插件目录与平台内存插件集每轮都要重装一次。
+     * 平台比较器认 {@code -beta} 预发布段（{@code VersionComparator} 委托 {@code VersionComparatorUtil}：{@code beta.N < 正式版}，
+     * 数值段仍按数字比），所以「版本号只升不降」这一条约束就是防乒乓的充分条件。</p>
+     *
+     * <p>**同版本必须放行**（判据是 {@code < 0} 而非 {@code <= 0}）：仓库里有「同版本重装」的正当场次——
+     * 多副本隔离后重装同一版本（T-MultiCopy 的「隔离并重试」）、热替换把当前版本重装一遍修掉半死态、
+     * 用户拿同一个包再装一次。这些都不是乒乓，拦下来等于把修复路径一起关死。同版本只记一条 info
+     * 日志（对账时能看出「这是一次同版本重装」），返回放行。</p>
+     *
+     * <p>**判不出就放行**（任一版本不可识别时不拦）：开发态（runIde/未打包 classes）当前版本读不到，
+     * 此时拦下来等于让更新永久失效——与既有守卫「无法判断时不得误拒」
+     * （见 {@link PlatformPluginInstaller#isDevInstallation}）同一条纪律。</p>
+     *
+     * @param incoming 待装包版本（zip 内 {@code plugin.xml} 的 {@code <version>}）
+     * @param current 当前已装版本（默认 {@link PluginVersion#current}）
+     * @return 拦下时返回 {@code InstallResult.Failed}（带面向用户的解释），放行返回 null
+     */
+    static PluginUpdateRunner.InstallResult.Failed monotonicGate(@Nullable String incoming, @Nullable String current) {
+        if (!VersionComparator.INSTANCE.isRecognizable(incoming)
+            || !VersionComparator.INSTANCE.isRecognizable(current)) {
+            return null;
+        }
+        int order = VersionComparator.INSTANCE.compare(incoming, current);
+        if (order == 0) {
+            LOG.info("install gate: same version " + current
+                + " — allowed (reinstall/repair path, not a channel ping-pong)");
+            return null;
+        }
+        if (order > 0) return null;
+        LOG.info("install skipped — incoming version " + incoming + " is lower than current " + current);
+        return new PluginUpdateRunner.InstallResult.Failed(
+            "安装包版本 " + incoming + " 低于当前版本 " + current + "，已跳过安装（避免内测/正式通道来回降版本）");
+    }
+
+    /** Kotlin 默认参数等价重载（current 取 PluginVersion.current）。 */
+    static PluginUpdateRunner.InstallResult.Failed monotonicGate(@Nullable String incoming) {
+        return monotonicGate(incoming, PluginVersion.current());
+    }
+
+    /**
+     * {@link #monotonicGate(String, String)} 的 zip 入口（启动脚本路径用）：从包里读版本再判。
+     *
+     * <p>读不出包（{@link ArtifactCheck.Invalid}）时**放行**——校验本身由各路径自己负责（动态路径在
+     * {@link #doInstall} 第 1 步就拒绝了坏包；脚本路径的历史行为是把坏包交给持久化/解压环节去失败），
+     * 守卫只负责「版本不单调」这一条，不在这里抢别人的职责。</p>
+     */
+    static PluginUpdateRunner.InstallResult.Failed monotonicGate(Path zip) {
+        return monotonicGate(validateArtifact(zip) instanceof ArtifactCheck.Ok ok ? ok.version() : null);
     }
 
     /**
