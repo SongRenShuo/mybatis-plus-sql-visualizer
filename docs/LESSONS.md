@@ -2649,3 +2649,16 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **另**：验收需要的形态在 demo 里没有时，直接补语料比「记录为平台受限」划算——本轮给 demo 加了独立构建的 `selfdev-jar-framework-lib`（刻意不列进根聚合 `modules`，只以依赖 JAR 上 classpath），才第一次在真机上把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。
 
 **Seen 1×（2026-12-14）**
+
+### L184 把 resolve 判定换成「文本浅判定」做快趟门，必须补类型兜底；真机验收要用探针补语料找假阳性
+
+**口径**：
+1. **快趟门「形似判定」不能只看名字**：PerfSweep36 券03 把 `JpaGutterLineMarkerProvider` 的 Map 参数门从 `MapParamsQueryLocator.isAnchor`（会 resolve 实参类型）换成 `ArgResolver.looksLikeMapArgument`（文本浅判定）后，`PsiReferenceExpression` 分支只看变量名含 `param`/`map` ⇒ `countByParams(String paramStr)` 这类同名实参被放行，gutter 出图标、点击只弹「SQL 未在光标处找到可预览的 SQL 源」（死图标）。旧代码 resolve 出 String 会拒，所以是新回归。**修法**：名字词根门之后加一道零 resolve 的声明类型文本门（沿祖先链取 `typeElement.text`，简单名须 ∈ 类型白名单或以 `Map` 结尾；取不到声明保守拒——宁可漏判去点击链补判，不出死图标）。
+2. **单元测试只覆盖了「门放行 → 点击链必出预览」的正向枚举，抓不到假阳性**：要专门补「名字命中白名单但类型不是 Map → 不出图标」的负向用例（gutter 级断言最好），否则这类回归只有真机探针能发现。
+3. **真机验收要敢在 demo 里补探针**：在 `MapParamsJpaController` 临时加 `private long countByParams(String paramStr)` + 调用点，一眼看出死图标；验完 `git checkout --` 还原。补探针比只跑既有语料更能抓到边界回归。
+
+**另两条机械读数**：
+- `looksLikeMapArgument` 原实现大小写敏感（`contains("param")`），`pageParam`（大写 P）反而不命中、`paramStr` 命中——误放行只限全小写词根名；修复时顺手把词根门改 `ignoreCase = true`（`queryMap` 这类驼峰也能进类型门），属于既有漏判的顺手修。
+- 工作树里起沙盒要先 `cp -r record/robot-plugins`（gitignored）并把 `.local/accept1214.init.gradle`、启动脚本按工作树路径改写，否则 `runIde` 报「缺少 robot-server，请运行 python record/bootstrap-robot-server.py」。
+
+**Seen 1×（2026-12-14）**
