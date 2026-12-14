@@ -82,6 +82,11 @@ public final class JdbcTemplateSqlPreviewService {
      * 聚合成功的调用（按文件偏移升序，与方法内出现顺序一致）。聚合失败的调用
      * （SQL 为参数传递 / 运行时构造形态）不在候选内——MVP 边界，见开发计划「已知边界」。</p>
      *
+     * <p>T-JdbcNonSqlLiteral（二轮）：**裸命令名让位**与 gutter 热路径同一判据
+     * （{@link CommandNameLiteralGate}）——{@code execute("deleteTasks", payload)} 这类命令派发不进候选，
+     * 否则方法定义行点击（及 {@code Alt+Shift+Q} 方法定义回落）会列出 {@code [deleteTasks, pushProcess]}
+     * 这种伪 SQL 候选，选中后还要再被 {@code isLikelySql} 拒一次，提示链两段都误导。</p>
+     *
      * @param method 目标方法
      * @return 候选调用列表（可能为空）
      */
@@ -92,7 +97,8 @@ public final class JdbcTemplateSqlPreviewService {
         }
         List<JdbcTemplateSqlLocator.JdbcTemplateSqlCall> result = new ArrayList<>();
         for (PsiMethodCallExpression call : PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class)) {
-            if (JdbcTemplateMethodDetector.isStringSqlMethodCandidate(call.getMethodExpression().getReferenceName())) {
+            if (JdbcTemplateMethodDetector.isStringSqlMethodCandidate(call.getMethodExpression().getReferenceName())
+                    && !CommandNameLiteralGate.isCommandNameCall(call)) {
                 JdbcTemplateSqlLocator.JdbcTemplateSqlCall located = JdbcTemplateSqlLocator.locateFromCall(call);
                 if (located != null) {
                     result.add(located);
@@ -239,10 +245,16 @@ public final class JdbcTemplateSqlPreviewService {
      * `list.insert("x")`、`log.delete("...")` 这类第 1 实参为普通字符串的调用不应触发
      * SQL 预览。判定规则（大小写不敏感，去掉首尾空白后）：</p>
      * <ul>
-     *  <li>以 SQL 语句关键字开头（select/insert/update/delete/with...）</li>
+     *  <li>以 SQL 语句关键字<b>整词</b>开头（select/insert/update/delete/with...）</li>
      *  <li>或含语句内结构词（from/into/set/where/join...）——覆盖以 `(`/注释开头的情形</li>
      * </ul>
      * <p>两者皆不满足 → false（非 SQL，不预览）。</p>
+     *
+     * <p>T-JdbcNonSqlLiteral：两条路径都**按词边界匹配**，不做裸 {@code startsWith} / {@code contains}。
+     * 修复前 {@code lower.startsWith("delete")} 让 {@code "deleteTasks"} 命中 → 点开真渲染伪 SQL {@code deleteTasks;}
+     * （用户报障的命令派发方法 {@code execute("deleteTasks", …)}，比 gutter 误标更误导）；
+     * {@code contains} 同理会让 {@code "updated rows"}、{@code "deleteFromCache"} 这类文本假命中。
+     * 词边界 = 关键字前后紧邻非标识符字符（或字符串首尾）。</p>
      */
     private static boolean isLikelySql(String text) {
         String t = text.strip();
@@ -251,14 +263,48 @@ public final class JdbcTemplateSqlPreviewService {
         }
         String lower = t.toLowerCase(Locale.ROOT);
         for (String keyword : SQL_KEYWORDS) {
-            if (lower.startsWith(keyword)) {
+            if (startsWithWord(lower, keyword)) {
                 return true;
             }
         }
         for (String fragment : SQL_FRAGMENTS) {
-            if (lower.contains(fragment)) {
+            if (containsWord(lower, fragment)) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** 标识符字符（词边界判定的「非边界」集合；`_` / `$` 算标识符，`-` 不算）。 */
+    private static boolean isIdentifierChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    /**
+     * 整词前缀匹配：{@code text} 以 {@code keyword} 开头，且其后<b>紧跟非标识符字符或字符串结束</b>。
+     *
+     * <p>例：{@code "delete from t"} 命中 {@code delete}；{@code "deleteTasks"} / {@code "deletes"} 不命中。</p>
+     */
+    private static boolean startsWithWord(String text, String keyword) {
+        if (!text.startsWith(keyword)) return false;
+        if (text.length() == keyword.length()) return true;
+        return !isIdentifierChar(text.charAt(keyword.length()));
+    }
+
+    /**
+     * 整词包含匹配：{@code text} 里的 {@code keyword}（可含首尾空格，空格本身即边界）前后都是边界字符。
+     *
+     * <p>例：{@code "x from t"} 命中 {@code " from "}；{@code "updated rows"} 不命中 {@code " update "}(前置字符 d 不是边界)。</p>
+     */
+    private static boolean containsWord(String text, String keyword) {
+        if (keyword.isEmpty()) return false;
+        int idx = text.indexOf(keyword);
+        while (idx >= 0) {
+            boolean beforeOk = idx == 0 || !isIdentifierChar(text.charAt(idx - 1));
+            int endIdx = idx + keyword.length();
+            boolean afterOk = endIdx == text.length() || !isIdentifierChar(text.charAt(endIdx));
+            if (beforeOk && afterOk) return true;
+            idx = text.indexOf(keyword, idx + 1);
         }
         return false;
     }
