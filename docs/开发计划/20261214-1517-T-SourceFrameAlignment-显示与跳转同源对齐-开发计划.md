@@ -299,3 +299,28 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 ## 九、索引
 
 见 `docs/索引/开发计划.md` 首行。
+
+---
+
+## 十、文案订正（2026-12-14 16:50，用户拍板）
+
+§三 (3) 测到的「措辞不准」按推荐改掉：**两条标记都不再断言「框架帧」**，只陈述能证成的那一半。
+
+| 常量 | 旧 | 新 |
+|---|---|---|
+| `SOURCE_PREFIX_FALLBACK_MARK` | `⚠框架帧（已按前缀过滤）` | `⚠已按前缀过滤` |
+| `SOURCE_FRAME_JAR_ONLY_MARK` | `⚠框架帧（JAR，无源码）` | `⚠无源码，不可跳转`（二改，见下） |
+
+**为什么去掉「框架帧」**：回退帧不一定是框架帧。用户把前缀登记得宽一点（如 `com.corp.` 同时覆盖框架包与业务包）时，`StackLocator.locatePrefilteredFallback` 的 `isSelectableBusinessFrame` 会选中**业务帧**作主位置（实测形态 c2-iii：primary = `OrderServiceImpl`），旧文案等于把业务帧说成框架帧——用户会去改前缀表，却改不掉任何东西。类名本身就写着它是框架还是业务，不需要我们再断言一次。
+
+**保留「已按前缀过滤」的理由**：两种形态都成立（`sourceFrameJarOnly` 只在 `sourceFrameFallback == true` 时才置位，见 `SourceFrameAlignment.kt:86-87`），且这是用户唯一可自查的线索（看到它就知该去改前缀表）。
+
+**同步面**：`LogEntryRendering.kt` 两个常量 + KDoc；`AgentEvent.kt:41`、`AgentEventAdapter.kt:61`、`LogSqlModels.kt:147/158/164` 三处注释；`SourceFrameFallbackMarkTest` KDoc；CHANGELOG 两条（F3 与 (c2) 收尾）。本册 §三/§四/§六 表格里的旧措辞是**当时实测的显示串**，作历史读数保留不动。
+
+### 十·补：不可跳转标记二改（同日，跑测试发现）
+
+第一版把它写成 `⚠已按前缀过滤（JAR，无源码）`，跑用例 `形态c2_框架在JAR_置不可跳转标记并改标显示` 立刻红在 `SourceFrameAlignmentTest.kt:264`「同一句话不能既表示『点一下能到』」——因为该串**包含**了可跳转那条 `⚠已按前缀过滤`，两种状态一眼扫过去分不开。
+
+改为 **`⚠无源码，不可跳转`**：只陈述本形态独有且可证成的事实（无源码 ⇒ 跳不过去），不再重复「已按前缀过滤」（该事实由 `sourceFrameJarOnly` 只在 `sourceFrameFallback == true` 时置位保证，无需在文案里复述）。
+
+顺带记一条编译坑：`const val` 会被内联进调用方，改文案后若增量编译没失效，测试类里仍是旧串（表现为「渲染对了但断言不成立」）。处置同 LESSONS L180：删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` + `build/test-results/test` 后重跑。

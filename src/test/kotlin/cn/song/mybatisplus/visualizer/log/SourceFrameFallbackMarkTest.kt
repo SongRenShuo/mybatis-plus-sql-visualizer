@@ -19,7 +19,7 @@ import org.junit.Test
  * <ol>
  *   <li>协议：agent 事件 `ff` 键 → [AgentEvent.frameFallback]（缺失/畸形按 false，旧 agent 兼容）；</li>
  *   <li>入库：事件 → [LogSqlEntry.sourceFrameFallback]（[AgentEventAdapter.toEntry] 透传）；</li>
- *   <li>渲染：来源段后缀 `⚠框架帧（已按前缀过滤）`（列表页与历史页共用 formatSourceFragment）；</li>
+ *   <li>渲染：来源段后缀 `⚠已按前缀过滤`（列表页与历史页共用 formatSourceFragment）；</li>
  *   <li>历史回环：pd 载荷 `fb` 键落盘/读回（旧文件无此键 → false，不迁移）。</li>
  * </ol>
  */

@@ -17,9 +17,9 @@
 
 ### Fixed
 
-- **框架帧无源码时明说跳不过去（T-SourceFrameAlignment，FR-0053）**：登记前缀后仍只剩 JAR 框架帧的条目，来源段改标「⚠框架帧（JAR，无源码）」，点击不再拿被剔掉的帧当候选。
+- **框架帧无源码时明说跳不过去（T-SourceFrameAlignment，FR-0053）**：登记前缀后仍只剩 JAR 帧的条目，来源段改标「⚠无源码，不可跳转」，点击不再拿被剔掉的帧当候选。
 - **日志来源与点击跳转同源（T-SourceFrameAlignment F1，FR-0053）**：主位置是框架帧而工程里没有它的源码时，入库即改写成候选栈里首个可解析的业务帧，显示与跳转不再各说一套。
-- **帧前缀剔空不再静默丢来源（T-FramePrefixDisplay F3，FR-0053，`f16bb367f`）**：框架自己发起的 SQL 在登记前缀后不再整段没有来源，改为显示被过滤的框架帧并标「⚠框架帧（已按前缀过滤）」。
+- **帧前缀剔空不再静默丢来源（T-FramePrefixDisplay F3，FR-0053，`f16bb367f`）**：框架自己发起的 SQL 在登记前缀后不再整段没有来源，改为显示被过滤的帧并标「⚠已按前缀过滤」。
 - **帧前缀设置项的标签不再被省略号截断（T-FramePrefixDisplay F2，`271ac3d1d`）**：标签列宽按文本实测留余量、前缀框改包滚动容器，20 行前缀也能看全并滚到底。
 - **裸 `QueryWrapper` 的实体改从消费方法形参回推（T-RawWrapperEntity P1，FR-0055）**：泛型只写在消费侧的写法能出真 SQL，meta 行标「实体来源: 方法形参」；推不出仍给可见归因。
 - **「声明裸、构造带泛型」的 Wrapper 预览出真 SQL（T-RawWrapperEntity P0，FR-0055，`b89220baa`）**：`QueryWrapper qw = new QueryWrapper<User>()` 现在读出构造泛型，与声明带泛型同产物。

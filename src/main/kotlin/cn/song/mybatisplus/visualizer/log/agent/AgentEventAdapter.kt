@@ -58,7 +58,7 @@ object AgentEventAdapter {
             durationKind = DurationKind.EXECUTION,
             sourceFile = event.sourceFile,
             sourceLine = event.sourceLine,
-            // F3：前缀剔空回退标记透传（来源段据此加 ⚠框架帧（已按前缀过滤），不留空也不假装是业务帧）
+            // F3：前缀剔空回退标记透传（来源段据此加 ⚠已按前缀过滤，不留空也不假装没被过滤过）
             sourceFrameFallback = event.frameFallback,
             // T-AgentSourceJump：候选帧透传（IDE 侧跳转在主位置解析失败时按序回退）
             sourceCandidates = event.sourceCandidates,
