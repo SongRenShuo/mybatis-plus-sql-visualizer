@@ -2586,3 +2586,27 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **反例**：① 见 144 红就去翻三条车道的 diff 找「语义冲突」；② 以为 `--rerun-tasks` 能清增量缓存；③ 清完缓存直接读 `build/test-results` 下残留 XML 当结论；④ 把 `NoClassDefFoundError` 当成测试代码写错。
 
 **Seen 1×（2026-12-14）**
+
+### L181 长任务编排口径：后台跑 + 完成通知唤醒，主控不 `sleep` 轮询；后台脚本必须自带三重硬边界（curl `--max-time`、循环上限、工具层 `timeout`）
+
+**背景**（2026-12-14，用户当场纠正两次）：派完三个子智能体后我用 `sleep 290` 一轮轮轮询，中间一度已经看到 `completed` 又空睡一轮；用户两次点明——「尽量少 sleep，sleep 长了拖慢整个任务」「不是改前台阻塞，而是后台跑 + 自动回调/通知，不要阻塞主控」。
+
+**口径（默认按此执行）**：
+1. 长任务（编译、测试、CI、批量核实）**一律后台**：`run_in_background: true`，然后**结束本轮**，等完成通知唤醒，不原地等。
+2. **不在会话里 `sleep` 轮询**。`sleep` 只允许出现在**后台脚本内部**（后台定时器不占主控），主控的 `sleep` 是纯浪费。
+3. 后台脚本自带**三重硬边界**，缺一就可能挂成僵尸：
+   - 网络：`curl -s --max-time 20 --connect-timeout 8`（curl **默认无超时**，半开连接会一直挂着——这才是真正的僵尸来源）；
+   - 循环：`for i in $(seq 1 N)` 明确上限，到点 `echo "TIMEOUT ..."` 退出；
+   - 工具层：Bash 的 `timeout` 参数（**上限 600000ms**，超了直接报参数错误）。
+4. `run_in_background` **不给 `timeout` 就没有默认超时**——唯一边界来自脚本本身，别指望工具兜底。
+5. 通知能力不对称：后台 **shell** 结束会推「background task finished」提醒；**子智能体（Task）目前不会**（Alma 0.4.2678 实测），只能 `alma subagent list` / `TaskOutput` 兜底，或干脆把 agent 的产物落盘再让 shell 去等。
+
+**证据（2026-12-14 实测）**：
+- 第一版 watcher：无 `--max-time`、60 轮 × 30s；8.5 分钟时按循环上限打印 `TIMEOUT waiting CI (8.5min cap)` 正常退出 —— 循环上限有效；
+- 第二版：`--max-time 20 --connect-timeout 8` + 17 轮 × 30s + 工具层 `timeout: 1200000` ⇒ **被工具拒绝**（`timeout` 最大 600000），改成 600000 后正常；
+- 前台阻塞版（`./gradlew testFast` 7m24s）：结果对，但**整轮 7 分钟主控不可用**，正是用户不想要的形态。
+
+**正例**：起后台 shell 后立刻结束本轮，靠完成通知续上；脚本内 `curl --max-time` + 循环上限 + 工具 `timeout` 三层兜底。
+**反例**：① 主控 `sleep 290` 轮询；② 已经看到 `completed` 还继续睡；③ 后台脚本里裸 `curl`（无超时）；④ 以为 `run_in_background` 会自动超时；⑤ 指望 Task 子智能体完成时自己弹通知。
+
+**Seen 1×（2026-12-14）**
