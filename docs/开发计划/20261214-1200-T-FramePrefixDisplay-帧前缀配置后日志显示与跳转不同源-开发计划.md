@@ -204,3 +204,9 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 **合流后主控复验**（我在集成分支上跑，不采信子代理读数）：IDE 侧 11 类 **110 例 0 失败 0 错误 0 跳过**（含 `SourceFrameFallbackMarkTest` 8、`FrameSkipPrefixesFieldVisibilityTest` 6、`GuardSelfTestCoverageMetaGuardTest` 8）；agent 子项目 **60 类 343 例 0 失败 1 跳过**。CHANGELOG 长度检查：98 条 0 超限。
 
 **机械坑（新）**：`sub-projects/sql-visualizer-agent` 的 `test` 任务配了 `setFailOnNoMatchingTests(false)` —— 用包通配（`...agent.util.*`）过滤时若匹配不到会**静默 BUILD SUCCESSFUL 且零 XML**，看起来全绿。必须按**具体类名**过滤并核对 `build/test-results/test/TEST-*.xml` 是否真的生成；或用 `--rerun-tasks` 跑全量。
+
+## 十一、F1 移交（2026-12-14 15:17）
+
+F1 独立核实结论（探针 `.local/research/f1-20261214/`，6 例全绿）：**风险真实存在**，且**本册 F3 只修一半**——`locatePrefilteredFallback` 在剔除帧里找不到业务帧时 `primaryAt = 0`，允许回退到 JAR 帧 ⇒ (c2)「前缀覆盖 + 框架在 JAR」仍分叉，只是把静默换成了显式矛盾。
+
+因 F3/F2 已收口，F1 及其收尾**移交新册** [T-SourceFrameAlignment](20261214-1517-T-SourceFrameAlignment-显示与跳转同源对齐-开发计划.md) 实施（含实测成本读数与四处改动面）。本册 §九 的 F1 阻塞点分析保留作历史记录，实施以新册为准。
