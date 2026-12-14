@@ -154,11 +154,25 @@ internal object IbatisCallSiteTargets {
         return refs
     }
 
-    /** 预算耗尽日志去重集（键＝类限定名#方法名，不持有 PSI）。 */
-    private val budgetLoggedKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /**
+     * 预算耗尽日志去重集（键＝类限定名#方法名，不持有 PSI）。
+     *
+     * T-PerfSweep36 券01 家族收口：应用级「项目关闭不清理」正缓存——补 [MAX_ENTRIES] 帽 +
+     * 超帽整包清空（样板 = `HqlForwardedParamIndex.cache`）；internal 供帽语义定向单测
+     * 预置读数（生产只增查）。
+     */
+    internal val budgetLoggedKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * T-PerfSweep36 券01 家族收口：[budgetLoggedKeys] 条目数上界（超过即整包清空；
+     * 「类#方法」数级的量，正常工程远达不到，取值与 WrapperCache.DEFAULT_MAX_ENTRIES 对齐）。
+     */
+    internal const val MAX_ENTRIES = 512
 
     private fun logBudgetOnce(method: PsiMethod, visited: Int) {
         val key = "${method.containingClass?.qualifiedName ?: "?"}#${method.name}"
+        // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+        if (budgetLoggedKeys.size >= MAX_ENTRIES) budgetLoggedKeys.clear()
         if (!budgetLoggedKeys.add(key)) return
         LOG.debug(
             "[gutter] call-site body budget exhausted: $key visited=$visited " +

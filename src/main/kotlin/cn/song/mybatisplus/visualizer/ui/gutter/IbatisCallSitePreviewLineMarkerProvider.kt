@@ -78,6 +78,10 @@ import java.util.concurrent.ConcurrentHashMap
  * | **趟内 memo ×2** | `HashMap<PsiMethod, List<StmtRef>>` + `HashMap<String, Lookup>`（[collectSlowLineMarkers] 局部变量） | 趟结束丢弃 | N 个调用点指向同一 callee / 同一条语句 ⇒ 每趟只 resolve、扫描、查询各 1 次 |
  * | **L3 语句级正缓存** | [resolvedCallSiteKeys]（应用级，键带 `locationHash`） | **只在 `Absent` 时收回** | 索引重建/瞬时取不到 PSI 时不摘已确认图标 |
  *
+ * T-PerfSweep36 券01 家族收口：本 provider 的应用级正缓存（[resolvedCallSiteKeys] / [projectGateCache] /
+ * 密度门去重集 [densityLoggedKeys]）统一补 512 帽整包清 + G0 门同工程旧键清除
+ * （「项目关闭不清理」为既定取舍，上界=语句数级，见各容器 KDoc）。
+ *
  * **跨趟 `CachedValue` 已拆**（T-CallSitePerf 收口后）：仓库守卫
  * [cn.song.mybatisplus.visualizer.convention.CacheInvalidationStampGuardTest] 禁止缓存载体挂
  * `PsiModificationTracker`（L64：本插件自己写 PSI ⇒ 每次用户操作都判旧），换成「结构版本 + TTL」
@@ -357,6 +361,8 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
             when (lookupOf(project, statement, key, lookupMemo)) {
                 // ① 确定存在：入正缓存并保留
                 is IbatisXmlStatementTargets.Lookup.Found -> {
+                    // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+                    if (resolvedCallSiteKeys.size >= MAX_ENTRIES) resolvedCallSiteKeys.clear()
                     resolvedCallSiteKeys.add(key)
                     surviving.add(snapshot)
                 }
@@ -517,13 +523,35 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
          *
          * 语义边界与定义处 [IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys] 完全一致：
          * 只扛「暂时查不了不摘图标」，**不扛**「目标已经没了」——`Absent` 一律收回。
+         *
+         * T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+         * [MAX_ENTRIES] 帽，超帽**整包清空**（样板 = `HqlForwardedParamIndex.cache`：条目极轻，
+         * 清空比重排便宜）。清空后最长代价＝下一趟对已确认语句重查一次索引，无正确性影响。
          */
         internal val resolvedCallSiteKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val LOG = Logger.getInstance(IbatisCallSitePreviewLineMarkerProvider::class.java)
 
-        /** G0 每工程一次缓存：`locationHash|rootModCount` → 工程内是否有 sqlMap 语句映射文件。 */
+        /**
+         * T-PerfSweep36 券01 家族收口：应用级正缓存条目数上界（超过即整包清空，不设 LRU——
+         * 条目极轻，清空比重排便宜，样板 = `HqlForwardedParamIndex.cache`）。本文件的
+         * [resolvedCallSiteKeys] / [densityLoggedKeys] / [projectGateCache] 三容器同帽；
+         * 语句/调用点数级的量，正常工程远达不到。取值与 `WrapperCache.DEFAULT_MAX_ENTRIES` 对齐。
+         */
+        internal const val MAX_ENTRIES = 512
+
+        /**
+         * G0 每工程一次缓存：`locationHash|rootModCount` → 工程内是否有 sqlMap 语句映射文件。
+         *
+         * T-PerfSweep36 券01 家族收口：结构变更（模块/依赖/库根增删）会换 rootModCount 产生新键，
+         * 旧键原样残留。写入统一走 [gateCachePut]——同 locationHash 的新键落表时清掉该工程全部
+         * 旧键，残留从「每次结构 churn 累积一条」降为「每工程 ≤1 条」；总量另有 [MAX_ENTRIES] 帽。
+         */
         private val projectGateCache: MutableMap<String, Boolean> = ConcurrentHashMap()
+
+        /** 测试缝（T-PerfSweep36 券01）：G0 门缓存只读快照——生产不调用。 */
+        internal val projectGateCacheForTest: Map<String, Boolean>
+            get() = projectGateCache.toMap()
 
         /** 生产默认 dumb 判定（形态承 [IbatisJavaToXmlLineMarkerProvider.isDumbProvider]）。 */
         private val DEFAULT_IS_DUMB: (Project) -> Boolean = { project ->
@@ -573,11 +601,16 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
          *
          * 不做去重就会在超限大文件里**每趟刷一条**——daemon 每趟都会重新判定，日志会被刷屏，
          * 与 `IbatisJavaToXmlLineMarkerProvider.optimisticLoggedKeys` 同一纪律。
+         *
+         * T-PerfSweep36 券01 家族收口：补 [MAX_ENTRIES] 帽 + 超帽整包清空（样板 =
+         * `HqlForwardedParamIndex.cache`）；internal 供帽语义定向单测预置读数（生产只增查）。
          */
-        private val densityLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        internal val densityLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** 密度门触发：一次 debug 日志（见 [densityLoggedKeys] 的去重口径）。 */
         private fun logDensityOnce(project: Project, candidates: Int, max: Int) {
+            // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (densityLoggedKeys.size >= MAX_ENTRIES) densityLoggedKeys.clear()
             if (!densityLoggedKeys.add("${project.locationHash}|$candidates|$max")) return
             LOG.debug("[gutter] call-site skipped: candidates=$candidates > max=$max (density gate)")
         }
@@ -615,7 +648,9 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
          * 模块/依赖/库根或文件增删才重算，其余时间零索引查询（计划 §5.4 P1）。
          */
         private fun hasSqlMapStatements(project: Project): Boolean {
-            val key = "${project.locationHash}|${ProjectRootModificationTracker.getInstance(project).modificationCount}"
+            val locationHash = project.locationHash
+            val rootModCount = ProjectRootModificationTracker.getInstance(project).modificationCount
+            val key = "$locationHash|$rootModCount"
             projectGateCache[key]?.let { return it }
             val has = try {
                 SqlMapNamespaceIndex.getAllSqlMapFiles(project).isNotEmpty()
@@ -625,8 +660,25 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
                 // 索引未就绪（dumb 竞态）：判否且**不缓存**——慢趟在 dumb 窗本就不产出（N8）
                 return false
             }
-            projectGateCache[key] = has
+            // T-PerfSweep36 券01：写入统一走 gateCachePut（同工程旧键清除，见其 KDoc）
+            gateCachePut(locationHash, rootModCount, has)
             return has
+        }
+
+        /**
+         * T-PerfSweep36 券01：G0 门缓存的**统一写入路径**（[hasSqlMapStatements] 生产写入与
+         * 帽语义定向单测共用同一条边）。
+         *
+         * 同 locationHash 的新 rootModCount 键落表时，先清掉该工程的全部旧键——rootModCount
+         * 单调递增，旧键永不再命中，留着只是结构 churn 的死重。残留从「每次结构变更累积一条」
+         * 降为「每工程 ≤1 条」；跨工程（不同 locationHash）互不干扰。
+         */
+        internal fun gateCachePut(locationHash: String, rootModCount: Long, has: Boolean) {
+            // T-PerfSweep36 券01：总量兜底帽（T2 同工程旧键清除之下，跨工程极度膨胀才触顶）——
+            // 超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (projectGateCache.size >= MAX_ENTRIES) projectGateCache.clear()
+            projectGateCache.keys.removeIf { it.startsWith("$locationHash|") && it != "$locationHash|$rootModCount" }
+            projectGateCache["$locationHash|$rootModCount"] = has
         }
     }
 }

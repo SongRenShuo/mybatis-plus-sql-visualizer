@@ -46,8 +46,20 @@ class MapperXmlToJavaLineMarkerProvider : LineMarkerProvider {
         /**
          * T-MapperNavNamespaceJump：根标签 → 接口类的会话级正缓存（键见 [classCacheKey]）。
          * 语义与 [resolvedStatementKeys] 同口径：只在「确认真没有」时缺席，不在「还没查到」时缺席。
+         *
+         * T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+         * [MAX_ENTRIES] 帽，超帽**整包清空**（样板 = `HqlForwardedParamIndex.cache`：条目极轻，
+         * 清空比重排便宜）。清空后最长代价＝下一趟对已确认语句重查一次索引，无正确性影响。
          */
         internal val resolvedClassKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
+         * T-PerfSweep36 券01 家族收口：本文件两个应用级正缓存（[resolvedClassKeys] 与
+         * [MapperJavaToXmlLineMarkerProvider.resolvedMapperClassKeys]）共用条目数上界
+         * （超过即整包清空；namespace 数级的量，正常工程远达不到，取值与
+         * WrapperCache.DEFAULT_MAX_ENTRIES 对齐）。
+         */
+        internal const val MAX_ENTRIES = 512
 
         /**
          * T-PerfSweep32 券02：缓存键带 `project.locationHash` 前缀——[resolvedStatementKeys] 是
@@ -177,6 +189,8 @@ class MapperXmlToJavaLineMarkerProvider : LineMarkerProvider {
             return if (resolvedClassKeys.contains(key)) buildRootMapperMarker(element) else null
         }
         return if (cls != null) {
+            // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (resolvedClassKeys.size >= MAX_ENTRIES) resolvedClassKeys.clear()
             resolvedClassKeys.add(key)
             buildRootMapperMarker(element)
         } else {
@@ -289,6 +303,10 @@ class MapperJavaToXmlLineMarkerProvider : LineMarkerProvider {
          * T-MapperClassJump：接口类名 → XML 文件的会话级正缓存。
          * 语义与语句侧同不变式：dumb 乐观产出、确定存在入缓存、暂时查不到且缓存命中仍产出、
          * 确定不存在收回缓存并摘图标（不出点开必空的死图标）。
+         *
+         * T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+         * [MapperXmlToJavaLineMarkerProvider.MAX_ENTRIES] 帽，超帽**整包清空**（样板 =
+         * `HqlForwardedParamIndex.cache`）。清空后最长代价＝下一趟重查一次索引，无正确性影响。
          */
         internal val resolvedMapperClassKeys: MutableSet<String> =
             java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -312,6 +330,10 @@ class MapperJavaToXmlLineMarkerProvider : LineMarkerProvider {
         if (MapperXmlToJavaLineMarkerProvider.isDumbProvider(project)) return buildClassMarker(element)
         val xml = MybatisXmlTargets.findMapperFileByNamespace(project, namespace)
         return if (xml != null) {
+            // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (resolvedMapperClassKeys.size >= MapperXmlToJavaLineMarkerProvider.MAX_ENTRIES) {
+                resolvedMapperClassKeys.clear()
+            }
             resolvedMapperClassKeys.add(key)
             buildClassMarker(element)
         } else if (resolvedMapperClassKeys.contains(key)) {

@@ -1988,6 +1988,17 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "④去掉粘贴闸门（1 项也改写）→ 面板级「单值不改写」恰 1 例红（`'abc'` 那条；`O'Reilly` 两种口径同结果）。",
 
             ),
+            GuardEntry(
+                "ui/gutter/PositiveCacheCapGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep36 券01 定向单测（2026-12-14）：应用级 locationHash 正缓存家族（IbatisCallSitePreview " +
+                    "的 resolvedCallSiteKeys / densityLoggedKeys / projectGateCache、IbatisCallSiteTargets.budgetLoggedKeys、" +
+                    "MapperNav 两侧 resolvedClassKeys / resolvedMapperClassKeys）的帽语义——超帽整包清空 + " +
+                    "projectGateCache 同 locationHash 旧 rootModCount 键清除。断言全部内联在 @Test（平台夹具直驱生产写入边），" +
+                    "无 Boolean 形态谓词、无「返回违规点/站点集合」的具名判定内核，故 decisionFns 留空；" +
+                    "灵敏度=删掉任一写入边的超帽清空行 → resolvedCallSiteKeys 经生产写入边用例恰红；" +
+                    "删掉 gateCachePut 的同工程旧键清除 → 旧键残留断言恰红。",
+            ),
         )
     }
 }
