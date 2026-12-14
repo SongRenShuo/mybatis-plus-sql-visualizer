@@ -115,14 +115,20 @@ public class AnnotationSqlCompletionContributor extends CompletionContributor im
                 }
                 // <script>/XML 标签等长剥离（偏移量 1:1，offset 无需换算）
                 String text = SqlTextAnalysis.stripXmlTags(raw);
+                // 大小写口径与 XML 侧同源（T-SqlCompletionCaseInsensitive）：SQL 候选词表
+                // 全大写而平台匹配器区分大小写 → 整条 SQL 文本分支切不区分大小写结果集，
+                // 过滤权唯一收归平台那一道筛（见 SqlCompletionResultSets 的平台源码出处）。
+                // 过滤按任一 lookup string（附加串 `别名.列名` 命中已敲的 `o.user_i`，插入用
+                // 主串裸列名——防别名重复）：平台的 prefixMatcher.prefixMatches(LookupElement)
+                // 本就是「任一 lookup string 命中即放行」，语义不变。
+                CompletionResultSet sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result);
+                // 前缀以平台算好的为准：注解字符串的 `offset` 只能按源码位置近似（含引号与转义），
+                // 在其上重新正则匹配会得空串，进而触发「无前缀时过滤已出现关键字」，把 SELECT 剔掉。
                 try {
-                    List<LookupElementBuilder> items = SourceSqlCompleter.sqlCompletions(text, caretInRaw, sourceContext);
+                    List<LookupElementBuilder> items = SourceSqlCompleter.sqlCompletions(
+                            text, caretInRaw, sourceContext, List.of(), List.of(), prefix.getPrefix());
                     for (LookupElementBuilder item : items) {
-                        // T-XmlCmpl3 二段：过滤按**任一 lookup string**（附加串 `别名.列名`
-                        // 命中已敲的 `o.user_i`，插入用主串裸列名——防别名重复）
-                        if (item.getAllLookupStrings().stream().anyMatch(prefix::prefixMatches)) {
-                            result.addElement(item);
-                        }
+                        sqlResult.addElement(item);
                     }
                 } catch (Throwable e) {
                     // 静默降级

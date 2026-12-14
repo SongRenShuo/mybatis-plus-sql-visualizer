@@ -515,7 +515,7 @@ public final class XmlCompletionSymbols {
      * 对方的缓存值（本轮补测发现的结构性缺陷，已改）。挂 project 后随 project 一起回收，无泄漏。
      * （现仅服务于 Registry 回退通道 {@link #legacyConfigPropertyKeys}。）
      */
-    private static final Key<Long> PROPS_CACHE_STAMP = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_STAMP");
+    private static final Key<Long> PROPS_CACHE_SIGNATURE = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_SIGNATURE");
 
     private static final Key<List<String>> PROPS_CACHE_VALUE = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_VALUE");
 
@@ -534,7 +534,7 @@ public final class XmlCompletionSymbols {
      * 属性是设置项、不是变量，不入集。</p>
      *
      * <p>回退：Registry {@code sqlvis.completion.nameIndexCache=false} → {@link #legacyConfigPropertyKeys}
-     * （原现扫实现，其失效戳是 {@code PsiModificationTracker.modificationCount}——击键即失效，等于没有）。
+     * （失效基准见该方法 KDoc：逐文件内容指纹，不是击键即失效的 PSI 版本）。
      * 单文件纯函数 {@link #propertyKeysOf} 保留供测试直测。</p>
      */
     public static List<String> configPropertyKeys(Project project) {
@@ -552,29 +552,42 @@ public final class XmlCompletionSymbols {
 
     /**
      * 现扫实现（T-IndexScanSweep2 P1 前的原实现，<b>Registry 回退通道专用</b>，下一版删除）：
-     * {@code FileTypeIndex(XML)} 全项目逐个建 PSI，按 {@code PsiModificationTracker.modificationCount} 失效。
+     * {@code FileTypeIndex(XML)} 取全项目 XML 清单，<b>按逐文件指纹</b>命中缓存，未命中才逐个建 PSI 解析。
+     *
+     * <p>失效基准＝文件级内容指纹（L64，2026-11-30 订正）：{@code VirtualFile.path} 哈希 ⊕
+     * {@code VirtualFile.modificationStamp}（照 {@link XmlSymbolNameIndexCache} 的同款口径）。原先挂
+     * {@code PsiModificationTracker.modificationCount}（<b>病根</b>）：击键即递增 ⇒ 缓存等于没有，每次补全都
+     * 重建最多 500 个 XML 的 PSI，正是本服务存在的理由。改后最坏情况也只付一次索引查询 + 逐文件
+     * 代戳读，且「改 {@code <property name>}」在落盘后立刻生效（详情见 {@link XmlSymbolNameIndexCache} KDoc 的边界）。</p>
      */
     private static List<String> legacyConfigPropertyKeys(Project project) {
         try {
             if (DumbService.isDumb(project)) return List.of();
-            long stamp = PsiModificationTracker.getInstance(project).getModificationCount();
-            Long cachedStamp = project.getUserData(PROPS_CACHE_STAMP);
-            if (cachedStamp != null && cachedStamp == stamp) {
+            List<com.intellij.openapi.vfs.VirtualFile> files = new java.util.ArrayList<>();
+            int scanned = 0;
+            for (com.intellij.openapi.vfs.VirtualFile vf :
+                    FileTypeIndex.getFiles(XmlFileType.INSTANCE, GlobalSearchScope.projectScope(project))) {
+                if (++scanned > CROSS_FILE_CAP) break;
+                files.add(vf);
+            }
+            long signature = 17L;
+            for (com.intellij.openapi.vfs.VirtualFile file : files) {
+                signature = (signature * 1_000_003L + file.getPath().hashCode()) * 1_000_003L + file.getModificationStamp();
+            }
+            Long cachedSignature = project.getUserData(PROPS_CACHE_SIGNATURE);
+            if (cachedSignature != null && cachedSignature == signature) {
                 List<String> cached = project.getUserData(PROPS_CACHE_VALUE);
                 return cached != null ? cached : List.of();
             }
             PsiManager psiManager = PsiManager.getInstance(project);
             LinkedHashSet<String> value = new LinkedHashSet<>();
-            int scanned = 0;
-            for (com.intellij.openapi.vfs.VirtualFile vf :
-                    FileTypeIndex.getFiles(XmlFileType.INSTANCE, GlobalSearchScope.projectScope(project))) {
-                if (++scanned > CROSS_FILE_CAP) break;
+            for (com.intellij.openapi.vfs.VirtualFile vf : files) {
                 PsiFile pf = psiManager.findFile(vf);
                 if (!(pf instanceof XmlFile)) continue;
                 value.addAll(propertyKeysOf((XmlFile) pf));
             }
             List<String> frozen = value.stream().limit(CAP).toList();
-            project.putUserData(PROPS_CACHE_STAMP, stamp);
+            project.putUserData(PROPS_CACHE_SIGNATURE, signature);
             project.putUserData(PROPS_CACHE_VALUE, frozen);
             return frozen;
         } catch (Throwable t) {
