@@ -179,6 +179,21 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         private boolean ibatisXmlEnabled = true;
 
         /**
+         * T-CallSitePreview（默认**关**）：调用处上一层预览 SQL 图标开关。
+         *
+         * <p>开启后，调用方里的 {@code entity.qryXxx(...)} 这类**调用行**也会出 SQL 预览图标：插件解析
+         * 被调方法的方法体，找到其中按语句 id 的 DAO 调用再预览（反查方向与
+         * {@code IbatisJavaCallSites} 相反，靠 PSI resolve 而非词索引；开关关闭时该 provider 零产出，
+         * 不留任何扫描开销）。</p>
+         *
+         * <p>默认关闭的两个理由：① 反查会**多一次方法解析**（每个候选调用行都要 resolve 被调方法）；
+         * ② 一个方法里含多条语句时图标含义不唯一（点击会让用户选）。</p>
+         *
+         * <p>消费点见 {@code IbatisCallSitePreviewLineMarkerProvider}（T1，同批合流）。</p>
+         */
+        private boolean callSiteSqlPreviewEnabled = false;
+
+        /**
          * T-PagesHql（默认 {@link #PAGES_SOURCE_AUTO}）：maintainPage {@code <datasource>} 的源语言判定档。
          *
          * <ul>
@@ -636,6 +651,14 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         private boolean firstCaptureGuideShown = false;
 
         /**
+         * D317（r48）：首次捕获成功轻提示已展示（每安装一次性持久化记忆，与
+         * {@code firstCaptureGuideShown} 同族）。只服务新装「第一公里」——展示过即置 true，此后全程静默。
+         * 老用户不弹：本会话用户已手动开过捕捉（{@code SqlLogManager.userArmed=true}）即跳过
+         * （判定见 FirstCaptureSuccessTip.shouldTip；领取与置位同临界区，并发首捕只弹一条）。
+         */
+        private boolean firstCaptureSuccessTipShown = false;
+
+        /**
          * T-ExplainConsoleFirst W6（2026-10-24 用户实测「为什么我点击执行计划还是弹窗了」）：
          * 「启用结构化并重试」推荐通知<b>只提示一次</b>。
          *
@@ -698,6 +721,10 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         /** iBatis 2.x {@code <sqlMap>} 语句预览开关（T-Ibatis2Support 券 A，默认开）。 */
         public boolean getIbatisXmlEnabled() { return ibatisXmlEnabled; }
         public void setIbatisXmlEnabled(boolean ibatisXmlEnabled) { this.ibatisXmlEnabled = ibatisXmlEnabled; }
+
+        /** T-CallSitePreview T5：调用处上一层预览 SQL 图标开关（默认关）。 */
+        public boolean getCallSiteSqlPreviewEnabled() { return callSiteSqlPreviewEnabled; }
+        public void setCallSiteSqlPreviewEnabled(boolean callSiteSqlPreviewEnabled) { this.callSiteSqlPreviewEnabled = callSiteSqlPreviewEnabled; }
 
         /** 通用 XML 内嵌 SQL 检测开关（O-72 T-XmlInlineSql，默认开）。 */
         public boolean getXmlInlineSqlEnabled() { return xmlInlineSqlEnabled; }
@@ -1030,6 +1057,10 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         public boolean getFirstCaptureGuideShown() { return firstCaptureGuideShown; }
         public void setFirstCaptureGuideShown(boolean firstCaptureGuideShown) { this.firstCaptureGuideShown = firstCaptureGuideShown; }
 
+        /** D317（r48）：首次捕获成功轻提示已展示（每安装一次性）。 */
+        public boolean getFirstCaptureSuccessTipShown() { return firstCaptureSuccessTipShown; }
+        public void setFirstCaptureSuccessTipShown(boolean firstCaptureSuccessTipShown) { this.firstCaptureSuccessTipShown = firstCaptureSuccessTipShown; }
+
         public boolean getExplainStructuredOfferedShown() { return explainStructuredOfferedShown; }
         public void setExplainStructuredOfferedShown(boolean explainStructuredOfferedShown) { this.explainStructuredOfferedShown = explainStructuredOfferedShown; }
 
@@ -1157,6 +1188,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
             c.dialectTipShown = dialectTipShown;
             c.firstCaptureGuideEnabled = firstCaptureGuideEnabled;
             c.firstCaptureGuideShown = firstCaptureGuideShown;
+            c.firstCaptureSuccessTipShown = firstCaptureSuccessTipShown;
             c.explainStructuredOfferedShown = explainStructuredOfferedShown;
             c.sourceFrameSkipPrefixes = sourceFrameSkipPrefixes;
             c.sourceFrameBizJarPrefixes = sourceFrameBizJarPrefixes;
@@ -1177,6 +1209,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
                     && consolePrepMode.equals(that.consolePrepMode)
                     && xmlInlineSqlEnabled == that.xmlInlineSqlEnabled
                     && ibatisXmlEnabled == that.ibatisXmlEnabled
+                    && callSiteSqlPreviewEnabled == that.callSiteSqlPreviewEnabled
                     && sampleLimit == that.sampleLimit
                     && xmlSynHiEnabled == that.xmlSynHiEnabled
                     && gutterGroupMapperXml == that.gutterGroupMapperXml
@@ -1227,6 +1260,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
                     && dialectTipShown == that.dialectTipShown
                     && firstCaptureGuideEnabled == that.firstCaptureGuideEnabled
                     && firstCaptureGuideShown == that.firstCaptureGuideShown
+                    && firstCaptureSuccessTipShown == that.firstCaptureSuccessTipShown
                     && explainStructuredOfferedShown == that.explainStructuredOfferedShown
                     && enhancedCaptureEnabled == that.enhancedCaptureEnabled
                     && enhancedCaptureConfirmed == that.enhancedCaptureConfirmed

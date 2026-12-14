@@ -97,7 +97,16 @@ public final class ExplainPanelChannel {
                                   @Nullable ExplainOutputFormat format,
                                   boolean databaseAvailable,
                                   boolean hasBoundDataSource) {
-        return decide(enabled, format, databaseAvailable, hasBoundDataSource, false);
+        return decide(enabled, format, databaseAvailable, hasBoundDataSource, false, false);
+    }
+
+    /** Kotlin 默认参数等价重载：hasUnfilledParams 缺省 false、forceStructured 缺省 false。 */
+    public static Decision decide(boolean enabled,
+                                  @Nullable ExplainOutputFormat format,
+                                  boolean databaseAvailable,
+                                  boolean hasBoundDataSource,
+                                  boolean hasUnfilledParams) {
+        return decide(enabled, format, databaseAvailable, hasBoundDataSource, hasUnfilledParams, false);
     }
 
     /**
@@ -110,13 +119,21 @@ public final class ExplainPanelChannel {
      *
      * <p>{@code hasUnfilledParams} 默认 false 只为既有调用点零改编译——面板接线必须显式传
      * 占位探测结论（WiringGuard 钉住），漏传会让语法错场景重新滑进结构化探测。</p>
+     *
+     * @param forceStructured D273（2026-11-28）：用户本次显式点「查看计划树」——等价于
+     *     「仅本次把开关当开启」，<b>不写任何设置项</b>。只跳过第 ① 档（开关判定），②~⑤ 四档
+     *     照旧生效（TEXT/XML 仍不硬解析、无 Database 插件/无数据源/未回填 {@code ?} 仍如实回退）。
+     *     这样既不制造「点一次永久改配置」的单向门（历史事故见
+     *     {@code SqlPreviewPanelExecution.enableStructuredExplainAndRetry} 的 KDoc），也不让用户
+     *     在不可用环境里拿到空树。
      */
     public static Decision decide(boolean enabled,
                                   @Nullable ExplainOutputFormat format,
                                   boolean databaseAvailable,
                                   boolean hasBoundDataSource,
-                                  boolean hasUnfilledParams) {
-        if (!enabled) return Decision.DirectSilent.INSTANCE;
+                                  boolean hasUnfilledParams,
+                                  boolean forceStructured) {
+        if (!enabled && !forceStructured) return Decision.DirectSilent.INSTANCE;
         if (format == null || !STRUCTURED_FORMATS.contains(format)) return Decision.DirectSilent.INSTANCE;
         if (!databaseAvailable) return new Decision.DirectFallback(FallbackReason.NO_DATABASE_PLUGIN);
         if (!hasBoundDataSource) return new Decision.DirectFallback(FallbackReason.NO_DATA_SOURCE);
