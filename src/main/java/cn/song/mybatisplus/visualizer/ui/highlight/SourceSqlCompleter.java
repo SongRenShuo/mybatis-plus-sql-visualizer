@@ -40,7 +40,14 @@ public final class SourceSqlCompleter {
      * @param context 补全上下文（主表 + 联表候选 + 参数名；XmlSqlCompletionContextResolver 产物）
      */
     public static List<LookupElementBuilder> sqlCompletions(String text, int offset, SourceSqlContext context) {
-        return sqlCompletions(text, offset, context, List.of(), List.of());
+        return sqlCompletions(text, offset, context, List.of(), List.of(), null);
+    }
+
+    /** Kotlin 默认参数等价重载：{@code typedPrefixOverride} 缺省 null（XML 侧走原正则）。 */
+    public static List<LookupElementBuilder> sqlCompletions(
+            String text, int offset, SourceSqlContext context,
+            List<String> projectionProperties, List<String> quotedIdentifierCandidates) {
+        return sqlCompletions(text, offset, context, projectionProperties, quotedIdentifierCandidates, null);
     }
 
     /**
@@ -53,10 +60,16 @@ public final class SourceSqlCompleter {
      *                               由贡献器按 PSI 解析后传入；空=不产）。纯文本层不感知 PSI。
      * @param quotedIdentifierCandidates T-XmlGap W5-8：反引号内的额外候选（本文件 resultMap 的
      *                               column+property，由贡献器传入；空=不产）。
+     * @param typedPrefixOverride 平台已经算好的前缀（{@code result.prefixMatcher.prefix}）。<b>注解 SQL 侧必须传</b>：
+     *                               那里的 {@code offset} 是按源码位置近似的（字面量含引号、{@code \"} 转义让源码长度
+     *                               与字符串值长度不等），在 {@code before} 上重新正则匹配前缀会得到空串，于是
+     *                               「无前缀时过滤已出现关键字」那条误杀——2026-12-01 真机 {@code @Select} 里打 {@code se}
+     *                               只剩小写函数名、{@code SELECT} 消失。传 null 时仍走原正则（XML 侧不受影响）。
      */
     public static List<LookupElementBuilder> sqlCompletions(
             String text, int offset, SourceSqlContext context,
-            List<String> projectionProperties, List<String> quotedIdentifierCandidates) {
+            List<String> projectionProperties, List<String> quotedIdentifierCandidates,
+            @org.jetbrains.annotations.Nullable String typedPrefixOverride) {
         try {
             int safeOffset = Math.max(0, Math.min(offset, text.length()));
             String before = text.substring(0, safeOffset);
@@ -68,7 +81,7 @@ public final class SourceSqlCompleter {
 
             // 关键字：无前缀（光标前无进行中的词）时过滤已在文本中出现的关键字（避免重复建议）
             Matcher prefixM = PREFIX_AT_CARET.matcher(before);
-            String typedPrefix = prefixM.find() ? prefixM.group() : "";
+            String typedPrefix = typedPrefixOverride != null ? typedPrefixOverride : (prefixM.find() ? prefixM.group() : "");
             String upperText = text.toUpperCase();
             SqlLexer.KEYWORDS.stream()
                     .filter(keyword -> !typedPrefix.isEmpty() || !upperText.contains(keyword))
