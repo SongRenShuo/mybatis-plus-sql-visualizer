@@ -64,10 +64,40 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 - **H2 前缀没匹配**：用户登记的前缀与 `SqlPrintInterceptor` 实际包名不一致（大小写、末尾点、内部类 `$` 形态都可能踩）⇒ 文案/校验问题；
 - **H3 剔除只作用于候选、不作用于主帧**：需实测确认 `StackLocator` 的 primary 与 candidates 是否同一 pool。
 
-## 三、结论（分两条，写集不相交）
+## 二·五、沙盒实测读数（2026-12-14 12:20–12:55，已跑，非推断）
+
+**环境**：沙盒 `build/MPSV-FR53`（IU-2024.3.7.1）+ 本仓 `runIde`，demo ＝ `mybatis-plus-sql-visualizer-demo/selfdev-framework-demo`（Spring Boot 2.6.3 / JDK 1.8 / MySQL `selfdev_demo`）。应用**从沙盒 IDE 的 Run 配置启动**（premain 注入通道，非 attach）。
+
+**demo 缺的示例已补**（见 §二·五·0），H 组两个端点：
+
+| # | 端点 | 形态 |
+|---|---|---|
+| 35 | `GET /selfdev/health/framework-probe` | 框架自己的单线程池跑 `SELECT 1 FROM DUAL`，**栈上无业务帧** |
+| 36 | `GET /selfdev/health/framework-probe-sync` | 对照：同一 SQL 在请求线程上跑，栈上保留业务帧 |
+
+实现：`com/corp/engine/SqlPrintInterceptor.java`（框架内发起 SQL，执行点是**内部类** `SqlPrintInterceptor$StatementHandler#invoke`，与现场截图的类名形态逐字对齐），装配在 `EngineConfiguration` 里，README 增 H 组表 + 冒烟脚本加 2 条（37 项）。
+
+### 读数
+
+| 步骤 | 设置 | 读数 | 结论 |
+|---|---|---|---|
+| 1 | 登记 `com.corp.engine.` + `com.corp.meta.` | IDE 日志 `CONFIG 已生效（pid=30824, ACK#1）：disabled=false, desensitize=false, **skipPrefixes=2**, bizJarPrefixes=0` | **H1 排除**：前缀确实下发了 |
+| 2 | 同上，触发 36（请求线程） | `#7 [12:49:55] 11ms [MySQL] ×1 [SelfDevFrameworkController.java:380]` | 前缀生效：`com.corp.engine` 帧被剔，主位置上顶到业务调用行 |
+| 3 | 同上，触发 35（框架线程） | `#9 [12:49:55] 11ms [MySQL] ×1` —— **来源段整个消失**（无 `[文件:行]`） | **新发现 F3**：前缀把框架帧剔空后，没有业务帧可上顶 ⇒ `sourceFile=null` ⇒ 列表里这条 SQL **完全没有来源**，且**没有任何提示** |
+| 4 | 清空前缀（ACK#3 `skipPrefixes=0`），再触发 35 | `#10 [12:52:07] 1ms [MySQL] ×1 同结构 3 条 **[SqlPrintInterceptor.java:84]**` | **现场形态复现**：不登记前缀时，框架线程的 SQL 显示框架帧 —— 与用户截图 `[SqlPrintInterceptor.java:196]` 同形 |
+| 5 | 对照组 8 | `#8 [12:50:03] 7ms [SourceCaptureStyleServiceImpl.java:73]` | 业务链路正常 |
+
+**由此定案**：
+
+- **H2 成立方向**：用户的现场（显示框架帧）意味着他登记的前缀**没有覆盖** `SqlPrintInterceptor` 所在包；一旦覆盖，行为不是「仍显示框架帧」，而是**来源段消失**（读数 3）。
+- **F1 仍是真缺陷**，且触发条件收窄为：主位置是**工程内解析不到的**框架帧（框架在 JAR / 依赖里）⇒ 显示停在主位置、跳转按候选回退 ⇒ 「日志说框架、点击进业务」。demo 的 `com.corp.engine` 在源码树里，所以本机这一档只复现了「显示框架帧」，跳转同源、无法复现分叉；分叉机制由 `EntryJumpResolver.kt:42-57` 定死，E 组 JAR 态语料（29/30/31）已文档化同一现象。
+- **F3 新增（本次实测发现，比 F1 更值得先修）**：前缀生效 + 无业务帧 ⇒ **来源段静默消失**。用户会以为「这条 SQL 没抓到来源」，实际是被前缀剔空了。建议修法：前缀剔空时回退到**剔除前的原始主位置**并加可见标记（如 `[SqlPrintInterceptor.java:84] ⚠框架帧（已按前缀过滤）`），而不是留空。
+
+## 三、结论（三条，写集不相交）
 
 - **F1（真缺陷，截图定案）**：显示链与跳转链**帧选择不同源** —— 同一条 entry，显示永远停在捕获期主位置，跳转可以回退到候选。用户看到的就是「日志说框架、点击进业务」。
 - **F2（真缺陷，截图定案）**：「源码捕获帧过滤前缀」**标签被截断**（`源码捕获帧过滤前缀（一行一…`），用户看不到完整标签，也不知道单位是「一行一个」。子智能体另发现同一控件**没有滚动容器**（`PluginSettingsPanel.kt` 内 `JBScrollPane` 命中 0，可见区恒 5 行）——这是次要问题，需真机确认是否也构成「显示不全」。
+- **F3（真缺陷，沙盒实测新发现，见 §二·五 读数 3）**：前缀生效但栈上没有业务帧时（框架自己发起的 SQL），`sourceFile` 被剔成 null ⇒ 列表里这条 SQL **完全没有来源段**，零提示。用户会读成「没抓到来源」，实际是被自己的前缀剔空了。
 
 ## 四、方案
 
@@ -85,6 +115,14 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 ### F1 备选（保守档，零行为变更）
 显示链在有 `sourceCandidates` 且主位置不可解析时，来源段追加一个可点击标记「跳转将落到 <候选>」，或方法段后加 `⚠`。不改显示内容，只补可解释性 —— 成本低，但「两套数据源」还在。
 
+### F3 修法（建议排在最前，收益最大成本最低）
+前缀剔空时**不要留空**：在 `StackLocator` 里保留「剔除前的原始主位置」，作为 `sourceFile/sourceLine` 的兜底，并给条目加一个可见标记（如来源段后缀 `⚠框架帧（已按前缀过滤）`）。判据：
+
+- 前缀覆盖该包 + 栈上无业务帧 ⇒ 仍显示框架帧位置 + 标记（现状：来源段消失）；
+- 前缀覆盖 + 有业务帧 ⇒ 行为与现状一致（业务帧，无标记）。
+
+写集：`StackLocator.java`（agent 侧兜底）+ `LogEntryRendering.kt:336`（标记渲染）+ 事件协议若需新增字段则两侧同步（`AgentProtocol` 与 `AgentArgs` 的字段名一致性有既有守卫）。
+
 ### F2 修法
 1. 标签不截断：`PluginSettingsPanel.kt:472-495` 的 label 固定 206px 宽（`BorderLayout.WEST`），改两行标签或缩短文案（如「帧过滤前缀（一行一个）」），并同步中英 bundle（`settings.sourceFrameSkipPrefixes`）；
 2. 顺带确认输入框可达性：两框各包 `JBScrollPane`（`horizontal=NEVER`，`vertical=AS_NEEDED`）；
@@ -97,7 +135,8 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 | D1 | F1 走主修（入库期换帧）还是保守档（只加标记） | 主修。两套数据源迟早再出同类误报，且主修改动集中在一个入口 |
 | D2 | F2 是否并入本册同车道 | 并入（同属本反馈），但**单独提交**，便于回滚 |
 | D3 | 是否顺带补「桥通道的 `类名#方法名` 是 mapper id、不受前缀影响」的文案边界 | 补，一行 tip；截图已排除本条，但同类误判会再来 |
-| D4 | 严重度 | F1 **3 中**（纯展示误导，不丢数据；但用户会反复怀疑配置没生效）；F2 **3 中**（真实可用性缺陷，且会放大 F1 的误判） |
+| D5 | F3 是否单独立项（它不依赖 F1 的入库期改造，可独立发版） | 建议并入本册但**单独提交**，且排在 F1 之前 |
+| D4 | 严重度 | F1 **3 中**（纯展示误导，不丢数据；但用户会反复怀疑配置没生效）；F2 **3 中**（真实可用性缺陷，且会放大 F1 的误判）；F3 **3 中**（静默丢来源，用户无法自查） |
 
 ## 六、验收口径
 
