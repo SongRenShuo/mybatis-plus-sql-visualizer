@@ -64,6 +64,8 @@ object AgentEventAdapter {
             sourceCandidates = event.sourceCandidates,
             // T-SourceJumpFunnel：候选类名与栈快照透传（选帧弹层/NotFound 提示/详情面板往上追踪）
             candidateClasses = event.candidateClasses,
+            // T-SourceFrameAlignment：候选方法名透传（入库期换帧据此把 `类名#方法名` 一起换掉）
+            candidateMethods = event.candidateMethods,
             stackDigest = event.stackDigest,
             // T-StackBizFrame S3：线程名透传——调用栈弹层标题据此标注「这条 SQL 在哪个线程上执行」
             threadName = event.threadName,

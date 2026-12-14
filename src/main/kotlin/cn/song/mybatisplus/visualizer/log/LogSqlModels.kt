@@ -130,6 +130,14 @@ data class LogSqlEntry(
      * 变化不影响面板去重口径（T-CrudColor 同理定案）。
      */
     val candidateClasses: List<String> = emptyList(),
+    /**
+     * T-SourceFrameAlignment：候选帧方法名（与 [sourceCandidates]/[candidateClasses] 同栈序对齐；旧 agent
+     * 事件缺第 4 列 → 空）。**唯一消费方是入库期换帧**（[SourceFrameAlignment]）——换掉主位置后
+     * `mapperStatement` 要跟着换成业务帧的 `类名#方法名`，否则列表里出现「业务文件 + 框架方法」。
+     * 展示性字段，与 [candidateClasses] 同口径：不入 [dedupeKey]（去重走 SQL + 参数指纹）。
+     * 不落历史载荷——换帧在入库期一次定死，读回的条目已无换帧需求（见 [SqlLogParamCodec]）。
+     */
+    val candidateMethods: List<String> = emptyList(),
     /** T-SourceJumpFunnel：调用栈快照「类#方法:行 ← …」（仅 agent 通道；详情面板人工往上追踪用）。 */
     val stackDigest: String? = null,
     /**

@@ -1187,6 +1187,10 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
         "SourcePathResolver.resolveVirtualFile(",
         "EntryJumpResolver.resolve(",
         "EntryJumpResolver.resolveCandidates(",
+        // T-SourceFrameAlignment：候选帧「带身份」解析入口（入库期换帧用）。不登记的话新调用点
+        // （`log/SourceFrameAlignment.kt`，agent 读线程后台调用）会落在扫描面之外——族内新增入口
+        // 必须同步进本表，否则 T-PCP-03 的读权限约定对该入口静默失效。
+        "EntryJumpResolver.resolveCandidateFrame(",
     )
 
     /**

@@ -25,6 +25,14 @@ data class AgentEvent(
     val sourceCandidates: List<Pair<String, Int>> = emptyList(),
     /** T-SourceJumpFunnel：候选帧类名（与 sourceCandidates 栈序对齐，可能少于候选数——旧 agent 无类名列）。 */
     val candidateClasses: List<String> = emptyList(),
+    /**
+     * T-SourceFrameAlignment：候选帧方法名（协议 `cands` 第 4 列；与 [candidateClasses] 同口径栈序对齐，
+     * 旧 agent 缺列时为空）。
+     *
+     * <p>消费方只有一个：入库期换帧（`log/SourceFrameAlignment`）换掉主位置后，`类名#方法名` 必须跟着换，
+     * 否则列表里会出现「业务文件 + 框架方法」的第三种误导。**展示性字段**，不入去重指纹。
+     */
+    val candidateMethods: List<String> = emptyList(),
     /** 方法聚焦键 {SimpleClass}#{method}。 */
     val methodKey: String?,
     /**
@@ -84,6 +92,7 @@ data class AgentEvent(
                 sourceLine = o.get("sl")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0,
                 sourceCandidates = cands.map { it.file to it.line },
                 candidateClasses = cands.mapNotNull { it.className },
+                candidateMethods = cands.mapNotNull { it.method },
                 methodKey = o.get("mk")?.takeIf { it.isJsonPrimitive }?.asString,
                 // F3：前缀剔空回退标记（agent 侧仅在 true 时写 `ff`；缺失/畸形一律按 false——与修复前行为一致）
                 frameFallback = (o.get("ff")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
@@ -100,9 +109,11 @@ data class AgentEvent(
         }.getOrNull()
 
         /**
-         * T-SourceJumpFunnel：`cands` 数组解析（[file, line, className] 三列；畸形项跳过——协议演进容错）。
-         * T-PS4-14①：sourceCandidates/candidateClasses 共用本次解析派生，不再各调一遍。
-         * T-PS4-14②：第四列 method 协议历史遗留零消费方（candidateMethods 已删），不再解析。
+         * T-SourceJumpFunnel：`cands` 数组解析（[file, line, className, method] 四列；畸形项跳过——协议演进容错）。
+         * T-PS4-14①：sourceCandidates/candidateClasses/candidateMethods 共用本次解析派生，不再各调一遍。
+         * T-SourceFrameAlignment：第 4 列 method **恢复消费**——入库期换帧要把 `类名#方法名` 一起换掉
+         * （agent 侧 `Jsons.writeEvent` 一直按四列写，`StackLocator.buildFrame` 也一直造四列，只有 IDE 侧
+         * 曾把第 4 列丢掉；恢复解析不需要改 agent、不需要升协议版本）。旧事件缺列 → 该项为 null。
          */
         private fun parseCandidateRows(el: com.google.gson.JsonElement?): List<CandidateRow> {
             val arr = el?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
@@ -113,13 +124,19 @@ data class AgentEvent(
                 if (file.isNullOrBlank()) return@forEach
                 val line = pair.getOrNull(1)?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
                 val cn = pair.getOrNull(2)?.takeIf { it.isJsonPrimitive }?.asString
-                out.add(CandidateRow(file, maxOf(line, 0), cn))
+                val method = pair.getOrNull(3)?.takeIf { it.isJsonPrimitive }?.asString
+                out.add(CandidateRow(file, maxOf(line, 0), cn, method))
             }
             return out
         }
 
-        /** 候选行（T-SourceJumpFunnel）：file/line 必有，className 旧 agent 缺省（四列协议第四列已废弃）。 */
-        internal data class CandidateRow(val file: String, val line: Int, val className: String?)
+        /** 候选行（T-SourceJumpFunnel）：file/line 必有，className/method 旧 agent 缺省（第 3/4 列可缺）。 */
+        internal data class CandidateRow(
+            val file: String,
+            val line: Int,
+            val className: String?,
+            val method: String? = null,
+        )
 
         private fun com.google.gson.JsonArray.getOrNull(i: Int) =
             if (size() > i) get(i) else null

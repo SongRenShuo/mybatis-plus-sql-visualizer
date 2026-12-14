@@ -58,6 +58,8 @@ F3/F2 已完工并收口，把 F1 塞回原册会让「已实施」的单重新�
 
 ## 三、实施前必须先测的两件事（不许凭册子假设动手）
 
+> **实施期回填（2026-12-14，本车道实测）**：两件事都已测，读数见 §3.4 / §3.5，**结论与本节原先的假设有偏差**，定案见 §3.6。§3.1 / §3.2 保留立项时的原始推理，作为「为什么要测」的存档。
+
 ### 3.1 (c2) 的三元组
 
 `locatePrefilteredFallback` 只从**用户前缀剔掉的帧**建 `raw`，`buildFrame(raw, …)` 又只从 `raw` 产候选 ⇒ 若业务帧不在登记前缀内，候选里**一条业务帧都没有**，(c2) 就不成立。而探针的 (c2) 里跳转确实落到了业务帧，说明该夹具的业务帧也在前缀内。
@@ -70,7 +72,78 @@ F1 的修法前提是「候选里有可解析业务帧」。若某形态候选�
 
 ---
 
-## 四、方案 A（推荐）：入库期换帧
+### 3.4 读数一：agent 侧三元组（`raw` / `candidates` / `primary`）
+
+探针：`.local/research/f1-20261214/probe-agent-src/.../SrcFrameShapeProbeTest.java`（6 例全绿，XML `tests=6 skipped=0 failures=0 errors=0`）
+挂载：`-I .local/research/f1-20261214/probe-agent.init.gradle`（只挂 `:sql-visualizer-agent` 的 test 源集）
+跑法：`./gradlew --no-daemon --offline -I …/probe-agent.init.gradle :sql-visualizer-agent:test --tests "cn.song.mybatisplus.sqlvis.agent.util.SrcFrameShapeProbeTest"`
+
+栈夹具统一为真机形态 `[Thread#getStackTrace, agent 自身帧, 驱动帧] + body`；`jarOriginProbe` 注入「框架/业务类各自在 JAR 还是在目录」。`raw` 列由探针按 `isUserPrefixFilteredFrame` 逐帧重算（与 `locatePrefilteredFallback` 的过滤条件逐字同源）。
+
+| 形态 | 前缀 | 来源 | `raw`（栈序） | `primary` | `via` | `candidates` |
+|---|---|---|---|---|---|---|
+| (a) 框架 JAR / 业务 JAR | 无 | 框架 JAR、业务 JAR | `[]`（非回退路径） | `SqlPrintInterceptor$StatementHandler#invoke@196` | `SAFETY` | `OrderServiceImpl#queryOrder@42`, `OrderController#get@88` |
+| (b) 框架目录 / 业务目录 | 无 | 全目录 | `[]` | 同上 | `L1` | 同上 |
+| (c1) 框架目录 | `com.corp.engine.` | 框架目录 | `[FW$StatementHandler#invoke@196, SqlPrintInterceptor#intercept@84]` | `…$StatementHandler#invoke@196` | `PREFIX_FALLBACK` | **`[]`（空）** |
+| (c2) 框架 JAR | `com.corp.engine.` | 框架 JAR | 同 (c1) | 同上 | `PREFIX_FALLBACK` | **`[]`（空）** |
+| (c2-iii) 宽前缀 | `com.corp.` | 框架 JAR、业务目录 | `[FW$StatementHandler#invoke@196, OrderServiceImpl#queryOrder@42]` | **`OrderServiceImpl#queryOrder@42`** | `PREFIX_FALLBACK` | `[FW$StatementHandler#invoke@196]` |
+| (c2-iv) 宽前缀 | `com.corp.` | 框架 JAR、业务 JAR | 同 (c2-iii) | `FW$StatementHandler#invoke@196` | `PREFIX_FALLBACK` | `[OrderServiceImpl#queryOrder@42]` |
+
+### 3.5 读数二：`isSelectableBusinessFrame` 对「目录来源业务帧」的返回值
+
+反射直读（探针内，产品代码零改动）：
+
+| 帧 | 形态 | `isSelectableBusinessFrame` | `isUserPrefixFilteredFrame` |
+|---|---|---|---|
+| `SqlPrintInterceptor$StatementHandler`（目录） | (c1) | **true** | true |
+| `SqlPrintInterceptor`（目录） | (c1) | **true** | true |
+| `SqlPrintInterceptor$StatementHandler`（JAR） | (c2) | **false** | true |
+| `OrderServiceImpl`（目录） | (c2-iii) | **true** | true |
+| `OrderServiceImpl`（JAR） | (a)/(c2-iv) | **false** | (a) false / (c2-iv) true |
+
+⇒ 册子 §3.1 的假设成立且已定案：**目录来源的业务帧返回 true**，所以它一旦落进用户前缀，`primaryAt` 就落在它身上（(c2-iii) 实测 `primary = OrderServiceImpl@42`）——**探针 (c2) 的「primary 是 JAR 帧 + 跳转落业务」这个组合，不是 `locatePrefilteredFallback` 能产出的**。
+
+### 3.6 定案（对 §二 的两处更正）
+
+**(1) `candidates` 的真实形状：回退路径的候选恒「同源文件被去重」后可能为空。**
+
+`buildFrame`（`StackLocator.java:530-548`）的候选过滤里有 `c[0].equals(primary[0]) ⇒ continue`——同一 `.java` 文件的多帧（外层类 `SqlPrintInterceptor#intercept` 与内层 `SqlPrintInterceptor$StatementHandler#invoke` 共用 `SqlPrintInterceptor.java`）**只留主位置那一条**。回退路径的 `raw` 又**只收被用户前缀剔掉的帧**，所以：
+
+- (c1)/(c2) 的 `candidates` = **`[]`（空）**——不是「有 JAR 帧」，是一条都没有；
+- (c2) 的跳转因此是 `NotFound(sourceFile=…, candidates=0)`，**不是** `Precise(OrderServiceImpl)`。
+
+⇒ **§二 2.2 表 (c2) 行的「跳转＝业务帧」是旧探针的夹具产物**（旧探针手写了 `cands` 为业务帧，而真机回退路径产不出业务候选）。更正后 (c2) 的真实形态是：**显示给了位置、跳转说找不到**（`NotFound`），仍是分叉，但分叉的两端是「位置 vs 无位置」，不是「框架 vs 业务」。
+
+**(2) §六 处置 3 的适用范围收窄。**
+
+「靠 §四 换帧覆盖」只在**候选里含工程内可解析业务帧**时有效，实测只有两形态满足：
+
+- (a) 前缀未登记 + 框架源码不在工程 → 候选 `[OrderServiceImpl@42(可解析), OrderController@88(可解析)]`；
+- (c2-iv) 宽前缀同时覆盖框架与业务包 + 业务类 JAR 来源（源码在 IDE 工程里）→ 候选 `[OrderServiceImpl@42(可解析)]`。
+
+**(c2)（用户只登记框架前缀、框架在 JAR）候选为空 ⇒ 换帧无从下手**，必须走处置 2（明示不可跳转）。**推荐组合仍是 3+2**，但 2 不是「兜底」而是 (c2) 的**唯一**解。
+
+**(3) 顺带测到一处措辞不准（本册不修，留档）**：(c2-iii) 宽前缀下主位置已是**业务帧**，显示却是 `[OrderServiceImpl.java:42] ⚠框架帧（已按前缀过滤）`——标记语义（「这帧被你自己的前缀剔掉了」）为真，但「框架帧」这个词为假。显示与跳转同源（都指 `OrderServiceImpl:42`），不属本册判据，且修它需要 agent 侧带出「该帧来源是目录还是 JAR」的协议字段（§八 明确不做），故仅记录。
+
+### 3.7 读数三：IDE 侧两条链（把 §3.4 的帧数据原样喂真协议链）
+
+探针：`.local/research/f1-20261214/probe-src/.../SrcFrameAlignProbeTest.kt`（6 例全绿，`tests=6 skipped=0 failures=0 errors=0`）
+挂载：`-I .local/research/f1-20261214/probe.init.gradle`（只挂根项目 test 源集）
+条目构造：§3.4 的 primary / candidates / `prefixFallback` 原样拼成 agent JSON → `AgentEvent.parse` → `AgentEventAdapter.toEntry`。
+显示 = `SqlEntryPresentation.headerSourceFragments`，跳转 = `EntryJumpResolver.resolve`；`primaryResolvable` / 每个候选的可解析性由 `SourcePathResolver.resolveVirtualFile` 直读。
+
+| 形态 | primary 可解析 | 候选可解析 | 显示 | 跳转 | 分叉 |
+|---|---|---|---|---|---|
+| (a) 框架 JAR | 否 | `OrderServiceImpl` ✓ / `OrderController` ✓ | `[SqlPrintInterceptor.java:196] ` | `Precise(OrderServiceImpl:41)` | **是（F1 本体）** |
+| (b) 框架源码在工程 | 是 | 同上 | `[SqlPrintInterceptor.java:196] ` | `Precise(SqlPrintInterceptor:195)` | 否 |
+| (c1) | 是 | 空 | `[…:196] ⚠框架帧（已按前缀过滤）` | `Precise(SqlPrintInterceptor:195)` | 否 |
+| (c2) | **否** | **空** | `[…:196] ⚠框架帧（已按前缀过滤）` | **`NotFound(sourceFile=…, candidates=0)`** | **是（显示给位置 / 跳转无）** |
+| (c2-iv) | 否 | `OrderServiceImpl` ✓ | `[…:196] ⚠框架帧（已按前缀过滤）` | `Precise(OrderServiceImpl:41)` | **是（可换帧）** |
+| (c2-iii) | 是（业务帧） | `SqlPrintInterceptor` ✗ | `[OrderServiceImpl.java:42] ⚠框架帧（已按前缀过滤）` | `Precise(OrderServiceImpl:41)` | 否（仅标记措辞不准） |
+
+⇒ (a)/(c2-iv) 是 §四 换帧的两个有效目标；(c2) 是 §六 处置 2 的**唯一**目标。
+
+
 
 ### 4.1 为什么不是渲染期
 
