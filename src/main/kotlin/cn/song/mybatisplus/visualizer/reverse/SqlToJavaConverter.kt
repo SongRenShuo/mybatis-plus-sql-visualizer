@@ -273,7 +273,8 @@ object SqlToJavaConverter {
      * （QUERY → new QueryWrapper；WRAPPERS → Wrappers.<E>query()，T-M36.6）。
      * T-M37：多表 JOIN → 强制 MPJ 形态（主表实体可用 → MPJLambdaWrapper；否则 MPJQueryWrapper）。
      *
-     * @param format      设置页形态配置（QUERY 形态的调用方应跳过实体查找直接传 null 候选）
+     * @param format      设置页形态配置（QUERY 档同样应传**已解析候选**——实体只用于类型参数与
+     *                    头部「由表名匹配」注释，列名恒字符串，见 [resolveGeneratedWrapper]）
      * @param invocation  T-M36.7：调用上下文（Service/Mapper + 可选 VO），null → 纯表达式
      * @param subEntities T-M37：联表副实体（别名 → 实体），多表列归属用
      * @param logicDeleteValue T-ReverseGroupLogicDelete：逻辑删除「未删除」值（设置页
@@ -288,12 +289,7 @@ object SqlToJavaConverter {
         subEntities: Map<String, JavaCodeGenerator.EntityTarget> = emptyMap(),
         logicDeleteValue: String = DEFAULT_LOGIC_DELETE_VALUE,
     ): String {
-        val isJoin = result.joins.isNotEmpty()
-        val wrapper = when {
-            isJoin && candidate != null -> GeneratedWrapper.MPJ_LAMBDA
-            isJoin -> GeneratedWrapper.MPJ_QUERY
-            else -> resolveWrapperFormat(format, hasEntity = candidate != null)
-        }
+        val wrapper = resolveGeneratedWrapper(result, candidate != null, format)
         val target = candidate?.let {
             JavaCodeGenerator.EntityTarget(
                 className = it.psiClass.name ?: JavaCodeGenerator.entityClassName(result.tableName),
@@ -303,7 +299,36 @@ object SqlToJavaConverter {
                 logicDeleteValue = logicDeleteValue,
             )
         }
-        return JavaCodeGenerator.generate(result, target, wrapper, invocation)
+        // T-QueryModeEntityType：QUERY 档的实体只进类型参数与头部注释——映射面按无实体渲染，
+        // 否则同一 SQL 切到该档会静默丢逻辑删除条件/投影列、并把 UPDATE/DELETE 列名换成 SFunction
+        val usage = if (format == ReverseWrapperFormat.QUERY) {
+            JavaCodeGenerator.EntityUsage.TYPE_ONLY
+        } else {
+            JavaCodeGenerator.EntityUsage.FULL
+        }
+        return JavaCodeGenerator.generate(result, target, wrapper, invocation, usage)
+    }
+
+    /**
+     * 形态分发（纯函数，可单测）：配置档位 + 是否有已解析实体 + 是否 JOIN → 最终生成形态。
+     *
+     * T-QueryModeEntityType：QUERY 档**恒**字符串列名——即便实体已解析出来（列名仍走字符串），
+     * 单表 → QueryWrapper，JOIN → MPJQueryWrapper（字符串 join）。这条显式分支不可省：
+     * 原先「JOIN + 有实体 → MPJ_LAMBDA」是排在前面无条件生效的，QUERY 档一旦开始传实体，
+     * 就会被它整链换成 SFunction 形态（`.eq(Order::getId, 1)`），与档位语义直接冲突。
+     */
+    fun resolveGeneratedWrapper(
+        result: SqlReverseResult,
+        hasEntity: Boolean,
+        format: ReverseWrapperFormat,
+    ): GeneratedWrapper {
+        val isJoin = result.joins.isNotEmpty()
+        return when {
+            format == ReverseWrapperFormat.QUERY -> if (isJoin) GeneratedWrapper.MPJ_QUERY else GeneratedWrapper.QUERY
+            isJoin && hasEntity -> GeneratedWrapper.MPJ_LAMBDA
+            isJoin -> GeneratedWrapper.MPJ_QUERY
+            else -> resolveWrapperFormat(format, hasEntity = hasEntity)
+        }
     }
 
     /** 逻辑删除「未删除」值默认值（与 MP `logic-not-delete-value` 默认一致）。 */
