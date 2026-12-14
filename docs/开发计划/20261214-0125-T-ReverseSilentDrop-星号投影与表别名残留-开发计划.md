@@ -5,7 +5,7 @@
 - **来源**：2026-12-14 00:49（UTC+8）用户「单独评估派子智能体去」→ 评估确认 BB-0007 的 `t.*` 副作用是幻影，但顺带挖出两条**改前就存在**的既有缺陷；2026-12-14 01:25 用户「单独立项，既有问题派子智能体去核实」。
 - **核实方式**：独立子智能体在临时 detached worktree（基线 `lane/bounty-bb0004-0008-integration` @ `1385d62d8`）写探针跑真代码，另用 H2 2.2.232 `MODE=MySQL` 实测真库语义；工作树已删，主仓零改动。
 - **基线**：本册立项基线 `master 8887fdb69`（车道 `lane/select-star-projection`）。
-- **状态**：**实施中**——2026-12-14 01:45 拍板（A 完整档 / B 2 高 / 三条同类候选并入），02:07 开工；**第一批（C2 / C1 / A / B / C3）已合入集成分支 `lane/select-star-projection` @ `8bf78c195`**，合并回归 15 类 318 例 0 失败；**C4（MPJ）车道在跑**，详见 §七。
+- **状态**：**已实施 · 已收口验收（未合 master）**——2026-12-14 01:45 拍板（A 完整档 / B 2 高 / 三条同类候选并入），02:07 开工；六条任务全部落地并合入集成分支 `lane/select-star-projection` @ `91effe26b`（已推双端）。读数：reverse 全包 **43 类 530 例 0 失败**、收口 `testFast` **523 类 5861 例 0 失败 8 skip**、CI gate run `49155725352` **15 success / 2 skipped / 0 failure**、沙盒真机六项 **全部 PASS**（详见 §七/§八/§九）。
 
 ---
 
@@ -298,3 +298,39 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 | 遗留 | MPJ 产物只断言**编译**，未跑运行态语义（需 `TableInfo` 注册）；`t.` 前缀语义未连真库 |
 
 **集成分支合并回归（C4 并入后，`b9203e451`）**：`cn.song.mybatisplus.visualizer.reverse.*` + `*SqlToJavaRoundTrip*` + `*AliasDualTrackDefense*` + `*Mpj*` = **43 类 / 530 例 / 0 失败 0 错误 0 skip**。
+
+## 九、收口验收（2026-12-14 04:0x—08:0x）
+
+### 9.1 CI gate（GitHub Actions，`build-plugin.yml` mode=gate）
+
+- run **`49155725352`**，head **`91effe26b`**，结论 **completed success**：**15 success / 2 skipped（`registry`、`publish`）/ 0 failure**。
+- 覆盖：build、agenttest、5 个测试分片、fast、verifyplugin、`verify` × 3 IDE（243 / 253 / 263）、`marketplace` × 3。
+
+### 9.2 沙盒真机验收（IU-2024.3.7.1，工具窗「SQL → Java」页签）
+
+装置：沙盒 `build/MPSV-REVSILENT`（init.gradle 设 sandboxContainer）、插件 `2026.12.12`、robot-server `0.11.23`（`127.0.0.1:8580`）；gradle → 可操作约 2m45s；仅首启 Trust 弹窗。
+
+| # | SQL（用 demo 真实实体） | 实际生成关键行 | 判定 |
+|---|---|---|---|
+| 1 星号投影 | `SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = a.user_id` | `.selectAll(DeviceInfoEntity.class)` + **`.select("a.address")`** | **PASS** |
+| 2 DISTINCT | `SELECT DISTINCT id FROM t_order` | `.select("DISTINCT id")` | **PASS** |
+| 3 括号表达式列 | `SELECT (id + 1) FROM t_order` | `.select("(id + 1)")` | **PASS** |
+| 4 表别名 | `SELECT o.id FROM t_order o WHERE o.id = 1` | `.select(Order::getId).eq(Order::getId, 1)` + `// 注意：MP 无法表达表别名，已剥除 o.` | **PASS** |
+| 5 serialVersionUID | `SELECT serialVersionUID FROM t_order` | `// 注意：列 serialVersionUID 不是数据库列，已从投影中移除` | **PASS** |
+| 6 MPJ 形态 | `SELECT t.id, COUNT(a.id) AS cnt FROM car_device_info t LEFT JOIN user_address a ON t.id = a.user_id AND a.status = 1 GROUP BY t.id ORDER BY t.id` | `new MPJQueryWrapper<>(DeviceInfoEntity.class)` + `.select("t.id")` + `.groupBy("t.id")` + `.orderByAsc("t.id")`，**无 `::get`** | **PASS** |
+
+- 失败项：**无**（无需派修复）。
+- 证据：`.local/revsilent-shots/*.png`（18 张）、`.local/revsilent-out/*.java.txt`、`.local/revsilent-REPORT.md`（全 gitignored）。
+- 沙盒已收：IDE / gradlew / daemon 全部 `taskkill /F`，复查无残留 java 进程；从主仓复制的 `record/robot-plugins` 已删。
+
+### 9.3 未验项（如实）
+
+1. 第 1 项的 **MPJ_LAMBDA 分支**：JOIN 副表在实体弹窗里默认「未指定」，需手选才触发；本轮走默认 OK，覆盖的是 MPJ_QUERY 分支的星号投影。
+2. **右键 Action 入口**（`ConvertSqlToJavaAction`）：只验工具窗页签（与 Action 共用 `SqlToJavaConverter`），未单独点右键。
+3. **形态下拉逐档**（自动/Lambda/字符串/MPJ）未逐档验证，六项均在默认「自动」下取值。
+
+### 9.4 收尾状态
+
+- 集成分支 `lane/select-star-projection` @ `91effe26b` 已推双端（本地 / origin / github 三处一致），CI gate 全绿。
+- 四条车道工作树已删、`parallel_tasks` 登记已注销，分支保留备查；主仓 `master 8887fdb69` 未动。
+- **未合 master、未打 tag、未改 `update/update.json`**（等用户发话）。
