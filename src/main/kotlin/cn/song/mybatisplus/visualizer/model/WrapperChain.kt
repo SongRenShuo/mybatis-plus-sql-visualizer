@@ -72,6 +72,29 @@ data class WrapperConsumption(
     val detail: String = "",
 )
 
+/**
+ * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：实体泛型的**回推来历**。
+ *
+ * 变量声明（`QueryWrapper qw`）与构造（`new QueryWrapper()`）都没写泛型时，实体只能从**消费方法形参**
+ * 读出来（`List<Map> search(@Param(Constants.WRAPPER) QueryWrapper<XxEntity> wrapper)`）。
+ * 这种「表名不是你亲手写的泛型」必须能自证，否则用户看到 `SELECT … FROM xx_entity` 会以为是插件猜的。
+ * 面板 meta 行据此出「实体来源: 方法形参 `QueryWrapper<XxEntity>`（search 第 N 行）」，
+ * 与 [WrapperChain.decidingConsumption]（判型依据）同一可解释性口径。
+ *
+ * @param methodName    消费方法名（`search` / `selectList` …）
+ * @param paramTypeText 形参类型可读文本（`QueryWrapper<XxEntity>`；实体带包名时已由 PSI 取简名）
+ * @param entityName    回推到的实体简单名（`XxEntity`）；类不可解析时仍是类型实参名
+ * @param line          消费调用所在行（1-based；<= 0 = 文档不可得）
+ * @param fileName      消费调用所在文件名（wrapper 为字段时可跨文件）
+ */
+data class WrapperEntityOrigin(
+    val methodName: String,
+    val paramTypeText: String,
+    val entityName: String,
+    val line: Int = 0,
+    val fileName: String = "",
+)
+
 /** T-PreviewStmtTypeScope：消费档位——决定预览语句类型的那一档。 */
 enum class ConsumptionKind {
     /** `remove` / `delete` / `deleteJoin` → `DELETE FROM`。 */

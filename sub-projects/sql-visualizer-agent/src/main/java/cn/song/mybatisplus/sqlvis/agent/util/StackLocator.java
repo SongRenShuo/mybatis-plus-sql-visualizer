@@ -51,6 +51,14 @@ import java.util.concurrent.ConcurrentHashMap;
  *       缘由见 {@link #diagnose}。</li>
  * </ol>
  *
+ * <p>F3（T-FramePrefixDisplay，2026-12-14 沙盒实测发现）：**前缀剔空不得等于来源段消失**。用户把
+ * 「框架自己发起的 SQL」那一族帧（如框架内部线程池 / 框架自带拦截器里的查询）整包登记进过滤前缀后，
+ * pool 被剔空，旧实现返回 null ⇒ IDE 列表里这条 SQL 完全没有来源段且零提示（用户读成「没抓到来源」）。
+ * 对策：pool 为空时改走 {@link #locatePrefilteredFallback}——只在<b>用户登记前缀</b>剔掉的帧里，
+ * 按「未登记前缀时的 L1」口径取回原始主位置（目录来源优先于 JAR），并以 {@link Frame#prefixFallback}
+ * 自报身份，供 IDE 侧渲染 {@code ⚠框架帧（已按前缀过滤）}。内置前缀剔掉的帧不回退（库/JDK 帧，
+ * 显示即噪音且无法跳转）。
+ *
  * <p>T-PS4-09 扫描与判定缓存（热点红线 §4.2 #5）：
  * <ol>
  *   <li><b>缓存查询前移</b>：key = 首个非框架帧 class#method，前缀扫描到即查 {@link #DECISIONS}；</li>
@@ -150,6 +158,12 @@ public final class StackLocator {
     /** 判定缓存上限（溢出整体清空——既有粗粒度策略）。 */
     private static final int CACHE_MAX = 512;
 
+    /**
+     * F3：主位置判定路径标记——「前缀剔空后回退到剔除前的原始主位置」（见 {@link #locatePrefilteredFallback}）。
+     * IDE 侧读到 {@code frameFallback} 即为该路径产物；本常量供日志/测试断言使用。
+     */
+    public static final String VIA_PREFIX_FALLBACK = "PREFIX_FALLBACK";
+
     /** F30 类来源记忆化（loader 作用域 + className → loadedFromJar 结果；Optional 承载 null「未知」负缓存——CHM 禁 null 值；同 CACHE_MAX 界）。
      *  键含 loader 身份：同名类在不同 loader 下 codeSource 可不同（测试夹具动态 define 形态），纯 className 键会跨 loader 污染。 */
     private static final java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Boolean>> ORIGIN_MEMO =
@@ -177,7 +191,7 @@ public final class StackLocator {
         public final String methodKey;
         /** 栈序候选 [file, line, className, method]（T-SourceJumpFunnel 增厚至四列；≤8 条，排除主位置；IDE 侧解析回退用）。 */
         public final List<String[]> candidates;
-        /** 诊断：主位置判定路径（L1=目录帧命中 / SAFETY=安全网，上顶收敛与首帧兜底均计入 SAFETY）。info 日志与测试断言用。 */
+        /** 诊断：主位置判定路径（L1=目录帧命中 / SAFETY=安全网，上顶收敛与首帧兜底均计入 SAFETY；PREFIX_FALLBACK=前缀剔空后的回退）。info 日志与测试断言用。 */
         public final String via;
         /**
          * 主位置的 FQCN 与原始方法名（T-StackBizFrame S2）。
@@ -187,9 +201,24 @@ public final class StackLocator {
          */
         public final String primaryClassName;
         public final String primaryMethod;
+        /**
+         * F3：本帧是否来自「前缀剔空后的回退」——即该位置其实落在用户登记的前缀名单内，是被过滤掉的
+         * 框架帧（IDE 侧据此加可见标记 {@code ⚠框架帧（已按前缀过滤）}）。
+         *
+         * <p>为什么必须显式带出而不是让 IDE 侧再判一次：回退与否取决于<b>执行那一刻</b>的栈构成与前缀集，
+         * 用事后配置反推（源文件包名 ∩ 当前前缀表）是第二套数据源——用户在回退之后改了前缀，历史条目
+         * 的标记会跟着翻转，且业务代码恰好落在宽包（如 {@code com.alibaba.}）时会误标。同源判据只此一处。
+         */
+        public final boolean prefixFallback;
 
+        /** 普通帧（非前缀回退）构造器——保留给测试与三参以下调用形态：{@code prefixFallback=false}。 */
         Frame(String sourceFile, int line, String methodKey, List<String[]> candidates, String via,
               String primaryClassName, String primaryMethod) {
+            this(sourceFile, line, methodKey, candidates, via, primaryClassName, primaryMethod, false);
+        }
+
+        Frame(String sourceFile, int line, String methodKey, List<String[]> candidates, String via,
+              String primaryClassName, String primaryMethod, boolean prefixFallback) {
             this.sourceFile = sourceFile;
             this.line = line;
             this.methodKey = methodKey;
@@ -197,6 +226,7 @@ public final class StackLocator {
             this.via = via;
             this.primaryClassName = primaryClassName;
             this.primaryMethod = primaryMethod;
+            this.prefixFallback = prefixFallback;
         }
     }
 
@@ -235,7 +265,10 @@ public final class StackLocator {
             }
         }
         if (entryKey == null) {
-            return null;   // 全栈皆框架帧（原「pool 为空」语义）
+            // 全栈皆框架帧（「pool 为空」）。F3：不再一律返回 null——那会让 IDE 侧来源段整个消失，
+            // 而消失的原因（用户自己登记的前缀）在界面上完全不可见。改为回退「剔除前的原始主位置」
+            // 并由 {@link Frame#prefixFallback} 自报身份（IDE 侧加 ⚠ 标记）。
+            return locatePrefilteredFallback(stack, loader);
         }
 
         // ── 阶段二：非框架帧 pool（栈序）：[file, line, className, method]。
@@ -331,6 +364,65 @@ public final class StackLocator {
         writeCaches(entryKey, primary[2] + "#" + primary[3], via);
         diagnose(entryKey, frame, pool, loader);
         return frame;
+    }
+
+    /**
+     * F3：「整条栈被前缀剔空」时的回退定位——给出<b>剔除前的原始主位置</b>，无可用帧才返回 null。
+     *
+     * <p><b>为什么必须有这条路径</b>：前缀过滤的语义是「别把框架帧当调用点」，不是「别给来源」。
+     * 框架自己的线程池 / 框架内部拦截器里发起的 SQL（栈上除驱动与 agent 自身帧外全是该框架的帧）
+     * 一旦被用户前缀整族剔掉，旧实现 {@code entryKey == null ⇒ return null}，IDE 列表里这条 SQL
+     * <b>完全没有来源段</b>且零提示，用户只会读成「增强捕获没抓到来源」——比「显示框架帧」更误导。
+     * 沙盒实测对比（T-FramePrefixDisplay §二·五 读数 3 vs 4）：登记 {@code com.corp.engine.} 后同一条
+     * {@code SELECT 1 FROM DUAL} 的来源段整个消失；清空前缀后它显示 {@code [SqlPrintInterceptor.java:84]}。
+     *
+     * <p><b>候选范围只认「用户登记前缀」剔掉的帧</b>（{@link #isUserPrefixFilteredFrame}）：内置表里是
+     * JDK / 驱动 / 数据层插件帧，显示它们纯属噪音、IDE 侧也多半解析不到（多为 JAR），且用户没有任何
+     * 手段「还原」——回退只该还原用户自己登记掉的那部分。用户没登记任何前缀时本路径直接 null（现状语义）。
+     *
+     * <p><b>主位置口径＝未登记前缀时的 L1</b>：先按 {@link #isSelectableBusinessFrame} 取首个业务来源帧
+     * （目录来源 / 已登记业务 JAR 包名），无一命中再退池内首帧——等价于「把这些帧放回 pool 后
+     * {@link #locate(StackTraceElement[], ClassLoader)} 会选中的那一帧」，而不是简单取栈序第一帧
+     * （框架常自带 JAR 形态的内核帧，取它等于把位置指进 JAR）。无调试信息帧与生成类占位帧
+     * （{@code <generated>}）不参与——它们解析不出任何 .java，采用只是换一种「静默丢来源」。
+     *
+     * <p><b>不写判定缓存、不打 info 诊断</b>：本路径只在异常形态下到达（健康路径只多一次长度判断），
+     * 且回退帧身份取决于当时的栈构成，缓存它会把一次偶发形态钉死（T-SourceJumpFunnel P0-3 缺陷形态）。
+     * 候选列照常产出（其余被剔除帧），IDE 侧跳转仍可按候选回退。
+     */
+    private static Frame locatePrefilteredFallback(StackTraceElement[] stack, ClassLoader loader) {
+        if (EXTRA_SKIP_PREFIXES.length == 0) {
+            // 没登记前缀 ⇒ 全栈皆内置框架帧：不存在「剔除前」形态可回退
+            return null;
+        }
+        final List<String[]> raw = new ArrayList<String[]>(4);
+        for (StackTraceElement f : stack) {
+            final String cn = f.getClassName();
+            if (!isUserPrefixFilteredFrame(cn)) {
+                continue;
+            }
+            final String file = toRelativePath(cn, f.getFileName());
+            if (file == null || isGeneratedSourceFrame(file)) {
+                continue;
+            }
+            final int line = f.getLineNumber() >= 0 ? f.getLineNumber() : 0;
+            raw.add(new String[]{file, String.valueOf(line), cn, f.getMethodName()});
+        }
+        if (raw.isEmpty()) {
+            return null;
+        }
+        int primaryAt = -1;
+        for (int i = 0; i < raw.size(); i++) {
+            final String[] c = raw.get(i);
+            if (isSelectableBusinessFrame(c[0], c[2], loader)) {
+                primaryAt = i;
+                break;
+            }
+        }
+        if (primaryAt < 0) {
+            primaryAt = 0;
+        }
+        return buildFrame(raw, primaryAt, VIA_PREFIX_FALLBACK);
     }
 
     /** pool 中按身份（FQCN + 方法名）定位：命中返回下标，未命中 -1。 */
@@ -453,7 +545,8 @@ public final class StackLocator {
             }
         }
         return new Frame(primary[0], Math.max(Integer.parseInt(primary[1]), 0),
-                simpleMethodKey(primary[2] + "#" + primary[3]), candidates, via, primary[2], primary[3]);
+                simpleMethodKey(primary[2] + "#" + primary[3]), candidates, via, primary[2], primary[3],
+                VIA_PREFIX_FALLBACK.equals(via));
     }
 
     /**
@@ -558,17 +651,31 @@ public final class StackLocator {
     }
 
     public static boolean isFrameworkFrame(String className) {
-        for (String p : FRAME_SKIP_PREFIXES) {
+        return matchesPrefix(FRAME_SKIP_PREFIXES, className)
+                || matchesPrefix(EXTRA_SKIP_PREFIXES, className)
+                || className.contains("$Proxy");
+    }
+
+    /**
+     * F3：只被<b>用户登记前缀</b>剔除、不属于内置框架前缀表的帧——即「登记该前缀后消失的那部分用户代码」，
+     * 前缀剔空时按它回退（见 {@link #locatePrefilteredFallback}）。
+     *
+     * <p>内置前缀同时命中的帧一律排除（{@code com.baomidou.} 这类既在表内又被用户重复登记时语义仍是库帧），
+     * 自身包 {@code cn.song.mybatisplus.sqlvis.} 在内置表内，故 agent 自身帧天然出局。
+     */
+    static boolean isUserPrefixFilteredFrame(String className) {
+        return !matchesPrefix(FRAME_SKIP_PREFIXES, className)
+                && matchesPrefix(EXTRA_SKIP_PREFIXES, className);
+    }
+
+    /** 类名是否命中给定前缀表（空表恒 false——产线未登记前缀时零成本）。 */
+    private static boolean matchesPrefix(String[] prefixes, String className) {
+        for (String p : prefixes) {
             if (className.startsWith(p)) {
                 return true;
             }
         }
-        for (String p : EXTRA_SKIP_PREFIXES) {
-            if (className.startsWith(p)) {
-                return true;
-            }
-        }
-        return className.contains("$Proxy");
+        return false;
     }
 
     /** T-PS4-09 测试注入口（包内可见）：非 null 时替代默认来源判定（fat jar 模拟/计数探针）；产线恒 null，仅一次 volatile 读。 */

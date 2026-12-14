@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.model.LimitClause
 import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperChain
+import cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin
 import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader
@@ -58,6 +59,13 @@ data class LocatedWrapper(
      * 仅服务链形态置位（[WrapperLocator.buildChainFromFactory]），工厂/Kotlin/构造形态维持 null 语义。
      */
     val entityResolutionFailed: Boolean = false,
+    /**
+     * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：[table] 里的实体是**从消费方法形参回推**来的
+     * （变量声明与构造都没写泛型）。null = 实体来自源码里明写的泛型（声明/构造/工厂），既有语义。
+     *
+     * 只在 [WrapperLocator.buildChain] 的变量路径置位——那里才有「同方法里这个 wrapper 被谁消费」这层事实。
+     */
+    val entityOrigin: WrapperEntityOrigin? = null,
 ) {
     /** T-M19.4：解析时的实体文件修改戳——缓存命中时校验（实体文件变更即失效重算）。 */
     val entityFileStamp: Long = entityFile?.modificationStamp ?: -1L

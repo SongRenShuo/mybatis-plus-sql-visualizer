@@ -61,6 +61,22 @@ object SqlLogParamCodec {
      * 不认识的值也不丢弃整条——只在 byName 时落兼容兜底。
      */
     private const val DIALECT_FIELD = "dl"
+    /**
+     * F3（T-FramePrefixDisplay）：来源位置来自「前缀剔空后的回退」（仅 true 时落键）。
+     *
+     * 不落键的后果与 [SOURCE_FIELD] 同款：历史页读回的条目会丢掉 `⚠框架帧（已按前缀过滤）` 标记，
+     * 同一条 SQL 在「SQL 日志」页有标、在历史页没有——正是本仓反复修的「同条目两页显示不一致」。
+     * 旧 payload 无此键 → 解码 false（与修复前一致，旧文件不迁移）。
+     */
+    private const val FRAME_FALLBACK_FIELD = "fb"
+    /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：来源位置在工程内无源码（仅 true 时落键）。
+     *
+     * 不落键的后果与 [FRAME_FALLBACK_FIELD] 同款：历史页读回的条目会丢掉 `⚠框架帧（JAR，无源码）`，
+     * 同一条 SQL 在「SQL 日志」页说不可跳转、在历史页仍说「已按前缀过滤」——两页两种说法。
+     * 旧 payload 无此键 → 解码 false（与修复前一致，旧文件不迁移）。
+     */
+    private const val FRAME_JAR_ONLY_FIELD = "fj"
 
     private val gson = Gson()
 
@@ -111,6 +127,10 @@ object SqlLogParamCodec {
         val captureProvenance: CaptureProvenance? = null,
         /** T-DialectInferFix：本次执行连接的注册方言名（旧 payload 为 null）。 */
         val dialectName: String? = null,
+        /** F3：来源位置是否为「前缀剔空后的回退」（旧 payload / 未落键条目为 false）。 */
+        val sourceFrameFallback: Boolean = false,
+        /** T-SourceFrameAlignment：来源位置在工程内无源码、跳不过去（旧 payload / 未落键条目为 false）。 */
+        val sourceFrameJarOnly: Boolean = false,
     )
 
     /** 编码 rawSql + params 为 Base64 载荷（无 M56 扩展字段形态，等价 [encodeEntry] 全默认条目）。 */
@@ -167,6 +187,10 @@ object SqlLogParamCodec {
         entry.threadName?.takeIf { it.isNotBlank() }?.let { json.name(THREAD_NAME_FIELD).value(it) }
         entry.actualSql?.let { json.name(ACTUAL_SQL_FIELD).value(it) }
         entry.dialectName?.takeIf { it.isNotBlank() }?.let { json.name(DIALECT_FIELD).value(it) }
+        // F3：仅 true 时落键（常态条目载荷字节面零变化；旧读端忽略未知键）
+        if (entry.sourceFrameFallback) json.name(FRAME_FALLBACK_FIELD).value(true)
+        // T-SourceFrameAlignment：同上，仅 true 时落键
+        if (entry.sourceFrameJarOnly) json.name(FRAME_JAR_ONLY_FIELD).value(true)
         if (entry.captureProvenance != CaptureProvenance.UNKNOWN) json.name(PROVENANCE_FIELD).value(entry.captureProvenance.name)
         // 落键集合不扩张（T-Ibatis2Support 券 H 定案）：IBATIS 与 MYBATIS 同为控制台形态来源，落盘后
         // 读回一律 UNKNOWN（旧值语义不迁移）——要跨重启保真须另立项（写侧 + SqlLogAutoSaver 的 pd
@@ -246,6 +270,12 @@ object SqlLogParamCodec {
                 ?.let { name -> CaptureProvenance.values().firstOrNull { it.name == name } },
             // T-DialectInferFix：键缺失/空白 → null（旧条目保持「未知」，不因扩展键损坏丢弃整条）
             dialectName = json.get(DIALECT_FIELD)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() },
+            // F3：键缺失/非布尔 → false（旧条目保持「非回退」，与修复前行为一致）
+            sourceFrameFallback = json.get(FRAME_FALLBACK_FIELD)
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
+            // T-SourceFrameAlignment：键缺失/非布尔 → false（旧条目保持「可跳」判定，与修复前一致）
+            sourceFrameJarOnly = json.get(FRAME_JAR_ONLY_FIELD)
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false,
         )
     }.getOrNull()
 

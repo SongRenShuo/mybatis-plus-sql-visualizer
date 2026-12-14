@@ -85,6 +85,18 @@ class PluginSettingsPanel @JvmOverloads constructor(
     internal val sections: Set<String> = SECTION_ALL,
 ) : com.intellij.openapi.Disposable {
     companion object {
+        /** F2：两前缀框可见高度（滚动容器首选高；沿用 T-FramePrefixResize 的默认加大口径）。 */
+        internal const val FRAME_PREFIX_FIELD_MIN_HEIGHT = 100
+
+        /** F2：可见高度下限（分栏拖拽下限，拖到极限不塌成细线）。 */
+        internal const val FRAME_PREFIX_FIELD_FLOOR_HEIGHT = 60
+
+        /** F2：标签列宽余量（防字体/DPI/中文字形回退差异把标签渲染成省略号）。 */
+        internal const val FRAME_PREFIX_LABEL_SLACK = 24
+
+        /** F2：标签列宽下限。 */
+        internal const val FRAME_PREFIX_LABEL_MIN_WIDTH = 200
+
         const val SECTION_PREVIEW = "preview"
         const val SECTION_TABLE_MAPPING = "tableMapping"
         const val SECTION_CODE_GEN = "codeGen"
@@ -413,9 +425,9 @@ class PluginSettingsPanel @JvmOverloads constructor(
             }
         })
         // T-FramePrefixVisibility F1：fill=NONE 下多行文本框会塌成一条细线（真机截图实证）——
-        // T-FramePrefixResize：默认加大（5 行），首选高保底提到 100px
-        preferredSize = java.awt.Dimension(preferredSize.width, preferredSize.height.coerceAtLeast(100))
-        // T-FramePrefixResize：最小高保底 60px，作为分栏拖拽下限（拖到极限不塌成细线）
+        // T-FramePrefixResize：默认加大（5 行），可见框高保底 100px；F2：保底值现落在包裹它的滚动容器上
+        // （[framePrefixFieldMount]）——**不再钉死本框首选高**：钉死后内容高恒等于框高，20 行输入的后半
+        // 段既滚不到也看不到（JViewport 按 view 的 preferred 定内容高，钉死即等于把内容裁掉）。
         minimumSize = java.awt.Dimension(minimumSize.width, minimumSize.height.coerceAtLeast(60))
         // T-FramePrefixVisibility F1b：深色主题下 JBTextArea 默认背景与面板几乎同色，输入框
         // 「看不出是个框」（真机截图二轮反馈）——按平台编辑器标准形态补边框+背景区分度
@@ -454,8 +466,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
                 refreshPrefixValidationRow()
             }
         })
-        // 与帧过滤前缀框同款高度保底、拖拽下限与边框形态（T-FramePrefixVisibility F1/F1b + T-FramePrefixResize）
-        preferredSize = java.awt.Dimension(preferredSize.width, preferredSize.height.coerceAtLeast(100))
+        // 与帧过滤前缀框同款拖拽下限与边框形态（T-FramePrefixVisibility F1b + T-FramePrefixResize / F2 滚动容器）
         minimumSize = java.awt.Dimension(minimumSize.width, minimumSize.height.coerceAtLeast(60))
         background = com.intellij.util.ui.UIUtil.getTextFieldBackground()
         border = javax.swing.border.CompoundBorder(
@@ -465,25 +476,59 @@ class PluginSettingsPanel @JvmOverloads constructor(
     }
 
     /**
+     * F2（T-FramePrefixDisplay）：把一个前缀文本框装进**自带滚动**的可见框里。
+     *
+     * <p>为什么必须包：JBTextArea 自己不滚动，可见高恒等于框高——20 行前缀（真实用法就是几十个包名）
+     * 的后半段既滚不到也点不到，用户只能靠方向键盲改。包一层 `JBScrollPane`（横向恒不滚、靠 lineWrap
+     * 折行）后，内容高随文本增长、可见框固定在 [FRAME_PREFIX_FIELD_MIN_HEIGHT]…由分栏拖拽调整。
+     *
+     * <p>为什么保底高度落在这里而不是文本框上：JViewport 按 **view 的 preferred** 决定内容高，
+     * 钉死文本框首选高等于把内容裁成框高（滚动条永远不会出现）——保底必须钉在滚动容器（可见框）上。
+     * 边框不重复：文本框自身已按平台编辑器形态画了边框（T-FramePrefixVisibility F1b），滚动容器裸装。
+     */
+    internal fun framePrefixFieldMount(field: JComponent): com.intellij.ui.components.JBScrollPane =
+        com.intellij.ui.components.JBScrollPane(
+            field,
+            com.intellij.ui.components.JBScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+            com.intellij.ui.components.JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER,
+        ).apply {
+            border = null
+            viewport.border = null
+            preferredSize = java.awt.Dimension(field.preferredSize.width, FRAME_PREFIX_FIELD_MIN_HEIGHT)
+            minimumSize = java.awt.Dimension(field.minimumSize.width, FRAME_PREFIX_FIELD_FLOOR_HEIGHT)
+        }
+
+    /**
      * T-FramePrefixResize：两前缀框的垂直分栏——拖拽中缝即重分配两框高度（语义经用户 2026-10-05
      * 确认：互相腾挪、总高固定），比例经 proportionKey 记忆跨重启（同款形态见 SqlPreviewPanel 预览分栏）。
      * 每格 = 标签（左、顶对齐，两格标签同宽对齐）+ 文本框（占满余宽）；rebuild 重建新实例时按同键自动加载记忆比例。
+     *
+     * <p>F2：标签列宽 = max(两标签自然宽) + [FRAME_PREFIX_LABEL_SLACK]，且不低于
+     * [FRAME_PREFIX_LABEL_MIN_WIDTH]。原实现直接取 max(自然宽) 作列宽（本机实测 185px 对文本 185px，
+     * 零余量），字体/DPI/HiDPI 缩放或中文字形回退字体略宽即被 JBLabel 渲染成省略号——真机截图
+     * `源码捕获帧过滤前缀（一行一…` 即此形态，用户既看不到完整标签也看不到「一行一个」的单位提示。
+     * 标签同时挂全文 tooltip：极端缩放下即便仍被截断，悬停也能读到全文（诚实兜底，不假装没截断）。
      */
     internal fun buildFramePrefixesSplitter(): com.intellij.ui.OnePixelSplitter {
         val skipLabel = JBLabel(MpSqlVisualizerBundle.message("settings.sourceFrameSkipPrefixes"))
         val bizLabel = JBLabel(MpSqlVisualizerBundle.message("settings.sourceFrameBizJarPrefixes"))
-        val labelWidth = maxOf(skipLabel.preferredSize.width, bizLabel.preferredSize.width)
+        val labelWidth = maxOf(
+            maxOf(skipLabel.preferredSize.width, bizLabel.preferredSize.width) + FRAME_PREFIX_LABEL_SLACK,
+            FRAME_PREFIX_LABEL_MIN_WIDTH,
+        )
         for (label in listOf(skipLabel, bizLabel)) {
             label.verticalAlignment = javax.swing.SwingConstants.TOP
             label.preferredSize = java.awt.Dimension(labelWidth, label.preferredSize.height)
             label.border = javax.swing.border.EmptyBorder(0, 0, 0, 8)
+            label.toolTipText = label.text
         }
         fun cell(label: JBLabel, field: JComponent): JPanel = JPanel(BorderLayout()).apply {
             isOpaque = false
             // 上下各 4px 呼吸空隙，中缝分隔条不贴框
             border = javax.swing.border.EmptyBorder(4, 0, 4, 0)
             add(label, BorderLayout.WEST)
-            add(field, BorderLayout.CENTER)
+            // F2：文本框经滚动容器入场（20 行前缀末行可达），见 framePrefixFieldMount
+            add(framePrefixFieldMount(field), BorderLayout.CENTER)
         }
         return com.intellij.ui.OnePixelSplitter(true, "mpvs.settings.framePrefixes.split", 0.5f).apply {
             firstComponent = cell(skipLabel, frameSkipPrefixesField)

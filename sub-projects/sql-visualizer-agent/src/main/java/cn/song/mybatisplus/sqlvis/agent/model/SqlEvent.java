@@ -28,6 +28,15 @@ public final class SqlEvent {
     public String stackDigest;
     /** 方法聚焦键 {SimpleClass}#{method}（T-M56-06）。 */
     public String methodKey;
+    /**
+     * F3（T-FramePrefixDisplay）：{@link #sourceFile} 是否来自「前缀剔空后的回退位置」——即该位置其实落在
+     * 用户登记的过滤前缀名单内（框架自己发起 SQL 的常态形态），IDE 侧据此在来源段加
+     * {@code ⚠框架帧（已按前缀过滤）}，避免用户把「前缀剔空」误读成「没抓到来源」。
+     *
+     * <p>协议兼容：JSON 键 {@code ff} 仅在 true 时写出（Jsons.writeEvent）——常态事件字节面零变化；
+     * 旧 IDE 忽略未知键、新 IDE 读旧 agent 事件（无该键）按 false 计，双向兼容。
+     */
+    public boolean frameFallback;
     /** 请求聚合标签（MDC 兜底，T-M56-07）。 */
     public String requestTag;
     /** 参数快照 [index, valueText|null, type|null]（已过脱敏层）。 */
