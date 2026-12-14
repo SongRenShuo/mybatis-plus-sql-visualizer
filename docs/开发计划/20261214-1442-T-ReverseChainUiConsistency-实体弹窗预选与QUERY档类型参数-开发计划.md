@@ -1,14 +1,14 @@
-# T-ReverseChainUiConsistency —— 实体弹窗预选显示与 QUERY 档类型参数 · 开发计划
+# T-ReverseChainUiConsistency —— 实体弹窗预选显示、QUERY 档类型参数与 JOIN key 归一 · 开发计划
 
 - **立项日期**：2026-12-14 14:42（UTC+8）
 - **基线**：`lane/select-star-projection` @ `487b72324`（= 反向链六条修复的集成分支，CI gate 绿在 `91effe26b`）
 - **来源**：2026-12-14 14:26–14:42 用户真机补验「三条未验项」时发现（沙盒 `build/MPSV-REVSILENT`，IU-2024.3.7.1，demo 工程）
-- **状态**：**已立项 · 未实施**（未授权改代码）
+- **状态**：**已立项 · 已授权实施**（2026-12-14 14:42 两条立项；14:48 用户「把 T-JoinKeySwap 也立项一起做」⇒ 三条一并实施）
 - **关联册**：[20261214-0125-T-ReverseSilentDrop-星号投影与表别名残留-开发计划.md](20261214-0125-T-ReverseSilentDrop-星号投影与表别名残留-开发计划.md)（本册两条都是那轮补验的副产品，不在六条修复范围内）
 
 ---
 
-## 一、为什么现在立这两条
+## 一、为什么现在立这三条
 
 反向链六条修复本身已收口（CI 绿 + 沙盒六项 PASS）。用户接手补验三条未验项时，**功能全过**，但暴露两处「产物对、界面/档位不一致」的问题：
 
@@ -16,6 +16,7 @@
 |---|---|---|
 | 1 | 实体选择弹窗打开时，主表与联表**两行都显示「未指定（回落字符串列名）」**，可产物里明明带上了 `DeviceInfoEntity` | 以为没自动识别到实体，于是手动点「选择...」重选一遍——白干 |
 | 2 | 形态切到 `QueryWrapper（恒字符串列名）` 时，类型参数变成 `QueryWrapper<TOrder>` 并附「请按实际类名调整」；同一 SQL 在「自动」档给的是 `Order` | 明明能认出来，为什么这一档要我自己改类名 |
+| 3 | `ON t.id = a.user_id`（自然语序）时 JOIN 退化成字符串形态，反序写才出 lambda | 我照常写 SQL 就摸不到更好的形态 |
 
 两条都不影响生成代码的正确性，但都属「信息不一致 / 界面在骗人」，与用户此前明确反感的「静默 / 误导」同源。
 
@@ -131,16 +132,81 @@ QUERY 档也把**已解析的候选实体**传给生成器，但**只用于**：
 
 ---
 
-## 四、建议同时立项（**未拍板**）
+## 四、T-JoinKeySwap（**2026-12-14 14:48 用户拍板：一并立项、一起做**，建议 **3 中**）
 
-**`T-JoinKeySwap` —— JOIN key 左右颠倒**（册 §3.5 已登记未立项）。
+### 4.1 现象
 
-本轮补验 ① 就是被它挡住的：
+`ON t.id = a.user_id`（自然语序，主表列在前）时，JOIN 退化成字符串形态：
 
-- `ON t.id = a.user_id`（更常见的写法）⇒ 解析侧 `left=t.id / right=a.user_id`，生成侧假设 `left=副表 / right=主表` ⇒ `rightField = DeviceInfoEntity.columnToField["user_id"]` = null ⇒ `canLambdaJoin=false` ⇒ **回落字符串 join**（`MPJQueryWrapper` + `leftJoin("user_address a ON …")`）。
-- `ON a.user_id = t.id`（副表列在前）⇒ 才走到 `MPJLambdaWrapper` + `.leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)`。
+```
+new MPJQueryWrapper<>(DeviceInfoEntity.class)
+    .selectAll(DeviceInfoEntity.class).select("a.address")
+    .leftJoin("user_address a ON t.id = a.user_id");
+```
 
-也就是说：**MPJ_LAMBDA 分支功能是好的，但用户按自然语序写 SQL 就摸不到它**。建议单独立项（估 3 中：不静默错数据，但让一半用户拿不到更好形态）。
+把 ON 反过来写（`ON a.user_id = t.id`）才走到 lambda：
+
+```
+new MPJLambdaWrapper<DeviceInfoEntity>()
+    .selectAll(DeviceInfoEntity.class).select(AddressDO::getAddress)
+    .leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId);
+```
+
+**MPJ_LAMBDA 分支功能本身是好的，但用户按自然语序写 SQL 就摸不到它**——这是本轮补验 ① 被卡住的直接原因。
+
+### 4.2 根因
+
+- 解析侧：`SqlReverseParser.kt:1072` 造 `Condition.ColumnComparison(column, right)`，`column` = `=` 左侧先出现的列，`right` = 右侧。**不带任何角色语义**（谁是副表、谁是主表）。
+- 生成侧：`JavaCodeGenerator.kt:334-335`（`renderJoins`）、`:376-377`（子查询 join）、`:435-436`（`canLambdaJoin`）**三处都假设 `key.left` 属于副表、`key.right` 属于主表**：
+  ```kotlin
+  val leftField  = sub.columnToField[key.left.columnName]      // 副表找 left
+  val rightField = entity.columnToField[key.right.columnName]  // 主表找 right
+  ```
+- 于是 `ON t.id = a.user_id` ⇒ `sub.columnToField["id"]` 命中（副表也有 id 列）、`entity.columnToField["user_id"]` = null（主表无 user_id）⇒ `canLambdaJoin=false` ⇒ 回落字符串 join。
+
+### 4.3 改法（**归一化在生成侧做，解析侧不动**）
+
+理由：解析侧只是如实记录 SQL 原文顺序，不该替生成侧决定角色；而「谁是副表」只有生成侧知道（`join.alias` + `sub`）。
+
+新增一个归一化函数，在上述**三处调用点统一使用**：
+
+```kotlin
+/** 把等值列对归一到「left=副表列、right=主表列」的角色语义。 */
+private fun normalizeJoinKey(
+    key: Condition.ColumnComparison,
+    joinAlias: String?,
+    sub: EntityTarget,
+    entity: EntityTarget?,
+): Condition.ColumnComparison
+```
+
+判定顺序（先强后弱，避免误判）：
+
+1. **别名判定（首选）**：`key.left.tableAlias == joinAlias` 且 `key.right.tableAlias != joinAlias` ⇒ 原样；反之 ⇒ 交换。两侧别名都等于 joinAlias 或都不等于 ⇒ 进第 2 步。
+2. **字段判定（回退）**：`sub` 有 `left` 列且（`entity == null` 或 `entity` 有 `right` 列）⇒ 原样；否则 `sub` 有 `right` 列且 `entity` 有 `left` 列 ⇒ 交换。
+3. **都不成立 ⇒ 原样返回**（保持既有行为，`canLambdaJoin` 会自然判 false 走字符串 join，不会凭空造错）。
+
+交换只影响 SFunction 的左右参数顺序，**语义完全等价**（等值 join 对称），不改变生成代码的行为。
+
+### 4.4 配对用例（新增 `JoinKeyDirectionTest`）
+
+| # | SQL | 期望 |
+|---|---|---|
+| 1 | `… LEFT JOIN user_address a ON t.id = a.user_id`（自然语序） | `.leftJoin(AddressDO.class, AddressDO::getUserId, DeviceInfoEntity::getId)` |
+| 2 | `… LEFT JOIN user_address a ON a.user_id = t.id`（反序） | 与 #1 **逐字相同** |
+| 3 | 无别名 `… JOIN user_address ON id = user_id` | 两种写法产物相同，且能 lambda 化 |
+| 4 | 多条件 ON（`AND a.status = 1`） | 主键对归一化后仍进 `ext` 链，不退回字符串 join |
+| 5 | 非等值 ON（`ON t.id > a.user_id`） | 仍字符串 join（不变，`ColumnComparison` 不成立） |
+| 6 | `canLambdaJoin` 一致性 | #1 与 #2 均为 true（此前 #1 为 false） |
+| 7 | 歧义保护：两表同名列（`ON t.code = a.code`） | 原样不交换，行为不变（写清这条是刻意的） |
+
+**反向验证**：去掉归一化调用 ⇒ 用例 #1、#2（相等性）、#6 恰红；#3–#5、#7 仍绿。
+
+### 4.5 风险
+
+- 三处调用点必须**同时**归一化，漏一处会出现「`canLambdaJoin` 说能 lambda、实际渲染取不到字段」的不一致；
+- 子查询 join 路径（`:376`）也在内，别只改 `renderJoins`；
+- 不碰解析侧的 `ColumnComparison` 语义（`SqlReverseParserTest` 里有对 left/right 的断言，改解析侧会连带改契约）。
 
 ---
 
@@ -153,7 +219,9 @@ QUERY 档也把**已解析的候选实体**传给生成器，但**只用于**：
 | 3 | QUERY 档类型参数 | `SELECT o.id FROM t_order o WHERE o.id = 1` + QUERY 档 ⇒ `new QueryWrapper<Order>()`、`.select("id")`、注释为「匹配」而非「推断」 |
 | 4 | QUERY 档列名不变 | 同 SQL 的 `.select` / `.eq` 实参仍为字符串，无 `::get` |
 | 5 | 其余四档零变化 | 自动 / Lambda / Wrappers / MPJ 档产物逐字不变（与 `487b72324` 基线对拍） |
-| 6 | 反向验证 | 还原两处实现 ⇒ 对应用例恰红，还原后复绿 |
+| 6 | 反向验证 | 还原各处实现 ⇒ 对应用例恰红，还原后复绿 |
+| 7 | JOIN key 归一 | `ON t.id = a.user_id` 与 `ON a.user_id = t.id` 两种写法的 JOIN 产物**逐字相同**，且都走 lambda |
+| 8 | 三处调用点一致 | `renderJoins` / 子查询 join / `canLambdaJoin` 对同一 join 给出**一致**判定（不存在「说能 lambda 但渲染取不到字段」） |
 
 ---
 
@@ -161,6 +229,6 @@ QUERY 档也把**已解析的候选实体**传给生成器，但**只用于**：
 
 - 不改实体解析策略（`EntityClassFinder` / `EntityResolver`）；
 - 不改弹窗交互（「在依赖库中查找」、✕ 清空、OK/Cancel 语义）；
-- 不碰 JOIN key 颠倒（另立 `T-JoinKeySwap`）；
+- 不改解析侧 `ColumnComparison` 的 left/right 语义（归一化只在生成侧做，避免连带改 `SqlReverseParserTest` 契约）；
 - 不碰反向链六条修复已交付的任何行为；
 - 不 push、不合 master、不动 `update/update.json`。
