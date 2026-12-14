@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.reverse
 
+import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.Connector
 import cn.song.mybatisplus.visualizer.model.LikePosition
@@ -71,6 +72,27 @@ object JavaCodeGenerator {
         val resultTypeText: String? = null,
     )
 
+    /**
+     * 实体使用范围（T-QueryModeEntityType）：决定 `entity != null` 打开哪些旁路。
+     *
+     * QUERY 档（恒字符串列名）即使已解析出候选实体，实体也只该用于**类型参数**与头部
+     * 「实体类 X 由表名 Y 匹配」注释——列名、条件、投影一律字符串。若让实体参与映射（[FULL]），
+     * `entity != null` 会顺带打开几处以实体为条件的旁路：
+     *  - 逻辑删除条件/投影跳过（同一 SQL 在 QUERY 档静默丢 `AND deleted = 0` 与 `deleted` 列）；
+     *  - 未映射列提示（QUERY 档本来全部列都是字符串，提示纯噪音）；
+     *  - 列→字段映射（UPDATE 的 `.set(Order::getStatus, …)`、DELETE 的 `.eq(Order::getId, …)`
+     *    会变成 SFunction，与「恒字符串列名」档位语义直接冲突）；
+     *  - VO 查询升级 MPJ lambda 形态（`new LambdaQueryWrapper<Order>` 把字符串档位整链换掉）。
+     * 所以 QUERY 档显式声明 [TYPE_ONLY]，映射面按 `entity = null` 渲染。
+     */
+    enum class EntityUsage {
+        /** 实体参与列→字段映射与全部实体旁路（lambda / MPJ 形态，既有行为）。 */
+        FULL,
+
+        /** 实体只用于类型参数与头部匹配注释（QUERY 档：列名恒字符串）。 */
+        TYPE_ONLY,
+    }
+
     /** T-M44：按调用类真实方法集选择调用方法——优先链中第一个真实存在的方法；
      *  方法集为空（特殊值/类不可解析）→ 保守返回首选（普通方法）。 */
     private fun InvocationTarget.prefer(primary: String, vararg fallbacks: String): String {
@@ -89,20 +111,28 @@ object JavaCodeGenerator {
      *                    MPJ_LAMBDA → MPJLambdaWrapper；entity 为 null 时恒 QueryWrapper
      * @param invocation  T-M36.7：调用上下文（Service/Mapper 类名 + 可选返回 VO 类名）；
      *                    null → 生成纯 Wrapper/实体表达式，非 null → 生成完整调用语句
+     * @param entityUsage T-QueryModeEntityType：实体使用范围（QUERY 档传 [EntityUsage.TYPE_ONLY]
+     *                    ——实体只进类型参数与头部匹配注释，映射面按无实体渲染）
      */
     fun generate(
         result: SqlReverseResult,
         entity: EntityTarget?,
         wrapperKind: GeneratedWrapper = GeneratedWrapper.LAMBDA,
         invocation: InvocationTarget? = null,
+        entityUsage: EntityUsage = EntityUsage.FULL,
     ): String {
         // 派生表无实体上下文时无法推断类名——在分发前拦下，避免产出不可编译代码
         requireConcreteTable(result.tableName, entity)
-        return when (result.kind) {
-            ReverseStatementKind.SELECT -> generateSelect(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.UPDATE -> generateUpdate(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.DELETE -> generateDelete(result, entity, wrapperKind, invocation)
-            ReverseStatementKind.INSERT -> generateInsert(result, entity, wrapperKind, invocation)
+        // T-FromAliasResidue：单表语句的列限定一律剥除（MP Wrapper 无表别名 API，见该函数 KDoc）
+        val effective = withoutTableAliasResidue(result)
+        // T-QueryModeEntityType：TYPE_ONLY 下映射面统一按「无实体」渲染（列名/条件/投影全字符串，
+        // 逻辑删除跳过与未映射列提示等实体旁路一律不参与）；只有类型参数与头部注释用真实体。
+        val mapped = if (entityUsage == EntityUsage.TYPE_ONLY) null else entity
+        return when (effective.kind) {
+            ReverseStatementKind.SELECT -> generateSelect(effective, entity, mapped, wrapperKind, invocation, entityUsage)
+            ReverseStatementKind.UPDATE -> generateUpdate(effective, entity, mapped, wrapperKind, invocation, entityUsage)
+            ReverseStatementKind.DELETE -> generateDelete(effective, entity, mapped, wrapperKind, invocation, entityUsage)
+            ReverseStatementKind.INSERT -> generateInsert(effective, entity, mapped, wrapperKind, invocation, entityUsage)
         }
     }
 
@@ -110,12 +140,20 @@ object JavaCodeGenerator {
     // 语句渲染（T-M36.7：增删改查）
     // ------------------------------------------------------------------
 
-    /** SELECT：现有 wrapper 表达式；T-M37 多表 JOIN → MPJ 形态（selectAll + join 链）。 */
+    /**
+     * SELECT：现有 wrapper 表达式；T-M37 多表 JOIN → MPJ 形态（selectAll + join 链）。
+     *
+     * @param entity 真实体（类型参数 / 头部匹配注释 / 调用行泛型用）
+     * @param mapped 映射用实体——T-QueryModeEntityType 的 [EntityUsage.TYPE_ONLY] 下为 null
+     *               （QUERY 档列名恒字符串，实体不参与映射与实体旁路）
+     */
     private fun generateSelect(
         result: SqlReverseResult,
         entity: EntityTarget?,
+        mapped: EntityTarget?,
         wrapperKind: GeneratedWrapper,
         invocation: InvocationTarget?,
+        entityUsage: EntityUsage,
     ): String {
         val sb = StringBuilder()
         val isJoin = result.joins.isNotEmpty()
@@ -146,49 +184,66 @@ object JavaCodeGenerator {
         // MConsumer 子查询形态也属于 lambda 形态，需纳入判定
         // T-ReverseGroupLogicDelete：逻辑删除列由 MP 全列展开自动带出，显式再 select 一遍无意义
         val selectColumns = result.selectColumns
-            ?.filterNot { isIgnoredColumn(it.expr) || isInjectedLogicDeleteProjection(it, entity) }
+            ?.filterNot { isIgnoredColumn(it.expr) || isInjectedLogicDeleteProjection(it, mapped) }
         // MP core 的 Lambda 列参数只接受 SFunction；别名/表达式/未映射投影和分组
         // 必须整链使用字符串 Wrapper，不能只把单个列参数换成字符串。
         // （javap 实证：MP core 3.5.14/3.5.17 的 Query/AbstractWrapper/LambdaQueryWrapper/
         //  QueryWrapper 均无 selectAs 重载——lambda 链无法表达 `列 AS 别名`，只能整链回落。）
         val needsStringProjection = result.distinct || selectColumns.orEmpty().any {
-            it.alias != null || renderSelectRef(it, entity).startsWith('"')
+            it.alias != null || renderSelectRef(it, mapped).startsWith('"')
         } || result.groupBy.any {
-            resolveColumn(it.columnName, entity, it.tableAlias) == null
+            resolveColumn(it.columnName, mapped, it.tableAlias) == null
         }
         val effectiveKind = when {
-            isJoin && !result.joins.all { canLambdaJoin(it, entity) || canMConsumerJoin(it, entity) } -> GeneratedWrapper.MPJ_QUERY
+            isJoin && !result.joins.all { canLambdaJoin(it, mapped) || canMConsumerJoin(it, mapped) } -> GeneratedWrapper.MPJ_QUERY
             wrapperKind in JOIN_WRAPPERS -> wrapperKind
-            isJoin && entity != null -> GeneratedWrapper.MPJ_LAMBDA
+            isJoin && mapped != null -> GeneratedWrapper.MPJ_LAMBDA
             isJoin -> GeneratedWrapper.MPJ_QUERY
-            voQuery -> if (entity != null) GeneratedWrapper.MPJ_LAMBDA else GeneratedWrapper.MPJ_QUERY
-            wrapperKind == GeneratedWrapper.WRAPPERS_LAMBDA && (entity == null || needsStringProjection) -> GeneratedWrapper.WRAPPERS_QUERY
-            wrapperKind == GeneratedWrapper.LAMBDA && entity != null && needsStringProjection -> GeneratedWrapper.QUERY
+            voQuery -> if (mapped != null) GeneratedWrapper.MPJ_LAMBDA else GeneratedWrapper.MPJ_QUERY
+            wrapperKind == GeneratedWrapper.WRAPPERS_LAMBDA && (mapped == null || needsStringProjection) -> GeneratedWrapper.WRAPPERS_QUERY
+            wrapperKind == GeneratedWrapper.LAMBDA && mapped != null && needsStringProjection -> GeneratedWrapper.QUERY
             else -> wrapperKind
         }
-        appendHeader(sb, result, entity, effectiveKind, invocation)
+        appendHeader(sb, result, entity, effectiveKind, invocation, entityUsage)
         if (effectiveKind != wrapperKind && !isJoin && !voQuery && wrapperKind !in JOIN_WRAPPERS) {
-            sb.append("// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n")
+            sb.append(stringFallbackComment(result, selectColumns))
         }
         // 字符串形态只改变列渲染，不丢弃实体类型或调用上下文。
         val stringCore = effectiveKind == GeneratedWrapper.QUERY || effectiveKind == GeneratedWrapper.WRAPPERS_QUERY ||
             (effectiveKind == GeneratedWrapper.LAMBDA && entity == null)
-        val columnEntity = if (stringCore) null else entity
         val rawMode = effectiveKind == GeneratedWrapper.MPJ_QUERY
+        // T-MpjWrapperApi：MPJ_QUERY 的列类型是 String（`MPJQueryWrapper<T> extends
+        // AbstractWrapper<T, String, …>`，javap 实证：eq/groupBy/orderByAsc 只有 String 重载，
+        // 无 SFunction 重载），故条件/分组/排序列必须与 select 一样走字符串——否则
+        // `eq(User::getId, 1)` 在 javac 处即 `String is not a functional interface`，产物编译不过。
+        // 触发面：至少一个 JOIN 不能 lambda 化（无别名 / ON 非「单列等值对 + 副表简单条件」/
+        // join key 未映射）导致整链回落 MPJ_QUERY。MPJ_LAMBDA 分支不受影响（仍吐 SFunction）。
+        val columnEntity = if (stringCore || rawMode) null else mapped
         val chain = buildString {
-            val conditions = filterConditions(result.conditions, entity)
+            val conditions = filterConditions(result.conditions, mapped)
             if (isJoin) {
                 // 多表：主表 selectAll（列清单未显式指定时）——MPJ 语义
-                if (selectColumns == null || selectColumns.isEmpty()) {
+                // T-SelectStarProjection：星号投影项降级为 selectAll(主实体)，其余列逐条
+                // select(...) 追加（MPJ 的 select 是追加语义）——副表列与表达式列不再整段丢失
+                val projection = selectColumns.orEmpty()
+                val starProjection = projection.any { isStarColumn(it) }
+                if (selectColumns == null || projection.isEmpty() || starProjection) {
                     append("\n    .selectAll(")
                         .append(entity?.className ?: entityClassName(result.tableName))
                         .append(".class)")
+                    projection.filterNot { isStarColumn(it) }.forEach {
+                        append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode))
+                    }
                 } else {
-                    selectColumns.forEach {
-                        append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode))
+                    projection.forEach {
+                        append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode))
                     }
                 }
-                renderJoins(result, entity).forEach { append("\n    .").append(it) }
+                // T-DistinctStar：JOIN 分支原先整段没有 DISTINCT 渲染——即使投影清单完整
+                // （SELECT DISTINCT t.id, a.street … JOIN）也丢。MPJ 两个 Wrapper 均有 distinct()，
+                // 直接渲染，不依赖投影清单是否为空。
+                if (result.distinct) append("\n    .distinct()")
+                renderJoins(result, mapped, rawMode).forEach { append("\n    .").append(it) }
                 conditions.forEach { append("\n    .").append(renderCondition(it, columnEntity)) }
                 renderGroupBy(result, columnEntity).forEach { append("\n    .").append(it) }
                 result.having?.let { append("\n    .").append(renderHaving(it, columnEntity)) }
@@ -200,13 +255,27 @@ object JavaCodeGenerator {
                     append("\n    .last(\"FOR UPDATE\")")
                 }
             } else {
-                if (selectColumns != null && selectColumns.isNotEmpty()) {
-                    if (result.distinct) {
-                        // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
-                        append("\n    .select(")
-                            .append(javaString("DISTINCT " + selectColumns.joinToString(", ") { renderSelectRaw(it) }))
-                            .append(")")
-                    } else if (stringCore) {
+                // T-DistinctStar：DISTINCT 不再依赖投影清单是否为空——原先它被包在
+                // 「清单非 null 且非空」的门内，星号/整表（清单 null）与过滤后为空（如
+                // serialVersionUID）两条路径都把 DISTINCT 静默吞掉。MP core 无 selectDistinct，
+                // DISTINCT 只能靠单串 select("DISTINCT …") 承载；清单为空时用 `DISTINCT *`
+                // 保住语义（等同 MP 全列）。
+                // T-SelectStarProjection：非 JOIN 单表下星号等同全列——含星号时不生成
+                // .select()（维持 MP 全列语义），其余列被星号覆盖，语义等价
+                val projection = selectColumns.orEmpty()
+                val starProjection = projection.any { isStarColumn(it) }
+                if (result.distinct) {
+                    // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
+                    val explicit = projection.filterNot { isStarColumn(it) }
+                    val distinctRaw = explicit
+                        .takeIf { it.isNotEmpty() && !starProjection }
+                        ?.joinToString(", ") { renderSelectRaw(it) }
+                        ?: "*"
+                    append("\n    .select(")
+                        .append(javaString("DISTINCT $distinctRaw"))
+                        .append(")")
+                } else if (selectColumns != null && selectColumns.isNotEmpty() && !starProjection) {
+                    if (stringCore) {
                         // MP core select 是覆盖，不是追加；所有投影必须在一次调用中提交。
                         append("\n    .select(")
                             .append(selectColumns.joinToString(", ") { javaString(renderSelectRaw(it)) })
@@ -214,11 +283,11 @@ object JavaCodeGenerator {
                     } else if (selectColumns.any { it.alias != null }) {
                         // 含 AS 别名的列无法并入单个 .select(...)，逐列渲染 .select/.selectAs（T-M46）
                         selectColumns.forEach {
-                            append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode))
+                            append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode))
                         }
                     } else {
                         append("\n    .select(")
-                            .append(selectColumns.joinToString(", ") { renderSelectRef(it, entity) })
+                            .append(selectColumns.joinToString(", ") { renderSelectRef(it, mapped) })
                             .append(")")
                     }
                 }
@@ -234,11 +303,33 @@ object JavaCodeGenerator {
                 }
             }
         }
-        val wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, entity, effectiveKind)
+        val wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, mapped, effectiveKind)
+        // T-QueryModeEntityType：类型参数与调用行泛型用**真实体**（QUERY 档同样要出已解析类名）
         val entityName = entity?.className ?: entityClassName(result.tableName)
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, effectiveKind, chain, invocation) {
             selectInvocation(result, entity, invocation!!)
         }
+    }
+
+    /**
+     * 字符串 Wrapper 回落留痕（T-DistinctStar）。
+     *
+     * 旧文案无条件写「保留全部投影及别名」——投影清单为空（星号/整表，或被过滤后为空）时
+     * 根本没有「全部投影及别名」可保留，DISTINCT 被吞时这句更是误导。现在按投影现状如实描述。
+     */
+    private fun stringFallbackComment(result: SqlReverseResult, selectColumns: List<SelectColumn>?): String {
+        // T-SelectStarProjection：星号项降级为全列，不算「显式投影」——只有星号项时
+        // 仍属「投影清单为空」分支，不得宣称「保留全部投影及别名」（那是在保留 * 本身）
+        val projection = selectColumns.orEmpty().filterNot { isStarColumn(it) }
+        if (projection.isNotEmpty()) {
+            return "// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n"
+        }
+        val projectionState = if (result.distinct) {
+            "投影清单为空，DISTINCT 由 select(\"DISTINCT *\") 承载（等同 MP 全列）"
+        } else {
+            "投影清单为空，未生成显式 select(...) 投影（等同 MP 全列）"
+        }
+        return "// 注意：需要字符串列的语义无法用 lambda 表达，整条查询已回落字符串 Wrapper；$projectionState\n"
     }
 
     // ------------------------------------------------------------------
@@ -258,9 +349,15 @@ object JavaCodeGenerator {
      * `leftJoin(副实体.class, 副::getX, 主::getY)`；否则字符串 raw join
      * `leftJoin("address t1 ON <原文>")`（仅 StringJoin 形态——MPJQueryWrapper 合法，
      * MPJLambdaWrapper 无 leftJoin(String)，1.5.6 实证；形态分发见 generateSelect.canLambdaJoin）。
+     *
+     * T-MpjWrapperApi：[rawMode]（整链回落 MPJ_QUERY）时**一律**字符串 join——混合链里可 lambda 化
+     * 的那条若照旧吐 `leftJoin(Address.class, Address::getUserId, User::getId)`，javac 会报
+     * `StringJoin.leftJoin(String,Object...) is not applicable`（javap 实证：MPJQueryWrapper 只实现
+     * StringJoin，无 Class+SFunction 重载），一条不可 lambda 化的 JOIN 会把整条链拖成不可编译。
      */
-    private fun renderJoins(result: SqlReverseResult, entity: EntityTarget?): List<String> =
+    private fun renderJoins(result: SqlReverseResult, entity: EntityTarget?, rawMode: Boolean = false): List<String> =
         result.joins.map { join ->
+            if (rawMode) return@map stringJoin(join)
             // 优先尝试 MConsumer 子查询形态
             if (join.subQuery != null && entity != null) {
                 val mConsumer = renderMConsumerJoin(join, entity)
@@ -270,8 +367,11 @@ object JavaCodeGenerator {
             if (canLambdaJoin(join, entity)) {
                 val sub = entity!!.subEntities[join.alias]!!
                 val info = extractJoinKey(join, sub)!!
-                val leftField = sub.columnToField[info.key.left.columnName]!!.replaceFirstChar { it.uppercase() }
-                val rightField = entity.columnToField[info.key.right.columnName]!!.replaceFirstChar { it.uppercase() }
+                // T-JoinKeySwap：解析侧只记原文左右顺序，这里归一到「left=副表列、right=主表列」
+                // ——否则自然语序 `ON t.id = a.user_id` 会交叉取空（副表找 id、主表找 user_id）
+                val key = normalizeJoinKey(info.key, join.alias, sub, entity)
+                val leftField = sub.columnToField[key.left.columnName]!!.replaceFirstChar { it.uppercase() }
+                val rightField = entity.columnToField[key.right.columnName]!!.replaceFirstChar { it.uppercase() }
                 val base = "${joinMethod(join.type)}(${sub.className}.class, " +
                     "${sub.className}::get$leftField, " +
                     "${entity.className}::get$rightField"
@@ -286,9 +386,13 @@ object JavaCodeGenerator {
                     "$base,\n            ext -> $extChain)"
                 }
             } else {
-                "${joinMethod(join.type)}(\"${javaEscape(joinString(join))}\")"
+                stringJoin(join)
             }
         }
+
+    /** 字符串联接形态（StringJoin）：`leftJoin("address t1 ON …")`。 */
+    private fun stringJoin(join: ReverseJoin): String =
+        "${joinMethod(join.type)}(\"${javaEscape(joinString(join))}\")"
 
     /**
      * 渲染 MConsumer 子查询 JOIN 形态。
@@ -306,8 +410,10 @@ object JavaCodeGenerator {
             ?: return null
 
         // 提取 join key（ON 等值列对）
-        val key = extractJoinKey(join, sub)?.key ?: join.onConditions.filterIsInstance<Condition.ColumnComparison>().singleOrNull()
+        val rawKey = extractJoinKey(join, sub)?.key ?: join.onConditions.filterIsInstance<Condition.ColumnComparison>().singleOrNull()
             ?: return null
+        // T-JoinKeySwap：与 renderJoins / canLambdaJoin 同款归一（派生表无外层别名时用子查询别名判定）
+        val key = normalizeJoinKey(rawKey, join.alias ?: subQuery.alias, sub, entity)
         val leftField = sub.columnToField[key.left.columnName]?.replaceFirstChar { it.uppercase() } ?: return null
         val rightField = entity.columnToField[key.right.columnName]?.replaceFirstChar { it.uppercase() } ?: return null
 
@@ -367,9 +473,48 @@ object JavaCodeGenerator {
     private fun canLambdaJoin(join: ReverseJoin, entity: EntityTarget?): Boolean {
         val sub = join.alias?.let { entity?.subEntities?.get(it) } ?: return false
         val info = extractJoinKey(join, sub) ?: return false
-        val leftField = sub.columnToField[info.key.left.columnName]
-        val rightField = entity?.columnToField?.get(info.key.right.columnName)
+        // T-JoinKeySwap：与 renderJoins 同款归一——两处若不一致，会出现「说能 lambda、渲染却取不到字段」
+        val key = normalizeJoinKey(info.key, join.alias, sub, entity)
+        val leftField = sub.columnToField[key.left.columnName]
+        val rightField = entity?.columnToField?.get(key.right.columnName)
         return leftField != null && rightField != null
+    }
+
+    /**
+     * 把等值列对归一到「left=副表列、right=主表列」的角色语义（T-JoinKeySwap）。
+     *
+     * 解析侧（[SqlReverseParser] 的 `parseBinary`）只如实记录 SQL 原文左右顺序，**不带角色语义**；
+     * 「谁是副表」只有生成侧知道（[joinAlias] + [sub]）。缺了这层归一，用户按自然语序写
+     * `ON t.id = a.user_id`（主表列在前）就会交叉取空（副表找 id、主表找 user_id），被判
+     * 「不可 lambda 化」→ 回落字符串 join；只有反序 `ON a.user_id = t.id` 才摸得到 MPJ lambda 形态。
+     *
+     * 判定顺序（先强后弱，避免误判）：
+     *  1. **别名优先**：left 属副表而 right 不属 → 原样；反之 → 交换；两侧都属/都不属 → 第 2 步；
+     *  2. **字段回退**：副实体有 left 列且（无主实体 或 主实体有 right 列）→ 原样；
+     *     否则副实体有 right 列且主实体有 left 列 → 交换；
+     *  3. **都不成立 → 原样**（保持既有行为：`canLambdaJoin` 自然判 false 走字符串 join，不凭空造错）。
+     *
+     * 等值 join 对称，交换只影响 SFunction 左右实参顺序，语义完全等价；[Condition.ColumnComparison]
+     * 本身不可变，故交换即新建对象（原对象原样返回时不做拷贝）。
+     */
+    private fun normalizeJoinKey(
+        key: Condition.ColumnComparison,
+        joinAlias: String?,
+        sub: EntityTarget,
+        entity: EntityTarget?,
+    ): Condition.ColumnComparison {
+        val leftIsSub = joinAlias != null && key.left.tableAlias == joinAlias
+        val rightIsSub = joinAlias != null && key.right.tableAlias == joinAlias
+        if (leftIsSub != rightIsSub) {
+            return if (leftIsSub) key else Condition.ColumnComparison(key.right, key.left, key.toggle)
+        }
+        val subHasLeft = sub.columnToField.containsKey(key.left.columnName)
+        val subHasRight = sub.columnToField.containsKey(key.right.columnName)
+        if (subHasLeft && (entity == null || entity.columnToField.containsKey(key.right.columnName))) return key
+        if (subHasRight && entity != null && entity.columnToField.containsKey(key.left.columnName)) {
+            return Condition.ColumnComparison(key.right, key.left, key.toggle)
+        }
+        return key
     }
 
     /** JOIN 键信息：等值列对（key）+ 副表额外 ext 条件。 */
@@ -430,15 +575,18 @@ object JavaCodeGenerator {
         else -> invocation.callerClass.replaceFirstChar { it.lowercaseChar() }
     }
 
-    /** UPDATE：UpdateWrapper 链（set/setSql）+ 条件；带调用类 → Service.update / Mapper.update(null, wrapper)。 */
+    /** UPDATE：UpdateWrapper 链（set/setSql）+ 条件；带调用类 → Service.update / Mapper.update(null, wrapper)。
+     *  [mapped] 语义同 [generateSelect]（TYPE_ONLY 下为 null）。 */
     private fun generateUpdate(
         result: SqlReverseResult,
         entity: EntityTarget?,
+        mapped: EntityTarget?,
         wrapperKind: GeneratedWrapper,
         invocation: InvocationTarget?,
+        entityUsage: EntityUsage,
     ): String {
         val sb = StringBuilder()
-        appendHeader(sb, result, entity, wrapperKind, invocation)
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage)
         if (result.conditions.isEmpty()) {
             sb.append("// ⚠ [BlockAttack] 无 WHERE 条件，将更新全表数据！\n")
         }
@@ -449,16 +597,16 @@ object JavaCodeGenerator {
                 if (set.rawSql != null) {
                     append("setSql(\"").append(javaEscape(set.rawSql)).append("\")")
                 } else {
-                    append("set(").append(renderColumnRef(set.column, entity)).append(", ")
+                    append("set(").append(renderColumnRef(set.column, mapped)).append(", ")
                         .append(set.value?.let { javaValue(it) } ?: "null")
                         .append(")")
                 }
             }
-            filterConditions(result.conditions, entity).forEach { append("\n    .").append(renderCondition(it, entity)) }
-            renderOrderBy(result, entity).forEach { append("\n    .").append(it) }
+            filterConditions(result.conditions, mapped).forEach { append("\n    .").append(renderCondition(it, mapped)) }
+            renderOrderBy(result, mapped).forEach { append("\n    .").append(it) }
             result.limit?.let { append("\n    .last(\"").append(javaEscape(renderLimit(it))).append("\")") }
         }
-        val wrapperClass = wrapperClassFor(UPDATE_WRAPPER_CLASSES, entity, wrapperKind)
+        val wrapperClass = wrapperClassFor(UPDATE_WRAPPER_CLASSES, mapped, wrapperKind)
         val entityName = entity?.className ?: entityClassName(result.tableName)
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, wrapperKind, chain, invocation) {
             // T-M44：update 缺失时回落 JoinMapper/JoinService 的 updateJoin(null, wrapper)（实体参数 null，同形）
@@ -476,22 +624,26 @@ object JavaCodeGenerator {
      * 多表（deleteTargets 非空）→ MPJ DeleteJoinWrapper 形态（对齐正向链路 DELETE_JOIN）：
      * `new DeleteJoinWrapper<>(主实体.class, 副实体.class, ...)` + join 链 + 条件链；
      * 调用类存在 → `xxxMapper.deleteJoin(wrapper)` / `xxxService.deleteJoin(wrapper)`。
+     * [mapped] 语义同 [generateSelect]（TYPE_ONLY 下为 null——QUERY 档不生成 DeleteJoinWrapper）。
      */
     private fun generateDelete(
         result: SqlReverseResult,
         entity: EntityTarget?,
+        mapped: EntityTarget?,
         wrapperKind: GeneratedWrapper,
         invocation: InvocationTarget?,
+        entityUsage: EntityUsage,
     ): String {
         val sb = StringBuilder()
-        appendHeader(sb, result, entity, wrapperKind, invocation)
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage)
         if (result.conditions.isEmpty()) {
             sb.append("// ⚠ [BlockAttack] 无 WHERE 条件，将删除全表数据！\n")
         }
         val multiTable = result.deleteTargets.isNotEmpty()
         if (multiTable) {
-            if (entity == null) {
-                // DeleteJoinWrapper 构造需要实体类（无字符串形态），无实体上下文无法生成
+            if (entity == null || mapped == null) {
+                // DeleteJoinWrapper 构造需要实体类（无字符串形态），无实体上下文无法生成；
+                // QUERY 档（TYPE_ONLY）列名恒字符串，同样不具备 DeleteJoinWrapper 的 lambda join 上下文
                 throw SqlReverseException(0, SqlReverseParser.KEY_UNSUPPORTED, "多表删除需要实体类上下文")
             }
             // DeleteJoinWrapper 是 MPJ 库类——调用类已选定且无 MPJ 能力时无法编译，明确报错
@@ -505,7 +657,7 @@ object JavaCodeGenerator {
             // 1.5.6 实证：DeleteJoinWrapper 无 (Class, Class...) 多类构造；删除目标经 delete(String...)（表名/别名）
             // 声明；join 链仅 lambda 形态（QueryJoin）——ON 非单等值列对或列映射缺失时字符串 join 编译不过，
             // 明确报错优于生成不可编译代码
-            if (!result.joins.all { canLambdaJoin(it, entity) }) {
+            if (!result.joins.all { canLambdaJoin(it, mapped) }) {
                 throw SqlReverseException(
                     0,
                     SqlReverseParser.KEY_UNSUPPORTED,
@@ -518,8 +670,8 @@ object JavaCodeGenerator {
                         .append(result.deleteTargets.joinToString(", ") { "\"$it\"" })
                         .append(")")
                 }
-                renderJoins(result, entity).forEach { append("\n    .").append(it) }
-                filterConditions(result.conditions, entity).forEach { append("\n    .").append(renderCondition(it, entity)) }
+                renderJoins(result, mapped).forEach { append("\n    .").append(it) }
+                filterConditions(result.conditions, mapped).forEach { append("\n    .").append(renderCondition(it, mapped)) }
             }
             return appendWrapperAndInvocation(
                 sb,
@@ -534,11 +686,11 @@ object JavaCodeGenerator {
         }
         // 单表删除：现状不变
         val chain = buildString {
-            filterConditions(result.conditions, entity).forEach { append("\n    .").append(renderCondition(it, entity)) }
-            renderOrderBy(result, entity).forEach { append("\n    .").append(it) }
+            filterConditions(result.conditions, mapped).forEach { append("\n    .").append(renderCondition(it, mapped)) }
+            renderOrderBy(result, mapped).forEach { append("\n    .").append(it) }
             result.limit?.let { append("\n    .last(\"").append(javaEscape(renderLimit(it))).append("\")") }
         }
-        val wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, entity, wrapperKind)
+        val wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, mapped, wrapperKind)
         val entityName = entity?.className ?: entityClassName(result.tableName)
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, wrapperKind, chain, invocation) {
             // T-M44：delete/remove 缺失时回落 deleteJoin(wrapper)（JoinMapper/JoinService 同形单参）
@@ -557,15 +709,18 @@ object JavaCodeGenerator {
      *  - 多行：无调用类 → 每行一个实体 setter 语句，逐行换行输出；
      *    Service 调用类 → `User user1 = ...; User user2 = ...;` + saveBatch(Arrays.asList(user1, user2))；
      *    Mapper 调用类 → 逐条 insert(user1); insert(user2);。
+     * [mapped] 语义同 [generateSelect]（TYPE_ONLY 下为 null——列→字段映射不参与，setter 名按列名驼峰）。
      */
     private fun generateInsert(
         result: SqlReverseResult,
         entity: EntityTarget?,
+        mapped: EntityTarget?,
         wrapperKind: GeneratedWrapper,
         invocation: InvocationTarget?,
+        entityUsage: EntityUsage,
     ): String {
         val sb = StringBuilder()
-        appendHeader(sb, result, entity, wrapperKind, invocation)
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage)
         val entityName = entity?.className ?: entityClassName(result.tableName)
         val entityVar = entityName.replaceFirstChar { it.lowercaseChar() }
         val rows = result.insertValues
@@ -580,7 +735,7 @@ object JavaCodeGenerator {
             if (insertPairs.isEmpty()) return "new $entityName()"
             return buildString {
                 insertPairs.forEachIndexed { i, (colIndex, column) ->
-                    val field = entity?.columnToField?.get(column)
+                    val field = mapped?.columnToField?.get(column)
                         ?: column.split('_').joinToString("") { seg -> seg.replaceFirstChar { it.uppercase() } }
                         .replaceFirstChar { it.lowercaseChar() }
                     val value = row.getOrNull(colIndex)
@@ -815,13 +970,20 @@ object JavaCodeGenerator {
             else -> "new $wrapperClass<$entityName>()"
         }
 
-    /** 注释头（语句类型 + 形态 + 实体来源；T-M36.7 按 kind 标注）。 */
+    /**
+     * 注释头（语句类型 + 形态 + 实体来源；T-M36.7 按 kind 标注）。
+     *
+     * T-QueryModeEntityType：[EntityUsage.TYPE_ONLY]（QUERY 档）只出「由表名匹配」这一行——
+     * 未映射列提示与逻辑删除列注释都以「实体参与映射」为前提（QUERY 档全部列都是字符串、
+     * 逻辑删除条件也不跳过），照搬会自相矛盾，故不参与。
+     */
     private fun appendHeader(
         sb: StringBuilder,
         result: SqlReverseResult,
         entity: EntityTarget?,
         wrapperKind: GeneratedWrapper,
         invocation: InvocationTarget?,
+        entityUsage: EntityUsage = EntityUsage.FULL,
     ) {
         val kindLabel = when (result.kind) {
             ReverseStatementKind.SELECT -> "QueryWrapper"
@@ -842,13 +1004,29 @@ object JavaCodeGenerator {
             sb.append("// 实体类名 $entityName 由表名 ${result.tableName} 推断，请按实际类名调整\n")
         } else {
             sb.append("// 实体类 ${entity.className} 由表名 ${result.tableName} 匹配\n")
-            val unmapped = unmappedColumns(result, entity)
-            if (unmapped.isNotEmpty()) {
-                sb.append("// 注意：以下列未在实体中找到对应字段，已回落字符串列名：${unmapped.joinToString(", ")}\n")
+            if (entityUsage == EntityUsage.FULL) {
+                val unmapped = unmappedColumns(result, entity)
+                if (unmapped.isNotEmpty()) {
+                    sb.append("// 注意：以下列未在实体中找到对应字段，已回落字符串列名：${unmapped.joinToString(", ")}\n")
+                }
+                // T-ReverseGroupLogicDelete：交代被跳过的逻辑删除条件，避免用户误以为生成器漏了条件
+                entity.logicDeleteColumn?.let { column ->
+                    sb.append("// 逻辑删除列 $column 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影\n")
+                }
             }
-            // T-ReverseGroupLogicDelete：交代被跳过的逻辑删除条件，避免用户误以为生成器漏了条件
-            entity.logicDeleteColumn?.let { column ->
-                sb.append("// 逻辑删除列 $column 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影\n")
+        }
+        // T-SerialVersionUid：serialVersionUID 系列列不是数据库列（static final 序列化字段，MP 官方
+        // 不映射），投影中必须继续剔除；但剔除必须留痕——它是唯一「既不保留列、也不留注释」的列类型
+        // （普通未映射列保留为字符串 + 未映射提示、逻辑删除列剔除但有注释）。无痕后果：
+        // `SELECT serialVersionUID` 剔除后投影为空 ⇒ 不生成 .select ⇒ 静默放宽成全列；
+        // `SELECT id, serialVersionUID` ⇒ 静默收窄成只 id。措辞固定为「不是数据库列」，
+        // 与「未在实体中找到对应字段」区分（后者是回落字符串列名，语义不同）。
+        val droppedSerialUid = result.selectColumns.orEmpty().filter { isIgnoredColumn(it.expr) }
+        if (droppedSerialUid.isNotEmpty()) {
+            sb.append("// 注意：列 serialVersionUID 不是数据库列，已从投影中移除\n")
+            if (droppedSerialUid.size == result.selectColumns.orEmpty().size) {
+                // 剩余投影为空时 Wrapper 不带 .select ⇒ 查询会退化为全列，这层后果一并交代
+                sb.append("// 注意：投影已为空，未生成 .select(...)，本次查询将返回全部列\n")
             }
         }
         if (wrapperKind == GeneratedWrapper.MPJ_LAMBDA && entity != null) {
@@ -986,6 +1164,81 @@ object JavaCodeGenerator {
         return javaString(qualified)
     }
 
+    /** 裸标识符形态（表别名）：`u` / `T1` / `_t`。`COUNT(u` 这类函数前缀不是别名。 */
+    private val PLAIN_IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_$]*")
+
+    /**
+     * 表别名残留剥除（T-FromAliasResidue，立项册 20261214-0125 §二）。
+     *
+     * MP 的 `QueryWrapper` / `LambdaQueryWrapper` **没有表别名 API**——生成侧从不渲染
+     * [SqlReverseResult.tableAlias]，但解析侧会把 FROM 别名保留进列引用（`ColumnRef.tableAlias`），
+     * 字符串回落时原样拼成 `"u.id"`，产物 `SELECT u.id FROM user WHERE (u.id = ?)` 在真库必报
+     * `Column "U.ID" not found`（H2 2.2.232 `MODE=MySQL` 实测），而原 SQL 合法。MCP 入口
+     * （`SqlVisualizerReverseSqlTool` 恒传 `entity = null`）100% 命中，面板/右键选了实体则因
+     * 列归属走 SFunction 而不命中。
+     *
+     * 判定口径：
+     *  - **单表语句**（无 JOIN）：列限定只可能指主表，而主表别名 MP 一样表达不了 ⇒ 前缀一律剥掉。
+     *    不按「是否等于 `result.tableAlias`」筛：`SELECT u.id FROM user WHERE u.id = 1`（SQL 本无
+     *    别名，`u` 无处声明）实测与带别名形态**逐字同产物**，同样只能剥；副表别名只存在于 JOIN 语句。
+     *  - **联表语句**：不剥。副表别名（`a.street`）是真实 SQL 片段，剥了就错；主表前缀 `t` 又是
+     *    MPJ 渲染的主表别名（`leftJoin("address a ON t.id = a.user_id")` 即以此为准），也不能动。
+     *  - 大小写：两侧别名都已由解析层剥掉反引号/双引号；未加引号的标识符在 MySQL / PostgreSQL 中
+     *    大小写不敏感（PG 折叠为小写），故前缀判定按裸标识符形态做，不做大小写改写（剥除后不带前缀，
+     *    大小写差异自然消失）。
+     *  - 函数/表达式列（`COUNT(u.id)`、`t.id + 1`）不在剥除面内：`split('.')` 后前缀不是裸标识符即跳过。
+     *
+     * 剥除信息以 warnings 形式挂到结果副本上，由 [appendHeader] 统一渲染成 `// 注意：…`（与其它
+     * 降级留痕同一通道）；副本只在 [generate] 内部使用，不外泄到调用方。
+     */
+    private fun withoutTableAliasResidue(result: SqlReverseResult): SqlReverseResult {
+        if (result.joins.isNotEmpty()) return result
+        val stripped = linkedSetOf<String>()
+
+        fun strip(column: ColumnRef): ColumnRef {
+            val alias = column.tableAlias ?: return column
+            stripped.add(alias)
+            return column.copy(tableAlias = null)
+        }
+
+        fun stripConditions(condition: Condition): Condition = when (condition) {
+            is Condition.Simple -> condition.copy(column = strip(condition.column))
+            is Condition.Unary -> condition.copy(column = strip(condition.column))
+            is Condition.In -> condition.copy(column = strip(condition.column))
+            is Condition.Between -> condition.copy(column = strip(condition.column))
+            is Condition.Like -> condition.copy(column = strip(condition.column))
+            is Condition.Group -> condition.copy(children = condition.children.map { stripConditions(it) })
+            else -> condition
+        }
+
+        // SELECT 列是原文串（可能含 AS 别名、函数、反引号），只剥「裸别名.列名」两段形态
+        fun stripExpr(expr: String): String {
+            val parts = expr.split('.')
+            if (parts.size != 2) return expr
+            val prefix = parts[0].trim('`')
+            if (!PLAIN_IDENTIFIER.matches(prefix)) return expr
+            stripped.add(prefix)
+            return parts[1]
+        }
+
+        val normalized = result.copy(
+            selectColumns = result.selectColumns?.map { it.copy(expr = stripExpr(it.expr)) },
+            conditions = result.conditions.map { stripConditions(it) },
+            groupBy = result.groupBy.map { strip(it) },
+            having = result.having?.let { stripConditions(it) },
+            orderBy = result.orderBy.map { it.copy(column = strip(it.column)) },
+        )
+        if (stripped.isEmpty()) return result
+        return normalized.copy(
+            warnings = normalized.warnings +
+                "MP 无法表达表别名，已剥除 ${stripped.joinToString("、") { "$it." }}",
+        )
+    }
+
+    /** 星号投影项（T-SelectStarProjection）：`*` 与 `别名.*`——渲染时降级为全列。 */
+    private fun isStarColumn(sel: SelectColumn): Boolean =
+        sel.expr == "*" || sel.expr.endsWith(".*")
+
     /** SELECT 列列引用（T-M37 列归属）：原文拆分别名前缀后走列归属；反引号剥壳。 */
     private fun renderSelectRef(sel: SelectColumn, entity: EntityTarget?): String {
         val expr = sel.expr
@@ -1030,7 +1283,8 @@ object JavaCodeGenerator {
      * 判定与渲染共用 [resolveColumn]（主表 + 对应副表 + 唯一副实体兜底）——避免「渲染已归属副实体却仍误报」。 */
     private fun unmappedColumns(result: SqlReverseResult, entity: EntityTarget): List<String> {
         val used = mutableListOf<String>()
-        result.selectColumns?.let { used.addAll(it.map { c -> c.expr }) }
+        // 星号投影项降级为全列，不是「未映射列」（T-SelectStarProjection）
+        result.selectColumns?.filterNot { isStarColumn(it) }?.let { used.addAll(it.map { c -> c.expr }) }
         fun collect(condition: Condition) {
             when (condition) {
                 is Condition.Simple -> used.add(condition.column.qualifiedName)

@@ -2555,3 +2555,58 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 见红就重跑、当 flaky 压下去；② 把 override-only 已豁免误当成 internal 也豁免；③ 以为换 `AppLifecycleListener` 就绕开了 internal（`appStarted` 同样 internal）；④ 把离线缺 IDE 包当改动失败。
 
 **Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
+
+### L180 多条车道各自编译过、合流后大批 `NoSuchMethodError` 是 Kotlin 增量编译残留，不是回归——`--rerun-tasks` 清不掉，必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results` 再读 XML
+
+**背景**（2026-12-14，三条反向链 UI 一致性车道 `390b9b769` / `afd20b3de` / `f68df11f3` 合流）：`JavaCodeGenerator.generate(...)` 新增了 `EntityUsage` 参数（带默认值 ⇒ 生成新的 `generate$default` 桥）。三条车道在各自 worktree 里编译、测试全绿；`--no-ff` 合入集成分支后首次跑定向回归，**24 类 481 例里 144 例红**，报错统一为：
+
+```
+java.lang.NoSuchMethodError: 'java.lang.String ...JavaCodeGenerator.generate$default(..., int, java.lang.Object)'
+```
+
+**误判路径（我踩的）**：先怀疑「三车道语义冲突」，接着怀疑「合并丢了改动」，再试 `--rerun-tasks` 重跑——**仍然 144 红**（`--rerun-tasks` 只重跑任务，不清 Kotlin 增量缓存）。
+
+**正解**：删编译产物再跑，一次转绿：
+
+```bash
+rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/compileKotlin
+./gradlew test --offline --tests "..." --console=plain
+```
+
+**第二个坑（同一次）**：清缓存后我读到「7 类 174 例、1 例 `NoClassDefFoundError: ...Test$用例名$Case`」，看着像真 bug——实际是 `build/test-results/test` 里**上一轮的旧 XML** 没清，读到了过期结果。过滤跑 `--tests` 时 Gradle 未必清空结果目录，必须 `rm -rf build/test-results/<task>` 再读。
+
+**证据**：
+- 合流后首跑：`classes=24 tests=481 fail=144`，全部 `NoSuchMethodError ... generate$default`；
+- `--rerun-tasks` 重跑：同样 `fail=144`；
+- 删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 后：`classes=24 tests=481 fail=0`；
+- 中途误读旧 XML 的读数：`classes=7 tests=174 fail=1`（`NoClassDefFoundError ...$Case`），清 `build/test-results/test` 后消失；
+- 收口 `testFast`：`524 类 5868 例 0 失败 8 skip`。
+
+**正例**：多车道合流后大批同构 `NoSuchMethodError` / `NoClassDefFoundError`（且错误描述符带 `$default`、`$Case` 这类编译器生成名）⇒ 先当**编译产物残留**处理，删产物全量重编，再判是否真回归。
+**反例**：① 见 144 红就去翻三条车道的 diff 找「语义冲突」；② 以为 `--rerun-tasks` 能清增量缓存；③ 清完缓存直接读 `build/test-results` 下残留 XML 当结论；④ 把 `NoClassDefFoundError` 当成测试代码写错。
+
+**Seen 1×（2026-12-14）**
+
+### L181 长任务编排口径：后台跑 + 完成通知唤醒，主控不 `sleep` 轮询；后台脚本必须自带三重硬边界（curl `--max-time`、循环上限、工具层 `timeout`）
+
+**背景**（2026-12-14，用户当场纠正两次）：派完三个子智能体后我用 `sleep 290` 一轮轮轮询，中间一度已经看到 `completed` 又空睡一轮；用户两次点明——「尽量少 sleep，sleep 长了拖慢整个任务」「不是改前台阻塞，而是后台跑 + 自动回调/通知，不要阻塞主控」。
+
+**口径（默认按此执行）**：
+1. 长任务（编译、测试、CI、批量核实）**一律后台**：`run_in_background: true`，然后**结束本轮**，等完成通知唤醒，不原地等。
+2. **不在会话里 `sleep` 轮询**。`sleep` 只允许出现在**后台脚本内部**（后台定时器不占主控），主控的 `sleep` 是纯浪费。
+3. 后台脚本自带**三重硬边界**，缺一就可能挂成僵尸：
+   - 网络：`curl -s --max-time 20 --connect-timeout 8`（curl **默认无超时**，半开连接会一直挂着——这才是真正的僵尸来源）；
+   - 循环：`for i in $(seq 1 N)` 明确上限，到点 `echo "TIMEOUT ..."` 退出；
+   - 工具层：Bash 的 `timeout` 参数（**上限 600000ms**，超了直接报参数错误）。
+4. `run_in_background` **不给 `timeout` 就没有默认超时**——唯一边界来自脚本本身，别指望工具兜底。
+5. 通知能力不对称：后台 **shell** 结束会推「background task finished」提醒；**子智能体（Task）目前不会**（Alma 0.4.2678 实测），只能 `alma subagent list` / `TaskOutput` 兜底，或干脆把 agent 的产物落盘再让 shell 去等。
+
+**证据（2026-12-14 实测）**：
+- 第一版 watcher：无 `--max-time`、60 轮 × 30s；8.5 分钟时按循环上限打印 `TIMEOUT waiting CI (8.5min cap)` 正常退出 —— 循环上限有效；
+- 第二版：`--max-time 20 --connect-timeout 8` + 17 轮 × 30s + 工具层 `timeout: 1200000` ⇒ **被工具拒绝**（`timeout` 最大 600000），改成 600000 后正常；
+- 前台阻塞版（`./gradlew testFast` 7m24s）：结果对，但**整轮 7 分钟主控不可用**，正是用户不想要的形态。
+
+**正例**：起后台 shell 后立刻结束本轮，靠完成通知续上；脚本内 `curl --max-time` + 循环上限 + 工具 `timeout` 三层兜底。
+**反例**：① 主控 `sleep 290` 轮询；② 已经看到 `completed` 还继续睡；③ 后台脚本里裸 `curl`（无超时）；④ 以为 `run_in_background` 会自动超时；⑤ 指望 Task 子智能体完成时自己弹通知。
+
+**Seen 1×（2026-12-14）**

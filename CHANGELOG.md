@@ -17,6 +17,15 @@
 
 ### Fixed
 
+- **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
+- **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
+- **JOIN 的 ON 把主表列写在前也能生成 lambda join（T-JoinKeySwap，`f68df11f3`）**：等值列对按副表/主表角色归一，两种写法产物一致。
+- **星号投影不再丢副表列与表达式列（T-SelectStarProjection，`5ba638f6d`）**：`t.*, a.street` / `t.*, COUNT(...)` 的其余列照常生成，降级到全列时留痕。
+- **DISTINCT 不再被吞（T-DistinctStar，`1d7f6ed4c`）**：投影为空或联表形态也保留 DISTINCT，「保留全部投影」的误导文案改为如实描述。
+- **SQL 转 Java 的括号表达式列不再被换成全列（T-ExpressionColumn，`25315e55b`）**：`SELECT (id + 1)` 与混排的标量列都按原样投影。
+- **生成代码不再带主表别名前缀（T-FromAliasResidue，`dd210400f`）**：单表语句剥掉 `u.`，产物在真库不再报列不存在。
+- **serialVersionUID 被剔除时不再静默（T-SerialVersionUid，`c46c5cada`）**：生成代码补「不是数据库列，已从投影移除」注释。
+- **MPJ 回落字符串 Wrapper 时不再吐 SFunction（T-MpjWrapperApi，`87275fc3b`）**：groupBy/orderBy/条件改字符串列名，生成代码可编译。
 - **框架帧无源码时明说跳不过去（T-SourceFrameAlignment，FR-0053）**：登记前缀后仍只剩 JAR 帧的条目，来源段改标「⚠无源码，不可跳转」，点击不再拿被剔掉的帧当候选。
 - **日志来源与点击跳转同源（T-SourceFrameAlignment F1，FR-0053）**：主位置是框架帧而工程里没有它的源码时，入库即改写成候选栈里首个可解析的业务帧，显示与跳转不再各说一套。
 - **帧前缀剔空不再静默丢来源（T-FramePrefixDisplay F3，FR-0053，`f16bb367f`）**：框架自己发起的 SQL 在登记前缀后不再整段没有来源，改为显示被过滤的帧并标「⚠已按前缀过滤」。

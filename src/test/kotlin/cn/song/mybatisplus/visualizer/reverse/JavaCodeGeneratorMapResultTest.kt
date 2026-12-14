@@ -304,7 +304,9 @@ class JavaCodeGeneratorMapResultTest {
         // 全部列被过滤 → selectColumns 空 → 现有 isNotEmpty 分支自然回落（不生成 select，MP 全列语义）
         val result = SqlReverseResult(tableName = "user", selectColumns = listOf(SelectColumn("serial_version_u_i_d")))
         val code = JavaCodeGenerator.generate(result)
-        assertTrue(code, !code.contains(".select("))
+        // T-SerialVersionUid：剔除后仍不生成 select 链式调用；断言链式调用行而非 ".select(" 子串
+        // ——留痕注释本身含「未生成 .select(...)」字样
+        assertTrue(code, !code.contains("\n    .select"))
         assertTrue(code, !code.contains("serial_version_u_i_d"))
     }
 

@@ -88,6 +88,13 @@ class EntitySelectionDialog(
             panel.add(buildRow(row))
             selections[row.key] = row.candidates.firstOrNull()
         }
+        // T-EntityDialogPreselectLabel：预选写入发生在 buildRow 之后，而 buildRow 内部的
+        // refreshRow 读的是 selections——那时还是 null，标签会渲染成「未指定」且此后无任何刷新。
+        // 这里统一再刷一遍（不依赖 buildRow 与赋值的先后顺序，将来 buildRow 里再加读 selections
+        // 的逻辑也不会重踩）。
+        for (row in currentRows) {
+            selectionLabels[row.key]?.let { refreshRow(row, it) }
+        }
         val content = JPanel(BorderLayout())
         content.add(
             JScrollPane(panel).apply {
@@ -177,7 +184,7 @@ class EntitySelectionDialog(
         rowPanel.add(JBLabel(row.label).apply { toolTipText = row.label })
         rowPanel.add(selectedLabel)
         rowPanel.add(JButton(MpSqlVisualizerBundle.message("dialog.selectEntity.browse")).apply {
-            addActionListener { pickClass(row, selectedLabel) }
+            addActionListener { pickClass(row) }
         })
         rowPanel.add(JButton(CANCEL_ICON).apply {
             isBorderPainted = false
@@ -190,29 +197,35 @@ class EntitySelectionDialog(
             minimumSize = Dimension(12, 12)
             maximumSize = Dimension(12, 12)
             toolTipText = MpSqlVisualizerBundle.message("reverse.panel.clearClass")
-            addActionListener { clearSelection(row, selectedLabel) }
+            addActionListener { applySelection(row, null) }
         })
         refreshRow(row, selectedLabel)
         return rowPanel
     }
 
     /** 弹 Goto Class 选择器（IDE 标准类搜索弹窗，候选 = 项目内全部 Java 类）。 */
-    private fun pickClass(row: TableRow, selectedLabel: JBLabel) {
+    private fun pickClass(row: TableRow) {
         val popup = ChooseByNamePopup.createPopup(project, GotoClassModel2(project), null)
         popup.invoke(object : ChooseByNamePopupComponent.Callback() {
             override fun elementChosen(element: Any?) {
                 val cls = element as? PsiClass ?: return
-                selections[row.key] = cls
-                refreshRow(row, selectedLabel)
+                applySelection(row, cls)
             }
 
             override fun onClose() {}
         }, ModalityState.current(), false)
     }
 
-    private fun clearSelection(row: TableRow, selectedLabel: JBLabel) {
-        selections[row.key] = null
-        refreshRow(row, selectedLabel)
+    /**
+     * 写入某行的选择并立即刷新该行标签（「选择…」回调、✕ 清空、测试缝共用的**唯一**写入口）。
+     *
+     * 抽出来是为了让「状态 + 显示」永远同步：任何改选择的路径都只走这里，不会出现只改
+     * `selections` 而漏刷标签的情形（T-EntityDialogPreselectLabel 的教训）。
+     */
+    private fun applySelection(row: TableRow, psiClass: PsiClass?) {
+        selections[row.key] = psiClass
+        val label = selectionLabels[row.key] ?: return
+        refreshRow(row, label)
     }
 
     /** 行显示刷新：有选中 → 类名（tooltip 全限定名）；无 → 灰字占位提示。 */
@@ -256,10 +269,27 @@ class EntitySelectionDialog(
     /** 测试访问器：某行当前选中实体（无 → null）。 */
     internal fun selectedForTest(key: String): PsiClass? = selections[key]
 
+    /**
+     * 测试访问器：某行**显示层**标签文本（无该行 → null）。
+     *
+     * 为什么必须单开一个：既有用例只断言 [selectedForTest]（状态），「状态对、标签错」的
+     * 预选不刷新 bug（T-EntityDialogPreselectLabel）因此长期逃逸——显示层要能单独钉住。
+     */
+    internal fun selectionLabelForTest(key: String): String? = selectionLabels[key]?.text
+
+    /** 测试访问器：某行标签的 tooltip（有选中 → 该实体全限定名）。 */
+    internal fun selectionLabelToolTipForTest(key: String): String? = selectionLabels[key]?.toolTipText
+
     /** 测试访问器：清除某行选择（与 ✕ 按钮同一路径）。 */
     internal fun clearSelectionForTest(key: String) {
         val row = currentRows.firstOrNull { it.key == key } ?: return
-        clearSelection(row, selectionLabels[key] ?: JBLabel(" "))
+        applySelection(row, null)
+    }
+
+    /** 测试访问器：模拟「选择…」弹窗选中某类（与 Goto Class 回调同一路径）。 */
+    internal fun selectForTest(key: String, psiClass: PsiClass) {
+        val row = currentRows.firstOrNull { it.key == key } ?: return
+        applySelection(row, psiClass)
     }
 
     companion object {
