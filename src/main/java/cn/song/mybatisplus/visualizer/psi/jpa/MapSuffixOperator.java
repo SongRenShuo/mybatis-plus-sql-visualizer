@@ -37,7 +37,7 @@ import java.util.Set;
  * <p>纯字符串规则，无 PSI 依赖（可在纯 JUnit 下测试），也不读配置——语义与 Hutool
  * {@code MapUtil} 的 {@code _like} / {@code _in} 约定一致。</p>
  */
-public enum MapSuffixOp {
+enum MapSuffixOp {
 
     EQ(Set.of("eq", "equal", "is")),
     NE(Set.of("ne", "neq", "noteq", "notequal")),
