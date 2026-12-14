@@ -146,6 +146,8 @@ final class StatementHandler implements InvocationHandler {
         event.sourceFile = frame == null ? null : frame.sourceFile;
         event.sourceLine = frame == null ? 0 : frame.line;
         event.methodKey = frame == null ? null : frame.methodKey;
+        // F3：前缀剔空后的回退位置须自报身份（IDE 侧来源段加 ⚠ 标记）
+        event.frameFallback = frame != null && frame.prefixFallback;
         event.sourceCandidates = frame == null ? null : frame.candidates;
         event.stackDigest = StackDigest.build(stack, hint, frame);
         event.requestTag = MdcAccessor.requestTag();

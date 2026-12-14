@@ -332,6 +332,15 @@ internal fun formatErrorFragment(entry: LogSqlEntry): Pair<String, SimpleTextAtt
     return "⛔ $text " to SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, Color(0xD32F2F))
 }
 
+/**
+ * F3（T-FramePrefixDisplay）：来源段的「前缀剔空回退」后缀文案——逐字契约，测试按压字断言。
+ *
+ * <p>为什么必须可见：位置本身是框架帧（用户自己登记的前缀把它剔掉的），不标出来就会被读成
+ * 「这是一条业务 SQL 的位置」；而直接留空（修复前行为）会被读成「增强捕获没抓到来源」——
+ * 两者都是误导，标注才是第三种、也是唯一可自查的形态（用户看到它就知道该去改前缀表）。
+ */
+internal const val SOURCE_PREFIX_FALLBACK_MARK = "⚠框架帧（已按前缀过滤）"
+
 /** 来源片段：未知来源返回 null；选中态走组件前景（selectionForeground），非选中灰。 */
 internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
     val source = when {
@@ -343,7 +352,13 @@ internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair
         }
         else -> return null
     }
-    return "[$source] " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
+    // F3：位置来自「前缀剔空后的回退」时追加可见标记（历史页与列表共用本函数，两页显示口径一致）
+    val mark = if (entry.sourceFrameFallback && !SourceMarkers.isMpPaginationCount(entry.sourceFile)) {
+        " $SOURCE_PREFIX_FALLBACK_MARK"
+    } else {
+        ""
+    }
+    return "[$source]$mark " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
 }
 
 /**

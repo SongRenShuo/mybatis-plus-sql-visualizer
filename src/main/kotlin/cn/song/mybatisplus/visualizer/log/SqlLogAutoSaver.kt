@@ -513,6 +513,8 @@ class SqlLogAutoSaver(
                 entry.requestTag != null || entry.updateCount != null ||
                 entry.sourceCandidates.isNotEmpty() || entry.stackDigest != null ||
                 entry.threadName != null ||
+                // F3：前缀剔空回退标记须随 pd 载荷落盘，否则历史页读回后丢了 ⚠ 标记（同条目两页不一致）
+                entry.sourceFrameFallback ||
                 entry.actualSql != null || entry.captureProvenance != CaptureProvenance.UNKNOWN ||
                 // T-DialectInferFix：方言名随 pd 载荷落盘，否则历史读回后日志预览又回落 MySQL
                 entry.dialectName != null ||

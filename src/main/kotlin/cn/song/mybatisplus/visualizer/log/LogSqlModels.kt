@@ -133,6 +133,17 @@ data class LogSqlEntry(
     /** T-SourceJumpFunnel：调用栈快照「类#方法:行 ← …」（仅 agent 通道；详情面板人工往上追踪用）。 */
     val stackDigest: String? = null,
     /**
+     * F3（T-FramePrefixDisplay）：[sourceFile]/[sourceLine] 是否来自「前缀剔空后的回退位置」。
+     *
+     * <p>agent 侧整条调用栈都被用户登记的过滤前缀剔空时（框架自己发起 SQL 的形态），它回退到剔除前的
+     * 原始主位置并置位本字段；来源段据此追加 `⚠框架帧（已按前缀过滤）`——留空会被用户读成「没抓到来源」，
+     * 比显示框架帧更误导（沙盒实测：清空前缀同一条 SQL 又能显示位置）。
+     *
+     * <p>false = 常态（含旧 agent 事件 / 桥通道 / 旧历史文件，与修复前行为一致）。
+     * 展示性字段：入去重指纹的是 SQL + 参数，本字段不参与；历史回环走 pd 载荷 `fb` 键（旧文件无此键 → false）。
+     */
+    val sourceFrameFallback: Boolean = false,
+    /**
      * T-StackBizFrame S3：产生该 SQL 的线程名（仅 agent 通道）。调用栈弹层标题展示，
      * 让「调度线程 / 异步池 / 请求线程」一眼可辨（同类误报的第一判别量）。
      * null = 未知（桥通道 / 旧条目 / 旧日志文件），标题退回纯「调用栈」。

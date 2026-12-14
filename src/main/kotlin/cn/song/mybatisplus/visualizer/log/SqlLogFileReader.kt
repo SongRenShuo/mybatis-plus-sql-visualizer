@@ -366,6 +366,8 @@ object SqlLogFileReader {
                 candidateClasses = decodedExt?.candidateClasses ?: emptyList(),
                 stackDigest = decodedExt?.stackDigest,
                 threadName = decodedExt?.threadName,
+                // F3：前缀剔空回退标记（旧文件无 `fb` 键 → false，与修复前行为一致）
+                sourceFrameFallback = decodedExt?.sourceFrameFallback ?: false,
                 actualSql = decodedExt?.actualSql,
                 captureProvenance = decodedExt?.captureProvenance ?: CaptureProvenance.UNKNOWN,
             )

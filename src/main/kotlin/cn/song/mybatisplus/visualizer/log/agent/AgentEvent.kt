@@ -27,6 +27,14 @@ data class AgentEvent(
     val candidateClasses: List<String> = emptyList(),
     /** 方法聚焦键 {SimpleClass}#{method}。 */
     val methodKey: String?,
+    /**
+     * F3（T-FramePrefixDisplay）：[sourceFile] 是否来自「前缀剔空后的回退位置」——agent 侧整条栈被用户登记的
+     * 过滤前缀剔空时（框架自己发起 SQL 的形态），它回退到剔除前的原始主位置并置位本标记，IDE 侧据此在
+     * 来源段追加 `⚠框架帧（已按前缀过滤）`，避免用户把「被自己的前缀剔空」误读成「没抓到来源」。
+     *
+     * 协议键 `ff`（仅 true 时写出）：旧 agent 无此键 → false，与修复前行为一致（来源段照旧为空）。
+     */
+    val frameFallback: Boolean = false,
     /** 请求聚合标签。 */
     val requestTag: String?,
     /** T-SourceJumpFunnel P2-2：调用栈快照「类#方法:行 ← …」（栈顶在左；旧版 agent 无此键 → null）。 */
@@ -77,6 +85,9 @@ data class AgentEvent(
                 sourceCandidates = cands.map { it.file to it.line },
                 candidateClasses = cands.mapNotNull { it.className },
                 methodKey = o.get("mk")?.takeIf { it.isJsonPrimitive }?.asString,
+                // F3：前缀剔空回退标记（agent 侧仅在 true 时写 `ff`；缺失/畸形一律按 false——与修复前行为一致）
+                frameFallback = (o.get("ff")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                    ?.asInt ?: 0) > 0,
                 requestTag = o.get("rt")?.takeIf { it.isJsonPrimitive }?.asString,
                 stackDigest = o.get("sd")?.takeIf { it.isJsonPrimitive }?.asString,
                 params = params,
