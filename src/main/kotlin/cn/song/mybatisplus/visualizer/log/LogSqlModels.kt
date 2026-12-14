@@ -130,8 +130,46 @@ data class LogSqlEntry(
      * 变化不影响面板去重口径（T-CrudColor 同理定案）。
      */
     val candidateClasses: List<String> = emptyList(),
+    /**
+     * T-SourceFrameAlignment：候选帧方法名（与 [sourceCandidates]/[candidateClasses] 同栈序对齐；旧 agent
+     * 事件缺第 4 列 → 空）。**唯一消费方是入库期换帧**（[SourceFrameAlignment]）——换掉主位置后
+     * `mapperStatement` 要跟着换成业务帧的 `类名#方法名`，否则列表里出现「业务文件 + 框架方法」。
+     * 展示性字段，与 [candidateClasses] 同口径：不入 [dedupeKey]（去重走 SQL + 参数指纹）。
+     * 不落历史载荷——换帧在入库期一次定死，读回的条目已无换帧需求（见 [SqlLogParamCodec]）。
+     */
+    val candidateMethods: List<String> = emptyList(),
     /** T-SourceJumpFunnel：调用栈快照「类#方法:行 ← …」（仅 agent 通道；详情面板人工往上追踪用）。 */
     val stackDigest: String? = null,
+    /**
+     * F3（T-FramePrefixDisplay）：[sourceFile]/[sourceLine] 是否来自「前缀剔空后的回退位置」。
+     *
+     * <p>agent 侧整条调用栈都被用户登记的过滤前缀剔空时（框架自己发起 SQL 的形态），它回退到剔除前的
+     * 原始主位置并置位本字段；来源段据此追加 `⚠已按前缀过滤`——留空会被用户读成「没抓到来源」，
+     * 比显示框架帧更误导（沙盒实测：清空前缀同一条 SQL 又能显示位置）。
+     *
+     * <p>false = 常态（含旧 agent 事件 / 桥通道 / 旧历史文件，与修复前行为一致）。
+     * 展示性字段：入去重指纹的是 SQL + 参数，本字段不参与；历史回环走 pd 载荷 `fb` 键（旧文件无此键 → false）。
+     */
+    val sourceFrameFallback: Boolean = false,
+    /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：[sourceFile] 这个位置**在工程内没有源码**，跳不过去。
+     *
+     * <p>缺陷现场（F3 之后剩下的那一半）：用户登记了框架包前缀，框架自己的线程池里发起的 SQL 整条栈被
+     * 剔空，F3 于是回退到剔除前的帧并标「⚠已按前缀过滤」——可该帧在 JAR 依赖里，工程
+     * 根本没有它的源码：位置显示出来了、点一下却「找不到源码位置」。F3 把「静默丢来源」变成了「显式
+     * 矛盾」，本字段收掉这个矛盾的第二半。
+     *
+     * <p>置位时机（入库期一次定死，见 [SourceFrameAlignment]）：F3 回退帧 + 主位置解析不到 +
+     * 候选里也没有任何可解析帧（换帧无从下手）。置位后：
+     *  - 来源段改标 `⚠无源码，不可跳转`（[SOURCE_FRAME_JAR_ONLY_MARK]）——明说不可跳转；
+     *  - [EntryJumpResolver.resolve] 读到本标记就**不做候选回退**：候选全是用户自己登记前缀剔掉的帧，
+     *    回退过去等于把「你让我别用的帧」再指给用户看。
+     *
+     * <p>与 [sourceFrameFallback] 可同时为 true（后者陈述「位置来自前缀剔空回退」，本字段陈述
+     * 「该位置工程内无源码」），渲染期以本字段优先。false = 常态（含旧历史文件 / 旧 agent 事件，
+     * 与修复前行为一致）。展示性字段：不入去重指纹；历史回环走 pd 载荷 `fj` 键（旧文件无此键 → false）。
+     */
+    val sourceFrameJarOnly: Boolean = false,
     /**
      * T-StackBizFrame S3：产生该 SQL 的线程名（仅 agent 通道）。调用栈弹层标题展示，
      * 让「调度线程 / 异步池 / 请求线程」一眼可辨（同类误报的第一判别量）。

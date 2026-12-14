@@ -989,6 +989,9 @@ object SqlReverseParser {
      * 否则下游 `extractJoinKey` 认不出 ColumnComparison 致 MPJ lambda 形态退化、
      * WHERE 多渲染一层 nested；`NOT (a = 1)` 取反组仍保留 Group 承载 negated 标记。
      * 其余多条件情况包 `Group(AND, ...)`（保留括号，round-trip 等价）。空组报语法错误。
+     *
+     * BB-0008：折叠单个子组时 `negated` 必须**取反叠加**（`!single.negated`）而非固定置 `true`，
+     * 否则 `NOT (NOT (a AND b))` 的双重否定不抵消（该式等价于 `a AND b`）。
      */
     private fun parseGroup(cursor: Cursor, warnings: MutableList<String>, negated: Boolean): Condition {
         val inner = parseConditionList(cursor, warnings)
@@ -998,7 +1001,7 @@ object SqlReverseParser {
         }
         val single = inner.singleOrNull()
         if (single is Condition.Group) {
-            return if (negated) single.copy(negated = true) else single
+            return if (negated) single.copy(negated = !single.negated) else single
         }
         if (single != null && !negated) {
             return single

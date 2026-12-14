@@ -1565,8 +1565,18 @@ object JavaCodeGenerator {
     private fun renderHaving(h: Condition, entity: EntityTarget?): String =
         "having(${javaString(renderHavingText(h))})"
 
-    /** HAVING 条件 → SQL 片段文本（值内嵌；参数化升级在 G7）。 */
-    private fun renderHavingText(h: Condition): String = when (h) {
+    /**
+     * HAVING 条件 → SQL 片段文本（值内嵌；参数化升级在 G7）。
+     *
+     * BB-0008：`Condition.Group` 必须按 [Condition.Group.connector] 选 `AND`/`OR` 分隔符、
+     * 按 [Condition.Group.negated] 包 `NOT (...)`——此前固定 `" AND "` 会把 `HAVING a OR b`
+     * 静默改成 `a AND b`（通常直接空集），`NOT (...)` 则整个消失。
+     *
+     * 括号：`topLevel = false` 的组（即子组）必须自带括号，否则 `(a OR b) AND c` 拍平成
+     * `a OR b AND c` 后按 SQL 优先级变成 `a OR (b AND c)`，语义不同。顶层组由 `having(...)`
+     * 整段承载，无需括号；取反组由 `NOT (...)` 自带分组，也不再叠一层。
+     */
+    private fun renderHavingText(h: Condition, topLevel: Boolean = true): String = when (h) {
         is Condition.Raw -> h.sqlText
         is Condition.Simple -> "${h.column.columnName} ${h.op} ${havingValue(h.value)}"
         is Condition.Unary -> "${h.column.columnName} ${h.op}"
@@ -1576,7 +1586,16 @@ object JavaCodeGenerator {
             "${h.column.columnName} ${if (h.negated) "NOT BETWEEN" else "BETWEEN"} ${havingValue(h.lo)} AND ${havingValue(h.hi)}"
         is Condition.Like -> "${h.column.columnName} ${if (h.negated) "NOT LIKE" else "LIKE"} ${havingValue(h.pattern)}"
         is Condition.ColumnComparison -> "${h.left.columnName} = ${h.right.columnName}"
-        is Condition.Group -> h.children.joinToString(" AND ") { renderHavingText(it) }
+        is Condition.Group -> {
+            val joined = h.children.joinToString(if (h.connector == Connector.OR) " OR " else " AND ") {
+                renderHavingText(it, topLevel = false)
+            }
+            when {
+                h.negated -> "NOT ($joined)"
+                topLevel -> joined
+                else -> "($joined)"
+            }
+        }
     }
 
     /** HAVING 值：字面量原样；占位符 `?`。 */

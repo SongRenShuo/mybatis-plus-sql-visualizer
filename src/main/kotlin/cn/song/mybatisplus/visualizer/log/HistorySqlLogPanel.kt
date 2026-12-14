@@ -933,6 +933,9 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
     internal fun buildSqlContextMenu(entry: LogSqlEntry, selectedEntries: List<LogSqlEntry>): DefaultActionGroup {
         val group = DefaultActionGroup()
         group.add(CopySqlAction(selectedEntries))
+        // T-CopySqlDisplayMode（FR-0054）方案 A：与日志页同款的第二复制入口——产物按当前
+        // 「SQL 显示模式」重排；旧「复制 SQL」与 Ctrl+C 产物零变化
+        group.add(CopySqlByDisplayModeAction(selectedEntries))
         // T-LogSearchRowTime：复制时间戳（与日志页同款——纯时间文本无方括号；显示关闭时置灰，
         // 置灰逻辑在 CopyTimestampAction.update）
         val timestampClip = batchCopyTimestamps(selectedEntries)
@@ -1099,6 +1102,24 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
         override fun actionPerformed(e: AnActionEvent) {
             UiTextClipboard.copy(batchCopySql(entries))
         }
+    }
+
+    /**
+     * 复制 SQL（按显示模式，T-CopySqlDisplayMode 方案 A）：与 [CopySqlAction] 并列的**新增**入口——
+     * 产物按当前「SQL 显示模式」重排（[batchCopySql] 的 mode 重载）；旧入口与 Ctrl+C 产物零变化。
+     */
+    internal inner class CopySqlByDisplayModeAction(private val entries: List<LogSqlEntry>) : AnAction() {
+        override fun update(e: AnActionEvent) {
+            e.presentation.icon = MpvsIcons.Copy
+            e.presentation.text = MpSqlVisualizerBundle.message("log.history.copyByDisplayMode")
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            UiTextClipboard.copy(copyText(PluginSettings.getInstance().sqlListDisplayMode()))
+        }
+
+        /** 复制载荷（按指定模式）——抽成函数供单测（菜单接线 + 三档产物断言）。 */
+        internal fun copyText(mode: SqlListDisplayMode): String = batchCopySql(entries, mode)
     }
 
     private inner class CopyTimestampAction(private val entries: List<LogSqlEntry>, private val clip: String) : AnAction() {

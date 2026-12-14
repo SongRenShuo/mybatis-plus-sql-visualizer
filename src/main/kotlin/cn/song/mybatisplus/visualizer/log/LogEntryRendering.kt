@@ -332,6 +332,38 @@ internal fun formatErrorFragment(entry: LogSqlEntry): Pair<String, SimpleTextAtt
     return "⛔ $text " to SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, Color(0xD32F2F))
 }
 
+/**
+ * F3（T-FramePrefixDisplay）：来源段的「前缀剔空回退」后缀文案——逐字契约，测试按压字断言。
+ *
+ * <p>为什么必须可见：这个位置是**用户自己登记的前缀把它剔掉**之后才回退出来的，不标出来就会被读成
+ * 「这是一条业务 SQL 的位置」；而直接留空（修复前行为）会被读成「增强捕获没抓到来源」——
+ * 两者都是误导，标注才是第三种、也是唯一可自查的形态（用户看到它就知道该去改前缀表）。
+ *
+ * <p><b>措辞为什么是「已按前缀过滤」而不是「框架帧」</b>（T-SourceFrameAlignment 文案订正，
+ * 2026-12-14）：回退帧不一定是框架帧。用户把前缀登记得宽一点（如 `com.corp.` 同时覆盖框架包与业务包）
+ * 时，`StackLocator.locatePrefilteredFallback` 的 `isSelectableBusinessFrame` 会选中**业务帧**作为主位置
+ * （实测形态 c2-iii：primary = `OrderServiceImpl`，而旧文案把它标成「框架帧」，等于把业务帧说成框架帧，
+ * 用户会去改前缀表却改不掉任何东西）。故文案只陈述**能证成的那一半**——「这个位置被你的前缀过滤过」；
+ * 至于它是框架还是业务，类名本身就写着，不需要我们再断言一次。
+ */
+internal const val SOURCE_PREFIX_FALLBACK_MARK = "⚠已按前缀过滤"
+
+/**
+ * T-SourceFrameAlignment（F3 (c2) 收尾）：来源段的「回退帧在工程内无源码」后缀文案——逐字契约，
+ * 测试按压字断言。
+ *
+ * <p>与 [SOURCE_PREFIX_FALLBACK_MARK] 的区别就是「能不能跳」：前者的位置在工程里能找到（点一下就到
+ * 那一行），后者的位置只是捕获现场的一行文字（JAR 里没有源码），点一下必然「找不到源码位置」。
+ * 两种状态用同一句文案就是在骗用户，所以必须分开——这也正是计划册 §七 判据 1 要的
+ * 「要么两链同源，要么显示明示不可跳转且跳转确实不动」。
+ *
+ * <p><b>为什么本句不含「已按前缀过滤」</b>（2026-12-14 二改）：本字段只在 `sourceFrameFallback == true`
+ * 时才置位（`SourceFrameAlignment`），把过滤事实重复写进本句会让它**包含** [SOURCE_PREFIX_FALLBACK_MARK]
+ * 成为其前缀——两种状态一眼扫过去就分不开（用例 `形态c2_…改标显示` 的「同一句话不能既表示能跳」判据
+ * 直接红）。故本句只陈述本形态独有、且可证成的事实：**没有源码、跳不过去**。
+ */
+internal const val SOURCE_FRAME_JAR_ONLY_MARK = "⚠无源码，不可跳转"
+
 /** 来源片段：未知来源返回 null；选中态走组件前景（selectionForeground），非选中灰。 */
 internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
     val source = when {
@@ -343,7 +375,16 @@ internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair
         }
         else -> return null
     }
-    return "[$source] " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
+    // F3：位置来自「前缀剔空后的回退」时追加可见标记（历史页与列表共用本函数，两页显示口径一致）。
+    // T-SourceFrameAlignment (c2)：回退帧在工程内没有源码时改标「不可跳转」——同一句话不能既表示
+    // 「点一下能到」又表示「点一下找不到」，故 jar-only 优先于前缀标记。
+    val mark = when {
+        SourceMarkers.isMpPaginationCount(entry.sourceFile) -> ""
+        entry.sourceFrameJarOnly -> " $SOURCE_FRAME_JAR_ONLY_MARK"
+        entry.sourceFrameFallback -> " $SOURCE_PREFIX_FALLBACK_MARK"
+        else -> ""
+    }
+    return "[$source]$mark " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
 }
 
 /**

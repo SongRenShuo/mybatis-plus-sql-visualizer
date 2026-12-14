@@ -50,6 +50,11 @@ public final class Jsons {
             sb.append(']');
         }
         str(sb, first, "mk", e.methodKey);
+        // F3（T-FramePrefixDisplay）：前缀剔空后的回退标记——仅 true 时写出，常态零字节开销；
+        // 旧 IDE 忽略未知键、新 IDE 读旧事件（无此键）按 false 计，双向兼容。
+        if (e.frameFallback) {
+            num(sb, first, "ff", 1);
+        }
         str(sb, first, "rt", e.requestTag);
         // T-SourceJumpFunnel P2-2：调用栈快照（「类#方法:行」×≤16 帧，人工往上追踪用）
         str(sb, first, "sd", e.stackDigest);
