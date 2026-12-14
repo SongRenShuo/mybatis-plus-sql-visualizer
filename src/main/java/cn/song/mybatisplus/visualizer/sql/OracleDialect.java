@@ -36,6 +36,50 @@ public final class OracleDialect implements Dialect {
         return "FETCH FIRST " + Dialect.renderLimitValue(limit.getCount()) + " ROWS ONLY";
     }
 
+    /**
+     * T-OracleLimitShape 第二步：ROWNUM 包装通道（形态由 {@link OracleLimitShapeContext} 决定）。
+     *
+     * <p>形态取自 hibernate-core <b>5.6.4</b> {@code LimitHandler} 的实测产物（计划册 §一；探针
+     * {@code tmp/oracle-limit-probe/} 可复跑）——<b>与真机同形</b>是这一步的唯一目的：</p>
+     *
+     * <table border=1><tr><th>档</th><th>5.6.4 产物（下方为本类输出，仅大小写/换行不同）</th></tr>
+     * <tr><td>max only</td><td>{@code select * from ( <sql> ) where rownum <= ?}</td></tr>
+     * <tr><td>offset + max</td><td>{@code select * from ( select row_.*, rownum rownum_ from ( <sql> ) row_ where rownum <= ? ) where rownum_ > ?}</td></tr></table>
+     *
+     * <p><b>字面量内联、非字面量 {@code ?}</b>（与 {@code Pageable}/{@code page} 的占位口径一致，见 {@code renderLimitValue}）：
+     * 双层包装的内层界是 Hibernate 的 {@code offset + max}（{@code bindLimitParameters} 先绑合成值、再绑 offset）——
+     * 两个实参都是字面量时直接算成 {@code rownum <= 20}，任一是占位符时输出 {@code ?}（参数行按 {@code ?} 出现序对齐，
+     * 「内层 {@code ?} 实为 offset+count」这一差异已在计划册 §七 登记，<b>不假装与真机逐字一致</b>）。</p>
+     *
+     * <p>{@code offset} 缺省或字面量 ≤ 0 → 单层（Hibernate 的 {@code RowSelection#getFirstRow() > 0} 判据）；
+     * 占位符 offset 判不出正负 → 双层（否则 {@code ?} 个数与上游登记的参数对不上）。</p>
+     */
+    @Override
+    public String renderWrappedLimit(String sql, LimitClause limit, String separator) {
+        if (!OracleLimitShapeContext.current().usesRownumWrapper()) return null;
+        SqlValue offsetValue = limit.getOffset();
+        Long offsetLiteral = null;
+        if (offsetValue instanceof SqlValue.Literal literal) {
+            try { offsetLiteral = Long.parseLong(literal.getRaw().trim()); } catch (NumberFormatException ignored) { }
+        }
+        if (offsetValue == null || (offsetLiteral != null && offsetLiteral <= 0)) {
+            return "SELECT * FROM (" + separator + sql + separator + ") WHERE ROWNUM <= "
+                    + Dialect.renderLimitValue(limit.getCount());
+        }
+        String inclusiveBound;
+        if (offsetLiteral == null) {
+            inclusiveBound = "?"; // 占位符 offset：内层界是 offset+count，静态不可算
+        } else {
+            Long countLiteral = null;
+            if (limit.getCount() instanceof SqlValue.Literal literal) {
+                try { countLiteral = Long.parseLong(literal.getRaw().trim()); } catch (NumberFormatException ignored) { }
+            }
+            inclusiveBound = countLiteral != null ? String.valueOf(offsetLiteral + countLiteral) : "?";
+        }
+        return "SELECT * FROM (" + separator + "SELECT row_.*, ROWNUM rownum_ FROM (" + separator + sql + separator + ") row_"
+                + " WHERE ROWNUM <= " + inclusiveBound + separator + ") WHERE rownum_ > " + Dialect.renderLimitValue(offsetValue);
+    }
+
     @Override
     public String quoteIdentifier(String identifier) {
         return "\"" + identifier + "\"";

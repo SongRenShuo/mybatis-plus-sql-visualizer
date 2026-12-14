@@ -34,8 +34,66 @@ public interface Dialect {
      *
      * @param limit 分页模型
      * @return 追加到 SQL 末尾的分页子句
+     *
+     * **契约是「可追加的尾段」**：返回值拼在语句末尾（{@code sql + separator + renderLimit(limit)}）。
+     * 表达不了「把整条语句包起来」的形态（Oracle 5.x 的 ROWNUM 子查询就是这种）——那类形态走
+     * {@link #renderWrappedLimit}，调用方**一律**经 {@link #appendOrWrapLimit} 取产物，不自己拼尾段
+     * （T-OracleLimitShape 第二步，计划册 §三-2：手拼会让「有的链包装、有的链尾段」立刻分叉）。
      */
     String renderLimit(LimitClause limit);
+
+
+    /**
+     * **包装形态**分页通道（T-OracleLimitShape 第二步 §三-1 / D-1）：把整条 {@code sql} 包进分页子查询。
+     *
+     * <p>默认 {@code null} = 本方言**不包装**（尾段形态够用），调用方回落 {@link #renderLimit} 的现行为——其余 14 个
+     * 方言因此**零改动、零产物变化**（D-1：接口通用、只有 {@link OracleDialect} 覆写；SQL Server 的
+     * {@code OFFSET…FETCH} 与 PG 系 {@code LIMIT} 都是真尾段，不需要包装）。</p>
+     *
+     * <p>覆写方（当前只有 Oracle）按「Hibernate 大版本 × 服务端版本」决定返回包装还是 null：
+     * 形态决策见 {@link OracleLimitShape}，版本探测见 {@link OracleLimitShapeProbe}，生效上下文见
+     * {@link OracleLimitShapeContext}。</p>
+     *
+     * @param sql       已渲染好的语句（不含分页；可多行）
+     * @param limit     分页模型
+     * @param separator 包装各片段的分隔符（{@code \n} = 多行预览；{@code " "} = 压缩预览，与尾段同一口径）
+     * @return 包装后的整条 SQL；null = 本方言/本次形态不包装
+     */
+    default String renderWrappedLimit(String sql, LimitClause limit, String separator) {
+        return null;
+    }
+
+    /**
+     * 分页渲染**统一入口**（T-OracleLimitShape 第二步 §三-2）：先问包装通道 {@link #renderWrappedLimit}，
+     * 再回落尾段现行为 {@code sql + separator + renderLimit(limit)}。
+     *
+     * <p>8 处调用点（计划册 §4.1）全部走本方法——<b>不要</b>在调用点自己拼 {@code renderLimit}，否则
+     * Oracle 会出现「一条链包装、另一条链尾段」的分叉（与 T-PreviewChainNoise 同型坑）。</p>
+     *
+     * <p>尾段分支<b>逐字节等于</b>旧写法（不 trim、不改分隔符）：{@code separator} 由调用点给（多行 {@code \n}、
+     * 压缩/模板内联 {@code " "}），故其余方言产物不变。</p>
+     */
+    static String appendOrWrapLimit(Dialect self, String sql, LimitClause limit, String separator) {
+        String wrapped = self.renderWrappedLimit(sql, limit, separator);
+        return wrapped != null ? wrapped : (sql + separator + self.renderLimit(limit));
+    }
+
+    /**
+     * **尾段形态的「一行分页文本」**（D-5 载体）：{@code PreviewResult.paginationLimitLine} 这类
+     * 「面板重渲染时把分页带回主 SQL 尾部」的载体要的正是这一段。
+     *
+     * <p>为什么单独开一个名字而不是让调用点直接调 {@link #renderLimit}：包装形态（Oracle 5.x / 已知 ≤11g）
+     * <b>没有「一行尾段」</b>，载体只能为 null、改由 {@code paginationLimitClause} 承载；于是「取一行尾段文本」
+     * 成了一个<b>只在尾段形态成立</b>的概念，值得有个自述其边界的入口。同时它让计划册 §五-3 的静态守卫
+     * 可以写死「{@code renderLimit(} 只出现在本文件里」——没有这个入口，{@code ui/XmlPreviewService} 就得直接
+     * 调 {@code renderLimit}，守卫只能给它开例外（而例外正是这类守卫烂掉的起点）。</p>
+     *
+     * @param limit 分页模型
+     * @return 尾段文本（如 {@code LIMIT 10} / {@code FETCH FIRST 10 ROWS ONLY}），不含前导分隔符
+     */
+    static String limitTailLine(Dialect self, LimitClause limit) {
+        return self.renderLimit(limit);
+    }
 
     /**
      * 标识符引用（表名/列名包裹）。
@@ -281,6 +339,40 @@ public interface Dialect {
      */
     default boolean getSupportsDeleteLimit() {
         return false;
+    }
+
+    /**
+     * UPDATE 语句是否支持 {@code LIMIT n} 尾段（D305）：默认跟随 {@link #getSupportsDeleteLimit()}。
+     *
+     * <p><b>真机证据（2026-11-30；语法层判据＝对不存在的表执行，看报错是「表不存在」还是「语法错误」；
+     * 语义层判据＝临时表 3 行 → {@code UPDATE ... LIMIT 1} → 断言只改 1 行）</b>：</p>
+     *
+     * <table border=1><tr><th>方言</th><th>实例</th><th>语法</th><th>语义</th></tr>
+     * <tr><td>MySQL</td><td>8.4.6（DBX 20084）</td><td>接受</td><td>—（官方语义确定）</td></tr>
+     * <tr><td>MariaDB</td><td>10.11.11（测试服务器 xc3-mariadb）</td><td>接受（对照 {@code FOO} → 1064）</td><td>—</td></tr>
+     * <tr><td>DM（达梦）</td><td>DM8（DBX 20096）</td><td>接受</td><td>—</td></tr>
+     * <tr><td>OceanBase</td><td>CE 4.3.5 MySQL 模式（DBX 25881）</td><td>接受</td><td>—</td></tr>
+     * <tr><td>openGauss</td><td>5.0.0（20105）、GaussDB Kernel 503.1.0（25882）、PanWeiDB A/B（26100/26101）</td><td>接受</td><td><b>改 1 行（已验证）</b></td></tr>
+     * <tr><td>Vastbase</td><td>G100 V3.0 A（25432）/ B（25433）</td><td>接受</td><td><b>改 1 行（已验证）</b></td></tr>
+     * <tr><td>HighGo</td><td>6.0.1（25866）</td><td><b>拒绝</b>（{@code syntax error at or near "LIMIT"}）</td><td>不适用</td></tr>
+     * <tr><td>KingBase</td><td>V8（DBX 20097）</td><td><b>拒绝</b>（同上）</td><td>不适用</td></tr>
+     * <tr><td>GoldenDB</td><td>—</td><td>未验证</td><td>未验证（无可用实例，环境不具备）</td></tr></table>
+     *
+     * <p>HighGo / KingBase 的拒绝同时说明「PG 派生 ⇒ 一律拒绝」不能反推整个 openGauss 族，必须逐款实测。
+     * 族级推定已随本轮探针收敛：openGauss / GaussDB 两类的 {@link #getSupportsDeleteLimit()} 与
+     * {@link #getSupportsUpdateLimit()} 都在同一批临时表探针里验过（读数见 {@link OpenGaussDialect}）。</p>
+     *
+     * <p>不做成新的 {@code Capability} 枚举成员——那会牵动两套 i18n 键、能力矩阵与文档表守卫，而这里的
+     * 判定面与 DELETE 高度同族，独立成员收益不足以覆盖成本。</p>
+     *
+     * <p>边界（渲染方守门，见 {@link cn.song.mybatisplus.visualizer.sql.SqlGenerator}）：</p>
+     * <ul>
+     *  <li>MySQL 单表 UPDATE 只接受 {@code LIMIT row_count}，<b>不接受</b> {@code LIMIT offset, count}；</li>
+     *  <li>多表/联表 {@code UPDATE ... JOIN ... LIMIT} 在 MySQL 非法。</li>
+     * </ul>
+     */
+    default boolean getSupportsUpdateLimit() {
+        return getSupportsDeleteLimit();
     }
 
     /**
