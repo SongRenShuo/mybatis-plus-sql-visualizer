@@ -52,6 +52,10 @@ object EntryJumpResolver {
         if (vf != null) {
             return JumpTarget.Precise(vf, maxOf(0, entry.sourceLine - 1))
         }
+        // T-SourceFrameAlignment（F3 (c2) 收尾）：该位置在工程内没有源码（JAR 框架帧，用户自己登记的
+        // 前缀把它剔空后由 F3 回退带出）——明示不可跳转，**不做候选回退**：回退路径的候选恒是用户
+        // 自己登记前缀剔掉的帧，指过去等于把「你让我别用的帧」再摆给用户看，两链又分叉了。
+        if (entry.sourceFrameJarOnly) return JumpTarget.NotFound(entry.sourceFile, emptyList())
         // T-AgentSourceJump / T-SourceJumpFunnel：主位置不在工程内（汇聚门面/第三方帧）
         // → 按栈序候选取首个可解析项；候选同出本次调用的真实栈，非启发式
         return resolveCandidates(project, entry) ?: JumpTarget.NotFound(entry.sourceFile, entry.sourceCandidates)

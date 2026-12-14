@@ -242,7 +242,88 @@ class SourceFrameAlignmentTest : BasePlatformTestCase() {
         )
     }
 
-    // ---------------- 6. 协议第四列 ----------------
+    // ---------------- 6. (c2)：换不了帧 ⇒ 明示不可跳转 ----------------
+
+    /** (c2) 真机形态：回退路径的候选是同一框架的另一个 `.java`（同样只在 JAR 里），工程内一个都解析不到。 */
+    private fun c2Entry() = entry(
+        frameFallback = true,
+        cands = listOf(Candidate("com/corp/engine/Engine.java", 84, "com.corp.engine.Engine", "run")),
+    )
+
+    fun `test形态c2_框架在JAR_置不可跳转标记并改标显示`() {
+        bizSources()
+        val before = c2Entry()
+
+        val after = SourceFrameAlignment.align(project, before)
+
+        assertTrue("F3 回退帧在工程内无源码 ⇒ 置不可跳转标记", after.sourceFrameJarOnly)
+        assertEquals("位置不动（换不了帧，只能承认它）", frameworkSource, after.sourceFile)
+        assertEquals(196, after.sourceLine)
+        val display = SqlEntryPresentation.headerSourceFragments(after).map { it.text }.joinToString("")
+        assertTrue("显示须明说不可跳转：<$display>", display.contains(SOURCE_FRAME_JAR_ONLY_MARK))
+        assertFalse(
+            "同一句话不能既表示「点一下能到」：<$display>",
+            display.contains(SOURCE_PREFIX_FALLBACK_MARK),
+        )
+    }
+
+    fun `test形态c2_跳转读到标记就不做候选回退`() {
+        bizSources()
+        val after = SourceFrameAlignment.align(project, c2Entry())
+
+        val jump = EntryJumpResolver.resolve(project, after)
+        assertTrue("位置工程内无源码 ⇒ NotFound（不是 Precise）：$jump", jump is EntryJumpResolver.JumpTarget.NotFound)
+        assertTrue(
+            "明示不可跳转的条目不得把候选帧再摆出来（候选全是用户自己登记前缀剔掉的帧）：$jump",
+            (jump as EntryJumpResolver.JumpTarget.NotFound).candidates.isEmpty(),
+        )
+    }
+
+    fun `test形态c2_候选为空时同样置不可跳转标记`() {
+        bizSources()
+        val after = SourceFrameAlignment.align(project, entry(frameFallback = true, cands = emptyList()))
+
+        assertTrue("真机 (c2) 的候选恒为空（同源文件被 buildFrame 去重）⇒ 同样只能明示不可跳转", after.sourceFrameJarOnly)
+    }
+
+    fun `test非回退条目候选全落空_不置不可跳转标记`() {
+        bizSources()
+        val before = entry(
+            frameFallback = false,
+            cands = listOf(Candidate("com/corp/engine/Engine.java", 84, "com.corp.engine.Engine", "run")),
+        )
+
+        assertSame(
+            "非 F3 回退条目的「有位置但跳不到」是修复前就有的形态，不属本册判据，不得顺手改",
+            before,
+            SourceFrameAlignment.align(project, before),
+        )
+    }
+
+    fun `test不可跳转标记_历史载荷往返与旧载荷兼容`() {
+        val flagged = LogSqlEntry(
+            rawSql = "SELECT 1",
+            restoredSql = "SELECT 1",
+            params = emptyList(),
+            sourceFile = frameworkSource,
+            sourceLine = 196,
+            sourceFrameFallback = true,
+            sourceFrameJarOnly = true,
+        )
+        val decoded = SqlLogParamCodec.decode(SqlLogParamCodec.encodeEntry(flagged))
+            ?: throw AssertionError("decode 失败")
+        assertTrue("历史页读回后标记不得丢（否则同条目两页显示不一致）", decoded.sourceFrameJarOnly)
+
+        // 旧载荷（无 `fj` 键）→ false：行为与修复前一致，旧文件不迁移
+        val legacy = SqlLogParamCodec.decode(
+            SqlLogParamCodec.encodeEntry(
+                LogSqlEntry(rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList(), sourceFile = "a/B.java"),
+            ),
+        ) ?: throw AssertionError("decode 失败")
+        assertFalse("旧条目无该键 ⇒ 保持可跳判定（与修复前一致）", legacy.sourceFrameJarOnly)
+    }
+
+    // ---------------- 7. 协议第四列 ----------------
 
     fun `test协议第四列_候选方法名解析`() {
         val e = entry()

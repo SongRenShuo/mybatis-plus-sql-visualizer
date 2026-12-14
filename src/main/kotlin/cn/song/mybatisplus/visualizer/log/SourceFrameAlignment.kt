@@ -27,7 +27,10 @@ import java.util.concurrent.ConcurrentHashMap
  *  3. **`类名#方法名` 跟着换**：换不了就置 null（[mapperStatementLabel] 对 null 不显示），绝不把框架
  *     方法名留在业务文件旁边；
  *  4. **旧事件零动作**：`sourceCandidates` 为空 / 候选方法名缺失 / `sourceFile` 为空 ⇒ 不换帧，
- *     与修复前逐字一致（老 agent、旧历史条目、桥通道条目都不受影响）。
+ *     与修复前逐字一致（老 agent、旧历史条目、桥通道条目都不受影响）；
+ *  5. **换不了帧时只对 F3 回退条目说话**：F3 回退帧在工程内无源码 ⇒ 置 [LogSqlEntry.sourceFrameJarOnly]
+ *     （显示改标「JAR，无源码」、跳转不做候选回退）。非回退条目保持修复前形态——那是既有行为，
+ *     不属本册判据。
  */
 object SourceFrameAlignment {
 
@@ -66,15 +69,22 @@ object SourceFrameAlignment {
         // §四不变量 1：主位置可解析 ⇒ 两链已同源，零动作
         if (isPrimaryResolvable(project, sourceFile)) return entry
         // 主位置解析不到：取候选栈里首个在工程内可解析的帧
-        val hit = runReadAction { EntryJumpResolver.resolveCandidateFrame(project, entry) } ?: return entry
-        return entry.copy(
-            sourceFile = hit.sourceFile,
-            sourceLine = hit.line,
-            // §四不变量 2：换帧后位置不再是框架帧，标记必须清
-            sourceFrameFallback = false,
-            // §四不变量 3：`类名#方法名` 与位置同源；拿不到就 null（宁可不说，不说不存在的成员）
-            mapperStatement = candidateMethodKey(entry, hit),
-        )
+        val hit = runReadAction { EntryJumpResolver.resolveCandidateFrame(project, entry) }
+        if (hit != null) {
+            return entry.copy(
+                sourceFile = hit.sourceFile,
+                sourceLine = hit.line,
+                // §四不变量 2：换帧后位置不再是框架帧，标记必须清
+                sourceFrameFallback = false,
+                sourceFrameJarOnly = false,
+                // §四不变量 3：`类名#方法名` 与位置同源；拿不到就 null（宁可不说，不说不存在的成员）
+                mapperStatement = candidateMethodKey(entry, hit),
+            )
+        }
+        // 换不了帧。F3 回退条目此时是「位置给了、点一下找不到」的显式矛盾（(c2)：框架在 JAR、
+        // 回退路径的候选也全是同一份 JAR 里的帧）——置位明示不可跳转，让显示与跳转两端一致地
+        // 承认「这条跳不了」。非回退条目不动：那是修复前就有的形态，不在本册判据内。
+        return if (entry.sourceFrameFallback) entry.copy(sourceFrameJarOnly = true) else entry
     }
 
     /**

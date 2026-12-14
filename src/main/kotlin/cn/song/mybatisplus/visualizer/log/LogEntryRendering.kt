@@ -341,6 +341,17 @@ internal fun formatErrorFragment(entry: LogSqlEntry): Pair<String, SimpleTextAtt
  */
 internal const val SOURCE_PREFIX_FALLBACK_MARK = "⚠框架帧（已按前缀过滤）"
 
+/**
+ * T-SourceFrameAlignment（F3 (c2) 收尾）：来源段的「框架帧在工程内无源码」后缀文案——逐字契约，
+ * 测试按压字断言。
+ *
+ * <p>与 [SOURCE_PREFIX_FALLBACK_MARK] 的区别就是「能不能跳」：前者的位置在工程里能找到（点一下就到
+ * 那一行），后者的位置只是捕获现场的一行文字（JAR 里没有源码），点一下必然「找不到源码位置」。
+ * 两种状态用同一句文案就是在骗用户，所以必须分开——这也正是计划册 §七 判据 1 要的
+ * 「要么两链同源，要么显示明示不可跳转且跳转确实不动」。
+ */
+internal const val SOURCE_FRAME_JAR_ONLY_MARK = "⚠框架帧（JAR，无源码）"
+
 /** 来源片段：未知来源返回 null；选中态走组件前景（selectionForeground），非选中灰。 */
 internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
     val source = when {
@@ -352,11 +363,14 @@ internal fun formatSourceFragment(entry: LogSqlEntry, isSelected: Boolean): Pair
         }
         else -> return null
     }
-    // F3：位置来自「前缀剔空后的回退」时追加可见标记（历史页与列表共用本函数，两页显示口径一致）
-    val mark = if (entry.sourceFrameFallback && !SourceMarkers.isMpPaginationCount(entry.sourceFile)) {
-        " $SOURCE_PREFIX_FALLBACK_MARK"
-    } else {
-        ""
+    // F3：位置来自「前缀剔空后的回退」时追加可见标记（历史页与列表共用本函数，两页显示口径一致）。
+    // T-SourceFrameAlignment (c2)：回退帧在工程内没有源码时改标「不可跳转」——同一句话不能既表示
+    // 「点一下能到」又表示「点一下找不到」，故 jar-only 优先于前缀标记。
+    val mark = when {
+        SourceMarkers.isMpPaginationCount(entry.sourceFile) -> ""
+        entry.sourceFrameJarOnly -> " $SOURCE_FRAME_JAR_ONLY_MARK"
+        entry.sourceFrameFallback -> " $SOURCE_PREFIX_FALLBACK_MARK"
+        else -> ""
     }
     return "[$source]$mark " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
 }

@@ -152,6 +152,25 @@ data class LogSqlEntry(
      */
     val sourceFrameFallback: Boolean = false,
     /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：[sourceFile] 这个位置**在工程内没有源码**，跳不过去。
+     *
+     * <p>缺陷现场（F3 之后剩下的那一半）：用户登记了框架包前缀，框架自己的线程池里发起的 SQL 整条栈被
+     * 剔空，F3 于是回退到剔除前的框架帧并标「⚠框架帧（已按前缀过滤）」——可该框架是 JAR 依赖，工程里
+     * 根本没有它的源码：位置显示出来了、点一下却「找不到源码位置」。F3 把「静默丢来源」变成了「显式
+     * 矛盾」，本字段收掉这个矛盾的第二半。
+     *
+     * <p>置位时机（入库期一次定死，见 [SourceFrameAlignment]）：F3 回退帧 + 主位置解析不到 +
+     * 候选里也没有任何可解析帧（换帧无从下手）。置位后：
+     *  - 来源段改标 `⚠框架帧（JAR，无源码）`（[SOURCE_FRAME_JAR_ONLY_MARK]）——明说不可跳转；
+     *  - [EntryJumpResolver.resolve] 读到本标记就**不做候选回退**：候选全是用户自己登记前缀剔掉的帧，
+     *    回退过去等于把「你让我别用的帧」再指给用户看。
+     *
+     * <p>与 [sourceFrameFallback] 可同时为 true（后者陈述「位置来自前缀剔空回退」，本字段陈述
+     * 「该位置工程内无源码」），渲染期以本字段优先。false = 常态（含旧历史文件 / 旧 agent 事件，
+     * 与修复前行为一致）。展示性字段：不入去重指纹；历史回环走 pd 载荷 `fj` 键（旧文件无此键 → false）。
+     */
+    val sourceFrameJarOnly: Boolean = false,
+    /**
      * T-StackBizFrame S3：产生该 SQL 的线程名（仅 agent 通道）。调用栈弹层标题展示，
      * 让「调度线程 / 异步池 / 请求线程」一眼可辨（同类误报的第一判别量）。
      * null = 未知（桥通道 / 旧条目 / 旧日志文件），标题退回纯「调用栈」。

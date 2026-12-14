@@ -368,6 +368,8 @@ object SqlLogFileReader {
                 threadName = decodedExt?.threadName,
                 // F3：前缀剔空回退标记（旧文件无 `fb` 键 → false，与修复前行为一致）
                 sourceFrameFallback = decodedExt?.sourceFrameFallback ?: false,
+                // T-SourceFrameAlignment：工程内无源码标记（旧文件无 `fj` 键 → false，历史页与列表同口径）
+                sourceFrameJarOnly = decodedExt?.sourceFrameJarOnly ?: false,
                 actualSql = decodedExt?.actualSql,
                 captureProvenance = decodedExt?.captureProvenance ?: CaptureProvenance.UNKNOWN,
             )
