@@ -30,6 +30,15 @@ object EntryJumpResolver {
         data object MissingSource : JumpTarget()
     }
 
+    /**
+     * 候选帧命中详情（T-SourceFrameAlignment）。
+     *
+     * <p>为什么不能只回 [JumpTarget.Precise]：入库期换帧要把主位置写成 agent 协议里的**相对路径形态**
+     * （`com/corp/biz/OrderServiceImpl.java`）与 **1-based 行号**，而跳转链只给 `VirtualFile` + 0-based 行。
+     * 用 VF 反推相对路径要靠「相对哪个 source root」猜，故直接把命中的候选原始值带出来。
+     */
+    data class CandidateFrame(val sourceFile: String, val line: Int, val virtualFile: VirtualFile)
+
     fun resolve(project: Project, entry: LogSqlEntry): JumpTarget {
         if (entry.sourceFile == null) {
             return resolveCandidates(project, entry) ?: JumpTarget.MissingSource
@@ -43,17 +52,29 @@ object EntryJumpResolver {
         if (vf != null) {
             return JumpTarget.Precise(vf, maxOf(0, entry.sourceLine - 1))
         }
+        // T-SourceFrameAlignment（F3 (c2) 收尾）：该位置在工程内没有源码（JAR 框架帧，用户自己登记的
+        // 前缀把它剔空后由 F3 回退带出）——明示不可跳转，**不做候选回退**：回退路径的候选恒是用户
+        // 自己登记前缀剔掉的帧，指过去等于把「你让我别用的帧」再摆给用户看，两链又分叉了。
+        if (entry.sourceFrameJarOnly) return JumpTarget.NotFound(entry.sourceFile, emptyList())
         // T-AgentSourceJump / T-SourceJumpFunnel：主位置不在工程内（汇聚门面/第三方帧）
         // → 按栈序候选取首个可解析项；候选同出本次调用的真实栈，非启发式
         return resolveCandidates(project, entry) ?: JumpTarget.NotFound(entry.sourceFile, entry.sourceCandidates)
     }
 
     /** 候选帧解析回退：栈序取首个能在工程内解析到文件的候选；全落空返回 null。 */
-    fun resolveCandidates(project: Project, entry: LogSqlEntry): JumpTarget? {
+    fun resolveCandidates(project: Project, entry: LogSqlEntry): JumpTarget? =
+        resolveCandidateFrame(project, entry)?.let { JumpTarget.Precise(it.virtualFile, maxOf(0, it.line - 1)) }
+
+    /**
+     * 同 [resolveCandidates]，但把命中候选的**原始身份**（相对路径 + 1-based 行）一并带出——
+     * T-SourceFrameAlignment 入库期换帧要把它写回 `sourceFile`/`sourceLine`（见 [CandidateFrame]）。
+     * 解析顺序与 [resolveCandidates] 完全同一份，不许另造第二套。
+     */
+    fun resolveCandidateFrame(project: Project, entry: LogSqlEntry): CandidateFrame? {
         for ((file, line) in entry.sourceCandidates) {
             if (SourceMarkers.isMpPaginationCount(file)) continue
             val vf = SourcePathResolver.resolveVirtualFile(project, file) ?: continue
-            return JumpTarget.Precise(vf, maxOf(0, line - 1))
+            return CandidateFrame(file, maxOf(line, 0), vf)
         }
         return null
     }

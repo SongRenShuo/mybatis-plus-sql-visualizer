@@ -78,12 +78,10 @@ class ConvertSqlToJavaAction : AnAction() {
             return
         }
 
-        // 2. 实体查找（PSI 索引访问 → 后台 ReadAction）；QUERY 形态无需实体（跳过查找）
+        // 2. 实体查找（PSI 索引访问 → 后台 ReadAction）。T-QueryModeEntityType：QUERY 档也查主表
+        //    实体——列名仍恒字符串，实体只用于类型参数与头部「由表名匹配」注释（此前跳过查找，
+        //    同一 SQL 在该档退化为 TOrder + 「请按实际类名调整」）。副表实体不参与该档渲染。
         val format = reverseFormat()
-        if (format == ReverseWrapperFormat.QUERY) {
-            showResult(project, result, emptyList(), format, emptyMap())
-            return
-        }
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
                 ReadAction.compute<Pair<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>>, Throwable> {
@@ -163,7 +161,10 @@ class ConvertSqlToJavaAction : AnAction() {
         format: ReverseWrapperFormat,
         subCandidates: Map<String, List<SqlToJavaConverter.EntityCandidate>>,
     ) {
-        if (manualEntitySelectionEnabled() && (result.joins.isNotEmpty() || candidates.isEmpty())) {
+        // T-QueryModeEntityType：QUERY 档不弹实体选择框（列名恒字符串，副实体不参与渲染；
+        // 主实体多候选取首，与面板同口径）
+        val queryFormat = format == ReverseWrapperFormat.QUERY
+        if (!queryFormat && manualEntitySelectionEnabled() && (result.joins.isNotEmpty() || candidates.isEmpty())) {
             val rows = buildList {
                 add(
                     EntitySelectionDialog.TableRow(
@@ -227,6 +228,11 @@ class ConvertSqlToJavaAction : AnAction() {
             ).show()
             1 -> showCodeDialog(project, result, candidates[0], format)
             else -> {
+                // T-QueryModeEntityType：QUERY 档不弹多候选选择框，取首个（只影响类型参数）
+                if (queryFormat) {
+                    showCodeDialog(project, result, candidates[0], format)
+                    return
+                }
                 // 摘要/行文本为纯数据（PSI 已在后台解析），EDT 直接构造
                 val displayTexts = candidates.map { c ->
                     SqlSelectionDialog.Row.of(

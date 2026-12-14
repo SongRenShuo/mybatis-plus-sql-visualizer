@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperChain
 import cn.song.mybatisplus.visualizer.model.WrapperConsumption
+import cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin
 import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaEntityResolver
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader
@@ -1314,17 +1315,29 @@ object WrapperLocator {
         // 从 initializer 链头补实体解析（`var w = Wrappers.<Device>query()` 显式类型实参 /
         // `var w = new QueryWrapper<Device>()` 构造类型），与工厂路径实体解析同源
         var (entityClass, typeArgName) = entityInfoFromType(variable.type)
-        if (entityClass == null && typeArgName == null && detectWrapperType(variable.type) == null) {
+        // T-RawWrapperEntity P0：声明类型**没有泛型实参**（裸 `QueryWrapper qw = new QueryWrapper<User>()`）
+        // 时也要走构造链兜底。原门只判 `detectWrapperType(variable.type) == null`——裸 `QueryWrapper`
+        // 本身是**能识别**的（非 null），于是整段兜底被跳过，构造上写的 `<User>` 永远读不到
+        // （FR-0055 夹具 E：声明裸、构造带泛型 ⇒ 定位成功但 table=null、预览只剩归因 warning）。
+        // 门收窄到「声明类型无类型实参」：`QueryWrapper<User> qw = new QueryWrapper<>()` 声明已有实参，
+        // 不进兜底（既有行为逐字不变，夹具 C 由 WrapperLocatorTest 钉住）。
+        val declaredWithoutTypeArg = (variable.type as? PsiClassType)?.parameters.isNullOrEmpty() ?: true
+        if (entityClass == null && typeArgName == null &&
+            (detectWrapperType(variable.type) == null || declaredWithoutTypeArg)
+        ) {
             val (initEntity, initTypeArg) = entityInfoFromInitializerChain(variable.initializer)
             entityClass = initEntity
             typeArgName = initTypeArg
         }
         // XB（M44）：xbatis 变量声明形态实体解析与工厂形态同轨（xbatis @Table → JpaEntityResolver）
         // T-TS-07：兜底推断显式传变量所属项目（多项目同开时不再受「首个打开项目」影响）
-        val table: TableInfo? = when {
-            wrapperType == WrapperType.XBATIS -> resolveTableInfoForXbatis(entityClass, typeArgName, variable.project)
-            else -> resolveTableInfo(entityClass, typeArgName, variable.project)
-        }
+        val declaredTable: TableInfo? = tableInfoFor(wrapperType, entityClass, typeArgName, variable.project)
+        // T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：声明与构造**都没写泛型**时，实体只能从
+        // 消费方法形参读出来（`List<Map> search(@Param(Constants.WRAPPER) QueryWrapper<XxEntity> wrapper)`）。
+        // 证据就在下面第 2 段遍历里（`consumerCallOf` 已经找到「这个 wrapper 交给了谁」），这里只负责收。
+        // 刻意**不**在遍历中途改写 table：那会让先收集的调用用 null 表、后收集的用真表，
+        // ArgResolver 两套口径产出同一条链里混着两种列解析结果。
+        val paramEntityHits = mutableListOf<ParamEntityHit>()
         val constructorAlias = extractConstructorAlias(variable.initializer)
 
         val callElements = mutableListOf<ChainCallEntry>()
@@ -1380,7 +1393,14 @@ object WrapperLocator {
                 assignmentOffsets += offset
                 if (assignmentRhsReferences(parent, variable)) selfRefAssignments += offset
             }
-            consumerCallOf(refExpression)?.let { consumptionOf(refExpression, it)?.let { evidence -> consumptions += evidence } }
+            val consumerCall = consumerCallOf(refExpression)
+            consumerCall?.let { consumptionOf(refExpression, it)?.let { evidence -> consumptions += evidence } }
+            // T-RawWrapperEntity P1：实体回推——声明/构造都取不到实体时，看这次消费的**形参类型**。
+            // 只在声明侧确实没有表时付出 resolve 成本（`declaredTable == null` 是窄路径）。
+            if (declaredTable == null && consumerCall != null) {
+                consumedParamEntity(consumerCall, refExpression, wrapperType, variable.project)
+                    ?.let { paramEntityHits += it }
+            }
             // T-M29-02：分页消费（`service.page(page, wrapper)` / `mapper.selectPage(page, wrapper)`）
             if (pageLimit == null) {
                 pageConsumingCall(refExpression)?.let { call ->
@@ -1463,10 +1483,19 @@ object WrapperLocator {
             assignmentOffsets.filter { it !in selfRefAssignments },
             anchorOffsetOf(anchor),
         )
+        // T-RawWrapperEntity P1：形参回推收口——**多处消费给出不同实体**时不替用户挑一个
+        // （裸 `QueryWrapper` 可以同时喂给 `wrapper(User)` 与 `wrapper(Order)`，挑谁都是错表名）。
+        // 宁可不出表，保留 SqlPreviewService 的可见归因（L164：推断不到 ≠ 真的没有）。
+        val backfilled = paramEntityHits
+            .takeIf { hits -> hits.map { it.origin.entityName }.distinct().size == 1 }
+            ?.firstOrNull()
+        val table: TableInfo? = declaredTable ?: backfilled?.table
+        // 实体名与表同源：回推成功时 wrapper 链上的实体也换成形参给出的那个（converter 按它挑列/判 JPA 家族）
+        val entityName = entityClass?.name ?: backfilled?.origin?.entityName
         // D315：展开调用带着「形参 → 调用点实参」替换表进解析层，工具类的列/值形参据此回填
         val wrapperCalls = segmentCalls.map {
             ArgResolver.toWrapperCall(
-                it.call, table, entityClass?.name, resolveVariables, it.argSubstitutions,
+                it.call, table, entityName, resolveVariables, it.argSubstitutions,
             )
         }
         // T-PreviewStmtTypeScope M2（D-2）：从全部消费证据里按锚点位置选一条决定语句类型；
@@ -1474,13 +1503,16 @@ object WrapperLocator {
         val deciding = decideConsumption(consumptions, anchorOffsetOf(anchor), preferredConsumption)
         return LocatedWrapper(
             chain = WrapperChain(
-                wrapperType, entityClass?.name, wrapperCalls, constructorAlias,
+                wrapperType, entityName, wrapperCalls, constructorAlias,
                 deciding?.kind == ConsumptionKind.DELETE, deciding?.kind == ConsumptionKind.COUNT,
                 deciding?.kind == ConsumptionKind.EXISTS, deciding?.kind == ConsumptionKind.UPDATE_ENTITY,
                 pageLimit, pageSearchCount,
                 decidingConsumption = deciding, allConsumptions = consumptions.sortedBy { it.referenceOffset },
             ),
             table = table,
+            // P1 红线①（可解释性）：实体取自方法形参时随结果留痕，面板 meta 行明示，
+            // 不让用户以为「表名是自己写的泛型推出来的」。
+            entityOrigin = backfilled?.origin,
         )
     }
 
@@ -1615,12 +1647,7 @@ object WrapperLocator {
     ): WrapperConsumption {
         val statement = PsiTreeUtil.getParentOfType(offsetSource, PsiStatement::class.java, false)
         val range = statement?.textRange?.let { it.startOffset..(it.endOffset - 1) } ?: IntRange.EMPTY
-        val line = runCatching {
-            val file = offsetSource.containingFile ?: return@runCatching 0
-            val document = PsiDocumentManager.getInstance(offsetSource.project).getDocument(file)
-                ?: return@runCatching 0
-            document.getLineNumber(offsetSource.textRange.startOffset) + 1
-        }.getOrDefault(0)
+        val line = lineNumberOf(offsetSource)
         return WrapperConsumption(
             kind = kind,
             methodName = methodName.ifBlank { call?.methodExpression?.referenceName ?: "" },
@@ -2651,6 +2678,88 @@ object WrapperLocator {
         val param = classType.parameters.firstOrNull() as? PsiClassType
         return param?.resolve() to param?.className
     }
+
+    /**
+     * 实体 → 表信息：XB（M44）与 MP 两条解析轨道的**单点**分派。
+     *
+     * T-RawWrapperEntity P1：声明路径与形参回推路径必须走同一口径——否则回推到的 xbatis 链会掉进
+     * MP 的 @TableName 解析器（xbatis 用 @Table），表名凭空变空。
+     */
+    private fun tableInfoFor(
+        wrapperType: WrapperType,
+        entityClass: PsiClass?,
+        typeArgName: String?,
+        project: Project?,
+    ): TableInfo? = when (wrapperType) {
+        WrapperType.XBATIS -> resolveTableInfoForXbatis(entityClass, typeArgName, project)
+        else -> resolveTableInfo(entityClass, typeArgName, project)
+    }
+
+    /** T-RawWrapperEntity P1：形参回推命中的一组事实（表 + 来历）。 */
+    private class ParamEntityHit(val table: TableInfo?, val origin: WrapperEntityOrigin)
+
+    /**
+     * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：从**消费方法形参**的泛型回推实体。
+     *
+     * 用户原形（FR-0055）：
+     * ```java
+     * QueryWrapper queryWrapper = new QueryWrapper();   // 声明裸、构造也裸——泛型只写在消费侧
+     * queryWrapper.le("pr.date", date);
+     * mapper.search(queryWrapper);
+     * // List<Map> search(@Param(Constants.WRAPPER) QueryWrapper<XxEntity> wrapper);
+     * ```
+     * 运行时 MyBatis-Plus 正是按 `search` 的形参泛型取表，所以「从形参回推」不是猜，是**对齐运行时**。
+     *
+     * 三道门（宁可不识别，不可出错误 SQL）：
+     *  1. **形参类型必须是 MP Wrapper**（[detectWrapperTypeDeep]：类名白名单 + 父链，命中白名单时零 resolve）——
+     *     `Map` / `Object` / `List` 这类泛型容器上的第一个类型实参是**载荷类型**不是实体，放进来会推出
+     *     `FROM string` / `FROM object` 这种错表；
+     *  2. **类型实参必须已绑定**（不是 [PsiTypeParameter]）——泛型基类/接口上的 `Wrapper<T>` 未经代换，
+     *     把 `T` 当实体会推出表名 `t`（与 [resolveEntityClass] 的类型形参守卫同款）；
+     *  3. **方法名不设门**：证据是形参类型本身，不是方法名——用户的 `search` 不在任何消费方法名集合里，
+     *     按方法名设门就正好把它挡在外面（这正是本条反馈的原始形态）。
+     *
+     * 只在**实体解析已失败**时调用（调用点在 buildChain 的引用遍历里由 `declaredTable == null` 守门），
+     * 正常链路零成本。
+     *
+     * @param call 消费调用（wrapper 作为它的实参）
+     * @param ref  该 wrapper 的那处引用（定位它落在第几个实参 → 取对应形参）
+     */
+    private fun consumedParamEntity(
+        call: PsiMethodCallExpression,
+        ref: PsiReferenceExpression,
+        wrapperType: WrapperType,
+        project: Project?,
+    ): ParamEntityHit? {
+        val method = runCatching { call.methodExpression.resolve() }.getOrNull() as? PsiMethod ?: return null
+        val args = call.argumentList.expressions
+        // 引用所在实参下标（`search(dto, qw)` 取 1；引用自身或嵌在实参子树里都算）
+        val index = args.indexOfFirst { it === ref || PsiTreeUtil.isAncestor(it, ref, false) }
+        if (index < 0) return null
+        val parameter = method.parameterList.parameters.getOrNull(index) ?: return null
+        val paramType = parameter.type as? PsiClassType ?: return null
+        if (detectWrapperTypeDeep(paramType) == null) return null
+        val typeArg = paramType.parameters.firstOrNull() as? PsiClassType ?: return null
+        val resolvedEntity = runCatching { typeArg.resolve() }.getOrNull()
+        if (resolvedEntity is PsiTypeParameter) return null
+        return ParamEntityHit(
+            table = tableInfoFor(wrapperType, resolvedEntity, typeArg.className, project),
+            origin = WrapperEntityOrigin(
+                methodName = call.methodExpression.referenceName ?: "",
+                paramTypeText = paramType.presentableText,
+                entityName = typeArg.className,
+                line = lineNumberOf(call),
+                fileName = call.containingFile?.name ?: "",
+            ),
+        )
+    }
+
+    /** 元素所在行号（1-based）；文档不可得返回 0（不显示「第 0 行」这种噪声）。 */
+    private fun lineNumberOf(element: PsiElement): Int = runCatching {
+        val file = element.containingFile ?: return@runCatching 0
+        val document = PsiDocumentManager.getInstance(element.project).getDocument(file) ?: return@runCatching 0
+        document.getLineNumber(element.textRange.startOffset) + 1
+    }.getOrDefault(0)
 
     /**
      * 解析实体表信息；实体类不可解析时，用类型参数类名按命名策略推断表名

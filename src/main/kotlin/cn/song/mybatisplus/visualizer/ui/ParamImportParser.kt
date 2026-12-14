@@ -88,7 +88,7 @@ object ParamImportParser {
                 }
                 trimmed[i] == '{' || trimmed[i] == '[' -> {
                     // 嵌套对象 / 数组 → 跳过该 key（不递归展平）
-                    skipValue(trimmed, i)
+                    i = skipValue(trimmed, i)
                 }
                 else -> {
                     // 数字 / true / false → 取到分隔符或结束

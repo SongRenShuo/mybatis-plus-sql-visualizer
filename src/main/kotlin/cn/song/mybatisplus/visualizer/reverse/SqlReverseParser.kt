@@ -69,7 +69,8 @@ object SqlReverseParser {
 
     /** SELECT 主体：列清单 + FROM 表 + 子句序列（T-M37：含 JOIN 解析）。 */
     private fun parseSelectBody(cursor: Cursor): SqlReverseResult {
-        val (selectColumns, distinct) = parseSelectColumns(cursor)
+        val selectWarnings = mutableListOf<String>()
+        val (selectColumns, distinct) = parseSelectColumns(cursor, selectWarnings)
         if (!cursor.isKeyword(cursor.current, "FROM")) {
             throw SqlReverseException(cursor.current?.offset ?: 0, KEY_PARSE, "缺少 FROM 子句")
         }
@@ -92,7 +93,7 @@ object SqlReverseParser {
             conditions = conditions,
             orderBy = orderBy,
             limit = limit,
-            warnings = warnings,
+            warnings = selectWarnings + warnings,
             joins = joins,
             tableAlias = tableAlias,
             distinct = distinct,
@@ -523,16 +524,21 @@ object SqlReverseParser {
     /**
      * 解析 SELECT 与 FROM 之间的列清单。
      *
-     * 收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）与「函数/聚合列」
-     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文，不再放弃）；`*` 或裸括号
-     * 表达式时整体放弃（返回 null——生成器不生成 select() 调用，MP 全列语义）。
+     * 收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）、「函数/聚合列」
+     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文）与「裸括号表达式列」
+     * （T-ExpressionColumn：`(id + 1)` / `(id + 1) AS next_id` 收集原文，与其它列并存）
+     * 与「星号项」（T-SelectStarProjection：`*` / `别名.*` 收集为可辨识星号列并留痕，
+     * 由生成器降级为 MP 全列语义）。清单不再因为 `*` 整体放弃——那会让 JOIN 下的
+     * 副表列与表达式列静默丢失且零留痕。
      * T-M37：保留原文（含表别名前缀与反引号）——多表列归属由生成器拆分（renderSelectRef）。
      * T-M46：捕获 AS 别名（SelectColumn.alias）——生成 selectAs。
      * 返回 (列清单, DISTINCT)（T-SqlToJavaPromote G3：DISTINCT 建模为 distinct=true，不放弃列）。
      */
-    private fun parseSelectColumns(cursor: Cursor): Pair<List<SelectColumn>?, Boolean> {
+    private fun parseSelectColumns(
+        cursor: Cursor,
+        warnings: MutableList<String> = mutableListOf(),
+    ): Pair<List<SelectColumn>?, Boolean> {
         val columns = mutableListOf<SelectColumn>()
-        var anyComplex = false
         var distinct = false
         while (true) {
             val t = cursor.current ?: break
@@ -543,7 +549,20 @@ object SqlReverseParser {
                     continue
                 }
                 t.type == TokenType.SYMBOL && t.text == "*" -> {
-                    anyComplex = true
+                    // 星号投影项（T-SelectStarProjection）：`*` 与刚消费完 `别名.` 的 `别名.*`
+                    // 都产出可辨识的星号列，与其它列并存——不再置 anyComplex 让整张清单被放弃
+                    // `t.*` 两种 token 形态都要归并：`t` + `.` + `*`（点符号独立成 token）
+                    // 与 `t.` + `*`（点并入标识符 token）
+                    val last = columns.lastOrNull()?.expr
+                    val qualified = when {
+                        last != null && last.endsWith(".") ->
+                            columns.removeAt(columns.size - 1).expr.dropLast(1) + ".*"
+                        cursor.pos > 0 && cursor.tokens[cursor.pos - 1].text == "." && columns.isNotEmpty() ->
+                            columns.removeAt(columns.size - 1).expr + ".*"
+                        else -> "*"
+                    }
+                    columns.add(SelectColumn(expr = qualified))
+                    warnings.add("$qualified 已降级为 MyBatis-Plus 全列语义，其余投影列照旧逐条生成")
                     cursor.advance()
                     continue
                 }
@@ -566,14 +585,16 @@ object SqlReverseParser {
                     columns.add(SelectColumn(expr = expr, alias = alias))
                 }
                 t.type == TokenType.SYMBOL && t.text == "(" -> {
-                    // 裸括号表达式（少见）→ 放弃 select 生成，整体跳过
-                    anyComplex = true
-                    skipBalanced(cursor)
+                    // 裸括号表达式列（T-ExpressionColumn）：`(id + 1)` / `(id + 1) AS next_id`
+                    // 收集原文为表达式列，与其它列并存——不再置 anyComplex 让整张清单被放弃
+                    val expr = collectParenExpr(cursor)
+                    val alias = consumeSelectAlias(cursor)
+                    columns.add(SelectColumn(expr = expr, alias = alias))
                 }
                 else -> break
             }
         }
-        return if (anyComplex) Pair(null, distinct) else Pair(columns, distinct)
+        return Pair(columns, distinct)
     }
 
     /** 当前 WORD 后紧跟 `(` → 函数调用。 */
@@ -642,8 +663,12 @@ object SqlReverseParser {
         }
     }
 
-    /** 跳过一对平衡括号（当前 token 为 `(`）。 */
-    private fun skipBalanced(cursor: Cursor) {
+    /**
+     * 收集裸括号表达式原文（当前 token 为 `(`）：平衡括号整段，如 `(id + 1)`。
+     * 消费到匹配的顶层 `)` 结束；返回源文本（不含 AS 别名）——T-ExpressionColumn。
+     */
+    private fun collectParenExpr(cursor: Cursor): String {
+        val start = cursor.current?.offset ?: return ""
         var depth = 0
         while (true) {
             val t = cursor.advance() ?: break
@@ -653,6 +678,9 @@ object SqlReverseParser {
                 if (depth == 0) break
             }
         }
+        val last = cursor.tokens.getOrNull(cursor.pos - 1)
+        val end = if (last != null) last.offset + last.text.length else cursor.source.length
+        return cursor.source.substring(start, end)
     }
 
     // ------------------------------------------------------------------
@@ -717,8 +745,11 @@ object SqlReverseParser {
             if (result.joins.isNotEmpty()) return null
             if (result.tableName.startsWith("(")) return null
 
-            val selectColumns = result.selectColumns?.map { stripQualified(it.expr) } ?: emptyList()
-            val selectAll = result.selectColumns == null
+            // 星号投影项（T-SelectStarProjection）不算显式列——子查询仍判为 selectAll
+            val selectColumns = result.selectColumns.orEmpty()
+                .filterNot { it.expr == "*" || it.expr.endsWith(".*") }
+                .map { stripQualified(it.expr) }
+            val selectAll = result.selectColumns == null || selectColumns.isEmpty()
 
             JoinSubQuery(
                 tableName = result.tableName,
@@ -958,6 +989,9 @@ object SqlReverseParser {
      * 否则下游 `extractJoinKey` 认不出 ColumnComparison 致 MPJ lambda 形态退化、
      * WHERE 多渲染一层 nested；`NOT (a = 1)` 取反组仍保留 Group 承载 negated 标记。
      * 其余多条件情况包 `Group(AND, ...)`（保留括号，round-trip 等价）。空组报语法错误。
+     *
+     * BB-0008：折叠单个子组时 `negated` 必须**取反叠加**（`!single.negated`）而非固定置 `true`，
+     * 否则 `NOT (NOT (a AND b))` 的双重否定不抵消（该式等价于 `a AND b`）。
      */
     private fun parseGroup(cursor: Cursor, warnings: MutableList<String>, negated: Boolean): Condition {
         val inner = parseConditionList(cursor, warnings)
@@ -967,7 +1001,7 @@ object SqlReverseParser {
         }
         val single = inner.singleOrNull()
         if (single is Condition.Group) {
-            return if (negated) single.copy(negated = true) else single
+            return if (negated) single.copy(negated = !single.negated) else single
         }
         if (single != null && !negated) {
             return single

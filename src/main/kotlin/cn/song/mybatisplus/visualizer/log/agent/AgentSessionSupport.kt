@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.log.LogSqlEntry
 import cn.song.mybatisplus.visualizer.log.LogTimeCorrelator
 import cn.song.mybatisplus.visualizer.log.RunConfigurationProcessListener
 import cn.song.mybatisplus.visualizer.log.SqlCaptureGate
+import cn.song.mybatisplus.visualizer.log.SourceFrameAlignment
 import cn.song.mybatisplus.visualizer.log.sqlLogManagerIfCreated
 import cn.song.mybatisplus.visualizer.log.sqlLogManagerOrNull
 import cn.song.mybatisplus.visualizer.log.SqlLogManager
@@ -576,7 +577,12 @@ internal class AgentSession(
                     // 未命中回落捕获时间（= execute 开始时刻，与日志行只差毫秒级）并留痕 [logTimeMiss]。
                     // T-ST-02b2：读路径经 sqlLogManagerIfCreated（永不发起创建）；取不到即丢弃该事件，不斩断流
                     val logManager = sqlLogManagerIfCreated(project) ?: return
-                    logManager.entries.addEntry(stampLogTime(entry) ?: logTimeMiss(entry))
+                    // T-SourceFrameAlignment：入库期换帧——主位置在工程内解析不到时改写成候选栈里首个
+                    // 可解析的业务帧（显示链与跳转链从此读同一份数据）。主位置可解析 / 无候选 / 旧 agent
+                    // 事件一律原样返回（零改动、零额外解析，见 SourceFrameAlignment 的不变量）。
+                    logManager.entries.addEntry(
+                        SourceFrameAlignment.align(project, stampLogTime(entry) ?: logTimeMiss(entry)),
+                    )
                 } catch (t: Throwable) {
                     if (FatalErrors.isFatal(t)) throw t // T-FP-02：fatal 透传
                     LOG.warn("EVENT 入队失败（不斩断流）", t)

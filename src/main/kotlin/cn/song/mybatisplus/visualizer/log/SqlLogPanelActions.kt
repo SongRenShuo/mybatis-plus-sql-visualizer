@@ -185,6 +185,10 @@ internal fun SqlLogPanel.showContextMenu(e: MouseEvent) {
     // T-UiNative P1a：JPopupMenu+JMenuItem → 平台 DefaultActionGroup+AnAction（ActionPopupMenu 承载）
     val group = DefaultActionGroup()
     group.add(CopySqlAction(selectedEntries))
+    // T-CopySqlDisplayMode（FR-0054）方案 A：紧跟旧「复制 SQL」的第二个入口——产物按当前
+    // 「SQL 显示模式」重排（SINGLE_LINE 全文 / KEYWORD_WRAP 主子句换行 / FORMATTED 全展开）；
+    // 旧入口与 Ctrl+C 产物零变化
+    group.add(CopySqlByDisplayModeAction(selectedEntries))
     // T-LogSearchRowTime：复制时间戳（所见即所复制的纯时间文本，无方括号）；
     // 显示开关关闭时无片段可复制 → 菜单项置灰（置灰逻辑在 CopyTimestampAction.update）
     val timestampClip = batchCopyTimestamps(selectedEntries)

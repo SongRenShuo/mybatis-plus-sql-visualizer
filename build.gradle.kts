@@ -73,8 +73,13 @@ sourceSets {
 dependencies {
     testImplementation(libs.junit)
     // T-M23.13：真实 MP jar 进测试 classpath（Heavy 语义黄金用例——方法签名/注解元数据可解析；
-    // 仅测试依赖，插件运行时零依赖不变；MPJ 1.5.x 不在 Central，暂不加）
+    // 仅测试依赖，插件运行时零依赖不变）
     testImplementation(libs.mp.core)
+    // T-MpjWrapperApi（立项册 20261214-0125 §六）：MPJ jar 进测试 classpath——反向链 MPJ 产物做
+    // 真 javac 编译门禁（GeneratedProjectionCompiler.assertMpjCompiles）。此前对 MPJ 产物只有
+    // 文本断言，「MPJQueryWrapper 只吃字符串列、生成器却吐 SFunction」因此一直没被拦住。
+    // 仅测试依赖，插件运行时零依赖不变。
+    testImplementation(libs.mpj.core)
     // P-立项-05：方言真实验证——H2 嵌入式（兼容模式模拟 MySQL/MariaDB/PG/Oracle/MSSQLServer 语法）
     // 与 sqlite-jdbc 内嵌原生 SQLite 引擎。仅测试 classpath，插件运行时零依赖不变。
     testImplementation(libs.h2)

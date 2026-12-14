@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **「复制 SQL（按显示模式）」菜单项（T-CopySqlDisplayMode，FR-0054，`6ac683198`）**：日志/历史右键新增该项，按单行/关键字换行/格式化三档生成；原「复制 SQL」与 Ctrl+C 仍恒纯 SQL。
 - **MCP 覆盖度自证（D334）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
 - **`in(col, 集合字面量)` 预览出真值（FR-0051 / D331，`de27706f2`）**：`Arrays.asList` / `List.of` 等逐元素展开成 `IN ('a', 'b')`；空字面量省略条件但留痕；无实体泛型改给可见警示。
 - **集合值输入支持「粘贴多值…」（FR-0052 / D332，`39311f216`）**：五个列表值框新增按钮，弹窗粘多行/带引号文本，规范化成单行逗号写回；单值原样不改写。
@@ -16,6 +17,26 @@
 
 ### Fixed
 
+- **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
+- **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
+- **JOIN 的 ON 把主表列写在前也能生成 lambda join（T-JoinKeySwap，`f68df11f3`）**：等值列对按副表/主表角色归一，两种写法产物一致。
+- **星号投影不再丢副表列与表达式列（T-SelectStarProjection，`5ba638f6d`）**：`t.*, a.street` / `t.*, COUNT(...)` 的其余列照常生成，降级到全列时留痕。
+- **DISTINCT 不再被吞（T-DistinctStar，`1d7f6ed4c`）**：投影为空或联表形态也保留 DISTINCT，「保留全部投影」的误导文案改为如实描述。
+- **SQL 转 Java 的括号表达式列不再被换成全列（T-ExpressionColumn，`25315e55b`）**：`SELECT (id + 1)` 与混排的标量列都按原样投影。
+- **生成代码不再带主表别名前缀（T-FromAliasResidue，`dd210400f`）**：单表语句剥掉 `u.`，产物在真库不再报列不存在。
+- **serialVersionUID 被剔除时不再静默（T-SerialVersionUid，`c46c5cada`）**：生成代码补「不是数据库列，已从投影移除」注释。
+- **MPJ 回落字符串 Wrapper 时不再吐 SFunction（T-MpjWrapperApi，`87275fc3b`）**：groupBy/orderBy/条件改字符串列名，生成代码可编译。
+- **框架帧无源码时明说跳不过去（T-SourceFrameAlignment，FR-0053）**：登记前缀后仍只剩 JAR 帧的条目，来源段改标「⚠无源码，不可跳转」，点击不再拿被剔掉的帧当候选。
+- **日志来源与点击跳转同源（T-SourceFrameAlignment F1，FR-0053）**：主位置是框架帧而工程里没有它的源码时，入库即改写成候选栈里首个可解析的业务帧，显示与跳转不再各说一套。
+- **帧前缀剔空不再静默丢来源（T-FramePrefixDisplay F3，FR-0053，`f16bb367f`）**：框架自己发起的 SQL 在登记前缀后不再整段没有来源，改为显示被过滤的帧并标「⚠已按前缀过滤」。
+- **帧前缀设置项的标签不再被省略号截断（T-FramePrefixDisplay F2，`271ac3d1d`）**：标签列宽按文本实测留余量、前缀框改包滚动容器，20 行前缀也能看全并滚到底。
+- **裸 `QueryWrapper` 的实体改从消费方法形参回推（T-RawWrapperEntity P1，FR-0055）**：泛型只写在消费侧的写法能出真 SQL，meta 行标「实体来源: 方法形参」；推不出仍给可见归因。
+- **「声明裸、构造带泛型」的 Wrapper 预览出真 SQL（T-RawWrapperEntity P0，FR-0055，`b89220baa`）**：`QueryWrapper qw = new QueryWrapper<User>()` 现在读出构造泛型，与声明带泛型同产物。
+- **参数导入不再丢掉嵌套值之后的同级参数（BB-0004，`e332280a4`）**：JSON 首个对象/数组之后的标量照常导入，不再整份截断。
+- **日志还原遇空字符串参数不再吞掉后一个参数（BB-0005，`aecba3518`）**：`(String)` 与后续参数分开还原，SQL 不再错位。
+- **JPA 派生查询多列排序不再合成不存在的列（BB-0006，`5a1312816`）**：`OrderByScoreDescIdAsc` 拆成两列，`OrderNumber` 等属性名不再被切断。
+- **SQL 转 Java 不再把 `t."signal"` 的列名当别名（BB-0007，`2fe9fc6b8`）**：投影与 ORDER BY / GROUP BY 都按整列还原。
+- **HAVING 的 OR/NOT 与括号分组不再被拍平（BB-0008，`d1081a1a8`）**：连接词与取反按原样渲染，嵌套子组补括号。
 - **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
 - **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
 - **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。

@@ -314,6 +314,22 @@ object PartTreeParser {
     private val IGNORE_CASE_KEYWORD = "IgnoreCase"
 
     /**
+     * OrderBy 子句的分段边界（零宽匹配，配合 split 使用）。
+     *
+     * 两种边界形态：
+     * - 连接词：前一个字符是小写/数字，且 And/Or 之后紧跟大写字母
+     *   （"LastNameAscAndFirstNameDesc" 的 And、"LastNameDescOrFirstNameAsc" 的 Or）；
+     * - 方向后缀之后的下一属性：Asc/Desc 之前是属性名字符，且其后紧跟大写字母
+     *   （"ScoreDescIdAsc" 的 Desc 之后、"ScoreAscIdDesc" 的 Asc 之后）。
+     *
+     * 后置的 (?=\p{Lu}) 是 BB-0006 的修复点：属性名中段的 Or/And（purchaseOrder、
+     * sortedAndroid）后面是小写字母，不再被当作连接词切碎；方向后缀边界则让多列
+     * 排序拆成多个属性，而不是合成 ScoreDescId 这种不存在的伪列。
+     */
+    private val orderByPartBoundary =
+        Regex("""(?:(?<=[\p{Ll}\p{Nd}])(?:And|Or)|(?<=[\p{L}\p{N}](?:Asc|Desc)))(?=\p{Lu})""")
+
+    /**
      * 解析方法名为 PartTree 模型。
      *
      * @param methodName Spring Data JPA Repository 方法名
@@ -580,36 +596,10 @@ object PartTreeParser {
     /**
      * 将 OrderBy 子句拆分为独立的属性项。
      *
-     * 按 "And"/"Or" 拆分，同时考虑 Asc/Desc 后缀。
+     * 按 [orderByPartBoundary] 切分：camelCase 边界的 And/Or 连接词，
+     * 以及 Asc/Desc 之后的下一属性。
      */
-    private fun splitOrderByParts(body: String): List<String> {
-        val result = mutableListOf<String>()
-        var current = StringBuilder()
-        var i = 0
-
-        while (i < body.length) {
-            // 检查 "And" 分隔符
-            if (i > 0 && body.startsWith("And", i) && isCamelCaseBoundary(body, i)) {
-                result.add(current.toString())
-                current = StringBuilder()
-                i += 3 // skip "And"
-                continue
-            }
-            // 检查 "Or" 分隔符
-            if (i > 0 && body.startsWith("Or", i) && isCamelCaseBoundary(body, i)) {
-                result.add(current.toString())
-                current = StringBuilder()
-                i += 2 // skip "Or"
-                continue
-            }
-            current.append(body[i])
-            i++
-        }
-        if (current.isNotEmpty()) {
-            result.add(current.toString())
-        }
-        return result
-    }
+    private fun splitOrderByParts(body: String): List<String> = body.split(orderByPartBoundary)
 
     /**
      * 检查 index 位置是否是 camelCase 边界（即该位置前是小写/数字，该位置是大写）。

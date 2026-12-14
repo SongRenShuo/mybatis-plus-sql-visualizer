@@ -2555,3 +2555,97 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **反例**：① 见红就重跑、当 flaky 压下去；② 把 override-only 已豁免误当成 internal 也豁免；③ 以为换 `AppLifecycleListener` 就绕开了 internal（`appStarted` 同样 internal）；④ 把离线缺 IDE 包当改动失败。
 
 **Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
+
+### L180 多条车道各自编译过、合流后大批 `NoSuchMethodError` 是 Kotlin 增量编译残留，不是回归——`--rerun-tasks` 清不掉，必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results` 再读 XML
+
+**背景**（2026-12-14，三条反向链 UI 一致性车道 `390b9b769` / `afd20b3de` / `f68df11f3` 合流）：`JavaCodeGenerator.generate(...)` 新增了 `EntityUsage` 参数（带默认值 ⇒ 生成新的 `generate$default` 桥）。三条车道在各自 worktree 里编译、测试全绿；`--no-ff` 合入集成分支后首次跑定向回归，**24 类 481 例里 144 例红**，报错统一为：
+
+```
+java.lang.NoSuchMethodError: 'java.lang.String ...JavaCodeGenerator.generate$default(..., int, java.lang.Object)'
+```
+
+**误判路径（我踩的）**：先怀疑「三车道语义冲突」，接着怀疑「合并丢了改动」，再试 `--rerun-tasks` 重跑——**仍然 144 红**（`--rerun-tasks` 只重跑任务，不清 Kotlin 增量缓存）。
+
+**正解**：删编译产物再跑，一次转绿：
+
+```bash
+rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/compileKotlin
+./gradlew test --offline --tests "..." --console=plain
+```
+
+**第二个坑（同一次）**：清缓存后我读到「7 类 174 例、1 例 `NoClassDefFoundError: ...Test$用例名$Case`」，看着像真 bug——实际是 `build/test-results/test` 里**上一轮的旧 XML** 没清，读到了过期结果。过滤跑 `--tests` 时 Gradle 未必清空结果目录，必须 `rm -rf build/test-results/<task>` 再读。
+
+**证据**：
+- 合流后首跑：`classes=24 tests=481 fail=144`，全部 `NoSuchMethodError ... generate$default`；
+- `--rerun-tasks` 重跑：同样 `fail=144`；
+- 删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 后：`classes=24 tests=481 fail=0`；
+- 中途误读旧 XML 的读数：`classes=7 tests=174 fail=1`（`NoClassDefFoundError ...$Case`），清 `build/test-results/test` 后消失；
+- 收口 `testFast`：`524 类 5868 例 0 失败 8 skip`。
+
+**正例**：多车道合流后大批同构 `NoSuchMethodError` / `NoClassDefFoundError`（且错误描述符带 `$default`、`$Case` 这类编译器生成名）⇒ 先当**编译产物残留**处理，删产物全量重编，再判是否真回归。
+**反例**：① 见 144 红就去翻三条车道的 diff 找「语义冲突」；② 以为 `--rerun-tasks` 能清增量缓存；③ 清完缓存直接读 `build/test-results` 下残留 XML 当结论；④ 把 `NoClassDefFoundError` 当成测试代码写错。
+
+**Seen 1×（2026-12-14）**
+
+### L181 长任务编排口径：后台跑 + 完成通知唤醒，主控不 `sleep` 轮询；后台脚本必须自带三重硬边界（curl `--max-time`、循环上限、工具层 `timeout`）
+
+**背景**（2026-12-14，用户当场纠正两次）：派完三个子智能体后我用 `sleep 290` 一轮轮轮询，中间一度已经看到 `completed` 又空睡一轮；用户两次点明——「尽量少 sleep，sleep 长了拖慢整个任务」「不是改前台阻塞，而是后台跑 + 自动回调/通知，不要阻塞主控」。
+
+**口径（默认按此执行）**：
+1. 长任务（编译、测试、CI、批量核实）**一律后台**：`run_in_background: true`，然后**结束本轮**，等完成通知唤醒，不原地等。
+2. **不在会话里 `sleep` 轮询**。`sleep` 只允许出现在**后台脚本内部**（后台定时器不占主控），主控的 `sleep` 是纯浪费。
+3. 后台脚本自带**三重硬边界**，缺一就可能挂成僵尸：
+   - 网络：`curl -s --max-time 20 --connect-timeout 8`（curl **默认无超时**，半开连接会一直挂着——这才是真正的僵尸来源）；
+   - 循环：`for i in $(seq 1 N)` 明确上限，到点 `echo "TIMEOUT ..."` 退出；
+   - 工具层：Bash 的 `timeout` 参数（**上限 600000ms**，超了直接报参数错误）。
+4. `run_in_background` **不给 `timeout` 就没有默认超时**——唯一边界来自脚本本身，别指望工具兜底。
+5. 通知能力不对称：后台 **shell** 结束会推「background task finished」提醒；**子智能体（Task）目前不会**（Alma 0.4.2678 实测），只能 `alma subagent list` / `TaskOutput` 兜底，或干脆把 agent 的产物落盘再让 shell 去等。
+
+**证据（2026-12-14 实测）**：
+- 第一版 watcher：无 `--max-time`、60 轮 × 30s；8.5 分钟时按循环上限打印 `TIMEOUT waiting CI (8.5min cap)` 正常退出 —— 循环上限有效；
+- 第二版：`--max-time 20 --connect-timeout 8` + 17 轮 × 30s + 工具层 `timeout: 1200000` ⇒ **被工具拒绝**（`timeout` 最大 600000），改成 600000 后正常；
+- 前台阻塞版（`./gradlew testFast` 7m24s）：结果对，但**整轮 7 分钟主控不可用**，正是用户不想要的形态。
+
+**正例**：起后台 shell 后立刻结束本轮，靠完成通知续上；脚本内 `curl --max-time` + 循环上限 + 工具 `timeout` 三层兜底。
+**反例**：① 主控 `sleep 290` 轮询；② 已经看到 `completed` 还继续睡；③ 后台脚本里裸 `curl`（无超时）；④ 以为 `run_in_background` 会自动超时；⑤ 指望 Task 子智能体完成时自己弹通知。
+
+**Seen 1×（2026-12-14）**
+
+### L182 两条各自全绿的车道，断言可能互斥：合流后必须跑全量（定向包绿不等于合流绿）；断言别写 `contains("t.")` 这种会被注释命中的宽串
+
+**现象**（2026-12-14）：`lane/select-star-projection` 合入 master 后 `testFast` 530 类 5927 例里 **2 例红**，都在 `SqlTokenizerQuotedColumnTest`：
+- `生成投影_双引号列名不应变成 AS 别名`：`expected:<[t.]"signal",id> but was:<[]"signal",id>`
+- `生成排序_双引号列名应按列排序`：`code.contains("t.\"signal\"")` 不再成立
+
+**根因**：两条修复来自**不同车道、从未在同一分支共存**过——
+- BB-0007（`2fe9fc6b8`，`SqlTokenizer` 车道）写用例时，生成侧**保留**主表别名，所以断言里带 `t.` 前缀；
+- `T-FromAliasResidue`（`dd210400f`，反向生成车道）后来把主表别名**统一剥除**（MP 无法表达表别名，产物注释就写「已剥除 t.」）。
+
+两条各自跑绿、各自 CI 绿，合到一起断言就是过期契约。**这不是回归，是断言没跟着新契约走**：双引号列名本身仍然正确（`"signal"` 没变成 `AS` 别名），只有别名前缀没了。
+
+**处置**：把断言改成新契约（`"signal"`/`orderByDesc("\"signal\"")`），并补 `assertFalse` 钉「不带别名前缀」，把两条契约同时钉住。
+
+**第二个坑（我当场又踩了一次）**：新加的 `assertFalse(code.contains("t."))` 直接红了——因为生成代码的**头注释**里就有「已剥除 t.」。宽串断言会命中注释/文案。改成 `code.contains("\"t.")`（Java 字符串字面量开头）才对。
+
+**口径**：
+1. **跨车道合流必须跑全量 `testFast`**，不能拿「各自车道的定向包都绿」当合流结论；两套独立绿灯的断言集在语义上有交集冲突的可能。
+2. 断言要钉「可辨识的形态」（字面量开头、完整方法调用片段），不要钉会被注释/说明文案命中的宽串。
+3. 冲突若是**契约演进**造成的，改断言而不是回退产品行为；同时把旧契约的残留检查（不带别名）显式补上，避免下一次只改一半。
+
+**Seen 1×（2026-12-14）**
+
+### L183 同一能力的两个入口要分别验收：修好 Action 不等于修好工具窗（`SqlToJavaPanel` 的 QUERY 早退分支曾漏改）；跑 GUI 验收前先把「缺的语料」补进 demo
+
+**现象**（2026-12-14 沙盒验收）：`T-QueryModeEntityType` 只改了**右键 Action** 入口（`ConvertSqlToJavaAction:81-95`：QUERY 档也查主表实体），**工具窗口面板**仍留早退分支 `SqlToJavaPanel.kt:1115`（注释自称「未完成项」）⇒ 同一 SQL 在两个入口产物不同：面板给 `QueryWrapper<CarDeviceInfo>`（表名推断占位类），Action 给真实实体。计划册写「已实施」、测试也全绿，因为测试只覆盖生成层与 Action 路径。
+
+**口径**：
+1. **验收清单要按「入口」列，不按「能力」列**：同一能力有几个入口（工具窗 / 右键 Action / 快捷键 / 设置页）就要几行，各自有判据。只验一个入口就宣布通过，等于把另一个入口的缺陷留到线上。
+2. 代码里出现「未完成项」「暂时落在 X 入口」这类注释，本身就是待办信号——grep 这类词比读计划册更早暴露缺口。
+
+**配套两条机械坑**：
+- **`Settings` 搜索索引不到插件的自定义 Configurable**（输 "SQL Visualizer"/"MyBatis" 都 "Nothing to show"），GUI 改设置这条路基本堵死。可靠做法：正常退出 IDE 后直接改沙盒 `config/options/<plugin>.xml`（本仓 `mp-sql-visualizer.xml`，`<component name="MpSqlVisualizerSettings">` 下加 `<option name="sourceFrameSkipPrefixes" value="..."/>`）再重启。
+- **合成点击的坐标必须按真实像素算**：`pyautogui.screenshot` 出的是 1920×1080，但把图丢给多模态看会被缩放成 1600×900——按看到的位置估坐标会整体偏 1.2 倍，点出来的却是别的页签/别的控件（本轮白点了三次页签）。
+
+**另**：验收需要的形态在 demo 里没有时，直接补语料比「记录为平台受限」划算——本轮给 demo 加了独立构建的 `selfdev-jar-framework-lib`（刻意不列进根聚合 `modules`，只以依赖 JAR 上 classpath），才第一次在真机上把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。
+
+**Seen 1×（2026-12-14）**
