@@ -174,9 +174,12 @@ public final class DialectCapabilities {
      * 语句里是否出现 DELETE 的 {@code LIMIT n} 尾段。
      *
      * <p>逐条拆分（{@link SqlStatementSplitter#splitStripped}，注释/字符串内分号安全）后只看首关键字为
-     * DELETE 的语句，且要求 {@code LIMIT} 后紧随数字（词边界）——{@code UPDATE ... LIMIT} 不在本能力范围
-     * （MySQL 亦不支持），{@code LIMIT} 作为列名/字面量（{@code WHERE note = 'limit'}）由引号内文本
-     * 自然排除在词边界判定外。</p>
+     * DELETE 的语句，且要求 {@code LIMIT} 后紧随数字（词边界）——{@code LIMIT} 作为列名/字面量
+     * （{@code WHERE note = 'limit'}）由引号内文本自然排除在词边界判定外。</p>
+     *
+     * <p>注意本判定<b>只管 DELETE</b>：MySQL 单表 {@code UPDATE ... LIMIT n} 是合法语法，其支持面由
+     * {@link Dialect#getSupportsUpdateLimit()} 单独判定，不要拿本函数（或 {@code Capability.DELETE_LIMIT}）
+     * 去否证 UPDATE 的能力。</p>
      */
     public static boolean hasDeleteLimitTail(@NotNull String sql) {
         for (String statement : SqlStatementSplitter.splitStripped(sql)) {
