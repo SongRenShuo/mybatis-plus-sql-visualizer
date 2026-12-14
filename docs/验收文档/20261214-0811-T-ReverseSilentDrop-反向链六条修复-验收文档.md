@@ -112,7 +112,7 @@ GROUP BY t.id ORDER BY t.id
 | # | 问题 | 处置 |
 |---|---|---|
 | 1 | **① 必须把 ON 写成反序才能摸到 lambda 分支**：`ON t.id = a.user_id`（自然语序）⇒ `rightField = DeviceInfoEntity.columnToField["user_id"]` = null ⇒ `canLambdaJoin=false` ⇒ 回落 `MPJQueryWrapper` + 字符串 join；写成 `ON a.user_id = t.id` 才走 `MPJLambdaWrapper` | 册 §3.5「JOIN key 左右颠倒」，**建议立项 `T-JoinKeySwap`（待拍板）** |
-| 2 | **实体选择弹窗两行都显示「未指定」**，用户被迫手选（功能本身没坏，产物正确） | 已立项 `T-EntityDialogPreselectLabel`（建议 3 中），见 [20261214-1442 册](../开发计划/20261214-1442-T-ReverseChainUiConsistency-实体弹窗预选与QUERY档类型参数-开发计划.md)。**根因两假设并存**（标签刷新顺序缺陷 H1 / 候选真为空 H2），决定性读数：重开弹窗不点任何东西直接 OK，看产物头部是「匹配」还是「推断」 |
+| 2 | **实体选择弹窗两行都显示「未指定」**，用户被迫手选（功能本身没坏，产物正确） | 已立项 `T-EntityDialogPreselectLabel`（3 中），见 [20261214-1442 册](../开发计划/20261214-1442-T-ReverseChainUiConsistency-实体弹窗预选与QUERY档类型参数-开发计划.md)。**根因已定案 H1**：预选状态其实成立（既有绿测 `EntitySelectionDialogTest:41-42` 钉住状态），但 `EntitySelectionDialog.kt:84-88` 的标签渲染早于 `selections` 赋值且此后无 refresh ⇒ 标签停在「未指定」；H2（候选为空）经沙盒 `idea.log` 时间线排除（14:31/14:32 两次 dumb mode 均 0.6s 内退出） |
 | 3 | **QUERY 档类型参数用表名推断** `QueryWrapper<TOrder>` 并提示「请按实际类名调整」，同一 SQL 自动档给 `Order` | 已立项 `T-QueryModeEntityType`（建议 4 低），同一册 |
 
 ### 3.2 快捷键备注
