@@ -334,4 +334,30 @@ public class UpdateJoinDeleteJoinConverterTest {
                 """.stripTrailing(),
                 sql);
     }
+
+    // ------------------------------------------------------------------
+    // D311：delete 目标别名与 FROM 侧 join 序号同一份（真机复现口径）
+    // ------------------------------------------------------------------
+
+    @Test
+    public void D311_deleteClass目标用join序号别名而非类名() throws Exception {
+        WrapperChain chain = chain(WrapperType.DELETE_JOIN, List.of(
+                new WrapperCall("delete", List.of(new WrapperArg.ValueArg(lit("AddressEntity.class")))),
+                leftJoinCall()
+        ));
+        DeleteStatement statement = (DeleteStatement) DeleteJoinConverter.INSTANCE.convert(chain, table);
+        assertEquals("delete(AddressEntity.class) 目标应为 join 序号 t1", List.of("t1"), statement.getDeleteTargets());
+        String sql = SqlGenerator.INSTANCE.generate(statement);
+        assertTrue("FROM 侧与目标侧同一别名：\n" + sql, sql.contains("DELETE t1 FROM `user` t"));
+    }
+
+    @Test
+    public void D311_deleteAll目标为主别名加join序号() throws Exception {
+        WrapperChain chain = chain(WrapperType.DELETE_JOIN, List.of(
+                new WrapperCall("deleteAll", List.of()),
+                leftJoinCall()
+        ));
+        DeleteStatement statement = (DeleteStatement) DeleteJoinConverter.INSTANCE.convert(chain, table);
+        assertEquals(List.of("t", "t1"), statement.getDeleteTargets());
+    }
 }
