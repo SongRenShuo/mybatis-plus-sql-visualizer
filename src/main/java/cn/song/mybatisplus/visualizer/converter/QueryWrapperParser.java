@@ -24,6 +24,7 @@ import kotlin.Pair;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -51,21 +52,46 @@ public final class QueryWrapperParser {
     private final String columnPrefix;
     private final Dialect dialect;
 
+    // ------------------------------------------------------------------
+    // D264 修5 / D278 缺口 B / D291：未识别方法名收集
+    // ------------------------------------------------------------------
+
+    /** D278 缺口 B：自有收集器（仅在未传入 unknownSink 时创建）。 */
+    private final LinkedHashSet<String> ownUnknownNames = new LinkedHashSet<>();
+
+    /** D278 缺口 B：外部收集器（子查询沿用父实例的池；null = 用自有集合）。 */
+    private final LinkedHashSet<String> unknownSink;
+
+    /** D291：子语句解析继承的父家族（嵌套链恒为 NESTED，按链类型判家族会误报 MPJ 自有方法）。 */
+    private final WrapperType silentFamily;
+
+    LinkedHashSet<String> getUnknownMethodNames() {
+        return unknownSink != null ? unknownSink : ownUnknownNames;
+    }
+
     /** 单表查询（无列前缀，方言取当前设置）。 */
     public QueryWrapperParser(TableInfo table) {
-        this(table, null, PsiDialect.currentDialect());
+        this(table, null, PsiDialect.currentDialect(), null, null);
     }
 
     /** 联表场景（指定列前缀，方言取当前设置）。 */
     public QueryWrapperParser(TableInfo table, String columnPrefix) {
-        this(table, columnPrefix, PsiDialect.currentDialect());
+        this(table, columnPrefix, PsiDialect.currentDialect(), null, null);
     }
 
     /** 完整构造（子查询递归沿用同一方言）。 */
     public QueryWrapperParser(TableInfo table, String columnPrefix, Dialect dialect) {
+        this(table, columnPrefix, dialect, null, null);
+    }
+
+    /** D278 缺口 B + D291：子查询构造（沿用父实例的收集器与父家族白名单）。 */
+    QueryWrapperParser(TableInfo table, String columnPrefix, Dialect dialect,
+                       LinkedHashSet<String> unknownSink, WrapperType silentFamily) {
         this.table = table;
         this.columnPrefix = columnPrefix;
         this.dialect = dialect;
+        this.unknownSink = unknownSink;
+        this.silentFamily = silentFamily;
     }
 
     /** 支持布尔条件重载的方法集合（eq/like/in/between 等）。 */
@@ -99,15 +125,120 @@ public final class QueryWrapperParser {
     /** 占位 LIMIT 数字 token（T-UpdateSetSqlConcat）：\d+。 */
     private static final Pattern LIMIT_DIGIT_PATTERN = Pattern.compile("\\d+");
 
+    // ------------------------------------------------------------------
+    // D278 缺口 D：静默白名单（按家族分区）
+    // ------------------------------------------------------------------
+
+    /**
+     * D278 缺口 D：已知的静默方法名——它们不是条件方法、也不在本解析器产出 SQL 片段，
+     * 静默忽略是既有且正确的语义。命中本集合的方法名不进 {@link #getUnknownMethodNames()}，
+     * 否则用户会在面板上看到「无法解析 lambda / setTableName」这类噪音。
+     *
+     * <p>D278 缺口 D：本集合只放全族通用的名字。上一版把 MPJ 专属方法（fullJoin / union /
+     * fill / from / around / lambdaJoin）也放进同一个全局集合，导致这些方法落到非 MPJ 家族的
+     * 转换器时（那里根本没有渲染实现）命中白名单 → 不报警，而 JOIN / UNION 真的从 SQL 里消失了。
+     * MPJ 专属名字按 WrapperType 分区，见 {@link #mpjSilentNamesFor}。
+     */
+    private static final Set<String> SILENT_METHOD_NAMES_COMMON = Set.of(
+        // MP / MPJ 类型互转标记（两族都可能有）
+        "lambda", "stringQuery",
+        // MP 纯开关：checkSqlInjection（3.5.3.2+）是运行期的注入校验，enableAutoMapping /
+        // disableAutoMapping（3.5.18+）只影响结果集自动映射。三个都不产出 SQL 片段，报出来是误报
+        "checkSqlInjection", "enableAutoMapping", "disableAutoMapping",
+        // 写族方法落在查询解析器里（UpdateJoin 剔除后的残余等）：写槽位由写转换器自己处理
+        "set", "setSql", "setIncrBy", "setDecrBy", "setIfExists", "setApply",
+        "setUpdateEntity", "setUpdateEntityAndNull",
+        // 逻辑删除开关（MP 3.5.x）：只影响逻辑删除上下文，不产出片段
+        "disableLogicDel", "enableLogicDel", "disableSubLogicDel", "enableSubLogicDel",
+        "logicDelToOn", "logicDelToWhere"
+    );
+
+    /** MPJ lambda 联表族（WrapperType.MPJ_LAMBDA）：本家族真有渲染实现的专属方法。 */
+    private static final Set<String> SILENT_MPJ_LAMBDA = Set.of(
+        "lambdaJoin",
+        "selectAll", "selectAs", "selectAsClass", "selectSub",
+        "selectCollection", "selectAssociation", "selectFilter",
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join", "on",
+        "union", "unionAll", "fill", "setAlias", "setTableName", "pageByMain",
+        "from", "around"
+    );
+
+    /** MPJ 联表写族（UPDATE_JOIN）：join 名 + setAlias。 */
+    private static final Set<String> SILENT_MPJ_JOIN_WRITE = Set.of(
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join", "on", "setAlias"
+    );
+
+    /** MPJ 联表删除族（DELETE_JOIN）：写族 + delete/deleteAll（converter 自行剔除）。 */
+    private static final Set<String> SILENT_MPJ_DELETE_JOIN = unionOf(SILENT_MPJ_JOIN_WRITE, "delete", "deleteAll");
+
+    /**
+     * D278 缺口 D：字符串版 MPJ 查询（MPJ_QUERY）可静默的名字。只放 MpjQueryConverter
+     * 真正剔除或渲染的五个。D294：selectAll 已从本集合移除——它不是「无参全列」，
+     * 而是 {@code selectAll(Class[, as])} 按指定实体 + 别名前缀展开列（MPJ 源码实证）；
+     * 解析不出实体的形态由 converter 自己留痕（与 join 失败同通道）。
+     */
+    private static final Set<String> SILENT_MPJ_QUERY = Set.of(
+        "select", "selectIgnore",
+        "leftJoin", "innerJoin", "rightJoin", "fullJoin", "join"
+    );
+
+    /** 字符串版 MPJ lambda 查询（MPJ_LAMBDA_QUERY）：converter 剔除后纯委托 parser。 */
+    private static final Set<String> SILENT_MPJ_LAMBDA_QUERY = Set.of(
+        "select", "selectIgnore"
+    );
+
+    private static Set<String> unionOf(Set<String> base, String... extra) {
+        Set<String> out = new HashSet<>(base);
+        for (String s : extra) out.add(s);
+        return Set.copyOf(out);
+    }
+
+    /**
+     * D278 缺口 D：按 WrapperChain.wrapperType 取该家族真正有处理实现的 MPJ 专属静默集合。
+     *
+     * <p>返回 null = 该家族不享受任何 MPJ 专属豁免。非 MPJ 家族收到 leftJoin / union 这类名字，
+     * 说明写错了 wrapper 或本家族没实现——必须报出来。分区粒度是每个 WrapperType，
+     * 不是「Mpj 家族 / 非 Mpj 家族」两档。
+     */
+    private static Set<String> mpjSilentNamesFor(WrapperType wrapperType) {
+        if (wrapperType == null) return null;
+        return switch (wrapperType) {
+            case MPJ_LAMBDA -> SILENT_MPJ_LAMBDA;
+            case UPDATE_JOIN -> SILENT_MPJ_JOIN_WRITE;
+            case DELETE_JOIN -> SILENT_MPJ_DELETE_JOIN;
+            case MPJ_QUERY -> SILENT_MPJ_QUERY;
+            case MPJ_LAMBDA_QUERY -> SILENT_MPJ_LAMBDA_QUERY;
+            // LAMBDA_QUERY / QUERY / LAMBDA_UPDATE / UPDATE / LAMBDA_DELETE / XBATIS / NESTED / …：
+            // 没有任何 MPJ 专属豁免
+            default -> null;
+        };
+    }
+
+    /**
+     * D264 修5 + D278 缺口 D + D291：方法名是否应当静默。
+     *
+     * <p>家族取 silentFamily（子语句解析传父家族）优先，否则取链自身的 wrapperType。
+     * 子语句的 lambda 链恒为 NESTED，按链类型判家族会把 MPJ 自有方法（selectAll / setAlias 等）
+     * 当成未知方法报到面板上。
+     */
+    private boolean isSilentMethod(String name, WrapperChain chain) {
+        if (SILENT_METHOD_NAMES_COMMON.contains(name)) return true;
+        Set<String> mpjNames = mpjSilentNamesFor(silentFamily != null ? silentFamily : chain.getWrapperType());
+        return mpjNames != null && mpjNames.contains(name);
+    }
+
     /**
      * 解析调用链为 SELECT 语句模型。
      *
      * @param chain PSI 解析产物
-     * @return 可直接交给 SqlGenerator 的语句模型
+     * @return 可直接交给 SqlGenerator 的语句模型（未识别方法名随 SelectStatement.unknownMethods 带出）
      */
     public SelectStatement parse(WrapperChain chain) {
         toggleSeq = 0;
         setEntitySeq = 0;
+        // D278 缺口 B：只清自有集合。传了 sink 的解析器（子查询）在本函数里从不清 sink——
+        // 它复用父实例的收集器，而父实例可能在本次子查询解析之前就已收集了名字。
+        if (unknownSink == null) ownUnknownNames.clear();
         return parseInternal(chain);
     }
 
@@ -151,27 +282,53 @@ public final class QueryWrapperParser {
                         if (a instanceof WrapperArg.PredicateArg p) { predicate = p; break; }
                     }
                     if (classRef != null && predicate != null) {
-                        selectColumns.addAll(selectColumnsByPredicate(predicate));
+                        // D298：列集取传入类的列（官方 chooseSelect(entityClass) / ColumnCache.getListField）
+                        selectColumns.addAll(selectColumnsByPredicate(predicate, classRef.getTableInfo()));
                     } else {
                         // T-UpdateSetSqlConcat：字符串表达式按片段解析（运行期段写 `?` 并带来源，
                         // 在 SELECT 列表渲染点按序登记；列引用（Lambda）不受影响）
-                        selectColumns.addAll(selectColumnArgs(call));
+                        //
+                        // D304：select() 无实参是「不指定列」的合法全列语义；但有实参却「一个列都没还原」
+                        // 或「首参不是合法列」（类变量 / 数组变量 / 谓词位放错）就是这次 select 真的丢了，
+                        // 必须留痕，不能静默产出伪列或空列集。
+                        List<ColumnRef> produced = selectColumnArgs(call);
+                        selectColumns.addAll(produced);
+                        if (!call.getArgs().isEmpty()
+                                && (produced.isEmpty() || selectArgAsColumn(call.getArgs().get(0)) == null)) {
+                            noteParseFailure(call);
+                        }
                     }
                 }
                 case "selectFilter" -> {
+                    // D298：列集取首参类的实体表（官方 ColumnCache.getListField(entityClass)）；
+                    // 首参解析不出（运行期变量传 Class）时留痕，不静默退回主表列。
+                    WrapperArg.EntityRefArg classRef = argAt(call.getArgs(), 0) instanceof WrapperArg.EntityRefArg e ? e : null;
                     WrapperArg.PredicateArg predicate = null;
                     for (WrapperArg a : call.getArgs()) {
                         if (a instanceof WrapperArg.PredicateArg p) { predicate = p; break; }
                     }
-                    selectColumns.addAll(predicate != null ? selectColumnsByPredicate(predicate) : List.of());
+                    if (classRef != null && predicate != null) {
+                        selectColumns.addAll(selectColumnsByPredicate(predicate, classRef.getTableInfo()));
+                    } else {
+                        // 列集不可知：进面板警示（与 D278/D290 同池），不静默按主表列兜底
+                        noteParseFailure(call);
+                    }
                 }
-                case "selectMax" -> selectColumns.addAll(parseAggregate(call, "MAX"));
-                case "selectSum" -> selectColumns.addAll(parseAggregate(call, "SUM"));
-                case "selectMin" -> selectColumns.addAll(parseAggregate(call, "MIN"));
-                case "selectAvg" -> selectColumns.addAll(parseAggregate(call, "AVG"));
-                case "selectLen" -> selectColumns.addAll(parseAggregate(call, "LENGTH"));
-                case "selectCount" -> selectColumns.addAll(parseAggregate(call, "COUNT"));
-                case "selectFunc" -> selectColumns.addAll(parseSelectFunc(call));
+                // D286：聚合列的实参还原不出列时整列消失（SELECT 列表少一列），
+                // 与原 SQL 的语义差是用户可见的（聚合值被换成别的列或全列），必须留痕。
+                // MPJ 的 selectMax(Column) 系列没有「空实参 = 全列」这类合法空语义——
+                // 它总是往 selectColumns 里加一条，加不进去就是丢。
+                case "selectMax" -> noteIfEmpty(call, parseAggregate(call, "MAX"), selectColumns);
+                case "selectSum" -> noteIfEmpty(call, parseAggregate(call, "SUM"), selectColumns);
+                case "selectMin" -> noteIfEmpty(call, parseAggregate(call, "MIN"), selectColumns);
+                case "selectAvg" -> noteIfEmpty(call, parseAggregate(call, "AVG"), selectColumns);
+                case "selectLen" -> noteIfEmpty(call, parseAggregate(call, "LENGTH"), selectColumns);
+                case "selectCount" -> noteIfEmpty(call, parseAggregate(call, "COUNT"), selectColumns);
+                // D286：selectFunc 的每条早退路径（第二参不是 func lambda / 枚举映射表外 /
+                // 枚举形态缺列 / 首参不是 SQL 模板 / 模板 %s 数多于 accept 列数）都是这一列丢了。
+                // 自定义 BaseFuncEnum 实现同样落在这里——那是合法 MPJ 用法，但静态还原不了，
+                // 预览里那一列确实不存在；留痕让用户知道「少了什么」而不是以为写漏了。
+                case "selectFunc" -> noteIfEmpty(call, parseSelectFunc(call), selectColumns);
                 case "distinct" -> distinct = true;
 
                 // ---------- 二元比较 ----------
@@ -190,7 +347,11 @@ public final class QueryWrapperParser {
                 case "leSql" -> orPending = addConditionFlagged(conditions, flagged(compareSql(call, "<="), analysis), orPending);
                 case "allEq" -> orPending = addConditionFlagged(conditions, flagged(parseAllEq(call), analysis), orPending);
                 case "setEntity" -> {
-                    for (Condition cond : parseSetEntity(call)) {
+                    List<Condition> expanded = parseSetEntity(call);
+                    // D292 A 档：实体表无列 → 一条都展开不出，条件（在写族上等于 WHERE）整条消失。
+                    // 不留痕的话用户只看到 BlockAttack「无 WHERE」，会误以为是自己没写条件。
+                    if (expanded.isEmpty()) noteDroppedCondition(call);
+                    for (Condition cond : expanded) {
                         orPending = addConditionFlagged(conditions, flagged(cond, analysis), orPending);
                     }
                 }
@@ -216,43 +377,134 @@ public final class QueryWrapperParser {
                 case "isNotNull" -> orPending = addConditionFlagged(conditions, flagged(unary(call, "IS NOT NULL"), analysis), orPending);
 
                 // ---------- 自定义片段 ----------
-                case "apply" -> orPending = addConditionFlagged(conditions, parseApply(call), orPending);
-                case "applyFunc" -> orPending = addConditionFlagged(conditions, flagged(parseApplyFunc(call), analysis), orPending);
-                case "exists" -> orPending = addConditionFlagged(conditions, flagged(parseExists(call, false), analysis), orPending);
-                case "notExists" -> orPending = addConditionFlagged(conditions, flagged(parseExists(call, true), analysis), orPending);
+                //
+                // D292 A 档（最严重一族）：apply(sqlVar) / exists(cond, sqlVar) 这类纯运行期片段
+                // 在 parseRawTemplate 的 `asSqlFragment() ?: return null` 处整条消失。apply 常用于
+                // `1 = 0` 短路、数据权限、复杂 AND 块——丢了它，SQL 仍然合法、只是越权多读到数据，
+                // 是所有静默丢弃里最难自查的一种。apply("") 例外：它返回 Condition.Raw("")（非 null），
+                // 由生成层空串剔除 → 合法空语义，不留痕。
+                case "apply" -> {
+                    Condition cond = parseApply(call);
+                    if (cond == null) noteDroppedCondition(call);
+                    orPending = addConditionFlagged(conditions, cond, orPending);
+                }
+                case "applyFunc" -> {
+                    Condition cond = flagged(parseApplyFunc(call), analysis);
+                    if (cond == null) noteDroppedCondition(call);
+                    orPending = addConditionFlagged(conditions, cond, orPending);
+                }
+                case "exists" -> {
+                    Condition cond = flagged(parseExists(call, false), analysis);
+                    if (cond == null) noteDroppedCondition(call);
+                    orPending = addConditionFlagged(conditions, cond, orPending);
+                }
+                case "notExists" -> {
+                    Condition cond = flagged(parseExists(call, true), analysis);
+                    if (cond == null) noteDroppedCondition(call);
+                    orPending = addConditionFlagged(conditions, cond, orPending);
+                }
 
                 // ---------- 结构 ----------
-                case "groupBy", "groupByStr" -> groupBy.addAll(columnArgs(call));
-                case "having" -> having = parseHaving(call);
-                case "orderByAsc" -> orderBy.addAll(orderItems(call, true));
-                case "orderByDesc" -> orderBy.addAll(orderItems(call, false));
-                case "orderByStr" -> orderBy.addAll(orderByStrItems(call));
+                //
+                // D286：GROUP BY 是整条子句——一个列都解析不出来时 GROUP BY 从 SQL 里消失，
+                // 而 SELECT 里的聚合列仍在，语义从「按 X 分组」变成「全表聚合」。这是静默丢内容，
+                // 必须留痕。groupBy() 无实参在 MP 里也不产生子句，同样归入「解析不出」，
+                // 与 groupByStr 口径一致。
+                //
+                // D296：groupByStr 的官方签名是 (boolean condition, List<String> columns) 与
+                // (List<String> columns) 两个重载——列名走 List 实参（真实源码唯一写法
+                // groupByStr(List.of("t.a", "t.b"))），不是多字面量实参。集合实参已由 ArgResolver
+                // 展开成多个字面量，这里只需剥 condition 前缀：false = MPJ maybeDo(false, ...) 的
+                // 合法空语义（整条不产出、不留痕），true/无前缀 = 正常产出。
+                case "groupBy" -> noteIfEmpty(call, columnArgs(call), groupBy);
+                case "groupByStr" -> {
+                    // fixedAsc=true 在这里只表示「本方法没有 isAsc 位、不要消费第二个布尔」
+                    StrFamilyCall parsed = strFamilyCall(call, true);
+                    if (parsed != null) {
+                        noteIfEmpty(call, columnArgs(parsed.call()), groupBy);
+                    }
+                }
+                case "having" -> {
+                    Condition parsed = parseHaving(call);
+                    if (parsed == null) {
+                        // D278 缺口 E：识别但解析失败要留痕。null 在此分支只有一种含义——
+                        // 实参既不是可透传的非空字符串片段、也不是 NestedArg（或嵌套条件全空），
+                        // 即这条 HAVING 无法静态还原，不报就等于「HAVING 消失」。空字符串同理。
+                        noteParseFailure(call);
+                    }
+                    having = parsed;
+                }
+                // D286：排序项零产出 = 排序整条丢（ORDER BY 从 SQL 里消失）。注意
+                // orderItems 有两条返回路径（MPJ 别名形态 orderByAsc("alias", col) 早退、
+                // 普通形态走 columnArgs），两条都可能返回空，故判定放在返回值上而不是入参上。
+                case "orderByAsc" -> noteIfEmpty(call, orderItems(call, true), orderBy);
+                case "orderByDesc" -> noteIfEmpty(call, orderItems(call, false), orderBy);
+                // MPJ Str 族（D296）：orderByStr / orderByAscStr / orderByDescStr 三者的实参
+                // 形态同源——orderByStr(condition, isAsc, List)（官方无 3 参以下默认重载）与
+                // orderByAscStr|orderByDescStr(condition, List)（升降序由方法名固定）。集合实参
+                // 同样已展开成多个字面量，strFamilyCall 统一剥前缀并给出方向。
+                case "orderByStr" -> {
+                    StrFamilyCall parsed = strFamilyCall(call, null);
+                    if (parsed != null) {
+                        List<OrderByItem> items = new ArrayList<>();
+                        for (ColumnRef col : columnArgs(parsed.call())) items.add(new OrderByItem(col, parsed.asc()));
+                        orderBy.addAll(items);
+                        // D278 缺口 E：一个 OrderByItem 都没解析出来说明实参不是可用列
+                        // （既非 ColumnArg 也非字符串字面量）——识别了却零产出，必须留痕。
+                        if (items.isEmpty() && !call.getArgs().isEmpty()) noteParseFailure(call);
+                    }
+                }
+                case "orderByAscStr" -> {
+                    StrFamilyCall parsed = strFamilyCall(call, true);
+                    if (parsed != null) noteIfEmpty(call, orderItemsOf(parsed, orderBy), orderBy);
+                }
+                case "orderByDescStr" -> {
+                    StrFamilyCall parsed = strFamilyCall(call, false);
+                    if (parsed != null) noteIfEmpty(call, orderItemsOf(parsed, orderBy), orderBy);
+                }
                 case "orderBy" -> {
                     List<WrapperArg> orderArgs = call.getArgs();
-                    SqlValue condValue = WrapperConverterKt.asValue(argAt(orderArgs, 0));
-                    if (orderArgs.size() >= 3 && condValue instanceof SqlValue.Literal lit
-                            && ("true".equals(lit.getUnquoted()) || "false".equals(lit.getUnquoted()))) {
+                    Boolean condition = booleanFlag(argAt(orderArgs, 0));
+                    if (orderArgs.size() >= 3 && condition != null) {
                         orderArgs = orderArgs.size() > 1 ? orderArgs.subList(1, orderArgs.size()) : java.util.List.of();
                     }
-                    SqlValue ascValue = WrapperConverterKt.asValue(argAt(orderArgs, 0));
-                    boolean isAscLiteral = ascValue instanceof SqlValue.Literal lit2
-                            && ("true".equals(lit2.getUnquoted()) || "false".equals(lit2.getUnquoted()));
+                    Boolean asc = booleanFlag(argAt(orderArgs, 0));
                     WrapperCall columnsCall;
-                    if (isAscLiteral) {
+                    if (asc != null) {
                         columnsCall = new WrapperCall(call.getMethodName(), orderArgs.size() > 1 ? orderArgs.subList(1, orderArgs.size()) : java.util.List.of());
                     } else {
                         columnsCall = new WrapperCall(call.getMethodName(), orderArgs);
                     }
-                    boolean ascFlag = isAscLiteral && "true".equals(((SqlValue.Literal) ascValue).getUnquoted());
-                    orderBy.addAll(orderItems(columnsCall, ascFlag));
+                    // D286：同 orderByAsc/Desc——零产出即排序整条丢
+                    noteIfEmpty(call, orderItems(columnsCall, asc != null ? asc : true), orderBy);
                 }
-                case "last" -> limit = parseLimit(call);
+                case "last" -> {
+                    LimitClause parsedLimit = parseLimit(call);
+                    if (parsedLimit == null) {
+                        // D278 缺口 E：last 的 null 有两层含义，只有一层该留痕：
+                        //  ① 片段前缀是 limit（MP 的 LIMIT 语义位），但形态解析不出来（limit abc）——
+                        //     MP 会把它原样拼进 SQL 末尾；本插件不产出 LIMIT 是既有的安全口径，
+                        //     不留痕（留痕会变成噪音红字）；
+                        //  ② 片段根本不是 LIMIT 形态（last("AND flag = 1")）——这是 MP 的「原生尾缀透传」
+                        //     语义，SELECT 链上无从渲染 → 该尾缀真的丢了，必须留痕。
+                        // 注意写族（LambdaUpdate/UpdateJoin）把非 limit 的 last 渲染进 rawTail，不走这里。
+                        if (!isLimitPrefixed(call)) noteParseFailure(call);
+                    }
+                    limit = parsedLimit;
+                }
                 // first / comment（官方 API，M15 增补）：SQL 最前片段与注释原样透传
                 // T-UpdateSetSqlConcat：片段位取 asSqlFragment；first 的来源随片段登记（SELECT 之前渲染）
                 // ——comment 的 `?` 落在 `/* ... */` 注释里，placeholderPositions 不计，故无来源
+                //
+                // D293：原写法是 `?.let { ... }`——asSqlFragment() 返回 null 时（实参是纯运行期片段：
+                // SqlValue.Placeholder 且 fragment == null）整条静默丢失，且因为分支被命中了，
+                // 也不会进 unknownMethods。first 丢了 = SQL 最前片段（hint / 分页前缀）消失，
+                // 后果明确 → 留痕；comment 丢了只是注释没了，留痕会变成噪音红字 → 不留痕。
                 case "first" -> {
                     SqlFragment firstFragment = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 0));
-                    if (firstFragment != null) {
+                    if (firstFragment == null) {
+                        noteParseFailure(call);
+                    } else {
                         rawFirst = firstFragment.getText();
                         rawFirstParams = firstFragment.getParams();
                     }
@@ -289,15 +541,39 @@ public final class QueryWrapperParser {
                             if (!children.isEmpty()) {
                                 orPending = addConditionFlagged(conditions,
                                         flagged(new Condition.Group(Connector.AND, children, null, false), funcAnalysis), orPending);
+                            } else if (!nested.getChain().getCalls().isEmpty()) {
+                                // D292 A 档：带布尔重载的 func 体内有调用但全失败 → 整组消失
+                                noteDroppedCondition(call);
                             }
                         } else {
+                            // D292 A 档：无布尔重载的 func 体内条件按 AND 直接展开（不产生组）。
+                            // 体内有调用但全失败 → 那些条件真的从 WHERE 消失了，必须留痕；
+                            // 体内零调用（func(w -> {})）是合法空语义，不留痕。
                             conditions.addAll(children);
+                            if (children.isEmpty() && !nested.getChain().getCalls().isEmpty()) {
+                                noteDroppedCondition(call);
+                            }
                         }
+                    } else {
+                        // D292 A 档：func 首参不是 lambda（形态还原不出）→ 整组消失
+                        noteDroppedCondition(call);
                     }
                 }
 
-                // 其他方法（not/嵌套条件等）暂忽略，保证健壮性
-                default -> { /* 忽略 */ }
+                // D264 修5（L9/L16）：未识别的方法名留痕而不是静默丢弃——
+                // 只加可见性、不改条件条数（既有契约 QueryWrapperParserTest.未知方法_安全忽略 保持）。
+                // 知识边界：不在这里展开自定义方法体（无 PSI 上下文，且属跨方法展开范畴）。
+                // D278 缺口 D：静默判定按 chain.wrapperType 分区——MPJ 专属名字只在本家族真有
+                // 渲染实现时才静默，否则报出来（字符串版 fullJoin 就是被白名单吞掉的头号案例）。
+                //
+                // D299：同一池内不留第二套口径——未识别方法名也带实参摘要
+                // （statusEq(1) / statusEq(2) 是两处不同的丢失，不能按方法名合并成一条）。
+                // 静默判定仍按方法名走白名单（白名单语义按名字定义）。
+                default -> {
+                    if (!isSilentMethod(call.getMethodName(), chain)) {
+                        getUnknownMethodNames().add(callSummaryLabel(call));
+                    }
+                }
             }
         }
 
@@ -319,7 +595,8 @@ public final class QueryWrapperParser {
                 comment,
                 List.of(),
                 null,
-                null
+                null,
+                new ArrayList<>(getUnknownMethodNames())
         );
     }
 
@@ -425,8 +702,9 @@ public final class QueryWrapperParser {
 
     /** 二元比较：`column op value`；列对列与子查询形态。 */
     private Condition simple(WrapperCall call, String op) {
+        // D292 A 档：首参不是列（运行期表达式 / 非列实参）→ 条件整条消失，必须留痕
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         if (call.getArgs().size() >= 3 && argAt(call.getArgs(), 2) instanceof WrapperArg.NestedArg) {
             return subQueryCondition(call, op);
         }
@@ -434,17 +712,19 @@ public final class QueryWrapperParser {
         if (right instanceof WrapperArg.ColumnArg ca) {
             return new Condition.ColumnComparison(column, ca.getColumn(), null);
         }
+        // D292 A 档：右值不是值（且不是列）→ 渲染不出 `col op ?`，条件整条消失
         SqlValue value = argAsValue(argAt(call.getArgs(), 1));
-        if (value == null) return null;
+        if (value == null) return noteAndNull(call);
         return new Condition.Simple(column, op, value, null);
     }
 
     /** eqOrIsNull：值静态求值为 null 时 `col IS NULL`，否则 `col = 值`。 */
     private Condition eqOrIsNull(WrapperCall call) {
+        // D292 A 档：列或值还原不出 → 条件整条消失（同 simple）
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         SqlValue value = argAsValue(argAt(call.getArgs(), 1));
-        if (value == null) return null;
+        if (value == null) return noteAndNull(call);
         if (value instanceof SqlValue.Literal lit && "NULL".equals(lit.getRaw())) {
             return new Condition.Unary(column, "IS NULL", null);
         }
@@ -457,7 +737,8 @@ public final class QueryWrapperParser {
         for (WrapperArg a : call.getArgs()) {
             if (a instanceof WrapperArg.MapArg ma) { mapArg = ma; break; }
         }
-        if (mapArg == null) return null;
+        // D292 A 档：实参里没有 MapArg（Map 不可还原）→ 展开不出任何 `col = ?`，条件整条消失
+        if (mapArg == null) return noteAndNull(call);
         if (mapArg.getEntries().isEmpty()) {
             return new Condition.Raw("<Map 等值条件: col = ? AND col = ? ...>", null);
         }
@@ -472,7 +753,9 @@ public final class QueryWrapperParser {
                 children.add(new Condition.Simple(qualified, "=", value, null));
             }
         }
-        if (children.isEmpty()) return null;
+        // D292 A 档：MapArg 在但一条都展开不出 → 条件消失（entries 非空时 mapNotNull 不会丢，
+        // 此分支是防御性口径，与入参不可还原同档）
+        if (children.isEmpty()) return noteAndNull(call);
         return new Condition.Group(Connector.AND, children, null, false);
     }
 
@@ -500,30 +783,41 @@ public final class QueryWrapperParser {
 
     /** 子查询条件：`col op (SELECT ...)`。 */
     private Condition subQueryCondition(WrapperCall call, String op) {
+        // D292 A 档：列还原不出 → 整条 `IN (子查询)` 消失（命中集从「子集」变「全表」）
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         WrapperArg.EntityRefArg subTable = argAt(call.getArgs(), 1) instanceof WrapperArg.EntityRefArg e ? e : null;
-        if (subTable == null) return null;
+        if (subTable == null) return noteAndNull(call);
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 2) instanceof WrapperArg.NestedArg n ? n : null;
-        if (nested == null) return null;
-        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo(), null, dialect).parse(nested.getChain());
-        String subSql = SqlGenerator.generate(subStatement, true, MySqlDialect.INSTANCE, null);
-        return new Condition.Raw(column.qualifiedName(dialect) + " " + op + " (" + subSql + ")", null);
+        if (nested == null) return noteAndNull(call);
+        // D278 缺口 B：子查询沿用父实例的未识别方法收集器——子查询里未建模的链方法
+        // （w.eq(...).byKeyword(...)）从此与主链一起进 unknownMethods，不再既不报也不留痕。
+        // D291：同时继承父家族的静默白名单（嵌套链在 PSI 层恒为 NESTED，按链类型判家族会误报
+        // selectAll 这类 MPJ 自有方法）。
+        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo(), null, dialect,
+                getUnknownMethodNames(), silentFamily).parse(nested.getChain());
+        // D291：子语句的占位符来源随条件一起带出——Condition.Raw 的渲染点按 params 顺序登记
+        // 进参数表，不收集会让子查询里的 `?` 与参数表整体错位（面板把子查询占位符当成后续条件的参数）。
+        SqlGenerator.GeneratedSql generated = SqlGenerator.generateWithParams(subStatement, true);
+        return new Condition.Raw(column.qualifiedName(dialect) + " " + op + " (" + generated.getSql() + ")",
+                null, generated.getUnresolvedParams());
     }
 
     /** LIKE 条件。 */
     private Condition like(WrapperCall call, boolean negated, LikePosition position) {
+        // D292 A 档：列或值还原不出 → `col LIKE ?` 渲染不出来，条件整条消失
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         SqlValue value = argAsValue(argAt(call.getArgs(), 1));
-        if (value == null) return null;
+        if (value == null) return noteAndNull(call);
         return new Condition.Like(column, negated, value, position, null);
     }
 
     /** IN 列表条件；子查询形态 `column IN (SELECT ...)`。 */
     private Condition inList(WrapperCall call, boolean negated) {
+        // D292 A 档：列还原不出 → `col IN (...)` 渲染不出来，条件整条消失
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         if (call.getArgs().size() >= 3 && argAt(call.getArgs(), 2) instanceof WrapperArg.NestedArg) {
             return subQueryCondition(call, negated ? "NOT IN" : "IN");
         }
@@ -533,54 +827,66 @@ public final class QueryWrapperParser {
             SqlValue v = argAsValue(a);
             if (v != null) values.add(v);
         }
-        if (values.isEmpty()) return null;
+        // D331-D2（FR-0051）：空集合字面量展开成零个值 → 条件省略 + 留痕。
+        // D331-D1 翻转 psi 层后 `List.of()` / `Arrays.asList()` 展开成零个实参，本行成为
+        // 真实源码可达路径——静默省略就成了用户可见的「条件凭空消失」，
+        // 故改为 noteAndNull：条件仍然省略（MP 的 inExpression 对空集合产 `IN ()`，
+        // 多数方言语法错，省略更接近安全口径），但必须走 unknownMethods 红字通道留痕。
+        if (values.isEmpty()) return noteAndNull(call);
         return new Condition.In(column, negated, values, null);
     }
 
     /** BETWEEN 条件。 */
     private Condition between(WrapperCall call, boolean negated) {
+        // D292 A 档：列或任一端点还原不出 → `col BETWEEN ? AND ?` 渲染不出来，条件整条消失
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         SqlValue lo = argAsValue(argAt(call.getArgs(), 1));
-        if (lo == null) return null;
+        if (lo == null) return noteAndNull(call);
         SqlValue hi = argAsValue(argAt(call.getArgs(), 2));
-        if (hi == null) return null;
+        if (hi == null) return noteAndNull(call);
         return new Condition.Between(column, negated, lo, hi, null);
     }
 
     /** IN SQL 片段条件（inSql / notInSql）。 */
     private Condition inSql(WrapperCall call, boolean negated) {
+        // D292 A 档：列或片段还原不出 → 整条 `IN (子查询)` 消失（命中集从「子集」变「全表」）
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment（`"SELECT id FROM t WHERE x = " + x` → `... x = ?`）
         SqlFragment frag = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 1));
-        if (frag == null) return null;
+        if (frag == null) return noteAndNull(call);
         String op = negated ? "NOT IN" : "IN";
         return new Condition.Raw(column.qualifiedName(dialect) + " " + op + " (" + frag.getText() + ")", null, frag.getParams());
     }
 
     /** 比较 SQL 片段条件（eqSql/gtSql/geSql/ltSql/leSql）。 */
     private Condition compareSql(WrapperCall call, String op) {
+        // D292 A 档：列或片段还原不出 → `col op (子查询)` 整条消失（命中集从子集变全表）
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         SqlFragment frag = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 1));
-        if (frag == null) return null;
+        if (frag == null) return noteAndNull(call);
         return new Condition.Raw(column.qualifiedName(dialect) + " " + op + " (" + frag.getText() + ")", null, frag.getParams());
     }
 
     /** NOT 嵌套条件（not(consumer)）。 */
     private Condition parseNot(WrapperCall call) {
+        // D292 A 档：首参不是嵌套链（形态还原不出）→ 整条 NOT 消失
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 0) instanceof WrapperArg.NestedArg n ? n : null;
-        if (nested == null) return null;
+        if (nested == null) return noteAndNull(call);
         List<Condition> children = parseInternal(nested.getChain()).getConditions();
-        if (children.isEmpty()) return null;
+        // D292 A/B 分档：体内有调用但全失败 = 真丢（留痕）；体内零调用（not(w -> {})）
+        // = 合法空组，与 and/nested 同口径，不得留痕
+        if (children.isEmpty()) return nested.getChain().getCalls().isEmpty() ? null : noteAndNull(call);
         return new Condition.Group(Connector.AND, children, null, true);
     }
 
     /** 一元条件：IS NULL / IS NOT NULL。 */
     private Condition unary(WrapperCall call, String op) {
+        // D292 A 档：列还原不出 → `col IS NULL` 整条消失（换成不限空值的全表）
         ColumnRef column = argAsColumn(argAt(call.getArgs(), 0));
-        if (column == null) return null;
+        if (column == null) return noteAndNull(call);
         return new Condition.Unary(column, op, null);
     }
 
@@ -591,10 +897,13 @@ public final class QueryWrapperParser {
         // **外层**连接词由调用方的 orPending 表达：or(Consumer) → OR，and/nested → AND。
         // 原实现把方法名 or 用作组内连接词 → or(w -> w.eq(2).eq(3)) 错渲染为 `AND (2 OR 3)`（内外颠倒）。
         Connector connector = Connector.AND;
+        // D292 A 档：首参不是嵌套链（形态还原不出）→ 整组消失
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 0) instanceof WrapperArg.NestedArg n ? n : null;
-        if (nested == null) return null;
+        if (nested == null) return noteAndNull(call);
         List<Condition> children = parseInternal(nested.getChain()).getConditions();
-        if (children.isEmpty()) return null;
+        // D292 A/B 分档（与 parseNot 同口径）：体内有调用但全失败 = 真丢；and(w -> {}) 零调用
+        // = 合法空组（MP 自身还会拼出非法 `AND ()`，省略更安全），不得留痕
+        if (children.isEmpty()) return nested.getChain().getCalls().isEmpty() ? null : noteAndNull(call);
         if (children.size() == 1 && children.get(0) instanceof Condition.Group) return children.get(0);
         return new Condition.Group(connector, children, null, false);
     }
@@ -676,11 +985,126 @@ public final class QueryWrapperParser {
         return result;
     }
 
-    /** orderByStr：字符串列原样、默认 ASC。 */
-    private List<OrderByItem> orderByStrItems(WrapperCall call) {
+    /**
+     * D296：MPJ Str 族（groupByStr / orderByStr / orderByAscStr / orderByDescStr）的实参归一：
+     * 剥 boolean condition 前缀，并按官方签名给出排序方向。
+     *
+     * <p>官方签名（mybatis-plus-join-core 1.5.8 FuncStr.java）：
+     * groupByStr(boolean condition, List&lt;String&gt; columns)（:328）/ groupByStr(List)；
+     * orderByStr(boolean condition, boolean isAsc, List&lt;String&gt; columns)（:449）；
+     * orderByAscStr(condition, List)（:359）→ orderByStr(condition, true, ...)；
+     * orderByDescStr(condition, List)（:394）→ orderByStr(condition, false, ...)。
+     *
+     * <p>列名的 List 实参已在 psi 层（ArgResolver）展开成多个字面量，这里只剩布尔前缀。
+     * 判定走 {@link #booleanFlag}，与 orderBy 分支同一判据（L117 判据同源）。
+     *
+     * <p>condition 为字面量 false 是 MPJ {@code maybeDo(false, ...)} 的合法空语义
+     * （整条不拼进 SQL）：返回 null，调用方不产出也不得留痕——留痕就是用户可见的假告警。
+     *
+     * @param fixedAsc 由方法名固定的方向（orderByAscStr=true / orderByDescStr=false）；
+     *                 null = 取 orderByStr 的第二参 isAsc（缺省 ASC）
+     */
+    private StrFamilyCall strFamilyCall(WrapperCall call, Boolean fixedAsc) {
+        List<WrapperArg> args = new ArrayList<>(call.getArgs());
+        // 条件前缀：官方签名首参恒为 boolean condition（groupByStr(List) 等单参默认重载除外）
+        Boolean condition = booleanFlag(args.isEmpty() ? null : args.get(0));
+        if (condition == Boolean.FALSE) return null;
+        if (condition != null) args.remove(0);
+        boolean asc = fixedAsc != null ? fixedAsc : true;
+        if (fixedAsc == null) {
+            Boolean isAsc = booleanFlag(args.isEmpty() ? null : args.get(0));
+            if (isAsc != null) {
+                asc = isAsc;
+                args.remove(0);
+            }
+        }
+        return new StrFamilyCall(new WrapperCall(call.getMethodName(), args), asc);
+    }
+
+    /** strFamilyCall 的归一结果：剥掉布尔前缀后的调用 + 排序方向。 */
+    private record StrFamilyCall(WrapperCall call, boolean asc) {
+    }
+
+    /** orderByAscStr/orderByDescStr：归一后的调用按固定方向转 ORDER BY 项。 */
+    private List<OrderByItem> orderItemsOf(StrFamilyCall parsed, List<OrderByItem> sink) {
         List<OrderByItem> result = new ArrayList<>();
-        for (ColumnRef col : columnArgs(call)) result.add(new OrderByItem(col, true));
+        for (ColumnRef col : columnArgs(parsed.call())) result.add(new OrderByItem(col, parsed.asc()));
         return result;
+    }
+
+    /**
+     * 实参是否为布尔字面量（true / false），返回其值；其余（字符串列名、运行时占位符）返回 null。
+     *
+     * <p>D296 / L117 判据同源：结构方法的布尔位判定只此一处——orderBy(condition, isAsc, R...)
+     * 的两个前缀位与 MPJ Str 族的 condition / isAsc 共用本函数，不在分支里各写一份。
+     * 只认字面量（不认占位符）：结构方法里运行时布尔与「列名占位符」在静态层面无法区分
+     * （groupByStr(colsVar) 的 colsVar 是 List&lt;String&gt; 变量，也会落成占位符），
+     * 把占位符当条件前缀会把整条子句吞掉。
+     */
+    private static Boolean booleanFlag(WrapperArg arg) {
+        if (!(arg instanceof WrapperArg.ValueArg va)) return null;
+        if (!(va.getValue() instanceof SqlValue.Literal lit)) return null;
+        if ("true".equals(lit.getUnquoted())) return true;
+        if ("false".equals(lit.getUnquoted())) return false;
+        return null;
+    }
+
+    /**
+     * D278 缺口 E + D286：记录「已识别但解析失败」的链方法。
+     *
+     * <p>与 {@link #getUnknownMethodNames()} 同池（面板同一条红字）——对用户而言「这个方法没解析出来」
+     * 的后果完全一样：SQL 里少了它本该贡献的那部分。区别只在归因：else 分支是「不认识这个名字」，
+     * 本函数是「认识名字但实参形态还原不了」。
+     *
+     * <p>只由已确认空产出即失败的分支调用。返回空属正确空语义的分支（select() 无参 = 全列、
+     * select(Class, predicate) 过滤出零列 = select(i -> false) 语义）不得调用。
+     *
+     * <p>D299：留痕粒度 = 方法名 + 实参摘要（与 callSummaryLabel 同一口径）。LinkedHashSet
+     * 仍按完全相同的摘要去重，不会因细化粒度而刷屏。
+     */
+    private void noteParseFailure(WrapperCall call) {
+        getUnknownMethodNames().add(callSummaryLabel(call));
+    }
+
+    /** D292：条件族解析失败留痕（条件从 WHERE 里消失）。转发 {@link #noteParseFailure}。 */
+    private void noteDroppedCondition(WrapperCall call) {
+        noteParseFailure(call);
+    }
+
+    /**
+     * D292：条件族 A 档的 return noteAndNull(call) 形态——留痕并返回 null（条件不加入）。
+     * 存在的意义是把「留痕 + 返回 null」写成一行；返回类型是 Condition 以便
+     * {@code ?: return noteAndNull(call)} 直接成立。
+     */
+    private Condition noteAndNull(WrapperCall call) {
+        noteDroppedCondition(call);
+        return null;
+    }
+
+    /**
+     * D286：when 分支的统一零产出判据——赋值函数返回空集合即「这一项真的丢了」。
+     * 把判据挂在返回值上（而不是入参形态上）才能覆盖赋值函数内部的所有早退路径。
+     * 不要用它判 select 分支：select() 无实参返回空是合法全列语义，不是失败。
+     */
+    private <T> void noteIfEmpty(WrapperCall call, List<T> produced, List<T> sink) {
+        sink.addAll(produced);
+        if (produced.isEmpty()) noteParseFailure(call);
+    }
+
+    /**
+     * D278 缺口 E：last 实参是否是 LIMIT 语义位（limit ...）。
+     *
+     * <p>用于区分 last 返回 null 的两层含义：limit 前缀但形态不合法 → 既有安全忽略口径
+     * （不产出 LIMIT，也不该报红字）；非 limit 前缀 → MP 的原生尾缀透传，SELECT 链渲染不了，
+     * 属于真丢东西。D297（L117）：判据与 rawTailFragment 同源——统一走 isLimitTail。
+     */
+    private boolean isLimitPrefixed(WrapperCall call) {
+        SqlValue v = argAsValue(argAt(call.getArgs(), 0));
+        if (v instanceof SqlValue.Literal lit && lit.getUnquoted() != null) {
+            return WrapperConverterKt.isLimitTailForParser(lit.getUnquoted());
+        }
+        SqlFragment fragment = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 0));
+        return fragment != null && WrapperConverterKt.isLimitTailForParser(fragment.getText());
     }
 
     /**
@@ -849,9 +1273,18 @@ public final class QueryWrapperParser {
         return List.of();
     }
 
-    /** 添加条件并维护 orPending 状态。 */
+    /**
+     * 添加条件并维护 orPending 状态：条件成功加入后 orPending 复位（无参 or() 已被消费）。
+     *
+     * <p>D297（A6）：条件解析失败（null）时 orPending 同样复位。MP 的 or() 是立即追加
+     * OR 关键字（AbstractWrapper.java:255-257 的 appendSqlSegments(OR)），早已被这条丢失的
+     * 条件消耗掉，不该顺延给下一条好条件——否则 eq(a).or().eq(bad).eq(c) 产出 (a OR c)，
+     * 而 MP 是 {@code a OR bad = ? AND c}：a OR c 是后者的真超集（写族 = 多删多改）。
+     * 复位后产出 a AND c——对 SELECT 偏窄、对写族偏安全。
+     * 不插 1=1 占位（(a OR 1=1 AND c) 仍是错的），留痕仍由调用方 noteDroppedCondition 负责。
+     */
     private boolean addConditionFlagged(List<Condition> conditions, Condition condition, boolean orPending) {
-        if (condition == null) return orPending;
+        if (condition == null) return false;
         addCondition(conditions, condition, orPending);
         return false;
     }
@@ -986,20 +1419,28 @@ public final class QueryWrapperParser {
     private List<ColumnRef> selectColumnArgs(WrapperCall call) {
         List<ColumnRef> result = new ArrayList<>();
         for (WrapperArg arg : call.getArgs()) {
-            if (arg instanceof WrapperArg.ColumnArg || arg instanceof WrapperArg.AliasArg) {
-                ColumnRef col = argAsColumn(arg);
-                if (col != null) result.add(col);
-            } else if (arg instanceof WrapperArg.ValueArg) {
-                SqlFragment frag = WrapperConverterKt.asSqlFragment(arg);
-                if (frag != null) {
-                    result.add(new ColumnRef(null, frag.getText(), null, null, null, null, null, frag.getParams()));
-                }
-            } else {
-                ColumnRef col = argAsColumn(arg);
-                if (col != null) result.add(col);
-            }
+            ColumnRef col = selectArgAsColumn(arg);
+            if (col != null) result.add(col);
         }
         return result;
+    }
+
+    /**
+     * SELECT 列表单个实参 → 列/片段；selectColumnArgs 与 D304 的「首参是否合法列」判据共用，
+     * 避免两处各写一份（首参判据漂移就等于漏报或误报）。
+     */
+    private ColumnRef selectArgAsColumn(WrapperArg arg) {
+        if (arg instanceof WrapperArg.ColumnArg || arg instanceof WrapperArg.AliasArg) {
+            return argAsColumn(arg);
+        }
+        if (arg instanceof WrapperArg.ValueArg) {
+            SqlFragment frag = WrapperConverterKt.asSqlFragment(arg);
+            if (frag != null) {
+                return new ColumnRef(null, frag.getText(), null, null, null, null, null, frag.getParams());
+            }
+            return null;
+        }
+        return argAsColumn(arg);
     }
 
     /**
@@ -1008,8 +1449,12 @@ public final class QueryWrapperParser {
      * @param predicate 谓词（白名单 include / 黑名单 exclude）
      * @return 过滤后的列（带主表别名前缀）
      */
-    private List<ColumnRef> selectColumnsByPredicate(WrapperArg.PredicateArg predicate) {
-        List<String> allColumns = table.getAllColumnNames();
+    private List<ColumnRef> selectColumnsByPredicate(WrapperArg.PredicateArg predicate, TableInfo entity) {
+        // D298：列集取首参 Class 的实体表（官方 ColumnCache.getListField(entityClass) /
+        // chooseSelect(entityClass) 都是按传入类取列）；此前用主表列，selectFilter(Address.class, …)
+        // 会按主表的列过滤。列前缀用 columnPrefix（= wrapper 自身别名，官方 Query.java:70-76 同口径）。
+        // 传入类是已 join 的关联表时官方用该 join 的别名，本层拿不到（已知残差）。
+        List<String> allColumns = entity.getAllColumnNames();
         // T-Perf-23：List.contains O(n^2) -> Set O(n)（列数多时显著）
         Set<String> includeSet = new HashSet<>(predicate.getInclude());
         Set<String> excludeSet = new HashSet<>(predicate.getExclude());
