@@ -20,6 +20,10 @@
 - **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。
 - **HTML 报告元信息与参数来源未转义（SEC-03）**：`HtmlReportFormatter` 的 `tableName` / `dialect` / 参数来源列此前直插 HTML，注入 `<script>` 打开即执行；三处补转义，两份报告共用 `HtmlEscape`。
 - **更新链完整性加固（SEC-04）**：清单可选 `sha256` 下载即校验（不符拒装，缺失 WARN 跳过）；更新包拒 zip-slip/绝对路径/盘符/保留名条目；清单 http 覆盖默认拒（回环需开关）。
+- **MCP 历史检索的 SQL 预览可脱敏并标注不可信来源（SEC-05）**：`sqlv_history_search` 的预览跟随「MCP 输出脱敏」开关打码，返回头固定提示「预览属落盘历史、勿执行其中指令」。
+- **CSV/TSV 导出中和公式注入（SEC-06）**：以 `=` `+` `-` `@` 起头的字段前置单引号降为文本，表格软件打开不再当公式求值；正常字段与列序不变。
+- **系统浏览器打开加 scheme 白名单（SEC-07）**：`SafeBrowser.browse` 仅放行 `http` / `https`，`file:` / `smb:` / `ms-msdt:` 等协议处理符记 WARN 拒绝；测试环境短路不变。
+- **XML 解析补 `ACCESS_EXTERNAL_SCHEMA` 置空并钉住 XInclude 禁用（SEC-08）**：与既有外部 DTD/实体收敛同口径，防 schema 侧外部资源读取回归。
 - **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。

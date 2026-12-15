@@ -112,6 +112,78 @@ class SqlExportServiceTest {
         assertTrue(plain.contains("mobile = 13812345678"))
     }
 
+    // ---------- SEC-06（T-SecurityRedTeamV2）：CSV/TSV 公式注入中和 ----------
+
+    /** 公式载荷夹具：字段值来自应用日志/数据库原文，可被第三方数据写成公式。 */
+    private val formulaRow = SqlExportRow(
+        time = "t1",
+        sql = "=cmd|'/c calc'!A0",
+        source = "+1+1",
+        durationMs = null,
+    )
+
+    @Test
+    fun testCsv_公式注入_四类触发字符前置单引号() {
+        val out = SqlExportService.format(listOf(formulaRow), SqlExportFormat.CSV)
+        assertEquals(
+            "公式起头字段一律前置单引号（' 是表格软件的强制文本前缀）：$out",
+            "time,source,duration_ms,sql\n" +
+                "t1,'+1+1,,'=cmd|'/c calc'!A0\n",
+            out,
+        )
+        // `-` / `@` 同样命中（`-2+3+cmd|…`、`@SUM(1+1)*cmd|…`），且四列逐列独立判定
+        val minusRow = SqlExportRow(
+            time = "-3+2",
+            sql = "-2+3+cmd|'/c calc'!A0",
+            source = "@SUM(1+1)*cmd|'/c calc'!A0",
+        )
+        assertEquals(
+            "每列独立中和，列序不变",
+            "time,source,duration_ms,sql\n'-3+2,'@SUM(1+1)*cmd|'/c calc'!A0,,'-2+3+cmd|'/c calc'!A0\n",
+            SqlExportService.format(listOf(minusRow), SqlExportFormat.CSV),
+        )
+    }
+
+    @Test
+    fun testCsv_公式载荷含逗号_前缀在引号内() {
+        val r = SqlExportRow("t1", "=1,2", "=HYPERLINK(\"http://x\",\"a\")")
+        val out = SqlExportService.format(listOf(r), SqlExportFormat.CSV)
+        // 前缀加在 RFC 4180 包裹之前：单元格内容以 ' 起头（引号内），不会被重新解释为公式
+        assertTrue("含逗号的公式字段应包裹且以单引号起头：$out", out.contains("\"'=1,2\""))
+        assertTrue("含引号的公式字段应加倍引号并保留前缀：$out", out.contains("\"'=HYPERLINK(\"\"http://x\"\",\"\"a\"\")\""))
+    }
+
+    @Test
+    fun testTsv_公式注入_前置单引号中和() {
+        val out = SqlExportService.format(listOf(formulaRow), SqlExportFormat.TSV)
+        assertEquals(
+            "TSV 与 CSV 同口径中和：$out",
+            "time\tsource\tduration_ms\tsql\nt1\t'+1+1\t\t'=cmd|'/c calc'!A0\n",
+            out,
+        )
+    }
+
+    @Test
+    fun testPortableCsv_公式注入_同口径中和() {
+        val row = PortableSqlRow("MySQL", PortableSqlKind.CRUD, "no", "=cmd|'/c calc'!A0")
+        val csv = SqlExportService.formatPortable(listOf(row), SqlExportFormat.CSV)
+        assertTrue("可移植导出的 CSV 同样中和：$csv", csv.contains(",'=cmd|'/c calc'!A0\n"))
+        val tsv = SqlExportService.formatPortable(listOf(row), SqlExportFormat.TSV)
+        assertTrue("可移植导出的 TSV 同样中和：$tsv", tsv.contains("\t'=cmd|'/c calc'!A0\n"))
+    }
+
+    @Test
+    fun test中和函数_触发字符与常规值边界() {
+        // 六类触发字符（= + - @ tab CR）逐个命中
+        listOf("=1", "+1", "-1", "@1", "\t1", "\r1").forEach { v ->
+            assertEquals("`${v.replace("\t", "\\t").replace("\r", "\\r")}` 应加前缀", "'$v", SqlExportService.neutralizeFormula(v))
+        }
+        // 非触发起头与空串原样（不误伤常规字段）
+        listOf("", "SELECT 1", " 1+1", "a=b", "1+1").forEach { v ->
+            assertEquals("常规值不应改写", v, SqlExportService.neutralizeFormula(v))
+        }
+    }
+
     // ---------- T-ExportSqlFormat（O-131/R77/D131/V154）：SQL 文件格式 ----------
 
     @Test
