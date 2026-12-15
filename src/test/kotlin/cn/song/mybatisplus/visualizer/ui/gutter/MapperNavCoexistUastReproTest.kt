@@ -146,21 +146,27 @@ class MapperNavCoexistUastReproTest : BasePlatformTestCase() {
     }
 
     /**
-     * 确保 Java 侧恰有 1 个 [MapperJavaToXmlLineMarkerProvider] 实例。
+     * 确保 Java 侧恰有 1 个 [MapperJavaToXmlLineMarkerProvider] 实例，**且它来自平台已解析集合**
+     * （＝ `plugin.xml:282-283` 的注册被真实加载）。
      *
      * 实测（243 / IPGP 测试任务）：本插件 plugin.xml **确实被加载**——直接再程序化注册会得到两个实例，
-     * 方法行出现两枚本插件图标（本轮首跑读数：让位关 own=2）。故先查平台已解析集合：
-     * 有则用平台 bean（顺带证明测试读的是真实 plugin.xml 声明），无则按声明同形补注册；
-     * 最后钉住「恰 1」——多一个就会让枚数断言失去意义。
+     * 方法行出现两枚本插件图标（本轮首跑读数：让位关 own=2）。故这里只查平台已解析集合。
+     *
+     * T-LineMarkerRegistrationGuard 修正伪门禁：旧版在此写「`isEmpty()` 时自己
+     * `registerLineMarkerEp("JAVA", MapperJavaToXmlLineMarkerProvider())` 补上」——于是把
+     * `plugin.xml:282-283` 的注册摘掉后，本用例走补注册分支**照样绿**，名为门禁实为空绿
+     * （反向验证实测：改动前摘注册＝绿）。现在缺就直接红：0 个实例即「注册没进平台」。
+     * 补注册分支没有其它用途（模拟 EP 缺失场景由 [SyntheticUastPeerProvider] 的 UAST 键承担），
+     * 故整段删除，不再保留「缺则自愈」的口子。
      */
     private fun ensureSingleOwnProviderOnEp() {
-        if (ownProviderInstances().isEmpty()) {
-            registerLineMarkerEp("JAVA", MapperJavaToXmlLineMarkerProvider())
-        }
+        val instances = ownProviderInstances()
         assertEquals(
-            "Java 侧 MapperJavaToXmlLineMarkerProvider 应恰 1 个实例（重复会让方法行多画图标）",
+            "Java 侧必须有平台已解析的 MapperJavaToXmlLineMarkerProvider 实例——0 个意味着 plugin.xml " +
+                "的 codeInsight.lineMarkerProvider registration 没生效（被摘/未加载）；" +
+                "多了会让方法行多画图标。实测 ${instances.size} 个",
             1,
-            ownProviderInstances().size,
+            instances.size,
         )
     }
 
@@ -217,7 +223,10 @@ class MapperNavCoexistUastReproTest : BasePlatformTestCase() {
         }
         return result.filter { info ->
             val el = info.element
-            el is PsiIdentifier && (el.parent as? PsiMethod)?.nameIdentifier === el
+            // T-MapperPreviewOrder：预览图标的锚点是「方法名同行前一叶」（offset 小一档），
+            // 不再落在方法名 leaf 上——按 tooltip 单独保留，避免该行预览被过滤掉。
+            (el is PsiIdentifier && (el.parent as? PsiMethod)?.nameIdentifier === el) ||
+                info.lineMarkerTooltip == MpSqlVisualizerBundle.message("gutter.mapperMethodPreview.tooltip")
         }
     }
 
