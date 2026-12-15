@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.converter;
 
+import cn.song.mybatisplus.visualizer.model.DeleteStatement;
 import cn.song.mybatisplus.visualizer.model.SelectStatement;
 import cn.song.mybatisplus.visualizer.model.SqlStatement;
 import cn.song.mybatisplus.visualizer.model.UpdateStatement;
@@ -35,12 +36,33 @@ import java.util.StringJoiner;
  * 绝不输出看起来正常的全表 SQL。判据后续收窄两档（见 {@link #shouldRefuseConditionless} 的注释）：
  * 只对 SELECT 生效、只认条件族留痕。
  *
- * <p>Kotlin→Java：master 侧为 package 级扩展函数（internal），此处并入宿主 {@code UnknownMethodsWarningKt}
- * 的 package-private 静态方法，跨包调用点（ui/SqlPreviewService 等）同步改为静态调用。
+ * <p>Kotlin→Java：master 侧为 package 级扩展函数（internal），此处并入宿主类
+ * （原 Kt 门面类与文件名不一致致编译红——laneA2 遗留，本笔改回与文件名一致）的
+ * package-private 静态方法，跨包调用点（ui/SqlPreviewService 等）同步改为静态调用。
  */
-public final class UnknownMethodsWarningKt {
+public final class UnknownMethodsWarning {
 
-    private UnknownMethodsWarningKt() {
+    private UnknownMethodsWarning() {
+    }
+
+    /**
+     * 语句模型的 unknownMethods 直取门面（D300 laneA 补）。
+     *
+     * <p>master 侧 {@code SqlStatement.unknownMethods} 在基类；k2j 侧字段仍散在
+     * SELECT/UPDATE/DELETE 三个子类（车道E 收口时归并），基类取不到——这里按子类直取，
+     * 未知子类回反射兜底。调用方（EasyQuery/MDS 等的拒绝与合成路径）不再各自 instanceof。
+     */
+    static java.util.Collection<String> unknownMethodsOf(SqlStatement statement) {
+        if (statement instanceof SelectStatement select) {
+            return select.getUnknownMethods();
+        }
+        if (statement instanceof UpdateStatement update) {
+            return update.getUnknownMethods();
+        }
+        if (statement instanceof DeleteStatement delete) {
+            return delete.getUnknownMethods();
+        }
+        return reflectionUnknownMethods(statement);
     }
 
     /**

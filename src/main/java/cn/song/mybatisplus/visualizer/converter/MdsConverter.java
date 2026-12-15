@@ -388,7 +388,7 @@ public final class MdsConverter {
                     List.of(), List.of(), tableName,
                     ctx.selectColumns.stream().map(ColumnRef::getColumnName).toList(),
                     UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
-                            statement.getUnknownMethods()));
+                            UnknownMethodsWarning.unknownMethodsOf(statement)));
         }
         GeneratedSql generated = SqlGenerator.generateWithParams(statement);
         StringBuilder sql = new StringBuilder(generated.getSql());
