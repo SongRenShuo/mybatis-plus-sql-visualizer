@@ -12,6 +12,8 @@ import cn.song.mybatisplus.visualizer.model.SoftDeleteInfo;
 import cn.song.mybatisplus.visualizer.model.TableGeneratorInfo;
 import cn.song.mybatisplus.visualizer.psi.EntityFieldCollector;
 import cn.song.mybatisplus.visualizer.util.NamingStrategy;
+import org.jetbrains.annotations.Nullable;
+
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiAnnotationMemberValue;
 import com.intellij.psi.PsiArrayInitializerMemberValue;
@@ -60,8 +62,20 @@ public final class JpaMetadataReader {
     // ------------------------------------------------------------------
 
     public static final String FQN_TABLE = "jakarta.persistence.Table";
+    public static final String FQN_ENTITY = "jakarta.persistence.Entity";
+    public static final String FQN_SECONDARY_TABLE = "jakarta.persistence.SecondaryTable";
+    public static final String FQN_PRIMARY_KEY_JOIN_COLUMN = "jakarta.persistence.PrimaryKeyJoinColumn";
     public static final String FQN_COLUMN = "jakarta.persistence.Column";
     public static final String FQN_TRANSIENT = "jakarta.persistence.Transient";
+
+    /**
+     * T-EntityResolverJpaMetadata：主键注解全限定名（jakarta；{@link #findFlex} 自动回落 javax 与短名）。
+     *
+     * <p>MP 轨（{@code EntityResolver}）此前只认 {@code com.baomidou…TableId}，纯 JPA 实体的 {@code @Id} 被当成普通字段
+     * 解析（主键丢失 → 生成的 UPDATE/DELETE 缺 WHERE 主键条件）；本常量把两条轨的 {@code @Id} 判定收到
+     * 同一处，与 {@link JpaEntityResolver} 的 {@code jakarta.persistence.Id} 同源。</p>
+     */
+    public static final String FQN_ID = "jakarta.persistence.Id";
     public static final String FQN_ONE_TO_ONE = "jakarta.persistence.OneToOne";
     public static final String FQN_ONE_TO_MANY = "jakarta.persistence.OneToMany";
     public static final String FQN_MANY_TO_ONE = "jakarta.persistence.ManyToOne";
@@ -363,23 +377,26 @@ public final class JpaMetadataReader {
     }
 
     private static ClassMeta readClassMetaInternal(PsiClass clazz) {
+        // 类级元数据一律沿继承链读（T-EntityInheritanceMatrix，nearest-wins）——与字段侧
+        // （EntityFieldCollector 沿 superClass 收集）口径对齐，避免「父类写了注解、子类是空壳」
+        // 时表名/主键/继承策略集体退化为按子类名推断。
         // @Table(schema/catalog)（T-J18）
-        PsiAnnotation tableAnnotation = findFlex(clazz, FQN_TABLE);
+        PsiAnnotation tableAnnotation = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_TABLE));
         String schema = tableAnnotation != null ? attrString(tableAnnotation, "schema") : null;
         String catalog = tableAnnotation != null ? attrString(tableAnnotation, "catalog") : null;
 
         // 静态限制子句（T-J8）：@SQLRestriction（6.3+）优先——它取代了 @Where；
         // @Where 读 clause（Hibernate 5/6）value 兜底
-        PsiAnnotation sqlRestriction = findFlex(clazz, FQN_HIBERNATE_SQL_RESTRICTION);
+        PsiAnnotation sqlRestriction = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_RESTRICTION));
         String restrictionClause = sqlRestriction != null ? attrString(sqlRestriction, "value") : null;
         if (restrictionClause == null) {
-            PsiAnnotation where = findFlex(clazz, FQN_HIBERNATE_WHERE);
+            PsiAnnotation where = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_WHERE));
             restrictionClause = where != null ? attrString(where, "clause", "value") : null;
         }
 
         // 软删除（T-J8 @SoftDelete）：默认列 deleted / 默认策略 DELETED（Hibernate 6.4 规范默认）
         SoftDeleteInfo softDelete = null;
-        PsiAnnotation sd = findFlex(clazz, FQN_HIBERNATE_SOFT_DELETE);
+        PsiAnnotation sd = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SOFT_DELETE));
         if (sd != null) {
             softDelete = new SoftDeleteInfo(
                     attrString(sd, "columnName") != null ? attrString(sd, "columnName") : "deleted",
@@ -387,10 +404,10 @@ public final class JpaMetadataReader {
         }
 
         // 自定义 SQL 脚本（T-J8）：@SQLDelete 族属性名为 sql（value 兜底容错）
-        PsiAnnotation sqlInsert = findFlex(clazz, FQN_HIBERNATE_SQL_INSERT);
-        PsiAnnotation sqlDelete = findFlex(clazz, FQN_HIBERNATE_SQL_DELETE);
-        PsiAnnotation sqlDeleteAll = findFlex(clazz, FQN_HIBERNATE_SQL_DELETE_ALL);
-        PsiAnnotation sqlUpdate = findFlex(clazz, FQN_HIBERNATE_SQL_UPDATE);
+        PsiAnnotation sqlInsert = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_INSERT));
+        PsiAnnotation sqlDelete = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_DELETE));
+        PsiAnnotation sqlDeleteAll = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_DELETE_ALL));
+        PsiAnnotation sqlUpdate = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_HIBERNATE_SQL_UPDATE));
         String insertText = sqlInsert != null ? attrString(sqlInsert, "sql", "value") : null;
         String deleteText = sqlDelete != null ? attrString(sqlDelete, "sql", "value") : null;
         String deleteAllText = sqlDeleteAll != null ? attrString(sqlDeleteAll, "sql", "value") : null;
@@ -422,12 +439,9 @@ public final class JpaMetadataReader {
                             attrIntText(anno, "allocationSize"));
                 });
 
-        // 副表（T-J18 @SecondaryTable(s)）
-        List<PsiAnnotation> secondaryAnnotations = new ArrayList<>(directAnnotations(clazz, "SecondaryTable"));
-        PsiAnnotation secondaryContainer = findFlex(clazz, FQN_SECONDARY_TABLES);
-        if (secondaryContainer != null) secondaryAnnotations.addAll(attrAnnotationArray(secondaryContainer, "value"));
+        // 副表（T-J18 @SecondaryTable(s)）——「哪一级声明就整组取那一级」（T-EntityInheritanceMatrix）
         List<SecondaryTableInfo> secondaryTables = new ArrayList<>();
-        for (PsiAnnotation st : secondaryAnnotations) {
+        for (PsiAnnotation st : declaredAlongChain(clazz, "SecondaryTable", FQN_SECONDARY_TABLES)) {
             String name = attrString(st, "name");
             if (name == null) continue;
             List<JoinColumnRef> pkJoinColumns = new ArrayList<>();
@@ -438,30 +452,30 @@ public final class JpaMetadataReader {
                     attrString(st, "catalog"), pkJoinColumns));
         }
 
-        // 类级 @PrimaryKeyJoinColumn(s)（T-J18，JOINED 继承场景）
-        List<PsiAnnotation> pkJoinAnnotations = new ArrayList<>(directAnnotations(clazz, "PrimaryKeyJoinColumn"));
-        PsiAnnotation pkJoinContainer = findFlex(clazz, FQN_PRIMARY_KEY_JOIN_COLUMNS);
-        if (pkJoinContainer != null) pkJoinAnnotations.addAll(attrAnnotationArray(pkJoinContainer, "value"));
+        // 类级 @PrimaryKeyJoinColumn(s)（T-J18，JOINED 继承场景）——同上，整组取最近一级声明
         List<JoinColumnRef> primaryKeyJoinColumns = new ArrayList<>();
-        for (PsiAnnotation pk : pkJoinAnnotations) {
+        for (PsiAnnotation pk : declaredAlongChain(clazz, "PrimaryKeyJoinColumn", FQN_PRIMARY_KEY_JOIN_COLUMNS)) {
             primaryKeyJoinColumns.add(toPkJoinColumnRef(pk));
         }
 
         // 继承与判别（T-J18）：strategy 缺省即规范默认 SINGLE_TABLE；判别列缺省名 DTYPE
-        PsiAnnotation inheritance = findFlex(clazz, FQN_INHERITANCE);
+        // T-EntityInheritanceMatrix：三者均沿链读——父实体声明 @Inheritance/@DiscriminatorColumn 时，
+        // 子实体（或空壳子类）不再各自退化成「无继承策略」。
+        PsiAnnotation inheritance = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_INHERITANCE));
         String inheritanceStrategy = inheritance != null
                 ? (attrEnumText(inheritance, "strategy") != null ? attrEnumText(inheritance, "strategy") : "SINGLE_TABLE")
                 : null;
-        PsiAnnotation discriminatorCol = findFlex(clazz, FQN_DISCRIMINATOR_COLUMN);
+        PsiAnnotation discriminatorCol = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_DISCRIMINATOR_COLUMN));
         String discriminatorColumn = discriminatorCol != null
                 ? (attrString(discriminatorCol, "name") != null ? attrString(discriminatorCol, "name") : "DTYPE")
                 : null;
-        PsiAnnotation discriminatorVal = findFlex(clazz, FQN_DISCRIMINATOR_VALUE);
-        String discriminatorValue = discriminatorVal != null ? attrString(discriminatorVal, "value") : null;
+        // 判别值比通用 nearest 收紧一档（判别值是每个实体类自己的值，见 EntityClassMetaChain 说明）
+        EntityClassMetaChain.Declared<String> discriminatorDeclared = EntityClassMetaChain.discriminatorValue(clazz);
+        String discriminatorValue = discriminatorDeclared != null ? discriminatorDeclared.value() : null;
 
         // @IdClass 复合主键类（T-J18）：`UserPk.class` / `com.x.UserPk.class` → UserPk
         String idClassType = null;
-        PsiAnnotation idClass = findFlex(clazz, FQN_ID_CLASS);
+        PsiAnnotation idClass = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_ID_CLASS));
         if (idClass != null && idClass.findAttributeValue("value") != null
                 && idClass.findAttributeValue("value").getText() != null) {
             String text = idClass.findAttributeValue("value").getText();
@@ -477,14 +491,44 @@ public final class JpaMetadataReader {
     }
 
     /**
+     * 「整组取最近一级声明」的类级结构收集（T-EntityInheritanceMatrix）：
+     * 自子类向上找第一处声明了 {@code simpleName}（直接标注）或 {@code containerFqn}（repeatable 容器）的类，
+     * 返回该级的全部实例；整条链都没有返回空列表。
+     *
+     * <p>用于 {@code @SecondaryTable(s)} / {@code @PrimaryKeyJoinColumn(s)} 这类<b>成组</b>声明：父子各写一组时
+     * 取子类那组（nearest-wins），而不是把两组拼成一张不存在的表结构。</p>
+     */
+    private static List<PsiAnnotation> declaredAlongChain(PsiClass clazz, String simpleName, String containerFqn) {
+        for (PsiClass type : EntityClassMetaChain.chain(clazz)) {
+            List<PsiAnnotation> annotations =
+                    new ArrayList<>(directAnnotations(type, simpleName));
+            PsiAnnotation container = findFlex(type, containerFqn);
+            if (container != null) annotations.addAll(attrAnnotationArray(container, "value"));
+            if (!annotations.isEmpty()) return annotations;
+        }
+        return List.of();
+    }
+
+    /** {@code EntityClassMetaChain.nearest} 结果取注解本体（null 安全）。 */
+    private static PsiAnnotation annotationOf(@Nullable EntityClassMetaChain.Declared<PsiAnnotation> declared) {
+        return declared != null ? declared.value() : null;
+    }
+
+    /**
      * 生成器统一收集：类级直接标注 + 容器注解 + 字段级标注，
      * 按 GeneratorInfo.name 归并去重（同名生成器先见者优先——收集顺序即类级直接标注在容器之前）。
+     *
+     * <p>T-EntityInheritanceMatrix：类级部分沿继承链收集（子类在前）——父类（含 {@code @MappedSuperclass}）
+     * 上声明的生成器对子实体同样生效，此前只读本类会漏；同名时子类声明先入表（先见者优先）。</p>
      */
     private static <T extends GeneratorInfo> List<T> collectGenerators(
             PsiClass clazz, String simpleName, String containerFqn, Function<PsiAnnotation, T> toInfo) {
-        List<PsiAnnotation> annotations = new ArrayList<>(directAnnotations(clazz, simpleName));
-        PsiAnnotation container = findFlex(clazz, containerFqn);
-        if (container != null) annotations.addAll(attrAnnotationArray(container, "value"));
+        List<PsiAnnotation> annotations = new ArrayList<>();
+        for (PsiClass type : EntityClassMetaChain.chain(clazz)) {
+            annotations.addAll(directAnnotations(type, simpleName));
+            PsiAnnotation container = findFlex(type, containerFqn);
+            if (container != null) annotations.addAll(attrAnnotationArray(container, "value"));
+        }
         for (PsiField field : clazz.getAllFields()) {
             annotations.addAll(directAnnotations(field, simpleName));
         }
@@ -564,7 +608,10 @@ public final class JpaMetadataReader {
         // 但与命名策略猜错在现象上不可区分）。回退读同名 getter 的 @Column 即可救回真值。
         String getterColumn = getterColumnNameOf(field);
         if (getterColumn != null) return getterColumn;
-        return NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+        // 兜底用 Hibernate 默认物理策略（Spring Boot 的 CamelCaseToUnderscoresNamingStrategy 同源）：
+        // 只在「小写+大写+小写」夹心处插下划线——`URL → url`、`URLPath → urlpath`、`orderID → orderid`，
+        // 与 MP 域的 NamingStrategy.toSnakeCase（`URL → u_r_l`）不是同一规则，别混用
+        return NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName);
     }
 
     /**
@@ -709,10 +756,14 @@ public final class JpaMetadataReader {
     /**
      * {@code @Entity(name=...)} 实体别名（T-HqlInhCols）：jakarta/javax 双包 + 短名三轨（findFlex）。
      * HQL/JPQL {@code FROM <实体名>} 可用该别名而非类名；未指定或读不到返回 null。
+     *
+     * <p>T-EntityInheritanceMatrix：沿继承链读（nearest-wins）——父类 {@code @Entity(name="WmsInventory")}、
+     * 子类是空壳（无 {@code @Entity}）时，子类<b>就是</b>那个实体（D-3），别名应继承父类；子类自己声明
+     * {@code @Entity} 时以子类为准（未写 name 即返回 null，按类名兜底，不误取父类别名）。</p>
      */
     public static String entityNameOf(PsiClass clazz) {
         try {
-            PsiAnnotation entity = findFlex(clazz, "jakarta.persistence.Entity");
+            PsiAnnotation entity = annotationOf(EntityClassMetaChain.nearest(clazz, FQN_ENTITY));
             return entity != null ? attrString(entity, "name") : null;
         } catch (Throwable e) {
             return null;
@@ -737,7 +788,7 @@ public final class JpaMetadataReader {
                 }
             }
             for (PsiField field : clazz.getAllFields()) {
-                if (findFlex(field, "jakarta.persistence.Id") != null || findFlex(field, FQN_SD_ID) != null) {
+                if (findFlex(field, FQN_ID) != null || findFlex(field, FQN_SD_ID) != null) {
                     return true;
                 }
             }
@@ -1132,17 +1183,17 @@ public final class JpaMetadataReader {
      *
      * <p>COMPONENT_PATH 的形态与 Hibernate 一致：hibernate-core 5.6.4
      * {@code ImplicitNamingStrategyComponentPathImpl.transformAttributePath} 用<b>原始属性名</b>按 {@code _}
-     * 递归连接父路径，下划线化由 PhysicalNamingStrategy 完成；此处对连接后的整串做一次 snake 化，
-     * 结果等价（{@code toSnakeCase("qty_baseQty") = qty_base_qty}）。</p>
+     * 递归连接父路径，下划线化由 PhysicalNamingStrategy 完成；此处对连接后的整串做一次物理命名策略
+     * snake 化，结果等价（{@code hibernateSnakeCase("qty_baseQty") = qty_base_qty}）。</p>
      *
      * @param snakePathPrefix 自实体根起的嵌入段路径（原始字段名以 {@code _} 连接，含尾随 {@code _}；顶层为空串时无前缀）
      */
     private static String embeddedFallbackColumnName(String snakePathPrefix, String fieldName,
                                                      EmbeddedColumnNaming naming) {
         if (naming == EmbeddedColumnNaming.COMPONENT_PATH) {
-            return NamingStrategy.INSTANCE.toSnakeCase(snakePathPrefix + fieldName);
+            return NamingStrategy.INSTANCE.hibernateSnakeCase(snakePathPrefix + fieldName);
         }
-        return NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+        return NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName);
     }
 
     /** Kotlin {@code replaceFirstChar { it.uppercaseChar() }} 等价（空串安全）。 */
@@ -1188,7 +1239,7 @@ public final class JpaMetadataReader {
             return result;
         } catch (Throwable ignored) {
             List<JoinColumnRef> fallback = new ArrayList<>();
-            fallback.add(new JoinColumnRef(NamingStrategy.INSTANCE.toSnakeCase(fieldName) + "_id"));
+            fallback.add(new JoinColumnRef(NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName) + "_id"));
             return fallback;
         }
     }
@@ -1201,13 +1252,13 @@ public final class JpaMetadataReader {
 
     private static JoinColumnRef toJoinColumnRef(PsiAnnotation annotation, String fieldName) {
         if (annotation == null) {
-            return new JoinColumnRef(NamingStrategy.INSTANCE.toSnakeCase(fieldName) + "_id");
+            return new JoinColumnRef(NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName) + "_id");
         }
         String name = attrString(annotation, "name");
         Boolean insertable = attrBoolean(annotation, "insertable");
         Boolean updatable = attrBoolean(annotation, "updatable");
         return new JoinColumnRef(
-                name != null ? name : NamingStrategy.INSTANCE.toSnakeCase(fieldName) + "_id",
+                name != null ? name : NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName) + "_id",
                 attrString(annotation, "referencedColumnName"),
                 insertable != null ? insertable : true,
                 updatable != null ? updatable : true);
@@ -1249,7 +1300,7 @@ public final class JpaMetadataReader {
                 PsiAnnotation collectionTable = findFlex(field, FQN_COLLECTION_TABLE);
                 String tableName = collectionTable != null ? attrString(collectionTable, "name") : null;
                 if (tableName == null) {
-                    tableName = entityTableName + "_" + NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+                    tableName = entityTableName + "_" + NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName);
                 }
                 List<JoinColumnRef> joinColumns = new ArrayList<>();
                 if (collectionTable != null) {
