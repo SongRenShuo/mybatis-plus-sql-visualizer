@@ -17,6 +17,8 @@
 
 ### Fixed
 
+- **MapParams / Criteria 的 IN 参数恢复「编辑多个值」图标（`1b18aba83`）**：`deleteByParams` 等 `_in` 后缀的集合参数此前 `inList` 恒 false（MapParams 链没传 `inClauseParams`），门控收窄后没有多值入口；现从语句模型的 `Condition.In` 占位符自动推导 `inList`，与显式集合取并集。
+- **对话框 OK/Cancel 按钮文案跟随插件语言（`6a932d14e`）**：`MultiValuePasteDialog` 等 7 个对话框此前沿用平台默认按钮文案（跟随 IDE 语言，中文插件下显示英文）；现统一按插件 bundle 显式覆盖，并新增 `DialogButtonTextLocalizationGuardTest` 守卫防复发。
 - **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
