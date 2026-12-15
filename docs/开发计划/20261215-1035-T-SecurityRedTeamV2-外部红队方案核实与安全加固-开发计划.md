@@ -204,3 +204,19 @@
 - 外部文档：`~/.config/alma/gallery_cache/attachment-f7c5374af9006740.md`
 - 既有自审：`docs/安全审计/2026-11-06/REPORT.md`、`NEEDS-VALIDATION.md`
 - 关键源码：`AgentSessionSupport.kt:472-520`、`AgentManager.kt:817-860/1262-1274`、`McpSelectGuard.kt:73-176`、`UpdateZipGuard.kt`、`PluginPackageOwnership.kt`、`HtmlReportFormatter.kt:71-73/147`、`SqlExportService.kt:39-42`、`SqlLogAutoSaver.kt:500-540`、`SecureXml.kt:170-186`
+
+---
+
+## 八、实施记录（车道回填）
+
+> 本段只写本车道（SEC-03）的落点与读数；其它车道的回填各自落在其工作树副本，合流时按「保留双方」重排。
+
+### SEC-03 · HTML 报告转义补全（车道 `lane/sec03-html-escape`）
+
+- 状态：✅ 实现 + 定向测试通过 + 反向验证通过，已本地提交（**未 push、未合流、未建 tag**）
+- 改法（对应 §三 SEC-03）：
+  1. 新增 `src/main/kotlin/cn/song/mybatisplus/visualizer/share/format/HtmlEscape.kt`（`internal object`，`&` `<` `>` `"` `'` 五字符全转）。原来两份报告各内联一份转义、语义还不一致（`HtmlReportFormatter` 转 `'`，`DiagnosticReportFormatter` 不转），现共用这一份。
+  2. `HtmlReportFormatter`：`tableName`、`dialect`、参数来源列 `src` 三处插值改走 `HtmlEscape.escape`；私有 `escapeHtml` 删除。SQL 主体（`highlightSql`）与参数值列行为逐字不变。
+  3. `DiagnosticReportFormatter`：私有 `escapeHtml` 删除、14 处调用改走 `HtmlEscape.escape`——由此补上 `'` → `&#39;`（HTML 文本节点里渲染仍是 `'`，视觉不变）。
+- 测试：`HtmlReportFormatterTest` 新增 7 条 SEC-03 用例（`<script>` / `<img onerror>` 注入 `tableName`、`dialect`、参数来源；引号注入；参数值与 SQL 主体不回归；正常表名方言不误伤）；`DiagnosticReportFormatterTest` 新增 1 条钉住 `'` 转义与 `HtmlReportFormatter` 同口径。
+- 读数：见下「读数与反向验证」。

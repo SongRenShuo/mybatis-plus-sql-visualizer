@@ -69,8 +69,8 @@ object HtmlReportFormatter {
             append("</style></head><body>\n")
             append("<h1>SQL Report</h1>\n")
             append("<div class=\"meta\">\n")
-            tableName?.let { append("<span>Table: <b>$it</b></span>\n") }
-            dialect?.let { append("<span>Dialect: <b>$it</b></span>\n") }
+            tableName?.let { append("<span>Table: <b>${HtmlEscape.escape(it)}</b></span>\n") }
+            dialect?.let { append("<span>Dialect: <b>${HtmlEscape.escape(it)}</b></span>\n") }
             append("<span>Generated: <b>$timestamp</b></span>\n")
             append("</div>\n")
             append("<pre><code>$highlighted</code></pre>\n")
@@ -122,19 +122,8 @@ object HtmlReportFormatter {
         else -> null
     }
 
-    /** HTML 特殊字符转义。 */
-    private fun escapeHtml(text: String): String = buildString(text.length) {
-        for (ch in text) {
-            when (ch) {
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '&' -> append("&amp;")
-                '"' -> append("&quot;")
-                '\'' -> append("&#39;")
-                else -> append(ch)
-            }
-        }
-    }
+    /** HTML 特殊字符转义（SEC-03：统一走 [HtmlEscape]）。 */
+    private fun escapeHtml(text: String): String = HtmlEscape.escape(text)
 
     /** 生成参数对照表 HTML。 */
     private fun buildParamsTable(sources: List<String>, paramValues: Map<String, String>): String {
@@ -144,7 +133,7 @@ object HtmlReportFormatter {
         sb.append("<table><tr><th>Source</th><th>Value</th></tr>\n")
         for (src in sources) {
             val v = paramValues[src] ?: "?"
-            sb.append("<tr><td><code>$src</code></td><td><code>${escapeHtml(v)}</code></td></tr>\n")
+            sb.append("<tr><td><code>${HtmlEscape.escape(src)}</code></td><td><code>${HtmlEscape.escape(v)}</code></td></tr>\n")
         }
         sb.append("</table></div>\n")
         return sb.toString()

@@ -257,9 +257,5 @@ object DiagnosticReportFormatter {
         sb.append("</ul>\n")
     }
 
-    private fun escapeHtml(text: String): String = text
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
+    private fun escapeHtml(text: String): String = HtmlEscape.escape(text)
 }
