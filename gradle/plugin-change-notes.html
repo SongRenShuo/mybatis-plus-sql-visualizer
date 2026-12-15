@@ -1,17 +1,7 @@
-<h2>v2026.12.15-beta.1</h2>
+<h2>v2026.12.15-beta.2</h2>
 <ul>
-    <li>日志与历史右键新增「复制 SQL 按显示模式」菜单项, 按单行 / 关键字换行 / 格式化三档生成, 原「复制 SQL」与 Ctrl+C 仍恒纯 SQL</li>
-    <li>集合与多值输入: <code>in(col, 集合字面量)</code> 展开成 IN 列表; 值框内列表图标打开多值对话框, 回显当前值并显示已识别项数, Ctrl+Enter 确认; 图标只挂 IN 参数、foreach 与 iterate 值框, MapParams / Criteria 的 IN 参数也恢复图标</li>
-    <li>MCP: explain / mapper_check 成功响应新增 checksExecuted / checksSkipped 两字段; LightEdit 单文件启动下也注册 <code>sqlv_</code> 工具</li>
-    <li>SQL 转 Java 投影: 星号投影保住副表列与表达式列, DISTINCT 不再被吞, 括号表达式列按原样投影, 主表别名剥除, serialVersionUID 剔除留注释, MPJ 回落时列名改字符串</li>
-    <li>SQL 转 Java 其它: JOIN 的 ON 主表列写在前也能 lambda join, 双引号列名不再被当别名, HAVING 的 OR / NOT 与分组保留</li>
-    <li>实体识别: QueryWrapper 档类型参数改用已解析实体; 实体选择弹窗打开即显示已预选实体; 裸 QueryWrapper 与构造带泛型两种写法都出真 SQL</li>
-    <li>HQL 逗号内连接 <code>FROM A a, B b</code> 的副表不再漏映射, 表名 / 列名与 <code>SELECT b</code> 展开照常</li>
-    <li>日志来源与跳转同源: 无源码 JAR 帧标「无源码, 不可跳转」, 前缀过滤退回的帧标「已按前缀过滤」, 设置页前缀标签不再被截断</li>
-    <li>条件 Map 与 JPA Map 查询: putAll 与条件块 / 局部变量逐条 put 还原完整 WHERE; 通用基类 Map 查询可解析; 写预览补上降级提示; Wrapper 链纯开关不再报「无法静态解析」; Map 参数 gutter 不再因同名 String 实参误出图标</li>
-    <li>悬赏修复: 参数导入不再丢嵌套值后的同级参数, 日志还原空字符串参数不再吞后一个, JPA 派生查询多列排序拆对</li>
-    <li>对话框 OK/Cancel 按钮文案跟随插件语言, 中文插件下不再显示英文</li>
-    <li>预览长 SQL 按视口软折行, SQL 文本与复制产物逐字不变</li>
+    <li>内测更新不再把插件卸掉: 卸载前先预检新版能否被平台装载, 不可装载就直接改走重启生效, 不动正在运行的旧版</li>
+    <li>MCP 的应用级启动入口改挂可动态装载的应用服务, 平台不再因这个入口拒装新版本, 十一个 toolset 照常注册</li>
     <li>好用的话，欢迎到 Marketplace 页评分留言</li>
 </ul>
 <h2>v2026.12.12</h2>
