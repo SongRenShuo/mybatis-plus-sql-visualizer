@@ -104,6 +104,7 @@ public final class DeleteStatement extends SqlStatement {
         return rawTailParams;
     }
 
+    @Override
     public List<String> getUnknownMethods() {
         return unknownMethods;
     }

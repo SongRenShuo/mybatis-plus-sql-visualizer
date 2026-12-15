@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.model.ColumnInfo;
 import cn.song.mybatisplus.visualizer.model.ColumnRef;
 import cn.song.mybatisplus.visualizer.model.Condition;
 import cn.song.mybatisplus.visualizer.model.FillClause;
+import cn.song.mybatisplus.visualizer.model.FromSubQuery;
 import cn.song.mybatisplus.visualizer.model.JoinClause;
 import cn.song.mybatisplus.visualizer.model.JoinType;
 import cn.song.mybatisplus.visualizer.model.SelectStatement;
@@ -22,7 +23,6 @@ import cn.song.mybatisplus.visualizer.sql.MySqlDialect;
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
 import com.intellij.openapi.project.Project;
 
-import kotlin.Pair;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -176,7 +176,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
             }
         }
 
-        Pair<String, String> fromSubQuery = null;
+        FromSubQuery fromSubQuery = null;
         for (WrapperCall call : chain.getCalls()) {
             if (FROM_METHOD.equals(call.getMethodName())) { fromSubQuery = parseFrom(call, table, mainAlias); break; }
         }
@@ -252,8 +252,8 @@ public final class MpjLambdaConverter implements WrapperConverter {
         return new UnionClause(keyword, generated.getSql(), generated.getUnresolvedParams());
     }
 
-    /** from(子查询主表) → 主表替换为子查询，返回 Pair(子查询 SQL, 外层别名)。 */
-    private Pair<String, String> parseFrom(WrapperCall call, TableInfo table, String outerAlias) {
+    /** from(子查询主表) → 主表替换为子查询，返回 FromSubQuery（子查询 SQL + 外层别名，D291 带 params）。 */
+    private FromSubQuery parseFrom(WrapperCall call, TableInfo table, String outerAlias) {
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 0) instanceof WrapperArg.NestedArg n ? n : null;
         if (nested == null) return null;
         String subAlias = null;
@@ -266,7 +266,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         if (subAlias == null) subAlias = "tb";
         SelectStatement subStatement = new QueryWrapperParser(table, subAlias).parse(nested.getChain());
         SelectStatement subStatementWithAlias = copyWithTableAlias(subStatement, subAlias);
-        return new Pair<>(SqlGenerator.INSTANCE.generate(subStatementWithAlias, true, MySqlDialect.INSTANCE, null), outerAlias);
+        return new FromSubQuery(SqlGenerator.INSTANCE.generateWithParams(subStatementWithAlias, true, MySqlDialect.INSTANCE, null).getSql(), outerAlias);
     }
 
     /**

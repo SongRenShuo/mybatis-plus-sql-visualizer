@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.model.ConditionToggle;
 import cn.song.mybatisplus.visualizer.model.Connector;
 import cn.song.mybatisplus.visualizer.model.DeleteStatement;
 import cn.song.mybatisplus.visualizer.model.FillClause;
+import cn.song.mybatisplus.visualizer.model.FromSubQuery;
 import cn.song.mybatisplus.visualizer.model.JoinClause;
 import cn.song.mybatisplus.visualizer.model.JoinType;
 import cn.song.mybatisplus.visualizer.model.LikePosition;
@@ -22,7 +23,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import kotlin.Pair;
 
 /**
  * SQL 生成器（M1-04 / M2-03 / M4-04）：把 {@link SqlStatement} 模型渲染为 SQL 文本。
@@ -207,9 +207,11 @@ public final class SqlGenerator {
 
         // FROM 主表（可带别名）；T-M21-07：from(子查询主表) 形态 → FROM (子查询SQL) 外层别名
         // （主表实体表名不再直接出现——在子查询内部）
-        Pair<String, String> sub = statement.getFromSubQuery();
-        if (sub != null) {
-            sb.append(nl).append("FROM (").append(sub.getFirst()).append(") ").append(sub.getSecond());
+        FromSubQuery from = statement.getFromSubQuery();
+        if (from != null) {
+            // D291：FROM 子查询里的 `?` 按序登记来源（本段在任何条件之前渲染，登记顺序与文本一致）
+            registerFragmentSources(from.getParams(), paramSink, hintSink);
+            sb.append(nl).append("FROM (").append(from.getSql()).append(") ").append(from.getOuterAlias());
         } else {
             sb.append(nl).append("FROM ").append(renderTableName(statement.getTable().getTableName(), dialect));
             if (statement.getTableAlias() != null) {

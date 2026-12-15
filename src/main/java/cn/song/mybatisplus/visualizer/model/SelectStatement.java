@@ -2,7 +2,6 @@ package cn.song.mybatisplus.visualizer.model;
 
 import java.util.List;
 import java.util.Objects;
-import kotlin.Pair;
 
 /**
  * SELECT 语句模型。
@@ -24,7 +23,9 @@ import kotlin.Pair;
  * @param rawAroundParams {@code rawAround} 中占位符 {@code ?} 的来源（按出现顺序，T-UpdateSetSqlConcat）
  * @param comment       SQL 注释（comment("...") 官方 API，M15 增补）；非 null 时追加到语句末尾
  * @param unions        UNION / UNION ALL 子查询（MPJ 官方 API，M15 增补）；按调用顺序追加到主语句之后
- * @param fromSubQuery  from 子查询主表（from(w -> ...)，MPJ 官方 API，T-M21-07）
+ * @param fromSubQuery  from 子查询主表（from(w -> ...)，MPJ 官方 API，T-M21-07）：子查询 SQL
+ *                      （compact 单行渲染）+ 外层别名（主表别名）+ 占位符来源；非 null 时生成器渲染
+ *                      {@code FROM (子查询SQL) 外层别名}（忽略主表 tableName，主表实体表名在子查询内部）
  * @param fillClauses   fill 附加查询子句列表（MPJ 1.5.1+，T-MpjFill）：按调用顺序
  */
 public final class SelectStatement extends SqlStatement {
@@ -44,15 +45,38 @@ public final class SelectStatement extends SqlStatement {
     private final List<String> rawAroundParams;
     private final String comment;
     private final List<UnionClause> unions;
-    private final Pair<String, String> fromSubQuery;
+    private final FromSubQuery fromSubQuery;
     private final List<FillClause> fillClauses;
+
+    /**
+     * D264 修5（L9/L16）：解析期<b>未识别</b>的链方法名（按出现顺序、已去重）。
+     * D278 缺口 C：字段已上提到 {@link SqlStatement} 基类，此处覆写以保持既有构造点
+     * （main 16 处 + test 93 处）零改动。
+     *
+     * <p>语义：这些方法的条件/结构未被静态还原，{@link #conditions} 里<b>没有</b>它们的贡献；
+     * 非空即代表本次 SQL 可能少了条件，{@code SqlPreviewService.buildWarning} 据此渲染面板红字
+     * （与 {@code unparsedSets} 同款口径）。</p>
+     */
+    private final List<String> unknownMethods;
 
     public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
                            boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
                            List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
                            List<String> rawFirstParams, List<String> rawAroundParams,
-                           String comment, List<UnionClause> unions, Pair<String, String> fromSubQuery,
+                           String comment, List<UnionClause> unions, FromSubQuery fromSubQuery,
                            List<FillClause> fillClauses) {
+        this(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having, orderBy, limit,
+                rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery, fillClauses,
+                List.of());
+    }
+
+    /** Kotlin 默认参数等价重载：{@code unknownMethods} 缺省空表（D278 前形态，既有调用点零改动）。 */
+    public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
+                           boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
+                           List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
+                           List<String> rawFirstParams, List<String> rawAroundParams,
+                           String comment, List<UnionClause> unions, FromSubQuery fromSubQuery,
+                           List<FillClause> fillClauses, List<String> unknownMethods) {
         this.table = table;
         this.selectColumns = selectColumns;
         this.tableAlias = tableAlias;
@@ -71,12 +95,13 @@ public final class SelectStatement extends SqlStatement {
         this.unions = unions;
         this.fromSubQuery = fromSubQuery;
         this.fillClauses = fillClauses;
+        this.unknownMethods = unknownMethods == null ? List.of() : List.copyOf(unknownMethods);
     }
 
     public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
                            boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
                            List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
-                           String comment, List<UnionClause> unions, Pair<String, String> fromSubQuery,
+                           String comment, List<UnionClause> unions, FromSubQuery fromSubQuery,
                            List<FillClause> fillClauses) {
         this(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having, orderBy, limit,
                 rawFirst, rawAround, List.of(), List.of(), comment, unions, fromSubQuery, fillClauses);
@@ -178,8 +203,14 @@ public final class SelectStatement extends SqlStatement {
         return unions;
     }
 
-    public Pair<String, String> getFromSubQuery() {
+    public FromSubQuery getFromSubQuery() {
         return fromSubQuery;
+    }
+
+    /** @see #unknownMethods */
+    @Override
+    public List<String> getUnknownMethods() {
+        return unknownMethods;
     }
 
     public List<FillClause> getFillClauses() {
@@ -190,27 +221,27 @@ public final class SelectStatement extends SqlStatement {
                                 boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
                                 List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
                                 List<String> rawFirstParams, List<String> rawAroundParams,
-                                String comment, List<UnionClause> unions, Pair<String, String> fromSubQuery,
+                                String comment, List<UnionClause> unions, FromSubQuery fromSubQuery,
                                 List<FillClause> fillClauses) {
         return new SelectStatement(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having,
                 orderBy, limit, rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery,
-                fillClauses);
+                fillClauses, unknownMethods);
     }
 
     public SelectStatement copy(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
                                 boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
                                 List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
-                                String comment, List<UnionClause> unions, Pair<String, String> fromSubQuery,
+                                String comment, List<UnionClause> unions, FromSubQuery fromSubQuery,
                                 List<FillClause> fillClauses) {
         return new SelectStatement(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having,
                 orderBy, limit, rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery,
-                fillClauses);
+                fillClauses, unknownMethods);
     }
 
     public SelectStatement copy(List<Condition> conditions) {
         return new SelectStatement(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having,
                 orderBy, limit, rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery,
-                fillClauses);
+                fillClauses, unknownMethods);
     }
 
     @Override
@@ -239,13 +270,15 @@ public final class SelectStatement extends SqlStatement {
                 && Objects.equals(comment, that.comment)
                 && Objects.equals(unions, that.unions)
                 && Objects.equals(fromSubQuery, that.fromSubQuery)
-                && Objects.equals(fillClauses, that.fillClauses);
+                && Objects.equals(fillClauses, that.fillClauses)
+                && Objects.equals(unknownMethods, that.unknownMethods);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(table, selectColumns, tableAlias, joins, distinct, conditions, groupBy, having, orderBy,
-                limit, rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery, fillClauses);
+                limit, rawFirst, rawAround, rawFirstParams, rawAroundParams, comment, unions, fromSubQuery, fillClauses,
+                unknownMethods);
     }
 
     @Override
@@ -255,6 +288,7 @@ public final class SelectStatement extends SqlStatement {
                 + ", having=" + having + ", orderBy=" + orderBy + ", limit=" + limit + ", rawFirst=" + rawFirst
                 + ", rawAround=" + rawAround + ", rawFirstParams=" + rawFirstParams + ", rawAroundParams="
                 + rawAroundParams + ", comment=" + comment + ", unions=" + unions
-                + ", fromSubQuery=" + fromSubQuery + ", fillClauses=" + fillClauses + ")";
+                + ", fromSubQuery=" + fromSubQuery + ", fillClauses=" + fillClauses
+                + ", unknownMethods=" + unknownMethods + ")";
     }
 }
