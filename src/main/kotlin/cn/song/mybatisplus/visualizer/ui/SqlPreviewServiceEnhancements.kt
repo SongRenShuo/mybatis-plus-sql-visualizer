@@ -327,9 +327,16 @@ internal fun SqlPreviewService.buildJpaPreviewResult(
     // - IN 子句参数：数值类型不加引号，字符串加引号
     // - 非 IN 参数：数值类型不加引号，字符串加引号（quote=true）
     // - 无法判定类型时默认加引号（保守策略）
+    // T-MapParamsInList（2026-12-15 用户反馈 `deleteByParams` 的 `id_in` 参数没有多值图标）：
+    // IN 语义不能只靠调用方显式传 inClauseParams——MapParams（`_in` 后缀 → Condition.In 占位符 source
+    // = 变量名）与 CriteriaQuery（`.in(...)` 占位符 source = 实参文本）两条链此前都没传，`inList`
+    // 恒 false ⇒ 门控收窄后（D337）这些 IN 参数框没有「编辑多个值」入口，且输入逗号串也不按多值拆分。
+    // 统一从**语句模型**的 `Condition.In` 占位符 source 自动推导（与显式集合取并集）：语句模型里的
+    // `Condition.In` 本身就是「这个 source 将承接 IN 多值」的权威判据，与面板门控 statement 通道同源。
+    val effectiveInClauseParams = inClauseParams + collectInConditionSources(statement)
     val paramHints = if (backfillSources.isNotEmpty()) {
         backfillSources.map { name ->
-            val inList = name in inClauseParams
+            val inList = name in effectiveInClauseParams
             val isNumeric = isNumericParam(method, name)
             // 数值类型不加引号，其他类型（String/Date 等）加引号；
             // T-DateLiteralBackfill：日期族额外置 temporal，回填时产 ANSI 类型字面量

@@ -1805,7 +1805,7 @@ private fun SqlPreviewPanel.defaultXmlPreviewStateForHints(): cn.song.mybatisplu
  * 与 `Condition.groupValueSources` 的 In 分支同口径（`values.mapNotNull { Placeholder.source }`），
  * 但按**条件类型**过滤而非全量收集——本通道只回答「这个框将来会不会承接 IN 多值」。
  */
-private fun collectInConditionSources(condition: cn.song.mybatisplus.visualizer.model.Condition): List<String> =
+internal fun collectInConditionSources(condition: cn.song.mybatisplus.visualizer.model.Condition): List<String> =
     when (condition) {
         is cn.song.mybatisplus.visualizer.model.Condition.In ->
             condition.values.mapNotNull { (it as? cn.song.mybatisplus.visualizer.model.SqlValue.Placeholder)?.source }
@@ -1814,7 +1814,7 @@ private fun collectInConditionSources(condition: cn.song.mybatisplus.visualizer.
         else -> emptyList()
     }
 
-private fun collectInConditionSources(statement: cn.song.mybatisplus.visualizer.model.SqlStatement): List<String> =
+internal fun collectInConditionSources(statement: cn.song.mybatisplus.visualizer.model.SqlStatement): List<String> =
     when (statement) {
         is cn.song.mybatisplus.visualizer.model.SelectStatement -> statement.conditions.flatMap { collectInConditionSources(it) }
         is cn.song.mybatisplus.visualizer.model.UpdateStatement -> statement.conditions.flatMap { collectInConditionSources(it) }
