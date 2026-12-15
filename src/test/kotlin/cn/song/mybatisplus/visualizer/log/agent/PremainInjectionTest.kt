@@ -99,15 +99,41 @@ class PremainInjectionTest {
 
     @Test
     fun vm选项形态与agent侧args契约逐字对齐() {
-        val option = PremainInjection.vmOption("C:/tmp/mpsv-agent/mps-sql-agent-123.jar", 53210)
-        assertEquals("-javaagent:C:/tmp/mpsv-agent/mps-sql-agent-123.jar=port=53210;logLevel=warn;stackFrames=24", option)
+        val token = AgentProtocol.newSessionToken()
+        val option = PremainInjection.vmOption(
+            "C:/tmp/mpsv-agent/mps-sql-agent-123.jar", 53210, token = token,
+        )
+        assertEquals(
+            "-javaagent:C:/tmp/mpsv-agent/mps-sql-agent-123.jar=port=53210;logLevel=warn;stackFrames=24;token=$token",
+            option,
+        )
         // args 段即 AgentProtocol.agentArgs 产物（agent 侧 AgentArgs.parse 的 k=v 分号契约）
-        assertEquals(AgentProtocol.agentArgs(53210), option.substringAfter("="))
+        assertEquals(AgentProtocol.agentArgs(53210, token = token), option.substringAfter("="))
         // 端口可被注入侧原样取回（AgentManager 之外的调用方/测试的取端口口径）
         assertEquals(53210, Regex("port=(\\d+)").find(option)!!.groupValues[1].toInt())
         // T-StackHoverUi：帧数预算随选项下发（显式传参透传，缺省 24 与 PluginSettings 缺省同值）
         assertEquals(30, Regex("stackFrames=(\\d+)").find(
-            PremainInjection.vmOption("C:/tmp/mpsv-agent/mps-sql-agent-123.jar", 53210, 30),
+            PremainInjection.vmOption("C:/tmp/mpsv-agent/mps-sql-agent-123.jar", 53210, 30, token),
         )!!.groupValues[1].toInt())
+        // SEC-01：握手 token 随选项下发且原样可取回（agent 侧照 args 原样回带进 HELLO）
+        assertEquals(
+            "token 应原样出现在 args 段",
+            token,
+            Regex("token=([0-9a-f]+)").find(option)!!.groupValues[1],
+        )
+    }
+
+    /**
+     * SEC-01：token 的形态与不可预测性——每会话一枚（两次调用必不同），32 位小写十六进制
+     * （IDE 侧 HELLO 严格正则与 agent 侧回带都按这个形态，长度/字符集漂移即两侧契约破裂）。
+     */
+    @Test
+    fun 每会话token随机且形态固定() {
+        val a = AgentProtocol.newSessionToken()
+        val b = AgentProtocol.newSessionToken()
+        assertEquals(AgentProtocol.SESSION_TOKEN_HEX_LEN, a.length)
+        assertEquals(32, a.length)
+        assertTrue("token 应为小写十六进制：$a", Regex("[0-9a-f]{32}").matches(a))
+        assertFalse("每会话一枚随机 token，不得复用", a == b)
     }
 }

@@ -105,6 +105,9 @@ class AgentManagerIntakeGateTest : BasePlatformTestCase() {
             clockMs = { now },
             scheduleConfigAckCheck = scheduleAckCheck ?: { _, _ -> },
             onCaptureConfirmationChanged = { manager?.onCaptureConfirmationChanged() },
+            // SEC-01：直连会话缝——本用例不测认证面，声明「握手已通过」（生产由 accept 链校验 HELLO）
+            expectedToken = AgentProtocol.newSessionToken(),
+            initialHelloVerified = true,
         )
     }
 

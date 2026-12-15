@@ -172,6 +172,16 @@ internal fun configAckTimeoutMessage(
 }
 
 /**
+ * SEC-01：attach 链的「端口 + 握手 token」登记（`AgentManager.attachPorts` 的值类型）。
+ *
+ * 为什么 token 必须与端口一起登记：attach 的一次性 `ServerSocket` 在 accept 后即关闭，agent 的
+ * `SenderLoop` 仍对它无限重连；关再开时由 [AgentManager.resumeAttachPortIfHit] 原端口 re-bind 接住
+ * 回连——此时**不能**重新生成 token（agent 手里的 args 是当初 attach 下发的那枚），必须沿用登记值，
+ * 否则真回连会在 HELLO 校验处被全部拒掉（增强通道静默失效）。
+ */
+internal data class AttachPortBinding(val port: Int, val token: String)
+
+/**
  * T-M56Phase2-Premain：一条待回连的 premain 通道——启动前协商出的 loopback 端口 + 其监听 socket。
  * [claimed] 由 accept 线程在收到回连时置位（[AgentManager.hasPendingPremainChannel] 与 prune 的判据）。
  */
@@ -186,6 +196,15 @@ internal class PremainChannel(
     val port: Int,
     val server: ServerSocket,
     val preparedAtMs: Long,
+    /**
+     * SEC-01：本通道的握手 token（随 `-javaagent` 参数下发到目标 JVM，agent 在 HELLO 回带）。
+     *
+     * 按**通道**（= 一次运行）取一枚而不是每连接一枚：args 在进程启动时定死，agent 的
+     * `SenderLoop` 重连复用同一份 args，故重连只能回带同一枚 token。attach 链的原端口 re-bind
+     * 恢复（[AgentManager.resumeAttachPortIfHit]）沿用当初 attach 下发的那枚（见
+     * [AttachPortBinding]）——换了 token 就等于把真回连全拒掉。
+     */
+    val token: String,
 ) : Disposable {
 
     /** 是否已等到**首次**回连（[AgentManager.hasPendingPremainChannel] 的跳过判据读它）。 */
@@ -246,7 +265,12 @@ internal class PremainChannel(
 
 /**
  * 单个 agent 会话：读线程循环解帧（EVENT → 适配 → buffer；HEARTBEAT 刷新在线窗口；
- * HELLO 记录 agent 侧 pid；CONFIG_ACK 记录生效值并清挂起），CONFIG 下发。alive = socket 未断。
+ * HELLO 校验握手 token；CONFIG_ACK 记录生效值并清挂起），CONFIG 下发。alive = socket 未断。
+ *
+ * SEC-01（会话认证）：HELLO 必须先回带本会话 token（[expectedToken]）才算握手通过；**通过前一切
+ * 非 HELLO 帧一律丢弃并计数**（[preHelloDropped]），校验失败即拒连（[helloRejected]）。管理器两条
+ * accept 链在创建会话前已用同一校验读过首帧 HELLO（[AgentManager.readHello]），会话侧这道门是
+ * 同一条规则的**第二次落点**（防「绕过 accept 链直接建会话」的形态，也是纯逻辑测试的观测面）。
  *
  * T-AgentConfigChannel T-02/T-03 两条新增语义：
  *  - **回执可观测**：每次 [sendConfig] 记一次挂起，窗口内未收到 [AgentProtocol.CMD_CONFIG_ACK]
@@ -288,9 +312,40 @@ internal class AgentSession(
      * internal 可注入为同模块守护测试缝（照 [listenActiveProvider] 先例）。
      */
     internal var pausedProvider: () -> Boolean = { false },
+    /**
+     * SEC-01：本会话期望的握手 token（[AgentProtocol.agentArgs] 每会话随机下发，agent 须在 HELLO 回带）。
+     *
+     * **无缺省值**是刻意的：调用点必须显式决定 token，避免「忘传 → 空串 → 谁都能连」的静默
+     * fail-open 形态（[AgentProtocol.tokenMatches] 对空期望值一律判不通过）。
+     */
+    private val expectedToken: String,
+    /**
+     * SEC-01：会话创建**之前**是否已完成 HELLO token 校验。管理器两条 accept 链（attach / premain）
+     * 在创建会话前已用同一校验读过首帧 HELLO（[AgentManager.readHello]），故置 `true`——首帧 HELLO
+     * 已被消费，本会话读循环不会再见到它；同包直连构造（测试缝 / 未经 accept 链的会话）默认
+     * `false`，须由 HELLO 帧置位。
+     */
+    initialHelloVerified: Boolean = false,
 ) {
 
     private val LOG = Logger.getInstance(AgentSession::class.java)
+
+    /**
+     * SEC-01：本会话是否已通过 HELLO token 校验（读线程写、巡检/测试读）。
+     *
+     * 未通过前，一切非 HELLO 帧（EVENT / CONFIG_ACK / HEARTBEAT / 未知命令）一律丢弃并计入
+     * [preHelloDropped]——这就是「本机任意进程连上 loopback 监听口即可注入事件」的封堵点：
+     * 监听口仍然可达，但没拿到本会话 args 里那枚 token 的连接说不了任何一句话。
+     */
+    @Volatile
+    var helloVerified: Boolean = initialHelloVerified
+        private set
+
+    /** SEC-01：HELLO 通过前被丢弃的入站帧数（单调递增——「握手前有人说话」的量化证据）。 */
+    internal val preHelloDropped = AtomicLong()
+
+    /** SEC-01：HELLO 校验失败被拒的连接数（每会话至多 1；>0 即「有人拿错 token 来握手」）。 */
+    internal val helloRejected = AtomicLong()
 
     @Volatile
     var alive: Boolean = true
@@ -501,6 +556,27 @@ internal class AgentSession(
     }
 
     private fun handleFrame(cmd: Int, body: String) {
+        // SEC-01：HELLO 是唯一可在认证前处理的帧——它本身就是认证动作。
+        if (cmd == AgentProtocol.CMD_HELLO) {
+            handleHello(body)
+            return
+        }
+        // SEC-01：**认证门**——未通过 HELLO 前丢弃一切非 HELLO 帧。
+        //
+        // 封堵的正是读循环原来的形态：收到任意帧直接进 handleFrame，CMD_EVENT 分支直接解析并入队，
+        // 于是本机任一进程连上 loopback 端口（端口由 ServerSocket(0) 临时分配，攻击者无需抢占，
+        // 直接连即可）就能往列表里注入事件。现在没通过 token 握手的连接一条都投不进来；
+        // 丢弃照常计数（[preHelloDropped]），首条/每 N 条留一行 WARN 作为「有人在握手前说话」的证据。
+        if (!helloVerified) {
+            val n = preHelloDropped.incrementAndGet()
+            if (n == 1L || n % AgentManager.INTAKE_DROP_WARN_STEP == 0L) {
+                LOG.warn(
+                    "HELLO 未通过前收到 cmd=$cmd 帧，已丢弃（pid=$pid, 累计 $n 条）——" +
+                        "该连接未完成 token 认证，事件/回执/心跳一律不予采信",
+                )
+            }
+            return
+        }
         when (cmd) {
             AgentProtocol.CMD_EVENT -> {
                 // T-AgentHeartbeat T-05：EVENT 与 HEARTBEAT 同证「应用侧活着且已越过启动期」
@@ -614,9 +690,33 @@ internal class AgentSession(
                 // 追加 P-5：回执是桥闸门的唯一依据——收到即同步（不能在等下一次 updateOnline 才刷）
                 onCaptureConfirmationChanged()
             }
-            // HELLO/未知命令：lastSeen 已刷新；HELLO 只是连接首帧、不算存活帧；未知命令忽略（协议向前兼容）
+            // 未知命令忽略（协议向前兼容）；HELLO 已在方法入口分流（SEC-01），不会走到这里
             else -> Unit
         }
+    }
+
+    /**
+     * SEC-01：HELLO 握手校验（本会话唯一的认证入口）。
+     *
+     * 通过 = [AgentProtocol.parseHello] 严格形态解析成功 **且** token 恒定时间比对相等
+     * （期望值为空一律判不通过，fail closed）。**失败即拒连**：WARN 留痕（不含 token 原文）+
+     * 关会话（`alive=false` → 巡检摘除），不进入任何事件/回执处理。
+     *
+     * 为什么畸形也算失败而不是「忽略这一帧继续等」：容忍畸形等于给「先发一帧坏 HELLO 再发事件」
+     * 留缝；且两侧同制品分发（agent jar 内嵌本插件），畸形只可能来自非本插件进程。
+     */
+    private fun handleHello(body: String) {
+        val hello = AgentProtocol.parseHello(body)
+        if (hello == null || !AgentProtocol.tokenMatches(expectedToken, hello.token)) {
+            helloRejected.incrementAndGet()
+            LOG.warn(
+                "HELLO 握手失败，拒绝该连接（pid=$pid, 形态=${if (hello == null) "畸形/缺 token" else "token 不匹配"}," +
+                    "bodyLen=${body.length}）——端口对本机任意进程可达，未通过 token 认证的连接不建会话、不收帧",
+            )
+            close()
+            return
+        }
+        helloVerified = true
     }
 
     /**

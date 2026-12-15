@@ -68,6 +68,12 @@ class AgentHeartbeatWindowTest : BasePlatformTestCase() {
     /** agent 侧 socket（按 pid 记，供 [sendFrame] 补发帧用）。 */
     private val clientSockets = mutableMapOf<Long, Socket>()
 
+    /**
+     * SEC-01：直连会话缝用的握手 token（本类不测认证面，会话声明「握手已通过」；HELLO 用例仍按真形态
+     * 回带同一枚，避免「畸形 HELLO 触发拒连」被误读成心跳语义回归）。
+     */
+    private val sessionToken = AgentProtocol.newSessionToken()
+
     /** loopback 真会话（不发任何帧 → lastSeen 停在构造时刻，且未收到过存活帧）。 */
     private fun newSession(pid: Long): AgentSession {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
@@ -77,7 +83,13 @@ class AgentHeartbeatWindowTest : BasePlatformTestCase() {
         sockets += accepted
         sockets += server
         clientSockets[pid] = client
-        return AgentSession(project, pid, accepted, onStateChange = {}, clockMs = { now })
+        return AgentSession(
+            project, pid, accepted,
+            onStateChange = {},
+            clockMs = { now },
+            expectedToken = sessionToken,
+            initialHelloVerified = true,
+        )
     }
 
     /** agent → IDE 方向补发一帧（协议帧：4 字节 len + 1 字节 cmd + UTF-8 body）。 */
@@ -213,7 +225,7 @@ class AgentHeartbeatWindowTest : BasePlatformTestCase() {
         // 前置可观测：读循环对所有帧都刷新 lastSeen，故「HELLO 被处理」可由 lastSeen 推进证明
         now += 1_000L
         val before = session.lastSeen
-        sendFrame(7010L, AgentProtocol.CMD_HELLO, """{"pid":7010}""")
+        sendFrame(7010L, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(7010L, sessionToken))
         val deadline = System.currentTimeMillis() + 5_000L
         while (session.lastSeen == before && System.currentTimeMillis() < deadline) Thread.sleep(10L)
         assertEquals(

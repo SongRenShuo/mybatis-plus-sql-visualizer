@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- **环回 Agent 会话加 token 握手（SEC-01）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
 - **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。
 - **HTML 报告元信息与参数来源未转义（SEC-03）**：`HtmlReportFormatter` 的 `tableName` / `dialect` / 参数来源列此前直插 HTML，注入 `<script>` 打开即执行；三处补转义，两份报告共用 `HtmlEscape`。
 - **更新链完整性加固（SEC-04）**：清单可选 `sha256` 下载即校验（不符拒装，缺失 WARN 跳过）；更新包拒 zip-slip/绝对路径/盘符/保留名条目；清单 http 覆盖默认拒（回环需开关）。

@@ -36,6 +36,9 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
     private var originalDebounceMs: Long = 0L
     private var originalInspector: ((Long, Any?, Boolean) -> AgentAttachTarget.Decision)? = null
 
+    /** SEC-01：直连会话缝用的握手 token（本类不测认证面；HELLO 用例仍按真形态回带同一枚）。 */
+    private val sessionToken = AgentProtocol.newSessionToken()
+
     override fun setUp() {
         super.setUp()
         manager = AgentManager.getInstance(project)
@@ -75,7 +78,14 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
         sockets += client
         sockets += accepted
         sockets += server
-        return AgentSession(project, pid, accepted, onStateChange = {}, clockMs = { fakeNow })
+        return AgentSession(
+            project, pid, accepted,
+            onStateChange = {},
+            clockMs = { fakeNow },
+            // SEC-01：直连会话缝——本类不测认证面，声明「握手已通过」（生产由 accept 链校验 HELLO）
+            expectedToken = sessionToken,
+            initialHelloVerified = true,
+        )
     }
 
     private fun awaitTrue(what: String, timeoutMs: Long = 5_000, cond: () -> Boolean) {
@@ -146,7 +156,7 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
         val before = session!!.lastSeen
         fakeNow += 1_000
         val clientSide = sockets.filterIsInstance<Socket>().first()
-        writeFrame(clientSide, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeFrame(clientSide, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(pid, sessionToken))
 
         awaitTrue("会话读循环未消费 HELLO（lastSeen 未前移）") {
             session.lastSeen > before

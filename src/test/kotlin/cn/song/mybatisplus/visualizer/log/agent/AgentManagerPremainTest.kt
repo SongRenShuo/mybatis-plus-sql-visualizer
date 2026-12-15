@@ -135,7 +135,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         // T-AgentStatusOldJvm2：模拟「上一次运行命中过 JDK 闸门」——会话建立必须清掉跳过标志，
         // 否则状态行在「本次挂载」时仍显示跳过叙事（优先级：本次挂载 > 本次跳过 > 上次会话结局）
         manager.targetJvmSkipDetected.set(true)
-        writeFrame(socket, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(socket, pid, port)
 
         awaitTrue("premain 会话未建立") { manager.sessions.isNotEmpty() }
         // sessions 先入表、updateOnline/publishStatusChanged 随后，故在线态各自等一次
@@ -171,12 +171,12 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         val second = portOf(manager.preparePremainVmOption()!!)
         val pid = 515151L
         val s1 = Socket("127.0.0.1", first)
-        writeFrame(s1, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(s1, pid, first)
         awaitTrue("首条 premain 会话未建立") { manager.sessions.size == 1 }
 
         val s2 = Socket("127.0.0.1", second)
         s2.soTimeout = 3_000
-        writeFrame(s2, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(s2, pid, second)
         // 服务端应主动关闭重复连接（客户端读到 EOF）
         assertEquals("重复回连应被服务端关闭", -1, DataInputStream(s2.getInputStream()).read())
         assertEquals("同 pid 只允许一条会话", 1, manager.sessions.size)
@@ -195,7 +195,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         val port = portOf(manager.preparePremainVmOption()!!)
         val pid = 636_001L
         val first = Socket("127.0.0.1", port)
-        writeFrame(first, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(first, pid, port)
         awaitTrue("首条 premain 会话未建立") { manager.sessions.size == 1 }
         awaitTrue("首条会话未置在线态") { manager.online }
 
@@ -207,7 +207,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
 
         // 同一 pid 再次回连（agent 侧 SenderLoop 无限重连同一端口，断线退避 1s→5s）
         val second = Socket("127.0.0.1", port)
-        writeFrame(second, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(second, pid, port)
         awaitTrue("摘除后重连未重建会话（通道是否 accept 一次即关？）") { manager.sessions.size == 1 }
         awaitTrue("重连后在线态未恢复") { manager.online }
         assertEquals("重连应复用同一 pid", pid, manager.sessions[0].pid)
@@ -224,7 +224,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         val pid = 636_002L
         repeat(10) { i ->
             val socket = Socket("127.0.0.1", port)
-            writeFrame(socket, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+            writeHello(socket, pid, port)
             awaitTrue("第 ${i + 1} 轮回连未建立会话") { manager.sessions.size == 1 }
             manager.sessions[0].close()
             manager.sweepOffline()
@@ -254,7 +254,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
             val port = portOf(option!!)
             val channel = manager.premainChannels[0]
             val socket = Socket("127.0.0.1", port)
-            writeFrame(socket, AgentProtocol.CMD_HELLO, """{"pid":${636_100L + i}}""")
+            writeHello(socket, 636_100L + i, port)
             awaitTrue("第 ${i + 1} 次运行的 premain 会话未建立") { manager.sessions.size == 1 }
 
             manager.onRunEnded()
@@ -275,7 +275,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         val pid = 636_003L
         repeat(AgentManager.MAX_PREMAIN_RECONNECTS) { i ->
             Socket("127.0.0.1", port).use { socket ->
-                writeFrame(socket, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+                writeHello(socket, pid, port)
                 awaitTrue("第 ${i + 1} 轮回连未建立会话") { manager.sessions.size == 1 }
                 manager.sessions[0].close()
                 manager.sweepOffline()
@@ -313,7 +313,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
 
         val sweepsBefore = manager.fallbackSweepCount
         val first = Socket("127.0.0.1", port)
-        writeFrame(first, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(first, pid, port)
         // **必须等处理线程越过兜底清扫**（T-PS6-06③ 复核订正）：处理线程在 `sessions.add` 之后才调
         // `ensureMonitorStarted`，其末尾有一次**同步** `sweepOffline()`。若只等 `sessions.size == 1`
         // 就推进假时钟，这条刚建好的会话会被那次兜底清扫摘除 → 第二次连接的去重分支根本不发生 →
@@ -334,7 +334,7 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
 
         val second = Socket("127.0.0.1", port)
         second.soTimeout = 1_500
-        writeFrame(second, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(second, pid, port)
         val firstByte = try {
             DataInputStream(second.getInputStream()).read()
         } catch (e: java.net.SocketTimeoutException) {
@@ -374,32 +374,53 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         assertTrue("窗口外 attach 应恢复排队", manager.pendingPids.containsKey(777_002L))
     }
 
-    // ---------- HELLO 首帧读取与交接 ----------
+    // ---------- HELLO 首帧读取与交接（SEC-01：strict 形态 + token 校验） ----------
 
+    /**
+     * SEC-01：`readHello` 是 attach/premain 两条 accept 链共用的唯一校验入口——形态不符、非 HELLO、
+     * token 不匹配一律返回 null（拒连），不再有「pid 未知就继续」的宽容路径。
+     */
     fun test读HELLO取pid_非HELLO与畸形容错() {
+        val token = AgentProtocol.newSessionToken()
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             Socket("127.0.0.1", server.localPort).use { client ->
                 server.accept().use { accepted ->
                     writeFrame(client, AgentProtocol.CMD_HELLO, """{"pid": 9876}""")
-                    assertEquals(9876L, manager.readHelloPid(accepted))
+                    assertNull("带空格的旧形态（无 token）必须判握手失败", manager.readHello(accepted, token))
                 }
             }
             Socket("127.0.0.1", server.localPort).use { client ->
                 server.accept().use { accepted ->
                     writeFrame(client, AgentProtocol.CMD_HEARTBEAT, "{}")
-                    assertEquals("非 HELLO 帧按 pid 未知处理", 0L, manager.readHelloPid(accepted))
+                    assertNull("非 HELLO 帧按握手失败处理（不得按 pid 未知继续建会话）", manager.readHello(accepted, token))
+                }
+            }
+            Socket("127.0.0.1", server.localPort).use { client ->
+                server.accept().use { accepted ->
+                    writeFrame(
+                        client, AgentProtocol.CMD_HELLO,
+                        AgentProtocol.helloBody(9876L, AgentProtocol.newSessionToken()),
+                    )
+                    assertNull("token 不匹配必须判握手失败", manager.readHello(accepted, token))
+                }
+            }
+            Socket("127.0.0.1", server.localPort).use { client ->
+                server.accept().use { accepted ->
+                    writeFrame(client, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(9876L, token))
+                    assertEquals("正确 token 应通过并取到 pid", 9876L, manager.readHello(accepted, token)?.pid)
                 }
             }
         }
     }
 
     fun test读HELLO后剩余帧不被吞掉() {
+        val token = AgentProtocol.newSessionToken()
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             Socket("127.0.0.1", server.localPort).use { client ->
                 server.accept().use { accepted ->
-                    writeFrame(client, AgentProtocol.CMD_HELLO, """{"pid":1234}""")
+                    writeFrame(client, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(1234L, token))
                     writeFrame(client, AgentProtocol.CMD_EVENT, """{"sql":"select 1"}""")
-                    assertEquals(1234L, manager.readHelloPid(accepted))
+                    assertEquals(1234L, manager.readHello(accepted, token)?.pid)
                     // DataInputStream 无预读：随后交给 AgentSession 的读线程仍能取到 EVENT 帧
                     val input = DataInputStream(accepted.getInputStream())
                     val len = input.readInt()
@@ -412,6 +433,30 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         }
     }
 
+    /**
+     * SEC-01 反向锚点（真链路）：premain 回连写的是**错 token** 的 HELLO → 不得建会话（且通道不得被
+     * 误认领成「已回连」）。摘掉 `onPremainConnected` 里的 `readHello` 校验分支本用例必红。
+     */
+    fun testpremain回连_token不匹配_拒绝建会话() {
+        enableCapture()
+        val port = portOf(manager.preparePremainVmOption()!!)
+        val pid = 909_001L
+        val socket = Socket("127.0.0.1", port)
+        socket.soTimeout = 3_000
+        val wrong = if (tokenOfPort(port) == "0".repeat(AgentProtocol.SESSION_TOKEN_HEX_LEN)) {
+            "1".repeat(AgentProtocol.SESSION_TOKEN_HEX_LEN)
+        } else {
+            "0".repeat(AgentProtocol.SESSION_TOKEN_HEX_LEN)
+        }
+        writeFrame(socket, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(pid, wrong))
+        // 服务端应主动关闭该连接（客户端读到 EOF），且一条会话都不建
+        assertEquals("错 token 的连接应被服务端关闭", -1, DataInputStream(socket.getInputStream()).read())
+        assertTrue("错 token 不得建会话", manager.sessions.isEmpty())
+        assertFalse("错 token 不得写幂等表", manager.attachedPids.containsKey(pid))
+        assertFalse("错 token 的通道不得被认领", manager.premainChannels[0].claimed)
+        socket.close()
+    }
+
     // ---------- 辅助 ----------
 
     private fun enableCapture() {
@@ -421,6 +466,25 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
     private fun portOf(vmOption: String): Int =
         Regex("port=(\\d+)").find(vmOption)?.groupValues?.get(1)?.toInt()
             ?: error("VM 选项里没有 port：$vmOption")
+
+    /**
+     * SEC-01：从 `-javaagent` 选项取本次注入的握手 token。
+     *
+     * 刻意从**选项串**取而不是从通道对象取：这样「token 真的随 args 下发到了目标 JVM」也一并被验到
+     * （agent 侧就是照 args 原样回带）。
+     */
+    private fun tokenOf(vmOption: String): String =
+        Regex("token=([0-9a-f]+)").find(vmOption)?.groupValues?.get(1)
+            ?: error("VM 选项里没有 token：$vmOption")
+
+    /** SEC-01：按通道端口取该通道的 token（同一次运行内多次回连/重连复用同一枚）。 */
+    private fun tokenOfPort(port: Int): String =
+        manager.premainChannels.first { it.port == port }.token
+
+    /** SEC-01：真形态 HELLO（`{"pid":<n>,"token":"<hex>"}`）——token 必须与该通道下发的一致。 */
+    private fun writeHello(socket: Socket, pid: Long, port: Int) {
+        writeFrame(socket, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(pid, tokenOfPort(port)))
+    }
 
     private fun writeFrame(socket: Socket, cmd: Int, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)

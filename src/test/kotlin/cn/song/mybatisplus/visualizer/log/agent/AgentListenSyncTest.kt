@@ -65,7 +65,12 @@ class AgentListenSyncTest : BasePlatformTestCase() {
         val accepted = server.accept()
         try {
             // AgentSession internal 同包可构造；init 读线程阻塞在 accepted 输入流（无妨）
-            val session = AgentSession(project, pid = 4242L, socket = accepted, onStateChange = {})
+            val session = AgentSession(
+                project, pid = 4242L, socket = accepted, onStateChange = {},
+                // SEC-01：直连会话缝——本用例只测 CONFIG 出站编码，声明「握手已通过」
+                expectedToken = AgentProtocol.newSessionToken(),
+                initialHelloVerified = true,
+            )
             val input = DataInputStream(client.getInputStream())
 
             session.sendConfig(disabled = true, desensitize = false)

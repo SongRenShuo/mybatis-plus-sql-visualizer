@@ -129,6 +129,11 @@ final class SenderLoop implements Runnable {
     private static final int MAX_FAST_DROPS = 10;
 
     private final int serverPort;
+    /**
+     * SEC-01：每会话握手 token（来自 args 的 {@code token} 键，经 {@code EventBus.start} 传入）——
+     * 在 HELLO 帧里原样回带给 IDE 侧做会话认证。空串 = 未下发（手工兜底调试场景），IDE 侧判握手失败。
+     */
+    private final String token;
     private final long backoffInitialMs;
     private final long backoffMaxMs;
     private final long backoffResetAfterMs;
@@ -140,7 +145,14 @@ final class SenderLoop implements Runnable {
     private final BackoffSleeper backoffSleeper;
 
     SenderLoop(int serverPort) {
-        this(serverPort, BACKOFF_INITIAL_MS, BACKOFF_MAX_MS, BACKOFF_RESET_AFTER_MS, MAX_FAST_DROPS);
+        this(serverPort, "", BACKOFF_INITIAL_MS, BACKOFF_MAX_MS, BACKOFF_RESET_AFTER_MS, MAX_FAST_DROPS,
+                DEFAULT_DIAL, Thread::sleep);
+    }
+
+    /** 生产路径（SEC-01）：单参端口 + 每会话握手 token（由 {@code EventBus.start} 传入）。 */
+    SenderLoop(int serverPort, String token) {
+        this(serverPort, token, BACKOFF_INITIAL_MS, BACKOFF_MAX_MS, BACKOFF_RESET_AFTER_MS, MAX_FAST_DROPS,
+                DEFAULT_DIAL, Thread::sleep);
     }
 
     /**
@@ -148,7 +160,8 @@ final class SenderLoop implements Runnable {
      * 退避节奏是秒级，靠系统属性压时间会给生产侧多出一个可配置面，故改为构造器注入。
      */
     SenderLoop(int serverPort, long backoffInitialMs, long backoffMaxMs, long backoffResetAfterMs, int maxFastDrops) {
-        this(serverPort, backoffInitialMs, backoffMaxMs, backoffResetAfterMs, maxFastDrops, DEFAULT_DIAL);
+        this(serverPort, "", backoffInitialMs, backoffMaxMs, backoffResetAfterMs, maxFastDrops, DEFAULT_DIAL,
+                Thread::sleep);
     }
 
     /**
@@ -157,7 +170,7 @@ final class SenderLoop implements Runnable {
      */
     SenderLoop(int serverPort, long backoffInitialMs, long backoffMaxMs, long backoffResetAfterMs, int maxFastDrops,
             SocketDialer dialer) {
-        this(serverPort, backoffInitialMs, backoffMaxMs, backoffResetAfterMs, maxFastDrops, dialer, Thread::sleep);
+        this(serverPort, "", backoffInitialMs, backoffMaxMs, backoffResetAfterMs, maxFastDrops, dialer, Thread::sleep);
     }
 
     /**
@@ -172,7 +185,16 @@ final class SenderLoop implements Runnable {
      */
     SenderLoop(int serverPort, long backoffInitialMs, long backoffMaxMs, long backoffResetAfterMs, int maxFastDrops,
             SocketDialer dialer, BackoffSleeper backoffSleeper) {
+        this(serverPort, "", backoffInitialMs, backoffMaxMs, backoffResetAfterMs, maxFastDrops, dialer, backoffSleeper);
+    }
+
+    /**
+     * 全参构造器（SEC-01 起含 token）：其余构造器一律委托到这里（缺省 token = 空串，仅测试/兜底）。
+     */
+    SenderLoop(int serverPort, String token, long backoffInitialMs, long backoffMaxMs, long backoffResetAfterMs,
+            int maxFastDrops, SocketDialer dialer, BackoffSleeper backoffSleeper) {
         this.serverPort = serverPort;
+        this.token = token == null ? "" : token;
         this.backoffInitialMs = backoffInitialMs;
         this.backoffMaxMs = backoffMaxMs;
         this.backoffResetAfterMs = backoffResetAfterMs;
@@ -275,7 +297,7 @@ final class SenderLoop implements Runnable {
 
                 final DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                 final DataInputStream in = new DataInputStream(socket.getInputStream());
-                writeFrame(out, EventBus.CMD_HELLO, "{\"pid\":" + pid() + "}");
+                writeFrame(out, EventBus.CMD_HELLO, helloBody(token));
                 // 连接建立即补发一条心跳：即便首轮迭代被 CONFIG 读超时拖住，IDE 侧 lastSeen 也从头新鲜
                 writeFrame(out, EventBus.CMD_HEARTBEAT, heartbeatBody());
                 long lastOutboundMs = System.currentTimeMillis();
@@ -803,6 +825,18 @@ final class SenderLoop implements Runnable {
         out.writeByte(cmd);
         out.write(body);
         out.flush();
+    }
+
+    /**
+     * SEC-01：HELLO body —— {@code {"pid":<n>,"token":"<hex>"}}（键序固定、无空格）。
+     *
+     * <p>与 IDE 侧 {@code AgentProtocol.helloBody} **逐字节同形**：IDE 侧按严格正则解析
+     * （{@code \{"pid":(\d+),"token":"[0-9a-f]{32}"\}}），任何偏差都判握手失败并拒连。token 来自
+     * args（{@code AgentArgs.getToken}），每会话/每通道一枚；ws 传输（{@link WsSenderLoop}）复用本方法，
+     * 两条传输的 HELLO 因此不可能各自漂移。
+     */
+    static String helloBody(String token) {
+        return "{\"pid\":" + pid() + ",\"token\":\"" + (token == null ? "" : token) + "\"}";
     }
 
     private static long pid() {

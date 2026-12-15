@@ -223,8 +223,16 @@ class O147RealAgentAcceptanceTest {
             val jar = File(root, "sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar")
             check(java.isFile && jar.isFile)
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 30000 }
-            val command = listOf(java.absolutePath, "-javaagent:${jar.absolutePath}=port=${server.localPort};logLevel=info",
-                "-cp", listOf(classes, h2, mybatis).joinToString(File.pathSeparator), "acceptance.o147.O147JdbcApp")
+            // SEC-01：真 `-javaagent` 参数必须带每会话握手 token（args 走生产同一个 [AgentProtocol.agentArgs]，
+            // 不手拼 k=v 串）——否则本夹具模拟的是生产永不出现的 args 形态（agent 侧照样连得上，
+            // 但插件侧 `AgentManager.readHello` 会把这种 HELLO 判握手失败）。
+            val token = AgentProtocol.newSessionToken()
+            val command = listOf(
+                java.absolutePath,
+                "-javaagent:${jar.absolutePath}=" +
+                    AgentProtocol.agentArgs(server.localPort, logLevel = "info", token = token),
+                "-cp", listOf(classes, h2, mybatis).joinToString(File.pathSeparator), "acceptance.o147.O147JdbcApp",
+            )
             File(evidence, "$label-command.txt").writeText(command.joinToString("\n") + "\nagent.sha256=${sha(jar)}\nh2.sha256=${sha(h2)}\nmybatis.sha256=${sha(mybatis)}\n")
             val child = ProcessBuilder(command).redirectError(File(evidence, "$label-stderr.log")).start()
             val lines = Collections.synchronizedList(mutableListOf<String>())
@@ -251,7 +259,15 @@ class O147RealAgentAcceptanceTest {
                         frames.add("$cmd\t$body")
                         return cmd to body
                     }
-                    check(frame().first == AgentProtocol.CMD_HELLO)
+                    // SEC-01：真 agent（真 jar）回带的 HELLO 必须逐字通过严格形态解析，且 token 与
+                    // `-javaagent` 里下发的那枚一致——这条同时钉住「两侧 HELLO 同形」与「token 真的
+                    // 从 args 走到了 HELLO」（跨侧常量的纯逻辑守卫在 AgentProtocolSyncTest）。
+                    val helloFrame = frame()
+                    check(helloFrame.first == AgentProtocol.CMD_HELLO)
+                    val hello = requireNotNull(AgentProtocol.parseHello(helloFrame.second)) {
+                        "HELLO 不是 SEC-01 严格形态：${helloFrame.second}"
+                    }
+                    check(hello.token == token) { "HELLO 回带的 token 与 -javaagent 下发的不一致" }
                     val config = AgentProtocol.configBody(false, false).toByteArray(Charsets.UTF_8)
                     output.writeInt(config.size); output.writeByte(AgentProtocol.CMD_CONFIG); output.write(config); output.flush()
                     var ack: Pair<Int, String>

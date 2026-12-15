@@ -83,7 +83,12 @@ class AgentAttachChainTest : BasePlatformTestCase() {
         val accepted = server.accept()
         try {
             // AgentSession internal 同包可构造（同 AgentListenSyncTest 惯例）
-            val session = AgentSession(project, pid = 5555L, socket = accepted, onStateChange = {})
+            val session = AgentSession(
+                project, pid = 5555L, socket = accepted, onStateChange = {},
+                // SEC-01：直连会话缝——本用例只测摘除/清表，声明「握手已通过」（生产由 accept 链校验 HELLO）
+                expectedToken = AgentProtocol.newSessionToken(),
+                initialHelloVerified = true,
+            )
             manager.sessions.add(session)
             manager.attachedPids[5555L] = 123L
             session.close() // 置 alive=false（死会话）
