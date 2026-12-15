@@ -361,6 +361,11 @@ public final class BatchOperationConverter {
         if (isJoinFamilyRejected(methodName)) return null;
         Operation operation = BATCH_OPERATIONS.get(methodName);
         if (operation == null) return null;
+        // D264 修0：实参静态可见是 Wrapper，但调用方（SqlPreviewService）没能定位出条件链——
+        // 此时批量模板只会产出 `SELECT 全列 FROM 表`（无 WHERE）的静默错误 SQL。
+        // 宁可无预览，不可输出错误 SQL（口径同 isJoinFamilyRejected）。判据见
+        // isWrapperArgumentUnsupportedBatch（类型级，无索引查询）。
+        if (isWrapperArgumentUnsupportedBatch(call)) return null;
         ResolvedTarget target = resolveEntityTable(call);
         if (target == null) return null;
         TableInfo table = target.table;
@@ -447,6 +452,60 @@ public final class BatchOperationConverter {
      */
     private static boolean isJoinFamilyRejected(String methodName) {
         return JOIN_CONSUMER_METHOD_NAMES.contains(methodName);
+    }
+
+    // ------------------------------------------------------------------
+    // D264 修0：实参是 Wrapper 时的批量兜底拒绝
+    // ------------------------------------------------------------------
+
+    /**
+     * D264 修0：调用实参里是否有<b>静态可见为 Wrapper 类型</b>的表达式。
+     *
+     * <p>用途：批量模板（{@code SELECT 全列 FROM 表} / {@code WHERE id IN (...)}）<b>完全不含</b>
+     * wrapper 携带的条件。一旦实参是 Wrapper 而调用方没能走通 Wrapper 链路径，批量模板就会产出
+     * {@code SELECT id, status, device_name FROM device_info_entity}（无 WHERE）这种<b>静默错误 SQL</b>——
+     * 用户会以为这条查询本来就没有过滤条件（D264 R10 实测产物）。口径与本文件的
+     * {@link #isJoinFamilyRejected} 一致：宁可无预览，不可输出错误 SQL。</p>
+     *
+     * <p>判据是<b>类型级</b>的（{@code WrapperLocator.detectWrapperTypeDeep}：先查浅层类名白名单，
+     * 再按父链识别自研子类，都带名字前门），<b>不做 {@code ReferencesSearch}</b>、不解析方法名——
+     * 本方法在预览路径上，每次只对一个调用的实参列表做类型文本判定（微秒级）。</p>
+     *
+     * <p>覆盖的形态（含非首参）：BaseMapper 3.5.17 的 {@code selectList(IPage, Wrapper)} 分页重载
+     * wrapper 在第二参，只看首参会漏。</p>
+     *
+     * <p>不覆盖：类型无法识别的自研 Wrapper（{@code CustomWrapper<T>} 之类，父链接不到 MP/MPJ）——
+     * 静态上看不出它是 Wrapper，按「实参静态可见是 Wrapper」的判据不拦（同名 join 族已有
+     * {@link #isJoinFamilyRejected} 一律拒绝）。</p>
+     */
+    static boolean hasWrapperTypedArgument(PsiMethodCallExpression call) {
+        for (PsiExpression expr : call.getArgumentList().getExpressions()) {
+            if (WrapperLocator.detectWrapperTypeDeep(expr.getType()) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * D264 修0：本次调用是否属于「批量模板不该接管」的 Wrapper 实参形态（{@code true} = 拒绝产出批量 SQL）。
+     *
+     * <p>单一判据供两处共用：本文件 {@link #convert}（拒绝产出）与
+     * {@code cn.song.mybatisplus.visualizer.ui.SqlPreviewService.preview}（把拒绝转成明确提示，
+     * 而不是静默 return null）。两处必须同源，否则会出现「这里拒了、那里还在出模板 SQL」。</p>
+     *
+     * <p>三道门，全部是 O(1) 文本/类型判定：</p>
+     * <ol>
+     *  <li>方法名在 {@code BATCH_OPERATIONS}（不在注册表时本链路本来就不接管，无需拒绝）；</li>
+     *  <li>不是 join 消费族（其已由 {@link #isJoinFamilyRejected} 一律拒绝，语义另算）；</li>
+     *  <li>实参里有静态可见的 Wrapper 类型（{@link #hasWrapperTypedArgument}）。</li>
+     * </ol>
+     */
+    static boolean isWrapperArgumentUnsupportedBatch(PsiMethodCallExpression call) {
+        String methodName = call.getMethodExpression().getReferenceName();
+        if (methodName == null || !BATCH_OPERATIONS.containsKey(methodName)) return false;
+        if (isJoinFamilyRejected(methodName)) return false;
+        return hasWrapperTypedArgument(call);
     }
 
     // ------------------------------------------------------------------
