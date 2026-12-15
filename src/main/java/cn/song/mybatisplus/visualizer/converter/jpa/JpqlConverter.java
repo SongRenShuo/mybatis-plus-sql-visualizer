@@ -64,16 +64,27 @@ public final class JpqlConverter {
      * @param sql        转换后的 SQL 字符串（命名参数已替换为 ?，可直接用于面板参数回填）
      * @param statement  语句模型（SelectStatement / UpdateStatement / DeleteStatement，用于 previewModel）
      * @param inClauseParams 使用 IN 子句的参数名集合（面板回填时逗号分割多值）
+     * @param degradations UI-1203-04：属性映射阶段的面板可见降级（未映射路径 / 列名存疑）。
+     *        与 HqlConverter.Result.degradations 同口径——两条链共用同一份属性映射实现，
+     *        降级也只走面板（PreviewResult.warning / degradations），**绝不写进 SQL**。
+     *        空表 = 无降级（既有调用方零行为变化）。
      */
     public static final class Result {
     private final @NotNull String sql;
     private final @NotNull SqlStatement statement;
     private final @NotNull Set<String> inClauseParams;
+    private final @NotNull List<String> degradations;
 
     public Result(@NotNull String sql, @NotNull SqlStatement statement, @NotNull Set<String> inClauseParams) {
+        this(sql, statement, inClauseParams, List.of());
+    }
+
+    public Result(@NotNull String sql, @NotNull SqlStatement statement, @NotNull Set<String> inClauseParams,
+                  @NotNull List<String> degradations) {
         this.sql = sql;
         this.statement = statement;
         this.inClauseParams = inClauseParams;
+        this.degradations = degradations;
     }
 
     public @NotNull String getSql() { return sql; }
@@ -82,23 +93,25 @@ public final class JpqlConverter {
     public @NotNull SqlStatement statement() { return statement; }
     public @NotNull Set<String> getInClauseParams() { return inClauseParams; }
     public @NotNull Set<String> inClauseParams() { return inClauseParams; }
+    public @NotNull List<String> getDegradations() { return degradations; }
+    public @NotNull List<String> degradations() { return degradations; }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof Result)) return false;
         Result that = (Result) o;
-        return java.util.Objects.equals(this.sql, that.sql) && java.util.Objects.equals(this.statement, that.statement) && java.util.Objects.equals(this.inClauseParams, that.inClauseParams);
+        return java.util.Objects.equals(this.sql, that.sql) && java.util.Objects.equals(this.statement, that.statement) && java.util.Objects.equals(this.inClauseParams, that.inClauseParams) && java.util.Objects.equals(this.degradations, that.degradations);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(sql, statement, inClauseParams);
+        return java.util.Objects.hash(sql, statement, inClauseParams, degradations);
     }
 
     @Override
     public String toString() {
-        return "Result[" + "sql=" + sql + ", " + "statement=" + statement + ", " + "inClauseParams=" + inClauseParams + "]";
+        return "Result[" + "sql=" + sql + ", " + "statement=" + statement + ", " + "inClauseParams=" + inClauseParams + ", " + "degradations=" + degradations + "]";
     }
 }
 
@@ -195,7 +208,14 @@ public final class JpqlConverter {
         sql = JpaFromEntityMapper.mapSubqueryEntities(sql, table, name -> scope.getEntityTableNames().get(name));
 
         // 7. 属性名 → 列名映射（按别名作用域分派，副表别名同样映射）
-        if (!table.getEntityClassName().isBlank()) sql = mapPropertyToColumn(sql, table, scope);
+        // UI-1203-04：降级只进 Result.degradations（面板 warning），SQL 逐字由映射规则决定
+        List<String> degradations = List.of();
+        if (!table.getEntityClassName().isBlank()) {
+            JpaAliasTableResolver.JpaAliasPropertyMapper.PropertyMapping mapping =
+                    mapPropertyToColumn(sql, table, scope);
+            sql = mapping.sql();
+            degradations = mapping.degradations();
+        }
 
         // 7.5 SELECT 子句展开（T-BareFromSelect）：与 HqlConverter 共用展开器，
         // 补齐隐式查询（`from Entity` 无 SELECT）的列清单与 `SELECT u` 裸别名展开，
@@ -209,7 +229,7 @@ public final class JpqlConverter {
             JpaUpdateParser.ParsedDelete parsedDelete = JpaUpdateParser.parseDelete(sql);
             return new Result(sql,
                     new DeleteStatement(table, parsedDelete != null ? parsedDelete.getConditions() : List.of()),
-                    inClauseParams);
+                    inClauseParams, degradations);
         }
 
         // 8.5 检测 UPDATE JPQL → UpdateStatement（J2）
@@ -220,7 +240,7 @@ public final class JpqlConverter {
                         sql,
                         new UpdateStatement(table, parsed.getSets(), parsed.getConditions(),
                                 null, parsed.getTableAlias(), List.of()),
-                        inClauseParams);
+                        inClauseParams, degradations);
             }
             // 头部结构异常（非法 JPQL）→ 维持历史 SelectStatement 透传，不抛异常
         }
@@ -244,7 +264,7 @@ public final class JpqlConverter {
                 comment,
                 List.of(),
                 null,
-                null), inClauseParams);
+                null), inClauseParams, degradations);
     }
 
     /**
@@ -366,17 +386,22 @@ public final class JpqlConverter {
      * 新实现单遍扫描、按属性名查列、不做链式替换，该守卫已无存在理由，不要恢复。
      */
     public static String mapPropertyToColumn(@NotNull String jpql, @NotNull TableInfo table) {
-        return mapPropertyToColumn(jpql, table, JpaAliasTableResolver.JpaAliasScope.EMPTY);
+        return mapPropertyToColumn(jpql, table, JpaAliasTableResolver.JpaAliasScope.EMPTY).sql();
     }
 
     /**
      * 作用域重载（O-57）：替换核心见 {@link JpaAliasTableResolver.JpaAliasPropertyMapper}
      * （与 HqlConverter 共用同一份实现），副表别名的属性按该实体列清单映射。
+     *
+     * <p>UI-1203-04：同时带回面板可见降级（未映射路径 / 列名存疑），SQL 本身不被注解污染。</p>
      */
-    public static String mapPropertyToColumn(@NotNull String jpql, @NotNull TableInfo table,
-                                             @NotNull JpaAliasTableResolver.JpaAliasScope scope) {
-        String mapped = JpaAliasTableResolver.JpaAliasPropertyMapper.mapProperties(jpql, table, scope);
-        return expandSelectAliases(mapped, table);
+    public static JpaAliasTableResolver.JpaAliasPropertyMapper.PropertyMapping mapPropertyToColumn(
+            @NotNull String jpql, @NotNull TableInfo table,
+            @NotNull JpaAliasTableResolver.JpaAliasScope scope) {
+        JpaAliasTableResolver.JpaAliasPropertyMapper.PropertyMapping mapped =
+                JpaAliasTableResolver.JpaAliasPropertyMapper.mapPropertiesWithDegradations(jpql, table, scope);
+        return new JpaAliasTableResolver.JpaAliasPropertyMapper.PropertyMapping(
+                expandSelectAliases(mapped.sql(), table), mapped.degradations());
     }
 
     /**
