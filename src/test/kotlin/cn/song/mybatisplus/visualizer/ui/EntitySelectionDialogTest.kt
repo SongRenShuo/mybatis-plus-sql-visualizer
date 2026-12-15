@@ -11,6 +11,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 实体类选择弹窗测试（手动选择实体类：自动推断兜底 + 多表一次多选）。
@@ -257,5 +259,86 @@ class EntitySelectionDialogTest : BasePlatformTestCase() {
         } finally {
             EntityClassFinder.sweepEnabledForTest = null
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T4 / FR-0061：异步回填与显示刷新前复核 PsiClass.isValid
+    //
+    // light 测试里真实 PsiClass 很难稳定失效，这里用接口代理造「isValid=false」的替身，
+    // 并给 name/qualifiedName 读取记账——读没读得到，由断言直接钉住（而非靠不崩来间接推断）。
+    // ------------------------------------------------------------------
+
+    private class InvalidClassStub {
+        val nameReads = AtomicInteger()
+        val qualifiedNameReads = AtomicInteger()
+
+        fun psiClass(): PsiClass = Proxy.newProxyInstance(
+            PsiClass::class.java.classLoader,
+            arrayOf(PsiClass::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "isValid" -> false
+                "getName" -> { nameReads.incrementAndGet(); "DeadEntity" }
+                "getQualifiedName" -> { qualifiedNameReads.incrementAndGet(); "com.dead.DeadEntity" }
+                "toString" -> "DeadEntity(invalid)"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.get(0)
+                else -> null
+            }
+        } as PsiClass
+    }
+
+    fun testResolveQualifiedNameSkipsInvalidPsiClass() {
+        val dialog = EntitySelectionDialog(project, emptyList()) {}
+        val stub = InvalidClassStub()
+
+        val info = dialog.resolveQualifiedNameForTest(stub.psiClass())
+
+        assertNull("失效 PsiClass 不得产出显示信息", info)
+        assertEquals("失效时必须先短路，不得读 name", 0, stub.nameReads.get())
+        assertEquals("失效时必须先短路，不得读 qualifiedName", 0, stub.qualifiedNameReads.get())
+    }
+
+    fun testResolveQualifiedNameStillReadsValidPsiClass() {
+        val dialog = EntitySelectionDialog(project, emptyList()) {}
+        val valid = entityClass("LiveEntity")
+
+        val info = dialog.resolveQualifiedNameForTest(valid)
+
+        assertNotNull("有效 PsiClass 的正常读数不得被改动", info)
+        assertEquals("LiveEntity", info!!.first)
+        assertEquals(valid.qualifiedName, info.second)
+    }
+
+    fun testInvalidPsiClassDoesNotCrashRowRefresh() {
+        val dialog = EntitySelectionDialog(
+            project,
+            listOf(EntitySelectionDialog.TableRow(EntitySelectionDialog.MAIN_KEY, "主表 t_dead", emptyList())),
+        ) {}
+
+        // 与 Goto Class 回调同一路径：selectForTest → applySelection → refreshRow → 名字解析
+        dialog.selectForTest(EntitySelectionDialog.MAIN_KEY, InvalidClassStub().psiClass())
+
+        assertEquals("失效实体不崩，显示层回落到占位符", "?", dialog.selectionLabelForTest(EntitySelectionDialog.MAIN_KEY))
+        assertNull("失效实体不应产出 tooltip", dialog.selectionLabelToolTipForTest(EntitySelectionDialog.MAIN_KEY))
+    }
+
+    fun testDropInvalidCandidatesKeepsOnlyValidOnes() {
+        val dialog = EntitySelectionDialog(project, emptyList()) {}
+        val valid = entityClass("LiveEntity")
+        val dead = InvalidClassStub().psiClass()
+        val rows = listOf(
+            EntitySelectionDialog.TableRow(EntitySelectionDialog.MAIN_KEY, "主表 t_live", listOf(valid, dead)),
+            EntitySelectionDialog.TableRow("t_dead", "联表 t_dead", listOf(dead)),
+            EntitySelectionDialog.TableRow("t_empty", "联表 t_empty", emptyList()),
+        )
+
+        val kept = dialog.dropInvalidCandidates(rows)
+
+        assertEquals("行数与原顺序保持不变", listOf("", "t_dead", "t_empty"), kept.map { it.key })
+        assertEquals("有效候选保留且顺序不变", listOf(valid), kept[0].candidates)
+        assertTrue("全失效候选行应剔除干净", kept[1].candidates.isEmpty())
+        assertTrue("原本空候选行仍为空", kept[2].candidates.isEmpty())
+        assertEquals("原 rows 不被就地改动", 2, rows[0].candidates.size)
     }
 }
