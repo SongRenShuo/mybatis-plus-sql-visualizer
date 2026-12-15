@@ -138,7 +138,10 @@ public class DerivedQueryConverterTest {
                 new PredicatePart(Connector.AND, List.of(simpleProp("updateInfoCreatedTimeX"))));
         SelectStatement statement = (SelectStatement) DerivedQueryConverter.convert(partTree, EMBEDDED_TABLE);
         String sql = SqlGenerator.INSTANCE.generate(statement);
-        assertTrue("未命中拼接应保持 snake 兜底: " + sql, sql.contains("update_info_created_time_x"));
+        // T-GetterNamer 第二轮：JPA 域兜底改用 Hibernate 物理命名策略
+        // （`CamelCaseToUnderscoresNamingStrategy` 的循环到 len-2 为止，末尾单大写字母 `X` 不插下划线），
+        // 故期望 `update_info_created_timex` 而不是 MP 口径的 `update_info_created_time_x`
+        assertTrue("未命中拼接应保持 Hibernate 兜底: " + sql, sql.contains("update_info_created_timex"));
     }
 
     // ------------------------------------------------------------------

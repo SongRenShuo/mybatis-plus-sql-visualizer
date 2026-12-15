@@ -728,6 +728,20 @@ public class PartTreeParserTest {
         assertEquals("addressCity", cond.getPropertyPath());
     }
 
+        @Test
+    public void 连续大写缩写属性_保留原样() {
+        // Spring Data PartTree → Part.java 用 Introspector.decapitalize：
+        // 实跑 findByURLPath 命中字段 URLPath，不是 uRLPath
+        assertEquals("URLPath", PartTreeParser.parse("findByURLPath").getPredicates().get(0).getConditions().get(0).getPropertyPath());
+        assertEquals("URL", PartTreeParser.parse("findByURL").getPredicates().get(0).getConditions().get(0).getPropertyPath());
+        // OrderBy 同口径
+        assertEquals(
+                "URLPath",
+                PartTreeParser.parse("findByNameOrderByURLPathDesc").getOrderBy().get(0).getPropertyPath());
+        // 反向对照：常规驼峰不受影响
+        assertEquals("addressCity", PartTreeParser.parse("findByAddressCity").getPredicates().get(0).getConditions().get(0).getPropertyPath());
+    }
+
     @Test
     public void 嵌套属性_AddressCityAndAddressStreet() throws Exception {
         PartTree tree = tree("findByAddressCityAndAddressStreet");

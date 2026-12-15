@@ -17,6 +17,7 @@ import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -112,14 +113,14 @@ public class MpjFillConverterTest {
 
         FillClause fill = fills.get(0);
         assertEquals("station", fill.getChildTable().getTableName());
-        assertEquals("s", fill.getChildAlias());
+        assertEquals("t", fill.getChildAlias());  // D311：fill 渲染别名恒为裸 t（与 join 别名 "s" 无关）
         assertEquals("id", fill.getTagField());
         assertNull(fill.getLimit());
         assertNull(fill.getCondition());
         assertNull(fill.getData());
 
         String fillSql = SqlGenerator.INSTANCE.generateFill(fill, MySqlDialect.INSTANCE);
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?)", fillSql);
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql);
     }
 
     // ------------------------------------------------------------------
@@ -149,7 +150,7 @@ public class MpjFillConverterTest {
         assertNull(fill.getData());
 
         String fillSql = SqlGenerator.INSTANCE.generateFill(fill, MySqlDialect.INSTANCE);
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 10", fillSql);
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 10", fillSql);
     }
 
     // ------------------------------------------------------------------
@@ -246,7 +247,7 @@ public class MpjFillConverterTest {
         assertNotNull(fill.getData());
 
         String fillSql = SqlGenerator.INSTANCE.generateFill(fill, MySqlDialect.INSTANCE);
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?) LIMIT 5", fillSql);
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?) LIMIT 5", fillSql);
     }
 
     // ------------------------------------------------------------------
@@ -308,7 +309,7 @@ public class MpjFillConverterTest {
         assertTrue("主 SQL 应包含主表列", mainSql.contains("FROM device"));
 
         String fillSql = SqlGenerator.INSTANCE.generateFill(fills.get(0), MySqlDialect.INSTANCE);
-        assertEquals("SELECT s.id, s.station_name FROM station s WHERE s.id IN (?)", fillSql);
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql);
     }
 
     // ------------------------------------------------------------------
@@ -384,5 +385,32 @@ public class MpjFillConverterTest {
         // 第一次 fill 被跳过（condition=false），第二次保留
         assertEquals(1, fills.size());
         assertEquals("id", fills.get(0).getTagField());
+    }
+
+    // ------------------------------------------------------------------
+    // D311：fill 渲染别名恒为裸 t（与 join 别名无关）
+    // ------------------------------------------------------------------
+
+    @Test
+    public void d311_fill渲染使用裸t而非join别名或类名() {
+        // 主查询用显式别名 "s" 的 join，fill 的渲染别名仍必须是裸 t：
+        // 探针实测 MPJ 的 fill 内部新建独立 wrapper（FillUtils.doFill），别名取
+        // ConfigProperties.tableAlias（"t"），不带 join 序号、也不是类名首字母小写。
+        WrapperChain chain = new WrapperChain(
+                WrapperType.MPJ_LAMBDA, "DeviceEntity",
+                List.of(
+                        leftJoinWithAliasS(),
+                        new WrapperCall("fill", List.of(
+                                new WrapperArg.ColumnArg(new ColumnRef("t", "station_id")),
+                                new WrapperArg.ColumnArg(new ColumnRef("s", "id"))))),
+                null, false, false, false, false, null);
+        SelectStatement statement = (SelectStatement) MpjLambdaConverter.convert(chain, table);
+        FillClause fill = statement.getFillClauses().get(0);
+        String fillSql = SqlGenerator.generateFill(fill);
+        // 钉住渲染形态本身（表名 + 裸 t），不只看 childAlias 字段
+        assertTrue("fill 渲染应为 FROM station t：" + fillSql, fillSql.contains(" FROM station t "));
+        assertEquals("SELECT t.id, t.station_name FROM station t WHERE t.id IN (?)", fillSql);
+        assertFalse("fill 不得复用 join 的显式别名：" + fillSql, fillSql.contains(" s."));
+        assertFalse("fill 不得回落类名首字母小写：" + fillSql, fillSql.contains("stationEntity"));
     }
 }
