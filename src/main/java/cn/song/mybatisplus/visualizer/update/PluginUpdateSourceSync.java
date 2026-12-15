@@ -87,8 +87,8 @@ public final class PluginUpdateSourceSync {
     public static final String REPO_HOST_PROPERTY = "mpvs.update.repo.host";
 
     /** {@link #apply} 的结果：调用方按态分流（成功 → 无黄字；不可用/不支持/探测失败 → T6 兜底已尝试过）。 */
-    public sealed interface Outcome permits Outcome.Applied, Outcome.AlreadySet, Outcome.Unavailable,
-        Outcome.Unsupported, Outcome.ProbeFailed, Outcome.Failed {
+    public sealed interface Outcome permits Applied, AlreadySet, Unavailable,
+        Unsupported, ProbeFailed, Failed {
     }
 
     /** 本次写入了来源记账，{@code host()} 为写入值。 */
@@ -133,23 +133,23 @@ public final class PluginUpdateSourceSync {
     /**
      * 反射面探测结果（T-SourceProbe262 T1 / T2）：把「卡在哪一步」带出来。
      */
-    sealed interface Probe permits Probe.Available, Probe.Unavailable, Probe.Unsupported, Probe.Failed {
-    }
+    sealed interface Probe {
 
-    /** 绑定成功。 */
-    record Available(SourceApi api) implements Probe {
-    }
+        /** 绑定成功。 */
+        record Available(SourceApi api) implements Probe {
+        }
 
-    /** 服务类缺失（{@code reason} 说明缺哪个类/为什么加载不到）。 */
-    record Unavailable(String reason) implements Probe {
-    }
+        /** 服务类缺失（{@code reason} 说明缺哪个类/为什么加载不到）。 */
+        record Unavailable(String reason) implements Probe {
+        }
 
-    /** 平台自报能力关闭（{@code reason} 带方法名与返回值）。 */
-    record Unsupported(String reason) implements Probe {
-    }
+        /** 平台自报能力关闭（{@code reason} 带方法名与返回值）。 */
+        record Unsupported(String reason) implements Probe {
+        }
 
-    /** 绑定失败（{@code reason} 说明卡在哪一步）。 */
-    record Failed(String reason) implements Probe {
+        /** 绑定失败（{@code reason} 说明卡在哪一步）。 */
+        record Failed(String reason) implements Probe {
+        }
     }
 
     /**

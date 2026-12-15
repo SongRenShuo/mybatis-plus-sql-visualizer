@@ -26,7 +26,7 @@ public final class UpdateApi {
     private static final int READ_TIMEOUT_MS = 30_000;
 
     /** 清单获取结果（R62 三态判别的数据源；PluginUpdateRunner.check 按分支映射 FailureKind）。 */
-    public sealed interface FetchOutcome permits FetchOutcome.Success, FetchOutcome.HttpError, FetchOutcome.NetworkError {
+    public sealed interface FetchOutcome {
         /** 成功取到清单文本。 */
         record Success(String text) implements FetchOutcome {
         }

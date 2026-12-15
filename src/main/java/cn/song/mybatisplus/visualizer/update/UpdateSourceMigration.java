@@ -90,7 +90,7 @@ public final class UpdateSourceMigration {
     }
 
     /** {@link #migrate} 的结果（只用于日志与单测断言，调用方无需分支处理）。 */
-    public sealed interface Result permits Result.NoAction, Result.Migrated, Result.Skipped {
+    public sealed interface Result permits NoAction, Migrated, Skipped {
     }
 
     /** 无需动作（已一致 / 不归我们管 / 策略是 custom）。 */

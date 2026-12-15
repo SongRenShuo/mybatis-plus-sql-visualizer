@@ -33,14 +33,16 @@ import java.util.zip.ZipFile;
  * @param jar     携带描述符的那个 jar（{@code lib/} 下的 {@code *.jar}）；描述符来自目录根 {@code META-INF/plugin.xml} 时为 null。
  * @param version 描述符里的 {@code <version>}；缺失时为空串（id 已逐字匹配，仍算本插件副本）。
  */
-public record PluginCopy(@NotNull Path dir, @Nullable Path jar, @NotNull String version) {
+record PluginCopy(@NotNull Path dir, @Nullable Path jar, @NotNull String version) {
 }
 
 /**
  * 一次副本体检的结果（T-MultiCopy T1）。
  *
- * <p>纯 Java 记录 + 派生只读属性（Kotlin data class 的 {@code get()} 计算属性在此展开为静态方法，
- * 调用点集中在同包，无跨界影响）。</p>
+ * <p>纯 Java 记录 + 派生只读属性（Kotlin data class 的 {@code get()} 计算属性在此展开为方法）。
+ * master 侧为公开 data class（UpdateSection 跨包消费）——k2j 前轮误降包私有导致
+ * {@code config.UpdateSection} 的跨包 import 编译必红（2026-12-15 接力代理 javac 实证），
+ * 订正回 public。</p>
  *
  * @param formal 目录名恰为 {@link UpdateSource#INSTALL_DIR_NAME} 的那一份（平台惯例的正式安装目录）。
  * @param others 其余全部命中项——正是「同 id 多副本」的元凶集合。
@@ -273,7 +275,7 @@ public final class PluginCopies {
     /** 插件根的**直接子目录**（含点号开头；按名字排序保证读数稳定）。读不到返回空表，不抛。 */
     @NotNull
     private static List<Path> listChildDirs(@NotNull Path pluginsDir) {
-        try (Stream<Path> stream = Files.newDirectoryStream(pluginsDir)) {
+        try (Stream<Path> stream = Files.list(pluginsDir)) {
             List<Path> dirs = new ArrayList<>();
             stream.filter(Files::isDirectory).forEach(dirs::add);
             dirs.sort(Comparator.comparing(PluginCopies::fileNameOf));
@@ -316,7 +318,7 @@ public final class PluginCopies {
     private static List<Path> listLibJars(@NotNull Path dir) {
         Path libDir = dir.resolve("lib");
         if (!Files.isDirectory(libDir)) return List.of();
-        try (Stream<Path> stream = Files.newDirectoryStream(libDir)) {
+        try (Stream<Path> stream = Files.list(libDir)) {
             List<Path> jars = new ArrayList<>();
             stream.filter(Files::isRegularFile)
                 .filter(p -> fileNameOf(p).toLowerCase(java.util.Locale.ROOT).endsWith(".jar"))

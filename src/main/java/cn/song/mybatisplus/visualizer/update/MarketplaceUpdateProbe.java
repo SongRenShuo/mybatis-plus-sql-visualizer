@@ -205,7 +205,7 @@ public final class MarketplaceUpdateProbe {
             downloadUrlOf(best),
             updateId,
             blankToNull(best.since()),
-            blankToNull(best.until()),
+            blankToNull(best.until())
         );
     }
 
