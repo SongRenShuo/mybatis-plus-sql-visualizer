@@ -1336,9 +1336,9 @@ class AgentManager(private val project: Project) : Disposable {
         null
     }
 
-    /** premain 专用 jar 落盘路径缓存（与 attach 的 [cachedAgentJar] 分开，语义不同见 [extractPremainAgentJar]）。 */
+    /** premain 专用 jar 落盘缓存（含期望 CRC/长度，命中时仍要复校文件内容；与 attach 的 [cachedAgentJar] 分开）。 */
     @Volatile
-    private var cachedPremainAgentJar: File? = null
+    private var cachedPremainAgentJar: PremainJarIntegrity.PremainJar? = null
 
     /**
      * premain 专用 agent jar 落盘（T-M56P2-02）。与 attach 的 [extractAgentJar] 分开的理由是
@@ -1353,33 +1353,23 @@ class AgentManager(private val project: Project) : Disposable {
      * 按内容 CRC32 定名（同一构建产物永远同一路径，重复 Run 复用）+ 「临时文件 + ATOMIC_MOVE 覆盖改名」
      * （并发/多项目同时准备只收敛到同一份完整文件）+ **不登记 deleteOnExit**。残留单文件约 500KB
      * 落在插件临时目录，由 OS 临时目录自行回收，换「进程启动时文件必然在位」。
+     *
+     * SEC-11：复用前必须实算内容 CRC32——同长度的同目录替换此前只判 length 会被误当成缓存命中，
+     * 下一次 Run 直接把替身交给 JVM 当 -javaagent 加载。内存缓存命中同样复校，判定内核见
+     * [PremainJarIntegrity]（纯逻辑单测直打）。
      */
     private fun extractPremainAgentJar(): File? {
-        cachedPremainAgentJar?.let { if (it.isFile && it.length() > 0L) return it }
-        val extracted = runCatching {
+        cachedPremainAgentJar?.let { cached ->
+            if (PremainJarIntegrity.premainJarUsable(cached.file, cached.crc, cached.size)) return cached.file
+        }
+        val prepared = runCatching {
             val bytes = javaClass.getResourceAsStream(AGENT_RESOURCE)
                 ?.use { it.readBytes() }
                 ?: error("资源 $AGENT_RESOURCE 缺失（构建未内嵌 agent jar）")
-            val dir = File(premainAgentDir(), "mpsv-agent")
-            if (!dir.isDirectory && !dir.mkdirs()) error("premain agent 目录不可建：$dir")
-            val crc = java.util.zip.CRC32().apply { update(bytes) }.value
-            val target = File(dir, "mps-sql-agent-$crc.jar")
-            if (target.isFile && target.length() == bytes.size.toLong()) return@runCatching target
-            val tmp = File(dir, "mps-sql-agent-$crc.jar.tmp")
-            tmp.outputStream().use { it.write(bytes) }
-            try {
-                java.nio.file.Files.move(
-                    tmp.toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            }
-            target
+            PremainJarIntegrity.ensureJar(File(premainAgentDir(), "mpsv-agent"), bytes)
         }.getOrNull()
-        if (extracted != null) cachedPremainAgentJar = extracted
-        return extracted
+        if (prepared != null) cachedPremainAgentJar = prepared
+        return prepared?.file
     }
 
     /** premain jar 目录根：插件临时目录优先（平台 API 在 headless 测试环境可能未初始化，故带回退）。 */
