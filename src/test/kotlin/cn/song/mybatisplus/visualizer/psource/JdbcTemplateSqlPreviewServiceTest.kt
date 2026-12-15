@@ -185,6 +185,50 @@ class JdbcTemplateSqlPreviewServiceTest : BasePlatformTestCase() {
         // 含运行时值 → warning 提示
         assertNotNull("应有降级 warning", result.warning)
         assertTrue("warning 应提及运行时值", result.warning!!.contains("运行时"))
+        // R3：无 else 的条件追加 → 保留片段 + 前置说明注释（可能不出现）
+        assertTrue("条件追加应带说明注释: ${result.sql}", result.sql.contains("条件追加"))
+    }
+
+    // ------------------------------------------------------------------
+    // R1/R2/R3 端到端：用户 getAreaPowerGeneration 样本（循环 + 三元 + 尾部拼接）
+    // ------------------------------------------------------------------
+
+    fun testPreview_loopTernaryConcat_keepsWellFormedSql() {
+        // 用户原始代码：for 循环里按三元拼 id 条件，再拼进 WHERE (...)，尾部拼 startTime
+        // 关键验证：占位是单条自洽注释 → WHERE 的右括号在场、引号平衡、无源码裸露
+        myFixture.configureByText("Demo.java", """
+            import org.springframework.jdbc.core.JdbcTemplate;
+            public class Demo {
+                public java.util.List<java.util.Map<String, Object>> getAreaPowerGeneration(
+                        JdbcTemplate jdbcTemplate, java.util.List<String> ids, String startTime) {
+                    StringBuilder idStr = new StringBuilder();
+                    for (int k = 0; k < ids.size(); k++) {
+                        idStr.append(k == 0 ? "id='" + ids.get(k) + "' " : "or id='" + ids.get(k) + "' ");
+                    }
+                    String sql = "SELECT * FROM hplt.autogen.calpoint " +
+                        " WHERE (" + idStr + ") and time >= '" + startTime + "' tz('Asia/Shanghai')";
+                    return jdbcTemplate.queryForList(sql);
+                }
+            }
+        """.trimIndent())
+        val call = findFirstCall("queryForList")!!
+        val result = previewOfCall(call)
+        assertNotNull("应定位到 JdbcTemplate 调用", result)
+        val compact = result!!.sql.replace("\\s+".toRegex(), " ").trim()
+        assertTrue("WHERE ( 应在场: $compact", compact.contains("WHERE ("))
+        assertTrue("WHERE (...) 的右括号应在场: $compact", compact.contains(")"))
+        assertEquals("单引号应平衡: $compact", 0, compact.count { it == '\'' } % 2)
+        assertTrue("占位应形如 /* 运行时值: ... */: $compact", compact.contains("/* 运行时值: "))
+        // P1（polish）：循环占位带清洗后的模板摘要——用户能看出循环里追加的是什么，
+        // 且摘要里没有三元条件 / 变量源码（含 … 代替）；引号已换安全同形字符
+        assertTrue(
+            "循环占位应带模板摘要: $compact",
+            compact.contains("循环内追加 id=’…’ / or id=’…’（运行时重复）"),
+        )
+        assertTrue("静态尾段应保留: $compact", compact.contains("tz") && compact.contains("Asia/Shanghai"))
+        assertFalse("三元源码不应以活 SQL 形态出现: $compact", compact.contains("k == 0 ?"))
+        assertNotNull("应有降级 warning", result.warning)
+        assertTrue("warning 应提及运行时值", result.warning!!.contains("运行时"))
     }
 
     // ------------------------------------------------------------------
@@ -217,6 +261,63 @@ class JdbcTemplateSqlPreviewServiceTest : BasePlatformTestCase() {
         // SQL 含 DELETE/UPDATE 语义
         assertTrue("SQL 应含 UPDATE", result.sql.contains("UPDATE"))
         assertTrue("SQL 应含 deleted", result.sql.contains("deleted"))
+    }
+
+    // ------------------------------------------------------------------
+    // T-JdbcNonSqlLiteral：命令名字面量在点击期也不得渲染伪 SQL
+    // ------------------------------------------------------------------
+
+    fun testPreview_命令名字面量_返回null() {
+        // 用户报障现场：内部封装的命令派发方法 `execute(String operation, Object payload)`，
+        // 首参 `"deleteTasks"` 是命令名。修复前 `isLikelySql` 用无词边界的
+        // `startsWith("delete")` 命中 → 点开真渲染伪 SQL `deleteTasks;`。
+        myFixture.configureByText("Demo.java", """
+            import java.util.Map;
+            public class Demo {
+                private Object identity(Map<String, Object> model) { return model; }
+                public void handle(Map<String, Object> model) {
+                    execute("deleteTasks", identity(model));
+                    execute("pushProcess", model);
+                }
+                private Object execute(String operation, Object payload) { return null; }
+            }
+        """.trimIndent())
+        val call = findFirstCall("execute")!!
+        assertNull(
+            "命令名字面量必须返回 null（点击期不渲染伪 SQL）",
+            previewOfCall(call),
+        )
+    }
+
+    fun testPreview_词边界_updated不命中update() {
+        // 词边界：`updated rows` 不得被 `update` 子串误命中
+        myFixture.configureByText("Demo.java", """
+            public class Demo {
+                public void log(DbHelper db) {
+                    db.update("updated rows");
+                }
+                static class DbHelper {
+                    public int update(String sql) { return 0; }
+                }
+            }
+        """.trimIndent())
+        val call = findFirstCall("update")!!
+        assertNull("`updated rows` 不是 SQL（词边界）", previewOfCall(call))
+    }
+
+    fun testPreview_词边界_真实SQL仍命中() {
+        // 对照条：词边界化不得放过真实 SQL（`UPDATE t SET …` / `DELETE FROM t …`）
+        myFixture.configureByText("Demo.java", """
+            public class Demo {
+                private Object jdbcTemplate;
+                public int upd(int id) {
+                    return jdbcTemplate.update("UPDATE t SET name = ? WHERE id = ?", id, id);
+                }
+            }
+        """.trimIndent())
+        val call = findFirstCall("update")!!
+        val result = previewOfCall(call)
+        assertNotNull("真实 UPDATE 语句必须仍可预览", result)
     }
 
     fun testPreview_dbHelperInsertNamedParam() {
