@@ -2685,3 +2685,17 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 4. **首次成功热更新才会看见它**：装载失败的更新根本走不到 `registerExtensions`，所以「以前没这条日志」不等于它是新回归——先确认这次是不是第一次装成功。
 
 **Seen 1×（2026-12-15）**
+
+### L187 沙盒真机验收的「环境前置」必须当阻断闸逐条跑，不能凭经验边踩边补
+
+**执行者**：`dev-support/check-sandbox-preflight.py`（只读 + `--self-test` 三判据改坏各红一次；2026-12-15 落地）
+
+**现象**（2026-12-15 补测 FR-0061/T3 多候选弹框）：我读完 `ide-ui-acceptance` skill 凭经验直接起沙盒，结果它写清楚的前置一个个踩了一遍——① 首启 .idea 无工程模型，Ctrl+Shift+N 搜 `R2954AoImp` 得 "Nothing to show"（skill L165 陷阱），没把「起完先查工程模型」当阻断闸，直接进 GUI 试，白起一轮沙盒；② `callSiteSqlPreviewEnabled` 默认关，skill 明写「非默认设置直接写 `config/options/<plugin>.xml` + 重启，别赌 GUI 勾选」，我却在设置搜索框（搜字段文案"调用处"搜不到）、SDK 下拉、折叠树里磨了十几分钟；③ 没做 IDE 置顶 `SetWindowPos(HWND_TOPMOST)`，Trust 弹窗被 magpie 盖住、nohup 黑控制台挡 IDE，又花几轮 `AttachThreadInput` 才掰回前台。每个坑 Skill 里都有，是态度问题不是不知道。
+
+**口径**：
+1. **Skill 的「环境就位」是 checklist，不是背景读物**：起完 runIde 进 GUI 前，先逐条打勾——并行任务登记、沙盒 `autoReload=false`、在役包 javap 核符号、Project SDK 已配、工程模型已导入、非默认设置已落盘、IDE 置顶+提权探针。任一不过先修环境，别进 GUI 试「说不定能用」。
+2. **工程模型判据别只认 `modules.xml`**：2026-12-15 实测新版 IDEA 对 Maven 多模块工程**不写 modules.xml**，模块清单在 `compiler.xml` / `workspace.xml`（`<module name=.../>`），GUI 搜索照样可用。判据扫 `.idea/{modules,compiler,workspace}.xml` 任一含 `<module name=` + idea.log 有 `updateAllMavenProjects`；只看 modules.xml 会假红（本脚本第一版就踩了这个，self-test 后修正）。
+3. **非默认设置写文件，不赌 GUI**：插件自定义 Configurable 的设置搜索索引不到（搜字段名/文案都 "Nothing to show"），GUI 勾选还要跟折叠树/IME 斗。正常退出 IDE 后写 `config/options/mp-sql-visualizer.xml`（`<component name="MpSqlVisualizerSettings">` 下 `<option name="callSiteSqlPreviewEnabled" value="true"/>`）再重启，一次到位。
+4. **Trust 弹窗被盖住的正解**：ctypes `SetForegroundWindow` 默认 int 参数会把 64 位 HWND 截断、静默失败；要设 `restype=c_void_p` + `argtypes` 并用 `AttachThreadInput(GetCurrentThreadId(), 前台线程, True)` 再 `BringWindowToTop`。nohup 起的 gradle 黑控制台会挡 IDE，先点 × 关掉。
+
+**Seen 1×（2026-12-15）**
