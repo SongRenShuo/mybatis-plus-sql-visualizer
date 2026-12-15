@@ -222,6 +222,10 @@ public final class XmlPreviewService {
                 ref.namespace(),
                 ref.statementId(),
                 ref.kind());
+        // T-PreviewPerfAdviceWiring（UI-1202-01）：XML 链此前不填 perfWarnings，面板「性能建议」整行
+        // 静默缺失。收口到公共扩展——方言取本链已写入的 renderedDialect（与面板同源），只有 SELECT 分析。
+        finalResult = SqlPreviewServiceEnhancementsKt.withPerfAdvice(
+                finalResult, project, sourceContext != null ? sourceContext.hostPsiFile() : null);
         if (m2AwaitKey[0] == null) return finalResult;
         // T-StartupReadLockFreeze §14.8：M2 已转后台 —— 带上等待 key，面板在解析落地后重算刷新。
         kotlin.jvm.functions.Function0<PreviewResult> retry = () ->

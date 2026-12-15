@@ -449,18 +449,25 @@ public final class AnnotationSqlPreviewService {
                     sql, kind, new ArrayList<>(paramTypes.keySet()), staticValues, paramTypes);
             cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision dialectDecision =
                     sourceDecision(project, sourceContext);
-            return XmlPreviewService.INSTANCE.applyPaginationShared(
-                    XmlPreviewService.INSTANCE.copyWithDialectDecision(
-                            XmlPreviewService.INSTANCE.toResult(model, warnings),
-                            dialectDecision != null
-                                    ? DialectRegistry.INSTANCE.byName(dialectDecision.dialectName())
+            // T-PreviewPerfAdviceWiring（UI-1202-01）：注解链此前不填 perfWarnings，面板「性能建议」
+            // 整行静默缺失（同一条 SQL 从 Wrapper 预览有、从这里没有）。收口到公共扩展：
+            // SELECT 判定 + 方言同源（本链已把 sourceDecision 的方言写进 renderedDialect）一次完成。
+            return SqlPreviewServiceEnhancementsKt.withPerfAdvice(
+                    XmlPreviewService.INSTANCE.applyPaginationShared(
+                            XmlPreviewService.INSTANCE.copyWithDialectDecision(
+                                    XmlPreviewService.INSTANCE.toResult(model, warnings),
+                                    dialectDecision != null
+                                            ? DialectRegistry.INSTANCE.byName(dialectDecision.dialectName())
+                                            : null,
+                                    dialectDecision),
+                            project,
+                            XmlPreviewService.paginationSimEnabled()
+                                    ? MapperPageParamLocator.fromMethod(method)
                                     : null,
-                            dialectDecision),
+                            kind),
                     project,
-                    XmlPreviewService.paginationSimEnabled()
-                            ? MapperPageParamLocator.fromMethod(method)
-                            : null,
-                    kind);
+                    method != null ? method
+                            : (sourceContext != null ? sourceContext.hostPsiFile() : null));
         } catch (XmlParseException e) {
             return nullResult(e.getMessage() != null ? e.getMessage() : "SQL 解析失败。");
         } catch (XmlScriptException e) {
