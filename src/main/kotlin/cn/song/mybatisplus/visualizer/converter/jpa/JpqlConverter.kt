@@ -150,7 +150,9 @@ object JpqlConverter {
         // 7.5 SELECT 子句展开（T-BareFromSelect）：与 HqlConverter 共用展开器，
         // 补齐隐式查询（`from Entity` 无 SELECT）的列清单与 `SELECT u` 裸别名展开，
         // 使 @NamedQuery 路径与 HQL 路径输出一致。DELETE/UPDATE/INSERT/CTE/UNION 内部已短路。
-        sql = SelectClauseExpander.expand(sql, table)
+        // T-JpaCommaFromJoin：与 HqlConverter 同步透传别名作用域（别名 → 副表 TableInfo），
+        // 逗号式内连接副表别名展开为副表自己的列清单（两条链产物逐字一致）
+        sql = SelectClauseExpander.expand(sql, table, scope.byAlias)
 
         // 8. 检测 DELETE JPQL → DeleteStatement
         if (sql.trimStart().uppercase().startsWith("DELETE")) {
