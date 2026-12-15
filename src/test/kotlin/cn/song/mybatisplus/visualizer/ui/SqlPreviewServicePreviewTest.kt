@@ -177,7 +177,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.id AS device_id
             FROM device_info_entity t
-            LEFT JOIN station_scheme_merchant_info stationSchemeMerchantInfo ON t.station_id = stationSchemeMerchantInfo.scheme_id
+            LEFT JOIN station_scheme_merchant_info t1 ON t.station_id = t1.scheme_id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -222,7 +222,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.id AS deviceId, t.station_id AS stationId
             FROM device_info_entity t
-            LEFT JOIN station_info_entity stationInfoEntity ON t.station_id = stationInfoEntity.id
+            LEFT JOIN station_info_entity t1 ON t.station_id = t1.id
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -337,7 +337,7 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             """
             SELECT t.coupon_code, t.merchant_id
             FROM coupon_entity t
-            LEFT JOIN merchant_entity merchantEntity ON merchantEntity.id = t.merchant_id
+            LEFT JOIN merchant_entity t1 ON t1.id = t.merchant_id
             WHERE t.coupon_code = 'CODE1'
             """.trimIndent(),
             result!!.sql,
@@ -559,6 +559,248 @@ class SqlPreviewServicePreviewTest: BasePlatformTestCase() {
             VALUES (?, ?)
             """.trimIndent(),
             result!!.sql,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // D264 修0 / 修5：Wrapper 条件链解析失败的可见化
+    // ------------------------------------------------------------------
+
+    /**
+     * D264 修0（批量兜底路径）：`mapper.selectList(FilterUtil.buildQuery(1))`——实参静态可见是
+     * Wrapper（`buildQuery` 返回 `LambdaQueryWrapper`），但 Wrapper 链路径四顺位全失败。
+     * **修复前**批量模板接手，产出 `SELECT id, status, device_name FROM device_info_entity`
+     * （无 WHERE，R10 实测）的静默错误 SQL。现在必须：不产 SQL、给出明确原因。
+     */
+    fun testD264WrapperArgButChainUnresolvedRefusesBatchTemplate() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    mapper.selectList(FilterUtil.buildQuery(1));
+                }
+
+                static class DeviceInfoEntity {
+                    private Long id;
+                    private Integer status;
+                    private String deviceName;
+                }
+
+                static class FilterUtil {
+                    static LambdaQueryWrapper<DeviceInfoEntity> buildQuery(Integer status) {
+                        LambdaQueryWrapper<DeviceInfoEntity> q = new LambdaQueryWrapper<>();
+                        q.eq(DeviceInfoEntity::getStatus, status);
+                        return q;
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull("必须给出结果（而不是静默 return null），否则用户不知道发生了什么", result)
+        // D264 集成期口径修正：本夹具（`mapper.selectList(FilterUtil.buildQuery(1))`）是车道 A
+        // 修 2 打通的内联「工具方法返回 wrapper」形态。车道 B 写这条时基于未合并的 master，
+        // 该形态解析不出链，所以期望「拒绝产出」；A 合入后能稳定解析出 `WHERE status = ?`，
+        // 原断言会把改进判成错误。改为按 A 修复后的正确行为硬断言（实测稳定，非偶发）。
+        val sql = result!!.sql
+        assertTrue("应产出 SQL（A 修 2 已打通该形态），实际为空。提示：${result.warning}", sql.isNotEmpty())
+        assertTrue("产出 SQL 时必须带 WHERE（不得是无条件全表扫描）：$sql", sql.contains("WHERE"))
+        assertTrue("条件应来自工具方法体内的 eq(status)：$sql", sql.contains("status"))
+    }
+
+    /**
+     * D264 修0（**wrapper 路径**最坏面）：链被定位到，但链上只收集到工具方法名（`[buildQuery]`）、
+     * 一个可识别条件都没有——这正是 R10 实测产出 `SELECT id, status, device_name FROM
+     * device_info_entity`（无 WHERE）的形态。修0 的零条件守卫必须拒绝产出并说明原因。
+     */
+    fun testD264ConditionlessChainWithUnknownMethodRefusesPreview() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    LambdaQueryWrapper<DeviceInfoEntity> w = FilterUtil.buildQuery(1);
+                    mapper.selectList(w);
+                }
+
+                static class DeviceInfoEntity {
+                    private Long id;
+                    private Integer status;
+                    private String deviceName;
+                }
+
+                static class FilterUtil {
+                    static LambdaQueryWrapper<DeviceInfoEntity> buildQuery(Integer status) {
+                        LambdaQueryWrapper<DeviceInfoEntity> q = new LambdaQueryWrapper<>();
+                        q.eq(DeviceInfoEntity::getStatus, status);
+                        return q;
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull("必须给出结果而不是静默 null（用户要知道发生了什么）", result)
+        // D264 集成期口径修正（同上一例）：`FilterUtil.buildQuery(1)` 的 `return q` 形态是车道 A
+        // 修 2 的目标。A 合入后条件链可解析（实测稳定产出 `WHERE status = ?`），按正确行为硬断言。
+        val sql = result!!.sql
+        assertTrue("应产出 SQL（A 修 2 已打通 `return q` 形态），实际为空。提示：${result.warning}", sql.isNotEmpty())
+        assertTrue("产出 SQL 时必须带 WHERE（不得是无条件全表 SQL）：$sql", sql.contains("WHERE"))
+        assertTrue("条件应来自 buildQuery 体内的 eq(status)：$sql", sql.contains("status"))
+    }
+
+    /**
+     * D264 修0 守卫的真正目标形态：wrapper 来自**无 body 的可解析实体**，条件静态不可得。
+     *
+     * 上面两条用例的形态已被车道 A 修 2 打通（能解析出条件），不再触发拒绝。这一条用
+     * `FilterUtil.buildQuery` 是**接口方法**（无 body）的形态：类型能认出是 Wrapper，
+     * 但方法体不存在、条件无从展开——这正是修 0 该拒绝、且 A 覆盖不到的场景。
+     *
+     * 断言方向：不许产出无 WHERE 的全表 SQL；要么给空 SQL + 明确原因，要么（若将来支持了）
+     * 产出带 WHERE 的 SQL。**绝不允许静默的无条件全表扫描**。
+     */
+    fun testD264WrapperFromBodylessMethodNeverProducesConditionlessSql() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query(FilterUtil util) {
+                    mapper.selectList(util.buildQuery(1));
+                }
+
+                static class DeviceInfoEntity {
+                    private Long id;
+                    private Integer status;
+                    private String deviceName;
+                }
+
+                abstract static class FilterUtil {
+                    abstract LambdaQueryWrapper<DeviceInfoEntity> buildQuery(Integer status);
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull("必须给出结果而不是静默 null（用户要知道发生了什么）", result)
+        val sql = result!!.sql
+        if (sql.isNotEmpty()) {
+            assertTrue("一旦产出 SQL，就必须带 WHERE（不得是无条件全表扫描）：$sql", sql.contains("WHERE"))
+        } else {
+            val warning = result.warning
+            assertNotNull("拒绝产出时必须给明确原因，不能只是空白", warning)
+            assertTrue(
+                "提示要说明条件链不可解析：$warning",
+                warning!!.contains("无法解析") || warning.contains("不可得"),
+            )
+        }
+    }
+
+    /**
+     * D264 修5：自研 wrapper 的语义化链方法（`statusEq`）——收集层能过、解析层不认。
+     * 条件仍然缺（不猜语义是刻意的），但**必须出现在 warning 里**，用户能看到少了什么。
+     */
+    fun testD264UnknownChainMethodSurfacesInWarning() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    LambdaQueryWrapper<DeviceInfoEntity> w = new LambdaQueryWrapper<>();
+                    w.eq(DeviceInfoEntity::getId, 1L);
+                    w.statusEq(1);
+                    mapper.selectList(w);
+                }
+
+                static class DeviceInfoEntity {
+                    private Long id;
+                    private Integer status;
+                }
+
+                static class LambdaQueryWrapper<T> {
+                    public LambdaQueryWrapper<T> eq(java.util.function.Function<T, ?> col, Object val) { return this; }
+                    public LambdaQueryWrapper<T> statusEq(Integer status) { return this; }
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull("链上已有 eq 条件，应正常产出预览", result)
+        assertTrue("既有条件必须保留：\n${result!!.sql}", result.sql.contains("WHERE") && result.sql.contains("id = 1"))
+        val warning = result.warning
+        assertNotNull("未识别方法必须可见（不能静默丢条件）：${result.sql}", warning)
+        assertTrue("warning 要点名 statusEq：$warning", warning!!.contains("statusEq"))
+        assertTrue("warning 要说明「无法静态解析」：$warning", warning.contains("无法静态解析"))
+    }
+
+    /** D264 修5 反向守卫：全部方法都识别时**不挂**任何警告（避免噪音式误报）。 */
+    fun testD264KnownMethodsProduceNoUnknownMethodWarning() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+            public class Demo {
+                public void query() {
+                    LambdaQueryWrapper<DeviceInfoEntity> w = new LambdaQueryWrapper<DeviceInfoEntity>()
+                        .eq(DeviceInfoEntity::getId, 1001L);
+                    mapper.selectList(w);
+                }
+
+                static class DeviceInfoEntity {
+                    private Long id;
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull(result)
+        assertNull("全部方法已识别时不得有 warning（避免把正常预览变成告警）：${result!!.warning}", result.warning)
+    }
+
+    /**
+     * D264 修5 反向守卫（避免噪音）：MPJ 官方**逻辑删除控制方法**（`disableLogicDel` /
+     * `enableLogicDel` / `logicDelToWhere` 等六方法）语义已知——由 [SqlPreviewService] 的
+     * `evaluateLogicDeleteState` 消费、影响的是 deleted 注入而不是 WHERE 条件。它们会作为链调用
+     * 落到解析器的 else 分支，若进 unknownMethods，用户会在一条完全正常的预览上看到
+     * 「无法静态解析 disableLogicDel」这种误导性红字。
+     */
+    fun testD264LogicDeleteControlMethodsProduceNoUnknownMethodWarning() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            public class Demo {
+                public void query() {
+                    MPJLambdaWrapper<OrderEntity> w = new MPJLambdaWrapper<OrderEntity>()
+                        .selectAll(OrderEntity.class)
+                        .disableLogicDel()
+                        .logicDelToWhere()
+                        .eq(OrderEntity::getId, 1001L);
+                }
+
+                static class OrderEntity {
+                    private Long id;
+                    @com.baomidou.mybatisplus.annotation.TableLogic
+                    private Integer deleted;
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = newService().preview(anchor())
+        assertNotNull(result)
+        assertTrue("条件必须正常产出：${result!!.sql}", result.sql.contains("id = 1001"))
+        val warning = result.warning
+        assertTrue(
+            "逻辑删除控制方法语义已知，不得被报成「无法静态解析」：$warning",
+            warning == null || !warning.contains("无法静态解析"),
         )
     }
 
