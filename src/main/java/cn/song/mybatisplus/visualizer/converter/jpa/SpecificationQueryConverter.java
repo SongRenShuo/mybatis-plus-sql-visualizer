@@ -838,7 +838,7 @@ public final class SpecificationQueryConverter {
         ColumnInfo columnInfo = lc.table.columnByField(fieldName);
         String columnName = columnInfo != null && columnInfo.getColumnName() != null
                 ? columnInfo.getColumnName()
-                : NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+                : NamingStrategy.hibernateSnakeCase(fieldName);
         return new ColumnRef(columnName);
     }
 

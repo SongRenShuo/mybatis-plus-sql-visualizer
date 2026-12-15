@@ -210,7 +210,7 @@ public final class QueryByExampleConverter {
             ColumnInfo columnInfo = table.columnByField(field.fieldName);
             String columnName = columnInfo != null && columnInfo.getColumnName() != null
                     ? columnInfo.getColumnName()
-                    : NamingStrategy.INSTANCE.toSnakeCase(field.fieldName);
+                    : NamingStrategy.hibernateSnakeCase(field.fieldName);
             if (matcher.isIgnored(field.fieldName, columnName)) continue;
             ColumnRef column = new ColumnRef(columnName);
             StringMatcher stringMatcher = matcher.matcherFor(field.fieldName);
@@ -554,7 +554,11 @@ public final class QueryByExampleConverter {
                     if (!probeName.equals(qualifier.getReferenceName())) return;
                     PsiExpression[] args = call.getArgumentList().getExpressions();
                     if (args.length == 0) return;
-                    String fieldName = decapitalize(name.substring(3));
+                    // JavaBeans 规则反推（setURL → URL，不是 uRL）——Spring 侧 QBE 的属性名来自
+                    // JPA metamodel attribute 名（字段访问实体即字段名 URL），
+                    // 否则 columnByField 精确匹配落空、withIgnorePaths/withMatcher 的键也对不上
+                    String fieldName = NamingStrategy.setterToProperty(name);
+                    if (fieldName == null) return;
                     sink.add(new ProbeField(fieldName, args[0]));
                 } else if (element instanceof PsiAssignmentExpression assignment) {
                     if (!(assignment.getLExpression() instanceof PsiReferenceExpression lhs)) return;
@@ -837,10 +841,4 @@ public final class QueryByExampleConverter {
         return false;
     }
 
-    /** 首字母小写（Kotlin replaceFirstChar { it.lowercaseChar() } 语义）。 */
-    private static String decapitalize(String text) {
-        if (text == null || text.isEmpty()) return text;
-        char first = Character.toLowerCase(text.charAt(0));
-        return first + text.substring(1);
-    }
 }
