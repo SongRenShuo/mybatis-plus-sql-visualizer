@@ -1,0 +1,43 @@
+# T-SyncK2JMaster182 车道 B（psi/jpa 尾巴）——gap2 生产段收官
+
+# 生产真缺
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/ArgResolver.kt
+    → 前置已收：b3076a41b（resolveMapLiteral/looksLikeMapArgument）+ 本轮 5ad7c66e9（Set.of 尾逗号×2 / InheritanceUtil→psi.util / Comparator import）javac 全净。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/EntityResolver.kt
+    → 本轮 a9f413c58 补 TableInfo 23 参构造尾参 degradations；整译属更早波次已存在 EntityResolver.java（本轮仅编译缝）。
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/CustomDaoHqlKotlinLocator.kt
+    → 本轮 a9f413c58 整译为 CustomDaoHqlKotlinLocator.java（object→final class+static，Kotlin PSI 静态引用，kotlin-optional.xml 门控语义不变）。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/DerivedMethodLocator.kt
+    → k2j 已有 DerivedMethodLocator.java（前波次整译，本轮零改动）。
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EmbeddedColumnNaming.kt
+    → 已并入宿主：EmbeddedColumnNaming.java（枚举）+ EmbeddedColumnNamingResolver.java（resolveDetailed/applyDatasourceEvidence/resolve 逐方法对齐），无需整译。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/HbmXmlEntityResolver.kt
+    → k2j 已有 HbmXmlEntityResolver.java（前波次整译）。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/HibernateNamingConfigProbe.kt
+    → k2j 已有 HibernateNamingConfigProbe.java（前波次整译）。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaEntityResolver.kt
+    → k2j 已有 JpaEntityResolver.java（前波次整译）；本轮 5ad7c66e9 修 chain 尾元素类型缝（String→PsiClass）。
+[ ] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaMetadataReader.kt
+    → k2j 已有 JpaMetadataReader.java（前波次整译）。
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/MapParamsQueryLocator.kt
+    → 本轮 5ad7c66e9 整译为 MapParamsQueryLocator.java（858 行，对接 ArgResolver.resolveMapLiteral/ResolvedMapLiteral 车道 A 实际 API）。
+
+# 测试真缺（本轮不涉，主控车道收口）
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/ArgResolverMapBuilderTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/MapperAnnotationTemplateLocatorTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/WrapperLocatorTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/WrapperRealWorldDemoPreviewTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/WrapperToolClassReproTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EmbeddedNamingDatasourceFallbackTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EmbeddedShellParentTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EmbeddedValueObjectInJarTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/EntityResolverJpaMetadataTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/HbmXmlEntityResolverLargeProjectCostTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaInheritanceMatrixJarTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaInheritanceMatrixTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaJarInheritancePreviewHqlTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/JpaJarWithSourcesAttachedTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/OracleLimitShapeTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/ReverseLookupJpaTableTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/xml/XmlPreviewParseCostProbeTest.kt
+[ ] src/test/kotlin/cn/song/mybatisplus/visualizer/xml/XmlPreviewParseOnceGuardTest.kt
