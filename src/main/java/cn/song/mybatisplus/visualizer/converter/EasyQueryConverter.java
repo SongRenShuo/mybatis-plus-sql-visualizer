@@ -494,11 +494,11 @@ public final class EasyQueryConverter {
             statement = new SelectStatement(table,
                     List.of(new ColumnRef(null, "*", null, "COUNT")),
                     mainAlias, ctx.joins, ctx.distinct, conditions, List.of(), null, ctx.orderBy, ctx.limit,
-                    null, null, null, List.of(), null, null, ctx.unknownMethodsSnapshot());
+                    null, null, null, List.of(), null, null, List.of(), ctx.unknownMethodsSnapshot());
         } else {
             statement = new SelectStatement(table, List.of(), mainAlias, ctx.joins, ctx.distinct, conditions,
                     List.of(), null, ctx.orderBy, ctx.limit, null, null, null, List.of(), null, null,
-                    ctx.unknownMethodsSnapshot());
+                    List.of(), ctx.unknownMethodsSnapshot());
         }
         List<String> notes = new ArrayList<>();
         if ("toSQL".equals(terminal)) {
