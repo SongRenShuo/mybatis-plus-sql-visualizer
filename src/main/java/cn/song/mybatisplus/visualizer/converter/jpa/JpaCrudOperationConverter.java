@@ -333,7 +333,8 @@ public final class JpaCrudOperationConverter {
             Dialect dialect = PsiDialect.currentDialect(method.getProject());
             ColumnInfo idColumn = firstIdColumn(table);
             Build build = buildRepositoryMethod(
-                    methodName, table, idColumn, new PsiExpression[0], "", dialect, resolveVariables);
+                    methodName, table, idColumn, new PsiExpression[0], "", dialect, resolveVariables,
+                    method.getProject());
             if (build == null) return null;
             return previewOf(methodName, table, build);
         } catch (Throwable ignored) {
@@ -482,7 +483,8 @@ public final class JpaCrudOperationConverter {
         ColumnInfo idColumn = firstIdColumn(table);
         PsiExpression[] args = call.getArgumentList().getExpressions();
         String prefix = columnParamPrefix(call);
-        Build build = buildRepositoryMethod(methodName, table, idColumn, args, prefix, dialect, resolveVariables);
+        Build build = buildRepositoryMethod(
+                methodName, table, idColumn, args, prefix, dialect, resolveVariables, call.getProject());
         if (build == null) return null;
         return previewOf(methodName, table, build);
     }
@@ -496,11 +498,14 @@ public final class JpaCrudOperationConverter {
      *
      * @param args 实参数组；声明行入口传空数组（静态不可得，一律 {@code ?} 占位）
      * @param prefix 列参数前缀；声明行入口传空串
+     * @param limitShapeProject T-OracleLimitShape 第二步：`existsById` 的 `LIMIT 1` 在不同 Hibernate
+     *   大版本下形态不同（Oracle 5.x 要包成 ROWNUM 子查询），探测依据是本工程；null = 形态未知 → 现行为
      * @return 模板主体；方法名不在本线或缺少必要上下文时 null
      */
     private static Build buildRepositoryMethod(
             String methodName, TableInfo table, ColumnInfo idColumn, PsiExpression[] args,
-            String prefix, Dialect dialect, boolean resolveVariables) {
+            String prefix, Dialect dialect, boolean resolveVariables,
+            @SuppressWarnings("unused") com.intellij.openapi.project.Project limitShapeProject) {
         Build build;
         switch (methodName) {
             case "save":
@@ -557,9 +562,13 @@ public final class JpaCrudOperationConverter {
                 if (idColumn == null) return null;
                 IdConditionResult condition = idCondition(
                         args.length > 0 ? args[0] : null, idColumn, null, resolveVariables, dialect);
+                // T-OracleLimitShape 第二步：分页走统一入口（Oracle 5.x/11g 会包成 ROWNUM 子查询）。
+                // k2j 移植注：形态探测上下文（master 侧 withResolvedLimitShape 装载）未随车道A——
+                // renderWrappedLimit 恒 null，本调用回落尾段现行为，产物与旧写法一致。
+                String baseSql = "SELECT 1\nFROM " + dialect.quoteIfKeyword(table.getTableName())
+                        + "\nWHERE " + condition.where;
                 build = new Build(
-                        "SELECT 1\nFROM " + dialect.quoteIfKeyword(table.getTableName())
-                                + "\nWHERE " + condition.where + "\n" + dialect.renderLimit(new LimitClause(null, 1L)),
+                        dialect.appendOrWrapLimit(baseSql, new LimitClause(null, 1L)),
                         condition.params,
                         List.of("existsById：命中即真语义（按当前方言只取首行，运行时语句以实际日志为准）"));
                 break;
