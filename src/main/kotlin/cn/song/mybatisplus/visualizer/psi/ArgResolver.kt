@@ -8,10 +8,12 @@ import cn.song.mybatisplus.visualizer.model.WrapperCall
 import cn.song.mybatisplus.visualizer.model.WrapperChain
 import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.util.NamingStrategy
+import com.intellij.psi.PsiCatchSection
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassObjectAccessExpression
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiCodeBlock
+import com.intellij.psi.PsiDeclarationStatement
 import com.intellij.psi.PsiDoWhileStatement
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiExpression
@@ -23,6 +25,7 @@ import com.intellij.psi.PsiIfStatement
 import com.intellij.psi.PsiLambdaExpression
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiLocalVariable
+import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.PsiMethodReferenceExpression
 import com.intellij.psi.PsiNewExpression
@@ -33,6 +36,7 @@ import com.intellij.psi.PsiPrefixExpression
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.PsiStatement
 import com.intellij.psi.PsiSwitchStatement
+import com.intellij.psi.PsiThisExpression
 import com.intellij.psi.PsiType
 import com.intellij.psi.PsiVariable
 import com.intellij.psi.PsiWhileStatement
@@ -861,13 +865,13 @@ object ArgResolver {
 
     /**
      * T-PerfSweep36 券03：`resolveMapLiteral` 的 **O(1) 前置**——实参表达式「是不是 Map 形态」的
-     * 纯文本浅判定，零 resolve、零变量追踪、零块内回扫（gutter 快趟专用，性能分析第十一期 §5.2 #2）。
+     * 纯文本浅判定，零 resolve、零类型推断（gutter 快趟专用，性能分析第十一期 §5.2 #2）。
      *
      * 判据与 [resolveMapLiteral] 认领的形态**同源**（复用同一组接收者/类名/方法名常量），保证：
      *  - 门放行的形态 resolveMapLiteral 大概率认领（点击链拿到预览，无死图标）；
      *  - 门拒掉的形态 resolveMapLiteral 也必拒（无漏图标：文本形态本就解析不出 Map）；
-     *  - 少数门放行但内容解析不出的形态（如 `String params` 变量名巧合）由点击链兜底——
-     *    **宁可漏判去点击链补判，不在快趟误付 resolve**（计划 T6 保守方向）。
+     *  - 判据**拿不到证据**时按保守方向拒（宁可漏判去点击链补判，不在快趟误付 resolve——
+     *    计划 T6 保守方向）。
      *
      * 逐形态判据（对应 [resolveMapLiteral] 的形态 1~4，全部取**文本**）：
      *  1. 静态工厂 `Map.of(...)` / `Map.ofEntries(...)` / `Maps.newHashMap(...)`：调用文本头
@@ -875,8 +879,24 @@ object ArgResolver {
      *  2. builder 链 `MapUtil.builder(...).put(...).build()`：文本头接收者 ∈ [MAP_BUILDER_RECEIVERS]
      *     且方法名 ∈ [MAP_BUILDER_ROOT_METHODS]；
      *  3. `new HashMap<...>(...)` / `new HashMap<>() {{ ... }}`：`new` 后类名 ∈ [MAP_TYPE_NAMES]；
-     *  4. 变量/字段引用 `params`：引用名词根含 `param` / `map`（demo 形态二 `params` 的真实命名；
-     *     取类型名须 resolve，快趟不付——变量类型不是 Map 时点击链 locate 返回 null 兜底）。
+     *  4. 变量/字段引用 `params`：**两级**判据——① 名字词根门：引用名含 `param` / `map`
+     *     （**大小写不敏感**，故 `params` 与驼峰 `queryMap` 都进 ②）；② 声明类型文本门：由
+     *     [declaredTypeTextOf] 零 resolve 地取声明的类型文本，裸类型简单名须 ∈ [MAP_TYPE_NAMES]
+     *     或以 [MAP_TYPE_SUFFIX] 结尾。
+     *
+     * 为什么要两级（真机验收回归修复，2026-12-14）：只做 ① 时，全小写词根名（`paramStr` /
+     * `mapKey` / `paramsJson`）会让 `String paramStr` 这类**非 Map** 实参也过门——快趟出图标、
+     * 点击链 `MapParamsQueryLocator.locate` 拿不到 SQL → **死图标**（券03 前的
+     * `MapParamsQueryLocator.isAnchor(call)` 会 resolve 出 `String` 而拒，故属券03 引入的回归）。
+     * ② 把「名字巧合」从放行面挪回早退面：`params` / `queryMap`（声明 `Map<String, Object>` /
+     * `HashMap<...>`）仍放行；`String paramStr` 拒。
+     *
+     * ② 的取舍（为什么是文本而不是 resolve）：`(reference.resolve() as? PsiVariable)` 能拿到
+     * 精确声明，但 resolve 正是快趟红线；改为沿祖先链**按作用域由内向外**找同名声明的
+     * `typeElement.text`（见 [declaredTypeTextOf]，零 resolve）。代价是几类声明文本取不到——
+     * 跨类/带非 `this` 限定符的引用、继承字段、`var` 推断、try-with-resources 资源——这些一律
+     * 按保守方向**拒**（最坏结果是该调用不出图标、用户仍可走既有 Wrapper/JPA 入口，不会出现
+     * 点了没反应的死图标）。
      *
      * @param expression 实参表达式（可 null——null 直接放行，交给点击链定论）
      * @return true = 可能是 Map 形态（快趟照常出标记，点击链完整判定）；false = 必不是（快趟早退）
@@ -908,7 +928,17 @@ object ArgResolver {
             }
             is PsiReferenceExpression -> {
                 val name = current.referenceName ?: return false
-                return name.contains(MAP_VAR_ROOT_PARAM) || name.contains(MAP_VAR_ROOT_MAP)
+                // ① 名字词根门（O(1)）：demo 形态二的真实命名 `params` / `queryMap`。
+                //    大小写不敏感——`queryMap` 这类驼峰命名要能进 ② 由类型文本定论。
+                if (!name.contains(MAP_VAR_ROOT_PARAM, ignoreCase = true) &&
+                    !name.contains(MAP_VAR_ROOT_MAP, ignoreCase = true)
+                ) return false
+                // ② 声明类型文本门（零 resolve）：词根命中只说明「名字像」，还要看声明类型，
+                //    否则 `String paramStr` 这类全小写词根名会误放行 → 死图标（见 KDoc）。
+                val rawTypeName = declaredTypeTextOf(current, name)
+                    ?.substringBefore('<')?.trim()?.substringAfterLast('.')
+                    ?: return false
+                return rawTypeName in MAP_TYPE_NAMES || rawTypeName.endsWith(MAP_TYPE_SUFFIX)
             }
             else -> {
                 // 字面量/数组/lambda/方法引用等：resolveMapLiteral 对这些形态同样一律不认领
@@ -917,16 +947,91 @@ object ArgResolver {
         }
     }
 
+    /**
+     * 变量引用的**声明类型文本**（[looksLikeMapArgument] 形态 4 的第二级判据，零 resolve）。
+     *
+     * 做法：沿祖先链按 Java 作用域**由内向外**找同名声明，命中即返回其 `typeElement.text`：
+     *  1. 局部变量——所在 [PsiCodeBlock] 的声明语句（含 `foreach` 形参）；
+     *  2. 形参——所在方法/构造器的形参表、lambda 形参表、`catch` 形参；
+     *  3. 字段——所在类的字段声明。
+     *
+     * 为什么不用 `reference.resolve()`：resolve 是 gutter 快趟红线（性能分析第十一期 §5.2 #2），
+     * 快趟只为「形似」判定付费；声明文本够用且零 resolve。
+     *
+     * **拿不到就返回 null**（调用方按保守方向拒）：带非 `this` 限定符的跨类引用（`other.params`）、
+     * 继承字段、`var` 推断声明（`typeElement.text` 是 `var`，非 Map 名）、try-with-resources
+     * 资源等。代价是这些形态**不出图标**（漏判），而不是出点了没反应的死图标。
+     *
+     * @param reference 实参里的引用表达式
+     * @param name      引用名（已过名字词根门）
+     * @return 声明类型文本；声明拿不到返回 null
+     */
+    private fun declaredTypeTextOf(reference: PsiReferenceExpression, name: String): String? {
+        // 限定符只认 `this`（`this.params` 与裸 `params` 同作用域）；`other.params` 的声明在别处，取不到
+        val qualifier = reference.qualifier
+        if (qualifier != null && qualifier !is PsiThisExpression) return null
+        var scope: PsiElement? = reference.parent
+        while (scope != null) {
+            val found: String? = when (scope) {
+                is PsiCodeBlock -> declaredTypeTextInBlock(scope, name)
+                is PsiMethod -> scope.parameterList.parameters
+                    .firstOrNull { it.name == name }?.typeElement?.text
+                is PsiLambdaExpression -> scope.parameterList?.parameters
+                    ?.firstOrNull { it.name == name }?.typeElement?.text
+                is PsiCatchSection -> scope.parameter?.takeIf { it.name == name }?.typeElement?.text
+                is PsiClass -> scope.fields.firstOrNull { it.name == name }?.typeElement?.text
+                else -> null
+            }
+            if (found != null) return found
+            scope = scope.parent
+        }
+        return null
+    }
+
+    /**
+     * 在 [block] 的直接语句里找名为 [name] 的局部变量声明，返回其类型文本（零 resolve）。
+     *
+     * 只看**直接语句**（`PsiDeclarationStatement` / `foreach` 形参），不下钻嵌套块——嵌套块里的
+     * 同名变量是另一个作用域，且下钻会引入无界遍历。`for (Map<..> params = ...; ...)` 这种
+     * 初始化区声明不在本扫描面内（拿不到 → 调用方保守拒）。
+     */
+    private fun declaredTypeTextInBlock(block: PsiCodeBlock, name: String): String? {
+        for (statement in block.statements) {
+            val declared: List<PsiVariable> = when (statement) {
+                is PsiDeclarationStatement -> declaredVariablesOf(statement.declaredElements)
+                is PsiForeachStatement -> listOfNotNull(statement.iterationParameter)
+                else -> emptyList()
+            }
+            declared.firstOrNull { it.name == name }?.let { return it.typeElement?.text }
+        }
+        return null
+    }
+
+    /** 声明语句的元素数组里的变量部分（`PsiVariable` 过滤，零 resolve）。 */
+    private fun declaredVariablesOf(elements: Array<PsiElement>): List<PsiVariable> {
+        val out = ArrayList<PsiVariable>(elements.size)
+        for (element in elements) {
+            if (element is PsiVariable) out += element
+        }
+        return out
+    }
+
     /** 静态工厂形态的方法名（与 [resolveMapFactoryCall] 的 when 分支同源）。 */
     private val MAP_FACTORY_METHOD_NAMES = setOf(
         "of", "ofEntries", "newHashMap", "newLinkedHashMap", "newTreeMap", "newConcurrentHashMap",
     )
 
-    /** 变量名词根之一：`params` / `param` / `queryParams`（demo 形态二的真实命名）。 */
+    /** 变量名词根之一：`params` / `param` / `queryParams`（demo 形态二的真实命名，大小写不敏感匹配）。 */
     private const val MAP_VAR_ROOT_PARAM = "param"
 
-    /** 变量名词根之二：`...Map` / `map`（`dataMap` / `conditionMap` 等）。 */
+    /** 变量名词根之二：`...Map` / `map`（`dataMap` / `conditionMap` / `queryMap`，大小写不敏感匹配）。 */
     private const val MAP_VAR_ROOT_MAP = "map"
+
+    /**
+     * 声明类型简单名后缀：`*Map`（`QueryParamMap` / 自定义 `MyPageMap` 等 [MAP_TYPE_NAMES]
+     * 未列全的 Map 实现/别名）。与 [MAP_TYPE_NAMES] 一起构成形态 4 的类型门。
+     */
+    private const val MAP_TYPE_SUFFIX = "Map"
 
     /**
      * T-MSW：把 Map 字面量表达式静态展开为有序键值对。

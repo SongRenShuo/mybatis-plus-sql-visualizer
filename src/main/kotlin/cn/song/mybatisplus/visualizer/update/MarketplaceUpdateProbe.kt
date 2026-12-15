@@ -84,6 +84,32 @@ object MarketplaceUpdateProbe {
      */
     const val FILES_BASE = "https://downloads.marketplace.jetbrains.com/files"
 
+    /**
+     * 市场下载网关（`plugins.jetbrains.com/plugin/download`）——[downloadUrlOf] 的**首选**形态。
+     *
+     * ## 为什么不用裸 CDN 直链（2026-12-15 实验背景，勿删）
+     *
+     * 2026-12-15 实测（8 次完整下载 + 5 分钟观察）：裸 CDN 直链
+     * （[FILES_BASE]/…，即接口 `file` 字段拼出的地址）**不计入 Marketplace 下载量**——
+     * 统计口径在市场侧网关，不在 CDN。而市场网页「Download」按钮走的是网关 URL：
+     *
+     * ```
+     * plugin/download?plugin=<数值 id>&updateId=<条目 id>
+     * ```
+     *
+     * 它 302 到 CDN 且带 `updateId` / `pluginId` / `family=INTELLIJ` 全套参数——这是**最可能
+     * 被市场统计记账**的入口（同样不保证：网关可能也不计数、统计或有聚合延迟）。
+     *
+     * ## 取舍：与裸 CDN 相比无任何损失
+     *
+     * 即便网关也不计数，本次改动的损失面为零：**同一包**（网关只是 302 到同一条 CDN 地址），
+     * **同一重定向链**（[UpdateApi.download] 的 `HttpRequests` 默认跟随 redirect，Gitee
+     * Release 附件跳 CDN 已实证），下载端行为不变。赌的是「记账概率从 0 变非 0」。
+     *
+     * @see downloadUrlOf
+     */
+    const val DOWNLOAD_GATEWAY_URL = "https://plugins.jetbrains.com/plugin/download"
+
     /** 连接超时：市场接口在境外，短超时换「不拖死检查更新」（失败只是降级，代价可控）。 */
     private const val CONNECT_TIMEOUT_MS = 3_000
 
@@ -94,7 +120,8 @@ object MarketplaceUpdateProbe {
      * 探测结果（计划 §五 T4 要求的最小字段集）。
      *
      * @param version 市场版本号（`YYYY.M.D`，与自研清单同一套 [VersionComparator] 口径）
-     * @param downloadUrl 市场包下载地址（`downloads.marketplace.jetbrains.com`）
+     * @param downloadUrl 市场包下载地址（首选 [DOWNLOAD_GATEWAY_URL] 网关形态，302 到
+     *   `downloads.marketplace.jetbrains.com` 的包；`id` 缺失时回落 [FILES_BASE] 直链）
      * @param updateId 平台更新条目 id（对账用：包内 `plugin.xml` 与页面元数据都按它索引）
      * @param since 条目声明的最低 IDE 构建（原文，如 `243.0`）；null = 未声明
      * @param until 条目声明的最高 IDE 构建（原文）；null = 未声明（无上限）
@@ -113,6 +140,8 @@ object MarketplaceUpdateProbe {
          * 另一个接口），而**编造文案比留空更糟**——设置页对 null 的既有渲染是 `—`，
          * 通知正文也已有空态分支（[StartupUpdateCheck] 的 `changeNotesHtml` 兜底）。
          * `sinceBuild` 用条目原文（已过兼容性过滤，不会再触发「要求更高 IDE」的警告）。
+         * `source` 置 MARKETPLACE：市场胜出时用户装的就是 downloads.marketplace.jetbrains.com
+         * 的包，通知/设置页的「通道」文案据此分流（此前一律标「Gitee 通道」，文案失真）。
          */
         fun toManifest(): UpdateManifest = UpdateManifest(
             version = version,
@@ -120,6 +149,7 @@ object MarketplaceUpdateProbe {
             changeNotes = null,
             publishDate = null,
             sinceBuild = since,
+            source = ManifestSource.MARKETPLACE,
         )
     }
 
@@ -246,12 +276,15 @@ object MarketplaceUpdateProbe {
         runCatching { ApplicationInfo.getInstance().build.baselineVersion }.getOrNull()
 
     /**
-     * 下载地址拼装：`file` 已是相对 `/files/` 的完整路径（实测 `33633/1234554/…zip`），直接拼。
+     * 下载地址拼装：**首选网关 URL**（[DOWNLOAD_GATEWAY_URL]，市场网页 Download 按钮同款
+     * 入口，取数口径见该常量 KDoc）；`entry.id` 拿不到时回落 [FILES_BASE] 直链拼法。
      *
      * 兜底分支只防「某天接口只给文件名」这一种形态（此时用插件 id + updateId 补路径），
      * 两种形态拼出的地址都指向真实对象，不会拼出一条 404 的假地址。
      */
     internal fun downloadUrlOf(entry: MarketEntry): String {
+        val id = entry.id
+        if (id != null) return "$DOWNLOAD_GATEWAY_URL?plugin=$PLUGIN_NUMERIC_ID&updateId=$id"
         val path = entry.file.orEmpty().trim().trimStart('/')
         return if (path.contains('/')) "$FILES_BASE/$path" else "$FILES_BASE/$PLUGIN_NUMERIC_ID/${entry.id}/$path"
     }

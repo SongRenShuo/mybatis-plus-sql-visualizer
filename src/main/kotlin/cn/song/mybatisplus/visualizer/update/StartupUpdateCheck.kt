@@ -323,17 +323,22 @@ class StartupUpdateCheck : ProjectActivity {
             dirRaw.isNotBlank() && !alreadyCheckedLocal
 
         /**
-         * 通知内容：第一行版本号（`版本 2026.8.22-beta.1（Gitee 通道）`），
+         * 通知内容：第一行版本号（`版本 2026.8.22-beta.1（Gitee 通道）`，市场胜出的载荷则标
+         * `（Marketplace 通道）`——通道后缀必须与 [UpdateManifest.source] 对得上，见 T-更新通知通道文案），
          * 随后变更日志有序列表。T-DynUpdate：Gitee 入口收敛为动作行按钮，
          * 正文末尾原内嵌「查看 Gitee 发布页」链接与动作行重复已移除。纯函数（单测直接覆盖）。
          *
-         * @param manifest 可用更新的清单（版本号 + 变更日志）。
+         * @param manifest 可用更新的清单（版本号 + 变更日志 + 来源通道）。
          * @param betaOnMarketplace 当前跑的是 `-beta.N` **且**平台来源已回到 Marketplace 时置 true：
          *   平台可能在后台把这个内测版直接换成更高的正式版（评审 M6）。用户未必会打开设置页，
          *   所以这句必须出现在「发现新版本」的通知里，而不是只写在设置页的提示行。
          */
         internal fun notificationContent(manifest: UpdateManifest, betaOnMarketplace: Boolean = false): String {
-            val versionLine = MpSqlVisualizerBundle.message("update.notification.versionLine", manifest.version)
+            val versionLineKey = when (manifest.source) {
+                ManifestSource.MARKETPLACE -> "update.notification.versionLine.marketplace"
+                ManifestSource.GITEE -> "update.notification.versionLine"
+            }
+            val versionLine = MpSqlVisualizerBundle.message(versionLineKey, manifest.version)
             val titles = manifest.changeNotes?.lineSequence()
                 ?.map { stripVersionPrefix(it.trim()) }
                 ?.filter { it.isNotEmpty() }

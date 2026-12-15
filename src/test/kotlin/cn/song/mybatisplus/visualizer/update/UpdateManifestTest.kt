@@ -43,6 +43,19 @@ class UpdateManifestTest {
     }
 
     @Test
+    fun parseLegacyManifestWithoutSourceFallsBackToGitee() {
+        // T-更新通知通道文案：旧清单 JSON 无 source 字段（现网 update/update.json 就是这个形态），
+        // 解析必须回落 GITEE——既不破坏 Gson 反序列化，也不让老清单被误标成市场包
+        val m = parseManifest("""{"version":"2026.12.12","downloadUrl":"https://gitee.com/x/y.zip"}""")
+        assertEquals(ManifestSource.GITEE, m?.source)
+        // parseManifest 只服务 Gitee/预览清单：显式传了 source 字段也不改判（市场载荷只出自 toManifest）
+        val withField = parseManifest(
+            """{"version":"2026.12.12","downloadUrl":"https://x/y.zip","source":"MARKETPLACE"}""",
+        )
+        assertEquals("parseManifest 不读清单里的 source 字段", ManifestSource.GITEE, withField?.source)
+    }
+
+    @Test
     fun missingRequiredFieldsIsNull() {
         assertNull(parseManifest("""{"downloadUrl":"https://x/y.zip"}"""))
         assertNull(parseManifest("""{"version":"2026.8.14"}"""))

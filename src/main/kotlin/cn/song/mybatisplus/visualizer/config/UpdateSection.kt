@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.update.DevUpdateMode
 import cn.song.mybatisplus.visualizer.update.LocalPackage
 import cn.song.mybatisplus.visualizer.update.LocalPackageScanner
 import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
+import cn.song.mybatisplus.visualizer.update.ManifestSource
 import cn.song.mybatisplus.visualizer.update.PluginCopies
 import cn.song.mybatisplus.visualizer.update.PluginCopy
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner
@@ -1003,7 +1004,14 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             State.Checking -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.checking")
             State.UpToDate -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.upToDate")
             State.Available -> statusLabel.text =
-                MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() ?: "?")
+                // T-更新通知通道文案：远端载荷按来源分流通道标注（市场胜出时装的是 Marketplace 包，
+                // 与 Gitee 清单载荷共用一行会重犯「市场包标 Gitee 通道」的失真）；本地包无网络来源，
+                // pendingLocalPackage 分支保持原 key 不带通道标注
+                if (pendingLocalPackage == null && pendingManifest?.source == ManifestSource.MARKETPLACE) {
+                    MpSqlVisualizerBundle.message("settings.update.available.marketplace", pendingVersion() ?: "?")
+                } else {
+                    MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() ?: "?")
+                }
             State.Downloading -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.downloading")
             State.Installed -> statusLabel.text = buildString {
                 append(MpSqlVisualizerBundle.message("settings.update.installed"))

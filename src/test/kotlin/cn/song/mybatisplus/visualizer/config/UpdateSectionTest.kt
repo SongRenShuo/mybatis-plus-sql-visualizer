@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.config
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode
 import cn.song.mybatisplus.visualizer.update.LocalPackage
 import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
+import cn.song.mybatisplus.visualizer.update.ManifestSource
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.CheckResult
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner.InstallResult
@@ -75,6 +76,37 @@ class UpdateSectionTest : BasePlatformTestCase() {
         // 变更日志文本域展示 changeNotes
         assertTrue(section.notesArea.text.contains("line1"))
         assertTrue(section.notesArea.text.contains("line2"))
+    }
+
+    fun testRenderAvailableMarketplaceSourceLabelsMarketplaceChannel() {
+        // T-更新通知通道文案：市场胜出的载荷（toManifest，source=MARKETPLACE）——状态行标注
+        // Marketplace 通道，不得沿用不带来源的基础文案（用户会以为装的是 Gitee 包）
+        val manifest = UpdateManifest(
+            "2026.12.12",
+            "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+            null, null, null,
+            ManifestSource.MARKETPLACE,
+        )
+        section.renderCheck(CheckResult.Available(manifest))
+        assertEquals(UpdateSection.State.Available, section.state)
+        assertEquals(
+            MpSqlVisualizerBundle.message("settings.update.available.marketplace", "2026.12.12"),
+            section.statusLabel.text,
+        )
+        assertFalse(
+            "市场载荷不得沿用 Gitee 分支文案",
+            section.statusLabel.text == MpSqlVisualizerBundle.message("settings.update.available", "2026.12.12"),
+        )
+    }
+
+    fun testRenderAvailableGiteeSourceKeepsBaseStatusLine() {
+        // 清单胜出（source=GITEE，含旧缺省）：状态行逐字保持原 key 文案 + 既有通道后缀机制不变
+        val manifest = UpdateManifest("2026.12.12", "https://gitee.com/x.zip", null, null, null)
+        section.renderCheck(CheckResult.Available(manifest))
+        assertEquals(
+            MpSqlVisualizerBundle.message("settings.update.available", "2026.12.12"),
+            section.statusLabel.text,
+        )
     }
 
     fun testRenderUpToDate() {
