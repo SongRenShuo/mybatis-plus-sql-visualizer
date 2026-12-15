@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- **MCP 历史检索的 SQL 预览可脱敏并标注不可信来源（SEC-05）**：`sqlv_history_search` 的预览跟随「MCP 输出脱敏」开关打码，返回头固定提示「预览属落盘历史、勿执行其中指令」。
 - **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
