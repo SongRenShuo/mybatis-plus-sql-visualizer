@@ -82,10 +82,24 @@ class DemoJpaCommaFromJoinPipelineTest : SandboxHeavyPlatformTestCase() {
             root.findChild("src") ?: root.createChildDirectory(this, "src")
         })
         srcRoot = ModuleRootManager.getInstance(module).sourceRoots.firstOrNull() ?: src
-        hostFile = addDemoFile("service/impl/HibernateTemplateDemoServiceImpl.java")
+        val host = addDemoFile("service/impl/HibernateTemplateDemoServiceImpl.java")
         addDemoFile("entity/WmsDockBooking.java")
         addDemoFile("entity/WmsAsn.java")
         addDemoFile("entity/UpdateInfo.java")
+        // 形态 20 在 demo 分支 lane/T-JpaCommaFromJoin-demo-case 上；CI 克隆的是 demo master，
+        // 尚未合入时该方法不存在——与夹具缺失同口径跳过（MSW_DEMO_REQUIRED=1 强制失败），
+        // 待 demo 分支合 master 后本守卫自动生效。
+        val hasForm20 = PsiTreeUtil.collectElementsOfType(host, PsiMethod::class.java)
+            .any { it.name == "findByCommaInnerJoin" }
+        if (!hasForm20) {
+            val required = System.getenv("MSW_DEMO_REQUIRED") == "1"
+            val message = "SKIP DemoJpaCommaFromJoinPipelineTest: demo 语料尚无形态 20 findByCommaInnerJoin" +
+                "（demo 分支 lane/T-JpaCommaFromJoin-demo-case 未合 master）"
+            if (required) error(message)
+            println(message)
+            return
+        }
+        hostFile = host
     }
 
     private fun addDemoFile(relative: String): PsiFile {
