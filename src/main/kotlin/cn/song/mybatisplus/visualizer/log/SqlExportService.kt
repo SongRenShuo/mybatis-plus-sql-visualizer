@@ -13,6 +13,8 @@ import cn.song.mybatisplus.visualizer.util.DisplayMasker
  * 文件选择，写盘在后台线程（大集不卡 EDT，第四轮 R4 口径）。
  *
  * CSV：RFC 4180 口径——含逗号/引号/换行的字段双引号包裹、内部双引号加倍；首行表头。
+ * 公式注入中和（SEC-06）：CSV/TSV 单元格以 `=` `+` `-` `@` `\t` `\r` 起头时前置单引号
+ * （见 [neutralizeFormula]）——导出行内容源自应用日志/数据库原文，可被第三方数据写成公式。
  * TSV：制表符分隔，字段内 tab/换行替换为空格（TSV 无转义机制，防串列）。
  * TXT：人读形态——分隔线 + 时间/来源/耗时元信息 + 完整 SQL 原文（多行保形）。
  * SQL：可执行脚本形态（T-ExportSqlFormat，O-131/R77/D131/V154）——文件头计数注释 + 逐条
@@ -36,11 +38,35 @@ object SqlExportService {
     /** 表头（CSV/TSV 共用列序；TXT 用分隔线形态）。 */
     private val HEADER = listOf("time", "source", "duration_ms", "sql")
 
-    /** CSV 字段转义：含逗号/引号/换行/回车即包裹，内部双引号加倍。 */
-    internal fun csvField(value: String): String =
-        if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
-            "\"" + value.replace("\"", "\"\"") + "\""
-        } else value
+    /**
+     * SEC-06（T-SecurityRedTeamV2）：公式注入触发字符——表格软件（Excel / LibreOffice / WPS）把以
+     * `=` `+` `-` `@` 起头的单元格当公式求值（`=cmd|'/c calc'!A0`、`-2+3+cmd|…`、`@SUM(1+1)*…`），
+     * `\t` / `\r` 起头同理（OWASP CSV Injection 口径）。导出内容源自应用日志与数据库原文，
+     * 攻击者可把载荷写进字段值，用户一打开表格就可能被本机命令执行。
+     */
+    private const val FORMULA_TRIGGERS = "=+-@\t\r"
+
+    /**
+     * 公式注入中和：命中 [FORMULA_TRIGGERS] 起头则前置一个单引号降为文本（导出说明口径）。
+     *
+     * 选前置 `'` 而非前置空格：`'` 是 Excel/LibreOffice/WPS 通用的「强制文本」前缀，且不改单元格
+     * 显示值；前置空格会把空格真写进内容。前缀加在 RFC 4180 引号包裹**之前**，故包裹后的单元格
+     * 内容仍以 `'` 起头（`"'=1,2"` 形态），不会被重新解释为公式。
+     */
+    internal fun neutralizeFormula(value: String): String =
+        if (value.isNotEmpty() && value[0] in FORMULA_TRIGGERS) "'$value" else value
+
+    /** CSV 字段转义：先中和公式前缀（SEC-06），再按 RFC 4180 包裹含逗号/引号/换行/回车的字段、内部双引号加倍。 */
+    internal fun csvField(value: String): String {
+        val safe = neutralizeFormula(value)
+        return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+            "\"" + safe.replace("\"", "\"\"") + "\""
+        } else safe
+    }
+
+    /** TSV 字段：先扁平化（tab/换行/回车 → 空格，TSV 无转义机制防串列），再中和公式前缀（SEC-06）。 */
+    internal fun tsvField(value: String): String =
+        neutralizeFormula(value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '))
 
     /**
      * 行集格式化（四格式分发）。
@@ -91,11 +117,10 @@ object SqlExportService {
         val sb = StringBuilder(HEADER.joinToString("\t"))
         sb.append('\n')
         rows.forEach { r ->
-            val flatten = { v: String -> v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ') }
-            sb.append(flatten(r.time)).append('\t')
-                .append(flatten(r.source)).append('\t')
-                .append(flatten(r.durationMs?.toString() ?: "")).append('\t')
-                .append(flatten(r.sql))
+            sb.append(tsvField(r.time)).append('\t')
+                .append(tsvField(r.source)).append('\t')
+                .append(tsvField(r.durationMs?.toString() ?: "")).append('\t')
+                .append(tsvField(r.sql))
             sb.append('\n')
         }
         return sb.toString()
@@ -176,9 +201,7 @@ object SqlExportService {
             if (mask) rows.map { it.copy(sql = DisplayMasker.maskDisplay(it.sql, true)) } else rows
         return when (format) {
             SqlExportFormat.CSV -> formatPortableFlat(effective, ",") { csvField(it) }
-            SqlExportFormat.TSV -> formatPortableFlat(effective, "\t") { v ->
-                v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
-            }
+            SqlExportFormat.TSV -> formatPortableFlat(effective, "\t") { tsvField(it) }
             SqlExportFormat.TXT -> formatPortableTxt(effective)
             // T-ExportSqlFormat 枚举扩员波及此 when：可移植导出是 O-91 独立通道（预览面板自己的
             // 三选对话框，不提供 SQL 选项），与历史/日志导出的 SQL 格式不合并互不替代（计划 §三
