@@ -1,9 +1,13 @@
 package cn.song.mybatisplus.visualizer.converter.jpa;
 
+import cn.song.mybatisplus.visualizer.util.NamingStrategy;
+
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -393,36 +397,38 @@ public final class PartTreeParser {
     }
 
     /**
+     * OrderBy 子句的分段边界（零宽匹配，配合 split 使用）。
+     *
+     * <p>两种边界形态：</p>
+     * <ul>
+     *  <li>连接词：前一个字符是小写/数字，且 And/Or 之后紧跟大写字母
+     *      （"LastNameAscAndFirstNameDesc" 的 And、"LastNameDescOrFirstNameAsc" 的 Or）；</li>
+     *  <li>方向后缀之后的下一属性：Asc/Desc 之前是属性名字符，且其后紧跟大写字母
+     *      （"ScoreDescIdAsc" 的 Desc 之后、"ScoreAscIdDesc" 的 Asc 之后）。</li>
+     * </ul>
+     *
+     * <p>后置的 {@code (?=\p{Lu})} 是 BB-0006 的修复点：属性名中段的 Or/And（purchaseOrder、
+     * sortedAndroid）后面是小写字母，不再被当作连接词切碎；方向后缀边界则让多列
+     * 排序拆成多个属性，而不是合成 ScoreDescId 这种不存在的伪列。</p>
+     */
+    private static final Pattern ORDER_BY_PART_BOUNDARY = Pattern.compile(
+            "(?:(?<=[\\p{Ll}\\p{Nd}])(?:And|Or)|(?<=[\\p{L}\\p{N}](?:Asc|Desc)))(?=\\p{Lu})");
+
+    /**
      * 将 OrderBy 子句拆分为独立的属性项。
      *
-     * 按 "And"/"Or" 拆分，同时考虑 Asc/Desc 后缀。
+     * 按 {@link #ORDER_BY_PART_BOUNDARY} 切分：camelCase 边界的 And/Or 连接词，
+     * 以及 Asc/Desc 之后的下一属性。
      */
     private static List<String> splitOrderByParts(@NotNull String body) {
         List<String> result = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        int i = 0;
-
-        while (i < body.length()) {
-            // 检查 "And" 分隔符
-            if (i > 0 && body.startsWith("And", i) && isCamelCaseBoundary(body, i)) {
-                result.add(current.toString());
-                current = new StringBuilder();
-                i += 3; // skip "And"
-                continue;
-            }
-            // 检查 "Or" 分隔符
-            if (i > 0 && body.startsWith("Or", i) && isCamelCaseBoundary(body, i)) {
-                result.add(current.toString());
-                current = new StringBuilder();
-                i += 2; // skip "Or"
-                continue;
-            }
-            current.append(body.charAt(i));
-            i++;
+        Matcher boundary = ORDER_BY_PART_BOUNDARY.matcher(body);
+        int start = 0;
+        while (boundary.find()) {
+            result.add(body.substring(start, boundary.start()));
+            start = boundary.end();
         }
-        if (current.length() > 0) {
-            result.add(current.toString());
-        }
+        result.add(body.substring(start));
         return result;
     }
 
@@ -645,11 +651,12 @@ public final class PartTreeParser {
      * 但为了避免歧义（如 "AddressCity" 可能是单一属性），默认保留原样。
      * 实际使用时可结合实体元数据解析。
      *
-     * 此处仅做首字母小写标准化。
+     * 首尾归一用 JavaBeans {@code Introspector.decapitalize}——Spring Data {@code PartTree} 的
+     * {@code Part.java} 就是这么做的（实跑 {@code findByURLPath} 命中字段 {@code URLPath}，不是
+     * {@code uRLPath}），故连续大写缩写保持原样，不能无条件小写首字母。
      */
     private static String decamelize(@NotNull String name) {
-        if (name.isEmpty()) return name;
-        return name.substring(0, 1).toLowerCase() + name.substring(1);
+        return NamingStrategy.decapitalize(name);
     }
 
     /**
@@ -716,9 +723,9 @@ public final class PartTreeParser {
         List<String> tokens = splitCamelCase(propertyPart);
         if (tokens.size() < 2) return new NestedPropertyPath(null, propertyPart);
 
-        // 第一个 token 小写后作为候选关联字段名
+        // 第一个 token 按 JavaBeans 规则转候选关联字段名（`Address` → `address`，`URL` 保持 `URL`）
         String firstToken = tokens.get(0);
-        String candidateAssociation = firstToken.substring(0, 1).toLowerCase() + firstToken.substring(1);
+        String candidateAssociation = NamingStrategy.decapitalize(firstToken);
         List<String> remainingTokens = tokens.size() > 1 ? tokens.subList(1, tokens.size()) : java.util.List.of();
         String remainingPath = String.join("", remainingTokens);
 
