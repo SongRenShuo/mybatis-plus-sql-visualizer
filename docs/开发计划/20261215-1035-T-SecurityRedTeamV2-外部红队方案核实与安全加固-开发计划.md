@@ -1,0 +1,206 @@
+# T-SecurityRedTeamV2 — 外部红队方案核实与安全加固开发计划
+
+- 日期：2026-12-15 10:35（UTC+8）
+- 任务源：用户提供的外部 md 文档《MyBatis-Plus SQL Visualizer — 攻击方案》v1.0（2026-12-15）
+- 状态：🔵 已立项 · 待拍板（本轮只做只读核实与计划，未改生产代码）
+- 核实基线：`master` @ `1219ba3f1`（工作区有既有未跟踪文件，与本计划无关）
+- 核实方式：**仅源码只读核实**（读文件 + grep），未执行任何 PoC、未连真库、未启动 IDE/沙盒。
+
+---
+
+## 一、结论摘要
+
+外部文档列了 A–I 九个攻击面、三条利用链。逐条对照当前代码后：
+
+| 判定 | 项 | 说明 |
+| --- | --- | --- |
+| **成立（P0）** | A 环回 Agent 协议无认证 | 读循环对 `CMD_EVENT` 无任何 HELLO/token/对端校验；本机任意进程可直连监听端口注入事件 |
+| **部分成立（P0）** | C MCP 守卫 `/*!50000 */` 绕过 | 独立写语句会被 JSqlParser 结构闸 fail-closed 拦住；但可执行注释**嵌在合法 SELECT 内**（如 `SELECT 1 /*!50000 INTO OUTFILE ... */`）可同时穿过结构闸与 `stripLiterals` 粗扫 |
+| **成立（P0）** | D 更新链无签名/哈希 | 只校验 id/version/顶层布局；`update.json` 无 sha256；`UpdateZipGuard` 只管大小不管条目名 |
+| **部分成立（P1）** | H 导出 XSS | SQL 与参数值已转义；`tableName` / `dialect` / 参数来源名 `$src` 未转义，且导出后自动用浏览器打开 |
+| **部分成立（P1）** | G 明文凭据 | `mp-sql-visualizer.xml` **不存 DB 凭据**（只存默认数据源 id/name）；但 SQL 历史+参数以 Base64 明文落在 `.idea/sql-visualizer/sql-history/`，`enhancedCaptureDesensitize` 默认 false，`sqlv_history_search` 不应用脱敏 |
+| **部分成立（P1）** | I 杂项 | CSV 公式注入成立；其余多为 11-06 自审已登记的既有线索（需复核状态），或文档推断不成立 |
+| **不成立 / 已加固** | B Swing HTML 渲染 SQL | 当前 `src/main` 无 `JEditorPane` / `HTMLEditorKit`；列表走 `SqlLexer` + `SimpleColoredComponent`。历史 `pitfall-swing-html-list-renderer` 是性能问题且已根治 |
+| **不成立** | E `.idea` 注入 `agentArgs` | `ProjectPluginSettings` 只有预览/方言/表名等字段，无 agentArgs/agent 路径；`-javaagent` 参数运行时由插件生成 |
+| **不成立（残余低）** | F XML XXE | `SecureXml` 已设 XInclude=false、FEATURE_SECURE_PROCESSING=true、外部实体 feature=false、外部 DTD 走空实体解析器，并有 DOCTYPE 内部子集膨胀预扫 |
+| **不成立** | H 的 Mermaid/Graphviz/postMessage | 代码库无 Mermaid / Graphviz / postMessage 相关实现 |
+
+一句话：外部文档的**设计层判断方向对**（本机可信假设、黑名单守卫、更新链信任），但具体文件证据有相当一部分过时或错位；真正要修的是 A、C（可执行注释）、D，其次 H/G/I。
+
+---
+
+## 二、逐项核实（证据与读数）
+
+### A. 环回 Agent 协议无认证 — **成立（高）**
+
+- `AgentSessionSupport.kt:472-520`：读循环收到任意帧直接 `handleFrame`，`CMD_EVENT` 分支（`:505`）直接解析并进入消费链；**没有**「必须先收到带合法 token 的 HELLO」的会话状态门。
+- `AgentManager.kt:821 / :963`：`ServerSocket(0, N, InetAddress.getLoopbackAddress())`，绑定 loopback 但不解决本机进程问题。
+- `AgentManager.kt:1262-1274`：premain 通道 `readHelloPid` 只把首帧 HELLO 当 pid 来源；非 HELLO 返回 0 后**仍继续建会话**（注释「按 pid 未知继续」）。
+- `attachAndOffer`（`AgentManager.kt:817-860`）：accept 后直接建会话，无握手校验。
+- 缓解现状：`AgentSessionSupport.kt` 的入队闸门 `if (!listenActiveProvider())` 会在监听关闭时丢弃事件——**仅在增强捕获开启时有效**，不构成认证。
+- 文档 A2「端口抢占」描述有误：IDE 是监听方、agent 是连接方，端口由 `ServerSocket(0)` 临时分配，攻击者无需抢占，直接连上监听口即可。
+- 协议常量：`AgentProtocol.kt` 确为 `[4B len][1B cmd][JSON]`，`MAX_FRAME_LEN = 1MB`，命令 1–5，无 nonce/HMAC。
+
+### B. Swing HTML 渲染 SQL — **不成立（代码已迁移）**
+
+- `grep JEditorPane|HTMLEditorKit|text/html src/main/kotlin` → 0 命中。
+- `SqlListFragmentRenderer.kt` 用 `SqlLexer` 分词 + `SimpleColoredComponent` 片段渲染（`pitfall-swing-html-list-renderer.md` 记录的根治方案已落地）。
+- `LogEntryRendering.kt` 使用 `SimpleColoredComponent`，不拼 HTML。
+- `SafeBrowser.kt:29-33` **确无 scheme 白名单**，但全部调用点（`FeedbackReporting` / `ErrorReportDialog` / `UpdateSection` / `SqlLogPanel` 帮助 / `CommunityDialog`）都是固定内部 URL，SQL 文本不可达。属低优先加固项。
+- 残余 HTML 汇聚：见 H 的 `HtmlReportFormatter`；其余 `JBLabel("<html>...")` 汇聚（`ExplainPlanDialog` / `RollbackSqlDialog` / `SqlPreviewPanelParamPanel`）已转义。
+
+### C. McpSelectGuard 绕过 — **部分成立（P0）**
+
+- 判定序（`McpSelectGuard.kt:73-128`）：空 → 超长（200k）→ **JSqlParser 解析（失败 fail-closed）** → 单语句 → `Select` 结构 → 锁读/INTO → `stripLiterals` 后关键字粗扫。
+- `stripLiterals`（`:133-176`）确实把 `/* ... */` 整体剥掉，**包括 MySQL 可执行注释 `/*!50000 ... */`**。
+- 文档里的独立形态 `/*!50000 DELETE */ FROM users` 会**先死在结构闸**（JSqlParser 解析失败 → SQL_BLOCKED），这条具体 PoC 不成立。
+- 但可执行注释嵌在合法 SELECT 内时：
+  - 结构闸把 `/*!...*/` 当注释忽略，仍判为单条 `Select`；
+  - 粗扫前 `stripLiterals` 又把它剥掉；
+  - 结果 `SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */`、`SELECT /*!50000 SLEEP(10) */ 1` 一类可被放行，随后被 `EXPLAIN <sql>` 包装送进 MySQL 执行。**需本地 MySQL 实测确认（§五 验证项 V-1）**。
+- `EXPLAIN ANALYZE`：`grep -i analyze` 在方言 EXPLAIN 渲染链无命中，文档该条**不成立**。
+- `sqlv_explain` 会执行 SELECT 中的函数（如 `SELECT evil_function()`）：属 11-06 自审已登记线索 #3（`readOnlyHint=TRUE` 只是客户端提示），本轮不重复立项，并入复核项。
+- `sqlv_history_search`：`HistorySearchService` / `SqlVisualizerHistorySearchTool` 中**无任何 mask/desensitize 调用**，SQL 预览原样返回；提示注入面成立（模型侧隔离无法在插件内彻底解决，但应做输出边界与脱敏）。同 11-06 #7。
+
+### D. 本地/共享盘更新无签名 — **成立（P0）**
+
+- `LocalPackageScanner.kt`：只走 `PluginPackageOwnership.verify`（id 逐字匹配 + 顶层唯一目录 `mybatis-plus-sql-visualizer` + since-build），无签名、无哈希。
+- `UpdateZipGuard.kt`：只做条目数 / 单条目 64MB / 总 128MB 上限与头声明谎报检测；**不校验条目名**（`../`、绝对路径、反斜杠、盘符、Windows 保留名都不在守卫里），解压交给平台 `StartupActionScriptManager.UnzipCommand`（`PlatformPluginInstaller.kt:106-108`）。
+- `update/update.json` 字段：`version` / `downloadUrl` / `changeNotes` / `publishDate` / `sinceBuild`，**无 sha256/签名**。
+- `UpdateSource.manifestUrl()` 允许 `-Dmpvs.update.manifest.url` 覆盖，未限制 scheme（`http://` 可用，文档成立）；`previewManifestUrl` 同理。
+- 同 11-06 #5/#6 已登记；本轮补「下载包无哈希校验」与「manifest 可降级 http」两条现状确认。
+
+### E. `-javaagent` / premain 劫持 — **文档主路径不成立**
+
+- `.idea/mp-sql-visualizer.xml`（`ProjectPluginSettings.kt`）字段仅 `useProjectSettings` / `dialect` / `dialectAuto` / `replaceParams` / `formatSql` / 逻辑删除 / 表前缀后缀 / 表名推断 / 忽略字段 / 列校准——**无 agentArgs、无 agent 路径、无更新目录**。
+- `PremainInjection.kt:87` 的 `-javaagent:<jar>=<agentArgs>` 由插件在 `updateJavaParameters` 运行时拼出；`jarPath` 来自插件资源提取（`AgentManager.kt:1296` `extractPremainAgentJar`），落 `PathManager.getPluginTempPath()/mpsv-agent/mps-sql-agent-<crc32>.jar`，非项目目录。
+- 残余：同用户低权限进程可替换临时目录里的 jar（同用户权限本来就能做更多）；建议复用前校验长度 + CRC（现状只校验长度 `target.length() == bytes.size`）——低优先。
+
+### F. XML 解析 — **已加固，残余低**
+
+- `SecureXml.kt:170-186`：`FEATURE_SECURE_PROCESSING=true`、`disallow-doctype-decl=false`（MyBatis DTD 需要，有守卫钉住）、`external-general-entities=false`、`external-parameter-entities=false`、`isXIncludeAware=false`、`ACCESS_EXTERNAL_DTD="all"` 但自定义 `entityResolver` 恒返回空流；另有 DOCTYPE 内部子集膨胀静态预扫。
+- 残余：`ACCESS_EXTERNAL_SCHEMA` 未显式置空（当前无 schema 校验路径，属硬化补全）；DTD 离线映射已有测试覆盖。低优先。
+
+### G. 明文凭据 — **部分成立**
+
+- `DataSourceSettings.kt:19-31`：只持久化 `defaultDataSourceId` / `defaultDataSourceName`，**不存密码**；DB 密码由 IDE 自带凭据存储管理。
+- SQL 历史与参数：`SqlLogAutoSaver.kt:500-540` 把 `params` 等编码写入 `-- pd:` 行（`SqlLogParamCodec`，Base64 不是加密），默认目录 `.idea/sql-visualizer/sql-history/`；`.gitignore` 已忽略 `.idea`，提交进 git 的风险降低，但本机明文仍在。
+- `PluginSettings.kt:729`：`enhancedCaptureDesensitize` 默认 `false`；`enhancedCaptureEnabled` 默认 `true`。
+- `sqlv_history_search` 不应用脱敏（见 C），同 11-06 #7。
+- 文档「`mp-sql-visualizer.xml` 含凭据」**不成立**；「历史/参数明文落盘」成立。
+
+### H. 导出 XSS — **部分成立（P1）**
+
+- `HtmlReportFormatter.kt:71-73`：`tableName`、`dialect` 直接 `"<b>$it</b>"` 未转义；`:147` 参数来源 `$src` 未转义（参数值已 `escapeHtml`）；SQL 主体经 `SqlLexer` + `escapeHtml` 已安全。
+- `ShareDialog.kt:242`：导出后 `BrowserUtil.open(file.toURI().toString())` 自动打开。
+- `DiagnosticReportFormatter.kt` 全量转义；`MarkdownFormatter.kt` 表格单元格走 `escapeForMdTable`。
+- Mermaid / Graphviz / postMessage：全仓 0 命中，不成立。
+
+### I. 杂项
+
+- **CSV 公式注入 — 成立（低）**：`SqlExportService.kt:39-42` 的 `csvField` 只做 RFC 4180 引号包裹，不中和 `=`/`+`/`-`/`@` 开头字段（`TSV` 共用同一 escape）。
+- **ReDoS / 输入上限 / 递归深度**：11-06 自审 #17/#18/#20/#21/#24 已登记；本轮抽查 `SqlVisualizerReverseSqlTool` / `SqlVisualizerCheckSqlTool` 未见长度上限，`HistorySearchService` 正则有 `MAX_SCAN_ENTRIES` 但无单次匹配成本预算——列复核项，不重复确认。
+- **设置导入**：`SettingsIO.exportToJson` 只含 23 个预览/方言字段，不含更新目录/agent 设置；文档「导入可注入更新目录/agentArgs」不成立。`dynamicTableNameRules` 正则导入属 11-06 #25。
+- **路径穿越（导出文件名）**：本轮未发现文件名来自 SQL/表名，列复核项。
+- **错误报告外带**：`FeedbackApi` 固定端点，11-06 审计记为已加固。
+
+---
+
+## 三、工作分解（lane 与验收）
+
+> 约束：默认只做本地改动与定向测试，**不 push / 不 merge / 不 tag**；新增文件名含 `Guard` 或以 `SourceScanTest` 结尾的测试类，须在**同一提交**登记进 `GuardSelfTestCoverageMetaGuardTest.GUARD_CLASSES`（见 `docs/LESSONS.md` L172）。合流前最小门禁跑 `GuardSelfTestCoverageMetaGuardTest`；新增/改名测试类再加 `testFast`。
+
+### SEC-01（P0）环回 Agent 会话认证
+
+- 改法：`AgentProtocol.agentArgs` 增加每会话随机 `token`（SecureRandom，十六进制）；`SenderLoop` 发 HELLO 时回带 token；IDE 侧在创建会话前校验 HELLO.token，**未通过 HELLO 前丢弃 EVENT/CONFIG_ACK**；`AgentManager` 的 attach/premain 两条 accept 链共用同一校验。旧 agent 兼容策略需拍板（建议：同制品分发，版本恒同对，不做旧版兼容）。
+- 落点：`AgentProtocol.kt`、`AgentManager.kt`、`AgentSessionSupport.kt`、`sub-projects/sql-visualizer-agent/.../SenderLoop.java`（+ `WsSenderLoop` 若共用）。
+- 验收：新增纯逻辑测试覆盖「无 token / 错 token / 未 HELLO 先 EVENT 均拒绝，正确 token 后正常收事件」；跨侧常量守卫（`AgentProtocolSyncTest`）同步；不新增真机依赖。
+- 备注：`HELLO` body 现为 `{"pid":<n>}` 严格形态解析，扩键时两侧同步改并更新 `AgentProtocolSyncTest`。
+
+### SEC-02（P0）McpSelectGuard 可执行注释封堵
+
+- 改法：在 `checkSingleSelect` 的解析前/粗扫前识别 MySQL 可执行注释 `/*!`（含 `/*+` 优化器 hint 需区分：hint 不执行语句，可放行但需记录）；对 `/*!` 直接拒绝，或将其内容按 SQL 文本参与关键字粗扫与结构判定（建议直接拒绝，fail closed）。
+- 落点：`McpSelectGuard.kt`；`stripLiterals` 不再把 `/*!` 当普通块注释静默剥离。
+- 验收：新增用例覆盖 `SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */`、`SELECT 1 /*!50000 SLEEP(5) */`、`/*!50000 DELETE */ FROM t`、`SELECT /*!50000 1 */` 等；**V-1 本地 MySQL 实测**确认拒绝/放行行为与预期一致。
+
+### SEC-03（P0）HTML 报告转义补全
+
+- 改法：`HtmlReportFormatter` 的 `tableName`、`dialect`、参数来源 `src` 全部走 `escapeHtml`；抽一个共享 HTML 转义工具（或复用现有 `escapeHtml`）替换重复实现。
+- 验收：新增测试含 `<script>` / `<img onerror>` / `"` / `'` 注入到 tableName、dialect、source，断言输出无未转义标签；SQL 主体与参数值行为不变。
+
+### SEC-04（P0）更新链完整性
+
+- 改法：
+  1. `update.json` 增 `sha256`（构建/发布脚本生成，`update/preview.update.json` 同步）；`PluginUpdateRunner` 下载后校验 sha256 不符即拒装。
+  2. `UpdateZipGuard` 增加条目名校验：拒绝绝对路径、`..` 段、反斜杠、盘符、Windows 保留名/尾随点、以及解压后越出目标目录的归一化路径。
+  3. `UpdateSource.manifestUrl()` 对非 `https://` 的覆盖值默认拒绝（或仅在显式开发开关下允许 `http://localhost`），文档同步。
+- 验收：单测覆盖坏 hash、zip-slip 条目、`http://` 覆盖；正常包路径不回归。
+- 备注：Ed25519 签名作为 SEC-11（P2）单独排期，先落 sha256 + 名字校验。
+
+### SEC-05（P1）历史检索脱敏与不可信内容边界
+
+- 改法：`sqlv_history_search` 输出前按 `enhancedCaptureDesensitize`（或新增 MCP 输出脱敏设置）走 `DisplayMasker`；SQL 预览包一层显式「不可信内容」边界标记，降低提示注入影响。
+- 验收：脱敏开/关两态测试；`detail=false` 紧凑清单不回归。
+
+### SEC-06（P1）CSV/TSV 公式注入中和
+
+- 改法：`csvField`（及 TSV 共用 escape）对以 `=` `+` `-` `@` `\t` `\r` 开头的字段加前导 `'` 或前置空格（拍板选一种，建议 `'` 并写进导出说明）。
+- 验收：新增用例覆盖公式开头与正常字段不回归。
+
+### SEC-07（P1）SafeBrowser scheme 白名单
+
+- 改法：`SafeBrowser.browse` 只放行 `http` / `https`（如需 `mailto` 再加），其它 scheme 记日志并拒绝。
+- 验收：`SafeBrowserTest` 补 `file:` / `smb:` / `ms-msdt:` 被拒；现有固定 URL 调用点不回归。
+
+### SEC-08（P1）SecureXml 硬化补全
+
+- 改法：显式 `ACCESS_EXTERNAL_SCHEMA = ""`；补一条 XInclude 被禁的回归用例（若已有则复用）。
+- 验收：现有 XML/DTD 测试全绿。
+
+### SEC-09（P1）11-06 自审未闭环线索复核
+
+- 范围：`docs/安全审计/2026-11-06/NEEDS-VALIDATION.md` 中 #3/#4/#5/#6/#7/#8/#11/#12/#17/#18/#20/#21/#22/#23/#24/#25 的当前状态逐条核对（源码是否已改、有无测试），产出「已修复 / 仍存在 / 不成立」三态台账，不直接改代码。
+- 验收：复核表落盘到本计划附录或验收文档。
+
+### SEC-10（P2）更新包 Ed25519 签名
+
+- 改法：公钥硬编码，发布流程签名 zip，安装前验签；与 SEC-04 的 sha256 并存。
+
+### SEC-11（P2）残余与文档
+
+- premain agent jar 复用前校验 CRC（不只是长度）。
+- README/设置页提示：SQL 历史与参数以可读形式落在 `.idea/sql-visualizer/sql-history/`，可开启脱敏。
+- 导出路径与文件名来源复核（若存在来自表名的路径拼接则收口）。
+
+---
+
+## 四、排期建议
+
+1. 第一批（P0）：SEC-01、SEC-02、SEC-03、SEC-04 —— 四条车道写集互斥（agent 协议 / mcp guard / share format / update），可并行。
+2. 第二批（P1）：SEC-05、SEC-06、SEC-07、SEC-08 并行；SEC-09 单独只读复核车道。
+3. 第三批（P2）：SEC-10、SEC-11。
+
+---
+
+## 五、待验证项（动手前先读）
+
+- **V-1（SEC-02 前提）**：本地 MySQL 8 实测 `EXPLAIN SELECT 1 /*!50000 INTO OUTFILE ... */` 与 `EXPLAIN SELECT /*!50000 SLEEP(1) */ 1` 是否真实执行；若 EXPLAIN 包装下 MySQL 不展开可执行注释，则 SEC-02 降级为防御性加固（仍建议拒 `/*!`）。
+- **V-2（SEC-01 兼容）**：确认 `sub-projects` agent 与主插件是否严格同版本分发（决定 token 是否需要对旧 agent 兼容）。
+- **V-3（SEC-04 发布）**：`update/update.json` 只有用户本人能改（AGENTS.md 第 7 条），sha256 字段的写入流程需用户确认（发布脚本或人工）。
+
+---
+
+## 六、明确不做 / 已排除
+
+- 不改 `update/update.json`（按 AGENTS.md 第 7 条，只有用户本人能改；本计划只提出字段需求）。
+- 不为「Swing HTML 渲染 SQL」立项（当前代码不存在该路径）。
+- 不为「Mermaid / Graphviz / postMessage」「`.idea` agentArgs 注入」立项（代码不存在该路径）。
+- 不自动 push / merge / tag；所有改动先落本地车道与测试。
+
+---
+
+## 七、参考
+
+- 外部文档：`~/.config/alma/gallery_cache/attachment-f7c5374af9006740.md`
+- 既有自审：`docs/安全审计/2026-11-06/REPORT.md`、`NEEDS-VALIDATION.md`
+- 关键源码：`AgentSessionSupport.kt:472-520`、`AgentManager.kt:817-860/1262-1274`、`McpSelectGuard.kt:73-176`、`UpdateZipGuard.kt`、`PluginPackageOwnership.kt`、`HtmlReportFormatter.kt:71-73/147`、`SqlExportService.kt:39-42`、`SqlLogAutoSaver.kt:500-540`、`SecureXml.kt:170-186`
