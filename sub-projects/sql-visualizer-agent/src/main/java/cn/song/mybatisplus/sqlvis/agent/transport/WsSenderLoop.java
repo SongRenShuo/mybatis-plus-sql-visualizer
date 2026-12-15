@@ -85,11 +85,23 @@ final class WsSenderLoop implements Runnable {
 
     private final int serverPort;
 
+    /**
+     * SEC-01：每会话握手 token（来自 args，经 {@code EventBus.start} 传入）——HELLO 帧原样回带，
+     * 与 TCP 路径（{@link SenderLoop#helloBody}）同一 body 形态。
+     */
+    private final String token;
+
     /** 实际绑定到的端口；未绑定时为 -1（{@link #boundPort()} 可读）。 */
     private volatile int boundPort = -1;
 
     WsSenderLoop(int serverPort) {
+        this(serverPort, "");
+    }
+
+    /** 生产路径（SEC-01）：端口 + 每会话握手 token。 */
+    WsSenderLoop(int serverPort, String token) {
         this.serverPort = serverPort;
+        this.token = token == null ? "" : token;
     }
 
     /** 实际绑定的端口；未绑定为 -1（诊断/测试可读）。 */
@@ -221,7 +233,7 @@ final class WsSenderLoop implements Runnable {
         final long heartbeatIntervalMs = SenderLoop.resolveHeartbeatIntervalMs();
         final long watchdogMs = SenderLoop.resolveConfigWatchdogMs();
 
-        writeEnvelope(out, WsFrameCodec.OP_TEXT, EventBus.CMD_HELLO, "{\"pid\":" + pid() + "}");
+        writeEnvelope(out, WsFrameCodec.OP_TEXT, EventBus.CMD_HELLO, SenderLoop.helloBody(token));
         // 连接建立即补发心跳：插件侧在线判定从连上那一刻就新鲜（与 TCP 路径同语义）
         writeEnvelope(out, WsFrameCodec.OP_TEXT, EventBus.CMD_HEARTBEAT, SenderLoop.heartbeatBody());
         long lastOutboundMs = System.currentTimeMillis();
@@ -288,7 +300,7 @@ final class WsSenderLoop implements Runnable {
                             if (!helloResent) {
                                 helloResent = true;
                                 writeEnvelope(out, WsFrameCodec.OP_BINARY, EventBus.CMD_HELLO,
-                                        "{\"pid\":" + pid() + "}");
+                                        SenderLoop.helloBody(token));
                                 writeEnvelope(out, WsFrameCodec.OP_BINARY, EventBus.CMD_HEARTBEAT,
                                         SenderLoop.heartbeatBody());
                                 lastOutboundMs = System.currentTimeMillis();
@@ -373,16 +385,6 @@ final class WsSenderLoop implements Runnable {
             return "null";
         }
         return text.length() <= 120 ? text : text.substring(0, 120);
-    }
-
-    private static long pid() {
-        try {
-            final String name = java.lang.management.ManagementFactory.getRuntimeMXBean().getName();
-            final int at = name.indexOf('@');
-            return at < 0 ? 0 : Long.parseLong(name.substring(0, at));
-        } catch (Throwable t) {
-            return 0;
-        }
     }
 
     private static void sleepQuietly(long ms) {

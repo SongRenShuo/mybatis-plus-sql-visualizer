@@ -47,6 +47,9 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_SOE,
             socketFailingOnWrite(soe),
             onStateChange = stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）
+            expectedToken = AgentProtocol.newSessionToken(),
+            initialHelloVerified = true,
         )
         try {
             val thrown = try {
@@ -71,6 +74,9 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_NCDFE,
             socketFailingOnWrite(ncdfe),
             onStateChange = stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）
+            expectedToken = AgentProtocol.newSessionToken(),
+            initialHelloVerified = true,
         )
         try {
             val thrown = try {
@@ -93,6 +99,9 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_IO,
             socketFailingOnWrite(IOException("broken pipe")),
             onStateChange = stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）
+            expectedToken = AgentProtocol.newSessionToken(),
+            initialHelloVerified = true,
         )
         try {
             session.sendConfig(disabled = false, desensitize = false) // 不得抛

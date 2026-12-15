@@ -156,8 +156,8 @@ class AgentManager(private val project: Project) : Disposable {
          */
         internal const val INTAKE_DROP_WARN_STEP = 50L
 
-        /** T-PS5-12：HELLO 首帧 pid 提取正则（冷路径，提常量免每次连接重编译）。 */
-        private val HELLO_PID_REGEX = Regex("\"pid\"\\s*:\\s*(\\d+)")
+        // SEC-01：原 `HELLO_PID_REGEX`（宽容正则抠 pid）已删除——HELLO 现在走**严格形态 + token 校验**，
+        // 解析统一由 [AgentProtocol.parseHello] 承担：宽容解析正是「无 token 的旧形态也能过」的入口。
 
         fun getInstance(project: Project): AgentManager = project.getService(AgentManager::class.java)
 
@@ -235,8 +235,11 @@ class AgentManager(private val project: Project) : Disposable {
      * 循环接住 SenderLoop 回连（D2 形态；re-bind 用 SO_REUSEADDR 容忍旧连接 TIME_WAIT）。恢复成功
      * 后该进程成为 claimed 通道（[premainChannels] 表内），后续关开走 premain 同一套暂停/恢复语义。
      * internal 为同模块测试缝（生产链路勿直接读写）。
+     *
+     * SEC-01：值类型为 [AttachPortBinding]（端口 + 握手 token）——re-bind 出的通道必须沿用当初
+     * attach 下发的那枚 token，agent 手里的 args 不会变。
      */
-    internal val attachPorts = ConcurrentHashMap<Long, Int>()
+    internal val attachPorts = ConcurrentHashMap<Long, AttachPortBinding>()
 
     /**
      * 惰性挂载去抖（T-PS4-03 落地）：pid → 上次排队时刻——同 pid 在 [attachDebounceMs] 窗口内
@@ -769,7 +772,9 @@ class AgentManager(private val project: Project) : Disposable {
             notifyAgentFailure("增强捕获：agent 解压落盘失败，已回落控制台捕获")
             return null
         }
-        val socket = attachAndOffer(jar, pid) ?: return null
+        // SEC-01：每会话随机 token——随 args 下发到目标 JVM，attach 链在 accept 后校验 HELLO 回带值
+        val token = AgentProtocol.newSessionToken()
+        val socket = attachAndOffer(jar, pid, token) ?: return null
         // T-ReachAudit T-RA-01：会话与管理器共用同一时间源（心跳窗口判定跨「记 lastSeen」与
         // 「算过期」两侧，不同源则测试无法推进时间）
         return AgentSession(
@@ -784,6 +789,9 @@ class AgentManager(private val project: Project) : Disposable {
             onCaptureConfirmationChanged = ::onCaptureConfirmationChanged,
             // R53：用户暂停闸门（暂停只停 agent 通道——事件在入队点丢弃，连接/回执链不动）
             pausedProvider = { userPaused },
+            // SEC-01：会话侧认证门用同一枚 token；首帧 HELLO 已在 attachAndOffer 里校验并消费
+            expectedToken = token,
+            initialHelloVerified = true,
         )
     }
 
@@ -813,11 +821,15 @@ class AgentManager(private val project: Project) : Disposable {
     }
 
     /**
-     * attach + loadAgent（端口下发）+ accept 握手。
+     * attach + loadAgent（端口下发）+ accept 握手 + **HELLO token 校验**。
      * JDK 错配容忍（§4.5）：`AgentLoadException("0")` / `Non-numeric value found` 视为可能
      * 仍成功，继续等 accept；finally detach。
+     *
+     * SEC-01：accept 后先读首帧 HELLO 并校验 token（[readHello]）——**校验不过即拒连**（关 socket
+     * 返回 null，本次 attach 视同失败回落桥）。此前 accept 后直接建会话，等于「谁连上这个临时端口
+     * 谁就是 agent」。
      */
-    private fun attachAndOffer(jar: File, pid: Long): Socket? {
+    private fun attachAndOffer(jar: File, pid: Long, token: String): Socket? {
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             val port = server.localPort
             server.soTimeout = 10_000
@@ -826,11 +838,13 @@ class AgentManager(private val project: Project) : Disposable {
                 vm = VirtualMachine.attach(pid.toString())
                 try {
                     // T-StackHoverUi：随 attach 下发调用栈快照帧数预算（运行期可经 CONFIG 帧热更新）
+                    // SEC-01：token 随 args 下发（agent 在 HELLO 回带）
                     vm.loadAgent(
                         jar.absolutePath,
                         AgentProtocol.agentArgs(
                             port,
                             stackMaxFrames = PluginSettings.getInstance().state.enhancedCaptureStackMaxFrames,
+                            token = token,
                         ),
                     )
                 } catch (e: com.sun.tools.attach.AgentLoadException) {
@@ -845,9 +859,16 @@ class AgentManager(private val project: Project) : Disposable {
                 }
                 return try {
                     val accepted = server.accept()
+                    // SEC-01：HELLO token 校验（与 premain 链共用 [readHello]）——不过即拒连
+                    if (readHello(accepted, token) == null) {
+                        LOG.warn("attach 握手被拒：HELLO token 未通过（pid=$pid, port=$port）——关闭连接，回落桥")
+                        runCatching { accepted.close() }
+                        return null
+                    }
                     // T-PremainReattach P4：握手成功 = agent 的 SenderLoop 认下了这个端口（之后
-                    // 断线重连也拨它）——登记 pid→端口供关再开时原端口 re-bind 恢复（见 [attachPorts]）
-                    attachPorts[pid] = port
+                    // 断线重连也拨它）——登记 pid→端口+token 供关再开时原端口 re-bind 恢复
+                    // （见 [attachPorts]；token 必须沿用本枚，换一枚真回连会被 HELLO 校验全拒）
+                    attachPorts[pid] = AttachPortBinding(port, token)
                     accepted
                 } catch (e: SocketTimeoutException) {
                     LOG.warn("accept 超时：agent 未在 10s 内连接（pid=$pid）——回落桥")
@@ -896,15 +917,18 @@ class AgentManager(private val project: Project) : Disposable {
             return null
         }
         val jar = extractPremainAgentJar()
-        val port = if (jar != null) openPremainChannel() else null
+        val channel = if (jar != null) openPremainChannelBinding() else null
+        val port = channel?.port
         return when (val decision = PremainInjection.decide(true, jar != null, port, targetJvmMaxMajor)) {
             is PremainInjection.Decision.Inject -> {
                 LOG.info("premain 注入：端口 ${decision.port} 已前置协商（agent 回连前不阻塞用户 Run）")
                 // T-StackHoverUi：-javaagent 选项随带调用栈快照帧数预算（premain 场景无 attach 二次下发）
+                // SEC-01：随选项下发本通道的握手 token（agent 在 HELLO 回带；重连复用同一枚）
                 PremainInjection.vmOption(
                     jar!!.absolutePath,
                     decision.port,
                     PluginSettings.getInstance().state.enhancedCaptureStackMaxFrames,
+                    channel!!.token,
                 )
             }
             is PremainInjection.Decision.Skip -> {
@@ -943,7 +967,7 @@ class AgentManager(private val project: Project) : Disposable {
     /**
      * 端口前置协商（T-M56P2-01）：开 loopback 端口 + 起守护 accept 线程，立即返回端口。
      * 与 attach 链的 [attachAndOffer] 同一套「`ServerSocket(0, 1, loopback)` 取端口」思路，
-     * 差别只在**端口生命周期前移到进程启动之前**——agent 侧 `EventBus.start(port)` 起
+     * 差别只在**端口生命周期前移到进程启动之前**——agent 侧 `EventBus.start(port, token)` 起
      * `SenderLoop` 后按 1s→5s 退避无限重连，端口先开不丢连接。
      *
      * T-AgentReconnect T-03：端口生命周期进一步延长为**绑定到本次运行**——accept 线程循环接受
@@ -951,7 +975,13 @@ class AgentManager(private val project: Project) : Disposable {
      *
      * 返回 null 的两条路径（绑定失败 / 挂起通道超上限）都只记日志：调用方回落 attach/桥。
      */
-    internal fun openPremainChannel(): Int? {
+    internal fun openPremainChannel(): Int? = openPremainChannelBinding()?.port
+
+    /**
+     * [openPremainChannel] 的实体：返回通道本身（调用方要取 token 下发给 `-javaagent`）。
+     * 失败路径（绑定失败 / 超上限）一律返回 null 并留日志，调用方回落 attach/桥。
+     */
+    private fun openPremainChannelBinding(): PremainChannel? {
         prunePremainChannels()
         if (premainChannels.size >= MAX_PREMAIN_CHANNELS) {
             LOG.warn("openPremainChannel: 挂起通道已达上限 $MAX_PREMAIN_CHANNELS——本次不注入（回落 attach/桥）")
@@ -966,7 +996,8 @@ class AgentManager(private val project: Project) : Disposable {
             LOG.warn("openPremainChannel: 端口前置协商失败——本次不注入（回落 attach/桥）", t)
             return null
         }
-        val channel = PremainChannel(server.localPort, server, clockMs())
+        // SEC-01：每通道（= 一次运行）一枚随机 token，随 `-javaagent` 参数下发；agent 重连复用同枚
+        val channel = PremainChannel(server.localPort, server, clockMs(), AgentProtocol.newSessionToken())
         premainChannels.add(channel)
         registerChannelDisposable(channel)
         // T-ReleasePerf8（S5 挂死修复）：启动即取新代（0→1），后续 resume 递增取代
@@ -976,7 +1007,7 @@ class AgentManager(private val project: Project) : Disposable {
         channel.acceptThread = acceptThread
         acceptThread.start()
         LOG.info("openPremainChannel: 端口 ${channel.port} 已前置协商（挂起 ${premainChannels.size} 个）")
-        return channel.port
+        return channel
     }
 
     /**
@@ -1090,6 +1121,25 @@ class AgentManager(private val project: Project) : Disposable {
                     runCatching { socket.close() }
                     return
                 }
+                if (!isEnhancedActive()) {
+                    LOG.info("premain 回连到达但增强捕获已关闭/未确认——丢弃连接")
+                    runCatching { socket.close() }
+                    continue
+                }
+                // SEC-01：**先认证后认领**——HELLO token 校验必须发生在任何通道状态写入之前
+                // （`claimed` / `claimedAtMs` / `acceptCount` / `channel.pid` 一律在其后）。
+                // 认证失败即 `continue`：未认证连接对通道必须**完全无副作用**——否则本机任意进程
+                // 连上监听口就能改通道状态：拍成已认领让跳过窗失效、accept 拍转短周期，灌满轮次
+                // 预算还能触发 MAX_PREMAIN_RECONNECTS 把真 agent 的回连通道关掉（无认证 DoS）。
+                val hello = readHello(socket, channel.token)
+                if (hello == null) {
+                    LOG.warn(
+                        "premain 回连握手被拒：HELLO token 未通过（通道端口 ${channel.port}）" +
+                            "——关闭连接（端口对本机任意进程可达，未认证连接不建会话、不改通道状态）",
+                    )
+                    runCatching { socket.close() }
+                    continue
+                }
                 val firstConnect = !channel.claimed
                 channel.claimed = true
                 if (firstConnect) {
@@ -1098,7 +1148,7 @@ class AgentManager(private val project: Project) : Disposable {
                     channel.server.soTimeout = PREMAIN_IDLE_TICK_MS.toInt()
                 }
                 val round = ++channel.acceptCount
-                val pid = onPremainConnected(channel, socket)
+                val pid = onPremainConnected(channel, socket, hello)
                 if (pid > 0L) channel.pid = pid
                 if (round >= MAX_PREMAIN_RECONNECTS) {
                     LOG.warn(
@@ -1163,8 +1213,13 @@ class AgentManager(private val project: Project) : Disposable {
     }
 
     /**
-     * premain 回连处理（T-M56P2-04 幂等）：读 HELLO 取 pid → 建会话 → 写幂等表。返回本次回连自报的
-     * pid（0=HELLO 未取到/连接被丢弃），供 accept 循环登记到通道上做进程存活判定。
+     * premain 回连处理（T-M56P2-04 幂等）：建会话 → 写幂等表。返回本次回连自报的 pid
+     * （0=pid 未知/连接被丢弃），供 accept 循环登记到通道上做进程存活判定。
+     *
+     * SEC-01：**本方法不再做握手认证**——HELLO 的 token 校验已由调用方 [acceptPremain] 在
+     * 「认领通道之前」完成（[readHello]），认证通过后的 [hello] 直接传进来。把认证留在本方法里
+     * 就等于把 `claimed`/`claimedAtMs`/`acceptCount` 的写入留在了认证之前，未认证连接便可改通道
+     * 状态（详见 [acceptPremain] 的说明）。
      *
      * 去重判据是「同 pid 是否有**活动会话**」而非查 [attachedPids]：premain 是更强通道（启动期
      * 就能织入，无 3s 静默等待），先到者优先，写表时覆盖——否则 attach 先占表会让 premain 连接
@@ -1173,14 +1228,9 @@ class AgentManager(private val project: Project) : Disposable {
      * T-AgentReconnect T-03：该判据对**重连**天然放行——旧会话已被 [sweepOffline] 摘除（alive=false），
      * 故重连不再被判据挡下，语义与「同 pid 已有活动会话时丢弃重复连接」并存不变。
      */
-    private fun onPremainConnected(channel: PremainChannel, socket: Socket): Long {
+    private fun onPremainConnected(channel: PremainChannel, socket: Socket, hello: AgentProtocol.Hello): Long {
         try {
-            if (!isEnhancedActive()) {
-                LOG.info("premain 回连到达但增强捕获已关闭/未确认——丢弃连接")
-                runCatching { socket.close() }
-                return 0L
-            }
-            val pid = readHelloPid(socket)
+            val pid = hello.pid
             // T-PremainReattach：pid 读到即尽早登记（会话构建链里还有 CONFIG 下发/巡检懒启/广播等
             // 毫秒级步骤）——关开关分流（pauseOrClosePremainChannels）与 resume 查表都按 pid 判，
             // 登记晚于「会话已建立」会造成关开关恰落窗口内、通道被误关而非暂停的竞态。
@@ -1206,6 +1256,9 @@ class AgentManager(private val project: Project) : Disposable {
                 onCaptureConfirmationChanged = ::onCaptureConfirmationChanged,
                 // R53：premain 会话同 attach 链——用户暂停闸门
                 pausedProvider = { userPaused },
+                // SEC-01：会话侧认证门用通道那枚 token；首帧 HELLO 已在本方法开头校验并消费
+                expectedToken = channel.token,
+                initialHelloVerified = true,
             )
             // T-PremainReattach：提交段入锁（与 shutdownAll 清表+暂停分流互斥）——门禁复核放最前：
             // 关开关与首次会话构建并发时，不得把会话登记进已清空的会话表（复活态：用户已关增强
@@ -1254,25 +1307,33 @@ class AgentManager(private val project: Project) : Disposable {
     }
 
     /**
-     * 读首帧 HELLO（`{"pid":<n>}`，SenderLoop.java:39）取 agent 自报 pid；非 HELLO/超时/畸形返回 0。
+     * SEC-01：读首帧 HELLO 并**校验 token**（attach / premain 两条 accept 链共用的唯一校验入口）。
+     *
+     * 返回 `null` = 拒连（未收到 HELLO / 严格形态不符 / token 不匹配 / 读超时 / 帧长度非法）；
+     * 非 null = 握手通过，返回 agent 自报 pid 与回带 token。
+     *
+     * 判据一律**fail closed**：此前本方法（`readHelloPid`）把 HELLO 只当 pid 来源，读不到就「按 pid
+     * 未知继续」照旧建会话——于是任意本机进程连上监听口直接建会话投事件。现在拿不到合法 HELLO 就
+     * 没有会话，pid 未知也不再是继续的理由。
      *
      * 用裸 `DataInputStream` 读且只读一帧：它不做预读缓冲，剩余字节原样留给随后构造的
      * [AgentSession]（其内部另起 `DataInputStream` 走同一 socket 输入流），不会吞掉后续帧。
      */
-    internal fun readHelloPid(socket: Socket): Long = runCatching {
+    internal fun readHello(socket: Socket, expectedToken: String): AgentProtocol.Hello? = runCatching {
         socket.soTimeout = HELLO_READ_TIMEOUT_MS
         val input = DataInputStream(socket.getInputStream())
         val len = input.readInt()
-        if (len <= 0 || len > AgentProtocol.MAX_FRAME_LEN) return@runCatching 0L
+        if (len <= 0 || len > AgentProtocol.MAX_FRAME_LEN) return@runCatching null
         val cmd = input.readUnsignedByte()
         val body = ByteArray(len)
         input.readFully(body)
-        if (cmd != AgentProtocol.CMD_HELLO) return@runCatching 0L
-        HELLO_PID_REGEX.find(String(body, Charsets.UTF_8))
-            ?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        if (cmd != AgentProtocol.CMD_HELLO) return@runCatching null
+        val hello = AgentProtocol.parseHello(String(body, Charsets.UTF_8)) ?: return@runCatching null
+        if (!AgentProtocol.tokenMatches(expectedToken, hello.token)) return@runCatching null
+        hello
     }.getOrElse {
-        LOG.info("readHelloPid: HELLO 未取到（${it.javaClass.simpleName}: ${it.message}）——按 pid 未知继续")
-        0L
+        LOG.info("readHello: HELLO 未取到（${it.javaClass.simpleName}: ${it.message}）——按握手失败拒连")
+        null
     }
 
     /** premain 专用 jar 落盘路径缓存（与 attach 的 [cachedAgentJar] 分开，语义不同见 [extractPremainAgentJar]）。 */
@@ -1646,7 +1707,8 @@ class AgentManager(private val project: Project) : Disposable {
      * 条目随之清除，调用方回落既有 loadAgent 路径（零劣化）。
      */
     internal fun resumeAttachPortIfHit(pid: Long): Boolean {
-        val port = attachPorts.remove(pid) ?: return false
+        val binding = attachPorts.remove(pid) ?: return false
+        val port = binding.port
         val server = try {
             ServerSocket().apply {
                 reuseAddress = true
@@ -1657,7 +1719,8 @@ class AgentManager(private val project: Project) : Disposable {
             LOG.warn("attach 恢复：端口 $port re-bind 失败（pid=$pid，端口可能已被占用）——清除登记回落 attach/桥", t)
             return false
         }
-        val channel = PremainChannel(port, server, clockMs())
+        // SEC-01：沿用当初 attach 下发的那枚 token（agent 手里的 args 不会变——换一枚等于把真回连全拒掉）
+        val channel = PremainChannel(port, server, clockMs(), binding.token)
         channel.claimed = true
         channel.claimedAtMs = clockMs()
         channel.pid = pid
