@@ -14,12 +14,14 @@
 - **LightEdit 下 MCP 工具注册改应用级入口（T-McpLightEditRegistration）**：单文件启动也能注册 `sqlv_` 工具；该入口平台 EP 非 dynamic，插件热更新时回落重启生效。
 - **预览长 SQL 按视口软折行（D335）**：长行在面板宽度内折行显示，不再横向滚动；SQL 文本与复制产物逐字不变。
 - **多值输入改框内图标 + 对话框回显当前值（FR-0053 / D333）**：五个列表值框旁的「…」按钮换成框内列表图标，值框拿回被吃掉的宽度；对话框回显框内当前值、不再读剪贴板，光标置末尾，底部显示已识别项数，Ctrl+Enter 确认。
+- **多值输入图标按 IN 语义收窄（T-MultiValueGate / D337 / FR-0057，`620ae7287`）**：只有 IN 参数、foreach 与 iterate 值框保留「编辑多个值」图标，非 IN 框不再挂死入口；渲染语义不变。
 
 ### Fixed
 
-- **MapParams / Criteria 的 IN 参数恢复「编辑多个值」图标（`1b18aba83`）**：`deleteByParams` 等 `_in` 后缀的集合参数此前 `inList` 恒 false（MapParams 链没传 `inClauseParams`），门控收窄后没有多值入口；现从语句模型的 `Condition.In` 占位符自动推导 `inList`，与显式集合取并集。
-- **对话框 OK/Cancel 按钮文案跟随插件语言（`6a932d14e`）**：`MultiValuePasteDialog` 等 7 个对话框此前沿用平台默认按钮文案（跟随 IDE 语言，中文插件下显示英文）；现统一按插件 bundle 显式覆盖，并新增 `DialogButtonTextLocalizationGuardTest` 守卫防复发。
-- **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
+- **HQL 逗号内连接的副表不再漏映射（T-JpaCommaFromJoin，`d8b3a298b`）**：`FROM A a, B b` 的副表照常换表名并按副表列映射属性，`SELECT b` 展开为列清单。
+- **MapParams / Criteria 的 IN 参数恢复「编辑多个值」图标（`1b18aba83`）**：`_in` 后缀集合参数此前 `inList` 恒 false、门控收窄后没有多值入口；现从语句模型的 `Condition.In` 占位符自动推导。
+- **对话框 OK/Cancel 按钮文案跟随插件语言（`6a932d14e`）**：7 个对话框此前沿用平台默认按钮文案（跟随 IDE 语言，中文插件下显示英文）；现统一按插件 bundle 覆盖，并加守卫防复发。
+- **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出死图标；补声明类型文本门。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
 - **JOIN 的 ON 把主表列写在前也能生成 lambda join（T-JoinKeySwap，`f68df11f3`）**：等值列对按副表/主表角色归一，两种写法产物一致。
