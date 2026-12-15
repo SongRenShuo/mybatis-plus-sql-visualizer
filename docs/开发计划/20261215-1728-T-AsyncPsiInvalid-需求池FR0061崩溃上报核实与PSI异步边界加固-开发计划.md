@@ -133,4 +133,26 @@ fingerprint = SHA-256(material, 每行 \n 连接).hex 前 8 字节  (16 hex)
 
 ## 六、实施状态
 
-**空缺 · 待用户点头**。本册完成：核实（§二）、定性（§三）、任务拆解（§四）、边界（§五）。实施与验收读数待填。
+**已实施 · 四车道并行 · 已合入集成分支 `integration/asyncpsi`（未合 master）**。2026-12-15 17:5x 用户点头开工。
+
+| 任务 | 车道 | commit | 改动 | 验证读数 |
+|---|---|---|---|---|
+| T1 可观测性 | `lane/asyncpsi-t1-report` | `36506a65b` | `ErrorReportComposer` 业务帧空时附平台帧摘要（最近 5 条 类名.方法）+ 标记；`ErrorFingerprint` 指纹语义一字未动 | `ErrorReportComposerTest` 28/0/0/0；反向验证摘 `platformFrames` → 1 红（纯平台帧用例）→ 恢复 28 绿 |
+| T2 previewAsync 门 | `lane/asyncpsi-t2-preview` | `bf1e4e21d` + `2b6f075c7` | `ConvertToSqlAction.onResult` 入口一处统一门 `previewAnchorsValid`（element/file/xmlTags/repo anchor 四组 `isValid`），失效给可见通知 `action.sourceChanged.message` 后退出；`previewAsync` 重试/fatal 语义未动 | `ConvertToSqlActionTest` 24/0/0/0；反向验证摘门 → 1 红（"光标元素失效必须拦下"）→ 恢复 24 绿 |
+| T3 gutter 锚点 | `lane/asyncpsi-t3-gutter` | `d39610372` | `IbatisCallSitePreviewLineMarkerProvider.showSelection` 弹框前 `filterValidAnchors` + 选中回调 `resolveSelectedStatement` 二次复核，`===` 身份映射不变 | `IbatisCallSitePreviewLineMarkerProviderTest` 20/0/0/0（含反向验证 3 红→3 绿） |
+| T4 弹窗回填 | `lane/asyncpsi-t4-entity` | `4f72adf81` | `EntitySelectionDialog` 回填前 `dropInvalidCandidates`、`resolveQualifiedNameForTest` 读名前 `isValid`；ModalityState/扫描语义未动 | `EntitySelectionDialogTest` 15/0/0/0（反向验证 2 红→15 绿） |
+
+**合流与验证**：
+
+- 立项提交 `75befe10d`（master，仅文档）；四车道均从该基线切出、写集互斥、`--no-ff` 合入 `integration/asyncpsi` 无冲突（合并头 `59c569d28`）。
+- 合流态一次跑四测试类：**87 例 0 失败 0 错误**（28+24+20+15）。
+- **T2 测试改写**：子智能体原用例用 `actionPerformed` 驱动完整 action，`getActionUpdateThread=BGT` 在 headless 沙盒与 `waitWithEventsDispatching` 互等、稳定卡死（本机 9min timeout ×2）；改为动态代理造 `isValid` 可控锚点直接测门 + 通知，不驱动那条链，同步 32s 通过。产品代码未因此退化——门逻辑原样保留，仅 `notifySourceChanged` private→internal 供同包测试。
+- 推送：`integration/asyncpsi` 已推 Gitee(origin) + GitHub 双端，HEAD 一致 `59c569d28`；**master 未合、未推**。
+- gate CI（手动 `build-plugin.yml` mode=gate branch=integration/asyncpsi）：run `49524121329` **全绿**——18 job 中 16 success（5 测试分片 + testFast + agenttest + build + verify 243/253/263 + verifyplugin + marketplace 243/253/263 + gate），2 skipped（registry/publish 发行腿，gate 模式按设计跳过），0 failure。完成 2026-12-15 19:12 Asia/Shanghai。
+- 2026-12-15 19:2x 用户拍板合 master 随下版发；合流后重推 master 触发 push-test CI，沙盒真机验收三条正常路径后再定发版。
+
+**未闭环 / 诚实边界**：
+
+- 仍未真实复现 FR-0061（上报无栈帧/步骤、非本机），不声称"修好那条具体上报"；本册修的是能产生该类崩溃的代码结构 + 下次上报的可定位性。
+- 未合 master、未打 tag、未发版；等 gate CI 结论与用户后续指示。
+- `integration/asyncpsi` 上未改 CHANGELOG（待合 master 时统一记账）；索引状态行仍标"仅立项"，合 master 时一并回填。
