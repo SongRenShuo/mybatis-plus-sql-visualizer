@@ -441,7 +441,7 @@ public final class EntityClassResolver {
      * 与本仓既有做法（{@code SqlTemplateErrorAction}）同源：让「挂了哪些动作、点了做什么」成为
      * 不依赖真机即可断言的纯逻辑（NotificationAction 的点击回调只能由平台事件驱动）。</p>
      */
-    record EntityNameFqnAction(String fqn, String titleKey, Runnable run) {
+    public record EntityNameFqnAction(String fqn, String titleKey, Runnable run) {
     }
 
     /**
@@ -451,7 +451,7 @@ public final class EntityClassResolver {
      * 就不能给一个「点了什么都不发生」的按钮；此时通知保持既有纯文案（用户仍可按文案指引手改）。
      * 候选按 FQN 排序后去重，保证动作顺序稳定（与 {@code Resolution.candidates} 的排序口径一致）。</p>
      */
-    static List<EntityNameFqnAction> entityNameFqnActions(List<String> candidateFqns,
+    public static List<EntityNameFqnAction> entityNameFqnActions(List<String> candidateFqns,
             cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.LiteralTarget target,
             BiConsumer<cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.LiteralTarget, String> rewrite) {
         if (target == null) return List.of();
@@ -464,7 +464,7 @@ public final class EntityClassResolver {
     private static final String ENTITY_NAME_FQN_ACTION_KEY = "preview.entityNameAmbiguity.actionUseFqn";
 
     /** 与 master 侧 {@code (Target, String) -> Unit} 函数类型同形的改写回调。 */
-    interface BiConsumer<T, U> {
+    public interface BiConsumer<T, U> {
         void accept(T t, U u);
     }
 }
