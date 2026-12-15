@@ -190,7 +190,9 @@ object HqlConverter {
         // 9. SELECT 子句展开（T-HQL-SELECT-01 / T-BareFromSelect）
         // 必须排在步骤 5（JOIN 改写）之后——JOIN 别名只有改写后才存在，
         // 早于该步解析会取不到副表别名。DELETE/UPDATE/INSERT/CTE/UNION 内部已短路。
-        sql = SelectClauseExpander.expand(sql, table)
+        // T-JpaCommaFromJoin：透传别名作用域（别名 → 副表 TableInfo），逗号式内连接
+        // `FROM A a, B b` 的副表别名据此展开为**副表自己的列清单**（取不到则降级 b.*）
+        sql = SelectClauseExpander.expand(sql, table, scope.byAlias)
 
         // 10. 检测 DELETE HQL → DeleteStatement
         if (sql.trimStart().uppercase().startsWith("DELETE")) {
