@@ -203,7 +203,7 @@ public final class CustomDaoHqlLocator {
     public static CustomDaoHqlInfo locate(@NotNull PsiElement anchor) {
         // 路径 1：anchor 是 PsiMethodCallExpression → 精确匹配该调用
         if (anchor instanceof PsiMethodCallExpression) {
-            path1Runs.incrementAndGet(); // T-PerfSweep35 券01 取证缝
+            INSTANCE.path1Runs.incrementAndGet(); // T-PerfSweep35 券01 取证缝
             return locateFromCall((PsiMethodCallExpression) anchor);
         }
 
@@ -217,8 +217,8 @@ public final class CustomDaoHqlLocator {
         java.util.List<PsiMethodCallExpression> allCalls =
                 new ArrayList<>(PsiTreeUtil.collectElementsOfType(body, PsiMethodCallExpression.class));
         // T-PerfSweep35 券01 取证缝：路径 3 的成本 = 体内调用总数（下面对每个 call 各判一次）
-        path3Runs.incrementAndGet();
-        bodyScanCalls.addAndGet(allCalls.size());
+        INSTANCE.path3Runs.incrementAndGet();
+        INSTANCE.bodyScanCalls.addAndGet(allCalls.size());
 
         // 路径 3：扫描方法体内全部方法调用，识别自定义 DAO HQL 调用
         for (PsiMethodCallExpression call : allCalls) {
@@ -311,7 +311,7 @@ public final class CustomDaoHqlLocator {
         PsiExpression countArg = args[paging.countIndex()];
 
         SqlValue countValue = pageArgValue(countArg, params[paging.countIndex()].getName());
-        Long countLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
+        Long countLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.getUnquoted()) : null;
         // §三 已登记边界：max <= 0 按「不设」处理（demo CommonDao KDoc 同口径）
         if (countLiteral != null && countLiteral <= 0L) return PageLimitResult.NO_PAGING;
 
@@ -322,7 +322,7 @@ public final class CustomDaoHqlLocator {
             SqlValue startValue = pageArgValue(offsetArg, params[paging.offsetIndex()].getName());
             if (startValue instanceof SqlValue.Literal startLit) {
                 // start <= 0 → 只出 count（与 PageRequest.of(0, size) 内联成 LIMIT size 同口径）
-                Long startLong = tryParseLong(startLit.unquoted());
+                Long startLong = tryParseLong(startLit.getUnquoted());
                 offsetValue = (startLong != null && startLong > 0L) ? startLit : null;
             } else if (startValue instanceof SqlValue.Placeholder startPh) {
                 // 非字面量 → `?` 占位（D-3），值由面板参数行回填
@@ -418,7 +418,7 @@ public final class CustomDaoHqlLocator {
         String literal = null;
         try {
             SqlValue evaluated = ExpressionEvaluator.evaluate(expr);
-            if (evaluated instanceof SqlValue.Literal lit) literal = lit.unquoted();
+            if (evaluated instanceof SqlValue.Literal lit) literal = lit.getUnquoted();
         } catch (Throwable e) {
             // runCatching 语义：求值失败按非字面量处理
         }
@@ -440,17 +440,17 @@ public final class CustomDaoHqlLocator {
      * 换算结果 {@code <= 0}（首页）按「无 OFFSET」处理，与 {@code start<=0} 同口径。</p>
      */
     private static SqlValue pageNumberOffset(SqlValue pageValue, SqlValue countValue) {
-        Long pageLiteral = pageValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
-        Long sizeLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.unquoted()) : null;
+        Long pageLiteral = pageValue instanceof SqlValue.Literal lit ? tryParseLong(lit.getUnquoted()) : null;
+        Long sizeLiteral = countValue instanceof SqlValue.Literal lit ? tryParseLong(lit.getUnquoted()) : null;
         if (pageLiteral != null && sizeLiteral != null) {
             long offset = (pageLiteral - 1L) * sizeLiteral;
             return offset > 0L ? new SqlValue.Literal(Long.toString(offset)) : null;
         }
         String pageSource = pageValue instanceof SqlValue.Placeholder p ? p.getSource()
-                : pageValue instanceof SqlValue.Literal l ? l.unquoted() : null;
+                : pageValue instanceof SqlValue.Literal l ? l.getUnquoted() : null;
         if (pageSource == null) return null;
         String sizeSource = countValue instanceof SqlValue.Placeholder p ? p.getSource()
-                : countValue instanceof SqlValue.Literal l ? l.unquoted() : null;
+                : countValue instanceof SqlValue.Literal l ? l.getUnquoted() : null;
         if (sizeSource == null) return null;
         return new SqlValue.Placeholder("(" + pageSource + " - 1) * " + sizeSource);
     }
@@ -567,12 +567,12 @@ public final class CustomDaoHqlLocator {
      * <p>只覆盖 CUSTOM_DAO 家族的名字启发；HIBERNATE_TEMPLATE 家族（{@code getHibernateTemplate().find(...)}）
      * 与 JDBC/JPA 家族分派依赖 Java 类型解析，Kotlin 最小子集不做（见 D3 报告「不做」清单）。</p>
      */
-    static boolean nameHeuristicMatches(@Nullable String methodName, @Nullable String qualifierName) {
+    public static boolean nameHeuristicMatches(@Nullable String methodName, @Nullable String qualifierName) {
         return queryMethodNameMatches(methodName) || daoQualifierSuffixMatches(qualifierName);
     }
 
     /** Kotlin 侧复用：文本是否匹配 HQL 内容模式（口径＝{@link #HQL_CONTENT_PATTERNS}）。 */
-    static boolean hqlContentMatches(@Nullable String text) {
+    public static boolean hqlContentMatches(@Nullable String text) {
         if (text == null) return false;
         for (Pattern pattern : HQL_CONTENT_PATTERNS) {
             if (pattern.matcher(text).find()) return true;
@@ -582,13 +582,13 @@ public final class CustomDaoHqlLocator {
 
     /** Kotlin 侧复用：从 HQL 提取实体类名（口径＝{@link #extractEntityClassNameFromHql}）。 */
     @Nullable
-    static String entityNameOf(@NotNull String hql) {
+    public static String entityNameOf(@NotNull String hql) {
         return extractEntityClassNameFromHql(hql);
     }
 
     /** Kotlin 侧复用：从 HQL 提取命名参数名（口径＝{@link #extractNamedParams}）。 */
     @NotNull
-    static List<String> namedParamNamesOf(@NotNull String hql) {
+    public static List<String> namedParamNamesOf(@NotNull String hql) {
         return extractNamedParams(hql);
     }
 

@@ -169,7 +169,7 @@ public class EntityResolver {
         }
         return new TableInfo(className, tableName, columns, logicDeleteColumn, versionColumn, comment,
                 List.of(), null, null, null, null, null, List.of(), List.of(), List.of(), List.of(),
-                List.of(), null, null, null, embeddedIdColumns, null);
+                List.of(), null, null, null, embeddedIdColumns, null, List.of());
     }
 
     /** 逻辑删除/版本列取值：@TableField 值优先，否则 snake_case（字段名）。 */

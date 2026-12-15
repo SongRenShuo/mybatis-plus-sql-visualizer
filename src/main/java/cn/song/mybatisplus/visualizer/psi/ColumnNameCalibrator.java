@@ -176,7 +176,7 @@ public final class ColumnNameCalibrator {
                 table.getDiscriminatorColumn(),
                 table.getDiscriminatorValue(),
                 remapNames(table.getCompositeIdColumns(), renames, ambiguousOldNames),
-                table.getIdClassType());
+                table.getIdClassType(), table.getDegradations());
     }
 
     /** {@code compositeIdColumns.map { remapName(it, ...) }} 的列表形态。 */
@@ -412,7 +412,7 @@ public final class ColumnNameCalibrator {
      * <p>返回 null 的语义与 {@link #realColumnsFromCache} 一致：无绑定数据源 / 数据源未连接 / 内省未完成 /
      * 表不在库中——调用方据此保持原判定（宁可 NONE 也不猜）。</p>
      */
-    static Set<String> realColumnsFor(@Nullable Project project, @NotNull String tableName) {
+    public static Set<String> realColumnsFor(@Nullable Project project, @NotNull String tableName) {
         return realColumnsFromCache(project, tableName);
     }
 
