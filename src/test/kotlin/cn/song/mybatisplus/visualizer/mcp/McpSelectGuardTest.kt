@@ -291,4 +291,111 @@ class McpSelectGuardTest {
         assertDenied("SELEC * FORM [t]", McpToolErrors.SQL_BLOCKED, "方括号形态语法错误应拒")
         assertDenied("SELECT * FROM [t] WHERE", McpToolErrors.SQL_BLOCKED, "截断语句应拒")
     }
+
+    // ------------------------------------------------------------------
+    // SEC-02（T-SecurityRedTeamV2）：MySQL 可执行注释封堵（P0）
+    // ------------------------------------------------------------------
+    // `/*! [5位版本号] … */` 是 MySQL 专属可执行注释：MySQL 服务端会执行注释内片段
+    // （官方手册 9.6 Comment Syntax；`/*!50000 SLEEP(5) */` 在 8.0 真实执行）。
+    // 改前 stripLiterals 把它当普通块注释整体剥离，内嵌写动词/INTO 逃过粗扫；
+    // JSqlParser 5.3 同样剥掉注释体（probe 实测 D/E/F/N 均 OK），结构判定也拦不住
+    // `/*!50000 DELETE */ FROM t`（解析为 FromQuery 的 SELECT 形态）→ 必须显式预检拒绝。
+
+    @Test
+    fun `拒绝_可执行注释走私INTO_OUTFILE（SEC-02 计划验收1）`() {
+        // 改前：注释体被剥离 → 只剩 SELECT 1 → 放行（逃逸）；改后：预检直接拒
+        assertDenied(
+            "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */",
+            McpToolErrors.SQL_BLOCKED,
+            "可执行注释夹带 INTO OUTFILE 应拒",
+        )
+    }
+
+    @Test
+    fun `拒绝_可执行注释走私SLEEP（SEC-02 计划验收2）`() {
+        assertDenied(
+            "SELECT 1 /*!50000 SLEEP(5) */",
+            McpToolErrors.SQL_BLOCKED,
+            "可执行注释夹带 SLEEP 应拒",
+        )
+    }
+
+    @Test
+    fun `拒绝_可执行注释走私DELETE（SEC-02 计划验收3）`() {
+        // 结构判定漏洞形态：JSqlParser 5.3 把它解析为 FromQuery（Select 子类），
+        // 结构判定拦不住——改前整条放行
+        assertDenied(
+            "/*!50000 DELETE */ FROM t",
+            McpToolErrors.SQL_BLOCKED,
+            "可执行注释夹带 DELETE 应拒",
+        )
+    }
+
+    @Test
+    fun `拒绝_可执行注释包裹投影（SEC-02 计划验收4）`() {
+        assertDenied(
+            "SELECT /*!50000 1 */",
+            McpToolErrors.SQL_BLOCKED,
+            "SELECT 后随可执行注释应拒",
+        )
+    }
+
+    @Test
+    fun `拒绝_可执行注释各版本号形态与前置形态（SEC-02 补充矩阵）`() {
+        // 无版本号：MySQL 无条件执行注释内片段
+        assertDenied("SELECT 1 /*! INTO OUTFILE '/tmp/x' */", McpToolErrors.SQL_BLOCKED, "无版本号可执行注释应拒")
+        // 低位版本号：8.0 服务端版本比较后同样执行
+        assertDenied("SELECT /*!32302 1 */", McpToolErrors.SQL_BLOCKED, "低位版本号应拒")
+        // 前置形态（语句开头）：对齐计划验收3的镜像位置
+        assertDenied("/*!50000 SELECT 1 */", McpToolErrors.SQL_BLOCKED, "前置可执行注释应拒")
+        // 部分位数版本号（1~4 位）与超 5 位（MySQL 只取前 5 位）都在预检面内
+        assertDenied("SELECT /*!50 1 */", McpToolErrors.SQL_BLOCKED, "两位版本号应拒")
+        assertDenied("SELECT /*!5000 1 */", McpToolErrors.SQL_BLOCKED, "四位版本号应拒")
+        assertDenied("SELECT /*!123456 1 */", McpToolErrors.SQL_BLOCKED, "六位数字（MySQL 只读前 5 位）应拒")
+    }
+
+    @Test
+    fun `拒绝_字面量与行注释内的可执行注释标记也拒（SEC-02 预检保守面，钉住口径）`() {
+        // 预检按计划定位在 stripLiterals **之前**（粗扫预处理处），不感知字面量/行注释边界：
+        // 字符串字面量或 `--` 行注释里含 `/*!` 文本的合法读形态也被拒（真实执行要求 `/*!` 在
+        // 字面量/行注释外，此处牺牲极小兼容面换 fail-closed 简单性——钉住口径，
+        // 防后续有人「优化」预检位置时静默改变行为）
+        assertDenied(
+            "SELECT '/*!50000 x' FROM t",
+            McpToolErrors.SQL_BLOCKED,
+            "字面量内可执行注释标记按预检保守面拒绝",
+        )
+        assertDenied(
+            "SELECT 1 -- /*!50000 x",
+            McpToolErrors.SQL_BLOCKED,
+            "行注释内可执行注释标记按预检保守面拒绝",
+        )
+    }
+
+    @Test
+    fun `放行_普通块注释（SEC-02 对照组）`() {
+        // 计划验收5：普通注释照常放行（剥离后粗扫不误杀）
+        assertAllowed("SELECT /* 普通注释 */ 1")
+        assertAllowed("SELECT 1 /* update delete into outfile 均在注释内 */")
+        // 注释里夹 `/*+` 形态文本（不是 `/*!`）不触发预检
+        assertAllowed("SELECT /* /*+ hint-like text */ 1")
+    }
+
+    @Test
+    fun `放行_优化器hint注释（SEC-02 口径：hint 不执行语句，放行）`() {
+        // 拍板：`/*+ … */` 优化器 hint 放行——MySQL/Oracle 对 hint 只做优化器提示，不执行语句。
+        // 保证内容不参与关键字误杀：JSqlParser 5.3 侧 hint 体不进 AST（probe C/K 实测），
+        // 粗扫在 stripLiterals 剥离后的文本上进行（hint 与普通注释同路剥离）→ hint 内写动词词面不误杀。
+        assertAllowed("SELECT /*+ MAX_EXECUTION_TIME(1000) */ id FROM t")
+        assertAllowed("SELECT /*+ hint mentions delete and update */ id FROM t")
+        // Oracle 风格 hint + 索引提示（产品用户群常见形态）
+        assertAllowed("SELECT /*+ INDEX(t idx_name) */ name FROM t WHERE id = 1")
+    }
+
+    @Test
+    fun `放行_行注释（SEC-02 对照组）`() {
+        // 计划验收6：行注释正常放行（行注释内含 `/*!` 的保守面拒绝已单列钉口径）
+        assertAllowed("SELECT 1 -- trailing note")
+        assertAllowed("-- leading comment\nSELECT * FROM t WHERE id = 1")
+    }
 }
