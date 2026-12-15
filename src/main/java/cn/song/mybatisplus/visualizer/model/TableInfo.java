@@ -302,7 +302,7 @@ public final class TableInfo {
                 associations, schema, catalog, restrictionClause, softDelete, customSqlScripts,
                 sequenceGenerators, tableGenerators, collectionAssociations, secondaryTables,
                 primaryKeyJoinColumns, inheritanceStrategy, discriminatorColumn, discriminatorValue,
-                compositeIdColumns, idClassType);
+                compositeIdColumns, idClassType, degradations);
     }
 
     @Override

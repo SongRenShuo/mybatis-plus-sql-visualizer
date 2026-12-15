@@ -9,15 +9,14 @@ import cn.song.mybatisplus.visualizer.model.WrapperCall;
 import cn.song.mybatisplus.visualizer.model.WrapperChain;
 import cn.song.mybatisplus.visualizer.model.WrapperType;
 import cn.song.mybatisplus.visualizer.util.NamingStrategy;
-import com.intellij.psi.InheritanceUtil;
+import com.intellij.psi.util.InheritanceUtil;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiClassObjectAccessExpression;
 import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiCodeBlock;
 import com.intellij.psi.PsiDoWhileStatement;
 import com.intellij.psi.PsiElement;
-import com.intellij.psi.PsiExpression;
-import com.intellij.psi.PsiExpressionList;
+import com.intellij.psi.PsiExpression;import com.intellij.psi.PsiExpressionList;
 import com.intellij.psi.PsiExpressionStatement;
 import com.intellij.psi.PsiForStatement;
 import com.intellij.psi.PsiForeachStatement;
@@ -41,6 +40,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1226,7 +1226,7 @@ public final class ArgResolver {
 
     /** 静态工厂形态的方法名（与 {@link #resolveMapFactoryCall} 的分支同源）。 */
     private static final Set<String> MAP_FACTORY_METHOD_NAMES = Set.of(
-        "of", "ofEntries", "newHashMap", "newLinkedHashMap", "newTreeMap", "newConcurrentHashMap",
+        "of", "ofEntries", "newHashMap", "newLinkedHashMap", "newTreeMap", "newConcurrentHashMap"
     );
 
     /** 变量名词根之一：{@code params} / {@code param} / {@code queryParams}（demo 形态二的真实命名）。 */
@@ -1888,7 +1888,7 @@ public final class ArgResolver {
 
     /** 多值静态工厂的方法名。 */
     private static final Set<String> MULTI_VALUE_METHODS = Set.of(
-        "of", "asList", "newArrayList", "newHashSet", "singletonList", "singleton",
+        "of", "asList", "newArrayList", "newHashSet", "singletonList", "singleton"
     );
 
     /** Map 值求值：与常规实参同口径（开关关闭时恒占位符，源码常量恒内联）。 */

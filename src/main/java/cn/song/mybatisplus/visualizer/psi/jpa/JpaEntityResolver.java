@@ -637,7 +637,7 @@ public class JpaEntityResolver {
             String brokenParent = null;
             try {
                 List<PsiClass> chain = EntityClassMetaChain.chain(embeddedType);
-                String tail = chain.isEmpty() ? null : chain.get(chain.size() - 1);
+                PsiClass tail = chain.isEmpty() ? null : chain.get(chain.size() - 1);
                 brokenParent = tail != null ? EntityClassMetaChain.unresolvedSuperClassName(tail) : null;
             } catch (Throwable ignored) {
                 brokenParent = null;
