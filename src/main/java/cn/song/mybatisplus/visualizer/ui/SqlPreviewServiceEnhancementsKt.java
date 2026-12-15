@@ -64,6 +64,13 @@ public final class SqlPreviewServiceEnhancementsKt {
 
     private static final Pattern LIMIT_OFFSET_FETCH_CLAUSE = Pattern.compile("(?i)\\b(LIMIT|OFFSET|FETCH)\\b");
 
+    // T-RownumWarn：Oracle 分页形态横幅的判据（LIMIT_OFFSET_FETCH_CLAUSE + ROWNUM）。
+    // 为什么不复用上面那份：那份还供 applyJpaMethodEnhancements 的「查询内已含分页子句 → 不重复追加方法分页」
+    // 判定用，那是决定要不要追加分页的语义；把 ROWNUM 掺进去会改变追加行为（非本任务面）。
+    // 故横幅单列一条判据，只多认 Hibernate 5.x 的 WHERE ROWNUM <= ? 包装形态。\bROWNUM\b 词边界：
+    // rownum_（5.x 双层包装的别名）/ is_rownum 这类列名不命中。
+    private static final Pattern ORACLE_LIMIT_SHAPE_CLAUSE = Pattern.compile("(?i)\\b(LIMIT|OFFSET|FETCH|ROWNUM)\\b");
+
     private static final Pattern ORDER_BY_CLAUSE = Pattern.compile("(?i)\\bORDER\\s+BY\\b");
 
     /**
@@ -209,6 +216,9 @@ public final class SqlPreviewServiceEnhancementsKt {
             Dialect dialect = dialectOverride != null ? dialectOverride : p.currentDialect();
             List<String> notes = new ArrayList<>();
             String enhanced = sql;
+            // T-OracleLimitShape 第二步：分页形态（Oracle 5.x / 已知 ≤11g = 整条语句包装）要包住最终语句，
+            // 故包装形态先记下来、等 JOIN 行与 @Lock 子句都拼完再落（尾段形态仍在原位追加，产物逐字不变）。
+            LimitClause deferredWrapLimit = null;
 
             // T-J15：@EntityGraph → LEFT JOIN（JPQL/HQL 非原生路径；原生查询运行时不应用实体图）
             List<String> joinLines = List.of();
@@ -251,8 +261,13 @@ public final class SqlPreviewServiceEnhancementsKt {
                             if (!limitAppliedInModel) {
                                 notes.add("查询内已含分页子句，方法分页参数以查询内为准（预览不重复追加）");
                             }
+                        } else if (cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.resolvedLimitShape(
+                                dialect, method.getProject()).usesRownumWrapper()) {
+                            // 包装形态：留到 JOIN 行 / @Lock 之后落（见 deferredWrapLimit 声明处的说明）
+                            deferredWrapLimit = pageSort.getLimit();
                         } else {
-                            enhanced = enhanced + "\n" + dialect.renderLimit(pageSort.getLimit());
+                            enhanced = cn.song.mybatisplus.visualizer.sql.Dialect.appendOrWrapLimit(
+                                    dialect, enhanced, pageSort.getLimit(), "\n");
                         }
                     }
                     if (pageSort.getOrderBy() != null && !pageSort.getOrderBy().isEmpty()) {
@@ -278,6 +293,15 @@ public final class SqlPreviewServiceEnhancementsKt {
             if (lock != null) {
                 notes.add(lock.getNote());
                 if (lock.getClause() != null) enhanced = enhanced + " " + lock.getClause();
+            }
+            // T-OracleLimitShape 第二步：包装形态的分页在最终语句上落（此刻 JOIN 行与 @Lock 都已就位，
+            // 包装不会把它们切到子查询外面）。统一入口，尾段形态此处是空操作（deferredWrapLimit 为 null）。
+            if (deferredWrapLimit != null) {
+                final String base = enhanced;
+                enhanced = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
+                        dialect, method.getProject(), () ->
+                                cn.song.mybatisplus.visualizer.sql.Dialect.appendOrWrapLimit(
+                                        dialect, base.trim(), deferredWrapLimit, "\n"));
             }
             // T-J15：@QueryHints 逐条注释
             notes.addAll(JpaQueryEnhancer.queryHintNotes(method));
@@ -467,7 +491,37 @@ public final class SqlPreviewServiceEnhancementsKt {
         } else {
             paramHints = List.of();
         }
+        // T-OracleLimitShape：Oracle + 顶层分页子句 → 追加一条 Hibernate 版本边界说明。
+        // 「追加」不是「覆盖」：既有 BlockAttack 警示（UPDATE/DELETE 无 WHERE）原样保留，用「；」拼接。
+        String baseWarning = p.buildJpaWarning(statement);
+        String limitShapeWarning = oracleLimitShapeWarning(dialect, convertedSql);
+        String warning;
+        if (limitShapeWarning == null) {
+            warning = baseWarning;
+        } else if (baseWarning == null || baseWarning.isBlank()) {
+            warning = limitShapeWarning;
+        } else {
+            warning = baseWarning + "；" + limitShapeWarning;
+        }
+        // T-EntityInheritanceMatrix E5：实体解析降级（父类不可解析等）必须随预览一起显示——
+        // 并入 warning（面板 ⚠ 横幅）+ degradations（惰性清单），不许静默丢列。
         TableInfo stmtTable = (statement.getTable() instanceof TableInfo) ? (TableInfo) statement.getTable() : null;
+        List<String> tableDegradations = (stmtTable != null && stmtTable.getDegradations() != null)
+                ? stmtTable.getDegradations() : List.of();
+        // UI-1203-04：属性映射降级（未映射路径 / 列名存疑）必须进 warning。PreviewResult.degradations
+        // 是惰性字段（JPA 链路只携带不展示），只塞清单等于用户看不见。其余降级种类沿用既有惰性口径，
+        // 故只按标记词提升这两类；既有链路两者皆空 ⇒ warning 文本与改前逐字一致。
+        // 跨车道依赖注记：master 判据引 converter.jpa.JpaAliasPropertyMapper 的 UNMAPPED_MARKER /
+        // NAMING_DOUBT_MARKER（JpaAliasTableResolver.kt 内嵌 object，归 laneA 面）——laneA 合入前
+        // 本地持有同值常量（词面与 master 逐字节一致）；laneA 落地后可切换回常量引用，产物不变。
+        List<String> mappingNotes = new ArrayList<>();
+        for (String d : degradations) {
+            if (d != null && (d.startsWith("未映射: ") || d.startsWith("列名存疑: "))) {
+                mappingNotes.add(d);
+            }
+        }
+        List<String> panelDegradations = new ArrayList<>(tableDegradations);
+        panelDegradations.addAll(mappingNotes);
         List<String> columns = (stmtTable != null) ? stmtTable.getAllColumnNames() : List.of();
         // F-1 修复：JPA 联表派生查询同款缺口——图 Tab 判据与 previewModel 解耦
         SelectStatement selForDiagram = (statement instanceof SelectStatement) ? (SelectStatement) statement : null;
@@ -479,7 +533,7 @@ public final class SqlPreviewServiceEnhancementsKt {
                 ParameterReplacer.buildParamTable(paramNames),
                 null,
                 tableName,
-                p.buildJpaWarning(statement),
+                mergeWarning(warning, panelDegradations),
                 columns,
                 Map.of(),
                 null,
@@ -497,7 +551,10 @@ public final class SqlPreviewServiceEnhancementsKt {
                 null,
                 // threadName（T-StackBizFrame S3）无值传 null——39 参规范构造器的位置实参槽位
                 null,
-                false,
+                // T-OracleLimitShape：本条提示是**信息级说明**（渲染完整、SQL 可执行），不是「预览未完整还原」
+                // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级 / 属性映射降级）时才升为信息级横幅（ℹ）。
+                limitShapeWarning != null && (baseWarning == null || baseWarning.isBlank())
+                        && panelDegradations.isEmpty(),
                 null,
                 null,
                 usableNamedSources,
@@ -513,13 +570,16 @@ public final class SqlPreviewServiceEnhancementsKt {
                 // T-PagesHql：降级清单随结果透传（默认空，既有 JPA 链行为不变）
                 cn.song.mybatisplus.visualizer.model.SourceLanguage.SQL,
                 null,
-                degradations,
+                // T-EntityInheritanceMatrix E5：实体解析降级并入惰性清单（面板侧已并入 warning）
+                java.util.stream.Stream.concat(degradations.stream(), tableDegradations.stream()).toList(),
                 List.of());
         // T-PresetMethodScope：HQL/JPA 链路不落历史条目（recordHistory 未调用），作用域必须在此写入，
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         result.setOriginScopeKey(
                 cn.song.mybatisplus.visualizer.psi.PreviewOriginScope.of(method, p.project));
-        return result;
+        // F-2（T-PreviewPerfAdviceWiring / UI-1202-01）：JPA 链接性能建议——方言用本链已决策值
+        //（与面板同源），SELECT 判定走语句模型。
+        return withPerfAdvice(result, p.project, method, statement, true, (r, a) -> dialect);
     }
 
     /**
@@ -855,5 +915,192 @@ public final class SqlPreviewServiceEnhancementsKt {
                     && scope.contains(clazz.getContainingFile().getVirtualFile());
         });
         return Boolean.TRUE.equals(visible);
+    }
+
+    /**
+     * T-OracleLimitShape：Oracle 顶层分页子句的 Hibernate 版本边界提示（buildJpaPreviewResult 追加段）。
+     *
+     * 判据＝顶层分页子句（ORACLE_LIMIT_SHAPE_CLAUSE + JpaQueryEnhancer.containsTopLevelClause），
+     * 关键词含 {@code LIMIT}/{@code OFFSET}/{@code FETCH} <b>与 {@code ROWNUM}</b>（T-RownumWarn）：
+     * 文案同时解释 5.x 的 ROWNUM 包装与 6.x 的 {@code OFFSET…FETCH}，只认后三词等于让横幅在它自己描述的
+     * 5.x 形态（{@code SELECT * FROM ( … ) WHERE ROWNUM <= ?}）下永不出现。
+     * 返回 null 即无提示（非 Oracle 方言 / 产物无分页）。
+     */
+    @Nullable
+    private static String oracleLimitShapeWarning(@NotNull Dialect dialect, @NotNull String sql) {
+        if (dialect != cn.song.mybatisplus.visualizer.sql.OracleDialect.INSTANCE) return null;
+        if (!JpaQueryEnhancer.containsTopLevelClause(sql, ORACLE_LIMIT_SHAPE_CLAUSE)) return null;
+        return "Oracle 分页形态取决于 Hibernate 大版本：5.x（Spring Boot 2.x）一律包成 ROWNUM 子查询，"
+                + "6.x + 12c 才用 OFFSET…FETCH；Oracle 11g 及以前不支持 FETCH 语法";
+    }
+
+    /**
+     * 合并两段警示文本（T-EntityInheritanceMatrix E5）：空段跳过、非空段以换行连接；
+     * 两段都为空返回 null（面板不显示横幅，既有链路零变化）。
+     */
+    @Nullable
+    static String mergeWarning(@Nullable String base, @NotNull List<String> extra) {
+        List<String> parts = new ArrayList<>();
+        if (base != null && !base.isBlank()) parts.add(base);
+        for (String e : extra) {
+            if (e != null && !e.isBlank()) parts.add(e);
+        }
+        return parts.isEmpty() ? null : String.join("\n", parts);
+    }
+
+    // ------------------------------------------------------------------
+    // UI-1202-01（F-2 / T-PreviewPerfAdviceWiring）：性能建议的单点事实源
+    // ------------------------------------------------------------------
+
+    /**
+     * F-2 性能建议的<b>单点事实源</b>（T-PreviewPerfAdviceWiring，UI-1202-01）：注解 / XML / pages /
+     * Wrapper 五条预览链共用一份「SELECT 判定 + 方言同源 + ifEmpty」逻辑。
+     *
+     * <p>面板只按字段渲染（{@code result.perfWarnings == null} ⇒ 整行不出现），所以「性能建议」必须是
+     * <b>预览结果的公共属性</b>，不能只在某条链上顺手补。此前注解 / XML / maintainPage 三条文本链各自
+     * 拼 {@link PreviewResult} 时谁也没传该字段，同一条 SQL 换个预览入口就静默少一行（D272 真机证据：
+     * Oracle 档 + 1001 项 IN，注解预览无建议、Wrapper 预览有）。</p>
+     *
+     * <p>判定口径（各链共用，禁止各写一份）：方言与面板同源（{@link PreviewResult#getEffectiveDialect}
+     * 优先，缺席走 {@code DialectRegistry.decision} 既有证据链）；{@code ifEmpty} 置 null（空建议不占位）；
+     * 分析复用 {@link cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer}（自带 LRU 缓存）。</p>
+     *
+     * @param project    方言决策与绑定数据源探测用项目（null = 无项目上下文，仍可分析，方言按全局证据）
+     * @param anchor     锚点 PSI（宿主方法 / 标签 / 文件），仅用于方言决策链取来源文件与模块；可为 null
+     * @param statement  已知语句模型（Wrapper/JPA 链透传）；null 时回落 {@code previewModel} 的语句，
+     *                   两者都没有才按 SQL 首关键字判 SELECT
+     * @param selectOnly 是否只在<b>能判出 SELECT</b> 时分析。默认 true = ORM/注解/XML/pages 链的既有边界
+     *                   （UPDATE/DELETE/INSERT 不跑性能建议——各自链上另有 BlockAttack 警示，再来一份是双报）
+     * @param dialectOf  方言解析：返回 null = 本次无方言上下文（方言感知规则自动不判）。
+     *                   Wrapper/JPA 链显式传「结果自带方言」（master {@code dialectOf = { _, _, _ -> dialect }}）
+     */
+    @NotNull
+    public static PreviewResult withPerfAdvice(
+            @NotNull PreviewResult result,
+            @Nullable com.intellij.openapi.project.Project project,
+            @Nullable PsiElement anchor,
+            @Nullable SqlStatement statement,
+            boolean selectOnly,
+            @Nullable java.util.function.BiFunction<PreviewResult, PsiElement, Dialect> dialectOf) {
+        if (result.getSql() == null || result.getSql().isBlank()) return result;
+        if (selectOnly) {
+            SqlStatement known = statement != null
+                    ? statement
+                    : (result.getPreviewModel() != null ? result.getPreviewModel().getStatement() : null);
+            if (known != null) {
+                if (!(known instanceof SelectStatement)) return result;
+            } else if (!startsWithSelectKeyword(result.getSql())) {
+                return result;
+            }
+        }
+        Dialect dialect = dialectOf != null ? dialectOf.apply(result, anchor) : perfAdviceDialect(result, project, anchor);
+        List<cn.song.mybatisplus.visualizer.model.PerfWarning> warnings = cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
+                .analyze(result.getSql(), dialect, boundAnsiQuotesOrNull(project));
+        return result.withPerfWarnings(warnings == null || warnings.isEmpty() ? null : warnings);
+    }
+
+    /** Kotlin 默认参数等价重载：{@code statement} 缺省（XML/pages/iBatis 链没有语句模型时）。 */
+    @NotNull
+    public static PreviewResult withPerfAdvice(
+            @NotNull PreviewResult result,
+            @Nullable com.intellij.openapi.project.Project project,
+            @Nullable PsiElement anchor) {
+        return withPerfAdvice(result, project, anchor, null, true, null);
+    }
+
+    /** 结果自带方言优先；缺席时走 {@code DialectRegistry.decision} 同一条证据链（与面板同源）。 */
+    @NotNull
+    private static Dialect perfAdviceDialect(@NotNull PreviewResult result,
+                                             @Nullable com.intellij.openapi.project.Project project,
+                                             @Nullable PsiElement anchor) {
+        Dialect effective = result.getEffectiveDialect();
+        if (effective != null) return effective;
+        String name;
+        try {
+            name = cn.song.mybatisplus.visualizer.sql.DialectRegistry.INSTANCE.decision(
+                    project,
+                    anchor != null && anchor.getContainingFile() != null
+                            ? anchor.getContainingFile().getVirtualFile() : null,
+                    anchor != null ? anchor.getContainingFile() : null,
+                    null,
+                    null,
+                    result.getSql(),
+                    null).dialectName();
+        } catch (Throwable t) {
+            // getOrNull 语义：决策链任何失败回落 MySQL 默认（与既有 decision 链的兜底一致）
+            name = null;
+        }
+        return cn.song.mybatisplus.visualizer.sql.DialectRegistry.INSTANCE.byName(name);
+    }
+
+    /**
+     * 文本链的 SELECT 判定：剥掉前导空白与注释后取首个关键字，<b>只认 {@code SELECT}</b>。
+     *
+     * <p>刻意不解析 SQL（JSqlParser 在 SqlPerfAnalyzer 里还会再解析一次，这里不该付两遍代价），
+     * 也刻意不猜形态：{@code WITH … SELECT}、{@code (SELECT …) UNION …} 这类首关键字不是 SELECT 的
+     * 写法判不出就不分析——漏一条建议比把 UPDATE 当 SELECT 报（假建议）更容易被用户接受。</p>
+     */
+    private static boolean startsWithSelectKeyword(@NotNull String sql) {
+        int i = 0;
+        int n = sql.length();
+        while (i < n) {
+            char c = sql.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
+            } else if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
+                while (i < n && sql.charAt(i) != '\n') i++;
+            } else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < n && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) i++;
+                i = (i + 1 < n) ? i + 2 : n;
+            } else {
+                int start = i;
+                while (i < n && Character.isLetter(sql.charAt(i))) i++;
+                return i - start == "SELECT".length()
+                        && sql.regionMatches(true, start, "SELECT", 0, "SELECT".length());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * T-DialectQuoteWarn §十二：绑定数据源是否<b>已声明</b> {@code sql_mode} 含 {@code ANSI_QUOTES}
+     * （三态：{@code true}/{@code false}/{@code null}＝未知）。性能分析的三态参数与面板指示行同源，
+     * 见 {@link cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer#analyze}。
+     *
+     * <p>绑定源与预览面板指示行<b>同源同优先级</b>：活控制台绑定 &gt; last-used 记忆 &gt; 未绑定（null）。
+     * 拿到名字后按名取 URL，<b>不用</b> firstUrl——首个数据源与绑定源可以不同且 ANSI_QUOTES 状态相反。
+     * 取不到名字/URL/无法判定 → null（未知），规则据此降级 WARN（不假装知道连接选项）。
+     * 全程自吞异常：无项目/无 Database 插件/反射失败一律回落 null，绝不影响预览主流程。</p>
+     */
+    @Nullable
+    static Boolean boundAnsiQuotesOrNull(@Nullable com.intellij.openapi.project.Project project) {
+        String name;
+        try {
+            name = cn.song.mybatisplus.visualizer.execute.DataSourceSelector.boundConsoleDataSourceName();
+        } catch (Throwable ignored) {
+            name = null; // getOrNull 语义
+        }
+        if (name == null && project != null) {
+            try {
+                name = cn.song.mybatisplus.visualizer.execute.DataSourceSelector.rememberedDataSourceName(project);
+            } catch (Throwable ignored) {
+                name = null;
+            }
+        }
+        if (name == null) return null;
+        String url;
+        try {
+            url = project != null
+                    ? cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe.urlByName(project, name) : null;
+        } catch (Throwable ignored) {
+            url = null;
+        }
+        if (url == null) return null;
+        try {
+            return cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe.ansiQuotesFromUrl(url);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }
