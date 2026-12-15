@@ -1,0 +1,83 @@
+# 生产缺口
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationSqlPreviewService.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationTemplateRenderer.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchor.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/IbatisXmlPreviewService.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/MultiValuePasteDialog.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/MybatisTypeAliasResolver.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/PagesXmlPreviewService.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/PreviewUiState.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanel.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelEditorLifecycle.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelExecution.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelParamPanel.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelSqlView.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelText.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewService.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlReadability.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlEwResolver.kt  # ⚠ D328/findResultMapTag 增量遗留（见 LANE-REPORT 遗留节），文件主体已落
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlPreviewService.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlSqlCompletionContextResolver.kt  # ⚠ D328/findResultMapTag 增量遗留（见 LANE-REPORT 遗留节），文件主体已落
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlKotlinGutterLineMarkerProvider.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlDefinitionSiteGutterLineMarkerProvider.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteGutterLineMarkerProvider.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedParamIndex.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProvider.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSiteTargets.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionResultSets.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/MissingFragmentDialog.kt
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/StandaloneSqlSourceResolver.kt
+
+# 测试缺口
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationEwTemplatePreviewTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/ConsumerMethodsCoverageTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/CountBranchFieldPassthroughTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchorTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpNavigateGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/MultiValuePasteDialogTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/OtherOrmWarningPlumbingTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/PreviewPerfAdviceWiringTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewDialogSizeGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelFixedScopeTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelMultiValueInputTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultViewBannerSummaryTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceConfigTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceLogicDeleteAndChainTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceOfficialApiTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServicePreviewTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceUpdateTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlEwResolverTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlInlineSqlPreviewServiceTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlSqlCompletionContextResolverTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CriteriaQueryGutterLineMarkerProviderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlKotlinGutterLineMarkerProviderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlLocatePathCostTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/DemoCodeNamingReproAnchorTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/DemoMpChainAnchorCensusTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/GutterProviderSingleLookupGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlDefinitionSiteGutterLineMarkerProviderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteCostTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteGutterLineMarkerProviderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePerfProbeTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewGateTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProviderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSiteTargetsTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisGutterHotPathTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisNavigationLineMarkerProvidersTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/JdbcTemplateNonSqlLiteralGateTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/L76PositiveCacheEvictionTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/LineMarkerProviderRegistrationTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapParamsGutterTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewDatabaseIdDispatchTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavCoexistUastReproTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavigationGutterGateTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavigationLineMarkerProvidersTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperPreviewDaemonOrderTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperPreviewProviderOrderGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/AnnotationSqlCompletionContributorTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionContributorContainerSyncGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/XmlSqlCompletionCaseInsensitiveTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/SqlStandalonePreviewPanelDialogTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/StandaloneSqlSourceResolverTest.kt
