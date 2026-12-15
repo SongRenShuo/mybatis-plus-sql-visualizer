@@ -59,8 +59,10 @@ internal class JpaQueryEntityLookup(private val project: Project?, private val c
 /**
  * 子句关键字表（沿用 [JpaJoinRewriter.normalizeAlias] 的口径，补 JOIN 族与集合运算词）。
  * O-71 T-01 起由 [JpaAliasPropertyMapper] 共用（裸词替换的排除表之一），故提为文件顶层。
+ * T-JpaCommaFromJoin 起 [JpaFromClauseParser] 也共用它（表引用位的实体名与别名排除表）——
+ * 「哪个词是子句关键字」必须全仓只有一份，否则解析器与映射器的口径会分叉。
  */
-private val CLAUSE_KEYWORDS = setOf(
+internal val CLAUSE_KEYWORDS = setOf(
     "ON", "WHERE", "SET", "GROUP", "ORDER", "HAVING", "INNER", "LEFT",
     "RIGHT", "OUTER", "CROSS", "FULL", "JOIN", "FETCH", "AS", "UNION", "WITH",
     "BY", "AND", "OR", "NOT", "IN", "IS", "NULL", "EXISTS", "BETWEEN", "LIKE",
@@ -114,20 +116,15 @@ internal data class JpaAliasScope(
  * 扫描时点 JOIN 后面跟的是根别名（`pickTicket`）而非实体名；即便在 [JpaJoinRewriter] 改写之后
  * 扫描，看到的也只是改写产物里的表名（如 `t_department`），按短名检索不到实体类，同样走
  * 未映射兜底（= 与改前行为一致）。`where d.createdTime = ...` 这类关联路径副表属性仍不映射。
- * 也不支持逗号分隔的 FROM 列表（`from A a, B b`）——HQL 已废弃形态，同样走兜底。
+ *
+ * T-JpaCommaFromJoin 起，**逗号分隔的 FROM 列表**（`from A a, B b`，HQL 隐式内连接）不再是边界：
+ * 表引用改由共享解析器 [JpaFromClauseParser] 统一给出（FROM 区段的逗号项 + 全 SQL 的
+ * `FROM|JOIN` 项），副表别名因此进入 [JpaAliasScope.byAlias]、实体名进入
+ * [JpaAliasScope.entityTableNames]。副表实体解析不出时别名仍在 [JpaAliasScope.knownQualifiers]，
+ * 属性走「降级不借用根表」而非静默借用根表列清单。仍不解析的形态：派生表
+ * `from (select ...) x`、`LATERAL` / `CROSS APPLY`、以及上面那条关联路径 JOIN。
  */
 internal object JpaAliasTableResolver {
-
-    /**
-     * `FROM|JOIN <标识符> [AS] <别名>`。
-     *
-     * 别名捕获组缺省（两个组都空）表示该表无从属别名；此时下一个词可能是子句关键字
-     * （`FROM UserEntity WHERE ...`），由 [CLAUSE_KEYWORDS] 排除，不能当别名。
-     */
-    private val TABLE_REFERENCE = Regex(
-        "(?i:\\b(?:FROM|JOIN)\\s+)([a-zA-Z_][a-zA-Z0-9_.\$]*)" +
-            "(?:\\s+AS\\s+([a-zA-Z_][a-zA-Z0-9_]*)|\\s+([a-zA-Z_][a-zA-Z0-9_]*))?",
-    )
 
     /**
      * 生产入口：按实体短名经 PSI 检索实体类后解析表信息。
@@ -173,12 +170,13 @@ internal object JpaAliasTableResolver {
             registerTableName(entityTableNames, table.entityClassName, table.tableName)
         }
 
-        for (match in TABLE_REFERENCE.findAll(sql)) {
-            val rawEntity = match.groupValues[1]
+        // T-JpaCommaFromJoin：表引用改由共享解析器给出——FROM 区段的**逗号项**（`from A a, B b`）
+        // 与全 SQL 的 `FROM|JOIN` 项一并登记，副表别名/实体名/表名因此全部进作用域
+        for (ref in JpaFromClauseParser.parse(sql)) {
+            val rawEntity = ref.entityName
             if (rawEntity.uppercase() in CLAUSE_KEYWORDS) continue
             val entity = rawEntity.substringAfterLast('.')
-            val captured = match.groupValues[2].ifEmpty { match.groupValues[3] }
-            val alias = captured.takeIf { it.isNotEmpty() && it.uppercase() !in CLAUSE_KEYWORDS }
+            val alias = ref.alias
 
             // FQN 不可截成简单名后命中根表缓存：两个模块可声明同名实体。
             if (!memo.containsKey(rawEntity)) {
