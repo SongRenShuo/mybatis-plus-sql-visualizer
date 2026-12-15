@@ -2662,3 +2662,16 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 - 工作树里起沙盒要先 `cp -r record/robot-plugins`（gitignored）并把 `.local/accept1214.init.gradle`、启动脚本按工作树路径改写，否则 `runIde` 报「缺少 robot-server，请运行 python record/bootstrap-robot-server.py」。
 
 **Seen 1×（2026-12-14）**
+
+### L185 自更新「先卸后装」必须做装载前预检；插件注册落在非动态 EP 上会让新版装不上
+
+**口径**：
+1. **「能不能动态卸载旧版」和「能不能动态装载新版」是两套平台判据**：`DynamicInstallSupport` 原先只过卸载预检（`allowLoadUnloadWithoutRestart` / `validateCanUnloadWithoutRestart`），而新版描述里的非动态 EP 只有装载判据看得见。于是「先卸后装」在 2026-12-15 真机上演成：旧版卸载成功 → 新版被平台以 `is not unload-safe because of extension to non-dynamic EP com.intellij.applicationInitializedListener` 拒绝 → 回退的启动脚本只写 `action.script` ⇒ **运行中的 IDE 里插件直接消失，只能重启**（用户报「更新后插件被卸载掉」）。
+   修法：卸载前用 `DynamicPlugins.validateCanLoadWithoutRestart(descriptor)` / `checkCanLoadWithoutRestart(descriptor)`（262/263 有、243 无 ⇒ 跳过）预检；描述符取不到或平台拒绝就**不碰旧版**，直接走「重启生效」。
+2. **一切「先破坏后重建」都要先问「重建会不会失败」**：批量替换、就地迁移、目录覆盖同理。失败路径必须能回到未破坏状态，否则最坏结果不是「没更新」而是「东西没了」。
+3. **守卫豁免名单不是免死金牌**：`PluginXmlExtensionPointResolutionTest` 的 `restartOnlyEps` 里挂着 `applicationInitializedListener` 时，守卫天天绿、事故照样发生。豁免必须写明「为什么没有 dynamic 替代点位」，且能清就清——同一能力改挂 `applicationService preload="true"`（243/253/262/263 全 dynamic）后语义等价（preload 服务构造期把 `sync()` 排到 EDT 之后）。
+4. **选点位顺手看注解**：`ApplicationInitializedListener` 还标着 `@ApiStatus.Internal`（2026-12-13 nightly `INTERNAL_API_USAGES` 因此红 5 处），换点位时一并清掉，别留第二个坑。
+
+**另**：内测清单与 `update.json` 必须同版同址（`UpdateChannelSyncGuardTest`）——用户手工 revert 其中一个时，另一个要同步回退，否则每次推送都红。
+
+**Seen 1×（2026-12-15）**

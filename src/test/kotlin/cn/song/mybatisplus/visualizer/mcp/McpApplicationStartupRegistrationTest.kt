@@ -25,9 +25,17 @@ class McpApplicationStartupRegistrationTest {
         assertTrue(
             "缺应用级入口：LightEdit 下 postStartupActivity 不触发，tools/list 会零 sqlv_",
             xml.contains(
-                "<applicationInitializedListener implementation=\"cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar\"/>",
+                "<applicationService serviceImplementation=\"cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar\" preload=\"true\"/>",
             ),
         )
+        // T-HotUpdatePreflight（2026-12-15 真机事故）：这两个应用级 EP 平台声明为 dynamic="false"，
+        // 用了它们插件就不能被动态装载——内测更新会出现「旧版卸掉、新版装不上、插件消失」。
+        listOf("applicationInitializedListener", "applicationActivity").forEach { ep ->
+            assertFalse(
+                "应用级入口不得挂在非动态 EP <$ep> 上：平台会拒绝动态装载新版，热更新把插件卸没",
+                xml.contains("<$ep "),
+            )
+        }
         assertTrue(
             "项目级入口必须保留：真实项目打开/重建时仍需增量同步",
             xml.contains(
@@ -43,8 +51,18 @@ class McpApplicationStartupRegistrationTest {
     @Test
     fun `应用级入口必须复用幂等同步器而非自建注册`() {
         val src = appRegistrar.readText()
-        assertTrue("必须实现平台应用级启动监听器契约", src.contains(": ApplicationInitializedListener"))
-        assertTrue("必须覆盖 execute()", src.contains("override suspend fun execute()"))
+        assertTrue(
+            "应用级入口必须是普通 preload 应用服务（构造期排队同步）",
+            src.contains("class McpApplicationStartupRegistrar {") || src.contains("class McpApplicationStartupRegistrar("),
+        )
+        assertFalse(
+            "不得再实现 ApplicationInitializedListener（平台对该 EP dynamic=false，用了就不能热更新）",
+            src.contains(": ApplicationInitializedListener"),
+        )
+        assertTrue(
+            "注册动作必须落 EDT 之后再执行（preload 期设置服务/扩展区未必就绪）",
+            src.contains("invokeLater"),
+        )
         assertTrue(
             "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
             src.contains("McpGateRegistrationController.sync()"),
