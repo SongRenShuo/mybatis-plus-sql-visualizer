@@ -1,0 +1,8 @@
+# 生产真缺
+
+
+# 测试真缺
+src/test/kotlin/cn/song/mybatisplus/visualizer/actions/ConvertToSqlActionKotlinDaoHqlTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/config/PluginXmlStructureGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/config/UpdateSectionTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/execute/ExecutionDialectGateTest.kt

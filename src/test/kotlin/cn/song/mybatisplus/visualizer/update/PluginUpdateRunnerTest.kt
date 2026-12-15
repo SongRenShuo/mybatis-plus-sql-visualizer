@@ -319,7 +319,114 @@ class PluginUpdateRunnerTest {
         }
     }
 
+    // ---------------- SEC-04：下载包 sha256 校验 ----------------
+
+    @Test
+    fun downloadAndInstallMatchingSha256Installs() {
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(sha256 = sha256OfZipFixture()),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertEquals("摘要一致必须放行安装", PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result)
+        assertTrue(installCalled)
+    }
+
+    @Test
+    fun downloadAndInstallMismatchedSha256IsRejectedWithoutInstall() {
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(sha256 = "0".repeat(64)),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertTrue("坏 sha256 必须拒装: $result", result is PluginUpdateRunner.InstallResult.Failed)
+        assertFalse("摘要不匹配不得触达 install", installCalled)
+        assertTrue(
+            "失败信息面向用户可读（含 sha256 语义）: ${(result as PluginUpdateRunner.InstallResult.Failed).message}",
+            result.message.contains("SHA-256"),
+        )
+    }
+
+    @Test
+    fun downloadAndInstallMissingSha256SkipsCheckAndInstalls() {
+        // 清单未声明 sha256（旧清单/市场包形态）→ 跳过校验并 WARN，行为与历史一致
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(sha256 = null),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertEquals(PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result)
+        assertTrue("缺 sha256 不得拦安装", installCalled)
+    }
+
+    @Test
+    fun downloadAndInstallUppercaseSha256InManifestIsAccepted() {
+        // 比对双端小写归一：发布口径恒小写，大写声明值容错放行（同一摘要）
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(sha256 = sha256OfZipFixture().uppercase()),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertEquals(PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result)
+        assertTrue(installCalled)
+    }
+
+    @Test
+    fun downloadAndInstallMalformedSha256IsRejected() {
+        // 声明值不是 64 位 hex（截断/带非 hex 字符）→ 比对必不匹配 → 拒装
+        for (bad in listOf("abc123", "z".repeat(64), "${"a".repeat(63)} ")) {
+            var installCalled = false
+            val result = PluginUpdateRunner.downloadAndInstall(
+                manifest.copy(sha256 = bad),
+                null,
+                download = { _, target -> writeZip(target.toFile()) },
+                install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+            )
+            assertTrue("坏格式 sha256「$bad」必须拒装: $result", result is PluginUpdateRunner.InstallResult.Failed)
+            assertFalse("坏格式 sha256 不得触达 install", installCalled)
+        }
+    }
+
+    @Test
+    fun verifySha256KernelMissingOkMismatch() {
+        val f = FileUtil.createTempFile("mpvs-sha-", ".zip", false)
+        try {
+            writeZip(f)
+            val actual = PluginUpdateRunner.verifySha256(f.toPath(), null)
+            assertEquals("null 声明 = Missing（跳过校验）", PluginUpdateRunner.DigestCheck.Missing, actual)
+            val right = PluginUpdateRunner.verifySha256(f.toPath(), sha256OfZipFixture())
+            assertEquals("实算一致 = Ok", PluginUpdateRunner.DigestCheck.Ok, right)
+            val wrong = PluginUpdateRunner.verifySha256(f.toPath(), "f".repeat(64))
+            assertTrue("不一致 = Mismatch", wrong is PluginUpdateRunner.DigestCheck.Mismatch)
+            assertEquals("Mismatch 携带实算值供对账", sha256OfZipFixture(), (wrong as PluginUpdateRunner.DigestCheck.Mismatch).actual)
+            // 空白声明视同未声明
+            assertEquals(PluginUpdateRunner.DigestCheck.Missing, PluginUpdateRunner.verifySha256(f.toPath(), "   "))
+        } finally {
+            FileUtil.delete(f)
+        }
+    }
+
     // ---------------- helpers ----------------
+
+    /** 夹具 zip（[writeZip] 的产物）的 sha256 摘要——64 位小写 hex；独立计算，不断言被测内核。 */
+    private fun sha256OfZipFixture(): String {
+        val f = FileUtil.createTempFile("mpvs-sha-", ".zip", false)
+        try {
+            writeZip(f)
+            return java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+                .joinToString("") { "%02x".format(it) }
+        } finally {
+            FileUtil.delete(f)
+        }
+    }
 
     private fun runWithTempZip(block: (Path) -> PluginUpdateRunner.InstallResult): PluginUpdateRunner.InstallResult {
         val f = FileUtil.createTempFile("mpvs-test-", ".zip", false)
@@ -335,9 +442,14 @@ class PluginUpdateRunnerTest {
         target.toFile().writeBytes(from.toFile().readBytes())
     }
 
+    /**
+     * 夹具 zip：**字节确定性**（SEC-04 摘要用例的前提）——条目时间固定为 DOS 纪元（
+     * `time = 0`，JDK 落到 `DOSTIME_BEFORE_1980` 常量），否则 `ZipEntry` 默认取当前时钟、
+     * 两次 `writeZip` 跨 2 秒边界就会产出不同摘要，[sha256OfZipFixture] 与下载件对不上而假红。
+     */
     private fun writeZip(file: File) {
         ZipOutputStream(file.outputStream().buffered()).use { zip ->
-            zip.putNextEntry(java.util.zip.ZipEntry("lib/plugin.jar"))
+            zip.putNextEntry(java.util.zip.ZipEntry("lib/plugin.jar").apply { time = 0L })
             zip.write(byteArrayOf(1, 2, 3))
             zip.closeEntry()
         }

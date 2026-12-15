@@ -1,0 +1,39 @@
+# 生产缺口
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/log/FirstCaptureSuccessTip.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpApplicationStartupRegistrar.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpCoverage.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/model/MapperAnnotationTemplate.kt
+◐ src/main/kotlin/cn/song/mybatisplus/visualizer/model/PreviewResult.kt  # 增量与跨车道面（fromSubQuery/ewFragment 消费链）遗留，见 LANE-REPORT §四/§七
+◐ src/main/kotlin/cn/song/mybatisplus/visualizer/model/SelectStatement.kt  # 增量与跨车道面（fromSubQuery/ewFragment 消费链）遗留，见 LANE-REPORT §四/§七
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/model/TableInfo.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/model/UpdateDeleteStatement.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/sql/MultiValueInput.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/sql/OracleLimitShape.kt
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/sql/OracleLimitShapeProbe.kt
+◐ src/main/kotlin/cn/song/mybatisplus/visualizer/sql/SqlGenerator.kt  # 增量与跨车道面（fromSubQuery/ewFragment 消费链）遗留，见 LANE-REPORT §四/§七
+✅ src/main/kotlin/cn/song/mybatisplus/visualizer/sql/perf/rules/PerfRulesBatch5.kt
+
+# 测试缺口
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/DiagnosticsTickAgentLookupGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/EdtTickProbeReadingTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/FirstCaptureSuccessTipTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/ForkedChildRunner.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/L96ForkedChildOutputRetryTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/log/O147HistoryUpgradeTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpApplicationStartupRegistrationTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpCoverageReportTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpSourceLocatorRenderAtLineTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetShellFactoryTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/DialectCapabilitiesTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/DialectTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/DialectXcFamilyTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/MultiValueInputGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/perf/ParamLimitRealDbReadingsTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/perf/PerfRulesBatch5Test.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectDocTableGuardTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectExternalMatrixVerificationTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectTableIsolationConcurrentTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/InstanceBudgetSupport.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/InstanceBudgetSupportTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/InstanceConnectSupport.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/InstanceConnectSupportTest.kt

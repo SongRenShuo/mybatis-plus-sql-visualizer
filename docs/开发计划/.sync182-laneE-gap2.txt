@@ -1,0 +1,9 @@
+# 生产真缺
+src/main/kotlin/cn/song/mybatisplus/visualizer/model/PreviewResult.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/model/SelectStatement.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/model/UpdateDeleteStatement.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/sql/SqlGenerator.kt
+
+# 测试真缺
+src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetShellFactoryTest.kt
+src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectExternalMatrixVerificationTest.kt

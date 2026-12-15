@@ -12,6 +12,10 @@ import com.intellij.openapi.diagnostic.Logger
  *
  * 系统属性 `mpvs.update.manifest.url` 可覆盖清单 URL（沙盒/本地 HTTP server 验证用，
  * 与项目「发布前本地验证」惯例一致；内网私有通道亦复用此入口，见 README「内网与离线环境」）。
+ * **SEC-04 覆盖值 scheme 限制**：覆盖值不是 `https://` 开头时默认拒绝（回落
+ * [DEFAULT_MANIFEST_URL] 并 WARN 留痕）——清单地址决定「往哪儿连、信谁发的包」，明文 http
+ * 通道可被网络中间人整包替换；仅显式设置逃生开关 `mpvs.update.manifest.url.allowHttp=true`
+ * 且目标恰为 `http://localhost` / `http://127.0.0.1` 时放行（本地验证用途）。
  *
  * 注意：该属性在**进程启动时读取一次**——[manifestUrl] 首次调用触发本 object 类初始化，
  * 覆盖值随即固化；启动后修改 `-D` 不生效，须重启 IDE。
@@ -32,6 +36,15 @@ object UpdateSource {
 
     /** 清单 URL 覆盖系统属性名（沙盒验证/换源用）。 */
     const val MANIFEST_URL_OVERRIDE = "mpvs.update.manifest.url"
+
+    /**
+     * 明文 http 覆盖值的逃生开关属性名（SEC-04）：仅 `true` 且覆盖值恰为
+     * `http://localhost…` / `http://127.0.0.1…`（本地回环）时放行，供本地 server 验证。
+     */
+    const val MANIFEST_URL_ALLOW_HTTP = "mpvs.update.manifest.url.allowHttp"
+
+    /** 逃生开关放行的 http 前缀（本地回环面；localhost 带端口/路径同样命中前缀）。 */
+    private val ALLOWED_HTTP_PREFIXES = listOf("http://localhost", "http://127.0.0.1")
 
     /**
      * 预览（草稿）清单路径（T-DevUpdateChannel）：开发者模式「检测更新（开发版）」读它。
@@ -57,19 +70,48 @@ object UpdateSource {
      */
     const val MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer"
 
-    /** 实际清单 URL（系统属性覆盖优先；属性空白视为未设置）。 */
+    /** 实际清单 URL（系统属性覆盖优先，SEC-04 scheme 限制见下；属性空白视为未设置）。 */
     fun manifestUrl(): String =
-        System.getProperty(MANIFEST_URL_OVERRIDE)?.takeIf { it.isNotBlank() } ?: DEFAULT_MANIFEST_URL
+        System.getProperty(MANIFEST_URL_OVERRIDE)?.takeIf { it.isNotBlank() }
+            ?.let { acceptedOverrideUrlFor(it) }
+            ?: DEFAULT_MANIFEST_URL
+
+    /**
+     * 覆盖 URL 的 SEC-04 判定内核（正式与预览覆盖属性共用）：
+     * `https://` → 原样放行；非 https → 默认拒绝（null，调用方回落默认地址，已 WARN 留痕），
+     * 仅显式打开 [MANIFEST_URL_ALLOW_HTTP] 且值为本地回环（localhost / 127.0.0.1）时放行。
+     */
+    private fun acceptedOverrideUrlFor(raw: String): String? {
+        if (raw.startsWith("https://")) return raw
+        // 非 https：默认拒绝；逃生开关仅放行本地回环 http（本地验证用途）
+        val allowHttp = System.getProperty(MANIFEST_URL_ALLOW_HTTP)?.equals("true", ignoreCase = true) == true
+        if (allowHttp && ALLOWED_HTTP_PREFIXES.any { raw.startsWith(it) }) {
+            LOG.warn("update manifest url override accepted as local http loopback (SEC-04 escape hatch): $raw")
+            return raw
+        }
+        LOG.warn(
+            "update manifest url override rejected (not https, SEC-04): $raw — falling back " +
+                "(local http verification requires -D$MANIFEST_URL_ALLOW_HTTP=true with localhost/127.0.0.1)",
+        )
+        return null
+    }
 
     /**
      * 实际预览清单 URL（T-DevUpdateChannel）：专用覆盖属性优先，否则由 [manifestUrl] 同源改路径
      *（换源/本地 server 只需多一条 `/update/preview.update.json` 路由，不必再配第二个属性）。
      *
+     * 专用覆盖属性走与 [manifestUrl] 同一 SEC-04 scheme 判定（拒绝时回落默认预览地址）；
+     * 由正式清单同源改名派生的预览地址天然继承正式清单的 scheme 结论，无需复检。
+     *
      * 换源值里不含 [MANIFEST_PATH] 时（自定义文件名等）同源改名无从谈起，回落默认预览地址，
      * **不静默复用正式 URL**——否则「开发版通道」会悄悄读正式清单，把彩蛋变成错误读数。
      */
     fun previewManifestUrl(): String {
-        System.getProperty(PREVIEW_MANIFEST_URL_OVERRIDE)?.takeIf { it.isNotBlank() }?.let { return it }
+        System.getProperty(PREVIEW_MANIFEST_URL_OVERRIDE)?.takeIf { it.isNotBlank() }?.let { raw ->
+            val accepted = acceptedOverrideUrlFor(raw)
+            if (accepted != null) return accepted
+            // 专用覆盖被 SEC-04 判拒 → 按未设专用覆盖处理，继续走正式清单同源改名路径
+        }
         val stable = manifestUrl()
         return if (MANIFEST_PATH in stable) {
             stable.replace(MANIFEST_PATH, PREVIEW_MANIFEST_PATH)
