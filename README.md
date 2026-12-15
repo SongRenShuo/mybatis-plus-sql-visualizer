@@ -220,21 +220,29 @@ SQL 静态预览、代码转换、日志还原、关系图和 CRUD 生成在本�
 
 ### 内网更新源
 
-可通过 IDE JVM 系统属性将更新清单替换为内网地址，修改后需重启 IDE：
+可通过 IDE JVM 系统属性将更新清单替换为内网地址，修改后需重启 IDE。**清单覆盖地址必须是 `https://`**（SEC-04：清单地址决定更新包信任链，明文 http 默认拒绝并回落官方源）：
 
 ```text
--Dmpvs.update.manifest.url=http://nexus.intranet.local/plugins/update.json
+-Dmpvs.update.manifest.url=https://nexus.intranet.local/plugins/update.json
 ```
 
-清单中 `version` 与 `downloadUrl` 必填，以下仅为格式示例：
+本地验证（`http://localhost` / `http://127.0.0.1`）需显式加逃生开关：
+
+```text
+-Dmpvs.update.manifest.url=http://127.0.0.1:8000/update/update.json
+-Dmpvs.update.manifest.url.allowHttp=true
+```
+
+清单中 `version` 与 `downloadUrl` 必填；`sha256` 可选（更新包 zip 的 SHA-256，64 位小写 hex，声明后下载即校验、不匹配拒装；`dev-support/update-zip-sha256.py` 可辅助生成）。以下仅为格式示例：
 
 ```json
 {
   "version": "2026.12.12",
-  "downloadUrl": "http://nexus.intranet.local/plugins/mybatis-plus-sql-visualizer-2026.12.12.zip",
+  "downloadUrl": "https://nexus.intranet.local/plugins/mybatis-plus-sql-visualizer-2026.12.12.zip",
   "changeNotes": "本次更新说明",
   "publishDate": "2026-12-11",
-  "sinceBuild": "243"
+  "sinceBuild": "243",
+  "sha256": "…64 位小写 hex…"
 }
 ```
 

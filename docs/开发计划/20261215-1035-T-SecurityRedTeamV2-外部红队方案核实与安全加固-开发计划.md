@@ -204,3 +204,28 @@
 - 外部文档：`~/.config/alma/gallery_cache/attachment-f7c5374af9006740.md`
 - 既有自审：`docs/安全审计/2026-11-06/REPORT.md`、`NEEDS-VALIDATION.md`
 - 关键源码：`AgentSessionSupport.kt:472-520`、`AgentManager.kt:817-860/1262-1274`、`McpSelectGuard.kt:73-176`、`UpdateZipGuard.kt`、`PluginPackageOwnership.kt`、`HtmlReportFormatter.kt:71-73/147`、`SqlExportService.kt:39-42`、`SqlLogAutoSaver.kt:500-540`、`SecureXml.kt:170-186`
+
+---
+
+## 八、实施记录（车道回填）
+
+> 本段只写本车道（SEC-04）的落点与读数；其它车道的回填各自落在其工作树副本，合流时按「保留双方」重排。
+
+### SEC-04 · 更新链完整性（车道 `lane/sec04-update-chain`）
+
+- 状态：✅ 实现 + 定向测试通过，已本地提交（**未 push、未合流、未建 tag**）
+- 改法（对应 §三 SEC-04）：
+  1. **sha256 校验**：`UpdateManifest` 增可选字段 `sha256`（空白视为未声明，`parseManifest` 透传，解析层不校验格式）；`PluginUpdateRunner.verifySha256` 返回 `DigestCheck`（`Ok` / `Mismatch` / `Unavailable` / `Missing`，实算走流式读取、比对双端小写归一）。`downloadAndInstall` 在「zip 可打开」之后、`UpdateZipGuard` 之前比对：不一致或算不出摘要一律 `Failed` 拒装且**不触 install**，清单未声明则 WARN 跳过（旧清单与市场包兼容面）。
+  2. **条目名安全**：`UpdateZipGuard.entryNameViolation` 独立判定内核——绝对路径（前导 `/`）、Windows 盘符、`..` 段（zip-slip）、反斜杠、控制符（`\n`/`\r`/`\u0000`）、Windows 保留设备名（逐段、含 `CON.txt` 形态、大小写不敏感）、尾随点/空格（逐段）。非目录条目并入原有三重上限的同一遍历，目录条目另跑一遍全量名单（`..` 段目录照样能在解压面作恶）。`PluginUpdateRunner` 的守卫调用点注释同步。
+  3. **覆盖值 scheme 限制**：`UpdateSource.acceptedOverrideUrlFor` 判定内核（正式与预览覆盖属性共用）——`https://` 原样放行；非 https 默认拒绝（WARN + 回落默认源）；仅显式 `-Dmpvs.update.manifest.url.allowHttp=true` 且值以 `http://localhost` / `http://127.0.0.1` 开头时放行。`previewManifestUrl` 的专用覆盖走同一判定，判拒后按「未设专用覆盖」继续走正式清单同源改名路径。
+  4. **配套**：README「内网更新源」（改 https 示例 + 本地回环逃生开关 + `sha256` 字段说明）、`docs/架构设计/01-项目架构总览.md` 的 `update` 行与更新链段落、CHANGELOG「Fixed」一条；新增 `dev-support/update-zip-sha256.py`（只打印摘要供**用户本人**粘贴进清单，**不改 `update/update.json`**，遵 AGENTS.md 第 7 条）；`.run/runIdeLocalManifest.run.xml`、`dev-support/run-ide-local-manifest.sh`、`buildSrc/src/main/kotlin/mpv-runide.gradle.kts`（两处 `jvmArgumentProviders`）补转发 `mpvs.update.manifest.url.allowHttp`——否则本地 http 清单会被 SEC-04 静默拒绝、沙盒走查退化成一直读官方源。
+- 测试（新增用例）：
+  - `UpdateZipGuardTest` +11（共 17）：zip-slip 文件/目录条目、绝对路径、盘符、反斜杠、保留名（裸名 + 带扩展名 + 子目录段）、尾随点空格（含子目录段）、近似名不误伤、`entryNameViolation` 内核直测。
+  - `PluginUpdateRunnerTest` +6（共 29）：摘要一致放行 / 不一致拒装且不触 install / 缺失跳过 / 大写清单值容错 / 坏格式拒装 / `verifySha256` 内核四态。夹具 zip 条目时间固定 `time = 0`（否则跨 2 秒边界摘要漂移假红）。
+  - `UpdateSourceTest` +7（共 14）：https 放行、http 默认拒、非 https scheme 全拒、逃生开关非回环仍拒、回环放行、开关值口径（仅 `true`，大小写容错）、预览专用覆盖同口径三态。
+  - `UpdateManifestTest` +2（共 8）：`sha256` 透传 / 旧清单缺字段为 null / 空白视为未声明。
+  - `UpdateFlowHeavyTest` 补 `allowHttp=true` 置位与清理（该用例全程打本地回环 http server）。
+- 读数：5 类 **76 例 0 失败**（`UpdateZipGuardTest` 17 / `PluginUpdateRunnerTest` 29 / `UpdateSourceTest` 14 / `UpdateManifestTest` 8 / `GuardSelfTestCoverageMetaGuardTest` 8——合流前最小门禁；本车道**未新增** Guard 结尾测试类，故无需登记 `GUARD_CLASSES`）。
+  - 整包回归 `update.*`：29 类 **341 例，340 绿 / 1 红**。唯一红为 `LocalUpdateDirTest.isInside_caseInsensitiveOnWindows`——**与本车道无关的存量缺陷**：该用例 Unix 分支的 `base`/`probe` 写的是同一大小写（`/base/dir` 与 `/base/dir/child`），`Path.startsWith` 恒 true，而断言期望 `isWindows=false`，故 Linux 上必红（`LocalUpdateDir.isInside` 与 `LocalUpdateDirTest` 本车道均未改，源自 `f0c7c30d5`）；未顺手改，留待归口。
+  - 过程中真红一次：`previewOwnHttpOverrideIsRejectedByDefaultAndByEscapeWithoutLoopback` 断言期望写成「换文件名」，实际同源改名口径是按 `MANIFEST_PATH`（`update/update.json`）整段替换；已把换源基址改成含该路径的形态并订正期望（`…/plugins/update/preview.update.json`）。
+- 待用户处理（V-3）：`update/update.json` 与 `update/preview.update.json` 的 `sha256` 字段只有用户本人能写——`python dev-support/update-zip-sha256.py --version <ver>` 打印 64 位小写 hex，粘进清单即可；清单不写该字段时行为与历史版本一致（WARN 跳过）。

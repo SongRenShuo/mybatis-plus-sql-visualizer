@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- **更新链完整性加固（SEC-04）**：清单可选 `sha256` 下载即校验（不符拒装，缺失 WARN 跳过）；更新包拒 zip-slip/绝对路径/盘符/保留名条目；清单 http 覆盖默认拒（回环需开关）。
 - **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。

@@ -8,6 +8,7 @@ import com.intellij.util.io.HttpRequests
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 /**
@@ -179,8 +180,13 @@ object PluginUpdateRunner {
     }
 
     /**
-     * 下载并安装：下载到临时目录 → zip 校验（存在/非空/可打开）→ install seam →
-     * 无论成败清理临时下载文件（动态热替换或脚本调度均由安装层自行持久化/解压）。
+     * 下载并安装：下载到临时目录 → zip 校验（存在/非空/可打开）→ sha256 比对（SEC-04）→
+     * zip 有界守卫 → install seam → 无论成败清理临时下载文件（动态热替换或脚本调度均由
+     * 安装层自行持久化/解压）。
+     *
+     * SEC-04 sha256 口径：清单声明了 `sha256`（64 位 hex）则下载完成后实算 zip 摘要比对，
+     * 不匹配即拒装（面向用户可读的失败信息，不触 install）；清单未声明（null——旧清单/市场
+     * 包）跳过校验并 WARN 留痕，行为与历史版本一致。
      *
      * @param indicator 进度（下载 fraction）；可 null。
      * @param download 下载 seam（默认 [UpdateApi.download]）。
@@ -204,8 +210,30 @@ object PluginUpdateRunner {
             if (!isValidZip(temp)) {
                 InstallResult.Failed("download is not a valid plugin archive")
             } else {
+                // SEC-04：清单声明了 sha256 才比对；缺失走 WARN 放行（旧清单/市场包兼容面）。
+                // 摘要不匹配/摘要不可算 → 不触有界守卫与 install（拒装即终态，语义同守卫拒绝）
+                when (val digest = verifySha256(temp.toPath(), manifest.sha256)) {
+                    is DigestCheck.Mismatch -> {
+                        LOG.warn("downloadAndInstall: sha256 mismatch — rejected (url=${manifest.downloadUrl})")
+                        return InstallResult.Failed(
+                            "更新包校验失败：下载内容与更新清单声明的 SHA-256 不一致，已拒绝安装",
+                        )
+                    }
+                    is DigestCheck.Unavailable -> {
+                        LOG.warn("downloadAndInstall: sha256 computation failed — rejected: ${digest.reason}")
+                        return InstallResult.Failed(
+                            "更新包校验失败：无法计算下载内容的 SHA-256（${digest.reason}），已拒绝安装",
+                        )
+                    }
+                    is DigestCheck.Missing -> LOG.warn(
+                        "downloadAndInstall: manifest declares no sha256 for version ${manifest.version} " +
+                            "— integrity check skipped (url=${manifest.downloadUrl})",
+                    )
+                    is DigestCheck.Ok -> Unit
+                }
                 // T-UpdateZipBounds（O-29）：有界守卫——条目数/单条目/总量三重上限 + 头谎报
-                // 截断检测，异常包（zip bomb/谎报头）拦在平台解压器之前（快失败不触平台安装）
+                // 截断检测 + SEC-04 条目名安全（绝对路径/.. /反斜杠/盘符/保留名/尾随点空格），
+                // 异常包（zip bomb/谎报头/zip-slip）拦在平台解压器之前（快失败不触平台安装）
                 when (val guard = UpdateZipGuard.check(temp.toPath())) {
                     is UpdateZipGuard.GuardResult.Reject ->
                         InstallResult.Failed("update package rejected: ${guard.reason}")
@@ -331,4 +359,45 @@ object PluginUpdateRunner {
         if (!file.isFile || file.length() == 0L) return false
         ZipFile(file).use { true }
     }.getOrDefault(false)
+
+    /**
+     * 下载包摘要校验结论（SEC-04）。[Ok] = 声明了 sha256 且实算一致；[Mismatch] = 声明了
+     * 但不一致（拒装）；[Unavailable] = 声明了但实算失败（拒装，宁可误拒不可漏放）；
+     * [Missing] = 清单未声明（跳过校验并 WARN，兼容旧清单与市场包）。
+     */
+    internal sealed interface DigestCheck {
+        data object Ok : DigestCheck
+        data class Mismatch(val expected: String, val actual: String) : DigestCheck
+        data class Unavailable(val reason: String) : DigestCheck
+        data object Missing : DigestCheck
+    }
+
+    /**
+     * 下载包 sha256 校验（SEC-04）：[file] 为下载完成的 zip，[expectedSha256] 为清单声明的
+     * 摘要（null/空白 = 未声明）。比对前双端小写归一（发布口径恒小写 hex，这里对大写清单值
+     * 容错）；声明值不是 64 位 hex 视为摘要格式坏 → [Mismatch]（安装期拒装，解析层不设卡）。
+     * 实算走流式读取（更新包 10MB 级，一次性缓冲无必要）。
+     */
+    internal fun verifySha256(file: Path, expectedSha256: String?): DigestCheck {
+        val expected = expectedSha256?.trim()?.takeIf { it.isNotEmpty() } ?: return DigestCheck.Missing
+        val actual = runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.toFile().inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }.getOrElse {
+            return DigestCheck.Unavailable(it.message ?: it.toString())
+        }
+        return if (actual == expected.lowercase()) {
+            DigestCheck.Ok
+        } else {
+            DigestCheck.Mismatch(expected = expected, actual = actual)
+        }
+    }
 }
