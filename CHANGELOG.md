@@ -6,49 +6,38 @@
 
 ## [2026.12.15-beta.1] - 2026-12-15
 
+> 内测期为便于阅读，本节 37 条已按主题合并为 12 条；合并前的逐条任务名与提交号留档：
+> `T-CopySqlDisplayMode`、`FR-0054`、`6ac683198`、`D334`、`FR-0051`、`D331`、`de27706f2`、`FR-0052`、`D332`、`39311f216`、
+> `FR-0053`、`D333`、`D337`、`FR-0057`、`620ae7287`、`1b18aba83`、`6a932d14e`、`T-MapParamFastPathRef`、`cc0aad0c9`、
+> `T-EntityDialogPreselectLabel`、`390b9b769`、`T-QueryModeEntityType`、`afd20b3de`、`T-JoinKeySwap`、`f68df11f3`、
+> `T-SelectStarProjection`、`5ba638f6d`、`T-DistinctStar`、`1d7f6ed4c`、`T-ExpressionColumn`、`25315e55b`、
+> `T-FromAliasResidue`、`dd210400f`、`T-SerialVersionUid`、`c46c5cada`、`T-MpjWrapperApi`、`87275fc3b`、
+> `T-SourceFrameAlignment`、`T-FramePrefixDisplay`、`f16bb367f`、`271ac3d1d`、`T-RawWrapperEntity`、`FR-0055`、`b89220baa`、
+> `BB-0004`、`e332280a4`、`BB-0005`、`aecba3518`、`BB-0006`、`5a1312816`、`BB-0007`、`2fe9fc6b8`、`BB-0008`、`d1081a1a8`、
+> `D336`、`bb4a70266`、`T-MapParamsWriteWarnings`、`d6225fa`、`2f34000`、`T-JpaGenericCoreMapParams`、
+> `T-McpLightEditRegistration`、`D335`、`T-JpaCommaFromJoin`、`d8b3a298b`、`T-MultiValueGate`。
+> 逐条根因与读数见各自计划册与 `docs/变更记录.md`。
+
 ### Added
-- **「复制 SQL（按显示模式）」菜单项（T-CopySqlDisplayMode，FR-0054，`6ac683198`）**：日志/历史右键新增该项，按单行/关键字换行/格式化三档生成；原「复制 SQL」与 Ctrl+C 仍恒纯 SQL。
-- **MCP 覆盖度自证（D334）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
-- **`in(col, 集合字面量)` 预览出真值（FR-0051 / D331，`de27706f2`）**：`Arrays.asList` / `List.of` 等逐元素展开成 `IN ('a', 'b')`；空字面量省略条件但留痕；无实体泛型改给可见警示。
-- **集合值输入支持「粘贴多值…」（FR-0052 / D332，`39311f216`）**：五个列表值框新增按钮，弹窗粘多行/带引号文本，规范化成单行逗号写回；单值原样不改写。
+
+- **「复制 SQL 按显示模式」菜单项（T-CopySqlDisplayMode / FR-0054）**：日志与历史右键按单行 / 关键字换行 / 格式化三档复制；原「复制 SQL」与 Ctrl+C 仍恒纯 SQL。
+- **集合与多值输入**：集合字面量展开成 IN 列表；值框内列表图标打开多值对话框，回显当前值并显示已识别项数；图标只挂 IN 参数、foreach 与 iterate 值框。
+- **MCP 工具**：`explain` / `mapper_check` 成功响应新增 `checksExecuted` / `checksSkipped` 两字段；LightEdit 单文件启动下也注册 `sqlv_` 工具。
 
 ### Changed
-- **LightEdit 下 MCP 工具注册改应用级入口（T-McpLightEditRegistration）**：单文件启动也能注册 `sqlv_` 工具；该入口平台 EP 非 dynamic，插件热更新时回落重启生效。
-- **预览长 SQL 按视口软折行（D335）**：长行在面板宽度内折行显示，不再横向滚动；SQL 文本与复制产物逐字不变。
-- **多值输入改框内图标 + 对话框回显当前值（FR-0053 / D333）**：五个列表值框旁的「…」按钮换成框内列表图标，值框拿回被吃掉的宽度；对话框回显框内当前值、不再读剪贴板，光标置末尾，底部显示已识别项数，Ctrl+Enter 确认。
-- **多值输入图标按 IN 语义收窄（T-MultiValueGate / D337 / FR-0057，`620ae7287`）**：只有 IN 参数、foreach 与 iterate 值框保留「编辑多个值」图标，非 IN 框不再挂死入口；渲染语义不变。
+
+- **对话框 OK/Cancel 按钮文案跟随插件语言**：7 个对话框此前沿用平台默认文案，中文插件下显示英文；现按插件 bundle 覆盖并加守卫。
+- **预览长 SQL 按视口软折行**：长行在面板宽度内折行显示，不再横向滚动；SQL 文本与复制产物逐字不变。
 
 ### Fixed
 
-- **HQL 逗号内连接的副表不再漏映射（T-JpaCommaFromJoin，`d8b3a298b`）**：`FROM A a, B b` 的副表照常换表名并按副表列映射属性，`SELECT b` 展开为列清单。
-- **MapParams / Criteria 的 IN 参数恢复「编辑多个值」图标（`1b18aba83`）**：`_in` 后缀集合参数此前 `inList` 恒 false、门控收窄后没有多值入口；现从语句模型的 `Condition.In` 占位符自动推导。
-- **对话框 OK/Cancel 按钮文案跟随插件语言（`6a932d14e`）**：7 个对话框此前沿用平台默认按钮文案（跟随 IDE 语言，中文插件下显示英文）；现统一按插件 bundle 覆盖，并加守卫防复发。
-- **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出死图标；补声明类型文本门。
-- **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
-- **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
-- **JOIN 的 ON 把主表列写在前也能生成 lambda join（T-JoinKeySwap，`f68df11f3`）**：等值列对按副表/主表角色归一，两种写法产物一致。
-- **星号投影不再丢副表列与表达式列（T-SelectStarProjection，`5ba638f6d`）**：`t.*, a.street` / `t.*, COUNT(...)` 的其余列照常生成，降级到全列时留痕。
-- **DISTINCT 不再被吞（T-DistinctStar，`1d7f6ed4c`）**：投影为空或联表形态也保留 DISTINCT，「保留全部投影」的误导文案改为如实描述。
-- **SQL 转 Java 的括号表达式列不再被换成全列（T-ExpressionColumn，`25315e55b`）**：`SELECT (id + 1)` 与混排的标量列都按原样投影。
-- **生成代码不再带主表别名前缀（T-FromAliasResidue，`dd210400f`）**：单表语句剥掉 `u.`，产物在真库不再报列不存在。
-- **serialVersionUID 被剔除时不再静默（T-SerialVersionUid，`c46c5cada`）**：生成代码补「不是数据库列，已从投影移除」注释。
-- **MPJ 回落字符串 Wrapper 时不再吐 SFunction（T-MpjWrapperApi，`87275fc3b`）**：groupBy/orderBy/条件改字符串列名，生成代码可编译。
-- **框架帧无源码时明说跳不过去（T-SourceFrameAlignment，FR-0053）**：登记前缀后仍只剩 JAR 帧的条目，来源段改标「⚠无源码，不可跳转」，点击不再拿被剔掉的帧当候选。
-- **日志来源与点击跳转同源（T-SourceFrameAlignment F1，FR-0053）**：主位置是框架帧而工程里没有它的源码时，入库即改写成候选栈里首个可解析的业务帧，显示与跳转不再各说一套。
-- **帧前缀剔空不再静默丢来源（T-FramePrefixDisplay F3，FR-0053，`f16bb367f`）**：框架自己发起的 SQL 在登记前缀后不再整段没有来源，改为显示被过滤的帧并标「⚠已按前缀过滤」。
-- **帧前缀设置项的标签不再被省略号截断（T-FramePrefixDisplay F2，`271ac3d1d`）**：标签列宽按文本实测留余量、前缀框改包滚动容器，20 行前缀也能看全并滚到底。
-- **裸 `QueryWrapper` 的实体改从消费方法形参回推（T-RawWrapperEntity P1，FR-0055）**：泛型只写在消费侧的写法能出真 SQL，meta 行标「实体来源: 方法形参」；推不出仍给可见归因。
-- **「声明裸、构造带泛型」的 Wrapper 预览出真 SQL（T-RawWrapperEntity P0，FR-0055，`b89220baa`）**：`QueryWrapper qw = new QueryWrapper<User>()` 现在读出构造泛型，与声明带泛型同产物。
-- **参数导入不再丢掉嵌套值之后的同级参数（BB-0004，`e332280a4`）**：JSON 首个对象/数组之后的标量照常导入，不再整份截断。
-- **日志还原遇空字符串参数不再吞掉后一个参数（BB-0005，`aecba3518`）**：`(String)` 与后续参数分开还原，SQL 不再错位。
-- **JPA 派生查询多列排序不再合成不存在的列（BB-0006，`5a1312816`）**：`OrderByScoreDescIdAsc` 拆成两列，`OrderNumber` 等属性名不再被切断。
-- **SQL 转 Java 不再把 `t."signal"` 的列名当别名（BB-0007，`2fe9fc6b8`）**：投影与 ORDER BY / GROUP BY 都按整列还原。
-- **HAVING 的 OR/NOT 与括号分组不再被拍平（BB-0008，`d1081a1a8`）**：连接词与取反按原样渲染，嵌套子组补括号。
-- **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
-- **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
-- **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。
-- **条件 Map 先落局部变量、再逐条 `put` 的写法不再丢 WHERE（`2f34000`）**：`params.put(...)` 逐条并入还原，预览出完整条件与排序，不再退化成全表查询。
-- **自研 JPA 通用基类 Map 查询（T-JpaGenericCoreMapParams）**：子类调用可按实体实参解析，支持 likeR/likeL 等用户算子，实体解析失败时给出可见原因。
+- **SQL 转 Java 投影**：星号投影保住副表列与表达式列、`DISTINCT` 不再被吞、括号表达式列按原样投影、主表别名剥除、`serialVersionUID` 剔除留注释、MPJ 回落用字符串列名。
+- **SQL 转 Java 其它**：JOIN 的 ON 主表列写在前也能 lambda join、双引号列名不再被当别名、`HAVING` 的 OR / NOT 与分组保留。
+- **实体识别**：QueryWrapper 档类型参数改用已解析实体；实体选择弹窗打开即显示已预选实体；裸 `QueryWrapper` 与构造带泛型两种写法都出真 SQL。
+- **HQL 逗号内连接**：`FROM A a, B b` 的副表不再漏映射，表名 / 列名与 `SELECT b` 展开照常。
+- **日志来源与跳转同源**：无源码 JAR 帧标「无源码, 不可跳转」，前缀过滤退回的帧标「已按前缀过滤」，设置页前缀标签不再被截断。
+- **条件 Map 与 JPA Map 查询**：`putAll` 与条件块 / 局部变量逐条 `put` 还原完整 WHERE；通用基类 Map 查询可解析；写预览补降级提示；Wrapper 纯开关不再报红字；gutter 不再误出死图标。
+- **悬赏修复**：参数导入不再丢嵌套值后的同级参数（BB-0004）、日志还原空字符串参数不再吞后一个（BB-0005）、JPA 派生查询多列排序拆对（BB-0006）。
 
 ## [2026.12.12] - 2026-12-11
 
