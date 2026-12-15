@@ -206,7 +206,14 @@ class ConvertToSqlAction : AnAction() {
                 repositoryDeclaration.set(probeRepositoryDeclaration(service, element))
             }
             result
-        }) { result ->
+        }) onResult@{ result ->
+            // T2（FR-0061 / A1）：compute 在 BGT 开始，onResult 经 invokeLater 回 EDT；这段窗口里
+            // 编辑器重解析可能把捕获的 PSI 打掉。9 条 fallback 与末尾候选列表都读这些锚点，
+            // 故只在入口统一复核一次——失效即可见归因后退出，绝不带着死 PSI 继续走链。
+            if (!previewAnchorsValid(element, file, mapperXmlTags.get(), repositoryDeclaration.get())) {
+                notifySourceChanged(project)
+                return@onResult
+            }
             if (result != null) {
                 // 统一展示入口（M10-03）：按显示方式（F-16）弹窗 / 工具窗口 / 两者
                 SqlPreviewService.showResult(project, result, sourceLocation, wrapperContext.get())
@@ -227,6 +234,30 @@ class ConvertToSqlAction : AnAction() {
             }
             // 任一 tryXxxFallback 返回 true 时已在内部触发预览 + showResult，无需额外操作
         }
+    }
+
+    /**
+     * T2（FR-0061 / A1）：`onResult` 入口的统一 PSI 有效性门。
+     *
+     * 覆盖 compute 开始时捕获、回调里实际会被读的四组锚点：光标元素、宿主文件、Mapper XML
+     * 预解析的 `XmlTag`、Repository 声明行探针的 anchor。任一失效即整条反馈链停工——
+     * 与其让 9 条 fallback 各自在死 PSI 上抛 `PsiInvalidElementAccessException`，不如一次判定。
+     * Java / Kotlin 的 PSI 元素都实现 `PsiElement.isValid`，无需按语言分支。
+     *
+     * [beforePreviewResultForTest] 是测试缝：在复核**之前**注入源码变更，稳定模拟
+     * 「compute 完成 → EDT 回调」之间发生重解析的时序；生产路径为 null（零开销）。
+     */
+    internal fun previewAnchorsValid(
+        element: PsiElement,
+        file: PsiFile,
+        mapperXmlTags: List<XmlTag>,
+        repositoryDeclaration: SqlPreviewService.RepositoryDeclarationProbe?,
+    ): Boolean {
+        beforePreviewResultForTest?.invoke()
+        return element.isValid &&
+            file.isValid &&
+            mapperXmlTags.all { it.isValid } &&
+            (repositoryDeclaration?.anchor?.isValid ?: true)
     }
 
     /**
@@ -1027,6 +1058,22 @@ class ConvertToSqlAction : AnAction() {
         notification.notify(project)
     }
 
+    /** T2：PSI 已失效时给可见归因（复用预览通知组），不静默吞掉这次预览请求。 */
+    private fun notifySourceChanged(project: Project) {
+        val notification = Notification(
+            NOTIFICATION_GROUP_ID,
+            MpSqlVisualizerBundle.message("action.notFound.title"),
+            MpSqlVisualizerBundle.message("action.sourceChanged.message"),
+            NotificationType.INFORMATION,
+        )
+        sourceChangedNoticeForTest?.let {
+            it(notification)
+            return
+        }
+        if (ApplicationManager.getApplication().isUnitTestMode) return
+        notification.notify(project)
+    }
+
     // update() 读取 PSI，必须在后台线程执行（EDT 上请求 PSI_FILE 会抛异常）
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
@@ -1060,6 +1107,14 @@ class ConvertToSqlAction : AnAction() {
 
         @Volatile
         internal var kotlinWrapperUnavailableNoticeForTest: ((Notification) -> Unit)? = null
+
+        /** T2：在 onResult 的 PSI 有效性复核前派发，供测试注入「compute 后重解析」时序。 */
+        @Volatile
+        internal var beforePreviewResultForTest: (() -> Unit)? = null
+
+        /** T2：PSI 失效取消通知的测试捕获点（单测模式不真发通知，与既有降级通知同款）。 */
+        @Volatile
+        internal var sourceChangedNoticeForTest: ((Notification) -> Unit)? = null
 
         internal fun kotlinWrapperUnavailableAt(file: com.intellij.psi.PsiFile, offset: Int): Boolean =
             KtWrapperDetector.detectAt(file, offset)

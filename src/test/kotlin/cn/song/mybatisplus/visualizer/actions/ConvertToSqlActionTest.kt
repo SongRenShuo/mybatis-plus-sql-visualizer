@@ -70,7 +70,9 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
         assertTrue(ConvertToSqlAction.kotlinWrapperUnavailableAt(myFixture.file, offset))
 
         val captured = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        val sourceChanged = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
         ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = { captured.set(it) }
+        ConvertToSqlAction.sourceChangedNoticeForTest = { sourceChanged.set(it) }
         try {
             ConvertToSqlAction().actionPerformed(event)
             PlatformTestUtil.waitWithEventsDispatching(
@@ -81,8 +83,65 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
             val notification = captured.get()!!
             assertEquals(MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.title"), notification.title)
             assertEquals(MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.message"), notification.content)
+            assertNull("PSI 未失效时不得误报源码变更（正常兜底语义不变）", sourceChanged.get())
         } finally {
             ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = null
+            ConvertToSqlAction.sourceChangedNoticeForTest = null
+        }
+    }
+
+    /**
+     * T2（FR-0061 / A1）：compute 完成后重解析打掉捕获的 PSI → onResult 必须在入口统一门处
+     * 安全退出：给可见取消通知，且 9 条 fallback + 末尾候选列表**一条都不执行**。
+     *
+     * 测试缝 [ConvertToSqlAction.beforePreviewResultForTest] 在有效性复核前注入文档替换，
+     * 稳定复现「BGT compute → EDT 回调」之间的重解析窗口。命中判定用既有 Kotlin Wrapper
+     * 降级通知作反向探针：门失效时该通知必然出现（正常兜底链会跑到末尾），本例即变红。
+     */
+    fun testPSI在compute后失效_取消预览且不执行兜底链() {
+        myFixture.configureByText(
+            "Demo.kt",
+            """
+            fun query() {
+                service.ktQuery().eq(User::name, "x").list()
+            }
+            """.trimIndent(),
+        )
+        val offset = myFixture.file.text.indexOf("ktQuery")
+        myFixture.editor.caretModel.moveToOffset(offset)
+        val caretElement = myFixture.file.findElementAt(offset)!!
+
+        val sourceChanged = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        val fallbackNotice = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        val invalidated = java.util.concurrent.atomic.AtomicBoolean(false)
+        ConvertToSqlAction.sourceChangedNoticeForTest = { sourceChanged.set(it) }
+        ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = { fallbackNotice.set(it) }
+        ConvertToSqlAction.beforePreviewResultForTest = {
+            com.intellij.openapi.application.ApplicationManager.getApplication().runWriteAction {
+                myFixture.editor.document.setText("fun query() = 1")
+            }
+            invalidated.set(!caretElement.isValid)
+        }
+        try {
+            ConvertToSqlAction().actionPerformed(eventFor(myFixture.file, myFixture.editor))
+            PlatformTestUtil.waitWithEventsDispatching(
+                "PSI 失效必须给可见取消通知（不得静默 no-op）",
+                { sourceChanged.get() != null },
+                10_000,
+            )
+            assertTrue("夹具前提：回调时捕获的 PSI 必须真失效（${invalidated.get()}）", invalidated.get())
+            assertEquals(
+                MpSqlVisualizerBundle.message("action.sourceChanged.message"),
+                sourceChanged.get()!!.content,
+            )
+            assertNull(
+                "PSI 失效后不得执行 fallback 链（末尾 Kotlin 降级通知是反向探针）",
+                fallbackNotice.get(),
+            )
+        } finally {
+            ConvertToSqlAction.sourceChangedNoticeForTest = null
+            ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = null
+            ConvertToSqlAction.beforePreviewResultForTest = null
         }
     }
 
