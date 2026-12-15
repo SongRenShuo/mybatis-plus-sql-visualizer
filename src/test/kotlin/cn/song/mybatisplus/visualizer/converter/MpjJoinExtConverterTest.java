@@ -674,4 +674,86 @@ public class MpjJoinExtConverterTest {
         String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
         assertTrue("嵌套体内关联列归 st.：" + sql, sql.contains("(st.station_name = ?)"));
     }
+
+    // ------------------------------------------------------------------
+    // D311：无显式别名 join 的别名对齐 MPJ 真实 `t`+全局序号
+    // 期望值来源：脱离数据源直接渲染 MPJ 1.5.8 getFrom() 的实测读数（探针见计划册 D311 小节）。
+    // ------------------------------------------------------------------
+
+    @Test
+    public void D311_多个无别名join按全局序号t1t2() throws Exception {
+        WrapperChain chain = chain(WrapperType.MPJ_LAMBDA, "DeviceInfoEntity", List.of(
+            call("selectAll", List.of(val("DeviceInfoEntity"))),
+            call("leftJoin", List.of(
+                entityRef(addressTable),
+                col("user_id"),
+                col("id")
+            )),
+            call("leftJoin", List.of(
+                entityRef(stationTable),
+                col("station_id"),
+                col("station_id")
+            ))
+        ));
+        String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
+        assertTrue("第一张联表应为 t1：" + sql, sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"));
+        assertTrue("第二张联表应为 t2：" + sql, sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"));
+        assertFalse("不得再出现类名首字母小写别名：" + sql, sql.contains("addressDO") || sql.contains("stationInfoEntity"));
+    }
+
+    @Test
+    public void D311_显式别名优先但仍占用序号() throws Exception {
+        WrapperChain chain = chain(WrapperType.MPJ_LAMBDA, "DeviceInfoEntity", List.of(
+            call("selectAll", List.of(val("DeviceInfoEntity"))),
+            call("leftJoin", List.of(
+                entityRef(addressTable),
+                val("addr"),
+                col("user_id"),
+                col("id")
+            )),
+            call("leftJoin", List.of(
+                entityRef(stationTable),
+                col("station_id"),
+                col("station_id")
+            ))
+        ));
+        String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
+        assertTrue("显式别名 addr 生效：" + sql, sql.contains("LEFT JOIN user_address addr ON addr.user_id = t.id"));
+        assertTrue("显式别名仍占号 → 下一张是 t2：" + sql, sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"));
+    }
+
+    @Test
+    public void D311_字符串SQLJoin不占用序号() throws Exception {
+        WrapperChain chain = chain(WrapperType.MPJ_LAMBDA, "DeviceInfoEntity", List.of(
+            call("selectAll", List.of(val("DeviceInfoEntity"))),
+            call("leftJoin", List.of(
+                val("user_dept d ON d.user_id = t.id")
+            )),
+            call("leftJoin", List.of(
+                entityRef(addressTable),
+                col("user_id"),
+                col("id")
+            ))
+        ));
+        String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
+        assertTrue("raw join 原样透传：" + sql, sql.contains("LEFT JOIN user_dept d ON d.user_id = t.id"));
+        assertTrue("raw join 不占号 → 类 join 仍是 t1：" + sql, sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"));
+    }
+
+    @Test
+    public void D311_from子查询不占用join序号() throws Exception {
+        WrapperChain chain = chain(WrapperType.MPJ_LAMBDA, "DeviceInfoEntity", List.of(
+            call("selectAll", List.of(val("DeviceInfoEntity"))),
+            call("from", List.of(nestedArg(nested(List.of(
+                call("selectAll", List.of())
+            ))))),
+            call("leftJoin", List.of(
+                entityRef(addressTable),
+                col("user_id"),
+                col("id")
+            ))
+        ));
+        String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
+        assertTrue("from 子查询不占号 → join 是 t1：" + sql, sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"));
+    }
 }
