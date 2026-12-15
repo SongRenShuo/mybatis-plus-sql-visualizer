@@ -188,6 +188,80 @@ class ErrorReportComposerTest {
         )
     }
 
+    // ---------- T1 / FR-0061：无业务帧时附平台帧摘要 ----------
+
+    @Test
+    fun `纯平台帧与cause链_默认描述带标记和帧摘要且不含message`() {
+        // FR-0061 形态：PluginException ← PsiInvalidElementAccessException，整栈无插件帧。
+        val crashStack = """
+            com.intellij.diagnostic.PluginException: Cannot create class SECRET_HEADER
+            	at com.intellij.diagnostic.IdeaErrorsReporter.report(IdeaErrorsReporter.java:42)
+            	at com.intellij.openapi.application.impl.ApplicationImpl.fireEvent(ApplicationImpl.java:100)
+            Caused by: com.intellij.psi.PsiInvalidElementAccessException: Element is invalid SECRET_CAUSE
+            	at com.intellij.psi.impl.source.PsiFileImpl.getText(PsiFileImpl.java:9)
+            	at com.intellij.openapi.application.impl.ApplicationImpl.runReadAction(ApplicationImpl.java:8)
+            	at com.intellij.ide.IdeEventQueue.dispatchEvent(IdeEventQueue.java:200)
+            	at java.base/java.lang.Thread.run(Thread.java:840)
+            """.trimIndent()
+        val description = ErrorReportComposer.buildRedactedDescription(
+            "com.intellij.diagnostic.PluginException", crashStack, messageOmitted = true,
+        )
+        assertTrue(description.contains("异常: com.intellij.diagnostic.PluginException"))
+        assertTrue(description.contains("原因链: com.intellij.psi.PsiInvalidElementAccessException"))
+        assertTrue("无业务帧时须有显式标记", description.contains("崩溃栈仅含平台帧，无插件业务帧"))
+        assertTrue("保留平台帧类名.方法", description.contains("  com.intellij.diagnostic.IdeaErrorsReporter.report"))
+        assertTrue("cause 段平台帧同样可见", description.contains("  com.intellij.psi.impl.source.PsiFileImpl.getText"))
+        assertEquals(
+            "只留栈顶最近 5 条",
+            ErrorReportComposer.MAX_PLATFORM_DESCRIPTION_FRAMES,
+            Regex("""^  [^\s(]+$""", RegexOption.MULTILINE).findAll(description).count(),
+        )
+        assertFalse("第 6 条帧被截掉", description.contains("Thread.run"))
+        assertFalse("帧摘要不含文件行号", description.contains("IdeaErrorsReporter.java:42"))
+        assertFalse("异常 message 不得进描述", description.contains("SECRET_HEADER"))
+        assertFalse("cause message 不得进描述", description.contains("SECRET_CAUSE"))
+        assertFalse("不得出现业务帧", description.contains("cn.song."))
+        assertTrue(description.contains("（异常消息全文默认不附带"))
+
+        // 指纹不能变：纯平台帧仍被排除，material = 异常类名 + cause 类名（FR-0061 实测指纹）
+        assertEquals("d51581884610feb6", ErrorFingerprint.of("com.intellij.diagnostic.PluginException", crashStack))
+        // D1=B 勾选语义不动：默认预填不带 message，勾选字段逐字节保留
+        val prefill = ErrorReportComposer.prefill("com.intellij.diagnostic.PluginException", "SECRET_MESSAGE", crashStack)
+        assertEquals("SECRET_MESSAGE", prefill.message)
+        assertEquals("PluginException: SECRET_MESSAGE", prefill.titleWithMessage)
+        assertEquals("SECRET_MESSAGE", prefill.descriptionWithMessage)
+        assertTrue(prefill.description.contains("崩溃栈仅含平台帧"))
+        assertFalse(prefill.description.contains("SECRET_MESSAGE"))
+    }
+
+    @Test
+    fun `有业务帧时描述与改前逐字节一致`() {
+        val description = ErrorReportComposer.buildRedactedDescription("java.lang.RuntimeException", stack)
+        assertEquals(
+            "异常: java.lang.RuntimeException\n" +
+                "栈帧:\n" +
+                "  cn.song.mybatisplus.visualizer.log.SqlLogPanel.refresh(SqlLogPanel.kt:120)",
+            description,
+        )
+        assertFalse("有业务帧时不得出现平台帧降级标记", description.contains("仅含平台帧"))
+        assertFalse("平台帧仍不得进摘要", description.contains("com.intellij.openapi.application.ApplicationImpl"))
+        val prefill = ErrorReportComposer.prefill("java.lang.RuntimeException", "boom happened at runtime", stack)
+        assertEquals("boom happened at runtime", prefill.message)
+        assertEquals("RuntimeException: boom happened at runtime", prefill.titleWithMessage)
+        assertEquals("boom happened at runtime", prefill.descriptionWithMessage)
+    }
+
+    @Test
+    fun `无帧可解析时不产生平台帧降级标记`() {
+        listOf(null, "", "   ", "java.lang.Error: no frames here").forEach { empty ->
+            val description = ErrorReportComposer.buildRedactedDescription("java.lang.Error", empty)
+            assertTrue(description.contains("异常: java.lang.Error"))
+            assertFalse("无帧可解析时不得打平台帧标记", description.contains("仅含平台帧"))
+            assertFalse("无帧可解析时不得输出栈帧段", description.contains("栈帧:"))
+            assertTrue(description.length >= ErrorReportComposer.DESCRIPTION_MIN)
+        }
+    }
+
     // ---------- 批量报告（T-FeedbackBatch：一次多勾也不撞 429） ----------
 
     private fun entries(count: Int) = (1..count).map { index ->
