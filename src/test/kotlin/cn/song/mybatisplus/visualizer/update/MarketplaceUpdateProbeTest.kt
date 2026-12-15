@@ -15,8 +15,9 @@ import org.junit.Test
  *    少写一条」必然红（分开放会让漏判的条目刚好不在场，形成空绿）；
  * 2. **失败一律 null**（计划验收 A6）：不可达/非 2xx/非数组 JSON/构建号读不到 → null，且
  *    **构建号读不到时连请求都不发**；
- * 3. **双源合并表**（[PluginUpdateRunner.check] + 市场读数）：市场更高 / 清单更高 / 相等 /
- *    市场更低 / 市场不可达——这是反向验证 Rv3 的**唯一红线**（把合并结果恒丢弃应恰红这一条）；
+ * 3. **双源合并表**（[PluginUpdateRunner.check] + 市场读数）：市场更高（清单最新时）/ **Gitee 优先
+ *    短路**（清单已 Available ⇒ 不探测市场、以 Gitee 为准，T-UpdateCheckPerf #1）/ 相等 / 市场更低 /
+ *    市场不可达——这是反向验证 Rv3 的**唯一红线**（把合并结果恒丢弃应恰红这一条）；
  * 4. **probe 关闭与 custom 策略一次请求都不发**（计划 §十二 M3）：`custom` 档若还去问市场，
  *    「用户/企业选了只走内测」这条语义就形同虚设。
  *
@@ -231,8 +232,20 @@ class MarketplaceUpdateProbeTest {
         assertMarketWon(marketWins, "2026.12.9")
         assertEquals("默认档（marketplace + 开关开）必须真的探测一次", 1, probed)
 
-        // ② 市场更高 + 清单也更高 ⇒ 取 max（市场）
-        assertMarketWon(checkWith(giteeNewer, market = market("2026.12.9")), "2026.12.9")
+        // ② 清单已 Available（高于当前）+ 市场更高 ⇒ T-UpdateCheckPerf #1 Gitee 优先短路：
+        // 用户确认「检查更新应优先 Gitee」⇒ **不探测市场**，以 Gitee 版本为准（市场更高也不再抢）。
+        // 旧行为是「取 max（市场）」，已被本单反转——此处钉住新语义。
+        var priorityProbed = 0
+        val giteePriority = checkWith(giteeNewer, market = market("2026.12.9"), onProbe = { priorityProbed++ })
+        val priorityAvailable = giteePriority as PluginUpdateRunner.CheckResult.Available
+        assertEquals("Gitee 已 Available ⇒ 以 Gitee 版本为准", "2026.8.15", priorityAvailable.manifest.version)
+        assertEquals(
+            "Gitee 优先：下载地址指向 Gitee 包",
+            "https://gitee.example/mpvs-2026.8.15.zip",
+            priorityAvailable.manifest.downloadUrl,
+        )
+        assertEquals("Gitee 优先：来源仍为 GITEE", ManifestSource.GITEE, priorityAvailable.manifest.source)
+        assertEquals("Gitee 已 Available ⇒ 短路不探测市场", 0, priorityProbed)
 
         // ③ 清单更高 ⇒ 维持清单结果（版本、下载地址与来源都不许被市场侧替换）
         val giteeWins = checkWith(giteeHighest, market = market("2026.8.15"))
