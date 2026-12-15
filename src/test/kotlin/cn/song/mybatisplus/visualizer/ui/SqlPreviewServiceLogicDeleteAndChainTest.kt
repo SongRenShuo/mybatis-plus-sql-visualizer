@@ -150,7 +150,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id AND orderItemEntity.deleted = 0
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id AND t1.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -193,7 +193,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id AND orderItemEntity.deleted = 0
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id AND t1.deleted = 0
             WHERE t.id = 1001
             """.trimIndent(),
             result!!.sql,
@@ -235,7 +235,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -279,7 +279,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id AND orderItemEntity.deleted = 0
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id AND t1.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -322,10 +322,10 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id
             WHERE t.id = 1001
                 AND t.deleted = 0
-                AND orderItemEntity.deleted = 0
+                AND t1.deleted = 0
             """.trimIndent(),
             result!!.sql,
         )
@@ -366,7 +366,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id AND orderItemEntity.deleted = 0
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id AND t1.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
@@ -410,7 +410,7 @@ class SqlPreviewServiceLogicDeleteAndChainTest: BasePlatformTestCase() {
             """
             SELECT t.id, t.deleted
             FROM order_entity t
-            LEFT JOIN order_item_entity orderItemEntity ON orderItemEntity.order_id = t.id AND orderItemEntity.deleted = 0
+            LEFT JOIN order_item_entity t1 ON t1.order_id = t.id AND t1.deleted = 0
             WHERE t.id = 1001
                 AND t.deleted = 0
             """.trimIndent(),
