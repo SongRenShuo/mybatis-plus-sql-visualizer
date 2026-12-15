@@ -34,6 +34,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -164,15 +165,32 @@ public final class MdsConverter {
     /** entry 方法名（select 系 SELECT；deleteFrom DELETE；update UPDATE）。 */
     private static final Set<String> ENTRY_METHODS = Set.of("select", "selectDistinct", "deleteFrom", "update");
 
-    /** 比较谓词 → 操作符（SqlBuilder 静态工厂）。 */
+    /**
+     * 比较谓词 → 操作符（SqlBuilder 静态工厂）。
+     *
+     * <p>名字以 mybatis-dynamic-sql 1.5.2 / 2.0.0 源码为准：**全部带 {@code is} 前缀**
+     * （{@code isGreaterThan} / {@code isLessThan} / {@code isGreaterThanOrEqualTo} / {@code isLessThanOrEqualTo}）。
+     * 无 {@code is} 前缀的旧写法不是官方签名，保留为兼容别名（历史夹具用过），不影响真实代码。</p>
+     */
     private static final Map<String, String> COMPARE_PREDICATES = new LinkedHashMap<>();
 
-    /** IN / LIKE / BETWEEN / 一元谓词。 */
-    private static final Set<String> IN_PREDICATES = Set.of("isIn", "notIn");
+    /** IN / LIKE / BETWEEN / 一元谓词（官方名字见 SqlBuilder）。 */
+    private static final Set<String> IN_PREDICATES = Set.of("isIn", "isNotIn", "in", "notIn");
     private static final Map<String, String> UNARY_PREDICATES = new LinkedHashMap<>();
-    private static final Set<String> LIKE_PREDICATES = Set.of("isLike");
+    /** LIKE 谓词 → 是否取反（官方 {@code isLike} / {@code isNotLike}）。 */
+    private static final Map<String, Boolean> LIKE_PREDICATES = new LinkedHashMap<>();
     private static final Set<String> BETWEEN_PREDICATES = Set.of("isBetween", "isNotBetween");
     private static final Set<String> PREDICATES = new java.util.HashSet<>();
+
+    /** 无 SQL 语义的链段（终端/配置），静默忽略；其余未建模段一律记名（M5）。 */
+    private static final Set<String> NO_SEMANTIC_SEGMENTS = Set.of("build", "render", "configureStatement");
+
+    /** M1：where 段存在却整段解析不出时的警示（与「没写 WHERE」区分）。 */
+    private static final String WHERE_PARSE_FAILED_WARNING =
+            "⚠ WHERE 条件无法静态解析，已从 SQL 中省略（源码里有 where 调用）";
+
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private static final String FAMILY_LABEL = "MyBatis Dynamic SQL";
 
     /** where 谓词链连接方法（and(col, pred) / or(col, pred)）。 */
     private static final Set<String> CONNECTORS = Set.of("and", "or");
@@ -186,12 +204,20 @@ public final class MdsConverter {
     static {
         COMPARE_PREDICATES.put("isEqualTo", "=");
         COMPARE_PREDICATES.put("isNotEqualTo", "!=");
+        // 官方（1.5.2 / 2.0.0）：全部带 is 前缀
+        COMPARE_PREDICATES.put("isGreaterThan", ">");
+        COMPARE_PREDICATES.put("isGreaterThanOrEqualTo", ">=");
+        COMPARE_PREDICATES.put("isLessThan", "<");
+        COMPARE_PREDICATES.put("isLessThanOrEqualTo", "<=");
+        // 兼容别名（无 is 前缀，非官方签名，历史夹具用过）
         COMPARE_PREDICATES.put("greaterThan", ">");
         COMPARE_PREDICATES.put("greaterThanOrEqualTo", ">=");
         COMPARE_PREDICATES.put("lessThan", "<");
         COMPARE_PREDICATES.put("lessThanOrEqualTo", "<=");
         UNARY_PREDICATES.put("isNull", "IS NULL");
         UNARY_PREDICATES.put("isNotNull", "IS NOT NULL");
+        LIKE_PREDICATES.put("isLike", false);
+        LIKE_PREDICATES.put("isNotLike", true);
         PREDICATES.addAll(COMPARE_PREDICATES.keySet());
         PREDICATES.addAll(IN_PREDICATES);
         PREDICATES.addAll(UNARY_PREDICATES.keySet());
@@ -251,14 +277,25 @@ public final class MdsConverter {
         List<PsiMethodCallExpression> segments = collectSegments(entry);
 
         MdsCtx ctx = new MdsCtx();
-        // entry 实参 = SELECT 列清单（select(colA, colB)）；allColumns() 等方法调用实参解析为 null
-        // → 不入列清单（生成器降级全列展开）
+        // entry 实参 = SELECT 列清单（select(colA, colB)）。
+        // 实参解析出零列时生成器会降级「全列展开」——投影语义被静默替换（M6）。
+        // allColumns() 是合法的全列语义（不记名）；其余（count()/max()/表达式）还原不出列 → 记名。
         if ("select".equals(entryName) || "selectDistinct".equals(entryName)) {
-            for (PsiExpression arg : entry.getArgumentList().getExpressions()) {
+            PsiExpression[] selectArgs = entry.getArgumentList().getExpressions();
+            boolean allColumnsMarker = false;
+            for (PsiExpression arg : selectArgs) {
+                if (arg instanceof PsiMethodCallExpression methodArg
+                        && "allColumns".equals(methodArg.getMethodExpression().getReferenceName())) {
+                    allColumnsMarker = true;
+                    continue;
+                }
                 String columnName = resolveColumnName(arg, ctx);
                 if (columnName != null) {
                     ctx.selectColumns.add(new ColumnRef(columnName));
                 }
+            }
+            if (selectArgs.length > 0 && ctx.selectColumns.isEmpty() && !allColumnsMarker) {
+                ctx.noteUnparsed(entry);
             }
         }
         // update(table) / deleteFrom(table)：表名来自 entry 首参（SqlTable 常量）
@@ -283,11 +320,24 @@ public final class MdsConverter {
                 case "offset" -> ctx.offset = limitArg(segment);
                 case "set" -> parseSet(segment, ctx);
                 case "equalTo", "equalToWhenPresent" -> completeSet(segment, ctx);
+                // M2：官方（1.5.2 / 2.0.0）把 and/or 作为独立链段挂在 where 之后
+                case "and", "or" -> appendConnectorSegment(segment, ctx);
                 default -> {
-                    // build/render/union/distinct 等段忽略
+                    if (ctx.pendingSetColumn != null) {
+                        // SET 完成方法未建模（equalToNull / equalToConstant / …）→ 该列 SET 丢失，留痕并清挂起
+                        ctx.unparsedSets.add(ctx.pendingSetLabel != null
+                                ? ctx.pendingSetLabel + "." + name + "()" : mdsCallLabel(segment));
+                        ctx.pendingSetColumn = null;
+                        ctx.pendingSetLabel = null;
+                    } else if (name == null || !NO_SEMANTIC_SEGMENTS.contains(name)) {
+                        // M5：有 SQL 语义但未实现（groupBy/having/join/union/fetchFirst/…）→ 记名
+                        ctx.noteUnparsed(segment);
+                    }
                 }
             }
         }
+        // 收尾：最后一个 set 没等到赋值 → 该列 SET 丢失
+        ctx.flushPendingSet();
         String tableName = ctx.tableName;
         if (tableName == null) {
             return null;
@@ -306,22 +356,39 @@ public final class MdsConverter {
                 }
                 statement = new SelectStatement(table, ctx.selectColumns, ctx.tableAlias, List.of(),
                         "selectDistinct".equals(entryName), ctx.conditions, List.of(), null, ctx.orderBy, limit,
-                        null, null, null, List.of(), null, null);
+                        null, null, null, List.of(), null, null, null, null,
+                        List.copyOf(ctx.unknownMethods));
             }
-            case "deleteFrom" -> statement = new DeleteStatement(table, ctx.conditions);
-            case "update" -> statement = new UpdateStatement(table, ctx.sets, ctx.conditions);
+            case "deleteFrom" ->
+                    // D305：写语句的 limit 不再静默丢——update/deleteFrom 的 .limit(n) 都带进语句模型，
+                    // 渲染与否由 SqlGenerator 按方言（supportsUpdateLimit / supportsDeleteLimit）决定。
+                    statement = new DeleteStatement(table, ctx.conditions, List.of(), null, List.of(),
+                            ctx.limit, null, List.of(), List.copyOf(ctx.unknownMethods));
+            case "update" -> statement = new UpdateStatement(table, ctx.sets, ctx.conditions, null, null, List.of(),
+                    ctx.unparsedSets, List.of(), List.copyOf(ctx.unknownMethods), ctx.limit);
             default -> {
                 return null;
             }
         }
-        // 普查批：update 无 where → 全表更新警示（此前只报 deleteFrom，不对称）
+        // 普查批：update 无 where → 全表更新警示（此前只报 deleteFrom，不对称）。
+        // M1：where 段存在却整段解析不出时，不能说「无 WHERE 条件（你没写）」——文案会误导用户，
+        //     要明确是「WHERE 解析失败」。
         String warning;
         if ("deleteFrom".equals(entryName) && ctx.conditions.isEmpty()) {
-            warning = "⚠ 无 WHERE 条件，将删除全表数据！";
+            warning = ctx.whereUnparsed ? WHERE_PARSE_FAILED_WARNING : "⚠ 无 WHERE 条件，将删除全表数据！";
         } else if ("update".equals(entryName) && ctx.conditions.isEmpty()) {
-            warning = "⚠ 无 WHERE 条件，将更新全表数据！";
+            warning = ctx.whereUnparsed ? WHERE_PARSE_FAILED_WARNING : "⚠ 无 WHERE 条件，将更新全表数据！";
         } else {
             warning = null;
+        }
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 家族自有的「无 WHERE 将写全表」在这形态下**不能说**——用户写了条件、只是我们解析不了。
+        if (UnknownMethodsWarning.shouldRefuseConditionless(statement)) {
+            return new MdsPreview(entryName, statement, "",
+                    List.of(), List.of(), tableName,
+                    ctx.selectColumns.stream().map(ColumnRef::getColumnName).toList(),
+                    UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
+                            statement.getUnknownMethods()));
         }
         GeneratedSql generated = SqlGenerator.generateWithParams(statement);
         StringBuilder sql = new StringBuilder(generated.getSql());
@@ -438,17 +505,17 @@ public final class MdsConverter {
             if (values.isEmpty()) {
                 return null;
             }
-            return new Condition.In(columnRef, "notIn".equals(name), values, null);
+            return new Condition.In(columnRef, "isNotIn".equals(name) || "notIn".equals(name), values, null);
         }
         if (UNARY_PREDICATES.containsKey(name)) {
             return new Condition.Unary(columnRef, UNARY_PREDICATES.get(name), null);
         }
-        if (LIKE_PREDICATES.contains(name)) {
+        if (LIKE_PREDICATES.containsKey(name)) {
             if (args.length == 0) {
                 return null;
             }
-            // MDS isLike 不自动加 %——模式原样
-            return new Condition.Like(columnRef, false, ExpressionEvaluator.evaluate(args[0]),
+            // MDS isLike 不自动加 %——模式原样；isNotLike 取反（官方）
+            return new Condition.Like(columnRef, LIKE_PREDICATES.get(name), ExpressionEvaluator.evaluate(args[0]),
                     LikePosition.NONE, null);
         }
         if (BETWEEN_PREDICATES.contains(name)) {
@@ -751,6 +818,17 @@ public final class MdsConverter {
         LimitClause limit;
         SqlValue offset;
         String pendingSetColumn;
+        /** SET 挂起列的调用原文标签（{@code set(col)} 失败时与后续赋值失败共用同一标签前缀）。 */
+        String pendingSetLabel;
+
+        /** 解析不出内容的链段/方法名（留痕池，由 converter 水路渲染到面板）。 */
+        final LinkedHashSet<String> unknownMethods = new LinkedHashSet<>();
+
+        /** 解析失败、被省略的 SET 赋值调用原文（buildWarning 已渲染该字段）。 */
+        final List<String> unparsedSets = new ArrayList<>();
+
+        /** 存在 where 段但一个条件都没还原出来（「WHERE 解析失败」≠「没写 WHERE」）。 */
+        boolean whereUnparsed;
 
         void addConditions(List<Condition> conditions) {
             this.conditions.addAll(conditions);
@@ -760,9 +838,47 @@ public final class MdsConverter {
             orderBy.addAll(items);
         }
 
-        /** 别名存在时列引用补别名（对齐 MDS 渲染 `u.user_id`）。 */
+        /** 留痕：{@code 方法名(实参摘要)}（mdsCallLabel 同源）。 */
+        void noteUnparsed(PsiMethodCallExpression call) {
+            unknownMethods.add(mdsCallLabel(call));
+        }
+
+        /** 留痕：按段名（无现成调用形态的入口，如 where 段零产出）。 */
+        void recordUnknown(String name) {
+            unknownMethods.add(name);
+        }
+
+        /** 留痕：任意文本（调用原文截断 / 裸方法名）。 */
+        void noteName(String label) {
+            unknownMethods.add(label);
+        }
+
+        /** 收尾：最后一个 set 没等到赋值 → 该列 SET 丢失（unparsedSets）。 */
+        void flushPendingSet() {
+            if (pendingSetColumn != null) {
+                unparsedSets.add(pendingSetLabel != null ? pendingSetLabel : pendingSetColumn);
+                pendingSetColumn = null;
+                pendingSetLabel = null;
+            }
+        }
+
+        /** 别名存在时列引用补别名（对齐 MDS 渲染 {@code u.user_id}）。 */
         ColumnRef aliasedColumn(String column) {
             return tableAlias != null ? new ColumnRef(tableAlias, column) : new ColumnRef(column);
         }
+    }
+
+    /** 链段调用的简短标签（方法名 + 截断实参原文），用于面板留痕。 */
+    private static String mdsCallLabel(PsiMethodCallExpression call) {
+        String name = call.getMethodExpression().getReferenceName() != null
+                ? call.getMethodExpression().getReferenceName() : "<expr>";
+        StringBuilder args = new StringBuilder();
+        PsiExpression[] exprs = call.getArgumentList().getExpressions();
+        for (int i = 0; i < exprs.length; i++) {
+            if (i > 0) args.append(", ");
+            String text = exprs[i].getText().trim().replaceAll("\\s+", " ");
+            args.append(text.length() > 40 ? text.substring(0, 40) + "…" : text);
+        }
+        return args.length() == 0 ? name : name + "(" + args + ")";
     }
 }

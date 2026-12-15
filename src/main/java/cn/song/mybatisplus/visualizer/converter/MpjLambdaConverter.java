@@ -26,6 +26,7 @@ import kotlin.Pair;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -86,11 +87,23 @@ public final class MpjLambdaConverter implements WrapperConverter {
             if (SELECT_AS.equals(mn) || SELECT_AS_CLASS.equals(mn) || SELECT_SUB.equals(mn)) selectAsCalls.add(c);
             else if (JOIN_METHODS.contains(mn)) joinCalls.add(c);
             else if (SELECT_COLLECTION.equals(mn)) {
-                WrapperArg a0 = argAt(c.getArgs(), 0);
-                if (!(a0 instanceof WrapperArg.ColumnArg) && !(a0 instanceof WrapperArg.AliasArg)) collectionCalls.add(c);
+                // D290：free 形态（首参是 VO 方法引用、没有子表类）是结果映射标记，不产生 SQL——
+                // 不进「解析处理集」；判据与下方失败留痕侧同源（isFreeFormCollection）
+                if (!isFreeFormCollection(c)) collectionCalls.add(c);
             } else if (SELECT_ALL.equals(mn)) selectAllCalls.add(c);
             else if (FILL_METHOD.equals(mn)) fillCalls.add(c);
         }
+
+        // D311：序号按**链上全部 join** 分配（含随后被 selectCollection 去重掉的普通 join——它在 MPJ 里
+        // 依然存在且占号）；同一份结果同时喂 FROM 侧 parseJoin、列归属与 fill。
+        WrapperConverterKt.MpjJoinAliases joinAliases = WrapperConverterKt.assignMpjJoinAliases(joinCalls);
+        Map<String, TableInfo> aliasToTable = joinAliases.getAliasToTable();
+        Map<String, String> classToAlias = joinAliases.getClassToAlias();
+
+        // D291：子语句（union/from/selectSub）与主链共用一个未识别方法收集器。
+        // 主解析器通过 sink 参数写入，子解析器也写进同一个集合；传了 sink 的解析器从不清它，
+        // 父链先收的名字不会被随后的子语句解析抹掉（顺序按出现先后自然保留）。
+        LinkedHashSet<String> unknownSink = new LinkedHashSet<>();
 
         // 其余调用委托 Query 解析（列自动带主表别名前缀）；已知无对应分派方法的调用剔除
         List<WrapperCall> restCalls = new ArrayList<>();
@@ -105,11 +118,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
             }
             restCalls.add(c);
         }
-        Map<String, TableInfo> aliasToTable = buildAliasToTable(joinCalls);
-        Map<String, String> classToAlias = new HashMap<>();
-        for (Map.Entry<String, TableInfo> e : aliasToTable.entrySet()) {
-            classToAlias.put(e.getValue().getEntityClassName(), e.getKey());
-        }
+        // D311：aliasToTable / classToAlias 已由上面 assignMpjJoinAliases 统一分配（buildAliasToTable 退役）
 
         // T-MpjColAlias：MPJ 联表列归属——lambda 列接收者是关联实体（如
         // select(StationInfoEntity::getStationName)）时，列按 join 解析出的关联别名归属
@@ -120,7 +129,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         for (WrapperCall c : restCalls) {
             attributedRest.add(attributeJoinColumns(c, classToAlias, chain.getEntityClass()));
         }
-        SelectStatement base = new QueryWrapperParser(table, mainAlias)
+        SelectStatement base = new QueryWrapperParser(table, mainAlias, null, unknownSink, chain.getWrapperType())
                 .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), attributedRest, null, false, false, false, false, null));
 
         List<ColumnRef> selectAsColumns = new ArrayList<>();
@@ -128,7 +137,8 @@ public final class MpjLambdaConverter implements WrapperConverter {
             if (SELECT_AS_CLASS.equals(call.getMethodName())) {
                 selectAsColumns.addAll(parseSelectAsClass(call, mainAlias));
             } else if (SELECT_SUB.equals(call.getMethodName())) {
-                selectAsColumns.addAll(parseSelectSub(call));
+                // D291：子链写父收集器 + 继承父家族静默（同 parseUnion/parseFrom）
+                selectAsColumns.addAll(parseSelectSub(call, unknownSink, chain.getWrapperType()));
             } else {
                 ColumnRef col = parseSelectAs(call, mainAlias, classToAlias);
                 if (col != null) selectAsColumns.add(col);
@@ -137,7 +147,8 @@ public final class MpjLambdaConverter implements WrapperConverter {
         List<ColumnRef> selectColumns;
         if (!selectAllCalls.isEmpty()) {
             selectColumns = new ArrayList<>();
-            for (WrapperCall call : selectAllCalls) selectColumns.addAll(parseSelectAll(call, mainAlias, table));
+            // D303：selectAll(Class) 按传入实体列展开（别名取 classToAlias 的 join 别名）
+            for (WrapperCall call : selectAllCalls) selectColumns.addAll(parseSelectAll(call, mainAlias, table, classToAlias));
             selectColumns.addAll(base.getSelectColumns());
             selectColumns.addAll(selectAsColumns);
         } else {
@@ -150,46 +161,78 @@ public final class MpjLambdaConverter implements WrapperConverter {
             String cls = collectionChildClassOf(call);
             if (cls != null) collectionChildClasses.add(cls);
         }
+        // D285/D290：解析失败的结构方法不能就这么消失——少一张 join = 笛卡尔积、少一段 UNION =
+        // 结果集少一半、少一个 around = 首尾片段没了。名字带实参原文（leftJoin(address t1)）。
+        // D290 泛化：本收集器不再只管 join，union/from/around/fill/selectCollection 一并进池。
+        List<String> parseFailures = new ArrayList<>();
         List<JoinClause> joins = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
             String mn = call.getMethodName();
             if (JOIN_METHODS.contains(mn)) {
+                // 条件前缀 false 的 join 在 MPJ 里整条跳过——正确的空语义，不留痕
+                if (WrapperConverterKt.isSkippedByConditionFlag(call)) continue;
                 boolean skip = false;
                 for (String cls : collectionChildClasses) {
                     if (java.util.Objects.equals(joinEntityClassName(call), cls)) { skip = true; break; }
                 }
                 if (skip) continue;
-                JoinClause join = parseJoin(call, mainAlias, project, classToAlias);
-                if (join == null) continue;
-                joins.add(join);
+                JoinClause join = parseJoin(call, mainAlias, project, classToAlias, joinAliases);
+                if (join != null) joins.add(join); else parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
             } else if (SELECT_COLLECTION.equals(mn)) {
-                JoinClause j = parseCollection(call, joinCalls, mainAlias, project, classToAlias);
+                // free 形态是结果映射标记（合法跳过），不是失败——判据与上面 collectionCalls 同源
+                if (isFreeFormCollection(call)) continue;
+                JoinClause j = parseCollection(call, joinCalls, mainAlias, project, classToAlias, joinAliases);
                 if (j != null) joins.add(j);
+                else parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
             }
         }
 
         List<UnionClause> unions = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
             if (UNION_METHODS.contains(call.getMethodName())) {
-                UnionClause u = parseUnion(call);
+                // D291：子解析共享 sink + 继承父家族（否则子链里的 MPJ 自有方法会误报）
+                // D290：UNION 段消失 = 结果集少一半，必须留痕
+                UnionClause u = parseUnion(call, unknownSink, chain.getWrapperType());
                 if (u != null) unions.add(u);
+                else parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
             }
         }
 
         Pair<String, String> fromSubQuery = null;
         for (WrapperCall call : chain.getCalls()) {
-            if (FROM_METHOD.equals(call.getMethodName())) { fromSubQuery = parseFrom(call, table, mainAlias); break; }
+            if (FROM_METHOD.equals(call.getMethodName())) {
+                // D290：from 失败 = 主表替换失效，FROM 退回原表（子查询整个没了）
+                fromSubQuery = parseFrom(call, table, mainAlias, unknownSink, chain.getWrapperType());
+                if (fromSubQuery == null) parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
+                break;
+            }
         }
 
         AroundFragment around = null;
         for (WrapperCall call : chain.getCalls()) {
-            if (AROUND_METHOD.equals(call.getMethodName())) { around = parseAround(call); break; }
+            if (AROUND_METHOD.equals(call.getMethodName())) {
+                // D290/V4：around(boolean condition, firstSql, lastSql)——条件前缀 false 时 MPJ 整条跳过
+                // （Join.around 内部 first(condition) + last(condition)，1.5.9 javap 实证）。
+                // 正确的空语义，与 join 的 false 前缀同档：既不渲染、也不留痕。
+                // 形态守卫：官方布尔重载恰好三参——不按「首参是 false 字面量」泛判。
+                if (call.getArgs().size() == 3 && WrapperConverterKt.isFalseLiteral(argAt(call.getArgs(), 0))) break;
+                around = parseAround(call);
+                if (around == null) parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
+                break;
+            }
         }
 
         List<FillClause> fillClauses = new ArrayList<>();
         for (WrapperCall call : fillCalls) {
+            // D290：fill 的 null 有两档——fill(..., false) 是合法跳过（与 join 的 false 前缀同档），
+            // 其余（无 join 上下文 / 参数量不足 / 字符串 tagField 无实体上下文）是真失败，必须留痕。
+            // D294：同时补「fill 在白名单里、失败却零提示」的缺口。
             FillClause f = parseFill(call, aliasToTable);
-            if (f != null) fillClauses.add(f);
+            if (f != null) {
+                fillClauses.add(f);
+            } else if (!isFillDisabledByCondition(call)) {
+                parseFailures.add(WrapperConverterKt.callSummaryLabel(call));
+            }
         }
         List<FillClause> fillClausesOrNull = fillClauses.isEmpty() ? null : fillClauses;
 
@@ -204,6 +247,14 @@ public final class MpjLambdaConverter implements WrapperConverter {
         } else {
             rawFirst = base.getRawFirst();
             rawFirstParams = base.getRawFirstParams();
+        }
+
+        // D285/D290：解析失败的结构方法进同一条红字（与 unparsedSets / 未识别方法同池，去重保序）
+        // D291：清单取**共享 sink 的当前内容**而不是 base.getUnknownMethods()——后者是主链解析
+        // 结束时的快照，子语句（selectSub/union/from）在那之后才写进 sink。
+        List<String> unknownMethods = new ArrayList<>(unknownSink);
+        for (String label : parseFailures) {
+            if (!unknownMethods.contains(label)) unknownMethods.add(label);
         }
 
         return new SelectStatement(
@@ -224,7 +275,8 @@ public final class MpjLambdaConverter implements WrapperConverter {
                 base.getComment(),
                 unions,
                 fromSubQuery,
-                fillClausesOrNull
+                fillClausesOrNull,
+                unknownMethods
         );
     }
 
@@ -239,13 +291,19 @@ public final class MpjLambdaConverter implements WrapperConverter {
         return null;
     }
 
-    /** union / unionAll → UNION (子查询)。 */
-    private UnionClause parseUnion(WrapperCall call) {
+    /**
+     * union / unionAll → UNION (子查询)。
+     *
+     * <p>D291：子链的未识别方法写进父收集器 unknownSink；子解析按 silentFamily（父家族）判定静默，
+     * 否则嵌套链的 NESTED 类型会让 selectAll 这类 MPJ 自有方法被误报。</p>
+     */
+    private UnionClause parseUnion(WrapperCall call, LinkedHashSet<String> unknownSink, WrapperType silentFamily) {
         WrapperArg.EntityRefArg subTable = argAt(call.getArgs(), 0) instanceof WrapperArg.EntityRefArg e ? e : null;
         if (subTable == null) return null;
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 1) instanceof WrapperArg.NestedArg n ? n : null;
         if (nested == null) return null;
-        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo()).parse(nested.getChain());
+        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo(), null, null, unknownSink, silentFamily)
+                .parse(nested.getChain());
         String keyword = "unionAll".equals(call.getMethodName()) ? "UNION ALL" : "UNION";
         // T-UpdateSetSqlConcat：子语句的占位符来源随子句一起带出（渲染点按序登记，否则主语句后面的参数错位）
         GeneratedSql generated = SqlGenerator.generateWithParams(subStatement, true);
@@ -253,7 +311,8 @@ public final class MpjLambdaConverter implements WrapperConverter {
     }
 
     /** from(子查询主表) → 主表替换为子查询，返回 Pair(子查询 SQL, 外层别名)。 */
-    private Pair<String, String> parseFrom(WrapperCall call, TableInfo table, String outerAlias) {
+    private Pair<String, String> parseFrom(WrapperCall call, TableInfo table, String outerAlias,
+                                           LinkedHashSet<String> unknownSink, WrapperType silentFamily) {
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 0) instanceof WrapperArg.NestedArg n ? n : null;
         if (nested == null) return null;
         String subAlias = null;
@@ -264,7 +323,9 @@ public final class MpjLambdaConverter implements WrapperConverter {
             }
         }
         if (subAlias == null) subAlias = "tb";
-        SelectStatement subStatement = new QueryWrapperParser(table, subAlias).parse(nested.getChain());
+        // D291：子链写父收集器 + 继承父家族静默（同 parseUnion）
+        SelectStatement subStatement = new QueryWrapperParser(table, subAlias, null, unknownSink, silentFamily)
+                .parse(nested.getChain());
         SelectStatement subStatementWithAlias = copyWithTableAlias(subStatement, subAlias);
         return new Pair<>(SqlGenerator.INSTANCE.generate(subStatementWithAlias, true, MySqlDialect.INSTANCE, null), outerAlias);
     }
@@ -360,28 +421,15 @@ public final class MpjLambdaConverter implements WrapperConverter {
         return new FillClause(childTable, childAlias, selectColumns, tagField, limit, condition, data);
     }
 
-    /** 构建关联表别名 → TableInfo 映射。 */
-    private Map<String, TableInfo> buildAliasToTable(List<WrapperCall> joinCalls) {
-        Map<String, TableInfo> map = new LinkedHashMap<>();
-        for (WrapperCall call : joinCalls) {
-            WrapperArg.EntityRefArg tableInfoArg = argAt(call.getArgs(), 0) instanceof WrapperArg.EntityRefArg e ? e : null;
-            if (tableInfoArg == null) continue;
-            TableInfo tableInfo = tableInfoArg.getTableInfo();
-            String alias = null;
-            WrapperArg arg1 = argAt(call.getArgs(), 1);
-            if (arg1 instanceof WrapperArg.ValueArg va) {
-                SqlValue v = va.getValue();
-                if (v instanceof SqlValue.Literal lit) {
-                    String unquoted = lit.getUnquoted();
-                    if (!unquoted.isEmpty()) alias = unquoted;
-                }
-            }
-            if (alias == null) {
-                alias = lowerFirst(tableInfo.getEntityClassName());
-            }
-            map.put(alias, tableInfo);
-        }
-        return map;
+    /**
+     * 构建关联表别名 → TableInfo 映射。
+     *
+     * <p>D311：别名改由 assignMpjJoinAliases 统一分配（显式别名优先，否则 {@code t} + MPJ 全局表序号），
+     * 与 parseJoin / FROM 侧读<b>同一份</b> MpjJoinAliases——此前这里与 parseJoin 各算一份
+     * 「类名首字母小写」，既与 MPJ 真实 SQL 不符，也存在两处漂移风险。</p>
+     */
+    private Map<String, TableInfo> buildAliasToTable(WrapperConverterKt.MpjJoinAliases aliases) {
+        return aliases.getAliasToTable();
     }
 
     /**
@@ -457,8 +505,13 @@ public final class MpjLambdaConverter implements WrapperConverter {
                 column.getRawExpr(), column.getEntityClass(), column.getType());
     }
 
-    /** 解析 selectSub → 子查询列。 */
-    private List<ColumnRef> parseSelectSub(WrapperCall call) {
+    /**
+     * 解析 selectSub → 子查询列。
+     *
+     * <p>D291：子链写父收集器 unknownSink、按 silentFamily 判静默、占位符来源挂到
+     * ColumnRef.rawParams（SELECT 列表渲染点按序登记，否则 WHERE 的参数整体错位）。</p>
+     */
+    private List<ColumnRef> parseSelectSub(WrapperCall call, LinkedHashSet<String> unknownSink, WrapperType silentFamily) {
         WrapperArg.EntityRefArg subTableArg = argAt(call.getArgs(), 0) instanceof WrapperArg.EntityRefArg e ? e : null;
         if (subTableArg == null) return List.of();
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 1) instanceof WrapperArg.NestedArg n ? n : null;
@@ -472,9 +525,11 @@ public final class MpjLambdaConverter implements WrapperConverter {
             if (v instanceof SqlValue.Literal lit) alias = lit.getUnquoted();
         }
         if (alias == null) return List.of();
-        SelectStatement subStatement = new QueryWrapperParser(subTableArg.getTableInfo()).parse(nested.getChain());
-        String subSql = SqlGenerator.INSTANCE.generate(subStatement, true, MySqlDialect.INSTANCE, null);
-        return List.of(new ColumnRef(null, subSql, alias, null, "(" + subSql + ")", null, null));
+        SelectStatement subStatement = new QueryWrapperParser(subTableArg.getTableInfo(), null, null, unknownSink, silentFamily)
+                .parse(nested.getChain());
+        GeneratedSql subGenerated = SqlGenerator.generateWithParams(subStatement, true);
+        String subSql = subGenerated.getSql();
+        return List.of(new ColumnRef(null, subSql, alias, null, "(" + subSql + ")", null, null, subGenerated.getUnresolvedParams()));
     }
 
     /** 解析 selectAs → 带别名的列。 */
@@ -519,14 +574,20 @@ public final class MpjLambdaConverter implements WrapperConverter {
      * "右别名", 右列)} 形态）不受影响。</p>
      */
     private JoinClause parseJoin(WrapperCall call, String mainAlias, Project project,
-                                 Map<String, String> classToAlias) {
+                                 Map<String, String> classToAlias, WrapperConverterKt.MpjJoinAliases aliases) {
         JoinType type;
         switch (call.getMethodName()) {
             case "leftJoin" -> type = JoinType.LEFT;
             case "innerJoin" -> type = JoinType.INNER;
             case "rightJoin" -> type = JoinType.RIGHT;
             case "fullJoin" -> type = JoinType.FULL;
-            default -> type = JoinType.INNER;
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            case "join" -> type = JoinType.INNER;
+            // D284：**不再兜底猜类型**。调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——
+            // 返回 null 由调用方（convert 的 parseFailures）留痕，不猜测。
+            default -> {
+                return null;
+            }
         }
         List<WrapperArg> args = call.getArgs();
 
@@ -586,7 +647,13 @@ public final class MpjLambdaConverter implements WrapperConverter {
         // T-FS-04：类名兜底推断显式传调用方 project——多项目同开且项目级表配置不同时，
         // 表名修饰不再受「首个打开项目」影响（project 由 SPI 入参透传，null 时行为不变）
         String tableName = tableInfo != null ? tableInfo.getTableName() : EntityResolver.inferDecoratedTableName(className, project);
-        String alias = lowerFirst(className);
+        // D311：别名优先取全链预分配值（显式别名 / MPJ 真实 `t`+序号），不再回落类名首字母小写。
+        // 子查询形态（子表 MConsumer / selectCollection）另有自己的别名规则，见对应分支覆盖。
+        String alias = aliases != null && aliases.aliasOf(call) != null
+                ? aliases.aliasOf(call)
+                : (WrapperConverterKt.explicitJoinAliasForSupport(call) != null
+                    ? WrapperConverterKt.explicitJoinAliasForSupport(call)
+                    : (WrapperConverterKt.MpjDefaultJoinAlias.PREFIX + 1));
         List<Condition> onConditions = new ArrayList<>();
         String logicDelete = tableInfo != null ? tableInfo.getLogicDeleteColumn() : null;
 
@@ -642,14 +709,23 @@ public final class MpjLambdaConverter implements WrapperConverter {
                     if (v instanceof SqlValue.Literal lit) { subAlias = lit.getUnquoted(); break; }
                 }
             }
-            if (subAlias == null) subAlias = lowerFirst(className);
+            // D311：对齐 MPJ 真实渲染（1.5.8 探针实测）——
+            //   leftJoin(C.class, t -> t.selectAll(), 左, 右)
+            //     → LEFT JOIN (SELECT t.id ... FROM user_c t) t1 ON ...
+            //   子查询内别名走 fromInstance 的 ConfigProperties.tableAlias（"t"，不带序号），
+            //   外层别名走本 join 的序号（t1）；lambda 内 setAlias("tt") 只改内层（外层仍是 t1）。
+            if (subAlias == null) subAlias = WrapperConverterKt.MpjDefaultJoinAlias.PREFIX;
+            String outerAlias = aliases != null && aliases.aliasOf(call) != null
+                    ? aliases.aliasOf(call)
+                    : (WrapperConverterKt.MpjDefaultJoinAlias.PREFIX + 1);
             SelectStatement subStatement = new QueryWrapperParser(childTable, subAlias).parse(subChain);
             SelectStatement subStatementWithAlias = copyWithTableAlias(subStatement, subAlias);
             tableName = "(" + SqlGenerator.INSTANCE.generate(subStatementWithAlias, true, MySqlDialect.INSTANCE, null) + ")";
-            alias = subAlias;
+            alias = outerAlias;
             logicDelete = null;
             ColumnRef onRight = ((WrapperArg.ColumnArg) args.get(3)).getColumn();
-            onConditions.add(new Condition.ColumnComparison(withAlias(args.get(2), subAlias),
+            onConditions.add(new Condition.ColumnComparison(
+                    WrapperConverterKt.withTableAlias(((WrapperArg.ColumnArg) args.get(2)).getColumn(), outerAlias),
                     WrapperConverterKt.withTableAlias(onRight, onColumnAlias(onRight, classToAlias, mainAlias)), null));
         } else if (firstRest instanceof WrapperArg.NestedArg na) {
             // 4. lambda ON
@@ -814,9 +890,46 @@ public final class MpjLambdaConverter implements WrapperConverter {
         return result;
     }
 
-    /** 解析 selectAll（全列 / 前缀 / 排除）。 */
-    private List<ColumnRef> parseSelectAll(WrapperCall call, String mainAlias, TableInfo table) {
+    /**
+     * 解析 selectAll → 全列展开。
+     *
+     * <ul>
+     *   <li>无参 {@code selectAll()} → 主表全列（MPJLambdaQueryWrapper.java:222-224：selectAll(getEntityClass())）</li>
+     *   <li>{@code selectAll(Class)} → <b>传入实体</b>的全列，前缀取该实体的 join 别名（D303）</li>
+     *   <li>{@code selectAll(Class, "prefix")} → 传入实体全列 + 别名前缀（官方 SelectNormal(..., true, prefix)）</li>
+     * </ul>
+     *
+     * <p>D303：首参解析为实体引用（EntityRefArg）的形态委托共享实现 expandSelectAll，
+     * 联表实体的别名取 classToAlias 的 join 别名而非主表别名；exclude 变长尾参由本处剔除。
+     * 首参不是实体引用（类名字面量 / 运行期变量）时沿用既有主表全列口径。</p>
+     */
+    private List<ColumnRef> parseSelectAll(WrapperCall call, String mainAlias, TableInfo table,
+                                           Map<String, String> classToAlias) {
         List<WrapperArg> args = call.getArgs();
+        WrapperArg entityArg = args.isEmpty() ? null : args.get(0);
+        if (entityArg instanceof WrapperArg.EntityRefArg) {
+            String entityAlias = classToAlias.get(((WrapperArg.EntityRefArg) entityArg).getTableInfo().getEntityClassName());
+            List<ColumnRef> expanded = WrapperConverterKt.expandSelectAll(call, table, entityAlias != null ? entityAlias : mainAlias);
+            if (expanded != null) {
+                // 官方 exclude 是变长 SFunction 尾参：selectAll(Class, exclude...) 从第 2 参起、
+                // selectAll(Class, prefix, exclude...) 从第 3 参起。
+                SqlValue secondValue = WrapperConverterKt.asValue(argAt(args, 1));
+                boolean prefixPresent = secondValue instanceof SqlValue.Literal lit
+                        && lit.getUnquoted() != null && !lit.getUnquoted().isBlank();
+                int excludeStart = prefixPresent ? 2 : 1;
+                Set<String> exclude = new HashSet<>();
+                List<WrapperArg> rest = args.size() > excludeStart ? args.subList(excludeStart, args.size()) : List.of();
+                for (WrapperArg a : rest) {
+                    ColumnRef col = WrapperConverterKt.asColumn(a);
+                    if (col != null) exclude.add(col.getColumnName());
+                }
+                List<ColumnRef> filtered = new ArrayList<>();
+                for (ColumnRef col : expanded) {
+                    if (!exclude.contains(col.getColumnName())) filtered.add(col);
+                }
+                return filtered;
+            }
+        }
         WrapperArg second = argAt(args, 1);
         String prefix = null;
         SqlValue sv = WrapperConverterKt.asValue(second);
@@ -827,7 +940,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         int excludeStart = prefix != null ? 2 : 1;
         Set<String> exclude = new HashSet<>();
         // Kotlin drop(n) 语义：入参不足 n 个时返回空表（subList 会越界）
-        List<WrapperArg> rest = args.size() > excludeStart ? args.size() > excludeStart ? args.subList(excludeStart, args.size()) : java.util.List.of() : List.of();
+        List<WrapperArg> rest = args.size() > excludeStart ? args.subList(excludeStart, args.size()) : List.of();
         for (WrapperArg a : rest) {
             ColumnRef col = WrapperConverterKt.asColumn(a);
             if (col != null) exclude.add(col.getColumnName());
@@ -839,6 +952,29 @@ public final class MpjLambdaConverter implements WrapperConverter {
             }
         }
         return result;
+    }
+
+    /**
+     * D290：selectCollection 是否为 <b>free 形态</b>（首参是 VO 方法引用、没有子表类）。
+     *
+     * <p>MPJ 的自由映射重载 {@code selectCollection(SFunction dtoField, MFunction<MybatisLabelFree.Builder>)}
+     * 只登记结果映射标签，<b>不产生 SQL</b>（子表不可知，文档化边界）。所以它既不该进
+     * 「解析处理集」，也不该进「失败留痕集」——两处必须用同一条判据（L117），否则 free 形态
+     * 会被报成「selectCollection 解析失败」的误报红字。</p>
+     */
+    private static boolean isFreeFormCollection(WrapperCall call) {
+        WrapperArg first = argAt(call.getArgs(), 0);
+        return first instanceof WrapperArg.ColumnArg || first instanceof WrapperArg.AliasArg;
+    }
+
+    /**
+     * D290：fill 调用的第 4 参是否为 {@code false} 字面量（{@code fill(field, tagField, mapperTagField, false)}）。
+     *
+     * <p>MPJ 语义：condition=false 时该次 fill 被禁用——与 {@code leftJoin(false, ...)} 同档的<b>合法空语义</b>，
+     * 不是解析失败。判据复用 isFalseLiteral（与 isSkippedByConditionFlag 同一实现，L117）。</p>
+     */
+    private static boolean isFillDisabledByCondition(WrapperCall call) {
+        return call.getArgs().size() >= 4 && WrapperConverterKt.isFalseLiteral(argAt(call.getArgs(), 3));
     }
 
     /** 实参是否为类名字面量。 */
@@ -883,7 +1019,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
 
     /** 解析 selectCollection → LEFT JOIN 子查询。 */
     private JoinClause parseCollection(WrapperCall call, List<WrapperCall> joinCalls, String mainAlias, Project project,
-                                       Map<String, String> classToAlias) {
+                                       Map<String, String> classToAlias, WrapperConverterKt.MpjJoinAliases aliases) {
         boolean prefixForm = isPrefixForm(call);
         String childClass;
         String alias;
@@ -908,7 +1044,12 @@ public final class MpjLambdaConverter implements WrapperConverter {
                 childClass = v instanceof SqlValue.Literal lit ? lit.getUnquoted() : null;
             }
             if (childClass == null) return null;
-            alias = lowerFirst(childClass);
+            // D311：普通形态的对齐目标只有「同子表 leftJoin 的别名」——MPJ 真实 SQL 里 selectCollection
+            // 只登记结果映射标签、不产生额外别名，实际 JOIN 别名就是那条 leftJoin 的 t+序号。
+            // 没有匹配 join 时（正常 MPJ 代码不允许，官方注释「必需要调用对应的 left join」）保持既有
+            // 类名兜底，不凭空发明一个链上不存在的 t 序号。
+            String mappedAlias = aliases != null ? aliases.getClassToAlias().get(childClass) : null;
+            alias = mappedAlias != null ? mappedAlias : lowerFirst(childClass);
             mapIndex = 2;
         }
         TableInfo childInfo = collectionTableInfo(call);
@@ -930,7 +1071,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
                 match = v instanceof SqlValue.Literal lit && lit.getUnquoted().equals(childClass);
             }
             if (!match) continue;
-            JoinClause joinClause = parseJoin(joinCall, mainAlias, project, classToAlias);
+            JoinClause joinClause = parseJoin(joinCall, mainAlias, project, classToAlias, aliases);
             if (joinClause == null) continue;
             String joinAlias = joinClause.getAlias();
             for (Condition cond : joinClause.getOnConditions()) {
