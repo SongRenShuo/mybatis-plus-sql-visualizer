@@ -80,3 +80,62 @@
 ## 五、翻译规则遵循
 - object→final class + static / INSTANCE；data class→final class + record（Skipped / ExplainRenderTarget）；扩展函数→宿主静态；internal→package-private；未引入 kotlin 依赖；未动 META-INF / messages 新册 / src/test 新增（除 §四-4 声明的夹带）。
 - 不跑 gradle（按指令）；编译验证留主控合并后统一执行。
+---
+
+# 补轮收口（接力代理 · 步骤 3xx，10 笔新提交 ca87a6860..be02d568f）
+
+## 六、测试 23 件全部收口（laneE-test 清单逐件核对）
+
+### A. 假 .kt 改名议题（主控指令 vs 仓库实况）
+主控提示 6 件直取件是「Java 语法留 .kt 扩展名，需 git mv 改 .java 否则 compileTestKotlin 红」。实测核验：
+6 件（ForkedChildRunner / L96ForkedChildOutputRetryTest / McpSourceLocatorRenderAtLineTest / DialectXcFamilyTest /
+InstanceBudgetSupport / InstanceConnectSupport）**全部是 Kotlin 语法**（val/fun/`fun name`() 模板名/object，
+javac 试编第 1 行即报「需要';'」）。k2j 测试树 src/test/kotlin 属 Kotlin 源集（807 件 .kt 经 compileTestKotlin 编译，
+build.gradle.kts:269 只把同目录 .java 并入 java srcDir），.kt 留原名即可编译。**故未改名，维持 .kt 直取惯例**。
+若主控持有相反证据请回签，此 6 件随时可翻。
+
+### B. 直取 + k2j 适配（9 件新落）
+| # | 文件 | 增量/状态 | k2j 适配点 | 提交 |
+|---|---|---|---|---|
+| 1 | log/DiagnosticsTickAgentLookupGuardTest | 新增（ee62b3971） | 源路径 .java、void 签名切片、成员正则换 Java 形态、lazyCount 认全限定 AgentManager；对真实 SqlLogPanel.java 模拟过 0 eager/1 lazy × 2 处 | 0272621a2 |
+| 2 | log/EdtTickProbeReadingTest | 新增（19c5e27b5） | 无需适配（同 ConsoleSettleFlushTest 既有桩形态） | db62f71b1 |
+| 3 | log/FirstCaptureSuccessTipTest | 新增（7c7a76c33+3b62a7511 全量） | 静态方法位置参、LogSqlEntry 19 参位置构造 | db62f71b1 |
+| 4 | mcp/McpApplicationStartupRegistrationTest | 新增（544652f5d/e3cc2f1b1） | .java 源路径、implements/void execute 形态断言；**XML applicationInitializedListener 断言待主控落 EP 后转绿** | e8b4d55a7 |
+| 5 | mcp/McpCoverageReportTest | 新增（6cf4d25ea/367439f08） | renderExplainResponse 走静态、RawResult 位置参带 truncated、mapperCheck 位置参 | 43d3c12ee |
+| 6 | sql/DialectCapabilitiesTest | 增量（02cdd05ed D308 两用例） | 生产已翻（fd4c3d644），openGauss 翻支持 + PG 接杆判无说明 | ca87a6860 |
+| 7 | sql/DialectTest | 增量（7c9669cf2+02cdd05ed） | 新增 D305_supportsUpdateLimit 方言面守卫（D308 后形态），INSTANCE/位置参沿用 | f53e1a747 |
+| 8 | sql/perf/ParamLimitRealDbReadingsTest | 新增（f999a0daa/0588d567b） | Dialect 单例 INSTANCE.name、IN_LIST_LIMIT 取值 !! 钉非空 | 0752f4d08 |
+| 9 | sql/perf/PerfRulesBatch5Test | 新增（f999a0daa/1c2790e32 全量 30 例） | 单例 INSTANCE、DialectRegistry/SqlAstParser 经 INSTANCE | 505bba204 |
+
+### C. 已有承载的增量移植（3 件）
+| # | 文件 | 增量 | 处置 | 提交 |
+|---|---|---|---|---|
+| 1 | sql/verify/DialectDocTableGuardTest | fe0a6aea7 T-DialectDocGuardTiering 整档（+225 行：PAGINATION_VERSION_TIERED + 三条漂移自证） | 整取 master 终态，k2j 适配 INSTANCE/repoRoot 锚 java 源集/LimitClause+OracleLimitShape 位置参/usesRownumWrapper() 方法调用 | 40fac52af |
+| 2 | log/O147HistoryUpgradeTest | f75047cc2（走 ForkedChildRunner） | **已在 k2j**（前任 24e2249e1 落过，ForkedChildRunner 链在位 grep=3），零改动 | — |
+| 3 | mcp/McpToolsetShellFactoryTest | 1bfef03fc L88 metadata 对账 | **确认不适用**：k2j 生产 .java 无 kotlin.Metadata，k2j 版注释 72~100 行已按结构差异改约断言（源无 Metadata→壳无 Metadata 且委托/注解面完整），master 版 3 例在 k2j 无法成立 | — |
+
+### D. 与 master 语义已对齐的既有件（核对后零改动，11 件）
+ForkedChildRunner / L96ForkedChildOutputRetryTest / McpSourceLocatorRenderAtLineTest / DialectXcFamilyTest /
+MultiValueInputGuardTest / DialectTableIsolationConcurrentTest / InstanceBudgetSupport(.Test) / InstanceConnectSupport(.Test)
+——逐一与 master tr -d '\r' diff 或逐段比对，差异均为 k2j API 形态适配（INSTANCE/位置实参），语义零分歧。
+
+### E. 遗留唯一：DialectExternalMatrixVerificationTest
+k2j 现状=旧形态（153 行，无 UNAVAILABLE/并发/预算/词级并行）；master 终态=582 行，**依赖 DialectVerifySupport 的
+wordWorkers/execBatch/probeMultiStatement 增量（432→801 行）**——该支撑件不在 laneE-test 清单（也未在任何车道 test 清单），
+属 verify 支撑公共面。重写 matrix 测试必须同轮落 DialectVerifySupport 增量，否则编译红。两者耦合，留给主控统筹
+（建议与 InstanceBudget/Connect 的 laneB/D 收口同轮）。
+
+## 七、生产补轮（3 件遗留的处置）
+1. **TableInfo.degradations：已落**（be02d568f）——字段+getter+主构造 23 参+7 参委托补 List.of()+JpaEntityResolver
+   满参调用点补 List.of() 保编译绿。**生产接线**（EntityClassMetaChain.unresolvedSuperClassName → unresolvedParentDegradation）
+   属 laneB 面（.sync182-laneB-files.txt 第 18/22 行），不越权。
+2. **PreviewResult（paginationLimitClause/ewFragmentSource/hasPaginationLimit）：维持遗留**——
+   paginationLimitClause 消费链在 ui/SqlPreviewPanelSqlView+SqlPreviewPanelText+XmlPreviewService（laneC 面），
+   ewFragmentSource 生产者 XmlEwResolver 同 laneC；k2j 尚无对应面板渲染逻辑，单落字段=死字段，且 PreviewResult.java
+   满参构造 30+ 参跨 639 行服务多处调用点。与 laneC 合并后统一落。
+3. **SelectStatement.fromSubQuery + SqlGenerator 增量：维持遗留**（同原报告 §四-1/2，跨 laneA MpjLambdaConverter 面）。
+
+## 八、EP/key 需求（合并主控必办）
+1. mcp-optional.xml 补 `<applicationInitializedListener implementation="cn.song.mybatisplus.visualizer.mcp.McpApplicationStartupRegistrar"/>`（master 32 行处同款）——不落则 McpApplicationStartupRegistrationTest 首用例红。
+2. messages 三 key（Batch5 生产硬依赖）已在 2cd679699 落册；`onboarding.captureSuccess.*` 三 key 仍缺（FirstCaptureSuccessTip.java 引用）。
+3. 其余 key（panel.meta.ewFragment.* / panel.multiValue.* / panel.banner.renderNoteMulti / xml.preview.selectKey*）随对应车道。
