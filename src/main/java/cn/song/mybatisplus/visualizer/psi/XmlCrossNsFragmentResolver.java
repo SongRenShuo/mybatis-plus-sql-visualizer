@@ -65,7 +65,11 @@ public final class XmlCrossNsFragmentResolver {
     }
 
     /**
-     * 解析当前 mapper 文本中的跨命名空间 include 片段。
+     * 解析当前 mapper 文本中的跨命名空间 include 片段（旧签名，<b>行为逐字不变</b>）。
+     *
+     * <p>T-PreviewParseOnce（T3）：本方法现在只是「文本 → 扫描结果」，再委托 {@link #resolve(XmlIncludeScan, Project)}
+     * （扫描结果重载）。调用方已经为别的用途建好 DOM（预览链）→ 改用 {@code scanIncludes(document)}
+     * 拿扫描结果再调重载，免掉本方法内部那一次整份解析。</p>
      *
      * @param fileText 当前 mapper 文件文本（PSI 链取 {@code file.text}；纯文本链无 project 时直接返回空表）
      * @param project  当前项目；null 表示无 IDE 上下文（纯文本链）→ 空表
@@ -78,7 +82,20 @@ public final class XmlCrossNsFragmentResolver {
         } catch (Throwable e) { // Kotlin runCatching 语义：任何异常按空表降级
             return CrossNamespaceFragments.EMPTY;
         }
-        if (scan == null || scan.dottedRefIds().isEmpty()) return CrossNamespaceFragments.EMPTY;
+        return resolve(scan, project);
+    }
+
+    /**
+     * T-PreviewParseOnce（T3）：用<b>调用方已经算好的</b> include 扫描结果解析跨命名空间片段，
+     * 不再自己解析文本（{@link XmlMapperParser#scanIncludes} 的 Document 重载已有同一语义的扫描结果）。
+     *
+     * @param scan    当前 mapper 的 include 扫描结果；null（文本非良构 / 根不是 {@code <mapper>}，或调用方
+     *                预筛判为零 include）→ 空表，与旧签名里 {@code scanIncludes} 返回 null 的降级逐字一致
+     * @param project 当前项目；null 表示无 IDE 上下文（纯文本链）→ 空表
+     */
+    public CrossNamespaceFragments resolve(XmlIncludeScan scan, Project project) {
+        if (project == null || scan == null) return CrossNamespaceFragments.EMPTY;
+        if (scan.dottedRefIds().isEmpty()) return CrossNamespaceFragments.EMPTY;
         Set<String> targets = new LinkedHashSet<>();
         for (String refId : scan.dottedRefIds()) {
             targets.add(substringBeforeLast(refId, '.'));
