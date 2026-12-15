@@ -45,18 +45,17 @@ class PluginXmlExtensionPointResolutionTest {
     )
 
     /**
-     * 平台 EP 非 dynamic、但能力**必须**落在应用启动阶段（无 dynamic 替代点位）：
-     * 接受插件热更新时回落「重启生效」，并在发行说明中标注。
+     * 「明知非动态、但不得不落在该点位上」的豁免名单。**当前为空，且默认应当一直是空的。**
      *
-     * 每条必须写明为什么不能换 dynamic 点位；不得用来掩盖普通注册。
+     * 2026-12-15 真机事故把原来的唯一一条豁免（`com.intellij.applicationInitializedListener`，
+     * LightEdit 的 MCP 应用级注册）删掉了：平台对该 EP 是 `dynamic="false"`，插件因此不可被动态
+     * 装载——用户从 2026.12.12 更到 2026.12.15-beta.1 时旧版卸载成功、新版被拒，运行中的插件直接
+     * 消失。同一能力改挂 `applicationService preload="true"`（243/253/262/263 均 dynamic）后语义等价。
+     *
+     * 教训：这条豁免一旦写进名单，守卫就再也不会替我们盯着它；**新增豁免必须同时给出
+     * 「为什么没有 dynamic 替代点位」的证据**，否则就是在给热更新埋雷。
      */
-    private val restartOnlyEps = setOf(
-        // T-McpLightEditRegistration：LightEdit（无 project）下 postStartupActivity 不触发，
-        // MCP Server 是应用级服务，只能在 applicationInitializedListener 注册；平台该 EP
-        // 声明为 dynamic=false（2024.3/2026.x 同形）。热更新时新监听器不会执行，回落重启；
-        // 发行说明已标注「LightEdit MCP 注册需重启生效」。
-        "com.intellij.applicationInitializedListener",
-    )
+    private val restartOnlyEps = emptySet<String>()
 
     /**
      * 由测试环境未加载的插件贡献的 EP 限定名（真机/发布环境存在）。
