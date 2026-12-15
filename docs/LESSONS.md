@@ -2675,3 +2675,13 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **另**：内测清单与 `update.json` 必须同版同址（`UpdateChannelSyncGuardTest`）——用户手工 revert 其中一个时，另一个要同步回退，否则每次推送都红。
 
 **Seen 1×（2026-12-15）**
+
+### L186 热装卸时的 `EpBasedConfigurableGroup … notification took too long` 是平台设置树重建，不是我们的慢监听器
+
+**口径**：
+1. **先看栈再动手**：`ExtensionPointImpl.notifyListeners$withEdtTimeQuotaCheck` + `unregisterExtensions/registerExtensions` + `DynamicPluginsSupportImpl.unloadGroups/loadGroups` ⇒ 慢的是**平台**在插件装卸时重建设置树，`Plugin to blame: <我们>` 只是「本次装卸的是谁」的标注。
+2. **机制**（263 反编译）：`EpBasedConfigurableGroup.createListener()` 挂 `applicationConfigurable` / `projectConfigurable` 的 change listener，通知体把全 IDE 的 `ConfigurableEP` 重新收集一遍（几百个，含其它插件），单次 0.4–0.6s；**只在设置对话框打开时**才有人监听——从设置页点安装必然复现。
+3. **别拿「合并 Configurable」当解法**：通知是**按 EP** 触发的，我们 9 条 Configurable 声明只落在 2 个 EP 上（观察值 2–3 次/阶段），合并到 2 个注册收益≈0。要 SEVERE 归零只能改触发面（把「立即安装」从设置页挪到通知/状态栏，对话框不开就不重建），属产品改动。
+4. **首次成功热更新才会看见它**：装载失败的更新根本走不到 `registerExtensions`，所以「以前没这条日志」不等于它是新回归——先确认这次是不是第一次装成功。
+
+**Seen 1×（2026-12-15）**
