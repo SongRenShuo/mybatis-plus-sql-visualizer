@@ -3,9 +3,14 @@ package cn.song.mybatisplus.visualizer.actions;
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer;
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
+import cn.song.mybatisplus.visualizer.psi.KtWrapperDetector;
 import cn.song.mybatisplus.visualizer.psi.WrapperLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.CriteriaQueryLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator;
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.psi.PsiClass;
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService;
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator;
@@ -132,6 +137,9 @@ public final class ConvertToSqlAction extends AnAction {
             final int selStart = sm.selectionStart;
             final int selEnd = sm.selectionEnd;
             ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                // master 182：payload 扩成 Triple——第三元是「选区内识别到 Kotlin Wrapper 链」，
+                // 用于 0 候选时把「未找到」换成诚实降级说明（Kotlin Wrapper 暂不能预览）。
+                boolean kotlinWrapperUnavailable = false;
                 Pair<List<PsiMethodCallExpression>, List<SqlSelectionDialog.Row>> payload;
                 try {
                     payload = ReadAction.compute(() -> {
@@ -144,6 +152,7 @@ public final class ConvertToSqlAction extends AnAction {
                         ).collect(Collectors.toList());
                         return Pair.create(heads, rows);
                     });
+                    kotlinWrapperUnavailable = kotlinWrapperUnavailableInRange(file, selStart, selEnd);
                 } catch (Throwable t) {
                     payload = Pair.create(Collections.emptyList(), Collections.emptyList());
                 }
@@ -152,8 +161,10 @@ public final class ConvertToSqlAction extends AnAction {
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (project.isDisposed()) return;
                     if (chainHeads.isEmpty()) {
-                        // T-M29.6：选择区内无 Wrapper 候选 → 回落选择区内 SQL 注解候选
-                        showAnnotationSelectionCandidates(project, file, editor, selStart, selEnd, sourceLocation);
+                        // T-M29.6：选择区内无 Wrapper 候选 → 回落选择区内 SQL 注解候选；
+                        // 候选也为空时若识别到 Kotlin Wrapper 链 → 诚实降级说明
+                        showAnnotationSelectionCandidates(project, file, editor, selStart, selEnd, sourceLocation,
+                                kotlinWrapperUnavailable ? () -> notifyKotlinWrapperUnavailable(project) : null);
                     } else if (chainHeads.size() == 1) {
                         preview(service, chainHeads.get(0), project, sourceLocation);
                     } else {
@@ -170,7 +181,7 @@ public final class ConvertToSqlAction extends AnAction {
 
         // 分支 B（现状）：光标处定位（内部增强：eq/list 调用处同样可触发）
         int offset = editor.getCaretModel().getOffset();
-        PsiElement element = file.findElementAt(offset);
+        PsiElement element = resolveCaretElement(project, file, offset);
         if (element == null) return;
 
         // T-M25-03：光标在 MyBatis SQL 注解内 → 注解预览
@@ -187,11 +198,18 @@ public final class ConvertToSqlAction extends AnAction {
         // ReadAction）里做；放到下面的 onResult 回调里就是在 EDT 上查索引。回调只消费这里的预解析结果。
         java.util.concurrent.atomic.AtomicReference<List<XmlTag>> mapperXmlTags =
                 new java.util.concurrent.atomic.AtomicReference<>(Collections.emptyList());
+        // master 182：Kotlin Wrapper 判定（EDT 侧先记光标处，compute 块消费）+ 来源上下文透出 showResult
+        boolean kotlinWrapperUnavailable = kotlinWrapperUnavailableAt(file, offset);
+        java.util.concurrent.atomic.AtomicReference<cn.song.mybatisplus.visualizer.context.PreviewSourceContext> wrapperContext =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
         SqlPreviewService.previewAsync(project,
                 () -> {
                     PreviewResult result;
                     try {
-                        result = service.preview(element);
+                        cn.song.mybatisplus.visualizer.context.PreviewSourceContext context =
+                                service.resolveWrapperSourceContext(element);
+                        wrapperContext.set(context);
+                        result = service.preview(element, context);
                     } catch (Throwable t) {
                         // compute 抛错时回调仍会走兜底链（既有语义）——异常分支同样要备料，
                         // 否则 XML 档会在"预览计算失败"这条路径上静默失效。
@@ -204,7 +222,7 @@ public final class ConvertToSqlAction extends AnAction {
                 },
                 (PreviewResult result) -> {
                     if (result != null) {
-                        SqlPreviewService.showResult(project, result, sourceLocation);
+                        SqlPreviewService.showResult(project, result, sourceLocation, wrapperContext.get(), false);
                     } else if (!tryMapperXmlMethodFallback(project, mapperXmlTags.get(), sourceLocation)
                             && !tryMapperAnnotationMethodFallback(project, element, sourceLocation)
                             && !tryIbatisCallFallback(project, element, sourceLocation)
@@ -214,8 +232,10 @@ public final class ConvertToSqlAction extends AnAction {
                             && !tryJdbcTemplateFallback(project, element, sourceLocation)
                             && !tryJpaFallback(service, project, element, sourceLocation)
                             && !tryMethodBodyStringSqlFallback(project, element, sourceLocation)) {
-                        // 均未命中 → 回落文件级 SQL 注解候选
-                        showAnnotationCandidates(project, file, editor, sourceLocation);
+                        // 均未命中 → 回落文件级 SQL 注解候选；候选也为空且识别到 Kotlin Wrapper
+                        // 链时 → 诚实降级说明（master 182）
+                        showAnnotationCandidates(project, file, editor, sourceLocation,
+                                kotlinWrapperUnavailable ? () -> notifyKotlinWrapperUnavailable(project) : null);
                     }
                     return Unit.INSTANCE;
                 });
@@ -561,6 +581,13 @@ public final class ConvertToSqlAction extends AnAction {
 
     /** M26-A：文件级 SQL 注解候选——收集文件内全部 @Select/@Update 等注解（0/1/多分发）。 */
     private void showAnnotationCandidates(Project project, PsiFile file, Editor editor, String sourceLocation) {
+        showAnnotationCandidates(project, file, editor, sourceLocation, null);
+    }
+
+    /** master 182：带 onEmpty 的完整形态——0 候选且识别到 Kotlin Wrapper 链时给降级说明。 */
+    private void showAnnotationCandidates(
+            Project project, PsiFile file, Editor editor, String sourceLocation,
+            Runnable onEmpty) {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>> payload;
             try {
@@ -584,7 +611,11 @@ public final class ConvertToSqlAction extends AnAction {
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (project.isDisposed()) return;
                 if (annotations.isEmpty()) {
-                    SqlPreviewService.showResult(project, null, sourceLocation);
+                    if (onEmpty != null) {
+                        onEmpty.run();
+                    } else {
+                        SqlPreviewService.showResult(project, null, sourceLocation);
+                    }
                 } else if (annotations.size() == 1) {
                     previewAnnotation(project, annotations.get(0), sourceLocation);
                 } else {
@@ -600,6 +631,13 @@ public final class ConvertToSqlAction extends AnAction {
     /** T-M29.6：选择区内 SQL 注解候选回落。 */
     private void showAnnotationSelectionCandidates(
             Project project, PsiFile file, Editor editor, int selStart, int selEnd, String sourceLocation) {
+        showAnnotationSelectionCandidates(project, file, editor, selStart, selEnd, sourceLocation, null);
+    }
+
+    /** master 182：带 onEmpty 的完整形态（Kotlin Wrapper 诚实降级）。 */
+    private void showAnnotationSelectionCandidates(
+            Project project, PsiFile file, Editor editor, int selStart, int selEnd, String sourceLocation,
+            Runnable onEmpty) {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>> payload;
             try {
@@ -624,7 +662,11 @@ public final class ConvertToSqlAction extends AnAction {
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (project.isDisposed()) return;
                 if (annotations.isEmpty()) {
-                    SqlPreviewService.showResult(project, null, sourceLocation);
+                    if (onEmpty != null) {
+                        onEmpty.run();
+                    } else {
+                        SqlPreviewService.showResult(project, null, sourceLocation);
+                    }
                 } else if (annotations.size() == 1) {
                     previewAnnotation(project, annotations.get(0), sourceLocation);
                 } else {
@@ -639,9 +681,7 @@ public final class ConvertToSqlAction extends AnAction {
 
     /** 预览单个 SQL 注解（后台转换，EDT 渲染）。 */
     private void previewAnnotation(Project project, PsiAnnotation annotation, String sourceLocation) {
-        SqlPreviewService.previewAsync(project,
-                () -> AnnotationSqlPreviewService.INSTANCE.preview(annotation, project),
-                (PreviewResult result) -> { SqlPreviewService.showResult(project, result, sourceLocation); return Unit.INSTANCE; });
+        previewSqlAnnotation(project, annotation, sourceLocation);
     }
 
     /** T-M29.6：XML 选择区语句候选。 */
@@ -984,11 +1024,21 @@ public final class ConvertToSqlAction extends AnAction {
                 (PreviewResult result) -> { SqlPreviewService.showResult(project, result, null); return Unit.INSTANCE; });
     }
 
-    /** 预览单个链首调用（后台转换，EDT 渲染）。 */
+    /** 预览单个链首调用（后台转换，EDT 渲染）。master 182：来源上下文透出 showResult。 */
     private void preview(SqlPreviewService service, PsiElement anchor, Project project, String sourceLocation) {
+        java.util.concurrent.atomic.AtomicReference<cn.song.mybatisplus.visualizer.context.PreviewSourceContext> contextRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
         SqlPreviewService.previewAsync(project,
-                () -> service.preview(anchor),
-                (PreviewResult result) -> { SqlPreviewService.showResult(project, result, sourceLocation); return Unit.INSTANCE; });
+                () -> {
+                    cn.song.mybatisplus.visualizer.context.PreviewSourceContext context =
+                            service.resolveWrapperSourceContext(anchor);
+                    contextRef.set(context);
+                    return service.preview(anchor, context);
+                },
+                (PreviewResult result) -> {
+                    SqlPreviewService.showResult(project, result, sourceLocation, contextRef.get(), false);
+                    return Unit.INSTANCE;
+                });
     }
 
     /** T-M23.8：编辑器定位跳转到候选元素所在行。 */
@@ -1026,10 +1076,86 @@ public final class ConvertToSqlAction extends AnAction {
 
     @Override
     public void update(@NotNull AnActionEvent e) {
+        // Java/XML 可直接预览；Kotlin 主动入口保持可达，在尚不能可靠求表列时给诚实降级说明。
         PsiFile file = e.getData(CommonDataKeys.PSI_FILE);
-        e.getPresentation().setEnabledAndVisible(file instanceof PsiJavaFile || file instanceof XmlFile);
+        String extension = file != null && file.getVirtualFile() != null ? file.getVirtualFile().getExtension() : null;
+        e.getPresentation().setEnabledAndVisible(
+                file instanceof PsiJavaFile || file instanceof XmlFile || "kt".equals(extension) || "kts".equals(extension));
     }
 
     /** 插件动作 ID（plugin.xml 中注册）。 */
     public static final String ACTION_ID = "cn.song.mybatisplus.visualizer.ConvertToSql";
+
+    // ------------------------------------------------------------------
+    // master 182 增量：Kotlin Wrapper 诚实降级（T-EntryInjectedSql + 通知族）
+    // ------------------------------------------------------------------
+
+    private static final String NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.preview";
+
+    /** 测试缝：非 null 时通知不落平台（断言用），且跳过 isUnitTestMode 检查。 */
+    static volatile java.util.function.Consumer<Notification> kotlinWrapperUnavailableNoticeForTest = null;
+
+    /**
+     * T-EntryInjectedSql：把光标 PSI 归位到宿主元素。
+     *
+     * <p>注解 SQL（@Select/@Update/@Delete…）在编辑器里是<b>注入片段</b>——光标落在字符串内时
+     * {@code file.findElementAt(offset)} 返回注入 SQL 文件的 PSI，父链上没有宿主 {@code PsiAnnotation}，
+     * 注解预览分支因此误报「未在光标处找到可预览的 SQL 源」（真机 20261019 走查复现）。
+     * 注入元素先取 {@code getInjectionHost} 回到字符串字面量，注解/Wrapper 两条定位链才能看到宿主上下文。
+     * 非注入位置原样返回，行为不变。</p>
+     *
+     * <p>master 里是文件级 {@code internal fun resolveCaretElement}；k2j 无 Kotlin 顶层函数承载惯例，
+     * 并入本宿主类为静态方法。</p>
+     */
+    static PsiElement resolveCaretElement(@NotNull Project project, @NotNull PsiFile file, int offset) {
+        InjectedLanguageManager injections = InjectedLanguageManager.getInstance(project);
+        // 动作拿到的 file 可能是注入文件（真机形态）；offset 仍是编辑器（宿主文档）偏移，
+        // 故先回到顶层宿主文件再定位，不能拿宿主偏移去查注入文件自己的树。
+        PsiFile hostFile;
+        try {
+            hostFile = injections.getTopLevelFile(file);
+        } catch (Throwable t) {
+            if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw t;
+            hostFile = file;
+        }
+        PsiElement element = hostFile.findElementAt(offset);
+        if (element == null) return null;
+        try {
+            PsiElement host = injections.getInjectionHost(element);
+            return host != null ? host : element;
+        } catch (Throwable t) {
+            if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw t;
+            return element;
+        }
+    }
+
+    /** 选区/光标处是否识别到 Kotlin Wrapper 链（识别 ⇒ Wrapper 链不可预览，候选为空时给降级说明）。 */
+    static boolean kotlinWrapperUnavailableAt(@NotNull com.intellij.psi.PsiFile file, int offset) {
+        return KtWrapperDetector.detectAt(file, offset);
+    }
+
+    /** 选区内是否识别到 Kotlin Wrapper 链（选择区分支的同类判定）。 */
+    static boolean kotlinWrapperUnavailableInRange(
+            @NotNull com.intellij.psi.PsiFile file, int startOffset, int endOffset) {
+        return KtWrapperDetector.detectInRange(file, startOffset, endOffset);
+    }
+
+    static Notification kotlinWrapperUnavailableNotification() {
+        return new Notification(
+                NOTIFICATION_GROUP_ID,
+                MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.title"),
+                MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.message"),
+                NotificationType.INFORMATION);
+    }
+
+    private void notifyKotlinWrapperUnavailable(Project project) {
+        Notification notification = kotlinWrapperUnavailableNotification();
+        java.util.function.Consumer<Notification> forTest = kotlinWrapperUnavailableNoticeForTest;
+        if (forTest != null) {
+            forTest.accept(notification);
+            return;
+        }
+        if (ApplicationManager.getApplication().isUnitTestMode()) return;
+        notification.notify(project);
+    }
 }
