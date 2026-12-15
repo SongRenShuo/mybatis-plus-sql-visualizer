@@ -13,6 +13,7 @@ import com.intellij.openapi.project.Project;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -25,6 +26,9 @@ public final class MpjLambdaQueryConverter implements WrapperConverter {
     /** 单例（Kotlin object 转换）。 */
     public static final MpjLambdaQueryConverter INSTANCE = new MpjLambdaQueryConverter();
 
+    /** MPJ 主表别名惯例（{@code selectAll(Class)} 单参形态的默认前缀）。 */
+    private static final String MAIN_ALIAS = "t";
+
     private MpjLambdaQueryConverter() {
     }
 
@@ -35,18 +39,50 @@ public final class MpjLambdaQueryConverter implements WrapperConverter {
 
     @Override
     public SqlStatement convert(WrapperChain chain, TableInfo table, Project project) {
+        // D294：selectAll 此前落 parser 的 else → 命中白名单 → 静默，但 MPJ 的
+        // selectAll(Class[, as]) 是「按指定实体 + 别名前缀展开列」，不是无参全列
+        // （MPJLambdaQueryWrapper.java:222-230）。不实现 = SELECT 列表整段语义错且零提示。
+        List<WrapperCall> selectAllCalls = new ArrayList<>();
         List<WrapperCall> ignoreCalls = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
             if ("selectIgnore".equals(call.getMethodName())) ignoreCalls.add(call);
+            else if ("selectAll".equals(call.getMethodName())) selectAllCalls.add(call);
         }
-        if (ignoreCalls.isEmpty()) return new QueryWrapperParser(table).parse(chain);
+        // 无 selectIgnore 且无 selectAll：纯委托（既有行为）
+        if (ignoreCalls.isEmpty() && selectAllCalls.isEmpty()) return new QueryWrapperParser(table).parse(chain);
 
+        // 剥离 selectAll / selectIgnore 调用后委托 QueryWrapperParser（其余方法不受影响）
         List<WrapperCall> baseCalls = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
-            if (!"selectIgnore".equals(call.getMethodName())) baseCalls.add(call);
+            if (!"selectIgnore".equals(call.getMethodName()) && !"selectAll".equals(call.getMethodName())) {
+                baseCalls.add(call);
+            }
         }
         SelectStatement base = new QueryWrapperParser(table).parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), baseCalls, null, false, false, false, false, null));
-        if (!base.getSelectColumns().isEmpty() || table.getColumns().isEmpty()) return base;
+
+        // D294：selectAll 按指定实体展开；单参用主表别名；解析不出实体时留痕
+        List<String> selectAllFailures = new ArrayList<>();
+        List<ColumnRef> selectAllColumns = new ArrayList<>();
+        for (WrapperCall call : selectAllCalls) {
+            List<ColumnRef> expanded = WrapperConverterKt.expandSelectAll(call, table, MAIN_ALIAS);
+            if (expanded != null) selectAllColumns.addAll(expanded);
+            else selectAllFailures.add(WrapperConverterKt.callSummaryLabel(call));
+        }
+
+        // selectAll 与 selectIgnore **可同时出现**（MPJ 语义：selectAll 展开后 selectIgnore 剔除），
+        // 所以不能在此提前 return——两者要串起来（回归防线：mpjLambdaQuery_selectIgnore从全列剔除lambda列）。
+        List<ColumnRef> withSelectAllColumns = new ArrayList<>(base.getSelectColumns());
+        withSelectAllColumns.addAll(selectAllColumns);
+        LinkedHashSet<String> unknownMethods = new LinkedHashSet<>(base.getUnknownMethods());
+        unknownMethods.addAll(selectAllFailures);
+        SelectStatement withSelectAll = new SelectStatement(base.getTable(), withSelectAllColumns, base.getTableAlias(),
+                base.getJoins(), base.getDistinct(), base.getConditions(), base.getGroupBy(), base.getHaving(),
+                base.getOrderBy(), base.getLimit(), base.getRawFirst(), base.getRawAround(),
+                base.getRawFirstParams(), base.getRawAroundParams(), base.getComment(), base.getUnions(),
+                base.getFromSubQuery(), base.getFillClauses(), List.copyOf(unknownMethods));
+
+        // selectIgnore 仅对「全列展开」形态（selectColumns 为空）生效；表无列时无从剔除（文档化边界）
+        if (!withSelectAll.getSelectColumns().isEmpty() || table.getColumns().isEmpty()) return withSelectAll;
 
         Set<String> ignored = new HashSet<>();
         for (WrapperCall call : ignoreCalls) {
@@ -57,11 +93,15 @@ public final class MpjLambdaQueryConverter implements WrapperConverter {
         }
         List<ColumnRef> newCols = new ArrayList<>();
         for (String name : table.getAllColumnNames()) {
-            if (!ignored.contains(name)) newCols.add(new ColumnRef(null, name, null, null, null, null, null));
+            if (!ignored.contains(name)) newCols.add(new ColumnRef(null, name));
         }
-        return new SelectStatement(base.getTable(), newCols, base.getTableAlias(), base.getJoins(), base.getDistinct(),
-                base.getConditions(), base.getGroupBy(), base.getHaving(), base.getOrderBy(), base.getLimit(),
-                base.getRawFirst(), base.getRawAround(), base.getComment(), base.getUnions(), base.getFromSubQuery(), base.getFillClauses());
+        return new SelectStatement(withSelectAll.getTable(), newCols, withSelectAll.getTableAlias(),
+                withSelectAll.getJoins(), withSelectAll.getDistinct(), withSelectAll.getConditions(),
+                withSelectAll.getGroupBy(), withSelectAll.getHaving(), withSelectAll.getOrderBy(),
+                withSelectAll.getLimit(), withSelectAll.getRawFirst(), withSelectAll.getRawAround(),
+                withSelectAll.getRawFirstParams(), withSelectAll.getRawAroundParams(), withSelectAll.getComment(),
+                withSelectAll.getUnions(), withSelectAll.getFromSubQuery(), withSelectAll.getFillClauses(),
+                withSelectAll.getUnknownMethods());
     }
 
     /** selectIgnore 实参 → 列名（归一化）。 */
