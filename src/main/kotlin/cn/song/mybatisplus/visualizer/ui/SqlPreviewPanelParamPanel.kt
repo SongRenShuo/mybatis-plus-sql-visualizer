@@ -231,6 +231,12 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
     // R22 T-04：方案行（设计定稿位置——首个早退之后、batchModel 分支之前）
     paramPanel.add(buildSchemeRow())
 
+    // D337 / FR-0057（T-MultiValueGate）：本轮具备**多值消费语义**的 source 集合——值框上的
+    // 「编辑多个值」图标（installMultiValueExtension）只对这些框挂载。判据 = 渲染层真的会拆：
+    // IN 参数（hint 通道 / 形态兜底通道）、XML foreach、iBatis iterate（后两类自有展开链，恒入集）。
+    // 计算放重建帧最前（先于任何行构建），所有分支共用；渲染链零改动，纯入口收窄。
+    multiValueSources = multiValueSourcesOf(result)
+
     // T-M23-04：批量列级勾选（toggle 列：复选框 + 值输入框，勾选决定列是否进入 SQL；
     // fixed 列：仅值输入框，恒参与）——与动态条件区互斥（批量预览无 conditionViews）
     // T-M23.2（用户要求）：参数可选场景必须有【全选/全不选】按钮（标题行右侧，T-M26.3 回归）
@@ -1311,7 +1317,8 @@ internal fun SqlPreviewPanel.conditionValueField(view: ConditionView, source: St
             override fun changedUpdate(e: DocumentEvent?) = onConditionValueChanged(view, source, this@apply.text)
         })
         // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标）
-        installMultiValueExtension(this)
+        // D337 / FR-0057：仅 IN 语义的 source 挂图标（multiValueSourcesOf 判据，见段头）
+        if (source in multiValueSources) installMultiValueExtension(this)
     }
 
 /** 清除按钮：清空动态条件分区所有参数值（不影响勾选态）。 */
@@ -1533,6 +1540,7 @@ internal fun SqlPreviewPanel.buildXmlForEachRow(
     // FR-0052 / D332-D4（改方案）：只有可填的值框才挂写回动作与多值入口——只读行没有可写对象
     if (!locked) {
         // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标）
+        // D337 / FR-0057：foreach 值框恒挂——自有按项展开消费链，不受 IN 判据约束
         installMultiValueExtension(valuesField)
     }
     row.add(valuesField)
@@ -1711,6 +1719,108 @@ internal fun SqlPreviewPanel.installMultiValueExtension(field: ExtendableTextFie
     )
 }
 
+/**
+ * D337 / FR-0057（T-MultiValueGate）：**多值图标挂载闸门**的判据集合——本轮预览里，哪些参数
+ * source 的值框具备「渲染层真的会拆多值」的消费语义。规则：
+ *
+ * > 挂「编辑多个值」图标 ⇔ source ∈ 本集合（foreach / iterate 自有展开链，恒入集）。
+ *
+ * 四条通道（按链路分派，均复用既有实现，零新探测逻辑）：
+ *
+ *  - **hint 通道**（wrapper / JPA / 注解 / iBatis-fallback / iBatis-rerender 链）：
+ *    `paramHints` 与 `unresolvedParams` 平行（`PreviewResult` 契约），取 `inList = true` 位；
+ *    `placeholderParamNames`（T-JpaParamOrder F3）优先于 `unresolvedParams`，与渲染回填同源；
+ *  - **statement 通道**（wrapper 动态条件的值框）：`Condition.In` 的占位符 source（`SqlGenerator.kt`
+ *    的 `renderCondition` 只给**初始渲染帧**收 hint，初始关闭的 IN 条件勾选后重渲染才进产物 ⇒
+ *    hint 通道覆盖不到这些 source）。纯模型直查，与勾选态无关——IN 条件无论开没开，
+ *    框都可能在其启用后承接多值；
+ *  - **XML 通道**：对 `xmlModel` 用与渲染帧同源同参的 `xmlBackfillHints` 现算（签名 COLLECTION
+ *    + `detectInClauseParams` 形态双通道），按 source 建 Map（序无关，防面板行序与渲染映射漂移）；
+ *  - **形态兜底通道**（旧文本路径）：hint 缺失时按 SQL 形态探测 IN 位 `?`，带「`?` 数 = source 数」
+ *    对账守卫（错位宁可少挂）；
+ *  - **恒入集**：XML foreach 的集合表达式、iBatis iterate 的 property——它们不在 `paramHints`
+ *    体系里，但 `applyXmlForEachValues` / iBatis rerender 的 `MultiValueInput.parse` 消费链真实拆分。
+ *
+ * 查不到判据的 source（含批量表、运行时占位）不进集合 ⇒ 不挂图标——宁缺勿错（§计划 3.1）。
+ */
+internal fun SqlPreviewPanel.multiValueSourcesOf(result: PreviewResult): Set<String> {
+    val sources = mutableSetOf<String>()
+
+    // hint 通道：与渲染回填同源的位序对齐（placeholderParamNames 优先，同 backfillParamsBySource 调用方）
+    val backfillSources = result.placeholderParamNames.ifEmpty { result.unresolvedParams }
+    result.paramHints.forEachIndexed { index, hint ->
+        if (hint.inList && index < backfillSources.size) sources += backfillSources[index]
+    }
+
+    // statement 通道：wrapper/JPA 动态条件里 **In 条件**的占位 source（勾选后参与重渲染）。
+    // 不用 ConditionView.valueSources（那会把 = / LIKE / BETWEEN 的 source 全放进来）——
+    // 直查条件模型，只收 `Condition.In` 占位符（`groupValueSources` 的 In 分支同款口径）。
+    result.previewModel?.statement?.let { statement ->
+        collectInConditionSources(statement).forEach { source -> sources += source }
+    }
+
+    // 形态兜底通道：旧文本路径（无 previewModel / xmlModel）hint 缺失时，按 SQL 形态探测
+    // IN 位 `?`（与 XML 链的形态通道同一实现）。对账守卫：`?` 位点数与 source 数一致才启用
+    //（PreviewResult 契约「unresolvedParams 顺序对应 SQL 中 ?」在计数不符时不可靠，
+    // 错位会把单值参数误标成 IN——宁缺勿错）。模型级重渲染路径的初始产物只含已启用条件的
+    // `?`，位序不可靠 ⇒ 不走此通道（statement 通道已覆盖其 IN 条件）。
+    if (result.paramHints.isEmpty() && result.previewModel == null && result.xmlModel == null) {
+        val positions = placeholderPositions(result.sql)
+        if (positions.size == backfillSources.size) {
+            detectInClauseParams(result.sql).forEach { index ->
+                backfillSources.getOrNull(index)?.let { sources += it }
+            }
+        }
+    }
+
+    // XML 通道：与渲染帧同参现算 hint（签名 + 形态双通道），按 source 收 inList
+    result.xmlModel?.let { xml ->
+        val rendered = xml.renderSql(defaultXmlPreviewStateForHints())
+        val inListIndices = detectInClauseParams(rendered.sql)
+        val hints = xmlBackfillHints(xml, rendered.mappings.map { it.property }, inListIndices, xmlMappings)
+        rendered.mappings.forEachIndexed { index, mapping ->
+            if (hints.getOrNull(index)?.inList == true) sources += mapping.property
+        }
+        // 恒入集：foreach 集合表达式（值框按项展开，自有消费链）
+        xml.forEachViews.forEach { view -> sources += view.collectionExpr }
+    }
+
+    // 恒入集：iBatis iterate（collections 经 MultiValueInput.parse 按项展开）
+    result.ibatisParamModel?.iterateRows?.forEach { row -> sources += row.property }
+
+    return sources
+}
+
+/**
+ * D337：XML 通道 hint 现算用的预览状态——`rebuildLeftPanel` 跑在 `showResult` 播种之后
+ * （`enabledIds` / `xmlForEachCounts` 已按 `defaultState()` 对齐），但为免与「勾选后重渲染」
+ * 的时序耦合，这里**显式取 defaultState** 而不是读面板可变状态：IN 判定只取决于 SQL 形态与
+ * 参数签名，条件勾选态不会把单值参数变成 IN（两帧对同一 source 的 inList 判定天然一致）。
+ */
+private fun SqlPreviewPanel.defaultXmlPreviewStateForHints(): cn.song.mybatisplus.visualizer.xml.XmlPreviewState =
+    current?.xmlModel?.defaultState() ?: cn.song.mybatisplus.visualizer.xml.XmlPreviewState()
+
+/**
+ * D337 statement 通道：条件树里全部 `Condition.In` 的占位 source（含嵌套 Group，按渲染序）。
+ * 与 `Condition.groupValueSources` 的 In 分支同口径（`values.mapNotNull { Placeholder.source }`），
+ * 但按**条件类型**过滤而非全量收集——本通道只回答「这个框将来会不会承接 IN 多值」。
+ */
+private fun collectInConditionSources(condition: cn.song.mybatisplus.visualizer.model.Condition): List<String> =
+    when (condition) {
+        is cn.song.mybatisplus.visualizer.model.Condition.In ->
+            condition.values.mapNotNull { (it as? cn.song.mybatisplus.visualizer.model.SqlValue.Placeholder)?.source }
+        is cn.song.mybatisplus.visualizer.model.Condition.Group ->
+            condition.children.flatMap { collectInConditionSources(it) }
+        else -> emptyList()
+    }
+
+private fun collectInConditionSources(statement: cn.song.mybatisplus.visualizer.model.SqlStatement): List<String> =
+    when (statement) {
+        is cn.song.mybatisplus.visualizer.model.SelectStatement -> statement.conditions.flatMap { collectInConditionSources(it) }
+        is cn.song.mybatisplus.visualizer.model.UpdateStatement -> statement.conditions.flatMap { collectInConditionSources(it) }
+        is cn.song.mybatisplus.visualizer.model.DeleteStatement -> statement.conditions.flatMap { collectInConditionSources(it) }
+    }
+
 /** 普通参数行：`#<source>` 标签 + 值输入框（T-PT-02：按签名类型类别挂占位提示与行尾校验警示）。 */
 
 internal fun SqlPreviewPanel.buildParamRow(
@@ -1741,7 +1851,8 @@ internal fun SqlPreviewPanel.buildParamRow(
         })
     }
     // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标，不再旁挂按钮）
-    installMultiValueExtension(field)
+    // D337 / FR-0057：仅 IN 语义的 source 挂图标（multiValueSourcesOf 判据，见段头）
+    if (source in multiValueSources) installMultiValueExtension(field)
     paramFields += field
     paramWarnLabels += warnLabel
     // T-M19.4-01：FlowLayout 间距 (4,2) → (8,6)——参数名较长时视觉"贴太近"（用户实测）
@@ -1859,6 +1970,7 @@ internal fun SqlPreviewPanel.buildIbatisIterateRow(row: IbatisIterateRow, labelW
             override fun changedUpdate(e: DocumentEvent?) = onIbatisIterateValuesChanged(row, this@apply.text)
         })
         // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标）
+        // D337 / FR-0057：iterate 值框恒挂——自有按项展开消费链（collections 经 MultiValueInput.parse）
         installMultiValueExtension(this)
     }
     panel.add(field)
@@ -1889,7 +2001,8 @@ internal fun SqlPreviewPanel.buildIbatisPlaceholderRow(row: IbatisPlaceholderRow
             override fun changedUpdate(e: DocumentEvent?) = onParamFieldText(row.name, this@apply)
         })
         // FR-0053 / D333：多值输入的唯一入口（值框内嵌图标）
-        installMultiValueExtension(this)
+        // D337 / FR-0057：iBatis 占位符是单值绑定（`#name#`），不挂多值图标
+        if (row.name in multiValueSources) installMultiValueExtension(this)
     }
     paramFields += field
     panel.add(field)

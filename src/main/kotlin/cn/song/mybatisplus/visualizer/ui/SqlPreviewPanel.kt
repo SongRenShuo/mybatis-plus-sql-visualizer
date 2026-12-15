@@ -280,6 +280,10 @@ class SqlPreviewPanel(
     internal val xmlConditionOutcomeLabels = mutableMapOf<String, JBLabel>()
     internal var autoPopupDisposable: Disposable? = null
     internal val conditionValueFields = mutableListOf<JBTextField>()
+    // D337 / FR-0057（T-MultiValueGate）：本轮预览具备**多值消费语义**的参数 source 集合——
+    // 「编辑多个值」内嵌图标只在这些框上挂载（详见 rebuildLeftPanel 里 multiValueSourcesOf 的计算）。
+    // 空集 = 本轮没有任何多值框（非 IN 预览的常态）。随 rebuildLeftPanel 每轮重算，渲染链零改动。
+    internal var multiValueSources: Set<String> = emptySet()
     // R49：Wrapper 布尔条件探镜——条件行尾的求值结果标注（按条件行下标与 conditionCheckBoxes 对齐，
     // 仅 buildConditionRow 产出；该行不可标注时为 null 占位，下标不跳位）
     internal val conditionOutcomeLabels = mutableListOf<JBLabel?>()
