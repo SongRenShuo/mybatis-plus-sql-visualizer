@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2026.12.15-beta.1] - 2026-12-15
+
 ### Added
 - **「复制 SQL（按显示模式）」菜单项（T-CopySqlDisplayMode，FR-0054，`6ac683198`）**：日志/历史右键新增该项，按单行/关键字换行/格式化三档生成；原「复制 SQL」与 Ctrl+C 仍恒纯 SQL。
 - **MCP 覆盖度自证（D334）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
