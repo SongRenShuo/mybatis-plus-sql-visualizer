@@ -100,4 +100,98 @@ class HtmlReportFormatterTest {
         )
         assertTrue(html.contains("class=\"cmt\""))
     }
+
+    // ==================== SEC-03：元信息与参数来源转义 ====================
+
+    @Test
+    fun `SEC03_tableName注入script标签_输出无未转义标签`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT 1",
+            tableName = "<script>alert(1)</script>",
+        )
+        assertFalse("输出不得包含未转义的 <script>", html.contains("<script>"))
+        assertFalse("输出不得包含未转义的 </script>", html.contains("</script>"))
+        assertTrue("应转义为实体", html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+    }
+
+    @Test
+    fun `SEC03_dialect注入img_onerror_输出无未转义标签`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT 1",
+            dialect = "<img src=x onerror=alert(1)>",
+        )
+        assertFalse("输出不得包含未转义的 <img", html.contains("<img"))
+        assertTrue("应转义为实体", html.contains("&lt;img src=x onerror=alert(1)&gt;"))
+    }
+
+    @Test
+    fun `SEC03_参数来源注入script与事件属性_输出无未转义标签`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT id FROM user WHERE name = ? AND age = ?",
+            sources = listOf(
+                "<script>alert(1)</script>",
+                "<img src=x onerror=alert(1)>",
+            ),
+            paramValues = mapOf(
+                "<script>alert(1)</script>" to "tom",
+                "<img src=x onerror=alert(1)>" to "25",
+            ),
+        )
+        assertFalse(html.contains("<script>"))
+        assertFalse(html.contains("</script>"))
+        assertFalse(html.contains("<img"))
+        // 来源与值都应转义
+        assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+        assertTrue(html.contains("&lt;img src=x onerror=alert(1)&gt;"))
+    }
+
+    @Test
+    fun `SEC03_tableName与dialect含引号_正确转义`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT 1",
+            tableName = "\"><script>alert('x')</script>",
+            dialect = "MySQL'drop\"",
+        )
+        assertFalse(html.contains("<script>"))
+        assertFalse(html.contains("</script>"))
+        // 双引号转义后不得提前闭合属性/标签
+        assertTrue(html.contains("&quot;&gt;&lt;script&gt;"))
+        assertTrue(html.contains("alert(&#39;x&#39;)"))
+        assertTrue(html.contains("MySQL&#39;drop&quot;"))
+    }
+
+    @Test
+    fun `SEC03_参数值含引号与尖括号_行为不变仍转义`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT id FROM user WHERE name = ?",
+            sources = listOf("name"),
+            paramValues = mapOf("name" to "<b>\"tom's\"</b>"),
+        )
+        // 既有行为：参数值走转义，不回归
+        assertTrue(html.contains("&lt;b&gt;&quot;tom&#39;s&quot;&lt;/b&gt;"))
+        // 页面模板本身带 <b>（元信息），故断言未转义的注入原文整体不出现
+        assertFalse(html.contains("<b>\"tom's\"</b>"))
+    }
+
+    @Test
+    fun `SEC03_SQL主体含script_高亮转义行为不变`() {
+        val sql = "SELECT '<script>alert(1)</script>' FROM t"
+        val html = HtmlReportFormatter.format(sql = sql)
+        // SQL 主体走 highlightSql 的既有转义链路：不得出现未转义标签
+        assertFalse(html.contains("<script>"))
+        assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+        // 高亮标签仍在（字符串字面量有 str 类）
+        assertTrue(html.contains("class=\"str\""))
+    }
+
+    @Test
+    fun `SEC03_正常表名方言_原样输出不误伤`() {
+        val html = HtmlReportFormatter.format(
+            sql = "SELECT 1",
+            tableName = "t_user_order",
+            dialect = "PostgreSQL",
+        )
+        assertTrue(html.contains("Table: <b>t_user_order</b>"))
+        assertTrue(html.contains("Dialect: <b>PostgreSQL</b>"))
+    }
 }
