@@ -60,7 +60,7 @@ public final class XmlEwResolver {
      * （合法空片段）」在 UI 上完全不可区分——用户只能看到一句含糊的「模拟参数下表达式求值为空」。
      * 本类型让失败原因能一路进横幅（用户红线：UI 不许吞失败结果）。</p>
      */
-    public sealed interface EwResolution permits Resolved, FoundWithoutFragment, NotFound, ArgUnavailable {
+    public sealed interface EwResolution {
 
         /** 找到 wrapper 实参并抽出<b>至少一段</b>片段：变量名 → （片段类型 → 片段文本）。 */
         record Resolved(Map<String, Map<String, String>> fragments) implements EwResolution {
@@ -183,7 +183,7 @@ public final class XmlEwResolver {
         // 「取第一处」= **文件中靠前的一处**（文档序），不是索引迭代序：`ReferencesSearch.findAll()`
         // 的顺序随索引装箱变化（实测同一夹具单独跑/联合跑取到的调用相反 ⇒ 片段随执行顺序漂移）。
         // 与 `resolveAnnotationTemplate` 的 `.sortedBy { textRange.startOffset }` 同口径。
-        List<PsiElement> calls = new ArrayList<>(callFinder != null
+        List<PsiElement> calls = new ArrayList<PsiElement>(callFinder != null
                 ? callFinder.find(method)
                 : findCalls(method));
         calls.sort(java.util.Comparator.comparingInt(c -> c.getTextRange().getStartOffset()));

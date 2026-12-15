@@ -517,7 +517,7 @@ public final class AnnotationSqlPreviewService {
                 XmlEwResolver.resolveForMethod(method, placeholders, project, warnings, null);
         Map<String, Object> bindings;
         if (resolution instanceof XmlEwResolver.EwResolution.Resolved r) {
-            bindings = new java.util.LinkedHashMap<>();
+            bindings = new java.util.LinkedHashMap<String, Object>();
             for (Map.Entry<String, Map<String, String>> e : r.fragments().entrySet()) {
                 bindings.put(e.getKey(), new cn.song.mybatisplus.visualizer.xml.MockObject(e.getValue()));
             }
