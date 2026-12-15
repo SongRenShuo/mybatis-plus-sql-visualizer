@@ -147,12 +147,14 @@ fingerprint = SHA-256(material, 每行 \n 连接).hex 前 8 字节  (16 hex)
 - 立项提交 `75befe10d`（master，仅文档）；四车道均从该基线切出、写集互斥、`--no-ff` 合入 `integration/asyncpsi` 无冲突（合并头 `59c569d28`）。
 - 合流态一次跑四测试类：**87 例 0 失败 0 错误**（28+24+20+15）。
 - **T2 测试改写**：子智能体原用例用 `actionPerformed` 驱动完整 action，`getActionUpdateThread=BGT` 在 headless 沙盒与 `waitWithEventsDispatching` 互等、稳定卡死（本机 9min timeout ×2）；改为动态代理造 `isValid` 可控锚点直接测门 + 通知，不驱动那条链，同步 32s 通过。产品代码未因此退化——门逻辑原样保留，仅 `notifySourceChanged` private→internal 供同包测试。
-- 推送：`integration/asyncpsi` 已推 Gitee(origin) + GitHub 双端，HEAD 一致 `59c569d28`；**master 未合、未推**。
+- 推送：`integration/asyncpsi` 已推 Gitee(origin) + GitHub 双端，HEAD 一致 `59c569d28`。
 - gate CI（手动 `build-plugin.yml` mode=gate branch=integration/asyncpsi）：run `49524121329` **全绿**——18 job 中 16 success（5 测试分片 + testFast + agenttest + build + verify 243/253/263 + verifyplugin + marketplace 243/253/263 + gate），2 skipped（registry/publish 发行腿，gate 模式按设计跳过），0 failure。完成 2026-12-15 19:12 Asia/Shanghai。
-- 2026-12-15 19:2x 用户拍板合 master 随下版发；合流后重推 master 触发 push-test CI，沙盒真机验收三条正常路径后再定发版。
+- 2026-12-15 19:2x 用户拍板合 master：`--no-ff` 合入 master `b365b82b3`（11 文件 +523/-11），推双端三处对齐 `b365b82b3`；push-test run `49530039114` **8/8 全绿**。
+- 沙盒真机验收（2026-12-15 19:29–20:05）：四条改动的三条可真机主路径全 PASS（Wrapper→SQL / gutter→SQL / SQL→Java 实体弹窗），无缺陷、未派修复子智能体；T3 多候选弹框分支与 T1 格式按证据级别单测收口。详见 [验收文档](../验收文档/20261215-2005-T-AsyncPsiInvalid-FR0061四条PSI加固-真机与CI验收文档.md)。
 
 **未闭环 / 诚实边界**：
 
 - 仍未真实复现 FR-0061（上报无栈帧/步骤、非本机），不声称"修好那条具体上报"；本册修的是能产生该类崩溃的代码结构 + 下次上报的可定位性。
-- 未合 master、未打 tag、未发版；等 gate CI 结论与用户后续指示。
-- `integration/asyncpsi` 上未改 CHANGELOG（待合 master 时统一记账）；索引状态行仍标"仅立项"，合 master 时一并回填。
+- 已合 master、未打 tag、未发版（beta.2 已于 17:09 发出，本批随下一版窗口发；发版清单 FR-0053~0056 关单 + BB-0004~0008 结算仍待用户指示）。
+- 沙盒真机是 IU-2024.3.7.1（243），FR-0061 上报来自 2026.3.1（263）；263 侧由 CI verify/marketplace 两腿覆盖，未做 263 真机重演。
+- 未改 CHANGELOG（待发版窗口统一记账）；开发计划索引状态行随本文档提交一并回填。
