@@ -150,7 +150,8 @@ fingerprint = SHA-256(material, 每行 \n 连接).hex 前 8 字节  (16 hex)
 - 推送：`integration/asyncpsi` 已推 Gitee(origin) + GitHub 双端，HEAD 一致 `59c569d28`。
 - gate CI（手动 `build-plugin.yml` mode=gate branch=integration/asyncpsi）：run `49524121329` **全绿**——18 job 中 16 success（5 测试分片 + testFast + agenttest + build + verify 243/253/263 + verifyplugin + marketplace 243/253/263 + gate），2 skipped（registry/publish 发行腿，gate 模式按设计跳过），0 failure。完成 2026-12-15 19:12 Asia/Shanghai。
 - 2026-12-15 19:2x 用户拍板合 master：`--no-ff` 合入 master `b365b82b3`（11 文件 +523/-11），推双端三处对齐 `b365b82b3`；push-test run `49530039114` **8/8 全绿**。
-- 沙盒真机验收（2026-12-15 19:29–20:05）：四条改动的三条可真机主路径全 PASS（Wrapper→SQL / gutter→SQL / SQL→Java 实体弹窗），无缺陷、未派修复子智能体；T3 多候选弹框分支与 T1 格式按证据级别单测收口。详见 [验收文档](../验收文档/20261215-2005-T-AsyncPsiInvalid-FR0061四条PSI加固-真机与CI验收文档.md)。
+- 沙盒真机验收（2026-12-15 19:29–20:05）：四条改动的三条可真机主路径全 PASS（Wrapper→SQL / gutter→SQL / SQL→Java 实体弹窗），无缺陷、未派修复子智能体；T1 格式按证据级别单测收口。详见 [验收文档](../验收文档/20261215-2005-T-AsyncPsiInvalid-FR0061四条PSI加固-真机与CI验收文档.md)。
+- 补测（21:15，用户「缺用例就在 demo 中补」）：T3 多候选弹框分支补 demo 语料 `8628aeb0` 后真机闭环——tooltip「共 2 条语句」、弹框列 2 条、两条预览 SQL 逐字正确、日志零异常；该分支由单测收口升级为真机 PASS（详见验收文档链 2b）。
 
 **未闭环 / 诚实边界**：
 

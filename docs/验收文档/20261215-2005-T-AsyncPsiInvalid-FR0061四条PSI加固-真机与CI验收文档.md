@@ -11,14 +11,14 @@
 |---|---|---|
 | T2 `previewAsync.onResult` PSI 门（正常路径） | **PASS** — Wrapper→SQL 预览完整正确，门未误伤 | 真机 GUI 实测 |
 | T3 gutter iBatis callsite（单候选直预览） | **PASS** — gutter 图标正常、点击出 SQL 正确 | 真机 GUI 实测 |
-| T3 多候选 `SqlSelectionDialog` 弹框分支 | **单测收口** — demo 无现成多候选语料，真机未触发该分支；子智能体注入 dialog 缝的 3 例覆盖 | 定向测试（非真机） |
+| T3 多候选 `SqlSelectionDialog` 弹框分支 | **PASS** — 补 demo 语料后真机触发：tooltip「共 2 条语句，点击选择」、弹框列 2 条、两条选中预览 SQL 逐字正确、日志零异常（详见 §三 链 2b） | 真机 GUI 实测（21:15 补测） |
 | T4 实体选择弹窗链（弹窗→候选→点选→生成） | **PASS** — 两候选正常列出、名字解析正确、点选后生成 Java 代码正确 | 真机 GUI 实测 |
 | T1 上报描述帧摘要 | **单测收口** — 纯字符串组装、不影响 IDE 运行时行为；指纹 `d51581884610feb6` 未被改变由单测钉住 | 定向测试（非真机） |
 | 合流态定向回归 | **87 例 0 失败 0 错误**（28+24+20+15） | 本机 JVM 测试 |
 | CI（集成分支 gate） | **全绿** run `49524121329`，16 success / 2 skipped | GitHub Actions |
 | CI（master push-test） | **全绿** run `49530039114`，8/8 success | GitHub Actions |
 
-**总判定**：四条改动对正常路径**无可见回归**；三条可在真机走的主路径全部 PASS。T3 多候选弹框分支与 T1 格式改动按证据级别如实标注为单测收口，不冒充真机。**未发现需要派子智能体修复的缺陷**。
+**总判定**：四条改动对正常路径**无可见回归**；所有可真机走的路径（含 21:15 补测的多候选弹框分支）全部 PASS。仅 T1 上报格式改动按证据级别标为单测收口（纯字符串组装、不影响运行时）。**未发现需要派子智能体修复的缺陷**。
 
 ## 二、环境前置读数（机器可判，先于 GUI）
 
@@ -59,8 +59,22 @@
   ```
   与 README 定义处同源产物一致。
 - **门未误伤证据**：gutter 图标渲染、点击、预览全链正常；`idea.log` grep `PsiInvalid|PluginException|anchor invalid|call-site` 零命中。
-- **未触发分支**：本次为单候选直预览；T3 新增的"模态框期间多候选选择 + `===` 身份回映射二次复核"分支未在真机触发——demo 无"同一调用解析出多条语句"的现成语料，该分支由子智能体在测试中注入 dialog 缝覆盖（3 例：全失效不弹框 / 部分失效只弹有效锚点且行对齐 / 模态期失效回调不预览）。
 - **踩坑**：肉眼像素第一次点在行号区（行高亮但不出预览），放大 gutter 区域 5× 定位到紫色图标中心 x≈107 后点中——符合 skill "JBPopup/自绘图标不可靠、以放大取证为准"的既有结论。
+
+### 链 2b · T3 多候选弹框分支（2026-12-15 21:15 补测，补 demo 语料后真机闭环）
+
+首轮验收时该分支因 demo 无语料未真机触发（原标"单测收口"）；按用户指示补语料后真机跑通。
+
+- **补的语料**（demo `8628aeb0`，已推双端）：`R2954Entity#qryOpGuideModels` 方法体内两条不同 id 的 `queryForObject`（`qOpGuideModelByName` + `qOpGuideModelByStatus`）；`R2954AoImp#sOpGuideQryMulti` 调用它作多候选锚点；`OpGuideModel.xml` 加第二条 `<select id="qOpGuideModelByStatus">`。javac `-encoding UTF-8` 编译通过、XML 合法。
+- **环境前置**：新沙盒 MPSV-ASYNCPSI 首次因 `.idea` 无 modules.xml 导致 Go to File 恒空（skill L165 陷阱）——正常停 IDE、移走 `.idea` 重起 Trust 后重导成功；配 Project SDK=JDK17；设置勾上"在调用处也显示预览图标（上一层）"。在役包 javap（ms-21.0.11）确认含 `showSelection`/`filterValidAnchors`/`resolveSelectedStatement`（T3）、`previewAnchorsValid`（T2）、`allFrameSignatures`（T1）。
+- **读数**：
+  - 插件日志 `[gutter-perf] call-site pass: file=R2954AoImp.java candidates=2 markers=2`（扫描到 2 候选、出 2 枚图标）。
+  - 多候选锚点行（第 48 行 `r2954Entity.qryOpGuideModels(uInQModel)`）hover tooltip：`SQL Visualizer: 该调用处共 2 条语句，点击选择`（`gutter.callSitePreview.tooltip.multi`，条数=2）。
+  - 点击弹"选择要预览的 SQL"对话框，列 2 条：`cQOpGuideModelByName@basemng.qOpGuideModelByName`、`cQOpGuideModelByName@basemng.qOpGuideModelByStatus`，详情行分别是各自 `<select>` 首行片段。
+  - 选第一条确定 → SQL：`SELECT MODEL_NAME, MODEL_DESC, MODEL_CODE FROM bs_OpGuideModel_bict WHERE MODEL_NAME = ?`，参数 `#MODEL_NAME`。
+  - 选第二条确定 → SQL：`SELECT MODEL_NAME, MODEL_DESC, MODEL_CODE FROM bs_OpGuideModel_bict WHERE MODEL_STATUS = ?`，参数 `#MODEL_STATUS`。
+  - `idea.log` grep `PsiInvalidElementAccessException|anchor invalidated|PluginException` 计数 **0**。
+- **结论**：T3 弹框前 `filterValidAnchors` 复核、选中回调 `resolveSelectedStatement` 二次复核在正常路径（两条锚点都有效）均未误伤，两条预览逐字正确。多候选分支由原"单测收口"升级为**真机 PASS**。子智能体的 3 例失效注入单测仍保留（覆盖失效路径，真机无法稳定造死 PSI）。
 
 ### 链 3 · T4：SQL→Java 实体选择弹窗
 
@@ -101,12 +115,13 @@
 ## 五、未验项与边界（如实登记，不折进"全绿"）
 
 1. **FR-0061 原崩溃未复现**：上报无栈帧、无附件、无操作步骤、非本机、全站孤例。本次验的是"能产生该类崩溃的代码结构 + 正常路径不误伤"，不声称修好了那条具体上报；关单需等带栈帧的新上报或用户复现步骤。
-2. **T3 多候选弹框分支未真机触发**：见链 2 "未触发分支"，以单测注入 dialog 缝收口。
+2. ~~T3 多候选弹框分支未真机触发~~ → **已补测闭环**（21:15）：补 demo 语料 `8628aeb0` 后真机触发，tooltip/弹框/两条预览逐字全对，见链 2b；失效路径（死 PSI）仍由 3 例注入单测覆盖，真机无法稳定造死 PSI 属客观限制。
 3. **T1 未真机**：纯上报字符串组装，改的是错误发生后才走的上报描述链，IDE 运行时行为不受影响；指纹不变由单测钉住。
 4. **沙盒为 IU-2024.3.7.1（243）**：本次 FR-0061 上报来自 2026.3.1（263）。263 的 API 兼容性由 CI 的 `verify(263)` + `marketplace(263)` 两腿全绿覆盖，但**243 沙盒真机 ≠ 263 真机**——263 上的实际 UI 行为未在本轮重演。
 5. 验收过程中 demo 仓 `AnnoEwAcceptService.java` 被误插入一个空行，已 `git checkout` 还原，demo 工作树最终干净。
 
 ## 六、环境收尾
 
-- 沙盒 IDE 已关闭、gradle daemon 已停；临时 scratch 文件、demo `.idea` 备份、过程截图已清理；demo 与插件仓工作树均干净。
+- 沙盒 IDE 已关闭、gradle daemon 已停；临时 scratch 文件、demo `.idea` 备份、过程截图已清理。
+- 补测语料已提交推送：demo `8628aeb0`（Gitee+GitHub 双端对齐）；验收文档回填提交 `4759edad8` 之后的新一笔。
 - 验收证据所在沙盒容器 `build/MPSV-ASYNCPSI` 保留（gitignore，含 `idea.log` 供复核）。
