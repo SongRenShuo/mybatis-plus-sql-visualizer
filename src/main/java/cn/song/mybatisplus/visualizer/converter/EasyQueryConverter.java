@@ -48,6 +48,7 @@ import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiStatement;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.PsiVariable;
+import com.intellij.psi.util.PsiTreeUtil;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -236,6 +237,21 @@ public final class EasyQueryConverter {
     /** 查询链遍历深度守卫（异常 PSI 防御）。 */
     private static final int MAX_CHAIN_DEPTH = 32;
 
+    /**
+     * 链终结方法名（`toList` / `toSQL` / `execute` 等）——**不是**解析失败，落 `else` 时不得留痕。
+     *
+     * <p>只列已知终结点；未知名字（用户链上真有一条没建模的方法）照旧走 else 留痕，这是本类注释
+     * 「优雅降级」口径的收紧：能降级、但要被看见。</p>
+     */
+    private static final Set<String> TERMINAL_METHODS = Set.of(
+            "toList", "toListOrNull", "toUnorderedList", "toUnorderedListOrNull",
+            "firstOrNull", "firstNotNullOrNull", "firstNotNull", "singleOrNull", "singleNotNull",
+            "count", "any", "none", "all", "toPageResult", "toPageResultWith", "toPageGrouped",
+            "toSQL", "toSQLList", "execute", "executeRows", "toMap", "toListPage");
+
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private static final String FAMILY_LABEL = "EasyQuery";
+
     static {
         COMPARE_OPS.put("eq", "=");
         COMPARE_OPS.put("ne", "!=");
@@ -356,44 +372,111 @@ public final class EasyQueryConverter {
 
         ParseCtx ctx = new ParseCtx(table, entityClass, resolveVariables);
         List<PsiMethodCallExpression> segments = collectSegments(entry);
+        String terminal = null;
         for (int index = 1; index < segments.size(); index++) {
             PsiMethodCallExpression segment = segments.get(index);
             String name = segment.getMethodExpression().getReferenceName();
+            // 终结点之后不再是这条链的段：`...toList().size()` / `...firstOrNull().orElse(x)` 里的
+            // `size`/`orElse` 是 Java 侧对结果的再加工，不是 Easy-Query 方法——继续按段解析会误报
+            // 「未知方法」，`terminal` 也会取错（`count()` 的 COUNT(*) 分支因此收不到）。
+            if (name != null && TERMINAL_METHODS.contains(name)) {
+                terminal = name;
+                break;
+            }
             if (name == null) {
                 continue;
             }
-            switch (name) {
-                case "where" -> ctx.addConditions(parseWhereSegment(segment, ctx));
-                case "orderBy" -> ctx.addOrderBy(parseOrderBySegment(segment, ctx));
-                case "limit" -> ctx.limit = parseLimit(segment);
-                case "select" -> {
-                    // MVP：投影暂不建模（SELECT 全列降级，见类 KDoc）
+            if ("where".equals(name)) {
+                int tracedBefore = ctx.unknownMethodsSnapshot().size();
+                List<Condition> produced = parseWhereSegment(segment, ctx);
+                // D295：`where` 段存在、一条条件都没产出、且解析过程**零留痕**——说明整段连注册链
+                // 都没认出来（`where(o -> 谓词变量)`），必须补一条段级留痕，否则零条件闸门看不到
+                // 「用户写了 WHERE」。已留痕时不重复记（逐条条件留痕比段名更精确）。
+                if (produced.isEmpty() && ctx.unknownMethodsSnapshot().size() == tracedBefore
+                        && ctx.isUnrecognizedWhereBody(segment)) {
+                    ctx.recordUnknown(name);
                 }
-                case "setColumns" -> ctx.addSets(parseSetColumns(segment, ctx));
-                default -> {
-                    if (JOIN_METHODS.containsKey(name)) {
-                        ctx.addJoin(parseJoin(segment, ctx));
-                    }
+                ctx.addConditions(produced);
+            } else if ("orderBy".equals(name)) {
+                ctx.addOrderBy(parseOrderBySegment(segment, ctx));
+            } else if ("limit".equals(name)) {
+                ctx.limit = parseLimit(segment);
+            } else if ("distinct".equals(name)) {
+                ctx.distinct = true;
+            } else if ("setColumns".equals(name)) {
+                ctx.setColumnsSeen = true;
+                int before = ctx.sets.size();
+                ctx.addSets(parseSetColumns(segment, ctx));
+                // E10：整段一条列都没产出（`setColumns(this::applySet)` / 空 lambda）→
+                // 除 unparsedSets 的逐条留痕外，再把段名并进 unknownMethods，两条渲染路径都看得见。
+                if (ctx.sets.size() == before) {
+                    ctx.note(segment);
                 }
+            } else if (JOIN_METHODS.containsKey(name)) {
+                // E7：副表/on lambda 解析失败时整张联表消失（含 ON 过滤 → 笛卡尔积），必须留痕
+                JoinClause join = parseJoin(segment, ctx);
+                if (join != null) {
+                    ctx.joins.add(join);
+                } else {
+                    ctx.note(segment);
+                }
+            } else if ("whereObject".equals(name) || "select".equals(name) || "groupBy".equals(name)
+                    || "having".equals(name) || "union".equals(name) || "toPage".equals(name)) {
+                // E1：这些段各有自己的语义后果，显式列出而不是一律走 else——
+                // 它们的留痕文案要能对上用户写的那个方法（「select 投影没建模」与「不认识的方法」不是同一件事）。
+                //   whereObject(dto)：实体条件对象 → 整条 WHERE 消失，全表查询零提示；
+                //   select(投影)：聚合/部分列投影被渲染成全列；
+                //   groupBy/having/union/toPage：聚合行形状 / 结果集合并 / 分页语义整段缺失。
+                ctx.note(segment);
+            } else {
+                ctx.note(segment);
             }
         }
-        String terminal = null;
-        if (!segments.isEmpty()) {
+        if (terminal == null && !segments.isEmpty()) {
             terminal = segments.get(segments.size() - 1).getMethodExpression().getReferenceName();
         }
 
+        EqPreview preview;
         switch (methodName) {
             case "queryable":
-                return selectPreview(entry, table, ctx, terminal);
+                preview = selectPreview(entry, table, ctx, terminal);
+                break;
             case "insertable":
-                return insertPreview(entry, table, ctx);
+                preview = insertPreview(entry, table, ctx);
+                break;
             case "updatable":
-                return updatePreview(entry, table, ctx);
+                preview = updatePreview(entry, table, ctx);
+                break;
             case "deletable":
-                return deletePreview(entry, table, ctx);
+                preview = deletePreview(entry, table, ctx);
+                break;
             default:
                 return null;
         }
+        return withChainPlumbing(preview);
+    }
+
+    /**
+     * D295：留痕水管 + 零条件守卫（三条非 Wrapper 链共用判据，见 {@code UnknownMethodsWarning}）。
+     *
+     * <p>修之前这条路只把家族自有 warning 原样搬给 {@code convertOtherOrm}，**从不调 {@code buildWarning}**——
+     * 未识别方法名进不了面板，且「零条件 + 有未识别条件段」会静默产出全表 SQL。</p>
+     *
+     * <p>拒绝形态与 Wrapper 路径对齐：**SQL 置空 + 说明为什么不给**。这里刻意不给家族自有的
+     * 「无 WHERE 条件，将更新/删除全表数据！」——那条文案断言的是「用户没写条件」，而本形态下
+     * 用户**写了**条件、只是我们解析不了，两条文案互相打脸。</p>
+     */
+    private static EqPreview withChainPlumbing(EqPreview preview) {
+        SqlStatement statement = preview.getStatement();
+        if (UnknownMethodsWarning.shouldRefuseConditionless(statement)) {
+            return new EqPreview(preview.getMethodName(), statement, "",
+                    List.of(), List.of(), preview.getTableName(), preview.getColumns(),
+                    UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
+                            UnknownMethodsWarning.unknownMethodsOf(statement)));
+        }
+        return new EqPreview(preview.getMethodName(), statement, preview.getSql(),
+                preview.getParamSources(), preview.getParamHints(), preview.getTableName(),
+                preview.getColumns(), UnknownMethodsWarning.mergedChainWarning(statement, preview.getWarning()));
     }
 
     // ------------------------------------------------------------------
@@ -410,11 +493,12 @@ public final class EasyQueryConverter {
         if ("count".equals(terminal)) {
             statement = new SelectStatement(table,
                     List.of(new ColumnRef(null, "*", null, "COUNT")),
-                    mainAlias, ctx.joins, false, conditions, List.of(), null, ctx.orderBy, ctx.limit,
-                    null, null, null, List.of(), null, null);
+                    mainAlias, ctx.joins, ctx.distinct, conditions, List.of(), null, ctx.orderBy, ctx.limit,
+                    null, null, null, List.of(), null, null, ctx.unknownMethodsSnapshot());
         } else {
-            statement = new SelectStatement(table, List.of(), mainAlias, ctx.joins, false, conditions,
-                    List.of(), null, ctx.orderBy, ctx.limit, null, null, null, List.of(), null, null);
+            statement = new SelectStatement(table, List.of(), mainAlias, ctx.joins, ctx.distinct, conditions,
+                    List.of(), null, ctx.orderBy, ctx.limit, null, null, null, List.of(), null, null,
+                    ctx.unknownMethodsSnapshot());
         }
         List<String> notes = new ArrayList<>();
         if ("toSQL".equals(terminal)) {
@@ -454,6 +538,11 @@ public final class EasyQueryConverter {
             notes.add("主键 " + String.join(", ", ctx.generatedKeyColumns())
                     + "：@Column(generatedKey = true) 应用端/数据库生成，不进 INSERT 列清单");
         }
+        // insertable 链没有 SqlStatement（statement = null），留痕进不了 buildWarning 池——拼进 sql 注释，
+        // 至少不静默（如 insertable(entity).someUnknownSegment() 的名字仍然看得见）。
+        if (!ctx.unknownMethodsSnapshot().isEmpty()) {
+            notes.add("未识别的链方法（未参与 INSERT）：" + String.join("、", ctx.unknownMethodsSnapshot()));
+        }
         List<String> sqlParts = new ArrayList<>();
         sqlParts.add(model.renderSql(active));
         for (String note : notes) {
@@ -473,7 +562,10 @@ public final class EasyQueryConverter {
 
     private static EqPreview updatePreview(PsiMethodCallExpression entry, TableInfo table, ParseCtx ctx) {
         List<Condition> conditions = ctx.conditions;
-        if (ctx.sets.isEmpty()) {
+        // E10：判据必须是「setColumns 是否出现过」，不能是「sets 是否为空」——
+        // setColumns(this::applySet) / 值求不出的 set 都会让 sets 为空，用 sets.isEmpty() 判会降级成
+        // 「实体全列 SET」：用户改 1 列、预览显示改全列，零提示（写族里最危险的形态）。
+        if (!ctx.setColumnsSeen && ctx.sets.isEmpty()) {
             // updatable(entity) 无 setColumns：实体全列更新 + 主键 WHERE（对齐 merge 语义的静态近似）
             // D255：每列占位符带唯一参数键（`entity.col`），否则参数面板只有一个 `#?` 行、一个值填满全列。
             String prefix = ParamSourceNaming.sanitize(firstArgumentText(entry));
@@ -495,7 +587,8 @@ public final class EasyQueryConverter {
                     ? List.of(new Condition.Simple(new ColumnRef(idColumn.getColumnName()), "=",
                             new SqlValue.Placeholder(ParamSourceNaming.source(prefix, idColumn.getColumnName())), null))
                     : conditions;
-            SqlStatement statement = new UpdateStatement(table, sets, where);
+            SqlStatement statement = new UpdateStatement(table, sets, where, null, null, List.of(),
+                    ctx.unparsedSetsSnapshot(), List.of(), ctx.unknownMethodsSnapshot(), null);
             GeneratedSql generated = SqlGenerator.generateWithParams(statement);
             // 普查批：无主键且无 where 段 → WHERE 整体缺位（全表更新），notes 按实际 WHERE 语义给
             String whereNote = idColumn != null ? "主键 WHERE"
@@ -506,16 +599,32 @@ public final class EasyQueryConverter {
                     table, ctx,
                     idColumn == null && conditions.isEmpty() ? "⚠ 无 WHERE 条件，将更新全表数据！" : null);
         }
-        SqlStatement statement = new UpdateStatement(table, ctx.sets, conditions);
+        // E10：setColumns 出现过就按**解析出的列**渲染，绝不回填全列；全解析失败时 sets 为空，
+        // 由 unparsedSets 在红字里点名「哪几条 SET 没了」（buildWarning 已渲染该字段）；
+        // 整段一个都没成时，段分派处还会把这个 `setColumns(...)` 名字并进 unknownMethods。
+        SqlStatement statement = new UpdateStatement(table, ctx.sets, conditions, null, null, List.of(),
+                ctx.unparsedSetsSnapshot(), List.of(), ctx.unknownMethodsSnapshot(), null);
         GeneratedSql generated = SqlGenerator.generateWithParams(statement);
         // 普查批：update 无 where → 全表更新警示（对齐同文件 deletePreview 既有形态）
-        return previewOf(entry, statement, generated, List.of(), table, ctx,
-                conditions.isEmpty() ? "⚠ 无 WHERE 条件，将更新全表数据！" : null);
+        // E10：setColumns 出现过却一条都没解析出来 → SET 子句为空（`UPDATE t` 语法不完整）。
+        // buildWarning 的 unparsedSets 红字已点名「哪几条没了」，这里再给一条**结论性**警示：
+        // 否则用户看到的是一条缺 SET 的语句，却不知道该信哪一半。
+        List<String> warnings = new ArrayList<>();
+        if (conditions.isEmpty()) {
+            warnings.add("⚠ 无 WHERE 条件，将更新全表数据！");
+        }
+        if (ctx.sets.isEmpty()) {
+            warnings.add("⚠ setColumns 解析失败：SET 子句为空，该 UPDATE 语句不完整（见下方 SET 片段留痕）");
+        }
+        String joined = String.join("\n", warnings);
+        return previewOf(entry, statement, generated, List.of(), table, ctx, joined.isBlank() ? null : joined);
     }
 
     private static EqPreview deletePreview(PsiMethodCallExpression entry, TableInfo table, ParseCtx ctx) {
         List<Condition> conditions = ctx.conditions;
-        SqlStatement statement = new DeleteStatement(table, conditions);
+        // E12：deletable(...).limit(n) 的 limit 段此前完全不进语句（同一条链的 queryable 却是带 LIMIT 的）
+        SqlStatement statement = new DeleteStatement(table, conditions, List.of(), null, List.of(),
+                ctx.limit, null, List.of(), ctx.unknownMethodsSnapshot());
         GeneratedSql generated = SqlGenerator.generateWithParams(statement);
         String warning = conditions.isEmpty() ? "⚠ 无 WHERE 条件，将删除全表数据！" : null;
         return previewOf(entry, statement, generated, List.of(), table, ctx, warning);
@@ -528,14 +637,17 @@ public final class EasyQueryConverter {
     /** where(boolean, lambda) / where(lambda) → 条件列表（布尔前缀 → 条件/组级 toggle）。 */
     private static List<Condition> parseWhereSegment(PsiMethodCallExpression segment, ParseCtx ctx) {
         PsiExpression[] args = segment.getArgumentList().getExpressions();
+        // 实参不是 lambda（如 `where(predicateWrapper)`）→ 整段 WHERE 消失，必须留痕
         if (args.length == 0) {
             return List.of();
         }
         if (!(args[args.length - 1] instanceof PsiLambdaExpression lambda)) {
+            ctx.note(segment);
             return List.of();
         }
         List<Condition> conditions = parseWhereLambda(lambda, ctx);
         if (args.length >= 2) {
+            // 布尔前缀取不到（非布尔重载的误判）时条件照留，只是挂不上 toggle——不报红（§1.9）
             Flag flag = ctx.flagOf(args[0]);
             if (flag == null) {
                 return conditions;
@@ -555,26 +667,127 @@ public final class EasyQueryConverter {
     }
 
     /**
+     * 这处 `where` 是否「写了过滤内容、但我们连注册链都没认出来」（D295 段级留痕判据）。
+     *
+     * <p>三档排除，都是为了不误伤**合法的零条件查询**——D295 的零条件闸门一旦误伤，用户的
+     * 全表查询会直接被拒绝产出：</p>
+     * <ul>
+     *   <li>非 lambda 实参（`where(predicateWrapper)`）由 [parseWhereSegment] 自己 note，这里不重复；</li>
+     *   <li>空语句块（`where(o -> {})`）就是没有任何过滤条件，合法；</li>
+     *   <li>布尔前缀静态为 `false`（`where(false, ...)`）时本段本就不生效，条件为空是预期形态。</li>
+     * </ul>
+     *
+     * <p>剩下的形态（`where(o -> 谓词变量)`、lambda 体不是可识别的链）确实丢了用户写的 WHERE。</p>
+     */
+    private static boolean isUnrecognizedWhereBody(ParseCtx ctx, PsiMethodCallExpression segment) {
+        PsiExpression[] args = segment.getArgumentList().getExpressions();
+        if (!(args[args.length - 1] instanceof PsiLambdaExpression lambda)) {
+            return false;
+        }
+        if (lambda.getBody() instanceof PsiCodeBlock codeBlock && codeBlock.getStatements().length == 0) {
+            return false;
+        }
+        if (args.length >= 2) {
+            Flag flag = ctx.flagOf(args[0]);
+            if (flag != null && !flag.enabled()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * where lambda 解析入口：语句块 `{ o.id().eq("1"); o.name().like("x"); }` 逐语句收集；
      * 表达式体 `o -&gt; o.id().eq("1")` 直接收链。
+     *
+     * <p>E2：块内语句此前只认 `PsiExpressionStatement`，声明语句（`Predicate p = o.id().eq(1);`）
+     * 整段消失——用户以为有 WHERE、SQL 里没有。改为遍历语句内的**链尾调用**，任何语句形态都能收到。</p>
      */
     private static List<Condition> parseWhereLambda(PsiLambdaExpression lambda, ParseCtx ctx) {
-        PsiElement body = lambda.getBody();
-        if (body == null) {
-            return List.of();
-        }
         List<Condition> result = new ArrayList<>();
-        if (body instanceof PsiCodeBlock codeBlock) {
-            for (PsiStatement statement : codeBlock.getStatements()) {
-                if (statement instanceof PsiExpressionStatement expressionStatement
-                        && expressionStatement.getExpression() instanceof PsiMethodCallExpression call) {
-                    result.addAll(parseConditionChain(call, ctx));
-                }
-            }
-        } else if (body instanceof PsiMethodCallExpression call) {
-            result.addAll(parseConditionChain(call, ctx));
+        for (PsiMethodCallExpression tail : blockChains(lambda)) {
+            result.addAll(parseConditionChain(tail, ctx));
         }
         return result;
+    }
+
+    /**
+     * 语句内**注册链链尾**调用（D300，E2）：
+     *
+     * <p>`o.id().eq("1");` → `o.id().eq("1")`；`Predicate p = o.id().eq(1);` → 初始化表达式里的链尾；
+     * 判据 = 「其父不是另一个调用的 qualifier」（链尾），父链不会被重复解析。</p>
+     *
+     * <p>嵌套 lambda 体内的调用**排除**：它们由 `or(...)`/`and(...)` 分支经 [parseWhereLambda] 递归收，
+     * 这里再收一次就是同一条条件进两次 WHERE。</p>
+     */
+    private static List<PsiMethodCallExpression> registrationTails(PsiElement statement, Set<String> paramNames) {
+        List<PsiMethodCallExpression> tails = new ArrayList<>();
+        for (PsiElement element : PsiTreeUtil.collectElementsOfType(statement, PsiMethodCallExpression.class)) {
+            if (!(element instanceof PsiMethodCallExpression call)) {
+                continue;
+            }
+            boolean parentIsQualifier = call.getParent() instanceof PsiReferenceExpression parentRef
+                    && parentRef.getParent() instanceof PsiMethodCallExpression;
+            if (!parentIsQualifier && !isInsideNestedLambda(call, statement)
+                    && paramNames.contains(rootQualifierName(call))) {
+                // 只认 proxy 起头的链：`log.info(...)` / `String.valueOf(...)` 这类块内普通调用
+                // 不是注册语句，收进来会把无关代码报成「未识别链方法」
+                tails.add(call);
+            }
+        }
+        return tails;
+    }
+
+    /**
+     * 调用链最左端的 qualifier 名（`o.id().eq(1)` → `o`）：沿 qualifier 一路下到最里层调用，
+     * 再取它的 qualifier 文本。根不是简单引用（`getProxy().id().eq(1)`）时返回 null——判不出就不收。
+     */
+    private static String rootQualifierName(PsiMethodCallExpression call) {
+        PsiMethodCallExpression cursor = call;
+        while (true) {
+            PsiExpression qualifier = cursor.getMethodExpression().getQualifierExpression();
+            if (qualifier == null) {
+                return null;
+            }
+            if (!(qualifier instanceof PsiMethodCallExpression qualifierCall)) {
+                return qualifier instanceof PsiReferenceExpression ref ? ref.getReferenceName() : null;
+            }
+            cursor = qualifierCall;
+        }
+    }
+
+    /** [call] 与 [scope] 之间是否隔着一层 lambda（嵌套闭包体内的调用不归本层语句解析）。 */
+    private static boolean isInsideNestedLambda(PsiElement call, PsiElement scope) {
+        PsiElement cursor = call.getParent();
+        while (cursor != null && cursor != scope) {
+            if (cursor instanceof PsiLambdaExpression) {
+                return true;
+            }
+            cursor = cursor.getParent();
+        }
+        return false;
+    }
+
+    /** 代码块 lambda → 块内各语句的注册链链尾列表（四个解析入口共用，L117：形态只写一份）。 */
+    private static List<PsiMethodCallExpression> blockChains(PsiLambdaExpression lambda) {
+        Set<String> paramNames = new LinkedHashSet<>();
+        for (PsiParameter parameter : lambda.getParameterList().getParameters()) {
+            if (parameter.getName() != null) {
+                paramNames.add(parameter.getName());
+            }
+        }
+        PsiElement body = lambda.getBody();
+        List<PsiMethodCallExpression> chains = new ArrayList<>();
+        if (body instanceof PsiCodeBlock codeBlock) {
+            for (PsiStatement statement : codeBlock.getStatements()) {
+                chains.addAll(registrationTails(statement, paramNames));
+            }
+        } else if (body instanceof PsiMethodCallExpression call) {
+            if (paramNames.contains(rootQualifierName(call))) {
+                chains.add(call);
+            }
+        }
+        return chains;
     }
 
     /**
@@ -592,10 +805,18 @@ public final class EasyQueryConverter {
                 continue;
             }
             if (OP_METHODS.contains(name)) {
-                if (pendingColumn != null) {
-                    Condition condition = buildCondition(pendingColumn, name, call, ctx);
-                    if (condition != null) {
-                        conditions.add(condition);
+                String column = pendingColumn;
+                if (column == null) {
+                    // E3：谓词前面没有列访问器（链首就是 eq(...)，或上一个谓词已消耗掉列）——
+                    // 这条条件从 SQL 里消失且零痕迹
+                    ctx.note(call);
+                } else {
+                    // E3/E5/E6：buildCondition 返回 null 的条件不加入 WHERE——必须留痕
+                    Condition built = buildCondition(column, name, call, ctx);
+                    if (built != null) {
+                        conditions.add(built);
+                    } else {
+                        ctx.note(call);
                     }
                 }
                 pendingColumn = null;
@@ -614,13 +835,26 @@ public final class EasyQueryConverter {
                     }
                     children.addAll(nested);
                     conditions.add(new Condition.Group(connector, children, null));
+                } else {
+                    // or/and 闭包整段解析不出：组消失，语义从 (a OR b) 退化成 a
+                    ctx.note(call);
                 }
                 pendingColumn = null;
             } else {
                 if (call.getArgumentList().getExpressions().length == 0) {
+                    // 零实参 = proxy 列访问器（`o.name()`），合法形态
                     pendingColumn = name;
+                } else {
+                    // E4：带实参的未识别谓词——不能再被当列访问器（否则后面的谓词会挂到错误列上），
+                    // 也不能静默忽略
+                    ctx.note(call);
+                    pendingColumn = null;
                 }
             }
+        }
+        // 链尾只剩列访问器（`o.name()` 后面没跟谓词）：这条注册语句不产生条件，无从判断意图，留痕
+        if (pendingColumn != null && conditions.isEmpty()) {
+            ctx.note(tailCall);
         }
         return conditions;
     }
@@ -684,6 +918,8 @@ public final class EasyQueryConverter {
     private static Condition rangeCondition(ColumnRef columnRef, String op, List<WrapperArg> args) {
         SqlValue lo = !args.isEmpty() ? WrapperConverterKt.asValue(args.get(0)) : null;
         if (lo == null) {
+            // E6：任一端点求不出 → 整条 BETWEEN/区间组消失（少一个范围约束，DELETE/UPDATE 会多吃行）。
+            // 留痕在调用方 buildCondition 失败分支统一做；这里判干净。
             return null;
         }
         SqlValue hi = args.size() > 1 ? WrapperConverterKt.asValue(args.get(1)) : null;
@@ -714,14 +950,16 @@ public final class EasyQueryConverter {
     private static List<OrderByItem> parseOrderBySegment(PsiMethodCallExpression segment, ParseCtx ctx) {
         PsiExpression[] args = segment.getArgumentList().getExpressions();
         if (args.length == 0 || !(args[args.length - 1] instanceof PsiLambdaExpression lambda)) {
+            ctx.note(segment);
             return List.of();
         }
-        List<PsiMethodCallExpression> chains = lambdaChains(lambda);
+        List<PsiMethodCallExpression> chains = blockChains(lambda);
         List<OrderByItem> items = new ArrayList<>();
         for (PsiMethodCallExpression chainTail : chains) {
             List<PsiMethodCallExpression> chain = ArgResolver.collectCallChain(chainTail);
             String column = null;
             boolean asc = true;
+            boolean produced = false;
             for (PsiMethodCallExpression call : chain) {
                 String name = call.getMethodExpression().getReferenceName();
                 if ("asc".equals(name)) {
@@ -729,13 +967,26 @@ public final class EasyQueryConverter {
                 } else if ("desc".equals(name)) {
                     asc = false;
                 } else {
+                    // E11：`o.createTime().nullsLast().desc()` 里 `nullsLast()` 也是零实参方法——
+                    // 此前的 `column = name` 会让它**覆盖**列名，产出 `ORDER BY nulls_last`（内容错而非缺失）。
+                    // 现在只取**首个**列访问器，其余零实参方法按「排序修饰符」收集留痕。
                     if (call.getArgumentList().getExpressions().length == 0) {
-                        column = name;
+                        if (column == null) {
+                            column = name;
+                            produced = true;
+                        } else {
+                            ctx.note(call);
+                        }
+                    } else {
+                        ctx.note(call);
                     }
                 }
             }
             if (column != null) {
                 items.add(new OrderByItem(ctx.columnWithAliasRef(column), asc));
+            }
+            if (!produced) {
+                ctx.note(chainTail);
             }
         }
         return items;
@@ -760,6 +1011,8 @@ public final class EasyQueryConverter {
     /** leftJoin(Class, (a,b) -&gt; a.uid().eq(b.id())) → JoinClause（首参=副表、次参=主表）。 */
     private static JoinClause parseJoin(PsiMethodCallExpression segment, ParseCtx ctx) {
         PsiExpression[] args = segment.getArgumentList().getExpressions();
+        // E7：以下每个 return null 都会让整张联表从 SQL 消失（连同 ON 过滤）——调用方负责留痕，
+        // 这里只把「为什么没了」判干净。
         if (args.length < 2) {
             return null;
         }
@@ -773,6 +1026,9 @@ public final class EasyQueryConverter {
             return null;
         }
         TableInfo joinTable = new JpaEntityResolver().resolve(joinEntity);
+        if (joinTable.getEntityClassName().isBlank()) {
+            return null;
+        }
         String joinAlias = "t1";
         if (!(args[1] instanceof PsiLambdaExpression lambda)) {
             return null;
@@ -784,6 +1040,11 @@ public final class EasyQueryConverter {
         String joinParamName = params[0].getName();
         String mainParamName = params[1].getName();
         List<Condition> onConditions = parseOnLambda(lambda, ctx, joinTable, joinAlias, joinParamName, mainParamName);
+        // E8：ON 条件一条都没解析出来 → `LEFT JOIN t1 t1`（无 ON）是笛卡尔积，SQL 语法照常合法，
+        // 肉眼看不出来。留痕点名这条 join；不返回 null（联表本身还在，丢的是 ON）。
+        if (onConditions.isEmpty()) {
+            ctx.note(segment);
+        }
         return new JoinClause(joinType, joinTable.getTableName(), joinAlias, onConditions, null, null, null, joinTable);
     }
 
@@ -796,12 +1057,13 @@ public final class EasyQueryConverter {
     private static List<Condition> parseOnLambda(PsiLambdaExpression lambda, ParseCtx ctx, TableInfo joinTable,
                                                  String joinAlias, String joinParamName,
                                                  @SuppressWarnings("unused") String mainParamName) {
-        List<PsiMethodCallExpression> chains = lambdaChains(lambda);
+        List<PsiMethodCallExpression> chains = blockChains(lambda);
         List<Condition> conditions = new ArrayList<>();
         for (PsiMethodCallExpression chainTail : chains) {
             List<PsiMethodCallExpression> chain = ArgResolver.collectCallChain(chainTail);
             String pendingProperty = null;
             boolean pendingIsJoinColumn = false;
+            boolean failed = false;
             for (PsiMethodCallExpression call : chain) {
                 String name = call.getMethodExpression().getReferenceName();
                 if (name == null) {
@@ -809,6 +1071,7 @@ public final class EasyQueryConverter {
                 }
                 if (COMPARE_OPS.containsKey(name)) {
                     if (pendingProperty == null) {
+                        failed = true;
                         continue;
                     }
                     String columnName;
@@ -861,62 +1124,75 @@ public final class EasyQueryConverter {
                             : null;
                     pendingProperty = name;
                     pendingIsJoinColumn = Objects.equals(qualifierName, joinParamName) || joinParamName == null;
+                } else {
+                    failed = true;
                 }
+            }
+            // E8：单条 ON 解析失败 → 该条 ON 消失；整条 lambda 全部失败时由 parseJoin 汇总留痕
+            if (failed || pendingProperty != null) {
+                ctx.note(chainTail);
             }
         }
         return conditions;
     }
 
-    /** setColumns lambda 块 → SET 子句（`s -&gt; s.name().set("x")`）。 */
+    /**
+     * setColumns lambda 块 → SET 子句（`s -&gt; s.name().set("x")`）。
+     *
+     * <p>E9/E10：任何一条 SET 解析不出（没有列访问器、值求不出、lambda 不是表达式体）都写进
+     * {@code ParseCtx.unparsedSets}——`UpdateStatement.unparsedSets` 已由 `buildWarning` 渲染，
+     * 用户能看到「哪几条 SET 没了」。**不再静默空返**：`parseJoin` 之外这里也是 E10 的触发源
+     * （setColumns 出现过但一条没成 → 不能退回实体全列 SET）。</p>
+     */
     private static List<SetClause> parseSetColumns(PsiMethodCallExpression segment, ParseCtx ctx) {
         PsiExpression[] args = segment.getArgumentList().getExpressions();
         if (args.length == 0 || !(args[0] instanceof PsiLambdaExpression lambda)) {
+            ctx.noteSet(segment);
             return List.of();
         }
-        List<PsiMethodCallExpression> chains = lambdaChains(lambda);
+        if (lambda.getBody() == null) {
+            ctx.noteSet(segment);
+            return List.of();
+        }
+        List<PsiMethodCallExpression> chains = blockChains(lambda);
+        if (chains.isEmpty()) {
+            ctx.noteSet(segment);
+            return List.of();
+        }
         List<SetClause> sets = new ArrayList<>();
         for (PsiMethodCallExpression chainTail : chains) {
             List<PsiMethodCallExpression> chain = ArgResolver.collectCallChain(chainTail);
             String pendingColumn = null;
+            boolean produced = false;
             for (PsiMethodCallExpression call : chain) {
                 String name = call.getMethodExpression().getReferenceName();
                 if (SET_OP.equals(name)) {
-                    if (pendingColumn != null) {
-                        PsiExpression[] callArgs = call.getArgumentList().getExpressions();
-                        if (callArgs.length > 0) {
-                            SqlValue value = ExpressionEvaluator.evaluate(callArgs[0]);
-                            sets.add(new SetClause(new ColumnRef(ctx.columnNameOf(pendingColumn)), value));
-                        }
+                    String column = pendingColumn;
+                    PsiExpression[] callArgs = call.getArgumentList().getExpressions();
+                    PsiExpression valueArg = callArgs.length > 0 ? callArgs[0] : null;
+                    if (column != null && valueArg != null) {
+                        sets.add(new SetClause(new ColumnRef(ctx.columnNameOf(column)),
+                                ExpressionEvaluator.evaluate(valueArg)));
+                        produced = true;
+                    } else {
+                        ctx.noteSet(call);
                     }
                     pendingColumn = null;
                 } else {
                     if (call.getArgumentList().getExpressions().length == 0) {
                         pendingColumn = name;
+                    } else {
+                        ctx.noteSet(call);
+                        pendingColumn = null;
                     }
                 }
             }
+            // 这条链一个 SET 都没产出来（lambda 只调了别的方法 / 链尾只挂列访问器）
+            if (!produced) {
+                ctx.noteSet(chainTail);
+            }
         }
         return sets;
-    }
-
-    /** lambda 体 → 语句/表达式调用链尾列表（语句块取每条表达式语句，表达式体单链）。 */
-    private static List<PsiMethodCallExpression> lambdaChains(PsiLambdaExpression lambda) {
-        PsiElement body = lambda.getBody();
-        List<PsiMethodCallExpression> chains = new ArrayList<>();
-        if (body == null) {
-            return chains;
-        }
-        if (body instanceof PsiCodeBlock codeBlock) {
-            for (PsiStatement statement : codeBlock.getStatements()) {
-                if (statement instanceof PsiExpressionStatement expressionStatement
-                        && expressionStatement.getExpression() instanceof PsiMethodCallExpression call) {
-                    chains.add(call);
-                }
-            }
-        } else if (body instanceof PsiMethodCallExpression call) {
-            chains.add(call);
-        }
-        return chains;
     }
 
     // ------------------------------------------------------------------
@@ -1057,7 +1333,24 @@ public final class EasyQueryConverter {
         List<SetClause> sets = new ArrayList<>();
         LimitClause limit;
         String mainAlias;
+        boolean distinct = false;
         private int toggleSeq = 0;
+
+        /**
+         * D300：解析失败留痕（保序 + 去重）。
+         *
+         * <p>与 wrapper 链同一口径——`(方法名 + 实参摘要)` 摊给用户，经 `SqlStatement.unknownMethods`
+         * 汇入 `ui.SqlPreviewService.buildWarning`。**只收集「看得懂但没还原」的调用**：链不是 EasyQuery、
+         * 实体解析不出这类「不是我的链」不在此列（见 convertInternal 的三处 `return null`——
+         * 那里留痕会让全部 MP/MPJ/JPA 链带假告警）。</p>
+         */
+        final LinkedHashSet<String> unknownMethods = new LinkedHashSet<>();
+
+        /** E10：setColumns **出现过**（哪怕一条都没解析出来）——降级判据不能是 `sets.isEmpty()`。 */
+        boolean setColumnsSeen = false;
+
+        /** E9：SET 侧解析失败的调用摘要（`UpdateStatement.unparsedSets` 的输入，UI 侧同款红字）。 */
+        final LinkedHashSet<String> unparsedSets = new LinkedHashSet<>();
 
         /** EQ8：generatedKeyColumns 惰性求值缓存（对应 Kotlin by lazy）。 */
         private Set<String> generatedKeyColumnsCache;
@@ -1066,6 +1359,33 @@ public final class EasyQueryConverter {
             this.table = table;
             this.entityClass = entityClass;
             this.resolveVariables = resolveVariables;
+        }
+
+        /** 留痕：`方法名(实参摘要)`，摘要复用 wrapper 链那一份实现（L117 同族规则不得复制第二份）。 */
+        void note(PsiMethodCallExpression call) {
+            unknownMethods.add(WrapperConverterKt.callSummaryLabel(
+                    ArgResolver.toWrapperCall(call, table, table.getEntityClassName(), resolveVariables)));
+        }
+
+        /** SET 侧留痕（走 `unparsedSets` 池——`buildWarning` 对它的文案是「SET 片段无法静态解析」）。 */
+        void noteSet(PsiMethodCallExpression call) {
+            unparsedSets.add(WrapperConverterKt.callSummaryLabel(
+                    ArgResolver.toWrapperCall(call, table, table.getEntityClassName(), resolveVariables)));
+        }
+
+        /** D295：按**段名**留痕（`where` 段零产出等没有现成 call 的入口；与 note 同池）。 */
+        void recordUnknown(String name) {
+            unknownMethods.add(name);
+        }
+
+        /** 语句构造点取留痕快照（不可变 List，构造器不持有可变集合）。 */
+        List<String> unknownMethodsSnapshot() {
+            return List.copyOf(unknownMethods);
+        }
+
+        /** SET 留痕快照。 */
+        List<String> unparsedSetsSnapshot() {
+            return List.copyOf(unparsedSets);
         }
 
         /** EQ8：@Column(primaryKey = true, generatedKey = true) 的主键列（INSERT 排除）。 */
