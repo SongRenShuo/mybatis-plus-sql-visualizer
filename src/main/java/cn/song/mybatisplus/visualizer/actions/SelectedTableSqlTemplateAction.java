@@ -48,13 +48,23 @@ public abstract class SelectedTableSqlTemplateAction extends AnAction {
         this.templateKind = templateKind;
     }
 
-    /** 按本次动作捕获的项目/来源方言渲染模板；null 表示该方言不支持对应形态。 */
+    /**
+     * 按本次动作捕获的项目/来源方言渲染模板；null 表示该方言不支持对应形态。
+     *
+     * <p>master 182 增量（T-OracleLimitShape 第二步）：增 {@code limitShapeProject} 形参——
+     * SAMPLE 模板的分页形态按该工程探测（Oracle 5.x/11g → ROWNUM 包装）。k2j 现状：探测链
+     * {@code OracleLimitShapeProbe} 属 laneE 车道文件面（本分支未合入），故此处按「探测未挂接」
+     * 的回落口径直走尾段形态（与 master「探测不到 → FETCH 现行为」的 D-3 fail-closed 语义一致）；
+     * laneE 合入后把 {@code renderLimit} 换成 {@code Dialect.appendOrWrapLimit} 统一入口即可。
+     * 形参现在就位，调用方与测试的 5 参契约先对齐 master，避免合入后再动签名。</p>
+     */
     @Nullable
     public static String renderSelectedTableTemplate(
             @NotNull SelectedTableTemplateKind kind,
             @NotNull String tableName,
             @NotNull Dialect dialect,
-            int sampleLimit) {
+            int sampleLimit,
+            @Nullable Project limitShapeProject) {
         switch (kind) {
             case EXPLAIN:
                 return dialect.renderExplainStatement("SELECT * FROM " + tableName);
@@ -63,6 +73,8 @@ public abstract class SelectedTableSqlTemplateAction extends AnAction {
             case SAMPLE: {
                 // coerceIn(1, 10000)：防 0/负数与误输入全表
                 long clamped = Math.max(1L, Math.min(10_000L, sampleLimit));
+                // T-OracleLimitShape 第二步：master 走统一入口 appendOrWrapLimit（Oracle 5.x/11g
+                // 包成 ROWNUM 子查询）；探测链在 laneE，本分支先走尾段形态（FETCH 现行为）
                 return "SELECT * FROM " + tableName + " "
                         + dialect.renderLimit(new cn.song.mybatisplus.visualizer.model.LimitClause(null, clamped));
             }
@@ -92,7 +104,8 @@ public abstract class SelectedTableSqlTemplateAction extends AnAction {
         } catch (Throwable t) {
             sampleLimit = 10; // runCatching{...}.getOrDefault(10)
         }
-        String sql = renderSelectedTableTemplate(templateKind, tableName, dialect, sampleLimit);
+        // T-OracleLimitShape 第二步：模板里的分页形态按本工程探测（Oracle 5.x/11g → ROWNUM 包装）
+        String sql = renderSelectedTableTemplate(templateKind, tableName, dialect, sampleLimit, project);
         // T-SqlTemplateUx P2：失败反馈与预览面板拉平——除气泡外挂「定位到出错语句」「复制错误信息」
         // 两个可操作项（做法②：不新建面板，直接给 Notification 挂 NotificationAction）。
         // 定位锚点在动作触发时（EDT）从**触发编辑器**捕获（用户选中表名处即语句来源）；
@@ -139,8 +152,9 @@ public abstract class SelectedTableSqlTemplateAction extends AnAction {
                 null,
                 errorMsg -> SelectedTableSqlTemplateActionsKt.notifySqlTemplateError(project, errorMsg, locate),
                 // 富通道优先（execute/DataSourceSelector.deliverError 二选一）：与面板同走 onErrorRich，
-                // 只是此处通知面不再需要 positionChar/lineInSql，故取 message 即可。
-                info -> SelectedTableSqlTemplateActionsKt.notifySqlTemplateError(project, info.message(), locate),
+                // master 182：整条 ExecutionErrorInfo 进通知构造（formatter 拼全文 + 复制同文），
+                // 不再只取 message 丢掉 sqlState/错误码/位置段。
+                info -> SelectedTableSqlTemplateActionsKt.notifySqlTemplateError(project, info, locate),
                 false,
                 request, null, null, false);
     }
