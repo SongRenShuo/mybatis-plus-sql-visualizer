@@ -235,7 +235,8 @@ public class JpaEntityResolver {
                 classMeta.getSequenceGenerators(), classMeta.getTableGenerators(), collectionAssociations,
                 classMeta.getSecondaryTables(), classMeta.getPrimaryKeyJoinColumns(),
                 classMeta.getInheritanceStrategy(), classMeta.getDiscriminatorColumn(),
-                classMeta.getDiscriminatorValue(), compositeIdColumns, classMeta.getIdClassType());
+                classMeta.getDiscriminatorValue(), compositeIdColumns, classMeta.getIdClassType(),
+                List.of());
     }
 
     /**
