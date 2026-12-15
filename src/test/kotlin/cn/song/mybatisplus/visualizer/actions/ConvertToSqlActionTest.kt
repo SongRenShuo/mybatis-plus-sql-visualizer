@@ -384,4 +384,139 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
         assertTrue("XML 档必须先于注解档", xml < anno)
         assertTrue("注解档必须先于 iBatis", anno < ibatis)
     }
+    // ------------------------------------------------------------------
+    // master 182 增量并入（k2j 适配形态）
+    // ------------------------------------------------------------------
+
+    fun testUpdate_Kotlin文件主动入口可达且命中Wrapper时给专用降级说明() {
+        myFixture.configureByText(
+            "Demo.kt",
+            """
+            fun query() {
+                service.ktQuery().eq(User::name, "x").list()
+            }
+            """.trimIndent(),
+        )
+        val offset = myFixture.file.text.indexOf("ktQuery")
+        myFixture.editor.caretModel.moveToOffset(offset)
+        val event = eventFor(myFixture.file, myFixture.editor)
+        ConvertToSqlAction().update(event)
+        assertTrue("Kotlin 主动快捷入口应保持可达", event.presentation.isEnabledAndVisible)
+        assertTrue(ConvertToSqlAction.kotlinWrapperUnavailableAt(myFixture.file, offset))
+
+        val captured = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = { captured.set(it) }
+        try {
+            ConvertToSqlAction().actionPerformed(event)
+            com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching(
+                "Kotlin Wrapper 主动入口应给降级说明",
+                { captured.get() != null },
+                5_000,
+            )
+            val notification = captured.get()!!
+            assertEquals(
+                cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.title"),
+                notification.title)
+            assertEquals(
+                cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.message"),
+                notification.content)
+        } finally {
+            ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = null
+        }
+    }
+
+    fun testUpdate_Kotlin普通行不误判Wrapper降级() {
+        myFixture.configureByText("Demo.kt", "fun query() = println(\"ok\")")
+        val offset = myFixture.file.text.indexOf("println")
+        assertFalse(ConvertToSqlAction.kotlinWrapperUnavailableAt(myFixture.file, offset))
+    }
+
+    /**
+     * T-Ibatis2Support 券 A 收尾：XML 候选判据三路来源（k2j isXmlStatementCandidate 为 private static，
+     * 经同包反射直调——与生产判据同一份，防三份条件漂移）。
+     */
+    fun testXmlStatementCandidate_三路来源与边界() {
+        myFixture.configureByText(
+            "ibatis.xml",
+            """
+            <sqlMap namespace="user">
+              <resultMap id="rm" class="A"/>
+              <sql id="cols">ID, NAME</sql>
+              <select id="leaf">SELECT 1 FROM T</select>
+              <select id="dyn">
+                WHERE
+                <dynamic prepend="AND">
+                  <isNotNull property="id">ID = #id#</isNotNull>
+                </dynamic>
+              </select>
+              <statement id="raw">SELECT * FROM T WHERE ID = ?</statement>
+            </sqlMap>
+            """.trimIndent(),
+        )
+        val tags = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(
+            myFixture.file,
+            com.intellij.psi.xml.XmlTag::class.java,
+        )
+        fun tag(name: String, id: String? = null) = tags.first {
+            it.name == name && (id == null || it.getAttributeValue("id") == id)
+        }
+        val m = ConvertToSqlAction::class.java.getDeclaredMethod("isXmlStatementCandidate",
+            com.intellij.psi.xml.XmlTag::class.java)
+        m.isAccessible = true
+        fun candidate(t: com.intellij.psi.xml.XmlTag) = m.invoke(null, t) as Boolean
+
+        assertTrue("iBatis 叶子 select 应进候选", candidate(tag("select", "leaf")))
+        assertTrue("含 <dynamic> 的 select 也应进候选", candidate(tag("select", "dyn")))
+        assertTrue("iBatis <statement> 应进候选", candidate(tag("statement", "raw")))
+        assertFalse("resultMap 不是语句", candidate(tag("resultMap")))
+        assertFalse("<sql> 片段不是语句", candidate(tag("sql")))
+        assertFalse("<dynamic> 不是语句", candidate(tag("dynamic")))
+    }
+
+    /** MyBatis 路径零回归：`<mapper>` 下语句仍进候选（判据重构不得改变既有来源）。 */
+    fun testXmlStatementCandidate_MyBatis路径不变() {
+        myFixture.configureByText(
+            "UserMapper.xml",
+            """
+            <mapper namespace="demo.UserMapper">
+              <select id="byId">SELECT * FROM t_user WHERE id = #{id}</select>
+              <sql id="cols">id, name</sql>
+            </mapper>
+            """.trimIndent(),
+        )
+        val tags = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(
+            myFixture.file,
+            com.intellij.psi.xml.XmlTag::class.java,
+        )
+        val select = tags.first { it.name == "select" }
+        val m = ConvertToSqlAction::class.java.getDeclaredMethod("isXmlStatementCandidate",
+            com.intellij.psi.xml.XmlTag::class.java)
+        m.isAccessible = true
+        assertTrue("<mapper> 下语句应进候选", m.invoke(null, select) as Boolean)
+    }
+
+    fun testMapperXml兜底锚点解析_同id两方言变体全交出() {
+        myFixture.addFileToProject(
+            "mapper/UserMapper.xml",
+            """<mapper namespace="com.demo.UserMapper">
+                |<select id="selectById">SELECT ID FROM T_USER WHERE ID = #{id}</select>
+                |<select id="selectById" databaseId="mysql">SELECT ID, NAME FROM T_USER WHERE ID = #{id}</select>
+                |</mapper>""".trimMargin(),
+        )
+        val iface = myFixture.addFileToProject(
+            "com/demo/UserMapper.java",
+            """
+            package com.demo;
+            public interface UserMapper {
+                Object selectById(Long id);
+            }
+            """.trimIndent(),
+        )
+        val methodName = PsiTreeUtil.findChildrenOfType(iface, com.intellij.psi.PsiIdentifier::class.java)
+            .first { it.text == "selectById" }
+        val tags = ConvertToSqlAction().mapperXmlTagsFor(methodName)
+        assertEquals("同 id 两方言变体应全部交出（默认版 + mysql 变体）", 2, tags.size)
+        assertEquals("默认版无 databaseId", null, tags[0].getAttributeValue("databaseId"))
+        assertEquals("mysql", tags[1].getAttributeValue("databaseId"))
+    }
 }
