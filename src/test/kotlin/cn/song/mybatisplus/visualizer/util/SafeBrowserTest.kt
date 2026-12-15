@@ -1,5 +1,8 @@
 package cn.song.mybatisplus.visualizer.util
 
+import cn.song.mybatisplus.visualizer.feedback.FeedbackApi
+import cn.song.mybatisplus.visualizer.update.UpdateSource
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,5 +34,70 @@ class SafeBrowserTest {
         assertTrue(SafeBrowser.isTestEnvironment())
         assertTrue(SafeBrowser.isTestEnvironment())
         assertFalse(SafeBrowser.isTestEnvironment() xor SafeBrowser.isTestEnvironment())
+    }
+
+    // ------------------------------------------------------------------
+    // SEC-07（T-SecurityRedTeamV2）：scheme 白名单——只放行 http/https
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `SEC07_http与https放行`() {
+        assertTrue(
+            "官网反馈链接形态须放行",
+            SafeBrowser.isAllowedUrl("${FeedbackApi.SITE_BASE}/about/feedback?source=ide&ideVersion=2024.3.7.1"),
+        )
+        assertTrue("http 亦在白名单内", SafeBrowser.isAllowedUrl("http://localhost:8080/x"))
+        assertTrue("scheme 大小写不敏感", SafeBrowser.isAllowedUrl("HTTPS://example.com/a?b=c"))
+        assertTrue("前后空白不影响判定", SafeBrowser.isAllowedUrl("  https://example.com  "))
+        assertEquals("https", SafeBrowser.schemeOf("https://example.com"))
+        assertEquals("http", SafeBrowser.schemeOf("http://example.com"))
+    }
+
+    @Test
+    fun `SEC07_非http的scheme一律拒绝`() {
+        // 交付宿主机 ShellExecute 会被系统处理器接管：本机文件打开 / SMB 凭据外带 / Windows 诊断工具
+        listOf(
+            "file:///etc/passwd",
+            "file://C:/Windows/System32/calc.exe",
+            "smb://attacker/share/x",
+            "ms-msdt:/id PCWDiagnostic /skip force /param",
+            "javascript:alert(1)",
+            "mailto:someone@example.com",
+            "data:text/html,<script>alert(1)</script>",
+            "jar:file:///tmp/x.jar!/",
+            "vbscript:msgbox(1)",
+        ).forEach { url ->
+            assertFalse("$url 必须被拒（scheme=${SafeBrowser.schemeOf(url)}）", SafeBrowser.isAllowedUrl(url))
+        }
+    }
+
+    @Test
+    fun `SEC07_无scheme与畸形URL拒绝`() {
+        listOf(
+            "",
+            "   ",
+            "example.com",
+            "//example.com/x",
+            "https//example.com",
+            "java script:alert(1)",
+            "ht\ttps://example.com",
+        ).forEach { url ->
+            assertFalse("`$url` 取不到合法 scheme，须拒绝", SafeBrowser.isAllowedUrl(url))
+            assertTrue("拒绝路径须静默（不抛异常、不触达浏览器）", runCatching { SafeBrowser.browse(url) }.isSuccess)
+        }
+    }
+
+    @Test
+    fun `SEC07_既有固定URL调用点全部落在放行面内`() {
+        // 5 处固定 URL 调用点（FeedbackApi / UpdateSource / CommunityDialog）不得被白名单误拒
+        listOf(
+            "${FeedbackApi.SITE_BASE}/about/feedback?source=ide",
+            "${FeedbackApi.SITE_BASE}/about/feedback?postNo=12345",
+            "${FeedbackApi.SITE_BASE}/about/",
+            UpdateSource.GITEE_RELEASES_URL,
+            UpdateSource.MARKETPLACE_URL,
+        ).forEach { url ->
+            assertTrue("既有调用点 $url 不得被白名单误拒", SafeBrowser.isAllowedUrl(url))
+        }
     }
 }
