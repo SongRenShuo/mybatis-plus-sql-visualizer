@@ -61,6 +61,8 @@ public final class TableInfo {
     private final String discriminatorValue;
     private final List<String> compositeIdColumns;
     private final String idClassType;
+    /** T-EntityInheritanceMatrix E5：解析降级说明（空 = 无降级；唯一来源=父类不可解析）。 */
+    private final List<String> degradations;
 
     public TableInfo(String entityClassName, String tableName, List<ColumnInfo> columns,
                      String logicDeleteColumn, String versionColumn, String comment,
@@ -70,7 +72,7 @@ public final class TableInfo {
                      List<CollectionAssociationInfo> collectionAssociations, List<SecondaryTableInfo> secondaryTables,
                      List<JoinColumnRef> primaryKeyJoinColumns, String inheritanceStrategy,
                      String discriminatorColumn, String discriminatorValue, List<String> compositeIdColumns,
-                     String idClassType) {
+                     String idClassType, List<String> degradations) {
         this.entityClassName = entityClassName;
         this.tableName = tableName;
         this.columns = columns;
@@ -93,6 +95,7 @@ public final class TableInfo {
         this.discriminatorValue = discriminatorValue;
         this.compositeIdColumns = compositeIdColumns;
         this.idClassType = idClassType;
+        this.degradations = degradations == null ? List.of() : List.copyOf(degradations);
     }
 
     public TableInfo(String entityClassName, String tableName, List<ColumnInfo> columns,
@@ -100,7 +103,7 @@ public final class TableInfo {
                      List<AssociationInfo> associations) {
         this(entityClassName, tableName, columns, logicDeleteColumn, versionColumn, comment, associations,
                 null, null, null, null, null, List.of(), List.of(), List.of(), List.of(), List.of(),
-                null, null, null, List.of(), null);
+                null, null, null, List.of(), null, List.of());
     }
 
     public TableInfo(String entityClassName, String tableName, List<ColumnInfo> columns,
@@ -208,6 +211,11 @@ public final class TableInfo {
 
     public String getIdClassType() {
         return idClassType;
+    }
+
+    /** 解析降级说明（T-EntityInheritanceMatrix E5：父类不可解析等，空 = 无降级）。 */
+    public List<String> getDegradations() {
+        return degradations;
     }
 
     /** 便捷查找：按实体字段名取列信息，找不到返回 null。 */
