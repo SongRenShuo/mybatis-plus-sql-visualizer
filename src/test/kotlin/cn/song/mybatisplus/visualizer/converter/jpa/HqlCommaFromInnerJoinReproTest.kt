@@ -4,7 +4,6 @@ import cn.song.mybatisplus.visualizer.model.ColumnInfo
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -31,8 +30,8 @@ import org.junit.Test
  * `SelectClauseExpander.parseAliasColumns` 三处扫描器都只认 `FROM|JOIN <ident>`，不解析
  * 逗号分隔的 FROM 列表项（该限制在 `JpaAliasTableResolver` KDoc 里被显式记为「已接受的边界」）。
  *
- * 因此下面三条「期望正确产物」用例在修复前**必须红**，先 `@Ignore` 钉为验收契约；
- * T-JpaCommaFromJoin 修复转绿时去掉 `@Ignore`。最后一条「显式 JOIN 对照」今天即为绿，作回归护栏。
+ * 下面三条「期望正确产物」用例在 T-JpaCommaFromJoin 修复后转绿（修复前以 `@Ignore` 钉为验收契约，
+ * 2026-12-15 集成分支合并后去 `@Ignore`）。最后一条「显式 JOIN 对照」为回归护栏。
  */
 class HqlCommaFromInnerJoinReproTest {
 
@@ -59,7 +58,6 @@ class HqlCommaFromInnerJoinReproTest {
     private fun convert(hql: String): HqlConverter.Result =
         HqlConverter.convertWithEntityResolver(hql, wmsA) { name -> if (name == "WmsB") wmsB else null }
 
-    @Ignore("T-JpaCommaFromJoin 修复前为红：副表实体名未替换表名")
     @Test
     fun `commaFrom_secondaryEntity_mappedToTableName`() {
         val r = convert("SELECT * FROM WmsA a, WmsB b WHERE a.wmsId = :x AND b.wmsId = :x")
@@ -67,14 +65,12 @@ class HqlCommaFromInnerJoinReproTest {
         assertTrue("首表实体名 WmsA 应替换为表名 Wms_A，实际：${r.sql}", r.sql.contains("Wms_A a"))
     }
 
-    @Ignore("T-JpaCommaFromJoin 修复前为红：副表别名属性未按副表列清单映射")
     @Test
     fun `commaFrom_secondaryAliasProperty_mappedBySecondaryColumns`() {
         val r = convert("SELECT * FROM WmsA a, WmsB b WHERE a.wmsId = :x AND b.asnCode = :y")
         assertTrue("副表属性 b.asnCode 应映射为 b.asn_code，实际：${r.sql}", r.sql.contains("b.asn_code"))
     }
 
-    @Ignore("T-JpaCommaFromJoin 修复前为红：SELECT 副表别名未展开为列清单")
     @Test
     fun `commaFrom_selectSecondaryAlias_expandsToColumnList`() {
         val r = convert("SELECT a, b FROM WmsA a, WmsB b WHERE b.asnCode = :y")

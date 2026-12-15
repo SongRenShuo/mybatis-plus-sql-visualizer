@@ -11,6 +11,7 @@
 - 等级：P1（预览 SQL 复制出去在 MySQL 直接报错 / 静默错列，属「产物不可执行」类缺陷）
 - 影响链：`HqlConverter` 与 `JpqlConverter` **共用**同一套别名/实体/属性映射内核，故两条链同缺陷
 - 交付范围：**本次只做复现 + 根因 + 开发计划**（用户明确要求），不落生产修复代码
+- 状态：**已实施**（2026-12-15，集成分支 `integration/T-JpaCommaFromJoin`，未合 master）
 
 ---
 
@@ -133,3 +134,17 @@
 - 本计划登记 `docs/索引/开发计划.md`。
 - 修复完成后：验收写 `docs/验收文档/20261214-T-JpaCommaFromJoin-...-验收文档.md`；踩坑（「逗号 FROM 列表三扫描器同源漏解析」）入 `docs/LESSONS.md`。
 - demo 侧变更（形态 20）随 demo 仓本地提交，不 push（遵守「push/merge/tag 前确认」）。
+
+---
+
+## 六、实施记录（2026-12-15）
+
+- 车道提交（各自 worktree + 分支）：
+  - Lane A 内核：`lane/T-JpaCommaFromJoin-kernel` @ `d8b3a298b` —— 新增 `JpaFromClauseParser`（FROM 子句表引用共享解析器），`JpaAliasTableResolver` / `JpaFromEntityMapper` 接入；`HqlCommaFromKernelTest` 14 例。
+  - Lane B 展开：`lane/T-JpaCommaFromJoin-expand` @ `894af423e` —— `SelectClauseExpander.expand(..., secondaryTables)` + `parseAliasColumns` 逗号项登记，Hql/Jpql 两链传 `scope.byAlias`；`SelectClauseExpanderCommaJoinTest`。
+  - Lane C 护栏：`lane/T-JpaCommaFromJoin-boundary` @ `04152c47c` —— `HqlCommaFromJoinBoundaryTest` 10 例（修复前基线全绿）。
+- 集成：三条 lane `--no-ff` 合入 `integration/T-JpaCommaFromJoin`；`HqlCommaFromInnerJoinReproTest` 三条 `@Ignore` 去掉后转绿；新增 `DemoJpaCommaFromJoinPipelineTest`（demo 语料形态 20 Heavy 端到端，夹具缺失时跳过、`MSW_DEMO_REQUIRED=1` 强制）。
+- 纯逻辑 JPA 测试（26 个测试类）：**551 例 0 失败**（含 repro 4、kernel 14、expand、boundary 10、既有 Hql/Jpql/Criteria/MapParams/PartTree 全量）。
+- demo 仓：`lane/T-JpaCommaFromJoin-demo-case` @ `8fad12fe`（形态 20 `findByCommaInnerJoin`）。
+- 门禁与平台用例（本地实测）：`GuardSelfTestCoverageMetaGuardTest` BUILD SUCCESSFUL（6m03s，含全量 compileTestKotlin）；`DemoJpaCommaFromJoinPipelineTest` 2/2 通过（`MSW_DEMO_REQUIRED=1`，产物 `... from wms_dock_booking booking, wms_asn asn where booking.warehouse_id = ? and asn.warehouse_id = ? and asn.asn_code = ?`，degradations 空）；`HqlAliasColumnMappingTest` + `JpaSubqueryAdvancedHqlTest` 平台用例通过。
+- CI：集成分支已推送双端；推送轮 CI 见回填。
