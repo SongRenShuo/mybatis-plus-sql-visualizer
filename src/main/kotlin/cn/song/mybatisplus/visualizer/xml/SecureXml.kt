@@ -26,7 +26,8 @@ class XmlEntityExpansionException(message: String) : RuntimeException(message)
  * 2. 实体引用展开（`isExpandEntityReferences = true`）——**内部实体**（DOCTYPE 内部子集定义的
  *    `&name;`）正常展开（D1=A 定案：维持放行，见下）；
  * 3. `accessExternalDTD="all"` 仅放行 DOCTYPE 的解析尝试，实际 DTD 读取被 [entityResolver] 拦为空
- *    （不联网；MyBatis 自身解析器同样用 EntityResolver 映射 DTD）；
+ *    （不联网；MyBatis 自身解析器同样用 EntityResolver 映射 DTD）；`accessExternalSchema=""`
+ *    （SEC-08 硬化补全：当前无 schema 校验路径，显式置空防将来放开外部 schema 读取）；
  * 4. `disallow-doctype-decl = false` ——**允许 DOCTYPE 声明**（MyBatis mapper 常见官方 DTD 声明，
  *    此前禁 DOCTYPE 会直接拒绝这类文件）；该放行由守卫钉住，不得改回 true。
  *
@@ -177,6 +178,10 @@ internal object SecureXml {
         isXIncludeAware = false
         isExpandEntityReferences = true
         setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "all")
+        // SEC-08（T-SecurityRedTeamV2）：schema 外部访问显式置空。此前只设了 DTD 一侧，
+        // `ACCESS_EXTERNAL_SCHEMA` 未显式收敛——当前无 schema 校验路径，属硬化补全（防将来
+        // 引入 `setSchema`/`schemaLanguage` 时默认放开外部 schema 读取）。
+        setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
     }
 
     /**
