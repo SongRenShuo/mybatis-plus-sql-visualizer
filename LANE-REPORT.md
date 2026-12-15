@@ -107,3 +107,48 @@
 3. `HqlForwardedCallSiteGutterLineMarkerProvider.enabledProvider` / `IbatisCallSitePreviewLineMarkerProvider.isDumbProvider` 等测试缝形态保留 master 的 internal var → `static volatile` Supplier 惯例，测试移植批次可直调。
 4. laneD 的 `PluginSettings` 落地版本把 `callSiteSqlPreviewEnabled` 放在 State L194（getter L726），与 laneC 引用名一致，无冲突面。
 5. 本车道全程只用明确路径 `git add`，未触碰 ui 根、highlight、META-INF、messages、docs；工作树内他人改动（SqlPreviewServiceEnhancementsKt.java 未暂存改动等）一律未 add、未还原。
+
+---
+
+# 生产缺口清零 · 接力代理（laneC1 续 · 生产 29 件）
+
+> 基点 01aee69b2（= master tip 快照，k2j 纯 Java 树）；Kotlin 增量基线 = merge-base `da4c6637e`（k2j 与 github/master 分叉点）。
+> 提交链：4a4ac05c8（新件批1 八件）→ dca481314（FrameJumpAnchor）→ aff9cc480（EnhancementsKt 残留收口）→ e27a51138（UI-1202-01 五链 perf 接线）→ 03f2a457f（XmlPreviewService A5 任务B/D330）。
+
+## 七、生产 29 件终账（全部已提交）
+
+### 分组
+- **新增整译 14 件**：FrameJumpAnchor(562行)、MultiValuePasteDialog(205)、SqlReadability(190)、PreviewUiState、MybatisTypeAliasResolver、AnnotationTemplateRenderer、gutter 四大件（IbatisCallSitePreview 713 / HqlForwardedCallSite 435 / HqlDefinitionSite 217 / CustomDaoHqlKotlin 173）+ HqlForwardedParamIndex(117)/IbatisCallSiteTargets(204)、SqlCompletionResultSets(70)、MissingFragmentDialog(125)、StandaloneSqlSourceResolver(682)。
+- **修改移植 15 件**：AnnotationSqlPreviewService、IbatisXmlPreviewService、PagesXmlPreviewService、SqlPreviewService（红线件——k2j 独有 +2859 全保，增量按 master 具名实参逐块补）、SqlPreviewServiceEnhancementsKt（oracleLimitShapeWarning/mergeWarning/withPerfAdvice 单点事实源收口）、SqlPreviewPanel*Kt 六宿主（SqlPreviewPanel.kt 增量分摊）、XmlPreviewService（A5 任务B 六参 statementAnchor 重载 + selectStatement 插队 + anchoredVariantDatabaseId + model.variantDatabaseId 通道）、XmlEwResolver、XmlSqlCompletionContextResolver、XmlPreviewModel（variant 通道）。
+
+### 增量核对摘要（抽查签名级）
+- **五链 perf 接线（UI-1202-01）**：Annotation/XML/Pages/IbatisXml 四预览链 + EnhancementsKt 的 `withPerfAdvice` 均在位（grep 5/5 命中）。
+- **A5 任务B**：`preview(6参, XmlStatementAnchor)` + `selectStatement`（锚点精确命中 id+databaseId → 按 id → 首条）+ retry 闭包透传锚点；`anchoredVariantDatabaseId` 带 blank-guard（master `?.takeIf { isNotBlank }` 语义）+ 反射桥（laneB 的 7 组件 XmlStatement 合并前走反射取 databaseId，恒 null = 旧行为）。
+- **XmlSqlCompletionContextResolver**：master +527−18 的 cachedCandidateTables/candidatesBlockingBuildEnabled/computeCandidatesNow/exampleEntityOf/findMainEntity 全在位；⚠ `findResultMapTag`（resultMap 补全上下文）未落——见遗留①。
+- **XmlEwResolver**：resolve 主链 + findWrapperParam/extractFragments/defaultCallFinder 在位；⚠ master D328 增量（`resolveForMethod` 注解链双入口 + `EwResolution` Found/NotFound 分型 + dumb-mode 前置分支）未落——见遗留①。
+
+## 八、EP 需求（生产段补充）
+
+生产 29 件无新 EP：gutter 四大件的 EP/kotlin-optional.xml/registryKey 需求已由前节（第二节）登记；SqlCompletionResultSets 是纯静态工具（无 EP）；MissingFragmentDialog/StandaloneSqlSourceResolver 走既有 standalone 链。
+
+**Bundle key 需求（生产段补充）**：`xml.preview.selectKeyIllegalPosition.warning` / `xml.preview.selectKeySkipped.note` / `xml.preview.selectKeyOrder.explicit|default|before|after`（D330 六键，master L1921-1926 中英双册）——主控统一落 messages；laneC 本树未触碰 messages。selectKeyNotes 生产体在 laneB 的 XmlSelectKey 合并后从桩切真（文案与 keys 在 master L556-570 已定）。
+
+## 九、跨车道依赖（生产段）
+
+| 依赖 | 归属 | 状态 |
+|---|---|---|
+| `xml.XmlStatementAnchor`（record id+databaseId） | laneB | ✅ a1d7caba3 已落（本树反射桥兼容 5/7 组件两种 XmlStatement 形态） |
+| `xml.XmlStatement.databaseId/selectKeys`（7 组件 record） | laneB | ⚠ 已在 laneB 树落（同上提交）；合并前 laneC 反射桥/桩保旧行为 |
+| `xml.XmlSelectKey`（D330 建模） | laneB | ✅ laneB 树已落；laneC selectKeyNotes 桩等合并后接真 |
+| `model.PreviewResult.withWarning(warning, informational)` | 本树已有 | ✅ |
+| `SqlPreviewService.previewWithoutAnnotationTemplate`（XmlEwResolver D328 依赖） | laneC1 ui 根 | ⚠ 与遗留①同批 |
+
+## 十、遗留（生产段）
+
+1. **两件尾部增量未落**（master 分叉后新增、基点 da4c6637e 无此内容，非「改丢」）：
+   - `XmlEwResolver`：D328 双入口改造（resolveForMethod + EwResolution 分型 + dumb 前置），~+180 行；注解链（AnnotationSqlPreviewService）当前未消费。
+   - `XmlSqlCompletionContextResolver`：findResultMapTag（resultMap → 目标 mapper 文件 tag 定位）。
+   处置建议：与 laneB 的 XmlSelectKey/XmlStatement 7 组件合并同批收口（消费方与依赖同落），或在合并后单独小批补齐。
+2. **SqlPreviewPanel.kt 分摊口径**：六宿主 SqlPreviewPanel*Kt.java 已含 master 增量主体（分批历史提交 545769841/1a11a3211/cf9db7439/545769841 系）；本轮逐宿主抽查签名无缺失，未做全行级 diff 复核（行数口径 +8992-1869 分摊后与六宿主总规模一致）。
+3. 编译验证未跑（任务书禁 gradle）；全部以 grep 签名级核对 + 形态对照收口。
+4. D330 selectKeyNotes 在本树为桩（恒空表）——等 laneB 合并，接真时文案走第八节六键。
