@@ -113,6 +113,8 @@ object MarketplaceUpdateProbe {
          * 另一个接口），而**编造文案比留空更糟**——设置页对 null 的既有渲染是 `—`，
          * 通知正文也已有空态分支（[StartupUpdateCheck] 的 `changeNotesHtml` 兜底）。
          * `sinceBuild` 用条目原文（已过兼容性过滤，不会再触发「要求更高 IDE」的警告）。
+         * `source` 置 MARKETPLACE：市场胜出时用户装的就是 downloads.marketplace.jetbrains.com
+         * 的包，通知/设置页的「通道」文案据此分流（此前一律标「Gitee 通道」，文案失真）。
          */
         fun toManifest(): UpdateManifest = UpdateManifest(
             version = version,
@@ -120,6 +122,7 @@ object MarketplaceUpdateProbe {
             changeNotes = null,
             publishDate = null,
             sinceBuild = since,
+            source = ManifestSource.MARKETPLACE,
         )
     }
 

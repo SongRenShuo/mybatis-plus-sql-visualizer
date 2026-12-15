@@ -213,7 +213,7 @@ class MarketplaceUpdateProbeTest {
         // ② 市场更高 + 清单也更高 ⇒ 取 max（市场）
         assertMarketWon(checkWith(giteeNewer, market = market("2026.12.9")), "2026.12.9")
 
-        // ③ 清单更高 ⇒ 维持清单结果（版本与下载地址都不许被市场侧替换）
+        // ③ 清单更高 ⇒ 维持清单结果（版本、下载地址与来源都不许被市场侧替换）
         val giteeWins = checkWith(giteeHighest, market = market("2026.8.15"))
         val giteeAvailable = giteeWins as PluginUpdateRunner.CheckResult.Available
         assertEquals("2026.12.9", giteeAvailable.manifest.version)
@@ -221,6 +221,11 @@ class MarketplaceUpdateProbeTest {
             "清单更高时必须仍用清单包地址",
             "https://gitee.example/mpvs-2026.12.9.zip",
             giteeAvailable.manifest.downloadUrl,
+        )
+        assertEquals(
+            "清单胜出时来源必须仍是 GITEE（通道文案按它分流）",
+            ManifestSource.GITEE,
+            giteeAvailable.manifest.source,
         )
 
         // ④ 相等 ⇒ 维持原结果（同版本不打扰：不因市场也有同版就改换下载源）
@@ -316,7 +321,7 @@ class MarketplaceUpdateProbeTest {
         fetch = { UpdateApi.FetchOutcome.Success(giteeJson) },
     )
 
-    /** 断言「市场胜出」的载荷形态：版本、市场包地址、无编造变更日志、since 透传。 */
+    /** 断言「市场胜出」的载荷形态：版本、市场包地址、无编造变更日志、since 透传、来源 = MARKETPLACE。 */
     private fun assertMarketWon(result: PluginUpdateRunner.CheckResult, expectedVersion: String) {
         val available = result as PluginUpdateRunner.CheckResult.Available
         assertEquals(expectedVersion, available.manifest.version)
@@ -327,5 +332,11 @@ class MarketplaceUpdateProbeTest {
         )
         assertNull("市场接口不返回变更日志——不编造文案", available.manifest.changeNotes)
         assertEquals("since 原文透传（已过兼容性过滤）", "243.0", available.manifest.sinceBuild)
+        // T-更新通知通道文案：市场胜出的载荷必须带 MARKETPLACE 来源，通知/设置页据此标通道
+        assertEquals(
+            "市场胜出时来源必须标记为 MARKETPLACE（否则通道文案失真）",
+            ManifestSource.MARKETPLACE,
+            available.manifest.source,
+        )
     }
 }

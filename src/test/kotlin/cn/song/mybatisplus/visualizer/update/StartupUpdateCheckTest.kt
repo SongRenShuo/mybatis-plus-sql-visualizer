@@ -81,6 +81,55 @@ class StartupUpdateCheckTest {
         assertFalse("正文不应再内嵌 Gitee 链接（动作行已有）", content.contains("href="))
     }
 
+    // ---------------- T-更新通知通道文案：版本行按 manifest.source 分流 ----------------
+
+    @Test
+    fun notificationContentGiteeSourceUsesGiteeChannelLine() {
+        // Gitee 载荷（清单胜出 / 仅清单 / 旧清单缺省）：文案逐字不变（原 key 原样复用）
+        val gitee = UpdateManifest("2026.12.12", "https://gitee.com/x.zip", null, null, null)
+        val content = StartupUpdateCheck.notificationContent(gitee)
+        val expectedLine = MpSqlVisualizerBundle.message("update.notification.versionLine", "2026.12.12")
+        assertTrue("Gitee 载荷应以原版本行开头（逐字不变）", content.startsWith(expectedLine))
+        // 无变更日志时正文 = 版本行 + <br>（既有形态），不得混入 Marketplace 分支文案
+        assertEquals(expectedLine + "<br>", content)
+        // 缺省 source 就是 GITEE（data class 默认值），显式传值行为一致
+        val explicit = StartupUpdateCheck.notificationContent(
+            UpdateManifest("2026.12.12", "https://gitee.com/x.zip", null, null, null, ManifestSource.GITEE),
+        )
+        assertEquals(content, explicit)
+    }
+
+    @Test
+    fun notificationContentMarketplaceSourceUsesMarketplaceChannelLine() {
+        // 市场胜出的载荷（toManifest）：下载的是 Marketplace 包——通道标注必须跟着换，
+        // 不得再显示「（Gitee 通道）」（2026-12-15 真机截图实证的失真）
+        val marketplace = UpdateManifest(
+            "2026.12.12",
+            "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+            null, null, null,
+            ManifestSource.MARKETPLACE,
+        )
+        val content = StartupUpdateCheck.notificationContent(marketplace)
+        val expectedLine = MpSqlVisualizerBundle.message("update.notification.versionLine.marketplace", "2026.12.12")
+        assertTrue("市场载荷应以 Marketplace 通道行开头", content.startsWith(expectedLine))
+        assertFalse(
+            "市场载荷不得再出现 Gitee 通道文案",
+            content.contains(MpSqlVisualizerBundle.message("update.notification.versionLine", "2026.12.12")),
+        )
+        // 带变更日志时通道行分流不影响后续渲染（列表照常接在版本行后）
+        val withNotes = StartupUpdateCheck.notificationContent(
+            UpdateManifest(
+                "2026.12.12",
+                "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                "v2026.12.12：修复",
+                null, null,
+                ManifestSource.MARKETPLACE,
+            ),
+        )
+        assertTrue(withNotes.startsWith(expectedLine))
+        assertTrue(withNotes.contains("<ol><li>修复</li></ol>"))
+    }
+
     @Test
     fun notificationContentEscapesHtml() {
         val manifest = UpdateManifest("1.0", "https://x/p.zip", "v1：<if test=\"x & y\">", null, null)
