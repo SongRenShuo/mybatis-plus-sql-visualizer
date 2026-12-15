@@ -21,6 +21,11 @@ import com.intellij.psi.PsiElement
  * 只做**有元数据依据**的替换：查不到实体类的标识符原样保留（不做命名策略盲猜——
  * 猜错表名比保留实体名更误导），因此无 Project 时调用方应跳过本扫描，行为与既有管道一致。
  *
+ * T-JpaCommaFromJoin 起，实体名候选**不限于** `FROM|JOIN` 关键字位置：逗号式内连接
+ * （`from WmsA a, WmsB b`）的副表实体不在任何关键字之后，故与共享解析器
+ * [JpaFromClauseParser] 的 FROM 区段项（逗号项 + `FROM` 项）取并集去重——
+ * 「一句 HQL 引用了哪些表」的口径仍只有一份实现。
+ *
  * O-57 起调用方还可传入 [knownTableNames]（别名作用域扫描已解析出的「实体名 → 表名」）：
  * 命中即免一次 PSI 检索；无 Project 而 [knownTableNames] 非空时仍可完成替换
  * （解析来源不同，替换结果一致）。
@@ -90,8 +95,13 @@ internal object JpaFromEntityMapper {
         // 普查批：字面量掩码——字面量内的 `from OrderEntity`（FROM/JOIN 假象）不得驱动扫描，
         // 字面量内的实体名原文不得被替换正则命中
         val (masked, literals) = JpaSqlLiteralMasking.mask(sql)
-        val entityNames = ENTITY_REFERENCE.findAll(masked)
-            .map { it.groupValues[1] }
+        // T-JpaCommaFromJoin：逗号式内连接（`from A a, B b`）的副表实体不在 FROM/JOIN 关键字之后，
+        // 单靠 ENTITY_REFERENCE 扫不到 —— 与共享解析器的 FROM 区段项取并集（去重保序），
+        // 副表实体名因此同样换成真实表名（查不到表名时仍原样保留，不做命名策略盲猜）
+        val entityNames = (
+            ENTITY_REFERENCE.findAll(masked).map { it.groupValues[1] } +
+                JpaFromClauseParser.parse(sql).filter { !it.isJoin }.map { it.entityName }
+            )
             .filter { it != table.entityClassName && it != table.tableName }
             .distinct()
             .toList()
