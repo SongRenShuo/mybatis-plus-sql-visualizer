@@ -8,7 +8,7 @@
   子元素；条目按语义序升序（旧 → 新）。取证见 dev-support/repo/README.md。
 -->
 <plugins>
-  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.15-beta.2/mybatis-plus-sql-visualizer-2026.12.15-beta.2.zip" version="2026.12.15-beta.2" size="9235839">
+  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.15-beta.2/mybatis-plus-sql-visualizer-2026.12.15-beta.2.zip" version="2026.12.15-beta.2" size="9235859">
     <idea-version since-build="243" until-build="*" />
     <name>MyBatis SQL Visualizer</name>
     <description><![CDATA[<p><b>MyBatis SQL preview with real parameters.</b> Renders MyBatis-Plus, JPA, JdbcTemplate and iBatis queries into executable SQL with real parameter values, before the server starts.</p>
