@@ -70,7 +70,9 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
         assertTrue(ConvertToSqlAction.kotlinWrapperUnavailableAt(myFixture.file, offset))
 
         val captured = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        val sourceChanged = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
         ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = { captured.set(it) }
+        ConvertToSqlAction.sourceChangedNoticeForTest = { sourceChanged.set(it) }
         try {
             ConvertToSqlAction().actionPerformed(event)
             PlatformTestUtil.waitWithEventsDispatching(
@@ -81,9 +83,81 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
             val notification = captured.get()!!
             assertEquals(MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.title"), notification.title)
             assertEquals(MpSqlVisualizerBundle.message("action.kotlinWrapperUnsupported.message"), notification.content)
+            assertNull("PSI 未失效时不得误报源码变更（正常兜底语义不变）", sourceChanged.get())
         } finally {
             ConvertToSqlAction.kotlinWrapperUnavailableNoticeForTest = null
+            ConvertToSqlAction.sourceChangedNoticeForTest = null
         }
+    }
+
+    /**
+     * T2（FR-0061 / A1）：PSI 锚点在 compute→EDT 回调窗口失效时，[ConvertToSqlAction.previewAnchorsValid]
+     * 必须在入口统一门处判 false，且 [ConvertToSqlAction.notifySourceChanged] 给可见取消通知（非静默 no-op）。
+     *
+     * 这里用动态代理造 `isValid` 可控的锚点，直接测门函数与通知函数——**不驱动完整 actionPerformed**：
+     * 后者在 headless 平台测试里会触发 BGT compute + EDT 回调互等而卡死（本机实测 9min timeout），
+     * 门逻辑本身是同步纯判定，无需跑那条链即可确定性覆盖。
+     */
+    fun testPSI锚点失效_门判false且给可见取消通知() {
+        fun <T : Any> proxyOf(iface: Class<T>, valid: Boolean): T {
+            @Suppress("UNCHECKED_CAST")
+            return java.lang.reflect.Proxy.newProxyInstance(
+                iface.classLoader,
+                arrayOf(iface),
+            ) { _, method, _ ->
+                when (method.name) {
+                    "isValid" -> valid
+                    "hashCode" -> System.identityHashCode(method)
+                    "equals" -> false
+                    "toString" -> "proxy($iface, valid=$valid)"
+                    else -> null
+                }
+            } as T
+        }
+
+        val validElement = proxyOf(com.intellij.psi.PsiElement::class.java, true)
+        val validFile = proxyOf(com.intellij.psi.PsiFile::class.java, true)
+        val validTag = proxyOf(com.intellij.psi.xml.XmlTag::class.java, true)
+
+        // 全有效 → 门放行
+        assertTrue(
+            "四组锚点都有效时门必须放行",
+            ConvertToSqlAction().previewAnchorsValid(validElement, validFile, listOf(validTag), null),
+        )
+
+        // 逐个失效 → 门拦下（repo declaration 传 null，门里 ?: true 跳过该组）
+        assertFalse(
+            "光标元素失效必须拦下",
+            ConvertToSqlAction().previewAnchorsValid(
+                proxyOf(com.intellij.psi.PsiElement::class.java, false), validFile, listOf(validTag), null,
+            ),
+        )
+        assertFalse(
+            "宿主文件失效必须拦下",
+            ConvertToSqlAction().previewAnchorsValid(
+                validElement, proxyOf(com.intellij.psi.PsiFile::class.java, false), listOf(validTag), null,
+            ),
+        )
+        assertFalse(
+            "Mapper XML 锚点失效必须拦下",
+            ConvertToSqlAction().previewAnchorsValid(
+                validElement, validFile, listOf(proxyOf(com.intellij.psi.xml.XmlTag::class.java, false)), null,
+            ),
+        )
+
+        // 失效给可见通知（非静默 no-op）
+        val sourceChanged = java.util.concurrent.atomic.AtomicReference<com.intellij.notification.Notification?>()
+        ConvertToSqlAction.sourceChangedNoticeForTest = { sourceChanged.set(it) }
+        try {
+            ConvertToSqlAction().notifySourceChanged(project)
+        } finally {
+            ConvertToSqlAction.sourceChangedNoticeForTest = null
+        }
+        assertEquals(
+            "失效取消通知文案",
+            MpSqlVisualizerBundle.message("action.sourceChanged.message"),
+            sourceChanged.get()!!.content,
+        )
     }
 
     fun testUpdate_Kotlin普通行不误判Wrapper降级() {

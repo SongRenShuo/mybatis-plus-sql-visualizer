@@ -105,6 +105,8 @@ object ErrorReportComposer {
     /**
      * 脱敏描述（T-ErrorReportRedact D1=B 默认形态）：**异常类全名 + cause 链类名 + 栈帧摘要**，
      * 不含 message 任何片段（帧与 cause 链都只取类名/位置，[ErrorFingerprint] 同源解析）。
+     * T1 / FR-0061：业务帧为空但确有平台帧时，附「仅含平台帧」标记 + 最近若干条平台帧的
+     * 「类名.方法」（无文件/行号、无 message），让纯平台崩溃上报仍可定位。
      * [messageOmitted] 为 true 时附一行说明，让管理员知道「消息全文是用户没勾选，不是漏填」——
      * 这正是 D1=B 首报信息变少的唯一补偿手段（§六 风险表「诊断信息不足」）。
      * 不足 10 字符补兜底句（服务端 400 拒绝线）。
@@ -116,16 +118,40 @@ object ErrorReportComposer {
     ): String {
         val frames = ErrorFingerprint.businessFrameLines(stackTraceText).take(MAX_DESCRIPTION_FRAMES)
         val causes = ErrorFingerprint.causeChainClasses(stackTraceText).take(MAX_DESCRIPTION_CAUSES)
+        // T1 / FR-0061：纯平台帧崩溃栈的业务帧为空，旧版整段省略「栈帧:」⇒ 上报只剩类名+cause，
+        // 无法定位。业务帧为空但确有帧可解析时降级展示栈顶最近的平台帧「类名.方法」——
+        // 不带文件/行号（防行号漂移噪声）、不带 message（D1=B 隐私线），指纹过滤语义一律不动。
+        val platformFrames = if (frames.isEmpty()) {
+            allFrameSignatures(stackTraceText).take(MAX_PLATFORM_DESCRIPTION_FRAMES)
+        } else {
+            emptyList()
+        }
         val text = buildString {
             appendLine("异常: ${throwableClassName?.takeIf { it.isNotBlank() } ?: "PluginError"}")
             if (causes.isNotEmpty()) appendLine("原因链: ${causes.joinToString(" -> ")}")
             if (frames.isNotEmpty()) {
                 appendLine("栈帧:")
                 frames.forEach { appendLine("  $it") }
+            } else if (platformFrames.isNotEmpty()) {
+                appendLine("（崩溃栈仅含平台帧，无插件业务帧；附最近 ${platformFrames.size} 条平台帧 类名.方法）")
+                appendLine("栈帧:")
+                platformFrames.forEach { appendLine("  $it") }
             }
             if (messageOmitted) appendLine("（异常消息全文默认不附带，报告人可在对话框内勾选附带）")
         }.trim()
         return if (text.length < DESCRIPTION_MIN) "$text\n(from IDE error report)" else text
+    }
+
+    /**
+     * 堆栈里所有 `at <类名.方法>(...)` 行的类名.方法（纯函数）——**不过滤**平台帧。
+     * 与 [ErrorFingerprint] 共用行格式，但不复用其过滤后的 frameParts：指纹只吃业务帧、
+     * 这里恰要保留平台帧；两处口径独立，改这里不会影响指纹（FR-0061 指纹须保持不变）。
+     */
+    private fun allFrameSignatures(stackTraceText: String?): List<String> {
+        if (stackTraceText.isNullOrBlank()) return emptyList()
+        return stackTraceText.lineSequence().mapNotNull { line ->
+            FRAME_SIGNATURE_REGEX.find(line)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+        }.toList()
     }
 
     /** 脱敏描述里展示的栈帧条数上限（指纹只要 5 帧；给人看的摘要留 10 帧便于定位调用链）。 */
@@ -133,6 +159,12 @@ object ErrorReportComposer {
 
     /** 脱敏描述里展示的 cause 链类名上限（与 [ErrorFingerprint] 指纹材料的 3 条同量级）。 */
     internal const val MAX_DESCRIPTION_CAUSES = 3
+
+    /** T1 / FR-0061：无业务帧时展示的平台帧上限（只取类名.方法，栈顶最近几条）。 */
+    internal const val MAX_PLATFORM_DESCRIPTION_FRAMES = 5
+
+    /** `at <类名.方法>(...)` 行 → 组 1 = 类名.方法；与 [ErrorFingerprint] 行格式一致但不过滤平台帧。 */
+    private val FRAME_SIGNATURE_REGEX = Regex("""^\s*at\s+([^\s(]+)\s*\(""")
 
     /** 分类映射：堆栈/消息中的插件包名线索 → 需求池 category slug；兜底 other（特定规则先于 wrapper）。 */
     fun guessCategory(stackTraceText: String?): String {
