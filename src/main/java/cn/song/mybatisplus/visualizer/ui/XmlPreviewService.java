@@ -93,6 +93,32 @@ public final class XmlPreviewService {
         return preview(fileText, statementId, project, entityContext, null);
     }
 
+    /** Kotlin 默认参数等价重载：{@code sourceContext} 缺省 null。 */
+    @NotNull
+    public PreviewResult preview(@NotNull String fileText, @Nullable String statementId,
+                                 @Nullable Project project, @Nullable SqlCompletionContext entityContext,
+                                 @Nullable PreviewSourceContext sourceContext) {
+        return preview(fileText, statementId, project, entityContext, sourceContext, null);
+    }
+
+    /**
+     * T-PreviewDatabaseIdAnchored（A5 任务 B）：带语句锚点的预览入口。
+     *
+     * <p>传入 {@code statementAnchor} 时优先按锚点精确命中（{@code id} 与 {@code databaseId} 一并比对，
+     * {@code databaseId == null} 即默认版），命中不到再退回既有「按 statementId 取首条」——旧调用方不传，
+     * 行为逐字节不变。缺此参数时同 {@code id} 的多方言变体永远渲染文档序第一条（默认版），
+     * 是 A5 定性缺陷的根因。</p>
+     */
+    @NotNull
+    public PreviewResult preview(@NotNull String fileText, @Nullable String statementId,
+                                 @Nullable Project project, @Nullable SqlCompletionContext entityContext,
+                                 @Nullable PreviewSourceContext sourceContext,
+                                 @Nullable cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor statementAnchor) {
+        // A5 任务 B：重算必须带上同一个锚点，否则「索引落地后刷新」会把用户选中的方言变体
+        // 悄悄换回文档序第一条（默认版）——锚点经 m2Await 闭包透传（见下方 retry 构造）。
+        return previewInternal(fileText, statementId, project, entityContext, sourceContext, statementAnchor);
+    }
+
     /**
      * O-145 W1：只在选定的 mapper 语句域解析实际 SQL 注入；文件内其他语句不能充当 owner。
      * 光标不在该语句内时不传精确偏移，由解析器完整扫描 owner 并对多注入返回歧义。
@@ -133,9 +159,10 @@ public final class XmlPreviewService {
     }
 
     @NotNull
-    public PreviewResult preview(@NotNull String fileText, @Nullable String statementId,
-                                 @Nullable Project project, @Nullable SqlCompletionContext entityContext,
-                                 @Nullable PreviewSourceContext sourceContext) {
+    private PreviewResult previewInternal(@NotNull String fileText, @Nullable String statementId,
+                                          @Nullable Project project, @Nullable SqlCompletionContext entityContext,
+                                          @Nullable PreviewSourceContext sourceContext,
+                                          @Nullable cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor statementAnchor) {
         // R12 T-PaginationSim：解析产物三元组（namespace/语句 id/语句类型）透出 try 块——分页模拟后处理用
         ParsedRef[] parsedRef = new ParsedRef[1];
         XmlPreviewModel model;
@@ -146,21 +173,9 @@ public final class XmlPreviewService {
             // T-IC-02：跨命名空间 include 片段表（无 project → 空表，纯文本链行为不变）
             CrossNamespaceFragments crossNamespace = XmlCrossNsFragmentResolver.INSTANCE.resolve(fileText, project);
             XmlMapperModel parsed = new XmlMapperParser().parse(fileText, crossNamespace);
-            XmlStatement statement = null;
-            if (statementId != null) {
-                for (XmlStatement s : parsed.statements()) {
-                    if (statementId.equals(s.id())) {
-                        statement = s;
-                        break;
-                    }
-                }
-            }
-            if (statement == null) {
-                for (XmlStatement s : parsed.statements()) {
-                    statement = s;
-                    break;
-                }
-            }
+            // T-PreviewDatabaseIdAnchored（A5 任务 B）：锚点精确命中优先（id + databaseId 同比），
+            // 命中不到退回既有「按 statementId 取首条」，再退回文件首条（容错不变）。
+            XmlStatement statement = selectStatement(parsed.statements(), statementId, statementAnchor);
             if (statement == null) {
                 return emptyResult("未找到可预览的 SQL 语句（mapper 中无 select/insert/update/delete）。");
             }
@@ -192,7 +207,9 @@ public final class XmlPreviewService {
                 }
             }
             Map<String, List<MockObject>> collectionElements = cachedM2 != null ? new HashMap<>(cachedM2) : Map.of();
-            model = XmlPreviewModel.from(statement, parsed.errors(), Set.of(), staticValues, ewBindings, Map.of(), paramTypes, profile, collectionElements);
+            // A5 后续：锚点精确命中时变体名随模型走（meta 行回显 [mysql]，默认语句恒 null）
+            model = XmlPreviewModel.from(statement, parsed.errors(), Set.of(), staticValues, ewBindings, Map.of(), paramTypes, profile, collectionElements)
+                    .withVariantDatabaseId(anchoredVariantDatabaseId(statement, statementAnchor));
             staticWarnings = warnings;
         } catch (XmlParseException e) {
             return emptyResult(e.getMessage() != null ? e.getMessage() : "XML 解析失败。");
@@ -201,7 +218,16 @@ public final class XmlPreviewService {
         }
 
         // 面板口径：本轮基线渲染错误由 xmlErrors 单独显示，不并入 warning（toResult 传 false）。
+        // D330（拍板 2）：合法位 <selectKey> 被摘除后必须留痕——无失败档时产出 ℹ 信息级说明。
+        // 跨车道依赖注记：selectKeys 生产段（XmlStatement.selectKeys / D330 parser 摘除）归 laneB
+        // xml 面（a1d7caba3）；laneB 合并前本链拿到的是无 selectKeys 的旧模型 → 恒空表，行为等于改动前。
+        List<String> d330Notes = selectKeyNotes(model);
         PreviewResult preview = toResult(model, staticWarnings, entityContext, false);
+        if (!d330Notes.isEmpty()) {
+            List<String> merged = new ArrayList<>(staticWarnings);
+            merged.addAll(d330Notes);
+            preview = preview.withWarning(String.join("；", merged), staticWarnings.isEmpty());
+        }
         PreviewResult result = preview;
         if (project != null) {
             PreviewSourceContext contextForDecision = sourceContext != null && project.equals(sourceContext.project())
@@ -228,9 +254,105 @@ public final class XmlPreviewService {
                 finalResult, project, sourceContext != null ? sourceContext.hostPsiFile() : null);
         if (m2AwaitKey[0] == null) return finalResult;
         // T-StartupReadLockFreeze §14.8：M2 已转后台 —— 带上等待 key，面板在解析落地后重算刷新。
+        // A5 任务 B：重算必须带上同一个锚点（变体不漂回默认版，见 preview KDoc）。
+        final String anchorStatementId = statementId;
+        final cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor anchor = statementAnchor;
         kotlin.jvm.functions.Function0<PreviewResult> retry = () ->
-                preview(fileText, statementId, project, entityContext, sourceContext);
+                preview(fileText, anchorStatementId, project, entityContext, sourceContext, anchor);
         return copyWithM2Await(finalResult, m2AwaitKey[0], retry);
+    }
+
+    /**
+     * T-PreviewDatabaseIdAnchored（A5 任务 B）：从解析结果里取出要渲染的语句。
+     *
+     * 取值顺序（新增锚点只<b>插队</b>，不改变旧语义）：
+     * 1. anchor 精确命中：{@code id} 与 {@code databaseId} 同时相等（null 即默认版）——
+     *    「选中哪个 tag 就渲染哪个 tag」；同 id 同 databaseId 的非法配置按文档序首条；
+     * 2. 退回既有规则：按 statementId 取首条；
+     * 3. 再退回文件首条语句（statementId 为 null / 未命中的历史行为）；
+     * 4. 一条语句都没有 → null（调用方给「mapper 中无语句」提示）。
+     *
+     * 锚点命中失败（例如文件被外部改成只有变体）走 2/3，绝不返回空结果——旧调用方的容错不变。
+     */
+    @Nullable
+    static XmlStatement selectStatement(@NotNull List<XmlStatement> statements,
+                                        @Nullable String statementId,
+                                        @Nullable cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor anchor) {
+        if (anchor != null) {
+            String anchorDatabaseId = statementDatabaseId(anchor.databaseId());
+            for (XmlStatement s : statements) {
+                String dbId = statementDatabaseId(statementDatabaseId(s));
+                if (java.util.Objects.equals(s.id(), anchor.id())
+                        && java.util.Objects.equals(dbId, anchorDatabaseId)) {
+                    return s;
+                }
+            }
+        }
+        if (statementId != null) {
+            for (XmlStatement s : statements) {
+                if (statementId.equals(s.id())) return s;
+            }
+        }
+        for (XmlStatement s : statements) return s;
+        return null;
+    }
+
+    /**
+     * A5 支撑：{@code XmlStatement.databaseId()} 访问（跨车道依赖登记——字段归 laneB xml 面；
+     * laneB 合并前恒 null = 每条语句都是默认版，锚点精确命中退化为「按 id 取首条」= 旧行为）。
+     */
+    @Nullable
+    private static String statementDatabaseId(@Nullable XmlStatement statement) {
+        return statementDatabaseIdReflect(statement);
+    }
+
+    @Nullable
+    private static String statementDatabaseId(@Nullable String databaseId) {
+        return databaseId;
+    }
+
+    @Nullable
+    private static String statementDatabaseIdReflect(@Nullable XmlStatement statement) {
+        if (statement == null) return null;
+        try {
+            Object v = statement.getClass().getMethod("databaseId").invoke(statement);
+            return v instanceof String s ? s : null;
+        } catch (Throwable t) {
+            return null; // laneB 的 databaseId 字段合并前恒 null（旧行为）
+        }
+    }
+
+    /**
+     * A5 后续（真机 §6.11 #11-A5）：锚点精确命中时的变体名（meta 行回显 {@code [mysql]} 后缀）。
+     * 命中的语句与锚点 databaseId 一致才返回——默认语句与「按 id 取首条」旧回退路径一律 null
+     * （用户没做过选择，标出变体会让人以为自己在选择器里挑过）。
+     */
+    @Nullable
+    static String anchoredVariantDatabaseId(@Nullable XmlStatement statement,
+                                            @Nullable cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor anchor) {
+        if (statement == null || anchor == null) return null;
+        if (!java.util.Objects.equals(statement.id(), anchor.id())) return null;
+        // laneB 合并前走反射（5 组件 record 无 databaseId 组件 → 恒 null = 恒不命中，meta 行不标变体）。
+        String databaseId = statementDatabaseId(statement);
+        if (!java.util.Objects.equals(databaseId, anchor.databaseId())) return null;
+        // master 语义 statement.databaseId?.takeIf { it.isNotBlank() }
+        return databaseId != null && !databaseId.isBlank() ? databaseId : null;
+    }
+
+    /**
+     * D330（拍板 2）：被摘除的 {@code <selectKey>} 的信息级说明（面板横幅走 ℹ 档）。
+     *
+     * <p><b>跨车道依赖登记</b>：{@code XmlStatement.selectKeys} 生产段（parser 摘除 + 模型透传 +
+     * {@code xml.preview.selectKeySkipped.note} 等 bundle keys）归 laneB xml 面（其 a1d7caba3 已落
+     * XmlSelectKey/XmlStatementAnchor/XmlStatement.databaseId）。laneB 合并前本树模型无该字段，
+     * 本函数恒返回空表 = 行为与改动前逐字节一致；主控合并后在此接
+     * {@code model.getSelectKeys()} → {@code MpSqlVisualizerBundle.message("xml.preview.selectKeySkipped.note", …)}
+     * 即闭环（文案在 master L338-346）。</p>
+     */
+    @NotNull
+    private static List<String> selectKeyNotes(@NotNull XmlPreviewModel model) {
+        // 待 laneB 的 XmlStatement.selectKeys 透传合入后接通；当前恒空（旧行为）。
+        return List.of();
     }
 
     /** dumb-mode 判定（测试环境 DumbService 不可用时按 false 兜底）。 */

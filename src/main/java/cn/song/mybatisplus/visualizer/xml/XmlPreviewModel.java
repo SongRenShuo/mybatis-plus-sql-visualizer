@@ -1,5 +1,8 @@
 package cn.song.mybatisplus.visualizer.xml;
 
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -77,6 +80,23 @@ public class XmlPreviewModel {
      */
     private final Map<String, List<MockObject>> collectionElements;
     private final SqlNode rootNode;
+    /** A5 后续：锚点精确命中的 databaseId 变体名（null = 默认语句 / 旧回退路径，meta 行不标变体）。 */
+    private String variantDatabaseId;
+
+    /** Kotlin 私有构造的等价工厂（withVariantDatabaseId 定向派生用；同参同义）。 */
+    private static XmlPreviewModel of(
+            String statementId, XmlStatementKind kind, List<XmlConditionView> conditionViews,
+            List<XmlForEachView> forEachViews, List<XmlBindView> bindViews, String parameterType,
+            List<String> errors, Set<String> variables, Set<String> paramProps,
+            Map<String, Object> staticFieldValues, Map<String, Object> extraBindings,
+            Map<String, Boolean> paramQuotes, boolean hasDollarRawSegments,
+            Map<String, ParamTypeInfo> paramTypes, List<XmlChooseGroup> chooseGroups,
+            XmlPreviewProfile profile, Map<String, List<MockObject>> collectionElements, SqlNode rootNode) {
+        return new XmlPreviewModel(statementId, kind, conditionViews, forEachViews, bindViews,
+                parameterType, errors, variables, paramProps, staticFieldValues, extraBindings,
+                paramQuotes, hasDollarRawSegments, paramTypes, chooseGroups, profile,
+                collectionElements, rootNode);
+    }
 
     private XmlPreviewModel(
             String statementId,
@@ -201,6 +221,28 @@ public class XmlPreviewModel {
 
     public SqlNode getRootNode() {
         return rootNode;
+    }
+
+    /**
+     * A5 后续（真机 §6.11 #11-A5）：本次预览<b>经锚点选中</b>的语句的 {@code databaseId} 变体名
+     * （如 {@code mysql}）。只在「用户在选择器里真的挑了哪个 tag」时才有值——由 ui 层
+     * XmlPreviewService.preview 的 statementAnchor 精确命中口径决定；默认语句与「按 id 取首条」
+     * 的旧回退路径一律 null。面板 meta 行据此回显 {@code XML select: id [mysql]}，null 时
+     * 逐字节等于改动前。
+     */
+    @Nullable
+    public String getVariantDatabaseId() {
+        return variantDatabaseId;
+    }
+
+    /** A5 后续：变体名的定向派生（Kotlin {@code copy(variantDatabaseId = …)} 等价，其余字段全量保留）。 */
+    @NotNull
+    public XmlPreviewModel withVariantDatabaseId(@Nullable String newVariantDatabaseId) {
+        XmlPreviewModel copy = of(statementId(), kind(), conditionViews, forEachViews, bindViews, parameterType,
+                errors, variables, paramProps, staticFieldValues, extraBindings, paramQuotes,
+                hasDollarRawSegments, paramTypes, chooseGroups, profile, collectionElements, rootNode);
+        copy.variantDatabaseId = newVariantDatabaseId;
+        return copy;
     }
 
     /**
