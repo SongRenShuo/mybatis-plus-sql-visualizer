@@ -25,7 +25,7 @@
 - **CSV/TSV 导出中和公式注入（SEC-06）**：以 `=` `+` `-` `@` 起头的字段前置单引号降为文本，表格软件打开不再当公式求值；正常字段与列序不变。
 - **系统浏览器打开加 scheme 白名单（SEC-07）**：`SafeBrowser.browse` 仅放行 `http` / `https`，`file:` / `smb:` / `ms-msdt:` 等协议处理符记 WARN 拒绝；测试环境短路不变。
 - **XML 解析补 `ACCESS_EXTERNAL_SCHEMA` 置空并钉住 XInclude 禁用（SEC-08）**：与既有外部 DTD/实体收敛同口径，防 schema 侧外部资源读取回归。
-- **premain agent jar 复用前校验 CRC32（SEC-11）**：缓存与落盘文件此前只判路径和长度，同目录同长度替换会被当合法 `-javaagent` 加载；现复用前实算内容 CRC 与文件名比对，不符走原子覆盖重建。
+- **premain agent jar 复用前校验 CRC32（SEC-11，fbf7cffbc）**：缓存与落盘文件此前只判路径和长度，同目录同长度替换会被当合法 `-javaagent` 加载；现复用前实算内容 CRC 与文件名比对，不符走原子覆盖重建。
 - **Map 参数 gutter 快趟补声明类型文本门（T-MapParamFastPathRef，`cc0aad0c9`）**：PerfSweep36 券03 的文本浅判定只看变量名含 `param`/`map`，`String paramStr` 这类同名实参会误出 SQL 图标（点了没反应）；补声明类型文本门（零 resolve，取不到声明保守拒）。
 - **实体选择弹窗打开即显示已预选的实体（T-EntityDialogPreselectLabel，`390b9b769`）**：此前有候选也显示「未指定」，用户被迫手选；标签改在预选赋值后统一刷新。
 - **QueryWrapper 档的实体类型参数改用已解析实体（T-QueryModeEntityType，`afd20b3de`）**：不再输出 `TOrder` 让用户手改类名；列名仍恒字符串。
