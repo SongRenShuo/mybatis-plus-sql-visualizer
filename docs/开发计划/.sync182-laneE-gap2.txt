@@ -4,6 +4,17 @@
 - [x] src/main/kotlin/cn/song/mybatisplus/visualizer/model/UpdateDeleteStatement.kt（+21）→ **核对已在位零改动**：ab6b07daf 已并入 UpdateStatement.java（unknownMethods+limit，D278/D305 javadoc）/ DeleteStatement.java（rawTail+rawTailParams+unknownMethods，D297/D278 javadoc），getter 全配；本次仅补 getUnknownMethods @Override（基类上提的签名级落实）——laneE 002053792
 - [x] src/main/kotlin/cn/song/mybatisplus/visualizer/sql/SqlGenerator.kt（+62/-4）→ SqlGenerator.java：SELECT limit 改走 Dialect.appendOrWrapLimit 统一入口（T-OracleLimitShape 第二步，未探测到包装形态逐字节等于旧写法）+ renderUpdateLimit（D305：单表+无 OFFSET 走入口，联表/表别名/OFFSET 注释留痕不静默）+ DELETE rawTail 渲染（D297，`?` 按序登记）+ DELETE limit 收敛统一入口 + FROM 位 FromSubQuery 三元组渲染——laneE 002053792 + b1f422eef
 
-# 测试真缺（维持原状：McpToolsetShellFactoryTest 前轮已裁不适用（LANE-REPORT §六-C-3，k2j 生产无 kotlin.Metadata 原断言不成立）；DialectExternalMatrixVerificationTest 与 DialectVerifySupport 增量（432→801 行）耦合，留主控统筹（LANE-REPORT §六-E））
-src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetShellFactoryTest.kt
-src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectExternalMatrixVerificationTest.kt
+# 测试真缺（2026-12-15 车道E 接力收口：2 件全数处置）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetShellFactoryTest.kt
+  （改并收口：前轮裁撤（LANE-REPORT §六-C-3）只覆盖 Metadata 语义面——L88 两例（Metadata 全成员
+  对账 + 反向读数）因 k2j 生产 .java 无 kotlin.Metadata、复制链无源可读，结构性不成立，维持不落；
+  master 2511c0473 新增的 UI011 能力探测两例 + 资源定位一例与 Metadata 无关，承载逐项核验
+  （McpToolsetDynamicRegistrarKt.findMcpToolsetClass(ClassLoader) public static 空载降级同语义 /
+  PlatformSignatureChecker.java test/java 默认包 CLI 契约同款 / SignatureDistroDiscovery.ideaDistros /
+  McpToolGate 全在；locateArtifact 为测试私有方法直取自带）后改并——laneE 893bb045c，+149 行，
+  master 语义零漂移（调用点加类名限定：Kotlin 调 Java 静态）。）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectExternalMatrixVerificationTest.kt
+  （遗留不落：重写必须同轮落 DialectVerifySupport 增量（wordWorkers/execBatch/probeMultiStatement，
+  432→801 行；实测 k2j 支撑三符号 0 命中、master matrix 新版 11 处引用，耦合实证与前轮判定一致），
+  而该支撑件不在任何车道 test 清单（verify 支撑公共面）——留主控统筹（LANE-REPORT §六-E：
+  建议与 InstanceBudget/Connect 收口同轮）。k2j 现版 153 行为基点继承稳态，本件未动。）
