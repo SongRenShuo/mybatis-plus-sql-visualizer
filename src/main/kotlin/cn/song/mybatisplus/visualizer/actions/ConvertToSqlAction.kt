@@ -1059,7 +1059,7 @@ class ConvertToSqlAction : AnAction() {
     }
 
     /** T2：PSI 已失效时给可见归因（复用预览通知组），不静默吞掉这次预览请求。 */
-    private fun notifySourceChanged(project: Project) {
+    internal fun notifySourceChanged(project: Project) {
         val notification = Notification(
             NOTIFICATION_GROUP_ID,
             MpSqlVisualizerBundle.message("action.notFound.title"),
