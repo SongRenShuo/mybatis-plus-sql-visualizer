@@ -1434,8 +1434,17 @@ public final class SqlPreviewService {
      */
     @Nullable
     public PreviewResult previewCustomDaoHql(@NotNull PsiElement anchor) {
-        CustomDaoHqlInfo info = CustomDaoHqlLocator.INSTANCE.locate(anchor);
+        CustomDaoHqlInfo info = CustomDaoHqlLocator.locate(anchor);
         if (info == null) return null;
+        return previewCustomDaoHqlInfo(info, anchor);
+    }
+
+    /**
+     * 按 {@link CustomDaoHqlInfo} 渲染（master previewCustomDaoHqlInfo 拆分直译，T-KotlinDaoHqlShortcut）。
+     * Kotlin 纯文本门（KtDaoHqlTextDetector）与光标入口共用本渲染链，不复制第二份转换实现。
+     */
+    @Nullable
+    public PreviewResult previewCustomDaoHqlInfo(@NotNull CustomDaoHqlInfo info, @NotNull PsiElement anchor) {
         if (info.getKind() == DaoQueryKind.QBC) {
             return placeholderPreview(
                     "-- QBC/DetachedCriteria 形态暂不支持静态解析（条件树运行时构建）");

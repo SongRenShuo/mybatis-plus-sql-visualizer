@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.actions;
 import cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer;
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
+import cn.song.mybatisplus.visualizer.psi.KtDaoHqlTextDetector;
 import cn.song.mybatisplus.visualizer.psi.KtWrapperDetector;
 import cn.song.mybatisplus.visualizer.psi.WrapperLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.CriteriaQueryLocator;
@@ -16,6 +17,7 @@ import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService;
 import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.NamedQueryInfo;
 import cn.song.mybatisplus.visualizer.psi.jpa.NamedQueryLocator;
+import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlInfo;
 import cn.song.mybatisplus.visualizer.psi.jpa.CustomDaoHqlLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.HqlQueryLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.JpqlQueryLocator;
@@ -397,6 +399,15 @@ public final class ConvertToSqlAction extends AnAction {
         if (CustomDaoHqlLocator.INSTANCE.locate(element) != null) {
             SqlPreviewService.previewAsync(project,
                     () -> service.previewCustomDaoHql(element),
+                    (PreviewResult result) -> { SqlPreviewService.showResult(project, result, sourceLocation); return Unit.INSTANCE; });
+            return true;
+        }
+        // 3. Kotlin 文件自定义 DAO HQL（T-KotlinDaoHqlShortcut）：Java locator 只接 PsiMethodCallExpression，
+        //    KtCallExpression 进不去；纯文本兜底只按扩展名 + 源码文本认领，主 Action 零 Kotlin PSI 依赖。
+        CustomDaoHqlInfo kotlinInfo = KtDaoHqlTextDetector.detectAt(element.getContainingFile(), element.getTextOffset());
+        if (kotlinInfo != null) {
+            SqlPreviewService.previewAsync(project,
+                    () -> service.previewCustomDaoHqlInfo(kotlinInfo, element),
                     (PreviewResult result) -> { SqlPreviewService.showResult(project, result, sourceLocation); return Unit.INSTANCE; });
             return true;
         }
