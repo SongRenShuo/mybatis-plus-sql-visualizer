@@ -9,6 +9,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
+import cn.song.mybatisplus.visualizer.testutil.SandboxHeavyPlatformTestCase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -29,7 +30,7 @@ import org.junit.Assert.assertNotNull
  *  - `updateModel(module) { model -> ... }` 的 `return@updateModel` 标签保留（作用域函数语义不变，
  *    因为 `ModuleRootModificationUtil.updateModel` 是 Java 静态方法、lambda 仍是 SAM 转换）。
  */
-class EntityResolverInheritanceCacheHeavyTest : HeavyPlatformTestCase() {
+class EntityResolverInheritanceCacheHeavyTest : SandboxHeavyPlatformTestCase() {
 
     /**
      * 项目源根（**只创建一次**）：`createTestProjectStructure()` 每次调用会新建结构，
