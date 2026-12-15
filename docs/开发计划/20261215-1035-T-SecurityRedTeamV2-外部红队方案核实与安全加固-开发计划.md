@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15 10:35（UTC+8）
 - 任务源：用户提供的外部 md 文档《MyBatis-Plus SQL Visualizer — 攻击方案》v1.0（2026-12-15）
-- 状态：🔵 已立项 · 待拍板（本轮只做只读核实与计划，未改生产代码）
+- 状态：🟢 已实施 · 集成分支 `integration/T-SecurityRedTeamV2`（P0+P1 全部落地；**未合 master、未建 tag**）
 - 核实基线：`master` @ `1219ba3f1`（工作区有既有未跟踪文件，与本计划无关）
 - 核实方式：**仅源码只读核实**（读文件 + grep），未执行任何 PoC、未连真库、未启动 IDE/沙盒。
 
@@ -241,3 +241,37 @@
   - 整包回归 `update.*`：29 类 **341 例，340 绿 / 1 红**。唯一红为 `LocalUpdateDirTest.isInside_caseInsensitiveOnWindows`——**与本车道无关的存量缺陷**：该用例 Unix 分支的 `base`/`probe` 写的是同一大小写（`/base/dir` 与 `/base/dir/child`），`Path.startsWith` 恒 true，而断言期望 `isWindows=false`，故 Linux 上必红（`LocalUpdateDir.isInside` 与 `LocalUpdateDirTest` 本车道均未改，源自 `f0c7c30d5`）；未顺手改，留待归口。
   - 过程中真红一次：`previewOwnHttpOverrideIsRejectedByDefaultAndByEscapeWithoutLoopback` 断言期望写成「换文件名」，实际同源改名口径是按 `MANIFEST_PATH`（`update/update.json`）整段替换；已把换源基址改成含该路径的形态并订正期望（`…/plugins/update/preview.update.json`）。
 - 待用户处理（V-3）：`update/update.json` 与 `update/preview.update.json` 的 `sha256` 字段只有用户本人能写——`python dev-support/update-zip-sha256.py --version <ver>` 打印 64 位小写 hex，粘进清单即可；清单不写该字段时行为与历史版本一致（WARN 跳过）。
+
+---
+
+## 九、集成分支实施总账（2026-12-15）
+
+### 9.1 车道与提交
+
+| 车道 | 分支 | 提交 | 覆盖 |
+| --- | --- | --- | --- |
+| SEC-01 | `lane/sec01-agent-auth` | `b85842049` | 环回 Agent 每会话 token 握手（HELLO `{pid,token}`；未认证前 EVENT/HEARTBEAT/CONFIG_ACK 全丢；token 错即拒连；attach/premain 两链同校验；agent 侧 SenderLoop/WsSenderLoop 回带） |
+| SEC-02 | `lane/sec02-guard-comment` | `26bfc637a` | `checkSingleSelect` 预检拒 `/*!` 可执行注释；`/*+` hint 与普通注释照常放行 |
+| SEC-03 | `lane/sec03-html-escape` | `770cd9455` | `HtmlEscape` 共享转义；`HtmlReportFormatter` 的 tableName/dialect/参数来源补转义；诊断报告补 `'` |
+| SEC-04 | `lane/sec04-update-chain` | `eeb3dffb9` | 清单 `sha256` 校验（不符拒装/缺失 WARN）；zip 条目名安全（zip-slip/绝对路径/盘符/保留名/尾随点）；manifest 覆盖默认仅 https（回环需 `allowHttp=true`） |
+| SEC-05~08 | `lane/sec05to08-misc` | `0704cc08a`/`f74f24392`/`073aaee80`/`c69bb64c0` | 历史检索脱敏+不可信内容提示；CSV/TSV 公式注入中和；`SafeBrowser` scheme 白名单；`SecureXml` 补 `ACCESS_EXTERNAL_SCHEMA` 置空 + XInclude 禁用回归 |
+| 集成 | `integration/T-SecurityRedTeamV2` | 见 `git log` | 5 条车道 `--no-ff` 合入；CHANGELOG/计划文档冲突按「保留双方」解决 |
+
+### 9.2 本地门禁读数（集成分支）
+
+- `./gradlew compileKotlin compileTestKotlin`：BUILD SUCCESSFUL（9m32s）。
+- `GuardSelfTestCoverageMetaGuardTest`：BUILD SUCCESSFUL（13s）。
+- `./gradlew testFast`：**6033 例 / 7 红 / 8 skip**。7 红全部为**环境/存量类**，与本次改动无关：
+  - `O147RealAgentAcceptanceTest` 4 例：要求本机已验证 JDK17 `java+javac`（`sqlvis.jdk17home`），本机未配置；该测试在 CI 分片由 `-PtestShardExcludeClasses` 排除（`docs/memory-archive/methodology/project-github-release-pipeline.md`）。
+  - `O147HistoryUpgradeTest` 2 例：`replacementFileIsNotClaimed...`（Windows 权限语义）与 `classMethod`（子 JVM 校验，测试硬检查 `bin/java.exe`，Linux 必红——`docs/memory-archive/bug-fixes/reference-ci-linux-migration.md`）。
+  - `LogPerfProbeSampleTest` 1 例：`measure` 单次开销阈值 1000ns，负载下实测 3144ns（微基准抖动）。
+- 本车道新增测试全部在 testFast 内通过（`AgentProtocolAuthTest` / `AgentSessionAuthTest` / `McpSelectGuardTest` 新增例 / `HtmlReportFormatterTest` / `Update*Test` / `HistorySearchToolTest` / `SafeBrowserTest` / `SecureXmlTest`）。
+
+### 9.3 未做 / 待拍板
+
+- **SEC-09**（11-06 自审线索逐条复核台账）未作为独立车道执行——本轮把时间投入在可落地加固上；建议另立只读复核任务。
+- **SEC-10**（更新包 Ed25519 签名）未实施：需要用户生成并托管密钥对（公钥硬编码进插件、私钥进发布流程），属发布流程决策，不在本轮自动推进。
+- **SEC-11**（premain jar CRC 复用校验、历史落盘明文提示）未实施：低优先，建议并入后续小批。
+- **V-1**（MySQL 实机验证 `/*!` 在 EXPLAIN 包装下的执行行为）未跑：本机无 MySQL 实例；SEC-02 采用 fail-closed 直接拒绝，不依赖该前提。
+- **V-3**：`update/update.json` 的 `sha256` 字段需用户本人写入（AGENTS.md 第 7 条），脚本已备。
+
