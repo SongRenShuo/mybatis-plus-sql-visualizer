@@ -7,6 +7,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -122,7 +123,7 @@ public final class EmbeddedColumnNamingResolver {
      * @param candidates 嵌入路径的两个候选列名（展平现场构造，或 {@link EmbeddedNamingDatasourceFallback#candidatesOf}）
      */
     public static NamingResolution applyDatasourceEvidence(@Nullable Project project, NamingResolution base,
-            @Nullable String tableName, List<EmbeddedNamingDatasourceFallback.PathCandidates> candidates) {
+            @Nullable String tableName, Collection<EmbeddedNamingDatasourceFallback.PathCandidates> candidates) {
         if (base.naming() != EmbeddedColumnNaming.NONE) return base;
         EmbeddedNamingDatasourceFallback.Outcome outcome = EmbeddedNamingDatasourceFallback.evaluate(
                 project, tableName, candidates, base.naming(), SOURCE_EXPLICIT.equals(base.source()));
