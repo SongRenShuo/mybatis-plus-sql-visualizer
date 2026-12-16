@@ -72,4 +72,4 @@
 - 官网需求池 / 交流群二维码见 Marketplace 插件页；GitHub Issues 与 Gitee Issue 均可报告问题。
 - 报告崩溃请附 `idea.log` 片段与复现步骤；本版上报在缺业务帧时会附一段平台帧摘要，便于定位。
 
-构建记录：https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/待回填
+构建记录：https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/49691196682
