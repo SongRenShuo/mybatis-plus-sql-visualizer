@@ -15,7 +15,7 @@
 | 首轮验收发现的徽章重绘缺陷 | **已修复并复验** — 探测完成回调只重刷一拍且模型无差分，徽章需滚动才出现；`d9bb36614` 在读数快照变化时显式 `list.repaint()`，重启复验徽章即时出现 | 真机 GUI 实测（修复前/后对比） |
 | BannedApi 守卫 `catch (…: Throwable)` 规则 | **已修复** — `NetworkLatencyService` 三处捕获块补 `FatalErrors.isFatal(t)` 透传（`4e47cdaa1`）；`BannedApiScanRuleTest` 定向复跑通过 | 本机 JVM 测试 |
 | 定向单测（T1 + T2） | **40 + 129 例全绿**（见 §四） | 本机 JVM 测试 |
-| 全量 `testFast` | 见 §四末行（首次 6023 例仅 BannedApi 1 失败，修复后定向通过；最终复跑读数待回填） | 本机 JVM 测试 |
+| 全量 `testFast` | **通过** — 修复后复跑 537 suites / 6023 tests / 8 skipped / 0 failures / 0 errors（6m54s）；首次唯一失败 BannedApi 已修复 | 本机 JVM 测试 |
 
 **总判定**：BB-0009 反馈的「网络链路延迟被统计成慢 SQL」问题**真机复现成立**；网络基线归因链路在真机走通（探测失败→异常→计数分流→徽章）；验收中发现的 1 个 UI 重绘缺陷已修复并在沙盒复验通过。
 
@@ -76,11 +76,11 @@
 | 反向验证 ②（T2） | `report(ms, suspect)` 忽略 suspect → 3 红；`formatNetworkSuspectFragment` 恒 null → 5 红；还原复绿 |
 | 修复后定向 | `BannedApiScanRuleTest` + T1 两类 → BUILD SUCCESSFUL（39s）；`SqlLogPanelSortAndSlowQueryTest` + `NetworkSuspectBadgeTest` → BUILD SUCCESSFUL（3m48s，含缓存重建） |
 | 全量 `testFast`（首次） | 6023 tests, 1 failed（BannedApi，已修复），8 skipped，7m59s |
-| 全量 `testFast`（修复后复跑） | 见回填（§五） |
+| 全量 `testFast`（修复后复跑） | **537 suites / 6023 tests / 8 skipped / 0 failures / 0 errors**，BUILD SUCCESSFUL（6m54s，`build/test-results/testFast/*.xml` 汇总） |
 
 ## 五、全量复跑回填
 
-（`./gradlew testFast` 修复后复跑结果，完成后回填本行。）
+`./gradlew testFast`（修复后复跑）→ BUILD SUCCESSFUL in 6m 54s；结果 XML 汇总：**537 suites / 6023 tests / 8 skipped / 0 failures / 0 errors**（日志零 FAILED）。首次复跑的 `BannedApiScanRuleTest` 唯一失败已由 `4e47cdaa1` 修复并清零。
 
 ## 六、未验项与边界（如实登记）
 
