@@ -87,6 +87,26 @@ python dev-support/repo/validate-plugins-xml.py
 读仓库里的两份文件做同样的比对，不依赖 zip，随每次推送的 `testFast` 跑。校验器管发版当时的全量判据，
 守卫管两次发版之间有没有人对了一份忘了另一份。
 
+### 1.2b preview.update.json 的 changeNotes 自动生成（消掉最后一处手抄）
+
+`gradle/plugin-change-notes.html` 是 changeNotes 的唯一手写源；`patchPluginXml` 把它注入包内
+`META-INF/plugin.xml`，生成器从真包读出来写进 `plugins.xml`。过去 `preview.update.json` 的
+`changeNotes` 还靠人工照 html 抄一遍（C7 只负责抓不一致）。现在可自动生成：
+
+```bash
+python -I dev-support/repo/gen-preview-change-notes.py            # 写 preview 的 changeNotes
+python -I dev-support/repo/gen-preview-change-notes.py --dry-run   # 只打印，不写
+python -I dev-support/repo/gen-preview-change-notes.py --self-test # 反向自证
+```
+
+- **只改 changeNotes 一个字段**，version / downloadUrl / publishDate / sinceBuild 原样保留；
+  **不碰 `update/update.json`**（owner-only）。版本默认读 `gradle.properties`，可 `--version` 覆盖。
+- 直接复用 `check-change-notes.py` 的 `block_lis()` / `RATING_LINE`（importlib 载入），
+  生成结果**必然过 C7**，不存在两套解析口径漂移；幂等（已是最新则不写）。
+- `--self-test` 三判据：正对照过 C7 / 删一行触发 C7 / 空 li 块报错。
+- 发版流程位置：编辑完 html 后、跑 `check-change-notes.py` 之前执行本脚本，preview 的
+  changeNotes 就自动同步，之后 C7 从「抓不一致」变成「持续保证一致」。
+
 ### 1.3 发布后的人工动作（本车道不做）
 
 - 清单随 `update/update.json` 一起进 `master`，Gitee raw 地址即生效；
