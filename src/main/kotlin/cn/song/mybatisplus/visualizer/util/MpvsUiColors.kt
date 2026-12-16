@@ -53,6 +53,12 @@ object MpvsUiColors {
     /** T-HdAbsorb D216：N+1 嫌疑徽章——红色行动信号（与「同模板计数」的琥珀提示分层）。亮 0xC62828；暗 0xEF5350。 */
     val NPLUS_ONE_SUSPECT = JBColor.namedColor("mpvs.log.nplusOneSuspect", 0xC62828, 0xEF5350)
 
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络链路疑似徽章——橙色与耗时「偏慢」同族
+     * （提示耗时可能来自链路而非 SQL 本身，不是 SQL 慢的行动信号）。亮 0xE67E22；暗 0xF39C12。
+     */
+    val NETWORK_SUSPECT = JBColor.namedColor("mpvs.log.networkSuspect", 0xE67E22, 0xF39C12)
+
     // ---------------- 历史 tab（log/HistorySqlLogPanel.kt） ----------------
 
     /** 历史面板元信息灰。亮 0x9E9E9E 现值；暗 0x808080 自配（独立键便于与主列表分开覆写）。 */

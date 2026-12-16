@@ -113,6 +113,12 @@ internal abstract class RailCellRendererBase : JPanel(BorderLayout()), ListCellR
      */
     protected open fun nplusOneSuspectsSnapshot(): Set<String>? = null
 
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络基线读数快照（面板每刷新拍取一次，子类透传）。
+     * 默认空 = 本页未接线（历史页渲染器不设字段）→ 不出网络徽章，形态与改前一致。
+     */
+    protected open fun networkReadingsSnapshot(): Map<String, NetworkLatencyReading> = emptyMap()
+
     /** 可见条目最大耗时快照（子类提供取值来源）。 */
     protected abstract fun maxDurationMsSnapshot(): Long?
 
@@ -291,6 +297,7 @@ internal abstract class RailCellRendererBase : JPanel(BorderLayout()), ListCellR
                 templateCounts = templateCountsSnapshot(),
                 dedupeCounts = dedupeCountsSnapshot(),
                 nplusOneSuspects = nplusOneSuspectsSnapshot(),
+                networkReadings = networkReadingsSnapshot(),
             ) +
             entry.cachedHeaderSource.orEmpty()
         val width = sqlAreaWidth(list, this)

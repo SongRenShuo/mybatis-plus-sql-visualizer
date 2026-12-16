@@ -281,6 +281,38 @@ internal fun formatNplusOneSuspectFragment(
 }
 
 /**
+ * T-SlowQueryNetAttribution T2（BB-0009）：网络链路疑似徽章——耗时达阈值**且**该条目端点的
+ * 网络基线读数异常（判定唯一口径 [NetworkLatencyAttribution.isNetworkSuspect]）时产出
+ * `[网络链路 210ms] ` 或 `[网络探测超时] `，橙色加粗（选中态白），与「慢查询」的红分层：
+ * 这条耗时可能来自链路而非 SQL 本身。
+ *
+ * 四道门都不误标（开关关 / 无端点 / 无新鲜读数 / 未达阈值 → null，不占位）——控制台与历史
+ * 读回条目没有端点，输出与改前逐字节一致。
+ *
+ * [readings] 是面板级快照（`NetworkLatencyService.snapshot()`，每刷新拍取一次），随流式灌入
+ * 每拍变化——故本函数挂在 [SqlEntryPresentation.headerBadgeFragments] 的**动态徽章段**，
+ * 不进条目级静态缓存（进缓存会吞更新）。
+ *
+ * 反向验证锚点：把本函数改成恒 null（或摘掉 headerBadgeFragments 的接线），
+ * `NetworkSuspectBadgeTest` 的徽章用例恰红。
+ */
+internal fun formatNetworkSuspectFragment(
+    entry: LogSqlEntry,
+    isSelected: Boolean,
+    readings: Map<String, NetworkLatencyReading>,
+): Pair<String, SimpleTextAttributes>? {
+    if (readings.isEmpty()) return null
+    val threshold = PluginSettings.getInstance().state.slowQueryThresholdMs
+    if (!NetworkLatencyAttribution.isNetworkSuspect(entry, threshold, readings)) return null
+    val reading = readings[entry.networkEndpoint] ?: return null
+    val color = if (isSelected) Color(0xFFFFFF) else MpvsUiColors.NETWORK_SUSPECT
+    // 探测失败/超时（latestRttMs 为 null）与有读数两种形态各走一个双语键
+    val text = reading.latestRttMs?.let { MpSqlVisualizerBundle.message("log.panel.networkLatencyBadge", it) }
+        ?: MpSqlVisualizerBundle.message("log.panel.networkProbeTimeoutBadge")
+    return text + " " to SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, color)
+}
+
+/**
  * T-AgentDialectLoop：目标库角标（agent 通道由连接 URL 推断）；未知返回 null 不显示。
  *
  * T-DataSourceBadgeMode（O-133，D135 显示侧门控）：默认仅显示数据库类型——` · ` 分隔符唯一产自
@@ -458,6 +490,15 @@ internal class LogEntryListCellRenderer : RailCellRendererBase() {
      * （空集=无嫌疑），历史页渲染器不设此字段走第一刀会话级判定。
      */
     var nplusOneSuspects: Set<String>? = null
+
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络基线读数快照（`NetworkLatencyService.snapshot()`，
+     * 由 [SqlLogPanel.refreshList] 每刷新拍更新；网络疑似徽章渲染数据源）。
+     * 空 = 未接线/无读数（历史页渲染器不设此字段）→ 不出徽章，形态与改前一致。
+     */
+    var networkReadings: Map<String, NetworkLatencyReading> = emptyMap()
+
+    override fun networkReadingsSnapshot(): Map<String, NetworkLatencyReading> = networkReadings
 
     override fun nplusOneSuspectsSnapshot(): Set<String>? = nplusOneSuspects
 
