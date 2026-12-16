@@ -162,10 +162,21 @@ CI 侧已知形态：tag 落在检出树 `HEAD` 而非 `github.sha`（build-plug
 
 ## 6. 双通道：GitHub → Gitee
 
+**按发行形态选命令，`--prerelease` 只属于内测**（与权威清单 RC-R2 的不带 flag 通用形态一致）：
+
+内测版（`{版本}` 带 `-beta.N`，Gitee 发行版 `prerelease=true`）：
 ```
 python dev-support/gitee-release.py --version {版本} --notes {notes路径} --from-github --prerelease --yes
 python dev-support/gitee-release.py --version {版本} --prerelease --verify-only --yes
 ```
+
+正式版（`{版本}` 纯数字，Gitee 发行版 `prerelease=false`）——上面两条的 `--prerelease` 一律去掉：
+```
+python dev-support/gitee-release.py --version {版本} --notes {notes路径} --from-github --yes
+python dev-support/gitee-release.py --version {版本} --verify-only --yes
+```
+
+⚠️ `--verify-only` 的 prerelease 期望值取自命令行参数、与 Gitee 上发行版的 `prerelease` 断言相等。正式版复核若照抄内测示例带了 `--prerelease`，会在 `[1/3]` 抛 `prerelease mismatch: expected True, got False`——这是**复核命令写错**，不是发行版出错（2026-12-16 v2026.12.16 正式版实证：去掉 flag 重跑即 `[3/3] Verified`）。先看版本串是否带 `-beta.N` 再判，别急着判发行失败或重建发行版。
 
 - `--from-github` 是 Gitee 拿到门禁产物的唯一通路（LESSONS L30）：取 GitHub Release 同名附件、不重新打包、沿用 prerelease、检查 Gitee tag 已推、摘要后人工 `yes` 确认（非交互须 `--yes`）。判据 `[3/3] Verified` + 附件 sha256 OK。
 - 本地同名 zip 与 GitHub 附件哈希不同时脚本拒绝覆盖，按提示把本地 zip 移出 `build/distributions/`（留存 `.local/dist-stash/`）再续跑（gitee-release.py:320-327；docs/变更记录.md 11.14-beta.1 / 11.15-beta.1 两轮实证）。根因是 `MPV-Build` 时间戳每次构建唯一，本地包与 CI 包永不同哈希。下载走可续传 `Range` + 服务端 `assets[].digest` 判据，别拿「重试」当万灵药（L51）。
