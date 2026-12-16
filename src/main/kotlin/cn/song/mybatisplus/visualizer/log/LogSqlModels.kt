@@ -246,6 +246,21 @@ data class LogSqlEntry(
      * 展示与既有行为逐字节一致。主构造字段——随 copy() 走（[mergeDuplicateEntry] 融合不丢档）。
      */
     val durationKind: DurationKind? = null,
+    /**
+     * T-SlowQueryNetAttribution T1（BB-0009）：本条 SQL 执行时所连数据库的**端点键** `host:port`
+     * （如 `localhost:3306`、`[::1]:3306`），网络基线归因的查询键
+     * （[NetworkLatencyAttribution.isNetworkSuspect] 按它去读数表里取该端点的 RTT/基线）。
+     *
+     * 产出点只有一处：agent 通道 [cn.song.mybatisplus.visualizer.log.agent.AgentEventAdapter]
+     * 从 `event.url` 经 [cn.song.mybatisplus.visualizer.log.agent.JdbcUrlDialects.targetOf] 取
+     * host/port（凭据在解析期已剔除），再经 [NetworkLatencyAttribution.endpointKey] 规范化——
+     * 端口缺失/畸形 → null。
+     *
+     * null = 未知（控制台桥通道 / 历史读回 / 旧条目 / 端口缺失）——这类条目**不做网络归因**，
+     * 统计与展示行为与改前逐字节一致。展示性字段：不入去重指纹，不落历史载荷（读回的条目没有端点，
+     * 也不该拿此刻的链路读数去解释当时的历史耗时）。
+     */
+    val networkEndpoint: String? = null,
 ) {
     /**
      * T-CrudColor：条目语句类型（渲染热路径缓存，惰性计算一次）。
@@ -593,6 +608,10 @@ internal fun mergeDuplicateEntry(existing: LogSqlEntry, incoming: LogSqlEntry): 
         // T-HdAbsorb D215：耗时档随融合升级——agent（EXECUTION）比控制台解析（APPROXIMATE）精确，
         // 融合条目取更精确一侧；null 让位任意已知档。
         durationKind = mergedDurationKind(existing.durationKind, incoming.durationKind),
+        // T-SlowQueryNetAttribution T1：端点同 [databaseName]/[dialectName] 口径「只补空不覆盖」——
+        // 控制台条目先到（无端点）+ agent 副本后到（有端点）的跨通道融合若丢掉端点，融合条目就
+        // 再也做不了网络归因（同 databaseName 一族的既有形态）。
+        networkEndpoint = existing.networkEndpoint ?: incoming.networkEndpoint,
     )
 }
 
@@ -620,6 +639,7 @@ internal fun mergeUpgradedAspects(existing: LogSqlEntry, merged: LogSqlEntry): L
     if (existing.executionTimeMs != merged.executionTimeMs) add("耗时")
     if (existing.updateCount != merged.updateCount) add("行数")
     if (existing.databaseName != merged.databaseName) add("库标")
+    if (existing.networkEndpoint != merged.networkEndpoint) add("端点")
     if (existing.logTimestamp != merged.logTimestamp) add("日志时间")
     if (existing.stackDigest != merged.stackDigest) add("栈快照")
 }
