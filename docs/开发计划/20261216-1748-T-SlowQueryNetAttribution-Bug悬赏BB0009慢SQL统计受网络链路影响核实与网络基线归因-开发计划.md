@@ -2,7 +2,8 @@
 
 - **立项日**：2026-12-16 17:48（Asia/Shanghai）
 - **基线**：master `7291b5f39`
-- **分支**：车道 `lane/slow-query-net-attribution-t1`、`lane/slow-query-net-attribution-t2`；**不合 master**
+- **分支**：车道 `lane/slow-query-net-attribution-t1`、`lane/slow-query-net-attribution-t2`，合流于本地集成分支 `integration/slow-query-net-attribution`（`d9bb36614`）；**不合 master、未推远端**
+- **实施状态**：T1/T2 已实施；真机验收通过（[验收文档](../验收文档/20261216-1920-T-SlowQueryNetAttribution-BB0009-真机验收文档.md)）；验收中修复两处：BannedApi fatal 透传（`4e47cdaa1`）、网络读数变化显式重绘（`d9bb36614`）
 - **来源**：站内 Bug 悬赏 **BB-0009**（`status=待审核`，提交时间 2026-12-16 09:28:44 UTC = **17:28:44 Asia/Shanghai**；插件 `v2026.12.16`、IDE `2026.3`、win11、JDK 17、无附件、`source=web`）
 - **定性**：**问题客观存在（慢查询统计口径把网络链路 RTT 一并计成执行耗时、且无网络维度/基线/提示），机制可复现**；按反馈建议补「网络环境探测 + 慢查询网络归因」。
 
