@@ -2699,3 +2699,17 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 4. **Trust 弹窗被盖住的正解**：ctypes `SetForegroundWindow` 默认 int 参数会把 64 位 HWND 截断、静默失败；要设 `restype=c_void_p` + `argtypes` 并用 `AttachThreadInput(GetCurrentThreadId(), 前台线程, True)` 再 `BringWindowToTop`。nohup 起的 gradle 黑控制台会挡 IDE，先点 × 关掉。
 
 **Seen 1×（2026-12-15）**
+
+### L188 知乎回答自动化：gif 能不能传先看尺寸、插图没成别接着贴、查「答过没有」要走个人主页（折叠回答不在问题列表里）
+
+**口径**：
+1. **知乎 gif 上传失败是静默的，尺寸是门**：1440×1036 / 788KB 的 `wrapper-preview.gif` 在写回答、编辑回答两条路都传不上去（60s 不出现「已上传」、不出现 figure，无 toast）；1280×920 的 `xml-preview` / `wrapper-params`、1266×913 的 `mcp-agent` 秒过。选图先看宽高，别只看体积。
+2. **写回答流程里 `setInputFiles` 到 `input[type=file][accept*="image/gif"]` 是能用的**（2026-12-17 4 篇成功插图），手册 11-26「编辑器插图做不到」的旧结论只对当时那次有效；**但编辑已发布回答时同一条路不生效**——要走工具栏「图片」→ 弹窗「本地图片上传」的 `input[accept="image/*"]` → 等弹窗出现「已上传 1 张图片」→ 点「插入图片」。
+3. **图没插上就别继续贴后半段**：上传失败时编辑器里没有 FIGURE 块，此时「点最后一个 block 再 insertText(后半段)」会把后半段点进同一段的中间，发布后正文只剩 179 字且顺序错乱（2026-12-17 实测）。判据：blocks 里出现 FIGURE 且 `img.src` 以 `http` 开头再贴后半段；发布前打印 blocks 的 tag/长度自检；打乱后只能「编辑回答」→ 全选清空 → 重贴 → 「提交修改」。
+4. **查「这题答过没有」要看个人主页回答列表，别看问题回答列表**：被知乎折叠（`is_collapsed=true`）的回答不在问题的 answers 列表里，问题页只剩「查看我的回答」、没有「写回答」按钮（同题也不能答第二次）。`/api/v4/members/<url_token>/answers?limit=20&offset=0&include=data[*].question.id,question.title,is_collapsed` 能直接看出答过没、折叠没。
+
+**另两条机械读数**：
+- 邀请回答列表接口：`/api/v4/me/invitations/questions?limit=20&offset=N&include=data[*].inviters[*].is_following,is_followed;data[*][question].created,answer_count,visit_count,detail,excerpt&filter_by=`（1446 条翻 72 页拿 1423 条，`page.fetch` 可行）。
+- 回答复核用 `/api/v4/answers/<id>?include=content,author.name,voteup_count`（`hasImg` 判 `<img|<figure`、`hasName` 查正文），比读页面文本可靠。
+
+**Seen 1×（2026-12-17）**
