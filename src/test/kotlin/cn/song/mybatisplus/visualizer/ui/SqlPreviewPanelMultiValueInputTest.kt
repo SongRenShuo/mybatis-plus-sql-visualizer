@@ -490,6 +490,33 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         assertEquals("iBatis 占位符框（单值绑定）不挂多值图标", 0, placeholderField!!.extensions.size)
     }
 
+    /**
+     * hint 通道正例（2026-12-15 MapParams 报障的落点）：`paramHints[i].inList=true` 的参数值框挂图标，
+     * 非 IN 参数不挂。MapParams/Criteria 链的 `inList` 现在由 `buildJpaPreviewResult` 从语句模型的
+     * `Condition.In` 占位 source 自动推导，本用例钉住「hint 通道本身能正确挑出那个框」。
+     */
+    fun testHintChannelGrantsIconOnlyToInListParam() {
+        val p = openPanel(
+            PreviewResult(
+                sql = "DELETE FROM t_user WHERE id IN (?) AND status <> ?",
+                compactSql = "DELETE FROM t_user WHERE id IN (?) AND status <> ?",
+                unresolvedParams = listOf("ids", "status"),
+                paramTable = ParameterReplacer.buildParamTable(listOf("ids", "status")),
+                wrapperType = null,
+                tableName = "t_user",
+                paramHints = listOf(
+                    cn.song.mybatisplus.visualizer.sql.ParamHint(quote = false, inList = true),
+                    cn.song.mybatisplus.visualizer.sql.ParamHint(quote = false, inList = false),
+                ),
+            ),
+        )
+        assertOneMultiValueExtension(extendable(p.paramFieldForTest(0), "IN 参数值框"), "IN 参数值框")
+        val fields = valueFields(p)
+        assertEquals("值框数应为 2", 2, fields.size)
+        assertEquals("非 IN 参数值框不挂多值图标", 0, fields[1].extensions.size)
+        assertEquals("应恰有 1 个框挂多值图标", 1, multiValueFields(p).size)
+    }
+
     /** 形态兜底通道：旧文本路径 hint 缺失但 SQL 含 `IN (?,?)` ⇒ 图标仍在（对账守卫通过时）。 */
     fun testShapeFallbackChannelGrantsIconWhenHintsMissing() {
         val p = openPanel(

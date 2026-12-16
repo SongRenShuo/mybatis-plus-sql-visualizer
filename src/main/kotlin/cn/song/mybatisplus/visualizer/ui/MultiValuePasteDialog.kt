@@ -72,6 +72,10 @@ internal class MultiValuePasteDialog(
         title = MpSqlVisualizerBundle.message(
             if (initialText.isBlank()) "panel.multiValue.paste.title" else "panel.multiValue.edit.title",
         )
+        // 插件语言独立于 IDE 语言：平台默认 OK/Cancel 文案跟随 IDE（英文 IDE 下显示英文），
+        // 必须按插件 bundle 覆盖（同 SqlPreviewDialog / ExplainPlanDialog 的既有做法）。
+        setOKButtonText(MpSqlVisualizerBundle.message("dialog.ok"))
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"))
         init()
         // D333 真机走查补充：文本域里 Enter 是**换行**（「一行一个值」的输入模型要求如此），
         // 于是 DialogWrapper 的默认按钮吃不到 Enter——用户会以为「敲回车就能确定」。补 Ctrl+Enter。
@@ -157,6 +161,12 @@ internal class MultiValuePasteDialog(
 
     /** 打开瞬间的选中文本（D333-D3：必须为空串——全选会让「随手一敲」清空全部值）。 */
     internal fun selectionForTest(): String = textArea.selectedText.orEmpty()
+
+    /** 测试访问器：OK 按钮文案（断言插件语言绑定，不受 IDE 语言影响）。 */
+    internal fun okButtonTextForTest(): String = getButtonMap()[okAction]?.text ?: ""
+
+    /** 测试访问器：Cancel 按钮文案（断言插件语言绑定，不受 IDE 语言影响）。 */
+    internal fun cancelButtonTextForTest(): String = getButtonMap()[cancelAction]?.text ?: ""
 
     /** 底部灰字读数（「已识别 N 项」/「仅取前 N 项」）。 */
     internal fun countTextForTest(): String = countLabel.text

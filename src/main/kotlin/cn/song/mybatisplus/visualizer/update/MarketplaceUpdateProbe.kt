@@ -4,6 +4,10 @@ import com.google.gson.Gson
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.util.io.HttpRequests
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Marketplace 正式版兜底探测（T-ChannelBridge T4 / 方案 C，计划 §五 T4）。
@@ -71,8 +75,26 @@ object MarketplaceUpdateProbe {
      */
     const val PLUGIN_NUMERIC_ID = "33633"
 
-    /** 更新元数据接口（`size=20`：一次取够近 20 个版本，正式版发布节奏远低于此）。 */
-    const val UPDATES_URL = "https://plugins.jetbrains.com/api/plugins/$PLUGIN_NUMERIC_ID/updates?size=20"
+    /** 更新元数据接口根（`/updates`；`size` 由查询串给出）。 */
+    private const val UPDATES_BASE_URL = "https://plugins.jetbrains.com/api/plugins/$PLUGIN_NUMERIC_ID/updates"
+
+    /** 更新元数据接口全量页（`size=20`：一次取够近 20 个版本，兜底兼容性 + 对账用）。 */
+    const val UPDATES_URL = "$UPDATES_BASE_URL?size=20"
+
+    /**
+     * T-UpdateCheckPerf #4：探测**首选页大小**（`size=5`）。
+     *
+     * 实测 `size=20` 响应 gzip 195KB，其中 93% 是不解析的 `notes`；而插件发布节奏很快，可兼容的
+     * 最新正式版几乎总落在最新 5 条里。先用 `size=5`（payload 约为 `size=20` 的 1/4）即可拿到
+     * 最高可兼容版本；只有首页**没有任何可兼容条目**（通道全非空 / `since`/`until` 全不兼容等
+     * 罕见情形）才补打一次 [UPDATES_URL]（`size=20`）兜底。
+     *
+     * （已核实**不可用**的服务端参数，勿用：`fields=` / `includeNotes=` 被忽略、`/updates/latest` 404。）
+     */
+    const val PROBE_PAGE_SIZE_PRIMARY = 5
+
+    /** 按页大小拼市场更新元数据 URL（`?size=<n>`）。 */
+    internal fun updatesUrl(size: Int): String = "$UPDATES_BASE_URL?size=$size"
 
     /**
      * 包下载根（`downloads.marketplace.jetbrains.com/files/`）。
@@ -113,8 +135,22 @@ object MarketplaceUpdateProbe {
     /** 连接超时：市场接口在境外，短超时换「不拖死检查更新」（失败只是降级，代价可控）。 */
     private const val CONNECT_TIMEOUT_MS = 3_000
 
-    /** 读取超时（响应体是几十 KB 的 JSON）。 */
-    private const val READ_TIMEOUT_MS = 5_000
+    /**
+     * 单次读空闲超时（T-UpdateCheckPerf #3：5s → 3s，停滞的读更快失败）。
+     *
+     * 注意这只是**每次读**的空闲超时，本身不封顶总时长（实测无压缩路径 20s 未收完）——真正的
+     * 总上界由 [TOTAL_BUDGET_MS] 给出。
+     */
+    internal const val READ_TIMEOUT_MS = 3_000
+
+    /**
+     * T-UpdateCheckPerf #3：探测**总预算**（连接 + 全部读取，含 #4 分档的每一次请求）。
+     *
+     * 原口径只有「每次读空闲 5s」，不封顶总时长——链路一慢，「检查更新」就被拖成十几秒。
+     * 这里用一个单线程 Future 包住整次 HTTP 调用，`get(4s)` 到点即 `cancel(true)` 并返回 null
+     *（失败语义不变：探测挂了只是静默退回纯 Gitee 通道）。整次探测的最坏耗时因此有硬上界。
+     */
+    internal const val TOTAL_BUDGET_MS = 4_000L
 
     /**
      * 探测结果（计划 §五 T4 要求的最小字段集）。
@@ -171,23 +207,20 @@ object MarketplaceUpdateProbe {
             LOG.info("marketplace probe skipped: IDE build number unavailable")
             return null
         }
-        val json = runCatching { fetch(UPDATES_URL) }.getOrNull()
-        if (json.isNullOrBlank()) {
-            LOG.info("marketplace probe: no response from $UPDATES_URL")
-            return null
+        // T-UpdateCheckPerf #4：先打 size=5（常见情形最新 5 条里就有可兼容的最高版，payload 约为
+        // size=20 的 1/4）；首页没有任何可兼容条目再补打一次 size=20 兜底（保留对老版本的兼容性）。
+        val primary = fetchEntries(updatesUrl(PROBE_PAGE_SIZE_PRIMARY), fetch) ?: return null
+        var best = pickBest(primary, baseline)
+        if (best == null && primary.isNotEmpty()) {
+            val wide = fetchEntries(UPDATES_URL, fetch) ?: return null
+            best = pickBest(wide, baseline)
+            if (best == null) {
+                LOG.info("marketplace probe: no compatible release for IDE build $baseline (of ${wide.size})")
+                return null
+            }
         }
-        val entries = runCatching { Gson().fromJson(json, Array<MarketEntry>::class.java) }.getOrNull()
-        if (entries == null) {
-            LOG.info("marketplace probe: response is not a JSON array")
-            return null
-        }
-        val best = entries
-            .filter { it.isCompatibleWith(baseline) }
-            // 版本比较一律委托 [VersionComparator]（= 平台 VersionComparatorUtil）：`-beta.N < 正式版`
-            // 与数值段比较都按平台口径，自己写点分比较会重犯 T-VersionUtil 的倒挂缺陷
-            .maxWithOrNull(Comparator { a, b -> VersionComparator.compare(a.version, b.version) })
         if (best == null) {
-            LOG.info("marketplace probe: no compatible release for IDE build $baseline (of ${entries.size})")
+            LOG.info("marketplace probe: no compatible release for IDE build $baseline (of ${primary.size})")
             return null
         }
         // isCompatibleWith 已保证三者非空；此处再判一次是为了不写 `!!`（缺字段就是 null，静默降级）
@@ -201,6 +234,35 @@ object MarketplaceUpdateProbe {
             until = best.until?.takeIf { it.isNotBlank() },
         )
     }
+
+    /**
+     * 取一页市场更新元数据并解析（T-UpdateCheckPerf #4 抽出的阶段函数）：无响应/非数组/异常一律
+     * 返回 null（失败语义见类 KDoc，不抛不记 error/warn）。
+     */
+    private fun fetchEntries(url: String, fetch: (String) -> String?): List<MarketEntry>? {
+        val json = runCatching { fetch(url) }.getOrNull()
+        if (json.isNullOrBlank()) {
+            LOG.info("marketplace probe: no response from $url")
+            return null
+        }
+        val entries = runCatching { Gson().fromJson(json, Array<MarketEntry>::class.java) }.getOrNull()
+        if (entries == null) {
+            LOG.info("marketplace probe: response is not a JSON array from $url")
+            return null
+        }
+        return entries.toList()
+    }
+
+    /**
+     * 从一页条目里挑出「兼容当前 IDE 的最高版本」。
+     *
+     * 版本比较一律委托 [VersionComparator]（= 平台 VersionComparatorUtil）：`-beta.N < 正式版`
+     * 与数值段比较都按平台口径，自己写点分比较会重犯 T-VersionUtil 的倒挂缺陷。
+     */
+    private fun pickBest(entries: List<MarketEntry>, baseline: Int): MarketEntry? =
+        entries
+            .filter { it.isCompatibleWith(baseline) }
+            .maxWithOrNull(Comparator { a, b -> VersionComparator.compare(a.version, b.version) })
 
     /**
      * 单条元数据是否可用（[probe] 的过滤条件，抽成函数便于表驱动自证）。
@@ -292,15 +354,40 @@ object MarketplaceUpdateProbe {
     /**
      * 真实取数：平台内置 [HttpRequests]（尊重 IDE 代理设置），零第三方依赖，超时有界。
      * 任何失败（超时/非 2xx/连接异常）返回 null——**不记 error/warn**（计划 §五 T4 失败语义）。
+     *
+     * T-UpdateCheckPerf #3：用**总预算** [TOTAL_BUDGET_MS] 包住整次 HTTP 调用（连接 + 全部读取），
+     * `Future.get(4s)` 到点即 `cancel(true)` 并返回 null。原口径只有「每次读空闲 5s」，不封顶总时长
+     *（实测无压缩路径 20s 未收完）。每次探测新建线程、`finally` `shutdownNow`（daemon）——无持久
+     * 常驻线程，不牵连动态卸载的类加载器（T-DynUpdate 顾虑）。
      */
-    private fun fetchText(url: String): String? = runCatching {
-        HttpRequests.request(url)
-            .connectTimeout(CONNECT_TIMEOUT_MS)
-            .readTimeout(READ_TIMEOUT_MS)
-            .productNameAsUserAgent()
-            .throwStatusCodeException(true)
-            .readString(null)
-    }.getOrNull()
+    private fun fetchText(url: String): String? {
+        val executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "mpvs-marketplace-probe").apply { isDaemon = true }
+        }
+        try {
+            val task = executor.submit(Callable {
+                HttpRequests.request(url)
+                    .connectTimeout(CONNECT_TIMEOUT_MS)
+                    .readTimeout(READ_TIMEOUT_MS)
+                    .productNameAsUserAgent()
+                    .throwStatusCodeException(true)
+                    .readString(null)
+            })
+            return task.get(TOTAL_BUDGET_MS, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            LOG.info("marketplace probe: total budget ${TOTAL_BUDGET_MS}ms exceeded — $url")
+            return null
+        } catch (e: InterruptedException) {
+            // 后台任务被取消（用户关了进度/IDE 退出）——恢复中断标记，降级 null
+            Thread.currentThread().interrupt()
+            return null
+        } catch (e: Exception) {
+            // 非 2xx / 连接失败等一律降级 null（失败语义见类 KDoc，不记 error/warn）
+            return null
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 
     /**
      * 市场接口的单条更新元数据（**只声明本类用得到的字段**；Gson 按字段名映射，缺字段留 null）。

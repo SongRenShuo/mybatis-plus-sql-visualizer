@@ -89,6 +89,12 @@ object PluginUpdateRunner {
      *（规则见 [mergeWithMarketplace]）。**这一步完全受 [UpdateSourcePolicy] 约束**：`custom` 档
      * 一次市场请求都不发（用户/企业明确选了只走内测，不能反手把他升到正式版，计划 §十二 M3）。
      *
+     * T-UpdateCheckPerf #1（**Gitee 优先短路**）：清单已得出 [CheckResult.Available]（高于当前的新版）
+     * 时**直接返回、不探测市场**——用户确认「检查更新应优先 Gitee」，且此时市场探测纯属白跑
+     *（常见场景清单已是新 beta、市场最高反而更低）。`UpToDate` 仍探测（交叉核对正式版，保住
+     *「正式版已发、清单落后、市场更高」这一档的双源兜底）；`Failure` 也不探测。耗时与短路与否
+     * 由 `LOG.info` 埋点记下（#2）。
+     *
      * @param currentVersion 当前插件版本（[PluginVersion.current]）；不可读视为失败。
      * @param manifestUrl 本次读取的清单地址（T-DevUpdateChannel：开发版通道传
      *   [UpdateSource.previewManifestUrl]）。**刻意排在 `fetch` 之前**——Kotlin 的尾随 lambda
@@ -113,6 +119,8 @@ object PluginUpdateRunner {
         }
         val url = manifestUrl
         UpdateSource.logOverrideIfAny(url)
+        val checkStart = System.nanoTime()
+        val giteeStart = System.nanoTime()
         val single = when (val outcome = fetch(url)) {
             is UpdateApi.FetchOutcome.NetworkError ->
                 CheckResult.Failure(FailureKind.NETWORK, outcome.description)
@@ -132,12 +140,64 @@ object PluginUpdateRunner {
                 }
             }
         }
-        return mergeWithMarketplace(single, currentVersion, policy, probeEnabled, probe)
+        val giteeMs = elapsedMs(giteeStart)
+        // T-UpdateCheckPerf #1（Gitee 优先短路）：清单已给出「高于当前的新版」⇒ 直接以 Gitee 为准，
+        // **不再探测市场**。此前 `probe()` 在版本比较之前无条件执行（每次「检查更新」都多一条
+        // 195KB / ≈6s 的外网请求），而常见场景清单已是新 beta、市场最高反而更低——探测纯属白跑。
+        // 只短路 `Available`：`UpToDate` 仍走探测，保住「正式版已发、清单落后、市场更高」这一档的
+        // 双源兜底；`Failure` 也不探测（清单侧失败如实报错，不被市场读数盖掉）。
+        if (single is CheckResult.Available) {
+            val totalMs = elapsedMs(checkStart)
+            LOG.info(
+                "check: gitee=${giteeMs}ms result=Available(${single.manifest.version}) " +
+                    "shortCircuit=true probe=skipped total=${totalMs}ms",
+            )
+            return single
+        }
+        // T-UpdateCheckPerf #2：成功/合并路径此前零日志——给探针套一层计时，记下 probe ms 与结果
+        var probeCalled = false
+        var probeMs = -1L
+        var probeRelease: MarketplaceUpdateProbe.Release? = null
+        val timedProbe: () -> MarketplaceUpdateProbe.Release? = {
+            probeCalled = true
+            val probeStart = System.nanoTime()
+            try {
+                probe().also { probeRelease = it }
+            } finally {
+                probeMs = elapsedMs(probeStart)
+            }
+        }
+        val merged = mergeWithMarketplace(single, currentVersion, policy, probeEnabled, timedProbe)
+        val totalMs = elapsedMs(checkStart)
+        val probeDesc = if (!probeCalled) {
+            "skipped"
+        } else {
+            "called(${probeMs}ms, release=${probeRelease?.version ?: "null"})"
+        }
+        LOG.info(
+            "check: gitee=${giteeMs}ms result=${describe(single)} probe=$probeDesc " +
+                "merged=${describe(merged)} shortCircuit=false total=${totalMs}ms",
+        )
+        return merged
+    }
+
+    /** 耗时毫秒（T-UpdateCheckPerf #2 埋点用）：`nanoTime` 差值取整毫秒。 */
+    private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / 1_000_000
+
+    /** 检查结果的一行摘要（T-UpdateCheckPerf #2 耗时日志用）。 */
+    private fun describe(result: CheckResult): String = when (result) {
+        is CheckResult.Available -> "Available(${result.manifest.version})"
+        CheckResult.UpToDate -> "UpToDate"
+        is CheckResult.Failure -> "Failure(${result.kind})"
     }
 
     /**
      * 双源合并（T-ChannelBridge T4，计划 §五 T4 + §十二 M3）：`policy = marketplace` 时取
      * `max(市场最高, 内测清单最高)`，市场胜出则返回**市场包地址**的 [CheckResult.Available]。
+     *
+     * T-UpdateCheckPerf #1：Gitee 优先——[check] 在调用本函数**之前**已对 [CheckResult.Available]
+     * 短路（不探测市场），故本函数实际只会收到 `UpToDate` / `Failure`（`Available` 分支的 baseline
+     * 逻辑保留作防御与「同版本 Gitee 胜」口径）。Gitee 有更新时永远以 Gitee 为准。
      *
      * 逐条对齐计划口径：
      * - **相等或市场更低 → 维持原结果**（`UpToDate` / 原 `Available`）——「同版本不打扰」是既有

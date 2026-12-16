@@ -412,4 +412,92 @@ class DynamicInstallSupportTest {
         }
         error("未定位到仓库根（src/main/kotlin 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
     }
+
+    // ------------------------------------------------------------------
+    // 装载前预检（T-HotUpdatePreflight，2026-12-15 真机事故后加）
+    // ------------------------------------------------------------------
+
+    /**
+     * 平台 `DynamicPlugins` 的假实现：只提供预检两个入口 + 一个「参数类型对不上」的干扰方法。
+     * 真平台方法签名是 `(PluginMainDescriptor)`，这里用 `Any?` 模拟「可赋值」形态。
+     */
+    private class FakeDynamicPlugins(
+        private val reason: String? = null,
+        private val allowed: Boolean = true,
+    ) {
+        fun validateCanLoadWithoutRestart(descriptor: Any?): String? = reason
+        fun checkCanLoadWithoutRestart(descriptor: Any?): Boolean = allowed
+        fun unrelated(descriptor: String): String = "never called"
+    }
+
+    private fun fakeApi(
+        fake: FakeDynamicPlugins = FakeDynamicPlugins(),
+        methodName: String? = "validateCanLoadWithoutRestart",
+    ): DynamicInstallSupport.PlatformApi {
+        val probe = FakeDynamicPlugins::class.java.methods
+            .first { it.name == (methodName ?: "validateCanLoadWithoutRestart") && it.parameterTypes.size == 1 }
+        return DynamicInstallSupport.PlatformApi(
+            dynamicPlugins = fake,
+            unloadGate = DynamicInstallSupport.UnloadGate(DynamicInstallSupport.UnloadGateFamily.VALIDATE, probe),
+            unloadPluginMethod = probe,
+            unloadPluginOptions = null,
+            installAndLoadMethod = probe,
+            loadFromArtifactMethod = probe,
+            findPluginMethod = probe,
+            validateCanLoadMethod = if (methodName == null) null else probe,
+            validateCanLoadReturnsReason = methodName?.startsWith("validate") ?: false,
+        )
+    }
+
+    @Test
+    fun `装载前预检_平台给出原因时必须拦下`() {
+        val api = fakeApi(FakeDynamicPlugins(reason = "non-dynamic EP applicationInitializedListener"))
+        assertEquals(
+            "validate 族的平台原话要原样回传（日志/通知都要能看见真因）",
+            "non-dynamic EP applicationInitializedListener",
+            api.validateCanLoad(Any()),
+        )
+    }
+
+    @Test
+    fun `装载前预检_boolean族拒绝也必须拦下`() {
+        assertNotNull(
+            "checkCanLoadWithoutRestart=false 时不得返回 null（null 语义是「平台未表态」）",
+            fakeApi(FakeDynamicPlugins(allowed = false), "checkCanLoadWithoutRestart").validateCanLoad(Any()),
+        )
+        assertNull(
+            "允许装载时返回 null，调用方继续走热替换",
+            fakeApi(FakeDynamicPlugins(allowed = true), "checkCanLoadWithoutRestart").validateCanLoad(Any()),
+        )
+    }
+
+    @Test
+    fun `装载前预检_平台无该API时按未表态放行`() {
+        assertNull(
+            "243 没有 validateCanLoadWithoutRestart —— 预检跳过、维持原行为，不能因为预检自己缺失就把能装的包拦下",
+            fakeApi(methodName = null).validateCanLoad(Any()),
+        )
+    }
+
+    @Test
+    fun `装载前预检_描述符类型对不上时跳过而非崩溃`() {
+        // 干扰方法的首参是 String；描述符是任意对象 ⇒ 预检必须自查类型后跳过
+        assertNull(fakeApi(methodName = "unrelated").validateCanLoad(Any()))
+    }
+
+    @Test
+    fun `装载前预检必须排在卸载之前`() {
+        val source = stripComments(
+            repoRoot().resolve("src/main/kotlin/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.kt").readText(),
+        )
+        val preflight = source.indexOf("api.validateCanLoad(")
+        val unload = source.indexOf("unloadAndInstallOnEdt(")
+        assertTrue("源码里找不到装载前预检调用 api.validateCanLoad(...)", preflight >= 0)
+        assertTrue("源码里找不到卸载/装载调用 unloadAndInstallOnEdt(...)", unload >= 0)
+        assertTrue(
+            "装载前预检必须先于卸载执行——否则新版被平台拒绝时旧版已经卸掉，插件在运行中的 IDE 里直接消失" +
+                "（2026-12-15 真机事故形态）",
+            preflight < unload,
+        )
+    }
 }

@@ -1999,6 +1999,33 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "灵敏度=删掉任一写入边的超帽清空行 → resolvedCallSiteKeys 经生产写入边用例恰红；" +
                     "删掉 gateCachePut 的同工程旧键清除 → 旧键残留断言恰红。",
             ),
+            GuardEntry(
+                "convention/DialogButtonTextLocalizationGuardTest.kt",
+                listOf(
+                    DecisionFn("dialogButtonViolations", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "okLocalizedInCreateActions",
+                        FnKind.HELPER,
+                        "形态谓词（返回 Boolean，不是判定内核）：判断覆盖 createActions 的子类是否按插件 bundle " +
+                            "设了 OK 按钮文案；被 dialogButtonViolations 调用。",
+                        via = listOf("dialogButtonViolations"),
+                    ),
+                    DecisionFn(
+                        "cancelLocalizedInCreateActions",
+                        FnKind.HELPER,
+                        "形态谓词（返回 Boolean，不是判定内核）：判断覆盖 createActions 的子类是否按插件 bundle " +
+                            "设了 Cancel 按钮文案；被 dialogButtonViolations 调用。",
+                        via = listOf("dialogButtonViolations"),
+                    ),
+                ),
+                "对话框按钮文案本地化守卫（2026-12-15，用户再次报障「弹窗右下角两个按钮是英文」）：" +
+                    "扫描声明 `: DialogWrapper(` 的 src/main 源文件——未覆盖 createActions 的须同时设 " +
+                    "setOKButtonText/setCancelButtonText（插件 bundle）；覆盖了 createActions 且用到平台 " +
+                    "okAction/cancelAction 的须本地化（setXxxButtonText 或 putValue(Action.NAME, bundle)）。" +
+                    "判定内核 dialogButtonViolations 返回违规点清单；两个 Boolean 谓词登记为 HELPER。" +
+                    "自证（test_对话框按钮文案守卫灵敏度自证）四态：默认且未设文案必点名（2 条）、补两处 " +
+                    "set 后放行、覆盖 createActions 用平台 cancelAction 必点名（1 条）、ShareDialog 的 putValue 形态放行。",
+            ),
         )
     }
 }
