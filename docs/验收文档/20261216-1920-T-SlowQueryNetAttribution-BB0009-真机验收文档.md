@@ -23,7 +23,7 @@
 
 | 前置项 | 读数 |
 |---|---|
-| 沙盒容器 | `build/MPSV-NETBASELINE`（`.local/netbaseline-ui243.init.gradle`，`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
+| 沙盒容器 | `build/MPSV-NETBASELINE`（独立 `sandboxContainer`、`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
 | 并行任务登记 | `parallel_tasks.py register --name T-NetBaseline-GUI` |
 | 在役包核验 | `plugins/mybatis-plus-sql-visualizer/lib/mybatis-plus-sql-visualizer-2026.12.16.jar`（19:00 构建）；javap 确认含 `NetworkLatencyAttribution` / `NetworkLatencyService` / `formatNetworkSuspectFragment` |
 | 项目 JDK | 沙盒 `config/options/jdk.table.xml` 登记本机 `D:/HuanJing/Java/jdk1.8.0_181` 为 `temurin-1.8`（首启报 SDK 缺失，补表后 demo 可运行） |
