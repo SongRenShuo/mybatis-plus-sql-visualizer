@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.log.CaptureProvenance
 import cn.song.mybatisplus.visualizer.log.DurationKind
 import cn.song.mybatisplus.visualizer.log.LogSqlEntry
 import cn.song.mybatisplus.visualizer.log.LogSqlParam
+import cn.song.mybatisplus.visualizer.log.NetworkLatencyAttribution
 import cn.song.mybatisplus.visualizer.log.SqlSource
 import cn.song.mybatisplus.visualizer.sql.SqlDateLiteral
 
@@ -48,6 +49,11 @@ object AgentEventAdapter {
         // 无账本/无交集原值返回（诚实降级）。
         val rawDurationMs = event.durationNanos / 1_000_000L
         val durationMs = DebuggerSuspendTracker.compensatedDurationMs(event.timestamp, rawDurationMs)
+        // T-SlowQueryNetAttribution T1（BB-0009）：端点键 `host:port`——网络基线归因的查询键。
+        // 与 databaseName 同源（event.url）且同走 JdbcUrlDialects.targetOf（凭据解析期已剔除）；
+        // 端口缺失/畸形 → null（不猜默认端口），该条目不做网络归因。
+        val target = JdbcUrlDialects.targetOf(event.url)
+        val networkEndpoint = NetworkLatencyAttribution.endpointKey(target?.host, target?.port)
         return LogSqlEntry(
             rawSql = event.sql,
             restoredSql = restored,
@@ -84,6 +90,8 @@ object AgentEventAdapter {
             dialectName = dialectName,
             // O-147 W0：通道归因打标——agent 事件适配产物恒为 AGENT
             captureProvenance = CaptureProvenance.AGENT,
+            // T-SlowQueryNetAttribution T1（BB-0009）：网络基线归因端点（host:port；无端口 → null）
+            networkEndpoint = networkEndpoint,
         )
     }
 

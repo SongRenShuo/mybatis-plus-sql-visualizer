@@ -613,6 +613,15 @@
              代码读取：log/agent/DebuggerSuspendTracker.REGISTRY_KEY。 -->
         <registryKey key="sqlvis.log.durationSuspendCompensation" defaultValue="true"
                      description="Subtract debugger-suspend wall-clock overlaps from agent-measured SQL durations (breakpoint pauses inflate the wall clock). Disable to keep raw wall-clock durations."/>
+        <!-- T-SlowQueryNetAttribution T1（BB-0009）：慢查询的网络基线归因。默认开：对 agent 条目的
+             数据库端点 host:port 做无凭据 TCP 连接 RTT 探测（不跑基准 SQL、不新建数据库连接、不读凭据），
+             端点读数异常时把该条慢查询标为「网络疑似」而不计入 SQL 慢查询计数；关掉＝不做探测、
+             不标记（旧行为，回退通道）。
+             代码读取：log/NetworkLatencyAttribution.REGISTRY_ENABLED_KEY / REGISTRY_MIN_ABNORMAL_MS。 -->
+        <registryKey key="sqlvis.log.networkLatencyAttribution" defaultValue="true"
+                     description="Attribute slow SQL entries to the network link: probe the entry's database endpoint host:port with a credential-free TCP connect RTT and flag entries whose endpoint reading is abnormal (probe timeout, RTT at or above minAbnormalMs, or an abrupt spike over the baseline) as network-suspect instead of counting them as slow SQL. Disable to skip probing and flagging entirely."/>
+        <registryKey key="sqlvis.log.networkLatencyAttribution.minAbnormalMs" defaultValue="80"
+                     description="Absolute TCP connect RTT threshold in milliseconds above which an endpoint reading counts as abnormal (network latency attribution, default 80 ms)."/>
         <!-- T-McpGlobalBreakHardening：MCP 外部会话门控的过滤 EP 逃生开关。默认开＝按平台契约注册
              过滤 provider；关掉即完全不注册（门控不生效，平台内置 MCP Server 不受影响）。
              用途：万一平台再改过滤器契约，用户可只关这一项而不用卸载插件。
