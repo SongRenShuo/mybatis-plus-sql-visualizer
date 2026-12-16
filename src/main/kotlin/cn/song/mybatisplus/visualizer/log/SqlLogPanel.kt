@@ -2298,7 +2298,13 @@ class SqlLogPanel(
         val thresholdMs = PluginSettings.getInstance().state.slowQueryThresholdMs
         val networkService = NetworkLatencyService.getInstance(project)
         val networkReadings = networkService.snapshot()
+        val previousNetworkReadings = entryCellRenderer.networkReadings
         entryCellRenderer.networkReadings = networkReadings
+        // T-SlowQueryNetAttribution T3 真机验收修复：探测完成回调只重刷一拍、模型往往无差分
+        // （applyIncremental 走 Same 分支），渲染器读数虽已更新但不会触发 JList 重绘，徽章要等
+        // 滚动/窗口重绘才出现。读数快照变化时显式 repaint，保证「探测落地即出徽章」。
+        val networkReadingsChanged = previousNetworkReadings != networkReadings
+        if (networkReadingsChanged) list.repaint()
         slowQueryCounter.thresholdMs = thresholdMs
         slowQueryCounter.reset()
         val suspectEndpoints = LinkedHashSet<String>()
