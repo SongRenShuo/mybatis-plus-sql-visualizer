@@ -81,9 +81,10 @@ internal object SqlEntryPresentation {
         showDuration: Boolean,
         templateCounts: Map<String, Int>,
         dedupeCounts: Map<String, Int> = emptyMap(),
+        networkReadings: Map<String, NetworkLatencyReading> = emptyMap(),
     ): List<SqlTextFragment> =
         headerStaticFragments(entry, showDuration) +
-            headerBadgeFragments(entry, templateCounts, dedupeCounts) +
+            headerBadgeFragments(entry, templateCounts, dedupeCounts, networkReadings = networkReadings) +
             headerSourceFragments(entry)
 
     /**
@@ -106,17 +107,22 @@ internal object SqlEntryPresentation {
     }
 
     /**
-     * 动态徽章段（券01 每次算，不可缓存）：⨉去重 + ×N 同结构 + 疑似 N+1（D216）。
-     * 三个徽章的输入是面板级快照 map，随流式灌入每拍变化——进缓存会吞更新。
+     * 动态徽章段（券01 每次算，不可缓存）：⨉去重 + ×N 同结构 + 疑似 N+1（D216）+ 网络链路疑似（T2）。
+     * 四个徽章的输入是面板级快照 map，随流式灌入每拍变化——进缓存会吞更新。
      *
      * T-HdAbsorb D216 第二刀：[nplusOneSuspects] 由日志页渲染器从 buffer 窗口判定集取
      * （刷新拍一次产出）；null = 历史页/未接线调用方，回落第一刀会话级计数判定。
+     *
+     * T-SlowQueryNetAttribution T2（BB-0009）：[networkReadings] 是 `NetworkLatencyService.snapshot()`
+     * 的面板级快照（每刷新拍取一次）；空 = 未接线/无读数 → 不出网络徽章（形态与改前一致）。
+     * 该段**必须留在动态段**：读数每拍变化，进条目级静态缓存会吞掉归因更新。
      */
     fun headerBadgeFragments(
         entry: LogSqlEntry,
         templateCounts: Map<String, Int>,
         dedupeCounts: Map<String, Int> = emptyMap(),
         nplusOneSuspects: Set<String>? = null,
+        networkReadings: Map<String, NetworkLatencyReading> = emptyMap(),
     ): List<SqlTextFragment> = buildList {
         // UI013：同键的其他来源可能有丢弃计数，不能把徽章借给未参与去重的 Sharding 执行。
         dedupeCounts[entry.dedupeKey]?.takeIf { it > 0 && entry.source != SqlSource.SHARDINGSPHERE }?.let {
@@ -129,6 +135,10 @@ internal object SqlEntryPresentation {
         // T-Nplus1Aggregate D235：挂 NPLUS_ONE_BADGE_TAG——点击命中判定靠片段 tag 定位徽章矩形。
         formatNplusOneSuspectFragment(entry, templateCounts, false, nplusOneSuspects)?.let {
             add(SqlTextFragment(it.first, it.second, NPLUS_ONE_BADGE_TAG))
+        }
+        // T-SlowQueryNetAttribution T2：网络链路疑似徽章（口径与工具栏计数同源：isNetworkSuspect）。
+        formatNetworkSuspectFragment(entry, false, networkReadings)?.let {
+            add(SqlTextFragment(it.first, it.second))
         }
     }
 
