@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
+import cn.song.mybatisplus.visualizer.util.FatalErrors
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
@@ -106,6 +107,7 @@ class NetworkLatencyService(private val project: Project) : Disposable {
         try {
             executor.execute { runProbe(ep, onUpdated) }
         } catch (t: Throwable) {
+            if (FatalErrors.isFatal(t)) throw t
             // 已 dispose / 队列被拒：回收在飞标记，不抛给调用方（面板刷新路径不允许炸）
             inFlight.remove(ep)
             LOG.debug("network latency probe rejected: endpoint=$ep", t)
@@ -138,6 +140,7 @@ class NetworkLatencyService(private val project: Project) : Disposable {
             val rtt = try {
                 (probeForTest ?: ::probeTcp).invoke(endpoint, CONNECT_TIMEOUT_MS)
             } catch (t: Throwable) {
+                if (FatalErrors.isFatal(t)) throw t
                 LOG.debug("network latency probe failed: endpoint=$endpoint", t)
                 null
             }
@@ -199,6 +202,7 @@ class NetworkLatencyService(private val project: Project) : Disposable {
             }
             (System.nanoTime() - startNanos) / 1_000_000L
         } catch (t: Throwable) {
+            if (FatalErrors.isFatal(t)) throw t
             null
         }
     }
