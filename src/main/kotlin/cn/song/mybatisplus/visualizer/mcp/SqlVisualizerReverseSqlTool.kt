@@ -45,7 +45,7 @@ open class SqlVisualizerReverseSqlTool : McpToolsetSupport("sqlv_reverse_sql") {
         sql: String,
         maps: Boolean = false,
         mapperVariable: String = "",
-    ): String = audit("sqlv_reverse_sql") { reverseSql(sql, maps, mapperVariable) }
+    ): String = audit("sqlv_reverse_sql") { McpEnvelope.exact(reverseSql(sql, maps, mapperVariable)) }
 
     /** 纯函数核心（零 IDE 依赖）。 */
     internal fun reverseSql(sql: String, maps: Boolean = false, mapperVariable: String = ""): String {

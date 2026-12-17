@@ -68,7 +68,7 @@ object McpToolsetDynamicRegistrar {
     /** T-McpGlobalBreakHardening：壳 FQN → 已注册实例（总开关关闭时按实例摘除）。 */
     internal val registeredInstances = mutableMapOf<String, Any>()
 
-    /** 十一工具类清单（R14 T-HistorySearch 增至十一；McpToolGate.TOOL_NAMES 一一对应，守卫测试对账单一事实）。 */
+    /** 十二工具类清单（D3 起十二：R14 十一 + `sqlv_index_stats`；McpToolGate.TOOL_NAMES 一一对应，守卫测试对账单一事实）。 */
     internal val TOOL_CLASSES = listOf(
         SqlVisualizerRenderSqlTool::class.java,
         SqlVisualizerSchemaContextTool::class.java,
@@ -81,6 +81,7 @@ object McpToolsetDynamicRegistrar {
         SqlVisualizerReverseSqlTool::class.java,
         SqlVisualizerMapperCheckTool::class.java,
         SqlVisualizerHistorySearchTool::class.java,
+        SqlVisualizerIndexStatsTool::class.java,
     )
 
     /** 探测＋全量注册；已注册或探测失败（无 mcpServer 新形态）时零操作。

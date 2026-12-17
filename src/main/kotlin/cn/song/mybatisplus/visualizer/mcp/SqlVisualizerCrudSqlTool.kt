@@ -50,7 +50,7 @@ open class SqlVisualizerCrudSqlTool : McpToolsetSupport("sqlv_crud_sql") {
     ): String = audit("sqlv_crud_sql") {
         val project = requireProject()
         requireSmart(project)
-        crudOutput(resolveSpec(project, filePath, className))
+        McpEnvelope.exact(crudOutput(resolveSpec(project, filePath, className)))
     }
 
     /** 实体定位 + 规格适配（PSI 读包 ReadAction；非挂起——测试在 fixture 里直调）。 */

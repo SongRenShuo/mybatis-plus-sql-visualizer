@@ -27,7 +27,7 @@ object McpToolGate {
     /** 自家工具名前缀（命名硬约定 T-McpToolNaming 同源；O-68 过滤谓词按此识别自家工具）。 */
     const val TOOL_NAME_PREFIX = "sqlv_"
 
-    /** 全部注册工具名（与 McpToolsetDynamicRegistrar.TOOL_CLASSES 一一对应，守卫测试对账单一清单；R14 起十一工具）。 */
+    /** 全部注册工具名（与 McpToolsetDynamicRegistrar.TOOL_CLASSES 一一对应，守卫测试对账单一清单；R14 起十一工具 + D3 起十二工具）。 */
     val TOOL_NAMES: List<String> = listOf(
         "sqlv_render_sql",
         "sqlv_schema_context",
@@ -40,6 +40,7 @@ object McpToolGate {
         "sqlv_reverse_sql",
         "sqlv_mapper_check",
         "sqlv_history_search",
+        "sqlv_index_stats",
     )
 
     /** 总开关（插件 MCP 功能是否启用）；测试环境服务未注册兜底 true（与设置默认值一致）。 */
