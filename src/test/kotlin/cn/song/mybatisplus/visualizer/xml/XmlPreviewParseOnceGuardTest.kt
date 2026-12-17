@@ -182,9 +182,9 @@ class XmlPreviewParseOnceGuardTest {
         assertEquals("$label：扫描结果（dottedRefIds）", oldScan?.dottedRefIds, newScan?.dottedRefIds)
 
         val oldFragments = if (oldScan == null) CrossNamespaceFragments.EMPTY
-        else XmlCrossNsFragmentResolver.collect(oldScan, targetFiles)
+        else XmlCrossNsFragmentResolver.INSTANCE.collect(oldScan, targetFiles)
         val newFragments = if (newScan == null) CrossNamespaceFragments.EMPTY
-        else XmlCrossNsFragmentResolver.collect(newScan, targetFiles)
+        else XmlCrossNsFragmentResolver.INSTANCE.collect(newScan, targetFiles)
         assertEquals("$label：fragments 逐字相等", oldFragments.fragments, newFragments.fragments)
         assertEquals("$label：failures 逐字相等", oldFragments.failures, newFragments.failures)
 
@@ -210,7 +210,7 @@ class XmlPreviewParseOnceGuardTest {
     fun `E2 形态二_跨命名空间include`() {
         val text = crossNamespaceMapper()
         assertPathsEquivalent("跨命名空间 include", text)
-        val fragments = XmlCrossNsFragmentResolver.collect(scanFromDocument(text)!!, targetFiles)
+        val fragments = XmlCrossNsFragmentResolver.INSTANCE.collect(scanFromDocument(text)!!, targetFiles)
         assertEquals(
             "跨命名空间片段必须照旧命中",
             mapOf("com.demo.BaseMapper.cols" to "id, name"),
@@ -223,7 +223,7 @@ class XmlPreviewParseOnceGuardTest {
     fun `E2 形态三_循环include`() {
         val text = cyclicIncludeMapper()
         assertPathsEquivalent("循环 include", text)
-        val fragments = XmlCrossNsFragmentResolver.collect(scanFromDocument(text)!!, targetFiles)
+        val fragments = XmlCrossNsFragmentResolver.INSTANCE.collect(scanFromDocument(text)!!, targetFiles)
         assertEquals(
             "全限定自引用的 refid 照旧进片段表（成环由展开器处理，不在扫描期）",
             mapOf("com.demo.BaseMapper.loop" to "1 = 1"),
@@ -235,11 +235,11 @@ class XmlPreviewParseOnceGuardTest {
     fun `E2 形态四_缺片段`() {
         val text = missingFragmentMapper()
         assertPathsEquivalent("缺片段", text)
-        val fragments = XmlCrossNsFragmentResolver.collect(scanFromDocument(text)!!, targetFiles)
+        val fragments = XmlCrossNsFragmentResolver.INSTANCE.collect(scanFromDocument(text)!!, targetFiles)
         assertTrue("缺片段不得产出片段：${fragments.fragments}", fragments.fragments.isEmpty())
         assertTrue(
             "缺片段必须给出失败原因：${fragments.failures}",
-            fragments.failures.getValue("com.demo.Missing.cols").contains("未找到 namespace 为 com.demo.Missing"),
+            fragments.failures["com.demo.Missing.cols"]!!.contains("未找到 namespace 为 com.demo.Missing"),
         )
     }
 
@@ -276,17 +276,17 @@ class XmlPreviewParseOnceGuardTest {
         assertEquals(
             "无 project 的纯文本链沿用空表降级",
             CrossNamespaceFragments.EMPTY,
-            XmlCrossNsFragmentResolver.resolve(text, null),
+            XmlCrossNsFragmentResolver.INSTANCE.resolve(text, null),
         )
         assertEquals(
             "扫描结果重载同样空表",
             CrossNamespaceFragments.EMPTY,
-            XmlCrossNsFragmentResolver.resolve(scanFromDocument(text), null),
+            XmlCrossNsFragmentResolver.INSTANCE.resolve(scanFromDocument(text), null),
         )
         assertEquals(
             "null 扫描结果（非良构 / 预筛判零 include）同样空表",
             CrossNamespaceFragments.EMPTY,
-            XmlCrossNsFragmentResolver.resolve(null as XmlIncludeScan?, null),
+            XmlCrossNsFragmentResolver.INSTANCE.resolve(null as XmlIncludeScan?, null),
         )
     }
 
@@ -296,7 +296,7 @@ class XmlPreviewParseOnceGuardTest {
     fun `E3 一次preview恰解析一次_带include`() {
         val text = mapper(200, withInclude = true)
         var result: PreviewResult? = null
-        val delta = parseDelta { result = XmlPreviewService.preview(text, "s0", null) }
+        val delta = parseDelta { result = XmlPreviewService.INSTANCE.preview(text, "s0", null) }
         // 口径：纯文本链（project == null）一次预览恰解析 1 次。**IDE 路径（project 非空）**的同一条
         // 断言在 `psi/XmlCrossNsFragmentResolverTest.testT_PreviewParseOnce_IDE路径每次预览恰一次整份解析`
         // ——那边改动前是 2 次（`resolve` 内扫描 + `parse`），纯文本链因 `resolve` 见 null 直接早退
@@ -310,7 +310,7 @@ class XmlPreviewParseOnceGuardTest {
     fun `E3 一次preview恰解析一次_零include`() {
         val text = mapper(200, withInclude = false)
         var result: PreviewResult? = null
-        val delta = parseDelta { result = XmlPreviewService.preview(text, "s0", null) }
+        val delta = parseDelta { result = XmlPreviewService.INSTANCE.preview(text, "s0", null) }
         assertEquals("零 include 时那一次扫描也不该发生（预筛 + DOM 复用）", 1L, delta)
         assertTrue("预览必须照旧产出 SQL：${result!!.sql}", result!!.sql.contains("SELECT"))
     }
@@ -319,7 +319,7 @@ class XmlPreviewParseOnceGuardTest {
     fun `E3 语句选择与渲染面不变_新旧链同结果`() {
         val text = mapper(20, withInclude = true)
         // 纯文本链端到端结果（与 T-PreviewParseOnce 前逐字一致）：这条兼作「DOM 复用没改语义」的守卫
-        val result = XmlPreviewService.preview(text, "s7", null)
+        val result = XmlPreviewService.INSTANCE.preview(text, "s7", null)
         assertNull("无 project 的普通 mapper 不应有警示：${result.warning}", result.warning)
         assertTrue("渲染出的是被选中语句：${result.sql}", result.sql.contains("guard_table"))
         assertEquals("参数清单（#{} 顺序）", listOf("id", "status"), result.unresolvedParams.take(2))

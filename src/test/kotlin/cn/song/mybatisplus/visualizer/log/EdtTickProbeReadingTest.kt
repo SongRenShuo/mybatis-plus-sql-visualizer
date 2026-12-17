@@ -59,11 +59,11 @@ class EdtTickProbeReadingTest : BasePlatformTestCase() {
             stats,
         )
         println(
-            "[edt-tick] scanAll ticks=$ticks count=${stats!!.count} " +
-                "mean=${"%.3f".format(stats.meanMs)}ms p50=${"%.3f".format(stats.p50Ms)}ms " +
-                "p90=${"%.3f".format(stats.p90Ms)}ms max=${"%.3f".format(stats.maxMs)}ms",
+            "[edt-tick] scanAll ticks=$ticks count=${stats!!.count()} " +
+                "mean=${"%.3f".format(stats.meanMs())}ms p50=${"%.3f".format(stats.p50Ms())}ms " +
+                "p90=${"%.3f".format(stats.p90Ms())}ms max=${"%.3f".format(stats.maxMs())}ms",
         )
-        assertTrue("应采到 $ticks 个样本", stats.count >= ticks.toLong())
+        assertTrue("应采到 $ticks 个样本", stats.count() >= ticks.toLong())
     }
 
     /**
@@ -98,9 +98,9 @@ class EdtTickProbeReadingTest : BasePlatformTestCase() {
         val stats = LogPerfProbe.sampleStats("LogBridge.scanAll")
         assertNotNull("含已挂控制台的 scanAll 也必须留样本", stats)
         println(
-            "[edt-tick] scanAll(含控制台) ticks=$ticks count=${stats!!.count} " +
-                "mean=${"%.3f".format(stats.meanMs)}ms p50=${"%.3f".format(stats.p50Ms)}ms " +
-                "p90=${"%.3f".format(stats.p90Ms)}ms max=${"%.3f".format(stats.maxMs)}ms",
+            "[edt-tick] scanAll(含控制台) ticks=$ticks count=${stats!!.count()} " +
+                "mean=${"%.3f".format(stats.meanMs())}ms p50=${"%.3f".format(stats.p50Ms())}ms " +
+                "p90=${"%.3f".format(stats.p90Ms())}ms max=${"%.3f".format(stats.maxMs())}ms",
         )
     }
 

@@ -281,7 +281,7 @@ class SqlPreviewTopRowLayoutTest : BasePlatformTestCase() {
                 ?.second
             assertNotNull("「更多」菜单必须含「查看计划树」动作", action)
             val generationBefore = panel.explainStructuredGeneration
-            action!!.invoke()
+            action!!.run()
             waitForEdt()
             // 非空绿：代际只在真进入 EXPLAIN 提交链时递增（早退分支不增）——用它证明本用例
             // 真的跑到了 decide/回退那一侧，而不是在「没有 SQL 文本」这类前置早退处空过。

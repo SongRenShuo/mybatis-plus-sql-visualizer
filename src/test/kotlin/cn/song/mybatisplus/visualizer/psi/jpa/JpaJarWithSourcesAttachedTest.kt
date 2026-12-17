@@ -387,7 +387,7 @@ class JpaJarWithSourcesAttachedTest : HeavyPlatformTestCase() {
                 pkColumns = table.columns.filter { it.isId }.map { it.columnName },
                 columnNames = table.allColumnNames,
                 columns = table.columns.map {
-                    "${it.fieldName}:${it.columnName}:role=${it.role}:id=${it.isId}:embedded=${it.embedded}:parent=${it.embeddedParent}"
+                    "${it.fieldName}:${it.columnName}:role=${it.role}:id=${it.isId}:embedded=${it.isEmbedded}:parent=${it.isEmbeddedParent}"
                 },
                 degradations = table.degradations,
             )

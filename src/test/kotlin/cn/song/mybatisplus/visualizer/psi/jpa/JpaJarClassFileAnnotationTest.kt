@@ -178,20 +178,20 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
         val skuNone = JpaMetadataReader.flattenEmbeddedColumns(skuField, emptyMap(), EmbeddedColumnNaming.NONE)
         val keyNone = JpaMetadataReader.flattenEmbeddedColumns(itemKeyField, emptyMap(), EmbeddedColumnNaming.NONE)
         val keyCp = JpaMetadataReader.flattenEmbeddedColumns(itemKeyField, emptyMap(), EmbeddedColumnNaming.COMPONENT_PATH)
-        read("flatten(qty, NONE)", qtyNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
-        read("flatten(sku, NONE)", skuNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
-        read("flatten(itemKey, NONE)", keyNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
-        read("flatten(itemKey, COMPONENT_PATH)", keyCp.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
+        read("flatten(qty, NONE)", qtyNone.map { "${it.columnName}|${it.fieldName}|path=${it.isEmbeddedPath}" })
+        read("flatten(sku, NONE)", skuNone.map { "${it.columnName}|${it.fieldName}|path=${it.isEmbeddedPath}" })
+        read("flatten(itemKey, NONE)", keyNone.map { "${it.columnName}|${it.fieldName}|path=${it.isEmbeddedPath}" })
+        read("flatten(itemKey, COMPONENT_PATH)", keyCp.map { "${it.columnName}|${it.fieldName}|path=${it.isEmbeddedPath}" })
         assertEquals(
             "qty 应展平出 2 列（UI-1203-03：空壳 qty 的字段在 @MappedSuperclass 父类上，packQty + baseQty）",
             listOf("pack_qty", "base_qty"),
             qtyNone.map { it.columnName },
         )
-        assertEquals("qty 嵌入路径", listOf("qtyPackQty", "qtyBaseQty"), qtyNone.map { it.embeddedPath })
+        assertEquals("qty 嵌入路径", listOf("qtyPackQty", "qtyBaseQty"), qtyNone.map { it.isEmbeddedPath })
         assertEquals(listOf("inventory_status"), skuNone.map { it.columnName })
-        assertEquals(listOf("skuInventoryStatus"), skuNone.map { it.embeddedPath })
+        assertEquals(listOf("skuInventoryStatus"), skuNone.map { it.isEmbeddedPath })
         assertEquals("嵌套两层应递归展平出内层列", listOf("received_date"), keyNone.map { it.columnName })
-        assertEquals("两级嵌入的驼峰路径应累积到末端列", listOf("itemKeyLotInfoReceivedDate"), keyNone.map { it.embeddedPath })
+        assertEquals("两级嵌入的驼峰路径应累积到末端列", listOf("itemKeyLotInfoReceivedDate"), keyNone.map { it.isEmbeddedPath })
         assertEquals("component-path 档应把整条链并进列名", listOf("item_key_lot_info_received_date"), keyCp.map { it.columnName })
     }
 
@@ -202,7 +202,7 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
             val table = JpaEntityResolver().resolve(entity)
             read("resolve(NONE).tableName", table.tableName)
             read("resolve(NONE).columns", table.columns.map {
-                "${it.fieldName}:${it.columnName}:role=${it.role}:embedded=${it.embedded}:parent=${it.embeddedParent}:path=${it.embeddedPath}"
+                "${it.fieldName}:${it.columnName}:role=${it.role}:embedded=${it.isEmbedded}:parent=${it.isEmbeddedParent}:path=${it.isEmbeddedPath}"
             })
             read("resolve(NONE).schema/catalog/restrictionClause", "${table.schema}/${table.catalog}/${table.restrictionClause}")
             read("resolve(NONE).associations", table.associations.map { it.fieldName })
