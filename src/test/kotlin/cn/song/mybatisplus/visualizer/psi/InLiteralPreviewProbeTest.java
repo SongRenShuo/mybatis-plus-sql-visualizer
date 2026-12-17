@@ -12,7 +12,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import java.util.List;
 import java.util.Set;
-import org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotNull;
 
 /**
  * **读数探针**（不是守卫）：`in(col, 集合字面量)` 在「有没有泛型 × 经 mapper 还是经 service」四种形态下的

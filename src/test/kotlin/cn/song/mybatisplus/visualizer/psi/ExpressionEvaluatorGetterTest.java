@@ -4,7 +4,7 @@ import cn.song.mybatisplus.visualizer.model.SqlValue;
 import com.intellij.psi.PsiMethodCallExpression;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertEquals;
 
 /**
  * T-GetterNamer：`ExpressionEvaluator` 把 getter 调用求值为字段名时的 JavaBeans 口径。
