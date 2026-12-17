@@ -48,14 +48,14 @@ public class SqlPreviewServiceMapParamsTest extends BasePlatformTestCase {
 
     /** 按方法名取文件内第一个方法调用表达式。 */
     private PsiMethodCallExpression call(String name) {
-        return java.util.Arrays.stream(PsiTreeUtil.collectElements(myFixture.getFile(), PsiMethodCallExpression.class))
+        return PsiTreeUtil.collectElementsOfType(myFixture.getFile(), PsiMethodCallExpression.class).stream()
                 .filter(c -> name.equals(c.getMethodExpression().getReferenceName()))
                 .findFirst().orElseThrow();
     }
 
     /** 按方法名取文件内第一个方法声明。 */
     private PsiMethod method(String name) {
-        return java.util.Arrays.stream(PsiTreeUtil.collectElements(myFixture.getFile(), PsiMethod.class))
+        return PsiTreeUtil.collectElementsOfType(myFixture.getFile(), PsiMethod.class).stream()
                 .filter(m -> name.equals(m.getName()))
                 .findFirst().orElseThrow();
     }

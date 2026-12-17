@@ -23,7 +23,7 @@ public class XmlDirectTextTest extends BasePlatformTestCase {
 
     private XmlTag tag(String text, String tagName) {
         myFixture.configureByText("sample.xml", "<mapper namespace=\"n\">" + text + "</mapper>");
-        return Arrays.stream(PsiTreeUtil.collectElementsOfType((XmlFile) myFixture.getFile(), XmlTag.class))
+        return PsiTreeUtil.collectElementsOfType((XmlFile) myFixture.getFile(), XmlTag.class).stream()
                 .filter(t -> tagName.equals(t.getName()))
                 .findFirst()
                 .orElseThrow();

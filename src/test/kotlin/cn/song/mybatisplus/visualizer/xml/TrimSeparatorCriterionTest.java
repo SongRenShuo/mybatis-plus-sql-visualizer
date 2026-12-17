@@ -32,7 +32,7 @@ public class TrimSeparatorCriterionTest {
     /** 无 prefix/suffix 的 trim 壳：把 filtered 缓冲的拼接形态原样吐出来（只留 L37 这一条判据）。 */
     private SqlNode bufferOf(String... segments) {
         return new TrimSqlNode(
-                new MixedSqlNode(java.util.Arrays.stream(segments).map(StaticTextSqlNode::new).toList()),
+                new MixedSqlNode(java.util.Arrays.stream(segments).map(s -> (SqlNode) new StaticTextSqlNode(s)).toList()),
                 null, null, null, null);
     }
 

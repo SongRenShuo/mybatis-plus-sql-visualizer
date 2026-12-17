@@ -64,7 +64,7 @@ public class XmlPreviewDatabaseIdMetaTest extends BasePlatformTestCase {
     public void test选中mysql变体_meta行回显databaseId() {
         cn.song.mybatisplus.visualizer.model.PreviewResult preview = XmlPreviewService.INSTANCE.preview(
                 mapperXml, "selectById", getProject(),
-                null, new XmlStatementAnchor("selectById", "mysql"));
+                null, null, new XmlStatementAnchor("selectById", "mysql"));
         assertEquals("模型应带上锚点选中的变体名", "mysql", preview.getXmlModel().getVariantDatabaseId());
         String meta = metaLineOf(preview);
         assertTrue("meta 行应回显变体：" + meta, meta.contains("XML select: selectById [mysql]"));
@@ -74,7 +74,7 @@ public class XmlPreviewDatabaseIdMetaTest extends BasePlatformTestCase {
     public void test默认语句_meta行不标变体() {
         cn.song.mybatisplus.visualizer.model.PreviewResult preview = XmlPreviewService.INSTANCE.preview(
                 mapperXml, "selectById", getProject(),
-                null, new XmlStatementAnchor("selectById", null));
+                null, null, new XmlStatementAnchor("selectById", null));
         assertNull("默认语句无变体名", preview.getXmlModel().getVariantDatabaseId());
         String meta = metaLineOf(preview);
         assertTrue("meta 行应仍写语句 id：" + meta, meta.contains("XML select: selectById"));
