@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（环境限制，不硬修）：帮助动作回退虽经本插件代码，但测试沙盒 JNA 原生库
+// 无法初始化（Could not initialize class com.sun.jna.Native），headless 环境限制。
 package cn.song.mybatisplus.visualizer.log
 
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons

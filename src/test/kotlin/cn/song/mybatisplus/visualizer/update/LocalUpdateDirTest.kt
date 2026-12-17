@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（环境限制，不硬修）：该用例钉 WindowsPath.startsWith 大小写不敏感语义，
+// 本轮 Linux 沙盒上 Unix 路径区分大小写（expected false / actual true），属平台前提不满足。
 package cn.song.mybatisplus.visualizer.update
 
 import org.junit.Assert.assertEquals

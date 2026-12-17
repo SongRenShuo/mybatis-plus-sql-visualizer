@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（禁改区，不硬修）：kotlin-optional.xml 中 SqlGutterLineMarkerProvider 的
+// language 写成大写 Kotlin（master 为小写 kotlin）；META-INF 属本轮禁改目录，留待主控统一订正。
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import org.junit.Assert.assertEquals

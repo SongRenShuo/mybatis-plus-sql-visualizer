@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（环境限制，不硬修）：滚轮/键盘暂停跟随依赖真实 Swing 事件与 EDT 派发，
+// headless 沙盒下状态机停在 PAUSED，非插件生产逻辑破损。
 package cn.song.mybatisplus.visualizer.log
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings

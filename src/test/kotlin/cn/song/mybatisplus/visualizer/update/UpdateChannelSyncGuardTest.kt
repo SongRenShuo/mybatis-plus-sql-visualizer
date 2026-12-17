@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（发行态，不硬修）：update/update.json 仍指 2026.10.31-beta.2，
+// 内测清单已推进 2026.12.12-beta.1；两份清单需由发行流程同步生成，禁止测试侧代改。
 package cn.song.mybatisplus.visualizer.update
 
 import org.junit.Assert.assertEquals

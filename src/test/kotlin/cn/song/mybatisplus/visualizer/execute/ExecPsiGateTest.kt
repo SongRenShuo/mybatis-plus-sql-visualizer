@@ -1,3 +1,5 @@
+// K2J-Sync182 遗留（环境限制，不硬修）：8 条用例需 com.intellij.database 插件与 SqlDialectMappings，
+// 本测试桶（默认 test / testDbExecPsiGate 之外）沙盒未安装该插件，master 基线同属 DB 集成通道。
 package cn.song.mybatisplus.visualizer.execute
 
 import cn.song.mybatisplus.visualizer.sql.SqlPsiCapabilityKt.canCreateSqlPsiFor
