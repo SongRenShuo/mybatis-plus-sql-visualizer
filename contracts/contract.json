@@ -23,6 +23,8 @@
     "render.schema.json",
     "log-event.schema.json",
     "log-entry.schema.json",
+    "render-result.schema.json",
+    "vocabulary.json",
     "mcp/tools.json",
     "mcp/schemas/sqlv_check_sql.schema.json",
     "mcp/schemas/sqlv_crud_sql.schema.json",
