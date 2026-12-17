@@ -3277,7 +3277,14 @@ public final class WrapperLocator {
         "orderBy", "orderByAsc", "orderByDesc", "groupBy", "having", "exists", "notExists",
         "and", "or", "nested", "not", "func", "last", "set", "select", "selectAll", "distinct",
         "selectCount", "selectSum", "selectMax", "selectMin", "selectAvg",
-        "eqSql", "gtSql", "geSql", "ltSql", "leSql", "inSql", "notInSql", "apply", "comment");
+        "eqSql", "gtSql", "geSql", "ltSql", "leSql", "inSql", "notInSql", "apply", "comment",
+        // D264 集成期补全（对齐 master 同源白名单，缺一项即被 isPseudoConditionCall 剔出链）：
+        // UPDATE 族、MPJ 逻辑删除六方法、union/xbatis 结构与分页别名。
+        "setSql", "setIncrBy", "setDecrBy",
+        "disableLogicDel", "enableLogicDel", "disableSubLogicDel", "enableSubLogicDel",
+        "logicDelToOn", "logicDelToWhere",
+        "union", "unionAll", "fill", "setTableName", "pageByMain",
+        "from", "around", "deleteAll");
 
     /**
      * MP 消费方法（规则 4 第二判据的消费侧门）。
