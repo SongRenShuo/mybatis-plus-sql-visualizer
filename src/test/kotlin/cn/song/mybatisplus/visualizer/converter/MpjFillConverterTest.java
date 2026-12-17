@@ -404,7 +404,7 @@ public class MpjFillConverterTest {
                                 new WrapperArg.ColumnArg(new ColumnRef("t", "station_id")),
                                 new WrapperArg.ColumnArg(new ColumnRef("s", "id"))))),
                 null, false, false, false, false, null);
-        SelectStatement statement = (SelectStatement) MpjLambdaConverter.convert(chain, table);
+        SelectStatement statement = (SelectStatement) MpjLambdaConverter.INSTANCE.convert(chain, table);
         FillClause fill = statement.getFillClauses().get(0);
         String fillSql = SqlGenerator.generateFill(fill);
         // 钉住渲染形态本身（表名 + 裸 t），不只看 childAlias 字段

@@ -68,8 +68,8 @@ public class WriteLimitD305Test {
         // 8 参构造是 D305 改造后的形态（rawTailParams 之后追加 limit；车道A1 生产侧同步落位）。
         return new UpdateStatement(TABLE,
                 List.of(new SetClause(new ColumnRef("status"), new SqlValue.Literal("1"))),
-                List.of(new Condition.Simple(new ColumnRef("id"), "=", new SqlValue.Literal("1"), null)),
-                null, tableAlias, joins, List.of(), List.of(), limit);
+                List.<Condition>of(new Condition.Simple(new ColumnRef("id"), "=", new SqlValue.Literal("1"), null)),
+                null, tableAlias, joins, List.<String>of(), List.<String>of(), List.<String>of(), limit);
     }
 
     private static String render(UpdateStatement update, Dialect dialect) {

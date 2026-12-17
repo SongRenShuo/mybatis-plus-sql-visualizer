@@ -134,7 +134,7 @@ public class MybatisSelectKeyBoundaryTest {
 
     @Test
     public void 无selectKey的mapper预览_逐字节零回归() {
-        PreviewResult result = new XmlPreviewService()
+        PreviewResult result = XmlPreviewService.INSTANCE
                 .preview(MAPPER_WITHOUT_SELECT_KEY, "selectByCondition");
 
         // 逐字节期望：行内双空格（`SELECT  id` / `WHERE  name`）与行首缩进都是「保留原文空白 + 标签

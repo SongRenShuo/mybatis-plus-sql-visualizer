@@ -45,7 +45,11 @@ public class PluginCacheManagerCoverageTest extends SandboxHeavyPlatformTestCase
                 src = root.createChildDirectory(this, "src");
             }
             var vf = src.createChildData(this, name);
-            VfsUtil.saveText(vf, content.stripIndent());
+            try {
+                VfsUtil.saveText(vf, content.stripIndent());
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
             PsiFile file = PsiManager.getInstance(getProject()).findFile(vf);
             return PsiTreeUtil.findChildOfType(file, PsiClass.class);
         });

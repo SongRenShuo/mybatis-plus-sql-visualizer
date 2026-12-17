@@ -71,7 +71,7 @@ public class SweepInteractionProbeTest {
     // ------------------------------------------------------------------
     @Test
     public void 合并态_fullJoin经converter真的产出FULL_JOIN() {
-        SelectStatement statement = MpjQueryConverter.INSTANCE.convert(
+        SelectStatement statement = (SelectStatement) MpjQueryConverter.INSTANCE.convert(
                 mpjChain(call("fullJoin", lit("user_address ua"), lit("ua.user_id = t.user_id"))),
                 table);
         assertEquals("fullJoin 必须产出 1 条 join 子句", 1, statement.getJoins().size());
@@ -86,7 +86,7 @@ public class SweepInteractionProbeTest {
     // ------------------------------------------------------------------
     @Test
     public void 合并态_fullJoin静默与groupBy留痕互不掩盖() {
-        SelectStatement statement = MpjQueryConverter.INSTANCE.convert(
+        SelectStatement statement = (SelectStatement) MpjQueryConverter.INSTANCE.convert(
                 mpjChain(
                         call("fullJoin", lit("user_address ua"), lit("ua.user_id = t.user_id")),
                         // groupBy 实参既不是 ColumnArg 也不是 ValueArg → argAsColumn 返回 null → 零产出
@@ -109,7 +109,7 @@ public class SweepInteractionProbeTest {
     // ------------------------------------------------------------------
     @Test
     public void 合并态_join失败与结构零产出同池保序去重() {
-        SelectStatement statement = MpjQueryConverter.INSTANCE.convert(
+        SelectStatement statement = (SelectStatement) MpjQueryConverter.INSTANCE.convert(
                 mpjChain(
                         // 实参不是字面量 → parseJoin 失败 → D285 留痕
                         call("leftJoin", col("not-aliteral")),
