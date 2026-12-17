@@ -427,59 +427,86 @@ public final class MdsConverter {
         }
     }
 
-    /** where(col, isEqualTo(1).and(col2, isIn(1, 2))) → 条件列表（or 顺序合并为 OR 组）。 */
+    /**
+     * where(col, pred) → 条件列表；任何一条还原不出都记名并置 {@code whereUnparsed}，
+     * 不让 WHERE 整段静默消失（master parseWhereCall 完整语义）。
+     */
     private static List<Condition> parseWhereCall(PsiMethodCallExpression segment, MdsCtx ctx) {
         PsiExpression[] args = segment.getArgumentList().getExpressions();
-        if (args.length < 2 || !(args[1] instanceof PsiMethodCallExpression tail)) {
+        // where() 无参只开构建器——合法空语义
+        if (args.length == 0) return List.of();
+        // where(SqlCriterion) / where(ExistsPredicate)：首参不是「列 + 谓词」形态
+        if (args.length == 1) {
+            ctx.whereUnparsed = true;
+            ctx.noteUnparsed(segment);
             return List.of();
         }
         String firstColumn = resolveColumnName(args[0], ctx);
-        if (firstColumn == null) {
+        if (firstColumn == null || !(args[1] instanceof PsiMethodCallExpression predicateCall)) {
+            // 首参列还原不出 / 谓词存在变量里（args[1] 不是方法调用）
+            ctx.whereUnparsed = true;
+            ctx.noteUnparsed(segment);
             return List.of();
         }
-        List<PsiMethodCallExpression> predicateChain = ArgResolver.collectCallChain(tail);
         List<Condition> result = new ArrayList<>();
-        for (PsiMethodCallExpression predCall : predicateChain) {
-            String name = predCall.getMethodExpression().getReferenceName();
-            if (name == null) {
-                continue;
-            }
-            if (PREDICATES.contains(name) && result.isEmpty()) {
-                // 链头谓词：作用于 where 首参列
-                Condition condition = buildPredicate(firstColumn, predCall, ctx);
-                if (condition != null) {
-                    result.add(condition);
-                }
-            } else if (CONNECTORS.contains(name)) {
-                // and(col, pred) / or(col, pred)：换列 + 连接符
-                PsiExpression[] connectorArgs = predCall.getArgumentList().getExpressions();
-                if (connectorArgs.length < 2) {
-                    continue;
-                }
-                String column = resolveColumnName(connectorArgs[0], ctx);
-                if (column == null) {
-                    continue;
-                }
-                if (!(connectorArgs[1] instanceof PsiMethodCallExpression nested)) {
-                    continue;
-                }
-                String nestedName = nested.getMethodExpression().getReferenceName();
-                if (nestedName == null || !PREDICATES.contains(nestedName)) {
-                    continue;
-                }
-                Condition condition = buildPredicate(column, nested, ctx);
-                if (condition == null) {
-                    continue;
-                }
-                if ("or".equals(name) && !result.isEmpty()) {
-                    Condition prev = result.remove(result.size() - 1);
-                    result.add(new Condition.Group(Connector.OR, List.of(prev, condition), null));
-                } else {
-                    result.add(condition);
-                }
-            }
+        parsePredicateChain(firstColumn, ArgResolver.collectCallChain(predicateCall), result, ctx);
+        // M3：变长 AndOrCriteriaGroup 实参（where(col, pred, and(...), or(...))）
+        for (int i = 2; i < args.length; i++) appendConnectorArg(args[i], result, ctx);
+        if (result.isEmpty()) {
+            ctx.whereUnparsed = true;
+            ctx.noteUnparsed(segment);
         }
         return result;
+    }
+
+    /** 谓词链 head + connector 遍历，逐条失败记名（master parsePredicateChain）。 */
+    private static void parsePredicateChain(String firstColumn, List<PsiMethodCallExpression> chain,
+                                           List<Condition> result, MdsCtx ctx) {
+        boolean headConsumed = false;
+        for (int i = 0; i < chain.size(); i++) {
+            PsiMethodCallExpression predCall = chain.get(i);
+            String name = predCall.getMethodExpression().getReferenceName();
+            if (name == null) {
+                i++;
+                continue;
+            }
+            if (PREDICATES.contains(name)) {
+                if (headConsumed) {
+                    ctx.noteUnparsed(predCall);
+                    continue;
+                }
+                headConsumed = true;
+                // 官方 BETWEEN 是 Builder 形态：isBetween(v1).and(v2)（AndGatherer.and）
+                PsiExpression betweenHi = null;
+                if (BETWEEN_PREDICATES.contains(name) && i + 1 < chain.size()) {
+                    PsiMethodCallExpression next = chain.get(i + 1);
+                    PsiExpression[] nextArgs = next.getArgumentList().getExpressions();
+                    if ("and".equals(next.getMethodExpression().getReferenceName()) && nextArgs.length == 1) {
+                        betweenHi = nextArgs[0];
+                    }
+                }
+                Condition condition = buildPredicate(firstColumn, predCall, ctx, betweenHi);
+                if (condition == null) ctx.noteUnparsed(predCall);
+                else result.add(condition);
+                if (betweenHi != null) i++; // 一并消费 .and(v2)
+            } else if (CONNECTORS.contains(name)) {
+                appendConnectorCall(name, predCall, result, ctx);
+            } else {
+                ctx.noteUnparsed(predCall);
+            }
+        }
+    }
+
+    /** 变长实参里的 AndOrCriteriaGroup（SqlBuilder.and/or 静态工厂）。 */
+    private static void appendConnectorArg(PsiExpression expr, List<Condition> result, MdsCtx ctx) {
+        PsiMethodCallExpression call = expr instanceof PsiMethodCallExpression mc ? mc : null;
+        String name = call != null ? call.getMethodExpression().getReferenceName() : null;
+        if (call == null || name == null || !CONNECTORS.contains(name)) {
+            String label = expr.getText().trim().replaceAll("\\s+", " ");
+            ctx.noteName(label.length() > 48 ? label.substring(0, 48) + "…" : label);
+            return;
+        }
+        appendConnectorCall(name, call, result, ctx);
     }
 
     /** 链段级 and/or（`where(...).and(col, cond)`）：直接追加到主条件列表（master 语义）。 */
@@ -503,7 +530,7 @@ public final class MdsConverter {
             ctx.noteUnparsed(call);
             return;
         }
-        Condition condition = buildPredicate(column, nested, ctx);
+        Condition condition = buildPredicate(column, nested, ctx, null);
         if (condition == null) {
             ctx.noteUnparsed(call);
             return;
@@ -531,6 +558,14 @@ public final class MdsConverter {
 
     /** 谓词调用 → Condition（谓词名单见类 KDoc；值实参静态求值）。 */
     private static Condition buildPredicate(String column, PsiMethodCallExpression call, MdsCtx ctx) {
+        return buildPredicate(column, call, ctx, null);
+    }
+
+    /**
+     * @param betweenHi {@code isBetween(v1).and(v2)} 的 v2（官方 Builder 形态；普通形态为 null）
+     */
+    private static Condition buildPredicate(String column, PsiMethodCallExpression call, MdsCtx ctx,
+                                            PsiExpression betweenHi) {
         String name = call.getMethodExpression().getReferenceName();
         if (name == null) {
             return null;
@@ -570,10 +605,11 @@ public final class MdsConverter {
                 return null;
             }
             SqlValue lo = ExpressionEvaluator.evaluate(args[0]);
-            if (args.length < 2) {
+            PsiExpression hiExpr = args.length > 1 ? args[1] : betweenHi;
+            if (hiExpr == null) {
                 return null;
             }
-            SqlValue hi = ExpressionEvaluator.evaluate(args[1]);
+            SqlValue hi = ExpressionEvaluator.evaluate(hiExpr);
             return new Condition.Between(columnRef, "isNotBetween".equals(name), lo, hi, null);
         }
         return null;

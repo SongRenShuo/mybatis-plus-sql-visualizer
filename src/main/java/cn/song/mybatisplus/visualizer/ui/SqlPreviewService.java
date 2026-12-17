@@ -554,10 +554,24 @@ public final class SqlPreviewService {
                             List.of(), java.util.Set.of(), null, null,
                             null, dialect, decision, null, null);
                 }
-                LOG.info("preview: RETURN_NULL table=null, wrapperType="
+                // D331（T3）：解析出 wrapper 链却拿不到表 → 不再静默 return null。
+                // 原契约「返回 null = 非 wrapper 锚点」收窄为「located == null」；这里 located 非空，
+                // 必须给出可见归因（降级为带 warning 的空结果，与上面服务链降级同形）。
+                LOG.info("preview: DEGRADE_NO_ENTITY table=null, wrapperType="
                         + (effectiveLocated.getChain() != null ? effectiveLocated.getChain().getWrapperType() : null)
                         + ", anchor=" + anchor.getTextRange());
-                return null;
+                return new PreviewResult(
+                        "", "", List.of(), null,
+                        effectiveLocated.getChain() != null ? effectiveLocated.getChain().getWrapperType() : null,
+                        null,
+                        "⚠ Wrapper 链未携带实体类型：无法推断表名，SQL 无法生成"
+                                + "（给 Wrapper 补上实体泛型，如 `new QueryWrapper<User>()` / "
+                                + "`new LambdaQueryWrapper<User>()`；或改用实体 Mapper / Service 的消费方法）",
+                        List.of(), Map.of(), null, null, List.of(), List.of(), null, null, Map.of(),
+                        List.of(), List.of(), null, null,
+                        Map.of(), null, false, null, null,
+                        List.of(), java.util.Set.of(), null, null,
+                        null, dialect, decision, null, null);
             }
             WrapperChain chain = effectiveLocated.getChain();
             SqlStatement statement;

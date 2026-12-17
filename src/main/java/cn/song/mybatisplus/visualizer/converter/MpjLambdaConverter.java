@@ -372,16 +372,26 @@ public final class MpjLambdaConverter implements WrapperConverter {
         String childAlias;
         String tagField;
         if (tagFieldArg instanceof WrapperArg.ColumnArg ca) {
-            String alias = ca.getColumn().getTableAlias();
-            if (alias == null) return null;
-            TableInfo ti = aliasToTable.get(alias);
+            String lookupAlias = ca.getColumn().getTableAlias();
+            if (lookupAlias == null) return null;
+            TableInfo ti = aliasToTable.get(lookupAlias);
             if (ti == null) return null;
             childTable = ti;
-            childAlias = alias;
+            // D311：fill 内部新建独立 wrapper，渲染别名恒为 ConfigProperties.tableAlias 默认值 "t"，
+            // 不复用 join 的显式别名（也不是类名首字母小写）。lookupAlias 只用于定位关联表。
+            childAlias = WrapperConverterKt.MpjDefaultJoinAlias.PREFIX;
             tagField = ca.getColumn().getColumnName();
-        } else if (tagFieldArg instanceof WrapperArg.ValueArg) {
-            return null;
+        } else if (tagFieldArg instanceof WrapperArg.EntityRefArg er) {
+            // D294：MPJ 官方 3 参形态 fill(SFunction field, Class<X> oneClass, SFunction tagField)
+            // ——关联表以实体类字面量传入，直接取 PSI 解析出的 TableInfo。
+            childTable = er.getTableInfo();
+            if (childTable.getColumns().isEmpty()) return null;
+            childAlias = WrapperConverterKt.MpjDefaultJoinAlias.PREFIX;
+            WrapperArg tagFieldCol = argAt(args, 2);
+            if (!(tagFieldCol instanceof WrapperArg.ColumnArg ca)) return null;
+            tagField = ca.getColumn().getColumnName();
         } else {
+            // ValueArg（字符串列名）无实体上下文，无法推断关联表（文档化边界）
             return null;
         }
 
