@@ -152,3 +152,78 @@
 2. **SqlPreviewPanel.kt 分摊口径**：六宿主 SqlPreviewPanel*Kt.java 已含 master 增量主体（分批历史提交 545769841/1a11a3211/cf9db7439/545769841 系）；本轮逐宿主抽查签名无缺失，未做全行级 diff 复核（行数口径 +8992-1869 分摊后与六宿主总规模一致）。
 3. 编译验证未跑（任务书禁 gradle）；全部以 grep 签名级核对 + 形态对照收口。
 4. D330 selectKeyNotes 在本树为桩（恒空表）——等 laneB 合并，接真时文案走第八节六键。
+
+---
+
+# 终清节 · 接力代理（laneC 最后一棒 · 测试终清 + 生产查漏）
+
+> 基线：前轮测试终清批1~10 已提交（9a308b2a2 → b768df8b1，测试缺口 53 件主体落地）。
+> 本轮提交链：08854853e（生产查漏 asCountStatement/previewWithoutAnnotationTemplate）→ d36b85c53
+> （D309/D320/D321 复制链 + D273/D310 forceStructured 生产承载）→ 5a8f70d5b（终清批11
+> SqlPreviewTopRowLayoutTest）→ 791aea592（终清批12 XmlSqlCompletionContextResolverTest +
+> findResultMapTag 生产链）→ ff0ff34d3（gap2 清单重写，生产段+测试段全打勾）。
+
+## 十一、生产查漏结果
+
+| master 新增签名（f06828c2d..master -U0） | k2j 状态 | 处置 |
+|---|---|---|
+| `SqlPreviewService.previewMapParams(PsiElement)` | 消费方在（JpaGutter L229 + MapParamsGutterTest），但依赖 MapParamsQueryLocator/MapParamsConverter/MapParamsWriteConverter/MapParamsKind 本树 0 文件（全在 laneB 分支） | **跨车道遗留①**：先落必编译挂，等 laneB 合并同批收口 |
+| `SqlPreviewService.previewCustomDaoHqlInfo(info, anchor)` | laneD 084716345 已落 lane/k2j-sync182-updD 分支（本树 11 行增量挂起） | **不重复**（laneD 落，主控合并带进） |
+| `SqlPreviewService.previewWithoutAnnotationTemplate(anchor)` | **真缺口**：本树 XmlEwResolver L233 已在调 | ✅ 本批落地（k2j wrapper 链未接模版装配，委托 preview(2参) 逐字节等价；语义入口钉死，未来接模版自动豁免）——08854853e |
+| `SqlPreviewService.asCountStatement(SelectStatement)` | **真缺口**：CountBranchFieldPassthroughTest 已在调；count 消费分支旧内联重建写法（16 字段静默清空） | ✅ 本批落地（D289 copy 式 + 消费分支改走它）——08854853e |
+| `SqlPreviewService.computeRepositoryDeclaration/recordPreviewHistory/RepositoryDeclarationProbe` | 本树 ConvertToSqlAction 走旧单入口 previewRepositoryDeclaration，无消费面 | **不落**（无消费面；主控合并 master 版 ConvertToSqlAction 时同批带 master 实现） |
+| `SqlPreviewPanel.fixedScopeCheckBox/multiValueSources 字段 + 三枚 ForTest 缝` | **真缺口**：SqlPreviewPanelFixedScopeTest（前轮批次12）已在调 fixedScopeCheckBoxForTest 等 | **跨车道遗留②**：字段/缝的完整构建链（D322 conditionSectionHeader 改造 + D337 installMultiValueExtension/multiValueSourcesOf/applyMultiValuePasteText）依赖 sql/MultiValueInput.java（laneE 持有，本树 0 文件）+ bundle keys panel.condition.includeFixed*/panel.multiValue.paste*（主控）——等 laneE 合并同批收口 |
+| `ExplainPanelChannel.decide(forceStructured)` + `explainSql(forceStructured)` + moreActions planTree | **真缺口**（D310 面板入口 + D273 红线），SqlPreviewTopRowLayoutTest 终清批11 在调 | ✅ 本批落地——d36b85c53 |
+| `CopyMessageKind 分档链`（copyMessageKind/copyButtonLabel/applyCopyButtonState/errorTierBanner/errorCopySource + copyError 分档重写） | **真缺口**（D309/D320/D321），同上 | ✅ 本批落地（含 showEmptyClipboardHint 改走 applyCopyButtonState + bundle 两册 panel.copyDiagnostics）——d36b85c53 |
+| standalone 三件（MissingFragmentDialog/StandaloneSqlSourceResolver/XmlSqlCompletionContextResolver 生产件） | HEAD 已在 | -U0 抽查对齐：前两件无缺口；XmlSqlCompletionContextResolver 缺 findResultMapTag 链 → ✅ 本批补齐——791aea592 |
+
+## 十二、3 件测试结果
+
+1. **ui/SqlPreviewTopRowLayoutTest.kt**（master diff 483+/2−）→ **终清批11 已移植**（5a8f70d5b）。
+   makeResult 扩 informationalWarning/dollarRawCount 两参（k2j 走 20 参构造 + withWarning/withDollarRawCount
+   wither 补齐）；showResultClearingResidentDegraded 助手（先收 headless 常驻 DEGRADED 横幅再 updateMeta）；
+   test直显按钮集合 升级十一项断言 + D310 归位双钉；新增 D310 红线用例（点击不写 explainStructuredRender，
+   非空绿 = explainStructuredGeneration 递增；三个 explain 缝按 k2j Java 静态字段形态直调）+ D309 五例 +
+   D320 边界两例 + D321 横幅四例（分档文案/错误优先不拼接/横幅原文同源/DOLLAR_INJECT 白名单排除/警示槽
+   优先序），调用点全部按 k2j Java 静态形态（SqlPreviewPanelResultViewKt.copyError(panel) 等）。k2j 独有
+   断言全保。**生产承载同批**（d36b85c53，见上表）。
+2. **ui/XmlSqlCompletionContextResolverTest.kt**（master +530/−3）→ **终清批12 已移植**（791aea592）。
+   基点 .kt 在 k2j 树为 Java 承载件 XmlSqlCompletionContextResolverTest.java（262 行/8 用例）——增量按
+   T-ResultMapEntityResolve 主题移植成 20 用例（12 新）：同文件 type/缺 resultMap 降级/extends 一跳/
+   三节点环/自环/三跳链/跨文件 ns.id/跨文件 extends/跨文件 ns 不存在降级/内建别名 string（别名层断言）/
+   内建表逐项/项目 typeAlias userAlias（≠类名防短名索引遮蔽）/未知别名降级。新 helper
+   resolveXmlFile/addXmlFile/settleIndex（MapperNamespaceIndex.ensureUpToDate）/statementTagOf 三重载。
+   k2j 适配：TempDirFixture.getFile→PsiManager（无 getAllFiles）、Java stream lambda、20 参构造。
+   **生产承载同批**：findResultMapTag 链直译（findMainEntity 三级链 + EXTENDS_MAX_HOPS=8 + visited 防环 +
+   别名展开 + ns.id 跨文件定位 + 两枚 ForTest 缝），生产遗留①（生产段）同步销账。
+3. **ui/gutter/IbatisNavigationLineMarkerProvidersTest.kt**（master diff f06828c2d..master 仅 5 行 tearDown
+   复位）→ **免移植**：k2j 前轮 0f50a55e1（sync179 CI 二轮修红）已以等价形态吸收（tearDown try 块内同两行
+   复位 + 同理据注释，位置在 PluginSettings 段前；另加 setUp 双保险 = k2j 增强）。-U2 对照核验：其余差异全为
+   k2j 独有适配面（RESOLVED_IBATIS_CALL_KEYS 命名、CallAbsent.ABSENT/Unknown.UNKNOWN 枚举形态、
+   lookupStatementAnchors 三参），master 无新增内容遗漏。
+
+## 十三、遗留（终清节）
+
+1. **跨车道①（laneB）**：`SqlPreviewService.previewMapParams(PsiElement)` + 私有
+   `mapParamsRefusal`——master Kt L1221/L1308 直译就绪判据（jpaSourceDecision/dialectOf/
+   buildJpaPreviewResult/mergeWarning 本树全在），但 MapParamsQueryLocator/MapParamsConverter/
+   MapParamsWriteConverter/MapParamsKind/MapParamsQueryModel/MAP_PARAMS_ENTITY_UNRESOLVED_REASON
+   六件全在 laneB 分支（本树 0 文件，JpaGutter L229 消费面挂起中）。主控合并 laneB 后小批补齐
+   （~130 行，含 T-JpaGenericCoreMapParams T5 三档归因）。
+2. **跨车道②（laneE + 主控 bundle）**：SqlPreviewPanel D322/D337 消费端
+   （fixedScopeCheckBox/multiValueSources 字段 + fixedScopeCheckBoxForTest/conditionCheckBoxCountForTest/
+   conditionSectionHeaderForTest 三缝 + conditionSectionHeader 的 fixedScope 构建段 +
+   installMultiValueExtension/multiValueSourcesOf/applyMultiValuePasteText）——依赖
+   sql/MultiValueInput.java（laneE 持有）与 bundle keys panel.condition.includeFixed(.tooltip)/
+   panel.multiValue.paste.*（主控统一落）。SqlPreviewPanelFixedScopeTest（0631b3be8）与
+   SqlPreviewPanelMultiValueInputTest（880f710f9）的消费面等该批闭合。
+3. **跨车道③（laneD，勿重复）**：previewCustomDaoHqlInfo 已在 lane/k2j-sync182-updD（084716345），
+   主控合并即带进，本车道不落。
+4. **无消费面不落**：computeRepositoryDeclaration/recordPreviewHistory/RepositoryDeclarationProbe
+   （T-PerfSweep34 券01）——master 消费方是 actions 域 ConvertToSqlAction 的预计算改造，本树
+   ConvertToSqlAction 走旧单入口；主控合入 master 版 actions 时同批带 service 侧三件（~40 行）。
+5. 编译验证未跑（任务书禁 gradle）；本批全部以 grep 签名级核对 + 形态对照收口（findResultMapTag 链
+   六依赖 MybatisTypeAliasResolver/MybatisXmlTargets/MapperNamespaceIndex/EntityResolver 等 API
+   逐一 grep 在位；CopyMessageKind 链六缝逐一 grep 在位）。
+6. gap2 清单已按终态重写并提交（ff0ff34d3，docs/开发计划/.sync182-laneC-gap2.txt，生产段+测试段全打勾，
+   53 件测试逐件登记承载与提交锚点）。
