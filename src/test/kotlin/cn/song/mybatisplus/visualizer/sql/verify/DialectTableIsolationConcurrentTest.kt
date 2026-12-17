@@ -53,7 +53,7 @@ class DialectTableIsolationConcurrentTest {
         val spec = DialectVerifySupport.EngineSpec(
             "H2-L24Probe",
             "jdbc:h2:mem:{db};DB_CLOSE_DELAY=-1",
-            H2Dialect,
+            H2Dialect.INSTANCE,
             DialectVerifySupport.UpsertMode.REAL,
         )
         val errors = Collections.synchronizedList(mutableListOf<String>())

@@ -406,7 +406,7 @@ class JpaInheritanceMatrixTest : BasePlatformTestCase() {
         val table = resolve("C2Child")
         val embedded = table.columns.firstOrNull { it.columnName == "base_qty" }
         assertNotNull("父类 @Embedded 应展平出 base_qty（实际：${cols(table)}）", embedded)
-        assertTrue("展平列应标记 embedded", embedded!!.embedded)
+        assertTrue("展平列应标记 embedded", embedded!!.isEmbedded)
         assertEquals("嵌入父字段名应为 qty", "qty", embedded.embeddedParent)
         assertEquals("嵌入段路径", "qtyBaseQty", embedded.embeddedPath)
     }

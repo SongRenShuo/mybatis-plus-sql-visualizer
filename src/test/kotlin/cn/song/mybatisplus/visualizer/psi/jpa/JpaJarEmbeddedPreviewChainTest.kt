@@ -73,7 +73,7 @@ class JpaJarEmbeddedPreviewChainTest : HeavyPlatformTestCase() {
         println("[JarEmbedChain] table=${table.tableName} columns=${table.columns.size}")
         table.columns.forEach {
             println(
-                "PROBE-JAR>>> col field=${it.fieldName} column=${it.columnName} embedded=${it.embedded} " +
+                "PROBE-JAR>>> col field=${it.fieldName} column=${it.columnName} embedded=${it.isEmbedded} " +
                     "parent=${it.embeddedParent} path=${it.embeddedPath}",
             )
         }
@@ -85,7 +85,7 @@ class JpaJarEmbeddedPreviewChainTest : HeavyPlatformTestCase() {
         )
         org.junit.Assert.assertTrue(
             "JAR 实体嵌入列应展平：${table.columns.joinToString { "${it.fieldName}→${it.columnName}" }}",
-            table.columns.any { it.embedded && it.embeddedPath != null },
+            table.columns.any { it.isEmbedded && it.embeddedPath != null },
         )
     }
 

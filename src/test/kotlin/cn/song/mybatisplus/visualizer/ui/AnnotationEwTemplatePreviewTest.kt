@@ -424,7 +424,7 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
                 com.intellij.openapi.project.DumbService.isDumb(project),
             )
             val warnings = mutableListOf<String>()
-            val resolution = XmlEwResolver.resolveForMethod(method, placeholders, project, warnings)
+            val resolution = XmlEwResolver.resolveForMethod(method, placeholders, project, warnings, null)
             println("DEBUG-E7-RESOLUTION: $resolution")
             println("DEBUG-E7-WARNINGS: $warnings")
             assertTrue("dumb 期必须给出带原因的 NotFound：$resolution", resolution is XmlEwResolver.EwResolution.NotFound)

@@ -385,14 +385,17 @@ class MapParamsWriteConverterTest {
     fun `unresolved 模型不出语句只回原因`() {
         val conversion = MapParamsWriteConverter.convert(
             MapParamsQueryModel(
-                methodName = "updateByParams",
-                kind = MapParamsKind.UPDATE,
-                entityClass = null,
-                entityClassName = "UserEntity",
-                whereEntries = emptyList<MapParamsEntry>(),
-                setEntries = emptyList<MapParamsEntry>(),
-                unresolved = true,
-                unresolvedReason = "Map 实参由方法调用返回，键值不可静态解析",
+                "updateByParams",
+                MapParamsKind.UPDATE,
+                null,
+                "UserEntity",
+                emptyList<MapParamsEntry>(),
+                emptyList<MapParamsEntry>(),
+                emptyList<MapParamsOrder>(),
+                emptyList<String>(),
+                null,
+                true,
+                "Map 实参由方法调用返回，键值不可静态解析",
             ),
             userTable,
         )
