@@ -1,6 +1,9 @@
 package cn.song.mybatisplus.visualizer.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +55,7 @@ class DynamicInstallSupportTest {
         buildIpgpLayoutZip(zip)
         val result = DynamicInstallSupport.validateArtifact(zip)
         assertTrue("IPGP 布局应校验通过：$result", result is DynamicInstallSupport.ArtifactCheck.Ok)
-        assertEquals("2026.9.11-beta.1", (result as DynamicInstallSupport.ArtifactCheck.Ok).version())
+        assertEquals("2026.9.11-beta.1", (result as DynamicInstallSupport.ArtifactCheck.Ok).version)
     }
 
     @Test
@@ -76,7 +79,7 @@ class DynamicInstallSupportTest {
         buildIpgpLayoutZip(zip, foreignXml)
         val result = DynamicInstallSupport.validateArtifact(zip)
         assertTrue("错包应被拒：$result", result is DynamicInstallSupport.ArtifactCheck.Invalid)
-        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason().contains("id mismatch"))
+        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason.contains("id mismatch"))
     }
 
     @Test
@@ -85,7 +88,7 @@ class DynamicInstallSupportTest {
         buildIpgpLayoutZip(zip, pluginXml.replace("<version>2026.9.11-beta.1</version>", ""))
         val result = DynamicInstallSupport.validateArtifact(zip)
         assertTrue(result is DynamicInstallSupport.ArtifactCheck.Invalid)
-        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason().contains("version"))
+        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason.contains("version"))
     }
 
     @Test
@@ -98,7 +101,7 @@ class DynamicInstallSupportTest {
         }
         val result = DynamicInstallSupport.validateArtifact(zip)
         assertTrue(result is DynamicInstallSupport.ArtifactCheck.Invalid)
-        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason().contains("not found"))
+        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason.contains("not found"))
     }
 
     @Test
@@ -107,7 +110,7 @@ class DynamicInstallSupportTest {
         java.nio.file.Files.write(zip, "not a zip at all".toByteArray())
         val result = DynamicInstallSupport.validateArtifact(zip)
         assertTrue("坏包应拒绝且不抛出：$result", result is DynamicInstallSupport.ArtifactCheck.Invalid)
-        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason().contains("not readable"))
+        assertTrue((result as DynamicInstallSupport.ArtifactCheck.Invalid).reason.contains("not readable"))
     }
 
     @Test
@@ -120,7 +123,7 @@ class DynamicInstallSupportTest {
         )
         buildIpgpLayoutZip(zip, multilineXml)
         val result = DynamicInstallSupport.validateArtifact(zip)
-        assertEquals("2026.9.11-beta.2", (result as DynamicInstallSupport.ArtifactCheck.Ok).version())
+        assertEquals("2026.9.11-beta.2", (result as DynamicInstallSupport.ArtifactCheck.Ok).version)
     }
 
     // ---------------- 平台签名漂移弹性匹配（262 实测修复） ----------------
@@ -180,5 +183,233 @@ class DynamicInstallSupportTest {
             FakePluginsTwoOnly::class.java, "unloadPlugin", String::class.java,
         )
         assertEquals(null, m)
+    }
+
+    // ---------------- 卸载预检能力族（T-DynUpdate263） ----------------
+
+    /** 263 形态：旧入口已移除，validate(String?) 与 check(boolean) 并存。 */
+    @Suppress("unused")
+    private class Gate263 {
+        fun validateCanUnloadWithoutRestart(p: BaseDescriptor): String? = null
+        fun checkCanUnloadWithoutRestart(p: BaseDescriptor): Boolean = true
+    }
+
+    /** 262 形态：新旧并存，旧入口优先（与改动前同路径）。 */
+    @Suppress("unused")
+    private class Gate262 {
+        fun validateCanUnloadWithoutRestart(p: BaseDescriptor): String? = null
+        fun checkCanUnloadWithoutRestart(p: BaseDescriptor): Boolean = true
+        fun allowLoadUnloadWithoutRestart(p: BaseDescriptor): Boolean = true
+    }
+
+    /** 243 形态：只有旧入口。 */
+    @Suppress("unused")
+    private class Gate243Legacy {
+        fun allowLoadUnloadWithoutRestart(p: BaseDescriptor): Boolean = true
+    }
+
+    /** 243 的 check 同名但返回 String（原因串）——必须归入 validate 语义，不能当布尔。 */
+    @Suppress("unused")
+    private class Gate243CheckString {
+        fun checkCanUnloadWithoutRestart(p: BaseDescriptor): String? = null
+    }
+
+    /** 三族全缺（平台裁掉动态装卸能力）。 */
+    @Suppress("unused")
+    private class GateNone
+
+    /** Validate 族返回原因串 → 不可卸载且带平台原话。 */
+    @Suppress("unused")
+    private class GateRejecting {
+        fun validateCanUnloadWithoutRestart(p: BaseDescriptor): String = "not a dynamic plugin"
+    }
+
+    /** Legacy 族返回 false → 不可卸载，平台不给原因。 */
+    @Suppress("unused")
+    private class GateLegacyRejecting {
+        fun allowLoadUnloadWithoutRestart(p: BaseDescriptor): Boolean = false
+    }
+
+    @Test
+    fun unloadGateOn263UsesValidateFamily() {
+        val gate = DynamicInstallSupport.resolveUnloadGate(Gate263::class.java, BaseDescriptor::class.java)
+        assertEquals(DynamicInstallSupport.UnloadGateFamily.VALIDATE, gate?.family)
+        assertEquals("validateCanUnloadWithoutRestart", gate?.method?.name)
+    }
+
+    @Test
+    fun unloadGatePrefersLegacyWhenPresent() {
+        // 262 新旧并存：必须仍走旧入口，与本次改动前逐字同路径（262 旧入口走整组重配置预演，
+        // 与单插件的 validate 不是同一套判定）——保证老版本行为零变化
+        val gate = DynamicInstallSupport.resolveUnloadGate(Gate262::class.java, BaseDescriptor::class.java)
+        assertEquals(DynamicInstallSupport.UnloadGateFamily.LEGACY, gate?.family)
+        assertEquals("allowLoadUnloadWithoutRestart", gate?.method?.name)
+    }
+
+    @Test
+    fun unloadGateFallsBackToLegacyOn243() {
+        val gate = DynamicInstallSupport.resolveUnloadGate(Gate243Legacy::class.java, BaseDescriptor::class.java)
+        assertEquals(DynamicInstallSupport.UnloadGateFamily.LEGACY, gate?.family)
+    }
+
+    @Test
+    fun unloadGateTreats243CheckStringAsValidate() {
+        // 只按名字绑会把 243 的原因串当布尔（ClassCastException → 永远判不可卸载 → 永远回退重启）
+        val gate = DynamicInstallSupport.resolveUnloadGate(Gate243CheckString::class.java, BaseDescriptor::class.java)
+        assertEquals(DynamicInstallSupport.UnloadGateFamily.VALIDATE, gate?.family)
+        assertEquals("checkCanUnloadWithoutRestart", gate?.method?.name)
+    }
+
+    @Test
+    fun unloadGateAbsentWhenNoFamilyResolvable() {
+        assertNull(DynamicInstallSupport.resolveUnloadGate(GateNone::class.java, BaseDescriptor::class.java))
+    }
+
+    @Test
+    fun unloadGateValidateCarriesPlatformReason() {
+        val gate = DynamicInstallSupport.resolveUnloadGate(GateRejecting::class.java, BaseDescriptor::class.java)!!
+        val decision = gate.evaluate(GateRejecting(), BaseDescriptor())
+        assertFalse("平台拒绝必须判不可卸载", decision.allowed)
+        assertEquals("not a dynamic plugin", decision.reason)
+    }
+
+    @Test
+    fun unloadGateValidateNullMeansAllowed() {
+        val gate = DynamicInstallSupport.resolveUnloadGate(Gate263::class.java, BaseDescriptor::class.java)!!
+        val decision = gate.evaluate(Gate263(), BaseDescriptor())
+        assertTrue(decision.allowed)
+        assertNull(decision.reason)
+    }
+
+    @Test
+    fun unloadGateLegacyFalseIsRejectedWithoutReason() {
+        val gate = DynamicInstallSupport.resolveUnloadGate(
+            GateLegacyRejecting::class.java, BaseDescriptor::class.java,
+        )!!
+        val decision = gate.evaluate(GateLegacyRejecting(), BaseDescriptor())
+        assertFalse(decision.allowed)
+        assertNull(decision.reason)
+    }
+
+    // ---------------- T-ChannelBridge T6：跨通道单调守卫 ----------------
+
+    /**
+     * 拦下：待装版本**低于**当前版本——跨通道回退（平台已升正式版，自研更新器又拿到更低的 beta）
+     * 与整体降级两种乒乓形态。
+     */
+    @Test
+    fun monotonicGateRejectsLowerVersion() {
+        assertNotNull(
+            "beta.N 低于同日正式版（平台比较器口径：beta 是预发布段）",
+            DynamicInstallSupport.monotonicGate("2026.12.9-beta.2", "2026.12.9"),
+        )
+        assertNotNull("更旧的正式版", DynamicInstallSupport.monotonicGate("2026.12.3", "2026.12.9"))
+        assertTrue(
+            "拦下要给用户可读的原因（不能只回一句 failed）",
+            DynamicInstallSupport.monotonicGate("2026.12.3", "2026.12.9")!!.message.contains("2026.12.3"),
+        )
+    }
+
+    /** 放行：正常升级（含 beta 内部递进、beta 转正）。 */
+    @Test
+    fun monotonicGateAllowsNewer() {
+        assertNull(DynamicInstallSupport.monotonicGate("2026.12.10", "2026.12.9"))
+        assertNull("同日转正：正式版高于 beta.N", DynamicInstallSupport.monotonicGate("2026.12.9", "2026.12.9-beta.2"))
+        assertNull("beta 递进：数值段按数字比", DynamicInstallSupport.monotonicGate("2026.12.9-beta.3", "2026.12.9-beta.2"))
+    }
+
+    /**
+     * 放行：**同版本重装**（判据是 `< 0` 而非 `<= 0`）。
+     *
+     * 三个现场都是仓库里真实存在的修复路径：多副本隔离后「隔离并重试」装同一版本、
+     * 热替换把当前版本重装一遍修掉半死态、用户拿同一个包再装一次。拦下来等于把修复路径一起关死。
+     */
+    @Test
+    fun monotonicGateAllowsSameVersionReinstall() {
+        assertNull("同版本重装必须放行（隔离并重试/热替换重装/重复安装）", DynamicInstallSupport.monotonicGate("2026.12.9", "2026.12.9"))
+        assertNull(
+            "同版本 beta 重装同样放行",
+            DynamicInstallSupport.monotonicGate("2026.12.9-beta.2", "2026.12.9-beta.2"),
+        )
+    }
+
+    /** 判不出就放行：开发态（runIde/未打包）当前版本读不到，拦下来等于让更新永久失效。 */
+    @Test
+    fun monotonicGateAllowsWhenVersionUnreadable() {
+        assertNull(DynamicInstallSupport.monotonicGate(null, "2026.12.9"))
+        assertNull(DynamicInstallSupport.monotonicGate("2026.12.9", null))
+        assertNull(DynamicInstallSupport.monotonicGate("", "2026.12.9"))
+        assertNull(DynamicInstallSupport.monotonicGate("   ", "2026.12.9"))
+    }
+
+    /** zip 入口：版本从包里读（启动脚本路径用），读不出包就放行——坏包由各自的校验去拒。 */
+    @Test
+    fun monotonicGateZipOverloadReadsVersionFromPackage() {
+        val newer = tmp.root.toPath().resolve("newer.zip")
+        buildIpgpLayoutZip(newer, pluginXml.replace("2026.9.11-beta.1", "9999.1.1"))
+        assertNull(
+            "包内版本 9999.1.1 高于任何真实版本 → 放行",
+            DynamicInstallSupport.monotonicGate(newer),
+        )
+
+        val corrupt = tmp.root.toPath().resolve("corrupt.zip")
+        java.nio.file.Files.write(corrupt, "not a zip at all".toByteArray())
+        assertNull(
+            "读不出包版本时放行（守卫只管版本单调，坏包由各自的校验负责）",
+            DynamicInstallSupport.monotonicGate(corrupt),
+        )
+        assertNull(
+            "不存在的包同样放行",
+            DynamicInstallSupport.monotonicGate(tmp.root.toPath().resolve("ghost.zip")),
+        )
+    }
+
+    /**
+     * 接线守卫：两条安装路径都必须过这道门（热替换与重启脚本）。
+     *
+     * 静态断言而非行为断言的原因：两条路径的成功分支都要真实平台服务/可解压发行包，单测打不到
+     * （同 `InstallSourceSyncWiringTest` 的口径）；而「守卫被摘掉」正是最需要防的回归。
+     */
+    @Test
+    fun 两条安装路径都必须过单调守卫() {
+        assertGuardWired(
+            relativePath = "src/main/kotlin/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.kt",
+            anchor = "val version = (artifact as ArtifactCheck.Ok).version",
+            label = "动态热替换路径",
+        )
+        assertGuardWired(
+            relativePath = "src/main/kotlin/cn/song/mybatisplus/visualizer/update/PlatformPluginInstaller.kt",
+            anchor = "fun installRestartScript(zip: Path)",
+            label = "重启脚本路径",
+        )
+    }
+
+    /** 断言 [anchor] 之后（到函数体收尾的下一个 `persistZip`/`copiesGate` 之前）出现 `monotonicGate(`。 */
+    private fun assertGuardWired(relativePath: String, anchor: String, label: String) {
+        val source = stripComments(repoRoot().resolve(relativePath).readText())
+        val start = source.indexOf(anchor)
+        assertTrue("$label：源码里找不到锚点「$anchor」", start >= 0)
+        val window = source.substring(start, minOf(source.length, start + 1200))
+        assertTrue(
+            "$label：安装前置门必须调用 DynamicInstallSupport.monotonicGate(...)（T6 防乒乓守卫被摘掉？）",
+            window.contains("monotonicGate("),
+        )
+    }
+
+    /** 剥注释（块注释替等量空白、行注释整段切掉）：注释里出现调用不算接线。 */
+    private fun stripComments(source: String): String =
+        Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
+            .replace(source) { m -> m.value.map { c -> if (c == '\n' || c == '\r') c else ' ' }.joinToString("") }
+            .lineSequence()
+            .joinToString("\n") { it.substringBefore("//") }
+
+    /** 从 user.dir 逐级上溯定位仓库根（本仓守卫惯例，见 BundleParityGuardTest）。 */
+    private fun repoRoot(): java.io.File {
+        var dir = java.io.File(System.getProperty("user.dir")).absoluteFile
+        repeat(6) {
+            if (java.io.File(dir, "src/main/kotlin").isDirectory) return dir
+            dir = dir.parentFile ?: return@repeat
+        }
+        error("未定位到仓库根（src/main/kotlin 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
     }
 }

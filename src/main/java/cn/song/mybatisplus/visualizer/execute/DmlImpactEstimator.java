@@ -33,6 +33,9 @@ import java.util.regex.Pattern;
  *    上界 = min(匹配行数, n)——此时试算也<b>收窄到 n 行</b>（{@code SELECT COUNT(*) FROM (SELECT 1 …
  *    LIMIT n) …}），天然获得成本上限；方言不支持该尾段时，渲染产物本就不含 LIMIT（见 R52
  *    能力缺口提示），故按完整匹配行数试算（不设上限，这才是真实影响面）。</li>
+ * <li><b>UPDATE ... LIMIT n</b>（D305）：同 DELETE 口径，但支持面走 {@link Dialect#getSupportsUpdateLimit()}
+ *    （MySQL 只允许<b>单表</b> {@code UPDATE ... LIMIT row_count}）；OFFSET 形态不在渲染产物里
+ *    （生成器不渲染并注释留痕），故此处也不按 n 收窄——否则会给出「只改 n 行」的错读数。</li>
  * <li><b>INSERT/MERGE/DDL/多语句</b>：不适用（本对象只覆盖 UPDATE/DELETE 影响面）。</li>
  * </ul>
  *
@@ -64,7 +67,7 @@ public final class DmlImpactEstimator {
      *
      * @param probeSql    只读 COUNT 试算语句（单条 SELECT）
      * @param targetTable 影响表（原始写法，含库/模式限定）
-     * @param rowCap      行数上限（DELETE LIMIT n 且方言支持时 = n；否则 null）
+     * @param rowCap      行数上限（UPDATE/DELETE 带 LIMIT n 且方言支持时 = n；否则 null）
      * @param whereText   WHERE 谓词原文（截断；无 WHERE 不会走到这里）
      */
     public record Probe(String probeSql, String targetTable, @Nullable Long rowCap, String whereText) {
@@ -82,7 +85,8 @@ public final class DmlImpactEstimator {
      * 生成影响面试算计划。
      *
      * @param sql     渲染产物 SQL（单条 UPDATE/DELETE）
-     * @param dialect 当前生效方言（决定 DELETE LIMIT 是否收窄试算）
+     * @param dialect 当前生效方言（决定 UPDATE/DELETE LIMIT 是否收窄试算：UPDATE 走
+     *                {@link Dialect#getSupportsUpdateLimit()}，DELETE 走 {@link Dialect#getSupportsDeleteLimit()}）
      */
     @NotNull
     public static Plan plan(@NotNull String sql, @NotNull Dialect dialect) {
@@ -107,7 +111,8 @@ public final class DmlImpactEstimator {
             }
             int tablesSize = delete.getTables() != null ? delete.getTables().size() : 0;
             return planFor(delete.getTable().toString(), delete.getWhere(),
-                    delete.getJoins() != null && !delete.getJoins().isEmpty(), tablesSize > 1, limitRows, dialect);
+                    delete.getJoins() != null && !delete.getJoins().isEmpty(), tablesSize > 1, limitRows,
+                    dialect.getSupportsDeleteLimit());
         }
         if (statement instanceof Update update) {
             if (update.getTable() == null) {
@@ -118,13 +123,21 @@ public final class DmlImpactEstimator {
             boolean joins = (update.getJoins() != null && !update.getJoins().isEmpty())
                     || (update.getStartJoins() != null && !update.getStartJoins().isEmpty());
             // Update 只有单一 getTable()（5.3 javap 实证：无 getTables()）——多表 UPDATE 由 joins 侧覆盖
-            return planFor(update.getTable().toString(), update.getWhere(), joins, false, null, dialect);
+            // D305：UPDATE ... LIMIT 的收窄面。OFFSET 形态生成器不渲染（MySQL 无此语法），
+            // 这里也不收窄——试算的 LIMIT 与真实执行产物必须同形，否则影响面读数会偏小。
+            Long updateLimitRows = null;
+            Limit updateLimit = update.getLimit();
+            if (updateLimit != null && updateLimit.getOffset() == null && updateLimit.getRowCount() instanceof LongValue uv) {
+                updateLimitRows = uv.getValue();
+            }
+            return planFor(update.getTable().toString(), update.getWhere(), joins, false, updateLimitRows,
+                    dialect.getSupportsUpdateLimit());
         }
         return new NotApplicable("dml.impact.reason.notDml");
     }
 
     private static Plan planFor(String tableText, @Nullable Expression where, boolean joins, boolean multiTable,
-                                @Nullable Long limitRows, Dialect dialect) {
+                                @Nullable Long limitRows, boolean limitSupported) {
         if (joins || multiTable) {
             return new NotApplicable("dml.impact.reason.multiTable");
         }
@@ -137,7 +150,7 @@ public final class DmlImpactEstimator {
             return new NotApplicable("dml.impact.reason.complexWhere");
         }
         String whereText = fullWhereText.length() > WHERE_LIMIT ? fullWhereText.substring(0, WHERE_LIMIT) : fullWhereText;
-        Long cap = limitRows != null && dialect.getSupportsDeleteLimit() && limitRows > 0 ? limitRows : null;
+        Long cap = limitRows != null && limitSupported && limitRows > 0 ? limitRows : null;
         String probeSql = cap != null
                 ? "SELECT COUNT(*) FROM (SELECT 1 FROM " + tableText + " WHERE " + fullWhereText
                   + " LIMIT " + cap + ") mpsv_impact_probe"

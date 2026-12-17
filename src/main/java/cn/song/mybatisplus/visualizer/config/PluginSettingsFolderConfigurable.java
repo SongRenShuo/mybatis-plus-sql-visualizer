@@ -803,6 +803,10 @@ public class PluginSettingsFolderConfigurable implements Configurable {
         fields.add(new SearchableField(msg("settings.xmlInlineSql"), msg("settings.xmlInlineSql.tip"), "settings.section.ui", u));
         // T-Ibatis2Support 券 A：iBatis 2.x <sqlMap> 语句预览开关（界面节）
         fields.add(new SearchableField(msg("settings.ibatisXml"), msg("settings.ibatisXml.tip"), "settings.section.ui", u));
+        // T-CallSitePreview T5：调用处上一层预览开关（界面节）。新增开关必须登记——SettingsPanelSearchableGuardTest
+        // 断言一（禁入 UNINDEXED_SWITCH_KEYS，那是存量缺口台账）；搜「调用处/预览/图标」应能翻到该行
+        fields.add(new SearchableField(msg("settings.callSitePreview"), msg("settings.callSitePreview.tip"),
+                "settings.section.ui", u));
         // T-PagesHql：maintainPage <datasource> 源语言档（界面节）
         fields.add(new SearchableField(msg("settings.pagesSource"), msg("settings.pagesSource.tip"), "settings.section.ui", u));
         fields.add(new SearchableField(msg("settings.language"), "", "settings.section.ui", u));

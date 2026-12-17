@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.update;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
+import cn.song.mybatisplus.visualizer.config.UpdateSectionKt;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.notification.BrowseNotificationAction;
 import com.intellij.notification.Notification;
@@ -8,6 +9,7 @@ import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -17,6 +19,7 @@ import com.intellij.util.ui.RestartDialogImpl;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.jetbrains.annotations.Nullable;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 
@@ -35,6 +38,8 @@ import kotlin.coroutines.Continuation;
 public class StartupUpdateCheck implements ProjectActivity {
 
     public static final String NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.updates";
+
+    private static final Logger LOG = Logger.getInstance(StartupUpdateCheck.class);
 
     /** 应用级单次守卫（postStartupActivity 每项目触发——一个会话只检查一次）。 */
     private static volatile boolean alreadyChecked = false;
@@ -95,7 +100,7 @@ public class StartupUpdateCheck implements ProjectActivity {
             .createNotification(
                 // 标题只带插件名，不含版本号（版本号移到正文第一行）
                 MpSqlVisualizerBundle.message("update.notification.title", pluginName),
-                notificationContent(manifest),
+                notificationContent(manifest, isBetaOnMarketplace()),
                 NotificationType.INFORMATION);
         // T-DynUpdate：点击先过期本通知——动作闭包持有本类实例（旧 classloader），且通知在事件
         // 日志常驻；动态热替换后平台 GCWatcher 观察旧类加载器是否释放，这条强引用不摘，
@@ -157,6 +162,9 @@ public class StartupUpdateCheck implements ProjectActivity {
                         // 后续链接行，去掉。
                         showInstallFailed(project, trimTrailingColons(
                                 MpSqlVisualizerBundle.message("settings.update.notPublished")));
+                    } else if (result instanceof PluginUpdateRunner.InstallResult.BlockedByCopies blocked) {
+                        // T-MultiCopy T2：同 id 多副本前置门拦下——本地通道同样只报警，不装作「已装」
+                        showBlockedByCopies(project, blocked.dirs());
                     }
                 });
             }
@@ -233,8 +241,16 @@ public class StartupUpdateCheck implements ProjectActivity {
      * 正文末尾原内嵌「查看 Gitee 发布页」链接与动作行重复已移除。纯函数（单测直接覆盖）。
      *
      * @param manifest 可用更新的清单（版本号 + 变更日志）。
+     * @param betaOnMarketplace 当前跑的是 {@code -beta.N} **且**平台来源已回到 Marketplace 时置 true：
+     *   平台可能在后台把这个内测版直接换成更高的正式版（评审 M6）。用户未必会打开设置页，
+     *   所以这句必须出现在「发现新版本」的通知里，而不是只写在设置页的提示行。
      */
     public static String notificationContent(UpdateManifest manifest) {
+        return notificationContent(manifest, false);
+    }
+
+    /** 全参形态（Kotlin 默认参数 {@code betaOnMarketplace = false} 的展开）。 */
+    public static String notificationContent(UpdateManifest manifest, boolean betaOnMarketplace) {
         String versionLine = MpSqlVisualizerBundle.message("update.notification.versionLine", manifest.version());
         List<String> titles = new ArrayList<>();
         String changeNotes = manifest.changeNotes();
@@ -259,7 +275,48 @@ public class StartupUpdateCheck implements ProjectActivity {
             }
             changeNotesHtml = sb.append("</ol>").toString();
         }
-        return versionLine + "<br>" + changeNotesHtml;
+        String betaHint = betaOnMarketplace
+            ? "<br>" + MpSqlVisualizerBundle.message("update.notification.betaOnMarketplace")
+            : "";
+        return versionLine + "<br>" + changeNotesHtml + betaHint;
+    }
+
+    /**
+     * 当前是否「内测版 + 平台来源 = Marketplace」（通知里那句静默升级提示的触发条件）。
+     *
+     * <p>两个条件缺一不可：正式版用户没有「被换成正式版」这回事；来源不是 Marketplace 时平台压根
+     * 不会推正式版。读来源失败按 false 收口——宁可不提示，也不要在不确定的环境里吓用户。</p>
+     */
+    static boolean isBetaOnMarketplace() {
+        return UpdateSectionKt.isBetaChannelVersion(PluginVersion.current())
+            && PluginUpdateSourceSync.sameHost(
+                runCatchingOrNull(PluginUpdateSourceSync::currentHost),
+                PluginUpdateSourceSync.MARKETPLACE_HOST);
+    }
+
+    /** runCatching { .. }.getOrNull() 等价。 */
+    @Nullable
+    private static String runCatchingOrNull(java.util.function.Supplier<String> supplier) {
+        try {
+            return supplier.get();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 「安装被同 id 多副本拦下」提示（T-MultiCopy T2）：前置门刻意不做卸载/替换（避免平台卸载
+     * 被否决的半死态），所以本次**什么都没装**——必须让用户看见，不许静默。
+     *
+     * <p>两级出口：① {@code LOG} WARN 逐条打印副本目录（真机对账靠这条，日志里能直接抄路径去隔离）；
+     * ② 走既有「安装失败」通用提示（复用 {@code settings.update.installFailed}，不新增 i18n key），
+     * 正文带上副本目录清单，用户可据此手动移出 {@code plugins/} 后重试。</p>
+     */
+    private static void showBlockedByCopies(Project project, List<String> dirs) {
+        LOG.warn(
+            "dynamic install blocked by same-id plugin copies (count=" + dirs.size() + "): "
+                + String.join(", ", dirs));
+        showInstallFailed(project, String.join(", ", dirs));
     }
 
     /** 剥离行首版本号前缀（`v2026.8.15：` / `2026.8.15:`，容忍有无 v 与中英文冒号）。 */

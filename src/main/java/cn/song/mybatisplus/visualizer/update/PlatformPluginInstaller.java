@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.update;
 import com.intellij.ide.startup.StartupActionScriptManager;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
+import org.jetbrains.annotations.NotNull;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -34,6 +35,46 @@ public final class PlatformPluginInstaller {
 
     private static final Logger LOG = Logger.getInstance(PlatformPluginInstaller.class);
 
+    /**
+     * 测试缝（T-UpdateSource T2）：安装成功收尾的「更新来源」记账同步。
+     *
+     * <p>默认真实 {@link PluginUpdateSourceSync#apply}；单测注入 fake，断言「成功路径调用一次、失败路径不调用、
+     * 参数为预检后的 host」（{@link #syncUpdateSource}）。</p>
+     */
+    private static volatile DynamicInstallSupport.SyncHook syncHook = PluginUpdateSourceSync::apply;
+
+    /** 测试缝（包内）：注入来源同步 hook。 */
+    static void setSyncHook(@NotNull DynamicInstallSupport.SyncHook hook) {
+        syncHook = hook;
+    }
+
+    /**
+     * 启动脚本调度成功后的来源记账同步（T-UpdateSource T2/T3）。
+     *
+     * <p>本路径改的是**磁盘**：重启后平台读到的就是新版，故调度成功即视为「安装成功」，装完立刻补记账
+     * （否则那段空窗期一直挂插件页黄字）。动态热替换成功分支由 {@link DynamicInstallSupport#syncUpdateSource}
+     * 负责——两条路径互斥（动态失败才回退到这里），一次成功安装只同步一次。</p>
+     *
+     * <p>host 决策交给 {@link UpdateSourcePolicy#targetHostForInstall}（T-ChannelBridge T2）：默认策略返回 null
+     * = Marketplace 语义，**且默认路径不发任何网络请求**——旧实现每次安装都 HEAD 一次 Gitee，并把
+     * 来源写成自定义 host，等于在平台判定层把市场更新排除掉（计划 §2.1/§2.7 V1）。只有显式 {@code custom}
+     * 策略才会走可达性预检（回滚档，行为与 T-ChannelBridge 之前一致）。
+     * 结果只记日志：**绝不影响安装返回值**（来源记账失败的唯一后果是黄字多留一会儿）。</p>
+     */
+    static PluginUpdateSourceSync.Outcome syncUpdateSource() {
+        String host = UpdateSourcePolicy.targetHostForInstall();
+        PluginUpdateSourceSync.Outcome outcome;
+        try {
+            outcome = syncHook.apply(host);
+        } catch (Throwable failure) {
+            outcome = new PluginUpdateSourceSync.Failed(
+                failure.getMessage() != null ? failure.getMessage() : failure.toString());
+        }
+        LOG.info("update source sync after restart-script install: " + outcome
+            + " (preferred=" + (host == null ? "marketplace" : host) + ")");
+        return outcome;
+    }
+
     /** 待安装包持久化目录（启动脚本在下次 IDE 启动时执行，临时目录可能被系统清理）。 */
     private static final String PENDING_DIR = "mpvs-update";
 
@@ -42,12 +83,33 @@ public final class PlatformPluginInstaller {
 
     /**
      * 兜底安装（T-DynUpdate 改名自 install，语义不变）：调度启动脚本替换，重启生效。
-     * 开发态安装拒绝（返回 Failed）；脚本调度成功返回 InstalledRestartRequired。
+     * 开发态安装拒绝（返回 Failed）；同 id 多副本现场拒绝（返回
+     * {@link PluginUpdateRunner.InstallResult.BlockedByCopies}，T-MultiCopy T2）；
+     * 脚本调度成功返回 {@code InstalledRestartRequired}。
      */
     public static PluginUpdateRunner.InstallResult installRestartScript(Path zip) {
         try {
             PluginUpdateRunner.InstallResult.Failed guard = devGuardOrFailure();
             if (guard != null) return guard;
+
+            // T-MultiCopy T2：重启路径同样先过副本前置门。多副本时 DeleteCommand 只删一个目录、
+            // UnzipCommand 只装回一份，下次启动照样加载剩下的副本（真机版本打乒乓 beta.2 → beta.1），
+            // 用户看到的就是「卸载不掉 / 装了没变」。所以发现副本即**不调度任何脚本动作**，
+            // 直接把清单交回去让 UI 一键隔离，隔离后再重试。
+            PluginUpdateRunner.InstallResult.BlockedByCopies copiesBlocked = DynamicInstallSupport.copiesGate();
+            if (copiesBlocked != null) {
+                DynamicInstallSupport.logCopiesBlocked("restart-script install", copiesBlocked);
+                return copiesBlocked;
+            }
+
+            // T-ChannelBridge T6：跨通道单调守卫（版本不高于当前版本就不装）。动态路径已在
+            // DynamicInstallSupport.doInstall 第 2.4 步判过一次，这里是**直连本入口**（回退链/未来
+            // 调用方）的同一道门；排在持久化之前，不为一台注定要被拦下的安装写盘。
+            PluginUpdateRunner.InstallResult.Failed blocked = DynamicInstallSupport.monotonicGate(zip);
+            if (blocked != null) {
+                LOG.info("installRestartScript: skipped by monotonic gate — " + blocked.message());
+                return blocked;
+            }
 
             Path persistent = persistZip(zip);
             LOG.info("installRestartScript: persistent=" + persistent);
@@ -69,7 +131,9 @@ public final class PlatformPluginInstaller {
                 new StartupActionScriptManager.UnzipCommand(persistent, unzipTargetDir())
             );
             LOG.info("installRestartScript: commands scheduled successfully — InstalledRestartRequired");
-            return PluginUpdateRunner.InstallResult.InstalledRestartRequired.INSTANCE;
+            // T-UpdateSource T2：重启后用新版，装完立刻补「更新来源」记账（失败只记日志、不影响安装结果）
+            syncUpdateSource();
+            return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
         } catch (Exception error) {
             LOG.warn("plugin update install failed — " + error.getMessage(), error);
             String msg = error.getMessage() != null ? error.getMessage() : error.toString();

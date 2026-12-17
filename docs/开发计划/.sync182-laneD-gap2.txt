@@ -1,0 +1,25 @@
+# 生产真缺
+（2026-12-15 车道D 接力补注：本段原为空。测试落地使能三件随测试笔同轮入 laneD 分支——
+KtDaoHqlTextDetector.java 借自 laneB（psiB 台账既有件）+ SqlPreviewService.previewCustomDaoHqlInfo
+拆分（master 0cbfaabd5 终态）+ ConvertToSqlAction.tryHqlFallback 第 3 分支接线，提交 084716345。
+注意：previewCustomDaoHqlInfo 与 uiC 车道 CustomDaoHqlKotlinGutterLineMarkerProvider 的既有调用
+构成同一悬空链，主控合并轮需以 laneD 本笔为该链落点对账。）
+
+# 测试真缺（2026-12-15 车道D 接力收口：4 件全数处置）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/actions/ConvertToSqlActionKotlinDaoHqlTest.kt
+  （落实：master 直取 + k2j 适配——两件「加载边界」守卫用例源码路径改「java 优先、kotlin 回退」
+  双路径（UpdateSourceMigrationTest 接线守卫同款）；守卫锚「boolean tryHqlFallback(」定式避开调用点；
+  四件行为用例（调用名/HQL 字符串正例、Java 反例、非 HQL 零认领）逐段零漂移。提交 ccfe1fa15；
+  testutil LessonsSourceScanSupport.kt master 整件直取同笔入册。）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/config/PluginXmlStructureGuardTest.kt
+  （沿用：master diff 01aee69b2..master 全件仅 1 行——DialectRegistry.INSTANCE.dialects ↔
+  DialectRegistry.dialects（k2j Java 承载须 INSTANCE，master 纯 object 直访），k2j 现状即终态，零改动。）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/config/PluginUpdateSourceSyncSettingsPanelTest.kt
+  （沿用+部分并（LANE-REPORT §二-16）：k2j 12 例与 master 60 例重合面已同构；48 例缺口
+  （来源行三态/可达性修复/一键切市场/副本表/隔离重试/localDir 家族）属测试移植大体力活，
+  生产面 UpdateSection.java 已就绪，登记 LANE-REPORT §五-1 遗留，建议独立一轮。）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/execute/ExecutionDialectGateTest.kt
+  （沿用：用例集 21↔21 同构（fun 名逐一对应，无 master 新增用例）；74 hunks 抽样核对
+  （头/中/尾）差异全为互操作适配——INSTANCE/命名实参→位置实参/backtick fun↔testXxx/
+  .kt→.java 扫描根/Kotlin 函数类型↔Consumer，语义零漂移；master 的 appendOrWrapLimit 判据
+  与 k2j 生产 SAMPLE 暂走尾段的现状配套自洽（laneD 报告 §五-2 合并 laneE 后单点替换）。）

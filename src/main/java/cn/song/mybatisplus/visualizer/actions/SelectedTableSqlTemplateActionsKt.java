@@ -12,6 +12,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -326,5 +327,23 @@ public final class SelectedTableSqlTemplateActionsKt {
     /** T-SqlTemplateUx P2：投递失败反馈通知（复制动作走 UiTextClipboard 统一收口）。 */
     public static void notifySqlTemplateError(Project project, String errorMsg, @Nullable Runnable locate) {
         buildSqlTemplateErrorNotification(errorMsg, locate, () -> UiTextClipboard.copy(errorMsg)).notify(project);
+    }
+
+    /**
+     * master 182 增量：富通道变体——{@link ExecutionErrorInfo} 先经 {@link ExecutionErrorFormatter#format}
+     * 拼成全文（含 sqlState/错误码/位置），再走同一通知构造；复制动作复制的也是这份全文
+     * （与预览面板「复制错误信息」的产物一致）。
+     */
+    public static Notification buildSqlTemplateErrorNotification(
+            @NotNull cn.song.mybatisplus.visualizer.execute.ExecutionErrorInfo info, @Nullable Runnable locate) {
+        String text = cn.song.mybatisplus.visualizer.execute.ExecutionErrorFormatter.format(info);
+        return buildSqlTemplateErrorNotification(text, locate, () -> UiTextClipboard.copy(text));
+    }
+
+    /** master 182 增量：富通道投递变体（onErrorRich 消费）。 */
+    public static void notifySqlTemplateError(
+            Project project, @NotNull cn.song.mybatisplus.visualizer.execute.ExecutionErrorInfo info,
+            @Nullable Runnable locate) {
+        buildSqlTemplateErrorNotification(info, locate).notify(project);
     }
 }

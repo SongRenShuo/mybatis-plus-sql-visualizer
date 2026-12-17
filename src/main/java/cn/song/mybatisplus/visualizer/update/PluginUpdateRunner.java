@@ -59,15 +59,29 @@ public final class PluginUpdateRunner {
         NETWORK, CHANNEL_MISSING, MANIFEST_MALFORMED, VERSION_UNREADABLE
     }
 
-    /** 安装结果（T-DynUpdate 扩容：热生效 / 回退重启 / 未发布 / 失败四分支）。 */
+    /** 安装结果（T-DynUpdate 扩容：热生效 / 回退重启 / 未发布 / 多副本拦下 / 失败五分支）。 */
     public sealed interface InstallResult {
         /** 已动态热生效：旧版已卸载、新版已装载，无需重启（T-DynUpdate 主路径成功）。 */
         public record InstalledDynamic(String version) implements InstallResult {}
 
-        /** 已调度启动脚本替换（平台否决/动态链失败回退——重启生效，M28 原行为）。 */
-        public static final class InstalledRestartRequired implements InstallResult {
-            public static final InstalledRestartRequired INSTANCE = new InstalledRestartRequired();
-            private InstalledRestartRequired() {}
+        /**
+         * 已调度启动脚本替换（平台否决/动态链失败回退——重启生效，M28 原行为）。
+         *
+         * <p>{@code quarantinedCopies}：本次安装前自动隔离的同 id 副本份数（0 = 没隔离过）。平台把启动时
+         * 扫到的副本描述符登记在内存插件集里，隔离只移动磁盘文件，所以**这一场会话仍必须重启一次**
+         * 才能把它忘掉；UI 据此把「为什么还要重启」说给用户（2026-12-08 真机实证：
+         * {@code new plugins state did not meet expectations … was included in the module graph}）。</p>
+         */
+        public record InstalledRestartRequired(int quarantinedCopies) implements InstallResult {
+            /** Kotlin 默认参数等价构造（quarantinedCopies 缺省 0）。 */
+            public InstalledRestartRequired() {
+                this(0);
+            }
+
+            /** 带副本份数的 copy 等价方法（对齐 Kotlin data class copy）。 */
+            public InstalledRestartRequired copy(int quarantinedCopies) {
+                return new InstalledRestartRequired(quarantinedCopies);
+            }
         }
 
         /**
@@ -78,13 +92,19 @@ public final class PluginUpdateRunner {
          */
         public record NotPublished(int status) implements InstallResult {}
 
+        /**
+         * 安装被「同 id 多副本」前置门拦下（T-MultiCopy T2）：为避免平台卸载被否决导致半死态，
+         * 本次不做卸载/替换；{@code dirs} 是探测到的非正式副本目录绝对路径（含点号目录），供 UI 一键隔离。
+         */
+        public record BlockedByCopies(java.util.List<String> dirs) implements InstallResult {}
+
         public record Failed(String message) implements InstallResult {}
     }
 
     /**
      * 检查更新：拉取清单 → 解析 → 与当前版本比较（使用默认 fetch seam）。
      *
-     * @param currentVersion 当前插件版本（[PluginVersion.current]）；不可读视为失败。
+     * @param currentVersion 当前插件版本（PluginVersion.current）；不可读视为失败。
      */
     public static CheckResult check(String currentVersion) {
         return check(currentVersion, UpdateApi.INSTANCE::fetchOutcome);
@@ -105,8 +125,8 @@ public final class PluginUpdateRunner {
      * 映射——404/410 → CHANNEL_MISSING（通道缺失，设置页给兜底链接），其余 HTTP 错误 →
      * NETWORK（消息带状态码，诚实降级不冒充通道缺失）。</p>
      *
-     * @param currentVersion 当前插件版本（[PluginVersion.current]）；不可读视为失败。
-     * @param fetch 清单获取 seam（默认 [UpdateApi.fetchOutcome]）。
+     * @param currentVersion 当前插件版本（PluginVersion.current）；不可读视为失败。
+     * @param fetch 清单获取 seam（默认 {@link UpdateApi#fetchOutcome}）。
      */
     public static CheckResult check(String currentVersion, Function<String, UpdateApi.FetchOutcome> fetch) {
         return check(currentVersion, UpdateSource.INSTANCE.manifestUrl(), fetch);
@@ -117,31 +137,126 @@ public final class PluginUpdateRunner {
      *
      * @param manifestUrl 本次读取的清单地址（T-DevUpdateChannel：开发版通道传
      *   {@code UpdateSource.previewManifestUrl()}）。
-     * @param fetch 清单获取 seam（默认 [UpdateApi.fetchOutcome]）。
+     * @param fetch 清单获取 seam（默认 {@link UpdateApi#fetchOutcome}）。
      */
     public static CheckResult check(String currentVersion, String manifestUrl,
             Function<String, UpdateApi.FetchOutcome> fetch) {
+        return check(currentVersion, manifestUrl,
+            UpdateSourcePolicy::policy,
+            MarketplaceUpdateProbe::isEnabledBySettings,
+            MarketplaceUpdateProbe::probe,
+            fetch);
+    }
+
+    /**
+     * 检查更新：拉取清单 → 解析 → 与当前版本比较 →（可选）与市场最高正式版合并取高者。
+     *
+     * <p>R62：fetch seam 改 {@link UpdateApi.FetchOutcome}（网络/HTTP 状态分层），失败按 {@link FailureKind}
+     * 映射——404/410 → CHANNEL_MISSING（通道缺失，设置页给兜底链接），其余 HTTP 错误 →
+     * NETWORK（消息带状态码，诚实降级不冒充通道缺失）。</p>
+     *
+     * <p>T-ChannelBridge T4（方案 C）：内测清单只推 {@code -beta.N}，正式版在 Marketplace——平台不推时
+     * 我们自己也得能发现正式版，故在清单结果之上再合并一次 {@link MarketplaceUpdateProbe} 的读数
+     * （规则见 {@link #mergeWithMarketplace}）。**这一步完全受 {@link UpdateSourcePolicy} 约束**：{@code custom} 档
+     * 一次市场请求都不发（用户/企业明确选了只走内测，不能反手把他升到正式版，计划 §十二 M3）。</p>
+     *
+     * @param currentVersion 当前插件版本（PluginVersion.current）；不可读视为失败。
+     * @param manifestUrl 本次读取的清单地址（T-DevUpdateChannel：开发版通道传
+     *   {@code UpdateSource.previewManifestUrl()}）。**刻意排在 {@code fetch} 之前**——Kotlin 的尾随 lambda
+     *   绑定最后一个形参，放在末尾会让既有 {@code check(x) { … }} 全部编译失败（P-1 实证结论）。
+     *   新增的三个市场侧 seam 同样插在 {@code fetch} 之前，理由相同。
+     * @param policy 当前更新来源策略 seam（默认 {@link UpdateSourcePolicy#policy()}，只读系统属性）
+     * @param probeEnabled 市场探测开关 seam（默认 {@link UpdateSourcePolicy#probeEnabled()}，读系统属性
+     *   {@code mpvs.update.probe}，默认开；企业内网可关）。**在调用 {@code probe} 之前判定**——关掉时一个请求都不发。
+     * @param probe 市场探测 seam（默认 {@link MarketplaceUpdateProbe#probe()}；返回 null = 不可用/不可达）
+     * @param fetch 清单获取 seam（默认 {@link UpdateApi#fetchOutcome}）。
+     */
+    public static CheckResult check(String currentVersion,
+                                    String manifestUrl,
+                                    Supplier<String> policy,
+                                    Supplier<Boolean> probeEnabled,
+                                    Supplier<MarketplaceUpdateProbe.Release> probe,
+                                    Function<String, UpdateApi.FetchOutcome> fetch) {
         if (!VersionComparator.INSTANCE.isRecognizable(currentVersion)) {
             return new CheckResult.Failure(FailureKind.VERSION_UNREADABLE, "current version unavailable");
         }
         String url = manifestUrl;
         UpdateSource.logOverrideIfAny(url);
+        CheckResult single;
         UpdateApi.FetchOutcome outcome = fetch.apply(url);
         if (outcome instanceof UpdateApi.FetchOutcome.NetworkError networkError) {
-            return new CheckResult.Failure(FailureKind.NETWORK, networkError.description());
-        }
-        if (outcome instanceof UpdateApi.FetchOutcome.HttpError httpError) {
+            single = new CheckResult.Failure(FailureKind.NETWORK, networkError.description());
+        } else if (outcome instanceof UpdateApi.FetchOutcome.HttpError httpError) {
             if (httpError.status() == 404 || httpError.status() == 410) {
-                return new CheckResult.Failure(FailureKind.CHANNEL_MISSING, "HTTP " + httpError.status());
+                single = new CheckResult.Failure(FailureKind.CHANNEL_MISSING, "HTTP " + httpError.status());
+            } else {
+                single = new CheckResult.Failure(FailureKind.NETWORK, "HTTP " + httpError.status());
             }
-            return new CheckResult.Failure(FailureKind.NETWORK, "HTTP " + httpError.status());
+        } else {
+            UpdateManifest manifest = UpdateManifest.parseManifest(((UpdateApi.FetchOutcome.Success) outcome).text());
+            if (manifest == null) {
+                single = new CheckResult.Failure(FailureKind.MANIFEST_MALFORMED, "manifest malformed");
+            } else if (VersionComparator.INSTANCE.compare(manifest.version(), currentVersion) > 0) {
+                single = new CheckResult.Available(manifest);
+            } else {
+                single = CheckResult.UpToDate.INSTANCE;
+            }
         }
-        UpdateManifest manifest = UpdateManifest.parseManifest(((UpdateApi.FetchOutcome.Success) outcome).text());
-        if (manifest == null) return new CheckResult.Failure(FailureKind.MANIFEST_MALFORMED, "manifest malformed");
-        if (VersionComparator.INSTANCE.compare(manifest.version(), currentVersion) > 0) {
-            return new CheckResult.Available(manifest);
+        return mergeWithMarketplace(single, currentVersion, policy, probeEnabled, probe);
+    }
+
+    /**
+     * 双源合并（T-ChannelBridge T4，计划 §五 T4 + §十二 M3）：{@code policy = marketplace} 时取
+     * {@code max(市场最高, 内测清单最高)}，市场胜出则返回**市场包地址**的 {@link CheckResult.Available}。
+     *
+     * <p>逐条对齐计划口径：</p>
+     * <ul>
+     * - **相等或市场更低 → 维持原结果**（{@code UpToDate} / 原 {@code Available}）——「同版本不打扰」是既有
+     *   {@code check} 的语义，市场侧不得把它变成「有更新」；
+     * - **{@code custom} 档只读内测清单，不查市场**（M3）：否则用户/企业选了「只走内测」也会被强行
+     *   升到正式版，策略形同虚设。{@code normalize} 后的未知取值按 marketplace 处理——与
+     *   {@link UpdateSourcePolicy#decide} 的「空白/未知 → Marketplace」完全同口径，不另立一套判定；
+     * - **市场侧任何失败 → 完全退回今天的行为**：{@code probe} 返回 null 即原样返回 {@code single}，
+     *   不新增失败态、不改 {@link FailureKind} 语义（验收 A6：市场 API 挂了，检查更新照旧只读 Gitee）；
+     * - **清单侧失败（{@link CheckResult.Failure}）不合并**：Gitee 通道 404/断网时今天会如实报错，
+     *   市场侧读数不该把「你的内测通道断了」这个事实盖掉。这是计划未覆盖的取舍，取最保守的一支
+     *   （不改变任何既有用户可见行为）；若将来要「Gitee 挂了就用市场兜底」，改动点只在这一行。
+     * </ul>
+     *
+     * @param single 仅内测清单得出的结果
+     * @param currentVersion 当前版本（{@code UpToDate} 分支的比较基线；此处必非空，见 {@code check} 前置校验）
+     */
+    private static CheckResult mergeWithMarketplace(CheckResult single,
+                                                    @Nullable String currentVersion,
+                                                    Supplier<String> policy,
+                                                    Supplier<Boolean> probeEnabled,
+                                                    Supplier<MarketplaceUpdateProbe.Release> probe) {
+        if (single instanceof CheckResult.Failure failure) return failure;
+        if (UpdateSourcePolicy.CUSTOM.equals(UpdateSourcePolicy.normalize(policy.get()))) return single;
+        // 开关判定在读设置失败时按「开」处理（附加读数的开关，取默认值比取环境相关值可预测）；
+        // 真正的网络动作还有构建号那道闸——纯单测环境无应用 ⇒ 探针直接返回 null，不触网
+        boolean enabled;
+        try {
+            enabled = probeEnabled.get();
+        } catch (Throwable e) {
+            enabled = true;
         }
-        return CheckResult.UpToDate.INSTANCE;
+        if (!enabled) return single;
+        MarketplaceUpdateProbe.Release release;
+        try {
+            release = probe.get();
+        } catch (Throwable e) {
+            release = null;
+        }
+        if (release == null) return single;
+        String baseline = single instanceof CheckResult.Available available
+            ? available.manifest().version()
+            : currentVersion;
+        if (VersionComparator.INSTANCE.compare(release.version(), baseline) <= 0) return single;
+        LOG.info(
+            "check: marketplace release " + release.version() + " (updateId=" + release.updateId() + ") "
+                + "beats manifest " + baseline + " — offering marketplace package");
+        return new CheckResult.Available(release.toManifest());
     }
 
     /**

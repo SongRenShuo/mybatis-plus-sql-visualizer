@@ -449,6 +449,10 @@ public final class PluginSettingsPanelSections {
                 self.xmlInlineSqlCheck.setText(MpSqlVisualizerBundle.message("settings.xmlInlineSql"));
                 self.xmlInlineSqlCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.xmlInlineSql.tip"));
                 addRow(p, g, "", self.xmlInlineSqlCheck);
+                // T-CallSitePreview T5：调用处上一层预览开关（默认关；紧邻 iBatis 语句预览，同一语义族）
+                self.callSiteSqlPreviewCheck.setText(MpSqlVisualizerBundle.message("settings.callSitePreview"));
+                self.callSiteSqlPreviewCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.callSitePreview.tip"));
+                addRow(p, g, "", self.callSiteSqlPreviewCheck);
                 // T-PagesHql：maintainPage <datasource> 源语言档（自动 / 仅 SQL / 仅 HQL）
                 self.pagesSourceCombo.setModel(new javax.swing.DefaultComboBoxModel<>(self.pagesSourceOptions()));
                 self.pagesSourceCombo.setToolTipText(MpSqlVisualizerBundle.message("settings.pagesSource.tip"));

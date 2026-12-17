@@ -584,4 +584,54 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             settings.loadState(snapshot)
         }
     }
+
+
+    fun testStateRoundTripKeepsShowMethodInLogList() {
+        // T-LogMethodName：来源后方法名开关随 State 持久化往返保留（O-58 / O-133 同款契约）。
+        // 默认关＝列表形态与历史版本逐字节一致；显式开启的值必须跨重启保留。
+        // k2j 注记：State 在 Java 侧为 getter/setter 形态，Kotlin 测试按属性语法取用。
+        val settings = PluginSettings.getInstance()
+        val snapshot = settings.getState().copy()
+        try {
+            assertFalse("出厂默认应为关", PluginSettings.State().showMethodInLogList)
+            settings.state.showMethodInLogList = true
+            val saved = settings.getState().copy()          // 模拟落盘快照
+            settings.loadState(PluginSettings.State())        // 清成出厂默认（false）
+            assertFalse("清空后应为出厂默认 false", settings.state.showMethodInLogList)
+            settings.loadState(saved)                         // 模拟重启重载
+            assertTrue("往返后显式开启值应保持 true", settings.state.showMethodInLogList)
+        } finally {
+            settings.loadState(snapshot)
+        }
+    }
+
+    fun testLoadStateNormalizesLegacyConsentFields() {
+        // k2j 注记：loadState 归一逻辑与 master 同形（确认记忆置 true、拒绝时刻清零、
+        // 显式关闭的 enhancedCaptureEnabled 原样保留）——用例随 master 182 并入。
+        val settings = PluginSettings.getInstance()
+        val snapshot = settings.getState().copy()
+        try {
+            val legacyEnabled = snapshot.copy().apply {
+                enhancedCaptureEnabled = true
+                enhancedCaptureConfirmed = false
+                enhancedCaptureRejectedAtMs = 123_456L
+            }
+            settings.loadState(legacyEnabled)
+            assertEquals("旧 confirmed=false 应归一为 true", true, settings.state.enhancedCaptureConfirmed)
+            assertEquals("旧拒绝时刻应归一为 0", 0L, settings.state.enhancedCaptureRejectedAtMs)
+            assertTrue("用户开着增强时不得被归一关掉", settings.state.enhancedCaptureEnabled)
+
+            val legacyDisabled = snapshot.copy().apply {
+                enhancedCaptureEnabled = false
+                enhancedCaptureConfirmed = false
+                enhancedCaptureRejectedAtMs = 999L
+            }
+            settings.loadState(legacyDisabled)
+            assertEquals("用户显式关闭必须保持关闭", false, settings.state.enhancedCaptureEnabled)
+            assertEquals("确认记忆仍归一为 true", true, settings.state.enhancedCaptureConfirmed)
+            assertEquals("拒绝时刻仍归一为 0", 0L, settings.state.enhancedCaptureRejectedAtMs)
+        } finally {
+            settings.loadState(snapshot)
+        }
+    }
 }

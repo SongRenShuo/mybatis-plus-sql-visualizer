@@ -813,6 +813,14 @@ public class PluginSettingsPanel implements Disposable {
     /** 通用 XML 内嵌 SQL 检测开关（O-72 T-XmlInlineSql，默认开）。 */
     public final JBCheckBox xmlInlineSqlCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.xmlInlineSql"));
 
+    /**
+     * T-CallSitePreview T5：调用处上一层预览 SQL 图标开关（默认**关**）。
+     *
+     * <p>语义见 {@code PluginSettings.State.callSiteSqlPreviewEnabled}；变更后需重算已打开文件的
+     * gutter（{@code apply} 内按旧值比对触发 {@link #refreshGutterLineMarkers()}）。</p>
+     */
+    public final JBCheckBox callSiteSqlPreviewCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.callSitePreview"));
+
     /** mapper XML 语法高亮注入开关（T-XmlSynHi D4=T-PerfSweep16 F46 补 UI）：State.xmlSynHiEnabled 字段原有，此前无面板入口。 */
     public final JBCheckBox xmlSynHiCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.xmlSynHi"));
 
@@ -1537,6 +1545,11 @@ public class PluginSettingsPanel implements Disposable {
         editorShowWhitespacesCheck.setSelected(checked);
     }
 
+    /** T-CallSitePreview T5：调用处上一层预览开关设置入口（测试用）——与用户勾选同一路径（isModified/apply/reset 检测）。 */
+    public void setCallSiteSqlPreviewCheck(boolean checked) {
+        callSiteSqlPreviewCheck.setSelected(checked);
+    }
+
     /** T-TenantLine：租户列名输入框设置入口（测试用）——与用户输入同一路径（isModified/apply 检测）。 */
     public void setTenantColumnName(String value) {
         tenantColumnNameField.setText(value);
@@ -1744,6 +1757,8 @@ public class PluginSettingsPanel implements Disposable {
             // T-MapperNavCoexistYield：让位开关漏挂 isModified 会让勾选后 Apply 不启用（假开关回潮）
             || mapperNavYieldCheck.isSelected() != s.getMapperNavYieldToCodeHelper()
             || xmlInlineSqlCheck.isSelected() != s.getXmlInlineSqlEnabled()
+            // T-CallSitePreview T5：调用处上一层预览开关（漏挂 isModified → 勾选后 Apply 不启用）
+            || callSiteSqlPreviewCheck.isSelected() != s.getCallSiteSqlPreviewEnabled()
             // T-PagesHql：源语言档变更即为 modified（漏挂会让下拉改了 Apply 不启用）
             || selectedPagesSourceValue() != null && !selectedPagesSourceValue().equals(s.getPagesXmlSourceMode())
             || selectedPagesSourceValue() == null && s.getPagesXmlSourceMode() != null
@@ -1768,17 +1783,30 @@ public class PluginSettingsPanel implements Disposable {
      * T-MapperNavYieldBothSides：让位开关变化后立即重算已打开文件的 gutter。
      *
      * <p>此前 daemon 不会因设置变更自动重跑，用户要重开文件才看到图标变化（2026-11-25 真机反馈）。</p>
+     *
+     * <p>T-PerfSweep34 券02（2026-11-26 第十一期性能调研 §4.2）：原实现对 {@code openProjects} 里**每个**
+     * 项目调无参 {@code DaemonCodeAnalyzer.restart()}——那是**全项目全量重分析**（inspection / annotator /
+     * 高亮全部重跑），而触发它的只是一个 gutter 显示开关，成本与意图明显错配。改为**按文件**重分析：
+     * 只遍历每个项目真正打开着的编辑器文件，逐个 {@code restart(psi)}（同仓既有形态见
+     * {@code SqlPreviewPanelExecution} 的 {@code restart(psi)}）。影响面从「全项目所有文件」收到「打开着的文件」。</p>
      */
-    @SuppressWarnings("DEPRECATION")
     private void refreshGutterLineMarkers() {
         ApplicationManager.getApplication().invokeLater(() -> {
             for (Project proj : ProjectManager.getInstance().getOpenProjects()) {
-                if (!proj.isDisposed()) {
-                    try {
-                        DaemonCodeAnalyzer.getInstance(proj).restart();
-                    } catch (Throwable ignored) {
-                        // runCatching 等价：单个项目重算失败不影响其余项目
+                if (proj.isDisposed()) continue;
+                try {
+                    DaemonCodeAnalyzer analyzer = DaemonCodeAnalyzer.getInstance(proj);
+                    com.intellij.psi.PsiManager psiManager = com.intellij.psi.PsiManager.getInstance(proj);
+                    for (VirtualFile vf : com.intellij.openapi.fileEditor.FileEditorManager.getInstance(proj).getOpenFiles()) {
+                        // `PsiManager.findFile` 需要读动作（仓内既有惯例见 ChooseDataSourceTakeover
+                        // 与 DataSourceSelector 的同款调用，均包 ReadAction.compute）。裸调靠 EDT
+                        // 恰好持读权限侥幸通过——平台一旦加断言就是新的非法访问源。
+                        com.intellij.psi.PsiFile psi = com.intellij.openapi.application.ReadAction.compute(
+                            () -> psiManager.findFile(vf));
+                        if (psi != null) analyzer.restart(psi);
                     }
+                } catch (Throwable ignored) {
+                    // runCatching 等价：单个项目重算失败不影响其余项目
                 }
             }
         }, ModalityState.any());
@@ -1793,6 +1821,8 @@ public class PluginSettingsPanel implements Disposable {
         PluginSettings.State s = settings.getState();
         // T-MapperNavYieldBothSides：记录让位开关旧值，写回后若变化则触发 gutter 重算
         boolean yieldBefore = s.getMapperNavYieldToCodeHelper();
+        // T-CallSitePreview T5：调用处上一层预览开关旧值（变化后同样重算 gutter）
+        boolean callSitePreviewBefore = s.getCallSiteSqlPreviewEnabled();
         // M19.1：语言变更判定包含「待应用」标记——写穿后（combo 与 state 已一致）仍报告一次变更，
         // 触发调用方 rebuild；消费后清除标记（后续 apply 幂等）
         Object lang = languageCombo.getSelectedItem();
@@ -1956,6 +1986,11 @@ public class PluginSettingsPanel implements Disposable {
             // T-MapperNavYieldBothSides：让位开关变化 → 立即重算已打开文件的 gutter（免重开文件）
             if (yieldBefore != s.getMapperNavYieldToCodeHelper()) refreshGutterLineMarkers();
             s.setXmlInlineSqlEnabled(xmlInlineSqlCheck.isSelected());
+            // T-CallSitePreview T5：调用处上一层预览开关写回（随 UI 分区，读写判定同归属）；
+            // 变化后立即重算已打开文件的 gutter——沿用让位开关的按文件 restart 链路，
+            // 否则用户勾选后要重开文件才看到图标（T5 验收：关→开→关切换后即生效）
+            s.setCallSiteSqlPreviewEnabled(callSiteSqlPreviewCheck.isSelected());
+            if (callSitePreviewBefore != s.getCallSiteSqlPreviewEnabled()) refreshGutterLineMarkers();
             // T-PagesHql：maintainPage 源语言档写回（随 UI 分区，读写判定同归属）
             s.setPagesXmlSourceMode(selectedPagesSourceValue() != null
                     ? selectedPagesSourceValue()
@@ -2081,6 +2116,8 @@ public class PluginSettingsPanel implements Disposable {
             gutterGroupOtherCheck.setSelected(s.getGutterGroupOther());
             mapperNavYieldCheck.setSelected(s.getMapperNavYieldToCodeHelper());
             xmlInlineSqlCheck.setSelected(s.getXmlInlineSqlEnabled());
+            // T-CallSitePreview T5：调用处上一层预览开关回填（漏挂 → 重开设置页丢勾选）
+            callSiteSqlPreviewCheck.setSelected(s.getCallSiteSqlPreviewEnabled());
             // T-PagesHql：maintainPage 源语言档回填
             {
                 PagesSourceOption match = pagesSourceOptionByValue(s.getPagesXmlSourceMode());
