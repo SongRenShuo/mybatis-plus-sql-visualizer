@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.16",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.16/mybatis-plus-sql-visualizer-2026.12.16.zip",
-  "changeNotes": "日志与历史右键新增按显示模式复制 SQL, 单行 关键字换行 格式化三档, 原复制 SQL 与 Ctrl+C 仍恒纯 SQL\n集合字面量展开成 IN 列表, 值框列表图标打开多值对话框并回显已识别项数, 图标只挂 IN 参数与 foreach iterate 值框\nMCP 的 explain 与 mapper_check 成功响应新增 checksExecuted checksSkipped 两字段, LightEdit 单文件启动也注册 sqlv_ 工具\nSQL 转 Java 星号投影保住副表列与表达式列, DISTINCT 不再被吞, 括号表达式列原样投影, 主表别名剥除, serialVersionUID 剔留注释, MPJ 回落用字符串列名\nSQL 转 Java 的 JOIN 主表列写在 ON 前也能 lambda join, 双引号列名不再被当别名, HAVING 的 OR NOT 与分组保留\n实体识别改用已解析的 QueryWrapper 类型参数, 实体选择弹窗打开即显示预选实体, 裸 QueryWrapper 与带泛型构造都出真 SQL\nHQL 逗号内连接 FROM A a B b 的副表不再漏映射, 表名列名与 SELECT b 展开照常\n日志来源与跳转同源, 无源码 JAR 帧标不可跳转, 前缀过滤退回的帧标已按前缀过滤, 设置页前缀标签不再截断\n条件 Map 与 JPA Map 查询还原完整 WHERE, putAll 与局部变量逐条 put 都认, 通用基类 Map 可解析, 写预览补降级提示, gutter 不再误出死图标\n悬赏修复, 参数导入不再丢嵌套值后的同级参数, 日志还原空字符串不再吞后一个, JPA 派生查询多列排序拆对\n内测更新不再把插件卸掉, 卸载前先预检新版能否装载, 不可装载直接走重启生效, 不再出现插件运行期消失\n崩溃上报找不到业务帧时附一段平台帧摘要并打标记, 不再只给一条空栈, 异步预览锚点失效即取消不拿失效 PSI 出 SQL\niBatis gutter 弹框前后与 SQL 转 Java 实体选择回填前都复核 PSI 有效性, 死锚点不再抛异常, 正常候选预览与生成代码逐字不变\n7 个对话框的 OK Cancel 按钮文案跟随插件语言, 此前沿用平台默认文案在中文插件下显示英文, 现按 bundle 覆盖并加守卫\n预览长 SQL 按视口软折行, 长行在面板宽度内折行显示不再横向滚动, SQL 文本与复制产物逐字不变\n检查更新不再每次都问市场, Gitee 清单已可用就短路, 超时收紧并加 4s 总预算, 探测先取小页再兜底",
-  "publishDate": "2026-12-16",
+  "version": "2026.12.17-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.17-beta.1/mybatis-plus-sql-visualizer-2026.12.17-beta.1.zip",
+  "changeNotes": "慢查询网络归因, 端点网络读数异常的慢查询不再计入慢 N, 列表标网络链路徽章并带耗时, 工具栏改显慢 N 网络疑似 M\n执行 SQL 后结果区反复闪动已修, 下半区不再整块消失又出现, 常驻底槽加静默期去抖, 不再和数据库面板逐次抢回结果区",
+  "publishDate": "2026-12-17",
   "sinceBuild": "243"
 }
