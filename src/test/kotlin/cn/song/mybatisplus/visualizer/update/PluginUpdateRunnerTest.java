@@ -257,7 +257,7 @@ public class PluginUpdateRunnerTest {
         final boolean[] installCalled = {false};
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
-                    throw new com.intellij.util.io.HttpRequests.HttpStatusException("Not Found for url: " + url, 404, url);
+                    throw new RuntimeException(new com.intellij.util.io.HttpRequests.HttpStatusException("Not Found for url: " + url, 404, url));
                 },
                 path -> {
                     installCalled[0] = true;
@@ -271,7 +271,7 @@ public class PluginUpdateRunnerTest {
     public void downloadAndInstall410IsNotPublished() throws Exception {
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
-                    throw new com.intellij.util.io.HttpRequests.HttpStatusException("Gone for url: " + url, 410, url);
+                    throw new RuntimeException(new com.intellij.util.io.HttpRequests.HttpStatusException("Gone for url: " + url, 410, url));
                 },
                 path -> {
                     throw new AssertionError("install must not be called");
@@ -284,8 +284,8 @@ public class PluginUpdateRunnerTest {
         // saveToFile 视版本可能把状态异常包一层 IOException——挖异常链，别漏判
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
-                    throw new java.io.IOException("download failed",
-                        new com.intellij.util.io.HttpRequests.HttpStatusException("Not Found for url: " + url, 404, url));
+                    throw new RuntimeException(new java.io.IOException("download failed",
+                        new com.intellij.util.io.HttpRequests.HttpStatusException("Not Found for url: " + url, 404, url)));
                 },
                 path -> {
                     throw new AssertionError("install must not be called");
@@ -298,7 +298,7 @@ public class PluginUpdateRunnerTest {
         // 反扩散：404 友好化不得吞掉其余失败
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
-                    throw new com.intellij.util.io.HttpRequests.HttpStatusException("Server Error for url: " + url, 500, url);
+                    throw new RuntimeException(new com.intellij.util.io.HttpRequests.HttpStatusException("Server Error for url: " + url, 500, url));
                 },
                 path -> {
                     throw new AssertionError("install must not be called");
@@ -310,7 +310,7 @@ public class PluginUpdateRunnerTest {
     public void downloadAndInstallIoFailureIsFailedNotNotPublished() throws Exception {
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
-                    throw new java.io.IOException("connection reset");
+                    throw new RuntimeException(new java.io.IOException("connection reset"));
                 },
                 path -> {
                     throw new AssertionError("install must not be called");
@@ -325,7 +325,13 @@ public class PluginUpdateRunnerTest {
     public void downloadAndInstallBlockedByCopiesPassesThrough() throws Exception {
         List<String> dirs = List.of("/a", "/b");
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
-                (url, target) -> writeZip(target.toFile()),
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
                 path -> new InstallResult.BlockedByCopies(dirs));
         // 透传，不降级成 Failed / InstalledRestartRequired——「拦下」与「装完了」是两回事，
         // 编排层不得替安装层改判（否则启动通知会说「重启生效」，正是 R3 的假象）

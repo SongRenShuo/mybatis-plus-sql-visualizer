@@ -85,7 +85,7 @@ public class UpdateSourcePolicyTest {
         assertEquals(
             UpdateSourcePolicy.Marketplace.INSTANCE,
             UpdateSourcePolicy.decide("custom", url -> {
-                throw new SocketTimeoutException("timed out");
+                throw new RuntimeException(new SocketTimeoutException("timed out"));
             }));
 
         // --- 安装收尾入参：走真实可达性 seam（UpdateSourceHosts.probe），默认档零网络 ---

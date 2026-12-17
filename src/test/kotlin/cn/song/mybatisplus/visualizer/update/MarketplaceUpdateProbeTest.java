@@ -121,7 +121,7 @@ public class MarketplaceUpdateProbeTest {
         assertNull(
             "fetch 抛异常（超时/拒绝连接）必须降级为 null",
             MarketplaceUpdateProbe.probe(() -> 243, url -> {
-                throw new java.net.SocketTimeoutException();
+                throw new RuntimeException(new java.net.SocketTimeoutException());
             }));
         // 非 2xx（真实实现里 throwStatusCodeException 会抛；seam 层等价于拿到空响应）
         assertNull(MarketplaceUpdateProbe.probe(() -> 243, url -> null));
