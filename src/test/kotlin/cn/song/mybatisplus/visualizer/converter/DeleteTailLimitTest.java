@@ -48,21 +48,21 @@ public class DeleteTailLimitTest {
                     new ColumnInfo("status", "status")
             ));
 
-    private static WrapperCall eqCall(String column, String value) {
+    private WrapperCall eqCall(String column, String value) {
         return new WrapperCall("eq", List.of(
                 new WrapperArg.ColumnArg(new ColumnRef(column)),
                 new WrapperArg.ValueArg(new SqlValue.Literal(value))));
     }
 
-    private static WrapperCall lastCall(String text) {
+    private WrapperCall lastCall(String text) {
         return new WrapperCall("last", List.of(new WrapperArg.ValueArg(new SqlValue.Literal(text))));
     }
 
-    private static WrapperChain deleteChain(WrapperCall... calls) {
+    private WrapperChain deleteChain(WrapperCall... calls) {
         return new WrapperChain(WrapperType.LAMBDA_DELETE, "DeviceInfoEntity", List.of(calls));
     }
 
-    private static DeleteStatement deleteStatement(WrapperCall... calls) {
+    private DeleteStatement deleteStatement(WrapperCall... calls) {
         return (DeleteStatement) LambdaDeleteConverter.INSTANCE.convert(deleteChain(calls), table);
     }
 
@@ -145,11 +145,11 @@ public class DeleteTailLimitTest {
     // 即 `JoinWrappers.delete(...).last("LIMIT n")` 的 LIMIT 同样静默消失。
     // ------------------------------------------------------------------
 
-    private static WrapperChain deleteJoinChain(WrapperCall... calls) {
+    private WrapperChain deleteJoinChain(WrapperCall... calls) {
         return new WrapperChain(WrapperType.DELETE_JOIN, "DeviceInfoEntity", List.of(calls));
     }
 
-    private static DeleteStatement deleteJoinStatement(WrapperCall... calls) {
+    private DeleteStatement deleteJoinStatement(WrapperCall... calls) {
         return (DeleteStatement) DeleteJoinConverter.INSTANCE.convert(deleteJoinChain(calls), table);
     }
 

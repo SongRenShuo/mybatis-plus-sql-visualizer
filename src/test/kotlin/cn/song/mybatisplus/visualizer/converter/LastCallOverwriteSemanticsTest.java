@@ -63,27 +63,27 @@ public class LastCallOverwriteSemanticsTest {
                     new ColumnInfo("useTotal", "use_total")
             ));
 
-    private static WrapperArg.ValueArg lit(String v) {
+    private WrapperArg.ValueArg lit(String v) {
         return new WrapperArg.ValueArg(new SqlValue.Literal(v));
     }
 
-    private static WrapperArg.ColumnArg col(String c) {
+    private WrapperArg.ColumnArg col(String c) {
         return new WrapperArg.ColumnArg(new ColumnRef(c));
     }
 
-    private static WrapperCall lastCall(String text) {
+    private WrapperCall lastCall(String text) {
         return new WrapperCall("last", List.of(lit(text)));
     }
 
-    private static WrapperCall eqCall(String name, String v) {
+    private WrapperCall eqCall(String name, String v) {
         return new WrapperCall("eq", List.of(col(name), lit(v)));
     }
 
-    private static WrapperCall setCall(String name, String v) {
+    private WrapperCall setCall(String name, String v) {
         return new WrapperCall("set", List.of(col(name), lit(v)));
     }
 
-    private static UpdateStatement convert(List<WrapperCall> calls) {
+    private UpdateStatement convert(List<WrapperCall> calls) {
         return (UpdateStatement) LambdaUpdateConverter.INSTANCE.convert(
                 new WrapperChain(WrapperType.LAMBDA_UPDATE, "CouponEntity", calls), table, null);
     }

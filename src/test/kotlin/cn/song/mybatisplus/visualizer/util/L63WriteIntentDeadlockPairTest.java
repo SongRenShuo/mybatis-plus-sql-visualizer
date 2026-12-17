@@ -215,7 +215,12 @@ public class L63WriteIntentDeadlockPairTest extends BasePlatformTestCase {
         AtomicBoolean writeUpgraded = new AtomicBoolean(false);
         Boolean dispatched = fakeBgt.submit(() -> {
             EdtDispatch.invokeLaterAndWaitBounded("l63-write-blocked", 3_000L, () -> {
-                writeUpgraded.set(lock.writeLock().tryLock(200, TimeUnit.MILLISECONDS));
+                try {
+                    writeUpgraded.set(lock.writeLock().tryLock(200, TimeUnit.MILLISECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    writeUpgraded.set(false);
+                }
                 if (writeUpgraded.get()) {
                     lock.writeLock().unlock();
                 }
@@ -233,7 +238,12 @@ public class L63WriteIntentDeadlockPairTest extends BasePlatformTestCase {
         longReader.join(5_000);
         Boolean dispatchedAfterRelease = fakeBgt.submit(() -> {
             EdtDispatch.invokeLaterAndWaitBounded("l63-write-after-release", 3_000L, () -> {
-                writeUpgraded.set(lock.writeLock().tryLock(1_000, TimeUnit.MILLISECONDS));
+                try {
+                    writeUpgraded.set(lock.writeLock().tryLock(1_000, TimeUnit.MILLISECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    writeUpgraded.set(false);
+                }
                 if (writeUpgraded.get()) {
                     lock.writeLock().unlock();
                 }

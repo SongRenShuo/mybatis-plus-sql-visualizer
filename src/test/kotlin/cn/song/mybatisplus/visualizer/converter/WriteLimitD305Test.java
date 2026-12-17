@@ -68,7 +68,7 @@ public class WriteLimitD305Test {
         // 8 参构造是 D305 改造后的形态（rawTailParams 之后追加 limit；车道A1 生产侧同步落位）。
         return new UpdateStatement(TABLE,
                 List.of(new SetClause(new ColumnRef("status"), new SqlValue.Literal("1"))),
-                List.of(new Condition.Simple(new ColumnRef("id"), "=", new SqlValue.Literal("1"))),
+                List.of(new Condition.Simple(new ColumnRef("id"), "=", new SqlValue.Literal("1"), null)),
                 null, tableAlias, joins, List.of(), List.of(), limit);
     }
 
@@ -95,7 +95,7 @@ public class WriteLimitD305Test {
                 JoinType.LEFT,
                 "address",
                 "t1",
-                List.of(new Condition.Simple(new ColumnRef("t1", "user_id"), "=", new SqlValue.Literal("1"))));
+                List.of(new Condition.Simple(new ColumnRef("t1", "user_id"), "=", new SqlValue.Literal("1"), null)));
         String sql = render(statement(new LimitClause((Long) null, 10), List.of(join), "t"), MySqlDialect.INSTANCE);
         assertTrue("联表 UPDATE ... LIMIT 是非法语法，不得渲染：" + sql, !sql.contains("LIMIT 10"));
         assertTrue("不静默丢：必须有注释留痕：" + sql, sql.contains("联表 UPDATE 不支持 LIMIT"));

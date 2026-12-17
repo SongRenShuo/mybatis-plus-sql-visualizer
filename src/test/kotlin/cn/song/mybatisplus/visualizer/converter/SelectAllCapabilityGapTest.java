@@ -67,28 +67,28 @@ public class SelectAllCapabilityGapTest {
                     new ColumnInfo("city", "city")
             ));
 
-    private static WrapperArg.ValueArg lit(String v) {
+    private WrapperArg.ValueArg lit(String v) {
         return new WrapperArg.ValueArg(new SqlValue.Literal(v));
     }
 
     /** {@code selectAll(AddressEntity.class, "a")}：首参实体引用 + 第二参别名字符串。 */
-    private static WrapperCall selectAllCall(WrapperArg... args) {
+    private WrapperCall selectAllCall(WrapperArg... args) {
         return new WrapperCall("selectAll", List.of(args));
     }
 
-    private static WrapperChain mpjQueryChain(WrapperCall... calls) {
+    private WrapperChain mpjQueryChain(WrapperCall... calls) {
         return new WrapperChain(WrapperType.MPJ_QUERY, "UserEntity", List.of(calls));
     }
 
-    private static WrapperChain mpjLambdaQueryChain(WrapperCall... calls) {
+    private WrapperChain mpjLambdaQueryChain(WrapperCall... calls) {
         return new WrapperChain(WrapperType.MPJ_LAMBDA_QUERY, "UserEntity", List.of(calls));
     }
 
-    private static SelectStatement convertQuery(WrapperCall... calls) {
+    private SelectStatement convertQuery(WrapperCall... calls) {
         return (SelectStatement) MpjQueryConverter.INSTANCE.convert(mpjQueryChain(calls), mainTable, null);
     }
 
-    private static SelectStatement convertLambdaQuery(WrapperCall... calls) {
+    private SelectStatement convertLambdaQuery(WrapperCall... calls) {
         return (SelectStatement) MpjLambdaQueryConverter.INSTANCE.convert(mpjLambdaQueryChain(calls), mainTable, null);
     }
 
@@ -154,11 +154,11 @@ public class SelectAllCapabilityGapTest {
     // 缺口 B：fill(SFunction, Class<X>, SFunction) —— 官方 3 参形态此前 return null
     // ==================================================================
 
-    private static WrapperArg.ColumnArg colArg(String c) {
+    private WrapperArg.ColumnArg colArg(String c) {
         return new WrapperArg.ColumnArg(new ColumnRef(c));
     }
 
-    private static WrapperChain mpjLambdaChain(WrapperCall... calls) {
+    private WrapperChain mpjLambdaChain(WrapperCall... calls) {
         return new WrapperChain(WrapperType.MPJ_LAMBDA, "UserEntity", List.of(calls));
     }
 
