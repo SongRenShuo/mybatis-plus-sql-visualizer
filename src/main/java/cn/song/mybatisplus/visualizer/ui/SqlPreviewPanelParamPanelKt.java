@@ -49,6 +49,7 @@ import kotlin.Pair;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.AbstractButton;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -58,7 +59,10 @@ import javax.swing.border.Border;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
@@ -129,6 +133,8 @@ public final class SqlPreviewPanelParamPanelKt {
         p.xmlForEachInertLabels.clear(); // T-ForEachInert：随 rebuild 清场
         // T-M26.3：按钮随场景重建（标题行右侧）——先清空上次场景的残留引用
         p.toggleSelectButton = null;
+        // D322：作用域复选框随场景重建（上次有固定条件、这次没有 ⇒ 不能残留引用）
+        p.fixedScopeCheckBox = null;
         p.clearButton = null;
         p.batchToggleSelectButton = null;
         p.batchClearButton = null;
@@ -705,16 +711,58 @@ public final class SqlPreviewPanelParamPanelKt {
     /** Java 形态：Kotlin 默认参数 {@code buttons: List<JButton> = emptyList()} → 两重载。 */
     @NotNull
     public static JBPanel<JBPanel<?>> sectionHeaderRow(
-            @NotNull SqlPreviewPanel p, String title, List<JButton> buttons) {
-        JBPanel<JBPanel<?>> row = new JBPanel<JBPanel<?>>(new BorderLayout());
-        row.add(new TitledSeparator(title), BorderLayout.CENTER);
+            @NotNull SqlPreviewPanel p, String title, List<? extends AbstractButton> buttons) {
+        Component titleComponent = new TitledSeparator(title);
+        JBPanel<JBPanel<?>> actionsComponent = null;
         if (!buttons.isEmpty()) {
-            JBPanel<JBPanel<?>> btnPanel = new JBPanel<JBPanel<?>>(new FlowLayout(FlowLayout.RIGHT, 2, 2));
-            for (JButton b : buttons) btnPanel.add(b);
-            row.add(btnPanel, BorderLayout.EAST);
+            actionsComponent = new JBPanel<JBPanel<?>>(new FlowLayout(FlowLayout.RIGHT, 2, 2));
+            for (AbstractButton b : buttons) actionsComponent.add(b);
         }
+        JBPanel<JBPanel<?>> row = new JBPanel<JBPanel<?>>(new BorderLayout());
         row.setBorder(JBUI.Borders.empty(0, 8, 2, 8));
+        if (actionsComponent == null) {
+            row.add(titleComponent, BorderLayout.CENTER);
+            return row;
+        }
+        // D322（FR-0049）：视口放不下标题+操作组时整组换到标题下方（顺序与相邻关系不变）
+        if (headerShouldStack(p, titleComponent, actionsComponent)) {
+            row.add(titleComponent, BorderLayout.NORTH);
+            row.add(actionsComponent, BorderLayout.SOUTH);
+        } else {
+            row.add(titleComponent, BorderLayout.CENTER);
+            row.add(actionsComponent, BorderLayout.EAST);
+        }
+        // 视口后续变宽/变窄重新判定并换位（不在 layout 里换，避免两趟才收敛）
+        JBPanel<JBPanel<?>> finalActions = actionsComponent;
+        row.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                reflowHeaderRow(p, row, titleComponent, finalActions);
+            }
+        });
         return row;
+    }
+
+    /** 标题行换行余量：行内边距 16 + 8，贴着极限换行会视觉粘连。 */
+    private static final int HEADER_STACK_GAP_PX = 24;
+
+    /** D322：判据用视口宽（行宽由 preferredSize 决定，面板撑宽后会自证「放得下」）。 */
+    private static boolean headerShouldStack(@NotNull SqlPreviewPanel p, Component title, Component actions) {
+        int available = p.paramScroll.getViewport().getWidth();
+        if (available <= 0) return false;
+        return available < title.getPreferredSize().width + actions.getPreferredSize().width + HEADER_STACK_GAP_PX;
+    }
+
+    /** 视口尺寸变化后重排标题行：判定与构建期同源，只在状态翻转时换位并 revalidate。 */
+    private static void reflowHeaderRow(@NotNull SqlPreviewPanel p, @NotNull JBPanel<JBPanel<?>> row,
+                                        Component title, Component actions) {
+        BorderLayout layout = (BorderLayout) row.getLayout();
+        boolean currentlyStacked = layout.getLayoutComponent(BorderLayout.SOUTH) == actions;
+        if (headerShouldStack(p, title, actions) == currentlyStacked) return;
+        row.remove(actions);
+        row.add(actions, currentlyStacked ? BorderLayout.EAST : BorderLayout.SOUTH);
+        row.revalidate();
+        row.repaint();
     }
 
     /**
@@ -751,16 +799,72 @@ public final class SqlPreviewPanelParamPanelKt {
     /**
      * 动态条件分区标题行（T-M26.3）：TitledSeparator「动态条件」+ 右侧单个全选/全不选切换按钮
      * （T-M23.2 形态回归，IDEA 组操作惯例，T-SelToggle 双按钮合一；XML 条件开关同样复用，见 T-M24-04）。
+     * D322（FR-0049）：有固定条件时左挂「含固定」作用域复选框；全 fixed 时批量组整体不挂。
      */
+    public static final String FIXED_SCOPE_CHECKBOX_NAME = "includeFixedConditions";
+
     @NotNull
     public static JBPanel<JBPanel<?>> conditionSectionHeader(@NotNull SqlPreviewPanel p) {
+        // D322：每次重建先复位作用域控件引用，避免上一份预览的复选框残留
+        p.fixedScopeCheckBox = null;
+        List<ConditionView> views = p.current != null && p.current.getPreviewModel() != null
+                ? p.current.getPreviewModel().getConditionViews() : List.of();
+        boolean hasFixed = false;
+        boolean hasToggleable = false;
+        for (ConditionView view : views) {
+            if (view.isFixed()) hasFixed = true;
+            else hasToggleable = true;
+        }
+        // 全固定场景：连「清除」也不必留（无可切的动态条件，批量组整体不挂），标题行原样返回
+        if (hasFixed && !hasToggleable) {
+            p.toggleSelectButton = null;
+            p.clearButton = null;
+            return sectionHeaderRow(p, MpSqlVisualizerBundle.message("panel.condition.section"));
+        }
+        List<AbstractButton> actions = new ArrayList<>();
+        if (hasFixed) {
+            JCheckBox scope = new JCheckBox(
+                    MpSqlVisualizerBundle.message("panel.condition.includeFixed"),
+                    bulkIncludeFixedState());
+            scope.setName(FIXED_SCOPE_CHECKBOX_NAME);
+            scope.setToolTipText(MpSqlVisualizerBundle.message("panel.condition.includeFixed.tooltip"));
+            scope.setFont(SqlPreviewPanelExecutionKt.buttonFont(p));
+            scope.setMargin(JBUI.insets(0, 4, 0, 4));
+            scope.addActionListener(e -> {
+                // 勾选变化即时写回会话级服务（跨预览粘住）→ 重渲染收尾刷文案与产物
+                writeBulkIncludeFixedState(scope.isSelected());
+                SqlPreviewPanelSqlViewKt.renderSql(p);
+            });
+            p.fixedScopeCheckBox = scope;
+            actions.add(scope);
+        }
         p.toggleSelectButton = compactButton(p, MpSqlVisualizerBundle.message("panel.condition.selectAll"),
-                () -> setAllConditions(p, !allSelected(p.conditionCheckBoxes)));
+                () -> setAllConditions(p, !allSelected(toggleableConditionBoxes(p))));
         p.clearButton = compactButton(p, MpSqlVisualizerBundle.message("panel.param.clear"),
                 () -> clearConditionValues(p));
-        return sectionHeaderRow(p,
-                MpSqlVisualizerBundle.message("panel.condition.section"),
-                List.of(p.toggleSelectButton, p.clearButton));
+        actions.add(p.toggleSelectButton);
+        actions.add(p.clearButton);
+        return sectionHeaderRow(p, MpSqlVisualizerBundle.message("panel.condition.section"), actions);
+    }
+
+    /**
+     * D322（FR-0049）：批量动作作用域——未勾「含固定」时排除固定条件行（运行时恒参与），
+     * 勾上时全量；XML / iBatis 条件行没有 fixed 概念，始终全量参与。
+     */
+    @NotNull
+    public static List<JCheckBox> toggleableConditionBoxes(@NotNull SqlPreviewPanel p) {
+        if (bulkIncludeFixedState()) return p.conditionCheckBoxes;
+        Set<String> fixedIds = new HashSet<>();
+        List<ConditionView> views = p.current != null && p.current.getPreviewModel() != null
+                ? p.current.getPreviewModel().getConditionViews() : List.of();
+        for (ConditionView view : views) if (view.isFixed()) fixedIds.add(view.getId());
+        if (fixedIds.isEmpty()) return p.conditionCheckBoxes;
+        List<JCheckBox> boxes = new ArrayList<>();
+        for (JCheckBox cb : p.conditionCheckBoxes) {
+            Object id = cb.getClientProperty(SqlPreviewPanel.PROP_TOGGLE_ID);
+            if (!(id instanceof String) || !fixedIds.contains(id)) boxes.add(cb);
+        }
+        return boxes;
     }
 
     /**
@@ -796,7 +900,8 @@ public final class SqlPreviewPanelParamPanelKt {
      */
     public static void syncToggleSelectLabels(@NotNull SqlPreviewPanel p) {
         if (p.toggleSelectButton != null) {
-            String label = toggleLabel(p, p.conditionCheckBoxes);
+            // D322：动态条件区只看作用域内复选框（固定条件不计入批量判定）
+            String label = toggleLabel(p, toggleableConditionBoxes(p));
             if (!p.toggleSelectButton.getText().equals(label)) p.toggleSelectButton.setText(label);
         }
         if (p.batchToggleSelectButton != null) {
@@ -823,7 +928,13 @@ public final class SqlPreviewPanelParamPanelKt {
                 p.current != null && p.current.getIbatisParamModel() != null
                         ? p.current.getIbatisParamModel().getConditionRows() : null;
         if (ibatisRows == null) ibatisRows = List.of();
-        for (ConditionView v : views) {
+        // D322（FR-0049）：未勾「含固定」时排除固定条件——它们运行时恒参与，全不选不能
+        // 顺手关掉 DELETE/UPDATE 唯一的那道 WHERE；勾上时维持全量口径。
+        Set<String> fixedIds = new HashSet<>();
+        for (ConditionView v : views) if (v.isFixed()) fixedIds.add(v.getId());
+        List<ConditionView> scopedViews = bulkIncludeFixedState() ? views
+                : views.stream().filter(v -> !fixedIds.contains(v.getId())).toList();
+        for (ConditionView v : scopedViews) {
             if (enabled) p.enabledIds.add(v.getId());
             else p.enabledIds.remove(v.getId());
         }
@@ -835,7 +946,16 @@ public final class SqlPreviewPanelParamPanelKt {
             if (enabled) p.enabledIds.add(v.id());
             else p.enabledIds.remove(v.id());
         }
-        for (JCheckBox cb : p.conditionCheckBoxes) cb.setSelected(enabled);
+        // D322：复选框同步走同一集合（按 PROP_TOGGLE_ID 反查 id），作用域外的保持原状——
+        // 全量刷会让 UI 与 enabledIds 当场背离。
+        Set<String> scopedIds = new HashSet<>();
+        for (ConditionView v : scopedViews) scopedIds.add(v.getId());
+        for (XmlConditionView v : xmlViews) scopedIds.add(v.id());
+        for (cn.song.mybatisplus.visualizer.xml.ibatis.IbatisConditionRow v : ibatisRows) scopedIds.add(v.id());
+        for (JCheckBox cb : p.conditionCheckBoxes) {
+            Object id = cb.getClientProperty(SqlPreviewPanel.PROP_TOGGLE_ID);
+            if (id == null || scopedIds.contains(id)) cb.setSelected(enabled);
+        }
         SqlPreviewPanelSqlViewKt.renderSql(p);
     }
 
@@ -977,11 +1097,15 @@ public final class SqlPreviewPanelParamPanelKt {
         saveToHistory(p);
     }
 
-    /** 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。 */
+    /**
+     * 动态条件复选框 tooltip：布尔条件源码提示（M13 起无判空语义提示，复选框纯手动）。
+     * D322（FR-0049）：固定条件没有源码可展示，改挂「恒参与/批量不影响」说明。
+     */
     @NotNull
     public static String conditionTooltip(@NotNull SqlPreviewPanel p, ConditionView view) {
         String flagSource = view.getFlagSource();
-        return flagSource != null ? MpSqlVisualizerBundle.message("panel.condition.flag", flagSource) : "";
+        if (flagSource != null) return MpSqlVisualizerBundle.message("panel.condition.flag", flagSource);
+        return view.isFixed() ? MpSqlVisualizerBundle.message("panel.condition.fixed.tooltip") : "";
     }
 
     /**

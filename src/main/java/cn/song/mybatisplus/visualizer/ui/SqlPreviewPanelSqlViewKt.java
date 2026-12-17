@@ -759,6 +759,8 @@ public final class SqlPreviewPanelSqlViewKt {
         p.refreshMissingFragmentHint(List.of());
         if (p.errorCopyButton != null) p.errorCopyButton.setVisible(false);
         p.toggleSelectButton = null;
+        // D322：作用域复选框随面板清空复位（下次预览不残留上一场景的勾选引用）
+        p.fixedScopeCheckBox = null;
         p.batchToggleSelectButton = null;
         p.paramPanel.removeAll();
         // O-4：重置会话缓存
