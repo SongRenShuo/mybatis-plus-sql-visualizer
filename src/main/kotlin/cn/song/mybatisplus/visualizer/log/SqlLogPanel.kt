@@ -23,6 +23,7 @@ import cn.song.mybatisplus.visualizer.ui.search.NativeSearchTextField
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
@@ -1466,7 +1467,12 @@ class SqlLogPanel(
             })
             content.add(Box.createVerticalStrut(2))
             launchOptions.forEach { (fqn, label) ->
-                val cb = JCheckBox(label, fqn in activeLaunchFilter).apply {
+                // 用户 2026-12-17 反馈：启动类选项要沿用 IDE 原生类样式（蓝底 C 图标），
+                // 与项目视图/搜索里的类条目观感一致；图标只做前置修饰，勾选框语义不变。
+                val cb = JCheckBox(label).apply {
+                    // 用 (text, icon) 构造器会顶掉 (text, selected) 的勾选态，这里分开赋值。
+                    icon = AllIcons.Nodes.Class
+                    isSelected = fqn in activeLaunchFilter
                     isOpaque = false
                     alignmentX = Component.LEFT_ALIGNMENT
                     isFocusable = false
@@ -1482,9 +1488,20 @@ class SqlLogPanel(
                 content.add(cb)
             }
             content.add(Box.createVerticalStrut(4))
-            content.add(JLabel(MpSqlVisualizerBundle.message("log.filter.launchClass.hint")).apply {
+            // 用户 2026-12-17 反馈：提示句原先是一整行超长中文，把弹窗宽度撑到半屏。
+            // 改为固定宽度的 HTML 换行标签（宽度随字体缩放），文案原样保留、只折行不截断。
+            val hintText = MpSqlVisualizerBundle.message("log.filter.launchClass.hint")
+            // Swing 的 HTML 渲染对无空格 CJK 长句不保证能自动折行，这里按中文标点显式断句，
+            // 保证窄宽度下是真正的多行而不是被裁掉一行。
+            val hintHtml = StringUtil.escapeXmlEntities(hintText)
+                .replace("；", "；<br>")
+                .replace("（", "<br>（")
+            content.add(JBLabel(
+                "<html><body style='width:" + JBUI.scale(220) + "px'>" + hintHtml + "</body></html>"
+            ).apply {
                 isOpaque = false
                 alignmentX = Component.LEFT_ALIGNMENT
+                foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
             })
         }
         launchFilterCheckBoxes = launchBoxes
