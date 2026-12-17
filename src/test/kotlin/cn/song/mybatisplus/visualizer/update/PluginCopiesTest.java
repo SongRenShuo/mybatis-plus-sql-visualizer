@@ -146,7 +146,7 @@ public class PluginCopiesTest {
         Path backupBeta1 = pluginDir(plugins, ".backup-mybatis-beta1-20261205", "2026.12.5-beta.1");
         Path backupBeta2 = pluginDir(plugins, ".backup-mybatis-beta2-20261205", "2026.12.5-beta.2");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         // 正式目录按「目录名恰为 INSTALL_DIR_NAME」认领
         assertEquals(formal, copies.formal().dir());
@@ -170,7 +170,7 @@ public class PluginCopiesTest {
         Path plugins = pluginsRoot();
         Path copy = pluginDir(plugins, "mpvs-copy-20261205", "2026.12.5-beta.2");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertNull("正式目录缺失", copies.formal());
         assertEquals(List.of(copy), copies.others().stream().map(PluginCopy::dir).toList());
@@ -189,7 +189,7 @@ public class PluginCopiesTest {
         // 前缀相似但不等：逐字比较才不误判
         pluginDir(plugins, "mpvs-copy-similar", "2.0.0", ourId + "-extra");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertNull(copies.formal());
         assertTrue("别人家插件不算本插件副本: " + copies.others(), copies.others().isEmpty());
@@ -203,7 +203,7 @@ public class PluginCopiesTest {
         Path plugins = pluginsRoot();
         pluginDir(plugins, UpdateSource.INSTALL_DIR_NAME, "1.0.0", "com.example.other");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertNull(copies.formal());
         assertTrue(copies.others().isEmpty());
@@ -219,7 +219,7 @@ public class PluginCopiesTest {
         Path dir = Files.createDirectories(plugins.resolve("mpvs-flat-20261205").resolve("META-INF"));
         Files.write(dir.resolve("plugin.xml"), pluginXml("2026.11.17").getBytes());
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertNull(copies.formal());
         PluginCopy copy = copies.others().get(0);
@@ -241,7 +241,7 @@ public class PluginCopiesTest {
         // 同现场还有一份正常副本：坏 jar 不得中断整次扫描
         pluginDir(plugins, "mpvs-copy-ok-20261205", "2026.12.5-beta.2");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertEquals(
             List.of("mpvs-copy-ok-20261205"),
@@ -259,7 +259,7 @@ public class PluginCopiesTest {
         Path copyA = pluginDir(plugins, "mpvs-copy-a", "2026.12.5-beta.1");
         Path copyB = pluginDir(plugins, "mpvs-copy-b", "2026.12.5-beta.2");
         String stamp = uniqueStamp();
-        PluginCopies.Copies before = PluginCopies.detect(plugins);
+        Copies before = PluginCopies.detect(plugins);
         assertEquals(2, before.others().size());
 
         Path root = PluginCopies.quarantine(before.others(), plugins, stamp);
@@ -278,7 +278,7 @@ public class PluginCopiesTest {
         // 正式目录原地不动（只隔离 others）
         assertTrue(Files.isDirectory(formal));
         // 复检：plugins 里不再有该 id 的其他副本
-        PluginCopies.Copies after = PluginCopies.detect(plugins);
+        Copies after = PluginCopies.detect(plugins);
         assertTrue("隔离后不应再有同 id 副本: " + after.others(), after.others().isEmpty());
         assertEquals(formal, after.formal().dir());
     }
@@ -319,7 +319,7 @@ public class PluginCopiesTest {
         Path plugins = pluginsRoot();
         Path formal = pluginDir(plugins, UpdateSource.INSTALL_DIR_NAME, "2026.12.7-beta.1");
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertEquals(formal, copies.formal().dir());
         assertTrue(copies.others().isEmpty());
@@ -353,7 +353,7 @@ public class PluginCopiesTest {
         Path backup = Files.createDirectories(plugins.resolve(".backup-mybatis-beta1-20261208"));
         writeJar(backup.resolve("lib").resolve("mybatis-plus-sql-visualizer-2026.12.7-beta.1.jar"), big);
 
-        PluginCopies.Copies copies = PluginCopies.detect(plugins);
+        Copies copies = PluginCopies.detect(plugins);
 
         assertEquals(formal, copies.formal().dir());
         assertEquals(List.of(backup), copies.others().stream().map(PluginCopy::dir).toList());

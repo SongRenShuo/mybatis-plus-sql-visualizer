@@ -40,11 +40,11 @@ public class XmlPreviewStatementAnchorTest extends BasePlatformTestCase {
     /** 解析面：`databaseId` 必须被 XmlMapperParser 带出来。 */
     public void test解析带出databaseId_默认版为null() {
         List<cn.song.mybatisplus.visualizer.xml.XmlStatement> statements =
-                XmlMapperParser.INSTANCE.parse(mapperXml).getStatements();
+                new XmlMapperParser().parse(mapperXml).statements();
         assertEquals("同 id 两条语句都应解析出来", 2, statements.size());
-        assertEquals("selectById", statements.get(0).getId());
-        assertNull("默认版无 databaseId", statements.get(0).getDatabaseId());
-        assertEquals("mysql", statements.get(1).getDatabaseId());
+        assertEquals("selectById", statements.get(0).id());
+        assertNull("默认版无 databaseId", statements.get(0).databaseId());
+        assertEquals("mysql", statements.get(1).databaseId());
     }
 
     /**

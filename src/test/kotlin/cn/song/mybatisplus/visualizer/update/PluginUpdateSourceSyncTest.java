@@ -77,7 +77,7 @@ public class PluginUpdateSourceSyncTest {
         FakeApi api = new FakeApi(null, null, null);
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+        assertEquals(new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         assertEquals(List.of(PluginUpdateSourceSync.MARKETPLACE_HOST), api.writes);
         assertEquals(PluginUpdateSourceSync.MARKETPLACE_HOST, PluginUpdateSourceSync.currentHost());
@@ -89,7 +89,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
         assertEquals(
-            new PluginUpdateSourceSync.Outcome.AlreadySet(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            new PluginUpdateSourceSync.AlreadySet(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         assertTrue("已登记就不该再写一次（平台只在值变化时落盘）: " + api.writes, api.writes.isEmpty());
     }
@@ -100,7 +100,7 @@ public class PluginUpdateSourceSyncTest {
         FakeApi api = new FakeApi(null, null, null);
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(custom), PluginUpdateSourceSync.apply(custom));
+        assertEquals(new PluginUpdateSourceSync.Applied(custom), PluginUpdateSourceSync.apply(custom));
         assertEquals(List.of(custom), api.writes);
     }
 
@@ -110,7 +110,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
         assertEquals(
-            new PluginUpdateSourceSync.Outcome.AlreadySet("https://example.com/plugins/update"),
+            new PluginUpdateSourceSync.AlreadySet("https://example.com/plugins/update"),
             PluginUpdateSourceSync.apply("  https://example.com/plugins/update/  "));
         assertTrue(api.writes.isEmpty());
     }
@@ -120,7 +120,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(
             () -> new PluginUpdateSourceSync.Probe.Unavailable("no service in test"));
 
-        assertEquals(PluginUpdateSourceSync.Outcome.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
+        assertEquals(PluginUpdateSourceSync.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
         assertNull(PluginUpdateSourceSync.currentHost());
         assertEquals("不可用要触发 T6 兜底", 1, initializerCalls);
     }
@@ -131,7 +131,7 @@ public class PluginUpdateSourceSyncTest {
             throw new IllegalStateException("probe boom");
         });
 
-        assertEquals(PluginUpdateSourceSync.Outcome.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
+        assertEquals(PluginUpdateSourceSync.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
     }
 
     @Test
@@ -140,8 +140,8 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
         PluginUpdateSourceSync.Outcome outcome = PluginUpdateSourceSync.apply(null);
-        assertTrue("写失败要返回 Failed: " + outcome, outcome instanceof PluginUpdateSourceSync.Outcome.Failed);
-        assertEquals("write boom", ((PluginUpdateSourceSync.Outcome.Failed) outcome).reason());
+        assertTrue("写失败要返回 Failed: " + outcome, outcome instanceof PluginUpdateSourceSync.Failed);
+        assertEquals("write boom", ((PluginUpdateSourceSync.Failed) outcome).reason());
         assertEquals("写失败要触发 T6 兜底", 1, initializerCalls);
     }
 
@@ -150,7 +150,7 @@ public class PluginUpdateSourceSyncTest {
         FakeApi api = new FakeApi(null, new IllegalStateException("read boom"), null);
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+        assertEquals(new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         assertEquals(List.of(PluginUpdateSourceSync.MARKETPLACE_HOST), api.writes);
     }
@@ -196,7 +196,7 @@ public class PluginUpdateSourceSyncTest {
         FakeApi api = new FakeApi(null, null, null);
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(api));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(custom), PluginUpdateSourceSync.apply());
+        assertEquals(new PluginUpdateSourceSync.Applied(custom), PluginUpdateSourceSync.apply());
         assertEquals(List.of(custom), api.writes);
     }
 
@@ -207,9 +207,9 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(
             () -> new PluginUpdateSourceSync.Probe.Unavailable("no service in test"));
 
-        assertEquals(PluginUpdateSourceSync.Outcome.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
+        assertEquals(PluginUpdateSourceSync.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
         assertEquals(1, initializerCalls);
-        assertEquals(PluginUpdateSourceSync.Outcome.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
+        assertEquals(PluginUpdateSourceSync.Unavailable.INSTANCE, PluginUpdateSourceSync.apply(null));
         assertEquals("反复安装不能反复触发平台初始化", 1, initializerCalls);
         assertTrue(PluginUpdateSourceSync.initializerAttemptedForTest());
     }
@@ -218,7 +218,7 @@ public class PluginUpdateSourceSyncTest {
     public void 成功写入时不触发兜底() {
         PluginUpdateSourceSync.setApiFactory(() -> new PluginUpdateSourceSync.Probe.Available(new FakeApi(null, null, null)));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+        assertEquals(new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         assertEquals("A 成功就不该惊动平台的初始化（会覆盖自定义仓库来源）", 0, initializerCalls);
         assertFalse(PluginUpdateSourceSync.initializerAttemptedForTest());
@@ -232,7 +232,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(() -> probeOf(FakePluginUpdateSourceService.class));
 
         PluginUpdateSourceSync.Outcome outcome = PluginUpdateSourceSync.apply(null);
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST), outcome);
+        assertEquals(new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST), outcome);
         assertEquals(
             "写入必须真的落到平台服务上（setPluginUpdateSourceId）",
             PluginUpdateSourceSync.MARKETPLACE_HOST,
@@ -247,7 +247,7 @@ public class PluginUpdateSourceSyncTest {
         String custom = "https://example.com/plugins/update";
         PluginUpdateSourceSync.setApiFactory(() -> probeOf(FakePluginUpdateSourceService.class));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(custom), PluginUpdateSourceSync.apply(custom));
+        assertEquals(new PluginUpdateSourceSync.Applied(custom), PluginUpdateSourceSync.apply(custom));
     }
 
     @Test
@@ -300,7 +300,7 @@ public class PluginUpdateSourceSyncTest {
 
         PluginUpdateSourceSync.setApiFactory(() -> probeOf(FakePluginUpdateSourceService.class));
         assertEquals(
-            new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         assertEquals(
             List.of(Map.entry(UpdateSource.PLUGIN_ID, PluginUpdateSourceSync.MARKETPLACE_HOST)),
@@ -326,7 +326,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(
             () -> probeOf(FakeModernPluginUpdateSourceService.class, MODERN_FACADE_CLASS));
         assertEquals(
-            new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
         List<Map.Entry<String, FakePluginUpdateSourceId>> written =
             FakeModernPluginUpdateSourceService.getInstance().writesSnapshot();
@@ -348,7 +348,7 @@ public class PluginUpdateSourceSyncTest {
         PluginUpdateSourceSync.setApiFactory(
             () -> probeOf(FakeModernPluginUpdateSourceService.class, MODERN_FACADE_CLASS));
 
-        assertEquals(new PluginUpdateSourceSync.Outcome.Applied(custom), PluginUpdateSourceSync.apply(custom));
+        assertEquals(new PluginUpdateSourceSync.Applied(custom), PluginUpdateSourceSync.apply(custom));
         assertEquals(
             custom,
             FakeModernPluginUpdateSourceService.getInstance().writesSnapshot().get(0).getValue().getHost());
@@ -372,7 +372,7 @@ public class PluginUpdateSourceSyncTest {
             () -> probeOf(FakeModernPluginUpdateSourceService.class, MODERN_FACADE_CLASS));
         assertEquals(
             "绑错重载会在 invoke 时抛 argument type mismatch（实得见失败栈）",
-            new PluginUpdateSourceSync.Outcome.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
+            new PluginUpdateSourceSync.Applied(PluginUpdateSourceSync.MARKETPLACE_HOST),
             PluginUpdateSourceSync.apply(null));
     }
 
@@ -390,11 +390,11 @@ public class PluginUpdateSourceSyncTest {
 
         PluginUpdateSourceSync.setApiFactory(() -> probeOf(FakeNoFactoryService.class, MISSING_FACADE_CLASS));
         PluginUpdateSourceSync.Outcome outcome = PluginUpdateSourceSync.apply(null);
-        assertTrue("必须返回 ProbeFailed（实得：" + outcome + ")", outcome instanceof PluginUpdateSourceSync.Outcome.ProbeFailed);
+        assertTrue("必须返回 ProbeFailed（实得：" + outcome + ")", outcome instanceof PluginUpdateSourceSync.ProbeFailed);
         assertEquals(
             "原因要透到 Outcome 上（日志据此打一行有信息量的话）",
             reason,
-            ((PluginUpdateSourceSync.Outcome.ProbeFailed) outcome).reason());
+            ((PluginUpdateSourceSync.ProbeFailed) outcome).reason());
         assertEquals("探测失败也要触发 T6 兜底", 1, initializerCalls);
         assertTrue("一个字都不该写", FakeNoFactoryService.getInstance().writesSnapshot().isEmpty());
     }
@@ -409,7 +409,7 @@ public class PluginUpdateSourceSyncTest {
         assertTrue("能力开关 false 应判 Unsupported（实得：" + probe + ")", probe instanceof PluginUpdateSourceSync.Probe.Unsupported);
 
         PluginUpdateSourceSync.setApiFactory(() -> probeOf(FakeUnsupportedService.class));
-        assertEquals(PluginUpdateSourceSync.Outcome.Unsupported.INSTANCE, PluginUpdateSourceSync.apply(null));
+        assertEquals(PluginUpdateSourceSync.Unsupported.INSTANCE, PluginUpdateSourceSync.apply(null));
         assertTrue("平台说不支持就别写", FakeUnsupportedService.getInstance().writesSnapshot().isEmpty());
         assertEquals("平台明说不支持，惊动它的初始化器没有意义", 0, initializerCalls);
     }

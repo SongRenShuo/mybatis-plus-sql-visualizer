@@ -67,7 +67,7 @@ public class MybatisSelectKeyPreviewTest {
     }
 
     private PreviewResult preview(String name, String statementId) {
-        return new XmlPreviewService().preview(fixture(name), statementId);
+        return XmlPreviewService.INSTANCE.preview(fixture(name), statementId);
     }
 
     // ------------------------------------------------------------------
@@ -87,7 +87,7 @@ public class MybatisSelectKeyPreviewTest {
                 result.getWarning() == null ? false : result.getWarning().contains("Unknown element"));
 
         List<XmlSelectKey> collected = result.getXmlModel() == null
-                ? List.of() : result.getXmlModel().selectKeys();
+                ? List.of() : result.getXmlModel().getSelectKeys();
         assertEquals("合法位的 selectKey 必须收进 XmlStatement.selectKeys", 1, collected.size());
         XmlSelectKey selectKey = collected.get(0);
         assertEquals("insertWithDirectSelectKey!selectKey", selectKey.id());
@@ -105,7 +105,7 @@ public class MybatisSelectKeyPreviewTest {
         assertEquals("insert into mem_member_account (ID, TENANT_ID) values (?, ?)", result.getCompactSql());
         assertEquals(List.of("id", "tenantId"), result.getUnresolvedParams());
         assertFalse(result.getWarning() == null ? false : result.getWarning().contains("Unknown element"));
-        assertEquals(1, result.getXmlModel().selectKeys().size());
+        assertEquals(1, result.getXmlModel().getSelectKeys().size());
         // 片段体（序列查询）不属主语句：主 SQL 里不得残留
         assertFalse("selectKey 体不得混入主 SQL", result.getSql().contains("NEXT_ID"));
     }
@@ -116,8 +116,8 @@ public class MybatisSelectKeyPreviewTest {
         PreviewResult result = preview("E3-updateWithSelectKey.xml", "updateWithSelectKey");
         assertEquals("update mem_member_account set STATUS = ? where ID = ?", result.getCompactSql());
         assertEquals(List.of("status", "id"), result.getUnresolvedParams());
-        assertEquals(1, result.getXmlModel().selectKeys().size());
-        XmlSelectKey selectKey = result.getXmlModel().selectKeys().get(0);
+        assertEquals(1, result.getXmlModel().getSelectKeys().size());
+        XmlSelectKey selectKey = result.getXmlModel().getSelectKeys().get(0);
         assertEquals("updateWithSelectKey!selectKey", selectKey.id());
         assertEquals("AFTER", selectKey.order());
         assertFalse(selectKey.runBefore());
@@ -145,7 +145,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue("缺省 order 需明说（不许抄 iBatis 的位置推断）：" + warning,
                 warning.contains("order 未写（按 AFTER）"));
         assertTrue(result.isInformationalWarning());
-        assertEquals(false, result.getXmlModel().selectKeys().get(0).runBefore());
+        assertEquals(false, result.getXmlModel().getSelectKeys().get(0).runBefore());
     }
 
     // ------------------------------------------------------------------
@@ -161,7 +161,7 @@ public class MybatisSelectKeyPreviewTest {
     @Test
     public void E4_selectKey在sql片段内被select引用_主SQL非空且warning点名sql() {
         String xml = fixture("A-selectKeyInSqlFragment.xml");
-        PreviewResult result = new XmlPreviewService().preview(xml, "findOneBaseInfoByMem");
+        PreviewResult result = XmlPreviewService.INSTANCE.preview(xml, "findOneBaseInfoByMem");
         assertTrue("非法位也必须渲染主 SQL（不许再走 emptyResult）：'" + result.getSql() + "'",
                 !result.getSql().isBlank());
         assertTrue(result.getUnresolvedParams().contains("subSubject"));
@@ -169,7 +169,7 @@ public class MybatisSelectKeyPreviewTest {
         // 只比 compact 不比原文——原文的差异仅是**文本节点切分**：DOM 里摘掉元素后留下两个相邻空白文本段，
         // 渲染器（同引擎 `DynamicContext.appendSql` 的 `StringJoiner(" ")`）段间补一个空格；而文本删块后
         // 是连成**一个**文本节点。空白归一把这处差异抹掉，token 与 `?` 位点不受影响。
-        PreviewResult reference = new XmlPreviewService().preview(withoutSelectKey(xml), "findOneBaseInfoByMem");
+        PreviewResult reference = XmlPreviewService.INSTANCE.preview(withoutSelectKey(xml), "findOneBaseInfoByMem");
         assertEquals(reference.getCompactSql(), result.getCompactSql());
         assertEquals(
                 "选中的这段 select 必须完整渲染成「去掉 selectKey 后的语句」",
@@ -197,7 +197,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue(result.getUnresolvedParams().containsAll(List.of("id", "tenantId")));
         assertFalse(result.getSql().contains("SYS_GUID"));
         assertEquals("非法位不得混进合法 selectKeys", List.of(),
-                result.getXmlModel() == null ? List.of() : result.getXmlModel().selectKeys());
+                result.getXmlModel() == null ? List.of() : result.getXmlModel().getSelectKeys());
         String warning = result.getWarning() == null ? "" : result.getWarning();
         assertTrue(warning.contains("DTD"));
         assertTrue("父元素来自实际位置：" + warning, warning.contains("<sql id=\"memAccountColumn\">"));
@@ -212,7 +212,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue(!result.getSql().isBlank());
         assertEquals("select MI.ID from mem_member_account MI where MI.ID = ?", result.getCompactSql());
         assertEquals(List.of(),
-                result.getXmlModel() == null ? List.of() : result.getXmlModel().selectKeys());
+                result.getXmlModel() == null ? List.of() : result.getXmlModel().getSelectKeys());
         String warning = result.getWarning() == null ? "" : result.getWarning();
         assertTrue("父元素名必须来自实际位置（select）：" + warning,
                 warning.contains("<select id=\"selectWithDirectSelectKey\">"));
