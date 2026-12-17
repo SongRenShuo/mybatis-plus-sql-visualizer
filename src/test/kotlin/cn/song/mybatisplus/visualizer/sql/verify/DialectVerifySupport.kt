@@ -28,6 +28,11 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import java.util.Collections
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 方言真实验证支撑（P-立项-05）。
@@ -127,9 +132,9 @@ object DialectVerifySupport {
         ))
 
     /** TC-01/02：插件渲染的分页 SELECT。 */
-    fun renderPagedSelect(dialect: Dialect, offset: Long?, count: Long): String =
+    fun renderPagedSelect(dialect: Dialect, offset: Long?, count: Long, tableName: String = "dev_info"): String =
         SqlGenerator.generate(
-            SelectStatement(businessTable(), emptyList(), null, emptyList(), false, emptyList(), emptyList(), null, emptyList(), LimitClause(offset?.let { SqlValue.Literal(it.toString()) }, SqlValue.Literal(count.toString())), null, null, null, emptyList(), null, null),
+            SelectStatement(businessTable(tableName), emptyList(), null, emptyList(), false, emptyList(), emptyList(), null, emptyList(), LimitClause(offset?.let { SqlValue.Literal(it.toString()) }, SqlValue.Literal(count.toString())), null, null, null, emptyList(), null, null),
             false,
             dialect,
             null,
@@ -152,9 +157,9 @@ object DialectVerifySupport {
         )
 
     /** TC-07：IN 子句（保留字列 + 多值）。 */
-    fun renderInSelect(dialect: Dialect): String =
+    fun renderInSelect(dialect: Dialect, tableName: String = "dev_info"): String =
         SqlGenerator.generate(
-            SelectStatement(businessTable(), listOf(ColumnRef("id")), null, emptyList(), false, listOf(
+            SelectStatement(businessTable(tableName), listOf(ColumnRef("id")), null, emptyList(), false, listOf(
                     Condition.In(ColumnRef("order"), false, listOf(SqlValue.Literal("10"), SqlValue.Literal("20"), SqlValue.Literal("30")), null),
                 ), emptyList(), null, emptyList(), null, null, null, null, emptyList(), null, null),
             false,
@@ -163,9 +168,9 @@ object DialectVerifySupport {
         )
 
     /** TC-08：聚合函数（COUNT(status) + GROUP BY）。 */
-    fun renderAggregateSelect(dialect: Dialect): String =
+    fun renderAggregateSelect(dialect: Dialect, tableName: String = "dev_info"): String =
         SqlGenerator.generate(
-            SelectStatement(businessTable(), listOf(
+            SelectStatement(businessTable(tableName), listOf(
                     ColumnRef(null, "status", "cnt", "COUNT"),
                 ), null, emptyList(), false, emptyList(), listOf(ColumnRef("status")), null, emptyList(), null, null, null, null, emptyList(), null, null),
             false,
@@ -174,9 +179,9 @@ object DialectVerifySupport {
         )
 
     /** UPDATE 语句（SET 保留字列 + WHERE 主键）。 */
-    fun renderUpdate(dialect: Dialect): String =
+    fun renderUpdate(dialect: Dialect, tableName: String = "dev_info"): String =
         SqlGenerator.generate(
-            UpdateStatement(businessTable(), listOf(
+            UpdateStatement(businessTable(tableName), listOf(
                     SetClause(ColumnRef("order"), SqlValue.Literal("20")),
                     SetClause(ColumnRef("biz_name"), SqlValue.Literal("'updated'")),
                 ), listOf(Condition.Simple(ColumnRef("id"), "=", SqlValue.Literal("1"), null)), null, null, emptyList()),
@@ -206,59 +211,98 @@ object DialectVerifySupport {
     /** dev_info 表 BatchModel 模板的绑定值（列序 id, biz_name, order, table）。 */
     fun batchValues(id: Int): List<Any?> = listOf(id, "v", 1, "v")
 
+    // ------------------------------------------------------------------
+    // L24 根治：运行唯一表名（2026-11-26）
+    // ------------------------------------------------------------------
+
+    /**
+     * 本轮运行的唯一后缀：`<pid>_<启动时间戳 base36>_<轮次序号 base36>`。
+     *
+     * L24（2026-11-07 登记，2026-11-26 实施）：多个套件轮次（本地 Docker 外指腿 /
+     * `dialectExternalVerify` / CI 夜间方言腿 / DBX 临时探测）并发打**同一共享实例**时，
+     * 夹具表固定叫 `dev_info`、多语句探测表固定叫 `mpv_batch_probe`——各自开跑先 DROP、
+     * 收尾再 DROP，两轮并发即互删对方的表，读数红且难归因。表名带上本轮后缀后，
+     * 每轮只动自己建的表。
+     *
+     * 三段各有分工：进程号区分跨进程并发（L24 的主要场景）；轮次序号区分同一进程内并发
+     * （外部矩阵多计划共用同一 URL）；启动时间戳让 pid 复用后的新进程不与上一进程的崩溃残留撞名
+     * （每轮收尾仍照常 DROP，正常退出不留表）。
+     *
+     * 长度：`dev_info` + `_` + ≤7 位 pid + `_` + ≤8 位时间戳 + `_` + 轮次 ≤ 30 字符，
+     * 兼容 Oracle 12c 前的 30 字符标识符上限。名字不引用（交由引擎折叠大小写），
+     * 与插件渲染的表名形态一致——插件渲染 SQL 与夹具 DDL 指向同一张表。
+     */
+    private fun runSuffix(): String {
+        val pid = runCatching { ProcessHandle.current().pid() }.getOrDefault(0L)
+        return "${pid.toString(36)}_${STARTUP_MILLIS.toString(36)}_${runSeq.incrementAndGet().toString(36)}"
+    }
+
+    /** 进程启动时刻（类初始化即取，近似进程启动；仅用于与 pid 一起构成唯一标记）。 */
+    private val STARTUP_MILLIS: Long = System.currentTimeMillis()
+
+    /** 同进程内的轮次序号（并发安全）。 */
+    private val runSeq = AtomicInteger()
+
+    /** 给基础表名加本轮唯一后缀（后缀为空时退回原名——反向验证用，见 [runSuffix]）。 */
+    private fun suffixed(base: String): String = runSuffix().let { if (it.isEmpty()) base else "${base}_$it" }
+
     /**
      * TC-01~08 全套执行（插件渲染 SQL 在引擎上逐条执行，任一失败 AssertionError 汇总报告）。
      *
      * 夹具 DDL（非插件产物）仅对保留字列使用方言引用符号包裹——与引擎内对象名保持一致，
      * 使插件渲染的按需引用（quoteIfKeyword）命中后能正确解析。
+     *
+     * 表名为**本轮唯一**（[suffixed]，L24）：插件渲染的 TC 语句与夹具 DDL 用同一个名字，
+     * 两轮套件并发打同一实例时互不删表。
      */
     fun runTcSuite(connection: Connection, spec: EngineSpec) {
         val dialect = spec.dialect
         val q = dialect::quoteIdentifier
+        val table = suffixed("dev_info")
         // 夹具：业务表（order/table 为保留字列）+ 种子数据
-        // T-SuiteIdempotent（2026-10-30 D2 实测）：**先删后建**，否则持久库（真库外部实例）第二次跑必红
-        // （首轮 HighGo/Vastbase 就是被上一轮残留的 dev_info 挡住）。DDL 无 IF EXISTS 的引擎靠 runCatching 兜。
-        runCatching { exec(connection, "DROP TABLE dev_info") }
+        // T-SuiteIdempotent（2026-10-30 D2 实测）：**先删后建**，否则同一轮次重跑（同一后缀）时持久库
+        // 第二次跑必红（首轮 HighGo/Vastbase 就是被上一轮残留表挡住）。DDL 无 IF EXISTS 的引擎靠 runCatching 兜。
+        runCatching { exec(connection, "DROP TABLE $table") }
         assertExecutable(
             connection,
             listOf(
-                "CREATE TABLE dev_info (id INT PRIMARY KEY, biz_name VARCHAR(50), ${q("order")} INT, " +
+                "CREATE TABLE $table (id INT PRIMARY KEY, biz_name VARCHAR(50), ${q("order")} INT, " +
                     "${q("table")} VARCHAR(50), status INT)",
             ),
         )
         assertExecutableParams(
             connection,
-            seedRows(spec).map { it to emptyList() },
+            seedRows(spec, table).map { it to emptyList() },
         )
 
         val statements = mutableListOf<Pair<String, List<Any?>>>(
             // TC-01 基础分页 / TC-02 带偏移分页
-            renderPagedSelect(dialect, offset = null, count = 10) to emptyList(),
-            renderPagedSelect(dialect, offset = 1, count = 2) to emptyList(),
+            renderPagedSelect(dialect, offset = null, count = 10, tableName = table) to emptyList(),
+            renderPagedSelect(dialect, offset = 1, count = 2, tableName = table) to emptyList(),
             // TC-03/04 保留字引用（列清单 + WHERE + LIKE + ORDER BY）
-            renderReservedColumnSelect(dialect) to emptyList(),
+            renderReservedColumnSelect(dialect, table) to emptyList(),
             // TC-07 IN 子句 / TC-08 聚合
-            renderInSelect(dialect) to emptyList(),
-            renderAggregateSelect(dialect) to emptyList(),
+            renderInSelect(dialect, table) to emptyList(),
+            renderAggregateSelect(dialect, table) to emptyList(),
             // UPDATE（保留字列进 SET）/ INSERT 模板（BatchModel，`?` 绑定执行）
-            renderUpdate(dialect) to emptyList(),
-            renderBatch(dialect, BatchKind.INSERT) to batchValues(id = 100),
+            renderUpdate(dialect, table) to emptyList(),
+            renderBatch(dialect, BatchKind.INSERT, table) to batchValues(id = 100),
         )
 
         // TC-05/06 UPSERT：按方言原生形态执行（SKIP = 引擎不支持该形态，Docker 测试覆盖）
         when (spec.upsertMode) {
             UpsertMode.REAL -> {
                 // 冲突路径（id=1 已存在 → DO UPDATE/ON DUPLICATE/MERGE 更新分支）
-                statements.add(renderBatch(dialect, BatchKind.UPSERT) to batchValues(id = 1))
+                statements.add(renderBatch(dialect, BatchKind.UPSERT, table) to batchValues(id = 1))
                 // 插入路径（id=200 不存在 → 插入分支）
-                statements.add(renderBatch(dialect, BatchKind.UPSERT) to batchValues(id = 200))
+                statements.add(renderBatch(dialect, BatchKind.UPSERT, table) to batchValues(id = 200))
             }
             UpsertMode.DEGRADE_ONLY -> {
                 // 降级路径必须可执行：方言无原生 upsert（renderUpsert/renderUpsertStatement 均 null）→ 纯 INSERT
                 if (dialect.renderUpsert("id", listOf("name")) == null &&
                     dialect.renderUpsertStatement("t", listOf("id", "name"), "id") == null
                 ) {
-                    statements.add(renderBatch(dialect, BatchKind.UPSERT) to batchValues(id = 200))
+                    statements.add(renderBatch(dialect, BatchKind.UPSERT, table) to batchValues(id = 200))
                 }
             }
             UpsertMode.SKIP -> Unit
@@ -267,10 +311,10 @@ object DialectVerifySupport {
         assertExecutableParams(connection, statements)
 
         // DELETE 最后执行
-        assertExecutableParams(connection, listOf(renderDelete(dialect) to emptyList()))
+        assertExecutableParams(connection, listOf(renderDelete(dialect, table) to emptyList()))
 
         // T-SuiteIdempotent：收尾清场——外部实例（真库）不留夹具表，重复跑与人工复查都干净。
-        runCatching { exec(connection, "DROP TABLE dev_info") }
+        runCatching { exec(connection, "DROP TABLE $table") }
     }
 
     /**
@@ -280,8 +324,8 @@ object DialectVerifySupport {
      * Oracle Free 23 实测支持 `INSERT … VALUES (…),(…)`（12c 起支持，11g 不支持）。
      * 外部实例默认按支持处理，指向老版本（11g）时用 `-Dmpvs.dialect.multiRowValues=false` 回退。
      */
-    private fun seedRows(spec: EngineSpec): List<String> {
-        val base = "INSERT INTO dev_info (id, biz_name, ${spec.dialect.quoteIdentifier("order")}, " +
+    private fun seedRows(spec: EngineSpec, tableName: String): List<String> {
+        val base = "INSERT INTO $tableName (id, biz_name, ${spec.dialect.quoteIdentifier("order")}, " +
             "${spec.dialect.quoteIdentifier("table")}, status) VALUES "
         return if (spec.multiRowValues) {
             listOf("$base (1, 'alpha', 10, 't1', 0), (2, 'beta', 20, 't2', 1), (3, 'gamma', 30, 't3', 0)")
@@ -294,71 +338,300 @@ object DialectVerifySupport {
         }
     }
 
+    /** 多语句探测结论（[supported] = 分号分隔的多语句被接受**且每条都真的执行**）。 */
+    data class BatchProbe(val supported: Boolean, val evidence: String)
+
+    /**
+     * 探测引擎是否接受「分号分隔的多语句」**且每条都真的执行**（T-DialectSweepSpeed，2026-11-06）。
+     *
+     * 只判「有没有抛异常」不够：部分驱动会在分号处**静默截断**、只执行第一条而不报错，那样批处理会让
+     * 后面几条悄悄不执行——扫描照旧全绿，覆盖已经掉了。所以探测用「CREATE + INSERT 两条，再单独
+     * SELECT 数行」：读到 1 行才证明第二条真的生效；0 行 = 被截断，按不支持处理（宁可少省往返，不可假绿）。
+     *
+     * 探测本身也顺带产出 P-3 的读数：引擎拒绝时把它的原话首行带出来（记进 summary 明细，见
+     * [sweepReservedWords] 的 `notes`），「不支持」因此可审计，而不是靠猜。
+     *
+     * 探测表名按本轮唯一（[suffixed]，L24）——同一实例上多轮并发探测互不删表。
+     */
+    fun probeMultiStatement(connection: Connection): BatchProbe {
+        val table = suffixed("mpv_batch_probe")
+        runCatching { exec(connection, "DROP TABLE $table") }
+        return try {
+            execBatch(
+                connection,
+                "CREATE TABLE $table (id INT PRIMARY KEY); " +
+                    "INSERT INTO $table (id) VALUES (7)",
+            )
+            val rows = exec(connection, "SELECT id FROM $table")
+            if (rows == 1) {
+                BatchProbe(true, "多语句受支持且两条都生效")
+            } else {
+                BatchProbe(false, "多语句只生效了第一条（期望 1 行，实得 $rows 行）")
+            }
+        } catch (e: Exception) {
+            BatchProbe(false, "引擎拒绝多语句：${e.message?.lineSequence()?.firstOrNull()}")
+        } finally {
+            runCatching { exec(connection, "DROP TABLE $table") }
+        }
+    }
+
+    /** 单实例内词级并行的默认 worker 数上限（实际取 min(该值, 词数)；`-Dmpvs.external.wordWorkers` 覆盖）。 */
+    const val DEFAULT_WORD_WORKERS = 4
+
     /**
      * 保留字扫描：对 [words] 中每个词构造「插件渲染的 SELECT + INSERT + UPDATE + UPSERT」
      * 并在引擎上执行（列名经 dialect.quoteIfKeyword 包裹）。
      * UPSERT 执行遵循 [spec.upsertMode]：SKIP = 引擎不支持该方言的 upsert 形态则跳过该步
      * （如 H2 各模式均不支持 PG 的 `ON CONFLICT DO UPDATE`——该形态由 Docker 真 PG 覆盖）。
-     * 返回失败明细（词 → 异常首行），空列表 = 全部通过。
+     * 返回失败明细（词 → 异常首行，**按词表顺序**），空列表 = 全部通过。
+     *
+     * 往返压缩（T-DialectSweepSpeed，2026-11-06；判据与覆盖口径一字未改）：
+     *  1. **去掉每词预备 DROP**：表名按词序唯一（`kw_probe_<idx>`），只在本词 `finally` 收尾时删。
+     *     唯一表名也挡不住「同轮重跑/上一轮崩溃」的同名残留，所以 `CREATE` 失败时 DROP 后**重试一次**
+     *     （只在失败路径多一个往返）。逐词往返 8 → 7。
+     *  2. **渲染 DML 合成一次执行**：探测通过时把「夹具种子 INSERT + SELECT / INSERT(带参) / UPDATE /
+     *     UPSERT(带参)」以分号拼接成一次 `execute`（参数按面板回填形态内联成字面量）。
+     *     种子并入批是本轮（T-DialectSweepSpeed2，2026-11-07）的改动：它此前是独立一个往返。
+     *     批处理失败即**清表重建后按逐条 `?` 绑定重跑**，拿到该词精确明细（批内已部分生效时直接续跑，
+     *     会把「主键已存在」误记成该词的失败，故必须重建）；若逐条重跑通过，说明是批处理形态不被接受，
+     *     该词照 PASS 记账、后续词回退逐条，并把降级写进 [notes]。
+     *
+     * 词级并行（T-DialectSweepSpeed2，2026-11-07）：
+     *  - 词与词天然隔离（每词唯一表名 `kw_probe_<idx>`），可把词表切成 [workerCount] 份并发跑；
+     *  - **每 worker 一条独立连接**（[openWorkerConnection]）：同一 Connection 上并发执行不安全（语句
+     *    与游标状态都在连接上）。worker 0 复用调用方传入的 [connection]（套件与探测已跑完，状态干净），
+     *    其余由工厂新开；
+     *  - 并发只压缩**词表内部**，实例级预算/看门狗语义不变（仍按整实例计时）；
+     *  - 失败仍**逐词归属**（`word -> 异常首行`）：汇总按下标预分配数组，输出顺序与串行一致；
+     *  - 没有工厂（H2 / SQLite / Docker 等单连接入口）时强制 worker=1，行为与改动前一致。
+     *
+     * @param notes 可选诊断出口：追加 `batch=on` / `batch=off(<引擎原话>)` / `batch=degraded(<原因>)` /
+     *              `wordWorkers=<N>`，供真机矩阵把「这轮批处理与词级并行到底生效没有」写进 summary——
+     *              省了多少往返必须能取证。
+     * @param workerCount 词级并行度上限；实际生效值 = min(该值, 词数)，无工厂时为 1。
+     * @param openWorkerConnection 额外 worker 的连接工厂（同一实例）；调用方负责让看门狗能处置这些连接。
      */
-    fun sweepReservedWords(connection: Connection, spec: EngineSpec, words: Collection<String>): List<String> {
-        val dialect = spec.dialect
-        val failures = mutableListOf<String>()
-        for (word in words) {
-            val table = "kw_probe"
-            val kwTable = TableInfo("KwEntity", table, listOf(ColumnInfo("id", "id", true), ColumnInfo(word, word)))
+    fun sweepReservedWords(
+        connection: Connection,
+        spec: EngineSpec,
+        words: Collection<String>,
+        notes: MutableList<String>? = null,
+        workerCount: Int = DEFAULT_WORD_WORKERS,
+        openWorkerConnection: (() -> Connection)? = null,
+    ): List<String> {
+        val ordered = words.toList()
+        val probe = probeMultiStatement(connection)
+        val batchEnabled = AtomicBoolean(probe.supported)
+        val localNotes = Collections.synchronizedList(mutableListOf<String>())
+        localNotes += if (probe.supported) "batch=on" else "batch=off(${probe.evidence})"
+
+        val workers = if (openWorkerConnection == null) 1 else workerCount.coerceIn(1, maxOf(1, ordered.size))
+        localNotes += "wordWorkers=$workers"
+        if (ordered.isEmpty()) {
+            notes?.addAll(localNotes)
+            return emptyList()
+        }
+
+        // 按下标预分配：并发完成顺序不影响输出（失败明细按词表顺序，可与串行读数逐行比对）
+        val failures = arrayOfNulls<String>(ordered.size)
+
+        fun runShard(indices: List<Int>, conn: Connection) {
+            for (index in indices) {
+                val word = ordered[index]
+                try {
+                    val mode = sweepOneWord(conn, spec, word, "kw_probe_$index", batchEnabled)
+                    // CAS 同时承担「关掉批处理」与「只记一次降级」：并行下可能多个 worker 同时撞上
+                    if (mode == SweepMode.SERIAL && batchEnabled.compareAndSet(true, false)) {
+                        // 「批处理失败但逐条通过」不是该词的缺陷：插件渲染 SQL 是好的，不被接受的是批处理形态
+                        localNotes += "batch=degraded(批处理执行失败、逐条通过，后续词回退逐条)"
+                    }
+                } catch (e: Exception) {
+                    failures[index] = "$word -> ${e.message?.lineSequence()?.firstOrNull()}"
+                }
+            }
+        }
+
+        if (workers == 1) {
+            runShard(ordered.indices.toList(), connection)
+        } else {
+            val pool = Executors.newFixedThreadPool(workers) { runnable ->
+                Thread(runnable, "mpv-word-sweep-${wordWorkerSeq.incrementAndGet()}").apply { isDaemon = true }
+            }
+            val extraConnections = Collections.synchronizedList(mutableListOf<Connection>())
             try {
-                // 夹具 DDL：方言引用符号包裹保留字列（与插件渲染的引用一致）；DROP 兼容无 IF EXISTS 引擎
-                runCatching { exec(connection, "DROP TABLE $table") }
-                exec(connection, "CREATE TABLE $table (id INT PRIMARY KEY, ${dialect.quoteIdentifier(word)} INT)")
-                exec(connection, "INSERT INTO $table (id, ${dialect.quoteIdentifier(word)}) VALUES (1, 1)")
+                val futures = (0 until workers).map { worker ->
+                    val indices = (worker until ordered.size step workers).toList()
+                    pool.submit(Callable {
+                        if (worker == 0) {
+                            runShard(indices, connection)
+                        } else {
+                            val extra = try {
+                                openWorkerConnection!!.invoke()
+                            } catch (e: Exception) {
+                                // 连接开不出来：该 shard 的每个词都记失败（不能静默少扫——空绿）
+                                indices.forEach { index ->
+                                    failures[index] = "${ordered[index]} -> 无法建立词级并行连接：" +
+                                        (e.message?.lineSequence()?.firstOrNull() ?: e::class.java.simpleName)
+                                }
+                                null
+                            }
+                            if (extra != null) {
+                                extraConnections += extra
+                                runShard(indices, extra)
+                            }
+                        }
+                    })
+                }
+                futures.forEach { it.get() }
+            } finally {
+                pool.shutdownNow()
+                extraConnections.forEach { runCatching { it.close() } }
+            }
+        }
+        notes?.addAll(localNotes)
+        return failures.mapNotNull { it }
+    }
 
-                // 插件渲染：SELECT（WHERE + LIMIT）
-                val select = SqlGenerator.generate(
-                    SelectStatement(kwTable, listOf(ColumnRef(word)), null, emptyList(), false, listOf(Condition.Simple(ColumnRef(word), "=", SqlValue.Literal("1"), null)), emptyList(), null, emptyList(), LimitClause(null, SqlValue.Literal("10")), null, null, null, emptyList(), null, null),
-                    false,
-                    dialect,
-                    null,
-                )
-                exec(connection, select)
+    /** 词级并行 worker 线程序号（线程名取证用）。 */
+    private val wordWorkerSeq = AtomicInteger()
 
-                // 插件渲染：INSERT 模板（全列，`?` 绑定）
-                val insert = BatchModel(BatchKind.INSERT, table, listOf(
-                        BatchColumn("id", "entity.id", null, true),
-                        BatchColumn(word, "entity.$word", null, true),
-                    ), emptyList(), null, null, dialect).renderSql(setOf("id", word))
-                execParams(connection, insert, listOf(50, 1))
+    /** 单个词的执行形态：批处理成功 / 逐条（含批处理失败后的回退）。 */
+    private enum class SweepMode { BATCH, SERIAL }
 
-                // 插件渲染：UPDATE（SET 保留字列）
-                val update = SqlGenerator.generate(
-                    UpdateStatement(kwTable, listOf(SetClause(ColumnRef(word), SqlValue.Literal("2"))), listOf(Condition.Simple(ColumnRef("id"), "=", SqlValue.Literal("1"), null)), null, null, emptyList()),
-                    false,
-                    dialect,
-                    null,
-                )
-                exec(connection, update)
+    /**
+     * 单个保留字（一轮 1 张唯一表）。
+     *
+     * @return [SweepMode.BATCH] = 走批处理且成功；[SweepMode.SERIAL] = 走逐条（或批处理失败后回退到逐条），
+     *         本词本身无失败。
+     * @throws Exception 该词在引擎上确实执行失败（异常首行即失败明细）。
+     */
+    private fun sweepOneWord(
+        connection: Connection,
+        spec: EngineSpec,
+        word: String,
+        table: String,
+        batchEnabled: AtomicBoolean,
+    ): SweepMode {
+        val dialect = spec.dialect
+        val quoted = dialect.quoteIdentifier(word)
+        val kwTable = TableInfo("KwEntity", table, listOf(ColumnInfo("id", "id", true), ColumnInfo(word, word)))
+        // 夹具 DDL：方言引用符号包裹保留字列（与插件渲染的引用一致）
+        val ddl = "CREATE TABLE $table (id INT PRIMARY KEY, $quoted INT)"
+        createWithRetry(connection, table, ddl)
+        try {
+            // 夹具种子（非插件产物，但**不是**可省项：UPSERT 的 id=1 冲突分支靠它存在）。
+            // T-DialectSweepSpeed2：并入批处理语句序列，省掉独立的一个往返（覆盖不变）。
+            val seed = SweepStatement("INSERT INTO $table (id, $quoted) VALUES (1, 1)", emptyList())
 
-                // 插件渲染：UPSERT（冲突键 = id；保留字列进更新列表——EXCLUDED./VALUES()/MERGE 引用路径）
-                // SKIP：引擎不支持该方言 upsert 形态（PG@H2 的 ON CONFLICT DO UPDATE）→ 跳过该步
-                if (spec.upsertMode == UpsertMode.SKIP) continue
+            // 插件渲染：SELECT（WHERE + LIMIT）
+            val select = SqlGenerator.generate(
+                SelectStatement(kwTable, listOf(ColumnRef(word)), null, emptyList(), false, listOf(Condition.Simple(ColumnRef(word), "=", SqlValue.Literal("1"), null)), emptyList(), null, emptyList(), LimitClause(null, SqlValue.Literal("10")), null, null, null, emptyList(), null, null),
+                false,
+                dialect,
+                null,
+            )
+            // 插件渲染：INSERT 模板（全列，`?` 绑定）
+            val insert = BatchModel(BatchKind.INSERT, table, listOf(
+                    BatchColumn("id", "entity.id", null, true),
+                    BatchColumn(word, "entity.$word", null, true),
+                ), emptyList(), null, null, dialect).renderSql(setOf("id", word))
+            // 插件渲染：UPDATE（SET 保留字列）
+            val update = SqlGenerator.generate(
+                UpdateStatement(kwTable, listOf(SetClause(ColumnRef(word), SqlValue.Literal("2"))), listOf(Condition.Simple(ColumnRef("id"), "=", SqlValue.Literal("1"), null)), null, null, emptyList()),
+                false,
+                dialect,
+                null,
+            )
+            val statements = mutableListOf(
+                seed,
+                SweepStatement(select, emptyList()),
+                SweepStatement(insert, listOf(50, 1)),
+                SweepStatement(update, emptyList()),
+            )
+
+            // 插件渲染：UPSERT（冲突键 = id；保留字列进更新列表——EXCLUDED./VALUES()/MERGE 引用路径）
+            // SKIP：引擎不支持该方言 upsert 形态（PG@H2 的 ON CONFLICT DO UPDATE）→ 跳过该步
+            if (spec.upsertMode != UpsertMode.SKIP) {
                 val upsert = BatchModel(BatchKind.UPSERT, table, listOf(
                         BatchColumn("id", "entity.id", null, true),
                         BatchColumn(word, "entity.$word", null, true),
                     ), emptyList(), null, "id", dialect).renderSql(setOf("id", word))
-                if (upsert.startsWith("INSERT") && !upsert.contains("ON ")) {
+                val values = if (upsert.startsWith("INSERT") && !upsert.contains("ON ")) {
                     // 降级纯 INSERT（Oracle/SQL Server/DM）：id=1 已存在 → 用新主键
-                    execParams(connection, upsert, listOf(60, 2))
+                    listOf(60, 2)
                 } else {
                     // 原生 upsert：id=1 冲突 → 更新分支（VALUES()/EXCLUDED./MERGE KEY 引用保留字列）
-                    execParams(connection, upsert, listOf(1, 2))
+                    listOf(1, 2)
                 }
-            } catch (e: Exception) {
-                failures.add("$word -> ${e.message?.lineSequence()?.firstOrNull()}")
-            } finally {
-                runCatching { exec(connection, "DROP TABLE $table") }
+                statements += SweepStatement(upsert, values)
             }
+
+            if (!batchEnabled.get()) {
+                statements.forEach { runSweepStatement(connection, it) }
+                return SweepMode.SERIAL
+            }
+
+            val batched = runCatching { execBatch(connection, mergeStatements(statements)) }
+            if (batched.isSuccess) return SweepMode.BATCH
+
+            // 批处理失败 → 清表重建再逐条重跑：批内可能已部分生效（如 INSERT 成功、UPDATE 失败），
+            // 直接续跑会把「主键已存在」记成该词失败，读数就成了假的。
+            runCatching { exec(connection, "DROP TABLE $table") }
+            createWithRetry(connection, table, ddl)
+            statements.forEach { runSweepStatement(connection, it) }
+            return SweepMode.SERIAL
+        } finally {
+            runCatching { exec(connection, "DROP TABLE $table") }
         }
-        return failures
+    }
+
+    /** 一条待执行的渲染语句（[params] 非空即带 `?` 占位，逐条路径走 PreparedStatement 绑定）。 */
+    private class SweepStatement(val sql: String, val params: List<Any?>)
+
+    private fun runSweepStatement(connection: Connection, statement: SweepStatement) {
+        if (statement.params.isEmpty()) exec(connection, statement.sql)
+        else execParams(connection, statement.sql, statement.params)
+    }
+
+    /**
+     * 把多条语句拼成一次执行（参数内联成字面量——对齐面板「参数回填后执行」的形态）。
+     *
+     * 占位符个数与参数个数不一致时直接抛错（→ 调用方回退逐条），不做「猜着填」。
+     */
+    private fun mergeStatements(statements: List<SweepStatement>): String =
+        statements.joinToString("; ") { inlineParams(it.sql, it.params) }
+
+    private fun inlineParams(sql: String, values: List<Any?>): String {
+        if (values.isEmpty()) {
+            require(!sql.contains('?')) { "批处理拼接：无参数语句里出现 `?`（无法内联）" }
+            return sql
+        }
+        val expected = sql.count { it == '?' }
+        require(expected == values.size) { "批处理拼接：占位符 $expected 个、参数 ${values.size} 个，无法内联" }
+        val out = StringBuilder(sql.length + 32)
+        var next = 0
+        sql.forEach { ch ->
+            if (ch == '?') out.append(sqlLiteral(values[next++])) else out.append(ch)
+        }
+        return out.toString()
+    }
+
+    /** 字面量化（只用于扫描套件的中小整数与短字符串；null → NULL）。 */
+    private fun sqlLiteral(value: Any?): String = when (value) {
+        null -> "NULL"
+        is Number -> value.toString()
+        is Boolean -> if (value) "1" else "0"
+        else -> "'" + value.toString().replace("'", "''") + "'"
+    }
+
+    /** 建表：失败时清掉同名残留后重试一次（唯一表名也可能撞上一轮崩溃的残留）。 */
+    private fun createWithRetry(connection: Connection, table: String, ddl: String) {
+        try {
+            exec(connection, ddl)
+        } catch (_: Exception) {
+            runCatching { exec(connection, "DROP TABLE $table") }
+            exec(connection, ddl)
+        }
     }
 
     /**
@@ -428,5 +701,31 @@ object DialectVerifySupport {
                 while (rs.next()) n++
                 n
             }
+        }
+
+    /**
+     * 执行「分号分隔的多语句」（一次往返）。
+     *
+     * 结果集在这里不是断言对象，但必须**读干净**：不消费的游标会让部分驱动把连接留在半开状态，
+     * 后续 DROP 就会撞上「上一个结果集还没关」这类与目标无关的报错。
+     *
+     * drain **不吞异常**：部分驱动（SQL Server 实测形态）把后续语句的错误留到 `getMoreResults()` 才抛，
+     * 吞掉就等于把「第二条其实失败了」读成成功（假绿）。抛出去 → 调用方回退逐条，代价是往返，
+     * 换来的是不会漏判。
+     */
+    fun execBatch(connection: Connection, sql: String): Int =
+        connection.createStatement().use { st ->
+            st.execute(sql)
+            var isResultSet = true
+            var guard = 0
+            while (guard++ < 64) {
+                if (isResultSet) {
+                    st.getResultSet()?.use { rs -> while (rs.next()) Unit }
+                } else if (st.updateCount == -1) {
+                    break
+                }
+                isResultSet = st.getMoreResults()
+            }
+            -1
         }
 }
