@@ -150,6 +150,10 @@ public class PrewarmAwait<T> {
      */
     @Nullable
     public T awaitOrNullForTest() {
+        // k2j-sync182: EDT 上同步 get 与 completeOnTimeout 调度线程互锁（headless 测试永久卡死）。
+        // 测试后门语义本就是「拿不到就降级」，EDT 上直接 null 返回，不阻塞事件队列。
+        com.intellij.openapi.application.Application app = com.intellij.openapi.application.ApplicationManager.getApplication();
+        if (app != null && app.isDispatchThread()) { timedOut.set(true); return null; }
         // T-PrewarmLateRecover F1：测试后门同样武装超时预算——否则「超时降级后产物迟到」这一态
         // 在 headless 下不可达（`get` 超时不会完成 future，迟到产物会被判成「首次交付」），
         // 同一份代码在测试与生产上就分叉在这条通道上。语义与生产 scheduleOnce 一致。
