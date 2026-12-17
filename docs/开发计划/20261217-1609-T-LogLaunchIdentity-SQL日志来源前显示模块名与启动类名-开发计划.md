@@ -1,7 +1,7 @@
 # T-LogLaunchIdentity：SQL 日志来源位置前显示「模块名#启动类名」与按启动类筛选（2026-12-17）
 
 - 立项：2026-12-17 16:09（Asia/Shanghai，用户新需求）
-- 状态：**已实施（集成分支 `integration/T-LogLaunchIdentity`，三条车道已合流；未合 master、未推送前以本地门禁为准）**——D1–D4 按 §七 推荐执行（用户 2026-12-17 16:18 指示「并行实施开发计划的所有内容」，未改推荐口径）
+- 状态：**已实施 + 真机沙盒验收通过（7 PASS / 1 部分，见 §8.3；集成分支 `integration/T-LogLaunchIdentity`，未合 master）**——D1–D4 按 §七 推荐执行（用户 2026-12-17 16:18 指示「并行实施开发计划的所有内容」，未改推荐口径）
 - 需求原文：
   1. 在设置中新增配置项【在来源位置前显示模块名与启动类名(模块名#启动类名)】，该配置项默认关闭。
   2. 在 SQL 类型的筛选中新增对“模块名”或“启动类名”的筛选；两者二选一，请结合当前实现评估后给出更合适的方案，并说明选择理由。
@@ -406,3 +406,21 @@ D1–D4 互相独立，可逐项选；若全部按推荐，计划 §二/§四/§
 - 控制台桥 / 旧历史 / 旧 agent / 未挂载进程无启动身份：不显示前缀，筛选激活时被滤掉（如实降级）。
 - Gradle `bootRun` / jar 启动主类不在工程源码时模块名为 null、只保留主类（按 §2.2 S3 口径）。
 - 筛选 tooltip 的前缀借用文案键 `log.filter.launchClass`（「按启动类筛选」），非字面「启动类」——避免主源码硬编码中文触发 i18n 守卫；如需字面文案另加 bundle 键。
+
+### 8.3 真机沙盒验收读数（2026-12-17 18:26–20:34，主控执行）
+
+- **环境**：IU-2024.3.7.1 沙盒 `build/MPSV-ACCEPT-LOGLAUNCH`（`runIde -PgifRobotServer=true`，autoReload=false），在役插件 `mybatis-plus-sql-visualizer-2026.12.17-beta.1.jar`（集成分支 head `3b10b661a`；`javap -p` 核到 `formatLaunchIdentityFragment` 与 `State.showLaunchIdentityInLogList` 在役）；窗口 `SW_MAXIMIZE` 全屏（rect `-8,-8,1936,1048`）。
+- **demo**：`mybatis-plus-sql-visualizer-demo`（master `f98a51f7`）+ 本地 MySQL 3306（`mp_demo`/`mpj_demo` 均在）；同时运行 `MybatisPlusDemoApplication`（8081）与 `MybatisPlusJoinDemoApplication`（8082），增强捕获 attach 2 个 pid（59308 / 14480），状态栏「已收事件 300+ 条」。
+- **逐项读数**（证据帧在 `build/MPSV-ACCEPT-LOGLAUNCH-shots/`，gitignored）：
+  | # | 判据 | 结果 | 证据 |
+  |---|---|---|---|
+  | 1 | 开关默认关：来源位置前无新段 | **PASS**：`#1 [18:56:44] 2ms [MySQL] [SchedulerDemoTask.java:40]` | `32-zoom-defaultoff.png` |
+  | 2 | 勾选 + Apply/OK 后已捕获条目**立即**出现前缀 | **PASS**：`#12 [19:06:59] 0ms [MySQL] … [mybatis-plus-demo#MybatisPlusDemoApplication] [SchedulerDemoTask.java:40]`；`showLaunchIdentityInLogList=true` 落盘沙盒 `config/options/mp-sql-visualizer.xml` | `40-applied.png`、`47-zoom.png`、`50-resized.png` |
+  | 3 | 两个不同启动类各自前缀 | **PASS**：`[mybatis-plus-demo#MybatisPlusDemoApplication]` 与 `[mybatis-plus-join-demo#MybatisPlusJoinDemoApplication] [DeviceInfoServiceImpl.java:52]` 并存 | `52-app2-sql.png` |
+  | 4 | 类型弹窗「按启动类筛选」小节 + 两个选项 + 勾选/取消 + tooltip | **PASS**：小节与 2 个复选框；只勾 Join → 仅 Join 条目；取消 → 全部；只勾 Demo → 仅 Demo 条目；tooltip `SQL 类型: 全部 · 按启动类筛选: MybatisPlusDemoApplication` | `53/54/59/60/61` |
+  | 5 | 无身份条目无前缀、筛选激活被隐藏 | **部分 PASS**：旧历史（身份 null）条目无前缀已验证（`63/64`）；**控制台桥 live 条目未单独取证**——关增强后控制台副本与已有 agent 条目同指纹，被去重并入且有身份条目保留 `lm/lc`，未产生独立无身份条目（去重开+同 SQL 的固有形态） | `63/64` |
+  | 6 | 历史页新旧口径 | **PASS**：新文件 `sql-history-2026-12-17.sql` 的 pd 载荷 `lm=mybatis-plus-demo`、`lc=cn.song.mybatisplusdemo.MybatisPlusDemoApplication`（3 条）；历史页展开显示前缀；12-16 旧文件条目无前缀 | pd 解码读数 + `77-zoom-new.png`、`63/64` |
+  | 7 | 窄面板顺序截断 | **PASS**：窄面板下前缀保留、来源段被截为 `[mybatis-p…`（顺序截断符合 §六 取舍） | `46-zoom-prefix.png`、`47-zoom.png` |
+  | 8 | 关开关立即还原 | **PASS**：取消勾选 + OK 后条目立即回 `… 同结构 44 条 [SchedulerDemoTask.java:40]`（无前缀） | `82-zoom-off.png`、`93-final-zoom.png` |
+- **观察项（非本次引入）**：设置页搜索框对中文短词「启动类」「模块名」返回 Nothing to show（沿用既有设置搜索分词表现，不影响功能，未改）。
+- **清理**：沙盒正常退出（`runIde` BUILD SUCCESSFUL，1h48m），两个应用 JVM 已终止、8081/8082 端口释放；未改仓库源码，工作树干净。
