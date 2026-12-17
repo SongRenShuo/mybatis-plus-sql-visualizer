@@ -306,7 +306,7 @@ class EmbeddedValueObjectInJarTest : HeavyPlatformTestCase() {
         }
         addSourceRoots(moduleRoot, siblingRoot)
         val anchor = findEntityClass().containingFile.virtualFile
-        val resolution = EmbeddedColumnNamingResolver.resolveDetailed(project, anchor)
+        val resolution = EmbeddedColumnNamingResolver.resolveDetailed(project, anchor, null)
         println("[EmbedJarVO] 模块无resources resolution=${resolution.naming} source=${resolution.source}")
         org.junit.Assert.assertEquals(
             "模块没有 src/main/resources → 回落工程级扫描，兄弟模块的命名配置可见（既有契约）",
@@ -347,7 +347,7 @@ class EmbeddedValueObjectInJarTest : HeavyPlatformTestCase() {
         }
         addSourceRoots(appRoot, siblingRoot)
         val anchor = findEntityClass().containingFile.virtualFile
-        val resolution = EmbeddedColumnNamingResolver.resolveDetailed(project, anchor)
+        val resolution = EmbeddedColumnNamingResolver.resolveDetailed(project, anchor, null)
         println("[EmbedJarVO] 兄弟模块外溢 resolution=${resolution.naming} source=${resolution.source}")
         org.junit.Assert.assertEquals(
             "兄弟模块的 component-path 声明不得外溢到本模块（6919d8ef8 契约）",
@@ -390,7 +390,7 @@ class EmbeddedValueObjectInJarTest : HeavyPlatformTestCase() {
         table.columns.forEach {
             println(
                 "[EmbedJarVO] $label col field=${it.fieldName} column=${it.columnName} " +
-                    "embedded=${it.embedded} parent=${it.embeddedParent} path=${it.embeddedPath}",
+                    "embedded=${it.isEmbedded} parent=${it.embeddedParent} path=${it.embeddedPath}",
             )
         }
     }

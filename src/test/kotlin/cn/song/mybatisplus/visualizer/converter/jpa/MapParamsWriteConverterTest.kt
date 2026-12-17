@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.UpdateStatement
 import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsEntry
 import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsKind
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsOrder
 import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryModel
 import cn.song.mybatisplus.visualizer.psi.jpa.MapSuffixOp
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator
@@ -33,10 +34,10 @@ class MapParamsWriteConverterTest {
 
     /** 手搓实体映射：列名与属性名同形（SET / WHERE 解析的最常见形态）。 */
     private val userTable = TableInfo(
-        entityClassName = "UserEntity",
-        tableName = "user",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "UserEntity",
+        "user",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("name", "name"),
             ColumnInfo("status", "status"),
             ColumnInfo("age", "age"),
@@ -45,10 +46,10 @@ class MapParamsWriteConverterTest {
 
     /** 实体属性名与列名不同形（`userName` → `user_name`），用于验证列解析口径。 */
     private val accountTable = TableInfo(
-        entityClassName = "AccountEntity",
-        tableName = "t_account",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "AccountEntity",
+        "t_account",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("userName", "user_name"),
         ),
     )
@@ -64,12 +65,12 @@ class MapParamsWriteConverterTest {
         valueText: String? = null,
         unsupportedSuffix: String? = null,
     ): MapParamsEntry = MapParamsEntry(
-        rawKey = key,
-        propertyPath = key,
-        op = op,
-        values = values.toList(),
-        valueText = valueText,
-        unsupportedSuffix = unsupportedSuffix,
+        key,
+        key,
+        op,
+        values.toList(),
+        valueText,
+        unsupportedSuffix,
     )
 
     private fun model(
@@ -80,14 +81,17 @@ class MapParamsWriteConverterTest {
         unresolved: Boolean = false,
         unresolvedReason: String? = null,
     ): MapParamsQueryModel = MapParamsQueryModel(
-        methodName = methodName,
-        kind = kind,
-        entityClass = null,
-        entityClassName = "UserEntity",
-        whereEntries = whereEntries,
-        setEntries = setEntries,
-        unresolved = unresolved,
-        unresolvedReason = unresolvedReason,
+        methodName,
+        kind,
+        null,
+        "UserEntity",
+        whereEntries,
+        setEntries,
+        emptyList<MapParamsOrder>(),
+        emptyList<String>(),
+        null,
+        unresolved,
+        unresolvedReason,
     )
 
     private fun literal(text: String) = SqlValue.Literal(text, text)
@@ -200,11 +204,11 @@ class MapParamsWriteConverterTest {
         val update = statement as UpdateStatement
         assertTrue("SET 值应保持占位符", update.sets[0].value?.isPlaceholder == true)
 
-        val sql = SqlGenerator.generate(update, compact = true)
+        val sql = SqlGenerator.generate(update, true)
         assertTrue("SET 占位符应渲染为 ?，实际：$sql", sql.contains("status = ?"))
         assertTrue("WHERE 占位符应渲染为 ?，实际：$sql", sql.contains("id = ?"))
 
-        val generated = SqlGenerator.generateWithParams(update, compact = true)
+        val generated = SqlGenerator.generateWithParams(update, true)
         assertEquals(
             "两个占位符应各登记一条参数来源，实际 ${generated.unresolvedParams}",
             2,
@@ -346,7 +350,7 @@ class MapParamsWriteConverterTest {
             conversion.warnings.none { it.contains("无 WHERE 全表删除") },
         )
 
-        val sql = SqlGenerator.generate(delete, compact = true)
+        val sql = SqlGenerator.generate(delete, true)
         assertTrue("DELETE SQL 应带 WHERE，实际：$sql", sql.contains("WHERE"))
         assertTrue("DELETE 条件应按条目渲染，实际：$sql", sql.contains("id = 1") && sql.contains("status = 0"))
     }
@@ -368,7 +372,7 @@ class MapParamsWriteConverterTest {
             conversion.warnings.any { it.contains("无 WHERE 全表删除") },
         )
 
-        val sql = SqlGenerator.generate(delete, compact = true)
+        val sql = SqlGenerator.generate(delete, true)
         assertTrue("全表删除的 SQL 形态应为单条 DELETE FROM，实际：$sql", !sql.contains("WHERE"))
     }
 
@@ -385,8 +389,8 @@ class MapParamsWriteConverterTest {
                 kind = MapParamsKind.UPDATE,
                 entityClass = null,
                 entityClassName = "UserEntity",
-                whereEntries = emptyList(),
-                setEntries = emptyList(),
+                whereEntries = emptyList<MapParamsEntry>(),
+                setEntries = emptyList<MapParamsEntry>(),
                 unresolved = true,
                 unresolvedReason = "Map 实参由方法调用返回，键值不可静态解析",
             ),

@@ -117,7 +117,7 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
         log(1, table)
 
         // 对照：命名策略推断值是 box_no——与期望值不同，本格才有判别力
-        assertEquals("对照：推断值应为 box_no", "box_no", NamingStrategy.toSnakeCase("boxNo"))
+        assertEquals("对照：推断值应为 box_no", "box_no", NamingStrategy.INSTANCE.toSnakeCase("boxNo"))
         assertEquals("@Column(name) 应作为列名", "BOX_NO", table.columnByField("boxNo")?.columnName)
         assertEquals("列清单只应有两列", listOf("id", "BOX_NO"), table.allColumnNames)
     }
@@ -356,8 +356,8 @@ class EntityResolverJpaMetadataTest : HeavyPlatformTestCase() {
             log(6, mp, "mp-track")
             log(6, jpa, "jpa-track")
 
-            val mpEmbedded = mp.columns.filter { it.embedded }
-            val jpaEmbedded = jpa.columns.filter { it.embedded }
+            val mpEmbedded = mp.columns.filter { it.isEmbedded }
+            val jpaEmbedded = jpa.columns.filter { it.isEmbedded }
             assertTrue("嵌入字段应展平成列（mp=${mpEmbedded.size}）", mpEmbedded.isNotEmpty())
             assertEquals(
                 "展平列（字段名 → 列名）应逐字相同",

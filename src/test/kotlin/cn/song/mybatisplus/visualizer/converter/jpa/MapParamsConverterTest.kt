@@ -173,10 +173,10 @@ class MapParamsConverterTest {
     @Test
     fun testNullOperators() {
         val isNull = buildOne(entry("name_isNull", "name", MapSuffixOp.IS_NULL)).conditions.single()
-        assertEquals(Condition.Unary(ColumnRef(columnName = "name"), "IS NULL"), isNull)
+        assertEquals(Condition.Unary(ColumnRef("name"), "IS NULL", null), isNull)
 
         val isNotNull = buildOne(entry("name_isNotNull", "name", MapSuffixOp.IS_NOT_NULL)).conditions.single()
-        assertEquals(Condition.Unary(ColumnRef(columnName = "name"), "IS NOT NULL"), isNotNull)
+        assertEquals(Condition.Unary(ColumnRef("name"), "IS NOT NULL", null), isNotNull)
     }
 
     @Test
@@ -237,11 +237,12 @@ class MapParamsConverterTest {
     fun testUnknownSuffixWarnsAndSkips() {
         val result = buildOne(
             MapParamsEntry(
-                rawKey = "name_foo",
-                propertyPath = "name",
-                op = null,
-                values = listOf(literal("'x'")),
-                unsupportedSuffix = "foo",
+                "name_foo",
+                "name",
+                null,
+                listOf<SqlValue>(literal("'x'")),
+                null,
+                "foo",
             ),
         )
         assertTrue(result.conditions.isEmpty())
@@ -389,7 +390,7 @@ class MapParamsConverterTest {
     @Test
     fun testPageConversionGeneratesLimits() {
         val conversion = MapParamsConverter.convert(
-            model(kind = MapParamsKind.PAGE, page = MapParamsPage(page = 1, size = 10)),
+            model(kind = MapParamsKind.PAGE, page = MapParamsPage(1, 10)),
             table,
         )
         val statement = conversion.statement as SelectStatement
@@ -404,7 +405,7 @@ class MapParamsConverterTest {
     @Test
     fun testFirstPageOmitsOffset() {
         val conversion = MapParamsConverter.convert(
-            model(kind = MapParamsKind.PAGE, page = MapParamsPage(page = 0, size = 20)),
+            model(kind = MapParamsKind.PAGE, page = MapParamsPage(0, 20)),
             table,
         )
         val limit = (conversion.statement as SelectStatement).limit
@@ -416,7 +417,7 @@ class MapParamsConverterTest {
     @Test
     fun testPageWithoutSizeWarns() {
         val conversion = MapParamsConverter.convert(
-            model(kind = MapParamsKind.PAGE, page = MapParamsPage(page = 0, size = null)),
+            model(kind = MapParamsKind.PAGE, page = MapParamsPage(0, null)),
             table,
         )
         assertNull((conversion.statement as SelectStatement).limit)
@@ -437,7 +438,7 @@ class MapParamsConverterTest {
     @Test
     fun testSortArgumentMergedIntoOrderBy() {
         val conversion = MapParamsConverter.convert(
-            model(orderBy = listOf(MapParamsOrder("create_time", asc = false))),
+            model(orderBy = listOf(MapParamsOrder("create_time", false))),
             table,
         )
         val statement = conversion.statement as SelectStatement

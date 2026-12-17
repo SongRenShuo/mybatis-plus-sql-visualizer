@@ -175,7 +175,7 @@ class EmbeddedColumnNamingHostCascadeTest : BasePlatformTestCase() {
         assertEquals(
             "初始：普通配置 → 无前缀",
             EmbeddedColumnNaming.NONE,
-            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming(),
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity, null).naming(),
         )
         // 代戳精度兜底（Windows 的 lastModified 是毫秒级，同一毫秒内两次落盘可能同戳）
         Thread.sleep(10)
@@ -185,7 +185,7 @@ class EmbeddedColumnNamingHostCascadeTest : BasePlatformTestCase() {
         assertEquals(
             "改配置内容后不清缓存也要立刻改判（内容指纹失效）",
             EmbeddedColumnNaming.COMPONENT_PATH,
-            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming(),
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity, null).naming(),
         )
     }
 
@@ -207,7 +207,7 @@ class EmbeddedColumnNamingHostCascadeTest : BasePlatformTestCase() {
         assertEquals(
             "初始：没有命名配置 → 无前缀",
             EmbeddedColumnNaming.NONE,
-            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming(),
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity, null).naming(),
         )
         Thread.sleep(10)
         File(base, "mod/src/main/resources/bootstrap.yml").writeText(
@@ -219,7 +219,7 @@ class EmbeddedColumnNamingHostCascadeTest : BasePlatformTestCase() {
         assertEquals(
             "新增 bootstrap.yml 后不清缓存也要立刻改判（指纹按目录全部文件取）",
             EmbeddedColumnNaming.COMPONENT_PATH,
-            EmbeddedColumnNamingResolver.resolveDetailed(project, entity).naming(),
+            EmbeddedColumnNamingResolver.resolveDetailed(project, entity, null).naming(),
         )
     }
 
