@@ -363,7 +363,7 @@ public class XmlSqlCompletionContextResolverTest extends BasePlatformTestCase {
                         .sqlCompletions(text, text.length(), ctx);
         assertTrue(
                 "语句正文应出列名候选 name，实际=" + completions.stream().map(c -> c.getLookupString()).toList(),
-                completions.stream().anyMatch(c -> "name".equals(c.getLookupString())),
+                completions.stream().anyMatch(c -> "name".equals(c.getLookupString()))
         );
     }
 
@@ -532,7 +532,7 @@ public class XmlSqlCompletionContextResolverTest extends BasePlatformTestCase {
         assertEquals(
                 "跨文件 ns.id 应解析到目标文件 <resultMap type> 的实体",
                 "t_user",
-                ctx.getMain().tableName,
+                ctx.getMain().tableName
         );
         assertTrue("列名候选不得为空：" + ctx.getMain().columns, ctx.getMain().columns.contains("name"));
     }
@@ -624,7 +624,7 @@ public class XmlSqlCompletionContextResolverTest extends BasePlatformTestCase {
         // 别名命中但 JDK 类在本沙盒解析不到 ⇒ 类为 null 而非抛异常（降级契约照旧）
         assertNull(
                 "本沙盒无 SDK，java.lang.String 解析不到（预期），关键是没抛异常",
-                XmlSqlCompletionContextResolver.resultMapEntityClassForTest(statementTag),
+                XmlSqlCompletionContextResolver.resultMapEntityClassForTest(statementTag)
         );
     }
 
@@ -681,7 +681,7 @@ public class XmlSqlCompletionContextResolverTest extends BasePlatformTestCase {
         assertEquals(
                 "<typeAlias alias=userAlias> 应展开为 com.example.User 并解析出主表",
                 "t_user",
-                ctx.getMain().tableName,
+                ctx.getMain().tableName
         );
         assertTrue("列名候选不得为空：" + ctx.getMain().columns, ctx.getMain().columns.contains("name"));
     }

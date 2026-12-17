@@ -425,7 +425,7 @@ public class ConditionNullSemanticsTest {
                 eqCall("id", "9"),
                 new WrapperCall("func", List.of(
                         new WrapperArg.ValueArg(new SqlValue.Placeholder("condVar")),
-                        nested(new WrapperCall("eq", List.of(opaque("colVar"), lit("1"))))));
+                        nested(new WrapperCall("eq", List.of(opaque("colVar"), lit("1")))))));
         assertTrue("func 布尔重载体内全失败必须留痕（D299：标签形如 `func(…)`；实际=" + statement.getUnknownMethods() + "）",
                 statement.getUnknownMethods().stream().anyMatch(it -> it.startsWith("func(")));
     }

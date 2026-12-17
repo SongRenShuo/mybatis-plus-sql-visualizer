@@ -71,7 +71,7 @@ public class EmitLossInteractionProbeTest {
                                 // D290：union 首参不是实体引用 → 整段 UNION 消失 → 留痕
                                 call("union", lit("not-a-class")),
                                 // D292：eq 列不可还原（AliasArg）→ 条件消失 → 留痕
-                                call("eq", new WrapperArg.AliasArg("not-a-column"), lit("1")),
+                                call("eq", new WrapperArg.AliasArg("not-a-column"), lit("1"))
                         )),
                 table, null);
 
@@ -100,7 +100,7 @@ public class EmitLossInteractionProbeTest {
                         WrapperType.MPJ_LAMBDA_QUERY, "OrderEntity",
                         List.of(
                                 call("selectAll", new WrapperArg.EntityRefArg(address), lit("a")),
-                                call("like", new WrapperArg.AliasArg("not-a-column"), lit("x")),
+                                call("like", new WrapperArg.AliasArg("not-a-column"), lit("x"))
                         )),
                 table, null);
 
@@ -127,7 +127,7 @@ public class EmitLossInteractionProbeTest {
                                 // D293：first 实参是纯运行期片段（Placeholder 无 fragment）→ 整条丢 → 留痕
                                 call("first", new WrapperArg.ValueArg(new SqlValue.Placeholder("sqlVar", null))),
                                 // D290：fill 参数不足（只有 1 参）→ 解析失败 → 留痕
-                                call("fill", col("station_id")),
+                                call("fill", col("station_id"))
                         )),
                 table, null);
 
