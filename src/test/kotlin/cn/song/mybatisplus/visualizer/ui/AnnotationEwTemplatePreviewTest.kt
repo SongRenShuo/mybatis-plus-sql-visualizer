@@ -123,10 +123,10 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
     private fun previewAtMapperAnnotation(methodName: String = "query"): cn.song.mybatisplus.visualizer.model.PreviewResult {
         val annotation = annotationOf(methodName)
         // 与 gutter 点击处理逐行同构：先取源码上下文，再 preview
-        return AnnotationSqlPreviewService.preview(
+        return AnnotationSqlPreviewService.INSTANCE.preview(
             annotation,
             project,
-            AnnotationSqlPreviewService.resolveSourceContext(annotation, project),
+            AnnotationSqlPreviewService.INSTANCE.resolveSourceContext(annotation, project),
         )
     }
 
@@ -136,7 +136,7 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
         PsiTreeUtil.findChildrenOfType(mapperFile ?: myFixture.file, PsiAnnotation::class.java)
             .first {
                 PsiTreeUtil.getParentOfType(it, PsiMethod::class.java)?.name == methodName &&
-                    AnnotationSqlPreviewService.isSqlAnnotation(it)
+                    AnnotationSqlPreviewService.INSTANCE.isSqlAnnotation(it)
             }
 
     private fun compact(text: String): String = text.replace(Regex("\\s+"), " ").trim()
@@ -192,7 +192,7 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
 
         val panel = SqlPreviewPanel(project)
         try {
-            panel.showResult(result)
+            SqlPreviewPanelResultViewKt.showResult(panel, result)
             com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents()
             val visible = panel.metaLabelForTest()
             println("DEBUG-E1B-META: $visible")
@@ -204,7 +204,7 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
                 ),
             )
         } finally {
-            panel.clear()
+            SqlPreviewPanelSqlViewKt.clear(panel)
         }
     }
 
@@ -377,7 +377,7 @@ class AnnotationEwTemplatePreviewTest : BasePlatformTestCase() {
             }
             """.trimIndent(),
         )
-        val result = AnnotationSqlPreviewService.preview(annotationOf("ping"), project)
+        val result = AnnotationSqlPreviewService.INSTANCE.preview(annotationOf("ping"), project)
         assertNotNull(result)
         println("DEBUG-E6-SQL: ${result!!.sql}")
         println("DEBUG-E6-WARNING: ${result.warning}")

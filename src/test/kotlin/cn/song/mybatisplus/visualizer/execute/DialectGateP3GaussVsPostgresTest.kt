@@ -87,7 +87,7 @@ class DialectGateP3GaussVsPostgresTest {
         intent: ExecutionDialectGate.Intent = ExecutionDialectGate.Intent.QUERY,
         rerender: Boolean = false,
         untouched: Boolean = false,
-    ) = ExecutionDialectGate.Request(mode, dialect, intent, rerender, untouched)
+    ) = ExecutionDialectGate.Request(mode, dialect, intent, rerender, untouched, null)
 
     // ---------- ⓪ 身份守卫：两条真机版本串确实是两个不同引擎 ----------
 

@@ -27,6 +27,7 @@ class SampleSelectedTableActionLimitTest : BasePlatformTestCase() {
             selected,
             MySqlDialect.INSTANCE,
             PluginSettings.getInstance().state.sampleLimit,
+            project,
         )!!
 
     private fun withLimit(limit: Int, block: () -> Unit) {
@@ -61,7 +62,7 @@ class SampleSelectedTableActionLimitTest : BasePlatformTestCase() {
         )
         for ((kind, sql) in expected) {
             val actual = SelectedTableSqlTemplateAction.renderSelectedTableTemplate(
-                kind, "user", MySqlDialect.INSTANCE, 10)
+                kind, "user", MySqlDialect.INSTANCE, 10, project)
             assertEquals(sql, actual)
             org.junit.Assert.assertTrue("模板必须保持只读：$kind",
                 cn.song.mybatisplus.visualizer.execute.SqlTypeClassifier.isQuery(actual!!))
@@ -72,12 +73,12 @@ class SampleSelectedTableActionLimitTest : BasePlatformTestCase() {
         assertEquals(
             "SELECT * FROM t FETCH FIRST 25 ROWS ONLY",
             SelectedTableSqlTemplateAction.renderSelectedTableTemplate(
-                SelectedTableTemplateKind.SAMPLE, "t", OracleDialect.INSTANCE, 25),
+                SelectedTableTemplateKind.SAMPLE, "t", OracleDialect.INSTANCE, 25, project),
         )
         assertEquals(
             MySqlDialect.INSTANCE.renderExplainStatement("SELECT * FROM t"),
             SelectedTableSqlTemplateAction.renderSelectedTableTemplate(
-                SelectedTableTemplateKind.EXPLAIN, "t", MySqlDialect.INSTANCE, 10),
+                SelectedTableTemplateKind.EXPLAIN, "t", MySqlDialect.INSTANCE, 10, project),
         )
     }
 }

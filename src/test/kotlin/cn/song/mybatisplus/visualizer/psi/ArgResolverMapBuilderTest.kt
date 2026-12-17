@@ -276,7 +276,7 @@ class ArgResolverMapBuilderTest : BasePlatformTestCase() {
             """.trimIndent(),
         )
         // M14.6「替换 ? 占位符」关闭：不追变量初始化，直接不认领
-        assertNull(ArgResolver.resolveMapLiteral(anchorArgument(), resolveVariables = false))
+        assertNull(ArgResolver.resolveMapLiteral(anchorArgument(), false))
     }
 
     // ------------------------------------------------------------------
