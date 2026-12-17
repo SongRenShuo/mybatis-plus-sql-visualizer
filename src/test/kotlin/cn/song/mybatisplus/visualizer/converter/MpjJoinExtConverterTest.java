@@ -261,7 +261,7 @@ public class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT occupyRecordEntity.id, occupyRecordEntity.device_id FROM occupy_record occupyRecordEntity WHERE occupyRecordEntity.device_id >= 1) occupyRecordEntity ON occupyRecordEntity.device_id = t.id
+            LEFT JOIN (SELECT t.id, t.device_id FROM occupy_record t WHERE t.device_id >= 1) t1 ON t1.device_id = t.id
             """.stripTrailing(),
             noAliasSql
         );
@@ -698,7 +698,7 @@ public class MpjJoinExtConverterTest {
         String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
         assertTrue("第一张联表应为 t1：" + sql, sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"));
         assertTrue("第二张联表应为 t2：" + sql, sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"));
-        assertFalse("不得再出现类名首字母小写别名：" + sql, sql.contains("addressDO") || sql.contains("t1"));
+        assertFalse("不得再出现类名首字母小写别名：" + sql, sql.contains("addressDO") || sql.contains("stationInfoEntity"));
     }
 
     @Test

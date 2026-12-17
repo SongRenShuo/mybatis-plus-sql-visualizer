@@ -554,10 +554,8 @@ public final class SqlPreviewServiceEnhancementsKt {
                 null,
                 // threadName（T-StackBizFrame S3）无值传 null——39 参规范构造器的位置实参槽位
                 null,
-                // T-OracleLimitShape：本条提示是**信息级说明**（渲染完整、SQL 可执行），不是「预览未完整还原」
-                // ——仅在没有任何真降级警示（BlockAttack / 实体解析降级 / 属性映射降级）时才升为信息级横幅（ℹ）。
-                limitShapeWarning != null && (baseWarning == null || baseWarning.isBlank())
-                        && panelDegradations.isEmpty(),
+                // hasDollarRawSegments：JPA 链无裸 $ 段
+                false,
                 null,
                 null,
                 usableNamedSources,
@@ -575,7 +573,16 @@ public final class SqlPreviewServiceEnhancementsKt {
                 null,
                 // T-EntityInheritanceMatrix E5：实体解析降级并入惰性清单（面板侧已并入 warning）
                 java.util.stream.Stream.concat(degradations.stream(), tableDegradations.stream()).toList(),
-                List.of());
+                List.of(),
+                // 全参构造器：retryWhenIndexReady / m2AwaitKey / informationalWarning
+                null, null,
+                // T-OracleLimitShape：仅当没有真降级警示时，版本边界说明才升为信息级横幅（ℹ）
+                limitShapeWarning != null && (baseWarning == null || baseWarning.isBlank())
+                        && panelDegradations.isEmpty(),
+                // ibatisParamModel / rerender / decidingConsumption / otherConsumptions /
+                // statementTypeOptions / statementTypeSwitch / dollarRawCount / missingFragmentIds /
+                // paginationLimitClause / ewFragmentSource / entityOrigin
+                null, null, null, null, null, null, 0, null, null, null, null);
         // T-PresetMethodScope：HQL/JPA 链路不落历史条目（recordHistory 未调用），作用域必须在此写入，
         // 否则同一段 HQL 写在两个方法里仍共用「表名 + SQL 指纹」键。
         result.setOriginScopeKey(
