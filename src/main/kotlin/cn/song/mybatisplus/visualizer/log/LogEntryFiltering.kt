@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings.Companion.LOG_TIMEST
 import cn.song.mybatisplus.visualizer.config.SqlLogConfigurable
 import cn.song.mybatisplus.visualizer.config.SettingsChangeListener
 import cn.song.mybatisplus.visualizer.log.agent.AgentManager
+import cn.song.mybatisplus.visualizer.log.agent.launchMainClassSimpleName
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 // T-UiCoord F2：下拉按钮文本截尾省略复用 meta 行的同款纯函数（避免第二份省略实现）
@@ -285,6 +286,79 @@ internal fun filterBySlowOnly(
 ): List<LogSqlEntry> {
     if (!enabled) return entries
     return entries.filter { (durationOf(it) ?: Long.MIN_VALUE) >= thresholdMs }
+}
+
+/**
+ * 按启动类过滤（T-LogLaunchIdentity，纯逻辑可独立单测）：[active] 是「启动类 FQN」集合
+ * （元素恒为 [LogSqlEntry.launchMainClass] 的全限定名，不是显示用简单名——同名不同包的类要分得开）。
+ *
+ * 口径：
+ *  - `active.isEmpty()` → 原样透传（= 不过滤；默认态零成本，也不碰无身份条目）；
+ *  - 否则只保留 `launchMainClass in active` 的条目；**无启动类名的条目不算命中、直接滤掉**
+ *    （控制台桥 / 旧 agent / 旧历史读回的条目没有身份，无从判定归属），与 [filterBySlowOnly]
+ *    对未知耗时同口径。
+ *
+ * 性能：一次 O(n) 集合匹配，位于刷新管线（非渲染热路径），与 [filterByType] 同形、零模型查找。
+ */
+internal fun filterByLaunchClass(entries: List<LogSqlEntry>, active: Set<String>): List<LogSqlEntry> {
+    if (active.isEmpty()) return entries
+    return entries.filter { it.launchMainClass != null && it.launchMainClass in active }
+}
+
+/**
+ * T-LogLaunchIdentity：按启动类筛选弹窗的选项（纯逻辑可独立单测）——返回 `(FQN, 显示标签)` 列表。
+ *
+ * 选项来源 = 当前缓冲快照里出现的 distinct 非空 [LogSqlEntry.launchMainClass] **∪** 当前已选集合
+ * [active]：已选值即使此刻快照里没有条目（缓冲淘汰/应用已停）也保留显示，用户才能取消勾选
+ * （否则一旦条目消失，筛选就永久锁死成「什么都不显示」）。
+ *
+ * 标签见 [launchClassFilterLabels]；按标签排序（标签相同再按 FQN 定序，保证确定性）。
+ * [active] 里的空白串不算选项（与「distinct 非空」同口径）。
+ */
+internal fun launchClassFilterOptions(
+    entries: List<LogSqlEntry>,
+    active: Set<String>,
+): List<Pair<String, String>> {
+    val fqns = LinkedHashSet<String>()
+    val moduleOf = HashMap<String, String>()
+    for (entry in entries) {
+        val fqn = entry.launchMainClass?.takeIf { it.isNotBlank() } ?: continue
+        fqns += fqn
+        val module = entry.launchModuleName?.trim()
+        if (!module.isNullOrEmpty() && fqn !in moduleOf) moduleOf[fqn] = module
+    }
+    active.filterTo(fqns) { it.isNotBlank() }
+    val labels = launchClassFilterLabels(fqns, moduleOf)
+    return fqns
+        .map { it to (labels[it] ?: it) }
+        .sortedWith(compareBy({ it.second.lowercase() }, { it.first }))
+}
+
+/**
+ * T-LogLaunchIdentity：启动类筛选选项的显示标签（纯函数）。
+ *
+ * 默认取简单类名（[launchMainClassSimpleName]，与日志列表 `类名#方法名` 同口径）；
+ * **两个不同 FQN 的简单名碰撞**时退化为 `模块名#简单类名`（[moduleOf] 为 FQN→模块名，缺失则无前缀）；
+ * 若退化后仍碰撞（同模块两个同名类，或模块名缺失无法区分）则用 FQN——宁可不漂亮，
+ * 也不把两个不同的类合并成一个选项（勾一个连带另一个）。
+ */
+internal fun launchClassFilterLabels(fqns: Collection<String>, moduleOf: Map<String, String>): Map<String, String> {
+    val simpleOf = fqns.associateWith { launchMainClassSimpleName(it) ?: it }
+    val groups = simpleOf.entries.groupBy({ it.value }, { it.key })
+    val labels = HashMap<String, String>(fqns.size)
+    for ((simple, group) in groups) {
+        if (group.size == 1) {
+            labels[group[0]] = simple
+            continue
+        }
+        val candidates = group.associateWith { fqn -> moduleOf[fqn]?.let { "$it#$simple" } ?: simple }
+        if (candidates.values.toSet().size == group.size) {
+            labels.putAll(candidates)
+        } else {
+            group.forEach { labels[it] = it }
+        }
+    }
+    return labels
 }
 
 /**
