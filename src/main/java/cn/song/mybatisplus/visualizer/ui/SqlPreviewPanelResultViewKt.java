@@ -757,6 +757,11 @@ public final class SqlPreviewPanelResultViewKt {
         if (result.getSourceLanguage() != cn.song.mybatisplus.visualizer.model.SourceLanguage.SQL) {
             metaParts.add(MpSqlVisualizerBundle.message("panel.meta.sourceLanguage", result.getSourceLanguage().name()));
         }
+        // D328 D3（master 同段）：注解链的 MP 占位片段来源。`XML select: annotation` 两路逐字相同，
+        // 排障看不出片段有没有进来；失败原因仍走横幅，本行只说「有没有注入」。
+        if (result.getEwFragmentSource() != null) {
+            metaParts.add(result.getEwFragmentSource());
+        }
         // T-M24-04：XML 语句元信息（类型 + parameterType）
         if (result.getXmlModel() != null) {
             cn.song.mybatisplus.visualizer.xml.XmlPreviewModel xml = result.getXmlModel();

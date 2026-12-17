@@ -472,11 +472,14 @@ public final class EasyQueryConverter {
             return new EqPreview(preview.getMethodName(), statement, "",
                     List.of(), List.of(), preview.getTableName(), preview.getColumns(),
                     UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
-                            UnknownMethodsWarning.unknownMethodsOf(statement)));
+                            UnknownMethodsWarning.unknownMethodsOf(statement)),
+                    preview.getBatchModel());
         }
+        // master 用 data class copy() 只改 warning —— 其余字段（尤其 insertable 的 batchModel）必须全量保留。
         return new EqPreview(preview.getMethodName(), statement, preview.getSql(),
                 preview.getParamSources(), preview.getParamHints(), preview.getTableName(),
-                preview.getColumns(), UnknownMethodsWarning.mergedChainWarning(statement, preview.getWarning()));
+                preview.getColumns(), UnknownMethodsWarning.mergedChainWarning(statement, preview.getWarning()),
+                preview.getBatchModel());
     }
 
     // ------------------------------------------------------------------
