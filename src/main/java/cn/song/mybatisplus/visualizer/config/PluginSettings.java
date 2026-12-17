@@ -1086,6 +1086,10 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
             c.consolePrepMode = consolePrepMode;
             c.xmlInlineSqlEnabled = xmlInlineSqlEnabled;
             c.ibatisXmlEnabled = ibatisXmlEnabled;
+            // master data class copy() 含这两个字段：漏抄会让 apply() 的 loadState(s.copy())
+            // 把刚写回的开关恢复默认（勾选后 state 仍是 false/true 的静默回潮）。
+            c.callSiteSqlPreviewEnabled = callSiteSqlPreviewEnabled;
+            c.mapperNavYieldToCodeHelper = mapperNavYieldToCodeHelper;
             c.pagesXmlSourceMode = pagesXmlSourceMode;
             c.sampleLimit = sampleLimit;
             c.xmlSynHiEnabled = xmlSynHiEnabled;

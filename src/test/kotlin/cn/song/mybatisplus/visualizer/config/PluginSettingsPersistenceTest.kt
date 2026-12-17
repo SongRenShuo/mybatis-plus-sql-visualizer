@@ -270,7 +270,9 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             // T-SyncK2JMaster177（178 轮实测）：A3 波次随生产面带入「日志列表显示方法名」开关
             // （logShowMethodCheck，settings.log.showMethod）+1 → 48。
             // T-AutoShowYield：自动展开让位子开关（logAutoOpenYieldCheck，SQL 日志节）+1 后为 49。
-            assertEquals("复选框总数应为 49", 49, texts.size)
+            // T-CallSitePreview：调用处上一层预览开关（callSiteSqlPreviewCheck，界面节）+1 → k2j 实测 50。
+            // master 侧后续又落 3 项专属开关（基线 53），本分支未同步那三项，故按本树实测重登。
+            assertEquals("复选框总数应为 50", 50, texts.size)
         } finally {
             settings.state.language = old
         }
