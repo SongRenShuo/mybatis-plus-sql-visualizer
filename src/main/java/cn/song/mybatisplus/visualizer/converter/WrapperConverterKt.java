@@ -269,7 +269,7 @@ public final class WrapperConverterKt {
      * D297：非 limit 尾缀片段（{@code last("AND version = 1")}）——原样追加到语句尾部的透传通道。
      * limit 形态返回 null（由各语句模型的 {@code limit} 槽承载）。
      */
-    static SqlFragment rawTailFragment(WrapperChain chain) {
+    public static SqlFragment rawTailFragment(WrapperChain chain) {
         WrapperCall lastCall = null;
         for (WrapperCall c : chain.getCalls()) {
             if (RAW_TAIL_METHOD.equals(c.getMethodName())) lastCall = c;
@@ -282,7 +282,7 @@ public final class WrapperConverterKt {
     }
 
     /** D299 粒度升级后标签形如 {@code last(AND flag = 1)}——判据统一走本函数。 */
-    static boolean isRawTailLabel(String label) {
+    public static boolean isRawTailLabel(String label) {
         return RAW_TAIL_METHOD.equals(label) || label.startsWith(RAW_TAIL_METHOD + "(");
     }
 

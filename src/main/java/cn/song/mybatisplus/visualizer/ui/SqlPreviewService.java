@@ -611,8 +611,19 @@ public final class SqlPreviewService {
                 SelectStatement parsed = new QueryWrapperParser(table).parse(chain);
                 // O-8（缺陷 C）：`last("LIMIT n")` 尾段透传 DELETE 渲染（此前落在 SelectStatement
                 // 独有字段被静默丢弃；跨方言渲染与否由 SqlGenerator 按 Dialect.supportsDeleteLimit 决定）
-                statement = new DeleteStatement(
-                        table, parsed.getConditions(), List.of(), null, List.of(), parsed.getLimit());
+                // master D278 缺口 C：本分支重建语句，unknownMethods / rawTail 必须随 parsed 带出，
+                // 否则自研链方法被静默吞掉（DELETE 少条件可能删掉不该删的行）。
+                cn.song.mybatisplus.visualizer.model.SqlFragment tail =
+                        cn.song.mybatisplus.visualizer.converter.WrapperConverterKt.rawTailFragment(chain);
+                List<String> deleteUnknownMethods = new ArrayList<>();
+                for (String name : parsed.getUnknownMethods()) {
+                    if (tail == null || !cn.song.mybatisplus.visualizer.converter.WrapperConverterKt.isRawTailLabel(name)) {
+                        deleteUnknownMethods.add(name);
+                    }
+                }
+                statement = new DeleteStatement(table, parsed.getConditions(), List.of(), null, List.of(),
+                        parsed.getLimit(), tail != null ? tail.getText() : null,
+                        tail != null ? tail.getParams() : List.of(), deleteUnknownMethods);
             } else {
                 // T-FS-04：显式传本服务绑定的 project——converter 内「关联/collection 子表实体类 PSI
                 // 不可解析」的类名兜底推断据此读项目级表配置（不再受「首个打开项目」影响）
