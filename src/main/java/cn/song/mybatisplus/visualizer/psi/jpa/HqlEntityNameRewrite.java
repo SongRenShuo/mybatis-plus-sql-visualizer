@@ -19,6 +19,9 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry;
+import org.jetbrains.kotlin.psi.KtNamedFunction;
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression;
 
 /**
  * T-EntityNameAmbiguityQuickFix P2：<b>歧义通知的「改用完整类名」改写器</b>。
@@ -168,25 +171,32 @@ public final class HqlEntityNameRewrite {
     private static @Nullable PsiElement enclosingScope(PsiElement context) {
         PsiElement element = context;
         while (element != null) {
-            if (element instanceof PsiMethod || element instanceof PsiFile) return element;
+            if (element instanceof PsiMethod || element instanceof KtNamedFunction || element instanceof PsiFile) return element;
             element = element.getParent();
         }
         return context.getContainingFile();
     }
 
     /**
-     * 静态可求值的字符串字面量：Java/Kotlin 双载体。
+     * 静态可求值的字符串字面量：Java/Kotlin 双载体（align master）。
      *
-     * <p>Kotlin 侧要求<b>每个条目都是字面量条目</b>（与 {@code CustomDaoHqlKotlinLocator} 的 {@code literalText} 同口径）：
-     * 含插值（{@code "FROM $t w"}）的模板运行期取值不可知；含转义（{@code \"}）时源码文本与运行值不等价。两种情形
-     * 都放弃——按源码文本改写会改到错的位置，宁可不给按钮。</p>
-     *
-     * <p>k2j 树不引 Kotlin PSI 依赖：Kotlin 载体判定由 kotlin-optional 注册的 Kotlin 侧实现承担，
-     * 这里只认 Java 字面量（{@code instanceof} 判定同口径）。</p>
+     * <p>Kotlin 侧要求<b>每个条目都是字面量条目</b>：含插值（{@code "FROM $t w"}）的模板运行期取值不可知；
+     * 按源码文本改写会改到错的位置，宁可不给按钮。</p>
      */
     private static boolean isStaticStringLiteral(PsiElement element) {
-        return element instanceof PsiLiteralExpression
-                && ((PsiLiteralExpression) element).getValue() instanceof String;
+        if (element instanceof PsiLiteralExpression) {
+            return ((PsiLiteralExpression) element).getValue() instanceof String;
+        }
+        if (element instanceof KtStringTemplateExpression) {
+            org.jetbrains.kotlin.psi.KtStringTemplateExpression template =
+                    (KtStringTemplateExpression) element;
+            if (template.getEntries().length == 0) return false;
+            for (org.jetbrains.kotlin.psi.KtStringTemplateEntry entry : template.getEntries()) {
+                if (!(entry instanceof KtLiteralStringTemplateEntry)) return false;
+            }
+            return true;
+        }
+        return false;
     }
 
     /** 字面量 → 内容区目标；引号宽度不可判定（非常量字符串字面量）时返回 null。 */

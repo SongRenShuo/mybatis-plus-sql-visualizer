@@ -157,13 +157,53 @@ public final class EntityClassResolver {
                 wideCandidates.add(clazz);
             }
         }
-        if (wideCandidates.size() == 1) {
-            return new Resolution(wideCandidates.get(0), wideCandidates);
+        // T-EntityNameAmbiguityQuickFix P3（master 同段）：拓宽准入＝与宿主模块有依赖关系。
+        // allScope 会把毫无依赖关系的陌生模块同名实体也端上来，不能算歧义；qualified 名不过准入。
+        Map<Module, Set<Module>> wideDepsCache = new HashMap<>();
+        List<PsiClass> keptCandidates = wideCandidates;
+        if (!qualified) {
+            List<PsiClass> kept = new ArrayList<>();
+            for (PsiClass clazz : wideCandidates) {
+                if (isDependencyRelated(project, module, clazz, wideDepsCache)) kept.add(clazz);
+            }
+            keptCandidates = kept;
+        }
+        if (keptCandidates.size() != wideCandidates.size()) {
+            LOG.info("entity-name-widening: host=" + (module == null ? null : module.getName())
+                    + " entity=" + entityName + " wide=" + wideCandidates.size()
+                    + " related=" + keptCandidates.size());
+            // 判死不等于静默：全部被丢弃时仍按原 matched 清单通知（保留 FQN 一键修入口）。
+            if (keptCandidates.isEmpty()) {
+                notifyAmbiguityOnce(project, entityName, module, wideCandidates, context);
+            }
+        }
+        if (keptCandidates.size() == 1) {
+            return new Resolution(keptCandidates.get(0), keptCandidates);
         }
         // 零个或多个宽候选：多命中属**全项目真歧义**——按既有纪律走「歧义终态」（不挑一个 +
         // 提示一次，LRU 去重），让用户看到候选清单而不是无声降级。
-        if (wideCandidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, wideCandidates, context);
-        return new Resolution(null, wideCandidates);
+        if (keptCandidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, keptCandidates, context);
+        return new Resolution(null, keptCandidates);
+    }
+
+    /** 拓宽准入：候选类所在模块与宿主模块必须存在任一向（含传递）依赖关系。 */
+    private static boolean isDependencyRelated(@NotNull Project project, @Nullable Module hostModule,
+            @NotNull PsiClass clazz, @NotNull Map<Module, Set<Module>> cache) {
+        if (hostModule == null) return true;
+        VirtualFile vf = clazz.getContainingFile() == null ? null : clazz.getContainingFile().getVirtualFile();
+        Module candidateModule = vf == null ? null : ProjectFileIndex.getInstance(project).getModuleForFile(vf);
+        if (candidateModule == null) return false;
+        if (candidateModule.equals(hostModule)) return true;
+        return dependenciesOf(cache, hostModule).contains(candidateModule)
+                || dependenciesOf(cache, candidateModule).contains(hostModule);
+    }
+
+    private static Set<Module> dependenciesOf(@NotNull Map<Module, Set<Module>> cache, @NotNull Module module) {
+        return cache.computeIfAbsent(module, key -> {
+            Set<Module> result = new HashSet<>();
+            ModuleUtilCore.getDependencies(key, result);
+            return result;
+        });
     }
 
     /**
@@ -412,7 +452,7 @@ public final class EntityClassResolver {
                 });
         for (EntityNameFqnAction action : fixActions) {
             notification.addAction(com.intellij.notification.NotificationAction.createSimpleExpiring(
-                    MpSqlVisualizerBundle.message(action.titleKey(), action.fqn()), action.run()));
+                    MpSqlVisualizerBundle.message(action.titleKey(), action.fqn()), action.runnable()));
         }
         notification.notify(project);
     }
@@ -441,7 +481,11 @@ public final class EntityClassResolver {
      * 与本仓既有做法（{@code SqlTemplateErrorAction}）同源：让「挂了哪些动作、点了做什么」成为
      * 不依赖真机即可断言的纯逻辑（NotificationAction 的点击回调只能由平台事件驱动）。</p>
      */
-    public record EntityNameFqnAction(String fqn, String titleKey, Runnable run) {
+    public record EntityNameFqnAction(String fqn, String titleKey, Runnable runnable) {
+        /** master 侧 {@code val run: () -> Unit} 的可调用语义：测试方法直接 {@code action.run()} 期望真的执行。 */
+        public void run() {
+            runnable.run();
+        }
     }
 
     /**
