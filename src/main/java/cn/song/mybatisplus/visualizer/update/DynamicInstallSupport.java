@@ -887,8 +887,8 @@ public final class DynamicInstallSupport {
 
     /** 预检结论：reason 是平台原话，仅 Validate 族有（其余族平台只给布尔）。 */
     static final class GateDecision {
-        private final boolean allowed;
-        private final String reason;
+        public final boolean allowed;
+        public final String reason;
 
         GateDecision(boolean allowed, String reason) {
             this.allowed = allowed;
@@ -911,8 +911,8 @@ public final class DynamicInstallSupport {
 
     /** 卸载预检入口：族 + 已解析方法；evaluate 把三族语义收敛成同一个结论。 */
     static final class UnloadGate {
-        private final UnloadGateFamily family;
-        private final Method method;
+        public final UnloadGateFamily family;
+        public final Method method;
 
         UnloadGate(UnloadGateFamily family, Method method) {
             this.family = family;
