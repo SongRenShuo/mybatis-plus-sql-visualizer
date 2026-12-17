@@ -1100,7 +1100,7 @@ public final class SqlPreviewService {
             if (table != null) tableName = table.getTableName();
             else if (info.getEntityClass() != null) tableName = JpaEntityResolver.inferDecoratedTableName(info.getEntityClass().getName(), project);
             else tableName = "";
-            return new PreviewResult(
+            PreviewResult nativeResult = new PreviewResult(
                     enhancedSql,
                     // 无增强时保持旧字节级行为（convertedSql 原样），有增强时压缩多行空白
                     enhancedSql.equals(convertedSql) ? convertedSql
@@ -1115,6 +1115,11 @@ public final class SqlPreviewService {
                     Map.of(), null, false, null, null,
                     List.of(), java.util.Set.of(), null, null,
                     null, dialect, decision, null, null);
+            // T-EntityInheritanceMatrix E5：原生预览同样要把实体解析降级带进 warning/degradations。
+            List<String> nativeDegradations = table != null ? table.getDegradations() : List.of();
+            return nativeResult
+                    .withWarning(SqlPreviewServiceEnhancementsKt.mergeWarning(null, nativeDegradations), false)
+                    .withDegradations(nativeDegradations);
         }
         // Wave1 第三参 project：激活 PSI 级 JOIN ON（@JoinColumn 真实化）与子查询实体映射
         JpqlConverter.Result result = JpqlConverter.convert(jpql, table, project, method);

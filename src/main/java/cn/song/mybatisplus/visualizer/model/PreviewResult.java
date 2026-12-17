@@ -1051,6 +1051,20 @@ public final class PreviewResult {
     /**
      * UI-001：替换告警行并显式指定信息级档位的派生（T-IbatisFix2 修复三的失败档产物）。
      */
+    /** E5：实体解析降级清单随结果透传（其余字段全量保留）。 */
+    public PreviewResult withDegradations(java.util.List<String> newDegradations) {
+        return new PreviewResult(sql, compactSql, unresolvedParams, paramTable, wrapperType, tableName, warning,
+                columns, columnComments, tableComment, previewModel, paramHints, candidateTables, batchModel,
+                xmlModel, initialParamValues, perfWarnings, fillClauses, previousSql, pagesColumns,
+                namedParamHints, stackDigest, threadName, hasDollarRawSegments, countSql, paginationLimitLine,
+                placeholderParamNames, duplicateParamNames, diagramStatement, historyFingerprintSeed,
+                paginationParamSources, renderedDialect, dialectDecision, historyEntryId, actualSql,
+                sourceLanguage, originalSql, newDegradations, runtimeSlots,
+                retryWhenIndexReady, m2AwaitKey, informationalWarning,
+                ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
+    }
+
     public PreviewResult withWarning(String newWarning, boolean newInformational) {
         return new PreviewResult(sql, compactSql, unresolvedParams, paramTable, wrapperType, tableName, newWarning,
                 columns, columnComments, tableComment, previewModel, paramHints, candidateTables, batchModel,
