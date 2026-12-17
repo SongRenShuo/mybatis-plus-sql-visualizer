@@ -45,33 +45,33 @@ class FrameJumpAnchorTest {
         val anchor = FrameJumpAnchor.decideFrameAnchor(
             false, 0, 0, null, FrameJumpAnchor.CLASS_LINE_UNRESOLVED,
         )
-        assertEquals(FrameJumpAnchor.FrameAnchor.Unresolved(FrameJumpAnchor.JumpReason.UNRESOLVED), anchor)
+        assertEquals(FrameJumpAnchor.Unresolved(FrameJumpAnchor.JumpReason.UNRESOLVED), anchor)
     }
 
     @Test
     fun test判据2_源码且行号落在方法区间内_精确落行() {
         val anchor = sourceDecision(40)
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtLine(39, FrameJumpAnchor.JumpReason.PRECISE), anchor)
+        assertEquals(FrameJumpAnchor.AtLine(39, FrameJumpAnchor.JumpReason.PRECISE), anchor)
     }
 
     @Test
     fun test判据2边界_行号等于方法区间首末行都算精确() {
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtLine(34, FrameJumpAnchor.JumpReason.PRECISE), sourceDecision(35))
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtLine(59, FrameJumpAnchor.JumpReason.PRECISE), sourceDecision(60))
+        assertEquals(FrameJumpAnchor.AtLine(34, FrameJumpAnchor.JumpReason.PRECISE), sourceDecision(35))
+        assertEquals(FrameJumpAnchor.AtLine(59, FrameJumpAnchor.JumpReason.PRECISE), sourceDecision(60))
     }
 
     @Test
     fun test判据3_库类帧不喂行号_落方法声明() {
         // 用户报障帧 selectOne:160 —— 旧实现把 160 当反编译文本行号，落到无关代码
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), libraryDecision(160))
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), libraryDecision(160))
         // 用户报障帧 invoke:425 —— 旧实现越界夹到末行
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), libraryDecision(425))
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), libraryDecision(425))
     }
 
     @Test
     fun test判据3_无行号帧落方法声明() {
         // 代理帧 selectById：摘要里没有行号段 ⇒ line = 0，旧实现落 offset 0＝文件第一行
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), sourceDecision(0))
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), sourceDecision(0))
     }
 
     @Test
@@ -79,24 +79,24 @@ class FrameJumpAnchorTest {
         val anchor = FrameJumpAnchor.decideFrameAnchor(
             true, 425, 100, listOf(35, 60), 1,
         )
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), anchor)
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), anchor)
     }
 
     @Test
     fun test判据3_行号落在方法外落方法声明() {
         // 陈旧字节码：行号在文件内但不在该方法体内 ⇒ 不得照抄
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), sourceDecision(80))
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), sourceDecision(80))
     }
 
     @Test
     fun test判据4_方法没找到落类声明() {
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(40, methodRange = null))
+        assertEquals(FrameJumpAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(40, methodRange = null))
     }
 
     @Test
     fun test判据4优先于行号档_方法没找到时不看行号() {
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(0, methodRange = null))
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(425, methodRange = null))
+        assertEquals(FrameJumpAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(0, methodRange = null))
+        assertEquals(FrameJumpAnchor.AtClass(FrameJumpAnchor.JumpReason.CLASS_START), sourceDecision(425, methodRange = null))
     }
 
     @Test
@@ -125,14 +125,14 @@ class FrameJumpAnchorTest {
             StackFrameEntry("cn.song.mybatisplusdemo.mapper.UserMapper", "selectById", 0),
             sourceTarget(methodRange = 3..9),
         )
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), proxy.anchor)
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), proxy.anchor)
         assertEquals(FrameJumpAnchor.FrameJumpPlan.NO_LINE.toLong(), proxy.line0().toLong())
 
         val library = FrameJumpAnchor.buildFrameJumpPlan(
             StackFrameEntry("org.mybatis.spring.SqlSessionTemplate", "selectOne", 160),
             libraryTarget(),
         )
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), library.anchor)
+        assertEquals(FrameJumpAnchor.AtMethod(FrameJumpAnchor.JumpReason.METHOD_START), library.anchor)
         assertEquals(FrameJumpAnchor.FrameJumpPlan.NO_LINE.toLong(), library.line0().toLong())
     }
 
@@ -142,7 +142,7 @@ class FrameJumpAnchorTest {
             StackFrameEntry("cn.song.mybatisplusdemo.task.SchedulerDemoTask", "pollUser", 40),
             sourceTarget(methodRange = 35..60),
         )
-        assertEquals(FrameJumpAnchor.FrameAnchor.AtLine(39, FrameJumpAnchor.JumpReason.PRECISE), plan.anchor)
+        assertEquals(FrameJumpAnchor.AtLine(39, FrameJumpAnchor.JumpReason.PRECISE), plan.anchor)
         assertEquals(39, plan.line0())
     }
 

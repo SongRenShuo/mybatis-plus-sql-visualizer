@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.converter
 
 import cn.song.mybatisplus.visualizer.converter.jpa.HqlConverter
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
+import cn.song.mybatisplus.visualizer.model.ColumnRole
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,20 +45,31 @@ import org.junit.Test
  */
 class EmbeddedPathNoSilentDropTest {
 
+    /** k2j：ColumnInfo 为 Java 类（无命名参数），嵌入列夹具统一走全参构造器。 */
+    private fun embeddedColumn(
+        fieldName: String,
+        columnName: String,
+        embeddedParent: String,
+        embeddedPath: String? = null,
+    ) = ColumnInfo(
+        fieldName, columnName, false, false, null, null, null, ColumnRole.BUSINESS,
+        true, true, null, true, false, embeddedParent, embeddedPath,
+    )
+
     /**
      * 展平成功的形态：嵌入列已在列清单里（命名档 NONE ⇒ 列名不带嵌入前缀）。
      *
      * 列名取小写 snake（Spring 物理命名策略 + `ImplicitNamingStrategyJpaCompliantImpl` 的默认产物）。
      */
     private val flattened = TableInfo(
-        entityClassName = "WmsInventory",
-        tableName = "WMS_INVENTORY",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsInventory",
+        "WMS_INVENTORY",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("warehouseId", "warehouse_id"),
-            ColumnInfo("boxNo", "box_no", embedded = true, embeddedParent = "moveTool", embeddedPath = "moveToolBoxNo"),
-            ColumnInfo("palletNo", "pallet_no", embedded = true, embeddedParent = "moveTool", embeddedPath = "moveToolPalletNo"),
-            ColumnInfo("baseQty", "base_qty", embedded = true, embeddedParent = "qty", embeddedPath = "qtyBaseQty"),
+            embeddedColumn("boxNo", "box_no", "moveTool", "moveToolBoxNo"),
+            embeddedColumn("palletNo", "pallet_no", "moveTool", "moveToolPalletNo"),
+            embeddedColumn("baseQty", "base_qty", "qty", "qtyBaseQty"),
         ),
     )
 
@@ -66,42 +78,39 @@ class EmbeddedPathNoSilentDropTest {
      * 父类上 ⇒ 只有 `moveTool` / `qty` 两个降级单列，内层 `boxNo` / `baseQty` **没有**列元数据。
      */
     private val degraded = TableInfo(
-        entityClassName = "WmsInventory",
-        tableName = "WMS_INVENTORY",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsInventory",
+        "WMS_INVENTORY",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("warehouseId", "warehouse_id"),
-            ColumnInfo("moveTool", "move_tool", embedded = true, embeddedParent = "moveTool"),
-            ColumnInfo("qty", "qty", embedded = true, embeddedParent = "qty"),
+            embeddedColumn("moveTool", "move_tool", "moveTool"),
+            embeddedColumn("qty", "qty", "qty"),
         ),
     )
 
     /** 两个嵌入对象各有一个 `createdTime`：只按 `fieldName` 取首条必错（两段式的反例靶子）。 */
     private val twinEmbedded = TableInfo(
-        entityClassName = "WmsInventory",
-        tableName = "WMS_INVENTORY",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
-            ColumnInfo(
-                "createdTime", "create_time",
-                embedded = true, embeddedParent = "createInfo", embeddedPath = "createInfoCreatedTime",
+        "WmsInventory",
+        "WMS_INVENTORY",
+        listOf(
+            ColumnInfo("id", "id", true),
+            embeddedColumn(
+                "createdTime", "create_time", "createInfo", "createInfoCreatedTime",
             ),
-            ColumnInfo(
-                "createdTime", "update_time",
-                embedded = true, embeddedParent = "updateInfo", embeddedPath = "updateInfoCreatedTime",
+            embeddedColumn(
+                "createdTime", "update_time", "updateInfo", "updateInfoCreatedTime",
             ),
         ),
     )
 
     /** 单级嵌入（列名带嵌入前缀）+ 一个非嵌入中间段，用于钉「中间段不靠猜删」。 */
     private val pickTicket = TableInfo(
-        entityClassName = "WmsPickTicket",
-        tableName = "WMS_PICK_TICKET",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
-            ColumnInfo(
-                "createdTime", "update_info_created_time",
-                embedded = true, embeddedParent = "updateInfo", embeddedPath = "updateInfoCreatedTime",
+        "WmsPickTicket",
+        "WMS_PICK_TICKET",
+        listOf(
+            ColumnInfo("id", "id", true),
+            embeddedColumn(
+                "createdTime", "update_info_created_time", "updateInfo", "updateInfoCreatedTime",
             ),
         ),
     )

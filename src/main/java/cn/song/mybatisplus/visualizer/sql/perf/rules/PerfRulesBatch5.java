@@ -74,6 +74,11 @@ public final class PerfRulesBatch5 {
             "GaussDB", 65535
     );
 
+    /** 测试跨包读取限值表的只读入口（k2j 互操作：Kotlin 顶层 const 已落 Java 包级字段）。 */
+    public static Map<String, Integer> inListLimitForTest() {
+        return IN_LIST_LIMIT;
+    }
+
     /**
      * 硬限<b>未经真机取证</b>的方言（计划 §六.4）：达梦与人大金仓是 Oracle 兼容模式，1000 这个数
      * 大概率一致，但没有真机读数。先降为 WARN，等真机验证再升档——与其用 ERROR 假装确定，

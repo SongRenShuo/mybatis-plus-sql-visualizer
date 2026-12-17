@@ -42,7 +42,7 @@ class PerfRulesBatch5Test {
     @Test
     fun `S2_限值表的方言名全部来自DialectRegistry的真实name`() {
         val realNames = DialectRegistry.INSTANCE.dialects.map { it.name }.toSet()
-        val unknown = PerfRulesBatch5.IN_LIST_LIMIT.keys.filter { it !in realNames }
+        val unknown = PerfRulesBatch5.inListLimitForTest().keys.filter { it !in realNames }
         assertTrue(
             "IN_LIST_LIMIT 里有 DialectRegistry 不认识的方言名（规则会永不触发，且测试若同样写错仍绿）: $unknown",
             unknown.isEmpty(),
@@ -53,7 +53,7 @@ class PerfRulesBatch5Test {
     fun `S2_达梦与金仓的key带全角括号且能按名取回同一条目`() {
         // 不用手写字面量：从注册表拿对象，用它的 name 去查表，必须能查到
         for (dialect in listOf<Dialect>(DmDialect.INSTANCE, KingBaseDialect.INSTANCE)) {
-            val limit = PerfRulesBatch5.IN_LIST_LIMIT[dialect.name]
+            val limit = PerfRulesBatch5.inListLimitForTest()[dialect.name]
             assertNotNull("按 ${dialect.name} 查不到限值（key 与 Dialect.name 不一致）", limit)
             assertEquals(1000, limit)
             assertTrue("${dialect.name} 应带全角括号", dialect.name.contains('（') && dialect.name.contains('）'))
@@ -71,15 +71,15 @@ class PerfRulesBatch5Test {
             OpenGaussDialect.INSTANCE to 65535,
             GaussDbDialect.INSTANCE to 65535,
         )
-        assertEquals("限值表条数（7 个方言有明确 IN 列表硬限）", 7, PerfRulesBatch5.IN_LIST_LIMIT.size)
+        assertEquals("限值表条数（7 个方言有明确 IN 列表硬限）", 7, PerfRulesBatch5.inListLimitForTest().size)
         for ((dialect, limit) in expected) {
-            assertEquals("${dialect.name} 的限值", limit, PerfRulesBatch5.IN_LIST_LIMIT[dialect.name])
+            assertEquals("${dialect.name} 的限值", limit, PerfRulesBatch5.inListLimitForTest()[dialect.name])
         }
     }
 
     @Test
     fun `S2_MySQL不在限值表内`() {
-        val limit = PerfRulesBatch5.IN_LIST_LIMIT[MySqlDialect.INSTANCE.name]
+        val limit = PerfRulesBatch5.inListLimitForTest()[MySqlDialect.INSTANCE.name]
         assertTrue("MySQL 无明确 IN 列表项数硬限，不应入表（实际 $limit）", limit == null)
     }
 
@@ -362,8 +362,8 @@ class PerfRulesBatch5Test {
     fun `契约_无方言上下文的check返回空列表`() {
         // DialectAwarePerfRule 要求实现 check(sql, ast) 作为无方言降级，语义即「不报」
         val sql = selectWithIn(1001)
-        assertTrue(PerfRulesBatch5.ParamLimitRule.check(sql, astOf(sql)).isEmpty())
-        assertTrue(PerfRulesBatch5.ParamLimitRule.check(sql, null).isEmpty())
+        assertTrue(PerfRulesBatch5.ParamLimitRule.INSTANCE.check(sql, astOf(sql)).isEmpty())
+        assertTrue(PerfRulesBatch5.ParamLimitRule.INSTANCE.check(sql, null).isEmpty())
     }
 
     @Test
@@ -377,7 +377,7 @@ class PerfRulesBatch5Test {
             "",
         )
         for (sql in odd) {
-            val warnings = PerfRulesBatch5.ParamLimitRule.check(PerfContext(sql, null, OracleDialect.INSTANCE))
+            val warnings = PerfRulesBatch5.ParamLimitRule.INSTANCE.check(PerfContext(sql, null, OracleDialect.INSTANCE))
             assertTrue("畸形输入不得上抛、也不得误报: [$sql] -> $warnings", warnings.isEmpty())
         }
     }
@@ -388,7 +388,7 @@ class PerfRulesBatch5Test {
         // 直接 new 出来的规则实例必须实现该子接口，否则引擎会走 check(sql, ast) 恒空。
         assertTrue(
             "ParamLimitRule 必须实现 DialectAwarePerfRule，否则引擎永远走 emptyList 的降级分支",
-            PerfRulesBatch5.ParamLimitRule is DialectAwarePerfRule,
+            PerfRulesBatch5.ParamLimitRule.INSTANCE is DialectAwarePerfRule,
         )
     }
 
@@ -455,9 +455,9 @@ class PerfRulesBatch5Test {
         val sql = selectWithIn(1001)
         val ast = astOf(sql)
         // 预热（JIT + JSqlParser 类加载不在计时范围内）
-        repeat(20) { PerfRulesBatch5.ParamLimitRule.check(PerfContext(sql, ast, OracleDialect.INSTANCE)) }
+        repeat(20) { PerfRulesBatch5.ParamLimitRule.INSTANCE.check(PerfContext(sql, ast, OracleDialect.INSTANCE)) }
         val start = System.nanoTime()
-        repeat(100) { PerfRulesBatch5.ParamLimitRule.check(PerfContext(sql, ast, OracleDialect.INSTANCE)) }
+        repeat(100) { PerfRulesBatch5.ParamLimitRule.INSTANCE.check(PerfContext(sql, ast, OracleDialect.INSTANCE)) }
         val perCallMs = (System.nanoTime() - start) / 100.0 / 1_000_000.0
         assertTrue("单次规则执行应 < 5ms，实测 ${"%.3f".format(perCallMs)}ms", perCallMs < 5.0)
     }
@@ -472,7 +472,7 @@ class PerfRulesBatch5Test {
         sql: String,
         dialect: Dialect?,
         ast: Statement?,
-    ): List<PerfWarning> = PerfRulesBatch5.ParamLimitRule.check(PerfContext(sql, ast, dialect))
+    ): List<PerfWarning> = PerfRulesBatch5.ParamLimitRule.INSTANCE.check(PerfContext(sql, ast, dialect))
 
     /** 构造 `SELECT id FROM t WHERE id IN (?,?,…)`。 */
     private fun selectWithIn(count: Int, unit: String = "?"): String =

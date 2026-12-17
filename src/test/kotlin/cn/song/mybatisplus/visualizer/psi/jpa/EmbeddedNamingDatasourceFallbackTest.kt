@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
+import cn.song.mybatisplus.visualizer.model.ColumnRole
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.ColumnNameCalibrator
 import cn.song.mybatisplus.visualizer.util.NamingStrategy
@@ -30,6 +31,17 @@ import org.junit.Test
  * 不重复查表）、负缓存过期后可恢复（不被永久钉死）、缓存命中路径的候选重建口径（[candidatesOf]）。
  */
 class EmbeddedNamingDatasourceFallbackTest {
+
+    /** k2j：ColumnInfo 为 Java 类（无命名参数），嵌入列夹具统一走全参构造器。 */
+    private fun embeddedColumn(
+        fieldName: String,
+        columnName: String,
+        embeddedParent: String,
+        embeddedPath: String,
+    ) = ColumnInfo(
+        fieldName, columnName, false, false, null, null, null, ColumnRole.BUSINESS,
+        true, true, null, true, false, embeddedParent, embeddedPath,
+    )
 
     private companion object {
         /** 复刻用户报障形态：`@Embedded moveTool` + 内层 `boxNo`。 */
@@ -95,12 +107,7 @@ class EmbeddedNamingDatasourceFallbackTest {
     }
 
     private fun resolve(base: EmbeddedColumnNamingResolver.NamingResolution) =
-        EmbeddedColumnNamingResolver.applyDatasourceEvidence(
-            project = null,
-            base = base,
-            tableName = TABLE,
-            candidates = candidates,
-        )
+        EmbeddedColumnNamingResolver.applyDatasourceEvidence(null, base, TABLE, candidates)
 
     /** 命名档渲染出的列名（与 [JpaMetadataReader] 的 COMPONENT_PATH 口径同一函数）。 */
     private fun renderedPathColumn(): String = NamingStrategy.hibernateSnakeCase(PATH)
@@ -170,12 +177,7 @@ class EmbeddedNamingDatasourceFallbackTest {
     fun `第3格 表名未知时同样保持无前缀`() {
         datasourceHas("MOVE_TOOL_BOX_NO")
 
-        val resolution = EmbeddedColumnNamingResolver.applyDatasourceEvidence(
-            project = null,
-            base = probeMiss,
-            tableName = "",
-            candidates = candidates,
-        )
+        val resolution = EmbeddedColumnNamingResolver.applyDatasourceEvidence(null, probeMiss, "", candidates)
 
         assertEquals(EmbeddedColumnNaming.NONE, resolution.naming)
         assertEquals("probe-miss", resolution.source)
@@ -310,26 +312,17 @@ class EmbeddedNamingDatasourceFallbackTest {
     @Test
     fun `candidatesOf 只收命名档相关的嵌入列`() {
         val table = TableInfo(
-            entityClassName = "WmsInventoryEntity",
-            tableName = TABLE,
-            columns = listOf(
+            "WmsInventoryEntity",
+            TABLE,
+            listOf(
                 // 命名档相关：嵌入列 + 有路径 + 列名正是 NONE 口径兜底形态
-                ColumnInfo(
-                    fieldName = "boxNo", columnName = "box_no", embedded = true,
-                    embeddedParent = "moveTool", embeddedPath = PATH,
-                ),
+                embeddedColumn("boxNo", "box_no", "moveTool", PATH),
                 // 内层 @Column(name) 显式名：不经过命名策略，不参与反证
-                ColumnInfo(
-                    fieldName = "qtyNo", columnName = "explicit_qty", embedded = true,
-                    embeddedParent = "moveTool", embeddedPath = "moveToolQtyNo",
-                ),
+                embeddedColumn("qtyNo", "explicit_qty", "moveTool", "moveToolQtyNo"),
                 // 非嵌入列
-                ColumnInfo(fieldName = "id", columnName = "id"),
+                ColumnInfo("id", "id"),
                 // 单段路径（两候选同形）：无区分度
-                ColumnInfo(
-                    fieldName = "remark", columnName = "remark", embedded = true,
-                    embeddedParent = "flat", embeddedPath = "remark",
-                ),
+                embeddedColumn("remark", "remark", "flat", "remark"),
             ),
         )
 
