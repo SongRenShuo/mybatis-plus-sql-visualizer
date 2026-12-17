@@ -76,46 +76,66 @@ public final class UpdateJoinConverter implements WrapperConverter {
             }
         }
 
+        // D285：解析失败的 join 不能静默消失（少一张表 = 笛卡尔积，UPDATE 会更新错行集合）
+        List<String> joinFailures = new ArrayList<>();
         List<WrapperCall> joinCalls = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
             if (MpjJoinSupport.JOIN_METHODS.contains(call.getMethodName())) joinCalls.add(call);
         }
+        // D311：全链 join 序号一次分配（显式别名优先但仍占号；字符串 SQL join 不占号）
+        WrapperConverterKt.MpjJoinAliases joinAliases = WrapperConverterKt.assignMpjJoinAliases(joinCalls);
         List<cn.song.mybatisplus.visualizer.model.JoinClause> joins = new ArrayList<>();
         for (WrapperCall call : joinCalls) {
+            if (WrapperConverterKt.isSkippedByConditionFlag(call)) continue;
             // T-FS-04：project 透传至类名兜底推断
-            cn.song.mybatisplus.visualizer.model.JoinClause j = MpjJoinSupport.INSTANCE.parseJoin(call, mainAlias, project);
-            if (j != null) joins.add(j);
+            cn.song.mybatisplus.visualizer.model.JoinClause j =
+                    MpjJoinSupport.INSTANCE.parseJoin(call, mainAlias, project, joinAliases);
+            if (j != null) {
+                joins.add(j);
+            } else {
+                joinFailures.add(WrapperConverterKt.callSummaryLabel(call));
+            }
         }
 
+        // 条件部分：剔除 set/join/setAlias 后复用 Query 解析（columnPrefix=主别名注入；
+        // 字符串列条件如 eq("t1.xxx", v) 原样透传，天然支持跨表条件）。
+        // D305：last 留给解析器——last("LIMIT n") 的 limit 只在解析器里成形；非 limit 的 last
+        // 由 rawTail 渲染，解析期红字随渲染滤掉（与 LambdaUpdate/LambdaDelete 同口径）。
         List<WrapperCall> conditionCalls = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
             String m = call.getMethodName();
             if (!SET_METHODS.contains(m) && !MpjJoinSupport.JOIN_METHODS.contains(m)
-                    && !SET_ALIAS.equals(m) && !LAST.equals(m)) {
+                    && !SET_ALIAS.equals(m)) {
                 conditionCalls.add(call);
             }
         }
-        List<cn.song.mybatisplus.visualizer.model.Condition> conditions = new QueryWrapperParser(table, mainAlias)
-                .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), conditionCalls, null, false, false, false, false, null))
-                .getConditions();
+        SelectStatement parsed = new QueryWrapperParser(table, mainAlias)
+                .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), conditionCalls, null, false, false, false, false, null));
+        List<cn.song.mybatisplus.visualizer.model.Condition> conditions = parsed.getConditions();
 
         // last 非 limit 尾缀（U05 语义对齐）：`last("AND (... >= 0)")` 原样追加到语句末尾
         // T-UpdateSetSqlConcat：片段位取 asSqlFragment——含运行期段的拼接不再整段丢弃
-        SqlFragment tailFragment = null;
-        for (WrapperCall call : chain.getCalls()) {
-            if (LAST.equals(call.getMethodName())) {
-                SqlFragment f = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 0));
-                if (f != null && f.getText() != null && !f.getText().regionMatches(true, 0, "limit", 0, 5)) {
-                    tailFragment = f;
-                    break;
-                }
-            }
+        // D289：判据抽到 rawTailFragment（L117 同源）；D293 的「取最后一条」语义修正已落在
+        // rawTailFragment 内，本处自动受益
+        SqlFragment tailFragment = WrapperConverterKt.rawTailFragment(chain);
+
+        // D278 缺口 C：未识别方法名随之带出（联表 UPDATE 少条件同样静默产错 SQL）
+        // D285：join 解析失败也进同一池（少一张表的 UPDATE 命中行数完全不可预期）
+        // D305：非 limit 的 last 已由 rawTail 渲染，解析期那条红字是假警报（对齐写族口径）
+        List<String> unknownMethods = new ArrayList<>();
+        for (String name : parsed.getUnknownMethods()) {
+            if (tailFragment == null || !WrapperConverterKt.isRawTailLabel(name)) unknownMethods.add(name);
         }
+        unknownMethods.addAll(joinFailures);
 
         return new UpdateStatement(table, sets, conditions,
                 tailFragment != null ? tailFragment.getText() : null, mainAlias, joins,
                 unparsedSets,
-                tailFragment != null ? tailFragment.getParams() : List.of());
+                tailFragment != null ? tailFragment.getParams() : List.of(),
+                unknownMethods,
+                // D305：联表 UPDATE 的 limit 也带进模型——MySQL 多表 UPDATE 不支持 LIMIT，
+                // 由生成器在 SQL 末尾注释留痕（静默丢会让用户以为改的就是全部命中行）
+                parsed.getLimit());
     }
 
     /**

@@ -315,7 +315,7 @@ public final class JpaQueryEnhancer {
         }
         return matched != null && matched.getColumnName() != null
                 ? matched.getColumnName()
-                : NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+                : NamingStrategy.hibernateSnakeCase(fieldName);
     }
 
     // ------------------------------------------------------------------

@@ -581,7 +581,7 @@ public final class CriteriaQueryConverter {
         }
 
         // 策略 2：按命名策略推断外键列名
-        String inferredFkColumn = NamingStrategy.INSTANCE.toSnakeCase(fieldName) + "_id";
+        String inferredFkColumn = NamingStrategy.hibernateSnakeCase(fieldName) + "_id";
         return List.of(
                 new Condition.ColumnComparison(
                         new ColumnRef(alias, "id", null, null, null, null, null),
@@ -822,7 +822,7 @@ public final class CriteriaQueryConverter {
      */
     private static String resolveColumnName(@NotNull String fieldName, @NotNull TableInfo tableInfo) {
         ColumnInfo matched = tableInfo.columnByField(fieldName);
-        return matched != null ? matched.getColumnName() : NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+        return matched != null ? matched.getColumnName() : NamingStrategy.hibernateSnakeCase(fieldName);
     }
 
     // ------------------------------------------------------------------

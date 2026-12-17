@@ -46,6 +46,8 @@ public final class SelectStatement extends SqlStatement {
     private final List<UnionClause> unions;
     private final Pair<String, String> fromSubQuery;
     private final List<FillClause> fillClauses;
+    /** D264 修5 / D278 缺口 C：解析期未识别的链方法名（按出现顺序、已去重）。 */
+    private List<String> unknownMethods;
 
     public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
                            boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
@@ -71,6 +73,42 @@ public final class SelectStatement extends SqlStatement {
         this.unions = unions;
         this.fromSubQuery = fromSubQuery;
         this.fillClauses = fillClauses;
+        this.unknownMethods = List.of();
+    }
+
+    /**
+     * D264 修5 / D278 缺口 C 主构造（master 侧在 data class 末位新增 unknownMethods 默认参数，
+     * 既有构造点零改动）：解析期未识别的链方法名（按出现顺序、已去重）。
+     *
+     * 语义：这些方法的条件/结构未被静态还原，conditions 里没有它们的贡献；非空即代表本次
+     * SQL 可能少了条件，{@code SqlPreviewService.buildWarning} 据此渲染面板红字
+     * （与 unparsedSets 同款口径）。
+     */
+    public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
+                           boolean distinct, List<Condition> conditions, List<ColumnRef> groupBy, Condition having,
+                           List<OrderByItem> orderBy, LimitClause limit, String rawFirst, String rawAround,
+                           List<String> rawFirstParams, List<String> rawAroundParams,
+                           String comment, List<UnionClause> unions, Pair<String, String> fromSubQuery,
+                           List<FillClause> fillClauses, List<String> unknownMethods) {
+        this.table = table;
+        this.selectColumns = selectColumns;
+        this.tableAlias = tableAlias;
+        this.joins = joins;
+        this.distinct = distinct;
+        this.conditions = conditions;
+        this.groupBy = groupBy;
+        this.having = having;
+        this.orderBy = orderBy;
+        this.limit = limit;
+        this.rawFirst = rawFirst;
+        this.rawAround = rawAround;
+        this.rawFirstParams = rawFirstParams == null ? List.of() : List.copyOf(rawFirstParams);
+        this.rawAroundParams = rawAroundParams == null ? List.of() : List.copyOf(rawAroundParams);
+        this.comment = comment;
+        this.unions = unions;
+        this.fromSubQuery = fromSubQuery;
+        this.fillClauses = fillClauses;
+        this.unknownMethods = unknownMethods == null ? List.of() : List.copyOf(unknownMethods);
     }
 
     public SelectStatement(TableInfo table, List<ColumnRef> selectColumns, String tableAlias, List<JoinClause> joins,
@@ -136,6 +174,14 @@ public final class SelectStatement extends SqlStatement {
     @Override
     public List<Condition> getConditions() {
         return conditions;
+    }
+
+    /**
+     * D264 修5 / D278 缺口 C：解析期未识别的链方法名（按出现顺序、已去重）。
+     * master 侧该字段已上提 {@code SqlStatement} 基类；k2j 侧由本类先行承载（车道E 收口时归并）。
+     */
+    public List<String> getUnknownMethods() {
+        return unknownMethods != null ? unknownMethods : List.of();
     }
 
     public List<ColumnRef> getGroupBy() {

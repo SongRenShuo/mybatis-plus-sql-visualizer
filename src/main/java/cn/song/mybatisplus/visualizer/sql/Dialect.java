@@ -38,6 +38,44 @@ public interface Dialect {
     String renderLimit(LimitClause limit);
 
     /**
+     * **包装形态**分页通道（T-OracleLimitShape 第二步 §三-1 / D-1）：把整条 sql 包进分页子查询。
+     *
+     * <p>默认 {@code null} = 本方言**不包装**（尾段形态够用），调用方回落 {@link #renderLimit}
+     * 的现行为——其余 14 个方言因此零改动、零产物变化（D-1：接口通用、只有 {@code OracleDialect}
+     * 覆写；SQL Server 的 {@code OFFSET…FETCH} 与 PG 系 {@code LIMIT} 都是真尾段，不需要包装）。</p>
+     *
+     * <p>k2j 移植注：形态版本探测（master 侧 {@code OracleLimitShapeProbe/Context}，ThreadLocal
+     * 上下文）尚未随车道A 落地——在探测件就位前本通道恒 {@code null}，调用点行为与旧 {@code renderLimit}
+     * 拼尾段一致（D-3 fail-closed 回落口径）。探测件落地后此方法无须再改。</p>
+     *
+     * @param sql       已渲染好的语句（不含分页；可多行）
+     * @param limit     分页模型
+     * @param separator 包装各片段的分隔符（{@code \n} = 多行预览；{@code " "} = 压缩预览）
+     * @return 包装后的整条 SQL；null = 本方言/本次形态不包装
+     */
+    default String renderWrappedLimit(String sql, LimitClause limit, String separator) {
+        return null;
+    }
+
+    /**
+     * 分页渲染**统一入口**（T-OracleLimitShape 第二步 §三-2）：先问包装通道
+     * {@link #renderWrappedLimit}，再回落尾段现行为 {@code sql + separator + renderLimit(limit)}。
+     *
+     * <p>调用点**不要**自己拼 {@code renderLimit}，否则 Oracle 会出现「一条链包装、另一条链尾段」
+     * 的分叉（与 T-PreviewChainNoise 同型坑）。尾段分支逐字节等于旧写法（不 trim、不改分隔符），
+     * 其余方言产物不变。</p>
+     */
+    default String appendOrWrapLimit(String sql, LimitClause limit, String separator) {
+        String wrapped = renderWrappedLimit(sql, limit, separator);
+        return wrapped != null ? wrapped : sql + separator + renderLimit(limit);
+    }
+
+    /** {@link #appendOrWrapLimit(String, LimitClause, String)} 的多行预览默认分隔符形态。 */
+    default String appendOrWrapLimit(String sql, LimitClause limit) {
+        return appendOrWrapLimit(sql, limit, "\n");
+    }
+
+    /**
      * 标识符引用（表名/列名包裹）。
      * 默认原样返回（不引用）；需要时子类覆写（如 MySQL 反引号）。
      */

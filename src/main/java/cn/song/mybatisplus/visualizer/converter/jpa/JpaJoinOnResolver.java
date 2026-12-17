@@ -175,7 +175,7 @@ public final class JpaJoinOnResolver {
                 if (targetClass == null) return degrade(rootAlias, relationField, joinAlias, table, "目标实体不可解析");
                 String fkName = !joinColumns.isEmpty() && joinColumns.get(0).name != null
                         ? joinColumns.get(0).name
-                        : NamingStrategy.INSTANCE.toSnakeCase(relationField) + "_id";
+                        : NamingStrategy.hibernateSnakeCase(relationField) + "_id";
                 String referenced = !joinColumns.isEmpty() && joinColumns.get(0).referencedColumnName != null
                         ? joinColumns.get(0).referencedColumnName
                         : primaryKeyColumn(targetClass);
@@ -204,7 +204,7 @@ public final class JpaJoinOnResolver {
                 }
                 String fkName = !inverseJoinColumns.isEmpty() && inverseJoinColumns.get(0).name != null
                         ? inverseJoinColumns.get(0).name
-                        : NamingStrategy.INSTANCE.toSnakeCase(mappedBy) + "_id";
+                        : NamingStrategy.hibernateSnakeCase(mappedBy) + "_id";
                 String referenced = !inverseJoinColumns.isEmpty() && inverseJoinColumns.get(0).referencedColumnName != null
                         ? inverseJoinColumns.get(0).referencedColumnName
                         : primaryKeyColumn(entityClass);
@@ -299,7 +299,7 @@ public final class JpaJoinOnResolver {
         if (findAnnotationByShortName(idField, EMBEDDED_ID) != null) return null;
         String byColumn = stringAttribute(idField, COLUMN, "name");
         if (byColumn != null) return byColumn;
-        return NamingStrategy.INSTANCE.toSnakeCase(idField.getName());
+        return NamingStrategy.hibernateSnakeCase(idField.getName());
     }
 
     /** 目标实体表名：`@Table(name)` 优先，缺省按类名驼峰转下划线（简化推断，无前缀后缀修饰）。 */
@@ -324,7 +324,7 @@ public final class JpaJoinOnResolver {
         String fromAnnotation = explicit != null ? stringAttribute(explicit, "name") : null;
         if (fromAnnotation != null) return fromAnnotation;
         String name = clazz.getName();
-        return name != null ? NamingStrategy.INSTANCE.toSnakeCase(name) : null;
+        return name != null ? NamingStrategy.hibernateSnakeCase(name) : null;
     }
 
     /** 读取字段上的 @JoinColumn 列表（含 @JoinColumns({..}) 容器形态；无则空列表）。 */

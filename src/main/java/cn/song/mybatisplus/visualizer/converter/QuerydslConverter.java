@@ -27,6 +27,8 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiExpression;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiMethodCallExpression;
+import com.intellij.psi.PsiNewExpression;
+import com.intellij.psi.PsiParenthesizedExpression;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiType;
@@ -203,6 +205,12 @@ public final class QuerydslConverter {
 
     private static final int MAX_CHAIN_DEPTH = 32;
 
+    /** 留痕摘要里单个实参的字符上限（超长表达式截断，避免挤爆面板红字）。 */
+    static final int MAX_TRACE_ARG_LENGTH = 60;
+
+    /** D295：拒绝产出文案里的家族名（让用户知道是哪条链没解析出来）。 */
+    private static final String FAMILY_LABEL = "Querydsl";
+
     /** Q 路径类型后缀（javap EntityPathBase 系：StringPath/NumberPath/...）。 */
     private static final String PATH_TYPE_SUFFIX = "Path";
 
@@ -319,7 +327,10 @@ public final class QuerydslConverter {
                     ctx.offset = args.length > 0 ? ExpressionEvaluator.evaluate(args[0]) : null;
                 }
                 case "set" -> parseSet(segment, ctx);
-                case "columns" -> ctx.insertColumns = new ArrayList<>(parsePathColumns(segment, ctx));
+                case "columns" -> {
+                    ctx.columnsSegmentSeen = true;
+                    ctx.insertColumnSlots = parsePathColumns(segment, ctx);
+                }
                 case "values" -> {
                     List<SqlValue> values = new ArrayList<>();
                     for (PsiExpression arg : segment.getArgumentList().getExpressions()) {
@@ -331,7 +342,14 @@ public final class QuerydslConverter {
                     if (JOIN_METHODS.contains(name)) {
                         ctx.joinSegmentSeen = true;
                     }
-                    // groupBy/having/restrict 与其余段：MVP 边界，忽略
+                    // D301 Q7：GROUP BY / HAVING 此前整段丢弃（`-> Unit`）——聚合行形状会反转
+                    // （按 X 分组变成全表聚合），且零提示。restrict 继续静默：它对 SQL 无副作用。
+                    if ("groupBy".equals(name)) {
+                        parseGroupBy(segment, ctx);
+                    } else if ("having".equals(name)) {
+                        parseHaving(segment, ctx);
+                    }
+                    // restrict 与其余段：MVP 边界，忽略
                 }
             }
         }
@@ -341,9 +359,14 @@ public final class QuerydslConverter {
         if ("select".equals(entryName) || "selectDistinct".equals(entryName)) {
             for (PsiExpression arg : entry.getArgumentList().getExpressions()) {
                 QdPath path = resolvePath(arg, ctx, 0);
-                if (path != null) {
-                    ctx.selectColumns.add(ctx.columnRefOf(path));
+                if (path == null) {
+                    // D306b：此前 `resolvePath(...)?.let{}` 把失败项静默跳过——`selectColumns` 空时
+                    // `SqlGenerator` 无条件回退「全部列」，投影语义被静默替换成 SELECT *。
+                    // 走与 orderBy/groupBy 同一留痕池（`select` 属结构族，不触发零条件闸门）。
+                    ctx.traceUnparsed(entryName, arg);
+                    continue;
                 }
+                ctx.selectColumns.add(ctx.columnRefOf(path));
             }
         }
         QdPath rootPath = null;
@@ -385,7 +408,8 @@ public final class QuerydslConverter {
                 if (ctx.conditions.isEmpty()) {
                     notes.add("无 WHERE 条件：update(根).execute() 将更新全表（运行时 Querydsl update 无条件即全改）");
                 }
-                statement = new UpdateStatement(table, ctx.sets, ctx.conditions);
+                statement = new UpdateStatement(table, ctx.sets, ctx.conditions, null, null, List.of(),
+                        List.copyOf(ctx.unparsedSets), List.of(), List.copyOf(ctx.unknownMethods), null);
                 GeneratedSql generated = SqlGenerator.generateWithParams(statement);
                 sql = generated.getSql();
                 params = generated.getUnresolvedParams();
@@ -395,46 +419,51 @@ public final class QuerydslConverter {
                 if (ctx.conditions.isEmpty()) {
                     notes.add("无 WHERE 条件：delete(根).execute() 将删除全表（运行时 Querydsl delete 无条件即全删）");
                 }
-                statement = new DeleteStatement(table, ctx.conditions);
+                statement = new DeleteStatement(table, ctx.conditions, List.of(), null, List.of(),
+                        null, null, List.of(), List.copyOf(ctx.unknownMethods));
                 GeneratedSql generated = SqlGenerator.generateWithParams(statement);
                 sql = generated.getSql();
                 params = generated.getUnresolvedParams();
                 hints = generated.getParamHints();
             }
             case "insert" -> {
-                // insert(根).columns(path...).values(v...)：列/值按位置对齐；无 columns 段 → 实体全列
-                List<ColumnRef> columns = ctx.insertColumns;
-                if (columns.isEmpty()) {
-                    columns = new ArrayList<>();
-                    for (String columnName : table.getAllColumnNames()) {
-                        columns.add(new ColumnRef(columnName));
+                // insert(根).columns(path...).values(v...)：列/值按位置对齐（D301 Q5：绝不压缩下标）。
+                // 无 columns 段 → 实体全列（运行时 Querydsl insert 的默认语义）。
+                List<InsertPair> pairs = new ArrayList<>();
+                if (!ctx.columnsSegmentSeen) {
+                    List<String> allColumns = table.getAllColumnNames();
+                    for (int index = 0; index < allColumns.size(); index++) {
+                        pairs.add(new InsertPair(new ColumnRef(allColumns.get(index)),
+                                index < ctx.insertValues.size() ? ctx.insertValues.get(index) : null, index));
+                    }
+                } else {
+                    // 列解析失败时**整对剔除**（列 + 它的值一起丢），而不是只丢列——
+                    // 只丢列会让后续值整体前移，渲染出「语法合法、数据错位」的 INSERT。
+                    for (int index = 0; index < ctx.insertColumnSlots.size(); index++) {
+                        ColumnRef column = ctx.insertColumnSlots.get(index);
+                        if (column != null) {
+                            pairs.add(new InsertPair(column,
+                                    index < ctx.insertValues.size() ? ctx.insertValues.get(index) : null, index));
+                        }
                     }
                 }
-                List<SqlValue> values = ctx.insertValues;
                 List<String> colNames = new ArrayList<>();
-                for (ColumnRef column : columns) {
-                    colNames.add(column.getColumnName());
-                }
                 List<String> valueTexts = new ArrayList<>();
-                for (int index = 0; index < colNames.size(); index++) {
-                    SqlValue value = index < values.size() ? values.get(index) : null;
-                    valueTexts.add(value instanceof SqlValue.Literal literal ? literal.getRaw() : "?");
+                for (InsertPair pair : pairs) {
+                    colNames.add(pair.column().getColumnName());
+                    valueTexts.add(pair.value() instanceof SqlValue.Literal literal ? literal.getRaw() : "?");
                 }
                 sql = "INSERT INTO " + table.getTableName() + " (" + String.join(", ", colNames)
                         + ")\nVALUES (" + String.join(", ", valueTexts) + ")";
                 List<String> insertParams = new ArrayList<>();
-                for (int index = 0; index < colNames.size(); index++) {
-                    SqlValue value = index < values.size() ? values.get(index) : null;
-                    insertParams.add(value instanceof SqlValue.Placeholder placeholder
+                List<ParamHint> insertHints = new ArrayList<>();
+                for (InsertPair pair : pairs) {
+                    insertParams.add(pair.value() instanceof SqlValue.Placeholder placeholder
                             ? placeholder.getSource()
-                            : "values[" + index + "]");
+                            : "values[" + pair.valueIndex() + "]");
+                    insertHints.add(new ParamHint(pair.value() == null || pair.value() instanceof SqlValue.Placeholder));
                 }
                 params = insertParams;
-                List<ParamHint> insertHints = new ArrayList<>();
-                for (int index = 0; index < params.size(); index++) {
-                    SqlValue value = index < values.size() ? values.get(index) : null;
-                    insertHints.add(new ParamHint(value == null || value instanceof SqlValue.Placeholder));
-                }
                 hints = insertHints;
                 statement = null;
             }
@@ -445,29 +474,62 @@ public final class QuerydslConverter {
                             ctx.limit.getCount());
                 }
                 statement = new SelectStatement(table, ctx.selectColumns, null, List.of(), false,
-                        ctx.conditions, List.of(), null, ctx.orderBy, limit,
-                        null, null, null, List.of(), null, null);
+                        ctx.conditions, ctx.groupBy, ctx.having, ctx.orderBy, limit,
+                        null, null, null, List.of(), null, null, null, List.of(),
+                        List.copyOf(ctx.unknownMethods));
                 GeneratedSql generated = SqlGenerator.generateWithParams(statement);
                 sql = generated.getSql();
                 params = generated.getUnresolvedParams();
                 hints = generated.getParamHints();
             }
         }
+        // D295：零条件 + 有未识别条件段 → 拒绝产出（与 Wrapper 路径 REFUSE_CONDITIONLESS 同判据）。
+        // 拒绝时**连 notes 一起丢**：`-- 无 WHERE 条件：…将更新全表` 这类附注断言的是「用户没写条件」，
+        // 与本形态（写了但解析不了）互相打脸。
+        if (UnknownMethodsWarning.shouldRefuseConditionless(statement)) {
+            return new QdPreview(entryName, statement, "", null, null, table.getTableName(),
+                    table.getAllColumnNames(),
+                    UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
+                            UnknownMethodsWarning.unknownMethodsOf(statement)));
+        }
         StringBuilder finalSql = new StringBuilder(sql);
         for (String note : notes) {
             finalSql.append("\n-- ").append(note);
         }
-        // 普查批：update 无 where → 全表更新警示（此前只报 delete，不对称）
-        String warning;
-        if ("delete".equals(entryName) && ctx.conditions.isEmpty()) {
-            warning = "⚠ 无 WHERE 条件，将删除全表数据！";
-        } else if ("update".equals(entryName) && ctx.conditions.isEmpty()) {
-            warning = "⚠ 无 WHERE 条件，将更新全表数据！";
-        } else {
-            warning = null;
-        }
+        // D301 的 buildWarningText 管「无 statement 的链（INSERT）+ 写族无 WHERE」，
+        // D295 的 mergedChainWarning 管「statement 上的 unknownMethods / unparsedSets」，两者互补。
+        String warning = UnknownMethodsWarning.mergedChainWarning(statement,
+                buildWarningText(entryName, ctx, statement));
         return new QdPreview(entryName, statement, finalSql.toString(), params, hints, table.getTableName(),
                 table.getAllColumnNames(), warning);
+    }
+
+    /** INSERT 的一对「列 → 对应值」（valueIndex 保留原 values 下标，供参数来源描述）。 */
+    private record InsertPair(ColumnRef column, SqlValue value, int valueIndex) {
+    }
+
+    /**
+     * 面板警示文案。
+     *
+     * <p>SELECT / UPDATE / DELETE 的「未识别方法 / SET 失败」走 {@code SqlStatement} 字段，由
+     * {@code ui.SqlPreviewService.buildWarning} 统一渲染（D295 起 `convertOtherOrm` 对三家 ORM 也调用它）
+     * ——这里**不重复造一套措辞**（L117：判据与文案同源）。
+     * INSERT 没有语句模型（`statement = null`），够不上那条通道，只能就地给一句。</p>
+     */
+    private static String buildWarningText(String entryName, QdCtx ctx, SqlStatement statement) {
+        List<String> parts = new ArrayList<>();
+        if ("delete".equals(entryName) && ctx.conditions.isEmpty()) {
+            parts.add("⚠ 无 WHERE 条件，将删除全表数据！");
+        } else if ("update".equals(entryName) && ctx.conditions.isEmpty()) {
+            parts.add("⚠ 无 WHERE 条件，将更新全表数据！");
+        }
+        if (statement == null && !ctx.unknownMethods.isEmpty()) {
+            parts.add("⚠ Querydsl：有 " + ctx.unknownMethods.size() + " 处语句成分无法静态解析，未出现在 SQL 中："
+                    + String.join("、", ctx.unknownMethods.stream()
+                    .map(name -> "`" + name + "`").toList()));
+        }
+        String joined = String.join("\n", parts);
+        return joined.isBlank() ? null : joined;
     }
 
     // ------------------------------------------------------------------
@@ -476,56 +538,102 @@ public final class QuerydslConverter {
 
     /** orderBy(QUser.user.id.desc(), ...) → ORDER BY。 */
     private static List<OrderByItem> parseOrderBy(PsiMethodCallExpression segment, QdCtx ctx) {
-        List<OrderByItem> result = new ArrayList<>();
+        List<OrderByItem> items = new ArrayList<>();
         for (PsiExpression arg : segment.getArgumentList().getExpressions()) {
+            // D301 Q6：ORDER BY 变短会配合分页把行错位（第 2 页渲染成第 1 页的后续）——失败项必须留痕
             if (!(arg instanceof PsiMethodCallExpression call)) {
+                ctx.traceUnparsed("orderBy", arg);
                 continue;
             }
             String referenceName = call.getMethodExpression().getReferenceName();
-            boolean asc;
+            Boolean asc;
             if ("desc".equals(referenceName)) {
                 asc = false;
             } else if ("asc".equals(referenceName)) {
                 asc = true;
             } else {
+                asc = null;
+            }
+            if (asc == null) {
+                ctx.traceUnparsed("orderBy", arg);
                 continue;
             }
             QdPath path = resolvePath(call.getMethodExpression().getQualifierExpression(), ctx, 0);
             if (path == null) {
+                ctx.traceUnparsed("orderBy", arg);
                 continue;
             }
-            result.add(new OrderByItem(ctx.columnRefOf(path), asc));
+            items.add(new OrderByItem(ctx.columnRefOf(path), asc));
         }
-        return result;
+        return items;
+    }
+
+    /** groupBy(path...) → GROUP BY 列（D301 Q7：此前整段丢弃）。 */
+    private static void parseGroupBy(PsiMethodCallExpression segment, QdCtx ctx) {
+        for (PsiExpression arg : segment.getArgumentList().getExpressions()) {
+            QdPath path = resolvePath(arg, ctx, 0);
+            if (path == null) {
+                ctx.traceUnparsed("groupBy", arg);
+                continue;
+            }
+            ctx.groupBy.add(ctx.columnRefOf(path));
+        }
+    }
+
+    /** having(谓词) → HAVING 条件（D301 Q7：此前整段丢弃）。 */
+    private static void parseHaving(PsiMethodCallExpression segment, QdCtx ctx) {
+        for (PsiExpression arg : segment.getArgumentList().getExpressions()) {
+            int before = ctx.unknownMethods.size();
+            Condition condition = parsePredicate(arg, ctx, 0);
+            if (condition == null) {
+                // 谓词叶子多半已留痕；只在什么都没记下时补一条 having 级别的
+                if (ctx.unknownMethods.size() == before) {
+                    ctx.traceUnparsed("having", arg);
+                }
+                continue;
+            }
+            // SelectStatement.having 是单条件模型；多个实参时按 AND 组折叠，不丢任何一个。
+            ctx.having = ctx.having != null
+                    ? new Condition.Group(Connector.AND, List.of(ctx.having, condition), null)
+                    : condition;
+        }
     }
 
     /** update 系 set(path, 值) → SET 子句。 */
     private static void parseSet(PsiMethodCallExpression segment, QdCtx ctx) {
+        // D301 Q4：此前失败静默 return，而 sets 全空会让 SqlGenerator 的
+        // `if (sets.isNotEmpty())` 整段不渲染 → 产出 `UPDATE t_user WHERE id = 1`（语法非法）零提示。
+        // 走已存在的 unparsedSets 通道（buildWarning 已渲染它）。
         PsiExpression[] args = segment.getArgumentList().getExpressions();
-        if (args.length == 0) {
+        QdPath path = args.length > 0 ? resolvePath(args[0], ctx, 0) : null;
+        SqlValue value = args.length > 1 ? ExpressionEvaluator.evaluate(args[1]) : null;
+        if (path == null || value == null) {
+            ctx.traceUnparsedSet(segment);
             return;
         }
-        QdPath path = resolvePath(args[0], ctx, 0);
-        if (path == null) {
-            return;
-        }
-        if (args.length < 2) {
-            return;
-        }
-        SqlValue value = ExpressionEvaluator.evaluate(args[1]);
         ctx.sets.add(new SetClause(ctx.columnRefOf(path), value));
     }
 
-    /** columns(path...) → INSERT 列清单。 */
+    /**
+     * columns(path...) → INSERT 列槽（与实参**等长**）。
+     *
+     * <p>D301 Q5：**列解析失败时保留占位、绝不压缩下标**。原实现用 `mapNotNull` 直接滤掉失败列，
+     * 于是 `columns(a, b, c)` 里只有 `b` 失败时列清单变成 `[a, c]`，而 values 仍按下标取——
+     * `c` 拿到了 `b` 的值，产出**语法合法、数据错位**的 INSERT（比少列危险得多）。
+     * 返回等长槽列表（失败位 null），由渲染点成对剔除列与对应值。</p>
+     */
     private static List<ColumnRef> parsePathColumns(PsiMethodCallExpression segment, QdCtx ctx) {
-        List<ColumnRef> result = new ArrayList<>();
+        List<ColumnRef> slots = new ArrayList<>();
         for (PsiExpression arg : segment.getArgumentList().getExpressions()) {
             QdPath path = resolvePath(arg, ctx, 0);
-            if (path != null) {
-                result.add(ctx.columnRefOf(path));
+            if (path == null) {
+                ctx.traceUnparsed("columns", arg);
+                slots.add(null);
+            } else {
+                slots.add(ctx.columnRefOf(path));
             }
         }
-        return result;
+        return slots;
     }
 
     // ------------------------------------------------------------------
@@ -539,15 +647,35 @@ public final class QuerydslConverter {
      *  <li>方法调用形态：op = 方法名，receiver = 属性路径，实参求值；</li>
      *  <li>and/or/not → Group 递归组合。</li>
      * </ul>
+     *
+     * <p>D301（Q1/Q2）：**每个失败点都留痕**。此前失败一律 `return null`，后果分两档：</p>
+     * <ul>
+     *  <li>`where(p1, p2, ...)` 变长实参里丢一条 = 少一个 AND（触发面很宽：receiver 是方法调用时
+     *      `resolvePath` 进不了 `while` 循环 → null，`Expressions.*Template`、`eqAny/eqAll` 同样落空）；</li>
+     *  <li>`a.and(不支持的谓词)` 退化成 `a` —— **把 AND 悄悄消掉**，SQL 看起来完全正常。</li>
+     * </ul>
+     *
+     * <p>空集合 IN 早退（`values.isEmpty()`）**不留痕**：那是合法空语义，不是解析失败（计划册 §1.9.7）。</p>
      */
     private static Condition parsePredicate(PsiExpression expr, QdCtx ctx, int depth) {
         if (expr == null || depth > MAX_TRACE_DEPTH) {
             return null;
         }
+        // 括号包裹（`where((a.or(b)))`）：剥开后按内层语义解析，不因 PSI 多包一层就整条丢弃
+        if (expr instanceof PsiParenthesizedExpression parenthesized) {
+            return parsePredicate(parenthesized.getExpression(), ctx, depth);
+        }
         // 谓词变量追踪
         if (expr instanceof PsiReferenceExpression reference) {
             PsiElement resolved = reference.resolve();
             if (resolved instanceof PsiVariable variable) {
+                // BooleanBuilder 必须先分流：它的初始化式是 `new BooleanBuilder(...)`（PsiNewExpression），
+                // 走下面的初始式解析会落进「不是方法调用」分支留下假告警（空 builder 是合法形态）。
+                if (isBooleanBuilderType(variable.getType())) {
+                    return booleanBuilderCondition(variable, ctx, depth);
+                }
+                // 初始化式能解析出来 → 用它；初始化式自己失败时已在叶子处留痕，这里不重复记变量名
+                int before = ctx.unknownMethods.size();
                 PsiExpression init = variable.getInitializer();
                 if (init != null) {
                     Condition fromInit = parsePredicate(init, ctx, depth + 1);
@@ -555,17 +683,22 @@ public final class QuerydslConverter {
                         return fromInit;
                     }
                 }
-                if (isBooleanBuilderType(variable.getType())) {
-                    return booleanBuilderCondition(variable, ctx, depth);
+                if (ctx.unknownMethods.size() == before) {
+                    ctx.traceExpression(expr);
                 }
+                return null;
             }
+            // 谓词变量（方法参数、跨方法 builder 等）静态不可还原 —— 条件消失，必须可见
+            ctx.traceExpression(expr);
             return null;
         }
         if (!(expr instanceof PsiMethodCallExpression call)) {
+            ctx.traceExpression(expr);
             return null;
         }
         String op = call.getMethodExpression().getReferenceName();
         if (op == null) {
+            ctx.traceExpression(expr);
             return null;
         }
         PsiExpression receiver = call.getMethodExpression().getQualifierExpression();
@@ -573,116 +706,148 @@ public final class QuerydslConverter {
         if (GROUP_OPS.contains(op)) {
             Connector connector = "or".equals(op) ? Connector.OR : Connector.AND;
             if ("not".equals(op)) {
+                int before = ctx.unknownMethods.size();
                 Condition child = receiver != null ? parsePredicate(receiver, ctx, depth + 1) : null;
                 if (child == null) {
+                    // 子谓词已在叶子处留痕；只有「什么都没记下」时才补一条，避免同一事实说两遍
+                    if (ctx.unknownMethods.size() == before) {
+                        ctx.traceLabel(callLabel(call));
+                    }
                     return null;
                 }
                 return new Condition.Group(Connector.AND, List.of(child), null, true);
             }
-            List<Condition> children = new ArrayList<>();
-            if (receiver != null) {
-                Condition child = parsePredicate(receiver, ctx, depth + 1);
-                if (child != null) {
-                    children.add(child);
-                }
+            int before = ctx.unknownMethods.size();
+            Condition left = receiver != null ? parsePredicate(receiver, ctx, depth + 1) : null;
+            Condition right = args.length > 0 ? parsePredicate(args[0], ctx, depth + 1) : null;
+            if (left != null && right != null) {
+                return new Condition.Group(connector, List.of(left, right), null);
             }
-            if (args.length > 0) {
-                Condition child = parsePredicate(args[0], ctx, depth + 1);
-                if (child != null) {
-                    children.add(child);
-                }
+            // 单子收缩：能解析的那半原样出，丢掉的 AND 由失败侧留痕说明
+            if (left != null) {
+                return left;
             }
-            if (children.size() < 2) {
-                return children.isEmpty() ? null : children.get(0);
+            if (right != null) {
+                return right;
             }
-            return new Condition.Group(connector, children, null);
+            if (ctx.unknownMethods.size() == before) {
+                ctx.traceLabel(callLabel(call));
+            }
+            return null;
         }
         if (COMPARE_OPS.containsKey(op)) {
-            if (receiver == null) {
-                return null;
-            }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
             if (args.length == 0) {
+                ctx.traceLabel(callLabel(call));
                 return null;
             }
             SqlValue value = ExpressionEvaluator.evaluate(args[0]);
-            return new Condition.Simple(ctx.columnRefOf(path), COMPARE_OPS.get(op), value, null);
+            return new Condition.Simple(column, COMPARE_OPS.get(op), value, null);
         }
         if (IN_OPS.contains(op)) {
-            if (receiver == null) {
-                return null;
-            }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
             List<SqlValue> values = new ArrayList<>();
             for (PsiExpression arg : args) {
                 values.add(ExpressionEvaluator.evaluate(arg));
             }
+            // 空集合 IN 是合法空语义，不是解析失败——不留痕（计划册 §1.9.7）
             if (values.isEmpty()) {
                 return null;
             }
-            return new Condition.In(ctx.columnRefOf(path), "notIn".equals(op), values, null);
+            return new Condition.In(column, "notIn".equals(op), values, null);
         }
         if (UNARY_OPS.containsKey(op)) {
-            if (receiver == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
-                return null;
-            }
-            return new Condition.Unary(ctx.columnRefOf(path), UNARY_OPS.get(op), null);
+            return new Condition.Unary(column, UNARY_OPS.get(op), null);
         }
         if (LIKE_OPS.containsKey(op)) {
-            if (receiver == null) {
-                return null;
-            }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
             LikeOp likeOp = LIKE_OPS.get(op);
             if (args.length == 0) {
+                ctx.traceLabel(callLabel(call));
                 return null;
             }
             SqlValue value = ExpressionEvaluator.evaluate(args[0]);
-            return new Condition.Like(ctx.columnRefOf(path), likeOp.negated, value, likeOp.position, null);
+            return new Condition.Like(column, likeOp.negated, value, likeOp.position, null);
         }
         if (BETWEEN_OPS.contains(op)) {
-            if (receiver == null) {
-                return null;
-            }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
             if (args.length == 0) {
+                ctx.traceLabel(callLabel(call));
                 return null;
             }
             SqlValue lo = ExpressionEvaluator.evaluate(args[0]);
             if (args.length < 2) {
+                ctx.traceLabel(callLabel(call));
                 return null;
             }
             SqlValue hi = ExpressionEvaluator.evaluate(args[1]);
-            return new Condition.Between(ctx.columnRefOf(path), "notBetween".equals(op), lo, hi, null);
+            return new Condition.Between(column, "notBetween".equals(op), lo, hi, null);
         }
         if (BOOLEAN_OPS.contains(op)) {
-            if (receiver == null) {
+            ColumnRef column = columnRefOrTrace(receiver, ctx, depth, call);
+            if (column == null) {
                 return null;
             }
-            QdPath path = resolvePath(receiver, ctx, depth);
-            if (path == null) {
-                return null;
-            }
-            return new Condition.Simple(ctx.columnRefOf(path), "=",
+            return new Condition.Simple(column, "=",
                     new SqlValue.Literal("isTrue".equals(op) ? "TRUE" : "FALSE"), null);
         }
+        // 不在任何 op 名单里的方法（`Expressions.*Template` / `eqAny` / `eqAll` / case builder /
+        // 自研扩展谓词）：条件整条消失且此前零提示 —— 这是 Q1 触发面最宽的一处。
+        ctx.traceLabel(callLabel(call));
         return null;
+    }
+
+    /** 列引用解析 + 失败留痕（receiver 缺失/路径解析不出统一走 callLabel 摘要）。 */
+    private static ColumnRef columnRefOrTrace(PsiExpression receiver, QdCtx ctx, int depth,
+                                              PsiMethodCallExpression call) {
+        if (receiver == null) {
+            ctx.traceLabel(callLabel(call));
+            return null;
+        }
+        QdPath path = resolvePath(receiver, ctx, depth);
+        if (path == null) {
+            ctx.traceLabel(callLabel(call));
+            return null;
+        }
+        return ctx.columnRefOf(path);
+    }
+
+    /**
+     * 谓词调用的可读摘要：`eq(Expressions.lower(QUser.user.name), "x")`。
+     *
+     * <p>receiver 是**方法调用**时把它作为首项带上（那正是 `resolvePath` 解析不了、条件丢失的形态，
+     * 只写 `eq("x")` 用户对不上是哪一条）；receiver 是普通路径时列名已在 SQL 里可见，不重复。</p>
+     */
+    private static String callLabel(PsiMethodCallExpression call) {
+        String op = call.getMethodExpression().getReferenceName();
+        if (op == null) {
+            return argLabel(call);
+        }
+        List<String> parts = new ArrayList<>();
+        PsiExpression receiver = call.getMethodExpression().getQualifierExpression();
+        if (receiver instanceof PsiMethodCallExpression receiverCall) {
+            parts.add(argLabel(receiverCall));
+        }
+        for (PsiExpression arg : call.getArgumentList().getExpressions()) {
+            parts.add(argLabel(arg));
+        }
+        return parts.isEmpty() ? op : op + "(" + String.join(", ", parts) + ")";
     }
 
     /** BooleanBuilder 变量 and/or 引用链收集（`b.and(p1).or(p2)`）→ AND 组（OR 内嵌组）；按源码顺序连接。 */
@@ -690,13 +855,30 @@ public final class QuerydslConverter {
         if (depth > MAX_TRACE_DEPTH) {
             return null;
         }
-        // 初始谓词（new BooleanBuilder(pred)）
-        Condition initPredicate = null;
-        if (variable.getInitializer() instanceof PsiMethodCallExpression initCall) {
+        // 初始谓词。两种 initializer 形态都要认（D306a）：
+        //  - `new BooleanBuilder(pred)`      → initializer 是 PsiNewExpression（构造器实参）
+        //  - `new BooleanBuilder().and(pred)` → initializer 是 PsiMethodCallExpression（链式首参）
+        // 此前只认后者，`as? PsiMethodCallExpression` 对前者恒为 null → 初始谓词整条丢失；
+        // 若变量此后没有 and/or 引用，conditions 空且零留痕 → 静默产出无 WHERE 的 SELECT。
+        // `new BooleanBuilder()` 无参形态仍必须「零初始谓词」（合法空 builder，不得留痕）。
+        PsiExpression initArg = null;
+        if (variable.getInitializer() instanceof PsiNewExpression newInit) {
+            PsiExpression[] newArgs = newInit.getArgumentList() != null
+                    ? newInit.getArgumentList().getExpressions() : new PsiExpression[0];
+            initArg = newArgs.length > 0 ? newArgs[0] : null;
+        } else if (variable.getInitializer() instanceof PsiMethodCallExpression initCall) {
             PsiExpression[] initArgs = initCall.getArgumentList().getExpressions();
-            if (initArgs.length > 0) {
-                initPredicate = parsePredicate(initArgs[0], ctx, depth + 1);
+            initArg = initArgs.length > 0 ? initArgs[0] : null;
+        }
+        Condition initPredicate = null;
+        if (initArg != null) {
+            int before = ctx.unknownMethods.size();
+            Condition parsed = parsePredicate(initArg, ctx, depth + 1);
+            // 谓词叶子自己留过痕（未知 op / 变量）就不重复记；什么都没记下才补一条构造器级别的
+            if (parsed == null && ctx.unknownMethods.size() == before) {
+                ctx.traceUnparsed("BooleanBuilder", initArg);
             }
+            initPredicate = parsed;
         }
         List<Condition> conditions = new ArrayList<>();
         if (initPredicate != null) {
@@ -722,9 +904,15 @@ public final class QuerydslConverter {
         }
         refs.sort(Comparator.comparingInt((QuerydslConverter.RefEntry entry) -> entry.offset));
         for (RefEntry entry : refs) {
+            // D301 Q3：单条失败此前是裸 `continue`——该条条件从 WHERE 里消失且零提示；
+            // 全部失败时 WHERE 整段消失，比「少一条」更危险。
+            int before = ctx.unknownMethods.size();
             PsiExpression[] entryArgs = entry.call.getArgumentList().getExpressions();
             Condition arg = entryArgs.length > 0 ? parsePredicate(entryArgs[0], ctx, depth + 1) : null;
             if (arg == null) {
+                if (ctx.unknownMethods.size() == before) {
+                    ctx.traceUnparsed(entry.op != null ? entry.op : "and", entry.call);
+                }
                 continue;
             }
             if ("or".equals(entry.op) && !conditions.isEmpty()) {
@@ -736,6 +924,11 @@ public final class QuerydslConverter {
             }
         }
         if (conditions.isEmpty()) {
+            // 空 builder 是合法形态（`new BooleanBuilder()` 无 and/or 引用），不能报；
+            // 但**有引用却一条都没还原出来**说明条件真的丢了，必须留痕（计划册 Q3 修法）。
+            if (!refs.isEmpty()) {
+                ctx.traceName(variable.getName() != null ? variable.getName() : "BooleanBuilder");
+            }
             return null;
         }
         if (sawOr || conditions.size() == 1) {
@@ -957,11 +1150,32 @@ public final class QuerydslConverter {
         final List<Condition> conditions = new ArrayList<>();
         final List<OrderByItem> orderBy = new ArrayList<>();
         final List<SetClause> sets = new ArrayList<>();
-        List<ColumnRef> insertColumns = new ArrayList<>();
+        final List<ColumnRef> groupBy = new ArrayList<>();
+        Condition having;
+        /** INSERT 列槽：与 `columns(...)` 实参**等长**，失败位为 null（D301 Q5：绝不压缩下标）。 */
+        List<ColumnRef> insertColumnSlots = new ArrayList<>();
+        boolean columnsSegmentSeen;
         List<SqlValue> insertValues = new ArrayList<>();
         LimitClause limit;
         SqlValue offset;
         boolean joinSegmentSeen;
+
+        /**
+         * D301：解析失败时的留痕池（LinkedHashSet 保序去重）。
+         *
+         * <p>只收「命名认得、实参还原不出来」的项，**不收「不是我的链」**——后者由 `convert` 的
+         * `runCatching{}.getOrNull()` 与根路径失败处的 `return null` 承担（那是探针语义，
+         * 留痕会让所有 MP/MPJ/EasyQuery 链带假告警，见计划册 §1.9.1）。</p>
+         */
+        final LinkedHashSet<String> unknownMethods = new LinkedHashSet<>();
+
+        /**
+         * UPDATE 的 SET 失败项（`UpdateStatement.unparsedSets` 通道）。
+         *
+         * <p>与 unknownMethods 分开：这条通道的文案是「SET 片段无法解析，已省略」，
+         * 比「链方法无法解析」更准确——`set(...)` 的方法名本身是认得的。</p>
+         */
+        final List<String> unparsedSets = new ArrayList<>();
 
         /** 实体类 → TableInfo 缓存（QD 预览口径：实体注解映射）。 */
         private final Map<PsiClass, TableInfo> tableCache = new HashMap<>();
@@ -978,6 +1192,36 @@ public final class QuerydslConverter {
             orderBy.addAll(items);
         }
 
+        /** 丢一个语句成分并留痕（method 为所属段方法名，arg 原文进摘要）。 */
+        void traceUnparsed(String method, PsiExpression arg) {
+            unknownMethods.add(method + "(" + argLabel(arg) + ")");
+        }
+
+        /** 直接收录一条已拼好的留痕标签（谓词摘要本身已是 `op(args)` 形态，不二次包裹）。 */
+        void traceLabel(String label) {
+            unknownMethods.add(label);
+        }
+
+        /** 谓词整体无法还原（变量 / 未知表达式形态）：直接把原文作为名字。 */
+        void traceExpression(PsiElement expr) {
+            traceLabel(argLabel(expr));
+        }
+
+        /** 只剩一个名字可说时的留痕（如 builder 变量名）。 */
+        void traceName(String name) {
+            unknownMethods.add(name);
+        }
+
+        /** D295：按段名留痕（`where` 段零产出入口；与 traceName 同池，API 与另两家对齐）。 */
+        void recordUnknown(String name) {
+            traceName(name);
+        }
+
+        /** set(...) 失败：进 unparsedSets（专用文案通道）。 */
+        void traceUnparsedSet(PsiMethodCallExpression call) {
+            unparsedSets.add(callSummaryOf(call));
+        }
+
         /** 路径 → 列引用：属性列名 = 实体注解映射（columnByField）或 snake 兜底；嵌套路径末段近似。 */
         ColumnRef columnRefOf(QdPath path) {
             String columnName;
@@ -991,5 +1235,31 @@ public final class QuerydslConverter {
             }
             return new ColumnRef(columnName);
         }
+    }
+
+    /**
+     * 实参短标签：取 PSI 原文、压平空白、按 MAX_TRACE_ARG_LENGTH 截断。
+     *
+     * <p>与 `WrapperConverter.callSummaryLabel` 同口径（名字带实参摘要）——但那条通道吃的是
+     * `WrapperCall`（已解析模型），本转换器手上只有 PSI，故共用不了同一实现（L117 的
+     * 「同源」约束在这里落在「形态与措辞一致」上，不是同一函数）。</p>
+     */
+    private static String argLabel(PsiElement arg) {
+        String text = arg.getText().replaceAll("\\s+", " ").trim();
+        // 极端长表达式（嵌套三元 / 多行构造）截断，避免把面板红字挤爆
+        return text.length() <= MAX_TRACE_ARG_LENGTH ? text
+                : text.substring(0, MAX_TRACE_ARG_LENGTH - 1) + "…";
+    }
+
+    /** `set(path, 值)` 的原文摘要（保序去重由调用侧负责）。 */
+    private static String callSummaryOf(PsiMethodCallExpression call) {
+        String methodName = call.getMethodExpression().getReferenceName() != null
+                ? call.getMethodExpression().getReferenceName()
+                : call.getMethodExpression().getText();
+        List<String> argLabels = new ArrayList<>();
+        for (PsiExpression arg : call.getArgumentList().getExpressions()) {
+            argLabels.add(argLabel(arg));
+        }
+        return methodName + "(" + String.join(", ", argLabels) + ")";
     }
 }

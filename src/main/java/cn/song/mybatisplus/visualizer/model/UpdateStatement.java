@@ -26,10 +26,21 @@ public final class UpdateStatement extends SqlStatement {
     private final List<JoinClause> joins;
     private final List<String> unparsedSets;
     private final List<String> rawTailParams;
+    /** D278 缺口 C：解析期未识别的链方法名（写族同样需要可见性——少条件的 UPDATE 命中行数往往比查询更多）。 */
+    private final List<String> unknownMethods;
+    /** D305：更新链上的 {@code limit n}（MyBatis Dynamic SQL 的 update(...).limit(n)、MP 的 last("LIMIT n")）。 */
+    private final LimitClause limit;
 
     public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
                            String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
                            List<String> rawTailParams) {
+        this(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams, List.of(), null);
+    }
+
+    /** D278 缺口 C + D305 主构造（master 侧末位追加默认参数，既有构造点零改动）。 */
+    public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
+                           String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
+                           List<String> rawTailParams, List<String> unknownMethods, LimitClause limit) {
         this.table = table;
         this.sets = sets;
         this.conditions = conditions;
@@ -38,6 +49,8 @@ public final class UpdateStatement extends SqlStatement {
         this.joins = joins;
         this.unparsedSets = unparsedSets == null ? List.of() : List.copyOf(unparsedSets);
         this.rawTailParams = rawTailParams == null ? List.of() : List.copyOf(rawTailParams);
+        this.unknownMethods = unknownMethods == null ? List.of() : List.copyOf(unknownMethods);
+        this.limit = limit;
     }
 
     public UpdateStatement(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
@@ -94,10 +107,21 @@ public final class UpdateStatement extends SqlStatement {
         return rawTailParams;
     }
 
+    /** D278 缺口 C：解析期未识别的链方法名（master 侧已上提 SqlStatement 基类；车道E 收口时归并）。 */
+    public List<String> getUnknownMethods() {
+        return unknownMethods;
+    }
+
+    /** D305：更新链上的 limit（渲染与否由方言 supportsUpdateLimit 与语句形态共同决定）。 */
+    public LimitClause getLimit() {
+        return limit;
+    }
+
     public UpdateStatement copy(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
                                 String tableAlias, List<JoinClause> joins, List<String> unparsedSets,
                                 List<String> rawTailParams) {
-        return new UpdateStatement(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams);
+        return new UpdateStatement(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams,
+                unknownMethods, limit);
     }
 
     public UpdateStatement copy(TableInfo table, List<SetClause> sets, List<Condition> conditions, String rawTail,
@@ -121,18 +145,22 @@ public final class UpdateStatement extends SqlStatement {
                 && Objects.equals(tableAlias, that.tableAlias)
                 && Objects.equals(joins, that.joins)
                 && Objects.equals(unparsedSets, that.unparsedSets)
-                && Objects.equals(rawTailParams, that.rawTailParams);
+                && Objects.equals(rawTailParams, that.rawTailParams)
+                && Objects.equals(unknownMethods, that.unknownMethods)
+                && Objects.equals(limit, that.limit);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams);
+        return Objects.hash(table, sets, conditions, rawTail, tableAlias, joins, unparsedSets, rawTailParams,
+                unknownMethods, limit);
     }
 
     @Override
     public String toString() {
         return "UpdateStatement(table=" + table + ", sets=" + sets + ", conditions=" + conditions + ", rawTail="
                 + rawTail + ", tableAlias=" + tableAlias + ", joins=" + joins + ", unparsedSets=" + unparsedSets
-                + ", rawTailParams=" + rawTailParams + ")";
+                + ", rawTailParams=" + rawTailParams + ", unknownMethods=" + unknownMethods
+                + ", limit=" + limit + ")";
     }
 }

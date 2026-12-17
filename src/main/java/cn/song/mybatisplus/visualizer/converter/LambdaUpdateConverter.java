@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.converter;
 import cn.song.mybatisplus.visualizer.model.SetClause;
 import cn.song.mybatisplus.visualizer.model.SqlFragment;
 import cn.song.mybatisplus.visualizer.model.SqlStatement;
+import cn.song.mybatisplus.visualizer.model.SelectStatement;
 import cn.song.mybatisplus.visualizer.model.SqlValue;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.model.UpdateStatement;
@@ -34,7 +35,6 @@ public final class LambdaUpdateConverter implements WrapperConverter {
     private static final String SET_INCR = "setIncrBy";
     private static final String SET_DECR = "setDecrBy";
     private static final String SET_IF_EXISTS = "setIfExists";
-    private static final String LAST = "last";
     private static final Set<String> SET_METHODS = Set.of(SET, SET_SQL, SET_INCR, SET_DECR, SET_IF_EXISTS);
 
     @Override
@@ -54,32 +54,43 @@ public final class LambdaUpdateConverter implements WrapperConverter {
             }
         }
 
+        // 条件部分：过滤 set/setSql/setIncrBy/setDecrBy 调用后复用 Query 解析（QueryWrapperParser 忽略未知方法，天然兼容）
+        // D305：`last` 必须留给解析器——`last("LIMIT n")` 的 limit 只在解析器里成形（此前这里
+        // 把 last 整段剔掉，parsed.limit 恒为 null，写族 LIMIT 因此静默丢）。非 limit 的 last
+        // 由 rawTailFragment 渲染进 rawTail，解析期那条「last 无法解析」的红字随渲染一并滤掉
+        //（与 LambdaDeleteConverter 同口径，D297）。
         List<WrapperCall> conditionCalls = new ArrayList<>();
         for (WrapperCall call : chain.getCalls()) {
-            if (!SET_METHODS.contains(call.getMethodName()) && !LAST.equals(call.getMethodName())) conditionCalls.add(call);
+            if (!SET_METHODS.contains(call.getMethodName())) conditionCalls.add(call);
         }
-        List<cn.song.mybatisplus.visualizer.model.Condition> conditions = new QueryWrapperParser(table)
-                .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), conditionCalls, null, false, false, false, false, null))
-                .getConditions();
+        SelectStatement parsed = new QueryWrapperParser(table)
+                .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), conditionCalls, null, false, false, false, false, null));
+        List<cn.song.mybatisplus.visualizer.model.Condition> conditions = parsed.getConditions();
 
-        // last 非 limit 尾缀（U05）：`last("AND (last_total - n >= 0)")` 原样追加到语句末尾
-        // T-UpdateSetSqlConcat：片段位取 asSqlFragment——`last("AND (last_total - " + n + " >= 0)")` 不再整段丢弃
-        SqlFragment tailFragment = null;
-        for (WrapperCall call : chain.getCalls()) {
-            if (LAST.equals(call.getMethodName())) {
-                SqlFragment f = WrapperConverterKt.asSqlFragment(argAt(call.getArgs(), 0));
-                if (f != null && f.getText() != null && !f.getText().regionMatches(true, 0, "limit", 0, 5)) {
-                    tailFragment = f;
-                    break;
-                }
-            }
+        // D289：判据抽到 rawTailFragment（此前本文件与 UpdateJoinConverter 各有一份逐字相同的副本，
+        // 而 SqlPreviewService 的实体更新分支漏得最彻底——rawTail 一次都没被渲染过）
+        // D293：取**最后**一条非 limit 尾缀而非第一条——MP 的 `last()` 是覆盖语义
+        //（AbstractWrapper.java:264-269 的 setStringValue），多次调用只有最后一次生效。
+        // 语义修正落在 rawTailFragment 内，两处 converter 同时受益。
+        SqlFragment tailFragment = WrapperConverterKt.rawTailFragment(chain);
+
+        // D278 缺口 C：未识别方法名随之带出（UPDATE 少条件同样静默产错 SQL）
+        // D305：非 limit 的 last 已由 rawTail 渲染，解析期那条红字是假警报（对齐删除族口径）
+        List<String> unknownMethods = new ArrayList<>();
+        for (String name : parsed.getUnknownMethods()) {
+            if (tailFragment == null || !WrapperConverterKt.isRawTailLabel(name)) unknownMethods.add(name);
         }
 
         // joins 是 Kotlin data class 的非空默认参数（= emptyList()）；Java 侧必须显式传空集合，不能传 null
+        // D305（L122 同族普查）：`last("LIMIT n")` 与删除族同形态——解析成功却被整段丢弃，
+        // 预览产出无 LIMIT 的 UPDATE（改得比用户写的多）。渲染与否由 SqlGenerator 按方言与
+        // 单表形态守门。
         return new UpdateStatement(table, sets, conditions,
                 tailFragment != null ? tailFragment.getText() : null, null, List.of(),
                 unparsedSets,
-                tailFragment != null ? tailFragment.getParams() : List.of());
+                tailFragment != null ? tailFragment.getParams() : List.of(),
+                unknownMethods,
+                parsed.getLimit());
     }
 
     /**

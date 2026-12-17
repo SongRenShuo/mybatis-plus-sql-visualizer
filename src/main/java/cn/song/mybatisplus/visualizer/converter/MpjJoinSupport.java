@@ -50,15 +50,25 @@ public final class MpjJoinSupport {
      * @param mainAlias 主表别名（ON 右列归属）
      * @param project   调用方项目（T-FS-04）：类名兜底推断（关联实体类 PSI 不可解析时）
      *   按该项目读项目级表配置；null = 未提供（沿用「首个打开项目」既有语义）
+     * @param aliases   D311：调用方按完整 joinCalls 列表预先分配好的别名表（见
+     *   {@link WrapperConverterKt#assignMpjJoinAliases}）。必须与 FROM 侧同一份——传 null 时该次 join
+     *   单独算别名（只用于没有序号语义的旁路调用，会让连续多个无别名 join 都得到 {@code t1}，
+     *   勿在正常解析路径使用）
      */
-    public JoinClause parseJoin(WrapperCall call, String mainAlias, Project project) {
+    public JoinClause parseJoin(WrapperCall call, String mainAlias, Project project, WrapperConverterKt.MpjJoinAliases aliases) {
         JoinType type;
         switch (call.getMethodName()) {
             case "leftJoin" -> type = JoinType.LEFT;
             case "innerJoin" -> type = JoinType.INNER;
             case "rightJoin" -> type = JoinType.RIGHT;
             case "fullJoin" -> type = JoinType.FULL;
-            default -> type = JoinType.INNER;
+            // 自定义关键字：实际连接词来自首参（customKeyword 覆盖 type），type 只是占位
+            case "join" -> type = JoinType.INNER;
+            // D284：不再兜底猜类型。写族此前用的是 INNER，同样属「语法合法、语义错、零提示」。
+            // 调用方已按 JOIN_METHODS 过滤，走到这里说明名字不在集合内——返回 null 由调用方留痕。
+            default -> {
+                return null;
+            }
         }
         List<WrapperArg> args = call.getArgs();
 
@@ -118,7 +128,13 @@ public final class MpjJoinSupport {
         // T-FS-04：类名兜底推断显式传调用方 project——多项目同开且项目级表配置不同时，
         // 表名修饰不再受「首个打开项目」影响（project 由 SPI 入参透传，null 时行为不变）
         String tableName = tableInfo != null ? tableInfo.getTableName() : EntityResolver.inferDecoratedTableName(className, project);
-        String alias = lowerFirst(className);
+        // D311：别名优先取调用方预分配的 MPJ 真实值（显式别名 / t+全局序号）；缺省时按单条 join 现算
+        // （显式别名形态仍优先于序号；序号兜底用共享函数，不再回落「类名首字母小写」）
+        String alias = aliases != null && aliases.aliasOf(call) != null
+            ? aliases.aliasOf(call)
+            : (WrapperConverterKt.explicitJoinAliasForSupport(call) != null
+                ? WrapperConverterKt.explicitJoinAliasForSupport(call)
+                : (WrapperConverterKt.MpjDefaultJoinAlias.PREFIX + 1));
         List<Condition> onConditions = new ArrayList<>();
 
         List<WrapperArg> rest = args.size() > 1 ? args.subList(1, args.size()) : java.util.List.of();
@@ -212,18 +228,7 @@ public final class MpjJoinSupport {
         return result;
     }
 
-    /** 首参是否为布尔条件前缀。 */
-    private static boolean isFlagArgument(WrapperArg arg) {
-        if (arg instanceof WrapperArg.ColumnArg) return false;
-        SqlValue value = WrapperConverterKt.asValue(arg);
-        // T-UpdateSetSqlConcat：带片段形态的运行期实参是 SQL 片段（`leftJoin("... " + x, ...)`），
-        // 不是布尔前缀——否则片段会被当 flag 吞掉，真正的片段位被错取成第二参
-        if (value instanceof SqlValue.Placeholder && WrapperConverterKt.asSqlFragment(arg) != null) return false;
-        if (value instanceof SqlValue.Literal lit) {
-            return "true".equals(lit.getUnquoted()) || "false".equals(lit.getUnquoted());
-        }
-        return value instanceof SqlValue.Placeholder;
-    }
+    // D284：isFlagArgument 收敛到 WrapperConverterKt 共享（L117：三份私有副本一改就漂）
 
     private static String lowerFirst(String name) {
         if (name.isEmpty()) return name;

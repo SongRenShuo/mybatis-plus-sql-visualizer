@@ -449,7 +449,7 @@ public final class DerivedQueryConverter {
                 return new ColumnRef(null, embedded.getColumnName(), null, null, null, null, null);
             }
             // 驼峰转下划线兜底
-            return new ColumnRef(null, NamingStrategy.INSTANCE.toSnakeCase(propertyPath), null, null, null, null, null);
+            return new ColumnRef(null, NamingStrategy.hibernateSnakeCase(propertyPath), null, null, null, null, null);
         }
 
         /**
@@ -459,7 +459,7 @@ public final class DerivedQueryConverter {
          *       输出：ColumnRef(tableAlias="address", columnName="city")
          */
         private ColumnRef resolveNestedColumn(@NotNull String remainingPath, @NotNull String alias) {
-            String columnName = NamingStrategy.INSTANCE.toSnakeCase(remainingPath);
+            String columnName = NamingStrategy.hibernateSnakeCase(remainingPath);
             return new ColumnRef(alias, columnName, null, null, null, null, null);
         }
     }
