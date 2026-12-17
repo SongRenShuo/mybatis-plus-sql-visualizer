@@ -92,7 +92,7 @@ public final class SelectStatement extends SqlStatement {
         this.rawFirstParams = rawFirstParams == null ? List.of() : List.copyOf(rawFirstParams);
         this.rawAroundParams = rawAroundParams == null ? List.of() : List.copyOf(rawAroundParams);
         this.comment = comment;
-        this.unions = unions;
+        this.unions = unions == null ? List.of() : unions;
         this.fromSubQuery = fromSubQuery;
         this.fillClauses = fillClauses;
         this.unknownMethods = unknownMethods == null ? List.of() : List.copyOf(unknownMethods);
