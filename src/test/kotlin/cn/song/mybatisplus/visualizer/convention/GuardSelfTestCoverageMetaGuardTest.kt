@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.convention
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.FileNotFoundException
 
 /**
  * 守卫自证覆盖率元守卫（T-GuardSelfTestCoverage T-GSC-01，O-50 / 第十轮报告 §7.2 Z-30）。
@@ -123,7 +124,16 @@ class GuardSelfTestCoverageMetaGuardTest {
     private fun testRoot(): File = repoRoot().resolve("src/test/kotlin")
 
     /** 登记表路径是 `cn/song/mybatisplus/visualizer/` 之后的包相对路径（如 `convention/XxxTest.kt`）。 */
-    private fun sourceOf(entryPath: String): String = File(testRoot(), TEST_PKG + entryPath).readText()
+    private fun sourceOf(entryPath: String): String {
+        // k2j 双根：部分守卫在端口轮转成 .java（如 update/UpdateZipGuardTest.java），
+        // 只读 Kotlin 根会 FileNotFoundException，进而让五个遍历登记表的守卫整体失败。
+        val candidates = listOf(
+            File(testRoot(), TEST_PKG + entryPath),
+            File(repoRoot().resolve("src/test/java"), TEST_PKG + entryPath),
+        )
+        return candidates.firstOrNull { it.isFile }?.readText()
+            ?: throw FileNotFoundException(candidates.joinToString { it.path })
+    }
 
     /** 全量测试源码（包相对路径 → 文本）；k2j 双根：src/test/kotlin（.kt）+ src/test/java（.java）。 */
     private fun allTestSources(): List<Pair<String, String>> =
@@ -1206,9 +1216,10 @@ class GuardSelfTestCoverageMetaGuardTest {
                 "断言经 assertDenied(:17)/assertAllowed(:24) 助手内联在 @Test",
             ),
             GuardEntry(
-                "update/UpdateZipGuardTest.kt",
+                "update/UpdateZipGuardTest.java",
                 emptyList(),
-                "断言直接内联在 @Test；withTempZip/manualZip/concatManualZips 为夹具",
+                "断言直接内联在 @Test；withTempZip/manualZip/concatManualZips 为夹具。" +
+                    "k2j 端口轮把该文件转成 .java（master 侧仍为 .kt），登记路径随实际文件改，sourceOf 双根读取",
             ),
             // ---- 2026-09-22 合并 master 后补登记（master 侧 O-48/O-49 批次新增的守卫类） ----
             GuardEntry(
@@ -1414,7 +1425,20 @@ class GuardSelfTestCoverageMetaGuardTest {
             ),
             GuardEntry(
                 "sql/verify/DialectDocTableGuardTest.kt",
-                listOf(DecisionFn("docTableViolations", FnKind.VIOLATIONS)),
+                listOf(
+                    DecisionFn("docTableViolations", FnKind.VIOLATIONS),
+                    // T-DialectDocGuardTiering：与 master 同表口径——两个归类器是族判定的事实源，
+                    // 分档谓词只被 classifyPagination 转发调用，自证语料经该边到达。
+                    DecisionFn("classifyPagination", FnKind.SITES),
+                    DecisionFn("classifyUpsert", FnKind.SITES),
+                    DecisionFn(
+                        "isVersionTiered",
+                        FnKind.HELPER,
+                        "分档写法谓词（ROWNUM 与 FETCH 同在且带分档措辞），判定面是 classifyPagination；" +
+                            "自证经该转发边到达",
+                        via = listOf("classifyPagination"),
+                    ),
+                ),
                 "文档站方言表守卫（637da736，k2j 扫描根适配 src/main/java）：文档站方言表与 Dialect" +
                     "实现族一致性机器校验——分页/UPSERT 两族中英四表 + identity 包装声明覆盖。判定内核" +
                     "docTableViolations 按「文档行↔实现能力」双向对账产违规点；方言表扫的是兄弟文档站仓" +
@@ -1486,6 +1510,95 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "守卫放在查表后就永不执行）。无「返回违规点集合」的具名判定函数，故 decisionFns 留空；" +
                     "灵敏度=把守卫挪到注册表查询之后必红。" +
                     "（master 侧此件已登记，k2j 本轮随车道 B 移植补齐）",
+            ),
+            // ---- T-SyncK2JMaster182 守卫基线重登：同步批次带来的新守卫 + 命名兜底面命中项 ----
+            GuardEntry(
+                "config/GutterYieldRefreshScopeGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep34 券02 守卫：同类插件共存让位时，gutter 重算不得退回无参 " +
+                    "DaemonCodeAnalyzer.restart() 全项目重分析。判据按 refreshGutterLineMarkers 方法体切片，" +
+                    "断言无参 restart 命中为 0 且有带实参的调用；无「返回违规点集合」的具名判定内核" +
+                    "（bareRestartCount 返回 Int、refreshBody 返回 String），故 decisionFns 留空；" +
+                    "合成样本正反两态自证。master 同款登记，182 同步引入本文件时补登。",
+            ),
+            GuardEntry(
+                "converter/InCollectionLiteralExpandGuardTest.java",
+                emptyList(),
+                "D331（FR-0051）守卫：in/notIn 值位集合字面量逐元素展开、空集合省略条件且留痕、" +
+                    "raw Wrapper 给可见归因；断言走真实 PSI 链路并内联于用例。类中无 Boolean 形态谓词、" +
+                    "无「返回违规点集合」的具名判定内核，故 decisionFns 留空。master 侧同名文件为 .kt，" +
+                    "k2j 端口转成 .java，登记路径随实际文件重登。",
+            ),
+            GuardEntry(
+                "log/DiagnosticsTickAgentLookupGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep35 券04 守卫：SQL 日志面板诊断拍两个取数点不得为状态栏实例化 AgentManager，" +
+                    "须经 getServiceIfCreated 只读已建实例。按方法体切片再剥注释计数；" +
+                    "无「返回违规点集合」的具名判定内核（eagerCount/lazyCount 返回 Int、bodyOf/stripComments " +
+                    "返回 String），故 decisionFns 留空；合成样本正反态自证。",
+            ),
+            GuardEntry(
+                "sql/MultiValueInputGuardTest.kt",
+                emptyList(),
+                "FR-0052 / D332 守卫：钉住多值输入解析的 18 条输入→值序矩阵、粘贴规范化闸门与 " +
+                    "splitList 委派上限语义，断言全部内联于 @Test。无 Boolean 形态谓词、" +
+                    "无「返回违规点集合」的具名判定内核，故 decisionFns 留空；" +
+                    "四组反向探针（split 回退/引号态/外壳剥离/粘贴闸门）实跑自证。",
+            ),
+            GuardEntry(
+                "ui/FrameJumpNavigateGuardTest.kt",
+                emptyList(),
+                "T-FrameJumpReadAction 守卫：PSI 导航走 navigatePsiUnderWriteIntent，" +
+                    "planFrameJump 不得在 EDT 直调 resolveFrameTarget（须 ReadAction.nonBlocking 委派）。" +
+                    "断言内联于用例；targetSource/navigateCallOffsets/functionBodyRange/" +
+                    "openFileDescriptorReceiverStart 为夹具，非 Boolean 谓词、非违规点集合形态；" +
+                    "合成裸调 navigate/合法形态正反两态自证。",
+            ),
+            GuardEntry(
+                "ui/SqlPreviewDialogSizeGuardTest.kt",
+                listOf(DecisionFn("sizeApplicationViolations", FnKind.VIOLATIONS)),
+                "T-PreviewDialogInitialSize 守卫：SqlPreviewDialog.initialSize() 调用点缺失会让弹窗静默退回 " +
+                    "按内容 pack。判定内核 sizeApplicationViolations 在掩码文本上返回违规说明集合" +
+                    "（调用点 <2 / init 块缺 initialSize / init 块缺 setSize），由本文件自证用例直接引用" +
+                    "（删 setSize、只剩注释、生产形态放行三态）。",
+            ),
+            GuardEntry(
+                "ui/highlight/SqlCompletionContributorContainerSyncGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep35 券05d 守卫：SqlCompletionContributor 两张弱键表须 synchronizedMap 包装、" +
+                    "日志预算读-改-写整段持锁。按方法体切片剥注释计数；" +
+                    "无「返回违规点集合」的具名判定内核（bareDeclCount/wrappedDeclCount 返回 Int、" +
+                    "budgetBlock/stripComments 返回 String），故 decisionFns 留空；合成样本正反态自证。",
+            ),
+            GuardEntry(
+                "update/UpdateChannelSyncGuardTest.kt",
+                listOf(DecisionFn("channelDriftViolations", FnKind.VIOLATIONS)),
+                "内测通道两份清单同步守卫：update/plugins.xml 最新条目须与 update/update.json 同版同址。" +
+                    "判定内核 channelDriftViolations 返回违规说明集合，本文件「自证_」用例直接覆盖" +
+                    "事故形态/同版不同址/语义序/仿冒条目/坏输入等形态。",
+            ),
+            GuardEntry(
+                "update/UpdateZipGuardTest.java",
+                emptyList(),
+                "更新包 ZIP 结构守卫：断言直接内联在 @Test；withTempZip/manualZip/concatManualZips " +
+                    "为夹具，无 Boolean 形态谓词、无「返回违规点集合」的具名判定内核。" +
+                    "k2j 由 master 的 .kt 转成 .java，登记路径随实际文件重登。",
+            ),
+            GuardEntry(
+                "xml/XmlPreviewParseOnceGuardTest.kt",
+                emptyList(),
+                "T-PreviewParseOnce 守卫：零 include 文本预筛、共享调用方 DOM、四形态 include 新旧路径等价、" +
+                    "IDE 路径每次预览整份解析恰 1 次。断言全部内联于 @Test，" +
+                    "无 Boolean 形态谓词、无「返回违规点集合」的具名判定内核，故 decisionFns 留空；" +
+                    "撤预筛/恢复二次解析/挪扫描位置三组反向探针自证。",
+            ),
+            GuardEntry(
+                "convention/LessonsSourceScanSupport.kt",
+                listOf(DecisionFn("fnSites", FnKind.HELPER)),
+                "共享夹具（非测试类）：fnSites 命中 *Sites 命名兜底面，但只枚举函数声明、不返回违规点，" +
+                    "故按 HELPER 登记。master 侧靠 sharedFieldCarrierViolations 的转发边覆盖；" +
+                    "k2j 树未移植该守卫，本轮在同文件补 `testFnSitesSelfTest` 最小样本自证，" +
+                    "避免无调用边却长期豁免。",
             ),
         )
     }

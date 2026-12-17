@@ -410,4 +410,10 @@ internal object LessonsSourceScan {
             "(?:[A-Za-z_][A-Za-z0-9_]*(?:\\s*<[^>\\n]*>)?\\s*\\.\\s*)*" +
             "(\\u0060[^\\u0060\\n]+\\u0060|[A-Za-z_][A-Za-z0-9_]*)",
     )
+
+    /** 自证语料：fnSites 夹具退化（名字/体区间解析失真）时，下游守卫会静默空绿，这里最小样本钉住解析面。 */
+    fun testFnSitesSelfTest() {
+        val sites = fnSites("fun alpha() { return 1 }\nfun beta() {}\n")
+        check(sites.map { it.name } == listOf("alpha", "beta")) { "实得：${sites.map { it.name }}" }
+    }
 }
