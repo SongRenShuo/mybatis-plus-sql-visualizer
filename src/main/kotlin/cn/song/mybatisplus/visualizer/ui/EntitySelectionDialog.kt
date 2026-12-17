@@ -78,6 +78,9 @@ class EntitySelectionDialog(
 
     init {
         title = MpSqlVisualizerBundle.message("dialog.selectEntity.title")
+        // 插件语言独立于 IDE 语言：显式覆盖默认 OK/Cancel 文案（见 MultiValuePasteDialog 同款说明）。
+        setOKButtonText(MpSqlVisualizerBundle.message("dialog.ok"))
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"))
         init()
     }
 
@@ -137,8 +140,10 @@ class EntitySelectionDialog(
                 {
                     scanButton?.isEnabled = true
                     if (refreshed != null) {
+                        // T4/FR-0061：扫库与 EDT 回填之间可能隔着模态重解析，扫描时拿到的 PsiClass
+                        // 可能已失效；回填前只剔除失效候选，有效路径的候选内容与顺序保持不变。
                         currentRows.clear()
-                        currentRows.addAll(refreshed)
+                        currentRows.addAll(dropInvalidCandidates(refreshed))
                         rebuildRows()
                     }
                 },
@@ -164,6 +169,15 @@ class EntitySelectionDialog(
         val table = row.tableName ?: return@map row
         row.copy(candidates = SqlToJavaConverter.findCandidates(project, table).map { it.psiClass })
     }
+
+    /**
+     * T4/FR-0061：EDT 回填前剔除已失效的候选 PsiClass（模态期重解析会打掉扫描时拿到的实例）。
+     *
+     * 纯函数、无副作用：只按 `isValid` 过滤每行的 candidates，行数/顺序/其它字段原样保留；
+     * 全失效的行变成空候选行（[createCenterPanel] 本就支持无候选行），不额外改选择状态。
+     */
+    internal fun dropInvalidCandidates(rows: List<TableRow>): List<TableRow> =
+        rows.map { row -> row.copy(candidates = row.candidates.filter { it.isValid }) }
 
     /** 重建行 UI（保留用户已选：`selections` 不重置，由 [buildRow] → [refreshRow] 按既有选择渲染）。 */
     private fun rebuildRows() {
@@ -250,11 +264,13 @@ class EntitySelectionDialog(
      * T-M44 审计兜底：name/qualifiedName 读取（触发 stub 访问）包在 ReadAction 内。
      *
      * @param psiClass 目标 PsiClass
-     * @return Pair(显示名, 全合格名)；name 为 null 时返回 null
+     * @return Pair(显示名, 全合格名)；psiClass 已失效或 name 为 null 时返回 null
      */
     @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     internal fun resolveQualifiedNameForTest(psiClass: PsiClass): Pair<String, String?>? {
         return ReadAction.compute<Pair<String, String?>?, Throwable> {
+            // T4/FR-0061：ReadAction 只给读权限，不保证实例仍活；先复核再读 name/qualifiedName。
+            if (!psiClass.isValid) return@compute null
             val name = psiClass.name ?: return@compute null
             name to psiClass.qualifiedName
         }

@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.execute.detailMessage
 import cn.song.mybatisplus.visualizer.execute.statusMessage
 import cn.song.mybatisplus.visualizer.execute.installOutputHistoryFillLayout
 import cn.song.mybatisplus.visualizer.execute.applyConsoleBottomCollapse
+import cn.song.mybatisplus.visualizer.execute.resultMountedIn
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.sql.ExplainGate
 import cn.song.mybatisplus.visualizer.sql.MySqlDialect
@@ -2736,8 +2737,10 @@ internal fun SqlPreviewPanel.prepareDefaultConsole(surfaceFailure: Boolean = fal
  * 组件来源三级回落：`preparedResultComponent` → `preparedUi.getComponent()` → 放弃并告警
  *（不猜、不新建，避免把别的容器顶上去）。
  */
-private fun SqlPreviewPanel.ensureResultBottomMounted(sp: javax.swing.JSplitPane) {
-    if (sp.bottomComponent != null) return
+private fun SqlPreviewPanel.ensureResultBottomMounted(
+    sp: javax.swing.JSplitPane,
+    embedMode: ConsoleEmbedMode = ConsoleEmbedMode.EXECUTE,
+) {
     val log = com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
     val result = cn.song.mybatisplus.visualizer.execute.DataSourceSelector.preparedResultComponent
         ?: runCatching {
@@ -2752,11 +2755,21 @@ private fun SqlPreviewPanel.ensureResultBottomMounted(sp: javax.swing.JSplitPane
         )
         return
     }
-    (result.parent)?.takeIf { it !== sp }?.remove(result)
-    sp.bottomComponent = result
-    sp.revalidate()
-    sp.repaint()
-    log.info("[M36] result bottom re-mounted on embed (was stolen): id=${System.identityHashCode(result)}")
+    // T-ResultAreaFlicker T1：底槽常驻，split 的 bottomComponent 恒非空——判据改为「结果组件是否
+    // 仍在底槽内」（旧判据 `bottomComponent == null` 在 T1 后恒 false，等于补挂永不触发）。
+    if (resultMountedIn(sp, result)) return
+
+    // T2：**不立即抢**——交给协调器的静默期去抖（与回收守卫同一个单飞入口），避免「DBN 拿走 →
+    // 立即挂回 → DBN 再拿走」的 ≈300ms 拉锯（用户录屏实证的闪烁本体）。
+    // force=true：面板正在嵌入这个控制台，控制台是活的（无需再验 isShowing）。
+    cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.noteDetach(
+        sp = sp,
+        candidate = result,
+        log = log,
+        embedMode = embedMode,
+        force = true,
+        reason = "ensure-embed",
+    )
 }
 
 internal fun SqlPreviewPanel.embedConsole(consoleComponent: JComponent, embedMode: ConsoleEmbedMode = ConsoleEmbedMode.EXECUTE) {
@@ -2802,8 +2815,10 @@ internal fun SqlPreviewPanel.embedConsole(consoleComponent: JComponent, embedMod
         // ServiceViewComponentWrapper，`JSplitPane.remove()` 会把 rightComponent 置 null。
         // 同实例早退前必须补挂，否则复用已备控制台的路径（日志无 attachConsole、无新 split）
         // 永远不会恢复下半区。
-        if (consoleComponent is javax.swing.JSplitPane && consoleComponent.bottomComponent == null) {
-            ensureResultBottomMounted(consoleComponent)
+        // T-ResultAreaFlicker T1：判据从 `bottomComponent == null` 改为「结果组件是否仍在底槽内」
+        // （底槽常驻，bottomComponent 恒非空）——无条件进 ensure，由它按在位判据决定是否记失联。
+        if (consoleComponent is javax.swing.JSplitPane) {
+            ensureResultBottomMounted(consoleComponent, embedMode)
         }
         if (embedMode == ConsoleEmbedMode.EXECUTE && executeViewHeader == null) {
             val header = executeViewHeader()
@@ -2860,8 +2875,9 @@ internal fun SqlPreviewPanel.embedConsole(consoleComponent: JComponent, embedMod
     consoleHost.removeAll()
     consoleHost.add(consoleComponent, java.awt.BorderLayout.CENTER)
     // 整块重挂路径同样要补下半区（平台抽走结果组件后，split 的 rightComponent 为 null）。
+    // T-ResultAreaFlicker T1：底槽常驻——补挂判据在 ensure 内部按「是否仍在底槽内」判定。
     if (consoleComponent is javax.swing.JSplitPane) {
-        ensureResultBottomMounted(consoleComponent)
+        ensureResultBottomMounted(consoleComponent, embedMode)
     }
     if (embedMode == ConsoleEmbedMode.EXECUTE) {
         // P3a：执行结果视图明确标识 + 显式「返回预览」，避免用户只能靠「刷新」逃回编辑态。

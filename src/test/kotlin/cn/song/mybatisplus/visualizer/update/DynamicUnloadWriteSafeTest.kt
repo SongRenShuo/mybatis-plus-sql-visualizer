@@ -98,6 +98,9 @@ class DynamicUnloadWriteSafeTest : BasePlatformTestCase() {
             installAndLoadMethod = dummyMethod(),
             loadFromArtifactMethod = dummyMethod(),
             findPluginMethod = dummyMethod(),
+            // T-HotUpdatePreflight：本用例只验派发模态，装载前预检不参与（null = 平台未表态）
+            validateCanLoadMethod = null,
+            validateCanLoadReturnsReason = false,
         )
         val result = api.unloadAndInstallOnEdt(Any(), Paths.get("unused.zip"), null)
         assertEquals("反射入口为哑方法，两步都应判失败", false to false, result)

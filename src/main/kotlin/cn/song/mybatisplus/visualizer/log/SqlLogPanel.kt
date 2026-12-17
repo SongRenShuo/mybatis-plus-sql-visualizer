@@ -328,6 +328,13 @@ class SqlLogPanel(
     /** 刷新代际：新 refreshList 启动时 +1，旧分批追加链检测到代际过期即终止。 */
     private var refreshGeneration = 0L
 
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：面板是否已销毁（[dispose] 置位）。
+     * 防晚到的网络探测回调（[NetworkLatencyService.requestProbe] 经 EDT `invokeLater` 派发）
+     * 触碰已销毁面板——与 [pendingRefreshAfterChain] / `diagnosticsTimer` 停表同一防护口径。
+     */
+    private var panelDisposed = false
+
     /** 上一轮渲染的可见列表（同一性差分基线；由 applyIncremental/applyFullRebuild 与 listModel 保持同步）。 */
     internal var lastRendered: List<LogSqlEntry> = emptyList()
 
@@ -2285,10 +2292,37 @@ class SqlLogPanel(
         }
 
         // O-1：同步慢查询阈值 + 更新计数（Phase C）
-        slowQueryCounter.thresholdMs = PluginSettings.getInstance().state.slowQueryThresholdMs
+        // T-SlowQueryNetAttribution T2（BB-0009）：网络基线归因接线——同一判定
+        // （NetworkLatencyAttribution.isNetworkSuspect）同时驱动计数分流、列表徽章与工具栏文案，
+        // 三处不会各说各话。不改 executionTimeMs 数值语义（只做归因标记，不扣 RTT）。
+        val thresholdMs = PluginSettings.getInstance().state.slowQueryThresholdMs
+        val networkService = NetworkLatencyService.getInstance(project)
+        val networkReadings = networkService.snapshot()
+        val previousNetworkReadings = entryCellRenderer.networkReadings
+        entryCellRenderer.networkReadings = networkReadings
+        // T-SlowQueryNetAttribution T3 真机验收修复：探测完成回调只重刷一拍、模型往往无差分
+        // （applyIncremental 走 Same 分支），渲染器读数虽已更新但不会触发 JList 重绘，徽章要等
+        // 滚动/窗口重绘才出现。读数快照变化时显式 repaint，保证「探测落地即出徽章」。
+        val networkReadingsChanged = previousNetworkReadings != networkReadings
+        if (networkReadingsChanged) list.repaint()
+        slowQueryCounter.thresholdMs = thresholdMs
         slowQueryCounter.reset()
-        snapshot.forEach { slowQueryCounter.report(it.executionTimeMs) }
-        updateSlowQueryLabel()
+        val suspectEndpoints = LinkedHashSet<String>()
+        val probedEndpoints = HashSet<String>()
+        for (entry in snapshot) {
+            val suspect = NetworkLatencyAttribution.isNetworkSuspect(entry, thresholdMs, networkReadings)
+            slowQueryCounter.report(entry.executionTimeMs, suspect)
+            val endpoint = entry.networkEndpoint
+            if (endpoint == null || !SlowQueryDetector.isSlow(entry.executionTimeMs, thresholdMs)) continue
+            if (suspect) suspectEndpoints += endpoint
+            // 达阈值且有端点的条目请求一次探测：TTL 内有新鲜读数 / 已在飞时服务内部直接跳过
+            // （不会无限刷新——回调只重刷一拍，新读数落地后本拍即判出网络疑似并出徽章）。
+            // 同拍同端点只请求一次：整屏慢查询都指向同一个库时，不为每条各查一次 Registry / 读数。
+            if (probedEndpoints.add(endpoint)) {
+                networkService.requestProbe(endpoint) { if (!panelDisposed) refreshList() }
+            }
+        }
+        updateSlowQueryLabel(networkReadings, suspectEndpoints)
     }
 
     /**
@@ -2590,11 +2624,40 @@ class SqlLogPanel(
         LogEntryJumpOps.showToast(project, "log.panel.jumpToSource", content)
     }
 
-    /** 更新工具栏慢查询计数徽章（O-1 Phase C）。 */
-    private fun updateSlowQueryLabel() {
+    /**
+     * 更新工具栏慢查询计数徽章（O-1 Phase C）。
+     *
+     * T-SlowQueryNetAttribution T2（BB-0009）：有网络疑似时改显「慢 N（网络疑似 M）」
+     * （`log.panel.slowQueryBadgeWithNetwork`），tooltip 给疑似端点的 RTT/基线读数；
+     * 无网络疑似时**与改前逐字节一致**（同一键、同一拼接、同一 tooltip）。
+     *
+     * 网络疑似条数 > 0 但 SQL 慢计数为 0 时徽章仍显示（「慢 0（网络疑似 M）」）——
+     * 那条记录确实超了阈值，只是归因指向链路；藏掉徽章等于把这次捕获吞了。
+     *
+     * @param readings 面板级网络读数快照（tooltip 明细用）
+     * @param suspectEndpoints 被判网络疑似的条目端点集（去重后按出现序）
+     */
+    private fun updateSlowQueryLabel(
+        readings: Map<String, NetworkLatencyReading>,
+        suspectEndpoints: Set<String>,
+    ) {
         val count = slowQueryCounter.slowCount
+        val suspects = slowQueryCounter.networkSuspectCount
         slowQueryLabel?.let {
-            if (count > 0) {
+            if (suspects > 0) {
+                it.text = MpSqlVisualizerBundle.message(
+                    "log.panel.slowQueryBadgeWithNetwork",
+                    count.toString(),
+                    suspects.toString(),
+                )
+                it.toolTipText = MpSqlVisualizerBundle.message(
+                    "log.toolbar.slowQueryCountWithNetwork",
+                    count.toString(),
+                    suspects.toString(),
+                    formatNetworkReadingDetail(readings, suspectEndpoints),
+                )
+                it.isVisible = true
+            } else if (count > 0) {
                 // T-UiCoord F2：全文「慢查询: N」（约 65px）在一行定构下吃掉余量 → 改短徽章
                 // 「慢 N」（复用存量键 log.panel.slowQueryBadge），全文进 tooltip 不丢信息
                 it.text = MpSqlVisualizerBundle.message("log.panel.slowQueryBadge") + " " + count
@@ -2605,6 +2668,22 @@ class SqlLogPanel(
             }
         }
     }
+
+    /**
+     * T-SlowQueryNetAttribution T2：tooltip 的端点读数明细——每个疑似端点一段
+     * 「`host:port`（最新 210ms，基线 5ms）」/「`host:port`（探测超时，基线 5ms）」，逗号连接。
+     * 端点不在快照里（读数已过期）就不列——宁可不写，也不写没有出处的数字。
+     */
+    private fun formatNetworkReadingDetail(
+        readings: Map<String, NetworkLatencyReading>,
+        suspectEndpoints: Set<String>,
+    ): String = suspectEndpoints.mapNotNull { endpoint ->
+        val reading = readings[endpoint] ?: return@mapNotNull null
+        val baseline = reading.baselineRttMs?.let { "${it}ms" } ?: "—"
+        reading.latestRttMs?.let { rtt ->
+            MpSqlVisualizerBundle.message("log.toolbar.networkReading", endpoint, "${rtt}ms", baseline)
+        } ?: MpSqlVisualizerBundle.message("log.toolbar.networkReadingTimeout", endpoint, baseline)
+    }.joinToString(", ")
 
     private fun openPreview(entry: LogSqlEntry) {
         // T-M31.14：设置开启时预览展示格式化版（多行缩进），否则原样
@@ -2835,6 +2914,8 @@ class SqlLogPanel(
 
     /** 面板销毁：释放单击预览弹窗与日志转 SQL / SQL→Java 面板编辑器（manager 生命周期由项目 @Service 管理）。 */
     override fun dispose() {
+        // T-SlowQueryNetAttribution T2：置位防晚到的网络探测回调刷新已销毁面板
+        panelDisposed = true
         // T-Perf-24：停止搜索防抖 Timer（防晚到 apply 触碰已销毁面板）
         searchDebounceTimer.stop()
         // F80：撤链后补跑挂起标志（防 dispose 后晚到 invokeLater 触碰已销毁面板）

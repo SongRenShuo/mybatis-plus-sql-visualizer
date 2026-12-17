@@ -31,7 +31,7 @@
 
 ### 2.0 前置
 
-1. 分支：`git fetch && git checkout lane/select-star-projection`（或直接在 `.worktrees/lane-select-star-projection` 里）。
+1. 分支：直接用 `master`（本册六条已随 `lane/select-star-projection` 于 `--no-ff` 合入 master `b67f61350`，原车道分支与 worktree 已删）。
 2. 起沙盒（任一方式）：
    - 你自己跑：`./gradlew runIde --args=<demo 工程路径>`（建议加 `.local/revsilent.init.gradle` 固定沙盒目录，见立项册 §九）
    - 或直接用你日常的开发沙盒

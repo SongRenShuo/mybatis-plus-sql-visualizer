@@ -209,6 +209,74 @@ class SqlPreviewServiceMapParamsTest : BasePlatformTestCase() {
         }
     }
 
+    /**
+     * 2026-12-15 用户报障：`deleteByParams(Collection<Long> ids, Integer status)` 的 `id_in` 参数没有
+     * 「编辑多个值」图标。根因是 MapParams 链没传 `inClauseParams` ⇒ `paramHints.inList` 恒 false，
+     * 而 MapParams 条件无 toggle ⇒ `previewModel = null`，statement 通道不可用。修法 = 从语句模型的
+     * `Condition.In` 占位符 source 自动推导 `inList`（`buildJpaPreviewResult` 内并集），本用例钉住
+     * 「`_in` 后缀的变量参数必须带 inList=true，非 IN 参数必须仍为 false」。
+     */
+    fun testMapParamsInConditionParamGetsInListHint() {
+        myFixture.configureByText(
+            "Demo.java",
+            """
+            import java.util.Collection;
+            import java.util.HashMap;
+            import java.util.List;
+            import java.util.Map;
+
+            public class Demo {
+                private MapParamsJpaRepository<UserEntity, Long> userRepository;
+
+                public int deleteByParams(Collection<Long> ids, Integer status) {
+                    return userRepository.deleteByParams(new HashMap<String, Object>() {{
+                        put("id_in", ids);
+                        put("status_ne", status);
+                    }});
+                }
+
+                public List<UserEntity> findAllByParams(String username, Collection<Long> ids) {
+                    return userRepository.findAllByParams(new HashMap<String, Object>() {{
+                        put("username_like", username);
+                        put("id_in", ids);
+                    }});
+                }
+            }
+
+            interface MapParamsJpaRepository<T, ID> {
+                int deleteByParams(Map<String, Object> params);
+                List<T> findAllByParams(Map<String, Object> params);
+            }
+
+            @javax.persistence.Entity
+            @javax.persistence.Table(name = "t_user")
+            class UserEntity {
+                @javax.persistence.Id
+                private Long id;
+                private String username;
+                private Integer status;
+            }
+            """.trimIndent(),
+        )
+        val svc = newService()
+
+        val del = svc.previewMapParams(call("deleteByParams"))
+        assertNotNull("deleteByParams 应产出预览", del)
+        assertTrue("id_in 应渲染成 IN 条件：${del!!.sql}", del.sql.contains("IN"))
+        assertEquals("参数行序应为 ids/status", listOf("ids", "status"), del.unresolvedParams)
+        val delHints = del.paramHints
+        assertEquals("hint 应与参数行平行：$delHints", 2, delHints.size)
+        assertTrue("id_in 的变量参数 ids 必须带 inList=true（多值图标入口）：$delHints", delHints[0].inList)
+        assertFalse("非 IN 参数 status 不得带 inList：$delHints", delHints[1].inList)
+
+        val find = svc.previewMapParams(call("findAllByParams"))
+        assertNotNull("findAllByParams 应产出预览", find)
+        assertEquals("参数行序应为 username/ids", listOf("username", "ids"), find!!.unresolvedParams)
+        val findHints = find.paramHints
+        assertFalse("like 参数不得带 inList：$findHints", findHints[0].inList)
+        assertTrue("id_in 的变量参数 ids 必须带 inList=true：$findHints", findHints[1].inList)
+    }
+
     fun testNonMapParamsAnchorReturnsNull() {
         configureMapParamsFixture()
         val service = newService()

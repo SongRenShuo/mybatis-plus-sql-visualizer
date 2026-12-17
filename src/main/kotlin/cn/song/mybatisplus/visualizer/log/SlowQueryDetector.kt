@@ -64,8 +64,22 @@ class SlowQueryCounter(thresholdMs: Long = 1000L) {
 
     /**
      * 当前慢查询计数（读点见类 KDoc：SqlLogPanel 工具栏标签；测试亦直接断言）。
+     *
+     * T-SlowQueryNetAttribution T2（BB-0009）：只计**非网络疑似**的慢查询——耗时达阈值但端点
+     * 网络基线读数异常（[NetworkLatencyAttribution.isNetworkSuspect]）的条目走
+     * [networkSuspectCount]，不进本计数（口径见计划 §3.1「归因」）。
      */
     var slowCount: Int = 0
+        private set
+
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络疑似计数——耗时达阈值**但**该条目端点的
+     * 网络基线读数异常（探测超时 / RTT ≥ 阈值 / 相对突增）的条数。
+     *
+     * 与 [slowCount] 互斥（同一条不会两边都计）；工具栏文案「慢 N（网络疑似 M）」的 M 取本值，
+     * 列表条目另出「网络链路」徽章。无端点条目（控制台/历史读回）永远进不了本计数。
+     */
+    var networkSuspectCount: Int = 0
         private set
 
     /** 慢查询阈值（可变，设置页修改后同步）。 */
@@ -74,21 +88,34 @@ class SlowQueryCounter(thresholdMs: Long = 1000L) {
             field = value
             // 阈值变化时重置计数（避免新旧阈值混计）
             slowCount = 0
+            networkSuspectCount = 0
         }
 
     /**
-     * 报告一条查询的耗时，若超过阈值则计数 +1。
+     * 报告一条查询的耗时（旧单参入口，存量调用零改动）：等价于
+     * `report(executionTimeMs, networkSuspect = false)`——**非**网络疑似。
      *
      * @param executionTimeMs 耗时毫秒
      */
     fun report(executionTimeMs: Long?) {
-        if (SlowQueryDetector.isSlow(executionTimeMs, thresholdMs)) {
-            slowCount++
-        }
+        report(executionTimeMs, false)
     }
 
-    /** 重置计数器。 */
+    /**
+     * 报告一条查询的耗时与网络归因结论：未达阈值两者都不计；达阈值时按 [networkSuspect]
+     * 二选一计数（网络疑似 → [networkSuspectCount]，否则 → [slowCount]）。
+     *
+     * @param executionTimeMs 耗时毫秒
+     * @param networkSuspect 该条目是否被判为网络疑似（判定口径唯一：`NetworkLatencyAttribution.isNetworkSuspect`）
+     */
+    fun report(executionTimeMs: Long?, networkSuspect: Boolean) {
+        if (!SlowQueryDetector.isSlow(executionTimeMs, thresholdMs)) return
+        if (networkSuspect) networkSuspectCount++ else slowCount++
+    }
+
+    /** 重置计数器（两个计数一并归零）。 */
     fun reset() {
         slowCount = 0
+        networkSuspectCount = 0
     }
 }

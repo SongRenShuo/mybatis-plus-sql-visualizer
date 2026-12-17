@@ -413,7 +413,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
      * 点击期只带它进后台（不跨线程持有慢趟算出的 PSI：慢趟的 `StmtRef.call` 到点击时可能已失效，
      * 而 `(statementId, ownerNamespace)` 是字符串，永远可重新解析）。
      */
-    private data class ReachedStatement(val statementId: String, val ownerNamespace: String?)
+    internal data class ReachedStatement(val statementId: String, val ownerNamespace: String?)
 
     /**
      * 点击处理：1 条直接预览；多条后台解析候选锚 + EDT 弹 [SqlSelectionDialog]，选中后走同一条
@@ -475,12 +475,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
                     }
                 } ?: return@executeOnPooledThread
                 ApplicationManager.getApplication().invokeLater {
-                    if (project.isDisposed) return@invokeLater
-                    SqlSelectionDialog(project, resolved.map { it.second }, rows) { anchor ->
-                        // 选中项按**锚元素身份**回映射到原语句（不用 anchor 的 id 反推：`ns.id` 形态的
-                        // 语句 id 与锚上的裸 id 不同，跨 namespace 同名 id 会串到别家语句）
-                        resolved.firstOrNull { it.second === anchor }?.let { preview(project, it.first) }
-                    }.show()
+                    showSelection(project, resolved, rows, onPreview = { statement -> preview(project, statement) })
                 }
             }
         }
@@ -531,6 +526,68 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         internal val resolvedCallSiteKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val LOG = Logger.getInstance(IbatisCallSitePreviewLineMarkerProvider::class.java)
+
+        /**
+         * T3（FR-0061）：EDT 弹框前的锚点复核 + 选中回调的二次复核。
+         *
+         * 从 BGT 解析出 [resolved] 到用户点选之间隔着任意长的模态停留期，期间编辑器重解析会把锚点打掉。
+         * 这里在弹框前剔除失效锚点（行表按同一批下标同步剔除，保持候选/行一一对应），全失效则沿用原有
+         * 「空表静默收工」分支；回调命中后（仍按**对象身份 `===`**，不用 id 反推）再复核一次，失效则
+         * 只记 debug 日志并安全退出——正常路径的行为逐字不变。
+         *
+         * [dialog] / [onPreview] 是生产接线的显式参数（默认 [dialog] 走真弹窗），让 light 测试能同步驱动
+         * 同一段逻辑，不必在 headless 里 show() 真模态框。
+         */
+        internal fun showSelection(
+            project: Project,
+            resolved: List<Pair<ReachedStatement, XmlAttributeValue>>,
+            rows: List<SqlSelectionDialog.Row>,
+            onPreview: (ReachedStatement) -> Unit,
+            dialog: (
+                List<XmlAttributeValue>,
+                List<SqlSelectionDialog.Row>,
+                (XmlAttributeValue) -> Unit,
+            ) -> Unit = { anchors, displayRows, onSelect ->
+                SqlSelectionDialog(project, anchors, displayRows, onSelect).show()
+            },
+        ) {
+            if (project.isDisposed) return
+            val (validResolved, validRows) = filterValidAnchors(resolved, rows)
+            if (validResolved.isEmpty()) {
+                LOG.debug("[gutter] call-site anchors invalidated before selection; skip dialog")
+                return
+            }
+            dialog(validResolved.map { it.second }, validRows) { anchor ->
+                resolveSelectedStatement(validResolved, anchor)?.let(onPreview)
+            }
+        }
+
+        /** 只留弹框时仍然有效的锚点；行表按同一批下标过滤，避免候选与摘要错行。 */
+        internal fun filterValidAnchors(
+            resolved: List<Pair<ReachedStatement, XmlAttributeValue>>,
+            rows: List<SqlSelectionDialog.Row>,
+        ): Pair<List<Pair<ReachedStatement, XmlAttributeValue>>, List<SqlSelectionDialog.Row>> {
+            val surviving = resolved.mapIndexedNotNull { index, pair ->
+                pair.takeIf { it.second.isValid }?.let { index to it }
+            }
+            return surviving.map { it.second } to surviving.map { rows[it.first] }
+        }
+
+        /**
+         * 选中项回映射：身份 `===` 命中后再查一次 [XmlAttributeValue.isValid]（模态框停留期可能失效）。
+         * 命中不到或已失效都返回 null；失效单独记一行 debug，避免无痕静默 no-op。
+         */
+        internal fun resolveSelectedStatement(
+            resolved: List<Pair<ReachedStatement, XmlAttributeValue>>,
+            anchor: XmlAttributeValue,
+        ): ReachedStatement? {
+            val selected = resolved.firstOrNull { it.second === anchor } ?: return null
+            if (!selected.second.isValid) {
+                LOG.debug("[gutter] call-site anchor invalidated while selection dialog was open; skip preview")
+                return null
+            }
+            return selected.first
+        }
 
         /**
          * T-PerfSweep36 券01 家族收口：应用级正缓存条目数上界（超过即整包清空，不设 LRU——
