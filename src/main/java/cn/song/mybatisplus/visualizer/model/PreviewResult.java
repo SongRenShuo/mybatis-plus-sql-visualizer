@@ -528,15 +528,17 @@ public final class PreviewResult {
         this.wrapperType = wrapperType;
         this.tableName = tableName;
         this.warning = warning;
-        this.columns = columns;
-        this.columnComments = columnComments;
+        // K2J 对齐 master 的 Kotlin 默认参（emptyList/emptyMap）：Java 调用方显式传 null 时
+        // 不可把非可空集合字段留成 null，否则面板/重渲染路径解引用即 NPE。
+        this.columns = columns != null ? columns : List.of();
+        this.columnComments = columnComments != null ? columnComments : Map.of();
         this.tableComment = tableComment;
         this.previewModel = previewModel;
-        this.paramHints = paramHints;
-        this.candidateTables = candidateTables;
+        this.paramHints = paramHints != null ? paramHints : List.of();
+        this.candidateTables = candidateTables != null ? candidateTables : List.of();
         this.batchModel = batchModel;
         this.xmlModel = xmlModel;
-        this.initialParamValues = initialParamValues;
+        this.initialParamValues = initialParamValues != null ? initialParamValues : Map.of();
         this.perfWarnings = perfWarnings;
         this.fillClauses = fillClauses;
         this.previousSql = previousSql;
