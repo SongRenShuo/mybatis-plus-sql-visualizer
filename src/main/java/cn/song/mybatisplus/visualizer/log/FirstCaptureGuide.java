@@ -54,9 +54,11 @@ public final class FirstCaptureGuide {
      *
      * @param autoOpened 本次回调里 maybeAutoShow() 是否真的请求了自动展开——是则窗口自身已是
      *   「发现」，不再叠一条气球（T-NotifyTune 券 B / D-6）。
+     * @return 本次是否发了指路气球（D317：{@link FirstCaptureSuccessTip} 据此让位，同一格「首次成功」
+     *   信号只出一条；跳过与 headless 短路均返回 false）
      */
-    public static void onEntryAccepted(@NotNull Project project, @NotNull SqlLogEntryBuffer buffer,
-                                       boolean autoOpened) {
+    public static boolean onEntryAccepted(@NotNull Project project, @NotNull SqlLogEntryBuffer buffer,
+                                          boolean autoOpened) {
         cn.song.mybatisplus.visualizer.config.PluginSettings.State settings =
                 cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().getState();
         boolean headless = ApplicationManager.getApplication() != null
@@ -77,11 +79,11 @@ public final class FirstCaptureGuide {
                 windowVisible,
                 autoOpened,
                 headless)) {
-            return;
+            return false;
         }
         alreadyGuidedState = true;
         settings.setFirstCaptureGuideShown(true);
-        if (project.isDisposed()) return;
+        if (project.isDisposed()) return false;
         ApplicationManager.getApplication().invokeLater(() -> {
             if (project.isDisposed()) return;
             try {
@@ -107,6 +109,7 @@ public final class FirstCaptureGuide {
                 // runCatching 等价：通知链路任何失败静默（指路属体验增强，不干扰捕获主链）
             }
         });
+        return true;
     }
 
     /**

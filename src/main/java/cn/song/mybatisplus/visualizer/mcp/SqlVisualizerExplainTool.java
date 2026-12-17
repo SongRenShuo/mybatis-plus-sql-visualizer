@@ -51,17 +51,30 @@ public class SqlVisualizerExplainTool extends McpToolsetSupport {
             // RawResult 只在成功时存在，天然满足 DBX「出错语句的 notices 丢弃」口径。
             // index hints 节（T-ExplainIndex / N-23）：索引缺失类模式建议（同款零追加硬门禁；
             // 落点定案=T-EI-01 核实 IDE 内嵌控制台无程序化行读取面，MCP 输出为承载位）。
-            StringBuilder out = new StringBuilder();
-            out.append(McpExplainFormatter.format(raw, target.maxRows))
-                .append("\n\ndialect: ").append(target.dialectName)
-                .append(McpExplainFormatter.formatNotices(raw.notices()))
-                .append(cn.song.mybatisplus.visualizer.util.ExplainIndexAdvisor.formatHints(
-                    cn.song.mybatisplus.visualizer.util.ExplainIndexAdvisor.advise(
-                        target.dialectName, raw.headers(), raw.rows()
-                    )
-                ));
-            return out.toString();
+            return renderExplainResponse(raw, new ExplainRenderTarget(target.dialectName, target.maxRows));
         });
+    }
+
+    /** EXPLAIN 成功响应的纯渲染入口（D334）：正文同旧链逐字不变，末尾追加覆盖度节尾。
+     *  抽成静态入口让协议字段可由单测直接读实际返回文本，无需真数据源。 */
+    static String renderExplainResponse(McpExplainFormatter.RawResult raw, ExplainRenderTarget target) {
+        // notices 节尾附在方言行后（T-NoticeChannel / O-16）；空清单零追加——正文逐字节与
+        // 现状一致（防回归硬门禁）。RawResult 只在成功路径出现。
+        String body = new StringBuilder()
+            .append(McpExplainFormatter.format(raw, target.maxRows()))
+            .append("\n\ndialect: ").append(target.dialectName())
+            .append(McpExplainFormatter.formatNotices(raw.notices()))
+            .append(cn.song.mybatisplus.visualizer.util.ExplainIndexAdvisor.formatHints(
+                cn.song.mybatisplus.visualizer.util.ExplainIndexAdvisor.advise(
+                    target.dialectName(), raw.headers(), raw.rows()
+                )
+            )).toString();
+        // T-ExplainIndex：索引缺失建议按方言输出格式分派；XML 档有意不解析。
+        return McpCoverage.explain(body, target.dialectName(), raw.notices());
+    }
+
+    /** 渲染入参（纯数据；把挂起帧里的 ExplainTarget 压成可测的方言+预算二元组）。 */
+    record ExplainRenderTarget(String dialectName, int maxRows) {
     }
 
     /** explain 前置链（白名单→数据源定位→方言派发，步骤 1~3）。全链非挂起：不进协程状态机，

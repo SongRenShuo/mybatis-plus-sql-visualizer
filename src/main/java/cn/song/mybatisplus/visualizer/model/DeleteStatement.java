@@ -17,6 +17,13 @@ import java.util.Objects;
  *                       parseLimit 产物——MP 语义 MySQL `DELETE ... LIMIT n`；渲染与否由方言
  *                       （{@link cn.song.mybatisplus.visualizer.sql.Dialect#supportsDeleteLimit}）决定，
  *                       不支持的方言静默省略（与分页方言策略一致）
+ * @param rawTail 语句尾部原生透传（D297）：删除 wrapper 上 {@code last("AND version = 1")} 等非 limit 形态，
+ *              原样追加到 WHERE 之后——MP 的 DELETE 模板同样拼 {@code LAST_SQL_SEGMENT}
+ *              （{@code AbstractMethod.java:249}），此前删除族只留红字、尾缀整条不渲染。
+ *              与 {@link #limit} 互斥（MP 的 lastSql 是单槽，末条为 limit 形态时本字段为 null）
+ * @param rawTailParams {@code rawTail} 中占位符 {@code ?} 的来源（按出现顺序）：渲染点按序登记进参数表
+ * @param unknownMethods D278 缺口 C：解析期未识别的链方法名。DELETE 少条件的面比 WHERE 缺失更危险
+ *              （{@code DELETE FROM t} 无 WHERE 直接清表），必须可见。默认空表，既有构造点零改动。
  */
 public final class DeleteStatement extends SqlStatement {
     private final TableInfo table;
@@ -104,7 +111,7 @@ public final class DeleteStatement extends SqlStatement {
         return rawTailParams;
     }
 
-    /** D278 缺口 C：解析期未识别的链方法名（master 侧已上提 SqlStatement 基类；车道E 收口时归并）。 */
+    @Override
     public List<String> getUnknownMethods() {
         return unknownMethods;
     }
@@ -116,7 +123,16 @@ public final class DeleteStatement extends SqlStatement {
 
     public DeleteStatement copy(TableInfo table, List<Condition> conditions, List<String> deleteTargets,
                                 String tableAlias, List<JoinClause> joins, LimitClause limit) {
-        return new DeleteStatement(table, conditions, deleteTargets, tableAlias, joins, limit, rawTail, rawTailParams, unknownMethods);
+        return new DeleteStatement(table, conditions, deleteTargets, tableAlias, joins, limit, rawTail,
+                rawTailParams, unknownMethods);
+    }
+
+    /** D297/D278：全字段 copy（带 rawTail/rawTailParams/unknownMethods）。 */
+    public DeleteStatement copy(TableInfo table, List<Condition> conditions, List<String> deleteTargets,
+                                String tableAlias, List<JoinClause> joins, LimitClause limit, String rawTail,
+                                List<String> rawTailParams, List<String> unknownMethods) {
+        return new DeleteStatement(table, conditions, deleteTargets, tableAlias, joins, limit, rawTail,
+                rawTailParams, unknownMethods);
     }
 
     public DeleteStatement copy(List<Condition> conditions) {

@@ -278,6 +278,43 @@ public final class PreviewResult {
      */
     private final List<String> missingFragmentIds;
 
+    /**
+     * T-OracleLimitShape 第二步（D-5）：分页<b>模型</b>——面板重渲染时用它与当前方言重新渲染分页形态。
+     *
+     * <p>为什么不能只靠 {@link #paginationLimitLine}：Oracle 5.x / 已知 ≤11g 的 ROWNUM 形态是<b>整条语句包装</b>
+     * （{@code SELECT * FROM ( ... ) WHERE ROWNUM <= n}），没有「一行尾段」可以带回来。故模型级重渲染
+     * （XmlPreviewModel.renderSql / SqlGenerator 重建）后由面板用本字段 + 当前方言经
+     * {@code cn.song.mybatisplus.visualizer.sql.Dialect#appendOrWrapLimit} 重新包装。</p>
+     *
+     * <p>尾段形态同样填本字段（面板优先用它，产物与 {@link #paginationLimitLine} 逐字一致——同一个
+     * {@code LimitClause} + 同一方言的渲染结果）；null = 未分页 / 已含手写 LIMIT / 开关关闭。</p>
+     */
+    private final LimitClause paginationLimitClause;
+
+    /**
+     * D328 D3：注解链的 MP 占位<b>片段来源</b>摘要（{@code MP 片段: wrapper（已注入 N 段）} /
+     * {@code MP 片段: wrapper 未产生此片段}）。
+     *
+     * <p>为什么需要它：注解链的状态行 {@code XML select: annotation} 对「注解直显（无片段来源）」与
+     * 「注解 + wrapper 片段注入」两路<b>完全相同</b>，排障时看不出片段到底有没有进来（本缺陷就被
+     * 这一点拖过一轮）。失败原因不在这里——它们走 {@link #warning} 横幅；本字段只回答「有没有注入」。</p>
+     *
+     * <p>null = 本链没有 MP 占位（XML/Wrapper/JPA 链一律 null，既有 meta 行逐字不变）。</p>
+     */
+    private final String ewFragmentSource;
+
+    /**
+     * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：表名里的实体是<b>从消费方法形参</b>读出来的
+     * （{@code QueryWrapper qw = new QueryWrapper();} + {@code search(QueryWrapper<XxEntity> wrapper)}）。
+     *
+     * <p>为什么必须随结果走：这种表名<b>不是用户亲手写的泛型</b>，面板若只说「表: xx_entity」，
+     * 用户无从判断插件是读对了形参还是在猜。meta 行据此出「实体来源: 方法形参 {@code QueryWrapper<XxEntity>}
+     * （search 第 N 行）」，与 {@link #decidingConsumption}（判型依据）同一可解释性口径。</p>
+     *
+     * <p>null = 实体来自源码里明写的泛型（声明 / 构造 / 工厂），既有链路逐字不变。</p>
+     */
+    private final WrapperEntityOrigin entityOrigin;
+
     public PreviewResult(String sql, String compactSql, List<String> unresolvedParams, String paramTable,
                          WrapperType wrapperType, String tableName, String warning, List<String> columns,
                          Map<String, String> columnComments, String tableComment, SqlPreviewModel previewModel,
@@ -481,7 +518,9 @@ public final class PreviewResult {
                          List<WrapperConsumption> otherConsumptions,
                          List<ConsumptionKind> statementTypeOptions,
                          Function1<ConsumptionKind, PreviewResult> statementTypeSwitch,
-                         int dollarRawCount, List<String> missingFragmentIds) {
+                         int dollarRawCount, List<String> missingFragmentIds,
+                         LimitClause paginationLimitClause, String ewFragmentSource,
+                         WrapperEntityOrigin entityOrigin) {
         this.sql = sql;
         this.compactSql = compactSql;
         this.unresolvedParams = unresolvedParams;
@@ -532,6 +571,9 @@ public final class PreviewResult {
         this.statementTypeSwitch = statementTypeSwitch;
         this.dollarRawCount = Math.max(0, dollarRawCount);
         this.missingFragmentIds = missingFragmentIds != null ? List.copyOf(missingFragmentIds) : List.of();
+        this.paginationLimitClause = paginationLimitClause;
+        this.ewFragmentSource = ewFragmentSource;
+        this.entityOrigin = entityOrigin;
     }
 
     /**
@@ -570,7 +612,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, 0, List.of());
+                statementTypeOptions, statementTypeSwitch, 0, List.of(), null, null, null);
     }
 
     /** K2J 互操作：master 新五参取默认值的 29 参形态（既有调用点零改动）。 */
@@ -833,6 +875,33 @@ public final class PreviewResult {
         return missingFragmentIds;
     }
 
+    /** T-OracleLimitShape 第二步（D-5）：分页模型（ROWNUM 包装形态无尾段行可带，面板重渲染专用）；见字段注。 */
+    public LimitClause getPaginationLimitClause() {
+        return paginationLimitClause;
+    }
+
+    /** D328 D3：注解链 MP 占位片段来源摘要；见字段注。 */
+    public String getEwFragmentSource() {
+        return ewFragmentSource;
+    }
+
+    /** T-RawWrapperEntity P1：消费方法形参回推的实体来源；见字段注。 */
+    public WrapperEntityOrigin getEntityOrigin() {
+        return entityOrigin;
+    }
+
+    /**
+     * 本次预览是否带<b>分页后处理</b>（尾段行 {@link #paginationLimitLine} 或包装模型
+     * {@link #paginationLimitClause} 任一非空）。
+     *
+     * <p>面板两处判据（{@code DialectGateRenderDialect.isDialectNeutralCarrier} 的载体判定、目标方言
+     * 重渲染闸门）用的是「有没有分页后处理」这一事实，与「形态是尾段还是包装」无关——T-OracleLimitShape
+     * 第二步起包装形态没有尾段行，故收敛到本属性，别在调用点各自拼 {@code != null}。</p>
+     */
+    public boolean hasPaginationLimit() {
+        return paginationLimitLine != null || paginationLimitClause != null;
+    }
+
     /**
      * Kotlin data class {@code copy(dollarRawCount = …)} 的全量保留等价——
      * {@link cn.song.mybatisplus.visualizer.ui.standalone.StandaloneSqlSourceResolver} 裸 SQL 链单点引用
@@ -848,7 +917,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, newDollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, newDollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /**
@@ -865,7 +934,8 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, newMissingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, newMissingFragmentIds,
+                paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /** effectiveDialect：previewModel/batchModel 方言优先，缺省取本次渲染瞬态方言。 */
@@ -925,7 +995,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 paramModel, rerenderFn, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /**
@@ -941,7 +1011,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, newInformational,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /**
@@ -958,7 +1028,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /**
@@ -977,7 +1047,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /**
@@ -1011,7 +1081,7 @@ public final class PreviewResult {
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
-                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds);
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /** T-PreviewOpenPerfM2 M9：索引未就绪时的重试闭包（null = 无需重试）。 */
@@ -1103,7 +1173,10 @@ public final class PreviewResult {
                 && Objects.equals(degradations, that.degradations)
                 && Objects.equals(runtimeSlots, that.runtimeSlots)
                 && dollarRawCount == that.dollarRawCount
-                && Objects.equals(missingFragmentIds, that.missingFragmentIds);
+                && Objects.equals(missingFragmentIds, that.missingFragmentIds)
+                && Objects.equals(paginationLimitClause, that.paginationLimitClause)
+                && Objects.equals(ewFragmentSource, that.ewFragmentSource)
+                && Objects.equals(entityOrigin, that.entityOrigin);
     }
 
     @Override
@@ -1113,7 +1186,8 @@ public final class PreviewResult {
                 initialParamValues, perfWarnings, fillClauses, previousSql, pagesColumns, namedParamHints,
                 stackDigest, threadName, hasDollarRawSegments, countSql, paginationLimitLine, placeholderParamNames,
                 duplicateParamNames, diagramStatement, historyFingerprintSeed,
-                sourceLanguage, originalSql, degradations, runtimeSlots, dollarRawCount, missingFragmentIds);
+                sourceLanguage, originalSql, degradations, runtimeSlots, dollarRawCount, missingFragmentIds,
+                paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     @Override
@@ -1139,6 +1213,9 @@ public final class PreviewResult {
                 + ", degradations=" + degradations
                 + ", runtimeSlots=" + runtimeSlots
                 + ", dollarRawCount=" + dollarRawCount
-                + ", missingFragmentIds=" + missingFragmentIds + ")";
+                + ", missingFragmentIds=" + missingFragmentIds
+                + ", paginationLimitClause=" + paginationLimitClause
+                + ", ewFragmentSource=" + ewFragmentSource
+                + ", entityOrigin=" + entityOrigin + ")";
     }
 }

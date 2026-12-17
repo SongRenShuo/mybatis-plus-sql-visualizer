@@ -7,8 +7,10 @@ import cn.song.mybatisplus.visualizer.model.ConditionToggle;
 import cn.song.mybatisplus.visualizer.model.Connector;
 import cn.song.mybatisplus.visualizer.model.DeleteStatement;
 import cn.song.mybatisplus.visualizer.model.FillClause;
+import cn.song.mybatisplus.visualizer.model.FromSubQuery;
 import cn.song.mybatisplus.visualizer.model.JoinClause;
 import cn.song.mybatisplus.visualizer.model.JoinType;
+import cn.song.mybatisplus.visualizer.model.LimitClause;
 import cn.song.mybatisplus.visualizer.model.LikePosition;
 import cn.song.mybatisplus.visualizer.model.SelectStatement;
 import cn.song.mybatisplus.visualizer.model.SetClause;
@@ -22,7 +24,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import kotlin.Pair;
 
 /**
  * SQL 生成器（M1-04 / M2-03 / M4-04）：把 {@link SqlStatement} 模型渲染为 SQL 文本。
@@ -207,9 +208,11 @@ public final class SqlGenerator {
 
         // FROM 主表（可带别名）；T-M21-07：from(子查询主表) 形态 → FROM (子查询SQL) 外层别名
         // （主表实体表名不再直接出现——在子查询内部）
-        Pair<String, String> sub = statement.getFromSubQuery();
-        if (sub != null) {
-            sb.append(nl).append("FROM (").append(sub.getFirst()).append(") ").append(sub.getSecond());
+        FromSubQuery from = statement.getFromSubQuery();
+        if (from != null) {
+            // D291：FROM 子查询里的 `?` 按序登记来源（本段在任何条件之前渲染，登记顺序与文本一致）
+            registerFragmentSources(from.getParams(), paramSink, hintSink);
+            sb.append(nl).append("FROM (").append(from.getSql()).append(") ").append(from.getOuterAlias());
         } else {
             sb.append(nl).append("FROM ").append(renderTableName(statement.getTable().getTableName(), dialect));
             if (statement.getTableAlias() != null) {
@@ -268,10 +271,14 @@ public final class SqlGenerator {
         }
 
         // LIMIT（分页子句按方言渲染；T-M29-03：分页运行时值占位符参与参数收集——面板回填）
+        // T-OracleLimitShape 第二步：走统一入口 appendOrWrapLimit（Oracle 的 ROWNUM 形态要包装整条语句，
+        // 尾段拼不出来）。未探测到形态时该入口逐字节等于旧写法 `sb + nl + renderLimit`。
         if (statement.getLimit() != null) {
             collectLimitValue(statement.getLimit().getOffset(), paramSink, hintSink);
             collectLimitValue(statement.getLimit().getCount(), paramSink, hintSink);
-            sb.append(nl).append(dialect.renderLimit(statement.getLimit()));
+            String withLimit = Dialect.appendOrWrapLimit(dialect, sb.toString(), statement.getLimit(), nl);
+            sb.setLength(0);
+            sb.append(withLimit);
         }
 
         // UNION / UNION ALL 子查询（MPJ 官方 API，M15 增补）
@@ -337,7 +344,44 @@ public final class SqlGenerator {
             registerFragmentSources(statement.getRawTailParams(), paramSink, hintSink);
             sb.append(nl).append(statement.getRawTail());
         }
+        renderUpdateLimit(sb, nl, statement, dialect);
         return sb.toString();
+    }
+
+    /**
+     * D305：UPDATE 的 {@code LIMIT} 尾段渲染与形态守门。
+     *
+     * <p>MySQL 的 {@code LIMIT} 只在<b>单表</b> UPDATE 上成立（{@code UPDATE t SET ... WHERE ... LIMIT n}）：</p>
+     * <ul>
+     *   <li>联表形态（{@link UpdateStatement#getJoins()} 非空或 {@link UpdateStatement#getTableAlias()}
+     *       非空）——{@code UPDATE ... JOIN ... LIMIT} 是非法语法，不渲染；</li>
+     *   <li>OFFSET 形态——更新语句只有 {@code LIMIT row_count}，没有 {@code LIMIT offset, count}，不渲染；</li>
+     *   <li>方言不支持（{@link Dialect#getSupportsUpdateLimit()}）——与 {@code DELETE ... LIMIT} 同策略
+     *       静默省略（不把 MySQL 语法拼进 Oracle 等产物）。</li>
+     * </ul>
+     *
+     * <p>前两种「方言支持但语句形态不允许」的情况在 SQL 末尾追加注释留痕：预览里静默消失会让
+     * 用户以为改的就是全部命中行（写族少 limit 的危险方向是「改多了」）。</p>
+     */
+    private static void renderUpdateLimit(StringBuilder sb, String nl, UpdateStatement statement, Dialect dialect) {
+        LimitClause limit = statement.getLimit();
+        if (limit == null || !dialect.getSupportsUpdateLimit()) {
+            return;
+        }
+        boolean singleTable = statement.getJoins().isEmpty() && statement.getTableAlias() == null;
+        if (singleTable && limit.getOffset() == null) {
+            // T-OracleLimitShape 第二步：统一入口（Oracle 无 UPDATE LIMIT，`supportsUpdateLimit` 已挡在门外，
+            // 此处仍走入口只为「8 处调用点不许有一条自己拼尾段」的静态口径）
+            String withLimit = Dialect.appendOrWrapLimit(dialect, sb.toString(), limit, nl);
+            sb.setLength(0);
+            sb.append(withLimit);
+        } else if (!statement.getJoins().isEmpty()) {
+            sb.append(nl).append("/* 联表 UPDATE 不支持 LIMIT，未渲染 */");
+        } else if (statement.getTableAlias() != null) {
+            sb.append(nl).append("/* 带表别名的 UPDATE 不渲染 LIMIT，未渲染 */");
+        } else {
+            sb.append(nl).append("/* UPDATE 不支持 LIMIT offset, count，未渲染 */");
+        }
     }
 
     /**
@@ -373,9 +417,21 @@ public final class SqlGenerator {
             sb.append(nl).append(renderJoin(join, compact, paramSink, hintSink, enabledConditionIds, dialect));
         }
         appendWhere(sb, statement.getConditions(), nl, compact, paramSink, hintSink, enabledConditionIds, statement.getTable(), dialect);
+        // D297：非 limit 尾缀（`last("AND version = 1")`）原样追加到 WHERE 之后——MP 的 DELETE 模板
+        // 同样拼 LAST_SQL_SEGMENT（AbstractMethod.java:249），此前删除族只留红字、尾缀整条不渲染
+        // （预览显示删得更多）。与 limit 互斥：末条 last 为 limit 形态时 rawTail 为 null。
+        if (statement.getRawTail() != null) {
+            // T-UpdateSetSqlConcat 同款：尾缀片段里的 `?` 按序登记来源（与文本顺序一致——WHERE 之后）
+            registerFragmentSources(statement.getRawTailParams(), paramSink, hintSink);
+            sb.append(nl).append(statement.getRawTail());
+        }
         // O-8（缺陷 C）：limit 尾段仅在方言支持 DELETE LIMIT 时渲染（MySQL 语法族），其余静默省略
         if (statement.getLimit() != null && dialect.getSupportsDeleteLimit()) {
-            sb.append(nl).append(dialect.renderLimit(statement.getLimit()));
+            // T-OracleLimitShape 第二步：统一入口（同上——Oracle 的 `supportsDeleteLimit` 为 false，
+            // 这里只是把所有分页渲染收敛到同一处）
+            String withLimit = Dialect.appendOrWrapLimit(dialect, sb.toString(), statement.getLimit(), nl);
+            sb.setLength(0);
+            sb.append(withLimit);
         }
         return sb.toString();
     }

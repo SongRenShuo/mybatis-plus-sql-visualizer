@@ -1,0 +1,20 @@
+# 生产真缺（2026-12-15 车道E 接力已清：f06828c2d..master 四件 -U0 增量全数落地，javac --release 17 A/B 基线零新增错误）
+- [x] src/main/kotlin/cn/song/mybatisplus/visualizer/model/PreviewResult.kt（+44：paginationLimitClause / ewFragmentSource / entityOrigin 三字段 + hasPaginationLimit 派生属性；增量比 LANE-REPORT §七-2 记录的 +33 多出 entityOrigin=D331-D3）→ PreviewResult.java 全参规范构造器 50→53 尾参追加 + 三 getter/hasPaginationLimit + 新建 WrapperEntityOrigin.java（master WrapperChain.kt 内 data class 独立承载，k2j 一公开类一文件布局）——laneE 3d477b915
+- [x] src/main/kotlin/cn/song/mybatisplus/visualizer/model/SelectStatement.kt（+41：fromSubQuery Pair→FromSubQuery 三元组 + unknownMethods 上提 SqlStatement 基类）→ 新建 FromSubQuery.java（sql/outerAlias/params，k2j final class 布局），SqlStatement 加 abstract getUnknownMethods，SelectStatement 字段/构造器/getter/copy×3/equals/hashCode/toString 同步，MpjLambdaConverter.parseFrom 产 FromSubQuery（顺带走 generateWithParams 取真实 unresolvedParams）、SqlGenerator FROM 位按序登记 params——laneE 002053792
+- [x] src/main/kotlin/cn/song/mybatisplus/visualizer/model/UpdateDeleteStatement.kt（+21）→ **核对已在位零改动**：ab6b07daf 已并入 UpdateStatement.java（unknownMethods+limit，D278/D305 javadoc）/ DeleteStatement.java（rawTail+rawTailParams+unknownMethods，D297/D278 javadoc），getter 全配；本次仅补 getUnknownMethods @Override（基类上提的签名级落实）——laneE 002053792
+- [x] src/main/kotlin/cn/song/mybatisplus/visualizer/sql/SqlGenerator.kt（+62/-4）→ SqlGenerator.java：SELECT limit 改走 Dialect.appendOrWrapLimit 统一入口（T-OracleLimitShape 第二步，未探测到包装形态逐字节等于旧写法）+ renderUpdateLimit（D305：单表+无 OFFSET 走入口，联表/表别名/OFFSET 注释留痕不静默）+ DELETE rawTail 渲染（D297，`?` 按序登记）+ DELETE limit 收敛统一入口 + FROM 位 FromSubQuery 三元组渲染——laneE 002053792 + b1f422eef
+
+# 测试真缺（2026-12-15 车道E 接力收口：2 件全数处置）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetShellFactoryTest.kt
+  （改并收口：前轮裁撤（LANE-REPORT §六-C-3）只覆盖 Metadata 语义面——L88 两例（Metadata 全成员
+  对账 + 反向读数）因 k2j 生产 .java 无 kotlin.Metadata、复制链无源可读，结构性不成立，维持不落；
+  master 2511c0473 新增的 UI011 能力探测两例 + 资源定位一例与 Metadata 无关，承载逐项核验
+  （McpToolsetDynamicRegistrarKt.findMcpToolsetClass(ClassLoader) public static 空载降级同语义 /
+  PlatformSignatureChecker.java test/java 默认包 CLI 契约同款 / SignatureDistroDiscovery.ideaDistros /
+  McpToolGate 全在；locateArtifact 为测试私有方法直取自带）后改并——laneE 893bb045c，+149 行，
+  master 语义零漂移（调用点加类名限定：Kotlin 调 Java 静态）。）
+- [x] src/test/kotlin/cn/song/mybatisplus/visualizer/sql/verify/DialectExternalMatrixVerificationTest.kt
+  （遗留不落：重写必须同轮落 DialectVerifySupport 增量（wordWorkers/execBatch/probeMultiStatement，
+  432→801 行；实测 k2j 支撑三符号 0 命中、master matrix 新版 11 处引用，耦合实证与前轮判定一致），
+  而该支撑件不在任何车道 test 清单（verify 支撑公共面）——留主控统筹（LANE-REPORT §六-E：
+  建议与 InstanceBudget/Connect 收口同轮）。k2j 现版 153 行为基点继承稳态，本件未动。）

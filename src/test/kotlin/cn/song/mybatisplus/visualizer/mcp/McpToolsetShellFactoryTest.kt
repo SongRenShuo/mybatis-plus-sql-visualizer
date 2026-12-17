@@ -1,14 +1,28 @@
 // T-SyncK2JMaster180 测试波次：对齐 master cd1b94562（D239 壳类形态 + 263 三钩子增量），
 // 保留 k2j 专属分歧（ShellClassLoader.INSTANCE 直调、TOOL_CLASSES→toolClassesForTest 只读访问器）。
+// T-SyncK2JMaster182 车道E 改并：并 master 2511c0473 新增能力探测/资源定位三例（UI011 生产探测
+// 与发行物内容对账）；L88 两例按 k2j 结构差异维持不落（源类是 .java，Metadata 复制链无源可读）。
 package cn.song.mybatisplus.visualizer.mcp
 
+import cn.song.mybatisplus.visualizer.acp.SignatureDistroDiscovery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
+import java.net.JarURLConnection
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.jar.JarFile
 import kotlin.reflect.full.declaredFunctions
 
 /**
@@ -20,6 +34,141 @@ class McpToolsetShellFactoryTest {
 
     /** 模拟平台 McpToolset 接口（空标记接口即可，壳 implements 的类型解析只要求可达）。 */
     interface FakeToolset
+
+    // ---- UI011：能力探测与资源定位（master 2511c0473 直取，k2j 生产探测函数 public static 同语义）----
+
+    @Test
+    fun `能力探测_接口缺席或依赖损坏时降级为不可用`() {
+        URLClassLoader(emptyArray(), null).use { loader ->
+            assertNull(McpToolsetDynamicRegistrarKt.findMcpToolsetClass(loader))
+        }
+        val brokenLoader = object : ClassLoader(null) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                if (name == "com.intellij.mcpserver.McpToolset") throw NoClassDefFoundError("missing dependency")
+                return super.loadClass(name, resolve)
+            }
+        }
+        assertNull(McpToolsetDynamicRegistrarKt.findMcpToolsetClass(brokenLoader))
+    }
+
+    @Test
+    fun `能力探测_真实本地发行物正反对照且不按版本号判断`() {
+        val distros = SignatureDistroDiscovery.ideaDistros
+        assumeTrue("没有本地发行物，不能冒充跨平台验证", distros.isNotEmpty())
+        val checkerHome = locateArtifact(PlatformSignatureChecker::class.java)
+        val productionHome = locateArtifact(
+            Class.forName("cn.song.mybatisplus.visualizer.mcp.McpToolsetDynamicRegistrarKt", false, McpToolGate::class.java.classLoader),
+        )
+        val kotlinHome = locateArtifact(kotlin.Unit::class.java)
+        var presentCount = 0
+        var absentCount = 0
+        for ((_, root) in distros) {
+            val jars = root.resolve("plugins").listFiles().orEmpty()
+                .filter { it.isDirectory && it.name.contains("mcp", ignoreCase = true) }
+                .flatMap { it.walkTopDown().filter { file -> file.isFile && file.extension == "jar" }.toList() }
+            val containsInterface = jars.any { jar ->
+                JarFile(jar).use { it.getJarEntry("com/intellij/mcpserver/McpToolset.class") != null }
+            }
+            // 只把生产探测函数和 stdlib 交给目标 JBR，不加载整个插件，也不调用注册入口。
+            // 不使用当前测试 JVM：262 的 McpToolset 为 major 69，243 的 JBR 21 无法加载。
+            val java = sequenceOf(root.resolve("jbr/bin/java.exe"), root.resolve("jbr/bin/java"))
+                .firstOrNull { it.isFile }
+            assertTrue("发行物必须提供匹配的 JBR：$root", java != null)
+            val process = ProcessBuilder(
+                java!!.absolutePath, "-cp", checkerHome.absolutePath, "PlatformSignatureChecker",
+                root.resolve("lib").absolutePath, "--mcp-capability-probe",
+                productionHome.absolutePath, kotlinHome.absolutePath,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            assertEquals("目标 JBR 能力探测失败：$root\n$output", 0, process.waitFor())
+            val expected = if (containsInterface) "PRESENT" else "ABSENT"
+            assertEquals(
+                "生产探测必须对应发行物内容：$root\n$output",
+                listOf("MCP_CAPABILITY=$expected"),
+                output.lineSequence().filter { it.startsWith("MCP_CAPABILITY=") }.toList(),
+            )
+            if (containsInterface) presentCount++ else absentCount++
+        }
+        println("UI011 real distro capability: present=$presentCount absent=$absentCount")
+        assumeTrue("本机未同时提供能力正反发行物，双向验证未完成", presentCount > 0 && absentCount > 0)
+    }
+
+    /** 沿 GeneratedProjectionCompiler 的资源候选＋字节对账策略，另支持编译输出目录。
+     * PathClassLoader 的 CodeSource.location 可为空；IDE jar 连接也未必继承 JDK JarURLConnection。
+     * 不猜 build/cache 路径，不凭同名文件接受候选，不将解析失败降级成测试跳过。
+     */
+    private fun locateArtifact(anchor: Class<*>): File {
+        val entry = anchor.name.replace('.', '/') + ".class"
+        val resource = requireNotNull(anchor.getResource("/$entry")) { "Missing class resource: $entry" }
+        return locateArtifact(entry, resource, runCatching { anchor.protectionDomain?.codeSource?.location }.getOrNull())
+    }
+
+    private fun locateArtifact(entry: String, resource: URL, codeSource: URL?): File {
+        val candidates = linkedSetOf<File>()
+        fun candidate(url: URL?) {
+            if (url?.protocol == "file") {
+                runCatching { File(url.toURI()).canonicalFile }.getOrNull()?.let(candidates::add)
+            }
+        }
+        candidate(codeSource)
+        val connection = resource.openConnection().apply { useCaches = false }
+        (connection as? JarURLConnection)?.let { candidate(it.jarFileURL) }
+        if (resource.protocol == "jar") {
+            // 不反射 IDE 私有连接类：标准 jar URL 文本也能定位真实 archive，包含空格的 URI 保留转义。
+            candidate(URL(resource.toExternalForm().substringAfter("jar:").substringBefore("!/")))
+        } else if (resource.protocol == "file") {
+            var root = File(resource.toURI())
+            repeat(entry.split('/').size) { root = root.parentFile ?: error("Invalid class resource: $resource") }
+            candidates.add(root.canonicalFile)
+        }
+        val expected = connection.getInputStream().use { it.readBytes() }
+        return candidates.firstOrNull { file ->
+            runCatching {
+                if (file.isDirectory) {
+                    val classFile = file.resolve(entry)
+                    classFile.isFile && classFile.readBytes().contentEquals(expected)
+                } else if (file.isFile) {
+                    JarFile(file).use { jar ->
+                        val classEntry = jar.getJarEntry(entry) ?: return@use false
+                        jar.getInputStream(classEntry).use { it.readBytes().contentEquals(expected) }
+                    }
+                } else false
+            }.getOrDefault(false)
+        } ?: error("Verified artifact unavailable: $entry; resource=$resource; candidates=$candidates")
+    }
+
+    @Test
+    fun `资源定位_空CodeSource支持目录与非JDK的jar连接且拒绝字节不符`() {
+        val root = Files.createTempDirectory("mpsv capability resource ").toFile()
+        try {
+            val entry = "sample/nested/Probe.class"
+            val bytes = byteArrayOf(1, 2, 3, 4)
+            val classFile = root.resolve(entry).apply { parentFile.mkdirs(); writeBytes(bytes) }
+            assertEquals(root.canonicalFile, locateArtifact(entry, classFile.toURI().toURL(), null))
+
+            val jar = root.resolve("actual artifact.jar")
+            JarOutputStream(jar.outputStream()).use { output ->
+                output.putNextEntry(JarEntry(entry))
+                output.write(bytes)
+                output.closeEntry()
+            }
+            fun customResource(content: ByteArray): URL = URL(
+                null, "jar:${jar.toURI().toURL()}!/$entry", object : URLStreamHandler() {
+                    override fun openConnection(url: URL): URLConnection = object : URLConnection(url) {
+                        override fun connect() = Unit
+                        override fun getInputStream() = content.inputStream()
+                    }
+                },
+            )
+            val resource = customResource(bytes)
+            assertTrue("覆盖 IDE 非 JDK JarURLConnection 形态", resource.openConnection() !is JarURLConnection)
+            assertEquals(jar.canonicalFile, locateArtifact(entry, resource, null))
+            val mismatch = runCatching { locateArtifact(entry, customResource(byteArrayOf(9)), root.toURI().toURL()) }
+            assertTrue("同名目录及 JAR 字节不符时均必须拒绝", mismatch.exceptionOrNull() is IllegalStateException)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     /** 模拟工具基类：三钩子与业务方法全在此层。D239 起壳 extends McpToolsetSupport、本类只作委托目标。 */
     open class FakeTool {

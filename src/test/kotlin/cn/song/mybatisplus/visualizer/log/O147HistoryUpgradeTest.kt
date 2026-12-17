@@ -417,33 +417,36 @@ class O147HistoryUpgradeTest {
             "-cp", (listOf(main, tests) + dependencies).joinToString(File.pathSeparator),
             O147LargeStringProbe::class.java.name, file.path, O147LargeStringProbe.fingerprint(expected))
         File(file.parentFile, "string-child-command.txt").writeText(args.joinToString("\n"))
-        val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output).start()
-        try {
-            check(process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) { "String child timeout: $output" }
-            val childOutput = output.readText()
-            if (process.exitValue() != 0) {
-                // T-CiRelease（20261024 诊断自曝）：子进程在 CI 上退出码非 0（本机全绿；字符集对齐
-                // 修复后仍复现——em dash/字符集假设被证伪或不充分）。CI 控制台是唯一无需下载工件
-                // 即可见的通道：失败时原样打印子进程输出与完整命令行，终结盲猜。
-                println("=== O147 string-child FAILED exit=${process.exitValue()} ===")
-                println(childOutput)
-                println("=== command ===")
-                println(File(file.parentFile, "string-child-command.txt").readText())
-                println("O147_EXPECTED_PREIMAGE=" + expected)
-                // T-CiRelease（20261025）：把 CI 上的原始 test.sql 与命令行拷进 build/o147-diag——
-                // 失败工件上传后可拿到 runner 上的真实文件字节，供本地逐字节 diff（本机所有
-                // 时区/字符集组合均无法复现分歧，唯余实物对比）。
-                runCatching {
-                    val diagDir = File(root, "build/o147-diag")
-                    diagDir.mkdirs()
-                    file.copyTo(File(diagDir, file.name), overwrite = true)
-                    File(file.parentFile, "string-child-command.txt").copyTo(File(diagDir, "string-child-command.txt"), overwrite = true)
-                }.onFailure { println("o147-diag copy failed: $it") }
-                println("=== end O147 string-child diag ===")
-            }
-            assertEquals(childOutput, 0, process.exitValue())
-            assertTrue(childOutput.contains("O147_STRING_OK"))
-        } finally { if (process.isAlive) process.destroyForcibly() }
+        // 20261201（T-L96ForkedChildRunner，master 增量移植）：「现场自曝 + 一次有界重试」实现抽到
+        // `log/ForkedChildRunner.kt`——本类与 L96ForkedChildOutputRetryTest 共用同一份代码，规则被钉在
+        // 真在用的链路上。k2j 保持单文件单 fork 的既有形态（未并成 master 的登记表一次 fork），
+        // fork 参数、等待上限（k2j 原 90s 维持）、失败文案、重试次数与诊断目录拷贝对齐 master 语义。
+        val commandFile = File(file.parentFile, "string-child-command.txt")
+        ForkedChildRunner.run(
+            ForkSpec(
+                label = "O147 string-child",
+                args = args,
+                output = output,
+                successMarkers = listOf("O147_STRING_OK"),
+                failureHeadline = "O147 子 JVM 验证两轮均失败（指纹不符类真缺陷两轮同败照常暴露；" +
+                    "写丢失/读缺类 runner 瞬态已被一次重试吸收，仍败＝真异常）",
+                commandText = { commandFile.readText() },
+                freeSpaceRoot = root,
+                // k2j 维持原单文件子进程超时 90s（master 合并登记表后放宽 300s 的前提不成立）。
+                timeoutSeconds = 90,
+                timeoutMessage = { "String child timeout: $it" },
+                onFirstFailure = {
+                    // T-CiRelease（20261025）：把原始 test.sql 与命令行拷进 build/o147-diag——
+                    // 失败工件上传后可拿到 runner 上的真实文件字节，供本地逐字节 diff。
+                    runCatching {
+                        val diagDir = File(root, "build/o147-diag")
+                        diagDir.mkdirs()
+                        file.copyTo(File(diagDir, file.name), overwrite = true)
+                        commandFile.copyTo(File(diagDir, "string-child-command.txt"), overwrite = true)
+                    }.onFailure { println("o147-diag copy failed: $it") }
+                },
+            ),
+        )
     }
 
     @Test fun uuidSearchUsesFixedMemoryEvenForHugeExternalLine() {

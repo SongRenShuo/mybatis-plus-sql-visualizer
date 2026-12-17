@@ -145,19 +145,18 @@ public final class RuntimeSlotValues {
     }
 
     /**
-     * 多值拆分（LOOP / LIST 共用）：逗号与换行，两端空白丢弃，空项丢弃。
+     * 多值拆分（LOOP / LIST 共用）：分隔符 {@code ,} {@code ，} 换行，两端空白丢弃，空项丢弃。
      *
-     * <p>值本身含逗号时请用换行分隔（{@link SlotValue#list} 就是这么编码的）。</p>
+     * <p>FR-0052 / D332：拆分口径统一委派 {@link MultiValueInput#tokenize}（引号感知 + 剥一层引号 +
+     * {@code IN (...)} 外壳剥离），与面板侧四个输入框同源——原先这里是 5 份各自实现中的一份，
+     * 双引号与引号内分隔符都不认。</p>
+     *
+     * <p>走 {@link MultiValueInput#tokenize} 而<b>不是</b> {@code parse}：本函数下游有三处「超限即拒绝并提示」
+     * （{@link #validate} 与 {@code ParameterReplacer} 的两个 fill 分支），解析层先截断会让那三处永远不可达。
+     * 值本身含逗号时请用引号包住或换行分隔（{@link SlotValue#list} 用换行编码）。</p>
      */
     public static List<String> splitList(String text) {
-        List<String> result = new ArrayList<>();
-        for (String part : text.split("[,\\n\\r，]", -1)) {
-            String trimmed = part.trim();
-            if (!trimmed.isEmpty()) {
-                result.add(trimmed);
-            }
-        }
-        return result;
+        return MultiValueInput.tokenize(text);
     }
 
     @Override

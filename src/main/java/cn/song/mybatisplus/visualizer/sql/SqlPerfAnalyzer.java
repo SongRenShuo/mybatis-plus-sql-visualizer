@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.sql.perf.rules.PerfRulesBatch1;
 import cn.song.mybatisplus.visualizer.sql.perf.rules.PerfRulesBatch2;
 import cn.song.mybatisplus.visualizer.sql.perf.rules.PerfRulesBatch3;
 import cn.song.mybatisplus.visualizer.sql.perf.rules.PerfRulesBatch4;
+import cn.song.mybatisplus.visualizer.sql.perf.rules.PerfRulesBatch5;
 import net.sf.jsqlparser.statement.Statement;
 
 import java.util.ArrayList;
@@ -56,11 +57,12 @@ public final class SqlPerfAnalyzer {
             };
 
     static {
-        // 注册四批规则（共 21 条）
+        // 注册五批规则（共 22 条）
         PerfRuleEngine.registerAll(PerfRulesBatch1.all);
         PerfRuleEngine.registerAll(PerfRulesBatch2.all);
         PerfRuleEngine.registerAll(PerfRulesBatch3.all);
         PerfRuleEngine.registerAll(PerfRulesBatch4.all);
+        PerfRuleEngine.registerAll(PerfRulesBatch5.all);
     }
 
     private SqlPerfAnalyzer() {
