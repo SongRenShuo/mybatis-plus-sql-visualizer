@@ -499,8 +499,10 @@ class PrepareSingleFlightGateTest {
     fun `接线_DS侧折叠点归口shouldCollapseDivider`() {
         val selector = selectorUnion()
         // prepareAfterEditorResolved（Console 侧）+ reuseSharedConsole（Results 侧）两处折叠判定
+        // T-ResultAreaFlicker T3：第三处是 restoreResultDivider（重挂/换入后统一复位分隔）——
+        // 同样归口本判据，不得另写一套折叠条件（两侧漂移即回到「预览露出空结果区」的老坑）。
         assertEquals(
-            2,
+            3,
             selector.split("shouldCollapseDivider(").size - 1,
         )
     }

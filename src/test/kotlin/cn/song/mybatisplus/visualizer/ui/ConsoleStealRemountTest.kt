@@ -64,10 +64,17 @@ class ConsoleStealRemountTest : BasePlatformTestCase() {
      * DBN 把结果组件重挂回 `ServiceViewComponentWrapper` 时，`JSplitPane.remove()` 会把
      * rightComponent 置 null —— 面板下半区空白、结果只在 IDEA 控制台可见。旧实现同实例
      * 早退只看「整块是否还在」，从不补下半区，所以这条形态一直没被用例覆盖。
+     *
+     * T-ResultAreaFlicker 后语义（T1 + T2）：补挂改为「记失联 → 协调器静默期到期后回收」，
+     * 回收目标是**常驻底槽**里的结果组件（split 的 bottomComponent 自此恒非空）。本用例把静默
+     * 窗口压到 0 让单发 Timer 当拍到期，泵 EDT 等回收落地。
      */
     fun test下半区被抢走后同实例嵌入必须补挂() {
         val panel = SqlPreviewPanel(project)
+        val quietBefore = cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.quietMs
         try {
+            // T2：静默期去抖——用例压到 0，让回收 Timer 当拍到期（生产为 800ms）
+            cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.quietMs = 0
             val top = JPanel()
             val result = JPanel()
             val split = javax.swing.JSplitPane(javax.swing.JSplitPane.VERTICAL_SPLIT, top, result)
@@ -83,14 +90,28 @@ class ConsoleStealRemountTest : BasePlatformTestCase() {
 
             // 同实例再次嵌入——旧实现只重挂整块，下半区仍是 null
             panel.embedConsoleForTest(split)
-            assertSame(
-                "下半区被抢走后，同实例嵌入必须把它补挂回 split",
-                result, split.bottomComponent,
+            waitUntil(3000) { split.bottomComponent != null }
+            val bottom = split.bottomComponent
+            assertNotNull("下半区被抢走后，同实例嵌入必须把它补挂回 split", bottom)
+            assertTrue(
+                "T1：补挂后结果组件挂在常驻底槽内（split 的 bottomComponent 自此恒非空）",
+                (bottom as java.awt.Container).isAncestorOf(result),
             )
         } finally {
+            cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.quietMs = quietBefore
             cn.song.mybatisplus.visualizer.execute.DataSourceSelector.preparedResultComponent = null
             panel.clear()
             panel.dispose()
         }
+    }
+
+    /** 泵 EDT + 等待异步条件成立（协调器回收走单发 Swing Timer，回调在 EDT 上）。 */
+    private fun waitUntil(timeoutMs: Long, cond: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!cond() && System.currentTimeMillis() < deadline) {
+            com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents()
+            Thread.sleep(20)
+        }
+        return cond()
     }
 }

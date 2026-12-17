@@ -353,16 +353,20 @@ class DbConsoleIntegrationTest : BasePlatformTestCase() {
         //     执行后持久整控台 SplitPane 的下半区**必须**挂着结果组件。DBN 会把同一结果组件
         //     重挂回 ServiceViewComponentWrapper，而 `JSplitPane.remove()` 会把 rightComponent
         //     置 null —— 那时预览面板下半区就是空白，只有 IDEA 控制台能看到结果。
+        //     T-ResultAreaFlicker T1：底部改为常驻底槽 resultHost，split 的 bottomComponent 恒为
+        //     底槽，判据改为「结果组件是否仍在底槽内」。
         val persistentSplit = DataSourceSelector.preparedFullComponent as? javax.swing.JSplitPane
         assertNotNull("执行后应有持久整控台 SplitPane", persistentSplit)
         assertNotNull(
-            "执行后结果组件必须挂在持久 split 的下半区（被平台抽走 = 预览面板空白）",
+            "执行后持久 split 的底部必须是常驻底槽（被平台抽走 = 预览面板空白）",
             persistentSplit!!.bottomComponent,
         )
-        assertSame(
-            "持久 split 的下半区应是控制台自己的结果组件（不是别的容器顶包）",
-            DataSourceSelector.preparedResultComponent,
-            persistentSplit.bottomComponent,
+        val resultHost = resultHostOf(persistentSplit)
+        assertNotNull("持久 split 底部应是常驻底槽 resultHost", resultHost)
+        assertSame("持久 split 的 bottomComponent 必须是底槽", resultHost, persistentSplit.bottomComponent)
+        assertTrue(
+            "执行后结果组件必须挂在底槽内（被平台抽走 = 预览面板空白）",
+            resultHost!!.isAncestorOf(DataSourceSelector.preparedResultComponent),
         )
 
         // ⑥ 清理：释放控制台引用（不影响 IDE 管理的 session 生命周期）
