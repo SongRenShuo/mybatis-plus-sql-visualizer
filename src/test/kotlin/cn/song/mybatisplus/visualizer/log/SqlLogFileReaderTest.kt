@@ -489,4 +489,25 @@ class SqlLogFileReaderTest {
         SqlLogFileReader.forEachEntry(File("no-such-v47-file.sql")) { seen++; true }
         assertEquals(0, seen)
     }
+
+    // ---------- T-LogLaunchIdentity：新格式读回启动身份两字段 ----------
+
+    @Test
+    fun `解析新版格式_读回启动身份两字段`() {
+        val payload = SqlLogParamCodec.encodeEntry(
+            LogSqlEntry(
+                rawSql = "SELECT 1",
+                restoredSql = "SELECT 1",
+                params = emptyList(),
+                launchModuleName = "demo",
+                launchMainClass = "com.example.JoinDemoApplication",
+            ),
+        )
+        val content = "-- source: a/A.java:9 | time: 5ms | 2026-08-25 10:00:00.123 --\n" +
+            "-- pd: $payload --\n" +
+            "SELECT 1\n\n"
+        val entry = SqlLogFileReader.parseContent(content).single()
+        assertEquals("demo", entry.launchModuleName)
+        assertEquals("com.example.JoinDemoApplication", entry.launchMainClass)
+    }
 }
