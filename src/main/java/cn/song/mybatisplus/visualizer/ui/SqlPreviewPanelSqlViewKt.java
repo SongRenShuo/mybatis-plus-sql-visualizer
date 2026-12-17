@@ -297,12 +297,9 @@ public final class SqlPreviewPanelSqlViewKt {
             // T-Ibatis2Gap 券 A：iBatis 参数/条件可交互——面板状态交给预览服务闭包重渲染。
             Map<String, List<String>> collections = new LinkedHashMap<>();
             for (Map.Entry<String, String> e : p.ibatisIterateValues.entrySet()) {
-                List<String> values = new ArrayList<>();
-                for (String part : e.getValue().split("[,\n]")) {
-                    String v = part.trim();
-                    if (!v.isEmpty()) values.add(v);
-                }
-                collections.put(e.getKey(), values);
+                // FR-0052 / D332：统一走 MultiValueInput.parse（剥引号 / 中文逗号 / 引号内逗号），
+                // 旧手工 split 会把 `'a','b'` 连引号当值、ids[0] 播种成 "'a'"。
+                collections.put(e.getKey(), cn.song.mybatisplus.visualizer.sql.MultiValueInput.parse(e.getValue()));
             }
             cn.song.mybatisplus.visualizer.model.PreviewRerenderInput input =
                     new cn.song.mybatisplus.visualizer.model.PreviewRerenderInput(
@@ -320,9 +317,11 @@ public final class SqlPreviewPanelSqlViewKt {
                     ? List.of(fresh.getWarning()) : List.of();
             p.ibatisRenderWarningIsNote = fresh.isInformationalWarning();
             // iterate 值播种：渲染器按列表长度产出 ids[0..n-1] 参数名——按当前值序回填（不留旧键）
-            if (fresh.getIbatisParamModel() != null) {
+            // master 用 **result**（本轮原始产物的 iterateRows 清单稳定），不是 rerender 产物——
+            // 后者在部分形态下不带 ibatisParamModel，按值序播种会整段丢失。
+            if (result.getIbatisParamModel() != null) {
                 for (cn.song.mybatisplus.visualizer.xml.ibatis.IbatisIterateRow row
-                        : fresh.getIbatisParamModel().getIterateRows()) {
+                        : result.getIbatisParamModel().getIterateRows()) {
                     List<String> values = collections.get(row.property());
                     if (values == null) values = List.of();
                     for (int i = 0; i < values.size(); i++) {

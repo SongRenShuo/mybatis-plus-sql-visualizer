@@ -766,6 +766,13 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
     public List<String> ibatisRenderWarnings = List.of();
     /** iBatis rerender 本轮告警是否信息级（ℹ）。 */
     public boolean ibatisRenderWarningIsNote = false;
+    /** D337/FR-0057：本轮具备多值消费语义的 source 集合（值框内嵌扩展图标的唯一判据）。 */
+    public java.util.Set<String> multiValueSources = java.util.Set.of();
+    /** D324：复选框标签预算登记（视口变化后 relabelParamLabels 按同口径重算）。 */
+    public final java.util.List<ParamCheckRef> paramCheckRefs = new java.util.ArrayList<>();
+    /** D324：复选框完整文案 + 本行预留宽度（值框 / 行尾标注 / 间距）。 */
+    public record ParamCheckRef(JCheckBox box, String fullText, int reservePx, String fallbackTooltip,
+                                int valueFieldsReservePx, int rowChildCount) {}
 
     /** 别名常量：写风险横幅类别，便于按 SqlPreviewPanel 检索（权威枚举为 DegradationBanner.Kind）。 */
     public static final DegradationBanner.Kind WRITE_RISK = DegradationBanner.Kind.WRITE_RISK;
@@ -1743,6 +1750,18 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
         java.awt.FontMetrics metrics = getFontMetrics(UIUtil.getLabelFont());
         for (Component c : paramPanel.getComponents()) {
             collectLabelsWithFullText(c, labels, fullTexts);
+        }
+        // D324：复选框标签按本行真实预算重算（值框宽度 + 间距 + 复选框 chrome 一并扣）。
+        for (ParamCheckRef ref : paramCheckRefs) {
+            if (ref.box() == null) continue;
+            // D324-A：换行兜住行宽，标签只与行尾标注分享预算，不再替值输入框让位。
+            int maxWidth = SqlPreviewPanelParamPanelKt.checkBoxMaxWidth(
+                    this, ref.reservePx(),
+                    SqlPreviewPanelParamPanelKt.CONDITION_ROW_HGAP, ref.rowChildCount());
+            String display = SqlPreviewPanelParamPanelKt.checkBoxText(this, ref.fullText(), maxWidth);
+            ref.box().setText(display);
+            ref.box().setToolTipText(!display.equals(ref.fullText())
+                    ? ref.fullText() : ref.fallbackTooltip());
         }
         if (labels.isEmpty()) return;
         List<Integer> widths = new ArrayList<>();

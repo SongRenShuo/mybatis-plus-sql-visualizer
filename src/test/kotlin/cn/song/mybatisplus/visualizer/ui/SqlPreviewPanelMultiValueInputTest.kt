@@ -172,7 +172,7 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     /** 夹具：一条带单值输入框的 wrapper 动态条件（条件值框 = [conditionValueField]）。 */
     private fun openWrapperConditionPanel(): SqlPreviewPanel {
         val view = ConditionView(
-            "c0", "code = ?", "StringUtils.isNotBlank(param1)", true,
+            "c0", "code IN (?)", "StringUtils.isNotBlank(param1)", true,
             "param1", listOf("param1"),
         )
         return openPanel(
@@ -199,11 +199,11 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
                         ),
                         emptyList(),
                         listOf(
-                            Condition.Simple(
-                                ColumnRef("code"), "=", SqlValue.Placeholder("param1"),
+                            Condition.In(
+                                ColumnRef("code"), false, listOf(SqlValue.Placeholder("param1")),
                                 ConditionToggle(
                                     "c0", "StringUtils.isNotBlank(param1)", true,
-                                    "code = ?", "param1", listOf("param1"),
+                                    "code IN (?)", "param1", listOf("param1"),
                                 ),
                             ),
                         ),

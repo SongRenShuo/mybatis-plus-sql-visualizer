@@ -43,6 +43,9 @@ import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPanel;
 import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.components.fields.ExtendableTextComponent;
+import com.intellij.ui.components.fields.ExtendableTextField;
+import com.intellij.icons.AllIcons;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import kotlin.Pair;
@@ -127,6 +130,7 @@ public final class SqlPreviewPanelParamPanelKt {
         p.conditionCheckBoxes.clear();
         p.xmlConditionOutcomeLabels.clear();
         p.conditionValueFields.clear();
+        p.paramCheckRefs.clear();
         p.batchCheckBoxes.clear();
         p.xmlForEachNullBoxes.clear();
         p.xmlForEachValueFields.clear();
@@ -138,6 +142,8 @@ public final class SqlPreviewPanelParamPanelKt {
         p.clearButton = null;
         p.batchToggleSelectButton = null;
         p.batchClearButton = null;
+        // D337/FR-0057：本轮多值入口判据（先于任何行构建，所有分支共用）。
+        p.multiValueSources = multiValueSourcesOf(p, result);
         List<ConditionView> views = result.getPreviewModel() != null
                 ? result.getPreviewModel().getConditionViews() : null;
         if (views == null) views = List.of();
@@ -963,7 +969,13 @@ public final class SqlPreviewPanelParamPanelKt {
     @NotNull
     public static JBPanel<JBPanel<?>> buildConditionRow(@NotNull SqlPreviewPanel p, ConditionView view) {
         String rawLabel = view.getLabel();
-        String displayLabel = checkBoxText(p, rawLabel);
+        List<String> valueSources = !view.getValueSources().isEmpty()
+                ? view.getValueSources() : listOfNotNull(view.getValueSource());
+        int valueFieldsReserve = valueFieldsPreferredWidth(valueSources);
+        int rowChildCount = 1 + valueSources.size();
+        // D324-A：条件行超宽会整块折行，标签不再替值输入框让位（只扣行尾标注）。
+        int maxWidth = checkBoxMaxWidth(p, 0, CONDITION_ROW_HGAP, rowChildCount);
+        String displayLabel = checkBoxText(p, rawLabel, maxWidth);
         JCheckBox checkBox = new JCheckBox(displayLabel, p.enabledIds.contains(view.getId()));
         // T-M26.3：标签被截断时 tooltip 展示表达式原文（否则保留 flagSource 提示）
         checkBox.setToolTipText(!displayLabel.equals(rawLabel) ? rawLabel : conditionTooltip(p, view));
@@ -974,13 +986,14 @@ public final class SqlPreviewPanelParamPanelKt {
             SqlPreviewPanelSqlViewKt.renderSql(p);
         });
         p.conditionCheckBoxes.add(checkBox);
-        JBPanel<JBPanel<?>> row = new JBPanel<JBPanel<?>>(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        registerCheckBoxLabel(p, checkBox, rawLabel, 0,
+                !displayLabel.equals(rawLabel) ? rawLabel : conditionTooltip(p, view),
+                valueFieldsReserve, rowChildCount);
+        JBPanel<JBPanel<?>> row = conditionRowPanel(p);
         row.add(checkBox);
         // M19.5：多值条件（between 等）每个 source 一个输入框；valueSources 为空时回退单值（旧路径兼容）
-        List<String> sources = !view.getValueSources().isEmpty()
-                ? view.getValueSources() : listOfNotNull(view.getValueSource());
-        for (String source : sources) {
-            JBTextField field = conditionValueField(p, view, source);
+        for (String source : valueSources) {
+            ExtendableTextField field = conditionValueField(p, view, source);
             row.add(field);
             p.paramFields.add(field);
             p.conditionValueFields.add(field);
@@ -991,8 +1004,8 @@ public final class SqlPreviewPanelParamPanelKt {
 
     /** 动态条件值输入框：值变更联动勾选态与 SQL 重渲染（按 source 绑定，多值条件每个来源一个输入框）。 */
     @NotNull
-    public static JBTextField conditionValueField(@NotNull SqlPreviewPanel p, ConditionView view, String source) {
-        JBTextField field = new JBTextField(8);
+    public static ExtendableTextField conditionValueField(@NotNull SqlPreviewPanel p, ConditionView view, String source) {
+        ExtendableTextField field = new ExtendableTextField(8);
         field.setToolTipText("#" + source);
         String existing = p.paramValues.get(source);
         field.setText(existing != null ? existing : "");
@@ -1013,6 +1026,8 @@ public final class SqlPreviewPanelParamPanelKt {
                 onConditionValueChanged(p, view, source, field.getText());
             }
         });
+        // FR-0053 / D333：多值入口是框内图标（IN 语义的 source 才挂）。
+        if (p.multiValueSources.contains(source)) installMultiValueExtension(p, field);
         return field;
     }
 
@@ -1238,7 +1253,7 @@ public final class SqlPreviewPanelParamPanelKt {
         JBLabel label = columnLabel(p, view.collectionExpr(), labelWidth);
         label.setBorder(JBUI.Borders.empty(0, 8, 0, 0));
         row.add(label);
-        JBTextField valuesField = new JBTextField(8);
+        ExtendableTextField valuesField = new ExtendableTextField(8);
         valuesField.setToolTipText("集合值（逗号分隔，如 2,3；留空 = 默认展开 "
                 + XmlPreviewModel.DEFAULT_FOREACH_SIZE + " 项）");
         valuesField.getDocument().addDocumentListener(new DocumentListener() {
@@ -1263,6 +1278,14 @@ public final class SqlPreviewPanelParamPanelKt {
         // T-ForEachInert：条件对象容器（item=criteria/criterion）的值框只读、不挂本轮未展开提示；
         // 真正可填值的集合行挂一枚灰字提示，由 syncXmlForEachInertStates 在渲染帧内刷新可见性。
         boolean objectContainer = "criteria".equals(view.item()) || "criterion".equals(view.item());
+        // D14：条件对象容器只读（填值会冲掉还原出来的对象），可写集合值框恒挂内嵌多值入口。
+        if (objectContainer) {
+            valuesField.setEnabled(false);
+            valuesField.setText("");
+            valuesField.setToolTipText("这个集合装的是条件对象而不是值，不能在此填值——要填值请用下面「参数」区里按条件列出的行。");
+        } else {
+            installMultiValueExtension(p, valuesField);
+        }
         if (!objectContainer) {
             JBLabel inertHint = new JBLabel("");
             inertHint.setVisible(false);
@@ -1379,10 +1402,11 @@ public final class SqlPreviewPanelParamPanelKt {
         warnLabel.setForeground(SqlPreviewPanel.PARAM_WARN_FOREGROUND);
         warnLabel.setVisible(false);
         // T-HibDualCapture：8 列放不下 16 字符日期值（视口滚到尾部被当成「值截断」），下限放宽到 16 列
-        JBTextField field = new JBTextField(16);
+        ExtendableTextField field = new ExtendableTextField(16);
         String existing = p.paramValues.get(source);
         field.setText(existing != null ? existing : "");
         field.putClientProperty(SqlPreviewPanel.PROP_FIELD_SOURCE, source); // T-DevAcceptFix ⑤：召回回写的 source 锚点
+        if (p.multiValueSources.contains(source)) installMultiValueExtension(p, field);
         field.getEmptyText().setText(paramEmptyText(p, source, kind));
         // 长值超框宽时光标钉回首字符，视口停在头部；完整值以 tooltip 兜底
         if (!field.getText().isEmpty()) field.setCaretPosition(0);
@@ -1553,13 +1577,79 @@ public final class SqlPreviewPanelParamPanelKt {
         return SqlPreviewPanelTextKt.ellipsizeMiddle(text, metrics::stringWidth, maxWidth);
     }
 
+    /** D324：条件行 hgap（与 buildConditionRow 的 FlowLayout(LEFT,4,2) 一致）。 */
+    public static final int CONDITION_ROW_HGAP = 4;
+    /** D324：行边框 JBUI.Borders.empty(0,8,2,8) 的左右内边距之和。 */
+    private static final int CONDITION_ROW_INSET_LR_PX = 16;
+    /** D324：未布局（headless/首帧）时的预算兜底。 */
+    private static final int CHECKBOX_BUDGET_FALLBACK_PX = 280;
+    private static final String CHECKBOX_PROBE_TEXT = "Xg";
+
     /**
-     * T-M26.3：复选框标签截断上限——跟随视口宽度（文本 + 图标约 20px + 边距 36px 不超出视口，
-     * 保证标题行右侧按钮不被推出；默认 240 面板 → 约 181；未布局/测试环境取 280）。
+     * T-M26.3 / D324：复选框标签截断上限——按本行真实子件预算（其它子件 + 间距 + 复选框非文本开销）。
+     * 值输入框宽度、行尾标注都从视口里扣，避免 500px 分栏（视口 250）撑出横向滚动条。
      */
     public static int checkBoxMaxWidth(@NotNull SqlPreviewPanel p) {
+        return checkBoxMaxWidth(p, 0, CONDITION_ROW_HGAP, 1);
+    }
+
+    public static int checkBoxMaxWidth(@NotNull SqlPreviewPanel p, int rowExtraWidth, int rowHgap, int rowChildCount) {
         int viewport = p.paramScroll.getViewport().getWidth();
-        return viewport <= 0 ? 280 : Math.max(100, Math.min(viewport - 56, 280));
+        if (viewport <= 0) viewport = p.paramScroll.getWidth();
+        if (viewport <= 0) return CHECKBOX_BUDGET_FALLBACK_PX;
+        JCheckBox probe = new JCheckBox(CHECKBOX_PROBE_TEXT);
+        probe.setFont(p.checkBoxFont);
+        FontMetrics fm = probe.getFontMetrics(probe.getFont());
+        int measured = probe.getPreferredSize().width - fm.stringWidth(CHECKBOX_PROBE_TEXT);
+        int chrome = measured > 0 ? measured : 20;
+        int fixed = CONDITION_ROW_INSET_LR_PX + rowHgap * Math.max(0, rowChildCount - 1) + chrome + rowExtraWidth;
+        // master：只有「未布局」才用兜底常数；已布局时按实测预算，不再压 280 上限
+        // （D324-A 实测 800px 分栏下 216px 标签会被 280 上限误截）。
+        return Math.max(24, viewport - fixed);
+    }
+
+    /** D324：本行所有值输入框的 preferred 宽之和（探针与真实值框同型 ExtendableTextField(8)）。 */
+    public static int valueFieldsPreferredWidth(@NotNull List<String> sources) {
+        if (sources.isEmpty()) return 0;
+        return new ExtendableTextField(8).getPreferredSize().width * sources.size();
+    }
+
+    /** D324：登记复选框的完整文案与预算，供视口变化后 relabelParamLabels 按同一口径重算。 */
+    public static void registerCheckBoxLabel(@NotNull SqlPreviewPanel p, @NotNull JCheckBox box,
+                                             @NotNull String fullText, int reservePx,
+                                             @Nullable String fallbackTooltip,
+                                             int valueFieldsReservePx, int rowChildCount) {
+        p.paramCheckRefs.add(new SqlPreviewPanel.ParamCheckRef(
+                box, fullText, reservePx, fallbackTooltip, valueFieldsReservePx, rowChildCount));
+    }
+
+    /** D324-A：条件行 preferred 宽钳到视口，超宽时按子件逐行折行。 */
+    @NotNull
+    public static JBPanel<JBPanel<?>> conditionRowPanel(@NotNull SqlPreviewPanel p) {
+        return new JBPanel<JBPanel<?>>(new FlowLayout(FlowLayout.LEFT, CONDITION_ROW_HGAP, 2)) {
+            @Override
+            public java.awt.Dimension getPreferredSize() {
+                java.awt.Dimension natural = super.getPreferredSize();
+                int viewportWidth = p.paramScroll.getViewport().getWidth();
+                if (viewportWidth <= 0 || natural.width <= viewportWidth) return natural;
+                int contentWidth = viewportWidth - getInsets().left - getInsets().right;
+                if (contentWidth <= 0) return natural;
+                int lineWidth = 0, lineHeight = 0, total = getInsets().top;
+                for (java.awt.Component child : getComponents()) {
+                    if (!child.isVisible()) continue;
+                    java.awt.Dimension childSize = child.getPreferredSize();
+                    if (lineWidth > 0 && lineWidth + CONDITION_ROW_HGAP + childSize.width > contentWidth) {
+                        total += lineHeight + ((FlowLayout) getLayout()).getVgap();
+                        lineWidth = 0;
+                        lineHeight = 0;
+                    }
+                    lineWidth += (lineWidth == 0 ? 0 : CONDITION_ROW_HGAP) + childSize.width;
+                    lineHeight = Math.max(lineHeight, childSize.height);
+                }
+                total += lineHeight + getInsets().bottom;
+                return new java.awt.Dimension(viewportWidth, Math.max(total, natural.height));
+            }
+        };
     }
 
     // ------------------------------------------------------------------
@@ -1611,7 +1701,7 @@ public final class SqlPreviewPanelParamPanelKt {
         JBLabel label = columnLabel(p, "iterate: " + row.property(), labelWidth);
         label.setBorder(indentedLabelBorder());
         panel.add(label);
-        JBTextField field = new JBTextField(16);
+        ExtendableTextField field = new ExtendableTextField(16);
         field.setText(p.ibatisIterateValues.getOrDefault(row.property(), ""));
         field.setToolTipText(MpSqlVisualizerBundle.message("panel.ibatis.iterate.tooltip"));
         field.putClientProperty(SqlPreviewPanel.PROP_FIELD_SOURCE, row.property());
@@ -1621,6 +1711,8 @@ public final class SqlPreviewPanelParamPanelKt {
             @Override public void changedUpdate(DocumentEvent e) { onIbatisIterateValuesChanged(p, row, field.getText()); }
         };
         field.getDocument().addDocumentListener(listener);
+        // FR-0053 / D333：iterate 值框恒挂——自有按项展开消费链。
+        installMultiValueExtension(p, field);
         p.paramFields.add(field);
         panel.add(field);
         panel.setBorder(JBUI.Borders.empty(0, 8, 2, 8));
@@ -1642,9 +1734,11 @@ public final class SqlPreviewPanelParamPanelKt {
                                                                 int labelWidth) {
         JBPanel<JBPanel<?>> panel = new JBPanel<JBPanel<?>>(new FlowLayout(FlowLayout.LEFT, 8, 6));
         panel.add(paramLabel(p, row.name(), labelWidth));
-        JBTextField field = new JBTextField(16);
+        ExtendableTextField field = new ExtendableTextField(16);
         field.setText(p.paramValues.getOrDefault(row.name(), ""));
         field.putClientProperty(SqlPreviewPanel.PROP_FIELD_SOURCE, row.name());
+        // D333 落点枚举：iBatis 占位符值框与 iterate 值框同为多值入口（值框内嵌图标）。
+        installMultiValueExtension(p, field);
         String hint = row.jdbcType() != null ? "#" + row.name() + ":" + row.jdbcType() : "#" + row.name();
         field.getEmptyText().setText(hint);
         field.setToolTipText(hint);
@@ -2255,6 +2349,92 @@ public final class SqlPreviewPanelParamPanelKt {
         }
         ApplicationManager.getApplication().executeOnPooledThread(() ->
                 p.paramHistoryCache.saveForScheme(ParamHistoryCache.DEFAULT_SCHEME, key, snapshot));
+    }
+
+    // ------------------------------------------------------------------
+    // D333 / D337：多值入口（ExtendableTextField 内嵌图标）与判据集合
+    // ------------------------------------------------------------------
+
+    /** 多值写回（master 同文）：先规范化，再写回原单行框；文本未变则早退。 */
+    public static void applyMultiValuePasteText(@NotNull JBTextField field, @NotNull String text) {
+        String normalized = cn.song.mybatisplus.visualizer.sql.MultiValueInput.normalize(text);
+        if (field.getText().equals(normalized)) return;
+        field.setText(normalized);
+    }
+
+    /** 值框内嵌的多值编辑入口（D333 形态 A）：图标不占布局宽度，点击开多行输入对话框。 */
+    public static void installMultiValueExtension(@NotNull SqlPreviewPanel p,
+                                                   @NotNull ExtendableTextField field) {
+        field.addExtension(ExtendableTextComponent.Extension.create(
+                AllIcons.Actions.AddList,
+                AllIcons.Actions.AddList,
+                MpSqlVisualizerBundle.message("panel.multiValue.paste.tooltip"),
+                () -> {
+                    MultiValuePasteDialog dialog = new MultiValuePasteDialog(p.project, field.getText());
+                    if (dialog.showAndGet()) applyMultiValuePasteText(field, dialog.pastedText());
+                }));
+    }
+
+    /** 条件模型里所有 {@code Condition.In} 的占位 source（含 Group 递归）。 */
+    private static void collectInConditionSources(@NotNull cn.song.mybatisplus.visualizer.model.Condition condition,
+                                                  @NotNull java.util.Set<String> out) {
+        if (condition instanceof cn.song.mybatisplus.visualizer.model.Condition.In in) {
+            for (cn.song.mybatisplus.visualizer.model.SqlValue value : in.getValues()) {
+                if (value instanceof cn.song.mybatisplus.visualizer.model.SqlValue.Placeholder ph
+                        && ph.getSource() != null) out.add(ph.getSource());
+            }
+        } else if (condition instanceof cn.song.mybatisplus.visualizer.model.Condition.Group group) {
+            for (cn.song.mybatisplus.visualizer.model.Condition child : group.getChildren()) {
+                collectInConditionSources(child, out);
+            }
+        }
+    }
+
+    /** D337：本轮具备多值消费语义的 source 集合（hint / statement / XML foreach / iBatis iterate 四通道）。 */
+    @NotNull
+    public static java.util.Set<String> multiValueSourcesOf(@NotNull SqlPreviewPanel p,
+                                                            @NotNull PreviewResult result) {
+        java.util.Set<String> sources = new LinkedHashSet<>();
+        java.util.List<String> backfillSources = !result.getPlaceholderParamNames().isEmpty()
+                ? result.getPlaceholderParamNames() : result.getUnresolvedParams();
+        java.util.List<ParamHint> hints = result.getParamHints();
+        for (int i = 0; i < hints.size() && i < backfillSources.size(); i++) {
+            if (hints.get(i).isInList()) sources.add(backfillSources.get(i));
+        }
+        if (result.getPreviewModel() != null && result.getPreviewModel().getStatement() != null) {
+            java.util.List<cn.song.mybatisplus.visualizer.model.Condition> conditions = null;
+            cn.song.mybatisplus.visualizer.model.SqlStatement st = result.getPreviewModel().getStatement();
+            if (st instanceof cn.song.mybatisplus.visualizer.model.SelectStatement sel) conditions = sel.getConditions();
+            else if (st instanceof cn.song.mybatisplus.visualizer.model.UpdateStatement upd) conditions = upd.getConditions();
+            else if (st instanceof cn.song.mybatisplus.visualizer.model.DeleteStatement del) conditions = del.getConditions();
+            if (conditions != null) {
+                for (cn.song.mybatisplus.visualizer.model.Condition c : conditions) collectInConditionSources(c, sources);
+            }
+        }
+        XmlPreviewModel xml = result.getXmlModel();
+        if (xml != null) {
+            // XML 通道：签名 + 形态双通道现算 hint（与 renderSql 回填同源），按 source 收 inList。
+            List<String> xmlSources = !result.getPlaceholderParamNames().isEmpty()
+                    ? result.getPlaceholderParamNames() : result.getUnresolvedParams();
+            if (!xmlSources.isEmpty()) {
+                java.util.Set<Integer> inListIndices = detectInClauseParams(p, result.getSql());
+                List<ParamHint> xmlHints = XmlParamBackfillHints.xmlBackfillHints(
+                        xml, xmlSources, inListIndices, p.xmlMappings);
+                for (int i = 0; i < xmlHints.size() && i < xmlSources.size(); i++) {
+                    if (xmlHints.get(i).isInList()) sources.add(xmlSources.get(i));
+                }
+            }
+            for (XmlForEachView view : xml.getForEachViews()) {
+                if (view.collectionExpr() != null && !view.collectionExpr().isBlank()) sources.add(view.collectionExpr());
+            }
+        }
+        if (result.getIbatisParamModel() != null) {
+            for (cn.song.mybatisplus.visualizer.xml.ibatis.IbatisIterateRow row
+                    : result.getIbatisParamModel().getIterateRows()) {
+                sources.add(row.property());
+            }
+        }
+        return sources;
     }
 
     /**
