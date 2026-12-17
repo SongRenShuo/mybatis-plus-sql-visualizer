@@ -75,12 +75,12 @@ public final class CustomDaoHqlInfo {
     public @Nullable String entityClassName() { return entityClassName; }
     public @NotNull List<HqlParameter> getParameters() { return parameters; }
     public @NotNull List<HqlParameter> parameters() { return parameters; }
-    /** @deprecated D3 起可空——Kotlin 承载路径恒 null；调用方应改用 {@link #methodNullable()}。 */
+    /** D3 起可空——master 的 data class 字段即 {@code PsiMethod?}；Kotlin 承载路径恒 null。 */
     @Deprecated
-    public @NotNull PsiMethod getMethod() { return java.util.Objects.requireNonNull(method, "method==null (Kotlin 承载路径)；改用 methodNullable()"); }
-    /** @deprecated D3 起可空——Kotlin 承载路径恒 null；调用方应改用 {@link #methodNullable()}。 */
+    public @Nullable PsiMethod getMethod() { return method; }
+    /** D3 起可空——与 {@link #getMethod()} / master data class 属性同义。 */
     @Deprecated
-    public @NotNull PsiMethod method() { return getMethod(); }
+    public @Nullable PsiMethod method() { return method; }
     /** D3：可空 method 访问器（Kotlin 承载路径恒 null，消费方按 {@code method ?: anchor} 回退）。 */
     public @Nullable PsiMethod methodNullable() { return method; }
     public @NotNull ParamSource getParamSource() { return paramSource; }
