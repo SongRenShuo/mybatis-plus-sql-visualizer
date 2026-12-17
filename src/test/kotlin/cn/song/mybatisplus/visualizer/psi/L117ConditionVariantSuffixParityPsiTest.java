@@ -8,8 +8,8 @@ import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
 import com.intellij.psi.PsiMethodCallExpression;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import org.junit.Assert.assertEquals;
-import org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 
 /**
  * LESSONS L117 的**行为**执行者：同一语义的「名字族规则」必须在**收集侧与解析侧同源**。
