@@ -18,6 +18,19 @@ data class LaunchIdentity(
 internal fun cleanLaunchIdentityPart(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }
 
 /**
+ * 采集侧归一（T-LogLaunchIdentity）：把三条来源（premain / processStarted / attach 命令行）拿到的
+ * 原始模块名与主类 FQN 清洗成一个 [LaunchIdentity]。
+ *
+ * 两者清洗后皆空 → null（不产出一条「什么都没有」的身份，调用方据 null 走无身份路径）。
+ * 只有一半有值 → 原样保留该一半（显示侧 [launchIdentityLabel] 如实只显示已知的一半）。
+ */
+internal fun launchIdentityOf(moduleName: String?, mainClass: String?): LaunchIdentity? {
+    val module = cleanLaunchIdentityPart(moduleName)
+    val main = cleanLaunchIdentityPart(mainClass)
+    return if (module == null && main == null) null else LaunchIdentity(module, main)
+}
+
+/**
  * 启动类 FQN → 显示用简单类名（取最后一个 `.` 之后；内部类 `Outer$Inner` 原样保留 `$`）。
  * 空/空白返回 null——宁可不显示，不显示错的。
  */

@@ -516,4 +516,37 @@ class SqlLogAutoSaverTest {
             "sql-visualizer" + File.separator + "sql-history"
         assertEquals(expected, SqlLogAutoSaver.resolveHistoryDir("", null))
     }
+
+    // ---------- T-LogLaunchIdentity：只带身份字段也写 pd 行（反向验证探针 5 的锚定用例） ----------
+
+    /**
+     * 一条无参数、无占位符、无其它扩展字段、**只带启动身份**的条目：pd 行条件必须含启动身份两字段，
+     * 否则不写 pd 行，历史读回即丢「模块名#启动类名」前缀。摘掉 SqlLogAutoSaver pd 条件里的新字段
+     * 判断 → 本用例必红。
+     */
+    @Test
+    fun `只带启动身份的条目也写pd行并可读回`() {
+        val saver = SqlLogAutoSaver()
+        val dir = tempDir()
+        saver.configure("", "identity-\$yyyy-MM-dd\$.sql", dir)
+        saver.write(
+            LogSqlEntry(
+                rawSql = "SELECT 1",
+                restoredSql = "SELECT 1",
+                params = emptyList(),
+                timestamp = 1724567890000L,
+                launchModuleName = "demo",
+                launchMainClass = "com.example.JoinDemoApplication",
+            ),
+        )
+        val file = saver.currentFile()
+        assertNotNull("File should be created", file)
+        val content = file!!.readText()
+        assertTrue("只带身份字段的条目也必须写 pd 行: $content", content.contains("-- pd: "))
+
+        val parsed = SqlLogFileReader.parseContent(content).single()
+        assertEquals("demo", parsed.launchModuleName)
+        assertEquals("com.example.JoinDemoApplication", parsed.launchMainClass)
+        saver.close()
+    }
 }
