@@ -195,6 +195,9 @@ class O147HistoryUpgradeTest {
         val old2 = entry(); saver2.write(old2); saver2.close()
         val locked = File(dir, "locked.sql"); val original = locked.readBytes()
         val dos = Files.getFileAttributeView(locked.toPath(), java.nio.file.attribute.DosFileAttributeView::class.java)
+        // DOS 只读位是 Windows 语义：Linux 上即便属性视图非空，root/当前用户仍可写入，
+        // 「权限失败不改字节」在 POSIX 上无法复现——按 master 的 Windows CI 口径跳过。
+        org.junit.Assume.assumeTrue(System.getProperty("os.name").lowercase().contains("windows"))
         org.junit.Assume.assumeNotNull(dos)
         dos.setReadOnly(true)
         try {
@@ -404,7 +407,9 @@ class O147HistoryUpgradeTest {
             java.util.jar.JarFile(result).use { check(it.getJarEntry(anchor.name.replace('.', '/') + ".class") != null) }
             result
         }
-        val javaBin = File(System.getProperty("java.home"), "bin/java.exe")
+        // k2j 移植适配：master 在 Windows CI 跑（java.exe）；Linux/macOS 子进程用无扩展名的 java。
+        val javaExe = if (System.getProperty("os.name").lowercase().contains("windows")) "java.exe" else "java"
+        val javaBin = File(System.getProperty("java.home"), "bin/$javaExe")
         check(javaBin.isFile)
         val output = File(file.parentFile, "string-child.log")
         val args = listOf(javaBin.path, "-Xmx768m",
