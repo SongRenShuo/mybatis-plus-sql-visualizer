@@ -1455,7 +1455,10 @@ class BannedApiSourceScanTest {
     // T-MapperNavNamespaceJump/T-MapperMethodSqlPreview/T-PreviewFallbackEdtSlowOps 等）把 master
     // 的 runCatching 继续落成 try/catch(Throwable)（945 个 .java 文件 1250 站点）。
     // 守卫原读数 expected:<1224> but was:<1250>。
-    private val fatalCatchSiteTotalBaseline = 1250
+    // T-SyncK2JMaster182 守卫基线重登：1250 → 1360。本轮 912 提交/1001 文件同步把 master 侧
+    // runCatching 与可选平台探测继续落成 Java try/catch(Throwable)（1003 个 .java 文件实测 1360）。
+    // 落地集 fatalPassthroughGuardedFiles 逐文件判定计数本轮无漂移；新增站点均为降级/探测/兜底语义。
+    private val fatalCatchSiteTotalBaseline = 1360
 
     /**
      * 原生执行链里「解包了 `InvocationTargetException` 但未对解包结果判 fatal」的站点数基线

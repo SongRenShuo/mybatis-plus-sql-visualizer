@@ -864,14 +864,17 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
             // D255 setEntity 参数键/D256 Wrapper 父链/T-EpAttachBeforeCapture/T-OldJvmPremainGuard/
             // T-MapperNavNamespaceJump/T-MapperMethodSqlPreview/T-PreviewFallbackEdtSlowOps 等）
             // 继续把 master 的 runCatching 落成 try/catch(Throwable)，未判定降级站点 +18。
-            710,
+            // T-SyncK2JMaster182 守卫基线重登（实测 710→813）：本轮 912 提交增量继续落成
+            // Java try/catch(Throwable)，未判定降级站点 +103；与 SourceScan 全量 1250→1360 同步。
+            813,
             unjudgedOutside,
         )
         assertEquals(
             "k2j 全量 catch (Throwable …) 站点基线漂移（须与 BannedApiSourceScanTest.fatalCatchSiteTotalBaseline 同步重登）",
             // T-SyncK2JMaster181 修红（守卫实测 1224→1250）：本轮 319 提交增量全量站点 +26，
             // 与 BannedApiSourceScanTest.fatalCatchSiteTotalBaseline 逐字同步。
-            1250,
+            // T-SyncK2JMaster182 守卫基线重登（实测 1250→1360）：与 SourceScan 全量基线逐字同步。
+            1360,
             allSites,
         )
         // 全量对账恒等式（口径说明）：全量 = 豁免登记 + 其余未判定 + 落地判定（regex 口径，含

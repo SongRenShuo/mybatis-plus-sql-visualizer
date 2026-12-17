@@ -58,6 +58,9 @@ public class CustomDaoPageArgsTest extends BasePlatformTestCase {
         super.setUp();
         // O-97 / T-TestPerf15：进态恢复出厂默认，截断跨类全局设置态泄漏
         PluginSettingsTestSupport.INSTANCE.resetToFactoryDefaults();
+        // project-state: 对齐 master 的 project.service<ProjectPluginSettings>().loadState(State())；
+        // 写入的是全新出厂默认 State（幂等），tearDown 同样走 resetToFactoryDefaults。
+        // k2j 的 getService(Class) 形态被 T-ST-02d 绑定面识别，故显式标注非泄漏写。
         getProject().getService(ProjectPluginSettings.class)
                 .loadState(new ProjectPluginSettings.State());
     }
