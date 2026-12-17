@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import kotlin.Unit;
+import kotlin.jvm.functions.Function2;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 

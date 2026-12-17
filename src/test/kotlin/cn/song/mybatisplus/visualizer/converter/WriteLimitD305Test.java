@@ -184,8 +184,8 @@ public class WriteLimitD305Test {
 
     private static DmlImpactEstimator.Probe probe(String sql, Dialect dialect) {
         DmlImpactEstimator.Plan plan = DmlImpactEstimator.plan(sql, dialect);
-        assertTrue("应可试算：" + plan, plan instanceof DmlImpactEstimator.Plan.Applicable);
-        return ((DmlImpactEstimator.Plan.Applicable) plan).probe();
+        assertTrue("应可试算：" + plan, plan instanceof DmlImpactEstimator.Applicable);
+        return ((DmlImpactEstimator.Applicable) plan).probe();
     }
 
     @Test
@@ -210,7 +210,7 @@ public class WriteLimitD305Test {
                 "UPDATE t_user t LEFT JOIN address a ON a.user_id = t.id SET t.user_name = 'x' WHERE t.id > 0 LIMIT 10",
                 MySqlDialect.INSTANCE);
         assertTrue("多表 UPDATE 改写不等价，应判不适用：" + plan,
-                plan instanceof DmlImpactEstimator.Plan.NotApplicable);
+                plan instanceof DmlImpactEstimator.NotApplicable);
     }
 
     // ==================================================================

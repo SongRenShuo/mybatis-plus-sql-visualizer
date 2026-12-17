@@ -87,7 +87,7 @@ public class MybatisSelectKeyPreviewTest {
                 result.getWarning() == null ? false : result.getWarning().contains("Unknown element"));
 
         List<XmlSelectKey> collected = result.getXmlModel() == null
-                ? List.of() : result.getXmlModel().getSelectKeys();
+                ? List.of() : result.getXmlModel().selectKeys();
         assertEquals("合法位的 selectKey 必须收进 XmlStatement.selectKeys", 1, collected.size());
         XmlSelectKey selectKey = collected.get(0);
         assertEquals("insertWithDirectSelectKey!selectKey", selectKey.id());
@@ -105,7 +105,7 @@ public class MybatisSelectKeyPreviewTest {
         assertEquals("insert into mem_member_account (ID, TENANT_ID) values (?, ?)", result.getCompactSql());
         assertEquals(List.of("id", "tenantId"), result.getUnresolvedParams());
         assertFalse(result.getWarning() == null ? false : result.getWarning().contains("Unknown element"));
-        assertEquals(1, result.getXmlModel().getSelectKeys().size());
+        assertEquals(1, result.getXmlModel().selectKeys().size());
         // 片段体（序列查询）不属主语句：主 SQL 里不得残留
         assertFalse("selectKey 体不得混入主 SQL", result.getSql().contains("NEXT_ID"));
     }
@@ -116,8 +116,8 @@ public class MybatisSelectKeyPreviewTest {
         PreviewResult result = preview("E3-updateWithSelectKey.xml", "updateWithSelectKey");
         assertEquals("update mem_member_account set STATUS = ? where ID = ?", result.getCompactSql());
         assertEquals(List.of("status", "id"), result.getUnresolvedParams());
-        assertEquals(1, result.getXmlModel().getSelectKeys().size());
-        XmlSelectKey selectKey = result.getXmlModel().getSelectKeys().get(0);
+        assertEquals(1, result.getXmlModel().selectKeys().size());
+        XmlSelectKey selectKey = result.getXmlModel().selectKeys().get(0);
         assertEquals("updateWithSelectKey!selectKey", selectKey.id());
         assertEquals("AFTER", selectKey.order());
         assertFalse(selectKey.runBefore());
@@ -145,7 +145,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue("缺省 order 需明说（不许抄 iBatis 的位置推断）：" + warning,
                 warning.contains("order 未写（按 AFTER）"));
         assertTrue(result.isInformationalWarning());
-        assertEquals(false, result.getXmlModel().getSelectKeys().get(0).runBefore());
+        assertEquals(false, result.getXmlModel().selectKeys().get(0).runBefore());
     }
 
     // ------------------------------------------------------------------
@@ -197,7 +197,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue(result.getUnresolvedParams().containsAll(List.of("id", "tenantId")));
         assertFalse(result.getSql().contains("SYS_GUID"));
         assertEquals("非法位不得混进合法 selectKeys", List.of(),
-                result.getXmlModel() == null ? List.of() : result.getXmlModel().getSelectKeys());
+                result.getXmlModel() == null ? List.of() : result.getXmlModel().selectKeys());
         String warning = result.getWarning() == null ? "" : result.getWarning();
         assertTrue(warning.contains("DTD"));
         assertTrue("父元素来自实际位置：" + warning, warning.contains("<sql id=\"memAccountColumn\">"));
@@ -212,7 +212,7 @@ public class MybatisSelectKeyPreviewTest {
         assertTrue(!result.getSql().isBlank());
         assertEquals("select MI.ID from mem_member_account MI where MI.ID = ?", result.getCompactSql());
         assertEquals(List.of(),
-                result.getXmlModel() == null ? List.of() : result.getXmlModel().getSelectKeys());
+                result.getXmlModel() == null ? List.of() : result.getXmlModel().selectKeys());
         String warning = result.getWarning() == null ? "" : result.getWarning();
         assertTrue("父元素名必须来自实际位置（select）：" + warning,
                 warning.contains("<select id=\"selectWithDirectSelectKey\">"));
@@ -241,12 +241,12 @@ public class MybatisSelectKeyPreviewTest {
     public void databaseId不同的selectKey不与语句配对() {
         XmlMapperModel parsed = new XmlMapperParser().parse(fixture("H-databaseIdSelectKey.xml"));
         XmlStatement variant = parsed.statements().stream()
-                .filter(s -> "insertVariant".equals(s.getId())).findFirst().orElseThrow();
+                .filter(s -> "insertVariant".equals(s.id())).findFirst().orElseThrow();
         XmlStatement defaultStmt = parsed.statements().stream()
-                .filter(s -> "insertDefault".equals(s.getId())).findFirst().orElseThrow();
+                .filter(s -> "insertDefault".equals(s.id())).findFirst().orElseThrow();
         assertEquals("同方言变体才收集", List.of("insertVariant!selectKey"),
-                variant.getSelectKeys().stream().map(XmlSelectKey::id).toList());
-        assertEquals("默认版语句不得挂 mysql 变体的 key SQL", List.of(), defaultStmt.getSelectKeys());
+                variant.selectKeys().stream().map(XmlSelectKey::id).toList());
+        assertEquals("默认版语句不得挂 mysql 变体的 key SQL", List.of(), defaultStmt.selectKeys());
         assertTrue("databaseId 不匹配不是错误（引擎静默跳过）", parsed.errors().isEmpty());
         assertEquals("insert into mem_member_account (ID) values (?)",
                 preview("H-databaseIdSelectKey.xml", "insertVariant").getCompactSql());
