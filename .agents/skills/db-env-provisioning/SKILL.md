@@ -216,11 +216,12 @@ b=$(awk '$1=="write_bytes:"{print $2}' /proc/$p/io); echo "$(( (b-a)/10/1024 )) 
      「用户信息 → 镜像仓库信息」，网站登录密码即镜像密码；**已登录 MUST NOT 重复 login**）。
    - 非 docker.io（mcr/ghcr/gcr/...）按 §2.1 用 `***-{slug}.xuanyuan.run` 专属域、
      **禁止 login**；用户未给专属前缀时 §1.5 禁止编造，改走该镜像已证可用的缓存通道。
-   - **本仓用户的专属前缀**：`6rzy4mgbhtco8j6ztc`（2026-11-12 用户提供）。
-     docker.io 主专属域 = `6rzy4mgbhtco8j6ztc.xuanyuan.run`（免 login，§2.2 备选方案）；
+   - **本仓用户的专属前缀**：`{PREFIX}`（2026-11-12 用户提供）。
+     docker.io 主专属域 = `{PREFIX}.xuanyuan.run`（免 login，§2.2 备选方案）；
      非 docker.io 按 §1.5 拼 `{前缀}-{slug}.xuanyuan.run`，如 SQL Server 用
-     `6rzy4mgbhtco8j6ztc-mcr.xuanyuan.run/mssql/server:2022-latest`（禁止 login）。
+     `{PREFIX}-mcr.xuanyuan.run/mssql/server:2022-latest`（禁止 login）。
      两种格式用错后缀是 §3 最常见错误：主专属域**没有** `-suffix`。
+     真值不进仓库：本机见个人 skill `~/.config/alma/skills/alma-relay-deploy/local.env` 的 `MPSV_XY_GHCR` / `MPSV_XY_DOCKER`。
    - 免费版才用 `docker.xuanyuan.me`（§2.4）；专业版默认 `.run`。
    - **MUST NOT** pull 失败默认换官方源 / 删除轩辕前缀（§3）；先按 §3.2 分类错误跳对应 FAQ，
      再按 §3.3「重试轩辕路径 → 换 tag → 重试 pull」，只有域名完全不可达或用户明确要求才建议官方源。
