@@ -1,7 +1,7 @@
 # T-LogLaunchIdentity：SQL 日志来源位置前显示「模块名#启动类名」与按启动类筛选（2026-12-17）
 
 - 立项：2026-12-17 16:09（Asia/Shanghai，用户新需求）
-- 状态：**待评审（仅计划，未动生产代码、未提交）**
+- 状态：**已实施（集成分支 `integration/T-LogLaunchIdentity`，三条车道已合流；未合 master、未推送前以本地门禁为准）**——D1–D4 按 §七 推荐执行（用户 2026-12-17 16:18 指示「并行实施开发计划的所有内容」，未改推荐口径）
 - 需求原文：
   1. 在设置中新增配置项【在来源位置前显示模块名与启动类名(模块名#启动类名)】，该配置项默认关闭。
   2. 在 SQL 类型的筛选中新增对“模块名”或“启动类名”的筛选；两者二选一，请结合当前实现评估后给出更合适的方案，并说明选择理由。
@@ -375,3 +375,34 @@ return "[$label] " to (if (isSelected) REGULAR_ATTRIBUTES else LIST_META_GRAY)
 | D4 | 前缀形态 | **带方括号 `[模块名#启动类名] `**，放在来源段之前 | 与既有 `[文件.java:行号]`、`[类名#方法名]` 同形，一眼能认出是元信息段；`来源前 → 来源 → 来源后方法名` 顺序自然，和现有头部行风格一致 | 「不带括号」：与同行的 `[文件.java:行号]`、`[目标库]` 混在一起分不清边界；改动只在 `formatLaunchIdentityFragment` 一个函数 |
 
 D1–D4 互相独立，可逐项选；若全部按推荐，计划 §二/§四/§五 无需改动即可直接派活实施。
+
+## 八、实施记录（2026-12-17）
+
+- **集成分支**：`integration/T-LogLaunchIdentity`（工作树 `.worktrees/integration-log-launch-identity`），基于 master `69de12159`；计划提交 `ff6d0287c`，底座提交 `bcab8c1c2`（`LogSqlEntry` 两字段 + `LaunchIdentity.kt` 纯函数 + 双语文案键）。
+- **三条车道并行**（各自工作树/分支，基线 `bcab8c1c2`）：
+  | 车道 | 分支 | 提交 | 内容 |
+  |---|---|---|---|
+  | 采集+落盘 | `lane/log-launch-identity-collect` | `82d5725fb` | premain/processStarted/命令行三条身份来源 + `LaunchIdentityResolver`（PSI 反查模块，ReadAction）+ 会话绑定 + `toEntry(event, identity)` + `lm`/`lc` 落盘读回 + pd 条件 |
+  | 显示+设置 | `lane/log-launch-identity-display` | `0817604e6` | `formatLaunchIdentityFragment` + `headerSourceFragments`/`metadata` 顺序 + `HeaderStaticCacheKey.launchIdentityInSource` + State/复选框/三处接线/搜索索引/架构文档 |
+  | 筛选 | `lane/log-launch-identity-filter` | `66a386f99` | `filterByLaunchClass` + 类型弹窗「按启动类筛选」小节 + 刷新管线接入 + tooltip |
+- **车道自报定向读数（各车道独立跑）**：
+  - collect：LaunchIdentityTest 10/0/0/0、LaunchIdentityResolverTest 9/0/0/0、LaunchIdentitySessionBindingTest 2/0/0/0、AgentEventAdapterTest 22、SqlLogParamCodecTest 18、SqlLogAutoSaverTest 29、SqlLogFileReaderTest 32；存量 agent 回归 11 类全绿；探针 4/5 各「摘除红、还原绿」。
+  - display：LogLaunchIdentityFragmentTest 7/0/0/0、HeaderFragmentCacheTest 6、HistoryCellRendererTest 31、PluginSettingsPersistenceTest 21、SqlEntryPresentationTest 12、SettingsPanelSearchableGuardTest 4、SettingsRealityGuardTest 4；探针 1/3/6 各「摘除红、还原绿」。
+  - filter：LogLaunchClassFilterTest 10/0/0/0、SqlLogPanelFilterTest 36、SqlLogPanelTypePopupToggleTest 6、SqlLogPanelSortAndSlowQueryTest 13；探针 2「摘除红、还原绿」。
+- **合流**：`f9822081b`（collect）→ `7fb724bb9`（display）→ `fbde1b343`（filter），`--no-ff` 无冲突（三条车道写集互斥，共享文件由底座提交先行锁定）。
+- **集成态门禁（合流后重跑，主控）**：见 §8.1 读数回填。
+- **未做**：真机验收（§5.4，待用户多模块工程 + 增强捕获实测）；本分支未合 master（用户指示「不要合并到主分支」）。
+
+### 8.1 集成态门禁读数
+
+（合流后由主控在集成分支重跑；本地读数为定向 + testFast，全量 testShards/verifyGate 走 `build-plugin.yml` mode=gate，见 §8.2）
+
+- 定向（合并态，主控在 `fbde1b343` 上重跑）：**28 类 / 372 例 / 0 失败 / 0 错误 / 0 skip**，BUILD SUCCESSFUL 6m27s（含 LaunchIdentity*、AgentEventAdapter/AttachTarget/Manager 回归、SqlLogParamCodec/AutoSaver/FileReader、LogLaunchIdentityFragment/HeaderFragmentCache/HistoryCellRenderer/SqlEntryPresentation、LogLaunchClassFilter/SqlLogPanel*、PluginSettingsPersistence、SettingsPanelSearchableGuard/SettingsRealityGuard、GuardSelfTestCoverageMetaGuard/BundleParityGuard/TestClassVisibilityGuard）。
+- `testFast`（合并态）：**538 类 / 6041 例 / 0 失败 / 0 错误 / 8 skip**，BUILD SUCCESSFUL 8m10s。
+- CI `mode=gate`（`integration/T-LogLaunchIdentity`）：待推送后回填。
+
+### 8.2 已知边界与遗留
+
+- 控制台桥 / 旧历史 / 旧 agent / 未挂载进程无启动身份：不显示前缀，筛选激活时被滤掉（如实降级）。
+- Gradle `bootRun` / jar 启动主类不在工程源码时模块名为 null、只保留主类（按 §2.2 S3 口径）。
+- 筛选 tooltip 的前缀借用文案键 `log.filter.launchClass`（「按启动类筛选」），非字面「启动类」——避免主源码硬编码中文触发 i18n 守卫；如需字面文案另加 bundle 键。
