@@ -5,7 +5,7 @@
     <!-- F-4：Kotlin Wrapper 链 gutter 图标（复用 SqlGutterLineMarkerProvider，Kotlin 语言注册）——
          仅当 org.jetbrains.kotlin 插件存在时加载，语言 ID "Kotlin" 可解析 -->
     <extensions defaultExtensionNs="com.intellij">
-        <codeInsight.lineMarkerProvider language="Kotlin"
+        <codeInsight.lineMarkerProvider language="kotlin"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.SqlGutterLineMarkerProvider"/>
         <!-- T-DemoPreviewAnchorGuard D3：自定义 DAO HQL（`commonDao.findByQuery(hql, ...)`）的 Kotlin 入口。
              该 provider 静态引用 org.jetbrains.kotlin.psi（认领入口是 KtCallExpression，进不了 Java 侧的
