@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings.Companion.LOG_TIMEST
 import cn.song.mybatisplus.visualizer.config.SqlLogConfigurable
 import cn.song.mybatisplus.visualizer.config.SettingsChangeListener
 import cn.song.mybatisplus.visualizer.log.agent.AgentManager
+import cn.song.mybatisplus.visualizer.log.agent.launchIdentityLabel
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 // T-UiCoord F2：下拉按钮文本截尾省略复用 meta 行的同款纯函数（避免第二份省略实现）
@@ -462,6 +463,20 @@ internal fun mapperStatementLabel(mapperStatement: String?): String? {
 internal fun formatMethodFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
     if (!PluginSettings.getInstance().state.showMethodInLogList) return null
     val label = mapperStatementLabel(entry.mapperStatement) ?: return null
+    return "[$label] " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
+}
+
+/**
+ * T-LogLaunchIdentity：来源位置**之前**的「模块名#启动类名」片段（`showLaunchIdentityInLogList` 门控，默认关）。
+ *
+ * 与 [formatSourceFragment] / [formatMethodFragment] 同形（方括号 + 尾空格），属性完全对齐来源片段；
+ * 选中态由 `bindHeaderLine` 的 `selectedAttributes` 统一覆盖，片段层只给非选中态。
+ * 无启动身份（控制台桥 / 旧日志 / 未挂载进程 / 两字段都空）返回 null，不占位、不改动既有形态；
+ * 只有一半信息时如实显示已知的一半（见 [launchIdentityLabel]）。
+ */
+internal fun formatLaunchIdentityFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
+    if (!PluginSettings.getInstance().state.showLaunchIdentityInLogList) return null
+    val label = launchIdentityLabel(entry.launchModuleName, entry.launchMainClass) ?: return null
     return "[$label] " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
 }
 

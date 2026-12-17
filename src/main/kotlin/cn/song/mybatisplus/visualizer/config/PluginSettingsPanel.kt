@@ -752,6 +752,9 @@ class PluginSettingsPanel @JvmOverloads constructor(
     // T-LogMethodName：来源位置后显示「类名#方法名」（默认关）
     internal val logShowMethodCheck = JBCheckBox()
 
+    // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」（默认关）
+    internal val logShowLaunchIdentityCheck = JBCheckBox()
+
     // T-DataSourceBadgeMode：数据源角标显示完整上下文（默认关＝仅显示数据库类型）
     internal val dataSourceBadgeDetailCheck = JBCheckBox()
 
@@ -1365,6 +1368,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
             || slowQueryThresholdField.text.trim().toLongOrNull() != s.slowQueryThresholdMs
             || logShowDurationCheck.isSelected != s.showDurationInLogList
             || logShowMethodCheck.isSelected != s.showMethodInLogList
+            || logShowLaunchIdentityCheck.isSelected != s.showLaunchIdentityInLogList
             || dataSourceBadgeDetailCheck.isSelected != s.dataSourceBadgeDetail
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，改动判定随 sqlLog 分区
             || enhancedCaptureCheck.isSelected != s.enhancedCaptureEnabled
@@ -1544,6 +1548,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
                 ?: PluginSettings.DEFAULT_SLOW_QUERY_THRESHOLD_MS
             s.showDurationInLogList = logShowDurationCheck.isSelected
             s.showMethodInLogList = logShowMethodCheck.isSelected
+            s.showLaunchIdentityInLogList = logShowLaunchIdentityCheck.isSelected
             s.dataSourceBadgeDetail = dataSourceBadgeDetailCheck.isSelected
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，读写随 sqlLog 分区（preview 分支不再处理）
             s.enhancedCaptureEnabled = enhancedCaptureCheck.isSelected
@@ -1782,6 +1787,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
             slowQueryThresholdField.text = s.slowQueryThresholdMs.toString()
             logShowDurationCheck.isSelected = s.showDurationInLogList
             logShowMethodCheck.isSelected = s.showMethodInLogList
+            logShowLaunchIdentityCheck.isSelected = s.showLaunchIdentityInLogList
             dataSourceBadgeDetailCheck.isSelected = s.dataSourceBadgeDetail
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，读写随 sqlLog 分区（preview 分支不再处理）
             enhancedCaptureCheck.isSelected = s.enhancedCaptureEnabled

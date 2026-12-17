@@ -36,7 +36,7 @@ object AgentEventAdapter {
     /** 已收事件数（诊断行取数；测试可读）。 */
     fun receivedEvents(): Long = receivedCount.get()
 
-    fun toEntry(event: AgentEvent): LogSqlEntry {
+    fun toEntry(event: AgentEvent, identity: LaunchIdentity? = null): LogSqlEntry {
         val params = event.params
             .sortedBy { it.first }
             .map { LogSqlParam(it.second, it.third) }
@@ -92,6 +92,9 @@ object AgentEventAdapter {
             captureProvenance = CaptureProvenance.AGENT,
             // T-SlowQueryNetAttribution T1（BB-0009）：网络基线归因端点（host:port；无端口 → null）
             networkEndpoint = networkEndpoint,
+            // T-LogLaunchIdentity：会话启动身份（清洗后写入；无身份/缺一半 → null，渲染侧如实降级）
+            launchModuleName = cleanLaunchIdentityPart(identity?.moduleName),
+            launchMainClass = cleanLaunchIdentityPart(identity?.mainClass),
         )
     }
 

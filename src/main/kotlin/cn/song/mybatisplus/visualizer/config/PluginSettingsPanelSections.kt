@@ -428,6 +428,11 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                 text = MpSqlVisualizerBundle.message("settings.log.showDuration")
                 toolTipText = MpSqlVisualizerBundle.message("settings.log.showDuration.tip")
             })
+            // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」（默认关）——界面顺序＝来源前 → 来源后
+            addRow(p, g, "", logShowLaunchIdentityCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.log.showLaunchIdentity")
+                toolTipText = MpSqlVisualizerBundle.message("settings.log.showLaunchIdentity.tip")
+            })
             // T-LogMethodName：来源位置后显示「类名#方法名」（默认关）
             addRow(p, g, "", logShowMethodCheck.apply {
                 text = MpSqlVisualizerBundle.message("settings.log.showMethod")

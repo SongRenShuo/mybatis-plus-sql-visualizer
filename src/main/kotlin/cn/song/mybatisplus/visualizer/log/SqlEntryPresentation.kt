@@ -14,6 +14,9 @@ import javax.swing.JPanel
  *
  * T-LogMethodName 起 `methodInSource` 也是本键的一维：来源段与方法名段同用
  * `cachedHeaderKey`，键缺这一维会让开关切换后已渲染条目一直复用旧片段（表现为「设置改了没反应」）。
+ *
+ * T-LogLaunchIdentity 起 `launchIdentityInSource` 同理：来源段（身份段 + 文件段 + 方法名段）
+ * 同用 `cachedHeaderKey`，缺这一维则开启/关闭「来源前模块#启动类名」后已渲染条目不会重算。
  */
 data class HeaderStaticCacheKey(
     val showDuration: Boolean,
@@ -23,6 +26,7 @@ data class HeaderStaticCacheKey(
     val badgeDetail: Boolean,
     val slowThresholdMs: Long,
     val methodInSource: Boolean,
+    val launchIdentityInSource: Boolean,
 )
 
 internal object SqlEntryPresentation {
@@ -44,6 +48,7 @@ internal object SqlEntryPresentation {
             badgeDetail = state.dataSourceBadgeDetail,
             slowThresholdMs = state.slowQueryThresholdMs,
             methodInSource = state.showMethodInLogList,
+            launchIdentityInSource = state.showLaunchIdentityInLogList,
         )
     }
 
@@ -63,6 +68,9 @@ internal object SqlEntryPresentation {
      *    不再按优先级丢片段（退化梯度机制已删除）。
      *
      * `(影响行数)` 只在 DML 上有值；SELECT 不显示（不补空占位——那会让每行多出一段空白）。
+     *
+     * T-LogLaunchIdentity：来源段**之前**可再跟一段 `[模块名#启动类名]`（`showLaunchIdentityInLogList`
+     * 门控，默认关）——与来源段、方法名段三段的顺序恒为「来源前 → 来源 → 来源后」。
      *
      * T-LogMethodName：来源段之后可再跟一段 `[类名#方法名]`（`showMethodInLogList` 门控，默认关）。
      * 两段并排、各自独立——控制台通道的方法名属于 mapper 接口，与来源文件不是同一个类，
@@ -144,10 +152,14 @@ internal object SqlEntryPresentation {
 
     /**
      * 来源段（券01 可缓存部分）：`[文件.java:行号]`，无源码位置为空列表。恒非选中态。
-     * T-LogMethodName：开关打开时在其后追加 `[类名#方法名]`（同用 [HeaderStaticCacheKey]，
-     * 开关切换即整段重算）。
+     * T-LogLaunchIdentity：开关打开时在其**前**追加 `[模块名#启动类名]`。
+     * T-LogMethodName：开关打开时在其后追加 `[类名#方法名]`。两开关同用 [HeaderStaticCacheKey]，
+     * 开关切换即整段重算。
+     *
+     * 组装顺序：`[模块名#启动类名] [文件.java:行号] [类名#方法名]`（来源前 → 来源 → 来源后）。
      */
     fun headerSourceFragments(entry: LogSqlEntry): List<SqlTextFragment> = buildList {
+        formatLaunchIdentityFragment(entry, false)?.let { add(SqlTextFragment(it.first, it.second)) }
         formatSourceFragment(entry, false)?.let { add(SqlTextFragment(it.first, it.second)) }
         formatMethodFragment(entry, false)?.let { add(SqlTextFragment(it.first, it.second)) }
     }
@@ -209,6 +221,8 @@ internal object SqlEntryPresentation {
         addFragment(formatTemplateCountFragment(entry, templateCounts, selected))
         // T-HdAbsorb D216：元信息行同步嫌疑徽章（与 headerBadgeFragments 同口径）
         addFragment(formatNplusOneSuspectFragment(entry, templateCounts, selected))
+        // T-LogLaunchIdentity：与渲染器同一组合口径（来源前身份段 → 来源 → 方法名），两处不得漂移
+        addFragment(formatLaunchIdentityFragment(entry, selected))
         addFragment(formatSourceFragment(entry, selected))
         // T-LogMethodName：与渲染器同一组合口径（来源在前、方法名在后），两处不得漂移
         addFragment(formatMethodFragment(entry, selected))

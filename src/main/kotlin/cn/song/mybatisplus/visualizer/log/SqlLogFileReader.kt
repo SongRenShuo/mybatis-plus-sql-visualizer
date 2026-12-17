@@ -372,6 +372,9 @@ object SqlLogFileReader {
                 sourceFrameJarOnly = decodedExt?.sourceFrameJarOnly ?: false,
                 actualSql = decodedExt?.actualSql,
                 captureProvenance = decodedExt?.captureProvenance ?: CaptureProvenance.UNKNOWN,
+                // T-LogLaunchIdentity：启动身份两字段从 pd 载荷读回（旧文件无键 → null，不显示前缀）
+                launchModuleName = decodedExt?.launchModuleName,
+                launchMainClass = decodedExt?.launchMainClass,
             )
         }
 
@@ -395,6 +398,9 @@ object SqlLogFileReader {
                 threadName = decodedExt?.threadName,
                 actualSql = decodedExt?.actualSql,
                 captureProvenance = decodedExt?.captureProvenance ?: CaptureProvenance.UNKNOWN,
+                // T-LogLaunchIdentity：旧版格式同样从 pd 载荷读回启动身份（无 pd 行 → null）
+                launchModuleName = decodedExt?.launchModuleName,
+                launchMainClass = decodedExt?.launchMainClass,
             )
         }
 

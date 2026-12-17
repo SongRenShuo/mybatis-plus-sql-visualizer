@@ -465,6 +465,21 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
         var showMethodInLogList: Boolean = false,
 
         /**
+         * 在来源位置前显示「模块名#启动类名」（T-LogLaunchIdentity，**默认关**）。
+         *
+         * 开启后日志/历史列表在 `[文件.java:行号]` 之前追加一段 `[模块名#启动类名]`，例如
+         * `[mybatis-plus-join-demo#JoinDemoApplication] [UserMapper.java:41]`。数据来源是
+         * 采集侧在挂载时登记的「启动身份」：[cn.song.mybatisplus.visualizer.log.LogSqlEntry.launchModuleName]
+         * 取启动类所在模块，[cn.song.mybatisplus.visualizer.log.LogSqlEntry.launchMainClass] 存启动主类 FQN
+         * （显示取简单类名）。缺一半只显示已知的一半，两值都没有（控制台桥 / 旧日志 / 未挂载进程）
+         * 保持原样、**不占位**。
+         *
+         * **显示层门控**：本开关只读显示，不改采集 / 落盘 / 检索语义；切换即时生效（缓存键含本值）。
+         * 默认关闭的理由：头部行已是顺序截断，窄侧栏下新段会最先被裁掉。
+         */
+        var showLaunchIdentityInLogList: Boolean = false,
+
+        /**
          * 数据源角标显示完整上下文（T-DataSourceBadgeMode O-133，**默认关**＝仅显示数据库类型）。
          * false 时日志/历史两页的目标库角标只取「方言显示名」段（如 `[MySQL]`）；true 时显示
          * 全量「方言 · 连接事实」（如 `[MySQL · jpa_demo@localhost:3306]`）。

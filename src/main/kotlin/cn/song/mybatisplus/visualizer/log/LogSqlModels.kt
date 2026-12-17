@@ -261,6 +261,18 @@ data class LogSqlEntry(
      * 也不该拿此刻的链路读数去解释当时的历史耗时）。
      */
     val networkEndpoint: String? = null,
+    /**
+     * T-LogLaunchIdentity：启动身份——启动类所在**模块名**（运行配置选定模块；缺失时按主类 PSI
+     * 反查模块）。增强捕获通道由 IDE 在挂载/注入时采集并随会话带到条目；控制台桥 / 旧历史 /
+     * 旧条目为 null。展示性字段：不入去重指纹，不改变检索语义。
+     */
+    val launchModuleName: String? = null,
+    /**
+     * T-LogLaunchIdentity：启动身份——启动该应用的**主类全限定名**（FQN，如
+     * `com.example.JoinDemoApplication`）。显示取简单类名（[launchMainClassSimpleName]），
+     * 按启动类筛选以 FQN 为键。未知为 null。
+     */
+    val launchMainClass: String? = null,
 ) {
     /**
      * T-CrudColor：条目语句类型（渲染热路径缓存，惰性计算一次）。
@@ -612,6 +624,10 @@ internal fun mergeDuplicateEntry(existing: LogSqlEntry, incoming: LogSqlEntry): 
         // 控制台条目先到（无端点）+ agent 副本后到（有端点）的跨通道融合若丢掉端点，融合条目就
         // 再也做不了网络归因（同 databaseName 一族的既有形态）。
         networkEndpoint = existing.networkEndpoint ?: incoming.networkEndpoint,
+        // T-LogLaunchIdentity：启动身份同 [databaseName] 口径「只补空不覆盖」——agent 先到、
+        // 控制台后到（无身份）时不得把已采集的模块名/启动类名降级为空。
+        launchModuleName = existing.launchModuleName ?: incoming.launchModuleName,
+        launchMainClass = existing.launchMainClass ?: incoming.launchMainClass,
     )
 }
 
