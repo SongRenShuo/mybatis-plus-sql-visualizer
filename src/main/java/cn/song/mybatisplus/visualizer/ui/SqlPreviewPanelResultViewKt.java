@@ -103,6 +103,12 @@ public final class SqlPreviewPanelResultViewKt {
         // explainSql() 全树零调用（合并语义丢失无冲突标记实锤）——补回，保持内联高频位（对齐 M37M38 文档 §2.3）。
         panel.add(SqlPreviewPanelExecutionKt.smallButton(
                 p, MpSqlVisualizerBundle.message("panel.explain"), () -> SqlPreviewPanelExecutionKt.explainSql(p)));
+        // D310（2026-11-30，用户原话「这个查看计划树按钮 移动到更多应该更合适吧」）：原 D273 的
+        // 「查看计划树」按钮已从本行移入「更多」折叠菜单（见 moreActions() 末项）。搬走的理由与
+        // D273 当初的定位一致：它与紧邻的「执行计划」是一对——后者走当前开关状态（高频、主路径），
+        // 前者是「这次换个看法」（低频、旁路），两者并排要用户在一排按钮里辨差别，正是按钮行拥挤的
+        // 来源。动作体一字未改（仍是 explainSql(forceStructured = true)），D273 红线不变。
+        // 菜单项**常驻**，不再有「按方言点亮」的可见性要刷新（理由见 moreActions() 末项注释）。
         // T-UiCoord F1（2026-09-21 用户要求）：回滚 SQL 折叠进「更多」——低频动作（只对
         // INSERT/UPDATE/DELETE 有意义）不再与格式化/刷新同列直显。**推翻** T-RollbackSql F3 与
         // T-MergeR2IntoMaster §3.2 的「一键直达 / 执行计划之后刷新之前」定案，改判依据见
