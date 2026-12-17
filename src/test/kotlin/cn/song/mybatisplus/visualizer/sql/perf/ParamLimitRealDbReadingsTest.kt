@@ -17,11 +17,11 @@ import org.junit.Test
  *
  * ## 「三档」在代码里的定义
  *
- * 三档 = [PerfRulesBatch5.IN_LIST_LIMIT] 里那**三组数字**，按方言族分组：
+ * 三档 = [PerfRulesBatch5.inListLimitForTest()] 里那**三组数字**，按方言族分组：
  *
  * | 档位 | 方言族 | 代码位置 |
  * | --- | --- | --- |
- * | 1000 | Oracle 系（Oracle / 达梦 / 金仓） | `PerfRulesBatch5.IN_LIST_LIMIT` |
+ * | 1000 | Oracle 系（Oracle / 达梦 / 金仓） | `PerfRulesBatch5.inListLimitForTest()` |
  * | 2100 | SQL Server | 同上 |
  * | 65535 | PG 族（PostgreSQL / openGauss / GaussDB） | 同上 |
  *
@@ -208,7 +208,7 @@ class ParamLimitRealDbReadingsTest {
         assertEquals(
             "Oracle 档位必须是 1000（真机 11g/19c 实测 1000 过、1001 报 ORA-01795）",
             1000,
-            PerfRulesBatch5.IN_LIST_LIMIT[OracleDialect.INSTANCE.name]!!,
+            PerfRulesBatch5.inListLimitForTest()[OracleDialect.INSTANCE.name]!!,
         )
         val r = readingOf("Oracle", "Oracle XE 11g")
         assertEquals("真机通过点", 1000, r.passedN)
@@ -224,7 +224,7 @@ class ParamLimitRealDbReadingsTest {
         assertEquals(
             "SQL Server 档位必须是 2100（真机 sp_executesql 实测服务端上限 2100 参数）",
             2100,
-            PerfRulesBatch5.IN_LIST_LIMIT[SqlServerDialect.INSTANCE.name]!!,
+            PerfRulesBatch5.inListLimitForTest()[SqlServerDialect.INSTANCE.name]!!,
         )
         val r = readingOf("SQL Server", "不大 | SQL Server 2022")
         // 参数口径：EXEC 语句自身占 2 个入参位，故 2098 + 2 = 2100 恰好压线
@@ -239,7 +239,7 @@ class ParamLimitRealDbReadingsTest {
     @Test
     fun `档位3_PG族阈值65535与真机一致`() {
         for (name in listOf(PostgreSQLDialect.INSTANCE.name, "openGauss", "GaussDB")) {
-            assertEquals("$name 档位必须是 65535", 65535, PerfRulesBatch5.IN_LIST_LIMIT[name]!!)
+            assertEquals("$name 档位必须是 65535", 65535, PerfRulesBatch5.inListLimitForTest()[name]!!)
         }
         // 65535 是参数口径，字面量口径打不到它——所以读数只能是「字面量不受此限」
         val pg = readingOf("PostgreSQL", "PostgreSQL 16.14")
@@ -283,14 +283,14 @@ class ParamLimitRealDbReadingsTest {
     @Test
     fun `限值表每个方言都有真机读数`() {
         val measured = readings.map { it.dialect }.toSet()
-        val missing = PerfRulesBatch5.IN_LIST_LIMIT.keys
+        val missing = PerfRulesBatch5.inListLimitForTest().keys
             .filter { it !in measured && it !in notMeasured.keys }
         assertTrue(
             "这些方言在 IN_LIST_LIMIT 里但没有任何真机读数（又会变成「文档抄来的数字」）: $missing",
             missing.isEmpty(),
         )
         // 反向：读数表里出现的方言必须真在限值表里，否则是笔误（写错方言名=永不触发）
-        val orphans = measured.filter { it !in PerfRulesBatch5.IN_LIST_LIMIT.keys }
+        val orphans = measured.filter { it !in PerfRulesBatch5.inListLimitForTest().keys }
         assertTrue("读数表里有 IN_LIST_LIMIT 不认识的方言名（多半是笔误）: $orphans", orphans.isEmpty())
     }
 
@@ -315,12 +315,12 @@ class ParamLimitRealDbReadingsTest {
 
     @Test
     fun `偏差_达梦真机不受1000约束_插件1000只是保守启发式`() {
-        val limit = PerfRulesBatch5.IN_LIST_LIMIT[DmDialect.INSTANCE.name]!!
+        val limit = PerfRulesBatch5.inListLimitForTest()[DmDialect.INSTANCE.name]!!
         assertNotNull("达梦应在限值表里", limit)
         assertEquals("插件对达梦用的档位", 1000, limit)
         assertTrue(
             "达梦必须留在 UNVERIFIED_LIMIT_DIALECTS 里（真机证明 1000 不是硬限，不能报 ERROR）",
-            DmDialect.INSTANCE.name in PerfRulesBatch5.UNVERIFIED_LIMIT_DIALECTS,
+            DmDialect.INSTANCE.name in PerfRulesBatch5.unverifiedLimitDialectsForTest(),
         )
         val r = readingOf("DM（达梦）", "达梦 DM8")
         assertTrue(
@@ -333,12 +333,12 @@ class ParamLimitRealDbReadingsTest {
 
     @Test
     fun `偏差_金仓真机不受1000约束_插件1000只是保守启发式`() {
-        val limit = PerfRulesBatch5.IN_LIST_LIMIT[KingBaseDialect.INSTANCE.name]!!
+        val limit = PerfRulesBatch5.inListLimitForTest()[KingBaseDialect.INSTANCE.name]!!
         assertNotNull("金仓应在限值表里", limit)
         assertEquals("插件对金仓用的档位", 1000, limit)
         assertTrue(
             "金仓必须留在 UNVERIFIED_LIMIT_DIALECTS 里（真机证明 1000 不是硬限，不能报 ERROR）",
-            KingBaseDialect.INSTANCE.name in PerfRulesBatch5.UNVERIFIED_LIMIT_DIALECTS,
+            KingBaseDialect.INSTANCE.name in PerfRulesBatch5.unverifiedLimitDialectsForTest(),
         )
         val r = readingOf("KingBase（人大金仓）", "KingbaseES V8")
         assertTrue(
@@ -361,11 +361,11 @@ class ParamLimitRealDbReadingsTest {
         assertEquals(
             "插件仍用单一 Oracle 档位 1000：对 ≤19c 正确，对 23ai 偏保守",
             1000,
-            PerfRulesBatch5.IN_LIST_LIMIT[OracleDialect.INSTANCE.name]!!,
+            PerfRulesBatch5.inListLimitForTest()[OracleDialect.INSTANCE.name]!!,
         )
         assertTrue(
             "23ai 的真机上限必须严格大于插件档位，否则这条偏差记录失效",
-            oracle23.passedN > PerfRulesBatch5.IN_LIST_LIMIT[OracleDialect.INSTANCE.name]!!,
+            oracle23.passedN > PerfRulesBatch5.inListLimitForTest()[OracleDialect.INSTANCE.name]!!,
         )
     }
 

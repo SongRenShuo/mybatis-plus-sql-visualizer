@@ -86,6 +86,11 @@ public final class PerfRulesBatch5 {
      */
     static final Set<String> UNVERIFIED_LIMIT_DIALECTS = Set.of("DM（达梦）", "KingBase（人大金仓）");
 
+    /** 跨包测试只读入口：未经真机取证的方言集合。 */
+    public static Set<String> unverifiedLimitDialectsForTest() {
+        return UNVERIFIED_LIMIT_DIALECTS;
+    }
+
     /**
      * {@code param_limit_exceeded}：单个 {@code IN (...)} 列表项数超过目标方言硬限 → 告警。
      *

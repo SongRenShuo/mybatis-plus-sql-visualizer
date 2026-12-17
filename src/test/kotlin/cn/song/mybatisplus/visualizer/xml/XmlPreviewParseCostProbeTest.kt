@@ -300,7 +300,7 @@ class XmlPreviewParseCostProbeTest {
             val prebuilt = XmlMapperParser().parseDocument(text)
             val walk = measure("walk", reps, warmup) { XmlMapperParser().scanIncludes(prebuilt) }
             val preview = measure("preview", reps, warmup) {
-                XmlPreviewService.preview(text, "selectByCondition0", null)
+                XmlPreviewService.INSTANCE.preview(text, "selectByCondition0", null)
             }
             line("  SecureXml.parse（整份 DOM）        min=${fmt(dom.minMs)} p50=${fmt(dom.p50Ms)} ms")
             line("  XmlMapperParser.parse（DOM+全语句） min=${fmt(full.minMs)} p50=${fmt(full.p50Ms)} ms")
@@ -371,7 +371,7 @@ class XmlPreviewParseCostProbeTest {
                 val fullC = measure("parse", 20, 5) { XmlMapperParser().parse(real) }
                 val scanC = measure("scan", 20, 5) { XmlMapperParser().scanIncludes(real) }
                 val previewC = measure("preview", 20, 5) {
-                    XmlPreviewService.preview(real, null, null)
+                    XmlPreviewService.INSTANCE.preview(real, null, null)
                 }
                 line("  SecureXml.parse（整份 DOM）        min=${fmt(domC.minMs)} p50=${fmt(domC.p50Ms)} ms")
                 line("  XmlMapperParser.parse（DOM+全语句） min=${fmt(fullC.minMs)} p50=${fmt(fullC.p50Ms)} ms")

@@ -37,7 +37,7 @@ class UpdateChannelSyncGuardTest {
      */
     internal fun channelDriftViolations(pluginsXml: String, updateJson: String): List<String> {
         val out = mutableListOf<String>()
-        val manifest = parseManifest(updateJson)
+        val manifest = UpdateManifest.parseManifest(updateJson)
         if (manifest == null) {
             out += "update/update.json 不是合法 JSON，或缺必填的 version / downloadUrl"
         }
@@ -51,12 +51,12 @@ class UpdateChannelSyncGuardTest {
         }
         val newest = entries.maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
         if (manifest != null && newest != null) {
-            if (newest.version != manifest.version) {
-                out += "内测清单最新条目是 ${newest.version}，update/update.json 是 ${manifest.version}" +
+            if (newest.version != manifest.version()) {
+                out += "内测清单最新条目是 ${newest.version}，update/update.json 是 ${manifest.version()}" +
                     "（两份要一起推进：先改 update/update.json，再对最新内测包重跑生成器，见发行清单 RC-R3b）"
-            } else if (newest.url != manifest.downloadUrl) {
-                out += "版本同为 ${manifest.version}，下载地址不一致：" +
-                    "清单 ${newest.url} / update.json ${manifest.downloadUrl}"
+            } else if (newest.url != manifest.downloadUrl()) {
+                out += "版本同为 ${manifest.version()}，下载地址不一致：" +
+                    "清单 ${newest.url} / update.json ${manifest.downloadUrl()}"
             }
         }
         return out
