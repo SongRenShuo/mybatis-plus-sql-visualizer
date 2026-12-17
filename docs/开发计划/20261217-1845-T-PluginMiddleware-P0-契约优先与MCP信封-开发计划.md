@@ -26,3 +26,12 @@
 
 - 定向测试绿 + `GuardSelfTestCoverageMetaGuardTest` 绿（新增测试类命中守卫命名规则须登记）
 - 集成分支推送 GitHub + Gitee，`build-plugin.yml` mode=gate 绿；**不合 master**
+
+## 实施记录（2026-12-17）
+
+- **集成分支**：`integration/T-PluginMiddleware`（计划提交 `51fd196b9`）
+- **车道合入**：`lane/mw-contracts` `af677fff3`（merge `a666a2207`，19 文件：`contracts/` 17 + `sub-projects/engine-jar/src/test/kotlin/mpsv/engine/ContractParityTest.kt` + `sub-projects/engine-jar/build.gradle.kts`）；`lane/mw-mcp-envelope` `408360a3e`（merge `c31a72193`，25 文件）
+- **O1 契约家**：`contracts/contract.json`（contractVersion=1）、`render.schema.json`（EngineApi 7 入口现状 + 三条 if/then 不变量，24 条真实输出 0 违反）、`mcp/tools.json` + 12 份 schema、`fixtures/parity.jsonl`（12 条：logs 6 / perf 4 / check 2，expect 为实跑读数）；原版侧 runner `:engine-jar:test --tests "mpsv.engine.ContractParityTest"` → BUILD SUCCESSFUL（3 tests：对拍 / 夹具形状防空绿 / runner 灵敏度自证）；反向验证：篡改 `check-clean.statementCount` → 1 red，还原转绿；顺手修了「夹具未声为 test 输入时 UP-TO-DATE 洗绿」缺陷（`inputs.file`）
+- **O2 MCP 信封**：`McpEnvelope.kt` 收口，11 工具统一 `{ok,confidence,data:{…,text}}`（`data.text` 逐字旧文本）、失败 `{ok:false,confidence:"unresolved",error:{code,messageKey,detail,aliases}}`、小写码表 11 条 + 大写码 aliases、`confidence` 规则（失败 unresolved / warning·degraded partial / 其余 exact）；新增第 12 工具 `SqlVisualizerIndexStatsTool`（恒返 `unsupported`）；O2 车道读数 47 类 / 378 例 / 0 失败 / 8 跳过（含 `PluginXmlStructureGuardTest` 23、`McpToolGateTest` 11、`GuardSelfTestCoverageMetaGuardTest` 8）
+- **合并态复跑**：`:test --tests "cn.song.mybatisplus.visualizer.mcp.*" --tests "cn.song.mybatisplus.visualizer.convention.GuardSelfTestCoverageMetaGuardTest"` → **BUILD SUCCESSFUL 3m28s，0 failed**。注：必须用任务路径 `:test`；根 `test` 会把 `--tests` 过滤器一并套到 `:engine-jar:test` 报 `No tests found for given includes`。本地跑用私有 `GRADLE_USER_HOME=D:/ghO2`（共享 transforms 缓存被另一车道残留的 runIde 沙盒进程占用）
+- **未做**：全量 `testFast`/分片（由 `build-plugin.yml` mode=gate 在 CI 跑）；输入参数名保持 camelCase 未统一；6 条 parity 分歧记在移植仓 `contracts/fixtures/parity.divergences.json`
