@@ -399,7 +399,7 @@ D1–D4 互相独立，可逐项选；若全部按推荐，计划 §二/§四/§
 
 - 定向（合并态，主控在 `fbde1b343` 上重跑）：**28 类 / 372 例 / 0 失败 / 0 错误 / 0 skip**，BUILD SUCCESSFUL 6m27s（含 LaunchIdentity*、AgentEventAdapter/AttachTarget/Manager 回归、SqlLogParamCodec/AutoSaver/FileReader、LogLaunchIdentityFragment/HeaderFragmentCache/HistoryCellRenderer/SqlEntryPresentation、LogLaunchClassFilter/SqlLogPanel*、PluginSettingsPersistence、SettingsPanelSearchableGuard/SettingsRealityGuard、GuardSelfTestCoverageMetaGuard/BundleParityGuard/TestClassVisibilityGuard）。
 - `testFast`（合并态）：**538 类 / 6041 例 / 0 失败 / 0 错误 / 8 skip**，BUILD SUCCESSFUL 8m10s。
-- CI `mode=gate`（`integration/T-LogLaunchIdentity`）：待推送后回填。
+- CI `mode=gate`（run `50021763803`，head `5151716e7`）：**conclusion=success**，16 个执行 job 全绿（agenttest / test (1)–(5) / test (fast) / build / verifyplugin / verify×3 / marketplace×3 / gate；registry、publish 按 mode 跳过）。
 
 ### 8.2 已知边界与遗留
 
