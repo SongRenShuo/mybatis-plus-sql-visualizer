@@ -764,9 +764,12 @@ public final class SqlPreviewServiceEnhancementsKt {
                 }
             }
             if (!subWhere.isEmpty()) conditions.addAll(subWhere);
+            // master statement.copy(conditions, joins)：19 参全量构造，unknownMethods / raw 段 /
+            // fromSubQuery 等原样继承——旧 16 参构造会把 D264/D278 留痕整段丢掉（少条件零提示）。
             return new SelectStatement(sel.getTable(), sel.getSelectColumns(), sel.getTableAlias(), joins, sel.getDistinct(),
                     conditions, sel.getGroupBy(), sel.getHaving(), sel.getOrderBy(), sel.getLimit(), sel.getRawFirst(),
-                    sel.getRawAround(), sel.getComment(), sel.getUnions(), sel.getFromSubQuery(), sel.getFillClauses());
+                    sel.getRawAround(), sel.getRawFirstParams(), sel.getRawAroundParams(), sel.getComment(),
+                    sel.getUnions(), sel.getFromSubQuery(), sel.getFillClauses(), sel.getUnknownMethods());
         } else if (statement instanceof DeleteStatement) {
             DeleteStatement del = (DeleteStatement) statement;
             String column = table.getLogicDeleteColumn();
@@ -775,7 +778,9 @@ public final class SqlPreviewServiceEnhancementsKt {
             conditions.add(new Condition.Simple(
                     new ColumnRef(del.getTableAlias(), column, null, null, null, null, null),
                     "=", new SqlValue.Literal(logicDeleteValue, logicDeleteValue), null));
-            return new DeleteStatement(del.getTable(), conditions, del.getDeleteTargets(), del.getTableAlias(), del.getJoins());
+            // master statement.copy(conditions)：全量构造保住 rawTail / unknownMethods。
+            return new DeleteStatement(del.getTable(), conditions, del.getDeleteTargets(), del.getTableAlias(),
+                    del.getJoins(), del.getLimit(), del.getRawTail(), del.getRawTailParams(), del.getUnknownMethods());
         }
         return statement;
     }
@@ -815,7 +820,8 @@ public final class SqlPreviewServiceEnhancementsKt {
                     "=", new SqlValue.Placeholder(tenantColumn + " (= ?)"), null));
             return new SelectStatement(sel.getTable(), sel.getSelectColumns(), sel.getTableAlias(), sel.getJoins(), sel.getDistinct(),
                     conditions, sel.getGroupBy(), sel.getHaving(), sel.getOrderBy(), sel.getLimit(), sel.getRawFirst(),
-                    sel.getRawAround(), sel.getComment(), sel.getUnions(), sel.getFromSubQuery(), sel.getFillClauses());
+                    sel.getRawAround(), sel.getRawFirstParams(), sel.getRawAroundParams(), sel.getComment(),
+                    sel.getUnions(), sel.getFromSubQuery(), sel.getFillClauses(), sel.getUnknownMethods());
         } else if (statement instanceof UpdateStatement) {
             UpdateStatement upd = (UpdateStatement) statement;
             for (SetClause set : upd.getSets()) {
