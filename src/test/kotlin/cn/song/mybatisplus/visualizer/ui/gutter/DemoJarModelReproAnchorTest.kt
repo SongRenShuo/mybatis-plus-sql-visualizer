@@ -14,7 +14,7 @@ import java.io.File
  * 同级 demo 载体已定位；不存在时明确失败而非用空集合假绿。
  */
 class DemoJarModelReproAnchorTest : BasePlatformTestCase() {
-    private val serviceDir = File("..",
+    private val serviceDir = DemoFixtureRoot.resolve(
         "mybatis-plus-sql-visualizer-demo/jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service")
     private val providers = listOf(CustomDaoHqlGutterLineMarkerProvider())
 

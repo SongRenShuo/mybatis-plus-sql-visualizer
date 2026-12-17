@@ -22,8 +22,7 @@ import java.io.File
  */
 class DemoEmbeddedPrefixReproAnchorTest : BasePlatformTestCase() {
 
-    private val serviceDir = File(
-        "..",
+    private val serviceDir = DemoFixtureRoot.resolve(
         "mybatis-plus-sql-visualizer-demo/jpa-embedded-prefix-demo/src/main/java/cn/song/embedprefixdemo/service",
     )
 
