@@ -1406,17 +1406,26 @@ intellijPlatformTesting {
     }
 }
 
-// T-DemoLayoutSync：demo 模块 ⇥ 物理族目录的唯一权威表；配置期读一次，经 inputs.property
+// T-DemoLayoutSync：demo 模块 ⇥ 物理族目录的唯一权威表；配置期只读不校验，经 inputs.property
 // 传入 task action（不在 doLast 里捕获 Project），保持配置缓存友好。模块→族映射只在 TSV 里维护。
-val demoLayoutFamilies: Map<String, String> =
+// L94 守卫：格式硬校验（require）不得写在配置期——IDE Gradle 同步会遍历全部任务触发惰性创建，
+// 一行 TSV 写错就整树同步失败。配置期宽容解析 + 坏行收集，执行期（verifyDemoFixture doLast）点名。
+val demoLayoutRawRows: List<String> =
     File(rootProject.projectDir, "dev-support/test-demo/demo-layout.tsv").readLines()
         .map { it.trimEnd() }
         .filter { it.isNotBlank() && !it.startsWith("#") }
-        .associate { line ->
-            val cols = line.split('\t', limit = 2)
-            require(cols.size == 2 && cols[1].isNotBlank()) { "demo 布局表行格式错误：$line" }
-            cols[0] to cols[1]
-        }
+
+val demoLayoutFamilies: Map<String, String> =
+    demoLayoutRawRows.mapNotNull { line ->
+        val cols = line.split('\t', limit = 2)
+        if (cols.size == 2 && cols[1].isNotBlank()) cols[0] to cols[1] else null
+    }.toMap()
+
+val demoLayoutMalformedRows: List<String> =
+    demoLayoutRawRows.filter { line ->
+        val cols = line.split('\t', limit = 2)
+        cols.size != 2 || cols[1].isBlank()
+    }
 
 // T-ContribDemoFixture：全量/DB 测试的 demo 前置预检——只读检查，不修改 demo。
 // 5 个 Demo* 用例硬断言 demo 源码存在；缺 demo 时提前失败并给出一键设置指引，避免 5 个分片
@@ -1427,6 +1436,7 @@ tasks.register("verifyDemoFixture") {
     inputs.property("mpvDemoRoot", mpDemoProjectDir)
     inputs.property("mpvSkipDemoFixtureCheck", skipDemoFixtureCheck.toString())
     inputs.property("mpvDemoLayoutFamilies", demoLayoutFamilies)
+    inputs.property("mpvDemoLayoutMalformedRows", demoLayoutMalformedRows)
     // 8 条关键路径按「模块 → 其余相对路径」登记（族映射只在 TSV 里）；族前缀在 doLast 里按实际布局补齐。
     val requiredRelativePaths = listOf(
         "mybatis-plus-demo" to "src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
@@ -1444,6 +1454,13 @@ tasks.register("verifyDemoFixture") {
         if (inputs.properties["mpvSkipDemoFixtureCheck"] == "true") {
             logger.lifecycle("verifyDemoFixture: skipped (-PskipDemoFixtureCheck=true)")
             return@doLast
+        }
+        // L94：TSV 格式硬校验在执行期点名（配置期只宽容解析，见 demoLayoutRawRows 注释）。
+        val malformed = inputs.properties["mpvDemoLayoutMalformedRows"] as List<String>
+        if (malformed.isNotEmpty()) {
+            throw GradleException(
+                "demo 布局表行格式错误（应为「模块<TAB>族」）：\n" + malformed.joinToString("\n"),
+            )
         }
         val root = File(inputs.properties["mpvDemoRoot"] as String)
         val families = inputs.properties["mpvDemoLayoutFamilies"] as Map<String, String>
