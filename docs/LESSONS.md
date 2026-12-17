@@ -2713,3 +2713,9 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 - 回答复核用 `/api/v4/answers/<id>?include=content,author.name,voteup_count`（`hasImg` 判 `<img|<figure`、`hasName` 查正文），比读页面文本可靠。
 
 **Seen 1×（2026-12-17）**
+
+### L189 动构建脚本（buildSrc/*.gradle.kts）的合流门禁必须加跑 BuildScriptEnvCheckPhaseGuardTest（L94 守卫）
+
+**Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
+
+**规则**：改动落在 `buildSrc/` 或任何 `*.gradle.kts` 时，合流前门禁在元守卫之外**加跑** `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.BuildScriptEnvCheckPhaseGuardTest"`（约 +40s，比 CI 红一轮重推便宜得多）。修法照 L94 药方：配置期只宽容解析（坏行收集成列表过 `inputs.property`），格式硬校验（require/error/throw）挪进 `doLast` 执行期点名；本例修复见 `b4a7452`（CI 复跑 run 49989644131 全绿）。
