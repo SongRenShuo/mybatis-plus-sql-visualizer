@@ -69,7 +69,7 @@ public class XmlMapperParser {
      * <b>必须先扫后建模</b>——expand 会移除 include 元素，建模后再扫就扫不到任何 refid
      * （跨命名空间片段表因此必为空）。</p>
      */
-    XmlMapperModel parse(Document document, CrossNamespaceFragments crossNamespace) {
+    public XmlMapperModel parse(Document document, CrossNamespaceFragments crossNamespace) {
         Element root = document.getDocumentElement();
         if (root == null) {
             throw new XmlParseException("XML 文档为空。");
@@ -190,7 +190,7 @@ public class XmlMapperParser {
      *
      * <p>根元素不是 {@code <mapper>} → null（与文本重载同义）。</p>
      */
-    XmlIncludeScan scanIncludes(Document document) {
+    public XmlIncludeScan scanIncludes(Document document) {
         Element root = document.getDocumentElement();
         if (root == null || !root.getTagName().equals("mapper")) return null;
         Set<String> localIds = new java.util.LinkedHashSet<>();
@@ -277,7 +277,7 @@ public class XmlMapperParser {
      * 解析 XML 文本为 DOM（安全配置见 {@link SecureXml}：T-XDH-01 配置收敛 + T-XDH-03 内联 DTD 膨胀预扫）。
      * 注解 <script> 等片段解析复用（T-M25-02）。
      */
-    Document parseDocument(String fileText) {
+    public Document parseDocument(String fileText) {
         try {
             return SecureXml.parse(fileText);
         } catch (Throwable t) {

@@ -171,9 +171,14 @@ public final class XmlPreviewService {
         // T-StartupReadLockFreeze §14.8：本轮 M2 是否转后台（决定要不要挂「解析落地后重算」）
         String[] m2AwaitKey = {null};
         try {
-            // T-IC-02：跨命名空间 include 片段表（无 project → 空表，纯文本链行为不变）
-            CrossNamespaceFragments crossNamespace = XmlCrossNsFragmentResolver.INSTANCE.resolve(fileText, project);
-            XmlMapperModel parsed = new XmlMapperParser().parse(fileText, crossNamespace);
+            // T-PreviewParseOnce（master T3 同段）：一次整份解析 → 先扫 include → 跨命名空间片段 →
+            // 在**同一份 DOM** 上建模。旧路径 resolve(fileText) + parse(fileText) 会解析两次。
+            XmlMapperParser parser = new XmlMapperParser();
+            org.w3c.dom.Document document = parser.parseDocument(fileText);
+            cn.song.mybatisplus.visualizer.xml.XmlIncludeScan scan =
+                    XmlMapperParser.containsIncludeTag(fileText) ? parser.scanIncludes(document) : null;
+            CrossNamespaceFragments crossNamespace = XmlCrossNsFragmentResolver.INSTANCE.resolve(scan, project);
+            XmlMapperModel parsed = parser.parse(document, crossNamespace);
             // T-PreviewDatabaseIdAnchored（A5 任务 B）：锚点精确命中优先（id + databaseId 同比），
             // 命中不到退回既有「按 statementId 取首条」，再退回文件首条（容错不变）。
             XmlStatement statement = selectStatement(parsed.statements(), statementId, statementAnchor);

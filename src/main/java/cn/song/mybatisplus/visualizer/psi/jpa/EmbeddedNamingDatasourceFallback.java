@@ -323,8 +323,8 @@ public final class EmbeddedNamingDatasourceFallback {
         }
     }
 
-    /** 当前缓存条目数（测试读数用）：[列集数, 判定数]。 */
-    static int[] cacheSizesForTest() {
-        return new int[]{COLUMN_CACHE.size(), VERDICT_CACHE.size()};
+    /** 当前缓存条目数（测试读数用）：{@code Pair(列集数, 判定数)}（master 返回 Pair 的互操作口径）。 */
+    static kotlin.Pair<Integer, Integer> cacheSizesForTest() {
+        return new kotlin.Pair<>(COLUMN_CACHE.size(), VERDICT_CACHE.size());
     }
 }

@@ -399,8 +399,11 @@ public final class MdsConverter {
         for (ColumnRef column : ctx.selectColumns) {
             columns.add(column.getColumnName());
         }
+        // D295（master 同文）：statement 上的 unknownMethods / unparsedSets 由统一纯函数拼进警示——
+        // 「一条 where 已解析、一条未解析」这类部分失败必须可见，不能只靠写族无 WHERE 文案。
         return new MdsPreview(entryName, statement, sql.toString(), generated.getUnresolvedParams(),
-                generated.getParamHints(), tableName, columns, warning);
+                generated.getParamHints(), tableName, columns,
+                UnknownMethodsWarning.mergedChainWarning(statement, warning));
     }
 
     // ------------------------------------------------------------------

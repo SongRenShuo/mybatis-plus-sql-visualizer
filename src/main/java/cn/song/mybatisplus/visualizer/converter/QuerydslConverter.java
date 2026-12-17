@@ -488,7 +488,9 @@ public final class QuerydslConverter {
         // 拒绝时**连 notes 一起丢**：`-- 无 WHERE 条件：…将更新全表` 这类附注断言的是「用户没写条件」，
         // 与本形态（写了但解析不了）互相打脸。
         if (UnknownMethodsWarning.shouldRefuseConditionless(statement)) {
-            return new QdPreview(entryName, statement, "", null, null, table.getTableName(),
+            // master 数据类默认值口径：paramSources/paramHints 永不 null（否则 convertOtherOrm
+            // 的 buildParamTable 在拒绝路径 NPE）——拒绝产出 SQL 时传空表。
+            return new QdPreview(entryName, statement, "", List.of(), List.of(), table.getTableName(),
                     table.getAllColumnNames(),
                     UnknownMethodsWarning.conditionlessUnknownsRefusal(FAMILY_LABEL,
                             UnknownMethodsWarning.unknownMethodsOf(statement)));
