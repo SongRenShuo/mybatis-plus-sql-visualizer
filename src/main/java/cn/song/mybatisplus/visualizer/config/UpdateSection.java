@@ -916,8 +916,17 @@ public class UpdateSection extends JPanel {
         switch (s) {
             case Checking -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.checking"));
             case UpToDate -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.upToDate"));
-            case Available -> statusLabel.setText(
-                MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() != null ? pendingVersion() : "?"));
+            case Available -> {
+                // 对齐 master UpdateSection.State.Available：市场胜出的远端载荷用带通道标注的文案，
+                // 本地包/自定义仓库继续原 key。k2j 的 UpdateManifest 尚无 source 字段，按 downloadUrl
+                // 的 host 走与 master toManifest 相同的 MARKETPLACE_HOST 判定。
+                boolean marketplace = pendingLocalPackage == null && pendingManifest != null
+                    && PluginUpdateSourceSync.sameHost(
+                        pendingManifest.downloadUrl(), PluginUpdateSourceSync.MARKETPLACE_HOST);
+                statusLabel.setText(MpSqlVisualizerBundle.message(
+                    marketplace ? "settings.update.available.marketplace" : "settings.update.available",
+                    pendingVersion() != null ? pendingVersion() : "?"));
+            }
             case Downloading -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.downloading"));
             case Installed -> {
                 statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.installed"));
