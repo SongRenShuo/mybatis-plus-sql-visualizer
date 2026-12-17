@@ -169,7 +169,9 @@ class McpRowBudgetTest {
         // `format(raw)`，该守卫仍绿（假绿）。改为匹配**格式化调用点**的精确串。
         assertTrue(
             "执行与格式化都应取生效预算：格式化调用点须显式传 target.maxRows",
-            tool.contains("McpExplainFormatter.format(raw, target.maxRows)"),
+            // K2J：ExplainRenderTarget 是 Java record，取数器为 maxRows()（master Kotlin 属性为 maxRows）
+            tool.contains("McpExplainFormatter.format(raw, target.maxRows)")
+                || tool.contains("McpExplainFormatter.format(raw, target.maxRows())"),
         )
         assertTrue(
             "执行链调用点也应取生效预算",

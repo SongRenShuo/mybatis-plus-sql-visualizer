@@ -44,7 +44,12 @@ class McpApplicationStartupRegistrationTest {
     fun `应用级入口必须复用幂等同步器而非自建注册`() {
         val src = appRegistrar.readText()
         assertTrue("必须实现平台应用级启动监听器契约", src.contains("implements ApplicationInitializedListener"))
-        assertTrue("必须覆盖 execute()", src.contains("public void execute()"))
+        // K2J：master 的 suspend execute() 在 Java 侧落为 execute(Continuation)（无挂起点、同步执行）
+        assertTrue(
+            "必须覆盖 execute()",
+            src.contains("public void execute()")
+                || src.contains("public Object execute(") && src.contains("Continuation<"),
+        )
         assertTrue(
             "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
             src.contains("McpGateRegistrationController.sync()"),
