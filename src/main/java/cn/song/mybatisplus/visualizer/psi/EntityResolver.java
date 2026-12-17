@@ -196,10 +196,12 @@ public class EntityResolver {
      * @return 表名字面量；无 {@code @Table}、无 {@code name}、或 {@code name} 非字面量/空白 → null
      */
     private static String jpaTableName(PsiClass entityClass) {
-        return EntityClassMetaChain.nearestValue(entityClass, clazz -> {
+        EntityClassMetaChain.Declared<String> declared = EntityClassMetaChain.nearestValue(entityClass, clazz -> {
             com.intellij.psi.PsiAnnotation table = JpaMetadataReader.findFlex(clazz, JpaMetadataReader.FQN_TABLE);
             return table != null ? JpaMetadataReader.attrString(table, "name") : null;
-        }).value();
+        });
+        // master 是 `?.value`（安全调用）：无 @Table 实体 nearestValue 返回 null，直接 .value() 会 NPE。
+        return declared == null ? null : declared.value();
     }
 
     /**
