@@ -4,7 +4,7 @@
 - **基线**：master `c90f35c68`
 - **来源**：用户反馈（外部用户，2026-12-17 08:06 Asia/Shanghai 转来 4.67s 录屏 `b95ffc05….mp4`，1280×944 @30fps，140 帧；报障项目为 Oracle 库，控制台提示符 `TMTCUST`、数据源「需求C」，SQL 返回 500 行 / 791ms）
 - **定性**：**问题成立**。录屏逐帧核实：点「执行 SQL」后原生控制台与 `Result 1` 页签出现（第 37 帧），随后约 2.4s 内**下半区（页签条 + 结果网格）整块消失 ↔ 出现反复 5 次以上**，消失时长 200–567ms（多数 ≈300ms），之后自行稳定。代码侧定位到「结果区回收守卫 / 换入 / embedConsole 三条路径与 DBN reparent 拉锯 + 重挂不复位分隔」的机制链；**缺反馈方 `idea.log`，触发源（DBN reparent 次数）为推断，方案含补观测项**。
-- **实施状态**：**仅计划，未改任何生产代码**
+- **实施状态**：**已实施**（车道 `lane/result-area-flicker`，基点 master `01e22f4ae`；T1–T5 全落，读数见 §六.5；**真机录屏项未做**——见 §八）
 
 ## 一、现象核实（录屏逐帧，已跑）
 
@@ -61,21 +61,41 @@
 - `execute/PrepareSingleFlightGate.kt:280-290 ConsoleEmbedMode.shouldCollapseDivider(resultAreaHasContent)`：EXECUTE 恒 false；PREVIEW 仅结果区无内容才折叠。
 - `currentResultAreaHasContent()`（`DataSourceSelector.kt:1325-1334`）读 `resultContents(ui)`（排除 Output）。DBN 重建结果内容期间若短暂为空，PREVIEW 路径会判折叠——与 `applyConsoleBottomCollapse(sp,true)` 叠加时同样表现为下半区消失。
 
+### 2.5 真机日志实证（**改前**基线，主控 2026-12-17 08:29–08:33 复现窗口）
+
+环境：Ubuntu + IDEA 2026.2，插件 **2026.12.16**（= 本单实施**之前**的构建），Oracle 库。这段日志把 §三 的推断升级为实证，同时**修正了两处推断**：
+
+| 读数 | 数值 | 含义 |
+|---|---|---|
+| `result reclaim guard: bottom re-mounted` | **15 次**（`n=1..15`，同一 `id=1079626939`，`collapsed` 恒 `false`） | 同一结果组件被反复抢回 15 次——**reparent 次数为真机实证，不再是推断** |
+| `persistent console bottom swapped (prevParent=ServiceViewComponentWrapper, fromExternalHost=true)` | **13 次** | 组件在「DBN 服务视图宿主 ↔ 我方 SplitPane」之间来回 13 次 |
+| `result host at submit` 行 | **8 次** `parent=ServiceViewComponentWrapper, mySplitBottom=null, stolen=false` | **`mySplitBottom=null` 出现 8 次 = 下半区真的被掏空 8 次**（T1 要治的就是这个） |
+| 无新 `executeSql` 的 re-mount | **6 次**（`n=4,5,7,8,12,15`） | **DBN 自主反复抢回**，不是每次都由我方执行触发 |
+| `[M36][Collapse] collapse=true` | **0 次**，divider 恒 `283→283` | **假设 B 排除**：本次真机不是折叠/展开抖动（无 1.0↔0.6 切换） |
+| `results refreshed` | 7 次**全部 `tick=1`**；另 5 次 `results refresh cancelled (generation N != N+1)` | **假设 E 排除**：不是 8 拍轮询多拍换入 |
+| `embedConsole identity` | 17 次，`id` 只变 **2** 次（其余 `sameAsPrev=true` / `sameInstance=true`） | **假设 C 部分成立**：整控台身份稳定，抖动发生在**下半区**而非整块重嵌 |
+| re-mount 间隔 | **0.33s–21.3s**（仅 `n7→n8` 恰 `+333ms`） | **「≈300ms 周期循环」不成立**——是**事件驱动**，间隔长短悬殊 |
+| `rehost` / `contentAdded` / `released by DBN` 标签 | **0 次** | 这三条路径本次未触发/未打日志（grep 关键词应换成上表五个） |
+| `AsyncTreeModel - ignore duplicated child` WARN | **×84** | DBN 结果树重复子节点——**观察项**，与本单同窗口出现，未定性 |
+
+> **口径修正**：§一 录屏里「消失时长多数 ≈300ms」是**外部反馈方**录屏的观感读数，不能反推成「300ms 周期循环」；真机日志显示间隔是 0.33s–21.3s 的事件驱动、单次点击 1–2 次。**反馈方那种「2.4s 内反复 5 次以上」的持续抖，本地/主控两次取证都未复现**（本机 08:06 MySQL demo 只 1 次 steal，主控 Ubuntu 窗口 15 次 re-mount 但间隔悬殊）。
+
 ## 三、根因结论（分层）
 
 | 层 | 结论 | 证据级别 |
 |---|---|---|
-| 直接原因 | 点执行 SQL 后处于 DBN「新建/刷新结果页签」窗口（录屏：`Result 1`→`Result 2` 页签、`alter session set current_schema` 会话初始化、500 行结果落地）。DBN 把结果区组件 reparent 回 `ServiceViewComponentWrapper`，我方 SplitPane 的 `bottomComponent` 被 `JSplitPane.remove` 置 null → **下半区整块消失、编辑器撑满** | 机制有代码注释+日志实证（`[A49]`/T-ResultReclaimGuard）；反馈方 DBN reparent 次数为推断 |
-| 放大因素① | 三条抢回路径（ContainerListener 回收 300ms 节流 / embedConsole `ensureResultBottomMounted` 无节流 / `refreshResultsComponent` 600ms 拍 + `contentAdded` 同步换入）各自与 DBN 拉锯，没有统一协调与静默期；DBN 在窗口内多次 reparent 时表现为「消失→挂回→再被拿走」循环 | 代码可读，录屏节奏（≈300ms）吻合 |
-| 放大因素② | 回收/补挂路径只设 `bottomComponent`，**不重置 divider**（仅折叠态才设 1.0）；重挂后可能先呈 0 高折叠态，等 `embed-execute` 的 `invokeLater` 或 `realignDividerOnce` 才展开 → 叠加闪烁 | 代码可读 |
-| 结束条件 | 约 2.6s 后 DBN 停止 reparent（结果落地完成），守卫最后一次挂回后稳定；`refreshResultsComponent` 8 拍窗口结束 | 录屏 117 帧起零差分；本机日志 `watch finished (ticks=8)` |
-| 未定性 | ① `Result 1 | Result 1` 重名页签（同一 `RunnerLayoutUi` 上两个同名结果内容或旧控制台残留）——仅记录，不声称与本单同因；② 反馈方 DBN 实际 reparent 次数与具体触发语句（会话初始化 vs 页签新增） | 无反馈方日志 |
+| 直接原因 | 点执行 SQL 后处于 DBN「新建/刷新结果页签」窗口（录屏：`Result 1`→`Result 2` 页签、`alter session set current_schema` 会话初始化、500 行结果落地）。DBN 把结果区组件 reparent 回 `ServiceViewComponentWrapper`，我方 SplitPane 的 `bottomComponent` 被 `JSplitPane.remove` 置 null → **下半区整块消失、编辑器撑满** | **真机实证**（§2.5：`mySplitBottom=null` ×8、`bottom re-mounted` ×15、`bottom swapped fromExternalHost=true` ×13） |
+| 放大因素① | 三条抢回路径（ContainerListener 回收 300ms 节流 / embedConsole `ensureResultBottomMounted` 无节流 / `refreshResultsComponent` 600ms 拍 + `contentAdded` 同步换入）各自与 DBN 拉锯，没有统一协调与静默期；DBN 多次 reparent 时表现为「消失→挂回→再被拿走」 | 代码可读 + 真机实证（无执行触发的自主 re-mount 6 次）；**节律是事件驱动、间隔 0.33–21.3s、单次点击 1–2 次**，不是固定 300ms 周期；**反馈方「2.4s 内反复 5 次以上」的持续抖未复现** |
+| 放大因素② | 回收/补挂路径只设 `bottomComponent`，**不重置 divider**（仅折叠态才设 1.0）；重挂后可能先呈 0 高折叠态，等 `embed-execute` 的 `invokeLater` 或 `realignDividerOnce` 才展开 → 叠加闪烁 | 代码可读；**真机本次未出现 `collapse=true`（0 次，divider 恒 283→283）** ⇒ 该路径属「机制上存在、本次未触发」，T3 保留为纵深防御 |
+| 结束条件 | DBN 停止 reparent 后守卫最后一次挂回即稳定（无新执行也会自主 re-mount，故不存在固定的「2.6s 窗口」） | 真机间隔 0.33–21.3s 事件驱动；本机 `watch finished (ticks=8)` |
+| 未定性 | ① `Result 1 | Result 1` 重名页签（同一 `RunnerLayoutUi` 上两个同名结果内容或旧控制台残留）——仅记录，不声称与本单同因；② `AsyncTreeModel - ignore duplicated child` WARN ×84（DBN 结果树重复子节点）——**新增观察项**；③ 反馈方「2.4s 内 5 次以上」持续抖的触发条件（本机 + 主控均未复现） | 真机日志有读数，成因未定 |
 
 ## 四、证据缺口与补观测（方案内）
 
-- 本机 08:06 MySQL demo 复现只 1 次 steal（`n=1`），无法复现循环；反馈方录屏来自外部机器，`idea.log` 未随反馈提供。
-- 现状日志把关键信息埋在 `INFO` 里且**没有 detach 事件日志**：`installResultReclaimGuard` 的 `componentRemoved` 分支不打日志，只有 `reclaimResultBottom` 成功时才打 `result reclaim guard: bottom re-mounted (n=…)`（节流丢弃无日志——与 rehost 曾经的「零日志黑洞」同型）。
-- 计划 T5 补 `[M36][ResultFlicker]` 结构化日志（detach / steal-detected / wait-quiet / reclaim / divider-reset / swap），下次同类反馈一眼可定次数与触发源；并让用户在下次复现时附带 `idea.log` 过滤 `M36`。
+- 本机 08:06 MySQL demo 复现只 1 次 steal（`n=1`）；**主控 08:29–08:33 Ubuntu 窗口拿到 15 次 re-mount（§2.5），机制已实证**；仍缺的是反馈方那台机器「2.4s 内反复 5 次以上」的持续抖复现。
+- 现状日志把关键信息埋在 `INFO` 里且**没有 detach 事件日志**：`installResultReclaimGuard` 的 `componentRemoved` 分支不打日志，只有 `reclaimResultBottom` 成功时才打 `result reclaim guard: bottom re-mounted (n=…)`（节流丢弃无日志——与 rehost 曾经的「零日志黑洞」同型）。**这就是为什么真机只能看到 15 次成功挂回、看不到被节流丢弃的那几次**。
+- **grep 关键词订正**（按 §2.5 实际打出的行）：`result reclaim guard: bottom re-mounted`、`persistent console bottom swapped`、`result host at submit`、`[M36][Collapse]`、`results refreshed`；`rehost` / `contentAdded` / `released by DBN` 在本单现场**没有**出现，别拿它们当判据。
+- 计划 T5 补 `[M36][ResultFlicker]` 结构化日志（detach / wait-quiet / reclaim / divider-reset / swap），下次同类反馈一眼可定次数与触发源；并让用户在下次复现时附带 `idea.log` 过滤 `M36`。
 
 ## 五、方案设计
 
@@ -137,7 +157,42 @@ internal fun decideReclaim(nowMs: Long, lastDetachAtMs: Long, quietMs: Long,
    - 同一次执行 `[M36][ResultFlicker] detach` 次数 N 如实记录、`reclaim` 次数 ≤1；
    - 稳态 `dividerLocation` = 0.6（EXECUTE）；结果页签与网格可见；
    - 预览态（未执行）仍折叠（divider=1.0），不回归「预览露出空结果区」。
+   - **改前基线（2026-12-17 08:29–08:33 Ubuntu IDEA 2026.2 / 插件 2026.12.16，§2.5）**：`bottom re-mounted` ×15、`bottom swapped fromExternalHost=true` ×13、`result host at submit` 里 `mySplitBottom=null` ×8、`collapse=true` ×0、divider 恒 `283→283`、`results refreshed` 7 次全 `tick=1`。**改后同口径复测应看到**：`mySplitBottom=null` 归零（T1 底槽恒非空）、`[M36][ResultFlicker] detach` 如实记 N 次而 `reclaim` ≤1 次（T2 静默期合并）、稳态 divider=0.6。**本车道未做该复测**（见 §八）。
 4. **不回归**：`ConsoleEmbedMode.PREVIEW` 折叠、`contentAdded` 换入、`startResultTabRetry` 选页签、`refreshResultsComponent` 8 拍窗口行为与改前一致（相关既有用例读数回填）。
+
+### 六.5 验收读数（实施轮实测，2026-12-17）
+
+**单测（定向 13 类 137 例全绿，0 失败 / 0 skip；分三批跑，各批 0 失败）**
+
+| 类 | 例数 |
+|---|---|
+| `ResultReclaimCoordinatorTest`（新增） | 11 |
+| `ResultHostTest`（新增） | 9 |
+| `ResultSwapNeededTest` | 10 |
+| `ConsoleHostTest` | 9 |
+| `ConsoleStealRemountTest` | 3 |
+| `RefreshDbStealTest` | 8 |
+| `PreviewEditorAssemblyKeepsConsoleTest` | 4 |
+| `ExecuteSqlErrorHandlingTest` | 16 |
+| `PreviewResultIsolationTest` | 6 |
+| `EmbedSplitPaneComposeGateTest` | 3 |
+| `RefreshLateErrorWatchTest` | 4 |
+| `ExecDialectRoutingTest` | 28 |
+| `PrepareSingleFlightGateTest`（守卫计数随 T3 更新 2→3） | 26 |
+
+**反向探针（逐条红 → 还原复绿）**
+
+| # | 探针改法 | 红在哪 | 读数 |
+|---|---|---|---|
+| 1 | 静默窗口退役回旧语义：`decideReclaim` 改 `since >= 300L → ReclaimNow`，窗口内 `Noop` 丢弃；`noteDetach` 改 `schedule(0L)` | `ResultReclaimCoordinatorTest` | 11 例 **3 失败**（`静默窗口内必须等待… expected Wait(700) but was ReclaimNow` / `静默窗口到期后应回收一次`×2）→ 还原后 11/0 |
+| 2 | `buildConsoleSplitPane` 底部改回直接挂 `resultComponent`（不走常驻底槽） | `ResultHostTest` | 9 例 **3 失败**（`bottomComponent 必须是底槽本体` / `split 底部仍是底槽` / `判据读的是底槽`）→ 还原后 9/0 |
+| 3 | 去掉协调器 `fire()` 里的 `restoreResultDivider(sp, mode, log)` 调用 | `ResultReclaimCoordinatorTest.test回收后必须复位分隔为执行态` | 11 例 **1 失败**（`T3：回收后必须按嵌入模式复位分隔（EXECUTE → 0.6），实际 597/600`）→ 还原后 11/0 |
+
+**`testFast`（快桶全量）**：首轮 536 类 **5996 例 1 失败 8 skip**——唯一失败=`PrepareSingleFlightGateTest.接线_DS侧折叠点归口shouldCollapseDivider`（源码扫描断言 `shouldCollapseDivider(` 出现 **2** 次，T3 的 `restoreResultDivider` 成为第三处归口点）；按「同一判据归口、不得另写折叠条件」的口径把期望值更新为 **3** 并写明依据后复跑：**536 类 5996 例 0 失败 0 错误 8 skip**（BUILD SUCCESSFUL）。
+
+**门禁 1 原样命令复跑**：`ResultSwapNeededTest`(10) / `ConsoleHostTest`(9) / `ConsoleStealRemountTest`(3) / `RefreshDbStealTest`(8) / `ExecuteSqlErrorHandlingTest`(16) / `PreviewEditorAssemblyKeepsConsoleTest`(4) / `ResultReclaimCoordinatorTest`(11) / `ResultHostTest`(9) = **8 类 70 例 0 失败**；`GuardSelfTestCoverageMetaGuardTest` 通过（新增文件名不含 `Guard`、不以 `SourceScanTest` 结尾，无需登记）。
+
+> 真机项（§六.3 录屏帧差分 / detach 次数 / 稳态 divider）**未做**：本车道为纯代码+单测收口，需在 IDEA 沙盒里对真实 DBN reparent 复现才能取证——见 §八。
 
 ## 七、风险与边界
 
@@ -149,12 +204,29 @@ internal fun decideReclaim(nowMs: Long, lastDetachAtMs: Long, quietMs: Long,
 
 ## 八、未做 / 待确认
 
-- 未改任何生产代码、未 commit/push。
+- **真机项未做**（§六.3）：本车道收口到代码 + 单元/反向探针；录屏帧差分、「同一次执行 detach 次数 N / reclaim ≤1」、稳态 divider=0.6 三项需在 IDEA 沙盒对真实 DBN reparent 复现取证。观测已就位（`[M36][ResultFlicker]` 日志），下次复现按此口径读。
+- **T2 静默期取值来自同类去抖经验（`REHOST_MIN_INTERVAL_MS=800`）**，未在反馈机器上实测 DBN reparent 窗口长度；若真机仍见慢速闪烁（周期 > 800ms），优先调 `RESULT_RECLAIM_QUIET_MS` 而非加第三条抢回路径。
+- **`Result 1 | Result 1` 重名页签**仍未定性，本单未处理。
+- 车道本地 commit，**未 push、未 merge**（按流程另一端验收后合流）。
 - 缺反馈方 `idea.log`：建议向反馈用户索取 `idea.log` 中 `M36` 行（或下次复现后附上），以确认 detach 次数与触发语句（`alter session set current_schema` 会话初始化 vs 结果页签新增）。
 - `Result 1 | Result 1` 重名页签未定性，本单不处理；如需追查另立。
 - 是否需要同时覆盖「预览态点击执行前的控制台准备（LAZY/EAGER）」路径，实施前用真机再核一遍。
 
-## 九、涉及文件（只读核实，未改）
+## 九、涉及文件（实施轮改动清单）
+
+**新增**
+
+- `src/main/kotlin/.../execute/ResultReclaimCoordinator.kt`：`RESULT_RECLAIM_QUIET_MS=800` / `RESULT_RECLAIM_MAX_ATTEMPTS=60` / `ReclaimDecision` / 纯函数 `decideReclaim` / `object ResultReclaimCoordinator`（`noteDetach` 静默期去抖单发 Timer、`requestSwap` 单飞、`reset`）。
+- `src/test/kotlin/.../execute/ResultReclaimCoordinatorTest.kt`（11 例）、`ResultHostTest.kt`（9 例）。
+
+**改动**
+
+- `DataSourceSelectorResults.kt`：`resultSwapNeeded` 第四判据改 `resultBottomInPlace`（T1）；新增 `RESULT_HOST_MARK` / `resultHostOf` / `ensureResultHost` / `resultMountedIn` / `restoreResultDivider` / `currentEmbedModeForRestore`；`buildConsoleSplitPane` 底挂 `resultHost`（T1）；`swapResultIntoPersistentConsole` 挂入底槽（T1）；`installResultReclaimGuard` 监听底槽 `componentRemoved` → 协调器（T2）；`reclaimResultBottom` 判据/节流/兜底落点全部改底槽（T1+T2）；`attachResultsHook` 的 `contentAdded` 去同步换入、改 `requestSwap`（T4）；`refreshResultsComponent` 换入收口 `requestSwap`（T2）；`applyConsoleBottomCollapse` 注释订正（T1）。
+- `SqlPreviewPanelExecution.kt`：`ensureResultBottomMounted(sp, embedMode)` 判据改 `resultMountedIn` 并交协调器（T1+T2）；`embedConsole` 两处调用点传 `embedMode`。
+- `DataSourceSelector.kt`：`dropSharedConsole` 内 `ResultReclaimCoordinator.reset()`（T2 状态复位，`releaseForPanel` 经此）。
+- 测试：`ConsoleStealRemountTest`（补挂改异步+底槽断言）、`PreviewResultIsolationTest`（折叠态回收断言改读底槽）、`DbConsoleIntegrationTest`（底槽不变量）、`PrepareSingleFlightGateTest`（`shouldCollapseDivider` 归口点 2→3）。
+
+## 九.原 涉及文件（立项轮只读核实，未改）
 
 - `src/main/kotlin/.../ui/SqlPreviewPanelExecution.kt`：`embedConsole`（:2762）、`ensureResultBottomMounted`（:2739）、`attachRehostListener`（:3024）、`mountEditorHolderContent`（:2974）
 - `src/main/kotlin/.../execute/DataSourceSelectorResults.kt`：`startResultTabRetry`（:24）、`attachResultsHook`（:989）、`resultSwapNeeded`（:1442）、`refreshResultsComponent`（:1509）、`buildConsoleSplitPane`（:2544）、`swapResultIntoPersistentConsole`（:2697）、`installResultReclaimGuard`（:2775）、`reclaimResultBottom`（:2795）、`applyConsoleBottomCollapse`（:2905）、`realignDividerOnce`（:2945）

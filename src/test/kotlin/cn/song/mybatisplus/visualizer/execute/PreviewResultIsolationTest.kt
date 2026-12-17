@@ -140,6 +140,9 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
      * 2026-11-03 真机铁证：折叠成功后 2.5 秒，`result reclaim guard` 把 DBN 抢走的结果组件挂回时
      * **顺手把 160px 最小高度写回去**，divider 立刻被钳回 ~0.68——折叠白做。
      * 折叠态下回收必须保持 0 兜底并重新贴底。
+     *
+     * T-ResultAreaFlicker T1：最小高度兜底改设在**常驻底槽**（split 的 bottomComponent）上——
+     * 结果组件挂在底槽内，自身 minimumSize 不再影响 split 分配，故断言改读底槽。
      */
     fun test折叠态下回收守卫不得把最小高度写回去() {
         val top = JPanel()
@@ -160,7 +163,13 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
         )
 
         assertTrue("夹具前提：回收守卫确实抢回了结果组件", reclaimed)
-        assertEquals("折叠态下回收不得恢复 160px 兜底", 0, bottom.minimumSize.height)
+        val host = resultHostOf(sp)
+        assertNotNull("T1：回收后 split 底部应是常驻底槽", host)
+        assertEquals("折叠态下回收不得恢复 160px 兜底", 0, host!!.minimumSize.height)
+        assertTrue(
+            "T1：结果组件必须挂在底槽内（split 的 bottomComponent 恒非空）",
+            host.isAncestorOf(bottom),
+        )
         assertTrue(
             "折叠态下回收后 divider 必须仍贴底，实际 ${sp.dividerLocation}/${sp.height}",
             sp.dividerLocation >= sp.height * 95 / 100,
