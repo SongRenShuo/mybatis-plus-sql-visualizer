@@ -807,6 +807,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
         p.degradationBanner.onRetry = () -> retryPrewarm(p);
         if (reason == PreviewDegradationReason.TIMEOUT) {
             p.degradationBanner.clear(DegradationBanner.Kind.DEGRADED);
+            // D321：横幅收掉 ⇒ 复制按钮分档跟着回退（宽限期内屏幕无横幅）。
+            SqlPreviewPanelResultViewKt.applyCopyButtonState(p);
             p.degradedGraceReason = reason;
             javax.swing.Timer timer = new javax.swing.Timer(
                     (int) SqlPreviewPanel.DEGRADED_GRACE_MS, e -> flushDegradedGrace(p));
@@ -825,6 +827,9 @@ public final class SqlPreviewPanelEditorLifecycleKt {
                 ? MpSqlVisualizerBundle.message(reason.bannerKey())
                 : MpSqlVisualizerBundle.message(reason.bannerKey(), cause);
         p.degradationBanner.show(DegradationBanner.Kind.DEGRADED, text);
+        // D321：横幅挂上即重算复制按钮——本路径（预热降级）不走 updateMeta，
+        // 否则「屏幕上只有一条降级横幅」这一帧的按钮会停在隐藏态。
+        SqlPreviewPanelResultViewKt.applyCopyButtonState(p);
     }
 
     /** 宽限到点：停表并按重取的终态显示降级横幅（幂等）。 */
