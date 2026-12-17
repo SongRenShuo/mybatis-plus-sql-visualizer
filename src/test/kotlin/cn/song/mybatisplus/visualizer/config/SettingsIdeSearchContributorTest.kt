@@ -117,21 +117,38 @@ class SettingsIdeSearchContributorTest : BasePlatformTestCase() {
         PluginSettingsSearchableOptionContributor().processOptions(processor)
 
         val entries = PluginSettingsFolderConfigurable.ideSearchEntries()
-        assertEquals("应喂入全部索引条目", entries.size, processor.calls.size)
+        // T-SettingsSearchCjkAlias：每条索引 = 主 label 一次 + 每个别名各一次（别名是独立词条，
+        // 中文长文案才能被「启动类」「模块名」这类短词精确命中）。期望序列按同一规则展开。
+        val expectedCalls = mutableListOf<RecordedCall>()
+        for (e in entries) {
+            expectedCalls += RecordedCall(e.label, null, e.tooltip, e.configurableId, e.pageDisplayName, false)
+            for (alias in e.aliases) {
+                expectedCalls += RecordedCall(alias, null, e.label, e.configurableId, e.pageDisplayName, false)
+            }
+        }
+        assertEquals("应喂入全部索引条目（主 label + 别名）", expectedCalls.size, processor.calls.size)
         assertTrue("索引条目应有相当数量（数据源退化？）", processor.calls.size >= 50)
 
         for ((i, call) in processor.calls.withIndex()) {
-            val expected = entries[i]
-            assertEquals("text 应取 searchLabel（第 $i 条）", expected.label, call.text)
+            val expected = expectedCalls[i]
+            assertEquals("text 应取 searchLabel 或别名（第 $i 条）", expected.text, call.text)
             assertEquals("configurableId 应取 EP id（第 $i 条）", expected.configurableId, call.configurableId)
-            assertEquals("displayName 应取页显示名（第 $i 条）", expected.pageDisplayName, call.configurableDisplayName)
-            assertEquals("hit 应取 tooltip（第 $i 条）", expected.tooltip, call.hit)
+            assertEquals("displayName 应取页显示名（第 $i 条）", expected.configurableDisplayName, call.configurableDisplayName)
+            assertEquals("hit 应取 tooltip（主条目）或主 label（别名）", expected.hit, call.hit)
             assertEquals(
                 "path 传 null（平台自带 Contributor 同形；命中由 configurableId 定位页面）",
                 null, call.path,
             )
             assertEquals("applyStemming=false（中文无词干化需求）", false, call.applyStemming)
         }
+        // 别名通道正样本：启动类开关的「启动类」别名独立注册且 hit 指向主 label
+        val launch = entries.firstOrNull { it.label == MpSqlVisualizerBundle.message("settings.log.showLaunchIdentity") }
+        assertNotNull("启动类开关条目应在索引里", launch)
+        assertTrue("该条目应带中文短词别名（含「启动类」）", launch!!.aliases.contains("启动类"))
+        val aliasCall = processor.calls.firstOrNull { it.text == "启动类" }
+        assertNotNull("「启动类」应作为独立词条喂给平台索引（否则短词搜索落空）", aliasCall)
+        assertEquals("别名命中的 hit 应显示主 label", launch.label, aliasCall!!.hit)
+        assertEquals("别名应指向同一设置页", launch.configurableId, aliasCall.configurableId)
     }
 
     /** 每条都带非空 configurableId 且指向真实注册页——否则命中后平台映射不回节点（静默失效）。 */
