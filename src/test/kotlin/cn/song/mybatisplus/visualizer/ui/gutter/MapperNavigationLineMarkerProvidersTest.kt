@@ -40,6 +40,9 @@ class MapperNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
         try {
             MapperXmlToJavaLineMarkerProvider.resetResolvedCacheForTest()
             MapperJavaToXmlLineMarkerProvider.resetClassCacheForTest()
+            // 静态查询钩子是 object 级全局缝：本类用例里设了 `lookupOverrideForTest` 未清，
+            // 同 JVM 后续用例会串味。必须复位（同 IbatisNavigationLineMarkerProvidersTest 口径）。
+            MapperXmlLocator.lookupOverrideForTest = null
         } finally {
             super.tearDown()
         }
@@ -108,6 +111,14 @@ class MapperNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
     private fun <T : PsiElement> navigate(marker: LineMarkerInfo<T>) {
         marker.navigationHandler!!.navigate(null, marker.element!!)
     }
+
+    /**
+     * 正缓存键测试构造（T-PerfSweep32 券02 同步）：键带 `project.locationHash` 前缀后，
+     * 断言必须与生产 [MapperXmlToJavaLineMarkerProvider.cacheKey] 同源，不得再裸拼 namespace#id
+     * （照 IbatisNavigationLineMarkerProvidersTest 的券04 同款先例）。
+     */
+    private fun cacheKey(namespace: String = "com.demo.UserMapper", statementId: String): String =
+        MapperXmlToJavaLineMarkerProvider.cacheKey(project, namespace, statementId)
 
     fun testJavaMethodNavigatesToMatchingXmlStatement() {
         val java = addMapper()
@@ -367,14 +378,6 @@ class MapperNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
         }
     }
 
-    /**
-     * 正缓存键测试构造（T-PerfSweep32 券02 同步）：键带 project.locationHash 前缀后，
-     * 断言必须与生产 MapperXmlToJavaLineMarkerProvider.cacheKey 同源，不得再裸拼 namespace#id
-     * （照 IbatisNavigationLineMarkerProvidersTest 的券04 同款先例）。
-     */
-    private fun cacheKey(namespace: String = "com.demo.UserMapper", statementId: String): String =
-        MapperXmlToJavaLineMarkerProvider.cacheKey(project, namespace, statementId)
-
     // ---------- T-MapperNavNamespaceJump：<mapper> 根标签 → 接口类 ----------
 
     /** 竞品（MPJ/MyBatisX/MyBatisPlus）都能在「接口没有方法」时跳到类；本用例钉住我方同能力。 */
@@ -445,6 +448,50 @@ class MapperNavigationLineMarkerProvidersTest : BasePlatformTestCase() {
         assertEquals("预览图标在前（provider 顺序，与 XML 语句行同构）", previewTooltip, all[0].lineMarkerTooltip)
         assertSame("跳转图标保持既有样式", MpvsIcons.MapperMethod, all[1].icon)
         assertEquals("跳转 tooltip 不变", MpSqlVisualizerBundle.message("gutter.mapperMethod.tooltip"), all[1].lineMarkerTooltip)
+    }
+
+    /**
+     * T-MapperPreviewOrder 决定判据：**平台按 Alignment 分列**（`processIconsRowForY` 先排满
+     * LEFT 再排 CENTER），所以「预览恒在跳转左侧」等价于「预览 = LEFT 且跳转 = CENTER」。
+     * 这条不再依赖收集顺序/offset/daemon 复用，是唯一机制层保证。
+     */
+    fun testJavaMethodPreviewAlignmentIsLeftAndNavIsCenter() {
+        val java = addMapper()
+        addXml("  <select id=\"count\">SELECT 1</select>")
+        val leaves = methodNameLeaves(java).filter { it.text == "count" }
+        val preview = collectFor(previewProvider, leaves).single()
+        val nav = collectFor(javaProvider, leaves).single()
+        assertEquals(
+            "预览必须用 Alignment.LEFT——平台先从左排 LEFT、再把 CENTER 整体排其右侧",
+            com.intellij.openapi.editor.markup.GutterIconRenderer.Alignment.LEFT,
+            preview.createGutterRenderer()!!.alignment,
+        )
+        assertEquals(
+            "跳转箭头保持 CENTER（排在 LEFT 右侧）",
+            com.intellij.openapi.editor.markup.GutterIconRenderer.Alignment.CENTER,
+            nav.createGutterRenderer()!!.alignment,
+        )
+    }
+
+    fun testJavaMethodPreviewAnchorOffsetLessThanName() {
+        val java = addMapper()
+        addXml("  <select id=\"count\">SELECT 1</select>")
+        val nameLeaf = methodNameLeaves(java).first { it.text == "count" }
+        val ms = collectFor(previewProvider, listOf(nameLeaf))
+        assertEquals("count 方法行应产出一枚预览图标", 1, ms.size)
+        val previewEl = ms.single().element!!
+        assertTrue(
+            "预览锚点必须比方法名 offset 更小——gutter 同 offset 的先后受 daemon 增量复用影响会翻转，" +
+                "小 offset 恒排在跳转箭头左侧（preview=${previewEl.textRange.startOffset} " +
+                "name=${nameLeaf.textRange.startOffset}）",
+            previewEl.textRange.startOffset < nameLeaf.textRange.startOffset,
+        )
+        val document = java.viewProvider.document!!
+        assertEquals(
+            "预览锚点必须与方法名同行（跨行会变成两行各一枚图标）",
+            document.getLineNumber(nameLeaf.textRange.startOffset),
+            document.getLineNumber(previewEl.textRange.startOffset),
+        )
     }
 
     fun testJavaMethodPreviewMarkerAbsentWithoutXml() {

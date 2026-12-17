@@ -37,6 +37,12 @@ import java.util.Objects;
  * @param compositeIdColumns   复合主键列清单（T-J18 @EmbeddedId / @IdClass / 多 @Id，声明顺序）；
  *                          单主键时为空列表（单主键直接看 columns 中 isId）
  * @param idClassType      @IdClass 引用的复合主键类简单名（T-J18）；null 表示无
+ * @param degradations     解析降级说明（T-EntityInheritanceMatrix E5：父类不可解析等，空 = 无降级）。
+ *                         目前唯一来源是<b>父类不可解析</b>（实体显式 {@code extends} 了链上取不到的类——
+ *                         依赖 jar 不在模块 classpath / 源码缺失）：此时列清单只能覆盖本类字段，父类字段
+ *                         与类级注解全部不可得。静默丢列是最难排查的一类缺陷，故解析侧生产提示、
+ *                         预览侧并入 {@code PreviewResult.degradations} 与 {@code warning}（JPA 链）显式告知。
+ *                         尾部追加带默认值，既有构造点零影响
  */
 public final class TableInfo {
     private final String entityClassName;
@@ -63,6 +69,22 @@ public final class TableInfo {
     private final String idClassType;
     /** T-EntityInheritanceMatrix E5：解析降级说明（空 = 无降级；唯一来源=父类不可解析）。 */
     private final List<String> degradations;
+
+    public TableInfo(String entityClassName, String tableName, List<ColumnInfo> columns,
+                     String logicDeleteColumn, String versionColumn, String comment,
+                     List<AssociationInfo> associations, String schema, String catalog,
+                     String restrictionClause, SoftDeleteInfo softDelete, CustomSqlScripts customSqlScripts,
+                     List<SequenceGeneratorInfo> sequenceGenerators, List<TableGeneratorInfo> tableGenerators,
+                     List<CollectionAssociationInfo> collectionAssociations, List<SecondaryTableInfo> secondaryTables,
+                     List<JoinColumnRef> primaryKeyJoinColumns, String inheritanceStrategy,
+                     String discriminatorColumn, String discriminatorValue, List<String> compositeIdColumns,
+                     String idClassType) {
+        this(entityClassName, tableName, columns, logicDeleteColumn, versionColumn, comment,
+                associations, schema, catalog, restrictionClause, softDelete, customSqlScripts,
+                sequenceGenerators, tableGenerators, collectionAssociations, secondaryTables,
+                primaryKeyJoinColumns, inheritanceStrategy, discriminatorColumn, discriminatorValue,
+                compositeIdColumns, idClassType, List.of());
+    }
 
     public TableInfo(String entityClassName, String tableName, List<ColumnInfo> columns,
                      String logicDeleteColumn, String versionColumn, String comment,
@@ -213,7 +235,7 @@ public final class TableInfo {
         return idClassType;
     }
 
-    /** 解析降级说明（T-EntityInheritanceMatrix E5：父类不可解析等，空 = 无降级）。 */
+    /** T-EntityInheritanceMatrix E5：解析降级说明（空 = 无降级）；预览侧并入 warning/degradations。 */
     public List<String> getDegradations() {
         return degradations;
     }

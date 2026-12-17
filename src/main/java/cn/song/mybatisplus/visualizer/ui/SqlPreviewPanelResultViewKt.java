@@ -103,6 +103,12 @@ public final class SqlPreviewPanelResultViewKt {
         // explainSql() 全树零调用（合并语义丢失无冲突标记实锤）——补回，保持内联高频位（对齐 M37M38 文档 §2.3）。
         panel.add(SqlPreviewPanelExecutionKt.smallButton(
                 p, MpSqlVisualizerBundle.message("panel.explain"), () -> SqlPreviewPanelExecutionKt.explainSql(p)));
+        // D310（2026-11-30，用户原话「这个查看计划树按钮 移动到更多应该更合适吧」）：原 D273 的
+        // 「查看计划树」按钮已从本行移入「更多」折叠菜单（见 moreActions() 末项）。搬走的理由与
+        // D273 当初的定位一致：它与紧邻的「执行计划」是一对——后者走当前开关状态（高频、主路径），
+        // 前者是「这次换个看法」（低频、旁路），两者并排要用户在一排按钮里辨差别，正是按钮行拥挤的
+        // 来源。动作体一字未改（仍是 explainSql(forceStructured = true)），D273 红线不变。
+        // 菜单项**常驻**，不再有「按方言点亮」的可见性要刷新（理由见 moreActions() 末项注释）。
         // T-UiCoord F1（2026-09-21 用户要求）：回滚 SQL 折叠进「更多」——低频动作（只对
         // INSERT/UPDATE/DELETE 有意义）不再与格式化/刷新同列直显。**推翻** T-RollbackSql F3 与
         // T-MergeR2IntoMaster §3.2 的「一键直达 / 执行计划之后刷新之前」定案，改判依据见
@@ -152,6 +158,17 @@ public final class SqlPreviewPanelResultViewKt {
         // R42（阶段二合并批）：DML 影响面预演——UPDATE/DELETE 执行前的只读 COUNT 试算
         list.add(new Pair<>(MpSqlVisualizerBundle.message("panel.dmlImpact"),
                 () -> SqlPreviewPanelExecutionKt.estimateDmlImpact(p)));
+        // D310（2026-11-30）：D273 的「查看计划树」从主按钮行移到这里，**追加在末位**——
+        // 既有十项的顺序零扰动（守卫 SqlPreviewTopRowLayoutTest 钉着那十项的顺序），语义上也
+        // 与同族的「DML 影响面」相邻（都是一次性的只读旁路预演）。动作体一字未改（D273 红线
+        // 不变：explainSql(forceStructured = true) 不写任何设置项）。
+        //
+        // **常驻，不按方言过滤**（与 D273 原「只有支持的方言才点亮」是行为变更）：菜单项随方言
+        // 忽隐忽现比「点了给一个明确理由」更难理解。点击后走 explainSql(forceStructured = true)
+        // 内部既有的降级链：ExplainPanelChannel.decide() 的格式白名单（TEXT/XML 档不硬解析）
+        // 已经会回退，无需在这里复刻第二套方言白名单。
+        list.add(new Pair<>(MpSqlVisualizerBundle.message("panel.explain.planTree"),
+                () -> SqlPreviewPanelExecutionKt.explainSql(p, true)));
         return list;
     }
 
@@ -790,8 +807,8 @@ public final class SqlPreviewPanelResultViewKt {
                 // T-DarkTheme：IDE 标准错误前景命名色（亮暗主题自适应；暗色下非亮红不刺眼）
                 ? JBColor.namedColor("ErrorForeground", JBColor.RED)
                 : JBUI.CurrentTheme.Label.foreground());
-        // T-M25.3：错误复制按钮随警示可见
-        if (p.errorCopyButton != null) p.errorCopyButton.setVisible(p.currentWarning != null);
+        // T-M25.3：错误复制按钮的刷新移到函数**末尾**（D321 起横幅本身也是分档来源，
+        // 先刷按钮就会用上一帧的横幅状态定档——见函数末尾 applyCopyButtonState）。
         // T-PreviewUx-Pack #2：渲染警示横幅（三要素：哪段没还原=渲染产物，为什么=warning 原文，
         // 能做什么=指引）；警示存在即显示，恢复即清除（降级链横幅 DEGRADED 不受本清除影响）
         if (p.currentWarning != null) {
@@ -838,6 +855,13 @@ public final class SqlPreviewPanelResultViewKt {
         } else {
             p.degradationBanner.clear(DegradationBanner.Kind.DOLLAR_INJECT);
         }
+        // T-M25.3 / D309 / D320 / D321：错误复制按钮随「屏幕上此刻的信息」可见——横幅同步完成后
+        // 才能定档，故这一处必须留在本函数**末尾**（全部横幅 show/clear 之后）。
+        // D309：可见面含性能建议（此前性能建议只有渲染没有出口）。
+        // D320：可见性之外**文案也随内容走**（错误→「复制错误信息」/ 只有诊断→「复制诊断信息」）。
+        // D321：只有横幅、没有警示槽时同样归错误档。
+        // 三者同出单一入口 applyCopyButtonState（→ copyMessageKind），文案、显隐、复制内容不各说各话。
+        applyCopyButtonState(p);
         // F3：复制错误按钮显隐改变工具栏理想宽，预算随显隐重算（lastMetaBudget 复位后应用）
         p.lastMetaBudget = -1;
         applyMetaTruncation(p);
@@ -982,12 +1006,122 @@ public final class SqlPreviewPanelResultViewKt {
     /**
      * T-M25.3：一键复制完整错误信息（用户实测：弹窗顶部 ⚠ 警示文本难以选中复制；
      * 复制内容为完整 warning——解析/渲染错误合并文本，非显示截断）。
+     *
+     * <p>D309：性能建议纳入同一出口。此前 perf 行（{@code metaPerfSegments} → perfLabel）**只有渲染没有
+     * 复制路径**，用户想拿走屏幕上的那条建议只能手选 HTML 渲染的 label。现在复制文本直接取
+     * {@code metaPerfSegments}（＝与 perf 行同源的「⚠/ℹ 前缀 + {@link #localizeWarning}」，不经宽度
+     * 预算截断）；与可见性判据 {@link #hasCopyableMessage} 同源，避免「按钮出现但复制空」。</p>
+     *
+     * <p>D320 修订（2026-12-07，用户原话「应该根据内容动态显示的，例如有错误信息和诊断信息，
+     * 那就是错误信息优先」）：复制内容按 {@link #copyMessageKind} 分档，与按钮文案/可见性同一判据——
+     * 有警示槽内容时**只**复制警示（错误优先，不掺诊断）；只有诊断建议时复制诊断原文。
+     * 旧实现在两者并存时把警示与 perf 段一起拼进剪贴板，与「文案写着错误信息」不符。</p>
      */
     public static boolean copyError(@NotNull SqlPreviewPanel p) {
-        String warning = p.currentWarning;
-        if (warning == null) return false;
-        UiTextClipboard.copy(warning);
+        CopyMessageKind kind = copyMessageKind(p);
+        String text;
+        switch (kind) {
+            // D321：错误档按「警示槽 > 横幅」取**唯一**来源（文案与内容同源，不拼接）。
+            // errorCopySource 在 ERROR 档下必然非 null（分档判据即「两个来源任一在场」），
+            // 兜底 null 只为不把空串写进剪贴板。
+            case ERROR -> {
+                String source = errorCopySource(p);
+                if (source == null) return false;
+                text = source;
+            }
+            case DIAGNOSTICS -> {
+                StringBuilder joined = new StringBuilder();
+                for (SqlPreviewPanel.MetaPerfSegment seg : p.metaPerfSegments) {
+                    if (joined.length() > 0) joined.append('\n');
+                    joined.append(seg.text());
+                }
+                text = joined.toString();
+            }
+            case NONE -> {
+                return false;
+            }
+        }
+        UiTextClipboard.copy(text);
         return true;
+    }
+
+    /** D320：单一分档（可见性 / 文案 / 复制内容三者唯一事实源）。 */
+    public enum CopyMessageKind {
+        NONE,
+        ERROR,
+        DIAGNOSTICS,
+    }
+
+    /** D309/D320：可复制面判据——渲染/解析警示、错误档横幅或性能建议任一在场。 */
+    public static boolean hasCopyableMessage(@NotNull SqlPreviewPanel p) {
+        return copyMessageKind(p) != CopyMessageKind.NONE;
+    }
+
+    /** D320：单一分档判据（可见性 / 文案 / 复制内容共用）。 */
+    @NotNull
+    public static CopyMessageKind copyMessageKind(@NotNull SqlPreviewPanel p) {
+        if (p.currentWarning != null) return CopyMessageKind.ERROR;
+        // D321：屏幕上只有横幅（警示槽为空）时也算错误档——降级/写风险/渲染警示横幅本身就是
+        // 「产物有问题」的呈现，此时按钮若无来源就整条隐藏。DOLLAR_INJECT 不算，见 errorTierBanner。
+        if (errorTierBanner(p) != null) return CopyMessageKind.ERROR;
+        if (!p.metaPerfSegments.isEmpty()) return CopyMessageKind.DIAGNOSTICS;
+        return CopyMessageKind.NONE;
+    }
+
+    /** D320：分档 → 按钮文案。文案只随类别变，不随条数/严重度变。 */
+    @NotNull
+    public static String copyButtonLabel(@NotNull CopyMessageKind kind) {
+        return switch (kind) {
+            case DIAGNOSTICS -> MpSqlVisualizerBundle.message("panel.copyDiagnostics");
+            case ERROR, NONE -> MpSqlVisualizerBundle.message("panel.copyError");
+        };
+    }
+
+    /**
+     * D320：按钮「文案 + 可见性」的唯一刷新入口——两者出自同一个 {@link #copyMessageKind}，结构上排除
+     * 「文案写错误信息、点的却是诊断」或「按钮现、复制空」这类不同源漂移。
+     *
+     * <p>每个改动了警示槽或 perf 段的路径都必须走这里（{@code updateMeta}、{@code showEmptyClipboardHint}）；
+     * {@code clear} 是唯一例外（此刻两槽不同步，直写 false 才是终态正确写法）。</p>
+     */
+    public static void applyCopyButtonState(@NotNull SqlPreviewPanel p) {
+        JButton button = p.errorCopyButton;
+        if (button == null) return;
+        CopyMessageKind kind = copyMessageKind(p);
+        button.setVisible(kind != CopyMessageKind.NONE);
+        button.setText(copyButtonLabel(kind));
+    }
+
+    /**
+     * D321：错误档的**唯一**复制来源——警示槽优先，其次才是面板内嵌横幅里属于错误类的那一条。
+     *
+     * <p>顺序即「屏幕上哪条更权威」：警示槽是同一轮 {@code updateMeta} 里驱动横幅的源文本
+     * （横幅只是它在单行里被套了前缀/计数的呈现），所以警示槽在场时复制原文，不复制横幅的呈现文案。</p>
+     */
+    @Nullable
+    static String errorCopySource(@NotNull SqlPreviewPanel p) {
+        if (p.currentWarning != null) return p.currentWarning;
+        java.util.Map.Entry<DegradationBanner.Kind, String> banner = errorTierBanner(p);
+        return banner != null ? banner.getValue() : null;
+    }
+
+    /**
+     * D321：横幅里**算「错误信息」**的那一条（null = 没有，或只有不属于错误档的提示）。
+     *
+     * <p>计入 DEGRADED / WRITE_RISK / RENDER_WARNING：三者都在讲「产物本身有问题」；
+     * **不计入** DOLLAR_INJECT：`${}` 直替是措辞中性的可关闭信息提示，套「复制错误信息」等于
+     * 把中性提示说成本插件出错。用白名单而非「排除 DOLLAR_INJECT」：将来新增类别时默认**不**
+     * 冒充错误信息，误报比漏报贵。</p>
+     */
+    @Nullable
+    static java.util.Map.Entry<DegradationBanner.Kind, String> errorTierBanner(@NotNull SqlPreviewPanel p) {
+        java.util.AbstractMap.SimpleEntry<DegradationBanner.Kind, String> problem =
+                p.degradationBanner.visibleProblem();
+        if (problem == null) return null;
+        return switch (problem.getKey()) {
+            case DEGRADED, WRITE_RISK, RENDER_WARNING -> problem;
+            case DOLLAR_INJECT -> null;
+        };
     }
 
     // ==================================================================

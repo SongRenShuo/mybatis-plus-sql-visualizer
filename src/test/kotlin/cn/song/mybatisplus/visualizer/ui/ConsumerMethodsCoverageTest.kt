@@ -775,7 +775,7 @@ class ConsumerMethodsCoverageTest : BasePlatformTestCase() {
         assertNotNull("selectJoinCount 消费应产出预览结果", result)
         assertTrue("selectJoinCount 消费应转 SELECT COUNT(*)", result!!.sql.startsWith("SELECT COUNT(*)"))
         assertEquals(
-            "SELECT COUNT(*) FROM order_entity t LEFT JOIN station_entity stationEntity ON stationEntity.id = t.station_id WHERE t.id = 1001",
+            "SELECT COUNT(*) FROM order_entity t LEFT JOIN station_entity t1 ON t1.id = t.station_id WHERE t.id = 1001",
             result.compactSql.trim(),
         )
     }

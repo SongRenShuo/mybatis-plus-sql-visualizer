@@ -445,11 +445,19 @@ public final class AnnotationSqlPreviewService {
         }
         try {
             Map<String, Object> staticValues = XmlPreviewService.INSTANCE.resolveStaticFields(sql, project, warnings);
+            // D328：MP 占位（${ew.customSqlSegment} 等）的**片段来源**——注解链此前把注解文本整条当
+            // SQL 渲染，却没有任何片段可注入，`${ew.customSqlSegment}` 必然求值 null 并落成
+            // `{{ew.customSqlSegment}}`（骨架即全部）。片段来自「注解所属方法 → 调用处 → wrapper 实参」，
+            // 与 XML 链同一个 XmlEwResolver，只是入口从「namespace+id」换成「方法」。
+            EwBindings ewResolution = resolveEwBindings(sql, project, method, warnings);
             XmlPreviewModel model = new AnnotationSqlParser().parse(
-                    sql, kind, new ArrayList<>(paramTypes.keySet()), staticValues, paramTypes);
+                    sql, kind, new ArrayList<>(paramTypes.keySet()), staticValues, paramTypes, ewResolution.bindings());
             cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision dialectDecision =
                     sourceDecision(project, sourceContext);
-            return XmlPreviewService.INSTANCE.applyPaginationShared(
+            // D328 D3：片段来源进 meta 行（失败原因已进横幅，这里只说「有没有注入」）。
+            // applyPaginationShared 只认「原结果 + 分页后处理」，ewFragmentSource 尾字段走
+            // withLimitClauseAndEwSource 定向派生（其余字段全量保留，分页产物不被重置）。
+            PreviewResult paginated = XmlPreviewService.INSTANCE.applyPaginationShared(
                     XmlPreviewService.INSTANCE.copyWithDialectDecision(
                             XmlPreviewService.INSTANCE.toResult(model, warnings),
                             dialectDecision != null
@@ -461,11 +469,75 @@ public final class AnnotationSqlPreviewService {
                             ? MapperPageParamLocator.fromMethod(method)
                             : null,
                     kind);
+            // T-PreviewPerfAdviceWiring（UI-1202-01）：注解链此前不填 perfWarnings，面板「性能建议」
+            // 整行静默缺失（同一条 SQL 从 Wrapper 预览有、从这里没有）。收口到公共扩展：
+            // SELECT 判定 + 方言同源（本链已把 sourceDecision 的方言写进 renderedDialect）一次完成。
+            return SqlPreviewServiceEnhancementsKt.withPerfAdvice(
+                    paginated.withLimitClauseAndEwSource(null,
+                            ewResolution.resolution() != null ? XmlEwResolver.metaSummary(ewResolution.resolution()) : null),
+                    project,
+                    method != null ? method
+                            : (sourceContext != null ? sourceContext.hostPsiFile() : null));
         } catch (XmlParseException e) {
             return nullResult(e.getMessage() != null ? e.getMessage() : "SQL 解析失败。");
         } catch (XmlScriptException e) {
             return nullResult(e.getMessage() != null ? e.getMessage() : "SQL 脚本解析失败。");
         }
+    }
+
+    /**
+     * D328：注解链的 MP 占位片段来源（`${ew.customSqlSegment}` / `sqlSelect` / `sqlSet`）。
+     *
+     * <p>与 XML 链同一个 {@link XmlEwResolver}，入口换成「注解所属 {@code PsiMethod} → 调用处」
+     * （{@link XmlEwResolver#resolveForMethod}）：{@code previewLiteral} 早就把 {@code method} 取到了，
+     * 直接下传，零额外 PSI。</p>
+     *
+     * <p>三条边界（计划 §五 S2 / §八 R4）：</p>
+     * <ol>
+     *   <li>{@code project == null}（纯文本 / Light 夹具）→ 空表，产物逐字等于接线前；</li>
+     *   <li>注解文本无 `${x.kind}` 占位 → <b>不进 resolver</b>（`@Select("select 1")` 不挂「未找到调用」）；</li>
+     *   <li>只注入本模版自己声明的片段种类（{@code FoundWithoutFragment} 注入空串），
+     *       `${ew.otherProp}` 之类其余属性仍是 mock 行为，不被 {@code extraBindings} 压成 null。</li>
+     * </ol>
+     *
+     * <p>失败原因由 resolver 直接写进 {@code warnings}（横幅唯一事实源），本函数不再二次包装——
+     * 「没找到调用」「实参不可用」「wrapper 无条件」三种情形在 UI 上必须可区分（用户红线）。</p>
+     */
+    @NotNull
+    private static EwBindings resolveEwBindings(
+            @NotNull String sql,
+            @Nullable Project project,
+            @Nullable PsiMethod method,
+            @NotNull List<String> warnings) {
+        if (project == null || method == null) return new EwBindings(Map.of(), null);
+        List<cn.song.mybatisplus.visualizer.xml.EwPlaceholder> placeholders =
+                cn.song.mybatisplus.visualizer.xml.XmlEwExpander.placeholders(sql);
+        if (placeholders.isEmpty()) return new EwBindings(Map.of(), null);
+        XmlEwResolver.EwResolution resolution =
+                XmlEwResolver.resolveForMethod(method, placeholders, project, warnings, null);
+        Map<String, Object> bindings;
+        if (resolution instanceof XmlEwResolver.EwResolution.Resolved r) {
+            bindings = new java.util.LinkedHashMap<String, Object>();
+            for (Map.Entry<String, Map<String, String>> e : r.fragments().entrySet()) {
+                bindings.put(e.getKey(), new cn.song.mybatisplus.visualizer.xml.MockObject(e.getValue()));
+            }
+        } else if (resolution instanceof XmlEwResolver.EwResolution.FoundWithoutFragment f) {
+            // wrapper 无条件 = MP `getCustomSqlSegment` 的空串语义（不补 WHERE）：注入空串让占位消失，
+            // 而不是留 `{{ew.customSqlSegment}}`（那是「没有来源」的形态，两者必须分开）。
+            Map<String, Object> emptyKinds = new java.util.LinkedHashMap<>();
+            for (String kind : f.kinds()) emptyKinds.put(kind, "");
+            bindings = Map.of(f.variable(), new cn.song.mybatisplus.visualizer.xml.MockObject(emptyKinds));
+        } else {
+            bindings = Map.of();
+        }
+        return new EwBindings(bindings, resolution);
+    }
+
+    /** 片段绑定 + 解析结果（后者只供 meta 行；{@code resolution == null} = 本链没有 MP 占位）。 */
+    private record EwBindings(
+            Map<String, Object> bindings,
+            XmlEwResolver.EwResolution resolution
+    ) {
     }
 
     @Nullable

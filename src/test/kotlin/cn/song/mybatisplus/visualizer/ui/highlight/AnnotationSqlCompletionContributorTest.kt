@@ -9,6 +9,7 @@ import com.intellij.codeInsight.completion.CompletionResultSet
 import com.intellij.codeInsight.completion.CompletionSorter
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.completion.PrefixMatcher
+import com.intellij.codeInsight.completion.impl.CamelHumpMatcher
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.lang.java.JavaLanguage
 import com.intellij.patterns.ElementPattern
@@ -64,6 +65,31 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         }
     }
 
+    /**
+     * 带**真实前缀匹配器**的触发（T-SqlCompletionCaseInsensitive）：与 [completeIn] 的唯一差别是
+     * 结果集换成 [MatcherResultSet]——它按平台语义在 `addElement` 内用当前匹配器再筛一遍
+     * （`CompletionResult.wrap` 的 null 判定），因此能复现真机「小写前缀 No suggestions」。
+     */
+    private fun completeInWithPrefix(mapperBody: String, prefix: String): List<String> {
+        myFixture.configureByText("UserMapper.java", "package com.example;\n\n${mapperBody.trimIndent()}")
+        val offset = myFixture.caretOffset
+        val position = myFixture.file.findElementAt(offset) ?: error("caret 处无 PSI 元素")
+        val parameters = CompletionParameters(
+            position,
+            myFixture.file,
+            CompletionType.BASIC,
+            offset,
+            /* invocationCount */ 1,
+            myFixture.editor,
+            object : CompletionProcess {
+                override fun isAutopopupCompletion() = false
+            },
+        )
+        val resultSet = MatcherResultSet(CamelHumpMatcher(prefix))
+        AnnotationSqlCompletionContributor().fillCompletionVariants(parameters, resultSet)
+        return resultSet.collected.map { it.lookupString }
+    }
+
     private fun assertLookupEmpty(items: List<String>, message: String) {
         assertTrue("$message（实际：$items）", items.isEmpty())
     }
@@ -83,6 +109,35 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
     // 1. @Select 字符串内关键字
     // ------------------------------------------------------------------
+
+    /**
+     * 光标**后面还有字符**时，关键字不能被「已出现在文本」那条误杀（2026-12-01 真机）。
+     *
+     * 真机形态：`@Select("SELECT se COUNT(*) FROM \`user\` WHERE status = #{status}")`，光标落在 `se` 之后、
+     * 空格之前。此前弹出列表只剩 `session_user` / `case` / `false` 一类**小写函数名**，`SELECT` 消失。
+     *
+     * 根因：注解字符串的 `offset` 是按**源码位置**近似的（字面量 textRange 含引号、反斜杠转义又让源码长度
+     * 与字符串值长度不等），`SourceSqlCompleter` 在其上重新正则取前缀会得到**空串** ⇒ 走「无前缀时过滤
+     * 已在文本中出现的关键字」那条 ⇒ `SELECT` 因文本里已有被剔掉；小写函数名文本里没有，留下。
+     *
+     * 修法：前缀以**平台算好的** `result.prefixMatcher.prefix` 为准（`typedPrefixOverride`），不再二次猜。
+     * 断言只看「`SELECT` 在不在」；与 [testSelectKeywordCompletion] 的差别是**光标后紧跟一个空格**
+     * 且**带真实前缀 `se`**——两者缺一都复现不出来。
+     */
+    fun testKeywordNotDroppedWhenCaretIsFollowedBySpace() {
+        // 必须走 [completeInWithPrefix]：真机上平台已经从文档算出前缀 `se`，而这里要验的正是
+        // 「前缀非空却仍被当成没在打字」那条误杀，用空前缀的结果集复现不出来。
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT se<caret> COUNT(*) FROM `user` WHERE status = #{status}")
+                int countByStatus(@Param("status") String status);
+            }
+            """,
+            prefix = "se",
+        )
+        assertLookupContains(items, "SELECT")
+    }
 
     fun testSelectKeywordCompletion() {
         // "SELECT " 后：SELECT 已出现在文本 → 不重复建议；FROM/DISTINCT 等在项中
@@ -345,6 +400,63 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         assertLookupContains(items, "entity", "id", "name")
     }
 
+    // ------------------------------------------------------------------
+    // T-SqlCompletionCaseInsensitive：SQL 文本候选的大小写口径
+    // ------------------------------------------------------------------
+
+    /** 小写前缀必须拿到大写关键字（注解 SQL 与 XML mapper 同源同病）。 */
+    fun testSqlTextLowerCasePrefixCompletion() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info wh<caret>")
+                int one();
+            }
+            """,
+            "wh",
+        )
+        assertTrue("小写前缀 `wh` 应出 `WHERE`（SQL 关键字大小写不敏感），实际=$items", items.contains("WHERE"))
+
+        val selectItems = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info se<caret>")
+                int one();
+            }
+            """,
+            "se",
+        )
+        assertTrue("小写前缀 `se` 应出 `SELECT`，实际=$selectItems", selectItems.contains("SELECT"))
+    }
+
+    /** 大写前缀（既有行为）不得回归。 */
+    fun testSqlTextUpperCasePrefixCompletion() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info WH<caret>")
+                int one();
+            }
+            """,
+            "WH",
+        )
+        assertTrue("大写前缀 `WH` 应出 `WHERE`，实际=$items", items.contains("WHERE"))
+    }
+
+    /** 无关前缀仍不出候选（放宽大小写不等于取消过滤）。 */
+    fun testSqlTextUnrelatedPrefixYieldsNothing() {
+        val items = completeInWithPrefix(
+            """
+            public interface UserMapper {
+                @Select("SELECT * FROM t_device_info zz<caret>")
+                int one();
+            }
+            """,
+            "zz",
+        )
+        assertTrue("前缀 `zz` 不应命中任何候选，实际=$items", items.isEmpty())
+    }
+
     /**
      * 直接调用 [AnnotationSqlCompletionContributor.fillCompletionVariants] 的收集器：
      * 重写 [CompletionResultSet] 的全部抽象方法（前缀恒匹配 [PrefixMatcher.ALWAYS_TRUE]——
@@ -372,6 +484,47 @@ class AnnotationSqlCompletionContributorTest : BasePlatformTestCase() {
         override fun addLookupAdvertisement(text: String) = Unit
 
         override fun caseInsensitive(): CompletionResultSet = this
+
+        override fun restartCompletionOnPrefixChange(prefixCondition: ElementPattern<String>) = Unit
+
+        override fun restartCompletionWhenNothingMatches() = Unit
+    }
+
+    /**
+     * 带真实匹配器的收集器（T-SqlCompletionCaseInsensitive）：按平台语义复刻结果集的**第二道筛**。
+     *
+     * IU-2024.3.7.1 实证：`CompletionResultSet.addElement` 是 abstract，过滤在
+     * `BaseCompletionService.BaseCompletionResultSet.addElement` → `CompletionResult.wrap(element,
+     * getPrefixMatcher(), sorter)` → `matcher.prefixMatches(element)`。故本类 `addElement` 用**当前**
+     * 匹配器筛一遍，`withPrefixMatcher`/`caseInsensitive` 返回带新匹配器的新结果集（共享 sink）——
+     * 与 [CollectingResultSet]（`ALWAYS_TRUE`、恒返回 `this`）的区别正是能复现「小写前缀全被筛掉」。
+     */
+    private class MatcherResultSet(
+        matcher: PrefixMatcher,
+        private val sink: MutableList<LookupElement> = mutableListOf(),
+    ) : CompletionResultSet(
+        matcher,
+        java.util.function.Consumer<CompletionResult> { },
+        AnnotationSqlCompletionContributor(),
+    ) {
+        val collected: List<LookupElement> get() = sink
+
+        override fun addElement(element: LookupElement) {
+            if (prefixMatcher.prefixMatches(element)) sink += element
+        }
+
+        override fun withPrefixMatcher(matcher: PrefixMatcher): CompletionResultSet =
+            MatcherResultSet(matcher, sink)
+
+        override fun withPrefixMatcher(prefix: String): CompletionResultSet =
+            MatcherResultSet(prefixMatcher.cloneWithPrefix(prefix), sink)
+
+        override fun withRelevanceSorter(sorter: CompletionSorter): CompletionResultSet = this
+
+        override fun addLookupAdvertisement(text: String) = Unit
+
+        override fun caseInsensitive(): CompletionResultSet =
+            withPrefixMatcher(CamelHumpMatcher(prefixMatcher.prefix, false))
 
         override fun restartCompletionOnPrefixChange(prefixCondition: ElementPattern<String>) = Unit
 

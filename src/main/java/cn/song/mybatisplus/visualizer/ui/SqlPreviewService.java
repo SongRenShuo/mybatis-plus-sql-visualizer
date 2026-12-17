@@ -371,6 +371,29 @@ public final class SqlPreviewService {
     }
 
     /**
+     * D289：count/exists 之类「只换 SELECT 列」的变换——**只覆盖 SELECT 列，其余 16 个字段继承**。
+     *
+     * <p>master 直译（{@code asCountStatement}）：旧内联重建写法会把 groupBy/having/orderBy/limit/
+     * raw 段/from 子查询/joins 别名等静默清掉（join 别名 t1/t2 编号、`last("limit 10")` 透传等
+     * 判据全靠这些字段）。copy 式继承让这些字段在 COUNT 产物里原样保留。</p>
+     *
+     * <p>LIMIT 刻意透传（V2 实测）：{@code last("limit 10")} 经 QueryWrapperParser 落进
+     * {@code limit} 字段，MP 的 {@code SELECT_COUNT} 走 {@code ${ew.sqlSegment}}，运行时
+     * LIMIT 真的会出现在 COUNT SQL 末尾（MySQL 语义：LIMIT 只限行数、不影响计数）→
+     * 这里原样透传，是对齐而非 bug。</p>
+     */
+    @NotNull
+    static SelectStatement asCountStatement(@NotNull SelectStatement base) {
+        return base.copy(
+                base.getTable(),
+                List.of(new ColumnRef(null, "*", null, "COUNT", null, null, null)),
+                base.getTableAlias(), base.getJoins(), base.getDistinct(), base.getConditions(),
+                base.getGroupBy(), base.getHaving(), base.getOrderBy(), base.getLimit(),
+                base.getRawFirst(), base.getRawAround(), base.getRawFirstParams(), base.getRawAroundParams(),
+                base.getComment(), base.getUnions(), base.getFromSubQuery(), base.getFillClauses());
+    }
+
+    /**
      * 预览锚点元素处的 Wrapper 转换结果。
      *
      * <p>识别顺序：
@@ -421,6 +444,24 @@ public final class SqlPreviewService {
     @Nullable
     public PreviewResult preview(@NotNull PsiElement anchor, @Nullable PreviewSourceContext sourceContext) {
         return preview(anchor, sourceContext, null);
+    }
+
+    /**
+     * D328 §四 R2：**关掉注解模版**的 wrapper 预览——只给 MP 占位片段生成（{@code XmlEwResolver}）用。
+     *
+     * <p>递归面（必须守住）：{@code XmlEwResolver.resolveForMethod → preview(实参) → wrapper 链 →
+     * resolveAnnotationTemplate(锚点) → 命中同一个 @Select 模版 → 产物换成「注解骨架 + 已注入片段」}。
+     * 那样 {@code XmlEwExpander.extractWhere} 抽到的不再是纯 wrapper SQL 的 WHERE，而是骨架里的 WHERE
+     * （骨架自带 {@code where} 时会抽到「骨架 WHERE」再被注入回骨架 ⇒ 双 WHERE / 骨架泄漏）。</p>
+     *
+     * <p>k2j 形态注记：k2j 的 wrapper 链尚未接入注解模版装配（master 的
+     * {@code resolveAnnotationTemplate} 段在 Kotlin 侧 wrapper 产物之后），当前逐字节等于
+     * {@link #preview(PsiElement, PreviewSourceContext)}——方法先行落地，把 D328 R2 的**语义入口**
+     * 钉死：片段生成一律走这里，未来接入模版装配时该入口自动豁免，消费方（XmlEwResolver）零改动。</p>
+     */
+    @Nullable
+    public PreviewResult previewWithoutAnnotationTemplate(@NotNull PsiElement anchor) {
+        return preview(anchor, (PreviewSourceContext) null);
     }
 
     /**
@@ -515,12 +556,10 @@ public final class SqlPreviewService {
             SqlStatement statement;
             if (chain.getCountConsumed() && isQueryLike(chain.getWrapperType())) {
                 // 计数消费：service.count(wrapper) / selectJoinCount(wrapper) / lambdaQuery()...count() → SELECT COUNT(*) FROM ...
-                SelectStatement base = parseQueryLike(chain, table);
-                statement = new SelectStatement(
-                        table,
-                        List.of(new ColumnRef(null, "*", null, "COUNT", null, null, null)),
-                        base.getTableAlias(), base.getJoins(), false, base.getConditions(),
-                        List.of(), null, List.of(), null, null, null, null, List.of(), null, null);
+                // D289：变换走 asCountStatement（只覆盖 SELECT 列，其余 16 个字段继承）——
+                // 旧内联重建把 groupBy/having/orderBy/limit/raw 段静默清掉，join 别名编号、
+                // last("limit n") 透传等判据在 COUNT 产物里全丢。
+                statement = asCountStatement(parseQueryLike(chain, table));
             } else if (chain.getExistsConsumed() && isQueryLike(chain.getWrapperType())) {
                 // exists 链式终结点消费：service.lambdaQuery()...exists() → SELECT EXISTS (子查询)
                 statement = parseQueryLike(chain, table);

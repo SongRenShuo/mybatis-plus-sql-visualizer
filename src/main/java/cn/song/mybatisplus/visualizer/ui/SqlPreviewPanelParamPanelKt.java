@@ -1816,7 +1816,10 @@ public final class SqlPreviewPanelParamPanelKt {
         p.lastMetaBudget = -1;
         p.metaLabel.setToolTipText(p.metaTooltipBase.isEmpty() ? hint : hint + "\n" + p.metaTooltipBase);
         p.metaLabel.setForeground(JBColor.namedColor("ErrorForeground", JBColor.RED));
-        if (p.errorCopyButton != null) p.errorCopyButton.setVisible(true);
+        // D320：提示占用警示槽（p.currentWarning = hint）→ 分档随 applyCopyButtonState 单点刷新——
+        // 文案必须一起回到「复制错误信息」，否则上一轮「复制诊断信息」残留在一条错误提示上
+        // （点了复制的是提示，文案却写着诊断——D320 修的同源缺口）。
+        SqlPreviewPanelResultViewKt.applyCopyButtonState(p);
         SqlPreviewPanelResultViewKt.applyMetaTruncation(p);
     }
 

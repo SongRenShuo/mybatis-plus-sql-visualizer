@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.model.ColumnInfo;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.psi.EntityResolver;
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext;
+import cn.song.mybatisplus.visualizer.ui.ref.MybatisXmlTargets;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
@@ -158,6 +159,42 @@ public final class XmlSqlCompletionContextResolver {
         ENTITIES_RESOLVED.set(0);
     }
 
+    /**
+     * 测试缝：{@code resultMap} 回落链解析出的<b>主实体类</b>（不经 {@link EntityResolver} 的
+     * TableInfo 那一层）。
+     *
+     * <p>用途：{@code type="string"} 这类别名用例要断言「解析到了 {@code java.lang.String}」——走完整
+     * 上下文只能看到 {@code main=null}（String 没有表），无法区分「别名命中但无表」与「别名没命中」。
+     * 跨文件 / extends 链用例也用它直接看类身份。</p>
+     */
+    @Nullable
+    public static PsiClass resultMapEntityClassForTest(@NotNull XmlTag statementTag) {
+        return INSTANCE.resolveResultMapEntity(statementTag);
+    }
+
+    /**
+     * 测试缝：{@code resultMap} 链<b>命中处</b>的类型名（<b>已做别名展开</b>，尚未解析成 {@link PsiClass}）。
+     *
+     * <p>用途：内建别名 {@code type="string"} 的判据要在「别名 → {@code java.lang.String}」这一步读数——
+     * 默认 Light 沙盒没有 SDK，{@code findClass("java.lang.String")} 恒 null，只看 {@code PsiClass}
+     * 会把「别名没展开」与「别名展开了但 JDK 类解析不到」混成同一个 null。</p>
+     */
+    @Nullable
+    public static String resultMapTypeNameForTest(@NotNull XmlTag statementTag) {
+        try {
+            String ref = statementTag.getAttributeValue("resultMap");
+            if (ref == null || ref.trim().isEmpty()) return null;
+            if (!(statementTag.getContainingFile() instanceof XmlFile contextFile)) return null;
+            XmlTag hit = INSTANCE.findResultMapTypeSource(contextFile, ref.trim());
+            if (hit == null) return null;
+            java.util.AbstractMap.SimpleEntry<String, com.intellij.psi.xml.XmlAttributeValue> name =
+                    INSTANCE.resultMapTypeNameOf(hit);
+            return name != null ? name.getKey() : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     /** 测试缝读数：真实 resolve 执行次数。 */
     public static int getEntityResolveRuns() {
         return ENTITY_RESOLVE_RUNS.get();
@@ -226,7 +263,7 @@ public final class XmlSqlCompletionContextResolver {
         } catch (RuntimeException ignored) {
             // 兜底是尽力而为：取不到表名就退回既有链
         }
-        return resolveCommon(project, mapperClass, method, includeCandidates, fallbackTable);
+        return resolveCommon(project, mapperClass, method, includeCandidates, fallbackTable, statementTag);
     }
 
     /**
@@ -238,7 +275,7 @@ public final class XmlSqlCompletionContextResolver {
      */
     @NotNull
     public SourceSqlContext resolveAnnotation(@NotNull Project project, @NotNull PsiMethod method) {
-        return resolveCommon(project, method.getContainingClass(), method, true, null);
+        return resolveCommon(project, method.getContainingClass(), method, true, null, null);
     }
 
     // ------------------------------------------------------------------
@@ -250,9 +287,10 @@ public final class XmlSqlCompletionContextResolver {
                                            @Nullable PsiClass mapperClass,
                                            @Nullable PsiMethod method,
                                            boolean includeCandidates,
-                                           @Nullable String fallbackTableName) {
+                                           @Nullable String fallbackTableName,
+                                           @Nullable XmlTag statementTag) {
         long t0 = System.currentTimeMillis();
-        PsiClass mainEntity = findMainEntity(mapperClass, method);
+        PsiClass mainEntity = findMainEntity(mapperClass, method, statementTag);
         long t1 = System.currentTimeMillis();
         TableInfo resolvedTable = mainEntity != null ? resolveEntityCached(project, mainEntity) : null;
         if (resolvedTable != null && (resolvedTable.getTableName() == null || resolvedTable.getTableName().isEmpty())) {
@@ -299,14 +337,188 @@ public final class XmlSqlCompletionContextResolver {
         );
     }
 
-    /** 主实体（优先级从高到低）：Mapper 泛型基类实参 → 语句方法实体参数。 */
+    /** 主实体（优先级从高到低）：Mapper 泛型基类实参 → 语句方法实体参数 → 语句 {@code resultMap}。 */
     @Nullable
-    private PsiClass findMainEntity(@Nullable PsiClass mapperClass, @Nullable PsiMethod method) {
+    private PsiClass findMainEntity(@Nullable PsiClass mapperClass,
+                                    @Nullable PsiMethod method,
+                                    @Nullable XmlTag statementTag) {
         if (mapperClass != null) {
             PsiClass entity = resolveMapperGenericEntity(mapperClass, new HashSet<>());
             if (entity != null) return entity;
         }
-        return findEntityParam(method);
+        PsiClass param = findEntityParam(method);
+        if (param != null) return param;
+        return resolveResultMapEntity(statementTag);
+    }
+
+    /**
+     * T-ResultMapEntityResolve（2026-12-01 真机 + 缺口补齐）：{@code <select resultMap="X">} 形态的主实体回落。
+     *
+     * <p>链路：语句 {@code resultMap} 属性 → {@code <resultMap id="X">} → 它的 {@code type} 属性值 →
+     * **别名展开**（{@link MybatisTypeAliasResolver}：内建表 → 项目 mybatis-config 的 {@code <typeAlias>}）→
+     * {@link MybatisXmlTargets#resolveClass}（FQN / import 表 / 同包 / 短名索引四条既有路线，不新写一套）。</p>
+     *
+     * <p>引用形态两种都认（{@link #findResultMapTag}）：
+     *  - 同文件 {@code resultMap="userResultMap"}；
+     *  - 跨文件 {@code resultMap="ns.id"}：按最后一个 {@code .} 切 {@code namespace} + {@code id}，
+     *    {@link MybatisXmlTargets#findMapperFileByNamespace} 反查目标 mapper 文件（内部走
+     *    {@code MapperNamespaceIndex}，dumb 态返回 null）。<b>{@code ns} 段永远不当类名去 resolveClass</b>。</p>
+     *
+     * <p>{@code type} 为空时沿 {@code extends} 链逐跳上溯（{@link #EXTENDS_MAX_HOPS} 上限 + visited
+     * 集合防环），取第一个非空 {@code type}（{@link #resolveResultMapTypeByRef}）。{@code extends}
+     * 同样支持 {@code ns.id} 形态。任何失败 → null，<b>不抛异常</b>，并打一行 {@code [completion]}
+     * 前缀的 DEBUG 说明回落失败原因（该前缀是本类既有补全日志口径）。</p>
+     */
+    @Nullable
+    private PsiClass resolveResultMapEntity(@Nullable XmlTag statementTag) {
+        if (statementTag == null) return null;
+        try {
+            String ref = statementTag.getAttributeValue("resultMap");
+            if (ref == null || ref.trim().isEmpty()) return null;
+            if (!(statementTag.getContainingFile() instanceof XmlFile contextFile)) return null;
+            return resolveResultMapTypeByRef(contextFile, ref.trim());
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** {@code resultMap extends} 链的最大跳数（缺口补齐 ②）：真实工程常见两三层，8 跳足够。 */
+    private static final int EXTENDS_MAX_HOPS = 8;
+
+    /**
+     * 沿 {@code extends} 链逐跳上溯取第一个非空 {@code type}。
+     *
+     * <p>三重护栏（<b>别退化成「一跳」</b>——真实工程 {@code <resultMap extends>} 常有两三层）：
+     *  1. <b>跳数上限</b> {@link #EXTENDS_MAX_HOPS}：超过即放弃并留 DEBUG（防链式爆炸）；
+     *  2. <b>visited 集合</b>：同一 {@code <resultMap>} 二次访问立即判定成环并停止（{@code LinkedHashSet}，
+     *     键＝{@code 目标文件路径#id}，因此 {@code ns.id} 与同文件 {@code id} 指向同一标签时也算同一节点）；
+     *  3. 每跳的引用都经 {@link #findResultMapTag} 解析，跨文件 {@code ns.id} 与同文件 {@code id} 同款处理。</p>
+     */
+    @Nullable
+    private PsiClass resolveResultMapTypeByRef(@NotNull XmlFile contextFile, @NotNull String ref) {
+        XmlTag hit = findResultMapTypeSource(contextFile, ref);
+        return hit != null ? resultMapTypeClassOf(hit) : null;
+    }
+
+    /**
+     * 沿 {@code extends} 链找到<b>第一个带非空 {@code type}</b> 的 {@code <resultMap>} 标签（链上溯的
+     * 唯一实现，类解析与测试读数共用，避免两套走链逻辑漂移）。
+     *
+     * @return 命中的标签；链断（引用找不到 / 无 {@code type} 也无 {@code extends} / 成环 / 超跳数）→ null + DEBUG
+     */
+    @Nullable
+    private XmlTag findResultMapTypeSource(@NotNull XmlFile contextFile, @NotNull String ref) {
+        java.util.LinkedHashSet<String> visited = new java.util.LinkedHashSet<>();
+        String currentRef = ref;
+        int hops = 0;
+        while (true) {
+            XmlTag resultMapTag = findResultMapTag(contextFile, currentRef);
+            if (resultMapTag == null) return null;
+            String key = resultMapNodeKey(resultMapTag, currentRef);
+            if (!visited.add(key)) {
+                LOG.debug("[completion] resultMap 回落失败 reason=extends-cycle ref=" + currentRef
+                        + " visited=" + visited);
+                return null;
+            }
+            if (resultMapTypeNameOf(resultMapTag) != null) return resultMapTag;
+            String extendsId = resultMapTag.getAttributeValue("extends");
+            if (extendsId == null || extendsId.trim().isEmpty()) {
+                LOG.debug("[completion] resultMap 回落失败 reason=no-type-no-extends ref=" + currentRef);
+                return null;
+            }
+            hops++;
+            if (hops > EXTENDS_MAX_HOPS) {
+                LOG.debug("[completion] resultMap 回落失败 reason=extends-too-deep hops=" + hops + " ref=" + ref);
+                return null;
+            }
+            currentRef = extendsId.trim();
+        }
+    }
+
+    /**
+     * {@code resultMap} 引用 → {@code <resultMap>} 标签：含 {@code .} 按<b>最后一个</b> {@code .} 切
+     * {@code namespace} + {@code id}，用 {@link MybatisXmlTargets#findMapperFileByNamespace} 反查目标
+     * mapper 文件；否则在同文件找。
+     *
+     * <p>找不到（namespace 不存在 / 目标不是 XmlFile / dumb 态 / 文件里没有该 {@code id}）→ null + DEBUG。
+     * <b>{@code namespace} 段只用于查文件，绝不进 {@code resolveClass}</b>（它不是类名）。</p>
+     */
+    @Nullable
+    private XmlTag findResultMapTag(@NotNull XmlFile contextFile, @NotNull String ref) {
+        int dot = ref.lastIndexOf('.');
+        XmlFile targetFile;
+        String id;
+        if (dot > 0) {
+            String ns = ref.substring(0, dot);
+            id = ref.substring(dot + 1);
+            targetFile = MybatisXmlTargets.findMapperFileByNamespace(contextFile.getProject(), ns);
+            if (targetFile == null) {
+                LOG.debug("[completion] resultMap 回落失败 reason=namespace-not-found ns=" + ns + " ref=" + ref);
+                return null;
+            }
+        } else {
+            targetFile = contextFile;
+            id = ref;
+        }
+        if (id.isEmpty()) {
+            LOG.debug("[completion] resultMap 回落失败 reason=empty-id ref=" + ref);
+            return null;
+        }
+        XmlTag root = targetFile.getRootTag();
+        if (root == null) return null;
+        for (XmlTag tag : root.findSubTags("resultMap")) {
+            String tagId = tag.getAttributeValue("id");
+            if (tagId != null && tagId.trim().equals(id)) return tag;
+        }
+        LOG.debug("[completion] resultMap 回落失败 reason=resultMap-not-found ref=" + ref
+                + " file=" + targetFile.getName());
+        return null;
+    }
+
+    /** visited 集合的节点键：{@code 目标文件路径#id}（同一标签的 {@code ns.id} / {@code id} 两种写法归一）。 */
+    @NotNull
+    private String resultMapNodeKey(@NotNull XmlTag resultMapTag, @NotNull String ref) {
+        String path = resultMapTag.getContainingFile() != null
+                && resultMapTag.getContainingFile().getVirtualFile() != null
+                ? resultMapTag.getContainingFile().getVirtualFile().getPath() : "";
+        String id = resultMapTag.getAttributeValue("id");
+        return path + "#" + (id != null && !id.trim().isEmpty() ? id.trim() : ref);
+    }
+
+    /**
+     * {@code <resultMap type="X">} → <b>别名展开后</b>的类型名 + 属性值元素；无 {@code type} / 空值 → null。
+     *
+     * <p>别名展开是缺口补齐 ③：{@code string} → {@code java.lang.String}、{@code User} → 项目
+     * {@code <typeAlias>} 的 FQN；不是别名时按原值（交给 {@link MybatisXmlTargets#resolveClass} 的四条路线）。</p>
+     */
+    @Nullable
+    private java.util.AbstractMap.SimpleEntry<String, com.intellij.psi.xml.XmlAttributeValue> resultMapTypeNameOf(
+            @NotNull XmlTag resultMapTag) {
+        com.intellij.psi.xml.XmlAttribute typeAttr = resultMapTag.getAttribute("type");
+        if (typeAttr == null) return null;
+        String rawType = typeAttr.getValue();
+        if (rawType == null || rawType.trim().isEmpty()) return null;
+        com.intellij.psi.xml.XmlAttributeValue valueElement = typeAttr.getValueElement();
+        if (valueElement == null) return null;
+        String typeName = MybatisTypeAliasResolver.expand(resultMapTag.getProject(), rawType.trim());
+        return new java.util.AbstractMap.SimpleEntry<>(typeName != null ? typeName : rawType.trim(), valueElement);
+    }
+
+    /**
+     * {@code <resultMap type="X">} 的 {@code type} 属性值 → {@link PsiClass}：先做 <b>type alias 展开</b>
+     * （{@link MybatisTypeAliasResolver}，内建表 → 项目 mybatis-config {@code <typeAlias>}；未命中按原值走），
+     * 再交给 {@link MybatisXmlTargets#resolveClass}；无/空/解析不到 → null。
+     */
+    @Nullable
+    private PsiClass resultMapTypeClassOf(@NotNull XmlTag resultMapTag) {
+        try {
+            java.util.AbstractMap.SimpleEntry<String, com.intellij.psi.xml.XmlAttributeValue> hit =
+                    resultMapTypeNameOf(resultMapTag);
+            if (hit == null) return null;
+            return MybatisXmlTargets.resolveClass(resultMapTag.getProject(), hit.getValue(), hit.getKey());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**

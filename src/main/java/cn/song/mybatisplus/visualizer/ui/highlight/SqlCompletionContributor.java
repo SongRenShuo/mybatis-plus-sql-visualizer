@@ -64,8 +64,13 @@ public class SqlCompletionContributor extends CompletionContributor {
      *
      * 解决原生 SQL PSI 文件 commitDocument 重建后 PSI userData 丢失的问题：
      * 预览编辑器创建时存入，补全时按 Document 查找。
+     *
+     * T-PerfSweep35 券05d：必须 {@code synchronizedMap} 包装——{@link #registerContext} 在 EDT（预览面板
+     * 创建 / 刷新）写入，{@code addCompletions} 在补全线程读取；裸 {@code WeakHashMap} 跨线程读写可致
+     * 内部表损坏（扩容成环）或上下文丢失。不得换 {@code ConcurrentHashMap}（不支持弱键，换了是真泄漏）。
      */
-    private static final WeakHashMap<Document, SqlCompletionContext> documentContexts = new WeakHashMap<>();
+    private static final java.util.Map<Document, SqlCompletionContext> documentContexts =
+            java.util.Collections.synchronizedMap(new WeakHashMap<>());
 
     // ==================================================================
     // T-SyncK2JMaster179 生产补漏：master SqlCompletionContributor.kt companion 的列名别名纯函数。

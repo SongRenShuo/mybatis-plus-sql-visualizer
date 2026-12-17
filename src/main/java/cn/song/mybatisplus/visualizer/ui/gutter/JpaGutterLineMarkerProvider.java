@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.converter.jpa.QueryByExampleConverter;
 import cn.song.mybatisplus.visualizer.converter.jpa.SpecificationQueryConverter;
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.JpqlQueryLocator;
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator;
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
@@ -129,6 +130,26 @@ public class JpaGutterLineMarkerProvider implements LineMarkerProvider {
                     () -> MpSqlVisualizerBundle.message("gutter.jpa.accessible.name")
             );
         }
+
+        // T-MSW：Map 参数后缀查询调用锚点（`userRepository.findAllByParams(params)` /
+        // `deleteByParams(map)` / `updateByParams(map)` 等）。门控分两层，顺序即成本顺序：
+        //  ① 名字级互斥（isMapParamsAnchorName，纯 O(1) 集合判定，零 resolve）；
+        //  ② MapParamsQueryLocator.isAnchor——实参能否静态解析出 Map 且后缀合法（门控自带方法名
+        //     前门，非 Map 参数在 ①/② 任一层即被拒，普通 CRUD/派生调用零额外开销）。
+        // ⚠ 依赖 laneB（psi）车道同批落地的 MapParamsQueryLocator.java——psiB 波1 已含。
+        if (call != null && call.getMethodExpression().getReferenceNameElement() == element
+                && isMapParamsAnchorName(call.getMethodExpression().getReferenceName())
+                && MapParamsQueryLocator.INSTANCE.isAnchor(call)) {
+            return new LineMarkerInfo<PsiElement>(
+                    element,
+                    element.getTextRange(),
+                    JPA_SQL_PREVIEW_ICON,
+                    elt -> MpSqlVisualizerBundle.message("gutter.jpa.tooltip"),
+                    JpaGutterNavigationHandler.INSTANCE,
+                    GutterIconRenderer.Alignment.CENTER,
+                    () -> MpSqlVisualizerBundle.message("gutter.jpa.accessible.name")
+            );
+        }
         return null;
     }
 
@@ -143,6 +164,28 @@ public class JpaGutterLineMarkerProvider implements LineMarkerProvider {
         if (JpaCrudOperationConverter.crudAnchorMethodNames.contains(name)) return false;
         return SpecificationQueryConverter.EXECUTOR_METHODS.contains(name)
                 || QueryByExampleConverter.EXAMPLE_METHODS.contains(name);
+    }
+
+    /**
+     * T-MSW：Map 参数锚点的<b>名字级互斥</b>判定（零 resolve，纯 O(1) 集合判定）。
+     *
+     * <p>与两个既有家族严格让位，保证同一调用行只有一个图标：</p>
+     * <ul>
+     *  <li>executor/QBE 分支（{@code findOne/…} 等）已承载的名字 → 让位；</li>
+     *  <li>{@link JpaCrudOperationConverter#crudAnchorMethodNames} 由 {@code SqlGutterLineMarkerProvider} 场景 E 承载
+     *      → 让位。<b>{@code findAll(map)} 正落在这里</b>：图标由场景 E 提供，点击经
+     *      {@code SqlPreviewService.preview()} 的 Map 参数前置分支得到后缀 SQL（不是全表 SELECT）；
+     *      而 {@code findAll(spec)} 的实参不是 Map（isAnchor 为 false），两条形态各自只有一个图标、互不串味。</li>
+     * </ul>
+     *
+     * <p>名字放行后仍要过 {@link MapParamsQueryLocator#isAnchor}（实参 Map 解析 + 后缀合法性）才算锚点。</p>
+     */
+    private static boolean isMapParamsAnchorName(@Nullable String name) {
+        // T-MSW：名字必须在 Map 参数封装的锚点名单内（与 locator 同源），
+        // 不能只做「不在 executor/crud 名单」的反向放行——否则任意方法名都会进入下一层 resolve。
+        if (!MapParamsQueryLocator.isMapParamsMethodName(name)) return false;
+        if (isExecutorAnchorMethodName(name)) return false;
+        return !JpaCrudOperationConverter.crudAnchorMethodNames.contains(name);
     }
 
     /**
@@ -181,6 +224,10 @@ public class JpaGutterLineMarkerProvider implements LineMarkerProvider {
             if (call != null && call.getMethodExpression().getReferenceNameElement() == elt) {
                 SqlPreviewService.previewAsync(project,
                         () -> {
+                            // T-MSW：Map 参数后缀查询优先（非 Map 锚点返回 null，逐级回落既有 spec/QBE 链——
+                            // 三者锚点同族、判据互斥，不新增分发分支也不改动既有优先级语义）
+                            cn.song.mybatisplus.visualizer.model.PreviewResult mapParams = service.previewMapParams(elt);
+                            if (mapParams != null) return mapParams;
                             cn.song.mybatisplus.visualizer.model.PreviewResult spec = service.previewSpecification(elt);
                             return spec != null ? spec : service.previewQueryByExample(elt);
                         },

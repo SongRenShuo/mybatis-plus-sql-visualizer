@@ -1,0 +1,97 @@
+# T-SyncK2JMaster182 车道 C（ui/gutter 域）——gap2 终清（2026-12-15 接力代理·最后一棒核验重写）
+
+# 生产缺口（生产段由 laneC 生产 29 件 + gap2 尾件批落地，全部勾销）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationSqlPreviewService.kt  → AnnotationSqlPreviewService.java（含 D328 消费段 resolveEwBindings，ab867ade3）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationTemplateRenderer.kt  → AnnotationTemplateRenderer.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchor.kt  → FrameJumpAnchor.java（dca481314）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/IbatisXmlPreviewService.kt  → IbatisXmlPreviewService.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/MultiValuePasteDialog.kt  → MultiValuePasteDialog.java（依赖 laneE MultiValueInput.java 跨车道）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/MybatisTypeAliasResolver.kt  → MybatisTypeAliasResolver.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/PagesXmlPreviewService.kt  → PagesXmlPreviewService.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/PreviewUiState.kt  → PreviewUiState.java（D322 bulkIncludesFixedConditions 会话级态在位）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanel.kt  → SqlPreviewPanel.java 六宿主分摊（D322/D337 测试缝与字段批：fixedScopeCheckBox/multiValueSources 消费端在 laneE 合并批收口，见遗留②）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelEditorLifecycle.kt  → SqlPreviewPanelEditorLifecycleKt.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelExecution.kt  → SqlPreviewPanelExecutionKt.java（本批补 D273/D310 explainSql(forceStructured) + submitExplainOrStructured 四参链）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelParamPanel.kt  → SqlPreviewPanelParamPanelKt.java（本批补 showEmptyClipboardHint 走 applyCopyButtonState）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultView.kt  → SqlPreviewPanelResultViewKt.java（本批补 D309/D320/D321 CopyMessageKind 分档链 + D310 moreActions planTree 末位 + 工具栏注释沿革）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelSqlView.kt  → SqlPreviewPanelSqlViewKt.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelText.kt  → SqlPreviewPanelTextKt.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewService.kt  → SqlPreviewService.java（k2j 独有 +2859 全保；本批补 asCountStatement D289 + previewWithoutAnnotationTemplate D328 R2，08854853e）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/SqlReadability.kt  → SqlReadability.java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlEwResolver.kt  → XmlEwResolver.java（D328 双入口 043d6facd 已落，遗留①销账）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlPreviewService.kt  → XmlPreviewService.java（A5 任务B 六参 statementAnchor 重载，03f2a457f）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/XmlSqlCompletionContextResolver.kt  → XmlSqlCompletionContextResolver.java（本批补 T-ResultMapEntityResolve findResultMapTag 链 + 两枚测试缝，791aea592；遗留①销账）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlKotlinGutterLineMarkerProvider.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlDefinitionSiteGutterLineMarkerProvider.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteGutterLineMarkerProvider.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedParamIndex.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProvider.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSiteTargets.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionResultSets.kt  → 同名 .java
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/MissingFragmentDialog.kt  → 同名 .java（HEAD 已在，与 master -U0 抽查对齐）
+[x] src/main/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/StandaloneSqlSourceResolver.kt  → 同名 .java（HEAD 已在，对齐）
+
+# 测试缺口（53 件全落实：前轮测试批1~13 + 终清批1~12；本表按终态重写，每件登记承载与提交）
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/AnnotationEwTemplatePreviewTest.kt  → 终清批2 master 直取（基点版无独有断言）——1ed15180d
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/ConsumerMethodsCoverageTest.kt  → 终清批2 master 直取——1ed15180d
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/CountBranchFieldPassthroughTest.kt  → 缺口批次11 master 直取（asCountStatement 消费面由本批生产承载闭合）——880f710f9
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpAnchorTest.kt  → 缺口批次3 master 直取（判据表 13 例；FrameJumpTarget 9 参互操作适配）——ddb07f01a
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/FrameJumpNavigateGuardTest.kt  → 缺口批次4 master 直取（六规则守卫）——ae70ba3af
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/MultiValuePasteDialogTest.kt  → 缺口批次2 master 直取（D332/D333 全量）——92d2ee876
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/OtherOrmWarningPlumbingTest.kt  → 缺口批次11 master 直取——880f710f9
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/PreviewPerfAdviceWiringTest.kt  → 缺口批次12 master 直取——0631b3be8
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewDialogSizeGuardTest.kt  → 缺口批次5 master 直取（.java 构造器链适配）——4c17b4e1f
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelFixedScopeTest.kt  → 缺口批次12 master 直取（D322；缝按 C2/C1 落地面，见遗留②）——0631b3be8
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelMultiValueInputTest.kt  → 缺口批次11 master 直取（D332-D4 面板接线，见遗留②）——880f710f9
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelResultViewBannerSummaryTest.kt  → 缺口批次12 master 直取——0631b3be8
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceConfigTest.kt  → 终清批4 增量移植（join 别名 t1/t2 编号）——b231042ac
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceLogicDeleteAndChainTest.kt  → 前轮测试批（k2j 既有承载 + master 增量对齐）
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceOfficialApiTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServicePreviewTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewServiceUpdateTest.kt  → 缺口批次1 回补 testUpdateSetSqlConcatRuntimeValue——286044e9e
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/SqlPreviewTopRowLayoutTest.kt  → 终清批11 增量移植（D310/D309/D320/D321 十二用例 + 生产承载 CopyMessageKind 链/forceStructured planTree）——5a8f70d5b + d36b85c53
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlEwResolverTest.kt  → 终清批5 增量移植（D329 W1/W2 两档文案 + @Param 常量求值）——c0632de02
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlInlineSqlPreviewServiceTest.kt  → 终清批6b 增量移植（T-XmlEntityDecode 双用例）——a26c7d1b1
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/XmlSqlCompletionContextResolverTest.kt  → 终清批12 增量移植（T-ResultMapEntityResolve 十二用例 → Java 承载件 XmlSqlCompletionContextResolverTest.java 20 用例；生产承载 findResultMapTag 链同批）——791aea592
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CriteriaQueryGutterLineMarkerProviderTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlKotlinGutterLineMarkerProviderTest.kt  → 缺口批次9 master 直取——917c3eec3/820d60c53
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/CustomDaoHqlLocatePathCostTest.kt  → 缺口批次8 master 直取——97ce58579
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/DemoCodeNamingReproAnchorTest.kt  → 缺口批次8 master 直取——97ce58579
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/DemoMpChainAnchorCensusTest.kt  → 缺口批次8 master 直取——97ce58579
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/GutterProviderSingleLookupGuardTest.kt  → 终清批3 增量移植（16 号 provider 入库 + 表达式体提取器）——2547cba86
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlDefinitionSiteGutterLineMarkerProviderTest.kt  → 缺口批次7 master 直取——917c3eec3
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteCostTest.kt  → 缺口批次7 master 直取——917c3eec3
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/HqlForwardedCallSiteGutterLineMarkerProviderTest.kt  → 缺口批次7 master 直取——917c3eec3
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePerfProbeTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewGateTest.kt  → 缺口批次7 master 直取——917c3eec3
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProviderTest.kt  → 缺口批次9 master 直取——820d60c53
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSiteTargetsTest.kt  → 缺口批次6a master 直取——a5a98c366
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisGutterHotPathTest.kt  → 终清批6 增量移植（T-CallSitePreview T6 扩面）——e045cca2b
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisNavigationLineMarkerProvidersTest.kt  → 免移植：master 增量（f06828c2d..master 5 行 tearDown 复位）已由 k2j 0f50a55e1（sync179 CI 二轮修红）以等价形态吸收（同 try 块复位 + 同理据注释；setUp 双保险为 k2j 增强面）——本批 -U2 对照核验
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/JdbcTemplateNonSqlLiteralGateTest.kt  → 缺口批次6a master 直取——a5a98c366
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/L76PositiveCacheEvictionTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/LineMarkerProviderRegistrationTest.kt  → 缺口批次6a master 直取（25 行注册表）——614d751c7
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapParamsGutterTest.kt  → 缺口批次8 master 直取（T-MSW 契约；previewMapParams 消费面见遗留①）——97ce58579
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewDatabaseIdDispatchTest.kt  → 缺口批次8 master 直取——97ce58579
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavCoexistUastReproTest.kt  → 终清批9 增量移植（伪门禁修正 + 预览锚点过滤豁免）——5cb6926cc
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavigationGutterGateTest.kt  → 终清批7 增量移植（T-MapperMethodSqlPreview A3 让位两态）——78124f983
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperNavigationLineMarkerProvidersTest.kt  → 终清批8 增量移植（T-MapperPreviewOrder 对齐判据两用例）——ee8b32d11
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperPreviewDaemonOrderTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperPreviewProviderOrderGuardTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/AnnotationSqlCompletionContributorTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionContributorContainerSyncGuardTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/XmlSqlCompletionCaseInsensitiveTest.kt  → 前轮测试批
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/SqlStandalonePreviewPanelDialogTest.kt  → 缺口批次10 master 增量移植（activePreviewDialogForTest）——1267d6be8
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/ui/standalone/StandaloneSqlSourceResolverTest.kt  → 终清批10 增量移植（T-XmlEntityDecode 双用例）——b768df8b1
+
+# 终清批查漏账（本批 08854853e / d36b85c53 / 5a8f70d5b / 791aea592）
+# - SqlPreviewService：+asCountStatement（D289 copy 式，count 消费分支改走它——groupBy/having/orderBy/
+#   limit/raw 段/from 子查询在 COUNT 产物不再静默丢失）+previewWithoutAnnotationTemplate（D328 R2
+#   语义入口，k2j wrapper 链未接模版装配，当前委托 preview(2参) 逐字节等价）
+# - ResultViewKt/ExecutionKt/ParamPanelKt/ExplainPanelChannel：D309/D320/D321 CopyMessageKind 分档链
+#   + D273/D310 forceStructured 一次性结构化入口（不写设置项）+ D310 planTree 入「更多」末位
+#   + bundle 两册 panel.copyDiagnostics/panel.explain.planTree
+# - 同批核验不落（跨车道/无消费面）：previewMapParams+mapParamsRefusal（MapParamsQueryLocator/
+#   Converter/Kind 全在 laneB 分支，本树 0 文件）；computeRepositoryDeclaration/recordPreviewHistory/
+#   RepositoryDeclarationProbe（本树 ConvertToSqlAction 走旧单入口，无消费面）；previewCustomDaoHqlInfo
+#   （laneD 084716345 已落 updD 分支，勿重复）

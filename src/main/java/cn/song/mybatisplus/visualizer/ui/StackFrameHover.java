@@ -5,16 +5,11 @@ import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
-import com.intellij.openapi.util.Computable;
-import com.intellij.psi.JavaPsiFacade;
-import com.intellij.psi.PsiClass;
-import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.ui.ColoredTreeCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.awt.RelativePoint;
@@ -68,6 +63,12 @@ import java.awt.event.MouseEvent;
 public final class StackFrameHover implements Disposable {
 
     private final Project project;
+    /** 执行缝：非 null 时 {@link FrameJumpAnchor#openFrameJump} 走它（单测捕获落点）。 */
+    @Nullable
+    private final java.util.function.Consumer<FrameJumpAnchor.FrameJumpPlan> navigateOpener;
+    /** 测试缝：帧 → 解析产物的替身（headless 无工程/索引时替掉 PSI 解析，决策链保持生产实现）。 */
+    @Nullable
+    java.util.function.Function<StackFrameEntry, FrameJumpAnchor.FrameJumpTarget> frameTargetResolver = null;
     private final Runnable popupOpener;
     private JComponent target = null;
     private String digest = null;
@@ -100,8 +101,20 @@ public final class StackFrameHover implements Disposable {
     }
 
     public StackFrameHover(@Nullable Project project, @Nullable Runnable popupOpener) {
+        this(project, popupOpener, null);
+    }
+
+    /**
+     * 全参形态（master 默认参展开）。
+     *
+     * @param navigateOpener 执行缝（单测捕获 {@link FrameJumpAnchor.FrameJumpPlan}）——测试据此断言
+     *                       「无行号帧与库类帧都不得产出带行号的跳转」。
+     */
+    public StackFrameHover(@Nullable Project project, @Nullable Runnable popupOpener,
+                           @Nullable java.util.function.Consumer<FrameJumpAnchor.FrameJumpPlan> navigateOpener) {
         this.project = project;
         this.popupOpener = popupOpener;
+        this.navigateOpener = navigateOpener;
         hoverTimer.setRepeats(false);
         hideTimer.setRepeats(false);
     }
@@ -359,27 +372,20 @@ public final class StackFrameHover implements Disposable {
     }
 
     /**
-     * 点击帧跳源码：全项目域解析类名（库类落反编译视图，与调试器行为一致）；未命中静默返回
-     * （弹层不关——不制造已跳转假象）。行号换算 `line - 1`（{@link OpenFileDescriptor} 0 基），与
-     * 日志面板跳转链一致；无行号帧落类声明处。
+     * 点击帧跳源码（T-StackFrameJumpAnchor S2 / T-FrameJumpReadAction S1 第一段）：<b>点击即关弹层</b>，
+     * 解析 → 决策 → 读数 → 执行全在 {@link FrameJumpAnchor#planFrameJump} / {@link FrameJumpAnchor#openFrameJump}，
+     * <b>方法优先于行号</b>。
+     *
+     * <p>为什么「点击即关」：解析已挪到后台读动作（EDT 上 {@code findClass} 碰索引会触发
+     * {@code Slow operations are prohibited on EDT}），异步回来时弹层不该还挂在屏幕上——旧实现是
+     * 「导航前才关」，那条时序只适用于同步解析。解析不到时由 {@code planFrameJump} 在回 EDT 后发轻通知，
+     * 反馈走通知而不是「弹层不关」这个隐含信号。</p>
+     *
+     * <p>{@code owner = this}：弹层/面板已 dispose 时丢弃本次跳转（异步回来可能落在死对象上）。</p>
      */
-    private void navigateTo(StackFrameEntry frame) {
-        Project proj = project;
-        if (proj == null) return;
-        PsiClass psiClass = ApplicationManager.getApplication().runReadAction(
-                (Computable<PsiClass>) () -> JavaPsiFacade.getInstance(proj).findClass(frame.fqcn(), GlobalSearchScope.allScope(proj)));
-        if (psiClass == null) return;
-        com.intellij.openapi.vfs.VirtualFile vf = ApplicationManager.getApplication().runReadAction(
-                (Computable<com.intellij.openapi.vfs.VirtualFile>) () ->
-                        psiClass.getContainingFile() != null ? psiClass.getContainingFile().getVirtualFile() : null);
+    void navigateTo(StackFrameEntry frame) {
         cancelPopup();
-        if (vf != null && frame.line() > 0) {
-            new OpenFileDescriptor(proj, vf, frame.line() - 1, 0).navigate(true);
-        } else if (vf != null) {
-            new OpenFileDescriptor(proj, vf).navigate(true);
-        } else {
-            psiClass.navigate(true);
-        }
+        FrameJumpAnchor.planFrameJump(project, frame, frameTargetResolver, navigateOpener, this);
     }
 
     // ------------------------------------------------------------------

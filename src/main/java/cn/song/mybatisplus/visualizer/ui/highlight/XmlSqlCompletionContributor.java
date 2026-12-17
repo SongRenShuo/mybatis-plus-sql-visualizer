@@ -60,8 +60,9 @@ import java.util.regex.Pattern;
  * </ol>
  *
  * <p><b>守卫（性能红线，O(1) 语法判定，零 resolve）</b>：position 祖先链上的<b>最近语句标签或 {@code <sql>} 片段</b>
- * 且根标签名 == "mapper"，否则直接 return。所有补全项 addElement 前经
- * {@code result.prefixMatcher.prefixMatches(...)} 过滤。</p>
+ * 且根标签名 == "mapper"，否则直接 return。除 SQL 文本分支（f.）外，所有补全项 addElement 前经
+ * {@code result.prefixMatcher.prefixMatches(...)} 过滤；SQL 文本分支不预过滤，改由<b>不区分大小写的结果集</b>
+ * 统一过滤（见 {@link SqlCompletionResultSets}）。</p>
  *
  * <p>设计决策（保留）：双语言注册 + 注入片段 caret 宿主还原（T-PerfSweep16/T-XmlCmplDispatch）。</p>
  *
@@ -226,11 +227,17 @@ public class XmlSqlCompletionContributor extends CompletionContributor implement
     }
 
     /**
-     * SQL 补全：语句文本等长剥离标签 → 纯文本分析 → prefixMatches 过滤。
+     * 语句文本的 SQL 补全（原「f. SQL 补全」分支，T-Ibatis2Support 券 D 原样抽出供 iBatis 复用）。
      *
-     * <p>MyBatis 路径与 iBatis 语句文本路径（券 D）共用此收集口径；大小写不敏感匹配与
-     * 原实现逐字等价——SQL 关键字/函数与未引号标识符大小写不敏感，故在平台匹配之外再补一次
-     * 忽略大小写匹配（其余分支即参数名/实体字段等 Java 侧标识符保持平台原语义）。</p>
+     * <p>大小写口径（T-SqlCompletionCaseInsensitive，2026-12-01 真机实证）：候选词表多为<b>大写</b>
+     * 关键字/函数而平台前缀匹配器<b>区分大小写</b> ⇒ 小写键入无候选（用户观感「补全不灵」）。
+     * SQL 关键字/函数与未加引号的标识符语义上都大小写不敏感，故本分支把<b>结果集本身</b>切到不区分
+     * 大小写的匹配器（{@link SqlCompletionResultSets#caseInsensitiveForSqlText}），由平台那一道筛统一放行。</p>
+     *
+     * <p>历史修法（已撤销）：曾在此处加 {@code candidate.startsWith(typedPrefix, ignoreCase)} 旁路——
+     * 那只影响「能不能 add 进去」，平台 {@code CompletionResultSet.addElement} 内部仍会用自带匹配器再筛一遍，
+     * 小写前缀依旧全被丢掉。现在候选<b>不再预过滤</b>，过滤权唯一收归结果集匹配器（见该助手 KDoc 的
+     * 平台源码出处）。其余分支（参数名/实体字段等 Java 侧标识符）保持平台原语义。</p>
      */
     private void addSqlCompletions(XmlTag enclosingTag, String statementText, int caretInStatement,
                                    PrefixMatcher prefix, CompletionResultSet result) {
@@ -238,16 +245,11 @@ public class XmlSqlCompletionContributor extends CompletionContributor implement
         SourceSqlContext sqlContext = resolveContext(enclosingTag);
         List<String> projectionProperties = projectionProperties(enclosingTag, sqlContext);
         List<String> quotedCandidates = quotedIdentifierCandidates(enclosingTag);
-        String typedPrefix = prefix.getPrefix();
+        // 大小写口径：候选词表全大写 + 平台匹配器区分大小写 → 整条 SQL 文本分支切不区分大小写结果集
+        CompletionResultSet sqlResult = SqlCompletionResultSets.caseInsensitiveForSqlText(result);
         for (LookupElementBuilder item : SourceSqlCompleter.sqlCompletions(
                 stripped, caretInStatement, sqlContext, projectionProperties, quotedCandidates)) {
-            boolean anyMatch = item.getAllLookupStrings().stream().anyMatch(candidate ->
-                    prefix.prefixMatches(candidate)
-                            || (!typedPrefix.isEmpty()
-                            && candidate.regionMatches(true, 0, typedPrefix, 0, typedPrefix.length())));
-            if (anyMatch) {
-                result.addElement(item);
-            }
+            sqlResult.addElement(item);
         }
     }
 

@@ -100,6 +100,9 @@ class GutterProviderSingleLookupGuardTest {
      */
     @Test
     fun `F51_xmlInline快路径_单次取state并闸守卫`() {
+        // k2j 适配：生产树为 src/main/java 下的 .java 文件（master 侧为 .kt）；
+        // getLineMarkerInfo 签名形态为 `public ... getLineMarkerInfo(`，gutterEnabled 助手
+        // 已不存在（F36 收敛时内联进方法体）。
         val file = File(File(repoRoot(), gutterDir), "XmlInlineSqlGutterLineMarkerProvider.java")
         assertTrue("守卫扫描面失效：XmlInlineSqlGutterLineMarkerProvider.java 缺失", file.isFile)
         val body = extractBracedBody(stripComments(file.readText()), "getLineMarkerInfo(")
@@ -154,9 +157,10 @@ class GutterProviderSingleLookupGuardTest {
     // 扫描面与提取器
     // ------------------------------------------------------------------
 
-    /** 被守卫的 15 个 provider（F51 起 XmlInlineSqlGutterLineMarkerProvider 收编，豁免撤销；
-     *  T-Ibatis2Support 券 A 新增 IbatisXmlGutterLineMarkerProvider，同口径入库）。
-     * k2j 适配：生产树为 src/main/java 下的 .java 文件（master 侧为 .kt）。 */
+    /** 被守卫的 16 个 provider（F51 起 XmlInlineSqlGutterLineMarkerProvider 收编，豁免撤销；
+     *  T-Ibatis2Support 券 A 新增 IbatisXmlGutterLineMarkerProvider，同口径入库；
+     *  T-CallSitePreview 新增 IbatisCallSitePreviewLineMarkerProvider，同口径入库）。
+     *  k2j 适配：生产树为 src/main/java 下的 .java 文件（master 侧为 .kt）。 */
     private val providerFileNames = listOf(
         "SqlGutterLineMarkerProvider.java",
         "AnnotationSqlGutterLineMarkerProvider.java",
@@ -173,6 +177,7 @@ class GutterProviderSingleLookupGuardTest {
         "StringSqlMethodGutterLineMarkerProvider.java",
         "XmlInlineSqlGutterLineMarkerProvider.java",
         "IbatisXmlGutterLineMarkerProvider.java",
+        "IbatisCallSitePreviewLineMarkerProvider.java",
     )
 
     private val gutterDir =
@@ -193,11 +198,6 @@ class GutterProviderSingleLookupGuardTest {
     /**
      * 快速路径 `PluginSettings.getInstance(` 计数：`getLineMarkerInfo` 体 + `gutterEnabled()`
      * 助手体（修复后助手删除 → 仅方法体计入）。方法体提取失败返回 null（调用方按红处理）。
-     *
-     * k2j 适配：生产侧为 .java——`getLineMarkerInfo` 签名形态为
-     * `public ... LineMarkerInfo<?> getLineMarkerInfo(`，`gutterEnabled` 助手已不存在
-     * （F36 收敛时内联进方法体），故助手提取恒 null 计 0；合成自证样本仍按 master Kotlin
-     * 形态喂入（提取器按 marker 后首个 `{` 配平花括号，语言无关）。
      */
     private fun fastPathLookupCount(source: String): Int? {
         val stripped = stripComments(source)
@@ -209,11 +209,35 @@ class GutterProviderSingleLookupGuardTest {
     private fun countToken(code: String): Int =
         Regex("PluginSettings\\.getInstance\\(").findAll(code).count()
 
-    /** 取 [marker] 之后第一个配平花括号块（跑在剥注释后的文本上，注释里的花括号不干扰配平）；marker 不存在返回 null。 */
+    /**
+     * 取 [marker] 之后的方法体（跑在剥注释后的文本上，注释里的花括号不干扰配平）；marker 不存在返回 null。
+     *
+     * T-CallSitePreview：新增 `IbatisCallSitePreviewLineMarkerProvider` 的 `getLineMarkerInfo` 是
+     * **表达式体** `= null`，其后紧邻的 `collectSlowLineMarkers` 带花括号块。若只认配平花括号，会把
+     * 慢趟方法体（那里 `PluginSettings.getInstance()` 恰 1 次）误当成快速路径本体——读数失真。
+     * 故先判表达式体：`marker` 之后、第一个 `{` 之前出现 `=` ⇒ 取 `=` 到行尾（本形态为单行）。
+     */
     private fun extractBracedBody(code: String, marker: String): String? {
         val start = code.indexOf(marker)
         if (start < 0) return null
-        val open = code.indexOf('{', start + marker.length)
+        val afterMarker = start + marker.length
+        val open = code.indexOf('{', afterMarker)
+        val eq = code.indexOf('=', afterMarker)
+        if (eq >= 0 && (open < 0 || eq < open)) {
+            // 表达式体可能带花括号 lambda（`= runCatching { … }.getOrDefault(true)`），
+            // 按括号配平取到行尾，不能见 `=` 就截断。
+            var depth = 0
+            var i = eq
+            while (i < code.length) {
+                when (code[i]) {
+                    '(', '{', '[' -> depth++
+                    ')', '}', ']' -> depth--
+                    '\n' -> if (depth == 0) return code.substring(eq, i)
+                }
+                i++
+            }
+            return code.substring(eq)
+        }
         if (open < 0) return null
         var depth = 0
         for (i in open until code.length) {

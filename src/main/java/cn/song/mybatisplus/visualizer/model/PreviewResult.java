@@ -277,6 +277,25 @@ public final class PreviewResult {
      * 空表 = 无缺失（真实文件来源通常由跨命名空间解析补齐，默认空表 ⇒ 既有链路零感知）。</p>
      */
     private final List<String> missingFragmentIds;
+    /**
+     * T-OracleLimitShape 第二步（D-5）：分页<b>模型</b>——面板重渲染时用它与当前方言重新渲染分页形态。
+     *
+     * <p>为什么不能只靠 {@code paginationLimitLine}：Oracle 5.x / 已知 ≤11g 的 ROWNUM 形态是
+     * <b>整条语句包装</b>（{@code SELECT * FROM ( … ) WHERE ROWNUM <= n}），没有「一行尾段」可以带回来。
+     * 故模型级重渲染后由面板用本字段 + 当前方言经 {@code Dialect.appendOrWrapLimit} 重新包装。</p>
+     *
+     * <p>尾段形态同样填本字段（面板优先用它，产物与 {@code paginationLimitLine} 逐字一致）；
+     * null = 未分页 / 已含手写 LIMIT / 开关关闭。</p>
+     */
+    private final LimitClause paginationLimitClause;
+    /**
+     * D328 D3：注解链的 MP 占位<b>片段来源</b>摘要（{@code MP 片段: wrapper（已注入 N 段）} /
+     * {@code MP 片段: wrapper 未产生此片段}）。
+     *
+     * <p>失败原因不在这里——它们走 {@code warning} 横幅；本字段只回答「有没有注入」。
+     * null = 本链没有 MP 占位（XML/Wrapper/JPA 链一律 null，既有 meta 行逐字不变）。</p>
+     */
+    private final String ewFragmentSource;
 
     /**
      * T-OracleLimitShape 第二步（D-5）：分页<b>模型</b>——面板重渲染时用它与当前方言重新渲染分页形态。
@@ -576,6 +595,45 @@ public final class PreviewResult {
         this.entityOrigin = entityOrigin;
     }
 
+    /** 50 参全参形态（{@code dollarRawCount}/{@code missingFragmentIds} 显式传、clause/来源缺省 null）。 */
+    public PreviewResult(String sql, String compactSql, List<String> unresolvedParams, String paramTable,
+                         WrapperType wrapperType, String tableName, String warning, List<String> columns,
+                         Map<String, String> columnComments, String tableComment, SqlPreviewModel previewModel,
+                         List<ParamHint> paramHints, List<TableInfo> candidateTables, BatchModel batchModel,
+                         XmlPreviewModel xmlModel, Map<String, String> initialParamValues, List<PerfWarning> perfWarnings,
+                         List<FillClause> fillClauses, String previousSql, List<PagesColumn> pagesColumns,
+                         Map<String, ParamHint> namedParamHints, String stackDigest, String threadName,
+                         boolean hasDollarRawSegments,
+                         String countSql, String paginationLimitLine,
+                         List<String> placeholderParamNames, Set<String> duplicateParamNames,
+                         SelectStatement diagramStatement, String historyFingerprintSeed,
+                         List<String> paginationParamSources, Dialect renderedDialect,
+                         DialectDecisionEngine.Decision dialectDecision, String historyEntryId, String actualSql,
+                         SourceLanguage sourceLanguage, String originalSql,
+                         List<String> degradations, List<RuntimeSlot> runtimeSlots,
+                         Function0<PreviewResult> retryWhenIndexReady, String m2AwaitKey,
+                         boolean informationalWarning,
+                         IbatisParamModel ibatisParamModel,
+                         Function1<PreviewRerenderInput, PreviewResult> rerender,
+                         WrapperConsumption decidingConsumption,
+                         List<WrapperConsumption> otherConsumptions,
+                         List<ConsumptionKind> statementTypeOptions,
+                         Function1<ConsumptionKind, PreviewResult> statementTypeSwitch,
+                         int dollarRawCount, List<String> missingFragmentIds,
+                         LimitClause paginationLimitClause, String ewFragmentSource) {
+        this(sql, compactSql, unresolvedParams, paramTable, wrapperType, tableName, warning, columns,
+                columnComments, tableComment, previewModel, paramHints, candidateTables, batchModel,
+                xmlModel, initialParamValues, perfWarnings, fillClauses, previousSql, pagesColumns,
+                namedParamHints, stackDigest, threadName, hasDollarRawSegments, countSql, paginationLimitLine,
+                placeholderParamNames, duplicateParamNames, diagramStatement, historyFingerprintSeed,
+                paginationParamSources, renderedDialect, dialectDecision, historyEntryId, actualSql,
+                sourceLanguage, originalSql, degradations, runtimeSlots,
+                retryWhenIndexReady, m2AwaitKey, informationalWarning,
+                ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds,
+                paginationLimitClause, ewFragmentSource, null);
+    }
+
     /**
      * K2J 互操作：48 参历史形态——本轮两个尾参（{@code dollarRawCount}/{@code missingFragmentIds}）
      * 取 master 默认值（0 / 空表），既有调用点零改动。
@@ -799,6 +857,21 @@ public final class PreviewResult {
         return paginationLimitLine;
     }
 
+    /** T-OracleLimitShape D-5：分页模型（null = 未分页 / 已含手写 LIMIT / 开关关闭）。 */
+    public LimitClause getPaginationLimitClause() {
+        return paginationLimitClause;
+    }
+
+    /**
+     * T-OracleLimitShape 第二步：本次预览是否带<b>分页后处理</b>（尾段行或包装模型任一非空）。
+     *
+     * <p>面板两处判据（{@code isDialectNeutralCarrier} 的载体判定、目标方言重渲染闸门）用的是
+     * 「有没有分页后处理」这一事实，与形态无关——包装形态没有尾段行，收敛到本属性。</p>
+     */
+    public boolean isHasPaginationLimit() {
+        return paginationLimitLine != null || paginationLimitClause != null;
+    }
+
     /** F-1 修复：JOIN 图标签页的独立语句载体（null = 无 JOIN / 不画图）。 */
     public SelectStatement getDiagramStatement() {
         return diagramStatement;
@@ -875,12 +948,7 @@ public final class PreviewResult {
         return missingFragmentIds;
     }
 
-    /** T-OracleLimitShape 第二步（D-5）：分页模型（ROWNUM 包装形态无尾段行可带，面板重渲染专用）；见字段注。 */
-    public LimitClause getPaginationLimitClause() {
-        return paginationLimitClause;
-    }
-
-    /** D328 D3：注解链 MP 占位片段来源摘要；见字段注。 */
+    /** D328 D3：注解链 MP 占位片段来源摘要（null = 本链没有 MP 占位）。 */
     public String getEwFragmentSource() {
         return ewFragmentSource;
     }
@@ -901,6 +969,7 @@ public final class PreviewResult {
     public boolean hasPaginationLimit() {
         return paginationLimitLine != null || paginationLimitClause != null;
     }
+
 
     /**
      * Kotlin data class {@code copy(dollarRawCount = …)} 的全量保留等价——
@@ -1084,6 +1153,24 @@ public final class PreviewResult {
                 statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
+    /**
+     * 本轮两个新尾字段（{@code paginationLimitClause} / {@code ewFragmentSource}）的定向派生
+     * （Kotlin data class copy 具名实参等价），其余字段全量保留。
+     */
+    public PreviewResult withLimitClauseAndEwSource(LimitClause newLimitClause, String newEwFragmentSource) {
+        return new PreviewResult(sql, compactSql, unresolvedParams, paramTable, wrapperType, tableName, warning,
+                columns, columnComments, tableComment, previewModel, paramHints, candidateTables, batchModel,
+                xmlModel, initialParamValues, perfWarnings, fillClauses, previousSql, pagesColumns,
+                namedParamHints, stackDigest, threadName, hasDollarRawSegments, countSql, paginationLimitLine,
+                placeholderParamNames, duplicateParamNames, diagramStatement, historyFingerprintSeed,
+                paginationParamSources, renderedDialect, dialectDecision, historyEntryId, actualSql,
+                sourceLanguage, originalSql, degradations, runtimeSlots,
+                retryWhenIndexReady, m2AwaitKey, informationalWarning,
+                ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
+                statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds,
+                newLimitClause, newEwFragmentSource);
+    }
+
     /** T-PreviewOpenPerfM2 M9：索引未就绪时的重试闭包（null = 无需重试）。 */
     public Function0<PreviewResult> getRetryWhenIndexReady() {
         return retryWhenIndexReady;
@@ -1164,7 +1251,9 @@ public final class PreviewResult {
                 && hasDollarRawSegments == that.hasDollarRawSegments
                 && Objects.equals(countSql, that.countSql)
                 && Objects.equals(paginationLimitLine, that.paginationLimitLine)
+                && Objects.equals(paginationLimitClause, that.paginationLimitClause)
                 && Objects.equals(placeholderParamNames, that.placeholderParamNames)
+                && Objects.equals(ewFragmentSource, that.ewFragmentSource)
                 && Objects.equals(duplicateParamNames, that.duplicateParamNames)
                 && Objects.equals(diagramStatement, that.diagramStatement)
                 && Objects.equals(historyFingerprintSeed, that.historyFingerprintSeed)
@@ -1204,6 +1293,7 @@ public final class PreviewResult {
                 + ", hasDollarRawSegments=" + hasDollarRawSegments
                 + ", countSql=" + countSql
                 + ", paginationLimitLine=" + paginationLimitLine
+                + ", paginationLimitClause=" + paginationLimitClause
                 + ", placeholderParamNames=" + placeholderParamNames
                 + ", duplicateParamNames=" + duplicateParamNames
                 + ", diagramStatement=" + diagramStatement

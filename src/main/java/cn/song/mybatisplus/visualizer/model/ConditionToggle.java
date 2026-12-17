@@ -87,6 +87,7 @@ public final class ConditionToggle {
         return valueSources;
     }
 
+    /** D322 / FR-0049：固定条件标志（无判断条件 {@code flagSource == null} 即 true）。 */
     public boolean isFixed() {
         return fixed;
     }

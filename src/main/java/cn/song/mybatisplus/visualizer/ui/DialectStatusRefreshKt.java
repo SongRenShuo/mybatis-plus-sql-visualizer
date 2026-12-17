@@ -196,7 +196,7 @@ public final class DialectStatusRefreshKt {
         if (!DialectGateRenderDialect.isDialectNeutralCarrier(
                 result.getPreviewModel() != null,
                 result.getBatchModel() != null,
-                result.getPaginationLimitLine() != null)) {
+                result.isHasPaginationLimit())) {
             return false;
         }
         String text = SqlPreviewPanelExecutionKt.currentEditorSql(p);

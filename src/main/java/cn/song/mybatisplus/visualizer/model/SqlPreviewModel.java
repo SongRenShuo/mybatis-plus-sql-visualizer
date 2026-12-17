@@ -57,6 +57,7 @@ public final class SqlPreviewModel {
         return conditionViews;
     }
 
+    /** T-MapperAnnotationWrapperTemplate：命中 Mapper 注解模版时非 null（重渲染分支据此换骨架）。 */
     public MapperAnnotationTemplate getAnnotationTemplate() {
         return annotationTemplate;
     }
@@ -83,7 +84,8 @@ public final class SqlPreviewModel {
         return formatSql == that.formatSql
                 && Objects.equals(statement, that.statement)
                 && Objects.equals(dialect, that.dialect)
-                && Objects.equals(conditionViews, that.conditionViews);
+                && Objects.equals(conditionViews, that.conditionViews)
+                && Objects.equals(annotationTemplate, that.annotationTemplate);
     }
 
     @Override
@@ -94,6 +96,7 @@ public final class SqlPreviewModel {
     @Override
     public String toString() {
         return "SqlPreviewModel(statement=" + statement + ", dialect=" + dialect + ", formatSql=" + formatSql
-                + ", conditionViews=" + conditionViews + ")";
+                + ", conditionViews=" + conditionViews
+                + ", annotationTemplate=" + annotationTemplate + ")";
     }
 }

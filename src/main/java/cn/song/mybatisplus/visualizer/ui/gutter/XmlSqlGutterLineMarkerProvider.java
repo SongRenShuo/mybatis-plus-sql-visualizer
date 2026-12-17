@@ -108,6 +108,87 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
             com.intellij.openapi.diagnostic.Logger.getInstance(XmlSqlGutterLineMarkerProvider.class);
 
     /**
+     * A5 任务 B：mapper 语句 tag → 纯文本链的锚点（{@code id} + {@code databaseId}，空属性归一为 null）。
+     * 有 PSI 依赖，故不入 {@code xml} 纯文本包（XmlStatementAnchor 只存数据；laneB 已落）。
+     */
+    static cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor statementAnchorOf(@NotNull XmlTag tag) {
+        String id = tag.getAttributeValue("id");
+        String databaseId = tag.getAttributeValue("databaseId");
+        return new cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor(
+                id, databaseId != null && !databaseId.isBlank() ? databaseId : null);
+    }
+
+    /**
+     * A5 任务 C：候选分发（与 {@code ConvertToSqlAction.tryMapperXmlMethodFallback} 同款，两侧共用本函数）——
+     * 0 → false（调用方自决：「未找到」提示 or 继续回落）；1 → 直出预览 + true；
+     * 多 → 弹 {@link SqlSelectionDialog}（行文案见 {@link #xmlStatementSelectionRows}），选中后预览 + true。
+     *
+     * <p><b>必须在 EDT 调用</b>（弹窗）；候选解析由调用方在 ReadAction / 后台线程里完成
+     * （与 {@code ConvertToSqlAction.mapperXmlTagsFor} 同款，L110 红线：EDT 不查索引）。</p>
+     */
+    static boolean previewStatementTags(@NotNull Project project,
+                                        @NotNull List<XmlTag> tags,
+                                        @Nullable String sourceLocation) {
+        switch (candidateDispatch(tags)) {
+            case NONE -> {
+                return false;
+            }
+            case SINGLE -> previewStatementTag(project, sourceLocation,
+                    () -> tagAndFile(tags.get(0)));
+            case MULTIPLE -> {
+                List<SqlSelectionDialog.Row> rows = xmlStatementSelectionRows(tags);
+                new SqlSelectionDialog<>(project, tags, rows, (XmlTag selected) ->
+                        previewStatementTag(project, sourceLocation, () -> tagAndFile(selected))).show();
+            }
+        }
+        return true;
+    }
+
+    /** 候选数 → 分发档（拆成纯函数供单测断言「多 → 选择器 / 1 → 直出」；弹窗本身不便在测试里 show）。 */
+    @NotNull
+    static StatementCandidateDispatch candidateDispatch(@NotNull List<XmlTag> tags) {
+        if (tags.isEmpty()) return StatementCandidateDispatch.NONE;
+        if (tags.size() == 1) return StatementCandidateDispatch.SINGLE;
+        return StatementCandidateDispatch.MULTIPLE;
+    }
+
+    /**
+     * 候选行文案（A5 任务 C 抽公共：gutter 方法行与 {@code ConvertToSqlAction} 兜底<b>逐字一致</b>，
+     * 摘要形如 {@code select [mysql]（XML 第 12 行）}，详情为该语句正文）。
+     */
+    @NotNull
+    static List<SqlSelectionDialog.Row> xmlStatementSelectionRows(@NotNull List<XmlTag> tags) {
+        List<SqlSelectionDialog.Row> rows = new ArrayList<>(tags.size());
+        for (XmlTag tag : tags) {
+            String databaseId = tag.getAttributeValue("databaseId");
+            int line = 0;
+            try {
+                if (tag.getContainingFile() != null && tag.getContainingFile().getViewProvider() != null
+                        && tag.getContainingFile().getViewProvider().getDocument() != null) {
+                    line = tag.getContainingFile().getViewProvider().getDocument()
+                            .getLineNumber(tag.getTextRange().getStartOffset()) + 1;
+                }
+            } catch (Throwable ignored) {
+                // 行号取不到（PSI 失效）按 0 处理，与 ConvertToSqlAction 同口径
+            }
+            StringBuilder label = new StringBuilder();
+            label.append(tag.getName());
+            if (databaseId != null && !databaseId.isBlank()) {
+                label.append(" [").append(databaseId).append(']');
+            }
+            label.append("（XML 第 ").append(line).append(" 行）");
+            rows.add(SqlSelectionDialog.Row.of(label.toString(), tag.getText()));
+        }
+        return rows;
+    }
+
+    /** tag → (文件, tag)：解析闭包只认 mapper 文件里的 tag，其余形态按「未找到」处理。 */
+    private static kotlin.Pair<XmlFile, XmlTag> tagAndFile(@NotNull XmlTag tag) {
+        return tag.getContainingFile() instanceof XmlFile file
+                ? new kotlin.Pair<>(file, tag) : null;
+    }
+
+    /**
      * 语句标签的预览入口（T-MapperMethodSqlPreview）：XML 语句行与 Mapper 接口方法行共用，
      * 保证两处点击的装配与渲染逐字节一致（动态 SQL、参数表、<code>&lt;include&gt;</code>、
      * <code>${}</code> 注入都在同一条链上）。
@@ -155,7 +236,17 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
                 entity = new SqlCompletionContext(main.tableName, main.columns, main.tableAlias,
                         main.columnComments, main.tableComment, src.getCandidates());
             }
-            return XmlPreviewService.INSTANCE.preview(file.getText(), tag.getAttributeValue("id"), project, entity, context);
+            return XmlPreviewService.INSTANCE.preview(
+                    file.getText(),
+                    tag.getAttributeValue("id"),
+                    project,
+                    entity,
+                    context,
+                    // A5 任务 B：传**这个 tag 的锚点**（id + databaseId）——只传 id 时预览链会按 id 取
+                    // 文档序首条，同 id 的 `[mysql]` 变体永远渲染成默认版正文（真缺陷根因）。
+                    // ⚠ 六参重载（含 statementAnchor）由 ui 车道 XmlPreviewService 增量同步提供；
+                    //   本车道与其同仓不同文件，主控合并时两件同入即编译闭合。
+                    statementAnchorOf(tag));
         }, result -> {
             // master 默认参展开：sourceLocation + sourceContext（autoParseOnPaste=false）
             SqlPreviewService.showResult(project, result, sourceLocation, contextRef.get(), false);
@@ -226,6 +317,23 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
+     * T-PerfSweep34 券03（2026-11-26 第十一期性能调研 §4.3）：每项目的补全上下文预热额度。
+     *
+     * <p>背景：同一条 kickFileWarmers 信号踢出的另一条链（{@code PreviewAssemblyWarm.warmOnce}）有
+     * {@code WARM_FILES_PER_PROJECT = 2} 的每项目额度，而<b>更贵的</b>本链（历史实测冷态 13.3s，
+     * {@code pre-assembly:completion=13280ms}）只有「每文件一次」去重、<b>没有项目级预算</b>——用户
+     * 冷启动后连续打开 10 个 mapper 就会踢 10 次实体解析预热。此处补上与装配预热对齐的额度。</p>
+     *
+     * <p>键用 {@code project.locationHash}（与 PreviewAssemblyWarm.usedPerProject 同口径）：会话级、
+     * 项目关闭残留一条 map entry（量级可忽略，键含位置哈希无跨项目撞键面）。</p>
+     */
+    private static final java.util.Map<String, java.util.concurrent.atomic.AtomicInteger> CTX_WARM_BUDGET_PER_PROJECT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 每项目预热额度（与装配预热对齐；取值依据见计划 §券03 的 P-2，暖态实测后再调）。 */
+    static final int CTX_WARM_FILES_PER_PROJECT = 2;
+
+    /**
      * 后台预热补全上下文（实体解析 + 参数名）。**不解析联表候选**（那条另有预热链）。
      * 读动作走 nonBlocking + inSmartMode：等索引不持读锁，可取消。
      */
@@ -239,6 +347,16 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
         if (!WARMED_CONTEXT_FILES.add(fileUrl)) {
             return;
         }
+        // T-PerfSweep34 券03：加每项目额度（CTX_WARM_FILES_PER_PROJECT）——超限即退并回滚
+        // 去重标记，与 PreviewAssemblyWarm 的额度口径一致；失败/取消/索引期同样回滚额度，
+        // 保证「踢没成功不占额度」。
+        java.util.concurrent.atomic.AtomicInteger used = CTX_WARM_BUDGET_PER_PROJECT
+                .computeIfAbsent(project.getLocationHash(), k -> new java.util.concurrent.atomic.AtomicInteger());
+        if (used.incrementAndGet() > CTX_WARM_FILES_PER_PROJECT) {
+            used.decrementAndGet();
+            WARMED_CONTEXT_FILES.remove(fileUrl);
+            return;
+        }
         boolean dumb;
         try {
             dumb = com.intellij.openapi.project.DumbService.isDumb(project);
@@ -246,7 +364,9 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
             dumb = false;
         }
         if (dumb) {
-            WARMED_CONTEXT_FILES.remove(fileUrl); // 索引期不预热，等下一次渲染再试
+            // 索引期不预热，等下一次渲染再试——额度一并退回，不占预算。
+            used.decrementAndGet();
+            WARMED_CONTEXT_FILES.remove(fileUrl);
             return;
         }
         long started = System.currentTimeMillis();
@@ -261,6 +381,7 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
                         LOG.info("[open-perf] ctx warm done in " + (System.currentTimeMillis() - started)
                                 + "ms file=" + fileUrl))
                 .onError(t -> {
+                    used.decrementAndGet();
                     WARMED_CONTEXT_FILES.remove(fileUrl);
                     LOG.info("[open-perf] ctx warm fail " + t.getClass().getSimpleName() + ": " + t.getMessage());
                 });
@@ -289,4 +410,14 @@ public class XmlSqlGutterLineMarkerProvider implements LineMarkerProvider {
         result.sort(Comparator.comparingInt(t -> t.getTextRange().getStartOffset()));
         return result;
     }
+}
+
+/**
+ * A5 任务 C：同名语句候选的分发档（0 未找到 / 1 直出 / 多 弹选择器）。
+ *
+ * <p>从 {@link XmlSqlGutterLineMarkerProvider#previewStatementTags} 里拆出来只为可测：真实弹窗在单测里
+ * {@code show()} 会阻塞，行为面只能断言「多候选会走选择器分支」+ 行数/行文案，再配合源码守卫钉住分支。</p>
+ */
+enum StatementCandidateDispatch {
+    NONE, SINGLE, MULTIPLE
 }
