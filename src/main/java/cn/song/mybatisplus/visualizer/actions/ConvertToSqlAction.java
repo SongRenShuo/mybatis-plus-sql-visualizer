@@ -160,13 +160,15 @@ public final class ConvertToSqlAction extends AnAction {
                 }
                 List<PsiMethodCallExpression> chainHeads = payload.getFirst();
                 List<SqlSelectionDialog.Row> displayTexts = payload.getSecond();
+                // lambda 捕获须 effectively final（上方 try/catch 里已赋值完毕，此处定格）
+                final boolean kotlinWrapperUnavailableFinal = kotlinWrapperUnavailable;
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (project.isDisposed()) return;
                     if (chainHeads.isEmpty()) {
                         // T-M29.6：选择区内无 Wrapper 候选 → 回落选择区内 SQL 注解候选；
                         // 候选也为空时若识别到 Kotlin Wrapper 链 → 诚实降级说明
                         showAnnotationSelectionCandidates(project, file, editor, selStart, selEnd, sourceLocation,
-                                kotlinWrapperUnavailable ? () -> notifyKotlinWrapperUnavailable(project) : null);
+                                kotlinWrapperUnavailableFinal ? () -> notifyKotlinWrapperUnavailable(project) : null);
                     } else if (chainHeads.size() == 1) {
                         preview(service, chainHeads.get(0), project, sourceLocation);
                     } else {

@@ -99,7 +99,7 @@ public class JdbcTemplateSqlGutterLineMarkerProvider implements LineMarkerProvid
         // 现场：内部封装的命令派发 `execute("deleteTasks", payload)` / `execute("pushProcess", update)`
         // （`execute` ∈ JDBC 模板白名单、iBatis 让位门不覆盖它，修复前两行各出 1 枚图标）。
         // 非字面量实参（变量 / 拼接 / `toString()` / 方法返回值）不受影响，仍走原乐观路径。
-        if (CommandNameLiteralGate.INSTANCE.isCommandNameCall(grandParent)) return null;
+        if (CommandNameLiteralGate.isCommandNameCall(grandParent)) return null;
 
         // 开关关闭时不显示。F36（T-PerfSweep16）：单次取 state——本 provider 在总闸之外还受
         // jdbcSqlPreviewEnabled 约束（原 gutterEnabled 语义等价保留：失败回退按 true），总闸/组显隐/

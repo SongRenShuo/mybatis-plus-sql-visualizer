@@ -135,7 +135,7 @@ public class StringSqlMethodGutterLineMarkerProvider implements LineMarkerProvid
             // T-JdbcNonSqlLiteral（二轮）：裸命令名让位——方法体里只有 `execute("deleteTasks", payload)`
             // 这类命令派发时，方法定义行同样不得亮预览图标（用户 2026-12-08 验收现场：`handle` 方法名
             // 行一枚，调用行已零图标）。判据与调用行入口共用 CommandNameLiteralGate，纯语法 O(1)。
-            if (CommandNameLiteralGate.INSTANCE.isCommandNameCall(call)) {
+            if (CommandNameLiteralGate.isCommandNameCall(call)) {
                 continue;
             }
             if (JdbcTemplateMethodDetector.isStringSqlMethodCandidate(call.getMethodExpression().getReferenceName())

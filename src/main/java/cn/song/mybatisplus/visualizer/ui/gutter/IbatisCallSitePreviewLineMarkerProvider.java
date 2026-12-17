@@ -21,6 +21,7 @@ import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootModificationTracker;
+import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
@@ -35,6 +36,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -157,7 +159,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
         Project project = elements.isEmpty() ? null : elements.get(0).getProject();
         if (project == null) return;
         // G0 项目门：工程内没有 sqlMap 语句映射文件 ⇒ 整趟零产出（每工程一次缓存，P1 预算）
-        if (!projectHasIbatisProvider.apply(project)) return;
+        if (!projectHasIbatisProvider.test(project)) return;
         // G2 元素门**先整体过一遍**（零 resolve）：① 后面密度门要用候选数，② 命中率在真实文件里很低
         // （每行可能有好几个叶子元素，但只有调用名是候选），先筛一遍能省掉循环里的重复父链判定。
         List<PsiMethodCallExpression> candidates = new ArrayList<>();
@@ -218,7 +220,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
         Project project = call.getProject();
         // dumb 窗（计划 §七 N8）：不产出、不写缓存——此时 resolveMethod() 不可靠，乐观产出会指向错方法，
         // 且 L2 会把这份错结果固化成「确定没有」的负缓存（理由见类 KDoc「dumb 窗不产出」）
-        if (isDumbProvider.apply(project)) return null;
+        if (isDumbProvider.test(project)) return null;
         // G3 解析门：非空、有方法体（接口/抽象在此淘汰）、在本地文件系统（排除 jar/库方法）
         PsiMethod callee = resolveCalleeCached(call, resolveMemo);
         if (callee == null) return null;
@@ -329,7 +331,8 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
      * 任一段拿不到（无 qualifier、无类、无方法名）⇒ 返回 null，调用方退回完整解析（不去重）。</p>
      */
     private static @Nullable String signatureKeyOf(@NotNull PsiMethodCallExpression call) {
-        if (!(call.getMethodExpression() instanceof PsiReferenceExpression ref)) return null;
+        if (!(call.getMethodExpression() instanceof PsiReferenceExpression)
+                || !(call.getMethodExpression().getQualifierExpression() instanceof PsiReferenceExpression ref)) return null;
         String name = ref.getReferenceName();
         if (name == null) return null;
         com.intellij.psi.PsiExpression qualifier = ref.getQualifierExpression();
@@ -467,7 +470,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
                 preview(project, reached.get(0));
                 return;
             }
-            openSelection(project);
+            openSelection(project, reached);
         }
 
         /** 单条预览：只把字符串带进后台块（PSI 不跨线程读；解析链自己持读锁）。 */
@@ -486,8 +489,8 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
          * 多条：后台 ReadAction 里把每条语句解析成 {@code id} 属性值元素并预计算弹窗行（摘要＝语句 id，
          * 详情＝语句标签首行片段），EDT 只构造纯 UI（{@link SqlSelectionDialog} 构造不碰 PSI）。
          */
-        private static void openSelection(@NotNull Project project) {
-            List<ReachedStatement> snapshot = new ArrayList<>(reached);
+        private static void openSelection(@NotNull Project project, @NotNull List<ReachedStatement> reachedSource) {
+            List<ReachedStatement> snapshot = new ArrayList<>(reachedSource);
             ApplicationManager.getApplication().executeOnPooledThread(() -> {
                 // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
                 List<Pair<ReachedStatement, XmlAttributeValue>> resolved = guarded(() ->
@@ -518,7 +521,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (project.isDisposed()) return;
                     new SqlSelectionDialog<XmlAttributeValue>(project,
-                            finalResolved.stream().map(Pair::getSecond).toList(),
+                            finalResolved.stream().map(pair -> pair.getSecond()).collect(java.util.stream.Collectors.toList()),
                             rows,
                             anchor -> {
                                 // 选中项按**锚元素身份**回映射到原语句（不用 anchor 的 id 反推：`ns.id` 形态的

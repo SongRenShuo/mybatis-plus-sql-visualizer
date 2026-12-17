@@ -29,6 +29,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -172,7 +173,7 @@ public class HqlForwardedCallSiteGutterLineMarkerProvider implements LineMarkerP
         ForwardedHql forwarded = resolveForwardedHql(call, index);
         if (forwarded == null) return null;
         // 让位门：该调用本身已被 CustomDaoHql 通道认领（同一方法名 leaf 上会双图标）
-        if (CustomDaoHqlLocator.INSTANCE.locate(call) != null) return null;
+        if (CustomDaoHqlLocator.locate(call) != null) return null;
         // 锚点＝调用行的方法名 leaf（`oneOrThrow(` 里的 `oneOrThrow`）
         if (!(call.getMethodExpression().getReferenceNameElement() instanceof PsiIdentifier anchor)) return null;
         return new LineMarkerInfo<>(

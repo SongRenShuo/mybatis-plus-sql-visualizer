@@ -64,7 +64,7 @@ public final class UpdateSourceHosts {
     private static final Map<String, Boolean> cache = new ConcurrentHashMap<>();
 
     /** 测试缝：HEAD 探测实现（默认真发 HEAD；单测注入 fake 不触网）。 */
-    private static volatile ProbeHook probe = UpdateSourceHosts::headReachable;
+    private static volatile ProbeHook probe = UpdateSourceHosts::headReachableQuiet;
 
     /** 探测函数形态（Kotlin 函数类型 {@code (String, Long) -> Boolean} 的 Java 对应）。 */
     public interface ProbeHook {
@@ -78,7 +78,7 @@ public final class UpdateSourceHosts {
      * @param timeoutMs 连接与读取超时（默认 {@link #DEFAULT_TIMEOUT_MS}）
      * @return 2xx 视为可达；非 2xx、超时、异常、空白 host 一律 {@code false}；**不抛异常**
      */
-    static boolean reachable(@Nullable String host, long timeoutMs) {
+    public static boolean reachable(@Nullable String host, long timeoutMs) {
         String key = host == null ? null : host.trim();
         if (key == null || key.isEmpty()) return false;
         Boolean cached = cache.get(key);
@@ -97,7 +97,7 @@ public final class UpdateSourceHosts {
     }
 
     /** {@link #reachable(String, long)} 的默认超时重载（与 Kotlin 默认参数同形）。 */
-    static boolean reachable(@Nullable String host) {
+    public static boolean reachable(@Nullable String host) {
         return reachable(host, DEFAULT_TIMEOUT_MS);
     }
 
@@ -108,8 +108,17 @@ public final class UpdateSourceHosts {
 
     /** 测试缝：还原默认探测实现并清空缓存（跨用例隔离——缓存是进程级）。 */
     static void resetForTest() {
-        probe = UpdateSourceHosts::headReachable;
+        probe = UpdateSourceHosts::headReachableQuiet;
         cache.clear();
+    }
+
+    /** 方法引用适配：{@link #headReachable} 声明 throws Exception，ProbeHook 不抛——在此收口。 */
+    private static boolean headReachableQuiet(@NotNull String url, long timeoutMs) {
+        try {
+            return headReachable(url, timeoutMs);
+        } catch (Exception failure) {
+            return false;
+        }
     }
 
     /** 真实 HEAD 探测：只读状态码，立即断开连接（不读响应体，避免拖大流量）。 */

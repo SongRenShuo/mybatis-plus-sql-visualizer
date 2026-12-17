@@ -519,7 +519,7 @@ public final class AnnotationSqlPreviewService {
         if (resolution instanceof XmlEwResolver.EwResolution.Resolved r) {
             bindings = new java.util.LinkedHashMap<String, Object>();
             for (Map.Entry<String, Map<String, String>> e : r.fragments().entrySet()) {
-                bindings.put(e.getKey(), new cn.song.mybatisplus.visualizer.xml.MockObject(e.getValue()));
+                bindings.put(e.getKey(), new cn.song.mybatisplus.visualizer.xml.MockObject(new java.util.LinkedHashMap<>(e.getValue())));
             }
         } else if (resolution instanceof XmlEwResolver.EwResolution.FoundWithoutFragment f) {
             // wrapper 无条件 = MP `getCustomSqlSegment` 的空串语义（不补 WHERE）：注入空串让占位消失，

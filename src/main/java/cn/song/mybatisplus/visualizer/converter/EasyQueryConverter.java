@@ -393,7 +393,7 @@ public final class EasyQueryConverter {
                 // 都没认出来（`where(o -> 谓词变量)`），必须补一条段级留痕，否则零条件闸门看不到
                 // 「用户写了 WHERE」。已留痕时不重复记（逐条条件留痕比段名更精确）。
                 if (produced.isEmpty() && ctx.unknownMethodsSnapshot().size() == tracedBefore
-                        && ctx.isUnrecognizedWhereBody(segment)) {
+                        && isUnrecognizedWhereBody(ctx, segment)) {
                     ctx.recordUnknown(name);
                 }
                 ctx.addConditions(produced);
@@ -494,11 +494,11 @@ public final class EasyQueryConverter {
             statement = new SelectStatement(table,
                     List.of(new ColumnRef(null, "*", null, "COUNT")),
                     mainAlias, ctx.joins, ctx.distinct, conditions, List.of(), null, ctx.orderBy, ctx.limit,
-                    null, null, null, List.of(), null, null, List.of(), ctx.unknownMethodsSnapshot());
+                    null, null, null, List.of(), null, null, null, null, ctx.unknownMethodsSnapshot());
         } else {
             statement = new SelectStatement(table, List.of(), mainAlias, ctx.joins, ctx.distinct, conditions,
                     List.of(), null, ctx.orderBy, ctx.limit, null, null, null, List.of(), null, null,
-                    List.of(), ctx.unknownMethodsSnapshot());
+                    null, null, ctx.unknownMethodsSnapshot());
         }
         List<String> notes = new ArrayList<>();
         if ("toSQL".equals(terminal)) {
@@ -689,7 +689,7 @@ public final class EasyQueryConverter {
         }
         if (args.length >= 2) {
             Flag flag = ctx.flagOf(args[0]);
-            if (flag != null && !flag.enabled()) {
+            if (flag != null && !flag.enabled) {
                 return false;
             }
         }

@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.ui.gutter;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService;
+import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog;
 import cn.song.mybatisplus.visualizer.ui.XmlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.XmlSqlCompletionContextResolver;
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext;

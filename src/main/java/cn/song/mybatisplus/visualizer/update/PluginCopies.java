@@ -1,3 +1,7 @@
+// T-SyncK2JMaster182：本文件原承载三个顶层类型（PluginCopy / Copies / PluginCopies）。
+// Java 一文件一 public 类型约束下，前两个 record 拆为同包独立文件 PluginCopy.java / Copies.java
+// （master 的 PluginCopies.kt 三顶层类型对应 k2j 拆件口径），并订正回 public——
+// config.UpdateSection / update.DynamicInstallSupport 跨包消费，包私有编译必红。
 package cn.song.mybatisplus.visualizer.update;
 
 import com.intellij.openapi.application.PathManager;
@@ -21,44 +25,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-
-/**
- * 磁盘上的一份「本插件」副本（T-MultiCopy T1）。
- *
- * <p>判据只有一条：**描述符里的 {@code <id>} 逐字等于 {@link UpdateSource#PLUGIN_ID}**——不按目录名猜
- * （{@code .backup-mybatis-beta1-20261205} 这类点号目录的目录形态与正常安装逐字相同，平台照常把它当插件加载，
- * 见计划 §2.3/§十）。</p>
- *
- * @param dir     副本目录（{@code plugins/} 的**直接子目录**，可能是点号开头）。
- * @param jar     携带描述符的那个 jar（{@code lib/} 下的 {@code *.jar}）；描述符来自目录根 {@code META-INF/plugin.xml} 时为 null。
- * @param version 描述符里的 {@code <version>}；缺失时为空串（id 已逐字匹配，仍算本插件副本）。
- */
-record PluginCopy(@NotNull Path dir, @Nullable Path jar, @NotNull String version) {
-}
-
-/**
- * 一次副本体检的结果（T-MultiCopy T1）。
- *
- * <p>纯 Java 记录 + 派生只读属性（Kotlin data class 的 {@code get()} 计算属性在此展开为方法）。
- * master 侧为公开 data class（UpdateSection 跨包消费）——k2j 前轮误降包私有导致
- * {@code config.UpdateSection} 的跨包 import 编译必红（2026-12-15 接力代理 javac 实证），
- * 订正回 public。</p>
- *
- * @param formal 目录名恰为 {@link UpdateSource#INSTALL_DIR_NAME} 的那一份（平台惯例的正式安装目录）。
- * @param others 其余全部命中项——正是「同 id 多副本」的元凶集合。
- */
-record Copies(@Nullable PluginCopy formal, @NotNull List<PluginCopy> others) {
-
-    /** 多副本现场：{@code others} 非空即为「同 id 多副本」（正式目录在不在都算）。 */
-    boolean hasDuplicates() {
-        return !others.isEmpty();
-    }
-
-    /** 正式目录缺失但插件仍在跑（真机 13:04/13:16 那两次加载只能来自 {@code .backup-*}）。 */
-    boolean formalMissingButOthersPresent() {
-        return formal == null && !others.isEmpty();
-    }
-}
 
 /**
  * 同 id 插件副本体检与一键隔离（T-MultiCopy T1 + T3 隔离动作）。

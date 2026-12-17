@@ -39,6 +39,7 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import kotlin.Unit;
+import java.util.List;
 import java.util.function.Function;
 import kotlin.jvm.functions.Function0;
 import kotlin.jvm.functions.Function1;
@@ -259,7 +260,15 @@ public class UpdateSection extends JPanel {
      * 由 {@link #runQuarantineAndRetry} 转成状态行文案——**不吞异常**）；测试注入 fake 断言入参。
      */
     private java.util.function.BiFunction<List<PluginCopy>, java.nio.file.Path, java.nio.file.Path> copiesQuarantiner =
-        (others, pluginsDir) -> PluginCopies.quarantine(others, pluginsDir);
+        (others, pluginsDir) -> {
+            try {
+                return PluginCopies.quarantine(others, pluginsDir);
+            } catch (java.io.IOException e) {
+                // BiFunction 不允许 checked 异常；Kotlin 函数类型本就允许抛（master 同语义：不吞，
+                // 由 runQuarantineAndRetry 的 catch 兜住转状态行文案）。这里解包成 unchecked 上抛。
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
 
     /** 测试缝（包内）：注入隔离动作。 */
     void setCopiesQuarantiner(
@@ -1660,7 +1669,7 @@ public class UpdateSection extends JPanel {
     private static final Pattern BETA_VERSION = Pattern.compile("-beta[.\\-]?\\d+", Pattern.CASE_INSENSITIVE);
 
     /** 当前运行版本是否内测版（null/空白/非 {@code -beta.N} 形态 → false；纯函数，单测直接覆盖）。 */
-    static boolean isBetaChannelVersion(String version) {
+    public static boolean isBetaChannelVersion(String version) {
         if (version == null) return false;
         String trimmed = version.trim();
         if (trimmed.isEmpty()) return false;

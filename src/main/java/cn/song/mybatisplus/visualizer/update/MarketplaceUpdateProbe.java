@@ -187,7 +187,7 @@ public final class MarketplaceUpdateProbe {
             if (!isCompatibleWith(entry, baseline)) continue;
             // 版本比较一律委托 VersionComparator（= 平台 VersionComparatorUtil）：`-beta.N < 正式版`
             // 与数值段比较都按平台口径，自己写点分比较会重犯 T-VersionUtil 的倒挂缺陷
-            if (best == null || VersionComparator.compare(entry.version(), best.version()) > 0) {
+            if (best == null || VersionComparator.INSTANCE.compare(entry.version(), best.version()) > 0) {
                 best = entry;
             }
         }

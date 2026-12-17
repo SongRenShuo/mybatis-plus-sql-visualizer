@@ -150,10 +150,12 @@ public final class IbatisXmlPreviewService {
         // T-PreviewPerfAdviceWiring（UI-1202-01）：iBatis 链此前不填 perfWarnings，面板「性能建议」
         // 整行静默缺失。收口到公共扩展：只对 SELECT 分析，方言走结果自带值 → 项目决策链（与面板同源）。
         baseline = SqlPreviewServiceEnhancementsKt.withPerfAdvice(baseline, project, null);
-        return baseline.withIbatisExtras(paramModel,
+        // lambda 捕获须 effectively final（withPerfAdvice 回填后定格）；语义 = 闭包捕获**基线**结果
+        final PreviewResult baselineWithPerf = baseline;
+        return baselineWithPerf.withIbatisExtras(paramModel,
                 // T-IbatisFix2 修复三：闭包捕获基线结果——重渲染失败时回落到它（sql 保留降级文本），
                 // 不再静默吞掉异常
-                input -> rerender(statement, paramModel, baseline, input, propertyHints));
+                input -> rerender(statement, paramModel, baselineWithPerf, input, propertyHints));
     }
 
     /** 省略可选参的形态（gutter 侧常规入口）。 */

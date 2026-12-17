@@ -15,8 +15,10 @@ import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.model.WrapperArg;
 import cn.song.mybatisplus.visualizer.model.WrapperCall;
 import cn.song.mybatisplus.visualizer.model.WrapperChain;
+import cn.song.mybatisplus.visualizer.model.WrapperType;
 import cn.song.mybatisplus.visualizer.psi.PsiDialect;
 import cn.song.mybatisplus.visualizer.sql.Dialect;
+import cn.song.mybatisplus.visualizer.sql.GeneratedSql;
 import cn.song.mybatisplus.visualizer.sql.MySqlDialect;
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
 
@@ -571,7 +573,7 @@ public final class QueryWrapperParser {
                 // 静默判定仍按方法名走白名单（白名单语义按名字定义）。
                 default -> {
                     if (!isSilentMethod(call.getMethodName(), chain)) {
-                        getUnknownMethodNames().add(callSummaryLabel(call));
+                        getUnknownMethodNames().add(WrapperConverterKt.callSummaryLabel(call));
                     }
                 }
             }
@@ -798,7 +800,7 @@ public final class QueryWrapperParser {
                 getUnknownMethodNames(), silentFamily).parse(nested.getChain());
         // D291：子语句的占位符来源随条件一起带出——Condition.Raw 的渲染点按 params 顺序登记
         // 进参数表，不收集会让子查询里的 `?` 与参数表整体错位（面板把子查询占位符当成后续条件的参数）。
-        SqlGenerator.GeneratedSql generated = SqlGenerator.generateWithParams(subStatement, true);
+        GeneratedSql generated = SqlGenerator.generateWithParams(subStatement, true);
         return new Condition.Raw(column.qualifiedName(dialect) + " " + op + " (" + generated.getSql() + ")",
                 null, generated.getUnresolvedParams());
     }
@@ -1063,7 +1065,7 @@ public final class QueryWrapperParser {
      * 仍按完全相同的摘要去重，不会因细化粒度而刷屏。
      */
     private void noteParseFailure(WrapperCall call) {
-        getUnknownMethodNames().add(callSummaryLabel(call));
+        getUnknownMethodNames().add(WrapperConverterKt.callSummaryLabel(call));
     }
 
     /** D292：条件族解析失败留痕（条件从 WHERE 里消失）。转发 {@link #noteParseFailure}。 */

@@ -1,61 +1,13 @@
-// T-SyncK2JMaster182 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/psi/jpa/MapParamsQueryModel.kt 移植
+// T-SyncK2JMaster182：自 MapParamsQueryModel.java 拆出（Java 一文件一 public 类型约束）。
+// laneB 侧件 MapParamsQueryModel.java 原承载 5 个包私有顶层类型；laneA 的 converter/jpa 跨包
+// 消费这批类型，包私有编译必红——按 k2j 拆件惯例各落独立 public 文件。
 package cn.song.mybatisplus.visualizer.psi.jpa;
 
-import cn.song.mybatisplus.visualizer.model.SqlValue;
 import com.intellij.psi.PsiClass;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.List;
-
-/**
- * Map 参数（后缀算子）查询的语句种类（T-MSW 车道 B，契约 §3.1）。
- *
- * <p>由方法名派生（契约 §3.2 规则 4）：
- * {@code count…} → COUNT；{@code page…} → PAGE；{@code delete…} / {@code remove…} → DELETE；
- * {@code update…} → UPDATE；其余（{@code find…} / {@code list…} / {@code query…} / {@code select…} /
- * 裸 {@code findAll}）→ SELECT。</p>
- */
-enum MapParamsKind {
-    SELECT, COUNT, PAGE, DELETE, UPDATE
-}
-
-/**
- * Map 参数中的一个键值对（已按后缀拆解）（master data class MapParamsEntry）。
- *
- * @param rawKey            源码中的原始键（如 {@code name_like}）
- * @param propertyPath      去掉后缀后的属性路径（如 {@code name}；{@code user.name} 形态保留整段，不拆）
- * @param op                后缀算子；null = 未知后缀（{@link #unsupportedSuffix()} 给出原文）
- * @param values            值列表：单值算子恒为 size=1；IN / NOT_IN / BETWEEN / NOT_BETWEEN 可多值
- * @param valueText         值源码文本（诊断用；不参与 SQL 渲染）
- * @param unsupportedSuffix 未知后缀原文（{@code name_foo} → {@code foo}）；{@code op} 非 null 时为 null
- */
-record MapParamsEntry(String rawKey, String propertyPath, MapSuffixOp op, List<SqlValue> values,
-                      String valueText, String unsupportedSuffix) {
-
-    MapParamsEntry(String rawKey, String propertyPath, MapSuffixOp op, List<SqlValue> values) {
-        this(rawKey, propertyPath, op, values, null, null);
-    }
-
-    MapParamsEntry(String rawKey, String propertyPath, MapSuffixOp op, List<SqlValue> values, String valueText) {
-        this(rawKey, propertyPath, op, values, valueText, null);
-    }
-}
-
-/**
- * 排序项（来自 {@code Sort} 实参或 {@code …_orderBy} 键）（master data class MapParamsOrder）。
- *
- * @param propertyPath 排序属性路径（列名或实体字段名，由条件构建器解析成列）
- * @param asc          true=ASC，false=DESC
- */
-record MapParamsOrder(String propertyPath, boolean asc) {
-}
-
-/**
- * 分页参数（来自 {@code Pageable} / {@code PageRequest.of(page, size)} 实参）（master data class MapParamsPage）。
- *
- * @param page Spring Data 语义的<b>零基</b>页码（{@code PageRequest.of(0, 10)} → 0）；不可静态解析时为 null
- * @param size 每页条数；不可静态解析时为 null
- */
-record MapParamsPage(Integer page, Integer size) {
-}
 
 /**
  * Map 参数查询中间表示（T-MSW 车道 B，契约 §3.1）（master data class MapParamsQueryModel）。
@@ -79,7 +31,7 @@ record MapParamsPage(Integer page, Integer size) {
  *                         无后缀键按等值等）。语义约定：仅当 {@code unresolved}=true 时阻断渲染；
  *                         false 时由 MapParamsConverter 并入 {@code Conversion.warnings} 呈现
  */
-record MapParamsQueryModel(
+public record MapParamsQueryModel(
         String methodName,
         MapParamsKind kind,
         PsiClass entityClass,
@@ -93,20 +45,33 @@ record MapParamsQueryModel(
         String unresolvedReason
 ) {
 
-    MapParamsQueryModel(String methodName, MapParamsKind kind, PsiClass entityClass, String entityClassName,
-                        List<MapParamsEntry> whereEntries) {
+    // Bean 风格访问器（CriteriaQueryModel 同款双轨惯例）：laneA 消费方按 Kotlin 属性语义写成
+    // getXxx()/isXxx()，record 紧凑访问器之外补齐同名方法，两种风格并存。
+    public @NotNull MapParamsKind getKind() { return kind; }
+    public @Nullable PsiClass getEntityClass() { return entityClass; }
+    public @Nullable String getEntityClassName() { return entityClassName; }
+    public @NotNull List<MapParamsEntry> getWhereEntries() { return whereEntries; }
+    public @NotNull List<MapParamsEntry> getSetEntries() { return setEntries; }
+    public @NotNull List<MapParamsOrder> getOrderBy() { return orderBy; }
+    public @NotNull List<String> getGroupBy() { return groupBy; }
+    public @Nullable MapParamsPage getPage() { return page; }
+    public boolean isUnresolved() { return unresolved; }
+    public @Nullable String getUnresolvedReason() { return unresolvedReason; }
+
+    public MapParamsQueryModel(String methodName, MapParamsKind kind, PsiClass entityClass, String entityClassName,
+                               List<MapParamsEntry> whereEntries) {
         this(methodName, kind, entityClass, entityClassName, whereEntries, List.of(), List.of(), List.of(),
                 null, false, null);
     }
 
-    MapParamsQueryModel(String methodName, MapParamsKind kind, PsiClass entityClass, String entityClassName,
-                        List<MapParamsEntry> whereEntries, List<MapParamsEntry> setEntries,
-                        List<MapParamsOrder> orderBy, List<String> groupBy, MapParamsPage page) {
+    public MapParamsQueryModel(String methodName, MapParamsKind kind, PsiClass entityClass, String entityClassName,
+                               List<MapParamsEntry> whereEntries, List<MapParamsEntry> setEntries,
+                               List<MapParamsOrder> orderBy, List<String> groupBy, MapParamsPage page) {
         this(methodName, kind, entityClass, entityClassName, whereEntries, setEntries, orderBy, groupBy,
                 page, false, null);
     }
 
-    MapParamsQueryModel {
+    public MapParamsQueryModel {
         whereEntries = List.copyOf(whereEntries);
         setEntries = List.copyOf(setEntries);
         orderBy = List.copyOf(orderBy);

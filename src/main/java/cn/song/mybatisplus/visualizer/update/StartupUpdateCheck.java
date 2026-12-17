@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.update;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
-import cn.song.mybatisplus.visualizer.config.UpdateSectionKt;
+import cn.song.mybatisplus.visualizer.config.UpdateSection;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.notification.BrowseNotificationAction;
 import com.intellij.notification.Notification;
@@ -288,7 +288,7 @@ public class StartupUpdateCheck implements ProjectActivity {
      * 不会推正式版。读来源失败按 false 收口——宁可不提示，也不要在不确定的环境里吓用户。</p>
      */
     static boolean isBetaOnMarketplace() {
-        return UpdateSectionKt.isBetaChannelVersion(PluginVersion.current())
+        return UpdateSection.isBetaChannelVersion(PluginVersion.current())
             && PluginUpdateSourceSync.sameHost(
                 runCatchingOrNull(PluginUpdateSourceSync::currentHost),
                 PluginUpdateSourceSync.MARKETPLACE_HOST);

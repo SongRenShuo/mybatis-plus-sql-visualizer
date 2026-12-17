@@ -129,6 +129,13 @@ import com.intellij.psi.search.PsiShortNamesCache;
 import com.intellij.psi.PsiExpression;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.search.GlobalSearchScope;
+import cn.song.mybatisplus.visualizer.converter.jpa.MapParamsConverter;
+import cn.song.mybatisplus.visualizer.converter.jpa.MapParamsWriteConverter;
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsKind;
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryLocator;
+import cn.song.mybatisplus.visualizer.psi.jpa.MapParamsQueryModel;
+import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
+import com.intellij.psi.PsiTypeParameter;
 import com.intellij.psi.util.PsiTreeUtil;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
@@ -686,6 +693,16 @@ public final class SqlPreviewService {
         // 名单内，后置会被渲染成「无 WHERE 全表 SELECT」（JpaCrudOperationConverter KDoc 建议的扩面方式：
         // 在 SqlPreviewService 侧新增前置分支，不改 Wave2 交付文件）
         if (batchCall != null) {
+            // T-MSW：Map 参数后缀查询前置派发（`findAllByParams(params)` / `findAll(map)` /
+            // `deleteByParams(map)` / `updateByParams(map)`）。
+            // **必须在 spec/QBE 与 JPA CRUD 家族判定之前**：`findAll` 同在
+            // JpaCrudOperationConverter.crudAnchorMethodNames 内，后置会被渲染成「无 WHERE 全表
+            // SELECT」——把 Map 里的过滤条件静默丢掉（与 `findAll(spec)` 被渲染成全表 SELECT 是同一
+            // 类错源，见该转换器 KDoc 建议的扩面方式「在 SqlPreviewService 侧新增前置分支」）。
+            // 门控（方法名名单 + 实参能否解析出 Map 后缀）全在 locator 内，非 Map 锚点返回 null
+            // ⇒ 普通 CRUD / MP 批量调用行为逐字不变。
+            PreviewResult mapParamsPreview = previewMapParams(batchCall);
+            if (mapParamsPreview != null) return mapParamsPreview;
             SpecificationQueryConverter.SpecificationPreview specPreview =
                     SpecificationQueryConverter.convert(batchCall, resolveVariables);
             if (specPreview != null) {
@@ -1775,6 +1792,180 @@ public final class SqlPreviewService {
                 null);
         recordHistory(result, anchor);
         return result;
+    }
+
+    /** T-JpaGenericCoreMapParams T5：Map 参数查询实体类型解析不出时的可见归因文案（master 同文）。 */
+    static final String MAP_PARAMS_ENTITY_UNRESOLVED_REASON =
+        "实体类型无法解析：泛型 T 未绑定到具体实体（请在子类调用点或显式声明实体类型）";
+
+    /**
+     * T-MSW：Map 参数后缀查询预览（{@code findAllByParams(params)} / {@code findAll(map)} /
+     * {@code deleteByParams(map)} / {@code updateByParams(map)}）。
+     *
+     * <p>供 gutter 图标点击、{@code ConvertToSqlAction} 与 {@link #preview} 的 Map 前置分支调用。
+     * 非 Map 参数锚点返回 null（交回派生查询 / JPQL / Criteria 既有链）。</p>
+     */
+    @Nullable
+    public PreviewResult previewMapParams(@NotNull PsiElement anchor) {
+        // 1. 定位：方法名门控 + 实参 Map 字面量后缀门控全在 locator 内（非 Map 参数锚点 → null）
+        MapParamsQueryModel model = MapParamsQueryLocator.locate(anchor);
+        if (model == null) return null;
+        // 2. 实体类 → TableInfo（@Table/@Column；解析不到不猜——顶层没有实体就无从出 SQL）
+        //
+        // 泛型类型变量（`T`）不是实体：`JpaEntityResolver` 对任何 PsiClass 都会按类名兜底推表名，
+        // 实测「泛型基类 + 子类调用点」得到 `entityClass = PsiTypeParameter(T)` → `tableName = t`
+        // → 渲染出 `SELECT … FROM t WHERE username LIKE ?` 这种**错表 SQL**（比静默 null 更坏：
+        // 用户会以为预览正确）。故类型变量与「取不到实体」同档处理，走 refusal 归因。
+        PsiClass rawEntity = model.getEntityClass();
+        PsiClass concreteEntity = (rawEntity instanceof PsiTypeParameter) ? null : rawEntity;
+        TableInfo table = concreteEntity != null ? new JpaEntityResolver().resolve(concreteEntity) : null;
+        // 3. 方言决策与来源证据（与 previewCriteriaQuery 同口径：锚点所在 Java 文件）
+        DialectDecisionEngine.Decision decision = jpaSourceDecision(anchor);
+        Dialect dialect = dialectOf(decision);
+        if (table == null) {
+            // 实体解析不出时的三档归因（T-JpaGenericCoreMapParams T5）：
+            //  1) 模型自己宣告不可还原 → 原有 refusal；
+            //  2) 模型认为可还原、但没有**具体实体**（`entityClass == null`，或只剩泛型类型变量
+            //     `T`——典型是泛型基类的 `T` 未在子类实参上绑定）→ 可见 refusal。原先这一档静默
+            //     `return null`，用户看到 gutter 图标、点开却没有任何提示（PR #2「没有完整复现」
+            //     的体感来源之一）；
+            //  3) 实体 PSI 在、只是 @Table/@Column 映射解析不出 → 仍返回 null 交回既有链
+            //     （「非本锚点」语义不变，不抢其它转换链的锚点）。
+            if (model.isUnresolved()) {
+                List<String> reasons = new ArrayList<>();
+                if (model.getUnresolvedReason() != null) reasons.add(model.getUnresolvedReason());
+                return mapParamsRefusal(reasons, null, dialect, decision);
+            }
+            if (concreteEntity == null) {
+                return mapParamsRefusal(List.of(MAP_PARAMS_ENTITY_UNRESOLVED_REASON), null, dialect, decision);
+            }
+            return null;
+        }
+        // 4. 转换：写族（DELETE/UPDATE）走写转换器，读族（SELECT/COUNT/PAGE）走读转换器
+        MapParamsConverter.Conversion conversion;
+        if (model.getKind() == MapParamsKind.DELETE || model.getKind() == MapParamsKind.UPDATE) {
+            conversion = MapParamsWriteConverter.convert(model, table, dialect);
+        } else {
+            conversion = MapParamsConverter.convert(model, table, dialect);
+        }
+        if (conversion.getStatement() == null) {
+            List<String> warnings = conversion.getWarnings();
+            List<String> reasons = (warnings != null && !warnings.isEmpty())
+                    ? warnings
+                    : (model.getUnresolvedReason() != null ? List.of(model.getUnresolvedReason()) : List.<String>of());
+            return mapParamsRefusal(reasons, table.getTableName(), dialect, decision);
+        }
+        // 5. 参数名：宿主方法参数（Pageable/Sort/Limit 本体不登记参数行，同 previewDerivedQuery 口径）
+        com.intellij.psi.PsiMethod hostMethod = PsiTreeUtil.getParentOfType(anchor, com.intellij.psi.PsiMethod.class);
+        List<String> paramNames = new ArrayList<>();
+        if (hostMethod != null && hostMethod.getParameterList() != null) {
+            for (com.intellij.psi.PsiParameter param : hostMethod.getParameterList().getParameters()) {
+                String typeName = param.getType().getCanonicalText();
+                int lt = typeName.indexOf('<');
+                if (lt >= 0) typeName = typeName.substring(0, lt);
+                if (JpaQueryEnhancer.isPageableType(typeName)
+                        || JpaQueryEnhancer.isSortType(typeName)
+                        || JpaQueryEnhancer.isLimitType(typeName)) {
+                    continue;
+                }
+                if (param.getName() != null) paramNames.add(param.getName());
+            }
+        }
+        // 6. 语句模型 → SQL（`?` 占位，与同族 JPA 链一致）→ 统一出口
+        String sql = SqlGenerator.generate(conversion.getStatement(), false, dialect, null);
+        PreviewResult result = SqlPreviewServiceEnhancementsKt.buildJpaPreviewResult(
+                this,
+                conversion.getStatement(),
+                sql,
+                table.getTableName(),
+                paramNames,
+                hostMethod,
+                java.util.Set.<String>of(),
+                dialect,
+                decision);
+        List<String> convWarnings = conversion.getWarnings();
+        if (convWarnings == null || convWarnings.isEmpty()) {
+            return result;
+        }
+        List<String> mergedDegr = new ArrayList<>(result.getDegradations());
+        mergedDegr.addAll(convWarnings);
+        PreviewResult withDeg = result.withWarning(
+                SqlPreviewServiceEnhancementsKt.mergeWarning(result.getWarning(), convWarnings),
+                result.isInformationalWarning());
+        // degradations 惰性清单：withWarning 不带 degradations，补一次带降级清单的重建
+        return new PreviewResult(
+                withDeg.getSql(), withDeg.getCompactSql(), withDeg.getUnresolvedParams(), withDeg.getParamTable(),
+                withDeg.getWrapperType(), withDeg.getTableName(), withDeg.getWarning(), withDeg.getColumns(),
+                withDeg.getColumnComments(), withDeg.getTableComment(), withDeg.getPreviewModel(),
+                withDeg.getParamHints(), withDeg.getCandidateTables(), withDeg.getBatchModel(),
+                withDeg.getXmlModel(), withDeg.getInitialParamValues(), withDeg.getPerfWarnings(),
+                withDeg.getFillClauses(), withDeg.getPreviousSql(), withDeg.getPagesColumns(),
+                withDeg.getNamedParamHints(), withDeg.getStackDigest(), withDeg.getThreadName(),
+                withDeg.isHasDollarRawSegments(), withDeg.getCountSql(), withDeg.getPaginationLimitLine(),
+                withDeg.getPlaceholderParamNames(), withDeg.getDuplicateParamNames(),
+                withDeg.getDiagramStatement(), withDeg.getHistoryFingerprintSeed(),
+                withDeg.getPaginationParamSources(), withDeg.getRenderedDialect(), withDeg.getDialectDecision(),
+                withDeg.getHistoryEntryId(), withDeg.getActualSql(), withDeg.getSourceLanguage(),
+                withDeg.getOriginalSql(), mergedDegr, withDeg.getRuntimeSlots());
+    }
+
+    /**
+     * T-MSW：Map 参数查询**转换不出语句**时的显式拒绝预览（空 SQL + 面板警示）。
+     *
+     * <p>口径同既有「宁可无预览，不可输出缺条件 SQL」族：不返回 null——返回 null 会被入口当成
+     * 「不是这个锚点」，用户只看到「未找到可转换的 Wrapper」这种错源提示，真实原因（键/值静态
+     * 不可解析、UPDATE 的 SET 段不可还原等）全部丢失。</p>
+     */
+    @NotNull
+    private static PreviewResult mapParamsRefusal(
+            @NotNull List<String> reasons,
+            @Nullable String tableName,
+            @NotNull Dialect dialect,
+            @NotNull DialectDecisionEngine.Decision decision) {
+        StringBuilder detail = new StringBuilder();
+        for (String reason : reasons) {
+            if (reason != null && !reason.isBlank()) {
+                if (detail.length() > 0) detail.append("；");
+                detail.append(reason);
+            }
+        }
+        if (detail.length() == 0) detail.append("键/值静态不可解析");
+        return new PreviewResult(
+                "",
+                "",
+                List.of(),
+                null,
+                null,
+                tableName,
+                "⚠ Map 参数查询无法静态还原：" + detail + "。"
+                    + "为避免输出**缺少条件/参数的错误 SQL**，此处不提供预览。",
+                List.of(),
+                Map.of(),
+                null,
+                null,
+                List.of(),
+                List.of(),
+                null,
+                null,
+                Map.of(),
+                null,
+                null,
+                null,
+                null,
+                Map.of(),
+                null,
+                false,
+                null,
+                null,
+                List.of(),
+                java.util.Set.of(),
+                null,
+                null,
+                null,
+                dialect,
+                decision,
+                null,
+                null);
     }
 
     /**

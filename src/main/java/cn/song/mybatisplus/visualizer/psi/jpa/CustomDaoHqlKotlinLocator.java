@@ -8,6 +8,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.kotlin.psi.KtBinaryExpression;
 import org.jetbrains.kotlin.psi.KtCallExpression;
+import org.jetbrains.kotlin.psi.KtValueArgument;
 import org.jetbrains.kotlin.psi.KtExpression;
 import org.jetbrains.kotlin.psi.KtFile;
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry;
@@ -125,9 +126,9 @@ public final class CustomDaoHqlKotlinLocator {
         if (methodName == null) return null;
         if (EXCLUDED_JPA_METHODS.contains(methodName)) return null;
         if (!CustomDaoHqlLocator.nameHeuristicMatches(methodName, qualifierNameOf(call))) return null;
-        List<org.jetbrains.kotlin.psi.ValueArgument> valueArguments = call.getValueArguments();
+        List<KtValueArgument> valueArguments = call.getValueArguments();
         KtExpression firstArg = null;
-        for (org.jetbrains.kotlin.psi.ValueArgument argument : valueArguments) {
+        for (KtValueArgument argument : valueArguments) {
             KtExpression expression = argument.getArgumentExpression();
             if (expression != null) {
                 firstArg = expression;

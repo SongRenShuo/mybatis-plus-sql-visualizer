@@ -221,7 +221,7 @@ public final class MdsConverter {
         PREDICATES.addAll(COMPARE_PREDICATES.keySet());
         PREDICATES.addAll(IN_PREDICATES);
         PREDICATES.addAll(UNARY_PREDICATES.keySet());
-        PREDICATES.addAll(LIKE_PREDICATES);
+        PREDICATES.addAll(LIKE_PREDICATES.keySet());
         PREDICATES.addAll(BETWEEN_PREDICATES);
     }
 
@@ -480,6 +480,53 @@ public final class MdsConverter {
             }
         }
         return result;
+    }
+
+    /** 链段级 and/or（`where(...).and(col, cond)`）：直接追加到主条件列表（master 语义）。 */
+    private static void appendConnectorSegment(PsiMethodCallExpression segment, MdsCtx ctx) {
+        String name = segment.getMethodExpression().getReferenceName();
+        if (name == null) {
+            return;
+        }
+        appendConnectorCall(name, segment, ctx.conditions, ctx);
+    }
+
+    /** `and(col, cond)` / `or(col, cond)` → 解析一条条件并按连接符并入 result（master 语义）。 */
+    private static void appendConnectorCall(String connector, PsiMethodCallExpression call,
+                                            List<Condition> result, MdsCtx ctx) {
+        PsiExpression[] cArgs = call.getArgumentList().getExpressions();
+        String column = cArgs.length > 0 ? resolveColumnName(cArgs[0], ctx) : null;
+        PsiMethodCallExpression nested = cArgs.length > 1 && cArgs[1] instanceof PsiMethodCallExpression nc ? nc : null;
+        String nestedName = nested != null ? nested.getMethodExpression().getReferenceName() : null;
+        if (cArgs.length < 2 || column == null || nested == null || nestedName == null
+                || !PREDICATES.contains(nestedName)) {
+            ctx.noteUnparsed(call);
+            return;
+        }
+        Condition condition = buildPredicate(column, nested, ctx);
+        if (condition == null) {
+            ctx.noteUnparsed(call);
+            return;
+        }
+        appendWithConnector(connector, condition, result, ctx);
+    }
+
+    /**
+     * 连接符并入：AND 直接追加；OR 与前一条组成 OR 组（master 语义——顶层条件恒以 AND 连接，
+     * `or` 无左操作数时直接追加等于把 OR 改写成 AND，语义改向，记名跳过、宁可缺席可见）。
+     */
+    private static void appendWithConnector(String connector, Condition condition,
+                                            List<Condition> result, MdsCtx ctx) {
+        if (!"or".equals(connector)) {
+            result.add(condition);
+            return;
+        }
+        if (result.isEmpty()) {
+            ctx.noteName("or");
+            return;
+        }
+        Condition prev = result.remove(result.size() - 1);
+        result.add(new Condition.Group(Connector.OR, List.of(prev, condition), null));
     }
 
     /** 谓词调用 → Condition（谓词名单见类 KDoc；值实参静态求值）。 */

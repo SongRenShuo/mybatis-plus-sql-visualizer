@@ -93,7 +93,7 @@ public class XmlMapperParser {
             // 真机在 `Error creating document instance` 阶段就整份 mapper 加载失败。必须在 include 展开
             // 之前摘掉：展开会把片段子节点整段拷进语句，之后 selectKey 的父元素就变成 `insert`
             // （看着像合法位），既丢不掉也不报，位置诊断还会指错父元素。
-            errors.addAll(XmlSelectKeyKt.stripSelectKeys(it, null, new ArrayList<>(), null));
+            XmlSelectKeyKt.stripSelectKeys(it, null, errors, null);
             fragments.put(it.getAttribute("id"), it);
         }
 

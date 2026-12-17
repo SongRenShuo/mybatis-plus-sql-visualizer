@@ -47,9 +47,11 @@ public final class SelectStatement extends SqlStatement {
     private final List<UnionClause> unions;
     private final FromSubQuery fromSubQuery;
     private final List<FillClause> fillClauses;
+
     /**
-     * D264 修5 / D278 缺口 C：解析期未识别的链方法名（按出现顺序、已去重）。
-     * master 侧该字段已上提 {@link SqlStatement} 基类，此处覆写以保持既有构造点零改动。
+     * D264 修5（L9/L16）：解析期<b>未识别</b>的链方法名（按出现顺序、已去重）。
+     * D278 缺口 C：字段已上提到 {@link SqlStatement} 基类，此处覆写以保持既有构造点
+     * （main 16 处 + test 93 处）零改动。
      *
      * <p>语义：这些方法的条件/结构未被静态还原，{@link #conditions} 里<b>没有</b>它们的贡献；
      * 非空即代表本次 SQL 可能少了条件，{@code SqlPreviewService.buildWarning} 据此渲染面板红字
@@ -159,12 +161,6 @@ public final class SelectStatement extends SqlStatement {
     @Override
     public List<Condition> getConditions() {
         return conditions;
-    }
-
-    /** @see #unknownMethods */
-    @Override
-    public List<String> getUnknownMethods() {
-        return unknownMethods;
     }
 
     public List<ColumnRef> getGroupBy() {

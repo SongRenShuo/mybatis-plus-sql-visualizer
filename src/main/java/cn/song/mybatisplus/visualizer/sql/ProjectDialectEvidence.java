@@ -608,7 +608,14 @@ public final class ProjectDialectEvidence {
      * 传了 {@code module} 时<b>只收该模块的文件</b>（多模块各自连不同库时互不干扰）。
      * 读失败的文件静默跳过（推断是可选能力，不得影响预览主链）。</p>
      */
-    List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
+    /** Kotlin 默认参数等价重载：maxTextChars 缺省 {@link #MAX_TEXT_CHARS}（master 同形）。 */
+    public static List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
+                                      java.util.function.Predicate<VirtualFile> accept,
+                                      List<String> byName, List<String> byExtensions) {
+        return readProjectTexts(project, module, maxFiles, accept, byName, byExtensions, MAX_TEXT_CHARS);
+    }
+
+    public static List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
                                       java.util.function.Predicate<VirtualFile> accept,
                                       List<String> byName, List<String> byExtensions, int maxTextChars) {
         return ReadAction.compute(() -> {

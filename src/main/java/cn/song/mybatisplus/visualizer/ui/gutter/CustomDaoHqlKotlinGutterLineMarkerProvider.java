@@ -62,7 +62,7 @@ public class CustomDaoHqlKotlinGutterLineMarkerProvider implements LineMarkerPro
         }
         if (gutterState != null && !gutterState.getShowGutterIcon()) return null;
         if (!GutterGroups.enabledFor(getClass(), gutterState)) return null; // R2 分组显隐（jpaHql 组）
-        if (CustomDaoHqlKotlinLocator.INSTANCE.locate(element) == null) return null;
+        if (CustomDaoHqlKotlinLocator.locate(element) == null) return null;
         return new LineMarkerInfo<>(
                 element,
                 element.getTextRange(),
@@ -129,7 +129,7 @@ public class CustomDaoHqlKotlinGutterLineMarkerProvider implements LineMarkerPro
      * （若只用测试内联 {@code locateCall}，handler 改错时测试依然绿）。</p>
      */
     static @Nullable CustomDaoHqlInfo previewInfoFor(@NotNull KtCallExpression call) {
-        return CustomDaoHqlKotlinLocator.INSTANCE.locateCall(call);
+        return CustomDaoHqlKotlinLocator.locateCall(call);
     }
 
     /**
@@ -144,20 +144,20 @@ public class CustomDaoHqlKotlinGutterLineMarkerProvider implements LineMarkerPro
      */
     public static @Nullable KtCallExpression callExpressionForNavigation(@NotNull PsiElement anchor) {
         if (anchor instanceof KtCallExpression directCall
-                && CustomDaoHqlKotlinLocator.INSTANCE.locateCall(directCall) != null) {
+                && CustomDaoHqlKotlinLocator.locateCall(directCall) != null) {
             return directCall;
         }
 
         if (anchor instanceof KtNameReferenceExpression nameRef) {
             if (nameRef.getParent() instanceof KtCallExpression direct
                     && direct.getCalleeExpression() == nameRef
-                    && CustomDaoHqlKotlinLocator.INSTANCE.locateCall(direct) != null) {
+                    && CustomDaoHqlKotlinLocator.locateCall(direct) != null) {
                 return direct;
             }
         }
 
-        KtCallExpression viaLocator = CustomDaoHqlKotlinLocator.INSTANCE.callExpressionOf(anchor);
-        if (viaLocator != null && CustomDaoHqlKotlinLocator.INSTANCE.locateCall(viaLocator) != null) {
+        KtCallExpression viaLocator = CustomDaoHqlKotlinLocator.callExpressionOf(anchor);
+        if (viaLocator != null && CustomDaoHqlKotlinLocator.locateCall(viaLocator) != null) {
             return viaLocator;
         }
 
@@ -165,7 +165,7 @@ public class CustomDaoHqlKotlinGutterLineMarkerProvider implements LineMarkerPro
         for (int i = 0; i < 2; i++) {
             KtCallExpression call = PsiTreeUtil.getParentOfType(cursor, KtCallExpression.class, true);
             if (call == null) return null;
-            if (CustomDaoHqlKotlinLocator.INSTANCE.locateCall(call) != null) return call;
+            if (CustomDaoHqlKotlinLocator.locateCall(call) != null) return call;
             cursor = call;
         }
         return null;

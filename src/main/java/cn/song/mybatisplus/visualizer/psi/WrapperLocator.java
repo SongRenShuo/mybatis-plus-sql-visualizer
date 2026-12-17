@@ -1427,7 +1427,7 @@ public final class WrapperLocator {
             if (PsiTreeUtil.getParentOfType(call, PsiLambdaExpression.class) != lambda) continue;
             calls.add(call);
         }
-        calls.sort(Comparator.comparingInt(PsiElement::getTextRangeStartOffset));
+        calls.sort(Comparator.comparingInt(call -> call.getTextRange().getStartOffset()));
         List<ExpandedFlowCall> out = new ArrayList<>();
         for (PsiMethodCallExpression call : calls) {
             int argIndex = -1;
@@ -1507,7 +1507,7 @@ public final class WrapperLocator {
             if (PsiTreeUtil.getParentOfType(call, PsiLambdaExpression.class) != null) continue;
             bodyCalls.add(call);
         }
-        bodyCalls.sort(Comparator.comparingInt(PsiElement::getTextRangeStartOffset));
+        bodyCalls.sort(Comparator.comparingInt(call -> call.getTextRange().getStartOffset()));
 
         Set<PsiMethodCallExpression> emitted =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -2044,6 +2044,191 @@ public final class WrapperLocator {
     private static Integer anchorOffsetOf(PsiElement anchor) {
         return anchor != null ? anchor.getTextRange().getStartOffset() : null;
     }
+    /**
+     * D264 修 3：赋值表达式是否为**自引用**（`w = decorate(w, 1)` 的 RHS 引用了 LHS 的同一个变量）。
+     *
+     * <p>只认「RHS 子树里出现解析到 {@code variable} 的引用」，且排除 LHS 自身那次引用。
+     * 用于把这类赋值从「生命周期重置点」里摘出来——它是对同一 wrapper 的继续加工，
+     * 而不是换了一个新 wrapper。{@code w = new LambdaQueryWrapper<>()}（RHS 无线索）仍然算重置。</p>
+     */
+    private static boolean assignmentRhsReferences(PsiAssignmentExpression assign, PsiVariable variable) {
+        PsiExpression rhs = assign.getRExpression();
+        if (rhs == null) return false;
+        for (PsiElement element : PsiTreeUtil.collectElementsOfType(rhs, PsiReferenceExpression.class)) {
+            PsiReferenceExpression ref = (PsiReferenceExpression) element;
+            com.intellij.psi.PsiElement resolved;
+            try {
+                resolved = ref.resolve();
+            } catch (Throwable e) {
+                resolved = null; // runCatching.getOrNull 语义
+            }
+            if (resolved == variable) return true;
+        }
+        return false;
+    }
+
+    /**
+     * D264 修 6：if/else 互斥分支去重——同一 if 语句内保留**锚点所在分支**的调用，
+     * 同分支内的多个调用全部保留。
+     *
+     * <p>规则：
+     *  - 锚点落在该 if 的某一分支内 → 只保留那一分支的调用（`if (x) { w.eq(a); w.ne(b); }` 两条都留）；
+     *  - 锚点不在该 if 内 → 沿用旧口径（源码序第一分支），保住
+     *    {@code SqlPreviewServiceUpdateTest.testIfElseBranchesKeepFirstBranchOnly} 的既有语义；
+     *  - 无外层 if 的调用不受影响。</p>
+     */
+    private static List<ChainCallEntry> dedupeIfBranches(List<ChainCallEntry> entries, PsiElement anchor) {
+        if (entries.isEmpty()) return entries;
+        // 锚点所在的分支链：从锚点向上每个 if 语句，记「锚点落在 then 还是 else」。
+        Map<PsiIfStatement, Boolean> anchorBranchOfIf = new java.util.IdentityHashMap<>();
+        PsiElement cursor = anchor;
+        while (cursor != null) {
+            if (cursor instanceof PsiIfStatement && anchor != null) {
+                PsiIfStatement ifStmt = (PsiIfStatement) cursor;
+                PsiStatement thenBranch = ifStmt.getThenBranch();
+                PsiStatement elseBranch = ifStmt.getElseBranch();
+                if (thenBranch != null && PsiTreeUtil.isAncestor(thenBranch, anchor, true)) {
+                    anchorBranchOfIf.put(ifStmt, true);
+                } else if (elseBranch != null && PsiTreeUtil.isAncestor(elseBranch, anchor, true)) {
+                    anchorBranchOfIf.put(ifStmt, false);
+                }
+            }
+            cursor = cursor.getParent();
+        }
+        Map<PsiIfStatement, Boolean> chosenBranch = new java.util.IdentityHashMap<>();
+        List<ChainCallEntry> out = new ArrayList<>();
+        for (ChainCallEntry entry : entries) {
+            PsiIfStatement enclosingIf =
+                PsiTreeUtil.getParentOfType(entry.call, PsiIfStatement.class, false);
+            if (enclosingIf == null) { out.add(entry); continue; }
+            Boolean wantThenBoxed = anchorBranchOfIf.get(enclosingIf);
+            boolean wantThen;
+            if (wantThenBoxed != null) {
+                wantThen = wantThenBoxed;
+            } else {
+                Boolean memo = chosenBranch.get(enclosingIf);
+                if (memo != null) {
+                    wantThen = memo;
+                } else {
+                    // 锚点不在该 if 内：旧口径——源码序第一分支（then 有调用即选 then）
+                    boolean firstThen = false;
+                    for (ChainCallEntry candidate : entries) {
+                        PsiIfStatement owner =
+                            PsiTreeUtil.getParentOfType(candidate.call, PsiIfStatement.class, false);
+                        if (owner == enclosingIf && enclosingIf.getThenBranch() != null
+                                && PsiTreeUtil.isAncestor(enclosingIf.getThenBranch(), candidate.call, true)) {
+                            firstThen = true;
+                            break;
+                        }
+                    }
+                    chosenBranch.put(enclosingIf, firstThen);
+                    wantThen = firstThen;
+                }
+            }
+            PsiStatement branch = wantThen ? enclosingIf.getThenBranch() : enclosingIf.getElseBranch();
+            if (branch != null && PsiTreeUtil.isAncestor(branch, entry.call, true)) out.add(entry);
+        }
+        return out;
+    }
+
+    /**
+     * D264 修 4：伪条件守卫——链内调用既不是已知条件/结构方法、也不在工厂方法名集合内时，
+     * 判定为**不能进链**（R5 的 {@code [buildQuery]} 就是这类：工具方法名被当成条件方法渲染）。
+     *
+     * <p>例外（都属真条件，必须放行）：
+     *  - qualifier resolve 到 wrapper 变量本身或 wrapper 类型的表达式 → 自研链方法
+     *    （`w.statusEq(1)`，P5 实测其方法体内的 eq 已能落条件），按条件处理；
+     *  - 链式延续里的中间方法名由 {@link #CONDITION_CHAIN_METHOD_NAMES} 覆盖（`and`/`or`/`nested`/`func` 等）。</p>
+     */
+    private static boolean isPseudoConditionCall(PsiMethodCallExpression call) {
+        String name = call.getMethodExpression().getReferenceName();
+        if (name == null) return true;
+        if (CONDITION_CHAIN_METHOD_NAMES.contains(name)) return false;
+        // 条件族的**变体后缀**（MPJ 官方 API）：`eqIfExists` / `inIfNotEmpty` 等。
+        // 解析侧 QueryWrapperParser 用 endsWith("IfExists")/endsWith("IfNotEmpty") 剥后缀归一化到
+        // 基底条件方法，收集侧若只枚举基底名就会把整个变体族当伪条件剔除——
+        // D264 集成实证：`eqIfExists(...)`/`likeRightIfExists(...)` 被剔 → WHERE 里两条 `AND` 静默消失。
+        // 判定必须与解析侧同源（同一条后缀规则），不能靠再枚举一遍变体名。
+        if (CONDITION_CHAIN_METHOD_NAMES.contains(stripConditionVariantSuffix(name))) return false;
+        if (JOIN_CHAIN_METHOD_NAMES.contains(name)) return false;
+        if (WRAPPER_FACTORY_METHOD_NAMES.contains(name)) return false;
+        if (MPJ_STRUCTURE_METHOD_NAMES.contains(name)) return false;
+        // 自研链方法：qualifier 是 Wrapper 类型（变量声明类型 / 表达式类型均可判定）
+        PsiExpression qualifier = call.getMethodExpression().getQualifierExpression();
+        if (qualifier == null) return false;
+        PsiType qualifierType;
+        try {
+            qualifierType = qualifier.getType();
+        } catch (Throwable e) {
+            qualifierType = null; // runCatching.getOrNull 语义
+        }
+        return detectWrapperTypeDeep(qualifierType) == null;
+    }
+
+    /**
+     * 剥离条件变体的运行时存在性后缀，返回基底条件方法名。
+     *
+     * <p>单一来源约束：后缀集合必须与 {@code QueryWrapperParser} 的归一化分支一致
+     * （`endsWith("IfExists")` / `endsWith("IfNotEmpty")`）。两侧漂移会让「解析器认识、收集器不认识」
+     * 的方法在链上被静默剔除——这正是 D264 集成期两例红的形态。</p>
+     */
+    private static String stripConditionVariantSuffix(String name) {
+        if (name.endsWith("IfExists")) return name.substring(0, name.length() - "IfExists".length());
+        if (name.endsWith("IfNotEmpty")) return name.substring(0, name.length() - "IfNotEmpty".length());
+        return name;
+    }
+
+    /**
+     * D264 修 5：把链上调用收窄到锚点所在的赋值生命周期段。
+     *
+     * <p>比较基准是 {@code ChainCallEntry.orderOffset}（**锚点文件**坐标系），不是调用自身的 textRange：
+     * 跨文件展开出来的调用，其 textRange 属于 helper 文件，与调用方赋值点偏移不可比
+     * （R4 实测 {@code [ne]}、R8 实测 {@code []} 就是这套位置机制打架的直接后果）。</p>
+     */
+    private static List<ChainCallEntry> filterEntriesToAnchorSegment(
+            List<ChainCallEntry> entries, List<Integer> assignmentOffsets, Integer anchorOffset) {
+        if (assignmentOffsets.isEmpty() || anchorOffset == null) return entries;
+        Integer segmentStart = null;
+        for (Integer offset : assignmentOffsets) {
+            if (offset <= anchorOffset && (segmentStart == null || offset > segmentStart)) {
+                segmentStart = offset;
+            }
+        }
+        List<ChainCallEntry> out = new ArrayList<>();
+        if (segmentStart != null) {
+            for (ChainCallEntry entry : entries) {
+                if (entry.orderOffset > segmentStart) out.add(entry);
+            }
+        } else {
+            Integer firstAssignment = null;
+            for (Integer offset : assignmentOffsets) {
+                if (firstAssignment == null || offset < firstAssignment) firstAssignment = offset;
+            }
+            if (firstAssignment == null) return entries;
+            for (ChainCallEntry entry : entries) {
+                if (entry.orderOffset < firstAssignment) out.add(entry);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * MPJ / MP 结构方法（既非条件也非工厂，但属于链结构，必须允许入链——
+     * 剔除它们会把 {@code selectAs} / {@code leftJoin} / {@code selectFilter} 这类真结构从链里挖掉）。
+     */
+    private static final Set<String> MPJ_STRUCTURE_METHOD_NAMES = Set.of(
+        "selectAs", "selectAsClass", "selectSub", "selectCollection", "selectAssociation",
+        "selectFilter", "selectFunc", "selectIgnore", "selectString", "selectMaps", "selectObjs",
+        "selectLen", "allEq", "setEntity", "eqOrIsNull", "applyFunc",
+        "groupByStr", "orderByStr", "first", "lambda",
+        // D296：MPJ Str 族的另两个别名（`FuncStr.java` :359 / :394，语义同 orderByStr 的
+        // `isAsc=true` / `isAsc=false`）。漏了它们 → isPseudoConditionCall 会把调用当伪条件剔除，
+        // 表现为「解析器没实现」的假象：链上根本没有这条调用（不是解析失败，是定位不到）。
+        "orderByAscStr", "orderByDescStr",
+        "leftJoin", "rightJoin", "innerJoin", "fullJoin", "join", "on",
+        "of", "create", "execute", "updateAndNull", "getOptional", "paging", "cursor"
+    );
+
 
     /**
      * T-PreviewStmtTypeScope M2（D-2）：从全部消费证据里选出<b>决定语句类型</b>的那一条。
@@ -2544,7 +2729,61 @@ public final class WrapperLocator {
      * 解析工厂方法体 `return` 表达式中的 wrapper 构造链。
      * 如 `return new MPJLambdaWrapper<>().selectAll(...).leftJoin(...)` → [new, selectAll, leftJoin]。
      */
+    /** Kotlin 默认参数等价重载（master 同形：depth/visitedMethods 有默认值）。 */
     private static List<PsiMethodCallExpression> findFactoryReturnChain(PsiMethod method) {
+        return findFactoryReturnChain(method, 0,
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+    }
+
+    /**
+     * D264 修 2 的 return 链解析（master 2160 同语义）：多 return 分支按「方法名序列」一致性收，
+     * 不一致即放弃；只收本方法自身的 return（排除嵌套方法 / lambda 体内的）。
+     * 既有单 return 快路径（{@link #findFactoryReturnChain(PsiMethod)} 等价旧实现）由
+     * {@link #findFactoryReturnChainLegacy} 承载——两者入口按 visitedMethods 是否为空分派。
+     */
+    private static List<PsiMethodCallExpression> findFactoryReturnChain(
+            PsiMethod method, int depth, Set<PsiMethod> visitedMethods) {
+        if (depth == 0 && visitedMethods.isEmpty()) {
+            // 兼容旧入口行为：D264 前既有调用点语义零变化（单 return + ArgResolver 链收集）
+            List<PsiMethodCallExpression> legacy = findFactoryReturnChainLegacy(method);
+            if (!legacy.isEmpty()) return legacy;
+        }
+        if (method.getBody() == null) return List.of();
+        List<PsiReturnStatement> returns = new ArrayList<>();
+        for (PsiReturnStatement stmt : PsiTreeUtil.collectElementsOfType(
+                method.getBody(), PsiReturnStatement.class)) {
+            if (PsiTreeUtil.getParentOfType(stmt, PsiMethod.class) == method
+                    && PsiTreeUtil.getParentOfType(stmt, PsiLambdaExpression.class, true) == null) {
+                returns.add(stmt);
+            }
+        }
+        if (returns.isEmpty()) return List.of();
+        List<List<PsiMethodCallExpression>> chains = new ArrayList<>();
+        for (PsiReturnStatement stmt : returns) {
+            PsiExpression expr = stmt.getReturnValue();
+            if (expr == null) continue;
+            List<PsiMethodCallExpression> chain = ArgResolver.collectChainFromInitializer(expr);
+            if (chain != null && !chain.isEmpty()) chains.add(chain);
+        }
+        if (chains.isEmpty()) return List.of();
+        // 多 return 一致性：按「方法名序列」比对，不一致即放弃（不猜哪条分支）
+        java.util.Set<String> signatures = new java.util.LinkedHashSet<>();
+        for (List<PsiMethodCallExpression> chain : chains) {
+            StringBuilder sb = new StringBuilder();
+            for (PsiMethodCallExpression call : chain) {
+                sb.append(call.getMethodExpression().getReferenceName()).append(">");
+            }
+            signatures.add(sb.toString());
+        }
+        if (signatures.size() != 1) {
+            LOG.debug("D264 多 return 分支不一致，放弃展开: " + method.getName());
+            return List.of();
+        }
+        return chains.get(0);
+    }
+
+    /** 旧实现（单 return + ArgResolver 收链）：既有调用点语义保留。 */
+    private static List<PsiMethodCallExpression> findFactoryReturnChainLegacy(PsiMethod method) {
         if (method.getBody() == null) return List.of();
         PsiReturnStatement returnStatement =
             PsiTreeUtil.findChildOfType(method.getBody(), PsiReturnStatement.class);

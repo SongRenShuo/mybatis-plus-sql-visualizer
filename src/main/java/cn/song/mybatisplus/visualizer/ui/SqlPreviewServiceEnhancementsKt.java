@@ -15,6 +15,7 @@ import cn.song.mybatisplus.visualizer.model.Condition;
 import cn.song.mybatisplus.visualizer.model.ConditionView;
 import cn.song.mybatisplus.visualizer.model.DeleteStatement;
 import cn.song.mybatisplus.visualizer.model.JoinClause;
+import cn.song.mybatisplus.visualizer.model.LimitClause;
 import cn.song.mybatisplus.visualizer.model.OrderByItem;
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
 import cn.song.mybatisplus.visualizer.model.SelectStatement;
@@ -298,10 +299,12 @@ public final class SqlPreviewServiceEnhancementsKt {
             // 包装不会把它们切到子查询外面）。统一入口，尾段形态此处是空操作（deferredWrapLimit 为 null）。
             if (deferredWrapLimit != null) {
                 final String base = enhanced;
+                // lambda 捕获须 effectively final（deferredWrapLimit 上方已赋过值，此处定格）
+                final LimitClause deferredWrapLimitFinal = deferredWrapLimit;
                 enhanced = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
                         dialect, method.getProject(), () ->
                                 cn.song.mybatisplus.visualizer.sql.Dialect.appendOrWrapLimit(
-                                        dialect, base.trim(), deferredWrapLimit, "\n"));
+                                        dialect, base.trim(), deferredWrapLimitFinal, "\n"));
             }
             // T-J15：@QueryHints 逐条注释
             notes.addAll(JpaQueryEnhancer.queryHintNotes(method));
@@ -994,7 +997,7 @@ public final class SqlPreviewServiceEnhancementsKt {
             }
         }
         Dialect dialect = dialectOf != null ? dialectOf.apply(result, anchor) : perfAdviceDialect(result, project, anchor);
-        List<cn.song.mybatisplus.visualizer.model.PerfWarning> warnings = cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
+        List<cn.song.mybatisplus.visualizer.sql.perf.PerfWarning> warnings = cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
                 .analyze(result.getSql(), dialect, boundAnsiQuotesOrNull(project));
         return result.withPerfWarnings(warnings == null || warnings.isEmpty() ? null : warnings);
     }

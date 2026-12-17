@@ -1019,7 +1019,7 @@ public final class SqlPreviewPanelResultViewKt {
      */
     public static boolean copyError(@NotNull SqlPreviewPanel p) {
         CopyMessageKind kind = copyMessageKind(p);
-        String text;
+        String text = null;
         switch (kind) {
             // D321：错误档按「警示槽 > 横幅」取**唯一**来源（文案与内容同源，不拼接）。
             // errorCopySource 在 ERROR 档下必然非 null（分档判据即「两个来源任一在场」），
@@ -1041,6 +1041,7 @@ public final class SqlPreviewPanelResultViewKt {
                 return false;
             }
         }
+        if (text == null) return false;
         UiTextClipboard.copy(text);
         return true;
     }

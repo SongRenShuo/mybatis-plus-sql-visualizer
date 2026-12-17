@@ -163,7 +163,9 @@ public final class PerfRulesBatch5 {
                 messageKey = "perf.param_limit_exceeded";
             }
             return List.of(new PerfWarning(
-                    getRuleId(),
+                    // master 语义：Kotlin 属性 `ruleId`（实例态）——evaluate 是 static，经 INSTANCE 取
+                    // 不可变单例的 ruleId（getRuleId() 纯常量返回，无状态依赖）。
+                    ParamLimitRule.INSTANCE.getRuleId(),
                     severity,
                     messageKey,
                     List.of(String.valueOf(maxSize), dialect.getName(), String.valueOf(limit))));

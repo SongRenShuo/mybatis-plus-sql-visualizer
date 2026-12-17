@@ -96,7 +96,7 @@ public final class MpjJoinSupport {
             String text = firstFragment != null ? firstFragment.getText() : null;
             if (text == null) return null;
             if (!text.stripTrailing().endsWith(".class") && (text.contains(" ") || text.contains("(") || text.contains("{"))) {
-                int startIndex = (args.size() >= 2 && isFlagArgument(args.get(0))) ? 1 : 0;
+                int startIndex = (args.size() >= 2 && WrapperConverterKt.isFlagArgument(args.get(0))) ? 1 : 0;
                 SqlFragment sql = WrapperConverterKt.asSqlFragment(argAt(args, startIndex));
                 if (sql == null) return null;
                 List<SqlValue> bindings = new ArrayList<>();

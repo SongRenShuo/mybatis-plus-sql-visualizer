@@ -117,7 +117,7 @@ final class FrameJumpAnchor {
             int line,
             int lineCount,
             List<Integer> methodRange,
-            int classLine,
+            int classLine
     ) {
         if (classLine <= 0) return new Unresolved(JumpReason.UNRESOLVED);
         if (methodRange != null) {
@@ -213,9 +213,9 @@ final class FrameJumpAnchor {
                         frame.line(),
                         target.lineCount,
                         target.methodRange,
-                        target.classLine,
+                        target.classLine
                 ),
-                target,
+                target
         );
     }
 
@@ -257,7 +257,7 @@ final class FrameJumpAnchor {
                 methodRangeOf(psiMethod, document),
                 document != null ? document.getLineNumber(psiClass.getTextRange().getStartOffset()) + 1 : CLASS_LINE_RESOLVED,
                 warmed,
-                label,
+                label
         );
     }
 
@@ -288,7 +288,7 @@ final class FrameJumpAnchor {
 
     private static FrameJumpTarget unresolvedTarget(StackFrameEntry frame) {
         return new FrameJumpTarget(
-                null, null, null, false, 0, null, CLASS_LINE_UNRESOLVED, null, frame.fqcn(),
+                null, null, null, false, 0, null, CLASS_LINE_UNRESOLVED, null, frame.fqcn()
         );
     }
 
@@ -386,7 +386,7 @@ final class FrameJumpAnchor {
             StackFrameEntry frame,
             Function<StackFrameEntry, FrameJumpTarget> resolver,
             Consumer<FrameJumpPlan> opener,
-            Disposable owner,
+            Disposable owner
     ) {
         if (resolver != null) {
             deliverFrameJump(project, decideFrameJump(frame, resolver.apply(frame)), opener);
@@ -529,7 +529,7 @@ final class FrameJumpAnchor {
                     NOTIFICATION_GROUP_ID,
                     MpSqlVisualizerBundle.message("panel.stackPopup.title"),
                     body,
-                    NotificationType.INFORMATION,
+                    NotificationType.INFORMATION
             ).notify(project);
         } catch (Throwable ignored) {
             // 通知通道异常不反噬跳转链（headless / 无窗口环境）

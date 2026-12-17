@@ -277,25 +277,6 @@ public final class PreviewResult {
      * 空表 = 无缺失（真实文件来源通常由跨命名空间解析补齐，默认空表 ⇒ 既有链路零感知）。</p>
      */
     private final List<String> missingFragmentIds;
-    /**
-     * T-OracleLimitShape 第二步（D-5）：分页<b>模型</b>——面板重渲染时用它与当前方言重新渲染分页形态。
-     *
-     * <p>为什么不能只靠 {@code paginationLimitLine}：Oracle 5.x / 已知 ≤11g 的 ROWNUM 形态是
-     * <b>整条语句包装</b>（{@code SELECT * FROM ( … ) WHERE ROWNUM <= n}），没有「一行尾段」可以带回来。
-     * 故模型级重渲染后由面板用本字段 + 当前方言经 {@code Dialect.appendOrWrapLimit} 重新包装。</p>
-     *
-     * <p>尾段形态同样填本字段（面板优先用它，产物与 {@code paginationLimitLine} 逐字一致）；
-     * null = 未分页 / 已含手写 LIMIT / 开关关闭。</p>
-     */
-    private final LimitClause paginationLimitClause;
-    /**
-     * D328 D3：注解链的 MP 占位<b>片段来源</b>摘要（{@code MP 片段: wrapper（已注入 N 段）} /
-     * {@code MP 片段: wrapper 未产生此片段}）。
-     *
-     * <p>失败原因不在这里——它们走 {@code warning} 横幅；本字段只回答「有没有注入」。
-     * null = 本链没有 MP 占位（XML/Wrapper/JPA 链一律 null，既有 meta 行逐字不变）。</p>
-     */
-    private final String ewFragmentSource;
 
     /**
      * T-OracleLimitShape 第二步（D-5）：分页<b>模型</b>——面板重渲染时用它与当前方言重新渲染分页形态。

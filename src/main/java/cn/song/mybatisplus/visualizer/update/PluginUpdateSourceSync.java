@@ -265,7 +265,7 @@ public final class PluginUpdateSourceSync {
             logOnce(KEY_PROBE, "plugin update source service probe failed — " + reasonOf(failure));
             return null;
         }
-        if (!(probe instanceof Available available)) return null;
+        if (!(probe instanceof Probe.Available available)) return null;
         try {
             return available.api().currentHost();
         } catch (Throwable failure) {
@@ -307,7 +307,7 @@ public final class PluginUpdateSourceSync {
     }
 
     /** host 等价判定（首尾空白/尾斜杠不计差异）；两侧都为空视为等价。 */
-    static boolean sameHost(@Nullable String left, @Nullable String right) {
+    public static boolean sameHost(@Nullable String left, @Nullable String right) {
         String l = normalizeHost(left);
         String r = normalizeHost(right);
         return l == null ? r == null : l.equals(r);
@@ -349,7 +349,7 @@ public final class PluginUpdateSourceSync {
             probe = new Probe.Unavailable(reasonOf(failure));
         }
         SourceApi api;
-        if (probe instanceof Available available) {
+        if (probe instanceof Probe.Available available) {
             api = available.api();
         } else if (probe instanceof Probe.Unavailable unavailable) {
             logOnce(KEY_UNAVAILABLE,
@@ -659,7 +659,7 @@ public final class PluginUpdateSourceSync {
                         + " createCustomRepositoryPluginUpdateSourceId，" + facadeClassName + " 上也无"
                         + " createRepository(String) — 平台改过来源工厂形态，本插件这一版还不认识");
             }
-            return new Available(new ReflectiveSourceApi(service, pluginId, readMethod, writeMethod, factory));
+            return new Probe.Available(new ReflectiveSourceApi(service, pluginId, readMethod, writeMethod, factory));
         }
 
         /** Kotlin 默认参数等价重载（生产入口）。 */
@@ -677,7 +677,7 @@ public final class PluginUpdateSourceSync {
         static SourceApi create(@NotNull String serviceClassName, @NotNull String pluginIdClassName,
                                 @NotNull String facadeClassName) {
             Probe result = probe(serviceClassName, pluginIdClassName, facadeClassName);
-            return result instanceof Available available ? available.api() : null;
+            return result instanceof Probe.Available available ? available.api() : null;
         }
 
         /**

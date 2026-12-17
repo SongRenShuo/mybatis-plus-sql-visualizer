@@ -43,25 +43,6 @@ public interface Dialect {
     String renderLimit(LimitClause limit);
 
 
-    /**
-     * **包装形态**分页通道（T-OracleLimitShape 第二步 §三-1 / D-1）：把整条 {@code sql} 包进分页子查询。
-     *
-     * <p>默认 {@code null} = 本方言**不包装**（尾段形态够用），调用方回落 {@link #renderLimit} 的现行为——其余 14 个
-     * 方言因此**零改动、零产物变化**（D-1：接口通用、只有 {@link OracleDialect} 覆写；SQL Server 的
-     * {@code OFFSET…FETCH} 与 PG 系 {@code LIMIT} 都是真尾段，不需要包装）。</p>
-     *
-     * <p>覆写方（当前只有 Oracle）按「Hibernate 大版本 × 服务端版本」决定返回包装还是 null：
-     * 形态决策见 {@link OracleLimitShape}，版本探测见 {@link OracleLimitShapeProbe}，生效上下文见
-     * {@link OracleLimitShapeContext}。</p>
-     *
-     * @param sql       已渲染好的语句（不含分页；可多行）
-     * @param limit     分页模型
-     * @param separator 包装各片段的分隔符（{@code \n} = 多行预览；{@code " "} = 压缩预览，与尾段同一口径）
-     * @return 包装后的整条 SQL；null = 本方言/本次形态不包装
-     */
-    default String renderWrappedLimit(String sql, LimitClause limit, String separator) {
-        return null;
-    }
 
     /**
      * 分页渲染**统一入口**（T-OracleLimitShape 第二步 §三-2）：先问包装通道 {@link #renderWrappedLimit}，

@@ -198,7 +198,7 @@ public class DegradationBanner extends JBPanel<DegradationBanner> {
      */
     @Nullable
     public java.util.AbstractMap.SimpleEntry<Kind, String> visibleProblem() {
-        if (!isVisible) return null;
+        if (!isVisible()) return null;
         Kind kind = currentKind;
         if (kind == null) return null;
         String text = label.getText();

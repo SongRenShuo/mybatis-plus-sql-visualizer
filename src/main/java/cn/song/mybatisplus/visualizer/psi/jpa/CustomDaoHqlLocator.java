@@ -604,7 +604,7 @@ public final class CustomDaoHqlLocator {
      * @return Pair(HQL 文本, 是否纯字面量)；不可静态求值时为 {@code (null, false)}
      */
     @NotNull
-    static HqlStringResult extractHqlTextForPreview(@NotNull PsiExpression expression) {
+    public static HqlStringResult extractHqlTextForPreview(@NotNull PsiExpression expression) {
         return extractHqlString(expression);
     }
 
@@ -1042,7 +1042,10 @@ public final class CustomDaoHqlLocator {
      * @param hql     HQL 字符串（纯字面量直接取值；变量引用或拼接时为拼接结果）；可能为 null
      * @param literal 是否为纯字面量（true=直接字面量；false=变量引用或拼接）
      */
-    private static final class HqlStringResult {
+    // T-SyncK2JMaster182：master 侧 internal（模块内可见）；k2j 无模块边界，ui/gutter 跨包消费
+    // （HqlDefinitionSiteGutterLineMarkerProvider / HqlForwardedCallSiteGutterLineMarkerProvider），
+    // 提升为 public static（可见性订正，语义不变）。
+    public static final class HqlStringResult {
     private final @Nullable String hql;
     private final boolean literal;
 

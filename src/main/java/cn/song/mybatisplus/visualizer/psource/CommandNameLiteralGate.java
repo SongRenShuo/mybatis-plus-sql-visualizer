@@ -68,7 +68,7 @@ public final class CommandNameLiteralGate {
      */
     private static final Set<String> STANDALONE_SQL_KEYWORDS = Set.of(
         "begin", "commit", "rollback", "call", "checkpoint", "vacuum", "analyze",
-        "commitwork", "rollbackwork", "starttransaction", "settransaction",
+        "commitwork", "rollbackwork", "starttransaction", "settransaction"
     );
 
     /** SQL 结构字符集：出现在字面量里即说明是语句文本而非命令名。 */

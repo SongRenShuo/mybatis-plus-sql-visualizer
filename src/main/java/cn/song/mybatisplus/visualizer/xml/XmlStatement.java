@@ -1,6 +1,8 @@
 // T-SyncK2JMaster187 增量（O-77 T-EwStatementScope）：新增 rawText 组件
 package cn.song.mybatisplus.visualizer.xml;
 
+import java.util.List;
+
 /**
  * 解析出的语句（id + SqlNode 树 + parameterType 元信息）。
  *

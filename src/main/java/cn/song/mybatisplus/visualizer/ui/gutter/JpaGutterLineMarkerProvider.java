@@ -139,7 +139,7 @@ public class JpaGutterLineMarkerProvider implements LineMarkerProvider {
         // ⚠ 依赖 laneB（psi）车道同批落地的 MapParamsQueryLocator.java——psiB 波1 已含。
         if (call != null && call.getMethodExpression().getReferenceNameElement() == element
                 && isMapParamsAnchorName(call.getMethodExpression().getReferenceName())
-                && MapParamsQueryLocator.INSTANCE.isAnchor(call)) {
+                && MapParamsQueryLocator.isAnchor(call)) {
             return new LineMarkerInfo<PsiElement>(
                     element,
                     element.getTextRange(),

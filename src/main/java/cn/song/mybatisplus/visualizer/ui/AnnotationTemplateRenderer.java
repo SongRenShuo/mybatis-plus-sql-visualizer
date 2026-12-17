@@ -92,10 +92,10 @@ public final class AnnotationTemplateRenderer {
     public static Rendered render(MapperAnnotationTemplate template, String wrapperSql, List<String> paramNames) {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> missing = new ArrayList<>();
-        for (EwPlaceholder placeholder : XmlEwExpander.placeholders(template.sqlText())) {
+        for (EwPlaceholder placeholder : XmlEwExpander.placeholders(template.getSqlText())) {
             // 只展开「本模版自己的变量」：注解里若是别的参数（`${other.customSqlSegment}`），那不是这次
             // wrapper 的片段，留给 OGNL 走模拟参数并如实报错（判定层已按同名过滤，此处兜底）。
-            if (!placeholder.variable().equals(template.variable())) continue;
+            if (!placeholder.variable().equals(template.getVariable())) continue;
             String fragment = fragmentOf(placeholder.kind(), wrapperSql);
             if (fragment == null) {
                 missing.add("${" + placeholder.variable() + "." + placeholder.kind() + "} 需要 wrapper 的"
@@ -106,7 +106,7 @@ public final class AnnotationTemplateRenderer {
         }
         Map<String, Object> extraBindings = fields.isEmpty()
             ? Map.of()
-            : Map.of(template.variable(), new MockObject(fields));
+            : Map.of(template.getVariable(), new MockObject(fields));
 
         // 车道B 负责 AnnotationSqlParser 增量：master 增加了 extraBindings 形参（T2-3/FR-0050）。
         // k2j 的 parse 暂无该重载——这里用「注解文本 + extraBindings 透传」等价构造（XmlPreviewModel.from
@@ -126,9 +126,9 @@ public final class AnnotationTemplateRenderer {
     private static XmlPreviewModel buildModelWithExtraBindings(
             MapperAnnotationTemplate template, List<String> paramNames, Map<String, Object> extraBindings) {
         var node = new cn.song.mybatisplus.visualizer.xml.MixedSqlNode(
-            List.of(new cn.song.mybatisplus.visualizer.xml.TextSqlNode(template.sqlText())));
+            List.of(new cn.song.mybatisplus.visualizer.xml.TextSqlNode(template.getSqlText())));
         var statement = new cn.song.mybatisplus.visualizer.xml.XmlStatement(
-            "annotation", template.statementKind(), node, null);
+            "annotation", template.getStatementKind(), node, null);
         return XmlPreviewModel.from(
             statement, List.of(),
             new java.util.LinkedHashSet<>(paramNames), java.util.Map.of(), extraBindings,

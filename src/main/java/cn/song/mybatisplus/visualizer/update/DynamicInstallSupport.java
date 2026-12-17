@@ -8,6 +8,8 @@ import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.util.BuildNumber;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
@@ -262,7 +264,7 @@ public final class DynamicInstallSupport {
         }
         Path quarantined;
         try {
-            quarantined = copiesQuarantiner.apply(copies.others(), pluginsDir);
+            quarantined = copiesQuarantiner.quarantine(copies.others(), pluginsDir);
         } catch (Exception e) {
             LOG.warn(
                 "auto-quarantine of " + copies.others().size() + " duplicate plugin copies failed ("

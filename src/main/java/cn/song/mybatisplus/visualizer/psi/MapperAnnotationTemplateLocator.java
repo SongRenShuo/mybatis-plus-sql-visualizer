@@ -88,7 +88,7 @@ public final class MapperAnnotationTemplateLocator {
         // 5. 定位 wrapper 实参对应的形参，其名（@Param 优先）必须与占位变量名一致
         PsiParameter wrapperParam = findWrapperParam(call, method, placeholders, wrapperName);
         if (wrapperParam == null) return null;
-        String wrapperParamName = describe(wrapperParam).first();
+        String wrapperParamName = describe(wrapperParam).getKey();
         EwPlaceholder matched = null;
         for (EwPlaceholder placeholder : placeholders) {
             if (placeholder.variable().equals(wrapperParamName)) {
@@ -193,9 +193,9 @@ public final class MapperAnnotationTemplateLocator {
         List<String> paramNames = new ArrayList<>(parameters.length);
         List<Boolean> paramWrapperTyped = new ArrayList<>(parameters.length);
         for (PsiParameter parameter : parameters) {
-            var described = describe(parameter);
-            paramNames.add(described.first());
-            paramWrapperTyped.add(described.second());
+            java.util.AbstractMap.SimpleEntry<String, Boolean> described = describe(parameter);
+            paramNames.add(described.getKey());
+            paramWrapperTyped.add(described.getValue());
         }
 
         if (wrapperName != null) {
