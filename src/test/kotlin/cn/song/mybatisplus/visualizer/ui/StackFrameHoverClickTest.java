@@ -120,7 +120,17 @@ public class StackFrameHoverClickTest {
         StackFrameHover hover = new StackFrameHover(null, null, captured::set);
         hover.frameTargetResolver = f -> target;
         try {
-            onEdt(() -> hover.navigateTo(frame));
+            try {
+                onEdt(() -> {
+                    try {
+                        hover.navigateTo(frame);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
         } finally {
             hover.dispose();
         }

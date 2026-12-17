@@ -74,7 +74,7 @@ public class UpdateSourceHostsTest {
     @Test
     public void 探测异常按不可达收口不外抛() {
         UpdateSourceHosts.setProbe((url, timeoutMs) -> {
-            throw new java.net.SocketTimeoutException("timed out");
+            throw new RuntimeException(new java.net.SocketTimeoutException("timed out"));
         });
         assertFalse("超时/异常一律 false，不外抛（安装收尾不能让网络把安装判失败）",
             UpdateSourceHosts.reachable(UpdateSourceHosts.REPO_URL));

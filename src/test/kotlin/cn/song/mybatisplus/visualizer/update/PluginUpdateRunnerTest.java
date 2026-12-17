@@ -165,9 +165,9 @@ public class PluginUpdateRunnerTest {
                         (url, target) -> { try { copyTo(zip, target); } catch (java.io.IOException e) { throw new RuntimeException(e); } },
                         path -> {
                             installCalled[0] = true;
-                            return PluginUpdateRunner.InstalledRestartRequired.INSTANCE;
+                            return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
                         }));
-        assertEquals(PluginUpdateRunner.InstalledRestartRequired.INSTANCE, result);
+        assertEquals(new PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result);
         assertTrue(installCalled[0]);
     }
 
@@ -185,7 +185,7 @@ public class PluginUpdateRunnerTest {
                         }
                         tempFiles.add(target.toFile());
                     },
-                    path -> PluginUpdateRunner.InstalledRestartRequired.INSTANCE);
+                    path -> new PluginUpdateRunner.InstallResult.InstalledRestartRequired());
             assertTrue(tempFiles.stream().allMatch(f -> !f.exists()));
         } finally {
             FileUtil.delete(tempDir);
@@ -218,7 +218,7 @@ public class PluginUpdateRunnerTest {
                 },
                 path -> {
                     installCalled[0] = true;
-                    return PluginUpdateRunner.InstalledRestartRequired.INSTANCE;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
                 });
         assertTrue(result instanceof InstallResult.Failed);
         assertFalse(installCalled[0]);
@@ -229,7 +229,7 @@ public class PluginUpdateRunnerTest {
         InstallResult result = PluginUpdateRunner.downloadAndInstall(manifest, null,
                 (url, target) -> {
                 },
-                path -> PluginUpdateRunner.InstalledRestartRequired.INSTANCE);
+                path -> new PluginUpdateRunner.InstallResult.InstalledRestartRequired());
         assertTrue(result instanceof InstallResult.Failed);
     }
 
@@ -261,7 +261,7 @@ public class PluginUpdateRunnerTest {
                 },
                 path -> {
                     installCalled[0] = true;
-                    return new PluginUpdateRunner.InstalledRestartRequired();
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
                 });
         assertEquals(new InstallResult.NotPublished(404), result);
         assertFalse("包没发布时不得进入安装", installCalled[0]);
