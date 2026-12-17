@@ -33,7 +33,7 @@ class UpdateSourceMigrationTest {
         PluginUpdateSourceSync.resetForTest()
         UpdateSourceMigration.resetForTest()
         // 绝不在单测里触发平台自己的来源初始化（它会联网查 Marketplace）
-        PluginUpdateSourceSync.initializerInvoker = { false }
+        PluginUpdateSourceSync.setInitializerInvoker({ false })
     }
 
     @After
@@ -51,11 +51,11 @@ class UpdateSourceMigrationTest {
     /** 走真实反射面：读当前 host、写来源都落在这个 fake 平台上。 */
     private fun useFakePlatform(current: String? = null): FakeSourceApi {
         val api = FakeSourceApi(current)
-        PluginUpdateSourceSync.apiFactory = { PluginUpdateSourceSync.Probe.Available(api) }
+        PluginUpdateSourceSync.setApiFactory({ PluginUpdateSourceSync.Probe.Available(api) })
         return api
     }
 
-    private fun migrate(policy: String): UpdateSourceMigration.Result = UpdateSourceMigration.migrate(policy = policy)
+    private fun migrate(policy: String): UpdateSourceMigration.Result = UpdateSourceMigration.migrate(policy)
 
     // ---------- 四态 ----------
 
@@ -65,7 +65,7 @@ class UpdateSourceMigrationTest {
 
         val result = migrate(UpdateSourcePolicy.MARKETPLACE)
 
-        assertTrue("已是目标态就不该再写: $result", result is UpdateSourceMigration.Result.NoAction)
+        assertTrue("已是目标态就不该再写: $result", result is UpdateSourceMigration.NoAction)
         assertTrue("已登记且一致时不得重复写入: ${api.writes}", api.writes.isEmpty())
     }
 
@@ -73,7 +73,7 @@ class UpdateSourceMigrationTest {
     fun `未登记时写Marketplace`() {
         val api = useFakePlatform(null)
 
-        assertEquals(UpdateSourceMigration.Result.Migrated, migrate(UpdateSourcePolicy.MARKETPLACE))
+        assertEquals(UpdateSourceMigration.Migrated.INSTANCE, migrate(UpdateSourcePolicy.MARKETPLACE))
         assertEquals(
             "未登记要补一条 Marketplace（顺带治插件页黄字）",
             listOf(PluginUpdateSourceSync.MARKETPLACE_HOST),
@@ -85,7 +85,7 @@ class UpdateSourceMigrationTest {
     fun `旧Gitee来源在marketplace策略下改写Marketplace`() {
         val api = useFakePlatform(UpdateSourceHosts.REPO_URL)
 
-        assertEquals(UpdateSourceMigration.Result.Migrated, migrate(UpdateSourcePolicy.MARKETPLACE))
+        assertEquals(UpdateSourceMigration.Migrated.INSTANCE, migrate(UpdateSourcePolicy.MARKETPLACE))
         assertEquals(
             "旧自研安装器写的 Gitee 来源必须被纠正，否则老用户不重装就收不到市场更新",
             listOf(PluginUpdateSourceSync.MARKETPLACE_HOST),
@@ -100,7 +100,7 @@ class UpdateSourceMigrationTest {
 
         val result = migrate(UpdateSourcePolicy.CUSTOM)
 
-        assertTrue("回滚档下 Gitee 就是用户要的，不改: $result", result is UpdateSourceMigration.Result.NoAction)
+        assertTrue("回滚档下 Gitee 就是用户要的，不改: $result", result is UpdateSourceMigration.NoAction)
         assertTrue("custom 策略不得改写来源: ${api.writes}", api.writes.isEmpty())
     }
 
@@ -111,7 +111,7 @@ class UpdateSourceMigrationTest {
 
         val result = migrate(UpdateSourcePolicy.MARKETPLACE)
 
-        assertTrue("别人的仓库不归我们管: $result", result is UpdateSourceMigration.Result.NoAction)
+        assertTrue("别人的仓库不归我们管: $result", result is UpdateSourceMigration.NoAction)
         assertTrue("绝不批量改其它自定义 host（企业/用户自己的域）: ${api.writes}", api.writes.isEmpty())
         assertEquals("来源必须保持原样", foreign, PluginUpdateSourceSync.currentHost())
     }
@@ -122,10 +122,10 @@ class UpdateSourceMigrationTest {
     fun `幂等_改写后第二次不写`() {
         val api = useFakePlatform(UpdateSourceHosts.REPO_URL)
 
-        assertEquals(UpdateSourceMigration.Result.Migrated, migrate(UpdateSourcePolicy.MARKETPLACE))
+        assertEquals(UpdateSourceMigration.Migrated.INSTANCE, migrate(UpdateSourcePolicy.MARKETPLACE))
         val second = migrate(UpdateSourcePolicy.MARKETPLACE)
 
-        assertTrue("第二次应判无需动作: $second", second is UpdateSourceMigration.Result.NoAction)
+        assertTrue("第二次应判无需动作: $second", second is UpdateSourceMigration.NoAction)
         assertEquals("只写一次: ${api.writes}", 1, api.writes.size)
     }
 
@@ -141,14 +141,14 @@ class UpdateSourceMigrationTest {
 
     @Test
     fun `服务不可用时静默`() {
-        PluginUpdateSourceSync.apiFactory = { PluginUpdateSourceSync.Probe.Unavailable("no service in test") }
+        PluginUpdateSourceSync.setApiFactory({ PluginUpdateSourceSync.Probe.Unavailable("no service in test") })
 
         val result = migrate(UpdateSourcePolicy.MARKETPLACE)
 
-        assertTrue("服务缺失只记一条 info，不抛不闹: $result", result is UpdateSourceMigration.Result.Skipped)
+        assertTrue("服务缺失只记一条 info，不抛不闹: $result", result is UpdateSourceMigration.Skipped)
         assertTrue(
             "原因要说清是服务不可用（对账用）",
-            (result as UpdateSourceMigration.Result.Skipped).reason.contains("unavailable"),
+            (result as UpdateSourceMigration.Skipped).reason.contains("unavailable"),
         )
     }
 
