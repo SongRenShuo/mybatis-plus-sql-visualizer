@@ -66,18 +66,18 @@ class CustomDaoHqlLocatePathCostTest : BasePlatformTestCase() {
         assertEquals(
             "provider 应为每个 DAO 调用点各走一次路径 1（精确匹配）",
             daoCallCount,
-            CustomDaoHqlLocator.path1Runs.get(),
+            CustomDaoHqlLocator.path1RunsForTest().get(),
         )
         assertEquals(
             "provider 绝不能走路径 3（扫整个方法体）——走了就是报告 §4.1 断言的 N×M",
             0,
-            CustomDaoHqlLocator.path3Runs.get(),
+            CustomDaoHqlLocator.path3RunsForTest().get(),
         )
         assertEquals(
             "路径 3 一旦被走，bodyScanCalls = 调用点数 × 体内调用总数（此处应为 5×55=275）；" +
                 "provider 真实形态下必须为 0",
             0,
-            CustomDaoHqlLocator.bodyScanCalls.get(),
+            CustomDaoHqlLocator.bodyScanCallsForTest().get(),
         )
     }
 
@@ -102,11 +102,11 @@ class CustomDaoHqlLocatePathCostTest : BasePlatformTestCase() {
             "from X0",
             hit!!.hql,
         )
-        assertEquals("一次路径 3 调用", 1, CustomDaoHqlLocator.path3Runs.get())
+        assertEquals("一次路径 3 调用", 1, CustomDaoHqlLocator.path3RunsForTest().get())
         assertEquals(
             "一次路径 3 的成本 = 体内全部方法调用数（55）",
             55,
-            CustomDaoHqlLocator.bodyScanCalls.get(),
+            CustomDaoHqlLocator.bodyScanCallsForTest().get(),
         )
     }
 
@@ -122,7 +122,7 @@ class CustomDaoHqlLocatePathCostTest : BasePlatformTestCase() {
         CustomDaoHqlLocator.resetCostCountersForTest()
         assertEquals("取第二个 DAO 调用应返回其自身 HQL", "from X1", CustomDaoHqlLocator.locate(daoCalls[1])!!.hql)
         assertEquals("取第四个 DAO 调用应返回其自身 HQL", "from X3", CustomDaoHqlLocator.locate(daoCalls[3])!!.hql)
-        assertEquals("两次都是路径 1", 2, CustomDaoHqlLocator.path1Runs.get())
-        assertEquals("零路径 3", 0, CustomDaoHqlLocator.path3Runs.get())
+        assertEquals("两次都是路径 1", 2, CustomDaoHqlLocator.path1RunsForTest().get())
+        assertEquals("零路径 3", 0, CustomDaoHqlLocator.path3RunsForTest().get())
     }
 }

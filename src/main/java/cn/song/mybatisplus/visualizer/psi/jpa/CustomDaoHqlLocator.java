@@ -178,11 +178,24 @@ public final class CustomDaoHqlLocator {
     final java.util.concurrent.atomic.AtomicInteger path3Runs = new java.util.concurrent.atomic.AtomicInteger();
     final java.util.concurrent.atomic.AtomicInteger bodyScanCalls = new java.util.concurrent.atomic.AtomicInteger();
 
-    /** T-PerfSweep35 券01：测试前清零取证缝（master resetCostCountersForTest 等价）。 */
-    void resetCostCountersForTest() {
-        path1Runs.set(0);
-        path3Runs.set(0);
-        bodyScanCalls.set(0);
+    /** T-PerfSweep35 券01：测试前清零取证缝（master companion resetCostCountersForTest 等价）。 */
+    public static void resetCostCountersForTest() {
+        INSTANCE.path1Runs.set(0);
+        INSTANCE.path3Runs.set(0);
+        INSTANCE.bodyScanCalls.set(0);
+    }
+
+    /** 跨包测试只读入口（Kotlin companion 属性 → Java 静态访问器）。 */
+    public static java.util.concurrent.atomic.AtomicInteger path1RunsForTest() {
+        return INSTANCE.path1Runs;
+    }
+
+    public static java.util.concurrent.atomic.AtomicInteger path3RunsForTest() {
+        return INSTANCE.path3Runs;
+    }
+
+    public static java.util.concurrent.atomic.AtomicInteger bodyScanCallsForTest() {
+        return INSTANCE.bodyScanCalls;
     }
 
     private CustomDaoHqlLocator() {
