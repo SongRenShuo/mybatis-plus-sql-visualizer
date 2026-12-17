@@ -21,6 +21,8 @@
     "README.md",
     "contract.json",
     "render.schema.json",
+    "render-result.schema.json",
+    "vocabulary.json",
     "mcp/tools.json",
     "mcp/schemas/sqlv_check_sql.schema.json",
     "mcp/schemas/sqlv_crud_sql.schema.json",
