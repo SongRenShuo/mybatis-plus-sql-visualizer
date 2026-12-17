@@ -1758,6 +1758,19 @@ public final class SqlPreviewPanelExecutionKt {
      * 幂等场景），不适用白名单，否则二次点击会被误拒。</p>
      */
     public static void explainSql(@NotNull SqlPreviewPanel p) {
+        explainSql(p, false);
+    }
+
+    /**
+     * D273（2026-11-28）：{@code forceStructured=true} 是「查看计划树」的一次性入口——
+     * 等价于「仅本次把 {@code explainStructuredRender} 当开启」，**不写任何设置项**（避免历史事故
+     * 那种「点一次永久改配置」的单向门，见 {@link #enableStructuredExplainAndRetry} 的 KDoc）。
+     * 默认 false 时行为与本函数改动前逐字一致。
+     *
+     * <p>D310（2026-11-30）：D273 的「查看计划树」从主按钮行移进「更多」菜单（moreActions 末位，
+     * 常驻不按方言过滤——方言不支持由 decide() 既有降级链说明），动作体仍是本入口。</p>
+     */
+    public static void explainSql(@NotNull SqlPreviewPanel p, boolean forceStructured) {
         Project proj = p.project;
         if (proj == null) return;
         String sql;
@@ -1827,7 +1840,8 @@ public final class SqlPreviewPanelExecutionKt {
         // 代际先递增（所有路径）——作废前一次提交的在途结构化回调
         p.explainStructuredGeneration++;
         submitExplainOrStructured(p, proj, dialect, explainSql,
-                executionDialectGateRequest(p, ExecutionDialectGate.Intent.EXPLAIN));
+                executionDialectGateRequest(p, ExecutionDialectGate.Intent.EXPLAIN),
+                true, false, forceStructured);
     }
 
     /**
@@ -2050,7 +2064,7 @@ public final class SqlPreviewPanelExecutionKt {
                                                  @NotNull cn.song.mybatisplus.visualizer.sql.Dialect dialect,
                                                  @NotNull String explainSql,
                                                  @NotNull ExecutionDialectGate.Request dialectGateRequest) {
-        submitExplainOrStructured(p, proj, dialect, explainSql, dialectGateRequest, true, false);
+        submitExplainOrStructured(p, proj, dialect, explainSql, dialectGateRequest, true, false, false);
     }
 
     /** Kotlin 默认参数等价重载：{@code rerendered=false}（T-DialectInferPollution W7 防循环旗标）。 */
@@ -2059,19 +2073,34 @@ public final class SqlPreviewPanelExecutionKt {
                                                  @NotNull String explainSql,
                                                  @NotNull ExecutionDialectGate.Request dialectGateRequest,
                                                  boolean allowDataSourcePrompt) {
-        submitExplainOrStructured(p, proj, dialect, explainSql, dialectGateRequest, allowDataSourcePrompt, false);
+        submitExplainOrStructured(p, proj, dialect, explainSql, dialectGateRequest, allowDataSourcePrompt, false, false);
     }
 
-    /**
-     * @param allowDataSourcePrompt T-UI030：重试路径禁止再弹数据源选择器（防「取消 → 再弹 → 再取消」循环）。
-     * @param rerendered            T-DialectInferPollution W7：本链已自动重渲染过一次（防闸门重提交循环）。
-     */
+    /** Kotlin 默认参数等价重载：{@code forceStructured=false}（D273 一次性入口旗标）。 */
     public static void submitExplainOrStructured(@NotNull SqlPreviewPanel p, @NotNull Project proj,
                                                  @NotNull cn.song.mybatisplus.visualizer.sql.Dialect dialect,
                                                  @NotNull String explainSql,
                                                  @NotNull ExecutionDialectGate.Request dialectGateRequest,
                                                  boolean allowDataSourcePrompt,
                                                  boolean rerendered) {
+        submitExplainOrStructured(p, proj, dialect, explainSql, dialectGateRequest, allowDataSourcePrompt,
+                rerendered, false);
+    }
+
+    /**
+     * @param allowDataSourcePrompt T-UI030：重试路径禁止再弹数据源选择器（防「取消 → 再弹 → 再取消」循环）。
+     * @param rerendered            T-DialectInferPollution W7：本链已自动重渲染过一次（防闸门重提交循环）。
+     * @param forceStructured       D273：用户本次显式点「查看计划树」——仅本条链把开关当开启，**不写设置项**。
+     *                              与 {@code allowDataSourcePrompt} 独立：前者控制「是否弹源选择器」，
+     *                              本条控制「通道判定是否跳过开关」。
+     */
+    public static void submitExplainOrStructured(@NotNull SqlPreviewPanel p, @NotNull Project proj,
+                                                 @NotNull cn.song.mybatisplus.visualizer.sql.Dialect dialect,
+                                                 @NotNull String explainSql,
+                                                 @NotNull ExecutionDialectGate.Request dialectGateRequest,
+                                                 boolean allowDataSourcePrompt,
+                                                 boolean rerendered,
+                                                 boolean forceStructured) {
         PluginSettings.State settings = PluginSettings.getInstance().getState();
         Object boundDs;
         if (explainBoundDsForTest != null) {
@@ -2132,7 +2161,9 @@ public final class SqlPreviewPanelExecutionKt {
                         format,
                         databaseAvailable,
                         boundDs != null,
-                        hasUnfilledParams);
+                        hasUnfilledParams,
+                        // D273：用户本次显式点「查看计划树」——跳过开关档（不写设置项）
+                        forceStructured);
         if (verdict instanceof cn.song.mybatisplus.visualizer.execute.ExplainPanelChannel.Decision.DirectSilent) {
             // T-UI030：开关关闭时不再只是「静默直送」——该方言确有结构化面且 Database 插件
             // 在场时给一条带「启用结构化并重试」动作的通知；TEXT/XML/Community 不提示（开启
@@ -2142,7 +2173,12 @@ public final class SqlPreviewPanelExecutionKt {
             // 该推荐**只提示一次**。此前每次点执行计划都弹，用户顺手点过一次「启用结构化」后
             // 开关被永久写成 true，界面上再无任何「现在是实验形态」的提示——下次看到弹窗时
             // 完全无从归因。沙盒实测该配置确为 true、而代码默认是 false，差异只可能来自这里。
-            if (cn.song.mybatisplus.visualizer.execute.ExplainFallbackGuidance.shouldOfferStructuredEnable(
+            //
+            // D273：`forceStructured` 进来时不要弹这条推荐——用户已经明确点了「查看计划树」，
+            // 落到 DirectSilent 只可能是「该方言不支持结构化」（TEXT/XML 档），此时提示
+            // 「启用结构化并重试」是错误引导（开启也没用，只是噪音）。
+            if (!forceStructured &&
+                    cn.song.mybatisplus.visualizer.execute.ExplainFallbackGuidance.shouldOfferStructuredEnable(
                     settings.getExplainStructuredRender(), format, databaseAvailable)
                     && !settings.getExplainStructuredOfferedShown()) {
                 settings.setExplainStructuredOfferedShown(true);

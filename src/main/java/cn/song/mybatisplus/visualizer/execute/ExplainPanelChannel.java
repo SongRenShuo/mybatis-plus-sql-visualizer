@@ -116,7 +116,25 @@ public final class ExplainPanelChannel {
                                   boolean databaseAvailable,
                                   boolean hasBoundDataSource,
                                   boolean hasUnfilledParams) {
-        if (!enabled) return Decision.DirectSilent.INSTANCE;
+        return decide(enabled, format, databaseAvailable, hasBoundDataSource, hasUnfilledParams, false);
+    }
+
+    /**
+     * 通道判定（纯函数，无 IDE 类型——EDT 直调安全；D273 六参形态）。
+     *
+     * <p>@param forceStructured D273（2026-11-28）：用户本次显式点「查看计划树」——等价于
+     * 「仅本次把 {@code enabled} 当开启」，**不写任何设置项**。判定序变为：
+     * ① 开关关且未强制 → 直送；② 格式非结构化档 → 直送（强制也不硬解析——TEXT/XML 红线不变）；
+     * ③ database 插件不在场 → 回退；④ 无已绑数据源 → 回退；⑤ 仍有未回填 {@code ?} → 回退；
+     * ⑥ 全部成立 → 结构化。</p>
+     */
+    public static Decision decide(boolean enabled,
+                                  @Nullable ExplainOutputFormat format,
+                                  boolean databaseAvailable,
+                                  boolean hasBoundDataSource,
+                                  boolean hasUnfilledParams,
+                                  boolean forceStructured) {
+        if (!enabled && !forceStructured) return Decision.DirectSilent.INSTANCE;
         if (format == null || !STRUCTURED_FORMATS.contains(format)) return Decision.DirectSilent.INSTANCE;
         if (!databaseAvailable) return new Decision.DirectFallback(FallbackReason.NO_DATABASE_PLUGIN);
         if (!hasBoundDataSource) return new Decision.DirectFallback(FallbackReason.NO_DATA_SOURCE);
