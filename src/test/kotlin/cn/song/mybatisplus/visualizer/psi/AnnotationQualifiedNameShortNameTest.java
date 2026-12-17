@@ -18,7 +18,7 @@ import static org.junit.Assert.assertTrue;
  * 「别家注解」，快路径与回补一起静默失效。
  *
  * 为什么是行为测试：这条规则的事实面有一半在**平台**（`getQualifiedName` 的返回值形态），只有真的造
- * 一个解析不到的注解、再读它的 `qualifiedName` 才量得出来；源码扫描只能证明「代码里写了 contains('.')」。
+ * 一个解析不到的注解、再读它的 `qualifiedName` 才量得出来；源码扫描只能证明「代码里写了 contains(".")」。
  *
  * 判别力（两侧都钉住）：
  *  - 把「解析不到」当成「别家注解」⇒ {@link #testUnresolvedAnnotationStillRecognisedAsMpSource()} 变红；
@@ -64,7 +64,7 @@ public class AnnotationQualifiedNameShortNameTest extends BasePlatformTestCase {
         assertNotNull("平台不会返回 null —— 拿 `qn == null` 当「未解析」判据是错的", annotation.getQualifiedName());
         assertFalse(
                 "短名不带包，`qn.contains('.')` 是「是否已解析」的可用判据",
-                annotation.getQualifiedName().contains('.')); // $NON-NLS-1$
+                annotation.getQualifiedName().contains(".")); // $NON-NLS-1$
     }
 
     public void testResolvedAnnotationQualifiedNameHasPackage() {

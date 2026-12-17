@@ -103,7 +103,7 @@ public class MpjStrFamilyPsiTest extends BasePlatformTestCase {
         assertEquals(
                 "List.of 必须展开成两列（修前 groupBy 为空）",
                 List.of("t.station_id", "t.share_scheme_id"),
-                statement.getGroupBy().stream().map(ColumnRef::getColumnName).collect(Collectors.toList()));
+                statement.getGroupBy().stream().map(c -> c.getColumnName()).collect(Collectors.toList()));
         assertTrue(
                 "SQL 应含 GROUP BY：" + SqlGenerator.generate(statement),
                 SqlGenerator.generate(statement).contains("GROUP BY t.station_id, t.share_scheme_id"));
@@ -113,7 +113,7 @@ public class MpjStrFamilyPsiTest extends BasePlatformTestCase {
         SelectStatement statement = parse(".groupByStr(Arrays.asList(\"t.station_id\", \"t.share_scheme_id\"))");
         assertEquals(
                 List.of("t.station_id", "t.share_scheme_id"),
-                statement.getGroupBy().stream().map(ColumnRef::getColumnName).collect(Collectors.toList()));
+                statement.getGroupBy().stream().map(c -> c.getColumnName()).collect(Collectors.toList()));
     }
 
     public void testGroupByStrBooleanPrefixStripped() {
@@ -125,7 +125,7 @@ public class MpjStrFamilyPsiTest extends BasePlatformTestCase {
         assertEquals(
                 "布尔 condition 前缀必须剥掉，只剩列",
                 List.of("t.station_id", "t.share_scheme_id"),
-                statement.getGroupBy().stream().map(ColumnRef::getColumnName).collect(Collectors.toList()));
+                statement.getGroupBy().stream().map(c -> c.getColumnName()).collect(Collectors.toList()));
         assertTrue(
                 "GROUP BY 不得含 true：" + SqlGenerator.generate(statement),
                 !SqlGenerator.generate(statement).contains("GROUP BY true"));
@@ -138,7 +138,7 @@ public class MpjStrFamilyPsiTest extends BasePlatformTestCase {
         assertEquals(
                 "condition=false 应整条不产出",
                 List.of(),
-                statement.getGroupBy().stream().map(ColumnRef::getColumnName).collect(Collectors.toList()));
+                statement.getGroupBy().stream().map(c -> c.getColumnName()).collect(Collectors.toList()));
         assertTrue(
                 "SQL 不得含 GROUP BY：" + SqlGenerator.generate(statement),
                 !SqlGenerator.generate(statement).contains("GROUP BY"));

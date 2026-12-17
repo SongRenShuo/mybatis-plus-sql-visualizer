@@ -57,14 +57,14 @@ public class CustomDaoPageArgsTest extends BasePlatformTestCase {
     protected void setUp() throws Exception {
         super.setUp();
         // O-97 / T-TestPerf15：进态恢复出厂默认，截断跨类全局设置态泄漏
-        PluginSettingsTestSupport.resetToFactoryDefaults();
+        PluginSettingsTestSupport.INSTANCE.resetToFactoryDefaults();
         getProject().getService(ProjectPluginSettings.class)
                 .loadState(new ProjectPluginSettings.State());
     }
 
     @Override
     protected void tearDown() throws Exception {
-        PluginSettingsTestSupport.resetToFactoryDefaults();
+        PluginSettingsTestSupport.INSTANCE.resetToFactoryDefaults();
         super.tearDown();
     }
 
@@ -370,10 +370,10 @@ public class CustomDaoPageArgsTest extends BasePlatformTestCase {
         for (Dialect dialect : List.of(MySqlDialect.INSTANCE, H2Dialect.INSTANCE)) {
             PreviewResult result = bannerFor(dialect, rownumShape);
             assertEquals(
-                    dialect.name() + " 与 Hibernate 版本边界无关，不得出该提示，实际：" + result.getWarning(),
+                    dialect.getName() + " 与 Hibernate 版本边界无关，不得出该提示，实际：" + result.getWarning(),
                     null,
                     result.getWarning());
-            assertFalse(dialect.name() + " 不应标信息级警示", result.isInformationalWarning());
+            assertFalse(dialect.getName() + " 不应标信息级警示", result.isInformationalWarning());
         }
     }
 

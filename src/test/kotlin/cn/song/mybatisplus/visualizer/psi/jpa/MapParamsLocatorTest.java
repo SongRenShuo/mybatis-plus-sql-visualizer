@@ -198,7 +198,7 @@ public class MapParamsLocatorTest extends BasePlatformTestCase {
         assertEquals(MapSuffixOp.LIKE, model.whereEntries().get(0).op());
         assertEquals("name", model.whereEntries().get(0).propertyPath());
         assertEquals(MapSuffixOp.GE, model.whereEntries().get(1).op());
-        assertEquals("18", ((SqlValue.Literal) model.whereEntries().get(1).values().get(0)).raw());
+        assertEquals("18", ((SqlValue.Literal) model.whereEntries().get(1).values().get(0)).getRaw());
         assertFalse("正常形态不应阻断", model.unresolved());
         assertTrue(
                 "无后缀键之外的键不应有警告: " + model.unresolvedReason(),
