@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.converter;
 import cn.song.mybatisplus.visualizer.model.ColumnInfo;
 import cn.song.mybatisplus.visualizer.model.ColumnRef;
 import cn.song.mybatisplus.visualizer.model.DeleteStatement;
+import cn.song.mybatisplus.visualizer.model.SqlStatement;
 import cn.song.mybatisplus.visualizer.model.SqlValue;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.model.UpdateStatement;

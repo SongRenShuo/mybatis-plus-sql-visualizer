@@ -1,14 +1,15 @@
 // T-SyncK2JMaster182 自 master src/test/kotlin/cn/song/mybatisplus/visualizer/xml/MybatisSelectKeyBoundaryTest.kt 移植
 package cn.song.mybatisplus.visualizer.xml;
 
+import cn.song.mybatisplus.visualizer.model.PreviewResult;
 import cn.song.mybatisplus.visualizer.ui.XmlPreviewService;
 import java.io.ByteArrayInputStream;
 import java.util.List;
 import java.util.Set;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.junit.Assert.assertEquals;
-import org.junit.Assert.assertNull;
-import org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import org.junit.Test;
 import org.w3c.dom.Element;
 

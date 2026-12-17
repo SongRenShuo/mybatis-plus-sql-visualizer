@@ -5,7 +5,7 @@ import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import java.util.Arrays;
-import org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertEquals;
 
 /**
  * XML 直属文本提取的实体解码口径（T-XmlEntityDecode）。

@@ -2,7 +2,9 @@ package cn.song.mybatisplus.visualizer.converter;
 
 import cn.song.mybatisplus.visualizer.model.Condition;
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
+import cn.song.mybatisplus.visualizer.model.SelectStatement;
 import cn.song.mybatisplus.visualizer.model.WrapperArg;
+import cn.song.mybatisplus.visualizer.model.WrapperCall;
 import cn.song.mybatisplus.visualizer.psi.LocatedWrapper;
 import cn.song.mybatisplus.visualizer.psi.WrapperLocator;
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
