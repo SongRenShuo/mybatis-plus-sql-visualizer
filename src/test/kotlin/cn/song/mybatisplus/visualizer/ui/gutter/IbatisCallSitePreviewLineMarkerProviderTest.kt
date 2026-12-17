@@ -337,8 +337,8 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
         assertEquals("ownerNamespace＝所属类限定名", "com.demo.R2954Entity", target.ownerNamespace)
 
         val lookup = IbatisXmlStatementTargets.lookupStatementAnchors(project, target.statementId, target.ownerNamespace)
-        assertTrue("裸 id 必须查到候选：$lookup", lookup is IbatisXmlStatementTargets.Lookup.Found)
-        val anchors = (lookup as IbatisXmlStatementTargets.Lookup.Found).anchors
+        assertTrue("裸 id 必须查到候选：$lookup", lookup is IbatisXmlStatementTargets.Found)
+        val anchors = (lookup as IbatisXmlStatementTargets.Found).anchors()
         assertEquals(
             "本 namespace 必须排首位：${anchors.map { it.containingFile.name }}",
             "Preferred.xml",
@@ -702,7 +702,7 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
         // 真实「改名 → Absent」由 L76PositiveCacheEvictionTest.testRealIndexReportsAbsentAfterNamespaceRenamed
         // 对同一个 lookupStatementAnchors 单一事实源钉住；本 provider 只消费三态，故这里用 override 驱动，
         // 避免 Light 沙盒索引重建期的 Unknown 抖动。
-        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Lookup.Absent }
+        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Absent.ABSENT }
 
         assertEquals(
             "语句被改名后下一趟必须 0 枚（L3 收回，不续命）",

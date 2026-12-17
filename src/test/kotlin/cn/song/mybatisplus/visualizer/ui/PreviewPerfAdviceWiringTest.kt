@@ -68,23 +68,19 @@ class PreviewPerfAdviceWiringTest : BasePlatformTestCase() {
     }
 
     fun testMapperXmlSelectOracleHugeInReportsParamLimit() {
-        val result = XmlPreviewService.preview(
-            mapperXml("select", hugeInSelect(1001)),
-            "q1",
-            project = project,
-        )
+        val result = XmlPreviewService.INSTANCE.preview(mapperXml("select", hugeInSelect(1001)), "q1", project)
         assertEquals("XML 链的渲染方言必须是面板那一档（同源）", "Oracle", result.effectiveDialect?.name)
         assertParamLimitExceeded("XML（MyBatis mapper）链", result)
     }
 
     fun testIbatisSelectOracleHugeInReportsParamLimit() {
         val xml = """<sqlMap namespace="Inv"><select id="q1">${hugeInSelect(1001)}</select></sqlMap>"""
-        val result = IbatisXmlPreviewService.preview(xml, "q1", "select")
+        val result = IbatisXmlPreviewService.preview(xml, "q1", "select", 0)
         assertParamLimitExceeded("iBatis 链", result)
     }
 
     fun testPagesSelectOracleHugeInReportsParamLimit() {
-        val result = PagesXmlPreviewService.preview(pagesXml(hugeInSelect(1001)), "q1")
+        val result = PagesXmlPreviewService.INSTANCE.preview(pagesXml(hugeInSelect(1001)), "q1")
         assertParamLimitExceeded("pages 链", result)
     }
 
@@ -273,6 +269,6 @@ class PreviewPerfAdviceWiringTest : BasePlatformTestCase() {
         )
         val annotation = PsiTreeUtil.collectElementsOfType(myFixture.file, PsiAnnotation::class.java)
             .first { it.qualifiedName?.substringAfterLast('.') == shortName }
-        return AnnotationSqlPreviewService.preview(annotation, project)
+        return AnnotationSqlPreviewService.INSTANCE.preview(annotation, project)
     }
 }

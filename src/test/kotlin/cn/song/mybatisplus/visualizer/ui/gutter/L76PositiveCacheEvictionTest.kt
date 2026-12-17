@@ -143,28 +143,28 @@ class L76PositiveCacheEvictionTest : BasePlatformTestCase() {
      */
     fun testRealIndexReportsAbsentAfterNamespaceRenamed() {
         val sqlMap = addSqlMap("user")
-        val before = IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById")
-        assertTrue("改名前必须 Found：$before", before is IbatisXmlStatementTargets.Lookup.Found)
+        val before = IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById", null)
+        assertTrue("改名前必须 Found：$before", before is IbatisXmlStatementTargets.Found)
 
         renameNamespace(sqlMap, "user", "userRenamed")
 
-        val after = IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById")
+        val after = IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById", null)
         assertEquals(
             "改名后必须是 Absent（查询成功且确认不存在），不得是 Unknown 或空 Found",
-            IbatisXmlStatementTargets.Lookup.Absent,
+            IbatisXmlStatementTargets.Absent.ABSENT,
             after,
         )
     }
 
     /** `Absent` 与 `Unknown` 是两个**不同**状态，且折叠口径对两者都给空——空列表不能当收回判据。 */
     fun testAbsentAndUnknownAreDistinctStatesButBothCollapseToEmpty() {
-        val absent = IbatisXmlStatementTargets.Lookup.Absent
-        val unknown = IbatisXmlStatementTargets.Lookup.Unknown
+        val absent = IbatisXmlStatementTargets.Absent.ABSENT
+        val unknown = IbatisXmlStatementTargets.Unknown.UNKNOWN
         assertNotEquals("「确定没有」与「没算完」必须是两个状态（推论②）", absent, unknown)
 
-        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Lookup.Absent }
+        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Absent.ABSENT }
         val absentAnchors = IbatisXmlStatementTargets.resolveStatementAnchors(project, "user.selectById")
-        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Lookup.Unknown }
+        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Unknown.UNKNOWN }
         val unknownAnchors = IbatisXmlStatementTargets.resolveStatementAnchors(project, "user.selectById")
 
         assertEquals("折叠口径：Absent ⇒ 空", emptyList<TextRange>(), absentAnchors.map { it.textRange })
@@ -186,7 +186,7 @@ class L76PositiveCacheEvictionTest : BasePlatformTestCase() {
             throw ProcessCanceledException()
         }
         try {
-            IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById")
+            IbatisXmlStatementTargets.lookupStatementAnchors(project, "user.selectById", null)
             fail("取消必须原样上抛——折成 Absent 会让本趟作废变成「目标不存在」")
         } catch (expected: ProcessCanceledException) {
             // 期望路径
@@ -211,7 +211,7 @@ class L76PositiveCacheEvictionTest : BasePlatformTestCase() {
         assertEquals("前置：解析成功应出两枚图标（跳转 + 预览）", 2, markersAtCall(dao, "user.selectById").size)
         assertTrue(
             "前置：解析成功必须记入正缓存",
-            IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys.contains(cacheKey("user.selectById")),
+            IbatisJavaToXmlLineMarkerProvider.RESOLVED_IBATIS_KEYS.contains(cacheKey("user.selectById")),
         )
 
         renameNamespace(sqlMap, "user", "userRenamed")
@@ -223,21 +223,21 @@ class L76PositiveCacheEvictionTest : BasePlatformTestCase() {
         )
         assertFalse(
             "确定不存在必须收回正缓存",
-            IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys.contains(cacheKey("user.selectById")),
+            IbatisJavaToXmlLineMarkerProvider.RESOLVED_IBATIS_KEYS.contains(cacheKey("user.selectById")),
         )
     }
 
     /** 冷窗反例（对照）：`Unknown` 时缓存命中仍必须出图标——「没算完」不得摘已确认的图标。 */
     fun testUnknownKeepsMarkersAndCache() {
-        IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys.add(cacheKey("user.selectById"))
-        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Lookup.Unknown }
+        IbatisJavaToXmlLineMarkerProvider.RESOLVED_IBATIS_KEYS.add(cacheKey("user.selectById"))
+        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Unknown.UNKNOWN }
         val dao = addDao()
         addSqlMap("user")
 
         assertEquals("Unknown（没算完）时缓存命中必须照常出图标", 2, markersAtCall(dao, "user.selectById").size)
         assertTrue(
             "Unknown 不得动缓存",
-            IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys.contains(cacheKey("user.selectById")),
+            IbatisJavaToXmlLineMarkerProvider.RESOLVED_IBATIS_KEYS.contains(cacheKey("user.selectById")),
         )
     }
 }
