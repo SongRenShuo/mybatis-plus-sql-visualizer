@@ -1584,7 +1584,8 @@ public final class SqlPreviewService {
                 paramNames, info.getMethod(), result.getInClauseParams(),
                 dialect, decision,
                 // 分页 ? 混入后不再是「全部来自命名参数替换」→ 置空回退按序回填（PreviewResult 契约）
-                limitParamNames.isEmpty() ? result.getPlaceholderParamNames() : Set.of(),
+                limitParamNames.isEmpty() ? result.getPlaceholderParamNames() : List.of(),
+                Set.of(),
                 // T-JpaParamOrder F6：自定义 DAO 链同样预填静态常量
                 staticParamValues(info.getParameters()));
     }
@@ -1598,7 +1599,7 @@ public final class SqlPreviewService {
         String baseSql = needsOrderBy ? sql + "\nORDER BY (SELECT NULL)" : sql;
         final String finalBase = baseSql;
         return cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
-                dialect, project, () -> Dialect.appendOrWrapLimit(dialect, finalBase, limit));
+                dialect, project, () -> Dialect.appendOrWrapLimit(dialect, finalBase, limit, "\n"));
     }
 
     /** T-J21：可读占位预览卡（优雅降级：无 SQL 模板时给出解释性注释，不抛异常）。 */

@@ -2762,7 +2762,9 @@ public final class WrapperLocator {
         for (PsiReturnStatement stmt : returns) {
             PsiExpression expr = stmt.getReturnValue();
             if (expr == null) continue;
-            List<PsiMethodCallExpression> chain = ArgResolver.collectChainFromInitializer(expr);
+            // master collectReturnChain：裸变量 `return q;` 要沿 ReferencesSearch 收该变量上的条件调用，
+            // 不能只把引用表达式丢给 collectChainFromInitializer（那条路恒空 → 工具类链条件全丢）。
+            List<PsiMethodCallExpression> chain = collectReturnChain(expr, depth, visitedMethods);
             if (chain != null && !chain.isEmpty()) chains.add(chain);
         }
         if (chains.isEmpty()) return List.of();
@@ -2780,6 +2782,50 @@ public final class WrapperLocator {
             return List.of();
         }
         return chains.get(0);
+    }
+
+    /** 单个 return 表达式的链收集（master WrapperLocator.collectReturnChain 直译）。 */
+    private static List<PsiMethodCallExpression> collectReturnChain(PsiExpression expr, int depth,
+                                                                   Set<PsiMethod> visitedMethods) {
+        if (!(expr instanceof PsiReferenceExpression)) return ArgResolver.collectChainFromInitializer(expr);
+        PsiVariable target;
+        try {
+            target = asPsiVariable(((PsiReferenceExpression) expr).resolve());
+        } catch (Throwable ignored) {
+            target = null;
+        }
+        if (target == null || detectWrapperTypeDeep(target.getType()) == null) return List.of();
+        if (depth + 1 >= WRAPPER_CROSS_METHOD_MAX_DEPTH) return List.of();
+        List<PsiMethodCallExpression> collected = new ArrayList<>();
+        if (target.getInitializer() != null) {
+            List<PsiMethodCallExpression> initCalls = ArgResolver.collectChainFromInitializer(target.getInitializer());
+            int start = 0;
+            while (start < initCalls.size() && isWrapperFactoryCall(initCalls.get(start))) start++;
+            collected.addAll(initCalls.subList(start, initCalls.size()));
+        }
+        try {
+            ReferencesSearch.search(target).forEach(ref -> {
+                if (!(ref.getElement() instanceof PsiReferenceExpression refExpr)) return;
+                PsiElement parent = refExpr.getParent();
+                while (parent != null && !(parent instanceof PsiMethodCallExpression)) parent = parent.getParent();
+                if (parent instanceof PsiMethodCallExpression call
+                        && call.getMethodExpression().getQualifierExpression() == refExpr) {
+                    collected.addAll(collectExtendingChain(call));
+                }
+            });
+        } catch (Throwable ignored) {
+            // 索引未就绪时按已收集部分继续（master runCatching 语义）
+        }
+        Set<String> seen = new java.util.HashSet<>();
+        List<PsiMethodCallExpression> distinct = new ArrayList<>();
+        for (PsiMethodCallExpression call : collected) {
+            PsiFile file = call.getContainingFile();
+            String key = (file != null ? file.getName() : "") + ":" + call.getTextRange().getStartOffset()
+                    + ":" + call.getTextRange().getEndOffset();
+            if (seen.add(key)) distinct.add(call);
+        }
+        distinct.sort(java.util.Comparator.comparingInt(c -> c.getTextRange().getEndOffset()));
+        return distinct;
     }
 
     /** 旧实现（单 return + ArgResolver 收链）：既有调用点语义保留。 */
