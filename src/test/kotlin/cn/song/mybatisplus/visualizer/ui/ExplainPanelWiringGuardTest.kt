@@ -79,7 +79,8 @@ class ExplainPanelWiringGuardTest {
         assertTrue(
             "submitExplainOrStructured 必须用串感知占位探测喂 hasUnfilledParams（否则残留 ? 重新下发探测）",
             source.contains("boolean hasUnfilledParams = !PlaceholderPositionsKt.placeholderPositions(explainSql).isEmpty();") &&
-                source.contains("hasUnfilledParams);"),
+                // Java 门面是位置实参且尾部还有 forceStructured：断言「显式传入」而非字面右括号
+                Regex("hasUnfilledParams\\s*,").containsMatchIn(source),
         )
     }
 

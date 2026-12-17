@@ -373,13 +373,13 @@ class DynamicInstallSupportTest {
     @Test
     fun 两条安装路径都必须过单调守卫() {
         assertGuardWired(
-            relativePath = "src/main/kotlin/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.kt",
-            anchor = "val version = (artifact as ArtifactCheck.Ok).version",
+            relativePath = "src/main/java/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.java",
+            anchor = "String version = ((ArtifactCheck.Ok) artifact).version();",
             label = "动态热替换路径",
         )
         assertGuardWired(
-            relativePath = "src/main/kotlin/cn/song/mybatisplus/visualizer/update/PlatformPluginInstaller.kt",
-            anchor = "fun installRestartScript(zip: Path)",
+            relativePath = "src/main/java/cn/song/mybatisplus/visualizer/update/PlatformPluginInstaller.java",
+            anchor = "PluginUpdateRunner.InstallResult installRestartScript(Path zip)",
             label = "重启脚本路径",
         )
     }
@@ -407,9 +407,9 @@ class DynamicInstallSupportTest {
     private fun repoRoot(): java.io.File {
         var dir = java.io.File(System.getProperty("user.dir")).absoluteFile
         repeat(6) {
-            if (java.io.File(dir, "src/main/kotlin").isDirectory) return dir
+            if (java.io.File(dir, "src/main/java").isDirectory) return dir
             dir = dir.parentFile ?: return@repeat
         }
-        error("未定位到仓库根（src/main/kotlin 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
+        error("未定位到仓库根（src/main/java 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
     }
 }

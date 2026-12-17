@@ -51,6 +51,24 @@ class SqlPreviewDialogSizeGuardTest : BannedApiScanSupport() {
         )
     }
 
+    /** K2J：生产类是 Java——尺寸应用落在构造器体（无 Kotlin `init {`）；先找 init 块，退而找构造器。 */
+    private fun initializationBodyRange(masked: String): IntRange? {
+        // 合成样本沿用 Kotlin `init {`（自证用例的语料形态）
+        val initAt = masked.indexOf("init {")
+        if (initAt >= 0) {
+            val initOpen = masked.indexOf('{', initAt)
+            val initClose = matchingDelimiter(masked, initOpen, '{', '}')
+            if (initClose > initOpen) return initOpen..initClose
+        }
+        initBlockRange(masked)?.let { return it }
+        val at = masked.indexOf("public SqlPreviewDialog(")
+        if (at < 0) return null
+        val open = masked.indexOf('{', at)
+        if (open < 0) return null
+        val close = matchingDelimiter(masked, open, '{', '}')
+        return if (close < 0) null else open..close
+    }
+
     /**
      * 判定内核：`SqlPreviewDialog.kt` 掩码文本 → 违规说明集合（空 = 通过）。
      *
@@ -65,7 +83,7 @@ class SqlPreviewDialogSizeGuardTest : BannedApiScanSupport() {
                     "纯函数成了死代码，默认尺寸没人算",
             )
         }
-        val body = initBlockRange(masked)
+        val body = initializationBodyRange(masked)
         if (body == null) {
             problems.add("定位不到 `init {` 块（初始化块改写后本守卫须同步跟进，否则它会静默空转）")
             return problems

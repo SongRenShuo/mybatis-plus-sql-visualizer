@@ -475,14 +475,24 @@ public final class XmlPreviewService {
             if (PaginationSimulator.hasExistingLimit(result.getSql())) return result;
             cn.song.mybatisplus.visualizer.model.LimitClause limitClause =
                     PaginationSimulator.placeholderLimitClause(pageParamName);
-            cn.song.mybatisplus.visualizer.sql.Dialect effectiveDialect = result.getEffectiveDialect();
-            String limitLine = (effectiveDialect != null
-                    ? effectiveDialect
-                    : DialectRegistry.INSTANCE.effective(project)).renderLimit(limitClause);
+            cn.song.mybatisplus.visualizer.sql.Dialect dialect = result.getEffectiveDialect() != null
+                    ? result.getEffectiveDialect() : DialectRegistry.INSTANCE.effective(project);
+            // T-OracleLimitShape：Oracle 5.x / ≤11g 的分页是整条 ROWNUM 包装而非尾段，
+            // 两份产物都走统一入口（未包装时逐字节等于旧写法 sql + sep + renderLimit）。
+            boolean rownumWrapped = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe
+                    .resolvedLimitShape(dialect, project).usesRownumWrapper();
+            String sqlOut = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
+                    dialect, project, () -> dialect.appendOrWrapLimit(trimEnd(result.getSql()), limitClause));
+            String compactOut = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
+                    dialect, project, () -> dialect.appendOrWrapLimit(trimEnd(result.getCompactSql()), limitClause, " "));
+            // 包装形态没有「一行尾段」→ null，由 paginationLimitClause 承载面板重渲染；
+            // 取尾段文本走 limitTailLine，调用点不直接碰 renderLimit（调用点一致性守卫）。
+            String limitLine = rownumWrapped ? null : cn.song.mybatisplus.visualizer.sql.Dialect.limitTailLine(dialect, limitClause);
             String countSql = paginationCountEnabled()
                     ? PaginationSimulator.wrapCountSql(WHITESPACE_REGEX.matcher(result.getSql()).replaceAll(" ").trim())
                     : null;
-            List<String> extraSources = PaginationSimulator.placeholderParamSources(pageParamName);
+            List<String> extraSources = new ArrayList<>(PaginationSimulator.placeholderParamSources(pageParamName));
+            if (rownumWrapped) java.util.Collections.reverse(extraSources);
             List<String> unresolvedParams = new ArrayList<>(result.getUnresolvedParams());
             unresolvedParams.addAll(extraSources);
             List<ParamHint> paramHints = new ArrayList<>(result.getParamHints());
@@ -490,8 +500,8 @@ public final class XmlPreviewService {
             // Kotlin data class copy 语义：未覆盖字段（含 diagramStatement/historyFingerprintSeed/
             // renderedDialect/dialectDecision/historyEntryId/actualSql）原样保留。
             return new PreviewResult(
-                    trimEnd(result.getSql()) + "\n" + limitLine,
-                    trimEnd(result.getCompactSql()) + " " + limitLine,
+                    sqlOut,
+                    compactOut,
                     unresolvedParams,
                     ParameterReplacer.buildParamTable(unresolvedParams),
                     result.getWrapperType(),
@@ -523,7 +533,9 @@ public final class XmlPreviewService {
                     result.getRenderedDialect(),
                     result.getDialectDecision(),
                     result.getHistoryEntryId(),
-                    result.getActualSql());
+                    result.getActualSql())
+                    // master copy(paginationLimitClause = limitClause)：包装形态的面板重渲染据此还原
+                    .withLimitClauseAndEwSource(limitClause, result.getEwFragmentSource());
         } catch (Throwable t) {
             return result;
         }

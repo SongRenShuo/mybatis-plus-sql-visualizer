@@ -75,8 +75,9 @@ public abstract class SelectedTableSqlTemplateAction extends AnAction {
                 long clamped = Math.max(1L, Math.min(10_000L, sampleLimit));
                 // T-OracleLimitShape 第二步：master 走统一入口 appendOrWrapLimit（Oracle 5.x/11g
                 // 包成 ROWNUM 子查询）；探测链在 laneE，本分支先走尾段形态（FETCH 现行为）
-                return "SELECT * FROM " + tableName + " "
-                        + dialect.renderLimit(new cn.song.mybatisplus.visualizer.model.LimitClause(null, clamped));
+                // 调用点一致性守卫：尾段/包装一律走统一入口，不直接碰 Dialect.renderLimit
+                return dialect.appendOrWrapLimit("SELECT * FROM " + tableName,
+                        new cn.song.mybatisplus.visualizer.model.LimitClause(null, clamped), " ");
             }
             default:
                 return null;

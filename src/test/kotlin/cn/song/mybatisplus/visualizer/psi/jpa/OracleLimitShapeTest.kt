@@ -221,11 +221,12 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
      * 的机器闸门（计划册 §五-3 反向验证 ③ 的靶子）。
      */
     fun test调用点一致性守卫_限定renderLimit只在Dialect内出现() {
-        val mainRoot = File(repoRoot(), "src/main/kotlin")
+        // K2J：生产承载树为 src/main/java；判据不变，扫根与后缀适配 Java
+        val mainRoot = File(repoRoot(), "src/main/java")
         val qualifiedCall = Regex("""\.renderLimit\s*\(""")
         val offenders = mainRoot.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { it.name != "Dialect.kt" }
+            .filter { it.isFile && it.extension == "java" }
+            .filter { it.name != "Dialect.java" }
             .flatMap { file ->
                 file.readLines().withIndex()
                     .filter { (_, line) -> qualifiedCall.containsMatchIn(line) }
@@ -238,11 +239,11 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
             emptyList<String>(),
             offenders,
         )
-        // 反面自证：守卫不是空壳——同一个正则必须在 Dialect.kt 里命中（接口默认实现 + 15 个 override）
-        val dialectSource = File(mainRoot, "cn/song/mybatisplus/visualizer/sql/Dialect.kt").readText()
+        // 反面自证：守卫不是空壳——同一个判据必须在 Dialect.java 里命中声明
+        val dialectSource = File(mainRoot, "cn/song/mybatisplus/visualizer/sql/Dialect.java").readText()
         assertTrue(
-            "守卫的判据应能在 Dialect.kt 里命中 renderLimit 的声明/覆写，否则本用例是空绿",
-            dialectSource.contains("fun renderLimit(limit: LimitClause): String"),
+            "守卫的判据应能在 Dialect.java 里命中 renderLimit 的声明，否则本用例是空绿",
+            dialectSource.contains("String renderLimit(LimitClause limit);"),
         )
     }
 
@@ -530,7 +531,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     private fun repoRoot(): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
-            if (File(dir, "src/main/kotlin").isDirectory) return dir
+            if (File(dir, "src/main/java").isDirectory) return dir
             dir = dir.parentFile
         }
         error("repository root not found")

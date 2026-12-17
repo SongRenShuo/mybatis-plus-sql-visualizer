@@ -123,8 +123,9 @@ class MapperMethodPreviewDatabaseIdDispatchTest : BasePlatformTestCase() {
      * 分发（含弹窗）在 EDT —— 与 `ConvertToSqlAction` 兜底同一份实现。
      */
     fun test入口接线_不再firstOrNull且解析在ReadAction() {
+        // K2J：生产承载类在 src/main/java；断言按 Java 形态（ReadAction.compute(() -> …) 等）
         val source = java.io.File(
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewLineMarkerProvider.kt",
+            "src/main/java/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewLineMarkerProvider.java",
         ).readText()
         assertFalse(
             "图标入口不得再用 firstOrNull() 掉候选（这正是「永不弹选择器」的根因）",
@@ -132,18 +133,18 @@ class MapperMethodPreviewDatabaseIdDispatchTest : BasePlatformTestCase() {
         )
         assertTrue(
             "图标入口必须走共用分发（0/1/多）",
-            source.contains("previewStatementTags(project, tags, sourceLocation)"),
+            source.contains("previewStatementTags(project,"),
         )
         assertTrue(
             "候选解析必须在后台 ReadAction 内（EDT 不查索引）",
-            source.contains("ReadAction.compute<List<XmlTag>, Throwable>"),
+            source.contains("ReadAction.compute("),
         )
         val providerSource = java.io.File(
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/XmlSqlGutterLineMarkerProvider.kt",
+            "src/main/java/cn/song/mybatisplus/visualizer/ui/gutter/XmlSqlGutterLineMarkerProvider.java",
         ).readText()
         assertTrue(
             "分发函数里必须真的构造选择器（多候选分支）",
-            providerSource.contains("SqlSelectionDialog(project, tags, rows)"),
+            providerSource.contains("new SqlSelectionDialog"),
         )
     }
 }
