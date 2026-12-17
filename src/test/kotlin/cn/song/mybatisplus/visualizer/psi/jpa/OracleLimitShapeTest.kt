@@ -75,9 +75,9 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
 
     fun test5x档_字面量0行10_单层ROWNUM包装() {
-        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY)
+        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN)
         val sql = withShape(shape) {
-            OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(0L, 10L))
+            OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(0L, 10L))
         }
         assertEquals(
             "5.x max-only 应为单层包装（与 hibernate-core 5.6.4 同形，字面量内联）",
@@ -87,9 +87,9 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     }
 
     fun test5x档_字面量10行10_双层ROWNUM包装() {
-        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY)
+        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN)
         val sql = withShape(shape) {
-            OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L))
+            OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L))
         }
         assertEquals(
             "5.x offset+max 应为双层包装，内层界 = offset + count（Hibernate bindLimitParameters 顺序）",
@@ -104,8 +104,8 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
             HibernateMajor.H6, LimitShapeSource.HIBERNATE_LIBRARY,
             OracleServerVersion.AT_LEAST_12C, LimitShapeSource.DIALECT_CONFIG,
         )
-        val noOffset = withShape(shape) { OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(count = 10L)) }
-        val withOffset = withShape(shape) { OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L)) }
+        val noOffset = withShape(shape) { OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(null, 10L)) }
+        val withOffset = withShape(shape) { OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L)) }
         assertEquals("6.x + 12c 应维持 FETCH 尾段", "SELECT * FROM t\nFETCH FIRST 10 ROWS ONLY", noOffset)
         assertEquals(
             "6.x + 12c 带 offset 应维持 OFFSET…FETCH 尾段",
@@ -119,7 +119,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
             HibernateMajor.H6, LimitShapeSource.HIBERNATE_LIBRARY,
             OracleServerVersion.AT_MOST_11G, LimitShapeSource.DIALECT_CONFIG,
         )
-        val sql = withShape(shape) { OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(count = 10L)) }
+        val sql = withShape(shape) { OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(null, 10L)) }
         assertEquals(
             "11g 没有 FETCH 语法，与 Hibernate 大版本无关 → 一律 ROWNUM 包装",
             "SELECT * FROM (\nSELECT * FROM t\n) WHERE ROWNUM <= 10",
@@ -129,11 +129,8 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     }
 
     fun test未知Hibernate但已知11g_ROWNUM包装() {
-        val shape = OracleLimitShape(
-            oracleVersion = OracleServerVersion.AT_MOST_11G,
-            oracleSource = LimitShapeSource.DIALECT_CONFIG,
-        )
-        val sql = withShape(shape) { OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(count = 5L)) }
+        val shape = OracleLimitShape(null, LimitShapeSource.UNKNOWN, OracleServerVersion.AT_MOST_11G, LimitShapeSource.DIALECT_CONFIG)
+        val sql = withShape(shape) { OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(null, 5L)) }
         assertEquals(
             "配置写明 11g 时，Hibernate 版本未知也要包装（FETCH 语法不存在）",
             "SELECT * FROM (\nSELECT * FROM t\n) WHERE ROWNUM <= 5",
@@ -143,10 +140,10 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
 
     fun test全未知_维持FETCH现行为() {
         val noOffset = withShape(OracleLimitShape.UNKNOWN) {
-            OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(count = 10L))
+            OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(null, 10L))
         }
         val withOffset = withShape(OracleLimitShape.UNKNOWN) {
-            OracleDialect.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L))
+            OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", LimitClause(10L, 10L))
         }
         assertEquals("D-3：探测不到 → 维持 FETCH（不默认 ROWNUM）", "SELECT * FROM t\nFETCH FIRST 10 ROWS ONLY", noOffset)
         assertEquals(
@@ -157,12 +154,9 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     }
 
     fun test非字面量_问号占位与参数序() {
-        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY)
-        val limit = LimitClause(
-            offset = SqlValue.Placeholder("start"),
-            count = SqlValue.Placeholder("max"),
-        )
-        val sql = withShape(shape) { OracleDialect.appendOrWrapLimit("SELECT * FROM t", limit) }
+        val shape = OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN)
+        val limit = LimitClause(SqlValue.Placeholder("start"), SqlValue.Placeholder("max"))
+        val sql = withShape(shape) { OracleDialect.INSTANCE.appendOrWrapLimit("SELECT * FROM t", limit) }
         assertEquals("非字面量一律 `?`（与 Pageable 占位口径一致）", 2, sql.count { it == '?' })
         assertEquals(
             "占位符档走双层包装，`?` 序 = 内层界（offset+count）→ offset",
@@ -178,16 +172,16 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
 
     fun test其余方言尾段产物逐字不变() {
         val cases = listOf(
-            LimitClause(count = 10L),
+            LimitClause(null, 10L),
             LimitClause(5L, 10L),
-            LimitClause(offset = SqlValue.Placeholder("start"), count = SqlValue.Placeholder("max")),
+            LimitClause(SqlValue.Placeholder("start"), SqlValue.Placeholder("max")),
         )
         var checked = 0
-        for (dialect in DialectRegistry.dialects) {
+        for (dialect in DialectRegistry.INSTANCE.dialects) {
             for (limit in cases) {
                 val old = DIAGNOSTIC_SQL + "\n" + dialect.renderLimit(limit)
                 // Oracle 在**形态未知**下必须与旧写法逐字相等（其余方言没有形态维度）
-                val new = if (dialect === OracleDialect) {
+                val new = if (dialect === OracleDialect.INSTANCE) {
                     withShape(OracleLimitShape.UNKNOWN) { dialect.appendOrWrapLimit(DIAGNOSTIC_SQL, limit) }
                 } else {
                     dialect.appendOrWrapLimit(DIAGNOSTIC_SQL, limit)
@@ -201,8 +195,8 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
 
     fun test压缩分隔符不改变尾段产物() {
         // 压缩/模板内联场景传 " "：尾段分支必须等于旧写法 `sql + " " + renderLimit`
-        for (dialect in DialectRegistry.dialects) {
-            val limit = LimitClause(count = 10L)
+        for (dialect in DialectRegistry.INSTANCE.dialects) {
+            val limit = LimitClause(null, 10L)
             val expected = "SELECT * FROM t " + dialect.renderLimit(limit)
             val actual = dialect.appendOrWrapLimit("SELECT * FROM t", limit, " ")
             assertEquals("${dialect.name} 单空格分隔的尾段必须逐字不变", expected, actual)
@@ -262,7 +256,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
         val shape = OracleLimitShapeProbe.resolve(project)
         assertEquals("库条目名里的 hibernate-core 版本是最强信号", HibernateMajor.H5, shape.hibernateMajor)
         assertEquals(LimitShapeSource.HIBERNATE_LIBRARY, shape.hibernateSource)
-        assertTrue("5.x → ROWNUM 包装", shape.usesRownumWrapper)
+        assertTrue("5.x → ROWNUM 包装", shape.usesRownumWrapper())
     }
 
     fun test探测档1_hibernateCore6库条目() {
@@ -274,7 +268,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
         assertEquals(
             "6.x 且 Oracle 版本未知 → 维持 FETCH（D-3：12c+ 是主流，不猜 ROWNUM）",
             false,
-            shape.usesRownumWrapper,
+            shape.usesRownumWrapper(),
         )
     }
 
@@ -301,7 +295,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
         assertEquals(HibernateMajor.H6, shape.hibernateMajor)
         assertEquals(OracleServerVersion.AT_MOST_11G, shape.oracleVersion)
         assertEquals(LimitShapeSource.DIALECT_CONFIG, shape.oracleSource)
-        assertTrue("6.x + 10g 方言 → ROWNUM（FETCH 语法不存在）", shape.usesRownumWrapper)
+        assertTrue("6.x + 10g 方言 → ROWNUM（FETCH 语法不存在）", shape.usesRownumWrapper())
     }
 
     fun test探测闸关闭_一律未知() {
@@ -380,7 +374,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
 
     fun test链路5x_首行0_单层包装() {
-        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY))
+        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN))
         configureNoOrderByFixture("0, 10")
         withDialect("Oracle") {
             val sql = preview().sql
@@ -391,7 +385,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     }
 
     fun test链路5x_首行10_双层包装() {
-        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY))
+        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN))
         configureOrderedFixture("10, 10")
         withDialect("Oracle") {
             val sql = preview().sql
@@ -441,12 +435,12 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
             val warning = result.warning ?: ""
             assertTrue("既有信息级警示必须仍在（含 ROWNUM 口径），实际：$warning", warning.contains("ROWNUM"))
             assertTrue("既有信息级警示必须仍在（含 11g 口径），实际：$warning", warning.contains("11g"))
-            assertTrue("这条提示是信息级（渲染本身完整）", result.informationalWarning)
+            assertTrue("这条提示是信息级（渲染本身完整）", result.isInformationalWarning())
         }
     }
 
     fun test链路非字面量_问号与参数行() {
-        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY))
+        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN))
         configureOrderedFixture("start, max")
         withDialect("Oracle") {
             val result = preview()
@@ -463,15 +457,48 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
     }
 
     fun test链路XML_5x包装且D5改为携带模型() {
-        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY))
+        forceShape(OracleLimitShape(HibernateMajor.H5, LimitShapeSource.HIBERNATE_LIBRARY, null, LimitShapeSource.UNKNOWN))
+        // k2j：PreviewResult 是 Java 类（无命名参数），用全参位置构造（未列字段取默认）
         val base = PreviewResult(
-            sql = "SELECT id\nFROM t_user\nWHERE id > 0",
-            compactSql = "SELECT id FROM t_user WHERE id > 0",
-            unresolvedParams = emptyList(),
-            paramTable = null,
-            wrapperType = null,
-            tableName = "t_user",
-            renderedDialect = OracleDialect,
+            "SELECT id\nFROM t_user\nWHERE id > 0",
+            "SELECT id FROM t_user WHERE id > 0",
+            emptyList(),
+            null,
+            null,
+            "t_user",
+            null,
+            emptyList(),
+            java.util.Map.of(),
+            null,
+            null,
+            emptyList(),
+            emptyList(),
+            null,
+            null,
+            java.util.Map.of(),
+            emptyList(),
+            emptyList(),
+            null,
+            emptyList(),
+            java.util.Map.of(),
+            null,
+            null,
+            false,
+            null,
+            null,
+            emptyList(),
+            java.util.Set.of(),
+            null,
+            null,
+            emptyList(),
+            OracleDialect.INSTANCE,
+            null,
+            null,
+            null,
+            cn.song.mybatisplus.visualizer.model.SourceLanguage.SQL,
+            null,
+            emptyList(),
+            emptyList(),
         )
         val result = cn.song.mybatisplus.visualizer.ui.XmlPreviewService.applyPaginationShared(
             base,
@@ -482,7 +509,7 @@ class OracleLimitShapeTest : BasePlatformTestCase() {
         assertTrue("XML 链 Oracle 5.x 应包成 ROWNUM，实际：${result.sql}", result.sql.contains("ROWNUM <= ?"))
         assertNull("D-5：包装形态没有「一行尾段」可带回", result.paginationLimitLine)
         assertNotNull("D-5：改由分页模型承载，面板重渲染", result.paginationLimitClause)
-        assertTrue("面板判据收敛到 hasPaginationLimit", result.hasPaginationLimit)
+        assertTrue("面板判据收敛到 hasPaginationLimit", result.isHasPaginationLimit())
         // `?` 出现序 = 内层界（offset+count）→ offset，参数来源跟着换序
         assertEquals(
             listOf("page.size", "(page.current - 1) * page.size"),

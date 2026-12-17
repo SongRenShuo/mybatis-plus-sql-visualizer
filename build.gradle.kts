@@ -151,7 +151,11 @@ dependencies {
         // 平台 distro 进编译 classpath 后自动满足（kotlin.stdlib.default.dependency=false 不打包 stdlib）。
         // 注：本机日常 IDE 为 Ultimate 2026.2.3（2026-09-17 起，T-VerifyIde2623），243 平台需下载（gradle.properties 已配代理）。
         intellijIdeaUltimate(if (gifRecord) "2026.2.1" else "2024.3.7.1")
-        testFramework(TestFrameworkType.Platform)
+        // T-SyncK2J182 收尾轮（2026-12-17）：动态版本 [243,243.28141.41] 要查 cache-redirector 的
+        // maven-metadata.xml，其 307 重定向到 cloudfront 域名在本机 DNS 故障（解析暂时性错误），
+        // testCompileClasspath 解析被卡死。钉成静态版本绕开 metadata 查询——jar 实体在
+        // 本地缓存/华为镜像均已存在（实测 200），版本值与平台 distro（ideaIU 2024.3.7.1 = 243.28141.41）一致。
+        testFramework(TestFrameworkType.Platform, "243.28141.41")
 
         // Add plugin dependencies for compilation here:
         bundledPlugin("com.intellij.java")
