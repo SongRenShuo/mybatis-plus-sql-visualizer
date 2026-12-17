@@ -161,7 +161,7 @@ public class PluginUpdateSourceSyncTest {
     public void 来源决策表() {
         String custom = "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update";
         List<Map.Entry<String, String>> cases = List.of(
-            Map.entry(null, PluginUpdateSourceSync.MARKETPLACE_HOST),
+            new java.util.AbstractMap.SimpleEntry<>(null, PluginUpdateSourceSync.MARKETPLACE_HOST),
             Map.entry("", PluginUpdateSourceSync.MARKETPLACE_HOST),
             Map.entry("   ", PluginUpdateSourceSync.MARKETPLACE_HOST),
             Map.entry("\t\n", PluginUpdateSourceSync.MARKETPLACE_HOST),

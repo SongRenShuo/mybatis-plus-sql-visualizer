@@ -131,7 +131,8 @@ public class LibraryAnnotationVisibilityTest extends HeavyPlatformTestCase {
 
     private File javacExecutable() {
         String executable = System.getProperty("os.name").startsWith("Windows") ? "javac.exe" : "javac";
-        List<String> homes = List.of(
+        // master listOfNotNull；Arrays.asList 允许 null，下游 filter(nonNull) 兜底
+        List<String> homes = java.util.Arrays.asList(
                 System.getProperty("mpv.entityResolver.javacHome"),
                 System.getenv("JAVA_HOME"),
                 System.getProperty("java.home"));
