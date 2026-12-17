@@ -578,12 +578,15 @@ class ColumnNameCalibratorTest {
     @Test
     fun `嵌入列路径候选走JPA口径而非MP口径`() {
         ColumnNameCalibrator.columnSourceForTest = { _, _ -> setOf("id", "urlinfo_path") }
-        val t = table(
-            ColumnInfo(
-                "path",
-                "path",
-                false, false, null, null, null, ColumnRole.BUSINESS, true, true, null,
-                true, false, "URLInfo", "URLInfoPath",
+        val t = ColumnNameCalibrator.calibrate(
+            null,
+            table(
+                ColumnInfo(
+                    "path",
+                    "path",
+                    false, false, null, null, null, ColumnRole.BUSINESS, true, true, null,
+                    true, false, "URLInfo", "URLInfoPath",
+                ),
             ),
         )
 

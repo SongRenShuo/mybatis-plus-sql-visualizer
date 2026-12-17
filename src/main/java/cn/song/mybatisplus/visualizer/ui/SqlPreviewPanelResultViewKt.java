@@ -760,7 +760,10 @@ public final class SqlPreviewPanelResultViewKt {
         // T-M24-04：XML 语句元信息（类型 + parameterType）
         if (result.getXmlModel() != null) {
             cn.song.mybatisplus.visualizer.xml.XmlPreviewModel xml = result.getXmlModel();
-            metaParts.add("XML " + xml.getKind().name().toLowerCase() + ": " + xml.getStatementId());
+            // A5 后续（master 同文）：databaseId 变体被选中时 meta 行回显 ` [mysql]`，
+            // 旧回退路径（variantDatabaseId == null）逐字节保持改动前文本。
+            String variant = xml.getVariantDatabaseId() == null ? "" : " [" + xml.getVariantDatabaseId() + "]";
+            metaParts.add("XML " + xml.getKind().name().toLowerCase() + ": " + xml.getStatementId() + variant);
             if (xml.getParameterType() != null) metaParts.add("parameterType: " + xml.getParameterType());
         }
         String meta = String.join("   ", metaParts);

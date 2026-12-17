@@ -478,7 +478,7 @@ public final class BatchOperationConverter {
      * 静态上看不出它是 Wrapper，按「实参静态可见是 Wrapper」的判据不拦（同名 join 族已有
      * {@link #isJoinFamilyRejected} 一律拒绝）。</p>
      */
-    static boolean hasWrapperTypedArgument(PsiMethodCallExpression call) {
+    public static boolean hasWrapperTypedArgument(PsiMethodCallExpression call) {
         for (PsiExpression expr : call.getArgumentList().getExpressions()) {
             if (WrapperLocator.detectWrapperTypeDeep(expr.getType()) != null) {
                 return true;

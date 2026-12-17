@@ -360,7 +360,9 @@ public final class ColumnNameCalibrator {
         if (realColumns.contains(column.getColumnName())) return null;
         String path = column.getEmbeddedPath();
         if (path == null || path.isBlank()) return null;
-        String candidate = NamingStrategy.INSTANCE.toSnakeCase(path);
+        // JPA 口径（Hibernate CamelCaseToUnderscoresNamingStrategy 的「小写+大写+小写」夹心规则），
+        // 不是 MP 域的 toSnakeCase——后者会把 URLInfo 拆成 u_r_l_info，与 JpaMetadataReader 分叉。
+        String candidate = NamingStrategy.hibernateSnakeCase(path);
         if (candidate.isBlank() || candidate.equals(column.getColumnName())) return null;
         // 精确命中：库里就是这个字符串
         if (realColumns.contains(candidate)) return candidate;

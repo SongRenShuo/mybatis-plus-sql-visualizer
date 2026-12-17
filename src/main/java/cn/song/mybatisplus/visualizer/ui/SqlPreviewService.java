@@ -657,6 +657,51 @@ public final class SqlPreviewService {
                 statement = converted;
             }
 
+            // D264 修0 / A9（master SqlPreviewService.kt 同段）：Wrapper 路径零条件闸门。
+            // 产物是 SELECT 且无 WHERE、但有「条件族」留痕 → 用户写了条件我们没拿到，
+            // 宁可给带原因的空结果，也不输出缺 WHERE 的全表 SQL（R10 事故形态）。
+            List<String> conditionlessNames = List.of();
+            boolean conditionlessUnknowns = statement instanceof SelectStatement sel
+                    && (sel.getConditions() == null || sel.getConditions().isEmpty())
+                    && cn.song.mybatisplus.visualizer.converter.UnknownMethodsWarning
+                            .hasConditionFamilyTrace(sel.getUnknownMethods());
+            if (conditionlessUnknowns) {
+                conditionlessNames = new ArrayList<>(((SelectStatement) statement).getUnknownMethods());
+            }
+            // D264 集成期补洞：实参是返回 Wrapper 的无 body 方法时链被剥空，
+            // 条件可能在工具类/被调方法体内，静态不可得——同样拒绝全表 SQL。
+            boolean conditionlessEmptyChain = statement instanceof SelectStatement sel2
+                    && (sel2.getConditions() == null || sel2.getConditions().isEmpty())
+                    && chain.getCalls().isEmpty();
+            PsiElement cursor = anchor;
+            while (cursor != null && !(cursor instanceof PsiMethodCallExpression)) {
+                cursor = cursor.getParent();
+            }
+            if (conditionlessEmptyChain && cursor instanceof PsiMethodCallExpression consumerCall) {
+                conditionlessEmptyChain = BatchOperationConverter.hasWrapperTypedArgument(consumerCall);
+            } else {
+                conditionlessEmptyChain = false;
+            }
+            if (conditionlessUnknowns || conditionlessEmptyChain) {
+                String names = String.join("、", conditionlessNames.stream()
+                        .map(n -> "`" + n + "`").toList());
+                String reason = !names.isEmpty()
+                        ? "链上 " + names + " 无法静态展开，而其余调用不产生任何 WHERE 条件"
+                        : "链上没有任何可识别条件（条件可能在工具类或被调方法体内）";
+                LOG.info("preview: REFUSE_CONDITIONLESS unknown=" + names + ", anchor=" + anchor.getTextRange());
+                PreviewResult refused = new PreviewResult(
+                        "", "", List.of(), null, chain.getWrapperType(), table.getTableName(),
+                        "⚠ 检测到 Wrapper，但无法解析其条件链：" + reason
+                                + "。为避免输出**缺少 WHERE 的全表 SQL**，此处不提供预览。",
+                        List.of(), Map.of(), null, null, List.of(), List.of(), null, null, Map.of(),
+                        List.of(), List.of(), null, null,
+                        Map.of(), null, false, null, null,
+                        List.of(), java.util.Set.of(), null, null,
+                        null, dialect, decision, null, null);
+                recordHistory(refused, anchor);
+                return refused;
+            }
+
             // 缺陷②修复：参数历史键指纹取「注入前」语句文本——下面这一串注入（逻辑删除 / 乐观锁 /
             // 多租户 / 数据权限 / 分页 LIMIT）都会改写 SQL 文本，而历史键原先是 SHA-256(SQL 全文)，
             // 用户一开这些开关键就变 → 已回填参数召回 miss 退回占位符（且防抖后新键以空值覆盖落库）。

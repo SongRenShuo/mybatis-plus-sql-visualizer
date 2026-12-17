@@ -165,7 +165,7 @@ public final class UnknownMethodsWarning {
      * <p>只有条件族的丢失才能证明「用户写了 WHERE、我们没拿到」；结构族丢失说明的是
      * 「投影/分组/排序/联表少了一段」，与 WHERE 是否存在无关。
      */
-    static boolean hasConditionFamilyTrace(Collection<String> names) {
+    public static boolean hasConditionFamilyTrace(Collection<String> names) {
         if (names == null) {
             return false;
         }
@@ -189,7 +189,7 @@ public final class UnknownMethodsWarning {
      *       留痕全是结构族，拿它当「条件全丢」的证据会把合法查询整条拒掉（Querydsl Q7）。</li>
      * </ul>
      */
-    static boolean shouldRefuseConditionless(SqlStatement statement) {
+    public static boolean shouldRefuseConditionless(SqlStatement statement) {
         if (!(statement instanceof SelectStatement)) {
             return false;
         }
