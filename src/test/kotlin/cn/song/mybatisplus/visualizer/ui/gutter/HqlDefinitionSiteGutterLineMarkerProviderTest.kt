@@ -58,7 +58,7 @@ class HqlDefinitionSiteGutterLineMarkerProviderTest : BasePlatformTestCase() {
 
     /** 该锚点 leaf 上本 provider 是否产出图标（0/1）。 */
     private fun iconAt(leaf: PsiIdentifier): Int =
-        if (HqlDefinitionSiteGutterLineMarkerProvider().getLineMarkerInfo(leaf) != null) 1 else 0
+        if (HqlDefinitionSiteGutterLineMarkerProvider.INSTANCE.getLineMarkerInfo(leaf) != null) 1 else 0
 
     /**
      * 用户形态：拼接 HQL 存局部变量 → 泛型 helper 透传（helper 内**没有** DAO HQL 调用）。
@@ -167,17 +167,17 @@ class HqlDefinitionSiteGutterLineMarkerProviderTest : BasePlatformTestCase() {
     /**
      * 成本取证（收口券补）：**预筛不过时方法体子树遍历必须零触达**。
      *
-     * 判据是 `bodyScanCount`（生产侧纯自增缝），不是行为——把 `passesBodyPrefilter` 删掉后行为用例全绿
+     * 判据是 `BODY_SCAN_COUNT`（生产侧纯自增缝），不是行为——把 `passesBodyPrefilter` 删掉后行为用例全绿
      * （无 HQL 变量的方法照样 0 枚），只有这条会红。这是 LESSONS 里「成本退化不改变行为」的假绿形态。
      */
     fun test预筛不过时零方法体扫描() {
         val file = javaFile("class A { void m() { int x = 1; } }") // 无引号、无 from/select
-        HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.set(0)
+        HqlDefinitionSiteGutterLineMarkerProvider.BODY_SCAN_COUNT.set(0)
         assertEquals(0, iconAt(methodNameId(file, "m")))
         assertEquals(
             "预筛不过（无引号 / 无 from-select）时不得进入方法体子树遍历",
             0,
-            HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get(),
+            HqlDefinitionSiteGutterLineMarkerProvider.BODY_SCAN_COUNT.get(),
         )
     }
 
@@ -198,11 +198,11 @@ class HqlDefinitionSiteGutterLineMarkerProviderTest : BasePlatformTestCase() {
             }
             """,
         )
-        HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.set(0)
+        HqlDefinitionSiteGutterLineMarkerProvider.BODY_SCAN_COUNT.set(0)
         assertEquals(1, iconAt(methodNameId(file, "getBooking")))
-        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get())
+        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.BODY_SCAN_COUNT.get())
         // 第二个方法体无 HQL 局部变量 → 预筛放行（引号? 无）→ 扫描 0 次
         assertEquals(0, iconAt(methodNameId(file, "helper")))
-        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.bodyScanCount.get())
+        assertEquals(1, HqlDefinitionSiteGutterLineMarkerProvider.BODY_SCAN_COUNT.get())
     }
 }

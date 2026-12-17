@@ -61,6 +61,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class HqlDefinitionSiteGutterLineMarkerProvider implements LineMarkerProvider {
 
+    /** Kotlin object → Java 单例承载（测试与平台注册共用）。 */
+    public static final HqlDefinitionSiteGutterLineMarkerProvider INSTANCE =
+            new HqlDefinitionSiteGutterLineMarkerProvider();
+
     @Override
     public @Nullable LineMarkerInfo<?> getLineMarkerInfo(@NotNull PsiElement element) {
         // LineMarker 框架只传递 leaf 元素：锚点为方法定义名 PsiIdentifier。

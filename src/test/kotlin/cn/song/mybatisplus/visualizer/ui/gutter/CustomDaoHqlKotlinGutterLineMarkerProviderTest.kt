@@ -68,7 +68,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
 
     /** 该锚点上本 provider 是否产出图标（0/1）。 */
     private fun iconCount(leaf: PsiElement): Int =
-        if (CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf) != null) 1 else 0
+        if (CustomDaoHqlKotlinGutterLineMarkerProvider.INSTANCE.getLineMarkerInfo(leaf) != null) 1 else 0
 
     /** 文件内全部标识符 leaf（每个都可能被平台作为锚点回调）。 */
     private fun identifierLeaves(file: PsiFile): List<PsiElement> =
@@ -220,7 +220,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
             """,
         )
         val leaf = methodNameLeaves(file, "findByQuery").single()
-        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf)
+        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider.INSTANCE.getLineMarkerInfo(leaf)
         assertNotNull("hover 锚点必须照常产出图标（真机 tooltip 正常）", marker)
 
         val call = file.collectDescendantsOfType<KtCallExpression>()
@@ -305,7 +305,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
             """,
         )
         val leaf = methodNameLeaves(file, "findByQuery").single()
-        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf)
+        val marker = CustomDaoHqlKotlinGutterLineMarkerProvider.INSTANCE.getLineMarkerInfo(leaf)
         assertNotNull("前置：该 leaf 必须被认领出图标", marker)
 
         // 条件 1：navHandler 非 null（否则 myNavigateAction 压根不会被创建）
@@ -344,7 +344,7 @@ class CustomDaoHqlKotlinGutterLineMarkerProviderTest : BasePlatformTestCase() {
         val leaf = methodNameLeaves(file, "findByQuery").single()
         assertNotNull(
             "CustomDaoHql Kotlin provider 必须认领该 leaf",
-            CustomDaoHqlKotlinGutterLineMarkerProvider().getLineMarkerInfo(leaf),
+            CustomDaoHqlKotlinGutterLineMarkerProvider.INSTANCE.getLineMarkerInfo(leaf),
         )
         assertNull(
             "SqlGutter(Wrapter 链) provider 不得在同一 leaf 也产出图标（否则图标归属混淆）",

@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import java.util.function.BooleanSupplier
 
 /**
  * T-HqlPassthroughPreview 券2（D1）：HQL 经泛型 helper 透传的**调用行**预览图标。
@@ -59,7 +60,7 @@ class HqlForwardedCallSiteGutterLineMarkerProviderTest : BasePlatformTestCase() 
     private val provider = HqlForwardedCallSiteGutterLineMarkerProvider()
 
     private var savedGutter: Boolean? = null
-    private var savedEnabledProvider: () -> Boolean = { true }
+    private var savedEnabledProvider: BooleanSupplier = BooleanSupplier { true }
     private var savedCallSitePreview: Boolean? = null
 
     override fun setUp() {
@@ -405,8 +406,8 @@ class HqlForwardedCallSiteGutterLineMarkerProviderTest : BasePlatformTestCase() 
         addCommonDao()
         myFixture.configureByText("Demo.java", userShapeFixture)
 
-        assertEquals("首次慢趟：正结果入缓存 1 条", 1, run { markers(); index().sizeForTest })
-        assertEquals("再次慢趟：缓存命中，不新增条目", 1, run { markers(); index().sizeForTest })
+        assertEquals("首次慢趟：正结果入缓存 1 条", 1, run { markers(); index().sizeForTest() })
+        assertEquals("再次慢趟：缓存命中，不新增条目", 1, run { markers(); index().sizeForTest() })
 
         // 负结果（helper 体内无 DAO HQL 调用）不得入缓存——否则「图标粘性缺席」：用户补上 DAO 调用后
         // 图标也不会回来（daemon 不会因为「上次算出来是空」再跑一遍）。
@@ -427,7 +428,7 @@ class HqlForwardedCallSiteGutterLineMarkerProviderTest : BasePlatformTestCase() 
             """.trimIndent(),
         )
         markers()
-        assertEquals("负结果不入缓存", 0, index().sizeForTest)
+        assertEquals("负结果不入缓存", 0, index().sizeForTest())
     }
 
     // ------------------------------------------------------------------

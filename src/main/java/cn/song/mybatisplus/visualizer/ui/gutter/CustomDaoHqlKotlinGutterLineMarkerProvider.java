@@ -51,6 +51,10 @@ import javax.swing.Icon;
  */
 public class CustomDaoHqlKotlinGutterLineMarkerProvider implements LineMarkerProvider {
 
+    /** Kotlin object → Java 单例承载（测试侧 getInstance 等价）。 */
+    public static final CustomDaoHqlKotlinGutterLineMarkerProvider INSTANCE =
+            new CustomDaoHqlKotlinGutterLineMarkerProvider();
+
     @Override
     public @Nullable LineMarkerInfo<?> getLineMarkerInfo(@NotNull PsiElement element) {
         // F36 定例（GutterProviderSingleLookupGuardTest）：方法头单次取 state，总闸与组显隐共用
