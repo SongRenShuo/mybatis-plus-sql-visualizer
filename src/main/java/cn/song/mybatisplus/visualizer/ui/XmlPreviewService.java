@@ -14,6 +14,7 @@ import cn.song.mybatisplus.visualizer.sql.ParamHint;
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer;
 import cn.song.mybatisplus.visualizer.sql.interceptor.PaginationSimulator;
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext;
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import cn.song.mybatisplus.visualizer.xml.CrossNamespaceFragments;
 import cn.song.mybatisplus.visualizer.xml.MockObject;
 import cn.song.mybatisplus.visualizer.xml.ParameterMapping;
@@ -226,7 +227,9 @@ public final class XmlPreviewService {
         if (!d330Notes.isEmpty()) {
             List<String> merged = new ArrayList<>(staticWarnings);
             merged.addAll(d330Notes);
-            preview = preview.withWarning(String.join("；", merged), staticWarnings.isEmpty());
+            // master：ℹ 档＝「无失败档、只有信息级说明」；模型解析错误在时不得冒充 ℹ
+            boolean informational = staticWarnings.isEmpty() && model.getErrors().isEmpty();
+            preview = preview.withWarning(String.join("；", merged), informational);
         }
         PreviewResult result = preview;
         if (project != null) {
@@ -351,8 +354,23 @@ public final class XmlPreviewService {
      */
     @NotNull
     private static List<String> selectKeyNotes(@NotNull XmlPreviewModel model) {
-        // 待 laneB 的 XmlStatement.selectKeys 透传合入后接通；当前恒空（旧行为）。
-        return List.of();
+        // laneB 的 XmlStatement.selectKeys 透传已合入：按 master 拍板 2/3 回显子语句 id 与 order 语义。
+        List<String> notes = new ArrayList<>();
+        for (cn.song.mybatisplus.visualizer.xml.XmlSelectKey key : model.getSelectKeys()) {
+            notes.add(MpSqlVisualizerBundle.message("xml.preview.selectKeySkipped.note",
+                    key.id(), selectKeyOrderPhrase(key)));
+        }
+        return notes;
+    }
+
+    /** order 原文回显 + 引擎执行时机；缺省写「order 未写（按 AFTER）」，不做 iBatis 位置推断。 */
+    @NotNull
+    private static String selectKeyOrderPhrase(@NotNull cn.song.mybatisplus.visualizer.xml.XmlSelectKey key) {
+        String timing = MpSqlVisualizerBundle.message(
+                key.runBefore() ? "xml.preview.selectKeyOrder.before" : "xml.preview.selectKeyOrder.after");
+        return key.order() == null
+                ? MpSqlVisualizerBundle.message("xml.preview.selectKeyOrder.default")
+                : MpSqlVisualizerBundle.message("xml.preview.selectKeyOrder.explicit", key.order(), timing);
     }
 
     /** dumb-mode 判定（测试环境 DumbService 不可用时按 false 兜底）。 */
