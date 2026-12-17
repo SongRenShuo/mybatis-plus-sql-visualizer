@@ -21,18 +21,37 @@ class McpAuditGateTest {
 
     /** 探针工具：暴露 protected audit/throwExpected 供直调。 */
     private class ProbeTool : McpToolsetSupport("sqlv_probe") {
-        suspend fun probe(block: suspend () -> String): String = audit("sqlv_probe", "probe", block)
+        suspend fun probe(block: suspend () -> McpEnvelope.ToolResult): String = audit("sqlv_probe", "probe", block)
         suspend fun fail(msg: String): Nothing = throwExpected(msg)
     }
 
     @Test
     fun `同步成功路径_记账并返回结果`() = runBlocking {
-        assertEquals("ok", ProbeTool().probe { "ok" })
+        // T-McpEnvelope（D3）：audit 的返回值是信封，旧文本在 data.text（逐字）
+        assertEquals(
+            "{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"ok\"}}",
+            ProbeTool().probe { McpEnvelope.exact("ok") },
+        )
+    }
+
+    @Test
+    fun `同步拒绝路径_转失败信封而不是抛出`() = runBlocking {
+        // T-McpEnvelope（D3）：业务性拒绝是**工具结果**（ok:false 信封），不再抛给平台
+        assertEquals(
+            "{\"ok\":false,\"confidence\":\"unresolved\",\"error\":{\"code\":\"read_only\"," +
+                "\"messageKey\":\"mcp.error.read_only\",\"detail\":\"nope\",\"aliases\":[\"MCP_READ_ONLY\"]}}",
+            ProbeTool().probe {
+                throw SqlvExpectedToolException(McpToolErrors.code(McpToolErrors.READ_ONLY, "nope"))
+            },
+        )
     }
 
     @Test
     fun `挂起成功路径_经包装续体记账并返回结果`() = runBlocking {
-        assertEquals("async", ProbeTool().probe { yield(); "async" })
+        assertEquals(
+            "{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"async\"}}",
+            ProbeTool().probe { yield(); McpEnvelope.exact("async") },
+        )
     }
 
 

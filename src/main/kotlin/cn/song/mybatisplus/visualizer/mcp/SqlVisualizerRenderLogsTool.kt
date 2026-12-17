@@ -55,9 +55,11 @@ open class SqlVisualizerRenderLogsTool : McpToolsetSupport("sqlv_render_logs") {
         /** D219（T-HdAbsorb）：输出分档——null=明细（历史契约，不变）；false=摘要档（计数+160 字预览）；true=明细。 */
         detail: Boolean? = null,
     ): String = audit("sqlv_render_logs") {
-        renderLogs(
-            logText, sqlPrefix, paramPrefix, hibernateSqlPrefix, hibernateParamPrefix, mixedPrefixMatching,
-            detail = detail,
+        McpEnvelope.exact(
+            renderLogs(
+                logText, sqlPrefix, paramPrefix, hibernateSqlPrefix, hibernateParamPrefix, mixedPrefixMatching,
+                detail = detail,
+            ),
         )
     }
 

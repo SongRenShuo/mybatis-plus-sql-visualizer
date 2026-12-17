@@ -66,7 +66,7 @@
             <li><b>生成与回滚</b>：SQL 反向生成可编译的 QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper 代码；实体类或表右键直出 CRUD SQL；INSERT 预览推导逆向 DELETE，UPDATE / DELETE 支持快照回填</li>
             <li><b>执行与分析</b>：内嵌 Database 控制台执行，一键 EXPLAIN 按方言提交，JOIN 关系图导出 PNG / SVG；执行前有 <code>${}</code> 注入确认、无界写清单与超时护栏（需 Ultimate）</li>
             <li><b>工作流增强</b>：mapper XML 语法高亮、动态标签折叠与双向跳转；SQL 快捷模板；历史记录钉住 / 正则检索 / 导出 / 版本对比；参数预设按方法隔离；分页模拟 LIMIT 与 COUNT 分别控制</li>
-            <li><b>面向 AI · MCP 工具</b>：11 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
+            <li><b>面向 AI · MCP 工具</b>：12 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
         </ul>
         <p>触发方式：代码左侧 gutter 图标 / 右键菜单 / <code>Alt+Shift+Q</code>。</p>
         <p>要求：IntelliJ IDEA 2024.3 及之后全部版本（基线 2026.x）；执行 SQL、EXPLAIN 与原生 JOIN 图需 Ultimate；MCP 工具需平台 MCP Server。</p>
@@ -80,7 +80,7 @@
             <li><b>Generate &amp; rollback</b>: turn SQL back into compilable QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper code; right-click an entity or table for CRUD SQL; derive the reverse DELETE for an INSERT preview, snapshot recovery for UPDATE / DELETE</li>
             <li><b>Execute &amp; analyze</b>: run SQL in the embedded Database console, one-click EXPLAIN per dialect, JOIN diagram export to PNG / SVG; <code>${}</code> injection confirmation, unbounded-write findings and a timeout guard (Ultimate)</li>
             <li><b>Workflow</b>: mapper XML highlighting, dynamic-tag folding and two-way jumps; SQL quick templates; history pinning / regex search / export / two-entry diff; parameter presets scoped to the declaring method; pagination simulation with LIMIT and COUNT controlled separately</li>
-            <li><b>AI agents &middot; MCP tools</b>: 11 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
+            <li><b>AI agents &middot; MCP tools</b>: 12 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
         </ul>
         <p>Trigger: gutter icon / context menu / <code>Alt+Shift+Q</code> (rebindable).</p>
         <p>Requirements: IntelliJ IDEA 2024.3+ (baseline 2026.x); Execute SQL, EXPLAIN and the native JOIN diagram need Ultimate; MCP tools need the platform MCP Server.</p>
