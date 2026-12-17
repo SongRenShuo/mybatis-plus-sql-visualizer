@@ -30,6 +30,11 @@ DEMO_DIR="${DEMO_DIR:-$(cd "$REPO_ROOT/.." && pwd)/mybatis-plus-sql-visualizer-d
 REVISION="${DEMO_REVISION:-$(tr -d '[:space:]' < "$SCRIPT_DIR/demo-revision.txt")}"
 DEMO_DIR="${DEMO_DIR%/}"
 
+# T-DemoLayoutSync：demo 模块可能物理分层到 orm/jpa/...，钉版仍是旧布局。
+# demo-layout.sh 读权威 TSV，按 <demoRoot>/<family>/<module> 是否存在自动探测；旧布局下结果不变。
+# shellcheck source=demo-layout.sh
+. "$SCRIPT_DIR/demo-layout.sh"
+
 MYSQL_HOST="${MYSQL_HOST:-127.0.0.1}"
 MYSQL_PORT="${MYSQL_PORT:-3306}"
 MYSQL_USER="${MYSQL_USER:-root}"
@@ -66,17 +71,21 @@ else
 fi
 
 # ---------- 2. required files ----------
+# 每条写成 (module|tail)：模块名查布局表，tail 是模块内相对路径。
 required=(
-  "mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java"
-  "mybatis-plus-demo/src/main/resources/db/schema.sql"
-  "mybatis-plus-join-demo/src/main/resources/db/schema.sql"
-  "jpa-hibernate-demo/src/main/java/cn/song/jpademo"
-  "jpa-embedded-prefix-demo/src/main/java/cn/song/embedprefixdemo/service"
-  "jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service"
-  "jpa-jar-model-lib/pom.xml"
+  "mybatis-plus-demo|src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java"
+  "mybatis-plus-demo|src/main/resources/db/schema.sql"
+  "mybatis-plus-join-demo|src/main/resources/db/schema.sql"
+  "jpa-hibernate-demo|src/main/java/cn/song/jpademo"
+  "jpa-embedded-prefix-demo|src/main/java/cn/song/embedprefixdemo/service"
+  "jpa-jar-model-demo|src/main/java/cn/song/jarmodeldemo/service"
+  "jpa-jar-model-lib|pom.xml"
 )
 missing=()
-for rel in "${required[@]}"; do
+for spec in "${required[@]}"; do
+  module="${spec%%|*}"
+  tail="${spec#*|}"
+  rel="$(demo_layout_rel "$DEMO_DIR" "$module" "$tail")"
   [ -e "$DEMO_DIR/$rel" ] || missing+=("$rel")
 done
 if [ "${#missing[@]}" -gt 0 ]; then

@@ -1,0 +1,34 @@
+# T-DemoLayoutSync — demo 仓模块 ⇥ 物理族目录（唯一权威表）
+# 来源：demo 仓 integration/struct-ali-align fb1f6814（30 个模块物理分层）
+# 消费者：Gradle verifyDemoFixture / setup-test-env.{sh,ps1} / Kotlin DemoLayout / Python demo_layout / nightly CI
+# 格式：module<TAB>family；# 开头为注释。双布局探测见各解析器，本表只描述新布局。
+mybatis-plus-demo	orm
+mybatis-plus-join-demo	orm
+mybatis-plus-kotlin-demo	orm
+custom-wrapper-demo	orm
+mp-jar-model-lib	orm
+multi-orm-demo	orm
+jpa-hibernate-demo	jpa
+jpa-embedded-prefix-demo	jpa
+jpa-jar-base-lib	jpa
+jpa-jar-src-parent	jpa
+jpa-jar-model-lib	jpa
+jpa-jar-model-demo	jpa
+shadow-entity-lib	jpa
+shadow-entity-demo	jpa
+code-naming-embedded-demo	jpa
+native-mybatis-demo	legacy
+ibatis2-demo	legacy
+ibatis-callsite-demo	legacy
+jdk16-demo	legacy
+oracle-demo	runtime
+shardingsphere-h2-demo	runtime
+gauss-multi-module-a	runtime
+gauss-multi-module-b	runtime
+selfdev-shared-lib	framework
+selfdev-framework-demo	framework
+agent-premain-hostile-loader-repro	repro
+cust-big-demo	repro
+jdk21-premain-crash-demo	repro
+mp-big-demo	repro
+mpsv-walk-proj	repro

@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.psi.WrapperAnchorDetector
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import com.intellij.codeInsight.daemon.LineMarkerProvider
@@ -37,10 +38,7 @@ class DemoMpChainAnchorCensusTest : BasePlatformTestCase() {
      * （同时在 build 的 `test` 任务加 `System.getProperty("mpvs.demoRoot")?.let { systemProperty(...) }`
      * 透传 `-Dmpvs.demoRoot`），验证完即还原。此处保持字面路径，不留不可达的属性钩子。
      */
-    private val demoRoot = File(
-        "..",
-        "mybatis-plus-sql-visualizer-demo/mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo",
-    )
+    private val demoRoot = DemoLayout.demoPath("mybatis-plus-demo", "src/main/java/cn/song/mybatisplusdemo")
 
     /** 全量行标记 provider（plugin.xml 注册清单的同构镜像）。 */
     private val providers: List<LineMarkerProvider> = listOf(

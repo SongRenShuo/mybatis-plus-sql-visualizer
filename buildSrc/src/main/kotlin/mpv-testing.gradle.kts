@@ -1406,6 +1406,18 @@ intellijPlatformTesting {
     }
 }
 
+// T-DemoLayoutSync：demo 模块 ⇥ 物理族目录的唯一权威表；配置期读一次，经 inputs.property
+// 传入 task action（不在 doLast 里捕获 Project），保持配置缓存友好。模块→族映射只在 TSV 里维护。
+val demoLayoutFamilies: Map<String, String> =
+    File(rootProject.projectDir, "dev-support/test-demo/demo-layout.tsv").readLines()
+        .map { it.trimEnd() }
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .associate { line ->
+            val cols = line.split('\t', limit = 2)
+            require(cols.size == 2 && cols[1].isNotBlank()) { "demo 布局表行格式错误：$line" }
+            cols[0] to cols[1]
+        }
+
 // T-ContribDemoFixture：全量/DB 测试的 demo 前置预检——只读检查，不修改 demo。
 // 5 个 Demo* 用例硬断言 demo 源码存在；缺 demo 时提前失败并给出一键设置指引，避免 5 个分片
 // 各跑一遍才在同一个断言上成片报红。可用 -PskipDemoFixtureCheck=true 显式跳过本预检。
@@ -1414,28 +1426,41 @@ tasks.register("verifyDemoFixture") {
     description = "校验测试 demo 是否存在且包含测试读取的关键文件（-PmpDemoProjectDir 覆盖）"
     inputs.property("mpvDemoRoot", mpDemoProjectDir)
     inputs.property("mpvSkipDemoFixtureCheck", skipDemoFixtureCheck.toString())
+    inputs.property("mpvDemoLayoutFamilies", demoLayoutFamilies)
+    // 8 条关键路径按「模块 → 其余相对路径」登记（族映射只在 TSV 里）；族前缀在 doLast 里按实际布局补齐。
+    val requiredRelativePaths = listOf(
+        "mybatis-plus-demo" to "src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
+        // D264 第二组语料的端到端用例（WrapperRealWorldDemoPreviewTest）读这份真实源码树
+        "custom-wrapper-demo" to "src/main/java/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
+        "mybatis-plus-demo" to "src/main/resources/db/schema.sql",
+        "mybatis-plus-join-demo" to "src/main/resources/db/schema.sql",
+        "jpa-hibernate-demo" to "src/main/java/cn/song/jpademo",
+        "jpa-embedded-prefix-demo" to "src/main/java/cn/song/embedprefixdemo/service",
+        "jpa-jar-model-demo" to "src/main/java/cn/song/jarmodeldemo/service",
+        "jpa-jar-model-lib" to "pom.xml",
+    )
+    inputs.property("mpvDemoRequiredPaths", requiredRelativePaths)
     doLast {
         if (inputs.properties["mpvSkipDemoFixtureCheck"] == "true") {
             logger.lifecycle("verifyDemoFixture: skipped (-PskipDemoFixtureCheck=true)")
             return@doLast
         }
         val root = File(inputs.properties["mpvDemoRoot"] as String)
-        val required = listOf(
-            "mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
-            // D264 第二组语料的端到端用例（WrapperRealWorldDemoPreviewTest）读这份真实源码树
-            "custom-wrapper-demo/src/main/java/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
-            "mybatis-plus-demo/src/main/resources/db/schema.sql",
-            "mybatis-plus-join-demo/src/main/resources/db/schema.sql",
-            "jpa-hibernate-demo/src/main/java/cn/song/jpademo",
-            "jpa-embedded-prefix-demo/src/main/java/cn/song/embedprefixdemo/service",
-            "jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service",
-            "jpa-jar-model-lib/pom.xml",
-        )
+        val families = inputs.properties["mpvDemoLayoutFamilies"] as Map<String, String>
+        val required = (inputs.properties["mpvDemoRequiredPaths"] as List<Pair<String, String>>).map { (module, rest) ->
+            val family = families[module] ?: throw GradleException(
+                "demo 布局表未登记模块：$module（dev-support/test-demo/demo-layout.tsv）",
+            )
+            // 双布局兼容：新布局有 <族>/<模块>，否则保持旧布局 <模块>；钉版 e2bbd7e8 仍是旧布局。
+            val modulePath = if (File(File(root, family), module).isDirectory) "$family/$module" else module
+            if (rest.isEmpty()) modulePath else "$modulePath/$rest"
+        }
         val missing = required.filter { !File(root, it).exists() }
         if (!root.isDirectory || missing.isNotEmpty()) {
             val detail = if (missing.isEmpty()) "" else "\n缺少：" + missing.joinToString("、")
             throw GradleException(
                 "测试 demo 未就绪：$root$detail\n" +
+                    "路径按 dev-support/test-demo/demo-layout.tsv 探测：<族>/<模块>（新布局）或 <模块>（旧布局）。\n" +
                     "全量 testShards 中 5 个 Demo* 用例会硬断言 demo 源码存在。\n" +
                     "请运行：dev-support/test-demo/setup-test-env.ps1（或 setup-test-env.sh）\n" +
                     "或指定：-PmpDemoProjectDir=<demo 路径>\n" +

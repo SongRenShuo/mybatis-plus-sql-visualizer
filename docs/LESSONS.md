@@ -2220,7 +2220,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 **证据**（T-HqlPassthroughPreview，2026-12-09）：
 - 报障形态：HQL 在业务方法内多行 `+` 拼接 → 交给泛型 helper → helper 内 `commonDao.findByQuery(hql, names, values)`。三处锚点（方法名行 / helper 调用行 / DAO 调用行）**全 0 枚**，用户原话「没有显示图标」。
-- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
+- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa/jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
 - 探针读数（`BasePlatformTestCase`，用户形态夹具）：`line=23 name=findByQuery custom=false methodAnchor=false hql=false jdbc=false`、`line=18 name=uniqueResult custom=false methodAnchor=false hql=false jdbc=false`、`line=4 name=findOne custom=false methodAnchor=false hql=false jdbc=false`，且 `locator@findByQuery = null`；**同方法内直接调 DAO 的正向对照 `CONTROL findByQuery custom=true`**（`info=from WmsDock where updateInfo.beDelete = …`）。唯一差别就是方法边界 ⇒ 根因不在内容/参数/实体。
 - 正向对照的**方法名行同样是 0**（`CONTROL findInline methodAnchor=false`）：`StringSqlMethodGutterLineMarkerProvider` 对 CUSTOM_DAO 家族显式让位。这条读数决定了任何「方法名行」补图标方案都必须带**同语句让位**规则，否则同一条 HQL 会双亮。
 - 计划册：[`开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md`](开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md)（§二读数、§三根因三层、§六负例表）。

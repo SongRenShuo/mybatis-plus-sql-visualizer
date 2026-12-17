@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.EntityFieldCollector
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
@@ -310,7 +311,7 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         if (skipIfNoFixture("E2")) return
         val srcRoot = locateDemoSrcParentRoot()
         if (srcRoot == null) {
-            println("[MatrixJar][E2] SKIP 未找到 demo 仓源码根（jpa-jar-src-parent/src/main/java）")
+            println("[MatrixJar][E2] SKIP 未找到 demo 仓源码根（$demoSrcParentModule/$demoSrcParentTail）")
             return
         }
         println("[MatrixJar][E2] srcRoot=${srcRoot.absolutePath}")
@@ -462,6 +463,9 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
         return jar
     }
 
+    private val demoSrcParentModule = "jpa-jar-src-parent"
+    private val demoSrcParentTail = "src/main/java"
+
     /**
      * E2 的源码根：demo 仓 `jpa-jar-src-parent/src/main/java`（父类 `SourceWmsBase` 与值对象
      * `SourceQty` 在这里）。
@@ -472,13 +476,15 @@ class JpaInheritanceMatrixJarTest : HeavyPlatformTestCase() {
      * `cn/song/jarlib/srcbase/SourceWmsBase.java`」，避免拿一个空的同名目录当真。
      */
     private fun locateDemoSrcParentRoot(): File? {
-        val relative = "jpa-jar-src-parent/src/main/java"
         val marker = "cn/song/jarlib/srcbase/SourceWmsBase.java"
+        // 每个候选仓根各自探测新/旧布局（族前缀来自布局表）；仓根回退顺序保持不变。
         val candidates = listOfNotNull(
-            System.getProperty("mpDemoProjectDir")?.let { File(it, relative) },
-            File("../mybatis-plus-sql-visualizer-demo").resolve(relative),
-            File("../../mybatis-plus-sql-visualizer-demo").resolve(relative),
-            File("../../../mybatis-plus-sql-visualizer-demo").resolve(relative),
+            System.getProperty("mpDemoProjectDir")?.let {
+                DemoLayout.resolveIn(File(it), demoSrcParentModule, demoSrcParentTail)
+            },
+            DemoLayout.resolveIn(File("../mybatis-plus-sql-visualizer-demo"), demoSrcParentModule, demoSrcParentTail),
+            DemoLayout.resolveIn(File("../../mybatis-plus-sql-visualizer-demo"), demoSrcParentModule, demoSrcParentTail),
+            DemoLayout.resolveIn(File("../../../mybatis-plus-sql-visualizer-demo"), demoSrcParentModule, demoSrcParentTail),
         )
         return candidates.firstOrNull { File(it, marker).isFile }
     }

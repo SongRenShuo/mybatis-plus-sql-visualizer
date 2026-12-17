@@ -5,7 +5,7 @@
 测试 demo 仍是独立仓库，插件仓库不复制它的源码：
 
 - 仓库：<https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer-demo>（MIT）
-- 本插件版本对应的快照：见 [`demo-revision.txt`](demo-revision.txt)（当前 `ee14d44d`，2026-11-27——`custom-wrapper-demo` 的 Wrapper 工具类七形态语料随 D264 进快照；该模块本身由 `946fa5d0` 引入、GoldenDB 用例由 `fcb1faf` 引入，故此前钉 `fcb1faf` 的新克隆看不到 `custom-wrapper-demo`；`db/*.sql` 仍为 `74cc257` 期数据转储，GoldenDB 用例走端点连接不经本地转储）
+- 本插件版本对应的快照：见 [`demo-revision.txt`](demo-revision.txt)（当前 `ee14d44d`，2026-11-27——`orm/custom-wrapper-demo` 的 Wrapper 工具类七形态语料随 D264 进快照；该模块本身由 `946fa5d0` 引入、GoldenDB 用例由 `fcb1faf` 引入，故此前钉 `fcb1faf` 的新克隆看不到 `orm/custom-wrapper-demo`；`db/*.sql` 仍为 `74cc257` 期数据转储，GoldenDB 用例走端点连接不经本地转储）
 - 默认位置：插件仓库的**兄弟目录** `../mybatis-plus-sql-visualizer-demo`（与 `buildSrc`、测试类的默认约定一致）
 
 ## 先看结论：哪些测试需要什么
@@ -75,7 +75,7 @@ bash dev-support/test-demo/setup-test-env.sh
 | 数据库 | 脚本 | 用途 |
 |---|---|---|
 | `mpj_demo` | [`db/mpj_demo.sql`](db/mpj_demo.sql) | `testDatabase` / `testDb*` 与 `e2eFakeIde` 的主库；表 `user`、`user_address`、`area`、`car_device_info`、`station_info` 等 |
-| `mp_demo` | [`db/mp_demo.sql`](db/mp_demo.sql) | 部分测试的数据源名/库名语料；建表脚本与 `mybatis-plus-demo` 对齐 |
+| `mp_demo` | [`db/mp_demo.sql`](db/mp_demo.sql) | 部分测试的数据源名/库名语料；建表脚本与 `orm/mybatis-plus-demo` 对齐 |
 
 手工初始化（MySQL 5.7+/8.0）：
 
@@ -129,11 +129,11 @@ export MPSV_DEMO_ROOT=/path/to/mybatis-plus-sql-visualizer-demo
 
 ## 可选：JAR 态夹具
 
-`JpaJarClassFileAnnotationTest` 需要 `jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar`；缺 jar 时该用例按既有约定显式 SKIP，不会失败。要覆盖这条链路：
+`JpaJarClassFileAnnotationTest` 需要 `jpa/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar`；缺 jar 时该用例按既有约定显式 SKIP，不会失败。要覆盖这条链路：
 
 ```bash
 cd ../mybatis-plus-sql-visualizer-demo
-mvn -pl jpa-jar-model-lib package
+mvn -pl jpa/jpa-jar-model-lib package   # 旧布局去掉 jpa/ 段
 ```
 
 `e2eFakeIde` 还需要 demo 的 Maven 依赖已在 `~/.m2` 中（离线运行）；首次可先在 demo 根执行 `mvn -o compile` 或按 `dev-support/e2e-fake-ide/README.md` 准备。
@@ -145,8 +145,8 @@ demo 更新后，测试的普查断言可能依赖新的文件/行号，不能�
 1. 在 demo 仓库确认目标提交（如 `git log -1`）；
 2. 更新 [`demo-revision.txt`](demo-revision.txt)；
 3. 同步两个 SQL 脚本（保留本目录脚本头部的来源/许可注释）：
-   - `mybatis-plus-join-demo/src/main/resources/db/schema.sql` → `db/mpj_demo.sql`
-   - `mybatis-plus-demo/src/main/resources/db/schema.sql` → `db/mp_demo.sql`
+   - `orm/mybatis-plus-join-demo/src/main/resources/db/schema.sql` → `db/mpj_demo.sql`
+   - `orm/mybatis-plus-demo/src/main/resources/db/schema.sql` → `db/mp_demo.sql`
 4. 跑 `testShards`，确认 `Demo*` 普查用例与计数断言仍通过；失败时先判断是 demo 形态变化还是插件回归。
 
 ## 常见失败

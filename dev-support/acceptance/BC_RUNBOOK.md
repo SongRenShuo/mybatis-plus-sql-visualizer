@@ -59,11 +59,11 @@
 
 ### U33 R24 原生注入 — `probe_bc_U33.py`（默认模式 4~6 min；--check-tree 即时）
 - 三态文件系统断言（无需 IDE，demo 仓直接跑）：
-  - `python probe_bc_U33.py --check-tree clean`——native-mybatis-demo 无生成物、config 无 `<plugin>`（无 config/非法 plugins 形态的 fail-closed 面）；
+  - `python probe_bc_U33.py --check-tree clean`——legacy/native-mybatis-demo 无生成物、config 无 `<plugin>`（无 config/非法 plugins 形态的 fail-closed 面）；
   - `--check-tree injected`——`SqlSourceInterceptor.java`+`SqlVisualizerConfig.java` 在 src 树、`<plugin interceptor=` 已注册；
   - `--check-tree corrupted`——`<plugins>` 结构破坏/多 config 造态后，断言**仍未注入**。
 - IDE 确认面（默认模式）：设置页「自动注入源码捕获拦截器」开关在册（**脚本不点它**，点了会真生成文件）；SQL 日志列表截图（注入+应用重启后，原生条目应带源码位置）。
-- **需要重启/造态配合的步骤（主控裁量排程）**：①造 injected 形态=沙盒 IDE 打开 native-mybatis-demo → 设置页勾「自动注入源码捕获拦截器」→ 确认成功通知 → `--check-tree injected` → 启动该原生应用 → 回 IDE 看 SQL 日志源码位置面；②clean/corrupted 造态=临时移走 `mybatis-config.xml` / 改坏 `<plugins>`（改前备份），重复 ① 的启动观察后**还原**；③Boot 回归=mybatis-plus-demo 照常启动有源码位置（既有能力，不注入 native 两件）。
+- **需要重启/造态配合的步骤（主控裁量排程）**：①造 injected 形态=沙盒 IDE 打开 legacy/native-mybatis-demo → 设置页勾「自动注入源码捕获拦截器」→ 确认成功通知 → `--check-tree injected` → 启动该原生应用 → 回 IDE 看 SQL 日志源码位置面；②clean/corrupted 造态=临时移走 `mybatis-config.xml` / 改坏 `<plugins>`（改前备份），重复 ① 的启动观察后**还原**；③Boot 回归=orm/mybatis-plus-demo 照常启动有源码位置（既有能力，不注入 native 两件）。
 - 失败判据：corrupted/clean 态出现生成物=fail-closed 被击穿，登记；injected 态缺 `<plugin>` 注册=装配点缺陷。
 
 ### U42 真 JAR 嵌入前缀 — `probe_bc_U42.py`（5~8 min）
@@ -73,7 +73,7 @@
 - 失败判据：gutter 缺失=依赖库实体识别失效（先查 U43 的后台扫描开关）；截图确认裸列名（`base_qty` 等）=复现报障缺陷。
 
 ### U43 表名反查 — `probe_bc_U43.py`（8~12 min）
-- 前置：mp-jar-model-lib 在依赖（B3 已配）；首趟全库扫描可达数十秒（脚本等 120s）。
+- 前置：orm/mp-jar-model-lib 在依赖（B3 已配）；首趟全库扫描可达数十秒（脚本等 120s）。
 - 坐标：SQL → Java 页签、转换按钮、对话框按钮全 robot 按名/模板（`bc_btn_convert`、`bc_btn_scan_libs`、`bc_btn_browse`）；「选择实体类」对话框用 EnumWindows 独立窗口判出现/消失。
 - 断言：JAR 表 SQL（`ui_reservation_ledger`）转换触发对话框且行内无候选（快路径未命中）；点「在依赖库中查找」后候选刷新（行区指纹或 `LegacyBooking` 文本命中）；二次刷新保留已选；取消后对话框消失；Goto Class 逐字符键入 4s 内全部有响应且最差 ≤ 基线 2×（不卡硬断言）；设置项「后台扫描依赖库以反查实体」在册（只存档不改值）。
 - 失败判据：120s 无刷新=显式扫描失效；刷新后已选被清=保留语义破坏；键入超时=连续输入卡顿。

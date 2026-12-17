@@ -113,3 +113,6 @@
 
 - 2026-12-11 16:31 计划落笔并提交（首版只出计划，不改代码）。
 - 2026-12-11 16:37 用户授权实施；16:4x 主会话复核发现并修正 6 处：基线 commit、GitHub 镜像缺口/双布局探测、M0 解析器、`DemoRecognitionTest` 第二处、4 处漏列脚本/探针、docs 计数口径。
+- 2026-12-11 17:3x lane `lane/demo-layout-sync` 实施完成（33 文件，含 4 个新增基础件）：A/B 两组并行改 Gradle + 11 个测试夹具 + setup/CI/3 探针 + skill/活跃文档；主会话复核修掉 3 个实施缺陷（`File` 三参构造、解析器拿文件名做 `isDirectory` 探测、`JpaJarFixture` 常量丢 demo 仓目录名前缀）。
+- 门禁读数：`verifyDemoFixture` 新布局（fb1f6814）与旧布局（e2bbd7e8 符号链接模拟）各 BUILD SUCCESSFUL；Python 解析器双布局 smoke 逐字回到原路径；定向 `test` **12 类 / 60 例 / 0 失败 0 错误 0 跳过**（元守卫 8 例 + 11 个 Demo* 类），BUILD SUCCESSFUL 6m41s。
+- 未做：`src/main/**` 零改动；未新增/改名测试类（按 L172 不升级 testFast）；未 merge master、未 push master；GitHub 镜像仍无 demo 分层分支，钉版保持 e2bbd7e8。

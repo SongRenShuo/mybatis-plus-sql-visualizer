@@ -250,7 +250,7 @@ IDE 设置 → **Tools → MCP Server → Enable MCP Server**。会弹权限确�
 
 ```python
 from mcpnav import open_file, open_paths
-open_file("mybatis-plus-demo/src/main/resources/mapper/UserMapper.xml")  # 项目内相对路径
+open_file("orm/mybatis-plus-demo/src/main/resources/mapper/UserMapper.xml")  # 项目内相对路径；旧布局去掉 orm/ 段
 open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录前断言没开错
 ```
 

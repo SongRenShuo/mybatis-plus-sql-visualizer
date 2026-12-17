@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiMethod
@@ -101,7 +102,7 @@ class DemoCodeNamingReproAnchorTest : BasePlatformTestCase() {
             System.getProperty("mpDemoProjectDir"),
         ).map { File(it).absoluteFile }
         return (configured + walkUpCandidates())
-            .firstOrNull { File(it, corpusModule).isDirectory }
+            .firstOrNull { DemoLayout.resolveIn(it, corpusModule).isDirectory }
     }
 
     private fun walkUpCandidates(): List<File> {
@@ -142,7 +143,9 @@ class DemoCodeNamingReproAnchorTest : BasePlatformTestCase() {
     private fun iconCount(leaf: PsiIdentifier): Int = providers.count { it.getLineMarkerInfo(leaf) != null }
 
     private fun loadCorpus(demo: File, relPath: String) {
-        val file = File(demo, relPath)
+        // relPath 保留「模块/src/...」形态供读数文案使用；实际落盘按布局表补族前缀。
+        val tail = relPath.removePrefix("$corpusModule/")
+        val file = File(demo, "${DemoLayout.relativePath(demo, corpusModule)}/$tail")
         assertTrue("demo 语料应存在: ${file.absolutePath}", file.isFile)
         myFixture.configureByText(file.name, file.readText())
     }
