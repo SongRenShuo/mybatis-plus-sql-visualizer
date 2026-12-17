@@ -64,6 +64,23 @@ dependencies {
     }
     // `-jre11` 变体的字节码是 Java 11，与引擎的 -Xjdk-release=11 目标一致。
     implementation("com.microsoft.sqlserver:mssql-jdbc:12.4.2.jre11")
+
+    // T-PluginMiddleware O1（2026-12-17）：契约对拍 runner 的测试面。
+    // 唯一新增接线——`test` 源集是 kotlin("jvm") 插件自带的（src/test/kotlin），无自定义构建逻辑。
+    // 版本与主仓 `gradle/libs.versions.toml` 的 junit 同值（4.13.2）；只进测试 classpath，不进产物。
+    testImplementation("junit:junit:4.13.2")
+}
+
+// T-PluginMiddleware O1（2026-12-17）：把仓库根显式传给契约对拍 runner——夹具固定在
+// `<仓库根>/contracts/fixtures/parity.jsonl`。不依赖测试任务的默认工作目录（各 Gradle 版本对
+// project dir / rootDir 的取值口径不一致；runner 侧另有向上遍历的兜底，两路都不通则失败而非 skip）。
+tasks.test {
+    systemProperty("engineJarRepoRoot", rootProject.layout.projectDirectory.asFile.absolutePath)
+    // 夹具必须声明成任务的输入：它在仓库根、不在本项目的源集里，Gradle 默认看不见它——
+    // 只改夹具不改代码时任务会判 UP-TO-DATE 直接跳过，于是「夹具对不上」被静默洗成绿灯（实测踩到）。
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/fixtures/parity.jsonl"))
+        .withPropertyName("contractParityFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // ---------------------------------------------------------------------------------------------
