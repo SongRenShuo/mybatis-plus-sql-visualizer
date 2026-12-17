@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.15-beta.3",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.15-beta.3/mybatis-plus-sql-visualizer-2026.12.15-beta.3.zip",
-  "changeNotes": "崩溃上报找不到业务帧时, 现在附一段平台帧摘要并打标记, 不再只给一条空栈\n异步预览回来的光标锚点先查有效性, 源码已变就取消本次预览, 不再拿失效 PSI 出 SQL\niBatis gutter 调用行在弹选择框前和选中回调里都复核锚点, 失效就拦下, 多候选正常预览不变\nSQL 转 Java 实体选择在回填与名字解析前复核 PSI 有效性, 死锚点不再抛异常, 正常候选照常生成代码",
-  "publishDate": "2026-12-15",
+  "version": "2026.12.17-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.17-beta.1/mybatis-plus-sql-visualizer-2026.12.17-beta.1.zip",
+  "changeNotes": "慢查询网络归因, 端点网络读数异常的慢查询不再计入慢 N, 列表标网络链路徽章并带耗时, 工具栏改显慢 N 网络疑似 M\n执行 SQL 后结果区反复闪动已修, 下半区不再整块消失又出现, 常驻底槽加静默期去抖, 不再和数据库面板逐次抢回结果区",
+  "publishDate": "2026-12-17",
   "sinceBuild": "243"
 }
