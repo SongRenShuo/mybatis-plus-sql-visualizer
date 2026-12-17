@@ -28,15 +28,16 @@ import java.io.File
  */
 class SqlCompletionContributorContainerSyncGuardTest {
 
-    private val sourcePath = "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionContributor.kt"
+    // K2J：生产承载类在 src/main/java（.java）；Kotlin 树在本分支不存在，扫描根随之适配
+    private val sourcePath = "src/main/java/cn/song/mybatisplus/visualizer/ui/highlight/SqlCompletionContributor.java"
 
     private fun repoRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {
-            if (File(dir, "src/main/kotlin").isDirectory) return dir
+            if (File(dir, "src/main/java").isDirectory) return dir
             dir = dir.parentFile
         }
-        error("未定位到仓库根（src/main/kotlin 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
+        error("未定位到仓库根（src/main/java 不存在于 user.dir 及上层）: ${System.getProperty("user.dir")}")
     }
 
     private fun readSource(): String {
@@ -47,16 +48,17 @@ class SqlCompletionContributorContainerSyncGuardTest {
 
     /** 声明上「裸 WeakHashMap」命中数：等号之后直接跟 `WeakHashMap<`。 */
     internal fun bareDeclCount(code: String): Int =
-        Regex("=\\s*(?:java\\.util\\.)?WeakHashMap\\s*<").findAll(code).count()
+        Regex("=\\s*(?:new\\s+)?(?:java\\.util\\.)?WeakHashMap\\s*<").findAll(code).count()
 
-    /** 声明上「同步包装」命中数：等号之后是 `Collections.synchronizedMap(WeakHashMap<`。 */
+    /** 声明上「同步包装」命中数：等号之后是 `Collections.synchronizedMap(new WeakHashMap<>()`。 */
     internal fun wrappedDeclCount(code: String): Int =
-        Regex("=\\s*(?:java\\.util\\.)?Collections\\.synchronizedMap\\(\\s*(?:java\\.util\\.)?WeakHashMap\\s*<")
+        Regex("=\\s*(?:java\\.util\\.)?Collections\\.synchronizedMap\\(\\s*(?:new\\s+)?(?:java\\.util\\.)?WeakHashMap\\s*<")
             .findAll(code).count()
 
-    /** 切出 `synchronized(completionLogBudget) { … }` 整块（花括号配平到闭合）；不存在返回空串。 */
+    /** 切出 `synchronized (completionLogBudget) { … }` 整块（花括号配平到闭合）；不存在返回空串。 */
     internal fun budgetBlock(code: String): String {
-        val head = code.indexOf("synchronized(completionLogBudget)")
+        val javaHead = code.indexOf("synchronized (completionLogBudget)")
+        val head = if (javaHead >= 0) javaHead else code.indexOf("synchronized(completionLogBudget)")
         if (head < 0) return ""
         val open = code.indexOf('{', head)
         if (open < 0) return ""
@@ -141,10 +143,14 @@ class SqlCompletionContributorContainerSyncGuardTest {
             "必须能切出 synchronized(completionLogBudget) { … } 块（切不出=读-改-写退回无锁三步）",
             block.isNotBlank(),
         )
-        assertTrue("持锁块内必须含预算读取", block.contains("completionLogBudget[docKey]"))
+        assertTrue(
+            "持锁块内必须含预算读取",
+            block.contains("completionLogBudget.get(docKey)") || block.contains("completionLogBudget[docKey]"),
+        )
         assertTrue(
             "持锁块内必须含预算写回",
-            Regex("completionLogBudget\\[docKey\\]\\s*=").containsMatchIn(block),
+            Regex("completionLogBudget\\.put\\(docKey\\s*,").containsMatchIn(block)
+                || Regex("completionLogBudget\\[docKey\\]\\s*=").containsMatchIn(block),
         )
     }
 

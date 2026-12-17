@@ -174,7 +174,7 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
                 "被 catch(Throwable) 兜成「只打开文件、不落方法」的静默降级" +
                 "（javap 双平台实证：2024.3.7.1 有 run(Runnable)/run(ThrowableRunnable)；" +
                 "2026.3 有 run(Runnable)/runThrowable）",
-            WIRA_RUN_RUNNABLE_TOKEN in bodyText,
+            (WIRA_RUN_RUNNABLE_TOKEN in bodyText) && ("Runnable" in bodyText),
         )
         assertTrue(
             "$EXIT_FUNCTION 出现带类型实参的 `$WIRA_TYPED_RUN_TOKEN…`——该重载在新平台已改名，运行期必炸",
@@ -348,13 +348,17 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         return out
     }
 
-    /** 在掩码文本上按 `fun <名字>(` 定位函数体 `{…}` 下标区间；找不到返回 null。 */
+    /** 在掩码文本上按函数**声明**定位函数体 `{…}` 下标区间；找不到返回 null。 */
     private fun functionBodyRange(masked: String, functionName: String): IntRange? {
-        // k2j 适配：生产树为 .java——方法声明形态 `void <名>(` / `static FrameJumpPlan <名>(` 等；
-        // 先按 Kotlin `fun <名>(` 找，找不到退 Java 形态「<名>(」的首个出现。
-        var at = masked.indexOf("fun $functionName(")
-        if (at < 0) at = masked.indexOf("$functionName(")
-        if (at < 0) return null
+        // k2j 适配：生产树为 .java。必须匹配「返回类型 + 方法名(」的声明形态，
+        // 不能退到「<名>(」首个出现——那会命中调用点（如 openFrameJump 里的
+        // executeFrameJump(project, plan)），切出的是调用点的 if/try 块而非方法体，
+        // 规则一/三会因定位错函数而误报。Kotlin 合成样本仍按 `fun <名>(` 匹配。
+        val declaration = Regex(
+            "(?:fun\\s+|(?:private|public|protected|static|final|internal|synchronized)\\s+" +
+                "(?:[\\w<>\\[\\],?\\s]+\\s+)?)${Regex.escape(functionName)}\\s*\\(",
+        )
+        val at = declaration.find(masked)?.range?.first ?: return null
         val open = masked.indexOf('{', at)
         if (open < 0) return null
         val close = matchingDelimiter(masked, open, '{', '}')
@@ -394,8 +398,9 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         private const val NAVIGATE_TOKEN = ".navigate("
         private const val WIRA_TOKEN = "WriteIntentReadAction"
 
-        /** 跨平台交集重载：2024.3.7.1 与 2026.3 都有 `run(Runnable)`。 */
-        private const val WIRA_RUN_RUNNABLE_TOKEN = "WriteIntentReadAction.run(Runnable"
+        /** 跨平台交集重载：2024.3.7.1 与 2026.3 都有 `run(Runnable)`；
+         *  Kotlin 形态 `run(Runnable { … })`，Java 形态 `run((Runnable) () -> …)`。 */
+        private const val WIRA_RUN_RUNNABLE_TOKEN = "WriteIntentReadAction.run("
 
         /** 带类型实参的 `run<…>` 形态：262 起该重载改名 `runThrowable`，运行期 NoSuchMethodError。 */
         private const val WIRA_TYPED_RUN_TOKEN = "WriteIntentReadAction.run<"

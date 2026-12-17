@@ -1458,7 +1458,8 @@ class BannedApiSourceScanTest {
     // T-SyncK2JMaster182 守卫基线重登：1250 → 1360。本轮 912 提交/1001 文件同步把 master 侧
     // runCatching 与可选平台探测继续落成 Java try/catch(Throwable)（1003 个 .java 文件实测 1360）。
     // 落地集 fatalPassthroughGuardedFiles 逐文件判定计数本轮无漂移；新增站点均为降级/探测/兜底语义。
-    private val fatalCatchSiteTotalBaseline = 1360
+    // 最终收尾复测实测 1360→1362（后续业务修复又落 2 处 catch），与 BannedApiScanRuleTest 双基线同步。
+    private val fatalCatchSiteTotalBaseline = 1362
 
     /**
      * 原生执行链里「解包了 `InvocationTargetException` 但未对解包结果判 fatal」的站点数基线

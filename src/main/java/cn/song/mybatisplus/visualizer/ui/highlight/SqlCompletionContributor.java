@@ -72,6 +72,13 @@ public class SqlCompletionContributor extends CompletionContributor {
     private static final java.util.Map<Document, SqlCompletionContext> documentContexts =
             java.util.Collections.synchronizedMap(new WeakHashMap<>());
 
+    /**
+     * §二十七：每个文档已打过几次补全日志（WeakHashMap，最多记 5 次）。
+     * T-PerfSweep35 券05d：与 documentContexts 同理须同步包装；读-改-写在 addCompletions 里整段持锁。
+     */
+    private static final java.util.Map<Document, Integer> completionLogBudget =
+            java.util.Collections.synchronizedMap(new WeakHashMap<>());
+
     // ==================================================================
     // T-SyncK2JMaster179 生产补漏：master SqlCompletionContributor.kt companion 的列名别名纯函数。
     // ==================================================================
@@ -164,6 +171,23 @@ public class SqlCompletionContributor extends CompletionContributor {
                 if (ctx == null) {
                     ctx = documentContexts.get(parameters.getEditor().getDocument());
                 }
+                // §二十七：补全是否真的被触发、加进去了几条——每文档只记前 5 次。
+                // T-PerfSweep35 券05d：读-改-写整段持锁（synchronizedMap 只保证单次读写原子）。
+                Document docKey = parameters.getEditor().getDocument();
+                final boolean shouldLog;
+                synchronized (completionLogBudget) {
+                    Integer logged = completionLogBudget.get(docKey);
+                    int count = logged != null ? logged : 0;
+                    if (count < 5) {
+                        completionLogBudget.put(docKey, count + 1);
+                        shouldLog = true;
+                    } else {
+                        shouldLog = false;
+                    }
+                }
+                int addedColumns = 0;
+                int addedTable = 0;
+                int addedAlias = 0;
                 if (LOG.isDebugEnabled()) LOG.debug("[SqlCompletion]   resolveContext result=" + (ctx != null ? ctx.tableName : null));
                 if (ctx == null) {
                     return;
@@ -186,10 +210,12 @@ public class SqlCompletionContributor extends CompletionContributor {
                 String tableName = provider.tableName(ctx);
                 if (tableName != null && prefix.prefixMatches(tableName)) {
                     result.addElement(withComment(LookupElementBuilder.create(tableName), provider.tableComment(ctx)));
+                    addedTable++;
                 }
                 for (TableInfo t : provider.candidateTables(ctx)) {
                     if (!t.getTableName().equals(ctx.tableName) && prefix.prefixMatches(t.getTableName())) {
                         result.addElement(withComment(LookupElementBuilder.create(t.getTableName()), t.getComment()));
+                        addedTable++;
                     }
                 }
                 // 列名：WHERE/ON/HAVING/GROUP BY/ORDER BY 后、SELECT 列位或子句无法判定
@@ -202,6 +228,7 @@ public class SqlCompletionContributor extends CompletionContributor {
                     for (ColumnCandidate candidate : SqlCompletionCandidatesKt.mergeColumnCandidates(ctx)) {
                         if (prefix.prefixMatches(candidate.name())) {
                             result.addElement(SqlCompletionCandidatesKt.columnLookupElement(candidate));
+                            addedColumns++;
                         }
                     }
                 }
@@ -218,7 +245,17 @@ public class SqlCompletionContributor extends CompletionContributor {
                     String tableAlias = provider.tableAlias(ctx);
                     if (tableAlias != null && prefix.prefixMatches(tableAlias)) {
                         result.addElement(LookupElementBuilder.create(tableAlias));
+                        addedAlias++;
                     }
+                }
+                if (shouldLog) {
+                    LOG.info("[completion] invoke: clause=" + clause + " prefix='" + prefix.getPrefix() + "' "
+                            + "ctx=" + (ctx.tableName != null ? ctx.tableName : "-")
+                            + " cols=" + ctx.columns.size() + " candidates=" + ctx.candidateTables.size()
+                            + " schemaCols=" + ctx.schemaColumns.size()
+                            + " added(tbl=" + addedTable + " col=" + addedColumns + " alias=" + addedAlias + ") "
+                            + "sample=" + ctx.columns.subList(0, Math.min(3, ctx.columns.size()))
+                            + " doc=" + docKey.hashCode());
                 }
             }
         });
