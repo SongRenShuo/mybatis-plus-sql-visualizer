@@ -141,7 +141,7 @@ public class StackDigestFramesTest {
         String digest = "com.a.F1#m1:1<-com.a.F2#m2:2<-<…中间省略 37 帧…><-com.biz.Controller#list:42";
         List<StackDigestItem> items = StackDigestFrames.parseItems(digest);
         assertEquals(4, items.size());
-        assertEquals(37L, ((StackDigestItem.Omitted) items.get(2)).count());
+        assertEquals(37, (int) ((StackDigestItem.Omitted) items.get(2)).count());
         assertEquals("com.biz.Controller", ((StackDigestItem.Frame) items.get(3)).entry().fqcn());
         assertEquals(3, items.stream().filter(i -> i instanceof StackDigestItem.Frame).count());
         assertEquals(digest, StackFramesProjection.build(digest).original());
@@ -214,7 +214,7 @@ public class StackDigestFramesTest {
         String digest = "java.lang.Thread#run:1<-<…中间省略 9 帧…><-jdk.internal.Foo#bar:2";
         StackFramesProjection projection = StackFramesProjection.build(digest);
         assertEquals(3, projection.nodes().size());
-        assertEquals(9L, ((StackFramesNode.Omission) projection.nodes().get(1)).count());
+        assertEquals(9, (int) ((StackFramesNode.Omission) projection.nodes().get(1)).count());
         assertEquals(2, projection.nodes().stream().flatMapToInt(n -> n.frames().stream().mapToInt(f -> 1)).sum());
         assertTrue(projection.noProjectFrames());
         assertTrue(StackFramesProjection.build(null).nodes().isEmpty());

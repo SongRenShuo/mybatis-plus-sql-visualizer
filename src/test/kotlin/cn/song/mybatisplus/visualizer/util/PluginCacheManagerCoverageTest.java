@@ -41,10 +41,15 @@ public class PluginCacheManagerCoverageTest extends SandboxHeavyPlatformTestCase
         return WriteCommandAction.runWriteCommandAction(getProject(), (Computable<PsiClass>) () -> {
             var root = createTestProjectStructure();
             var src = root.findChild("src");
-            if (src == null) {
-                src = root.createChildDirectory(this, "src");
+            com.intellij.openapi.vfs.VirtualFile vf;
+            try {
+                if (src == null) {
+                    src = root.createChildDirectory(this, "src");
+                }
+                vf = src.createChildData(this, name);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
             }
-            var vf = src.createChildData(this, name);
             try {
                 VfsUtil.saveText(vf, content.stripIndent());
             } catch (java.io.IOException e) {

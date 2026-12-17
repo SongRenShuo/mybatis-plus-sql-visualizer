@@ -254,7 +254,7 @@ public class PluginUpdateSourceSyncTest {
     public void 反射面_Companion形态也能取到服务() {
         PluginUpdateSourceSync.SourceApi api = PluginUpdateSourceSync.ReflectiveSourceApi.create(
             FakeCompanionService.class.getName(),
-            FakePluginId.class.getName());
+            FakePluginId.class.getName(), PluginUpdateSourceSync.ReflectiveSourceApi.SERVICE_FACADE_CLASS);
 
         assertNotNull("Companion 字段形态必须能取到服务实例", api);
         assertEquals(PluginUpdateSourceSync.MARKETPLACE_HOST, api.currentHost());
@@ -265,13 +265,13 @@ public class PluginUpdateSourceSyncTest {
         assertNull(
             "没有 setPluginUpdateSourceId 就该判不可用（别写出半条账）",
             PluginUpdateSourceSync.ReflectiveSourceApi.create(
-                FakeNoWriteService.class.getName(), FakePluginId.class.getName()));
+                FakeNoWriteService.class.getName(), FakePluginId.class.getName(), PluginUpdateSourceSync.ReflectiveSourceApi.SERVICE_FACADE_CLASS));
     }
 
     @Test
     public void 反射面_服务类缺失返回null() {
         assertNull(PluginUpdateSourceSync.ReflectiveSourceApi.create(
-            "com.example.NoSuchPluginUpdateSourceService", FakePluginId.class.getName()));
+            "com.example.NoSuchPluginUpdateSourceService", FakePluginId.class.getName(), PluginUpdateSourceSync.ReflectiveSourceApi.SERVICE_FACADE_CLASS));
     }
 
     @Test
@@ -626,7 +626,7 @@ final class FakeNoWriteService {
 class FakePluginUpdateSourceId {
     private final String host;
     private final boolean marketplace;
-    private int marketplaceAsked;
+    int marketplaceAsked;
 
     FakePluginUpdateSourceId(String host, boolean marketplace) {
         this.host = host;
