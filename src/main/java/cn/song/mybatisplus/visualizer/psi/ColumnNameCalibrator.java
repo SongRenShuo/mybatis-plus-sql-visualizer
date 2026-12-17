@@ -176,7 +176,7 @@ public final class ColumnNameCalibrator {
                 table.getDiscriminatorColumn(),
                 table.getDiscriminatorValue(),
                 remapNames(table.getCompositeIdColumns(), renames, ambiguousOldNames),
-                table.getIdClassType());
+                table.getIdClassType(), table.getDegradations());
     }
 
     /** {@code compositeIdColumns.map { remapName(it, ...) }} 的列表形态。 */
@@ -403,6 +403,18 @@ public final class ColumnNameCalibrator {
     // ------------------------------------------------------------------
     // 生产取数（T-03）：只读缓存 + 未命中投递预热，热路径零遍历
     // ------------------------------------------------------------------
+
+    /**
+     * 复用入口（T-NamingDatasourceFallback / UI-1203-05）：嵌入列命名档的数据源反证要的是<b>同一份</b>
+     * 「表 → 全列名」真值，故直接复用本类的生产取数路径（{@link #realColumnsFromCache}：只读 schema 缓存
+     * 零遍历 + 未命中投递一次后台预热），不自建一套连接/遍历逻辑。
+     *
+     * <p>返回 null 的语义与 {@link #realColumnsFromCache} 一致：无绑定数据源 / 数据源未连接 / 内省未完成 /
+     * 表不在库中——调用方据此保持原判定（宁可 NONE 也不猜）。</p>
+     */
+    public static Set<String> realColumnsFor(@Nullable Project project, @NotNull String tableName) {
+        return realColumnsFromCache(project, tableName);
+    }
 
     /**
      * 生产取数：只读数据源 schema 缓存（零遍历）。未命中（数据源未连接 / 内省未完成 / 表不在库中）

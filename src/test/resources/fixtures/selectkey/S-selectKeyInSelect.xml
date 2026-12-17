@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mem.MemAccountMapper">
+    <select id="selectWithDirectSelectKey" resultType="java.util.Map">
+        <selectKey keyProperty="id" order="BEFORE" resultType="java.lang.Long">
+            SELECT NEXT_ID FROM DUAL
+        </selectKey>
+        select MI.ID from mem_member_account MI where MI.ID = #{id}
+    </select>
+</mapper>

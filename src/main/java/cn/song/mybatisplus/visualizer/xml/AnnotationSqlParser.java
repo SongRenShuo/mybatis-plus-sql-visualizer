@@ -24,13 +24,17 @@ public class AnnotationSqlParser {
      * @param paramNames 方法参数 mock 名（@Param 值优先 + 实际名 + param1..N）
      * @param staticFieldValues 静态字段值（T-M25.2）：@class@field → 值
      * @param paramTypes T-PT-01：参数名 → 类型类别（占位提示 / mock 值分派；缺省为空 = 无类型信息）
+     * @param extraBindings 额外模拟绑定（T2-3 / FR-0050）：{@code ew} → [MockObject]（{@code customSqlSegment} /
+     *   {@code sqlSelect} / {@code sqlSet} 片段），透传给 {@link XmlPreviewModel#from}，使 {@code ${ew.xxx}}
+     *   求值为真实片段而不是空占位。缺省为空 = 升级前行为（注解链只有占位）。
      */
     public XmlPreviewModel parse(
             String sqlText,
             XmlStatementKind kind,
             List<String> paramNames,
             Map<String, Object> staticFieldValues,
-            Map<String, ParamTypeInfo> paramTypes
+            Map<String, ParamTypeInfo> paramTypes,
+            Map<String, Object> extraBindings
     ) {
         SqlNode node;
         if (sqlText.startsWith("<script>")) {
@@ -41,13 +45,13 @@ public class AnnotationSqlParser {
         XmlStatement statement = new XmlStatement("annotation", kind, node, null);
         return XmlPreviewModel.from(
                 statement, List.of(),
-                new LinkedHashSet<>(paramNames), staticFieldValues, Map.of(), Map.of(), paramTypes
+                new LinkedHashSet<>(paramNames), staticFieldValues, extraBindings, Map.of(), paramTypes
         );
     }
 
     /** 注解 SQL 解析（staticFieldValues / paramTypes 默认空映射）。 */
     public XmlPreviewModel parse(String sqlText, XmlStatementKind kind, List<String> paramNames) {
-        return parse(sqlText, kind, paramNames, Map.of(), Map.of());
+        return parse(sqlText, kind, paramNames, Map.of(), Map.of(), Map.of());
     }
 
     /** Kotlin 默认参数等价重载：{@code paramTypes} 缺省空映射。 */
@@ -57,7 +61,18 @@ public class AnnotationSqlParser {
             List<String> paramNames,
             Map<String, Object> staticFieldValues
     ) {
-        return parse(sqlText, kind, paramNames, staticFieldValues, Map.of());
+        return parse(sqlText, kind, paramNames, staticFieldValues, Map.of(), Map.of());
+    }
+
+    /** Kotlin 默认参数等价重载：{@code extraBindings} 缺省空映射（升级前行为）。 */
+    public XmlPreviewModel parse(
+            String sqlText,
+            XmlStatementKind kind,
+            List<String> paramNames,
+            Map<String, Object> staticFieldValues,
+            Map<String, ParamTypeInfo> paramTypes
+    ) {
+        return parse(sqlText, kind, paramNames, staticFieldValues, paramTypes, Map.of());
     }
 
     private SqlNode parseScript(String scriptText) {

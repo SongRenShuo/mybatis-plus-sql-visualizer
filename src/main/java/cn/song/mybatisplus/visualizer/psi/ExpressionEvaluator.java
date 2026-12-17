@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.psi;
 import cn.song.mybatisplus.visualizer.model.SqlFragment;
 import cn.song.mybatisplus.visualizer.model.SqlValue;
 import cn.song.mybatisplus.visualizer.sql.PlaceholderPositionsKt;
+import cn.song.mybatisplus.visualizer.util.NamingStrategy;
 import com.intellij.psi.JavaTokenType;
 import com.intellij.psi.PsiClassObjectAccessExpression;
 import com.intellij.psi.PsiElement;
@@ -253,12 +254,13 @@ public final class ExpressionEvaluator {
      * <ul>
      *   <li>{@code user.getId()} → Placeholder("id")</li>
      *   <li>{@code user.getName()} → Placeholder("name")</li>
+     *   <li>{@code user.getURL()} → Placeholder("URL")（JavaBeans 规则：第二字符大写不动首字母）</li>
      *   <li>{@code isActive()} → Placeholder("active")</li>
      *   <li>非 getter 方法（{@code user.toString()}、{@code list.get(0)}）→ Placeholder(expression.text)</li>
      * </ul>
      *
      * <p>仅处理无实参方法（getter 特征），有实参或无前缀匹配时降级为完整表达式文本。
-     * 返回纯字段名（不带 qualifier 前缀），与 SQL 列名对齐。
+     * 返回纯字段名（不带 qualifier 前缀），与 SQL 列名对齐。</p>
      */
     private SqlValue evaluateMethodCall(PsiMethodCallExpression call) {
         String methodName = call.getMethodExpression().getReferenceName();
@@ -269,20 +271,12 @@ public final class ExpressionEvaluator {
         if (call.getArgumentList().getExpressions().length > 0) {
             return new SqlValue.Placeholder(call.getText());
         }
-        String fieldName;
-        if (methodName.startsWith("get") && methodName.length() > 3) {
-            fieldName = methodName.substring(3);
-        } else if (methodName.startsWith("is") && methodName.length() > 2) {
-            fieldName = methodName.substring(2);
-        } else {
+        // getter 名 → JavaBeans 属性名（与 MyBatis PropertyNamer 同规则）
+        String fieldName = NamingStrategy.INSTANCE.getterToProperty(methodName);
+        if (fieldName == null) {
             return new SqlValue.Placeholder(call.getText());
         }
-        if (fieldName.isEmpty()) {
-            return new SqlValue.Placeholder(call.getText());
-        }
-        // 首字母小写 → 字段名（纯字段名，不带 qualifier）
-        return new SqlValue.Placeholder(
-                Character.toLowerCase(fieldName.charAt(0)) + fieldName.substring(1));
+        return new SqlValue.Placeholder(fieldName);
     }
 
     /**

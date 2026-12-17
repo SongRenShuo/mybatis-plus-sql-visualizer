@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.psi.ColumnNameCalibrator;
 import cn.song.mybatisplus.visualizer.psi.EntityFieldCollector;
 import cn.song.mybatisplus.visualizer.psi.EntityInheritanceStamp;
+import cn.song.mybatisplus.visualizer.psi.jpa.EntityClassMetaChain;
 import cn.song.mybatisplus.visualizer.util.NamingStrategy;
 import cn.song.mybatisplus.visualizer.util.TableConfigSignature;
 import com.intellij.openapi.diagnostic.Logger;
@@ -89,35 +90,58 @@ public class JpaEntityResolver {
         String className = entityClass.getName();
         if (className == null) return new TableInfo("", "", List.of(), null, null, null, List.of());
         Project project = entityClass.getProject();
+        com.intellij.openapi.vfs.VirtualFile hostAnchorUrl = hostAnchorFile(hostAnchor);
         PsiFile file = entityClass.getContainingFile();
         if (file == null) {
             return ColumnNameCalibrator.calibrate(project,
-                    resolveInternal(entityClass, hostAnchorFile(hostAnchor)));
+                    resolveInternal(entityClass, hostAnchorUrl).table());
         }
         String qName = entityClass.getQualifiedName() != null ? entityClass.getQualifiedName() : className;
         String configSig = TableConfigSignature.projectSignature(project);
-        com.intellij.openapi.vfs.VirtualFile hostAnchorVirtualFile = hostAnchorFile(hostAnchor);
-        String hostAnchorUrl = hostAnchorVirtualFile != null ? hostAnchorVirtualFile.getPath() : null;
 
         // T-Perf-18：缓存键不持 PsiFile 强引用（VirtualFile.url 字符串标识）
         JpaCacheKey key = new JpaCacheKey(
                 file.getVirtualFile() != null ? file.getVirtualFile().getUrl() : null,
-                System.identityHashCode(file), qName, configSig, hostAnchorUrl);
+                System.identityHashCode(file), qName, configSig, hostAnchorUrl != null ? hostAnchorUrl.getPath() : null);
         long stamp = file.getModificationStamp();
         // D254（M5）：父类链修改戳一并参与命中判定（与 EntityResolver 同口径）
         long inheritanceStamp = EntityInheritanceStamp.inheritanceChainStamp(entityClass);
         JpaEntry entry = cache.get(key);
         if (entry != null) {
             if (entry.stamp() == stamp && entry.inheritanceStamp() == inheritanceStamp) {
+                // T-NamingDatasourceFallback：写入本条目时数据源列集还没热（反证无法判定），现在能定了
+                // → 重解析一次并覆写条目（只发生一次：新条目的列集已热，判定不会再挂起）。
+                if (entry.namingEvidencePending() && datasourceEvidenceNowDecides(project, entry.value())) {
+                    ResolvedEntity fresh = resolveInternal(entityClass, hostAnchorUrl);
+                    if (cache.size() >= maxCacheEntries) cache.clear();
+                    cache.put(key, new JpaEntry(stamp, inheritanceStamp, fresh.table(), fresh.namingEvidencePending()));
+                    return ColumnNameCalibrator.calibrate(project, fresh.table());
+                }
                 return ColumnNameCalibrator.calibrate(project, entry.value());
             }
         }
 
-        TableInfo value = resolveInternal(entityClass, hostAnchorVirtualFile);
+        ResolvedEntity resolved = resolveInternal(entityClass, hostAnchorUrl);
         // 券02（T-PerfSweep27-02）：写入前容量守卫——超限整体清空再写（上限语义见 maxCacheEntries）。
         if (cache.size() >= maxCacheEntries) cache.clear();
-        cache.put(key, new JpaEntry(stamp, inheritanceStamp, value));
-        return ColumnNameCalibrator.calibrate(project, value);
+        cache.put(key, new JpaEntry(stamp, inheritanceStamp, resolved.table(), resolved.namingEvidencePending()));
+        return ColumnNameCalibrator.calibrate(project, resolved.table());
+    }
+
+    /**
+     * 反证现在能否把命名档定为组件路径（缓存命中路径用，T-NamingDatasourceFallback）。
+     *
+     * <p>只在「条目写入时反证挂起」（{@link ResolvedEntity#namingEvidencePending}）时才被问一次：读的是
+     * {@link EmbeddedNamingDatasourceFallback} 的列集/判定缓存（零遍历、零阻塞），故热路径代价是几次
+     * 集合查找；判定不出来就继续用缓存条目。</p>
+     */
+    private static boolean datasourceEvidenceNowDecides(@Nullable Project project, @NotNull TableInfo table) {
+        return EmbeddedNamingDatasourceFallback.evaluate(
+                project,
+                table.getTableName(),
+                EmbeddedNamingDatasourceFallback.candidatesOf(table),
+                EmbeddedColumnNaming.NONE,
+                false).changed();
     }
 
     /** 宿主锚点 → 其文件 VirtualFile（探测级联与缓存键用；解析异常一律 null 不改语义）。 */
@@ -132,10 +156,55 @@ public class JpaEntityResolver {
     }
 
     /**
+     * 内部解析产物（T-NamingDatasourceFallback）。
+     *
+     * @param table 表信息（嵌入列命名档已按「显式 &gt; 探测 &gt; 数据源反证 &gt; 默认 NONE」定档）
+     * @param namingEvidencePending 本条目写入时<b>反证挂起</b>——有命名档相关的嵌入列、命名档仍按无前缀、
+     *                              且拿不到库列集（数据源未绑定 / 未热）。缓存命中路径据此在列集到位后重解析一次；false 表示
+     *                              判定已定（或该实体与嵌入列命名无关），缓存条目可长期复用。
+     */
+    private record ResolvedEntity(TableInfo table, boolean namingEvidencePending) {
+    }
+
+    /**
+     * 嵌入列命名档反证的解析痕迹（T-NamingDatasourceFallback / UI-1203-05）。
+     */
+    private static final class EmbeddedNamingTrace {
+        final java.util.LinkedHashSet<String> warnings = new java.util.LinkedHashSet<>();
+        boolean evidencePending = false;
+    }
+
+    /**
+     * 嵌入字段展平的降级痕迹（UI-1203-03：降级必须可见）。
+     *
+     * <p>{@code @Embedded} 字段展不出列时，展平会退化成<b>一列同名字段占位</b>（{@code moveTool} →
+     * {@code move_tool}）。这种产物拿去执行就是「列不存在」或漏数据，而用户从面板上看不出「本来该有 4 列」。
+     * 故每次降级都在这里留一条点名说明（宿主实体 + 字段名 + 字段类型文本 + 展不平的原因 + 降级列名 +
+     * 排查方向），最终并入 {@code TableInfo.degradations} → 预览 ⚠ 横幅。</p>
+     */
+    private static final class EmbeddedFlattenTrace {
+        final java.util.LinkedHashSet<String> degradations = new java.util.LinkedHashSet<>();
+    }
+
+    /**
+     * E5 降级说明：实体<b>显式继承了取不到的父类</b>时产出一句提示（否则空列表）。
+     *
+     * <p>判据收在 {@link EntityClassMetaChain#unresolvedSuperClassName} 一处——源码态（{@code extendsList}）与
+     * 二进制态（jar 类文件的 {@code superTypes}）两形态各有取证路径，缺一条就会在另一形态上静默。
+     * 只提示不猜列：父类字段拿不到就如实说「列可能不全」，不按命名策略凭空补。</p>
+     */
+    @NotNull
+    private static List<String> unresolvedParentDegradation(@NotNull PsiClass clazz) {
+        String parent = EntityClassMetaChain.unresolvedSuperClassName(clazz);
+        if (parent == null) return List.of();
+        return List.of("父类 " + parent + " 不可解析（依赖 jar 不在模块 classpath 或源码缺失），列可能不全");
+    }
+
+    /**
      * 内部解析（完整 PSI 遍历，缓存未命中时调用）；Kotlin 默认参数等价重载（hostAnchor = null）。
      */
     @NotNull
-    private TableInfo resolveInternal(@NotNull PsiClass entityClass) {
+    private ResolvedEntity resolveInternal(@NotNull PsiClass entityClass) {
         return resolveInternal(entityClass, null);
     }
 
@@ -145,10 +214,10 @@ public class JpaEntityResolver {
      * @param hostAnchor 查询宿主文件（T-EmbeddedHostCascade）——穿透到嵌入展平的命名档级联判定
      */
     @NotNull
-    private TableInfo resolveInternal(@NotNull PsiClass entityClass,
+    private ResolvedEntity resolveInternal(@NotNull PsiClass entityClass,
             @Nullable com.intellij.openapi.vfs.VirtualFile hostAnchor) {
         String className = entityClass.getName();
-        if (className == null) return new TableInfo("", "", List.of(), null, null, null, List.of());
+        if (className == null) return new ResolvedEntity(new TableInfo("", "", List.of(), null, null, null, List.of()), false);
         // 类级元数据：schema/catalog、限制子句、软删除、自定义脚本、生成器、副表、继承与判别、@IdClass
         // （T-J8 / T-J14 / T-J18，读取失败整体降级为空元数据）
         JpaMetadataReader.ClassMeta classMeta = JpaMetadataReader.readClassMeta(entityClass);
@@ -160,12 +229,19 @@ public class JpaEntityResolver {
         // 递归父类收集字段（支持 @MappedSuperclass 继承；父类字段在前、子类字段在后）
         List<PsiField> fields = collectFieldsIncludingSuper(entityClass);
         Set<String> ignoredFields = ignoredFieldNames(entityClass.getProject());
-        // 类级 @AttributeOverride（嵌入列名覆写，字段级覆写优先于类级，T-J18）
-        java.util.Map<String, String> classOverrides = JpaMetadataReader.attributeOverrides(entityClass);
+        // 类级 @AttributeOverride（嵌入列名覆写，字段级覆写优先于类级，T-J18）；
+        // T-EntityInheritanceMatrix：沿继承链合并（远→近，同名键子类覆盖父类）——父类上写的
+        // 类级覆写对子实体的继承嵌入字段同样生效
+        java.util.Map<String, String> classOverrides = EntityClassMetaChain.classAttributeOverrides(entityClass);
+        // T-NamingDatasourceFallback：嵌入列命名档反证的解析痕迹（提示语 + 「反证挂起」标记）
+        EmbeddedNamingTrace namingTrace = new EmbeddedNamingTrace();
+        // UI-1203-03：嵌入展平降级痕迹（类型/父类解析不出时点名，最终并入 degradations → 面板 warning）
+        EmbeddedFlattenTrace flattenTrace = new EmbeddedFlattenTrace();
         // 按角色分组稳定排序（PRIMARY 置顶 → BUSINESS 居中 → AUDIT/SYSTEM 沉底，组内保持声明顺序）
         List<ColumnInfo> columns = new ArrayList<>();
         for (PsiField field : fields) {
-            columns.addAll(resolveColumns(field, ignoredFields, classOverrides, hostAnchor));
+            columns.addAll(resolveColumns(field, className, ignoredFields, classOverrides, hostAnchor, tableName,
+                    namingTrace, flattenTrace));
         }
         columns.sort(Comparator.comparing(ColumnInfo::getRole));
         // 去重：同一列名只保留第一个（简单字段优先于 @ManyToOne 关联字段）
@@ -229,13 +305,22 @@ public class JpaEntityResolver {
         }
         List<String> compositeIdColumns = hasEmbeddedId || classMeta.getIdClassType() != null || idColumns.size() > 1
                 ? idColumns : List.of();
-        return new TableInfo(className, tableName, columns, logicDeleteColumn, versionColumn, comment,
+        // E5（T-EntityInheritanceMatrix）：父类不可解析 → 显式降级说明。此时链在 superClass 处断掉，
+        // 父类字段与类级注解全部不可得——静默丢列是最难排查的一类缺陷，故必须留痕（预览侧展示）。
+        // T-NamingDatasourceFallback：反证产生的提示（命名档歧义 / 与库列不符）并入同一清单——
+        // 预览面板的 ⚠ 横幅直接消费 degradations，用户据此核对命名档。
+        // UI-1203-03：嵌入字段展平降级（类型/父类解析不出 → 降级单列）同样并入——降级必须可见。
+        List<String> degradations = new ArrayList<>(unresolvedParentDegradation(entityClass));
+        degradations.addAll(flattenTrace.degradations);
+        degradations.addAll(namingTrace.warnings);
+        return new ResolvedEntity(new TableInfo(className, tableName, columns, logicDeleteColumn, versionColumn, comment,
                 associations, classMeta.getSchema(), classMeta.getCatalog(),
                 classMeta.getRestrictionClause(), classMeta.getSoftDelete(), classMeta.getCustomSqlScripts(),
                 classMeta.getSequenceGenerators(), classMeta.getTableGenerators(), collectionAssociations,
                 classMeta.getSecondaryTables(), classMeta.getPrimaryKeyJoinColumns(),
                 classMeta.getInheritanceStrategy(), classMeta.getDiscriminatorColumn(),
-                classMeta.getDiscriminatorValue(), compositeIdColumns, classMeta.getIdClassType());
+                classMeta.getDiscriminatorValue(), compositeIdColumns, classMeta.getIdClassType(),
+                degradations), namingTrace.evidencePending);
     }
 
     /**
@@ -252,13 +337,21 @@ public class JpaEntityResolver {
     /**
      * 解析单个字段为列信息（可能展开为多列——嵌入对象展平，T-J18）；
      * 非持久化字段（@Transient / 集合关联注解 / mappedBy 侧 @OneToOne / 复合外键等）返回空列表。
+     *
+     * @param entityName   宿主实体类简单名（UI-1203-03：降级说明里点名「是哪个实体的哪个字段」——
+     *                     字段可能声明在 {@code @MappedSuperclass} 父类上，只报声明类会让用户找不到位置）
+     * @param flattenTrace 嵌入展平降级痕迹（降级单列时在此留痕 → {@code TableInfo.degradations}）
      */
     @NotNull
     private List<ColumnInfo> resolveColumns(
             @NotNull PsiField field,
+            @NotNull String entityName,
             @NotNull Set<String> ignoredFields,
             @NotNull java.util.Map<String, String> classOverrides,
-            @Nullable com.intellij.openapi.vfs.VirtualFile hostAnchor) {
+            @Nullable com.intellij.openapi.vfs.VirtualFile hostAnchor,
+            @NotNull String tableName,
+            @NotNull EmbeddedNamingTrace namingTrace,
+            @NotNull EmbeddedFlattenTrace flattenTrace) {
         String fieldName = field.getName();
 
         // @Transient / @ColumnIgnore / @Ignore：非持久化字段，跳过
@@ -304,7 +397,8 @@ public class JpaEntityResolver {
         boolean sdEmbedded = JpaMetadataReader.isSpringDataEmbeddedField(field);
         if (isEmbeddedId || sdEmbedded || JpaMetadataReader.isEmbeddedField(field)) {
             String sdPrefix = sdEmbedded ? JpaMetadataReader.springDataEmbeddedPrefixOf(field) : "";
-            return flattenEmbeddedColumns(field, isEmbeddedId, classOverrides, sdPrefix, hostAnchor);
+            return flattenEmbeddedColumns(field, entityName, isEmbeddedId, classOverrides, sdPrefix, hostAnchor,
+                    tableName, namingTrace, flattenTrace);
         }
 
         // @JoinColumns 复合外键：多列外键无法以单列表达，完整清单记入 AssociationInfo.joinColumns（T-J7）
@@ -365,14 +459,33 @@ public class JpaEntityResolver {
     @NotNull
     private List<ColumnInfo> flattenEmbeddedColumns(
             @NotNull PsiField field,
+            @NotNull String entityName,
             boolean isPrimaryKey,
             @NotNull java.util.Map<String, String> classOverrides,
             @NotNull String sdPrefix,
-            @Nullable com.intellij.openapi.vfs.VirtualFile hostAnchor) {
+            @Nullable com.intellij.openapi.vfs.VirtualFile hostAnchor,
+            @NotNull String tableName,
+            @NotNull EmbeddedNamingTrace namingTrace,
+            @NotNull EmbeddedFlattenTrace flattenTrace) {
         String fieldName = field.getName();
-        // 字段级 @AttributeOverride 优先于类级（合并顺序：右侧覆盖左侧同名键）
+        // 字段级 @AttributeOverride 优先于类级（T-J18 口径）。
+        //
+        // 实现要点（T-EntityInheritanceMatrix D3 钉住）：字段级覆写的键是**嵌入对象相对路径**
+        // （`code` / `zipcode.zip`），类级覆写的键是**实体根相对路径**（`meta.code`）。两者直接拼进
+        // 同一个 map 时键不同名、永远撞不上，而展平侧的查找顺序是「根相对 → 对象相对 → 裸名」——
+        // 于是类级总先命中，字段级形同失效。这里把字段级键**提升到实体根相对键空间**
+        // （`code` → `meta.code`），同名键才能真正由字段级覆盖类级。
+        java.util.Map<String, String> fieldOverrides = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : JpaMetadataReader.attributeOverrides(field).entrySet()) {
+            String key = e.getKey();
+            if (key.equals(fieldName) || key.startsWith(fieldName + ".")) {
+                fieldOverrides.put(key, e.getValue());
+            } else {
+                fieldOverrides.put(fieldName + "." + key, e.getValue());
+            }
+        }
         java.util.Map<String, String> overrides = new LinkedHashMap<>(classOverrides);
-        overrides.putAll(JpaMetadataReader.attributeOverrides(field));
+        overrides.putAll(fieldOverrides);
         // T-EmbeddedColPrefix：嵌入列命名约定按「显式设置 > 所在模块的 Hibernate 命名配置探测 > 无前缀」解析；
         // T-EmbeddedHostCascade：实体模块判不出时按查询宿主模块级联（实体在依赖 JAR/lib、策略配在宿主的形态）
         com.intellij.openapi.project.Project project;
@@ -387,13 +500,41 @@ public class JpaEntityResolver {
         } catch (Throwable ignored) {
             anchor = null;
         }
-        EmbeddedColumnNamingResolver.NamingResolution namingResolution =
+        EmbeddedColumnNamingResolver.NamingResolution baseResolution =
                 EmbeddedColumnNamingResolver.resolveDetailed(project, anchor, hostAnchor);
+        EmbeddedColumnNamingResolver.NamingResolution namingResolution = baseResolution;
         List<JpaMetadataReader.EmbeddedColumnSpec> specs;
         try {
-            specs = JpaMetadataReader.flattenEmbeddedColumns(field, overrides, namingResolution.naming());
+            specs = JpaMetadataReader.flattenEmbeddedColumns(field, overrides, baseResolution.naming());
         } catch (Throwable ignored) {
             specs = List.of();
+        }
+        // T-NamingDatasourceFallback（UI-1203-05）：探测不中时用**已绑定数据源的真实列**反证命名档。
+        // 需要「嵌入路径」才能反证，而路径由展平产出 ⇒ 先按探测档展平拿路径，判出组件路径再重展平一次。
+        // 反证只做一次查表（结果按「表 + 命名档」缓存），预览热路径不重复查库。
+        if (baseResolution.naming() == EmbeddedColumnNaming.NONE && !specs.isEmpty()) {
+            List<EmbeddedNamingDatasourceFallback.PathCandidates> candidates = namingEvidenceCandidates(specs);
+            if (!candidates.isEmpty()) {
+                namingResolution = EmbeddedColumnNamingResolver.applyDatasourceEvidence(
+                        project, baseResolution, tableName, candidates);
+                if (namingResolution.naming() != baseResolution.naming()) {
+                    try {
+                        specs = JpaMetadataReader.flattenEmbeddedColumns(field, overrides, namingResolution.naming());
+                    } catch (Throwable ignored) {
+                        // 重展平失败保留原结果（降级链随后兜底）
+                    }
+                }
+                namingTrace.warnings.addAll(namingResolution.warnings());
+                if (namingResolution.naming() == EmbeddedColumnNaming.NONE && !namingResolution.evidenceAvailable()
+                        && !EmbeddedColumnNamingResolver.SOURCE_EXPLICIT.equals(baseResolution.source())) {
+                    namingTrace.evidencePending = true;
+                }
+                String skipReason = project == null ? "无工程上下文"
+                        : (tableName == null || tableName.isBlank()) ? "表名未知"
+                        : "无绑定数据源 / 列集未热（下次预览会重判）";
+                logDatasourceEvidence(field, fieldName, tableName, baseResolution, namingResolution,
+                        candidates, skipReason);
+            }
         }
         // T-EmbeddedIdentify W1：嵌入列诊断日志——外部报障「@Embedded 不识别」的排障锚点。
         // 每个 @Embedded 字段一行 INFO（本函数只在嵌入分支被调用，天然免噪音）；展平失败降级单列升 WARN。
@@ -435,7 +576,15 @@ public class JpaEntityResolver {
             } catch (Throwable ignored) {
                 fallbackType = null;
             }
-            return List.of(new ColumnInfo(fieldName, NamingStrategy.INSTANCE.toSnakeCase(fieldName),
+            // 与 JpaMetadataReader.columnValueOrSnake 同一兜底口径（Hibernate 物理命名策略）
+            String fallbackColumn = NamingStrategy.INSTANCE.hibernateSnakeCase(fieldName);
+            // UI-1203-03（S1）：降级必须可见——展不出列时退化成单列占位，而用户从面板上看不出
+            // 「本来该有 N 列」。把原因、降级列名与排查方向点名写进 degradations（→ 面板 ⚠ 横幅）。
+            // 只在**有明确解析断点**（类型解析不出 / 父链断在父类）时发声：类型与父链都在、只是字段
+            // 全被跳过（全 static / 全 @Transient）属于用户显式声明，加提示就是噪音。
+            String degradation = embeddedFlattenDegradation(entityName, field, fieldName, fallbackType, fallbackColumn);
+            if (degradation != null) flattenTrace.degradations.add(degradation);
+            return List.of(new ColumnInfo(fieldName, fallbackColumn,
                     isPrimaryKey, false, fallbackType, null, resolveComment(field),
                     isPrimaryKey ? ColumnRole.PRIMARY : ColumnRole.BUSINESS,
                     true, true, null, true, false, fieldName));
@@ -452,6 +601,124 @@ public class JpaEntityResolver {
                     spec.getEmbeddedPath()));
         }
         return result;
+    }
+
+    /**
+     * 嵌入字段降级单列的<b>可见说明</b>（UI-1203-03 / 册 §五 S1）：展不平的成因 + 点名 + 排查方向。
+     *
+     * <p>两条成因而已，<b>都不猜类</b>（S1 边界：按名字猜包会产出错的列，猜错比不猜更糟）：</p>
+     * <ul>
+     *   <li><b>嵌入类型解析不出</b>（{@code field.type.resolve() == null}）：典型是嵌入类所在依赖 jar 不在模块
+     *       classpath，或该类的源码不在工程内；</li>
+     *   <li><b>父链断在父类</b>（类型可解析、但它的 {@code extends} 指向一个取不到的父类）：典型是「空壳
+     *       {@code @Embeddable} + 字段全在 {@code @MappedSuperclass} 父类上」而父类所在 jar 缺依赖——这时展平会
+     *       产出 0 列，整组展开列静默消失。</li>
+     * </ul>
+     *
+     * <p>类型与父链都在、只是字段全被跳过（全 {@code static} / 全 {@code @Transient}）返回 null：那是用户显式声明，
+     * 加提示就是噪音（既有 {@code [T-EmbeddedIdentify]} WARN 日志仍在）。</p>
+     *
+     * @return 一行降级说明；不该发声时 null
+     */
+    @Nullable
+    private static String embeddedFlattenDegradation(@NotNull String entityName, @NotNull PsiField field,
+            @NotNull String fieldName, @Nullable String fieldTypeText, @NotNull String fallbackColumn) {
+        PsiClass embeddedType;
+        try {
+            embeddedType = field.getType() instanceof PsiClassType ct ? ct.resolve() : null;
+        } catch (Throwable ignored) {
+            embeddedType = null;
+        }
+        String typeText = fieldTypeText != null && !fieldTypeText.isBlank() ? fieldTypeText : "?";
+        String reason;
+        if (embeddedType == null) {
+            reason = "嵌入类型 " + typeText + " 解析不出（该类型所在依赖不在模块 classpath，或源码缺失）";
+        } else {
+            String brokenParent = null;
+            try {
+                List<PsiClass> chain = EntityClassMetaChain.chain(embeddedType);
+                PsiClass tail = chain.isEmpty() ? null : chain.get(chain.size() - 1);
+                brokenParent = tail != null ? EntityClassMetaChain.unresolvedSuperClassName(tail) : null;
+            } catch (Throwable ignored) {
+                brokenParent = null;
+            }
+            if (brokenParent == null) return null;
+            reason = "父类 " + brokenParent + " 不可解析（依赖 jar 不在模块 classpath 或源码缺失），父类上的字段拿不到";
+        }
+        return "嵌入字段 " + entityName + "." + fieldName + "（类型 " + typeText + "）展平失败：" + reason
+                + "；已降级为单列 " + fallbackColumn + "，列可能不全——请检查该类型所在依赖是否在模块 classpath";
+    }
+
+    /**
+     * 展平现场构造反证输入（T-NamingDatasourceFallback）：只收<b>命名档相关</b>的嵌入列。
+     *
+     * <p>两条排除：{@code @AttributeOverride} 与内层 {@code @Column(name=…)} 的列名是显式声明、不经过命名策略，
+     * 拿库列去反证它们只会得出错误结论（判据 {@code columnName == snake(fieldName)} 即 NONE 口径兜底形态，
+     * 与 {@link EmbeddedNamingDatasourceFallback#candidatesOf} 同一条）；单段路径（两候选同形）无区分度。</p>
+     */
+    @NotNull
+    private static List<EmbeddedNamingDatasourceFallback.PathCandidates> namingEvidenceCandidates(
+            @NotNull List<JpaMetadataReader.EmbeddedColumnSpec> specs) {
+        List<EmbeddedNamingDatasourceFallback.PathCandidates> out = new ArrayList<>();
+        for (JpaMetadataReader.EmbeddedColumnSpec spec : specs) {
+            if (spec.isFromAttributeOverride()) continue;
+            String noneName = NamingStrategy.INSTANCE.hibernateSnakeCase(spec.getFieldName());
+            if (!noneName.equals(spec.getColumnName())) continue;
+            String pathName = NamingStrategy.INSTANCE.hibernateSnakeCase(spec.getEmbeddedPath());
+            if (pathName.equals(noneName)) continue;
+            out.add(new EmbeddedNamingDatasourceFallback.PathCandidates(spec.getEmbeddedPath(), noneName, pathName));
+        }
+        return out;
+    }
+
+    /**
+     * 反证诊断日志（T-NamingDatasourceFallback）：{@code source} 标签（{@code datasource-evidence}）与候选列
+     * 一并留痕，便于用户核对「为什么这个工程判成了组件路径 / 为什么没判」。
+     *
+     * <p>每个 {@code @Embedded} 字段至多一行（与既有 {@code [T-EmbeddedIdentify]} 同噪级）：</p>
+     * <ul>
+     *   <li>有提示语（歧义 / 与库列不符）→ WARN（面板也会展示同一句）；</li>
+     *   <li>改判 → INFO（带 {@code 旧档/旧源→新档/新源}）；</li>
+     *   <li>未改判 → INFO 一行说明是「反证跳过（拿不到列集）」还是「库列无证据」。</li>
+     * </ul>
+     */
+    private static void logDatasourceEvidence(@NotNull PsiField field, @NotNull String fieldName,
+            @NotNull String tableName,
+            @NotNull EmbeddedColumnNamingResolver.NamingResolution base,
+            @NotNull EmbeddedColumnNamingResolver.NamingResolution decided,
+            @NotNull List<EmbeddedNamingDatasourceFallback.PathCandidates> candidates,
+            @NotNull String skipReason) {
+        try {
+            String owner;
+            try {
+                owner = field.getContainingClass() != null ? field.getContainingClass().getName() : null;
+            } catch (Throwable ignored) {
+                owner = null;
+            }
+            if (owner == null) owner = "?";
+            String head = "[T-NamingDatasourceFallback] entity=" + owner + " field=" + fieldName
+                    + " table=" + tableName;
+            StringBuilder pairsBuilder = new StringBuilder();
+            for (EmbeddedNamingDatasourceFallback.PathCandidates candidate : candidates) {
+                if (pairsBuilder.length() > 0) pairsBuilder.append(", ");
+                pairsBuilder.append(candidate.path()).append(":").append(candidate.noneName())
+                        .append("/").append(candidate.pathName());
+            }
+            String pairs = pairsBuilder.toString();
+            if (decided.naming() != base.naming()) {
+                LOG.info(head + " naming=" + base.naming() + "/" + base.source() + "→" + decided.naming() + "/"
+                        + decided.source() + " candidates=[" + pairs + "]");
+            } else if (!decided.warnings().isEmpty()) {
+                LOG.warn(head + " naming=" + decided.naming() + "/" + decided.source()
+                        + " candidates=[" + pairs + "] warnings=" + decided.warnings());
+            } else if (!decided.evidenceAvailable()) {
+                LOG.info(head + " 反证跳过：" + skipReason + " candidates=[" + pairs + "]");
+            } else {
+                LOG.info(head + " 反证无结论（库列不支持改判） naming=" + decided.naming() + "/" + decided.source()
+                        + " candidates=[" + pairs + "]");
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -744,8 +1011,23 @@ public class JpaEntityResolver {
      * jakarta @Table 只有 name 属性（value 兜底天然落空），relational/Easy-Query/xbatis @Table
      * 以 value 简写为最常用形态（`@Table("t_user")`）。查找轨道：jakarta/javax FQN + relational
      * FQN + 短名兜底（findAnnotation/FQN_XBATIS_TABLE 显式轨）。
+     *
+     * <p>T-EntityInheritanceMatrix：<b>沿继承链读、nearest-wins</b>——自子类向上找第一处能读出表名的
+     * 类。父类 {@code @Table(name="WMS_INVENTORY")}、子类是空壳（2026-12-02 客户形态）时，此前只读本类
+     * 会退化成「按子类名推断」，与真库表名对不上。同一类内的属性优先级（name→value、jakarta→
+     * relational→xbatis）逐字不变，链只是把「同一套规则」应用到每一级。</p>
      */
     private String tableAnnotationValue(@NotNull PsiClass psi) {
+        return EntityClassMetaChain.nearestValue(psi, this::ownTableName).value();
+    }
+
+    /**
+     * <b>单类内</b>的表名读取（属性优先级：{@code name} → {@code value}，注解轨：jakarta/javax →
+     * relational → xbatis）。沿继承链的先后由 {@link EntityClassMetaChain#nearestValue} 负责——
+     * 两件事分开写，规则只在一处。
+     */
+    @Nullable
+    private String ownTableName(@NotNull PsiClass psi) {
         String value = annotationAttributeValue(psi, TABLE_ANNOTATION, "name");
         if (value != null) return value;
         value = annotationAttributeValue(psi, TABLE_ANNOTATION, "value");
@@ -858,16 +1140,26 @@ public class JpaEntityResolver {
      *
      * <p>D254（M5）：{@code inheritanceStamp} 见 {@link EntityInheritanceStamp#inheritanceChainStamp}——
      * 继承实体的列来自父类字段，父类文件改动必须让条目失效。</p>
+     *
+     * @param namingEvidencePending 写入时嵌入列命名档的<b>数据源反证挂起</b>（列集还没热）——
+     *                              T-NamingDatasourceFallback：命中路径据此在列集到位后重解析一次，否则「首屏冷、次屏热」
+     *                              会让错误列名被缓存条目长期钉死。
      */
     private static final class JpaEntry {
     private final long stamp;
     private final long inheritanceStamp;
     private final TableInfo value;
+    private final boolean namingEvidencePending;
 
     public JpaEntry(long stamp, long inheritanceStamp, TableInfo value) {
+        this(stamp, inheritanceStamp, value, false);
+    }
+
+    public JpaEntry(long stamp, long inheritanceStamp, TableInfo value, boolean namingEvidencePending) {
         this.stamp = stamp;
         this.inheritanceStamp = inheritanceStamp;
         this.value = value;
+        this.namingEvidencePending = namingEvidencePending;
     }
 
     public long getStamp() { return stamp; }
@@ -876,25 +1168,29 @@ public class JpaEntityResolver {
     public long inheritanceStamp() { return inheritanceStamp; }
     public TableInfo getValue() { return value; }
     public TableInfo value() { return value; }
+    public boolean getNamingEvidencePending() { return namingEvidencePending; }
+    public boolean namingEvidencePending() { return namingEvidencePending; }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof JpaEntry)) return false;
         JpaEntry that = (JpaEntry) o;
-        return java.util.Objects.equals(this.stamp, that.stamp)
-                && java.util.Objects.equals(this.inheritanceStamp, that.inheritanceStamp)
+        return this.stamp == that.stamp
+                && this.inheritanceStamp == that.inheritanceStamp
+                && this.namingEvidencePending == that.namingEvidencePending
                 && java.util.Objects.equals(this.value, that.value);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(stamp, inheritanceStamp, value);
+        return java.util.Objects.hash(stamp, inheritanceStamp, value, namingEvidencePending);
     }
 
     @Override
     public String toString() {
-        return "JpaEntry[" + "stamp=" + stamp + ", " + "inheritanceStamp=" + inheritanceStamp + ", " + "value=" + value + "]";
+        return "JpaEntry[" + "stamp=" + stamp + ", " + "inheritanceStamp=" + inheritanceStamp + ", " + "value=" + value
+                + ", " + "namingEvidencePending=" + namingEvidencePending + "]";
     }
 }
 

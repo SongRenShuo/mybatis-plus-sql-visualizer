@@ -50,28 +50,72 @@ public final class HbmXmlEntityResolver {
     /** T-Perf-18：负命中缓存上限（超过整体清空）。 */
     private static final int NEGATIVE_CACHE_MAX = 4096;
 
+    /** 逐文件内容指纹的混合乘子（奇质数；与 {@code XmlSymbolNameIndexCache} 同口径）。 */
+    private static final long SIGNATURE_PRIME = 1_000_003L;
+
     /** @param name exact lookup name @param scope query scope including libraries */
     private record LookupKey(String name, GlobalSearchScope scope) {}
+
+    /**
+     * hbm 解析缓存（project userData）。
+     *
+     * <p><b>失效基准＝结构版本 + 逐文件内容指纹 + 显式代戳</b>（L64，2026-11-30 订正）：</p>
+     * <ul>
+     *   <li>结构版本（{@code ProjectRootModificationTracker}）——依赖/模块根变化；</li>
+     *   <li>{@code contentSignature}——<b>真正需要的那一档</b>：hbm 映射是<b>文件内容</b>，所以要按文件级内容指纹失效
+     *       （文件集 ⊕ 逐文件代戳，照 {@code XmlSymbolNameIndexCache} 同款口径）。新增一个 {@code .hbm.xml}、改已有文件
+     *       里的 {@code <class>}/{@code <query>} 都会变，命中即不必重建 PSI；代戳优先取<b>已打开文档的文档戳</b>
+     *       （{@code FileDocumentManager.getCachedDocument}，不建 PSI、不加载文档），故编辑器里没保存的修改也认；</li>
+     *   <li>{@code generation}——设置/缓存管理页的显式清空（{@link #clearCache}）。</li>
+     * </ul>
+     *
+     * <p><b>不再挂 {@code PsiModificationTracker}</b>：它对<b>任何</b> PSI 变化都递增，而预览链自己就会写 PSI（写 exec
+     * 文件、建临时 PsiFile、对话框改文档），挂上去等于「每次用户操作后重扫全部 hbm 文件 + 逐个建 PSI」。
+     * 换成文件级指纹后，这笔开销只剩一次索引查询 + 逐文件代戳读。</p>
+     */
     private static final class LookupCache {
-        final long psiStamp, rootStamp, generation;
+        final long rootStamp, contentSignature, generation;
         final Map<LookupKey, List<HbmXmlMapping.ClassMapping>> classes = new ConcurrentHashMap<>();
         final Map<LookupKey, List<HbmXmlMapping.NamedQuery>> queries = new ConcurrentHashMap<>();
-        LookupCache(long psiStamp, long rootStamp, long generation) {
-            this.psiStamp = psiStamp; this.rootStamp = rootStamp; this.generation = generation;
+        LookupCache(long rootStamp, long contentSignature, long generation) {
+            this.rootStamp = rootStamp; this.contentSignature = contentSignature; this.generation = generation;
         }
     }
     private static final com.intellij.openapi.util.Key<LookupCache> CACHE_KEY = com.intellij.openapi.util.Key.create("mp-visualizer.scopedHbmMappings");
     private static final java.util.concurrent.atomic.AtomicLong generation = new java.util.concurrent.atomic.AtomicLong();
 
-    private static LookupCache cacheFor(Project project) {
-        long psi = com.intellij.psi.util.PsiModificationTracker.getInstance(project).getModificationCount();
+    private static LookupCache cacheFor(Project project, GlobalSearchScope scope) {
         long roots = com.intellij.openapi.roots.ProjectRootModificationTracker.getInstance(project).getModificationCount();
         long epoch = generation.get();
+        long signature = contentSignature(project, scope);
         LookupCache previous = project.getUserData(CACHE_KEY);
-        if (previous != null && previous.psiStamp == psi && previous.rootStamp == roots && previous.generation == epoch) return previous;
-        LookupCache cache = new LookupCache(psi, roots, epoch);
+        if (previous != null && previous.rootStamp == roots && previous.generation == epoch
+                && previous.contentSignature == signature) {
+            return previous;
+        }
+        LookupCache cache = new LookupCache(roots, signature, epoch);
         project.putUserData(CACHE_KEY, cache);
         return cache;
+    }
+
+    /**
+     * hbm 文件集 + 逐文件内容代戳的指纹（顺序无关的累加和，避免索引返回顺序抖动造成无谓失效）。
+     *
+     * <p>走 {@link FileTypeIndex} 取候选（<b>只拿 {@code VirtualFile}，不建 PSI</b>），再按 {@code .hbm.xml} 后缀过滤——
+     * 与 {@code findHbmXmlFiles} 同一发现口径，只是不做 {@code PsiManager.findFile} 这一步。</p>
+     */
+    private static long contentSignature(Project project, GlobalSearchScope scope) {
+        com.intellij.openapi.fileTypes.FileType xmlFileType =
+                FileTypeManager.getInstance().getStdFileType("XML");
+        long signature = 0L;
+        for (com.intellij.openapi.vfs.VirtualFile virtualFile : FileTypeIndex.getFiles(xmlFileType, scope)) {
+            if (!virtualFile.getName().endsWith(".hbm.xml")) continue;
+            com.intellij.openapi.editor.Document cached =
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getCachedDocument(virtualFile);
+            long stamp = cached != null ? cached.getModificationStamp() : virtualFile.getModificationStamp();
+            signature += (long) virtualFile.getPath().hashCode() * SIGNATURE_PRIME + stamp;
+        }
+        return signature;
     }
 
     private HbmXmlEntityResolver() {
@@ -94,7 +138,7 @@ public final class HbmXmlEntityResolver {
         if (entityClassName.isBlank() || com.intellij.openapi.project.DumbService.isDumb(project)) return null;
         try {
             GlobalSearchScope scope = cn.song.mybatisplus.visualizer.psi.EntityClassResolver.searchScope(project, context);
-            var cache = cacheFor(project).classes;
+            var cache = cacheFor(project, scope).classes;
             LookupKey key = new LookupKey(entityClassName, scope);
             var cached = cache.get(key);
             if (cached != null) return cached.size() == 1 ? cached.get(0) : null;
@@ -145,7 +189,7 @@ public final class HbmXmlEntityResolver {
         if (queryName.isBlank() || com.intellij.openapi.project.DumbService.isDumb(project)) return List.of();
         try {
             GlobalSearchScope scope = cn.song.mybatisplus.visualizer.psi.EntityClassResolver.searchScope(project, context);
-            var cache = cacheFor(project).queries;
+            var cache = cacheFor(project, scope).queries;
             LookupKey key = new LookupKey(queryName, scope);
             var cached = cache.get(key);
             if (cached != null) return cached;
@@ -363,7 +407,7 @@ public final class HbmXmlEntityResolver {
     }
 
     /**
-     * 清除实体与命名查询正/负缓存；PSI 或项目根变更也会自动失效，新增重复定义不会沿用旧首项。
+     * 清除实体与命名查询正/负缓存；结构版本变化或 TTL 到点也会自动失效，新增重复定义不会沿用旧首项。
      */
     public static void clearCache() {
         generation.incrementAndGet();

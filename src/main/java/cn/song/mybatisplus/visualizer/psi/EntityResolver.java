@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.model.AssociationInfo;
 import cn.song.mybatisplus.visualizer.model.ColumnInfo;
 import cn.song.mybatisplus.visualizer.model.ColumnRole;
 import cn.song.mybatisplus.visualizer.model.TableInfo;
+import cn.song.mybatisplus.visualizer.psi.jpa.EntityClassMetaChain;
 import cn.song.mybatisplus.visualizer.psi.jpa.JpaMetadataReader;
 import cn.song.mybatisplus.visualizer.util.NamingStrategy;
 import cn.song.mybatisplus.visualizer.util.TableConfigSignature;
@@ -117,9 +118,14 @@ public class EntityResolver {
         // 豁免推断策略与修饰链（添加/移除表名前缀后缀仅作用于推断表名；
         // T-M16.2-03 的「全局语义」按用户反馈收窄为推断语义）
         String annotated = annotationValue(entityClass, TABLE_NAME);
+        // UI-1203-01（S2）：中间补一级 JPA `@Table(name)`（沿父类链）——与正向 JPA 预览链
+        // （JpaEntityResolver）的表名事实源对齐；`@Table` 同为**显式**声明，故同样豁免修饰链。
+        // 两注解并存取 `@TableName`（顺序即优先级，别再写成合并）。
         String tableName = annotated != null
                 ? annotated
-                : decorateTableName(inferTableName(className, entityClass.getProject()), entityClass.getProject());
+                : jpaTableName(entityClass) != null
+                    ? jpaTableName(entityClass)
+                    : decorateTableName(inferTableName(className, entityClass.getProject()), entityClass.getProject());
 
         // T-M16.2-02：继承链字段收集（父类字段在前；@TableLogic/@TableId/@TableField 标注随字段本身生效）
         // D254：委托 EntityFieldCollector——同名合并（子类优先）+ 排除 static/transient
@@ -163,13 +169,66 @@ public class EntityResolver {
         }
         return new TableInfo(className, tableName, columns, logicDeleteColumn, versionColumn, comment,
                 List.of(), null, null, null, null, null, List.of(), List.of(), List.of(), List.of(),
-                List.of(), null, null, null, embeddedIdColumns, null);
+                List.of(), null, null, null, embeddedIdColumns, null, List.of());
     }
 
     /** 逻辑删除/版本列取值：@TableField 值优先，否则 snake_case（字段名）。 */
     private static String columnOfField(PsiField field) {
         String annotated = annotationValue(field, TABLE_FIELD);
         return annotated != null ? annotated : NamingStrategy.INSTANCE.toSnakeCase(field.getName());
+    }
+
+    /**
+     * JPA 侧表名（UI-1203-01 / S2）：类级 {@code @Table(name = "xxx")}，<b>沿父类链读最近一处声明</b>。
+     *
+     * <p>复用既有口径而不是新写一套遍历：</p>
+     * <ul>
+     *   <li>沿链查找 = {@link EntityClassMetaChain#nearestValue}（与 {@code JpaEntityResolver} / {@code JpaMetadataReader}
+     *       读类级元数据同一条链，nearest-wins；空壳子类把 {@code @Table} 放父类上是本仓已验形态）；</li>
+     *   <li>单类内怎么读 = {@link JpaMetadataReader#findFlex}（{@code jakarta} → {@code javax} 双轨 + 短名兜底，
+     *       工程没接 JPA 依赖时按写入的名字认——反查热路径要救的正是这种工程）。</li>
+     * </ul>
+     *
+     * <p>取值口径与 {@code @TableName} 一致（<b>只认字面量</b>）：{@code @Table(name = SOME_CONST)} 这类非字面量
+     * 取不到值（{@link JpaMetadataReader#attrString} 只认 {@code PsiLiteralExpression}），返回 null 由调用方
+     * 退回命名策略推断——与 {@code @TableName(SOME_CONST)} 的既有边界同形，不额外造规则。</p>
+     *
+     * @return 表名字面量；无 {@code @Table}、无 {@code name}、或 {@code name} 非字面量/空白 → null
+     */
+    private static String jpaTableName(PsiClass entityClass) {
+        return EntityClassMetaChain.nearestValue(entityClass, clazz -> {
+            com.intellij.psi.PsiAnnotation table = JpaMetadataReader.findFlex(clazz, JpaMetadataReader.FQN_TABLE);
+            return table != null ? JpaMetadataReader.attrString(table, "name") : null;
+        }).value();
+    }
+
+    /**
+     * 普通字段的列名（T-EntityResolverJpaMetadata S1，三级优先级）：
+     * {@code @TableField}（MP 显式）→ {@code @Column(name=…)}（JPA 显式）→ 命名策略推断。
+     *
+     * <p><b>{@code @TableField} 必须短路在前</b>（先读它，非空立即返回），不能写成「两个都读再比大小」：MP+JPA
+     * 混合注解实体（MP 工程引入了 JPA 注解的存量类）上，{@code @TableField} 才是 MP 运行时真正生效的那个
+     * 列名，取 {@code @Column} 会让这批实体集体改列名——用例 2 就是钉这条。</p>
+     *
+     * <p>{@code @Column(name = "")} 按 <b>JPA 语义</b>视为「未指定」：{@code JpaMetadataReader.attrString} 跳过空白值，
+     * 因而回落命名策略推断，不产出空列名。</p>
+     *
+     * <p>属性读 {@code name} → {@code value} 兜底：与 JPA 轨 {@code JpaMetadataReader.columnValueOrSnake} 同一口径
+     * （{@code findFlex} 的短名轨会把 spring-data-relational / easy-query 的 {@code @Column} 一并纳进来，
+     * 它们用 {@code value()}），两链对同一实体因此给出同一列名。</p>
+     *
+     * <p>类级 {@code @AttributeOverride} 不在此处叠加：它只作用于嵌入字段展平（{@code resolveEmbeddedColumns}），
+     * 普通字段的覆写不存在（JPA 规范里 {@code @AttributeOverride} 的 name 必须指向嵌入属性）。</p>
+     */
+    private static String resolveColumnName(PsiField field, String fieldName) {
+        String tableField = annotationValue(field, TABLE_FIELD);
+        if (tableField != null) return tableField;
+        com.intellij.psi.PsiAnnotation column = JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_COLUMN);
+        if (column != null) {
+            String name = JpaMetadataReader.attrString(column, "name", "value");
+            if (name != null) return name;
+        }
+        return NamingStrategy.INSTANCE.toSnakeCase(fieldName);
     }
 
     private static PsiField firstFieldWithAnnotation(List<PsiField> fields, String qualifiedName) {
@@ -224,9 +283,19 @@ public class EntityResolver {
         if (annotationValue(field, TABLE_FIELD) == null && JpaMetadataReader.isEmbeddedField(field)) {
             return resolveEmbeddedColumns(field, classOverrides);
         }
+        // T-EntityResolverJpaMetadata S3：jakarta/javax @Transient 瞬态字段同样不进列清单
+        // （与 @TableField(exist=false) 同效；走 findFlex，jar 类文件 PSI 与 javax/jakarta 双轨都适用）。
+        // 判据放在 @TableField 之后：MP 显式唯一「不存在」语义在前，两条各管各的 ORM 方言，语义等价。
+        if (JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_TRANSIENT) != null) {
+            return List.of();
+        }
         String annotatedColumn = annotationValue(field, TABLE_FIELD);
         String columnName = annotatedColumn != null ? annotatedColumn : NamingStrategy.INSTANCE.toSnakeCase(fieldName);
-        boolean isId = hasAnnotation(field, TABLE_ID);
+        // T-EntityResolverJpaMetadata S2：主键来源 `@TableId` → `@Id`（javax/jakarta）→ 既有 @EmbeddedId
+        // 展平路径（后者在 resolveEmbeddedColumns / compositeIdColumns 处，本函数不重复）。
+        // isId 同时驱动 ColumnRole.PRIMARY（角色分组）与 compositeIdColumns 的清单筛选，
+        // 二处因此自动与 JPA 轨同口径——不必另设标记。
+        boolean isId = hasAnnotation(field, TABLE_ID) || JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_ID) != null;
         // T-M23-04：主键是否自增（@TableId(type = IdType.AUTO)）——取 type 属性文本判含 "AUTO"；
         // 注解类可解析且未显式写 type 时 findAttributeValue 返回默认值 IdType.NONE（不含 AUTO，恒勾选），
         // 与既有 fill 属性读取同一 API 形态

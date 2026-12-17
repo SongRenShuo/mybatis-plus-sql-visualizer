@@ -53,17 +53,12 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
         return false
     }
 
-    /** 系统属性覆盖 → 已核实同级 demo 产物 → 已核实本机 Maven 缓存，不绑定盘符。 */
-    private fun locateFixtureJar(): File? {
-        val candidates = buildList {
-            System.getProperty("mpv.w3.fixtureJar")?.let { add(File(it)) }
-            val userDir = File(System.getProperty("user.dir") ?: ".")
-            add(File(userDir, "../mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/jpa-jar-model-lib-1.0.0.jar"))
-            val home = System.getProperty("user.home") ?: "."
-            add(File(home, ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/jpa-jar-model-lib-1.0.0.jar"))
-        }
-        return candidates.firstOrNull { it.isFile }
-    }
+    /**
+     * 夹具 jar：系统属性覆盖 → **仓内测试资源** → 同级 demo 仓 → 本机 m2 仓（后三条与具体盘符无关）。
+     *
+     * 统一走 [JpaJarFixture.locate]（T-JarFixtureCi）：仓内资源排在 demo/m2 之前，CI 与本机验同一份字节。
+     */
+    private fun locateFixtureJar(): File? = JpaJarFixture.locate()
 
     private fun attachFixtureJar(jar: File) {
         // HeavyPlatformTestCase 的 VfsRootAccess 不允许仓外目录；拷到测试临时根再挂 CLASSES。
@@ -187,8 +182,12 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
         read("flatten(sku, NONE)", skuNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
         read("flatten(itemKey, NONE)", keyNone.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
         read("flatten(itemKey, COMPONENT_PATH)", keyCp.map { "${it.columnName}|${it.fieldName}|path=${it.embeddedPath}" })
-        assertEquals("qty 应展平出 1 列", listOf("base_qty"), qtyNone.map { it.columnName })
-        assertEquals("qty 嵌入路径", listOf("qtyBaseQty"), qtyNone.map { it.embeddedPath })
+        assertEquals(
+            "qty 应展平出 2 列（UI-1203-03：空壳 qty 的字段在 @MappedSuperclass 父类上，packQty + baseQty）",
+            listOf("pack_qty", "base_qty"),
+            qtyNone.map { it.columnName },
+        )
+        assertEquals("qty 嵌入路径", listOf("qtyPackQty", "qtyBaseQty"), qtyNone.map { it.embeddedPath })
         assertEquals(listOf("inventory_status"), skuNone.map { it.columnName })
         assertEquals(listOf("skuInventoryStatus"), skuNone.map { it.embeddedPath })
         assertEquals("嵌套两层应递归展平出内层列", listOf("received_date"), keyNone.map { it.columnName })
@@ -203,14 +202,14 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
             val table = JpaEntityResolver().resolve(entity)
             read("resolve(NONE).tableName", table.tableName)
             read("resolve(NONE).columns", table.columns.map {
-                "${it.fieldName}:${it.columnName}:role=${it.role}:embedded=${it.isEmbedded}:parent=${it.embeddedParent}:path=${it.embeddedPath}"
+                "${it.fieldName}:${it.columnName}:role=${it.role}:embedded=${it.embedded}:parent=${it.embeddedParent}:path=${it.embeddedPath}"
             })
             read("resolve(NONE).schema/catalog/restrictionClause", "${table.schema}/${table.catalog}/${table.restrictionClause}")
             read("resolve(NONE).associations", table.associations.map { it.fieldName })
             read("resolve(NONE).collectionAssociations", table.collectionAssociations.map { it.fieldName })
             assertEquals("wms_inventory_jar_demo", table.tableName)
-            assertEquals("列清单（嵌入展平 + serialVersionUID 跳过）",
-                listOf("id", "warehouse_id", "base_qty", "inventory_status", "received_date"), table.columns.map { it.columnName })
+            assertEquals("列清单（嵌入展平 + serialVersionUID 跳过；qty 是空壳 —— pack_qty + base_qty 两列）",
+                listOf("id", "warehouse_id", "pack_qty", "base_qty", "inventory_status", "received_date"), table.columns.map { it.columnName })
             assertEquals("主键列应置顶", "id", table.columns.first().columnName)
             assertTrue("id 应标记主键", table.columnByField("id")?.isId == true)
             assertEquals("qty", table.columnByField("baseQty")?.embeddedParent)
@@ -222,8 +221,16 @@ class JpaJarClassFileAnnotationTest : HeavyPlatformTestCase() {
         withEmbeddedNaming(PluginSettings.EMBEDDED_NAMING_COMPONENT_PATH) {
             val table = JpaEntityResolver().resolve(entity)
             read("resolve(COMPONENT_PATH).columns", table.columns.map { it.columnName })
-            assertEquals("component-path 档的列清单应与真库一致（demo 侧 /jar-model/columns 读数）",
-                listOf("id", "warehouse_id", "qty_base_qty", "sku_inventory_status", "item_key_lot_info_received_date"),
+            assertEquals("component-path 档的列清单应与真库一致（demo 侧 /jar-model/columns 读数；" +
+                "空壳 qty 展成 qty_pack_qty + qty_base_qty）",
+                listOf(
+                    "id",
+                    "warehouse_id",
+                    "qty_pack_qty",
+                    "qty_base_qty",
+                    "sku_inventory_status",
+                    "item_key_lot_info_received_date",
+                ),
                 table.columns.map { it.columnName })
         }
     }

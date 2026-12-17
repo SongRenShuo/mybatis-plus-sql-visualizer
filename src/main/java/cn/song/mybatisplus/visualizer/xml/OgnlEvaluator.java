@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.xml;
 
+import cn.song.mybatisplus.visualizer.util.NamingStrategy;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -276,12 +277,15 @@ public final class OgnlEvaluator {
         }
         if (step instanceof ChainStep.Method m) {
             String name = m.name();
+            // OGNL 属性访问的形态判定沿用「前缀后首字符大写」；属性名还原走 JavaBeans 规则
+            // （`getURL()` ≡ `obj.URL`，不是 `obj.uRL`）
+            String getterProperty = null;
             if (name.length() > 3 && name.startsWith("get") && Character.isUpperCase(name.charAt(3))) {
-                return Character.toLowerCase(name.charAt(3)) + name.substring(4);
+                getterProperty = NamingStrategy.INSTANCE.getterToProperty(name);
+            } else if (name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))) {
+                getterProperty = NamingStrategy.INSTANCE.getterToProperty(name);
             }
-            if (name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))) {
-                return Character.toLowerCase(name.charAt(2)) + name.substring(3);
-            }
+            if (getterProperty != null) return getterProperty;
         }
         return null;
     }
@@ -668,12 +672,14 @@ public final class OgnlEvaluator {
             return known;
         }
         // getter 推断（OGNL 属性访问语义）：obj.getTitle() ≡ obj.title、obj.isFlag() ≡ obj.flag
+        // 属性名还原走 JavaBeans 规则：`obj.getURL()` ≡ `obj.URL`
+        String getterProperty = null;
         if (name.length() > 3 && name.startsWith("get") && Character.isUpperCase(name.charAt(3))) {
-            return property(current, Character.toLowerCase(name.charAt(3)) + name.substring(4));
+            getterProperty = NamingStrategy.INSTANCE.getterToProperty(name);
+        } else if (name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))) {
+            getterProperty = NamingStrategy.INSTANCE.getterToProperty(name);
         }
-        if (name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))) {
-            return property(current, Character.toLowerCase(name.charAt(2)) + name.substring(3));
-        }
+        if (getterProperty != null) return property(current, getterProperty);
         return null;
     }
 

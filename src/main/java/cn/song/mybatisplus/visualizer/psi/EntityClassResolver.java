@@ -127,7 +127,7 @@ public final class EntityClassResolver {
         candidates.sort(Comparator.comparing((PsiClass clazz) -> Objects.toString(clazz.getQualifiedName(), Objects.toString(clazz.getName(), "")))
                 .thenComparing(clazz -> virtualFile(clazz) == null ? "" : virtualFile(clazz).getUrl()));
         if (!candidates.isEmpty() || context == null || Objects.equals(scope, GlobalSearchScope.allScope(project))) {
-            if (candidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, candidates);
+            if (candidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, candidates, context);
             return new Resolution(candidates.size() == 1 ? candidates.get(0) : null, candidates);
         }
         // T-ShadowEntityResolve W3：**零候选拓宽**。workspace 形态（Maven 多模块同载）下，宿主 DAO 在
@@ -162,7 +162,7 @@ public final class EntityClassResolver {
         }
         // 零个或多个宽候选：多命中属**全项目真歧义**——按既有纪律走「歧义终态」（不挑一个 +
         // 提示一次，LRU 去重），让用户看到候选清单而不是无声降级。
-        if (wideCandidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, wideCandidates);
+        if (wideCandidates.size() > 1) notifyAmbiguityOnce(project, entityName, module, wideCandidates, context);
         return new Resolution(null, wideCandidates);
     }
 
@@ -326,7 +326,8 @@ public final class EntityClassResolver {
     private static final String PREVIEW_NOTIFICATION_GROUP = "cn.song.mybatisplus.visualizer.preview";
     public static volatile Function4<Project, String, String, List<String>, Unit> ambiguitySinkForTest;
 
-    private static void notifyAmbiguityOnce(Project project, String entityName, Module module, List<PsiClass> pool) {
+    private static void notifyAmbiguityOnce(Project project, String entityName, Module module, List<PsiClass> pool,
+            @Nullable PsiElement context) {
         // T-ShadowEntityResolve P2：**用户可见文案**带来源标签（工程/库）。同 FQN 双份时候选 FQN
         // 完全相同，只列 FQN 等于打印「候选：A, A」——标签正是区分「同名不同类」与「同一类两份定义」
         // 的维度。测试缝与日志保留**原始 FQN**（既有用例按 FQN 清单断言契约）。
@@ -394,10 +395,26 @@ public final class EntityClassResolver {
         LOG.info("Entity name " + entityName + " is ambiguous in " + scopeDescription + "; no class selected: " + String.join(", ", names));
         var sink = ambiguitySinkForTest;
         if (sink != null) { sink.invoke(project, entityName, scopeDescription, names); return; }
-        NotificationGroupManager.getInstance().getNotificationGroup(PREVIEW_NOTIFICATION_GROUP)
+        var notification = NotificationGroupManager.getInstance().getNotificationGroup(PREVIEW_NOTIFICATION_GROUP)
                 .createNotification(MpSqlVisualizerBundle.message("preview.entityNameAmbiguity.title", entityName),
                         MpSqlVisualizerBundle.message("preview.entityNameAmbiguity.content", scopeDescription, String.join(", ", labelledNames)),
-                        NotificationType.WARNING).notify(project);
+                        NotificationType.WARNING);
+        // T-EntityNameAmbiguityQuickFix P2：歧义是终态，确定性只能由人提供——给每个候选挂一枚
+        // 「改用完整类名」动作，点了就把**这条 HQL 字面量**里的实体名换成该候选的 FQN（此后解析唯一命中）。
+        // 定位不到字面量（来源不是 DAO HQL 预览 / 字面量由拼接构成）时 actions 为空，保持既有纯文案。
+        List<EntityNameFqnAction> fixActions = entityNameFqnActions(
+                pool.stream().map(c -> Objects.toString(c.getQualifiedName(), (String) null)).toList(),
+                cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.locateTarget(context, entityName),
+                (target, fqn) -> {
+                    if (!cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.apply(project, target, entityName, fqn)) {
+                        cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.notifyRewriteFailed(project, entityName, fqn);
+                    }
+                });
+        for (EntityNameFqnAction action : fixActions) {
+            notification.addAction(com.intellij.notification.NotificationAction.createSimpleExpiring(
+                    MpSqlVisualizerBundle.message(action.titleKey(), action.fqn()), action.run()));
+        }
+        notification.notify(project);
     }
 
     public static void clearAmbiguityNotifiedForTest(Project project) {
@@ -415,5 +432,39 @@ public final class EntityClassResolver {
     /** F102 测试缝：去重集容量上界（与实现常量同源，避免用例写死数字漂移）。 */
     public static int ambiguityNoticeMaxForTest() {
         return AMBIGUITY_NOTICE_MAX;
+    }
+
+    /**
+     * T-EntityNameAmbiguityQuickFix P2：歧义通知里的一个可操作项（FQN + 文案 key + 点击行为）。
+     *
+     * <p>用「key + runnable」而非直接构造 {@link com.intellij.notification.NotificationAction}，
+     * 与本仓既有做法（{@code SqlTemplateErrorAction}）同源：让「挂了哪些动作、点了做什么」成为
+     * 不依赖真机即可断言的纯逻辑（NotificationAction 的点击回调只能由平台事件驱动）。</p>
+     */
+    public record EntityNameFqnAction(String fqn, String titleKey, Runnable run) {
+    }
+
+    /**
+     * T-EntityNameAmbiguityQuickFix P2：歧义通知的动作清单——每个候选一枚「改用完整类名」。
+     *
+     * <p><b>定位不到 HQL 字面量时返回空清单</b>（{@code target} == null）：插件不知道要改哪段文本，
+     * 就不能给一个「点了什么都不发生」的按钮；此时通知保持既有纯文案（用户仍可按文案指引手改）。
+     * 候选按 FQN 排序后去重，保证动作顺序稳定（与 {@code Resolution.candidates} 的排序口径一致）。</p>
+     */
+    public static List<EntityNameFqnAction> entityNameFqnActions(List<String> candidateFqns,
+            cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.LiteralTarget target,
+            BiConsumer<cn.song.mybatisplus.visualizer.psi.jpa.HqlEntityNameRewrite.LiteralTarget, String> rewrite) {
+        if (target == null) return List.of();
+        return candidateFqns.stream().filter(Objects::nonNull).distinct().sorted()
+                .map(fqn -> new EntityNameFqnAction(fqn, ENTITY_NAME_FQN_ACTION_KEY, () -> rewrite.accept(target, fqn)))
+                .toList();
+    }
+
+    /** 「改用完整类名」动作文案 key（{@code {0}} ＝该候选的 FQN）。 */
+    private static final String ENTITY_NAME_FQN_ACTION_KEY = "preview.entityNameAmbiguity.actionUseFqn";
+
+    /** 与 master 侧 {@code (Target, String) -> Unit} 函数类型同形的改写回调。 */
+    public interface BiConsumer<T, U> {
+        void accept(T t, U u);
     }
 }
