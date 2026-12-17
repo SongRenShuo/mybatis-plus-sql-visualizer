@@ -36,6 +36,7 @@ import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBLoadingPanel;
 import com.intellij.ui.components.JBPanel;
+import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.JBUI;
@@ -1821,6 +1822,39 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
     /** T-M23.2 / T-SelToggle：批量「参数列」区全选/全不选切换按钮。 */
     public JButton batchToggleSelectButtonForTest() {
         return batchToggleSelectButton;
+    }
+
+    /** D322 批量作用域「含固定」复选框（渲染时装配；未构建 = null）。 */
+    public JCheckBox fixedScopeCheckBox;
+
+    /**
+     * D322 测试缝：「含固定」批量作用域复选框（存在固定条件且有可切动态条件时才构建；
+     * 老场景 / 全 fixed 场景返回 null —— 这两条正是 T1-B / T1-E 的断言面）。
+     */
+    public JCheckBox fixedScopeCheckBoxForTest() {
+        return fixedScopeCheckBox;
+    }
+
+    /** D322 测试缝：当前动态条件行数（= 渲染出的复选框条数）。 */
+    public int conditionCheckBoxCountForTest() {
+        return conditionCheckBoxes.size();
+    }
+
+    /** D322 测试缝：动态条件分区标题行（断言「全 fixed 时只剩标题行」）。 */
+    public JBPanel<JBPanel<?>> conditionSectionHeaderForTest() {
+        for (java.awt.Component component : paramPanel.getComponents()) {
+            if (!(component instanceof JBPanel)) continue;
+            JBPanel<?> row = (JBPanel<?>) component;
+            for (java.awt.Component inner : row.getComponents()) {
+                if (inner instanceof TitledSeparator
+                        && MpSqlVisualizerBundle.message("panel.condition.section").equals(((TitledSeparator) inner).getText())) {
+                    @SuppressWarnings("unchecked")
+                    JBPanel<JBPanel<?>> typed = (JBPanel<JBPanel<?>>) row;
+                    return typed;
+                }
+            }
+        }
+        return null;
     }
 
     public Set<String> enabledIdsForTest() {

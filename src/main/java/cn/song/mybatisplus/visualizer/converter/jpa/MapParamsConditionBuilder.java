@@ -159,6 +159,11 @@ public final class MapParamsConditionBuilder {
      * @param table   实体表信息（列名映射来源）
      * @param dialect 目标方言（当前不参与，见类注释）
      */
+    /** Kotlin 默认参数等价重载：dialect 缺省 null（master 同形）。 */
+    public static Result build(List<MapParamsEntry> entries, TableInfo table) {
+        return build(entries, table, null);
+    }
+
     public static Result build(List<MapParamsEntry> entries, TableInfo table, Dialect dialect) {
         List<Condition> conditions = new ArrayList<>();
         List<OrderByItem> orderBy = new ArrayList<>();

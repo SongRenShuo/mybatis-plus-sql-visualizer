@@ -83,6 +83,33 @@ import java.util.regex.Pattern;
  */
 public final class SqlPreviewPanelParamPanelKt {
 
+    /** D322（D7）：读会话级「含固定条件」批量作用域（跨预览窗口粘住；IDE 重启回默认 false）。 */
+    public static boolean bulkIncludeFixedState() {
+        try {
+            com.intellij.openapi.application.Application application =
+                com.intellij.openapi.application.ApplicationManager.getApplication();
+            if (application == null) return false;
+            PreviewUiState state = application.getService(PreviewUiState.class);
+            return state != null && state.getBulkIncludesFixedConditions();
+        } catch (Throwable t) {
+            return false; // runCatching.getOrNull() ?: false 语义
+        }
+    }
+
+    /** D322（D7）：写回会话级「含固定条件」批量作用域（跨预览窗口粘住；IDE 重启回默认 false）。 */
+    public static void writeBulkIncludeFixedState(boolean value) {
+        try {
+            com.intellij.openapi.application.Application application =
+                com.intellij.openapi.application.ApplicationManager.getApplication();
+            if (application == null) return;
+            PreviewUiState state = application.getService(PreviewUiState.class);
+            if (state != null) state.setBulkIncludesFixedConditions(value);
+        } catch (Throwable ignored) {
+            // 写失败静默（会话态，非关键路径）
+        }
+    }
+
+
     private SqlPreviewPanelParamPanelKt() {
     }
 

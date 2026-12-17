@@ -28,11 +28,12 @@ import org.junit.Test
  */
 class MapParamsConverterTest {
 
+    // k2j：TableInfo/ColumnInfo 是 Java 类（无命名参数）
     private val table = TableInfo(
-        entityClassName = "UserEntity",
-        tableName = "user",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "UserEntity",
+        "user",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("name", "name"),
             ColumnInfo("age", "age"),
             ColumnInfo("createTime", "create_time"),
@@ -49,10 +50,10 @@ class MapParamsConverterTest {
         op: MapSuffixOp?,
         vararg values: SqlValue,
     ) = MapParamsEntry(
-        rawKey = rawKey,
-        propertyPath = propertyPath,
-        op = op,
-        values = values.toList(),
+        rawKey,
+        propertyPath,
+        op,
+        values.toList(),
     )
 
     private fun model(
@@ -64,16 +65,17 @@ class MapParamsConverterTest {
         unresolved: Boolean = false,
         reason: String? = null,
     ) = MapParamsQueryModel(
-        methodName = "findAllByParams",
-        kind = kind,
-        entityClass = null,
-        entityClassName = "UserEntity",
-        whereEntries = where,
-        orderBy = orderBy,
-        groupBy = groupBy,
-        page = page,
-        unresolved = unresolved,
-        unresolvedReason = reason,
+        "findAllByParams",
+        kind,
+        null,
+        "UserEntity",
+        where,
+        emptyList(),
+        orderBy,
+        groupBy,
+        page,
+        unresolved,
+        reason,
     )
 
     /** 单条件转换的便捷入口（返回条件 + 警告）。 */

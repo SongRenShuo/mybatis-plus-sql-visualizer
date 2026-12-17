@@ -56,7 +56,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testFixedConditionSurvivesSelectNone() {
         val panel = SqlPreviewPanel(project)
-        panel.showResult(
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, 
             dynamicResult(
                 // `qw.eq(StringUtils.isNotBlank(param1), "id", param1)` → 动态条件
                 // `qw.eq("status", 1)` → 固定条件（flagSource == null）
@@ -110,7 +110,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         assertTrue(panel.conditionCheckboxForTest(0)!!.isSelected)
         assertTrue(panel.conditionCheckboxForTest(1)!!.isSelected)
         assertEquals(MpSqlVisualizerBundle.message("panel.condition.selectNone"), toggle.text)
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
     // ------------------------------------------------------------------
@@ -119,7 +119,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testAllFixedConditionsHideToggleButton() {
         val panel = SqlPreviewPanel(project)
-        panel.showResult(
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, 
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
@@ -150,7 +150,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         val sql = panel.editorForTest()!!.document.text
         assertFalse("手动关掉的固定条件应从产物消失：$sql", sql.contains("status = 1"))
         assertTrue(sql.contains("type = 2"))
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
     // ------------------------------------------------------------------
@@ -159,7 +159,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testSelectAllKeepsManuallyDisabledFixedCondition() {
         val panel = SqlPreviewPanel(project)
-        panel.showResult(mixedResult())
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, mixedResult())
         // 手动取消固定条件行
         panel.conditionCheckboxForTest(1)!!.doClick()
         assertFalse(panel.conditionCheckboxForTest(1)!!.isSelected)
@@ -175,7 +175,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         assertFalse("手点取消的固定条件不应被全选加回来", panel.conditionCheckboxForTest(1)!!.isSelected)
         val sql = panel.editorForTest()!!.document.text
         assertFalse("固定条件仍应由用户的手动选择决定（关）：$sql", sql.contains("status = 1"))
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
     // ------------------------------------------------------------------
@@ -184,7 +184,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testIncludeFixedScopeTogglesFixedTogether() {
         val panel = SqlPreviewPanel(project)
-        panel.showResult(mixedResult())
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, mixedResult())
         val scope = panel.fixedScopeCheckBoxForTest()!!
         val toggle = panel.toggleSelectButtonForTest()!!
         // 默认不勾（安全默认；未勾时批量只切动态条件）
@@ -212,7 +212,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         val sql2 = panel.editorForTest()!!.document.text
         assertTrue("固定条件应回来：$sql2", sql2.contains("status = 1"))
         assertEquals(MpSqlVisualizerBundle.message("panel.condition.selectNone"), toggle.text)
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
     // ------------------------------------------------------------------
@@ -221,7 +221,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testLegacyDynamicOnlyHasNoFixedScopeCheckBox() {
         val panel = SqlPreviewPanel(project)
-        panel.showResult(
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, 
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
@@ -248,7 +248,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         ))
         // 作用域控件缺席 ⇒ 不该因为「这次没固定条件」把会话态悄悄改掉（仍为默认 false）
         assertFalse(bulkIncludeFixedState())
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
     // ------------------------------------------------------------------
@@ -268,7 +268,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         // 固定条件 + 动态条件（两条都 checkbox-only，不带值输入框）：让**标题行**成为最宽子件，
         // 这样断言量到的就是标题行本身的宽度预算。带值输入框的条件行在 500px 下另有 1px 级的既有溢出
         // （标签截断预算 = 视口-56，量到 251），与本条要钉的「标题行不越界」不是同一件事，不能混在一起判。
-        panel.showResult(
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, 
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
@@ -314,7 +314,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             "标题至少应露出 2 字宽（width=$titleWidth, 2字=$twoCharWidth）",
             titleWidth >= twoCharWidth && titleWidth > 0,
         )
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
         // 更窄视口（420 → 视口 ~210）：整组放不下 ⇒ 换到第二行（标题独占一行），按钮仍不越界。
         // 这条钉的是 D322 的布局降级：不砍控件、不砍标签，只换行。
         val narrow = SqlPreviewPanel(project)
@@ -408,7 +408,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         // 无固定条件的预览不建控件，也不改写会话态（不能因为「这次没固定条件」把勾选悄悄清掉）
         service.bulkIncludesFixedConditions = true
         val panel = SqlPreviewPanel(project)
-        panel.showResult(
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt.showResult(panel, 
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
@@ -423,7 +423,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         )
         assertNull("无固定条件的预览不建该控件", panel.fixedScopeCheckBoxForTest())
         assertTrue("无固定条件的预览不应改写会话态", service.bulkIncludesFixedConditions)
-        panel.clear()
+        cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
         // 清空面板也不清会话态（跨预览粘住）
         assertTrue(service.bulkIncludesFixedConditions)
         // 换预览不重置：含固定条件的预览读到的仍是 true
@@ -465,25 +465,38 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
     ): PreviewResult {
         val statement = SelectStatement(table = tableInfo(), conditions = conditions)
         val model = SqlPreviewModel(statement, MySqlDialect, formatSql = true, conditionViews = views)
+        // k2j：PreviewResult 是 Java 类（无命名参数），全参位置构造
         return PreviewResult(
-            sql = "SELECT id, station_id, name\nFROM car_device_info",
-            compactSql = "SELECT id, station_id, name FROM car_device_info",
-            unresolvedParams = params,
-            paramTable = if (params.isEmpty()) null else "-- 参数对照: [${params.joinToString(", ") { "$it=?" }}]",
-            wrapperType = WrapperType.LAMBDA_QUERY,
-            tableName = "car_device_info",
-            columns = listOf("id", "station_id", "name"),
-            previewModel = model,
+            "SELECT id, station_id, name\nFROM car_device_info",
+            "SELECT id, station_id, name FROM car_device_info",
+            params,
+            if (params.isEmpty()) null else "-- 参数对照: [${params.joinToString(", ") { "$it=?" }}]",
+            WrapperType.LAMBDA_QUERY,
+            "car_device_info",
+            null,
+            listOf("id", "station_id", "name"),
+            java.util.Map.of(),
+            null,
+            model,
+            emptyList(),
+            emptyList(),
+            null,
+            null,
+            java.util.Map.of(),
+            emptyList(),
+            emptyList(),
+            null,
+            emptyList(),
         )
     }
 
     private fun tableInfo() = TableInfo(
-        entityClassName = "DeviceInfoEntity",
-        tableName = "car_device_info",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true, fieldType = "java.lang.Long"),
-            ColumnInfo("stationId", "station_id", fieldType = "java.lang.Long"),
-            ColumnInfo("name", "name", fieldType = "java.lang.String"),
+        "DeviceInfoEntity",
+        "car_device_info",
+        listOf(
+            ColumnInfo("id", "id", true, false, "java.lang.Long"),
+            ColumnInfo("stationId", "station_id", false, false, "java.lang.Long"),
+            ColumnInfo("name", "name", false, false, "java.lang.String"),
         ),
     )
 

@@ -85,6 +85,11 @@ public final class MapParamsWriteConverter {
      * @param dialect 方言（透传给 {@link MapParamsConditionBuilder}，影响关键字引用等条件侧口径）
      * @return 写方法给语句 + 警示；非写方法 / 不可解析给 null + 原因
      */
+    /** Kotlin 默认参数等价重载：dialect 缺省 null（master 同形）。 */
+    public static MapParamsConverter.Conversion convert(MapParamsQueryModel model, TableInfo table) {
+        return convert(model, table, null);
+    }
+
     public static MapParamsConverter.Conversion convert(
         MapParamsQueryModel model, TableInfo table, Dialect dialect) {
         if (model.isUnresolved()) {

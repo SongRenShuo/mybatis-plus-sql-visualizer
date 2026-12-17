@@ -72,6 +72,11 @@ public final class MapParamsConverter {
      * @param table   实体表信息（列名映射来源）
      * @param dialect 目标方言（本转换器只产模型，方言在渲染层生效；参数保留以固定跨车道签名）
      */
+    /** Kotlin 默认参数等价重载：dialect 缺省 null（master 同形）。 */
+    public static Conversion convert(MapParamsQueryModel model, TableInfo table) {
+        return convert(model, table, null);
+    }
+
     public static Conversion convert(MapParamsQueryModel model, TableInfo table, Dialect dialect) {
         if (model.isUnresolved()) {
             return new Conversion(null,
