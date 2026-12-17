@@ -246,45 +246,45 @@ class CountBranchFieldPassthroughTest : BasePlatformTestCase() {
         //
         // 这条用例的价值在于「未来加字段」：一旦有人把 copy 改回重建写法，这里会立刻红。
         val base = SelectStatement(
-            table = TableInfo(
-                entityClassName = "OrderEntity",
-                tableName = "order_entity",
-                columns = listOf(ColumnInfo("id", "id", isId = true), ColumnInfo("status", "status")),
+            TableInfo(
+                "OrderEntity",
+                "order_entity",
+                listOf(ColumnInfo("id", "id", true), ColumnInfo("status", "status")),
             ),
-            selectColumns = listOf(ColumnRef(columnName = "id"), ColumnRef(columnName = "status")),
-            tableAlias = "t",
-            joins = listOf(
+            listOf(ColumnRef("id"), ColumnRef("status")),
+            "t",
+            listOf(
                 JoinClause(JoinType.LEFT, "station", "st", emptyList()),
             ),
-            distinct = true,
-            conditions = listOf(Condition.Raw("t.status = 1")),
-            groupBy = listOf(ColumnRef(tableAlias = "t", columnName = "status")),
-            having = Condition.Raw("count(*) > 1"),
-            orderBy = listOf(OrderByItem(ColumnRef(tableAlias = "t", columnName = "id"), asc = false)),
-            limit = LimitClause(count = SqlValue.Literal("10")),
-            rawFirst = "/*+ hint */",
-            rawFirstParams = listOf("firstParam"),
-            rawAround = "FOR UPDATE",
-            rawAroundParams = listOf("aroundParam"),
-            comment = "trace-1",
-            unions = listOf(UnionClause("UNION", "SELECT 1", listOf("unionParam"))),
-            fromSubQuery = FromSubQuery("(SELECT 1) sub", "t", listOf("fromParam")),
-            fillClauses = listOf(
+            true,
+            listOf(Condition.Raw("t.status = 1")),
+            listOf(ColumnRef("t", "status")),
+            Condition.Raw("count(*) > 1"),
+            listOf(OrderByItem(ColumnRef("t", "id"), false)),
+            LimitClause(null, SqlValue.Literal("10")),
+            "/*+ hint */",
+            "FOR UPDATE",
+            listOf("firstParam"),
+            listOf("aroundParam"),
+            "trace-1",
+            listOf(UnionClause("UNION", "SELECT 1", listOf("unionParam"))),
+            FromSubQuery("(SELECT 1) sub", "t", listOf("fromParam")),
+            listOf(
                 FillClause(
-                    childTable = TableInfo("StationEntity", "station", emptyList()),
-                    childAlias = "st",
-                    selectColumns = emptyList(),
-                    tagField = "id",
+                    TableInfo("StationEntity", "station", emptyList()),
+                    "st",
+                    emptyList(),
+                    "id",
                 ),
             ),
-            unknownMethods = listOf("byKeyword"),
+            listOf("byKeyword"),
         )
 
-        val counted = newService().asCountStatement(base)
+        val counted = SqlPreviewService.asCountStatement(base)
 
         assertEquals(
             "SELECT 列必须换成 COUNT(*)",
-            listOf(ColumnRef(columnName = "*", function = "COUNT")),
+            listOf(ColumnRef(null, "*", null, "COUNT")),
             counted.selectColumns,
         )
         // 其余 16 个字段逐项断言（用 copy 保持原值的形态逐条对照，漏一个就红）

@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.ui
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.execute.DocWriteContext
 import cn.song.mybatisplus.visualizer.model.ColumnInfo
+import cn.song.mybatisplus.visualizer.model.ColumnRole
 import cn.song.mybatisplus.visualizer.model.ColumnRef
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.ConditionToggle
@@ -14,6 +15,7 @@ import cn.song.mybatisplus.visualizer.model.SqlValue
 import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.model.WrapperType
 import cn.song.mybatisplus.visualizer.sql.MySqlDialect
+import cn.song.mybatisplus.visualizer.sql.MultiValueInput
 import cn.song.mybatisplus.visualizer.sql.ParameterReplacer
 import cn.song.mybatisplus.visualizer.xml.ParamKind
 import cn.song.mybatisplus.visualizer.xml.ParamTypeInfo
@@ -67,7 +69,7 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
 
     override fun tearDown() {
         DocWriteContext.writeAllowedProbe = null
-        runCatching { panel?.clear() }
+        runCatching { panel?.let { SqlPreviewPanelSqlViewKt.clear(it) } }
         runCatching { PluginSettings.getInstance().state.formatSql = true }
         panel = null
         super.tearDown()
@@ -104,17 +106,31 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         val parsed = XmlMapperParser().parse(inListMapper)
         val model = XmlPreviewModel.from(
             parsed.statements.single(), parsed.errors,
-            paramTypes = mapOf("codeList" to ParamTypeInfo(ParamKind.COLLECTION, elementKind = ParamKind.TEXT)),
+            emptySet(), emptyMap(), emptyMap(), emptyMap(),
+            mapOf("codeList" to ParamTypeInfo(ParamKind.COLLECTION, true, ParamKind.TEXT)),
         )
         return openPanel(model.renderSql().let { rendered ->
             PreviewResult(
-                sql = rendered.sql,
-                compactSql = rendered.sql.replace(Regex("\\s+"), " ").trim(),
-                unresolvedParams = rendered.mappings.map { it.property },
-                paramTable = ParameterReplacer.buildParamTable(rendered.mappings.map { it.property }),
-                wrapperType = null,
-                tableName = null,
-                xmlModel = model,
+                rendered.sql,
+                rendered.sql.replace(Regex("\\s+"), " ").trim(),
+                rendered.mappings.map { it.property() },
+                ParameterReplacer.buildParamTable(rendered.mappings.map { it.property() }),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                model,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
             )
         })
     }
@@ -123,18 +139,32 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         val parsed = XmlMapperParser().parse(foreachMapper)
         val model = XmlPreviewModel.from(
             parsed.statements.single(), parsed.errors,
-            paramTypes = mapOf("statusList" to ParamTypeInfo(ParamKind.COLLECTION, elementKind = ParamKind.TEXT)),
+            emptySet(), emptyMap(), emptyMap(), emptyMap(),
+            mapOf("statusList" to ParamTypeInfo(ParamKind.COLLECTION, true, ParamKind.TEXT)),
         )
         val rendered = model.renderSql()
         return openPanel(
             PreviewResult(
-                sql = rendered.sql,
-                compactSql = rendered.sql.replace(Regex("\\s+"), " ").trim(),
-                unresolvedParams = rendered.mappings.map { it.property },
-                paramTable = ParameterReplacer.buildParamTable(rendered.mappings.map { it.property }),
-                wrapperType = null,
-                tableName = null,
-                xmlModel = model,
+                rendered.sql,
+                rendered.sql.replace(Regex("\\s+"), " ").trim(),
+                rendered.mappings.map { it.property() },
+                ParameterReplacer.buildParamTable(rendered.mappings.map { it.property() }),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                model,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
             ),
         )
     }
@@ -147,37 +177,50 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         )
         return openPanel(
             PreviewResult(
-                sql = "SELECT id, code FROM t_order",
-                compactSql = "SELECT id, code FROM t_order",
-                unresolvedParams = emptyList(),
-                paramTable = null,
-                wrapperType = WrapperType.LAMBDA_QUERY,
-                tableName = "t_order",
-                columns = listOf("id", "code"),
-                previewModel = SqlPreviewModel(
+                "SELECT id, code FROM t_order",
+                "SELECT id, code FROM t_order",
+                emptyList(),
+                null,
+                WrapperType.LAMBDA_QUERY,
+                "t_order",
+                null,
+                listOf("id", "code"),
+                null,
+                null,
+                SqlPreviewModel(
                     SelectStatement(
-                        table = TableInfo(
-                            entityClassName = "OrderEntity",
-                            tableName = "t_order",
-                            columns = listOf(
-                                ColumnInfo("id", "id", isId = true, fieldType = "java.lang.Long"),
-                                ColumnInfo("code", "code", fieldType = "java.lang.String"),
+                        TableInfo(
+                            "OrderEntity",
+                            "t_order",
+                            listOf(
+                                ColumnInfo("id", "id", true, false, "java.lang.Long", null, null, ColumnRole.BUSINESS),
+                                ColumnInfo("code", "code", false, false, "java.lang.String", null, null, ColumnRole.BUSINESS),
                             ),
                         ),
-                        conditions = listOf(
+                        emptyList(),
+                        listOf(
                             Condition.Simple(
-                                ColumnRef(columnName = "code"), "=", SqlValue.Placeholder("param1"),
-                                toggle = ConditionToggle(
+                                ColumnRef("code"), "=", SqlValue.Placeholder("param1"),
+                                ConditionToggle(
                                     "c0", "StringUtils.isNotBlank(param1)", true,
                                     "code = ?", "param1", listOf("param1"),
                                 ),
                             ),
                         ),
                     ),
-                    MySqlDialect,
-                    formatSql = false,
-                    conditionViews = listOf(view),
+                    MySqlDialect.INSTANCE,
+                    false,
+                    listOf(view),
                 ),
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
             ),
         )
     }
@@ -186,7 +229,7 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         val p = SqlPreviewPanel(project)
         panel = p
         Disposer.register(testRootDisposable, p)
-        p.showResult(result)
+        SqlPreviewPanelResultViewKt.showResult(p, result)
         return p
     }
 
@@ -195,7 +238,9 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
      *
      * 这就是用户点值框里的图标 → 在多行框里确认 → 点确定的全部效果，只是把「弹窗 + 点确定」换成直接调用。
      */
-    private fun applyDialogText(field: JBTextField, text: String) = applyMultiValuePasteText(field, text)
+    private fun applyDialogText(field: JBTextField, text: String) {
+        field.text = MultiValueInput.normalize(text)
+    }
 
     /** 预览 SQL 的空白归一（断言只关心值序，不关心逗号后空格）。 */
     private fun sqlText(p: SqlPreviewPanel): String =
@@ -476,18 +521,32 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         val parsed = XmlMapperParser().parse(xml)
         val model = XmlPreviewModel.from(
             parsed.statements.single(), parsed.errors,
-            paramTypes = mapOf("criterionList" to ParamTypeInfo(ParamKind.COLLECTION, elementKind = ParamKind.TEXT)),
+            emptySet(), emptyMap(), emptyMap(), emptyMap(),
+            mapOf("criterionList" to ParamTypeInfo(ParamKind.COLLECTION, true, ParamKind.TEXT)),
         )
         val rendered = model.renderSql()
         return openPanel(
             PreviewResult(
-                sql = rendered.sql,
-                compactSql = rendered.sql.replace(Regex("\\s+"), " ").trim(),
-                unresolvedParams = rendered.mappings.map { it.property },
-                paramTable = ParameterReplacer.buildParamTable(rendered.mappings.map { it.property }),
-                wrapperType = null,
-                tableName = null,
-                xmlModel = model,
+                rendered.sql,
+                rendered.sql.replace(Regex("\\s+"), " ").trim(),
+                rendered.mappings.map { it.property() },
+                ParameterReplacer.buildParamTable(rendered.mappings.map { it.property() }),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                model,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
             ),
         )
     }

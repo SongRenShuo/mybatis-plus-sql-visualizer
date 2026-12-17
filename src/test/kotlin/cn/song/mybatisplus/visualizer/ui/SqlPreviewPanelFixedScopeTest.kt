@@ -62,12 +62,12 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
                 // `qw.eq("status", 1)` → 固定条件（flagSource == null）
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "id"), "=", SqlValue.Placeholder("param1"),
-                        toggle = ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
+                        ColumnRef("id"), "=", SqlValue.Placeholder("param1"),
+                        ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
                     ),
                     Condition.Simple(
-                        ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c1", null, true, "status = 1"),
+                        ColumnRef("status"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c1", null, true, "status = 1"),
                     ),
                 ),
                 views = listOf(
@@ -123,12 +123,12 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c0", null, true, "status = 1"),
+                        ColumnRef("status"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c0", null, true, "status = 1"),
                     ),
                     Condition.Simple(
-                        ColumnRef(columnName = "type"), "=", SqlValue.Literal("2"),
-                        toggle = ConditionToggle("c1", null, true, "type = 2"),
+                        ColumnRef("type"), "=", SqlValue.Literal("2"),
+                        ConditionToggle("c1", null, true, "type = 2"),
                     ),
                 ),
                 views = listOf(
@@ -225,8 +225,8 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "id"), "=", SqlValue.Placeholder("param1"),
-                        toggle = ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
+                        ColumnRef("id"), "=", SqlValue.Placeholder("param1"),
+                        ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
                     ),
                 ),
                 views = listOf(
@@ -247,7 +247,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             panel.editorForTest()!!.document.text.contains("id = "),
         ))
         // 作用域控件缺席 ⇒ 不该因为「这次没固定条件」把会话态悄悄改掉（仍为默认 false）
-        assertFalse(bulkIncludeFixedState())
+        assertFalse(SqlPreviewPanelParamPanelKt.bulkIncludeFixedState())
         cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelSqlViewKt.clear(panel)
     }
 
@@ -272,12 +272,12 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "station_id"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c0", "true", true, "station_id = 1"),
+                        ColumnRef("station_id"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c0", "true", true, "station_id = 1"),
                     ),
                     Condition.Simple(
-                        ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c1", null, true, "status = 1"),
+                        ColumnRef("status"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c1", null, true, "status = 1"),
                     ),
                 ),
                 views = listOf(
@@ -324,17 +324,17 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         narrowSplit.proportion = 0.5f
         narrowSplit.doLayout()
         (narrowSplit.firstComponent as JBScrollPane).doLayout()
-        narrow.showResult(
+        SqlPreviewPanelResultViewKt.showResult(narrow, 
             dynamicResult(
                 // 必须同时有固定条件与动态条件：全 fixed 时整组批量控件按 D3 不挂（那是另一条用例的判据）
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c0", null, true, "status = 1"),
+                        ColumnRef("status"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c0", null, true, "status = 1"),
                     ),
                     Condition.Simple(
-                        ColumnRef(columnName = "station_id"), "=", SqlValue.Literal("1"),
-                        toggle = ConditionToggle("c1", "true", true, "station_id = 1"),
+                        ColumnRef("station_id"), "=", SqlValue.Literal("1"),
+                        ConditionToggle("c1", "true", true, "station_id = 1"),
                     ),
                 ),
                 views = listOf(
@@ -362,7 +362,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             "窄视口下操作组应换到标题下方（titleBottom=$titleBottom, scopeTop=$scopeTop）",
             scopeTop >= titleBottom,
         )
-        narrow.clear()
+        SqlPreviewPanelSqlViewKt.clear(narrow)
     }
 
     // ------------------------------------------------------------------
@@ -371,15 +371,15 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
 
     fun testIncludeFixedScopeSticksAcrossPanels() {
         val panelA = SqlPreviewPanel(project)
-        panelA.showResult(mixedResult())
+        SqlPreviewPanelResultViewKt.showResult(panelA, mixedResult())
         panelA.fixedScopeCheckBoxForTest()!!.doClick()
         assertTrue(panelA.fixedScopeCheckBoxForTest()!!.isSelected)
-        assertTrue("勾选态应写回会话服务", bulkIncludeFixedState())
-        panelA.clear()
+        assertTrue("勾选态应写回会话服务", SqlPreviewPanelParamPanelKt.bulkIncludeFixedState())
+        SqlPreviewPanelSqlViewKt.clear(panelA)
 
         // 同一会话里新开一份预览（另一份含固定条件的面板 B）
         val panelB = SqlPreviewPanel(project)
-        panelB.showResult(mixedResult())
+        SqlPreviewPanelResultViewKt.showResult(panelB, mixedResult())
         val scopeB = panelB.fixedScopeCheckBoxForTest()!!
         assertTrue("新面板的含固定复选框应为勾选态", scopeB.isSelected)
         // 点一次「全不选」⇒ 连固定条件一起关
@@ -388,7 +388,7 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         assertFalse("含固定沿用后全不选应连固定条件一起关", panelB.conditionCheckboxForTest(1)!!.isSelected)
         val sql = panelB.editorForTest()!!.document.text
         assertFalse("固定条件应被关掉：$sql", sql.contains("status = 1"))
-        panelB.clear()
+        SqlPreviewPanelSqlViewKt.clear(panelB)
     }
 
     // ------------------------------------------------------------------
@@ -412,8 +412,8 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
             dynamicResult(
                 conditions = listOf(
                     Condition.Simple(
-                        ColumnRef(columnName = "id"), "=", SqlValue.Placeholder("param1"),
-                        toggle = ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
+                        ColumnRef("id"), "=", SqlValue.Placeholder("param1"),
+                        ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
                     ),
                 ),
                 views = listOf(
@@ -428,9 +428,9 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         assertTrue(service.bulkIncludesFixedConditions)
         // 换预览不重置：含固定条件的预览读到的仍是 true
         val panel2 = SqlPreviewPanel(project)
-        panel2.showResult(mixedResult())
+        SqlPreviewPanelResultViewKt.showResult(panel2, mixedResult())
         assertTrue(panel2.fixedScopeCheckBoxForTest()!!.isSelected)
-        panel2.clear()
+        SqlPreviewPanelSqlViewKt.clear(panel2)
         resetBulkScope(false)
     }
 
@@ -442,12 +442,12 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
     private fun mixedResult(): PreviewResult = dynamicResult(
         conditions = listOf(
             Condition.Simple(
-                ColumnRef(columnName = "id"), "=", SqlValue.Placeholder("param1"),
-                toggle = ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
+                ColumnRef("id"), "=", SqlValue.Placeholder("param1"),
+                ConditionToggle("c0", "StringUtils.isNotBlank(param1)", true, "id = ?", "param1", listOf("param1")),
             ),
             Condition.Simple(
-                ColumnRef(columnName = "status"), "=", SqlValue.Literal("1"),
-                toggle = ConditionToggle("c1", null, true, "status = 1"),
+                ColumnRef("status"), "=", SqlValue.Literal("1"),
+                ConditionToggle("c1", null, true, "status = 1"),
             ),
         ),
         views = listOf(
@@ -463,8 +463,8 @@ class SqlPreviewPanelFixedScopeTest : BasePlatformTestCase() {
         views: List<ConditionView>,
         params: List<String> = emptyList(),
     ): PreviewResult {
-        val statement = SelectStatement(table = tableInfo(), conditions = conditions)
-        val model = SqlPreviewModel(statement, MySqlDialect, formatSql = true, conditionViews = views)
+        val statement = SelectStatement(tableInfo(), emptyList(), conditions)
+        val model = SqlPreviewModel(statement, MySqlDialect.INSTANCE, true, views)
         // k2j：PreviewResult 是 Java 类（无命名参数），全参位置构造
         return PreviewResult(
             "SELECT id, station_id, name\nFROM car_device_info",
