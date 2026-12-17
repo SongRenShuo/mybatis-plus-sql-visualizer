@@ -177,7 +177,7 @@ public class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN station_info stationInfoEntity ON stationInfoEntity.station_id = t.id
+            LEFT JOIN station_info t1 ON t1.station_id = t.id
             """.stripTrailing(),
             sql
         );
@@ -201,7 +201,7 @@ public class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN station_info stationInfoEntity ON stationInfoEntity.id = t.station_id AND stationInfoEntity.station_name = 1
+            LEFT JOIN station_info t1 ON t1.id = t.station_id AND t1.station_name = 1
             """.stripTrailing(),
             sql
         );
@@ -237,7 +237,7 @@ public class MpjJoinExtConverterTest {
             """
             SELECT t.id, t.station_id, t.share_scheme_id
             FROM car_device_info t
-            LEFT JOIN (SELECT tt.id, tt.device_id FROM occupy_record tt WHERE tt.device_id >= 1) tt ON tt.device_id = t.id
+            LEFT JOIN (SELECT tt.id, tt.device_id FROM occupy_record tt WHERE tt.device_id >= 1) t1 ON t1.device_id = t.id
             """.stripTrailing(),
             sql
         );
@@ -384,7 +384,7 @@ public class MpjJoinExtConverterTest {
             )),
             call("leftJoin", List.of(
                 entityRef(addressTable),
-                colA("addressDO", "user_id"),
+                colA("t1", "user_id"),
                 colA("t", "id")
             ))
         ));
@@ -409,7 +409,7 @@ public class MpjJoinExtConverterTest {
             )),
             call("leftJoin", List.of(
                 entityRef(addressTable),
-                colA("addressDO", "user_id"),
+                colA("t1", "user_id"),
                 colA("t", "id")
             ))
         ));
@@ -419,8 +419,8 @@ public class MpjJoinExtConverterTest {
             sql.contains("ON t.id = user_address.user_id") || sql.contains("ON user_address.user_id = t.id")
         );
         assertFalse(
-            "ON 条件不应使用 leftJoin 默认别名 addressDO，实际 SQL:\n" + sql,
-            sql.contains("addressDO.user_id")
+            "ON 条件不应使用 leftJoin 的序号别名 t1，实际 SQL:\n" + sql,
+            sql.contains("t1.user_id")
         );
     }
 
@@ -452,13 +452,13 @@ public class MpjJoinExtConverterTest {
             )),
             call("leftJoin", List.of(
                 entityRef(addressTable),
-                colA("addressDO", "user_id"),
+                colA("t1", "user_id"),
                 colA("t", "id")
             ))
         ));
         String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
         assertFalse("selectAssociation 不应产生 LEFT JOIN 子查询", sql.contains("LEFT JOIN (SELECT"));
-        assertTrue("leftJoin 应正常渲染", sql.contains("LEFT JOIN user_address addressDO"));
+        assertTrue("leftJoin 应正常渲染（join 序号 t1）", sql.contains("LEFT JOIN user_address t1"));
     }
 
     // ------------------------------------------------------------------
@@ -698,7 +698,7 @@ public class MpjJoinExtConverterTest {
         String sql = SqlGenerator.INSTANCE.generate(MpjLambdaConverter.INSTANCE.convert(chain, table));
         assertTrue("第一张联表应为 t1：" + sql, sql.contains("LEFT JOIN user_address t1 ON t1.user_id = t.id"));
         assertTrue("第二张联表应为 t2：" + sql, sql.contains("LEFT JOIN station_info t2 ON t2.station_id = t.station_id"));
-        assertFalse("不得再出现类名首字母小写别名：" + sql, sql.contains("addressDO") || sql.contains("stationInfoEntity"));
+        assertFalse("不得再出现类名首字母小写别名：" + sql, sql.contains("addressDO") || sql.contains("t1"));
     }
 
     @Test

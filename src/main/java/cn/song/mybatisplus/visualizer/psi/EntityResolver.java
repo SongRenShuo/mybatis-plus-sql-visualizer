@@ -144,12 +144,12 @@ public class EntityResolver {
         columns.sort(java.util.Comparator.comparing(ColumnInfo::getRole));
         // T-M15-07：逻辑删除列（@TableLogic 标注字段；T-M16.2-02 修复：父类字段同样识别）
         PsiField logicField = firstFieldWithAnnotation(fields, TABLE_LOGIC);
-        String logicDeleteColumn = logicField != null ? columnOfField(logicField) : null;
+        String logicDeleteColumn = logicField != null ? resolveColumnName(logicField, logicField.getName()) : null;
         // T-M22-02：乐观锁版本列（@Version 标注字段——MP OptimisticLockerInnerInterceptor 语义：
         // UPDATE 自动追加 `version = version + 1` + `AND version = ?`；列名 = @TableField 值或 snake_case；
         // 与 @TableLogic 同模式：父类字段同样识别）
         PsiField versionField = firstFieldWithAnnotation(fields, VERSION);
-        String versionColumn = versionField != null ? columnOfField(versionField) : null;
+        String versionColumn = versionField != null ? resolveColumnName(versionField, versionField.getName()) : null;
         // T-M16-05：表注释（类级注解 > javadoc > 行注释；schema 预留最高优先级，当前返回 null）
         String comment = resolveComment(entityClass);
         // T-Embedded D3：@EmbeddedId 展平列回填复合主键清单（isId 已在展平分支标记；
@@ -291,8 +291,10 @@ public class EntityResolver {
         if (JpaMetadataReader.findFlex(field, JpaMetadataReader.FQN_TRANSIENT) != null) {
             return List.of();
         }
-        String annotatedColumn = annotationValue(field, TABLE_FIELD);
-        String columnName = annotatedColumn != null ? annotatedColumn : NamingStrategy.INSTANCE.toSnakeCase(fieldName);
+        // T-EntityResolverJpaMetadata S1/S2：列名与逻辑删除/版本列共用同一口径
+        // （@TableField → jakarta/javax @Column → snake），否则列清单是 DEL_FLAG、
+        // DELETE 条件却是 del_flag 这类自相矛盾的 SQL 字面。
+        String columnName = resolveColumnName(field, fieldName);
         // T-EntityResolverJpaMetadata S2：主键来源 `@TableId` → `@Id`（javax/jakarta）→ 既有 @EmbeddedId
         // 展平路径（后者在 resolveEmbeddedColumns / compositeIdColumns 处，本函数不重复）。
         // isId 同时驱动 ColumnRole.PRIMARY（角色分组）与 compositeIdColumns 的清单筛选，

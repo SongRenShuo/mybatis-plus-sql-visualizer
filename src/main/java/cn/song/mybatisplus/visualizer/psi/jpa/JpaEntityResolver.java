@@ -1018,7 +1018,8 @@ public class JpaEntityResolver {
      * relational→xbatis）逐字不变，链只是把「同一套规则」应用到每一级。</p>
      */
     private String tableAnnotationValue(@NotNull PsiClass psi) {
-        return EntityClassMetaChain.nearestValue(psi, this::ownTableName).value();
+        EntityClassMetaChain.Declared<String> declared = EntityClassMetaChain.nearestValue(psi, this::ownTableName);
+        return declared == null ? null : declared.value();
     }
 
     /**

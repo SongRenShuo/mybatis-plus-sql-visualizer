@@ -71,7 +71,7 @@ public final class UnknownMethodsWarning {
      * @param names 解析期未识别的链方法名（按出现顺序、已去重）
      * @return 文案；空表返回 null（无留痕即无红字）
      */
-    static String unknownMethodsWarning(Collection<String> names) {
+    public static String unknownMethodsWarning(Collection<String> names) {
         if (names == null || names.isEmpty()) {
             return null;
         }

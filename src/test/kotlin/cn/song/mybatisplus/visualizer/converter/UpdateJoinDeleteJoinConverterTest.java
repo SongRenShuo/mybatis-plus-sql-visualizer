@@ -101,7 +101,7 @@ public class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
                 """
                 UPDATE `user` t
-                LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+                LEFT JOIN address t1 ON t1.user_id = t.id
                 SET t.name = '张三', t1.tel = 138, t.update_by = 'admin', t.age = t.age + 1
                 WHERE t.id = 1001
                 """.stripTrailing(),
@@ -131,7 +131,7 @@ public class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
                 """
                 UPDATE `user` t
-                LEFT JOIN address addressEntity ON t.id = addressEntity.user_id
+                LEFT JOIN address t1 ON t.id = t1.user_id
                 SET t.age = t.age - 2
                 WHERE t1.status = '1'
                 """.stripTrailing(),
@@ -188,7 +188,7 @@ public class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
                 """
                 UPDATE `user` u
-                LEFT JOIN address addressEntity ON addressEntity.user_id = u.id
+                LEFT JOIN address t1 ON t1.user_id = u.id
                 SET u.name = 'x'
                 WHERE u.id = 1
                 """.stripTrailing(),
@@ -227,12 +227,12 @@ public class UpdateJoinDeleteJoinConverterTest {
                 eqCall("id", "1001")
         ));
         DeleteStatement statement = (DeleteStatement) DeleteJoinConverter.INSTANCE.convert(chain, table);
-        assertEquals("deleteAll 目标 = 主别名 + join 别名", List.of("t", "addressEntity"), statement.getDeleteTargets());
+        assertEquals("deleteAll 目标 = 主别名 + join 别名", List.of("t", "t1"), statement.getDeleteTargets());
         String sql = SqlGenerator.INSTANCE.generate(statement);
         assertEquals(
                 """
-                DELETE t, addressEntity FROM `user` t
-                LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+                DELETE t, t1 FROM `user` t
+                LEFT JOIN address t1 ON t1.user_id = t.id
                 WHERE t.id = 1001
                 """.stripTrailing(),
                 sql);
@@ -250,7 +250,7 @@ public class UpdateJoinDeleteJoinConverterTest {
         assertEquals(
                 """
                 DELETE t FROM `user` t
-                LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+                LEFT JOIN address t1 ON t1.user_id = t.id
                 WHERE t.id = 1001
                 """.stripTrailing(),
                 SqlGenerator.INSTANCE.generate(mainStatement));
@@ -261,11 +261,11 @@ public class UpdateJoinDeleteJoinConverterTest {
                 eqCall("id", "1001")
         ));
         DeleteStatement subStatement = (DeleteStatement) DeleteJoinConverter.INSTANCE.convert(subTarget, table);
-        assertEquals(List.of("addressEntity"), subStatement.getDeleteTargets());
+        assertEquals(List.of("t1"), subStatement.getDeleteTargets());
         assertEquals(
                 """
-                DELETE addressEntity FROM `user` t
-                LEFT JOIN address addressEntity ON addressEntity.user_id = t.id
+                DELETE t1 FROM `user` t
+                LEFT JOIN address t1 ON t1.user_id = t.id
                 WHERE t.id = 1001
                 """.stripTrailing(),
                 SqlGenerator.INSTANCE.generate(subStatement));

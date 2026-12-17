@@ -51,8 +51,18 @@ import java.io.File
  */
 class DemoJpaSqlPipelineTest : SandboxHeavyPlatformTestCase() {
 
-    private val demoRoot =
-        File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
+    // 相对路径向上逐级回退：主仓根目录跑（master 形态）与 .worktrees/<lane> 独立工作树跑都要能
+    // 找到同级 demo 工程——worktree 的 `..` 是 .worktrees/，那里没有 demo 目录。
+    private val demoRoot: File = run {
+        val relative = "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo"
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null) {
+            val candidate = File(dir, relative)
+            if (candidate.isDirectory) return@run candidate
+            dir = dir.parentFile
+        }
+        File("..", relative)
+    }
 
     private lateinit var srcRoot: VirtualFile
 

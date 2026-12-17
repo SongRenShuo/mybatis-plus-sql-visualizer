@@ -18,6 +18,7 @@ import cn.song.mybatisplus.visualizer.model.WrapperCall;
 import cn.song.mybatisplus.visualizer.model.WrapperChain;
 import cn.song.mybatisplus.visualizer.model.WrapperType;
 import cn.song.mybatisplus.visualizer.psi.EntityResolver;
+import cn.song.mybatisplus.visualizer.psi.PsiDialect;
 import cn.song.mybatisplus.visualizer.sql.GeneratedSql;
 import cn.song.mybatisplus.visualizer.sql.MySqlDialect;
 import cn.song.mybatisplus.visualizer.sql.SqlGenerator;
@@ -128,7 +129,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         for (WrapperCall c : restCalls) {
             attributedRest.add(attributeJoinColumns(c, classToAlias, chain.getEntityClass()));
         }
-        SelectStatement base = new QueryWrapperParser(table, mainAlias, null, unknownSink, chain.getWrapperType())
+        SelectStatement base = new QueryWrapperParser(table, mainAlias, PsiDialect.currentDialect(), unknownSink, chain.getWrapperType())
                 .parse(new WrapperChain(chain.getWrapperType(), chain.getEntityClass(), attributedRest, null, false, false, false, false, null));
 
         List<ColumnRef> selectAsColumns = new ArrayList<>();
@@ -301,7 +302,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         if (subTable == null) return null;
         WrapperArg.NestedArg nested = argAt(call.getArgs(), 1) instanceof WrapperArg.NestedArg n ? n : null;
         if (nested == null) return null;
-        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo(), null, null, unknownSink, silentFamily)
+        SelectStatement subStatement = new QueryWrapperParser(subTable.getTableInfo(), null, PsiDialect.currentDialect(), unknownSink, silentFamily)
                 .parse(nested.getChain());
         String keyword = "unionAll".equals(call.getMethodName()) ? "UNION ALL" : "UNION";
         // T-UpdateSetSqlConcat：子语句的占位符来源随子句一起带出（渲染点按序登记，否则主语句后面的参数错位）
@@ -323,7 +324,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
         }
         if (subAlias == null) subAlias = "tb";
         // D291：子链写父收集器 + 继承父家族静默（同 parseUnion）
-        SelectStatement subStatement = new QueryWrapperParser(table, subAlias, null, unknownSink, silentFamily)
+        SelectStatement subStatement = new QueryWrapperParser(table, subAlias, PsiDialect.currentDialect(), unknownSink, silentFamily)
                 .parse(nested.getChain());
         SelectStatement subStatementWithAlias = copyWithTableAlias(subStatement, subAlias);
         // D291：子查询的占位符来源随结果一起带出（FROM 位渲染点按序登记，否则 WHERE 的参数整体错位）
@@ -536,7 +537,7 @@ public final class MpjLambdaConverter implements WrapperConverter {
             if (v instanceof SqlValue.Literal lit) alias = lit.getUnquoted();
         }
         if (alias == null) return List.of();
-        SelectStatement subStatement = new QueryWrapperParser(subTableArg.getTableInfo(), null, null, unknownSink, silentFamily)
+        SelectStatement subStatement = new QueryWrapperParser(subTableArg.getTableInfo(), null, PsiDialect.currentDialect(), unknownSink, silentFamily)
                 .parse(nested.getChain());
         GeneratedSql subGenerated = SqlGenerator.generateWithParams(subStatement, true);
         String subSql = subGenerated.getSql();

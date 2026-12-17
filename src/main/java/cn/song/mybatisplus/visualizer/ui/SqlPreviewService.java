@@ -1557,15 +1557,48 @@ public final class SqlPreviewService {
         TableInfo table = SqlPreviewServiceEnhancementsKt.resolveHqlTable(this, null, info.getEntityClassName(), info.getHql(), context);
         // 使用查询根名替换别名，不再全项目二次找类；JAR 实体保留 DAO 模块上下文。
         HqlConverter.Result result = HqlConverter.convert(info.getHql(), table, project, extractEntityNameFromHql(info.getHql()), context);
-        List<String> paramNames = extractHqlParamNames(info.getParameters());
-        if (paramNames.isEmpty()) paramNames = extractParamNamesFromHql(info.getHql());
         DialectDecisionEngine.Decision decision = jpaSourceDecision(info.getMethod() != null ? info.getMethod() : anchor);
-        return SqlPreviewServiceEnhancementsKt.buildJpaPreviewResult(this, result.getStatement(), result.getSql(), table != null ? table.getTableName() : "",
+        Dialect dialect = dialectOf(decision);
+        // T-CustomDaoPageArgs（D-1）：DAO 分页实参 → 方言分页行；查询内已带 limit 时不重复追加。
+        boolean limitApplied = info.getLimit() != null
+                && !cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer.containsTopLevelClause(
+                        result.getSql(), LIMIT_OFFSET_FETCH_CLAUSE);
+        String convertedSql = limitApplied ? appendCustomDaoLimit(result.getSql(), info.getLimit(), dialect)
+                : result.getSql();
+        // D-3：非字面量实参 ? + 参数行；ROWNUM 包装形态的 ? 序为 offset/count 反转。
+        boolean rownumWrapper = cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe
+                .resolvedLimitShape(dialect, project).usesRownumWrapper();
+        List<String> limitParamNames = new ArrayList<>();
+        if (limitApplied) {
+            limitParamNames.addAll(info.getLimitParamNames());
+            if (rownumWrapper) java.util.Collections.reverse(limitParamNames);
+        }
+        List<String> paramNames = new ArrayList<>();
+        for (cn.song.mybatisplus.visualizer.psi.jpa.HqlParameter p : info.getParameters()) {
+            paramNames.add(p.isPositional() ? p.getValueExpr() : p.getParamName());
+        }
+        if (paramNames.isEmpty()) paramNames.addAll(extractParamNamesFromHql(info.getHql()));
+        paramNames.addAll(limitParamNames);
+        return SqlPreviewServiceEnhancementsKt.buildJpaPreviewResult(this, result.getStatement(), convertedSql,
+                table != null ? table.getTableName() : "",
                 paramNames, info.getMethod(), result.getInClauseParams(),
-                dialectOf(decision), decision,
-                result.getPlaceholderParamNames(),
+                dialect, decision,
+                // 分页 ? 混入后不再是「全部来自命名参数替换」→ 置空回退按序回填（PreviewResult 契约）
+                limitParamNames.isEmpty() ? result.getPlaceholderParamNames() : Set.of(),
                 // T-JpaParamOrder F6：自定义 DAO 链同样预填静态常量
-                Set.of(), staticParamValues(info.getParameters()));
+                staticParamValues(info.getParameters()));
+    }
+
+    /** T-CustomDaoPageArgs：把 DAO 分页实参渲染成方言分页行（master appendCustomDaoLimit 直译）。 */
+    private String appendCustomDaoLimit(String sql, cn.song.mybatisplus.visualizer.model.LimitClause limit,
+                                        Dialect dialect) {
+        if (limit == null) return sql;
+        boolean needsOrderBy = dialect.getLimitRequiresOrderBy()
+                && !cn.song.mybatisplus.visualizer.converter.jpa.JpaQueryEnhancer.containsTopLevelClause(sql, ORDER_BY_CLAUSE);
+        String baseSql = needsOrderBy ? sql + "\nORDER BY (SELECT NULL)" : sql;
+        final String finalBase = baseSql;
+        return cn.song.mybatisplus.visualizer.sql.OracleLimitShapeProbe.withResolvedLimitShape(
+                dialect, project, () -> Dialect.appendOrWrapLimit(dialect, finalBase, limit));
     }
 
     /** T-J21：可读占位预览卡（优雅降级：无 SQL 模板时给出解释性注释，不抛异常）。 */
@@ -2743,11 +2776,16 @@ public final class SqlPreviewService {
                         + String.join("；", unparsedSets);
             }
         }
+        // D278 缺口 C：unknownMethods 已上提到 SqlStatement 基类（SELECT/UPDATE/DELETE 全族直取）；
+        // 写族少条件的留痕必须和 SELECT 同款可见，否则自研 wrapper 的语义化链方法被静默吞掉。
+        String unknownMethodWarning = cn.song.mybatisplus.visualizer.converter.UnknownMethodsWarning
+                .unknownMethodsWarning(statement.getUnknownMethods());
         String dataPermissionWarning = DataPermissionPlaceholder.buildWarning(
                 settings != null && settings.getState() != null && settings.getState().getDataPermissionHint());
         List<String> parts = new ArrayList<>();
         if (baseWarning != null) parts.add(baseWarning);
         if (setWarning != null) parts.add(setWarning);
+        if (unknownMethodWarning != null) parts.add(unknownMethodWarning);
         if (dataPermissionWarning != null) parts.add(dataPermissionWarning);
         String joined = String.join("\n", parts);
         return joined.isEmpty() ? null : joined;
