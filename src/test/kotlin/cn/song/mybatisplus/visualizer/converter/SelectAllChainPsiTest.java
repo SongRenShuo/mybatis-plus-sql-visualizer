@@ -65,7 +65,7 @@ public class SelectAllChainPsiTest extends BasePlatformTestCase {
                     public Object query() {
                         MPJLambdaWrapper<UserEntity> wrapper = new MPJLambdaWrapper<UserEntity>()
                             .leftJoin(AddressEntity.class, "a", AddressEntity::getUserId, UserEntity::getId)
-                            $chain;
+                            .$chain;
                         return mapper.selectJoinList(UserEntity.class, wrapper);
                     }
 
