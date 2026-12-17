@@ -1467,11 +1467,7 @@ class SqlLogPanel(
             })
             content.add(Box.createVerticalStrut(2))
             launchOptions.forEach { (fqn, label) ->
-                // 用户 2026-12-17 反馈：启动类选项要沿用 IDE 原生类样式（蓝底 C 图标），
-                // 与项目视图/搜索里的类条目观感一致；图标只做前置修饰，勾选框语义不变。
                 val cb = JCheckBox(label).apply {
-                    // 用 (text, icon) 构造器会顶掉 (text, selected) 的勾选态，这里分开赋值。
-                    icon = AllIcons.Nodes.Class
                     isSelected = fqn in activeLaunchFilter
                     isOpaque = false
                     alignmentX = Component.LEFT_ALIGNMENT
@@ -1485,7 +1481,17 @@ class SqlLogPanel(
                     }
                 }
                 launchBoxes += fqn to cb
-                content.add(cb)
+                // 用户 2026-12-17 反馈：启动类选项要沿用 IDE 原生类样式（蓝底 C 图标）。
+                // 不能直接给 JCheckBox 设 icon——L&F 的复选框 UI 会把 icon 占作勾选字形，
+                // 自定义图标被覆盖（首版真机实证：弹窗里看不到类图标）。改用与 CRUD 色块行
+                // 同款的行结构：前置图标标签 + 复选框，勾选语义不变。
+                content.add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    maximumSize = Dimension(Int.MAX_VALUE, cb.preferredSize.height + 2)
+                    add(JBLabel(AllIcons.Nodes.Class))
+                    add(cb)
+                })
             }
             content.add(Box.createVerticalStrut(4))
             // 用户 2026-12-17 反馈：提示句原先是一整行超长中文，把弹窗宽度撑到半屏。
