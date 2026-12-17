@@ -1,0 +1,28 @@
+# T-PluginMiddleware · P0 契约优先（D1）+ MCP 信封统一（D3）— 开发计划（原版仓侧）
+
+- 立项：2026-12-17 18:45（Asia/Shanghai）
+- 依据：移植仓 `openidea-mybatis-plus-sql-visualizer` 的 `docs/调研报告/20261217-1638-idea与openidea插件中间层转换层-调研报告.md` §6.1 P0、§8.2（D1–D4 推荐）
+- 用户拍板：2026-12-17 18:34「可以按照推荐」——本仓集成分支 `integration/T-PluginMiddleware`，子智能体从集成工作树再开车道，主控合流到集成分支、双端推送、CI 绿，**不合 master**
+- 范围：**原版仓侧 P0（契约家 O1 + 文档口径订正）+ D3（O2 MCP 信封）+ P0-3 原版侧对拍 runner**
+
+## 决策落位
+
+- **D1**：契约唯一真相放本仓 `contracts/`（README、`contract.json` contractVersion=1、`render.schema.json` 描述 `EngineApi` 现状、`mcp/tools.json` + 12 份 schema、`fixtures/parity.jsonl`）；移植仓 vendor 快照 + `contract.lock`（源 commit + sha256）。
+- **D3**：MCP 工具结果统一信封 `{ok, confidence, data?, error?}`（出参 camelCase），**`data.text` 逐字保留旧文本**一版兼容；错误码小写，大写旧码进 `aliases`；补第 12 个工具 `sqlv_index_stats` 返回 `{ok:false, confidence:"unresolved", error:{code:"unsupported", ...}}`；输入参数名保持现状（不改调用方）。
+- **D4**：上游 `#9517` 评论只起草不发（移植仓侧起草）。
+
+## 车道
+
+| 车道 | 分支 | 负责文件 | 交付 |
+| --- | --- | --- | --- |
+| O1 契约家 | `lane/mw-contracts` | `contracts/**` + 原版侧 parity runner 测试 | 契约目录 + 12 份 MCP schema + parity fixtures + runner（走 `EngineApi`） |
+| O2 MCP 信封 | `lane/mw-mcp-envelope` | `src/main/kotlin/**/mcp/**`、messages、`src/test/kotlin/**/mcp/**` | 信封适配 + 错误 aliases + confidence + 第 12 工具 + 测试 |
+
+## 文档口径订正（P0-4）
+
+- `docs/架构设计/01-项目架构总览.md` 测试类数 1,137 → 1,170（2026-12-17 实测，标注统计日期）。
+
+## 验收
+
+- 定向测试绿 + `GuardSelfTestCoverageMetaGuardTest` 绿（新增测试类命中守卫命名规则须登记）
+- 集成分支推送 GitHub + Gitee，`build-plugin.yml` mode=gate 绿；**不合 master**
