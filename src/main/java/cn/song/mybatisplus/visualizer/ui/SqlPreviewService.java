@@ -586,7 +586,11 @@ public final class SqlPreviewService {
                 statement = parseQueryLike(chain, table);
             } else if (chain.getUpdateEntityConsumed() && !UPDATE_DELETE_JOIN_TYPES.contains(chain.getWrapperType())) {
                 // 实体更新消费：service.update(entity, wrapper) 双参——wrapper 无 set 时用实体字段展开 SET 列
-                SelectStatement parsed = new QueryWrapperParser(table).parse(chain);
+                // D289：先拿 converter 的完整语句，再只替换 SET（旧实现从零重建，rawTail/tableAlias/
+                // joins/unparsedSets/unknownMethods 全丢——`last("AND (...)")` 防超发尾缀从不渲染）。
+                SqlStatement convertedBase = ConverterRegistry.INSTANCE.convert(chain, table, project);
+                SqlStatement parsedBase = convertedBase instanceof UpdateStatement
+                        ? convertedBase : new QueryWrapperParser(table).parse(chain);
                 // T-PreviewStmtTypeScope：SET 占位符逐列给出来源（patch.order_no），此前六列共用 "?"
                 // 被面板按来源去重成一行，填一个值就把整列 SET 填成同一个数。
                 WrapperConsumption updateEvidence = chain.getDecidingConsumption();
@@ -603,7 +607,28 @@ public final class SqlPreviewService {
                             new ColumnRef(null, col.getColumnName(), null, null, null, null, null),
                             new SqlValue.Placeholder(entityExpr + "." + col.getColumnName()), null));
                 }
-                statement = new UpdateStatement(table, sets, parsed.getConditions(), null, null, List.of());
+                if (parsedBase instanceof UpdateStatement upd) {
+                    // 写族：converter 产物全字段继承，只换 SET
+                    statement = new UpdateStatement(upd.getTable(), sets, upd.getConditions(), upd.getRawTail(),
+                            upd.getTableAlias(), upd.getJoins(), upd.getUnparsedSets(), upd.getRawTailParams(),
+                            upd.getUnknownMethods(), upd.getLimit());
+                } else {
+                    // 查询族（update(entity, lambdaQuery()...)）：语义仍是 UPDATE，取 conditions/unknownMethods，
+                    // 尾缀走共享判据 rawTailFragment；尾缀已渲染就不再报「last 无法解析」。
+                    SelectStatement sel = (SelectStatement) parsedBase;
+                    cn.song.mybatisplus.visualizer.model.SqlFragment tail =
+                            cn.song.mybatisplus.visualizer.converter.WrapperConverterKt.rawTailFragment(chain);
+                    List<String> unknowns = new ArrayList<>();
+                    for (String name : sel.getUnknownMethods()) {
+                        if (tail == null || !cn.song.mybatisplus.visualizer.converter.WrapperConverterKt.isRawTailLabel(name)) {
+                            unknowns.add(name);
+                        }
+                    }
+                    statement = new UpdateStatement(table, sets, sel.getConditions(),
+                            tail != null ? tail.getText() : null, null, List.of(), List.of(),
+                            tail != null ? tail.getParams() : List.of(),
+                            tail != null ? unknowns : sel.getUnknownMethods(), null);
+                }
             } else if (chain.getDeleteConsumed()
                     && (isQueryLike(chain.getWrapperType()) || chain.getWrapperType() == WrapperType.LAMBDA_UPDATE)
                     && !UPDATE_DELETE_JOIN_TYPES.contains(chain.getWrapperType())) {
