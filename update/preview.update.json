@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.17-beta.1",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.17-beta.1/mybatis-plus-sql-visualizer-2026.12.17-beta.1.zip",
+  "version": "2026.12.18",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.18/mybatis-plus-sql-visualizer-2026.12.18.zip",
   "changeNotes": "慢查询网络归因, 端点网络读数异常的慢查询不再计入慢 N, 列表标网络链路徽章并带耗时, 工具栏改显慢 N 网络疑似 M\n执行 SQL 后结果区反复闪动已修, 下半区不再整块消失又出现, 常驻底槽加静默期去抖, 不再和数据库面板逐次抢回结果区",
-  "publishDate": "2026-12-17",
+  "publishDate": "2026-12-18",
   "sinceBuild": "243"
 }
