@@ -4,9 +4,20 @@
 
 ## [Unreleased]
 
+## [2026.12.19-beta.1] - 2026-12-18
+
+> 范围＝上一正式版 `2026.12.18` 之后到本版发行提交共 39 笔，用户可见增量 5 项（新功能 4 / 优化 1），主体是两笔合并提交 `19fd95ca1`（T-PluginMiddleware 中间层契约 P0+P1）与 `050f1e556`（T-LogLaunchIdentity + 设置搜索中文短词别名）；其余为验收 / 计划回填与开发计划文档，用户不可见。本段即原 `[Unreleased]` 一条 + 本轮增量。按 L178 对账：区间内触及 `src/main` 的 10 笔提交逐条落点如下——`bcab8c1c2`/`66a386f99`/`0817604e6`/`82d5725fb` 为 T-LogLaunchIdentity 底座/筛选/显示/采集四笔（条目按能力面落、引用主提交）、`f5975d63b`/`1f932a89c` 为验收后弹窗优化、`10663843b` 为设置搜索别名、`408360a3e` 为 MCP 信封、`4c5892184`/`75eb4959e` 为 U2/U1 契约与适配器。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
 ### Added
 
 - **SQL 日志来源前显示「模块名#启动类名」与按启动类筛选（T-LogLaunchIdentity，`82d5725fb`）**：新设置项默认关；来源前 `[模块#主类]` 由 IDE 挂载时采集并随历史落盘；类型弹窗新增按启动类筛选。
+- **MCP 工具结果统一为 JSON 信封并新增第 12 个工具 `sqlv_index_stats`（T-PluginMiddleware P0，`408360a3e`）**：`data.text` 逐字保留旧文本，错误码改小写、旧码进 aliases。
+- **IDE 设置搜索支持中文短词别名（T-SettingsSearchCjkAlias，`10663843b`）**：输入「启动类」「模块名」等短词即可命中新开关一项，此前只能整句命中；别名索引需重启 IDE 生效。
+
+### Changed
+
+- **按启动类筛选弹窗收窄并给启动类选项加 IDE 原生类图标（`f5975d63b`/`1f932a89c`）**：提示按中文标点断行、宽 220px，弹窗由半屏收窄到约 260px；选项行前置蓝色类图标。
+- **契约中间层落地（T-PluginMiddleware O1/P1，`af677fff3`/`4c5892184`/`75eb4959e`）**：`contracts/` 收口渲染与日志结果契约、词汇表与 12 份 MCP 工具 schema。
 
 ## [2026.12.18] - 2026-12-18
 

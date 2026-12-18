@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.18/mybatis-plus-sql-visualizer-2026.12.18.zip",
-  "changeNotes": "慢查询网络归因, 端点网络读数异常的慢查询不再计入慢 N, 列表标网络链路徽章并带耗时, 工具栏改显慢 N 网络疑似 M\n执行 SQL 后结果区反复闪动已修, 下半区不再整块消失又出现, 常驻底槽加静默期去抖, 不再和数据库面板逐次抢回结果区",
+  "version": "2026.12.19-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.19-beta.1/mybatis-plus-sql-visualizer-2026.12.19-beta.1.zip",
+  "changeNotes": "SQL 日志来源位置前可显示 模块名#启动类名, 新设置项默认关闭, 开启后已捕获条目立即出现前缀, 历史条目随落盘一起带回\nSQL 类型筛选弹窗新增按启动类筛选小节, 勾选某个启动类就只留该应用条目, 未采集到启动身份的条目会被如实滤掉\nMCP 工具结果统一为 JSON 信封, 成功给 ok confidence data, 失败给 ok false 与 error 错误码 aliases, data.text 逐字保留旧文本, 另新增第 12 个工具 sqlv_index_stats\nIDE 设置搜索支持中文短词别名, 输入 启动类 模块名 等短词即可命中新开关那一项, 此前只能整句命中, 别名索引需重启 IDE 生效\n按启动类筛选弹窗收窄到约 260px 并把提示按中文标点断行, 启动类选项前置 IDE 原生蓝色类图标",
   "publishDate": "2026-12-18",
   "sinceBuild": "243"
 }
