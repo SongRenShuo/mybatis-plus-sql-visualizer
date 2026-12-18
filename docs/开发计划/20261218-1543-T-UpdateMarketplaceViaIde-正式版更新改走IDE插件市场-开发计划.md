@@ -27,35 +27,61 @@
 | `update/UpdateManifest.kt` | `ManifestSource { GITEE, MARKETPLACE }`；市场胜出时 `source = MARKETPLACE` |
 | `config/UpdateSection.kt:159` `installRunner` / `:1339` `runInstall` | 设置页「下载并安装」→ `installRunner(manifest, progress)` → 默认 `PluginUpdateRunner.downloadAndInstall`；`:1010` 已按 `pendingManifest?.source == ManifestSource.MARKETPLACE` 分流状态行文案 |
 
-## 三、可行性核实（本机反编译：2024.3.7.1 编译基线 + 2026.3 实装）
+## 三、可行性核实（本机反编译：编译基线 2024.3.7.1 + 跨版本核对 241 / 243 / 262 / 263）
 
-### 3.1 打开插件市场并定位本插件（两版都有）
+> 版本口径：本机 `IU-262.13037.15` 是 **2026.2.6**（不是 2026.3）；真正的 2026.3 是 263 分支，用本机 DataGrip `DB-263.8311.197` / PyCharm `PY-263.8311.194`（2026.3.1）复核。2024.1（IU-241.19416.15）低于 `since-build=243`，不在支持区间，仅作参照。四代逐类比对矩阵见 §3.4。
 
-- 2024.3.7.1 `app-client.jar`：`com.intellij.ide.plugins.PluginManagerConfigurable` 静态方法
-  `showPluginConfigurable(Project, Collection<PluginId>)`（另有 `IdeaPluginDescriptor...` 重载、`showPluginConfigurableAndEnable`）。
-- 2026.3 `intellij.platform.ide.impl.jar`：`PluginManagerConfigurable$Companion.showPluginConfigurable(Project, Collection<PluginId>)`，同签名。
-- 调用：`PluginManagerConfigurable.showPluginConfigurable(project, listOf(PluginId.getId("cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer")))`
-  → 打开 Settings → Plugins 并定位到本插件（只呈现我们自己的插件详情）。
-- 编译基线 2024.3 可编、2026.3 可调。
+### 3.1 打开插件市场并定位本插件（四代都有）
 
-### 3.2 直接触发 IDE 自己的更新：`com.intellij.ide.plugins.StandalonePluginUpdateChecker`（两版都有）
+- `com.intellij.ide.plugins.PluginManagerConfigurable.showPluginConfigurable(Project, Collection<PluginId>)`：
+  - 2024.3 `app-client.jar`：Java 静态方法；2026.2/2026.3 `intellij.platform.ide.impl.jar`：Kotlin 类上的 `@JvmStatic` 真静态方法。
+  - **四代 descriptor 完全一致**：`(Lcom/intellij/openapi/project/Project;Ljava/util/Collection;)V` → 按 2024.3 编译的 `invokestatic` 在 262/263 能解析，**不需要反射**。
+  - 行为：`new PluginManagerConfigurable()` → `ShowSettingsUtil.editConfigurable(project, configurable, { select(collection) })`，各代同构。
+- 调用：`PluginManagerConfigurable.showPluginConfigurable(project, listOf(PluginId.getId("cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer")))` → 打开 Settings → Plugins 并定位到本插件（只呈现我们自己的插件详情）。
+- 禁用 / 注意：
+  - `showPluginConfigurable(Component, Project, Collection<PluginId>)` 在 **263 已删除** → 禁止使用，只用两参版；
+  - `showPluginConfigurable(Project, IdeaPluginDescriptor...)` 全代 `@Deprecated`；
+  - `PluginManagerConfigurable` 自 243 起**类级 `@ApiStatus.Internal`** → Plugin Verifier 可能告警（非硬失败）；备选入口 `PluginManagerConfigurableService.getInstance().showPluginConfigurableAndEnable(project, xmlId)`（四代均无 ApiStatus 标注，但语义是「打开 + 选中 + 尝试启用」而非定位详情卡）。
 
-- 构造：`StandalonePluginUpdateChecker(pluginId: PluginId, currentVersion: String, notificationGroup: NotificationGroup, icon: Icon)`。
-- 方法（两版同签名）：
-  - `protected final void queueUpdateCheck(cb: (PluginUpdateStatus) -> Boolean)`（Alarm 延迟 2000ms 调度）
+### 3.2 直接触发 IDE 自己的更新：`com.intellij.ide.plugins.StandalonePluginUpdateChecker`（四代都有，入口签名一致）
+
+- 构造：`StandalonePluginUpdateChecker(pluginId: PluginId, currentVersion: String, notificationGroup: NotificationGroup, icon: Icon)` —— 四代一致。
+- 入口方法（四代签名逐字节一致）：
+  - `protected final void queueUpdateCheck(cb: (PluginUpdateStatus) -> Boolean)`（EDT 断言 + Alarm 延迟 2000ms 调度）
   - `protected final void updateCheck(cb: (PluginUpdateStatus) -> Boolean)`
-  - `public final void installPluginUpdate(update: PluginUpdateStatus.Update, success: () -> Unit, cancel: () -> Unit, error: () -> Unit)`
-  - `public boolean skipUpdateCheck()`（2026.3 恒 false，可被子类覆盖）
+  - `public final void installPluginUpdate(update: PluginUpdateStatus.Update, success: () -> Unit, cancel: () -> Unit, error: () -> Unit)`（含 `$default`）
+  - `public boolean skipUpdateCheck()`（262/263 恒 false，可覆盖）
 - 内部行为：
-  - 2026.3：`updateCheck` → `PluginUpdateCheckService.getPluginUpdate(pluginId)` → `PluginUpdateStatus.Update(descriptor, PluginDownloader)`；`installPluginUpdate` → `PluginDownloader`（IDE 自己的下载器 = pluginManager 端点 + uuid）→ `ProgressManager` 任务（`plugin.updater.downloading`）→ 安装 + 重启提示。
-  - 2024.3：`updateCheck` → `checkUpdatesInMainRepository()` + 自定义仓库 host 循环（`RepositoryHelper.getCustomPluginRepositoryHosts()`）`mergeWith` → `PluginUpdateStatus.Update(descriptor, host: String)`；`installPluginUpdate` → `PluginDownloader.createDownloader(descriptor, host, build)` → 同上进度任务。
-- **跨版本差异（必须绕开）**：`PluginUpdateStatus$Update` 构造器 2024.3 是 `(descriptor, String host)`、2026.3 是 `(descriptor, PluginDownloader)`；getter 也是各有一半（`getHostToInstallFrom()` 仅 2024.3、`getPluginDownloader()` 仅 2026.3）。→ **我们只透传回调给的 `Update` 实例给 `installPluginUpdate`，不直接调这些 getter**；要读版本用 `getPluginDescriptor().getVersion()`（两版都有）。
-- 回调在 EDT（`invokeLater(ModalityState.any)`）；`queueUpdateCheck` 需在 EDT 调用。
+  - 2026.2/2026.3：`updateCheck` → `PluginUpdateCheckService.getPluginUpdate(pluginId)`（`@RequiresBackgroundThread`）→ `PluginUpdateStatus.Update(descriptor, PluginDownloader)`；`installPluginUpdate` → `PluginDownloader`（IDE 自己的下载器 = pluginManager 端点 + uuid）→ `ProgressManager` 任务 → 安装 + 重启提示。
+  - 2024.3：`updateCheck` → `checkUpdatesInMainRepository()` + 自定义仓库 host 循环（`RepositoryHelper.getCustomPluginRepositoryHosts()`）`mergeWith` → `PluginUpdateStatus.Update(descriptor, host: String)`；`installPluginUpdate` → `PluginDownloader.createDownloader(descriptor, host, build)` → 同一进度任务。
+  - **线程**：262/263 的 `updateCheck` 内部要求后台线程 → **一律只调 `queueUpdateCheck`**（它自己断言 EDT，回调经 `invokeLater(ModalityState.any)` 回 EDT）；不要在 EDT 直接调 `updateCheck`。
+- **周边成员跨版本有差异 → 红线（禁止触碰）**：
+  - `verifyUpdate` / `getLastUpdateStatus` / `setLastUpdateStatus`：仅 241/243 有，262+ 无；
+  - `PluginUpdateStatus.mergeWith`：仅 241/243；
+  - `PluginUpdateStatus$Unverified`：仅 241/243（`PluginUpdateStatus` 是 sealed，243 允许 4 子类、262+ 只 3 个）→ **禁止穷尽 `when`**，只用 `if (status is PluginUpdateStatus.Update) … else …`；
+  - `Update` 构造器 / getter 两套：243 `(descriptor, String host)` + `getHostToInstallFrom()`；262+ `(descriptor, PluginDownloader)` + `getPluginDownloader()` → **只透传回调给的 `Update` 实例给 `installPluginUpdate`**，要读版本用 `pluginDescriptor.version`（四代都有）；
+  - `PluginUpdateCheckService` / `PluginUpdateInfo` 在 `com.intellij.openapi.updateSettings`（243 没有这两个类）；`PluginDownloader` 在 `...updateSettings.impl`；
+  - `PluginUpdateStatus$LatestVersionInstalled` 在 262+ 标 `@ApiStatus.Internal` → 不显式引用，靠 `else` 兜底。
 
 ### 3.3 「插件页没有更新按钮」的延迟问题
 
 - 我们通知里的版本来自 `plugins.jetbrains.com/api/plugins/33633/updates`；IDE 自带检查走 `/api/search/updates/compatible` 且带 ETag 缓存、非实时。
 - 走 3.2 的 `StandalonePluginUpdateChecker` 是由**平台自己**查（与插件页同源），不会出现「我们提示有新版、插件页却没更新按钮」的不一致；查不到/失败时回退 3.1 打开插件页。
+
+### 3.4 跨版本兼容矩阵（2026-12-18 16:15 子智能体逐版本核对 241 / 243 / 262 / 263）
+
+| 调用（按 2024.3.7.1 编译） | 243 | 262 | 263 | 判定 |
+|---|---|---|---|---|
+| `invokestatic PluginManagerConfigurable.showPluginConfigurable(Project, Collection)V` | ✅ | ✅ | ✅ | 能，无需反射 |
+| `new StandalonePluginUpdateChecker(PluginId, String, NotificationGroup, Icon)` | ✅ | ✅ | ✅ | 能 |
+| 子类化 + `queueUpdateCheck(Function1)` / `installPluginUpdate(Update, Function0×3)` | ✅ | ✅ | ✅ | 能 |
+| `instanceof PluginUpdateStatus$Update` + `getPluginDescriptor()` | ✅ | ✅ | ✅ | 能 |
+| `PluginManagerConfigurableService.getInstance().showPluginConfigurableAndEnable(Project, String[])` | ✅ | ✅ | ✅ | 能（四代无 ApiStatus 标注） |
+| `verifyUpdate` / `getLastUpdateStatus` / `mergeWith` / `PluginUpdateStatus$Unverified` | ✅ | ❌ | ❌ | 红线：禁止触碰 |
+| `Update(descriptor, host)` / `getHostToInstallFrom()` | ✅ | ❌ | ❌ | 红线 |
+| `Update(descriptor, downloader)` / `getPluginDownloader()` | ❌ | ✅ | ✅ | 红线（反向） |
+| `showPluginConfigurable(Component, Project, Collection)` | ✅ | ✅ | ❌ | 红线（263 已删） |
+| 直接引用 `PluginUpdateCheckService` / `PluginUpdateInfo` | ❌ | ✅ | ✅ | 红线（243 无） |
 
 ## 四、方案
 
@@ -63,10 +89,12 @@
 
 新增 `update/IdePluginMarketplaceRoute.kt`（名称实施时可调），提供两个动作：
 
-- **T1 直接触发 IDE 更新（主路径）**：子类化 `StandalonePluginUpdateChecker`（暴露 `updateCheck` / `queueUpdateCheck`），在 EDT 调 `queueUpdateCheck { status -> … }`：
-  - `status is PluginUpdateStatus.Update` → `installPluginUpdate(status, onSuccess, onCancel, onError)`（平台自带进度条 + 安装 + 重启提示）；
-  - 其它（`LatestVersionInstalled` / `CheckFailed` / verify 失败）→ 回退 T2。
-- **T2 打开插件页定位本插件（回退）**：`PluginManagerConfigurable.showPluginConfigurable(project, listOf(PluginId.getId(PLUGIN_XML_ID)))`。
+- **T1 直接触发 IDE 更新（主路径）**：子类化 `StandalonePluginUpdateChecker`（暴露 `queueUpdateCheck`），在 EDT 调 `queueUpdateCheck { status -> … }`：
+  - `status is PluginUpdateStatus.Update` 且 `status.pluginDescriptor.version == manifest.version` → `installPluginUpdate(status, onSuccess, onCancel, onError)`（平台自带进度条 + 安装 + 重启提示）；
+  - 其它（版本不符 / `LatestVersionInstalled` / `CheckFailed` / 其它子类）→ 回退 T2；
+  - 红线：不覆写 `verifyUpdate`、不碰 `getHostToInstallFrom` / `getPluginDownloader` / `mergeWith`、不提 `Unverified`、不写穷尽 `when`（见 §3.2 红线清单与 §3.4 矩阵）。
+- **T2 打开插件页定位本插件（回退）**：`PluginManagerConfigurable.showPluginConfigurable(project, listOf(PluginId.getId(PLUGIN_XML_ID)))`；若抛 `LinkageError`（如未来版本删了该签名）→ 降级 `PluginManagerConfigurableService.getInstance().showPluginConfigurableAndEnable(project, PLUGIN_XML_ID)`。
+- **三级兜底链**：T1 →（失败/查不到）T2 →（LinkageError）Service 入口。
 
 接线：
 
@@ -103,11 +131,13 @@
 
 ## 六、风险 / 待拍板
 
-- **R1** `StandalonePluginUpdateChecker` 非 `@ApiStatus.Internal` 标注但属平台内部实现，2024.3 ↔ 2026.3 的 `PluginUpdateStatus$Update` 签名已变（见 §3.2）。规避：只透传回调对象；若后续版本再变，反射兜底或退回 T2。
-- **R2** 2024.3 的 `updateCheck` 会同时查自定义仓库（若用户注册了 Gitee 内测仓库，返回的 Update 可能来自自定义仓库）→ 安装交给平台自己做即可；如需只接受 Marketplace 来源，在回调里用 `status.pluginDescriptor.version` 与 `manifest.version` 比对（两版都有）。
+- **R1（跨版本核对后修订）** 入口签名跨版本稳定：`PluginManagerConfigurable.showPluginConfigurable(Project, Collection)` 与 `StandalonePluginUpdateChecker` 的构造 / `queueUpdateCheck` / `installPluginUpdate` 在 243/262/263 四代逐字节一致 → **直编 + `try/catch (LinkageError)` 兜底，不需要反射**。差异全在周边成员（见 §3.2 红线清单 / §3.4 矩阵）：`verifyUpdate`、`getLastUpdateStatus`、`mergeWith`、`PluginUpdateStatus$Unverified`、`Update` 的 host/downloader getter、`showPluginConfigurable(Component, …)` 一律不碰；`PluginUpdateStatus` 禁穷尽 `when`。
+- **R2** 2024.3 的 `updateCheck` 会同时查自定义仓库（若用户注册了 Gitee 内测仓库，返回的 Update 可能来自自定义仓库）→ 回调里用 `status.pluginDescriptor.version == manifest.version` 比对，不一致回退 T2（四代都有 `getPluginDescriptor()`）。
 - **R3** 构造 `StandalonePluginUpdateChecker` 需要 `NotificationGroup` 与 `Icon`：用现有通知组 `cn.song.mybatisplus.visualizer.updates` + 插件图标（实施时取 `PluginManagerCore`/插件 icon 资源）。
 - **R4** 设置页是否同步改（建议一起改，避免设置页仍走 gateway）；若暂不改，设置页需提示「正式版请到插件市场更新」。
-- **R5** T1 必须 EDT 调用；`queueUpdateCheck` 自带 2s 延迟；回调在 EDT。
+- **R5** T1 只能走 `queueUpdateCheck`（EDT 调用；262/263 的 `updateCheck` 内部要求后台线程，EDT 直调会触发断言；243 直调会阻塞 EDT）；自带 2s 延迟；回调在 EDT。
+- **R6** `PluginManagerConfigurable` 自 243 起类级 `@ApiStatus.Internal` → Plugin Verifier 可能报 internal API 告警（非硬失败）；备选入口 `PluginManagerConfigurableService.showPluginConfigurableAndEnable(project, xmlId)`（四代无标注，语义是打开+选中+尝试启用）。
+- **R7** 262/263 的 `updateCheck` 内部走 `PluginUpdates.getAllEnabled()`（只覆盖已启用插件）→ 插件被禁用的极端场景 T1 查不到更新 → 回退 T2；243 走旧端点 `/plugins/list?...`（不是 `/api/search/updates/compatible`），243 上「我们提示有新版、T1 查不到」的概率比 262+ 高 → 同样靠回退 T2 兜住。
 
 ## 七、实施拆分（建议车道）
 
