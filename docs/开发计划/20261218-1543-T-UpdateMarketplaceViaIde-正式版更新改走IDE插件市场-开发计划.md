@@ -173,3 +173,12 @@
   - **L4 真机验收**（IDEA 2026.3 沙盒 U1–U3：Marketplace 通知点「立即安装」是否走平台自装/正确回退插件页；Gitee 通知原流程不变；设置页 Marketplace Available 点按钮同路由；可选：走 T1 后看该版本 downloads 是否入账）留主控，本次未启 IDE。
   - `PluginManagerConfigurable` 类级 `@ApiStatus.Internal`（243+）→ Plugin Verifier 可能报 internal API 告警（非硬失败，R6 已记）；若将来某代删掉两参签名，`LinkageError` 兜底到 Service 入口已就位。
   - 备选 B 的常量开关（T1 失败现场降级为只走 T2）未做——按计划默认 T1+T2，真机不过时再加。
+
+## 九、合流 / 推送 / CI（2026-12-18 17:0x）
+
+- **合流**：`--no-ff` 合入 master `a6c6ffe22`（车道 4 提交：`37ec787a0` 实现、`d91bd3b29` 测试、`5a9b79d2c` 实施记录、`6e1437c7e` 参数名修正）；索引状态回填 `da7110adc`。
+- **主控独立复核**：逐文件看 diff；红线 grep 生产代码 0 命中；车道内 `./gradlew :test`（update.* + UpdateSectionTest + BundleParityGuardTest + 元守卫）**411 tests / 0 failed**、`testFast` **542 类 / 6074 tests / 0 failed / 8 skipped**。
+- **推送**：Gitee、GitHub 均 `b1272031b..da7110adc`；三端 HEAD 一致 `da7110adc`。
+- **CI**：push-test run `50263482107`（head `da7110adc`）**success**，8 job 全绿（nightly-nudge + fast(1)(2) + test(1)–(5)）。
+- **清理**：车道 worktree `.worktrees/lane-update-marketplace-via-ide` 与分支 `lane/update-marketplace-via-ide` 已删除。
+- **仍未做**：L4 真机验收（沙盒 U1–U3）。
