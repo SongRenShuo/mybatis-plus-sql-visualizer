@@ -2,7 +2,7 @@
 
 - 立项：2026-12-18 14:01（Asia/Shanghai）
 - 来源：2026-12-18 13:13–14:05 全量测试出证（`./gradlew test --console=plain`，`legion` 子任务 `op_8f310428ba`，只读出证未改仓库）
-- 状态：✅ **已实施（方案 B 同源生成）**（2026-12-18 14:16–14:42，用户拍板「用方案 B」；本地提交见 §九；未 push、未合 master）
+- 状态：✅ **已实施并合入 master（方案 B 同源生成）**（2026-12-18 14:16–14:42 实施，14:46 用户令「合并 清理 推送 确保ci绿」→ 合 `655bff217`、双端已推；push-test CI run `50243005563` success）
 - 基线：master `eae198bbe`（测试读数在 `9a75be000` 上取得；`git diff 9a75be000..HEAD -- buildSrc/src/main/kotlin/mpv-testing.gradle.kts` 为空，脚本无变化）
 
 ## 一、背景与问题
@@ -120,6 +120,6 @@
   - 全量：`./gradlew test --console=plain`（`F:/tmp/gradlew-test-b-20261218.log`）→ **BUILD SUCCESSFUL 23m26s**，`build/test-results/test/` **1179 XML / 12109 tests / 0 failed / 0 errors / 19 skipped**；无 `ExecPsiGateTest.xml`；新守卫 XML 在册（3 例全过）。对比立项出证（12123 例 / 1180 XML / 7 failed）：−`ExecPsiGateTest` 15 例、−`DataSourceJdbcSmokeTest` 2 例（并入 DB 通道后不再在默认桶重复跑，见下桶计数）、+新守卫 3 例 ⇒ 12109，账目闭合（12123−15−2+3=12109）。
   - DB 通道：`./gradlew testDbExecPsiGate` → **BUILD SUCCESSFUL 52s**，XML `tests=15 skipped=0 failures=0 errors=0`（该类在 DB 通道覆盖不受影响）；`./gradlew testDbJdbcSmoke` → **BUILD SUCCESSFUL 35s**，XML `tests=2 skipped=0 failures=0 errors=0`（`DataSourceJdbcSmokeTest` 仍在 DB 通道覆盖）。
   - 桶计数（配置期日志）：`testShards bucket: all=1189 shardBucket=633(planned=633) fastBucket=541(leg=541) db=10 external=6 exclude=0 tail=2（并集零遗漏）`——`db=10`（旧手写集 9 条，单一来源后并入 specs 里的 `DataSourceJdbcSmokeTest`）；`shardBucket=633`（本地 −1 = `DataSourceJdbcSmokeTest` 不再被捞进分片，回归其 KDoc「从默认 test 桶挪进 DB 集成通道」原意；CI 本来就以 `-PtestShardExcludeClasses` 排除它，CI 四腿执行集合不变）；`all`/`fastBucket` +1 为新守卫类（无 `com.intellij` 引用，自然进快桶）；`testDatabase` 仍 dependsOn 10 个 `testDb*`（含 `testDbExecPsiGate`）。
-- **提交**：`4801305da` fix(test) 构建脚本；`d81681698` test(convention) 守卫；本 docs(开发计划) 提交回填计划册与索引。**未 push、未合 master**，等用户指示。
-- **清理**：临时日志 `F:/tmp/gradlew-b-*.log`、`F:/tmp/gradlew-test-b-20261218.log` 保留供复核；车道 worktree/分支待合流后删除。
-- **CI**：未推送，无新 CI run。
+- **提交**：`4801305da` fix(test) 构建脚本；`d81681698` test(convention) 守卫；`608c172c2` docs(开发计划) 回填计划册与索引；`655bff217` `--no-ff` 合入 master（基 `746d2331d`，合前 master 已推进到 `4fcb87079`，无冲突）。已推 Gitee（origin）与 GitHub（github），三端 HEAD 均为 `655bff217`。
+- **清理**：车道 worktree `.worktrees/lane-fix-test-exclude-execpsigate` 与分支 `lane/fix-test-exclude-execpsigate` 已删（本地；车道分支从未推远端）；临时日志 `F:/tmp/gradlew-b-*.log`、`F:/tmp/gradlew-test-b-20261218.log` 等已删。
+- **CI**：push master 触发 push-test（自动）run **`50243005563`**（head `655bff217`）→ **success**：nightly-nudge + `test (1)`–`test (5)` + `fast (1)`、`fast (2)` 共 8 job 全绿（2026-12-18T06:48:55Z → 07:01:4xZ）。合流后本地 `testFast` 未跑完即被用户叫停（「直接推ci就行」），以 CI 全绿为准。
