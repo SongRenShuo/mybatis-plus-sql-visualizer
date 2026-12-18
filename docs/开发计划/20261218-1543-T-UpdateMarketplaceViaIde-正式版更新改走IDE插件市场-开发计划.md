@@ -182,3 +182,9 @@
 - **CI**：push-test run `50263482107`（head `da7110adc`）**success**，8 job 全绿（nightly-nudge + fast(1)(2) + test(1)–(5)）。
 - **清理**：车道 worktree `.worktrees/lane-update-marketplace-via-ide` 与分支 `lane/update-marketplace-via-ide` 已删除。
 - **仍未做**：L4 真机验收（沙盒 U1–U3）。
+
+## 十、L4 真机验收（2026-12-18 17:41–18:06，沙盒 MPSV-ACCEPT-UPDMARKET / IU-2024.3.7.1 / 插件构建版本 2026.12.1）
+
+- **结论**：U1 **PASS**（Marketplace 通知「立即安装」→ 平台 `PluginDownloader` 走 `pluginManager?id=…&uuid=…&updatedFrom=…` 下载 2026.12.18 并安装 → 「插件已更新 / 重启 IDE 后生效」+ 平台重启提示）；U3 **PASS**（设置页 About → 更新与诊断 → 检查更新 → `Available(2026.12.18)` → 下载并安装 → 平台下载器，自研 `downloadAndInstall` 日志 0 条）；T1 失败（平台「Another update … pending installation」）→ error 回调回退 T2 打开 Plugins 页（Installed 显示插件 + Restart IDE）**PASS**；U2（Gitee 直装）**单测收口未真机**（同会话已有 pending 更新，代码未改动）。
+- **明细**：`docs/验收文档/20261218-1806-T-UpdateMarketplaceViaIde-L4真机验收文档.md`。
+- **观察**：设置页首次「检查更新」撞上探测 4s 总预算超时（`probe=called(4001ms, release=null)` → UpToDate），再点一次成功（2199ms）——既有 `TOTAL_BUDGET_MS` 语义，非本次引入。
