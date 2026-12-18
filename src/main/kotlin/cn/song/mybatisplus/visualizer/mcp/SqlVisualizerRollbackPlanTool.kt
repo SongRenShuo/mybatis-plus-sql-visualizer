@@ -37,7 +37,14 @@ open class SqlVisualizerRollbackPlanTool : McpToolsetSupport("sqlv_rollback_plan
     suspend fun sqlv_rollback_plan(
         sql: String,
         primaryKeyColumns: String = "",
-    ): String = audit("sqlv_rollback_plan") { rollbackPlan(sql, primaryKeyColumns) }
+    ): String = audit("sqlv_rollback_plan") {
+        val text = rollbackPlan(sql, primaryKeyColumns)
+        // T-McpEnvelope（D3）：纯函数只吐文本（结构化 RollbackSqlResult 未外露），按**既有输出标记**
+        // 判置信度——`warnings:` 段（含「statements: (none — see warnings)」的 UNABLE 形态）意味着
+        // 主键/表名等信息不足、语句可能推导不全 ⇒ partial；无该段即 exact。标记字面量取自
+        // rollbackPlan 的两处 append，改文案时两处必须同改。
+        if (text.contains("\nwarnings:\n")) McpEnvelope.partial(text) else McpEnvelope.exact(text)
+    }
 
     /** 纯函数核心（零 IDE 依赖）。 */
     internal fun rollbackPlan(sql: String, primaryKeyColumns: String): String {

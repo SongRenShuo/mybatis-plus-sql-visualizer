@@ -43,7 +43,10 @@ open class SqlVisualizerExplainTool : McpToolsetSupport("sqlv_explain") {
             requireProject(), selectSql, dataSource, dialect, McpExplainFormatter.clampMaxRows(maxRows),
         )
         val raw = executeExplain(target, selectSql)
-        renderExplainResponse(raw, ExplainRenderTarget(target.dialectName, target.maxRows))
+        McpEnvelope.exact(
+            renderExplainResponse(raw, ExplainRenderTarget(target.dialectName, target.maxRows)),
+            mapOf("dialect" to target.dialectName),
+        )
     }
 
     /** EXPLAIN 成功响应的纯渲染入口（D334）：正文同旧链逐字不变，末尾追加覆盖度节尾。

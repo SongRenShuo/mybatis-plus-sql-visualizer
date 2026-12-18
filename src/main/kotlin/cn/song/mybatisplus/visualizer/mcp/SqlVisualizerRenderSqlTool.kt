@@ -49,7 +49,7 @@ open class SqlVisualizerRenderSqlTool : McpToolsetSupport("sqlv_render_sql") {
             )
         }
         if (outcome.error != null) throwExpected(outcome.error)
-        buildString {
+        val text = buildString {
             append(outcome.sql)
             outcome.paramTable?.let { append("\n\n").append(it) }
             append("\n\nsourceType: ").append(outcome.sourceType ?: "unknown")
@@ -57,5 +57,17 @@ open class SqlVisualizerRenderSqlTool : McpToolsetSupport("sqlv_render_sql") {
             outcome.warning?.let { append("\nwarning: ").append(it) }
             outcome.degraded?.let { append("\nnote: ").append(it) }
         }
+        // T-McpEnvelope（D3）：结构化字段从既有 Outcome 直取（零渲染逻辑重写），旧文本逐字进 data.text。
+        // confidence：渲染告警（PreviewResult.warning）或降级说明（多候选/多 iBatis 目标）⇒ partial；
+        // 其余 exact——partial 永不升格。
+        val data = buildMap {
+            outcome.sql?.let { put("sql", it) }
+            outcome.sourceType?.let { put("sourceType", it) }
+            outcome.tableName?.let { put("table", it) }
+            outcome.warning?.let { put("warning", it) }
+            outcome.degraded?.let { put("note", it) }
+        }
+        if (outcome.warning != null || outcome.degraded != null) McpEnvelope.partial(text, data)
+        else McpEnvelope.exact(text, data)
     }
 }

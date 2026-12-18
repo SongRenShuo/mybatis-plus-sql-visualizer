@@ -52,13 +52,15 @@ class McpAuditCtxSweepTest {
      *  （K2 对跨挂起点存活引用生成 SpillingKt spill，243 测试 JVM 缺该类，NoClassDefFoundError，
      *  McpToolsetSupport 类 KDoc 与 McpAuditGateTest 头注在案；本轮实测亲证同根）。 */
     private class ProbeTool : McpToolsetSupport("sqlv_probe") {
-        suspend fun run(): String = audit("sqlv_probe", "sweep-probe") { yield(); "ok" }
+        suspend fun run(): String =
+            audit("sqlv_probe", "sweep-probe") { yield(); McpEnvelope.exact("ok") }
     }
 
     @Test
     fun `audit 成功路径接线回归_记账后表内无残留`() = runBlocking {
         McpToolsetSupport.AUDIT_CTX.clear()
-        assertEquals("ok", ProbeTool().run())
+        // T-McpEnvelope（D3）：返回信封，旧文本在 data.text
+        assertEquals("{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"ok\"}}", ProbeTool().run())
         assertTrue("成功记账后 AUDIT_CTX 不应残留本次 token", McpToolsetSupport.AUDIT_CTX.isEmpty())
     }
 }

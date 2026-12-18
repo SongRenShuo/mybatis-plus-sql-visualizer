@@ -64,7 +64,9 @@ open class SqlVisualizerSchemaContextTool : McpToolsetSupport("sqlv_schema_conte
             ?: throwExpected(McpSchemaFormatter.maxTablesError(maxTables))
         val outcome = McpSchemaContextService.buildContext(project, alias, names, limit)
         if (outcome.error != null) throwExpected(outcome.error)
-        outcome.text ?: throwExpected(McpToolErrors.code(McpToolErrors.SCHEMA_NOT_AVAILABLE, "empty schema context."))
+        McpEnvelope.exact(
+            outcome.text ?: throwExpected(McpToolErrors.code(McpToolErrors.SCHEMA_NOT_AVAILABLE, "empty schema context.")),
+        )
     }
 }
 

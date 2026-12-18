@@ -68,7 +68,15 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
                 McpToolErrors.code(McpToolErrors.INVALID_ARGUMENT, "provide xmlSnippet or filePath."),
             )
         }
-        mapperCheck(text, simulate, resolveDialectOrNull(coroutineContext))
+        val checked = mapperCheck(text, simulate, resolveDialectOrNull(coroutineContext))
+        // T-McpEnvelope（D3）：纯函数只吐文本，按**既有输出标记**判置信度——XML 解析报错段或语句
+        // 渲染报错行意味着部分语句没能如实展开 ⇒ partial；两者皆无即 exact。标记字面量取自
+        // mapperCheck 的 append，改文案时两处必须同改。
+        if (checked.contains("\nparse errors:") || checked.contains("    render note: ")) {
+            McpEnvelope.partial(checked)
+        } else {
+            McpEnvelope.exact(checked)
+        }
     }
 
     /**

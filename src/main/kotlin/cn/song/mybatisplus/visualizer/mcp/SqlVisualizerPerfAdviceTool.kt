@@ -54,7 +54,7 @@ open class SqlVisualizerPerfAdviceTool : McpToolsetSupport("sqlv_perf_advice") {
         idempotentHint = McpToolHintValue.TRUE,
     )
     suspend fun sqlv_perf_advice(sql: String): String =
-        audit("sqlv_perf_advice") { perfAdvice(sql, resolveDialectOrNull(coroutineContext)) }
+        audit("sqlv_perf_advice") { McpEnvelope.exact(perfAdvice(sql, resolveDialectOrNull(coroutineContext))) }
 
     /**
      * 纯函数核心（零 IDE 依赖）：规则分析 + 预算渲染。
