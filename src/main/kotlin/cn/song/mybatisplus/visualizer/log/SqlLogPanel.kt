@@ -23,6 +23,7 @@ import cn.song.mybatisplus.visualizer.ui.search.NativeSearchTextField
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
@@ -286,6 +287,15 @@ class SqlLogPanel(
 
     /** 「只看慢查询」勾选框（弹窗首次构建后非 null；仅用于状态回填，测试另有 [setSlowOnlyForTest]）。 */
     private var slowOnlyCheckBox: JCheckBox? = null
+
+    /**
+     * T-LogLaunchIdentity：按启动类筛选的激活集合（元素 = 启动类 FQN，不是显示用简单名——
+     * 同名不同包的类要分得开）。空集 = 不过滤（默认态零成本）。
+     *
+     * 面板级**瞬态**：不落设置、不随历史保存；也不参与类型弹窗底部的「全选/全不选」按钮
+     * （那个按钮只管 SQL 类型，加进来会让「全选」语义含糊）。
+     */
+    private val activeLaunchFilter = mutableSetOf<String>()
 
     /** 排序模式（T-LogSortModes：默认时间升序 = 捕获顺序）。 */
     private var sortMode = SortMode.TIME_ASC
@@ -651,6 +661,22 @@ class SqlLogPanel(
 
     /** 「只看慢查询」勾选框（弹窗构建后非 null；测试断言文案/勾选态）。 */
     internal val slowOnlyCheckBoxForTest: JCheckBox? get() = slowOnlyCheckBox
+
+    /**
+     * T-LogLaunchIdentity：「按启动类筛选」激活集合（FQN）。测试驱动：写入等价用户在弹窗里勾选，
+     * 同步外层类型按钮 tooltip 并刷新列表（与慢查询的 [slowOnlyForTest] 同款测试缝）。
+     */
+    internal var launchClassFilterForTest: Set<String>
+        get() = activeLaunchFilter.toSet()
+        set(value) {
+            activeLaunchFilter.clear()
+            activeLaunchFilter.addAll(value)
+            updateTypeFilterButton()
+            refreshList()
+        }
+
+    /** T-LogLaunchIdentity：当前弹窗内「按启动类筛选」勾选框（FQN → 勾选框；未打开弹窗为空表）。 */
+    internal val launchFilterCheckBoxesForTest: List<Pair<String, JCheckBox>> get() = launchFilterCheckBoxes
     internal val listScrollPaneForTest: JBScrollPane? get() = listScrollPane
     internal fun resumeTailFollowForTest() = scrollToBottom(resume = true)
 
@@ -1284,6 +1310,9 @@ class SqlLogPanel(
      *
      * T-UiCoord F2：标签控件退役后语义由 tooltip 承载——显示文本按预算截尾省略（多选组合可能很长），
      * tooltip 恒为「SQL类型：」+ 完整状态。
+     *
+     * T-LogLaunchIdentity：按启动类筛选激活时，tooltip 末尾再追加 ` · 按启动类筛选: A, B`
+     * （用显示标签；**按钮文本不改**——文本有宽度预算锁，多一维会挤掉类型状态）。
      */
     private fun updateTypeFilterButton() {
         val state = when {
@@ -1292,7 +1321,22 @@ class SqlLogPanel(
             else -> FILTERABLE_TYPES.filter { it in activeFilter }.joinToString(", ") { labelForType(it) }
         }
         typeFilterButton.text = clipToDropdownBudget(state, typeFilterButton)
-        typeFilterButton.toolTipText = MpSqlVisualizerBundle.message("log.filter.type.label") + state
+        val tooltip = MpSqlVisualizerBundle.message("log.filter.type.label") + state
+        typeFilterButton.toolTipText = tooltip + launchFilterTooltipSuffix()
+    }
+
+    /**
+     * T-LogLaunchIdentity：类型按钮 tooltip 的启动类后缀（未激活返回空串，默认态字节不变）。
+     * 标签经 [launchClassFilterOptions] 从当前快照算（与弹窗同源同口径——工具提示与勾选框不会各说各话）。
+     * 只在激活时才算（默认态零开销）；[activeLaunchFilter] 里暂时无条目的已选值也会出现在标签里。
+     */
+    private fun launchFilterTooltipSuffix(): String {
+        if (activeLaunchFilter.isEmpty()) return ""
+        val labels = launchClassFilterOptions(manager.entries.snapshot(), activeLaunchFilter)
+            .filter { it.first in activeLaunchFilter }
+            .joinToString(", ") { it.second }
+        if (labels.isEmpty()) return ""
+        return " · " + MpSqlVisualizerBundle.message("log.filter.launchClass") + ": " + labels
     }
 
     /**
@@ -1307,6 +1351,12 @@ class SqlLogPanel(
 
     /** 当前打开的类型弹窗内勾选框（全选/全不选即时同步用；弹窗每次打开重建）。 */
     private var typePopupCheckBoxes: List<Pair<StatementType, JCheckBox>> = emptyList()
+
+    /**
+     * T-LogLaunchIdentity：当前打开的类型弹窗内「按启动类筛选」勾选框（FQN → 勾选框）。
+     * 与 [typePopupCheckBoxes] 同生命周期约定（弹窗每次打开重建）；**不参与**底部「全选/全不选」。
+     */
+    private var launchFilterCheckBoxes: List<Pair<String, JCheckBox>> = emptyList()
 
     /** T-SelToggle：弹窗底部全选/全不选切换按钮（T-SelToggle 双按钮合一；弹窗每次打开重建，与 [typePopupCheckBoxes] 同生命周期约定）。 */
     private var typePopupToggleButton: JButton? = null
@@ -1401,6 +1451,66 @@ class SqlLogPanel(
         }
         slowOnlyCheckBox = slowOnlyBox
         content.add(slowOnlyBox)
+        // T-LogLaunchIdentity：按启动类筛选小节（放在「只看慢查询」之后、底部切换按钮之前）。
+        // 选项 = 当前缓冲快照里出现的 distinct 非空启动类 ∪ 当前已选值（已选值即使暂时无条目也保留
+        // 显示，用户才能取消）；标签口径见 [launchClassFilterLabels]。无任何选项时整节不渲染
+        // （没有任何启动类的工程给一个空标题 + 提示只会误导）。勾选即时 refreshList，弹窗不关闭。
+        val launchOptions = launchClassFilterOptions(manager.entries.snapshot(), activeLaunchFilter)
+        val launchBoxes = mutableListOf<Pair<String, JCheckBox>>()
+        if (launchOptions.isNotEmpty()) {
+            content.add(Box.createVerticalStrut(6))
+            content.add(JSeparator().apply { alignmentX = Component.LEFT_ALIGNMENT })
+            content.add(Box.createVerticalStrut(6))
+            content.add(JLabel(MpSqlVisualizerBundle.message("log.filter.launchClass")).apply {
+                isOpaque = false
+                alignmentX = Component.LEFT_ALIGNMENT
+            })
+            content.add(Box.createVerticalStrut(2))
+            launchOptions.forEach { (fqn, label) ->
+                val cb = JCheckBox(label).apply {
+                    isSelected = fqn in activeLaunchFilter
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    isFocusable = false
+                    // 标签可能已被退化/折叠成简单名或模块#简单名，FQN 放 tooltip 供辨识
+                    toolTipText = fqn
+                    addActionListener {
+                        if (isSelected) activeLaunchFilter.add(fqn) else activeLaunchFilter.remove(fqn)
+                        updateTypeFilterButton()
+                        refreshList()
+                    }
+                }
+                launchBoxes += fqn to cb
+                // 用户 2026-12-17 反馈：启动类选项要沿用 IDE 原生类样式（蓝底 C 图标）。
+                // 不能直接给 JCheckBox 设 icon——L&F 的复选框 UI 会把 icon 占作勾选字形，
+                // 自定义图标被覆盖（首版真机实证：弹窗里看不到类图标）。改用与 CRUD 色块行
+                // 同款的行结构：前置图标标签 + 复选框，勾选语义不变。
+                content.add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    maximumSize = Dimension(Int.MAX_VALUE, cb.preferredSize.height + 2)
+                    add(JBLabel(AllIcons.Nodes.Class))
+                    add(cb)
+                })
+            }
+            content.add(Box.createVerticalStrut(4))
+            // 用户 2026-12-17 反馈：提示句原先是一整行超长中文，把弹窗宽度撑到半屏。
+            // 改为固定宽度的 HTML 换行标签（宽度随字体缩放），文案原样保留、只折行不截断。
+            val hintText = MpSqlVisualizerBundle.message("log.filter.launchClass.hint")
+            // Swing 的 HTML 渲染对无空格 CJK 长句不保证能自动折行，这里按中文标点显式断句，
+            // 保证窄宽度下是真正的多行而不是被裁掉一行。
+            val hintHtml = StringUtil.escapeXmlEntities(hintText)
+                .replace("；", "；<br>")
+                .replace("（", "<br>（")
+            content.add(JBLabel(
+                "<html><body style='width:" + JBUI.scale(220) + "px'>" + hintHtml + "</body></html>"
+            ).apply {
+                isOpaque = false
+                alignmentX = Component.LEFT_ALIGNMENT
+                foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+            })
+        }
+        launchFilterCheckBoxes = launchBoxes
         content.add(Box.createVerticalStrut(6))
         val toggleButton = JButton(typePopupToggleLabel()).apply {
             isFocusable = false
@@ -2232,8 +2342,14 @@ class SqlLogPanel(
         val newVisible = LogPerfProbe.measure("LogPanel.refreshList.filters", { "in=${snapshot.size}" }) {
             // T-SqlSuppress：屏蔽存量过滤插管线最前（与类型过滤同级；键集经 SqlLogManager 订阅同步）
             val filtered = filterByFocus(
-                filterByType(
-                    applySlowOnlyFilter(filterBySuppress(snapshot, manager.entries.suppressKeys)),                activeFilter,
+                // T-LogLaunchIdentity：按启动类筛选插在类型过滤之后、聚焦过滤之前（与类型同级同形，
+                // 纯字符串集合匹配零模型查找）；空集透传，默认态与改造前逐字节一致。
+                filterByLaunchClass(
+                    filterByType(
+                        applySlowOnlyFilter(filterBySuppress(snapshot, manager.entries.suppressKeys)),
+                        activeFilter,
+                    ),
+                    activeLaunchFilter,
                 ),
                 activeFocus,
             )

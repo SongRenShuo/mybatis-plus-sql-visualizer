@@ -199,4 +199,44 @@ class SqlLogParamCodecTest {
             .encodeToString("""{"r":"SELECT 1","p":[],"pv":"SOME_FUTURE_PROVENANCE"}""".toByteArray(Charsets.UTF_8))
         assertNull(SqlLogParamCodec.decode(future)!!.captureProvenance)
     }
+
+    // ---------- T-LogLaunchIdentity：lm / lc 键往返 ----------
+
+    @Test
+    fun `启动身份lm_lc往返`() {
+        val entry = LogSqlEntry(
+            rawSql = "SELECT 1",
+            restoredSql = "SELECT 1",
+            params = emptyList(),
+            launchModuleName = "demo",
+            launchMainClass = "com.example.JoinDemoApplication",
+        )
+        val decoded = SqlLogParamCodec.decode(SqlLogParamCodec.encodeEntry(entry))!!
+        assertEquals("demo", decoded.launchModuleName)
+        assertEquals("com.example.JoinDemoApplication", decoded.launchMainClass)
+    }
+
+    @Test
+    fun `启动身份缺键解码null`() {
+        val legacy = java.util.Base64.getEncoder()
+            .encodeToString("""{"r":"SELECT 1","p":[]}""".toByteArray(Charsets.UTF_8))
+        val decoded = SqlLogParamCodec.decode(legacy)!!
+        assertNull(decoded.launchModuleName)
+        assertNull(decoded.launchMainClass)
+    }
+
+    @Test
+    fun `启动身份仅一半_只落已知键`() {
+        val onlyMain = LogSqlEntry(
+            rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList(),
+            launchMainClass = "com.example.App",
+        )
+        val json = String(
+            java.util.Base64.getDecoder().decode(SqlLogParamCodec.encodeEntry(onlyMain)),
+            Charsets.UTF_8,
+        )
+        assertTrue("应落 lc 键: $json", json.contains("\"lc\""))
+        assertTrue("不应落 lm 键: $json", !json.contains("\"lm\""))
+        assertNull(SqlLogParamCodec.decode(SqlLogParamCodec.encodeEntry(onlyMain))!!.launchModuleName)
+    }
 }

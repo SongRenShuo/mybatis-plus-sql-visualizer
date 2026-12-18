@@ -431,6 +431,35 @@ class HistoryCellRendererTest : BasePlatformTestCase() {
         }
     }
 
+    /**
+     * T-LogLaunchIdentity：历史二级列表与日志页共用 [RailCellRendererBase]，来源前身份段同样跟随开关。
+     *
+     * 历史条目的 `launchModuleName` / `launchMainClass` 由 pd 载荷读回（SqlLogFileReader），
+     * 本用例钉住「历史页也跟随设置且顺序为来源前」，防日后有人把来源段在历史侧另写一套。
+     */
+    fun test历史二级列表跟随来源前启动身份开关() {
+        val settings = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance()
+        val snapshot = settings.state.copy()
+        try {
+            settings.state.logTimestampEnabled = false
+            val e = sqlEntry("SELECT 1", sourceFile = "src/main/java/UserMapper.java", sourceLine = 41)
+                .copy(launchModuleName = "mybatis-plus-join-demo", launchMainClass = "com.example.JoinDemoApplication")
+            settings.state.showLaunchIdentityInLogList = false
+            val off = detail(renderSql(e))
+            assertFalse("关闭态不得含启动身份片段: $off", off.contains("JoinDemoApplication"))
+            settings.state.showLaunchIdentityInLogList = true
+            val on = detail(renderSql(e))
+            assertTrue("历史列表打开后应显示身份片段: $on", on.contains("[mybatis-plus-join-demo#JoinDemoApplication]"))
+            assertTrue("来源位置仍在: $on", on.contains("[UserMapper.java:41]"))
+            assertTrue(
+                "身份段必须在来源段之前: $on",
+                on.indexOf("[mybatis-plus-join-demo#JoinDemoApplication]") < on.indexOf("[UserMapper.java:41]"),
+            )
+        } finally {
+            settings.loadState(snapshot)
+        }
+    }
+
     override fun setUp() {
         super.setUp()
         val state = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state

@@ -49,6 +49,21 @@ class PluginSettingsSearchableOptionContributor : SearchableOptionContributor() 
                 entry.pageDisplayName,
                 false,
             )
+            // T-SettingsSearchCjkAlias：别名逐条独立注册。
+            // 平台索引按分隔符切词，中文长文案会整句成为一个词条，短词查询与它不等价
+            // （「启动类」搜不到「在来源位置前显示模块名与启动类名（模块名#启动类名）」）。
+            // 把每个别名当成**独立 text** 再喂一次，短词＝词条精确命中；hit 仍用主 label，
+            // 让用户看清命中的是哪个设置项（别名是检索词，不是界面文案）。
+            for (alias in entry.aliases) {
+                processor.addOptions(
+                    alias,
+                    null,
+                    entry.label,
+                    entry.configurableId,
+                    entry.pageDisplayName,
+                    false,
+                )
+            }
         }
     }
 }
