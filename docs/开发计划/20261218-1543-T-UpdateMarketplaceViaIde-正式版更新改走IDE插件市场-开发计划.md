@@ -45,7 +45,7 @@
 
 ### 3.2 直接触发 IDE 自己的更新：`com.intellij.ide.plugins.StandalonePluginUpdateChecker`（四代都有，入口签名一致）
 
-- 构造：`StandalonePluginUpdateChecker(pluginId: PluginId, currentVersion: String, notificationGroup: NotificationGroup, icon: Icon)` —— 四代一致。
+- 构造：`StandalonePluginUpdateChecker(pluginId: PluginId, updateTimestampProperty: String, notificationGroup: NotificationGroup, icon: Icon)` —— 四代 descriptor 一致。第二参是「记录检查时间的 `PropertiesComponent` key」（不是当前版本号；版本走 `open getCurrentVersion()`），实施时传常量 `mpvs.update.marketplace.lastCheck`。
 - 入口方法（四代签名逐字节一致）：
   - `protected final void queueUpdateCheck(cb: (PluginUpdateStatus) -> Boolean)`（EDT 断言 + Alarm 延迟 2000ms 调度）
   - `protected final void updateCheck(cb: (PluginUpdateStatus) -> Boolean)`
