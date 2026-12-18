@@ -2,7 +2,7 @@
 
 - 立项：2026-12-18 15:39（Asia/Shanghai）
 - 来源：用户 2026-12-18 15:39 决策「立即安装我认为保留这一个按钮就可以了 内测版就是直接装 而正式版就打开 idea 的插件市场只显示我们自己的插件 如果能直接触发更新会更合适」
-- 状态：🟡 已立项 · 待实施（仅计划，未动代码）
+- 状态：✅ 已实施（L1–L3 已在车道 `lane/update-marketplace-via-ide` 本地提交；L4 真机验收留主控，见 §八）
 - 基线：master `d86dc8f`（本地提交，未推）
 
 ## 一、背景
@@ -145,3 +145,31 @@
 - L2 设置页 `UpdateSection` 接线。
 - L3 测试（路由纯函数 / 通知 / 设置页交互 / 守卫登记）。
 - L4 真机验收（IDEA 2026.3 沙盒，U1–U3）。
+
+## 八、实施记录（2026-12-18，L1–L3）
+
+- **分支/worktree**：`lane/update-marketplace-via-ide`，独立工作树 `.worktrees/lane-update-marketplace-via-ide`，基线 `1fe517f48`（未 push、未合 master、未改 `update/update.json`、未启动 IDE）。
+- **改动文件**：
+  1. 新增 `src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRoute.kt`（T1/T2/Service 三级路由 + 纯函数 `routeFor` + 可注入 seam）。
+  2. `src/main/kotlin/cn/song/mybatisplus/visualizer/update/StartupUpdateCheck.kt`：`update.notification.installNow` 唯一安装按钮改为 `dispatchInstall(project, manifest)` 按 `ManifestSource` 分流；原 `installNow` 更名 `installDirect`（Gitee 直装路径逻辑未改）；新增 seam `directInstallRunner`；`showInstalled*` / `showInstallFailed` / `showBlockedByCopies` 的 `Project` 放宽为 `Project?`（通知动作与单测共用，`notify(project)` 本就接受可空）。
+  3. `src/main/kotlin/cn/song/mybatisplus/visualizer/config/UpdateSection.kt`：`runInstall()` 在 `ManifestSource.MARKETPLACE` 时早退（不进 `State.Downloading`、不调 `installRunner`），走新增 seam `marketplaceRouteRunner`；`Available` 状态行在移交后追加一句说明（`marketplaceHandoff`，检查/本地扫描时清空）。
+  4. `src/main/resources/messages/MpSqlVisualizerBundle.properties` / `MpSqlVisualizerBundle_zh.properties`：成对新增 `settings.update.marketplace.handoff`（正文无占位符）。
+  5. 新增 `src/test/kotlin/.../update/IdePluginMarketplaceRouteTest.kt`（7 例：路由表驱动 3 + seam/兜底 4）。
+  6. `src/test/kotlin/.../update/StartupUpdateCheckTest.kt`：+2 例（MARKETPLACE 直装 seam 0 次 / 路由 seam 1 次；GITEE 仍直装 1 次 / 路由 0 次）。
+  7. `src/test/kotlin/.../config/UpdateSectionTest.kt`：+1 例（MARKETPLACE 态点「下载并安装」→ `installRunner` 0 次、路由 seam 1 次、状态停 `Available`、状态行含移交说明）。
+- **关键决策**：
+  - **红线全部按计划执行**：不覆写/不调用 `verifyUpdate`/`getLastUpdateStatus`/`setLastUpdateStatus`/`mergeWith`；不引用 `PluginUpdateStatus$Unverified`（编译产物逐类 `grep` 核验：0 命中）；不调 `getHostToInstallFrom()`/`getPluginDownloader()`（`Update` 实例原样透传给 `installPluginUpdate`）；`PluginUpdateStatus` 只用 `as? PluginUpdateStatus.Update`，无穷尽 `when`；不引用 `PluginUpdateCheckService`/`PluginUpdateInfo`；T2 只用两参 `showPluginConfigurable(Project, Collection<PluginId>)`。
+  - 只走 `queueUpdateCheck`（EDT 内 `ApplicationManager.invokeLater` → `queueUpdateCheck`，回调回到 EDT），不直接调 `updateCheck`；checker 实例用 `activeChecker` 强引用到回调落地（`Alarm` 挂在它上面，GC 会丢回调）。
+  - 三级兜底：T1 未命中 → `openPluginPageSafely`（T2）→ 捕获 `LinkageError` → `PluginManagerConfigurableService.showPluginConfigurableAndEnable`。T1 的 error 回调也回退 T2（用户可直接在插件页重试）；success 复用既有「已更新，重启生效」通知；cancel 只记日志。
+  - 通知组沿用 `cn.song.mybatisplus.visualizer.updates`，图标用仓库既有 `AllIcons.Nodes.Plugin`（不新增资源）。
+- **与计划的偏差（1 处，命名/语义口径）**：计划 §3.2 写构造为 `(PluginId, currentVersion: String, NotificationGroup, Icon)`；实机核对 243 源码（`ideaIU-2024.3.7.1-sources.jar`）与 263 javap（`IU-263.8311.190` 的 `intellij.platform.ide.impl.jar`）后确认：第二参在**四代都是 `updateTimestampProperty`**（`PropertiesComponent` 里记录检查时间的 key，字段名 javap 可见），`currentVersion` 是 `open val getCurrentVersion()`（默认读已装版本）。descriptor 一致（都是 `String`），故直接编不影响兼容；实施按真名传常量 `mpvs.update.marketplace.lastCheck`，版本比对仍按计划用 `pluginDescriptor.version == manifest.version`。
+  - 另核对 263 javap：`Update` 只有 `getPluginDescriptor()/getPluginDownloader()`，`PluginUpdateStatus` 只剩 3 个子类（无 Unverified），`verifyUpdate` 已不在类上 —— 与 §3.4 矩阵一致。
+- **测试读数（全部在车道 worktree）**：
+  - 编译：`./gradlew compileKotlin compileTestKotlin` → **BUILD SUCCESSFUL**（4m25s）。
+  - 定向：`./gradlew :test --tests "cn.song.mybatisplus.visualizer.update.*" --tests "cn.song.mybatisplus.visualizer.config.UpdateSectionTest" --tests "cn.song.mybatisplus.visualizer.i18n.BundleParityGuardTest"` → **BUILD SUCCESSFUL 1m20s**；`build/test-results/test/` 该批 **33 个类 / 403 tests / 0 failed / 0 errors / 0 skipped**（新增 `IdePluginMarketplaceRouteTest` 7、`StartupUpdateCheckTest` 14、`UpdateSectionTest` 63、`BundleParityGuardTest` 5 均全绿；`update` 包既有 30 类全绿）。
+  - i18n/邻近守卫：`./gradlew :test --tests "cn.song.mybatisplus.visualizer.i18n.*" --tests "...convention.BundlePlaceholderArityTest" --tests "...convention.GuardSelfTestCoverageMetaGuardTest" --tests "...config.SettingsPanelSearchableGuardTest" --tests "...config.SettingsRealityGuardTest" --tests "...config.PluginXmlStructureGuardTest"` → **BUILD SUCCESSFUL 1m13s**，**53 tests / 0 failed**。
+  - 未新增含 `Guard` 或以 `SourceScanTest` 结尾的测试类（`IdePluginMarketplaceRouteTest` 不在 `GuardSelfTestCoverageMetaGuardTest.GUARD_CLASSES` 登记范围，元守卫自测 8 例仍全绿）。
+- **未做项 / 遗留**：
+  - **L4 真机验收**（IDEA 2026.3 沙盒 U1–U3：Marketplace 通知点「立即安装」是否走平台自装/正确回退插件页；Gitee 通知原流程不变；设置页 Marketplace Available 点按钮同路由；可选：走 T1 后看该版本 downloads 是否入账）留主控，本次未启 IDE。
+  - `PluginManagerConfigurable` 类级 `@ApiStatus.Internal`（243+）→ Plugin Verifier 可能报 internal API 告警（非硬失败，R6 已记）；若将来某代删掉两参签名，`LinkageError` 兜底到 Service 入口已就位。
+  - 备选 B 的常量开关（T1 失败现场降级为只走 T2）未做——按计划默认 T1+T2，真机不过时再加。
