@@ -2,7 +2,7 @@
 
 - 立项：2026-12-18 14:01（Asia/Shanghai）
 - 来源：2026-12-18 13:13–14:05 全量测试出证（`./gradlew test --console=plain`，`legion` 子任务 `op_8f310428ba`，只读出证未改仓库）
-- 状态：🔵 **已立项 · 待实施**（仅计划，未改代码/构建脚本）
+- 状态：✅ **已实施（方案 B 同源生成）**（2026-12-18 14:16–14:42，用户拍板「用方案 B」；本地提交见 §九；未 push、未合 master）
 - 基线：master `eae198bbe`（测试读数在 `9a75be000` 上取得；`git diff 9a75be000..HEAD -- buildSrc/src/main/kotlin/mpv-testing.gradle.kts` 为空，脚本无变化）
 
 ## 一、背景与问题
@@ -103,3 +103,23 @@
 - 提交拆分：`fix(test): tasks.test 排除 ExecPsiGateTest（DB 集成通道类）` +（A+）`test(convention): DB 集成类与 tasks.test 排除清单一致性守卫`；计划册与索引单独 `docs(开发计划)` 提交。
 - 清理：临时日志 `F:/tmp/gradlew-test-*.log` 保留到验收回填后删除；车道 worktree/分支合流后删除。
 - 实施记录回填到本册 §九（读数、命令、提交哈希、CI run 号）。
+
+## 九、实施记录（2026-12-18 14:16–14:42，方案 B）
+
+- **用户拍板**：2026-12-18 14:05「实施开发计划 用方案B」——选备选 B「同源生成（根治）」而非推荐 A+。
+- **分支/worktree**：`lane/fix-test-exclude-execpsigate`，独立工作树 `.worktrees/lane-fix-test-exclude-execpsigate`（基 `746d2331d`；主工作区有他线程未提交改动，不占主工作区 gradle 锁）。
+- **改动**（`buildSrc/src/main/kotlin/mpv-testing.gradle.kts`）：
+  1. 顶层新增 `val dbIntegrationClasses: Set<String> = dbIntegrationTaskSpecs.map { it.second }.toSet()`（`dbIntegrationTaskSpecs` 定为唯一来源）；
+  2. 删除 `testIde` 块内第二份手写 `val dbIntegrationClasses = setOf(...)`（原 9 条 FQCN 副本，漏了 specs 里的 `DataSourceJdbcSmokeTest`）——分片类发现排除与覆盖断言改为吃顶层派生集；
+  3. `tasks.test { filter { ... } }` 的 8 条手写 `excludeTestsMatching("…")` 改为 `dbIntegrationClasses.forEach { excludeTestsMatching(it) }`（`ExecPsiGateTest` 自动纳入排除，同时防未来漏登）；
+  4. 同步更新 `dbIntegrationTaskSpecs` 上方与 filter 块注释（单一来源口径 + 历史漏登两次的教训）。
+- **新增守卫**（方案 B 下退化为纯配置文本断言）：`src/test/kotlin/cn/song/mybatisplus/visualizer/convention/DbIntegrationBucketSingleSourceTest.kt`（类名不含 `Guard`、不以 `SourceScanTest` 结尾，不进 `GuardSelfTestCoverageMetaGuardTest` 的 `GUARD_CLASSES` 闭包；函数名避开判定形状 `*Offenders/*Sites/*Violations/*Hits/*Functions`）。断言 4 条接线：顶层派生声明存在、无手写 `setOf(...)` 副本、`tasks.test` filter 走 `dbIntegrationClasses.forEach`、脚本内无 `excludeTestsMatching("cn.song.…")` 字面量；另 2 例反向自证（换回手写清单 / 删除派生声明 ⇒ 判定非空点名）。
+- **读数（全部在车道 worktree 实测）**：
+  - 守卫定向：`./gradlew :test --tests "cn.song.mybatisplus.visualizer.convention.DbIntegrationBucketSingleSourceTest"` → **BUILD SUCCESSFUL 2m12s**，XML `tests=3 skipped=0 failures=0 errors=0`（注意必须用 `:test` 任务路径，根 `test` 会把 `--tests` 过滤器套到 `:engine-jar:test` 报 No tests found）。
+  - 排除自证：`./gradlew :test --tests "cn.song.mybatisplus.visualizer.execute.ExecPsiGateTest"` → 19s 即 `No tests found for given includes`（默认 `test` 桶已不含该类）。
+  - 全量：`./gradlew test --console=plain`（`F:/tmp/gradlew-test-b-20261218.log`）→ **BUILD SUCCESSFUL 23m26s**，`build/test-results/test/` **1179 XML / 12109 tests / 0 failed / 0 errors / 19 skipped**；无 `ExecPsiGateTest.xml`；新守卫 XML 在册（3 例全过）。对比立项出证（12123 例 / 1180 XML / 7 failed）：−`ExecPsiGateTest` 15 例、−`DataSourceJdbcSmokeTest` 2 例（并入 DB 通道后不再在默认桶重复跑，见下桶计数）、+新守卫 3 例 ⇒ 12109，账目闭合（12123−15−2+3=12109）。
+  - DB 通道：`./gradlew testDbExecPsiGate` → **BUILD SUCCESSFUL 52s**，XML `tests=15 skipped=0 failures=0 errors=0`（该类在 DB 通道覆盖不受影响）；`./gradlew testDbJdbcSmoke` → **BUILD SUCCESSFUL 35s**，XML `tests=2 skipped=0 failures=0 errors=0`（`DataSourceJdbcSmokeTest` 仍在 DB 通道覆盖）。
+  - 桶计数（配置期日志）：`testShards bucket: all=1189 shardBucket=633(planned=633) fastBucket=541(leg=541) db=10 external=6 exclude=0 tail=2（并集零遗漏）`——`db=10`（旧手写集 9 条，单一来源后并入 specs 里的 `DataSourceJdbcSmokeTest`）；`shardBucket=633`（本地 −1 = `DataSourceJdbcSmokeTest` 不再被捞进分片，回归其 KDoc「从默认 test 桶挪进 DB 集成通道」原意；CI 本来就以 `-PtestShardExcludeClasses` 排除它，CI 四腿执行集合不变）；`all`/`fastBucket` +1 为新守卫类（无 `com.intellij` 引用，自然进快桶）；`testDatabase` 仍 dependsOn 10 个 `testDb*`（含 `testDbExecPsiGate`）。
+- **提交**：`4801305da` fix(test) 构建脚本；`d81681698` test(convention) 守卫；本 docs(开发计划) 提交回填计划册与索引。**未 push、未合 master**，等用户指示。
+- **清理**：临时日志 `F:/tmp/gradlew-b-*.log`、`F:/tmp/gradlew-test-b-20261218.log` 保留供复核；车道 worktree/分支待合流后删除。
+- **CI**：未推送，无新 CI run。
