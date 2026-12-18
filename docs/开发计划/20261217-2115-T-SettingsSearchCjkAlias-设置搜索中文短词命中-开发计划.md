@@ -2,7 +2,7 @@
 
 - 立项：2026-12-17 21:15（Asia/Shanghai）
 - 来源：T-LogLaunchIdentity 真机沙盒验收（2026-12-17 18:26–20:34）观察项——设置对话框搜索框输入「启动类」「模块名」均返回 **Nothing to show**；用户 21:12 指示「观察项立项派子智能体实施」
-- 状态：**已实施（lane 已合入集成分支 `integration/T-LogLaunchIdentity` `2bc9c4198`；未推远端/未合 master）**——`SettingsSearchAliasTest` + `SettingsPanelSearchableGuardTest` 全绿，反向探针已做
+- 状态：**已实施·已合入 master（lane 已合入集成分支 `integration/T-LogLaunchIdentity` `2bc9c4198`；2026-12-18 随 T-LogLaunchIdentity 合入 master，merge `050f1e556`）**——`SettingsSearchAliasTest` + `SettingsPanelSearchableGuardTest` 全绿，反向探针已做
 - 基线：master `2149f1529`（本地；T-LogLaunchIdentity 集成分支未合入，与本任务无代码交集）
 
 ## 一、现象与证据
