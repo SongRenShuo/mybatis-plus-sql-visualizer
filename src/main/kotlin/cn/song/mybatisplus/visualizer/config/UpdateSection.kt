@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.config
 
 import cn.song.mybatisplus.visualizer.update.Copies
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode
+import cn.song.mybatisplus.visualizer.update.IdePluginMarketplaceRoute
 import cn.song.mybatisplus.visualizer.update.LocalPackage
 import cn.song.mybatisplus.visualizer.update.LocalPackageScanner
 import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
@@ -26,6 +27,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.progress.util.ProgressIndicatorBase
+import com.intellij.openapi.project.Project
 import com.intellij.ui.components.labels.LinkLabel
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
@@ -102,6 +104,13 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         MISSING,
     }
 
+    /**
+     * T-UpdateMarketplaceViaIde L2：本次「下载并安装」已把正式版更新移交给 IDE 插件市场
+     *（点了按钮但本类不下载、不安装）。用于在 [State.Available] 状态行补一句说明——
+     * 否则用户点了按钮看不到任何变化（设置页不会自己关）。下次检查时清空。
+     */
+    private var marketplaceHandoff: Boolean = false
+
     private var pendingManifest: UpdateManifest? = null
 
     /** T-LocalUpdateDir：本地通道的待装包（[runInstall] 按通道分流取用）。 */
@@ -158,6 +167,16 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /** 下载安装编排 seam（T-M28.1：测试注入 fake；默认真实实现，indicator 驱动进度条）。 */
     internal var installRunner: (UpdateManifest, ProgressIndicator?) -> PluginUpdateRunner.InstallResult =
         { manifest, indicator -> PluginUpdateRunner.downloadAndInstall(manifest, indicator) }
+
+    /**
+     * 正式版 Marketplace 安装路由 seam（T-UpdateMarketplaceViaIde L2）：测试注入 fake 断言
+     * 「市场来源点了按钮不调 [installRunner]，而是走 IDE 插件市场」；默认真实
+     * [IdePluginMarketplaceRoute.route]（T1 直接触发 → T2 打开插件页）。
+     *
+     * 与 [installRunner] 同风格：可注入、可断言、不真调平台。
+     */
+    internal var marketplaceRouteRunner: (Project?, UpdateManifest) -> Unit =
+        { project, manifest -> IdePluginMarketplaceRoute.route(project, manifest) }
 
     /** 重启回调 seam（T-M28.1：测试注入 fake 不弹原生重启确认框）。 */
     internal var restartAction: () -> Unit = { RestartDialogImpl.restartWithConfirmation() }
@@ -568,6 +587,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /** 检查结果渲染（EDT；测试直接调用）。 */
     internal fun renderCheck(result: CheckResult) {
         notPublished = false
+        // 新一次检查落地：上一次「已移交 IDE 插件市场」的说明必须清掉
+        marketplaceHandoff = false
         when (result) {
             is CheckResult.Available -> {
                 pendingManifest = result.manifest
@@ -600,6 +621,7 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     internal fun renderLocalCheck(result: ScanResult) {
         notPublished = false
         failureKind = null
+        marketplaceHandoff = false
         pendingManifest = null
         pendingLocalPackage = null
         when (result) {
@@ -1003,15 +1025,24 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         when (s) {
             State.Checking -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.checking")
             State.UpToDate -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.upToDate")
-            State.Available -> statusLabel.text =
+            State.Available -> statusLabel.text = buildString {
                 // T-更新通知通道文案：远端载荷按来源分流通道标注（市场胜出时装的是 Marketplace 包，
                 // 与 Gitee 清单载荷共用一行会重犯「市场包标 Gitee 通道」的失真）；本地包无网络来源，
                 // pendingLocalPackage 分支保持原 key 不带通道标注
-                if (pendingLocalPackage == null && pendingManifest?.source == ManifestSource.MARKETPLACE) {
-                    MpSqlVisualizerBundle.message("settings.update.available.marketplace", pendingVersion() ?: "?")
-                } else {
-                    MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() ?: "?")
+                append(
+                    if (pendingLocalPackage == null && pendingManifest?.source == ManifestSource.MARKETPLACE) {
+                        MpSqlVisualizerBundle.message("settings.update.available.marketplace", pendingVersion() ?: "?")
+                    } else {
+                        MpSqlVisualizerBundle.message("settings.update.available", pendingVersion() ?: "?")
+                    },
+                )
+                // T-UpdateMarketplaceViaIde L2：点了「下载并安装」已移交给 IDE 插件市场，本页不再下载
+                if (marketplaceHandoff && pendingLocalPackage == null &&
+                    pendingManifest?.source == ManifestSource.MARKETPLACE
+                ) {
+                    append('\n').append(MpSqlVisualizerBundle.message("settings.update.marketplace.handoff"))
                 }
+            }
             State.Downloading -> statusLabel.text = MpSqlVisualizerBundle.message("settings.update.downloading")
             State.Installed -> statusLabel.text = buildString {
                 append(MpSqlVisualizerBundle.message("settings.update.installed"))
@@ -1331,6 +1362,11 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /** 待装版本号（远端 = 清单；本地 = 扫描出的包；状态机渲染共用）。 */
     private fun pendingVersion(): String? = pendingManifest?.version ?: pendingLocalPackage?.version
 
+    /** 设置页打开时的项目上下文（应用级设置页没有项目 → null；平台两参入口声明为 @Nullable）。 */
+    private fun currentProjectOrNull(): Project? = runCatching {
+        com.intellij.openapi.project.ProjectManager.getInstance().openProjects.firstOrNull()
+    }.getOrNull()
+
     /**
      * 下载/安装（进度条 fraction 经 [SectionProgress] 驱动；防重入：Downloading 中忽略）。
      * T-LocalUpdateDir：LOCAL 通道装 [pendingLocalPackage]（走 [localInstallRunner]），
@@ -1358,6 +1394,16 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             return
         }
         val manifest = pendingManifest ?: return
+        // T-UpdateMarketplaceViaIde L2：正式版 Marketplace 来源不自己下载——交给 IDE 自带插件市场
+        // （T1 直接触发平台更新 → T2 定位插件页）。不进 Downloading、不调 installRunner。
+        if (IdePluginMarketplaceRoute.routeFor(manifest.source) ==
+            IdePluginMarketplaceRoute.InstallRoute.IdePluginManager
+        ) {
+            marketplaceRouteRunner(currentProjectOrNull(), manifest)
+            marketplaceHandoff = true
+            renderState()
+            return
+        }
         state = State.Downloading
         renderState()
         val progress = SectionProgress(progressBar)
