@@ -146,4 +146,51 @@ class StartupUpdateCheckTest {
     }
 
     // ---------------- 忽略版本（纯函数全分支覆盖见 VersionIgnoreTest） ----------------
+
+    // ---------------- T-UpdateMarketplaceViaIde：「立即安装」按来源分流 ----------------
+
+    @Test
+    fun marketplaceManifestRoutesToIdeMarketplaceWithoutDownloading() {
+        // 正式版（市场胜出载荷）：不调 downloadAndInstall（直装 seam 0 次），走路由 seam 1 次
+        val check = StartupUpdateCheck()
+        var downloadCalls = 0
+        var routeCalls = 0
+        check.directInstallRunner = { _, _ -> downloadCalls++ }
+        IdePluginMarketplaceRoute.routeInstaller = { _, _ -> routeCalls++ }
+        try {
+            check.dispatchInstall(
+                null,
+                UpdateManifest(
+                    "2026.12.12",
+                    "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                    null, null, null,
+                    ManifestSource.MARKETPLACE,
+                ),
+            )
+            assertEquals("市场来源不得走自研下载安装", 0, downloadCalls)
+            assertEquals("市场来源必须走 IDE 插件市场路由", 1, routeCalls)
+        } finally {
+            IdePluginMarketplaceRoute.resetForTest()
+        }
+    }
+
+    @Test
+    fun giteeManifestStillDownloadsAndInstalls() {
+        // 内测版（Gitee 清单）：维持现状——直装 seam 1 次，路由 seam 0 次
+        val check = StartupUpdateCheck()
+        var downloadCalls = 0
+        var routeCalls = 0
+        check.directInstallRunner = { _, _ -> downloadCalls++ }
+        IdePluginMarketplaceRoute.routeInstaller = { _, _ -> routeCalls++ }
+        try {
+            check.dispatchInstall(
+                null,
+                UpdateManifest("2026.12.19-beta.1", "https://gitee.com/x.zip", null, null, null),
+            )
+            assertEquals("Gitee 来源仍走自研下载安装", 1, downloadCalls)
+            assertEquals("Gitee 来源不得走 IDE 插件市场路由", 0, routeCalls)
+        } finally {
+            IdePluginMarketplaceRoute.resetForTest()
+        }
+    }
 }
