@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 12:32（UTC+8）「SEC-10 可以现在立项做吗」
 - 所属集成分支：`integration/T-SecurityRedTeamV2`（当前 `0d201eabd`，gate CI 50441529572 已绿）
 - 前置：SEC-04 已实现 `sha256` 完整性校验（`PluginUpdateRunner.verifySha256` + `UpdateManifest.sha256`）；SEC-10 是在其上叠加的**来源真实性**层
-- 状态：🟡 实施中 · 密钥方案已定（甲：本机生成 Ed25519 密钥对，私钥存 GitHub Actions secret `UPDATE_SIGNING_KEY` + `.local/` 备份；**签名在 CI 发布流程执行**，因 GitHub secret 只读不回）
+- 状态：🟢 已实施 · gate CI run `50445568466` success（16 job 全绿）；已在 `integration/T-SecurityRedTeamV2`（未合 master）
 - 红线：**不合 master、不打 tag**；`update/update.json` 的字段值仍由用户发版时填（AGENTS §7）
 
 ---
@@ -66,3 +66,11 @@
 - 私钥丢失 → 无法再签新版本（故要求用户备份；公钥一旦发布不宜频繁更换）。
 - 市场包（MARKETPLACE 通道）天然无我们的签名 → 该通道走 Missing→WARN 放行，Ed25519 只约束 Gitee 自签通道；这是预期行为，需在文案里说清楚。
 - 与 SEC-04 双校验并存，任一缺失都不阻装（只有「声明了却对不上」才拒），避免过度收紧导致正常更新失败。
+
+## 八、执行记录（2026-12-19 13:0x）
+
+- 已实现并合入集成分支：`3ca1b82` feat(update) + `7c17f03` docs(changelog)。新增 `UpdateSignature.kt`（`verify` + `SigCheck` 五态 + 内置公钥）、`UpdateManifest.signature`、`PluginUpdateRunner` 验签分支（Mismatch/Unavailable/InvalidKey 拒装、Missing 放行）、`sign-update-zip.py`、`build-plugin.yml` publish job 签名步（`if: inputs.mode=='release'||'publish'`，gate 不进）。
+- 测试：UpdateSignatureTest 5 / UpdateManifestTest 9 / PluginUpdateRunnerTest 32 / GuardSelfTest 8 全 0 失败。
+- 密钥：Ed25519 密钥对已生成；私钥存 GitHub secret `UPDATE_SIGNING_KEY` + `.local/update-signing-key.pem`（gitignore）备份；公钥硬编码进 `UpdateSignature.kt`。主控复核「内嵌公钥 = 私钥推导 = 生成值」三方一致。
+- gate CI run `50445568466` **success**（build / test 1–5 / test fast / agenttest / verifyplugin / verify×3 / marketplace×3 全绿，gate ✓；publish/registry 按 gate 模式 skip）。
+- 发版时：CI release/publish 模式用 secret 对最终 zip 签名 → Job Summary + `plugin-signature` 产物给出 Base64，粘进 `update/update.json` 的 `signature` 字段（AGENTS §7，仅用户可改）。
