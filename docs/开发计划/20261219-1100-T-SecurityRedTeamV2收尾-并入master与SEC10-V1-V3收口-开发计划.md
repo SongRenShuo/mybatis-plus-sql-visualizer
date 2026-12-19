@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 10:59（UTC+8）「先把 master 并进它（解掉落后的 100 笔）→ 跑 gate CI → 处理/确认上面 3 项，不要往主分支合并；处理前先生成开发计划文件再派子智能体动手」
 - 前序计划：`20261215-1035-T-SecurityRedTeamV2-外部红队方案核实与安全加固-开发计划.md`（SEC-01~11 已全部实现并落集成分支）
 - 集成分支：`integration/T-SecurityRedTeamV2`，当前头 `cc20cedd9`（三端一致），相对 master **ahead 22 / behind 100**
-- 状态：🟡 执行中 · master 已并入（`458d639e2`→`9971b0ff1`/`afa3b73aa`），待 gate CI
+- 状态：🟢 已实施 · master 已并入 + gate CI 绿（run `50441529572` success，16 job 全绿）；**未合 master**
 - 红线：**不合 master、不打 tag**；只在集成分支上并 master、推双端、跑 gate CI
 
 ---
@@ -93,8 +93,10 @@
 - 读数：`SELECT /*!50000 SLEEP(2) */`→**2.01s**（注释展开并执行）；`EXPLAIN SELECT /*!50000 SLEEP(2) */`→**0.001s**；`EXPLAIN SELECT 1 /*! , SLEEP(2) */`→**0.001s**；`EXPLAIN SELECT /*!50000 1,2,3 */`→不报错（证明注释在 EXPLAIN 下已展开）；`EXPLAIN SELECT 1 /*!50000 INTO OUTFILE ... */`→瞬间、无 1290 错、**不落盘**。
 - **结论：EXPLAIN 会展开 `/*!...*/` 但不执行其内容**（SLEEP 不延时、OUTFILE 不写）；仅直接执行路径才真跑。⇒ SEC-02 在 EXPLAIN 包装链下是**纵深防御**、非实时执行威胁；仍保留「拒 `/*!`」为佳。
 
-### I-1 SEC-10 / I-3 V-3 ⏸ 待用户
-- SEC-10（Ed25519 更新包签名）：待定密钥方案（生成方 / 公钥落点 / 本轮做否）。
-- V-3（`update/update.json` 的 sha256）：按 AGENTS §7 只有用户本人能改，待定写入流程。
+### I-1 SEC-10 / I-3 V-3 ✅ 已定（用户 2026-12-19 拍板）
+- SEC-10（Ed25519 更新包签名）：**本轮不做，随下次发版另立**（SEC-04 的 sha256+条目名校验已在分支上）。
+- V-3（`update/update.json` 的 sha256）：用户拍板「做校验机制、值发版时填」。**校验机制 SEC-04 已实现**（`PluginUpdateRunner.verifySha256`：Mismatch 拒装 / Missing 放行；`UpdateManifest.sha256` 可选字段；`PluginUpdateRunnerTest`/`UpdateManifestTest`；`dev-support/gitee-release.py` 发布时已算 zip sha256）；`update.json` 的**值**由用户发版时 `certutil -hashfile <zip> SHA256` 填（AGENTS §7 只有本人能改）。
 
-### W3 gate CI ⏳ 待跑（推送双端 + `build-plugin.yml` mode=gate）
+### W3 gate CI ✅（run `50441529572` success）
+- 推送双端 `integration/T-SecurityRedTeamV2` → `b08877b5c`（三端 hash 一致）。
+- `build-plugin.yml` workflow_dispatch mode=gate（branch=integration/T-SecurityRedTeamV2）→ **run `50441529572` success**：build、test 1–5、test(fast)、agenttest、verifyplugin、verify×3(243/253/263)、marketplace×3 全绿，gate ✓（publish/registry 按 gate 模式 skip）。
