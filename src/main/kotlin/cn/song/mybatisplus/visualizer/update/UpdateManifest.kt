@@ -40,6 +40,11 @@ data class UpdateManifest(
     val source: ManifestSource = ManifestSource.GITEE,
     /** 更新包 zip 的 SHA-256 摘要（64 位小写 hex，SEC-04）；null = 清单未声明（跳过校验并 WARN）。 */
     val sha256: String? = null,
+    /**
+     * 更新包 zip 全体字节的 detached Ed25519 签名的 Base64（SEC-10，来源真实性层）；
+     * null = 清单未声明——缺失走 WARN 放行（兼容旧清单/无自签的市场包），声明了却验签不符则拒装。
+     */
+    val signature: String? = null,
 ) {
     /** sinceBuild 是否已声明且高于给定 IDE 构建号（不兼容提示用）。 */
     fun warnsIncompatible(currentBuildMajor: Int?): Boolean {
@@ -69,5 +74,8 @@ internal fun parseManifest(json: String): UpdateManifest? = runCatching {
         // sha256（SEC-04）：可选字段，空白视为未声明；格式（64 位 hex）不在解析期强校验——
         // 声明格式坏 = 安装期比对必不匹配而拒装，同属「拒装」结局，解析层不重复设卡
         sha256 = map["sha256"]?.takeIf { it.isNotBlank() },
+        // signature（SEC-10）：可选字段，空白视为未声明；Base64 合法性不在解析期校验——
+        // 解不开 = 安装期验签 Unavailable 拒装，解析层不重复设卡
+        signature = map["signature"]?.takeIf { it.isNotBlank() },
     )
 }.getOrNull()

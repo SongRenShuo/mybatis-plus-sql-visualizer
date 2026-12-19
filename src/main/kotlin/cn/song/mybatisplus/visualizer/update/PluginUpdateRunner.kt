@@ -291,6 +291,34 @@ object PluginUpdateRunner {
                     )
                     is DigestCheck.Ok -> Unit
                 }
+                // SEC-10：清单声明了 signature 才验签；缺失走 WARN 放行（旧清单/市场包兼容面）。
+                // 签名不符/不可验/内置公钥坏 → 拒装——这是来源真实性层，与 sha256 并存双保险；
+                // 任一「声明了却对不上」都不触有界守卫与 install（拒装即终态，语义同 sha256）。
+                when (val sig = verify(temp.toPath(), manifest.signature)) {
+                    is SigCheck.Mismatch -> {
+                        LOG.warn("downloadAndInstall: signature mismatch — rejected (url=${manifest.downloadUrl})")
+                        return InstallResult.Failed(
+                            "更新包签名校验失败：下载内容与更新清单声明的签名不一致，已拒绝安装",
+                        )
+                    }
+                    is SigCheck.Unavailable -> {
+                        LOG.warn("downloadAndInstall: signature verification failed — rejected: ${sig.reason}")
+                        return InstallResult.Failed(
+                            "更新包签名校验失败：无法完成签名校验（${sig.reason}），已拒绝安装",
+                        )
+                    }
+                    is SigCheck.InvalidKey -> {
+                        LOG.warn("downloadAndInstall: built-in public key invalid — rejected: ${sig.reason}")
+                        return InstallResult.Failed(
+                            "更新包签名校验失败：内置公钥无法解析（${sig.reason}），已拒绝安装",
+                        )
+                    }
+                    is SigCheck.Missing -> LOG.warn(
+                        "downloadAndInstall: manifest declares no signature for version ${manifest.version} " +
+                            "— signature check skipped (url=${manifest.downloadUrl})",
+                    )
+                    is SigCheck.Ok -> Unit
+                }
                 // T-UpdateZipBounds（O-29）：有界守卫——条目数/单条目/总量三重上限 + 头谎报
                 // 截断检测 + SEC-04 条目名安全（绝对路径/.. /反斜杠/盘符/保留名/尾随点空格），
                 // 异常包（zip bomb/谎报头/zip-slip）拦在平台解压器之前（快失败不触平台安装）

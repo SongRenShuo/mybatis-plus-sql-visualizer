@@ -414,6 +414,55 @@ class PluginUpdateRunnerTest {
         }
     }
 
+    // ---------------- SEC-10：下载包 Ed25519 签名校验 ----------------
+
+    @Test
+    fun downloadAndInstallMissingSignatureSkipsCheckAndInstalls() {
+        // 清单未声明 signature（旧清单/市场包形态）→ 跳过验签并 WARN，行为与历史一致
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(signature = null),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertEquals(PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result)
+        assertTrue("缺 signature 不得拦安装", installCalled)
+    }
+
+    @Test
+    fun downloadAndInstallMismatchedSignatureIsRejectedWithoutInstall() {
+        // 声明了签名但与包不符（64 字节零签名对内置公钥验签必败）→ 拒装
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(signature = java.util.Base64.getEncoder().encodeToString(ByteArray(64))),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertTrue("签名不符必须拒装: $result", result is PluginUpdateRunner.InstallResult.Failed)
+        assertFalse("签名不符不得触达 install", installCalled)
+        assertTrue(
+            "失败信息面向用户可读（含签名语义）: ${(result as PluginUpdateRunner.InstallResult.Failed).message}",
+            result.message.contains("签名"),
+        )
+    }
+
+    @Test
+    fun downloadAndInstallMalformedSignatureIsRejectedWithoutInstall() {
+        // 声明了签名但 Base64 坏 → Unavailable → 拒装
+        var installCalled = false
+        val result = PluginUpdateRunner.downloadAndInstall(
+            manifest.copy(signature = "!!!not-base64!!!"),
+            null,
+            download = { _, target -> writeZip(target.toFile()) },
+            install = { installCalled = true; PluginUpdateRunner.InstallResult.InstalledRestartRequired() },
+        )
+        assertTrue("坏签名格式必须拒装: $result", result is PluginUpdateRunner.InstallResult.Failed)
+        assertFalse("坏签名格式不得触达 install", installCalled)
+        assertTrue((result as PluginUpdateRunner.InstallResult.Failed).message.contains("签名"))
+    }
+
     // ---------------- helpers ----------------
 
     /** 夹具 zip（[writeZip] 的产物）的 sha256 摘要——64 位小写 hex；独立计算，不断言被测内核。 */

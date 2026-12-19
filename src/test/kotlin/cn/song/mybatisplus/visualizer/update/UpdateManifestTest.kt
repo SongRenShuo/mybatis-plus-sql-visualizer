@@ -62,6 +62,22 @@ class UpdateManifestTest {
     }
 
     @Test
+    fun parseSignatureField() {
+        // SEC-10：signature 为可选字段，Base64 原样透传；格式不在解析层校验（安装期验签兜底）
+        val sig = "MEUCIQD" + "A".repeat(83)
+        val m = parseManifest(
+            """{"version":"2026.8.14","downloadUrl":"https://x/y.zip","signature":"$sig"}""",
+        )
+        assertEquals(sig, m?.signature)
+
+        // 空白视为未声明
+        val blank = parseManifest(
+            """{"version":"2026.8.14","downloadUrl":"https://x/y.zip","signature":"   "}""",
+        )
+        assertNull(blank?.signature)
+    }
+
+    @Test
     fun parseLegacyManifestWithoutSourceFallsBackToGitee() {
         // T-更新通知通道文案：旧清单 JSON 无 source 字段（现网 update/update.json 就是这个形态），
         // 解析必须回落 GITEE——既不破坏 Gson 反序列化，也不让老清单被误标成市场包
