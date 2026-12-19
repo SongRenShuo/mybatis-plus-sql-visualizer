@@ -154,7 +154,9 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
         writeFrame(9_003L, AgentProtocol.CMD_HELLO, """{"pid":9003}""")
 
         awaitTrue("无 token 的 HELLO 应被拒并计数") { session.helloRejected.get() == 1L }
-        assertFalse("拒连即关会话（alive=false，巡检随后摘除）", session.alive)
+        // 拒连与关会话在读循环线程里先后发生（计数在前、close() 置 alive=false 在后），二者之间存在
+        // 一个 LOG.warn 时窗；这里必须等 alive 真正翻假，不能紧跟计数立即断言（否则读到的是竞态中间态）。
+        awaitTrue("拒连后会话应关闭（alive=false，巡检随后摘除）") { !session.alive }
         assertFalse("拒连不得置认证态", session.helloVerified)
 
         // 拒连后继续投事件：连接已关，帧进不来（写失败或读到 EOF 都算通过——关键是列表不长）
@@ -171,7 +173,8 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
 
         awaitTrue("错 token 的 HELLO 应被拒并计数") { session.helloRejected.get() == 1L }
         assertFalse("错 token 不得置认证态", session.helloVerified)
-        assertFalse("错 token 应关会话", session.alive)
+        // 同上：close() 置 alive=false 发生在计数之后，等其真正生效再断言，避免竞态误判。
+        awaitTrue("错 token 后会话应关闭（alive=false）") { !session.alive }
     }
 
     /**
