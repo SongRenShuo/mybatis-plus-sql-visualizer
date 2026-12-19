@@ -32,15 +32,19 @@ import com.intellij.ui.components.labels.LinkLabel
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
+import com.intellij.ui.JBColor
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.RestartDialogImpl
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.FlowLayout
+import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
 import javax.swing.JButton
 import javax.swing.JCheckBox
+import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JProgressBar
 import javax.swing.JScrollPane
@@ -247,14 +251,25 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         isRepeats = false
     }
 
-    /** 本地安装包目录行容器（标签 + 字段 + 浏览 + 打开 + 检测；状态行单独一行，见 [localDirStatusLabel]）。 */
-    internal val localDirRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+    /**
+     * 本地安装包目录行容器（标签 + 字段 + 浏览 + 打开 + 检测；状态行单独一行，见 [localDirStatusLabel]）。
+     *
+     * T-UpdateDiagnosticsLayout（方案 A）：从一行 FlowLayout 拆成「标签在上 / 输入框撑满 + 三个按钮在右」——
+     * 原先 5 个控件挤一行，窗口窄一点就折行（用户截图实证 P3）。控件本身与监听不变。
+     */
+    internal val localDirRow = JPanel(BorderLayout(8, 2)).apply {
         isOpaque = false
-        add(localDirLabel)
-        add(localDirField)
-        add(browseLocalDirButton)
-        add(openLocalDirButton)
-        add(localCheckButton)
+        add(localDirLabel, BorderLayout.NORTH)
+        add(localDirField, BorderLayout.CENTER)
+        add(
+            JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+                isOpaque = false
+                add(browseLocalDirButton)
+                add(openLocalDirButton)
+                add(localCheckButton)
+            },
+            BorderLayout.EAST,
+        )
     }
 
     /**
@@ -315,6 +330,53 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         // 披露文案不是正文：走平台「上下文帮助」灰（T-UiHintGray，2026-12-10 用户真机反馈），
         // 与 McpConfigurable / PluginSettingsPanelSections 的既有灰字口径一致
         foreground = UIUtil.getContextHelpForeground()
+    }
+
+    /**
+     * 内测提示条的**摘要行**（T-UpdateDiagnosticsLayout 方案 A：整段三行提示横在版本行下方把页面撑散，
+     * 见计划 P2）。默认只显示这一行 + 「展开全文」链接，点开后 [silentUpgradeHint] 才现身。
+     *
+     * 摘要只是**折叠态的入口文案**，[silentUpgradeHint] 的全文一个字都不删不改
+     *（`UpdateSectionTest.testBetaHintOnlyForMarketplaceWithBetaVersion` 逐字断言它）。
+     */
+    internal val hintSummaryLabel = JBLabel(MpSqlVisualizerBundle.message("settings.update.hint.summary"))
+
+    /** 「展开全文 / 收起」链接（折叠条的唯一交互入口；文案在 [renderSilentUpgradeHint] 与点击回调里切换）。 */
+    internal val hintToggleLink = LinkLabel<Any>(MpSqlVisualizerBundle.message("settings.update.hint.expand"), null) { _, _ ->
+        toggleHintExpanded()
+    }
+
+    /** 折叠态是否已展开（默认折叠；每次重渲染从折叠起跑，见 [renderSilentUpgradeHint]）。 */
+    private var hintExpanded = false
+
+    /** 全文容器：折叠时整块隐藏（[silentUpgradeHint] 自身的 isVisible 仍只表示「是否内测版」）。 */
+    private val hintDetailPanel = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        isVisible = false
+        add(silentUpgradeHint, BorderLayout.CENTER)
+    }
+
+    /**
+     * 内测提示条（浅黄底 + 细边框的整块提示条）：摘要 + 展开链接 + 可折叠全文。
+     * 底色/边框取 `JBColor.namedColor`（深浅主题各一档），不写死颜色。
+     */
+    internal val hintBanner = JPanel(BorderLayout(0, 4)).apply {
+        isOpaque = true
+        background = HINT_BANNER_BACKGROUND
+        border = JBUI.Borders.compound(
+            JBUI.Borders.customLine(HINT_BANNER_BORDER, 1),
+            JBUI.Borders.empty(6, 10),
+        )
+        isVisible = false
+        add(
+            JPanel(BorderLayout(8, 0)).apply {
+                isOpaque = false
+                add(hintSummaryLabel, BorderLayout.CENTER)
+                add(hintToggleLink, BorderLayout.EAST)
+            },
+            BorderLayout.NORTH,
+        )
+        add(hintDetailPanel, BorderLayout.CENTER)
     }
 
     /**
@@ -482,6 +544,16 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         )
     }
 
+    /**
+     * 诊断与维护卡片的内容槽（T-UpdateDiagnosticsLayout）：缓存 / 构建号 / 导入导出三行的控件都在
+     * [PluginSettingsPanel] 手里（缓存计数、导入导出动作、面板级状态行），由设置面板填进来；
+     * 本类只负责把它摆在卡片 2 与底部行之间。
+     *
+     * **声明位置有讲究**：Kotlin 属性初始化器按声明顺序执行，而 [buildLayout] 在下面的 `init` 里跑，
+     * 所以槽位必须声明在 `init` 之前——放后面会在构造期取到 null（`Container.add(null)` 直接 NPE）。
+     */
+    internal val diagnosticsSlot = JPanel(BorderLayout()).apply { isOpaque = false }
+
     init {
         notesArea.isEditable = false
         notesArea.lineWrap = true
@@ -528,7 +600,7 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     }
 
     // ------------------------------------------------------------------
-    // 布局（GridBag 行：版本/开关/按钮+状态/进度/日志/安装完成）
+    // 布局（T-UpdateDiagnosticsLayout 方案 A：三张分组卡片 + 底部一行）
     // ------------------------------------------------------------------
 
     private fun buildLayout() {
@@ -546,38 +618,124 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
             add(component, gbc)
         }
 
-        // 版本内容行（当前版本 + 检查/安装按钮 + 状态反馈）；「版本信息」标签由设置面板
-        // addRow 提供（统一标签列——与插件缓存/内部构建号左对齐，用户反馈对齐问题）
-        row(JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
-            isOpaque = false
-            add(versionLabel)
-            add(checkButton)
-            add(checkPreviewButton)
-            add(installButton)
-            add(statusLabel)
-        })
-        // T-UpdateSource T4：更新来源行（版本信息正下方——平台认为「从哪儿更新」与版本同读）
-        row(sourceRow)
-        // T-ChannelBridge T5：静默升级提示（来源=Marketplace 且跑 -beta.N 时才有内容，其余态隐藏）
-        row(silentUpgradeHint)
-        // T-LocalUpdateDir：本地安装包目录行（版本信息正下方，计划 §3.5）
-        row(localDirRow)
-        row(localDirStatusLabel)
-        row(autoCheckCheck)
-        row(progressBar)
-        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
-        row(copiesContainer)
-        row(notesContainer)
-        row(doneContainer)
-        // R62：通道 404 兜底链接行（仅该态可见）
-        row(fallbackLinksContainer)
-        // T-ErrReport：需求池报告入口（报告问题按钮 + 需求池网页链接）
-        row(feedbackContainer)
+        // 卡片 1：版本与更新（版本行 / 来源行 / 内测提示条 / 进度 / 副本表 / 变更日志 / 安装完成 / 兜底链接）
+        row(buildVersionCard())
+        // 卡片 2：本地安装包（目录输入行 + 状态行）
+        row(buildLocalPackageCard())
+        // 卡片 3：诊断与维护（内容由设置面板填进 [diagnosticsSlot]）
+        row(diagnosticsSlot)
+        // 底部一行：抢先体验勾选（左）+ 报告问题/需求池（右）
+        row(buildFooterRow())
         // 底部占位（与设置页整体一致：内容顶置）
         gbc.gridy++
         gbc.weighty = 1.0
         gbc.fill = GridBagConstraints.BOTH
         add(JPanel(), gbc)
+    }
+
+    /** 卡片 1「版本与更新」：两列行（左标签列 + 右控件列）与整行块混排。 */
+    private fun buildVersionCard(): JPanel {
+        val content = JPanel(GridBagLayout())
+        val g = GridBagConstraints().apply {
+            gridx = 0
+            gridy = 0
+            anchor = GridBagConstraints.WEST
+            insets = Insets(2, 0, 2, 0)
+        }
+        fun fullRow(component: JComponent) {
+            g.gridx = 0
+            g.gridwidth = 2
+            g.weightx = 1.0
+            g.fill = GridBagConstraints.HORIZONTAL
+            content.add(component, g)
+            g.gridy++
+        }
+
+        // 版本行：左标签列沿用「版本信息」（搜索索引 settings.update.versionInfo 那条要有真实控件
+        // 可定位，否则成为「搜得到跳不到」的幽灵项）；右列 = 版本号 + 状态 + 右侧按钮。
+        // versionLabel 自带「当前版本: 」前缀，故不再叠一个同义小标签。
+        g.gridx = 0
+        g.gridwidth = 1
+        g.weightx = 0.0
+        g.anchor = GridBagConstraints.NORTHWEST
+        content.add(JBLabel(MpSqlVisualizerBundle.message("settings.update.versionInfo")), g)
+        g.gridx = 1
+        g.weightx = 1.0
+        g.fill = GridBagConstraints.HORIZONTAL
+        g.anchor = GridBagConstraints.WEST
+        content.add(buildVersionRow(), g)
+        g.gridy++
+        // T-UpdateSource T4：更新来源行（版本行正下方——平台认为「从哪儿更新」与版本同读）
+        fullRow(sourceRow)
+        // T-ChannelBridge T5 + T-UpdateDiagnosticsLayout：静默升级提示收成一条可展开的提示条
+        fullRow(hintBanner)
+        fullRow(progressBar)
+        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
+        fullRow(copiesContainer)
+        fullRow(notesContainer)
+        fullRow(doneContainer)
+        // R62：通道 404 兜底链接行（仅该态可见）
+        fullRow(fallbackLinksContainer)
+        // 标签列定宽：与卡片 3 的左列对齐（英文「Version info」较窄，150 逻辑像素两语都够）
+        (content.layout as GridBagLayout).columnWidths = intArrayOf(JBUI.scale(150), 0)
+        return updateCard("settings.update.card.version", "settings.update.card.version.sub", content)
+    }
+
+    /**
+     * 版本行（当前版本号 + 状态 + 右侧按钮）。
+     *
+     * 用 BorderLayout 而不是单个 FlowLayout：按钮固定靠右，窗口变窄时只有中间的状态文字折行
+     *（原布局是五个控件挤一个 FlowLayout，窄一点按钮就被挤到下一行，见计划 P3）。
+     */
+    private fun buildVersionRow(): JPanel = JPanel(BorderLayout(8, 0)).apply {
+        isOpaque = false
+        add(
+            JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+                isOpaque = false
+                add(versionLabel)
+                add(statusLabel)
+            },
+            BorderLayout.CENTER,
+        )
+        add(
+            JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
+                isOpaque = false
+                add(checkButton)
+                add(checkPreviewButton)
+                add(installButton)
+            },
+            BorderLayout.EAST,
+        )
+    }
+
+    /** 卡片 2「本地安装包」：目录输入行 + 状态行（各自独立一行）。 */
+    private fun buildLocalPackageCard(): JPanel {
+        val content = JPanel(GridBagLayout())
+        val g = GridBagConstraints().apply {
+            gridx = 0
+            gridy = 0
+            anchor = GridBagConstraints.WEST
+            insets = Insets(2, 0, 2, 0)
+        }
+        fun fullRow(component: JComponent) {
+            g.gridx = 0
+            g.gridwidth = 2
+            g.weightx = 1.0
+            g.fill = GridBagConstraints.HORIZONTAL
+            content.add(component, g)
+            g.gridy++
+        }
+        // T-LocalUpdateDir：本地安装包目录行（输入行与状态行拆开——原布局挤在版本行下面一片）
+        fullRow(localDirRow)
+        fullRow(localDirStatusLabel)
+        return updateCard("settings.update.card.local", "settings.update.card.local.sub", content)
+    }
+
+    /** 底部一行：抢先体验勾选（左）+ 报告问题/需求池（右，弱化链接行）。 */
+    private fun buildFooterRow(): JPanel = JPanel(BorderLayout(8, 0)).apply {
+        isOpaque = false
+        add(autoCheckCheck, BorderLayout.WEST)
+        add(feedbackContainer, BorderLayout.EAST)
     }
 
     // ------------------------------------------------------------------
@@ -672,6 +830,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
                 localDirStatusLabel.toolTipText = null
                 // 「未设置（此项关闭）」是说明而非读数：同样走上下文帮助灰（T-UiHintGray）
                 localDirStatusLabel.foreground = UIUtil.getContextHelpForeground()
+                // T-UpdateDiagnosticsLayout：说明态不带徽章边框（从其它态切过来时清掉旧边框）
+                localDirStatusLabel.border = null
                 return
             }
             is ScanResult.DirInvalid -> status = describeLocalDirCheck(result.check)
@@ -688,8 +848,18 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         localDirStatusLabel.text = status
         localDirStatusLabel.toolTipText = buildLocalStatusTooltip(result)
         // 扫描读数（「已找到 N 个安装包」等）是正文，回到常规前景色——避免从 Disabled 态
-        // 切过来时残留灰（T-UiHintGray）
-        localDirStatusLabel.foreground = UIUtil.getLabelForeground()
+        // 切过来时残留灰（T-UiHintGray）。T-UpdateDiagnosticsLayout：同时按扫描结果徽章化
+        //（最新=绿、有可用包=蓝、目录/包不合格=红），文本一个字不改。
+        applyStatusTone(
+            localDirStatusLabel,
+            when (result) {
+                is ScanResult.Available -> StatusTone.INFO
+                is ScanResult.UpToDate -> StatusTone.SUCCESS
+                is ScanResult.DirInvalid, is ScanResult.Empty,
+                is ScanResult.NoValidPackage, is ScanResult.Failed -> StatusTone.ERROR
+                ScanResult.Disabled -> StatusTone.NEUTRAL
+            },
+        )
     }
 
     /** 状态行 tooltip：跳过明细 + 截断提示（计划 §3.3 规则 2「不静默吞」）。 */
@@ -911,6 +1081,24 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         val beta = sourceKindOf(host) == SourceKind.MARKETPLACE && isBetaChannelVersion(runningVersion())
         silentUpgradeHint.isVisible = beta
         silentUpgradeHint.text = if (beta) MpSqlVisualizerBundle.message("settings.update.source.betaHint") else ""
+        // T-UpdateDiagnosticsLayout：整条提示（摘要 + 展开全文）由 [hintBanner] 承载；折叠态只显示
+        // 一行摘要，全文在 [hintDetailPanel] 里。每次重渲染都从折叠起跑——否则「上次展开过，切了
+        // 来源再回来还是展开的」，语言切换也不会把展开态带进新语言。
+        hintBanner.isVisible = beta
+        hintExpanded = false
+        hintDetailPanel.isVisible = false
+        hintToggleLink.text = MpSqlVisualizerBundle.message("settings.update.hint.expand")
+    }
+
+    /** 内测提示条「展开全文 / 收起」（折叠条的唯一点击入口；只动自身显隐，不碰状态机）。 */
+    private fun toggleHintExpanded() {
+        hintExpanded = !hintExpanded
+        hintDetailPanel.isVisible = hintExpanded
+        hintToggleLink.text = MpSqlVisualizerBundle.message(
+            if (hintExpanded) "settings.update.hint.collapse" else "settings.update.hint.expand",
+        )
+        revalidate()
+        repaint()
     }
 
     /**
@@ -1098,6 +1286,17 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         fallbackLinksContainer.isVisible = s == State.Failed && (
             (pendingManifest == null && failureKind == PluginUpdateRunner.FailureKind.CHANNEL_MISSING) || notPublished
             )
+        // T-UpdateDiagnosticsLayout：状态徽章化（轻量）——只上色/加细边框，文本一个字不动。
+        // 成功=绿、可用更新=蓝、失败=红，其余（无状态/检查中/下载中/被多副本拦下）=默认。
+        applyStatusTone(
+            statusLabel,
+            when (s) {
+                State.UpToDate, State.Installed, State.InstalledLive -> StatusTone.SUCCESS
+                State.Available -> StatusTone.INFO
+                State.Failed -> StatusTone.ERROR
+                else -> StatusTone.NEUTRAL
+            },
+        )
     }
 
     // ------------------------------------------------------------------
@@ -1256,6 +1455,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         if (scan == null) {
             localDirStatusLabel.text = " "
             localDirStatusLabel.toolTipText = null
+            // 空态不带徽章（T-UpdateDiagnosticsLayout：语言切换重建后不留上一轮的边框）
+            applyStatusTone(localDirStatusLabel, StatusTone.NEUTRAL)
         } else {
             renderLocalDirStatus(scan)
         }
@@ -1300,6 +1501,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
         pendingLocalPackage = null
         localDirStatusLabel.text = " "
         localDirStatusLabel.toolTipText = null
+        // Reset 复位状态行配色/边框（T-UpdateDiagnosticsLayout：徽章不留上一轮的痕迹）
+        applyStatusTone(localDirStatusLabel, StatusTone.NEUTRAL)
         // T-UpdateSource T4：来源行重读平台记账（打开设置页/Reset 时刷新一次）
         refreshUpdateSource()
         scheduleLocalDirValidation()
@@ -1460,3 +1663,87 @@ internal fun isBetaChannelVersion(version: String?): Boolean =
  * 真机现场通常 2~3 份；用户手动备份堆到十几份时，不设上限会把设置页顶出窗口。
  */
 private const val MAX_COPY_ROWS = 5
+
+// ------------------------------------------------------------------
+// T-UpdateDiagnosticsLayout（2026-12-19 用户拍板方案 A）：卡片容器 + 状态徽章化
+// ------------------------------------------------------------------
+
+/** 卡片内边距（T-UpdateDiagnosticsLayout）：标题行与内容、以及卡片自身与页面的呼吸空间。 */
+private val CARD_BORDER = JBUI.Borders.compound(
+    JBUI.Borders.customLine(JBColor.border(), 1),
+    JBUI.Borders.empty(12, 14),
+)
+
+/** 内测提示条底色/边框：浅黄提示条，深色主题另给一档（不写死颜色）。 */
+private val HINT_BANNER_BACKGROUND = JBColor.namedColor("mpvs.update.hintBanner.background", 0xFFF8E1, 0x3A3320)
+private val HINT_BANNER_BORDER = JBColor.namedColor("mpvs.update.hintBanner.border", 0xE8D08A, 0x6B5A2A)
+
+/** 状态徽章三色（成功=绿 / 可用更新=蓝 / 失败=红），深浅主题各一档。 */
+private val STATUS_SUCCESS = JBColor.namedColor("mpvs.update.status.success", 0x1E8E3E, 0x5FBF7F)
+private val STATUS_INFO = JBColor.namedColor("mpvs.update.status.info", 0x1A73E8, 0x6C9EF8)
+private val STATUS_ERROR = JBColor.namedColor("mpvs.update.status.error", 0xC5221F, 0xF28B82)
+
+/** 状态语义（T-UpdateDiagnosticsLayout 徽章化用；[NEUTRAL] = 默认前景色、无边框）。 */
+internal enum class StatusTone { NEUTRAL, SUCCESS, INFO, ERROR }
+
+/**
+ * 状态徽章化（T-UpdateDiagnosticsLayout，**轻量**）：只改前景色 + 一圈细边框，**文本一个字不动**
+ *（`UpdateSectionTest` 大量逐字断言状态行文案，且这些文案是用户排障的读数）。
+ *
+ * 底色刻意不填：状态行落在卡片里，填色会与卡片底色打架；一圈同色细边框 + 同色文字在
+ * 深浅主题下都读得出「成功/可更新/失败」，且不需要为每种状态各造一套背景色。
+ */
+internal fun applyStatusTone(label: JBLabel, tone: StatusTone) {
+    val color = when (tone) {
+        StatusTone.SUCCESS -> STATUS_SUCCESS
+        StatusTone.INFO -> STATUS_INFO
+        StatusTone.ERROR -> STATUS_ERROR
+        StatusTone.NEUTRAL -> null
+    }
+    label.foreground = color ?: UIUtil.getLabelForeground()
+    label.border = if (color == null) {
+        null
+    } else {
+        JBUI.Borders.compound(JBUI.Borders.customLine(color, 1), JBUI.Borders.empty(1, 6))
+    }
+}
+
+/**
+ * 卡片容器（T-UpdateDiagnosticsLayout）：标题 + 副标题同一行，下面挂内容。
+ *
+ * 标题用**普通 JBLabel**而不是 TitledSeparator——`PluginSettingsPanelBuildInfoTest` 逐条断言
+ * 全页 12 个分隔标题及其顺序，多一个分隔线就红；视觉上的「卡片」由边框与内边距给出。
+ * 底色跟面板（JPanel 默认），边框取平台 `JBColor.border()`，深浅主题都不写死颜色。
+ */
+internal fun updateCard(titleKey: String, subtitleKey: String, content: JComponent): JPanel {
+    val card = JPanel(GridBagLayout()).apply { border = CARD_BORDER }
+    val g = GridBagConstraints().apply {
+        gridx = 0
+        gridy = 0
+        gridwidth = 2
+        weightx = 1.0
+        anchor = GridBagConstraints.WEST
+        fill = GridBagConstraints.HORIZONTAL
+        insets = Insets(0, 0, 6, 0)
+    }
+    card.add(
+        JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+            isOpaque = false
+            add(
+                JBLabel(MpSqlVisualizerBundle.message(titleKey)).apply {
+                    font = font.deriveFont(Font.BOLD)
+                },
+            )
+            add(
+                JBLabel(MpSqlVisualizerBundle.message(subtitleKey)).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                },
+            )
+        },
+        g,
+    )
+    g.gridy++
+    g.insets = Insets(0, 0, 0, 0)
+    card.add(content, g)
+    return card
+}
