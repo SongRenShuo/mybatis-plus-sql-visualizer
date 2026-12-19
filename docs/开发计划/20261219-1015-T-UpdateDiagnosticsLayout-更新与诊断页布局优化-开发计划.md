@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-19 10:09（Asia/Shanghai）
 - **来源**：用户反馈「感觉现在这个页面布局有点乱 需要进行优化」+ 设置页截图（工具 → SQL Visualizer → 关于 → 更新与诊断，2026.12.19-beta.1 运行态）
-- **状态**：🟢 已实施 · 方案 A「分组卡片」（用户 2026-12-19 10:14 拍板；分支 `lane/update-diagnostics-layout`，待主控复核合流）
+- **状态**：🟢 已实施 · 已合 master `4718477cd`（方案 A「分组卡片」；用户 2026-12-19 10:14 拍板；push-test CI `50435869944` success）
 - **涉及文件**：`config/PluginSettingsPanelSections.kt`（`sectionGroup("settings.section.updateDiagnostics")`，约 736–796 行）、`config/UpdateSection.kt`（`buildLayout()` 约 534–586 行及行容器 `localDirRow`/`sourceRow`/`feedbackContainer` 等）、i18n 两个 bundle
 
 ## 一、现状与问题（对照截图逐条）
@@ -132,3 +132,12 @@ tests=301 skipped=0 failures=0 errors=0 files=33
 `IdePluginMarketplaceRoute`、`PluginUpdateRunner`、`StartupUpdateCheck`、`UpdateSection` 状态机与所有
 更新/安装逻辑、`settings.section.updateDiagnostics` 这个 TitledSeparator 的 key——全部未改。
 状态行/版本行/本地目录状态行的**文案一个字都没改**（只加前景色 + 细边框）。
+
+## 八、合流 / 推送 / CI（2026-12-19 11:07–11:23）
+
+- **主控独立复核**：逐文件看 8 文件 diff（卡片容器 `updateCard`、卡片 1/2/底部行由 `UpdateSection` 自建、卡片 3 由 `PluginSettingsPanelSections.buildDiagnosticsCard` 填进 `diagnosticsSlot`）；主控在车道里独立复跑 `./gradlew :test --tests "…config.*" --tests "…i18n.*" --tests "…GuardSelfTestCoverageMetaGuardTest"` → BUILD SUCCESSFUL 2m28s，**34 XML / 309 tests / 0 failed / 0 errors / 0 skipped**。
+- **合流**：`--no-ff` 合入 master `4718477cd`（车道提交 `de66097b4` 实现+守卫、`0f3d6d17b` 回填；立项提交 `59475199d` 原在 master）。
+- **清理**：worktree `.worktrees/lane-update-diagnostics-layout`、分支 `lane/update-diagnostics-layout` 已删除。
+- **推送**：Gitee `3fba92803..4718477cd` 一次成功；GitHub 首次 `Connection was reset`，重试一次成功，双端 HEAD 一致 `4718477cd`。
+- **CI**：push-test run `50435869944`（head `4718477cd`）**success**，8 job 全绿（nightly-nudge + fast(1)(2) + test(1)–(5)）。
+- **未做**：真机 / 沙盒截图复验（用户未要求；Swing 布局由单测 `PluginSettingsPanelBindingTest` 的卡片标题位置/顶部对齐断言与可搜索守卫覆盖）。
