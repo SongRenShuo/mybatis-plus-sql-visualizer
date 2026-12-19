@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 12:32（UTC+8）「SEC-10 可以现在立项做吗」
 - 所属集成分支：`integration/T-SecurityRedTeamV2`（当前 `0d201eabd`，gate CI 50441529572 已绿）
 - 前置：SEC-04 已实现 `sha256` 完整性校验（`PluginUpdateRunner.verifySha256` + `UpdateManifest.sha256`）；SEC-10 是在其上叠加的**来源真实性**层
-- 状态：🔵 已立项 · 待密钥方案拍板后实施
+- 状态：🟡 实施中 · 密钥方案已定（甲：本机生成 Ed25519 密钥对，私钥存 GitHub Actions secret `UPDATE_SIGNING_KEY` + `.local/` 备份；**签名在 CI 发布流程执行**，因 GitHub secret 只读不回）
 - 红线：**不合 master、不打 tag**；`update/update.json` 的字段值仍由用户发版时填（AGENTS §7）
 
 ---
@@ -38,10 +38,14 @@
    - `PluginUpdateRunnerTest`：补验签分支（可注入/替换公钥的测试缝，或对 verify 单测 + runner 走 Missing 分支）。
 6. 发布辅助：`dev-support/sign-update-zip.py`（本地签名工具，签名私钥读 `.local/`，不入库）。
 
-## 四、密钥管理（待用户拍板，二选一）
+## 四、密钥管理（已定：方案甲 + GitHub Actions secret）
 
-- **方案甲（推荐）**：我在本机生成 Ed25519 密钥对 → 私钥写 `.local/update-signing-key.pem`（`.gitignore` 已忽略 `.local/*`，不入库、不同步），公钥硬编码进 `UpdateSignature.kt`。**用户务必备份私钥**（丢失 = 无法再签后续版本）。
-- **方案乙**：用户自备密钥/放 CI secret，把 Base64 公钥给我，我据此实现（签名私钥全程由用户控制）。
+- 已在本机生成 Ed25519 密钥对（openssl 3.2.1，sign/verify 自检通过）。
+- **私钥**：存 GitHub Actions secret `UPDATE_SIGNING_KEY`（value = 私钥 PEM 的 Base64 单行；加密存储、不进仓、不同步、**只读不回**）；另在 `.local/update-signing-key.pem`（gitignore 已忽略）留一份本地备份防丢。
+- **公钥**：X.509 SPKI DER 的 Base64，硬编码进 `UpdateSignature.kt` 常量。当前公钥：
+  `MCowBQYDK2VwAyEA27lalW+VJAyp7MTKtlXiNtUmcuwdeV/BnjO24Y1N2rw=`
+- **签名在 CI 执行**：因 GitHub secret 不可读出，签名只能发生在 Actions 发布流程里——`build-plugin.yml` 的 publish job 用 `secrets.UPDATE_SIGNING_KEY` 对最终 zip 签名，把 Base64 签名输出到 Job Summary + 产物，用户再粘进 `update.json` 的 `signature`。
+- 提醒：私钥丢失即无法再签新版本；公钥发布后不宜频繁更换。
 
 ## 五、验收判据
 
