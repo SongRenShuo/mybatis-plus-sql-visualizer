@@ -1010,77 +1010,90 @@ internal fun DataSourceSelector.attachResultsHook(
                     LOG.info("[M36] contentAdded swap-in SKIPPED (pendingOnConsole=null)")
                     return
                 }
-                // 换入时重新取结果区组件——RunnerLayoutUi 可能在面板分离/重挂后重建组件，
-                // prepare 时捕获的引用可能已非当前展示实例（M36.5.5 复用面板空显示的疑因）。
-                val liveResult = runCatching {
-                    ui.javaClass.getMethod("getComponent").invoke(ui) as? javax.swing.JComponent
-                }.getOrNull() ?: resultComponent
-                lastLiveResultSwapped = liveResult
-                // M36.5.41-A4：持久整控台原位换底（不重建 SplitPane，身份稳定）；持久容器
-                // 缺失时 swap 助手回退 buildConsoleSplitPane（feature flag，可回退旧路径）。
-                val full = swapResultIntoPersistentConsole(
-                    sharedFullComponent ?: preparedFullComponent,
-                    liveResult, topBlock, LOG,
-                )
-                preparedFullComponent = full
-                sharedFullComponent = full
-                sharedTopBlock = topBlock
-                LOG.info("[M36] contentAdded swap-in dispatched (name=$name, rebuilt=true)")
-                ApplicationManager.getApplication().invokeLater({
-                    runCatching { callback.invoke(full) }.onFailure { ex ->
-                        LOG.warn("[M36] contentAdded swap-in FAILED: ${ex.javaClass.simpleName}: ${ex.message}", ex)
-                    }
-                    // M36.5.25c：换入后重写 SQL 到 console document——topBlock reparent 到新
-                    // SplitPane 后 editor 内容可能被清空（图1 SQL 区域空白根因），用**当前** SQL
-                    // 文本写回 console document 保证编辑器显示完整 SQL。
-                    // M36.5.56 修复：原实现用 attachResultsHook 捕获的**准备时 sql 快照**
-                    // 重写——用户执行新 SQL 后 contentAdded 触发时用它覆盖，导致 SQL 回退
-                    // 成上一个（日志实证：执行 417 后 `console doc rewritten (len=183)`，SQL
-                    // 变回 183）。改用**当前编辑器文档文本**（用户当前 SQL），不再用过期快照。
-                    runCatching {
-                        val currentSql = (sharedEditor ?: preparedEditor)
-                            ?.document?.text?.takeIf { it.isNotBlank() } ?: sql
-                        val consoleDoc = console.javaClass.getMethod("getDocument")
-                            .invoke(console) as? com.intellij.openapi.editor.Document
-                        if (consoleDoc != null && consoleDoc.text != currentSql) {
-                            @Suppress("DEPRECATION")
-                            com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(
-                                console.javaClass.getMethod("getProject").invoke(console) as? com.intellij.openapi.project.Project
-                                    ?: return@runCatching
-                            ) {
-                                consoleDoc.setText(currentSql)
-                                // T-ExecDocSync2 F3：同临界区落盘——console document 即 exec 文件
-                                // document（attachConsole 挂载点），只 setText 不落盘滞留
-                                // 「已修改未保存」窗口（第四轮根因 G4，开发计划 §1.2）。
-                                // 落盘失败不回滚改写本身（显示优先），仅记录
-                                runCatching {
-                                    val p = console.javaClass.getMethod("getProject").invoke(console)
-                                        as? com.intellij.openapi.project.Project
-                                    if (p != null) {
-                                        com.intellij.psi.PsiDocumentManager.getInstance(p)
-                                            .commitDocument(consoleDoc)
-                                        com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
-                                            .saveDocument(consoleDoc)
-                                    }
-                                }.onFailure { e ->
-                                    LOG.warn("[M36] contentAdded post-rewrite save FAILED: ${e.message}")
-                                }
-                            }
-                            // 光标移到文档开头（用户体验：能立即看到第一条 SQL）
-                            runCatching {
-                                val ed = com.intellij.openapi.editor.EditorFactory.getInstance()
-                                    .getEditors(consoleDoc).firstOrNull()
-                                ed?.let { ed.selectionModel.removeSelection(); ed.caretModel.moveToOffset(0) }
-                            }
-                            LOG.info("[M36] contentAdded: console doc rewritten (len=${consoleDoc.textLength})")
+                // T-ResultAreaFlicker T4：**不在 DBN 的 ContentManagerListener 事件内同步换入**——
+                // 旧实现同步调 swapResultIntoPersistentConsole（在事件里摘/挂组件，重入 DBN 的
+                // 内容树），与回收守卫、600ms 拍的换入三路互踩。改为 invokeLater + 协调器单飞：
+                // 同拍内的重复 contentAdded（DBN 先 add 空名占位再改名）合并为一次换入。
+                LOG.info("[M36][ResultFlicker] swap tick=contentAdded name=$name")
+                ResultReclaimCoordinator.requestSwap("contentAdded", LOG) {
+                    // 换入时重新取结果区组件——RunnerLayoutUi 可能在面板分离/重挂后重建组件，
+                    // prepare 时捕获的引用可能已非当前展示实例（M36.5.5 复用面板空显示的疑因）。
+                    val liveResult = runCatching {
+                        ui.javaClass.getMethod("getComponent").invoke(ui) as? javax.swing.JComponent
+                    }.getOrNull() ?: resultComponent
+                    val instanceChanged = liveResult !== lastLiveResultSwapped
+                    lastLiveResultSwapped = liveResult
+                    // M36.5.41-A4：持久整控台原位换底（不重建 SplitPane，身份稳定）；持久容器
+                    // 缺失时 swap 助手回退 buildConsoleSplitPane（feature flag，可回退旧路径）。
+                    val full = swapResultIntoPersistentConsole(
+                        sharedFullComponent ?: preparedFullComponent,
+                        liveResult, topBlock, LOG,
+                    )
+                    preparedFullComponent = full
+                    sharedFullComponent = full
+                    sharedTopBlock = topBlock
+                    LOG.info(
+                        "[M36][ResultFlicker] swap tick=contentAdded name=$name " +
+                            "instanceChanged=$instanceChanged namesChanged=true reclaimed=false " +
+                            "result=${System.identityHashCode(liveResult)}",
+                    )
+                    LOG.info("[M36] contentAdded swap-in dispatched (name=$name, rebuilt=true)")
+                    ApplicationManager.getApplication().invokeLater({
+                        runCatching { callback.invoke(full) }.onFailure { ex ->
+                            LOG.warn("[M36] contentAdded swap-in FAILED: ${ex.javaClass.simpleName}: ${ex.message}", ex)
                         }
-                    }.onFailure { e ->
-                        LOG.warn("[M36] contentAdded rewrite FAILED: ${e.message}")
-                    }
-                    // T-WSC-02：本回调写 console 文档（setText + commitDocument + saveDocument）且用的是
-                    // 快照文本、不幂等——必须「投递时即 write-safe」，不能用重投递自愈，故 any() 改
-                    // nonModal（any() 恒 write-unsafe，见 DocWriteContext KDoc）。
-                }, com.intellij.openapi.application.ModalityState.nonModal())
+                        // M36.5.25c：换入后重写 SQL 到 console document——topBlock reparent 到新
+                        // SplitPane 后 editor 内容可能被清空（图1 SQL 区域空白根因），用**当前** SQL
+                        // 文本写回 console document 保证编辑器显示完整 SQL。
+                        // M36.5.56 修复：原实现用 attachResultsHook 捕获的**准备时 sql 快照**
+                        // 重写——用户执行新 SQL 后 contentAdded 触发时用它覆盖，导致 SQL 回退
+                        // 成上一个（日志实证：执行 417 后 `console doc rewritten (len=183)`，SQL
+                        // 变回 183）。改用**当前编辑器文档文本**（用户当前 SQL），不再用过期快照。
+                        runCatching {
+                            val currentSql = (sharedEditor ?: preparedEditor)
+                                ?.document?.text?.takeIf { it.isNotBlank() } ?: sql
+                            val consoleDoc = console.javaClass.getMethod("getDocument")
+                                .invoke(console) as? com.intellij.openapi.editor.Document
+                            if (consoleDoc != null && consoleDoc.text != currentSql) {
+                                @Suppress("DEPRECATION")
+                                com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(
+                                    console.javaClass.getMethod("getProject").invoke(console) as? com.intellij.openapi.project.Project
+                                        ?: return@runCatching
+                                ) {
+                                    consoleDoc.setText(currentSql)
+                                    // T-ExecDocSync2 F3：同临界区落盘——console document 即 exec 文件
+                                    // document（attachConsole 挂载点），只 setText 不落盘滞留
+                                    // 「已修改未保存」窗口（第四轮根因 G4，开发计划 §1.2）。
+                                    // 落盘失败不回滚改写本身（显示优先），仅记录
+                                    runCatching {
+                                        val p = console.javaClass.getMethod("getProject").invoke(console)
+                                            as? com.intellij.openapi.project.Project
+                                        if (p != null) {
+                                            com.intellij.psi.PsiDocumentManager.getInstance(p)
+                                                .commitDocument(consoleDoc)
+                                            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
+                                                .saveDocument(consoleDoc)
+                                        }
+                                    }.onFailure { e ->
+                                        LOG.warn("[M36] contentAdded post-rewrite save FAILED: ${e.message}")
+                                    }
+                                }
+                                // 光标移到文档开头（用户体验：能立即看到第一条 SQL）
+                                runCatching {
+                                    val ed = com.intellij.openapi.editor.EditorFactory.getInstance()
+                                        .getEditors(consoleDoc).firstOrNull()
+                                    ed?.let { ed.selectionModel.removeSelection(); ed.caretModel.moveToOffset(0) }
+                                }
+                                LOG.info("[M36] contentAdded: console doc rewritten (len=${consoleDoc.textLength})")
+                            }
+                        }.onFailure { e ->
+                            LOG.warn("[M36] contentAdded rewrite FAILED: ${e.message}")
+                        }
+                        // T-WSC-02：本回调写 console 文档（setText + commitDocument + saveDocument）且用的是
+                        // 快照文本、不幂等——必须「投递时即 write-safe」，不能用重投递自愈，故 any() 改
+                        // nonModal（any() 恒 write-unsafe，见 DocWriteContext KDoc）。
+                    }, com.intellij.openapi.application.ModalityState.nonModal())
+                }
             }
         })
         LOG.info("[M36] results hook attached (contentAdded -> embed results)")
@@ -1454,7 +1467,25 @@ internal fun DataSourceSelector.resultSwapNeeded(
     if (namesChanged) return true
     // 第四判据：身份/名称都未变，但组件已不在本 SplitPane 底部（被 DBN 挂回原生宿主）——
     // 身份去重看不见 re-parent，须按「仍在位」判定，幂等重挂回底部。
-    return host != null && (hostBottom !== live || live.parent !== host)
+    // T-ResultAreaFlicker T1：底部现在是常驻底槽 resultHost，「在位」= 组件仍挂在底槽内。
+    return host != null && !resultBottomInPlace(host, hostBottom, live)
+}
+
+/**
+ * T-ResultAreaFlicker T1：结果组件是否**在位**（[resultSwapNeeded] 第四判据的判据体）。
+ *
+ * 两种形态（T1 前后）用同一判定：
+ *  - T1 形态：底部是常驻底槽 `resultHost`（[RESULT_HOST_MARK]），组件仍挂在底槽内即在位；
+ *  - T1 前形态（旧 SplitPane / 直建 split 的测试）：底部直接挂结果组件，看它是否仍以 [host] 为父。
+ */
+internal fun resultBottomInPlace(
+    host: java.awt.Component?,
+    hostBottom: java.awt.Component?,
+    live: java.awt.Component?,
+): Boolean {
+    if (live == null) return false
+    if (hostBottom === live) return host != null && live.parent === host
+    return hostBottom is java.awt.Container && hostBottom.isAncestorOf(live)
 }
 
 /**
@@ -1586,18 +1617,27 @@ internal fun DataSourceSelector.refreshResultsComponent(ui: Any, LOG: com.intell
                 // M36.5.41-A4：持久整控台原位换底（不重建 SplitPane，身份稳定）；
                 // M36.5.43：swap 助手不再返回 null（强制换入），持久容器缺失时回退
                 // buildConsoleSplitPane（feature flag）。
-                val full = swapResultIntoPersistentConsole(sharedFullComponent, live, top, LOG)
-                val changed = live !== lastLiveResultSwapped
-                swapped = true
-                lastLiveResultSwapped = live
-                sharedFullComponent = full
-                preparedFullComponent = full
-                val cb = pendingOnConsole
-                if (cb != null) {
-                    // Timer 回调已在 EDT，直接换入（模态 pump 中 Timer 照常 fire）
-                    cb.invoke(full)
+                // T-ResultAreaFlicker T2：换入收口到协调器（单飞）——与 `contentAdded`（T4）同入口，
+                // 两路在 DBN 建结果页签的同一拍里都会触发，旧实现各自同步摘/挂组件。
+                ResultReclaimCoordinator.requestSwap("refresh", LOG) {
+                    // 换入前重取实时结果组件——DBN 可能在排队期间又换了实例
+                    val liveNow = runCatching {
+                        ui.javaClass.getMethod("getComponent").invoke(ui) as? javax.swing.JComponent
+                    }.getOrNull() ?: live
+                    val full = swapResultIntoPersistentConsole(sharedFullComponent, liveNow, top, LOG)
+                    val changed = liveNow !== lastLiveResultSwapped
+                    swapped = true
+                    lastLiveResultSwapped = liveNow
+                    sharedFullComponent = full
+                    preparedFullComponent = full
+                    val cb = pendingOnConsole
+                    if (cb != null) {
+                        // Timer 回调已在 EDT，直接换入（模态 pump 中 Timer 照常 fire）
+                        cb.invoke(full)
+                    }
+                    LOG.info("[M36] results refreshed (tick=$ticks, forced=$forceSwapIn, instanceChanged=$changed, namesChanged=$namesChanged, reclaimed=$reclaimed, gen=$generation)")
+                    LOG.info("[M36][ResultFlicker] swap tick=$ticks instanceChanged=$changed namesChanged=$namesChanged reclaimed=$reclaimed")
                 }
-                LOG.info("[M36] results refreshed (tick=$ticks, forced=$forceSwapIn, instanceChanged=$changed, namesChanged=$namesChanged, reclaimed=$reclaimed, gen=$generation)")
             }
             if (ticks >= 8) {
                 timer.stop()
@@ -2541,6 +2581,53 @@ internal fun DataSourceSelector.prewarmExecTempFileInner(
 
 /** T-PerfSweep2-04：已挂项目关闭钩子的项目集——防对同一项目重复 Disposer.register。 */
 
+/**
+ * T-ResultAreaFlicker T1：常驻底槽标记（客户端属性，值是底槽 `JPanel` 本体）。
+ *
+ * 持久整控台 SplitPane 的 `bottomComponent` **恒为底槽**，DBN 的结果区组件挂在底槽内。
+ * DBN 把结果组件 reparent 回 `ServiceViewComponentWrapper` 时只从底槽摘走一个子组件——
+ * split 结构与 divider 都不动（旧形态下 `JSplitPane.remove` 会把 `rightComponent` 置 null，
+ * 下半区整块消失、编辑器撑满）。
+ */
+internal const val RESULT_HOST_MARK = "mpsql.resultHost"
+
+/** T1：取 [sp] 的常驻底槽（非 T1 形态的旧 SplitPane / 测试直建 split 返回 null）。 */
+internal fun resultHostOf(sp: javax.swing.JSplitPane): javax.swing.JComponent? =
+    sp.getClientProperty(RESULT_HOST_MARK) as? javax.swing.JComponent
+
+/**
+ * T1：确保 [sp] 底部是常驻底槽（幂等）——`buildConsoleSplitPane` 已建；既有 split 缺底槽
+ * （T1 之前构造的实例、测试直建的 split）时就地补建并把现有底部组件搬进底槽。
+ */
+internal fun ensureResultHost(sp: javax.swing.JSplitPane): javax.swing.JComponent {
+    resultHostOf(sp)?.let { return it }
+    val host = javax.swing.JPanel(java.awt.BorderLayout())
+    host.minimumSize = java.awt.Dimension(host.minimumSize?.width ?: 400, 160)
+    val current = sp.bottomComponent
+    if (current != null && current !== host) {
+        sp.remove(current)
+        host.add(current, java.awt.BorderLayout.CENTER)
+    }
+    sp.putClientProperty(RESULT_HOST_MARK, host)
+    sp.bottomComponent = host
+    return host
+}
+
+/**
+ * T1：「结果组件是否在位」的唯一判据。
+ *
+ * 底槽在 → 组件仍挂在底槽内即在位（DBN reparent 走了就是不在位）；底槽不在（T1 前形态）
+ * → 退化为「split 底部直接挂着它」。
+ */
+internal fun resultMountedIn(
+    sp: javax.swing.JSplitPane,
+    live: java.awt.Component?,
+): Boolean {
+    if (live == null) return false
+    val host = resultHostOf(sp) ?: return sp.bottomComponent === live
+    return host.isAncestorOf(live) && sp.bottomComponent === host
+}
+
 internal fun DataSourceSelector.buildConsoleSplitPane(
     topBlock: javax.swing.JComponent,
     resultComponent: javax.swing.JComponent,
@@ -2550,15 +2637,23 @@ internal fun DataSourceSelector.buildConsoleSplitPane(
     // collapse 到 0 高（沙盒实证 topH=0，setDividerLocation(0.6) 也撑不起来）。minimumSize
     // 让 JSplitPane 至少给编辑器块留 260px，不被压塌。
     topBlock.minimumSize = java.awt.Dimension(topBlock.minimumSize?.width ?: 400, 260)
+    // T-ResultAreaFlicker T1：底部改为**常驻底槽** resultHost（JPanel BorderLayout），DBN 结果区
+    // 组件挂在底槽内。DBN reparent 拿走结果组件时，只是从底槽被摘走——split 的 bottomComponent
+    // 恒非空，分隔位置/高度不跳、编辑器不抽动（旧形态下 `JSplitPane.remove` 把 rightComponent
+    // 置 null，下半区整块消失 = 录屏里的消失帧）。
+    val resultHost = javax.swing.JPanel(java.awt.BorderLayout())
     // M36.5.64：给底（结果区）设最小高度兜底——DBN 结果区（RunnerLayoutUi grid）preferred=84px
     // （只够 Output 一行），re-parent 后 JSplitPane 每次重排都会把 bottom 拉回 preferred
     // （沙盒实证 `topH=569 total=656`=86%，bottom=84px）。minimumSize 让 JSplitPane 无法把
     // 结果区压到 84px，至少留 160px，配合 realignSplitDivider 双向校正 60%，结果网格不再塌缩。
+    // T1：兜底设在**底槽**上（折叠/展开改的也是它，见 applyConsoleBottomCollapse）。
+    resultHost.minimumSize = java.awt.Dimension(resultHost.minimumSize?.width ?: 400, 160)
     resultComponent.minimumSize = java.awt.Dimension(
         resultComponent.minimumSize?.width ?: 400, 160,
     )
+    resultHost.add(resultComponent, java.awt.BorderLayout.CENTER)
     return object : javax.swing.JSplitPane(
-        javax.swing.JSplitPane.VERTICAL_SPLIT, topBlock, resultComponent,
+        javax.swing.JSplitPane.VERTICAL_SPLIT, topBlock, resultHost,
     ) {
         override fun paint(g: java.awt.Graphics) {
             super.paint(g)
@@ -2574,8 +2669,11 @@ internal fun DataSourceSelector.buildConsoleSplitPane(
         dividerSize = 3
         border = com.intellij.util.ui.JBUI.Borders.empty()
         background = com.intellij.util.ui.UIUtil.getPanelBackground()
+        // T-ResultAreaFlicker T1：登记常驻底槽——所有「是否在位 / 换入 / 回收」判据都经它取槽。
+        putClientProperty(RESULT_HOST_MARK, resultHost)
         // T-ResultReclaimGuard：装底部回收守卫（DBN 把结果组件挂回 ServiceViewComponentWrapper
         // 时 JSplitPane 的 rightComponent 会被置 null，执行后下半区空白——事件驱动抢回）。
+        // T-ResultAreaFlicker T2：守卫的抢回改为「记失联 → 静默期到期后回收一次」（见协调器）。
         installResultReclaimGuard(
             this,
             com.intellij.openapi.diagnostic.Logger.getInstance(DataSourceSelector::class.java),
@@ -2699,42 +2797,42 @@ internal fun DataSourceSelector.swapResultIntoPersistentConsole(
     liveResult: javax.swing.JComponent,
     topBlock: javax.swing.JComponent,
     LOG: com.intellij.openapi.diagnostic.Logger,
-): javax.swing.JComponent {    val sp = full as? javax.swing.JSplitPane
+): javax.swing.JComponent {
+    val sp = full as? javax.swing.JSplitPane
         ?: return buildConsoleSplitPane(topBlock, liveResult)
     // ★A49 取证修正：换入**前**记录结果组件的真实宿主。旧日志在 `sp.bottomComponent = liveResult`
     // 之后才读 parent，恒打印本 SplitPane，证明不了「有没有从 DBN 宿主摘走」。改在改动前取，
     // 并用**全类名**（判别力所在）：`…ServiceViewComponentWrapper` = 仍在 DBN 原生宿主；
     // `…DataSourceSelectorResultsKt$buildConsoleSplitPane$1` = 已在我方容器。
     val prevParent = liveResult.parent
-    val current = sp.bottomComponent
-    if (current === liveResult && liveResult.parent === sp) {
+    // T-ResultAreaFlicker T1：换入目标是**常驻底槽**（split 的 bottomComponent 恒为底槽）。
+    val host = ensureResultHost(sp)
+    if (resultMountedIn(sp, liveResult)) {
         // M36.5.45：同实例也要强制重绘——DBN 复用同一 Content 组件（DataGrid），实例不变
         // 但内容已更新（如重复查询同一表），不重绘则用户仍看到上一个 SQL 结果（"执行 A
         // 仍显示 B"沙盒实证 17:04:41 `instanceChanged=false`）。repaint 触发 DBN 重渲染。
         // M36.5.46：同步校准 divider——同实例换入时 DBN 可能已 reparent/重挂，divider 落点
         // 漂移到顶部（编辑器被压缩，用户截图"执行 A 后布局塌缩"实证）。布局初无尺寸不强改，
         // 下一拍（尺寸就绪）再强制 60%。force=true：执行换入覆盖预览折叠的 divider=1.0。
-        // M36.5.64：同实例路径也设 bottom 最小高度——否则 JSplitPane 重排时把结果区压回
-        // preferred(84px)，结果网格塌缩（沙盒 topH=569 total=656 实证）。
-        liveResult.minimumSize = java.awt.Dimension(
-            liveResult.minimumSize?.width ?: 400, 160,
-        )
+        // M36.5.64：同实例路径也设底部最小高度——否则 JSplitPane 重排时把结果区压回
+        // preferred(84px)，结果网格塌缩（沙盒 topH=569 total=656 实证）。T1：兜底设在底槽上。
+        host.minimumSize = java.awt.Dimension(host.minimumSize?.width ?: 400, 160)
         realignSplitDivider(sp, force = true)
         sp.revalidate()
         sp.repaint()
         return sp
     }
-    // 强制换入：从 DBN 宿主（ServiceView 等）摘出，挂回本 SplitPane 底部。
-    if (current != null) sp.remove(current)
+    // 强制换入：从外部宿主（ServiceView 等）摘出，挂进常驻底槽。
     // ★A48：显式从**外部宿主**摘出——DBN 在新建结果页签时会把结果组件重新挂回
     // ServiceViewComponentWrapper（同一实例、仅 parent 变），不摘会让组件继续留在原生宿主
-    // （预览窗内空白、结果只出现在 IDE 底部原生控制台）。parent 为 sp/无父时本行 no-op。
-    (liveResult.parent)?.takeIf { it !== sp }?.remove(liveResult)
-    sp.bottomComponent = liveResult
-    // M36.5.64：换入路径也设 bottom 最小高度——防 JSplitPane 重排时把结果区压回 preferred。
-    liveResult.minimumSize = java.awt.Dimension(
-        liveResult.minimumSize?.width ?: 400, 160,
-    )
+    // （预览窗内空白、结果只出现在 IDE 底部原生控制台）。parent 为底槽/无父时本行 no-op。
+    (liveResult.parent)?.takeIf { it !== host }?.remove(liveResult)
+    host.removeAll()
+    host.add(liveResult, java.awt.BorderLayout.CENTER)
+    // T1：底槽恒为 split 底部（T1 前形态的旧 split 在 ensureResultHost 里已复位）。
+    if (sp.bottomComponent !== host) sp.bottomComponent = host
+    // M36.5.64：换入路径也设底部最小高度——防 JSplitPane 重排时把结果区压回 preferred。
+    host.minimumSize = java.awt.Dimension(host.minimumSize?.width ?: 400, 160)
     // M36.5.63：取证 liveResult 运行时类型 + 其内部是否 JSplitPane（RunnerLayoutUi 结果页内部
     // sub-split 塌缩是 "Restore Default Layout 修复" 的根源——内外层两个 SplitPane 嵌套时，
     // 外层 setDividerLocation 只调外层，内层（结果页 Output/结果/消息）塌缩仍显示 Output 一行）。
@@ -2749,7 +2847,7 @@ internal fun DataSourceSelector.swapResultIntoPersistentConsole(
     sp.repaint()
     // T-ResultReclaimGuard：复用既有 split 的路径也要确保守卫在位（幂等）。
     installResultReclaimGuard(sp, LOG)
-    LOG.info("[M36] persistent console bottom swapped (result id=${System.identityHashCode(liveResult)}, prevParent=${prevParent?.javaClass?.name ?: "null"}, fromExternalHost=${prevParent != null && prevParent !== sp})")
+    LOG.info("[M36] persistent console bottom swapped (result id=${System.identityHashCode(liveResult)}, prevParent=${prevParent?.javaClass?.name ?: "null"}, fromExternalHost=${prevParent != null && prevParent !== host}, host=${System.identityHashCode(host)})")
     return sp
 }
 
@@ -2764,13 +2862,16 @@ internal fun DataSourceSelector.swapResultIntoPersistentConsole(
  * `refreshResultsComponent` 的 600ms×8 拍轮询，且**首次检测到控制台错误就 stop**，
  * 失败语句场景下最后一拍之后被抽走的部分无人修复 → 下半区永久空白。
  *
- * 本守卫把「轮询抢回」升级为**事件驱动抢回**：底部被摘即下一拍尝试重挂；带节流
- * （[RESULT_RECLAIM_MIN_INTERVAL_MS]）、上限（[RESULT_RECLAIM_MAX]）与 `isShowing`
- * 判据（面板关闭后不再抢，让 DBN 拿回控制台）。
+ * T-ResultAreaFlicker 两项改造：
+ *  - **T1**：被摘的对象从「split 底部」变成「底槽里的结果组件」——底槽（[RESULT_HOST_MARK]）
+ *    常驻，split 的 `bottomComponent` 恒非空，所以本守卫监听**底槽**的 `componentRemoved`
+ *    （旧形态的 split 仍挂一个监听兜底：底部被置空时记失联）；
+ *  - **T2**：事件不再直接抢回，改为 [ResultReclaimCoordinator.noteDetach]（静默期去抖 + 单发
+ *    Timer + 单飞），静默窗口内的多次 detach 合并为一次回收——旧实现的
+ *    `RESULT_RECLAIM_MIN_INTERVAL_MS = 300L` 节流把窗口内的移除**直接丢弃且零日志**，
+ *    与 DBN reparent 形成「拿走→挂回→再拿走」的 ≈300ms 拉锯（用户录屏实证）。
  */
 private const val RESULT_RECLAIM_MARK = "mpsql.resultReclaimGuard"
-private const val RESULT_RECLAIM_MIN_INTERVAL_MS = 300L
-private const val RESULT_RECLAIM_MAX = 60L
 
 internal fun DataSourceSelector.installResultReclaimGuard(
     sp: javax.swing.JSplitPane,
@@ -2778,20 +2879,49 @@ internal fun DataSourceSelector.installResultReclaimGuard(
 ) {
     if (sp.getClientProperty(RESULT_RECLAIM_MARK) != null) return
     sp.putClientProperty(RESULT_RECLAIM_MARK, true)
-    val state = longArrayOf(0L, 0L)
-    sp.addContainerListener(object : java.awt.event.ContainerAdapter() {
+    val host = ensureResultHost(sp)
+    val listener = object : java.awt.event.ContainerAdapter() {
         override fun componentRemoved(e: java.awt.event.ContainerEvent) {
             val removed = e.child as? javax.swing.JComponent ?: return
             if (removed === sp.topComponent) return
-            if (sp.bottomComponent != null) return
-            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({
-                reclaimResultBottom(sp, removed, state, log)
-            }, com.intellij.openapi.application.ModalityState.any())
+            if (removed === host) {
+                // T1：底槽自身被摘（不该发生——我方容器 DBN 不碰）→ 立即复位底槽，
+                // 绝不进回收流程（回收的对象是底槽里的结果组件，不是底槽）。
+                log.warn(
+                    "[M36][ResultFlicker] host detached from split (re-attach slot, " +
+                        "id=${System.identityHashCode(host)})",
+                )
+                if (sp.bottomComponent !== host) {
+                    sp.bottomComponent = host
+                    sp.revalidate()
+                    sp.repaint()
+                }
+                return
+            }
+            // T1：底槽内被摘 = DBN 把结果组件 reparent 走；split 底部被置空 = T1 前形态。
+            val fromHost = e.container === host
+            if (!fromHost && sp.bottomComponent != null) return
+            ResultReclaimCoordinator.noteDetach(
+                sp = sp,
+                candidate = removed,
+                log = log,
+                embedMode = null,
+                force = false,
+                reason = if (fromHost) "componentRemoved" else "hostBottom-null",
+            )
         }
-    })
+    }
+    host.addContainerListener(listener)
+    sp.addContainerListener(listener)
 }
 
-/** 单次回收尝试（[force]=true 跳过 `isShowing`，供 headless 测试直测）。 */
+/**
+ * 单次回收尝试（[force]=true 跳过 `isShowing`，供 headless 测试直测）。
+ *
+ * T-ResultAreaFlicker：判据由「split 底部是否为空」改为「结果组件是否仍在底槽内」
+ * （[resultMountedIn]）；节流由协调器的静默窗口统一决策（[decideReclaim]），回收对象是
+ * **底槽里的结果组件**，底槽本身恒为 `bottomComponent`。
+ */
 internal fun DataSourceSelector.reclaimResultBottom(
     sp: javax.swing.JSplitPane,
     candidate: javax.swing.JComponent,
@@ -2799,30 +2929,55 @@ internal fun DataSourceSelector.reclaimResultBottom(
     log: com.intellij.openapi.diagnostic.Logger,
     force: Boolean = false,
 ): Boolean {
-    if (sp.bottomComponent != null) return false
     if (!force && !sp.isShowing) return false
-    if (state[0] >= RESULT_RECLAIM_MAX) return false
+    val host = ensureResultHost(sp)
+    val mounted = resultMountedIn(sp, candidate)
     val now = System.currentTimeMillis()
-    if (now - state[1] < RESULT_RECLAIM_MIN_INTERVAL_MS) return false
+    when (val decision = decideReclaim(
+        nowMs = now,
+        lastDetachAtMs = state[1],
+        quietMs = ResultReclaimCoordinator.quietMs,
+        mounted = mounted,
+        attempts = state[0].toInt(),
+        maxAttempts = RESULT_RECLAIM_MAX_ATTEMPTS,
+    )) {
+        // 已在位 / 达上限——幂等空转（旧实现在此处 return false，语义一致）
+        ReclaimDecision.Noop -> return false
+        // 静默窗口内：不再「直接丢弃且零日志」，把等待时长如实记下来（下一次静默窗口到期再收）
+        is ReclaimDecision.Wait -> {
+            log.info(
+                "[M36][ResultFlicker] quiet-wait delay=${decision.delayMs}ms " +
+                    "(reclaim deferred, n=${state[0]})",
+            )
+            return false
+        }
+        ReclaimDecision.ReclaimNow -> {}
+    }
     state[0]++
     state[1] = now
-    (candidate.parent)?.takeIf { it !== sp }?.remove(candidate)
-    sp.bottomComponent = candidate
+    val dividerBefore = sp.dividerLocation
+    (candidate.parent)?.takeIf { it !== host }?.remove(candidate)
+    if (sp.bottomComponent !== host) sp.bottomComponent = host
+    if (candidate.parent !== host) {
+        host.removeAll()
+        host.add(candidate, java.awt.BorderLayout.CENTER)
+    }
     // T-PreviewBottomCollapse：预览折叠态下回收**不得**把 160px 兜底写回去——否则 DBN 每次把
     // 结果组件抢走、守卫抢回的这 2.5 秒后，divider 立刻被钳回 ~0.68，折叠白做（真机 2026-11-03
     // 日志实证：`collapse=true divider=304→508` 之后紧跟 `result reclaim guard: bottom re-mounted`）。
+    // T1：兜底设在**底槽**上（split 底部就是底槽）。
     if (sp.getClientProperty(BOTTOM_COLLAPSED_MARK) == true) {
-        candidate.minimumSize = java.awt.Dimension(0, 0)
+        host.minimumSize = java.awt.Dimension(0, 0)
         sp.setDividerLocation(1.0)
     } else {
-        candidate.minimumSize = java.awt.Dimension(candidate.minimumSize?.width ?: 400, 160)
+        host.minimumSize = java.awt.Dimension(host.minimumSize?.width ?: 400, 160)
     }
     sp.revalidate()
     sp.repaint()
     log.info(
-        "[M36] result reclaim guard: bottom re-mounted " +
-            "(id=${System.identityHashCode(candidate)}, n=${state[0]}, " +
-            "collapsed=${sp.getClientProperty(BOTTOM_COLLAPSED_MARK) == true})",
+        "[M36][ResultFlicker] reclaim n=${state[0]} id=${System.identityHashCode(candidate)} " +
+            "divider=$dividerBefore→${sp.dividerLocation} host=resultHost " +
+            "collapsed=${sp.getClientProperty(BOTTOM_COLLAPSED_MARK) == true}",
     )
     return true
 }
@@ -2907,6 +3062,8 @@ internal fun DataSourceSelector.applyConsoleBottomCollapse(
     collapse: Boolean,
     tag: String = "",
 ) {
+    // T-ResultAreaFlicker T1：`bottomComponent` 现在是常驻底槽 resultHost——最小高度兜底与
+    // 折叠放开都落在底槽上（结果组件挂在底槽内，自身 minimumSize 不再影响 split 分配）。
     val bottom = sp.bottomComponent
     val minBefore = bottom?.minimumSize
     val dividerBefore = sp.dividerLocation
@@ -2941,6 +3098,53 @@ internal fun DataSourceSelector.applyConsoleBottomCollapse(
             "divider=$dividerBefore→${sp.dividerLocation} bottomMin=$minBefore→${bottom?.minimumSize}",
     )
 }
+
+/**
+ * T-ResultAreaFlicker T3：**重挂/换入后统一复位分隔**。
+ *
+ * 旧形态下回收/补挂只把组件挂回底部、**不重置 divider**（仅折叠态才 `setDividerLocation(1.0)`）——
+ * 底部为空的那段时间 JSplitPane 会把分隔位置推到末端，重挂后先呈「0 高折叠外观」，要等
+ * `embedConsole` 的 `invokeLater` 补拍或 `componentResized` 首触才展开。这是「消失↔出现」之外的
+ * **第二重闪烁来源**（同一机制族的半拍）。现在回收/换入成功后一律走本函数：
+ *  - EXECUTE → 展开（divider=0.6，tag `reclaim-execute`）；
+ *  - PREVIEW 且结果区无内容 → 折叠（divider=1.0，tag `reclaim-preview`）；
+ *  - PREVIEW 且结果区有内容 → 展开（0.6，tag `reclaim-preview`）。
+ *
+ * 折叠/展开归口 [ConsoleEmbedMode.shouldCollapseDivider]，与 DS 侧两处折叠点同判据（不两侧漂移）。
+ */
+internal fun DataSourceSelector.restoreResultDivider(
+    sp: javax.swing.JSplitPane,
+    embedMode: ConsoleEmbedMode,
+    log: com.intellij.openapi.diagnostic.Logger = com.intellij.openapi.diagnostic.Logger.getInstance(
+        DataSourceSelector::class.java,
+    ),
+) {
+    // 高度未就绪不设（h=0 上算出的 divider=0 会让后续布局把新增高度全给底部，见
+    // applyConsoleBottomCollapse 的 T-PreviewBottomCollapse 说明）——T1 底槽常驻后，重挂本身
+    // 不再改变 split 结构，divider 由下一次真实布局接管。
+    if (sp.height <= 0) {
+        log.info("[M36][ResultFlicker] restoreResultDivider skipped (h=${sp.height}, mode=$embedMode)")
+        return
+    }
+    val collapse = embedMode.shouldCollapseDivider(currentResultAreaHasContent())
+    val dividerBefore = sp.dividerLocation
+    applyConsoleBottomCollapse(
+        sp,
+        collapse,
+        if (embedMode == ConsoleEmbedMode.EXECUTE) "reclaim-execute" else "reclaim-preview",
+    )
+    log.info(
+        "[M36][ResultFlicker] restoreResultDivider mode=$embedMode collapse=$collapse " +
+            "divider=$dividerBefore→${sp.dividerLocation} h=${sp.height}",
+    )
+}
+
+/**
+ * T3：调用方不知道当前嵌入模式时（回收守卫 / 换入）的兜底判定——结果区有内容按 EXECUTE
+ * 口径展开，无内容按 PREVIEW 口径折叠（等价于「有结果就展开、没结果就收起」）。
+ */
+internal fun currentEmbedModeForRestore(): ConsoleEmbedMode =
+    if (DataSourceSelector.currentResultAreaHasContent()) ConsoleEmbedMode.EXECUTE else ConsoleEmbedMode.PREVIEW
 
 internal fun DataSourceSelector.realignDividerOnce(sp: javax.swing.JSplitPane, force: Boolean) {
     if (sp.height < 100) return   // 布局初无尺寸，等下次

@@ -244,9 +244,10 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             // 首次捕获引导开关（firstCaptureGuideCheck，界面节）+1 后为 51。
             // T-AutoShowYield：自动展开让位子开关（logAutoOpenYieldCheck，SQL 日志节）+1 后为 52。
             // T-CallSitePreview T5：调用处上一层预览开关（callSiteSqlPreviewCheck，界面节）+1 后为 53。
+            // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」开关（logShowLaunchIdentityCheck，SQL 日志节）+1 后为 54。
             // 同步先例 ccd0f74（R2 设置页六组 gutter 复选框曾 31→37 同步）
             assertTrue(texts.any { it.contains("Retain raw EXPLAIN plans") })
-            assertEquals("复选框总数应为 53", 53, texts.size)
+            assertEquals("复选框总数应为 54", 54, texts.size)
         } finally {
             settings.state.language = old
         }
@@ -338,6 +339,24 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             assertFalse("清空后应为出厂默认 false", settings.state.showMethodInLogList)
             settings.loadState(saved)                         // 模拟重启重载
             assertTrue("往返后显式开启值应保持 true", settings.state.showMethodInLogList)
+        } finally {
+            settings.loadState(snapshot)
+        }
+    }
+
+    fun testStateRoundTripKeepsShowLaunchIdentityInLogList() {
+        // T-LogLaunchIdentity：来源前「模块名#启动类名」开关随 State 持久化往返保留（O-58 / T-LogMethodName 同款契约）。
+        // 默认关＝列表形态与历史版本逐字节一致；显式开启的值必须跨重启保留。
+        val settings = PluginSettings.getInstance()
+        val snapshot = settings.getState().copy()
+        try {
+            assertFalse("出厂默认应为关", PluginSettings.State().showLaunchIdentityInLogList)
+            settings.state.showLaunchIdentityInLogList = true
+            val saved = settings.getState().copy()          // 模拟落盘快照
+            settings.loadState(PluginSettings.State())        // 清成出厂默认（false）
+            assertFalse("清空后应为出厂默认 false", settings.state.showLaunchIdentityInLogList)
+            settings.loadState(saved)                         // 模拟重启重载
+            assertTrue("往返后显式开启值应保持 true", settings.state.showLaunchIdentityInLogList)
         } finally {
             settings.loadState(snapshot)
         }

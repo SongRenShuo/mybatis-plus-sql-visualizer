@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings.Companion.LOG_TIMEST
 import cn.song.mybatisplus.visualizer.config.SqlLogConfigurable
 import cn.song.mybatisplus.visualizer.config.SettingsChangeListener
 import cn.song.mybatisplus.visualizer.log.agent.AgentManager
+import cn.song.mybatisplus.visualizer.log.agent.launchIdentityLabel
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 // T-UiCoord F2：下拉按钮文本截尾省略复用 meta 行的同款纯函数（避免第二份省略实现）
@@ -281,6 +282,38 @@ internal fun formatNplusOneSuspectFragment(
 }
 
 /**
+ * T-SlowQueryNetAttribution T2（BB-0009）：网络链路疑似徽章——耗时达阈值**且**该条目端点的
+ * 网络基线读数异常（判定唯一口径 [NetworkLatencyAttribution.isNetworkSuspect]）时产出
+ * `[网络链路 210ms] ` 或 `[网络探测超时] `，橙色加粗（选中态白），与「慢查询」的红分层：
+ * 这条耗时可能来自链路而非 SQL 本身。
+ *
+ * 四道门都不误标（开关关 / 无端点 / 无新鲜读数 / 未达阈值 → null，不占位）——控制台与历史
+ * 读回条目没有端点，输出与改前逐字节一致。
+ *
+ * [readings] 是面板级快照（`NetworkLatencyService.snapshot()`，每刷新拍取一次），随流式灌入
+ * 每拍变化——故本函数挂在 [SqlEntryPresentation.headerBadgeFragments] 的**动态徽章段**，
+ * 不进条目级静态缓存（进缓存会吞更新）。
+ *
+ * 反向验证锚点：把本函数改成恒 null（或摘掉 headerBadgeFragments 的接线），
+ * `NetworkSuspectBadgeTest` 的徽章用例恰红。
+ */
+internal fun formatNetworkSuspectFragment(
+    entry: LogSqlEntry,
+    isSelected: Boolean,
+    readings: Map<String, NetworkLatencyReading>,
+): Pair<String, SimpleTextAttributes>? {
+    if (readings.isEmpty()) return null
+    val threshold = PluginSettings.getInstance().state.slowQueryThresholdMs
+    if (!NetworkLatencyAttribution.isNetworkSuspect(entry, threshold, readings)) return null
+    val reading = readings[entry.networkEndpoint] ?: return null
+    val color = if (isSelected) Color(0xFFFFFF) else MpvsUiColors.NETWORK_SUSPECT
+    // 探测失败/超时（latestRttMs 为 null）与有读数两种形态各走一个双语键
+    val text = reading.latestRttMs?.let { MpSqlVisualizerBundle.message("log.panel.networkLatencyBadge", it) }
+        ?: MpSqlVisualizerBundle.message("log.panel.networkProbeTimeoutBadge")
+    return text + " " to SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, color)
+}
+
+/**
  * T-AgentDialectLoop：目标库角标（agent 通道由连接 URL 推断）；未知返回 null 不显示。
  *
  * T-DataSourceBadgeMode（O-133，D135 显示侧门控）：默认仅显示数据库类型——` · ` 分隔符唯一产自
@@ -434,6 +467,20 @@ internal fun formatMethodFragment(entry: LogSqlEntry, isSelected: Boolean): Pair
 }
 
 /**
+ * T-LogLaunchIdentity：来源位置**之前**的「模块名#启动类名」片段（`showLaunchIdentityInLogList` 门控，默认关）。
+ *
+ * 与 [formatSourceFragment] / [formatMethodFragment] 同形（方括号 + 尾空格），属性完全对齐来源片段；
+ * 选中态由 `bindHeaderLine` 的 `selectedAttributes` 统一覆盖，片段层只给非选中态。
+ * 无启动身份（控制台桥 / 旧日志 / 未挂载进程 / 两字段都空）返回 null，不占位、不改动既有形态；
+ * 只有一半信息时如实显示已知的一半（见 [launchIdentityLabel]）。
+ */
+internal fun formatLaunchIdentityFragment(entry: LogSqlEntry, isSelected: Boolean): Pair<String, SimpleTextAttributes>? {
+    if (!PluginSettings.getInstance().state.showLaunchIdentityInLogList) return null
+    val label = launchIdentityLabel(entry.launchModuleName, entry.launchMainClass) ?: return null
+    return "[$label] " to if (isSelected) SimpleTextAttributes.REGULAR_ATTRIBUTES else LIST_META_GRAY
+}
+
+/**
  * 日志列表条目单元格渲染器（T-LogListHeader）。
  *
  * 版面：`[色条] 头部行（全部元信息） / SQL 行… / 可选错误行`。
@@ -458,6 +505,15 @@ internal class LogEntryListCellRenderer : RailCellRendererBase() {
      * （空集=无嫌疑），历史页渲染器不设此字段走第一刀会话级判定。
      */
     var nplusOneSuspects: Set<String>? = null
+
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络基线读数快照（`NetworkLatencyService.snapshot()`，
+     * 由 [SqlLogPanel.refreshList] 每刷新拍更新；网络疑似徽章渲染数据源）。
+     * 空 = 未接线/无读数（历史页渲染器不设此字段）→ 不出徽章，形态与改前一致。
+     */
+    var networkReadings: Map<String, NetworkLatencyReading> = emptyMap()
+
+    override fun networkReadingsSnapshot(): Map<String, NetworkLatencyReading> = networkReadings
 
     override fun nplusOneSuspectsSnapshot(): Set<String>? = nplusOneSuspects
 

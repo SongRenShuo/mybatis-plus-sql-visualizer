@@ -762,6 +762,9 @@ object DataSourceSelector {
         sharedDataSourceName = null
         sharedDialectGateRequest = null
         sharedDialectGateCallback = null
+        // T-ResultAreaFlicker T2：共享控制台失效 → 结果区回收协调器状态一并复位
+        // （挂起的静默期 Timer / 在途单飞换入都指向已失效的控制台；`releaseForPanel` 亦经此）。
+        ResultReclaimCoordinator.reset()
     }
 
     /**

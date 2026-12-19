@@ -10,9 +10,9 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 /**
- * MCP 工具门控测试（T-McpToolset2 / T-MTS2-00；R14 T-HistorySearch 起十一工具）：
+ * MCP 工具门控测试（T-McpToolset2 / T-MTS2-00；R14 T-HistorySearch 起十一工具，D3 起十二工具）：
  *  - McpToolGate 语义：总开关、工具级禁用、大小写不敏感、默认启用；
- *  - 十一个 toolset 类的三钩子：isEnabled 跟随门控、isExperimental=false / alwaysIncluded=false 恒定
+ *  - 十二个 toolset 类的三钩子：isEnabled 跟随门控、isExperimental=false / alwaysIncluded=false 恒定
  *    （防新工具类漏覆写漂移——按工具拆类后 253 桥安全的关键不变量）；
  *  - 注册三触点对账守卫（R14）：TOOL_NAMES ↔ 动态注册器 TOOL_CLASSES 命名约定一一对应、
  *    每工具描述键双语在场（新增工具漏配即红）。
@@ -72,14 +72,25 @@ class McpToolGateTest : BasePlatformTestCase() {
     }
 
     fun test禁用后已知名称直接调用也在执行前拒绝() {
+        // T-McpEnvelope（D3）：拒绝不再是抛出的异常，而是**失败信封**（ok:false）作为工具结果返回；
+        // 旧大写码 MCP_TOOL_DISABLED 走 aliases，机读码是 tool_disabled。
         state.mcpDisabledTools.add("sqlv_check_sql")
         val disabled = callCheckSql("SELECT 1")
-        assertTrue(disabled.exceptionOrNull()?.message?.contains("[TOOL_DISABLED]") == true)
+        val envelope = disabled.getOrNull()
+        assertTrue("禁用应返回失败信封而不是抛出：$disabled", envelope != null)
+        assertTrue("应为 ok:false：$envelope", envelope!!.contains("\"ok\":false"))
+        assertTrue("机读码应为 tool_disabled：$envelope", envelope.contains("\"code\":\"tool_disabled\""))
+        assertTrue("消息键应为 mcp.error.tool_disabled：$envelope", envelope.contains("\"messageKey\":\"mcp.error.tool_disabled\""))
+        assertTrue("旧大写码应进 aliases：$envelope", envelope.contains("\"aliases\":[\"TOOL_DISABLED\"]"))
+        assertTrue("失败信封不得带 data：$envelope", !envelope.contains("\"data\""))
+
         state.mcpDisabledTools.clear()
-        assertTrue(callCheckSql("SELECT 1").isSuccess)
+        val ok = callCheckSql("SELECT 1").getOrThrow()
+        assertTrue("启用后应是成功信封：$ok", ok.contains("\"ok\":true"))
 
         state.mcpToolsEnabled = false
-        assertTrue(callCheckSql("SELECT 1").exceptionOrNull()?.message?.contains("[TOOL_DISABLED]") == true)
+        val masterOff = callCheckSql("SELECT 1").getOrThrow()
+        assertTrue("总开关关也应返回 tool_disabled 信封：$masterOff", masterOff.contains("\"code\":\"tool_disabled\""))
     }
 
     private fun callCheckSql(sql: String): Result<String> {
@@ -92,7 +103,7 @@ class McpToolGateTest : BasePlatformTestCase() {
         return outcome ?: error("静态 SQL 工具不应挂起")
     }
 
-    fun test十一个工具类钩子跟门控且稳定集恒定() {
+    fun test十二个工具类钩子跟门控且稳定集恒定() {
         val toolsets = mapOf(
             "sqlv_render_sql" to SqlVisualizerRenderSqlTool(),
             "sqlv_schema_context" to SqlVisualizerSchemaContextTool(),
@@ -105,6 +116,7 @@ class McpToolGateTest : BasePlatformTestCase() {
             "sqlv_reverse_sql" to SqlVisualizerReverseSqlTool(),
             "sqlv_mapper_check" to SqlVisualizerMapperCheckTool(),
             "sqlv_history_search" to SqlVisualizerHistorySearchTool(),
+            "sqlv_index_stats" to SqlVisualizerIndexStatsTool(),
         )
         assertEquals("toolset 类清单与 McpToolGate.TOOL_NAMES 对齐", McpToolGate.TOOL_NAMES, toolsets.keys.toList())
         toolsets.forEach { (name, toolset) ->

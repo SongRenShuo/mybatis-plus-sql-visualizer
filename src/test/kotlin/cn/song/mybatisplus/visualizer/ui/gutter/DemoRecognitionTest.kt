@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiReferenceExpression
 import com.intellij.psi.util.PsiTreeUtil
@@ -32,10 +33,10 @@ class DemoRecognitionTest : BasePlatformTestCase() {
         "findByNamedParam", "findByValueBean", "createQuery", "createNativeQuery",
     )
 
-    private val demoRoot = File("..", "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo")
+    private val demoRoot = DemoLayout.demoPath("jpa-hibernate-demo", "src/main/java/cn/song/jpademo")
 
     /** T-GutterDupFreeze：MP demo 工程根（`mybatis-plus-demo`）。 */
-    private val mpDemoRoot = File("..", "mybatis-plus-sql-visualizer-demo/mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo")
+    private val mpDemoRoot = DemoLayout.demoPath("mybatis-plus-demo", "src/main/java/cn/song/mybatisplusdemo")
 
     /**
      * T-GutterDupFreeze：本文件的双查 provider 集——链根锚点（[SqlGutterLineMarkerProvider] 场景 B/C）

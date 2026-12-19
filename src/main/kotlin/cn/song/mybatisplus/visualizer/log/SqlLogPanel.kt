@@ -23,6 +23,7 @@ import cn.song.mybatisplus.visualizer.ui.search.NativeSearchTextField
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
@@ -287,6 +288,15 @@ class SqlLogPanel(
     /** 「只看慢查询」勾选框（弹窗首次构建后非 null；仅用于状态回填，测试另有 [setSlowOnlyForTest]）。 */
     private var slowOnlyCheckBox: JCheckBox? = null
 
+    /**
+     * T-LogLaunchIdentity：按启动类筛选的激活集合（元素 = 启动类 FQN，不是显示用简单名——
+     * 同名不同包的类要分得开）。空集 = 不过滤（默认态零成本）。
+     *
+     * 面板级**瞬态**：不落设置、不随历史保存；也不参与类型弹窗底部的「全选/全不选」按钮
+     * （那个按钮只管 SQL 类型，加进来会让「全选」语义含糊）。
+     */
+    private val activeLaunchFilter = mutableSetOf<String>()
+
     /** 排序模式（T-LogSortModes：默认时间升序 = 捕获顺序）。 */
     private var sortMode = SortMode.TIME_ASC
 
@@ -327,6 +337,13 @@ class SqlLogPanel(
 
     /** 刷新代际：新 refreshList 启动时 +1，旧分批追加链检测到代际过期即终止。 */
     private var refreshGeneration = 0L
+
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：面板是否已销毁（[dispose] 置位）。
+     * 防晚到的网络探测回调（[NetworkLatencyService.requestProbe] 经 EDT `invokeLater` 派发）
+     * 触碰已销毁面板——与 [pendingRefreshAfterChain] / `diagnosticsTimer` 停表同一防护口径。
+     */
+    private var panelDisposed = false
 
     /** 上一轮渲染的可见列表（同一性差分基线；由 applyIncremental/applyFullRebuild 与 listModel 保持同步）。 */
     internal var lastRendered: List<LogSqlEntry> = emptyList()
@@ -644,6 +661,22 @@ class SqlLogPanel(
 
     /** 「只看慢查询」勾选框（弹窗构建后非 null；测试断言文案/勾选态）。 */
     internal val slowOnlyCheckBoxForTest: JCheckBox? get() = slowOnlyCheckBox
+
+    /**
+     * T-LogLaunchIdentity：「按启动类筛选」激活集合（FQN）。测试驱动：写入等价用户在弹窗里勾选，
+     * 同步外层类型按钮 tooltip 并刷新列表（与慢查询的 [slowOnlyForTest] 同款测试缝）。
+     */
+    internal var launchClassFilterForTest: Set<String>
+        get() = activeLaunchFilter.toSet()
+        set(value) {
+            activeLaunchFilter.clear()
+            activeLaunchFilter.addAll(value)
+            updateTypeFilterButton()
+            refreshList()
+        }
+
+    /** T-LogLaunchIdentity：当前弹窗内「按启动类筛选」勾选框（FQN → 勾选框；未打开弹窗为空表）。 */
+    internal val launchFilterCheckBoxesForTest: List<Pair<String, JCheckBox>> get() = launchFilterCheckBoxes
     internal val listScrollPaneForTest: JBScrollPane? get() = listScrollPane
     internal fun resumeTailFollowForTest() = scrollToBottom(resume = true)
 
@@ -1277,6 +1310,9 @@ class SqlLogPanel(
      *
      * T-UiCoord F2：标签控件退役后语义由 tooltip 承载——显示文本按预算截尾省略（多选组合可能很长），
      * tooltip 恒为「SQL类型：」+ 完整状态。
+     *
+     * T-LogLaunchIdentity：按启动类筛选激活时，tooltip 末尾再追加 ` · 按启动类筛选: A, B`
+     * （用显示标签；**按钮文本不改**——文本有宽度预算锁，多一维会挤掉类型状态）。
      */
     private fun updateTypeFilterButton() {
         val state = when {
@@ -1285,7 +1321,22 @@ class SqlLogPanel(
             else -> FILTERABLE_TYPES.filter { it in activeFilter }.joinToString(", ") { labelForType(it) }
         }
         typeFilterButton.text = clipToDropdownBudget(state, typeFilterButton)
-        typeFilterButton.toolTipText = MpSqlVisualizerBundle.message("log.filter.type.label") + state
+        val tooltip = MpSqlVisualizerBundle.message("log.filter.type.label") + state
+        typeFilterButton.toolTipText = tooltip + launchFilterTooltipSuffix()
+    }
+
+    /**
+     * T-LogLaunchIdentity：类型按钮 tooltip 的启动类后缀（未激活返回空串，默认态字节不变）。
+     * 标签经 [launchClassFilterOptions] 从当前快照算（与弹窗同源同口径——工具提示与勾选框不会各说各话）。
+     * 只在激活时才算（默认态零开销）；[activeLaunchFilter] 里暂时无条目的已选值也会出现在标签里。
+     */
+    private fun launchFilterTooltipSuffix(): String {
+        if (activeLaunchFilter.isEmpty()) return ""
+        val labels = launchClassFilterOptions(manager.entries.snapshot(), activeLaunchFilter)
+            .filter { it.first in activeLaunchFilter }
+            .joinToString(", ") { it.second }
+        if (labels.isEmpty()) return ""
+        return " · " + MpSqlVisualizerBundle.message("log.filter.launchClass") + ": " + labels
     }
 
     /**
@@ -1300,6 +1351,12 @@ class SqlLogPanel(
 
     /** 当前打开的类型弹窗内勾选框（全选/全不选即时同步用；弹窗每次打开重建）。 */
     private var typePopupCheckBoxes: List<Pair<StatementType, JCheckBox>> = emptyList()
+
+    /**
+     * T-LogLaunchIdentity：当前打开的类型弹窗内「按启动类筛选」勾选框（FQN → 勾选框）。
+     * 与 [typePopupCheckBoxes] 同生命周期约定（弹窗每次打开重建）；**不参与**底部「全选/全不选」。
+     */
+    private var launchFilterCheckBoxes: List<Pair<String, JCheckBox>> = emptyList()
 
     /** T-SelToggle：弹窗底部全选/全不选切换按钮（T-SelToggle 双按钮合一；弹窗每次打开重建，与 [typePopupCheckBoxes] 同生命周期约定）。 */
     private var typePopupToggleButton: JButton? = null
@@ -1394,6 +1451,66 @@ class SqlLogPanel(
         }
         slowOnlyCheckBox = slowOnlyBox
         content.add(slowOnlyBox)
+        // T-LogLaunchIdentity：按启动类筛选小节（放在「只看慢查询」之后、底部切换按钮之前）。
+        // 选项 = 当前缓冲快照里出现的 distinct 非空启动类 ∪ 当前已选值（已选值即使暂时无条目也保留
+        // 显示，用户才能取消）；标签口径见 [launchClassFilterLabels]。无任何选项时整节不渲染
+        // （没有任何启动类的工程给一个空标题 + 提示只会误导）。勾选即时 refreshList，弹窗不关闭。
+        val launchOptions = launchClassFilterOptions(manager.entries.snapshot(), activeLaunchFilter)
+        val launchBoxes = mutableListOf<Pair<String, JCheckBox>>()
+        if (launchOptions.isNotEmpty()) {
+            content.add(Box.createVerticalStrut(6))
+            content.add(JSeparator().apply { alignmentX = Component.LEFT_ALIGNMENT })
+            content.add(Box.createVerticalStrut(6))
+            content.add(JLabel(MpSqlVisualizerBundle.message("log.filter.launchClass")).apply {
+                isOpaque = false
+                alignmentX = Component.LEFT_ALIGNMENT
+            })
+            content.add(Box.createVerticalStrut(2))
+            launchOptions.forEach { (fqn, label) ->
+                val cb = JCheckBox(label).apply {
+                    isSelected = fqn in activeLaunchFilter
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    isFocusable = false
+                    // 标签可能已被退化/折叠成简单名或模块#简单名，FQN 放 tooltip 供辨识
+                    toolTipText = fqn
+                    addActionListener {
+                        if (isSelected) activeLaunchFilter.add(fqn) else activeLaunchFilter.remove(fqn)
+                        updateTypeFilterButton()
+                        refreshList()
+                    }
+                }
+                launchBoxes += fqn to cb
+                // 用户 2026-12-17 反馈：启动类选项要沿用 IDE 原生类样式（蓝底 C 图标）。
+                // 不能直接给 JCheckBox 设 icon——L&F 的复选框 UI 会把 icon 占作勾选字形，
+                // 自定义图标被覆盖（首版真机实证：弹窗里看不到类图标）。改用与 CRUD 色块行
+                // 同款的行结构：前置图标标签 + 复选框，勾选语义不变。
+                content.add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    maximumSize = Dimension(Int.MAX_VALUE, cb.preferredSize.height + 2)
+                    add(JBLabel(AllIcons.Nodes.Class))
+                    add(cb)
+                })
+            }
+            content.add(Box.createVerticalStrut(4))
+            // 用户 2026-12-17 反馈：提示句原先是一整行超长中文，把弹窗宽度撑到半屏。
+            // 改为固定宽度的 HTML 换行标签（宽度随字体缩放），文案原样保留、只折行不截断。
+            val hintText = MpSqlVisualizerBundle.message("log.filter.launchClass.hint")
+            // Swing 的 HTML 渲染对无空格 CJK 长句不保证能自动折行，这里按中文标点显式断句，
+            // 保证窄宽度下是真正的多行而不是被裁掉一行。
+            val hintHtml = StringUtil.escapeXmlEntities(hintText)
+                .replace("；", "；<br>")
+                .replace("（", "<br>（")
+            content.add(JBLabel(
+                "<html><body style='width:" + JBUI.scale(220) + "px'>" + hintHtml + "</body></html>"
+            ).apply {
+                isOpaque = false
+                alignmentX = Component.LEFT_ALIGNMENT
+                foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+            })
+        }
+        launchFilterCheckBoxes = launchBoxes
         content.add(Box.createVerticalStrut(6))
         val toggleButton = JButton(typePopupToggleLabel()).apply {
             isFocusable = false
@@ -2225,8 +2342,14 @@ class SqlLogPanel(
         val newVisible = LogPerfProbe.measure("LogPanel.refreshList.filters", { "in=${snapshot.size}" }) {
             // T-SqlSuppress：屏蔽存量过滤插管线最前（与类型过滤同级；键集经 SqlLogManager 订阅同步）
             val filtered = filterByFocus(
-                filterByType(
-                    applySlowOnlyFilter(filterBySuppress(snapshot, manager.entries.suppressKeys)),                activeFilter,
+                // T-LogLaunchIdentity：按启动类筛选插在类型过滤之后、聚焦过滤之前（与类型同级同形，
+                // 纯字符串集合匹配零模型查找）；空集透传，默认态与改造前逐字节一致。
+                filterByLaunchClass(
+                    filterByType(
+                        applySlowOnlyFilter(filterBySuppress(snapshot, manager.entries.suppressKeys)),
+                        activeFilter,
+                    ),
+                    activeLaunchFilter,
                 ),
                 activeFocus,
             )
@@ -2285,10 +2408,37 @@ class SqlLogPanel(
         }
 
         // O-1：同步慢查询阈值 + 更新计数（Phase C）
-        slowQueryCounter.thresholdMs = PluginSettings.getInstance().state.slowQueryThresholdMs
+        // T-SlowQueryNetAttribution T2（BB-0009）：网络基线归因接线——同一判定
+        // （NetworkLatencyAttribution.isNetworkSuspect）同时驱动计数分流、列表徽章与工具栏文案，
+        // 三处不会各说各话。不改 executionTimeMs 数值语义（只做归因标记，不扣 RTT）。
+        val thresholdMs = PluginSettings.getInstance().state.slowQueryThresholdMs
+        val networkService = NetworkLatencyService.getInstance(project)
+        val networkReadings = networkService.snapshot()
+        val previousNetworkReadings = entryCellRenderer.networkReadings
+        entryCellRenderer.networkReadings = networkReadings
+        // T-SlowQueryNetAttribution T3 真机验收修复：探测完成回调只重刷一拍、模型往往无差分
+        // （applyIncremental 走 Same 分支），渲染器读数虽已更新但不会触发 JList 重绘，徽章要等
+        // 滚动/窗口重绘才出现。读数快照变化时显式 repaint，保证「探测落地即出徽章」。
+        val networkReadingsChanged = previousNetworkReadings != networkReadings
+        if (networkReadingsChanged) list.repaint()
+        slowQueryCounter.thresholdMs = thresholdMs
         slowQueryCounter.reset()
-        snapshot.forEach { slowQueryCounter.report(it.executionTimeMs) }
-        updateSlowQueryLabel()
+        val suspectEndpoints = LinkedHashSet<String>()
+        val probedEndpoints = HashSet<String>()
+        for (entry in snapshot) {
+            val suspect = NetworkLatencyAttribution.isNetworkSuspect(entry, thresholdMs, networkReadings)
+            slowQueryCounter.report(entry.executionTimeMs, suspect)
+            val endpoint = entry.networkEndpoint
+            if (endpoint == null || !SlowQueryDetector.isSlow(entry.executionTimeMs, thresholdMs)) continue
+            if (suspect) suspectEndpoints += endpoint
+            // 达阈值且有端点的条目请求一次探测：TTL 内有新鲜读数 / 已在飞时服务内部直接跳过
+            // （不会无限刷新——回调只重刷一拍，新读数落地后本拍即判出网络疑似并出徽章）。
+            // 同拍同端点只请求一次：整屏慢查询都指向同一个库时，不为每条各查一次 Registry / 读数。
+            if (probedEndpoints.add(endpoint)) {
+                networkService.requestProbe(endpoint) { if (!panelDisposed) refreshList() }
+            }
+        }
+        updateSlowQueryLabel(networkReadings, suspectEndpoints)
     }
 
     /**
@@ -2590,11 +2740,40 @@ class SqlLogPanel(
         LogEntryJumpOps.showToast(project, "log.panel.jumpToSource", content)
     }
 
-    /** 更新工具栏慢查询计数徽章（O-1 Phase C）。 */
-    private fun updateSlowQueryLabel() {
+    /**
+     * 更新工具栏慢查询计数徽章（O-1 Phase C）。
+     *
+     * T-SlowQueryNetAttribution T2（BB-0009）：有网络疑似时改显「慢 N（网络疑似 M）」
+     * （`log.panel.slowQueryBadgeWithNetwork`），tooltip 给疑似端点的 RTT/基线读数；
+     * 无网络疑似时**与改前逐字节一致**（同一键、同一拼接、同一 tooltip）。
+     *
+     * 网络疑似条数 > 0 但 SQL 慢计数为 0 时徽章仍显示（「慢 0（网络疑似 M）」）——
+     * 那条记录确实超了阈值，只是归因指向链路；藏掉徽章等于把这次捕获吞了。
+     *
+     * @param readings 面板级网络读数快照（tooltip 明细用）
+     * @param suspectEndpoints 被判网络疑似的条目端点集（去重后按出现序）
+     */
+    private fun updateSlowQueryLabel(
+        readings: Map<String, NetworkLatencyReading>,
+        suspectEndpoints: Set<String>,
+    ) {
         val count = slowQueryCounter.slowCount
+        val suspects = slowQueryCounter.networkSuspectCount
         slowQueryLabel?.let {
-            if (count > 0) {
+            if (suspects > 0) {
+                it.text = MpSqlVisualizerBundle.message(
+                    "log.panel.slowQueryBadgeWithNetwork",
+                    count.toString(),
+                    suspects.toString(),
+                )
+                it.toolTipText = MpSqlVisualizerBundle.message(
+                    "log.toolbar.slowQueryCountWithNetwork",
+                    count.toString(),
+                    suspects.toString(),
+                    formatNetworkReadingDetail(readings, suspectEndpoints),
+                )
+                it.isVisible = true
+            } else if (count > 0) {
                 // T-UiCoord F2：全文「慢查询: N」（约 65px）在一行定构下吃掉余量 → 改短徽章
                 // 「慢 N」（复用存量键 log.panel.slowQueryBadge），全文进 tooltip 不丢信息
                 it.text = MpSqlVisualizerBundle.message("log.panel.slowQueryBadge") + " " + count
@@ -2605,6 +2784,22 @@ class SqlLogPanel(
             }
         }
     }
+
+    /**
+     * T-SlowQueryNetAttribution T2：tooltip 的端点读数明细——每个疑似端点一段
+     * 「`host:port`（最新 210ms，基线 5ms）」/「`host:port`（探测超时，基线 5ms）」，逗号连接。
+     * 端点不在快照里（读数已过期）就不列——宁可不写，也不写没有出处的数字。
+     */
+    private fun formatNetworkReadingDetail(
+        readings: Map<String, NetworkLatencyReading>,
+        suspectEndpoints: Set<String>,
+    ): String = suspectEndpoints.mapNotNull { endpoint ->
+        val reading = readings[endpoint] ?: return@mapNotNull null
+        val baseline = reading.baselineRttMs?.let { "${it}ms" } ?: "—"
+        reading.latestRttMs?.let { rtt ->
+            MpSqlVisualizerBundle.message("log.toolbar.networkReading", endpoint, "${rtt}ms", baseline)
+        } ?: MpSqlVisualizerBundle.message("log.toolbar.networkReadingTimeout", endpoint, baseline)
+    }.joinToString(", ")
 
     private fun openPreview(entry: LogSqlEntry) {
         // T-M31.14：设置开启时预览展示格式化版（多行缩进），否则原样
@@ -2835,6 +3030,8 @@ class SqlLogPanel(
 
     /** 面板销毁：释放单击预览弹窗与日志转 SQL / SQL→Java 面板编辑器（manager 生命周期由项目 @Service 管理）。 */
     override fun dispose() {
+        // T-SlowQueryNetAttribution T2：置位防晚到的网络探测回调刷新已销毁面板
+        panelDisposed = true
         // T-Perf-24：停止搜索防抖 Timer（防晚到 apply 触碰已销毁面板）
         searchDebounceTimer.stop()
         // F80：撤链后补跑挂起标志（防 dispose 后晚到 invokeLater 触碰已销毁面板）

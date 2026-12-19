@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.log
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -265,6 +266,70 @@ class SqlLogPanelSortAndSlowQueryTest : BasePlatformTestCase() {
             val label = panel.slowQueryLabelForTest
             assertEquals("无慢查询，标签应隐藏", false, label?.isVisible)
         } finally {
+            panel.dispose()
+        }
+    }
+
+    // ---------- T-SlowQueryNetAttribution T2（BB-0009）：网络基线归因接线 ----------
+
+    /**
+     * 端点读数异常（210ms ≥ 默认 80ms）的慢查询条目 → 不计入「慢 N」，改显「慢 N（网络疑似 M）」，
+     * tooltip 给出疑似端点的 RTT/基线读数。
+     *
+     * 反向验证锚点：把 `SlowQueryCounter.report(ms, suspect)` 改成忽略 suspect 时本用例恰红
+     * （文案会变成「慢 2」而网络疑似为 0）。
+     */
+    fun test网络疑似慢查询_工具栏改显网络疑似文案与端点读数() {
+        val saved = PluginSettings.getInstance().state.slowQueryThresholdMs
+        PluginSettings.getInstance().state.slowQueryThresholdMs = 1000
+        val panel = SqlLogPanel(project, manager)
+        val endpoint = "10.0.0.9:3306"
+        try {
+            NetworkLatencyService.getInstance(project)
+                .recordSampleForTest(endpoint, 210L, System.currentTimeMillis())
+            // 一条走代理链路（端点读数异常）的慢查询 + 一条 SQL 本身慢的普通慢查询
+            manager.entries.addEntry(
+                entry("SELECT slow_over_proxy FROM big_table", 2000L, 100L).copy(networkEndpoint = endpoint),
+            )
+            manager.entries.addEntry(entry("SELECT slow_sql FROM big_table", 2000L, 200L))
+            waitForEdt()
+
+            val label = panel.slowQueryLabelForTest
+            assertNotNull("慢查询标签应存在", label)
+            assertEquals("有网络疑似时应可见", true, label?.isVisible)
+            assertEquals(
+                "文案应为「慢 N（网络疑似 M）」（N 只计 SQL 慢，M 计网络疑似）",
+                MpSqlVisualizerBundle.message("log.panel.slowQueryBadgeWithNetwork", "1", "1"),
+                label?.text,
+            )
+            val tooltip = label?.toolTipText.orEmpty()
+            assertTrue("tooltip 应含疑似端点：$tooltip", tooltip.contains(endpoint))
+            assertTrue("tooltip 应含端点 RTT 读数：$tooltip", tooltip.contains("210ms"))
+        } finally {
+            NetworkLatencyService.getInstance(project).resetForTest()
+            PluginSettings.getInstance().state.slowQueryThresholdMs = saved
+            panel.dispose()
+        }
+    }
+
+    /** 无网络端点的慢查询（控制台/历史读回口径）：文案与改前逐字节一致，不出现网络疑似段。 */
+    fun test无网络端点慢查询_文案与改前逐字节一致() {
+        val saved = PluginSettings.getInstance().state.slowQueryThresholdMs
+        PluginSettings.getInstance().state.slowQueryThresholdMs = 1000
+        val panel = SqlLogPanel(project, manager)
+        try {
+            manager.entries.addEntry(entry("SELECT slow_sql FROM big_table", 2000L, 100L))
+            waitForEdt()
+
+            val label = panel.slowQueryLabelForTest
+            assertEquals("无端点时不出现网络疑似段", MpSqlVisualizerBundle.message("log.panel.slowQueryBadge") + " 1", label?.text)
+            assertEquals(
+                "tooltip 保持改前的全文文案",
+                MpSqlVisualizerBundle.message("log.toolbar.slowQueryCount", "1"),
+                label?.toolTipText,
+            )
+        } finally {
+            PluginSettings.getInstance().state.slowQueryThresholdMs = saved
             panel.dispose()
         }
     }

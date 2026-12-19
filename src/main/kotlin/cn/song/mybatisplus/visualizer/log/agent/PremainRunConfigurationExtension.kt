@@ -48,13 +48,45 @@ class PremainRunConfigurationExtension : RunConfigurationExtension() {
                 PremainTaskScope.Decision.Inject -> Unit
             }
             val manager = configuration.project.getService(AgentManager::class.java) ?: return
+            // T-LogLaunchIdentity S1：此处 configuration 与 params（含真正要启动的 mainClass）都在手——
+            // 取「运行配置选定模块名 + JavaParameters 主类」构造启动身份，随 premain 通道挂到会话上。
+            // 任何一环取不到都只降级为 null（不阻断注入），全链在 runCatching 内，fatal 由外层透传。
+            val identity = resolveLaunchIdentity(configuration, params)
             // T-OldJvmPremainGuard 券01：目标 JVM 版本探测前置——JDK 6/7 载不动 major 52 的入口类，
             // -javaagent 处理失败会让目标 JVM 启动即终止（用户现场：JDK 1.6 项目起不来）。
             // 探测失败按「未知」放行（结构性保护在 agent 侧引导类，见券02），不阻断注入。
-            val option = manager.preparePremainVmOption(probeTargetJvmMaxMajor(params)) ?: return
+            val option = manager.preparePremainVmOption(probeTargetJvmMaxMajor(params), identity) ?: return
             params.vmParametersList.add(option)
             LOG.info("premain 注入完成（config=${configuration.name}）：$option")
         }.onFailure { LOG.warn("premain 注入链异常——本次不注入，回落 attach/桥（零劣化）", it) }
+    }
+
+    /**
+     * T-LogLaunchIdentity S1：运行配置 + JavaParameters → 启动身份。
+     *
+     * - 主类取 [JavaParameters.getMainClass]（平台在构建完命令行后交来的真正主类）；
+     * - 模块名取运行配置「Use classpath of module」（`configurationModule.module.name`），
+     *   非模块型配置（无 `configurationModule`）→ null，主类照留。
+     *
+     * 逐项 `runCatching` 降级（取不到即 null），绝不阻断注入链。
+     */
+    private fun resolveLaunchIdentity(
+        configuration: RunConfigurationBase<*>,
+        params: JavaParameters,
+    ): LaunchIdentity? = runCatching {
+        val mainClass = params.mainClass
+        val moduleName = runCatching {
+            (configuration as? com.intellij.execution.configurations.ModuleBasedConfiguration<*, *>)
+                ?.configurationModule?.module?.name
+        }.getOrElse { t ->
+            if (FatalErrors.isFatal(t)) throw t
+            null
+        }
+        launchIdentityOf(moduleName, mainClass)
+    }.getOrElse { t ->
+        if (FatalErrors.isFatal(t)) throw t
+        LOG.warn("premain 启动身份采集失败——本次不带身份注入（零劣化）", t)
+        null
     }
 
     /**

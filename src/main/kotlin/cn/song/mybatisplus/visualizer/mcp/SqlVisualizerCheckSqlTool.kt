@@ -36,7 +36,7 @@ open class SqlVisualizerCheckSqlTool : McpToolsetSupport("sqlv_check_sql") {
         destructiveHint = McpToolHintValue.FALSE,
         idempotentHint = McpToolHintValue.TRUE,
     )
-    suspend fun sqlv_check_sql(sql: String): String = audit("sqlv_check_sql") { checkSql(sql) }
+    suspend fun sqlv_check_sql(sql: String): String = audit("sqlv_check_sql") { McpEnvelope.exact(checkSql(sql)) }
 
     /** 纯函数核心（零 IDE 依赖）。 */
     internal fun checkSql(sql: String): String {

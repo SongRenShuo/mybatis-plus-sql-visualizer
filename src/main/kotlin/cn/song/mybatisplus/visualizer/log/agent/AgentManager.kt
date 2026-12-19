@@ -242,6 +242,18 @@ class AgentManager(private val project: Project) : Disposable {
     internal val attachPorts = ConcurrentHashMap<Long, AttachPortBinding>()
 
     /**
+     * T-LogLaunchIdentity：pid → 本次启动身份（模块名+启动类）登记表。
+     *
+     * 三条来源写入：S2 `processStarted` 的 run profile hint（[onProcessAppeared] 入口按 resolvePid 登记）、
+     * S3 attach 命令行兜底（[resolveAttachIdentity] 在 attach 后台线程算好后登记）。会话创建时
+     * （[createSession]）读取绑定到 AgentSession，随事件落到条目的 launchModuleName/launchMainClass。
+     * 生命周期与会话表一致：死会话摘除（[sweepOffline]）、运行结束（[onRunEnded]）、关开关
+     * （[shutdownAll]）与项目销毁（[dispose]）一并清理——不让 pid 复用/异常退出残留陈旧身份。
+     * internal 为同模块测试缝；生产链路勿直接读写。
+     */
+    internal val launchIdentityByPid = ConcurrentHashMap<Long, LaunchIdentity>()
+
+    /**
      * 惰性挂载去抖（T-PS4-03 落地）：pid → 上次排队时刻——同 pid 在 [attachDebounceMs] 窗口内
      * 重复启动不重复排队（声明多年未用，本次兑现为真实去抖表；attach 任务完成时摘除条目，
      * 失败后的同 pid 后续启动可再排队，成功则由 attachedPids 幂等表兜底去重）。
@@ -506,13 +518,18 @@ class AgentManager(private val project: Project) : Disposable {
      * 不再区分主配置/非主配置（原区分只为决定是否弹确认框）。UI-007 目标身份门仍然保留：
      * 开关打开不等于 IDE/构建 helper 可注入，已知非目标进程始终排除。
      */
-    fun onProcessAppeared(processHandler: Any?) {
+    fun onProcessAppeared(processHandler: Any?, identityHint: LaunchIdentity? = null) {
         if (!isEnhancedEnabled()) {
             LOG.info("onProcessAppeared: 增强未开启（enabled=${PluginSettings.getInstance().state.enhancedCaptureEnabled}, " +
                 "disposed=${project.isDisposed}）——跳过挂载")
             return
         }
         val candidatePid = resolvePid(processHandler)
+        // T-LogLaunchIdentity S2：run profile hint 早登记——attach 是异步的（3s 静默等待），
+        // 会话创建要读这张表，故在请求线程解出 pid 后立即登记（S3 命令行兜底在 attach 线程补空）。
+        if (candidatePid != null && identityHint != null) {
+            launchIdentityByPid[candidatePid] = identityHint
+        }
         // T-PremainReattach S2/P4：暂停通道与 attach 端口命中必须先于目标探测——通道/端口本身
         // 已证明该 pid 曾是本插件目标，不能因本轮 target inspector 判为 NON_JAVA/HELPER 或
         // 启动文件读失败而丢掉「重开增强即恢复」的入口。
@@ -608,6 +625,13 @@ class AgentManager(private val project: Project) : Disposable {
             LOG.info("attachToPid: pid=$pid 已挂载（幂等表命中），跳过")
             return online
         }
+        // T-LogLaunchIdentity S3：attach 前兜底解析身份（hint 已在表内则直接复用；否则命令行主类 + PSI
+        // 反查模块）——本函数在 attach 后台线程执行，PSI 读操作合规，绝不进渲染路径。
+        runCatching { resolveAttachIdentity(pid, processHandler) }
+            .onFailure {
+                if (FatalErrors.isFatal(it)) throw it
+                LOG.warn("attachToPid: pid=$pid 启动身份解析异常（非致命——条目不带身份）", it)
+            }
         val session = try {
             attachSessionFactory(pid)
         } catch (t: Throwable) {
@@ -767,7 +791,7 @@ class AgentManager(private val project: Project) : Disposable {
      * 创建会话：解压 agent jar → ServerSocket 端口协商 → attach → accept（10s 超时）。
      * 返回 null = attach 后 agent 未在超时内连接（视同失败）。
      */
-    private fun createSession(pid: Long): AgentSession? {
+    private fun createSession(pid: Long, identity: LaunchIdentity? = null): AgentSession? {
         val jar = extractAgentJar() ?: run {
             notifyAgentFailure("增强捕获：agent 解压落盘失败，已回落控制台捕获")
             return null
@@ -775,6 +799,8 @@ class AgentManager(private val project: Project) : Disposable {
         // SEC-01：每会话随机 token——随 args 下发到目标 JVM，attach 链在 accept 后校验 HELLO 回带值
         val token = AgentProtocol.newSessionToken()
         val socket = attachAndOffer(jar, pid, token) ?: return null
+        // T-LogLaunchIdentity：绑定本次启动身份——hint（S2）优先，缺时用 S3 命令行解析（已在表内）。
+        val launchIdentity = identity ?: launchIdentityByPid[pid]
         // T-ReachAudit T-RA-01：会话与管理器共用同一时间源（心跳窗口判定跨「记 lastSeen」与
         // 「算过期」两侧，不同源则测试无法推进时间）
         return AgentSession(
@@ -792,7 +818,27 @@ class AgentManager(private val project: Project) : Disposable {
             // SEC-01：会话侧认证门用同一枚 token；首帧 HELLO 已在 attachAndOffer 里校验并消费
             expectedToken = token,
             initialHelloVerified = true,
+            // T-LogLaunchIdentity：启动身份绑定到会话（事件入口据此写入条目两字段）
+            launchIdentity = launchIdentity,
         )
+    }
+
+    /**
+     * T-LogLaunchIdentity S3：attach 前的启动身份兜底解析——表内已有 hint（S2）即用；否则从进程命令行
+     * 解主类 + PSI 反查模块（[LaunchIdentityResolver]）。**只在 attach 后台线程调用**（读启动文件 + PSI
+     * 读操作）。解析失败/非 Java 进程一律 null（零劣化）。
+     */
+    private fun resolveAttachIdentity(pid: Long, handler: Any?): LaunchIdentity? {
+        launchIdentityByPid[pid]?.let { return it }
+        val resolved = runCatching {
+            LaunchIdentityResolver.resolveCommandLineIdentity(project, pid, handler)
+        }.getOrElse { t ->
+            if (FatalErrors.isFatal(t)) throw t
+            LOG.warn("attach 启动身份解析失败（pid=$pid，非致命——条目不带身份）", t)
+            null
+        } ?: return null
+        launchIdentityByPid[pid] = resolved
+        return resolved
     }
 
     /** agent jar 提取一次缓存（T-PS4-03）：解压 + deleteOnExit 登记只做一次；失败不缓存（下次 attach 重试）。 */
@@ -897,7 +943,10 @@ class AgentManager(private val project: Project) : Disposable {
      * 传 null = 未知放行）。低于 agent 产物（major 52）时跳过注入并给一次性提示——JDK 6/7 上
      * `-javaagent` 载不动入口类，JVM 会直接终止，用户的应用根本起不来。
      */
-    internal fun preparePremainVmOption(targetJvmMaxMajor: Int? = null): String? {
+    internal fun preparePremainVmOption(
+        targetJvmMaxMajor: Int? = null,
+        launchIdentity: LaunchIdentity? = null,
+    ): String? {
         val enabled = isEnhancedEnabled()
         if (!enabled) {
             val reason = (PremainInjection.decide(false) as PremainInjection.Decision.Skip).reason
@@ -917,7 +966,7 @@ class AgentManager(private val project: Project) : Disposable {
             return null
         }
         val jar = extractPremainAgentJar()
-        val channel = if (jar != null) openPremainChannelBinding() else null
+        val channel = if (jar != null) openPremainChannelBinding(launchIdentity) else null
         val port = channel?.port
         return when (val decision = PremainInjection.decide(true, jar != null, port, targetJvmMaxMajor)) {
             is PremainInjection.Decision.Inject -> {
@@ -975,13 +1024,14 @@ class AgentManager(private val project: Project) : Disposable {
      *
      * 返回 null 的两条路径（绑定失败 / 挂起通道超上限）都只记日志：调用方回落 attach/桥。
      */
-    internal fun openPremainChannel(): Int? = openPremainChannelBinding()?.port
+    internal fun openPremainChannel(identity: LaunchIdentity? = null): Int? =
+        openPremainChannelBinding(identity)?.port
 
     /**
      * [openPremainChannel] 的实体：返回通道本身（调用方要取 token 下发给 `-javaagent`）。
      * 失败路径（绑定失败 / 超上限）一律返回 null 并留日志，调用方回落 attach/桥。
      */
-    private fun openPremainChannelBinding(): PremainChannel? {
+    private fun openPremainChannelBinding(identity: LaunchIdentity? = null): PremainChannel? {
         prunePremainChannels()
         if (premainChannels.size >= MAX_PREMAIN_CHANNELS) {
             LOG.warn("openPremainChannel: 挂起通道已达上限 $MAX_PREMAIN_CHANNELS——本次不注入（回落 attach/桥）")
@@ -997,7 +1047,9 @@ class AgentManager(private val project: Project) : Disposable {
             return null
         }
         // SEC-01：每通道（= 一次运行）一枚随机 token，随 `-javaagent` 参数下发；agent 重连复用同枚
-        val channel = PremainChannel(server.localPort, server, clockMs(), AgentProtocol.newSessionToken())
+        // T-LogLaunchIdentity S1：身份挂在通道上——同一次运行的首次回连与后续重连/暂停恢复都读它，
+        // 天然保留（resume 复用同一 channel 对象）。
+        val channel = PremainChannel(server.localPort, server, clockMs(), AgentProtocol.newSessionToken(), identity)
         premainChannels.add(channel)
         registerChannelDisposable(channel)
         // T-ReleasePerf8（S5 挂死修复）：启动即取新代（0→1），后续 resume 递增取代
@@ -1259,6 +1311,8 @@ class AgentManager(private val project: Project) : Disposable {
                 // SEC-01：会话侧认证门用通道那枚 token；首帧 HELLO 已在本方法开头校验并消费
                 expectedToken = channel.token,
                 initialHelloVerified = true,
+                // T-LogLaunchIdentity S1：身份随 premain 通道带到会话（重连/暂停恢复共用同一通道对象）
+                launchIdentity = channel.launchIdentity,
             )
             // T-PremainReattach：提交段入锁（与 shutdownAll 清表+暂停分流互斥）——门禁复核放最前：
             // 关开关与首次会话构建并发时，不得把会话登记进已清空的会话表（复活态：用户已关增强
@@ -1539,6 +1593,8 @@ class AgentManager(private val project: Project) : Disposable {
             // T-PS4-03：死会话顺带清幂等表——pid 对应进程已消亡，残留会让该 pid 复用/重启后
             // 无法重挂；[shutdownAll] 的全表清空语义保留不动。
             dead.forEach { attachedPids.remove(it.pid) }
+            // T-LogLaunchIdentity：身份表同生命周期回收（死 pid 的启动身份不再有意义）
+            dead.forEach { launchIdentityByPid.remove(it.pid) }
             updateOnline()
             // T-PS5-04：会话摘除后推断 URL 同步（全摘完 → 清条目，推断回落数据源 URL）
             onSessionLifecycleChanged()
@@ -1710,7 +1766,8 @@ class AgentManager(private val project: Project) : Disposable {
             return false
         }
         // SEC-01：沿用当初 attach 下发的那枚 token（agent 手里的 args 不会变——换一枚等于把真回连全拒掉）
-        val channel = PremainChannel(port, server, clockMs(), binding.token)
+        // T-LogLaunchIdentity：attach 端口 re-bind 恢复的通道沿用该 pid 已登记的身份
+        val channel = PremainChannel(port, server, clockMs(), binding.token, launchIdentityByPid[pid])
         channel.claimed = true
         channel.claimedAtMs = clockMs()
         channel.pid = pid
@@ -1740,6 +1797,8 @@ class AgentManager(private val project: Project) : Disposable {
     internal fun onRunEnded() {
         // T-FirstUsePremainConsent S2 频次收敛：attach 兜底通知改为「每项目会话至多一次」——
         // 运行结束**不再**复位该标记（复位会让每次 Run / 重启项目都重弹同一条能力边界告知）。
+        // T-LogLaunchIdentity：本次运行结束 → 清掉已无存活会话的 pid 身份（仍在线会话保留其登记）。
+        launchIdentityByPid.keys.removeIf { pid -> sessions.none { it.pid == pid } }
         if (premainChannels.isEmpty()) return
         val closed = premainChannels.size
         closePremainChannels()
@@ -1757,6 +1816,8 @@ class AgentManager(private val project: Project) : Disposable {
             sessions.forEach { it.close() }
             sessions.clear()
             attachedPids.clear()
+            // T-LogLaunchIdentity：关开关清身份表（与会话/幂等表同收口，不留悬空身份）
+            launchIdentityByPid.clear()
             // T-PS4-03：关闭开关同时清排队去抖表——关后不应残留排队记忆（3s 窗内的重复启动照常重判）
             pendingPids.clear()
             // T-M56Phase2-Premain：待回连通道一并关掉（关后即便 agent 回连也会被 isEnhancedActive 挡下，
@@ -1871,6 +1932,8 @@ class AgentManager(private val project: Project) : Disposable {
             // T-PS4-03：服务随 project 生命周期，去抖/幂等表一并清空（不引入跨项目残留）
             pendingPids.clear()
             attachedPids.clear()
+            // T-LogLaunchIdentity：启动身份表随项目销毁一并清空
+            launchIdentityByPid.clear()
             // T-M56Phase2-Premain：待回连通道随项目销毁一并关闭
             closePremainChannels()
             executor.shutdownNow()

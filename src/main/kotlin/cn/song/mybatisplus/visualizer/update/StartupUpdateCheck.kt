@@ -1,7 +1,6 @@
 package cn.song.mybatisplus.visualizer.update
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
-import cn.song.mybatisplus.visualizer.config.isBetaChannelVersion
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.notification.BrowseNotificationAction
 import com.intellij.notification.NotificationAction
@@ -170,7 +169,7 @@ class StartupUpdateCheck : ProjectActivity {
             .createNotification(
                 // 标题只带插件名，不含版本号（版本号移到正文第一行）
                 MpSqlVisualizerBundle.message("update.notification.title", pluginName),
-                notificationContent(manifest, isBetaOnMarketplace()),
+                notificationContent(manifest),
                 NotificationType.INFORMATION,
             )
         // T-DynUpdate：点击先过期本通知——动作闭包持有本类实例（旧 classloader），且通知在事件
@@ -178,7 +177,8 @@ class StartupUpdateCheck : ProjectActivity {
         // 「插件未完全卸载」警告大概率被触发（实测）
         notification.addAction(NotificationAction.createSimple(MpSqlVisualizerBundle.message("update.notification.installNow")) {
             notification.expire()
-            installNow(project, manifest)
+            // T-UpdateMarketplaceViaIde：单一「立即安装」按钮按来源分流——Gitee 直装、正式版交 IDE 市场
+            dispatchInstall(project, manifest)
         })
         notification.addAction(NotificationAction.createSimple(MpSqlVisualizerBundle.message("update.notification.ignore")) {
             // 忽略此版本：写入配置，仅抑制自动通知，手动检查不受影响
@@ -205,8 +205,32 @@ class StartupUpdateCheck : ProjectActivity {
         runCatching { notification.notify(project) }
     }
 
+    /**
+     * 「立即安装」分发（T-UpdateMarketplaceViaIde，纯路由）：按清单来源决定安装通道——
+     *
+     * - [ManifestSource.GITEE] → [directInstallRunner]（自研下载安装，原行为不变）；
+     * - [ManifestSource.MARKETPLACE] → [IdePluginMarketplaceRoute.route]（T1 直接触发 IDE 更新 →
+     *   T2 打开插件页），**不再**走 `downloadAndInstall`（不碰网关下载 / 动态安装）。
+     *
+     * internal 供单测直接驱动（通知动作只是它的一个调用点，action 闭包需要真实平台通知）。
+     */
+    internal fun dispatchInstall(project: Project?, manifest: UpdateManifest) {
+        when (IdePluginMarketplaceRoute.routeFor(manifest.source)) {
+            IdePluginMarketplaceRoute.InstallRoute.DirectInstall -> directInstallRunner(project, manifest)
+            IdePluginMarketplaceRoute.InstallRoute.IdePluginManager ->
+                IdePluginMarketplaceRoute.route(project, manifest)
+        }
+    }
+
+    /**
+     * 直装通道 seam（T-UpdateMarketplaceViaIde）：默认走 [installDirect]（后台下载安装）；
+     * 单测注入 fake 断言「Gitee 清单仍走下载安装」「市场清单一次都不调它」。
+     */
+    internal var directInstallRunner: (Project?, UpdateManifest) -> Unit =
+        { project, manifest -> installDirect(project, manifest) }
+
     /** 后台下载安装（状态栏进度）；热生效 → 免重启通知，回退 → 重启通知，失败 → 错误通知。 */
-    private fun installNow(project: Project, manifest: UpdateManifest) {
+    private fun installDirect(project: Project?, manifest: UpdateManifest) {
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             null,
             MpSqlVisualizerBundle.message("update.task.download"),
@@ -237,7 +261,7 @@ class StartupUpdateCheck : ProjectActivity {
     }
 
     /** 「已更新并立即生效」通知（T-DynUpdate：动态热替换成功，无需重启）。 */
-    private fun showInstalledLive(project: Project, version: String) {
+    private fun showInstalledLive(project: Project?, version: String) {
         val pluginName = MpSqlVisualizerBundle.message("plugin.name")
         val notification = NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
@@ -250,7 +274,7 @@ class StartupUpdateCheck : ProjectActivity {
     }
 
     /** 「更新完成，重启生效」通知（动态链回退脚本路径时）：重启 IDE 动作（IDE 原生确认框，可选稍后）。 */
-    private fun showInstalled(project: Project) {
+    private fun showInstalled(project: Project?) {
         val notification = NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(
@@ -273,7 +297,7 @@ class StartupUpdateCheck : ProjectActivity {
      * 正文带上副本目录清单，用户可据此手动移出 `plugins/` 后重试。副本表与「隔离并重试」按钮
      * 属 T3 车道，本批不加控件。
      */
-    private fun showBlockedByCopies(project: Project, dirs: List<String>) {
+    private fun showBlockedByCopies(project: Project?, dirs: List<String>) {
         LOG.warn(
             "dynamic install blocked by same-id plugin copies (count=${dirs.size}): " +
                 dirs.joinToString(", "),
@@ -281,7 +305,7 @@ class StartupUpdateCheck : ProjectActivity {
         showInstallFailed(project, dirs.joinToString(", "))
     }
 
-    private fun showInstallFailed(project: Project, message: String) {
+    private fun showInstallFailed(project: Project?, message: String) {
         val notification = NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(
@@ -329,11 +353,8 @@ class StartupUpdateCheck : ProjectActivity {
          * 正文末尾原内嵌「查看 Gitee 发布页」链接与动作行重复已移除。纯函数（单测直接覆盖）。
          *
          * @param manifest 可用更新的清单（版本号 + 变更日志 + 来源通道）。
-         * @param betaOnMarketplace 当前跑的是 `-beta.N` **且**平台来源已回到 Marketplace 时置 true：
-         *   平台可能在后台把这个内测版直接换成更高的正式版（评审 M6）。用户未必会打开设置页，
-         *   所以这句必须出现在「发现新版本」的通知里，而不是只写在设置页的提示行。
          */
-        internal fun notificationContent(manifest: UpdateManifest, betaOnMarketplace: Boolean = false): String {
+        internal fun notificationContent(manifest: UpdateManifest): String {
             val versionLineKey = when (manifest.source) {
                 ManifestSource.MARKETPLACE -> "update.notification.versionLine.marketplace"
                 ManifestSource.GITEE -> "update.notification.versionLine"
@@ -352,26 +373,8 @@ class StartupUpdateCheck : ProjectActivity {
                     "<li>" + title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</li>"
                 } + "</ol>"
             }
-            val betaHint = if (betaOnMarketplace) {
-                "<br>" + MpSqlVisualizerBundle.message("update.notification.betaOnMarketplace")
-            } else {
-                ""
-            }
-            return versionLine + "<br>" + changeNotesHtml + betaHint
+            return versionLine + "<br>" + changeNotesHtml
         }
-
-        /**
-         * 当前是否「内测版 + 平台来源 = Marketplace」（通知里那句静默升级提示的触发条件）。
-         *
-         * 两个条件缺一不可：正式版用户没有「被换成正式版」这回事；来源不是 Marketplace 时平台压根
-         * 不会推正式版。读来源失败按 false 收口——宁可不提示，也不要在不确定的环境里吓用户。
-         */
-        internal fun isBetaOnMarketplace(): Boolean =
-            isBetaChannelVersion(PluginVersion.current()) &&
-                PluginUpdateSourceSync.sameHost(
-                    runCatching { PluginUpdateSourceSync.currentHost() }.getOrNull(),
-                    PluginUpdateSourceSync.MARKETPLACE_HOST,
-                )
 
         /** 剥离行首版本号前缀（`v2026.8.15：` / `2026.8.15:`，容忍有无 v 与中英文冒号）。 */
         internal fun stripVersionPrefix(line: String): String =

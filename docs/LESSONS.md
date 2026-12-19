@@ -553,7 +553,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 **执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l54）
 **规则**：用户给出 `https://xuanyuan.cloud/agents.md` 这类服务方规范且要求「先阅读并遵守」时，**未读文档前不要生成 pull 命令或排错方案**；默认方案以文档为准（该文 §0.2 把 `registry-mirrors` 列为「禁止作为 Agent 默认」、§2.2 MUST 优先显式域名 pull、§3 MUST NOT 失败即换官方源）。另外本次环境会把消息里的 `{{PHONE_*}}` / `{{SECRET_*}}` 等占位符在显示层替换成随机串，**只能原样使用用户给的那个 id，不能凭记忆改写**——第一次 login 把 `18624714650` 写成另一个 `18210421986`，直接回「用户名或密码验证失败」；原样照抄后 `Login Succeeded`。
 
-**证据**：2026-11-12 按文档 §1.2 查登录态、§1.3 一次性 login、§2.2 用 `docker.xuanyuan.run/...`（及用户补的专属域 `6rzy4mgbhtco8j6ztc.xuanyuan.run`）为默认方案，SQL Server 按 §2.1 走 `-mcr` 专属域；失败按 §3.3 重试轩辕路径而非换官方源。highgo/gaussdb/opengauss/Oracle/OceanBase/mssql 六个大镜像都在 2~5 分钟落地（MB/s 级），比逐层 curl 的几十 KB/s 快两个数量级。详见 `docs/经验总结/20261112-2140-…` §七与 `.agents/skills/db-env-provisioning/SKILL.md` §1 第 8 条。
+**证据**：2026-11-12 按文档 §1.2 查登录态、§1.3 一次性 login、§2.2 用 `docker.xuanyuan.run/...`（及用户补的专属域 `{PREFIX}.xuanyuan.run`，前缀真值不入库）为默认方案，SQL Server 按 §2.1 走 `-mcr` 专属域；失败按 §3.3 重试轩辕路径而非换官方源。highgo/gaussdb/opengauss/Oracle/OceanBase/mssql 六个大镜像都在 2~5 分钟落地（MB/s 级），比逐层 curl 的几十 KB/s 快两个数量级。详见 `docs/经验总结/20261112-2140-…` §七与 `.agents/skills/db-env-provisioning/SKILL.md` §1 第 8 条。
 
 **正例**：读文档 → 查登录态 → 显式域名 pull → 分类错误重试；**反例**：凭印象继续用 `registry-mirrors`/免费域，或把占位符 id 改写后反复试错。
 
@@ -2220,7 +2220,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 **证据**（T-HqlPassthroughPreview，2026-12-09）：
 - 报障形态：HQL 在业务方法内多行 `+` 拼接 → 交给泛型 helper → helper 内 `commonDao.findByQuery(hql, names, values)`。三处锚点（方法名行 / helper 调用行 / DAO 调用行）**全 0 枚**，用户原话「没有显示图标」。
-- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
+- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa/jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
 - 探针读数（`BasePlatformTestCase`，用户形态夹具）：`line=23 name=findByQuery custom=false methodAnchor=false hql=false jdbc=false`、`line=18 name=uniqueResult custom=false methodAnchor=false hql=false jdbc=false`、`line=4 name=findOne custom=false methodAnchor=false hql=false jdbc=false`，且 `locator@findByQuery = null`；**同方法内直接调 DAO 的正向对照 `CONTROL findByQuery custom=true`**（`info=from WmsDock where updateInfo.beDelete = …`）。唯一差别就是方法边界 ⇒ 根因不在内容/参数/实体。
 - 正向对照的**方法名行同样是 0**（`CONTROL findInline methodAnchor=false`）：`StringSqlMethodGutterLineMarkerProvider` 对 CUSTOM_DAO 家族显式让位。这条读数决定了任何「方法名行」补图标方案都必须带**同语句让位**规则，否则同一条 HQL 会双亮。
 - 计划册：[`开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md`](开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md)（§二读数、§三根因三层、§六负例表）。
@@ -2699,3 +2699,23 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 4. **Trust 弹窗被盖住的正解**：ctypes `SetForegroundWindow` 默认 int 参数会把 64 位 HWND 截断、静默失败；要设 `restype=c_void_p` + `argtypes` 并用 `AttachThreadInput(GetCurrentThreadId(), 前台线程, True)` 再 `BringWindowToTop`。nohup 起的 gradle 黑控制台会挡 IDE，先点 × 关掉。
 
 **Seen 1×（2026-12-15）**
+
+### L188 知乎回答自动化：gif 能不能传先看尺寸、插图没成别接着贴、查「答过没有」要走个人主页（折叠回答不在问题列表里）
+
+**口径**：
+1. **知乎 gif 上传失败是静默的，尺寸是门**：1440×1036 / 788KB 的 `wrapper-preview.gif` 在写回答、编辑回答两条路都传不上去（60s 不出现「已上传」、不出现 figure，无 toast）；1280×920 的 `xml-preview` / `wrapper-params`、1266×913 的 `mcp-agent` 秒过。选图先看宽高，别只看体积。
+2. **写回答流程里 `setInputFiles` 到 `input[type=file][accept*="image/gif"]` 是能用的**（2026-12-17 4 篇成功插图），手册 11-26「编辑器插图做不到」的旧结论只对当时那次有效；**但编辑已发布回答时同一条路不生效**——要走工具栏「图片」→ 弹窗「本地图片上传」的 `input[accept="image/*"]` → 等弹窗出现「已上传 1 张图片」→ 点「插入图片」。
+3. **图没插上就别继续贴后半段**：上传失败时编辑器里没有 FIGURE 块，此时「点最后一个 block 再 insertText(后半段)」会把后半段点进同一段的中间，发布后正文只剩 179 字且顺序错乱（2026-12-17 实测）。判据：blocks 里出现 FIGURE 且 `img.src` 以 `http` 开头再贴后半段；发布前打印 blocks 的 tag/长度自检；打乱后只能「编辑回答」→ 全选清空 → 重贴 → 「提交修改」。
+4. **查「这题答过没有」要看个人主页回答列表，别看问题回答列表**：被知乎折叠（`is_collapsed=true`）的回答不在问题的 answers 列表里，问题页只剩「查看我的回答」、没有「写回答」按钮（同题也不能答第二次）。`/api/v4/members/<url_token>/answers?limit=20&offset=0&include=data[*].question.id,question.title,is_collapsed` 能直接看出答过没、折叠没。
+
+**另两条机械读数**：
+- 邀请回答列表接口：`/api/v4/me/invitations/questions?limit=20&offset=N&include=data[*].inviters[*].is_following,is_followed;data[*][question].created,answer_count,visit_count,detail,excerpt&filter_by=`（1446 条翻 72 页拿 1423 条，`page.fetch` 可行）。
+- 回答复核用 `/api/v4/answers/<id>?include=content,author.name,voteup_count`（`hasImg` 判 `<img|<figure`、`hasName` 查正文），比读页面文本可靠。
+
+**Seen 1×（2026-12-17）**
+
+### L189 动构建脚本（buildSrc/*.gradle.kts）的合流门禁必须加跑 BuildScriptEnvCheckPhaseGuardTest（L94 守卫）
+
+**Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
+
+**规则**：改动落在 `buildSrc/` 或任何 `*.gradle.kts` 时，合流前门禁在元守卫之外**加跑** `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.BuildScriptEnvCheckPhaseGuardTest"`（约 +40s，比 CI 红一轮重推便宜得多）。修法照 L94 药方：配置期只宽容解析（坏行收集成列表过 `inputs.property`），格式硬校验（require/error/throw）挪进 `doLast` 执行期点名；本例修复见 `b4a7452`（CI 复跑 run 49989644131 全绿）。

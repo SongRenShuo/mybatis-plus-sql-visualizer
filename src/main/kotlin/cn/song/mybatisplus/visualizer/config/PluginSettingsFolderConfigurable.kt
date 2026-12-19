@@ -129,9 +129,7 @@ class PluginSettingsFolderConfigurable : Configurable {
 
         // 2) 匹配的设置项内容
         for (field in ALL_SEARCHABLE_FIELDS) {
-            val label = field.searchLabel.lowercase()
-            val tooltip = field.searchTooltip.lowercase()
-            if (label.contains(q) || tooltip.contains(q)) {
+            if (searchEntryMatches(query, field.searchLabel, field.searchTooltip, field.aliases)) {
                 listModel.addElement(SearchItem.FieldItem(
                     fieldLabel = field.searchLabel,
                     fieldTooltip = field.searchTooltip,
@@ -402,12 +400,21 @@ class PluginSettingsFolderConfigurable : Configurable {
         val ref: SubPageRef,
     )
 
-    /** 可搜索的设置项字段 */
+    /**
+     * 可搜索的设置项字段。
+     *
+     * [aliases]＝T-SettingsSearchCjkAlias 的「检索别名」通道：给中文长文案条目补若干**短词**
+     * （如「启动类」「模块名」），使 IDE 全局设置搜索能按短词命中——平台索引按分隔符切词，
+     * 中文长句整句成一个词条，短词查询与之不等价（见 `PluginSettingsSearchableOptionContributor`）。
+     * 别名是**检索词不是界面文案**：不进 UI、不参与控件配对，主 label 文案不变；
+     * 文案一律放 bundle（`<键>.alias`，`|` 分隔）以免 Kotlin 硬编码中文。
+     */
     private data class SearchableField(
         val searchLabel: String,
         val searchTooltip: String,
         val pageLabelKey: String,
         val ref: SubPageRef,
+        val aliases: List<String> = emptyList(),
     )
 
     /**
@@ -647,6 +654,9 @@ class PluginSettingsFolderConfigurable : Configurable {
             fields.add(SearchableField(b.message("settings.log.slowQueryThreshold"), b.message("settings.log.slowQueryThreshold.tip"), "settings.section.sqlLog", l))
             // T-LogMethodName：新开关必须登记（SettingsPanelSearchableGuardTest 断言一；禁入 UNINDEXED_SWITCH_KEYS）
             fields.add(SearchableField(b.message("settings.log.showMethod"), b.message("settings.log.showMethod.tip"), "settings.section.sqlLog", l))
+            // T-LogLaunchIdentity：新开关必须登记（与 logShowMethodCheck 同分区；SettingsPanelSearchableGuardTest 断言一）
+            // T-SettingsSearchCjkAlias：本条目文案是中文长句，全局搜索短词不命中 ⇒ 补 bundle 别名（短词）通道
+            fields.add(SearchableField(b.message("settings.log.showLaunchIdentity"), b.message("settings.log.showLaunchIdentity.tip"), "settings.section.sqlLog", l, parseAliasList(b.message("settings.log.showLaunchIdentity.alias"))))
             fields.add(SearchableField(b.message("settings.log.hibernate.enabled"), b.message("settings.log.hibernate.enabled.tip"), "settings.section.sqlLog", l))
             fields.add(SearchableField(b.message("settings.log.hibernate.sqlPrefix"), b.message("settings.log.hibernate.sqlPrefix.tip"), "settings.section.sqlLog", l))
             fields.add(SearchableField(b.message("settings.log.hibernate.paramPrefix"), b.message("settings.log.hibernate.paramPrefix.tip"), "settings.section.sqlLog", l))
@@ -772,6 +782,7 @@ class PluginSettingsFolderConfigurable : Configurable {
                 tooltip = it.searchTooltip,
                 pageDisplayName = MpSqlVisualizerBundle.message(it.pageLabelKey),
                 configurableId = it.ref.id,
+                aliases = it.aliases,
             )
         }
 
@@ -781,6 +792,39 @@ class PluginSettingsFolderConfigurable : Configurable {
             val tooltip: String,
             val pageDisplayName: String,
             val configurableId: String,
+            /** 检索别名（短词）；索引侧逐条独立注册，主 label 文案不受影响。 */
+            val aliases: List<String> = emptyList(),
         )
+
+        /**
+         * T-SettingsSearchCjkAlias：解析 bundle 里的别名串（`|` 分隔）为检索词清单。
+         *
+         * 逐项 `trim()`、丢空串、去重并保留首次出现顺序——bundle 是人工维护的自由文本，
+         * 多打一个 `|` 或重复一个词不应产生空词条/重复词条（重复注册会让索引里出现同词多条）。
+         */
+        internal fun parseAliasList(raw: String): List<String> =
+            raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+        /**
+         * T-SettingsSearchCjkAlias：页内搜索的命中判定（纯函数，供 `rebuildList` 与测试共用）。
+         *
+         * 与 IDE 全局搜索对齐三条通道：主 label、tooltip、别名。查询词按 `trim().lowercase()`
+         * 归一（大小写/首尾空白不敏感），空查询不命中任何条目（空态由调用方单独处理）。
+         *
+         * **抽成纯函数的目的**：命中语义是本任务的核心判据（「启动类」必须命中本条目、
+         * 无意义词必须不命中），`rebuildList` 依赖 Swing 组件树不便断言，纯函数可被
+         * `SettingsSearchAliasTest` 直接钉住，也能用于反向探针（去掉别名注册后必红）。
+         */
+        internal fun searchEntryMatches(
+            query: String,
+            label: String,
+            tooltip: String,
+            aliases: List<String> = emptyList(),
+        ): Boolean {
+            val q = query.trim().lowercase()
+            if (q.isEmpty()) return false
+            if (label.lowercase().contains(q) || tooltip.lowercase().contains(q)) return true
+            return aliases.any { it.lowercase().contains(q) }
+        }
     }
 }

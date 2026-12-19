@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import java.io.File
 import java.util.jar.JarFile
 
@@ -46,14 +47,17 @@ import java.util.jar.JarFile
  */
 internal object JpaJarFixture {
 
+    private val demoRoot: File = DemoLayout.demoRoot()
+
     /** 制品文件名（与 Maven 坐标 `cn.song:jpa-jar-model-lib:1.0.0` 对应）。 */
     const val FILE_NAME: String = "jpa-jar-model-lib-1.0.0.jar"
 
     /** 测试资源里的 classpath 路径（`src/test/resources/` 下）。 */
     const val RESOURCE_PATH: String = "fixtures/$FILE_NAME"
 
-    /** 同级 demo 仓相对路径（`target/` 产物）。 */
-    const val DEMO_RELATIVE_PATH: String = "mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/$FILE_NAME"
+    /** 同级 demo 仓相对路径（`target/` 产物）；族前缀按布局表对新/旧布局自动探测。 */
+    val DEMO_RELATIVE_PATH: String =
+        "${demoRoot.name}/${DemoLayout.relativePath(demoRoot, "jpa-jar-model-lib")}/target/$FILE_NAME"
 
     /** 本机 m2 相对 `user.home` 的路径。 */
     const val M2_RELATIVE_PATH: String = ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/$FILE_NAME"
@@ -67,9 +71,9 @@ internal object JpaJarFixture {
     /** 第二个制品的测试资源 classpath 路径。 */
     const val BASE_LIB_RESOURCE_PATH: String = "fixtures/$BASE_LIB_FILE_NAME"
 
-    /** 第二个制品的同级 demo 仓相对路径（`jpa-jar-base-lib/target/` 产物）。 */
-    const val BASE_LIB_DEMO_RELATIVE_PATH: String =
-        "mybatis-plus-sql-visualizer-demo/jpa-jar-base-lib/target/$BASE_LIB_FILE_NAME"
+    /** 第二个制品的同级 demo 仓相对路径（`jpa-jar-base-lib/target/` 产物；族前缀同上探测）。 */
+    val BASE_LIB_DEMO_RELATIVE_PATH: String =
+        "${demoRoot.name}/${DemoLayout.relativePath(demoRoot, "jpa-jar-base-lib")}/target/$BASE_LIB_FILE_NAME"
 
     /** 第二个制品在本机 m2 相对 `user.home` 的路径。 */
     const val BASE_LIB_M2_RELATIVE_PATH: String =

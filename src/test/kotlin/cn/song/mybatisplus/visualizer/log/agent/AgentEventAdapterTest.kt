@@ -283,4 +283,35 @@ class AgentEventAdapterTest {
         assertFalse("password 值不得入条目", e.databaseName!!.contains("s3cret"))
         assertFalse("user 值不得入条目", e.databaseName!!.contains("app"))
     }
+
+    // ---------- T-LogLaunchIdentity：启动身份写入条目两字段 ----------
+
+    @Test
+    fun `toEntry带身份_写入模块名与启动类`() {
+        val identity = LaunchIdentity("demo", "com.example.JoinDemoApplication")
+        val entry = AgentEventAdapter.toEntry(event("SELECT 1"), identity)
+        assertEquals("demo", entry.launchModuleName)
+        assertEquals("com.example.JoinDemoApplication", entry.launchMainClass)
+    }
+
+    @Test
+    fun `toEntry不带身份_两字段为null`() {
+        val entry = AgentEventAdapter.toEntry(event("SELECT 1"))
+        assertNull(entry.launchModuleName)
+        assertNull(entry.launchMainClass)
+        // 显式 null 与缺省同义
+        val explicit = AgentEventAdapter.toEntry(event("SELECT 1"), null)
+        assertNull(explicit.launchModuleName)
+        assertNull(explicit.launchMainClass)
+    }
+
+    @Test
+    fun `toEntry身份半空_只写已知一半`() {
+        val onlyMain = AgentEventAdapter.toEntry(event("SELECT 1"), LaunchIdentity(null, "com.example.App"))
+        assertNull(onlyMain.launchModuleName)
+        assertEquals("com.example.App", onlyMain.launchMainClass)
+        val onlyModule = AgentEventAdapter.toEntry(event("SELECT 1"), LaunchIdentity("demo", null))
+        assertEquals("demo", onlyModule.launchModuleName)
+        assertNull(onlyModule.launchMainClass)
+    }
 }

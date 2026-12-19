@@ -74,7 +74,10 @@ open class SqlVisualizerHistorySearchTool : McpToolsetSupport("sqlv_history_sear
             allDates = allDates,
             maxResults = maxResults ?: HistorySearchService.DEFAULT_MAX_RESULTS,
         )
-        formatResult(searchHistory(resolveHistoryDir(project), query), detail = detail)
+        val result = searchHistory(resolveHistoryDir(project), query)
+        val text = formatResult(result, detail = detail)
+        // T-McpEnvelope（D3）：结果被预算裁剪（命中数上限）或扫描被条数上限截断 ⇒ 读数不完整 ⇒ partial
+        if (result.truncated || result.scanTruncated) McpEnvelope.partial(text) else McpEnvelope.exact(text)
     }
 
     /** 检索执行 + 入参异常转译（纯逻辑核之上的薄壳，普通 JUnit 可直测）。 */

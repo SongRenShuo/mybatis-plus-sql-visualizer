@@ -36,9 +36,22 @@ internal object AgentAttachTarget {
     )
     private const val MAX_TEXT = 256 * 1024
 
+    /** 判定结果 + 顺带解析出的主类 FQN（T-LogLaunchIdentity；[mainClass] 仅在 APPLICATION 时非空）。 */
+    private data class MainResolution(val decision: Decision, val mainClass: String? = null)
+
     /** ProcessHandle.Info API 已用本地 JDK17 javap 核实；仅访问指定 pid。 */
-    fun inspect(pid: Long, handler: Any?, readLaunchFiles: Boolean): Decision {
-        if (pid == ProcessHandle.current().pid()) return Decision.HELPER
+    fun inspect(pid: Long, handler: Any?, readLaunchFiles: Boolean): Decision =
+        inspectResolved(pid, handler, readLaunchFiles).decision
+
+    /**
+     * T-LogLaunchIdentity：与 [inspect] 同一套解析，但**顺带返回主类 FQN**（仅在判为 APPLICATION 时）。
+     * 判定/语义与 [inspect] 逐字一致（helper / 非 Java / 无法解析 → null），存量调用方零改动。
+     */
+    fun resolveMainClass(pid: Long, handler: Any?, readLaunchFiles: Boolean): String? =
+        inspectResolved(pid, handler, readLaunchFiles).mainClass
+
+    private fun inspectResolved(pid: Long, handler: Any?, readLaunchFiles: Boolean): MainResolution {
+        if (pid == ProcessHandle.current().pid()) return MainResolution(Decision.HELPER)
         val info = safely { ProcessHandle.of(pid).orElse(null)?.info() }
         val command = safely { info?.command()?.orElse(null) }
         val args = safely { info?.arguments()?.orElse(null) }
@@ -47,7 +60,7 @@ internal object AgentAttachTarget {
         val unavailable = if (readLaunchFiles) Decision.UNKNOWN else Decision.NEEDS_FILES
         if (command != null && args != null) {
             val result = classify(listOf(command) + args, fileReader, jarReader, unavailable)
-            if (result != Decision.UNKNOWN) return result
+            if (result.decision != Decision.UNKNOWN) return result
         }
         // Windows 的 Info.arguments 经常缺失。243 util-8.jar BaseProcessHandler.getCommandLine 已核实。
         val handlerCommand = safely {
@@ -57,12 +70,12 @@ internal object AgentAttachTarget {
         if (raw != null) {
             // Info.commandLine 可能未给带空格的可执行文件补引号，优先使用已知 executable 边界。
             if (command != null && raw.startsWith("$command ")) {
-                val tail = tokenize(raw.substring(command.length), false) ?: return Decision.UNKNOWN
+                val tail = tokenize(raw.substring(command.length), false) ?: return MainResolution(Decision.UNKNOWN)
                 return classify(listOf(command) + tail, fileReader, jarReader, unavailable)
             }
-            return classifyCommand(raw, fileReader, jarReader, unavailable)
+            return classifyCommandResolved(raw, fileReader, jarReader, unavailable)
         }
-        return Decision.UNKNOWN
+        return MainResolution(Decision.UNKNOWN)
     }
 
     fun classifyCommand(
@@ -70,15 +83,28 @@ internal object AgentAttachTarget {
         argFile: (String) -> String? = ::readArgFile,
         jarMain: (String) -> String? = ::readJarMain,
         unavailable: Decision = Decision.UNKNOWN,
-    ): Decision = tokenize(command, false)?.let { classify(it, argFile, jarMain, unavailable) } ?: Decision.UNKNOWN
+    ): Decision = classifyCommandResolved(command, argFile, jarMain, unavailable).decision
+
+    /** T-LogLaunchIdentity：命令行 → 主类 FQN（仅 APPLICATION；其余形态 null）。测试缝/采集链共用。 */
+    fun resolveMainClassFromCommand(
+        command: String,
+        argFile: (String) -> String? = ::readArgFile,
+        jarMain: (String) -> String? = ::readJarMain,
+        unavailable: Decision = Decision.UNKNOWN,
+    ): String? = classifyCommandResolved(command, argFile, jarMain, unavailable).mainClass
+
+    private fun classifyCommandResolved(
+        command: String, argFile: (String) -> String?, jarMain: (String) -> String?, unavailable: Decision,
+    ): MainResolution =
+        tokenize(command, false)?.let { classify(it, argFile, jarMain, unavailable) } ?: MainResolution(Decision.UNKNOWN)
 
     private fun classify(
         command: List<String>, argFile: (String) -> String?, jarMain: (String) -> String?,
         unavailable: Decision,
-    ): Decision {
+    ): MainResolution {
         val executable = command.firstOrNull()?.replace('\\', '/')?.substringAfterLast('/')?.lowercase()
-            ?: return Decision.UNKNOWN
-        if (executable !in setOf("java", "java.exe", "javaw", "javaw.exe")) return Decision.NON_JAVA
+            ?: return MainResolution(Decision.UNKNOWN)
+        if (executable !in setOf("java", "java.exe", "javaw", "javaw.exe")) return MainResolution(Decision.NON_JAVA)
         val tokens = command.drop(1).toMutableList()
         var i = 0
         var launcherMain: String? = null
@@ -87,12 +113,12 @@ internal object AgentAttachTarget {
         while (i < tokens.size) {
             val token = tokens[i]
             if (expandFiles && token.startsWith("@") && !token.startsWith("@@")) {
-                val text = argFile(token.drop(1)) ?: return unavailable
+                val text = argFile(token.drop(1)) ?: return MainResolution(unavailable)
                 expandedBytes += text.length
-                if (expandedBytes > MAX_TEXT) return Decision.UNKNOWN
-                val expanded = tokenize(text, true) ?: return Decision.UNKNOWN
+                if (expandedBytes > MAX_TEXT) return MainResolution(Decision.UNKNOWN)
+                val expanded = tokenize(text, true) ?: return MainResolution(Decision.UNKNOWN)
                 // Java argfiles 不支持递归。拒绝猜测嵌套形态，避免无限展开或误取后续参数。
-                if (expanded.any { it.startsWith("@") }) return Decision.UNKNOWN
+                if (expanded.any { it.startsWith("@") }) return MainResolution(Decision.UNKNOWN)
                 tokens.removeAt(i)
                 tokens.addAll(i, expanded)
                 continue
@@ -103,16 +129,16 @@ internal object AgentAttachTarget {
                     launcherMain = token.substringAfter('='); i++
                 }
                 token == "-jar" -> {
-                    val jar = tokens.getOrNull(i + 1) ?: return Decision.UNKNOWN
-                    return jarMain(jar)?.let { classifyMain(it, emptyList(), null) } ?: unavailable
+                    val jar = tokens.getOrNull(i + 1) ?: return MainResolution(Decision.UNKNOWN)
+                    return jarMain(jar)?.let { classifyMain(it, emptyList(), null) } ?: MainResolution(unavailable)
                 }
                 token == "-m" || token == "--module" -> {
-                    val module = tokens.getOrNull(i + 1) ?: return Decision.UNKNOWN
+                    val module = tokens.getOrNull(i + 1) ?: return MainResolution(Decision.UNKNOWN)
                     return moduleMain(module)
                 }
                 token.startsWith("--module=") -> return moduleMain(token.substringAfter('='))
                 token in operandOptions -> {
-                    if (i + 1 >= tokens.size) return Decision.UNKNOWN
+                    if (i + 1 >= tokens.size) return MainResolution(Decision.UNKNOWN)
                     i += 2
                 }
                 operandOptions.any { token.startsWith("$it=") } -> i++
@@ -120,37 +146,37 @@ internal object AgentAttachTarget {
                     token.startsWith("-agentlib:") || token.startsWith("-agentpath:") ||
                     token in setOf("-ea", "-da", "-esa", "-dsa", "-server", "-client", "--enable-preview", "-showversion") ||
                     token.startsWith("-ea:") || token.startsWith("-da:") -> i++
-                token.startsWith('-') || token.startsWith('@') -> return Decision.UNKNOWN
+                token.startsWith('-') || token.startsWith('@') -> return MainResolution(Decision.UNKNOWN)
                 else -> return classifyMain(token, tokens.drop(i + 1), launcherMain)
             }
         }
-        return Decision.UNKNOWN
+        return MainResolution(Decision.UNKNOWN)
     }
 
-    private fun moduleMain(module: String): Decision =
-        if ('/' in module) classifyMain(module.substringAfter('/'), emptyList(), null) else Decision.UNKNOWN
+    private fun moduleMain(module: String): MainResolution =
+        if ('/' in module) classifyMain(module.substringAfter('/'), emptyList(), null) else MainResolution(Decision.UNKNOWN)
 
-    private fun classifyMain(main: String, args: List<String>, launcherMain: String?, depth: Int = 0): Decision {
-        if (depth > 4 || main.isBlank()) return Decision.UNKNOWN
+    private fun classifyMain(main: String, args: List<String>, launcherMain: String?, depth: Int = 0): MainResolution {
+        if (depth > 4 || main.isBlank()) return MainResolution(Decision.UNKNOWN)
         // 243 idea_rt.jar javap：AppMainV2 优先 system property，否则 args[0]。
         if (main == "com.intellij.rt.execution.application.AppMainV2" || main == "com.intellij.rt.execution.application.AppMain") {
-            val actual = launcherMain ?: args.firstOrNull() ?: return Decision.UNKNOWN
+            val actual = launcherMain ?: args.firstOrNull() ?: return MainResolution(Decision.UNKNOWN)
             return classifyMain(actual, if (launcherMain == null) args.drop(1) else args, null, depth + 1)
         }
         if (main == "com.intellij.rt.execution.CommandLineWrapper") {
             // args[0] 是 classpath 文件；可选 @vm_params file、@app_params file，随后才是 main。
-            if (args.isEmpty()) return Decision.UNKNOWN
+            if (args.isEmpty()) return MainResolution(Decision.UNKNOWN)
             var index = 1
             if (!args[0].endsWith(".jar")) {
                 if (args.getOrNull(index) == "@vm_params") index += 2
                 if (args.getOrNull(index) == "@app_params") index += 2
             }
-            val actual = args.getOrNull(index) ?: return Decision.UNKNOWN
+            val actual = args.getOrNull(index) ?: return MainResolution(Decision.UNKNOWN)
             return classifyMain(actual, args.drop(index + 1), null, depth + 1)
         }
-        if (main in helperClasses || main.startsWith("org.jetbrains.idea.maven.server.")) return Decision.HELPER
+        if (main in helperClasses || main.startsWith("org.jetbrains.idea.maven.server.")) return MainResolution(Decision.HELPER)
         // 不整包封禁 com.intellij/org.jetbrains；JUnitStarter 和合法用户应用仍可捕获。
-        return Decision.APPLICATION
+        return MainResolution(Decision.APPLICATION, main)
     }
 
     /** 命令行只解引号，不吞 Windows 路径反斜杠；argfile 另按 Java 引号/注释/续行规则解析。 */

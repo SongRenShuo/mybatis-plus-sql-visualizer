@@ -278,6 +278,33 @@ class UpdateSectionTest : BasePlatformTestCase() {
         assertTrue("安装完成应显示重启按钮", section.restartButton.isVisible)
     }
 
+    fun testInstallMarketplaceSourceRoutesToIdeMarketplaceWithoutInstalling() {
+        // T-UpdateMarketplaceViaIde L2：正式版（Marketplace 来源）点「下载并安装」→ 不调 installRunner，
+        // 而是走 IDE 插件市场路由；状态停在 Available（本页不下载），状态行补一句「已移交」说明
+        var installCalls = 0
+        var routeCalls = 0
+        section.installRunner = { _, _ -> installCalls++; InstallResult.InstalledRestartRequired() }
+        section.marketplaceRouteRunner = { _, _ -> routeCalls++ }
+        section.renderCheck(
+            CheckResult.Available(
+                UpdateManifest(
+                    "2026.12.12",
+                    "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                    null, null, null,
+                    ManifestSource.MARKETPLACE,
+                ),
+            ),
+        )
+        section.installButton.doClick()
+        assertEquals("市场来源不得走自研下载安装", 0, installCalls)
+        assertEquals("市场来源必须走 IDE 插件市场路由", 1, routeCalls)
+        assertEquals("本页不下载安装，状态应停在 Available", UpdateSection.State.Available, section.state)
+        assertTrue(
+            "状态行应补一句「已移交插件市场」说明",
+            section.statusLabel.text.contains(MpSqlVisualizerBundle.message("settings.update.marketplace.handoff")),
+        )
+    }
+
     fun testRestartButtonClickInvokesRestartAction() {
         var restarts = 0
         section.restartAction = { restarts++ }

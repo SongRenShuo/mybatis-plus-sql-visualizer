@@ -205,6 +205,11 @@ internal class PremainChannel(
      * [AttachPortBinding]）——换了 token 就等于把真回连全拒掉。
      */
     val token: String,
+    /**
+     * T-LogLaunchIdentity S1：本次运行的启动身份（premain 扩展在 IDE 侧采集后挂到通道上）。
+     * 首次回连与后续全部重连/暂停恢复共用同一 channel 对象，身份天然保留；未知 null（不显示前缀）。
+     */
+    val launchIdentity: LaunchIdentity? = null,
 ) : Disposable {
 
     /** 是否已等到**首次**回连（[AgentManager.hasPendingPremainChannel] 的跳过判据读它）。 */
@@ -326,6 +331,11 @@ internal class AgentSession(
      * `false`，须由 HELLO 帧置位。
      */
     initialHelloVerified: Boolean = false,
+    /**
+     * T-LogLaunchIdentity：本次启动身份（模块名+启动类，IDE 侧采集）。事件入口把两字段写入条目
+     * （[AgentEventAdapter.toEntry]）。null = 无身份（控制台桥/旧 agent/未采集到），条目不显示前缀。
+     */
+    val launchIdentity: LaunchIdentity? = null,
 ) {
 
     private val LOG = Logger.getInstance(AgentSession::class.java)
@@ -613,7 +623,8 @@ internal class AgentSession(
                         }
                         return
                     }
-                    val entry = AgentEventAdapter.toEntry(event)
+                    // T-LogLaunchIdentity：把会话绑定的启动身份带进条目（模块名/启动类两字段）
+                    val entry = AgentEventAdapter.toEntry(event, launchIdentity)
                     // T-DevAcceptFix2 ⑤（20261006 第二轮验收）：事件到达打点——收到即计数
                     //（含后续被去重/屏蔽/展示链丢弃的）。面板零产出时据此分流「事件到没到」：
                     // N=0 → 查 agent 侧（织入/门禁/传输）；N>0 → 查消费侧。

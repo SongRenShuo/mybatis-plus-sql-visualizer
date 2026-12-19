@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.15-beta.3",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.15-beta.3/mybatis-plus-sql-visualizer-2026.12.15-beta.3.zip",
-  "changeNotes": "崩溃上报找不到业务帧时, 现在附一段平台帧摘要并打标记, 不再只给一条空栈\n异步预览回来的光标锚点先查有效性, 源码已变就取消本次预览, 不再拿失效 PSI 出 SQL\niBatis gutter 调用行在弹选择框前和选中回调里都复核锚点, 失效就拦下, 多候选正常预览不变\nSQL 转 Java 实体选择在回填与名字解析前复核 PSI 有效性, 死锚点不再抛异常, 正常候选照常生成代码",
-  "publishDate": "2026-12-15",
+  "version": "2026.12.19-beta.1",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.19-beta.1/mybatis-plus-sql-visualizer-2026.12.19-beta.1.zip",
+  "changeNotes": "SQL 日志来源位置前可显示 模块名#启动类名, 新设置项默认关闭, 开启后已捕获条目立即出现前缀, 历史条目随落盘一起带回\nSQL 类型筛选弹窗新增按启动类筛选小节, 勾选某个启动类就只留该应用条目, 未采集到启动身份的条目会被如实滤掉\nMCP 工具结果统一为 JSON 信封, 成功给 ok confidence data, 失败给 ok false 与 error 错误码 aliases, data.text 逐字保留旧文本, 另新增第 12 个工具 sqlv_index_stats\nIDE 设置搜索支持中文短词别名, 输入 启动类 模块名 等短词即可命中新开关那一项, 此前只能整句命中, 别名索引需重启 IDE 生效\n按启动类筛选弹窗收窄到约 260px 并把提示按中文标点断行, 启动类选项前置 IDE 原生蓝色类图标",
+  "publishDate": "2026-12-18",
   "sinceBuild": "243"
 }

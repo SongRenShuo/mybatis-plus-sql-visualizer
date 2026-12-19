@@ -158,4 +158,47 @@ class HeaderFragmentCacheTest : BasePlatformTestCase() {
             settings.loadState(snapshot)
         }
     }
+
+    /**
+     * 判据⑥（T-LogLaunchIdentity）：来源段缓存键含「来源前模块#启动类名」开关——切换后必须重算。
+     *
+     * 与判据⑤ 同理：来源段与静态段共用 `cachedHeaderKey`，键缺 `launchIdentityInSource`
+     * 这一维时开关切换会一直复用旧片段（用户视角＝「设置改了没反应」）。
+     */
+    fun test来源前启动身份开关切换后缓存失效重算() {
+        val settings = PluginSettings.getInstance()
+        val snapshot = settings.state.copy()
+        try {
+            // 关掉时间戳与耗时，把头部压到最短——避免 600px 列表把末尾来源段裁掉造成假红
+            settings.state.logTimestampEnabled = false
+            settings.state.showDurationInLogList = false
+            settings.state.showLaunchIdentityInLogList = false
+            val renderer = LogEntryListCellRenderer()
+            val l = list()
+            val e = LogSqlEntry(
+                rawSql = "SELECT 1",
+                restoredSql = "SELECT 1",
+                params = emptyList(),
+                timestamp = 1_700_000_000_000L,
+                sourceFile = "src/main/java/UserMapper.java",
+                sourceLine = 41,
+                launchModuleName = "mybatis-plus-join-demo",
+                launchMainClass = "com.example.JoinDemoApplication",
+            )
+            renderOnce(renderer, l, e)
+            val off = renderer.metaTextForTest
+            assertFalse("关闭态不得含身份片段: $off", off.contains("JoinDemoApplication"))
+
+            settings.state.showLaunchIdentityInLogList = true
+            renderOnce(renderer, l, e)
+            val on = renderer.metaTextForTest
+            assertTrue(
+                "打开后必须重算并显示身份片段（缓存键缺这一维就会一直是 $off）: $on",
+                on.contains("[mybatis-plus-join-demo#JoinDemoApplication]"),
+            )
+            assertTrue("来源位置仍在: $on", on.contains("[UserMapper.java:41]"))
+        } finally {
+            settings.loadState(snapshot)
+        }
+    }
 }

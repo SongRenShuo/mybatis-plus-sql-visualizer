@@ -520,6 +520,9 @@ class SqlLogAutoSaver(
                 entry.actualSql != null || entry.captureProvenance != CaptureProvenance.UNKNOWN ||
                 // T-DialectInferFix：方言名随 pd 载荷落盘，否则历史读回后日志预览又回落 MySQL
                 entry.dialectName != null ||
+                // T-LogLaunchIdentity：启动身份两字段任一在场也须写 pd 行——否则只有身份、没有其它扩展
+                // 字段的条目（无参无占位符）读回即丢前缀
+                entry.launchModuleName != null || entry.launchMainClass != null ||
                 entry.source == SqlSource.MCP || entry.source == SqlSource.SHARDINGSPHERE
             ) {
                 w.write("-- pd: ")

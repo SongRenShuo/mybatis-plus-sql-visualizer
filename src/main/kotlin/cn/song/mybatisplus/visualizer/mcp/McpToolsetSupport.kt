@@ -115,7 +115,10 @@ abstract class McpToolsetSupport(private val toolName: String) {
     // ------------------------------------------------------------------
 
     /**
-     * 审计包裹：成功/预期错误统一记 idea.log。非预期异常不在此吞（平台记 Internal error）。
+     * 审计包裹＋**信封出口**（T-McpEnvelope / D3）：成功/预期错误统一记 idea.log，并把结果装配成
+     * [McpEnvelope] 的唯一形状返回——工具方法的 audit 块返回 [McpEnvelope.ToolResult]（旧返回文本
+     * 逐字进 `data.text`，confidence/结构化字段由工具侧按自己的结构化信号判定），失败信封在此收口
+     * （11+1 个工具零处散装配，见 [McpEnvelope] 头注的 confidence 推导规则）。
      *
      *  **Long token＋审计上下文旁路——零跨挂起点引用结构（T-McpDynamicToolset 定案）**：
      *  suspend 函数中跨挂起点存活的**引用**（局部对象或参数，如 catch 分支读 tool/argsSummary、
@@ -136,7 +139,7 @@ abstract class McpToolsetSupport(private val toolName: String) {
      */
     protected suspend fun audit(
         tool: String,
-        block: suspend () -> String,
+        block: suspend () -> McpEnvelope.ToolResult,
     ): String = audit(tool, LEGACY_ARGS_SUMMARY, block)
 
     /**
@@ -164,7 +167,7 @@ abstract class McpToolsetSupport(private val toolName: String) {
     protected suspend fun audit(
         tool: String,
         argsSummary: String,
-        block: suspend () -> String,
+        block: suspend () -> McpEnvelope.ToolResult,
     ): String {
         val token = AUDIT_SEQ.incrementAndGet()
         AUDIT_CTX[token] = AuditContext(tool, argsSummary, System.currentTimeMillis())
@@ -175,17 +178,27 @@ abstract class McpToolsetSupport(private val toolName: String) {
         sweepAuditContexts()
         return suspendCoroutineUninterceptedOrReturn { cont ->
             val gate = AuditGate(token, cont)
-            val outcome = try {
+            val outcome: Any? = try {
                 if (!McpToolGate.isEnabled(tool)) {
                     throwExpected(McpToolErrors.code(McpToolErrors.TOOL_DISABLED, "tool $tool is disabled in SQL Visualizer settings."))
                 }
                 block.startCoroutineUninterceptedOrReturn(gate)
             } catch (e: Throwable) {
                 if (FatalErrors.isFatal(e)) throw e
-                // 同步路径：block 体在当前帧直接失败（未挂起），记账后按原语义抛出
-                throw gate.onFailure(e)
+                // D3 信封出口：业务性拒绝（SqlvExpectedToolException）转成失败信封**作为工具结果**返回
+                // （`ok:false` 是 agent 机读的契约结果，不是平台内部错误）；记账照旧（onFailure 内
+                // EXPECTED_ERROR/INTERRUPTED），其余异常原样抛出由平台记 Internal error。
+                val translated = gate.onFailure(e)
+                McpEnvelope.failureOrNull(e) ?: throw translated
             }
-            if (outcome !== COROUTINE_SUSPENDED) gate.onSuccess(outcome as String)
+            if (outcome !== COROUTINE_SUSPENDED) {
+                // 同步成功路径返回值是 ToolResult；catch 分支已装配好的失败信封是 String
+                // （记账已在 gate.onFailure 完成，此处只透传）
+                if (outcome is String) return@suspendCoroutineUninterceptedOrReturn outcome
+                val result = outcome as McpEnvelope.ToolResult
+                gate.onSuccess(result)
+                return@suspendCoroutineUninterceptedOrReturn McpEnvelope.success(result)
+            }
             outcome
         }
     }
@@ -197,16 +210,21 @@ abstract class McpToolsetSupport(private val toolName: String) {
     internal class AuditGate(
         private val token: Long,
         private val completion: Continuation<String>,
-    ) : Continuation<String> {
+    ) : Continuation<McpEnvelope.ToolResult> {
         override val context: CoroutineContext = completion.context
 
-        override fun resumeWith(result: Result<String>) {
+        override fun resumeWith(result: Result<McpEnvelope.ToolResult>) {
             val r = result
             if (r.isSuccess) {
                 auditOk(token)
-                completion.resumeWith(Result.success(r.getOrThrow()))
+                // D3 信封出口（挂起路径）：成功结果在此装配成信封字符串后交给调用方续体
+                completion.resumeWith(Result.success(McpEnvelope.success(r.getOrThrow())))
             } else {
-                completion.resumeWith(Result.failure(onFailure(r.exceptionOrNull()!!)))
+                val e = r.exceptionOrNull()!!
+                val translated = onFailure(e)
+                val envelope = McpEnvelope.failureOrNull(e)
+                if (envelope != null) completion.resumeWith(Result.success(envelope))
+                else completion.resumeWith(Result.failure(translated))
             }
         }
 
@@ -232,7 +250,7 @@ abstract class McpToolsetSupport(private val toolName: String) {
         }
 
         /** 同步成功记账（返回值走 audit 的 outcome 透传，不经 completion）。 */
-        fun onSuccess(@Suppress("UNUSED_PARAMETER") value: String) {
+        fun onSuccess(@Suppress("UNUSED_PARAMETER") value: McpEnvelope.ToolResult) {
             auditOk(token)
         }
     }

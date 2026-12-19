@@ -219,8 +219,11 @@ val mpDemoProjectDir = providers.gradleProperty("mpDemoProjectDir").orNull ?: mp
 val skipDemoFixtureCheck = providers.gradleProperty("skipDemoFixtureCheck").orNull?.toBoolean() ?: false
 
 // T-TestPerf14 S2：DB 集成任务 → 每个 FQCN 一个并行 testIde 任务（UI025 起 6 个），聚合任务 testDatabase
-// dependsOn 与各任务 filter 均由本清单驱动。分片排除清单仍是 testIde 块内 dbIntegrationClasses
-// ——两份清单类集必须一致，类集漂移时 SHARD TOTAL 计数与 parity 会现形。
+// dependsOn 与各任务 filter 均由本清单驱动。
+// T-FixTestExcludeExecPsiGate（方案 B 同源生成）：本清单是 DB 集成类的**唯一来源**——
+// 分片类发现排除（testIde 块内 dbIntegrationClasses）、默认 test 的 excludeTestsMatching、
+// 覆盖断言三处全部由它派生，不再手写副本。历史教训：手写清单曾漏登两次
+// （PlatformSqlDialectRegistrationTest、ExecPsiGateTest），漏登后默认 test 桶必红。
 // UI025：新增预览错列 ExternalAnnotator 判别测试——它需要 SQL 语言/文件类型（Database 插件），
 // 默认 test 的 classpath 已剥离 database jar，故与 DB 集成类同走 testDb* 通道。
 val dbIntegrationTaskSpecs: List<Pair<String, String>> = listOf(
@@ -243,6 +246,11 @@ val dbIntegrationTaskSpecs: List<Pair<String, String>> = listOf(
     // 挂进 testDatabase 后，夜间那条 DB 腿会自动带上它。纯 JDBC 断言，不需要平台沙盒。
     "testDbJdbcSmoke" to "cn.song.mybatisplus.visualizer.execute.DataSourceJdbcSmokeTest",
 )
+
+// T-FixTestExcludeExecPsiGate：DB 集成类集由 dbIntegrationTaskSpecs 派生（唯一来源）。
+// 新增 DB 集成类只改上面的清单一处，tasks.test 的排除、testShardN 的类发现排除与
+// 覆盖断言自动跟随（此前三处手写清单靠人肉同步，已漏登两次）。
+val dbIntegrationClasses: Set<String> = dbIntegrationTaskSpecs.map { it.second }.toSet()
 
 // T-TestPerf2：Gradle JUnit XML testsuite 根属性解析（只读文件头，避免大文件全读）与结果文件枚举。
 // 供配置期时长权重与 testShards 聚合报告两处复用；解析失败静默跳过（半截 XML 不挡分区）。
@@ -732,29 +740,9 @@ intellijPlatformTesting {
         // 列 0 的 class 声明含 Kotlin/Java 常见修饰符；无顶层类声明时回退文件名（嵌套类套件等形态）。
         // 新增测试类零维护自动进片。
         // DB 集成三类仍只在 testDatabase 运行（与默认 test 的排除口径一致）。
-        val dbIntegrationClasses = setOf(
-            "cn.song.mybatisplus.visualizer.execute.DbConsoleIntegrationTest",
-            "cn.song.mybatisplus.visualizer.execute.DataSourceSelectorIntegrationTest",
-            "cn.song.mybatisplus.visualizer.execute.HeavyNativeDatabaseDiagramJoinChainTest",
-            // T-ExecDocGate：执行文档落盘纪律断言（testDatabase 通道，Database 插件链）
-            "cn.song.mybatisplus.visualizer.execute.ExecDocGateIntegrationTest",
-            // T-TestDbDriver：驱动解析管线回归（artifact 清单/版本解析/classpath 落点）
-            "cn.song.mybatisplus.visualizer.execute.DbDriverPipelineTest",
-            // UI025：预览错列 ExternalAnnotator（需要 SQL 语言/文件类型 = Database 插件）
-            "cn.song.mybatisplus.visualizer.ui.annotate.PreviewUnknownColumnAnnotatorTest",
-            // T-PreviewSideQuery：旁路查询真库链（Database 插件 + 真实 MySQL）
-            "cn.song.mybatisplus.visualizer.execute.PreviewSideQueryIntegrationTest",
-            // T-GaussDbDialect 券 06：平台 sql.dialect 运行期可见性断言（需要 Database 插件）。
-            // 补登（T-XcDialects3 收口门禁实测 2026-10-30）：当时只加了 tasks.test 的
-            // excludeTestsMatching（mpv-testing 下方 filter 块），漏登本清单——分片类发现扫描
-            // 仍把它捞进 testShardN，而分片沙盒无 database jar，两用例必红（「沙盒未安装
-            // com.intellij.database」）。本清单才是分片侧的唯一排除口径。
-            "cn.song.mybatisplus.visualizer.database.PlatformSqlDialectRegistrationTest",
-            // T-ExecPsiGate：exec 链可建 PSI 门 + 清映射自愈（SqlDialectMappings / 方言 Language
-            // 都要 Database 插件；默认 test 桶与分片沙盒都剥了 database jar，只能在 DB 通道跑）。
-            // 本清单是分片侧唯一排除口径——漏登会让它被捞进 testShardN 并在那里必红。
-            "cn.song.mybatisplus.visualizer.execute.ExecPsiGateTest",
-        )
+        // T-FixTestExcludeExecPsiGate（方案 B）：DB 集成类集改用顶层 dbIntegrationClasses（由
+        // dbIntegrationTaskSpecs 派生，唯一来源）——原先此处的第二份手写副本已删除，新增
+        // DB 集成类只改清单一处，分片类发现自动排除。
         // T-TestShardParallel：并发不安全类隔离口（逗号分隔 FQCN）。这些类共享应用级单例/
         // 端口/全局态，多构建并发跑会 flake；并行运行器把它们从分片计划剔除，改由串行补偿
         // 任务单独跑。缺省空集 = 既有串行语义逐字不变。
@@ -1406,6 +1394,27 @@ intellijPlatformTesting {
     }
 }
 
+// T-DemoLayoutSync：demo 模块 ⇥ 物理族目录的唯一权威表；配置期只读不校验，经 inputs.property
+// 传入 task action（不在 doLast 里捕获 Project），保持配置缓存友好。模块→族映射只在 TSV 里维护。
+// L94 守卫：格式硬校验（require）不得写在配置期——IDE Gradle 同步会遍历全部任务触发惰性创建，
+// 一行 TSV 写错就整树同步失败。配置期宽容解析 + 坏行收集，执行期（verifyDemoFixture doLast）点名。
+val demoLayoutRawRows: List<String> =
+    File(rootProject.projectDir, "dev-support/test-demo/demo-layout.tsv").readLines()
+        .map { it.trimEnd() }
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+
+val demoLayoutFamilies: Map<String, String> =
+    demoLayoutRawRows.mapNotNull { line ->
+        val cols = line.split('\t', limit = 2)
+        if (cols.size == 2 && cols[1].isNotBlank()) cols[0] to cols[1] else null
+    }.toMap()
+
+val demoLayoutMalformedRows: List<String> =
+    demoLayoutRawRows.filter { line ->
+        val cols = line.split('\t', limit = 2)
+        cols.size != 2 || cols[1].isBlank()
+    }
+
 // T-ContribDemoFixture：全量/DB 测试的 demo 前置预检——只读检查，不修改 demo。
 // 5 个 Demo* 用例硬断言 demo 源码存在；缺 demo 时提前失败并给出一键设置指引，避免 5 个分片
 // 各跑一遍才在同一个断言上成片报红。可用 -PskipDemoFixtureCheck=true 显式跳过本预检。
@@ -1414,28 +1423,49 @@ tasks.register("verifyDemoFixture") {
     description = "校验测试 demo 是否存在且包含测试读取的关键文件（-PmpDemoProjectDir 覆盖）"
     inputs.property("mpvDemoRoot", mpDemoProjectDir)
     inputs.property("mpvSkipDemoFixtureCheck", skipDemoFixtureCheck.toString())
+    inputs.property("mpvDemoLayoutFamilies", demoLayoutFamilies)
+    inputs.property("mpvDemoLayoutMalformedRows", demoLayoutMalformedRows)
+    // 8 条关键路径按「模块 → 其余相对路径」登记（族映射只在 TSV 里）；族前缀在 doLast 里按实际布局补齐。
+    val requiredRelativePaths = listOf(
+        "mybatis-plus-demo" to "src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
+        // D264 第二组语料的端到端用例（WrapperRealWorldDemoPreviewTest）读这份真实源码树
+        "custom-wrapper-demo" to "src/main/java/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
+        "mybatis-plus-demo" to "src/main/resources/db/schema.sql",
+        "mybatis-plus-join-demo" to "src/main/resources/db/schema.sql",
+        "jpa-hibernate-demo" to "src/main/java/cn/song/jpademo",
+        "jpa-embedded-prefix-demo" to "src/main/java/cn/song/embedprefixdemo/service",
+        "jpa-jar-model-demo" to "src/main/java/cn/song/jarmodeldemo/service",
+        "jpa-jar-model-lib" to "pom.xml",
+    )
+    inputs.property("mpvDemoRequiredPaths", requiredRelativePaths)
     doLast {
         if (inputs.properties["mpvSkipDemoFixtureCheck"] == "true") {
             logger.lifecycle("verifyDemoFixture: skipped (-PskipDemoFixtureCheck=true)")
             return@doLast
         }
+        // L94：TSV 格式硬校验在执行期点名（配置期只宽容解析，见 demoLayoutRawRows 注释）。
+        val malformed = inputs.properties["mpvDemoLayoutMalformedRows"] as List<String>
+        if (malformed.isNotEmpty()) {
+            throw GradleException(
+                "demo 布局表行格式错误（应为「模块<TAB>族」）：\n" + malformed.joinToString("\n"),
+            )
+        }
         val root = File(inputs.properties["mpvDemoRoot"] as String)
-        val required = listOf(
-            "mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
-            // D264 第二组语料的端到端用例（WrapperRealWorldDemoPreviewTest）读这份真实源码树
-            "custom-wrapper-demo/src/main/java/cn/song/customwrapperdemo/service/WrapperRealWorldQueryService.java",
-            "mybatis-plus-demo/src/main/resources/db/schema.sql",
-            "mybatis-plus-join-demo/src/main/resources/db/schema.sql",
-            "jpa-hibernate-demo/src/main/java/cn/song/jpademo",
-            "jpa-embedded-prefix-demo/src/main/java/cn/song/embedprefixdemo/service",
-            "jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service",
-            "jpa-jar-model-lib/pom.xml",
-        )
+        val families = inputs.properties["mpvDemoLayoutFamilies"] as Map<String, String>
+        val required = (inputs.properties["mpvDemoRequiredPaths"] as List<Pair<String, String>>).map { (module, rest) ->
+            val family = families[module] ?: throw GradleException(
+                "demo 布局表未登记模块：$module（dev-support/test-demo/demo-layout.tsv）",
+            )
+            // 双布局兼容：新布局有 <族>/<模块>，否则保持旧布局 <模块>；钉版 e2bbd7e8 仍是旧布局。
+            val modulePath = if (File(File(root, family), module).isDirectory) "$family/$module" else module
+            if (rest.isEmpty()) modulePath else "$modulePath/$rest"
+        }
         val missing = required.filter { !File(root, it).exists() }
         if (!root.isDirectory || missing.isNotEmpty()) {
             val detail = if (missing.isEmpty()) "" else "\n缺少：" + missing.joinToString("、")
             throw GradleException(
                 "测试 demo 未就绪：$root$detail\n" +
+                    "路径按 dev-support/test-demo/demo-layout.tsv 探测：<族>/<模块>（新布局）或 <模块>（旧布局）。\n" +
                     "全量 testShards 中 5 个 Demo* 用例会硬断言 demo 源码存在。\n" +
                     "请运行：dev-support/test-demo/setup-test-env.ps1（或 setup-test-env.sh）\n" +
                     "或指定：-PmpDemoProjectDir=<demo 路径>\n" +
@@ -1666,24 +1696,13 @@ tasks.test {
         if (k is String && k.startsWith("mpvs.") && v is String) systemProperty(k, v)
     }
     filter {
-        // M36.6.1：DB 集成测试仅在 testDatabase 任务运行（其 classpath 含 database jar）；
-        // 默认 test 已排除 database jar（上方 withType<Test>），该测试类加载即 NoClassDefFoundError，
-        // 必须排除——否则 "./gradlew test 不受影响" 的约定（M36.5.23）被破坏
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.DbConsoleIntegrationTest")
-        // M36.5.23 续：DataSourceSelector 选择/发现层集成骨架同样依赖 database jar（默认 test 已剥离）
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.DataSourceSelectorIntegrationTest")
-        // T-Embed-03/04/08：B 路径 Database 原生图嵌入链路（虚拟外键注入），同上仅在 testDatabase 运行
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.HeavyNativeDatabaseDiagramJoinChainTest")
-        // T-ExecDocGate：执行文档落盘纪律断言，同上仅在 testDatabase 运行
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.ExecDocGateIntegrationTest")
-        // T-TestDbDriver：驱动解析管线回归，同上仅在 testDatabase 运行
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.DbDriverPipelineTest")
-        // UI025：错列标注判别测试需要 Database 插件提供 SQL 语言/文件类型，同上
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.ui.annotate.PreviewUnknownColumnAnnotatorTest")
-        // T-PreviewSideQuery：旁路查询真库链需要 Database 插件与真实 MySQL，同上
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.execute.PreviewSideQueryIntegrationTest")
-        // T-GaussDbDialect 券 06：平台 sql.dialect 运行期可见性断言需要 Database 插件，同上
-        excludeTestsMatching("cn.song.mybatisplus.visualizer.database.PlatformSqlDialectRegistrationTest")
+        // T-FixTestExcludeExecPsiGate（方案 B 同源生成）：DB 集成测试仅在 testDatabase 任务运行
+        // （其 classpath 含 database jar）；默认 test 已排除 database jar（上方 withType<Test>），
+        // 这类测试加载即 NoClassDefFoundError，必须排除——否则 "./gradlew test 不受影响" 的约定
+        // （M36.5.23）被破坏。排除清单直接遍历 dbIntegrationClasses（由 dbIntegrationTaskSpecs
+        // 派生，唯一来源），不再手写 FQCN 副本——此前手写清单漏了 ExecPsiGateTest，本地
+        // ./gradlew test 必红 7 例（T-FixTestExcludeExecPsiGate 立项来源）。
+        dbIntegrationClasses.forEach { excludeTestsMatching(it) }
     }
 }
 

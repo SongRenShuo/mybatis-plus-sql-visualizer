@@ -37,7 +37,7 @@ bash dev-support/e2e-fake-ide/run-e2e.sh
 退出码 `0` = 全部断言通过；非 0 = 有断言失败（详见 `evidence/probe.log` 的 `SUMMARY` 段）。
 
 **前置条件**：本机 MySQL `127.0.0.1:3306`（`root/root`，库 `mpj_demo`，表 `car_device_info` / `station_info` / `user` / `user_address` / `area` 有数据）；
-demo 工程位置由环境变量 `MPSV_DEMO_ROOT` 提供（其下的 `mybatis-plus-join-demo`，键名见 `.local/local.env.example`），不再写死本机路径（2026-10-10 T-LocalEnvOverride）；
+demo 工程位置由环境变量 `MPSV_DEMO_ROOT` 提供（其下的 `orm/mybatis-plus-join-demo`，旧布局去掉 `orm/` 段；键名见 `.local/local.env.example`），不再写死本机路径（2026-10-10 T-LocalEnvOverride）；
 `~/.m2` 已有 demo 依赖（离线跑）。
 
 ## 可复跑读数（P-6 取证：2026-09-22 R7 纳门禁时连跑三轮）
@@ -84,7 +84,7 @@ demo 工程位置由环境变量 `MPSV_DEMO_ROOT` 提供（其下的 `mybatis-pl
 默认跑 join-demo + mysql。要验「别的驱动」或「别的库」，四个变量一起给，命令行参数优先级高于 demo 构建态：
 
 ```bash
-DEMO_DIR=<demo 仓>/mybatis-plus-demo \
+DEMO_DIR=<demo 仓>/orm/mybatis-plus-demo \
 DEMO_PROFILE=panwei-gaussdb \
 APP_MAIN=cn.song.mybatisplusdemo.MybatisPlusDemoApplication \
 E2E_SCRIPT=$PWD/dev-support/e2e-fake-ide/script-panwei-gaussdb.txt \
