@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 10:59（UTC+8）「先把 master 并进它（解掉落后的 100 笔）→ 跑 gate CI → 处理/确认上面 3 项，不要往主分支合并；处理前先生成开发计划文件再派子智能体动手」
 - 前序计划：`20261215-1035-T-SecurityRedTeamV2-外部红队方案核实与安全加固-开发计划.md`（SEC-01~11 已全部实现并落集成分支）
 - 集成分支：`integration/T-SecurityRedTeamV2`，当前头 `cc20cedd9`（三端一致），相对 master **ahead 22 / behind 100**
-- 状态：🔵 已立项 · 执行中
+- 状态：🟡 执行中 · master 已并入（`458d639e2`→`9971b0ff1`/`afa3b73aa`），待 gate CI
 - 红线：**不合 master、不打 tag**；只在集成分支上并 master、推双端、跑 gate CI
 
 ---
@@ -70,3 +70,31 @@
 ## 五、风险
 - AgentManager/AgentSessionSupport 冲突若被"取一侧"极易静默丢弃 SEC-01 token 门 → 必须逐行核对，并补/保一条「未 HELLO 先 EVENT 被拒」断言仍生效。
 - master 100 提交含 T-UpdateMarketplaceViaIde 等更新链改动，与 SEC-04 更新链加固语义可能交叉 → 合并后跑 UpdateZipGuard / 更新相关用例。
+
+---
+
+## 六、执行记录（2026-12-19）
+
+### W1 并 master ✅
+- `458d639e2`：首次 `--no-ff` 并入 master `59475199d`（190 files, +13619/−531）。冲突**并集**解决：
+  - `AgentManager.kt` 7 处（SEC-01 token 握手 × T-LogLaunchIdentity launchIdentity）：保留 `newSessionToken/expectedToken/tokenMatches` + master 的 `launchIdentity`，`PremainChannel` 同时带 token 与 identity。
+  - `AgentSessionSupport.kt` 2 处：`expectedToken`（fail-closed）+ `launchIdentity` 并存；`preHelloDropped` 握手前门禁（EVENT/CONFIG_ACK 在 HELLO 通过前一律丢并计数）保留。
+  - `CHANGELOG.md` / `docs/索引/开发计划.md` / `gradle.properties`（version→`2026.12.19-beta.1`）并集。
+- `9971b0ff1`：并入**最新** master `2f7423d8a`（含 T-UpdateDiagnosticsLayout 方案A），**无冲突**（settings 文件仅 master 改、CHANGELOG 仅本分支改，不交叠）。
+- `afa3b73aa`：稳定 `AgentSessionAuthTest` 拒连用例（`assertFalse(alive)`→`awaitTrue{!alive}`，消除既有竞态、断言强度不变）。两次合并均未改 SEC-01 源码/用例（`git diff` 为空）。
+
+### W2 本地门禁 ✅（环境受限项如实标注）
+- `compileKotlin compileTestKotlin` → **BUILD SUCCESSFUL**（首次因 master 独有测试 `LaunchIdentitySessionBindingTest` 早于 SEC-01 缺 `expectedToken` 参数，补 `expectedToken="test-token"+initialHelloVerified=true` 后通过，未削弱安全断言）。
+- 定向安全用例：GuardSelfTestCoverageMetaGuardTest 8 · AgentProtocolSyncTest 5 · McpSelectGuardTest 38 · SafeBrowserTest 7 · PortableSqlExportTest 12 · SqlExportServiceTest 20 · HtmlReportFormatterTest 14 = **104 例 0 失败**；二次并入后再跑含 agent 认证 **141 例 0 失败**。
+- `testFast`：6129 例 / 5 失败 / 0 错误 / 8 跳过 —— 5 败**全部** `O147HistoryUpgradeTest`，根因 **C 盘 100% 满（剩 535M）** 写 129MiB 大夹具失败（该测试 KDoc 已记录此磁盘类假失败）；TEMP 指 F: 后单跑 26/0/0。**判定环境存量、非合并引入**。
+
+### I-2 V-1（MySQL 8 可执行注释实测）✅ 有结论
+- 环境：本机 MySQL `8.0.12`，`127.0.0.1:3306`（root，pymysql 直连）。
+- 读数：`SELECT /*!50000 SLEEP(2) */`→**2.01s**（注释展开并执行）；`EXPLAIN SELECT /*!50000 SLEEP(2) */`→**0.001s**；`EXPLAIN SELECT 1 /*! , SLEEP(2) */`→**0.001s**；`EXPLAIN SELECT /*!50000 1,2,3 */`→不报错（证明注释在 EXPLAIN 下已展开）；`EXPLAIN SELECT 1 /*!50000 INTO OUTFILE ... */`→瞬间、无 1290 错、**不落盘**。
+- **结论：EXPLAIN 会展开 `/*!...*/` 但不执行其内容**（SLEEP 不延时、OUTFILE 不写）；仅直接执行路径才真跑。⇒ SEC-02 在 EXPLAIN 包装链下是**纵深防御**、非实时执行威胁；仍保留「拒 `/*!`」为佳。
+
+### I-1 SEC-10 / I-3 V-3 ⏸ 待用户
+- SEC-10（Ed25519 更新包签名）：待定密钥方案（生成方 / 公钥落点 / 本轮做否）。
+- V-3（`update/update.json` 的 sha256）：按 AGENTS §7 只有用户本人能改，待定写入流程。
+
+### W3 gate CI ⏳ 待跑（推送双端 + `build-plugin.yml` mode=gate）
