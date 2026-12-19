@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.sql.interceptor
 
 import cn.song.mybatisplus.visualizer.config.TableNameRule
+import cn.song.mybatisplus.visualizer.util.BoundedRegex
 import com.intellij.openapi.diagnostic.Logger
 
 /**
@@ -36,7 +37,8 @@ object DynamicTableNameProcessor {
         for (rule in rules) {
             if (!rule.enabled || rule.pattern.isBlank()) continue
             val regex = compileRegex(rule.pattern) ?: continue
-            val match = regex.find(tableName) ?: continue
+            // T-SAF-25：有界求值——超预算（灾难性回溯）视为该规则无匹配，继续后续规则
+            val match = BoundedRegex.find(regex, tableName) ?: continue
             return resolveReplacement(tableName, rule.replacement, match)
         }
         return null
