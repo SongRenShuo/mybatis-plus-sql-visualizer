@@ -3,7 +3,7 @@
 - 日期：2026-12-19 14:45（UTC+8）
 - 任务源：用户 2026-12-19 14:39「先捞两块安全增量，再删其余」——核查老线时发现 `t-security-audit-fixes` 上有**未合入 master、也未被新 SEC 分支覆盖**的两块安全增量
 - 属：`integration/T-SecurityRedTeamV2`（未合 master）
-- 状态：🔵 实施中
+- 状态：🟢 已实施 · gate CI `50458713238` success（16 job 全绿，未合 master）
 
 ## 一、背景
 
@@ -31,3 +31,20 @@
 
 - 验证通过后，按用户授权清理陈旧老线：`t-security-audit-fixes`、`t-hiddenbug-perf-scan`、`t-branch-merge-route`、`merge-master-acceptance-doc`、`t-pev-absorb`、`t-domestic-db-dialects`（本地 + Gitee + GitHub；`merge-master-acceptance-doc` 挂的 worktree 一并移除）。PEV-01~06、10 个国产方言按用户「先捞安全两件」的选择**不单独捞**，随分支归档。
 - `t-sql-insight` / `t-rollback-preexec` 属「有功能矿但只挑功能」类，本轮不动。
+
+## 五、实施记录（2026-12-19 15:xx，UTC+8）
+
+**代码提交**
+- `988cb0e6e` docs(开发计划)：本计划册立项。
+- `fbfc7e8ca` feat(security)：捞回 T-SAF-08 `SettingsValueValidator` + T-SAF-25 `BoundedRegex` 并接线（9 文件 +617/−13；接线 `SettingsIO.importFromJson` / `ProjectPluginSettings.validatedOrGlobal` / `DynamicTableNameProcessor`；测试 `SettingsValueValidatorTest` 17 / `BoundedRegexTest` 8 / `ProjectPluginSettingsTest` 8 / `DynamicTableNameProcessorTest` 13 / `SettingsIOTest` 11 / `GuardSelfTest` 8，0 失败）。
+- `1f16694d6` perf(dynamic-table)：T-SAF-25 之二——`DynamicTableNameProcessor` 正则编译缓存加固：`regexCache` 换 `ConcurrentHashMap`、容量上限 `REGEX_CACHE_MAX = 256`（超限整体清空）、编译失败 pattern 记 `invalidPatterns` 负缓存（同样封顶）、`clearCache()` 两个都清、测试缝 `regexCacheSizeForTest()`；`DynamicTableNameProcessorTest` 补 3 例（容量封顶 / 非法 pattern 负缓存 / 并发 process+clearCache 不抛），16 例 0 失败。
+
+**验收**
+- 定向：`compileKotlin compileTestKotlin` + `:test --tests DynamicTableNameProcessorTest --tests GuardSelfTestCoverageMetaGuardTest` → BUILD SUCCESSFUL（16 例 0 失败）。
+- gate CI：`50458713238` success（16 job 全绿：build / test 1-5 / test fast / agenttest / verify 243·253·263 / marketplace 243·253·263 / verifyplugin / gate ✓；publish/registry skipped）。此前 salvage-only 的 `50457767547` 被并发组作废（higher priority waiting request），非失败。
+- 三端一致：`origin` = `github` = local = `1f16694d6`。
+
+**清理记录（同轮，用户授权「先捞两块安全增量，再删其余」）**
+- 已删 6 条老线（本地 + Gitee + GitHub 回读全 0）：`t-security-audit-fixes`（976cbe8bd）、`t-hiddenbug-perf-scan`（c04343a36）、`t-branch-merge-route`（5554644a5，仅 GitHub）、`merge-master-acceptance-doc`（c9618cf66；先移除 thinkrail worktree `C:/Users/USER/.thinkrail/worktrees/mybatis-plus-sql-visualizer/workspace-1`）、`t-pev-absorb`（031716ffc）、`t-domestic-db-dialects`（1098e48d7）。
+- 保留：`t-sql-insight`、`t-rollback-preexec`（有独立功能矿，另行评估）、`dev`、`feature/kotlin-to-java`、`integration/T-SecurityRedTeamV2`、`master`。
+- 清理后三端分支均只剩：`master` / `dev` / `feature/kotlin-to-java` / `integration/T-SecurityRedTeamV2` / `t-rollback-preexec` / `t-sql-insight`。
