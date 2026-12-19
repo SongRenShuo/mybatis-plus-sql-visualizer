@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-19 10:09（Asia/Shanghai）
 - **来源**：用户反馈「感觉现在这个页面布局有点乱 需要进行优化」+ 设置页截图（工具 → SQL Visualizer → 关于 → 更新与诊断，2026.12.19-beta.1 运行态）
-- **状态**：🔵 已立项 · 方案预览中（HTML 方案 A/B/C 待用户拍板，未动代码）
+- **状态**：🟢 已实施 · 方案 A「分组卡片」（用户 2026-12-19 10:14 拍板；分支 `lane/update-diagnostics-layout`，待主控复核合流）
 - **涉及文件**：`config/PluginSettingsPanelSections.kt`（`sectionGroup("settings.section.updateDiagnostics")`，约 736–796 行）、`config/UpdateSection.kt`（`buildLayout()` 约 534–586 行及行容器 `localDirRow`/`sourceRow`/`feedbackContainer` 等）、i18n 两个 bundle
 
 ## 一、现状与问题（对照截图逐条）
@@ -71,3 +71,64 @@
 1. 选 A / B / C 哪个方案（或组合，例如 A 的卡片 + C 的折叠）。
 2. 内测提示条默认折叠还是展开。
 3. 「报告问题… / 需求池」放底部弱化行还是留在卡片 1 内。
+
+> **2026-12-19 10:14 用户拍板**：选 **方案 A「分组卡片」**，按 `build/preview-update-diagnostics/01-cards.html` 做；
+> 内测提示条**默认折叠**（一行摘要 + 「展开全文」）；「报告问题… / 需求池」放**底部弱化行**。
+
+---
+
+## 七、实施记录（2026-12-19）
+
+- **分支**：`lane/update-diagnostics-layout`（从 `master` 切，独立 worktree `.worktrees/lane-update-diagnostics-layout`；未 push、未合 master）
+- **提交**：`feat(settings): 「更新与诊断」按方案 A 重排为分组卡片（T-UpdateDiagnosticsLayout）` → 哈希见下方「提交哈希」
+- **提交哈希**：`de66097b4`（实现 + 守卫 + 文档一次提交；本行由紧随其后的 `docs(开发计划)` 回填）
+
+### 7.1 方案 A 清单逐条对照
+
+| 方案 A 要求 | 实现位置 |
+|---|---|
+| 保留 `TitledSeparator("更新与诊断")`，不增删分隔标题；卡片标题用普通 JBLabel | `PluginSettingsPanelSections.kt:834`（仍是唯一一个 TitledSeparator）；卡片标题在 `UpdateSection.kt:1718 updateCard()` 用 `JBLabel` + `Font.BOLD` |
+| 卡片 1「版本与更新」标题 + 副标题 | `UpdateSection.kt:637 buildVersionCard()` → `updateCard("settings.update.card.version", …sub)` |
+| 版本行：`versionLabel` + `statusLabel` + 右侧 `checkButton`/`checkPreviewButton`/`installButton`（可见性逻辑不变） | `UpdateSection.kt:690 buildVersionRow()`：BorderLayout（CENTER=版本号+状态，EAST=三个按钮）；`renderState()` 里 `installButton.isVisible` 等一行未动 |
+| 来源行 `sourceRow`（sourceLabel + fixSourceButton + switchToMarketplaceButton） | 卡片 1 内 `UpdateSection.kt:637` 的 `fullRow(sourceRow)` |
+| 内测提示 `silentUpgradeHint` 收成提示条（浅黄底 + 边框，默认一行摘要 + 「展开全文」，点开显示全文） | `UpdateSection.kt:342 hintSummaryLabel` / `:345 hintToggleLink` / `:363 hintBanner`；折叠切换 `:1094 toggleHintExpanded()`；可见性与折叠复位 `:1080 renderSilentUpgradeHint()`（`silentUpgradeHint.isVisible` 仍只表示「是否内测版」，`UpdateSectionTest` 逐字断言未动） |
+| `progressBar`/`copiesContainer`/`notesContainer`/`doneContainer`/`fallbackLinksContainer` 留在卡片 1 | `UpdateSection.kt:637` 的 5 个 `fullRow(...)` |
+| 卡片 2「本地安装包」：输入行 `localDirField`（撑满）+ `browseLocalDirButton` + `openLocalDirButton` + `localCheckButton`；`localDirLabel` 仍在组件树 | `UpdateSection.kt:260 localDirRow` 改为 BorderLayout（NORTH=标签 / CENTER=输入框撑满 / EAST=三按钮）；`UpdateSection.kt:712 buildLocalPackageCard()` |
+| 状态行 `localDirStatusLabel` 独立一行 | `UpdateSection.kt:712` 的 `fullRow(localDirStatusLabel)` |
+| 卡片 3「诊断与维护」三行两列（缓存 / 构建号 / 插件设置），从 `addRow` 搬进卡片，action 与字段引用不变 | `PluginSettingsPanelSections.kt:741 buildDiagnosticsCard()`（`twoColumnRow` + 定宽标签列 `JBUI.scale(150)`），经 `:839` 填进 `UpdateSection.diagnosticsSlot`（`UpdateSection.kt:555`，声明在 `init` 之前） |
+| 底部一行：左 `autoCheckCheck`，右 `feedbackContainer` | `UpdateSection.kt:735 buildFooterRow()`（`feedbackContainer` 无需放宽可见性——底部行由 `UpdateSection` 自建） |
+| 状态徽章化（轻量，文本一字不改） | `UpdateSection.kt:1687 StatusTone` / `:1696 applyStatusTone()`；`statusLabel` 在 `renderState()` 末尾（`:1291`）、`localDirStatusLabel` 在 `renderLocalDirStatus()` 末尾（`:853`），空态/Reset 各复位一次（`:1459`、`:1505`） |
+| 主题安全：边框用 `JBUI.Borders.compound` + `JBColor.border()`，提示条底色用 `JBColor.namedColor` | `UpdateSection.kt:1672 CARD_BORDER`、`:1678 HINT_BANNER_BACKGROUND`、`:1682` 状态三色 |
+| 新增 i18n key，中英键集合一致 | `MpSqlVisualizerBundle.properties:890`（+ 945 三条 hint）、`MpSqlVisualizerBundle_zh.properties:851`（+ 906）；两边各 9 条，`BundleParityGuardTest` 绿 |
+| 守卫同步：卡片标题进 `GROUP_TITLE_KEYS`，副标题/摘要/展开链接进 `DISCLOSURE_KEYS`（各带理由注释） | `SettingsPanelSearchableGuardTest.kt:186`（标题 3 条）、`:198`（副标题 3 条）、`:202`（摘要 + 展开/收起 3 条） |
+| `testVersionInfoLabelTopAlignedWithSection` 按新结构重写（不删测试） | `PluginSettingsPanelBindingTest.kt:297 testVersionCardHeaderAboveVersionRowAndRowLabelTopAligned()`：①卡片 1 标题在版本行之上；②「版本信息」行标签仍在树里（搜索索引有条目要有真实控件）；③行标签与版本号顶部对齐；④卡片容器带边框 |
+
+### 7.2 两处按实情微调（不改语义，留痕）
+
+1. **版本行左列标签沿用 `settings.update.versionInfo`（「版本信息」），没有再加一个「当前版本」小标签**。
+   原因：`versionLabel.text` 本来就是「当前版本: 2026.12.19-beta.1」（`UpdateSectionTest.testInitialState` 等
+   逐字断言），再叠一个「当前版本」小标签会出现同义重复；同时搜索索引里
+   `settings.update.versionInfo` 那条必须有真实控件可定位，否则成为「搜得到跳不到」的幽灵项。
+2. **卡片 3 的内容由 `PluginSettingsPanelSections` 构建后填进 `UpdateSection.diagnosticsSlot`**。
+   缓存读数、导入导出动作、面板级状态行都在 `PluginSettingsPanel` 手里，槽位方案避免了把这些控件
+   搬进 `UpdateSection`（那会牵动 `SettingsRealityGuardTest` 的字段消费面）。
+
+### 7.3 测试读数
+
+```
+./gradlew :test --tests "cn.song.mybatisplus.visualizer.config.*" --tests "cn.song.mybatisplus.visualizer.i18n.*"
+BUILD SUCCESSFUL in 2m 49s
+tests=301 skipped=0 failures=0 errors=0 files=33
+（config 291 + i18n 10；含 BundleParityGuardTest / SettingsPanelSearchableGuardTest /
+  PluginSettingsPanelBuildInfoTest 12 分隔标题 / UpdateSectionTest 全部用例）
+```
+
+**反向验证（防空绿）**：临时把 `settings.update.hint.summary` 从 `DISCLOSURE_KEYS` 摘掉后重跑
+`SettingsPanelSearchableGuardTest` → `test面板输入型文本均能在搜索索引命中或列白名单` **FAILED**
+（`14 tests completed, 1 failed`）；恢复后回到全绿。守卫确实看得见新增的摘要 label。
+
+### 7.4 未动清单（按约束）
+
+`IdePluginMarketplaceRoute`、`PluginUpdateRunner`、`StartupUpdateCheck`、`UpdateSection` 状态机与所有
+更新/安装逻辑、`settings.section.updateDiagnostics` 这个 TitledSeparator 的 key——全部未改。
+状态行/版本行/本地目录状态行的**文案一个字都没改**（只加前景色 + 细边框）。

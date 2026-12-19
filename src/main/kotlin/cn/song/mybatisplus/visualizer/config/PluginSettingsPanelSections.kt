@@ -731,41 +731,65 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
         }
     }
 
-    // 组 6：更新与诊断（默认折叠）
-    if (SECTION_UPDATE_DIAGNOSTICS in sections) {
-        sectionGroup("settings.section.updateDiagnostics") { p, g ->
-            addRow(p, g, MpSqlVisualizerBundle.message("settings.cache.label"),
-                JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
-                    isOpaque = false
-                    add(cacheInfoLabel)
-                    add(clearCacheButton.apply {
-                        toolTipText = MpSqlVisualizerBundle.message("settings.cache.tip")
-                        addActionListener {
-                            ProjectManager.getInstance().openProjects.forEach { PluginCacheManager.clearAll(it) }
-                            cacheInfoLabel.text = MpSqlVisualizerBundle.message("settings.cache.cleared")
-                        }
-                    })
-                })
-            g.anchor = GridBagConstraints.NORTHWEST
-            addRow(p, g, MpSqlVisualizerBundle.message("settings.update.versionInfo"), updateSection.apply { updateTexts() })
-            g.anchor = GridBagConstraints.WEST
-            // T-DevUpdateChannel：构建号就是开发者模式的解锁入口（D-3：只挂这一个标签）。
-            // 连点阈值/窗口在 DevUpdateMode（纯逻辑单测覆盖），这里只做「喂点击 + 解锁后刷新」。
-            val buildNumberLabel = JBLabel().apply {
-                text = PluginBuildInfo.displayText()
-                toolTipText = MpSqlVisualizerBundle.message("settings.buildNumber.tip")
-            }
-            buildNumberLabel.addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    if (DevUpdateMode.isEnabled()) return
-                    if (DevUpdateMode.registerClick()) {
-                        // D-4：不弹窗，只改 tooltip + 让开发版按钮现身
-                        buildNumberLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.devMode.tip")
-                        updateSection.refreshDevModeVisibility()
+    /**
+     * 卡片 3「诊断与维护」内容（T-UpdateDiagnosticsLayout 方案 A）：三行两列（左标签列定宽 + 右控件列）。
+     *
+     * 三行的控件都在 [PluginSettingsPanel] 手里（缓存读数、导入导出动作、面板级状态行），
+     * 因此卡片内容在本文件构建、填进 [UpdateSection.diagnosticsSlot]；卡片 1/2 与底部行由
+     * [UpdateSection] 自建（那边的控件都在它自己手里）。动作监听与字段引用逐字搬运，不改行为。
+     */
+    fun buildDiagnosticsCard(): JPanel {
+        val content = JPanel(GridBagLayout())
+        val g = GridBagConstraints().apply {
+            gridx = 0; gridy = 0; anchor = GridBagConstraints.WEST; insets = Insets(2, 0, 2, 0)
+        }
+        fun twoColumnRow(labelKey: String, control: JComponent) {
+            g.gridx = 0
+            g.gridwidth = 1
+            g.weightx = 0.0
+            g.fill = GridBagConstraints.NONE
+            content.add(JBLabel(MpSqlVisualizerBundle.message(labelKey)), g)
+            g.gridx = 1
+            g.weightx = 1.0
+            g.fill = GridBagConstraints.HORIZONTAL
+            content.add(control, g)
+            g.gridy++
+        }
+
+        twoColumnRow(
+            "settings.cache.label",
+            JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
+                isOpaque = false
+                add(cacheInfoLabel)
+                add(clearCacheButton.apply {
+                    toolTipText = MpSqlVisualizerBundle.message("settings.cache.tip")
+                    addActionListener {
+                        ProjectManager.getInstance().openProjects.forEach { PluginCacheManager.clearAll(it) }
+                        cacheInfoLabel.text = MpSqlVisualizerBundle.message("settings.cache.cleared")
                     }
+                })
+            },
+        )
+        // T-DevUpdateChannel：构建号就是开发者模式的解锁入口（D-3：只挂这一个标签）。
+        // 连点阈值/窗口在 DevUpdateMode（纯逻辑单测覆盖），这里只做「喂点击 + 解锁后刷新」。
+        val buildNumberLabel = JBLabel().apply {
+            text = PluginBuildInfo.displayText()
+            toolTipText = MpSqlVisualizerBundle.message("settings.buildNumber.tip")
+        }
+        buildNumberLabel.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (DevUpdateMode.isEnabled()) return
+                if (DevUpdateMode.registerClick()) {
+                    // D-4：不弹窗，只改 tooltip + 让开发版按钮现身
+                    buildNumberLabel.toolTipText = MpSqlVisualizerBundle.message("settings.update.devMode.tip")
+                    updateSection.refreshDevModeVisibility()
                 }
-            })
-            addRow(p, g, MpSqlVisualizerBundle.message("settings.buildNumber"), JPanel(BorderLayout(8, 0)).apply {
+            }
+        })
+        twoColumnRow(
+            "settings.buildNumber",
+            JPanel(BorderLayout(8, 0)).apply {
+                isOpaque = false
                 add(buildNumberLabel, BorderLayout.CENTER)
                 add(JButton(MpSqlVisualizerBundle.message("settings.buildNumber.copy")).apply {
                     isEnabled = PluginBuildInfo.mpvBuild() != null
@@ -776,8 +800,11 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                         javax.swing.Timer(1200) { text = original }.apply { isRepeats = false; start() }
                     }
                 }, BorderLayout.EAST)
-            })
-            addRow(p, g, MpSqlVisualizerBundle.message("settings.pluginSettings"), JPanel(BorderLayout(8, 0)).apply {
+            },
+        )
+        twoColumnRow(
+            "settings.pluginSettings",
+            JPanel(BorderLayout(8, 0)).apply {
                 isOpaque = false
                 add(JPanel(FlowLayout(FlowLayout.LEFT, 8, 0)).apply {
                     isOpaque = false
@@ -791,8 +818,27 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                     })
                 }, BorderLayout.CENTER)
                 add(statusLabel, BorderLayout.EAST)
-            })
-        }
+            },
+        )
+        // 标签列定宽：三行左列对齐（英文「Plugin Settings」较长，150 逻辑像素两语都够）
+        (content.layout as GridBagLayout).columnWidths = intArrayOf(JBUI.scale(150), 0)
+        return updateCard("settings.update.card.diagnostics", "settings.update.card.diagnostics.sub", content)
+    }
+
+    // 组 6：更新与诊断（T-UpdateDiagnosticsLayout 方案 A：三张分组卡片 + 底部一行）
+    if (SECTION_UPDATE_DIAGNOSTICS in sections) {
+        // 区块标题仍是 TitledSeparator，key 不变——PluginSettingsPanelBuildInfoTest 逐条断言全页
+        // 12 个分隔标题及其顺序；三张卡片的标题走普通 JBLabel，不新增分隔线。
+        gbc.gridx = 0; gbc.gridwidth = 1; gbc.weightx = 1.0
+        gbc.fill = GridBagConstraints.HORIZONTAL
+        panel.add(TitledSeparator(MpSqlVisualizerBundle.message("settings.section.updateDiagnostics")), gbc)
+        gbc.gridy++
+
+        // 卡片 3 的内容填进 UpdateSection 的诊断槽（槽位在卡片 2 与底部行之间），整块更新区仍是
+        // 一行整宽组件（与其它 section 的 addRow 排布不冲突）。
+        updateSection.diagnosticsSlot.add(buildDiagnosticsCard(), BorderLayout.CENTER)
+        panel.add(updateSection.apply { updateTexts() }, gbc)
+        gbc.gridy++
     }
 
     // 底部 weighty 占位（内容顶置）
