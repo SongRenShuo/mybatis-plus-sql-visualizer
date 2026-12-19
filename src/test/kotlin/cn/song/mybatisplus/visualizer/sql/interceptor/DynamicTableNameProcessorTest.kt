@@ -114,4 +114,48 @@ class DynamicTableNameProcessorTest {
         val rules = listOf(TableNameRule("user_(\\d+)", "user", enabled = true))
         assertEquals("user", DynamicTableNameProcessor.process("user_2024", rules))
     }
+
+    // ======================== T-SAF-25 之二：编译缓存并发/容量/负缓存加固 ========================
+
+    /** 缓存容量封顶：灌入远超上限的 distinct pattern 后，缓存条数收敛（不无界膨胀）。 */
+    @Test
+    fun `正则编译缓存容量封顶`() {
+        for (i in 0 until 300) {
+            DynamicTableNameProcessor.process("x", listOf(TableNameRule("t$i", "z", enabled = true)))
+        }
+        val size = DynamicTableNameProcessor.regexCacheSizeForTest()
+        assertTrue("缓存条数应有界（<=256），实际 $size", size <= 256)
+    }
+
+    /** 负缓存：非法 pattern 不进入正缓存，重复调用稳定返回 null 不抛。 */
+    @Test
+    fun `非法pattern负缓存`() {
+        val rules = listOf(TableNameRule("a[", "z", enabled = true))
+        repeat(3) { assertNull(DynamicTableNameProcessor.process("x", rules)) }
+        assertEquals("非法 pattern 不应进入正缓存", 0, DynamicTableNameProcessor.regexCacheSizeForTest())
+    }
+
+    /** 并发 smoke：多线程并发 process + clearCache 不抛异常（ConcurrentHashMap 加固）。 */
+    @Test
+    fun `并发process与clearCache不抛异常`() {
+        val rules = listOf(TableNameRule("user_(\\d+)", "user", enabled = true))
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val errors = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
+            val tasks = (0 until 200).map {
+                pool.submit {
+                    try {
+                        DynamicTableNameProcessor.process("user_$it", rules)
+                        if (it % 3 == 0) DynamicTableNameProcessor.clearCache()
+                    } catch (t: Throwable) {
+                        errors.incrementAndGet()
+                    }
+                }
+            }
+            tasks.forEach { it.get() }
+        } finally {
+            pool.shutdown()
+        }
+        assertEquals("并发读写/清空不应抛异常", 0, errors.get())
+    }
 }

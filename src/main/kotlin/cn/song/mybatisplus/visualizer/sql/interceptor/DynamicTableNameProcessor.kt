@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.sql.interceptor
 import cn.song.mybatisplus.visualizer.config.TableNameRule
 import cn.song.mybatisplus.visualizer.util.BoundedRegex
 import com.intellij.openapi.diagnostic.Logger
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 动态表名替换引擎（F-6 Phase B）：按用户配置的正则规则替换预览 SQL 中的表名。
@@ -12,6 +13,12 @@ import com.intellij.openapi.diagnostic.Logger
  *
  * 性能：正则编译缓存（[regexCache]，避免重复编译）；处理 < 20ms。
  * 规则按列表顺序应用（首个匹配即停）；正则编译失败时跳过该规则并日志警告。
+ *
+ * T-SAF-25（dynamic-tablename-rule.regex-unbounded）加固：
+ *  - [regexCache] 用 [ConcurrentHashMap]（原 mutableMapOf 跨线程读写有竞态：渲染线程读写 /
+ *    设置变更 [clearCache] 清空），并设容量上限 [REGEX_CACHE_MAX]（超限整体清空重建）；
+ *  - 编译失败的 pattern 记入负缓存 [invalidPatterns]（同样封顶），避免重复编译/刷日志；
+ *  - 匹配求值带步数预算（[BoundedRegex.find]），超预算视为无匹配（fail-safe）。
  *
  * 替换模板支持：
  *  - `$1` / `$2` ... 引用正则捕获组
@@ -23,8 +30,17 @@ object DynamicTableNameProcessor {
 
     private val LOG = Logger.getInstance(DynamicTableNameProcessor::class.java)
 
-    /** 正则编译缓存（pattern → Regex?）；值 null 表示编译失败（缓存避免重复日志警告）。 */
-    private val regexCache = mutableMapOf<String, Regex?>()
+    /** T-SAF-25：编译缓存容量上限——pattern 多样性有限（用户规则条数有限），超限整体清空重建。 */
+    private const val REGEX_CACHE_MAX = 256
+
+    /** 正则编译缓存（pattern → Regex）；不存 null（失败走 [invalidPatterns] 负缓存）。 */
+    private val regexCache = ConcurrentHashMap<String, Regex>()
+
+    /** 编译失败的 pattern 负缓存（避免重复编译/刷日志）；同样封顶防膨胀。 */
+    private val invalidPatterns: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** T-SAF-25 测试缝：缓存当前条数（容量封顶断言用）。 */
+    internal fun regexCacheSizeForTest(): Int = regexCache.size
 
     /**
      * 按规则列表替换表名。
@@ -45,13 +61,22 @@ object DynamicTableNameProcessor {
     }
 
     /**
-     * 编译正则（带缓存）；编译失败返回 null 并日志警告（仅首次，后续命中缓存跳过）。
+     * 编译正则（带缓存）；编译失败返回 null 并日志警告（仅首次，后续命中负缓存跳过）。
+     * T-SAF-25：缓存超 [REGEX_CACHE_MAX] 时整体清空（防低信任来源以海量 distinct pattern
+     * 撑爆缓存；容量与规则规模同量级，正常使用不触发）。get-then-put 的良性竞态最多多编译一次。
      */
     private fun compileRegex(pattern: String): Regex? {
         regexCache[pattern]?.let { return it }
+        if (pattern in invalidPatterns) return null
+        if (regexCache.size >= REGEX_CACHE_MAX) {
+            LOG.warn("DynamicTableName: 正则编译缓存超上限（$REGEX_CACHE_MAX），整体清空重建")
+            regexCache.clear()
+        }
+        if (invalidPatterns.size >= REGEX_CACHE_MAX) invalidPatterns.clear()
         val regex = runCatching { Regex(pattern) }.getOrElse { e ->
             LOG.warn("DynamicTableName: 正则编译失败，跳过规则 pattern=$pattern, error=${e.message}")
-            null
+            invalidPatterns += pattern
+            return null
         }
         regexCache[pattern] = regex
         return regex
@@ -74,5 +99,6 @@ object DynamicTableNameProcessor {
      */
     fun clearCache() {
         regexCache.clear()
+        invalidPatterns.clear()
     }
 }
