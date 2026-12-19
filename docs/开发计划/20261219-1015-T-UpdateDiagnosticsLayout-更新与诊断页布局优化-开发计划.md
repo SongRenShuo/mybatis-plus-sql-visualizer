@@ -81,7 +81,7 @@
 
 - **分支**：`lane/update-diagnostics-layout`（从 `master` 切，独立 worktree `.worktrees/lane-update-diagnostics-layout`；未 push、未合 master）
 - **提交**：`feat(settings): 「更新与诊断」按方案 A 重排为分组卡片（T-UpdateDiagnosticsLayout）` → 哈希见下方「提交哈希」
-- **提交哈希**：`<待回填>`
+- **提交哈希**：`de66097b4`（实现 + 守卫 + 文档一次提交；本行由紧随其后的 `docs(开发计划)` 回填）
 
 ### 7.1 方案 A 清单逐条对照
 
