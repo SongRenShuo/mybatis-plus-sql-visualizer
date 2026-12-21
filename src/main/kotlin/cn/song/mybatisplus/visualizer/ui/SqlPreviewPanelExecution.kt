@@ -389,7 +389,8 @@ internal fun SqlPreviewPanel.exportPortableSql() {
 
 internal fun SqlPreviewPanel.choosePortableExportFormat(): cn.song.mybatisplus.visualizer.log.SqlExportFormat? {
     val names = arrayOf("CSV", "TSV", "TXT")
-    val idx = com.intellij.openapi.ui.Messages.showChooseDialog(
+    // T-UsageViolations P4b：`Messages.showChooseDialog` 已弃用，改走自建 ComboBox 对话框（口径不变）
+    val idx = cn.song.mybatisplus.visualizer.util.chooseOptionIndex(
         project,
         MpSqlVisualizerBundle.message("log.history.export.choose"),
         MpSqlVisualizerBundle.message("panel.portableExport"),
@@ -1788,7 +1789,7 @@ internal fun SqlPreviewPanel.submitExplainDirectConsole(
             // 无写资格的上下文里改模型。改成 nonModal 后，续接链整体获得写资格——这条链本来就是
             // 「用户点了执行计划」的后续，模态弹窗存续期延后到弹窗关闭正是平台要求的语义。
             ApplicationManager.getApplication().invokeLater({
-                if (Disposer.isDisposed(this) || proj.isDisposed) return@invokeLater
+                if (previewDisposed || proj.isDisposed) return@invokeLater
                 resultPanel.showLoading()
                 SqlExecutor.execute(
                     proj, explainSql, null, true,
@@ -2154,7 +2155,7 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
                 proj, ds, explainSql,
                 timeoutSeconds = settings.executionTimeoutSeconds,
                 onPlan = { outcome ->
-                    if (com.intellij.openapi.util.Disposer.isDisposed(this) || generation != explainStructuredGeneration) {
+                    if (previewDisposed || generation != explainStructuredGeneration) {
                         return@executeStructured
                     }
                     // 索引建议联动（ExplainIndexAdvisor 规则集的面板侧消费——只提示不执行；
@@ -2195,7 +2196,7 @@ internal fun SqlPreviewPanel.submitExplainOrStructured(
                     resultPanel.showIdle()
                 },
                 onFailed = { errorText ->
-                    if (com.intellij.openapi.util.Disposer.isDisposed(this) || generation != explainStructuredGeneration) {
+                    if (previewDisposed || generation != explainStructuredGeneration) {
                         return@executeStructured
                     }
                     // T-ExplainPwdPrompt（2026-10-24）：失败分型出口——认证失败不再回退直送
@@ -2387,7 +2388,7 @@ internal fun SqlPreviewPanel.awaitDataSourceBoundThen(
     var ticks = 0
     val timer = javax.swing.Timer(EXPLAIN_DS_BIND_POLL_MS) { event ->
         ticks++
-        if (Disposer.isDisposed(this) || proj.isDisposed) {
+        if (previewDisposed || proj.isDisposed) {
             (event.source as javax.swing.Timer).stop()
             return@Timer
         }
@@ -2485,7 +2486,7 @@ internal fun SqlPreviewPanel.enableStructuredExplainAndRetry(
     explainSql: String,
     dialectGateRequest: cn.song.mybatisplus.visualizer.execute.ExecutionDialectGate.Request,
 ) {
-    if (Disposer.isDisposed(this) || proj.isDisposed) return
+    if (previewDisposed || proj.isDisposed) return
     PluginSettings.getInstance().state.explainStructuredRender = true
     ApplicationManager.getApplication().messageBus
         .syncPublisher(PluginSettings.SETTINGS_CHANGE_TOPIC).settingsChanged()
@@ -2677,7 +2678,7 @@ internal fun SqlPreviewPanel.prepareDefaultConsole(surfaceFailure: Boolean = fal
             // （见 DocWriteContext KDoc 与计划 20260917-1555 §一）。nonModal 的代价是模态弹窗存续期
             // 回填延后到弹窗关闭——这正是平台对「改文档」要求的语义。
             ApplicationManager.getApplication().invokeLater({
-                if (com.intellij.openapi.util.Disposer.isDisposed(this)) return@invokeLater
+                if (previewDisposed) return@invokeLater
                 runCatching { renderSql() }.onFailure { e ->
                     com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
                         .warn("[M36] post-attach re-render FAILED: ${e.javaClass.simpleName}: ${e.message}")
@@ -2787,7 +2788,7 @@ internal fun SqlPreviewPanel.embedConsole(consoleComponent: JComponent, embedMod
     // reuseSharedConsole 同款顺序）。refreshBindStateRow 为纯文本读（O-95 口径），排
     // invokeLater(any) 与本方法既有 UI-only 调度同模态，无写副作用、重入幂等。
     ApplicationManager.getApplication().invokeLater({
-        if (com.intellij.openapi.util.Disposer.isDisposed(this)) return@invokeLater
+        if (previewDisposed) return@invokeLater
         runCatching { refreshBindStateRow() }.onFailure { e ->
             com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
                 .warn("[O-96fix2] bind-state refresh on embed FAILED: ${e.javaClass.simpleName}: ${e.message}")

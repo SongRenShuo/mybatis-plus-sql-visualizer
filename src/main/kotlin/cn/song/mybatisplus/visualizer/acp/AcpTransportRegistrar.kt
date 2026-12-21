@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.acp
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
@@ -109,7 +110,7 @@ internal object AcpTransportEpRegistrar {
         val handler = transportHandler { sseConstant() }
         val provider = Proxy.newProxyInstance(loader, arrayOf(iface), handler)
         val ep = ExtensionPointName.create<Any>(EP_NAME)
-        ep.getPoint(null).registerExtension(provider)
+        ExtensionPointCompat.register(ep.point, provider)
     }
 }
 

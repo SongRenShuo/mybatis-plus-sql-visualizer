@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
+import cn.song.mybatisplus.visualizer.util.isDisposedCompat
+
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.computeReadAction
@@ -345,11 +347,11 @@ internal fun planFrameJump(
         return
     }
     val proj = project ?: return
-    if (owner != null && Disposer.isDisposed(owner)) return
+    if (owner != null && owner.isDisposedCompat()) return
     ReadAction.nonBlocking<FrameJumpPlan?> { planFrameJumpUnderRead(proj, frame) }
         .inSmartMode(proj)
         .expireWith(proj)
-        .expireWhen { owner != null && Disposer.isDisposed(owner) }
+        .expireWhen { owner != null && owner.isDisposedCompat() }
         .finishOnUiThread(ModalityState.any()) { plan -> deliverFrameJump(proj, plan, opener) }
         .submit(AppExecutorUtil.getAppExecutorService())
 }

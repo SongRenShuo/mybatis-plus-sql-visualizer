@@ -424,7 +424,10 @@ class SqlPreviewPanel(
     }
     /** T-M36.6-03：面板释放标志——预热线程晚于 dispose 完成时丢弃产物并删除文件。
      *  T-StabilityTail 起语义扩为「放弃预热」：面板 dispose 与**项目开始销毁**（见
-     *  [prewarmLifecycleGate]）都置它，预热线程在下一个检查点放弃（不再取服务）。 */
+     *  [prewarmLifecycleGate]）都置它，预热线程在下一个检查点放弃（不再取服务）。
+     *  T-UsageViolations P4b：本标志即「面板是否已销毁」的唯一真源——面板内原 `Disposer.isDisposed(this)`
+     *  全部改读它（该 API 在 243/263 均标 @Deprecated）。刻意**不**实现 `CheckedDisposable`：那是
+     *  `@ApiStatus.NonExtendable` 接口，实现它会被 verifier 记 non-extendable usage（实测踩过）。 */
     @Volatile
     internal var previewDisposed = false
 

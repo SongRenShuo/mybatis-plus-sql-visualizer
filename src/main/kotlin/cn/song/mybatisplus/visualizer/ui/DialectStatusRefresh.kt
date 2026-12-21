@@ -114,7 +114,7 @@ internal fun SqlPreviewPanel.refreshDialectStatusRow(includeSourceFile: Boolean 
                 .warn("[T-DialectStatusLiveRefresh] re-decide FAILED: ${e.javaClass.simpleName}: ${e.message}")
         }.getOrNull() ?: return@executeOnPooledThread
         ApplicationManager.getApplication().invokeLater({
-            if (Disposer.isDisposed(this)) return@invokeLater
+            if (previewDisposed) return@invokeLater
             val chosen = DialectStatusRefreshPolicy.pickStronger(currentDialectDecision, fresh)
             if (chosen != null) {
                 currentDialectDecision = chosen

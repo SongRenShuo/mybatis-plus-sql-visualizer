@@ -13,6 +13,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.util.ui.RestartDialogImpl
 import java.awt.Window
+import java.lang.reflect.Proxy
 
 /**
  * T-HotUpdateSettingsGuard：热更新（动态装载）后设置页「确定」无反应的自救。
@@ -47,18 +48,44 @@ internal class HotUpdateSettingsGuard : Disposable {
         runCatching {
             ApplicationManager.getApplication().messageBus
                 .connect(this)
-                .subscribe(
-                    DynamicPluginListener.TOPIC,
-                    object : DynamicPluginListener {
-                        override fun beforePluginUnload(pluginDescriptor: IdeaPluginDescriptor, isUpdate: Boolean) {
-                            if (!shouldHandle(pluginDescriptor.pluginId.idString, isUpdate)) return
-                            LOG.info("[hot-update-guard] beforePluginUnload(isUpdate=true) → 关陈旧设置窗口并提示")
-                            onHotUpdateImminent()
-                        }
-                    },
-                )
+                .subscribe(DynamicPluginListener.TOPIC, unloadListener())
         }.onFailure { LOG.info("[hot-update-guard] 订阅 DynamicPluginListener 失败：${it.javaClass.simpleName}") }
     }
+
+    /**
+     * 卸载前一刻回调的订阅体（T-UsageViolations P4b：改用 JDK 动态代理，不再 `object : DynamicPluginListener`）。
+     *
+     * **为什么必须绕开 Kotlin 匿名对象**：`DynamicPluginListener` 的 5 个方法都是 Java default 方法，
+     * Kotlin 为每个都生成一层桥接（243 字节码实证：`HotUpdateSettingsGuard$1$1` 上除 `beforePluginUnload`
+     * 外还多出 `beforePluginLoaded`/`pluginLoaded`/`pluginUnloaded`/`checkUnloadPlugin` 四个桥），
+     * 其中 `checkUnloadPlugin(IdeaPluginDescriptor)` 在 243/253/263 均标 `@Deprecated`（平台改由
+     * `DynamicPluginVetoer` 承担否决卸载）——桥的「覆写 + 转调 DefaultImpls」于是给 verifier 贡献
+     * 2 条 deprecated usage，而本类其实**只用 `beforePluginUnload`**，与 `checkUnloadPlugin` 无关。
+     *
+     * 代理只接管 `beforePluginUnload`，其余方法按「无操作」返回 null（全部 void）——与 default 方法
+     * 的空实现逐语义相同；`Object` 三方法照惯例给稳定值，免得平台日志/去重里 `toString` 变
+     * `com.sun.proxy.$ProxyN@hash`。
+     */
+    private fun unloadListener(): DynamicPluginListener = Proxy.newProxyInstance(
+        DynamicPluginListener::class.java.classLoader,
+        arrayOf(DynamicPluginListener::class.java),
+    ) { proxy, method, args ->
+        when (method.name) {
+            "beforePluginUnload" -> {
+                val descriptor = args?.getOrNull(0) as? IdeaPluginDescriptor
+                val isUpdate = args?.getOrNull(1) as? Boolean ?: false
+                if (descriptor != null && shouldHandle(descriptor.pluginId.idString, isUpdate)) {
+                    LOG.info("[hot-update-guard] beforePluginUnload(isUpdate=true) → 关陈旧设置窗口并提示")
+                    onHotUpdateImminent()
+                }
+                null
+            }
+            "toString" -> "HotUpdateSettingsGuard.UnloadListener(proxy)"
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> args?.firstOrNull() === proxy
+            else -> null
+        }
+    } as DynamicPluginListener
 
     /**
      * 卸载前一刻的动作。卸载由插件管理器在 EDT 上发起，故正常路径就地执行；万一不在 EDT，
