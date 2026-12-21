@@ -1,10 +1,16 @@
 package cn.song.mybatisplus.visualizer.ui.inlay
 
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
-import com.intellij.codeInsight.hints.CollectorWithSettings
 import com.intellij.codeInsight.hints.InlayDumpUtil
-import com.intellij.codeInsight.hints.InlayHintsSinkImpl
-import com.intellij.codeInsight.hints.NoSettings
+import com.intellij.codeInsight.hints.declarative.InlayHintsCollector
+import com.intellij.codeInsight.hints.declarative.InlayProviderPassInfo
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPass
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayRenderer
+import com.intellij.codeInsight.hints.declarative.impl.TextInlayPresentationEntry
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.progress.EmptyProgressIndicator
+import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,13 +20,17 @@ import org.junit.Assert.assertTrue
  * PreviewInsertColumnInlayProvider 作用域/闸门测试（T-InsertColumnInlay O-44b）。
  *
  * **本任务的硬判据**（计划 §四 验收 1）：用户自己的 `.sql` 文件**不得**出现本插件的 inlay。
- * inlay 的 EP 是 language 级的（`com.intellij.codeInsight.inlayProvider` + `language="SQL"`），
+ * inlay 的 EP 是 language 级的（`com.intellij.codeInsight.declarativeInlayProvider` + `language="SQL"`），
  * 注册即对 IDE 内所有 SQL 编辑器生效，故作用域判定是 provider 的第一道闸门，也是本文件的主体。
  *
  * 判据形态取「**有无 collector**」：provider 返回 null ⇒ 平台侧零 inlay 条目（不是「产出了再过滤」）。
- * 正向判据取**真实渲染链**：`CollectorWithSettings.collectTraversingAndApply` 把提示投进真实
- * `InlayModel`，再由 `InlayDumpUtil` 读回文本（平台自家 `InlayHintsProviderTestCase` 同款链路）——
- * 即「提示确实落到编辑器上」，而非只断言内部数据。
+ * 正向判据取**真实渲染链**：`DeclarativeInlayHintsPass`（`doCollectInformation` → `applyInformationToEditor`）
+ * 把提示投进真实 `InlayModel`，再由 `InlayDumpUtil` 读回文本——即「提示确实落到编辑器上」，
+ * 而非只断言内部数据（平台自家 `DeclarativeInlayHintsProviderTestCase` 同款链路）。
+ *
+ * **T-UsageViolations P4 迁移**：本类原走 legacy `com.intellij.codeInsight.hints` 链
+ * （`CollectorWithSettings` + `InlayHintsSinkImpl`），随 provider 迁到 declarative API 后
+ * 渲染链换成 `DeclarativeInlayHintsPass`，**覆盖矩阵与断言文本逐条不变**（行为等价判据）。
  *
  * 覆盖矩阵（对应计划 §四 验收 1~4 与 §三 T-ICI-04 用例 ①②③④）：
  *  1. 主路径预览文件（一级名，形态 `mpsql-preview-<pid>-<seq>.sql`，见
@@ -57,24 +67,77 @@ class PreviewInsertColumnInlayProviderTest : BasePlatformTestCase() {
     private val insertSql = "INSERT INTO user (id, name) VALUES (1, 'admin')"
 
     /**
-     * 走真实渲染链取提示文本；无 collector（作用域/类型闸门拦下）返回 null。
+     * 取 provider 给出的 collector（null = 作用域/类型/让位闸门拦下 ⇒ 平台侧零 inlay）。
      *
      * @param attachKind 是否把语句类型写到 Editor 与 PSI 文件双载体（模拟面板
      *   `SqlPreviewPanel.attachPreviewStatementKind` 的写入）；false = 模拟「非本面板编辑器」
      */
-    private fun renderHints(fileName: String, sql: String, kind: XmlStatementKind?, attachKind: Boolean = true): String? {
+    private fun collectorFor(
+        fileName: String,
+        sql: String,
+        kind: XmlStatementKind?,
+        attachKind: Boolean = true,
+    ): InlayHintsCollector? {
         myFixture.configureByText(fileName, sql)
+        if (attachKind) attachKind(kind)
+        return provider.createCollector(myFixture.file, myFixture.editor)
+    }
+
+    private fun attachKind(kind: XmlStatementKind?) {
+        PreviewInlayScope.attach(myFixture.editor, kind)
+        PreviewInlayScope.attach(myFixture.file, kind)
+    }
+
+    /**
+     * 走真实 declarative 渲染链取提示文本；无 collector（作用域/类型闸门拦下）返回 null。
+     *
+     * 链路：`DeclarativeInlayHintsPass.doCollectInformation`（provider → collector → `InlayTreeSink`）
+     * → `applyInformationToEditor`（写进真实 `InlayModel`）→ `InlayDumpUtil` 读回文本。
+     *
+     * @param attachKind 同 [collectorFor]
+     */
+    private fun renderHints(
+        fileName: String,
+        sql: String,
+        kind: XmlStatementKind?,
+        attachKind: Boolean = true,
+    ): String? {
+        myFixture.configureByText(fileName, sql)
+        if (attachKind) attachKind(kind)
         val file = myFixture.file
         val editor = myFixture.editor
-        if (attachKind) {
-            PreviewInlayScope.attach(editor, kind)
-            PreviewInlayScope.attach(file, kind)
+        // 「无 collector」= 平台侧零 inlay（`DeclarativeInlayHintsPass` 的 `null -> {}` 分支）
+        if (provider.createCollector(file, editor) == null) return null
+        return runDeclarativePass(file, editor, sql)
+    }
+
+    /**
+     * 跑一遍真实 declarative pass 并把渲染结果 dump 出来（不预设 collector 是否存在）。
+     *
+     * 线程纪律照平台自家 `DeclarativeInlayHintsProviderTestCase`：pass 的**构造与收集**必须在后台线程
+     * （`TextEditorHighlightingPass` 构造期即 `assertBackgroundThread`），**应用**必须在 EDT
+     * （`applyInlayData` 是 `@RequiresEdt`）——故两段各裹一层 `ActionUtil.underModalProgress`。
+     */
+    private fun runDeclarativePass(file: PsiFile, editor: Editor, sql: String): String {
+        val providerInfo = InlayProviderPassInfo(
+            provider,
+            PreviewInsertColumnInlayProvider.PROVIDER_ID,
+            emptyMap(),
+        )
+        val pass = ActionUtil.underModalProgress(project, "") {
+            DeclarativeInlayHintsPass(file, editor, listOf(providerInfo), isPreview = false)
         }
-        val sink = InlayHintsSinkImpl(editor)
-        val collector = provider.getCollectorFor(file, editor, NoSettings(), sink) ?: return null
-        CollectorWithSettings(collector, provider.key, file.language, sink).collectTraversingAndApply(editor, file, true)
+        ActionUtil.underModalProgress(project, "") {
+            pass.doCollectInformation(EmptyProgressIndicator())
+        }
+        pass.applyInformationToEditor()
         return InlayDumpUtil.dumpHintsInternal(
             sql,
+            renderer = { renderer, _ ->
+                // declarative inlay 的文本由 presentationList 的文本条目给出（一条 inlay 可能多段，用 | 分隔）
+                (renderer as DeclarativeInlayRenderer).presentationList.getEntries()
+                    .joinToString("|") { entry -> (entry as TextInlayPresentationEntry).text }
+            },
             file = file,
             editor = editor,
             document = myFixture.getDocument(file),
@@ -228,7 +291,8 @@ class PreviewInsertColumnInlayProviderTest : BasePlatformTestCase() {
         assertEquals("inlay 是显示层：投提示后文档文本逐字节不变", insertSql, myFixture.editor.document.text)
     }
 
-    fun test双锚点判定函数直接读数() {        myFixture.configureByText(PreviewInlayScope.PREVIEW_FILE_NAME_SAMPLE, insertSql)
+    fun test双锚点判定函数直接读数() {
+        myFixture.configureByText(PreviewInlayScope.PREVIEW_FILE_NAME_SAMPLE, insertSql)
         val file = myFixture.file
         val editor = myFixture.editor
         assertNull("无载体 → null", PreviewInlayScope.previewStatementKind(file, editor))
@@ -289,5 +353,27 @@ class PreviewInsertColumnInlayProviderTest : BasePlatformTestCase() {
                 renderHints(name, insertSql, XmlStatementKind.INSERT, attachKind = true),
             )
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 闸门形态自身（T-UsageViolations P4 迁移后仍成立）：无 collector ⇒ 平台侧零 inlay
+    // ------------------------------------------------------------------
+
+    fun test作用域闸门拦下时平台侧零inlay() {
+        // 不走「有无 collector」的捷径：直接跑真实 pass，断言编辑器上一条 inlay 都没有
+        // （dump 与源文本逐字节相同）。这钉住「provider 返回 null ⇒ `DeclarativeInlayHintsPass`
+        // 的 null 分支 ⇒ 零 inlay」这条平台契约，而不是只信 provider 的返回值。
+        myFixture.configureByText("UserMapper.sql", insertSql)
+        attachKind(XmlStatementKind.INSERT)
+        val dumped = runDeclarativePass(myFixture.file, myFixture.editor, insertSql)
+        assertEquals(
+            "用户文件上跑真实 declarative pass 必须一条 inlay 都不出",
+            insertSql,
+            dumped,
+        )
+        assertNull(
+            "判据形态同源：provider 必须返回 null（无 collector）",
+            collectorFor("UserMapper.sql", insertSql, XmlStatementKind.INSERT),
+        )
     }
 }

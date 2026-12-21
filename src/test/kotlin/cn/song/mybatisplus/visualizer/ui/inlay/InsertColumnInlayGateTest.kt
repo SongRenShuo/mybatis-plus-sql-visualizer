@@ -1,45 +1,52 @@
 package cn.song.mybatisplus.visualizer.ui.inlay
 
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
-import com.intellij.codeInsight.hints.BlockConstraints
-import com.intellij.codeInsight.hints.CollectorWithSettings
-import com.intellij.codeInsight.hints.HorizontalConstraints
 import com.intellij.codeInsight.hints.InlayDumpUtil
-import com.intellij.codeInsight.hints.InlayHintsCollector
-import com.intellij.codeInsight.hints.InlayHintsSink
-import com.intellij.codeInsight.hints.InlayHintsSinkImpl
-import com.intellij.codeInsight.hints.NoSettings
-import com.intellij.codeInsight.hints.presentation.InlayPresentation
-import com.intellij.codeInsight.hints.presentation.RootInlayPresentation
-import com.intellij.openapi.application.ReadAction
+import com.intellij.codeInsight.hints.declarative.HintFormat
+import com.intellij.codeInsight.hints.declarative.InlayPayload
+import com.intellij.codeInsight.hints.declarative.InlayPosition
+import com.intellij.codeInsight.hints.declarative.InlayProviderPassInfo
+import com.intellij.codeInsight.hints.declarative.InlayTreeSink
+import com.intellij.codeInsight.hints.declarative.InlineInlayPosition
+import com.intellij.codeInsight.hints.declarative.OwnBypassCollector
+import com.intellij.codeInsight.hints.declarative.PresentationTreeBuilder
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPass
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayRenderer
+import com.intellij.codeInsight.hints.declarative.impl.TextInlayPresentationEntry
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 /**
- * INSERT 目标列 inlay 的**一次性闸门 + 规划缓存**测试（T-PerfSweep6 T-PS6-01）。
+ * INSERT 目标列 inlay 的**收集契约 + 规划缓存**测试（T-PerfSweep6 T-PS6-01）。
  *
- * 本轮唯一带正确性的发现：`InsertColumnInlayCollector` 的一次性闸门是普通 `var`，而平台真机 pass
- * 把分片元素交给 `JobLauncher.invokeConcurrentlyUnderProgress` **并发**跑、闭包共享同一份
- * `enabledCollectors`（243 装机版 `InlayHintsPass.kt` 实证：`skippedCollectors` 是并发集合，
- * 且只在 `collectHints` 返回后才置位）——「判定 + 置位」之间存在真实竞态窗口，两个分片线程可各投
- * 一遍提示（`InlayHintsSinkImpl` 同 offset 聚进同一 list ⇒ 重复 presentation）。
+ * ## T-UsageViolations P4 迁移后的口径变化（重要）
+ *
+ * 原实现走 legacy `com.intellij.codeInsight.hints` 的 `InlayHintsCollector.collect(element, editor, sink)`：
+ * 平台真机 pass 把分片元素交给 `JobLauncher.invokeConcurrentlyUnderProgress` **并发**回调、
+ * 且平台测试链对每个 PSI 元素都回调一次，故「一次性 `AtomicBoolean` 闸门」是当时唯一能保证
+ * 「每 collector 只投一遍」的手段（T-PS6-01）。
+ *
+ * 迁到 declarative API 后收集器是 `OwnBypassCollector`：`DeclarativeInlayHintsPass.doCollectInformation`
+ * **每 pass 恰好调一次** `collectHintsForFile(myFile, sink)`（243 源码实证：单线程普通 for 循环），
+ * 「并发分片 + 逐元素回调」这一竞态面**由协议本身消除**，`AtomicBoolean` 闸门随之删除。
+ * 故本类第 1 条用例从「并发下闸门只放一个线程」改写为等价的不变量——
+ * **一次 declarative pass = 每个位点恰好一枚 inlay（无重复投递）**。
  *
  * 覆盖点：
- *  1. **并发分片下只投递一次**（闸门 AtomicBoolean 的守护用例）：同 collector 并发调 `collect`
- *     N 轮，每轮断言投递条数恰为规划条数。退回普通 `var` 时本用例应在若干轮里读出超额投递
- *     （竞态窗口是纳秒级，故按「k/N 轮复现」计读数，不保证每轮都红——见 §八 实施记录）。
+ *  1. **一次 pass 一次收集、位点无重复**：跑真实 declarative pass 后按 offset 统计 inlay 数，
+ *     每个 offset 恰 1 枚（若收集器退化成 `SharedBypassCollector` 式的逐元素投递，这里会读出重复）；
  *  2. **stamp 未变不重算**：同文档连续两次取 collector（模拟平台逐 pass 新建 collector）→
- *     `InsertColumnInlayPlanner.planInvocationCount` 第二次不增（缓存命中）。
- *  3. **stamp 变更后结果正确**：文档改写后重新规划，提示条数/位点随新文本。
+ *     `InsertColumnInlayPlanner.planInvocationCount` 第二次不增（缓存命中）；
+ *  3. **stamp 变更后结果正确**：文档改写后重新规划，提示条数/位点随新文本；
  *  4. **越界防御 + 既有提示文案回归**：真实渲染链 dump 与改动前逐字节一致；全部投递位点落在
  *     文档范围内。
  *
- * 注：`InsertColumnInlayCollector` 是文件级 private，用例一律经公共 `getCollectorFor` 取实例
+ * 注：`InsertColumnInlayCollector` 是文件级 private，用例一律经公共 `createCollector` 取实例
  * （既有 `PreviewInsertColumnInlayProviderTest` 同路）。
  */
 class InsertColumnInlayGateTest : BasePlatformTestCase() {
@@ -47,7 +54,7 @@ class InsertColumnInlayGateTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         // T-PreviewInlayNativeYield：让位门在测试平台（IU 2024.3.7.1，DatabaseTools 在位）会把 provider
-        // 整体短路成零提示。本类验的是「让位门以内」的既有契约（一次性闸门 + 规划缓存），故先钉死
+        // 整体短路成零提示。本类验的是「让位门以内」的既有契约（收集器契约 + 规划缓存），故先钉死
         // 「原生不在位」，读数与该门上线前逐字一致；让位门本身另有 NativeColumnInlayYieldGateTest。
         NativeColumnInlayYieldGate.resetForTest()
         NativeColumnInlayYieldGate.probe = { false }
@@ -65,50 +72,25 @@ class InsertColumnInlayGateTest : BasePlatformTestCase() {
 
     private val insertSql = "INSERT INTO user (id, name) VALUES (1, 'admin')"
 
-    /** 并发压力轮数与线程数：轮数取到「竞态窗口 × 轮数」足以让普通 var 形态漏出超额投递的量级。 */
-    private val raceRounds = 1200
-    private val raceThreads = 6
-
     /**
-     * 只计数的 sink：把 `addInlineElement` 的 offset 记下来，不触碰真实 `InlayModel`。
+     * 只记位点的 sink：把 `addPresentation` 的 `InlineInlayPosition.offset` 记下来，不触碰真实 `InlayModel`。
      *
-     * 真机链路的 `InlayHintsSinkImpl` 同 offset 会把多条 presentation 聚进同一 list（重复投递 =
-     * 同一位置两份提示），故「投递次数」就是本用例要断言的量——计数 sink 与之一一对齐。
+     * 平台侧每个 presentation 对应编辑器上一枚 inlay，故「投递条数」就是本类要断言的量。
      */
-    private class CountingSink : InlayHintsSink {
+    private class CountingSink : InlayTreeSink {
         val offsets = ConcurrentLinkedQueue<Int>()
 
-        override fun addInlineElement(
-            offset: Int,
-            relatesToPrecedingText: Boolean,
-            presentation: InlayPresentation,
-            placeAtTheEndOfLine: Boolean,
+        override fun addPresentation(
+            position: InlayPosition,
+            payloads: List<InlayPayload>?,
+            tooltip: String?,
+            hintFormat: HintFormat,
+            builder: PresentationTreeBuilder.() -> Unit,
         ) {
-            offsets.add(offset)
+            if (position is InlineInlayPosition) offsets.add(position.offset)
         }
 
-        override fun addInlineElement(
-            offset: Int,
-            presentation: RootInlayPresentation<*>,
-            constraints: HorizontalConstraints?,
-        ) {
-            offsets.add(offset)
-        }
-
-        override fun addBlockElement(
-            offset: Int,
-            relatesToPrecedingText: Boolean,
-            showAbove: Boolean,
-            priority: Int,
-            presentation: InlayPresentation,
-        ) = Unit
-
-        override fun addBlockElement(
-            logicalLine: Int,
-            showAbove: Boolean,
-            presentation: RootInlayPresentation<*>,
-            constraints: BlockConstraints?,
-        ) = Unit
+        override fun whenOptionEnabled(optionId: String, block: () -> Unit) = block()
     }
 
     /** 配好双锚点（预览文件名 + 语句类型载体），返回 (file, editor)。 */
@@ -124,83 +106,60 @@ class InsertColumnInlayGateTest : BasePlatformTestCase() {
     /** 取一个新 collector（模拟平台逐 pass 新建）并收集一次，返回投递的 offset 列表。 */
     private fun collectOnce(file: PsiFile, editor: Editor): List<Int> {
         val sink = CountingSink()
-        val collector = provider.getCollectorFor(file, editor, NoSettings(), sink)
+        val collector = provider.createCollector(file, editor) as? OwnBypassCollector
             ?: error("预览文件名 + INSERT 载体下 provider 必须给出 collector（作用域闸门回归）")
-        collector.collect(file, editor, sink)
+        collector.collectHintsForFile(file, sink)
         return sink.offsets.toList()
     }
 
+    /**
+     * 跑一遍真实 declarative pass，返回编辑器上实际落地的 inlay 位点（含重复计数）。
+     *
+     * 线程纪律照平台自家 `DeclarativeInlayHintsProviderTestCase`：pass 的构造与收集必须在后台线程
+     * （`TextEditorHighlightingPass` 构造期即 `assertBackgroundThread`），应用必须在 EDT
+     * （`applyInlayData` 是 `@RequiresEdt`）。
+     */
+    private fun runRealPass(file: PsiFile, editor: Editor): List<Int> {
+        val providerInfo = InlayProviderPassInfo(
+            provider,
+            PreviewInsertColumnInlayProvider.PROVIDER_ID,
+            emptyMap(),
+        )
+        val pass = ActionUtil.underModalProgress(project, "") {
+            DeclarativeInlayHintsPass(file, editor, listOf(providerInfo), isPreview = false)
+        }
+        ActionUtil.underModalProgress(project, "") {
+            pass.doCollectInformation(EmptyProgressIndicator())
+        }
+        pass.applyInformationToEditor()
+        val length = editor.document.textLength
+        return editor.inlayModel.getInlineElementsInRange(0, length)
+            .filter { it.renderer is DeclarativeInlayRenderer }
+            .map { it.offset }
+    }
+
     // ------------------------------------------------------------------
-    // 1. 并发分片下只投递一次（先红后绿主用例）
+    // 1. 一次 pass 一次收集、位点无重复（原「一次性闸门」的等价不变量）
     // ------------------------------------------------------------------
 
-    fun test并发分片下同一collector只投递一次() {
+    fun test一次pass内每个位点恰一枚inlay() {
+        InsertColumnInlayPlanCache.clearForTest()
         val (file, editor) = configurePreview(insertSql)
-        val expected = 2 // INSERT INTO user (id, name) VALUES (1, 'admin') → 两条提示
-
-        val collectorRef = AtomicReference<InlayHintsCollector?>(null)
-        val sinkRef = AtomicReference<CountingSink>(CountingSink())
-        val startGen = AtomicInteger(0)
-        val doneCount = AtomicInteger(0)
-        val failure = AtomicReference<Throwable?>(null)
-
-        val workers = (0 until raceThreads).map { idx ->
-            Thread({
-                try {
-                    ReadAction.compute<Unit, RuntimeException> {
-                        for (round in 0 until raceRounds) {
-                            while (startGen.get() <= round) {
-                                // 自旋等待本轮放行：比 park/unpark 释放更集中，最大化并发窗口
-                                if (failure.get() != null) return@compute
-                            }
-                            val collector = collectorRef.get()
-                            val sink = sinkRef.get()
-                            if (collector != null) {
-                                collector.collect(file, editor, sink)
-                            }
-                            doneCount.incrementAndGet()
-                        }
-                    }
-                } catch (t: Throwable) {
-                    failure.compareAndSet(null, t)
-                }
-            }, "inlay-race-$idx").apply { isDaemon = true; start() }
-        }
-
-        var racedRounds = 0
-        var totalDelivered = 0
-        var maxDelivered = 0
-        try {
-            for (round in 0 until raceRounds) {
-                sinkRef.set(CountingSink())
-                collectorRef.set(
-                    provider.getCollectorFor(file, editor, NoSettings(), sinkRef.get())
-                        ?: error("预览文件名 + INSERT 载体下 provider 必须给出 collector"),
-                )
-                startGen.set(round + 1)
-                val target = (round + 1) * raceThreads
-                while (doneCount.get() < target) {
-                    failure.get()?.let { throw AssertionError("并发线程异常", it) }
-                }
-                val delivered = sinkRef.get().offsets.size
-                totalDelivered += delivered
-                if (delivered > maxDelivered) maxDelivered = delivered
-                if (delivered > expected) racedRounds++
-            }
-        } finally {
-            startGen.set(raceRounds + 1)
-            workers.forEach { it.join(5_000) }
-        }
-        failure.get()?.let { throw AssertionError("并发线程异常", it) }
+        val offsets = runRealPass(file, editor)
 
         assertEquals(
-            "闸门必须是原子的：同一 collector 在并发分片下只能投递一轮提示。" +
-                "竞态复现读数 $racedRounds/$raceRounds 轮超额（最大单轮投递 $maxDelivered，" +
-                "总投递 $totalDelivered / 期望 ${expected * raceRounds}）——普通 var 形态下该读数应 >0",
-            0,
-            racedRounds,
+            "INSERT INTO user (id, name) VALUES (1, 'admin') → 两枚目标列 inlay（id / name）",
+            2,
+            offsets.size,
         )
-        assertEquals("总投递数应恰为「每轮规划条数 × 轮数」", expected * raceRounds, totalDelivered)
+        assertEquals(
+            "同一 offset 上不得出现重复 inlay（逐元素回调式投递会在这里读出重复）：$offsets",
+            offsets.size,
+            offsets.toSet().size,
+        )
+        // 再跑一遍同一 pass 形态（平台每次 highlighting 都新建 pass）：读数必须稳定、不累积
+        val second = runRealPass(file, editor)
+        assertEquals("重复跑 pass 不得让 inlay 累积（declarative pass 自会按 providerId 原位更新）", offsets, second)
     }
 
     // ------------------------------------------------------------------
@@ -306,28 +265,26 @@ class InsertColumnInlayGateTest : BasePlatformTestCase() {
     }
 
     fun test提示文案与渲染链逐字节回归() {
-        // 走真实渲染链（InlayHintsSinkImpl + CollectorWithSettings.collectTraversingAndApply + InlayDumpUtil）
-        // 断言渲染文本不变——闸门/缓存改动只应省重复计算，不得改渲染。
+        // 走真实 declarative 渲染链（DeclarativeInlayHintsPass + InlayDumpUtil）断言渲染文本不变——
+        // 收集契约/缓存改动只应省重复计算，不得改渲染。
         InsertColumnInlayPlanCache.clearForTest()
-        myFixture.configureByText(PreviewInlayScope.PREVIEW_FILE_NAME_SAMPLE, insertSql)
-        val file = myFixture.file
-        val editor = myFixture.editor
-        PreviewInlayScope.attach(editor, XmlStatementKind.INSERT)
-        PreviewInlayScope.attach(file, XmlStatementKind.INSERT)
+        val (file, editor) = configurePreview(insertSql)
 
-        val sink = InlayHintsSinkImpl(editor)
-        val collector = provider.getCollectorFor(file, editor, NoSettings(), sink)!!
-        CollectorWithSettings(collector, provider.key, file.language, sink)
-            .collectTraversingAndApply(editor, file, true)
+        runRealPass(file, editor)
+        val dumped = InlayDumpUtil.dumpHintsInternal(
+            insertSql,
+            renderer = { renderer, _ ->
+                (renderer as DeclarativeInlayRenderer).presentationList.getEntries()
+                    .joinToString("|") { entry -> (entry as TextInlayPresentationEntry).text }
+            },
+            file = file,
+            editor = editor,
+            document = myFixture.getDocument(file),
+        )
         assertEquals(
-            "闸门/缓存改动后渲染文本必须逐字节不变",
+            "收集契约/缓存改动后渲染文本必须逐字节不变",
             "INSERT INTO user (id, name) VALUES (/*<# id #>*/1, /*<# name #>*/'admin')",
-            InlayDumpUtil.dumpHintsInternal(
-                insertSql,
-                file = file,
-                editor = editor,
-                document = myFixture.getDocument(file),
-            ),
+            dumped,
         )
     }
 }
