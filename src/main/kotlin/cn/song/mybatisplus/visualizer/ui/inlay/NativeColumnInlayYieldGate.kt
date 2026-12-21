@@ -58,6 +58,34 @@ import com.intellij.openapi.extensions.ExtensionPointName
  *  2. `com.intellij.codeInsight.inlayProvider`（legacy，本插件自己也注册在这条上；
  *     beanClass = `com.intellij.codeInsight.hints.InlayHintsProviderExtensionBean`）。
  *
+ * ### T-263RuntimeGaps B：263 bean 形态的反射核实（静态，`IU-263.8311.190` 发行物 javap）
+ *
+ * 结论：**四个反射名在 263 的声明式 bean 上全部可读，本门在 263 上能命中**。
+ *
+ *  - `lib/intellij.platform.lang.jar` 的
+ *    `com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean`（EP 声明取自
+ *    `lib/intellij.idea.ultimate.customization.jar!/META-INF/plugin.xml` 的
+ *    `<extensionPoint qualifiedName="com.intellij.codeInsight.declarativeInlayProvider"
+ *    beanClass="…declarative.InlayHintsProviderExtensionBean" dynamic="true">`）上有：
+ *    `public final String getProviderId()`、`public final String getImplementationClass()`、
+ *    `public final String getLanguage()`，以及 `protected String getImplementationClassName()`
+ *    （继承自 `CustomLoadingExtensionPointBean`；`protected` 不影响 `getMethod` + `invoke`
+ *    的反射读法——本门不走 `setAccessible`，而 `public` 的 `getImplementationClass()` 已在，
+ *    实际优先命中前者）。
+ *  - `DatabaseTools/lib/database-plugin.jar!/META-INF/plugin.xml` 声明逐字为
+ *    `<codeInsight.declarativeInlayProvider providerId="sql.column.names.inlay.hints" language="SQL"
+ *    implementationClass="com.intellij.sql.inlays.SqlColumnNamesInlayHintsProvider"
+ *    isEnabledByDefault="true" group="PARAMETERS_GROUP" …>`——与本门两枚锚点
+ *    （`NATIVE_PROVIDER_ID` / `NATIVE_IMPL_SIMPLE_NAME`）逐个对上，`getLanguage()` 返回 `"SQL"`
+ *    ⇒ [matchesAnchor] 的 providerId 一路直接命中（language 锚只在实现类名那一路才参与）。
+ *  - 243 同形（`app-client.jar`：两个 bean 的方法集与 263 逐条一致；263 的 legacy bean
+ *    `com.intellij.codeInsight.hints.InlayHintsProviderExtensionBean` 同样有
+ *    `getImplementationClass` / `getLanguage` / `protected getImplementationClassName`，无
+ *    `getProviderId`——与本门「legacy bean 上 providerId 为 null」的假设一致）。
+ *
+ * 真机上「原生是否真画了、份数是否只有一份」仍是运行期读数（计划 §4.2 第 2 步，主控走查），
+ * 静态这一侧已无缺口，**不需要**补候选方法名。
+ *
  * 命中判据取**双锚点候选链**：`providerId == "sql.column.names.inlay.hints"`（DatabaseTools 自己
  * 声明的契约，声明式 bean 才有）**或**实现类简单名 == `SqlColumnNamesInlayHintsProvider`
  * （legacy bean 只有实现类名可读，也是版本漂移时的兜底）。属性一律反射读（`getProviderId` /
