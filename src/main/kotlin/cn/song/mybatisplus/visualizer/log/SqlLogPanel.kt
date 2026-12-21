@@ -832,10 +832,11 @@ class SqlLogPanel(
         LOG.info("SqlLogPanel.capturingListener: 触发")
         ApplicationManager.getApplication().invokeLater {
             // T-UiNative T-UN-11：反射 hack（updateCaptureButtonIcon 遍历组件树强改 ActionButton 图标）
-            // 退役——回归平台更新机制。真实 IDE 中工具窗可见，isShowing 满足，updateActionsImmediately
-            // 正常执行；沙盒/单测中组件不可见时平台会跳过更新——测试断言直接读
+            // 退役——回归平台更新机制。真实 IDE 中工具窗可见，isShowing 满足，刷新正常执行；
+            // 沙盒/单测中组件不可见时平台会跳过更新——测试断言直接读
             // captureToggleAction.presentation，不依赖按钮刷新。
-            _toolbarRef?.updateActionsImmediately()
+            // T-UsageViolations P4b：`updateActionsImmediately()` 已弃用，改 `updateActionsAsync()`。
+            _toolbarRef?.updateActionsAsync()
             // T-CaptureTruth T-CT-03：捕捉态变化 → 诊断行立即跟上（起停捕捉是用户最先看的时刻）
             syncDiagnostics()
         }
@@ -2621,7 +2622,8 @@ class SqlLogPanel(
      * 文案本身由 [sortModeAction] 的 update 输出，首次 addNotify 更新即正确。
      */
     private fun refreshSortAction() {
-        _toolbarRef?.updateActionsImmediately()
+        // T-UsageViolations P4b：`updateActionsImmediately()` 已弃用，改 `updateActionsAsync()`。
+        _toolbarRef?.updateActionsAsync()
     }
 
     private fun applySort(entries: List<LogSqlEntry>): List<LogSqlEntry> = when (sortMode) {

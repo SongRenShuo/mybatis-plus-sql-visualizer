@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.inject
 
+import com.intellij.codeInsight.template.TemplateActionContext
 import com.intellij.codeInsight.template.TemplateContextType
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
@@ -20,7 +21,15 @@ import com.intellij.psi.xml.XmlTag
  */
 class MybatisSqlTemplateContextType : TemplateContextType(ID, "MyBatis SQL") {
 
-    override fun isInContext(file: PsiFile, offset: Int): Boolean {
+    /**
+     * T-UsageViolations P4b：改用 `isInContext(TemplateActionContext)`。
+     * 旧重载 `isInContext(PsiFile, int)` 在 243/263 均标 `@Deprecated`（平台改由动作上下文传
+     * 文件 + 选区起止），新重载两版本都在；判定体原样平移，偏移取 `startOffset`（展开点与旧
+     * `offset` 同源；surrounding 形态下选区起点即原语义的落点）。
+     */
+    override fun isInContext(context: TemplateActionContext): Boolean {
+        val file: PsiFile = context.file
+        val offset = context.startOffset
         val xmlFile = file as? XmlFile ?: return false
         // T-Ibatis2Support 券 D：语句宿主根放宽到 iBatis `sqlMap`（同一个廉价判据）。
         // 语义留存（如实登记）：`cd`（CDATA 包裹）是 ORM 中立形态；`co`（foreach 骨架）是 **MyBatis**

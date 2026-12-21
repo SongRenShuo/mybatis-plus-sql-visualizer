@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.mcp
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.extensions.ExtensionPointName
 import java.util.concurrent.atomic.AtomicBoolean
@@ -103,7 +104,7 @@ object McpToolsetDynamicRegistrar {
             // 注册后自检（2026-11-19 真机排障新增）：回读 EP 实例列表，区分「EP 只有 N 个」与
             // 「EP 有 11 个但平台只展开 N 个」——两种形态修法完全不同。
             runCatching {
-                val ext = ExtensionPointName.create<Any>(TOOLSET_EP_NAME).getPoint(null).extensionList
+                val ext = ExtensionPointName.create<Any>(TOOLSET_EP_NAME).point.extensionList
                 val shellHits = ext.count { it.javaClass.name.startsWith(SHELL_PACKAGE_PREFIX) }
                 LOG.info(
                     "T-McpDynamicToolset: EP self-check total=${ext.size} shells=$shellHits " +
@@ -185,10 +186,10 @@ object McpToolsetDynamicRegistrar {
     @Synchronized
     fun unregisterAll() {
         if (registeredInstances.isEmpty() && !registered.get()) return
-        val ep = runCatching { ExtensionPointName.create<Any>(TOOLSET_EP_NAME).getPoint(null) }.getOrNull()
+        val ep = runCatching { ExtensionPointName.create<Any>(TOOLSET_EP_NAME).point }.getOrNull()
         if (ep != null) {
             registeredInstances.forEach { (fqn, instance) ->
-                runCatching { ep.unregisterExtension(instance) }
+                runCatching { ExtensionPointCompat.unregister(ep, instance) }
                     .onFailure { LOG.warn("T-McpDynamicToolset: 摘除 $fqn 失败（该工具仍可见）", it) }
             }
         }
@@ -301,7 +302,7 @@ object McpToolsetDynamicRegistrar {
         // D239：带参构造器形态（extends McpToolsetSupport，传入工具名做门控比对）
         val instance = shellClass.getDeclaredConstructor(String::class.java)
             .newInstance(toolsetCtorArg(toolClass))
-        ExtensionPointName.create<Any>(TOOLSET_EP_NAME).getPoint(null).registerExtension(instance)
+        ExtensionPointCompat.register(ExtensionPointName.create<Any>(TOOLSET_EP_NAME).point, instance)
         epRegistered.add(shellName)
         registeredInstances[shellName] = instance
         LOG.info("T-McpDynamicToolset: registered ${shellClass.simpleName} (gen shell of ${toolClass.name})")

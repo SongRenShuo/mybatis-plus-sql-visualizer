@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.execute
 
+import cn.song.mybatisplus.visualizer.util.isDisposedCompat
+
 import cn.song.mybatisplus.visualizer.sql.canCreateSqlPsiFor
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
@@ -1206,7 +1208,7 @@ object DataSourceSelector {
                 // 243 平台仅 Disposable 版本（标 deprecated），无 Object 重载——cast + suppress
                 @Suppress("DEPRECATION")
                 (console as? com.intellij.openapi.Disposable)
-                    ?.let { com.intellij.openapi.util.Disposer.isDisposed(it) } ?: false
+                    ?.let { it.isDisposedCompat() } ?: false
             }.getOrDefault(false)
             val viewValid = runCatching {
                 consoleClass.getMethod("isViewValid").invoke(console) as? Boolean

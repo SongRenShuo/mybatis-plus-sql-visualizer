@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.mcp
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.extensions.ExtensionPoint
 import com.intellij.openapi.extensions.ExtensionPointName
@@ -98,8 +99,8 @@ internal object McpGateFilterEpBridge {
             arrayOf(filterIface),
             providerHandler { signature -> tripBreaker(signature) },
         )
-        val ep = ExtensionPointName.create<Any>(EP_NAME).getPoint(null)
-        ep.registerExtension(provider)
+        val ep = ExtensionPointName.create<Any>(EP_NAME).point
+        ExtensionPointCompat.register(ep, provider)
         registeredEp = ep
         registeredProvider = provider
         LOG.info("O-68: sqlv gate filter registered onto mcpToolFilterProvider EP (proxy form)")
@@ -112,7 +113,7 @@ internal object McpGateFilterEpBridge {
         val provider = registeredProvider ?: return
         registeredEp = null
         registeredProvider = null
-        runCatching { ep.unregisterExtension(provider) }
+        runCatching { ExtensionPointCompat.unregister(ep, provider) }
             .onSuccess { LOG.info("O-68: sqlv gate filter unregistered from mcpToolFilterProvider EP") }
             .onFailure { LOG.warn("O-68: 摘除 mcpToolFilterProvider 注册失败（门控仍生效，MCP 不受影响）", it) }
     }

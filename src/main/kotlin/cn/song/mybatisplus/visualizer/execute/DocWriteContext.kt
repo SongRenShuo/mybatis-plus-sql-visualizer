@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.execute
 
+import cn.song.mybatisplus.visualizer.util.isDisposedCompat
+
 import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -85,7 +87,7 @@ object DocWriteContext {
         deferredCount.incrementAndGet()
         LOG.info("[T-WSC] write deferred to nonModal (write-unsafe context): $reason")
         app.invokeLater({
-            if (expireWith != null && Disposer.isDisposed(expireWith)) return@invokeLater
+            if (expireWith != null && expireWith.isDisposedCompat()) return@invokeLater
             runnable.run()
         }, ModalityState.nonModal())
     }
@@ -133,7 +135,7 @@ object DocWriteContext {
         val done = java.util.concurrent.CountDownLatch(1)
         var ok = false
         app.invokeLater({
-            if (expireWith != null && Disposer.isDisposed(expireWith)) {
+            if (expireWith != null && expireWith.isDisposedCompat()) {
                 done.countDown()
                 return@invokeLater
             }

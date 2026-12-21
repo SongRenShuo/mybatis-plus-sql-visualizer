@@ -778,9 +778,9 @@ internal fun DataSourceSelector.executeOnConsole(
                                 // doRunQueryInConsole → chooseStatements → saveAllDocuments 需要
                                 // write-safe context（用户堆栈实锤：invokeLater(any) 的 NON_MODAL
                                 // 是 write-unsafe，TransactionGuard 抛 "not any"）。
-                                // TransactionGuard.submitTransactionLater 与原生 Ctrl+Enter 用户
-                                // 事件同机制，事务内 model 修改合法。事务挂 console 为 Disposable
-                                // （面板关闭取消挂起事务）。不阻塞等待：pooled 持读锁等 EDT 会死锁。
+                                // 派发点用 `Application.invokeLater(runnable, NON_MODAL)`（T-UsageViolations P4b：
+                                // 原 TransactionGuard.submitTransactionLater(console) 已弃用，见下）。
+                                // 不阻塞等待：pooled 持读锁等 EDT 会死锁。
                                 //
                                 // M36.5.22：**提交时刻不可控**——javap 实证 TransactionGuardImpl
                                 // .submitTransactionLater 内部是 invokeLaterOnWriteThread(runnable,
@@ -797,11 +797,14 @@ internal fun DataSourceSelector.executeOnConsole(
                                         onSubmission?.invoke(ExecutionSubmission.CANCELLED)
                                         return@invokeLater
                                     }
-                                    val disposable = (console as? com.intellij.openapi.Disposable)
-                                        ?: com.intellij.openapi.Disposable { }
                                     try {
-                                        com.intellij.openapi.application.TransactionGuard.getInstance()
-                                            .submitTransactionLater(disposable) {
+                                        // T-UsageViolations P4b：再排一次 EDT 派发改走 Application.invokeLater(r, NON_MODAL)。
+                                        // 旧入口 `TransactionGuard.submitTransactionLater(disposable, r)` 在 243/263 均标
+                                        // @Deprecated，平台给的替代就是「Application.invokeLater + 显式 ModalityState」
+                                        // （javap 实证其内部本就是 invokeLaterOnWriteThread(runnable, NON_MODAL)）。
+                                        // 代价：原靠 console 作 Disposable 的「面板关闭即取消挂起提交」随旧入口一并退役——
+                                        // 外层本就在 write-safe 的 invokeLater 里，入口 generation 守卫（见上）仍兜住过期提交。
+                                        ApplicationManager.getApplication().invokeLater({
                                                 try {
                                                     val info = findScriptModel.invoke(null, vfPsi, vfPsi, editor, execOptionFinal)
                                                     if (info == null) {
@@ -812,7 +815,7 @@ internal fun DataSourceSelector.executeOnConsole(
                                                         ApplicationManager.getApplication().invokeLater({
                                                             onError?.invoke(MpSqlVisualizerBundle.message("execute.noStatement"))
                                                         }, com.intellij.openapi.application.ModalityState.any())
-                                                        return@submitTransactionLater
+                                                        return@invokeLater
                                                     }
 LOG.info("[M36] native findScriptModel OK, doRunQueryInConsole")
                                                 doRunMethod.invoke(null, console, info)
@@ -843,7 +846,7 @@ LOG.info("[M36] native findScriptModel OK, doRunQueryInConsole")
                                                         )
                                                     }, com.intellij.openapi.application.ModalityState.any())
                                                 }
-                                            }
+                                        }, com.intellij.openapi.application.ModalityState.nonModal())
                                     } catch (t: Throwable) {
                                         if (FatalErrors.isFatal(t)) throw t // T-FP-02：fatal 透传
                                         LOG.warn("[M36] submitTransactionLater FAILED: ${t.javaClass.simpleName}: ${t.message}", t)
