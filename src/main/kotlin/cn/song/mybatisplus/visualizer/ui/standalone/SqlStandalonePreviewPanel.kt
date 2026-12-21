@@ -176,6 +176,19 @@ class SqlStandalonePreviewPanel(
     /** 底部按钮（与 [bottomActions] 下标一一对应）。 */
     private val bottomButtons = mutableListOf<javax.swing.JButton>()
 
+    /**
+     * 底部动作行的**可编程契约**（T-UsageViolations P1）。
+     *
+     * `AnAction.update(AnActionEvent)` 与 `AnAction.actionPerformed(AnActionEvent)` 都是
+     * override-only API（只该被平台覆写调用，本插件直调会被 verifyGate 判违规）。
+     * 底部这排手工 `JButton` 需要「读 enable + 触发执行」，故把这两件事抽成本接口，
+     * 动作的 `update` / `actionPerformed` 反过来委托它——判定与执行各自仍只有一处来源。
+     */
+    private interface BottomRowAction {
+        fun isEnabledNow(): Boolean
+        fun performNow()
+    }
+
     init {
         Disposer.register(this, inputEditor)
 
@@ -253,7 +266,7 @@ class SqlStandalonePreviewPanel(
         }
         bottomActions.forEachIndexed { index, action ->
             val button = javax.swing.JButton(MpSqlVisualizerBundle.message(labels[index])).apply {
-                addActionListener { action.actionPerformed(anActionEventOf(action)) }
+                addActionListener { (action as BottomRowAction).performNow() }
             }
             // 主行动＝复制 SQL（与弹窗「复制 SQL 并关闭」同一取走口径；执行 SQL 次之）
             if (index == PRIMARY_BOTTOM_INDEX) applyPrimaryButtonStyle(button)
@@ -264,18 +277,12 @@ class SqlStandalonePreviewPanel(
         return row
     }
 
-    /** 按动作自身的 `update` 结果刷新底部按钮的 enable（面板未建立时执行/复制禁用）。 */
+    /** 按动作自身的 enable 判定刷新底部按钮（面板未建立时执行/复制禁用）。 */
     private fun refreshBottomActions() {
         bottomButtons.forEachIndexed { index, button ->
-            val action = bottomActions[index]
-            val event = anActionEventOf(action)
-            action.update(event)
-            button.isEnabled = event.presentation.isEnabled
+            button.isEnabled = (bottomActions[index] as BottomRowAction).isEnabledNow()
         }
     }
-
-    private fun anActionEventOf(action: AnAction): AnActionEvent =
-        AnActionEvent.createFromAnAction(action, null, ActionPlaces.TOOLBAR, DataContext.EMPTY_CONTEXT)
 
     /** 解析预览：后台跑双源解析器，代次守卫回 EDT 喂内嵌面板。 */
     private inner class ResolveAction : AnAction() {
@@ -304,17 +311,19 @@ class SqlStandalonePreviewPanel(
      * **`internal` 而非 `private`**：回归用例必须走真实动作路径（对齐 [OpenInDialogAction]
      * 的既有口径——只测面板方法会漏掉接线缺陷）。
      */
-    internal inner class ExecuteAction : AnAction() {
+    internal inner class ExecuteAction : AnAction(), BottomRowAction {
         override fun update(e: AnActionEvent) {
             e.presentation.icon = MpvsIcons.Execute
             e.presentation.text = MpSqlVisualizerBundle.message("standalone.action.execute")
             e.presentation.description = MpSqlVisualizerBundle.message("standalone.action.execute.description")
-            e.presentation.isEnabled = previewPanel != null
+            e.presentation.isEnabled = isEnabledNow()
         }
 
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
-        override fun actionPerformed(e: AnActionEvent) {
+        override fun isEnabledNow(): Boolean = previewPanel != null
+
+        override fun performNow() {
             val panel = previewPanel
             if (panel == null) {
                 // 竞态兜底（update 拦可见性后仍到不了这里）：给引导不裸跑
@@ -323,6 +332,8 @@ class SqlStandalonePreviewPanel(
             }
             panel.executeSql()
         }
+
+        override fun actionPerformed(e: AnActionEvent) = performNow()
     }
 
     /**
@@ -335,17 +346,19 @@ class SqlStandalonePreviewPanel(
      *
      * **`internal`**：回归用例走真实动作路径（同 [ExecuteAction] 口径）。
      */
-    internal inner class CopySqlAction : AnAction() {
+    internal inner class CopySqlAction : AnAction(), BottomRowAction {
         override fun update(e: AnActionEvent) {
             e.presentation.text = MpSqlVisualizerBundle.message("standalone.action.copySql")
             e.presentation.description =
                 MpSqlVisualizerBundle.message("standalone.action.copySql.description")
-            e.presentation.isEnabled = previewPanel != null
+            e.presentation.isEnabled = isEnabledNow()
         }
 
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
-        override fun actionPerformed(e: AnActionEvent) {
+        override fun isEnabledNow(): Boolean = previewPanel != null
+
+        override fun performNow() {
             val panel = previewPanel
             if (panel == null) {
                 setStatus(MpSqlVisualizerBundle.message("standalone.status.copy.noPreview"))
@@ -353,6 +366,8 @@ class SqlStandalonePreviewPanel(
             }
             panel.copySql(offerClosePanelAction = false)
         }
+
+        override fun actionPerformed(e: AnActionEvent) = performNow()
     }
 
     /** 格式化输入区 SQL（SqlFormatter 幂等；程序性写入不触发补全，对齐 SqlToJavaPanel.FormatAction）。 */

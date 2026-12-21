@@ -212,12 +212,12 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /**
      * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。
      *
-     * 默认走平台 [com.intellij.ide.actions.ShowFilePathAction.openFile]——它按操作系统的
+     * 默认走平台 [com.intellij.ide.actions.RevealFileAction.openFile]——它按操作系统的
      * **文件管理器**打开路径；此前用 `BrowserUtil.open(file: URI)` 在 Windows 上是**静默无效**
      * （真机 2026-11-12 反馈「点打开没反应」：浏览器不处理目录 URI，失败也不抛）。
      */
     internal var localDirectoryOpener: (java.nio.file.Path) -> Unit = { dir ->
-        com.intellij.ide.actions.ShowFilePathAction.openFile(dir.toFile())
+        com.intellij.ide.actions.RevealFileAction.openFile(dir.toFile())
     }
 
     private fun platformPluginsDir(): java.nio.file.Path? =

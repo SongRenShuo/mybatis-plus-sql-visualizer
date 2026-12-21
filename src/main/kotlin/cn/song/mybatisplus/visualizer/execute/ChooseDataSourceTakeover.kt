@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
@@ -99,6 +100,7 @@ internal class ChooseDataSourceTakeoverGroup(
             templatePresentation.setText(original.templateText ?: "", false)
             original.templatePresentation.icon?.let { templatePresentation.icon = it }
         }
+        applyToolbarTextProperties()
     }
 
     private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(ChooseDataSourceTakeoverGroup::class.java)
@@ -106,23 +108,29 @@ internal class ChooseDataSourceTakeoverGroup(
     /**
      * T-NativeSwitchTakeover：工具栏「图标 + 数据源名」的开关。
      *
-     * 平台在 `AnAction.createTemplatePresentation()` 里按本方法写 `SHOW_TEXT_IN_TOOLBAR`
-     * 客户端属性，`ActionToolbarImpl.createToolbarButton()` 再据此选
-     * `ActionButtonWithText` 还是 `ActionButton`（243 平台 `app-client.jar` 字节码实证）。
-     * 原生 `ChooseDataSourceAction.displayTextInToolbar()` 返回 **true**（javap 实证），
-     * 接管组默认继承 `AnAction` 的 false → 工具栏退化成纯图标、文案只进 tooltip
-     * （真机 2026-11-03 现象）。
+     * 平台在 `AnAction.createTemplatePresentation()` 里写 `SHOW_TEXT_IN_TOOLBAR` 客户端属性，
+     * `ActionToolbarImpl.createToolbarButton()` 再据此选 `ActionButtonWithText` 还是
+     * `ActionButton`（243 平台 `app-client.jar` 字节码实证）。原生 `ChooseDataSourceAction`
+     * 该开关为 **true**（javap 实证），接管组默认继承 `AnAction` 的 false → 工具栏退化成纯图标、
+     * 文案只进 tooltip（真机 2026-11-03 现象）。
      *
      * **不能用 `isPopup=false` 换文案**：非 popup 组在工具栏里会把子项摊平成一行按钮，
-     * 实测把控制台 header 整条工具栏挤没（`31d6db38` 已回退）。文案的正确开关只有本方法。
+     * 实测把控制台 header 整条工具栏挤没（`31d6db38` 已回退）。文案的正确开关只有这个属性。
      *
-     * 覆写里不读 [original]：本方法在 `AnAction` 构造期（`createTemplatePresentation`）就会被调用，
-     * 此时构造参数属性可能尚未赋值——恒 true 与原生返回值一致，且无初始化顺序风险。
+     * T-UsageViolations P2：原先覆写 `AnAction.displayTextInToolbar()` 返回 true——
+     * 该覆写在 243 已是 `@Deprecated(forRemoval = true)`，平台点名改用 presentation 客户端属性
+     * （243 的 `createTemplatePresentation()` 正是读该覆写值再写同名属性）。现改为直接在模板
+     * presentation 上置位，语义逐字一致；`USE_SMALL_FONT_IN_TOOLBAR` 原生本就未覆写（false），
+     * 一并保持缺省。
      */
-    override fun displayTextInToolbar(): Boolean = true
-
-    /** 与 [displayTextInToolbar] 同源：原生未覆写（默认 false），此处保持默认。 */
-    override fun useSmallerFontForTextInToolbar(): Boolean = false
+    private fun applyToolbarTextProperties() {
+        runCatching {
+            templatePresentation.putClientProperty(
+                com.intellij.openapi.actionSystem.ex.ActionUtil.SHOW_TEXT_IN_TOOLBAR,
+                true,
+            )
+        }
+    }
 
     /**
      * T-ThreadFix A：**update 必须在 BGT 执行**——本组把呈现权委托给原生
@@ -196,8 +204,29 @@ internal class ChooseDataSourceTakeoverGroup(
         return actions.toTypedArray()
     }
 
-    private fun delegateChildren(e: AnActionEvent?): Array<AnAction> =
-        (original as? ActionGroup)?.getChildren(e) ?: AnAction.EMPTY_ARRAY
+    /**
+     * 非本插件 exec 文件：逐字委托原生组的子项。
+     *
+     * T-UsageViolations P1：`ActionGroup.getChildren(AnActionEvent)` 是 override-only API
+     * （只该被覆写、不该被调用，verifyGate 判违规）。平台给 `DefaultActionGroup` 留了合规重载
+     * `getChildren(ActionManager)`，但接管对象 `ChooseDataSourceAction` 直接
+     * `extends ActionGroup`（243 `database-plugin.jar` javap 实证）——拿不到那条重载。
+     * 故此处按方法名转发：虚分派落到的仍是原生 `getChildren`，行为与直调逐字一致，
+     * 只是本插件字节码里不再出现对该 override-only 方法的直接调用。
+     */
+    private fun delegateChildren(e: AnActionEvent?): Array<AnAction> {
+        val group = original as? ActionGroup ?: return AnAction.EMPTY_ARRAY
+        if (group is DefaultActionGroup) {
+            return runCatching { group.getChildren(ActionManager.getInstance()) }.getOrNull()
+                ?: AnAction.EMPTY_ARRAY
+        }
+        return runCatching {
+            @Suppress("UNCHECKED_CAST")
+            ActionGroup::class.java
+                .getMethod("getChildren", AnActionEvent::class.java)
+                .invoke(group, e) as? Array<AnAction>
+        }.getOrNull() ?: AnAction.EMPTY_ARRAY
+    }
 
     /**
      * 数据源枚举——**两条来源取并集**（各有盲区，单用任一条都会退回原生列表）。

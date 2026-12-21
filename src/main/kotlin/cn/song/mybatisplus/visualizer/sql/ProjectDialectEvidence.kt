@@ -419,7 +419,9 @@ internal object ProjectDialectEvidence {
         val fileIndex = ProjectFileIndex.getInstance(project)
         val files = LinkedHashSet<VirtualFile>()
         byName.forEach { name ->
-            runCatching { FilenameIndex.getVirtualFilesByName(project, name, scope) }
+            // T-UsageViolations P3：`getVirtualFilesByName(Project, String, Scope)` 已废弃，
+            // 243 起改用不带 Project 的 `(String, Scope)` 重载（scope 已含 project 语义）。
+            runCatching { FilenameIndex.getVirtualFilesByName(name, scope) }
                 .getOrDefault(emptyList()).forEach { files += it }
         }
         byExtensions.forEach { ext ->
