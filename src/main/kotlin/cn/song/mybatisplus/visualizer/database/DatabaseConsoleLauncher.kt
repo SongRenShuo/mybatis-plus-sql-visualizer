@@ -5,7 +5,6 @@ import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -43,7 +42,10 @@ object DatabaseConsoleLauncher {
     fun execute(project: Project, sql: String, onClosePanel: Runnable? = null) {
         runCatching {
             val vf = createTempFile(sql)
-            FileEditorManager.getInstance(project).openFile(vf, true)
+            // P4c：263 起 `FileEditorManager.openFile(VirtualFile,boolean)` 弃用（改用
+            // requestOpenFile，但该 API 在 263 仍是 experimental）——统一走 243/253/263 三版本
+            // 都非弃用的 `OpenFileDescriptor.navigate(true)`（等价：开标签页 + 抢焦点）。
+            com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf).navigate(true)
             showInfo(project, MpSqlVisualizerBundle.message("execute.done"), onClosePanel)
         }.onFailure { error ->
             // T-Perf-01：临时文件/打开编辑器失败改 LOG.warn 静默降级，不再弹模态框（低频异常路径，

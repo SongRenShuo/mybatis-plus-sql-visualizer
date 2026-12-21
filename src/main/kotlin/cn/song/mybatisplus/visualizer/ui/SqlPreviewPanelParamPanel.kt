@@ -41,9 +41,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
-import com.intellij.ui.HideableTitledPanel
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.TitledSeparator
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
@@ -205,11 +203,10 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
             wrapStyleWord = false
             caretPosition = 0
         }
-        paramPanel.add(HideableTitledPanel(
+        paramPanel.add(CollapsibleSection(
             MpSqlVisualizerBundle.message("log.preview.shardingRoutes"),
             false,
             com.intellij.ui.components.JBScrollPane(text),
-            false,
         ).apply {
             name = "shardingActualSqlFold"
             alignmentX = java.awt.Component.LEFT_ALIGNMENT
@@ -463,12 +460,15 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
 
 internal fun SqlPreviewPanel.buildSchemeRow(): JComponent {
     // O-88：懒惰捕获——上一份折叠件实例若被用户点标题折叠过，先回写静态字段再重建
-    // （HideableTitledPanel 公共面无监听器；摘除后实例仍持有最后视觉态，clear/rebuild 均不丢）
-    presetFold?.let { presetSectionCollapsed = !it.isExpanded() }
+    // （CollapsibleSection 未挂状态监听器；摘除后实例仍持有最后视觉态，clear/rebuild 均不丢）
+    presetFold?.let { presetSectionCollapsed = !it.isExpanded }
     val combo = JComboBox<String>()
     schemeCombo = combo
-    combo.renderer = SimpleListCellRenderer.create<String> { label, value, _ ->
-        label.text = displaySchemeName(value ?: ParamHistoryCache.DEFAULT_SCHEME)
+    // P4c：`SimpleListCellRenderer.create(Customizer)` 263 弃用 → 平台指定的 DSL 渲染器
+    // `textListCellRenderer`（243/253/263 三版本均在，非弃用）。取值可能为 null（无选中项），
+    // 故类型参数取 `String?`，与旧 customizer 的 `value ?: DEFAULT` 同口径。
+    combo.renderer = com.intellij.ui.dsl.listCellRenderer.textListCellRenderer<String?> {
+        displaySchemeName(it ?: ParamHistoryCache.DEFAULT_SCHEME)
     }
     combo.addActionListener {
         if (schemeSyncingCombo) return@addActionListener
@@ -487,12 +487,11 @@ internal fun SqlPreviewPanel.buildSchemeRow(): JComponent {
         border = JBUI.Borders.empty(0, 8, 2, 8)
     }
     // O-88：adjustWindow=false——预览面板嵌在弹窗/工具窗内容区，折叠/展开不得调整窗口尺寸
-    // （源码语义：true 时 adjustWindow 会按内容尺寸改祖先 Window 大小，Run Config 弹窗专用）
-    return HideableTitledPanel(
+    // （[CollapsibleSection] 的 DSL 折叠行 packWindowHeight 缺省 false，等价于原 adjustWindow=false）
+    return CollapsibleSection(
         MpSqlVisualizerBundle.message("panel.scheme.label"),
-        false,
-        schemeRow,
         !presetSectionCollapsed,
+        schemeRow,
     ).also { presetFold = it }
 }
 
@@ -3314,8 +3313,10 @@ internal fun SqlPreviewPanel.buildRuntimeSlotRow(slot: RuntimeSlot, index: Int):
     when (slot.kind) {
         SlotKind.VALUE -> {
             typeCombo = JComboBox(ValueType.values()).apply {
-                renderer = SimpleListCellRenderer.create<ValueType> { label, value, _ ->
-                    label.text = slotTypeText(value ?: ValueType.AUTO)
+                // P4c：`SimpleListCellRenderer.create(Customizer)` 263 弃用 → DSL
+                // `textListCellRenderer`（三版本均非弃用）；取值可能为 null，类型参数取 `ValueType?`。
+                renderer = com.intellij.ui.dsl.listCellRenderer.textListCellRenderer<ValueType?> {
+                    slotTypeText(it ?: ValueType.AUTO)
                 }
                 selectedItem = stored?.type ?: ValueType.AUTO
                 toolTipText = MpSqlVisualizerBundle.message("panel.slot.type.tooltip")
