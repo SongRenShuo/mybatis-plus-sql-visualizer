@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-21 11:00（Asia/Shanghai）
 - **来源**：用户 2026-12-21「195 处 deprecated + 106 处 experimental + 5 处 override-only 先立项」
-- **状态**：✅ 已实施（243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4；Marketplace resultType 待用户重新上传发行包回读）
+- **状态**：✅ 已实施并真机验收（243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4，6/6 项结论齐；Marketplace 现挂 `2026.12.21` 是修复前构建，verifier 仍 `WARNINGS`（15 forRemoval / 180 deprecated / 106 experimental / 5 override-only），待发布本集成分支新版本后回读 `OK`）
 - **前置**：T-MarketplaceProblems（合流 `5b73ce993`，重发 tag `ea9b1d6e8`）清掉 internal API usage 2 处，resultType 从 PROBLEMS 回到 WARNINGS（黄色 Warnings）。本计划目标是把 WARNINGS 清零到 **OK（绿色 Success）**。
 - **数据源**：Marketplace 公开 verifier.json（IU-263.9005.84 / verifier 1.411，`plugins.jetbrains.com/files/33633/1239824/verification/IU-263.9005.84/1.411/verifier.json`）+ CI 三目标 verdict。
 
@@ -151,8 +151,9 @@
 | 3 | 编辑 `#{}` 中段后高亮 | ✅ 通过 | 在 `#{keyword}` 中插入字符 → `'%'` 字符串绿、`OR` 关键字橙、参数红波浪，状态正确；撤销恢复 |
 | 4 | LightEdit 模式 Ctrl+/ | ✅ 通过 | 标签右键 → Open in LightEdit Mode → LightEdit 窗口内 Ctrl+/ 注释切换正常（`<!--SELECT ...-->`） |
 | 5 | 模板 `cd`/`co` | ✅ 上下文与模板在役 | `<select>` 内 Ctrl+J 列出 `cd`（用 CDATA 包裹）/ `co`（foreach 骨架）→ Enter 插入 `<![CDATA[]]>` 成功；缩写+Tab 展开未取到干净读数（剪贴板粘贴 / 输入法干扰，同 20261012 验收登记） |
-| 6 | `IdeRestartPrompt` 重启确认框 | ⚪ 未真机触达 | 该按钮仅在「安装更新完成」态出现，沙盒无更新流；seam 单测（`UpdateSectionTest` 等）覆盖 |
-| 7 | 数据源选择/执行（`computeReadAction` 路径） | ⚪ 环境受限 | 点「执行 SQL」→ 面板提示「为 3 个看起来是 MySQL 的数据源启用 MySQL 方言」→ 点「切换数据源」打开 `mpsql-exec.sql` 编辑器（显示 SQL dialect is not configured）；idea.log 无异常；未连库 |
+| 6 | `IdeRestartPrompt` 重启确认框 | ✅ 通过 | 沙盒目录挪出 `build/`（`F:/tmp/MPSV-ACCEPT1221b`，避开 `PlatformPluginInstaller.devGuardOrFailure` 的 dev-path 守卫）→ About 页填本地包目录 `F:/tmp/accept1221-localpkg` → 检测本地包（「已找到 1 个安装包，最新 2026.12.22」）→ 下载并安装 → 「更新完成，重启 IDE 后生效（本地目录）」→ 点「重启 IDE」→ 弹出自建确认框「重启 IDE / 现在重启 IDE 以应用更新？」（是/否）→ Esc 取消，IDE 未重启 |
+| 7 | 数据源选择/执行（`computeReadAction` 路径） | ✅ 通过 | 数据源属性页 Test Connection（mpj_demo@localhost，root/root）后平台识别方言 → 「执行 SQL」弹「选择数据源」3 个 runner（jpa_demo / mpj_demo / mp_demo）→ 选 mpj_demo 实跑：SQL 真实下发 MySQL 并回传 `[42S02][1146] Table 'mpj_demo.role' doesn't exist`（面板红条 + 定位到出错语句 / 复制错误信息）→ 控制台头部下拉切 `mp_demo@localhost` → 再执行：结果表 1 行 `1 | 管理员 | ADMIN | 系统管理员`（`Result 1` tab，1 row）；database-log 有对应 statement 记录 |
 
-- 证据帧：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）
+- 证据帧：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）；第 6/7 项续做帧 `.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221b-shots/`（01-maximized … 70-after-creds-ok）
 - 未验证：253/263 运行期（本地只有 243 SDK；CI verify 为静态校验）。
+- 附：`verifier.json` 回读（`plugins.jetbrains.com/files/33633/1239837/verification/IU-263.9005.84/1.411/verifier.json`，updateId 1239837 = `2026.12.21`）：`resultType: WARNINGS`，`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations` —— 该包是修复前构建，属预期；发新版本后再回读。
