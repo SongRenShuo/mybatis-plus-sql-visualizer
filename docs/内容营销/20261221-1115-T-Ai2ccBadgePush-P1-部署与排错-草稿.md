@@ -107,12 +107,15 @@ DNS 侧实测三个子域 CNAME 指向 `*.eo.dnse0.com`。根域未取到 CNAME 
 
 历史复验为 3 域 200 + www 301，无 423、无 5xx；本轮复核 10/10 最终 200，入口层 301 与四域响应头均正常。
 
-## 徽章归因表：每枚徽章的证据都能单独读
+## 这两枚徽章，分别凭什么拿
 
-| 徽章 | 规则原文 | 证据要点（自包含） | 图 |
-|---|---|---|---|
-| 站点点灯 | 公开 1 次正式部署案例，含可访问发布产物、健康检查及部署过程；本机预览或测试环境不算 | 访客 → EdgeOne → CF Pages，分支 `--branch master`，产物 `.vitepress/dist`；四域 `jvtools.cn` / `www.jvtools.cn` / `sql-visualizer.jvtools.cn` / `admin.sql-visualizer.jvtools.cn`；三子域 CNAME 到 `*.eo.dnse0.com`；四域已生效、证书已部署；产物为首页 / `/features/mcp` / 管理台入口；10 条 URL 10/10 全 200；HTTP→HTTPS 302 保留 query；过程为构建 → `wrangler pages deploy --branch master` → 加域配源站与 HOST → 证书 → 灰云 → curl 回归 | 14、01、02、03、17、04、05、06 |
-| 追踪放大镜 | 公开 1 次脱敏故障排查，至少串联 2 个节点日志或链路，对应一个根因和修复结果 | 301：A=`www.jvtools.cn/sql-visualizer/` 301 + TencentEdgeOne 无 CF-RAY，B=`jvtools.cn/` 200 + cloudflare 有 CF-RAY；根因 www 入口层结束、Pages 收不到；修复用 EdgeOne「访问 URL 重定向」保留路径与 query；结果 4 条 www 同路径同 query 200。423：A=`cdn-loop: TencentEdgeOne; loops=16`，B=`423 Locked` + cloudflare + CF-RAY；根因 HOST 漏抄 pages.dev 触发回环保护；修复为源站与 HOST 成对改 pages.dev；结果无 423 / 5xx、10/10 200。423 历史截图无存档，仅文字读数 | 15、05、12、16、07 |
+**站点点灯**看的是正式部署、可访问产物、健康检查和过程。这篇写的就是生产链：四个域经 EdgeOne 回源 Cloudflare Pages，`--branch master` 发布构建产物；控制台四域已生效、证书已部署，三子域 CNAME 到 `*.eo.dnse0.com`。产物是主站、文档站和未登录管理台入口，10 条 URL 最终 10/10 全 200。过程从构建、上传 Pages、加域配源站与 HOST、证书部署、DNS 灰云到 curl 回归都有记录。
+
+对应图：14、01、02、03、17、04、05、06。
+
+**追踪放大镜**要的是至少两个节点、一个根因、一次修复。301 这条链：www 请求在 EdgeOne 拿到 301 + TencentEdgeOne、无 CF-RAY；浏览器重发非 www 后，CF Pages 返回 200 + cloudflare、有 CF-RAY。根因是 Pages 根本收不到 www 请求，修复是在 EdgeOne 规则引擎做「访问 URL 重定向」，保留路径和 query。423 这条链：A 节点是 `cdn-loop: TencentEdgeOne; loops=16`，B 节点是 `423 Locked + cloudflare + CF-RAY`；根因是回源 HOST 漏抄 pages.dev，触发回环保护，修复是源站地址与 HOST 头成对改成 pages.dev，结果无 423、无 5xx。423 历史截图无存档，只保留文字读数。
+
+对应图：15、05、12、16、07。
 
 ## 六条能直接抄走的规矩
 
