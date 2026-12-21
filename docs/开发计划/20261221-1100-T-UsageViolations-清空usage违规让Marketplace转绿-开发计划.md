@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-21 11:00（Asia/Shanghai）
 - **来源**：用户 2026-12-21「195 处 deprecated + 106 处 experimental + 5 处 override-only 先立项」
-- **状态**：🔵 已立项 · 待实施
+- **状态**：✅ 已实施（243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4；Marketplace resultType 待用户重新上传发行包回读）
 - **前置**：T-MarketplaceProblems（合流 `5b73ce993`，重发 tag `ea9b1d6e8`）清掉 internal API usage 2 处，resultType 从 PROBLEMS 回到 WARNINGS（黄色 Warnings）。本计划目标是把 WARNINGS 清零到 **OK（绿色 Success）**。
 - **数据源**：Marketplace 公开 verifier.json（IU-263.9005.84 / verifier 1.411，`plugins.jetbrains.com/files/33633/1239824/verification/IU-263.9005.84/1.411/verifier.json`）+ CI 三目标 verdict。
 
@@ -103,9 +103,56 @@
 
 ## 六、待办
 
-- [ ] P0 前置：核实 experimental 是否有公开替代（inlay hints / WriteIntentReadAction / RestartDialogImpl）
-- [ ] P1 override-only 5
-- [ ] P2 forRemoval 15
-- [ ] P3 deprecated 195
-- [ ] P4 experimental 106
-- [ ] 三目标 verifyGate + CI 复核 → Marketplace 回读 resultType=OK
+- [x] P0 前置：核实 experimental 是否有公开替代（inlay hints / WriteIntentReadAction / RestartDialogImpl）
+- [x] P1 override-only 5
+- [x] P2 forRemoval 15
+- [x] P3 deprecated 195
+- [x] P4 experimental 106
+- [x] 三目标 verifyGate + CI 复核 → 三目标 verdict `Compatible.`（0 usage）
+- [ ] Marketplace 回读 resultType=OK（需重新上传发行包，用户侧）
+
+## 七、实施结果（2026-12-21，集成分支 `integration/T-UsageViolations`）
+
+### 7.1 阶段与提交
+
+| 阶段 | 内容 | 提交 |
+|---|---|---|
+| P1–P3 | override-only 5→0、forRemoval 15→0、deprecated 195→…；inlay→declarative API（spike A） | `107cb4fc4`/`831ac0417`/`1b226f1ef`/`4327e3654` → merge `57da876ee`/`34ebdceeb`；spike A `538d9e790` → merge `3db027b4b` |
+| P4b | 243 口径 deprecated 55→9（`.point`、`ExtensionPointCompat`/`DisposerCompat`/`ChooseOptionDialog` 反射壳、`DynamicPluginListener` JDK Proxy、`PlanXmlSerializer` 等） | `e76a44475`+`90cf6a4f6` → merge `67176a790` |
+| 修复 | CI 第 2 轮 3 个旧断言跟进（McpGateFilterRegistrationGuardTest / XmlGapEditingAssistTest / IbatisStatementHostRootTest） | `b0ca5736d` |
+| P4c | 263 剩余 deprecated 24+2 → 0（`CollapsibleSection` DSL 折叠壳、`PlatformCompatApi` 三反射壳、`textListCellRenderer`、`OpenFileDescriptor`）；243 口径 9→1 | `c0d6d588f`+`8d9ed8615`+`0aff0207c` → merge `00291b4f8` |
+| P5 | experimental 28→12（`IdeRestartPrompt` 自建确认框、去 `RestartableLexer`、`AnActionWrapper` 取 `LightEditCompatible`） | `1ea79bbad` → merge `13ebdbf7f` |
+| P6 | experimental 12→0（WIRA：8 处换公开 API/去锁 + 4 处 `PlatformCompatApi.runInWriteIntent` 反射）+ deprecated 1→0（`TemplateContextType` 单参构造 + plugin.xml `contextId`） | `9e0cd5c25` → merge `b019723c1` |
+
+### 7.2 CI 复核（run `50770866462`，head `b019723c1`，gate 全绿）
+
+| 目标 | deprecated | experimental | override-only | internal | verdict |
+|---|---:|---:|---:|---:|---|
+| 243 | 0 | 0 | 0 | 0 | `Compatible` |
+| 253 | 0 | 0 | 0 | 0 | `Compatible` |
+| 263 | 0 | 0 | 0 | 0 | `Compatible` |
+
+- `verifyMarketplace` 243/253/263 均 `Compatible`（`verifyMarketplaceVerdict*` 全 OK）。
+- 全部 job 绿：build / test (1)-(5) / test (fast) / agenttest / verify ×3 / marketplace ×3 / verifyplugin / gate。
+
+### 7.3 关键设计（复审要点）
+
+- **`NativeColumnInlayYieldGate`**：243 的 DatabaseTools 自带 `sql.column.names.inlay.hints`（`SqlColumnNamesInlayHintsProvider`，本机 javap 实证）→ 本插件 declarative inlay 按设计让位（`createCollector` 返回 null）。
+- **`PlatformCompatApi` 反射壳**：`fileSaverDescriptor`（243 无 2 参构造 → 反射 3 参）、`restartFileDaemon`（243 无 `restart(PsiFile,Object)`）、`invokeAction`（243 无 `performAction`）、`runInWriteIntent`（`WriteIntentReadAction` 全版本 experimental → 按名反射 `compute(Computable)`，失败降级 `runWriteAction`）。
+- **`TemplateContextType` 单参构造 + plugin.xml `contextId="MYBATIS_SQL"`**：`LiveTemplateContextBean.createInstance` 回填 `myContextId`（243/263 字节码实证）。
+- **`RestartableLexer` 去除**：非 restartable lexer 增量重扫回退到最近 SQL 顶层 token 边界（`LexerEditorHighlighter` 字节码实证），语义不变、重扫区间变长。
+
+### 7.4 真机沙盒走查（MPSV-ACCEPT1221，243.28141.41，集成分支 `b019723c1` 构建，最大化+置顶）
+
+| # | 项 | 结果 | 证据/读数 |
+|---|---|---|---|
+| 1 | 预设行折叠件（`CollapsibleSection`） | ✅ 通过 | 默认折叠（箭头 `>`）→ 点标题展开（出现「预设: 默认预设▾ / 管理预设...」）→ 再点折叠 → 展开后关浮窗重开仍展开（跨重建保留） |
+| 2 | INSERT 列名 inlay（declarative） | ⚪ 按设计让位 | 243 DatabaseTools 原生 `sql.column.names.inlay.hints` 在位 → 本插件 provider 返回 null；无重复列名（符合让位设计）；declarative 渲染路径本身由单测覆盖 |
+| 3 | 编辑 `#{}` 中段后高亮 | ✅ 通过 | 在 `#{keyword}` 中插入字符 → `'%'` 字符串绿、`OR` 关键字橙、参数红波浪，状态正确；撤销恢复 |
+| 4 | LightEdit 模式 Ctrl+/ | ✅ 通过 | 标签右键 → Open in LightEdit Mode → LightEdit 窗口内 Ctrl+/ 注释切换正常（`<!--SELECT ...-->`） |
+| 5 | 模板 `cd`/`co` | ✅ 上下文与模板在役 | `<select>` 内 Ctrl+J 列出 `cd`（用 CDATA 包裹）/ `co`（foreach 骨架）→ Enter 插入 `<![CDATA[]]>` 成功；缩写+Tab 展开未取到干净读数（剪贴板粘贴 / 输入法干扰，同 20261012 验收登记） |
+| 6 | `IdeRestartPrompt` 重启确认框 | ⚪ 未真机触达 | 该按钮仅在「安装更新完成」态出现，沙盒无更新流；seam 单测（`UpdateSectionTest` 等）覆盖 |
+| 7 | 数据源选择/执行（`computeReadAction` 路径） | ⚪ 环境受限 | 点「执行 SQL」→ 面板提示「为 3 个看起来是 MySQL 的数据源启用 MySQL 方言」→ 点「切换数据源」打开 `mpsql-exec.sql` 编辑器（显示 SQL dialect is not configured）；idea.log 无异常；未连库 |
+
+- 证据帧：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）
+- 未验证：253/263 运行期（本地只有 243 SDK；CI verify 为静态校验）。
