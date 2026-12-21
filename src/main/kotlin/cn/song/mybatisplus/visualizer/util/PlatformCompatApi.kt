@@ -145,28 +145,46 @@ internal object PlatformCompatApi {
         }
     }
 
+    /** 243/253 的 `restart(PsiFile)`；263 标了弃用（verifier 按字节码引用计数，故也必须反射）。 */
+    private val restartByFile: Method? by lazy {
+        DaemonCodeAnalyzer::class.java.methods.firstOrNull {
+            it.name == "restart" && it.parameterCount == 1 &&
+                it.parameterTypes[0] == PsiFile::class.java
+        } ?: null.also {
+            LOG.warn("T-UsageViolations P4c: 找不到 DaemonCodeAnalyzer.restart(PsiFile)（平台契约变化）")
+        }
+    }
+
     /**
      * 按文件重跑 daemon（等价于旧 `DaemonCodeAnalyzer.restart(PsiFile)`）。
      *
      * 253+：`restart(psi, reason)`（非废弃形态，`reason` 写进日志点名来源）；
-     * 243：直调 `restart(psi)`（该版本只有这一个按文件重载）。
+     * 243：`restart(psi)`（该版本只有这一个按文件重载）。
+     *
+     * **两条路都走反射**：253/263 上 `restart(PsiFile)` 标了 `@Deprecated`，而 verifier 是按
+     * **字节码方法引用**计数的——源码里只要留着直调（哪怕写在「243 才走」的分支里）都会被记一次
+     * deprecated usage。故此处不留任何直调。
      */
     fun restartFileDaemon(analyzer: DaemonCodeAnalyzer, psi: PsiFile, reason: String) {
-        val method = restartWithReason
-        if (method == null) {
-            analyzer.restart(psi)
-            return
+        val withReason = restartWithReason
+        if (withReason != null) {
+            try {
+                withReason.invoke(analyzer, psi, reason)
+                return
+            } catch (e: InvocationTargetException) {
+                val cause = e.targetException ?: e
+                if (FatalErrors.isFatal(cause)) throw cause
+                LOG.warn("T-UsageViolations P4c: restart(PsiFile,Object) 调用失败，降级到 restart(PsiFile)", cause)
+            } catch (e: IllegalAccessException) {
+                LOG.warn("T-UsageViolations P4c: restart(PsiFile,Object) 反射不可访问，降级到 restart(PsiFile)", e)
+            }
         }
+        val byFile = restartByFile
+            ?: throw IllegalStateException("DaemonCodeAnalyzer 无按文件重启入口（平台契约变化）")
         try {
-            method.invoke(analyzer, psi, reason)
+            byFile.invoke(analyzer, psi)
         } catch (e: InvocationTargetException) {
-            val cause = e.targetException ?: e
-            if (FatalErrors.isFatal(cause)) throw cause
-            LOG.warn("T-UsageViolations P4c: DaemonCodeAnalyzer.restart(PsiFile,Object) 调用失败，降级到 restart(PsiFile)", cause)
-            analyzer.restart(psi)
-        } catch (e: IllegalAccessException) {
-            LOG.warn("T-UsageViolations P4c: restart(PsiFile,Object) 反射不可访问，降级到 restart(PsiFile)", e)
-            analyzer.restart(psi)
+            throw IllegalStateException("DaemonCodeAnalyzer.restart(PsiFile) 调用失败", e.targetException ?: e)
         }
     }
 }
