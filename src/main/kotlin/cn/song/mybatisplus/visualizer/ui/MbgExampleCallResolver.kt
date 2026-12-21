@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.MbgCriterionMock
 import cn.song.mybatisplus.visualizer.xml.MockObject
 import com.intellij.openapi.application.ApplicationManager
@@ -215,7 +216,7 @@ object MbgExampleCallResolver {
         val deadlineAt = startedMs + RESOLVE_BUDGET_MS
         val outcome = try {
             if (ApplicationManager.getApplication().isReadAccessAllowed) {
-                ReadAction.compute<SearchOutcome, RuntimeException> {
+                computeReadAction<SearchOutcome, RuntimeException> {
                     searchOnce(key) { resolveInReadAction(project, namespace, statementId, deadlineAt) }
                 }
             } else {

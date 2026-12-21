@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.ui.switchDataSourceTo
 import cn.song.mybatisplus.visualizer.update.BarrierRegistry
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.util.replaceActionSilently
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
@@ -211,13 +212,12 @@ internal class ChooseDataSourceTakeoverGroup(
     private fun dataSourcesFor(project: Project, vf: com.intellij.openapi.vfs.VirtualFile?): List<Any> {
         val all = runCatching { DataSourceSettings.getAllDataSources(project) }.getOrDefault(emptyList())
         val fromNative = runCatching {
-            @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
-            com.intellij.openapi.application.ReadAction.compute<List<Any>, Throwable> {
+            cn.song.mybatisplus.visualizer.util.computeReadAction<List<Any>, Throwable> {
                 val psi = vf?.let { com.intellij.psi.PsiManager.getInstance(project).findFile(it) }
-                    ?: return@compute emptyList()
+                    ?: return@computeReadAction emptyList()
                 val util = Class.forName("com.intellij.database.util.DbImplUtil")
                 val method = util.getMethod("getAllDataSourcesForExec", com.intellij.psi.PsiFile::class.java)
-                val iterable = method.invoke(null, psi) as? Iterable<*> ?: return@compute emptyList()
+                val iterable = method.invoke(null, psi) as? Iterable<*> ?: return@computeReadAction emptyList()
                 iterable.filterNotNull().toList()
             }
         }.onFailure { e ->

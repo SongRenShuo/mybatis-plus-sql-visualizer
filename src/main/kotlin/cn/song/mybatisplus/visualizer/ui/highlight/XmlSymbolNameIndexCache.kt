@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.highlight
 
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
@@ -182,7 +183,7 @@ internal class XmlSymbolNameIndexCache(private val project: Project) {
     /** 构建本体（须在读动作内）：只查索引取文件，再按文件建 PSI 抽名称。异常不外抛（保留旧快照）。 */
     private fun doBuild(sig: Long) {
         val started = System.currentTimeMillis()
-        val built = runCatching { ReadAction.compute<Built, RuntimeException> { buildSnapshot() } }.getOrNull()
+        val built = runCatching { computeReadAction<Built, RuntimeException> { buildSnapshot() } }.getOrNull()
             ?: return
         sqlIdsSnapshot = built.sqlIds
         propsSnapshot = built.props

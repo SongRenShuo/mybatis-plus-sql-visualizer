@@ -1536,7 +1536,11 @@ object DialectRegistry {
     ): com.intellij.openapi.module.Module? {
         file ?: return null
         return runCatching {
-            com.intellij.openapi.application.ReadAction.compute<com.intellij.openapi.module.Module?, Throwable> {
+            // T-UsageViolations：全限定名而非 import——`engine-jar` 的 prepareEngineSources 会在
+            // 「    fun decision(」处截断本文件（DialectRegistry 平台成员整体切掉），顶部的
+            // `import ...computeReadAction` 会留下来、被引用闭包收敛判成「引用被剔除的声明」，
+            // 连带把 `Dialect` 本身剔出引擎源集（EngineApi 随即 unresolved）。写法留在截断段内即不受影响。
+            cn.song.mybatisplus.visualizer.util.computeReadAction<com.intellij.openapi.module.Module?, Throwable> {
                 com.intellij.openapi.module.ModuleUtilCore.findModuleForFile(file, project)
             }
         }.getOrNull()

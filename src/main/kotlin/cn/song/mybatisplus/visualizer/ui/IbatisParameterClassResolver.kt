@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.sql.ParamHint
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
@@ -81,8 +81,8 @@ object IbatisParameterClassResolver {
         moduleName: String? = null,
     ): Map<String, ParamHint> {
         if (project == null || parameterClass.isNullOrBlank() || propertyNames.isEmpty()) return emptyMap()
-        return ReadAction.compute<Map<String, ParamHint>, RuntimeException> {
-            val cls = findClass(project, parameterClass.trim(), moduleName) ?: return@compute emptyMap()
+        return computeReadAction<Map<String, ParamHint>, RuntimeException> {
+            val cls = findClass(project, parameterClass.trim(), moduleName) ?: return@computeReadAction emptyMap()
             propertyNames.distinct()
                 .mapNotNull { path -> hintOfProperty(cls, path)?.let { path to it } }
                 .toMap()

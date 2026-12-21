@@ -3,8 +3,8 @@ package cn.song.mybatisplus.visualizer.execute
 import cn.song.mybatisplus.visualizer.sql.canCreateSqlPsiFor
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
@@ -393,7 +393,7 @@ object DataSourceSelector {
             console.javaClass.getMethod("isValid").invoke(console) == true
         }.getOrDefault(false)
         if (!live) return null
-        return ReadAction.compute<Any?, RuntimeException> {
+        return computeReadAction<Any?, RuntimeException> {
             ExecConsoleContext.boundDataSource(console)
         }
     }
@@ -410,7 +410,7 @@ object DataSourceSelector {
         if (!ExecuteSqlSupport.isAvailable()) return null
         return runCatching {
             if (console.javaClass.getMethod("isValid").invoke(console) != true) return@runCatching null
-            ReadAction.compute<SchemaValidationGate.Target?, RuntimeException> {
+            computeReadAction<SchemaValidationGate.Target?, RuntimeException> {
                 ExecConsoleContext.schemaValidationTarget(console)
             }
         }.getOrNull()
@@ -1953,7 +1953,6 @@ object DataSourceSelector {
      * 否决"（BGT 无法安全做 EDT-only 的 setMapping）已被 [DialectPreMapping.ensureMapped]
      * 两段式（BGT 读探测 + invokeLater 派 EDT + 有界 latch 等待，绝不 invokeAndWait）解决。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     internal fun consumeCachedTempPsiFile(project: Project): Pair<com.intellij.openapi.vfs.VirtualFile, PsiFile>? {
         val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(DataSourceSelector::class.java)
         return cachedTempPsiFile?.let { (vf, psi) ->
@@ -2044,7 +2043,6 @@ object DataSourceSelector {
         // 闸门开着即跳过（内容由本函数自己落盘，无需 1.5s 后再写一遍）。
         // T-UiFixGate9：写体内自包 WriteAction（平台可重入，已持写动作的调用方形态不变）——
         // 零窗口直写分支需要 VFS 写权限，原「等内容路径不需要写权限」的裸调约定随之失效。
-        @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
         com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
             ExecDocAutosaveGate.suppressDuring {
                 val fdm = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
@@ -2163,7 +2161,6 @@ object DataSourceSelector {
                 .info("[M36] exec doc write refused at dispatch (project disposed, T-UiFixGate9): ${vf.name}")
             return@runCatching false
         }
-        @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
         com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
             writeVfTextViaDocument(project, vf, sql)
         }
@@ -2213,12 +2210,12 @@ object DataSourceSelector {
         allowDiskRead: Boolean,
     ): Boolean {
         val fdm = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
-        val doc = ReadAction.compute<com.intellij.openapi.editor.Document?, Throwable> {
+        val doc = computeReadAction<com.intellij.openapi.editor.Document?, Throwable> {
             fdm.getCachedDocument(vf)
         }
         return when {
             doc != null -> doc.text != sql || fdm.isDocumentUnsaved(doc)
-            allowDiskRead -> ReadAction.compute<Boolean, Throwable> {
+            allowDiskRead -> computeReadAction<Boolean, Throwable> {
                 vf.inputStream.readBytes().toString(Charsets.UTF_8) != sql
             }
             else -> false
@@ -2355,7 +2352,6 @@ object DataSourceSelector {
         if (vf == null || !vf.isValid) return false
         // 262：Document.isModified 已从接口移除——「已修改未保存」唯一查询是 isDocumentUnsaved
         if (!fdm.isDocumentUnsaved(doc)) return false
-        @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
         com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
             fdm.saveDocument(doc)
         }
@@ -2534,7 +2530,6 @@ object DataSourceSelector {
      * 幂等：缓存已对当前项目可用即直接返回（同项目连续预览仅一次真实链）。
      * Community/无 Database 插件场景安全：本方法不触任何 Database 类，纯 VFS/PSI。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     fun prewarmExecTempFile(
         project: Project,
         sql: String,
@@ -2668,7 +2663,6 @@ object DataSourceSelector {
     }.getOrDefault(false)
 
     /** [prewarmExecTempFile] 的真实链（已持有 in-flight 标记；仅后台线程调用）。 */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private val hookProjectsClose =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Project, Boolean>())
 
@@ -2721,7 +2715,7 @@ object DataSourceSelector {
 
     /** T-ExecCopyFix F2c 测试缝：等价链路置缓存槽（psi 经 PsiManager.findFile 同生产路径配对）。 */
     internal fun markCachedTempPsiFileForTest(project: Project, vf: com.intellij.openapi.vfs.VirtualFile) {
-        val psi = ReadAction.compute<PsiFile?, Throwable> {
+        val psi = computeReadAction<PsiFile?, Throwable> {
             PsiManager.getInstance(project).findFile(vf)
         }
         checkNotNull(psi) { "markCachedTempPsiFileForTest: findFile null for ${vf.name}" }

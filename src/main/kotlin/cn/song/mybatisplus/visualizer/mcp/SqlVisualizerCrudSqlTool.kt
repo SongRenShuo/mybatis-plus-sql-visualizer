@@ -3,11 +3,11 @@ package cn.song.mybatisplus.visualizer.mcp
 import cn.song.mybatisplus.visualizer.actions.GenerateCrudSqlFromEntityAction
 import cn.song.mybatisplus.visualizer.generator.CrudSqlGenerator
 import cn.song.mybatisplus.visualizer.generator.CrudTableSpec
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.mcpserver.annotations.McpToolHintValue
 import com.intellij.mcpserver.annotations.McpToolHints
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassOwner
@@ -60,7 +60,7 @@ open class SqlVisualizerCrudSqlTool : McpToolsetSupport("sqlv_crud_sql") {
                 McpToolErrors.code(McpToolErrors.INVALID_ARGUMENT, "provide filePath or className."),
             )
         }
-        val psiClass = ReadAction.compute<PsiClass?, Throwable> {
+        val psiClass = computeReadAction<PsiClass?, Throwable> {
             when {
                 filePath.isNotBlank() -> locateEntityFile(project, filePath)
                 else -> com.intellij.psi.JavaPsiFacade.getInstance(project)
@@ -77,7 +77,7 @@ open class SqlVisualizerCrudSqlTool : McpToolsetSupport("sqlv_crud_sql") {
             ),
         )
         // 实体适配（internal 同模块复用——非 MP 实体/无表名映射诚实拒绝）
-        return ReadAction.compute<CrudTableSpec?, Throwable> {
+        return computeReadAction<CrudTableSpec?, Throwable> {
             GenerateCrudSqlFromEntityAction().entitySpec(psiClass)
         } ?: throwExpected(
             McpToolErrors.code(

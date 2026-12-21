@@ -89,9 +89,9 @@ import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.placeholderPositions
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.TableConfigSignature
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.directTextOf
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
@@ -942,7 +942,7 @@ class SqlPreviewService(internal val project: Project) {
         val host = owner?.containingFile
         val file = host?.virtualFile
         val module = file?.let {
-            ReadAction.compute<ModuleIdentityResolution, RuntimeException> {
+            computeReadAction<ModuleIdentityResolution, RuntimeException> {
                 ModuleIdentityResolver.resolve(project, it)
             }
         } ?: ModuleIdentityResolution.None
@@ -2606,7 +2606,6 @@ class SqlPreviewService(internal val project: Project) {
          * @param compute  在 ReadAction 内执行转换（锚点元素可先在 EDT 捕获，块内读取）
          * @param onResult 在 EDT 上回调转换结果（未找到 Wrapper 时为 null）
          */
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         fun previewAsync(project: Project, compute: () -> PreviewResult?, onResult: (PreviewResult?) -> Unit) {
             // T-PreviewFast P7：三段耗时埋点起点（点击/快捷键触发即记时）——真机排障时直接给出
             // 「请求→弹窗」「弹窗→控制台可见」两段数字，取代靠多条阶段日志手工推时序
@@ -2615,7 +2614,7 @@ class SqlPreviewService(internal val project: Project) {
                 var result: PreviewResult? = null
                 var retryPending = false
                 try {
-                    result = ReadAction.compute<PreviewResult?, Throwable> { compute() }
+                    result = computeReadAction<PreviewResult?, Throwable> { compute() }
                 } catch (e: com.intellij.openapi.project.IndexNotReadyException) {
                     // T-PerfSweep30 02d：索引未就绪（DumbMode）单独分流——原实现吞成 null＋WARN，
                     // 用户点了没反应（性能分析 §4.1 账本②）。改为 runWhenSmart 重试一次：
@@ -2647,7 +2646,7 @@ class SqlPreviewService(internal val project: Project) {
                         var retried: PreviewResult? = null
                         var stillDumb = false
                         try {
-                            retried = ReadAction.compute<PreviewResult?, Throwable> { compute() }
+                            retried = computeReadAction<PreviewResult?, Throwable> { compute() }
                         } catch (e2: com.intellij.openapi.project.IndexNotReadyException) {
                             stillDumb = true
                             LOG.warn("[M36] previewAsync retry still IndexNotReady — visible attribution (T-PerfSweep30 02d): ${e2.message}")

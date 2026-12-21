@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.sql
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
@@ -413,8 +413,8 @@ internal object ProjectDialectEvidence {
         byName: List<String>,
         byExtensions: List<String>,
         maxTextChars: Int = MAX_TEXT_CHARS,
-    ): List<ConfigFile> = ReadAction.compute<List<ConfigFile>, Throwable> {
-        if (project.isDisposed) return@compute emptyList()
+    ): List<ConfigFile> = computeReadAction<List<ConfigFile>, Throwable> {
+        if (project.isDisposed) return@computeReadAction emptyList()
         val scope = GlobalSearchScope.projectScope(project)
         val fileIndex = ProjectFileIndex.getInstance(project)
         val files = LinkedHashSet<VirtualFile>()

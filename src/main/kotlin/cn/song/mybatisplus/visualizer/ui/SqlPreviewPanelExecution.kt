@@ -22,6 +22,7 @@ import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContributor
 import cn.song.mybatisplus.visualizer.util.EditorCommentShortcuts
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
@@ -2562,8 +2563,7 @@ internal fun SqlPreviewPanel.onNativeEditorReady(consoleEditor: com.intellij.ope
             val proj = project
             if (proj != null && !proj.isDisposed) {
                 runCatching {
-                    @Suppress("DEPRECATION") // T-M52：243 编译目标仅此重载可用
-                    val psi = com.intellij.openapi.application.ReadAction.compute<com.intellij.psi.PsiFile?, Throwable> {
+                    val psi = cn.song.mybatisplus.visualizer.util.computeReadAction<com.intellij.psi.PsiFile?, Throwable> {
                         com.intellij.psi.PsiDocumentManager.getInstance(proj).getPsiFile(consoleEditor.document)
                     }
                     if (psi != null) {

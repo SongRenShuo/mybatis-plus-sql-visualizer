@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.log
 
-import com.intellij.openapi.application.runReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import java.util.concurrent.ConcurrentHashMap
@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
  *    「第二套数据源」（`StackLocator.java:206-210`）。入库期定死一次，与跳转链读同一份数据。
  *
  * <p>线程约定：本对象被 agent 会话读线程（后台、非 EDT）调用，读的是 `ModuleManager`/`LocalFileSystem`
- * 平台模型（不碰 PSI/Document）。所有解析一律显式包 [runReadAction]——`convention` 的 `edtReadContract`
+ * 平台模型（不碰 PSI/Document）。所有解析一律显式包 [computeReadAction]——`convention` 的 `edtReadContract`
  * 规则按此把关（`EntryJumpResolver.resolveCandidateFrame` 已登记为该族调用令牌）。
  *
  * <p>四个不变量（改本文件前先读）：
@@ -69,7 +69,9 @@ object SourceFrameAlignment {
         // §四不变量 1：主位置可解析 ⇒ 两链已同源，零动作
         if (isPrimaryResolvable(project, sourceFile)) return entry
         // 主位置解析不到：取候选栈里首个在工程内可解析的帧
-        val hit = runReadAction { EntryJumpResolver.resolveCandidateFrame(project, entry) }
+        val hit = computeReadAction<EntryJumpResolver.CandidateFrame?, Throwable> {
+            EntryJumpResolver.resolveCandidateFrame(project, entry)
+        }
         if (hit != null) {
             return entry.copy(
                 sourceFile = hit.sourceFile,
@@ -94,7 +96,9 @@ object SourceFrameAlignment {
     private fun isPrimaryResolvable(project: Project, sourceFile: String): Boolean {
         invalidateIfStale(project)
         primaryResolvableMemo[sourceFile]?.let { return it }
-        val resolvable = runReadAction { SourcePathResolver.resolveVirtualFile(project, sourceFile) != null }
+        val resolvable = computeReadAction<Boolean, Throwable> {
+            SourcePathResolver.resolveVirtualFile(project, sourceFile) != null
+        }
         if (primaryResolvableMemo.size >= CACHE_MAX) primaryResolvableMemo.clear()
         primaryResolvableMemo[sourceFile] = resolvable
         return resolvable

@@ -1,8 +1,8 @@
 package cn.song.mybatisplus.visualizer.ui.highlight
 
 import cn.song.mybatisplus.visualizer.execute.JdbcUrlDatabase
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 
@@ -544,7 +544,7 @@ object DatabaseSchemaResolver {
     fun tableMeta(project: Project, tableName: String): TableMeta {
         if (tableName.isBlank()) return TableMeta(null, emptyMap())
         if (!isDatabaseAvailable()) return TableMeta(null, emptyMap())
-        return ReadAction.compute<TableMeta, Throwable> { tryCompute(project, tableName) }
+        return computeReadAction<TableMeta, Throwable> { tryCompute(project, tableName) }
     }
 
     /**
@@ -571,7 +571,7 @@ object DatabaseSchemaResolver {
         if (!isDatabaseAvailable()) return emptyMap()
         val sources = dataSources(project) ?: return emptyMap()
         if (sources.isEmpty()) return emptyMap()
-        return ReadAction.compute<Map<String, TableMeta>, Throwable> {
+        return computeReadAction<Map<String, TableMeta>, Throwable> {
             resolveBatchFromSources(raws, sources)
         }
     }
