@@ -63,10 +63,16 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
         )
     }
 
-    /** 接线：接管组必须打开「工具栏显示文案」开关（原生为 true）。 */
+    /**
+     * 接线：接管组必须打开「工具栏显示文案」开关（原生为 true）。
+     *
+     * T-UsageViolations P2：原实现覆写 `AnAction.displayTextInToolbar()`（243 已
+     * `@Deprecated(forRemoval = true)`）→ 改成在模板 presentation 上直接置客户端属性
+     * （243 的 `createTemplatePresentation()` 就是读该覆写值再写同名属性）。故断言只看
+     * 客户端属性，不再调那条已删掉的覆写。
+     */
     fun test接线_接管组声明工具栏显示文案() {
         val group = ChooseDataSourceTakeoverGroup(com.intellij.openapi.actionSystem.DefaultActionGroup())
-        assertTrue("接管组必须让工具栏渲染文案（原生 ChooseDataSourceAction 返回 true）", group.displayTextInToolbar())
         assertEquals(
             "平台按该客户端属性选 ActionButtonWithText（243 app-client.jar 实证）",
             java.lang.Boolean.TRUE,
