@@ -74,7 +74,7 @@ GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧
 
 1. **并行登记**：跑任何 gradle 前先 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check`；有活跃任务→`register --name <任务名> --sandbox <独立沙盒目录>`；跑完 `done --name <任务名>`（**禁裸 `done`**，会注销全部）。构建并发上限 2 路、全量 testShards 单路收口。
 2. **沙盒启动**：dev 树标准命令＝`.local/start-ui243.ps1`（内部：merge 冲突预检→登记→`gradlew -I .local/<沙盒>.init.gradle runIde --args=<demo 绝对路径> -PgifRobotServer=true --no-configuration-cache`）。要点：
-   - **init 脚本设独立 sandboxContainer**（如 `MPSV-MasterMerge-UI243`）+ `autoReload.set(false)`——防止后台修复构建改变在验版本；**20261114 实测补注**：`autoReload=true` 只是给 IDE 传 `idea.auto.reload.plugins=true`（Gradle 插件 jar 反编译实证），运行中 IDE 把沙盒 `plugins/` 下已加载 jar 内存映射锁死，`prepareSandbox`/手工复制都覆盖不了（「用户映射区域打开的文件」/`Errno 22`）⇒ Windows 上开发态热重载本就不可行；**改一版的正路＝正常关 IDE 后外部重跑 runIde**（暖容器下 ~1.5 分钟，详见 `docs/调研报告/20261114-1500-沙盒热更新实测与正常模式迭代方案-调研报告.md`）。插件自更新链（installFromLocal）在 262 开发沙盒同样因 `unload=false` 回退重启脚本、正常关 IDE 不执行脚本——**免重启仅限标准安装形态**（20261114 夜 263 用户日常 IDE 实证 `unloaded=true`→`hot-reloaded` 全链 26s；开发沙盒/目录安装态一律别赌免重启，走重跑）；
+   - **init 脚本设独立 sandboxContainer**（如 `MPSV-MasterMerge-UI243`）+ `autoReload.set(false)`——防止后台修复构建改变在验版本；**要验本地包安装/自更新的项，容器必须落在 `build/` 之外 —— 落点用同级专属沙盒仓 `../sql-visualizer-recording/sandbox-live/<沙盒名>`（T-SandboxReuse P0-1 约定，别放 `F:/tmp`）**——路径含 `build`/`classes`/`out`/`target`/`.gradle` 会命中 `devGuardOrFailure` 拒更新（见「2026-12-21」条）；**20261114 实测补注**：`autoReload=true` 只是给 IDE 传 `idea.auto.reload.plugins=true`（Gradle 插件 jar 反编译实证），运行中 IDE 把沙盒 `plugins/` 下已加载 jar 内存映射锁死，`prepareSandbox`/手工复制都覆盖不了（「用户映射区域打开的文件」/`Errno 22`）⇒ Windows 上开发态热重载本就不可行；**改一版的正路＝正常关 IDE 后外部重跑 runIde**（暖容器下 ~1.5 分钟，详见 `docs/调研报告/20261114-1500-沙盒热更新实测与正常模式迭代方案-调研报告.md`）。插件自更新链（installFromLocal）在 262 开发沙盒同样因 `unload=false` 回退重启脚本、正常关 IDE 不执行脚本——**免重启仅限标准安装形态**（20261114 夜 263 用户日常 IDE 实证 `unloaded=true`→`hot-reloaded` 全链 26s；开发沙盒/目录安装态一律别赌免重启，走重跑）；
    - **`-PgifRobotServer=true` 装 robot-server（机制 A，与 gifRecord 解耦）**；拷 `config/plugins` 的机制 B 已否决（runIde 钉死 `-Didea.plugins.path`）；**262 腿替代候选**＝官方 Starter+Driver 框架（robot-server 已被官方停更），20261114 在归档仓 `sql-visualizer-recording/driver-pilot/` 试点打通（262 全链 28s 语义闭环、八条配方见其 README），真实验收项 A/B 计时后再定主链切换；**手工拼 `idea64.exe -Didea.*` 专用实例路线已实测否决**（plugins.path 被启动器静默重置回 AppData，同坑 331）；
    - **`-PgifRecord=true` 会切 262 沙盒**——验 243 基线不要带它；
    - 起完只认日志落点判身份：`build/<沙盒名>/…/log/idea.log` mtime 在刷新（`ls -t`）。
@@ -241,6 +241,37 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **极窄按钮（多值输入「…」扩展图标）合成点击点不中时不要死磕**：按「GUI 阻塞的替代收口」走定向测试 + 明确披露「面板交互未走到」，并把它单独记成待真机人工一次点击，别把没验洗成验过。
 
 配两条装置小抄：Find Action 搜到目标后要**连按两次 Enter** 才执行（第一次常被补全列表吃掉）；输入框里残留上一次的字符会污染后续 paste —— 先 `Ctrl+A` 再 `Delete`，用截图确认清空。
+
+### 2026-12-21 真机验收（本地包自更新 + 执行 SQL 链路）新增十五条
+
+本轮验收 T-UsageViolations（Usage 违规清零）的两项此前「GUI 未触达」的条目，补到的坑全部可复用：
+
+**装置侧**
+
+- **沙盒容器必须落在 `build/` 之外，落点＝同级专属沙盒仓 `../sql-visualizer-recording/sandbox-live/<沙盒名>`**（T-SandboxReuse P0-1 约定；本轮曾临时挪到 `F:/tmp/MPSV-ACCEPT1221b`，那是权宜不是约定，别再照抄）：`PlatformPluginInstaller.devGuardOrFailure()` 用 `DEV_PATH_MARKERS = setOf("build","classes","out","target",".gradle")` 匹配 `jarPath`/`pluginDir`，命中就返回 `updates are not supported for a development-mode installation (path: …)`；`idea.log` 会打 `dev guard: jarPath=… | pluginDir=…`。症状＝About 页点「下载并安装」后状态行变「检查更新失败：…」（label 很宽，字被截断）。修法＝init 脚本把 `sandboxContainer` 指到 `../sql-visualizer-recording/sandbox-live/<沙盒名>`（与 `build.gradle.kts` 里 gifRecord 那条 `file("../sql-visualizer-recording/sandbox-live/MPSV-GifFresh")` 同款写法），首次启动自动生成 `<容器>/<project>/IU-2024.3.7.1`；把许可与信任态拷进新沙盒 `config/`（`config/idea.key` + `config/options/trusted-paths.xml`，源可用 `sandbox-live/MPSV-GifFresh/.../config/` 或归档仓 `seed/idea.key` + `seed/options/trusted-paths.xml`）再起。`sandbox-live/` 下容器不随插件仓 `build/` clean 消失、常驻本机（归档仓忽略其 plugins/system 等大件），收尾别删。
+- **填路径进 `JBTextField` 用正斜杠**：`ac.paste_text` 走 PowerShell `Set-Clipboard`，字符串里的 `\t`、`\a` 仍会被解释成控制字符 → 路径变成 `F:<TAB>mp<BEL>ccept…` → 界面报「路径不合法: Illegal char <> at index 2」。填 `F:/...` 正斜杠路径，别填 `F:\...` 反斜杠路径。
+- **robot 组件树没有 text 字段**：`POST /xpath/components` 的 `elementList` 只有 `{id,className,x,y,width,height}` —— 文案只能靠 `contains(@text,'…')` 探测（`find_one` 还要求唯一可见），**按文本找到按钮再 `click_component`**，别按固定坐标点（点错会触发别的动作，如把「下载并安装」点到「检查更新」→ 网络失败 → 状态卡 Failed）。**模态对话框在场时发 robot 查询会 20s `TimeoutError`**，模态期间只用 pyautogui 坐标 + 截图。
+- **LightWeight 弹窗不在 robot 组件树**（runner 选择弹窗、原生数据源下拉菜单）：只能按截图坐标点。`pyautogui.screenshot` 出的 1600×900 是缩略读数，坐标 **×1.2** 才是 1920×1080 实屏（与上文「截图坐标按真实像素算」同源）。
+- **别靠像素裁图放大猜 JLabel 文案**：本轮把控制台头部数据源下拉误读成「已换源」。文案判据用 robot `//div[contains(@text,'…')]` 探测或读 `idea.log`。另 `gui_guard.crop(..., scale=1.4)` 会 `TypeError: 'float' object cannot be interpreted as an integer` —— `scale` 传 int。
+- **关 IDE 收尾**：`Alt+F4` → 「Confirm Exit」窗口 → `ensure_front()` 后 Enter；退出后 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check` 要回「无活跃并行任务」。`sandbox-live/<沙盒名>` 容器常驻（不随 `build/` clean 消失，这正是迁出 build/ 的目的），收尾别删。
+
+**本地包自更新链路（第 6 项）**
+
+- 测试用本地包夹具：取已构建的发行 zip，改内层 jar 的 `plugin.xml` 版本号重打包（顶层目录 `mybatis-plus-sql-visualizer/`、lib 下内嵌版本 jar），用 `UpdateZipGuard.check` 核一遍（非目录条目数要对得上）。
+- 走查顺序：About 页本地包目录填 `<本地包目录>`（夹具可放临时目录）→ robot 点「检测本地包」→ 状态「已找到 1 个安装包，最新 `<ver>`」→ robot 点「下载并安装」→ 「更新完成，重启 IDE 后生效（本地目录）」+ 出现「重启 IDE」按钮 → 点它 → `IdeRestartPrompt.restartWithConfirmation()` 弹 `Messages.showYesNoDialog`（bundle `update.restartConfirm.title` / `update.restartConfirm.content`）→ 按 Esc 取消（不真重启）。
+- 开发沙盒里 `installFromLocal` 的动态卸载会被平台拒（`not unload-safe because of extension to non-dynamic EP com.intellij.sql.dialect`）→ 回退 `installRestartScript`（`UnzipCommand` 解到 `<sandbox>/plugins`）→ `InstalledRestartRequired`。**所以「更新完成」后必须点「重启 IDE」按钮才会进确认框**，不点不算走到该分支。
+
+**执行 SQL 链路（第 7 项）**
+
+- **方言识别前置**：源没做过 Test Connection 时平台 `DbSqlUtilCore.findSqlDialect` 返回 null → runner 列表为 0，界面提示 `execute.datasource.dialectMismatch.*`（文案自带解法：先用 Test Connection 确认能连上，平台才会把该源识别为 {0} 方言）。先到 Data Sources and Drivers 属性页对该源 Test Connection（成功读数为 `Succeeded MySQL 8.0.12`）再回预览面板执行。
+- **凭据框**：User 字段空时**先点 User 填（root）再点 Password 填** —— 直接点密码位粘贴会粘进 User 字段变成 `rootroot` → `Access denied`。
+- **预览面板「执行 SQL」换源两条坑**：① `prepared=true`（控制台已挂）时点「执行 SQL」走 `executeOnConsole` 静默复用旧 session（日志 `ds=<旧源>@localhost`），**不弹** runner 选择框 —— 要换源得先关面板（取消）再 `Alt+Shift+Q` 重开（`prepared=false` 才弹 3 runner 选择）；② 控制台头部原生数据源下拉只影响原生控制台，插件执行链仍按旧 runner —— 换源只认插件自己的「选择数据源」弹窗。
+- **含 `?` 占位符的 SQL 走 Parameters 对话框填值执行会拿不到结果**（结果 tab 40 拍不出现，`execute.timeout.hint`）；改在预览面板 `#keyword` 填值让 SQL 内联字面量后正常出结果。结果判据：`DataSourceSelectorResults.kt` 的 `pickResultTab`（40 拍 / 16s）；成功日志含 `results refreshed (tick=1, forced=true, instanceChanged=true)`；`<sandbox>/system/database-log/database.0.log` 有对应 `session <id>` / `statement <id> results received`。
+
+**Marketplace 回读是独立读数，别拿 CI 的 verifyMarketplace 顶替**
+
+- CI 的 `verifyMarketplace` 三目标 `verdict OK` 只代表**本轮构建**；线上 `verifier.json` 是**已发布那一刻**的构建结果。修复只在集成分支时，线上仍 `resultType: WARNINGS`（读数示例：`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations`）属预期，要转 `OK` 必须发新版本后再回读新 updateId。
+- 回读法：`https://plugins.jetbrains.com/files/<pluginId>/<updateId>/verification/IU-<build>/1.411/verifier.json` 需 `curl -sL`（301）；`/api/plugins/<id>/updates/<updateId>/verification` 是 404，`/api/plugins/<id>/updates` 的 update 对象没有 verification 字段。文件 ~12MB，**别整份 `json.load`**（截断会 `JSONDecodeError: Unterminated string`），只取 head 的 `resultType` / `verificationVerdict`。
 
 ## 缺陷登记与修复流程
 
