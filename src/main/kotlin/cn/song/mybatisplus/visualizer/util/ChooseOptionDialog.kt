@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.util
 
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
@@ -47,6 +48,10 @@ private class ChooseOptionDialog(
     init {
         setTitle(title)
         combo.selectedItem = defaultOption
+        // DialogButtonTextLocalizationGuardTest：默认 OK/Cancel 必须走插件 bundle
+        // （否则中文插件下按钮显示平台英文文案）。
+        setOKButtonText(MpSqlVisualizerBundle.message("dialog.ok"))
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"))
         init()
     }
 
