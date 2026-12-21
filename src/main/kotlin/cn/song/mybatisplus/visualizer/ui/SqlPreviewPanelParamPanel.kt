@@ -452,7 +452,7 @@ internal fun SqlPreviewPanel.rebuildLeftPanel(result: PreviewResult) {
  * R22 T-04：方案行——「预设: [下拉] [管理预设…]」（compactButton 同字号，非自创形态）。
  * 下拉项为原始方案名（默认方案 = 空串内部名），显示名经 bundle 本地化
  * （默认方案显示名与用户命名可撞名，故渲染器映射而非直接用显示名作条目）。
- * O-88：整行收进平台标准折叠件 [HideableTitledPanel]，标题复用 `panel.scheme.label`，
+ * O-88：整行收进平台标准折叠件 [CollapsibleSection]（P4c 起；原 `HideableTitledPanel` 243 弃用），标题复用 `panel.scheme.label`，
  * 缺省折叠（20261006 T-DevAcceptFix 验收反馈：预设低频，默认不占竖向空间）；折叠时内容区
  * setVisible(false) 不占竖向空间。折叠态存静态字段（[presetSectionCollapsed]，
  * 跨预览重建且跨面板实例保留、不持久化）。
