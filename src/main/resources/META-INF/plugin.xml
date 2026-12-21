@@ -358,15 +358,25 @@
 
         <!-- T-InsertColumnInlay O-44b：预览面板 INSERT 语句的目标列 inlay 提示（VALUES 表达式 /
              SELECT 投影挂列名，投影自带同名列别名时去重）。
-             EP 全名 com.intellij.codeInsight.inlayProvider（平台 LangExtensionPoints.xml 声明，
-             bean=InlayHintsProviderExtensionBean，language 与 implementationClass 均为 @RequiredElement）。
+             EP 全名 com.intellij.codeInsight.declarativeInlayProvider（平台 LangExtensionPoints.xml
+             声明：beanClass=InlayHintsProviderExtensionBean，<with attribute="implementationClass"
+             implements="…declarative.InlayHintsProvider"/>）。T-UsageViolations P4 迁移：原注册在
+             com.intellij.codeInsight.inlayProvider（旧 API 包 com.intellij.codeInsight.hints 为
+             包级 @ApiStatus.Experimental）→ declarative API（243/253/263 均无 Experimental 标注）。
              **注册是 language 级**——对 IDE 内所有 SQL 编辑器生效（含用户自己的 .sql 文件），
              故 provider 内必须做「只认本面板预览编辑器」的双锚点判定（文件名 + userData），
              见 PreviewInsertColumnInlayProvider KDoc 与开发计划 §六 风险表首行。
-             不注册 settingsKeyId：平台按「无匹配 bean → 默认开启」口径放行，用户可用平台
-             全局/语言级 inlay 开关关闭（本插件不新增设置页） -->
-        <codeInsight.inlayProvider language="SQL"
-                                   implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"/>
+             providerId 与旧 SettingsKey 同名（sqlVisualizer.insertColumn）；isEnabledByDefault=true
+             且不声明 <option>：平台按「settings 无记录 → 取 isEnabledByDefault」口径默认开启，
+             group=VALUES_GROUP 决定它出现在「编辑器 → 内联提示 → 值」下，用户可整体关闭；
+             nameKey 走插件默认 resource-bundle（messages.MpSqlVisualizerBundle） -->
+        <codeInsight.declarativeInlayProvider
+                implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"
+                language="SQL"
+                isEnabledByDefault="true"
+                group="VALUES_GROUP"
+                providerId="sqlVisualizer.insertColumn"
+                nameKey="inlay.insertColumn.name"/>
 
         <!-- UI025：预览编辑器「表中无此列」红色波浪 + 悬停建议。
              EP 名与形态按 243/253 平台 META-INF/LangExtensionPoints.xml 实测：
