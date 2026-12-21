@@ -216,9 +216,16 @@ internal class ChooseDataSourceTakeoverGroup(
      */
     private fun delegateChildren(e: AnActionEvent?): Array<AnAction> {
         val group = original as? ActionGroup ?: return AnAction.EMPTY_ARRAY
-        if (group is DefaultActionGroup) {
-            return runCatching { group.getChildren(ActionManager.getInstance()) }.getOrNull()
-                ?: AnAction.EMPTY_ARRAY
+        // 1) 原生组自己覆写了 `getChildren(AnActionEvent)`（`ChooseDataSourceAction` 就是：
+        //    243 `database-plugin.jar` javap 实证）→ 只能走那条覆写，否则原生子项会被跳过。
+        // 2) 没覆写（`DefaultActionGroup` 及子类）→ 平台给的合规重载 `getChildren(ActionManager)`。
+        val declaresOwn = runCatching {
+            group.javaClass.getMethod("getChildren", AnActionEvent::class.java).declaringClass !=
+                DefaultActionGroup::class.java
+        }.getOrDefault(false)
+        if (!declaresOwn && group is DefaultActionGroup) {
+            runCatching { group.getChildren(ActionManager.getInstance()) }
+                .getOrNull()?.let { return it }
         }
         return runCatching {
             @Suppress("UNCHECKED_CAST")
