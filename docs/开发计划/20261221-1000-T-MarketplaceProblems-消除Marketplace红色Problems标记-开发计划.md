@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-21 10:00（Asia/Shanghai）
 - **来源**：用户反馈「这个版本有问题 为什么我们的ci没有检测出来」+ Marketplace 厂商后台 2026.12.21 版本页截图（8 个 IDE 版本全标红色 Problems）→「红色 Problems 标记 需要处理掉」
-- **状态**：🔵 已立项 · 待实施
+- **状态**：✅ 已实施（lane 分支 `lane/marketplace-problems-20261221`，提交 `1fb3b2b7f`，待用户点名合流）
 - **涉及文件**：`src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRoute.kt`、`src/test/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRouteTest.kt`、`buildSrc/src/main/kotlin/MarketVerdictChecker.kt`
 
 ## 一、问题与取证
@@ -90,6 +90,26 @@ Marketplace 厂商后台 2026.12.21 版本页的 Compatibility verification：8 
 
 ## 六、待办
 
-- [ ] 实施（子智能体）
-- [ ] 定向单测 + `verifyGate` 复验（确认 internal-api-usages.txt 为空）
-- [ ] 回填实施记录
+- [x] 实施（方案 A，提交 `1fb3b2b7f`）
+- [x] 定向单测 + `verifyGate` 复验（确认 internal-api-usages.txt 为空）
+- [x] 回填实施记录（见 §七）
+
+## 七、实施记录（2026-12-21）
+
+lane 分支 `lane/marketplace-problems-20261221`（worktree `.worktrees/lane-marketplace-problems`），只本地提交，未 push / 未合流。
+
+- `IdePluginMarketplaceRoute.kt`：删 `PluginManagerConfigurable` import；`showPluginPage` 改调 `PluginManagerConfigurableService.getInstance().showPluginConfigurableAndEnable(project, UpdateSource.PLUGIN_ID)`；T2 与 Service 兜底合一（只留一个打开插件页实现，`LinkageError` 只记日志）；删 `serviceOpener` seam（`pluginPageOpener` 保留）；KDoc / 红线清单同步。
+- `IdePluginMarketplaceRouteTest.kt`：`pluginPageLinkageErrorFallsBackToServiceEntry` → `pluginPageLinkageErrorIsSwallowedWithoutSecondEntry`（断言不外抛、不重试第二入口）；`directTriggerSuccessDoesNotOpenPluginPage` 去掉 `serviceOpener` 引用。
+- `buildSrc/.../MarketVerdictChecker.kt`：`checkMarketplaceVerdicts` 新增 internal usage 判据（正则 `(\d+)\s+usages?\s+of\s+internal\s+API`，N>0 即失败），位置在 `startsWith("Compatible")` 短路之前；失败文案与处理指引同步。
+
+读数：
+
+| 验证 | 结果 |
+|---|---|
+| `:compileKotlin :compileTestKotlin` | BUILD SUCCESSFUL |
+| `:test --tests IdePluginMarketplaceRouteTest` | 7 用例，0 失败 / 0 跳过 |
+| `verifyGate -PverifyOnly=true -PverifyIdes=243` | verdict `Compatible. 11 usages of scheduled for removal API and 58 usages of deprecated API. 108 usages of experimental API. 5 override-only API usage violations`；报告目录**无** `internal-api-usages.txt`（internal 0） |
+| 判据正例（伪造 12.21 verdict 含 `2 usages of internal API`） | 判定失败：`IU-263.9005.84: verdict 含 2 处 internal API usage` |
+| 判据负例（真实 243 gate 报告） | `verifyMarketplace 通过` |
+
+未做：`testShards` 与三目标全量 `verifyGate`（按仓库令交 CI）；`update/update.json` 未动。
