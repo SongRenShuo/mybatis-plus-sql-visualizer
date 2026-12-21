@@ -30,6 +30,7 @@ import cn.song.mybatisplus.visualizer.ui.gutter.StringSqlMethodGutterLineMarkerP
 import cn.song.mybatisplus.visualizer.ui.gutter.XmlInlineSqlGutterLineMarkerProvider
 import cn.song.mybatisplus.visualizer.ui.gutter.XmlSqlGutterLineMarkerProvider
 import cn.song.mybatisplus.visualizer.ui.nav.MapperNavigationTargets
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.XmlInlineSqlDetector
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
@@ -37,7 +38,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.notification.Notification
@@ -69,7 +69,6 @@ import com.intellij.psi.xml.XmlTag
  */
 class ConvertToSqlAction : AnAction() {
 
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         val file = e.getData(CommonDataKeys.PSI_FILE) ?: return
@@ -123,7 +122,7 @@ class ConvertToSqlAction : AnAction() {
                 // 一并后台 ReadAction 预计算——SqlSelectionDialog 构造只做纯 UI 渲染（EDT 上 PSI 解析
                 // 会被 2025.3+ SlowOperations 守卫禁止，实测 SEVERE "Slow operations are prohibited on EDT"）
                 val payload = try {
-                    ReadAction.compute<Triple<List<PsiMethodCallExpression>, List<SqlSelectionDialog.Row>, Boolean>, Throwable> {
+                    computeReadAction<Triple<List<PsiMethodCallExpression>, List<SqlSelectionDialog.Row>, Boolean>, Throwable> {
                         val heads = WrapperLocator.sqlCandidatesInRange(file, selStart, selEnd)
                         Triple(
                             heads,
@@ -652,7 +651,6 @@ class ConvertToSqlAction : AnAction() {
      * 仿 T-M23.7 选择区候选交互）；摘要/行文本后台 ReadAction 预计算（EDT 慢操作守卫）。
      * T-M29.6：选中确定后编辑器定位（对齐选择区候选交互）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun showAnnotationCandidates(
         project: Project,
         file: com.intellij.psi.PsiFile,
@@ -662,7 +660,7 @@ class ConvertToSqlAction : AnAction() {
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>>, Throwable> {
                     val annotations = AnnotationSqlPreviewService.annotationCandidates(file)
                     annotations to annotations.map { anno ->
                         val method = PsiTreeUtil.getParentOfType(anno, PsiMethod::class.java)
@@ -695,7 +693,6 @@ class ConvertToSqlAction : AnAction() {
      * （@Select/@Update 等，startOffset 在选区范围），0/1/多分发（多条弹 [SqlSelectionDialog]，
      * 选中确定 → 编辑器定位 → 预览）；摘要/行文本后台 ReadAction 预计算（EDT 慢操作守卫，仿 M26-A）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun showAnnotationSelectionCandidates(
         project: Project,
         file: com.intellij.psi.PsiFile,
@@ -707,7 +704,7 @@ class ConvertToSqlAction : AnAction() {
     ) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>>, Throwable> {
                     val annotations = AnnotationSqlPreviewService.annotationCandidatesInRange(file, selStart, selEnd)
                     annotations to annotations.map { anno ->
                         val method = PsiTreeUtil.getParentOfType(anno, PsiMethod::class.java)
@@ -749,11 +746,10 @@ class ConvertToSqlAction : AnAction() {
      * startOffset 在选区范围），0/1/多分发（多条弹 [SqlSelectionDialog]，仿 Java 选择区候选交互）；
      * 摘要/行文本后台 ReadAction 预计算（EDT 慢操作守卫，仿 T-M23.8）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun previewXmlSelection(project: Project, file: XmlFile, editor: Editor, selStart: Int, selEnd: Int, sourceLocation: String?) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
                     // O-72：mapper 语句候选 + 通用内嵌 SQL 载体候选（排除集合保证互斥，按 offset 归并）
                     val mapperTags = XmlSqlGutterLineMarkerProvider.statementsInRange(file, selStart, selEnd)
                     val inlineTags = if (XmlInlineSqlDetector.detectionEnabled()) {
@@ -806,7 +802,6 @@ class ConvertToSqlAction : AnAction() {
      * 收集全部语句（0/1/多分发，多候选走 [SqlSelectionDialog]，仿 Java 选择区候选交互）。
      * O-72：光标上爬与全文件收集均追加通用内嵌 SQL 载体（开关 `xmlInlineSqlEnabled` 闸）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun previewXmlStatement(project: Project, file: XmlFile, editor: Editor, sourceLocation: String?) {
         val element = file.findElementAt(editor.caretModel.offset)
         val tag = element?.let { PsiTreeUtil.getParentOfType(it, XmlTag::class.java) }
@@ -823,7 +818,7 @@ class ConvertToSqlAction : AnAction() {
         // findChildrenOfType 构成卡顿；0/1/多 分发在后台结果回来后进行，EDT 只做预览与弹窗）
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
                     val statements = PsiTreeUtil.findChildrenOfType(file, XmlTag::class.java)
                         .filter { isXmlStatementCandidate(it) }
                     val displayTexts = statements.map { tag ->
@@ -913,7 +908,6 @@ class ConvertToSqlAction : AnAction() {
      * F-45：maintainPage 语句预览——光标所在 maintainPage 优先；不在语句内时
      * 收集全部 maintainPage（0/1/多分发，多候选走 [SqlSelectionDialog]，仿 mapper 语句候选交互）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun previewPagesStatement(project: Project, file: XmlFile, editor: Editor) {
         val element = file.findElementAt(editor.caretModel.offset)
         val tag = element?.let { PsiTreeUtil.getParentOfType(it, XmlTag::class.java) }
@@ -933,7 +927,7 @@ class ConvertToSqlAction : AnAction() {
         // T-Perf-14：全文件 XmlTag 遍历 + 摘要预计算移同一后台 ReadAction（同 mapper 语句分支）
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
                     val root = file.rootTag
                     val statements = root?.children?.filterIsInstance<XmlTag>()
                         ?.filter { PagesXmlGutterLineMarkerProvider.isPageStatementTag(it) }
@@ -972,11 +966,10 @@ class ConvertToSqlAction : AnAction() {
      * F-45：选择区内 maintainPage 候选——扫描选择区内 maintainPage（startOffset 在选区范围），
      * 0/1/多分发（多条弹 [SqlSelectionDialog]，仿 mapper 选择区候选交互）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun previewPagesSelection(project: Project, file: XmlFile, editor: Editor, selStart: Int, selEnd: Int) {
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
+                computeReadAction<Pair<List<XmlTag>, List<SqlSelectionDialog.Row>>, Throwable> {
                     val tags = PagesXmlGutterLineMarkerProvider.statementsInRange(file, selStart, selEnd)
                     tags to tags.map { tag ->
                         val line = tag.containingFile.viewProvider.document

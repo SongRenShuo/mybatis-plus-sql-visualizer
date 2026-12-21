@@ -3,13 +3,13 @@ package cn.song.mybatisplus.visualizer.ui
 import cn.song.mybatisplus.visualizer.psi.EntityClassFinder
 import cn.song.mybatisplus.visualizer.reverse.SqlToJavaConverter
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.gotoByName.ChooseByNamePopup
 import com.intellij.ide.util.gotoByName.ChooseByNamePopupComponent
 import com.intellij.ide.util.gotoByName.GotoClassModel2
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.psi.PsiClass
@@ -161,7 +161,7 @@ class EntitySelectionDialog(
      */
     internal fun refreshCandidatesFromLibraries(): List<TableRow> {
         EntityClassFinder(project).runLibrarySweepNow()
-        return ReadAction.compute<List<TableRow>, RuntimeException> { resolveCandidatesFromFinder() }
+        return computeReadAction<List<TableRow>, RuntimeException> { resolveCandidatesFromFinder() }
     }
 
     /** 按**当前**实体反查结果（含库扫描缓存）重解析各表候选（须在 ReadAction 内调用）。 */
@@ -266,12 +266,11 @@ class EntitySelectionDialog(
      * @param psiClass 目标 PsiClass
      * @return Pair(显示名, 全合格名)；psiClass 已失效或 name 为 null 时返回 null
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     internal fun resolveQualifiedNameForTest(psiClass: PsiClass): Pair<String, String?>? {
-        return ReadAction.compute<Pair<String, String?>?, Throwable> {
+        return computeReadAction<Pair<String, String?>?, Throwable> {
             // T4/FR-0061：ReadAction 只给读权限，不保证实例仍活；先复核再读 name/qualifiedName。
-            if (!psiClass.isValid) return@compute null
-            val name = psiClass.name ?: return@compute null
+            if (!psiClass.isValid) return@computeReadAction null
+            val name = psiClass.name ?: return@computeReadAction null
             name to psiClass.qualifiedName
         }
     }

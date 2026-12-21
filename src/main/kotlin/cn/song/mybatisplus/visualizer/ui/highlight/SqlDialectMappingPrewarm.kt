@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.highlight
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.SyntaxHighlighterFactory
@@ -74,8 +74,7 @@ object SqlDialectMappingPrewarm {
         val startedAt = System.nanoTime()
         return try {
             ProgressManager.getInstance().runProcess({
-                @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                ReadAction.compute<Unit, Throwable> {
+                computeReadAction<Unit, Throwable> {
                     // 本句即触发 SqlDialectMappings 的一次性状态加载（见类头）；返回值只用于驱动加载
                     SyntaxHighlighterFactory.getSyntaxHighlighter(fileType, project, null)
                     Unit

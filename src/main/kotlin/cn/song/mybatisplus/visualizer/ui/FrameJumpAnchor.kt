@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -187,7 +188,7 @@ internal fun buildFrameJumpPlan(frame: StackFrameEntry, target: FrameJumpTarget)
  * 形态重试（`Foo$Bar` → `Foo.Bar`；lambda/匿名类回落靠方法名归一化，不靠类名）。
  */
 internal fun resolveFrameTarget(project: Project, frame: StackFrameEntry): FrameJumpTarget =
-    ReadAction.compute<FrameJumpTarget, RuntimeException> { resolveFrameTargetUnderRead(project, frame) }
+    computeReadAction<FrameJumpTarget, RuntimeException> { resolveFrameTargetUnderRead(project, frame) }
 
 private fun resolveFrameTargetUnderRead(project: Project, frame: StackFrameEntry): FrameJumpTarget {
     val psiClass = findPsiClass(project, frame.fqcn) ?: return unresolvedTarget(frame)

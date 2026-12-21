@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.xml.ibatis
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.ide.highlighter.XmlFileType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile

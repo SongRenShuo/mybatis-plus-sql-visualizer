@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.log
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
@@ -50,7 +50,7 @@ object ProjectTypeDetector {
         // 吞掉表现为「注入静默失败」。这里把探测纯函数包 ReadAction（纯读、无写操作，EDT 上同步语义
         // 不变）；调用方 [SqlSourceInterceptorAutoInjector.inject] 的文件创建段仍走 WriteCommandAction，
         // 与探测分开。
-        return ReadAction.compute<ProjectStructure?, Throwable> { detectSync(project) }
+        return computeReadAction<ProjectStructure?, Throwable> { detectSync(project) }
     }
 
     /** 检测主体（ReadAction 内执行）。 */
@@ -93,7 +93,7 @@ object ProjectTypeDetector {
      * 无源根模块同样跳过（无处落盘）。返回各支持模块的 [ProjectStructure]（含 moduleName）。
      */
     fun detectPerModule(project: Project): List<ProjectStructure> {
-        return ReadAction.compute<List<ProjectStructure>, Throwable> {
+        return computeReadAction<List<ProjectStructure>, Throwable> {
             val modules = ModuleManager.getInstance(project).modules
             modules.mapNotNull { detectModule(project, it) }
         }

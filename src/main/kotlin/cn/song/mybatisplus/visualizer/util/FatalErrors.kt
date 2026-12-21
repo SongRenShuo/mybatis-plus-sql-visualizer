@@ -16,7 +16,8 @@ package cn.song.mybatisplus.visualizer.util
  *    类加载/链接失败是**环境或构建损坏**，不是「可选能力缺失」——后者由 `ClassNotFoundException`
  *    （普通异常，仍走既有降级）表达。吞掉 `NoClassDefFoundError` 等于把「插件/依赖装坏了」
  *    伪装成「该功能不支持」，用户无从下手；
- *  - [ThreadDeath]：`Thread.stop()` 遗留的异步终止信号，吞掉会破坏线程终止契约。
+ *  - `java.lang.ThreadDeath`：`Thread.stop()` 遗留的异步终止信号，吞掉会破坏线程终止契约
+ *    （该类在 JDK 20+ 已废弃，故 [isFatal] 按类名取用、不在源码里直接引用类型）。
  *
  * **其余 `Error` 子类（如 `AssertionError`）刻意不算 fatal**：断言失败是编程错误的显式信号，
  * 既有降级路径（测试链路、平台断言包装）需要接住它，与 JDK 惯例一致。
@@ -47,7 +48,14 @@ object FatalErrors {
 
     /**
      * [t] 是否 JVM 级致命错误（白名单三类及其子类）。纯函数、无副作用、无平台依赖。
+     *
+     * T-UsageViolations P2：第三类原写成 `t is ThreadDeath`——`java.lang.ThreadDeath` 在 JDK 20+
+     * 已 `@Deprecated(forRemoval)`（`Thread.stop()` 一并废弃），直接引用会被 verifyGate 记 forRemoval。
+     * 改用 `Class.isInstance` 判同一个类：命中面（含子类）逐字等价，只是不再在字节码里引用废弃类型。
      */
     fun isFatal(t: Throwable): Boolean =
-        t is VirtualMachineError || t is LinkageError || t is ThreadDeath
+        t is VirtualMachineError || t is LinkageError || THREAD_DEATH?.isInstance(t) == true
+
+    /** `java.lang.ThreadDeath`（JDK 20+ 废弃，故运行期按名取，不在源码里写死引用）。 */
+    private val THREAD_DEATH: Class<*>? = runCatching { Class.forName("java.lang.ThreadDeath") }.getOrNull()
 }

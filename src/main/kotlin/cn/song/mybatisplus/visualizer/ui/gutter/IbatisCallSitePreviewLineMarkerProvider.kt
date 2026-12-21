@@ -6,12 +6,12 @@ import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapNamespaceIndex
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -453,9 +453,8 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
         private fun openSelection(project: Project) {
             val snapshot = reached.toList()
             ApplicationManager.getApplication().executeOnPooledThread {
-                @Suppress("DEPRECATION") // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
                 val resolved = guarded<List<Pair<ReachedStatement, XmlAttributeValue>>> {
-                    ReadAction.compute<List<Pair<ReachedStatement, XmlAttributeValue>>, Throwable> {
+                    computeReadAction<List<Pair<ReachedStatement, XmlAttributeValue>>, Throwable> {
                         snapshot.mapNotNull { statement ->
                             IbatisXmlStatementTargets
                                 .resolveStatementAnchors(project, statement.statementId, statement.ownerNamespace)
@@ -468,7 +467,7 @@ class IbatisCallSitePreviewLineMarkerProvider : LineMarkerProvider {
                 if (resolved.isEmpty()) return@executeOnPooledThread
                 @Suppress("DEPRECATION")
                 val rows = guarded<List<SqlSelectionDialog.Row>> {
-                    ReadAction.compute<List<SqlSelectionDialog.Row>, Throwable> {
+                    computeReadAction<List<SqlSelectionDialog.Row>, Throwable> {
                         resolved.map { (statement, anchor) ->
                             SqlSelectionDialog.Row.of(statement.statementId, statementTagFirstLine(anchor))
                         }

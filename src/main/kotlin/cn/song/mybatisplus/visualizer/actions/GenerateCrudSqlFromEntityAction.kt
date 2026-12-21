@@ -8,13 +8,13 @@ import cn.song.mybatisplus.visualizer.model.TableInfo
 import cn.song.mybatisplus.visualizer.psi.EntityResolver
 import cn.song.mybatisplus.visualizer.psi.currentDialect
 import cn.song.mybatisplus.visualizer.sql.ParamQuote
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassOwner
@@ -49,9 +49,8 @@ class GenerateCrudSqlFromEntityAction : AnAction() {
         val project = e.project ?: return
         val entityClasses = collectEntityClasses(e).filter { isMpEntity(it) }
         if (entityClasses.isEmpty()) return
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         val payload = try {
-            ReadAction.compute<List<Pair<String, List<CrudStatement>>>, Throwable> {
+            computeReadAction<List<Pair<String, List<CrudStatement>>>, Throwable> {
                 entityClasses.mapNotNull { clazz ->
                     val spec = entitySpec(clazz) ?: return@mapNotNull null
                     val statements = CrudSqlGenerator.generate(spec)

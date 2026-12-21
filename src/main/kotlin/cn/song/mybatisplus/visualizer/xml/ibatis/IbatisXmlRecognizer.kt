@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.xml.ibatis
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiFile
@@ -157,7 +157,7 @@ object IbatisXmlRecognizer {
      *
      * 非 XML 文件 / 解析不出文档时按「无信号」处理（全 null + classpath 探针结果），不抛异常。
      */
-    fun recognize(file: PsiFile): Verdict = ReadAction.compute<Verdict, Throwable> {
+    fun recognize(file: PsiFile): Verdict = computeReadAction<Verdict, Throwable> {
         val xml = file as? XmlFile
         val rootTagName = xml?.rootTag?.name
         val doctype = xml?.document?.prolog?.doctype

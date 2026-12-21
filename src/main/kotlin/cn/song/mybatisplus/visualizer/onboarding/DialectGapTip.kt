@@ -5,11 +5,11 @@ import cn.song.mybatisplus.visualizer.config.PluginSettingsFolderConfigurable
 import cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
@@ -96,8 +96,7 @@ class DialectGapTip : ProjectActivity {
         /** 后台扫描：读文本（ReadAction）→ 启发式认领 → 方言决策 → 领取展示权 → 弹通知。 */
         private fun probe(project: Project, file: VirtualFile, connection: MessageBusConnection?) {
             val text = runCatching {
-                @Suppress("DEPRECATION") // 262 下 ReadAction.compute(ThrowableComputable) 标 deprecated；243 编译目标仅此重载可用
-                ReadAction.compute<String, Throwable> {
+                computeReadAction<String, Throwable> {
                     if (file.isValid && file.length in 1..MAX_PROBE_BYTES) VfsUtil.loadText(file) else ""
                 }
             }.getOrDefault("")
@@ -105,7 +104,7 @@ class DialectGapTip : ProjectActivity {
             if (project.isDisposed) return
             val decision = runCatching {
                 @Suppress("DEPRECATION")
-                ReadAction.compute<DialectDecisionEngine.Decision, Throwable> {
+                computeReadAction<DialectDecisionEngine.Decision, Throwable> {
                     DialectRegistry.decision(project = project, sourceFile = file)
                 }
             }.getOrNull() ?: return

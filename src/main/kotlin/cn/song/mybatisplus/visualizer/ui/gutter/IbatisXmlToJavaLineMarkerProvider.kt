@@ -4,10 +4,10 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.DumbService
@@ -181,14 +181,13 @@ class IbatisXmlToJavaLineMarkerProvider : LineMarkerProvider {
     /** 点击处理：EDT 内联 ReadAction 里走词索引找调用点（找不到 = 无动作，不弹提示不报错）。 */
     private object IbatisToJavaNavigationHandler : GutterIconNavigationHandler<PsiElement> {
 
-        @Suppress("DEPRECATION") // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         override fun navigate(e: MouseEvent?, elt: PsiElement) {
             val tag = elt.parent as? XmlTag ?: return
             val project = elt.project
             val statementId = tag.getAttributeValue("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return
             val namespace = IbatisXmlStatementTargets.rootNamespace(tag.containingFile)
             val target = runCatching {
-                ReadAction.compute<PsiLiteralExpression?, Throwable> {
+                computeReadAction<PsiLiteralExpression?, Throwable> {
                     IbatisJavaCallSites.findFirstCallLiteral(project, namespace, statementId)
                 }
             }.getOrNull() ?: return

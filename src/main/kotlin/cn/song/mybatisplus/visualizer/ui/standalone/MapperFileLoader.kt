@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.standalone
 
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.Project
@@ -66,8 +67,7 @@ internal object MapperFileLoader {
      * 与仓内既有调用点同处置）。
      */
     fun loadText(file: VirtualFile): String? = runCatching {
-        @Suppress("DEPRECATION") // 243 编译目标：ReadAction.compute(ThrowableComputable) 仅此重载
-        com.intellij.openapi.application.ReadAction.compute<String, Throwable> {
+        cn.song.mybatisplus.visualizer.util.computeReadAction<String, Throwable> {
             VfsUtilCore.loadText(file)
         }
     }.getOrNull()

@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
 import cn.song.mybatisplus.visualizer.psi.EntityClassResolver
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException

@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapConfigAliasIndex
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
@@ -42,7 +43,7 @@ object IbatisTypeAliasResolver {
         if (candidates.isEmpty()) return null
         val psiManager = PsiManager.getInstance(project)
         return runCatching {
-            com.intellij.openapi.application.ReadAction.compute<String?, RuntimeException> {
+            cn.song.mybatisplus.visualizer.util.computeReadAction<String?, RuntimeException> {
                 for (vf in candidates) {
                     if (!vf.isValid) continue
                     // 模块收窄（与 v1「只扫本模块」语义一致）：文件的归属模块必须等于语句所在模块
@@ -56,7 +57,7 @@ object IbatisTypeAliasResolver {
                         ?.getAttributeValue("type")
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
-                        ?.let { return@compute it }
+                        ?.let { return@computeReadAction it }
                 }
                 null
             }

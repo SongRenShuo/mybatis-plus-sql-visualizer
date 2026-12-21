@@ -5,10 +5,10 @@ import cn.song.mybatisplus.visualizer.log.MapperXmlLocator
 import cn.song.mybatisplus.visualizer.psi.PsiSnapshot
 import cn.song.mybatisplus.visualizer.ui.nav.MapperNavigationTargets
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.util.IconLoader
 import com.intellij.psi.PsiElement
@@ -151,7 +151,7 @@ class MapperMethodPreviewLineMarkerProvider : LineMarkerProvider {
                 DumbService.getInstance(project).runWhenSmart { navigate(e, elt) }
                 return
             }
-            val snapshot = ReadAction.compute<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(method) }
+            val snapshot = computeReadAction<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(method) }
             val sourceLocation = runCatching {
                 val document = method.containingFile.viewProvider.document
                 val line = document?.getLineNumber(method.textRange.startOffset)?.plus(1)
@@ -161,7 +161,7 @@ class MapperMethodPreviewLineMarkerProvider : LineMarkerProvider {
                 // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（等同于「未找到」），
                 // fatal（VME/LinkageError/ThreadDeath）透传，不制造吞异常点。
                 val tags = try {
-                    ReadAction.compute<List<XmlTag>, Throwable> {
+                    computeReadAction<List<XmlTag>, Throwable> {
                         if (snapshot?.validate() is PsiSnapshot.Validity.Invalid) emptyList()
                         else MapperNavigationTargets.statementTagsFor(method)
                     }
