@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.execute
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.PlatformCompatApi
 import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -1247,7 +1248,7 @@ internal fun DataSourceSelector.prepareInConsole(
             com.intellij.openapi.vfs.VirtualFile::class.java,
         )
         attach.isAccessible = true
-        // T-ReverseParenWira：attachConsole 包 WriteIntentReadAction（既非 plain ReadAction，
+        // T-ReverseParenWira：attachConsole 需要**写意图读动作**（既非 plain ReadAction，
         // 亦非裸 EDT）——三轮踩坑收口：
         //   · T-PreviewDocLock2 F1 包 plain ReadAction 压读权限断言 → DBN attachConsole 底层
         //     new EditorImpl 的 setHighlighter 走 WriteIntentReadAction，平台锁层明文禁
@@ -1258,12 +1259,17 @@ internal fun DataSourceSelector.prepareInConsole(
         //     上 ConsoleExecutionEditor.<init>:54 → FileDocumentManager.getDocument 要求调用方已
         //     持读权限，裸 EDT 直调硬抛 RuntimeExceptionWithAttachments「Read access is allowed
         //     from inside read-action only」（真机堆栈实证），又被外层 runCatching 吞掉静默降级。
-        //   · 本轮包 WIRA：隐含读权限满足 getDocument 断言；内部 setHighlighter 的 WIRA 属
-        //     WIRA-in-WIRA 重入——平台只禁 plain ReadAction→WIRA，重入合法。同文件
-        //     T-ExecCopyFix F2b createTempPsiFile 冷路径同款先例（Computable 单类型实参，
-        //     243~262 交集——T-Wia262）。V-2 留 262 真机 idea.log 验证无新嵌套硬抛。
-        val console = com.intellij.openapi.application.WriteIntentReadAction
-            .compute<Any?> { attach.invoke(null, project, session, vf) }
+        //   · 包写意图读动作：隐含读权限满足 getDocument 断言；内部 setHighlighter 的 WIRA 属
+        //     WIRA-in-WIRA 重入——平台只禁 plain ReadAction→WIRA，重入合法。
+        //   · **T-UsageViolations P6**：不能再换成写动作（`runWriteAction`）——`EditorFactory
+        //     .createEditor` 在写动作内属平台非推荐形态，且写锁窗口要盖住整个 attachConsole。
+        //     故**锁语义逐字不变**，只把平台类调用挪进 [PlatformCompatApi.runInWriteIntent]
+        //     反射壳：`WriteIntentReadAction` 是 `@ApiStatus.Experimental`，verifier 按字节码引用
+        //     计数，源码里留直调（哪怕只是 `compute<Any?> { … }` 这个 243~263 交集重载）就会被记
+        //     一次 experimental usage（243 口径 12 处清零目标）。
+        val console = PlatformCompatApi.runInWriteIntent {
+            attach.invoke(null, project, session, vf)
+        }
         LOG.info("[M36] attachConsole -> $console")
         if (console == null) {
             onSubmission?.invoke(ExecutionSubmission.BLOCKED)

@@ -7,7 +7,6 @@ import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -1701,8 +1700,16 @@ object DataSourceSelector {
      * `DbImplUtil.getForcedDataSourceForExec` → `DataSourcePerFileMappingsImpl.getMapping`
      * 内部的读访问断言硬抛 `Read access is allowed from inside read-action only`（idea.log
      * 4605 行完整栈）；runCatching 吞成空列表 → `runners=0` → 误报方言不匹配。
-     * 平台链内部会 attach 控制台（写意图），故按 AGENTS.md 口径包 `WriteIntentReadAction.compute`
-     * 而非 ReadAction（ReadAction 内开 WIRA 会硬抛）。**重载选型（javap 双平台实证）**：
+     * **T-UsageViolations P6 订正**：本条早先记「平台链内部会 attach 控制台（写意图），故包
+     * `WriteIntentReadAction` 而非 ReadAction」——该判断已被字节码取证证伪：
+     * `DatabaseRunners.getAttachDataSourceRunners` 只走 `DbImplUtil.getForcedDataSourceForExec`
+     * → `DataSourcePerFileMappingsImpl.getMapping` 等**只读**链，`database-plugin.jar` 全 jar
+     * 无 `WriteIntentReadAction` / `assertWriteIntentReadAccess` / `runWriteAction` 命中。真正
+     * 需要的是**读访问**（262 起 EDT 不隐式持读锁），故这里用 [computeReadAction]（plain 阻塞读动作，
+     * 即 `Application.runReadAction`——`ReadAction.compute` 在 262+ 已弃用，故走本仓 P3 的读动作壳）
+     * 即可——既满足读权限断言，也不再触碰 `@ApiStatus.Experimental` 的 WIRA（243 口径
+     * experimental usage 按字节码引用计数，直调会被记一次）。
+     * **重载选型（javap 双平台实证）**：
      * `compute(ThrowableComputable)` 仅 243 有——262 把它改名 `computeThrowable`（`run(ThrowableRunnable)`
      * 同步改名 `runThrowable`），编译期引用在 262 运行时直接 `NoSuchMethodError`（2026-11-02
      * 用户真机二次实测）；`compute(Computable)` 为 243~262 交集，且 Kotlin lambda 抛受检异常
@@ -1728,7 +1735,7 @@ object DataSourceSelector {
                     String::class.java,
                     com.intellij.util.Consumer::class.java,
                 )
-                val result = WriteIntentReadAction.compute<Any?> {
+                val result = computeReadAction<Any?, Throwable> {
                     method.invoke(null, psiFile, sql, sessionConsumer)
                 }
                 (result as? List<*>)?.filterNotNull() ?: emptyList()
@@ -1749,7 +1756,7 @@ object DataSourceSelector {
                 Class.forName(SESSION_CLASS),
                 com.intellij.util.Consumer::class.java,
             )
-            val result = WriteIntentReadAction.compute<Any?> {
+            val result = computeReadAction<Any?, Throwable> {
                 method.invoke(null, psiFile, sql, currentSession, sessionConsumer)
             }
             (result as? List<*>)?.filterNotNull() ?: emptyList()
@@ -1941,11 +1948,16 @@ object DataSourceSelector {
      * 站点（stage 标识 + ioFile 路径/exists 状态），异常级 warn 带堆栈，并向调用方回传
      * 阶段原因（[lastTempFileFailure]）供错误文案携带。
      *
-     * T-ExecCopyFix F2b：冷路径 refresh 段换 WriteIntentReadAction.compute（Computable 单类型
+     * T-ExecCopyFix F2b：冷路径 refresh 段当时换 `WriteIntentReadAction.compute`（Computable 单类型
      * 实参，243~262 交集——T-Wia262）——修 262 真机最可能根因：refreshAndFindFileByIoFile 同步
      * VFS refresh 要求 write-safe 语境，262 平台 RefreshSessionImpl.launch 对 EDT-ReadAction
-     * 硬抛 "Access is allowed from write thread only"（T-PreviewWiLock 同 API 先例）。WIRA 隐含
-     * 读权限，refresh 后续链不受影响。
+     * 硬抛 "Access is allowed from write thread only"（T-PreviewWiLock 同 API 先例）。
+     *
+     * **T-UsageViolations P6：该 WIRA 包装已拆除**（[DataSourceSelectorResults.createTempPsiFile]
+     * 的 refresh 段现一律裸调）——`RefreshSessionImpl` 的同步 refresh 自己会在 EDT 上开写动作
+     * （字节码实证），裸调即平台自持写锁的那条路，不需要（也不能）再包一层锁；而
+     * `WriteIntentReadAction` 是 `@ApiStatus.Experimental`，直调会被 verifier 按字节码引用记一次
+     * experimental usage（243 口径 12 处清零目标）。
      *
      * T-ExecSlowOps F2：**本方法自此退化为兜底路径**——预览链成功后
      * [prewarmExecTempFile] 已在后台线程完成 写盘→refresh→方言映射→findFile→填缓存槽，

@@ -183,7 +183,9 @@ class XmlGapEditingAssistTest : BasePlatformTestCase() {
         )
         assertTrue(
             "liveTemplateContext 在场",
-            Regex("""<liveTemplateContext\s+implementation="[^"]*MybatisSqlTemplateContextType"\s*/>""").containsMatchIn(xml),
+            Regex(
+                """<liveTemplateContext\s+[^>]*implementation="[^"]*MybatisSqlTemplateContextType"[^>]*/>""",
+            ).containsMatchIn(xml),
         )
         assertTrue(
             "daemon.changeLocalityDetector 在场",
@@ -193,6 +195,33 @@ class XmlGapEditingAssistTest : BasePlatformTestCase() {
         assertTrue(
             "backspaceHandlerDelegate 在场",
             Regex("""<backspaceHandlerDelegate\s+implementation="[^"]*SqlMapperBackspaceHandler"\s*/>""").containsMatchIn(xml),
+        )
+    }
+
+    /**
+     * T-UsageViolations P6：live template 上下文的 context id 现由 EP 属性声明（双参
+     * `TemplateContextType(id, name)` 构造在 243/263 均 `@Deprecated`，平台 javadoc 逐字
+     * 「Set contextId in plugin.xml instead」）。
+     *
+     * 平台 `LiveTemplateContextBean.createInstance` 字节码实证：实例化后若 `myContextId == null`
+     * 就把 bean 的 `contextId` 回填进 `TemplateContextType.myContextId`。若 EP 上漏写/写错
+     * `contextId`，`getContextId()` 就取不到 `MYBATIS_SQL` ⇒ 模板 XML 的
+     * `<option name="MYBATIS_SQL">` 匹配不上 ⇒ **模板静默不生效**（不报错，只是敲 `cd` 没反应）。
+     * 故此处对齐：EP 的 `contextId` == [MybatisSqlTemplateContextType.ID]（模板 XML 那侧由
+     * `testW6_模板文件在场且上下文id对齐` 钉住）。
+     */
+    fun testW6_pluginXml_liveTemplateContext的contextId与常量对齐() {
+        val xml = javaClass.classLoader.getResourceAsStream("META-INF/plugin.xml")!!
+            .readBytes().toString(Charsets.UTF_8)
+        val block = Regex(
+            """<liveTemplateContext\s+[^>]*implementation="[^"]*MybatisSqlTemplateContextType"[^>]*/>""",
+        ).find(xml)?.value
+        assertNotNull("plugin.xml 须有 liveTemplateContext EP（MybatisSqlTemplateContextType）", block)
+        val contextId = Regex("""contextId="([^"]*)"""").find(block!!)?.groupValues?.get(1)
+        assertEquals(
+            "EP 的 contextId 必须等于 MybatisSqlTemplateContextType.ID（否则模板静默不生效）",
+            MybatisSqlTemplateContextType.ID,
+            contextId,
         )
     }
 }
