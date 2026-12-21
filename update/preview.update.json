@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.19-beta.2",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.19-beta.2/mybatis-plus-sql-visualizer-2026.12.19-beta.2.zip",
+  "version": "2026.12.21",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.21/mybatis-plus-sql-visualizer-2026.12.21.zip",
   "changeNotes": "正式版更新改走 IDE 插件市场, 通知与设置页的立即安装交给平台自带安装器下载, 下载链路带 uuid 可入账下载量, 打不开插件市场时自动回退到 IDE 插件页\n设置页更新与诊断重排为三张分组卡片, 版本与更新 本地安装包 诊断与维护各归其位, 状态行上色加细边框, 只动布局不改更新安装逻辑\nSQL 日志来源位置前可显示 模块名#启动类名, 新设置项默认关闭, 开启后已捕获条目立即出现前缀, 历史条目随落盘一起带回\nSQL 类型筛选弹窗新增按启动类筛选小节, 勾选某个启动类就只留该应用条目, 未采集到启动身份的条目会被如实滤掉\nMCP 工具结果统一为 JSON 信封, 成功给 ok confidence data, 失败给 ok false 与 error 错误码 aliases, data.text 逐字保留旧文本, 另新增第 12 个工具 sqlv_index_stats\nIDE 设置搜索支持中文短词别名, 输入 启动类 模块名 等短词即可命中新开关那一项, 此前只能整句命中, 别名索引需重启 IDE 生效\n发现更新通知不再附易误读的内测版提示段, 只留立即安装按钮, 设置页里的提示保留\n按启动类筛选弹窗收窄到约 260px 并把提示按中文标点断行, 启动类选项前置 IDE 原生蓝色类图标",
-  "publishDate": "2026-12-19",
+  "publishDate": "2026-12-21",
   "sinceBuild": "243"
 }
