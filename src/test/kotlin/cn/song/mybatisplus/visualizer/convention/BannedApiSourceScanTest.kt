@@ -179,6 +179,10 @@ class BannedApiSourceScanTest : BannedApiScanSupport() {
             //   非模态 MODELESS（DialogWrapper(project, false, MODELESS)，与 SqlSuppressManagerDialog
             //   逐字段同形态），20260929 收口门禁守卫命中后按红线加白。
             "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/ParamSchemeManagerDialog.kt",
+            // T-UsageViolations P5：平台 RestartDialogImpl（@ApiStatus.Experimental）换成自有入口后，
+            // 「重启 IDE？」确认框搬到这里。属**用户决策点**（重启会打断当前工作，必须由用户点确认，
+            // 不能静默重启），与平台原确认框同一交互；调用点注释见 IdeRestartPrompt 的 KDoc。
+            "src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdeRestartPrompt.kt",
         )
         val found = mainSources()
             .filter { (_, code) ->

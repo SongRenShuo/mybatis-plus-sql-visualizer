@@ -11,7 +11,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.util.ui.RestartDialogImpl
 import java.awt.Window
 import java.lang.reflect.Proxy
 
@@ -146,7 +145,7 @@ internal class HotUpdateSettingsGuard : Disposable {
                 NotificationType.INFORMATION,
             )
             .addAction(NotificationAction.createSimple(MpSqlVisualizerBundle.message("update.notification.restart")) {
-                RestartDialogImpl.restartWithConfirmation()
+                IdeRestartPrompt.restartWithConfirmation()
             })
         runCatching { notification.notify(null) }
     }
