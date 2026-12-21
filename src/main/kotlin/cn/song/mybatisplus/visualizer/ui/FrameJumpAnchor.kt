@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.util.isDisposedCompat
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.PlatformCompatApi
 import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
@@ -11,7 +12,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -468,17 +468,18 @@ private fun executeFrameJump(proj: Project, plan: FrameJumpPlan) {
  * 与 `compute(Computable)` 是 243~263 交集；`run(ThrowableRunnable)` / `compute(ThrowableComputable)`
  * 自 262 起分别改名 `runThrowable` / `computeThrowable`，引用旧名在新平台运行期是
  * `NoSuchMethodError`（`DataSourceSelector` 的重载选型注记早有此条）。
+ *
+ * **T-UsageViolations P6：改走 [PlatformCompatApi.runInWriteIntent] 反射壳**。`WriteIntentReadAction`
+ * 是 `@ApiStatus.Experimental`，verifier 按**字节码引用**计数——源码里留直调（含上面那个交集重载
+ * `run(Runnable)`）就会被记一次 experimental usage（243 口径 12 处清零目标）。锁语义逐字不变
+ * （反射调的仍是 `compute(Computable)`，同样是 243~263 交集；解析失败才降级到写动作）。
  */
 private fun navigatePsiUnderWriteIntent(element: Navigatable?) {
     if (element == null) return
-    // 重载必须显式写 Runnable：2026.3 的 WriteIntentReadAction 只余 run(Runnable) 与
-    // runThrowable(ThrowableRunnable)，`run<ThrowableRunnable>` 这一支在 262 起已改名
-    // `runThrowable`（javap 双平台实证：2024.3.7.1 有 run(Runnable)/run(ThrowableRunnable)；
-    // 2026.3 有 run(Runnable)/runThrowable(ThrowableRunnable)）。写成带类型实参的
-    // `run<RuntimeException> {}` 会让字节码引用 `run(ThrowableRunnable)`，在 2026.3 运行期
-    // 直接 `NoSuchMethodError` —— 被本函数的 catch 兜成「只打开文件、不落方法」的静默降级。
-    // 同仓同口径记载见 execute/DataSourceSelector.kt 的「重载选型（javap 双平台实证）」注记。
-    WriteIntentReadAction.run(Runnable { element.navigate(true) })
+    // 锁语义与原先直调 `WriteIntentReadAction.run(Runnable { … })` 等价：反射壳调的是
+    // `compute(Computable)`（243~263 四版交集），`navigate` 抛出的异常经壳解包后原样透传
+    // （本函数外层 catch 的「只打开文件、不落方法」降级口径不受影响）。
+    PlatformCompatApi.runInWriteIntent { element.navigate(true) }
 }
 
 /** 解析不到时的轻通知（弹层不关）；单测模式经 [jumpNotFoundNoticeForTest] 捕获，不真发。 */

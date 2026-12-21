@@ -534,7 +534,13 @@
              语句内编辑放大重算脏区（收窄到所属语句标签，非整文件）；
              `#{}`/`${}` 成对删除（charDeleted 阶段补删，不改平台原有删除语义） -->
         <defaultLiveTemplates file="/templates/mybatis-sql"/>
-        <liveTemplateContext implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
+        <!-- T-UsageViolations P6：contextId 从双参构造（243/263 均 @Deprecated）挪到 EP 属性——
+             平台 LiveTemplateContextBean.createInstance 在 myContextId 为 null 时回填 bean 的
+             contextId，故 getContextId() 仍返回 MYBATIS_SQL（须与 MybatisSqlTemplateContextType.ID
+             及 templates/mybatis-sql.xml 的 <option name> 三处一致） -->
+        <liveTemplateContext
+                contextId="MYBATIS_SQL"
+                implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
         <daemon.changeLocalityDetector
                 implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperChangeLocalityDetector"/>
         <backspaceHandlerDelegate

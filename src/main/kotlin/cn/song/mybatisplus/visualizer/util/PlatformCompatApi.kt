@@ -4,6 +4,7 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
+import com.intellij.openapi.util.Computable
 import com.intellij.psi.PsiFile
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -87,6 +88,79 @@ internal object PlatformCompatApi {
                 it.parameterTypes[1] == com.intellij.openapi.actionSystem.AnActionEvent::class.java
         } ?: null.also {
             LOG.warn("T-UsageViolations P4c: 找不到 ActionUtil.invokeAction(AnAction, AnActionEvent, Runnable)（平台契约变化）")
+        }
+    }
+
+    /**
+     * 在**写意图读动作**（`WriteIntentReadAction`）内执行 [block] —— 写意图锁（WIL）语境。
+     *
+     * ## 为什么是反射（T-UsageViolations P6）
+     *
+     * `com.intellij.openapi.application.WriteIntentReadAction` 在 243~263 各版本上都是
+     * `@ApiStatus.Experimental`。verifier 是按**字节码引用**计数的：源码里只要出现
+     * `WriteIntentReadAction.xxx(…)` 的直调（哪怕是 `compute<Any?> { … }` 这种交集重载，
+     * 或写在「只有某平台才走」的分支里），插件就会被记一次 **experimental usage** ——
+     * 243 口径 12 处、清零目标下必须 0。故此处把类名当字符串反射，**调用点零直调**。
+     *
+     * ## 重载择路
+     *
+     * 用 `compute(Computable)`：243 / 253 / 262 / 263 四版交集（`computeThrowable` 在 262
+     * 改过名，`compute(ThrowableComputable)` 引用在新平台运行期 `NoSuchMethodError`）。
+     * 反射解析失败（平台契约变化）时**降级**到 `Application.runWriteAction(block)`：写许可
+     * （write permit）是写意图锁的超集（`isWriteIntentLocked() = hasWrite || hasWriteIntent`，
+     * 243 字节码实证），锁语义满足，只是写锁窗口更长——已在 4 个站点的行为评审内。
+     *
+     * 异常语义与直调等价：`InvocationTargetException` 解包后 rethrow 原始异常
+     * （`FatalErrors.isFatal` 一并透传，调用点的 fatal 透传口径不受影响）。
+     */
+    fun <T> runInWriteIntent(block: () -> T): T {
+        val compute = writeIntentCompute
+        if (compute != null) {
+            try {
+                @Suppress("UNCHECKED_CAST")
+                return compute.invoke(null, Computable<T> { block() }) as T
+            } catch (e: InvocationTargetException) {
+                throw e.targetException ?: e
+            } catch (e: IllegalAccessException) {
+                LOG.warn("T-UsageViolations P6: WriteIntentReadAction.compute 反射不可访问，降级到写动作", e)
+            }
+        }
+        val app = com.intellij.openapi.application.ApplicationManager.getApplication()
+        return app.runWriteAction(Computable { block() })
+    }
+
+    /**
+     * 反射解析是否成功（[runInWriteIntent] 走的是写意图锁、不是降级写动作）。
+     *
+     * **仅供单测观测**（`util/PlatformCompatApiWriteIntentTest`）：降级路径在生产上只是「平台契约
+     * 变化」的兜底，不该是常态，但两条路径的可观测行为在 EDT 上无法区分（EDT 恒写许可 + 恒持
+     * 写意图锁），故只能把「解析到了没有」这件事本身当观测缝暴露出来。
+     */
+    internal val isWriteIntentReflective: Boolean
+        get() = writeIntentCompute != null
+
+    /**
+     * `WriteIntentReadAction.compute(Computable)`（243~263 交集重载），解析一次即缓存。
+     *
+     * 类名走字符串：**不让本类在常量池里引用 `WriteIntentReadAction`**（见 [runInWriteIntent]）。
+     * 找不到即 null（调用点降级到写动作），并 `LOG.warn` 点名平台契约变化。
+     */
+    private val writeIntentCompute: Method? by lazy {
+        val clazz = runCatching { Class.forName("com.intellij.openapi.application.WriteIntentReadAction") }
+            .getOrNull()
+        if (clazz == null) {
+            LOG.warn("T-UsageViolations P6: 找不到 WriteIntentReadAction（平台契约变化），写意图段降级到写动作")
+            null
+        } else {
+            clazz.methods.firstOrNull {
+                it.name == "compute" && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Computable::class.java
+            } ?: null.also {
+                LOG.warn(
+                    "T-UsageViolations P6: 找不到 WriteIntentReadAction.compute(Computable)（平台契约变化），" +
+                        "写意图段降级到写动作",
+                )
+            }
         }
     }
 

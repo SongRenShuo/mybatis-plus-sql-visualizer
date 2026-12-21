@@ -18,8 +18,17 @@ import com.intellij.psi.xml.XmlTag
  *
  * 模板文件在 `resources/templates/mybatis-sql.xml`（平台自动扫描插件 `templates/` 目录），
  * 其中 `<context><option name="MYBATIS_SQL" .../></context>` 的 name 必须等于本类的 [ID]。
+ *
+ * T-UsageViolations P6：改用**单参**构造 `TemplateContextType(presentableName)`——双参
+ * `TemplateContextType(String id, String presentableName)` 在 243/263 均标 `@Deprecated`，平台
+ * javadoc 逐字为「Set contextId in plugin.xml instead」（单参构造无 Deprecated 注解，javap 实证）。
+ * context id 因此改由 `plugin.xml` 的 `<liveTemplateContext contextId="MYBATIS_SQL" …/>` 声明：
+ * 平台 `LiveTemplateContextBean.createInstance` 字节码实证（243/263 同）——实例化后若
+ * `myContextId == null`，就把 bean 的 `contextId` 回填进 `TemplateContextType.myContextId`，
+ * 并按 `baseContextId`（缺省 `OTHER`）建 base 懒加载，故 [getContextId] 仍返回 `MYBATIS_SQL`。
+ * [ID] 常量保留（模板 XML 与测试都在用），两处必须一致——`XmlGapEditingAssistTest` 有对齐断言。
  */
-class MybatisSqlTemplateContextType : TemplateContextType(ID, "MyBatis SQL") {
+class MybatisSqlTemplateContextType : TemplateContextType("MyBatis SQL") {
 
     /**
      * T-UsageViolations P4b：改用 `isInContext(TemplateActionContext)`。

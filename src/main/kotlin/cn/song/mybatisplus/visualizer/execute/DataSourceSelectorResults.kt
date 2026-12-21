@@ -1914,24 +1914,21 @@ internal fun DataSourceSelector.createTempPsiFile(
         if (FatalErrors.isFatal(e)) throw e // T-FP-02：fatal 透传
         return fail("preRefreshConverge", "${e.javaClass.simpleName}: ${e.message}")
     }
-    // T-ExecCopyFix F2b：refresh 段包 WriteIntentReadAction（详见方法 KDoc）；
-    // mapDialect 与 findFile 维持原线程原语义（setMapping 须 EDT；findFile 沿用
-    // ReadAction.compute 既有包装，与 T-M36.6-03 前行为一致）。
-    // T-ExecSlowOps-BP：**线程分流**——本函数现由 createTempPsiFileAsync 在池线程调用，
-    // BGT 上包 WIRA × 同步 refresh 会自锁（T-PrewarmWilDeadlock：持写意向锁等 RefreshSession
-    // 推进，而会话推进需 WIL/EDT，2026.2 真机 threadDump 全 IDE not responding 实证），故 BGT
-    // **裸调**；EDT 分支（本券后生产不可达，仅防御）保留 WIRA——262 平台 EDT + plain ReadAction
-    // 内同步 refresh 硬抛 write thread only（F2b 修复本体）。守卫：
-    // SyncRefreshWriteIntentGuardTest 规则二/规则三 + ExecTempFileEdtGuardTest。
+    // T-ExecCopyFix F2b：refresh 段曾包 WriteIntentReadAction（详见方法 KDoc）；
+    // T-UsageViolations P6：**去锁**——本段两支现均**裸调** refresh。
+    //   · BGT 支：T-ExecSlowOps-BP 起即裸调（BGT 上包 WIRA × 同步 refresh 会自锁——
+    //     T-PrewarmWilDeadlock：持写意向锁等 RefreshSession 推进，而会话推进需 WIL/EDT，
+    //     2026.2 真机 threadDump 全 IDE not responding 实证）。
+    //   · EDT 支（本券后生产不可达，仅防御）：同样去锁。F2b 当年要解决的是「262 平台 EDT +
+    //     plain ReadAction 内同步 refresh 硬抛 write thread only」——`RefreshSessionImpl` 的
+    //     同步 refresh 自己会在 EDT 上开写动作（字节码实证），故**不能**换成写动作包装
+    //     （嵌套写动作不合法），裸调即是平台自持写锁的那条路。原 WIRA 包装的唯一作用是
+    //     拿 `@ApiStatus.Experimental` 的类，verifier 按字节码引用计数会记一次 experimental usage。
+    // 守卫：SyncRefreshWriteIntentGuardTest 规则一/规则三 + ExecTempFileEdtGuardTest。
+    // 两支去锁后形同一处，故直接裸调（EDT/BGT 均平台合法：EDT 上同步 refresh 由
+    // RefreshSessionImpl 自持写锁推进，BGT 上裸调是 T-ExecSlowOps-BP 的既定形态）。
     val vf = try {
-        if (ApplicationManager.getApplication().isDispatchThread) {
-            com.intellij.openapi.application.WriteIntentReadAction
-                .compute<com.intellij.openapi.vfs.VirtualFile?> {
-                    LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
-                }
-        } else {
-            LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
-        }
+        LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
     } catch (e: Throwable) {
         if (FatalErrors.isFatal(e)) throw e // T-FP-02：fatal 透传
         return fail("refreshVfs", "${e.javaClass.simpleName}: ${e.message}")
