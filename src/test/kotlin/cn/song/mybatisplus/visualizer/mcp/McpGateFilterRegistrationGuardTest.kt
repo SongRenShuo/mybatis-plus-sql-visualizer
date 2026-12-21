@@ -84,7 +84,12 @@ class McpGateFilterRegistrationGuardTest {
         assertTrue("探测必须先枚举白名单外方法", src.contains("unknownContractMethods"))
         assertTrue("未知方法必须否决（非空即 UNKNOWN）", src.contains("if (unknownContractMethods(iface).isNotEmpty()) return FilterForm.UNKNOWN"))
         assertTrue("suspend 必须否决", src.contains("isSuspendLike()"))
-        assertTrue("熔断必须真的从 EP 摘除", src.contains("unregisterExtension"))
+        // T-UsageViolations P4b：`ExtensionPoint.unregisterExtension(T)` 在 243/253/263 均标 deprecated，
+        // 改走 `util.ExtensionPointCompat.unregister(ep, extension)`（按名反射调擦除后的单参重载）。
+        assertTrue(
+            "熔断必须真的从 EP 摘除",
+            src.contains("ExtensionPointCompat.unregister(") || src.contains("unregisterExtension"),
+        )
     }
 
     @Test

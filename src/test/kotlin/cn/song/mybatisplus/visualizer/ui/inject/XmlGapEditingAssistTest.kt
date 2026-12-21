@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.inject
 
+import com.intellij.codeInsight.template.TemplateActionContext
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
@@ -129,15 +130,26 @@ class XmlGapEditingAssistTest : BasePlatformTestCase() {
         val file = myFixture.file
         val selectText = PsiTreeUtil.collectElementsOfType(file, XmlText::class.java)
             .first { it.text.contains("SELECT") }
-        assertTrue("语句文本内 → 上下文为真", ctx.isInContext(file, selectText.textRange.startOffset + 2))
+        // T-UsageViolations P4b：`isInContext(PsiFile, int)` 已废弃（平台基类现在直接抛异常），
+        // 改用 `TemplateActionContext.expanding(file, offset)`（等价入口）。
+        assertTrue(
+            "语句文本内 → 上下文为真",
+            ctx.isInContext(TemplateActionContext.expanding(file, selectText.textRange.startOffset + 2)),
+        )
         val rootTag = (file as XmlFile).rootTag!!
-        assertFalse("根标签标记区（非语句内）→ 上下文为假", ctx.isInContext(file, rootTag.textRange.startOffset + 1))
+        assertFalse(
+            "根标签标记区（非语句内）→ 上下文为假",
+            ctx.isInContext(TemplateActionContext.expanding(file, rootTag.textRange.startOffset + 1)),
+        )
     }
 
     fun testW6_模板上下文_非mapper文件为假() {
         myFixture.configureByText("other.xml", """<configuration><settings/></configuration>""")
         val ctx = MybatisSqlTemplateContextType()
-        assertFalse("非 mapper 文件 → 上下文为假", ctx.isInContext(myFixture.file, 20))
+        assertFalse(
+            "非 mapper 文件 → 上下文为假",
+            ctx.isInContext(TemplateActionContext.expanding(myFixture.file, 20)),
+        )
     }
 
     /** 模板文件在场 + context id 与上下文类常量对齐（防「模板静默不生效」）。 */
