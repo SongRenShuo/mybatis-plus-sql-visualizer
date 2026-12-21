@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-21 11:00（Asia/Shanghai）
 - **来源**：用户 2026-12-21「195 处 deprecated + 106 处 experimental + 5 处 override-only 先立项」
-- **状态**：✅ 已实施并真机验收（243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4，6/6 项结论齐；Marketplace 现挂 `2026.12.21` 是修复前构建，verifier 仍 `WARNINGS`（15 forRemoval / 180 deprecated / 106 experimental / 5 override-only），待发布本集成分支新版本后回读 `OK`）
+- **状态**：✅ 已实施并真机验收（243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4（243 沙盒，6/6 项结论齐）；263 运行期补测见 §7.5（日常 IDEA 263.8311.190：1/3/6/7 通过，5 模板 Ctrl+J 未弹出待立项核查，2/4 未测）；Marketplace 现挂 `2026.12.21` 是修复前构建，verifier 仍 `WARNINGS`（15 forRemoval / 180 deprecated / 106 experimental / 5 override-only），待发布本集成分支新版本后回读 `OK`）
 - **前置**：T-MarketplaceProblems（合流 `5b73ce993`，重发 tag `ea9b1d6e8`）清掉 internal API usage 2 处，resultType 从 PROBLEMS 回到 WARNINGS（黄色 Warnings）。本计划目标是把 WARNINGS 清零到 **OK（绿色 Success）**。
 - **数据源**：Marketplace 公开 verifier.json（IU-263.9005.84 / verifier 1.411，`plugins.jetbrains.com/files/33633/1239824/verification/IU-263.9005.84/1.411/verifier.json`）+ CI 三目标 verdict。
 
@@ -155,5 +155,22 @@
 | 7 | 数据源选择/执行（`computeReadAction` 路径） | ✅ 通过 | 数据源属性页 Test Connection（mpj_demo@localhost，root/root）后平台识别方言 → 「执行 SQL」弹「选择数据源」3 个 runner（jpa_demo / mpj_demo / mp_demo）→ 选 mpj_demo 实跑：SQL 真实下发 MySQL 并回传 `[42S02][1146] Table 'mpj_demo.role' doesn't exist`（面板红条 + 定位到出错语句 / 复制错误信息）→ 控制台头部下拉切 `mp_demo@localhost` → 再执行：结果表 1 行 `1 | 管理员 | ADMIN | 系统管理员`（`Result 1` tab，1 row）；database-log 有对应 statement 记录 |
 
 - 证据帧：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）；第 6/7 项续做帧 `.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221b-shots/`（01-maximized … 70-after-creds-ok）
-- 未验证：253/263 运行期（本地只有 243 SDK；CI verify 为静态校验）。
+- 未验证：253 运行期（本地无 253 SDK）；263 运行期见 §7.5。
 - 附：`verifier.json` 回读（`plugins.jetbrains.com/files/33633/1239837/verification/IU-263.9005.84/1.411/verifier.json`，updateId 1239837 = `2026.12.21`）：`resultType: WARNINGS`，`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations` —— 该包是修复前构建，属预期；发新版本后再回读。
+
+### 7.5 263 运行期补测（用户日常 IDEA 2026.3.1 / IU-263.8311.190，2026-12-21 22:20–23:00）
+
+- **装置**：把集成分支 `b019723c1` 的 2026.12.21 构建装进日常 IDE 的 `plugins/mybatis-plus-sql-visualizer`（原 2026.12.19-beta.1 目录备份于 `F:/tmp/daily263-backup-20261221/`），临时拷入 `robot-server-plugin`。测完已还原：原插件目录回拷、robot 插件删除、`options/mp-sql-visualizer.xml` 的 `localUpdateDir` 改回原值、demo 仓 `git status` 干净；`idea.log` 载入记录 `MyBatis SQL Visualizer ... 2026.12.21` 确认在役。
+- **证据帧**：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-263-shots/`（01-start … 100-confirm-exit）。
+
+| # | 项 | 结果 | 证据/读数 |
+|---|---|---|---|
+| 1 | 预设行折叠件（`CollapsibleSection`） | ✅ 通过 | 点「预设」标题在折叠/展开间切换（展开出现「管理预设…」），关闭预览面板重开后仍为展开态（12→17 帧） |
+| 2 | INSERT 列名 inlay（declarative） | — 未测 | 263 本体未翻查（243 已按设计让位） |
+| 3 | 编辑 `#{}` 中段 | ✅ 通过（文本层） | 在 `#{keyword}` 中插入 `x` → 文本变 `#{keywoxrd}`；Ctrl+Z 恢复 `#{keyword}`（20/21 帧）；配色未逐像素核对 |
+| 4 | LightEdit 模式 Ctrl+/ | — 未测 | 263 日常 IDE 的 Find Action 搜不到 LightEdit 入口（汉化名未命中，待查） |
+| 5 | 模板 `cd`/`co` | ⚠️ 263 未弹出 | 设置页 Live Templates 里 MyBatis 组 + cd/co 在（46/47 帧），上下文显示「适用于 MyBatis SQL」；但 `<select>` 体内与 `<if test>` 属性处按 Ctrl+J 无弹窗（22/25/51/53/95/99 帧），注释区 Ctrl+J 只出 XML 通用模板（doc/end/la…）。243 同一构建可弹出 cd/co。**候选原因（未证实）**：263 平台构造 `TemplateActionContext` 时 `getFile()` 是注入文件而非 `XmlFile`，`isInContext` 的 `file as? XmlFile` 为 false —— 待立项核查，不在本轮 usage 范围 |
+| 6 | 本地包更新 | ✅ 通过（走动态安装，无重启确认框） | 设置 → SQL Visualizer → 关于 → 本地安装包目录填 `F:/tmp/accept1221-localpkg` → 检测本地包「已找到 1 个安装包，最新 2026.12.22」→ 下载并安装（对话框 900×700 时按钮被挤出可视区，拉宽后才点到）→ 日志 `DynamicInstallSupport - dynamic update: old version unloaded=true` → `new version installed=true` → `dynamic install succeeded — plugin hot-reloaded to 2026.12.22`。263 日常 IDE 是标准安装形态，动态卸载成功 → 不出「重启 IDE」按钮 / `IdeRestartPrompt` 确认框（243 沙盒因 `not unload-safe` 回退重启脚本，所以只有那条腿出确认框） |
+| 7 | 数据源选择/执行（`computeReadAction` 路径） | ✅ 通过 | 预览面板「执行 SQL」→ 弹「选择数据源」（本次是含 jpa_demo / mpj_demo / mp_demo / MySQL / pg_demo2 / FREEPDB1 的菜单）→ 选 `mp_demo@localhost` → 凭据框填 root/root → 「正在连接…」→ 结果表 `Result 2` 1 行 `1 | 管理员 | ADMIN | 系统管理员`（74/76 帧）；`system/database-log/database.0.log` 有 `session id 1794783563 / statement id 1072674160 results received`（22:40:56） |
+
+- 备注：263 上 `#{}` 中段编辑时 `idea.log` 出现多条 `Invalid PSI Element ... VirtualFileWindow ... is invalid`（Grazie / Database Tools / 我们的 `SqlMapperFile` 各一条，undo 后打进），属注入 PSI 失效噪音，未见功能回退。
