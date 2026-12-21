@@ -8,9 +8,10 @@ import org.junit.Test
 /**
  * 正式版 Marketplace 安装路由单测（T-UpdateMarketplaceViaIde L3）。
  *
- * 只覆盖**可注入 seam + 纯函数**：路由判定表驱动、T1 未命中 → T2 回退、T2 抛 `LinkageError` →
- * Service 兜底。真实平台调用（`StandalonePluginUpdateChecker` / `PluginManagerConfigurable`）留
- * runIde 沙盒真机验收（L4）；这里注入 fake，绝不触平台。
+ * 只覆盖**可注入 seam + 纯函数**：路由判定表驱动、T1 未命中 → T2 回退、T2 抛 `LinkageError` 时
+ * 只记日志不外抛（T-MarketplaceProblems 起打开插件页只剩一个入口）。真实平台调用
+ * （`StandalonePluginUpdateChecker` / `PluginManagerConfigurableService`）留 runIde 沙盒真机验收
+ * （L4）；这里注入 fake，绝不触平台。
  */
 class IdePluginMarketplaceRouteTest {
 
@@ -84,13 +85,17 @@ class IdePluginMarketplaceRouteTest {
     }
 
     @Test
-    fun pluginPageLinkageErrorFallsBackToServiceEntry() {
-        val opened = mutableListOf<String>()
+    fun pluginPageLinkageErrorIsSwallowedWithoutSecondEntry() {
+        // 打开插件页只剩一个入口（公开接口 PluginManagerConfigurableService）：LinkageError 只记日志，
+        // 不再有第二级兜底可降，也绝不能把异常抛回通知动作 / 设置页按钮的调用方。
+        var calls = 0
         IdePluginMarketplaceRoute.directTrigger = { _, _, onFallback -> onFallback() }
-        IdePluginMarketplaceRoute.pluginPageOpener = { throw LinkageError("showPluginConfigurable removed") }
-        IdePluginMarketplaceRoute.serviceOpener = { opened += "service" }
+        IdePluginMarketplaceRoute.pluginPageOpener = {
+            calls++
+            throw LinkageError("showPluginConfigurableAndEnable removed")
+        }
         IdePluginMarketplaceRoute.route(null, marketplaceManifest())
-        assertEquals("T2 抛 LinkageError 必须降级到 Service 入口", listOf("service"), opened)
+        assertEquals("LinkageError 后不得重试第二入口", 1, calls)
     }
 
     @Test
@@ -99,7 +104,6 @@ class IdePluginMarketplaceRouteTest {
         val opened = mutableListOf<String>()
         IdePluginMarketplaceRoute.directTrigger = { _, _, _ -> /* 命中：不回退 */ }
         IdePluginMarketplaceRoute.pluginPageOpener = { opened += "pluginPage" }
-        IdePluginMarketplaceRoute.serviceOpener = { opened += "service" }
         IdePluginMarketplaceRoute.route(null, marketplaceManifest())
         assertEquals(emptyList<String>(), opened)
     }
