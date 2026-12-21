@@ -4,13 +4,9 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **Marketplace 版本页的红色 Problems 徽章消除（T-MarketplaceProblems，`1fb3b2b7f`）**：打开插件页改走公开接口清掉 2 处 internal API usage，CI 补上 internal usage 判据。
-
 ## [2026.12.21] - 2026-12-21
 
-> 范围＝上一正式版 `2026.12.18` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.19-beta.1`（契约中间层与日志来源标识）与 `2026.12.19-beta.2`（正式版更新走 IDE 插件市场与更新诊断卡片）两轮按能力面合并转正，两个 beta 段由本节取代、内测发行版保留共存。区间共 70 笔：beta.1 39 笔 + beta.2 27 笔 + beta.2 之后 4 笔（`update.json`/`plugins.xml` 内测清单推进与发行读数回填，用户不可见、零 `src/main` 改动）；用户可见增量 8 项（新功能 6 / 修复 1 / 优化 1）。细目与任务号 / 提交号见 `docs/发行说明/20261221-0850-正式版-beta系列转正-插件市场更新路由与诊断卡片及契约中间层-发行说明.md`。按 L178 对账：beta.1 段首登记的触及 `src/main` 提交逐条保留——`bcab8c1c2`/`66a386f99`/`0817604e6`/`82d5725fb` 为 T-LogLaunchIdentity 底座/筛选/显示/采集四笔（条目按能力面落、引用主提交 `82d5725fb`）、`f5975d63b`/`1f932a89c` 为验收后弹窗优化、`10663843b` 为设置搜索别名、`408360a3e` 为 MCP 信封、`4c5892184`/`75eb4959e` 为 U2/U1 契约与适配器；`eae198bbe` 的通知文案改动被 `d86dc8fa4` 整段删除取代，不单列。契约中间层（`af677fff3`/`4c5892184`/`75eb4959e`）用户不可感、按 Changed 登记。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+> 范围＝上一正式版 `2026.12.18` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.19-beta.1`（契约中间层与日志来源标识）与 `2026.12.19-beta.2`（正式版更新走 IDE 插件市场与更新诊断卡片）两轮按能力面合并转正，两个 beta 段由本节取代、内测发行版保留共存。区间共 70 笔：beta.1 39 笔 + beta.2 27 笔 + beta.2 之后 4 笔（`update.json`/`plugins.xml` 内测清单推进与发行读数回填，用户不可见、零 `src/main` 改动）；用户可见增量 8 项（新功能 6 / 修复 1 / 优化 1）。细目与任务号 / 提交号见 `docs/发行说明/20261221-0850-正式版-beta系列转正-插件市场更新路由与诊断卡片及契约中间层-发行说明.md`。按 L178 对账：beta.1 段首登记的触及 `src/main` 提交逐条保留——`bcab8c1c2`/`66a386f99`/`0817604e6`/`82d5725fb` 为 T-LogLaunchIdentity 底座/筛选/显示/采集四笔（条目按能力面落、引用主提交 `82d5725fb`）、`f5975d63b`/`1f932a89c` 为验收后弹窗优化、`10663843b` 为设置搜索别名、`408360a3e` 为 MCP 信封、`4c5892184`/`75eb4959e` 为 U2/U1 契约与适配器；`eae198bbe` 的通知文案改动被 `d86dc8fa4` 整段删除取代，不单列。契约中间层（`af677fff3`/`4c5892184`/`75eb4959e`）用户不可感、按 Changed 登记。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。**2026-12-21 重发**：首轮（tag @ `8dd8a02`，CI run 50703880230）上传 Marketplace 后 Compatibility verification 判红色 Problems——根因是 `IdePluginMarketplaceRoute` 引用类级 `@ApiStatus.Internal` 的 `PluginManagerConfigurable`（2 处 internal API usage），resultType 从 WARNINGS 跳到 PROBLEMS；T-MarketplaceProblems（`1fb3b2b7f`，合流 `5b73ce993`）改走公开接口 `PluginManagerConfigurableService`，并把 internal usage 纳入 `verifyMarketplace` 判据；tag `2026.12.21` 前移至重发提交。
 
 ### Added
 
@@ -23,6 +19,7 @@
 ### Fixed
 
 - **发现更新通知去掉易误读的内测版提示段（`d86dc8fa4`）**：通知只保留「立即安装」一个按钮，设置页的内测提示保留。
+- **消除 Marketplace 红色 Problems 徽章（`1fb3b2b7f`）**：打开插件页改走公开接口清掉 2 处 internal API usage，CI 补 internal usage 判据。
 
 ### Changed
 
