@@ -1462,7 +1462,13 @@ class PluginSettingsPanel @JvmOverloads constructor(
                         val psi = cn.song.mybatisplus.visualizer.util.computeReadAction<com.intellij.psi.PsiFile?, Throwable> {
                             psiManager.findFile(vf)
                         }
-                        if (psi != null) analyzer.restart(psi)
+                        if (psi != null) {
+                            // P4c：253 起 `restart(PsiFile)` 弃用（改用 restart(PsiFile,Object)），
+                            // 243 无新签名——走跨版本壳按存在性择路（见 PlatformCompatApi）。
+                            cn.song.mybatisplus.visualizer.util.PlatformCompatApi.restartFileDaemon(
+                                analyzer, psi, "MpSqlVisualizer mapper nav yield setting changed",
+                            )
+                        }
                     }
                 }
             }
@@ -1908,7 +1914,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
      * 20260907：结果反馈改面板内行内 label（同导入）。
      */
     internal fun exportSettings() {
-        val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("settings.export"),
             "JSON (*.json)",
             "json",

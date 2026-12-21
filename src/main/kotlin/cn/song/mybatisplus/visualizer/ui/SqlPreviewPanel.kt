@@ -93,9 +93,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileFactory
-import com.intellij.ui.HideableTitledPanel
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.TitledSeparator
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.components.JBLabel
@@ -910,16 +908,18 @@ class SqlPreviewPanel(
     /** 管理方案对话框（MODELESS，单实例防堆叠；关闭后由可见性判断重建）。 */
     internal var schemeManagerDialog: ParamSchemeManagerDialog? = null
 
-    // O-88：预设行折叠件（平台标准 HideableTitledPanel，Run Config「Before launch」区同款）。
+    // O-88：预设行折叠件（平台标准折叠件，Run Config「Before launch」区同款；P4c 起走 Kotlin UI
+    // DSL 2 `Panel.collapsibleGroup` 的 [CollapsibleSection] 壳——原 `HideableTitledPanel` 243 弃用）。
     // 折叠态=companion 静态字段（声明见伴生对象 [Companion.presetSectionCollapsed]）：
     // 跨预览重建且跨面板实例保留——gutter 换语句走「关旧弹窗、开新面板实例」（真机走查实证：
     // 实例字段在新实例归零、折叠态丢失），静态化后新实例初始态继承；不跨重启持久化、无设置开关。
     /**
-     * 当前预设折叠件实例——[HideableTitledPanel] 公共面无状态变更监听器（装饰器私有），
-     * 用户点标题折叠的变化以「重建时读 [HideableTitledPanel.isExpanded] 回写」的懒惰捕获跟进；
+     * 当前预设折叠件实例——[CollapsibleSection]（P4c：原 `HideableTitledPanel` 在 243 起
+     * `@Deprecated`，改用平台指定的 Kotlin UI DSL 2 `collapsibleGroup` 壳）无状态变更监听器
+     * （折叠态以「重建时读 [CollapsibleSection.isExpanded] 回写」的懒惰捕获跟进）；
      * 折叠件随 paramPanel.removeAll 摘除后实例仍持有最后视觉态，跨 clear/rebuild 均可恢复。
      */
-    internal var presetFold: HideableTitledPanel? = null
+    internal var presetFold: CollapsibleSection? = null
 
     // T-Perf-04：参数击键路径 renderSql 防抖（Swing Timer，150ms，模式同 historyAlarm）
     /** 待执行的渲染任务（最后一次调度者生效——防抖语义）。 */
@@ -1141,7 +1141,7 @@ class SqlPreviewPanel(
         // Disposer.register(宿主 disposable, this) 挂树（弹窗见 SqlPreviewDialog，工具窗同惯例），
         // 宿主任何关闭路径（取消/Alt+F4/父级释放）级联触发本方法——在此读当前折叠件视觉态回写
         // 静态字段（真值语义=取反，与懒惰捕获行一致）。懒惰捕获行保留，覆盖刷新等重建路径。
-        presetFold?.let { presetSectionCollapsed = !it.isExpanded() }
+        presetFold?.let { presetSectionCollapsed = !it.isExpanded }
         // T-RefreshDbSteal：面板废弃——移除 rehost 监听（共享控制台可能已被新面板接管，
         // 本面板的监听不得残活抢组件）；embedConsole 对 null 安全
         runCatching { detachConsole() }
@@ -1614,7 +1614,7 @@ class SqlPreviewPanel(
     internal fun schemeComboForTest(): JComboBox<String>? = schemeCombo
 
     /** O-88：当前预设折叠件实例（null=本轮参数区未建预设行——无参数早退/清空后）。 */
-    internal fun presetFoldForTest(): HideableTitledPanel? = presetFold
+    internal fun presetFoldForTest(): CollapsibleSection? = presetFold
 
     /** O-88：按 SCHEME_ROW_NAME 锚点取折叠内容里的方案行（折叠态下 visible=false 仍可取到）。 */
     internal fun schemeRowForTest(): JComponent? = presetFold?.let { findSchemeRowDeep(it) }

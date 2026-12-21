@@ -139,7 +139,7 @@ class RollbackSqlDialog(
     /** T-RollbackSnapshotCsvView：「在 CSV 编辑器中打开」生成的临时文件（dispose 时清理未打开的）。 */
     private val snapshotTempFiles = mutableListOf<java.io.File>()
 
-    /** 测试缝：打开临时文件（生产走 FileEditorManager.openFile）。 */
+    /** 测试缝：打开临时文件（生产走 [openSnapshotInEditor]）。 */
     @Volatile
     internal var snapshotOpenInEditorForTest: ((com.intellij.openapi.vfs.VirtualFile, java.io.File) -> Unit)? = null
 
@@ -533,7 +533,7 @@ class RollbackSqlDialog(
             }
             snapshotTempFiles += file
             val sink = snapshotOpenInEditorForTest
-            if (sink != null) sink(vf, file) else FileEditorManager.getInstance(proj).openFile(vf, true)
+            if (sink != null) sink(vf, file) else openSnapshotInEditor(proj, vf)
             return
         }
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -549,10 +549,21 @@ class RollbackSqlDialog(
                 if (sink != null) {
                     sink(vf, file)
                 } else {
-                    FileEditorManager.getInstance(proj).openFile(vf, true)
+                    openSnapshotInEditor(proj, vf)
                 }
             }, ModalityState.any())
         }
+    }
+
+    /**
+     * P4c：打开快照临时文件到编辑器。
+     *
+     * 263 起 `FileEditorManager.openFile(VirtualFile, boolean)` 标 `@Deprecated`（改用
+     * `requestOpenFile`，但后者在 263 仍是 experimental，不能碰）；`OpenFileDescriptor.navigate(true)`
+     * 在 243/253/263 三版本都非弃用且语义等价（开标签页 + 抢焦点）。两处调用点共用本方法。
+     */
+    private fun openSnapshotInEditor(proj: Project, vf: com.intellij.openapi.vfs.VirtualFile) {
+        com.intellij.openapi.fileEditor.OpenFileDescriptor(proj, vf).navigate(true)
     }
 
     /** 写临时 TSV 并让 VFS 可见（写操作走 WriteIntentReadAction）。 */

@@ -102,7 +102,7 @@ internal fun SqlPreviewPanel.showRollbackSql() {
         val mask = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().state.displayMaskEnabled
         val plan = cn.song.mybatisplus.visualizer.log.ReplayScriptExport
             .plan(sql, dialect, options.wrapTransaction) ?: return
-        val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("replay.export.title"),
             "SQL",
             cn.song.mybatisplus.visualizer.log.ReplayScriptExport.EXT,
@@ -345,11 +345,11 @@ internal fun SqlPreviewPanel.exportPortableSql() {
         .collectRows(sql, dialect, current?.batchModel)
     if (rows.isEmpty()) return
     val format = choosePortableExportFormat() ?: return
-    val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
-        MpSqlVisualizerBundle.message("panel.portableExport"),
-        "SQL (${format.ext.uppercase()})",
-        format.ext,
-    )
+    val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
+            MpSqlVisualizerBundle.message("panel.portableExport"),
+            "SQL (${format.ext.uppercase()})",
+            format.ext,
+        )
     val dialog = com.intellij.openapi.fileChooser.FileChooserFactory.getInstance()
         .createSaveFileDialog(descriptor, project)
     val saved = dialog.save(null as com.intellij.openapi.vfs.VirtualFile?, "sql-portable.${format.ext}")
@@ -2568,7 +2568,13 @@ internal fun SqlPreviewPanel.onNativeEditorReady(consoleEditor: com.intellij.ope
                         com.intellij.psi.PsiDocumentManager.getInstance(proj).getPsiFile(consoleEditor.document)
                     }
                     if (psi != null) {
-                        com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(proj).restart(psi)
+                        // P4c：253 起 `restart(PsiFile)` 弃用（改用 restart(PsiFile,Object)），
+                        // 243 无新签名——走跨版本壳按存在性择路（见 PlatformCompatApi）。
+                        cn.song.mybatisplus.visualizer.util.PlatformCompatApi.restartFileDaemon(
+                            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(proj),
+                            psi,
+                            "MpSqlVisualizer native console schema annotation channel installed",
+                        )
                     }
                 }
             }

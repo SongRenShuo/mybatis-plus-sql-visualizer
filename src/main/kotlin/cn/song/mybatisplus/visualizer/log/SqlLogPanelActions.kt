@@ -112,11 +112,11 @@ internal fun SqlLogPanel.exportVisibleEntries() {
     }
     if (rows.isEmpty()) return
     val format = chooseExportFormat() ?: return
-    val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
-        MpSqlVisualizerBundle.message("log.export.visible"),
-        "SQL (${format.ext.uppercase()})",
-        format.ext,
-    )
+    val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
+            MpSqlVisualizerBundle.message("log.export.visible"),
+            "SQL (${format.ext.uppercase()})",
+            format.ext,
+        )
     val dialog = com.intellij.openapi.fileChooser.FileChooserFactory.getInstance()
         .createSaveFileDialog(descriptor, project)
     // T-ExportSqlFormat（用户拍板 20261009）：SQL 格式默认名 sql-export-<yyyyMMdd-HHmmss>.sql

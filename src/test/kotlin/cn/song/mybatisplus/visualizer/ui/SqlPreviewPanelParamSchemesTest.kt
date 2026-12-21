@@ -10,7 +10,6 @@ import cn.song.mybatisplus.visualizer.xml.XmlMapperParser
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.ui.HideableTitledPanel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -532,7 +531,7 @@ class SqlPreviewPanelParamSchemesTest : BasePlatformTestCase() {
     fun testUI021_firstRecallWithoutValuesKeepsDefaultExpansion() =
         assertFirstForeachRecallSql(ParamHistoryCache.DEFAULT_SCHEME, emptyList())
 
-    // ==== O-88：预设行折叠件（平台标准 HideableTitledPanel） ====
+    // ==== O-88：预设行折叠件（平台标准折叠件；P4c 起为 Kotlin UI DSL 2 collapsibleGroup 壳） ====
 
     /** O-88 ①：缺省折叠——折叠件在场、isExpanded=false、锚点方案行在内容区但不可见。
      *  T-DevAcceptFix ①（20261006 验收）：缺省由展开翻折叠（预设低频，默认不占竖向空间）。 */
@@ -547,15 +546,15 @@ class SqlPreviewPanelParamSchemesTest : BasePlatformTestCase() {
         assertSame(
             "方案行应挂在折叠件内容区（非 paramPanel 直插）",
             fold,
-            javax.swing.SwingUtilities.getAncestorOfClass(HideableTitledPanel::class.java, row),
+            javax.swing.SwingUtilities.getAncestorOfClass(CollapsibleSection::class.java, row),
         )
     }
 
-    /** O-88 ②：展开后内容区显示（平台件源码语义：setOn(true) 内容 setVisible(true)）。 */
+    /** O-88 ②：展开后内容区显示（折叠件语义：isExpanded=true → 内容 setVisible(true)）。 */
     fun testO88_展开后方案行可见() {
         val p = openPanel()
         val fold = p.presetFoldForTest()!!
-        fold.setOn(true)
+        fold.isExpanded = true
         assertTrue("isExpanded 应为 true", fold.isExpanded)
         assertTrue("展开态下方案行应可见", p.schemeRowForTest()!!.isVisible)
     }
@@ -564,7 +563,7 @@ class SqlPreviewPanelParamSchemesTest : BasePlatformTestCase() {
     fun testO88_展开态跨预览重建保留() {
         val p = openPanel()
         val oldFold = p.presetFoldForTest()!!
-        oldFold.setOn(true)
+        oldFold.isExpanded = true
 
         // 切换语句语义：同一面板重新 showResult → rebuildLeftPanel → paramPanel.removeAll + 方案行重建
         p.showResult(buildProbePreviewResult())
@@ -587,9 +586,9 @@ class SqlPreviewPanelParamSchemesTest : BasePlatformTestCase() {
      * 故本用例改以「展开态被捕获」验证同一机制），再开实例 B 验初始展开。
      */
     fun testO88_展开态跨面板实例保留() {
-        // 实例 A：展开（测试缝 setOn(true)，等价用户点标题），不触发任何参数区重建
+        // 实例 A：展开（测试缝 isExpanded=true，等价用户点标题），不触发任何参数区重建
         val a = openPanel()
-        a.presetFoldForTest()!!.setOn(true)
+        a.presetFoldForTest()!!.isExpanded = true
         assertTrue("懒惰捕获未触发（无重建路径），dispose 前静态字段应为缺省折叠", SqlPreviewPanel.presetCollapsedForTest())
 
         // 直接 dispose 释放 A（不经重建）——面板挂在宿主 disposable 树上，关闭路径级联走 panel.dispose()
@@ -618,7 +617,7 @@ class SqlPreviewPanelParamSchemesTest : BasePlatformTestCase() {
      */
     fun testO88_展开态懒惰捕获经重建回写() {
         val a = openPanel()
-        a.presetFoldForTest()!!.setOn(true)
+        a.presetFoldForTest()!!.isExpanded = true
         a.showResult(buildProbePreviewResult())
         com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents()
         assertTrue("A 重建后应仍展开（懒惰捕获回写静态字段）", a.presetFoldForTest()!!.isExpanded)

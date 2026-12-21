@@ -1030,7 +1030,7 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
                 durationMs = it.executionTimeMs,
             )
         }
-        val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("log.history.export"),
             "SQL (${format.ext.uppercase(Locale.ROOT)})",
             format.ext,
