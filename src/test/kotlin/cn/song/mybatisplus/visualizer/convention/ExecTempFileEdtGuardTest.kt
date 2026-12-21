@@ -99,7 +99,10 @@ class ExecTempFileEdtGuardTest {
         if (revalidate == null) {
             out += "未定位到 revalidate 函数体（PSI 失效兜底消失）"
         } else {
-            val readLocks = Regex("""ReadAction\.compute""").findAll(revalidate).count()
+            // T-UsageViolations P3：阻塞读动作统一收口到 `util.computeReadAction`
+            //（`ReadAction.compute` 在 262+ 已 deprecated，243 的实现体就是
+            // `Application.runReadAction`）。两种写法都算「显式包读动作」。
+            val readLocks = Regex("""(?:ReadAction\.compute|computeReadAction)""").findAll(revalidate).count()
             if (readLocks < 2) {
                 out += "revalidate 的 PSI 判定未全部包 ReadAction（实查 $readLocks 处，" +
                     "UI-002：后台线程也要显式读权限）"
