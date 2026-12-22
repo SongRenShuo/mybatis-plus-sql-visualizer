@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-21 11:00（Asia/Shanghai）
 - **来源**：用户 2026-12-21「195 处 deprecated + 106 处 experimental + 5 处 override-only 先立项」
-- **状态**：✅ 已实施并真机验收 · 已合 master（2026-12-22 21:45 `--no-ff` merge `9aa9ccf63`，集成分支 `integration/T-UsageViolations`；gate CI `51070240779` success 16 job 全绿 / 2 skipped；合并前把 master 并入集成分支解 1 文件索引冲突 `7b728f32a`；243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4（243 沙盒，6/6 项结论齐）；263 运行期补测见 §7.5（日常 IDEA 263.8311.190：1/3/6/7 通过，5 模板 Ctrl+J 未弹出→T-263RuntimeGaps 已修，2/4 未测）；Marketplace 现挂 `2026.12.21` 是修复前构建，verifier 仍 `WARNINGS`（15 forRemoval / 180 deprecated / 106 experimental / 5 override-only），待发布新版本后回读 `OK`）
+- **状态**：✅ 已实施并真机验收 · 已合 master（2026-12-22 21:45 `--no-ff` merge `9aa9ccf63`，集成分支 `integration/T-UsageViolations`；gate CI `51070240779` success 16 job 全绿 / 2 skipped；push-test CI `51073542348` success 8 job 全绿；集成分支 / 车道分支与工作树已清理；合并前把 master 并入集成分支解 1 文件索引冲突 `7b728f32a`；243/253/263 三目标 verdict `Compatible.`，0 usage；真机走查见 §7.4（243 沙盒，6/6 项结论齐）；263 运行期补测见 §7.5（日常 IDEA 263.8311.190：1/3/6/7 通过，5 模板 Ctrl+J 未弹出→T-263RuntimeGaps 已修，2/4 未测）；Marketplace 现挂 `2026.12.21` 是修复前构建，verifier 仍 `WARNINGS`（15 forRemoval / 180 deprecated / 106 experimental / 5 override-only），待发布新版本后回读 `OK`）
 - **前置**：T-MarketplaceProblems（合流 `5b73ce993`，重发 tag `ea9b1d6e8`）清掉 internal API usage 2 处，resultType 从 PROBLEMS 回到 WARNINGS（黄色 Warnings）。本计划目标是把 WARNINGS 清零到 **OK（绿色 Success）**。
 - **数据源**：Marketplace 公开 verifier.json（IU-263.9005.84 / verifier 1.411，`plugins.jetbrains.com/files/33633/1239824/verification/IU-263.9005.84/1.411/verifier.json`）+ CI 三目标 verdict。
 
