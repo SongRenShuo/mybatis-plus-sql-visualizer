@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -244,7 +244,7 @@ object HibernateNamingConfigProbe {
         if (layout == null || resourcesDir == null) {
             // 模块不可知，或模块没有 src/main/resources（既有回落判据，20261013 起；用例钉住）
             return cached(project, PROJECT_WIDE_KEY) {
-                ReadAction.compute<String?, RuntimeException> {
+                computeReadAction<String?, RuntimeException> {
                     when {
                         scanProjectConfigs(project) -> HIT_PROJECT
                         sourcesReferenceComponentPathStrategy(project) -> HIT_PROJECT
@@ -255,7 +255,7 @@ object HibernateNamingConfigProbe {
             }
         }
         return cached(project, layout.root.path, moduleContentSignature(layout)) {
-            ReadAction.compute<String?, RuntimeException> {
+            computeReadAction<String?, RuntimeException> {
                 val scope = moduleScope(project, layout.root)
                 when {
                     scanResourcesDir(resourcesDir) -> HIT_MODULE_RESOURCES

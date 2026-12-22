@@ -5,10 +5,10 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -249,7 +249,6 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
     /** 点击处理：重新解析（索引命中）→ 落到语句 `id` 属性值元素；目标缺失无动作。 */
     private object IbatisToXmlNavigationHandler : GutterIconNavigationHandler<PsiElement> {
 
-        @Suppress("DEPRECATION") // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         override fun navigate(e: MouseEvent?, elt: PsiElement) {
             val ref = elt.parent as? PsiReferenceExpression ?: return
             val call = ref.parent as? PsiMethodCallExpression ?: return
@@ -258,8 +257,8 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
             val statementId = (first.value as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return
             val project = elt.project
             val target = runCatching {
-                ReadAction.compute<XmlAttributeValue?, Throwable> {
-                    if (DumbService.isDumb(project)) return@compute null
+                computeReadAction<XmlAttributeValue?, Throwable> {
+                    if (DumbService.isDumb(project)) return@computeReadAction null
                     IbatisXmlStatementTargets.resolveStatementAnchors(
                         project,
                         statementId,

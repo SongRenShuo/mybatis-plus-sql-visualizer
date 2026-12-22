@@ -2,11 +2,11 @@ package cn.song.mybatisplus.visualizer.onboarding
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.vfs.VirtualFile
@@ -88,8 +88,7 @@ class OnboardingAnchorTip : ProjectActivity {
         /** 后台扫描：读文本（ReadAction）→ 启发式命中 → 领取一次性展示权 → 弹通知。 */
         private fun probeFile(project: Project, file: VirtualFile, connection: MessageBusConnection?) {
             val text = runCatching {
-                @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                ReadAction.compute<String, Throwable> {
+                computeReadAction<String, Throwable> {
                     if (file.isValid && file.length in 1..MAX_PROBE_BYTES) VfsUtil.loadText(file) else ""
                 }
             }.getOrDefault("")

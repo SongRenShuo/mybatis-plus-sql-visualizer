@@ -11,7 +11,7 @@ import java.nio.file.attribute.PosixFilePermissions
 /**
  * 平台安装封装（M28 → T-DynUpdate 降级通道）：调度「下次启动替换插件」——删除旧版
  * （[StartupActionScriptManager.DeleteCommand]）+ 解压新版（[StartupActionScriptManager.UnzipCommand]），
- * 随后由调用方提示重启（[com.intellij.util.ui.RestartDialogImpl.restartWithConfirmation]）。
+ * 随后由调用方提示重启（[IdeRestartPrompt.restartWithConfirmation]）。
  *
  * T-DynUpdate 起本路径降级为兜底：默认主路径是 [DynamicInstallSupport] 平台动态热替换
  * （卸载旧版 → 装载新版，无需重启）；仅当平台否决/反射入口缺失/动态链失败时走本类。

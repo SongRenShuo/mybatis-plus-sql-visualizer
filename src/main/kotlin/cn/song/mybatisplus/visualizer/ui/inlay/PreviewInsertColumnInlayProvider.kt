@@ -1,30 +1,24 @@
 package cn.song.mybatisplus.visualizer.ui.inlay
 
-import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
-import com.intellij.codeInsight.hints.ChangeListener
-import com.intellij.codeInsight.hints.ImmediateConfigurable
-import com.intellij.codeInsight.hints.InlayHintsCollector
-import com.intellij.codeInsight.hints.InlayHintsProvider
-import com.intellij.codeInsight.hints.InlayHintsSink
-import com.intellij.codeInsight.hints.InlayPresentationFactory
-import com.intellij.codeInsight.hints.NoSettings
-import com.intellij.codeInsight.hints.SettingsKey
-import com.intellij.codeInsight.hints.presentation.PresentationFactory
+import com.intellij.codeInsight.hints.declarative.HintFormat
+import com.intellij.codeInsight.hints.declarative.InlayHintsCollector
+import com.intellij.codeInsight.hints.declarative.InlayHintsProvider
+import com.intellij.codeInsight.hints.declarative.InlayTreeSink
+import com.intellij.codeInsight.hints.declarative.InlineInlayPosition
+import com.intellij.codeInsight.hints.declarative.OwnBypassCollector
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.UserDataHolder
-import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import javax.swing.JComponent
-import javax.swing.JPanel
 
 /**
  * 预览语句类型载体 + 作用域锚点（T-InsertColumnInlay O-44b）。
  *
- * **为什么需要作用域判定**：inlay 的 EP（`com.intellij.codeInsight.inlayProvider`）是 **language 级**的——
+ * **为什么需要作用域判定**：inlay 的 EP（`com.intellij.codeInsight.declarativeInlayProvider`）是
+ * **language 级**的——
  * 一旦注册 `language="SQL"`，IDE 内**所有** SQL 编辑器（含用户自己的 `.sql` 文件）都会向本 provider
  * 索取提示。本任务唯一的真实风险即「作用域泄漏到用户文件」，故 provider 首件事就是判定
  * 「这个编辑器是不是本面板的预览编辑器」。
@@ -154,88 +148,78 @@ object PreviewInlayScope {
  *     非 INSERT 与「无 xmlModel 的非 XML 预览链」都取不到 INSERT 值 → 不提示）；
  *  3. **静态可判**：[InsertColumnInlayPlanner] 内部的列/值对应判定（不可判即不提示）。
  *
- * **零设置项**：EP 未注册 `settingsKeyId`，平台按 `InlayHintsSettings.computeIsEnabledByDefault`
- * 的「无匹配 bean → true」口径默认开启（243 源码实证），用户可用平台的 inlay 全局开关或
- * 语言级开关关闭；本 provider 不新增设置页面（`createConfigurable` 为接口强制实现的空壳，
- * 无 `settingsKeyId` 即无设置 UI 入口）。
+ * **零设置项**：EP（`com.intellij.codeInsight.declarativeInlayProvider`）注册 `isEnabledByDefault="true"`
+ * 且不声明任何 `option`，平台按 `DeclarativeInlayHintsSettings.isProviderEnabled(providerId) ?: isEnabledByDefault`
+ * 口径默认开启（243 源码实证）；用户可在平台设置「编辑器 → 内联提示 → 值」里整体关闭本 provider。
+ * 本 provider 不新增设置页面。
  *
  * **纯显示层**：只读编辑器文档文本 + 向 InlayModel 投提示，不改 SQL 文本、不写文档。
  * 提示内容只依赖文档文本（不依赖 PSI 树/索引），故实现 [DumbAware]（索引期间照常可用）。
+ *
+ * **declarative API 迁移（T-UsageViolations P4）**：原实现走 `com.intellij.codeInsight.hints.*`
+ * （包级 `@ApiStatus.Experimental`），现迁到 `com.intellij.codeInsight.hints.declarative.*`
+ * （243/253/263 均无 Experimental 标注）。行为等价：
+ *  - `getCollectorFor(file, editor, settings, sink)` → `createCollector(file, editor)`（闸门逻辑逐条不变）；
+ *  - `InlayHintsSink.addInlineElement(offset, relatesToPrecedingText=false, factory.text(name), placeAtTheEndOfLine=false)`
+ *    → `InlayTreeSink.addPresentation(InlineInlayPosition(offset, relatedToPrevious=false)) { text(name) }`；
+ *  - 失去的三项（`ImmediateConfigurable` / `SettingsKey` / `preparePreview`）本插件原本就没用：
+ *    原 EP 未注册 `settingsKeyId`（无设置页入口）、`previewText` 恒为 null、`createConfigurable`
+ *    是接口强制的空壳，故迁移无功能损失。
  */
-class PreviewInsertColumnInlayProvider : InlayHintsProvider<NoSettings>, DumbAware {
+class PreviewInsertColumnInlayProvider : InlayHintsProvider, DumbAware {
 
-    override fun getCollectorFor(
-        file: PsiFile,
-        editor: Editor,
-        settings: NoSettings,
-        sink: InlayHintsSink,
-    ): InlayHintsCollector? {
+    companion object {
+        /**
+         * providerId（与 plugin.xml 的 `providerId` 属性**同值**）。
+         *
+         * 平台用它把「EP 声明的 provider」与「settings 里用户开关的记录」对上号
+         * （`DeclarativeInlayHintsSettings.isProviderEnabled(providerId)`）；两处漂移即开关失效，
+         * 故取值集中在此一处、由 `PluginXmlStructureGuardTest` 钉住 plugin.xml 与之相等。
+         */
+        const val PROVIDER_ID: String = "sqlVisualizer.insertColumn"
+    }
+
+    override fun createCollector(file: PsiFile, editor: Editor): InlayHintsCollector? {
         // 第 0 道（T-PreviewInlayNativeYield）：IDEA 自带的 SQL 列名 inlay 在位即整体让位。
         // 放在最前——它是「这条功能还要不要」的开关，作用域/类型/可判三道只决定「画哪些」。
         if (NativeColumnInlayYieldGate.shouldYield()) return null
         if (PreviewInlayScope.previewStatementKind(file, editor) != XmlStatementKind.INSERT) return null
-        return InsertColumnInlayCollector(PresentationFactory(editor))
+        return InsertColumnInlayCollector()
     }
-
-    override fun createSettings(): NoSettings = NoSettings()
-
-    override val name: String
-        get() = MpSqlVisualizerBundle.message("inlay.insertColumn.name")
-
-    override val key: SettingsKey<NoSettings> = SettingsKey("sqlVisualizer.insertColumn")
-
-    override val previewText: String?
-        get() = null
-
-    override fun createConfigurable(settings: NoSettings): ImmediateConfigurable = NoOpConfigurable
 }
 
 /**
- * INSERT 目标列提示收集器。
+ * INSERT 目标列提示收集器（declarative API 的「整文件一次」收集器）。
  *
- * 平台两处调用形态不同，故用「一次性」闸门：
- *  - 真机 pass（`InlayHintsPass.doCollectInformation`）按 Divider 分段元素逐个调用，返回 false
- *    即把本 collector 移出后续调度；
- *  - 平台测试链（`CollectorWithSettings.collectTraversing`，`SyntaxTraverser.psiTraverser(file)`）
- *    **忽略返回值**、对每个 PSI 元素都调用一次——无闸门会按元素数量重复投提示。
+ * **为什么是 [OwnBypassCollector] 而不是 `SharedBypassCollector`**：提示位点全部由编辑器文档全文算出
+ * （[InsertColumnInlayPlanner.plan] 只看文本，与 PSI 元素无关），按元素逐个回调既无信息增益，
+ * 又要额外的一次性闸门去重。`OwnBypassCollector.collectHintsForFile` 由
+ * `DeclarativeInlayHintsPass.doCollectInformation` **每 pass 恰好调用一次**（243 源码实证：
+ * `for ((sink, collector) in ownCollectors) collector.collectHintsForFile(myFile, sink)`，
+ * 单线程普通 for 循环）——故旧实现里为「分片并发回调 + 逐元素重复回调」而设的
+ * `AtomicBoolean` 一次性闸门在 declarative 侧**由协议本身消除**，不再需要（也无竞态窗口）。
  *
- * 故首次调用即投完全部提示并置位（提示位点取自编辑器当前文档全文，与传入元素无关）。
- *
- * **闸门必须是原子的**（T-PerfSweep6 T-PS6-01，本轮唯一带正确性的发现）：平台真机 pass 不是单线程
- * 遍历——`InlayHintsPass.doCollectInformation` 把分片元素交给
- * `JobLauncher.invokeConcurrentlyUnderProgress(…, Processor { element -> … })` **并发**跑，
- * 闭包内共享同一份 `enabledCollectors`（243 装机版源码实证：`InlayHintsPass.kt` 的
- * `val skippedCollectors = ConcurrentCollectionFactory.createConcurrentSet<Int>()` +
- * 对 `enabledCollectors.indices.minus(skippedCollectors)` 的并发回调）。`skippedCollectors`
- * 只在 `collectHints` **返回之后**才置位，故「判定 + 置位」两步之间是一个真实的竞态窗口：
- * 普通 `var` 下两个分片线程可同时通过判定、各投一遍提示 → 同一 offset 上出现两份 presentation。
- * 改 `AtomicBoolean.compareAndSet(false, true)` 后只有一个线程能进入收集体。
- *
- * **CAS 失败路径直接 `return false`，不做「结果就绪后共享」**：平台只把返回值当「后续还要不要回调
- * 本 collector」用（`CollectorWithSettings.collectHints` 仅转发 `collector.collect` 的返回值，
- * `InlayHintsPass` 见 false 即记入 `skippedCollectors`）——胜者必定完成收集并投递，失败者返回 false
- * 只是让平台更快把它移出调度。若失败路径返回 true，平台会对**每个**分片元素继续回调它，是更差的形态。
+ * 收集器本身无状态（每次 `createCollector` 新建一个，pass 内只调一次）。
  */
-private class InsertColumnInlayCollector(
-    private val factory: InlayPresentationFactory,
-) : InlayHintsCollector {
+private class InsertColumnInlayCollector : OwnBypassCollector {
 
-    private val collected = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    override fun collect(element: PsiElement, editor: Editor, sink: InlayHintsSink): Boolean {
-        if (!collected.compareAndSet(false, true)) return false
-        val document = editor.document
+    override fun collectHintsForFile(file: PsiFile, sink: InlayTreeSink) {
+        val document = file.viewProvider.document ?: return
         // 越界防御用 textLength（O(1)），不读全文——缓存命中时连 text 都不取（见 [InsertColumnInlayPlanCache]）
         val textLength = document.textLength
         for (hint in InsertColumnInlayPlanCache.planFor(document)) {
             // 防御：位点由本次同一份文本算出，理论上必在范围内；越界时平台 addInlineElement 会硬断言
             //（显示层功能不得因断言升级成异常），故越界条目直接跳过。
             if (hint.offset < 0 || hint.offset > textLength) continue
-            // relatesToPrecedingText=false：提示归属其后的值表达式（同参数名提示口径）；
-            // placeAtTheEndOfLine=false：不占行尾锚点（行内提示，允许光标落在其后继续编辑）
-            sink.addInlineElement(hint.offset, false, factory.text(hint.columnName), false)
+            // relatedToPrevious=false：提示归属其后的值表达式（同参数名提示口径）；
+            // 用行内位点（InlineInlayPosition）而非 EndOfLinePosition：不占行尾锚点，允许光标落在其后继续编辑
+            sink.addPresentation(
+                InlineInlayPosition(hint.offset, relatedToPrevious = false),
+                hintFormat = HintFormat.default,
+            ) {
+                text(hint.columnName)
+            }
         }
-        return false
     }
 }
 
@@ -243,11 +227,10 @@ private class InsertColumnInlayCollector(
  * 规划结果单槽缓存（T-PerfSweep6 T-PS6-01）。
  *
  * **为什么必须落在进程级而不是 collector 内**：平台**每个 highlighting pass 都新建 collector**——
- * `InlayHintsPassFactoryInternal.createHighlightingPass` 里 `val hintSink = InlayHintsSinkImpl(editor)`
- * 与 `getProviders(file, editor).mapNotNull { it.getCollectorWrapperFor(file, editor, language, hintSink) }`
- * 都是逐 pass 执行（243 装机版源码实证），collector 内缓存跨不过 pass；而一次性闸门已保证
- * 每 collector 只规划一次，故「collector 内缓存」是零收益的死代码。缓存落在进程级单例上，
- * 才真正省掉「同一文档连续多轮 pass 之间文本未变」的重规划。
+ * `DeclarativeInlayHintsPass.doCollectInformation` 里 `for (providerInfo in providerInfos) { …
+ * createCollector(provider) … }` 逐 pass 执行（243 装机版源码实证），collector 内缓存跨不过 pass；
+ * 而 `collectHintsForFile` 每 pass 恰好调一次，故「collector 内缓存」是零收益的死代码。
+ * 缓存落在进程级单例上，才真正省掉「同一文档连续多轮 pass 之间文本未变」的重规划。
  *
  * **键 =（文档身份, `modificationStamp`）**：stamp 是**全局** 24 位计数器
  * （`LocalTimeCounter.MOD_COUNTER_MASK = 0x00ff_ffff`，`DocumentImpl` 取全局 AtomicInteger），
@@ -257,8 +240,9 @@ private class InsertColumnInlayCollector(
  * 弱键纪律）；单槽形态下旧文档随下一次 miss 被替换，`WeakReference` 只是防「最后一次命中的文档
  * 被本对象长期钉住」。
  *
- * **线程安全**：平台分片并发下 `planFor` 可被多线程同时调用；命中判定与写入都收在锁内，
- * 未命中时的重规划在锁外做（重复算一遍只是白付一次，不会产出错结果）。
+ * **线程安全**：`planFor` 仍按可被多线程同时调用设计（命中判定与写入都收在锁内，
+ * 未命中时的重规划在锁外做——重复算一遍只是白付一次，不会产出错结果）：declarative pass 目前
+ * 单线程调收集器，但本对象是进程级静态状态，不得把线程安全前提寄托在调用方的调度形态上。
  */
 internal object InsertColumnInlayPlanCache {
 
@@ -302,14 +286,4 @@ internal object InsertColumnInlayPlanCache {
             lastHints = emptyList()
         }
     }
-}
-
-/**
- * 空壳配置页（接口强制实现）。
- *
- * EP 未注册 `settingsKeyId` ⇒ 平台设置页不会为本 provider 建入口（`createConfigurable` 无调用方），
- * 本对象只是接口契约的落点；不做任何 UI（返回空面板，无控件即无状态）。
- */
-private object NoOpConfigurable : ImmediateConfigurable {
-    override fun createComponent(listener: ChangeListener): JComponent = JPanel()
 }

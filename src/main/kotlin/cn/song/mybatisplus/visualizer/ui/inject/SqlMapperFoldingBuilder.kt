@@ -43,14 +43,14 @@ class SqlMapperFoldingBuilder : FoldingBuilderEx() {
         // `updateFoldRegionsAsync` 恒以 `quick=false` 全量重建（`updateFoldRegions(editor, firstTime, quick=false)`）。
         // 本类不自动折叠、无打开瞬间必须立即可见的区（对比 Java imports），quick pass 直接短路，
         // 全量区由 daemon 补齐——省掉一次全 PSI 子树遍历。
-        if (quick) return FoldingDescriptor.EMPTY
-        val file = root.containingFile as? XmlFile ?: return FoldingDescriptor.EMPTY
+        if (quick) return FoldingDescriptor.EMPTY_ARRAY
+        val file = root.containingFile as? XmlFile ?: return FoldingDescriptor.EMPTY_ARRAY
         // T-Ibatis2Support 券 D：语句宿主根放宽到 iBatis `sqlMap`（廉价二次判定＝根名恰为 sqlMap，
         // 见 XmlSynHiGate.isStatementHostRootName / inMapperFile 的放宽说明）。
         // MyBatis `mapper` 文件判定逐字节不变（`mapper` 根名分支原样保留）。
-        if (!XmlSynHiGate.isStatementHostRootName(file.rootTag?.name)) return FoldingDescriptor.EMPTY
+        if (!XmlSynHiGate.isStatementHostRootName(file.rootTag?.name)) return FoldingDescriptor.EMPTY_ARRAY
         // T-PerfSweep26 F95：体量熔断——超万行级 mapper 不做子树遍历（与注入族 XmlSynHiGate 同阈值同防线）。
-        if (document.textLength > XmlSynHiGate.MAX_TEXT_LENGTH) return FoldingDescriptor.EMPTY
+        if (document.textLength > XmlSynHiGate.MAX_TEXT_LENGTH) return FoldingDescriptor.EMPTY_ARRAY
         val out = mutableListOf<FoldingDescriptor>()
         for (tag in PsiTreeUtil.findChildrenOfType(root, XmlTag::class.java)) {
             if (tag.name !in FOLDABLE_TAGS) continue

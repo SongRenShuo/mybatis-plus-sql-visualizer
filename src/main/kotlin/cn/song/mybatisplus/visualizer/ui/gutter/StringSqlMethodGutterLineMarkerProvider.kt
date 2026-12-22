@@ -10,11 +10,11 @@ import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.project.Project
@@ -159,11 +159,11 @@ class StringSqlMethodGutterLineMarkerProvider : LineMarkerProvider {
         fun previewMethodCandidates(project: Project, method: PsiMethod, sourceLocation: String?) {
             // T-PCP-02：捕获锚点方法快照（文件 + textRange + 文档 modificationStamp），后台读取前校验。
             // 包 ReadAction 以保留本入口「EDT / 后台均可调用」的既有语义（EDT 下 compute 内联，无额外开销）。
-            val snapshot = ReadAction.compute<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(method) }
+            val snapshot = computeReadAction<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(method) }
             ApplicationManager.getApplication().executeOnPooledThread {
                 // T-M23.8 模式：候选 + 显示文本一并后台 ReadAction 预计算（弹窗只渲染）
                 val payload = runCatching {
-                    ReadAction.compute<Pair<List<JdbcTemplateSqlLocator.JdbcTemplateSqlCall>, List<SqlSelectionDialog.Row>>, Throwable> {
+                    computeReadAction<Pair<List<JdbcTemplateSqlLocator.JdbcTemplateSqlCall>, List<SqlSelectionDialog.Row>>, Throwable> {
                         validatedMethodRows(method, snapshot)
                     }
                 }.getOrDefault(emptyList<JdbcTemplateSqlLocator.JdbcTemplateSqlCall>() to emptyList())

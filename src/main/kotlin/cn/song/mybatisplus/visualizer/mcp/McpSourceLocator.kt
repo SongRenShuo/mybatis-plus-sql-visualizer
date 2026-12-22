@@ -18,7 +18,7 @@ import cn.song.mybatisplus.visualizer.ui.gutter.IbatisCallTargets
 import cn.song.mybatisplus.visualizer.ui.gutter.IbatisStatementPreview
 import cn.song.mybatisplus.visualizer.ui.gutter.IbatisXmlGutterLineMarkerProvider
 import cn.song.mybatisplus.visualizer.ui.gutter.XmlSqlGutterLineMarkerProvider
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiAnnotation
@@ -71,22 +71,22 @@ object McpSourceLocator {
      * 绝对路径都收，项目外拒绝（安全边界，见该对象头注）。
      */
     fun renderAtLine(project: Project, filePath: String, line: Int?): Outcome {
-        val outcome = ReadAction.compute<Outcome, Throwable> {
+        val outcome = computeReadAction<Outcome, Throwable> {
             val vFile = McpFilePathResolver.resolveFile(project, filePath)
-                ?: return@compute fail(
+                ?: return@computeReadAction fail(
                     McpToolErrors.SOURCE_NOT_FOUND,
                     "file not found in project: $filePath (pass a project-relative path, " +
                         "or an absolute path inside the project).",
                 )
             val psiFile = PsiManager.getInstance(project).findFile(vFile)
-                ?: return@compute fail(McpToolErrors.SOURCE_NOT_FOUND, "cannot parse file: $filePath")
+                ?: return@computeReadAction fail(McpToolErrors.SOURCE_NOT_FOUND, "cannot parse file: $filePath")
             val document = psiFile.viewProvider.document
             val offset = when {
                 document == null -> 0
                 line == null -> 0
                 else -> {
                     val lastLine = document.getLineNumber(document.textLength)
-                    if (line - 1 > lastLine) return@compute fail(
+                    if (line - 1 > lastLine) return@computeReadAction fail(
                         McpToolErrors.SOURCE_NOT_FOUND,
                         "line $line is beyond the end of $filePath (${lastLine + 1} lines).",
                     )
@@ -137,7 +137,7 @@ object McpSourceLocator {
      * McpRenderSnippetReadActionTest 双证）。与 [renderAtLine] 同口径整链包 ReadAction。
      */
     fun renderXmlSnippet(project: Project, snippet: String): Outcome =
-        ReadAction.compute<Outcome, Throwable> {
+        computeReadAction<Outcome, Throwable> {
             val result = XmlPreviewService.preview(snippet, statementId = null, project = project)
             toOutcome(result, sourceType = "mapper XML (snippet)")
         }

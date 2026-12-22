@@ -271,9 +271,11 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
     internal val navigationToolbarGroupForTest: ActionGroup?
         get() = _navToolbarRef?.actionGroup
 
-    /** 层级切换后即时刷新导航工具栏（Back 可见性走 update；组件不可见时平台跳过，无副作用）。 */
+    /** 层级切换后即时刷新导航工具栏（Back 可见性走 update；组件不可见时平台跳过，无副作用）。
+     *  T-UsageViolations P4b：`updateActionsImmediately()` 已弃用，改 `updateActionsAsync()`
+     *  （243/263 均有；语义=排一次异步刷新，组件未 addNotify 时同样被平台跳过）。 */
     private fun refreshNavToolbar() {
-        _navToolbarRef?.updateActionsImmediately()
+        _navToolbarRef?.updateActionsAsync()
     }
 
     /** 二级列表当前行高（测试断言行高随模式重设用）。 */
@@ -1028,7 +1030,7 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
                 durationMs = it.executionTimeMs,
             )
         }
-        val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("log.history.export"),
             "SQL (${format.ext.uppercase(Locale.ROOT)})",
             format.ext,
@@ -1070,10 +1072,12 @@ class HistorySqlLogPanel(private val project: Project) : JPanel(BorderLayout()),
     }
 
     /** R4：导出格式四选（取消返回 null）。选项文本用格式名（CSV/TSV/TXT/SQL 无需翻译）；
-     *  默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009；P3：showChooseDialog 返回所选下标、取消 -1）。 */
+     *  默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009）。
+     *  T-UsageViolations P4b：`Messages.showChooseDialog` 已弃用，改走自建 ComboBox 对话框
+     *  （口径不变：返回所选下标、取消 -1）。 */
     private fun chooseExportFormat(): SqlExportFormat? {
         val names = arrayOf("CSV", "TSV", "TXT", "SQL")
-        val idx = com.intellij.openapi.ui.Messages.showChooseDialog(
+        val idx = cn.song.mybatisplus.visualizer.util.chooseOptionIndex(
             project,
             MpSqlVisualizerBundle.message("log.history.export.choose"),
             MpSqlVisualizerBundle.message("log.history.export"),

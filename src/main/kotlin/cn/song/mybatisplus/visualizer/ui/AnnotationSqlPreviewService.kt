@@ -9,6 +9,7 @@ import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.ui.XmlEwResolver.EwResolution
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.AnnotationSqlParser
 import cn.song.mybatisplus.visualizer.xml.ParamTypeInfo
 import cn.song.mybatisplus.visualizer.xml.XmlParseException
@@ -98,7 +99,7 @@ object AnnotationSqlPreviewService {
         } else annotation
         val host = owner.containingFile
         val sqlResolution = if (host == null) SqlPsiResolution.None else runCatching {
-            com.intellij.openapi.application.ReadAction.compute<SqlPsiResolution, RuntimeException> {
+            cn.song.mybatisplus.visualizer.util.computeReadAction<SqlPsiResolution, RuntimeException> {
                 ActualSqlPsiResolver.resolve(host, owner, owner.textOffset)
             }
         }.getOrDefault(SqlPsiResolution.None)

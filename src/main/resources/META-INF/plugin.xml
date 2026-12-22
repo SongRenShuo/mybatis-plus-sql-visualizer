@@ -358,15 +358,25 @@
 
         <!-- T-InsertColumnInlay O-44b：预览面板 INSERT 语句的目标列 inlay 提示（VALUES 表达式 /
              SELECT 投影挂列名，投影自带同名列别名时去重）。
-             EP 全名 com.intellij.codeInsight.inlayProvider（平台 LangExtensionPoints.xml 声明，
-             bean=InlayHintsProviderExtensionBean，language 与 implementationClass 均为 @RequiredElement）。
+             EP 全名 com.intellij.codeInsight.declarativeInlayProvider（平台 LangExtensionPoints.xml
+             声明：beanClass=InlayHintsProviderExtensionBean，<with attribute="implementationClass"
+             implements="…declarative.InlayHintsProvider"/>）。T-UsageViolations P4 迁移：原注册在
+             com.intellij.codeInsight.inlayProvider（旧 API 包 com.intellij.codeInsight.hints 为
+             包级 @ApiStatus.Experimental）→ declarative API（243/253/263 均无 Experimental 标注）。
              **注册是 language 级**——对 IDE 内所有 SQL 编辑器生效（含用户自己的 .sql 文件），
              故 provider 内必须做「只认本面板预览编辑器」的双锚点判定（文件名 + userData），
              见 PreviewInsertColumnInlayProvider KDoc 与开发计划 §六 风险表首行。
-             不注册 settingsKeyId：平台按「无匹配 bean → 默认开启」口径放行，用户可用平台
-             全局/语言级 inlay 开关关闭（本插件不新增设置页） -->
-        <codeInsight.inlayProvider language="SQL"
-                                   implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"/>
+             providerId 与旧 SettingsKey 同名（sqlVisualizer.insertColumn）；isEnabledByDefault=true
+             且不声明 <option>：平台按「settings 无记录 → 取 isEnabledByDefault」口径默认开启，
+             group=VALUES_GROUP 决定它出现在「编辑器 → 内联提示 → 值」下，用户可整体关闭；
+             nameKey 走插件默认 resource-bundle（messages.MpSqlVisualizerBundle） -->
+        <codeInsight.declarativeInlayProvider
+                implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"
+                language="SQL"
+                isEnabledByDefault="true"
+                group="VALUES_GROUP"
+                providerId="sqlVisualizer.insertColumn"
+                nameKey="inlay.insertColumn.name"/>
 
         <!-- UI025：预览编辑器「表中无此列」红色波浪 + 悬停建议。
              EP 名与形态按 243/253 平台 META-INF/LangExtensionPoints.xml 实测：
@@ -524,7 +534,13 @@
              语句内编辑放大重算脏区（收窄到所属语句标签，非整文件）；
              `#{}`/`${}` 成对删除（charDeleted 阶段补删，不改平台原有删除语义） -->
         <defaultLiveTemplates file="/templates/mybatis-sql"/>
-        <liveTemplateContext implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
+        <!-- T-UsageViolations P6：contextId 从双参构造（243/263 均 @Deprecated）挪到 EP 属性——
+             平台 LiveTemplateContextBean.createInstance 在 myContextId 为 null 时回填 bean 的
+             contextId，故 getContextId() 仍返回 MYBATIS_SQL（须与 MybatisSqlTemplateContextType.ID
+             及 templates/mybatis-sql.xml 的 <option name> 三处一致） -->
+        <liveTemplateContext
+                contextId="MYBATIS_SQL"
+                implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
         <daemon.changeLocalityDetector
                 implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperChangeLocalityDetector"/>
         <backspaceHandlerDelegate
@@ -536,6 +552,14 @@
              configured.」），不是拼写检查——该误诊方案已回退，勿再加 XML 级拼写策略 -->
         <spellchecker.support language="MpSqlMapper"
                               implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperSpellcheckingStrategy"/>
+        <!-- T-MpSqlMapperCommenter：注入片段的注释器（Ctrl+/ 行注释 / Ctrl+Shift+/ 块注释）。
+             263 真机对照实验 + 字节码实锤：CommentByLineCommentHandler 在注入文件里查
+             LanguageCommenters.forLanguage(MpSqlMapper)（= 本条 lang.commenter EP）——缺注册即
+             返回 null → 动作静默无操作（用户报「注入片段里 Ctrl+/ 无响应」的真根因）。
+             只注册 MpSqlMapper：作用面仅限本插件自研的注入语言，不碰 MySQL（SQL）语言——
+             预览/控制台的行注释接管走 util/EditorCommentShortcuts 的动作层，与本条互不相交。 -->
+        <lang.commenter language="MpSqlMapper"
+                        implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperCommenter"/>
         <!-- T-XmlGap W6：注入语言的颜色设置页（14 键可调；此前颜色只借平台语义槽，用户只能改全局主题） -->
         <colorSettingsPage implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperColorSettingsPage"/>
         <!-- T-XmlGap W6：mapper 语句标签的带 id 折叠（平台已为 XML 标签建区、占位为标签名本身；

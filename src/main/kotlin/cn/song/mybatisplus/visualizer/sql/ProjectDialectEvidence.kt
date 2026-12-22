@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.sql
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
@@ -413,13 +413,15 @@ internal object ProjectDialectEvidence {
         byName: List<String>,
         byExtensions: List<String>,
         maxTextChars: Int = MAX_TEXT_CHARS,
-    ): List<ConfigFile> = ReadAction.compute<List<ConfigFile>, Throwable> {
-        if (project.isDisposed) return@compute emptyList()
+    ): List<ConfigFile> = computeReadAction<List<ConfigFile>, Throwable> {
+        if (project.isDisposed) return@computeReadAction emptyList()
         val scope = GlobalSearchScope.projectScope(project)
         val fileIndex = ProjectFileIndex.getInstance(project)
         val files = LinkedHashSet<VirtualFile>()
         byName.forEach { name ->
-            runCatching { FilenameIndex.getVirtualFilesByName(project, name, scope) }
+            // T-UsageViolations P3：`getVirtualFilesByName(Project, String, Scope)` 已废弃，
+            // 243 起改用不带 Project 的 `(String, Scope)` 重载（scope 已含 project 语义）。
+            runCatching { FilenameIndex.getVirtualFilesByName(name, scope) }
                 .getOrDefault(emptyList()).forEach { files += it }
         }
         byExtensions.forEach { ext ->

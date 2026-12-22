@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.inject
 
+import com.intellij.codeInsight.template.TemplateActionContext
 import com.intellij.lang.Language
 import com.intellij.lang.injection.MultiHostRegistrar
 import com.intellij.openapi.editor.Document
@@ -198,10 +199,18 @@ class IbatisStatementHostRootTest : BasePlatformTestCase() {
         val file = myFixture.file
         val selectText = PsiTreeUtil.collectElementsOfType(file, XmlText::class.java)
             .first { it.text.contains("SELECT") }
-        assertTrue("iBatis 语句文本内 → 上下文为真", ctx.isInContext(file, selectText.textRange.startOffset + 2))
+        // T-UsageViolations P4b：`isInContext(PsiFile, int)` 已废弃（平台基类现在直接抛异常），
+        // 改用 `TemplateActionContext.expanding(file, offset)`（等价入口）。
+        assertTrue(
+            "iBatis 语句文本内 → 上下文为真",
+            ctx.isInContext(TemplateActionContext.expanding(file, selectText.textRange.startOffset + 2)),
+        )
 
         myFixture.configureByText("SqlMapConfig2.xml", "<sqlMapConfig><settings/></sqlMapConfig>")
-        assertFalse("<sqlMapConfig> 根 → 上下文为假", ctx.isInContext(myFixture.file, 20))
+        assertFalse(
+            "<sqlMapConfig> 根 → 上下文为假",
+            ctx.isInContext(TemplateActionContext.expanding(myFixture.file, 20)),
+        )
     }
 
     // ------------------------------------------------------------------

@@ -98,6 +98,52 @@ class NativeColumnInlayYieldGateTest {
         assertFalse("空串不命中", NativeColumnInlayYieldGate.matchesAnchor("", "", ""))
     }
 
+    /**
+     * T-263RuntimeGaps B（静态核实的回归守卫）：让位门的读法**全靠反射方法名**，名字漂移会
+     * 静默把判据变成「不在位」⇒ 本插件画第二份列名（无报错、无日志）。上面的锚点真值表只钉
+     * 「值 → 判定」，钉不住「方法名在不在」，故这里直接对**平台 bean 类**断言方法在场。
+     *
+     * 用反射（`Class.forName` + `getMethod`）而不是静态引用：本门刻意不绑死 bean 类编译基线
+     * （两代 bean 形态在版本间漂移过），静态引用会让编译期就失败、失去「漂移时降级」的语义。
+     *
+     * 读数（263 IU-263.8311.190 发行物 javap，见类 KDoc）：声明式 bean
+     * `com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean` 上
+     * `getProviderId` / `getImplementationClass` / `getLanguage` 均为 `public final`、
+     * `getImplementationClassName` 为 `protected`（`getMethod` 只查 public，故实际走
+     * `getImplementationClass`）；legacy bean `com.intellij.codeInsight.hints.InlayHintsProviderExtensionBean`
+     * 无 `getProviderId`（依赖实现类名那一路兜底）。
+     *
+     * 强度：缺失即红（不是跳过）——测试 classpath 里两个 bean 都在（Language 模块是平台核心）。
+     */
+    @Test
+    fun testReflectionChain_平台声明式bean的反射方法名在场() {
+        val bean = loadClass("com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean")
+        for (name in listOf("getProviderId", "getImplementationClass", "getLanguage")) {
+            val m = runCatching { bean.getMethod(name) }.getOrNull()
+            assertTrue(
+                "声明式 inlay bean 上须有 public $name()（让位门按此名反射；缺即静默失效）",
+                m != null && m.returnType == String::class.java,
+            )
+        }
+    }
+
+    @Test
+    fun testReflectionChain_平台legacyBean靠实现类名那一路() {
+        val bean = loadClass("com.intellij.codeInsight.hints.InlayHintsProviderExtensionBean")
+        for (name in listOf("getImplementationClass", "getLanguage")) {
+            val m = runCatching { bean.getMethod(name) }.getOrNull()
+            assertTrue(
+                "legacy inlay bean 上须有 public $name()（让位门第二路靠它）",
+                m != null && m.returnType == String::class.java,
+            )
+        }
+    }
+
+    private fun loadClass(fqcn: String): Class<*> =
+        runCatching { Class.forName(fqcn) }.getOrElse {
+            throw AssertionError("平台 inlay bean 类 $fqcn 不在测试 classpath（平台模块缺件）", it)
+        }
+
     // ---------- ② 探针三形态 ----------
 
     @Test

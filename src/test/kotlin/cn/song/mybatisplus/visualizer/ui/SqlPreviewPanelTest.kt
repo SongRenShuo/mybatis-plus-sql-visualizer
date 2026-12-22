@@ -68,10 +68,10 @@ class SqlPreviewPanelTest : BasePlatformTestCase() {
             "ds_1 ::: SELECT * FROM ui_order_1 WHERE id = ? ::: [100]"
         // 无参数早退也必须可见；控件与执行文本分离，切换条目不留旧路由。
         panel.showResult(result().copy(actualSql = actual))
-        val fold = UIUtil.uiTraverser(panel).filter(com.intellij.ui.HideableTitledPanel::class.java)
+        val fold = UIUtil.uiTraverser(panel).filter(CollapsibleSection::class.java)
             .toList().single { it.name == "shardingActualSqlFold" }
-        assertFalse(fold.isExpanded())
-        fold.setOn(true)
+        assertFalse(fold.isExpanded)
+        fold.isExpanded = true
         val text = UIUtil.uiTraverser(panel).filter(javax.swing.JTextArea::class.java)
             .toList().single { it.name == "shardingActualSqlText" }
         assertEquals(actual, text.text)
@@ -79,7 +79,7 @@ class SqlPreviewPanelTest : BasePlatformTestCase() {
         assertNotNull(panel.lastRenderedSqlForTest())
         assertFalse(panel.lastRenderedSqlForTest()!!.contains("ds_0"))
         panel.showResult(result())
-        assertTrue(UIUtil.uiTraverser(panel).filter(com.intellij.ui.HideableTitledPanel::class.java)
+        assertTrue(UIUtil.uiTraverser(panel).filter(CollapsibleSection::class.java)
             .toList().none { it.name == "shardingActualSqlFold" })
         panel.clear()
     }
@@ -95,9 +95,9 @@ class SqlPreviewPanelTest : BasePlatformTestCase() {
                 val panel = SqlPreviewPanel(project)
                 com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
                 panel.showResult(preview)
-                val fold = UIUtil.uiTraverser(panel).filter(com.intellij.ui.HideableTitledPanel::class.java)
+                val fold = UIUtil.uiTraverser(panel).filter(CollapsibleSection::class.java)
                     .toList().single { it.name == "shardingActualSqlFold" }
-                fold.setOn(true)
+                fold.isExpanded = true
                 val text = UIUtil.uiTraverser(panel).filter(javax.swing.JTextArea::class.java)
                     .toList().single { it.name == "shardingActualSqlText" }
                 fun assertProjection(mask: Boolean) {
@@ -124,7 +124,7 @@ class SqlPreviewPanelTest : BasePlatformTestCase() {
                         .settingsChanged()
                     assertNull(text.selectedText)
                     assertProjection(mask)
-                    assertTrue(fold.isExpanded())
+                    assertTrue(fold.isExpanded)
                 }
                 panel.clear()
             }

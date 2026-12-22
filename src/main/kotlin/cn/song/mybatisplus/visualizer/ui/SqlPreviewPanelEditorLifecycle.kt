@@ -10,10 +10,10 @@ import cn.song.mybatisplus.visualizer.util.EditorCommentShortcuts
 import cn.song.mybatisplus.visualizer.util.EditorCopyShortcuts
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataProvider
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.codeInsight.completion.CodeCompletionHandlerBase
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.lookup.LookupManager
@@ -142,7 +142,7 @@ internal fun SqlPreviewPanel.prewarmPreviewTempFile() {
                 // T-PreviewPsiDialect：同 awaitPreviewPsiLanguage —— findFile 抛平台契约异常时按
                 // 「没有 PSI」处理（记 WARN 带堆栈），不让它升级成点名插件的 SEVERE。
                 runCatching {
-                    com.intellij.openapi.application.ReadAction.compute<PsiFile?, Throwable> {
+                    cn.song.mybatisplus.visualizer.util.computeReadAction<PsiFile?, Throwable> {
                         if (prewarmAbandoned()) null else com.intellij.psi.PsiManager.getInstance(proj).findFile(vf)
                     }
                 }.onFailure {
@@ -309,7 +309,6 @@ internal fun SqlPreviewPanel.prewarmAbandoned(): Boolean = previewDisposed || pr
  *
  * 建文件即登记进 [previewTempFilesCreated]，由 [releaseEditor] 回收（本面板文件数不随预览次数增长）。
  */
-@Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
 
 /**
  * 13.12：预览落点兜底的「只提示一次」闸门（按面板实例持有，抽成类型以便纯逻辑用例直测）。
@@ -586,7 +585,7 @@ internal fun SqlPreviewPanel.awaitPreviewPsiLanguage(
         // 导致的 ClassCastException）。这里只负责取实例，异常不该以 SEVERE 的形式记到插件头上——
         // 记一次 WARN 带堆栈，按「暂时没有 PSI」返回，让上层走既有的降级分型。
         val current = runCatching {
-            com.intellij.openapi.application.ReadAction.compute<com.intellij.psi.PsiFile?, Throwable> {
+            cn.song.mybatisplus.visualizer.util.computeReadAction<com.intellij.psi.PsiFile?, Throwable> {
                 if (prewarmAbandoned()) null else com.intellij.psi.PsiManager.getInstance(proj).findFile(vf)
             }
         }.onFailure {
@@ -738,8 +737,7 @@ internal fun SqlPreviewPanel.assemblePreviewEditor(
                 // T-DegradedPreviewUx P4：不复用预热线程捕获的 PSI 实例——方言映射切换会让平台
                 // 异步重解析该文件并作废旧实例（真机 16:14:33 日志：prewarm done 后紧接 Reparsing
                 // MySQL->PostgreSQL）。装配时按文件重取当前 PSI，是这条竞态的最后一道兜底。
-                @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                val currentPsi = ReadAction.compute<PsiFile?, Throwable> {
+                val currentPsi = computeReadAction<PsiFile?, Throwable> {
                     com.intellij.psi.PsiManager.getInstance(proj).findFile(vFile)
                 } ?: throw IllegalStateException("preview PSI unavailable after dialect remap")
                 // T-PreviewUx-Pack #2：主路径成功（项目内文件 + PSI 就绪）——清除降级横幅
@@ -767,8 +765,7 @@ internal fun SqlPreviewPanel.assemblePreviewEditor(
                 // createPreviewFileForTest 包 PsiFileFactory.createFileFromText 的先例）：EDT 上同步执行
                 // ReadAction，语义不变。约束：lambda 内只能做纯内存模型读——EDT 进 ReadAction 会 check out
                 // write-intent lock，塞同步 VFS refresh 会复现 T-PreviewWiLock 的 write-safe 硬抛。
-                @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                val d = ReadAction.compute<com.intellij.openapi.editor.Document, Throwable> {
+                val d = computeReadAction<com.intellij.openapi.editor.Document?, Throwable> {
                     com.intellij.psi.PsiDocumentManager.getInstance(proj).getDocument(currentPsi)
                 } ?: throw IllegalStateException("临时 SQL 文件无关联文档")
                 // T-M36.6-03：预热文件为占位空内容 → 首次装配按实际 SQL 填充并同步 PSI
@@ -1058,14 +1055,13 @@ internal fun SqlPreviewPanel.retryPrewarm() {
  * 包 ReadAction（T-M42 同机制先例：EDT 直调触发 markGenerated softAssertReadAccess 硬抛）。
  * 失败返回 null，由调用方回落到第三级裸文档。
  */
-@Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
 
 internal fun SqlPreviewPanel.createInMemoryPreviewPsi(sql: String): com.intellij.openapi.editor.Document? {
     val proj = project ?: return null
     val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
     return runCatching {
         val fileType = com.intellij.openapi.fileTypes.FileTypeManager.getInstance().getStdFileType("SQL")
-        val psi = com.intellij.openapi.application.ReadAction.compute<PsiFile, Throwable> {
+        val psi = cn.song.mybatisplus.visualizer.util.computeReadAction<PsiFile, Throwable> {
             com.intellij.psi.PsiFileFactory.getInstance(proj)
                 .createFileFromText(PreviewInlayScope.MEMORY_PREVIEW_FILE_NAME, fileType, sql)
         }
@@ -1091,10 +1087,9 @@ internal fun SqlPreviewPanel.createInMemoryPreviewPsi(sql: String): com.intellij
  * @param sql  预览 SQL 文本
  * @return 创建的 PsiFile
  */
-@Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
 
 internal fun SqlPreviewPanel.createPreviewFileForTest(proj: Project, sql: String): PsiFile {
-    return ReadAction.compute<PsiFile, Throwable> {
+    return computeReadAction<PsiFile, Throwable> {
         val fileType = com.intellij.openapi.fileTypes.FileTypeManager.getInstance()
             .getStdFileType("SQL")
         PsiFileFactory.getInstance(proj)

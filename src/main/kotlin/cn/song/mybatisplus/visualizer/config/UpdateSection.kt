@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.config
 import cn.song.mybatisplus.visualizer.update.Copies
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode
 import cn.song.mybatisplus.visualizer.update.IdePluginMarketplaceRoute
+import cn.song.mybatisplus.visualizer.update.IdeRestartPrompt
 import cn.song.mybatisplus.visualizer.update.LocalPackage
 import cn.song.mybatisplus.visualizer.update.LocalPackageScanner
 import cn.song.mybatisplus.visualizer.update.LocalUpdateDir
@@ -34,7 +35,6 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.RestartDialogImpl
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.FlowLayout
@@ -182,8 +182,8 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     internal var marketplaceRouteRunner: (Project?, UpdateManifest) -> Unit =
         { project, manifest -> IdePluginMarketplaceRoute.route(project, manifest) }
 
-    /** 重启回调 seam（T-M28.1：测试注入 fake 不弹原生重启确认框）。 */
-    internal var restartAction: () -> Unit = { RestartDialogImpl.restartWithConfirmation() }
+    /** 重启回调 seam（T-M28.1：测试注入 fake 不弹重启确认框）。 */
+    internal var restartAction: () -> Unit = { IdeRestartPrompt.restartWithConfirmation() }
 
     /**
      * 本地目录扫描编排 seam（T-LocalUpdateDir）：测试注入 fake 不触盘；默认真实扫描。
@@ -212,12 +212,12 @@ class UpdateSection(private val settings: PluginSettings) : JPanel(GridBagLayout
     /**
      * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。
      *
-     * 默认走平台 [com.intellij.ide.actions.ShowFilePathAction.openFile]——它按操作系统的
+     * 默认走平台 [com.intellij.ide.actions.RevealFileAction.openFile]——它按操作系统的
      * **文件管理器**打开路径；此前用 `BrowserUtil.open(file: URI)` 在 Windows 上是**静默无效**
      * （真机 2026-11-12 反馈「点打开没反应」：浏览器不处理目录 URI，失败也不抛）。
      */
     internal var localDirectoryOpener: (java.nio.file.Path) -> Unit = { dir ->
-        com.intellij.ide.actions.ShowFilePathAction.openFile(dir.toFile())
+        com.intellij.ide.actions.RevealFileAction.openFile(dir.toFile())
     }
 
     private fun platformPluginsDir(): java.nio.file.Path? =

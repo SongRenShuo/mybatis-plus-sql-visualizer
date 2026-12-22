@@ -50,6 +50,17 @@ class GutterYieldRefreshScopeGuardTest {
     private fun bareRestartCount(body: String): Int =
         Regex("\\.restart\\(\\s*\\)").findAll(body).count()
 
+    /**
+     * 按文件重分析的两种合法形态：
+     *  1. `.restart(psi...)` —— 253 之前直调按文件重载；
+     *  2. `restartFileDaemon(analyzer, psi, ...)` —— T-UsageViolations P4c 起：253/263 把
+     *     `restart(PsiFile)` 标了 `@Deprecated`（改用 `restart(PsiFile, Object)`）而 243 没有新签名，
+     *     故统一走 `PlatformCompatApi` 跨版本壳（内部按存在性择路，且**永不**调无参全项目 restart）。
+     */
+    private fun perFileRestartCount(body: String): Int =
+        Regex("\\.restart\\(\\s*[A-Za-z_]").findAll(body).count() +
+            Regex("restartFileDaemon\\(").findAll(body).count()
+
     @Test
     fun `让位重算不得退回全项目无参restart`() {
         val body = refreshBody(readSource())
@@ -58,8 +69,8 @@ class GutterYieldRefreshScopeGuardTest {
             body.isNotBlank(),
         )
         assertTrue(
-            "方法体必须按文件重分析（restart 带实参）；实际方法体=\n$body",
-            Regex("\\.restart\\(\\s*[A-Za-z_]").containsMatchIn(body),
+            "方法体必须按文件重分析（restart 带实参，或 P4c 起走 PlatformCompatApi.restartFileDaemon 壳）；实际方法体=\n$body",
+            perFileRestartCount(body) > 0,
         )
         assertFalse(
             "让位重算不得调无参 restart()——那是全项目全量重分析（成本与「改一个图标开关」严重错配）",

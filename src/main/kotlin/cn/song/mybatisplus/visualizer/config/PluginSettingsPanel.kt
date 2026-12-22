@@ -19,6 +19,7 @@ import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.PluginBuildInfo
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -1458,10 +1459,16 @@ class PluginSettingsPanel @JvmOverloads constructor(
                         // `PsiManager.findFile` 需要读动作（仓内既有惯例见 ChooseDataSourceTakeover
                         // 与 DataSourceSelector 的同款调用，均包 ReadAction.compute）。裸调靠 EDT
                         // 恰好持读权限侥幸通过——平台一旦加断言就是新的非法访问源。
-                        val psi = com.intellij.openapi.application.ReadAction.compute<com.intellij.psi.PsiFile?, Throwable> {
+                        val psi = cn.song.mybatisplus.visualizer.util.computeReadAction<com.intellij.psi.PsiFile?, Throwable> {
                             psiManager.findFile(vf)
                         }
-                        if (psi != null) analyzer.restart(psi)
+                        if (psi != null) {
+                            // P4c：253 起 `restart(PsiFile)` 弃用（改用 restart(PsiFile,Object)），
+                            // 243 无新签名——走跨版本壳按存在性择路（见 PlatformCompatApi）。
+                            cn.song.mybatisplus.visualizer.util.PlatformCompatApi.restartFileDaemon(
+                                analyzer, psi, "MpSqlVisualizer mapper nav yield setting changed",
+                            )
+                        }
                     }
                 }
             }
@@ -1907,7 +1914,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
      * 20260907：结果反馈改面板内行内 label（同导入）。
      */
     internal fun exportSettings() {
-        val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("settings.export"),
             "JSON (*.json)",
             "json",

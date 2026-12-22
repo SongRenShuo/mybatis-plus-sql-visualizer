@@ -1,16 +1,15 @@
 package cn.song.mybatisplus.visualizer.util
 
-import com.intellij.ide.lightEdit.LightEditCompatible
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.AnActionWrapper
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Caret
 import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.TextRange
 
@@ -213,10 +212,29 @@ internal object EditorCommentShortcuts {
 
     /**
      * 换入的动作：打标编辑器 → 本地逐行切换；其余 → **原样委托平台原动作**（update/actionPerformed 双向，
-     * 零行为差异）。`DumbAware` + `LightEditCompatible` 与原动作（`CommentByLineCommentAction` 实现两者）
-     * 对齐——否则换入后在索引/轻编辑态会被平台整体禁用，Ctrl+/ 在所有编辑器里失效（回归）。
+     * 零行为差异）。
+     *
+     * ## 为什么继承 [AnActionWrapper]（T-UsageViolations P5）
+     *
+     * 换入件必须**继承**平台原动作（`CommentByLineCommentAction`）的 `DumbAware` 与轻编辑（LightEdit）
+     * 兼容性——否则换入后在索引态/轻编辑态会被平台整体禁用，Ctrl+/ 在所有编辑器里失效（回归）。
+     * 原实现靠「`DumbAwareAction()` + 显式 `LightEditCompatible`」复刻这两个标记，但
+     * `com.intellij.ide.lightEdit.LightEditCompatible` 是 `@ApiStatus.Experimental`（243 字节码实证：
+     * 该接口只剩一个 `@ApiStatus.Experimental` 注解，无方法），verifyPlugin 记 experimental usage，
+     * 且平台**没有**非 experimental 的替代标记接口。
+     *
+     * 改走平台自带的委托抽象 [AnActionWrapper]：它本就是「包一个原动作」的标准形态，且
+     * `ActionUtil.isActionLightEditCompatible(AnAction)`（243 字节码实证，`ActionUtil` 私有静态方法）
+     * 对 `AnActionWrapper` **递归到 `getDelegate()`**——原动作是 `LightEditCompatible`，于是本换入件
+     * 判定为兼容，轻编辑态行为逐字不变。同一字节码里的另一条判据「`ActionGroup` 且 `isDumbAware()`」
+     * 与本类无关。
+     *
+     * 顺带对齐的两项（都来自 `AnActionWrapper` 的委托实现）：`isDumbAware()` → 原动作（真）、
+     * `getActionUpdateThread()` → 原动作声明的 **BGT**（此前因覆写 `update` 落 EDT）。
+     * `update` 体内只读 `EDITOR` 数据键与 `document.isWritable` / `editor.isViewer` 字段，无 PSI/Swing，
+     * BGT 上合法（与原动作同线程）。
      */
-    internal class DashLineCommentAction(internal val original: AnAction) : DumbAwareAction(), LightEditCompatible {
+    internal class DashLineCommentAction(internal val original: AnAction) : AnActionWrapper(original) {
 
         init {
             // 换入的是同一 action id：菜单/工具栏文案与图标沿用原动作模板，表现层不得退化

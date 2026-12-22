@@ -24,8 +24,10 @@ import org.junit.Test
  * - 规则一：`ui/FrameJumpAnchor.kt` 里 `.navigate(` 只允许出现在两类位置——① 唯一出口
  *   `navigatePsiUnderWriteIntent` 的函数体内；② 接收者是 `OpenFileDescriptor(...)` 的调用
  *   （走 `OpenFileDescriptor.navigate`，不做 PSI 解析，2026.x 无断言）。
- * - 规则二：出口函数体必须含 `WriteIntentReadAction` 且仍在调 `navigate`——包壳被摘掉或出口被架空
- *   都会红（反向验证口径：摘掉 `WriteIntentReadAction.run` ⇒ 本类必红）。
+ * - 规则二：出口函数体必须含 `runInWriteIntent`（T-UsageViolations P6 起写意图语境唯一入口是
+ *   `PlatformCompatApi.runInWriteIntent` 反射壳）且仍在调 `navigate`——包壳被摘掉或出口被架空
+ *   都会红（反向验证口径：摘掉 `runInWriteIntent` ⇒ 本类必红）；且出口体内**不得**再出现
+ *   `WriteIntentReadAction` 直调（verifier 按字节码引用计数，直调会被记一次 experimental usage）。
  * - 规则三：`executeFrameJump` 里三处 PSI 导航（`AtLine` 兜底 / `AtMethod` / `AtClass`）全部
  *   改走出口——任一处回退成裸调都会让出口形同虚设（规则一仍绿，故必须单独钉）。
  * - 规则四（T-FrameJumpReadAction S1 **第一段**，2026-12-02 补）：`planFrameJump` 内**不得直接调用**
@@ -82,10 +84,17 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         )
         val bodyText = masked.substring(body!!.first, body.last + 1)
         assertTrue(
-            "$EXIT_FUNCTION 丢失 $WIRA_TOKEN 包装——裸调 navigate 会在 2026.x 抛" +
+            "$EXIT_FUNCTION 丢失 $WRITE_INTENT_TOKEN 包装——裸调 navigate 会在 2026.x 抛" +
                 "`Read access is allowed from inside read-action only`（平台报错原文点名 " +
-                "WriteIntentReadAction），异常被 Swing 回调吞掉 ⇒ 逐帧跳转静默失效",
-            WIRA_TOKEN in bodyText,
+                "WriteIntentReadAction），异常被 Swing 回调吞掉 ⇒ 逐帧跳转静默失效。" +
+                "写意图语境唯一入口是 util/PlatformCompatApi.$WRITE_INTENT_TOKEN 反射壳",
+            WRITE_INTENT_TOKEN in bodyText,
+        )
+        assertTrue(
+            "$EXIT_FUNCTION 出现 $WIRA_TOKEN 直调——该类是 @ApiStatus.Experimental，verifier 按" +
+                "**字节码引用**计数，直调会被记一次 experimental usage（243 口径 12 处清零目标）。" +
+                "必须走 PlatformCompatApi.$WRITE_INTENT_TOKEN（字符串类名不进常量池，不计 usage）",
+            WIRA_TOKEN !in bodyText,
         )
         assertTrue(
             "$EXIT_FUNCTION 不再调 `.navigate(`——出口被架空后规则一/规则二都会静默恒绿，" +
@@ -158,7 +167,7 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
     }
 
     @Test
-    fun 规则五_写意图读动作必须走Runnable重载_不得带类型实参() {
+    fun 规则五_写意图重载选型已收进反射壳_出口不得再带类型实参() {
         val masked = targetSource()
         val body = functionBodyRange(masked, EXIT_FUNCTION)
         assertTrue(
@@ -167,18 +176,17 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         )
         val bodyText = masked.substring(body!!.first, body.last + 1)
         assertTrue(
-            "$EXIT_FUNCTION 里没有 `$WIRA_TOKEN.run(Runnable { … })` 形态。" +
-                "2026.3 的 $WIRA_TOKEN 只有 run(Runnable) 与 runThrowable(ThrowableRunnable)——" +
-                "`run(ThrowableRunnable)` 自 262 起改名 runThrowable，写成 `run<RuntimeException> { … }`" +
-                "会让字节码引用 run(ThrowableRunnable)，在 2026.3 运行期直接 NoSuchMethodError，" +
-                "被 catch(Throwable) 兜成「只打开文件、不落方法」的静默降级" +
-                "（javap 双平台实证：2024.3.7.1 有 run(Runnable)/run(ThrowableRunnable)；" +
-                "2026.3 有 run(Runnable)/runThrowable）",
-            WIRA_RUN_RUNNABLE_TOKEN in bodyText,
+            "$EXIT_FUNCTION 出现带类型实参的 `$WIRA_TYPED_RUN_TOKEN…`——2026.3 的 $WIRA_TOKEN 只有 " +
+                "run(Runnable) 与 runThrowable(ThrowableRunnable)，`run(ThrowableRunnable)` 自 262 起改名，" +
+                "写成 `run<RuntimeException> { … }` 会让字节码引用 run(ThrowableRunnable)，在 2026.3 运行期" +
+                "直接 NoSuchMethodError（被 catch(Throwable) 兜成「只打开文件、不落方法」的静默降级）",
+            WIRA_TYPED_RUN_TOKEN !in bodyText,
         )
         assertTrue(
-            "$EXIT_FUNCTION 出现带类型实参的 `$WIRA_TYPED_RUN_TOKEN…`——该重载在新平台已改名，运行期必炸",
-            WIRA_TYPED_RUN_TOKEN !in bodyText,
+            "$EXIT_FUNCTION 又直调了 $WIRA_TOKEN——T-UsageViolations P6 起必须走 " +
+                "PlatformCompatApi.$WRITE_INTENT_TOKEN 反射壳（重载选型也收在壳里：壳只反射 " +
+                "243~263 四版交集的 compute(Computable)，解析不到才降级写动作）",
+            WIRA_TOKEN !in bodyText,
         )
     }
 
@@ -282,8 +290,8 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         val body = functionBodyRange(masked, EXIT_FUNCTION)
         assertTrue("自证样本的 $EXIT_FUNCTION 函数体定位失败", body != null)
         assertTrue(
-            "自证：出口函数体缺 $WIRA_TOKEN 时规则二必须能判别出来（反向验证口径）",
-            WIRA_TOKEN !in masked.substring(body!!.first, body.last + 1),
+            "自证：出口函数体缺 $WRITE_INTENT_TOKEN 时规则二必须能判别出来（反向验证口径）",
+            WRITE_INTENT_TOKEN !in masked.substring(body!!.first, body.last + 1),
         )
     }
 
@@ -390,6 +398,9 @@ class FrameJumpNavigateGuardTest : BannedApiScanSupport() {
         private const val TARGET_FILE = "ui/FrameJumpAnchor.kt"
         private const val NAVIGATE_TOKEN = ".navigate("
         private const val WIRA_TOKEN = "WriteIntentReadAction"
+
+        /** T-UsageViolations P6：写意图语境唯一合法入口（`util/PlatformCompatApi` 的反射壳）。 */
+        private const val WRITE_INTENT_TOKEN = "runInWriteIntent"
 
         /** 跨平台交集重载：2024.3.7.1 与 2026.3 都有 `run(Runnable)`。 */
         private const val WIRA_RUN_RUNNABLE_TOKEN = "WriteIntentReadAction.run(Runnable"

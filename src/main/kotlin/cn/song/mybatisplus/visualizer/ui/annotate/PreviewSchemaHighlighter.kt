@@ -3,13 +3,13 @@ package cn.song.mybatisplus.visualizer.ui.annotate
 import cn.song.mybatisplus.visualizer.execute.DataSourceSelector
 import cn.song.mybatisplus.visualizer.execute.SchemaValidationGate
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.hint.TooltipController
 import com.intellij.codeInsight.hint.TooltipGroup
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
@@ -190,7 +190,7 @@ internal object PreviewSchemaHighlighter {
                 clear(token)
                 return
             }
-            val psi = ReadAction.compute<PsiFile?, Throwable> {
+            val psi = computeReadAction<PsiFile?, Throwable> {
                 PsiDocumentManager.getInstance(project).getPsiFile(document)
             }
             // 只接配置目录（.idea）内的预览载体；其余文件由 ExternalAnnotator 通道负责，避免双标。

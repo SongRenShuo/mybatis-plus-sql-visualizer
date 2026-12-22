@@ -136,7 +136,10 @@ class MapperMethodPreviewDatabaseIdDispatchTest : BasePlatformTestCase() {
         )
         assertTrue(
             "候选解析必须在后台 ReadAction 内（EDT 不查索引）",
-            source.contains("ReadAction.compute<List<XmlTag>, Throwable>"),
+            // T-UsageViolations P3：阻塞读动作统一收口到 `util.computeReadAction`（`ReadAction.compute`
+            // 在 262+ 已 deprecated，243 的实现体就是 `Application.runReadAction`）。两种写法都算。
+            source.contains("computeReadAction<List<XmlTag>, Throwable>") ||
+                source.contains("ReadAction.compute<List<XmlTag>, Throwable>"),
         )
         val providerSource = java.io.File(
             "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/XmlSqlGutterLineMarkerProvider.kt",

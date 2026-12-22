@@ -41,8 +41,8 @@ data class ExplainPlanSnapshot(
     }.getOrNull()
 
     /** 按真实 XML 序列化 UTF-8 字节计费，包括标签与 XML 转义；不是仅算 SQL/JSON 字符数。 */
-    fun serializedBytes(): Int = org.jdom.output.XMLOutputter()
-        .outputString(XmlSerializer.serialize(this)).toByteArray(Charsets.UTF_8).size
+    fun serializedBytes(): Int =
+        PlanXmlSerializer.outputString(XmlSerializer.serialize(this)).toByteArray(Charsets.UTF_8).size
 
     companion object {
         fun create(key: ExplainPlanKey, raw: McpExplainFormatter.RawResult): ExplainPlanSnapshot =

@@ -70,7 +70,9 @@ class FullScanCancelGuardTest {
         for (file in mainKotlinFiles()) {
             val lines = stripComments(file.readText()).lines()
             lines.forEachIndexed { idx, line ->
-                if (!line.contains("ReadAction.compute")) return@forEachIndexed
+                // T-UsageViolations P3：阻塞读动作统一收口到 `util.computeReadAction`（`ReadAction.compute`
+                // 在 262+ 已 deprecated）——两种写法都算「外层包了读动作」。
+                if (!line.contains("ReadAction.compute") && !line.contains("computeReadAction")) return@forEachIndexed
                 val window = lines.subList(idx, minOf(idx + 6, lines.size)).joinToString("\n")
                 if (window.contains("runLibrarySweepNow") || window.contains("refreshCandidatesFromLibraries")) {
                     offenders += "${file.relativeTo(root()).path}:${idx + 1}"

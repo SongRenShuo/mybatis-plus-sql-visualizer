@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiManager
@@ -90,7 +90,7 @@ object MybatisTypeAliasResolver {
         val proj = project ?: return null
         // 索引查询在 dumb 态会抛 IndexNotReadyException；补全路径不允许抛穿，按「本次没有」降级
         if (runCatching { DumbService.isDumb(proj) }.getOrDefault(false)) return null
-        return runCatching { ReadAction.compute<String?, RuntimeException> { aliasFromConfig(proj, name) } }
+        return runCatching { computeReadAction<String?, RuntimeException> { aliasFromConfig(proj, name) } }
             .getOrNull()
     }
 
