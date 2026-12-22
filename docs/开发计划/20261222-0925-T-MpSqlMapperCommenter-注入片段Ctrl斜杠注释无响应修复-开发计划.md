@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-22 09:25（Asia/Shanghai）
 - **来源**：用户 2026-12-22 09:11「立项修」（承接 T-263RuntimeGaps C 项未通过 + 2026-12-22 04:24「先跑对照实验」的结论）
-- **状态**：✅ 已实施并 263 真机复验（修复 `494ac070a`；263 主编辑器 + LightEdit 均 `-- SELECT` 插入/剥除生效）
+- **状态**：✅ 已实施并 263 真机复验 · 已合 master（2026-12-22 21:45 `--no-ff` merge `9aa9ccf63`；修复 `494ac070a`；263 主编辑器 + LightEdit 均 `-- SELECT` 插入/剥除生效）
 - **车道**：`lane/263-runtime-gaps`（工作树 `.worktrees/lane-263-runtime-gaps`，基线 `8457eb0e6`）
 - **前置**：T-263RuntimeGaps（C 项「LightEdit Ctrl+/ 未通过」）、T-UsageViolations（263 走查）
 
