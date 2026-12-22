@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-22 09:25（Asia/Shanghai）
 - **来源**：用户 2026-12-22 09:11「立项修」（承接 T-263RuntimeGaps C 项未通过 + 2026-12-22 04:24「先跑对照实验」的结论）
-- **状态**：🟡 待实施
+- **状态**：✅ 已实施并 263 真机复验（修复 `494ac070a`；263 主编辑器 + LightEdit 均 `-- SELECT` 插入/剥除生效）
 - **车道**：`lane/263-runtime-gaps`（工作树 `.worktrees/lane-263-runtime-gaps`，基线 `8457eb0e6`）
 - **前置**：T-263RuntimeGaps（C 项「LightEdit Ctrl+/ 未通过」）、T-UsageViolations（263 走查）
 
@@ -85,3 +85,16 @@
 - 改动只在车道分支 `lane/263-runtime-gaps`，不合 master、不 push（等用户）。
 - 若 263 上 `-- ` 前缀在注入片段拼接文档（`InjectRangePlan` 多片段）里映射回宿主出错位，按实测读数调整实现（必要时只
   注册行注释前缀）。
+
+## 七、实施与验收读数（2026-12-22）
+
+- **代码提交**：`494ac070a`（`SqlMapperCommenter.kt` 新增 + `plugin.xml` `<lang.commenter language="MpSqlMapper" …>` + `SqlMapperCommenterTest.kt` 4 例）；CHANGELOG `[Unreleased]` 条目 `7db4a7ddc`。
+- **行前缀取 `-- `（带尾空格）**：本语言无 `codeStyleSettingsProvider` → `addLineSpace` 默认 false，平台不补空格（字节码实读，见类 KDoc）。
+- **单测读数**（`./gradlew :test --tests …`）：`SqlMapperCommenterTest` 4/0/0；`EditorCommentShortcutsTest` 17/0/0；`PreviewLineCommentWiringTest` 2/0/0；`GuardSelfTestCoverageMetaGuardTest` 8/0/0。
+- **反向验证**：摘掉 plugin.xml 的 `<lang.commenter …>` → `SqlMapperCommenterTest` 4 例 3 败（EP 取实例红 + 两条前缀 NPE）→ 恢复 → 4/0/0 绿。
+- **263 真机（IU-263.8311.190，装车道构建 `build/distributions/mybatis-plus-sql-visualizer-2026.12.21.zip`，测完原插件 `2026.12.19-beta.1` 已还原、demo 仓干净）**：
+  - 主编辑器：`<select>` 体内 `SELECT` 词内 Ctrl+/ → `-- SELECT`；再按 → 剥回 `SELECT`。
+  - LightEdit（`idea64.exe -e F:/tmp/lightedit-263/RoleMapper.xml`）：同位置 Ctrl+/ → `-- SELECT`；再按 → 剥回。
+  - XML 注释行 Ctrl+/ 不变（仍走平台 XML 注释）。
+  - 注意：光标落在行首缩进（注入区间外空白）时仍走 XML 层 `<!--SELECT-->`（`trimRange` 去首尾空白，属预期）。
+  - 证据帧：`.worktrees/lane-263-runtime-gaps/build/MPSV-ACCEPT1221-263d-shots/`（40…64）。
