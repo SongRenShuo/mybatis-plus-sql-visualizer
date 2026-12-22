@@ -552,6 +552,14 @@
              configured.」），不是拼写检查——该误诊方案已回退，勿再加 XML 级拼写策略 -->
         <spellchecker.support language="MpSqlMapper"
                               implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperSpellcheckingStrategy"/>
+        <!-- T-MpSqlMapperCommenter：注入片段的注释器（Ctrl+/ 行注释 / Ctrl+Shift+/ 块注释）。
+             263 真机对照实验 + 字节码实锤：CommentByLineCommentHandler 在注入文件里查
+             LanguageCommenters.forLanguage(MpSqlMapper)（= 本条 lang.commenter EP）——缺注册即
+             返回 null → 动作静默无操作（用户报「注入片段里 Ctrl+/ 无响应」的真根因）。
+             只注册 MpSqlMapper：作用面仅限本插件自研的注入语言，不碰 MySQL（SQL）语言——
+             预览/控制台的行注释接管走 util/EditorCommentShortcuts 的动作层，与本条互不相交。 -->
+        <lang.commenter language="MpSqlMapper"
+                        implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperCommenter"/>
         <!-- T-XmlGap W6：注入语言的颜色设置页（14 键可调；此前颜色只借平台语义槽，用户只能改全局主题） -->
         <colorSettingsPage implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperColorSettingsPage"/>
         <!-- T-XmlGap W6：mapper 语句标签的带 id 折叠（平台已为 XML 标签建区、占位为标签名本身；
