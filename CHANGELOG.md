@@ -4,9 +4,19 @@
 
 ## [Unreleased]
 
+## [2026.12.23-beta.1] - 2026-12-23
+
+> 范围＝上一正式版 `2026.12.21` 之后到本版发行提交的全部用户可见增量，区间共 32 笔、触及 `src/main` 13 笔，用户可见 4 项（修复 3 / 优化 1），对应 T-MpSqlMapperCommenter、T-263RuntimeGaps 与 T-UsageViolations；细目与任务号 / 提交号见 `docs/发行说明/20261223-1048-内测-beta.1-UsageViolations清零与注入片段注释及模板上下文修复-内测说明.md`。按 L178 对账：T-UsageViolations 的 9 笔 usage 清零提交按能力面并入优化条目，引用主提交 `107cb4fc4`；其余 `0aff0207c` 为 KDoc 注释收尾，用户不可感。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
 ### Fixed
 
 - **注入片段里 Ctrl+/ 行注释生效（T-MpSqlMapperCommenter，`494ac070a`）**：`<select>` 体内按 Ctrl+/ 此前无反应（MpSqlMapper 缺 `lang.commenter`），现插 `-- `、再按剥除
+- **2026.3 上自定义模板上下文恢复命中（T-263RuntimeGaps A，`5c323e146`）**：模板上下文 `isInContext` 支持注入片段入参，`<select>` 体内与 `<if test>` 属性处 Ctrl+J 可正常弹出 `cd`/`co` 模板
+- **选择对话框按钮文案跟随插件语言（T-UsageViolations P5，`90cf6a4f6`）**：OK/Cancel 改走插件 bundle，中文插件下不再显示英文；`1b226f1ef` 保住原生子项
+
+### Changed
+
+- **清空 usage 违规（T-UsageViolations，`107cb4fc4`）**：263 口径清零 195 处 deprecated、106 处 experimental 与 5 处 override-only，三目标 Verifier 全 Compatible
 
 ## [2026.12.21] - 2026-12-21
 
