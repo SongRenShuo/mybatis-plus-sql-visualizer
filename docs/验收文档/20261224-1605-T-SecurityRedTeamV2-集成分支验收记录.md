@@ -79,7 +79,7 @@
 
 ## 五、未做 / 遗留（如实标注，不冒充已验收）
 
-1. **UI 真机验收未做**：SEC-01~11 / T-SAF-08·25 目前**无任何 UI/真机断言**；计划里多数项目明写「真机不强制，逻辑以单测为准」（尤其 SEC-10 更新链真机难造）。如需真机，建议按 `ide-ui-acceptance` 作业法补：至少覆盖 SEC-01 未授权 attach 被拒、SEC-07 危险 scheme 点击被拒、SEC-03 报告含 `<script>` 注入的渲染安全。
+1. **UI 真机验收（2026-12-24 18:08–18:50 已补一轮，详见 §七）**：已真机闭环 SEC-01 token 握手与增强捕获、SEC-03 HTML 报告转义、T-SAF-08 设置导入校验、设置页/工具窗/预览面板冒烟；**仍无真机断言的项**：SEC-02 可执行注释拒收、SEC-04/10 更新链校验与签名（真机难造）、SEC-05 历史检索脱敏、SEC-06 CSV 公式中和、SEC-07 危险 scheme、SEC-08 XML 硬化、SEC-11 CRC 篡改文件、T-SAF-25 病态正则——这些按计划「真机不强制，逻辑以单测为准」收口。
 2. **SEC-09 台账 18 条「仍存在」**（建议另立批次逐条处理）：#3 #4 #5 #8 #10 #12 #13 #14 #15 #16 #17 #18 #19 #20 #21 #23 #24 #25；其中 #1（凭据字面量在 `.agents/skills/db-env-provisioning/SKILL.md:160` 仍可见）需本人轮换并清理历史。
 3. **SEC-10 端到端验签未做**：验签只在 `build-plugin.yml` 的 release/publish 模式跑，且 `update.json` 的 `signature` 值发版时才填；本分支尚未发版，故没有一次真实「签名 → 下载 → 验签」全链记录。
 4. **V-2 的 UI/文案提示未落**：旧运行进程升级后需重启才进增强捕获，建议后续在发行说明或「未连接」提示里说明（本轮只做结论核实，未改文案）。
@@ -93,3 +93,23 @@
   `./gradlew :test --tests "cn.song.mybatisplus.visualizer.log.agent.AgentProtocolAuthTest" --tests "cn.song.mybatisplus.visualizer.log.agent.AgentSessionAuthTest" --tests "cn.song.mybatisplus.visualizer.mcp.McpSelectGuardTest" --tests "cn.song.mybatisplus.visualizer.update.UpdateSignatureTest" --tests "cn.song.mybatisplus.visualizer.update.PluginUpdateRunnerTest" --tests "cn.song.mybatisplus.visualizer.util.BoundedRegexTest" --tests "cn.song.mybatisplus.visualizer.config.SettingsValueValidatorTest" --tests "cn.song.mybatisplus.visualizer.log.agent.PremainJarIntegrityTest" --tests "cn.song.mybatisplus.visualizer.util.SafeBrowserTest" --tests "cn.song.mybatisplus.visualizer.xml.SecureXmlTest"`
 - 全量门禁：`gh workflow run "插件门禁与发行（手动）" --ref integration/T-SecurityRedTeamV2 -f mode=gate -f branch=integration/T-SecurityRedTeamV2`，对照 §三 的 16 job 清单。
 - V-1 复读：`docs/验收文档/20261218-1020-T-SecurityRedTeamV2-V1-MySQL可执行注释EXPLAIN实测-验收文档.md` §九。
+
+---
+
+## 七、243 沙盒真机走查（2026-12-24 18:08–18:50，补做）
+
+- **装置**：`integration/T-SecurityRedTeamV2` @ `805f41339` 构建的 243 沙盒（`../sql-visualizer-recording/sandbox-live/MPSV-SecRedTeam-UI243`），demo 工程 `mybatis-plus-sql-visualizer-demo`，`runIde -PgifRobotServer=true`；按 `ide-ui-acceptance` skill 全屏最大化（`SW_MAXIMIZE` + `HWND_TOPMOST`，主窗 `(-8,-8,1928,1040)`）。
+- **Doctor**：4/5 PASS（在役 jar `mybatis-plus-sql-visualizer-2026.12.24.jar` mtime 18:16:28 晚于提交 106 分钟；`javap -p` 命中 `SettingsValueValidator` 22 行；robot-server 8580 → HTTP 200；idea.log 刷新 0–10 秒前）；第 4 项 FAIL 为**本轮自己的并行登记** `T-SecurityRedTeamV2-UI243`（预期，唯一 GUI 操作者）。
+- **证据帧**：`C:/Users/USER/.config/alma/scratch/secredteam-shots/`（01-front … 51-demo-stopped；build 生命周期之外，不入 git）。
+
+| # | 走查项 | 证据级别 | 读数 / 结论 |
+|---|---|---|---|
+| G1 | 预览面板冒烟（RoleMapper.xml `selectByIncludeFragment`） | 真机 GUI | Alt+Shift+Q 弹出预览，SQL 8 行 + 参数 `#keyword` + 折叠件 + 更多菜单/分享对话框全正常；`04-preview.png`、`05-more-menu.png`、`09-share-dialog.png` |
+| G2 | **SEC-03 HTML 报告 XSS 转义** | 真机 GUI + 落盘文件 | 参数框填 `<script>alert(1)</script>` → 分享 → 导出 HTML 报告 → 落盘 `sec03-report.html`（2629 字节）：**裸 `<script>alert(1)</script>` 0 处、`&lt;script&gt;` 4 处、`&#39;` 12 处**（SQL 高亮 2 + 参数表 2）；`07-param-injected.png`、`30-import-done.png` 后的浏览器打开无弹窗 |
+| G3 | **SEC-01 Agent token 握手 + 增强捕获** | 真机 GUI + idea.log | 从 IDE Run `MybatisPlusDemoApplication`：`openPremainChannel` 端口 55851 前置协商，`-javaagent` 带 `token=…`（脱敏日志），`premain 会话建立 pid=9928`，`CONFIG ACK#1 disabled=true` → 点绿色开启捕捉 → `ACK#2/#3 disabled=false` → `增强通道首条事件已到达并进入消费链`；SQL 日志面板出 `#1..#4 [MySQL] x54/x66 [SchedulerDemoTask.java:40]` 条目（含 `[MySQL]` 角标与来源帧）；`40-capture-on.png`、`41-sqllog-entries.png` |
+| G4 | **T-SAF-08 设置导入值校验** | 真机 GUI | 导出当前设置 JSON（22 键），改 `logicDeleteValue="0; DROP TABLE t;--"`、`tenantColumnName="bad-name"` 后导入 → 关于页红字「设置导入失败：导入已拒绝：以下设置字段的值未通过 SQL 位形安全校[验]…」，非法值未落盘；`25-export-settings.png`、`30-import-done.png`、`30-msg-crop.png` |
+| G5 | 设置页 / MCP Tools 渲染 | 真机 GUI | 搜索 `SQL Visualizer` 命中 7 个子页（UI and Actions / Shortcuts / SQL Preview / Table Name Mapping / SQL Log / MCP Tools / About）；MCP Tools 页 12 工具全列、`MCP 输出脱敏` 开关在位；`22-settings-search.png`、`32-mcp-tools.png` |
+| G6 | 工具窗与日志行右键菜单 | 真机 GUI | SQL 日志/日志→SQL/SQL→Java/SQL 历史/SQL 预览 5 页签在位；行右键 14 项含「导出可见行集 (CSV/TSV/TXT/SQL)」及格式弹层；`37-sqllog-toolwindow.png`、`42-row-context.png`、`45-format-popup.png` |
+| G7 | 运行期异常 | 日志判据 | 全程 idea.log **ERROR 0 条**；插件 WARN **3 条**：① `SqlLogConsoleBridge` 两条（243 平台 `RunContentManager` 类不可用 → 轮询兜底，紧接 `attach: 成功 RCM=RunContentManagerImpl, consolesAttached=1`）；② `AgentSession` 一条（收尾强杀 demo 进程 `pid=9928` 触发 `Connection reset`，属正常断链日志） |
+
+- **本轮结论**：真机走查发现的功能缺陷 **0 项**（无需派子智能体修复）；未做真机断言的 SEC 项按 §五 1 以单测 + gate CI 收口，不冒充已验。
