@@ -79,7 +79,7 @@
 
 ## 五、未做 / 遗留（如实标注，不冒充已验收）
 
-1. **UI 真机验收（2026-12-24 18:08–18:50 已补一轮，详见 §七）**：已真机闭环 SEC-01 token 握手与增强捕获、SEC-03 HTML 报告转义、T-SAF-08 设置导入校验、设置页/工具窗/预览面板冒烟；**仍无真机断言的项**：SEC-02 可执行注释拒收、SEC-04/10 更新链校验与签名（真机难造）、SEC-05 历史检索脱敏、SEC-06 CSV 公式中和、SEC-07 危险 scheme、SEC-08 XML 硬化、SEC-11 CRC 篡改文件、T-SAF-25 病态正则——这些按计划「真机不强制，逻辑以单测为准」收口。
+1. **UI 真机验收（2026-12-24 18:08–21:49 两轮，详见 §七）**：已真机闭环 SEC-01 token 握手与增强捕获、SEC-02 可执行注释拒收（262 平台 MCP）、SEC-03 HTML 报告转义、SEC-06 CSV 公式中和、T-SAF-08 设置导入校验、设置页/工具窗/预览面板冒烟；**仍无真机断言的项**：SEC-04/10 更新链校验与签名（真机难造）、SEC-05 历史检索脱敏、SEC-07 危险 scheme、SEC-08 XML 硬化、SEC-11 CRC 篡改文件、T-SAF-25 病态正则——这些按计划「真机不强制，逻辑以单测为准」收口。
 2. **SEC-09 台账 18 条「仍存在」**（建议另立批次逐条处理）：#3 #4 #5 #8 #10 #12 #13 #14 #15 #16 #17 #18 #19 #20 #21 #23 #24 #25；其中 #1（凭据字面量在 `.agents/skills/db-env-provisioning/SKILL.md:160` 仍可见）需本人轮换并清理历史。
 3. **SEC-10 端到端验签未做**：验签只在 `build-plugin.yml` 的 release/publish 模式跑，且 `update.json` 的 `signature` 值发版时才填；本分支尚未发版，故没有一次真实「签名 → 下载 → 验签」全链记录。
 4. **V-2 的 UI/文案提示未落**：旧运行进程升级后需重启才进增强捕获，建议后续在发行说明或「未连接」提示里说明（本轮只做结论核实，未改文案）。
@@ -96,7 +96,7 @@
 
 ---
 
-## 七、243 沙盒真机走查（2026-12-24 18:08–18:50，补做）
+## 七、沙盒真机走查（2026-12-24 18:08–18:50 243 平台；20:54–21:49 262/243 补测）
 
 - **装置**：`integration/T-SecurityRedTeamV2` @ `805f41339` 构建的 243 沙盒（`../sql-visualizer-recording/sandbox-live/MPSV-SecRedTeam-UI243`），demo 工程 `mybatis-plus-sql-visualizer-demo`，`runIde -PgifRobotServer=true`；按 `ide-ui-acceptance` skill 全屏最大化（`SW_MAXIMIZE` + `HWND_TOPMOST`，主窗 `(-8,-8,1928,1040)`）。
 - **Doctor**：4/5 PASS（在役 jar `mybatis-plus-sql-visualizer-2026.12.24.jar` mtime 18:16:28 晚于提交 106 分钟；`javap -p` 命中 `SettingsValueValidator` 22 行；robot-server 8580 → HTTP 200；idea.log 刷新 0–10 秒前）；第 4 项 FAIL 为**本轮自己的并行登记** `T-SecurityRedTeamV2-UI243`（预期，唯一 GUI 操作者）。
@@ -112,4 +112,14 @@
 | G6 | 工具窗与日志行右键菜单 | 真机 GUI | SQL 日志/日志→SQL/SQL→Java/SQL 历史/SQL 预览 5 页签在位；行右键 14 项含「导出可见行集 (CSV/TSV/TXT/SQL)」及格式弹层；`37-sqllog-toolwindow.png`、`42-row-context.png`、`45-format-popup.png` |
 | G7 | 运行期异常 | 日志判据 | 全程 idea.log **ERROR 0 条**；插件 WARN **3 条**：① `SqlLogConsoleBridge` 两条（243 平台 `RunContentManager` 类不可用 → 轮询兜底，紧接 `attach: 成功 RCM=RunContentManagerImpl, consolesAttached=1`）；② `AgentSession` 一条（收尾强杀 demo 进程 `pid=9928` 触发 `Connection reset`，属正常断链日志） |
 
-- **本轮结论**：真机走查发现的功能缺陷 **0 项**（无需派子智能体修复）；未做真机断言的 SEC 项按 §五 1 以单测 + gate CI 收口，不冒充已验。
+### 补测（20:54–21:49，SEC-02 / SEC-06）
+
+- **装置**：`-PgifRecord=true` 起的 **262 沙盒**（`sandbox-live/MPSV-SecRedTeam-UI262`，平台 2026.2.1，MCP 工具链需 262+）；SEC-06 在同一分支的 243 沙盒复验（同一份插件 jar，中和逻辑一致）。262 沙盒因平台 Ultimate 试用弹窗 + AI Assistant `Disposer` 内存泄漏反复触发 restart，故 MCP 用 262、GUI 落盘用稳定 243 分开取证；**已核实基线与在役 jar 一致**（`javap -p` 命中 `neutralizeFormula`；直接调用在役 jar `SqlExportService.format` 输出 `'+1+1,1,'=cmd|'/c calc'!A0`）。
+
+| # | 补测项 | 证据级别 | 读数 / 结论 |
+|---|---|---|---|
+| G8 | **SEC-02 MCP 只读守卫拒 MySQL 可执行注释** | 262 平台真机 MCP + `[MCP-AUDIT]` 日志 | `dev-support/mcp-test/mpsv-mcp-test.mjs list` 命中 12 个 `sqlv_*` 工具；`sqlv_explain` 三组对照：① `SELECT /*!50000 SLEEP(2) */ 1` → `sql_blocked`（`MySQL executable comments (/*! ... */) are not allowed`）；② `SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */` → `sql_blocked` 同上；③ `SELECT /* 普通注释 */ 1` → 穿过守卫到 `datasource_unreachable`（普通注释未误伤）。idea.log 三条 `[MCP-AUDIT] tool=sqlv_explain status=sql_blocked/blocked` 对应三条请求 ✅ |
+| G9 | **SEC-06 CSV 公式注入中和** | 243 沙盒真机 GUI + 落盘文件 | SQL 历史页喂入夹具（`source=+1+1`、`sql==cmd|'/c calc'!A0`）→ 行右键「导出 SQL」→ 格式选 CSV → 落盘 `sec06-formula-243.csv`（83 B）：`time,source,duration_ms,sql\n2026-12-24 21:10:00.000,'+1+1,1,'=cmd|'/c calc'!A0\n`——**`+` 与 `=` 两个公式触发字符均前置单引号**，RFC 4180 引号包裹生效；`243b-04-entry.png`、`243b-07-format.png`、`243b-11-done.png` ✅ |
+| G10 | SEC-06 定向单测 | `./gradlew :test --tests ...SqlExportServiceTest` | 退出 0（含 `=` `+` `-` `@` 触发字符、引号包裹、TSV、portable 四组断言）✅ |
+
+- **本轮结论**：真机走查 + 补测发现的功能缺陷 **0 项**（无需派子智能体修复）；仍无真机断言的 SEC 项按 §五 1 以单测 + gate CI 收口，不冒充已验。
