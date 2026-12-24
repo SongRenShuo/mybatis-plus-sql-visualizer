@@ -272,6 +272,8 @@
 - **SEC-09**（11-06 自审线索逐条复核台账）✅ 已实施（`1a37be522`，车道 `lane/sec09-audit`）：`docs/安全审计/2026-12-15/自审线索复核台账.md`，25 条三态复核——已修复 5 / 仍存在 18 / 需外部确认 1（#1 凭据轮换）/ 需实机验证 1（#11）。**18 条仍存在**：#3 #4 #5 #8 #10 #12 #13 #14 #15 #16 #17 #18 #19 #20 #21 #23 #24 #25——建议另立批次逐条处理（输入长度/正则成本/ReDoS 是其中一束）。#1 的凭据字面量在 `.agents/skills/db-env-provisioning/SKILL.md:160` 仍可见，需本人轮换并清理历史。
 - **SEC-10**（更新包 Ed25519 签名）未实施：需要用户生成并托管密钥对（公钥硬编码进插件、私钥进发布流程），属发布流程决策，不在本轮自动推进。
 - **SEC-11**（premain jar CRC 复用校验、历史落盘明文提示）✅ 已实施（`fbf7cffbc`/`0c831374a`/`c481d5b0b`，车道 `lane/sec11-tail`）：新增 `PremainJarIntegrity`，内存缓存与磁盘复用两条路径实算 CRC32；同长度篡改文件不再被复用（4 例纯逻辑 + `AgentManagerPremainTest` 17 例全绿）。README:142 补历史明文交叉引用。导出文件名来源复核**通过、无需改动**——全为固定模板/用户显式配置（`SqlExportService.kt:100-101`、`SqlLogPanelActions.kt:121-129`、`ShareDialog.kt:193-194/215-216`）。残余：CRC32 非密码学哈希、校验后到 JVM 启动前的替换窗口仍存在（同用户进程权限更大）。
-- **V-1**（MySQL 实机验证 `/*!` 在 EXPLAIN 包装下的执行行为）未跑：本机无 MySQL 实例；SEC-02 采用 fail-closed 直接拒绝，不依赖该前提。
+- **V-1**（MySQL 实机验证 `/*!` 在 EXPLAIN 包装下的执行行为）✅ **已跑（2026-12-18，本机 MySQL 8.0.12）**：`EXPLAIN` 下 `/*!` 照样解析期展开；顶层/WHERE/DML 主体不执行，**但派生表物化会真执行（~1000ms）** ⇒「EXPLAIN 一定不执行」不成立，SEC-02 不降级、仍 fail-closed 拒 `/*!`。详见 `docs/验收文档/20261218-1020-T-SecurityRedTeamV2-V1-MySQL可执行注释EXPLAIN实测-验收文档.md` §九（注：`20261219-1100-…收尾…` §I-2 的「不执行」总结口径偏窄，以验收文档为准）。
+- **V-2**（SEC-01 兼容：agent 与主插件是否严格同版本分发）✅ **已核实（2026-12-24）**：agent fat jar 内嵌于插件自身 `resources/agent/mps-sql-agent.jar`，attach/premain 两路径均从插件 classpath 取（`AGENT_RESOURCE`），磁盘残留复用前经 SEC-11 CRC32 复校 ⇒ 严格同版本分发，**无需为旧 agent 做 token 兼容**。唯一注意：升级前已在运行的应用进程持有旧 agent，需重启该应用才进增强捕获（fail-closed，预期行为）。
 - **V-3**：`update/update.json` 的 `sha256` 字段需用户本人写入（AGENTS.md 第 7 条），脚本已备。
+- **集中验收记录**：`docs/验收文档/20261224-1605-T-SecurityRedTeamV2-集成分支验收记录.md`（SEC-01~11 / SEC-10 / T-SAF-08·25 / V-1·V-2·V-3 逐项判据与读数；UI 真机未做、SEC-09 18 条遗留均如实标注）。
 
