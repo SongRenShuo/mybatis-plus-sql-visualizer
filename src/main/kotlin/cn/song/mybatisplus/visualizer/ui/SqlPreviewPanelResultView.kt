@@ -322,9 +322,9 @@ internal fun SqlPreviewPanel.showResult(input: PreviewResult) {
         val proj = project
         if (proj != null) {
             MbgExampleCallResolver.whenResolved(m2AwaitKey) {
-                if (!Disposer.isDisposed(this)) {
+                if (!previewDisposed) {
                     SqlPreviewService.previewAsync(proj, { m2Retry() }) { fresh ->
-                        if (fresh != null && !Disposer.isDisposed(this)) {
+                        if (fresh != null && !previewDisposed) {
                             com.intellij.openapi.diagnostic.Logger
                                 .getInstance(SqlPreviewPanel::class.java)
                                 .info("[open-perf] m2 async ready applied")
@@ -342,9 +342,9 @@ internal fun SqlPreviewPanel.showResult(input: PreviewResult) {
         val proj = project
         if (proj != null) {
             DumbService.getInstance(proj).runWhenSmart {
-                if (Disposer.isDisposed(this)) return@runWhenSmart
+                if (previewDisposed) return@runWhenSmart
                 SqlPreviewService.previewAsync(proj, { retry() }) { fresh ->
-                    if (fresh != null && !Disposer.isDisposed(this)) {
+                    if (fresh != null && !previewDisposed) {
                         com.intellij.openapi.diagnostic.Logger
                             .getInstance(SqlPreviewPanel::class.java)
                             .info("[open-perf] m2 retry after smart mode applied")
@@ -997,7 +997,7 @@ internal fun SqlPreviewPanel.switchStmtType(kind: ConsumptionKind) {
     val switcher = stmtTypeSwitcher ?: return
     val proj = project ?: return
     SqlPreviewService.previewAsync(proj, { switcher(kind) }) { fresh ->
-        if (fresh != null && !Disposer.isDisposed(this)) showResult(fresh)
+        if (fresh != null && !previewDisposed) showResult(fresh)
     }
 }
 

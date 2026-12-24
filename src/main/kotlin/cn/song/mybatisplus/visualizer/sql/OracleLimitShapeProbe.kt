@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.sql
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.LibraryOrderEntry
@@ -147,7 +147,7 @@ object OracleLimitShapeProbe {
             when {
                 forced != null -> forced
                 !enabled -> OracleLimitShape.UNKNOWN // 单测模式的 classpath 不是用户工程，一律不猜
-                else -> ReadAction.compute<OracleLimitShape, Throwable> { probe(project) }
+                else -> computeReadAction<OracleLimitShape, Throwable> { probe(project) }
             }
         } catch (t: Throwable) {
             // BannedApi 口径：fatal（OOM / 类加载失败等）必须重抛，不得吞成「形态未知」

@@ -30,8 +30,10 @@ import java.io.File
  * 3. 回调必须经 `revalidateOnEdt`（异步窗口内 PSI 可能失效，直接消费会硬抛
  *    `PsiInvalidElementAccessException`）；
  * 4. `revalidateOnEdt` 的两处 PSI 判定必须落在 `ReadAction` 内（UI-002：EDT 隐式读权限不可依赖）；
- * 5. `createTempPsiFile` 的 refresh 段必须按线程分流（`isDispatchThread`）——池线程上包 WIRA ×
- *    同步 refresh 会自锁（T-PrewarmWilDeadlock）；
+ * 5. `createTempPsiFile` 的 refresh 段必须**裸调**（不得再包 `WriteIntentReadAction`）且仍含
+ *    `refreshAndFindFileByIoFile`——T-ExecSlowOps-BP 起 BGT 支即裸调（包 WIRA × 同步 refresh 会
+ *    自锁，T-PrewarmWilDeadlock）；T-UsageViolations P6 把 EDT 支也去锁（`RefreshSessionImpl` 的
+ *    同步 refresh 自己会在 EDT 上开写动作，字节码实证），全段形同一处；
  * 6. `continuePrepareAfterTempFile` 必须保留建链失败收口（`failPrepareRequests`）与迟到续接守卫
  *    （`isPrepareActive`）——异步化引入了「临时文件就绪时门已易主」的新竞态面。
  *
@@ -99,7 +101,10 @@ class ExecTempFileEdtGuardTest {
         if (revalidate == null) {
             out += "未定位到 revalidate 函数体（PSI 失效兜底消失）"
         } else {
-            val readLocks = Regex("""ReadAction\.compute""").findAll(revalidate).count()
+            // T-UsageViolations P3：阻塞读动作统一收口到 `util.computeReadAction`
+            //（`ReadAction.compute` 在 262+ 已 deprecated，243 的实现体就是
+            // `Application.runReadAction`）。两种写法都算「显式包读动作」。
+            val readLocks = Regex("""(?:ReadAction\.compute|computeReadAction)""").findAll(revalidate).count()
             if (readLocks < 2) {
                 out += "revalidate 的 PSI 判定未全部包 ReadAction（实查 $readLocks 处，" +
                     "UI-002：后台线程也要显式读权限）"
@@ -113,9 +118,12 @@ class ExecTempFileEdtGuardTest {
         if (slow == null) {
             out += "未定位到 createTempPsiFile 函数体（慢段本体消失）"
         } else {
-            if (!slow.contains("isDispatchThread")) {
-                out += "createTempPsiFile 的 refresh 段未按线程分流——池线程上包 WIRA × 同步 refresh " +
-                    "会自锁（T-PrewarmWilDeadlock，全 IDE not responding）"
+            if (slow.contains("WriteIntentReadAction")) {
+                out += "createTempPsiFile 的 refresh 段又包了 WriteIntentReadAction——" +
+                    "BGT 上包 WIRA × 同步 refresh 会自锁（T-PrewarmWilDeadlock，全 IDE not responding）；" +
+                    "EDT 支亦无须包（RefreshSessionImpl 的同步 refresh 自己会开写动作，字节码实证）；" +
+                    "且 WIRA 是 @ApiStatus.Experimental，verifier 按字节码引用计数会记 experimental usage" +
+                    "（T-UsageViolations P6 去锁判据）"
             }
             if (!slow.contains("refreshAndFindFileByIoFile")) {
                 out += "createTempPsiFile 不再 refresh VFS（慢段形态变更，须重新评审本守卫）"
@@ -151,7 +159,7 @@ class ExecTempFileEdtGuardTest {
         )
     }
 
-    /** 自证：同步直调必红、any() 投递必红、缺线程分流必红、丢收口必红、EDT 上校验必红，合规形态不误报。 */
+    /** 自证：同步直调必红、any() 投递必红、refresh 段再包 WIRA 必红、丢收口必红、EDT 上校验必红，合规形态不误报。 */
     @Test
     fun `自证_同步直调与any投递与缺分流必被点名`() {
         val syncCall = """
@@ -177,11 +185,7 @@ class ExecTempFileEdtGuardTest {
                 return pair
             }
             internal fun DataSourceSelector.createTempPsiFile(project: Project, sql: String): Any? {
-                if (ApplicationManager.getApplication().isDispatchThread) {
-                    WriteIntentReadAction.compute<Any?> { LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f) }
-                } else {
-                    LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f)
-                }
+                LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f)
                 return null
             }
             internal fun DataSourceSelector.continuePrepareAfterTempFile(temp: Any?) {
@@ -219,14 +223,15 @@ class ExecTempFileEdtGuardTest {
             edtOffenders.any { it.contains("invokeLater 回调里") },
         )
 
-        val noBranch = syncCall.replace(
-            "if (ApplicationManager.getApplication().isDispatchThread) {",
-            "if (true) {",
+        // M7 反例（T-UsageViolations P6 改写）：把 WIRA 包装放回 refresh 段必须被点名
+        val wiraWrapped = syncCall.replace(
+            "LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f)",
+            "WriteIntentReadAction.compute<Any?> { LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f) }",
         ).replace("val temp = createTempPsiFile(project, sql, null)", "createTempPsiFileAsync(project, sql) { }")
-        val branchOffenders = tempPsiEdtOffenders(noBranch)
+        val wiraOffenders = tempPsiEdtOffenders(wiraWrapped)
         assertTrue(
-            "refresh 段缺线程分流必须被点名：$branchOffenders",
-            branchOffenders.any { it.contains("未按线程分流") },
+            "refresh 段又包 WIRA 必须被点名：$wiraOffenders",
+            wiraOffenders.any { it.contains("又包了 WriteIntentReadAction") },
         )
 
         val noFailsafe = syncCall

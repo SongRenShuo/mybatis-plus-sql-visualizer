@@ -19,12 +19,16 @@ class BannedApiSourceScanTest : BannedApiScanSupport() {
     fun `禁用ActionToolbar旧式刷新API与反射强改按钮hack`() {
         // T-UiNative T-UN-11（2026-09-16）方向反转：原规则钦定的「uiTraverser+反射 getAction+
         // setIcon/repaint」路线是沙盒 workaround，随反射 hack 退役改为禁用对象——真实 IDE 中
-        // 工具栏可见，原生更新机制可靠；刷新统一走 updateActionsImmediately()。
-        for (api in listOf("updateActionsAsync(", "updateImmediately(")) {
+        // 工具栏可见，原生更新机制可靠。
+        // T-UsageViolations P4b（2026-12-21）：刷新入口由 `updateActionsImmediately()` 改为
+        // `updateActionsAsync()`——前者 243/263 均标 @Deprecated（verifier 按此计 deprecated），
+        // 后者两版本都在且语义等价（排一次异步刷新）。故禁单收窄为 `updateImmediately(`（另一
+        // 旧式 API，三版本均无替代）。
+        for (api in listOf("updateImmediately(")) {
             assertNoHits(
                 api,
                 "旧式刷新 API 沙盒中不可靠，真机表现不可复现",
-                "刷新走 ActionToolbar.updateActionsImmediately()，图标/灰置由 AnAction.update() 声明",
+                "刷新走 ActionToolbar.updateActionsAsync()，图标/灰置由 AnAction.update() 声明",
             )
         }
         val hack = mainSources()
@@ -32,7 +36,7 @@ class BannedApiSourceScanTest : BannedApiScanSupport() {
             .map { (path, _) -> path }
         assertTrue(
             "src/main 出现 ActionToolbar 反射强改按钮 hack（T-UN-11 已退役）：$hack。" +
-                "刷新改走 toolbar.updateActionsImmediately()，动作外观由 AnAction.update() 声明",
+                "刷新改走 toolbar.updateActionsAsync()，动作外观由 AnAction.update() 声明",
             hack.isEmpty(),
         )
     }
@@ -175,6 +179,10 @@ class BannedApiSourceScanTest : BannedApiScanSupport() {
             //   非模态 MODELESS（DialogWrapper(project, false, MODELESS)，与 SqlSuppressManagerDialog
             //   逐字段同形态），20260929 收口门禁守卫命中后按红线加白。
             "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/ParamSchemeManagerDialog.kt",
+            // T-UsageViolations P5：平台 RestartDialogImpl（@ApiStatus.Experimental）换成自有入口后，
+            // 「重启 IDE？」确认框搬到这里。属**用户决策点**（重启会打断当前工作，必须由用户点确认，
+            // 不能静默重启），与平台原确认框同一交互；调用点注释见 IdeRestartPrompt 的 KDoc。
+            "src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdeRestartPrompt.kt",
         )
         val found = mainSources()
             .filter { (_, code) ->

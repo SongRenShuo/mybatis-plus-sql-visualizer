@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.nav
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.DumbService
 import com.intellij.psi.PsiClass
@@ -55,7 +55,6 @@ import com.intellij.psi.util.PsiTreeUtil
  */
 class IbatisDaoStatementGotoDeclarationHandler : GotoDeclarationHandler {
 
-    @Suppress("DEPRECATION") // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     override fun getGotoDeclarationTargets(
         sourceElement: PsiElement?,
         offset: Int,
@@ -63,7 +62,7 @@ class IbatisDaoStatementGotoDeclarationHandler : GotoDeclarationHandler {
     ): Array<PsiElement>? {
         val element = sourceElement ?: return null
         return runCatching {
-            ReadAction.compute<Array<PsiElement>?, Throwable> { targetsFor(element) }
+            computeReadAction<Array<PsiElement>?, Throwable> { targetsFor(element) }
         }.getOrNull()
     }
 

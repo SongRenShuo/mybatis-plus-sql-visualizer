@@ -16,6 +16,7 @@ import cn.song.mybatisplus.visualizer.sql.resolvedLimitShape
 import cn.song.mybatisplus.visualizer.sql.withResolvedLimitShape
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.MockObject
 import cn.song.mybatisplus.visualizer.xml.XmlEwExpander
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser
@@ -27,7 +28,6 @@ import cn.song.mybatisplus.visualizer.xml.XmlSelectKey
 import cn.song.mybatisplus.visualizer.xml.XmlStatement
 import cn.song.mybatisplus.visualizer.xml.XmlStatementAnchor
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
@@ -69,7 +69,7 @@ object XmlPreviewService {
     @Suppress("DEPRECATION")
     fun resolveSourceContext(file: XmlFile, tag: XmlTag, caretOffset: Int? = null): PreviewSourceContext {
         val project = file.project
-        return ReadAction.compute<PreviewSourceContext, RuntimeException> {
+        return computeReadAction<PreviewSourceContext, RuntimeException> {
             val validOwner = tag.isValid && tag.containingFile == file &&
                 tag.parentTag?.name == "mapper" && tag.name in setOf("select", "insert", "update", "delete")
             val offset = caretOffset?.takeIf { validOwner && it in tag.textRange.startOffset until tag.textRange.endOffset }

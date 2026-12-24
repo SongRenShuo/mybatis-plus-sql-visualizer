@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.log
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.module.ModuleManager
@@ -83,8 +84,7 @@ object SqlSourceInterceptorAutoInjector {
      */
     fun injectAsync(project: Project, onResult: (InjectionResult) -> Unit) {
         com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
-            @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-            val outcome = com.intellij.openapi.application.ReadAction.compute<PrepareOutcome, Throwable> {
+            val outcome = cn.song.mybatisplus.visualizer.util.computeReadAction<PrepareOutcome, Throwable> {
                 detectForInject(project)
             }
             com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {

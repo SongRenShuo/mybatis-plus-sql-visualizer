@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.execute
 
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import java.util.concurrent.CountDownLatch
@@ -303,7 +303,7 @@ internal object DialectPreMapping {
             else setMySqlOnEdt(project, vf)
         }
         val configured = runCatching {
-            ReadAction.compute<String?, Throwable> { configuredLanguageId(project, vf) }
+            computeReadAction<String?, Throwable> { configuredLanguageId(project, vf) }
         }.getOrNull()
         // T-ExecPsiGate：探测失败（null）是「保守不跳过、照写一次」的合法分支，但原实现完全静默——
         // 于是「探测面坏了」与「确实没配过映射」在日志里长得一模一样。稳态命中时不打（避免噪音），

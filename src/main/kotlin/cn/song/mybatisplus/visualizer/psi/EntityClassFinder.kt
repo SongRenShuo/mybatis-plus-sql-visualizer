@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.psi
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.util.FatalErrors
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
@@ -252,7 +253,7 @@ class EntityClassFinder(private val project: Project) {
         val tables = mutableMapOf<String, MutableList<MatchedClass>>()
 
         // 短名清单本身要读索引：单独一个短读动作，不把它的持锁摊进循环
-        val names = ReadAction.compute<Array<String>, RuntimeException> {
+        val names = computeReadAction<Array<String>, RuntimeException> {
             PsiShortNamesCache.getInstance(project).getAllClassNames()
         }
 
@@ -269,7 +270,7 @@ class EntityClassFinder(private val project: Project) {
                 break
             }
             val to = minOf(from + LIBRARY_SWEEP_SLICE, from + remaining, names.size)
-            ReadAction.compute<Unit, RuntimeException> {
+            computeReadAction<Unit, RuntimeException> {
                 val namesCache = PsiShortNamesCache.getInstance(project)
                 for (j in from until to) {
                     val shortName = names[j]

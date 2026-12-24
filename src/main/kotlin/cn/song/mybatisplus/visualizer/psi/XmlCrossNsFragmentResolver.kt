@@ -1,11 +1,11 @@
 package cn.song.mybatisplus.visualizer.psi
 
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.CrossNamespaceFragments
 import cn.song.mybatisplus.visualizer.xml.XmlIncludeScan
 import cn.song.mybatisplus.visualizer.xml.XmlMapperFragments
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
@@ -75,7 +75,7 @@ object XmlCrossNsFragmentResolver {
         if (scan.dottedRefIds.isEmpty()) return CrossNamespaceFragments.EMPTY
         val targets = scan.dottedRefIds.mapTo(mutableSetOf()) { it.substringBeforeLast('.') }
         val files = runCatching {
-            ReadAction.compute<List<XmlMapperFragments>, RuntimeException> { mapperFragments(project, targets) }
+            computeReadAction<List<XmlMapperFragments>, RuntimeException> { mapperFragments(project, targets) }
         }.getOrDefault(emptyList())
         return collect(scan, files)
     }

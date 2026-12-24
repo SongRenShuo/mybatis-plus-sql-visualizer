@@ -1143,7 +1143,9 @@ class GuardSelfTestCoverageMetaGuardTest {
                 "ui/FrameJumpNavigateGuardTest.kt",
                 emptyList(),
                 "T-FrameJumpReadAction 守卫（2026-12-02）：ui/FrameJumpAnchor.kt 的 PSI 导航必须走" +
-                    "navigatePsiUnderWriteIntent（内部 WriteIntentReadAction.run）——裸调 navigate 在 2026.x " +
+                    "navigatePsiUnderWriteIntent（内部经 PlatformCompatApi.runInWriteIntent 反射壳拿写意图锁——" +
+                    "T-UsageViolations P6 起不得直调 WriteIntentReadAction，verifier 按字节码引用计数会记 " +
+                    "experimental usage）——裸调 navigate 在 2026.x " +
                     "会抛「Read access is allowed from inside read-action only」，异常被 Swing 回调吞掉 ⇒ " +
                     "逐帧跳转点了没反应（用户 2026.3 idea.log 78 次、栈直指 openFrameJump:314）。" +
                     "规则四（同日补，S1 第一段）：planFrameJump 不得直调 resolveFrameTarget——" +
@@ -1151,7 +1153,7 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "解析必须经 ReadAction.nonBlocking 委派 planFrameJumpUnderRead、finishOnUiThread 回 EDT。" +
                     "断言直接内联在 @Test；targetSource/navigateCallOffsets/functionBodyRange/" +
                     "openFileDescriptorReceiverStart 为夹具（均非 Boolean 谓词、非违规点集合形态），" +
-                    "自证=合成裸调 navigate 必被抓 / OpenFileDescriptor 形态不误报 / 出口缺 WIRA 可判别 / " +
+                    "自证=合成裸调 navigate 必被抓 / OpenFileDescriptor 形态不误报 / 出口缺写意图入口可判别 / " +
                     "EDT 直调解析必被抓且后台读动作形态放行",
             ),
             GuardEntry(
@@ -1391,14 +1393,20 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "repoRoot/stripComments/guardedFiles 为夹具（F59/F60/F84 提常量的源码形态守卫）",
             ),
             // ---- T-PrewarmWilDeadlock：同步 VFS refresh × WIRA 死锁守卫（2026-10-15） ----
+            // T-UsageViolations P6 补：EDT 冷路径去锁后白名单清零，另加规则四（main 源码不得直调 WIRA）。
             GuardEntry(
                 "convention/SyncRefreshWriteIntentGuardTest.kt",
                 listOf(
                     DecisionFn("syncRefreshInsideWiraOffenders", FnKind.VIOLATIONS),
+                    DecisionFn("directWriteIntentRefs", FnKind.VIOLATIONS),
                 ),
                 "同步 VFS refresh × WriteIntentReadAction 死锁守卫：BGT 持 WIL 等刷新会话（会话推进需 " +
-                    "WIL/EDT）自锁，2026.2 真机 threadDump 全 IDE 冻结实证；白名单仅 EDT 冷路径 " +
-                    "createTempPsiFile。判定内核配同文件合成样本自证（BGT 站点必抓/白名单不报/裸调不报）。",
+                    "WIL/EDT）自锁，2026.2 真机 threadDump 全 IDE 冻结实证；P6 起 EDT 冷路径 createTempPsiFile " +
+                    "也已去锁，白名单清零（规则二反向钉「不得再包 WIRA」）。规则四（P6 新增，内核 " +
+                    "directWriteIntentRefs）：main 源码不得直调 WriteIntentReadAction——verifier 按字节码引用" +
+                    "计数，直调会被记一次 experimental usage；字符串类名（反射壳 PlatformCompatApi）涂白后不算。 " +
+                    "判定内核配同文件合成样本自证（BGT 站点必抓 / EDT 冷路径站点必抓 / 裸调不报 / " +
+                    "反射壳字符串类名不误报而真直调必抓）。",
             ),
             // ---- T-ThreadFix：执行链三类线程契约守卫（2026-11-04 真机 243 沙盒） ----
             GuardEntry(
@@ -1479,9 +1487,10 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "`Slow operations are prohibited on EDT`，栈 chooseAndPrepare → createTempPsiFile → " +
                     "PsiManager.findFile → WorkspaceFileIndex.ensureIsUpToDate）。判据六条：chooseAndPrepare " +
                     "不得直接调 createTempPsiFile（必须经 createTempPsiFileAsync）；async 三段式 + nonModal + " +
-                    "revalidateOnEdt 兜底；revalidate 两处 PSI 判定包 ReadAction；慢段 refresh 按线程分流" +
-                    "（BGT 裸调防 WIRA 自锁）；续接链保留 failPrepareRequests 与迟到守卫 isPrepareActive。" +
-                    "自证语料=「同步直调/any 投递/缺分流/丢收口必被点名」+「合规形态不误报」。",
+                    "revalidateOnEdt 兜底；revalidate 两处 PSI 判定包 ReadAction；慢段 refresh 必须裸调" +
+                    "（T-UsageViolations P6 去锁后 BGT/EDT 两支同形，不得再包 WIRA——BGT 自锁 + verifier " +
+                    "按字节码引用记 experimental usage）；续接链保留 failPrepareRequests 与迟到守卫 isPrepareActive。" +
+                    "自证语料=「同步直调/any 投递/refresh 再包 WIRA/丢收口必被点名」+「合规形态不误报」。",
             ),
             // ---- T-UiFixGate9：exec 预暖链/文档写项目 dispose 生命周期守卫（2026-10-18 门禁补登记） ----
             GuardEntry(

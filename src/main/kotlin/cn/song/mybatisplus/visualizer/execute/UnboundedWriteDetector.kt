@@ -8,7 +8,7 @@ import net.sf.jsqlparser.expression.DoubleValue
 import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.expression.Function
 import net.sf.jsqlparser.expression.LongValue
-import net.sf.jsqlparser.expression.Parenthesis
+import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList
 import net.sf.jsqlparser.expression.SignedExpression
 import net.sf.jsqlparser.expression.StringValue
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo
@@ -245,14 +245,17 @@ object UnboundedWriteDetector {
     }
 
     /**
-     * 解包括号组：JSqlParser 5.3 两种形态——`Parenthesis` 与 `ParenthesedExpressionList`
-     * （布尔括号组解析为单元素列表，实证 `(b = 2 OR 1 = 1)` 即后者）；多层括号递归解到底。
+     * 解包括号组：JSqlParser 5.x 的括号组统一是 `ParenthesedExpressionList`（布尔括号组解析为
+     * 单元素列表，实证 `(b = 2 OR 1 = 1)` 即后者）；多层括号递归解到底。
+     *
+     * T-UsageViolations P2：原先还单独判了 `Parenthesis`（5.0 起 `@Deprecated(forRemoval)`，
+     * 且 `Parenthesis extends ParenthesedExpressionList<Expression>`、`getExpression()` 就是
+     * `get(0)`）——它的分支被下面这条 `size == 1` 分支逐字覆盖，删掉后行为不变。
      */
     private fun unwrapGroup(expr: Expression): Expression {
         var current = expr
         while (true) {
             current = when {
-                current is Parenthesis -> current.expression
                 current is net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList<*> &&
                     current.size == 1 -> current[0] as Expression
 
@@ -291,7 +294,7 @@ object UnboundedWriteDetector {
         is Column -> true
         is Select -> true
         is BinaryExpression -> containsColumn(expr.leftExpression) || containsColumn(expr.rightExpression)
-        is Parenthesis -> containsColumn(expr.expression)
+        is ParenthesedExpressionList<*> -> expr.size == 1 && containsColumn(expr[0] as Expression)
         is SignedExpression -> containsColumn(expr.expression)
         is InExpression -> containsColumn(expr.leftExpression) || containsColumn(expr.rightExpression)
         is IsNullExpression -> containsColumn(expr.leftExpression)
@@ -303,7 +306,7 @@ object UnboundedWriteDetector {
     private fun containsSelect(expr: Expression): Boolean = when (expr) {
         is Select -> true
         is BinaryExpression -> containsSelect(expr.leftExpression) || containsSelect(expr.rightExpression)
-        is Parenthesis -> containsSelect(expr.expression)
+        is ParenthesedExpressionList<*> -> expr.size == 1 && containsSelect(expr[0] as Expression)
         is SignedExpression -> containsSelect(expr.expression)
         is InExpression -> containsSelect(expr.leftExpression) || containsSelect(expr.rightExpression)
         is IsNullExpression -> containsSelect(expr.leftExpression)

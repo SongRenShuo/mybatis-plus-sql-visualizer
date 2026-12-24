@@ -54,14 +54,14 @@ object EdtDispatch {
     ): Boolean {
         val app = ApplicationManager.getApplication()
         if (app == null || app.isDispatchThread) {
-            if (expireWith != null && Disposer.isDisposed(expireWith)) return false
+            if (expireWith != null && expireWith.isDisposedCompat()) return false
             block()
             return true
         }
         val done = CountDownLatch(1)
         val task = Runnable {
             try {
-                if (expireWith == null || !Disposer.isDisposed(expireWith)) block()
+                if (expireWith == null || !expireWith.isDisposedCompat()) block()
             } catch (t: Throwable) {
                 // JVM 级致命错误原样上抛（FatalErrors 口径：崩溃现场不能被吞成一条 WARN）
                 if (FatalErrors.isFatal(t)) throw t

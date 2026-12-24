@@ -1403,7 +1403,7 @@ class AgentManager(private val project: Project) : Disposable {
      *   （`Error occurred during initialization of VM`）——`deleteOnExit` 与「IDE 退出 / 子 JVM 启动」
      *   之间存在删除竞态，随机名又会让同会话重复 Run 每次新路径、旧文件堆积。
      *
-     * 故落盘策略：插件临时目录（[PathManager.getPluginTempPath]，不可用回落 `java.io.tmpdir`）+
+     * 故落盘策略：插件临时目录（[premainAgentDir]，`java.io.tmpdir` 下的插件自有子目录）+
      * 按内容 CRC32 定名（同一构建产物永远同一路径，重复 Run 复用）+ 「临时文件 + ATOMIC_MOVE 覆盖改名」
      * （并发/多项目同时准备只收敛到同一份完整文件）+ **不登记 deleteOnExit**。残留单文件约 500KB
      * 落在插件临时目录，由 OS 临时目录自行回收，换「进程启动时文件必然在位」。
@@ -1426,9 +1426,16 @@ class AgentManager(private val project: Project) : Disposable {
         return prepared?.file
     }
 
-    /** premain jar 目录根：插件临时目录优先（平台 API 在 headless 测试环境可能未初始化，故带回退）。 */
+    /**
+     * premain jar 目录根：系统临时目录下的插件自有子目录（首次使用即建）。
+     *
+     * T-UsageViolations P2：原先取 `PathManager.getPluginTempPath()`，该 API 在 263 标
+     * `forRemoval`（插件共享临时目录由平台按插件隔离管理，插件不再自己拿它）。改为纯 JDK
+     * 取值 + 插件自有子目录名：仍是「可写的临时目录」，且不再依赖平台目录服务（headless
+     * 测试环境本来就可能未初始化——原实现即带回退，现回退路与主路同源）。
+     */
     private fun premainAgentDir(): File = runCatching {
-        File(com.intellij.openapi.application.PathManager.getPluginTempPath())
+        File(System.getProperty("java.io.tmpdir") ?: ".", "mp-sql-visualizer-premain").apply { mkdirs() }
     }.getOrElse { File(System.getProperty("java.io.tmpdir") ?: ".") }
 
     // ---------- 会话/在线态 ----------
@@ -1892,11 +1899,9 @@ class AgentManager(private val project: Project) : Disposable {
                 val process = processHandler.javaClass.getMethod("getProcess").invoke(processHandler) as java.lang.Process
                 process.pid().toLong()
             }.getOrNull()
-            // 3) OSProcessUtil.getProcessID(Process)（243 平台稳定 API，util.jar）
-            ?: runCatching {
-                val process = processHandler.javaClass.getMethod("getProcess").invoke(processHandler) as java.lang.Process
-                com.intellij.execution.process.OSProcessUtil.getProcessID(process).toLong()
-            }.getOrNull()
+            // 3) T-UsageViolations P2：原第三级回退 `OSProcessUtil.getProcessID(Process)` 已删除——
+            //    它在 263 标 `forRemoval`，而上面第 2 级 `process.pid()`（Java 9+，JDK 21 运行时）
+            //    就是同一件事；平台实现也不过是转发 `pid()`。留着只是多一层永远走不到的死路。
             ?: run {
                 val (processRepr, procErr) = try {
                     val p = processHandler.javaClass.getMethod("getProcess").invoke(processHandler)

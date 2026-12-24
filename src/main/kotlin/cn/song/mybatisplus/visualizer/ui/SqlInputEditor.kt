@@ -4,6 +4,7 @@ import cn.song.mybatisplus.visualizer.util.EditorCopyShortcuts
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContributor
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.completion.CodeCompletionHandlerBase
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.lookup.LookupManager
@@ -68,8 +69,7 @@ class SqlInputEditor(
         val created = if (project.isDisposed || sqlFileType == null) {
             EditorFactory.getInstance().createEditor(EditorFactory.getInstance().createDocument(sql))
         } else {
-            @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-            val psi = com.intellij.openapi.application.ReadAction.compute<PsiFile, Throwable> {
+            val psi = cn.song.mybatisplus.visualizer.util.computeReadAction<PsiFile, Throwable> {
                 PsiFileFactory.getInstance(project)
                     .createFileFromText("input.sql", sqlFileType, sql)
             }

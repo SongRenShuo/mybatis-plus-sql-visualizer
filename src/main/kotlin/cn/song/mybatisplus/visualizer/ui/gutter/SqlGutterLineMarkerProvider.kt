@@ -5,6 +5,7 @@ import cn.song.mybatisplus.visualizer.psi.PsiSnapshot
 import cn.song.mybatisplus.visualizer.psi.WrapperAnchorDetector
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
@@ -178,7 +179,7 @@ class SqlGutterLineMarkerProvider : LineMarkerProvider {
             val snapshot = PsiSnapshot.capture(elt)
             com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
                 val anchor = runCatching {
-                    com.intellij.openapi.application.ReadAction.compute<Pair<String, Int>?, Throwable> {
+                    cn.song.mybatisplus.visualizer.util.computeReadAction<Pair<String, Int>?, Throwable> {
                         validatedRecentAnchor(project.basePath, snapshot)
                     }
                 }.getOrNull()

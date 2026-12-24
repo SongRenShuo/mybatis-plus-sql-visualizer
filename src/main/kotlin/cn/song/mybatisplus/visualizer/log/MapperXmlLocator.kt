@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.log
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.IndexNotReadyException
@@ -81,10 +81,10 @@ object MapperXmlLocator {
         lookupOverrideForTest?.let { override -> return override(project, statementId) }
         val (namespace, id) = splitStatementId(statementId) ?: return Lookup.Absent
         return try {
-            ReadAction.compute<Lookup, RuntimeException> {
+            computeReadAction<Lookup, RuntimeException> {
                 for (vf in MapperNamespaceIndex.getMapperXmlFiles(project, namespace)) {
                     val file = PsiManager.getInstance(project).findFile(vf) as? XmlFile ?: continue
-                    if (findStatementTag(file, namespace, id) != null) return@compute Lookup.Found(Location(vf, 0))
+                    if (findStatementTag(file, namespace, id) != null) return@computeReadAction Lookup.Found(Location(vf, 0))
                 }
                 Lookup.Absent
             }
@@ -99,7 +99,7 @@ object MapperXmlLocator {
      */
     fun locate(project: Project, statementId: String): Location? {
         val (namespace, id) = splitStatementId(statementId) ?: return null
-        return ReadAction.compute<Location?, RuntimeException> {
+        return computeReadAction<Location?, RuntimeException> {
             val candidates = MapperNamespaceIndex.getMapperXmlFiles(project, namespace)
             var first: Pair<XmlFile, XmlTag>? = null
             var extraHits = 0

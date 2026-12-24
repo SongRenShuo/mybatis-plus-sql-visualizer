@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.log.agent
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
@@ -53,10 +53,10 @@ object LaunchIdentityResolver {
     }.getOrNull()
 
     private fun findModuleName(project: Project, fqn: String): String? = runCatching {
-        ReadAction.compute<String?, Throwable> {
-            if (project.isDisposed) return@compute null
+        computeReadAction<String?, Throwable> {
+            if (project.isDisposed) return@computeReadAction null
             val psiClass = JavaPsiFacade.getInstance(project)
-                .findClass(fqn, GlobalSearchScope.allScope(project)) ?: return@compute null
+                .findClass(fqn, GlobalSearchScope.allScope(project)) ?: return@computeReadAction null
             ModuleUtilCore.findModuleForPsiElement(psiClass)?.name
         }
     }.getOrElse { t ->

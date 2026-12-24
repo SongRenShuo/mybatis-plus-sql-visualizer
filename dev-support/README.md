@@ -34,6 +34,7 @@
 |---|---|
 | `local-manifest-server.py` + `run-ide-local-manifest.sh` | 本地清单服务器（serve `update/update.json`）+ 起沙盒 IDE，验证更新检查链（不影响 Gitee 用户） |
 | `hotswap-local-server.py` | T-DynUpdate 热替换本地验证：serve 真实新版 zip + 动态生成 `update.json`，验证免重启动态安装 |
+| `marketplace-download-probe.py` | Marketplace **下载量计数复核**：按版本（`--versions` 或 `--recent N`）用 IDE 同款下载 URL 各下载 N 次（`--rounds`，带随机间隔），记基线后轮询 API 对账；`--report` 出对账表（基线/当前/Δ/完整与半截下载数）。结论：完整下载计入、隔批入账，半截不计 |
 
 ## 测试辅助
 

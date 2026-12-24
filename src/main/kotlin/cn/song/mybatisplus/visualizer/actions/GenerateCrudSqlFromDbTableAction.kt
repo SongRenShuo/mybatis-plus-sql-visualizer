@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.actions
 import cn.song.mybatisplus.visualizer.database.DbTableSpecAdapter
 import cn.song.mybatisplus.visualizer.generator.CrudStatement
 import cn.song.mybatisplus.visualizer.generator.CrudSqlGenerator
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.database.psi.DbTable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
@@ -10,7 +11,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 
 /**
@@ -38,9 +38,8 @@ class GenerateCrudSqlFromDbTableAction : AnAction() {
         val project: Project = e.project ?: return
         val tables = selectedTables(e)
         if (tables.isEmpty()) return
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         val payload = try {
-            ReadAction.compute<List<Pair<String, List<CrudStatement>>>, Throwable> {
+            computeReadAction<List<Pair<String, List<CrudStatement>>>, Throwable> {
                 tables.mapNotNull { table ->
                     val spec = DbTableSpecAdapter.toSpec(table)
                     val statements = CrudSqlGenerator.generate(spec)

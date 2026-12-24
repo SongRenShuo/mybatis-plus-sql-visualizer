@@ -6,9 +6,9 @@ import cn.song.mybatisplus.visualizer.sql.DataSourceUrlProbe
 import cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.UrlSubprotocolDialects
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.Disposer
 
@@ -101,7 +101,7 @@ internal fun SqlPreviewPanel.refreshDialectStatusRow(includeSourceFile: Boolean 
         val fresh = runCatching {
             // UI-004：源文件 → IDEA 方言映射是平台服务读取，后台线程包读锁（262 无读锁读平台
             // 结构会硬抛，与 UI-002 同族）。
-            ReadAction.compute<DialectDecisionEngine.Decision, Throwable> {
+            computeReadAction<DialectDecisionEngine.Decision, Throwable> {
                 DialectRegistry.decision(
                     project = proj,
                     sourceFile = sourceFile,
@@ -114,7 +114,7 @@ internal fun SqlPreviewPanel.refreshDialectStatusRow(includeSourceFile: Boolean 
                 .warn("[T-DialectStatusLiveRefresh] re-decide FAILED: ${e.javaClass.simpleName}: ${e.message}")
         }.getOrNull() ?: return@executeOnPooledThread
         ApplicationManager.getApplication().invokeLater({
-            if (Disposer.isDisposed(this)) return@invokeLater
+            if (previewDisposed) return@invokeLater
             val chosen = DialectStatusRefreshPolicy.pickStronger(currentDialectDecision, fresh)
             if (chosen != null) {
                 currentDialectDecision = chosen

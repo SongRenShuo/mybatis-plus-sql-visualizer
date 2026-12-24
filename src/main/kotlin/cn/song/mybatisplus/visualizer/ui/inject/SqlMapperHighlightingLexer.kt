@@ -1,8 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.inject
 
 import com.intellij.lexer.LexerBase
-import com.intellij.lexer.RestartableLexer
-import com.intellij.lexer.TokenIterator
 import com.intellij.psi.tree.IElementType
 
 /**
@@ -56,13 +54,29 @@ import com.intellij.psi.tree.IElementType
  *
  * ## 跨 token 状态与增量重扫
  *
- * 子状态必须跨 token 保存（`#{` 之后的 token 要知道自己在参数里），故本 lexer 实现
- * [RestartableLexer]：**状态值 = 该 token 起点处的状态**（`0` = SQL 顶层，`1` = `#{}` 参数规格，
- * `2+n` = `${}` OGNL 且花括号嵌套深度 n），`isRestartableState` 恒真（状态自含全部上下文，
- * 任意状态可续扫）。这是注入片段被编辑后平台增量重着色（`LexerEditorHighlighter` 从记录状态
- * 续扫）依然正确的必要条件——否则会从参数中部按 SQL 顶层重扫，把闭合 `}` 判成普通标点。
+ * 子状态必须跨 token 保存（`#{` 之后的 token 要知道自己在参数里）：**状态值 = 该 token 起点处的
+ * 状态**（`0` = SQL 顶层，`1` = `#{}` 参数规格，`2+n` = `${}` OGNL 且花括号嵌套深度 n），状态自含
+ * 全部上下文，任意 token 边界都能按记录状态续扫。
+ *
+ * **不实现 `RestartableLexer`（T-UsageViolations P5）**：该接口整族 `@ApiStatus.Experimental`，
+ * verifyPlugin 记 experimental usage，平台无非 experimental 替代。去掉后平台按「非 restartable
+ * lexer」走增量重着色，仍**正确**，只是重扫起点变保守——243 的
+ * `com.intellij.openapi.editor.ex.util.LexerEditorHighlighter` 字节码逐条实证：
+ *
+ *  - `createStorage()`：`lexer instanceof RestartableLexer` → `IntBasedStorage`（存状态），否则
+ *    `ShortBasedStorage`（**只存 token 序号，不存状态**，`packData` 的符号位记「该处能否作为续扫点」，
+ *    `unpackStateFromData` 直接抛 `UnsupportedOperationException`）；
+ *  - `canRestart(state)`：非 restartable 时为 `state == myInitialState`（本 lexer 的
+ *    `myInitialState` 由构造期 `lexer.start("")` 后的 `getState()` 定为 `0` = SQL 顶层）；
+ *  - `incrementalUpdate`：从「变更点前 2 个 token」那个分段起往更早方向回退，直到 `isInitialState(data)` 为真
+ *    （非 restartable 时即 `data >= 0` ⇔ 该 token 的 `canRestart` 为真 ⇔ 状态是 SQL 顶层），
+ *    再以 `myInitialState` 为初始状态从该 token 边界重扫。
+ *
+ * 即：编辑 `#{…}`/`${…}` **中段**时平台会退到该参数之前最近的一个 SQL 顶层 token 边界重扫，绝不会
+ * 从参数中部按顶层词法续扫（闭合 `}` 不会被误判成普通标点）。代价只是重扫区间变长（参数越长越明显），
+ * 语义不变。
  */
-class SqlMapperHighlightingLexer : LexerBase(), RestartableLexer {
+class SqlMapperHighlightingLexer : LexerBase() {
 
     private var buffer: CharSequence = ""
     private var endOffset = 0
@@ -95,26 +109,6 @@ class SqlMapperHighlightingLexer : LexerBase(), RestartableLexer {
 
     /** 状态 = 当前 token 起点处的状态（见类 KDoc「跨 token 状态与增量重扫」）。 */
     override fun getState(): Int = state
-
-    // ------------------------------------------------------------------
-    // RestartableLexer（增量重扫契约）
-    // ------------------------------------------------------------------
-
-    override fun getStartState(): Int = STATE_SQL
-
-    /** 状态自含参数上下文（0/1/2+depth），任意状态都能从对应 token 边界续扫。 */
-    override fun isRestartableState(state: Int): Boolean = state >= 0
-
-    override fun start(
-        buffer: CharSequence,
-        startOffset: Int,
-        endOffset: Int,
-        initialState: Int,
-        tokenIterator: TokenIterator?,
-    ) {
-        // 本 lexer 的续扫只依赖状态（不依赖前序 token 序列），iterator 忽略。
-        start(buffer, startOffset, endOffset, initialState)
-    }
 
     override fun advance() {
         tokenStart = tokenEnd

@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.execute
 
+import cn.song.mybatisplus.visualizer.util.isDisposedCompat
+
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -45,13 +47,13 @@ internal class NativeConsoleViewLifetime(private val project: Project) : Disposa
         val service = serviceType.getMethod("getInstance").invoke(null)
         val view = serviceType.getMethod("getClientViewIfAny", clientType).invoke(service, console) as? Disposable
         synchronized(views) {
-            views.keys.removeIf { Disposer.isDisposed(it) }
+            views.keys.removeIf { it.isDisposedCompat() }
             if (view != null) views[view] = true
         }
         // Session output与client view不是同一棵树；它可能稍后才建，关闭时只查既有view。
         val session = clientType.getMethod("getSession").invoke(console) as? Disposable ?: return
         synchronized(sessions) {
-            sessions.keys.removeIf { Disposer.isDisposed(it) }
+            sessions.keys.removeIf { it.isDisposedCompat() }
             sessions[session] = true
         }
     }
@@ -60,16 +62,16 @@ internal class NativeConsoleViewLifetime(private val project: Project) : Disposa
         val owned = synchronized(sessions) { sessions.keys.toList().also { sessions.clear() } }
         for (session in owned) {
             bestEffortRegistration({
-                if (!Disposer.isDisposed(session)) {
+                if (!session.isDisposedCompat()) {
                     val loader = session.javaClass.classLoader
                     val serviceType = Class.forName(SERVICE_CLASS, false, loader)
                     val sessionType = Class.forName(SESSION_CLASS, false, loader)
                     val service = serviceType.getMethod("getInstance").invoke(null)
                     val output = serviceType.getMethod("getViewIfAny", sessionType).invoke(service, session) as? Disposable
-                    if (output != null && !Disposer.isDisposed(output)) {
+                    if (output != null && !output.isDisposedCompat()) {
                         val baseViewType = Class.forName("com.intellij.database.run.session.BaseLogView", false, loader)
                         val languageConsole = baseViewType.getMethod("getConsoleView").invoke(output) as? Disposable
-                        if (languageConsole != null && !Disposer.isDisposed(languageConsole)) Disposer.dispose(languageConsole)
+                        if (languageConsole != null && !languageConsole.isDisposedCompat()) Disposer.dispose(languageConsole)
                     }
                 }
             }) { LOG.warn("Native session output disposal failed", it) }
@@ -84,7 +86,7 @@ internal class NativeConsoleViewLifetime(private val project: Project) : Disposa
         val owned = synchronized(views) { views.keys.toList().also { views.clear() } }
         for (view in owned) {
             try {
-                if (!Disposer.isDisposed(view)) Disposer.dispose(view)
+                if (!view.isDisposedCompat()) Disposer.dispose(view)
             } catch (failure: Throwable) {
                 val cause = (failure as? InvocationTargetException)?.targetException ?: failure
                 if (FatalErrors.isFatal(cause)) throw cause

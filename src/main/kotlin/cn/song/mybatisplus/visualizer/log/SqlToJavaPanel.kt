@@ -17,6 +17,7 @@ import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons
 import cn.song.mybatisplus.visualizer.ui.entityCandidateSubtitle
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.gotoByName.ChooseByNameModel
 import com.intellij.ide.util.gotoByName.ChooseByNamePopup
@@ -32,7 +33,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -524,7 +524,7 @@ class SqlToJavaPanel(
          */
         private fun pickClass() {
             // T-CallerPicker：PSI 读取须在 ReadAction 内（EDT 同步，语义不变）——262 断言硬抛实证
-            callerModelConcrete.currentEditorClass = ReadAction.compute<PsiClass?, Throwable> {
+            callerModelConcrete.currentEditorClass = computeReadAction<PsiClass?, Throwable> {
                 detectCurrentEditorClass()
             }
             // T-M44 增量：模型提为字段（测试缝 callerModelForTest 复用同一实例）
@@ -568,8 +568,8 @@ class SqlToJavaPanel(
         private fun buildSpecialTooltip(special: String): String {
             val base = SPECIAL_TOOLTIPS[special] ?: return special
             val editorCls = callerModelConcrete.currentEditorClass ?: return base
-            val context = ReadAction.compute<String?, Throwable> {
-                val clsName = editorCls.name ?: return@compute null
+            val context = computeReadAction<String?, Throwable> {
+                val clsName = editorCls.name ?: return@computeReadAction null
                 when (special) {
                     CALLER_THIS -> "（当前：$clsName）"
                     CALLER_BASE_MAPPER -> buildBaseMapperContext(editorCls, clsName)
@@ -623,10 +623,9 @@ class SqlToJavaPanel(
          * ReadAction（262 断言硬抛：isInterface/hasModifierProperty 同属 PSI 访问）。
          * 返回值：null = 类名缺失；否则 Pair<拒绝原因?, 选取数据 Triple(name, qualifiedName, icon)>。
          */
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         internal fun pickPsiClassForTest(cls: PsiClass) {
-            val outcome = ReadAction.compute<Pair<String?, Triple<String, String?, Icon?>?>?, Throwable> {
-                val name = cls.name ?: return@compute null
+            val outcome = computeReadAction<Pair<String?, Triple<String, String?, Icon?>?>?, Throwable> {
+                val name = cls.name ?: return@computeReadAction null
                 val rejectReason = validateCallerClass(cls)
                 if (rejectReason != null) Pair(rejectReason, null)
                 else Pair(null, Triple(name, cls.qualifiedName, cls.getIcon(0)))
@@ -683,7 +682,6 @@ class SqlToJavaPanel(
          *  - [getListCellRenderer]：字符串元素走纯文本 + 字段图标渲染（委托渲染器对非
          *    NavigationItem 值在 showIcon=true 时 ModuleRendererFactory 返回 null → NPE）。
          */
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         inner class CallerClassByNameModel : ChooseByNameModel {
             private val delegate = GotoClassModel2(projectRef)
             private val delegateRenderer = delegate.getListCellRenderer() as ListCellRenderer<Any>
@@ -721,13 +719,13 @@ class SqlToJavaPanel(
              *  GotoClassModel2 → DefaultClassNavigationContributor → getQualifiedName/getName 触发 stub 断言，
              *  用户实测堆栈 SqlToJavaPanel.kt CallerClassByNameModel.getFullName）。 */
             override fun getElementName(element: Any): String =
-                (element as? String) ?: ReadAction.compute<String?, Throwable> {
+                (element as? String) ?: computeReadAction<String?, Throwable> {
                     delegate.getElementName(element)
                 } ?: element.toString()
 
             /** 特殊项全限定名 = 字符串本身（委托实现按 NavigationItem 强转）；类元素委托（同上 ReadAction）。 */
             override fun getFullName(element: Any): String? =
-                (element as? String) ?: ReadAction.compute<String?, Throwable> { delegate.getFullName(element) }
+                (element as? String) ?: computeReadAction<String?, Throwable> { delegate.getFullName(element) }
 
             /** 列表渲染：特殊项走纯文本 + 字段图标；类元素委托 GotoClassModel2 渲染器。 */
             override fun getListCellRenderer(): ListCellRenderer<*> = object : ListCellRenderer<Any> {
@@ -966,8 +964,8 @@ class SqlToJavaPanel(
                         setValue(element, AllIcons.Nodes.Class)
                     }
                 is PsiClass -> {
-                    val picked = ReadAction.compute<Pair<String, Icon?>?, Throwable> {
-                        val name = element.name ?: return@compute null
+                    val picked = computeReadAction<Pair<String, Icon?>?, Throwable> {
+                        val name = element.name ?: return@computeReadAction null
                         Pair(name, element.getIcon(0))
                     } ?: return
                     setValue(picked.first, picked.second)
@@ -1021,13 +1019,13 @@ class SqlToJavaPanel(
 
             /** 固定项元素名 = 字符串本身（委托实现按 NavigationItem 强转）；类元素委托（PSI 包 ReadAction）。 */
             override fun getElementName(element: Any): String =
-                (element as? String) ?: ReadAction.compute<String?, Throwable> {
+                (element as? String) ?: computeReadAction<String?, Throwable> {
                     delegate.getElementName(element)
                 } ?: element.toString()
 
             /** 固定项全限定名 = 字符串本身；类元素委托（同上 ReadAction，262 stub 断言实证）。 */
             override fun getFullName(element: Any): String? =
-                (element as? String) ?: ReadAction.compute<String?, Throwable> { delegate.getFullName(element) }
+                (element as? String) ?: computeReadAction<String?, Throwable> { delegate.getFullName(element) }
 
             override fun getListCellRenderer(): ListCellRenderer<*> = object : ListCellRenderer<Any> {
                 override fun getListCellRendererComponent(
@@ -1088,7 +1086,6 @@ class SqlToJavaPanel(
     // 转换流程
     // ------------------------------------------------------------------
 
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun convert() {
         if (disposed || project.isDisposed) return
         invalidateRequests(clearCache = true)
@@ -1134,7 +1131,7 @@ class SqlToJavaPanel(
         }
         dispatchBackground {
             val payload = try {
-                ReadAction.compute<Triple<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>, Pair<Boolean, Set<String>>>, Throwable> {
+                computeReadAction<Triple<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>, Pair<Boolean, Set<String>>>, Throwable> {
                     val candidates = mainCandidatesForTest?.invoke(result.tableName)
                         ?: SqlToJavaConverter.findCandidates(project, result.tableName)
                     // T-M37 P1：副表**全部**候选（alias → 列表；零/无别名 → 空），EDT 层按 joins 顺序分发
@@ -1207,14 +1204,13 @@ class SqlToJavaPanel(
      *  - 不缓存（cacheResult/cacheText 仅单条路径使用）；
      *  - 超过 20 条时状态行提示「语句较多，实体查找可能耗时较长」。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun convertBatch(statements: List<String>, request: ConversionRequest) {
         // 1. 批量解析（EDT 纯函数；错误隔离——失败项 error 非 null）
         val parseResults = SqlToJavaConverter.parseBatch(statements)
         val successCount = parseResults.count { it.result != null }
         // 2. 后台单次 ReadAction 实体查找（所有语句共享）
         dispatchBackground {
-            val (mainCandidates, subCandidates) = ReadAction.compute<Pair<Map<Int, List<SqlToJavaConverter.EntityCandidate>>, Map<Int, Map<String, List<SqlToJavaConverter.EntityCandidate>>>>, Throwable> {
+            val (mainCandidates, subCandidates) = computeReadAction<Pair<Map<Int, List<SqlToJavaConverter.EntityCandidate>>, Map<Int, Map<String, List<SqlToJavaConverter.EntityCandidate>>>>, Throwable> {
                 SqlToJavaConverter.findCandidatesBatch(project, parseResults)
             }
             // 3. EDT 生成 + 拼接
@@ -1263,11 +1259,10 @@ class SqlToJavaPanel(
      * QUERY 档保持「同步渲染、无后台派发」的既有调度契约（UI010 排序用例以此为参照基准）。
      * PSI 读失败降级为「无候选」（JVM 级 fatal 仍透传，与后台路径同口径）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun findMainCandidatesSynchronously(
         result: SqlReverseResult,
     ): List<SqlToJavaConverter.EntityCandidate> = try {
-        ReadAction.compute<List<SqlToJavaConverter.EntityCandidate>, Throwable> {
+        computeReadAction<List<SqlToJavaConverter.EntityCandidate>, Throwable> {
             mainCandidatesForTest?.invoke(result.tableName)
                 ?: SqlToJavaConverter.findCandidates(project, result.tableName)
         }
@@ -1320,8 +1315,7 @@ class SqlToJavaPanel(
             // 全部字段 + 每字段注解 resolve，大实体（50+ 字段）耗时线性，EDT 直解析构成确认停顿；
             // 后台 ReadAction 解析后回 EDT 回填缓存并渲染（对齐 convert 的既有异步模式）。
             dispatchBackground {
-                @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                val resolved = ReadAction.compute<Triple<SqlToJavaConverter.EntityCandidate?, Map<String, JavaCodeGenerator.EntityTarget>, List<SqlToJavaConverter.EntityCandidate>>, Throwable> {
+                val resolved = computeReadAction<Triple<SqlToJavaConverter.EntityCandidate?, Map<String, JavaCodeGenerator.EntityTarget>, List<SqlToJavaConverter.EntityCandidate>>, Throwable> {
                     val main = selections[EntitySelectionDialog.MAIN_KEY]?.let { SqlToJavaConverter.candidateOf(it) }
                     val subEntities = mutableMapOf<String, JavaCodeGenerator.EntityTarget>()
                     result.joins.forEach { join ->
@@ -1354,7 +1348,6 @@ class SqlToJavaPanel(
      *  - 全部处理完 → [onComplete]（最后统一 render；副表选择结果同时进 cacheSubEntities，
      *    切换形态重生成时复用不再弹）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun resolveSubEntities(
         subCandidates: Map<String, List<SqlToJavaConverter.EntityCandidate>>,
         joins: List<ReverseJoin>,
@@ -1385,7 +1378,7 @@ class SqlToJavaPanel(
                         }
                         // 多候选弹窗（EDT；displayTexts 仿主表候选用法）——选完继续处理后续副表
                         // T-M44 审计兜底：候选 PSI 读取（name/containingFile）须在 ReadAction 内（EDT 同步）
-                        val displayTexts = ReadAction.compute<List<SqlSelectionDialog.Row>, Throwable> {
+                        val displayTexts = computeReadAction<List<SqlSelectionDialog.Row>, Throwable> {
                             candidates.map { c ->
                                 SqlSelectionDialog.Row.of(
                                     "${c.psiClass.name}（表 ${c.tableInfo.tableName}）",
@@ -1494,7 +1487,7 @@ class SqlToJavaPanel(
         }
         dispatchBackground {
             val pair = try {
-                ReadAction.compute<Pair<Boolean, Set<String>>, Throwable> {
+                computeReadAction<Pair<Boolean, Set<String>>, Throwable> {
                     SqlToJavaConverter.invocationHasMpj(project, caller) to
                         SqlToJavaConverter.invocationMethods(project, caller)
                 }
@@ -1562,7 +1555,6 @@ class SqlToJavaPanel(
     }
 
     /** 结果分发：0 候选回落 QueryWrapper；1 候选直接生成；多候选选择后生成。 */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun render(
         result: SqlReverseResult,
         candidates: List<SqlToJavaConverter.EntityCandidate>,
@@ -1611,7 +1603,7 @@ class SqlToJavaPanel(
                     return
                 }
                 // T-M44 审计兜底：候选 PSI 读取（name/containingFile）须在 ReadAction 内（EDT 同步）
-                val displayTexts = ReadAction.compute<List<SqlSelectionDialog.Row>, Throwable> {
+                val displayTexts = computeReadAction<List<SqlSelectionDialog.Row>, Throwable> {
                     candidates.map { c ->
                         SqlSelectionDialog.Row.of(
                             "${c.psiClass.name}（表 ${c.tableInfo.tableName}）",

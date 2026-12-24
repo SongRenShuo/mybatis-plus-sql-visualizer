@@ -5,13 +5,13 @@ import cn.song.mybatisplus.visualizer.sql.Dialect
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser
 import cn.song.mybatisplus.visualizer.xml.XmlPreviewModel
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.mcpserver.annotations.McpToolHintValue
 import com.intellij.mcpserver.annotations.McpToolHints
-import com.intellij.openapi.application.ReadAction
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -52,7 +52,7 @@ open class SqlVisualizerMapperCheckTool : McpToolsetSupport("sqlv_mapper_check")
         val text = when {
             xmlSnippet.isNotBlank() -> xmlSnippet
             filePath.isNotBlank() -> requireProject().let { project ->
-                ReadAction.compute<String?, Throwable> {
+                computeReadAction<String?, Throwable> {
                     // T-McpFilePathUnify（O-70）：路径经 McpFilePathResolver 统一（项目相对 / 项目内绝对）
                     McpFilePathResolver.resolveFile(project, filePath)?.inputStream
                         ?.use { it.readBytes().decodeToString() }

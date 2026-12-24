@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.ui.diagram.nativefw.db
 
 import cn.song.mybatisplus.visualizer.ui.diagram.DiagramModel
 import cn.song.mybatisplus.visualizer.ui.diagram.nativefw.NativeJoinDiagramOpener
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.database.model.DasObject
 import com.intellij.database.model.DasTable
 import com.intellij.database.model.RawDataSource
@@ -13,7 +14,6 @@ import com.intellij.diagram.DiagramDataKeys
 import com.intellij.diagram.DiagramDataModel
 import com.intellij.diagram.DiagramProvider
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileEditor
@@ -66,7 +66,7 @@ object NativeDatabaseDiagramSupport {
         return try {
             if (model.entities.any { it.tableName.isBlank() }) return null
             val tableNames = model.entities.map { it.tableName }
-            val located = ReadAction.compute<Map<String, DbElement>, Throwable> {
+            val located = computeReadAction<Map<String, DbElement>?, Throwable> {
                 locateDbTables(project, tableNames)
             }
             if (located == null || located.size < tableNames.size) {

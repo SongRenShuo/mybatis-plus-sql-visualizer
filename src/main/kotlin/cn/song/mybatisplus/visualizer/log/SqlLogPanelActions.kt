@@ -112,11 +112,11 @@ internal fun SqlLogPanel.exportVisibleEntries() {
     }
     if (rows.isEmpty()) return
     val format = chooseExportFormat() ?: return
-    val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(
-        MpSqlVisualizerBundle.message("log.export.visible"),
-        "SQL (${format.ext.uppercase()})",
-        format.ext,
-    )
+    val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
+            MpSqlVisualizerBundle.message("log.export.visible"),
+            "SQL (${format.ext.uppercase()})",
+            format.ext,
+        )
     val dialog = com.intellij.openapi.fileChooser.FileChooserFactory.getInstance()
         .createSaveFileDialog(descriptor, project)
     // T-ExportSqlFormat（用户拍板 20261009）：SQL 格式默认名 sql-export-<yyyyMMdd-HHmmss>.sql
@@ -150,12 +150,13 @@ internal fun SqlLogPanel.exportVisibleEntries() {
     }
 }
 
-/** R4：导出格式四选（取消返回 null）。默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009；
- *  P3：showChooseDialog 返回所选下标、取消 -1）。 */
+/** R4：导出格式四选（取消返回 null）。默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009）。
+ *  T-UsageViolations P4b：`Messages.showChooseDialog` 已弃用，改走自建 ComboBox 对话框
+ *  （口径不变：返回所选下标、取消 -1）。 */
 
 internal fun SqlLogPanel.chooseExportFormat(): SqlExportFormat? {
     val names = arrayOf("CSV", "TSV", "TXT", "SQL")
-    val idx = com.intellij.openapi.ui.Messages.showChooseDialog(
+    val idx = cn.song.mybatisplus.visualizer.util.chooseOptionIndex(
         project,
         MpSqlVisualizerBundle.message("log.history.export.choose"),
         MpSqlVisualizerBundle.message("log.export.visible"),

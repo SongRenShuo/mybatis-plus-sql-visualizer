@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.execute.ExecutionSubmission
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.PathManager
@@ -138,7 +139,7 @@ class RollbackSqlDialog(
     /** T-RollbackSnapshotCsvView：「在 CSV 编辑器中打开」生成的临时文件（dispose 时清理未打开的）。 */
     private val snapshotTempFiles = mutableListOf<java.io.File>()
 
-    /** 测试缝：打开临时文件（生产走 FileEditorManager.openFile）。 */
+    /** 测试缝：打开临时文件（生产走 [openSnapshotInEditor]）。 */
     @Volatile
     internal var snapshotOpenInEditorForTest: ((com.intellij.openapi.vfs.VirtualFile, java.io.File) -> Unit)? = null
 
@@ -520,9 +521,9 @@ class RollbackSqlDialog(
             System.getProperty("java.io.tmpdir") ?: PathManager.getTempPath(),
             "mpsql-rollback-snapshot-${System.currentTimeMillis()}.tsv",
         )
-        // T-RollbackSnapshotCsvView：写盘+VFS refresh 属写操作——生产走池线程
-        // （WriteIntentReadAction，对齐 DataSourceSelectorResults 的 refreshVfs 段）；
-        // 单测模式同步执行（池线程在 headless 用例里不派发 EDT 回调，测试无法确定性地观察）。
+        // T-RollbackSnapshotCsvView：写盘+VFS 标记属慢操作——生产走池线程（裸调，无锁；见
+        // [writeSnapshotTempFile] 的 P6 注记）；单测模式同步执行（池线程在 headless 用例里
+        // 不派发 EDT 回调，测试无法确定性地观察）。
         if (ApplicationManager.getApplication().isUnitTestMode) {
             val vf = writeSnapshotTempFile(file, text)
             if (vf == null) {
@@ -532,7 +533,7 @@ class RollbackSqlDialog(
             }
             snapshotTempFiles += file
             val sink = snapshotOpenInEditorForTest
-            if (sink != null) sink(vf, file) else FileEditorManager.getInstance(proj).openFile(vf, true)
+            if (sink != null) sink(vf, file) else openSnapshotInEditor(proj, vf)
             return
         }
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -548,28 +549,42 @@ class RollbackSqlDialog(
                 if (sink != null) {
                     sink(vf, file)
                 } else {
-                    FileEditorManager.getInstance(proj).openFile(vf, true)
+                    openSnapshotInEditor(proj, vf)
                 }
             }, ModalityState.any())
         }
     }
 
-    /** 写临时 TSV 并让 VFS 可见（写操作走 WriteIntentReadAction）。 */
+    /**
+     * P4c：打开快照临时文件到编辑器。
+     *
+     * 263 起 `FileEditorManager.openFile(VirtualFile, boolean)` 标 `@Deprecated`（改用
+     * `requestOpenFile`，但后者在 263 仍是 experimental，不能碰）；`OpenFileDescriptor.navigate(true)`
+     * 在 243/253/263 三版本都非弃用且语义等价（开标签页 + 抢焦点）。两处调用点共用本方法。
+     */
+    private fun openSnapshotInEditor(proj: Project, vf: com.intellij.openapi.vfs.VirtualFile) {
+        com.intellij.openapi.fileEditor.OpenFileDescriptor(proj, vf).navigate(true)
+    }
+
     /**
      * 写临时 TSV 并让 VFS 可见。
      *
-     * 写盘在池线程（`WriteIntentReadAction`），随后用 [com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh]
-     * 触发**异步**刷新：同步 `refreshAndFindFileByIoFile` 会在测试沙盒触发 VFS 根访问限制
+     * 写盘在池线程，随后用 [com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh] 触发**异步**刷新：
+     * 同步 `refreshAndFindFileByIoFile` 会在测试沙盒触发 VFS 根访问限制
      * （VfsRootAccessNotAllowedError），异步标记不触碰根校验。文件内容用文档 API 兜底写入，
      * 保证 CSV 编辑器打开时是完整内容。
+     *
+     * T-UsageViolations P6：**去锁**——本段原包 `WriteIntentReadAction.compute`，但两条链都不需要它：
+     * `VfsUtil.markDirtyAndRefresh` 字节码只做 markDirty + 异步 refresh（**无写动作**），
+     * `LocalFileSystem.findFileByIoFile` 是同文件 [cleanupSnapshotTempFiles] 一直在用的裸调形态。
+     * 而 `WriteIntentReadAction` 是 `@ApiStatus.Experimental`，直调会被 verifier 按字节码引用记一次
+     * experimental usage（243 口径 12 处清零目标）。
      */
     private fun writeSnapshotTempFile(file: java.io.File, text: String): VirtualFile? = runCatching {
-        com.intellij.openapi.application.WriteIntentReadAction.compute<VirtualFile?> {
-            file.parentFile?.mkdirs()
-            file.writeText(text, Charsets.UTF_8)
-            com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, false, file)
-            LocalFileSystem.getInstance().findFileByIoFile(file)
-        }
+        file.parentFile?.mkdirs()
+        file.writeText(text, Charsets.UTF_8)
+        com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, false, file)
+        LocalFileSystem.getInstance().findFileByIoFile(file)
     }.getOrNull()
 
     /** dispose 清理：仍被编辑器打开的临时文件保留（避免删正在编辑的文件），其余删除。 */

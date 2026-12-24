@@ -1,6 +1,6 @@
 package cn.song.mybatisplus.visualizer.log
 
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiClass
@@ -44,7 +44,7 @@ object CallerMethodRangeResolver {
      */
     fun resolve(project: Project, sourceFile: String?, sourceLine: Int): CallerMethodRange? {
         if (sourceFile.isNullOrBlank() || sourceLine <= 0) return null
-        return ReadAction.compute<CallerMethodRange?, RuntimeException> {
+        return computeReadAction<CallerMethodRange?, RuntimeException> {
             resolveUnderRead(project, EntrySourceMatcher.normalize(sourceFile), sourceLine)
         }
     }

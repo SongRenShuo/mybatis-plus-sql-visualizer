@@ -1,8 +1,8 @@
 package cn.song.mybatisplus.visualizer.ui
 
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.lang.java.JavaLanguage
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
@@ -40,11 +40,10 @@ object JavaCodeFormatter {
     private const val MAX_REFORMAT_LENGTH = 64_000
 
     /** 格式化代码片段；project 为空或内容为空 → 原样返回。 */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     fun format(project: Project?, code: String): String {
         if (code.isBlank() || project == null) return code
         if (code.length > MAX_REFORMAT_LENGTH) return lightNormalize(code)
-        val psiFile = ReadAction.compute<PsiFile, Throwable> {
+        val psiFile = computeReadAction<PsiFile, Throwable> {
             PsiFileFactory.getInstance(project)
                 .createFileFromText(SNIPPET_FILE_NAME, JavaLanguage.INSTANCE, WRAPPER_PREFIX + code + WRAPPER_SUFFIX)
         }

@@ -5,9 +5,9 @@ import cn.song.mybatisplus.visualizer.sql.canCreateSqlPsiFor
 import cn.song.mybatisplus.visualizer.ui.highlight.DatabaseSchemaResolver
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -869,7 +869,6 @@ internal fun DataSourceSelector.reuseSharedConsole(
         val consoleVf = console.javaClass.getMethod("getVirtualFile").invoke(console)
             as? com.intellij.openapi.vfs.VirtualFile
         if (consoleVf != null) {
-            @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
             com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
                 // T-ExecDocSync2 F1：同步收口为 writeVfTextViaDocument（T-EC-01 语义超集：
                 // setText-if-differ + commit + saveDocument；fileDoc==null 走 setBinaryContent）。
@@ -1827,7 +1826,7 @@ internal fun revalidate(
     if (pair == null) return null
     val (vf, psi) = pair
     val stillValid = try {
-        ReadAction.compute<Boolean, Throwable> { psi.isValid }
+        computeReadAction<Boolean, Throwable> { psi.isValid }
     } catch (e: Throwable) {
         if (FatalErrors.isFatal(e)) throw e
         false
@@ -1836,7 +1835,7 @@ internal fun revalidate(
     // 重解析 + 有效性判定同一次读锁内完成——判出的 fresh 出了锁再判 isValid 会多一次读权限要求
     //（且中间仍有失效窗口），合并后只读一次平台状态。
     val fresh = try {
-        ReadAction.compute<PsiFile?, Throwable> {
+        computeReadAction<PsiFile?, Throwable> {
             PsiManager.getInstance(project).findFile(vf)?.takeIf { it.isValid }
         }
     } catch (e: Throwable) {
@@ -1915,24 +1914,21 @@ internal fun DataSourceSelector.createTempPsiFile(
         if (FatalErrors.isFatal(e)) throw e // T-FP-02：fatal 透传
         return fail("preRefreshConverge", "${e.javaClass.simpleName}: ${e.message}")
     }
-    // T-ExecCopyFix F2b：refresh 段包 WriteIntentReadAction（详见方法 KDoc）；
-    // mapDialect 与 findFile 维持原线程原语义（setMapping 须 EDT；findFile 沿用
-    // ReadAction.compute 既有包装，与 T-M36.6-03 前行为一致）。
-    // T-ExecSlowOps-BP：**线程分流**——本函数现由 createTempPsiFileAsync 在池线程调用，
-    // BGT 上包 WIRA × 同步 refresh 会自锁（T-PrewarmWilDeadlock：持写意向锁等 RefreshSession
-    // 推进，而会话推进需 WIL/EDT，2026.2 真机 threadDump 全 IDE not responding 实证），故 BGT
-    // **裸调**；EDT 分支（本券后生产不可达，仅防御）保留 WIRA——262 平台 EDT + plain ReadAction
-    // 内同步 refresh 硬抛 write thread only（F2b 修复本体）。守卫：
-    // SyncRefreshWriteIntentGuardTest 规则二/规则三 + ExecTempFileEdtGuardTest。
+    // T-ExecCopyFix F2b：refresh 段曾包 WriteIntentReadAction（详见方法 KDoc）；
+    // T-UsageViolations P6：**去锁**——本段两支现均**裸调** refresh。
+    //   · BGT 支：T-ExecSlowOps-BP 起即裸调（BGT 上包 WIRA × 同步 refresh 会自锁——
+    //     T-PrewarmWilDeadlock：持写意向锁等 RefreshSession 推进，而会话推进需 WIL/EDT，
+    //     2026.2 真机 threadDump 全 IDE not responding 实证）。
+    //   · EDT 支（本券后生产不可达，仅防御）：同样去锁。F2b 当年要解决的是「262 平台 EDT +
+    //     plain ReadAction 内同步 refresh 硬抛 write thread only」——`RefreshSessionImpl` 的
+    //     同步 refresh 自己会在 EDT 上开写动作（字节码实证），故**不能**换成写动作包装
+    //     （嵌套写动作不合法），裸调即是平台自持写锁的那条路。原 WIRA 包装的唯一作用是
+    //     拿 `@ApiStatus.Experimental` 的类，verifier 按字节码引用计数会记一次 experimental usage。
+    // 守卫：SyncRefreshWriteIntentGuardTest 规则一/规则三 + ExecTempFileEdtGuardTest。
+    // 两支去锁后形同一处，故直接裸调（EDT/BGT 均平台合法：EDT 上同步 refresh 由
+    // RefreshSessionImpl 自持写锁推进，BGT 上裸调是 T-ExecSlowOps-BP 的既定形态）。
     val vf = try {
-        if (ApplicationManager.getApplication().isDispatchThread) {
-            com.intellij.openapi.application.WriteIntentReadAction
-                .compute<com.intellij.openapi.vfs.VirtualFile?> {
-                    LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
-                }
-        } else {
-            LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
-        }
+        LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile)
     } catch (e: Throwable) {
         if (FatalErrors.isFatal(e)) throw e // T-FP-02：fatal 透传
         return fail("refreshVfs", "${e.javaClass.simpleName}: ${e.message}")
@@ -1979,7 +1975,7 @@ internal fun DataSourceSelector.createTempPsiFile(
  * 抽成函数只为让自愈链与诊断共用同一份取法，语义与既有 `ReadAction.compute { findFile(vf) }` 逐字一致。
  */
 internal fun findExecPsi(project: Project, vf: com.intellij.openapi.vfs.VirtualFile): PsiFile? =
-    ReadAction.compute<PsiFile?, Throwable> {
+    computeReadAction<PsiFile?, Throwable> {
         PsiManager.getInstance(project).findFile(vf)
     }
 
@@ -2028,7 +2024,7 @@ internal fun DataSourceSelector.healExecPsi(
     }
     // 支 2：vf 有效但 PSI 建不出来 → 清映射重建
     val before = runCatching {
-        ReadAction.compute<String?, Throwable> { DialectPreMapping.configuredLanguageId(project, vf) }
+        computeReadAction<String?, Throwable> { DialectPreMapping.configuredLanguageId(project, vf) }
     }.getOrNull()
     val cleared = runCatching { DialectPreMapping.clearMapping(project, vf) }.getOrDefault(false)
     val healed = runCatching { findExecPsi(project, vf) }.getOrNull()
@@ -2158,7 +2154,7 @@ internal fun execPsiFailureCauseNow(project: Project, vf: com.intellij.openapi.v
         com.intellij.openapi.fileTypes.FileTypeManager.getInstance().isFileIgnored(vf)
     }.getOrDefault(false)
     val psiLanguage = runCatching {
-        ReadAction.compute<com.intellij.lang.Language?, Throwable> {
+        computeReadAction<com.intellij.lang.Language?, Throwable> {
             com.intellij.lang.LanguageUtil.getLanguageForPsi(project, vf, vf.fileType)
         }
     }.getOrNull()
@@ -2177,7 +2173,7 @@ internal fun execPsiFailureCauseNow(project: Project, vf: com.intellij.openapi.v
         parentVf != null && com.intellij.openapi.fileTypes.FileTypeManager.getInstance().isFileIgnored(parentVf)
     }.getOrDefault(false)
     val dirCanHostPsi = runCatching {
-        ReadAction.compute<Boolean, Throwable> {
+        computeReadAction<Boolean, Throwable> {
             parentVf != null && PsiManager.getInstance(project).findDirectory(parentVf) != null
         }
     }.getOrNull()
@@ -2194,7 +2190,7 @@ internal fun execPsiFailureCauseNow(project: Project, vf: com.intellij.openapi.v
 
 internal fun execPsiDiagnostics(project: Project, vf: com.intellij.openapi.vfs.VirtualFile): String {
     val mappedId = runCatching {
-        ReadAction.compute<String?, Throwable> { DialectPreMapping.configuredLanguageId(project, vf) }
+        computeReadAction<String?, Throwable> { DialectPreMapping.configuredLanguageId(project, vf) }
     }.getOrNull()
     val canPsi = runCatching {
         canCreateSqlPsiFor(mappedId?.let { DialectPreMapping.languageById(project, it) })
@@ -2213,7 +2209,7 @@ internal fun execPsiDiagnostics(project: Project, vf: com.intellij.openapi.vfs.V
     // 直接把平台**实际选中的 PSI 语言**与 IDE Build 打进失败文案：前者是决定性证据（若它抛异常，
     // 就是方言替换器在用户那台机器上直接崩），后者是唯一还没拿到的环境变量。
     val psiLangProbe = runCatching {
-        ReadAction.compute<com.intellij.lang.Language?, Throwable> {
+        computeReadAction<com.intellij.lang.Language?, Throwable> {
             com.intellij.lang.LanguageUtil.getLanguageForPsi(project, vf, vf.fileType)
         }
     }
@@ -2240,7 +2236,7 @@ internal fun execPsiDiagnostics(project: Project, vf: com.intellij.openapi.vfs.V
     // 文件级四项全绿而 findFile 恒 null 的形态，只打文件级等于把唯一能判型的信息落下了。
     val parentVf = runCatching { vf.parent }.getOrNull()
     val dirCanHostPsi = runCatching {
-        parentVf != null && ReadAction.compute<com.intellij.psi.PsiDirectory?, Throwable> {
+        parentVf != null && computeReadAction<com.intellij.psi.PsiDirectory?, Throwable> {
             PsiManager.getInstance(project).findDirectory(parentVf)
         } != null
     }.getOrNull()
@@ -2267,7 +2263,7 @@ internal fun execPsiDiagnostics(project: Project, vf: com.intellij.openapi.vfs.V
 internal fun execDirDiagnostics(project: Project, dir: java.io.File): String {
     val dirVf = runCatching { LocalFileSystem.getInstance().refreshAndFindFileByIoFile(dir) }.getOrNull()
     val dirPsi = runCatching {
-        if (dirVf == null) null else ReadAction.compute<com.intellij.psi.PsiDirectory?, Throwable> {
+        if (dirVf == null) null else computeReadAction<com.intellij.psi.PsiDirectory?, Throwable> {
             PsiManager.getInstance(project).findDirectory(dirVf)
         }
     }.getOrNull() != null
@@ -2320,7 +2316,7 @@ internal fun execDirCanHostPsi(project: Project, dir: java.io.File): Boolean {
         LocalFileSystem.getInstance().refreshAndFindFileByIoFile(dir)
     }.getOrNull() ?: return true
     val capable = runCatching {
-        ReadAction.compute<com.intellij.psi.PsiDirectory?, Throwable> {
+        computeReadAction<com.intellij.psi.PsiDirectory?, Throwable> {
             PsiManager.getInstance(project).findDirectory(dirVf)
         }
     }.getOrNull() != null

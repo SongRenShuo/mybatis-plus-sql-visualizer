@@ -12,6 +12,7 @@ import cn.song.mybatisplus.visualizer.ui.JavaCodePreviewDialog
 import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.entityCandidateSubtitle
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -19,7 +20,6 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 
 /**
@@ -40,7 +40,6 @@ import com.intellij.openapi.project.Project
  */
 class ConvertSqlToJavaAction : AnAction() {
 
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         val editor = e.getData(CommonDataKeys.EDITOR) ?: return
@@ -84,7 +83,7 @@ class ConvertSqlToJavaAction : AnAction() {
         val format = reverseFormat()
         ApplicationManager.getApplication().executeOnPooledThread {
             val payload = try {
-                ReadAction.compute<Pair<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>>, Throwable> {
+                computeReadAction<Pair<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>>, Throwable> {
                     val candidates = SqlToJavaConverter.findCandidates(project, result.tableName)
                     // 副表候选（JOIN 手动多选弹窗用）
                     val subCandidates = SqlToJavaConverter.findSubEntityCandidates(project, result.joins)
@@ -105,13 +104,12 @@ class ConvertSqlToJavaAction : AnAction() {
      * 多语句时不弹实体选择弹窗（交互复杂度过高），统一走自动推断 + 字符串列名回落；
      * 输出代码块到 [JavaCodePreviewDialog]（复制/关闭）。
      */
-    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
     private fun convertBatch(project: Project, statements: List<String>) {
         // 1. 批量解析（EDT 纯函数；错误隔离）
         val parseResults = SqlToJavaConverter.parseBatch(statements)
         // 2. 后台单次 ReadAction 实体查找（所有语句共享）
         ApplicationManager.getApplication().executeOnPooledThread {
-            val (mainCandidates, subCandidates) = ReadAction.compute<Pair<Map<Int, List<SqlToJavaConverter.EntityCandidate>>, Map<Int, Map<String, List<SqlToJavaConverter.EntityCandidate>>>>, Throwable> {
+            val (mainCandidates, subCandidates) = computeReadAction<Pair<Map<Int, List<SqlToJavaConverter.EntityCandidate>>, Map<Int, Map<String, List<SqlToJavaConverter.EntityCandidate>>>>, Throwable> {
                 SqlToJavaConverter.findCandidatesBatch(project, parseResults)
             }
             // 3. EDT 生成 + 拼接 + 弹窗（T-Perf-21：主路径补 disposed 守卫——后台查找期间项目可能已关闭）
@@ -192,8 +190,7 @@ class ConvertSqlToJavaAction : AnAction() {
                 // 继承链全部字段 + 注解 resolve，大实体耗时随字段数线性，EDT 直解析构成确认停顿；
                 // 后台 ReadAction 解析后回 EDT 展示代码预览（对齐上方 convert 的既有异步模式）。
                 ApplicationManager.getApplication().executeOnPooledThread {
-                    @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                    val resolved = ReadAction.compute<Pair<SqlToJavaConverter.EntityCandidate?, Map<String, JavaCodeGenerator.EntityTarget>>, Throwable> {
+                    val resolved = computeReadAction<Pair<SqlToJavaConverter.EntityCandidate?, Map<String, JavaCodeGenerator.EntityTarget>>, Throwable> {
                         val main = selections[EntitySelectionDialog.MAIN_KEY]?.let { SqlToJavaConverter.candidateOf(it) }
                         val subEntities = mutableMapOf<String, JavaCodeGenerator.EntityTarget>()
                         result.joins.forEach { join ->

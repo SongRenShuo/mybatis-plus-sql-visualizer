@@ -5,6 +5,9 @@ import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -95,9 +98,16 @@ internal object NewDataSourceEntry {
                         runCatching {
                             // 子项 actionPerformed 只读捕获字段，事件参数不参与（javap 实证）；
                             // place 随意给一个合法串即可。
-                            value.action.actionPerformed(
-                                AnActionEvent.createFromAnAction(
-                                    value.action, null, "MpSqlVisualizer", DataContext { _ -> null },
+                            // T-UsageViolations P1：`AnAction.actionPerformed(AnActionEvent)` 是
+                            // override-only API（只该被覆写），改走平台合规入口。
+                            // P4c：263 起 `ActionUtil.invokeAction(AnAction, AnActionEvent, Runnable)`
+                            // 弃用（消息逐字：Use [performAction(action, event)] instead），而 243 没有
+                            // `performAction` —— 走 PlatformCompatApi 跨版本壳按存在性择路。
+                            cn.song.mybatisplus.visualizer.util.PlatformCompatApi.invokeAction(
+                                value.action,
+                                AnActionEvent.createEvent(
+                                    value.action, DataContext { _ -> null }, null,
+                                    "MpSqlVisualizer", ActionUiKind.NONE, null,
                                 ),
                             )
                         }.onFailure { e ->
@@ -159,8 +169,18 @@ internal object NewDataSourceEntry {
         // 会抛 `Throwable: Do not call getChildren(null). Do not expand action groups manually.`，
         // IDE 直接记一条插件错误。这里传一个**真实的事件对象**（不是 null），并把这条路径限制在
         // 用户点击「添加数据源…」时执行（`isAvailable` 已改为纯类可达判定，不再展开组）。
-        val event = AnActionEvent.createFromDataContext("MpSqlVisualizer", null, DataContext.EMPTY_CONTEXT)
-        val children = runCatching { actionGroup.getChildren(event).toList() }.getOrNull() ?: return null
+        val event = AnActionEvent.createEvent(
+            DataContext.EMPTY_CONTEXT, null, "MpSqlVisualizer", ActionUiKind.NONE, null,
+        )
+        // T-UsageViolations P1：`ActionGroup.getChildren(AnActionEvent)` 是 override-only API
+        //（只该被覆写、不该被调用，verifyGate 判违规）。平台给 `DefaultActionGroup` 留了合规重载
+        // `getChildren(ActionManager)`——原生 `LocalDataSourceManager$NewDataSourceActionGroup`
+        // 正是 `DefaultActionGroup` 子类（243 `database-plugin.jar` javap 实证），走它即可。
+        val children = runCatching {
+            (actionGroup as? DefaultActionGroup)
+                ?.getChildren(ActionManager.getInstance())
+                ?.toList()
+        }.getOrNull() ?: return null
         val items = ArrayList<DriverItem>(children.size)
         for (action in children) {
             val text = runCatching { action.templatePresentation.text }.getOrNull()

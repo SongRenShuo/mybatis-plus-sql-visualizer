@@ -1,7 +1,6 @@
 package cn.song.mybatisplus.visualizer.update
 
 import com.intellij.icons.AllIcons
-import com.intellij.ide.plugins.PluginManagerConfigurable
 import com.intellij.ide.plugins.PluginManagerConfigurableService
 import com.intellij.ide.plugins.PluginUpdateStatus
 import com.intellij.ide.plugins.StandalonePluginUpdateChecker
@@ -28,15 +27,21 @@ import javax.swing.Icon
  * - **Marketplace 正式版**（[ManifestSource.MARKETPLACE]）→ 交给 IDE 自带插件市场
  *   （[InstallRoute.IdePluginManager]），不再碰 `UpdateApi.download` / 网关 / 动态安装。
  *
- * ## 三级兜底链
+ * ## 两级兜底链
  *
  * 1. **T1（主路径）**：子类化 [StandalonePluginUpdateChecker]，在 EDT 调 `queueUpdateCheck`，由**平台自己**
  *    查（与插件页同源，不会出现「我们提示有新版、插件页却没更新按钮」的错位）；命中同版本
  *    `PluginUpdateStatus.Update` 就调 `installPluginUpdate`（平台自带进度条 + 安装 + 重启提示）。
- * 2. **T2（回退）**：版本不符 / 查不到 / 失败 → [PluginManagerConfigurable.showPluginConfigurable]
- *    打开 Settings → Plugins 并定位本插件。
- * 3. **Service（LinkageError 兜底）**：[PluginManagerConfigurableService.showPluginConfigurableAndEnable]
- *    —— 未来某代把 T2 的两参签名删掉时接住（263 已删的是三参 `(Component, Project, Collection)` 版）。
+ * 2. **T2（回退）**：版本不符 / 查不到 / 失败 → [PluginManagerConfigurableService.showPluginConfigurableAndEnable]
+ *    打开 Settings → Plugins 并定位本插件（语义是「选中并尝试启用」，本插件本来已启用，无副作用）。
+ *
+ * ## 为什么不用 `PluginManagerConfigurable.showPluginConfigurable`
+ *
+ * 该类是**类级** `@ApiStatus.Internal`（243 源码 `PluginManagerConfigurable.java:84`）。引它会让
+ * Marketplace 把本版本判成红色 **Problems**：2026.12.21 实测 `internalApiUsages` 0→2，
+ * `resultType` 从 `WARNINGS`（黄色 Warnings）跳到 `PROBLEMS`（红色 Problems）。
+ * [PluginManagerConfigurableService] 是公开接口（无 `@ApiStatus` 标注），243/253/263 四代都有，
+ * 且四代 verifier 的 internal 清单里都没有它。
  *
  * ## 跨版本红线（详见开发计划 §3.2 / §3.4）
  *
@@ -46,9 +51,10 @@ import javax.swing.Icon
  *   透传给 `installPluginUpdate`，要读版本用四代都有的 `pluginDescriptor.version`；
  * - 不写穷尽 `when (PluginUpdateStatus)`（sealed，各代子类数不同），只用 `as? PluginUpdateStatus.Update`；
  * - 不引用 `PluginUpdateCheckService` / `PluginUpdateInfo`（243 无）；
- * - 只用 `showPluginConfigurable(Project, Collection<PluginId>)` 两参版。
+ * - 打开插件页**只**用公开的 `PluginManagerConfigurableService.showPluginConfigurableAndEnable(Project, String…)`，
+ *   不引用 `PluginManagerConfigurable`（类级 `@ApiStatus.Internal` → Marketplace 判 PROBLEMS）。
  *
- * 所有「触发 T1 / 打开 T2 / Service 兜底 / 三个安装回调」都做成可注入 seam：单测注入 fake 断言路由，
+ * 所有「触发 T1 / 打开插件页 / 三个安装回调」都做成可注入 seam：单测注入 fake 断言路由，
  * 不真调平台（真机行为留 L4 沙盒验收）。
  */
 object IdePluginMarketplaceRoute {
@@ -97,18 +103,15 @@ object IdePluginMarketplaceRoute {
     internal var directTrigger: (Project?, UpdateManifest, () -> Unit) -> Unit =
         { project, manifest, onFallback -> triggerDirectUpdate(project, manifest, onFallback) }
 
-    /** T2 seam：打开插件页并定位本插件。默认 [showPluginPage]（真调 [PluginManagerConfigurable]）。 */
+    /** T2 seam：打开插件页并定位本插件。默认 [showPluginPage]（真调 [PluginManagerConfigurableService]）。 */
     internal var pluginPageOpener: (Project?) -> Unit = { project -> showPluginPage(project) }
-
-    /** Service 兜底 seam：默认 [showPluginPageViaService]。 */
-    internal var serviceOpener: (Project?) -> Unit = { project -> showPluginPageViaService(project) }
 
     /** T1 回调工厂 seam：默认给出用户可见反馈（[defaultCallbacks]）。 */
     internal var callbacksFactory: (Project?, UpdateManifest) -> InstallCallbacks =
         { project, _ -> defaultCallbacks(project) }
 
     /**
-     * 正式版安装入口（T1 → T2 → Service）。通知动作与设置页按钮都经此进入。
+     * 正式版安装入口（T1 → T2）。通知动作与设置页按钮都经此进入。
      *
      * @param project 打开设置页用的项目上下文（可空——应用级设置页没有项目）。
      * @param manifest 待安装的市场清单（只用于版本比对，不消费其 `downloadUrl`）。
@@ -120,7 +123,6 @@ object IdePluginMarketplaceRoute {
         routeInstaller = { project, manifest -> openInIde(project, manifest) }
         directTrigger = { project, manifest, onFallback -> triggerDirectUpdate(project, manifest, onFallback) }
         pluginPageOpener = { project -> showPluginPage(project) }
-        serviceOpener = { project -> showPluginPageViaService(project) }
         callbacksFactory = { project, _ -> defaultCallbacks(project) }
         activeChecker = null
     }
@@ -133,24 +135,21 @@ object IdePluginMarketplaceRoute {
         directTrigger(project, manifest) { openPluginPageSafely(project) }
     }
 
-    /** T2 打开插件页；[LinkageError]（未来某代删了该签名）→ Service 入口。 */
+    /**
+     * 打开插件页的唯一入口（T2 回退 / T1 失败 / 安装失败共用）。
+     *
+     * [LinkageError]（未来某代删了该方法）只记日志：公开接口 [PluginManagerConfigurableService] 已经是
+     * 最后一个可用入口，不再有第二级兜底可降。
+     */
     private fun openPluginPageSafely(project: Project?) {
         try {
             pluginPageOpener(project)
         } catch (e: LinkageError) {
-            LOG.warn("PluginManagerConfigurable.showPluginConfigurable 不可用，降级 PluginManagerConfigurableService", e)
-            serviceOpener(project)
+            LOG.warn("PluginManagerConfigurableService.showPluginConfigurableAndEnable 不可用，无法打开插件页", e)
         }
     }
 
     private fun showPluginPage(project: Project?) {
-        PluginManagerConfigurable.showPluginConfigurable(
-            project,
-            listOf(PluginId.getId(UpdateSource.PLUGIN_ID)),
-        )
-    }
-
-    private fun showPluginPageViaService(project: Project?) {
         PluginManagerConfigurableService.getInstance()
             .showPluginConfigurableAndEnable(project, UpdateSource.PLUGIN_ID)
     }

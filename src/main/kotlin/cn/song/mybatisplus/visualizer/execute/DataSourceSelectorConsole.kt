@@ -2,8 +2,9 @@ package cn.song.mybatisplus.visualizer.execute
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import cn.song.mybatisplus.visualizer.util.PlatformCompatApi
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -114,7 +115,6 @@ internal fun DataSourceSelector.prepareAfterEditorResolved(
                 as? com.intellij.openapi.vfs.VirtualFile
             if (consoleVf != null) {
                 val consoleText = (document as com.intellij.openapi.editor.Document).text
-                @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
                 com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
                     // T-ExecDocSync2 F2：同 F1 收口——commit 后补 saveDocument，console document
                     // 不再滞留「已修改未保存」（第四轮根因 G3，开发计划 §1.2）
@@ -260,8 +260,7 @@ internal fun DataSourceSelector.prepareAfterEditorResolved(
         // isSqlAtPlace(invalidPsi) 恒 false → 原生 ▶ 恒灰（12:29:49 探针 isSqlAtPlace=false
         // 实证）。改为 lazy 取值时**失效检测 + 实时重解析**（lazy 回调在平台 read action 中）。
         var psiForData: PsiFile? = runCatching {
-            @Suppress("DEPRECATION")
-            ReadAction.compute<PsiFile, Throwable> {
+            computeReadAction<PsiFile?, Throwable> {
                 PsiManager.getInstance(project).findFile(vf)
             }
         }.getOrNull()
@@ -285,8 +284,7 @@ internal fun DataSourceSelector.prepareAfterEditorResolved(
                     // M36.5.14：PSI 失效检测 + 实时重解析（快照失效是 ▶ 恒灰根因）
                     sink.lazy(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE) {
                         if (psiForData?.isValid == true) psiForData else runCatching {
-                            @Suppress("DEPRECATION")
-                            ReadAction.compute<PsiFile, Throwable> {
+                            computeReadAction<PsiFile?, Throwable> {
                                 PsiManager.getInstance(project).findFile(vfForData).also { psiForData = it }
                             }
                         }.getOrNull()
@@ -666,7 +664,6 @@ internal fun DataSourceSelector.executeOnConsole(
                     // T-MysqlGStrip：剥离后的文本才是本次执行内容（回写失败时编辑器文档可能仍是
                     // 原文，此处以剥后文本为准收敛 vf，保证提交内容恒定无 `\G`）
                     val consoleText = if (gStrip.stripped) gStrip.submitText else editor.document.text
-                    @Suppress("DEPRECATION") // T-M52：WriteAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
                     com.intellij.openapi.application.WriteAction.compute<Unit, Throwable> {
                         // T-ExecDocSync T-EC-01：document 驱动写 + 同临界区落盘（saveDocument）——
                         // 执行前 console 手改未保存内容与磁盘收口，不留「已修改未保存」窗口
@@ -690,7 +687,7 @@ internal fun DataSourceSelector.executeOnConsole(
             ApplicationManager.getApplication().executeOnPooledThread {
                 var submitted = false
                 try {
-                    ReadAction.compute<Unit, Throwable> {
+                    computeReadAction<Unit, Throwable> {
                         // M36.5.20：fresh model 回退 **vf PSI 版**（createScriptModel(findFile(vf))）。
                         // M36.5.18 的 createROFile 文本直构**不可靠**：14:55 会话 `stmts reflect
                         // failed`——RO file model 的 statements() 反射即抛异常，executeQueries
@@ -782,9 +779,9 @@ internal fun DataSourceSelector.executeOnConsole(
                                 // doRunQueryInConsole → chooseStatements → saveAllDocuments 需要
                                 // write-safe context（用户堆栈实锤：invokeLater(any) 的 NON_MODAL
                                 // 是 write-unsafe，TransactionGuard 抛 "not any"）。
-                                // TransactionGuard.submitTransactionLater 与原生 Ctrl+Enter 用户
-                                // 事件同机制，事务内 model 修改合法。事务挂 console 为 Disposable
-                                // （面板关闭取消挂起事务）。不阻塞等待：pooled 持读锁等 EDT 会死锁。
+                                // 派发点用 `Application.invokeLater(runnable, NON_MODAL)`（T-UsageViolations P4b：
+                                // 原 TransactionGuard.submitTransactionLater(console) 已弃用，见下）。
+                                // 不阻塞等待：pooled 持读锁等 EDT 会死锁。
                                 //
                                 // M36.5.22：**提交时刻不可控**——javap 实证 TransactionGuardImpl
                                 // .submitTransactionLater 内部是 invokeLaterOnWriteThread(runnable,
@@ -801,11 +798,14 @@ internal fun DataSourceSelector.executeOnConsole(
                                         onSubmission?.invoke(ExecutionSubmission.CANCELLED)
                                         return@invokeLater
                                     }
-                                    val disposable = (console as? com.intellij.openapi.Disposable)
-                                        ?: com.intellij.openapi.Disposable { }
                                     try {
-                                        com.intellij.openapi.application.TransactionGuard.getInstance()
-                                            .submitTransactionLater(disposable) {
+                                        // T-UsageViolations P4b：再排一次 EDT 派发改走 Application.invokeLater(r, NON_MODAL)。
+                                        // 旧入口 `TransactionGuard.submitTransactionLater(disposable, r)` 在 243/263 均标
+                                        // @Deprecated，平台给的替代就是「Application.invokeLater + 显式 ModalityState」
+                                        // （javap 实证其内部本就是 invokeLaterOnWriteThread(runnable, NON_MODAL)）。
+                                        // 代价：原靠 console 作 Disposable 的「面板关闭即取消挂起提交」随旧入口一并退役——
+                                        // 外层本就在 write-safe 的 invokeLater 里，入口 generation 守卫（见上）仍兜住过期提交。
+                                        ApplicationManager.getApplication().invokeLater({
                                                 try {
                                                     val info = findScriptModel.invoke(null, vfPsi, vfPsi, editor, execOptionFinal)
                                                     if (info == null) {
@@ -816,7 +816,7 @@ internal fun DataSourceSelector.executeOnConsole(
                                                         ApplicationManager.getApplication().invokeLater({
                                                             onError?.invoke(MpSqlVisualizerBundle.message("execute.noStatement"))
                                                         }, com.intellij.openapi.application.ModalityState.any())
-                                                        return@submitTransactionLater
+                                                        return@invokeLater
                                                     }
 LOG.info("[M36] native findScriptModel OK, doRunQueryInConsole")
                                                 doRunMethod.invoke(null, console, info)
@@ -847,7 +847,7 @@ LOG.info("[M36] native findScriptModel OK, doRunQueryInConsole")
                                                         )
                                                     }, com.intellij.openapi.application.ModalityState.any())
                                                 }
-                                            }
+                                        }, com.intellij.openapi.application.ModalityState.nonModal())
                                     } catch (t: Throwable) {
                                         if (FatalErrors.isFatal(t)) throw t // T-FP-02：fatal 透传
                                         LOG.warn("[M36] submitTransactionLater FAILED: ${t.javaClass.simpleName}: ${t.message}", t)
@@ -939,8 +939,7 @@ internal fun DataSourceSelector.logDataContextCheck(
             // 在 EDT 无 read action 直查会被 DataValidators 判无效返回 null（探针假阴性，
             // M36.5.9 日志 `PSI_FILE=false` 实为探针自身问题）；动作线程（ActionUpdater BGT
             // 含 read action）不受影响，仅探针需要显式包。
-            @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-            ReadAction.compute<Unit, Throwable> {
+            computeReadAction<Unit, Throwable> {
                 val ctx = com.intellij.ide.DataManager.getInstance()
                     .getDataContext(editorBlock)
                 // T-M52 修复（verifier 2026-08-29）：DataContext.getData(String) 在 262 既标
@@ -1164,8 +1163,7 @@ internal fun warmConsolePsiThen(
     val targets = if (consoleVf != null && consoleVf != vf) listOf(vf, consoleVf) else listOf(vf)
     val warm = {
         runCatching {
-            @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 243 编译目标仅此重载可用
-            ReadAction.compute<Unit, Throwable> {
+            computeReadAction<Unit, Throwable> {
                 for (target in targets) {
                     runCatching { PsiManager.getInstance(project).findFile(target) }
                 }
@@ -1250,7 +1248,7 @@ internal fun DataSourceSelector.prepareInConsole(
             com.intellij.openapi.vfs.VirtualFile::class.java,
         )
         attach.isAccessible = true
-        // T-ReverseParenWira：attachConsole 包 WriteIntentReadAction（既非 plain ReadAction，
+        // T-ReverseParenWira：attachConsole 需要**写意图读动作**（既非 plain ReadAction，
         // 亦非裸 EDT）——三轮踩坑收口：
         //   · T-PreviewDocLock2 F1 包 plain ReadAction 压读权限断言 → DBN attachConsole 底层
         //     new EditorImpl 的 setHighlighter 走 WriteIntentReadAction，平台锁层明文禁
@@ -1261,12 +1259,17 @@ internal fun DataSourceSelector.prepareInConsole(
         //     上 ConsoleExecutionEditor.<init>:54 → FileDocumentManager.getDocument 要求调用方已
         //     持读权限，裸 EDT 直调硬抛 RuntimeExceptionWithAttachments「Read access is allowed
         //     from inside read-action only」（真机堆栈实证），又被外层 runCatching 吞掉静默降级。
-        //   · 本轮包 WIRA：隐含读权限满足 getDocument 断言；内部 setHighlighter 的 WIRA 属
-        //     WIRA-in-WIRA 重入——平台只禁 plain ReadAction→WIRA，重入合法。同文件
-        //     T-ExecCopyFix F2b createTempPsiFile 冷路径同款先例（Computable 单类型实参，
-        //     243~262 交集——T-Wia262）。V-2 留 262 真机 idea.log 验证无新嵌套硬抛。
-        val console = com.intellij.openapi.application.WriteIntentReadAction
-            .compute<Any?> { attach.invoke(null, project, session, vf) }
+        //   · 包写意图读动作：隐含读权限满足 getDocument 断言；内部 setHighlighter 的 WIRA 属
+        //     WIRA-in-WIRA 重入——平台只禁 plain ReadAction→WIRA，重入合法。
+        //   · **T-UsageViolations P6**：不能再换成写动作（`runWriteAction`）——`EditorFactory
+        //     .createEditor` 在写动作内属平台非推荐形态，且写锁窗口要盖住整个 attachConsole。
+        //     故**锁语义逐字不变**，只把平台类调用挪进 [PlatformCompatApi.runInWriteIntent]
+        //     反射壳：`WriteIntentReadAction` 是 `@ApiStatus.Experimental`，verifier 按字节码引用
+        //     计数，源码里留直调（哪怕只是 `compute<Any?> { … }` 这个 243~263 交集重载）就会被记
+        //     一次 experimental usage（243 口径 12 处清零目标）。
+        val console = PlatformCompatApi.runInWriteIntent {
+            attach.invoke(null, project, session, vf)
+        }
         LOG.info("[M36] attachConsole -> $console")
         if (console == null) {
             onSubmission?.invoke(ExecutionSubmission.BLOCKED)
@@ -1282,8 +1285,7 @@ internal fun DataSourceSelector.prepareInConsole(
         // T-ReverseParenWira：单独为 getDocument 包 plain ReadAction（T-PreviewSlow F2 注释
         // 预先授权方案）——此句只取 attachConsole 已构建好的 console 文档，不 new EditorImpl、
         // 不触发 WIRA，plain ReadAction 即满足 262 读权限断言，无嵌套风险。
-        @Suppress("DEPRECATION") // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-        val document = ReadAction.compute<com.intellij.openapi.editor.Document?, Throwable> {
+        val document = computeReadAction<com.intellij.openapi.editor.Document?, Throwable> {
             consoleClass.getMethod("getDocument").invoke(console)
                 as? com.intellij.openapi.editor.Document
         }

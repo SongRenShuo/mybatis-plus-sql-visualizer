@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.psi
 
 import cn.song.mybatisplus.visualizer.history.ExplainPlanKey
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.psi.PsiMethod
 import java.security.MessageDigest
@@ -40,7 +41,13 @@ object PreviewOriginScope {
     fun label(method: PsiMethod?, project: Project?): String {
         if (method == null) return ""
         val file = method.containingFile?.virtualFile ?: return ""
-        val baseDir = project?.baseDir
+        // T-UsageViolations P4b：Project.getBaseDir() 在 243/263 均标 @Deprecated。平台替代
+        // ProjectUtil.guessProjectDir 在 243 的 app-client.jar（插件编译 classpath 之外，实测
+        // 「Unresolved reference」），故按 basePath 走 LocalFileSystem 推根——本函数只用它算
+        // 日志/排障用的相对路径，猜不出即退化为文件名（原有兜底），语义等价。
+        val baseDir = project?.basePath?.let {
+            runCatching { LocalFileSystem.getInstance().findFileByPath(it) }.getOrNull()
+        }
         val relative = baseDir
             ?.let { runCatching { VfsUtilCore.getRelativePath(file, it, '/') }.getOrNull() }
             ?: file.name

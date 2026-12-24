@@ -11,7 +11,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooserFactory
-import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFileWrapper
@@ -384,9 +383,11 @@ class DiagramPanel(private val project: Project? = null) : JBPanel<DiagramPanel>
     }
 
     private fun saveBytesToFile(proj: Project, bytes: ByteArray, defaultName: String, ext: String) {
-        val descriptor = FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("diagram.export.title"),
-            MpSqlVisualizerBundle.message("diagram.export.desc"), ext)
+            MpSqlVisualizerBundle.message("diagram.export.desc"),
+            ext,
+        )
         val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, proj)
         val vfsFile: VirtualFileWrapper? = dialog.save(null as com.intellij.openapi.vfs.VirtualFile?, defaultName)
         if (vfsFile != null) {

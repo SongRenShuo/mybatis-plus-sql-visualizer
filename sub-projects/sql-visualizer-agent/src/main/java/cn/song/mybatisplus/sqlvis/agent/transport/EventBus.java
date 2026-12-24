@@ -20,6 +20,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * （复用协议键 {@code c}，协议零改动）。真丢失只剩「账本也满了收不下新模板」这一种，
  * {@link #droppedCount()} 语义随之收窄为「连计数都未能保全的真丢失」（见该方法 KDoc）。
  *
+ * <p>T-AgentOverflowAggregateFacts：账本值 = 「累计次数 + **代表事件**」不可变持有者
+ * （{@link LedgerEntry}）。券 I 起账本只记次数、出账事件只填 {@code sql/timestamp/c}，
+ * 聚合行因此丢来源（{@code sf/sl/cands}）、调用栈（{@code sd}）、方法键（{@code mk}）、
+ * 线程名（{@code th}）、目标库（{@code url}）与参数（{@code p}）；现在入账时**只存首次被逐
+ * 事件的引用**（不拷贝、不新增阻塞，宿主线程红线不变），出账时以它为底覆盖
+ * {@code sql/timestamp/aggregatedCount} 三个账本自有字段，其余字段原样带出——协议零改动
+ * （不新增 JSON 键、{@code c} 语义不变、聚合键仍是 sql 模板）。
+ *
  * <p>账本淘汰策略取舍（二选一定案）：**不再收新键**（账本满后新模板直接计真丢失，
  * 已有键照常合并）——不选「随机逐一键给新键让位」的近似 LRU：让位需要在宿主采集线程上
  * 做驱逐决策并可能把「热模板」换成「冷模板」，省下的几个冷模板计数抵不上复杂度与
@@ -57,12 +65,33 @@ public final class EventBus {
     static final int OVERFLOW_MAP_CAPACITY = 512;
 
     /**
-     * 溢出账本（券 I）：键 = 模板 sql，值 = 该模板「被逐出且尚未发出」的累计执行次数。
+     * 溢出账本条目（T-AgentOverflowAggregateFacts）：不可变持有者 = 「累计执行次数 + 代表事件」。
+     *
+     * <p>{@code representative} 是**首次**入账的那条被逐事件（该事件已离开队列、不再被任何
+     * 队列路径改写），出账时作为聚合事件的底稿——来源 / 调用栈 / 方法键 / 线程 / URL / 参数
+     * 全部沿用它的字段。只存引用不拷贝：宿主采集线程的入账路径零新增分配（新建本持有者除外）、
+     * 零新增阻塞。
+     */
+    static final class LedgerEntry {
+        /** 该模板「被逐出且尚未发出」的累计执行次数（≥1）。 */
+        final long count;
+        /** 首次入账的被逐事件（聚合事件底稿；出账时只覆盖 sql/timestamp/aggregatedCount）。 */
+        final SqlEvent representative;
+
+        LedgerEntry(long count, SqlEvent representative) {
+            this.count = count;
+            this.representative = representative;
+        }
+    }
+
+    /**
+     * 溢出账本（券 I + T-AgentOverflowAggregateFacts）：键 = 模板 sql，
+     * 值 = 该模板「被逐出且尚未发出」的累计执行次数 + 代表事件（{@link LedgerEntry}）。
      * 写入方 = 宿主采集线程（{@link #recordEvicted}，仅 {@code compute} 非阻塞）；
      * 移除方 = 唯一发送线程（{@link #drainOverflow}，出账成功才真正离开账本——失败回账下轮重试）。
      */
-    private static final ConcurrentHashMap<String, AtomicLong> OVERFLOW =
-            new ConcurrentHashMap<String, AtomicLong>();
+    private static final ConcurrentHashMap<String, LedgerEntry> OVERFLOW =
+            new ConcurrentHashMap<String, LedgerEntry>();
 
     private static volatile boolean started = false;
     private static volatile int port = 0;
@@ -203,10 +232,13 @@ public final class EventBus {
 
     /**
      * 被逐事件入账（券 I，宿主采集线程调用——红线内）：把被逐者的累计执行次数
-     * （{@code aggregatedCount} ≥1，含聚合代表自身）按模板累入 {@link #OVERFLOW}。
-     * 同模板优先级：账本已有同模板键 → 直接合并（同一模板的次数永远合并，无论队列里有没有它）；
-     * 新键仅在账本未满时创建，满则计真丢失。全程只有 {@code compute}（分段锁、非阻塞、
-     * 无 sleep/无锁等待），任何异常回落丢弃计数——绝不外抛、绝不阻塞宿主。
+     * （{@code aggregatedCount} ≥1，含聚合代表自身）按模板累入 {@link #OVERFLOW}，
+     * 并把**首次**入账的那个被逐事件存为账本代表（T-AgentOverflowAggregateFacts：
+     * 只存引用、不拷贝事件对象，出账时靠它把来源/栈/线程/URL/参数带给 IDE）。
+     * 同模板优先级：账本已有同模板键 → 直接合并次数、**保留原代表**（同一模板的次数永远合并，
+     * 无论队列里有没有它）；新键仅在账本未满时创建（值为 {@code (n, evicted)}），满则计真丢失。
+     * 全程只有 {@code compute}（分段锁、非阻塞、无 sleep/无锁等待）且只做常量工作
+     * （新建不可变持有者 / 引用赋值），任何异常回落丢弃计数——绝不外抛、绝不阻塞宿主。
      */
     private static void recordEvicted(SqlEvent evicted) {
         try {
@@ -218,14 +250,13 @@ public final class EventBus {
             final long n = Math.max(1L, (long) evicted.aggregatedCount);
             OVERFLOW.compute(template, (k, v) -> {
                 if (v != null) {
-                    v.addAndGet(n);
-                    return v;
+                    return new LedgerEntry(v.count + n, v.representative);
                 }
                 if (OVERFLOW.size() >= OVERFLOW_MAP_CAPACITY) {
                     DROPPED.incrementAndGet();
                     return null;
                 }
-                return new AtomicLong(n);
+                return new LedgerEntry(n, evicted);
             });
         } catch (Throwable t) {
             // 宿主线程红线：入账任何异常不外抛（该事件转真丢失计数，绝不影响宿主调用帧）
@@ -239,16 +270,21 @@ public final class EventBus {
     }
 
     /**
-     * 账本出账（券 I，发送线程每轮排空队列后调用）：逐条把「模板 → 累计次数」转成聚合事件
-     * 写出。时间戳取**出账时刻**（不记首入时刻——省每键第二份状态；这些本是风暴期溢出事件，
-     * 时间精度降级到「出账批次」可接受，换取宿主线程入账路径最简）。出账事件不走队列
+     * 账本出账（券 I，发送线程每轮排空队列后调用）：逐条把「模板 → 累计次数 + 代表事件」
+     * 转成聚合事件写出。时间戳取**出账时刻**（不记首入时刻——省每键第二份状态；这些本是风暴期
+     * 溢出事件，时间精度降级到「出账批次」可接受，换取宿主线程入账路径最简）。出账事件不走队列
      * （直接写帧，不再受 2048 容量约束），协议零改动（聚合计数经既有键 {@code c} 带出）。
      *
-     * <p>竞争安全：出账 = 先按键原子摘除（{@code compute} 置 null 捕获最终值——与宿主
-     * {@code compute} 入账在同一键上分段锁串行，无丢失更新），后写帧；写帧 IOException =
-     * 连接死，条目**回账**（{@link #restoreCount} 无条件并入，下轮重试）后上抛走重连——
-     * 「发出成功才离开账本」的语义以「失败必回账」等价达成。非 IO 异常（编码缺陷）该帧按
-     * 帧语义计真丢失并继续，不让毒条目卡死出账循环。键集迭代为弱一致快照：出账期间新入账
+     * <p>T-AgentOverflowAggregateFacts：出账事件**以代表事件为底**，只覆盖账本自有的三个字段
+     * （{@code sql = 模板}、{@code aggregatedCount = 累计次数}、{@code timestamp = 出账时刻}），
+     * 其余字段（{@code sf/sl/cands/sd/mk/ff/rt/th/url/p/u/err/dn}）原样沿用代表事件——聚合行
+     * 因此重新带上来源 / 调用栈 / 线程 / 目标库 / 参数（IDE 侧读取链零改动）。
+     *
+     * <p>竞争安全：出账 = 先按键原子摘除整条 {@link LedgerEntry}（{@code compute} 置 null 捕获
+     * 最终值——与宿主 {@code compute} 入账在同一键上分段锁串行，无丢失更新），后写帧；写帧
+     * IOException = 连接死，条目**回账**（{@link #restoreCount} 无条件并入，含代表事件，下轮重试）
+     * 后上抛走重连——「发出成功才离开账本」的语义以「失败必回账」等价达成。非 IO 异常（编码缺陷）
+     * 该帧按帧语义计真丢失并继续，不让毒条目卡死出账循环。键集迭代为弱一致快照：出账期间新入账
      * 的键本轮漏发、下轮补发，无丢失面。
      *
      * @return 本轮成功写出的聚合事件帧数（0 = 账本空）
@@ -260,19 +296,16 @@ public final class EventBus {
         int flushed = 0;
         final String[] keys = OVERFLOW.keySet().toArray(new String[0]);
         for (String key : keys) {
-            final long n = removeCount(key);
-            if (n <= 0L) {
+            final LedgerEntry entry = removeEntry(key);
+            if (entry == null || entry.count <= 0L) {
                 continue;
             }
-            final SqlEvent agg = new SqlEvent();
-            agg.sql = key;
-            agg.timestamp = System.currentTimeMillis();
-            agg.aggregatedCount = (int) Math.min(n, (long) Integer.MAX_VALUE);
+            final SqlEvent agg = aggregateEvent(key, entry);
             try {
                 sink.accept(agg);
                 flushed++;
             } catch (IOException io) {
-                restoreCount(key, n);
+                restoreCount(key, entry.count, entry.representative);
                 throw io;
             } catch (Throwable t) {
                 // 编码层缺陷：该聚合帧转真丢失（按帧计），继续出账不让毒条目卡循环
@@ -282,25 +315,46 @@ public final class EventBus {
         return flushed;
     }
 
-    /** 按键原子摘除账本条目并返回最终计数值（与宿主 compute 入账同键串行，无丢失更新）。 */
-    private static long removeCount(String template) {
-        final AtomicLong[] box = new AtomicLong[1];
+    /**
+     * 把一条账本条目转成聚合事件（T-AgentOverflowAggregateFacts）：以代表事件为底**原地**覆盖
+     * 账本自有的三个字段，其余字段不动。
+     *
+     * <p>为什么可以原地改写：代表事件入账时已离开队列（{@code poll} 摘除），此后只有发送线程
+     * （本方法）与回账路径持有它——出账前整条条目已被原子摘除，摘除与改写之间不存在其它读者，
+     * 故零拷贝零分配。代表事件缺失（理论边界：账本值不可变、新建条目必带代表）时回落空事件，
+     * 退化成券 I 前的 {sql, ts, c} 形态。
+     */
+    private static SqlEvent aggregateEvent(String template, LedgerEntry entry) {
+        final SqlEvent agg = entry.representative != null ? entry.representative : new SqlEvent();
+        agg.sql = template;
+        agg.timestamp = System.currentTimeMillis();
+        agg.aggregatedCount = (int) Math.min(entry.count, (long) Integer.MAX_VALUE);
+        return agg;
+    }
+
+    /** 按键原子摘除账本条目（计数 + 代表事件一起取出；与宿主 compute 入账同键串行，无丢失更新）。 */
+    private static LedgerEntry removeEntry(String template) {
+        final LedgerEntry[] box = new LedgerEntry[1];
         OVERFLOW.compute(template, (k, v) -> {
             box[0] = v;
             return null;
         });
-        return box[0] == null ? 0L : box[0].get();
+        return box[0];
     }
 
-    /** 出账失败回账（发送线程）：无条件并入（不受容量闸限制——这是复原不是新入账）。 */
-    private static void restoreCount(String template, long n) {
+    /**
+     * 出账失败回账（发送线程）：无条件并入（不受容量闸限制——这是复原不是新入账）。
+     * 计数累加；代表事件**保留账本已有的那个**（更早入账 = 更贴近首次溢出），账本无该键时
+     * 用回账带上来的代表事件复原——回账后下次出账的聚合事件仍带来源/栈/线程/URL/参数。
+     */
+    private static void restoreCount(String template, long n, SqlEvent representative) {
         try {
             OVERFLOW.compute(template, (k, v) -> {
                 if (v != null) {
-                    v.addAndGet(n);
-                    return v;
+                    return new LedgerEntry(v.count + n,
+                            v.representative != null ? v.representative : representative);
                 }
-                return new AtomicLong(n);
+                return new LedgerEntry(n, representative);
             });
         } catch (Throwable t) {
             // 回账失败（理论边界）：计数放弃（发送线程非宿主，宁可少记不多记）
@@ -347,9 +401,9 @@ public final class EventBus {
         int events = 0;
         final String[] keys = OVERFLOW.keySet().toArray(new String[0]);
         for (String key : keys) {
-            final long n = removeCount(key);
-            if (n > 0L) {
-                events += (int) Math.min(n, (long) Integer.MAX_VALUE);
+            final LedgerEntry entry = removeEntry(key);
+            if (entry != null && entry.count > 0L) {
+                events += (int) Math.min(entry.count, (long) Integer.MAX_VALUE);
             }
         }
         return events;
@@ -373,11 +427,11 @@ public final class EventBus {
         return OVERFLOW.size();
     }
 
-    /** 溢出账本当前代表的累计执行次数（券 I 测试观测：保全总量断言用）。 */
+    /** 溢出账本当前代表的累计执行次数（券 I 测试观测：保全总量断言用；= 各条目 count 之和）。 */
     static long overflowEventTotal() {
         long total = 0L;
-        for (AtomicLong v : OVERFLOW.values()) {
-            total += v.get();
+        for (LedgerEntry v : OVERFLOW.values()) {
+            total += v.count;
         }
         return total;
     }

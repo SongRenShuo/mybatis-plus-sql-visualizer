@@ -4,7 +4,6 @@ import cn.song.mybatisplus.visualizer.execute.SqlAstParser
 import net.sf.jsqlparser.expression.BinaryExpression
 import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.expression.Function
-import net.sf.jsqlparser.expression.Parenthesis
 import net.sf.jsqlparser.expression.SignedExpression
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
 import net.sf.jsqlparser.expression.operators.relational.InExpression
@@ -153,7 +152,9 @@ object SchemaValidator {
                 is Select -> ambiguous = true
                 is ParenthesedExpressionList<*> -> expr.forEach { walk(it as? Expression) }
                 is ExpressionList<*> -> expr.forEach { walk(it as? Expression) }
-                is Parenthesis -> walk(expr.expression)
+                // T-UsageViolations P2：原先还单列 `is Parenthesis -> walk(expr.expression)`——
+                // `Parenthesis extends ParenthesedExpressionList`，上一条分支已先命中，该分支不可达；
+                // 且 `Parenthesis` 自 jsqlparser 5.0 起 `@Deprecated(forRemoval)`。删除后行为不变。
                 is SignedExpression -> walk(expr.expression)
                 is BinaryExpression -> {
                     walk(expr.leftExpression)

@@ -13,7 +13,6 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
-import com.intellij.util.ui.RestartDialogImpl
 
 /**
  * 启动自动检查（M28 → 内测通道改造）：`com.intellij.postStartupActivity`（每项目触发，应用级单次守卫）——
@@ -22,7 +21,7 @@ import com.intellij.util.ui.RestartDialogImpl
  * 后台检查 Gitee 更新通道：网络失败/清单异常/已是最新/已忽略版本一律不打扰，
  * 仅发现未忽略的可用更新弹通知——`[立即安装]` 后台下载安装（状态栏进度），结果分叉
  * （T-DynUpdate）：动态热替换成功通知「已更新并立即生效」（免重启）；回退脚本路径通知
- * 「重启 IDE 生效」（`[重启 IDE]` 动作 → [RestartDialogImpl.restartWithConfirmation]）；
+ * 「重启 IDE 生效」（`[重启 IDE]` 动作 → [IdeRestartPrompt.restartWithConfirmation]）；
  * `[忽略此版本]` 写入配置（仅抑制自动通知，手动检查不受影响）；`[稍后]` 关闭通知。
  *
  * 与设置页手动检查共用 [PluginUpdateRunner]（check/downloadAndInstall 同一编排）。
@@ -283,7 +282,7 @@ class StartupUpdateCheck : ProjectActivity {
                 NotificationType.INFORMATION,
             )
             .addAction(NotificationAction.createSimple(MpSqlVisualizerBundle.message("update.notification.restart")) {
-                RestartDialogImpl.restartWithConfirmation()
+                IdeRestartPrompt.restartWithConfirmation()
             })
         runCatching { notification.notify(project) }
     }

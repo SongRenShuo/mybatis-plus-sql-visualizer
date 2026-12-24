@@ -7,7 +7,6 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewPanel
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.fileChooser.FileChooserFactory
-import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.fileChooser.FileSaverDialog
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -185,7 +184,7 @@ class ShareDialog(
     private fun exportDiagnosticHtml(source: String?) {
         val input = diagnosticInput(source) ?: return
         val html = DiagnosticReportFormatter.formatHtml(input)
-        val descriptor = FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("share.dialog.diagnosticHtml"),
             "Save diagnostic report",
             "html",
@@ -207,7 +206,7 @@ class ShareDialog(
             tableName = panel.currentTableName(),
             dialect = panel.currentDialect(),
         )
-        val descriptor = FileSaverDescriptor(
+        val descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("share.dialog.html"),
             "Save HTML report",
             "html",
