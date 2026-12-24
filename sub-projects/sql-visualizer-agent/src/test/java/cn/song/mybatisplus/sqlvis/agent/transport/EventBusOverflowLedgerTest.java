@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +29,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * T-SqlListCatchup 券 I：溢出聚合账本（被逐事件计数保全）行为守卫。
@@ -42,6 +44,11 @@ import static org.junit.Assert.assertTrue;
  * ——超限新模板计真丢失（语义收窄的正确性）、出账后容量即刻回收；④offer 入账路径红线
  * 静态断言（无 sleep/无锁等待/无 park）；⑤停采下降沿账本清零入 CLEARED（停采后不补投）；
  * ⑥SenderLoop 集成——账本条目经发送循环全部发出且聚合 count 正确。
+ *
+ * <p>T-AgentOverflowAggregateFacts 追加三件事（账本值 = 累计次数 + 代表事件）：⑦出账聚合事件
+ * 逐字段带代表事件的来源/调用栈/方法键/线程/目标库/参数/请求标签（只覆盖 sql/ts/c）；
+ * ⑧同模板多次入账计数相加、代表事件保留首次那条；⑨写帧 IOException 回账后下次出账仍带代表
+ * 事件、且回账条目可继续与新的同模板逐出合并。
  */
 public class EventBusOverflowLedgerTest {
 
@@ -153,6 +160,115 @@ public class EventBusOverflowLedgerTest {
         final String json = EventBus.encodeEvent(drained.get(0));
         assertTrue("聚合计数必须经既有协议键 c 带出（协议零改动）: " + json,
                 json.contains("\"c\":30"));
+    }
+
+    /**
+     * T-AgentOverflowAggregateFacts 判据①：账本出账的聚合事件**以代表事件为底**——来源 / 调用栈 /
+     * 方法键 / 线程 / 目标库 / 参数 / 请求标签逐字段沿用代表事件，只有账本自有的三个字段被覆盖
+     * （{@code sql} = 模板、{@code aggregatedCount} = 累计值、{@code timestamp} = 出账时刻）。
+     *
+     * <p>修复前（券 I 实现）：出账事件是 {@code new SqlEvent()} 只填 sql/ts/c ——
+     * 这九个字段全空，IDE 侧聚合行因此无来源可跳转、无 {@code [调用栈 N]}、无线程名、
+     * 无 {@code [MySQL]} 角标、参数停在 {@code ?}。
+     */
+    @Test
+    public void 溢出聚合事件保留代表事件字段_来源栈线程URL参数齐全() throws Exception {
+        fillSameTemplate(CAPACITY, "rich"); // 整队同一模板、每条字段齐全（idx 递增）
+        assertEquals("前置：队列已满", CAPACITY, EventBus.queuedCount());
+        final long droppedBefore = EventBus.droppedCount();
+
+        for (int i = 0; i < 3; i++) {
+            EventBus.offer(ev("ovf-" + i)); // 每次逐出队头那条 rich → 账本同键合并
+        }
+
+        assertEquals("入账不产生真丢失", droppedBefore, EventBus.droppedCount());
+        assertEquals("同模板只占 1 个账本键", 1, EventBus.overflowTemplateCount());
+        assertEquals("累计 3 次执行", 3L, EventBus.overflowEventTotal());
+
+        final long drainStart = System.currentTimeMillis();
+        final List<SqlEvent> drained = new ArrayList<>();
+        assertEquals("账本 1 键出账 1 帧", 1, noThrowDrain(drained));
+        final SqlEvent agg = drained.get(0);
+
+        assertEquals("聚合键仍是 sql 模板（协议零改动）", "rich", agg.sql);
+        assertEquals("aggregatedCount = 累计执行次数", 3, agg.aggregatedCount);
+        assertTrue("时间戳仍取出账时刻（口径不变，不记首入时刻）", agg.timestamp >= drainStart);
+        assertCarriesRepresentative("出账聚合事件", richEv("rich", 0), agg);
+
+        final String json = EventBus.encodeEvent(agg);
+        for (String key : new String[] {"\"sf\":", "\"sl\":", "\"cands\":", "\"mk\":", "\"ff\":",
+                "\"rt\":", "\"sd\":", "\"th\":", "\"url\":", "\"p\":", "\"c\":3"}) {
+            assertTrue("聚合事件 JSON 必须带协议键 " + key + "（键名与语义零改动）: " + json,
+                    json.contains(key));
+        }
+    }
+
+    /**
+     * T-AgentOverflowAggregateFacts 判据②：同模板多次入账 → 计数相加、**代表事件保留首次那个**
+     * （账本已有键时只累加 count，不换代表——首次溢出事件才是最贴近现场来源的那条）。
+     */
+    @Test
+    public void 同模板多次入账_计数相加_保留首次代表事件() throws Exception {
+        // 队头（第 1 条被逐）idx=0，其余条 idx=100+i：字段值互不相同，代表事件可被唯一认出
+        EventBus.offer(richEv("rich", 0));
+        for (int i = 1; i < CAPACITY; i++) {
+            EventBus.offer(richEv("rich", 100 + i));
+        }
+        assertEquals("前置：队列已满", CAPACITY, EventBus.queuedCount());
+
+        EventBus.offer(ev("ovf-0")); // 逐出队头 rich(idx=0) → 账本新键，代表 = idx 0
+        EventBus.offer(ev("ovf-1")); // 逐出 rich(idx=101) → 同键合并：计数 +1、代表不变
+
+        assertEquals("同模板只占 1 个账本键", 1, EventBus.overflowTemplateCount());
+        assertEquals("两次逐出计数相加", 2L, EventBus.overflowEventTotal());
+
+        final List<SqlEvent> drained = new ArrayList<>();
+        assertEquals(1, noThrowDrain(drained));
+        final SqlEvent agg = drained.get(0);
+        assertEquals("aggregatedCount = 2（两次逐出之和）", 2, agg.aggregatedCount);
+        assertEquals("代表事件仍是首次被逐的那条（threadName）", "worker-0", agg.threadName);
+        assertEquals("代表事件仍是首次被逐的那条（methodKey）", "Mapper0#select0", agg.methodKey);
+        assertEquals("代表事件仍是首次被逐的那条（sourceFile）",
+                "src/main/java/demo/Mapper0.java", agg.sourceFile);
+        assertEquals("代表事件仍是首次被逐的那条（sourceLine）", 100, agg.sourceLine);
+        assertEquals("代表事件仍是首次被逐的那条（url）",
+                "jdbc:mysql://db-0:3306/demo", agg.url);
+        assertEquals("代表事件仍是首次被逐的那条（requestTag）", "req-0", agg.requestTag);
+        assertCarriesRepresentative("同键合并后的聚合事件", richEv("rich", 0), agg);
+    }
+
+    /**
+     * T-AgentOverflowAggregateFacts 判据③：写帧抛 IOException（连接死）→ 整条条目（计数 + 代表
+     * 事件）回账 → 下次出账仍带代表事件的字段；回账后的条目还能继续与新的同模板逐出合并。
+     */
+    @Test
+    public void 出账IO失败回账_下次出账仍带代表事件字段() throws Exception {
+        fillSameTemplate(CAPACITY, "rich");
+        EventBus.offer(ev("ovf-0"));
+        EventBus.offer(ev("ovf-1"));
+        assertEquals("前置：账本 1 键", 1, EventBus.overflowTemplateCount());
+        assertEquals("前置：账本 2 次", 2L, EventBus.overflowEventTotal());
+
+        try {
+            EventBus.drainOverflow(e -> {
+                throw new IOException("connection dead");
+            });
+            fail("写帧 IOException 必须上抛（发送循环据此走重连）");
+        } catch (IOException expected) {
+            // 预期：连接已死
+        }
+        assertEquals("回账后条目仍在账本（发出成功才离开账本）", 1, EventBus.overflowTemplateCount());
+        assertEquals("回账后计数不丢", 2L, EventBus.overflowEventTotal());
+
+        EventBus.offer(ev("ovf-2")); // 逐出第 3 条 rich → 与回账条目合并
+        assertEquals("回账条目可继续合并同模板逐出", 3L, EventBus.overflowEventTotal());
+
+        final List<SqlEvent> drained = new ArrayList<>();
+        assertEquals("重试出账 1 帧", 1, noThrowDrain(drained));
+        final SqlEvent agg = drained.get(0);
+        assertEquals("aggregatedCount = 回账 2 + 新入账 1", 3, agg.aggregatedCount);
+        assertEquals("聚合键仍是 sql 模板", "rich", agg.sql);
+        assertCarriesRepresentative("回账后重试的聚合事件", richEv("rich", 0), agg);
     }
 
     /** 红线静态断言：offer→入账路径源码无 sleep/wait/join/synchronized/park/显式锁（宿主线程绝不阻塞）。 */
@@ -291,6 +407,78 @@ public class EventBusOverflowLedgerTest {
     private static void fillDistinct(int n) {
         for (int i = 0; i < n; i++) {
             EventBus.offer(ev("tpl-" + i));
+        }
+    }
+
+    /**
+     * 造一条「字段齐全」的事件（T-AgentOverflowAggregateFacts 判据用）：来源 / 调用栈 / 方法键 /
+     * 线程 / 目标库 / 参数 / 请求标签 / 耗时 / 影响行数 / 报错全填，且逐 {@code idx} 取值不同
+     * ——「代表事件是首次那条」可被逐字段认出。
+     */
+    private static SqlEvent richEv(String sql, int idx) {
+        final SqlEvent e = ev(sql);
+        e.sourceFile = "src/main/java/demo/Mapper" + idx + ".java";
+        e.sourceLine = 100 + idx;
+        e.sourceCandidates = Arrays.asList(
+                new String[] {e.sourceFile, String.valueOf(e.sourceLine), "demo.Mapper" + idx,
+                        "select" + idx},
+                new String[] {e.sourceFile, String.valueOf(e.sourceLine + 1), "demo.Mapper" + idx,
+                        "selectAll" + idx});
+        e.stackDigest = "demo.Mapper" + idx + "#select" + idx + ":101 <- demo.Service" + idx
+                + "#run:42";
+        e.methodKey = "Mapper" + idx + "#select" + idx;
+        e.frameFallback = true;
+        e.requestTag = "req-" + idx;
+        e.params = Arrays.asList(
+                new String[] {"1", "42", "Integer"},
+                new String[] {"2", "hello-" + idx, "String"});
+        e.url = "jdbc:mysql://db-" + idx + ":3306/demo";
+        e.threadName = "worker-" + idx;
+        e.durationNanos = 1_000_000L + idx;
+        e.updateCount = (Long) (long) idx;
+        e.errorText = "java.sql.SQLException: boom-" + idx;
+        return e;
+    }
+
+    /** 整队灌满同一模板（字段齐全、idx 递增）——「同模板多次逐出」类用例的前置。 */
+    private static void fillSameTemplate(int n, String sql) {
+        for (int i = 0; i < n; i++) {
+            EventBus.offer(richEv(sql, i));
+        }
+    }
+
+    /**
+     * 逐字段断言：出账聚合事件除账本自有三字段（sql/ts/c）外，其余字段与代表事件完全一致
+     * （T-AgentOverflowAggregateFacts 判据：来源 / 调用栈 / 方法键 / 线程 / 目标库 / 参数不丢）。
+     */
+    private static void assertCarriesRepresentative(String what, SqlEvent expected, SqlEvent actual) {
+        assertEquals(what + " methodKey 沿用代表事件", expected.methodKey, actual.methodKey);
+        assertEquals(what + " sourceFile 沿用代表事件", expected.sourceFile, actual.sourceFile);
+        assertEquals(what + " sourceLine 沿用代表事件", expected.sourceLine, actual.sourceLine);
+        assertRowsEquals(what + " sourceCandidates", expected.sourceCandidates,
+                actual.sourceCandidates);
+        assertEquals(what + " stackDigest 沿用代表事件", expected.stackDigest, actual.stackDigest);
+        assertEquals(what + " threadName 沿用代表事件", expected.threadName, actual.threadName);
+        assertEquals(what + " url 沿用代表事件", expected.url, actual.url);
+        assertRowsEquals(what + " params", expected.params, actual.params);
+        assertEquals(what + " requestTag 沿用代表事件", expected.requestTag, actual.requestTag);
+        assertEquals(what + " frameFallback 沿用代表事件", expected.frameFallback,
+                actual.frameFallback);
+        assertEquals(what + " durationNanos 沿用代表事件", expected.durationNanos,
+                actual.durationNanos);
+        assertEquals(what + " updateCount 沿用代表事件", expected.updateCount, actual.updateCount);
+        assertEquals(what + " errorText 沿用代表事件", expected.errorText, actual.errorText);
+    }
+
+    /** 行式数组列（cands / params）逐行逐列比对——{@code List<String[]>} 的 equals 是引用相等，不能用。 */
+    private static void assertRowsEquals(String what, List<String[]> expected, List<String[]> actual) {
+        assertNotNull(what + " 不得为 null", actual);
+        assertEquals(what + " 行数", expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+            assertTrue(what + " 第 " + i + " 行列值须一致：期望 "
+                            + Arrays.toString(expected.get(i)) + "，实际 "
+                            + Arrays.toString(actual.get(i)),
+                    Arrays.equals(expected.get(i), actual.get(i)));
         }
     }
 
