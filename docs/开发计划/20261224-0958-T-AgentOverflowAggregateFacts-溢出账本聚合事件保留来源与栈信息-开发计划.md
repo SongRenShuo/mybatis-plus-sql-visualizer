@@ -5,7 +5,7 @@
 > 没有 `[调用栈 N]`、没有线程名、没有 `[MySQL]` 角标、SQL 参数停留在 `?`。
 >
 > - 立项：2026-12-24 09:58（UTC+8，用户「agent 队列溢出后的聚合事件不带 mk/sd 立项」）
-> - 状态：**agent 侧已实施（待 jar 同步 + 真机）**——2026-12-24 10:40 本地提交（未推送），见 §八
+> - 状态：**已实施并推送（agent + jar 同步）；待宿主重批 jar + 真机验收**——原版仓 `84dc2573b` 已双推；移植仓 jar 已同步并本地提交 `46642ab`（未推），见 §八
 > - 改动仓：本仓（IntelliJ 版）`sub-projects/sql-visualizer-agent/`；联动 OpenIDEA 移植仓
 >   `openidea-mybatis-plus-sql-visualizer` 的 agent jar 同步与审批哈希
 
@@ -106,4 +106,5 @@ static final class LedgerEntry {
 - 改动：`EventBus.java` 账本值 `AtomicLong` → 不可变 `LedgerEntry{count, representative}`；`recordEvicted` 合并次数保留原代表/新键存引用；`drainOverflow` 的 `aggregateEvent` 以代表事件为底原地覆盖 `sql/ts/c`，其余字段沿用；`removeEntry`/`restoreCount`/`clearOverflowLedger`/`overflowEventTotal` 适配；`Jsons/SqlEvent/SenderLoop/WsSenderLoop` 与协议零改动。
 - 测试：`EventBusOverflowLedgerTest` 新增 3 例（聚合事件逐字段沿用代表事件、同模板合并保留首次代表、IOException 回账仍带代表）。读数：`EventBus*` 13 个用例 0 失败；子项目全量 346 个用例 0 失败 / 1 跳过（`AttachPoolWarmGateTest` 需真实达梦库，既有跳过）。
 - 反向验证（主控独立复核）：把 `aggregateEvent` 临时改回 `new SqlEvent()` → 新增 3 例恰好失败；恢复后全绿。
-- 待做：本仓 `jar` 产物同步到 OpenIDEA 移植仓（`scripts/sync-agent-jar.sh` + `AGENT_VERSION` + `check-agent-approval.sh` 重登记）+ 移植仓真机 CDP（停/开捕获制造溢出 → 聚合行有栈/可跳/线程/角标/参数）。
+- 联动（2026-12-24 10:44）：本仓 `jar` 产物已同步到 OpenIDEA 移植仓——`agent/mps-sql-agent.jar` 412551 字节、`AGENT_VERSION` 2026.12.5→2026.12.24、sha256 76d57c16…→ebf89d95…；移植仓 `openidea-plugin build && check .` 通过，本地提交 `46642ab`（未推送）。
+- 待做：宿主 Permissions 批准新 jar（`check-agent-approval.sh` 现报「未重批」，未批准时注入会被静默跳过）+ 移植仓真机 CDP（停/开捕获制造溢出 → 聚合行有来源可跳/栈/线程/角标/参数）。
