@@ -15,11 +15,11 @@
 | 默认关 / state 不可读 / 总闸关 / 分组关 / 非 Mapper / 无 XML / dumb / 密度门 | **PASS**（全部 0 枚） | 定向测试 |
 | 共存：定义处 / iBatis 调用处 / HQL 透传调用处 provider 不双图标 | **PASS** | 定向测试 |
 | 注册面与快捷键 | **PASS**（`plugin.xml` + `GutterGroups=mapperXml`，注册块无 shortcut） | 定向测试 |
-| 反向验证 | 待回填 | 定向测试（临时摘门） |
-| 本地相关回归 | 待回填 | 定向测试 |
-| CI gate（`build-plugin.yml mode=gate`） | 待回填 | GitHub Actions |
+| 反向验证 | **PASS（可证伪）** — 临时摘开关门 → 16 例中 1 红（`test默认关闭_调用行零图标`，`expected:<0> but was:<1>`），恢复后 16/16 绿 | 定向测试（临时摘门） |
+| 本地相关回归 | **PASS（本车道 16/16；全量 `ui.gutter.*` 446 例 6 失败均为既有 `Demo*` 夹具环境红）** | 定向测试 |
+| CI gate（`build-plugin.yml mode=gate`） | **PASS** — run `51802045412`（head `ef0084348`），`conclusion=success`；build / agenttest / test (1)~(5) / test (fast) / verify ×3 / verifyplugin / marketplace ×3 / gate 共 16 job 全 success（`registry`/`publish` 在 gate 模式为 skipped） | GitHub Actions |
 
-**总判定**：待测试/CI 回填后定稿。
+**总判定**：**PASS**（本地定向/反向/回归与 CI gate 全绿；未验项见 §六）。
 
 ## 二、复现证据（实施前基线）
 
@@ -109,7 +109,7 @@
 | `python -I dev-support/check-changelog-entry-length.py --strict` | 检查 116 条 / 超限 0 / 最长 120 字（加条目后复跑） |
 | `check-lesson-changelog-taskid.py --base 2026.12.25` | 无 D 编号（待提交后复跑） |
 | 本地 `:test` 定向 + 守卫 | 70 例 0 失败 0 错误，BUILD SUCCESSFUL |
-| CI `build-plugin.yml mode=gate` | 待回填（run id / conclusion / job 读数） |
+| CI `build-plugin.yml mode=gate` | **PASS** — run `51802045412`（head `ef0084348`，触发命令 `gh workflow run build-plugin.yml --ref lane/FR-0063-mapper-call-site-preview -f mode=gate -f branch=lane/FR-0063-mapper-call-site-preview`），`conclusion=success`；jobs：`build` / `agenttest` / `test (1)`~`test (5)` / `test (fast)` / `verify (243, ideaIU-2024.3.7.1-win)` / `verify (253, idea-2025.3.5-win)` / `verify (263, idea-2026.3-win)` / `verifyplugin` / `marketplace (243, ideaIU-2024.3.7.1-win)` / `marketplace (253, idea-2025.3.5-win)` / `marketplace (263, idea-2026.3-win)` / `gate` 全 success；`registry` / `publish` skipped（gate 模式预期） |
 
 ## 六、未验项与遗留
 

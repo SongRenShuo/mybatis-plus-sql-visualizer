@@ -2,7 +2,7 @@
 
 - 立项：2026-12-25 22:20（Asia/Shanghai）
 - 来源：用户 2026-12-25 任务书（独立第二车道，FR-0063CallSitePreview）
-- 状态：🟢 已实施（`62df1031e`）· 待 CI 收口（车道 `lane/FR-0063-mapper-call-site-preview`，worktree `.worktrees/lane-FR-0063-mapper-call-site-preview`）
+- 状态：🟢 已实施（`62df1031e`）· CI 绿（run `51802045412`，`conclusion=success`）（车道 `lane/FR-0063-mapper-call-site-preview`，worktree `.worktrees/lane-FR-0063-mapper-call-site-preview`）
 - 基线：master `c5ea4c288`
 - 并行车道：`lane/FR-0063-mapper-impl-xml`（`lane-FR-0063-mapper-impl-xml`，新增默认关设置「在调用处也显示跳转图标（上一层）」+ 调用处跳转图标 provider）。写集边界：本车道**不改** `PluginSettings.kt` / `PluginSettingsPanel.kt` / `PluginSettingsPanelSections.kt` / `PluginSettingsFolderConfigurable.kt`。
 
@@ -131,4 +131,4 @@ MyBatis Mapper XML 的预览图标 `MapperMethodPreviewLineMarkerProvider` 只�
 - **定向测试**（`MapperCallSitePreviewLineMarkerProviderTest` 16 例 + 相关守卫 11 类共 70 例）：全绿（0 failures / 0 errors）。
 - **反向验证**：临时把 `if (gutterState == null || !gutterState.callSiteSqlPreviewEnabled) return` 改为只判 null → `test默认关闭_调用行零图标` 恰红（`expected:<0> but was:<1>`，16 例 1 失败 15 通过）；恢复后全绿。
 - **相关全量**（`ui.gutter.*` + 4 个守卫类）：446 例 6 失败 1 skipped——6 例全部为 `Demo*` 夹具缺失（`..\mybatis-plus-sql-visualizer-demo\...` 旧布局路径不存在，本机 demo 仓在 `bf0a36e2` 与钉版 `f98a51f7` 不一致），与本车道改动无关的既有环境红；本车道 16 例 0 失败。
-- **CI**：待回填（`build-plugin.yml mode=gate`）。
+- **CI**：**PASS** — `build-plugin.yml mode=gate` run `51802045412`（head `ef0084348`，2026-12-25 23:00 Asia/Shanghai 完成），`conclusion=success`；build / agenttest / test (1)~(5) / test (fast) / verify ×3 / verifyplugin / marketplace ×3 / gate 共 16 job 全 success（`registry` / `publish` 在 gate 模式 skipped）。
