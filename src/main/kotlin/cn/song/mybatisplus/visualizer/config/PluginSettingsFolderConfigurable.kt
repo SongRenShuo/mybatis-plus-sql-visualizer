@@ -700,6 +700,14 @@ class PluginSettingsFolderConfigurable : Configurable {
                     "settings.section.ui", u,
                 ),
             )
+            // FR-0063：调用处（上一层）跳转图标开关（界面节）。新增开关必须登记——SettingsPanelSearchableGuardTest
+            // 断言一（禁入 UNINDEXED_SWITCH_KEYS，那是存量缺口台账）；搜「调用处/跳转/图标」应能翻到该行
+            fields.add(
+                SearchableField(
+                    b.message("settings.callSiteNavIcon"), b.message("settings.callSiteNavIcon.tip"),
+                    "settings.section.ui", u,
+                ),
+            )
             // T-PagesHql：maintainPage `<datasource>` 源语言档（界面节）
             fields.add(SearchableField(b.message("settings.pagesSource"), b.message("settings.pagesSource.tip"), "settings.section.ui", u))
             fields.add(SearchableField(b.message("settings.language"), "", "settings.section.ui", u))

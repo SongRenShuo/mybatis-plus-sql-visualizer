@@ -39,6 +39,9 @@ object GutterGroups {
         // T-CallSitePreview T1（车道 A）：调用处（上一层）预览图标——与上面两条同族同组（都是
         // 「iBatis 语句」），不新增组（计划 §5.6、§九 D4：单总开关 + 归 mapperXml，不再加组）
         "IbatisCallSitePreviewLineMarkerProvider" to "mapperXml",
+        // FR-0063：调用处（上一层）跳转图标——Service 调用 Mapper 接口方法行 → XML 语句；
+        // 与 MapperJavaToXmlLineMarkerProvider 同族（「Mapper 跳转」），归 mapperXml 组，不新增组
+        "MapperCallSiteToXmlLineMarkerProvider" to "mapperXml",
         "AnnotationSqlGutterLineMarkerProvider" to "annotation",
         "NamedQueryGutterLineMarkerProvider" to "annotation",
         "JpaGutterLineMarkerProvider" to "jpaHql",
