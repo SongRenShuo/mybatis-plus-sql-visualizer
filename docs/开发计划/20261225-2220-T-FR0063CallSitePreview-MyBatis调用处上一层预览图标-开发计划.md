@@ -2,7 +2,7 @@
 
 - 立项：2026-12-25 22:20（Asia/Shanghai）
 - 来源：用户 2026-12-25 任务书（独立第二车道，FR-0063CallSitePreview）
-- 状态：🟢 已实施（`62df1031e`）· CI 绿（run `51802045412`，`conclusion=success`）（车道 `lane/FR-0063-mapper-call-site-preview`，worktree `.worktrees/lane-FR-0063-mapper-call-site-preview`）
+- 状态：🟢 已实施 · 已合入 master（2026-12-26 merge `8d7e55fc5`；`62df1031e`；CI run `51802045412` + `51830878318` success）（车道 `lane/FR-0063-mapper-call-site-preview`）
 - 基线：master `c5ea4c288`
 - 并行车道：`lane/FR-0063-mapper-impl-xml`（`lane-FR-0063-mapper-impl-xml`，新增默认关设置「在调用处也显示跳转图标（上一层）」+ 调用处跳转图标 provider）。写集边界：本车道**不改** `PluginSettings.kt` / `PluginSettingsPanel.kt` / `PluginSettingsPanelSections.kt` / `PluginSettingsFolderConfigurable.kt`。
 
