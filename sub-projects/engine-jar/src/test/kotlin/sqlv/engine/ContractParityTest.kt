@@ -1,4 +1,4 @@
-package mpsv.engine
+package sqlv.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,7 +17,7 @@ import java.io.File
  *
  * ## 为什么放在 engine-jar 子项目的测试源集
  *
- * 被测对象 `mpsv.engine.EngineApi` 就在本子项目的主源码里；而它的主源码又是构建期由
+ * 被测对象 `sqlv.engine.EngineApi` 就在本子项目的主源码里；而它的主源码又是构建期由
  * `prepareEngineSources` 从根项目 `src/main/kotlin` 机械裁剪生成的投影。根项目的测试 classpath
  * 看不到本子项目产物，把 runner 放根测试就得给根项目加一条跨项目源码依赖（改构建面更大）。
  * `test` 源集是 `kotlin("jvm")` 插件自带的，唯二新增接线是 `testImplementation("junit:junit:4.13.2")`
