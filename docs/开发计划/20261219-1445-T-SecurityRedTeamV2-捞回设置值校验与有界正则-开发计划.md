@@ -2,8 +2,8 @@
 
 - 日期：2026-12-19 14:45（UTC+8）
 - 任务源：用户 2026-12-19 14:39「先捞两块安全增量，再删其余」——核查老线时发现 `t-security-audit-fixes` 上有**未合入 master、也未被新 SEC 分支覆盖**的两块安全增量
-- 属：`integration/T-SecurityRedTeamV2`（未合 master）
-- 状态：🟢 已实施 · gate CI `50458713238` success（16 job 全绿，未合 master）
+- 属：`integration/T-SecurityRedTeamV2`（已随 2026-12-26 merge `d46fa2c26` 合入 master）
+- 状态：🟢 已实施 · gate CI `50458713238` success（16 job 全绿；已合 master `d46fa2c26`）
 
 ## 一、背景
 

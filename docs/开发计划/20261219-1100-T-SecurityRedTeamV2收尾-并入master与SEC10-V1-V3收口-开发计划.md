@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 10:59（UTC+8）「先把 master 并进它（解掉落后的 100 笔）→ 跑 gate CI → 处理/确认上面 3 项，不要往主分支合并；处理前先生成开发计划文件再派子智能体动手」
 - 前序计划：`20261215-1035-T-SecurityRedTeamV2-外部红队方案核实与安全加固-开发计划.md`（SEC-01~11 已全部实现并落集成分支）
 - 集成分支：`integration/T-SecurityRedTeamV2`，当前头 `cc20cedd9`（三端一致），相对 master **ahead 22 / behind 100**
-- 状态：🟢 已实施 · master 已并入 + gate CI 绿（run `50441529572` success，16 job 全绿）；**未合 master**
+- 状态：🟢 已实施 · master 已并入 + gate CI 绿（run `50441529572` success，16 job 全绿）；**已合 master `d46fa2c26`（2026-12-26）**
 - 红线：**不合 master、不打 tag**；只在集成分支上并 master、推双端、跑 gate CI
 
 ---

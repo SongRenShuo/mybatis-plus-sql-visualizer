@@ -4,7 +4,7 @@
 - 任务源：用户 2026-12-19 12:32（UTC+8）「SEC-10 可以现在立项做吗」
 - 所属集成分支：`integration/T-SecurityRedTeamV2`（当前 `0d201eabd`，gate CI 50441529572 已绿）
 - 前置：SEC-04 已实现 `sha256` 完整性校验（`PluginUpdateRunner.verifySha256` + `UpdateManifest.sha256`）；SEC-10 是在其上叠加的**来源真实性**层
-- 状态：🟢 已实施 · gate CI run `50445568466` success（16 job 全绿）；已在 `integration/T-SecurityRedTeamV2`（未合 master）
+- 状态：🟢 已实施 · gate CI run `50445568466` success（16 job 全绿）；已在 `integration/T-SecurityRedTeamV2`（已随 2026-12-26 merge `d46fa2c26` 合入 master）
 - 红线：**不合 master、不打 tag**；`update/update.json` 的字段值仍由用户发版时填（AGENTS §7）
 
 ---

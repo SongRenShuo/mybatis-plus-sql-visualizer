@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15 10:35（UTC+8）
 - 任务源：用户提供的外部 md 文档《MyBatis-Plus SQL Visualizer — 攻击方案》v1.0（2026-12-15）
-- 状态：🟢 已实施 · 集成分支 `integration/T-SecurityRedTeamV2`（P0+P1 全部落地；**未合 master、未建 tag**）
+- 状态：✅ 已实施 · 已合入 master（2026-12-26 merge `d46fa2c26`；gate run `51830872543` 16 job 全绿；**未建 tag、未发版**）
 - 核实基线：`master` @ `1219ba3f1`（工作区有既有未跟踪文件，与本计划无关）
 - 核实方式：**仅源码只读核实**（读文件 + grep），未执行任何 PoC、未连真库、未启动 IDE/沙盒。
 
