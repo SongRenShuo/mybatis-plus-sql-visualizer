@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [2026.12.25] - 2026-12-25
+
+> 范围＝上一正式版 `2026.12.24` 之后到本版发行提交的全部用户可见增量。区间 26 笔（非 merge 23 笔），触及 `src/main` 的非 merge 提交 4 笔，用户可见 3 项（全部为修复，集中在 Marketplace 更新安装链）；其余为计划册、调研报告、验收文档、开发计划与发行读数回填，用户不可见。本版是 `2026.12.24` 正式版发出后、Marketplace 在售版本仍停在 `2026.12.21` 期间的更新链热修：`2026.12.24` 的 GitHub / Gitee 发行版已由用户删除（tag 保留不动），故在售版本回读为 `2026.12.21`，本版版本号 `2026.12.25` 严格大于在售最新。**用户可见更新日志按用户 2026-12-25 口径「更新日志不变」处理**：`gradle/plugin-change-notes.html` 的 `v2026.12.25` 块与 `update/preview.update.json` 的 `changeNotes` 沿用 `v2026.12.24` 块的条目文案（逐字相同，评分引导句随新块置顶），本段下列 3 条为代码侧如实落账，不进用户可见清单。按 L121 / L178 对账：`f2d9043c2` 竞品调研报告里新占的 `D339`、`D340` 是排期编号，纯文档、零 `src/main` 改动，按「发行批只核对不补账」不单独成条，登记在此；`0da6c9603` 为 T-MarketplaceHotUpdate 同能力组成（热装两处 `catch` 判 fatal、去掉未产出的 `InstallOutcome.FAILED`），条目按能力面落、引用主提交 `614acbdde`。细目见 `docs/发行说明/20261225-1250-正式版-更新链热修-发行说明.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
 ### Fixed
 
 - **点「立即安装」后进度条即时出现（T-MarketplaceHotUpdateHotfix2，`7664db73d`）**：平台检查改在立即起的后台任务里跑，不再等 2s Alarm/EDT 调度
