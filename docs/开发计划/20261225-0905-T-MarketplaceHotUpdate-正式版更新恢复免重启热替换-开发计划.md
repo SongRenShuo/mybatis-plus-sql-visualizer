@@ -170,3 +170,12 @@ internal var dynamicInstaller: (PluginUpdateStatus.Update, InstallCallbacks) -> 
 - **读数**：`:test --tests IdePluginMarketplaceRouteTest --tests BannedApiScanRuleTest --tests GuardSelfTestCoverageMetaGuardTest` **39-0-0-0**（路由 19＝原 16＋新增 3：`edtRunner` seam 派发 / 失败原样抛回 / 源码锚点「`installDynamically` 调用必须包在 `runOnEdtAndWait` 里」）；反向探针把 `runOnEdtAndWait {` 改 `run {` → 恰红 1 例（`installDynamicallyCallSiteIsWrappedInEdtDispatch`）→ 还原复绿。
 - **待办**：重打测试包（`deed.67.f5`）让用户在 263 上重测；真机通过后回填本节的 `appliedWithoutRestart=true` 读数。
 
+## 九、真机通过 + 首屏延迟热修（2026-12-25 12:2x，T-MarketplaceHotUpdateHotfix2）
+
+- **真机读数（日常 IDEA 2026.3，IU-263.9005.84；插件 deed.67.f5 → 2026.12.21）**：`12:25:39` `PluginUpdateRunner check … merged=Available(2026.12.21)` → 通知「SQL Visualizer: 发现可用更新 / 版本 2026.12.21（Marketplace 通道）」→ `12:26:59` `PluginDownloader - downloading … 2026.12.21 from https://plugins.jetbrains.com/pluginManager?…` → `12:27:35` **`marketplace hot install: installDynamically appliedWithoutRestart=true`** → `marketplace update hot-installed (version=2026.12.21, no restart required)` → 通知「SQL Visualizer 已更新 / 已更新至版本 2026.12.21，已立即生效，无需重启。」。**263 热替换链路真机 PASS**（无重启、无插件页跳转）。
+- **新问题（用户 12:28）**：点「立即安装」后要等很久才出现「正在下载插件更新」进度条。日志：通知 12:25:39 出现 → 平台 `MarketplaceRequests - Looking for the last compatible plugin updates` 到 `12:26:52` 才发（首屏被拖了几十秒）。
+- **根因**：`RouteChecker.start()` 用 `queueUpdateCheck`——它把检查挂在 `Alarm(updateDelay=2s)` 上且要等 EDT 调度；IDE 刚启动/建索引忙时被推后几十秒，用户侧＝「点了没反应」。检查本身（平台 Marketplace 搜索）只要 ~6s。
+- **修复（`7664db73d`）**：`start()` 改为点击瞬间起 `Task.Backgroundable(title = update.task.check)`，在后台线程直接调 `updateCheck`（平台本来就要求后台线程）；进度条点击即出，检查完回调再进下载任务。单测加源码锚点 `routeCheckerRunsPlatformCheckInImmediateBackgroundTask`（必须 `Task.Backgroundable` + `updateCheck {`、不得再 `queueUpdateCheck`）。
+- **读数**：`IdePluginMarketplaceRouteTest` **20-0-0-0**、`BannedApiScanRuleTest` 12-0-0-0；反向探针把 `updateCheck {` 改回 `queueUpdateCheck {` → 恰红 1 例 → 还原复绿。
+- **待办**：重打测试包（`deed.67.f6`）复测首屏延迟。
+

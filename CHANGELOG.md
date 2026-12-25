@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- **点「立即安装」后进度条即时出现（T-MarketplaceHotUpdateHotfix2，`7664db73d`）**：平台检查改在立即起的后台任务里跑，不再等 2s Alarm/EDT 调度
 - **热替换改在 EDT 调 `installDynamically`（T-MarketplaceHotUpdateHotfix，`dc15a9f90`）**：263 上后台线程调会抛 EDT only 并退化打开插件页
 - **Marketplace 更新恢复免重启热替换（T-MarketplaceHotUpdate，`614acbdde`）**：改走平台 `installDynamically`，成功即生效提示版本号，需重启仍给重启文案
 
