@@ -1,4 +1,4 @@
-package mpsv.engine
+package sqlv.engine
 
 import java.io.BufferedReader
 import java.io.FileDescriptor
@@ -7,7 +7,7 @@ import java.io.InputStreamReader
 import java.io.PrintStream
 
 /**
- * P5 最小 stdio 分发入口（`java -jar mpsv-engine-<ver>.jar --stdio`）。
+ * P5 最小 stdio 分发入口（`java -jar sqlv-engine-<ver>.jar --stdio`）。
  *
  * 每行 stdin 解析为一个 JSON 请求，按 `kind` 转发到 [EngineApi]，每行 stdout 写一个 JSON 响应。
  * 约定（与 `openidea-mybatis-plus-sql-visualizer` 的 `src/sidecar/proto.rs` 对齐）：
@@ -31,7 +31,7 @@ object StdioMain {
     @JvmStatic
     fun main(args: Array<String>) {
         if (!args.contains("--stdio")) {
-            System.err.println("mpsv-engine: run with --stdio to serve JSON lines on stdin/stdout")
+            System.err.println("sqlv-engine: run with --stdio to serve JSON lines on stdin/stdout")
             return
         }
         // 协议流**必须**显式 UTF-8：中文 Windows 上 JVM 的 stdout.encoding 仍是 GBK

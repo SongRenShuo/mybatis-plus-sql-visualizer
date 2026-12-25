@@ -1,4 +1,4 @@
-package mpsv.engine
+package sqlv.engine
 
 import cn.song.mybatisplus.visualizer.execute.SqlTypeClassifier
 import cn.song.mybatisplus.visualizer.execute.UnboundedWriteDetector

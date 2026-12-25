@@ -1,4 +1,4 @@
-package mpsv.engine
+package sqlv.engine
 
 /**
  * 冒烟入口（`sub-projects/engine-jar/smoke.sh` 调用）：三个门面各跑一例并打印 JSON。

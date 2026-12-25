@@ -5,8 +5,8 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 // T-OpenIDEAPort T0-0（2026-11-25）：纯逻辑引擎导出子项目。
 //
-// 目标：把主仓 P0 纯逻辑打成**不含任何 IntelliJ 类型**的 mpsv-engine jar，供下一代的非 IntelliJ
-// 宿主（OpenIDEA / Rust 侧）经 JSON 门面（mpsv.engine.EngineApi）消费。
+// 目标：把主仓 P0 纯逻辑打成**不含任何 IntelliJ 类型**的 sqlv-engine jar，供下一代的非 IntelliJ
+// 宿主（OpenIDEA / Rust 侧）经 JSON 门面（sqlv.engine.EngineApi）消费。
 //
 // 三条硬约束（与立项书 docs/开发计划/20261125-1530-...-P0-建仓与引擎导出-开发计划.md §1 一致）：
 //  1. **不改任何生产源码**。源集不是手工抄一份，而是构建期由 prepareEngineSources 从
@@ -407,7 +407,7 @@ tasks.processResources {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 产物：mpsv-engine-<version>.jar（自包含：engine classes + Kotlin stdlib + jsqlparser）
+// 产物：sqlv-engine-<version>.jar（自包含：engine classes + Kotlin stdlib + jsqlparser）
 // ---------------------------------------------------------------------------------------------
 
 // JDBC 驱动服务声明：两个驱动各自带一份 META-INF/services/java.sql.Driver，
@@ -426,21 +426,21 @@ val writeJdbcDriverServices = tasks.register("writeJdbcDriverServices") {
 }
 
 tasks.jar {
-    archiveBaseName.set("mpsv-engine")
+    archiveBaseName.set("sqlv-engine")
     archiveVersion.set(engineVersion.get())
     archiveClassifier.set("")
     manifest {
         attributes(
-            "Implementation-Title" to "mpsv-engine",
+            "Implementation-Title" to "sqlv-engine",
             "Implementation-Version" to engineVersion.get(),
             "Built-From" to "mybatis-plus-sql-visualizer@${rootProject.version}",
-            "Engine-Api" to "mpsv.engine.EngineApi",
+            "Engine-Api" to "sqlv.engine.EngineApi",
             // P5 的 stdio 分发入口：产物已自包含（stdlib + jsqlparser），`java -jar` 即可逐行收发 JSON。
-            "Main-Class" to "mpsv.engine.StdioMain",
+            "Main-Class" to "sqlv.engine.StdioMain",
         )
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    // 自包含：宿主只需 java -cp mpsv-engine-x.jar（P5 的跨进程调用面不组装 classpath）。
+    // 自包含：宿主只需 java -cp sqlv-engine-x.jar（P5 的跨进程调用面不组装 classpath）。
     from({
         configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }
     }) {
@@ -463,7 +463,7 @@ tasks.jar {
     dependsOn(writeJdbcDriverServices)
 }
 
-/** jar 的 sha256 落盘（build/libs/mpsv-engine-<version>.jar.sha256，`<hex>  <文件名>` 口径）。 */
+/** jar 的 sha256 落盘（build/libs/sqlv-engine-<version>.jar.sha256，`<hex>  <文件名>` 口径）。 */
 abstract class WriteSha256 : DefaultTask() {
 
     @get:InputFile
@@ -491,7 +491,7 @@ abstract class WriteSha256 : DefaultTask() {
 
 val sha256Task = tasks.register<WriteSha256>("sha256") {
     inputFile.set(tasks.jar.flatMap { it.archiveFile })
-    outputFile.set(layout.buildDirectory.file(engineVersion.map { "libs/mpsv-engine-$it.jar.sha256" }))
+    outputFile.set(layout.buildDirectory.file(engineVersion.map { "libs/sqlv-engine-$it.jar.sha256" }))
 }
 
 tasks.named("jar") { finalizedBy(sha256Task) }
@@ -535,8 +535,8 @@ abstract class VerifyNoPlatformImports : DefaultTask() {
         }
         check(classCount > 0) { "产物 jar 里没有任何 .class：$jar" }
         // 门面必须真的在（防「扫了个空 jar 全绿」）。
-        check(ZipFile(jar).use { it.getEntry("mpsv/engine/EngineApi.class") != null }) {
-            "产物缺少 mpsv/engine/EngineApi.class——引擎门面没打进去"
+        check(ZipFile(jar).use { it.getEntry("sqlv/engine/EngineApi.class") != null }) {
+            "产物缺少 sqlv/engine/EngineApi.class——引擎门面没打进去"
         }
         if (hits.isNotEmpty()) {
             throw GradleException(
