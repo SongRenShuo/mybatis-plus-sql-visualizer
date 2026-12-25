@@ -22,6 +22,7 @@
 | `ci-verify.ps1` | 每周自动 verifyPlugin 巡检（Windows 计划任务包装，日志落 `verify-logs/`） | 计划任务注册，见文件头 |
 | `verifier-ignored-problems.txt` | `verifyPlugin` / `verifyGate` 的豁免清单（`-ignored-problems` 文件） | 被 gradle 任务引用 |
 | `verifier-marketplace-baseline.txt` | `verifyMarketplace` 基线（单包形态下已登记的兼容问题块，逐块带运行期安全论证） | 被 gradle 任务引用 |
+| `check-skill-frontmatter.py` | SKILL.md frontmatter 只读守卫：扫 10 个 `.agents/skills/*/SKILL.md` 顶层非引号纯量里的 ASCII `: ` / 结尾 `:`；`--fix` 只输出加引号修复文本，`--self-test` 正反样本自检 | `python -I dev-support/check-skill-frontmatter.py`（0 告警退出 0）；`--fix` / `--self-test` |
 | `verify-target/` | verifier 的被测插件目录（产物，`.gitignore` 已忽略） | `buildPlugin` 后拷入 |
 
 ## 发行
