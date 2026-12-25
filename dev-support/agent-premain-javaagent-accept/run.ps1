@@ -1,7 +1,7 @@
 ﻿# agent premain 致命性验收（T-JRebelPremainCrash 配套，主仓侧）
 #
 # 与 demo 仓 jdk21-premain-crash-demo 同一套判据，差别只在**默认 agent jar 来源**：
-#   主仓版 → 优先 build/dist/mps-sql-agent.jar（发版前验收当前构建产物）
+#   主仓版 → 优先 build/dist/sqlv-agent.jar（发版前验收当前构建产物）
 #   demo 版 → 优先日常 IDEA 已装插件里的 agent（验收用户手上版本）
 #
 # 发版前置用法：
@@ -88,11 +88,11 @@ if (-not $AgentJar) {
     # （写成 '...\build\dist\...' 时，若该行由脚本生成，\b 会被当成退格符，路径静默损坏）
     $repoRoot = Split-Path -Parent (Split-Path -Parent $here)
     $repoJar = Join-Path $repoRoot 'sub-projects' | Join-Path -ChildPath 'sql-visualizer-agent' |
-        Join-Path -ChildPath 'build' | Join-Path -ChildPath 'dist' | Join-Path -ChildPath 'mps-sql-agent.jar'
+        Join-Path -ChildPath 'build' | Join-Path -ChildPath 'dist' | Join-Path -ChildPath 'sqlv-agent.jar'
     if (Test-Path $repoJar) { $AgentJar = $repoJar }
 }
 if (-not $AgentJar) {
-    # 兜底：日常 IDEA 装的插件会把 agent 解压到 plugins/mpsv-agent/ 下（内容定名）
+    # 兜底：日常 IDEA 装的插件会把 agent 解压到 plugins/sqlv-agent/ 下（内容定名）
     # 注意：现代 IDEA 的 plugins 目录在 **LOCALAPPDATA**（...\AppData\Local\JetBrains\...），
     # 不是 Roaming。曾按 Roaming 找导致「找不到就静默退到主仓产物」，掩盖了真实路径问题。
     $ideaRoots = @(
@@ -102,16 +102,16 @@ if (-not $AgentJar) {
         (Join-Path $env:APPDATA 'JetBrains\IntelliJIdea2026.2')
     )
     foreach ($r in $ideaRoots) {
-        $dir = Join-Path $r 'plugins\mpsv-agent'
+        $dir = Join-Path $r 'plugins\sqlv-agent'
         if (Test-Path $dir) {
-            $hit = Get-ChildItem -Path $dir -Filter 'mps-sql-agent-*.jar' -ErrorAction SilentlyContinue |
+            $hit = Get-ChildItem -Path $dir -Filter 'sqlv-agent-*.jar' -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($hit) { $AgentJar = $hit.FullName; break }
         }
     }
 }
 if (-not $AgentJar -or -not (Test-Path $AgentJar)) {
-    Write-Host '[FATAL] 未找到插件 agent jar。请用 -AgentJar <path> 指定（日常 IDEA 的 plugins/mpsv-agent/ 下）。' -ForegroundColor Red
+    Write-Host '[FATAL] 未找到插件 agent jar。请用 -AgentJar <path> 指定（日常 IDEA 的 plugins/sqlv-agent/ 下）。' -ForegroundColor Red
     exit 2
 }
 Write-Host "[info] agent = $AgentJar"

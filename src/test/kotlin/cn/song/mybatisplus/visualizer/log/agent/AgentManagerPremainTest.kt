@@ -106,10 +106,10 @@ class AgentManagerPremainTest : BasePlatformTestCase() {
         assertTrue("premain agent jar 未落盘：$jarPath", jar.isFile)
         assertTrue("premain agent jar 为空：$jarPath", jar.length() > 0L)
         // 落盘形态即「不被 deleteOnExit 提前清掉」的实现口径：插件临时目录 + 内容定名（非随机临时名）
-        assertEquals("premain jar 应落在插件临时目录的 mpsv-agent 子目录", "mpsv-agent", jar.parentFile?.name)
+        assertEquals("premain jar 应落在插件临时目录的 sqlv-agent 子目录", "sqlv-agent", jar.parentFile?.name)
         assertTrue(
-            "premain jar 名应为内容定名的 mps-sql-agent-<crc>.jar，实际 ${jar.name}",
-            Regex("""mps-sql-agent-\d+\.jar""").matches(jar.name),
+            "premain jar 名应为内容定名的 sqlv-agent-<crc>.jar，实际 ${jar.name}",
+            Regex("""sqlv-agent-\d+\.jar""").matches(jar.name),
         )
         // 重复准备复用同一路径（内容定名），不重复落盘
         val again = manager.preparePremainVmOption()!!

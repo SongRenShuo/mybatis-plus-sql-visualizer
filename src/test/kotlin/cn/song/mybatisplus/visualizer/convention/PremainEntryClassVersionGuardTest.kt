@@ -291,6 +291,6 @@ class PremainEntryClassVersionGuardTest {
         const val PREMAIN_INJECTION_PATH =
             "src/main/kotlin/cn/song/mybatisplus/visualizer/log/agent/PremainInjection.kt"
         const val AGENT_BUILD_SCRIPT = "sub-projects/sql-visualizer-agent/build.gradle.kts"
-        const val AGENT_JAR_PATH = "sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar"
+        const val AGENT_JAR_PATH = "sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar"
     }
 }

@@ -1,5 +1,5 @@
 // M56 T-M56-01：agent 字节码增强子项目。
-// 产物 mps-sql-agent.jar：Java 8 字节码（--release 8，覆盖 JDK8~26 目标应用）、ASM shade
+// 产物 sqlv-agent.jar：Java 8 字节码（--release 8，覆盖 JDK8~26 目标应用）、ASM shade
 // relocate 到私有命名空间（RelocateAsmMain 用 ASM 自身重写 ASM——不引入 shadow 插件）、
 // manifest Premain-Class/Agent-Class 同类双入口 + Can-Redefine/Can-Retransform。
 // T-OldJvmPremainGuard（2026-11-20）：两条入口指向 AgentShim（打包时降到 major 50）——
@@ -203,7 +203,7 @@ val plainAgentJar = tasks.jar
  */
 val agentFatJar = tasks.register<JavaExec>("agentFatJar") {
     group = "build"
-    description = "打 mps-sql-agent.jar：agent 类 + relocate 后的 ASM，attach/premain 双入口 manifest"
+    description = "打 sqlv-agent.jar：agent 类 + relocate 后的 ASM，attach/premain 双入口 manifest"
     dependsOn(tasks.named("relocClasses"))
     mainClass = "cn.song.mybatisplus.sqlvis.agent.build.RelocateAsmMain"
     classpath(
@@ -216,7 +216,7 @@ val agentFatJar = tasks.register<JavaExec>("agentFatJar") {
 
     val agentJarFile = plainAgentJar.flatMap { it.archiveFile }
     val asmResolved = asmFat.files
-    val outProvider = layout.buildDirectory.file("dist/mps-sql-agent.jar")
+    val outProvider = layout.buildDirectory.file("dist/sqlv-agent.jar")
     outputs.file(outProvider)
     inputs.files(agentJarFile)
     inputs.files(asmFat)

@@ -21,7 +21,7 @@
 
 ## 怎么再跑一遍
 
-1. 构建 agent 产物（`./gradlew :sql-visualizer-agent:agentFatJar`，产物在 `sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`）。
+1. 构建 agent 产物（`./gradlew :sql-visualizer-agent:agentFatJar`，产物在 `sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`）。
    产物新鲜度用**方法签名**核对更硬：修复版应为 `patchFramesWithTokenSlot(MethodNode, int)`（`javap -p` 看）。
 2. 起假接收端：`python fake_receiver.py <端口>`（仅 Python 标准库）。
 3. 用 `-javaagent` 启动目标应用（示例：demo 工程 `mybatis-plus-sql-visualizer-demo`，JDK8u181 实测可用），端口与第 2 步一致。
