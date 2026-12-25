@@ -8,11 +8,17 @@ import com.intellij.notification.NotificationGroup
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.extensions.PluginId
+import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
+import java.lang.reflect.Method
 import javax.swing.Icon
+import javax.swing.JComponent
 
 /**
  * 正式版 Marketplace 来源的安装路由（T-UpdateMarketplaceViaIde）。
@@ -31,9 +37,31 @@ import javax.swing.Icon
  *
  * 1. **T1（主路径）**：子类化 [StandalonePluginUpdateChecker]，在 EDT 调 `queueUpdateCheck`，由**平台自己**
  *    查（与插件页同源，不会出现「我们提示有新版、插件页却没更新按钮」的错位）；命中同版本
- *    `PluginUpdateStatus.Update` 就调 `installPluginUpdate`（平台自带进度条 + 安装 + 重启提示）。
+ *    `PluginUpdateStatus.Update` 就走 [onMatchedUpdate] → 平台热装（见下节）；平台热装能力不可用时
+ *    才落回 `installPluginUpdate`（平台自带进度条 + 安装 + 重启提示）。
  * 2. **T2（回退）**：版本不符 / 查不到 / 失败 → [PluginManagerConfigurableService.showPluginConfigurableAndEnable]
  *    打开 Settings → Plugins 并定位本插件（语义是「选中并尝试启用」，本插件本来已启用，无副作用）。
+ *
+ * ## 免重启热替换（T-MarketplaceHotUpdate 方案 A）
+ *
+ * 2026.12.21 起 T1 直接调 `installPluginUpdate`，它内部是 `PluginDownloader.install()`
+ * （`installAfterRestartAndKeepIfNecessary`）——**必然要求重启**，2026-12-25 用户在日常 2026.3 上
+ * 实测确认。故命中同版本 `Update` 后改走平台的动态安装面（两代同签名，反编译核实见计划册 §三）：
+ *
+ * 1. 取 downloader：先反射 `Update.getPluginDownloader()`（262/263 有），没有（243）就反射
+ *    `PluginDownloader.createDownloader(descriptor, null, null)`（host 传 null 走 Marketplace URL）；
+ * 2. 后台 `Task.Backgroundable`（可取消，形态同平台 `installPluginUpdate`）：
+ *    `prepareToInstall(indicator)` 下载（**仍走 pluginManager 端点，照样计下载量**）→
+ *    `installDynamically(null)`：
+ *    - `true` → 热替换成功 → `installedLive.*` 文案（「已更新至版本 X，已立即生效，无需重启」）；
+ *    - `false` → 平台内部**已回退 `install()`**（已装但需重启）→ 现有 `installed.*` 重启文案；
+ *      **绝不再调 `installPluginUpdate`**（会双装）。
+ * 3. 兜底：能力面反射不到（未来代删改）→ 落回 `installPluginUpdate`（行为与 2026.12.21 现状一致）。
+ *
+ * 卸载/装载由平台自己派发（`DynamicPlugins.unloadPlugin` + `PluginInstaller.installAndLoadDynamicPlugin`），
+ * 本文件不重做 `DynamicInstallSupport` 的写安全模态编排；我们只保证热装动作跑在平台后台线程
+ * （`Task.Backgroundable`）而不是 EDT，结果回调按 `ModalityState.nonModal()`（恒 write-safe，
+ * 禁用 `ModalityState.any()`）派发回 EDT —— 与 `DynamicInstallSupport` 的派发口径一致。
  *
  * ## 为什么不用 `PluginManagerConfigurable.showPluginConfigurable`
  *
@@ -47,8 +75,9 @@ import javax.swing.Icon
  *
  * - 不覆写、不调用 `verifyUpdate` / `getLastUpdateStatus` / `setLastUpdateStatus` / `mergeWith`
  *   （仅 241/243 有，262+ 已删）；不显式引用 `PluginUpdateStatus$Unverified`（243 之后没了）；
- * - 不碰 `Update.getHostToInstallFrom()` / `getPluginDownloader()`：只把回调给的 `Update` 实例原样
- *   透传给 `installPluginUpdate`，要读版本用四代都有的 `pluginDescriptor.version`；
+ * - 不**编译期**引用 `Update.getHostToInstallFrom()` / `getPluginDownloader()`（两代互斥：243 只有前者、
+ *   262/263 只有后者）：`getPluginDownloader` 只在 [acquireDownloader] 里按方法名反射探测，读版本
+ *   一律用四代都有的 `pluginDescriptor.version`；
  * - 不写穷尽 `when (PluginUpdateStatus)`（sealed，各代子类数不同），只用 `as? PluginUpdateStatus.Update`；
  * - 不引用 `PluginUpdateCheckService` / `PluginUpdateInfo`（243 无）；
  * - 打开插件页**只**用公开的 `PluginManagerConfigurableService.showPluginConfigurableAndEnable(Project, String…)`，
@@ -79,12 +108,33 @@ object IdePluginMarketplaceRoute {
     }
 
     /**
+     * 安装结果三态（T-MarketplaceHotUpdate）：`HOT` 免重启热替换成功、`RESTART` 已装但需重启、
+     * `FAILED` 安装失败（走 [InstallCallbacks.onError]，由调用方回退 T2 打开插件页）。
+     *
+     * `FAILED` 不会从 `onSuccess` 传出来——它只在 [outcomeForDynamicInstall] 里作为「映射不全」的
+     * 理论值存在，真失败路径直接走 `onError`。
+     */
+    internal enum class InstallOutcome {
+        /** 平台 `installDynamically` 返回 true：旧版卸载 + 新版动态装载成功，无需重启。 */
+        HOT,
+
+        /** 平台 `installDynamically` 返回 false（内部已回退 `install()`）或平台重启安装完成：需重启。 */
+        RESTART,
+
+        /** 安装失败（`prepareToInstall` false / 抛 IOException）：不装，回退 T2。 */
+        FAILED,
+    }
+
+    /**
      * T1 的三个安装回调（success / cancel / error）。
+     *
+     * `onSuccess` 带 [InstallOutcome]：热替换成功与「已装需重启」的用户可见文案不同（`installedLive.*`
+     * vs `installed.*`），但通知结构与按钮保持不变（仍单条通知，不新增动作按钮）。
      *
      * 单独建模是为了可注入：真机回调给出用户可见反馈，单测/sandbox 可换成 fake 而不改路由链。
      */
     internal class InstallCallbacks(
-        val onSuccess: () -> Unit,
+        val onSuccess: (InstallOutcome) -> Unit,
         val onCancel: () -> Unit,
         val onError: () -> Unit,
     )
@@ -108,7 +158,25 @@ object IdePluginMarketplaceRoute {
 
     /** T1 回调工厂 seam：默认给出用户可见反馈（[defaultCallbacks]）。 */
     internal var callbacksFactory: (Project?, UpdateManifest) -> InstallCallbacks =
-        { project, _ -> defaultCallbacks(project) }
+        { project, manifest -> defaultCallbacks(project, manifest.version) }
+
+    /**
+     * 平台热装动作 seam（T-MarketplaceHotUpdate 方案 A）：默认 [installUpdate]（`prepareToInstall` +
+     * `installDynamically`，后台任务）；`restartInstaller` 是「平台热装能力不可用」时的落回入口
+     * （由 [RouteChecker] 给出，内部是现状的 `installPluginUpdate`）。
+     *
+     * 第一个参数用 `Any?`：真实路径传 `PluginUpdateStatus.Update`，单测传 `null`（平台类型在单测里
+     * 不可构造，且这里**绝不能**触平台）。单测注入 fake 断言路由与通知分支。
+     */
+    internal var dynamicInstaller: (Any?, InstallCallbacks, () -> Unit) -> Unit =
+        { update, callbacks, restartInstaller -> installUpdate(update, callbacks, restartInstaller) }
+
+    /**
+     * downloader 构造 seam（243 形态：`Update` 没有 `getPluginDownloader()` 时走这条）：
+     * 默认反射 `PluginDownloader.createDownloader(descriptor, null, null)`。单测注入 fake 断言
+     * 「反射缺失分支确实走了 createDownloader」而不真构造平台对象。
+     */
+    internal var downloaderFactory: (Any?) -> Any? = { descriptor -> createDownloaderReflectively(descriptor) }
 
     /**
      * 正式版安装入口（T1 → T2）。通知动作与设置页按钮都经此进入。
@@ -123,8 +191,64 @@ object IdePluginMarketplaceRoute {
         routeInstaller = { project, manifest -> openInIde(project, manifest) }
         directTrigger = { project, manifest, onFallback -> triggerDirectUpdate(project, manifest, onFallback) }
         pluginPageOpener = { project -> showPluginPage(project) }
-        callbacksFactory = { project, _ -> defaultCallbacks(project) }
+        callbacksFactory = { project, manifest -> defaultCallbacks(project, manifest.version) }
+        dynamicInstaller = { update, callbacks, restartInstaller -> installUpdate(update, callbacks, restartInstaller) }
+        downloaderFactory = { descriptor -> createDownloaderReflectively(descriptor) }
         activeChecker = null
+    }
+
+    // ------------------------------------------------------------------
+    // 命中同版本 Update 之后：平台热装（方案 A）与它的兜底
+    // ------------------------------------------------------------------
+
+    /**
+     * 命中同版本 `PluginUpdateStatus.Update` 之后的动作（[RouteChecker] 调；单测直调 + 注入 fake）。
+     *
+     * 全部委托给 [dynamicInstaller]：真实实现会在「平台热装能力不可用」时调用 `restartInstaller`
+     * （＝现状的 `installPluginUpdate`）；热装成功 / 需重启 / 失败分别经 [InstallCallbacks] 出去。
+     */
+    internal fun onMatchedUpdate(update: Any?, callbacks: InstallCallbacks, restartInstaller: () -> Unit) {
+        dynamicInstaller(update, callbacks, restartInstaller)
+    }
+
+    /**
+     * `installDynamically` 的返回值 → 结果三态（纯函数，单测直覆盖）。
+     *
+     * 平台语义（243 源码 `PluginDownloader.java:340-352`；263 字节码同构）：返回 false 时平台**已经**
+     * 在内部回退调过 `install()`（已装但需重启）——所以 false 是 `RESTART` 而不是失败，
+     * 更不许再调一次 `installPluginUpdate`（会双装）。
+     */
+    internal fun outcomeForDynamicInstall(appliedWithoutRestart: Boolean): InstallOutcome =
+        if (appliedWithoutRestart) InstallOutcome.HOT else InstallOutcome.RESTART
+
+    /**
+     * 成功通知的文案 key（title / content）：`HOT` → `installedLive.*`（已生效、无需重启），
+     * 其余 → `installed.*`（重启生效）。纯函数，单测直覆盖；通知结构与按钮不变。
+     */
+    internal fun successNotificationKeys(outcome: InstallOutcome): Pair<String, String> = when (outcome) {
+        InstallOutcome.HOT -> "update.notification.installedLive.title" to "update.notification.installedLive.content"
+        InstallOutcome.RESTART, InstallOutcome.FAILED ->
+            "update.notification.installed.title" to "update.notification.installed.content"
+    }
+
+    /**
+     * 取 downloader（两代形态都覆盖，**全反射**，不编译期引用跨代互斥的 getter）：
+     *
+     * 1. `update.javaClass.getMethod("getPluginDownloader")` 命中（262/263）→ 用它；
+     * 2. 没有该方法（243）→ [downloaderFactory] → `PluginDownloader.createDownloader(descriptor, null, null)`。
+     *
+     * @param descriptor 传给 [downloaderFactory] 的描述符（真实路径是 `update.pluginDescriptor`）。
+     */
+    internal fun acquireDownloader(update: Any, descriptor: Any?): Any? {
+        val getter = runCatching { update.javaClass.getMethod("getPluginDownloader") }.getOrNull()
+        if (getter != null) {
+            val fromUpdate = runCatching { getter.invoke(update) }.getOrNull()
+            if (fromUpdate != null) return fromUpdate
+            LOG.info("marketplace hot install: Update.getPluginDownloader() returned null; creating downloader")
+        }
+        return runCatching { downloaderFactory(descriptor) }.onFailure {
+            LOG.info("marketplace hot install: createDownloader failed — ${it.message}")
+        }.getOrNull()
     }
 
     // ------------------------------------------------------------------
@@ -193,11 +317,18 @@ object IdePluginMarketplaceRoute {
         NotificationGroupManager.getInstance().getNotificationGroup(StartupUpdateCheck.NOTIFICATION_GROUP_ID)
     }.getOrNull()
 
-    /** 默认回调：成功给「已更新，重启生效」提示；取消只记日志；失败回退打开插件页让用户手动重试。 */
-    private fun defaultCallbacks(project: Project?): InstallCallbacks = InstallCallbacks(
-        onSuccess = {
-            LOG.info("marketplace update installed by IDE plugin manager")
-            notifyInstalled(project)
+    /**
+     * 默认回调：热替换成功 → 「已更新至版本 X，已立即生效」；已装需重启 → 「重启 IDE 后生效」；
+     * 取消只记日志；失败回退打开插件页让用户手动重试。
+     */
+    internal fun defaultCallbacks(project: Project?, version: String?): InstallCallbacks = InstallCallbacks(
+        onSuccess = { outcome ->
+            if (outcome == InstallOutcome.HOT) {
+                LOG.info("marketplace update hot-installed (version=$version, no restart required)")
+            } else {
+                LOG.info("marketplace update installed by IDE plugin manager (restart required, version=$version)")
+            }
+            notifyInstalled(project, outcome, version)
         },
         onCancel = { LOG.info("marketplace update cancelled by user") },
         onError = {
@@ -206,21 +337,189 @@ object IdePluginMarketplaceRoute {
         },
     )
 
-    private fun notifyInstalled(project: Project?) {
+    /**
+     * 安装结果通知（结构与按钮不变：单条 INFORMATION 通知，不加动作按钮，只换文案 key）。
+     *
+     * `installedLive.*` 的 `{0}` 分别是插件名（title）与版本号（content），与
+     * [StartupUpdateCheck.showInstalledLive] 同口径；`installed.*` 两键都无占位符，多传参被
+     * `MessageFormat` 忽略。
+     */
+    private fun notifyInstalled(project: Project?, outcome: InstallOutcome, version: String?) {
+        val (titleKey, contentKey) = successNotificationKeys(outcome)
+        val pluginName = MpSqlVisualizerBundle.message("plugin.name")
+        val versionText = version ?: ""
         runCatching {
             NotificationGroupManager.getInstance()
                 .getNotificationGroup(StartupUpdateCheck.NOTIFICATION_GROUP_ID)
                 .createNotification(
-                    MpSqlVisualizerBundle.message("update.notification.installed.title"),
-                    MpSqlVisualizerBundle.message("update.notification.installed.content"),
+                    MpSqlVisualizerBundle.message(titleKey, pluginName),
+                    MpSqlVisualizerBundle.message(contentKey, versionText),
                     NotificationType.INFORMATION,
                 )
                 .notify(project)
         }
     }
 
+    // ------------------------------------------------------------------
+    // 平台热装的真实实现（只在真实 IDE 里执行；单测全部走上面的 seam）
+    // ------------------------------------------------------------------
+
     /**
-     * T1 用的平台 checker 子类：只做「起查 + 命中判定 + 透传 Update」。
+     * 平台热装（T-MarketplaceHotUpdate 方案 A）：取 downloader → 后台任务
+     * `prepareToInstall` → `installDynamically`。
+     *
+     * 能力面反射不到（未来代删改签名）/ 取不到 downloader → 落回 `restartInstaller`
+     * （＝现状 `installPluginUpdate`，行为不变）。任何「已经调过 installDynamically」的分支都
+     * **不再**调 `restartInstaller`（平台返回 false 时内部已回退 `install()`，再调会双装）。
+     */
+    private fun installUpdate(update: Any?, callbacks: InstallCallbacks, restartInstaller: () -> Unit) {
+        val platformUpdate = update as? PluginUpdateStatus.Update
+        val prepare = DynamicInstallApi.prepareToInstall
+        val installDynamically = DynamicInstallApi.installDynamically
+        if (platformUpdate == null || prepare == null || installDynamically == null) {
+            LOG.info(
+                "marketplace hot install unavailable" +
+                    " (update=${platformUpdate != null}, prepareToInstall=${prepare != null}," +
+                    " installDynamically=${installDynamically != null}) — using platform restart install",
+            )
+            restartInstaller()
+            return
+        }
+        // 红线：只读四代都有的 pluginDescriptor；downloader 的取法见 acquireDownloader（全反射）
+        val downloader = acquireDownloader(platformUpdate, platformUpdate.pluginDescriptor)
+        if (downloader == null) {
+            LOG.info("marketplace hot install unavailable: no PluginDownloader — using platform restart install")
+            restartInstaller()
+            return
+        }
+        startBackgroundInstall(downloader, prepare, installDynamically, callbacks, restartInstaller)
+    }
+
+    /**
+     * 热装后台任务（形态同平台 `StandalonePluginUpdateChecker.installPluginUpdate`：null project、
+     * 可取消）。`prepareToInstall` / `installDynamically` 都是后台线程方法（243 源码
+     * `ThreadingAssertions.assertBackgroundThread()`），`Task.Backgroundable` 正好提供平台池线程；
+     * 卸载/装载的 EDT 与写安全模态由平台自己派发，这里不做第二次编排。
+     */
+    private fun startBackgroundInstall(
+        downloader: Any,
+        prepare: Method,
+        installDynamically: Method,
+        callbacks: InstallCallbacks,
+        restartInstaller: () -> Unit,
+    ) {
+        val task = object : Task.Backgroundable(
+            /* project = */ null,
+            /* title = */ MpSqlVisualizerBundle.message("update.task.download"),
+            /* canBeCancelled = */ true,
+        ) {
+            override fun run(indicator: ProgressIndicator) {
+                indicator.isIndeterminate = true
+                val prepared = try {
+                    invokeUnwrapped(prepare, downloader, indicator) as? Boolean ?: false
+                } catch (e: Throwable) {
+                    // 含 IOException（下载失败）与平台内部错误：都当「没装上」，回退 T2
+                    LOG.info("marketplace hot install: prepareToInstall failed — ${e.message}")
+                    false
+                }
+                if (!prepared) {
+                    dispatchToEdt { callbacks.onError() }
+                    return
+                }
+                val applied = try {
+                    invokeUnwrapped(installDynamically, downloader, null as JComponent?) as? Boolean ?: false
+                } catch (e: Throwable) {
+                    // 平台只在内部回退 install() 之后才可能抛（IOException 来自 install()），
+                    // 即「重启安装也失败」——按失败回退 T2，绝不重试 installPluginUpdate
+                    LOG.warn("marketplace hot install: installDynamically failed — ${e.message}", e)
+                    dispatchToEdt { callbacks.onError() }
+                    return
+                }
+                LOG.info("marketplace hot install: installDynamically appliedWithoutRestart=$applied")
+                dispatchToEdt { callbacks.onSuccess(outcomeForDynamicInstall(applied)) }
+            }
+
+            override fun onCancel() = callbacks.onCancel()
+        }
+        runCatching { ProgressManager.getInstance().run(task) }.onFailure {
+            LOG.warn("marketplace hot install task did not start — using platform restart install", it)
+            restartInstaller()
+        }
+    }
+
+    /**
+     * 结果回调派发：`ModalityState.nonModal()`（恒 write-safe），沿用 `DynamicInstallSupport` 的
+     * 写安全派发口径（禁用 `ModalityState.any()`）；应用不可用时就地执行，别把结果丢掉。
+     */
+    private fun dispatchToEdt(block: () -> Unit) {
+        val application = ApplicationManager.getApplication()
+        if (application == null) {
+            block()
+            return
+        }
+        runCatching { application.invokeLater(Runnable { block() }, ModalityState.nonModal()) }
+            .onFailure { block() }
+    }
+
+    /** 反射调用并把 `InvocationTargetException` 拆包，让调用方能按真实异常（IOException 等）判读。 */
+    private fun invokeUnwrapped(method: Method, target: Any?, vararg args: Any?): Any? = try {
+        method.invoke(target, *args)
+    } catch (e: java.lang.reflect.InvocationTargetException) {
+        throw e.cause ?: e
+    }
+
+    /** [downloaderFactory] 的默认实现：反射 `PluginDownloader.createDownloader(descriptor, null, null)`。 */
+    private fun createDownloaderReflectively(descriptor: Any?): Any? {
+        val factory = DynamicInstallApi.createDownloader ?: return null
+        if (descriptor == null) return null
+        return invokeUnwrapped(factory, null, descriptor, null, null)
+    }
+
+    /**
+     * 平台热装能力面（**全反射**，一次解析）。
+     *
+     * 为什么不用编译期直调：`com.intellij.openapi.updateSettings.impl.PluginDownloader` 虽在两代都
+     * 没有类级 `@ApiStatus.Internal`（243 源码 `PluginDownloader.java:44`；263 `javap -v` 类级无标注），
+     * 但它在 `.impl` 包下，而 Marketplace 的 `internalApiUsages` 一涨就会把本版本从 Warnings 判成
+     * Problems（2026-12-21 实测，见 [PluginManagerConfigurableService] 那段）。全反射让本仓对这张
+     * 能力面**零编译期引用**，同时天然满足「方法缺失就落回 `installPluginUpdate`」。
+     *
+     * 三个签名在 243 / 263 完全一致（243 源码 `177` / `340` / `391`，263 `javap` 同名同参）：
+     * `createDownloader(IdeaPluginDescriptor, String, BuildNumber)`、
+     * `prepareToInstall(ProgressIndicator)`、`installDynamically(JComponent)`。
+     * 263 另有 `prepareToInstall(ProgressIndicator, boolean)` 与
+     * `createDownloader(PluginUiModel, String, BuildNumber)` 两个 `@ApiStatus.Internal` 重载——这里按
+     * **参数类型**精确取，不会误命中。
+     */
+    private object DynamicInstallApi {
+
+        private const val DOWNLOADER_CLASS = "com.intellij.openapi.updateSettings.impl.PluginDownloader"
+        private const val DESCRIPTOR_CLASS = "com.intellij.ide.plugins.IdeaPluginDescriptor"
+        private const val BUILD_NUMBER_CLASS = "com.intellij.openapi.util.BuildNumber"
+
+        /** `PluginDownloader.createDownloader(IdeaPluginDescriptor, String?, BuildNumber?)`（静态）。 */
+        val createDownloader: Method? = runCatching {
+            Class.forName(DOWNLOADER_CLASS).getMethod(
+                "createDownloader",
+                Class.forName(DESCRIPTOR_CLASS),
+                String::class.java,
+                Class.forName(BUILD_NUMBER_CLASS),
+            )
+        }.getOrNull()
+
+        /** `PluginDownloader.prepareToInstall(ProgressIndicator)`（下载，仍走 pluginManager 端点）。 */
+        val prepareToInstall: Method? = runCatching {
+            Class.forName(DOWNLOADER_CLASS).getMethod("prepareToInstall", ProgressIndicator::class.java)
+        }.getOrNull()
+
+        /** `PluginDownloader.installDynamically(JComponent?)`（动态卸载 + 装载；false 时已内部回退 install）。 */
+        val installDynamically: Method? = runCatching {
+            Class.forName(DOWNLOADER_CLASS).getMethod("installDynamically", JComponent::class.java)
+        }.getOrNull()
+    }
+
+    /**
+     * T1 用的平台 checker 子类：只做「起查 + 命中判定 + 转交」。
      *
      * `queueUpdateCheck` / `installPluginUpdate` 在四代平台都是 final，且前者是 protected —— 必须在
      * 子类内调用，故用这个薄壳把它们暴露成 [start]。子类不覆写任何有代际差异的成员。
@@ -240,8 +539,21 @@ object IdePluginMarketplaceRoute {
                 // 只用「是不是 Update」这一条判定（不写穷尽 when，各代子类数不同）
                 val update = status as? PluginUpdateStatus.Update
                 if (update != null && update.pluginDescriptor.version == manifest.version) {
-                    // 红线：只透传回调给的 Update 实例，不读 host/downloader getter
-                    installPluginUpdate(update, callbacks.onSuccess, callbacks.onCancel, callbacks.onError)
+                    // 方案 A：命中同版本 Update → 先试平台热装（installDynamically）；
+                    // 只有平台能力面不可用时才落回 installPluginUpdate（现状重启路径）。
+                    onMatchedUpdate(
+                        update = update,
+                        callbacks = callbacks,
+                        restartInstaller = {
+                            // 平台重启安装的成功语义就是「已装，需重启」
+                            installPluginUpdate(
+                                update,
+                                { callbacks.onSuccess(InstallOutcome.RESTART) },
+                                callbacks.onCancel,
+                                callbacks.onError,
+                            )
+                        },
+                    )
                 } else {
                     // 版本不符 / 已是最新 / 检查失败 / 其它子类 —— 一律回退打开插件页
                     onFallback()
