@@ -108,7 +108,7 @@ SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动
 
 ### 8. MCP：让 AI 调用有依据的 SQL 工具
 
-Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server 调用插件的 11 个工具，获取源码渲染结果、表列结构、执行计划、历史记录和静态检查结果。插件侧支持总开关与逐工具控制。
+Claude Code、Cursor、JetBrains AI Assistant 等客户端可经 IDEA MCP Server 调用插件的 12 个工具，获取源码渲染结果、表列结构、执行计划、历史记录和静态检查结果。插件侧支持总开关与逐工具控制。
 
 <img src="https://sql-visualizer.jvtools.cn/demo/mcp-agent.gif" width="800" alt="AI Assistant 中的 agent 经 MCP 调用 SQL Visualizer 工具"/>
 

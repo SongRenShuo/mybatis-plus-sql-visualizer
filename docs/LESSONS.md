@@ -1930,7 +1930,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 ### L131 反向验证「短路某一路仍全绿」先怀疑夹具被旁路，别读成「这条机制冗余」
 
-**执行者**：仅记性（待补）
+**执行者**：人评审（季度，反向验证夹具旁路判定需读夹具语义与短路路径拓扑，机器只能数命中不能判信息量）
 **证据**：2026-12-01 本轮第一次做反向验证 A（短路模块档的源码词索引）时 9 例全绿；查夹具才发现配置类写的是 `props.put("hibernate.implicit_naming_strategy", …)`——**这个字符串本身就被同档的「配置键词索引」命中**，短路源码路后仍由另一条路满足，绿得毫无信息量。把夹具改成 API 形态（`configuration.setImplicitNamingStrategy(…INSTANCE)`，不含该字符串）后，短路源码路恰 1 红。
 **正例**：反向验证前先问「我要短路的那条路，是不是这个夹具的唯一满足路径」；同族多路并集（多路扫描 / 多候选回落 / 多档降级）尤其要先查旁路。**反例**：把「短路后仍绿」当成「该修复多余、可以删」，删掉一条真实需要的路。
 **Seen 2×（2026-12-01, 2026-12-07）**——与 [S2](规范/编码与验收标准-规范.md#s2) 互补：S2 管「摘了要红」，本条管「红的是不是你摘的那条」。**第二案 `7c7a76c33`**（D317 首次捕获轻提示）：反向摘掉「只弹一次」的置位行后 2 红，但验收条款②**点名**的「二次不弹」用例是绿的——它只断言纯函数 `shouldTip(alreadyShown = true)`，把「已弹过」这个结论当入参喂回去，根本不走置位路径；测试辅助函数还与被测函数同名（`shouldTip()` 包 `FirstCaptureSuccessTip.shouldTip`），「测到了」的错觉更难识破。同一判别动作换了个问法：**「我要摘的这条路，这个用例走不走得到」**——把结论当前提的用例，走不到。补端到端例（连捕两条、第二条不再领取，`3b62a7511`）后同刀 3 红。
@@ -2215,7 +2215,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 ### L162 字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道
 
-**执行者**：仅记性（待补）
+**执行者**：`HqlForwardedCallSiteGutterLineMarkerProviderTest` + `HqlDefinitionSiteGutterLineMarkerProviderTest`（跨边界显式通道；定义处/调用行共用 `CustomDaoHqlLocator.extractHqlTextForPreview`）
 **规则**：**「字符串 SQL/HQL 的静态可求值判定只沿同一方法体内的表达式链；值一旦跨方法边界（实参↔形参透传），必须显式建通道，否则调用行与定义处会同时零图标。」** 判据不是「HQL 内容对不对、参数形态对不对、实体能不能解析」——这三样在跨边界前后**完全一样**，变的是求值链能不能走通。所以报障进来先问一句：这条 SQL 的**字面量与执行点是不是同一个方法体**？不是就属于本族，别去查 HQL 正则、别去查实体解析、也别用「形参叫 `hql`/`sql` 就认领」这种弱启发补图标（只有图标没有内容比没图标更差）。
 
 **证据**（T-HqlPassthroughPreview，2026-12-09）：
@@ -2232,7 +2232,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 ### L163 反射调用平台 API：「能力存在」与「某个版本恰好有的工厂方法名」必须分开判，否则会把「我认不出」说成「平台不支持」
 
-**执行者**：仅记性（待补）——机器可做的形态：反射探测类都要有一份「只有新形态 / 只有旧形态 / 两者皆无 / 能力开关为假」的四形态替身用例；缺哪一形态，对应探针必须红。
+**执行者**：`PluginUpdateSourceSyncTest`（T4 反射四形态契约守卫，失败 reason 指到卡在哪一步）
 
 **规则**：**「反射探测平台能力时，判『有没有这个能力』只能看服务类/读写方法在不在；『怎么造对象』是第二个独立维度，任何单个版本才有的工厂方法名都不许当能力的必要条件。」** 判据顺序固定：服务类在不在 → `isFunctionalitySupported()` 是否为真 → 读写方法齐不齐 → 工厂形态（旧 `create*` / 新门面）→ 都没有才判「平台无此能力」。附则两条：① 失败必须能说出「卡在第几步」，别用 `runCatching{}.getOrNull()` 把原因吞成 null；② 面向用户的文案里出现「当前 IDE 版本不支持 X」之前，先去平台 jar 里把 X 的方法表打出来——这句话把锅甩给平台，一旦甩错，bug 会静默潜伏一整个大版本。
 
@@ -2249,7 +2249,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 ### L164 降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档文案也必须可区分
 
-**执行者**：仅记性（待补）——机器可做的形态：每个降级返回点都配**一对**用例（临时不可用态断言 A 档文案、真没有态断言 B 档文案，两档互相断言对方的关键词不出现），再加一次反向探针把判据挪回旧位置，确认 A 档那条恰红、B 档仍绿。
+**执行者**：`XmlEwResolverTest`（D329 W1/W2 两档文案成对断言）+ `AnnotationEwTemplatePreviewTest.testE7DumbModeSaysIndexNotReady` + `DegradedBannerWordingGuardTest`
 
 **规则**：**降级分支必须把「临时不可用」与「真的没有」分成两档返回，两档的文案也必须可区分；把二者压成一个空返回值，等于让 UI 把临时状态说成永久缺陷。**
 
@@ -2266,7 +2266,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 ### L165 沙盒验收前先证「工程模型真的导入了」：`.idea/modules.xml` 非空 **且** 日志有 `updateAllMavenProjects`；缺一条时搜索恒空，而 Maven 面板可能仍列出全部工程
 
-**执行者**：仅记性（待补）——机器可做的形态：沙盒起完后先跑一条前置检查（`test -s <demo>/.idea/modules.xml && grep -c updateAllMavenProjects <沙盒日志>`），不满足直接判「装置未就位」并中止验收，不进 GUI。
+**执行者**：`dev-support/check-sandbox-preflight.py`（工程模型导入前置判据；`--self-test` 三例）
 
 **规则**：**「起沙盒 → 开文件 → 点图标」这条链有一个隐含前提：工程模型已经导入。前提不成立时，`Ctrl+Shift+N` 与 `Find in Files` 会恒返回空，但 Maven 工具窗照样把工程列得整整齐齐**——这个假象足以让人把装置问题误判成插件缺陷（「插件没装」「功能没生效」）。判据只有两条，都可在动 GUI 之前机器判定：① demo 仓 `.idea/modules.xml` **非空**；② 沙盒日志出现 `updateAllMavenProjects`。缺任一条，先修装置再验收。
 
@@ -2307,7 +2307,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L167 平台的一次「扫描」不等于一次回调：同一元素可能被分两趟叫到，去重判据必须落在**元素级幂等**，不能靠「每趟新建的已扫描集合」
 
-**执行者**：仅记性（待补）——机器可做的形态：给慢趟写一条「同元素喂两遍」的用例（构造一次 pass 拆成 inside/outside 两批元素，各调一次），断言产出条数 = 元素数而非调用次数；再反向把判据挪回「每趟新建 set」，确认该用例恰红。
+**执行者**：`HqlForwardedCallSiteGutterLineMarkerProviderTest`（`test平台契约双趟_*` 元素级幂等用例）
 
 **规则**：**任何挂在平台 pass 回调上的产出，幂等性要由「这个元素我认领过没有」保证，而不是「这个文件我这趟扫过没有」。** 平台把一次逻辑扫描拆成多次回调是它的自由（本轮实测是同一 pass 对同一文件分 inside/outside 两次），凡是「每次调用新建状态」的去重都在这个裂缝上失效。
 
@@ -2323,7 +2323,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L168 给链路上的可选参数配默认值 = 给「漏传」留一条静默降级通道；守卫要断言「跨链产物一致」，不是「不抛异常」
 
-**执行者**：仅记性（待补）——机器可做的形态：同一个输入分别走两条链（注解链 / XML 链）断言**产物逐字相同**；再反向把某条链的实参删掉，确认该断言恰红。只断言「不抛异常 / 有非空结果」的守卫抓不到本类缺陷。
+**执行者**：`AnnotationEwTemplatePreviewTest` + `XmlEwResolverTest`（跨链产物逐字一致，无 `{{` / `${` 残留）
 
 **规则**：**带默认值的可选参数一旦被跨模块复用，漏传就是静默降级**——调用点少传一个实参既不报错也不告警，只是悄悄走默认分支，产出一个「看起来像结果」的残缺结果。因此新链路上线时，判据必须是「两条链对同一输入给出同一产物」，而不是「新链路能跑通」。
 
@@ -2373,7 +2373,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L171 共享工作区里裸 `git commit` 会把**别人已暂存**的改动一起带走——提交要带路径（`git commit -- <paths>`）
 
-**执行者**：仅记性（待补）——机器可做的形态：提交后立刻断言 `git show --name-only HEAD` ⊆ 本次声明的文件清单（`dev-support/check-commit-scope.py <期望路径…>`，不符即 FAIL）。
+**执行者**：`dev-support/check-commit-scope.py`（提交文件清单 ⊆ 声明路径，`--self-test` 四例）
 
 **规则**：多会话共用同一工作区（本例：多个 Alma 线程共用 `F:/code/Java/…/mybatis-plus-sql-visualizer`）时，**索引是共享资源**。「我只 `git add` 了自己那份」不等于「提交里只有我的文件」——别的会话可能已经 `git add` 了它在途的改动，裸 `git commit` 会把它们一起带走。提交必须把路径写在命令上：`git commit -m … -- <path1> <path2>`；提交后立刻 `git show --stat --oneline HEAD` 核对文件清单，不符就 `git reset --soft HEAD~1` + `git restore --staged <他人路径>` 重提。
 
@@ -2477,7 +2477,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L176 合并之后拿 `git diff <合并>^1 <合并> -- <路径>` 把自己刚改过的非代码资产对一遍——`git log -- 路径` 看不到合并里的回退，编译和测试也不会红
 
-**执行者**：仅记性（待补）
+**执行者**：`dev-support/check-merge-asset-diff.py`（合并对第一父逐路径 diff 为空，`--self-test` 三例）+ `dev-support/svbackup/test-svbackup.sh`
 
 **规则**：
 1. **合并提交落下之后，对自己在合并前改过的非代码资产（`dev-support/` 脚本、systemd 单元、清单、文档）逐个跑 `git diff <合并>^1 <合并> -- <路径>`**。输出应当为空；出现「自己这边的行被改回去」，就是合并把改动冲回了旧版，当场修。
@@ -2496,7 +2496,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L177 `BasePlatformTestCase` 子类的用例写成 `testXxx`、不加 `@Test`——`@Test` 配反引号名一个都发现不了，点名跑时是一条「No tests found」的失败，容易被当成修复前读数
 
-**执行者**：仅记性（待补）
+**执行者**：`Junit3SemanticsGuardTest`（JUnit3 用例 `testXxx` 命名与反引号名永不执行守卫）
 
 **规则**：
 1. **平台测试类（`BasePlatformTestCase` 及任何 `TestCase` 子类）的用例写成 `fun testXxx()`，不加 `@Test`**。JUnit 先按 JUnit 3 认 `TestCase` 子类，只收 `test` 前缀的方法；`@Test` 加反引号名的写法只用于不继承 `TestCase` 的普通 JUnit 4 类。
@@ -2536,7 +2536,7 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 ### L179 夜间全量从绿变红先分「代码回归 / 工具漂移 / 环境」——`INTERNAL_API_USAGES` 会随新代码新增 internal 用法触发，插件侧先消 usage、平台确无公开替代时按 `OVERRIDE_ONLY` 先例放行并留证
 
-**执行者**：仅记性（待补）
+**执行者**：`CI verifyGate / verifyMarketplace` + `dev-support/ci-status.py`（日志 `Verification failed with [` 等级分型；放行决议人工评审）
 
 **规则**：
 1. **夜间全量 `verifyplugin` / `marketplace` 变红，先拉失败 job 日志 grep `Verification failed with [` 定失败等级**，再对「上次绿的 commit → 本次 commit」的 `src/main` 增量看有没有新增该类用法；不要先重跑当 flaky。verifier 版本与 IDE 构建号两次一致，就是代码变了。
@@ -2557,6 +2557,8 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 **Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
 
 ### L180 多条车道各自编译过、合流后大批 `NoSuchMethodError` 是 Kotlin 增量编译残留，不是回归——`--rerun-tasks` 清不掉，必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results` 再读 XML
+
+**执行者**：`dev-support/check-lesson-kotlin-stale-build.py`（扫 test-results XML 中 `$default` / `$Case` 残留特征，--self-test 三例）
 
 **背景**（2026-12-14，三条反向链 UI 一致性车道 `390b9b769` / `afd20b3de` / `f68df11f3` 合流）：`JavaCodeGenerator.generate(...)` 新增了 `EntityUsage` 参数（带默认值 ⇒ 生成新的 `generate$default` 桥）。三条车道在各自 worktree 里编译、测试全绿；`--no-ff` 合入集成分支后首次跑定向回归，**24 类 481 例里 144 例红**，报错统一为：
 
@@ -2589,6 +2591,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L181 长任务编排口径：后台跑 + 完成通知唤醒，主控不 `sleep` 轮询；后台脚本必须自带三重硬边界（curl `--max-time`、循环上限、工具层 `timeout`）
 
+**执行者**：`dev-support/check-lesson-longtask-boundaries.py`（文档纪律 + 后台轮询脚本循环上限 / `curl --max-time` / `timeout` 边界，`--self-test` 三例）
+
 **背景**（2026-12-14，用户当场纠正两次）：派完三个子智能体后我用 `sleep 290` 一轮轮轮询，中间一度已经看到 `completed` 又空睡一轮；用户两次点明——「尽量少 sleep，sleep 长了拖慢整个任务」「不是改前台阻塞，而是后台跑 + 自动回调/通知，不要阻塞主控」。
 
 **口径（默认按此执行）**：
@@ -2613,6 +2617,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L182 两条各自全绿的车道，断言可能互斥：合流后必须跑全量（定向包绿不等于合流绿）；断言别写 `contains("t.")` 这种会被注释命中的宽串
 
+**执行者**：`CI test(1)-(5)` + `dev-support/test-shard-aggregate.py`（跨车道合流全量；宽串断言形态人工评审）
+
 **现象**（2026-12-14）：`lane/select-star-projection` 合入 master 后 `testFast` 530 类 5927 例里 **2 例红**，都在 `SqlTokenizerQuotedColumnTest`：
 - `生成投影_双引号列名不应变成 AS 别名`：`expected:<[t.]"signal",id> but was:<[]"signal",id>`
 - `生成排序_双引号列名应按列排序`：`code.contains("t.\"signal\"")` 不再成立
@@ -2636,6 +2642,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L183 同一能力的两个入口要分别验收：修好 Action 不等于修好工具窗（`SqlToJavaPanel` 的 QUERY 早退分支曾漏改）；跑 GUI 验收前先把「缺的语料」补进 demo
 
+**执行者**：人评审（季度，按「入口」逐项列验收清单需人枚举能力入口，机器只能验已写明的单入口用例）
+
 **现象**（2026-12-14 沙盒验收）：`T-QueryModeEntityType` 只改了**右键 Action** 入口（`ConvertSqlToJavaAction:81-95`：QUERY 档也查主表实体），**工具窗口面板**仍留早退分支 `SqlToJavaPanel.kt:1115`（注释自称「未完成项」）⇒ 同一 SQL 在两个入口产物不同：面板给 `QueryWrapper<CarDeviceInfo>`（表名推断占位类），Action 给真实实体。计划册写「已实施」、测试也全绿，因为测试只覆盖生成层与 Action 路径。
 
 **口径**：
@@ -2652,6 +2660,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L184 把 resolve 判定换成「文本浅判定」做快趟门，必须补类型兜底；真机验收要用探针补语料找假阳性
 
+**执行者**：`MapParamsFastPathGateTest`（名字词根命中但声明类型非 Map 的负向用例 + 类型文本门）
+
 **口径**：
 1. **快趟门「形似判定」不能只看名字**：PerfSweep36 券03 把 `JpaGutterLineMarkerProvider` 的 Map 参数门从 `MapParamsQueryLocator.isAnchor`（会 resolve 实参类型）换成 `ArgResolver.looksLikeMapArgument`（文本浅判定）后，`PsiReferenceExpression` 分支只看变量名含 `param`/`map` ⇒ `countByParams(String paramStr)` 这类同名实参被放行，gutter 出图标、点击只弹「SQL 未在光标处找到可预览的 SQL 源」（死图标）。旧代码 resolve 出 String 会拒，所以是新回归。**修法**：名字词根门之后加一道零 resolve 的声明类型文本门（沿祖先链取 `typeElement.text`，简单名须 ∈ 类型白名单或以 `Map` 结尾；取不到声明保守拒——宁可漏判去点击链补判，不出死图标）。
 2. **单元测试只覆盖了「门放行 → 点击链必出预览」的正向枚举，抓不到假阳性**：要专门补「名字命中白名单但类型不是 Map → 不出图标」的负向用例（gutter 级断言最好），否则这类回归只有真机探针能发现。
@@ -2665,6 +2675,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L185 自更新「先卸后装」必须做装载前预检；插件注册落在非动态 EP 上会让新版装不上
 
+**执行者**：`DynamicInstallSupportTest`（装载前预检）+ `DynamicEpComplianceGuardTest` + `UpdateChannelSyncGuardTest`
+
 **口径**：
 1. **「能不能动态卸载旧版」和「能不能动态装载新版」是两套平台判据**：`DynamicInstallSupport` 原先只过卸载预检（`allowLoadUnloadWithoutRestart` / `validateCanUnloadWithoutRestart`），而新版描述里的非动态 EP 只有装载判据看得见。于是「先卸后装」在 2026-12-15 真机上演成：旧版卸载成功 → 新版被平台以 `is not unload-safe because of extension to non-dynamic EP com.intellij.applicationInitializedListener` 拒绝 → 回退的启动脚本只写 `action.script` ⇒ **运行中的 IDE 里插件直接消失，只能重启**（用户报「更新后插件被卸载掉」）。
    修法：卸载前用 `DynamicPlugins.validateCanLoadWithoutRestart(descriptor)` / `checkCanLoadWithoutRestart(descriptor)`（262/263 有、243 无 ⇒ 跳过）预检；描述符取不到或平台拒绝就**不碰旧版**，直接走「重启生效」。
@@ -2677,6 +2689,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **Seen 1×（2026-12-15）**
 
 ### L186 热装卸时的 `EpBasedConfigurableGroup … notification took too long` 是平台设置树重建，不是我们的慢监听器
+
+**执行者**：人评审（季度，归因平台设置树重建需读 notifyListeners 栈与 263 反编译，机器无法判「是不是我们的慢监听器」）
 
 **口径**：
 1. **先看栈再动手**：`ExtensionPointImpl.notifyListeners$withEdtTimeQuotaCheck` + `unregisterExtensions/registerExtensions` + `DynamicPluginsSupportImpl.unloadGroups/loadGroups` ⇒ 慢的是**平台**在插件装卸时重建设置树，`Plugin to blame: <我们>` 只是「本次装卸的是谁」的标注。
@@ -2702,6 +2716,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 ### L188 知乎回答自动化：gif 能不能传先看尺寸、插图没成别接着贴、查「答过没有」要走个人主页（折叠回答不在问题列表里）
 
+**执行者**：人评审（季度，知乎站外 gif 上传静默失败与折叠回答属外部平台状态，仓内无机器判据）
+
 **口径**：
 1. **知乎 gif 上传失败是静默的，尺寸是门**：1440×1036 / 788KB 的 `wrapper-preview.gif` 在写回答、编辑回答两条路都传不上去（60s 不出现「已上传」、不出现 figure，无 toast）；1280×920 的 `xml-preview` / `wrapper-params`、1266×913 的 `mcp-agent` 秒过。选图先看宽高，别只看体积。
 2. **写回答流程里 `setInputFiles` 到 `input[type=file][accept*="image/gif"]` 是能用的**（2026-12-17 4 篇成功插图），手册 11-26「编辑器插图做不到」的旧结论只对当时那次有效；**但编辑已发布回答时同一条路不生效**——要走工具栏「图片」→ 弹窗「本地图片上传」的 `input[accept="image/*"]` → 等弹窗出现「已上传 1 张图片」→ 点「插入图片」。
@@ -2715,6 +2731,8 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **Seen 1×（2026-12-17）**
 
 ### L189 动构建脚本（buildSrc/*.gradle.kts）的合流门禁必须加跑 BuildScriptEnvCheckPhaseGuardTest（L94 守卫）
+
+**执行者**：`BuildScriptEnvCheckPhaseGuardTest` + `CI test(1)-(5)`（buildSrc / `*.gradle.kts` 改动合流门禁）
 
 **Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
 

@@ -73,7 +73,7 @@
 | SQL → Java（`Alt+Shift+J` / 右键） | QueryWrapper / LambdaQueryWrapper / Wrappers / MPJLambdaWrapper 四形态；SELECT / UPDATE / DELETE / INSERT / 多表 JOIN；GROUP BY / HAVING / DISTINCT / FOR UPDATE / UNION 子句；聚合/函数列原文回落；方言宽容（双引号标识符/十六进制/ANSI 类型字面量）；返回类型自由输入（Map/Objs/VO 类名）；生成代码可直接编译 |
 | SQL 代码补全 | 预览面板与 mapper XML / 注解 SQL 内 `Ctrl+Space`：表名、列名、`#{}` 参数名、XML 动态标签 |
 | 逻辑删除注入 | 实体含 `@TableLogic` 时自动追加 `AND deleted = 值`（值可配，默认 0） |
-| MCP 工具（AI agent）![New](https://sql-visualizer.jvtools.cn/badges/tag-new.svg) | 内置 MCP Server 十一个只读工具（IDEA 2025.2+）：渲染 SQL / 表结构 / EXPLAIN / 日志还原 / 历史检索 / 回滚预案等；Claude Code / Cursor / AI Assistant 可直接调用，设置页逐工具门控 |
+| MCP 工具（AI agent）![New](https://sql-visualizer.jvtools.cn/badges/tag-new.svg) | 内置 MCP Server 十二个只读工具（IDEA 2025.2+）：渲染 SQL / 表结构 / EXPLAIN / 日志还原 / 历史检索 / 回滚预案等；Claude Code / Cursor / AI Assistant 可直接调用，设置页逐工具门控 |
 | 一键回滚 SQL ![New](https://sql-visualizer.jvtools.cn/badges/tag-new.svg) | 预览面板「更多」菜单对 INSERT 推导逆向 DELETE 一键复制；UPDATE / DELETE 走快照查询粘贴回填的人工恢复路径；快照结果支持表格 / 文本双态并可在 CSV 编辑器中打开 |
 | 只读旁路 ![New](https://sql-visualizer.jvtools.cn/badges/tag-new.svg) | 预估影响行数、EXPLAIN 与回滚快照查询走只读旁路，不再替换预览编辑器里的 SQL；影响行数结果以顶部横幅展示 |
 | AI 上下文与脱敏 ![New](https://sql-visualizer.jvtools.cn/badges/tag-new.svg) | 「复制为 AI 上下文」输出诊断投影（可选含表列名）；展示 / 导出 / MCP 四链可开启选择性脱敏，敏感字面量以 `***` 打码 |

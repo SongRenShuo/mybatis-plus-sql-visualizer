@@ -12,7 +12,7 @@
 - 运行环境：IntelliJ IDEA（IU）2025.2 及以上，IDE 内置 MCP Server。更老版本或未装 MCP Server 的环境插件零影响，工具不注册。
 - 插件侧开关：设置页「MCP 工具」子页有总开关（启用/停用插件 MCP 功能）和工具级启用/禁用清单。插件开关与 IDE「工具 → MCP 服务器」的平台开关相互独立，两处都要开 agent 才看得见工具。
 - 生效时机：开关切换在下一次工具列表刷新或新会话即生效，不需要重启 IDE。
-- 工具命名：全部工具带 `sqlv_` 前缀，共十一个，全部只读（readOnlyHint=true，destructiveHint=false）——没有任何工具会执行你给的 SQL 或改动项目文件。
+- 工具命名：全部工具带 `sqlv_` 前缀，共十二个（含 `sqlv_index_stats`，详见下表；与 `McpToolGate.TOOL_NAMES` 一致），全部只读（readOnlyHint=true，destructiveHint=false）——没有任何工具会执行你给的 SQL 或改动项目文件。
 
 ## 二、工具总表
 
@@ -29,6 +29,7 @@
 | sqlv_reverse_sql | SQL 转 MyBatis-Plus QueryWrapper 代码 | 纯文本 |
 | sqlv_mapper_check | mapper XML 契约核查 + 渲染产物风险分析 | xmlSnippet 纯文本 / filePath 需项目 |
 | sqlv_history_search | 检索本地 SQL 历史落盘（关键词/正则/时间/来源文件） | 纯检索，不执行 |
+| sqlv_index_stats | 报告插件自有 Java/XML 索引的内容与代价；IntelliJ 版登记但恒返 `unsupported`（该读数仅 OpenIDEA 移植版有） | 无（诚实拒绝，勿重试） |
 
 共同约定：
 

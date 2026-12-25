@@ -690,7 +690,7 @@ SELECT count(*) FROM zzz_probe;                  -- 期望：2
 ## 3. 凭据与权限：真正卡人的都在这
 
 **瀚高 `passwordcheck`**（最费时间的一个）。2026-11-12 整机重建时 A 组做了 md5 公式对照实验，
-实证 `pg_authid.rolpassword` 存的是**单层** `'md5' || md5(密码||用户名)`（`STORED=md5ade40cd…=FORMULA_A`）；
+实证 `pg_authid.rolpassword` 存的是**单层** `'md5' || md5(密码||用户名)`（`STORED=<md5 存储值已省略>=FORMULA_A`）；
 旧基准文件写的 `md5(md5(密码||用户名))` 是认证过程的表述，不是存储值，别照抄成双层。
 另两个实测坑：占位密码别用含 `{` 的串（`unsupported character:'{'`），用纯 ASCII 合规占位；
 `psql -c` 不做 `:'var'` 插值，直写口令字面量（仅字母数字下划线、无引号）更稳。
@@ -702,8 +702,8 @@ initdb 会拒含 `_` 和 `-` 的密码，要求大小写+数字+特殊字符，
 `DROP EXTENSION passwordcheck` 报 `System reserved`。唯一出路是**先建合规占位密码，再直接改写系统目录**：
 
 ```sql
-CREATE USER xc3 PASSWORD 'Zq7#Pq9m2026';
-UPDATE pg_authid SET rolpassword='md5<md5(密码||用户名)>' WHERE rolname='xc3';   -- password_encryption=md5
+CREATE USER xc3 PASSWORD '<从 .local/test-databases.md 读取的合规占位密码>';
+UPDATE pg_authid SET rolpassword='md5<从 .local/test-databases.md 读取的 md5 存储值>' WHERE rolname='xc3';   -- password_encryption=md5
 ```
 
 之后任何 `ALTER USER … PASSWORD` 都会再次被拒——这条凭据只能在策略外维护，台账里要写清楚。
@@ -757,11 +757,14 @@ select current_user, current_database(),
 ```bash
 ./gradlew test --no-configuration-cache -Pkotlin.compiler.execution.strategy=in-process \
   -x :sql-visualizer-agent:test \
-  -Dmpvs.dialect.jdbcUrl="jdbc:mariadb://103.36.220.245:23306/xc3_test" \
-  -Dmpvs.dialect.user=xc3 -Dmpvs.dialect.password=… \
+  -Dmpvs.dialect.jdbcUrl="<从 .local/test-databases.md 读取的 jdbcUrl>" \
+  -Dmpvs.dialect.user="<从 .local/test-databases.md 读取的 user>" \
+  -Dmpvs.dialect.password="<从 .local/test-databases.md 读取的 password>" \
   -Dmpvs.dialect.name="MariaDB" \
   --tests "*DialectDockerVerificationTest*"
 ```
+
+`jdbcUrl` / `user` / `password` 一律按 §0 铁律 2 从 `.local/test-databases.md` 运行时读取并注入，仓库内只留占位符，不写真实连接串或口令。
 
 四个必须遵守的约束，少一个读数就不可信：
 
