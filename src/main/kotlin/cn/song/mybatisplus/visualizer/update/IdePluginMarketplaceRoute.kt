@@ -15,6 +15,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
+import cn.song.mybatisplus.visualizer.util.EdtDispatch
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import java.lang.reflect.Method
@@ -192,11 +193,7 @@ object IdePluginMarketplaceRoute {
         callbacksFactory = { project, manifest -> defaultCallbacks(project, manifest.version) }
         dynamicInstaller = { update, callbacks, restartInstaller -> installUpdate(update, callbacks, restartInstaller) }
         downloaderFactory = { descriptor -> createDownloaderReflectively(descriptor) }
-        edtRunner = { block ->
-            val application = ApplicationManager.getApplication()
-            if (application == null || application.isDispatchThread) block()
-            else application.invokeAndWait(Runnable { block() })
-        }
+        edtRunner = { block -> defaultEdtRunner(block) }
         activeChecker = null
     }
 
@@ -473,27 +470,46 @@ object IdePluginMarketplaceRoute {
     }
 
     /**
-     * EDT 派发 seam：默认 `Application.invokeAndWait`（已在 EDT / 无应用时就地执行）。
-     * 单测注入 fake 断言「installDynamically 走的是 EDT 通道」而不触平台。
+     * [edtRunner] 的默认实现：**有界**等 EDT（[EdtDispatch.invokeLaterAndWaitBounded]）。
+     *
+     * 为什么不用无超时的阻塞等（T-UserFreezeTriage，`convention/EdtBoundedWaitGuardTest` 形态守卫）：
+     * 新锁模型下 EDT 上的写动作要等**所有非 EDT 线程的读锁**释放，第三方插件持读锁数秒到数分钟时，
+     * 无超时的等待会把调用方线程一起挂死。已在 EDT / 无应用时 EdtDispatch 就地执行。
+     * 超时返回 false 时回调体仍可能稍后由 EDT 执行——故 [runOnEdtAndWait] 按失败处理，绝不重试。
      */
-    internal var edtRunner: ((() -> Unit) -> Unit) = { block ->
-        val application = ApplicationManager.getApplication()
-        if (application == null || application.isDispatchThread) block()
-        else application.invokeAndWait(Runnable { block() })
+    private fun defaultEdtRunner(block: () -> Unit) {
+        EdtDispatch.invokeLaterAndWaitBounded(
+            reason = "marketplace hot install: installDynamically 回 EDT",
+            block = block,
+        )
     }
 
     /**
-     * 在 EDT 上执行并等结果（异常原样抛回调用方）。
+     * EDT 派发 seam：默认 [defaultEdtRunner]（有界等 EDT）。
+     * 单测注入 fake 断言「installDynamically 走的是 EDT 通道」而不触平台。
+     */
+    internal var edtRunner: ((() -> Unit) -> Unit) = { block -> defaultEdtRunner(block) }
+
+    /**
+     * 在 EDT 上执行并等结果（块内异常原样抛回调用方）。
      *
      * 为什么必须切 EDT：263 的 `PluginDownloader.installDynamically` 内部是
      * `runWithModalProgressBlocking` → `LaterInvocator.enterModal`，非 EDT 直接抛
      * `Access is allowed from Event Dispatch Thread (EDT) only`（2026-12-25 真机 263 实测）；
      * 243 平台自己也是在 `PluginInstallOperation.java:308/378` 的 `invokeAndWait` 里调它。
+     *
+     * 有界等待超时（块没在预算内跑完）**显式判失败**：抛 [IllegalStateException]，由
+     * [startBackgroundInstall] 的 catch 分流到 `callbacks.onError()`。绝不在这里重试
+     * `installDynamically`——按平台语义 `false` 已是「平台内部回退过 `install()`」，再调一次会双装。
      */
     internal fun <T> runOnEdtAndWait(block: () -> T): T {
-        val holder = AtomicReference<Result<T>>()
+        val holder = AtomicReference<Result<T>?>(null)
         edtRunner { holder.set(runCatching(block)) }
-        return holder.get().getOrThrow()
+        val result = holder.get()
+            ?: throw IllegalStateException(
+                "marketplace hot install: EDT dispatch did not complete within the bounded wait budget",
+            )
+        return result.getOrThrow()
     }
 
     /** 反射调用并把 `InvocationTargetException` 拆包，让调用方能按真实异常（IOException 等）判读。 */

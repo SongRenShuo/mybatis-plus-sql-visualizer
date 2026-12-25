@@ -261,7 +261,20 @@ class IdePluginMarketplaceRouteTest {
         IdePluginMarketplaceRoute.edtRunner = { block -> dispatches++; block() }
         val value = IdePluginMarketplaceRoute.runOnEdtAndWait { "ok" }
         assertEquals("ok", value)
-        assertEquals("runOnEdtAndWait 必须经 edtRunner seam（默认 Application.invokeAndWait）", 1, dispatches)
+        assertEquals("runOnEdtAndWait 必须经 edtRunner seam（默认走 EdtDispatch 有界派发）", 1, dispatches)
+    }
+
+    @Test
+    fun runOnEdtAndWaitFailsWhenBoundedWaitTimesOut() {
+        // 有界等待超时（块没在预算内跑完）：显式判失败，交由 startBackgroundInstall 的 catch 分流到
+        // callbacks.onError()；绝不在这里重试 installDynamically（平台 false 已是「内部回退过
+        // install()」，再调一次会双装）
+        IdePluginMarketplaceRoute.edtRunner = { /* 超时：块未被 EDT 执行 */ }
+        val thrown = runCatching { IdePluginMarketplaceRoute.runOnEdtAndWait { "never" } }
+        assertTrue(
+            "EDT 派发超时必须以 IllegalStateException 显式失败（不得静默返回或重试）",
+            thrown.exceptionOrNull() is IllegalStateException,
+        )
     }
 
     @Test
