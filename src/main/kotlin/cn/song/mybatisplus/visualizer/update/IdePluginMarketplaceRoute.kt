@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project
 import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.Icon
 import javax.swing.JComponent
 
@@ -191,6 +192,11 @@ object IdePluginMarketplaceRoute {
         callbacksFactory = { project, manifest -> defaultCallbacks(project, manifest.version) }
         dynamicInstaller = { update, callbacks, restartInstaller -> installUpdate(update, callbacks, restartInstaller) }
         downloaderFactory = { descriptor -> createDownloaderReflectively(descriptor) }
+        edtRunner = { block ->
+            val application = ApplicationManager.getApplication()
+            if (application == null || application.isDispatchThread) block()
+            else application.invokeAndWait(Runnable { block() })
+        }
         activeChecker = null
     }
 
@@ -394,9 +400,12 @@ object IdePluginMarketplaceRoute {
 
     /**
      * 热装后台任务（形态同平台 `StandalonePluginUpdateChecker.installPluginUpdate`：null project、
-     * 可取消）。`prepareToInstall` / `installDynamically` 都是后台线程方法（243 源码
-     * `ThreadingAssertions.assertBackgroundThread()`），`Task.Backgroundable` 正好提供平台池线程；
-     * 卸载/装载的 EDT 与写安全模态由平台自己派发，这里不做第二次编排。
+     * 可取消）。`prepareToInstall` 是后台线程方法（243 源码 `ThreadingAssertions.assertBackgroundThread()`），
+     * `Task.Backgroundable` 正好提供平台池线程；**`installDynamically` 必须回到 EDT 调**
+     * （T-MarketplaceHotUpdateHotfix：263 的 `PluginDownloader.installDynamically` 内部走
+     * `runWithModalProgressBlocking` → `LaterInvocator.enterModal`，断言 EDT only；243 平台自己也是在
+     * `PluginInstallOperation.java:308/378` 的 `invokeAndWait` 里调它）。2026-12-25 真机 263 实测：
+     * 留在后台线程调会抛 `Access is allowed from Event Dispatch Thread (EDT) only` → 落 T2 打开插件页。
      */
     private fun startBackgroundInstall(
         downloader: Any,
@@ -425,7 +434,10 @@ object IdePluginMarketplaceRoute {
                     return
                 }
                 val applied = try {
-                    invokeUnwrapped(installDynamically, downloader, null as JComponent?) as? Boolean ?: false
+                    // T-MarketplaceHotUpdateHotfix：installDynamically 必须回 EDT 调（263 断言 EDT only）
+                    runOnEdtAndWait {
+                        invokeUnwrapped(installDynamically, downloader, null as JComponent?) as? Boolean ?: false
+                    }
                 } catch (e: Throwable) {
                     if (FatalErrors.isFatal(e)) throw e
                     // 平台只在内部回退 install() 之后才可能抛（IOException 来自 install()），
@@ -458,6 +470,30 @@ object IdePluginMarketplaceRoute {
         }
         runCatching { application.invokeLater(Runnable { block() }, ModalityState.nonModal()) }
             .onFailure { block() }
+    }
+
+    /**
+     * EDT 派发 seam：默认 `Application.invokeAndWait`（已在 EDT / 无应用时就地执行）。
+     * 单测注入 fake 断言「installDynamically 走的是 EDT 通道」而不触平台。
+     */
+    internal var edtRunner: ((() -> Unit) -> Unit) = { block ->
+        val application = ApplicationManager.getApplication()
+        if (application == null || application.isDispatchThread) block()
+        else application.invokeAndWait(Runnable { block() })
+    }
+
+    /**
+     * 在 EDT 上执行并等结果（异常原样抛回调用方）。
+     *
+     * 为什么必须切 EDT：263 的 `PluginDownloader.installDynamically` 内部是
+     * `runWithModalProgressBlocking` → `LaterInvocator.enterModal`，非 EDT 直接抛
+     * `Access is allowed from Event Dispatch Thread (EDT) only`（2026-12-25 真机 263 实测）；
+     * 243 平台自己也是在 `PluginInstallOperation.java:308/378` 的 `invokeAndWait` 里调它。
+     */
+    internal fun <T> runOnEdtAndWait(block: () -> T): T {
+        val holder = AtomicReference<Result<T>>()
+        edtRunner { holder.set(runCatching(block)) }
+        return holder.get().getOrThrow()
     }
 
     /** 反射调用并把 `InvocationTargetException` 拆包，让调用方能按真实异常（IOException 等）判读。 */

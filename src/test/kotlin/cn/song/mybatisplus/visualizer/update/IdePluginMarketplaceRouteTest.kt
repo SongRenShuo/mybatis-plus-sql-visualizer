@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 
 /**
  * 正式版 Marketplace 安装路由单测（T-UpdateMarketplaceViaIde L3 + T-MarketplaceHotUpdate L3）。
@@ -250,6 +251,35 @@ class IdePluginMarketplaceRouteTest {
         // createDownloader 抛（描述符不可用 / 平台类缺失）→ 返回 null，由调用方落回 installPluginUpdate
         IdePluginMarketplaceRoute.downloaderFactory = { throw IllegalStateException("no platform class") }
         assertNull(IdePluginMarketplaceRoute.acquireDownloader(Any(), "descriptor"))
+    }
+
+    // ---------------- T-MarketplaceHotUpdateHotfix：installDynamically 必须回 EDT ----------------
+
+    @Test
+    fun runOnEdtAndWaitDispatchesThroughEdtRunnerSeam() {
+        var dispatches = 0
+        IdePluginMarketplaceRoute.edtRunner = { block -> dispatches++; block() }
+        val value = IdePluginMarketplaceRoute.runOnEdtAndWait { "ok" }
+        assertEquals("ok", value)
+        assertEquals("runOnEdtAndWait 必须经 edtRunner seam（默认 Application.invokeAndWait）", 1, dispatches)
+    }
+
+    @Test
+    fun runOnEdtAndWaitPropagatesFailure() {
+        IdePluginMarketplaceRoute.edtRunner = { block -> block() }
+        val thrown = runCatching { IdePluginMarketplaceRoute.runOnEdtAndWait<Unit> { throw IllegalStateException("boom") } }
+        assertTrue("EDT 块抛出的异常必须原样抛回调用方（由调用方按 FatalErrors 分流）", thrown.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun installDynamicallyCallSiteIsWrappedInEdtDispatch() {
+        // 263 的 PluginDownloader.installDynamically 内部 runWithModalProgressBlocking → 断言 EDT only；
+        // 留在后台线程调会抛 "Access is allowed from Event Dispatch Thread (EDT) only"（2026-12-25 真机实测）
+        val src = File("src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRoute.kt").readText()
+        val idx = src.indexOf("invokeUnwrapped(installDynamically")
+        assertTrue("源码里找不到 installDynamically 调用点", idx > 0)
+        val window = src.substring(maxOf(0, idx - 240), idx)
+        assertTrue("installDynamically 调用必须包在 runOnEdtAndWait 里", window.contains("runOnEdtAndWait"))
     }
 }
 
