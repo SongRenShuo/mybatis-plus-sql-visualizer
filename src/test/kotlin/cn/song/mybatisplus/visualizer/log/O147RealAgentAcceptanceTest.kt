@@ -220,7 +220,7 @@ class O147RealAgentAcceptanceTest {
         }
 
         private fun capture(label: String, java: File, h2: File, mybatis: File, classes: File): Capture {
-            val jar = File(root, "sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar")
+            val jar = File(root, "sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar")
             check(java.isFile && jar.isFile)
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 30000 }
             val command = listOf(java.absolutePath, "-javaagent:${jar.absolutePath}=port=${server.localPort};logLevel=info",

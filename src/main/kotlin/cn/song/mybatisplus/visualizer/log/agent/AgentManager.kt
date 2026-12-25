@@ -65,7 +65,7 @@ class AgentManager(private val project: Project) : Disposable {
 
     companion object {
         private val LOG = Logger.getInstance(AgentManager::class.java)
-        const val AGENT_RESOURCE = "/agent/mps-sql-agent.jar"
+        const val AGENT_RESOURCE = "/agent/sqlv-agent.jar"
 
         /** T-FirstUsePremainConsent S2：attach 兜底能力边界通知的独立分组（「一域一组」惯例）。 */
         const val AGENT_NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.agent"
@@ -848,7 +848,7 @@ class AgentManager(private val project: Project) : Disposable {
             val stream = javaClass.getResourceAsStream(AGENT_RESOURCE)
                 ?: error("资源 $AGENT_RESOURCE 缺失（构建未内嵌 agent jar）")
             stream.use { input ->
-                val out = File.createTempFile("mps-sql-agent", ".jar")
+                val out = File.createTempFile("sqlv-agent", ".jar")
                 out.deleteOnExit()
                 out.outputStream().use { input.copyTo(it) }
                 out
@@ -1352,12 +1352,12 @@ class AgentManager(private val project: Project) : Disposable {
             val bytes = javaClass.getResourceAsStream(AGENT_RESOURCE)
                 ?.use { it.readBytes() }
                 ?: error("资源 $AGENT_RESOURCE 缺失（构建未内嵌 agent jar）")
-            val dir = File(premainAgentDir(), "mpsv-agent")
+            val dir = File(premainAgentDir(), "sqlv-agent")
             if (!dir.isDirectory && !dir.mkdirs()) error("premain agent 目录不可建：$dir")
             val crc = java.util.zip.CRC32().apply { update(bytes) }.value
-            val target = File(dir, "mps-sql-agent-$crc.jar")
+            val target = File(dir, "sqlv-agent-$crc.jar")
             if (target.isFile && target.length() == bytes.size.toLong()) return@runCatching target
-            val tmp = File(dir, "mps-sql-agent-$crc.jar.tmp")
+            val tmp = File(dir, "sqlv-agent-$crc.jar.tmp")
             tmp.outputStream().use { it.write(bytes) }
             try {
                 java.nio.file.Files.move(

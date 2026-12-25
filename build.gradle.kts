@@ -325,7 +325,7 @@ tasks.named<Task>("testShards") { dependsOn(":sql-visualizer-agent:test") }
 // agent 侧落在子项目脚本（tasks.named("test") 同项目配置，免跨项目 task 解析），
 // testExternal 侧落在 mpv-testing 桶注册块。两处均为强制每轮真跑，理由见各自注释。
 
-// ---------- M56 T-M56-01：agent fat jar 内嵌主插件资源（resources/agent/mps-sql-agent.jar） ----------
+// ---------- M56 T-M56-01：agent fat jar 内嵌主插件资源（resources/agent/sqlv-agent.jar） ----------
 // 运行时 AgentManager 解压落盘 + deleteOnExit 后经 attach loadAgent 挂载；
 // 落盘失败显式上报（禁静默吞）。跨项目任务经路径引用，配置缓存兼容。
 evaluationDependsOn(":sql-visualizer-agent")
@@ -333,7 +333,7 @@ val agentEmbedDir = layout.buildDirectory.dir("agent-embed")
 val embedAgentJar = tasks.register<Copy>("embedAgentJar") {
     from(tasks.getByPath(":sql-visualizer-agent:agentFatJar"))
     into(agentEmbedDir.map { it.dir("agent") })
-    rename { "mps-sql-agent.jar" }
+    rename { "sqlv-agent.jar" }
 }
 sourceSets.named("main") {
     resources.srcDir(agentEmbedDir)

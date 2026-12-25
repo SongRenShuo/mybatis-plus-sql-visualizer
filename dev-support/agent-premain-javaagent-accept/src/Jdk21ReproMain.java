@@ -128,7 +128,7 @@ public final class Jdk21ReproMain {
         final String javaExe = args[5];
         outDir.mkdirs();
 
-        final File brokenJar = new File(outDir, "mps-sql-agent-no-opcodes.jar");
+        final File brokenJar = new File(outDir, "sqlv-agent-no-opcodes.jar");
         copyJarSkipping(agentJar, brokenJar, "cn/song/mybatisplus/sqlvis/agent/asm/Opcodes.class");
 
         System.out.println("================================================================");

@@ -10,14 +10,14 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/agent-premain-javaagent-accept/run.ps1
 ```
 
-默认取本仓构建产物 `sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`——**发版前验收的就是它**。
+默认取本仓构建产物 `sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`——**发版前验收的就是它**。
 退出码 `0` = 三格全部符合预期。
 
 指定其他 jar（例如验收用户手上版本）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File dev-support/agent-premain-javaagent-accept/run.ps1 `
-  -AgentJar "C:\Users\YOU\AppData\Local\JetBrains\IntelliJIdea2026.2\plugins\mpsv-agent\mps-sql-agent-XXXX.jar"
+  -AgentJar "C:\Users\YOU\AppData\Local\JetBrains\IntelliJIdea2026.2\plugins\sqlv-agent\sqlv-agent-XXXX.jar"
 ```
 
 可选参数：`-Jdk`（默认 `~/.jdks` 下带 21 的目录，优先 Corretto）、`-MysqlJar`（默认 `~/.m2` 下 8.x）、`-OutDir`（默认 `build/reports`）。
