@@ -11,7 +11,7 @@ import java.util.Locale;
 /** Synthetic history benchmark. Cold means first invocation in a fresh JVM, not an OS cache flush. */
 public class M19HistoryBenchmark {
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("mpsv-m19-history-");
+        Path dir = Files.createTempDirectory("sqlv-m19-history-");
         Path file = dir.resolve("sql-history-2026-10-15.sql");
         try {
             StringBuilder data = new StringBuilder();

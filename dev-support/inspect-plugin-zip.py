@@ -154,7 +154,7 @@ def main():
                 check(f"内层 jar 含类 {args.disasm}", False)
                 cls_bytes = None
             if cls_bytes is not None:
-                tmp = tempfile.mkdtemp(prefix="mpsv-disasm-")
+                tmp = tempfile.mkdtemp(prefix="sqlv-disasm-")
                 dst = os.path.join(tmp, *args.disasm.split("."))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst + ".class", "wb") as f:

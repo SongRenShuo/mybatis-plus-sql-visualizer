@@ -19,7 +19,7 @@ plugins {
 // 暗色基准 + record/ 脚本管线），但 262 下 test 源码编译不过——com.intellij.diagram.* 于 262 移入
 // Database 插件（测试 classpath 未含），且新版 Kotlin 把 String.toLowerCase() 升为硬错误，导致
 // 分支自身无法跑 ./gradlew test。故把录制所需四项配置整体收敛为本开关：
-//   -PgifRecord=true  -> 262 录制态（平台 2026.2.1 / toolchain 24 / jcef / 独立沙盒 MPSV-GifFresh）
+//   -PgifRecord=true  -> 262 录制态（平台 2026.2.1 / toolchain 24 / jcef / 独立沙盒 SQLV-GifFresh）
 //   -PgifRecord=false -> 243 常规开发态（平台 2024.3.7.1 / toolchain 17 / 无 jcef / 默认沙盒）
 // 四项必须整体切换、不可拆：jcef 自 262 起才从平台核心拆为独立模块（243 distro 无此模块，
 // 单独声明会导致依赖解析失败）；jvmToolchain(24) 用于读 262 平台 v69 类文件（javac 17/21 报
@@ -237,8 +237,8 @@ intellijPlatform {
     if (gifRecord) {
         // T-SandboxReuse（20261114 提效调研 P0-1）：录制沙盒容器迁到插件仓之外的持久
         // home（sql-visualizer-recording 仓 sandbox-live/），build/ 被 clean 不再带走
-        // idea.key、系统/工程索引、信任态与通知静音态（旧值 build/MPSV-GifFresh）。
-        sandboxContainer.fileValue(file("../sql-visualizer-recording/sandbox-live/MPSV-GifFresh"))
+        // idea.key、系统/工程索引、信任态与通知静音态（旧值 build/SQLV-GifFresh）。
+        sandboxContainer.fileValue(file("../sql-visualizer-recording/sandbox-live/SQLV-GifFresh"))
     }
     // 注：并行会话临时隔离请在本块内临时加自己的 sandboxContainer（用后还原并立即提交），
     // 勿让任务专属沙盒名随提交入库（T-ListParamCollect/T-HqlInhCols 两轮实证）。

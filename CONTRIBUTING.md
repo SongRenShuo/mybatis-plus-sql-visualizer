@@ -135,7 +135,7 @@ git clone https://github.com/SongRenShuo/mybatis-plus-sql-visualizer-demo.git \
   ../mybatis-plus-sql-visualizer-demo
 ```
 
-如果放在别处，用 `-PmpDemoProjectDir=<路径>`（`testShards` / `testDatabase`）或环境变量 `MPSV_DEMO_ROOT`（`e2eFakeIde`）覆盖。
+如果放在别处，用 `-PmpDemoProjectDir=<路径>`（`testShards` / `testDatabase`）或环境变量 `SQLV_DEMO_ROOT`（`e2eFakeIde`）覆盖。
 
 ### 数据库与 SQL 脚本
 

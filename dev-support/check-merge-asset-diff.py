@@ -41,7 +41,7 @@ def check(root, merge, paths):
 
 
 def self_test():
-    tmp = tempfile.mkdtemp(prefix="mpsv-merge-asset-")
+    tmp = tempfile.mkdtemp(prefix="sqlv-merge-asset-")
     try:
         def g(*a):
             assert git(tmp, *a).returncode == 0

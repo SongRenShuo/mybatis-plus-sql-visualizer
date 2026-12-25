@@ -1,6 +1,6 @@
 #!/bin/bash
-# r35 keyword search pagination. Data -> C:/Users/USER/AppData/Local/Temp/mpsv-survey-r35
-DATA=C:/Users/USER/AppData/Local/Temp/mpsv-survey-r35
+# r35 keyword search pagination. Data -> C:/Users/USER/AppData/Local/Temp/sqlv-survey-r35
+DATA=C:/Users/USER/AppData/Local/Temp/sqlv-survey-r35
 LOG=$DATA/_reqlog.txt
 cd "$DATA"
 

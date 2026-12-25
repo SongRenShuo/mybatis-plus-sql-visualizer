@@ -69,7 +69,7 @@ import gifkit  # noqa: E402
 def sandbox_pid():
     """243 沙盒 IDE 的 PID：从 dev 工作树 build/<沙盒名>/.../config/.lock 读 IDE 自写实例 PID。
 
-    `locate.sandbox_pid()` 写死了主仓 GifFresh 沙盒，批 C 跑在 MPSV-MasterMerge-UI243（243 平台），
+    `locate.sandbox_pid()` 写死了主仓 GifFresh 沙盒，批 C 跑在 SQLV-MasterMerge-UI243（243 平台），
     路径结构同构但目录名/平台段都不同——这里用 glob 兜住两类沙盒：
     环境变量 `BC_SANDBOX` 指定沙盒名子串；缺省优先 MasterMerge-UI243，否则取最近改动的锁。
     找不到返回 None（调用方抛前置条件错误，不猜）。
@@ -78,7 +78,7 @@ def sandbox_pid():
     locks = glob.glob(pat)
     if not locks:
         return None
-    want = os.environ.get("BC_SANDBOX", "MPSV-MasterMerge-UI243")
+    want = os.environ.get("BC_SANDBOX", "SQLV-MasterMerge-UI243")
     ranked = sorted(locks, key=lambda p: (want not in p, -os.path.getmtime(p)))
     try:
         txt = open(ranked[0]).read().strip()

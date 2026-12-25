@@ -107,7 +107,7 @@ Write-Step "revision   : $Revision"
 # ---------- 1. demo checkout ----------
 if (-not (Test-Path $DemoDir)) {
     if ($CheckOnly) {
-        Fail "demo directory is missing. Run without -CheckOnly, or set -DemoDir/`$env:MPSV_DEMO_ROOT."
+        Fail "demo directory is missing. Run without -CheckOnly, or set -DemoDir/`$env:SQLV_DEMO_ROOT."
     }
     Write-Step "cloning demo repository..."
     Write-Step "source     : $demoRepoUrl"
@@ -245,4 +245,4 @@ Write-Host "  ./gradlew testDatabase    # requires demo + MySQL mpj_demo"
 Write-Host "  ./gradlew e2eFakeIde      # requires demo + MySQL mpj_demo + Maven cache"
 Write-Host ""
 Write-Host "If the demo lives elsewhere, set -PmpDemoProjectDir=<path> for testShards/testDatabase,"
-Write-Host "or `$env:MPSV_DEMO_ROOT=<path> for e2eFakeIde."
+Write-Host "or `$env:SQLV_DEMO_ROOT=<path> for e2eFakeIde."

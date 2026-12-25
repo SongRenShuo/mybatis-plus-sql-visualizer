@@ -46,7 +46,7 @@ param(
     [switch]$Release,
     [string]$Session = '',
     [switch]$Force,
-    [string]$GateName = 'mpsv-gradle-gate',
+    [string]$GateName = 'sqlv-gradle-gate',
     [int]$PollIntervalMs = 2000,
     [int]$StaleAfterMinutes = 240
 )
