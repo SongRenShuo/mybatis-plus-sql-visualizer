@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.log
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.util.LegacyKeyCompat
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.ui.content.ContentManagerEvent
@@ -1033,14 +1034,16 @@ object SqlCaptureGate {
  * 变成可自动恢复的事实：静默超过阈值后解封桥，事件恢复后立即重新让位（滞回）。
  *
  * 判据（全部为可核实的事实，不做因果断言）：
- *  - 让位已持续 ≥ 阈值（默认 10s，`-Dmpsv.capture.activityFallback.thresholdMs=<ms>` 可调）；
+ *  - 让位已持续 ≥ 阈值（默认 10s，`-Dsqlv.capture.activityFallback.thresholdMs=<ms>` 可调，
+ *    兼容旧键 `-Dmpsv.capture.activityFallback.thresholdMs=<ms>`）；
  *  - 窗口内**零** agent 事件（[onAgentEvent] 由事件到达打点驱动）；
  *  - 窗口内控制台**有 SQL 行**（由嗅探路径实证产出条目，不是「有任意控制台输出」）。
  *
  * 滞回：agent 事件一到达即解封回落（[onAgentEvent]），且静默计时从该事件重新起算——
  * 事件断断续续时不会在两条通道间反复横跳。
  *
- * 默认开启（`-Dmpsv.capture.activityFallback=false` 可关）：这是纯降级收益，不引入任何新采集面。
+ * 默认开启（`-Dsqlv.capture.activityFallback=false` 可关，兼容旧键 `-Dmpsv.capture.activityFallback=false`）：
+ * 这是纯降级收益，不引入任何新采集面。
  * 选择系统属性而非设置项的理由：它不是功能开关（用户无「想要/不想要」之分），只是排障旋钮；
  * 放进设置页要连带改复选框计数守卫与 UI，收益不抵噪音。解封状态本身在面板空态诊断行与设置页
  * 状态行可见（见 [CaptureDiagnostics.activityFallbackActive]）。
@@ -1053,11 +1056,13 @@ object CaptureActivityFallback {
     /** 默认静默阈值：10s（调研报告 D4 倾向 A）。 */
     const val DEFAULT_THRESHOLD_MS = 10_000L
 
-    /** 开关系统属性（`false`/`0`/`off` 关闭，其余视为开启）。 */
-    const val ENABLED_PROP = "mpsv.capture.activityFallback"
+    /** 开关系统属性（`false`/`0`/`off` 关闭，其余视为开启）；T-SqlvNaming 启用新键，旧键仅兼容回退。 */
+    const val ENABLED_PROP = "sqlv.capture.activityFallback"
+    private const val LEGACY_ENABLED_PROP = "mpsv.capture.activityFallback"
 
-    /** 阈值系统属性（毫秒；非正数/非法回落 [DEFAULT_THRESHOLD_MS]）。 */
-    const val THRESHOLD_PROP = "mpsv.capture.activityFallback.thresholdMs"
+    /** 阈值系统属性（毫秒；非正数/非法回落 [DEFAULT_THRESHOLD_MS]）；旧键仅兼容回退。 */
+    const val THRESHOLD_PROP = "sqlv.capture.activityFallback.thresholdMs"
+    private const val LEGACY_THRESHOLD_PROP = "mpsv.capture.activityFallback.thresholdMs"
 
     private val lock = Any()
     private var pausedSinceMs = 0L
@@ -1096,17 +1101,18 @@ object CaptureActivityFallback {
     /** 当前时钟（毫秒）。 */
     fun now(): Long = clockOverride?.invoke() ?: System.currentTimeMillis()
 
-    /** 是否启用（系统属性优先，出厂默认开启）。 */
+    /** 是否启用（系统属性新→旧回退，出厂默认开启）。 */
     fun enabled(): Boolean = enabledOverride ?: when (
-        System.getProperty(ENABLED_PROP)?.trim()?.lowercase()
+        LegacyKeyCompat.systemProperty(ENABLED_PROP, LEGACY_ENABLED_PROP)?.trim()?.lowercase()
     ) {
         "false", "0", "off", "no" -> false
         else -> true
     }
 
-    /** 静默阈值毫秒。 */
+    /** 静默阈值毫秒（系统属性新→旧回退）。 */
     fun thresholdMs(): Long = thresholdOverrideMs
-        ?: System.getProperty(THRESHOLD_PROP)?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+        ?: LegacyKeyCompat.systemProperty(THRESHOLD_PROP, LEGACY_THRESHOLD_PROP)?.trim()?.toLongOrNull()
+            ?.takeIf { it > 0L }
         ?: DEFAULT_THRESHOLD_MS
 
     /** 解封态（false = 桥仍让位；agent 事件恢复即回落为 false）。 */

@@ -337,9 +337,9 @@ internal object XmlCompletionSymbols {
      * 对方的缓存值（本轮补测发现的结构性缺陷，已改）。挂 project 后随 project 一起回收，无泄漏。
      * （现仅服务于 Registry 回退通道 [legacyConfigPropertyKeys]。）
      */
-    private val PROPS_CACHE_SIGNATURE: Key<Long> = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_SIGNATURE")
+    private val PROPS_CACHE_SIGNATURE: Key<Long> = Key.create("SQLV_CONFIG_PROPERTIES_CACHE_SIGNATURE")
 
-    private val PROPS_CACHE_VALUE: Key<List<String>> = Key.create("MPSV_CONFIG_PROPERTIES_CACHE_VALUE")
+    private val PROPS_CACHE_VALUE: Key<List<String>> = Key.create("SQLV_CONFIG_PROPERTIES_CACHE_VALUE")
 
     /**
      * 现扫实现（T-IndexScanSweep2 P1 前的原实现，**Registry 回退通道专用**，下一版删除）：

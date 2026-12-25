@@ -229,9 +229,33 @@ class ParamSchemeManagerDialogTest : BasePlatformTestCase() {
         val d = openDialog()
         assertEquals(
             "DimensionService 键应对齐设计定稿",
-            "mpsv.paramscheme.manager.dialog",
+            "sqlv.paramscheme.manager.dialog",
             d.dimensionServiceKeyForTest(),
         )
         d.dispose()
+    }
+
+    fun testT04_DimensionService_旧键尺寸位置迁移到新键() {
+        val service = com.intellij.openapi.util.DimensionService.getInstance()
+        val legacyKey = "mpsv.paramscheme.manager.dialog"
+        val newKey = "sqlv.paramscheme.manager.dialog"
+        val legacySize = java.awt.Dimension(512, 333)
+        val legacyLocation = java.awt.Point(77, 88)
+        service.setSize(legacyKey, legacySize)
+        service.setLocation(legacyKey, legacyLocation)
+        val expectedSize = service.getSize(legacyKey)
+        val expectedLocation = service.getLocation(legacyKey)
+        try {
+            val d = openDialog()
+            assertEquals("迁移后返回新键", newKey, d.dimensionServiceKeyForTest())
+            assertEquals("老用户尺寸须继承", expectedSize, service.getSize(newKey))
+            assertEquals("老用户位置须继承", expectedLocation, service.getLocation(newKey))
+            d.dispose()
+        } finally {
+            service.setSize(legacyKey, null)
+            service.setLocation(legacyKey, null)
+            service.setSize(newKey, null)
+            service.setLocation(newKey, null)
+        }
     }
 }

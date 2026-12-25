@@ -64,6 +64,9 @@ class CaptureActivityFallbackTest {
         LogTimeCorrelator.clear()
         System.clearProperty(CaptureActivityFallback.ENABLED_PROP)
         System.clearProperty(CaptureActivityFallback.THRESHOLD_PROP)
+        // T-SqlvNaming：旧键兼容回退测试属性隔离
+        System.clearProperty("mpsv.capture.activityFallback")
+        System.clearProperty("mpsv.capture.activityFallback.thresholdMs")
     }
 
     /**
@@ -249,6 +252,21 @@ class CaptureActivityFallbackTest {
         assertEquals("非法阈值回落默认值", 10_000L, CaptureActivityFallback.thresholdMs())
         System.setProperty(CaptureActivityFallback.THRESHOLD_PROP, "0")
         assertEquals("非正阈值回落默认值", 10_000L, CaptureActivityFallback.thresholdMs())
+    }
+
+    @Test
+    fun `系统属性新旧双读_旧键回退且新键优先`() {
+        CaptureActivityFallback.resetForTest()
+
+        System.setProperty("mpsv.capture.activityFallback", "false")
+        assertFalse("老启动参数仍须生效", CaptureActivityFallback.enabled())
+        System.setProperty("sqlv.capture.activityFallback", "true")
+        assertTrue("新键优先于旧键", CaptureActivityFallback.enabled())
+
+        System.setProperty("mpsv.capture.activityFallback.thresholdMs", "3000")
+        assertEquals("旧阈值键须回退", 3_000L, CaptureActivityFallback.thresholdMs())
+        System.setProperty("sqlv.capture.activityFallback.thresholdMs", "7000")
+        assertEquals("新阈值键优先于旧键", 7_000L, CaptureActivityFallback.thresholdMs())
     }
 
     @Test

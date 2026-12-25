@@ -1666,14 +1666,14 @@ class SqlPreviewPanel(
 
         /** R22 T-04：方案行 panel.name 锚点——方案行也是「含 JBLabel 的 JBPanel」且插在 paramPanel
          *  头部，[paramRowLabelForTest] 按契约只取普通参数行，须按此排除（否则布局断言序号错位）。 */
-        internal const val SCHEME_ROW_NAME = "mpsv.schemeRow"
+        internal const val SCHEME_ROW_NAME = "sqlv.schemeRow"
 
         /** O-95 S3：绑定数据源指示行/标签 panel.name 锚点（测试定位 + paramRowLabelForTest 排除同口径）。 */
-        internal const val BIND_STATE_ROW_NAME = "mpsv.bindStateRow"
-        internal const val BIND_STATE_LABEL_NAME = "mpsv.bindStateLabel"
+        internal const val BIND_STATE_ROW_NAME = "sqlv.bindStateRow"
+        internal const val BIND_STATE_LABEL_NAME = "sqlv.bindStateLabel"
 
         /** T-PreviewExecWriteDefer：bind-state 行「显示执行控制台」链接的控件名（测试/守卫定位用）。 */
-        internal const val BIND_STATE_SHOW_CONSOLE_NAME = "mpsv.showConsoleLink"
+        internal const val BIND_STATE_SHOW_CONSOLE_NAME = "sqlv.showConsoleLink"
 
         /** R22 T-02/T-03：参数历史快照特殊键前缀（勾选态/foreach null/foreach 权威值；普通参数键
          *  不以 `__` 开头——键空间约定，ParamHistoryCache 对值透明）。 */
@@ -1692,10 +1692,10 @@ class SqlPreviewPanel(
         internal const val SNAPSHOT_FEV = "__fev__:"
 
         /** R22 T-02：勾选框 client property 锚点（快照枚举 + 召回视觉同步）。 */
-        internal const val PROP_TOGGLE_ID = "mpsv.toggleId"
+        internal const val PROP_TOGGLE_ID = "sqlv.toggleId"
 
         /** T-ParamNameTruncation：标签全名锚点——视口变化重排时按它重算省略文本与 tooltip。 */
-        internal const val PROP_LABEL_FULL_TEXT = "mpsv.labelFullText"
+        internal const val PROP_LABEL_FULL_TEXT = "sqlv.labelFullText"
 
         /** R49：条件复选框标签截断预算下限（px）——行尾探镜标注按宽度扣减后仍保底可读（同 [checkBoxMaxWidth] 下限）。 */
         internal const val MIN_CHECKBOX_TEXT_WIDTH = 100
@@ -1705,8 +1705,8 @@ class SqlPreviewPanel(
          * （[syncParamFieldText]），禁以 paramValues 插入序对位 paramFields 行序（方案切换后
          * 快照键序与面板构建序可漂移 → 回写错位）。
          */
-        internal const val PROP_FIELD_SOURCE = "mpsv.paramSource"
-        internal const val PROP_FOREACH_NULL = "mpsv.forEachNull"
+        internal const val PROP_FIELD_SOURCE = "sqlv.paramSource"
+        internal const val PROP_FOREACH_NULL = "sqlv.forEachNull"
 
         /** F-45：列信息标签页标题。 */
         internal const val COLUMN_INFO_TAB_TITLE = "列信息"

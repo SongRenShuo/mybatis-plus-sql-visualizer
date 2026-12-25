@@ -696,7 +696,7 @@ class DbConsoleIntegrationTest : BasePlatformTestCase() {
 
     private fun realProjectCloseSessionOutput(pluginOwned: Boolean) {
         ui016LifecycleOnly = true
-        val directory = java.nio.file.Files.createTempDirectory("mpsv-native-close-")
+        val directory = java.nio.file.Files.createTempDirectory("sqlv-native-close-")
         val parent = com.intellij.openapi.util.Disposer.newDisposable("native-close-test")
         val owner = com.intellij.testFramework.PlatformTestUtil.loadAndOpenProject(directory, parent)
         val fixture = Ui016NativeViews(owner)

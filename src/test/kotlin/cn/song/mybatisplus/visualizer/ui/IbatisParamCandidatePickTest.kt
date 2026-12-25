@@ -13,7 +13,7 @@ import org.junit.Test
  */
 class IbatisParamCandidatePickTest {
 
-    private val candidates = listOf("ibatis2-demo:User", "mpsv-walk-proj:User", "mybatis-plus-demo:User")
+    private val candidates = listOf("ibatis2-demo:User", "sqlv-walk-proj:User", "mybatis-plus-demo:User")
 
     private val moduleOf: (String) -> String? = { it.substringBefore(':') }
 

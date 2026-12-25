@@ -229,7 +229,7 @@ class PluginSettingsPanelUiTest : BasePlatformTestCase() {
     fun test捕获历史动作_只打开当前自定义目录且不删除文件() {
         val settings = PluginSettings.getInstance()
         val oldPath = settings.state.logAutoSavePath
-        val dir = java.nio.file.Files.createTempDirectory("mpsv-storage-open-").toFile()
+        val dir = java.nio.file.Files.createTempDirectory("sqlv-storage-open-").toFile()
         val sentinel = dir.resolve("user-owned.sql").apply { writeText("SELECT 1") }
         try {
             settings.state.logAutoSavePath = dir.absolutePath

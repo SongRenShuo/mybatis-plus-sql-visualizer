@@ -2602,7 +2602,7 @@ internal fun SqlPreviewPanel.onNativeEditorReady(consoleEditor: com.intellij.ope
  * 的文本发起准备（准备链复用共享控制台会同步该 SQL），面板无任何编辑器时静默跳过。
  *
  * T-ConsoleHintUx（2026-12 真机复验 §6.10）：**静默只对「预览自动准备」成立**。用户亲手点
- * 「显示执行控制台」（`mpsv.showConsoleLink`）时，未绑定数据源的准备链同样挂不上控制台，而旧
+ * 「显示执行控制台」（`sqlv.showConsoleLink`）时，未绑定数据源的准备链同样挂不上控制台，而旧
  * 实现一个回调都没接（`onError = null`）——用户看到的现象就是「点了没反应」。故加 [surfaceFailure]：
  * 只有显式入口传 true，没挂上时经 [ConsoleHintGate] 提示一次；默认 false ⇒ showResult 预热 /
  * [recoverConsole] 等既有调用方行为逐字节不变（仍然静默）。

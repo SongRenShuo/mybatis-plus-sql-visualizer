@@ -122,7 +122,7 @@ object DmlImpactEstimator {
         val whereText = fullWhereText.take(WHERE_LIMIT)
         val cap = limitRows?.takeIf { limitSupported && it > 0 }
         val probeSql = if (cap != null) {
-            "SELECT COUNT(*) FROM (SELECT 1 FROM $tableText WHERE $fullWhereText LIMIT $cap) mpsv_impact_probe"
+            "SELECT COUNT(*) FROM (SELECT 1 FROM $tableText WHERE $fullWhereText LIMIT $cap) sqlv_impact_probe"
         } else {
             "SELECT COUNT(*) FROM $tableText WHERE $fullWhereText"
         }

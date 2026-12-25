@@ -62,10 +62,10 @@ internal object SqlClickPreview {
          * 标记浮层预览编辑器（T-ClickPreviewCopyRestore）：copy handler 据此区分
          * 「本插件的预览编辑器」与「IDE 其余一切编辑器」——只对前者接管无选中 Ctrl+C 语义。
          */
-        private val PREVIEW_EDITOR_KEY = Key.create<Boolean>("mpsv.clickPreview.editor")
+        private val PREVIEW_EDITOR_KEY = Key.create<Boolean>("sqlv.clickPreview.editor")
 
         /** 浮层编辑器上挂的复制动作（头部按钮与 Ctrl+C handler 共用同一实例，含对号反馈）。 */
-        private val COPY_ACTION_KEY = Key.create<() -> Unit>("mpsv.clickPreview.copyAction")
+        private val COPY_ACTION_KEY = Key.create<() -> Unit>("sqlv.clickPreview.copyAction")
 
         /** 原生 copy handler 安装只做一次（编辑器实例可多次创建，Key 挂实例天然隔离）。 */
         private val COPY_HANDLER_LOCK = Any()

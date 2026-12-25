@@ -76,10 +76,10 @@ class PreviewSideQueryIntegrationTest : BasePlatformTestCase() {
             raw.headers.any { it.equals("select_type", ignoreCase = true) },
         )
 
-        val failed = runSideQuery("SELECT * FROM mpsv_no_such_table", scalar = true)
+        val failed = runSideQuery("SELECT * FROM sqlv_no_such_table", scalar = true)
         assertTrue("不存在的表必须走 Failed：$failed", failed is PreviewSideQuery.Result.Failed)
         val message = (failed as PreviewSideQuery.Result.Failed).message
-        assertTrue("失败信息应来自真实驱动（含表名）：$message", message.contains("mpsv_no_such_table"))
+        assertTrue("失败信息应来自真实驱动（含表名）：$message", message.contains("sqlv_no_such_table"))
     }
 
     private fun runSideQuery(sql: String, scalar: Boolean): PreviewSideQuery.Result {

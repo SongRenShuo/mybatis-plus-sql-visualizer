@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.reverse
 
+import cn.song.mybatisplus.visualizer.util.LegacyKeyCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.io.File
@@ -135,8 +136,8 @@ internal object GeneratedProjectionCompiler {
                 it.isFile && File(home, "bin/java$suffix").isFile && version != null && version >= 17
             }?.canonicalFile
         }
-        System.getProperty("mpsv.reverse.jdkHome")?.let { explicit ->
-            require(explicit.isNotBlank()) { "Empty mpsv.reverse.jdkHome" }
+        LegacyKeyCompat.systemProperty("sqlv.reverse.jdkHome", "mpsv.reverse.jdkHome")?.let { explicit ->
+            require(explicit.isNotBlank()) { "Empty sqlv.reverse.jdkHome" }
             return compiler(File(explicit)) ?: error("JDK17+ java/javac unavailable at explicit home: $explicit")
         }
         val configured = listOfNotNull(System.getProperty("java.home"), System.getenv("JAVA_HOME"))
@@ -144,7 +145,7 @@ internal object GeneratedProjectionCompiler {
         val installed = File(System.getProperty("user.home"), ".jdks").listFiles()
             ?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
         return (configured + installed).firstNotNullOfOrNull(::compiler)
-            ?: error("Verified JDK17+ java/javac unavailable; set mpsv.reverse.jdkHome; checked=${configured + installed}")
+            ?: error("Verified JDK17+ java/javac unavailable; set sqlv.reverse.jdkHome; checked=${configured + installed}")
     }
 
     /** MPJ 家族 jar 锚点类（T-MpjWrapperApi）：每个 jar 取一个类，[locateArtifact] 按类资源反查 jar。
@@ -165,9 +166,11 @@ internal object GeneratedProjectionCompiler {
             "com.baomidou.mybatisplus.annotation.TableName",
             "org.apache.ibatis.session.Configuration",
         ) + if (mpj) MPJ_ANCHORS else emptyList()
-        val classpath = System.getProperty("mpsv.reverse.mpClasspath")?.let { explicit ->
+        val classpath = LegacyKeyCompat.systemProperty(
+            "sqlv.reverse.mpClasspath", "mpsv.reverse.mpClasspath",
+        )?.let { explicit ->
             explicit.split(File.pathSeparator).map { path ->
-                require(path.isNotBlank()) { "Empty entry in mpsv.reverse.mpClasspath" }
+                require(path.isNotBlank()) { "Empty entry in sqlv.reverse.mpClasspath" }
                 File(path).canonicalFile.also { require(it.isFile) { "Missing explicit artifact: $it" } }
             }.also { files ->
                 anchors.forEach { name ->
@@ -179,7 +182,7 @@ internal object GeneratedProjectionCompiler {
             }
         } ?: anchors.map { locateArtifact(Class.forName(it)) }
         val javac = locateJavac()
-        val root = Files.createTempDirectory("mpsv-projection-").toFile()
+        val root = Files.createTempDirectory("sqlv-projection-").toFile()
         try {
             val source = File(root, "GeneratedProjection.java")
             // MPJ 产物需要 MPJ 导入与联表副实体桩（Address）；非 MPJ 产物保持原夹具逐字不变
