@@ -220,7 +220,7 @@
   （一轮跑的时长），过期自动重拉；`--tag` 显式指定的场合**一律现场拉取**。此前缓存永不过期，
   导致「刚建完发行版就镜像」被旧清单过滤成 `没有匹配的 tag`（看着像 tag 命名问题），批量模式还会
   **静默漏镜像**缓存之后发布的版本。排障时先看脚本开头是否打印「拉取 Gitee releases…」。
-- [ ] RC-R3 update.json 收尾（**仅用户本人操作，AI 会话一律不得代改**）：发行后由用户独立单文件提交 `preview.update.json → update.json`（Gitee raw 为自更新清单源）。判据：`update/update.json` 的 version 与 downloadUrl 指向本版 tag 路径，浏览器打开 downloadUrl 能下载。会话侧的发行职责止于 RC-R2 + RC-R7 回读通过，报告里只写「update.json 待用户手改」。
+- [ ] RC-R3 update.json 收尾（**仅用户本人操作，AI 会话一律不得代改**）：发行后由用户独立单文件提交 `preview.update.json → update.json`（Gitee raw 为自更新清单源）。判据：`update/update.json` 的 version 与 downloadUrl 指向本版 tag 路径，浏览器打开 downloadUrl 能下载；**并补字节级回读断言**（见下方与 §四第 3 步）：`python -I dev-support/ci-status.py verify-feed --version {版本}` 退出码 0，确认 feed 版本一致 + downloadUrl HTTP 200 + `Content-Length`/Range GET 字节数与 feed 声明一致——**不以 CI 绿灯为准**（上游 `CLAUDE.md:136` / `scripts/verify-release-feed.ts` / `electron/release-feed.ts:142-162` 口径）。该命令**只读**，不改 `update/update.json`、不触发发布；所有网络请求带 `--max-time 20 --connect-timeout 8` 等价超时，并显式打印超时边界，禁止无界等待。内测版字节数从 `update/plugins.xml` 同版条目读取；正式版若无 `plugins.xml` 条目，用 `--size <本地 zip 字节数>` 或 `--local-zip build/distributions/mybatis-plus-sql-visualizer-{版本}.zip` 给出声明值，仍只读核验不写 feed。会话侧的发行职责止于 RC-R2 + RC-R7 回读通过，报告里只写「update.json 待用户手改」。
 - [ ] RC-R3b 内测清单推进（RC-R3 之后做；`update/plugins.xml` 与 `update/update.json` 必须指向同一个内测版）：把本版 zip 单独放进一个空目录，`python -I dev-support/repo/gen-plugins-xml.py --dist-dir <该目录>`，再跑 `python -I dev-support/repo/validate-plugins-xml.py`，清单与 `update.json` 同批提交。判据：校验器退出码 0。**别用生成器的默认参数**——正式版发出去之后包目录里语义序最新的是正式版包，默认运行会把正式版写进内测清单（校验器同样判红）。这一步会话侧可以代跑（生成器只从包里读事实，不手填），`update.json` 仍归用户本人。反例：2026-12-13 回看，清单停在 `2026.12.10-beta.1` 而 `update.json` 已是 `2026.12.12-beta.1`，其后唯一的一个内测版没有重生成，线上 raw 清单也一直是旧条目；当时校验器对「版本不同」只报 `[INFO]`，现已改成判红。用法与读数见 `dev-support/repo/README.md` §1.1 / §1.2。
 - [ ] RC-R4 Marketplace 上传：`build/distributions/*.zip` 经网页表单上传（首次必须网页手工；后续可 `./gradlew publishPlugin -PintellijPlatformPublishingToken=…`）。表单：Apache-2.0 + 源码链接 **`https://github.com/SongRenShuo/mybatis-plus-sql-visualizer`**（2026-10-22 起改填 GitHub 镜像；Gitee 仍为主仓）+ tags + 截图（1200×760）。
 - [ ] RC-R5 后台 listing 确认：上传后在 Marketplace 后台确认 listing 显示名已同步为 SQL Visualizer，页面 slug URL 不变。
@@ -237,7 +237,23 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633/updates | python -m json
 
 # 2. 旗标回读：插件主对象含 hasUnapprovedUpdate（存在未过审记录时 true）
 curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | grep -E "hasUnapprovedUpdate|cdate"
+
+# 3. 发布后 feed 字节级回读（P0-9；只读、不改 update/update.json、不触发发布）
+python -I dev-support/ci-status.py verify-feed --version {版本} --max-time 20 --connect-timeout 8
+# 可选：连线上 raw feed 一起核对版本与 downloadUrl 一致
+python -I dev-support/ci-status.py verify-feed --version {版本} \
+    --remote-feed https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/raw/master/update/update.json
 ```
+
+**字节级回读断言（RC-R3 的第 4 条硬判据，T-ReleaseChecklist / P0-9）**：`verify-feed` 退出码必须为 0，
+逐项核对 ① `update/update.json` 的 `version` == `--version` 且 `downloadUrl` 含本版 tag 段
+（可选 `--remote-feed` 时线上 raw feed 同版同 URL）；② 声明字节数可读（内测取 `update/plugins.xml`
+同版 `size`，正式版用 `--size` / `--local-zip` 显式给出，读不到即判红不静默跳过）；③ downloadUrl
+HEAD HTTP 200 且 `Content-Length` == 声明字节数；④ HEAD 被 CDN 拒绝/超时时显式记 `FALLBACK`，
+由 `Range: bytes=0-0` GET 兜底：HTTP 200/206 + `Content-Range` 总数或 `Content-Length` == 声明字节数。
+**不以 CI 绿灯为准**：发行后必须现场回读，任一项不符即退出 1，不得勾选 RC-R7。
+所有网络请求带 `--max-time 20 --connect-timeout 8` 等价硬超时（daemon 线程 + join 上界，禁无界等待）；
+脚本自身可用 `python -I dev-support/ci-status.py --self-test` 在本地回环做正/反例自检。
 
 判定分三档（hasUnapprovedUpdate 三档语义，§九.3 增补实证）：
 
