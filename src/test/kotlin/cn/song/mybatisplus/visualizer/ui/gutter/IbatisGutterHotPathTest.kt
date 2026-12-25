@@ -50,6 +50,13 @@ class IbatisGutterHotPathTest {
         "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/IbatisCallSitePreviewLineMarkerProvider.kt"
 
     /**
+     * T-FR0063CallSitePreview：MyBatis Mapper 调用处预览 provider 的扫描面（同样只扫
+     * `getLineMarkerInfo` 表达式体 `= null`，慢趟合法 resolve/查索引不在此面）。
+     */
+    private val mapperCallSitePreviewProviderRelativePath =
+        "src/main/kotlin/cn/song/mybatisplus/visualizer/ui/gutter/MapperCallSitePreviewLineMarkerProvider.kt"
+
+    /**
      * T-Ibatis2Gap 券 B 扩面：两个跳转 provider 的扫描面。
      *
      * 只扫**函数体**（`collectSlowLineMarkers` 慢趟门控 + `createMarker` 锚定判定），不做整文件扫描。
@@ -122,6 +129,18 @@ class IbatisGutterHotPathTest {
         val body = extractBracedBody(stripComments(source), "override fun getLineMarkerInfo")
             ?: error("无法提取 IbatisCallSitePreviewLineMarkerProvider.getLineMarkerInfo 方法体（签名形态漂移？）——扫描面失效按红处理")
         assertNoForbidden("IbatisCallSitePreviewLineMarkerProvider.getLineMarkerInfo", body)
+    }
+
+    /**
+     * T-FR0063CallSitePreview：MyBatis Mapper 调用处预览 provider 的 `getLineMarkerInfo` 同样零
+     * resolve / 零索引查询 / 零全文件遍历（只扫该表达式体，慢趟合法使用 resolve 与索引）。
+     */
+    @Test
+    fun `provider热路径_Mapper调用处预览getLineMarkerInfo零resolve零索引查询`() {
+        val source = readMain(mapperCallSitePreviewProviderRelativePath)
+        val body = extractBracedBody(stripComments(source), "override fun getLineMarkerInfo")
+            ?: error("无法提取 MapperCallSitePreviewLineMarkerProvider.getLineMarkerInfo 方法体（签名形态漂移？）——扫描面失效按红处理")
+        assertNoForbidden("MapperCallSitePreviewLineMarkerProvider.getLineMarkerInfo", body)
     }
 
     /** 让位判定同样跑在热路径上（每个 XML_NAME token 一次），口径与接管方一致。 */

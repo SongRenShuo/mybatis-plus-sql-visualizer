@@ -9,7 +9,7 @@ import org.junit.Test
  *
  * ## 为什么需要（空绿的实证）
  *
- * `ui/gutter/` 下 25 个 provider、26 条注册项，约 271 例测试**绝大多数直接 `new Provider()`**
+ * `ui/gutter/` 下 26 个 provider、27 条注册项，约 271 例测试**绝大多数直接 `new Provider()`**
  * （不经平台扩展点）。这种测法只证明「判定逻辑对」，不证明「它在真机上被注册过」——
  * `T-DemoPreviewAnchorGuard` D3 的反向验证是直接证据：把 `kotlin-optional.xml` 里
  * `CustomDaoHqlKotlinGutterLineMarkerProvider` 的注册**整段删掉**，该类的 6 个用例**仍然全绿**。
@@ -25,7 +25,7 @@ import org.junit.Test
  * `GuardSelfTestCoverageMetaGuardTest` 的「磁盘守卫类必须全部登记」按**文件名**筛
  * （`base.contains("Guard") || base.endsWith("SourceScanTest")`），命中即强制登记进 `GUARD_CLASSES`
  * 并按 `:252`/`:444` 配自证语料与 `DecisionFn`。本类刻意起名 `...RegistrationTest`
- * （判据 §四 风险 1）：代价是不在元门禁的保护网里，收益是不必把 26 行表拆成 26 条登记项。
+ * （判据 §四 风险 1）：代价是不在元门禁的保护网里，收益是不必把 27 行表拆成 27 条登记项。
  * **改名会连带要求登记**，改之前先读计划 §四。
  *
  * ## 自证语料（防空绿）
@@ -40,7 +40,7 @@ class LineMarkerProviderRegistrationTest {
     private data class Reg(val implementationClass: String, val descriptor: String, val language: String)
 
     private companion object {
-        /** 25 个 provider 全在同一个包里。 */
+        /** 26 个 provider 全在同一个包里。 */
         const val GUTTER_PKG = "cn.song.mybatisplus.visualizer.ui.gutter."
 
         const val MAIN = "META-INF/plugin.xml"
@@ -49,18 +49,20 @@ class LineMarkerProviderRegistrationTest {
         const val KOTLIN = "META-INF/kotlin-optional.xml"
 
         /**
-         * 注册面全表：`plugin.xml` 24 行 + `kotlin-optional.xml` 2 行 = **26 行**。
+         * 注册面全表：`plugin.xml` 25 行 + `kotlin-optional.xml` 2 行 = **27 行**。
          *
          * 顺序照描述文件里的出现顺序（不是字母序），便于人眼对账；判定本身与顺序无关
          * （顺序语义归 [MapperPreviewProviderOrderGuardTest]）。
          */
         val REGISTRATIONS = listOf(
-            // ---------- plugin.xml（24 条）----------
+            // ---------- plugin.xml（25 条）----------
             Reg(GUTTER_PKG + "SqlGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "AnnotationSqlGutterLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "XmlSqlGutterLineMarkerProvider", MAIN, "XML"),
             Reg(GUTTER_PKG + "MapperXmlToJavaLineMarkerProvider", MAIN, "XML"),
             Reg(GUTTER_PKG + "MapperMethodPreviewLineMarkerProvider", MAIN, "JAVA"),
+            // T-FR0063CallSitePreview：MyBatis Mapper 调用处（上一层）预览图标，紧邻定义处预览注册
+            Reg(GUTTER_PKG + "MapperCallSitePreviewLineMarkerProvider", MAIN, "JAVA"),
             Reg(GUTTER_PKG + "MapperJavaToXmlLineMarkerProvider", MAIN, "JAVA"),
             // FR-0063：调用处（上一层）跳转图标（Service 调用 Mapper 接口方法 → XML 语句，默认关）
             Reg(GUTTER_PKG + "MapperCallSiteToXmlLineMarkerProvider", MAIN, "JAVA"),
@@ -141,9 +143,10 @@ class LineMarkerProviderRegistrationTest {
             counted,
             inTable,
         )
-        // 当前注册面读数：26 条（FR-0063 新增 MapperCallSiteToXmlLineMarkerProvider）。
+        // 当前注册面读数：27 条（FR-0063 两条车道各新增 1 个 provider：
+        // MapperCallSiteToXmlLineMarkerProvider / MapperCallSitePreviewLineMarkerProvider）。
         // 改这个数字＝一次有意的注册面变更（照上一条用例的修法说明同步表行）。
-        assertEquals("当前 lineMarker 注册面读数（plugin.xml 24 + kotlin-optional.xml 2）", 26, counted.values.sum())
+        assertEquals("当前 lineMarker 注册面读数（plugin.xml 25 + kotlin-optional.xml 2）", 27, counted.values.sum())
     }
 
     /**

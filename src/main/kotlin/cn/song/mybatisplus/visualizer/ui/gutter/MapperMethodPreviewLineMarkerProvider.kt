@@ -4,12 +4,15 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.log.MapperXmlLocator
 import cn.song.mybatisplus.visualizer.psi.PsiSnapshot
 import cn.song.mybatisplus.visualizer.ui.nav.MapperNavigationTargets
+import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.IconLoader
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiIdentifier
@@ -151,37 +154,69 @@ class MapperMethodPreviewLineMarkerProvider : LineMarkerProvider {
                 DumbService.getInstance(project).runWhenSmart { navigate(e, elt) }
                 return
             }
-            val snapshot = computeReadAction<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(method) }
             val sourceLocation = runCatching {
                 val document = method.containingFile.viewProvider.document
                 val line = document?.getLineNumber(method.textRange.startOffset)?.plus(1)
                 if (line != null) "${method.containingFile.name}:$line" else null
             }.getOrNull()
-            com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
-                // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（等同于「未找到」），
-                // fatal（VME/LinkageError/ThreadDeath）透传，不制造吞异常点。
-                val tags = try {
-                    computeReadAction<List<XmlTag>, Throwable> {
-                        if (snapshot?.validate() is PsiSnapshot.Validity.Invalid) emptyList()
-                        else MapperNavigationTargets.statementTagsFor(method)
-                    }
-                } catch (t: Throwable) {
-                    if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw t
-                    emptyList()
-                }
-                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
-                    if (project.isDisposed) return@invokeLater
-                    if (!XmlSqlGutterLineMarkerProvider.previewStatementTags(project, tags, sourceLocation)) {
-                        // 0 候选 → 保持现状：解析闭包返回 null，走同一条「未找到」提示。
-                        XmlSqlGutterLineMarkerProvider.previewStatementTag(project, sourceLocation) { null }
-                    }
-                }
+            MapperMethodPreviewNavigation.navigate(project, method, sourceLocation) {
+                MapperNavigationTargets.statementTagsFor(method)
             }
         }
     }
 
-    private companion object {
-        val SQL_PREVIEW_ICON: Icon =
+    internal companion object {
+        internal val SQL_PREVIEW_ICON: Icon =
             IconLoader.getIcon("/icons/sqlGutter.svg", MapperMethodPreviewLineMarkerProvider::class.java)
+    }
+}
+
+/**
+ * 方法行 / 调用处预览图标的**共享点击链路**（T-FR0063CallSitePreview 提取）：
+ * EDT 只做锚点快照与来源行号；候选解析（含索引）放后台 ReadAction，读取前用 [PsiSnapshot]
+ * 校验（T-PCP-02 跨线程 PSI 纪律）；EDT 调 [XmlSqlGutterLineMarkerProvider.previewStatementTags]
+ * 分发 0/1/多候选（多 `databaseId` 变体弹 `SqlSelectionDialog`），0 候选走同一条「未找到」提示。
+ *
+ * 两个 provider 共用本对象即保证「点击产物逐字节同源」；测试可换 [dispatchOverrideForTest]
+ * 截获分发入参（headless 不 show 模态框）。
+ */
+internal object MapperMethodPreviewNavigation {
+
+    /** 测试缝：截获 `previewStatementTags` 入参；返回 true＝已处理，false/null＝走生产分发。 */
+    internal var dispatchOverrideForTest: ((Project, List<XmlTag>, String?) -> Boolean)? = null
+
+    fun navigate(
+        project: Project,
+        snapshotTarget: PsiElement?,
+        sourceLocation: String?,
+        resolveTags: () -> List<XmlTag>,
+    ) {
+        val snapshot = if (snapshotTarget == null) {
+            null
+        } else {
+            computeReadAction<PsiSnapshot?, RuntimeException> { PsiSnapshot.capture(snapshotTarget) }
+        }
+        ApplicationManager.getApplication().executeOnPooledThread {
+            // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（等同于「未找到」），
+            // fatal（VME/LinkageError/ThreadDeath）透传，不制造吞异常点。
+            val tags = try {
+                computeReadAction<List<XmlTag>, Throwable> {
+                    if (snapshot?.validate() is PsiSnapshot.Validity.Invalid) emptyList()
+                    else resolveTags()
+                }
+            } catch (t: Throwable) {
+                if (FatalErrors.isFatal(t)) throw t
+                emptyList()
+            }
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                val handled = dispatchOverrideForTest?.invoke(project, tags, sourceLocation)
+                    ?: XmlSqlGutterLineMarkerProvider.previewStatementTags(project, tags, sourceLocation)
+                if (!handled) {
+                    // 0 候选 → 保持现状：解析闭包返回 null，走同一条「未找到」提示。
+                    XmlSqlGutterLineMarkerProvider.previewStatementTag(project, sourceLocation) { null }
+                }
+            }
+        }
     }
 }

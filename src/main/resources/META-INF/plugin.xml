@@ -282,6 +282,11 @@
              顺序由 MapperPreviewProviderOrderGuardTest 钉住（改本段顺序即红）。 -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperMethodPreviewLineMarkerProvider"/>
+        <!-- T-FR0063CallSitePreview：MyBatis Mapper 接口方法调用处（上一层）预览 SQL 图标——
+             复用既有 callSiteSqlPreviewEnabled 开关（默认关），只走慢趟；预览恒左（LEFT），
+             与调用处跳转图标（CENTER）按 Alignment 分列。**不得在本段加任何快捷键**。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperCallSitePreviewLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperJavaToXmlLineMarkerProvider"/>
         <!-- FR-0063（2026-12-25）：调用处（上一层）跳转图标——Service 里对 Mapper 接口方法的调用行
