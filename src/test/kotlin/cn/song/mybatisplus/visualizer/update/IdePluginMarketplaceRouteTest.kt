@@ -12,7 +12,7 @@ import org.junit.Test
  *
  * 只覆盖**可注入 seam + 纯函数**：路由判定表驱动、T1 未命中 → T2 回退、T2 抛 `LinkageError` 时
  * 只记日志不外抛（T-MarketplaceProblems 起打开插件页只剩一个入口）、以及 T-MarketplaceHotUpdate
- * 的热装路由（HOT / RESTART / FAILED / 能力面不可用 / downloader 两条取法）。真实平台调用
+ * 的热装路由（HOT / RESTART / 失败走 onError / 能力面不可用 / downloader 两条取法）。真实平台调用
  * （`StandalonePluginUpdateChecker` / `PluginManagerConfigurableService` / `PluginDownloader`）
  * 留 runIde 沙盒真机验收（L4）；这里注入 fake，绝不触平台。
  */

@@ -15,6 +15,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
+import cn.song.mybatisplus.visualizer.util.FatalErrors
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import java.lang.reflect.Method
 import javax.swing.Icon
@@ -108,11 +109,10 @@ object IdePluginMarketplaceRoute {
     }
 
     /**
-     * 安装结果三态（T-MarketplaceHotUpdate）：`HOT` 免重启热替换成功、`RESTART` 已装但需重启、
-     * `FAILED` 安装失败（走 [InstallCallbacks.onError]，由调用方回退 T2 打开插件页）。
+     * 安装结果二态（T-MarketplaceHotUpdate）：`HOT` 免重启热替换成功、`RESTART` 已装但需重启。
      *
-     * `FAILED` 不会从 `onSuccess` 传出来——它只在 [outcomeForDynamicInstall] 里作为「映射不全」的
-     * 理论值存在，真失败路径直接走 `onError`。
+     * 失败不走本枚举——`prepareToInstall` 失败 / 抛异常直接走 [InstallCallbacks.onError]（回退 T2
+     * 打开插件页），所以枚举里不设「失败」常量（`EnumReachabilityGuardTest` 会判死常量）。
      */
     internal enum class InstallOutcome {
         /** 平台 `installDynamically` 返回 true：旧版卸载 + 新版动态装载成功，无需重启。 */
@@ -120,9 +120,6 @@ object IdePluginMarketplaceRoute {
 
         /** 平台 `installDynamically` 返回 false（内部已回退 `install()`）或平台重启安装完成：需重启。 */
         RESTART,
-
-        /** 安装失败（`prepareToInstall` false / 抛 IOException）：不装，回退 T2。 */
-        FAILED,
     }
 
     /**
@@ -227,7 +224,7 @@ object IdePluginMarketplaceRoute {
      */
     internal fun successNotificationKeys(outcome: InstallOutcome): Pair<String, String> = when (outcome) {
         InstallOutcome.HOT -> "update.notification.installedLive.title" to "update.notification.installedLive.content"
-        InstallOutcome.RESTART, InstallOutcome.FAILED ->
+        InstallOutcome.RESTART ->
             "update.notification.installed.title" to "update.notification.installed.content"
     }
 
@@ -418,6 +415,7 @@ object IdePluginMarketplaceRoute {
                 val prepared = try {
                     invokeUnwrapped(prepare, downloader, indicator) as? Boolean ?: false
                 } catch (e: Throwable) {
+                    if (FatalErrors.isFatal(e)) throw e
                     // 含 IOException（下载失败）与平台内部错误：都当「没装上」，回退 T2
                     LOG.info("marketplace hot install: prepareToInstall failed — ${e.message}")
                     false
@@ -429,6 +427,7 @@ object IdePluginMarketplaceRoute {
                 val applied = try {
                     invokeUnwrapped(installDynamically, downloader, null as JComponent?) as? Boolean ?: false
                 } catch (e: Throwable) {
+                    if (FatalErrors.isFatal(e)) throw e
                     // 平台只在内部回退 install() 之后才可能抛（IOException 来自 install()），
                     // 即「重启安装也失败」——按失败回退 T2，绝不重试 installPluginUpdate
                     LOG.warn("marketplace hot install: installDynamically failed — ${e.message}", e)
