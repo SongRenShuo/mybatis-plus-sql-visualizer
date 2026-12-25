@@ -74,6 +74,8 @@ checksSkipped=[simulate_render:simulate=false,write_risk:simulate=false,perf_ana
 
 跳过原因示例：`simulate=false`（未开启渲染分析）、`动态SQL分支无法静态穷举`（空参模拟覆盖不到全部分支）、`SQLServer的ShowplanXML未采集`（方言计划格式未纳入本通道）。这两行是对已有正文的追加，按行读取即可机判本次检查覆盖，不改变正文语义。
 
+覆盖度与结果完整性是两件事：只要正文出现 `[TRUNCATED]`（或存在其他降级信号），响应信封的 `confidence` 即为 `partial`——**截断不可声称完整**，不得据此断定「已读完整个执行计划/已覆盖全部检查」；`data.text` 仍逐字保留原正文（含 `[TRUNCATED]` 标记），未截断且无降级信号才为 `exact`。
+
 ## 三、逐工具说明
 
 ### 3.1 sqlv_render_sql — 源码渲染
@@ -131,7 +133,7 @@ checksSkipped=[simulate_render:simulate=false,write_risk:simulate=false,perf_ana
 | dialect | string | 否 | 方言覆盖 |
 | maxRows | int | 否 | 计划行数上限，默认 200，硬顶 1000；越界静默钳制不报错 |
 
-调用时机：已拿到 SQL（通常来自 sqlv_render_sql 或 sqlv_render_logs）、想看执行计划时。严格只读，拒绝 fail-closed。成功响应末尾附覆盖度字段（见 §2.1），可机判 notice 节与索引建议是否跳过。
+调用时机：已拿到 SQL（通常来自 sqlv_render_sql 或 sqlv_render_logs）、想看执行计划时。严格只读，拒绝 fail-closed。成功响应末尾附覆盖度字段（见 §2.1），可机判 notice 节与索引建议是否跳过；计划行数命中 `maxRows` 上限时正文附 `[TRUNCATED]`，信封 `confidence=partial`——截断不可声称完整（见 §2.1），未截断且无降级信号才为 `exact`。
 
 失败语义：`MCP_READ_ONLY`（语句本身是写语句——结构判定优先）；`SQL_BLOCKED`（形态违规：多条语句、锁读 FOR UPDATE/SHARE、非单条纯 SELECT）；`DATASOURCE_NOT_FOUND` / `DATASOURCE_UNREACHABLE`；`DIALECT_UNSUPPORTED`。
 
