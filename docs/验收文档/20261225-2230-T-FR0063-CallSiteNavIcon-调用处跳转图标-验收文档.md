@@ -4,7 +4,7 @@
 - **范围**：官网反馈 FR-0063——Service 类里调用 Mapper 接口方法的调用行出跳转图标，点击一步跳到对应 mapper XML 语句（落点＝语句 `id` 文本）
 - **立项册**：[20261225-2200-T-FR0063-CallSiteNavIcon-调用处跳转图标-开发计划.md](../开发计划/20261225-2200-T-FR0063-CallSiteNavIcon-调用处跳转图标-开发计划.md)
 - **基线 / 车道**：`lane/FR-0063-mapper-impl-xml` @ master `c5ea4c288`；代码提交 `fe69f9e03`（未合 master / 未 tag / 未发版）
-- **CI**：手动 `gh workflow run build-plugin.yml --ref lane/FR-0063-mapper-impl-xml -f mode=gate -f branch=lane/FR-0063-mapper-impl-xml`（读数见回报与后续回填）
+- **CI**：手动 `gh workflow run build-plugin.yml --ref lane/FR-0063-mapper-impl-xml -f mode=gate -f branch=lane/FR-0063-mapper-impl-xml` → run `51801297256`（head `91825b0ce`）**conclusion=success**：18 job 中 16 success + `publish`/`registry` 2 skipped（gate 模式预期）+ **0 失败**（`gate` / `test (1..5)` / `test (fast)` / `agenttest` / `build` / `verifyplugin` / 三平台 `marketplace`+`verify` 全绿）
 
 ## 一、结论速览
 
@@ -49,6 +49,7 @@
 | 回归第 3 次（`:test --rerun`） | 12 类 **125 例 0 失败 0 错误 0 跳过**（`BUILD SUCCESSFUL in 1m 18s`） |
 | `check-lessons-ids.py` | PASS |
 | `check-changelog-entry-length.py --strict` | PASS（分界后 117 条 / 超限 0 条 / 最长 120 字） |
+| 手动 CI gate（`build-plugin.yml` `mode=gate`，run `51801297256`，head `91825b0ce`） | **conclusion=success**：18 job → 16 success + 2 skipped（publish/registry）+ **0 失败**（2026-12-25 22:54） |
 
 12 类清单：`GuardSelfTestCoverageMetaGuardTest`、`SettingsPanelSearchableGuardTest`、`SettingsRealityGuardTest`、`PluginSettingsPersistenceTest`、`BundleParityGuardTest`、`LineMarkerProviderRegistrationTest`、`GutterProviderSingleLookupGuardTest`、`IbatisGutterHotPathTest`、`GutterGroupsTest`、`MapperPreviewProviderOrderGuardTest`、`MapperNavigationLineMarkerProvidersTest`、`MapperCallSiteToXmlLineMarkerProviderTest`。
 
