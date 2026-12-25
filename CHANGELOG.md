@@ -7,6 +7,7 @@
 ### Fixed
 
 - **热装回 EDT 改走 EdtDispatch 有界派发（`5def424d3`）**：清掉 `src/main` 最后一处裸 `invokeAndWait`，避免更新热装阻塞 EDT
+- **`sqlv_explain` 截断即 partial（T-SqlvNaming P0-3）**：`raw.truncated=true` 时信封 `confidence` 降为 `partial`，不再声称完整，`data.text` 逐字不变
 
 ## [2026.12.25] - 2026-12-25
 
