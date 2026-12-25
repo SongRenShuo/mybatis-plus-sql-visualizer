@@ -676,6 +676,11 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                 text = MpSqlVisualizerBundle.message("settings.callSitePreview")
                 toolTipText = MpSqlVisualizerBundle.message("settings.callSitePreview.tip")
             })
+            // FR-0063：调用处（上一层）跳转图标开关（默认关；紧邻预览开关，同一「上一层调用处」语义族）
+            addRow(p, g, "", callSiteNavIconCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.callSiteNavIcon")
+                toolTipText = MpSqlVisualizerBundle.message("settings.callSiteNavIcon.tip")
+            })
             // T-PreviewExecWriteDefer：控制台准备档（惰性 / 惰性无入口 / 打开即准备）——
             // 惰性＝预览打开不建控制台（不写带方言映射的 exec 文件，避免工程短暂进 dumb）。
             addRow(p, g, MpSqlVisualizerBundle.message("settings.consolePrep"), consolePrepCombo.apply {

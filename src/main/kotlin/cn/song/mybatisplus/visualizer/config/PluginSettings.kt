@@ -130,6 +130,18 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
         var callSiteSqlPreviewEnabled: Boolean = false,
 
         /**
+         * FR-0063（默认**关**）：调用处（上一层）跳转图标开关——Service 类里对 Mapper 接口方法的
+         * 调用行也出跳转图标，点击一步跳到对应 mapper XML 语句。
+         *
+         * 与 [callSiteSqlPreviewEnabled] 同族相邻：同为「上一层调用处」图标，同样默认关闭
+         * （每个候选调用行都要 `resolveMethod()` 一次；调用行已有方法声明处的跳转图标，是否
+         * 扩散到调用处由用户显式开启）。开关关闭时 provider 零产出，不留扫描开销。
+         *
+         * 消费点见 `MapperCallSiteToXmlLineMarkerProvider`。
+         */
+        var callSiteNavIconEnabled: Boolean = false,
+
+        /**
          * T-PagesHql（默认 [PAGES_SOURCE_AUTO]）：maintainPage `<datasource>` 的源语言判定档。
          *
          * - [PAGES_SOURCE_AUTO]：按 `type` 属性 / 根标识符与 entityClass 的关系自动推断（默认 SQL 保守）；

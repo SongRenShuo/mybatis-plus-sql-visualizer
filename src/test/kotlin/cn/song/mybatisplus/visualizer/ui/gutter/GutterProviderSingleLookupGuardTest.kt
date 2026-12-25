@@ -174,6 +174,8 @@ class GutterProviderSingleLookupGuardTest {
         "XmlInlineSqlGutterLineMarkerProvider.kt",
         "IbatisXmlGutterLineMarkerProvider.kt",
         "IbatisCallSitePreviewLineMarkerProvider.kt",
+        // T-FR0063CallSitePreview：MyBatis Mapper 调用处预览（只走慢趟，getLineMarkerInfo = null）
+        "MapperCallSitePreviewLineMarkerProvider.kt",
     )
 
     private val gutterDir =

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **调用处跳转图标（FR-0063，`fe69f9e03`）**：新增默认关闭设置「在调用处也显示跳转图标（上一层）」，Service 调 Mapper 接口方法行出图标，点击直达 XML 语句 id
+- **Service 调用 Mapper 方法行也显示 SQL 预览图标（T-FR0063CallSitePreview，`62df1031e`）**：复用「在调用处也显示预览图标」开关（默认关），点击与 mapper 方法行同源，多 databaseId 变体弹选择框
+
 ### Fixed
 - **环回 Agent 会话加 token 握手（SEC-01）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
 - **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。

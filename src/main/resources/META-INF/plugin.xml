@@ -282,8 +282,20 @@
              顺序由 MapperPreviewProviderOrderGuardTest 钉住（改本段顺序即红）。 -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperMethodPreviewLineMarkerProvider"/>
+        <!-- T-FR0063CallSitePreview：MyBatis Mapper 接口方法调用处（上一层）预览 SQL 图标——
+             复用既有 callSiteSqlPreviewEnabled 开关（默认关），只走慢趟；预览恒左（LEFT），
+             与调用处跳转图标（CENTER）按 Alignment 分列。**不得在本段加任何快捷键**。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperCallSitePreviewLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperJavaToXmlLineMarkerProvider"/>
+        <!-- FR-0063（2026-12-25）：调用处（上一层）跳转图标——Service 里对 Mapper 接口方法的调用行
+             出跳转图标，点击一步跳到对应 mapper XML 语句。**默认关闭**（设置项「在调用处也显示跳转图标（上一层）」
+             = `callSiteNavIconEnabled`，设置页界面节）；判定全在慢趟（getLineMarkerInfo 恒 null），
+             与调用行预览图标锚点天然互斥（Mapper 接口方法无方法体）。紧跟 Mapper 跳转 provider 之后，
+             不声明任何 keyboard-shortcut / mouse-shortcut（键位不私有）。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperCallSiteToXmlLineMarkerProvider"/>
         <!-- T-MapperNavShortcut：Mapper 双向跳转接入平台原生快捷键——Ctrl+B / Ctrl+Click
              （GotoDeclaration）与 Ctrl+Alt+Home（GotoRelated）。
              **不得在本段加 <keyboard-shortcut> / <mouse-shortcut>**：键位归平台 action 所有，
