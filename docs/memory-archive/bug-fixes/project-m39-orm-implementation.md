@@ -1,13 +1,13 @@
 ---
 name: project-m39-orm-implementation
-description: M39 ORM 缺口补全实施完成（worktree mpsv-orm / feature/m39-orm-coverage 三提交 a0bd5aa/7e11d31/bb86675，用户明确不合并 master，全量 3321 测试绿 + buildPlugin 通过）；分波文件独占模式与波次执行踩坑
+description: M39 ORM 缺口补全实施完成（worktree sqlv-orm / feature/m39-orm-coverage 三提交 a0bd5aa/7e11d31/bb86675，用户明确不合并 master，全量 3321 测试绿 + buildPlugin 通过）；分波文件独占模式与波次执行踩坑
 metadata:
   node_type: memory
   type: project
   originSessionId: sess_72d892cb-ed00-4438-973d-6c286c20766d
 ---
 
-M39「ORM 框架功能覆盖补全」（计划与任务号 [[project-orm-gap-analysis]]，J1~J23 / 里程碑 M39~M43）实施于 git worktree `F:\code\Java\Gitee\SongRenShuo\mpsv-orm`，分支 `feature/m39-orm-coverage`。用户指令：多智能体并行、铁律登记、文件互斥、测试验收后提交 git、**不合并主分支**。parallel_tasks 登记 name=m39-orm-coverage sandbox=m39orm（完成须 done 注销）。
+M39「ORM 框架功能覆盖补全」（计划与任务号 [[project-orm-gap-analysis]]，J1~J23 / 里程碑 M39~M43）实施于 git worktree `F:\code\Java\Gitee\SongRenShuo\sqlv-orm`，分支 `feature/m39-orm-coverage`。用户指令：多智能体并行、铁律登记、文件互斥、测试验收后提交 git、**不合并主分支**。parallel_tasks 登记 name=m39-orm-coverage sandbox=m39orm（完成须 done 注销）。
 
 **进度（2026-09-05 会话中断点）**：
 - master 2e64aa8：两份覆盖矩阵 + 开发计划文档已提交

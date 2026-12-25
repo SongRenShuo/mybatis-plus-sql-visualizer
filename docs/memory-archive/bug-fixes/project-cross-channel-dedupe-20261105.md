@@ -24,7 +24,7 @@ metadata:
 
 反向验证读数：摘折叠分支 → 12 例恰 8 红；还原捕获面 → `ParamCaptureTest` 恰 2 红；还原正则 → 点号用例恰 1 红；摘二进制归一 → 恰 2 红。
 
-**环境与清理**：复现走 DBX 本地 SQL Server 2022 `127.0.0.1:14333`（`connection_id=47b943be-d8a1-43a1-80cd-e09b6d5dbfbd`，容器 `mpsv-mssql` 原为 Exited，`docker start` 后可用）。三套工作树（`cd-impl`/`mpsv-cd2`/`mpsv-bin`）与对应分支均已删除；复现分支 `t-cross-channel-dedupe-repro` 及其工作树保留。**master 未 push**（远端停在 `e20edae7`，本地领先 12 笔，含另两个会话的 T-LogMethodName / T-MapperNavShortcut）。
+**环境与清理**：复现走 DBX 本地 SQL Server 2022 `127.0.0.1:14333`（`connection_id=47b943be-d8a1-43a1-80cd-e09b6d5dbfbd`，容器 `sqlv-mssql` 原为 Exited，`docker start` 后可用）。三套工作树（`cd-impl`/`sqlv-cd2`/`sqlv-bin`）与对应分支均已删除；复现分支 `t-cross-channel-dedupe-repro` 及其工作树保留。**master 未 push**（远端停在 `e20edae7`，本地领先 12 笔，含另两个会话的 T-LogMethodName / T-MapperNavShortcut）。
 
 桥为什么没让位（三条，需 idea.log 裁决）：旧 agent 无 CONFIG_ACK → `captureConfirmedActive()` 恒 false、桥永久放行；`CaptureActivityFallback` 活性回落解封窗；CONFIG 下发→回执窗口抖动。判定 grep：`捕获归因|重复观测跨通道融合|增强捕获闸门回落|增强捕获活性回落|增强捕获接管沿|CONFIG 已生效`。
 

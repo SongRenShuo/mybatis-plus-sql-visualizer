@@ -19,7 +19,7 @@ metadata:
 |---|---|---|
 | A1 | `-dev/build` | 13,203.8 MB |
 | A2 | `-kotlin-to-java/build` | 6,798.5 MB |
-| A3 | `mpsv-sql-insight/build` | 6,129.1 MB |
+| A3 | `sqlv-sql-insight/build` | 6,129.1 MB |
 | A4 | 主仓 `build/`（留 `libs/`） | ≈5,019 MB |
 | A5 | `.intellijPlatform/sandbox` | 1,979.4 MB |
 | A6 | 四仓 `.gradle` | 706.5 MB（272.5/262.6/132.8/38.6） |
@@ -47,8 +47,8 @@ metadata:
 
 ## 未了结
 
-- `mybatis-plus-sql-visualizer/build/MPSV-GifFresh` 留 0 字节空骨架：`IU-2026.2.1/system/compile-server` 被进程占句柄，`rd /s /q` 与 `Remove-Item -Recurse` 都删不掉。等占用进程退出后补一刀即可，不占空间。
-- 未清：`_ide261`（6.2G，跨版本真机还要用）、G 类老仓库 1.8G、`mpsv-sql-insight`（298 未提交）、`docs` 四树、`openget`、`mpsv-bounty-budget-docs`（ahead=1）、`sql-visualizer-recording/record/perf`（git 跟踪 42 文件）。
+- `mybatis-plus-sql-visualizer/build/SQLV-GifFresh` 留 0 字节空骨架：`IU-2026.2.1/system/compile-server` 被进程占句柄，`rd /s /q` 与 `Remove-Item -Recurse` 都删不掉。等占用进程退出后补一刀即可，不占空间。
+- 未清：`_ide261`（6.2G，跨版本真机还要用）、G 类老仓库 1.8G、`sqlv-sql-insight`（298 未提交）、`docs` 四树、`openget`、`sqlv-bounty-budget-docs`（ahead=1）、`sql-visualizer-recording/record/perf`（git 跟踪 42 文件）。
 
 ## 后续（同一轮对话）
 

@@ -23,7 +23,7 @@ metadata:
 
 1. 首轮只凭沙盒 `idea.log`，事实链干净但**判不出**：`premain 会话建立 pid=33448` → CONFIG `disabled=true`（正常，还没点开始）→ 用户点开始 `disabled=false` ACK#2/#3 → 发 HTTP 请求 → 无任何捕获日志 → `SocketException: Connection reset` + 在线态 true→false（**是运行结束关闭通道，不是掉线**，别读成故障）。当时写作「诊断面缺读数、判不出来」。
 2. **本机端到端复现后拿到真根因**：不是「没发 SQL」也不是传输问题，而是**宿主应用根本没起来**——织入产物因帧补丁槽位错位是非法字节码，宿主一建 Statement 即 `VerifyError: Stack map does not match the one at exception handler`（Spring `schema.sql` 第一条命中）→ 无 SQL → 0 条。三态对照读数与修复细节见 [[project-agent-enhanced-capture-consent]]。
-3. 附带确认：用户那次注入的是**沙盒残留的旧补丁 jar**（1 参签名 / CRC 名 `mps-sql-agent-4270736095.jar`）；runIde 按 jar 内容 CRC 定名，换新构建后自动落新名注入，**无需手工清沙盒**。
+3. 附带确认：用户那次注入的是**沙盒残留的旧补丁 jar**（1 参签名 / CRC 名 `sqlv-agent-4270736095.jar`）；runIde 按 jar 内容 CRC 定名，换新构建后自动落新名注入，**无需手工清沙盒**。
 
 ## 四类成因速记（本项目已全部实测过，按此顺序分诊）
 

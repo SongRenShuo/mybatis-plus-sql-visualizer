@@ -2,7 +2,7 @@
 
 > 立项：2026-09-26（用户 goal：沙盒测试插件所有功能有无回归性问题，出现则修复并循环直到全部无问题；用 demo 项目测试）。
 > 基线：master `d8528d8`（T-McpDynamicToolset B1~B4 已完成：MCP 全动态化+五目标 verifier 全 Compatible+十工具沙盒端到端绿）。
-> 走查形态：262 沙盒（MPSV-GifFresh，信任/数据源 mp_demo@localhost/mcpServer 开关均已就绪）+ demo 项目 mybatis-plus-demo（应用端口 8081，MySQL localhost:3306/mp_demo root/root）。
+> 走查形态：262 沙盒（SQLV-GifFresh，信任/数据源 mp_demo@localhost/mcpServer 开关均已就绪）+ demo 项目 mybatis-plus-demo（应用端口 8081，MySQL localhost:3306/mp_demo root/root）。
 
 ## 一、目标与范围
 
@@ -17,7 +17,7 @@
 
 | 组 | 功能域 | 方法 | 通过判据 |
 |---|--------|------|----------|
-| A1 | MCP tools/list | mpsv-mcp-test.mjs list | sqlv_* 恰 10 个、schema 与 20260926 基线一致 |
+| A1 | MCP tools/list | sqlv-mcp-test.mjs list | sqlv_* 恰 10 个、schema 与 20260926 基线一致 |
 | A2 | MCP 调用链 | call check_sql + render_sql | 正常输出＋[MCP-AUDIT] OK 行 |
 | B1 | 增强捕获通道 | 沙盒内跑 demo 应用→弹窗确认→curl 打 8081 端点 | 面板出条目（真实参数/耗时/库角标 [MySQL]）＋idea.log `CONFIG 已生效` 行 |
 | B2 | 位置对照 | 面板条目 meta vs 控制台 SQLVIS-SOURCE 行 | 两条独立路径的 [文件:行] 一致 |
@@ -40,7 +40,7 @@
 | # | 前提 | 验证方法 | 失败处置 |
 |---|------|----------|----------|
 | V1 | 除 mcp/ 外 `src/main` 相对 2026.9.23 tag 零 diff | git diff 核对 | 有 diff 则扩大对应功能域走查深度 |
-| V2 | 沙盒 MPSV-GifFresh 可直接复用（信任/数据源/mcpServer 已配） | 启动后 tools/list+Database 面板核对 | 失配则重预置（mcpServer.xml/数据源 GUI） |
+| V2 | 沙盒 SQLV-GifFresh 可直接复用（信任/数据源/mcpServer 已配） | 启动后 tools/list+Database 面板核对 | 失配则重预置（mcpServer.xml/数据源 GUI） |
 | V3 | demo 应用可在沙盒内启动（MybatisPlusDemoApplication，8081） | Run 面板启动+curl 探活 | 启动失败查 JDK/依赖，退化用外部终端起应用（捕获通道面向 JVM 进程，不要求必须沙盒内） |
 | V4 | 增强捕获弹窗在沙盒已授权（enhancedCaptureConfirmed） | 起应用看有无弹窗 | 无授权则 GUI 确认一次 |
 | V5 | Settings 模态框鼠标点不进（262 沙盒既有坑）→F 组走查用键盘/双击侧栏 | 实测 | 改用「设置项配置文件预置」对照 |

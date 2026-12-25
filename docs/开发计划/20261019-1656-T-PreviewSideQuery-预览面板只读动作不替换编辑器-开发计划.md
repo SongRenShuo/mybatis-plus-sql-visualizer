@@ -225,7 +225,7 @@
 ### 入口修复与真库集成（20261019 第二轮）
 
 - **注解注入片段入口**：`ConvertToSqlAction` 原先直接 `file.findElementAt(offset)`；光标在注解 SQL 的注入片段里时，动作拿到的是注入文件/元素，父链上没有宿主 `PsiAnnotation`，于是误报「未在光标处找到可预览的 SQL 源」。新增 `resolveCaretElement`：先 `getTopLevelFile` 回到宿主文件（offset 仍是编辑器宿主偏移），再用 `getInjectionHost` 归位到宿主字面量。`ConvertToSqlInjectedAnnotationTest` 用测试注入器复刻平台形态，覆盖「宿主文件入参」与「注入文件入参」两种形态（后者是真机失败形态），2/0/0/0；反向把函数改回旧实现 → **恰 1 红**（注入文件形态）。
-- **真库旁路查询**：新增 `PreviewSideQueryIntegrationTest`（`testDatabase` 通道，任务 `testDbPreviewSideQuery`，并从默认 `test` 与分片清单排除）。同一数据源内验证三件事：`SELECT COUNT(*) ... id=2` → `Scalar(1)`（与库中唯一行对账）；`EXPLAIN SELECT ...` → `Table`，含 `select_type` 列与计划行；`SELECT * FROM mpsv_no_such_table` → `Failed`，消息含真实表名。读数 **1/0/0/0（10.4s，无 skip）**。
+- **真库旁路查询**：新增 `PreviewSideQueryIntegrationTest`（`testDatabase` 通道，任务 `testDbPreviewSideQuery`，并从默认 `test` 与分片清单排除）。同一数据源内验证三件事：`SELECT COUNT(*) ... id=2` → `Scalar(1)`（与库中唯一行对账）；`EXPLAIN SELECT ...` → `Table`，含 `select_type` 列与计划行；`SELECT * FROM sqlv_no_such_table` → `Failed`，消息含真实表名。读数 **1/0/0/0（10.4s，无 skip）**。
 - 真库测试顺带抓到一个生产缺口：`executeOnPooledThread` 不携带 Job/ProgressIndicator，而 `DatabaseConnectionManager.Builder.createBlocking` 要求当前线程有进度上下文（headless 报 `no ProgressIndicator or Job, the current job is not cancellable`）。已在 `PreviewSideQuery` 的池线程调用外包 `ProgressManager.runProcess(..., EmptyProgressIndicator())`，只读查询在任意后台上下文可执行；真机 IDE 的池线程恰好有上下文，所以此前未暴露。
 
 ### 反向验证
@@ -243,14 +243,14 @@
 
 **第一轮（17:49 包）**
 
-- 沙盒 `build/MPSV-MasterMerge-UI243` 用 dev 包启动；在役 jar 已核含 `PreviewSideQuery`/`ExplainPlanDialog` 与 `panel.explain.openConsole`、`panel.backToPreview`、`dml.impact.*` 文案。
+- 沙盒 `build/SQLV-MasterMerge-UI243` 用 dev 包启动；在役 jar 已核含 `PreviewSideQuery`/`ExplainPlanDialog` 与 `panel.explain.openConsole`、`panel.backToPreview`、`dml.impact.*` 文案。
 - **执行计划**：在 SELECT 预览点「执行计划」，出现独立的「执行计划」窗口（490,207,1430,873），预览窗口仍在；对话框显示本地化「在控制台打开」按钮。实际计划被沙盒数据源凭据阻断（`Access denied for user 'root'@'localhost' (using password: NO)`；demo 配置为 root/root）。
 - **执行 SQL / 返回预览**：点「在控制台打开」后控制台嵌入，出现「当前显示执行结果；返回预览可继续编辑原 SQL」头部和「返回预览」按钮。旧包点返回只重渲染 SQL、头部仍在，本轮已改为 `backToPreview()` 移除头部（headless `ConsoleHostTest` 9/0 覆盖）。
 - **预估影响行数**：在 SELECT 预览点该动作，左侧内联行显示红色「仅 UPDATE/DELETE 语句有影响面预演」，编辑器未被 COUNT 顶掉（NotApplicable 路径真机通过）。
 
 **第二轮（18:14 包，含 `a93bf7ca`）：成功路径已真机取证**
 
-- 沙盒沿用 `MPSV-MasterMerge-UI243` 配置（在役 jar 18:14 已核含 `PreviewSideQuery`）。`mpsv-walk-proj` 只有 `mpsv-walk-probe` 一个模块，Go to Class 搜不到 demo 控制器，故改用探针源码 + gutter 图标进入预览。
+- 沙盒沿用 `SQLV-MasterMerge-UI243` 配置（在役 jar 18:14 已核含 `PreviewSideQuery`）。`sqlv-walk-proj` 只有 `sqlv-walk-probe` 一个模块，Go to Class 搜不到 demo 控制器，故改用探针源码 + gutter 图标进入预览。
 - 数据源：在 `.idea/dataSources.xml` 里加 `mpj_demo@localhost`（MySQL 8，JDBC URL 带 `user=root&password=root`），无需再走 Change Credentials；预览面板的数据源标签显示 `mpj_demo@localhost`。
 - **预估影响行数（成功 COUNT）**：`MpjProbeService.deleteOne()` 的 `userMapper.delete(...eq(id, 2))` 经 gutter 打开 DELETE 预览，更多 → 预估影响行数，左侧内联行显示 **`预估影响行数：1`**，参数面板与编辑器仍为原 DELETE，未被 COUNT 顶掉；通知区显示试算语句 `SELECT COUNT(*) FROM user WHERE id = 2`。DBX 直查 `mpj_demo.user WHERE id = 2` 同为 **1** 行（`id = 1` 时为 0，与更早一次内联读数一致），读数闭合。
 - **执行计划（成功 EXPLAIN）**：`MpjProbeService.selectOne()` 的 SELECT 链预览 SQL 为 `SELECT id,name,age,sex,head_img FROM user WHERE id = 1`，点「执行计划」弹出独立窗口，标题行 **`EXPLAIN · MySQL · mpj_demo@localhost · 78 ms`**，计划表 `SIMPLE / user / rows=1`，并提示「计划已保存到 SQL 历史（每条最多 5 份）」；原预览窗口仍在（P2 成立）。

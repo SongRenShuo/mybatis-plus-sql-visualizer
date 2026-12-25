@@ -17,7 +17,7 @@ List<Long> selectByHugeInList();
 
 项目级方言设为 Oracle（手动指定）。预览 SQL 正确产出 1001 项（`IN (1, 2, …, 1001)`），**但「性能建议」行为空**——按 D272 规则（Oracle 系上限 1000，1001 > 1000）本应报 ERROR。
 
-证据帧：`build/MPSV-ACCEPT1202-shots/img06-paramlimit-full.png.png`（面板显示「方言: Oracle（手动指定）」「XML select: annotation」与整条 1001 项 SQL，工具栏下方无性能建议行）。
+证据帧：`build/SQLV-ACCEPT1202-shots/img06-paramlimit-full.png.png`（面板显示「方言: Oracle（手动指定）」「XML select: annotation」与整条 1001 项 SQL，工具栏下方无性能建议行）。
 
 ## 二、取证（静态，可复算）
 
@@ -98,6 +98,6 @@ ui/PagesXmlPreviewService.kt        : 0
 - 2026-12-02 19:59 补第 5 个入口（`43d89abd0`）：`buildJpaPreviewResult` 也从未赋值——**立项时「Wrapper/JPA 共用 buildPreviewResult」的取证有误**，§二 / §四 已据实更正。
 - 读数：`PreviewPerfAdviceWiringTest` 7/0/0/0（注解 Oracle 1001 项 → `param_limit_exceeded` ERROR、`messageArgs=[1001, Oracle, 1000]`、方言同源断言；XML / iBatis / pages 各一格；MySQL 1001 项不含该规则但仍命中 `in_clause_overflow`；MySQL 3 项 → null；UPDATE → null）；回归 `PreviewPerfAdviceWiringTest` + `psi.jpa.*` + `sql.perf.*` + `StandalonePerfCheckTest` = **554/0/0/0**；实施方批跑 231 类 2738/1 既有 skip/0 失败。
 - 反向验证三条（各恰红 1 例后还原复绿）：摘 XML 接线 → `testMapperXmlSelectOracleHugeInReportsParamLimit`；摘 iBatis 接线 → `testIbatisSelectOracleHugeInReportsParamLimit`；去掉 SELECT 判定 → `testAnnotationUpdateOracleHugeInKeepsPerfAdviceEmpty`。
-- 真机复验（2024.3 沙盒，在役包＝本版代码）：注解 `@Select` + 项目级 Oracle + 1001 项 `IN`，性能建议行出现；「复制错误信息」全文含 `IN 列表有 1001 项，Oracle 的每个 IN 列表最多 1000 项 —— …（ORA-01795 一族）`。证据 `build/MPSV-ACCEPT1202-shots/`（`img06-paramlimit-full.png.png`、`warn-copy.txt`）。
+- 真机复验（2024.3 沙盒，在役包＝本版代码）：注解 `@Select` + 项目级 Oracle + 1001 项 `IN`，性能建议行出现；「复制错误信息」全文含 `IN 列表有 1001 项，Oracle 的每个 IN 列表最多 1000 项 —— …（ORA-01795 一族）`。证据 `build/SQLV-ACCEPT1202-shots/`（`img06-paramlimit-full.png.png`、`warn-copy.txt`）。
 - 2026-12-02 19:59 合流 master `b57a235e6`，随 `v2026.12.2-beta.2` 发行（tag `2026.12.2-beta.2`，release run 46878067166 16/16）。
 - 2026-12-02 20:55 **补测收口**（`7b0ed16c9`，合流 `744be23e2`）：JPA 链专项用例 `testJpaHqlSelectOracleHugeInReportsParamLimit` 落地——内联 `@Entity` + `em.createQuery("from DemoEntity d where d.id in (1..1001)")` 走 `previewHql` → `buildJpaPreviewResult`，断言 `effectiveDialect.name=="Oracle"`、`param_limit_exceeded` ERROR、`messageArgs=[1001, Oracle, 1000]`；同方法内 MySQL 对照断言**不含**该规则但仍命中 `in_clause_overflow`（刻意不断言整体 null）。读数 8/0/0/0（主仓复跑同读数）；反向摘掉 JPA 接线 **恰红 1 例**后还原复绿。方言走全局 `PluginSettings` 层（`useProjectSettings=false` 时项目级回落全局；`jpaSourceDecision` → `DialectRegistry.decision` 的 `manualName` 取 `projectManualDialectName ?: settings.dialect`），非项目级——测试内默认即为该路径。HQL 整数字面量 IN **不会**被折叠成 `?`（`HqlConverter` 只替换 `:name` 与 `IN ?`），故 AST 路径直接判 ERROR。

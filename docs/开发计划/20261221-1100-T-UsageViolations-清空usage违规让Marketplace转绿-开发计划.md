@@ -142,7 +142,7 @@
 - **`TemplateContextType` 单参构造 + plugin.xml `contextId="MYBATIS_SQL"`**：`LiveTemplateContextBean.createInstance` 回填 `myContextId`（243/263 字节码实证）。
 - **`RestartableLexer` 去除**：非 restartable lexer 增量重扫回退到最近 SQL 顶层 token 边界（`LexerEditorHighlighter` 字节码实证），语义不变、重扫区间变长。
 
-### 7.4 真机沙盒走查（MPSV-ACCEPT1221，243.28141.41，集成分支 `b019723c1` 构建，最大化+置顶）
+### 7.4 真机沙盒走查（SQLV-ACCEPT1221，243.28141.41，集成分支 `b019723c1` 构建，最大化+置顶）
 
 | # | 项 | 结果 | 证据/读数 |
 |---|---|---|---|
@@ -151,17 +151,17 @@
 | 3 | 编辑 `#{}` 中段后高亮 | ✅ 通过 | 在 `#{keyword}` 中插入字符 → `'%'` 字符串绿、`OR` 关键字橙、参数红波浪，状态正确；撤销恢复 |
 | 4 | LightEdit 模式 Ctrl+/ | ✅ 通过 | 标签右键 → Open in LightEdit Mode → LightEdit 窗口内 Ctrl+/ 注释切换正常（`<!--SELECT ...-->`） |
 | 5 | 模板 `cd`/`co` | ✅ 上下文与模板在役 | `<select>` 内 Ctrl+J 列出 `cd`（用 CDATA 包裹）/ `co`（foreach 骨架）→ Enter 插入 `<![CDATA[]]>` 成功；缩写+Tab 展开未取到干净读数（剪贴板粘贴 / 输入法干扰，同 20261012 验收登记） |
-| 6 | `IdeRestartPrompt` 重启确认框 | ✅ 通过 | 沙盒目录挪出 `build/`（`F:/tmp/MPSV-ACCEPT1221b`，避开 `PlatformPluginInstaller.devGuardOrFailure` 的 dev-path 守卫）→ About 页填本地包目录 `F:/tmp/accept1221-localpkg` → 检测本地包（「已找到 1 个安装包，最新 2026.12.22」）→ 下载并安装 → 「更新完成，重启 IDE 后生效（本地目录）」→ 点「重启 IDE」→ 弹出自建确认框「重启 IDE / 现在重启 IDE 以应用更新？」（是/否）→ Esc 取消，IDE 未重启 |
+| 6 | `IdeRestartPrompt` 重启确认框 | ✅ 通过 | 沙盒目录挪出 `build/`（`F:/tmp/SQLV-ACCEPT1221b`，避开 `PlatformPluginInstaller.devGuardOrFailure` 的 dev-path 守卫）→ About 页填本地包目录 `F:/tmp/accept1221-localpkg` → 检测本地包（「已找到 1 个安装包，最新 2026.12.22」）→ 下载并安装 → 「更新完成，重启 IDE 后生效（本地目录）」→ 点「重启 IDE」→ 弹出自建确认框「重启 IDE / 现在重启 IDE 以应用更新？」（是/否）→ Esc 取消，IDE 未重启 |
 | 7 | 数据源选择/执行（`computeReadAction` 路径） | ✅ 通过 | 数据源属性页 Test Connection（mpj_demo@localhost，root/root）后平台识别方言 → 「执行 SQL」弹「选择数据源」3 个 runner（jpa_demo / mpj_demo / mp_demo）→ 选 mpj_demo 实跑：SQL 真实下发 MySQL 并回传 `[42S02][1146] Table 'mpj_demo.role' doesn't exist`（面板红条 + 定位到出错语句 / 复制错误信息）→ 控制台头部下拉切 `mp_demo@localhost` → 再执行：结果表 1 行 `1 | 管理员 | ADMIN | 系统管理员`（`Result 1` tab，1 row）；database-log 有对应 statement 记录 |
 
-- 证据帧：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）；第 6/7 项续做帧 `.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221b-shots/`（01-maximized … 70-after-creds-ok）
+- 证据帧：`.worktrees/integration-usage-violations/build/SQLV-ACCEPT1221-shots/`（00-start … 39-after-exit-click）；第 6/7 项续做帧 `.worktrees/integration-usage-violations/build/SQLV-ACCEPT1221b-shots/`（01-maximized … 70-after-creds-ok）
 - 未验证：253 运行期（本地无 253 SDK）；263 运行期见 §7.5。
 - 附：`verifier.json` 回读（`plugins.jetbrains.com/files/33633/1239837/verification/IU-263.9005.84/1.411/verifier.json`，updateId 1239837 = `2026.12.21`）：`resultType: WARNINGS`，`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations` —— 该包是修复前构建，属预期；发新版本后再回读。
 
 ### 7.5 263 运行期补测（用户日常 IDEA 2026.3.1 / IU-263.8311.190，2026-12-21 22:20–23:00）
 
 - **装置**：把集成分支 `b019723c1` 的 2026.12.21 构建装进日常 IDE 的 `plugins/mybatis-plus-sql-visualizer`（原 2026.12.19-beta.1 目录备份于 `F:/tmp/daily263-backup-20261221/`），临时拷入 `robot-server-plugin`。测完已还原：原插件目录回拷、robot 插件删除、`options/mp-sql-visualizer.xml` 的 `localUpdateDir` 改回原值、demo 仓 `git status` 干净；`idea.log` 载入记录 `MyBatis SQL Visualizer ... 2026.12.21` 确认在役。
-- **证据帧**：`.worktrees/integration-usage-violations/build/MPSV-ACCEPT1221-263-shots/`（01-start … 100-confirm-exit）。
+- **证据帧**：`.worktrees/integration-usage-violations/build/SQLV-ACCEPT1221-263-shots/`（01-start … 100-confirm-exit）。
 
 | # | 项 | 结果 | 证据/读数 |
 |---|---|---|---|

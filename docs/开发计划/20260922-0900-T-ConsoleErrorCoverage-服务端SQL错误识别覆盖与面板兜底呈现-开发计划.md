@@ -158,7 +158,7 @@ T-CEC-01（取证日志）→ 真机复现取文本 → T-CEC-02（判据，先�
 
 ## 九、实施记录（实施后回填）
 
-**实施方式**：独立工作树 `mybatis-plus-sql-visualizer-cec` + 分支 `t-console-error-coverage`（基 `origin/master` `b4cf2ec`），并行隔离沙盒 `MPSV-ConsoleErr`（临时行跑完已还原、未入库）。
+**实施方式**：独立工作树 `mybatis-plus-sql-visualizer-cec` + 分支 `t-console-error-coverage`（基 `origin/master` `b4cf2ec`），并行隔离沙盒 `SQLV-ConsoleErr`（临时行跑完已还原、未入库）。
 
 | 任务 | 提交 | 说明 / 偏离 |
 |------|------|------|

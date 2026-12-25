@@ -267,7 +267,7 @@ agent 侧设计上是无限重连的（`SenderLoop` 断线按 1s→5s 退避重�
    同一个事件在「手动开启」路径下把 armed 也清成 false，之后项目重跑不会自动恢复捕获。与桥停摆耦合，低危。
 3. **agent 被挂到 IDE 自己的 JDBC 驱动进程上（中危）**：日志里第 5 个在线窗口（`16:07:19,271 → 16:07:59,285`，
    属另一个项目 `mybatis-plus-sql-visualizer-demo`）是 **DatabaseTools 的远程 JDBC 驱动进程**触发的——
-   紧邻 `RemoteProcessSupport - WARNING: A Java agent has been loaded dynamically (…mps-sql-agent…jar)`，
+   紧邻 `RemoteProcessSupport - WARNING: A Java agent has been loaded dynamically (…sqlv-agent…jar)`，
    随后 `16:07:23 onProcessAppeared: 目标 pid=52172`。用户只是打开了 Database 工具窗，插件就把 agent 挂到了
    IDE 自身的驱动 JVM 上，并在状态行显示「在线」。挂载目标会被非目标进程污染，且这一轮的窗口时长 40.0s
    **超出 5s 巡检相位模型能解释的上界**，成因未定位。

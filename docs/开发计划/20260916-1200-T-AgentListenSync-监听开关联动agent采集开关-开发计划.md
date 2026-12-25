@@ -1,7 +1,7 @@
 # T-AgentListenSync 监听开关联动 agent 采集开关——开发计划
 
 > 立项时间：2026-09-16 12:00（会话内定案）
-> 分支：feature/t-m56-01-agent-base（worktree mpsv-m56）——M56 未反向合流，改动全在本分支
+> 分支：feature/t-m56-01-agent-base（worktree sqlv-m56）——M56 未反向合流，改动全在本分支
 > 前置：20260916 上午链路排障已闭环（resolvePid 三步回退 + Jsons 首逗号修复，4f69780）
 
 ## 一、背景与问题

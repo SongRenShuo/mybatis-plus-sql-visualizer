@@ -36,7 +36,7 @@ FATAL ERROR in native method: processing of -javaagent failed, processJavaStart 
 2. **致命点在「没兜底」**：`install()` 里 `retransformLoadedDrivers`（65 行）不在 try 内；其内三连名单谓词（94-96 行）也不在 try 内——try 只包 `inst.retransformClasses(c)`。任何 `LinkageError` 穿出 premain，而 **premain 抛异常对 JVM 是致命的**（agentmain 抛只影响 attach）。
 3. **`yo` 就是 NCDFE**：`javap` 实证 `com.zeroturnaround.javarebel.yo extends java.lang.NoClassDefFoundError`。JRebel 只是包装。
 4. **JRebel 介入点**＝`reorder.d._jrLoadClassAndStartAgent(String,String,String)`：它替换了 JDK 的 premain 类加载/启动（栈里 `loadClassAndStartAgent(...java:1)` 无行号也是痕迹）。其 jar 字节码含 `Forwarding agent: {}`/`hasOtherAgents`/`runEarlyAgents`，由「检测到其他 agent」触发该路径。
-5. **缺的类确实在 jar 里**（关键分叉，别去改打包）：三层产物都是 137 条目、`asm/Opcodes.class` 在位（`build/dist` → 发行 zip 内插件 jar → 内嵌 `agent/mps-sql-agent.jar`）⇒ **运行期可见性问题**。
+5. **缺的类确实在 jar 里**（关键分叉，别去改打包）：三层产物都是 137 条目、`asm/Opcodes.class` 在位（`build/dist` → 发行 zip 内插件 jar → 内嵌 `agent/sqlv-agent.jar`）⇒ **运行期可见性问题**。
 6. 放大点：`AgentMain` 静态块 `catch (Throwable ignore)` 把第一现场吞掉；`sqlvis.agent.active` 写在 retransform **之后**。
 
 ## 实施形态（已落地）

@@ -27,7 +27,7 @@
     `AsyncCompletion ... MpSqlMapper:UserMapper.xml != ...` 的 AssertionError（弹 "IDE error occurred"
     气球污染画面，本次实测日志可查）。改用 `Tab` 采纳，无异常。
 
-前置：沙盒 IDE（MPSV-GifFresh）已打开 demo 工程；UserMapper.xml 已在编辑器里（可先 Ctrl+E 打开）；
+前置：沙盒 IDE（SQLV-GifFresh）已打开 demo 工程；UserMapper.xml 已在编辑器里（可先 Ctrl+E 打开）；
 Services 面板已隐藏、工具窗拉宽（面板左缘 region≈872）——这些属 prep，脚本不代劳。
 """
 import ctypes
@@ -146,7 +146,7 @@ def require_en_input(hwnd=None):
 def sandbox_frame():
     pid = sandbox_pid()
     if pid is None:
-        raise RuntimeError("找不到沙盒 PID（build/MPSV-GifFresh/.../config/.lock）")
+        raise RuntimeError("找不到沙盒 PID（build/SQLV-GifFresh/.../config/.lock）")
     wins = [r for r in windows() if r[1] == pid and (r[3][2] - r[3][0]) > 1200]
     if not wins:
         raise RuntimeError("沙盒主窗口不在可见窗口列表里（pid=%s）" % pid)

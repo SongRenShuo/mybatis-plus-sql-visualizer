@@ -43,7 +43,7 @@
 
 **读数（2026-11-14 21:40~21:51 沙盒实测，cust-big-demo，两段会话）**：
 
-会话 2（21:43，v2 被动口径，`build/MPSV-E2EAccept-shots/scene7_crops/line88_sheet.png`）：
+会话 2（21:43，v2 被动口径，`build/SQLV-E2EAccept-shots/scene7_crops/line88_sheet.png`）：
 
 | 时刻 | 事件 | 证据 |
 |---|---|---|

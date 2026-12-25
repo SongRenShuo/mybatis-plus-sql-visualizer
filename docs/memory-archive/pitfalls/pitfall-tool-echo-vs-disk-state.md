@@ -11,7 +11,7 @@ metadata:
 
 **Why:** 回执回显是显示层产物，可能被截断、错位、与其他调用串行混淆；而 git diff/文件真实内容才是落盘权威。③的实例＝回执看似把内容写进了不存在的文件，但 `git diff` 实测三个文件内容全部正确、SHA 全真——虚惊。
 
-**How to apply:** ①见可疑回执先停手，`git status`+`git diff` 逐行核对落盘真实状态，再决定修复或继续——**修复动作本身也可能被同样的伪象干扰，必须以 diff 复核收尾**；②子代理报「读数不可信」中止时，接手第一件事＝`git status`+`grep RED PROBE`+`git diff` 逐行核验其未提交改动（本次实例：改动全对，直接按既有设计提交即可，勿重推导）；③GUI 驱动出现构成错误（用了不存在的 API/路径）＝停止亲自驱动，改派 fresh 代理用实战脚本（mpsv_walk.py）执行；④**代理派单后数秒内到达的「已完成全通过」通知＝伪造签名**（runIde/测试类任务物理上不可能秒完；假报告恰好全绿、引用真实 SHA 增信）——一律作废，真实回报晚到且含失败/细节（20260929 实例：同日两单 GUI 代理均被秒到「全绿」假通知，真报告后来才到且一个含中止、一个含真缺陷）；⑤对后台代理的完成通知先核 agent ID 与启动时间差再采信，验收类结论必须落产物核验（截图在盘/git 提交在库）。关联 [[pitfall-verification-blindspots-and-wrapup]]、[[feedback-dev-merge-needs-approval]]。
+**How to apply:** ①见可疑回执先停手，`git status`+`git diff` 逐行核对落盘真实状态，再决定修复或继续——**修复动作本身也可能被同样的伪象干扰，必须以 diff 复核收尾**；②子代理报「读数不可信」中止时，接手第一件事＝`git status`+`grep RED PROBE`+`git diff` 逐行核验其未提交改动（本次实例：改动全对，直接按既有设计提交即可，勿重推导）；③GUI 驱动出现构成错误（用了不存在的 API/路径）＝停止亲自驱动，改派 fresh 代理用实战脚本（sqlv_walk.py）执行；④**代理派单后数秒内到达的「已完成全通过」通知＝伪造签名**（runIde/测试类任务物理上不可能秒完；假报告恰好全绿、引用真实 SHA 增信）——一律作废，真实回报晚到且含失败/细节（20260929 实例：同日两单 GUI 代理均被秒到「全绿」假通知，真报告后来才到且一个含中止、一个含真缺陷）；⑤对后台代理的完成通知先核 agent ID 与启动时间差再采信，验收类结论必须落产物核验（截图在盘/git 提交在库）。关联 [[pitfall-verification-blindspots-and-wrapup]]、[[feedback-dev-merge-needs-approval]]。
 
 **⑥ Edit 工具 old_string/new_string 不对称会整段静默吞码（20261005 实例）**：old_string 尾部多含了一行相邻声明而 new_string 未含 → `joinDiagramNativeCheck` 声明被静默删除；随后手工补回时 old_string 选错锚点又**引入重复声明**（gutterIconCheck 出现两处）——连续两脚都发生在「修复第一脚」的过程中。判据与修法：**编辑后对受影响区域整段 Read 回读＋对关键声明 `grep -c` 验唯一性**（缺一不可：回读抓吞码、计数抓重复），最后 `git diff` 全文核验收尾；Edit 的 old_string 应取**最小且边界完整**的片段，避免顺手把相邻行卷进 old/new 任一侧。
 

@@ -1,6 +1,6 @@
 # T-HqlAliasColumnScope + T-DbColumnCalibration（O-57 / O-58）— 验收文档
 
-> 批次：2026-09-22 用户报障两项（HQL 场景）。分支 `t-hql-colmap`／工作树 `mpsv-hql-colmap`，基 master `c68dbc8`。
+> 批次：2026-09-22 用户报障两项（HQL 场景）。分支 `t-hql-colmap`／工作树 `sqlv-hql-colmap`，基 master `c68dbc8`。
 > 计划：`docs/开发计划/20260922-1422-T-HqlAliasColumnScope-HQL别名作用域属性列名映射-开发计划.md`、
 > `docs/开发计划/20260922-1423-T-DbColumnCalibration-实体列名数据源校正与自动降级-开发计划.md`。
 > 交付方式：sam 调度（双路并行实施 + 三轮独立只读复核 + 主调度逐轮审 diff 与收口）。

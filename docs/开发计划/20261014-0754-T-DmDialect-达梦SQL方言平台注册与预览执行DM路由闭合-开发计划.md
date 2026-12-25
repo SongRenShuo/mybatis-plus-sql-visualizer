@@ -7,7 +7,7 @@
   2. 262 平台方言注册表实测（`plugins/DatabaseTools/lib/database-plugin.jar` 的 plugin.xml）：`<sql.dialect dbms=…>` 共 **35 项（AZURE~VERTICA）无 DM**；`<dialect dbms=…>`（数据库方言）同样无 DM → `findSqlDialect` 必然不产 DM；
   3. `UrlSubprotocolDialects` 对 `jdbc:dm://` 的候选 [DM, Dameng] 均不在 262 `SqlDialectMappings.getAvailableValues` → URL 兜底落空；
   4. 按设计「不猜近似方言」诚实回落 MySQL → 执行绑定 mpj_demo（`[1045]` 为新沙盒未存密码，另行 Change Credentials 即可，非本任务面）。
-- **已就位的验证环境（保留中）**：dev 沙盒（`build/MPSV-GifFresh`，262）；mpj_dm 驱动已注入（本机 .m2 `DmJdbcDriver18-8.1.3.140`）；达梦 `MPJ_DEMO.T_ORDER` 已建+5 行造数（dbx 达梦 20096 连接可复核，期望结果 user_id=2 / order_count=2 / total_amount=350）；last-used 记忆已可经 workspace.xml 预写。
+- **已就位的验证环境（保留中）**：dev 沙盒（`build/SQLV-GifFresh`，262）；mpj_dm 驱动已注入（本机 .m2 `DmJdbcDriver18-8.1.3.140`）；达梦 `MPJ_DEMO.T_ORDER` 已建+5 行造数（dbx 达梦 20096 连接可复核，期望结果 user_id=2 / order_count=2 / total_amount=350）；last-used 记忆已可经 workspace.xml 预写。
 
 ## §一 方案
 

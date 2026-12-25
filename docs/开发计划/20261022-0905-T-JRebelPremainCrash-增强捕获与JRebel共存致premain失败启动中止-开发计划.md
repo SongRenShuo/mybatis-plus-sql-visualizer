@@ -50,7 +50,7 @@ FATAL ERROR in native method: processing of -javaagent failed, processJavaStart 
 - `RelocateAsmMain` 把 `org/objectweb/asm` 全前缀改写为 `cn/song/mybatisplus/sqlvis/agent/asm`（`RelocateAsmMain.java:29-31,44-52`）。
 - `StatementWeaver.java:49` = `public final class StatementWeaver implements Opcodes`，`ConnectWeaver.java:41` 同形。
 - 字节码实证（`javap`）：`StatementWeaver` 类头为 `implements cn.song.mybatisplus.sqlvis.agent.asm.Opcodes`，方法体引用 `agent/asm/{ClassReader,ClassVisitor,ClassWriter,Opcodes,tree}`。
-- **产物实证**：`sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar` 137 条目，含 `cn/song/mybatisplus/sqlvis/agent/asm/Opcodes.class`；发行 zip `mybatis-plus-sql-visualizer-2026.10.23-beta.1.zip` → 插件 jar → 内嵌 `agent/mps-sql-agent.jar` 同样 **137 条目、`Opcodes` 在位**。
+- **产物实证**：`sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar` 137 条目，含 `cn/song/mybatisplus/sqlvis/agent/asm/Opcodes.class`；发行 zip `mybatis-plus-sql-visualizer-2026.10.23-beta.1.zip` → 插件 jar → 内嵌 `agent/sqlv-agent.jar` 同样 **137 条目、`Opcodes` 在位**。
 - **所以：不是「类没打进 jar」，而是「加载期该加载器解析不到它」**。这是本次归因的关键分叉——打包缺失与运行期可见性是两种截然不同的修法。
 
 ### 2.3 `com.zeroturnaround.javarebel.yo` 的身份
@@ -63,7 +63,7 @@ FATAL ERROR in native method: processing of -javaagent failed, processJavaStart 
 
 ### 2.5 本机负对照（已实测，JDK 21）
 
-用 `F:/.../build/dist/mps-sql-agent.jar` 在 **OpenJDK 21.0.11**（`~/.jdks/ms-21.0.11`）上跑最小 main：
+用 `F:/.../build/dist/sqlv-agent.jar` 在 **OpenJDK 21.0.11**（`~/.jdks/ms-21.0.11`）上跑最小 main：
 
 ```
 [SqlVisAgent] attach retransform: matched=0 wove=0 ... 
@@ -135,7 +135,7 @@ MAIN-OK
 
 ### 2.9 Corretto 21 + 真实 agent jar 的精确复现（已实测）
 
-§2.8 的探针证的是「premain 外抛必致命」；本节证的是**用真实 `mps-sql-agent.jar` 在被报的 JDK 系列上产生同一条 NCDFE**。
+§2.8 的探针证的是「premain 外抛必致命」；本节证的是**用真实 `sqlv-agent.jar` 在被报的 JDK 系列上产生同一条 NCDFE**。
 
 环境：`Amazon Corretto 21.0.12.1`（本机 `~/.jdks/corretto-21.0.12.1`；**与用户的 21.0.5 同主版本不同补丁，非同一构建**，读数归属须按此记）。
 装置：`URLClassLoader` 子类，仅对 `cn.song.mybatisplus.sqlvis.agent.asm.*` 抛 `ClassNotFoundException`（模拟 JRebel 接管 premain 类加载后重定位 ASM 不可见）；`Instrumentation` 用动态代理桩，`getAllLoadedClasses()` 返回一个语句面登记类（`com.mysql.cj.jdbc.StatementImpl` 桩），使循环真正走到 `DriverRegistry.isStatementWeavable`。
@@ -151,7 +151,7 @@ MAIN-OK
 
 ### 2.10 P-3 字节码实证：`implements Opcodes` 不是唯一解析点
 
-`javap -v` 逐条统计（`mps-sql-agent.jar` 内产物）：
+`javap -v` 逐条统计（`sqlv-agent.jar` 内产物）：
 
 | 类 | `Opcodes` 引用形态 | 去掉 `implements` 是否有效 |
 |---|---|---|
@@ -297,7 +297,7 @@ demo 仓该子工程实际交付 8 格（均已在 Corretto 21.0.12.1 上通过�
 | # | 前提 | 证伪方法 | 若不成立的后果 |
 |---|---|---|---|
 | P-1 | 用户现场是 **premain（`-javaagent`）**注入，非 attach | 取用户运行配置的 VM options 与应用 PID 命令行；`-javaagent:` 是否在 | 若是 attach，则崩溃应为 `agentmain` 抛异常、**不该杀宿主**——那么用户看到 FATAL 说明另有链路，方案需重估。**已部分闭环**：§2.8 证明 premain 外抛必然产生与用户一致的三行 `JPLISAgent` 断言 + `processJavaStart failed`，且用户栈含 `loadClassAndCallPremain`，故现场确为 premain 路径 |
-| P-2 | ~~用户插件版本内含的 agent jar 与 2026.10.23-beta.1 同形~~ | **已闭环（2026-10-22，用户告知版本为 `2026.10.16`）**：核 `build/distributions/mybatis-plus-sql-visualizer-2026.10.16.zip` → `lib/mybatis-plus-sql-visualizer-2026.10.16.jar` → `agent/mps-sql-agent.jar`，**137 条目、`Opcodes` 在位、无 `WeaveSpecs`** | **结论**：产物完整 ⇒ 确认是加载期可见性问题而非打包缺失；该版不含本次修复，用户须升级 |
+| P-2 | ~~用户插件版本内含的 agent jar 与 2026.10.23-beta.1 同形~~ | **已闭环（2026-10-22，用户告知版本为 `2026.10.16`）**：核 `build/distributions/mybatis-plus-sql-visualizer-2026.10.16.zip` → `lib/mybatis-plus-sql-visualizer-2026.10.16.jar` → `agent/sqlv-agent.jar`，**137 条目、`Opcodes` 在位、无 `WeaveSpecs`** | **结论**：产物完整 ⇒ 确认是加载期可见性问题而非打包缺失；该版不含本次修复，用户须升级 |
 | P-3 | ~~`implements Opcodes` 是 `StatementWeaver` 唯一的 ASM 解析前置~~ | **已字节码 + 运行时双重证伪（§2.10/§2.11）**：`StatementWeaver` 有 6 处 `getstatic Opcodes.LONG/DOUBLE/TOP:Ljava/lang/Integer;`（装箱字段，不可内联）；且实际造出 `interfaces_count=0` 的副本后**仍在同一行抛**，只换了被拒类名 | **结论已回写**：删 `implements` 对 `StatementWeaver` 连「后移」都做不到；B 案只剩「名单上提」有效 |
 | P-4 | ~~premain 时刻 `matched` 恒为 0 或极小~~ | **已实测证伪（§2.7）**：- 前置 agent 预热驱动后 `matched=1 wove=1`；单 agent 时 `matched=0` | **结论已回写**：premain 的 retransform 必须保留，§4.1 第 3 条已撤销 |
 | P-5 | hostile ClassLoader 等价形态与 JRebel 真实行为一致 | 对比用户栈首帧位置与 §2.9 的栈顶帧；**本机已实测：两份在役 JRebel 均为 native agent，走不到 `reorder` 纯 Java 转发路径（§3.3）** | **已部分证伪**：等价形态复刻的是「asm 不可见」这一必要条件，**不是** JRebel 本身。不得据此宣称「已完整复刻用户场景」 |
@@ -486,7 +486,7 @@ Tomcat started on port(s): 8081 (http)
 Started MybatisPlusDemoApplication in 10.859 seconds
 ```
 
-**应用正常启动，无 FATAL。** 所用 agent 经核实为修复版：`~/AppData/Roaming/JetBrains/IntelliJIdea2026.2/plugins/mpsv-agent/mps-sql-agent-783177132.jar`，**138 条目、含 `WeaveSpecs`**。
+**应用正常启动，无 FATAL。** 所用 agent 经核实为修复版：`~/AppData/Roaming/JetBrains/IntelliJIdea2026.2/plugins/sqlv-agent/sqlv-agent-783177132.jar`，**138 条目、含 `WeaveSpecs`**。
 
 **但 `matched=0` 意味着这次没走到崩溃点**——premain 时 `getAllLoadedClasses()` 里还没有语句面类，三连谓词未被调用。仅凭该次成功不足以证明修复命中用户路径，故追加决定性对照（Corretto 21.0.12.1）：
 

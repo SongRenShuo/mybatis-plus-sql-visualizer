@@ -20,20 +20,20 @@
 | 源集 | `srcDirs` 指回现有源码目录，只包含纯包：`model`、`sql/**`、`xml/**`、`reverse`、`generator`、`psource`（NamedParamParser 等纯类）、`util`（纯工具类）、`converter` 的纯部分（按 08 分册 D1 清单逐包圈定） |
 | 排除 | 任何 import `com.intellij.*` 的文件（构建前用脚本扫描并**失败**，不是警告） |
 | 依赖 | 仅 `jsqlparser`（Apache-2.0 分支，附 NOTICE）；**不得**依赖平台 jar、Kotlin 平台库 |
-| 产物 | `mpsv-engine-<version>.jar` + `.sha256`，version 取自主仓 `pluginVersion` 或独立 `engineVersion`（建议独立，避免与插件版本绑死） |
+| 产物 | `sqlv-engine-<version>.jar` + `.sha256`，version 取自主仓 `pluginVersion` 或独立 `engineVersion`（建议独立，避免与插件版本绑死） |
 | 入口 | 一个极薄的 `EngineApi` 门面：`render(RenderRequest): RenderResponse`、`perf(sql, dialect)`、`renderLogs(text, opts)`，入参出参用 JSON 字符串（先用 Gson/Jackson 之一，或手写） |
 | CI | 新增 `engineJar` 任务并在 push 到 master 时归档产物（先只做本地任务，CI 接线留给发行阶段） |
 
 ### 验收
 
-1. `./gradlew :engine-jar:jar` 成功，产物 `build/libs/mpsv-engine-*.jar`。
+1. `./gradlew :engine-jar:jar` 成功，产物 `build/libs/sqlv-engine-*.jar`。
 2. 产物**零平台依赖**：`jdeps` 或 `unzip -l` + 逐包扫描无 `com/intellij`；`gradle dependencies --configuration runtimeClasspath` 只出现 jsqlparser 及其自身依赖。
-3. 冒烟：用 `java -cp mpsv-engine.jar` 跑 `EngineApi.render` 渲染 3 个既有语料（XML 动态 SQL、Wrapper 中间模型 JSON、日志还原），输出与主仓测试期望一致。
+3. 冒烟：用 `java -cp sqlv-engine.jar` 跑 `EngineApi.render` 渲染 3 个既有语料（XML 动态 SQL、Wrapper 中间模型 JSON、日志还原），输出与主仓测试期望一致。
 4. `git status` 只含新增目录与 `settings.gradle.kts` 一行；**不改任何生产源码**。
 
 ### 约束
 
-- 当前有活跃并行任务 `mapper-method-preview`（sandbox `mpsv-mappreview`）；跑 gradle 前先 `parallel_tasks.py register --name engine-jar --sandbox mpsv-enginejar`，跑完 `done --name engine-jar`（禁裸 done）。
+- 当前有活跃并行任务 `mapper-method-preview`（sandbox `sqlv-mappreview`）；跑 gradle 前先 `parallel_tasks.py register --name engine-jar --sandbox sqlv-enginejar`，跑完 `done --name engine-jar`（禁裸 done）。
 - 长命令（gradle 构建/测试）一律后台跑；不跑全量测试、不 `clean`、不 `--stop`。
 
 ## 2 T0-1：新仓骨架

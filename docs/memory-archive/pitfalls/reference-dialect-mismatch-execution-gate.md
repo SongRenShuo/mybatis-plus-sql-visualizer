@@ -50,7 +50,7 @@ metadata:
 
 ## 排查这类报障的第一步：先确认沙盒/环境有没有对应方言的数据源
 
-20261101 复验实例：新沙盒 `build/MPSV-Ui001Recheck/.../config/options/` 下**只有 `updates.xml`、没有 `dataSources.xml`** ⇒ 平台枚举不到 MySQL Runner 属**预期行为**，不是产品缺陷。对照：上一轮沙盒里 `mp_demo`（11 表）/ `mpj_demo`（7 表）都是 MySQL，那轮红条是另一码事（VFS 不刷新导致夹具注入失败）。
+20261101 复验实例：新沙盒 `build/SQLV-Ui001Recheck/.../config/options/` 下**只有 `updates.xml`、没有 `dataSources.xml`** ⇒ 平台枚举不到 MySQL Runner 属**预期行为**，不是产品缺陷。对照：上一轮沙盒里 `mp_demo`（11 表）/ `mpj_demo`（7 表）都是 MySQL，那轮红条是另一码事（VFS 不刷新导致夹具注入失败）。
 
 ## 待改的体验点（尚未实施）
 

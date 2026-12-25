@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """沙盒 Doctor：先判这个沙盒值不值得验。只读五步自检，只聚合既有脚本与命令（git log / javap /
 robot-server / parallel_tasks.py），不重写启动逻辑、不启动也不杀任何进程；依赖缺失一律 FAIL 并给修复提示。
-用法：python -I record/doctor.py --help ｜ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit 2688f5797 --symbol SqlLogPanel#captureToggleAction
+用法：python -I record/doctor.py --help ｜ python -I record/doctor.py --sandbox-dir build/SQLV-Dev --commit 2688f5797 --symbol SqlLogPanel#captureToggleAction
 """
 import argparse, json, os, re, shutil, subprocess, sys, time, zipfile
 import urllib.error, urllib.request
@@ -14,7 +14,7 @@ LOG_MAX_AGE_SEC = 300
 ROBOT_TIMEOUT_SEC = 2.0
 CMD_TIMEOUT_SEC = 60
 USAGE_EXAMPLE = """用法示例（本脚本只读，不改任何状态；--help 有完整参数说明）：
-  python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit 2688f5797 --symbol SqlLogPanel#captureToggleAction
+  python -I record/doctor.py --sandbox-dir build/SQLV-Dev --commit 2688f5797 --symbol SqlLogPanel#captureToggleAction
 参数：--sandbox-dir 沙盒根目录｜--commit 修复提交（jar mtime 必须晚于它）｜--symbol 符号｜--jar 直接给 jar｜--port 端口｜--json
 """
 
@@ -177,7 +177,7 @@ def parse_args(argv):
     """解析命令行；参数全为可选，缺参由主流程给用法示例，--help 始终可用。"""
     parser = argparse.ArgumentParser(
         prog="doctor.py", description="沙盒只读自检：五步判「这个沙盒值不值得验」",
-        epilog="示例：python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit HEAD --symbol SqlLogPanel")
+        epilog="示例：python -I record/doctor.py --sandbox-dir build/SQLV-Dev --commit HEAD --symbol SqlLogPanel")
     parser.add_argument("--sandbox-dir", default="", help="沙盒根目录（runIde 的 build/<沙盒名>）")
     parser.add_argument("--commit", default="", help="本轮修复提交（jar mtime 必须晚于它；HEAD 也接受）")
     parser.add_argument("--symbol", default="", help="要核的符号：Class 或 Class#member")

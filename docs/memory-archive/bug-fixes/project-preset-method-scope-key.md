@@ -19,7 +19,7 @@ metadata:
 
 ## 已实施形态（master `5b49dfd2`，三分支提交，**未 push**）
 
-分支 `t-preset-method-scope`（工作树 `mpsv-preset-scope`，已清理）：
+分支 `t-preset-method-scope`（工作树 `sqlv-preset-scope`，已清理）：
 
 | 提交 | 内容 |
 |---|---|

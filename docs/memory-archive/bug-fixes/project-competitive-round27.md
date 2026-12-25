@@ -31,4 +31,4 @@ metadata:
 
 ## 执行形态
 
-三路并行子智能体恢复可用（第 26 轮账户级拦截未复现）：A 路 Marketplace 抓取（212 逻辑请求 0 最终失败）+B 路 Explore 只读盘点+C 路两线专项，主控承复五点全对上。原始留档 `%TEMP%\mpsv-survey-20261027\`（125 文件）+`%TEMP%\zmybatis-r27\`。zMyBatis 上轮克隆已清，本轮经 Marketplace+GitHub search API 重新定位仓库 `luceat-lux-vestra/zMyBatis`。
+三路并行子智能体恢复可用（第 26 轮账户级拦截未复现）：A 路 Marketplace 抓取（212 逻辑请求 0 最终失败）+B 路 Explore 只读盘点+C 路两线专项，主控承复五点全对上。原始留档 `%TEMP%\sqlv-survey-20261027\`（125 文件）+`%TEMP%\zmybatis-r27\`。zMyBatis 上轮克隆已清，本轮经 Marketplace+GitHub search API 重新定位仓库 `luceat-lux-vestra/zMyBatis`。

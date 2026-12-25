@@ -61,7 +61,7 @@
 
 ### S4（真机复验，本计划验收的唯一权威）
 
-- 修复后**用户日常 IDE（262.10968.63）重装 2026.10.6 zip** → idea.log 出现 `T-McpDynamicToolset: 10 toolsets registered onto mcpToolset EP (dynamic shell form)`（无 WARN）→ 平台 MCP 服务器 `tools/list` 十 `sqlv_*` 工具在册 → `sqlv_check_sql`/`sqlv_render_sql` 端到端调用 + `[MCP-AUDIT] status=OK` 对账（复用 `dev-support/mcp-test/mpsv-mcp-test.mjs`）。
+- 修复后**用户日常 IDE（262.10968.63）重装 2026.10.6 zip** → idea.log 出现 `T-McpDynamicToolset: 10 toolsets registered onto mcpToolset EP (dynamic shell form)`（无 WARN）→ 平台 MCP 服务器 `tools/list` 十 `sqlv_*` 工具在册 → `sqlv_check_sql`/`sqlv_render_sql` 端到端调用 + `[MCP-AUDIT] status=OK` 对账（复用 `dev-support/mcp-test/sqlv-mcp-test.mjs`）。
 - 沙盒（262.1/262.3 + 243）复验同绿——修复后两形态平台应一致（沙盒无 asm 平台、真机有 asm 平台，两种环境下手写生成器都不依赖平台 ASM）。
 - 复验时机避开用户用 IDE 操作（记忆定例：用户在用 UI 时勿抢）。
 

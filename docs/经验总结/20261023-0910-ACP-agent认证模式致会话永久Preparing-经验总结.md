@@ -7,7 +7,7 @@
 
 ## 一、现象
 
-在录制沙盒（`build/MPSV-GifFresh`，IU-2026.2.1 / 262 平台）里，右侧 AI 面板选择任一 ACP agent（Codex、Claude Agent）后发送任务：
+在录制沙盒（`build/SQLV-GifFresh`，IU-2026.2.1 / 262 平台）里，右侧 AI 面板选择任一 ACP agent（Codex、Claude Agent）后发送任务：
 
 - 面板永久停在 `Preparing...`，输入框显示 `Waiting...`
 - 面板中部固定显示 **「Choose authentication method」**，只有 `JetBrains` 与 `Anthropic Console` 两个选项
@@ -55,7 +55,7 @@ AcpAuthenticationService - acp.registry.claude-acp: get auth EXPLICIT_SELECTION
 
 - 日常：`%APPDATA%\JetBrains\IntelliJIdea2026.2\options\acpAgents.xml`
 - 沙盒：`<sandboxContainer>/config/options/acpAgents.xml`，本例为
-  `build/MPSV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/acpAgents.xml`
+  `build/SQLV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/acpAgents.xml`
 
 ```xml
 <application>

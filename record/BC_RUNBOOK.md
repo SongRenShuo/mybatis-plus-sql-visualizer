@@ -4,7 +4,7 @@
 
 ## 总前置（每组开工前核一遍）
 
-1. 沙盒：`MPSV-MasterMerge-UI243` 已起、全屏+置顶、演示工程 `mybatis-plus-sql-visualizer-demo` 已开、无遗留模态弹窗。脚本自寻 PID（`build/<沙盒>/…/config/.lock`），跨沙盒用环境变量 `BC_SANDBOX=<沙盒名>` 指定。
+1. 沙盒：`SQLV-MasterMerge-UI243` 已起、全屏+置顶、演示工程 `mybatis-plus-sql-visualizer-demo` 已开、无遗留模态弹窗。脚本自寻 PID（`build/<沙盒>/…/config/.lock`），跨沙盒用环境变量 `BC_SANDBOX=<沙盒名>` 指定。
 2. 数据源：last-used `mp_demo` 在场（此前 UI030 批已绑定过即可）；U17-P5 / U19 需要它。
 3. 执行方式：**一律提权跑**——`record/_run_elev.bat probe_bc_UXX.py`，读数看 `record/_elev_run.log`。直接双击/非提权跑会被 UIPI 挡键。
 4. 定位路线优先级：robot-server（`//div[@accessiblename=…]`）→ anchor 模板 → 窗口几何。**没有手工屏幕坐标**。robot-server 未启时脚本自动降级并把语义断言落在截图（日志里会打一行「robot-server 不可用」）；标了「必须校准模板」的步骤没有模板就别跑。

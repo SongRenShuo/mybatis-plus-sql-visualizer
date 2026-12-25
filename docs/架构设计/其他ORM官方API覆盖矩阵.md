@@ -280,7 +280,7 @@
 | Maven Central metadata | 2026-09-05 实时 | 各框架最新版与发布日期（xbatis 1.10.8/BeetlSQL 3.40.1/sqltoy 5.6.94.RC6/dbvisitor 6.7.0/lazy 1.3.6） |
 | Maven Central metadata + jar 差分 | 2026-12-13 | xbatis 1.10.8 → 1.10.16 四个构件的公开与受保护签名（下载包 SHA1 与仓库 `.sha1` 一致）；Querydsl / Easy-Query / BeetlSQL 只核对了版本号与上架日期 |
 | 官方文档 | docs.spring.io/relational、easy-query.com、babyfish-ct.github.io/jimmer-doc、jooq.org | 命名策略/派生查询限制/save 语义、api4j 与 proxy 两套 API、Jimmer 查询样例、jOOQ 步进接口 |
-| 插件源码推演 | worktree mpsv-orm（feature/m39-orm-coverage） | Spring Data JDBC 现状逐场景判定（JpaCrudOperationConverter/DerivedMethodLocator/JpaEntityResolver/JpqlQueryLocator 行号级证据） |
+| 插件源码推演 | worktree sqlv-orm（feature/m39-orm-coverage） | Spring Data JDBC 现状逐场景判定（JpaCrudOperationConverter/DerivedMethodLocator/JpaEntityResolver/JpqlQueryLocator 行号级证据） |
 | 存证 | F:\code\orm-research-jars\（临时） | 11 个研究用 jar |
 
 ## 13. 变更记录

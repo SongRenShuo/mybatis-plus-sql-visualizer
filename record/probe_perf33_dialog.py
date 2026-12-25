@@ -2,7 +2,7 @@
 """T-PerfSweep33 券01 弹窗链沙盒验收（A1 贴入识别后台化 + A2 编辑不被冲掉）。
 
 经 record/_run_elev.bat 提权运行（沙盒 IDE 是提权进程，UIPI 拦非提权输入）。
-证据帧落 build/MPSV-PerfSweep33-UI-shots/。每步打印判定行，末尾打 SCENE_OK/SCENE_FAIL。
+证据帧落 build/SQLV-PerfSweep33-UI-shots/。每步打印判定行，末尾打 SCENE_OK/SCENE_FAIL。
 """
 import ctypes
 import io
@@ -21,7 +21,7 @@ pyautogui.PAUSE = 0.12
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 
 u32 = ctypes.windll.user32
-SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\MPSV-PerfSweep33-UI-shots"
+SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\SQLV-PerfSweep33-UI-shots"
 FIXTURE_PATH = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\record\perf33-ambiguous-fragment.xml"
 os.makedirs(SHOT, exist_ok=True)
 FAILS = []

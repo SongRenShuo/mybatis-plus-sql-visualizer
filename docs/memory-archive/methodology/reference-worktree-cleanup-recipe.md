@@ -25,7 +25,7 @@ metadata:
 5. **`.worktrees/` 里的残留空壳**：先 `find <d> -type f | wc -l` 与 `-type l` 双查 == 0、且无 `.git`，
    才 `rm -rf`（这类是历次会话 deregister 后没删干净的壳，常只余空的 `buildSrc/`，`du` 显示 0MB 但 `rmdir` 报非空）。
 6. **别误删别人的东西**：工作树里若出现某个**别的仓的嵌套工作树**（本仓 `.worktrees/mybatis-plus-sql-visualizer-demo`
-   带自己的 `.git`），那是 demo 仓的树，留着；仍在用的车道树（`mpsv-sql-insight` / `-dev` / `-kotlin-to-java`）不动。
+   带自己的 `.git`），那是 demo 仓的树，留着；仍在用的车道树（`sqlv-sql-insight` / `-dev` / `-kotlin-to-java`）不动。
 7. **远端真值只看 `git ls-remote <remote> refs/heads/<b>`**：本地 remote-tracking（`github/master`）可能几天没 fetch，
    会和真值差几十笔，本轮就出现过「本地读到 c551688ca、ls-remote 实测 aaaec5544」这种假分叉。
 8. **删远端分支是另一档**：`git push <remote> :<branch>` 属对外动作，**必须用户点头**；本地删分支不影响远端。

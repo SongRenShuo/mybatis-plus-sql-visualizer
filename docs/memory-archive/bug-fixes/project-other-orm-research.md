@@ -9,7 +9,7 @@ metadata:
   originSessionId: sess_72d892cb-ed00-4438-973d-6c286c20766d
 ---
 
-候选 ORM 框架调研于 2026-09-05 完成（四路智能体并行，11 个 jar 从 Maven Central 拉取 javap 为唯一权威，研究 jar 在 `F:\code\orm-research-jars\` 临时目录）。产出《docs/架构设计/其他ORM官方API覆盖矩阵.md》（commit 25a5181，任务号 SD/JO/QD/EQ/JM/XB/DS/FM/DV/BS 预分配）。**SD/XB/EQ/DS/QD 实施已启动**（同日 [[project-m44-orm-batch2]]，worktree mpsv-orm2 / feature/m44-orm-batch2，单智能体模式）。
+候选 ORM 框架调研于 2026-09-05 完成（四路智能体并行，11 个 jar 从 Maven Central 拉取 javap 为唯一权威，研究 jar 在 `F:\code\orm-research-jars\` 临时目录）。产出《docs/架构设计/其他ORM官方API覆盖矩阵.md》（commit 25a5181，任务号 SD/JO/QD/EQ/JM/XB/DS/FM/DV/BS 预分配）。**SD/XB/EQ/DS/QD 实施已启动**（同日 [[project-m44-orm-batch2]]，worktree sqlv-orm2 / feature/m44-orm-batch2，单智能体模式）。
 
 **立项决策表**（门槛：Converter 增量 < MP 系 15%，M37.5 Flex 判例）：
 - **Spring Data JDBC/R2DBC（4.1.1）**：现状「侥幸可用」——receiver 家族判定与 snake_case 双向凑巧；两处 ❗ 错误输出链路须止血：① JDBC `@Column` 只有 value 属性而插件只读 name→列名系统性丢失；② JDBC `@Query`（不同包、无 nativeQuery 属性）被当 JPQL 喂 JpqlConverter 产出错误 SQL。另 @Table(value 简写) 表名丢失、@MappedCollection 集合字段被当普通列。止血期 <5%（名单对齐+value 属性+@Query 路由 native 透传+集合字段跳过），完整 5-15%。
@@ -22,6 +22,6 @@ metadata:
 
 放弃项：NoSQL 家族、OpenJPA/DataNucleus、Exposed/Ktorm/GORM（待 Kotlin PSI）。
 
-**M44 第一批已实施（2026-09-05，worktree mpsv-orm2 / 分支 feature/m44-orm-batch2，基于 feature/m39-orm-coverage，2 提交 a3ccca6+d6ee636 未合并）**：单智能体实施 SD 止血（SD6/SD7/SD8/SD10，两处 ❗ 错误输出链路已修）+ xbatis（XB1/XB2）+ Easy-Query proxy MVP（EQ1/EQ4~EQ10）+ MyBatis Dynamic SQL（DS1~DS5）+ Querydsl MVP（QD1/QD2/QD4/QD5），矩阵勾行 39 行置 ✅/🟡（个别行按任务号整行翻转、深度以 §0 交付快照为准）；全量 3353 测试 0 失败 + buildPlugin 通过。执行踩坑：① 多框架共用的 collectSegments 必须处理 PSI「引用层」（call.parent 是 methodExpression 而非外层调用），只回溯调用层会断链丢 where/orderBy 全部段；② stub fixture 把类放进 cn.xbatis.core 包后所有类型 FQN 都命中 cn.xbatis. 前缀 → detectWrapperType 须「前缀+链类简单名」双重判定，否则 like(LikeMode.LEFT,...) 实参字段被误判链变量；③ QueryChain.of(mapper, X.class) 的 Class 字面量实参优先于返回类型泛型推断（LightPlatform 下推断为类型形参 T）；④ 分支基于 feature/m39-orm-coverage 时 master 后续 docs 提交不在分支上，矩阵勾行前须 git checkout <master 提交> -- 取入。剩余待立项：SD 完整期/EQ core/QD 子查询（QD6）/jOOQ/Jimmer/长尾。
+**M44 第一批已实施（2026-09-05，worktree sqlv-orm2 / 分支 feature/m44-orm-batch2，基于 feature/m39-orm-coverage，2 提交 a3ccca6+d6ee636 未合并）**：单智能体实施 SD 止血（SD6/SD7/SD8/SD10，两处 ❗ 错误输出链路已修）+ xbatis（XB1/XB2）+ Easy-Query proxy MVP（EQ1/EQ4~EQ10）+ MyBatis Dynamic SQL（DS1~DS5）+ Querydsl MVP（QD1/QD2/QD4/QD5），矩阵勾行 39 行置 ✅/🟡（个别行按任务号整行翻转、深度以 §0 交付快照为准）；全量 3353 测试 0 失败 + buildPlugin 通过。执行踩坑：① 多框架共用的 collectSegments 必须处理 PSI「引用层」（call.parent 是 methodExpression 而非外层调用），只回溯调用层会断链丢 where/orderBy 全部段；② stub fixture 把类放进 cn.xbatis.core 包后所有类型 FQN 都命中 cn.xbatis. 前缀 → detectWrapperType 须「前缀+链类简单名」双重判定，否则 like(LikeMode.LEFT,...) 实参字段被误判链变量；③ QueryChain.of(mapper, X.class) 的 Class 字面量实参优先于返回类型泛型推断（LightPlatform 下推断为类型形参 T）；④ 分支基于 feature/m39-orm-coverage 时 master 后续 docs 提交不在分支上，矩阵勾行前须 git checkout <master 提交> -- 取入。剩余待立项：SD 完整期/EQ core/QD 子查询（QD6）/jOOQ/Jimmer/长尾。
 
 建议节奏：M44 第一批=SD 止血+xbatis；M44/45=EasyQuery+MDS；M45=Querydsl。相关：[[project-orm-gap-analysis]] [[project-m37-competitive-fusion]]

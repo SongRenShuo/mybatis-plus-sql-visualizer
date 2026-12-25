@@ -66,7 +66,7 @@ return resolveCandidates(project, entry) ?: JumpTarget.NotFound(...)   // 候选
 
 ## 二·五、沙盒实测读数（2026-12-14 12:20–12:55，已跑，非推断）
 
-**环境**：沙盒 `build/MPSV-FR53`（IU-2024.3.7.1）+ 本仓 `runIde`，demo ＝ `mybatis-plus-sql-visualizer-demo/selfdev-framework-demo`（Spring Boot 2.6.3 / JDK 1.8 / MySQL `selfdev_demo`）。应用**从沙盒 IDE 的 Run 配置启动**（premain 注入通道，非 attach）。
+**环境**：沙盒 `build/SQLV-FR53`（IU-2024.3.7.1）+ 本仓 `runIde`，demo ＝ `mybatis-plus-sql-visualizer-demo/selfdev-framework-demo`（Spring Boot 2.6.3 / JDK 1.8 / MySQL `selfdev_demo`）。应用**从沙盒 IDE 的 Run 配置启动**（premain 注入通道，非 attach）。
 
 **demo 缺的示例已补**（见 §二·五·0），H 组两个端点：
 

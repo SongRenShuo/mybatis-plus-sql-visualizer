@@ -1,6 +1,6 @@
 # T-AgentDialectLoop 开发计划：字节码增强全方言兼容与控制台日志时间闭环
 
-> 分支：`feature/t-m56-01-agent-base`（worktree `mpsv-m56`）｜立项日期：2026-09-16
+> 分支：`feature/t-m56-01-agent-base`（worktree `sqlv-m56`）｜立项日期：2026-09-16
 > 需求来源：用户四点——① 字节码增强捕获 SQL 的数据库方言差异性（须兼容插件方言全部数据库）；② 增强模式下仍捕获控制台日志时间并在面板显示；③ 字节码增强自带 SQL 耗时，全链路闭环；④ 性能损耗必须可忽略。
 
 ## 一、调研结论（两轮子代理深挖 + 主会话精读复核）
@@ -79,7 +79,7 @@
 ## 四、测试与门禁
 
 - agent 子项目 `:sql-visualizer-agent:test` + 主项目全量 `test`（日常门禁口径；verifyPlugin 仅发版前）。
-- 并行约束：已登记 `t-agent-dialect` / sandbox `mpsv-agentdialect`（活跃并行任务 t-uinative 在跑）。
+- 并行约束：已登记 `t-agent-dialect` / sandbox `sqlv-agentdialect`（活跃并行任务 t-uinative 在跑）。
 - 测试约定红线：JUnit3 test 前缀惯例对平台类；面板测试 clear+dispose；新增守卫随既有三族。
 
 ## 五、风险与非目标
@@ -90,7 +90,7 @@
 
 ## 六、交付记录
 
-**已交付（2026-09-16，分支 feature/t-m56-01-agent-base，沙盒 mpsv-agentdialect）**。
+**已交付（2026-09-16，分支 feature/t-m56-01-agent-base，沙盒 sqlv-agentdialect）**。
 
 - T-AD-01/02 ✅：url 透传链（ConnectionHandler→wrapStatement→StatementHandler→SqlEvent.url→Jsons `"url"` 键）+ openGauss 驱动登记 + ParamCapture 默认 toString 守卫。偏差：无。
 - T-AD-03 ✅：AgentEvent.url（默认 null 容错）+ JdbcUrlDialects + LogSqlEntry.databaseName + 双页角标（`formatDatabaseFragment`，耗时后/来源前落位）。

@@ -116,7 +116,7 @@
 
 ### 六、门禁（master 工作树，合并态）
 
-在 `mpsv-agent-config-locate`（master，含车道 1 合并 `95a4ebd` + 车道 2 合并 `b0bde1a`）跑全量四步：
+在 `sqlv-agent-config-locate`（master，含车道 1 合并 `95a4ebd` + 车道 2 合并 `b0bde1a`）跑全量四步：
 
 | 步骤 | 读数 | 结论 |
 |---|---|---|

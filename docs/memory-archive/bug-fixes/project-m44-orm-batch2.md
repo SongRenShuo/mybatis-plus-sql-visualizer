@@ -1,6 +1,6 @@
 ---
 name: project-m44-orm-batch2
-description: M44 其他ORM第一批实施（worktree mpsv-orm2 / feature/m44-orm-batch2，用户 /goal
+description: M44 其他ORM第一批实施（worktree sqlv-orm2 / feature/m44-orm-batch2，用户 /goal
   指令单智能体实施到 Querydsl）——单智能体已交付 5 转换器，SD 止血 7 测试全绿，EQ/DS/QD/XB 15 败退回修复中；新增 6 个
   Kotlin/JUnit3 编译级踩坑
 metadata:
@@ -9,7 +9,7 @@ metadata:
   originSessionId: sess_72d892cb-ed00-4438-973d-6c286c20766d
 ---
 
-M44「其他 ORM 第一批」（矩阵 [[project-other-orm-research]] 的 SD/XB/EQ/DS/QD 任务，按推荐节奏 SD 止血+xbatis→EasyQuery+MDS→Querydsl）实施中，用户指令：**从 mpsv-orm 分支新建 worktree + 单个子智能体实施到 Querydsl**。git worktree `F:\code\Java\Gitee\SongRenShuo\mpsv-orm2`，分支 `feature/m44-orm-batch2`（基点 feature/m39-orm-coverage bb86675）；parallel_tasks 登记 name=m44-orm-batch2 sandbox=m44batch2（完成须 done 注销）。
+M44「其他 ORM 第一批」（矩阵 [[project-other-orm-research]] 的 SD/XB/EQ/DS/QD 任务，按推荐节奏 SD 止血+xbatis→EasyQuery+MDS→Querydsl）实施中，用户指令：**从 sqlv-orm 分支新建 worktree + 单个子智能体实施到 Querydsl**。git worktree `F:\code\Java\Gitee\SongRenShuo\sqlv-orm2`，分支 `feature/m44-orm-batch2`（基点 feature/m39-orm-coverage bb86675）；parallel_tasks 登记 name=m44-orm-batch2 sandbox=m44batch2（完成须 done 注销）。
 
 **进度（2026-09-05 会话中断点）**：
 - 单智能体（agent_5313ccda）已交付：新建 5 主文件（XbatisConverter 145 / EasyQueryConverter 801 / MdsConverter 464 / QuerydslConverter 578 / psi/jpa/RepositoryBaseTypes 41 统一基类名单）+ 修改 12 文件（WrapperChain 加 XBATIS/EQ_PROXY/MDS/QD 四 WrapperType、WrapperLocator、WrapperAnchorDetector 加 EQ 场景 F、JpaEntityResolver/JpaMetadataReader 注解轨、JpqlQueryLocator、SqlPreviewService convertOtherOrm 前置分支）+ 19 测试（1457 行）

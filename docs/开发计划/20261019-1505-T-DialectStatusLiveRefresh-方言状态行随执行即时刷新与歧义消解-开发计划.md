@@ -110,7 +110,7 @@
 - 测试：`DialectStatusRefreshPolicyTest` 6 例、`DialectStatusRefreshWiringGuardTest` 4 例（真实接线守卫：钩子同拍/重渲染先升级/updateMeta 消费面板决策/clear 复位）、`DialectDecisionEngineTest` 增 6 例（绑定信号胜出/手动优先/captured 优先/scope 歧义不被绕过/scope 决策胜出/未知名忽略）。
 
 **读数**：
-- 定向 4 类 **30/0/0**；方言族回归 7 类 **154/0/0**（独立沙盒 MPSV-DialectRefresh，`--no-configuration-cache`）。
+- 定向 4 类 **30/0/0**；方言族回归 7 类 **154/0/0**（独立沙盒 SQLV-DialectRefresh，`--no-configuration-cache`）。
 - 首轮 2 红＝判据修正（scope 两候选分歧实为 AMBIGUOUS 非 CONFLICT，顺势钉死「绑定信号不绕过 scope 分歧」）+ 策略顺序修复（`old==null` 短路原在 fresh 终态守卫之前，CONFLICT 可乘虚而入——守卫前移）。
 - 反向验证两轮：①摘「仅升级」守卫（`>` 改 `>=`）→ `weaker or equal decision never replaces` **恰 1 红**；②摘 embedConsole 刷新调用 → 挂点守卫 `embedConsole hook calls refreshDialectStatusRow` **恰 1 红**；恢复后 30/0/0，`REVERSE-PROBE` 残留 0。
 

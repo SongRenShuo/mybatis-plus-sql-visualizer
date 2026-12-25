@@ -8,7 +8,7 @@ metadata:
   originSessionId: sess_70b8a1b6-cdda-41a3-ba53-e650b496c141
 ---
 
-T-CrudColor：SQL 日志页 + SQL 历史页列表按 CRUD 类型颜色标记（可自定义）。**已交付**——分支 `t-crudcolor`（worktree mpsv-crudcolor）44 例 clean 全量 3393/0/0/6 绿；**2026-09-13 经 T-MergeDevCrudcolorIntoMaster 合入 master**（先 t-crudcolor 后 dev 两步，见 [[t-mergedevcrudcolor-delivery]]）。计划文档 `docs/开发计划/20260912-1118-T-CrudColor-SQL列表CRUD类型颜色标记-开发计划.md`。
+T-CrudColor：SQL 日志页 + SQL 历史页列表按 CRUD 类型颜色标记（可自定义）。**已交付**——分支 `t-crudcolor`（worktree sqlv-crudcolor）44 例 clean 全量 3393/0/0/6 绿；**2026-09-13 经 T-MergeDevCrudcolorIntoMaster 合入 master**（先 t-crudcolor 后 dev 两步，见 [[t-mergedevcrudcolor-delivery]]）。计划文档 `docs/开发计划/20260912-1118-T-CrudColor-SQL列表CRUD类型颜色标记-开发计划.md`。
 
 来源：用户需求原话「sql 日志页面和 sql 历史页面的 sql 列表，希望支持自定义 crud 颜色标记（背景色还是小颜色标识）」，并两次追加：① background 样式选中态用「一圈边框」而非整块选中填充；② 描边再粗一点（1px→2px，上限 4）。
 

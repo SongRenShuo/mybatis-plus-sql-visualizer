@@ -24,7 +24,7 @@ curl -sS -x http://127.0.0.1:7890 -H "Authorization: Bearer $TOKEN" \
 
 - 三端点：`/repos/{owner}/{repo}`（stars/forks/subscribers/created_at/pushed_at/default_branch）、`/releases?per_page=100`、`/tags?per_page=100`；`[]` 就是 0 个，不是端点失败。
 - **禁 `git credential fill`**（会弹 GCM 抢焦点）；令牌只从文件读入变量，不写进命令行历史；提交前不回显令牌值（只 `print(list(d.keys()))`）。
-- Git Bash 的 `/tmp` 与 Windows 临时目录不共通：`curl -o /tmp/x.json` 后 `python open('/tmp/x.json')` 会 FileNotFoundError；一律用绝对 Windows 路径如 `C:/Users/USER/AppData/Local/Temp/mpsv-r37-gh/`。
+- Git Bash 的 `/tmp` 与 Windows 临时目录不共通：`curl -o /tmp/x.json` 后 `python open('/tmp/x.json')` 会 FileNotFoundError；一律用绝对 Windows 路径如 `C:/Users/USER/AppData/Local/Temp/sqlv-r37-gh/`。
 - 原始响应留档路径写进报告 §11 核读与口径注（r37 新增口径㉛），后续轮次直接沿用。
 
 **20261110 实测读数（zMyBatis 真仓 `luceat-lux-vestra/zMyBatis`）**：releases `[]`、tags `[]`（与 `git ls-remote --tags` 双路互证）、stars/forks/watchers=**0/0/1**、created `2026-02-28T13:22:06Z`、pushed `2026-11-08T21:42:25Z`、default_branch `main`。r35 记的 0/0/1 与 0 Release 由此拿到权威复核。三端点全 200，代理 `-x 127.0.0.1:7890` 一次通。

@@ -22,7 +22,7 @@
 
 1. 从用户提供的**应用 JVM**原始 `hs_err_pid*.log`、崩溃前后 2 分钟应用控制台完整异常链（第一条 `Caused by` 起）、IDE 运行配置与 `idea.log` 时间戳取证。先核 PID/进程命令行/工作目录，排除误取 IDE、Gradle/编译服务器、其他服务的 `hs_err`。若未生成日志，查应用 JVM 的 `-XX:ErrorFile` 指向与进程工作目录，记录“缺失”而不构造事故栈。
 2. 原始日志至少摘取：`# Problematic frame`（模块和符号）、`Current thread`、Java/native frames、VM Arguments（`-javaagent`/`-agentlib:jdwp`/堆与 direct-memory）、JDK 完整版本、OS/架构、动态库清单、native memory/可用内存及 pagefile、崩溃时间。记录应用启动前是否已出现 `VerifyError`、`LinkageError` 或异常导致 Spring 初始化停止；区分首因与报错处理时二次异常。日志分享前脱敏路径、IP、账号和密钥，保留类名、帧、模块与相对时序。
-3. 用实际运行配置/应用进程参数和内嵌 jar 哈希确认插件 ZIP 版本、被加载的 `mps-sql-agent` 产物、增强捕获注入方式（启动前 `premain` 或启动中 `attach`）、其余 agent 是否同进程，以及 Redis/数据库客户端的确切版本。不要以 IDE 设置界面“已开启”推断应用真的带 `-javaagent`；也不要用本机当前构建产物替代发行 ZIP。
+3. 用实际运行配置/应用进程参数和内嵌 jar 哈希确认插件 ZIP 版本、被加载的 `sqlv-agent` 产物、增强捕获注入方式（启动前 `premain` 或启动中 `attach`）、其余 agent 是否同进程，以及 Redis/数据库客户端的确切版本。不要以 IDE 设置界面“已开启”推断应用真的带 `-javaagent`；也不要用本机当前构建产物替代发行 ZIP。
 4. 故障分流：若首因是 JVM fatal error，按 native 帧和内存证据定位库/JDK/agent 交互；若为 Java `LinkageError`/`VerifyError`，查织入期类加载或字节码校验；若只有常规 Spring bean 创建失败，沿最早 `Caused by` 查配置/Redis/JDBC 连通性。不要把三类统一当成“字节码冲突”。
 
 ## 四、阶段 1：单变量复现与因果判定

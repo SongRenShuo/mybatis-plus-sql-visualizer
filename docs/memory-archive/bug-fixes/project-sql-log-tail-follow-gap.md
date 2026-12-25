@@ -11,7 +11,7 @@ metadata:
 
 20261014 用户原话：「目前是 sql 日志默认一直滚动到底部，这个可以保留，但是我希望当用户手动滚动后就不能自动往下滚了，除非点了滚动到底部按钮才会继续触发自动滚动，并把这个时间升序移动到左侧的按钮集」。计划册 `docs/开发计划/20261014-1615-T-SqlLogTailFollow-*`。占号 **O-148 / R98 / D158 / V181**（R97/D157 已被 O-147 占用）。
 
-**实施与分支**：独立工作树 `mpsv-sql-list-native-tail`（分支 `t-sql-list-native-tail`，自 `master@803ef689` 新建），O-146 与 O-148 两计划在同一树上串行落地（先 O-146 后 O-148）。**未合并、未 push**（动 master/tag/发版面须用户明示，见 [[feedback-dev-merge-needs-approval]]）。
+**实施与分支**：独立工作树 `sqlv-sql-list-native-tail`（分支 `t-sql-list-native-tail`，自 `master@803ef689` 新建），O-146 与 O-148 两计划在同一树上串行落地（先 O-146 后 O-148）。**未合并、未 push**（动 master/tag/发版面须用户明示，见 [[feedback-dev-merge-needs-approval]]）。
 
 ## 头条：不是新功能，是语义修正
 

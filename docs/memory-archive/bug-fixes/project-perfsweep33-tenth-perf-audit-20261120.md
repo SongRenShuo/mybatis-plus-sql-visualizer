@@ -16,7 +16,7 @@ metadata:
 - **销账兑现**：t-perfsweep31 五券 + PerfSweep32 两券已全在 master。F47/F48/F51 代码层均已修/收敛——引用前别再按「未修」立项。
 - **T-PerfSweep33 全链收口（分支 `t-perfsweep33`，tip `01f94b679`，已推双仓，合 master 待用户令）**：券03 `ca1a38a3b` / 券01 `b64e71e43`（池线程 + 代次守卫 + 测试缝，删 suppressPasteReparse 与 reparseText 死代码）/ 券02 `7b318a5d1`（双帽 64/1024）/ 守卫 `54d1103f1` / 落账 `378c7fac2` / GUI 读数 `1bc05846d` / CI 终态 `01f94b679`。定向 8 类 102 例 0 红 + 反向探针恰 4 红复绿。
 - **CI gate**（run 44592868282）：attempt1 test(4) 1 红＝SqlStandalonePreviewPanelDialogTest 未识别文本用例，与本分支改动面无机制交集 + beta.2 同类瞬态先例（L90）→ rerun-failed **attempt 2 全绿**，瞬态定性坐实。门禁终态 build+test×6+verifyplugin+verify×3+marketplace×3 全绿。
-- **沙盒 GUI 验收零缺陷**（243 隔离沙盒 MPSV-PerfSweep33-UI，非提权合成输入，IDE 全屏+TOPMOST）：A1 70KB 歧义片段（MyBatis `<if>`×500+iBatis `<isNotNull>`×500）贴入识别完成 + 阳性对照 toast + 探针窗口期 0 freeze/0 ERROR；A2 贴入后 250ms 追加编辑不被冲掉（识别消耗最终文本 `FROM DUALX`）+「命中一次交还手动」GUI 实证；A3 从文件加载全链后台完成。A4/A5 测试收口。场景脚本 `record/probe_perf33_dialog{,2,3}.py` 留档。
+- **沙盒 GUI 验收零缺陷**（243 隔离沙盒 SQLV-PerfSweep33-UI，非提权合成输入，IDE 全屏+TOPMOST）：A1 70KB 歧义片段（MyBatis `<if>`×500+iBatis `<isNotNull>`×500）贴入识别完成 + 阳性对照 toast + 探针窗口期 0 freeze/0 ERROR；A2 贴入后 250ms 追加编辑不被冲掉（识别消耗最终文本 `FROM DUALX`）+「命中一次交还手动」GUI 实证；A3 从文件加载全链后台完成。A4/A5 测试收口。场景脚本 `record/probe_perf33_dialog{,2,3}.py` 留档。
 - **t-hiddenbug-perf-scan**（tip deefbb038，45 笔 src/main 未合）：9 性能券 master 全未修；route 已完整包含（0 丢失）；冲突 6 文件含裁决点 W（建议 master 广播）/Y1（建议 master Task.Backgroundable）；分支自身零新性能面。
 
 ## 合流作业（2026-11-20 12:44 起，用户令「对齐 合流 补完 全部都做」——**已完成、已合 master、已推双仓**）

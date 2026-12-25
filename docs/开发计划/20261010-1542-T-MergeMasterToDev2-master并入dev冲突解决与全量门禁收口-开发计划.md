@@ -1,6 +1,6 @@
 # T-MergeMasterToDev2——master 并入 dev 冲突解决与全量门禁收口 开发计划
 
-> 立项：20261010-1542，用户令。任务名 t-mergemastertodev2，沙盒 mpsv-mmgd2。
+> 立项：20261010-1542，用户令。任务名 t-mergemastertodev2，沙盒 sqlv-mmgd2。
 > 方向合法性：master→dev 属常规回流同步；dev→master 才须用户明令（在册纪律），本任务不涉及。
 
 ## 一、背景与目标
@@ -60,7 +60,7 @@ master 独有 91 笔=v2026.10.9 发行+批9 走查修复（CountSimToggle/Export
 
 ## 四、实施步骤
 
-0. `parallel_tasks.py check`（已做：无活跃任务）→ `register --name t-mergemastertodev2 --sandbox mpsv-mmgd2`。
+0. `parallel_tasks.py check`（已做：无活跃任务）→ `register --name t-mergemastertodev2 --sandbox sqlv-mmgd2`。
 1. 提交本计划（dev，随批转 CRLF，`-F` 文件提交）。
 2. `git merge master`（预期 10 文件冲突）→ 按 §二逐文件裁决 → `grep -rn '<<<<<<<\\|>>>>>>>\\|======='`（限定冲突标记形态）复核零残留。
 3. 编译门快跑：`./gradlew compileKotlin compileTestKotlin :sql-visualizer-agent:compileJava`——快速暴露 §三语义缝，不跑测试。

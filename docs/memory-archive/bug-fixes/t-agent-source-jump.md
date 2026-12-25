@@ -9,7 +9,7 @@ metadata:
 
 # T-AgentSourceJump 增强捕获源码跳转定位修正
 
-计划 `docs/开发计划/20260916-1300-T-AgentSourceJump-增强捕获源码跳转定位修正-开发计划.md`（分支 feature/t-m56-01-agent-base，worktree mpsv-m56）。
+计划 `docs/开发计划/20260916-1300-T-AgentSourceJump-增强捕获源码跳转定位修正-开发计划.md`（分支 feature/t-m56-01-agent-base，worktree sqlv-m56）。
 
 **现象**：agent 条目正常（耗时/影响行数/目标库角标齐备），但列表源码位置显示 `PageInterceptor.java:132`，点击跳转弹「源码文件未找到：com/github/pagehelper/PageInterceptor.java」；控制台通道同一条 SQL 报的是 `UserServiceImpl.java:36`。
 

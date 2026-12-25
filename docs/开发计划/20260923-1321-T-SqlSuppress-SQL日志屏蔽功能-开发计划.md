@@ -76,7 +76,7 @@
 ### F6 工具栏「屏蔽管理」动作 —— `SqlLogPanel.toolbarGroup`
 
 - `ManageSuppressAction` 插在 `SettingsAction` 旁，文案 `log.suppress.manage`。
-- 图标候选已实测（2026-09-23 从本机 IU 262.10968 `lib/intellij.platform.ide.jar` 提取真实 SVG 并渲染比对，字段名 javap 实证；预览页 `%TEMP%\mpsv-icon-preview\preview.html`/`preview.png`）：主推 `AllIcons.General.Filter`（漏斗，16px 最可读；全栏无漏斗形——类型过滤/排序均为文本+`ArrowDown` 按钮，不撞形）；备选 `AllIcons.Toolbar.Filterdups`（去重过滤，语义贴题但与既有「移除重复的sql」心智模型相撞）、`AllIcons.RunConfigurations.ShowIgnored`（中性禁止圈）。`AllIcons.Debugger.MuteBreakpoints` 实渲染为红色，排除。**已定案（D7）：`AllIcons.General.Filter`（漏斗）**。
+- 图标候选已实测（2026-09-23 从本机 IU 262.10968 `lib/intellij.platform.ide.jar` 提取真实 SVG 并渲染比对，字段名 javap 实证；预览页 `%TEMP%\sqlv-icon-preview\preview.html`/`preview.png`）：主推 `AllIcons.General.Filter`（漏斗，16px 最可读；全栏无漏斗形——类型过滤/排序均为文本+`ArrowDown` 按钮，不撞形）；备选 `AllIcons.Toolbar.Filterdups`（去重过滤，语义贴题但与既有「移除重复的sql」心智模型相撞）、`AllIcons.RunConfigurations.ShowIgnored`（中性禁止圈）。`AllIcons.Debugger.MuteBreakpoints` 实渲染为红色，排除。**已定案（D7）：`AllIcons.General.Filter`（漏斗）**。
 
 ### F7 i18n 与通知组
 
@@ -138,7 +138,7 @@
 
 ## 实施记录
 
-（本节由实施代理回填其工作树副本：读数、读数出处、过程中的干扰项、未做项。以下为 T-SqlSuppress 实施代理 2026-09-23 回填，工作树 mpsv-sql-suppress @ t-sql-suppress。）
+（本节由实施代理回填其工作树副本：读数、读数出处、过程中的干扰项、未做项。以下为 T-SqlSuppress 实施代理 2026-09-23 回填，工作树 sqlv-sql-suppress @ t-sql-suppress。）
 
 ### 0. 提交清单（本工作树，全部未 push 未 merge）
 
@@ -193,7 +193,7 @@
 - **对话框/工具栏/右键/balloon 的真机走查**（F4/F5/F6 的视觉与交互：列表渲染格式、软换行外观、balloon 直达、Memory leak detected 红线）：headless 不可视验证，未做；释放路径按 ParamImportDialog 成熟定例 + 测试访问器（ruleCountForTest/editorTextForTest 等）留了后续 headless 钩子。
 - 全量 testShards/test、构建校验（verifyGate/buildPlugin/verifySmoke）：按「测试三档分层」纪律**明令不做**（本期不动 build.gradle.kts 生产段 / EP / since-build，非大改动）。
 - bundle 完整性守卫测试（`BundlePlaceholderArityTest`）只扫 RollbackWarning 站点，与本组键无关，未纳入定向集（验收 6 的「若仓内有…则一并跑」条件不成立——键齐全性已人工 grep 双文件比对证实）。
-- 工作树 `build.gradle.kts` 的 `sandboxContainer = MPSV-SqlSuppress` 临时行：任务收口前还原（见最终提交/工作树状态），不随提交入库。
+- 工作树 `build.gradle.kts` 的 `sandboxContainer = SQLV-SqlSuppress` 临时行：任务收口前还原（见最终提交/工作树状态），不随提交入库。
 
 ## 实施记录·走查返修补记（20260924，主控收口）
 

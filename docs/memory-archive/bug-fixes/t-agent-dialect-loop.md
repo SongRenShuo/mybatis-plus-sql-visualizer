@@ -8,7 +8,7 @@ metadata:
   originSessionId: sess_36156c92-1da3-44cb-936c-4a685f1725a7
 ---
 
-T-AgentDialectLoop（字节码增强全方言兼容与控制台日志时间闭环）2026-09-16 交付于 `feature/t-m56-01-agent-base`（worktree `mpsv-m56`，feat d317d78 + docs f2b2343，未合 master 未 push）。计划：docs/开发计划/20260916-0422。
+T-AgentDialectLoop（字节码增强全方言兼容与控制台日志时间闭环）2026-09-16 交付于 `feature/t-m56-01-agent-base`（worktree `sqlv-m56`，feat d317d78 + docs f2b2343，未合 master 未 push）。计划：docs/开发计划/20260916-0422。
 
 **需求四点落点**：①方言差异=采集面是驱动类清单（补 org.opengauss.Driver），事件 url 全链透传 + `JdbcUrlDialects` 子协议→显示名（独立映射，**不可走 DialectRegistry.byName——未知回退 MySQL 会误标**）+ `LogSqlEntry.databaseName` + 双页角标 + 历史 `| db:` 持久化；②接管期日志时间=`LogTimeCorrelator`（512 FIFO，指纹→logTime），`processConsoleLine` paused 分支嗅探复用三解析器（条目即弃），agent 入队前同构指纹回填，`ParserConfig.sniffLogTime` 快照门控（时间显示关/源=capture 时零成本）；③耗时链 agent 侧本就闭环（nanoTime→dn→executionTimeMs），零改动；④`JdbcTemplateLogParser` 级别正则提常量（五轮复查热点收口）。
 

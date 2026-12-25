@@ -63,7 +63,7 @@ metadata:
 
 ## 四、沙盒验收把这三条闭了环（2026-11-10）
 
-子代理在独立沙盒（`build/MPSV-IbatisFix4`，在役 jar 先核过含 `IbatisXmlStatementGotoDeclarationHandler`
+子代理在独立沙盒（`build/SQLV-IbatisFix4`，在役 jar 先核过含 `IbatisXmlStatementGotoDeclarationHandler`
 且 mtime 晚于修复提交）实测：
 
 - **A1 图标归位：通过**——取证手法值得复用：对 gutter 列按插件 svg 的品牌色**逐行聚类**（预览绿/紫、

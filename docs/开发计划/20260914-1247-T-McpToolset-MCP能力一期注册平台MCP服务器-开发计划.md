@@ -102,7 +102,7 @@
 
 - 新增：`McpSelectGuardTest` 14 例（越权全拒矩阵 + 字面量/词边界防误杀）、`McpSchemaFormatterTest` 6 例（限幅/去重/截断/预算）、`McpRenderInputTest` 11 例、`McpDialectDetectorTest` 5 例、`McpToolErrorsTest` 1 例、`McpDbSignatureCrossVersionTest` 1 例（跨版本签名护栏）；`PluginXmlStructureGuardTest` +2（mcp 成对注册守卫 + 主描述文件不得引用 mcp 类型）。
 - 签名护栏（铁律 6）：`McpDbExecutor` 全部反射入口（数据源发现/建连/remote JDBC 三链 18 个方法）登记 `McpDbSignatureChecker` + `McpDbSignatureCrossVersionTest`，对本机 243/253/262 发行版用各自 JBR 核验（checker 按内容收集含 com/intellij/database/ 的插件 jar——243 在 grid-core-impl、262 EAP 在 grid-core-plugin、装机版在 connectivity，拆分形态漂移大，按内容收集形态无关；URLClassLoader parent 用平台 loader 保 java.sql 可见）。
-- 全量门禁：**4204/0/0/6 绿**（独立工作树 mpsv-mcptoolset，并行表登记 t-mcptoolset / sandbox build/test-sandbox-mcptoolset）。
+- 全量门禁：**4204/0/0/6 绿**（独立工作树 sqlv-mcptoolset，并行表登记 t-mcptoolset / sandbox build/test-sandbox-mcptoolset）。
 
 ### 7.5 verifyPlugin 三目标门禁定案（2026-09-15 集成链终验补记）
 

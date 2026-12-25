@@ -185,5 +185,5 @@ assertTrue("所有 wrapper 声明行都应有链锚点，缺失=${declLines - ch
 
 ### 8.8 复跑口径
 
-只跑 `--tests "*DemoMpChainAnchorCensusTest"`（及反向验证的临时类），未跑全量、未 `clean`、未 `--stop`。并行隔离用临时 `sandboxContainer=build/mpsv-d279`，已还原（`git diff build.gradle.kts` 空）。
+只跑 `--tests "*DemoMpChainAnchorCensusTest"`（及反向验证的临时类），未跑全量、未 `clean`、未 `--stop`。并行隔离用临时 `sandboxContainer=build/sqlv-d279`，已还原（`git diff build.gradle.kts` 空）。
 

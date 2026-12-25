@@ -63,7 +63,7 @@
 
 ## 七、实施记录
 
-- 实施日期：2026-09-23；分支 `t-dialect-xc`（基线 dev `0f4b531`）；沙盒 `MPSV-DialectXc`（登记名 T-DialectXc，已注销）；`build.gradle.kts` 沙盒临时改动已还原（git diff 零残留）。
+- 实施日期：2026-09-23；分支 `t-dialect-xc`（基线 dev `0f4b531`）；沙盒 `SQLV-DialectXc`（登记名 T-DialectXc，已注销）；`build.gradle.kts` 沙盒临时改动已还原（git diff 零残留）。
 
 ### 7.1 交付物（提交清单）
 

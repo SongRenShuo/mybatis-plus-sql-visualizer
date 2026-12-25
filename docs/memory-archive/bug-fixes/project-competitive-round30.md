@@ -40,7 +40,7 @@ metadata:
 
 **`verifyMarketplace` 从「无证据」升级为「确定没跑」**，判据是产物目录而非时间戳：
 
-- `verifyMarketplace` 的产物目录是 `build/reports/pluginVerifierMarketplace`（任务定义 `buildSrc/src/main/kotlin/mpv-verification.gradle.kts:248` 起，`reportsDir = layout.buildDirectory.dir("reports/pluginVerifierMarketplace")`）——**全盘（含 `mpsv-release` 等全部工作树）搜不到该目录**。
+- `verifyMarketplace` 的产物目录是 `build/reports/pluginVerifierMarketplace`（任务定义 `buildSrc/src/main/kotlin/mpv-verification.gradle.kts:248` 起，`reportsDir = layout.buildDirectory.dir("reports/pluginVerifierMarketplace")`）——**全盘（含 `sqlv-release` 等全部工作树）搜不到该目录**。
 - 对照：`verifyGate` 跑了——`build/reports/pluginVerifierGate/IU-{243,253,262}.*/plugins/<id>/2026.10.23/verification-verdict.txt` 三份在场，时间戳 **10-25 21:54~21:55**，读数（弃用 41/52/124、实验性 98/96/96、243 scheduled-removal 5）与 `docs/变更记录.md:22` 逐位吻合。
 - 两个 verifier home（`F:\gradle-home\mpv-verifier-home` 与 `C:\Users\USER\.gradle\mpv-verifier-home`，**后者是前者的 junction，实为同一目录**，131 文件同一时间戳）的 `marketplace` 子目录最新写入都停在 **10-24 03:15**。
 - **时间线**：10-25 21:54 `verifyGate` → 22:39 第二次同 tag 重发落位（`00153b0b`）→ 23:32 Marketplace 上架 → 之后无任何提交与文档更新。

@@ -11,7 +11,7 @@
 装置：263 日常 IDE（IU-263.8311.190）；插件目录移到 `F:/tmp/ctrl263/plugin-disabled/` 当对照组；
 `RoleMapper.xml` 的 `<select id="selectByIncludeFragment">` 第 17 行 `SELECT`（注入片段，状态栏显示
 「注入的 MpSqlMapper 文件」）；Ctrl+/ 用 `keybd_event`（VK 0x11 + 0xBF）。证据帧
-`.worktrees/lane-263-runtime-gaps/build/MPSV-ACCEPT1221-263c-shots/`（16 帧）。
+`.worktrees/lane-263-runtime-gaps/build/SQLV-ACCEPT1221-263c-shots/`（16 帧）。
 
 | 场景 | 插件关（对照） | 插件开（实验） |
 |---|---|---|
@@ -76,7 +76,7 @@
    主编辑器 `<select>` 体内 Ctrl+/ → 插 `-- `；再 Ctrl+/ → 剥除；XML 注释行 Ctrl+/ 仍正常。
 2. LightEdit（`idea64.exe -e F:/tmp/lightedit-263/RoleMapper.xml`）同样位置 Ctrl+/ → 生效。
 3. 测完还原：原插件回拷、robot 插件删除、demo 仓 `git checkout`、IDE 退出；证据帧落
-   `.worktrees/lane-263-runtime-gaps/build/MPSV-ACCEPT1221-263d-shots/`。
+   `.worktrees/lane-263-runtime-gaps/build/SQLV-ACCEPT1221-263d-shots/`。
 4. 回填 T-263RuntimeGaps 计划 §7.5 的 C 项结论（改 ✅ 并注明根因/修复提交）。
 
 ## 六、风险与边界
@@ -97,4 +97,4 @@
   - LightEdit（`idea64.exe -e F:/tmp/lightedit-263/RoleMapper.xml`）：同位置 Ctrl+/ → `-- SELECT`；再按 → 剥回。
   - XML 注释行 Ctrl+/ 不变（仍走平台 XML 注释）。
   - 注意：光标落在行首缩进（注入区间外空白）时仍走 XML 层 `<!--SELECT-->`（`trimRange` 去首尾空白，属预期）。
-  - 证据帧：`.worktrees/lane-263-runtime-gaps/build/MPSV-ACCEPT1221-263d-shots/`（40…64）。
+  - 证据帧：`.worktrees/lane-263-runtime-gaps/build/SQLV-ACCEPT1221-263d-shots/`（40…64）。

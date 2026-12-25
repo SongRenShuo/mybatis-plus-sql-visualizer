@@ -491,7 +491,7 @@ W1/W2/W3 与 W4 写集不重叠，可并行两路（构建并发上限 2 路）�
 
 ## 十二、实施记录
 
-实施代理：T-RuntimeConcat（只做 R1/R2/R3；分支 `t-runtime-concat`，工作树 `mpsv-t-concat`）。R4/R5 未动，`CHANGELOG` 与 `docs/架构设计/` 由主控收口。
+实施代理：T-RuntimeConcat（只做 R1/R2/R3；分支 `t-runtime-concat`，工作树 `sqlv-t-concat`）。R4/R5 未动，`CHANGELOG` 与 `docs/架构设计/` 由主控收口。
 
 ### 12.1 提交
 

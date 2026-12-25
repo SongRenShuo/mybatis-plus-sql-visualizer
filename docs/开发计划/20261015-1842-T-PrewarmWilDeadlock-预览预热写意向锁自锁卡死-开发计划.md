@@ -125,7 +125,7 @@ W1 摘环后本路径不可能再自锁，但「同步 refresh/readAction/EDT �
   - 反向验证（WIRA 装回预热链）：同 7 用例 **2 failures**——恰规则一 + 规则三（规则三精确报
     DataSourceSelectorResults.kt:1218），其余 5 用例（含规则二与全部自证）保持绿，判别力精确；
   - 还原后复跑：7/0/0 + 8/0/0 绿（读数落在将要提交的确切树上）。
-- 临时沙盒（MPSV-PrewarmWil，build.gradle.kts 临时行）已按协议还原，未入库。
+- 临时沙盒（SQLV-PrewarmWil，build.gradle.kts 临时行）已按协议还原，未入库。
 - 待真机复验（用户侧，262）：冷启动 IDE 首开预览弹窗应正常出 SQL、不再 not responding；
   极端挂死场景 30s 后 WARN 放弃（日志关键字 `[M36] exec prewarm exceeded`）。
 - 未做（本计划 §7 非目标）：面板预热生产者预算、K2J 移植（下一轮 T-SyncK2JMaster 同步）。

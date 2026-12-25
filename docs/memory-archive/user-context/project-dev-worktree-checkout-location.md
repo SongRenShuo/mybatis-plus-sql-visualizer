@@ -10,7 +10,7 @@ metadata:
 
 `dev` 分支**不在主仓工作树里检出**——主仓 `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer` 停在 `master`，dev 由独立工作树 `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-dev` 检出（2026-10-20 实测 `git worktree list`）。
 
-其余在册工作树：`mpsv-sql-insight`（`t-sql-insight`）、`mpsv-sql-insight-gate`（detached）、`mybatis-plus-sql-visualizer-kotlin-to-java`（`feature/kotlin-to-java`）。
+其余在册工作树：`sqlv-sql-insight`（`t-sql-insight`）、`sqlv-sql-insight-gate`（detached）、`mybatis-plus-sql-visualizer-kotlin-to-java`（`feature/kotlin-to-java`）。
 
 **含义**：用户说「切换到 dev 分支做 X」时，主仓 `git checkout dev` 会失败（分支已被占用）；正确做法是直接在那棵树里干活，产出（计划文档、代码、提交）都落在那棵树的 HEAD 上，主仓保持干净。那棵树里常并存其他并行会话的在途改动（本轮实测见 `DataSourceSelector.kt`、`RollbackSqlDialog.kt`、两个 bundle 等），**只追加自己的文件、不碰别人的**，提交按 [[pitfall-parallel-session-batch-staging]] 用显式路径。
 

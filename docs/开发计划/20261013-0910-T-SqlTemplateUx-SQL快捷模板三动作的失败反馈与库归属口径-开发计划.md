@@ -41,7 +41,7 @@
 
 ### R2 「只有 EXPLAIN 正常」是**画面动静**的错觉，不是功能差异
 
-沙盒日志把三条的链路摊平了（`build/MPSV-GifFresh/…/log/idea.log`）：
+沙盒日志把三条的链路摊平了（`build/SQLV-GifFresh/…/log/idea.log`）：
 
 - 08:28:41（EXPLAIN）走的是**新建/接管控制台**那条：
   `runners=1` → `single runner, run directly` → `session created: MessageBusSession` → `attachConsole -> JdbcConsole{title=mpsql-exec.sql}` → `console db-context: 库上下文对齐：? → mpj_demo` → `native console header built` → `embed component=…buildConsoleSplitPane…` → `executeOnConsole begin (build=M36.8-exec-silent-noop)` → `executing model: … vfPsiText tail=...EXPLAIN SELECT * FROM t_order` → 提交 → `extracted console error: …1146` → `early console error detected (attempts=1)`
@@ -124,7 +124,7 @@
 
 ### 7.2 前提修正：实测是「连气泡都没有」，不是「只有纯文本气泡」
 
-§二 R3 表格那行**与实测不符，以实测为准**：2026-10-13 晚 A15 重录（沙盒 `build/MPSV-GifFresh`，
+§二 R3 表格那行**与实测不符，以实测为准**：2026-10-13 晚 A15 重录（沙盒 `build/SQLV-GifFresh`，
 插件 master）里，动作执行 `SELECT COUNT(*) FROM 对齐插件测试` 失败（DBN 正确报 `[42S02][1146]`），
 **全程没有任何通知气泡/弹窗**。R3 的气泡截图来自 08:28–09:08 更早一轮（那时 P2 尚未提交，走
 `onError` 纯文本通知），两者不是同一次现场。

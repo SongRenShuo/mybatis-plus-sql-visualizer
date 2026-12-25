@@ -210,7 +210,7 @@ agent 的 KDoc 自称「框架帧过滤规则与 IDE 侧 `CallerSourceLocator` �
 
 ### 一、车道与提交（2026-09-22）
 
-车道 C（分支 `t-agent-locate` / 工作树 `mpsv-agent-locate`），两个提交均已合入集成分支（`cfc6793`）：
+车道 C（分支 `t-agent-locate` / 工作树 `sqlv-agent-locate`），两个提交均已合入集成分支（`cfc6793`）：
 
 | 提交 | 内容 |
 |---|---|

@@ -14,7 +14,7 @@ allprojects {
     afterEvaluate { p ->
         if (p == p.rootProject && p.extensions.findByName('intellijPlatform') != null) {
             p.extensions.getByName('intellijPlatform').sandboxContainer.set(
-                p.layout.buildDirectory.dir('MPSV-LogAnchor-UI'))
+                p.layout.buildDirectory.dir('SQLV-LogAnchor-UI'))
             p.tasks.named('runIde').configure { task ->
                 task.autoReload.set(false)
             }

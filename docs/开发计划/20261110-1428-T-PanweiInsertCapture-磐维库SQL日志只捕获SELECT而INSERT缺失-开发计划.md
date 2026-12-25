@@ -553,7 +553,7 @@ T-07 通道守卫：新增心跳键须同步 `AgentProtocolSyncTest` 的白名�
 - 载荷：`tmp/oracle-repro/OracleRepro.java`（同一连接依次跑四条：`ps.executeUpdate()`（MyBatis 写路径）、
   `ps.execute()`（**iBatis 写路径** —— `SqlExecutor` 对更新也调 execute）、`ps.executeQuery()`、plain
   `Statement.executeUpdate()`）；
-- 运行：JDK 17 + `-javaagent:mps-sql-agent.jar=port=53991;logLevel=debug`。
+- 运行：JDK 17 + `-javaagent:sqlv-agent.jar=port=53991;logLevel=debug`。
 
 **读数（probe.log 原文）**：8 条事件全部到达，四条写入路径无一遗漏——
 

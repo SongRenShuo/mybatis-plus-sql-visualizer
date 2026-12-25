@@ -4,7 +4,7 @@
 - 任务编号：T-PresetMethodScope
 - 来源：用户 2026-10-21 沙盒实测报障（demo 仓 `jpa-jar-model-demo` 的 `WmsInventoryJarQueryService`）——「在第一个方法新增预设，第二个方法也看到第一个方法的预设了」。
 - 性质：缺陷（隔离语义不成立）；改动集中在缓存键口径，不动预设的存储结构与 UI 形态。
-- 实施分支：dev 工作树新建 `mpsv-preset-method-scope` / 分支 `t-preset-method-scope`（自 dev tip）。
+- 实施分支：dev 工作树新建 `sqlv-preset-method-scope` / 分支 `t-preset-method-scope`（自 dev tip）。
 
 ---
 
@@ -175,7 +175,7 @@ fun computeKey(tableName: String?, rawSql: String): String? {
 | 日期 | 事项 |
 |---|---|
 | 2026-10-21 | 立项：定位到键口径缺方法维度；确认既有隔离用例以「不同 SQL」代「不同方法」，未覆盖同 SQL 跨方法形态。 |
-| 2026-10-21 | 隔离阶段实施（工作树 `mpsv-preset-scope` / 分支 `t-preset-method-scope`，自 dev `2abc222e`）。键尾追加 `\|@<scope>`，scope = `PreviewOriginScope.of` 的 16 hex（项目身份 + 项目内相对路径 + 方法签名 `名(canonicalText…)`）；注入点两处：`buildJpaPreviewResult`（HQL/JPA 全覆盖，它不落历史条目）与 `recordHistory`（Wrapper/批量/CRUD）。读路径五处回落旧键，`schemeNamesFor` 首次命中时惰性复制并随迁激活指针；R51 历史快照链按同一口径匹配（含旧条目兼容）。 |
+| 2026-10-21 | 隔离阶段实施（工作树 `sqlv-preset-scope` / 分支 `t-preset-method-scope`，自 dev `2abc222e`）。键尾追加 `\|@<scope>`，scope = `PreviewOriginScope.of` 的 16 hex（项目身份 + 项目内相对路径 + 方法签名 `名(canonicalText…)`）；注入点两处：`buildJpaPreviewResult`（HQL/JPA 全覆盖，它不落历史条目）与 `recordHistory`（Wrapper/批量/CRUD）。读路径五处回落旧键，`schemeNamesFor` 首次命中时惰性复制并随迁激活指针；R51 历史快照链按同一口径匹配（含旧条目兼容）。 |
 | 2026-10-21 | 定向 **90/0/0/0**：`ParamHistoryCacheScopeTest` 11、`PreviewOriginScopeTest` 4、`SqlPreviewServiceOriginScopeTest` 1、`SqlPreviewPanelParamSchemesTest` 28、`ParamHistoryCacheTest` 28、`ParamSchemeManagerDialogTest` 11、`SqlPreviewPanelHistorySnapshotFallbackTest` 7。 |
 | 2026-10-21 | 反向验证各恰 1 红：R1 摘面板 `historyCacheKey` 的 scope → 同 SQL 跨方法用例红；R2 摘 `buildJpaPreviewResult` 的注入 → 服务层用例红；R3 摘 `recall` 的旧键回落 → 回落用例红；R4 摘 `migrateLegacyFor` 的复制 → 迁移用例红。恢复后复绿。 |
 | 2026-10-21 | 前提实证：`SqlPreviewServiceOriginScopeTest` 用 demo 同款语料（字面量 + `StringBuffer` 两形态）跑 `previewHql`，断言两方法 `sql` 逐字相同且 `originScopeKey` 不同——「旧键撞车」的前提成立，不再是推断。 |

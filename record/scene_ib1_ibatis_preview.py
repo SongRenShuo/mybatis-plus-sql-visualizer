@@ -140,7 +140,7 @@ def icon_clusters():
 def sandbox_java_pids():
     import subprocess
     ps = ("Get-CimInstance Win32_Process -Filter \"name='java.exe'\" | "
-          "Where-Object { $_.CommandLine -like '*MPSV-GifFresh*' } | "
+          "Where-Object { $_.CommandLine -like '*SQLV-GifFresh*' } | "
           "Select-Object -ExpandProperty ProcessId")
     out = subprocess.check_output(['powershell', '-NoProfile', '-Command', ps],
                                   text=True, errors='ignore')

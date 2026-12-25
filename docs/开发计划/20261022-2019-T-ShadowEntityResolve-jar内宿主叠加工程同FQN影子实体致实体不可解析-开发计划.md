@@ -227,7 +227,7 @@
 
 ### 10.1 W0 取证矩阵：**计划的核心前提被实测修正**
 
-在 `mpsv-shadow-entity` 工作树（分支 `t-shadow-entity-resolve`）用 heavy 夹具（javac 造库 class 根 + 库源码根、
+在 `sqlv-shadow-entity` 工作树（分支 `t-shadow-entity-resolve`）用 heavy 夹具（javac 造库 class 根 + 库源码根、
 `addModuleLibrary` 双根挂载）跑七个变体。宿主恒在库源码根（`inLibSrc=true`、`inContent=false`、`contextModule=null`，
 P-1 成立）：
 
@@ -437,7 +437,7 @@ XML 落盘条数已校验（非空绿）。反向契约 `testUnrelatedModulesSta
 空绿再现（配置缓存），凡读断言必先数 XML。
 
 **沙盒目录确认**（用户问）：`.intellijPlatform/sandbox/.../IU-2024.3.7.1/`＝`runIde` 默认态；
-`build/MPSV-GifFresh/.../IU-2026.2.1/`＝`-PgifRecord=true` 录制态。用户实际跑的是前者（其日志写在
+`build/SQLV-GifFresh/.../IU-2026.2.1/`＝`-PgifRecord=true` 录制态。用户实际跑的是前者（其日志写在
 `log_runIdeHotSwap/idea.log`）。**插件必须装进用户实际使用的那个 `plugins*` 目录**，否则复测仍在跑旧代码
 （本轮已装 `plugins/` 与 `plugins_runIdeHotSwap/` 两处并核验字节码）。
 

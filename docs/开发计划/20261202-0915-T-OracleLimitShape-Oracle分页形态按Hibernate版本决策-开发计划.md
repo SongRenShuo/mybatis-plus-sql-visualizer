@@ -380,7 +380,7 @@
 包装分支也只读该实例形态，等价），捕获关系本身仍由紧邻的 `DialectRegistry.effective(project, sourceFile)`
 断言独立钉住。
 
-### 7.4 真机 GUI 验收（2026-12-02，沙盒 `build/MPSV-INHERIT`，方言强制 Oracle）
+### 7.4 真机 GUI 验收（2026-12-02，沙盒 `build/SQLV-INHERIT`，方言强制 Oracle）
 
 工程 `mybatis-plus-sql-visualizer-demo`，`.idea/mp-sql-visualizer-project.xml` 置
 `useProjectSettings=true` / `dialectAuto=false` / `dialect=Oracle`；面板角标读数
@@ -408,6 +408,6 @@ WHERE ROWNUM <= 10
 - 真机 `LimitHandler` 是 `rownum <= ?` 绑定参数，预览内联 `<= 10`——**这个差异 §7.3.3 已登记**，此处不重复；
 - 面板**信息级横幅（ℹ）**：本帧未截到横幅区域，**状态＝未确认**（不写成已确认）。
 
-**证据**：用户 2026-12-02 12:44 截图（预览面板全文）；证据帧目录 `build/MPSV-INHERIT-shots/`。
+**证据**：用户 2026-12-02 12:44 截图（预览面板全文）；证据帧目录 `build/SQLV-INHERIT-shots/`。
 
 **结论**：形态决策真机闭环通过（证据级别＝真机 GUI 实测）；横幅呈现级别＝未确认。

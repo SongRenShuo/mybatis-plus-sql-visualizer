@@ -106,7 +106,7 @@
 
 ### 交付方式
 
-用户确认「按推荐方案」后，主会话在独立工作树 `mpsv-xml-inline-sql`（分支 `t-xml-inline-sql`，基于 master `8bdef95`）单车道实施；parallel_tasks 登记 `T-XmlInlineSql / sandbox=MPSV-XmlInlineSql`。
+用户确认「按推荐方案」后，主会话在独立工作树 `sqlv-xml-inline-sql`（分支 `t-xml-inline-sql`，基于 master `8bdef95`）单车道实施；parallel_tasks 登记 `T-XmlInlineSql / sandbox=SQLV-XmlInlineSql`。
 
 ### 任务落地（对照 §三）
 

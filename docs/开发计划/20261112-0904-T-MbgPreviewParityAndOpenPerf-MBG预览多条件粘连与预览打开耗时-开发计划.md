@@ -208,7 +208,7 @@ M2 未命中（无 `collectionElements`）时退回现有启发式。
    所以 `IN (?,?)` 直接红。`6212f24e0` 的紧凑约束只在 **trim 体内**成立，夹具层级放错（同
    `pitfall-reverse-probe-fixture-layer-mismatch`）；改到 `<where>` 体内后绿。
 2. 并行会话抢共享 `plugins-test` 目录致 `prepareTestSandbox` 失败（`panweidb-jdbc-2.0.0.jar`
-   被「用户映射区域」占用）——按登记表改用独立 `sandboxContainer`（`MPSV-ParityAndOpenPerf`），
+   被「用户映射区域」占用）——按登记表改用独立 `sandboxContainer`（`SQLV-ParityAndOpenPerf`），
    跑完已还原 `build.gradle.kts`（不入库）。
 
 **读数**：

@@ -292,7 +292,7 @@ iBatis 2.x 的 JDBC 日志代理每次执行打三行：`Executing Statement` �
 ### 12.1 V1 驱动真机（2026-11-06 14:47~14:49，分支 `t-panwei-render`）
 
 - **驱动级探针**（JDK8，`panweidb-jdbc-1.0.0.jar` 直接挂 classpath，探针源在 `/tmp` 不入库）：`Class.forName("org.panweidb.Driver")` 加载成功，连 A 实例（`jdbc:panweidb://103.36.220.245:26101/panweidb`）成功。三条读数：`select version()` → `PostgreSQL 9.2.4 on x86_64-pc-linux-gnu, compiled by g++ (GCC) 7.3.0, 64-bit`；`select dummy from dual` → `X`；`select count(*) from t_order` → `4`。驱动内部日志显示连接走 `org.panweidb.core.v3.ConnectionFactoryImpl`，与 V2 jar 同族协议层——「V1 不是 pgjdbc 改名包」这一 §十二 结论在真机侧再确认一次。
-- **假 IDE 四窗口**（`script-silent-window.txt`，`APP_PORT=8194` / `PROBE_PORT=54994`，demo 用 `-Dpanweidb.version=1.0.0` 重编）：**PASS=12 FAIL=0，ALL-PASS，43.5s**；HELLO +2205ms；四个窗口窗口内事件 29 / 1 / 1 / 1（A 窗那 29 条含 demo 定时任务每次建连时的 `pg_settings` 探测与 `CREATE TABLE IF NOT EXISTS mpsv_tmp_ddl_demo`）；每条事件都带 `u=jdbc:panweidb://103.36.220.245:26101/panweidb`；栈来源 `org.panweidb.jdbc.PgPreparedStatement#execute:145` / `org.panweidb.jdbc.PgStatement#executeQuery:245` / `#executeUpdate:277`——三面登记在 V1 驱动上真在产事件，不是接口兜底。
+- **假 IDE 四窗口**（`script-silent-window.txt`，`APP_PORT=8194` / `PROBE_PORT=54994`，demo 用 `-Dpanweidb.version=1.0.0` 重编）：**PASS=12 FAIL=0，ALL-PASS，43.5s**；HELLO +2205ms；四个窗口窗口内事件 29 / 1 / 1 / 1（A 窗那 29 条含 demo 定时任务每次建连时的 `pg_settings` 探测与 `CREATE TABLE IF NOT EXISTS sqlv_tmp_ddl_demo`）；每条事件都带 `u=jdbc:panweidb://103.36.220.245:26101/panweidb`；栈来源 `org.panweidb.jdbc.PgPreparedStatement#execute:145` / `org.panweidb.jdbc.PgStatement#executeQuery:245` / `#executeUpdate:277`——三面登记在 V1 驱动上真在产事件，不是接口兜底。
 - 收尾：`target/e2e-cp.txt` 已重算回 2.0.0（现指向 `panweidb-jdbc-2.0.0.jar`）；demo 源码零改动；`dev-support/e2e-fake-ide/evidence/*` 用 `git checkout --` 还原，读数只在报告与本节。
 
 ### 12.2 方言渲染套件（`dialectExternalVerify` 外部实例矩阵，2026-11-06 15:07）
@@ -305,7 +305,7 @@ iBatis 2.x 的 JDBC 日志代理每次执行打三行：`Executing Statement` �
   - FAIL `panwei_a`（Oracle）保留字扫描 1/109 个词：`rowid` -> `ERROR: column name "rowid" conflicts with a system column name`
 - 判读：**不是插件渲染缺陷**，是套件前提与磐维 A 内核相撞。三条证据：
   1. 按断言顺序，`runTcSuite`（分页 / 保留字列 SELECT / IN / 聚合 / UPDATE / INSERT 绑定 / UPSERT）与「保留字词表 ≥ 50」两关都已过，抛出的正是最后那条「扫描失败」断言（`DialectExternalMatrixVerificationTest.kt:144`）——A 模式的方言渲染产能在真引擎上是跑通的。
-  2. 独立探针在 A 实例复现：`CREATE TABLE mpsv_rowid_probe (id INT PRIMARY KEY, "rowid" INT)` 报同一句 `conflicts with a system column name`；`select rowid from t_order` 可用，`pg_attribute` 里 attnum<0 的系统列 = `xc_node_id rowid tableoid cmax xmax cmin xmin ctid`。磐维 A 内核（openGauss 系）把 `rowid` 做成了真系统列，加引用符也救不回；插件把它渲染成 `"rowid"` 本身没错。
+  2. 独立探针在 A 实例复现：`CREATE TABLE sqlv_rowid_probe (id INT PRIMARY KEY, "rowid" INT)` 报同一句 `conflicts with a system column name`；`select rowid from t_order` 可用，`pg_attribute` 里 attnum<0 的系统列 = `xc_node_id rowid tableoid cmax xmax cmin xmin ctid`。磐维 A 内核（openGauss 系）把 `rowid` 做成了真系统列，加引用符也救不回；插件把它渲染成 `"rowid"` 本身没错。
   3. 对照真 Oracle 23 Free（`114.66.55.245:20095`）：同一条加引号 DDL **建表成功**（已 drop），说明「引号包裹的保留字可作列名」对 Oracle 成立；`rowid` 只在 ORACLE / 金仓两个集合里，GaussDB 集合没有，所以 GaussDB 那轮 197 词天然绕过了它。
 - 未做任何放宽：没删词、没标 `optional`、没改断言。`rowid` 的处置（从 Oracle 集合剔除，还是在 sweep 里为「内核系统列名」加一条有据可查的例外）是产品决策，留给主控。
 - **决策与落地（2026-11-06 15:2x，用户拍板「矩阵加 skipWords」）**：外部实例矩阵新增两个按实例字段——`skipWords`（逗号分隔）与 `skipReason`（**必填**，缺则判红）；`skipWords` 里的词不在该方言词表里同样判红（防拼写错误）。sweep 只扫 `words - skipWords`，≥50 词的空扫守卫改按扣除后的集合算；PASS 行带出 `skip=N(词表)` 供台账。产品保留字表（`ORACLE_RESERVED`）**不动**——真 Oracle 上 `rowid` 仍是伪列语义，剔掉会让 Oracle 侧漏检。

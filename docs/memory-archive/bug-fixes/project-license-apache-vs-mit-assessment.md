@@ -21,7 +21,7 @@ metadata:
 ## 换成 MIT 会撞上的硬约束
 
 1. **42 个 JetBrains 图标**：`src/main/resources` 下 53 个 SVG 中 42 个文件头写着 `Copyright 2000-2022 JetBrains s.r.o. … Apache 2.0 license`（即 `icons/toolbar/` 那批克隆的 expui，见 [[project-toolbar-icon-semantics]]）。全仓同许可时无感，改 MIT 后这些仍只能是 Apache-2.0 ⇒ 要么 LICENSE 留例外段+第三方位说明，要么换成自绘。
-2. **分发包内嵌他人代码**：实测 `build/distributions/mybatis-plus-sql-visualizer-2026.10.16.zip` 顶层 5 个 jar——jsqlparser 5.3（POM 为 **LGPL-2.1 / Apache-2.0 双许可**，本仓按 Apache 用）、commons-math3 3.6.1（Apache-2.0，自带 NOTICE）、jmh-core 1.37（Apache-2.0）、jopt-simple 5.0.4（MIT）、主插件 jar；主 jar 内嵌 `agent/mps-sql-agent.jar`，内含 relocate 后的 ASM（BSD-3-Clause）但**只有 MANIFEST，无 ASM 版权与许可文本**。
+2. **分发包内嵌他人代码**：实测 `build/distributions/mybatis-plus-sql-visualizer-2026.10.16.zip` 顶层 5 个 jar——jsqlparser 5.3（POM 为 **LGPL-2.1 / Apache-2.0 双许可**，本仓按 Apache 用）、commons-math3 3.6.1（Apache-2.0，自带 NOTICE）、jmh-core 1.37（Apache-2.0）、jopt-simple 5.0.4（MIT）、主插件 jar；主 jar 内嵌 `agent/sqlv-agent.jar`，内含 relocate 后的 ASM（BSD-3-Clause）但**只有 MANIFEST，无 ASM 版权与许可文本**。
 
 ## 两个既有合规缺口（与换不换许可无关，都是现在就该修的）
 

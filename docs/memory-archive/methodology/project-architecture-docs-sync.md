@@ -142,7 +142,7 @@ metadata:
 
 **第 5 轮遗留两项本轮已处理**：① 01 §3 gutter 计数（前序 `77b7b63` 已修到 20 类/19 文件，本轮再补「预览 provider 拆出并注册在跳转之前」）；② `sql/verify`、`sql/spec` 已从 `sql` 行的子包枚举里删净（`src/main` 下确实没有）。**但测试侧这两目录仍在**——第一版我把它们归因成「生产侧迁走」，错：它们引用 `model/PreviewResult` 与 `ui/SqlPreviewService`，本就没有同名 main 包。文档已改成「测试包不必与生产包同名」并点名各自测什么（方言真机矩阵 / 预览规格矩阵），避免后人按「main 没这包」判死代码。
 
-**本轮在役计数快照（2026-11-26，引用前仍须重测）**：`*Test.kt` **979**（另 21 个非 Test 的 `.kt` 辅助 + 7 个 Java 签名检查器）；分桶 log 188 / ui 290（ui/standalone 10、ui/gutter 37）/ sql 60 / execute+database 75 / psi 62 / converter 36 / mcp 39 / config 27 / xml 41 / convention 34，**逐行合计＝总数 979**（表格自洽可作校验手段）；agent 子项目 56 类 / 307 `@Test`；`@Service` 8 APP + 9 PROJECT＝17；plugin.xml：lineMarkerProvider ×20、action ×8（新增 `OpenSqlPreview`，`Alt+Shift+P`）、registryKey ×13、fileBasedIndex ×3、postStartupActivity ×5、notificationGroup ×6、completion.contributor ×7；子项目两个（`sql-visualizer-agent` 内嵌 `/agent/mps-sql-agent.jar`、`engine-jar` **不进**插件 zip）。
+**本轮在役计数快照（2026-11-26，引用前仍须重测）**：`*Test.kt` **979**（另 21 个非 Test 的 `.kt` 辅助 + 7 个 Java 签名检查器）；分桶 log 188 / ui 290（ui/standalone 10、ui/gutter 37）/ sql 60 / execute+database 75 / psi 62 / converter 36 / mcp 39 / config 27 / xml 41 / convention 34，**逐行合计＝总数 979**（表格自洽可作校验手段）；agent 子项目 56 类 / 307 `@Test`；`@Service` 8 APP + 9 PROJECT＝17；plugin.xml：lineMarkerProvider ×20、action ×8（新增 `OpenSqlPreview`，`Alt+Shift+P`）、registryKey ×13、fileBasedIndex ×3、postStartupActivity ×5、notificationGroup ×6、completion.contributor ×7；子项目两个（`sql-visualizer-agent` 内嵌 `/agent/sqlv-agent.jar`、`engine-jar` **不进**插件 zip）。
 
 ---
 

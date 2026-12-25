@@ -12,7 +12,7 @@ metadata:
 - 调研报告：`docs/内部/调研报告/20261023-2311-magpie-全代理驱动的本地AI网关-调研报告.md`（全部结论带 magpie 侧 `文件:行号` 证据）
 - 开发计划：`docs/开发计划/20261023-2311-T-MagpieGems-magpie精华吸取-开发计划.md`（W1~W7，含 4 条待验证前提 P-1~P-4，未占 O/R/D/V 编号）
 
-**实施（2026-10-23/24 用户下令全内容实施，工作树 `F:\code\Java\Gitee\SongRenShuo\mpsv-magpie-gems`，分支 `t-magpie-gems` 自 master@f9e1650f）**：
+**实施（2026-10-23/24 用户下令全内容实施，工作树 `F:\code\Java\Gitee\SongRenShuo\sqlv-magpie-gems`，分支 `t-magpie-gems` 自 master@f9e1650f）**：
 
 - 前提证伪（三路 Explore）：P-1 脱敏现状=常量 `***`（恒定属平凡确定，四件套实质全无；真缺口=日志列表 Ctrl+C 复制不走脱敏 `LogEntryFiltering.kt:147-149`、错误信息回显原值）→ W2 收窄为分级/白名单/Hint/复制缺口，**不做假名化产品语义变更**；P-2 成立（平台 FileBasedStorage 坏文件→null→默认 State→blockSaving 不拦→下次保存覆写，@State 无读失败钩子）→ W3 改**旁路 guard 方案**（不撤 @State 不自管化）；P-3 有真缺口（执行链仅 ConnectionErrorClassifier 一个消费点，语法/权限/对象缺失全同路、无自动 failover）→ W4 落分类器扩展。
 - 已提交（t-magpie-gems）：`8f6b3faa` W1（docs/LESSONS.md 四段式账本+code-standards S1~S10+仓根 AGENTS.md）+W6（docs/开发流程-派活与验收清单.md）；`36e70767` W3（config/StateFileLastGood.kt 纯函数三件套 + SettingsLastGoodStartup postStartup daemon 巡检 + StateFileLastGoodTest 11 例）+W4（execute/ExecutionErrorCategory.kt 五档分类，权限压过对象缺失、连接排除表沿用，format 单点接线出路提示，ErrorPositionExtractorTest 断言同步）+ W7 预览执行链子系统文档（docs/架构设计/子系统-预览执行链.md）；`f201597d` W5（code-standards 增「机制导入」节 M1：扩展点失败策略显式成契约+注册返回 remove+「每候选/每请求」钩子分接口+fail-closed 须有按需刷新）。
@@ -56,7 +56,7 @@ magpie 头条事实：**71 万行 Go 项目完全由 AI 代理编写/审查/合�
 
 - **合并**：master 121 笔并入 t-magpie-gems（merge `5b0492ed`，master 成完整祖先）。冲突 3+1 处：HistorySqlLogPanel/LogEntryRendering/SqlListV179HeadlessTest 均取 master 版再叠 W2 适配——master 已把渲染器收拢进新文件 `RailCellRendererBase.kt`，W2 的 maskMode 缓存键改造重新落位到 base 的 `sqlLineFragmentsFor`（`cachedListLineFragmentsMaskMode` 四态互异）；docs/MEMORY.md 同 insight 取 master 瘦身版为基底补 7 篇分支独有。夜间复盘任务写的 LESSONS.md 脏改动单独提交（`ed7acd35`）。
 - **合并连带红**：GiantFileBudgetTest 1 红（DataSourceSelectorResults.kt 2162>2133，master 侧 ExecFileBinding +29 行）→ 按守卫提额条款 2133→2194（`a815b5d3`，先例=10-25 同理由提额）。定向 16 类 248/248。
-- **验收**（`docs/验收文档/20261028-2340-T-MagpieGems-合并master后功能验收-验收文档.md`，沙盒 `build/MPSV-MagpieGems-UI243`，启动脚本 `.local/start-magpie-ui243.ps1` 不入库）：通过 7 组（W2 四态渲染/复制/导出从严、W3 坏 State 存证+内存恢复+警示通知、O-150 无备份态 tooltip、文档守卫面、合并语义）；部分 3 组（MG-06 错误分类=测试收口+真机人工一次执行；MG-08 回滚主链=备份磁盘契约实证+人工兜底，设置树 About 节点在重启后会话 pyautogui 与 robot-server 两路点击均不导航）。
+- **验收**（`docs/验收文档/20261028-2340-T-MagpieGems-合并master后功能验收-验收文档.md`，沙盒 `build/SQLV-MagpieGems-UI243`，启动脚本 `.local/start-magpie-ui243.ps1` 不入库）：通过 7 组（W2 四态渲染/复制/导出从严、W3 坏 State 存证+内存恢复+警示通知、O-150 无备份态 tooltip、文档守卫面、合并语义）；部分 3 组（MG-06 错误分类=测试收口+真机人工一次执行；MG-08 回滚主链=备份磁盘契约实证+人工兜底，设置树 About 节点在重启后会话 pyautogui 与 robot-server 两路点击均不导航）。
 - **🆕两个验收缺陷已修复并复验（20261029 用户令「修复问题直到全部修复」）**：UI-001 P2＝白名单实参只接进停靠快速预览链（`SqlDockedPreview.kt:111`），`SqlListFragmentRenderer.kt:40/44`、`LogEntryFiltering.kt:162`、`SqlExportService.kt:53/176`、`ReplayScriptExport.kt:92` 全没传 `displayMaskAllowList()`（GUI 实证：白名单 tel+MASK 列表仍 `***`，模式循环排除缓存）；UI-002 P3＝`refreshRollbackAvailability()` 只在语言切换 `updateTexts` 调用、`resetState()` 不刷新（真机主流程不受影响）。
 - **语料端点**：W2 脱敏验收用 demo 既有 `GET /mpj/locator/joinPlaceholder?tel=13812345678`（还原 SQL 含手机号字面量），零 demo 改动。
 - **沙盒坑**：runIde 前必须 `python record/bootstrap-robot-server.py`（与 dev 树缓存不共享，缺了 build.gradle.kts:181 直接 fail）；Properties.store 手写 manifest 别写中文时区注释（latin-1 编码炸）；W3 恢复的是内存态，主文件等平台下次保存自愈——验收判据是设置页 GUI 值不是文件内容。

@@ -19,7 +19,7 @@
 |---|---|---|
 | feature/log-search-copy-timestamp（+worktree） | 头 89a04de = origin/master，完全合入 | 删分支 + remove worktree |
 | feature/log-timestamp（+worktree） | 头 3e2d2be 为 master 祖先，完全合入 | 删分支 + remove worktree |
-| t-mcp-toolset2（+worktree mpsv-mcp2） | 头 f42b739 为 dev 祖先 | **待 dev 推送远端后**删分支 + remove worktree |
+| t-mcp-toolset2（+worktree sqlv-mcp2） | 头 f42b739 为 dev 祖先 | **待 dev 推送远端后**删分支 + remove worktree |
 | feature/t-m56-00-consumer | 头 20f689c 为 M56 分支祖先 | 删分支（打 tag 留底） |
 | backup-m56-pre-master-merge-20260915 | 头 5a9cea8 为 M56 分支祖先（合并计划 docs） | 删分支（M56 侧已有完整合并台账） |
 | r2-backup-pre-dev-merge worktree | detached ba2403c，在 dev 历史 | remove worktree（tag r2-backup-pre-landing-20260915 已留底） |

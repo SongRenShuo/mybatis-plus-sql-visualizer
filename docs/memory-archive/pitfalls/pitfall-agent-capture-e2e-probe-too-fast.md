@@ -22,7 +22,7 @@ metadata:
 - 载荷：新增 `dev-support/agent-capture-repro/DialectCaptureProbe.java`，参数
   `<url> <user> <password> <driverClass>`，跑建表 + INSERT(带参)/SELECT(带参)/UPDATE/SELECT COUNT 四条 DML。
 - 启 agent：`-javaagent:<fat jar>=port=<port>;logLevel=warn`；jar 在
-  `sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`。
+  `sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`。
 - 驱动 jar 从 `~/.gradle/caches/modules-2/files-2.1/...` 直接拼 classpath（MSYS 下先用 `cygpath -w`）。
 
 ## 读数（2026-11-18，四腿全通）

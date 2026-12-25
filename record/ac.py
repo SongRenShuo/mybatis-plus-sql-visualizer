@@ -217,7 +217,7 @@ def paste_text(text):
 
 # ---------------------------------------------------------------- 置前 / 窗口
 
-def sandbox_pid(sandbox="MPSV-MasterMerge-UI243"):
+def sandbox_pid(sandbox="SQLV-MasterMerge-UI243"):
     """当前主控沙盒 IDE 的 PID（读沙盒 config/.lock）。
 
     **glob IU-*，不硬编码版本号**：locate.sandbox_pid 把版本目录写死成 IU-2026.2.1，
@@ -242,7 +242,7 @@ def sandbox_pid(sandbox="MPSV-MasterMerge-UI243"):
     return None
 
 
-def ensure_ide_front(sandbox="MPSV-MasterMerge-UI243"):
+def ensure_ide_front(sandbox="SQLV-MasterMerge-UI243"):
     """把沙盒 IDE 主窗口弄到前台（焦点类动作前置步骤）。失败抛 AcError。"""
     import locate
     pid = sandbox_pid(sandbox)

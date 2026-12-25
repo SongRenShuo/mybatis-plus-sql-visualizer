@@ -11,7 +11,7 @@ metadata:
 
 ## 一、沙盒与 demo 环境从零拉起
 
-- **sandbox-live 容器整个消失时**：`sql-visualizer-recording/sandbox-live/MPSV-GifFresh/` 不存在，`sandbox-state.py restore` 会拒——先手工建层级 `<容器>/mybatis-plus-sql-visualizer/IU-2026.2.1/config/`（注意多一层项目名目录）再 restore，idea.key/trust/代理五项从 seed 灌回。
+- **sandbox-live 容器整个消失时**：`sql-visualizer-recording/sandbox-live/SQLV-GifFresh/` 不存在，`sandbox-state.py restore` 会拒——先手工建层级 `<容器>/mybatis-plus-sql-visualizer/IU-2026.2.1/config/`（注意多一层项目名目录）再 restore，idea.key/trust/代理五项从 seed 灌回。
 - **demo 工程（mybatis-plus-sql-visualizer-demo）SDK 必须钉 JDK 8**（用户口径「demo 默认 jdk 是 8」，pom source/target=1.8）：新容器无 jbr-25 时 IDE 报「SDK is not specified…Download JetBrains Runtime」，`Fix automatically` 的 JdkAuto 只在找本地/找下载两步打转**不会真下载**——别等，Project Structure 手选 `~/.jdks` 里已有的 Oracle OpenJDK 1.8.0_181。另两件必做：Lombok 要点气泡里的 **Enable annotation processing**（不点是 `NoSuchFieldError: JCTree$JC…` 构建失败）；语言级别跟随 SDK 即可。
 - **demo 有 `SchedulerDemoTask`（`@Scheduled(fixedRate=3000)` 轮询 selectById）会污染 N+1/同模板类演示**（列表条数被定时注水、行位漂移、点击落空）——临时注释 `MybatisPlusDemoApplication` 的 `@EnableScheduling`（录完 git checkout 还原），改动要经 **Stop and Rerun**（改码后点运行会弹「Process Is Running」对话框，选 Stop and Rerun）重启才生效。
 - 喂料端点 `/logFeed/n1?ids=1,2,3`（循环 getById 造同模板 N+1）。应用启动判据 8081；**IDE 内跑才进捕获面**（诊断行「已挂载 N 个」）。

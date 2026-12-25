@@ -305,7 +305,7 @@ fun prefetch(project: Project?, namespace: String?, statementId: String) {
 | 项 | 读数 |
 |---|---|
 | 分支 | `t-startup-freeze-docwrite`（基线 `077d4370f`） |
-| 工作树 | `.worktrees/mpsv-startup-freeze-b`（并行登记 `name=T-StartupFreezeB`，主控登记） |
+| 工作树 | `.worktrees/sqlv-startup-freeze-b`（并行登记 `name=T-StartupFreezeB`，主控登记） |
 | 本轮实施 | §五 **S4-a**：`dispatchDocWriteOnEdt` 的 EDT 分支不再就地写 |
 | 本轮未动 | S1/S2/S3/S5/S6（S1/S2 属车道 A）；`ui/MbgExampleCallResolver.kt`、`ui/XmlEwResolver.kt`、`plugin.xml`、bundle 属性（车道 A 拥有） |
 
@@ -389,7 +389,7 @@ fun prefetch(project: Project?, namespace: String?, statementId: String) {
 - 真机验收（§十）判据里与本项相关的只有第 1、5 条的一半：日志应能看到 `[T-WSC] write deferred to nonModal + bounded wait … (S4-a)` 与 `dispatch accepted without waiting (caller is EDT, S4-a)`；「不再弹 not responding」是 S1/S2 与本项合力的结果，不能单记在本项。
 ### 13.9 车道 A（预取链：S1 / S2 / S3 / S5-XmlEw / S6）— 2026-11-13
 
-- 工作树：`F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\mpsv-startup-freeze-a`
+- 工作树：`F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\sqlv-startup-freeze-a`
 - 分支：`t-startup-freeze-prefetch`（基点 master `077d4370f`）
 - 提交：`39d4b2706`（`git show --stat` 只列 4 个文件：`src/main/kotlin/…/ui/MbgExampleCallResolver.kt`、
   `src/main/kotlin/…/ui/XmlEwResolver.kt`、`src/main/resources/META-INF/plugin.xml`、

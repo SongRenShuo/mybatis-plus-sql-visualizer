@@ -43,7 +43,7 @@ kotlin-reflect + 平台 jar 直接跑 D239 两个测试类（`build/classes/kotl
 `build/classes/java/test` + `<distro>/lib/*` + `lib/modules/*` + `plugins/java/lib/*` +
 `kotlin-reflect.jar` + junit4），243/253/262/263 各 **16/16 通过**；`MetadataVersion.INSTANCE
 .isCompatible(2.3.0)` 各版全 true。**262 沙盒端到端已补（20261119）**：`runIde -PgifRecord=true`
-（沙盒 MPSV-GifFresh，MCP 端口 seed 64343 避开日常 IDE）四判据全过——冷启 68/11 → 关 57/0 → 开 68/11 →
+（沙盒 SQLV-GifFresh，MCP 端口 seed 64343 避开日常 IDE）四判据全过——冷启 68/11 → 关 57/0 → 开 68/11 →
 `sqlv_check_sql` 实调 OK；日志见 `平台工具清单无缓存入口（253/262 形态），跳过主动重算`。**未做** 253 整机
 （本机无该版本 IDE；切 gradle 平台到 262 曾报 无法访问 ToolWindow，重跑即愈＝增量混编假象，非真编译门）。
 注意 `cygpath -w "dir/*"` 会把 `*` 吃掉 → 类路径变成目录本身，须写成 `"$(cygpath -w dir)\*"`。

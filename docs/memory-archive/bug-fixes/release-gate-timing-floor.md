@@ -9,7 +9,7 @@ metadata:
   originSessionId: sess_a9493574-3d5d-4cc1-8a7d-8a36bb9b757f
 ---
 
-**T-ReleasePerf11（第六期，20261103）定案——先读这条**：**已并入 master（20261103 用户令，合并提交 `102795a0`，ort 零冲突；master 上复验 buildSrc 编译过、四任务在图内）**；工作树 mpsv-releaseperf11 产物已抢救完毕（见末条），可安全删除；计划 `docs/开发计划/20261103-0300-T-ReleasePerf11-…` §七全回填。合并注意：master 合并前被并行会话推进（架构三册 `bf944f19`），在共同祖先上正常落位；工作区并行会话在途文件与分支无交集时合并安全。
+**T-ReleasePerf11（第六期，20261103）定案——先读这条**：**已并入 master（20261103 用户令，合并提交 `102795a0`，ort 零冲突；master 上复验 buildSrc 编译过、四任务在图内）**；工作树 sqlv-releaseperf11 产物已抢救完毕（见末条），可安全删除；计划 `docs/开发计划/20261103-0300-T-ReleasePerf11-…` §七全回填。合并注意：master 合并前被并行会话推进（架构三册 `bf944f19`），在共同祖先上正常落位；工作区并行会话在途文件与分支无交集时合并安全。
 
 **券01 market 三目标并行化（在役）**：verifyMarketplace 拆 243/253/262 三子任务各配独立 verifier home（`marketplace-243` 等，一次性种子拷贝免 3×3.33GB 冷税，实测增量 ~13GB），**聚合任务保留原名**（releaseGate/gate 脚本/proc-sampler 无感），verdict 判定迁聚合 doLast（checkMarketplaceVerdicts 按报告目录首段取目标名，三目录逐一遍历）。**W2 暖窗读数：market 789→606s（−23%），下载 0 B×3，六 verdict 逐字 parity**；冷轮三进程 483ms 齐发无锁冲突；负测（-x 子任务+移报告目录）精准红。三子 home 保温靠 `verifyMarketplaceRefresh`（改普通 Task 内 ProcessBuilder 串行三段刷，stamp 写主 home）。
 
@@ -23,4 +23,4 @@ metadata:
 
 相关：[[parallel-build-resource-rules]]、[[pitfall-fake-green-test-assertions]]、[[pitfall-verification-blindspots-and-wrapup]]
 
-**工作树产物抢救（20261103 用户令「有价值的都搬」）**：①**三子 home 暖缓存（~3.5GB）本就在机器级 `F:\gradle-home\mpv-verifier-home\marketplace-243/253/262`，工作树与 master 共用同一 GRADLE_USER_HOME 天然共享，删树不丢、无需搬**；②权重样本合并复制进 master `build/test-results/`（1436 XML，cp -n 合并式）+ `shard-imbalance-history.jsonl` 追加；③三份 verdict 原件 → master `build/reports/pluginVerifierMarketplace-*/`；④W3 e2e 证据 → master `build/mpsv-releaseperf11-e2e-evidence/`（独立子目录，不覆盖主树 evidence）；⑤zip 跳过（主树同名）。全部落 gitignored 的 build/，主树工作区零污染。删工作树前先这样抢救一遍是可复用套路。
+**工作树产物抢救（20261103 用户令「有价值的都搬」）**：①**三子 home 暖缓存（~3.5GB）本就在机器级 `F:\gradle-home\mpv-verifier-home\marketplace-243/253/262`，工作树与 master 共用同一 GRADLE_USER_HOME 天然共享，删树不丢、无需搬**；②权重样本合并复制进 master `build/test-results/`（1436 XML，cp -n 合并式）+ `shard-imbalance-history.jsonl` 追加；③三份 verdict 原件 → master `build/reports/pluginVerifierMarketplace-*/`；④W3 e2e 证据 → master `build/sqlv-releaseperf11-e2e-evidence/`（独立子目录，不覆盖主树 evidence）；⑤zip 跳过（主树同名）。全部落 gitignored 的 build/，主树工作区零污染。删工作树前先这样抢救一遍是可复用套路。

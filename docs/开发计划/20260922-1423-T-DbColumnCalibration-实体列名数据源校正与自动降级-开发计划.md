@@ -327,7 +327,7 @@ null, // SCHEMA 预留：方案 B 接入后注入
 
 sam 调度：单实施代理四轮迭代（初版 + 复核后三轮，其中第三轮由主调度在自审时发现健全性洞后追加），
 主调度逐轮审 diff 与基础文件改动、一轮独立只读复核（写验分离），全量门禁由主调度串行跑。
-分支 `t-hql-colmap`，工作树 `mpsv-hql-colmap`，基 master `c68dbc8`。
+分支 `t-hql-colmap`，工作树 `sqlv-hql-colmap`，基 master `c68dbc8`。
 
 ### 任务落地（对照 §四，含 D1~D5 实际取值）
 

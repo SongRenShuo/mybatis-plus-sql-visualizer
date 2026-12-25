@@ -28,7 +28,7 @@ metadata:
 - **W1**：`executeQuery`/`executeQueryInternal` 增**必填** `askPassword` 参数（无默认值，编译器强迫
   每个调用点表态——两个默认都是坑：默认 false 静默不弹、默认 true 击穿 MCP 红线）。
 - **W1-c 三调用点表态**：`ExplainPanelChannel`/`PreviewSideQuery` 传 true；`SqlVisualizerExplainTool`
-  传 false（MCP mpsv_explain 零弹窗红线原样）。
+  传 false（MCP sqlv_explain 零弹窗红线原样）。
 - **W2**：分型纯函数 `classifyExplainFailure`（AUTH/CANCELLED/OTHER）+ `isAuthFailureText`（五签名：
   access denied / password authentication failed / invalid username/password / ora-01017 / login failed
   for user）。AUTH 就地红字+补存密码指引**不再回退直送**（同通道必同样失败）；CANCELLED（密码框 Esc）
@@ -88,4 +88,4 @@ DDL 已生效性探测的口径，**不要**为认证分型去改它——分型
 - **验收现状**：用户首次复验（W4 包但无诊断）仍出「未绑定数据源」红字框 ⇒ 取源环节断（记忆在但解析链
   某环空）；已重打包带诊断日志重启沙盒（jar 09:24:50 在役），用户复验 V1 进行中。
   dev 启动脚本已按用户令拷入主仓 `.local/`（`explain-pwd-ui.init.gradle` + `start-explain-pwd-ui.ps1`，
-  独立沙盒 MPSV-ExplainPwd-UI3）。
+  独立沙盒 SQLV-ExplainPwd-UI3）。

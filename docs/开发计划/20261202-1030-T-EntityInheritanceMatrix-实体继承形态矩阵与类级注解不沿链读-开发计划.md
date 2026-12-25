@@ -239,13 +239,13 @@ jar 轨读数非空绿：日志含 `[MatrixJar] fixture=F:\code\Java\Gitee\SongR
 
 ### 6.8 真机 GUI 验收（2026-12-02，继承档 + Oracle 档，两档 PASS）
 
-**动线**：沙盒 `build/MPSV-INHERIT`（`master` = `a0a89f17a`，插件与 demo 工程同机）→ 打开 demo 工程 `mybatis-plus-sql-visualizer-demo` → 语料 `jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service/WmsInventoryInheritedQueryService.java` 的 `findByBoxNo`（HQL 走 `wmsJarCommonDao.findByQueryMaxNum(hql, names, values, 0, 10)`）→ 光标落在方法上触发预览。
+**动线**：沙盒 `build/SQLV-INHERIT`（`master` = `a0a89f17a`，插件与 demo 工程同机）→ 打开 demo 工程 `mybatis-plus-sql-visualizer-demo` → 语料 `jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service/WmsInventoryInheritedQueryService.java` 的 `findByBoxNo`（HQL 走 `wmsJarCommonDao.findByQueryMaxNum(hql, names, values, 0, 10)`）→ 光标落在方法上触发预览。
 
 #### 6.8.1 继承档（方言自动推断 = MySQL）
 
-面板头：**「方言: MySQL（项目配置文件的 JDBC URL）  表: WMS_INVENTORY」**（证据帧 `build/MPSV-INHERIT-shots/img05-preview.png.png`，12:31）。
+面板头：**「方言: MySQL（项目配置文件的 JDBC URL）  表: WMS_INVENTORY」**（证据帧 `build/SQLV-INHERIT-shots/img05-preview.png.png`，12:31）。
 
-产物原文（`build/MPSV-INHERIT-shots/preview-sql.txt`，同一帧的落盘件）：
+产物原文（`build/SQLV-INHERIT-shots/preview-sql.txt`，同一帧的落盘件）：
 
 ```sql
 SELECT
@@ -295,8 +295,8 @@ WHERE ROWNUM <= 10
 
 | 档 | 面板帧 | 产物原文 |
 |---|---|---|
-| 继承档 | ✅ `build/MPSV-INHERIT-shots/img05-preview.png.png`（含面板头与整段 SQL） | ✅ `build/MPSV-INHERIT-shots/preview-sql.txt` |
-| Oracle 档 | ✅ `build/MPSV-INHERIT-shots/img06-oracle-preview.png`（用户 2026-12-02 12:44 提供的面板帧，含面板头「方言: Oracle（手动指定）」与整段 SQL） | ✅ 预览面板写盘件 `…demo/.idea/sql-visualizer/preview/mpsql-preview-46364-1.sql` |
+| 继承档 | ✅ `build/SQLV-INHERIT-shots/img05-preview.png.png`（含面板头与整段 SQL） | ✅ `build/SQLV-INHERIT-shots/preview-sql.txt` |
+| Oracle 档 | ✅ `build/SQLV-INHERIT-shots/img06-oracle-preview.png`（用户 2026-12-02 12:44 提供的面板帧，含面板头「方言: Oracle（手动指定）」与整段 SQL） | ✅ 预览面板写盘件 `…demo/.idea/sql-visualizer/preview/mpsql-preview-46364-1.sql` |
 
 ⇒ 两档的**面板帧**与**产物原文**都已齐（继承档本地截帧 + Oracle 档用户提供帧 + 面板写盘件）；唯一仍缺的是 Oracle 档那条**信息级横幅**的可读文本——帧里未包含，状态记「未确认」，不冒充已确认。
 

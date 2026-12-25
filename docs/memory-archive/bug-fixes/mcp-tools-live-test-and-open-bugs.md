@@ -17,11 +17,11 @@ metadata:
 
 ## 实测方法（可复用）
 
-- 平台 MCP 服务器（`工具 → MCP 服务器`，端口 64342）支持 Streamable HTTP：POST `http://127.0.0.1:64342/stream`，头 `Accept: application/json, text/event-stream` + `Origin`，initialize 后带 `mcp-session-id` 回传；响应可能是 SSE 帧须解析 `data:` 行。可复用客户端脚本**已沉淀正式位置 `dev-support/mcp-test/mpsv-mcp-test.mjs`**（list/call/suite 三子命令，call 支持 `@file` 传参与第 5 参超时毫秒——长执行工具如 execute_run_configuration 必须显式大超时，否则客户端断开后平台清会话并取消执行；另有 `dev-support/market-probe/`（verifier 在线复现口径）与 `dev-support/sandbox-preset/`（沙盒四键预置））。另有 `mpsv-walk/mcp_full.py` 全流程脚本（见归档 reference-acp-session-verification）。
+- 平台 MCP 服务器（`工具 → MCP 服务器`，端口 64342）支持 Streamable HTTP：POST `http://127.0.0.1:64342/stream`，头 `Accept: application/json, text/event-stream` + `Origin`，initialize 后带 `mcp-session-id` 回传；响应可能是 SSE 帧须解析 `data:` 行。可复用客户端脚本**已沉淀正式位置 `dev-support/mcp-test/sqlv-mcp-test.mjs`**（list/call/suite 三子命令，call 支持 `@file` 传参与第 5 参超时毫秒——长执行工具如 execute_run_configuration 必须显式大超时，否则客户端断开后平台清会话并取消执行；另有 `dev-support/market-probe/`（verifier 在线复现口径）与 `dev-support/sandbox-preset/`（沙盒四键预置））。另有 `sqlv-walk/mcp_full.py` 全流程脚本（见归档 reference-acp-session-verification）。
 - **每个工具入参都有可选 `projectPath`**（平台注入 schema），用它绑定目标项目；省略时取 `coroutineContext.projectOrNull`。
 - 每次调用在真实 IDE 的 `%LOCALAPPDATA%\JetBrains\IntelliJIdea2026.2\log\idea.log` 落 `[MCP-AUDIT] tool=… status=OK/EXPECTED_ERROR elapsedMs=… args=…`（McpAuditLog）——实测后可据此对账，成败都记。
 - 插件 10 个工具挂平台 MCP 服务器，**没有插件自有端口**（20260926 起经 McpToolsetDynamicRegistrar 运行期 ASM 壳注册，mcp-optional.xml XML 声明已退役）。
-- **平台 MCP 内部结构（262.10968 mcpserver.jar 791 类字节码全扫，20260923）**：外部会话工具清单＝`McpServerService.getMcpToolsFiltered`＝基座清单 + `McpToolFilterProvider` EP 过滤层 + 平台「公开的工具」页偏好（与插件门控正交）；该链不调用 `getEnabledToolsets`。过滤 EP＝`com.intellij.mcpServer.mcpToolFilterProvider`（**262+ 才有**，253 线无此类→插件走探测式程序化注册，见 O-68）。跨线字节码对照不用下载：`F:\gradle-home\caches\9.7.0\transforms\*\transformed\idea-{2025.3.5,2026.2.1,2026.2.3}-win\plugins\mcpserver\lib\mcpserver.jar`，配 `%TEMP%\mpsv-classparse.py`。
+- **平台 MCP 内部结构（262.10968 mcpserver.jar 791 类字节码全扫，20260923）**：外部会话工具清单＝`McpServerService.getMcpToolsFiltered`＝基座清单 + `McpToolFilterProvider` EP 过滤层 + 平台「公开的工具」页偏好（与插件门控正交）；该链不调用 `getEnabledToolsets`。过滤 EP＝`com.intellij.mcpServer.mcpToolFilterProvider`（**262+ 才有**，253 线无此类→插件走探测式程序化注册，见 O-68）。跨线字节码对照不用下载：`F:\gradle-home\caches\9.7.0\transforms\*\transformed\idea-{2025.3.5,2026.2.1,2026.2.3}-win\plugins\mcpserver\lib\mcpserver.jar`，配 `%TEMP%\sqlv-classparse.py`。
 - **验证口径**：`verifyPlugin`=报告级（不读豁免清单），权威=**verifyGate**（直驱 verifier-cli `-offline + -ignored-problems`，豁免清单 `dev-support/verifier-ignored-problems.txt`，规则行=plugin_id:version:正则 三段、**注释行禁正则元字符**）。
 
 ## 实测基线（20260923，10 工具 demo 项目绑定）
@@ -63,4 +63,4 @@ metadata:
 
 - **三项修复真机闭环**：S1 `render_sql` line=标签行（UserMapper.xml:25，上轮 SOURCE_NOT_FOUND 原位）命中渲染 + Java MPJ Wrapper 链面（DeviceInfoServiceImpl:36）同命中（观察项「非 XML 面」部分覆盖）；S2 `mapper_check` 全文 simulate **10/10 全 bounded、零 PARSE_FAILED**（上轮 6/10 误报）；S3 `schema_context` 不指名输出首行 `source: jpa_demo@localhost (auto-resolved; pass 'dataSource' to pin one)`（再次实证跨源：意图 mp_demo 实际 jpa_demo）。
 - **权威 tools/list**：82 工具、`sqlv_*` 恰 10 个；13/13 `[MCP-AUDIT]` 一一对应（12 OK + 1 EXPECTED_ERROR＝被 shell 转义破坏的参数正确报 `[INVALID_ARGUMENT] cannot parse SQL`——错误路径质量顺带验证）。
-- **ZCode 侧 `mcp__idea__` 会话在 IDE 重启后失效**（调用全 30s 超时、审计零记录、日志确认 IDE 活着且 MCP server 端口 64342 initialize 正常）——**绕行走项目正规客户端 `dev-support/mcp-test/mpsv-mcp-test.mjs`（node，直连 64342）**，不依赖 ZCode 连接；若要在 ZCode 里恢复 `mcp__idea__` 需重连 MCP。传参一律 `@file`（Git Bash 内联 JSON 的 `\n`/引号会坏，且坏参数的报错行易被 `tail` 截断误判成「工具无响应」）。
+- **ZCode 侧 `mcp__idea__` 会话在 IDE 重启后失效**（调用全 30s 超时、审计零记录、日志确认 IDE 活着且 MCP server 端口 64342 initialize 正常）——**绕行走项目正规客户端 `dev-support/mcp-test/sqlv-mcp-test.mjs`（node，直连 64342）**，不依赖 ZCode 连接；若要在 ZCode 里恢复 `mcp__idea__` 需重连 MCP。传参一律 `@file`（Git Bash 内联 JSON 的 `\n`/引号会坏，且坏参数的报错行易被 `tail` 截断误判成「工具无响应」）。

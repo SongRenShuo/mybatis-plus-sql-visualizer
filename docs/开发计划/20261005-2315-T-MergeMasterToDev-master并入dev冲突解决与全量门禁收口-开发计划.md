@@ -73,7 +73,7 @@
    - T15 计划 add/add：取 dev 实施完成版（待验证前提 2 证实——master 版唯一独有行为「（实施开始后回填）」占位，已被 dev 版实施记录取代）；
    - 两 bundle：dev 新键 `settings.sourceFrameSkipPrefixes.hint`（含注释）+ master 的 `autoInjectInterceptor` 增强捕获推荐语，双语侧同规则。
 3. **语义核查**（S3）：11 个自动合并交集文件双向净变化过目——master 侧符号全部到达（TinyClassFileWriter 引用、JPA 字面量掩码、前缀分栏等），dev 侧符号全部幸存（SqlPreviewService +36 行相对 master、PluginSettingsPanel +111 行等）；仓内零冲突标记残留。
-4. **门禁读数**（docker daemon 全程离线，skip 面按实际记录；任务登记 mpsv-merge-m2d）：
+4. **门禁读数**（docker daemon 全程离线，skip 面按实际记录；任务登记 sqlv-merge-m2d）：
    - `testFast` 快桶：**3571/0/6 全绿**（2m02s；6 skip 全部=DialectDockerVerificationTest 真库套件，docker 离线口径）；
    - `testShards` 全量（5 片单路）：**6480/0/9 全绿**（2m51s，落 warm 稳态带；较 dev 基线 6395 增 85 例=master 新增测试，防陈旧抽查=AgentPremainConsentTest/DemoJpaSqlPipelineTest/JpaSqlLiteralSafetyTest/McpToolsetShellFactoryTest 均在本轮 XML；9 skip=docker 桶与基线口径一致）；
    - `:sql-visualizer-agent:test`：**94/0/0 全绿**（与基线持平；首轮被 UP-TO-DATE 静默跳过〔T8 在册陷阱再现，且本树无历史结果目录〕，按定例 `:sql-visualizer-agent:clean` 后复跑取权威读数）；

@@ -286,9 +286,9 @@ P-1/P-3 任一不成立，§五 W1 仍需修（结构性缺口独立成立），
   全部验证。登记为已知环境边界：**工作树冷沙箱跑 Heavy 桶要预留时间或改在主仓验证**。
 - 僵死 test worker 会占沙箱锁：本轮两次 `taskkill` 掉 `GradleWorkerMain` 后才重新起跑。
 
-### 9.6 真机 GUI 验收（2026-12-01 19:03，沙盒 `build/MPSV-EMBNAME`）
+### 9.6 真机 GUI 验收（2026-12-01 19:03，沙盒 `build/SQLV-EMBNAME`）
 
-**环境**：独立 sandboxContainer（`MPSV-EMBNAME`，`autoReload=false`，`-PgifRobotServer=true`）；
+**环境**：独立 sandboxContainer（`SQLV-EMBNAME`，`autoReload=false`，`-PgifRobotServer=true`）；
 `doctor.py` 4/5 PASS——在役 jar mtime 18:59:22 晚于修复提交 18:46:06（差 +13 分钟）、
 `HibernateNamingConfigProbe` 符号在役、robot-server HTTP 200、日志在刷新；唯一 FAIL 是自己登记的
 并行任务（`T-EmbeddedNamingProbeGap-GUI`，属预期，跑完已注销）。
@@ -327,7 +327,7 @@ WHERE inv.move_tool_pallet_no = ?
 [T-EmbeddedIdentify] resolveHqlTable entity=WmsInventory → class=cn.song.codenaming.entity.WmsInventory columns=5 embedded=2
 ```
 
-**证据帧**：`build/MPSV-EMBNAME-shots/img05-preview.png.png`、`preview-sql.txt`（build 生命周期，不入 git）。
+**证据帧**：`build/SQLV-EMBNAME-shots/img05-preview.png.png`、`preview-sql.txt`（build 生命周期，不入 git）。
 **证据分级**：真机 GUI 实测（第一级）；反向验证仍以 §9.3 的定向三条为准（GUI 级未重跑旧包——
 需回退构建 + 重启沙盒，收益不抵成本，如实标注）。**结论：无缺陷，无需派修复。**
 

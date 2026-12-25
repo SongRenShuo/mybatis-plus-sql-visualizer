@@ -13,9 +13,9 @@
 
 | 项 | 值 |
 |---|---|
-| 沙盒容器 | `build/mpsv-stfix/`（`build.gradle.kts` 当前 `sandboxContainer`，工作区在途改动，master 基线 1420673） |
-| IDE 日志 | `build/mpsv-stfix/mybatis-plus-sql-visualizer/IU-2024.3.7.1/log/idea.log`（会话 13:38:21–13:46:01） |
-| 沙盒插件设置 | `build/mpsv-stfix/.../config/options/mp-sql-visualizer.xml` |
+| 沙盒容器 | `build/sqlv-stfix/`（`build.gradle.kts` 当前 `sandboxContainer`，工作区在途改动，master 基线 1420673） |
+| IDE 日志 | `build/sqlv-stfix/mybatis-plus-sql-visualizer/IU-2024.3.7.1/log/idea.log`（会话 13:38:21–13:46:01） |
+| 沙盒插件设置 | `build/sqlv-stfix/.../config/options/mp-sql-visualizer.xml` |
 | 被测工程 | `F:/code/Java/Gitee/SongRenShuo/easy-code-demo`（project=easy-code-demo） |
 
 现象：点「捕捉」后捕捉态确实起来了（`capturing=true, consoles=1`），随后发起 3 次 HTTP 请求，SQL 日志面板**一条都没有**。
@@ -102,7 +102,7 @@
 **潜伏风险（本次不是它，但它会独立制造同样的症状）**：T-PS4-02 的「双路解析封口」把控制台桥的解析**无条件让给 EP 通道**——`SqlCaptureGate.epActive` 一旦置位，桥既不再挂新 filter（`log/SqlLogConsoleBridge.kt:276-279`），已挂 filter 也逐行短路（`:346-350`）。而 `epActive` 是 JVM 全局粘滞、无任何复位点（`:722`，全仓仅 EP 首行一处写、桥侧两处读）。真机日志里这个封口**确实生效过**：
 
 ```
-（build/mpsv-thic-sandbox/.../log/idea.log）
+（build/sqlv-thic-sandbox/.../log/idea.log）
 11:10:21,243 scanAll: 主控制台出现，触发 onConsoleAppeared
 11:10:21,247 startCapture: 已开始捕捉 SQL（capturing=true, consoles=0）   ← 桥拒绝挂载，且无 attachFilter 行
 ```
@@ -177,7 +177,7 @@
 沙盒设置页 → SQL 日志区「增强捕获」取消勾选 → 应用 → 重新勾选（此时会弹授权框）→ 选「同意并启用」→ 应用 → 重启应用进程。或直接清空沙盒设置文件里的拒绝时刻后重启 IDE：
 
 ```
-build/mpsv-stfix/mybatis-plus-sql-visualizer/IU-2024.3.7.1/config/options/mp-sql-visualizer.xml
+build/sqlv-stfix/mybatis-plus-sql-visualizer/IU-2024.3.7.1/config/options/mp-sql-visualizer.xml
 → 删除 <option name="enhancedCaptureRejectedAtMs" .../> 一行
 ```
 
@@ -204,7 +204,7 @@ build/mpsv-stfix/mybatis-plus-sql-visualizer/IU-2024.3.7.1/config/options/mp-sql
 
 ## 七、实施记录
 
-实施环境：工作树 `F:/code/Java/Gitee/SongRenShuo/mpsv-capture-truth`，分支 `t-capture-truth`（基线 master 1420673），沙盒容器 `mpsv-ct`（并行会话隔离，用后还原）。
+实施环境：工作树 `F:/code/Java/Gitee/SongRenShuo/sqlv-capture-truth`，分支 `t-capture-truth`（基线 master 1420673），沙盒容器 `sqlv-ct`（并行会话隔离，用后还原）。
 
 | 任务 | 提交 | 说明 / 偏离 |
 |------|------|------|

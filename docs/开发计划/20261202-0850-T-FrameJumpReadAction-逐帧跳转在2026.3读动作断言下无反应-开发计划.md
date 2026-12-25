@@ -47,7 +47,7 @@ EditSourceUtil.canNavigate → ClsMethodImpl.getNavigationElement(ClsMethodImpl.
 
 ### 一·补 2026.2.1 录制沙盒复验（2026-12-02 09:05~09:09，用户手工复现）
 
-沙盒：`-PgifRecord=true`（平台 **2026.2.1**，容器 `sql-visualizer-recording/sandbox-live/MPSV-GifFresh`）。用户在同一弹层点帧后，日志读数：
+沙盒：`-PgifRecord=true`（平台 **2026.2.1**，容器 `sql-visualizer-recording/sandbox-live/SQLV-GifFresh`）。用户在同一弹层点帧后，日志读数：
 
 | 读数 | 值 |
 |---|---|
@@ -197,7 +197,7 @@ catch (t: Throwable) {
 
 本轮**不能再用 2024.3.7.1 沙盒做终判**。两条路，建议都走：
 
-1. `./gradlew runIde -PgifRecord=true -PgifRobotServer=true --args=<demo>`（平台 **2026.2.1**，沙盒 `MPSV-GifFresh`）——先在 `idea.log` 里**确认该断言能复现**（关键：不复现就只能靠用户 2026.3 终判，此时不得声称「沙盒已验证」）；
+1. `./gradlew runIde -PgifRecord=true -PgifRobotServer=true --args=<demo>`（平台 **2026.2.1**，沙盒 `SQLV-GifFresh`）——先在 `idea.log` 里**确认该断言能复现**（关键：不复现就只能靠用户 2026.3 终判，此时不得声称「沙盒已验证」）；
 2. 用户 2026.3 真机复验（唯一权威判据）。
 
 ### S5 账
@@ -302,7 +302,7 @@ catch (t: Throwable) {
 
 ### 8.7 沙盒复验暴露的第三处：EDT 上访问索引（2026-12-02 10:51 用户实测）
 
-用户复验「跳转正常」，但 IDE 弹了一条报错。沙盒日志（`MPSV-GifFresh` / 2026.2.1）定位：
+用户复验「跳转正常」，但 IDE 弹了一条报错。沙盒日志（`SQLV-GifFresh` / 2026.2.1）定位：
 
 ```
 2026-12-02 10:51:28,494 SEVERE - #c.i.u.SlowOperations - Slow operations are prohibited on EDT

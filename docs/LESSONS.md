@@ -1192,7 +1192,7 @@ expected 10 was 12）与分片 2（`SqlLogPanelFocusTabTest` expected 4 was 6）
 真正的 agent，并整段 `catch (Throwable)`。判据：`java.class.version` 就是该 JVM 的类版本上限（JDK 6 上是 `50.0`）。
 类内部的 `catch(Throwable)`（L7 那类兜底）管不到「类根本不加载」，别拿它当免责。
 **证据**：T-OldJvmPremainGuard（2026-11-20，计划 `docs/开发计划/20261120-1530-T-OldJvmPremainGuard-*`）：真机 Zulu
-JDK 1.6.0_119 上跑真实 `mps-sql-agent.jar`——`-javaagent` 报 `Unsupported major.minor version 52.0` + `FATAL ERROR`
+JDK 1.6.0_119 上跑真实 `sqlv-agent.jar`——`-javaagent` 报 `Unsupported major.minor version 52.0` + `FATAL ERROR`
 + 退出码 1、主类未执行；同 jar `loadAgent` 只失败一次、宿主跑到 `finished normally`。引导类原型（major 50，JDK 6
 javac 原生编）在 1.6 上 `skipped` 且应用正常起、在 1.8 上正常委托（`sqlvis.agent.active=port=1`）。
 **正例**：入口类按「最老要支持的 JDK」定 major，并用守卫测试钉住（读 jar 内字节断言 major + 常量池无 indy/Java7+ 类型）；

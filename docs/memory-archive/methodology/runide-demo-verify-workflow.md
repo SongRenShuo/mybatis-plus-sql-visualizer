@@ -12,7 +12,7 @@ runIde 沙盒真机验证的可复用路线。
 **环境定位**
 - dev 分支固定占用 worktree `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-dev`，主仓库 `git checkout dev` 会报 already used by worktree——dev 上做事直接进该目录。
 - 插件 demo 项目：`F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo/`，子工程 `jpa-hibernate-demo`（含 `HibernateTemplateDemoServiceImpl.getHeadData`＝用户反馈同款「拼接变量 + new String[]/new Object[] 双数组传参」；**20261005 起新增形态 18＝带 FROM 的 HQL DELETE+嵌入段路径 `delete from WmsDockBooking booking where booking.updateInfo.createdTime < ?1` 与形态 19＝SELECT 嵌入段+普通属性混合**〔demo 仓 `a0b827b`，T-HqlUpdateEntityMap 沙盒走查语料，形态 17=`updateEmbeddedCreatedTime` 为报障原始形态〕；**20261006 起新增 O-111 复现载体=`JpaParamOrderReproController`（`/jpa/paramOrder/occupyEmptyTcLocation`）**——用户截图同款链式 setParameter 6 set/5 名写重+`createQuery(hql, Long.class)`+join+order by，配套实体 WmsLocation/WmsZone/WmsLocationAGVPositionType（ddl-auto=update 启动自动建表），Controller KDoc 内含 V83 六步验收清单（静态预览逐位比对+表名显示+写重灰字提示+复制可执行 SQL），见 [[project-pending-plans]] T-JpaParamOrder 条）、`mybatis-plus-demo`、`mybatis-plus-join-demo`（`MybatisPlusJoinDemoApplication`，端口 8082）、`selfdev-framework-demo`。`DemoRecognitionTest` 以相对路径 `../mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo` 加载，真机验证也用它。
-- **`F:/code/Java/Gitee/SongRenShuo/mpsv-walk-proj` 不是 jpa demo 的副本**（20261005 探查定案）：pom `probe:mpsv-walk-probe`、包名 `probe`，是 MyBatis-Plus 注解 SQL（@TableName/@Select/@Delete/@Insert）的走查语料工程，零 JPA/Hibernate 内容，**不在任何 git 仓内**——勿改名/勿并入 jpa 体系。
+- **`F:/code/Java/Gitee/SongRenShuo/sqlv-walk-proj` 不是 jpa demo 的副本**（20261005 探查定案）：pom `probe:sqlv-walk-probe`、包名 `probe`，是 MyBatis-Plus 注解 SQL（@TableName/@Select/@Delete/@Insert）的走查语料工程，零 JPA/Hibernate 内容，**不在任何 git 仓内**——勿改名/勿并入 jpa 体系。
 - Git Bash 里并行检查命令须用正斜杠：`python "C:/Users/USER/.zcode/cli/parallel_tasks.py" check`——反斜杠路径被吞成 `C:\UsersUSER…` 直接报 file not found。
 
 **启动与驱动（2026-09-22 实测定型，最省事的一套）**
@@ -33,7 +33,7 @@ runIde 沙盒真机验证的可复用路线。
 - 面板位置是否对：比**面板 meta 的 `[文件:行]`** 与**控制台标记行** `SQLVIS-SOURCE|相对路径|行号`（两条独立路径，互为对照）；同一进程内多次请求若显示同一位置＝缓存冻结形态，见 [[pitfall-agent-locator-cache-stale-line]]。
 - 通道是否真生效：`idea.log` 里 `CONFIG 已生效（pid=…, ACK#N）：disabled=…` 一行即证（见 [[pitfall-agent-config-channel-never-applied]]）；开关联动链是 `startCapture: 已开始捕捉` → `pushCaptureActive: 已下发 CONFIG` → ACK 行。
 - 条目来自哪条通道：看库角标（`[DM（达梦）]`/`[MySQL]`＝增强通道，见 [[pitfall-agent-config-channel-never-applied]] 的通道判定）。
-- 截图置档：`.ps1` 脚本跑 PowerShell `System.Drawing` CopyFromScreen 全屏存 PNG（inline `-Command` 的 `$` 转义会炸）；本轮直接 `pyautogui.screenshot().save(...)` 存到工作区外的临时目录（如 `F:/code/Java/Gitee/SongRenShuo/mpsv-walk/`）更省事。
+- 截图置档：`.ps1` 脚本跑 PowerShell `System.Drawing` CopyFromScreen 全屏存 PNG（inline `-Command` 的 `$` 转义会炸）；本轮直接 `pyautogui.screenshot().save(...)` 存到工作区外的临时目录（如 `F:/code/Java/Gitee/SongRenShuo/sqlv-walk/`）更省事。
 
 **⚠️ 收工必须确认沙盒 IDE 进程真的退出**（2026-09-21 与 2026-09-22 两轮都踩）
 - 强停 gradle 任务（TaskStop）**不会**带走 IDE 的 JBR `java.exe` 与 `fsnotifier.exe`；残留进程锁住 `~/.gradle/caches/9.7.0/transforms/<hash>`，让**下一次 `runIde` 直接 `BUILD FAILED`**（`Unable to delete directory …`，连带 `:plainFjpfJar`/`:patchPluginXml`/`:compileMcpStubKotlin` 三处 FAILED）。清理＝`Get-Process -Id <IDE pid> | Stop-Process -Force` + 杀 `fsnotifier`。同族见 [[pitfall-regression-false-failure-flakes]]。
@@ -118,7 +118,7 @@ runIde 沙盒真机验证的可复用路线。
 **2026-09-23 第二轮实测补充（首启与输入法两坑）**
 - **沙盒首次启动会卡在「Trust and Open Project」模态框**：表现是日志停在索引阶段后 10 分钟无输出、IDE 窗口根本不出现。处置＝截图找到该框 → 勾「Trust all projects in 'SongRenShuo' folder」→ 点 Trust；此后沙盒配置记住信任，重启不再问。**别把「窗口没出现」当成还在编译**。
 - **本机中文 IME 会吃掉 pyautogui 的 `typewrite`**（实测 `sa` 被转成「萨」写进别的字段）→ 一切文本输入改走剪贴板：`pyperclip.copy(...)` + `hotkey('ctrl','v')`。
-- **窗口最大化 + 置顶**可免「点到别的窗口」：`win.maximize()` 后用 ctypes `SetWindowPos(hwnd, -1 /*HWND_TOPMOST*/, …, SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW)`；驱动脚本见 `F:/code/Java/Gitee/SongRenShuo/mpsv-walk/mpsv_walk.py`（shot/focus/pin/click/paste/hotkey 子命令，一次一个动作便于「看一眼再点」）。
+- **窗口最大化 + 置顶**可免「点到别的窗口」：`win.maximize()` 后用 ctypes `SetWindowPos(hwnd, -1 /*HWND_TOPMOST*/, …, SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW)`；驱动脚本见 `F:/code/Java/Gitee/SongRenShuo/sqlv-walk/sqlv_walk.py`（shot/focus/pin/click/paste/hotkey 子命令，一次一个动作便于「看一眼再点」）。
 - **「Data Sources and Drivers」模态框鼠标点击有效**（与 Settings 框不同）：`+` → 类型搜索框输入 `Microsoft SQL Server` → 点 Recent 里的条目 → 填 Host/Port/User/Password/Database（全部走剪贴板）。**注意 `escape` 会直接关掉整个对话框并丢数据**，填表期间别按。MSSQL 驱动可由 IDE 自行下载（实测成功 → 说明沙盒有外网，`download.jetbrains.com` 直连可达；`repo1.maven.org` 用 curl/schannel 会报吊销检查失败，但 IDE 走 JVM TLS 不受影响）。
 - **面板可点路径**：Find Action（`ctrl+shift+a`）搜 `SQL Vis` 后**点第一行**（`Activate SQL Visualizer window`）比按 Enter 可靠；工具窗在右停靠，四个页签「SQL 日志 / 日志 → SQL / SQL → Java (Beta) / SQL 历史」。
 
@@ -133,7 +133,7 @@ runIde 沙盒真机验证的可复用路线。
 - **驱动脚本补了两个惯用动作**：`crop <name> <x> <y> <w> <h> [scale]`（放大看小字/量按钮）与 `paste <file>`（文件内容走剪贴板粘，绕开 IME）。
 
 **2026-09-28 第四轮实测补充（computer-use 主驾 + gutter 真点击三坑，T-Embedded 走查沉淀）**
-- **CUA 合成点击对 Swing gutter line-marker 是静默无操作**（a11y 与 event 两策略都无效，合成事件被 Swing 吞）——导航/菜单/弹窗 CUA 均可用，唯独 **gutter 图标点击必须真鼠标事件**（`mpsv_walk.py click`，pyautogui 路线）。
+- **CUA 合成点击对 Swing gutter line-marker 是静默无操作**（a11y 与 event 两策略都无效，合成事件被 Swing 吞）——导航/菜单/弹窗 CUA 均可用，唯独 **gutter 图标点击必须真鼠标事件**（`sqlv_walk.py click`，pyautogui 路线）。
 - **gutter 一行多图标，先 `crop` 放大量中心再点**：实体行从左到右常是「IDEA Persistence 柜子图标 / 插件 marker」——误点柜子图标会弹 `Assign Data Sources` 模态框（无数据源时）；点前不量坐标必偏（垂直中心比目测高一档的坑升级版）。
 - **误加的方法断点删除＝Ctrl+Shift+F8 断点对话框选行点 − 再 Done**；往 gutter 外拖离无效；方法断点显示为红菱形（不是圆点）。
 - **runIde 重启恢复会话态**：上次打开的文件、窗口最大化状态自动还原，复测免重新导航；但置顶（HWND_TOPMOST）不持久，新进程要重设。
@@ -141,8 +141,8 @@ runIde 沙盒真机验证的可复用路线。
 - **CUA 坐标系会缓存上一帧**：弹窗关闭后立刻点主窗会被按弹窗尺寸校验拒绝（`outside 674x275`）——先 `getScreenshot` 取新帧再点。
 
 **20261008 补充（CUA 对 243 沙盒整窗不落地 + 复制链排障的替代验证路）**
-- **现象（T-ClickPreviewCopyRestore 二轮实测）**：`agent.computerUse` 绑定沙盒 IDE（pid 绑定，AX 状态显示窗口 `focused=true`、app `active=true`）后，**点击与按键都不落地**——点菜单栏/工具窗页签无反应（只偶发看到通知重绘）、`Control+Shift+A` 不弹 Search Everywhere；a11y 树仅 7 个元素（window/titlebar/关闭/还原/最小化/系统菜单），Java Swing 内容完全不可见（「a11y 浅」的极端形态）。⇒ **本机真机按键/交互验证别指望 CUA**（20260928「CUA 主驾」只在部分交互成立，gutter 之外也可能整体不落地）；改走 `mpsv_walk.py`（pyautogui 真鼠标事件）或交用户复验。CUA 仍可用于被动观察（窗口标题/AX 状态/截图）。
-- ~~**手工启动沙盒 IDE 的可用命令**（不占 gradle 构建槽位）~~ **⚠️ 已作废（2026-10-13 用户定调）**：沙盒**只许**用 `./gradlew runIde -PgifRecord=true --args=<demo 绝对路径>` 起；任何手工拼参数的 `idea64.exe …`（含此前记的 `-Didea.config.path=<沙盒>/config -Didea.system.path=… -Didea.plugins.path=…`，以及 `-Djb.vmOptionsFile=…`）**一律不用**——前者绕过 gradle（插件改动不重装）且不读沙盒 `config/idea64.exe.vmoptions`（用户保留的 agent/参数被漏掉），后者启动器根本不解析该参数、会起成日常 IDE。用户 2026-10-13 明确：「通过命令运行，而不是通过自定义命令指定一些参数运行」。判身份只认日志落点（沙盒 `build/MPSV-*/…/log/idea.log` 在刷、日常 `%LOCALAPPDATA%\JetBrains\…\log\idea.log` 不动，`ls` 带 `-t`）。**许可/插件变更触发的 `Restarter` 自重启同样别顺着走**——它丢沙盒参数、拉成日常 IDE，处置＝杀掉重跑 gradle 命令。skill `ide-demo-gif` 坑表 30/32 已同步。
+- **现象（T-ClickPreviewCopyRestore 二轮实测）**：`agent.computerUse` 绑定沙盒 IDE（pid 绑定，AX 状态显示窗口 `focused=true`、app `active=true`）后，**点击与按键都不落地**——点菜单栏/工具窗页签无反应（只偶发看到通知重绘）、`Control+Shift+A` 不弹 Search Everywhere；a11y 树仅 7 个元素（window/titlebar/关闭/还原/最小化/系统菜单），Java Swing 内容完全不可见（「a11y 浅」的极端形态）。⇒ **本机真机按键/交互验证别指望 CUA**（20260928「CUA 主驾」只在部分交互成立，gutter 之外也可能整体不落地）；改走 `sqlv_walk.py`（pyautogui 真鼠标事件）或交用户复验。CUA 仍可用于被动观察（窗口标题/AX 状态/截图）。
+- ~~**手工启动沙盒 IDE 的可用命令**（不占 gradle 构建槽位）~~ **⚠️ 已作废（2026-10-13 用户定调）**：沙盒**只许**用 `./gradlew runIde -PgifRecord=true --args=<demo 绝对路径>` 起；任何手工拼参数的 `idea64.exe …`（含此前记的 `-Didea.config.path=<沙盒>/config -Didea.system.path=… -Didea.plugins.path=…`，以及 `-Djb.vmOptionsFile=…`）**一律不用**——前者绕过 gradle（插件改动不重装）且不读沙盒 `config/idea64.exe.vmoptions`（用户保留的 agent/参数被漏掉），后者启动器根本不解析该参数、会起成日常 IDE。用户 2026-10-13 明确：「通过命令运行，而不是通过自定义命令指定一些参数运行」。判身份只认日志落点（沙盒 `build/SQLV-*/…/log/idea.log` 在刷、日常 `%LOCALAPPDATA%\JetBrains\…\log\idea.log` 不动，`ls` 带 `-t`）。**许可/插件变更触发的 `Restarter` 自重启同样别顺着走**——它丢沙盒参数、拉成日常 IDE，处置＝杀掉重跑 gradle 命令。skill `ide-demo-gif` 坑表 30/32 已同步。
 - **判「沙盒里装的是哪版」仍以内容扫描为准**：python zipfile 扫 jar 里本轮新增类/符号名（如 `installCopyHandler`/`isMultiSelectIntent`）——本轮该沙盒 jar mtime 可用（09:27:10，晚于提交 6 分钟），但早前记过 mtime 被确定性构建抹成 1980 的形态，别只看时间。
 - **GUI 通道不通时的收口姿态**：把 headless 能钉的（分派落点、契约、剪贴板产物）钉死，最外层交互明确登记「交用户复验」，报告里写清证据边界——**不把「我无法复现」写成「已修好」**（[[pitfall-verification-answer-must-state-evidence-limit]]）。
 
@@ -179,7 +179,7 @@ runIde 沙盒真机验证的可复用路线。
 
 
 **20261012 T-XmlGap 走查补充（GUI 驱动四坑 + 共存环境复刻法）**
-- **共存环境等价复刻**：要验「用户真机（Ultimate + 竞品已激活）下我方是否被让位」，**别往用户日常 IDE 装开发包**（会覆盖其在用发行版、不可逆）。正解＝`./gradlew runIde -PgifRecord=true`（262 Ultimate 沙盒 `build/MPSV-GifFresh`）+ 把用户机 `%APPDATA%/JetBrains/<IDE>/plugins/` 下的竞品目录与 `options/*.xml`（激活态）拷进沙盒 `plugins/`、`config/options/`，**拷完必须重启沙盒**（插件扫描在启动期完成）。本轮以此实证「Ultimate+CHP+zMyBatis 下我方注入未被让位」。
+- **共存环境等价复刻**：要验「用户真机（Ultimate + 竞品已激活）下我方是否被让位」，**别往用户日常 IDE 装开发包**（会覆盖其在用发行版、不可逆）。正解＝`./gradlew runIde -PgifRecord=true`（262 Ultimate 沙盒 `build/SQLV-GifFresh`）+ 把用户机 `%APPDATA%/JetBrains/<IDE>/plugins/` 下的竞品目录与 `options/*.xml`（激活态）拷进沙盒 `plugins/`、`config/options/`，**拷完必须重启沙盒**（插件扫描在启动期完成）。本轮以此实证「Ultimate+CHP+zMyBatis 下我方注入未被让位」。
 - **窗口置前**：沙盒 IDE 被 Chrome/WPS 覆盖时，`pygetwindow.activate()`、`SetForegroundWindow`、仓内 `record/force_front.py`（AttachThreadInput）**都可能抢不到前台**（Windows 前台锁）；**可靠做法＝先把浏览器窗口逐个 `minimize()` 再点进 IDE**。
 - **中文输入法**：沙盒内 IME 默认中文，`typewrite` 会被拼音截走（表现＝乱码 + 中文候选条）→ **先按一下 Shift 切英文**再输入；且 `Ctrl+A` 清空搜索框在 IME 激活时也会失灵。
 - **Go to File 需两次 Enter**（首次只选中、二次打开）；**每次点击前重新截图定位**——视图会在「截图→点击」之间自行滚动（本轮多次落点漂移的根因）。
@@ -241,10 +241,10 @@ runIde 沙盒真机验证的可复用路线。
 - **隔离沙盒不必改 `build.gradle.kts`**：用 `-I <你的 init.gradle>` 注入，形态照 `.local/explain-pwd-ui.init.gradle`（该目录除 README 外全被 gitignore）——
   ```
   allprojects { afterEvaluate { p -> if (p == p.rootProject && p.extensions.findByName('intellijPlatform') != null) {
-      p.extensions.getByName('intellijPlatform').sandboxContainer.set(p.layout.buildDirectory.dir('MPSV-<任务>-UI'))
+      p.extensions.getByName('intellijPlatform').sandboxContainer.set(p.layout.buildDirectory.dir('SQLV-<任务>-UI'))
       p.tasks.named('runIde').configure { it.autoReload.set(false) } } } }
   ```
-  背景事实：`build.gradle.kts` 里 `sandboxContainer` **只在 `gifRecord` 分支**才设（`build/MPSV-GifFresh`），普通态走默认沙盒 ⇒ 并行会话必须自带隔离；文件里的注释也明写「临时加、用后还原、别让任务专属沙盒名入库」。
+  背景事实：`build.gradle.kts` 里 `sandboxContainer` **只在 `gifRecord` 分支**才设（`build/SQLV-GifFresh`），普通态走默认沙盒 ⇒ 并行会话必须自带隔离；文件里的注释也明写「临时加、用后还原、别让任务专属沙盒名入库」。
 - **许可两条腿**：`-Pmpvs.licenseAgent=<jar>`（`buildSrc/mpv-runide.gradle.kts` 里读，只在文件存在时追加 `-javaagent:`）；本机 jar=`C:/Users/USER/.7t/patch/qwdn-afb.jar`，许可实体=`%APPDATA%/JetBrains/IntelliJIdea2026.2/idea.key`（缺 key 会弹 Start Free Trial，见 [[pitfall-sandbox-license-needs-ideakey]]）。
 - **⚠️ 判别力前提（不满足就白验）**：demo 仓最宽实体 `User` 只有 12 个真实列 ⇒ MyBatis-Plus 生成的列清单约 93 字符，`FROM` 落在旧 **160 字摘要**之内 ⇒ **用 demo 现成接口验「关键字换行三行」，旧实现也能过＝假绿**。必须临时加一条 20 列别名的 `@Select`（形态对齐用户现场 `SELECT id AS userId, … FROM user WHERE …`）＋一个触发端点，验完在 demo 仓 `git checkout -- .` 并 `git status` 确认干净。
 - **20261029 前置实测（可直接复用）**：demo 8081 在跑、MySQL 3306 在跑、`record/robot-plugins/robot-server-plugin/lib` 存在（`-PgifRobotServer=true` 可用）、构建 JDK `C:\Users\USER\.jdks\ms-21.0.11`、demo 仓 `../mybatis-plus-sql-visualizer-demo`（业务 app 在 `mybatis-plus-demo`）。

@@ -54,7 +54,7 @@ curl -s --noproxy '*' -H "Authorization: Bearer $TOKEN" \
 
 ## 本地出包兜底
 
-默认沙盒的 `jsqlparser-5.3.jar` 常被别的会话 runIde 占着，`:prepareSandbox` 报「请求的操作无法在使用用户映射区域打开的文件上执行」。处置（`build.gradle.kts:228` 既有约定）：临时在 `intellijPlatform {}` 里加 `sandboxContainer = layout.buildDirectory.dir("MPSV-Release-<tag>")`，跑完 `git checkout -- build.gradle.kts`，**不 kill 别人的进程**。
+默认沙盒的 `jsqlparser-5.3.jar` 常被别的会话 runIde 占着，`:prepareSandbox` 报「请求的操作无法在使用用户映射区域打开的文件上执行」。处置（`build.gradle.kts:228` 既有约定）：临时在 `intellijPlatform {}` 里加 `sandboxContainer = layout.buildDirectory.dir("SQLV-Release-<tag>")`，跑完 `git checkout -- build.gradle.kts`，**不 kill 别人的进程**。
 
 ## 回填后两侧都要改正文
 

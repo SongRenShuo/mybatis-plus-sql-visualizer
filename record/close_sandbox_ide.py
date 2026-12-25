@@ -12,9 +12,9 @@
 taskkill；而「关不干净」是本仓验收最常见的假故障来源之一（jar 被占、沙盒目录删不掉）。
 
 用法：
-    python record/close_sandbox_ide.py MPSV-ACCEPT1202
-    python record/close_sandbox_ide.py MPSV-ACCEPT1202 --timeout 120
-    BC_SANDBOX=MPSV-ACCEPT1202 python record/close_sandbox_ide.py
+    python record/close_sandbox_ide.py SQLV-ACCEPT1202
+    python record/close_sandbox_ide.py SQLV-ACCEPT1202 --timeout 120
+    BC_SANDBOX=SQLV-ACCEPT1202 python record/close_sandbox_ide.py
 
 退出码：0 = 主窗已消失（正常退出或强杀后确认）；1 = 强杀后主窗仍在。
 """
@@ -33,12 +33,12 @@ WM_CLOSE = 0x0010
 def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("sandbox", nargs="?", default=os.environ.get("BC_SANDBOX", ""),
-                        help="沙盒名，如 MPSV-ACCEPT1202（也可用环境变量 BC_SANDBOX）")
+                        help="沙盒名，如 SQLV-ACCEPT1202（也可用环境变量 BC_SANDBOX）")
     parser.add_argument("--timeout", type=int, default=90, help="等主窗消失的秒数，默认 90")
     args = parser.parse_args()
 
     if not args.sandbox:
-        print("[close] 缺沙盒名：python record/close_sandbox_ide.py <MPSV-XXX> 或设 BC_SANDBOX")
+        print("[close] 缺沙盒名：python record/close_sandbox_ide.py <SQLV-XXX> 或设 BC_SANDBOX")
         return 2
 
     os.environ["BC_SANDBOX"] = args.sandbox

@@ -23,7 +23,7 @@
 
 | 前置项 | 读数 |
 |---|---|
-| 沙盒容器 | `build/MPSV-NETBASELINE`（独立 `sandboxContainer`、`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
+| 沙盒容器 | `build/SQLV-NETBASELINE`（独立 `sandboxContainer`、`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
 | 并行任务登记 | `parallel_tasks.py register --name T-NetBaseline-GUI` |
 | 在役包核验 | `plugins/mybatis-plus-sql-visualizer/lib/mybatis-plus-sql-visualizer-2026.12.16.jar`（19:00 构建）；javap 确认含 `NetworkLatencyAttribution` / `NetworkLatencyService` / `formatNetworkSuspectFragment` |
 | 项目 JDK | 沙盒 `config/options/jdk.table.xml` 登记本机 `D:/HuanJing/Java/jdk1.8.0_181` 为 `temurin-1.8`（首启报 SDK 缺失，补表后 demo 可运行） |
@@ -39,10 +39,10 @@
 
 - 启动 demo（经 SOCKS 延迟代理）；调用 `GET http://localhost:8081/order/list?minAmount=0&maxAmount=100000` → **HTTP 200，time=2.36s**（第二轮 3.33s）。
 - 打开 SQL Visualizer → SQL 日志页，真机读数：
-  - `#1 CREATE TABLE IF NOT EXISTS mpsv_tmp_ddl_demo (id INT)` — **1692ms**
+  - `#1 CREATE TABLE IF NOT EXISTS sqlv_tmp_ddl_demo (id INT)` — **1692ms**
   - `#2 SELECT id,order_no,user_id,amount,status,create_time FROM t_order WHERE ...`（`OrderController.java:38`）— **829ms**
   - `#3 SELECT id,username,password,... FROM user WHERE id = 1 AND deleted = 0` — **817ms ×33**
-  - `#4 DROP TABLE IF EXISTS mpsv_tmp_ddl_demo` — **1660ms**
+  - `#4 DROP TABLE IF EXISTS sqlv_tmp_ddl_demo` — **1660ms**
   - `#5 SELECT ... FROM user ...` — **819ms ×33**
 - 这些 SQL 均为本地 MySQL 简单查询（直连耗时毫秒级），在 400ms/方向代理下耗时全部超过 500ms 阈值——**反馈描述的现象真机复现**。
 

@@ -131,4 +131,4 @@ T-GEF-02 文案先行 → T-GEF-03 红用例（decideActions 判定+序表映射
 - **反向验证（两次读数）**：`decideActions` 恒 Legacy 探针 → `test分支判定_未开启或未授权走EnhanceFirst FAILED`（12 例 1 红，Legacy 正对照不受影响）；还原 → `BUILD SUCCESSFUL`（ChoiceTest+EnableFlowTest 复绿）；探针 grep 0 残留。
 - **前提复核**：前提 1 实证成立——`doAttachAsync` 全部调用面仅 `onProcessAppeared`（:409）与确认流同意分支（:493），无轮询扫描，「开启动作不碰已运行的应用、重启后生效」话术成立；前提 2/3 由 EnableFlowTest 实测覆盖（发布通道与 requestReauthorization 复用均按方案走通）；前提 4（AGENT 通道无位置条目）按 D2 定案登记不做，未实证；前提 5（设置页同开脏态）按风险表登记口径，未另行处理。
 - **文档**：CHANGELOG `[Unreleased]` Changed 顶部新条目；`docs/变更记录.md` 表顶一行；架构文档 4 处（01 总览 `log` 行 SourceCaptureGuide 括注、02 详解 §6.4 表行 / §mermaid MissingSource 节点 / §排障表行）。
-- **移交事项**：① 真机走查未做（runIde 沙盒天然未授权样本，步骤见 §五；走查完还原沙盒开关）；② 全量门禁未跑——按用户指示「定向测试无问题后合并主分支」执行，定向 62 绿即合并；③ 合并 master 时与在途发版会话（T-Release20260923，`MPSV-Release0923`）可能撞 CHANGELOG/变更记录 表顶，冲突按「两侧行全保留」惯例处置。
+- **移交事项**：① 真机走查未做（runIde 沙盒天然未授权样本，步骤见 §五；走查完还原沙盒开关）；② 全量门禁未跑——按用户指示「定向测试无问题后合并主分支」执行，定向 62 绿即合并；③ 合并 master 时与在途发版会话（T-Release20260923，`SQLV-Release0923`）可能撞 CHANGELOG/变更记录 表顶，冲突按「两侧行全保留」惯例处置。

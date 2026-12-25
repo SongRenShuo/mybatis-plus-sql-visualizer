@@ -159,14 +159,14 @@ W0 的验收是能从单条诊断判断 V180-1/2，而不是仅靠 UI 猜测。�
 - 完成日常 IDEA 2026.2 `idea.log`/`idea.1.log`/`idea.2.log` 与截图对照：截图时段 agent 事件持续入站（日志时间未命中累计 600→1200，13:55→14:31 稳定流），带 `[PostgreSQL] [RefundOrderService.java:67]` 的条目证实增强通道有效；`—`（无耗时）行按渲染契约（agent 事件缺 `dn` 也补 0ms、`—` 恒等于 `executionTimeMs == null`）只能产自控制台通道——两通道并存实锤。
 - **闸门史取证**：`增强捕获在线态切换: true -> false` 出现在 13:14:40，此后到 14:32 新进程启动前无回升记录；但事件流持续（未命中计数在涨），且现场两个会话 pid（47740 投递事件、12144 持续 ACK）的建立记录在所有日志卷中均缺位。据此判定：**现场无法离线裁决 V180-1/V180-2**（回落沿完全静默 + 会话建立面缺记录），可观测缺口即 W0 的立项动因，而非先入为主改闸门状态机。
 
-### 2026-10-14 实施（分支 `t-agent-capture-prov` 自 master `16e30bc4`，工作树 mpsv-o147）
+### 2026-10-14 实施（分支 `t-agent-capture-prov` 自 master `16e30bc4`，工作树 sqlv-o147）
 
 - **W0 通道归因**：新增 `CaptureProvenance`（AGENT / CONSOLE_EP / CONSOLE_BRIDGE / MERGED / UNKNOWN，`LogSqlModels.kt`），三条生产点打标——`AgentEventAdapter.toEntry`（AGENT）、`SqlConsoleBridgeFilterProvider.EpLineFilter`（CONSOLE_EP）、`SqlLogConsoleBridge.emitEntries`（CONSOLE_BRIDGE）；`SqlLogEntryBuffer` 对「缺源码入队」与「同指纹跨通道融合」两条限频 INFO 诊断（10s 窗 + 抑制计数，内容红线＝指纹前 8 位/布尔位/通道/`SqlCaptureGate` 快照，不含 SQL 原文与参数）。
 - **W1 同桶信息融合**：去重索引由「键 → 时间戳」升级「键 → 保留实例」（`isDuplicate`/淘汰回扫/单删重算/裁剪重建/通道纪元重置五处维护面同步，O(1) 判定不变）；去重命中分支改调纯函数 `mergeDuplicateEntry`——桶身份（序号/捕获时间/rawSql/params）不动，耗时/行数/库标/mapper 语句/请求标签/报错/日志时间按「只补空不覆盖」（`existing ?: incoming`）合并，源码位置真实值优先（MP 分页伪标记让位于 agent 真实调用点）、候选帧/类名/栈快照只增不删，跨通道标 MERGED、同通道纯重复零替换（全等即跳过，不制造假刷新）；融合仍计一次 ⨉N、不触发 `onEntryAccepted`、`addEntry` 返回 false 不变。
 - **W2 闸门回落沿补日志**：`AgentManager.updateOnline` 在闸门 true→false 沿输出健康会话 PID 与各会话 ACK 确认态快照（此前回落沿完全静默，只有在线态整跳留痕）。**未改回落语义**——ACK 等待窗/心跳抖动的控制台回落是防「双通道零捕获」的既定安全侧（V180-2 的裁决依赖新增日志的下一次现场读数）。
 - **W3 反馈分流与持久化**：`LogEntryJumpOps.jumpToSourceRealtime` 的 MissingSource 分支对控制台回落条目（`isConsoleFallbackWithoutSource`：无源码/无候选且通道为 CONSOLE_EP/CONSOLE_BRIDGE/MERGED）改轻提示，新双语键 `log.panel.jumpToSource.consoleFallback`，UNKNOWN 保守维持既有引导；历史 pd 载荷新增可选 `pv` 键（枚举名非序号；缺键/未知值降级 UNKNOWN，`SqlLogFileReader` 新旧两版头两处重构点回填），旧历史文件零迁移。
 
-### 验证读数（2026-10-14，工作树 mpsv-o147 独立 build，未借用并行会话沙盒）
+### 验证读数（2026-10-14，工作树 sqlv-o147 独立 build，未借用并行会话沙盒）
 
 - **定向**：`SqlLogEntryBufferTest` 59 + `SqlLogParamCodecTest` 15 + `LogEntryJumpOpsConsoleFallbackTest` 4 + `AgentEventAdapterTest` 13 + `EntryJumpResolverTest` 6 = **97 例 0 失败 0 错误 0 跳过**（BUILD SUCCESSFUL；首轮曾 1 红＝本用例 `maxEntries=2` 下新条目必然挤出队首 B，系测试预期写错非生产缺陷，修正断言后复跑绿）。
 - **反向验证探针 1（摘融合分支）**：`REVERSE_PROBE_MERGE_DISABLED=true` 使融合分支短路 → 59 例 **恰 3 红**（控制台先到_agent 后到_融合升级 / MP 分页伪标记升级 / agent 先到_控制台后到_不降级），其余 56 例保绿（含「只补空不覆盖」「融合条目淘汰回收」两条——其判别点不依赖融合本身，如实登记）→ 还原后复跑绿。

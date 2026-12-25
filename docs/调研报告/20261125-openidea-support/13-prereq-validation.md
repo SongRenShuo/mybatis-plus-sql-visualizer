@@ -2,8 +2,8 @@
 
 - 日期：2026-11-25
 - 目的：在写 P1~P6 之前，用最小代价证伪三条**会改变架构**的前提。任一不成立，`ROADMAP.md` 的前提表与该阶段设计都要改。
-- 探针仓：`F:\code\Java\Gitee\SongRenShuo\mpsv-openidea-probe`（独立仓，不发行）
-- 配套物：`F:\code\Java\Gitee\SongRenShuo\mpsv-openidea-prereq`（夹具 / ws 服务 / probe.jar / 点验手册）
+- 探针仓：`F:\code\Java\Gitee\SongRenShuo\sqlv-openidea-probe`（独立仓，不发行）
+- 配套物：`F:\code\Java\Gitee\SongRenShuo\sqlv-openidea-prereq`（夹具 / ws 服务 / probe.jar / 点验手册）
 
 ## 1 验证项与判据
 
@@ -18,10 +18,10 @@
 前置：OpenIDEA 0.1.51 已装；探针插件已 `openidea-plugin link .`（链接信息在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json`）。
 
 1. 启动 ws 服务（**点验 P-4 前必须手动启动**）：
-   - Git Bash：`cd F:/code/Java/Gitee/SongRenShuo/mpsv-openidea-prereq/ws-server && ./start.sh`
+   - Git Bash：`cd F:/code/Java/Gitee/SongRenShuo/sqlv-openidea-prereq/ws-server && ./start.sh`
    - 期望日志：`LISTEN http://127.0.0.1:18765/  ws://127.0.0.1:18765/ws`
    - 探活：`curl http://127.0.0.1:18765/`
-2. OpenIDEA 打开 **目录** `F:\code\Java\Gitee\SongRenShuo\mpsv-openidea-prereq\fixture-java`（首次弹信任 → 信任），等索引完成（右下角索引指示消失）。
+2. OpenIDEA 打开 **目录** `F:\code\Java\Gitee\SongRenShuo\sqlv-openidea-prereq\fixture-java`（首次弹信任 → 信任），等索引完成（右下角索引指示消失）。
 3. 设置 › 插件 › 右上角 Reload（让探针插件与包内 jar 生效）。
 4. `Shift Shift`（随处搜索）或 `Ctrl+Shift+A` 依次执行：
    - `OpenIDEA Probe: Symbols`
@@ -33,7 +33,7 @@
 
 | 项 | 读数 |
 | --- | --- |
-| 探针仓 | `mpsv-openidea-probe`，未 git init；`openidea-plugin check` ok，wasm 144.4 KiB / API 1.15 |
+| 探针仓 | `sqlv-openidea-probe`，未 git init；`openidea-plugin check` ok，wasm 144.4 KiB / API 1.15 |
 | 能力 | 必需 `project.read`；可选 `process:java`(High) / `net:127.0.0.1`(Medium) / `events`(Low) |
 | link | `linked songrenshuo.probe`；`links.json` 现有两条（产品仓 + 探针仓） |
 | 本地门禁 | fmt=0、clippy=0、`cargo test` 13 passed、build+check ok |

@@ -25,7 +25,7 @@ metadata:
 
 - 触发点：`AgentMain.install()` → `retransformLoadedDrivers()` → `DriverRegistry.isStatementWeavable()` → `StatementWeaver.specOf()`（**类初始化**，不是织入）。**这两处名单谓词调用都在 try 之外**，只有 `inst.retransformClasses(c)` 在 try 内。
 - 请把这条当作改 agent 的第三条固定检查项：**premain 里任何新增的类解析/名单查询都必须在 try 内，且 premain 顶层必须整体兜底**（降级时不写 `sqlvis.agent.active`，好让 attach 还能补）。
-- 别去查打包：`asm/Opcodes` 在 `build/dist` → 发行 zip 插件 jar → 内嵌 `agent/mps-sql-agent.jar` 三层都是 137 条目、类在位（实测）。
+- 别去查打包：`asm/Opcodes` 在 `build/dist` → 发行 zip 插件 jar → 内嵌 `agent/sqlv-agent.jar` 三层都是 137 条目、类在位（实测）。
 - 完整归因、修复三案与可重放探针见 [[project-jrebel-premain-crash]]（`dev-support/agent-premain-crash-probe/`）。
 
 ## 🔴 第四形态：连接被换成 JDK 代理致宿主实现类强转 CCE（20261028 T-ConnCastSafety）
@@ -41,7 +41,7 @@ demo 工程在本机（`mybatis-plus-sql-visualizer-demo`，启动类 `SelfDevFr
 - 假接收端（Python，逐帧解码打印）+ 日志留在 `dev-support/tmp-capturerepro/`（`fake_receiver.py` 等）——注意 `dev-support/` 是**未跟踪目录**，别把它误当成工作树脏改动。
 - **三态对照（本轮读数）**：旧补丁产物＝应用启动期 `VerifyError` + **0 条 EVENT**；pre-`afb62e4` 对照 jar＝应用正常起 + **9 条 EVENT**；修复后新产物＝`Started … in 3.129 seconds` + **9 条 EVENT**（启动期 6 + 请求线程 3：`PaginSupport#wrapAndQuery` 含 `SELECT COUNT(*) FROM (...)` 分页形态、`DmlRepository#count`），应用控制台 `grep -E "VerifyError|LinkageError|T-AgentProxyCL|ERROR"` 零命中，事件带 `sf/sl/mk/th/url` 全字段。
 - **产物新鲜度判据比 mtime 硬**：用方法签名——新 jar `patchFramesWithTokenSlot(MethodNode, int)`、旧补丁态 `(MethodNode)`。
-- **沙盒残留 jar 不需手工清**：runIde 按 jar **内容 CRC32** 定名（`AgentManager` 落盘 `mpsv-agent/mps-sql-agent-<crc>.jar`），换新构建后自动落新名并注入；这条也解释了用户那次 0 事件（注入的是沙盒里残留的 1 参签名旧 jar）。三处产物需同步：`build/dist`、`build/agent-embed`、`build/resources/main`。
+- **沙盒残留 jar 不需手工清**：runIde 按 jar **内容 CRC32** 定名（`AgentManager` 落盘 `sqlv-agent/sqlv-agent-<crc>.jar`），换新构建后自动落新名并注入；这条也解释了用户那次 0 事件（注入的是沙盒里残留的 1 参签名旧 jar）。三处产物需同步：`build/dist`、`build/agent-embed`、`build/resources/main`。
 - **重建产物后必须 `:sql-visualizer-agent:agentFatJar`**：子项目 test 任务**不参与** fat jar 构建，跑完 `:sql-visualizer-agent:test` 不等于产物已更新（本轮实测：改了 `StatementWeaver` 后 fat jar 仍是旧的，靠方法签名比对才发现）。
 
 ## agent 通道「0 条」的第三类成因：产物是好的，SQL 被**入队前的闸门**吃掉
@@ -112,7 +112,7 @@ demo 工程在本机（`mybatis-plus-sql-visualizer-demo`，启动类 `SelfDevFr
 
 - **渲染判据（判「这条是不是 agent 产出的」一眼法）**：`—` 只代表 `executionTimeMs == null`；agent 协议缺 `dn` 时**仍补为 `0ms`**，故 `—` 行高置信为控制台条目；反之带毫秒耗时/库角标/`文件:行号` 的是 agent 条目。agent 适配恒写 `SqlSource.AGENT` + 转交 `sourceFile`/`sourceCandidates`/耗时/JDBC URL 库标；控制台链无源码标记时恒构造 `sourceFile = null`。
 - **直接代码缺口**：两通道共用 `SqlLogEntryBuffer`；去重窗口按同 SQL 指纹「先到即留、后到即丢」，只叠 `×N`，**不合并**后到 agent 的源码候选、耗时、库角标。⇒ 控制台先到就永久留下无法跳转的低信息版本。（与第五类「接管沿吞首批事件」同根不同面：那类是去重键判定吞掉整条，这类是留下但信息残缺。）
-- **实施（2026-10-14，分支 `t-agent-capture-prov` 自 master `16e30bc4`，工作树 `mpsv-o147`，三笔 `2bdcf9c8`/`f9ae6c82`/`e36256cb`，**未 push 未合**）**：
+- **实施（2026-10-14，分支 `t-agent-capture-prov` 自 master `16e30bc4`，工作树 `sqlv-o147`，三笔 `2bdcf9c8`/`f9ae6c82`/`e36256cb`，**未 push 未合**）**：
   - **W0 通道归因**：新枚举 `CaptureProvenance`（AGENT / CONSOLE_EP / CONSOLE_BRIDGE / MERGED / UNKNOWN，与 `SqlSource` 分工：后者是 ORM 日志形态，前者是进入插件的传输通道），三生产点打标——`AgentEventAdapter.toEntry`、`SqlConsoleBridgeFilterProvider.EpLineFilter`、`SqlLogConsoleBridge.emitEntries`；`SqlLogEntryBuffer` 对「缺源码入队」「同指纹跨通道融合」两条限频（10s 窗）INFO 诊断——**内容红线＝指纹前 8 位/布尔完整位/通道/gate 快照，绝不含 SQL 原文与参数**；诊断 Logger 用 `by lazy` 以免纯 JUnit 触碰平台。
   - **W1 同桶字段级融合（主修复）**：去重索引由「键→时间戳」升级「键→保留实例」（`isDuplicate`/淘汰回扫/单删重算/裁剪重建/通道纪元重置五处维护面同步，O(1) 判定不变）；命中分支改调纯函数 `mergeDuplicateEntry`——**桶身份（序号/捕获时间/rawSql/params）不动**，耗时/行数/库标/mapper/请求标签/报错/日志时间按 `existing ?: incoming`「只补空不覆盖」，源码位置**真实值优先**（MP 分页伪标记让位于 agent 真实调用点）、候选帧/类名/栈快照只增不删，跨通道标 `MERGED`、同通道纯重复**零替换**（全等即跳过，不制造假刷新）；融合仍计一次 ⨉N、不触发 `onEntryAccepted`、`addEntry` 返回 false 不变。
   - **W2 闸门回落沿补日志**：`AgentManager.updateOnline` 在 `SqlCaptureGate.paused` true→false 沿输出健康会话 PID + 各会话 ACK 确认态快照（此前回落沿**完全静默**，只有 `online` 整跳才留痕，而 ACK 清空窗口/单会话变化只动闸门不动 online）。**未改回落语义**——ACK 等待窗/心跳抖动的控制台回落是防「双通道零捕获」的既定安全侧，无证据不改（见下条取证）。

@@ -14,7 +14,7 @@ metadata:
 ## 第二轮：同版重发（用户令「主分支修了个 bug，重新发行今天的正式版本，版本号不变，插件市场我来传」）
 
 - **补入内容**＝`e1cf3872`（T-IbatisSelectAll：iBatis 链「全选/清除」按钮接通重渲染与值清空，根因＝两条批量路径只枚举 Wrapper/MyBatis XML 两份条件视图清单、iBatis 行持有在 `PreviewResult.ibatisParamModel` 枚举不到；`SqlPreviewPanelDynamicBatchTest` +2、反向摘 ibatisRows 枚举转红、恢复 23/0）——**收掉 v2026.11.10 登记的已知问题 selectByCondition 勾选联动**。
-- **重发准备提交 `6f6187ea`**：CHANGELOG 合并段加 Fixed 首条+范围行改、changeNotes 新块 9→10 条、preview.update.json changeNotes 同步、发行说明（修复段/已知边界改「已在本版修复」/测试段 +2/构建记录行复位待回填）、MEMORY 索引行。守卫绿 + inspect PASS（10 条零全角）；并行_tasks check 因活跃 GIF 任务 t-demogif-ibatis（MPSV-GifFresh 沙盒，另一会话录 iBatis 演示）WARN——登记 default 沙盒即隔离，本轮 buildPlugin 不再被锁。
+- **重发准备提交 `6f6187ea`**：CHANGELOG 合并段加 Fixed 首条+范围行改、changeNotes 新块 9→10 条、preview.update.json changeNotes 同步、发行说明（修复段/已知边界改「已在本版修复」/测试段 +2/构建记录行复位待回填）、MEMORY 索引行。守卫绿 + inspect PASS（10 条零全角）；并行_tasks check 因活跃 GIF 任务 t-demogif-ibatis（SQLV-GifFresh 沙盒，另一会话录 iBatis 演示）WARN——登记 default 沙盒即隔离，本轮 buildPlugin 不再被锁。
 - **tag 前移正确顺序（本轮走通）**：**先删旧 GitHub Release 440800514（DELETE 返回 204）→ `git tag -f 2026.11.11 6f6187ea` → `git push -f refs/tags/2026.11.11` 到 GitHub（令牌 URL）与 Gitee → 推 master → 派发 mode=release**。这是 [[pitfall-github-release-bytag-404-after-tag-move]] 的主动版：先删免得强移后 by-tag 404 再补救。
 - **CI**：run **42895392825** @ `6f6187ea` 已派发（写此记忆时在跑，后台守望）；绿后待做＝回填构建记录 run id、`gitee-release.py --from-github --replace --yes` 重发 Gitee 1295690、变更记录条目更新。
 - 本地 zip（守卫轮构建的）已挪 `.local/local-zips-20261111/`（该目录现存两份：首轮 CI 下载包 + 二轮本地包）。

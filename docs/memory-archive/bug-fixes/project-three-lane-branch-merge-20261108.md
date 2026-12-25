@@ -34,7 +34,7 @@ metadata:
 | 分支 | 落后 master | 领先 master | 工作树 |
 |---|---|---|---|
 | `dev` | 326 | 272 | `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-dev` |
-| `t-sql-insight` | 380 | 475 | `F:/code/Java/Gitee/SongRenShuo/mpsv-sql-insight` |
+| `t-sql-insight` | 380 | 475 | `F:/code/Java/Gitee/SongRenShuo/sqlv-sql-insight` |
 | `feature/kotlin-to-java` | 665 | 3759 | `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-kotlin-to-java` |
 
 **CI 文件在役分布（决定每条车道要做什么）**：
@@ -47,7 +47,7 @@ metadata:
 
 ## 已知阻塞：insight 工作树不在可访问目录 —— **已证伪（2026-11-08 执行轮实测）**
 
-`mpsv-sql-insight` 虽不在会话的「可访问工作目录」清单，但 Read/Write/Edit/Bash 实测**全部可用**（本轮在该车道的计划文件、workflow、merge 操作全程主控+子代理直写，零降级）。下轮再遇「不在 additional working directories」的工作树，先实测一次文件工具再谈跳过。
+`sqlv-sql-insight` 虽不在会话的「可访问工作目录」清单，但 Read/Write/Edit/Bash 实测**全部可用**（本轮在该车道的计划文件、workflow、merge 操作全程主控+子代理直写，零降级）。下轮再遇「不在 additional working directories」的工作树，先实测一次文件工具再谈跳过。
 
 ## 提示词的结构性改动（三轮累计）
 

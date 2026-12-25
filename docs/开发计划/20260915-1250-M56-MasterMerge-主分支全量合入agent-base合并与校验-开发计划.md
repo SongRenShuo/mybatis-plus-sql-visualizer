@@ -4,7 +4,7 @@
 |----|----|
 | 计划编号 | 20260915-1250-M56-MasterMerge |
 | 任务 | master → feature/t-m56-01-agent-base 合并、冲突解决、全量测试、插件构建校验 |
-| 工作树 | `F:\code\Java\Gitee\SongRenShuo\mpsv-m56`（分支 feature/t-m56-01-agent-base） |
+| 工作树 | `F:\code\Java\Gitee\SongRenShuo\sqlv-m56`（分支 feature/t-m56-01-agent-base） |
 | merge-base | `d0afda0` |
 | master HEAD | `3eece0b`（docs: T-ListParamCollect 合入 master） |
 | feature HEAD | `a970888`（fix: 恢复变更记录总册） |
@@ -15,7 +15,7 @@
 
 ## 一、合并策略
 
-1. **方向与方式**：在 mpsv-m56 工作树（已确认 clean、HEAD=feature/t-m56-01-agent-base）执行 `git merge master --no-ff -m "merge master ..."`，合并提交保留双亲，不做 rebase（保留 M56 分支语义与历史）。
+1. **方向与方式**：在 sqlv-m56 工作树（已确认 clean、HEAD=feature/t-m56-01-agent-base）执行 `git merge master --no-ff -m "merge master ..."`，合并提交保留双亲，不做 rebase（保留 M56 分支语义与历史）。
 2. **合并前保护**：创建备份分支 `backup-m56-pre-master-merge-20260915` 指向当前 HEAD，任何时刻可 `git reset --hard backup-m56-pre-master-merge-20260915` 回滚。
 3. **合入范围**：master 全部 248 个提交内容（T-ListParamCollect、T-TestPerf2、T-SettingsOrder、T-PerfSweep2、T-MarketInternal、T-ExplainFirstNative、T-FeedbackErr 系列、T-FeedbackBatch、T-ListPreviewCopy、T-ReportL10n 系列、v2026.9.14 发布链等）。
 4. **语义原则**：master 新功能完整吸收；M56 agent 增强语义完整保留；两者交集处做"融合"而非"二选一"。
@@ -52,7 +52,7 @@
 2. **编译门禁**：`.\gradlew.bat compileKotlin compileTestKotlin`（含 agent 子项目 evaluationDependsOn 链，先确认 embedAgentJar 任务链正常）。
 3. **全量测试**：`.\gradlew.bat testShards`（并行 3 片，master 侧 T-TestPerf2 推荐路径；串行 `test` 作对照备用）。含 master 新增全部测试（预期约 4100+ 用例）与 M56 agent 测试（AttachGateTest 等真实 attach 门禁）。
 4. **失败修复循环**：失败用例逐条定位 → 区分「合并语义冲突」「flake（clipboard/冷启动类，历史已知 CopyFeedbackUiTest 首跑假失败）」「环境缺依赖（Docker 类自动 skip）」→ 修复后复跑至 0 失败。flake 判定标准：同用例独立沙箱重跑通过且与合并改动无逻辑关联。
-5. **插件构建**：`.\gradlew.bat buildPlugin` → 产出 `build/distributions/*.zip`，核对 zip 内 `agent/mps-sql-agent.jar` 已内嵌（embedAgentJar 链）。
+5. **插件构建**：`.\gradlew.bat buildPlugin` → 产出 `build/distributions/*.zip`，核对 zip 内 `agent/sqlv-agent.jar` 已内嵌（embedAgentJar 链）。
 6. **插件校验**：`.\gradlew.bat verifyPlugin` → 三目标 IDE（243/253/262）无 Internal/scheduled-for-removal 错误（历史基线：Compatible，deprecated 若无新增即达标）。
 7. **收尾自检**：`git status` 干净、合并提交存在、冲突标记零残留、台账完整。
 

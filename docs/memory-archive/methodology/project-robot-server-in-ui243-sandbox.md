@@ -8,7 +8,7 @@ metadata:
   originSessionId: sess_13bd728a-c47f-4204-a267-f528b9f57f9d
 ---
 
-2026-10-18 实测：给 `MPSV-MasterMerge-UI243` 沙盒装 robot-server 0.11.23 的**唯一可行路线=build.gradle.kts 的 localPlugin（机制 A）**。
+2026-10-18 实测：给 `SQLV-MasterMerge-UI243` 沙盒装 robot-server 0.11.23 的**唯一可行路线=build.gradle.kts 的 localPlugin（机制 A）**。
 
 **否决项（勿再试）**：拷进沙盒 `config/plugins/` **不在加载路径**——`idea.log` JVM 参数实证 runIde 显式钉死 `-Didea.plugins.path=<沙盒>/plugins`（prepareSandbox 每次重建该目录，手工拷贝还会被清）。idea.log 零 robot 痕迹、8580 拒连即为判据。`-Didea.plugins.path=` 覆盖会让主插件消失（旧坑）。
 

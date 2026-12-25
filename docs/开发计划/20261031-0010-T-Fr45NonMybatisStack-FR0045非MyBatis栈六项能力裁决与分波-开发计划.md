@@ -165,7 +165,7 @@
 
 ## 五、验收
 
-- **4b**：redis URL 数据源调 `sqlv_explain` → `[NOT_A_SQL_DATASOURCE]` 结构化错误（MCP 测试客户端 `dev-support/mcp-test/mpsv-mcp-test.mjs` 或沙盒实测）；正常数据源 explain 不受扰；`DialectInferFallbackGuardTest` 族回归绿。
+- **4b**：redis URL 数据源调 `sqlv_explain` → `[NOT_A_SQL_DATASOURCE]` 结构化错误（MCP 测试客户端 `dev-support/mcp-test/sqlv-mcp-test.mjs` 或沙盒实测）；正常数据源 explain 不受扰；`DialectInferFallbackGuardTest` 族回归绿。
 - **4a**：DM8 真机 `sqlv_explain`（或预览执行计划链）计划正文非空且为计划文本；`DialectExplainTest` 同步绿。
 - **第 6 项**：历史条目一键导出 Markdown 六段模板在案；有计划快照条目含前后对比表；无计划条目出降级段落；TEXT 档计划可落历史可导出。
 - **门禁**：各任务定向＋`testFast`；全量按三档分层由只读收口单跑；构建校验按判据（本波不动 build.gradle.kts/plugin.xml EP——wave 3 的 inspection 注册属大改动，届时跑 verifyGate）。

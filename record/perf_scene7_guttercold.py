@@ -30,7 +30,7 @@ from locate import windows  # noqa: E402
 pyautogui.FAILSAFE = False
 pyautogui.PAUSE = 0.02
 U32 = ctypes.windll.user32
-SHOTS = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\build\MPSV-E2EAccept-shots"
+SHOTS = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\build\SQLV-E2EAccept-shots"
 os.makedirs(SHOTS, exist_ok=True)
 FILE = "CtAccount0002Mapper.xml"
 

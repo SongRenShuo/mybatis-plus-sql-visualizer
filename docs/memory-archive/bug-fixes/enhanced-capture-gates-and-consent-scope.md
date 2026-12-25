@@ -19,7 +19,7 @@ metadata:
 - **注入**：已开启 + 已确认 + agent jar 可用 + 端口协商成功（`PremainInjection.decide`），同样无项目类型判定。
 - `ProjectTypeDetector`（Spring Boot / MyBatis 原生检测）只服务设置页手动触发的「源码拦截器注入」，**不是**这条链的闸门，别误当准入条件。
 
-**授权状态按配置目录隔离（本机实测）**：三处真实 IDE（2024.1 / 2024.3 / 2026.2）与主仓沙盒都是 `enhancedCaptureConfirmed=true`；**每个新工作树/新沙盒是各自独立的 config**——`mpsv-round10-followup` 沙盒里该键缺省（false），跑项目就会再弹一次确认框。这是配置隔离的必然结果，不是回潮。
+**授权状态按配置目录隔离（本机实测）**：三处真实 IDE（2024.1 / 2024.3 / 2026.2）与主仓沙盒都是 `enhancedCaptureConfirmed=true`；**每个新工作树/新沙盒是各自独立的 config**——`sqlv-round10-followup` 沙盒里该键缺省（false），跑项目就会再弹一次确认框。这是配置隔离的必然结果，不是回潮。
 
 日志判据（在 `idea.log` 里对关键字即可定位用户看到的是哪一路）：弹窗=`onProcessAppeared: 增强已开启但未确认注入——请求确认后挂载`；Gradle 任务被跳过=`非主配置进程——静默跳过`；注入=`PremainRunConfigurationExtension - premain 注入完成`；挂载尝试=`目标 pid=…` 与 `attachToPid`。面板空态里的「增强捕获：已挂载/未授权…」与设置页状态行只是状态展示，不是弹窗。
 
@@ -37,7 +37,7 @@ metadata:
 
 ## 影响面：已发布 jar 没有 premain
 
-三处真实 IDE 装的是 `mybatis-plus-sql-visualizer-2026.9.18-beta.4.jar`，解开实测：**无 `Premain*` 类、plugin.xml 无 `runConfigurationExtension` 注册**（`since-build="243"`）→ 现网用户与真实 IDE 里根本不会注入任何东西，含 runIde。日志里 3 次 `premain 注入完成` 全在 `mpsv-agent-config-locate` 工作树的**沙盒**（源码构建），配置名都是 `*Application`（demo 应用），无一次是 Gradle 配置。**扫描所有 runIde 沙盒会话的 `JVM options:` 行（约 30 次会话）→ 没有任何一次出现本插件 agent jar**（出现的是 Kotlin `coroutines-javaagent`；09-22 13:12/13:24 两次还有第三方 `cool-request-agent.jar`，说明该通道别的插件在用且能生效）。→ **「已发布版是否受影响」类问题先解开 jar 看类与 plugin.xml，别只看源码**。
+三处真实 IDE 装的是 `mybatis-plus-sql-visualizer-2026.9.18-beta.4.jar`，解开实测：**无 `Premain*` 类、plugin.xml 无 `runConfigurationExtension` 注册**（`since-build="243"`）→ 现网用户与真实 IDE 里根本不会注入任何东西，含 runIde。日志里 3 次 `premain 注入完成` 全在 `sqlv-agent-config-locate` 工作树的**沙盒**（源码构建），配置名都是 `*Application`（demo 应用），无一次是 Gradle 配置。**扫描所有 runIde 沙盒会话的 `JVM options:` 行（约 30 次会话）→ 没有任何一次出现本插件 agent jar**（出现的是 Kotlin `coroutines-javaagent`；09-22 13:12/13:24 两次还有第三方 `cool-request-agent.jar`，说明该通道别的插件在用且能生效）。→ **「已发布版是否受影响」类问题先解开 jar 看类与 plugin.xml，别只看源码**。
 
 证据边界（2026-09-23 未实测）：没有一次「IDE 发起 Gradle 任务 → fork JVM 真拿到 `-javaagent`」的实例（真实 IDE 装的是无 premain 的 beta.4，沙盒里的 runIde 是 CLI 起的或 confirmed=false）。要坐实需受控实验：源码构建的沙盒（confirmed=true）从工具窗跑 `bootRun`，看目标 JVM 命令行与 `GradleExecutionHelper` 打印的 init script。「工具窗任务也走 getJvmParametersSetup」目前是代码可判、未真机验证。
 
