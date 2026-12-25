@@ -193,7 +193,7 @@ class SecureXmlTest {
     fun `feature设置失败_降级有warn可观测`() {
         val warnings = mutableListOf<String>()
         val factory = SecureXml.newDocumentBuilderFactory(warnings::add)
-        val bogus = "urn:mpsv:nonexistent-feature"
+        val bogus = "urn:sqlv:nonexistent-feature"
         assertFalse("不存在的 feature 应返回失败", SecureXml.applyFeature(factory, bogus, true, warnings::add))
         assertEquals("降级须恰有一条告警", 1, warnings.size)
         assertTrue("告警须含 feature 名，实际：${warnings.single()}", warnings.single().contains(bogus))

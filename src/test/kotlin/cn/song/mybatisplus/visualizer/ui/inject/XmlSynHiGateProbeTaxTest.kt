@@ -251,4 +251,22 @@ class XmlSynHiGateProbeTaxTest : BasePlatformTestCase() {
             XmlSynHiGate.resetProbeTraceForTest()
         }
     }
+
+    fun testV38_probeTrace_新旧双读_新键优先旧键回退() {
+        try {
+            System.clearProperty("sqlv.probeTrace")
+            System.clearProperty("mpsv.probeTrace")
+            assertFalse("默认关闭", XmlSynHiGate.resolveProbeTraceEnabled())
+
+            System.setProperty("mpsv.probeTrace", "true")
+            assertTrue("老 probeTrace 属性仍须生效", XmlSynHiGate.resolveProbeTraceEnabled())
+            System.setProperty("sqlv.probeTrace", "false")
+            assertFalse("新键优先于旧键", XmlSynHiGate.resolveProbeTraceEnabled())
+            System.setProperty("sqlv.probeTrace", "true")
+            assertTrue("新键开启", XmlSynHiGate.resolveProbeTraceEnabled())
+        } finally {
+            System.clearProperty("sqlv.probeTrace")
+            System.clearProperty("mpsv.probeTrace")
+        }
+    }
 }

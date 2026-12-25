@@ -25,7 +25,7 @@ import javax.swing.KeyStroke
 internal object EditorCopyShortcuts {
 
     /** ActionMap / InputMap 共用的动作键（put 到焦点组件自身）。 */
-    private const val COPY_ACTION_KEY = "mpsv.editor.copyShortcut"
+    private const val COPY_ACTION_KEY = "sqlv.editor.copyShortcut"
 
     /** 在 [editor] 的焦点组件上接管 Ctrl+C / Ctrl+Insert。 */
     fun install(editor: Editor, copyText: (String) -> Unit, onCopied: (() -> Unit)? = null) {

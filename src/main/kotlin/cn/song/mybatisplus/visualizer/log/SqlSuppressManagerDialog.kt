@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.log
 import cn.song.mybatisplus.visualizer.ui.EditorWhitespaceSettings
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlListSyntaxHighlighter
 import cn.song.mybatisplus.visualizer.util.EditorCopyShortcuts
+import cn.song.mybatisplus.visualizer.util.LegacyKeyCompat
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard
 import com.intellij.openapi.application.ApplicationManager
@@ -137,7 +138,8 @@ class SqlSuppressManagerDialog(
     }
 
     /** O-80：尺寸/位置记忆（RollbackSqlDialog/SqlPreviewDialog/ErrorReportDialog 同惯例，零自持久化）。 */
-    override fun getDimensionServiceKey(): String = DIMENSION_SERVICE_KEY
+    override fun getDimensionServiceKey(): String =
+        LegacyKeyCompat.migrateDimensionKey(DIMENSION_SERVICE_KEY, LEGACY_DIMENSION_SERVICE_KEY)
 
     override fun createCenterPanel(): JComponent {
         ruleList.cellRenderer = RuleRowRenderer()
@@ -464,7 +466,10 @@ class SqlSuppressManagerDialog(
         const val DIALOG_HEIGHT = 480
 
         /** O-80：DimensionService 键（尺寸/位置记忆；getDimensionServiceKey 返回）。 */
-        const val DIMENSION_SERVICE_KEY = "mpsv.sqlsuppress.manager.dialog"
+        const val DIMENSION_SERVICE_KEY = "sqlv.sqlsuppress.manager.dialog"
+
+        /** T-SqlvNaming：旧版已落盘键，仅在迁移时读取，绝不回写。 */
+        private const val LEGACY_DIMENSION_SERVICE_KEY = "mpsv.sqlsuppress.manager.dialog"
 
         /** O-80：拖拽下限（中心面板 minimumSize；量级取「按钮行不折行+两侧可读」，真机观感定）。 */
         const val MIN_WIDTH = 560

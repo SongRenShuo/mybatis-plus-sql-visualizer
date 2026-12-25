@@ -625,9 +625,9 @@ internal fun SqlPreviewPanel.buildColumnInfoPanel(columns: List<PagesColumn>): J
     // JBTable 默认 selectAll 绑定在此场景不生效——显式绑 InputMap/ActionMap）。
     val selectAllKey = javax.swing.KeyStroke.getKeyStroke("control pressed A")
     table.setInputMap(javax.swing.JComponent.WHEN_FOCUSED, javax.swing.InputMap().apply {
-        put(selectAllKey, "mpsv.selectAll")
+        put(selectAllKey, "sqlv.selectAll")
     })
-    table.actionMap.put("mpsv.selectAll", object : javax.swing.AbstractAction() {
+    table.actionMap.put("sqlv.selectAll", object : javax.swing.AbstractAction() {
         override fun actionPerformed(e: java.awt.event.ActionEvent) {
             table.selectAll()
         }

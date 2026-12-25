@@ -260,7 +260,7 @@ internal object HttpRequestsSender : FeedbackApi.HttpSender {
     override fun postJson(url: String, json: String): String = postJsonWithBody(url, json)
 
     override fun postMultipart(url: String, fileName: String, mimeType: String, content: ByteArray): String {
-        val boundary = "mpsv-feed-${UUID.randomUUID()}"
+        val boundary = "sqlv-feed-${UUID.randomUUID()}"
         val body = FeedbackApi.buildMultipartBody(fileName, mimeType, content, boundary)
         return send(url, "multipart/form-data; boundary=$boundary", body)
     }

@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.inject
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors
+import cn.song.mybatisplus.visualizer.util.LegacyKeyCompat
 import com.intellij.lang.Language
 import com.intellij.lang.injection.MultiHostInjector
 import com.intellij.lang.injection.MultiHostRegistrar
@@ -78,22 +79,30 @@ object XmlSynHiGate {
     // V38 计数缝（诊断，默认关）
     // ------------------------------------------------------------------
 
+    private const val PROBE_TRACE_PROP = "sqlv.probeTrace"
+    private const val LEGACY_PROBE_TRACE_PROP = "mpsv.probeTrace"
+
+    /** 系统属性新→旧回退（T-SqlvNaming：老 `-Dmpsv.probeTrace=true` 继续生效）。 */
+    internal fun resolveProbeTraceEnabled(): Boolean =
+        LegacyKeyCompat.systemProperty(PROBE_TRACE_PROP, LEGACY_PROBE_TRACE_PROP) == "true"
+
     /**
      * T-PerfSweep25 通道 1 ③（V38）：F79 残留探针税**量级实测**所需的计数缝。
      *
      * 量级不可静态推算——探针被问几次取决于真机编辑动作与在册注入器形态（含第三方），
      * 故以开关式计数记录「[occupiedRanges] 每问：memo 命中 / 实探」的累计读数，每 100 问
-     * 打一行到 idea.log（logger 名 `mpsv.v38`），供真机（沙盒 vmoptions 注
-     * `-Dmpsv.probeTrace=true`）直读：某次编辑动作前后两行读数之差 = 该动作的问询量与实探量。
+     * 打一行到 idea.log（logger 名 `sqlv.v38`），供真机（沙盒 vmoptions 注
+     * `-Dsqlv.probeTrace=true`，兼容旧键 `-Dmpsv.probeTrace=true`）直读：
+     * 某次编辑动作前后两行读数之差 = 该动作的问询量与实探量。
      *
      * 成本：开关为类加载期读一次系统属性的字段（测试可翻转），**关闭时每问只多一次布尔读**
      * （零增量分配、无 Timer/无正则，符合红线族）；开启时每问两次 AtomicLong 增量，仅诊断期承担。
      */
-    internal var probeTraceEnabled: Boolean = System.getProperty("mpsv.probeTrace") == "true"
+    internal var probeTraceEnabled: Boolean = resolveProbeTraceEnabled()
     private val traceCalls = java.util.concurrent.atomic.AtomicLong()
     private val traceMemoHits = java.util.concurrent.atomic.AtomicLong()
     private val traceProbeRuns = java.util.concurrent.atomic.AtomicLong()
-    private val traceLog = com.intellij.openapi.diagnostic.Logger.getInstance("mpsv.v38")
+    private val traceLog = com.intellij.openapi.diagnostic.Logger.getInstance("sqlv.v38")
 
     private fun traceCall(memoHit: Boolean) {
         if (!probeTraceEnabled) return

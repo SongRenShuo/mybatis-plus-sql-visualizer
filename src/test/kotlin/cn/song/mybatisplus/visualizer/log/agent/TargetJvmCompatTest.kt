@@ -26,7 +26,7 @@ class TargetJvmCompatTest {
         tempDirs.clear()
     }
 
-    private fun tempDir(): File = Files.createTempDirectory("mpsv-jvm-probe").toFile().also { tempDirs += it }
+    private fun tempDir(): File = Files.createTempDirectory("sqlv-jvm-probe").toFile().also { tempDirs += it }
 
     // ---------- 版本串映射 ----------
 

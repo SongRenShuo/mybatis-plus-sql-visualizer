@@ -133,7 +133,7 @@ class McpToolsetShellFactoryTest {
 
     @Test
     fun `资源定位_空CodeSource支持目录与非JDK的jar连接且拒绝字节不符`() {
-        val root = Files.createTempDirectory("mpsv capability resource ").toFile()
+        val root = Files.createTempDirectory("sqlv capability resource ").toFile()
         try {
             val entry = "sample/nested/Probe.class"
             val bytes = byteArrayOf(1, 2, 3, 4)

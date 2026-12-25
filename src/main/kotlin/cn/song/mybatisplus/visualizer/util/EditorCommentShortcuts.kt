@@ -52,7 +52,7 @@ import com.intellij.openapi.util.TextRange
 internal object EditorCommentShortcuts {
 
     /** 打标 Key：userData 在场 = 该编辑器的行注释走本接管。 */
-    private val MARKER = Key.create<Boolean>("mpsv.editor.lineCommentDash")
+    private val MARKER = Key.create<Boolean>("sqlv.editor.lineCommentDash")
 
     /** 行注释插入前缀（PG/MySQL 通用双横线）。 */
     private const val DASH_PREFIX = "--"

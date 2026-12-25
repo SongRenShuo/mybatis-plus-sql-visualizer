@@ -221,7 +221,7 @@ class SqlLogAutoSaver(
     private fun ensureExecutor(): java.util.concurrent.ExecutorService {
         executor?.takeIf { !it.isShutdown }?.let { return it }
         val new = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "mpsv-sql-history-autosave").apply { isDaemon = true }
+            Thread(r, "sqlv-sql-history-autosave").apply { isDaemon = true }
         }
         executor = new
         return new

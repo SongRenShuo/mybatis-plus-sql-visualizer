@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui
 
+import cn.song.mybatisplus.visualizer.util.LegacyKeyCompat
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -90,7 +91,8 @@ class ParamSchemeManagerDialog(
     }
 
     /** O-80：尺寸/位置记忆（SqlSuppressManagerDialog/ErrorReportDialog 同惯例，零自持久化）。 */
-    override fun getDimensionServiceKey(): String = DIMENSION_SERVICE_KEY
+    override fun getDimensionServiceKey(): String =
+        LegacyKeyCompat.migrateDimensionKey(DIMENSION_SERVICE_KEY, LEGACY_DIMENSION_SERVICE_KEY)
 
     override fun createCenterPanel(): JComponent {
         schemeList.cellRenderer = SchemeRowRenderer()
@@ -395,7 +397,10 @@ class ParamSchemeManagerDialog(
         const val DIALOG_HEIGHT = 320
 
         /** O-80：DimensionService 键（尺寸/位置记忆；getDimensionServiceKey 返回）。 */
-        const val DIMENSION_SERVICE_KEY = "mpsv.paramscheme.manager.dialog"
+        const val DIMENSION_SERVICE_KEY = "sqlv.paramscheme.manager.dialog"
+
+        /** T-SqlvNaming：旧版已落盘键，仅在迁移时读取，绝不回写。 */
+        private const val LEGACY_DIMENSION_SERVICE_KEY = "mpsv.paramscheme.manager.dialog"
 
         /** O-80：最小尺寸兜底（中心面板 minimumSize；量级=按钮行不折行+列表可读）。 */
         const val MIN_WIDTH = 360
