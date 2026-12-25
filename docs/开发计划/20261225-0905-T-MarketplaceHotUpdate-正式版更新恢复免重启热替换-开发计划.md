@@ -160,5 +160,13 @@ internal var dynamicInstaller: (PluginUpdateStatus.Update, InstallCallbacks) -> 
 
 - 计划 §4.3 的 seam 签名 `(Update, InstallCallbacks) -> Unit` 改为 `(Any?, InstallCallbacks, () -> Unit) -> Unit`：多出的第三个参数是 `restartInstaller`（兜底要在 `RouteChecker` 内调 `installPluginUpdate`，那是 checker 的 protected 成员）；第一个参数用 `Any?` 是为了单测不构造平台 `Update`（单测传 `null`）。
 - `InstallCallbacks.onSuccess` 由 `() -> Unit` 改成 `(InstallOutcome) -> Unit`：HOT/RESTART 文案不同，且通知结构不变。
-- `InstallOutcome` 只有 `HOT` / `RESTART` / `FAILED` 三值；「能力面不可用 → 落回 `installPluginUpdate`」不进枚举，由 `restartInstaller` 回调直接承接（避免把「不适用」混进结果值域）。
+- `InstallOutcome` 只有 `HOT` / `RESTART` / `FAILED` 三值；「能力面不可用 → 落回 `installPluginUpdate`」不进枚举，由 `restartInstaller` 回调直接承接（避免把「不适用」混进结果值域）。**合流门禁修正 `0da6c9603` 已删 `FAILED`**（`EnumReachabilityGuardTest` 判死常量：失败路径直接走 `onError`，`FAILED` 无产出点），现为二值 `HOT` / `RESTART`。
+
+## 八、真机回执与热修（2026-12-25，T-MarketplaceHotUpdateHotfix）
+
+- **真机（用户日常 IDEA 2026.3，IU-263.9005.84；插件 2026.12.19）**：10:56:49 检查更新命中 `2026.12.21 (MARKETPLACE)` → 10:57:24 `PluginDownloader` 经 `pluginManager?...` 下载成功（`prepareToInstall` true）→ 10:57:57 `IdePluginMarketplaceRoute - marketplace hot install: installDynamically failed — Access is allowed from Event Dispatch Thread (EDT) only`（栈：`PluginDownloader.installDynamically(PluginDownloader.kt:305)` → `runWithModalProgressBlocking` → `LaterInvocator.enterModal`）→ 走 `onError` 回退 T2 打开插件页。
+- **根因**：263 的 `PluginDownloader.installDynamically` 内部走 `runWithModalProgressBlocking`，`LaterInvocator.enterModal` 断言 **EDT only**；我们的热装任务在 `Task.Backgroundable` 池线程上调它。243 平台自己也是在 `PluginInstallOperation.java:308/378` 的 `invokeAndWait` 里调它（`PluginInstaller.installAndLoadDynamicPlugin`）。
+- **修复（`dc15a9f90`）**：新增 `edtRunner` seam（默认 `Application.invokeAndWait`，已在 EDT / 无应用时就地执行）+ `internal fun runOnEdtAndWait`（异常原样抛回，调用方仍按 `FatalErrors` 分流）；`installDynamically` 的反射调用包进 `runOnEdtAndWait`；`resetForTest` 复位 seam；KDoc 订正（`prepareToInstall` 后台线程 / `installDynamically` 必须 EDT）。
+- **读数**：`:test --tests IdePluginMarketplaceRouteTest --tests BannedApiScanRuleTest --tests GuardSelfTestCoverageMetaGuardTest` **39-0-0-0**（路由 19＝原 16＋新增 3：`edtRunner` seam 派发 / 失败原样抛回 / 源码锚点「`installDynamically` 调用必须包在 `runOnEdtAndWait` 里」）；反向探针把 `runOnEdtAndWait {` 改 `run {` → 恰红 1 例（`installDynamicallyCallSiteIsWrappedInEdtDispatch`）→ 还原复绿。
+- **待办**：重打测试包（`deed.67.f5`）让用户在 263 上重测；真机通过后回填本节的 `appliedWithoutRestart=true` 读数。
 

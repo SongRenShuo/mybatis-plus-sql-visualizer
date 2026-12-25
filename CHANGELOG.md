@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- **热替换改在 EDT 调 `installDynamically`（T-MarketplaceHotUpdateHotfix，`dc15a9f90`）**：263 上后台线程调会抛 EDT only 并退化打开插件页
 - **Marketplace 更新恢复免重启热替换（T-MarketplaceHotUpdate，`614acbdde`）**：改走平台 `installDynamically`，成功即生效提示版本号，需重启仍给重启文案
 
 ## [2026.12.24] - 2026-12-24
