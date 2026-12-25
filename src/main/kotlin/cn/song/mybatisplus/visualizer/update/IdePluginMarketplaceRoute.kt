@@ -570,31 +570,45 @@ object IdePluginMarketplaceRoute {
     ) : StandalonePluginUpdateChecker(pluginId, updateTimestampProperty, notificationGroup, icon) {
 
         fun start() {
-            queueUpdateCheck { status ->
-                // 只用「是不是 Update」这一条判定（不写穷尽 when，各代子类数不同）
-                val update = status as? PluginUpdateStatus.Update
-                if (update != null && update.pluginDescriptor.version == manifest.version) {
-                    // 方案 A：命中同版本 Update → 先试平台热装（installDynamically）；
-                    // 只有平台能力面不可用时才落回 installPluginUpdate（现状重启路径）。
-                    onMatchedUpdate(
-                        update = update,
-                        callbacks = callbacks,
-                        restartInstaller = {
-                            // 平台重启安装的成功语义就是「已装，需重启」
-                            installPluginUpdate(
-                                update,
-                                { callbacks.onSuccess(InstallOutcome.RESTART) },
-                                callbacks.onCancel,
-                                callbacks.onError,
+            // T-MarketplaceHotUpdateHotfix2（2026-12-25 真机）：点击「立即安装」后**立刻**起一个后台任务
+            // 跑平台侧更新检查（`updateCheck`，它本来就要求后台线程）。不用 `queueUpdateCheck`：
+            // 那把检查挂在 `Alarm(updateDelay=2s)` 上、且要等 EDT 调度——IDE 刚启动忙的时候能把
+            // 首屏拖到几十秒（真机日志：通知 12:25:39 → 平台 MarketplaceRequests 12:26:52 才发），
+            // 用户侧表现成「点了没反应」。这里进度条在点击瞬间就出现，检查完再进下载任务。
+            ProgressManager.getInstance().run(object : Task.Backgroundable(
+                /* project = */ null,
+                /* title = */ MpSqlVisualizerBundle.message("update.task.check"),
+                /* canBeCancelled = */ true,
+            ) {
+                override fun run(indicator: ProgressIndicator) {
+                    indicator.isIndeterminate = true
+                    updateCheck { status ->
+                        // 只用「是不是 Update」这一条判定（不写穷尽 when，各代子类数不同）
+                        val update = status as? PluginUpdateStatus.Update
+                        if (update != null && update.pluginDescriptor.version == manifest.version) {
+                            // 方案 A：命中同版本 Update → 先试平台热装（installDynamically）；
+                            // 只有平台能力面不可用时才落回 installPluginUpdate（现状重启路径）。
+                            onMatchedUpdate(
+                                update = update,
+                                callbacks = callbacks,
+                                restartInstaller = {
+                                    // 平台重启安装的成功语义就是「已装，需重启」
+                                    installPluginUpdate(
+                                        update,
+                                        { callbacks.onSuccess(InstallOutcome.RESTART) },
+                                        callbacks.onCancel,
+                                        callbacks.onError,
+                                    )
+                                },
                             )
-                        },
-                    )
-                } else {
-                    // 版本不符 / 已是最新 / 检查失败 / 其它子类 —— 一律回退打开插件页
-                    onFallback()
+                        } else {
+                            // 版本不符 / 已是最新 / 检查失败 / 其它子类 —— 一律回退打开插件页
+                            onFallback()
+                        }
+                        false
+                    }
                 }
-                false
-            }
+            })
         }
     }
 

@@ -272,6 +272,20 @@ class IdePluginMarketplaceRouteTest {
     }
 
     @Test
+    fun routeCheckerRunsPlatformCheckInImmediateBackgroundTask() {
+        // 真机 2026.3：点击「立即安装」后 queueUpdateCheck 的 2s Alarm + EDT 调度把首屏拖了几十秒
+        // （通知 12:25:39 → 平台 MarketplaceRequests 12:26:52）；改为立即起的 Task.Backgroundable 里直接调 updateCheck
+        val src = File("src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRoute.kt").readText()
+        val startIdx = src.indexOf("fun start() {")
+        assertTrue("找不到 RouteChecker.start()", startIdx > 0)
+        val window = src.substring(startIdx, minOf(src.length, startIdx + 1600))
+            .lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        assertTrue("start() 必须在 Task.Backgroundable 里跑平台检查", window.contains("Task.Backgroundable"))
+        assertTrue("start() 必须直接调 updateCheck（不再走 queueUpdateCheck 的 Alarm 延迟）", window.contains("updateCheck {"))
+        assertTrue("start() 不得再调用 queueUpdateCheck", !window.contains("queueUpdateCheck"))
+    }
+
+    @Test
     fun installDynamicallyCallSiteIsWrappedInEdtDispatch() {
         // 263 的 PluginDownloader.installDynamically 内部 runWithModalProgressBlocking → 断言 EDT only；
         // 留在后台线程调会抛 "Access is allowed from Event Dispatch Thread (EDT) only"（2026-12-25 真机实测）
