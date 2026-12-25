@@ -2,7 +2,7 @@
 
 - **立项日**：2026-12-15（Tuesday）
 - **编号声明**：本册新占 **D338**（用户报障，「检查更新」变慢，已由调研核实为**设计性能问题**）。实测 `grep -rl "D338" docs/` 零命中（D337 已被 `T-MultiValueGate` 占用，按纪律取下一个）；本册非新需求，不占 FR 号（沿用既有「用户报障」口径）。
-- **状态**：🟢 已拍板并实施 · 车道待合（2026-12-15 14:36 立项；车道 `lane/update-check-perf`，**未 push、未 merge**，合流由主控做）。**读数**：定向 `update.*` 全包 **322 例 0 失败 0 错误 0 跳过**（含新增 `PluginUpdateRunnerCheckPerfTest` 7 例）；最小门禁 `GuardSelfTestCoverageMetaGuardTest` **8/0/0/0**；**反向验证**——撤掉短路 → `PluginUpdateRunnerCheckPerfTest.Gitee已Available时短路…` 与 `MarketplaceUpdateProbeTest.双源合并表` **恰红 2 例**（市场 `2026.12.16` / `2026.12.9` 反超 Gitee），恢复 → 全绿。
+- **状态**：✅ 已实施 · 已合 master（2026-12-15 15:11 `--no-ff` merge `02bcef56b`，车道 `lane/update-check-perf` 提交 `9eef34678`；车道分支与工作树已随合流清理；2026-12-24 状态订正——原「待合流」为过期状态）。**读数**：定向 `update.*` 全包 **322 例 0 失败 0 错误 0 跳过**（含新增 `PluginUpdateRunnerCheckPerfTest` 7 例）；最小门禁 `GuardSelfTestCoverageMetaGuardTest` **8/0/0/0**；**反向验证**——撤掉短路 → `PluginUpdateRunnerCheckPerfTest.Gitee已Available时短路…` 与 `MarketplaceUpdateProbeTest.双源合并表` **恰红 2 例**（市场 `2026.12.16` / `2026.12.9` 反超 Gitee），恢复 → 全绿。
 
 ---
 
