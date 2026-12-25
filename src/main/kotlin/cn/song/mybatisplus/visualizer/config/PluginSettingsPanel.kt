@@ -556,6 +556,14 @@ class PluginSettingsPanel @JvmOverloads constructor(
      */
     internal val callSiteSqlPreviewCheck = JBCheckBox(MpSqlVisualizerBundle.message("settings.callSitePreview"))
 
+    /**
+     * FR-0063：调用处（上一层）跳转图标开关（默认**关**）。
+     *
+     * 语义见 [PluginSettings.State.callSiteNavIconEnabled]；变更后需重算已打开文件的
+     * gutter（`apply` 内按旧值比对触发 `refreshGutterLineMarkers()`）。
+     */
+    internal val callSiteNavIconCheck = JBCheckBox(MpSqlVisualizerBundle.message("settings.callSiteNavIcon"))
+
     /** mapper XML 语法高亮注入开关（T-XmlSynHi D4=T-PerfSweep16 F46 补 UI）：State.xmlSynHiEnabled 字段原有，此前无面板入口。 */
     internal val xmlSynHiCheck = JBCheckBox(MpSqlVisualizerBundle.message("settings.xmlSynHi"))
 
@@ -1153,6 +1161,11 @@ class PluginSettingsPanel @JvmOverloads constructor(
         callSiteSqlPreviewCheck.isSelected = checked
     }
 
+    /** FR-0063：调用处（上一层）跳转图标开关设置入口（测试用）——与用户勾选同一路径（isModified/apply/reset 检测）。 */
+    internal fun setCallSiteNavIconCheck(checked: Boolean) {
+        callSiteNavIconCheck.isSelected = checked
+    }
+
     /** T-TenantLine：租户列名输入框设置入口（测试用）——与用户输入同一路径（isModified/apply 检测）。 */
     internal fun setTenantColumnName(value: String) {
         tenantColumnNameField.text = value
@@ -1411,6 +1424,8 @@ class PluginSettingsPanel @JvmOverloads constructor(
             || ibatisXmlCheck.isSelected != s.ibatisXmlEnabled
             // T-CallSitePreview T5：调用处上一层预览开关（漏挂 isModified → 勾选后 Apply 不启用）
             || callSiteSqlPreviewCheck.isSelected != s.callSiteSqlPreviewEnabled
+            // FR-0063：调用处（上一层）跳转图标开关（漏挂 isModified → 勾选后 Apply 不启用）
+            || callSiteNavIconCheck.isSelected != s.callSiteNavIconEnabled
             // T-PagesHql：源语言档变更即为 modified（漏挂会让下拉改了 Apply 不启用）
             || (pagesSourceCombo.selectedItem as? PagesSourceOption)?.value != s.pagesXmlSourceMode
             || (consolePrepCombo.selectedItem as? ConsolePrepOption)?.value != s.consolePrepMode
@@ -1481,6 +1496,8 @@ class PluginSettingsPanel @JvmOverloads constructor(
         val yieldBefore = s.mapperNavYieldToCodeHelper
         // T-CallSitePreview T5：调用处上一层预览开关旧值（变化后同样重算 gutter）
         val callSitePreviewBefore = s.callSiteSqlPreviewEnabled
+        // FR-0063：调用处（上一层）跳转图标开关旧值（变化后同样重算 gutter）
+        val callSiteNavBefore = s.callSiteNavIconEnabled
         // M19.1：语言变更判定包含「待应用」标记——写穿后（combo 与 state 已一致）仍报告一次变更，
         // 触发调用方 rebuild；消费后清除标记（后续 apply 幂等）
         val languageChanged = languagePending || (languageCombo.selectedItem as? LanguageOption)?.value != s.language
@@ -1613,6 +1630,9 @@ class PluginSettingsPanel @JvmOverloads constructor(
             // 否则用户勾选后要重开文件才看到图标（T5 验收：关→开→关切换后即生效）
             s.callSiteSqlPreviewEnabled = callSiteSqlPreviewCheck.isSelected
             if (callSitePreviewBefore != s.callSiteSqlPreviewEnabled) refreshGutterLineMarkers()
+            // FR-0063：调用处（上一层）跳转图标开关写回；变化后立即重算已打开文件的 gutter
+            s.callSiteNavIconEnabled = callSiteNavIconCheck.isSelected
+            if (callSiteNavBefore != s.callSiteNavIconEnabled) refreshGutterLineMarkers()
             // T-PagesHql：maintainPage 源语言档写回（随 UI 分区，读写判定同归属）
             s.pagesXmlSourceMode = (pagesSourceCombo.selectedItem as? PagesSourceOption)?.value
                 ?: PluginSettings.PAGES_SOURCE_AUTO
@@ -1742,6 +1762,8 @@ class PluginSettingsPanel @JvmOverloads constructor(
             ibatisXmlCheck.isSelected = s.ibatisXmlEnabled
             // T-CallSitePreview T5：调用处上一层预览开关回填（漏挂 → 重开设置页丢勾选）
             callSiteSqlPreviewCheck.isSelected = s.callSiteSqlPreviewEnabled
+            // FR-0063：调用处（上一层）跳转图标开关回填（漏挂 → 重开设置页丢勾选）
+            callSiteNavIconCheck.isSelected = s.callSiteNavIconEnabled
             // T-PagesHql：maintainPage 源语言档回填
             pagesSourceCombo.selectedItem = pagesSourceOptions().firstOrNull { it.value == s.pagesXmlSourceMode }
                 ?: pagesSourceOptions().first()
