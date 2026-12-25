@@ -5,13 +5,21 @@
 #   bash dev-support/e2e-fake-ide/run-e2e.sh
 #
 # 产物：
-#   logs/probe.log    探针全量日志（帧级：时刻/命令/摘要 + 断言 PASS/FAIL）
-#   logs/app.log      应用 stdout+stderr（agent 的 System.err 诊断打点在此）
-#   logs/run-meta.txt 本次运行的环境与参数快照
+#   logs/probe.log         探针全量日志（帧级：时刻/命令/摘要 + 断言 PASS/FAIL）
+#   logs/app.log           应用 stdout+stderr（agent 的 System.err 诊断打点在此）
+#   logs/run-meta.txt      本次运行的环境与参数快照
+#   logs/cases/<case>.json 逐例 JSON（按 E2E_SCRIPT 的 mark 分节；含每条断言）
+#   logs/summary.json      汇总 JSON（可断点续跑：重跑跳过已 passed 的用例）
 #
-# 退出码：0 = 探针全部断言通过；非 0 = 有断言失败（详见 logs/probe.log 的 SUMMARY 段）。
+# 退出码：0 = 全部用例通过且探针全部断言通过；1 = 有断言失败；2 = 身份围栏拒绝或
+#         HELLO 从未到达（配置故障，与通用 300s 超时 124 拆开）；3 = 前置缺失/环境错误。
 #
 # 可用环境变量覆盖：AGENT_JAR / DEMO_DIR / MVN / PROBE_PORT / APP_PORT / APP_URL_BASE
+#   E2E_RESUME=1（默认；=0 清空本脚本用例 JSON 强制全跑）
+#   E2E_HELLO_TIMEOUT=90（秒；HELLO 从未到达的独立有界窗口）
+#   E2E_SANDBOX_ROOT=<隔离沙盒根>（可选；设了就在 HELLO 到达后调用 check-sandbox-preflight.py
+#                                   --identity-only 复核目标身份，拒绝即退出码 2，不误伤真机）
+#   E2E_CASES_DIR / E2E_SUMMARY / PYTHON_BIN
 
 set -u
 
@@ -49,6 +57,12 @@ if ! command -v javac >/dev/null 2>&1 || ! command -v java >/dev/null 2>&1; then
   echo "           或 ./gradlew e2eFakeIde -Pe2eJavaHome=<jdk 路径>"
   exit 3
 fi
+PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)}"
+if [ -z "$PYTHON_BIN" ]; then
+  echo "缺少 python（逐例 JSON 与断点续跑依赖 python 标准库）。" >&2
+  exit 3
+fi
+export PYTHONIOENCODING=utf-8
 
 AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar}"
 
@@ -89,9 +103,16 @@ LOGLEVEL="${LOGLEVEL:-info}"
 DEMO_PROFILE="${DEMO_PROFILE:-mysql}"
 APP_MAIN="${APP_MAIN:-cn.song.mpjdemo.MybatisPlusJoinDemoApplication}"
 E2E_SCRIPT="${E2E_SCRIPT:-$HERE/script-e2e.txt}"
+# P0-8：逐例 JSON 与断点续跑参数
+E2E_RESUME="${E2E_RESUME:-1}"
+E2E_HELLO_TIMEOUT="${E2E_HELLO_TIMEOUT:-90}"
+E2E_SANDBOX_ROOT="${E2E_SANDBOX_ROOT:-}"
 
 case "$APP_PORT" in
   ''|*[!0-9]*) echo "无效应用端口：$APP_PORT" >&2; exit 3 ;;
+esac
+case "$E2E_HELLO_TIMEOUT" in
+  ''|*[!0-9]*) echo "无效 E2E_HELLO_TIMEOUT：$E2E_HELLO_TIMEOUT" >&2; exit 3 ;;
 esac
 if [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65525 ]; then
   echo "应用端口超出可回退范围：$APP_PORT" >&2
@@ -117,21 +138,152 @@ PROBE_LOG="$LOGS/probe.log"
 APP_LOG="$LOGS/app.log"
 META="$LOGS/run-meta.txt"
 PROBE_CONSOLE="$LOGS/probe.console.log"
+CASES_DIR="${E2E_CASES_DIR:-$LOGS/cases}"
+SUMMARY_JSON="${E2E_SUMMARY:-$LOGS/summary.json}"
+E2E_PLAN="$HERE/build/e2e-plan.json"
+RESOLVED_SCRIPT="$HERE/build/script-e2e-$APP_PORT.txt"
 
-mkdir -p "$LOGS"
+mkdir -p "$LOGS" "$CASES_DIR" "$HERE/build"
+# 续跑保留上一轮逐例 JSON；探针日志只记本轮，先把上一轮留档
+if [ -s "$PROBE_LOG" ]; then cp "$PROBE_LOG" "$LOGS/probe.prev.log"; fi
 : > "$PROBE_LOG"
 : > "$APP_LOG"
 
 echo "=== T-AgentE2EFakeIde 端到端验证 ==="
 
 # ── 1) 探针编译 ────────────────────────────────────────────────
-echo "[1/6] 编译假 IDE 探针"
+echo "[1/7] 编译假 IDE 探针"
 mkdir -p "$HERE/build"
 javac -encoding UTF-8 -d "$HERE/build" "$HERE/FakeIde.java" || { echo "探针编译失败"; exit 3; }
-RESOLVED_SCRIPT="$HERE/build/script-e2e-$APP_PORT.txt"
-sed "s|http://localhost:8082/|http://localhost:$APP_PORT/|g" "$E2E_SCRIPT" > "$RESOLVED_SCRIPT" || exit 3
 
-# ── 2) agent 产物检查 ─────────────────────────────────────────
+# ── 2) 按 mark 分节规划待跑用例（可断点续跑，不静默跳过） ────────
+echo "[2/7] 规划逐例 JSON（resume=$E2E_RESUME）"
+export E2E_SCRIPT RESOLVED_SCRIPT CASES_DIR SUMMARY_JSON E2E_PLAN E2E_RESUME
+"$PYTHON_BIN" - <<'PY' || { echo "逐例规划失败"; exit 3; }
+import json, os, re
+
+script = os.environ['E2E_SCRIPT']
+out_script = os.environ['RESOLVED_SCRIPT']
+cases_dir = os.environ['CASES_DIR']
+plan_path = os.environ['E2E_PLAN']
+resume = os.environ.get('E2E_RESUME', '1') != '0'
+
+def safe_id(cid):
+    return re.sub(r'[^0-9A-Za-z_\-\u4e00-\u9fff]+', '_', cid).strip('_') or 'case'
+
+def parse_mark(rest):
+    # "0 握手：..." / "A 停采生效：..." 用空格分；"收口：再停采一次..." 无空格，用中文冒号分
+    parts = rest.split(None, 1)
+    first = parts[0] if parts else 'case'
+    if '：' in first or ':' in first:
+        m = re.split(r'[：:]', rest, maxsplit=1)
+        return m[0].strip(), m[1].strip() if len(m) > 1 else ''
+    return first, parts[1].strip() if len(parts) > 1 else ''
+
+lines = [l.rstrip('\r\n') for l in open(script, encoding='utf-8')]
+preamble, blocks, cur = [], [], None
+for raw in lines:
+    s = raw.strip()
+    if not s or s.startswith('#'):
+        continue
+    if s.startswith('mark '):
+        cid, title = parse_mark(s[5:].strip())
+        cur = {'id': cid, 'title': title, 'lines': []}
+        blocks.append(cur)
+    elif cur is None:
+        preamble.append(s)
+    else:
+        cur['lines'].append(s)
+
+# 从首节抽出握手/就绪等待指令：本轮跑首节时保留原位，续跑跳过首节时提到最前
+setup = [l for l in preamble + (blocks[0]['lines'] if blocks else [])
+         if l.startswith('wait-hello ') or l.startswith('wait-http ')]
+if blocks:
+    blocks[0]['lines'] = [l for l in blocks[0]['lines']
+                          if not (l.startswith('wait-hello ') or l.startswith('wait-http '))]
+
+results = {}
+for b in blocks:
+    p = os.path.join(cases_dir, safe_id(b['id']) + '.json')
+    if not resume and os.path.exists(p):
+        os.remove(p)  # 只删本脚本登记的用例 JSON，绝不删其它产物
+    if os.path.isfile(p):
+        try:
+            results[b['id']] = json.load(open(p, encoding='utf-8'))
+        except (OSError, ValueError):
+            results[b['id']] = {}
+
+pending = [b for b in blocks if results.get(b['id'], {}).get('passed') is not True]
+pending_ids = {b['id'] for b in pending}
+done_ids = [b['id'] for b in blocks if b['id'] not in pending_ids]
+first_is_pending = bool(pending and blocks and pending[0]['id'] == blocks[0]['id'])
+
+with open(out_script, 'w', encoding='utf-8') as fh:
+    fh.write('# 自动生成：E2E_SCRIPT 按 mark 拆分后的本轮待跑用例（done=%d, pending=%d）\n'
+             % (len(done_ids), len(pending)))
+    if setup and not first_is_pending:
+        fh.write('\n'.join(setup) + '\n')
+    for b in pending:
+        fh.write('mark %s %s\n' % (b['id'], b['title']))
+        body = b['lines'] + (setup if (b is blocks[0] and first_is_pending) else [])
+        if body:
+            fh.write('\n'.join(body) + '\n')
+    fh.write('summary\nquit\n')
+
+plan = {
+    'script': script, 'setup': setup,
+    'all': [{'id': b['id'], 'title': b['title']} for b in blocks],
+    'pending': [b['id'] for b in pending], 'done': done_ids,
+}
+with open(plan_path, 'w', encoding='utf-8') as fh:
+    json.dump(plan, fh, ensure_ascii=False, indent=2)
+print('PLAN total=%d done=%d pending=%s' % (len(blocks), len(done_ids), ','.join(plan['pending']) or '-'))
+PY
+
+if [ ! -s "$RESOLVED_SCRIPT" ]; then
+  echo "逐例脚本为空：E2E_SCRIPT 缺少 mark 分节？$E2E_SCRIPT" >&2
+  exit 3
+fi
+CASE_TOTAL="$("$PYTHON_BIN" -c 'import json,os; print(len(json.load(open(os.environ["E2E_PLAN"],encoding="utf-8"))["all"]))')"
+CASE_PENDING="$("$PYTHON_BIN" -c 'import json,os,sys; print(len(json.load(open(os.environ["E2E_PLAN"],encoding="utf-8"))["pending"]))')"
+if [ "$CASE_PENDING" = "0" ]; then
+  echo "      所有用例已有 passed JSON（$CASE_TOTAL/$CASE_TOTAL），断点续跑无需重启 JVM"
+  export PROBE_LOG APP_LOG META E2E_PLAN CASES_DIR SUMMARY_JSON E2E_RESUME
+  export HELLO_NEVER_STARTED=0 E2E_IDENTITY_REFUSAL=0 PROBE_RC=0
+  "$PYTHON_BIN" - <<'PY'
+import json, os, re
+plan = json.load(open(os.environ['E2E_PLAN'], encoding='utf-8'))
+cases_dir, summary_path = os.environ['CASES_DIR'], os.environ['SUMMARY_JSON']
+def safe_id(cid):
+    return re.sub(r'[^0-9A-Za-z_\-\u4e00-\u9fff]+', '_', cid).strip('_') or 'case'
+rows = []
+for c in plan['all']:
+    p = os.path.join(cases_dir, safe_id(c['id']) + '.json')
+    d = json.load(open(p, encoding='utf-8')) if os.path.isfile(p) else {'status': 'pending', 'passed': False}
+    rows.append({'id': c['id'], 'title': c['title'], 'status': d.get('status', 'pending'),
+                 'passed': d.get('passed', False)})
+summary = {'script': plan['script'], 'generated_at': __import__('datetime').datetime.now().isoformat(timespec='seconds'),
+           'probe_rc': 0, 'resumable': True, 'total': len(rows),
+           'passed': sum(1 for r in rows if r['passed']),
+           'failed': sum(1 for r in rows if r['status'] == 'failed'),
+           'never_started': sum(1 for r in rows if r['status'] == 'never_started'),
+           'pending': sum(1 for r in rows if r['status'] == 'pending'),
+           'cases': rows}
+with open(summary_path, 'w', encoding='utf-8') as fh:
+    json.dump(summary, fh, ensure_ascii=False, indent=2)
+print('SUMMARY total=%d passed=%d failed=%d pending=%d -> %s'
+      % (summary['total'], summary['passed'], summary['failed'], summary['pending'], summary_path))
+PY
+  echo
+  echo "=== 产物 ==="
+  echo "  逐例 JSON                  : $CASES_DIR"
+  echo "  汇总 JSON                  : $SUMMARY_JSON"
+  echo
+  echo "退出码 = 0"
+  exit 0
+fi
+
+# ── 3) agent 产物检查 ─────────────────────────────────────────
 if [ ! -f "$AGENT_JAR" ]; then
   echo "缺少 agent jar：$AGENT_JAR"
   echo "请先构建：cd $REPO_ROOT && ./gradlew :sql-visualizer-agent:agentFatJar \\"
@@ -140,7 +292,7 @@ if [ ! -f "$AGENT_JAR" ]; then
 fi
 echo "      agent jar: $(ls -la "$AGENT_JAR" | awk '{print $5" bytes  "$6" "$7" "$8}')"
 
-# ── 3) 应用 classpath / 编译 ──────────────────────────────────
+# ── 4) 应用 classpath / 编译 ──────────────────────────────────
 # T-AgentResiduals R7：本脚本已挂 gradle 任务 e2eFakeIde / releaseGate——前置缺失一律**硬失败 + 给指引**，
 # 不静默跳过（跳过＝把「没验」伪装成「验过」）。
 if [ ! -d "$DEMO_DIR" ]; then
@@ -152,7 +304,7 @@ if [ ! -d "$DEMO_DIR" ]; then
 fi
 CP_FILE="$DEMO_DIR/target/e2e-cp.txt"
 if [ ! -f "$CP_FILE" ]; then
-  echo "[2/6] 生成 demo classpath（$CP_FILE）"
+  echo "[3/7] 生成 demo classpath（$CP_FILE）"
   ( cd "$DEMO_DIR" && "$MVN" -q $MVN_OFFLINE_FLAG dependency:build-classpath -Dmdep.outputFile=target/e2e-cp.txt ) || {
     echo "classpath 生成失败（离线模式时确认 ~/.m2 已有依赖；CI 上可传 MVN_OFFLINE=0）"; exit 3; }
 fi
@@ -162,8 +314,106 @@ if [ ! -d "$DEMO_DIR/target/classes" ]; then
 fi
 APP_CP="$(winpath "$DEMO_DIR/target/classes");$(cat "$CP_FILE")"
 
-# ── 4) 起探针（必须先于应用：agent 在 premain 阶段回连） ──────
-echo "[3/6] 启动假 IDE 探针 127.0.0.1:$PROBE_PORT"
+# 只清理本轮 HELLO 身份的应用进程；MSYS PID 与 Windows PID 不同域，绝不误杀端口新占用者。
+stop_app() {
+  kill "$APP_PID" 2>/dev/null
+  sleep 1
+  kill -9 "$APP_PID" 2>/dev/null
+  if netstat -ano 2>/dev/null | grep -q ":$APP_PORT .*LISTENING"; then
+    WIN_PID="$(netstat -ano 2>/dev/null | grep ":$APP_PORT .*LISTENING" | head -1 | awk '{print $NF}')"
+    AGENT_WIN_PID="$(grep -am1 -oE 'HELLO pid=[0-9]+' "$PROBE_LOG" | cut -d= -f2)"
+    if [ -n "${WIN_PID:-}" ] && [ "$WIN_PID" = "$AGENT_WIN_PID" ]; then
+      echo "      本轮应用仍监听端口 $APP_PORT，taskkill Windows PID=$WIN_PID"
+      taskkill //F //PID "$WIN_PID" >/dev/null 2>&1
+    else
+      echo "      端口 $APP_PORT 的监听进程不属于本轮应用，不执行 taskkill"
+    fi
+  fi
+}
+
+# 逐例 JSON 落盘 + summary.json 汇总（读探针日志的 mark 分节与断言）
+collect_results() {
+  export PROBE_LOG APP_LOG META E2E_PLAN CASES_DIR SUMMARY_JSON E2E_RESUME
+  export HELLO_NEVER_STARTED="${HELLO_NEVER_STARTED:-0}" E2E_IDENTITY_REFUSAL="${E2E_IDENTITY_REFUSAL:-0}"
+  export PROBE_RC="${PROBE_RC:-1}" FAIL_REASON="${FAIL_REASON:-}"
+  "$PYTHON_BIN" - <<'PY'
+import datetime, json, os, re, sys
+
+plan = json.load(open(os.environ['E2E_PLAN'], encoding='utf-8'))
+cases_dir, summary_path = os.environ['CASES_DIR'], os.environ['SUMMARY_JSON']
+probe_log = os.environ['PROBE_LOG']
+probe_rc = int(os.environ.get('PROBE_RC', '1'))
+hello_never = os.environ.get('HELLO_NEVER_STARTED', '0') == '1'
+identity_refusal = os.environ.get('E2E_IDENTITY_REFUSAL', '0') == '1'
+fail_reason = os.environ.get('FAIL_REASON', '')
+
+def safe_id(cid):
+    return re.sub(r'[^0-9A-Za-z_\-\u4e00-\u9fff]+', '_', cid).strip('_') or 'case'
+
+sections = {}
+cur = None
+if os.path.isfile(probe_log):
+    with open(probe_log, encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            m = re.search(r'======== (.*?) ========', line)
+            if m:
+                cur = m.group(1).strip().split(None, 1)[0] if m.group(1).strip() else 'case'
+                sections.setdefault(cur, []).append([])
+            elif cur is not None:
+                m2 = re.search(r'\b(PASS|FAIL)\s+(.*)$', line)
+                if m2:
+                    sections[cur][-1].append({'result': m2.group(1), 'text': m2.group(2).strip()})
+
+reason = ('HELLO 从未到达（agent 未回连，配置故障，非通用超时）' if hello_never else
+          '目标身份围栏拒绝：非隔离实例（exit 2，不误伤真机）' if identity_refusal else fail_reason)
+now = datetime.datetime.now().isoformat(timespec='seconds')
+for cid in plan['pending']:
+    secs = sections.get(cid, [])
+    assertions = [a for sec in secs for a in sec]
+    passes = [a for a in assertions if a['result'] == 'PASS']
+    fails = [a for a in assertions if a['result'] == 'FAIL']
+    if reason:
+        status = 'never_started'
+    elif not secs:
+        status = 'never_started'
+    elif fails or not passes:
+        status = 'failed'
+    else:
+        status = 'passed'
+    rec = {'id': cid, 'title': next((c['title'] for c in plan['all'] if c['id'] == cid), ''),
+           'status': status, 'passed': status == 'passed', 'assertions': assertions,
+           'pass_count': len(passes), 'fail_count': len(fails), 'probe_rc': probe_rc,
+           'finished_at': now, 'probe_log': probe_log}
+    if status != 'passed':
+        rec['error'] = reason or ('case never started (probe rc=%d)' % probe_rc)
+    with open(os.path.join(cases_dir, safe_id(cid) + '.json'), 'w', encoding='utf-8') as fh:
+        json.dump(rec, fh, ensure_ascii=False, indent=2)
+
+rows = []
+for c in plan['all']:
+    p = os.path.join(cases_dir, safe_id(c['id']) + '.json')
+    d = json.load(open(p, encoding='utf-8')) if os.path.isfile(p) else {'status': 'pending', 'passed': False}
+    rows.append({'id': c['id'], 'title': c['title'], 'status': d.get('status', 'pending'),
+                 'passed': bool(d.get('passed')), 'pass_count': d.get('pass_count', 0),
+                 'fail_count': d.get('fail_count', 0)})
+summary = {'script': plan['script'], 'generated_at': now, 'probe_rc': probe_rc, 'resumable': True,
+           'total': len(rows), 'passed': sum(1 for r in rows if r['passed']),
+           'failed': sum(1 for r in rows if r['status'] == 'failed'),
+           'never_started': sum(1 for r in rows if r['status'] == 'never_started'),
+           'pending': sum(1 for r in rows if r['status'] == 'pending'),
+           'cases': rows}
+with open(summary_path, 'w', encoding='utf-8') as fh:
+    json.dump(summary, fh, ensure_ascii=False, indent=2)
+print('CASES total=%d passed=%d failed=%d never_started=%d pending=%d -> %s'
+      % (summary['total'], summary['passed'], summary['failed'],
+         summary['never_started'], summary['pending'], summary_path))
+if summary['passed'] != summary['total'] or probe_rc != 0:
+    sys.exit(1)
+PY
+}
+
+# ── 5) 起探针（必须先于应用：agent 在 premain 阶段回连） ──────
+echo "[4/7] 启动假 IDE 探针 127.0.0.1:$PROBE_PORT"
 MSYS2_ARG_CONV_EXCL='*' java -cp "$(winpath "$HERE/build")" FakeIde \
   --port "$PROBE_PORT" --script "$(winpath "$RESOLVED_SCRIPT")" --log "$(winpath "$PROBE_LOG")" \
   > "$PROBE_CONSOLE" 2>&1 &
@@ -180,8 +430,8 @@ if ! grep -q "LISTENING" "$PROBE_LOG" 2>/dev/null; then
 fi
 echo "      探针已监听（pid=$PROBE_PID）"
 
-# ── 5) 起真实应用（-javaagent 注入，logLevel=info 打开定位器诊断） ──
-echo "[4/6] 启动 demo 应用（javaagent 注入）"
+# ── 6) 起真实应用（-javaagent 注入，logLevel=info 打开定位器诊断） ──
+echo "[5/7] 启动 demo 应用（javaagent 注入）"
 {
   echo "date=$(date -Iseconds)"
   echo "probe_port=$PROBE_PORT app_port=$APP_PORT loglevel=$LOGLEVEL"
@@ -189,6 +439,8 @@ echo "[4/6] 启动 demo 应用（javaagent 注入）"
   echo "agent_jar_sha256=$(sha256sum "$AGENT_JAR" | awk '{print $1}')"
   echo "demo_dir=$DEMO_DIR"
   echo "demo_profile=$DEMO_PROFILE app_main=$APP_MAIN e2e_script=$E2E_SCRIPT"
+  echo "e2e_resume=$E2E_RESUME case_total=$CASE_TOTAL case_pending=$CASE_PENDING"
+  echo "cases_dir=$CASES_DIR summary_json=$SUMMARY_JSON"
   echo "java=$(java -version 2>&1 | head -1)"
   echo "demo_git_head=$(cd "$DEMO_DIR" && git rev-parse HEAD 2>/dev/null)"
   echo "repo_git_head=$(cd "$REPO_ROOT" && git rev-parse HEAD)"
@@ -209,9 +461,60 @@ MSYS2_ARG_CONV_EXCL='*' java \
 APP_PID=$!
 echo "      应用已启动（pid=$APP_PID），日志：$APP_LOG"
 
-# ── 6) 等探针跑完脚本（最多 300s，防挂死） ───────────────────
-echo "[5/6] 等探针脚本执行完毕（握手/停采/恢复/脱敏/收口）"
+# P0-8：「turn 从未启动」从通用超时拆出——HELLO 是 agent 回连的唯一身份凭据；
+# 有界窗口内没到即配置故障（agent 未注入/端口错/被真机实例接管），不等满 300s 通用超时。
+HELLO_NEVER_STARTED=0
+E2E_IDENTITY_REFUSAL=0
 PROBE_RC=1
+FAIL_REASON=""
+HELLO_SEEN=0
+for i in $(seq 1 "$E2E_HELLO_TIMEOUT"); do
+  if grep -aq "PASS HELLO 到达" "$PROBE_LOG" 2>/dev/null; then
+    HELLO_SEEN=1
+    break
+  fi
+  if ! kill -0 "$PROBE_PID" 2>/dev/null; then
+    wait "$PROBE_PID"; PROBE_RC=$?
+    break
+  fi
+  sleep 1
+done
+if [ "$HELLO_SEEN" = "0" ] && kill -0 "$PROBE_PID" 2>/dev/null; then
+  HELLO_NEVER_STARTED=1
+  echo "      HELLO 从未到达（${E2E_HELLO_TIMEOUT}s 内 agent 未回连，配置故障，非通用超时）"
+  echo "      探针日志尾部："; tail -15 "$PROBE_LOG"
+  kill "$PROBE_PID" 2>/dev/null
+  PROBE_RC=2
+fi
+
+AGENT_WIN_PID="$(grep -am1 -oE 'HELLO pid=[0-9]+' "$PROBE_LOG" | cut -d= -f2)"
+# 可选目标身份围栏：仅当显式给 E2E_SANDBOX_ROOT 时启用；只读核对沙盒标记与端口监听 PID，
+# 非隔离实例退出码 2、不误伤真机、不清理非本轮进程。
+if [ "$HELLO_NEVER_STARTED" = "0" ] && [ -n "$E2E_SANDBOX_ROOT" ]; then
+  echo "      目标身份围栏：sandbox_root=$E2E_SANDBOX_ROOT expect_port=$APP_PORT hello_pid=$AGENT_WIN_PID"
+  "$PYTHON_BIN" -I "$REPO_ROOT/dev-support/check-sandbox-preflight.py" \
+    --identity-only --sandbox-root "$E2E_SANDBOX_ROOT" \
+    --expect-port "$APP_PORT" --expect-hello-pid "$AGENT_WIN_PID"
+  FENCE_RC=$?
+  if [ "$FENCE_RC" -ne 0 ]; then
+    E2E_IDENTITY_REFUSAL=1
+    PROBE_RC=$FENCE_RC
+    echo "      身份围栏拒绝（退出码 $FENCE_RC），只清理本轮 HELLO 进程"
+    kill "$PROBE_PID" 2>/dev/null
+    stop_app
+    collect_results || true
+    echo; echo "退出码 = $PROBE_RC"; exit "$PROBE_RC"
+  fi
+fi
+
+if [ "$HELLO_NEVER_STARTED" = "1" ]; then
+  stop_app
+  collect_results || true
+  echo; echo "退出码 = $PROBE_RC"; exit "$PROBE_RC"
+fi
+
+# ── 7) 等探针跑完脚本（最多 300s，防挂死） ───────────────────
+echo "[6/7] 等探针脚本执行完毕（握手/停采/恢复/脱敏/收口）"
 for i in $(seq 1 300); do
   if ! kill -0 "$PROBE_PID" 2>/dev/null; then
     wait "$PROBE_PID"
@@ -224,32 +527,25 @@ if kill -0 "$PROBE_PID" 2>/dev/null; then
   echo "      探针超时未结束（300s），强制终止"
   kill "$PROBE_PID" 2>/dev/null
   PROBE_RC=124
+  FAIL_REASON="探针通用超时（300s，非 HELLO 从未到达）"
 fi
 echo "      探针退出码 = $PROBE_RC"
 
 # 给应用一点时间把最后一批诊断打点刷进日志
 sleep 2
-echo "[6/6] 关闭应用（pid=$APP_PID）"
-kill "$APP_PID" 2>/dev/null
-sleep 1
-kill -9 "$APP_PID" 2>/dev/null
-# MSYS PID 与 Windows PID 不同域；只允许按本轮 agent HELLO 身份收口，不能杀端口的新占用者。
-if netstat -ano 2>/dev/null | grep -q ":$APP_PORT .*LISTENING"; then
-  WIN_PID="$(netstat -ano 2>/dev/null | grep ":$APP_PORT .*LISTENING" | head -1 | awk '{print $NF}')"
-  AGENT_WIN_PID="$(grep -am1 -oE 'HELLO pid=[0-9]+' "$PROBE_LOG" | cut -d= -f2)"
-  if [ -n "${WIN_PID:-}" ] && [ "$WIN_PID" = "$AGENT_WIN_PID" ]; then
-    echo "      本轮应用仍监听端口 $APP_PORT，taskkill Windows PID=$WIN_PID"
-    taskkill //F //PID "$WIN_PID" >/dev/null 2>&1
-  else
-    echo "      端口 $APP_PORT 的监听进程不属于本轮应用，不执行 taskkill"
-  fi
-fi
+echo "[7/7] 关闭应用（pid=$APP_PID）"
+stop_app
+
+collect_results
+COLLECT_RC=$?
 
 echo
 echo "=== 产物 ==="
 echo "  探针日志（帧级 + 断言）: $PROBE_LOG"
 echo "  应用日志（agent 打点） : $APP_LOG"
 echo "  运行元数据            : $META"
+echo "  逐例 JSON             : $CASES_DIR"
+echo "  汇总 JSON             : $SUMMARY_JSON"
 echo
 echo "=== 探针 SUMMARY ==="
 sed -n '/──────── SUMMARY ────────/,/─────────────────────────/p' "$PROBE_LOG"
@@ -257,5 +553,9 @@ echo
 echo "=== 应用侧定位器诊断（entryKey 取证）==="
 grep -a -E "T-SourceJumpFunnel|T-AgentSourceLocateStale|T-AgentConfigChannel" "$APP_LOG" | head -40
 echo
-echo "退出码 = $PROBE_RC"
-exit "$PROBE_RC"
+if [ "$PROBE_RC" -ne 0 ]; then
+  echo "退出码 = $PROBE_RC"
+  exit "$PROBE_RC"
+fi
+echo "退出码 = $COLLECT_RC"
+exit "$COLLECT_RC"
