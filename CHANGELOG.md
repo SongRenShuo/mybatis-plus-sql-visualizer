@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Marketplace 更新恢复免重启热替换（T-MarketplaceHotUpdate，`614acbdde`）**：改走平台 `installDynamically`，成功即生效提示版本号，需重启仍给重启文案
+
 ## [2026.12.24] - 2026-12-24
 
 > 范围＝上一正式版 `2026.12.21` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.23-beta.1` 按能力面转正（beta 段由本节取代、内测发行版保留共存）。区间共 39 笔，其中 beta.1 发行提交之前 32 笔、触及 `src/main` 13 笔，用户可见 4 项（修复 3 / 优化 1），对应 T-MpSqlMapperCommenter、T-263RuntimeGaps 与 T-UsageViolations；beta.1 之后 7 笔为内测清单推进、发行读数回填与经验总结 / 配图补充，用户不可见。细目与任务号 / 提交号见 `docs/发行说明/20261224-0830-正式版-beta转正-usage违规清零与注入片段注释及模板上下文修复-发行说明.md`。按 L178 对账：T-UsageViolations 的 usage 清零提交按能力面并入优化条目，引用主提交 `107cb4fc4`；其余 `0aff0207c` 为 KDoc 注释收尾、`8d9ed8615` 为 P4c 跟进纯反射改动，用户不可感。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。

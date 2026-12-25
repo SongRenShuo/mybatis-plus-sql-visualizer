@@ -2,7 +2,7 @@
 
 - 立项：2026-12-25 09:05（Asia/Shanghai）
 - 来源：用户 2026-12-25 08:54「有问题 为什么我日常idea2026.3 更新插件后 需要重启idea了 之前都是热更新的」→ 09:02「可以 立项 派子智能体去做」（拍板方案 A）
-- 状态：🟡 已立项 · 待实施（车道 `lane/marketplace-hot-update`）
+- 状态：🟢 已实施（`614acbdde`）· 待主控真机收口（车道 `lane/marketplace-hot-update`）
 - 基线：master `8e77ddc42`（本地，未推）
 - 前置：`docs/开发计划/20261218-1543-T-UpdateMarketplaceViaIde-正式版更新改走IDE插件市场-开发计划.md`（本计划是对它的增量修订）
 
@@ -131,3 +131,34 @@ internal var dynamicInstaller: (PluginUpdateStatus.Update, InstallCallbacks) -> 
 - 写集：`src/main/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRoute.kt`、`src/test/kotlin/cn/song/mybatisplus/visualizer/update/IdePluginMarketplaceRouteTest.kt`（可新增测试类）、`CHANGELOG.md` `[Unreleased]`、本计划册（回填实施记录）、`docs/索引/开发计划.md`（状态行）。
 - 不动：`update/update.json`、`DynamicInstallSupport.kt`、Gitee 通道相关、其它车道。
 - 红线：不 push、不合流、不建 tag。
+
+## 七、实施记录（2026-12-25，车道 `lane/marketplace-hot-update`）
+
+### 7.1 落地形态（提交 `614acbdde`）
+
+- `RouteChecker.start()` 命中 `PluginUpdateStatus.Update` 且 `update.pluginDescriptor.version == manifest.version` 后不再直接 `installPluginUpdate`，改调 `onMatchedUpdate(update, callbacks, restartInstaller)` → `dynamicInstaller` seam（默认 `installUpdate`）。
+- `installUpdate`：反射解析能力面（`DynamicInstallApi`：`createDownloader(IdeaPluginDescriptor,String,BuildNumber)` / `prepareToInstall(ProgressIndicator)` / `installDynamically(JComponent)`，**一次缓存、零编译期引用** `com.intellij.openapi.updateSettings.impl.PluginDownloader`）→ `acquireDownloader`（先反射 `Update.getPluginDownloader()`，无则 `createDownloader(descriptor, null, null)`）→ 后台 `Task.Backgroundable(null, update.task.download, 可取消)`。
+- 结果映射：`prepareToInstall` false/抛异常 → `onError`（T2 打开插件页）；`installDynamically` true → `InstallOutcome.HOT`（`installedLive.*`，title 传插件名、content 传版本号）；false → `InstallOutcome.RESTART`（`installed.*` 重启文案），**不再调 `installPluginUpdate`**；`installDynamically` 抛异常（平台只在回退 `install()` 后才抛 IOException）→ `onError`。
+- 兜底：`update` 非 `PluginUpdateStatus.Update` / 能力面任一方法缺失 / downloader 取不到 → `restartInstaller()`（＝现状 `installPluginUpdate`，其 success 映射为 `RESTART`）。
+- 派发：热装动作在 `Task.Backgroundable` 的平台池线程上跑（不进 EDT）；结果回调经 `invokeLater(..., ModalityState.nonModal())`（恒 write-safe，禁用 `any()`）；卸载/装载由平台自己派发，不重做 `DynamicInstallSupport` 的模态编排。
+- 新增 seam：`dynamicInstaller` / `downloaderFactory` / `defaultCallbacks`（internal 可见）+ 纯函数 `outcomeForDynamicInstall` / `successNotificationKeys`；`resetForTest()` 一并复位。
+- 未新增 bundle key（复用 `update.task.download` 与 `installed.*` / `installedLive.*`）；通知结构与按钮不变（单条 INFORMATION，无动作按钮）。
+
+### 7.2 读数
+
+- `./gradlew compileKotlin compileTestKotlin`：BUILD SUCCESSFUL（冷工作树首轮约 16 分钟）。
+- `./gradlew :test --tests "cn.song.mybatisplus.visualizer.update.IdePluginMarketplaceRouteTest"`：**16-0-0-0**（tests=16 skipped=0 failures=0 errors=0，XML `build/test-results/test/TEST-…IdePluginMarketplaceRouteTest.xml`）。注意必须写 `:test`（裸 `test` 会在 `:engine-jar:test` 等子项目上因 `--tests` 过滤不到而失败）。
+- 反向验证（手工摘除，`outcomeForDynamicInstall` 改为恒返回 `RESTART`，等价「走平台 `install()` 重启路径」）：**16-2-0-0**（`hotInstallTakesDynamicPathAndSkipsPlatformRestartInstall` 与 `outcomeForDynamicInstallMapsPlatformReturnValue` 转红）；`git checkout` 还原后复跑 **16-0-0-0**。
+- 未跑：`testShards` / `verifyGate` / `verifyPlugin`（交 CI）；真机（2026.3 从旧版热更新到 2026.12.24）**未跑，交主控**。
+
+### 7.3 遗留风险（真机收口要看的两条）
+
+1. **243 上 `installDynamically` 大概率退化成 RESTART**：243 的 `PluginDownloader.unloadDescriptorById` 显式 `.withWaitForClassloaderUnload(true)`（`PluginDownloader.java:363-372`）→ `unloadClassLoader` 走 `GCWatcher.tryCollect(5000ms)` 强制 GC 等 classloader 被回收；而本路径的调用栈里必然有插件自身 classloader 的帧（插件发起的自更新），classloader 收不掉 → 返回 false → 平台回退 `install()`（行为等同现状，不劣化，但拿不到热替换）。**263（用户日常 2026.3）不同**：`PluginDownloader$Companion.access$unloadDescriptorById` 调的是单参 `DynamicPlugins.unloadPlugin(PluginMainDescriptor)`（默认 `waitForClassloaderUnload=false` → 超时 0 → 直接置空 classloader 即返回 true），所以 263 上热替换可达。真机验证必须盯 `idea.log` 的 `marketplace hot install: installDynamically appliedWithoutRestart=` 一行。
+2. **263 的 `installDynamically` 内部用 `TasksKt.runWithModalProgressBlocking`**（javap 字节码实证）——它会在后台线程弹一个模态进度框；若当时已有模态对话框，可能被推迟。真机上若看到「点了没反应/进度框没出」，先查这一条。
+
+### 7.4 与计划原文的偏差（已评估，均为收紧）
+
+- 计划 §4.3 的 seam 签名 `(Update, InstallCallbacks) -> Unit` 改为 `(Any?, InstallCallbacks, () -> Unit) -> Unit`：多出的第三个参数是 `restartInstaller`（兜底要在 `RouteChecker` 内调 `installPluginUpdate`，那是 checker 的 protected 成员）；第一个参数用 `Any?` 是为了单测不构造平台 `Update`（单测传 `null`）。
+- `InstallCallbacks.onSuccess` 由 `() -> Unit` 改成 `(InstallOutcome) -> Unit`：HOT/RESTART 文案不同，且通知结构不变。
+- `InstallOutcome` 只有 `HOT` / `RESTART` / `FAILED` 三值；「能力面不可用 → 落回 `installPluginUpdate`」不进枚举，由 `restartInstaller` 回调直接承接（避免把「不适用」混进结果值域）。
+
