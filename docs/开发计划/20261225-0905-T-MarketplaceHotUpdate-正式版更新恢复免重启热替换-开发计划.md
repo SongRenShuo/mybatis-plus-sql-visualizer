@@ -179,3 +179,11 @@ internal var dynamicInstaller: (PluginUpdateStatus.Update, InstallCallbacks) -> 
 - **读数**：`IdePluginMarketplaceRouteTest` **20-0-0-0**、`BannedApiScanRuleTest` 12-0-0-0；反向探针把 `updateCheck {` 改回 `queueUpdateCheck {` → 恰红 1 例 → 还原复绿。
 - **待办**：重打测试包（`deed.67.f6`）复测首屏延迟。
 
+### 9.1 复测读数（2026-12-25 12:36，`deed.67.f6` → 2026.12.21，用户日常 IDEA 2026.3 / IU-263.9005.84）
+
+- `12:36:12` `check: gitee=250ms result=UpToDate probe=called(2616ms, release=2026.12.21) merged=Available(2026.12.21)` → 通知「版本 2026.12.21（Marketplace 通道）」。
+- `12:36:24.508` 平台 `MarketplaceRequests - Looking for the last compatible plugin updates`（点击「立即安装」后立刻发，不再等 2s Alarm / EDT 调度）→ `12:36:29.108` `PluginDownloader - downloading … 2026.12.21 from https://plugins.jetbrains.com/pluginManager?…`（检查 ~4.6s）→ `12:37:16.287` **`marketplace hot install: installDynamically appliedWithoutRestart=true`** → `12:37:16.353` `marketplace update hot-installed (version=2026.12.21, no restart required)`。
+- 用户确认「正常了」（点击后进度条即时出现）。
+- 附注（平台侧噪声，非本仓）：`12:36:39` 平台 blockmap 差量下载回退整包——`MarketplacePluginDownloadService - 无法通过块映射下载插件` / `NoSuchAlgorithmException: MessageDigest not available`（平台自身告警），随后改走整包下载并成功。
+- **真机验收闭环**：263（2026.3）Marketplace 正式版更新 → 免重启热替换 + 首屏即时进度，两项均 PASS。
+
