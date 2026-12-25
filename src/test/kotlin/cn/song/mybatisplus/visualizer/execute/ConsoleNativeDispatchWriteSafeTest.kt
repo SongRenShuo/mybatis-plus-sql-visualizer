@@ -70,36 +70,47 @@ class ConsoleNativeDispatchWriteSafeTest : BasePlatformTestCase() {
      * 落在 write-unsafe 上下文 ⇒ 真机抛 `Model changes are allowed from write-safe contexts only`。
      */
     fun test外层any派发体内_内层nonModal仍writeSafe() {
-        val app = ApplicationManager.getApplication()
-        val guard = TransactionGuard.getInstance()
-        var innerWriteAllowed: Boolean? = null
-        var innerWriteActionOk = false
-        var innerWriteActionError: String? = null
-
-        app.invokeLater({
-            app.invokeLater({
-                innerWriteAllowed = guard.isWritingAllowed()
-                try {
-                    // 原生链的最小同构动作：在写动作里改模型（此处用一次空写动作代表 saveAllDocuments）
-                    WriteAction.run<RuntimeException> { }
-                    innerWriteActionOk = true
-                } catch (t: Throwable) {
-                    innerWriteActionError = "${t.javaClass.name}: ${t.message}"
-                }
-            }, ModalityState.nonModal())
-        }, ModalityState.any())
+        val probe = WriteProbe()
+        dispatchNested(probe)
         pump()
 
-        assertNotNull("外层 any() 派发 + 内层 nonModal() 派发都必须被 EDT 队列泵到（未跑到＝投递形态失效）", innerWriteAllowed)
+        assertNotNull("外层 any() 派发 + 内层 nonModal() 派发都必须被 EDT 队列泵到（未跑到＝投递形态失效）", probe.innerWriteAllowed)
         assertTrue(
             "内层 invokeLater(nonModal()) 必须在 write-safe 上下文里跑（isWritingAllowed=true）——" +
                 "false ⇒ 换成 nonModal 的那次改动丢了写安全，或有人把模态改回 any()/省略模态",
-            innerWriteAllowed == true,
+            probe.innerWriteAllowed == true,
         )
         assertTrue(
-            "write-safe 上下文里写动作必须成功（实际失败：$innerWriteActionError）",
-            innerWriteActionOk,
+            "write-safe 上下文里写动作必须成功（实际失败：${probe.innerWriteActionError}）",
+            probe.innerWriteActionOk,
         )
+    }
+
+    /**
+     * 嵌套派发必须放在私有方法里：Kotlin 会把 `testXxx` 里的 lambda 编成 `testXxx$lambda$N` 合成方法，
+     * JUnit3 扫描「以 test 开头的 public 方法」时会把它当成测试方法判 `Test method isn't public`。
+     */
+    private fun dispatchNested(probe: WriteProbe) {
+        val app = ApplicationManager.getApplication()
+        val guard = TransactionGuard.getInstance()
+        app.invokeLater({
+            app.invokeLater({
+                probe.innerWriteAllowed = guard.isWritingAllowed()
+                try {
+                    // 原生链的最小同构动作：在写动作里改模型（此处用一次空写动作代表 saveAllDocuments）
+                    WriteAction.run<RuntimeException> { }
+                    probe.innerWriteActionOk = true
+                } catch (t: Throwable) {
+                    probe.innerWriteActionError = "${t.javaClass.name}: ${t.message}"
+                }
+            }, ModalityState.nonModal())
+        }, ModalityState.any())
+    }
+
+    private class WriteProbe {
+        var innerWriteAllowed: Boolean? = null
+        var innerWriteActionOk = false
+        var innerWriteActionError: String? = null
     }
 
     /**
