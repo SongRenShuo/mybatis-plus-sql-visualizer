@@ -281,6 +281,7 @@ SQL 静态预览、代码转换、日志还原、关系图和 CRUD 生成在本�
 - 全量测试需要测试 demo 与本地 MySQL：先运行 `dev-support/test-demo/setup-test-env.ps1`（或 `.sh`），详见 [CONTRIBUTING.md](CONTRIBUTING.md#全量测试前置测试-demo-与本地数据库)。
 - 开发环境、构建/测试命令与扩展指南见[开发与测试指南](docs/架构设计/03-开发与测试指南.md)。
 - 提交即表示同意以 [Apache-2.0](LICENSE) 许可发布。
+- 发现安全漏洞请勿公开提 Issue，私密披露渠道与报告要素见 [SECURITY.md](SECURITY.md)。
 
 ## 参考与致谢
 
