@@ -17,8 +17,11 @@ package cn.song.mybatisplus.sqlvis.agent.transport;
  */
 public final class CaptureTransportMode {
 
-    /** 选择捕获传输的系统属性名（T4-1 契约）。 */
-    public static final String TRANSPORT_PROP = "mpsv.capture.transport";
+    /** 选择捕获传输的系统属性名（T4-1 契约；T-SqlvNaming 收敛为 sqlv.*，旧键兼容回落）。 */
+    public static final String TRANSPORT_PROP = "sqlv.capture.transport";
+
+    /** 旧系统属性名，仅供老宿主 -Dmpsv.capture.transport 兼容回落。 */
+    public static final String LEGACY_TRANSPORT_PROP = "mpsv.capture.transport";
 
     /** 捕获传输类型。 */
     public enum Mode {
@@ -32,7 +35,10 @@ public final class CaptureTransportMode {
     /** 解析系统属性；任何读失败/非法值都回落 TCP。 */
     public static Mode resolve() {
         try {
-            final String raw = System.getProperty(TRANSPORT_PROP);
+            String raw = System.getProperty(TRANSPORT_PROP);
+            if (raw == null) {
+                raw = System.getProperty(LEGACY_TRANSPORT_PROP);
+            }
             if (raw == null) {
                 return Mode.TCP;
             }

@@ -41,7 +41,7 @@ project(":sql-visualizer-agent").projectDir = file("sub-projects/sql-visualizer-
 
 | 子项目 | 用途 | 产物 |
 |---|---|---|
-| sql-visualizer-agent | M56 增强捕获：JDBC 执行点 hook（connect 织入 + 代理包装） | `mps-sql-agent.jar`（Java 8 字节码 fat jar，ASM relocate 自包含） |
+| sql-visualizer-agent | M56 增强捕获：JDBC 执行点 hook（connect 织入 + 代理包装） | `sqlv-agent.jar`（Java 8 字节码 fat jar，ASM relocate 自包含） |
 
 ## 门禁测试
 

@@ -139,7 +139,7 @@ public class PremainFailsafeBehaviorTest {
 
     /** 被测 agent jar（test 任务已 dependsOn agentFatJar）。 */
     private URL[] agentJarUrl() {
-        final File jar = new File("build/dist/mps-sql-agent.jar");
+        final File jar = new File("build/dist/sqlv-agent.jar");
         assertTrue("找不到 agent fat jar：" + jar.getAbsolutePath(), jar.isFile());
         try {
             return new URL[]{jar.toURI().toURL()};

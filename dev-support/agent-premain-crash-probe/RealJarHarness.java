@@ -5,7 +5,7 @@ import java.net.*;
 import java.util.*;
 
 /**
- * 在 Corretto 21 上用「真实 mps-sql-agent.jar + 隐藏 asm 包的 ClassLoader」复现用户现场。
+ * 在 Corretto 21 上用「真实 sqlv-agent.jar + 隐藏 asm 包的 ClassLoader」复现用户现场。
  * asm 包不可见 = 模拟 JRebel 接管 premain 类加载后重定位 ASM 解析不到的形态。
  */
 public class Harness {

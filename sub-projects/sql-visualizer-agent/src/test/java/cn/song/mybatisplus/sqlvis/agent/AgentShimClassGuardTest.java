@@ -55,9 +55,9 @@ public class AgentShimClassGuardTest {
     );
 
     private static File fatJar() {
-        File jar = new File("build/dist/mps-sql-agent.jar");
+        File jar = new File("build/dist/sqlv-agent.jar");
         if (!jar.isFile()) {
-            jar = Paths.get("..", "agent", "build", "dist", "mps-sql-agent.jar").toFile();
+            jar = Paths.get("..", "agent", "build", "dist", "sqlv-agent.jar").toFile();
         }
         return jar;
     }

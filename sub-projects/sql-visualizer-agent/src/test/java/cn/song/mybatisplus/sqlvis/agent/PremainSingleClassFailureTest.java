@@ -168,7 +168,7 @@ public class PremainSingleClassFailureTest {
     }
 
     private URL[] agentJarUrl() {
-        final File jar = new File("build/dist/mps-sql-agent.jar");
+        final File jar = new File("build/dist/sqlv-agent.jar");
         assertTrue("找不到 agent fat jar：" + jar.getAbsolutePath(), jar.isFile());
         try {
             return new URL[]{jar.toURI().toURL()};

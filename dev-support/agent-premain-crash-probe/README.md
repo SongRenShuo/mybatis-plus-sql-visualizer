@@ -10,14 +10,14 @@
 | `BadAgent.java` | premain 里直接抛 `LinkageError("cn/song/.../asm/Opcodes")`，**不兜底** | §2.8 ① 复现 |
 | `SafeAgent.java` | 同一份必抛的 `install`，外面包 try/catch 只打一行降级 | §2.8 ② 修复形态 |
 | `PreAgent.java` | premain 里 `Class.forName("org.h2.Driver")`，用于证伪「premain 命中恒为 0」 | §2.7 |
-| `RealJarHarness.java` | **用真实 `mps-sql-agent.jar` + 隐藏 asm 包的 ClassLoader 复现同一条 NCDFE** | §2.9 |
+| `RealJarHarness.java` | **用真实 `sqlv-agent.jar` + 隐藏 asm 包的 ClassLoader 复现同一条 NCDFE** | §2.9 |
 | `StatementImplStub.java` | 让 `getAllLoadedClasses()` 返回一个语句面登记类，使循环走到 `DriverRegistry:61` | §2.9 |
 
 ## 重放命令
 
 ```powershell
 $J = "$env:USERPROFILE\.jdks\ms-21.0.11\bin"
-$AGENT = "F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\sub-projects\sql-visualizer-agent\build\dist\mps-sql-agent.jar"
+$AGENT = "F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\sub-projects\sql-visualizer-agent\build\dist\sqlv-agent.jar"
 $H2 = "<h2-2.3.232.jar 的绝对路径>"
 $P  = $PSScriptRoot
 
@@ -38,7 +38,7 @@ $P  = $PSScriptRoot
 
 ## 真实 agent jar 复现（§2.9，推荐优先看这条）
 
-不依赖 JRebel，用**真实的 `mps-sql-agent.jar`** 复现用户那条 NCDFE。`RealJarHarness` 用一个只对 `cn.song.mybatisplus.sqlvis.agent.asm.*` 抛 `ClassNotFoundException` 的 `URLClassLoader`，模拟 JRebel 接管 premain 类加载后重定位 ASM 不可见；`Instrumentation` 用动态代理桩。
+不依赖 JRebel，用**真实的 `sqlv-agent.jar`** 复现用户那条 NCDFE。`RealJarHarness` 用一个只对 `cn.song.mybatisplus.sqlvis.agent.asm.*` 抛 `ClassNotFoundException` 的 `URLClassLoader`，模拟 JRebel 接管 premain 类加载后重定位 ASM 不可见；`Instrumentation` 用动态代理桩。
 
 ```powershell
 & "$J\javac" -d "$P\out\rj" "$P\StatementImplStub.java"

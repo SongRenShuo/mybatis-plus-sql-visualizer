@@ -50,7 +50,7 @@ if ! command -v javac >/dev/null 2>&1 || ! command -v java >/dev/null 2>&1; then
   exit 3
 fi
 
-AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar}"
+AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar}"
 
 # demo 工程与 Maven 不再写死本机路径（T-LocalEnvOverride 2026-10-10）：
 # SQLV_* 优先、旧 MPSV_* 回落兼容（T-SqlvNaming）。

@@ -205,9 +205,9 @@ public class AttachGateTest {
     }
 
     private static File locateAgentJar() {
-        Path p = Paths.get("build", "dist", "mps-sql-agent.jar");
+        Path p = Paths.get("build", "dist", "sqlv-agent.jar");
         if (!Files.exists(p)) {
-            p = Paths.get("..", "agent", "build", "dist", "mps-sql-agent.jar");
+            p = Paths.get("..", "agent", "build", "dist", "sqlv-agent.jar");
         }
         if (!Files.exists(p)) {
             throw new AssertionError("agent fat jar 未找到（agentFatJar 任务产物）");
