@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-25 22:00（Asia/Shanghai）
 - **来源**：官网反馈 FR-0063（提交人 javalover123，2026-12-25 15:31，IDE 2026.2，插件 v2026.12.21）。官方 15:59 回帖问入口与期望；提交人 21:42 澄清：「是 Service 类里面，调用 xml 对应的 Mapper接口方法，选择 Implementation(s) 时，一步跳到 xml实现」。
-- **状态**：✅ 已实施（车道 `lane/FR-0063-mapper-impl-xml`，基线 master `c5ea4c288`；未合 master / 未 tag / 未发版）
+- **状态**：✅ 已实施 · 已合入 master（2026-12-26 merge `8d7e55fc5`，gate run `51830878318` 全绿；车道 `lane/FR-0063-mapper-impl-xml`；未 tag / 未发版）
 - **拍板**：用户 2026-12-25 22:1x 方向变更——不做 `<definitionsSearch>` / Ctrl+Alt+B 路线，改为「参考设置中的『在调用处也显示预览图标（上一层）』，新增一个默认关闭的设置『在调用处也显示跳转图标（上一层）』」。
 
 ## 一、背景与需求
