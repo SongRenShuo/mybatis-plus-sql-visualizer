@@ -34,6 +34,62 @@ object UpdateZipGuard {
     }
 
     /**
+     * 条目名安全检查（SEC-04）：拒绝解压面危险的条目名——
+     * ①绝对路径（`/` 开头或 Windows 盘符 `X:` 前缀）；
+     * ②含 `..` 段（zip-slip 穿目录）；
+     * ③含反斜杠（Windows 解压器按路径分隔符展开成越目录条目；[PluginPackageOwnership] 的
+     *    归一化是**读取面**容错，安装守卫按原样拒绝——本插件发布包一律 `/` 分隔）；
+     * ④Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含带扩展名形态如 `CON.txt`——
+     *    Windows 解压到这类名字会落到设备文件或直接失败）；
+     * ⑤尾随点/空格（Windows 会静默剥离，形成与清单/校验不一致的落盘名）。
+     *
+     * ④⑤**逐段**判定（不止首段）：Windows 对每个路径分量都按设备名解析、都静默剥离尾随点
+     * 空格——`lib/CON/x.jar` 里的目录 `CON` 一样会被设备名劫走（解压当场失败留半装态），
+     * `lib/x./y.jar` 的落盘名同样与清单不符。
+     *
+     * 每条独立判定并给出可读原因；名字先整体按 `\n`/`\r`/`\u0000` 拒（zip 规范允许 UTF-8
+     * 名字里出现控制符，文件系统层不可落盘）。
+     *
+     * @return null = 通过；否则为拒绝原因（不含条目名前缀，由调用方统一拼 `entry 'name'`）
+     */
+    internal fun entryNameViolation(name: String): String? {
+        if (name.isEmpty()) return "empty entry name"
+        if (name.any { it == '\n' || it == '\r' || it == '\u0000' }) {
+            return "entry name contains control characters"
+        }
+        if (name.startsWith('/')) return "absolute path entry (leading /)"
+        // Windows 盘符：`X:` 形态（盘符段必为单字母 + 冒号；放行带引号的普通名字与含 `/` 的段）
+        if (name.length >= 2 && name[0].isLetter() && name[1] == ':') {
+            return "drive-letter absolute path entry (Windows)"
+        }
+        if (name.split('/').any { it == ".." }) return "zip-slip path traversal entry (.. segment)"
+        if ('\\' in name) return "backslash entry name (Windows path separator)"
+        // Windows 保留名 / 尾随点空格：逐段（空段跳过——`a//b` 的中间段与目录条目末尾 `/`
+        // 产生的尾段都不是路径分量）；保留名剥掉最后一个扩展名后精确比对（大小写不敏感——
+        // Windows 文件名不区分大小写）
+        for (segment in name.split('/')) {
+            if (segment.isEmpty()) continue
+            val stem = segment.substringBeforeLast('.', missingDelimiterValue = segment)
+            if (stem.uppercase() in WINDOWS_RESERVED_NAMES) {
+                return "Windows reserved device name entry (\"$segment\")"
+            }
+            if (segment.lastOrNull() == '.' || segment.lastOrNull() == ' ') {
+                return "entry name has a path segment ending with dot/space (Windows strips it silently)"
+            }
+        }
+        return null
+    }
+
+    /** Windows 保留设备名（不分大小写；COM/LPT 按个位数 1-9 全列）。 */
+    private val WINDOWS_RESERVED_NAMES: Set<String> = buildSet {
+        addAll(listOf("CON", "PRN", "AUX", "NUL"))
+        repeat(9) { i ->
+            add("COM${i + 1}")
+            add("LPT${i + 1}")
+        }
+    }
+
+    /**
      * 有界校验更新包：中央目录计数/总量/单条目三重上限 + 逐条目有界读取防头谎报。
      *
      * 头谎报机制说明（java.util.zip 实现差异）：「声明小实际大」的暴露形态因 JDK 而异——
@@ -55,6 +111,12 @@ object UpdateZipGuard {
             }
             var total = 0L
             for (entry in entries) {
+                // SEC-04 条目名安全：绝对路径 / .. / 反斜杠 / 盘符 / Windows 保留名 / 尾随点空格，
+                // 与三重上限同一遍历（目录条目另在下方全量名单里过名检——目录名同样能被
+                // zip-slip/保留名劫持）
+                entryNameViolation(entry.name)?.let {
+                    return@runCatching GuardResult.Reject("entry '${entry.name}': $it")
+                }
                 val declared = entry.size
                 if (declared > MAX_SINGLE_UNCOMPRESSED_BYTES) {
                     return@runCatching GuardResult.Reject(
@@ -67,6 +129,13 @@ object UpdateZipGuard {
                     return@runCatching GuardResult.Reject(
                         "declared total $total bytes > total cap $MAX_TOTAL_UNCOMPRESSED_BYTES",
                     )
+                }
+            }
+            // 目录条目（上面 filter 掉的）同样过名检：`..` 段目录、保留名目录照样能在解压面作恶
+            for (entry in zf.entries()) {
+                if (!entry.isDirectory) continue
+                entryNameViolation(entry.name)?.let {
+                    return@runCatching GuardResult.Reject("entry '${entry.name}': $it")
                 }
             }
             // 逐条目有界读取：读超「声明值+1」判谎报；读取异常（size/CRC 不一致——ZipFile

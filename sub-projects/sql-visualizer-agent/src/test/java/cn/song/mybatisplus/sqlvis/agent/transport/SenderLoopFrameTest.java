@@ -232,6 +232,42 @@ public class SenderLoopFrameTest {
         }
     }
 
+    /**
+     * SEC-01：HELLO 帧必须回带每会话握手 token，body 与 IDE 侧严格形态逐字同形
+     * （{@code {"pid":<n>,"token":"<32 位小写十六进制>"}}）。
+     *
+     * <p>IDE 侧按严格正则解析（`AgentProtocol.parseHello`）：带空格、缺 token、键序反了、token 长度
+     * 或字符集不符**一律判握手失败并拒连**——所以这里断言的是「严格形态」而不只是「含 token 字样」。
+     */
+    @Test
+    public void HELLO帧回带每会话token() throws Exception {
+        final String token = "0123456789abcdef0123456789abcdef";
+        final ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        server.setSoTimeout(8000);
+        final Thread loop = new Thread(
+                new SenderLoop(server.getLocalPort(), token), "sqlvis-agent-hello-token-test");
+        loop.setDaemon(true);
+        loop.start();
+        Socket accepted = null;
+        try {
+            accepted = server.accept();
+            final DataInputStream in = new DataInputStream(accepted.getInputStream());
+            final Frame hello = readFrame(in);
+            assertEquals("首帧应为 HELLO", EventBus.CMD_HELLO, hello.cmd);
+            assertTrue("HELLO body 应含本次 token：" + hello.payload,
+                    hello.payload.contains("\"token\":\"" + token + "\""));
+            assertTrue("HELLO body 须与 IDE 侧严格形态同形（键序固定、无空格、token 32 位小写十六进制）："
+                            + hello.payload,
+                    java.util.regex.Pattern.matches(
+                            "\\{\"pid\":\\d+,\"token\":\"[0-9a-f]{32}\"\\}", hello.payload));
+        } finally {
+            closeQuietly(accepted);
+            closeQuietly(server);
+            loop.interrupt();
+            loop.join(3000L);
+        }
+    }
+
     // ---------- 辅助 ----------
 
     private void assertMalformedLenRejected(int len, String expectedInWarn) throws Exception {

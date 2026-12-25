@@ -95,6 +95,13 @@ class DiagnosticReportFormatterTest {
     }
 
     @Test
+    fun `HTML形态_单引号也转义_与HtmlReportFormatter同口径`() {
+        // SEC-03：诊断报告与 HtmlReportFormatter 共用 HtmlEscape，' → &#39; 也一并转
+        val html = DiagnosticReportFormatter.formatHtml(input("SELECT id FROM t_user WHERE name = 'tom'"))
+        assertTrue(html, html.contains("&#39;tom&#39;"))
+    }
+
+    @Test
     fun `perf建议段_命中静态规则时列出行`() {
         // SELECT * 是 perf 规则覆盖的常见反模式（不依赖具体规则 ID，只断言段内出列表项）
         val md = DiagnosticReportFormatter.format(input("SELECT * FROM t_user"))

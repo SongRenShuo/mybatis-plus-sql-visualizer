@@ -18,7 +18,10 @@ enum class ManifestSource { GITEE, MARKETPLACE }
  * 字段约定：`version`/`downloadUrl` 必填（缺失即整份清单无效）；`changeNotes`/`publishDate`/
  * `sinceBuild` 可选（sinceBuild 高于当前 IDE 构建时仅提示不阻塞下载）；`source` 可选
  * （旧清单 JSON 缺省回落 [ManifestSource.GITEE]，市场胜出的载荷由 toManifest 显式置
- * [ManifestSource.MARKETPLACE]——见 [ManifestSource] 类 KDoc）。
+ * [ManifestSource.MARKETPLACE]——见 [ManifestSource] 类 KDoc）；`sha256` 可选（SEC-04，
+ * 更新包 zip 的 64 位小写 hex 摘要——下载完成后由 [PluginUpdateRunner.verifySha256] 比对，
+ * 不匹配即拒装；**缺失时跳过校验并 WARN 留痕**，兼容旧清单与市场包，摘要值大小写在比对时
+ * 不敏感但发布口径恒为小写）。
  *
  * 解析集中在 [parseManifest]（Gson，平台捆绑库），失败返回 null——调用方降级处理。
  */
@@ -35,6 +38,13 @@ data class UpdateManifest(
     val sinceBuild: String?,
     /** 来源通道（通知/设置页「通道」后缀分流用）；缺省 GITEE，旧调用点与旧清单都不受影响。 */
     val source: ManifestSource = ManifestSource.GITEE,
+    /** 更新包 zip 的 SHA-256 摘要（64 位小写 hex，SEC-04）；null = 清单未声明（跳过校验并 WARN）。 */
+    val sha256: String? = null,
+    /**
+     * 更新包 zip 全体字节的 detached Ed25519 签名的 Base64（SEC-10，来源真实性层）；
+     * null = 清单未声明——缺失走 WARN 放行（兼容旧清单/无自签的市场包），声明了却验签不符则拒装。
+     */
+    val signature: String? = null,
 ) {
     /** sinceBuild 是否已声明且高于给定 IDE 构建号（不兼容提示用）。 */
     fun warnsIncompatible(currentBuildMajor: Int?): Boolean {
@@ -61,5 +71,11 @@ internal fun parseManifest(json: String): UpdateManifest? = runCatching {
         // 来源恒 GITEE：parseManifest 只服务 Gitee/预览清单（update/update.json），市场载荷
         // 由 toManifest 另行构造；旧清单无 source 字段也不受影响（显式传入而非依赖缺省）
         source = ManifestSource.GITEE,
+        // sha256（SEC-04）：可选字段，空白视为未声明；格式（64 位 hex）不在解析期强校验——
+        // 声明格式坏 = 安装期比对必不匹配而拒装，同属「拒装」结局，解析层不重复设卡
+        sha256 = map["sha256"]?.takeIf { it.isNotBlank() },
+        // signature（SEC-10）：可选字段，空白视为未声明；Base64 合法性不在解析期校验——
+        // 解不开 = 安装期验签 Unavailable 拒装，解析层不重复设卡
+        signature = map["signature"]?.takeIf { it.isNotBlank() },
     )
 }.getOrNull()

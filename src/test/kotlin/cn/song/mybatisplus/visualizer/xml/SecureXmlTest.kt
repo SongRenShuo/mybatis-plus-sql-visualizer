@@ -223,6 +223,57 @@ class SecureXmlTest {
         assertEquals(1, parsed.statements.size)
     }
 
+    // ------------------------------------------------------------------
+    // SEC-08（T-SecurityRedTeamV2）：schema 外部访问显式置空 + XInclude 禁用回归
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `SEC08_schema外部访问显式置空且DTD一侧不回退`() {
+        val warnings = mutableListOf<String>()
+        val factory = SecureXml.newDocumentBuilderFactory(warnings::add)
+        assertEquals(
+            "accessExternalSchema 须显式置空（SEC-08 硬化补全）",
+            "",
+            factory.getAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA),
+        )
+        assertEquals(
+            "accessExternalDTD 仍为 all（DTD 读取由 EntityResolver 拦空，不得顺手收紧而破坏官方 DTD）",
+            "all",
+            factory.getAttribute(XMLConstants.ACCESS_EXTERNAL_DTD),
+        )
+        assertTrue("设置属性不应产生 feature 降级告警，实际：$warnings", warnings.isEmpty())
+    }
+
+    @Test
+    fun `SEC08_XInclude禁用_外部文件内容不入DOM`() {
+        // isXIncludeAware=false 的防回退：改成 true 后 xi:include 会把外部文件内容拼进 DOM，
+        // 外部实体三道防线都管不到它（XInclude 走自己的读取路径）。
+        val secret = File.createTempFile("mpsv-xinclude-", ".txt")
+        try {
+            secret.writeText("MPSV_XINCLUDE_LEAK")
+            // 传自定义回调 → 走现建现用路径（不取线程缓存），随后改 namespaceAware 不会污染缓存
+            val factory = SecureXml.newDocumentBuilderFactory { }
+            assertFalse("工厂须保持 XInclude 禁用", factory.isXIncludeAware)
+            // 判别性前置：JDK 只在 namespaceAware 时才处理 XInclude（实测 17.0.21：xi=true 泄漏、
+            // xi=false 不泄漏），而本工厂默认非 namespace-aware——把那一位打开做正向对照，
+            // 这样「谁把 isXIncludeAware 改回 true」本用例必红，而不是被非命名空间路径掩盖。
+            factory.isNamespaceAware = true
+            val xml = """
+                <mapper xmlns:xi="http://www.w3.org/2001/XInclude">
+                  <select id="s1">SELECT 1 FROM t</select>
+                  <xi:include href="${secret.toURI()}" parse="text"/>
+                </mapper>
+            """.trimIndent()
+            val document = factory.newDocumentBuilder().parse(org.xml.sax.InputSource(java.io.StringReader(xml)))
+            assertFalse(
+                "外部文件内容不得进入 DOM（XInclude 未展开）",
+                document.documentElement.textContent.contains("MPSV_XINCLUDE_LEAK"),
+            )
+        } finally {
+            secret.delete()
+        }
+    }
+
     @Test
     fun `官方DTD声明放行不回退`() {
         val parsed = XmlMapperParser().parse(

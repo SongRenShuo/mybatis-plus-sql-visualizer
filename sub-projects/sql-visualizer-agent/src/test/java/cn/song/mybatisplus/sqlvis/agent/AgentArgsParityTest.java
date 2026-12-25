@@ -87,6 +87,8 @@ public class AgentArgsParityTest {
     private static final int PROBE_PORT = 47801;
     private static final String PROBE_LOG_LEVEL = "debug";
     private static final int PROBE_STACK_FRAMES = 37;
+    /** SEC-01：握手 token 探针（32 位小写十六进制，与 IDE 侧生成形态同口径；缺省值是空串故取非空）。 */
+    private static final String PROBE_TOKEN = "0123456789abcdef0123456789abcdef";
 
 
     // ------------------------------------------------------------------
@@ -107,6 +109,9 @@ public class AgentArgsParityTest {
 
         /** 真解析器解析出的栈帧上限。 */
         int stackFramesOf(String args);
+
+        /** 真解析器解析出的握手 token（SEC-01；null = 没读到）。 */
+        String tokenOf(String args);
 
         /** 读侧源码里 {@code parse} 分支认得的键清单。 */
         List<String> keys();
@@ -133,6 +138,11 @@ public class AgentArgsParityTest {
             @Override
             public int stackFramesOf(String args) {
                 return AgentArgs.parse(args).getStackMaxFrames();
+            }
+
+            @Override
+            public String tokenOf(String args) {
+                return AgentArgs.parse(args).getToken();
             }
 
             @Override
@@ -231,6 +241,9 @@ public class AgentArgsParityTest {
             behavior = PROBE_LOG_LEVEL.equals(reader.logLevelOf(writerArgs));
         } else if ("stackFrames".equals(key)) {
             behavior = reader.stackFramesOf(writerArgs) == PROBE_STACK_FRAMES;
+        } else if ("token".equals(key)) {
+            // SEC-01：token 的缺省是空串，故探针必须非空——读侧漏读时会拿到空串而露馅
+            behavior = PROBE_TOKEN.equals(reader.tokenOf(writerArgs));
         } else {
             behavior = false;
         }
@@ -262,6 +275,9 @@ public class AgentArgsParityTest {
         }
         if ("stackMaxFrames".equals(paramName)) {
             return String.valueOf(PROBE_STACK_FRAMES);
+        }
+        if ("token".equals(paramName)) {
+            return PROBE_TOKEN;
         }
         throw new AssertionError("写侧模板引用了未知形参「" + paramName + "」——新协议键请在 probeFor 与"
                 + " honoredByReader 各补一行判据：" + WRITER_SOURCE);
@@ -313,7 +329,7 @@ public class AgentArgsParityTest {
     @Test
     public void 写侧参数串实例化形态() {
         final String args = instantiate(writerTemplate());
-        assertEquals("port=47801;logLevel=debug;stackFrames=37", args);
+        assertEquals("port=47801;logLevel=debug;stackFrames=37;token=" + PROBE_TOKEN, args);
     }
 
     /**
@@ -322,7 +338,7 @@ public class AgentArgsParityTest {
      */
     @Test
     public void 读侧键清单快照() {
-        assertEquals(Arrays.asList("port", "logLevel", "disable", "stackFrames"), realReader().keys());
+        assertEquals(Arrays.asList("port", "logLevel", "disable", "stackFrames", "token"), realReader().keys());
     }
 
     /**
@@ -332,9 +348,10 @@ public class AgentArgsParityTest {
      * 真实漂移由主断言与键清单快照报，自证只证「判据对坏样本会红并点名」。
      * 改协议时同步这里（{@link #读侧键清单快照} 与 {@link #写侧参数串实例化形态} 会提醒）。
      */
-    private static final String REFERENCE_TEMPLATE = "port=$port;logLevel=$logLevel;stackFrames=$stackMaxFrames";
+    private static final String REFERENCE_TEMPLATE =
+            "port=$port;logLevel=$logLevel;stackFrames=$stackMaxFrames;token=$token";
     private static final List<String> REFERENCE_READER_KEYS =
-            Arrays.asList("port", "logLevel", "disable", "stackFrames");
+            Arrays.asList("port", "logLevel", "disable", "stackFrames", "token");
 
     /** 参考读侧：键清单取固定样本，行为仍取真解析器（自证要的是真解析器对坏串的真实反应）。 */
     private static Reader referenceReader() {
@@ -364,7 +381,7 @@ public class AgentArgsParityTest {
      */
     @Test
     public void 自证_写侧缺失必填键_必红并点名() {
-        final String noPort = "logLevel=$logLevel;stackFrames=$stackMaxFrames";
+        final String noPort = "logLevel=$logLevel;stackFrames=$stackMaxFrames;token=$token";
         final List<String> drift = parityDrift(noPort, instantiate(noPort), referenceReader());
 
         assertEquals("写侧缺必填键 port，必须恰报 2 处（必填键缺失 + 幽灵键）：" + join(drift),
@@ -412,6 +429,12 @@ public class AgentArgsParityTest {
             public int stackFramesOf(String args) {
                 // 改名后的读侧只认 <newKey>=；写侧仍发 stackFrames=，于是回落缺省 24
                 return AgentArgs.parse(args.replaceFirst(newKey + "=", "stackFrames=")).getStackMaxFrames();
+            }
+
+            @Override
+            public String tokenOf(String args) {
+                // token 分支未改名——与真实读侧同（自证只改 stackFrames 一个键）
+                return AgentArgs.parse(args).getToken();
             }
 
             @Override

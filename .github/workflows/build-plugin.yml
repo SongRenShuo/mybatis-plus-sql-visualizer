@@ -952,6 +952,36 @@ jobs:
           name: plugin-${{ github.run_number }}
           path: build/distributions
 
+      - name: 对更新包做 Ed25519 签名（SEC-10）
+        # 仅发行/发布模式触发；gate 模式绝不进入本步（私钥 secret 只在真正的发行链被消费）。
+        # 用 UPDATE_SIGNING_KEY（Base64 的 Ed25519 私钥 PEM）对最终 zip 做 detached 签名，
+        # 输出 Base64 到 Job Summary 并作为 plugin-signature 产物留档，用户发版时手工粘进 update.json。
+        if: inputs.mode == 'release' || inputs.mode == 'publish'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = ((Get-Content 'gradle.properties' | Where-Object { $_ -match '^version=' } | Select-Object -First 1) -replace '^version=', '').Trim()
+          if (-not $version) { throw '未能从 gradle.properties 解析出 version=' }
+          $zipPath = "build/distributions/mybatis-plus-sql-visualizer-$version.zip"
+          if (-not (Test-Path -LiteralPath $zipPath)) { throw "发行包不存在：$zipPath" }
+          $json = python dev-support/sign-update-zip.py $zipPath --print-json
+          if ($LASTEXITCODE -ne 0) { throw 'sign-update-zip.py 签名失败' }
+          $sig = ($json | ConvertFrom-Json).signature
+          if (-not $sig) { throw '签名输出为空' }
+          Set-Content -LiteralPath 'build/distributions/plugin-signature.txt' -Value $sig -Encoding utf8NoBOM
+          "SEC-10 更新包签名（Ed25519，粘贴进 update/update.json 的 signature 字段）：" |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $sig | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host "签名完成（Base64 长度 $($sig.Length)）"
+
+      - name: 上传签名产物（SEC-10）
+        if: inputs.mode == 'release' || inputs.mode == 'publish'
+        uses: actions/upload-artifact@v7
+        with:
+          name: plugin-signature
+          path: build/distributions/plugin-signature.txt
+
       - name: 发布到 GitHub Release（本版变更 + 完整发行说明链接）
         if: inputs.mode == 'release' || inputs.mode == 'publish'
         # 正文结构＝本版变更清单（取 gradle/plugin-change-notes.html 里 v{version} 那一段，与 IDE 详情页

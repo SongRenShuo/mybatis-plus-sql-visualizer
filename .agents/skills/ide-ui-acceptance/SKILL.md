@@ -273,6 +273,32 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - CI 的 `verifyMarketplace` 三目标 `verdict OK` 只代表**本轮构建**；线上 `verifier.json` 是**已发布那一刻**的构建结果。修复只在集成分支时，线上仍 `resultType: WARNINGS`（读数示例：`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations`）属预期，要转 `OK` 必须发新版本后再回读新 updateId。
 - 回读法：`https://plugins.jetbrains.com/files/<pluginId>/<updateId>/verification/IU-<build>/1.411/verifier.json` 需 `curl -sL`（301）；`/api/plugins/<id>/updates/<updateId>/verification` 是 404，`/api/plugins/<id>/updates` 的 update 对象没有 verification 字段。文件 ~12MB，**别整份 `json.load`**（截断会 `JSONDecodeError: Unterminated string`），只取 head 的 `resultType` / `verificationVerdict`。
 
+### 2026-12-24 T-SecurityRedTeamV2 真机验收（243/262 双沙盒）新增十条
+
+本轮补 SEC-01/02/03/06 + T-SAF-08 真机断言，跨 243 与 262 两个平台沙盒，踩到的装置坑全部可复用：
+
+**沙盒身份与窗口定位（最高优先）**
+
+- **独立容器下必须按沙盒 `config/.lock` 的 PID 精确匹配窗口，绝不按标题匹配**：`smoke_maximize.py` 与 `bc_common.sandbox_pid` 只适用于 `DEV_TREE/build/<沙盒名>/...` 默认容器；容器迁到 `sandbox-live/<沙盒名>` 后它们会失准或误命中日常 IDEA。本轮 262 沙盒的 Ultimate 试用弹窗点 "Continue for free" / "Restart to Continue for Free" 触发 restarter，重启出**日常 IDEA 2026.2**（`-Didea.paths.selector=IntelliJIdea2026.2`，装 `2026.12.11-beta.2` 旧插件），窗口标题同为 `mybatis-plus-sql-visualizer`，导致误把旧插件导出的「未中和 CSV」当成产品缺陷。**动作前必读 `.lock` → `EnumWindows` 按 pid 过滤 → 解除其他 mybatis 窗口的 TOPMOST → 只把目标 pid 置顶最大化**，并在截图/读数里附 pid。
+- **262 沙盒的平台试用/Disposer 雷区**：`-PgifRecord=true` 起的 262 沙盒会弹 "Your Ultimate trial has ended"；点继续免费会触发重启到日常 IDEA，且 AI Assistant 的 `Disposer` 内存泄漏会让 `runIde` exit 7。正确用法＝**262 只用来取 MCP 数据，取完即收**，不要和试用弹窗纠缠；GUI 落盘/普通走查用稳定 243 沙盒，同一分支 jar 的中和逻辑一致，账面写明「分平台取证」即可，不冒充同一进程。
+- `disabled_plugins.txt` 在 262 沙盒里原有 `com.intellij.modules.ultimate`（许可绕过），拷贝 GifFresh 配置时别用空文件把它覆盖掉，否则必弹试用框。
+
+**262 MCP 真机口径（MCP 工具链需 262+，243 无 mcpserver 新形态）**
+
+- 预置沙盒 `config/options/mcpServer.xml`（`McpServerSettings.enableMcpServer=true` + `mcpServerPort=64342`；日常 IDE 用 64343，别混）与 `mp-sql-visualizer.xml`（`mcpToolsEnabled=true`，默认也是 true）。`idea.key` 用 18284 字节 JetProfile（GifFresh 同款）。
+- 客户端用仓内 `dev-support/mcp-test/mpsv-mcp-test.mjs`（`list` / `call`，BASE 默认 64342）；`list` 应命中 12 个 `sqlv_*`。**每个工具都带 `projectPath`**（平台注入的必填消歧参数，省略会报 "Unable to determine the target project"）；`sqlv_explain` 四个参数 `selectSql/dataSource/dialect/maxRows` 全必填，缺一个报 "This callable does not support a default call"。
+- 判据要对账 `idea.log` 的 `[MCP-AUDIT]`（tool/status/elapsedMs/error），并做**反向对照**：SEC-02 用两组 `/*!` 注入（应 `sql_blocked`）+ 一组普通注释（应穿过守卫到 `datasource_unreachable`，证明不是「一律拒」假绿）。
+
+**夹具与落盘取证**
+
+- **SEC-06 CSV 公式中和真机夹具**：在 `<当前项目>/.idea/sql-visualizer/sql-history/sql-history-YYYY-MM-DD.sql` 写一条 `-- source: +1+1 | time: 1 | 2026-12-24 21:10:00.000 --\n=cmd|'/c calc'!A0`（`.idea/` 已被 gitignore，验完删）；SQL 历史页双击该文件展开 → 行右键「导出 SQL」→ 格式选 CSV → 落盘期望 `time,source,duration_ms,sql\n...,'+1+1,1,'=cmd|'/c calc'!A0\n`，字符级核对 `+`/`=` 前置单引号。243 历史右键菜单含禁用项占位，用键盘 `Down×N` 会偏移，按菜单像素坐标直接点「导出 SQL」。
+- **文件保存对话框两条**：① 提权 `_run_elev.bat` 会弹 `cmd.exe` 抢焦点，脚本开头须 `ShowWindow(h, SW_MINIMIZE)` 所有 cmd 窗口 + `AttachThreadInput`/`SetForegroundWindow(dialog)`；② 243 经典保存对话框接受绝对路径，而 262/HTML 报告用的 IntelliJ FileChooser 在 File name 框填绝对路径会变红框判无效——应先导航到目标目录再填纯文件名；确定按钮坐标用对话框 `rect` 比例算，别肉眼估。
+- **反向对照 + 落盘计数**：SEC-03 用参数注入 `<script>alert(1)</script>` 导出 HTML 报告，断言「裸 `<script>alert(1)</script>` 0 处、`&lt;script&gt;` 4 处」（SQL 高亮 2 + 参数表 2）；T-SAF-08 导出 22 键设置 JSON → 改 `logicDeleteValue` / `tenantColumnName` 为非法值 → 导入 → 红字拒绝且非法值未落盘。
+
+**收尾**
+
+- 独立沙盒按 `.lock` pid 确认进程退出、`parallel_tasks.py done --name <具体名>`（禁裸 `done`）、清理临时夹具与 `.local/` 临时 init 脚本（不入库）；若曾解除日常 IDEA 的 TOPMOST，说明已恢复，不动其配置。
+
 ## 缺陷登记与修复流程
 
 1. **登记**：UI-0xx 行＝发现批次/用例｜复现（实际 vs 预期，带 frame）｜修复分支/提交｜定向验证（含反向红数）｜沙盒复验。登记≠修复，先登记继续验收。
@@ -290,5 +316,6 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 □ dev 树 git status 干净 + 领先笔数盘点（不 push、不发布、dev 不回流 master）
 □ 沙盒现场态记录（方言/激活状态/口令时效/工具窗布局），下批重启前恢复项列明
 □ 后台任务/登记表注销核对（done --name 逐个）
+□ 沙盒身份复核（按 `config/.lock` 的 pid，不按标题；已确认无日常 IDEA 误操作）
 □ 新坑/新定例回写 skill 与记忆
 ```

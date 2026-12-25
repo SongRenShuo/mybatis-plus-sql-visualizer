@@ -138,6 +138,215 @@ class UpdateZipGuardTest {
         )
     }
 
+    // ---------------- SEC-04：条目名安全（zip-slip / 绝对路径 / 反斜杠 / 盘符 / 保留名 / 尾随点空格） ----------------
+
+    @Test
+    fun zipSlipTraversalEntryIsRejected() {
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("mybatis-plus-sql-visualizer/lib/plugin.jar"))
+                z.write(byteArrayOf(1, 2, 3))
+                z.closeEntry()
+                z.putNextEntry(ZipEntry("../../../etc/evil.jar"))
+                z.write(byteArrayOf(9))
+                z.closeEntry()
+            }
+            val result = UpdateZipGuard.check(zip)
+            assertTrue("zip-slip 条目必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+            assertTrue(
+                "原因含 zip-slip 语义与条目名: ${(result as UpdateZipGuard.GuardResult.Reject).reason}",
+                result.reason.contains("zip-slip") && result.reason.contains("../"),
+            )
+        }
+    }
+
+    @Test
+    fun zipSlipDirectoryEntryIsRejected() {
+        // 目录条目（不进三重上限名单）同样过名检：`..` 段目录照样能在解压面作恶
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("mybatis-plus-sql-visualizer/lib/plugin.jar"))
+                z.write(byteArrayOf(1))
+                z.closeEntry()
+                val dir = ZipEntry("../escaped-dir/")
+                dir.size = 0
+                z.putNextEntry(dir)
+                z.closeEntry()
+            }
+            val result = UpdateZipGuard.check(zip)
+            assertTrue(".. 段目录条目必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+            assertTrue(
+                (result as UpdateZipGuard.GuardResult.Reject).reason.contains("zip-slip"),
+            )
+        }
+    }
+
+    @Test
+    fun absolutePathEntryIsRejected() {
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("/etc/evil.jar"))
+                z.write(byteArrayOf(9))
+                z.closeEntry()
+            }
+            val result = UpdateZipGuard.check(zip)
+            assertTrue("绝对路径条目必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+            assertTrue(
+                (result as UpdateZipGuard.GuardResult.Reject).reason.contains("absolute path"),
+            )
+        }
+    }
+
+    @Test
+    fun driveLetterEntryIsRejected() {
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("C:\\Windows\\evil.jar"))
+                z.write(byteArrayOf(9))
+                z.closeEntry()
+            }
+            val result = UpdateZipGuard.check(zip)
+            assertTrue("盘符绝对路径条目必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+        }
+    }
+
+    @Test
+    fun backslashEntryIsRejected() {
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("dir\\evil.jar"))
+                z.write(byteArrayOf(9))
+                z.closeEntry()
+            }
+            val result = UpdateZipGuard.check(zip)
+            assertTrue("反斜杠条目必须按原样拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+            assertTrue(
+                (result as UpdateZipGuard.GuardResult.Reject).reason.contains("backslash"),
+            )
+        }
+    }
+
+    @Test
+    fun windowsReservedNameEntriesAreRejected() {
+        // 保留名裸名与带扩展名形态（CON.txt 同被 Windows 设备名劫走），大小写不敏感
+        val reserved = listOf(
+            "CON", "PRN.txt", "aux", "NUL.dat", "COM1", "com9.jar", "LPT1", "lpt4.txt",
+        )
+        for (name in reserved) {
+            withTempZip { zip ->
+                ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                    z.putNextEntry(ZipEntry(name))
+                    z.write(byteArrayOf(9))
+                    z.closeEntry()
+                }
+                val result = UpdateZipGuard.check(zip)
+                assertTrue("保留名条目 $name 必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+                assertTrue(
+                    "原因含保留名语义: ${(result as UpdateZipGuard.GuardResult.Reject).reason}",
+                    result.reason.contains("reserved device name"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun trailingDotOrSpaceEntryIsRejected() {
+        for (name in listOf("plugin.jar.", "plugin.jar ", "readme.txt  ")) {
+            withTempZip { zip ->
+                ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                    z.putNextEntry(ZipEntry(name))
+                    z.write(byteArrayOf(9))
+                    z.closeEntry()
+                }
+                val result = UpdateZipGuard.check(zip)
+                assertTrue("尾随点/空格条目「$name」必须拦截: $result", result is UpdateZipGuard.GuardResult.Reject)
+                assertTrue(
+                    (result as UpdateZipGuard.GuardResult.Reject).reason.contains("dot/space"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun windowsReservedNameInSubdirectoryIsRejected() {
+        // 保留名逐段判定：`lib/CON/x.jar` 的目录 `CON` 在 Windows 解压时同样被设备名劫走
+        // （创建目录即失败 → 半装态），不是「只有首段才危险」
+        for (name in listOf(
+            "lib/CON/x.jar",
+            "mybatis-plus-sql-visualizer/lib/aux/plugin.jar",
+            "a/b/lpt9.txt",
+        )) {
+            val violation = UpdateZipGuard.entryNameViolation(name)
+            assertTrue("子目录段保留名「$name」必须被拒，实际: $violation", violation != null)
+            assertTrue(
+                "原因含保留名语义: $violation",
+                violation!!.contains("reserved device name"),
+            )
+        }
+    }
+
+    @Test
+    fun trailingDotOrSpaceInSubdirectorySegmentIsRejected() {
+        // 尾随点/空格同样逐段：Windows 对每个分量都静默剥离，落盘名与清单不一致
+        for (name in listOf("lib /x.jar", "lib./x.jar", "a/b./c ")) {
+            val violation = UpdateZipGuard.entryNameViolation(name)
+            assertTrue("子目录段尾随点/空格「$name」必须被拒，实际: $violation", violation != null)
+            assertTrue("原因含 dot/space 语义: $violation", violation!!.contains("dot/space"))
+        }
+    }
+
+    @Test
+    fun benignNamesSimilarToReservedAreAccepted() {
+        // 反例夹具（L2）：与保留名/越界形态相似但合法的名字必须放行——防名检过杀
+        val benign = listOf(
+            "mybatis-plus-sql-visualizer/lib/plugin.jar",
+            "console/logger.txt",          // 段名不是保留名（CONSOLE ≠ CON）
+            "mybatis-plus-sql-visualizer/lib/CONfig.json", // 非精确等值（CONFIG ≠ CON）
+            "mybatis-plus-sql-visualizer/lib/utils.com1/", // 剥掉扩展名后是 utils，非保留名
+            "normal.txt",
+        )
+        for (name in benign) {
+            assertEquals("合法条目 $name 不得被拒", null, UpdateZipGuard.entryNameViolation(name))
+        }
+        // 真实布局的完整包仍放行（正常包不回归）
+        withTempZip { zip ->
+            ZipOutputStream(zip.toFile().outputStream().buffered()).use { z ->
+                z.putNextEntry(ZipEntry("mybatis-plus-sql-visualizer/lib/plugin.jar"))
+                z.write(ByteArray(128) { (it % 251).toByte() })
+                z.closeEntry()
+            }
+            assertEquals(UpdateZipGuard.GuardResult.Ok, UpdateZipGuard.check(zip))
+        }
+    }
+
+    @Test
+    fun entryNameViolationSingleNameKernel() {
+        // 判定内核直接表驱动：不构造 zip 的纯函数快路径（拒绝面 + 放行面）
+        val rejected = mapOf(
+            "" to "empty entry name",
+            "/abs" to "absolute path",
+            "C:/x" to "drive-letter",
+            "a/../b" to "zip-slip",
+            ".." to "zip-slip",
+            "a\\b" to "backslash",
+            "CON" to "reserved device name",
+            "con.txt" to "reserved device name",
+            "LPT9" to "reserved device name",
+            "lib/CON/x.jar" to "reserved device name",
+            "x." to "dot/space",
+            "x " to "dot/space",
+            "lib/x./y.jar" to "dot/space",
+        )
+        for ((name, why) in rejected) {
+            val violation = UpdateZipGuard.entryNameViolation(name)
+            assertTrue("条目「$name」必须被拒（$why），实际: $violation", violation != null)
+            assertTrue("条目「$name」的拒绝原因应含「$why」: $violation", violation!!.contains(why))
+        }
+        for (ok in listOf("lib/plugin.jar", "console/x.txt", "a.b/readme", "plugin.v2.jar")) {
+            assertEquals("条目「$ok」应放行", null, UpdateZipGuard.entryNameViolation(ok))
+        }
+    }
+
     // ---------------- helpers ----------------
 
     private fun withTempZip(block: (Path) -> Unit) {

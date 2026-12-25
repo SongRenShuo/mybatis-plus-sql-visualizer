@@ -75,14 +75,16 @@ internal object PremainInjection {
     }
 
     /**
-     * `-javaagent` VM 选项：`-javaagent:<jar 绝对路径>=port=<n>;logLevel=warn;stackFrames=<n>`。
+     * `-javaagent` VM 选项：`-javaagent:<jar 绝对路径>=port=<n>;logLevel=warn;stackFrames=<n>;token=<hex>`。
      *
      * args 段直接复用 [AgentProtocol.agentArgs]（AgentProtocol.kt:62），与 agent 侧
      * `AgentArgs.parse`（AgentArgs.java:20-55）的 `k=v` 分号契约逐字对齐——两侧任一侧改动
      * 都会被 `AgentProtocolSyncTest` 的常量对齐守卫拦下。
      * T-StackHoverUi：[stackMaxFrames] 由调用方传设置值（本类保持纯函数不依赖 config 包；
      * 缺省 24 与 PluginSettings 缺省同值）。
+     * SEC-01：[token] 是本次运行（通道）的握手 token，随 args 下发到目标 JVM，agent 在 HELLO 回带；
+     * **无缺省值**——每个注入点都必须显式给一枚（空串会被 IDE 侧判为握手失败，等于注入了也连不上）。
      */
-    fun vmOption(jarPath: String, port: Int, stackMaxFrames: Int = 24): String =
-        "-javaagent:$jarPath=${AgentProtocol.agentArgs(port, stackMaxFrames = stackMaxFrames)}"
+    fun vmOption(jarPath: String, port: Int, stackMaxFrames: Int = 24, token: String): String =
+        "-javaagent:$jarPath=${AgentProtocol.agentArgs(port, stackMaxFrames = stackMaxFrames, token = token)}"
 }

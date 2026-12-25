@@ -57,6 +57,10 @@ class LaunchIdentitySessionBindingTest : BasePlatformTestCase() {
             accepted,
             onStateChange = {},
             clockMs = { System.currentTimeMillis() },
+            // SEC-01：本类只测身份绑定，直发 EVENT 不经 HELLO 握手——按 accept 链「首帧已校验」的
+            // 合流态构造（expectedToken 占位 + initialHelloVerified=true），否则 pre-HELLO 门会丢弃事件。
+            expectedToken = "test-token",
+            initialHelloVerified = true,
             launchIdentity = identity,
         ).also { it.listenActiveProvider = { true } }
     }

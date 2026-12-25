@@ -60,7 +60,7 @@ git reset HEAD                          # 必须！同步主 index 到 HEAD
 | 3 | `gradle.properties` | `version=` |
 | 4 | `gradle/plugin-change-notes.html` | 新 `<h2>v{版本}</h2>` 块置顶 |
 | 5 | `plugin.xml <description>` | 仅新能力类别时并入一条 |
-| 6 | `update/preview.update.json` | 版本号 + downloadUrl + changeNotes（与 #4 逐字一致）+ publishDate + sinceBuild |
+| 6 | `update/preview.update.json` | 版本号 + downloadUrl + changeNotes（与 #4 逐字一致）+ publishDate + sinceBuild；**SEC-10 起另加 `sha256`（zip 64 位小写 hex）+ `signature`（Ed25519 Base64）——二者依赖最终构建的 zip，须在 release/publish CI 跑完后回填进 preview，再交用户拷进 update.json（见 §9 步骤 3b）** |
 | 7 | `marketplace-custom-page.html` | 功能矩阵行 |
 | 8 | `docs/MEMORY.md` + `docs/变更记录.md` | 索引最新在上，发行条目随发行提交落账 |
 
@@ -210,6 +210,7 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 1. 把 CI 结论、run id、tag 指向提交、GitHub Release id/prerelease/附件字节数/sha256、Gitee 发行版 id 与 `--verify-only` 读数回填 `docs/变更记录.md` 的发行条目，同步 `docs/MEMORY.md` 索引行，并补齐发行说明尾部的构建记录行（清单 RC-P4b）。**读数未知就写「CI 读数待回填」，不编造 run id / Release id**。落账是发行后补账提交，不进 tag（2026-11-14 正式版、2026-11-15 内测版先例）。
 2. 若只有 Gitee 正文需要补构建记录行：用 by-id `PATCH /releases/{id}` 只改 body（三字段必带），GitHub 正文由 CI 模板生成已自带该行，不要动附件。
 3. 核对 `update/preview.update.json` 指向本版；`update/update.json` 由用户本人独立单文件提交 `preview → update`（Gitee raw 是自更新清单源），会话报告只写「待用户手改」（清单 RC-R3、AGENTS.md 第 7 条）。
+3b. **SEC-10 签名回填（release/publish CI 跑完后、用户 copy 之前，会话侧）**：CI publish job 已用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary 与 `plugin-signature` 产物里 → `gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json` 后，再交用户整份拷 `preview → update.json`（update.json 仍只用户改）。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。此项仅在 SEC-10 已上线的版本生效。
 4. Marketplace 侧按 §7 三档记结论；在审状态每轮调研复读旗标。
 5. `parallel_tasks.py done --name release-<版本>` 注销登记（禁裸 done）。
 6. 若为 beta 系列：下一发 beta 重复本流程，changeNotes 块替换为本发累计内容。

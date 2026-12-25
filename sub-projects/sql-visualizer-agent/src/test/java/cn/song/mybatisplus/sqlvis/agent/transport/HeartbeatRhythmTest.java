@@ -80,7 +80,8 @@ public class HeartbeatRhythmTest {
             assertEquals("系统属性应被解析为心跳间隔",
                     INTERVAL_MS, SenderLoop.resolveHeartbeatIntervalMs());
 
-            EventBus.start(server.getLocalPort());
+            // SEC-01：HELLO 帧回带每会话握手 token（本用例只验节奏，token 取固定值即可）
+            EventBus.start(server.getLocalPort(), "0123456789abcdef0123456789abcdef");
             server.setSoTimeout(5000);
             socket = server.accept();
             // 单帧等待上限取得远大于间隔：本机并行会话下线程启动/调度偶有百毫秒级抖动，

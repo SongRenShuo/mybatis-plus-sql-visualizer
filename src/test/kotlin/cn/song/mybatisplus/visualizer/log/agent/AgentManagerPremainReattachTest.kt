@@ -131,7 +131,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
         awaitTrue("暂停后 accept 线程应退出（socket 保留）") { channel.acceptThread?.isAlive == false }
 
         val parked = Socket("127.0.0.1", port)
-        writeFrame(parked, AgentProtocol.CMD_HELLO, """{"pid":$selfPid}""")
+        writeHello(parked, selfPid, port)
         Thread.sleep(600)
         assertTrue("暂停期不得建会话", manager.sessions.isEmpty())
         assertTrue("暂停通道应仍在表内", manager.premainChannels.contains(channel))
@@ -163,7 +163,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
 
         // 模拟 agent 停泊重连（HELLO 已进内核缓冲区）
         val parked = Socket("127.0.0.1", port)
-        writeFrame(parked, AgentProtocol.CMD_HELLO, """{"pid":$selfPid}""")
+        writeHello(parked, selfPid, port)
 
         // 重开增强（上升沿语义：开关与确认态恢复）→ pid 命中暂停表 → resume
         enableCapture()
@@ -306,19 +306,20 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
             s.close()
             p
         }
-        manager.attachPorts[selfPid] = deadAttachPort
+        manager.attachPorts[selfPid] = AttachPortBinding(deadAttachPort, attachToken)
 
         assertTrue("P4 恢复应命中登记表", manager.resumeAttachPortIfHit(selfPid))
         assertTrue("恢复成功后登记条目应被消费", manager.attachPorts.isEmpty())
         assertEquals(1, manager.premainChannels.size)
         val channel = manager.premainChannels[0]
         assertEquals("恢复通道应复用原端口", deadAttachPort, channel.port)
+        assertEquals("恢复通道应沿用当初 attach 下发的那枚 token（换一枚真回连会被拒）", attachToken, channel.token)
         assertTrue("恢复通道应等价 claimed（后续关开走暂停/恢复语义）", channel.claimed)
         assertEquals(selfPid, channel.pid)
 
         // 模拟 agent 的 SenderLoop 对原端口回连（重开后下一拍拨号即中）
         val redial = Socket("127.0.0.1", deadAttachPort)
-        writeFrame(redial, AgentProtocol.CMD_HELLO, """{"pid":$selfPid}""")
+        writeHello(redial, selfPid, deadAttachPort)
         awaitTrue("P4：re-bind 后 agent 回连未重建会话") { manager.sessions.size == 1 }
         awaitTrue("P4：重建会话后在线态未恢复") { manager.online }
         assertEquals(selfPid, manager.sessions[0].pid)
@@ -330,7 +331,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
         enableCapture()
         assertTrue("第二循环应命中暂停表 resume", manager.resumePausedPremainChannelIfHit(selfPid))
         val redial2 = Socket("127.0.0.1", deadAttachPort)
-        writeFrame(redial2, AgentProtocol.CMD_HELLO, """{"pid":$selfPid}""")
+        writeHello(redial2, selfPid, deadAttachPort)
         awaitTrue("P4：第二循环未重建会话") { manager.sessions.size == 1 }
         redial.close()
         redial2.close()
@@ -344,7 +345,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
             s.close()
             p
         }
-        manager.attachPorts[selfPid] = port
+        manager.attachPorts[selfPid] = AttachPortBinding(port, attachToken)
 
         manager.onProcessAppeared(FakeProcessHandler(selfPid))
 
@@ -358,7 +359,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
         val occupier = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         try {
             val deadPid = 999_999_999L
-            manager.attachPorts[deadPid] = occupier.localPort
+            manager.attachPorts[deadPid] = AttachPortBinding(occupier.localPort, attachToken)
             val before = manager.premainChannels.size
 
             assertFalse("端口被占时恢复应失败", manager.resumeAttachPortIfHit(deadPid))
@@ -377,8 +378,8 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
             s.close()
             p
         }
-        manager.attachPorts[999_999_999L] = freePort
-        manager.attachPorts[selfPid] = freePort + 1
+        manager.attachPorts[999_999_999L] = AttachPortBinding(freePort, attachToken)
+        manager.attachPorts[selfPid] = AttachPortBinding(freePort + 1, attachToken)
 
         manager.sweepOffline()
 
@@ -401,7 +402,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
         // 复刻挂死现场：claimed 暂停通道 + 一个永不退出的旧 accept 线程。
         // 注：线程体必须捕获 channel（非捕获 lambda 会被编译成 testXxx$lambda$N 合成方法，
         // JUnit3 反射把它当测试方法报「Test method isn't public」——下同，不再用裸 sleep 体）
-        val channel = PremainChannel(server.localPort, server, 0L).apply {
+        val channel = PremainChannel(server.localPort, server, 0L, attachToken).apply {
             claimed = true
             claimedAtMs = System.currentTimeMillis()
             pid = selfPid
@@ -440,7 +441,7 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
     fun testP5_旧循环被新代取代_代际失主让位通道不收口() {
         enableCapture()
         val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
-        val channel = PremainChannel(server.localPort, server, 0L).apply {
+        val channel = PremainChannel(server.localPort, server, 0L, attachToken).apply {
             claimed = true
             claimedAtMs = System.currentTimeMillis()
             pid = selfPid
@@ -498,9 +499,23 @@ class AgentManagerPremainReattachTest : BasePlatformTestCase() {
     /** 首次回连：建连 + HELLO（pid 由暂停判据的进程存活检查消费，须为测试 JVM 自身）。 */
     private fun connectAndClaim(port: Int, pid: Long): Socket {
         val socket = Socket("127.0.0.1", port)
-        writeFrame(socket, AgentProtocol.CMD_HELLO, """{"pid":$pid}""")
+        writeHello(socket, pid, port)
         return socket
     }
+
+    /**
+     * SEC-01：该端口通道的握手 token（按端口查通道表——同一次运行内多次回连/重连复用同一枚）。
+     */
+    private fun tokenOfPort(port: Int): String =
+        manager.premainChannels.first { it.port == port }.token
+
+    /** SEC-01：真形态 HELLO（`{"pid":<n>,"token":"<hex>"}`）——token 必须与该通道下发的一致。 */
+    private fun writeHello(socket: Socket, pid: Long, port: Int) {
+        writeFrame(socket, AgentProtocol.CMD_HELLO, AgentProtocol.helloBody(pid, tokenOfPort(port)))
+    }
+
+    /** SEC-01：attach 端口登记用的 token（P4 用例模拟「当初 attach 下发的那枚」）。 */
+    private val attachToken = AgentProtocol.newSessionToken()
 
     private fun writeFrame(socket: Socket, cmd: Int, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)

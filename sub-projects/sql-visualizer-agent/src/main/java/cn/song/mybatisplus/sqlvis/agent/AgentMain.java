@@ -118,7 +118,8 @@ public final class AgentMain {
         // 谓词排除已处理类。premain 阶段只记候选（券 08）：premain 内联未知字节形态失败会让宿主
         // 起不来，这是红线；真正的接口匹配交给启动后补挂轮（daemon 线程，有限轮数 + 预算）。
         CatchAllMatcher.afterInstall(inst, premain);
-        EventBus.start(args.getPort());
+        // SEC-01：每会话握手 token 随 args 下发 → 发送线程在 HELLO 帧回带（IDE 侧据此认证本会话）
+        EventBus.start(args.getPort(), args.getToken());
         System.setProperty(ACTIVE_MARKER, "port=" + args.getPort());
         // T-PortWindow：ws 传输时端口可能顺延（默认端口被别的进程占住），绑定完成后由发送线程
         // 把标记值改成实际端口——IntelliJ 侧只判标记存在，值更正不改变「已装」判定，只是让

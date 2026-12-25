@@ -54,4 +54,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[local-manifest] 启动沙盒 IDE..."
-(cd "$PROJECT_DIR" && ./gradlew runIde -Dmpvs.update.manifest.url="$MANIFEST_URL" --no-daemon)
+# SEC-04：明文 http 清单覆盖默认被拒（回落官方源并 WARN）——本地回环验证必须显式带逃生开关，
+# 否则下面这条 http://localhost 清单会被静默忽略（IDE 一直在查 Gitee 官方源）。
+(cd "$PROJECT_DIR" && ./gradlew runIde \
+    -Dmpvs.update.manifest.url="$MANIFEST_URL" \
+    -Dmpvs.update.manifest.url.allowHttp=true \
+    --no-daemon)

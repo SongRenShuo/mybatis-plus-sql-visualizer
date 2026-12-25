@@ -20,7 +20,15 @@ object AgentProtocol {
     const val CMD_HEARTBEAT = 2
     /** 配置帧（IDE → agent）：禁用开关/脱敏开关下发。 */
     const val CMD_CONFIG = 3
-    /** 握手帧：agent 连接后首帧，body `{"pid":<n>}`。 */
+    /**
+     * 握手帧：agent 连接后首帧，body `{"pid":<n>,"token":"<hex>"}`。
+     *
+     * SEC-01：body 由 `{"pid":<n>}` 扩键为「pid + 每会话 token」（见 [helloBody] / [parseHello]）——
+     * loopback 监听端口对本机任意进程可达，只认「谁先连上」等于零认证（读循环对 CMD_EVENT 无任何
+     * 对端校验）。token 由 IDE 侧每会话随机生成、随 args 下发（[agentArgs]），agent 在 HELLO 回带；
+     * IDE 侧未通过校验前丢弃一切非 HELLO 帧，校验失败即拒连。**旧 agent 不做兼容**：agent jar 内嵌
+     * 在本插件产物里（`AgentManager.AGENT_RESOURCE`），两侧恒同版本分发，无跨版本组合。
+     */
     const val CMD_HELLO = 4
 
     /**
@@ -63,9 +71,86 @@ object AgentProtocol {
      * T-StackHoverUi：追加 `stackFrames`（调用栈快照总帧数；旧 agent 的 AgentArgs.parse 容忍未知键）。
      * 缺省 24 与 PluginSettings.DEFAULT_ENHANCED_CAPTURE_STACK_MAX_FRAMES 同值
      * （协议层不反向依赖 config 包；生产调用方一律显式传设置值）。
+     *
+     * SEC-01：追加每会话 `token`（[newSessionToken] 生成；agent 侧 `AgentArgs.getToken()` 读入并在
+     * HELLO 回带）。**无缺省值**——每个下发点都必须显式决定 token，避免「忘了传 → 静默空串」的
+     * fail-open 形态；跨侧键集合由 `AgentArgsParityTest` 与 `AgentProtocolSyncTest` 双守卫锁定。
      */
-    fun agentArgs(port: Int, logLevel: String = "warn", stackMaxFrames: Int = 24): String =
-        "port=$port;logLevel=$logLevel;stackFrames=$stackMaxFrames"
+    fun agentArgs(
+        port: Int,
+        logLevel: String = "warn",
+        stackMaxFrames: Int = 24,
+        token: String,
+    ): String = "port=$port;logLevel=$logLevel;stackFrames=$stackMaxFrames;token=$token"
+
+    // ---------- SEC-01：环回 Agent 会话认证（每会话 token） ----------
+
+    /** 每会话 token 的随机字节数（十六进制长度 = 2 倍，见 [SESSION_TOKEN_HEX_LEN]）。 */
+    const val SESSION_TOKEN_BYTES = 16
+
+    /** token 的十六进制长度（32 位小写十六进制）——两侧（agent 回显 / IDE 严格解析）同口径。 */
+    const val SESSION_TOKEN_HEX_LEN = SESSION_TOKEN_BYTES * 2
+
+    /** 进程级 CSPRNG（`SecureRandom` 线程安全；不为每次会话新建实例）。 */
+    private val SECURE_RANDOM = java.security.SecureRandom()
+
+    private const val HEX_DIGITS = "0123456789abcdef"
+
+    /**
+     * SEC-01：每会话随机 token（`SecureRandom`，[SESSION_TOKEN_HEX_LEN] 位小写十六进制）。
+     *
+     * 为什么每会话一枚而不是进程级常量：token 随 args 下发到**目标 JVM**（attach 的 loadAgent 参数
+     * / premain 的 `-javaagent` 参数），进程级常量会让「同机任一进程连上监听口」重新变成默认可入；
+     * 每会话一枚后，只有收到本会话 args 的那个 JVM 才回得出正确 HELLO。
+     */
+    fun newSessionToken(): String {
+        val bytes = ByteArray(SESSION_TOKEN_BYTES)
+        SECURE_RANDOM.nextBytes(bytes)
+        val sb = StringBuilder(SESSION_TOKEN_HEX_LEN)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX_DIGITS[v ushr 4])
+            sb.append(HEX_DIGITS[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * SEC-01：HELLO body（agent 侧 `SenderLoop.helloBody` 逐字节同形）：
+     * `{"pid":<n>,"token":"<hex>"}`——键序固定、无空格，与 CONFIG ACK body 同一书写纪律。
+     */
+    fun helloBody(pid: Long, token: String): String = """{"pid":$pid,"token":"$token"}"""
+
+    /** SEC-01：HELLO 严格形态（键序固定、无空格、token 为定长小写十六进制）。 */
+    private val HELLO_REGEX =
+        Regex("""\{"pid":(\d+),"token":"([0-9a-f]{$SESSION_TOKEN_HEX_LEN})"\}""")
+
+    /** SEC-01：HELLO 解析产物（agent 自报 pid + 回带 token）。 */
+    internal data class Hello(val pid: Long, val token: String)
+
+    /**
+     * SEC-01：严格解析 HELLO body；任何偏差（缺键、错序、空格、非十六进制 token）返回 null。
+     * 不抛异常——畸形帧由调用方按「认证失败」处理（拒连），不构成崩读循环的理由。
+     */
+    internal fun parseHello(body: String): Hello? {
+        val m = HELLO_REGEX.matchEntire(body) ?: return null
+        val pid = m.groupValues[1].toLongOrNull() ?: return null
+        return Hello(pid, m.groupValues[2])
+    }
+
+    /**
+     * SEC-01：token 比对（恒定时间，`MessageDigest.isEqual`）。
+     *
+     * [expected] 为空即判不通过——**fail closed**：没有期望 token 的会话不接受任何握手
+     * （旧 agent / 配置缺失形态一律拒连，不做「无 token 就放行」的兼容）。
+     */
+    internal fun tokenMatches(expected: String, actual: String): Boolean {
+        if (expected.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            actual.toByteArray(Charsets.UTF_8),
+        )
+    }
 
     /** CONFIG 帧 body：禁用/脱敏开关（agent 侧极简 contains 解析对应——键序固定）。 */
     fun configBody(disabled: Boolean, desensitize: Boolean): String =

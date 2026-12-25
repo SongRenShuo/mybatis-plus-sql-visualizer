@@ -100,7 +100,7 @@ public final class EventBus {
      * 传输层绑定完成后的回调（T-PortWindow；目前只有 ws 传输会回调，TCP 路径不调用——TCP 是
      * agent 拨 IDE，没有「本端监听端口」这个概念）。
      *
-     * <p>为什么需要：{@link #start(int)} 起的发送线程是异步的，绑定结果要晚一步才知道；而
+     * <p>为什么需要：{@link #start(int, String)} 起的发送线程是异步的，绑定结果要晚一步才知道；而
      * {@code AgentMain} 在调用 {@code start} 之后立刻写 {@code sqlvis.agent.active} 标记，那时
      * 只可能写「请求端口」。ws 顺延后该值会与真实监听端口不符（标记说 17890、实际 17891），
      * 于是由发送线程回填。
@@ -128,17 +128,25 @@ public final class EventBus {
         }
     }
 
-    public static synchronized void start(int serverPort) {
+    /**
+     * 启动发送线程（SEC-01 起带每会话握手 token）。
+     *
+     * @param serverPort IDE 侧监听端口（premain/attach 前置协商；ws 传输时为 agent 本端监听起点）
+     * @param token      每会话握手 token（来自 args 的 {@code token} 键），由发送线程在 HELLO 帧回带；
+     *                   空串 = 未下发（手工兜底调试场景）——IDE 侧一律判握手失败，不做「无 token 放行」
+     */
+    public static synchronized void start(int serverPort, String token) {
         if (started) {
             return;
         }
         port = serverPort;
         started = true;
+        final String sessionToken = token == null ? "" : token;
         // T4-1：传输旁路（默认 TCP，零语义变化）。ws 时 agent 在 loopback 监听 WebSocket
         // 供 OpenIDEA 插件（只支持 WebSocket::connect）连入；事件帧/入站 CONFIG 语义不变。
         final Runnable loop = CaptureTransportMode.isWebSocket()
-                ? new WsSenderLoop(serverPort)
-                : new SenderLoop(serverPort);
+                ? new WsSenderLoop(serverPort, sessionToken)
+                : new SenderLoop(serverPort, sessionToken);
         final Thread sender = new Thread(loop, "sqlvis-agent-sender");
         sender.setDaemon(true);
         sender.start();
