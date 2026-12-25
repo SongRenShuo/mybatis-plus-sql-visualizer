@@ -43,10 +43,21 @@ open class SqlVisualizerExplainTool : McpToolsetSupport("sqlv_explain") {
             requireProject(), selectSql, dataSource, dialect, McpExplainFormatter.clampMaxRows(maxRows),
         )
         val raw = executeExplain(target, selectSql)
-        McpEnvelope.exact(
-            renderExplainResponse(raw, ExplainRenderTarget(target.dialectName, target.maxRows)),
-            mapOf("dialect" to target.dialectName),
-        )
+        val text = renderExplainResponse(raw, ExplainRenderTarget(target.dialectName, target.maxRows))
+        explainEnvelope(raw, text, target.dialectName)
+    }
+
+    /** EXPLAIN 成功信封的置信度判定（T-Alma P0-3；上游原则 `toolResultCleaner.ts:297-316`）：
+     *  `raw.truncated=true` 即模型可见输出不完整（INCOMPLETE MODEL-VISIBLE OUTPUT; no complete-read claim），
+     *  必须 `partial`，只降不升、不得声称 `exact`；`data.text` 逐字沿用 [renderExplainResponse] 的正文。
+     *  抽成纯函数让普通 JUnit 能直接断言截断置信度，无需真数据源。 */
+    internal fun explainEnvelope(
+        raw: McpExplainFormatter.RawResult,
+        text: String,
+        dialectName: String,
+    ): McpEnvelope.ToolResult {
+        val data = mapOf("dialect" to dialectName)
+        return if (raw.truncated) McpEnvelope.partial(text, data) else McpEnvelope.exact(text, data)
     }
 
     /** EXPLAIN 成功响应的纯渲染入口（D334）：正文同旧链逐字不变，末尾追加覆盖度节尾。

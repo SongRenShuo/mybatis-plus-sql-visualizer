@@ -76,6 +76,43 @@ class McpToolEnvelopeTest {
         assertTrue("可完整推导 ⇒ exact：$envelope", envelope.contains("\"confidence\":\"exact\""))
     }
 
+    /** T-Alma P0-3（上游 `toolResultCleaner.ts:297-316`：INCOMPLETE MODEL-VISIBLE OUTPUT; no complete-read claim）：
+     *  `raw.truncated=true` 时正文带 `[TRUNCATED]`，信封必须 `partial`、不得升格 `exact`；`data.text` 逐字不变。 */
+    @Test
+    fun `explain_截断即partial_未截断exact且data_text逐字不变`() {
+        val tool = SqlVisualizerExplainTool()
+        val raw = McpExplainFormatter.RawResult(
+            headers = listOf("id", "plan"),
+            rows = listOf(listOf("1", "SIMPLE")),
+            truncated = true,
+        )
+        val text = tool.renderExplainResponse(raw, SqlVisualizerExplainTool.ExplainRenderTarget("MySQL", 200))
+        assertTrue("截断路径正文须含 [TRUNCATED]（前提）", text.contains("[TRUNCATED]"))
+
+        val envelope = McpEnvelope.success(tool.explainEnvelope(raw, text, "MySQL"))
+        assertTrue(
+            "raw.truncated=true ⇒ confidence=partial，不得声称完整：$envelope",
+            envelope.contains("\"confidence\":\"partial\""),
+        )
+        assertEquals(text, dataText(envelope))
+        assertTrue("方言字段须保留", envelope.contains("\"dialect\":\"MySQL\""))
+
+        val complete = McpEnvelope.success(tool.explainEnvelope(raw.copy(truncated = false), text, "MySQL"))
+        assertTrue("未截断且无降级信号 ⇒ exact：$complete", complete.contains("\"confidence\":\"exact\""))
+        assertEquals(text, dataText(complete))
+    }
+
+    /** 接线守卫：真实出口必须把 [McpExplainFormatter.RawResult.truncated] 喂给上面的判定，
+     *  只钉纯函数而不钉接线会出现「实现有、出口漏」的空绿。 */
+    @Test
+    fun `explain_工具出口确实按raw_truncated选partial`() {
+        val source = File(repoRoot(), "src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerExplainTool.kt")
+            .readText()
+        assertTrue("出口应调用截断置信度判定", source.contains("explainEnvelope(raw, text, target.dialectName)"))
+        assertTrue("判定内核应按 truncated 选 partial/exact", source.contains("if (raw.truncated) McpEnvelope.partial("))
+        assertTrue("判定内核应有 exact 分支", source.contains("else McpEnvelope.exact("))
+    }
+
     @Test
     fun `check_sql_预期拒绝返回失败信封_code与别名对齐`() {
         val envelope = drive { SqlVisualizerCheckSqlTool().sqlv_check_sql("   ") }
