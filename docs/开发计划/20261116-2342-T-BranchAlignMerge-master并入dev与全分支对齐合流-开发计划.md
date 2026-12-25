@@ -20,7 +20,7 @@
 | `T-SqlPreviewStandalone` | 4/90 | 119/341 | `.worktrees/T-SqlPreviewStandalone` | 预览独立打开支，工作树干净 |
 | `t-rollback-preexec` | 12/87 | 130/341 | `.worktrees/t-rollback-preexec` | 快照预执行支，工作树干净 |
 | `t-security-audit-fixes` | 61/383 | 61/519 | 无独立工作树 | 安全审计支 |
-| `t-sql-insight` | 568/383 | 236/187 | 独立工作树（mpsv-sql-insight） | 语义引擎支，体量最大；ahead/dev=236、behind/dev=187 说明与 dev 各有独有提交 |
+| `t-sql-insight` | 568/383 | 236/187 | 独立工作树（sqlv-sql-insight） | 语义引擎支，体量最大；ahead/dev=236、behind/dev=187 说明与 dev 各有独有提交 |
 | `feature/kotlin-to-java` | 820/4282 | 820/4418 | 独立工作树（kotlin-to-java 目录） | **100% Java 端口支，见 D-1，不做机械合并** |
 
 ### 1.2 仅远端的分支（无本地分支，须先 fetch 建本地）
@@ -116,7 +116,7 @@ git merge --no-ff dev
 
 | 顺序 | 分支 | 执行落点 | 预计冲突面 | 收口 |
 |---|---|---|---|---|
-| 2.7 | `t-sql-insight` | mpsv-sql-insight 工作树 | ahead/dev=236、behind/dev=187，**最大**；硬前置见下 | 合并后编译 + 四件定向守卫 + NestGate 默认值重拍 |
+| 2.7 | `t-sql-insight` | sqlv-sql-insight 工作树 | ahead/dev=236、behind/dev=187，**最大**；硬前置见下 | 合并后编译 + 四件定向守卫 + NestGate 默认值重拍 |
 
 **insight 支硬前置**（沿用 T-BranchMergeRoute 在册结论）：
 - merge-tree 预演先行，真冲突面逐 hunk 出裁决清单后才动；

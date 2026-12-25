@@ -7,7 +7,7 @@ metadata:
   originSessionId: sess_c9509403-ca23-431c-967b-e70c46ac39a4
 ---
 
-T-CrudSql 已交付并合入 master（3be4dfb → 真机反馈修复 f9c9aef → 弹窗原生化 cd62290 → 候选选择 JBPopup 浮层化 398f3ad / docs 89b205f，2026-09-12；worktree mpsv-crudsql 分支 feature/t-crudsql）：双入口生成 CRUD SQL——实体类右键（GenerateCrudSqlFromEntityAction，复用 [[project-overview]] 的 EntityResolver）+ Database 工具窗口表节点右键（GenerateCrudSqlFromDbTableAction）；选中语句走 SqlPreviewService.showResult，INSERT/UPDATE 复用 BatchModel 列勾选重建。计划文档 docs/开发计划/20260912-1003。测试 23 例新增，clean 全量 3346/0/6 绿；Community 兼容已核实；runIde 真机走查与 verifyPlugin 三版本留待发行前。
+T-CrudSql 已交付并合入 master（3be4dfb → 真机反馈修复 f9c9aef → 弹窗原生化 cd62290 → 候选选择 JBPopup 浮层化 398f3ad / docs 89b205f，2026-09-12；worktree sqlv-crudsql 分支 feature/t-crudsql）：双入口生成 CRUD SQL——实体类右键（GenerateCrudSqlFromEntityAction，复用 [[project-overview]] 的 EntityResolver）+ Database 工具窗口表节点右键（GenerateCrudSqlFromDbTableAction）；选中语句走 SqlPreviewService.showResult，INSERT/UPDATE 复用 BatchModel 列勾选重建。计划文档 docs/开发计划/20260912-1003。测试 23 例新增，clean 全量 3346/0/6 绿；Community 兼容已核实；runIde 真机走查与 verifyPlugin 三版本留待发行前。
 
 UI 样式两轮反馈教训（用户以主分支沙盒实测截图为准）：① 只换列表渲染不动弹窗壳=无效感——模态对话框（OK/Cancel 按钮+固定高度留白+标题栏）本身即不原生，最终定案 CRUD 候选选择用 `JBPopupFactory.createPopupChooserBuilder` 浮层（无按钮/标题条/Enter双击/ESC/setNamerForFiltering 打字过滤/showInFocusCenter）；② BasicHTML.propertyKey 是 Swing View 缓存键，禁 HTML 解析须用 "html.disable" 字符串键（放 Boolean 进 propertyKey 会 CCE）；③ 模态弹窗 doOKAction 栈内同步 show modeless 预览会被吞（真机 262 零异常零日志），选择回调一律 invokeLater 出模态。
 

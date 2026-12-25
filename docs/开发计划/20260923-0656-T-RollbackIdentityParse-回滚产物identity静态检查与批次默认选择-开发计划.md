@@ -50,7 +50,7 @@
 
 ## 七、实施记录
 
-实施：2026-09-23，工作树 mpsv-rb-identity（分支 t-rollback-identity），提交 `0226a8e`（D1）+ `9833619`（D2）。
+实施：2026-09-23，工作树 sqlv-rb-identity（分支 t-rollback-identity），提交 `0226a8e`（D1）+ `9833619`（D2）。
 
 ### 前提证伪结论（逐条）
 

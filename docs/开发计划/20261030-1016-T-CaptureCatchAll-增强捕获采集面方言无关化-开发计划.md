@@ -216,7 +216,7 @@ transformer 入口先读 `bytes[6..7]` 得 major，超过 ASM 支持上限即**�
 - 不丢行：解封触发的那一行若已由嗅探解析出条目，经抽出的 `finishEntries` 直接采用（不重复喂解析器，Preparing/Parameters 配对不断）。
 - 滞回：`AgentEventAdapter.markReceived` → `onAgentEvent` 立即重新让位，静默计时从事件时刻重算；`AgentManager.updateOnline` 的闸门回落沿 → `onGateChanged(false)` 清空。
 - 消费点统一改用 `SqlCaptureGate.bridgeSuppressed()`（有效封停态 = paused 且未解封）：`scanAll` 静默冲刷守卫、`SqlLogEntryBuffer` 通道归因诊断不再裸读 `paused`。
-- 可配：系统属性 `-Dmpsv.capture.activityFallback=false` 关、`-Dmpsv.capture.activityFallback.thresholdMs=<ms>` 调阈值；**出厂默认开启**。选系统属性而非设置项：纯降级路径、非功能开关，放进设置页要连带改复选框计数守卫（当前 47）与 UI，收益不抵噪音；解封状态本身已在面板空态与设置页状态行可见。
+- 可配：系统属性 `-Dsqlv.capture.activityFallback=false` 关、`-Dsqlv.capture.activityFallback.thresholdMs=<ms>` 调阈值；**出厂默认开启**。选系统属性而非设置项：纯降级路径、非功能开关，放进设置页要连带改复选框计数守卫（当前 47）与 UI，收益不抵噪音；解封状态本身已在面板空态与设置页状态行可见。
 - 诊断（不弹窗）：面板空态首行「增强捕获疑似空转，已回退控制台解析」+ 设置页状态行「已挂载 pid=…｜增强捕获疑似空转，已回退控制台解析」（中英双份 bundle）。
 
 **券 03 细节**

@@ -28,7 +28,7 @@ metadata:
 
 - demo 仓 `mybatis-plus-join-demo` 天然带达梦配置：`src/main/resources/application-dm.yml`（`jdbc:dm://114.66.55.245:20096?schema=MPJ_DEMO`、用户 `MPJ_DEMO`）、依赖 `com.dameng:DmJdbcDriver18:8.1.3.140`、Maven profile `dm` 切换。
 - 探针＝取驱动连接后按用户写法强转到实现类，跑两个驱动：
-  - 旧包（2026.10.26 zip 内嵌 `agent/mps-sql-agent.jar`）+ **达梦 8.1.3.140** → `VerifyError: Bad local variable type @ dm/jdbc/driver/DmDriver.connect(...) @57: aload_1`（驱动类根本没加载起来，比 CCE 更早把应用打死）
+  - 旧包（2026.10.26 zip 内嵌 `agent/sqlv-agent.jar`）+ **达梦 8.1.3.140** → `VerifyError: Bad local variable type @ dm/jdbc/driver/DmDriver.connect(...) @57: aload_1`（驱动类根本没加载起来，比 CCE 更早把应用打死）
   - 旧包 + **MySQL 8.0.33** → `ClassCastException: com.sun.proxy.$Proxy0 cannot be cast to com.mysql.cj.jdbc.ConnectionImpl`（与用户报障同形态，只差实现类名）
   - 新包 → 两条链路强转均成功
 - `e2eFakeIde`（假 IDE + 真应用 + 真驱动）：26/0 ALL-PASS、EVENT=4、CONFIG_ACK=5、源码定位落 `DeviceInfoServiceImpl.java:92` 等真实业务行。

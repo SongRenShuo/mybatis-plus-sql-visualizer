@@ -153,7 +153,7 @@ runIde 沙盒打开 jpa-hibernate-demo：
 
 **全量门禁**：testShards 5 片单路后台（docker 引擎离线〔管道不存在，非半活态〕→ docker 依赖型测试进默认 skip 桶，与基线 6395/0/0/9 的 9 skip 口径一致）；首轮启动失败＝verifier-cli jar 不在 gradle 缓存（`Could not create task ':verifyGate'`），先跑 verifyPlugin 重建缓存后复跑，读数见下。
 
-**demo 对照语料（并行子代理交付）**：jpa-hibernate-demo 补形态 18（带 FROM 的 HQL DELETE + 嵌入段路径，同病面对照）/形态 19（带 FROM 的 SELECT + 嵌入段+普通属性混合，回归保护），接口/Controller 同步，mvnd 编译通过，demo 仓提交 `a0b827b`；mpsv-walk-proj 探查后未改名（`probe` 包 MyBatis-Plus 注解走查工程，零 JPA 内容、不在 git 仓，与 jpa-hibernate-demo 无归属关系）。
+**demo 对照语料（并行子代理交付）**：jpa-hibernate-demo 补形态 18（带 FROM 的 HQL DELETE + 嵌入段路径，同病面对照）/形态 19（带 FROM 的 SELECT + 嵌入段+普通属性混合，回归保护），接口/Controller 同步，mvnd 编译通过，demo 仓提交 `a0b827b`；sqlv-walk-proj 探查后未改名（`probe` 包 MyBatis-Plus 注解走查工程，零 JPA 内容、不在 git 仓，与 jpa-hibernate-demo 无归属关系）。
 
 **沙盒 UI 走查**：留待下轮沙盒走查批（同 O-95 S3 惯例）——形态 17/18/19 三条 gutter 点击逐字核对。
 

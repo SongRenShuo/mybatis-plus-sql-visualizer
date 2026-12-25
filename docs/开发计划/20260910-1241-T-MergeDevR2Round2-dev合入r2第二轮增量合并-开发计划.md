@@ -1,7 +1,7 @@
 # dev 合入 feature/r2-competition-response 第二轮增量合并开发计划
 
 - 日期：2026-09-10 12:41
-- 分支方向：`git merge dev`（在 r2 worktree `F:/code/Java/Gitee/SongRenShuo/mpsv-r2` 执行，dev 合入 feature/r2-competition-response）
+- 分支方向：`git merge dev`（在 r2 worktree `F:/code/Java/Gitee/SongRenShuo/sqlv-r2` 执行，dev 合入 feature/r2-competition-response）
 - merge-base：`e64987e`（dev 的 T-PerfBatch 立项提交，即上一轮 T-MergeDevR2 的合并锚点）
 - 分叉规模：dev 独有 27 提交 / r2 独有 28 提交
 - 前置侦察：`git merge-tree --write-tree r2 dev` 预演完成，**仅 2 个文档文件冲突**，已逐块过目

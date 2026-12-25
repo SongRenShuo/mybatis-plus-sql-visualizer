@@ -86,10 +86,10 @@ D1 已定案（B）→ T-PC2-01（BigInteger，独立小件）→ T-PC2-02（UUI
 | T-PC2-02 | `f0dddd8` | UUID 归类**定案 = TEXT**（不扩枚举，避免 `XmlPreviewModel` 等既有 `when` 分支连带）。**口径修正**：计划 §三 写「在 `kindOfTypeText` 与 `kindOf` 的 `isDtoLike` 排除规则中显式放行」——经核实 `isDtoLike` 已排除 `java.*`，UUID 本就不会走 DTO 分支，真正缺口只在 `kindOfTypeText` 的文本映射，故只改一处；连带覆盖 DTO 字段与注解路径（同用 `typeInfoOf`） |
 | T-PC2-03 | `f0dddd8` | XML 路径 paramN 按 Z-17 **全或无门槛**落地：全部参数都有显式 `@Param`（值非空白）才补 `param1..N`（单参数全显式亦补，与 MyBatis `ParamNameResolver` 的 `ParamMap` 行为一致）；含未命名参数整体不推导（宁缺勿错）。规则标注 `mybatis-3.5.19-paramN-全或无`。**注解路径现状核实结论**：`AnnotationSqlPreviewService.paramTypes` 门槛为「多参数或含 @Param 就补」，比 XML 路径宽一档——**登记差异、不擅改**（其键序已被 `XmlSqlCompletionContextResolver` 的补全上下文消费，收紧会连带补全候选变化），KDoc 与上方差异登记同步 |
 | T-PC2-04 | `08c3000` | **本批只交付模型侧信号**（`XmlPreviewModel.unknownParamSources(sources)`，去重保序）——判定口径刻意收窄为「在 `paramTypes` 中有条目且类别 UNKNOWN」，**无类型信息（键不在 `paramTypes`）不计入**：与 T-PT-02「无类型信息不提示」同向，也避免「mapper 接口解析不到 → 每次执行都提示」的噪音面（若派活方判定无类型信息也应计入，改一处谓词即可）。**面板侧接线（executeSql/explainSql 同门控弹一次 + bundle 两键）不在写集内，未做**——现成方案见下方「待派活方接线/落笔」，越界未动 |
-| T-PC2-04（面板侧接线） | `da0d58e` | **遗留项补齐**（本工作树 `mpsv-r8j`，分支 `t-r8-pc2-04-panel`，基点 master `9a3173a`）：按下方「待派活方接线/落笔」第 1 项的材料落地 `confirmUnknownParams` + `executeSql()`/`explainSql()` 两调用点 + bundle 双键；新增 `ui/UnknownParamGateTest` 6 例钉「提示只出现一次且不阻断」（§四验收 4）。细节与漂移见下节 |
+| T-PC2-04（面板侧接线） | `da0d58e` | **遗留项补齐**（本工作树 `sqlv-r8j`，分支 `t-r8-pc2-04-panel`，基点 master `9a3173a`）：按下方「待派活方接线/落笔」第 1 项的材料落地 `confirmUnknownParams` + `executeSql()`/`explainSql()` 两调用点 + bundle 双键；新增 `ui/UnknownParamGateTest` 6 例钉「提示只出现一次且不阻断」（§四验收 4）。细节与漂移见下节 |
 | T-PC2-05 | `08c3000` | 用例落两处：`xml/XmlParamKindTest`（纯逻辑快测桶，6→9 例）覆盖 BigInteger/UUID 类型文本映射与 `unknownParamSources` 五态口径；`heavy/HeavyXmlParamTypeResolverTest`（真 PSI，9→12 例）覆盖 BigInteger/UUID 顶层参数与 DTO 字段的类别与引号、paramN 门槛四态、`param1.字段` 前缀兜底落 OBJECT。**金样调整**：X8-1/X8-2 的 `mapOf("map" to true)` 因 T-PC2-03 收进 `param1`，断言意图（键=@Param 值、无实体字段混入）不变。**先红后绿实测**：撤下 T-PC2-01/02 两处源码修复重跑 `testFast`，恰 `BigInteger归数值族_不再落UNKNOWN` 与 `UUID归文本档_带引号` 两例红、其余 7 例绿 |
 
-### 门禁读数（2026-09-19，本工作树 mpsv-r8-pc2）
+### 门禁读数（2026-09-19，本工作树 sqlv-r8-pc2）
 
 | 门禁 | 读数 | 备注 |
 |------|------|------|
@@ -99,7 +99,7 @@ D1 已定案（B）→ T-PC2-01（BigInteger，独立小件）→ T-PC2-02（UUI
 | 全量并行（`testShards`） | 两轮均 5182 例，失败 5 例 / 1+1 例，**失败集两轮完全不同**且全在 `log/`·`update/` 面板面（`AlreadyDisposedException` / MultiHostInjector EP 快照断言）——单类隔离复跑全绿，判定为并发负载下的既有 flake，与本任务改动无关 | 并行轮次受同机四路会话抢核放大 |
 | `testDatabase` | **环境受阻未验证**：任务在跑测前失败于 `NoSuchFileException: ~/.gradle/caches/9.7.0/transforms/cfd911…/transformed/ideaIU-2024.3.7.1-win/bin/idea64.exe.vmoptions`（该共享 transform 目录 `bin/` 缺失，同机并行会话正在使用同一 IU-2024.3.7.1 分发），重试两次同错 | 本任务不触达 Database 链；且四类 DB 集成用例在本机历来绿跳 |
 
-### 面板侧接线已补齐（T-PC2-04 遗留项，2026-09-19，工作树 `mpsv-r8j` / 提交 `da0d58e`）
+### 面板侧接线已补齐（T-PC2-04 遗留项，2026-09-19，工作树 `sqlv-r8j` / 提交 `da0d58e`）
 
 | 项 | 内容 |
 |---|---|
@@ -113,7 +113,7 @@ D1 已定案（B）→ T-PC2-01（BigInteger，独立小件）→ T-PC2-02（UUI
 
 **先红后绿实测**：接线前先落测试跑 `test --tests UnknownParamGateTest` → **6 例 5 失败**（唯一绿的是「无类型信息零影响」——非回归例，两态皆绿）；接线 + bundle 双键后同命令 → **6 例 / 0 失败 / 0 错误**。
 
-**门禁读数**（本工作树 `mpsv-r8j`，`-Pkotlin.compiler.execution.strategy=in-process`）：
+**门禁读数**（本工作树 `sqlv-r8j`，`-Pkotlin.compiler.execution.strategy=in-process`）：
 
 | 门禁 | 读数 |
 |---|---|
@@ -126,7 +126,7 @@ D1 已定案（B）→ T-PC2-01（BigInteger，独立小件）→ T-PC2-02（UUI
 
 ### 待派活方接线/落笔（越界项，本批未做）
 
-1. **T-PC2-04 面板侧接线**——**已由上节补齐（`da0d58e`，本工作树 `mpsv-r8j`）**，原材料留档如下（按 N-25 `76dfcd2` 同门控形态）：
+1. **T-PC2-04 面板侧接线**——**已由上节补齐（`da0d58e`，本工作树 `sqlv-r8j`）**，原材料留档如下（按 N-25 `76dfcd2` 同门控形态）：
 
 ```kotlin
 // SqlPreviewPanel：字段区

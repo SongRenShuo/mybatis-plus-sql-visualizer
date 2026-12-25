@@ -36,7 +36,7 @@ metadata:
 
 - 定向 5 类 **58/0/0/0**（`SqlResultPanelUiTest` 15 含新增 1、`ExecutionDialectGateTest` 17、`DialectGateExitPolicyTest` 3、`LogToSqlPanelExecuteTest` 18、`BundleParityGuardTest` 5）。
 - 反向：摘掉 `showStatus` 的 `clearErrorActions()` → 新增用例（两个入口可见/可点/离开错误态即清）**恰 1 红**，恢复后复绿。
-- 提交 `f63d5f7f`（工作树 `mpsv-dialect-gate-ux` / 分支 `t-dialect-gate-ux`，自 dev `a91b73fe`），已 ff 合入 dev，**未 push**。计划：`docs/开发计划/20261020-1653-T-DialectGateUx-方言闸门阻断提示给出就地修复入口-开发计划.md`。
+- 提交 `f63d5f7f`（工作树 `sqlv-dialect-gate-ux` / 分支 `t-dialect-gate-ux`，自 dev `a91b73fe`），已 ff 合入 dev，**未 push**。计划：`docs/开发计划/20261020-1653-T-DialectGateUx-方言闸门阻断提示给出就地修复入口-开发计划.md`。
 
 ## 2026-11-02 补定案（用户报障「找不到在哪点」后）
 

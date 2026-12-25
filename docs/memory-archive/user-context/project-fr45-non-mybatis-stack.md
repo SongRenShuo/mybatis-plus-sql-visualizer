@@ -52,7 +52,7 @@ metadata:
 - 分支 `t-fr45-integration`（从 `4cd4ac35` 起 27 笔），**未合 master、未 push**；主工作树（录制中）全程零触碰。
 - 门禁：定向合并态 382/0；全量 `testShards` **8595/0/0/11**（加真机用例后 +2 跳过；首轮 8592/0/0/9）；`verifyGate` **3/3 Compatible**（243/253/262）。**加测试类会让分片器按用例数重新切片、换邻居**——加类后首轮 shard4 冒出 9 红（Spring `SpringContextSchemaInjector` 的 `AlreadyDisposedException`，与本券零交集），三条证据判抖动（同代码前轮 0 失败、三组类单独 16/0、`--rerun-tasks` 整轮全绿）。**加/删测试类后必须整轮复跑，别拿单轮红判回归。**
 - **4a 真机闭环**：新增 `mcp/DmExplainRealEngineTest`（外部实例模式，与 `DialectDockerVerificationTest` 同款 `-Dmpvs.dialect.*` 协议，缺省跳过）——把插件**渲染产物**交给真 DM8 执行，断言 19 列 + 含 `OPERATION`/`COST` + 正文非空，并用「裸 `EXPLAIN` 列数为 0」作根因钉子（形态若变，这条独立变红）。实跑 3/3 PASS 0 跳过；无属性 2 跳过。⇒ 4a 只剩 IDE remote JDBC 传输层（平台 `McpDbExecutor`）未验。
-- **4b 只能手工验**：`NOT_A_SQL_DATASOURCE` 的决策与接线位置有纯逻辑 14 例 + 源码顺序守卫，但 IDE 链需要沙盒里挂真 redis 数据源——**测试里造不出来**（既有结论 `pitfall-das-seed-model-quarantined`：DAS 数据源模型不能手写 seed）。配方已写进主册 §8.5（沙盒装 redis JDBC 驱动 → 建 `jdbc:redis://` 源 → `mpsv-mcp-test.mjs call sqlv_explain` → 期望结构化拒绝且不含凭据；对照组换 MySQL 源应正常）。
+- **4b 只能手工验**：`NOT_A_SQL_DATASOURCE` 的决策与接线位置有纯逻辑 14 例 + 源码顺序守卫，但 IDE 链需要沙盒里挂真 redis 数据源——**测试里造不出来**（既有结论 `pitfall-das-seed-model-quarantined`：DAS 数据源模型不能手写 seed）。配方已写进主册 §8.5（沙盒装 redis JDBC 驱动 → 建 `jdbc:redis://` 源 → `sqlv-mcp-test.mjs call sqlv_explain` → 期望结构化拒绝且不含凭据；对照组换 MySQL 源应正常）。
 - **文档站已同步**（兄弟仓 `mybatis-plus-sql-visualizer-docs` 提交 `289a5f1`，**未 push**）：`features/mcp` 新增「错误码」节（12 码含两个新码）+ explain/render_sql 行订正；`features/wrapper-preview` 达梦改 `EXPLAIN FOR`（19 列）并补「裸 EXPLAIN 不返回结果集」+ 达梦并入表格族 + TEXT 档现在也落盘的隐私提示；`guide/configuration` 新增「禁用 API」「外部 SQL 模板」两节。中英同步，`check-en-parity.mjs` + `vitepress build` 通过，插件侧 `DialectDocTableGuardTest` 仍绿。
 - 两个拍板项已按惯例补立独立册（`20261031-0130-T-TemplateHook-…` / `-T-BannedApiCheck-…`）并登记索引。
 

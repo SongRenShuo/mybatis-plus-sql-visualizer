@@ -5,7 +5,7 @@
 再用色相聚类求每行图标从左到右的颜色序列。
 
 用法：python record/prevorder_judge.py ["<glob>" ...]
-     默认扫 record/tmp/prevorder-multi/*.png；可用 MPSV_PREVORDER_DIR 覆盖目录。
+     默认扫 record/tmp/prevorder-multi/*.png；可用 SQLV_PREVORDER_DIR 覆盖目录。
 退出码：0=全部预览在左；1=存在「跳转在左」的帧（复现）。
 
 **X0/X1 是坐标锚点，换 IDE 字号/主题/缩放需重新标定**：先把任意一个含方法图标的
@@ -18,7 +18,7 @@ import sys
 
 from PIL import Image
 
-OUT = os.environ.get("MPSV_PREVORDER_DIR") or os.path.join(
+OUT = os.environ.get("SQLV_PREVORDER_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "tmp", "prevorder-multi")
 
 # 编辑区 gutter 的 x 范围（IDE 最大化、默认字号时实测；换环境须重新标定）

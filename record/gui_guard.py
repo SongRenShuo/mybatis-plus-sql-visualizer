@@ -11,7 +11,7 @@
 用法（探针里）：
     import sys; sys.path.insert(0, r"<repo>/record")
     import gui_guard as g
-    g.SHOTS = r"<repo>/build/MPSV-XXX-shots"      # 证据帧落 build 生命周期目录
+    g.SHOTS = r"<repo>/build/SQLV-XXX-shots"      # 证据帧落 build 生命周期目录
     g.ensure_front()                               # 抢不到就抛异常，绝不盲打
     g.click(1434, 116)                             # 屏幕物理像素
     g.shot("01-open.png")

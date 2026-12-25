@@ -15,7 +15,7 @@ metadata:
 | 日常 IDE（IU **2026.2.3**，build 262.10968.63） | `C:\Users\USER\AppData\Local\Programs\IntelliJ IDEA` | 真实键位归属、`product-info.json` 取 buildNumber |
 | **243 完整 distro**（插件最低支持版，runIde 沙盒平台） | `~/.gradle/caches/9.7.0/transforms/<hash>/transformed/ideaIU-2024.3.7.1-win` | 查「最低支持平台上谁占这个键」——**必须用这份，不能用日常 262 的读数代替** |
 | 平台源码 jar（可 grep 实现） | `~/.gradle/caches/modules-2/files-2.1/com.jetbrains.intellij.idea/ideaIU/2024.3.7.1/<hash>/ideaIU-2024.3.7.1-sources.jar`（181 MB，61035 条目） | 读 `KeymapImpl.kt` / `IdeKeyEventDispatcher.kt` / `ActionProcessor.java` 等 |
-| 沙盒容器 | 项目 `build/MPSV-*`、`build/*-runide.log`；`~/.intellijPlatform/sandbox/` 下只有 plugins | 真机/沙盒日志取证 |
+| 沙盒容器 | 项目 `build/SQLV-*`、`build/*-runide.log`；`~/.intellijPlatform/sandbox/` 下只有 plugins | 真机/沙盒日志取证 |
 
 扫描法（Bash + Python 零依赖，两个坑必须处理）：
 1. **Java 键位 token 顺序不固定**——同一修饰组合会出现 `alt shift C` / `shift alt T` / `control shift alt E`，且 `control`=`ctrl`。比较时须 **token 集合归一化**（小写、`control`→`ctrl`、空白折叠、`frozenset(split())`），否则漏报。

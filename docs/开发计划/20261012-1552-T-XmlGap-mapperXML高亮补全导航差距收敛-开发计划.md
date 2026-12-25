@@ -269,7 +269,7 @@
 
 ### W8 沙盒走查读数（IU-2024.3.7.1 = 243，最低支持版本）
 
-环境：`./gradlew runIde --args="<demo 项目>" -Pkotlin.compiler.execution.strategy=in-process`；沙盒为 **IU-2024.3.7.1**（正好是最低支持版，比默认 262 更有说服力）；pyautogui 驱动，截图存外层 `mpsv-walk/xmlgap-*.png`（不进仓）。
+环境：`./gradlew runIde --args="<demo 项目>" -Pkotlin.compiler.execution.strategy=in-process`；沙盒为 **IU-2024.3.7.1**（正好是最低支持版，比默认 262 更有说服力）；pyautogui 驱动，截图存外层 `sqlv-walk/xmlgap-*.png`（不进仓）。
 目标文件：`mybatis-plus-demo/src/main/resources/mapper/OrderMapper.xml`（同文件含 4 个 `#{}` 与 4 个 `${}`）。
 
 | 走查项 | 读数 | 证据 |
@@ -290,7 +290,7 @@
 
 **顺带观测（非本批次引入）**：IU 下 mapper 语句文本带「SQL dialect is not configured」弱警告属平台既有行为——竞品对此的解法是让用户手写引导注释（内部调研报告 §6），我方不做校验器、不引入注释负担，故该警告保持原样（用户可在 IDE 里为项目配置 SQL 方言消除）。
 
-**沙盒清理核验**：两轮走查均以 `Alt+F4` 逐级关闭（模态 → 项目信任框 → 欢迎页 → Confirm Exit）后 `runIde` 任务正常结束（exit 0）；`Get-CimInstance` 按命令行过滤 `xmlgap`/`idea-sandbox`/`MPSV` **零残留**（记忆里「强停 gradle 不带走进程 ⇒ 下次 runIde 目录锁失败」的坑两轮均避开）。
+**沙盒清理核验**：两轮走查均以 `Alt+F4` 逐级关闭（模态 → 项目信任框 → 欢迎页 → Confirm Exit）后 `runIde` 任务正常结束（exit 0）；`Get-CimInstance` 按命令行过滤 `xmlgap`/`idea-sandbox`/`SQLV` **零残留**（记忆里「强停 gradle 不带走进程 ⇒ 下次 runIde 目录锁失败」的坑两轮均避开）。
 
 ### 收口发现的覆盖缺口：配置缓存 × 分片清单（**空绿**形态，已处置）
 
@@ -306,7 +306,7 @@
 
 ### W8 走查（二）：Ultimate 262 + 竞品 + zMyBatis **共存环境**（本批次最关键的一站）
 
-**环境复刻方式与理由**：计划原写「用户日常 IU 2026.2」，但直接往用户日常 IDE 装开发包会**覆盖其在用的发行版**（不可逆的用户侧副作用，且属用户环境改动）——故改为**等价复刻**：`./gradlew runIde -PgifRecord=true` 起 **IU 2026.2.1 Ultimate** 沙盒（`build/MPSV-GifFresh`），并把用户机在装的竞品插件（37M，连同其已激活配置）与 `zMyBatis`（1.9M）连同激活配置一并拷入沙盒 → **Ultimate + 竞品已激活 + zMyBatis 在位**，与用户真机的关键条件一致（版本 2026.2.1 vs 用户 2026.2.3，同一 minor）。
+**环境复刻方式与理由**：计划原写「用户日常 IU 2026.2」，但直接往用户日常 IDE 装开发包会**覆盖其在用的发行版**（不可逆的用户侧副作用，且属用户环境改动）——故改为**等价复刻**：`./gradlew runIde -PgifRecord=true` 起 **IU 2026.2.1 Ultimate** 沙盒（`build/SQLV-GifFresh`），并把用户机在装的竞品插件（37M，连同其已激活配置）与 `zMyBatis`（1.9M）连同激活配置一并拷入沙盒 → **Ultimate + 竞品已激活 + zMyBatis 在位**，与用户真机的关键条件一致（版本 2026.2.1 vs 用户 2026.2.3，同一 minor）。
 **注**：竞品插件在沙盒内仅供本机验证，不涉及任何再分发。
 
 | 走查项 | 读数 | 证据 |
@@ -321,7 +321,7 @@
 | `#{}` 与 `${}` **互相**可分（W2 验收「一眼可分」） | ⚠️ **未确证**：截图分辨率下像素取证不结论（采样混入抗锯齿邻色）；**代码级已证**——两键不同且 fallback 不同（`PARAM_HASH`→KEYWORD / `PARAM_DOLLAR`→INSTANCE_FIELD），有 `SqlMapperSyntaxHighlighterKeyTest` 钉住 | 代码 + 单测 |
 | 属性值补全 / live template `cd`·`co` 展开 / `#{}` 成对删 / 颜色页可调 | ❓ 未取到：本轮 GUI 驱动（pyautogui + 中文输入法切换 + 窗口置前）单步成本高、落点漂移，四项各需多轮点击；**代码 + 单测已覆盖，视觉确认待用户侧 2 分钟核对** | — |
 
-**沙盒清理核验**：`Alt+F4` → `Confirm Exit` → Enter 后 `runIde` 任务正常结束（exit 0）；`Get-CimInstance` 按 `MPSV-GifFresh` 过滤 **零残留**。
+**沙盒清理核验**：`Alt+F4` → `Confirm Exit` → Enter 后 `runIde` 任务正常结束（exit 0）；`Get-CimInstance` 按 `SQLV-GifFresh` 过滤 **零残留**。
 **走查工具坑（本轮实录，供后续复用）**：①沙盒 IDE 被 Chrome/WPS 覆盖时 `pygetwindow.activate()` 与 `SetForegroundWindow` 均被 Windows 拦（仓内 `record/force_front.py` 的 AttachThreadInput 也没抢到）——**正解是先把浏览器窗口 `minimize()`** 再点进 IDE；②沙盒内**中文输入法默认激活**，`typewrite` 会被拼音截走（表现＝乱码 + 候选条），**先按 Shift 切英文**；③IDE 的 Go to File 需**两次 Enter**（首次只选中、二次打开）；④每次点击前必须重新截图定位（视图会自行滚动）；⑤**折叠键位是 NumPad 专用**（`Ctrl+NumPad-` / `Ctrl+Shift+NumPad-`，普通 `-` 无效）——无小键盘或键位被占时改走 Find Action（`Ctrl+Shift+A`）；⑥**`press enter` 会落进编辑器**：Find Action 弹窗若已因故关闭，那次 Enter 会在光标处插入空行（本轮实录：`easy-code-demo` 的 mapper 文件被插了一个**首行空行**，走查后已逐字还原）——**GUI 走查结束后必须对目标文件跑一次 `git diff` 核对**，别假定「只点没改」；⑦**中文输入法的全角标点会污染键入**（本机 `Ctrl+Space` 是输入法中英切换键，`Shift` 单按在中文标点模式下仍出全角字符）——落盘复核时在本该只有 ASCII 的行里看到 `」` 即为污染（本轮实录）；**推论：凡「键入后靠像素/光标列判断结果」的读数都不可信，一律以 `Ctrl+S` 后读盘为准**。
 
 ### W8 走查（三）：**着色不生效**根因定位（用户 2026-10-12 报「SQL 文本整段白」）
@@ -386,7 +386,7 @@
 | **`returning x`（临时键入后已撤销）** | **`returning` 呈 KEYWORD 橙** | **决定性**：`RETURNING` 是我方「全方言超集」才收的词（`SqlMapperLanguage` KDoc 自己登记过这个多着色副作用），MySQL 方言的平台高亮器**不认**它 |
 | 状态栏面包屑 | 显示 **`<Injected MpSqlMapper file>`** | 光标确在我方注入片段内（该位即注入生效的编辑上下文） |
 
-**结论**：修复后我方高亮器**确实被实例化并参与渲染**（`returning` 一条已排除「颜色全来自平台」的可能）。走查用的临时键入（`returning x` 一行）已 Ctrl+Z 撤销，磁盘文件与该轮开始前**逐字一致**（`git diff` 只剩该仓既有的、非本轮的 `<select>` 块改动）；沙盒 `Alt+F4` → `Confirm Exit` → Enter 正常退出，`runIde` 任务 exit 0，按沙盒名过滤进程**零残留**。截图存外层 `mpsv-walk/epfix-*.png`（不进仓）：`epfix-04-opened`（全窗）、`epfix-05-sqlzoom`（语句体 3×）、`epfix-06-sqlfrag`（`<sql>` 片段体 4×）、`epfix-09-hash`（`#{…}` 定界符/内容分色 8×）、`epfix-10-returning`（决定性判据 + 面包屑）、`epfix-12-exit`（退出确认）。
+**结论**：修复后我方高亮器**确实被实例化并参与渲染**（`returning` 一条已排除「颜色全来自平台」的可能）。走查用的临时键入（`returning x` 一行）已 Ctrl+Z 撤销，磁盘文件与该轮开始前**逐字一致**（`git diff` 只剩该仓既有的、非本轮的 `<select>` 块改动）；沙盒 `Alt+F4` → `Confirm Exit` → Enter 正常退出，`runIde` 任务 exit 0，按沙盒名过滤进程**零残留**。截图存外层 `sqlv-walk/epfix-*.png`（不进仓）：`epfix-04-opened`（全窗）、`epfix-05-sqlzoom`（语句体 3×）、`epfix-06-sqlfrag`（`<sql>` 片段体 4×）、`epfix-09-hash`（`#{…}` 定界符/内容分色 8×）、`epfix-10-returning`（决定性判据 + 面包屑）、`epfix-12-exit`（退出确认）。
 
 **✅ 用户修法已实测验证（2026-10-12 当轮）**：在 **项目级** `.idea/sqldialects.xml` 加一条 `<file url="PROJECT" dialect="MySQL" />`（等价于 Settings → Languages & Frameworks → SQL Dialects → 把项目/mapper 目录指到 MySQL）后重启 IDE，**mapper XML 语句体的 SQL 文本立刻上色**（实测 5× 原像素：`select`/`from`/`and`/`like`/`concat` 橙＝KEYWORD、`user`/`username` 浅蓝＝IDENTIFIER、`'%'` 绿＝STRING、`#{username}` 定界符有色）✓ —— 即：**用户真机的「整段白」根因是 mapper 文件没有 SQL 方言映射，配上即好**。
 **关键坑（本轮踩到）**：`SqlDialectMappings` 是 **`projectSettings`**（Database 插件 plugin.xml 实证），存在**项目** `.idea/sqldialects.xml`，**不是**应用级 `options/sqlDialects.xml`——写错位置会静默无效（本轮先踩了这个坑）。
@@ -447,7 +447,7 @@
 
 环境同走查（四）：默认 243 沙盒 + `easy-code-demo` 的 `src/main/resources/mapper/UserMapper.xml`（含多行 `<select id="selectAllByUsernameLikeAndPasswordOrderById">`）。
 
-| 动作 | 读数 | 截图（`mpsv-walk/`，不进仓） |
+| 动作 | 读数 | 截图（`sqlv-walk/`，不进仓） |
 |---|---|---|
 | **Collapse All**（经 Find Action 调用） | 整文件折叠成 4 行，`<mapper>` 行显示**平台占位 `...`**——最外层区＝平台 `<mapper>` 内容区，其内嵌套区不渲染 | `fold-06-collapsed.png` |
 | 光标置于 `<select>` 开标签内 + **Collapse**（`Ctrl+NumPad-`） | 第 19 行显示 **`select#selectAllByUsernameLikeAndPasswordOrderById`** ⇒ **我方占位胜出** | `fold-11-collapseregion.png`、`fold-12-ourplaceholder.png`（3× 放大） |
@@ -469,7 +469,7 @@
 
 ### 沙盒走查（六）：剩余视觉项与补全大小写口径（IU-2024.3.7.1，收口第三轮）
 
-| 项 | 读数 | 截图（`mpsv-walk/`） |
+| 项 | 读数 | 截图（`sqlv-walk/`） |
 |---|---|---|
 | **颜色页可调**（W6 验收） | ✅ `Settings → Editor → Color Scheme → MyBatis Mapper SQL` 在场：左侧列 14 个键（关键字/圆括号/字符串/**字符串替换占位 `${}`**/数字/方括号/标识符（表名/列名/别名）/注释/点号/花括号…），下方为着色预览 | `vis-01-settings.png`、`vis-02-search.png` |
 | **`#{}` 与 `${}` 一眼可分**（W2 验收） | ✅ 同一预览里：`#{keyword}` 呈**定界符橙 + 内容蓝**，`${tenantid}` 呈**紫色**（INSTANCE_FIELD）——色相明显不同 | `vis-03-preview-zoom.png`（3× 放大） |
@@ -495,7 +495,7 @@
 
 ### 沙盒走查（七）：`#{}` 敲键闭合与成对删（IU-2024.3.7.1，收口第三轮）
 
-| 项 | 读数 | 截图（`mpsv-walk/`） |
+| 项 | 读数 | 截图（`sqlv-walk/`） |
 |---|---|---|
 | **`#{` 敲键自动补 `}`**（W6 typedHandler） | ✅ **实测成立**：在语句体内键入 `#{` → 文本变为 `select#{}` 且**光标停在两花括号之间**（`vis-35-pair-before.png`，5× 放大）；落盘复核（`Ctrl+S` 后读盘）文本与预期逐字一致 | `vis-35-pair-before.png` |
 | **成对删（`#{}` 中间按 Backspace 一并删）** | ❓ **本轮未取到干净读数**：两次尝试的读数不自洽，落盘复核发现文本里混进了**全角 `」`**——中文输入法的全角标点把键入污染了（`    select{}#」{}`，非我键入意图）。夹具也测不了这条链：`myFixture.type('\b')` **实测零变化**（探针读数 before＝after1＝after2＝`select #{}`），即夹具不走 `backspaceHandlerDelegate` EP（仓内既知形态）。**故该项仍留用户侧 2 秒核对**，判据写死：光标置于空 `#{}` 的两花括号之间按 Backspace → 期望 `#{` 与 `}` **一并消失**（行尾只剩 `#`），而不是只少一个 `{` | — |

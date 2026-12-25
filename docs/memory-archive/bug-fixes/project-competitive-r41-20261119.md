@@ -7,7 +7,7 @@ metadata:
   originSessionId: sess_215ea059-5a37-4dd7-b3f6-0bf936ed2486
 ---
 
-第四十一轮竞品横向对比（2026-11-19 01:44，窗口 r40→本轮约 19.4h，master 净增 54 笔）。四份产物：三草稿（`docs/调研报告/20261119-0144-插件增量盘点/市场面与舆情/真仓盯防-第四十一轮-草稿.md`）+ 终稿（`20261119-0144-竞品横向对比与功能建议-第四十一轮调研报告.md`）+ 配对计划（`docs/开发计划/20261119-0144-竞品对比第四十一轮落地-开发计划.md`，占 D230~D232、V240 原地刷新）。留档 `%TEMP%\mpsv-r41\`。
+第四十一轮竞品横向对比（2026-11-19 01:44，窗口 r40→本轮约 19.4h，master 净增 54 笔）。四份产物：三草稿（`docs/调研报告/20261119-0144-插件增量盘点/市场面与舆情/真仓盯防-第四十一轮-草稿.md`）+ 终稿（`20261119-0144-竞品横向对比与功能建议-第四十一轮调研报告.md`）+ 配对计划（`docs/开发计划/20261119-0144-竞品对比第四十一轮落地-开发计划.md`，占 D230~D232、V240 原地刷新）。留档 `%TEMP%\sqlv-r41\`。
 
 关键读数（判后续动作前先 git/API 复核）：
 - **zMyBatis（luceat-lux-vestra/zMyBatis）三连跳**：PR #524 已合并（2026-11-18 03:43Z，V240 扳机触发、Z-67 应升建议立项）；caller-authority 分支已删并入 main；同日真执行引擎线成形（#530~#546 11 个 PR：RemotePreparedStatement→真库 PostgreSQL prepared→TypeHandler 桥→PreparedExecutionPlan→PreparedBackend）+ PR #548 open 补结果呈现；仍 0 tag/0 Release；新观察分支 `feat/447-shipping-action-cutover`。

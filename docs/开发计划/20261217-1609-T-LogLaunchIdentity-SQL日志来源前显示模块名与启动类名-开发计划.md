@@ -409,9 +409,9 @@ D1–D4 互相独立，可逐项选；若全部按推荐，计划 §二/§四/§
 
 ### 8.3 真机沙盒验收读数（2026-12-17 18:26–20:34，主控执行）
 
-- **环境**：IU-2024.3.7.1 沙盒 `build/MPSV-ACCEPT-LOGLAUNCH`（`runIde -PgifRobotServer=true`，autoReload=false），在役插件 `mybatis-plus-sql-visualizer-2026.12.17-beta.1.jar`（集成分支 head `3b10b661a`；`javap -p` 核到 `formatLaunchIdentityFragment` 与 `State.showLaunchIdentityInLogList` 在役）；窗口 `SW_MAXIMIZE` 全屏（rect `-8,-8,1936,1048`）。
+- **环境**：IU-2024.3.7.1 沙盒 `build/SQLV-ACCEPT-LOGLAUNCH`（`runIde -PgifRobotServer=true`，autoReload=false），在役插件 `mybatis-plus-sql-visualizer-2026.12.17-beta.1.jar`（集成分支 head `3b10b661a`；`javap -p` 核到 `formatLaunchIdentityFragment` 与 `State.showLaunchIdentityInLogList` 在役）；窗口 `SW_MAXIMIZE` 全屏（rect `-8,-8,1936,1048`）。
 - **demo**：`mybatis-plus-sql-visualizer-demo`（master `f98a51f7`）+ 本地 MySQL 3306（`mp_demo`/`mpj_demo` 均在）；同时运行 `MybatisPlusDemoApplication`（8081）与 `MybatisPlusJoinDemoApplication`（8082），增强捕获 attach 2 个 pid（59308 / 14480），状态栏「已收事件 300+ 条」。
-- **逐项读数**（证据帧在 `build/MPSV-ACCEPT-LOGLAUNCH-shots/`，gitignored）：
+- **逐项读数**（证据帧在 `build/SQLV-ACCEPT-LOGLAUNCH-shots/`，gitignored）：
   | # | 判据 | 结果 | 证据 |
   |---|---|---|---|
   | 1 | 开关默认关：来源位置前无新段 | **PASS**：`#1 [18:56:44] 2ms [MySQL] [SchedulerDemoTask.java:40]` | `32-zoom-defaultoff.png` |

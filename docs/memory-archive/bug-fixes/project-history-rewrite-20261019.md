@@ -23,9 +23,9 @@ metadata:
 - 全新镜像克隆验证：hprof 0 命中、体积 55M、远端 `.port-sync` 锚点已是 `39473a6b`。
 - 文档/记忆旧 SHA 全量替换：主集合 12,548 处/1,215 文件；dev 7,116/684；k2j 7,629/680；四个 insight 树各约 7,000/687；均已提交，master/dev/k2j 已推送。剩余未替换 token 只对应 SHA 未变的早期提交（GPG 签名提交之前）。
 - 并发事故：同步 ref 时误把 `t-sql-insight` 从并发提交 `656bc1e9` 回退到 `684ad517`，已 `git update-ref ... 656bc1e9 684ad517` 恢复，工作树/对象无损失。
-- 备份保留：`.git-backups/mpsv-pre-hprof-20261019.git`（改前全量）、`rewrite.git`（干净改写）、`memory-backup-pre-remap`、`global-memory-backup-pre-remap`、`corrupt-pack-cf1042.*`；确认稳定后可删。
+- 备份保留：`.git-backups/sqlv-pre-hprof-20261019.git`（改前全量）、`rewrite.git`（干净改写）、`memory-backup-pre-remap`、`global-memory-backup-pre-remap`、`corrupt-pack-cf1042.*`；确认稳定后可删。
 
-**GPG 签名损失（用户 2026-10-19 追问「add LICENSE. 要不要重建」→ 结论：不用）**：全仓 3843 个提交里**只有 1 个带签名**＝`19ba8164 add LICENSE.`，签名人是 `Gitee <noreply@gitee.com>`（Gitee 网页端代签的平台签名，不是用户个人 GPG 密钥），作用仅证明「网页提交」。重写后它变成 `4d65a6ee`，tree 同为 `77f49af0…`、作者/邮箱/时间/说明完全一致，唯一差异是少了 `gpgsig` 头。**签名本来就必然失效**（父提交变了、哈希变了，旧签名验证不过；留着只会显示 bad signature，剥掉才是对的），且无人依赖：`master` 的 `protected` 字段为 false（强推成功即实证）、build/CI 无 `gpg`/`verify-commit` 校验、27 个发行版看 tag 树不看提交签名。**重建提交是反效果**——再改一次历史（后代 SHA 又全变）、再强推、再更新一轮发行版，且拿不回平台签名。原始带签名提交完整保留在改前镜像备份 `mpsv-pre-hprof-20261019.git` 的 `19ba8164`。
+**GPG 签名损失（用户 2026-10-19 追问「add LICENSE. 要不要重建」→ 结论：不用）**：全仓 3843 个提交里**只有 1 个带签名**＝`19ba8164 add LICENSE.`，签名人是 `Gitee <noreply@gitee.com>`（Gitee 网页端代签的平台签名，不是用户个人 GPG 密钥），作用仅证明「网页提交」。重写后它变成 `4d65a6ee`，tree 同为 `77f49af0…`、作者/邮箱/时间/说明完全一致，唯一差异是少了 `gpgsig` 头。**签名本来就必然失效**（父提交变了、哈希变了，旧签名验证不过；留着只会显示 bad signature，剥掉才是对的），且无人依赖：`master` 的 `protected` 字段为 false（强推成功即实证）、build/CI 无 `gpg`/`verify-commit` 校验、27 个发行版看 tag 树不看提交签名。**重建提交是反效果**——再改一次历史（后代 SHA 又全变）、再强推、再更新一轮发行版，且拿不回平台签名。原始带签名提交完整保留在改前镜像备份 `sqlv-pre-hprof-20261019.git` 的 `19ba8164`。
 
 **Why:** 并行会话/手滑可能把未重写历史「救活」（一次误 pull 就够）；Gitee 发行版即使 tag 被强推也不会自动换 `target_commitish`，不逐个改就是一堆指向幽灵提交的发行版；而签名丢失看着吓人实则零影响，别为它二次清史。
 

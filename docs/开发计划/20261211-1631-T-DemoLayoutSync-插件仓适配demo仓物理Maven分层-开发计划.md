@@ -19,7 +19,7 @@
 | `legacy/` | native-mybatis-demo, ibatis2-demo, ibatis-callsite-demo, jdk16-demo |
 | `runtime/` | oracle-demo, shardingsphere-h2-demo, gauss-multi-module-a, gauss-multi-module-b |
 | `framework/` | selfdev-shared-lib, selfdev-framework-demo |
-| `repro/` | agent-premain-hostile-loader-repro, cust-big-demo, jdk21-premain-crash-demo, mp-big-demo, mpsv-walk-proj |
+| `repro/` | agent-premain-hostile-loader-repro, cust-big-demo, jdk21-premain-crash-demo, mp-big-demo, sqlv-walk-proj |
 
 **收敛方案**：在插件仓建单一映射表 `dev-support/test-demo/demo-layout.tsv`（module⇥family），供 gradle 门禁、setup 脚本、测试夹具、探针共用。各语言侧只保留极薄读取器：
 
@@ -64,7 +64,7 @@
 - `dev-support/acceptance/probes/probe_bc_U42.py:95`：`DEMO_ROOT, "jpa-embedded-prefix-demo"` → `jpa/…`
 - **`dev-support/acceptance/probes/probe_bc_U33.py:38,39`（新增）**：`NATIVE_CFG` / `NATIVE_SRC` 的 `native-mybatis-demo` → 解析器
 - **`dev-support/acceptance/probes/probe_acc_D264.py:53`（新增）**：`REL = 'custom-wrapper-demo/src/...'` → `orm/…`
-- **`dev-support/e2e-fake-ide/run-e2e.sh:58`（新增）**：默认 `${MPSV_DEMO_ROOT}/mybatis-plus-join-demo` → 解析器；`:76` 注释示例同步
+- **`dev-support/e2e-fake-ide/run-e2e.sh:58`（新增）**：默认 `${SQLV_DEMO_ROOT}/mybatis-plus-join-demo` → 解析器；`:76` 注释示例同步
 - `.agents/skills/ide-demo-gif/SKILL.md:253`：`open_file("mybatis-plus-demo/src/.../UserMapper.xml")` → `orm/…`
 
 ## §四 建议改（不影响门禁，按优先级）

@@ -85,7 +85,7 @@
 | JDK 17 | OpenJDK 17 | `build.gradle.kts` `jvmToolchain(if (gifRecord) 24 else 17)` | `sudo apt install -y openjdk-17-jdk-headless` |
 | JDK 24 | Temurin 24 | gifRecord 车道要读 262 平台 v69 类文件，javac 17/21 报错 | Adoptium tar 解到 `~/.jdks/temurin-24` |
 | Gradle | 9.7.0 | 用仓库自带 wrapper，distributionUrl 已指腾讯镜像 | 不用装，wrapper 自动下 |
-| Maven | 3.9.x（+ mvnd 可选） | `dev-support/e2e-fake-ide/run-e2e.sh` 读 `MPSV_MVN` | `sudo apt install -y maven` 或 tar 到 `/opt` |
+| Maven | 3.9.x（+ mvnd 可选） | `dev-support/e2e-fake-ide/run-e2e.sh` 读 `SQLV_MVN` | `sudo apt install -y maven` 或 tar 到 `/opt` |
 | Node | 全局 **24（Active LTS）**；插件仓 **22.22.3** | 22 是仓库 `.nvmdrc` 钉的既有事实标准；24 只作新环境的全局默认 | **nvm-desktop Linux 版 v4.5.2**（GUI）：`NVM.Desktop_4.5.2_amd64.deb` + `~/.nvmd`，global=24，项目级由 `.nvmdrc` 覆盖 |
 | Rust | **1.98.1** | `rust-toolchain.toml` | `rustup toolchain install 1.98.1 --component rustfmt clippy --target wasm32-wasip2` |
 | **openidea-plugin CLI** | **0.1.58（API 1.21）** | `build`/`check`/`pack` 全依赖它；与 Windows 现用版本一致 | **源码装**：`cargo install --git https://github.com/l0ng-ai/openidea --tag v0.1.58 openidea-plugin`（源码是公开 GitHub 仓，可达；如需离线，拷 Windows 的 `~/.cargo/git/db/openidea-*` + `checkouts/` 过去复用缓存） |
@@ -140,7 +140,7 @@ scp .local/gitee-token.json .local/github-token.json .local/local.env \
 ### P1 工具链（约 30 分钟 + 下载时间）
 
 5. JDK17 apt 装；JDK24 tar 解 `~/.jdks/temurin-24`；`~/.gradle/gradle.properties` 抄 Windows 那四块（parallel / caching / jvmargs / selfUpdateCheck=false）
-6. maven 装 + 设 `MPSV_MVN`；gh 装
+6. maven 装 + 设 `SQLV_MVN`；gh 装
 7. 装 nvm-desktop Linux 版（deb），`.bashrc` 加 `export NVMD_DIR="$HOME/.nvmd"` + `export PATH="$NVMD_DIR/bin:$PATH"`；GUI 里装 **24 与 22.22.3 两个版本**，global default 设 24；进插件仓由 `.nvmdrc` 自动切 22.22.3（验证：`nvmd which node` 与 `which node` 应一致且为 22.22.3）
 8. rustup 装 1.98.1 + rustfmt/clippy + wasm32-wasip2
 9. `cargo install --git https://github.com/l0ng-ai/openidea --tag v0.1.58 openidea-plugin`（约 5–10 分钟，release 编译）
@@ -153,7 +153,7 @@ scp .local/gitee-token.json .local/github-token.json .local/local.env \
 ### P3 `.local` 迁移（约 5 分钟）
 
 12. scp 那 5 个文件 → 两个仓库的 `.local/`，凭据 `chmod 600`
-13. 改写 `local.env`：`MPSV_JAVA`、`MPSV_IDE_243/253/262`、`MPSV_DEMO_ROOT`、`MPSV_MVN`、`MPSV_PROXY_*` 全换 Linux 值，代理改 `10.10.0.24:7890`
+13. 改写 `local.env`：`SQLV_JAVA`、`SQLV_IDE_243/253/262`、`SQLV_DEMO_ROOT`、`SQLV_MVN`、`SQLV_PROXY_*` 全换 Linux 值，代理改 `10.10.0.24:7890`
 
 ### P4 冒烟（约 15 分钟）
 

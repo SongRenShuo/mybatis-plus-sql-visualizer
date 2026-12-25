@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """T-PerfSweep33 A2 重做：先取消关掉旧弹窗，再开新空弹窗——贴入后立即编辑，识别消耗最终文本。
-非提权可跑（本沙盒 IDE 非提权）。证据帧落 build/MPSV-PerfSweep33-UI-shots/。"""
+非提权可跑（本沙盒 IDE 非提权）。证据帧落 build/SQLV-PerfSweep33-UI-shots/。"""
 import ctypes
 import os
 import sys
@@ -17,7 +17,7 @@ pyautogui.PAUSE = 0.12
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 
 u32 = ctypes.windll.user32
-SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\MPSV-PerfSweep33-UI-shots"
+SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\SQLV-PerfSweep33-UI-shots"
 os.makedirs(SHOT, exist_ok=True)
 FAILS = []
 

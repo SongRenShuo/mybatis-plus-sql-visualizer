@@ -7,7 +7,7 @@ metadata:
   originSessionId: sess_b8632d13-9f4c-4c49-9d8e-aff3fff48511
 ---
 
-T-TestGapSpeed（2026-11-04 立项）：对 24 份踩坑复盘逐条对账后发现大部分历史坑**已事后补测**，真缺口收敛为 G1~G5。计划册 `docs/开发计划/20261104-0053-T-TestGapSpeed-*.md`（master `336684af` 立项），实施在工作树 `F:/code/Java/Gitee/SongRenShuo/mpsv-testgap-speed` 分支 `t-testgap-speed`。
+T-TestGapSpeed（2026-11-04 立项）：对 24 份踩坑复盘逐条对账后发现大部分历史坑**已事后补测**，真缺口收敛为 G1~G5。计划册 `docs/开发计划/20261104-0053-T-TestGapSpeed-*.md`（master `336684af` 立项），实施在工作树 `F:/code/Java/Gitee/SongRenShuo/sqlv-testgap-speed` 分支 `t-testgap-speed`。
 
 六券落点：T1 ReplayExportDialog 11 例 headless（`b2a85b3e`，生产只补惯例 doDispose——本仓 Dialog 测试靠弹窗自带 public doDispose 走 tearDown，平台 dispose 是 protected）；T2 BrowserUtil browse/open 调用点收敛扫描守卫（`1fdd35e2`，调用点粒度、旧守卫漏 open( 两处，反向验证红绿双读数）；T3 沙盒验证清单新增「headless 单测不可验判据」九项（`bfc906b7`）；T4 权重画像刷新 612→802 类 + buildSrc 陈旧告警（`86f16ace`/`3a5fb604`）；T5 **perf 用例串行尾道**（`1d623628`）：LogEntryRailPerfTest/LogPipelinePerfTest 摘出并发分片进 `testShardTail` 尾任务（mustRunAfter 全部分片、聚合计入 SHARD TOTAL 不进失衡告警），并行运行器路径走 test-shard-serial-classes.txt 同清单；T6 进度脚本 `-ShardCount` 参数化 + CONTRIBUTING 收口轮 `-PtestShardMaxLane=5` 口径（`507bc705`）。
 

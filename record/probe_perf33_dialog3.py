@@ -17,7 +17,7 @@ pyautogui.PAUSE = 0.12
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 
 u32 = ctypes.windll.user32
-SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\MPSV-PerfSweep33-UI-shots"
+SHOT = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\.worktrees\t-perfsweep33\build\SQLV-PerfSweep33-UI-shots"
 FIXTURE = r"F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer\record\perf33-ambiguous-fragment.xml"
 os.makedirs(SHOT, exist_ok=True)
 FAILS = []

@@ -5,7 +5,7 @@ rem
 rem Canonical (user-decided 2026-10-13):
 rem   ./gradlew runIde -PgifRecord=true --args=F:/code/.../mybatis-plus-sql-visualizer-demo
 rem It rebuilds+installs the plugin AND merges the sandbox's own
-rem   build/MPSV-GifFresh/.../config/idea64.exe.vmoptions
+rem   build/SQLV-GifFresh/.../config/idea64.exe.vmoptions
 rem (so anything kept there -- e.g. the third-party -javaagent -- is carried in).
 rem
 rem This script instead only reads record\sandbox.vmoptions, so it SILENTLY DROPS
@@ -19,7 +19,7 @@ rem IDE (looks exactly like a sandbox: main window, no license dialog, normal-lo
 rem project title).
 rem
 rem Whatever you use, verify by LOG LANDING, not by window/title:
-rem   build/MPSV-GifFresh/.../log/idea.log  must be the one refreshing
+rem   build/SQLV-GifFresh/.../log/idea.log  must be the one refreshing
 rem   %LOCALAPPDATA%\JetBrains\IntelliJIdea<ver>\log\idea.log must stay untouched
 rem (and `ls` must use -t, otherwise idea.log gets cut off by tail in name order).
 rem ============================================================================

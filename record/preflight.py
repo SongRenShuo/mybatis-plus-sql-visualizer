@@ -29,7 +29,7 @@ WIN = (277, 25, 1370, 984)
 EXPECT_RECT = (277, 25, 1647, 1009)
 DEMO = "F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo"
 SANDBOX_XML = ("F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/build/"
-               "MPSV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/"
+               "SQLV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/"
                "mp-sql-visualizer.xml")
 
 FIX = "--fix" in sys.argv

@@ -9,7 +9,7 @@ metadata:
   originSessionId: sess_70b8a1b6-cdda-41a3-ba53-e650b496c141
 ---
 
-2026-09-27 实测（mpsv 项目建「dev 分支实施盘点待办」闲时任务 + 卡巴斯基白名单代操作）。
+2026-09-27 实测（sqlv 项目建「dev 分支实施盘点待办」闲时任务 + 卡巴斯基白名单代操作）。
 
 ## OffPeakCreate（闲时任务）三坑
 

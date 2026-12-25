@@ -284,7 +284,7 @@ val methodInSource: Boolean,   // = state.showMethodInLogList
 
 ### 9.2 定向回归读数（8 类，含恢复后复跑）
 
-命令（走 `dev-support/gradle-gate.ps1` 排队，独立沙盒 `MPSV-lmn`，`-Pkotlin.compiler.execution.strategy=in-process`）：
+命令（走 `dev-support/gradle-gate.ps1` 排队，独立沙盒 `SQLV-lmn`，`-Pkotlin.compiler.execution.strategy=in-process`）：
 
 ```
 .\gradlew test --tests=…LogMethodNameFragmentTest --tests=…HeaderFragmentCacheTest

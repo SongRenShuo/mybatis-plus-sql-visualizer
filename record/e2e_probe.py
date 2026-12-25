@@ -21,7 +21,7 @@ pyautogui.FAILSAFE = False
 pyautogui.PAUSE = 0.05
 
 MAIN_REPO = os.path.dirname(RECORD_DIR)
-SHOTS = os.path.join(MAIN_REPO, "build", "MPSV-E2EAccept-shots")
+SHOTS = os.path.join(MAIN_REPO, "build", "SQLV-E2EAccept-shots")
 IDE_PID = int(os.environ.get("E2E_IDE_PID", "69464"))
 
 

@@ -162,7 +162,7 @@ dbx 的回滚不走 MySQL binlog 解析（全库 grep 无命中，flashback 仅�
 
 ## 六、实施记录（2026-09-12 交付）
 
-> 分支 `feature/r2-competition-response`（worktree `mpsv-r2`），P1/P2 两期合并一次交付（用户定案：verifyPlugin 三目标放最后一次）。
+> 分支 `feature/r2-competition-response`（worktree `sqlv-r2`），P1/P2 两期合并一次交付（用户定案：verifyPlugin 三目标放最后一次）。
 
 ### 6.1 交付清单（F1~F6 全数落地）
 
@@ -197,4 +197,4 @@ i18n：`panel.rollbackSql` + `rollback.*` 34 键，en/zh 双 bundle 同步。
 - `RollbackSqlGeneratorTest` 35 用例（§4.1 清单全数 + P2 回填/TSV/乐观锁）；`RollbackSnapshotStoreTest` 7 用例（登记/指纹/覆盖/LRU/留痕终态）；`RollbackSqlPanelTest` 9 用例（工具栏按钮/快照登记/查询跳过/留痕链/全链降级/卫队不抢他面控制台）；`RollbackSqlDialogTest` 7 用例（横幅分层/粘贴生成/解析失败拒绝/DELETE 回填/已执行横幅/Partial 自查）；`RollbackRoundTripTest` 5 用例（H2 MySQL 模式往返：INSERT→DELETE 清空、DELETE→INSERT 还原含 NULL、UPDATE→反向还原 + 乐观锁二次执行 no-op）。
 - 全量回归 **303 类 / 3878 用例 / 0 失败 / 0 错误 / 6 跳过** 一次通过（基线 298/3815/0/6 + 本任务 5 套件 63 用例，零破坏）；verifyPlugin 三目标（243/253/262）Compatible。
 - runIde 真机走查（按钮点击/粘贴工作流/深色主题横幅）留人工。
-- 并行沙盒：登记 t-rollbacksql / MPSV-Rollback（`-ProllbackDev=true`，与 gifRecord 同款机制临时新增，交付前已还原）。
+- 并行沙盒：登记 t-rollbacksql / SQLV-Rollback（`-ProllbackDev=true`，与 gifRecord 同款机制临时新增，交付前已还原）。

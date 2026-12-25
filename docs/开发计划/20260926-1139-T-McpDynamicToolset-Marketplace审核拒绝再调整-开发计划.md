@@ -156,7 +156,7 @@ verifier 1.410 在线口径对上传原包 × **IU-263.5701.42**（当前 Market
 - **B3 门禁与基线收敛**：verifyGate/verifyMarketplace 跑五目标（243/251/253/262/263——251 与 263
   以 probe 形态进目标或临时手跑）；baseline 三条删除；ignored-problems 清理；**全目标
   compatibility problems 必须为空**（V3/V6 终验）。
-- **B4 真机验收**：262 沙盒 runIde 十工具全量连通（复用 mpsv-mcp-test.mjs，64342 通道不变）+
+- **B4 真机验收**：262 沙盒 runIde 十工具全量连通（复用 sqlv-mcp-test.mjs，64342 通道不变）+
   [MCP-AUDIT] 对账+「暴露工具」页分组名核查；253/243 沙盒静默验证（V5）。
 - **B5 重传链**：新版本号（实施完成当日日期，当前=2026.9.26 或顺延）→发行 8 处同步（MCP 对外口径
   定例照旧：按「新增 MCP 能力」表述）→releaseGate→Gitee 双通道发行→Marketplace 上传→回读 updates。

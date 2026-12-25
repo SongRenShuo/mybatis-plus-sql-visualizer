@@ -8,8 +8,8 @@
   - driver `dm.jdbc.driver.DmDriver`，驱动包 `com.dameng:DmJdbcDriver18:8.1.3.140`（`mybatis-plus-join-demo/pom.xml:56-61`）
   - URL `jdbc:dm://114.66.55.245:20096?schema=MPJ_DEMO`，用户名 `MPJ_DEMO`
   - 切换方式：Maven profile `dm`（`pom.xml:97-104`，`-Pdm` 或 IDEA Maven 面板勾选）
-- 旧插件：`build/distributions/mybatis-plus-sql-visualizer-2026.10.26.zip` 内嵌 `agent/mps-sql-agent.jar`
-- 新代码：本地构建 `sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`（含 T-ConnCastSafety 修复）
+- 旧插件：`build/distributions/mybatis-plus-sql-visualizer-2026.10.26.zip` 内嵌 `agent/sqlv-agent.jar`
+- 新代码：本地构建 `sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`（含 T-ConnCastSafety 修复）
 - JDK：1.8.0_181（本机默认）
 
 ## 一、探针

@@ -1,7 +1,7 @@
 # T-MergeDevR2Round3 开发计划：dev 合入 feature/r2-competition-response 第三轮增量合并
 
 > 立项时间：2026-09-12 09:50
-> 执行分支：feature/r2-competition-response（worktree：F:/code/Java/Gitee/SongRenShuo/mpsv-r2）
+> 执行分支：feature/r2-competition-response（worktree：F:/code/Java/Gitee/SongRenShuo/sqlv-r2）
 > 合并来源：dev（ffe3ff7）
 > merge-base：ed7723f
 
@@ -68,7 +68,7 @@ feature/r2-competition-response（竞品应答集成分支，tip ba2403c，v2026
 
 ## 五、实施步骤
 
-1. **试合并**：在 mpsv-r2 worktree 执行 `git merge --no-ff dev`，逐文件按第四节策略解决。
+1. **试合并**：在 sqlv-r2 worktree 执行 `git merge --no-ff dev`，逐文件按第四节策略解决。
 2. **合并后核查**：`git diff dev --stat` 确认 r2 独有资产在场；调研文档查重；`grep -r "<<<<<<<" src/ docs/` 确认零残留冲突标记。
 3. **全量测试**：跑前按并行铁律 `parallel_tasks.py check`；`./gradlew test --rerun-tasks`（沿回归惯例：先清 build/classes 残留防陈旧类劫持，假失败先证伪再排逻辑）。预期基线 ≥ dev 侧 295 类 / 3788 用例 + r2 独有测试。
 4. **构建校验**：`./gradlew buildPlugin` + verifyPlugin 三目标（243/253/262）Compatible。

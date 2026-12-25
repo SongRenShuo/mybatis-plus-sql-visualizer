@@ -57,11 +57,11 @@ ffmpeg -i in.gif -frames:v 1 -vf "crop=W:H:X:Y" -c:v libwebp -quality 82 -compre
 
 ## 环境启动
 
-1. 插件仓库 **master**（并行开发期用隔离 worktree，如 `mpsv-gif-rec`），确认 `grep -c gifRecord build.gradle.kts` 非 0。
+1. 插件仓库 **master**（并行开发期用隔离 worktree，如 `sqlv-gif-rec`），确认 `grep -c gifRecord build.gradle.kts` 非 0。
    > **口径订正（2026-09-20）**：本节此前写「开关只在 dev、master 敲参数会被静默忽略、record/ 脚本仅 dev 分支」——
    > 该说法自 2026-09-15 起已过时：开关与 `record/` 脚本均已入库 master，照旧口径执行会白开一个 dev worktree。
 2. `python C:\Users\USER\.zcode\cli\parallel_tasks.py check`，有并行任务先 register 独立沙盒名。
-3. `./gradlew runIde -PgifRecord=true` 后台跑，一条命令带上 262 平台 + JCEF + toolchain24 + 独立沙盒 MPSV-GifFresh；不带参数即 243 常规态，录完无需还原。
+3. `./gradlew runIde -PgifRecord=true` 后台跑，一条命令带上 262 平台 + JCEF + toolchain24 + 独立沙盒 SQLV-GifFresh；不带参数即 243 常规态，录完无需还原。
 4. 沙盒免费评估模式即可，全部 Ultimate 功能可用。
 
 ## 环境就位清单（每次开新沙盒都要）
@@ -141,7 +141,7 @@ ffmpeg -i in.gif -frames:v 1 -vf "crop=W:H:X:Y" -c:v libwebp -quality 82 -compre
 30. **面板展开态跨浮窗保留**：预览面板折叠区（如「预设」行）的展开状态会**跨预览保留**，take 前必须归一到确定态，否则那一下点击反而把已展开的收起（末帧仍是收起态）。状态判据用条带灰度标准差，**阈值按暗色主题定**——Islands Dark 下收起态本底噪声就有 13（实测收起 13.09 / 展开 34.95 → 阈值 22），照「空白≈0」取 8 会把归一化做反。
 31. **开文件两条路径各有坑**：坐标扫掠（点 Go-to-File 结果行）可靠，但**Return 打不开结果行**（JBR 吞键）、行位在 region y 350~366 浮动故须扫掠 3 点，且**弹窗关掉后扫掠的余点会落到编辑器代码上**触发上一条那个粘住的浮层；键盘路径（`↓` 选中首条 + Return）能避开浮层却**会开错文件**（实测把 `settings-1.1.0.xsd` 当首条结果）。取舍：用扫掠，但把扫掠 y **标定到该文件的空白行**——写死的 350/358/366 只对旧目标有效。
 32. **判「示例/演示坏了」之前先对两处 URL**（本轮最贵的判断失误）：同一段 SQL 的合法性取决于连接 `sql_mode`；我据「MP 与 MPJ 源码都原样拼接表名」推出「运行时必然报错」，**漏了连接选项这个变量**——取证只覆盖你查的层，结论别越界。
-33. **「在不在沙盒里」只有一个可靠判据：日志落点**。按命令行判不成立——正确启动的沙盒命令行可能只是一个裸 `idea64.exe`（路径全在 vmoptions 文件里）；按窗口标题判也不成立——起错的日常 IDE 同样有主窗口、同样不弹许可（用的就是日常那份有效许可）。**唯一硬判据**：起完立刻核 `build/MPSV-<名>/…/log/idea.log` 的 mtime 是否在刷新，且日常 `%LOCALAPPDATA%\JetBrains\IntelliJIdea<ver>\log\idea.log` 不动；反了就是起错了。核 `ls` **必须带 `-t`**，不带时 `idea.log` 会被 `tail` 按字典序截掉（`i` < `t`），据此会得出完全相反的结论。
+33. **「在不在沙盒里」只有一个可靠判据：日志落点**。按命令行判不成立——正确启动的沙盒命令行可能只是一个裸 `idea64.exe`（路径全在 vmoptions 文件里）；按窗口标题判也不成立——起错的日常 IDE 同样有主窗口、同样不弹许可（用的就是日常那份有效许可）。**唯一硬判据**：起完立刻核 `build/SQLV-<名>/…/log/idea.log` 的 mtime 是否在刷新，且日常 `%LOCALAPPDATA%\JetBrains\IntelliJIdea<ver>\log\idea.log` 不动；反了就是起错了。核 `ls` **必须带 `-t`**，不带时 `idea.log` 会被 `tail` 按字典序截掉（`i` < `t`），据此会得出完全相反的结论。
 34. **启动沙盒统一用 `./gradlew runIde -PgifRecord=true --args=<demo 工程绝对路径>`**（用户 2026-10-13 定调）。它同时做两件事：**重建并安装插件**（改了插件代码必须走它才生效）+ **合并沙盒 `config/idea64.exe.vmoptions`**（用户在里面保留的第三方 agent/参数才带得进去，进程命令行可逐字核对）。**不要用**下面两条：
     - `idea64.exe "-Djb.vmOptionsFile=…\sandbox.vmoptions"`：启动器**不解析该命令行参数**，静默退回默认配置＝**起了一个日常 IDE**（症状与沙盒完全一样，肉眼分不出；2026-10-12 用户连纠两次，定为严重问题）。
     - `IDEA_VM_OPTIONS` + `record/sandbox_start.cmd`（**此前本节把它写成「正确姿势」，该口径已作废**）：它只读 `record/sandbox.vmoptions`，**沙盒 `config/idea64.exe.vmoptions` 根本不会被读取** → 用户放在那里的 agent/参数被静默漏掉，还绕过 gradle、插件改动不重装。仅作应急备选（如不想等构建），用完回到 gradle 命令。

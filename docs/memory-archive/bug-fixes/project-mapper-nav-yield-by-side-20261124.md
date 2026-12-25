@@ -27,7 +27,7 @@ metadata:
 验证闭环（后续已全部完成）：
 
 - 推送后 CI run **45400815977**：`test (5)` 红——旧断言 `IbatisNavigationLineMarkerProvidersTest` 把 Java 侧当「对照半边」断言 `assertEmpty`；已改新语义（XML 侧让位 + Java 侧 1 枚）→ 提交 `1fbc45c58`，CI run **45403978602** 全绿 8/8。见 [[pitfall-cross-surface-test-assertion-coupling]]。
-- **243 沙盒 GUI 实测**（提交 `b3f8e8173`，截图 `build/MPSV-NavYield-shots/`，配方 `.local/start-navyield-ui243.ps1` + `navyield-ui243.init.gradle`）：
+- **243 沙盒 GUI 实测**（提交 `b3f8e8173`，截图 `build/SQLV-NavYield-shots/`，配方 `.local/start-navyield-ui243.ps1` + `navyield-ui243.init.gradle`）：
   - Java `CustInfoMapper.selectTopCustomers` 方法行 **2 枚同款红色图标**；hover 左枚 tooltip＝「跳转到 Mapper XML 语句」（我方），右枚为 MPJ → Java 侧不让位生效。
   - 同名 XML `<select>` 行只有 1 枚青色 MyBatis 图标（MPJ）+ 我方预览（紫 Q），**无我方跳转** → XML 侧让位生效。
   - 沙盒三坑：①`prepareSandbox` 会清空沙盒 `plugins/`，启动前复制 MPJ 不生效，须给 `runIde` 加 `doFirst` 复制；②Trust 对话框合成输入无效且挡项目打开，须写 `config/options/trusted-paths.xml`（`Trusted.Paths / TRUSTED_PROJECT_PATHS`）预信任；③多模块同名文件 Ctrl+Shift+N 会选错（用路径片段或 Ctrl+N 按 FQN）。

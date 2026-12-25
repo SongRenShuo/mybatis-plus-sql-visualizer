@@ -10,7 +10,7 @@ metadata:
 # 沙盒日志清零（2026-11-13 实操）
 
 路径：`.intellijPlatform/sandbox/<插件名>/IU-<ver>/log`（运行日志）与同级的 `log-test`（测试腿日志）。
-不是 `build/MPSV-*` 那种一次性沙盒（那个也有，但日常 runIde 用的是前者）。
+不是 `build/SQLV-*` 那种一次性沙盒（那个也有，但日常 runIde 用的是前者）。
 
 步骤：
 

@@ -41,7 +41,7 @@ def main():
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="robot-download-", dir=TARGET.parent) as folder:
         archive = Path(folder) / "robot-server.zip"
-        proxy = os.environ.get("MPSV_PROXY", "http://127.0.0.1:7890")
+        proxy = os.environ.get("SQLV_PROXY", "http://127.0.0.1:7890")
         subprocess.run(
             ["curl", "--fail", "--location", "--retry", "2", "--max-time", "120",
              "--proxy", proxy, "--output", str(archive), URL],

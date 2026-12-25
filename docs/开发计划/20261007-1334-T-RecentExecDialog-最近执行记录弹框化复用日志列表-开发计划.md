@@ -72,7 +72,7 @@ T-SqlSuppress O-69 交付、经 O-80 拖拽缩放走查定型的成熟形态，�
 - **右编辑器**：照抄 `SqlSuppressManagerDialog.createEditorPane` 全套（含 `EditorWhitespaceSettings.applyTo`、行号开、软换行、`setViewer(true)`），恒只读（无新增态）。
 - **按钮行**：「打开预览」（默认按钮，`LogEntryPreviewOpener.open(project, selected)`，开预览后不关本对话框——用户可能连续对比多条；双击同路径）+「关闭」。无增删清（只读浏览，与屏蔽规则对话框的差异点）。
 - **状态行**：`JBLabel` 灰字——空态文案 / 「共 N 条」。
-- **布局**：`Splitter(false, 0.45f)` 左列表右编辑器（日志列表信息密度高于规则名，左栏比例放宽；真机可调）；`isResizable=true`、`getDimensionServiceKey`（新键 `mpsv.recent.executions.dialog`）、中心面板 `minimumSize`、`createActions` 只挂关闭——四处全部照抄 SqlSuppressManagerDialog。
+- **布局**：`Splitter(false, 0.45f)` 左列表右编辑器（日志列表信息密度高于规则名，左栏比例放宽；真机可调）；`isResizable=true`、`getDimensionServiceKey`（新键 `sqlv.recent.executions.dialog`）、中心面板 `minimumSize`、`createActions` 只挂关闭——四处全部照抄 SqlSuppressManagerDialog。
 - **线程约定**：构造与 `show()` 必须在 EDT（调用方既有 `invokeLater` 已保证）；匹配留在池化线程不变；对话框内零 PSI/零匹配逻辑。
 - **资源释放**：照抄 `dispose()` editor 释放路径；无平台监听、无 Disposer 挂载需求（对齐 N3 教训注记）。
 
@@ -143,7 +143,7 @@ T-SqlSuppress O-69 交付、经 O-80 拖拽缩放走查定型的成熟形态，�
 | 步 | 提交 | 内容 |
 | --- | --- | --- |
 | S1 | master `4d9a7f2` | 计划文档落 master（D86=A/D87=A 已拍板；master 主树在途改动未混提交） |
-| S2 | `3b212d2` | 分支 `t-recentexec-dialog` 实现：`RecentExecutionsDialog.kt`（非模态+可拖拽+尺寸记忆 `mpsv.recent.executions.dialog`+`Splitter` 0.45 分栏+`LogEntryListCellRenderer` 复用+`SqlListSyntaxHighlighter` 只读编辑器+dispose 释放 editor）+gutter 接线（二级 ListPopup/轻通知分支删除，`NOTIFICATION_GROUP_ID` 随退役）+bundle 5 键×2+headless 测试 7 例+CHANGELOG `[Unreleased]` 行 |
+| S2 | `3b212d2` | 分支 `t-recentexec-dialog` 实现：`RecentExecutionsDialog.kt`（非模态+可拖拽+尺寸记忆 `sqlv.recent.executions.dialog`+`Splitter` 0.45 分栏+`LogEntryListCellRenderer` 复用+`SqlListSyntaxHighlighter` 只读编辑器+dispose 释放 editor）+gutter 接线（二级 ListPopup/轻通知分支删除，`NOTIFICATION_GROUP_ID` 随退役）+bundle 5 键×2+headless 测试 7 例+CHANGELOG `[Unreleased]` 行 |
 | S3 | `b02e534` | **用户指示：先并 master 再跑测试**——master `1c91b98`（T-SqlToJavaPromote 验收+CHANGELOG）并入，bundle 双方键共处核验过 |
 | S4 | `4eb09f1` | 测试闭环两修（见下「实施偏差」） |
 | S5 | `408bb53` | master 增量 `a84a8e7`（T-MapResultVo 计划，**纯 docs** 2 文件）并入——与已测态零生产码差，读数不失效；最终回并 master 走 ff-only，落地态=已测态 |

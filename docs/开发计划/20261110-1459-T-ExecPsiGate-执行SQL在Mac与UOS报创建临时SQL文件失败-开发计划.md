@@ -1,6 +1,6 @@
 # T-ExecPsiGate：执行 SQL 在 Mac / UOS 报「创建临时 SQL 文件失败：findPsi: PsiManager.findFile null」（2026-11-10）
 
-- 状态：**已实施（2026-11-10，分支 `t-execpsigate` / 工作树 `mpsv-execpsigate`）；真机验收（Mac / UOS）待用户**
+- 状态：**已实施（2026-11-10，分支 `t-execpsigate` / 工作树 `sqlv-execpsigate`）；真机验收（Mac / UOS）待用户**
 - 来源：用户转述第三方反馈 + 两张截图（2026-11-10 14:46:58）：
   - 报错原文：`执行失败：创建临时 SQL 文件失败：findPsi: PsiManager.findFile null (mpsql-exec.sql)`
   - 反馈口径：「Mac、UOS 都是这样」；「文件是有的，权限也没有问题，可读写可执行」；用户构建 `MPV-Build 1794286367039（2026-11-10 12:52:47）`
@@ -317,7 +317,7 @@ findPsi: null (name=mpsql-exec.sql, vfValid=true, dir=false, fileType=SQL,
 - 2026-11-10 14:59 立项：完成代码走查、平台源码逐行核对、同族缺陷复盘，落根因链与修法；**未动 `src/main`**，未跑测试。真机环境（Mac/UOS）本地不具备，取证项全部登记在 §八。
 - 2026-11-10 15:45 实施：P0-1~P0-4 + P1-1 落地；新增 DB 集成通道用例 `ExecPsiGateTest`（7 例）并登记 `testDbExecPsiGate`；定向读数 7/0/0/0，反向验证 7 tests / 1 failed（闸门摘掉后 `expected:<SKIPPED_NO_PSI> but was:<APPLIED>`），恢复后复跑 7/0/0/0。实测把 V4 修正为「CCE 与 null 两种形态」（§12.3）。真机验收待用户。
 
-## 十二、实施记录（2026-11-10，工作树 `mpsv-execpsigate` / 分支 `t-execpsigate`，基于 master `2c23085e`）
+## 十二、实施记录（2026-11-10，工作树 `sqlv-execpsigate` / 分支 `t-execpsigate`，基于 master `2c23085e`）
 
 ### 12.1 落地内容
 

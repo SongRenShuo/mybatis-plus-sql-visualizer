@@ -16,7 +16,7 @@ metadata:
 「效果还不错 比之前快 / 我已经验收完成 你看下日志」。详录见仓库
 `docs/开发计划/20261112-1040-T-PreviewOpenPerfM2-预览装配性能与M2检索缓存-开发计划.md` §八。
 
-## 真机读数（沙盒 `build/MPSV-E2EAccept`，IU-2024.3.7.1）
+## 真机读数（沙盒 `build/SQLV-E2EAccept`，IU-2024.3.7.1）
 
 我这一轮（jar 12:12，无 D1 修复）：首开 `[open-perf] total=204ms … m2=134`、`request→dialog 607ms`；
 再开 172 / 175 / 34ms。整场 `SEVERE`=0、`Plugin to blame`=0 ⇒ **M7（PSI 校验移出 EDT）真机成立**。
@@ -106,9 +106,9 @@ demo 仓：`7689f60`（修 `cust-big-demo` 编译，见 [[reference-cust-big-dem
 
 ## 复验操作要点
 
-启动器 `.local/start-e2eaccept-ui243.ps1`（沙盒 `build/MPSV-E2EAccept`、预置
+启动器 `.local/start-e2eaccept-ui243.ps1`（沙盒 `build/SQLV-E2EAccept`、预置
 `%APPDATA%\JetBrains\IntelliJIdea2024.3\idea.key`、`-Pmpvs.licenseAgent=C:/Users/USER/.7t/patch/qwdn-afb.jar`、
-`-PgifRobotServer=true`、登记+注销齐备）。日志 grep 点：`build/MPSV-E2EAccept/…/IU-2024.3.7.1/log/idea.log` 里的
+`-PgifRobotServer=true`、登记+注销齐备）。日志 grep 点：`build/SQLV-E2EAccept/…/IU-2024.3.7.1/log/idea.log` 里的
 `[m2]|open-perf|T-PreviewFast|Plugin to blame`。沙盒停机/坏索引/IME 三坑见 [[runide-demo-verify-workflow]] 末节；
 在役包核验按 [[pitfall-sandbox-jar-staleness-and-window-enum]]，反向验证按 [[pitfall-git-checkout-reverts-uncommitted-probe]]。
 

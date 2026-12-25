@@ -15,10 +15,10 @@
 
 | # | 对象 | 实测状态 |
 |---|------|---------|
-| 1 | 本地 master | `8b4e9ab`，落后 origin/master 3 提交（P20/P21 真缺陷修复 + 两笔验收 docs 在远端），merge-base=自身、可纯快进；master 的检出树在 worktree `mpsv-agent-config-locate` |
+| 1 | 本地 master | `8b4e9ab`，落后 origin/master 3 提交（P20/P21 真缺陷修复 + 两笔验收 docs 在远端），merge-base=自身、可纯快进；master 的检出树在 worktree `sqlv-agent-config-locate` |
 | 2 | t-round10 | 7 独有提交（6 docs + 1 merge）未进 master，`git diff --stat origin/master...t-round10 -- src/ sub-projects/ build.gradle.kts gradle.properties` 实测为空；**领先 origin/t-round10 39 提交未推** |
 | 3 | feature/kotlin-to-java | 锚点 51a62a7（T-SyncK2JMaster184，2026-09-23）；**Master184 波次 11 提交未推**（origin 停在 `b6cae8a`，Master115 订正）——19 万行级移植形态的最大未备份资产 |
-| 4 | dev / t-hql-colmap / t-prewarm-late-recover | 三条零独有分支：双向 rev-list 独有=0 且 `git diff --stat origin/master...B` 均为空；后两条**无远端备份**（tip 提交均可从 origin/master 到达，内容无损）；各挂 worktree（mpsv-dev / mpsv-hql-colmap / mpsv-prewarm-late-recover） |
+| 4 | dev / t-hql-colmap / t-prewarm-late-recover | 三条零独有分支：双向 rev-list 独有=0 且 `git diff --stat origin/master...B` 均为空；后两条**无远端备份**（tip 提交均可从 origin/master 到达，内容无损）；各挂 worktree（sqlv-dev / sqlv-hql-colmap / sqlv-prewarm-late-recover） |
 | 5 | T-BuildConcurrency 计划文件 | `docs/开发计划/20260922-2038-T-BuildConcurrency-多工作树并行构建并发治理-开发计划.md` **untracked 未入库**，任务编号自称占用 O-59——该编号已被 T-IdentityInsertRollback 占用并交付，应改占 **O-65** |
 | 6 | 台账欠账 | docs/MEMORY.md 开发计划表滞后 9 行（2026-09-22 九份计划未登记）；T-AgentResiduals 无 ✅ 行与验收文档；**beta.4 转正三选一口径只在本地会话记忆、仓库 docs 零条目**；env/cloud 与 env/no-proxy 无「禁合回」登记；testDatabase 门禁「10 绿的含义」无显式说明（t-testdb-driver 裁决的替代收口形态） |
 
@@ -28,13 +28,13 @@
 
 1. **t-round10 纯 docs 差异**：已实测 diff 为空（§一.2）；实施时复测。若复测出现 src/sub-projects/build 文件，**中止**，不许按「纯文档」假设合并。
 2. **三条待删分支零独有内容**：已实测（§一.4）；删除前各复测一遍 `git rev-list --count origin/master..B`（非 0 即中止）。
-3. **k2j push 不与并行会话冲突**：k2j 是「并行勿动」车道。push 前跑 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check`，并确认 `mpsv-kotlin-to-java` worktree 无在写未提交产物；若对方正在波次中途（锚点未收官），登记等待，不催不改。
+3. **k2j push 不与并行会话冲突**：k2j 是「并行勿动」车道。push 前跑 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check`，并确认 `sqlv-kotlin-to-java` worktree 无在写未提交产物；若对方正在波次中途（锚点未收官），登记等待，不催不改。
 4. **T-BuildConcurrency 文件无会话在写**：该文件创建于 20260922-2038 后一直 untracked。动手前 `git status` 复查 + 文件 mtime 无当日更新才改；有在写迹象则只登记冲突、不改内容。
-5. **mpsv-t05-reverse（detached `38f3897`）无未提交产物**：`38f3897` 已在 master 祖先链（O-52 交付提交），确认该树 `git status` 干净后才可清理。
+5. **sqlv-t05-reverse（detached `38f3897`）无未提交产物**：`38f3897` 已在 master 祖先链（O-52 交付提交），确认该树 `git status` 干净后才可清理。
 
 ## 三、实施步骤
 
-1. **本地 master 快进**：在 `mpsv-agent-config-locate` 工作树执行 `git merge --ff-only origin/master`。三重守卫（既有定例）：该树干净 / 确认纯快进 / 记回滚锚点 `8b4e9ab`。
+1. **本地 master 快进**：在 `sqlv-agent-config-locate` 工作树执行 `git merge --ff-only origin/master`。三重守卫（既有定例）：该树干净 / 确认纯快进 / 记回滚锚点 `8b4e9ab`。
 2. **t-round10 并回 master**：先 `git push origin t-round10`（39 提交留底），再在 master 树 `git merge --no-ff t-round10`。预期冲突仅在 `docs/变更记录.md` 顶行——按「台账顶行冲突双方行全保留」惯例处理。合并后 `git diff --stat fa9b57e..master` 必须只含 docs 文件，出现 src/ 即回滚重查。随后 `git push origin master`。
 3. **k2j push 留底**：`git push origin feature/kotlin-to-java`（11 提交）。纯 push：不动工作树、不合并、不改锚点，符合「同步不合并」纪律。完成后 `git ls-remote origin feature/kotlin-to-java` 对照。
 4. **删除三零独有分支 + worktree（全部待用户授权，见 D4）**：每条先移除 worktree 再删分支。长路径坑既有口径：`git worktree remove` 报 Filename too long 时 deregister 已生效、勿重试，`rm -rf` + `git worktree prune` 收尾。顺序：dev（本地删，origin/dev 保留不动）→ t-hql-colmap → t-prewarm-late-recover。删除后 `git branch -a` 复盘。
@@ -55,8 +55,8 @@
 
 | # | 决策 | 选项 | 倾向 |
 |---|------|------|------|
-| D1 | t-round10-followup 处置 | A 本地分支 + mpsv-round10-followup worktree 都删（远端保留，内容=origin/master 已证）/ B 全保留 | A |
-| D2 | mpsv-t05-reverse detached worktree | A 清（`38f3897` 在 master 链上，前提 §二.5 核过）/ B 保留 | A |
+| D1 | t-round10-followup 处置 | A 本地分支 + sqlv-round10-followup worktree 都删（远端保留，内容=origin/master 已证）/ B 全保留 | A |
+| D2 | sqlv-t05-reverse detached worktree | A 清（`38f3897` 在 master 链上，前提 §二.5 核过）/ B 保留 | A |
 | D3 | 根目录 ht.txt / wt.txt / nul | A 删 / B 留 | 请用户辨认归属后删（nul 是 Windows 重定向事故产物） |
 | D4 | 三条零独有分支删除授权 | A 授权删（内容无损已证，无远端两条先 push tip 备注留档）/ B 只登记不删 | A |
 | D5 | beta.4 转正内容口径（本计划只落档不拍板） | A 原样转正 / B 摘取 P0 修复重打 / C 用 master 重打 | B 或 C；A 不建议 |
@@ -85,7 +85,7 @@
 | §三.8 env 车道禁合登记 | **本轮补**：docs/MEMORY.md 并行必读块新增 `origin/env/cloud` / `origin/env/no-proxy` 禁合回条目 |
 | §三.9 testDatabase 门禁含义 | **本轮补**：docs/MEMORY.md 并行必读块新增「10 绿的含义」条目（5 类 10 例覆盖面 + 7 项平台行为假设失败经 T-Fix-TestDb `627fd13` 真实转绿非掩盖 + HeavyNative B 路径留真机），出处 `docs/调研报告/20260918-testDatabase驱动管线打通-记录.md` |
 | D1 t-round10-followup | 已删（本地+远端，§三.2 在册） |
-| D2 mpsv-t05-reverse detached worktree | **本轮清**：`38f3897` 在 master 祖先链（O-52 交付提交）、树干净实测 → `git worktree remove` 成功，worktree 余 5 个 |
+| D2 sqlv-t05-reverse detached worktree | **本轮清**：`38f3897` 在 master 祖先链（O-52 交付提交）、树干净实测 → `git worktree remove` 成功，worktree 余 5 个 |
 | D3 ht.txt / wt.txt / nul | **消案**：三文件与 `Parameters` 已不在工作区（并行会话清理），`.zcodeignore` 已随 `c1a59a4` 入库 |
 | D4 三零独有分支删除授权 | 前两项已被清理、dev 中止（见 §三.4 行），授权事项自然消案 |
 | D5 beta.4 转正内容口径 | 只落档不拍板（§三.7 行）；事实走向已登记 |

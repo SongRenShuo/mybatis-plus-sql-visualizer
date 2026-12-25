@@ -59,7 +59,7 @@ Gradle 属性优先级为 GRADLE_USER_HOME > 项目根，故项目级那份 `-Xm
 
 | 项 | 实测 |
 |---|---|
-| worktree | 7 个：主仓 `t-round10`、`mpsv-agent-config-locate`(master)、`mpsv-hql-colmap`、`mpsv-prewarm-late-recover`、`mpsv-t05-reverse`(detached)、`-dev`、`-kotlin-to-java` |
+| worktree | 7 个：主仓 `t-round10`、`sqlv-agent-config-locate`(master)、`sqlv-hql-colmap`、`sqlv-prewarm-late-recover`、`sqlv-t05-reverse`(detached)、`-dev`、`-kotlin-to-java` |
 | 单树占用 | 2.7 GB / 2.1 GB / 1.6 GB / 1.4 GB / 503 MB / 456 MB（各自带独立 `.gradle` 与 `.intellijPlatform`，后者约 963 MB） |
 | 并行登记表 | `parallel-tasks.json` 累计 **244 条**，其中 **9 条 status=active**，多数为未注销残留（最早的 expectedEndAt 停在 2026-09-22 11:36） |
 
@@ -239,7 +239,7 @@ Gradle 属性优先级为 GRADLE_USER_HOME > 项目根，故项目级那份 `-Xm
 
 ### 一、P-2 实测（2026-09-23 08:45~09:47）
 
-**设计**：以同一提交（`01c6a99`）的两个工作树做对照——`mpsv-agent-config-locate`（基线）与 `mpsv-hql-colmap`（陪跑），各跑 `testShards -PtestShardCount=3`。单路与双路各采 CPU 与内存提交量（3 秒粒度）。实测前确认无其他 Gradle 构建在跑（CPU 基线 12~23%）。
+**设计**：以同一提交（`01c6a99`）的两个工作树做对照——`sqlv-agent-config-locate`（基线）与 `sqlv-hql-colmap`（陪跑），各跑 `testShards -PtestShardCount=3`。单路与双路各采 CPU 与内存提交量（3 秒粒度）。实测前确认无其他 Gradle 构建在跑（CPU 基线 12~23%）。
 
 **读数**：
 
@@ -301,7 +301,7 @@ Gradle 属性优先级为 GRADLE_USER_HOME > 项目根，故项目级那份 `-Xm
 
 ### 五、降片对照实验与快通道验证（2026-09-23 10:13~10:38）
 
-**设计**：同一对工作树（`mpsv-agent-config-locate` / `mpsv-hql-colmap`），验证「降每路片数能否换更多并行路」与「快通道的资源特征」。实验期间仍须临时移出 `DialectDockerVerificationTest`（Docker daemon 无响应会挂起，见 §二.2），两轮后均已还原。
+**设计**：同一对工作树（`sqlv-agent-config-locate` / `sqlv-hql-colmap`），验证「降每路片数能否换更多并行路」与「快通道的资源特征」。实验期间仍须临时移出 `DialectDockerVerificationTest`（Docker daemon 无响应会挂起，见 §二.2），两轮后均已还原。
 
 **读数**：
 
@@ -322,7 +322,7 @@ Gradle 属性优先级为 GRADLE_USER_HOME > 项目根，故项目级那份 `-Xm
 
 ### 六、B 项实施：daemon 参数统一 + Kotlin in-process（2026-09-24 00:30~01:45）
 
-**实施位置**：独立工作树 `F:\code\Java\Gitee\SongRenShuo\mpsv-build-conc`（分支 `t-build-concurrency`，基于 dev 顶 `92b906e`）。开工第一步 `./gradlew --stop`（停 3 个 daemon，窗口期避开并行车道）。
+**实施位置**：独立工作树 `F:\code\Java\Gitee\SongRenShuo\sqlv-build-conc`（分支 `t-build-concurrency`，基于 dev 顶 `92b906e`）。开工第一步 `./gradlew --stop`（停 3 个 daemon，窗口期避开并行车道）。
 
 **改动**：
 1. 用户级 `~/.gradle/gradle.properties`（junction 实体 `F:\gradle-home\gradle.properties`）：`org.gradle.jvmargs` 由 `-Xmx2g -XX:MaxMetaspaceSize=256m` 改为 `-Xmx4096m -XX:MaxMetaspaceSize=1536m`，其余条目逐字保留（`codex.sdk.jar` 等）。
@@ -385,7 +385,7 @@ codex.sdk.jar=<该工程本地的 codex-java-sdk jar 路径>
 
 **改动点**（`C:\Users\USER\.zcode\cli\parallel_tasks.py`，仓库外文件，原子换装）：
 1. 自动过期：新增 `EXPIRE_GRACE_HOURS = 1.0` 与 `expire_stale()`——`check` 时把 `expectedEndAt` 已过且超宽限 1 小时的 active 条目改标 `status=expired`（记 `expiredAt`，**不删数据行**，历史可查；`expectedEndAt` 缺失/不可解析的保守不动）；`cmd_check` 先过期再判活，过期条目打点展示且**不触发 exit 1**。
-2. 沙盒名派生：`register` 不传 `--sandbox` 时按当前工作树目录名派生 `MPSV-<dirname>`；传参仍以传参为准。
+2. 沙盒名派生：`register` 不传 `--sandbox` 时按当前工作树目录名派生 `SQLV-<dirname>`；传参仍以传参为准。
 3. 文件头约定节与 `--help` 同步更新；既有行为（同名/同沙盒先注销旧的、裸 `done` 全注销、prune 按 startedAt 清理）逐字保留。
 4. `buildSrc/mpv-testing.gradle.kts` **未动**（超出 F 项「或独立约定」的授权范围，维持沙盒名手工传入与派生名约定并存）。
 
@@ -397,8 +397,8 @@ codex.sdk.jar=<该工程本地的 codex-java-sdk jar 路径>
 |---|---|---|
 | check 自动过期 | 输出「自动过期 1 条」，仅存活条目列入 WARN；exit 1 由存活条目触发 | 通过 |
 | 数据行保留 | 过期条目 `status=expired` + `expiredAt` 落盘，行未删 | 通过 |
-| 沙盒名派生 | cwd=`mpsv-fake-tree` → `register` 落 `sandbox=MPSV-mpsv-fake-tree` | 通过 |
-| 传参优先 | `--sandbox MPSV-Override` → 落 `MPSV-Override`（派生不生效） | 通过 |
+| 沙盒名派生 | cwd=`sqlv-fake-tree` → `register` 落 `sandbox=SQLV-sqlv-fake-tree` | 通过 |
+| 传参优先 | `--sandbox SQLV-Override` → 落 `SQLV-Override`（派生不生效） | 通过 |
 | done 注销 | `done --name` → 「已注销 1 条」，check 不再列出 | 通过 |
 
 **换装后真实表读数**：真实 `parallel-tasks.json` 中 **11 条**陈旧 active（最早 `expectedEndAt` 停在 2026-09-22 11:32，即 §1.5「登记表不可信」的存量）一次清为 expired；剩余 active 仅 T-BuildConc（本任务）与 T-PreMainScope（并行车道），exit 1 语义正常。**自测三连 `check` / `register`（派生） / `done` 全通**（§五 5 达成：自动过期 ✓、沙盒名可由工作树名推导、无需改 `build.gradle.kts` ✓）。

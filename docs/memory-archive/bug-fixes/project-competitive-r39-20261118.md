@@ -19,6 +19,6 @@ metadata:
 - DBX：基线 `ff6316e80` 被 rebase 作废（API compare 降级取证），69 笔 fix 61%、EXPLAIN 停摆满 21 窗、MCP 50 第 11 窗、诊断线归零、app 0.6.71；窗尾 `94602d726`（下轮先验基线本体存在性）。
 - 新面孔扫描恢复：828 家视野外零真新面孔；自家 issues GH 1 open/Gitee 1 open 无新增。
 - 口径 ㉞：plugins/searchPlugins/reviews 端点均不返回票数字段，死寂计数中断；㉟：3 路子代理同发 2 败 1 活（额度 2 路口径再实证），第 3 路转主控脚本代跑零损失。
-- 留档 `C:\Users\USER\AppData\Local\Temp\mpsv-r39\`（Git Bash `/tmp/mpsv-r39/`）；下轮判据 V240（§三）。
+- 留档 `C:\Users\USER\AppData\Local\Temp\sqlv-r39\`（Git Bash `/tmp/sqlv-r39/`）；下轮判据 V240（§三）。
 
 关联 [[project-pending-plans]]、[[feedback-concurrency-tight-main-control-direct]]。

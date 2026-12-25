@@ -1,7 +1,7 @@
 ---
 name: project-r2-competition-response
 description: 第二轮竞品调研 9 任务（N-6~N-10/O-5~O-8）并行交付状态——主分支
-  feature/r2-competition-response（worktree mpsv-r2），3543/0/0/6 绿 + verifyFull
+  feature/r2-competition-response（worktree sqlv-r2），3543/0/0/6 绿 + verifyFull
   三平台过，未合并 dev 未 push，遗留 runIde 真机与后台人工项
 metadata:
   node_type: memory
@@ -11,7 +11,7 @@ metadata:
 
 # 第二轮竞品调研响应（R2）交付状态
 
-**2026-09-06 交付**。主分支 `feature/r2-competition-response`（worktree `F:/code/Java/Gitee/SongRenShuo/mpsv-r2`，基于 dev 3869cc1），8 merge 提交 + 各任务实施提交。**未合并 dev、未 push**，回合与否待用户决定。
+**2026-09-06 交付**。主分支 `feature/r2-competition-response`（worktree `F:/code/Java/Gitee/SongRenShuo/sqlv-r2`，基于 dev 3869cc1），8 merge 提交 + 各任务实施提交。**未合并 dev、未 push**，回合与否待用户决定。
 
 ## 九任务落点（8 个子分支 + O-5，全部已合并主分支）
 

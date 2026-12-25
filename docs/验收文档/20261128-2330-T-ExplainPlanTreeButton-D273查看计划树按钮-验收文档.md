@@ -206,7 +206,7 @@ RED: D273_强制时未回填问号仍回退并给理由
 
 ## 五、真机走查实测读数（2026-11-29，runIde 沙盒）
 
-**环境**：工作树 `mpvs-d273`，沙盒 `build/MPSV-D273-UI`，平台 IU-2024.3.7.1，IDE 全屏 1936×1048 且置顶；demo 工程 `mybatis-plus-sql-visualizer-demo`（根聚合 POM）；robot-server 0.11.23 在位。
+**环境**：工作树 `mpvs-d273`，沙盒 `build/SQLV-D273-UI`，平台 IU-2024.3.7.1，IDE 全屏 1936×1048 且置顶；demo 工程 `mybatis-plus-sql-visualizer-demo`（根聚合 POM）；robot-server 0.11.23 在位。
 **取数手法**：按钮定位用 robot 组件树（`JButton` 逐个算屏幕中心）＋ 全屏帧；配置断言用 `config/options/mp-sql-visualizer.xml` 的 sha256 前后比对；链路归因读 `idea.log` 的 `[M37.2]` / `[M36]` 打点。
 
 ### 5.1 已通过项

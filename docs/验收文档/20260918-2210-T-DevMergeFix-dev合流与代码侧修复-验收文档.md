@@ -22,10 +22,10 @@
 
 | 工作树 / 分支 | 提交 | 内容 |
 |---|---|---|
-| `mpsv-fix-db` / `t-fix-testdb` | `627fd13` | `testDatabase` 六失败清偿：稳定工程目录（新 `DbIntegrationProjectSupport`）+ 控制台/编辑器夹具 + 数据源发现链收敛等待 + `buildSrc` `forkEvery = 1`；**`src/main` 零改动** |
-| `mpsv-fix-diagload` / `t-fix-diag-loading` | `b5a2414` | F8 JOIN 图加载态接线：转圈抬到标签页宿主层（`diagramLoadingHost`）+ `DiagramPanel.bindHostLoadingPanel` 转交，真机默认原生图路径下可见 |
-| `mpsv-fix-settings` / `t-fix-settings-scope` | `2c3eb6a` | 设置导入改 base-merge（未导出字段不再被静默重置）+ 项目级表设置按实体所属项目取值 + `SettingsRealityGuardTest` 三条断言收紧 |
-| `mpsv-fix-writesafe` / `t-fix-writesafe` | `d1afde1` | `dispatchDocWriteOnEdt` 两处投递写体过 write-safe 闸门（fire-and-forget 整拍改 nonModal；有界等待保留默认模态投递、写体过 `runWriteSafe`，不安全态当拍 countDown 不白等 2s） |
+| `sqlv-fix-db` / `t-fix-testdb` | `627fd13` | `testDatabase` 六失败清偿：稳定工程目录（新 `DbIntegrationProjectSupport`）+ 控制台/编辑器夹具 + 数据源发现链收敛等待 + `buildSrc` `forkEvery = 1`；**`src/main` 零改动** |
+| `sqlv-fix-diagload` / `t-fix-diag-loading` | `b5a2414` | F8 JOIN 图加载态接线：转圈抬到标签页宿主层（`diagramLoadingHost`）+ `DiagramPanel.bindHostLoadingPanel` 转交，真机默认原生图路径下可见 |
+| `sqlv-fix-settings` / `t-fix-settings-scope` | `2c3eb6a` | 设置导入改 base-merge（未导出字段不再被静默重置）+ 项目级表设置按实体所属项目取值 + `SettingsRealityGuardTest` 三条断言收紧 |
+| `sqlv-fix-writesafe` / `t-fix-writesafe` | `d1afde1` | `dispatchDocWriteOnEdt` 两处投递写体过 write-safe 闸门（fire-and-forget 整拍改 nonModal；有界等待保留默认模态投递、写体过 `runWriteSafe`，不安全态当拍 countDown 不白等 2s） |
 
 ## 二、自动化验证清单
 

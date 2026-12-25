@@ -60,7 +60,7 @@ bug 账统计 → 工程量核算 → spike 试钻（限时）→ 三方案对�
 
 **已完成（2026-09-18，分支 `t-fidelity-eval`，基线 a842b47）。**
 
-**产出**：`docs/调研报告/20260918-T-FidelityEval-高保真求值模式评估报告.md`；变更记录总册顶部表格已追加入库行；本计划 §七 回填。只产出 docs，未碰生产源码；spike 代码只在系统临时目录 `%TEMP%\mpsv-fidelity-spike\`，主源码树与工作树干净。评估型任务无产品变更，未写 CHANGELOG。
+**产出**：`docs/调研报告/20260918-T-FidelityEval-高保真求值模式评估报告.md`；变更记录总册顶部表格已追加入库行；本计划 §七 回填。只产出 docs，未碰生产源码；spike 代码只在系统临时目录 `%TEMP%\sqlv-fidelity-spike\`，主源码树与工作树干净。评估型任务无产品变更，未写 CHANGELOG。
 
 **四问结论摘要**：
 

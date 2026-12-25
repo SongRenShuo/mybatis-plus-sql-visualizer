@@ -120,7 +120,7 @@ set-console-rules: func(rules: list<console-rule>) -> result<_, error>;
 
 ```toml
 [[contributes.javaAgents]]
-path = "agent/mps-sql-agent.jar"
+path = "agent/sqlv-agent.jar"
 args = "port=0,mode=ws"
 vmOptions = ["-XX:+AllowEnhancedClassRedefinition"]  # 可选，API 1.14
 jdk = "jetbrains"                                    # 可选
@@ -292,7 +292,7 @@ agent 把每条 SQL 事件追加为一行 JSON 到 `<root>/.openidea/sqlvis/even
 
 ### 6.3 P3：stdout + outputFile
 
-让 agent 把事件打印成单行前缀（如 `[MPSV] {...}`），用户为运行配置打开 “Save console output to file”。IDE 用 `LineWriter` 逐行 flush，插件读文件解析。优点：复用现有控制台解析器；缺点：污染应用日志、需要用户配置、日志与业务输出混流、16 MiB 上限。适合“没有网络能力或 WS 被上游收紧”时的兜底。
+让 agent 把事件打印成单行前缀（如 `[SQLV] {...}`），用户为运行配置打开 “Save console output to file”。IDE 用 `LineWriter` 逐行 flush，插件读文件解析。优点：复用现有控制台解析器；缺点：污染应用日志、需要用户配置、日志与业务输出混流、16 MiB 上限。适合“没有网络能力或 WS 被上游收紧”时的兜底。
 
 ### 6.4 P4：attach 补齐非 Application 场景
 

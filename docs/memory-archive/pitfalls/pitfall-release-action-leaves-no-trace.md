@@ -33,7 +33,7 @@ metadata:
 | Marketplace 上架 | `curl /api/plugins/33633/updates` 顶行 id/version/approve/listed + `cdate` |
 | Gitee 发行版 | `curl /api/v5/repos/.../releases/tags/<tag>` 的 id/created_at/assets |
 
-本轮实测：`pluginVerifierGate/IU-{243,253,262}` 三份 verdict 时间戳 **10-25 21:54~21:55**（读数 弃用 41/52/124、实验性 98/96/96，与变更记录逐位吻合）⇒ `verifyGate` 跑了；`pluginVerifierMarketplace` 全盘（含 `mpsv-release` 等全部工作树）**搜不到**，两个 verifier home 的 `marketplace` 子目录最新写入都停在 **10-24 03:15** ⇒ `verifyMarketplace` 没跑。
+本轮实测：`pluginVerifierGate/IU-{243,253,262}` 三份 verdict 时间戳 **10-25 21:54~21:55**（读数 弃用 41/52/124、实验性 98/96/96，与变更记录逐位吻合）⇒ `verifyGate` 跑了；`pluginVerifierMarketplace` 全盘（含 `sqlv-release` 等全部工作树）**搜不到**，两个 verifier home 的 `marketplace` 子目录最新写入都停在 **10-24 03:15** ⇒ `verifyMarketplace` 没跑。
 
 **注意**：`C:\Users\USER\.gradle` 是 `F:\gradle-home` 的 junction，两个 home 实为同一目录（131 文件、同一时间戳），别当成「两处都没跑」的独立证据。
 

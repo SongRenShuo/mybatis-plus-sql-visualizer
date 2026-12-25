@@ -97,7 +97,7 @@ T-PS5-02 的收益（一次大 DML 点击的最坏 4 次解析降到 1 次）已
 |---|---|---|
 | T-ST-01 | 定向（`util.PluginCacheManagerCoverageTest`） | **先红后绿**：把 `clearAll` 的 `getServiceIfCreated(...)?.clearCache()` 临时改为 `getService(...)` → 红（`expected same:<null> was not:<…SqlPreviewService@2eea55c3>`）→ 还原绿。受控替身实验：creator-first 条件下旧形态红、新形态绿；反查缓存被污染时旧形态红（`expected:<0> but was:<58>`）、自建前置后绿 |
 | T-ST-02a | 受控前置 + 同组成重跑 `testShards` | 复现成功两条路径（A 与门禁逐字同形；B 同组成 **1896 例 / 7 失败**，组成 shard1=157 / shard2=158 / shard3=153 类） |
-| T-ST-02c | 5 类定向复跑 | **22/0/0**；受控探针下消息为 `[T-ST-02] AlreadyDisposed@mpsv-st2 trigger=probe.controlled service=SqlLogManager caller=…ZzTmpDiagnosticsProbeTest#testDiagnosticsCarriesContext:19 thread=AWT-EventQueue-0 project.isDisposed=true project=DiagnosticsCarriesContext :: Container is already disposed` |
+| T-ST-02c | 5 类定向复跑 | **22/0/0**；受控探针下消息为 `[T-ST-02] AlreadyDisposed@sqlv-st2 trigger=probe.controlled service=SqlLogManager caller=…ZzTmpDiagnosticsProbeTest#testDiagnosticsCarriesContext:19 thread=AWT-EventQueue-0 project.isDisposed=true project=DiagnosticsCarriesContext :: Container is already disposed` |
 | T-ST-02b | 同一份分片组成重跑 `testShards` | **5362/0/0/6** |
 | T-ST-02b2 | `test --tests "…config.*"`（同一改动面两次读数） | **先红 139/1**——唯一红＝新增用例 `testLinkage_disposedProject_skipsBeforeCreatingService`（`已 dispose 的项目不得发起服务创建… expected:<0> but was:<1>`，桩调用计数 1 = 确实发起了失败创建）；加判据后 **139/0/0/0**。新增 3 例：disposed→调用数 0 / 正常项目→仍取服务 1 次且 suppressed 清零（不误伤 happy path）/ 未判 disposed 但取服务失败→异常不穿出（第 ① 步保证仍承重） |
 | T-ST-02b2（反向断言） | 真 temporarily-disposed 窗口三组探针，各独立 JVM | 基线（无判据）受害点关窗后仍抛且 `isDisposed=false`；判据在位窗口内 `getService` 调用数 **0**、关窗后受害点成功建出服务；判据在位 + 另一触发点 → 受害点仍抛。读数落 `F:/tmp/t-st-02b2-probe-baseline.txt` / `-guard.txt` / `-guard-other-trigger.txt` |

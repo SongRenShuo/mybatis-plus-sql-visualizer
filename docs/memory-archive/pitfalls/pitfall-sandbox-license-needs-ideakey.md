@@ -29,7 +29,7 @@ metadata:
 ## 处置
 
 ```bash
-SBX=build/MPSV-<沙盒名>/mybatis-plus-sql-visualizer/IU-2026.2.1/config
+SBX=build/SQLV-<沙盒名>/mybatis-plus-sql-visualizer/IU-2026.2.1/config
 cp "C:/Users/USER/AppData/Roaming/JetBrains/IntelliJIdea2026.2/idea.key" "$SBX/idea.key"
 ```
 
@@ -72,7 +72,7 @@ cp "C:/Users/USER/AppData/Roaming/JetBrains/IntelliJIdea2026.2/idea.key" "$SBX/i
 1. **transform 缓存重建会清掉平台 `bin/idea64.exe.vmoptions` 的 qwdn 行** → agent 没进 JVM → 许可失效（`Manage Subscriptions`）。手写回 `bin/` 那份能用，但下次重建又没了。
    **根治＝启动时显式传**：`./gradlew runIde … -Pmpvs.licenseAgent=C:/Users/USER/.7t/patch/qwdn-afb.jar`（`buildSrc/src/main/kotlin/mpv-runide.gradle.kts` 已支持，走 `jvmArgumentProviders`，不依赖任何文件）。实测 `HAS qwdn` 稳定。
 2. **demo 应用进程会占着 transform 里的 `idea_rt.jar`** → 下次构建报 `Unable to delete directory '…\transforms\af228…'`、`Failed to delete some children`，构建 14s 就 FAILED。
-   判据＝`Get-CimInstance Win32_Process` 里那条 `jdk1.8 … -javaagent:…MPSV-GifFresh…mps-sql-agent…jar` 的 java 进程（是 demo 应用不是 IDE）。杀它即释放。
+   判据＝`Get-CimInstance Win32_Process` 里那条 `jdk1.8 … -javaagent:…SQLV-GifFresh…sqlv-agent…jar` 的 java 进程（是 demo 应用不是 IDE）。杀它即释放。
    另一条常被误认的占用源是 **kotlin daemon**；先 `./gradlew --stop` 再查文件锁（`os.rename` 试探）。
 
 ## 排查顺序（定例）

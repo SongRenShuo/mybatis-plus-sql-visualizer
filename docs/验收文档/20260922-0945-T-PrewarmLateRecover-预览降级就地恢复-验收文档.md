@@ -1,7 +1,7 @@
 # T-PrewarmLateRecover 预览降级就地恢复 — 验收文档
 
 - 日期：2026-09-22
-- 分支/工作树：`t-prewarm-late-recover` / `F:/code/Java/Gitee/SongRenShuo/mpsv-prewarm-late-recover`
+- 分支/工作树：`t-prewarm-late-recover` / `F:/code/Java/Gitee/SongRenShuo/sqlv-prewarm-late-recover`
 - 计划：[20260922-0840-T-PrewarmLateRecover-预览首开降级自动恢复与横幅重试-开发计划](../开发计划/20260922-0840-T-PrewarmLateRecover-预览首开降级自动恢复与横幅重试-开发计划.md)
 - 来源：用户 2026-09-22 报障（预览顶部常驻降级横幅），归入[待分析问题清单](./20260920-待分析问题清单.md) P1 的残留路径
 - 测试基线：见 §四

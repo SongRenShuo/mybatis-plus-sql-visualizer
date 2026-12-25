@@ -110,7 +110,7 @@ openidea-mybatis-sql-visualizer/
 ## 5 与主仓的关系
 
 - 主仓（IntelliJ 版）继续作为**行为基准**与**测试语料来源**，不合并分支、不共享代码仓。
-- 引擎以产物形态复用：主仓新增 `sub-projects/engine-jar`，源集指向现有源码、按纯包（`model` `xml` `sql` `reverse` `generator` `psource/util` 的纯部分）圈定，产出 `mpsv-engine-<版本>.jar` + sha256；新仓 `engine/ENGINE_VERSION` 钉版本，发布时校验和一致才打包。
+- 引擎以产物形态复用：主仓新增 `sub-projects/engine-jar`，源集指向现有源码、按纯包（`model` `xml` `sql` `reverse` `generator` `psource/util` 的纯部分）圈定，产出 `sqlv-engine-<版本>.jar` + sha256；新仓 `engine/ENGINE_VERSION` 钉版本，发布时校验和一致才打包。
 - 版本号与主仓日历版**解耦**（避免与 JetBrains 发行节奏互相牵制）；`CHANGELOG` 各自维护，但功能条目名保持一致，便于对照。
 - 共享的判定逻辑（性能规则、方言表、写风险规则）以 `cases.jsonl` **对拍**保证一致，不靠人工同步。
 - 主仓多了一个对外产物契约（engine-jar 的版本与校验和），需在 CI 里固定生成并归档，避免「新仓拉到的是未发布版本」。
@@ -129,7 +129,7 @@ openidea-mybatis-sql-visualizer/
 | --- | --- | --- |
 | 用户级 `C:\Users\USER\.zcode\AGENTS.md` | 跨仓硬规则（≤10~15 行）：如「不调用不存在的 API」「耗时命令后台化」「中文乱码/PS 编码坑」「提交前对拍」 | 单点维护，两仓自动生效；控制在 40 KB 内 |
 | 项目记忆播种 | 把主仓瘦身后的 `MEMORY.md` 与精选记忆文件复制到新仓记忆目录（键按新仓路径算） | 首次建仓时播种一次，之后各自演进；只搬「适用多仓」的条 |
-| 共享知识 | 可移植教训、契约 JSON（渲染请求/响应）、`cases.jsonl` 语料、方言/兼容矩阵 | 独立小仓或 `mpsv-shared`，两仓以固定 tag 引用，**禁止复制正文** |
+| 共享知识 | 可移植教训、契约 JSON（渲染请求/响应）、`cases.jsonl` 语料、方言/兼容矩阵 | 独立小仓或 `sqlv-shared`，两仓以固定 tag 引用，**禁止复制正文** |
 
 ### 9.3 前置动作：先瘦身 `MEMORY.md`
 
@@ -139,7 +139,7 @@ openidea-mybatis-sql-visualizer/
 
 | 反模式 | 证据 |
 | --- | --- |
-| 手工镜像 `AGENTS.md` 到各仓/worktree | `mpsv-sql-insight/AGENTS.md` 32 行 vs 主仓 98 行（缺 E1 一条）；用户级 AGENTS 写「115 个文件」实际 129 |
+| 手工镜像 `AGENTS.md` 到各仓/worktree | `sqlv-sql-insight/AGENTS.md` 32 行 vs 主仓 98 行（缺 E1 一条）；用户级 AGENTS 写「115 个文件」实际 129 |
 | 整包复制主仓 docs 到新仓 | 必然双份腐化；`LESSONS.md` 已出现 L12/L13 撞号，`reviewed-through` 停在 10-27 而文件 11-25 仍在改 |
 | 复制 26,168 行 Kotlin 到新仓 | 两份实现必然漂移；改用 engine-jar 产物 |
 | submodule 整个主仓 / composite build | 把 33 MB docs 与 771 个计划带进新仓视角，并把 cargo 与 Gradle 两套构建绑死 |
@@ -162,7 +162,7 @@ openidea-mybatis-sql-visualizer/
 
 ## 7 首批可派任务
 
-1. **T0-0 主仓 engine-jar 导出模块**：在 `sub-projects/` 加 `engine-jar`，源集指向现有源码、圈定纯包边界，产出 `mpsv-engine-<版本>.jar` + sha256，CI 归档。验收：jar 不含 IntelliJ 类型（`javap` 抽检 + 依赖树无平台 jar）。
+1. **T0-0 主仓 engine-jar 导出模块**：在 `sub-projects/` 加 `engine-jar`，源集指向现有源码、圈定纯包边界，产出 `sqlv-engine-<版本>.jar` + sha256，CI 归档。验收：jar 不含 IntelliJ 类型（`javap` 抽检 + 依赖树无平台 jar）。
 2. **T0-1 建仓与骨架**：按 §2 建目录、脚手架、CI、`check` 通过、`.nvmdrc` 与 `rust-toolchain.toml` 就位。
 3. **T0-2 前提验证包**：把 P-1~P-7 各写成一个最小验证用例，出一份「前提验证结论」。
 4. **T0-3 记忆播种**：先把主仓 `MEMORY.md` 瘦身到注入上限内，再复制到新仓记忆目录（键按新仓路径算），另在用户级 AGENTS.md 加跨仓硬规则。

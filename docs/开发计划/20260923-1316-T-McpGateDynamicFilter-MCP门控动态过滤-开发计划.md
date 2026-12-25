@@ -64,7 +64,7 @@
    - 摘掉 FilterProvider 注册 → 复现 §1.1 缺陷（列表照旧）——证明效力来自本 EP 而非平台缓存波动；
    - 非 sqlv 工具数量前后不变（82 ↔ 82−10+82 恢复，逐字对账，防误伤平台工具）。
 2. **定向**：决策核单测（testFast 桶，零平台依赖）。
-3. **真机走查**：本机 262.10968 + demo 项目；脚本 `C:\Users\USER\AppData\Local\Temp\mpsv-mcp-test.mjs` 可复用（`MCP_BASE` 环境变量可指定端口）；重点：设置切换 → **不重启** → 新连接观察列表/调用；已连接旧客户端的可见时机如实记录（预期由平台的 StateFlow 推送或客户端刷新决定，写进验收注记）。
+3. **真机走查**：本机 262.10968 + demo 项目；脚本 `C:\Users\USER\AppData\Local\Temp\sqlv-mcp-test.mjs` 可复用（`MCP_BASE` 环境变量可指定端口）；重点：设置切换 → **不重启** → 新连接观察列表/调用；已连接旧客户端的可见时机如实记录（预期由平台的 StateFlow 推送或客户端刷新决定，写进验收注记）。
 4. **构建校验**：因动 build.gradle.kts（mcpStub），按三档分层跑 verifyPlugin/verifyGate（发版前档）。
 5. **253/262 双线**：253 分支包或沙盒验证 EP 注册不炸加载（若走 §六-1 的 B 路线则验证 Class.forName 探测与注册）。
 

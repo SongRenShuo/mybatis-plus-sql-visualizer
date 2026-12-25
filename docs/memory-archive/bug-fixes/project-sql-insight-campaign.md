@@ -7,7 +7,7 @@ metadata:
   originSessionId: sess_ff02b66b-55c2-4e81-926e-95b5b1a6d62c
 ---
 
-分支 `t-sql-insight`（工作树 `F:/code/Java/Gitee/SongRenShuo/mpsv-sql-insight`，自 dev@c3fc0f52；gate 专用树 `mpsv-sql-insight-gate` 跑 detached 冻结）。文档：调研报告 `20261016-1716-*`、开发计划同名 T-SqlInsight、验收台账 `20261016-2344-*`、自动化验收 `20261019-1140-*`、人工手册 `20261022-1500-*`、**本轮新增功能验收 `20261024-1500-*`**。
+分支 `t-sql-insight`（工作树 `F:/code/Java/Gitee/SongRenShuo/sqlv-sql-insight`，自 dev@c3fc0f52；gate 专用树 `sqlv-sql-insight-gate` 跑 detached 冻结）。文档：调研报告 `20261016-1716-*`、开发计划同名 T-SqlInsight、验收台账 `20261016-2344-*`、自动化验收 `20261019-1140-*`、人工手册 `20261022-1500-*`、**本轮新增功能验收 `20261024-1500-*`**。
 
 ## 20261024 回流前置合并（用户令：先并 master 再谈回流）
 
@@ -31,7 +31,7 @@ metadata:
 
 **约束核对**：计划 §2.2 要求「不直接从 master 吸收未进入 dev 的提交」。实测 `master...dev` 为 18/0（dev 完全含 master），本轮并入内容都已先经 dev 同步链，未绕过。
 
-**读数（`mpsv-sql-insight-gate` detached 树，Docker 显式禁用 `-PmpvDockerTests=false`）**：
+**读数（`sqlv-sql-insight-gate` detached 树，Docker 显式禁用 `-PmpvDockerTests=false`）**：
 - `f6a769c3`：testShards **8487/0/0/10**（812 类，28m38s）+ agent **230/0/0/0** + buildPlugin 成功 + verifyGate 三目标 243/253/262 全 Compatible（override-only 与 internal 均 0；提示计数 243=5/43/98、253=6/54/96、262=8/130/96）。产物 ZIP 7,912,727 字节 sha256 `4d2b6572…`；主 JAR 含洞察类 148 个（sql/insight 57 + ui/insight 48 + log/insight 43）。
 - 内嵌 agent 148 条目含 `WeaveSpecs`；**其项目类集合与 `sub-projects` 构建产物完全一致（45 个），字节差异仅来自打包内联的 102 个 ASM 类** ⇒ agent 读数可覆盖发行包（此比对法是「内嵌 jar 与已测 jar 是否同一份代码」的可复用判据）。
 - `70a71469`：**8670/1/0/15**（810 类，20m43s）。那 1 红是 master 侧潜伏红灯，见 [[pitfall-guard-expectation-drift-latent-red]]；已单独提交 `33978428` 修复，**按用户指示门禁不再复跑**，故完整全量缺一次，文档如实写「1 红已定位并修复、未复跑」而非全量绿。
@@ -65,7 +65,7 @@ metadata:
 
 ## 🆕20261029 第七轮 GUI 续走（合并 6ae97fe9 之后，文档 ab3dc704+fd3d1e51）
 
-独立沙盒 build/MPSV-Insight-Accept（启动脚本 .local/start-insight-ui243.ps1：idea.key 预置 + init 脚本给 runIde 挂 qwdn javaagent——本分支 build 不接 -Pmpvs.licenseAgent；robot-server 已 bootstrap）。走查结果：**4.1 分析SQL / 4.2 渲染解释 / 4.3 运行SQL分析 / 4.4 离线Trace / 4.5 对象使用与影响 / 4.6 Schema比较 / 4.7 优化候选 / 4.8 SELECT比较 全部通过**（含负例：非法 JSON 导入已拒绝、invalid_schema_snapshot 双侧拒绝、动态 mapper DYNAMIC_MAPPER_SKIPPED 不猜测）；**063db9d6f 勾选即时生效修复 GUI 复验通过**（勾选后 4.5s 保持不被弹回）。**零新缺陷**。剩余登记：4.9/4.10 绑定态/4.11 依赖沙盒数据源凭据（IDE 级安全存储，需 Data Sources 对话框 Custom JAR + Change Credentials）；agent 确认链 enable=true 需运行流量。坑：.ps1 中文注释非 BOM 被 ANSI 解码吃行（脚本必须纯 ASCII）；ps1 里 Allowlist 名单要与新登记名同步。
+独立沙盒 build/SQLV-Insight-Accept（启动脚本 .local/start-insight-ui243.ps1：idea.key 预置 + init 脚本给 runIde 挂 qwdn javaagent——本分支 build 不接 -Pmpvs.licenseAgent；robot-server 已 bootstrap）。走查结果：**4.1 分析SQL / 4.2 渲染解释 / 4.3 运行SQL分析 / 4.4 离线Trace / 4.5 对象使用与影响 / 4.6 Schema比较 / 4.7 优化候选 / 4.8 SELECT比较 全部通过**（含负例：非法 JSON 导入已拒绝、invalid_schema_snapshot 双侧拒绝、动态 mapper DYNAMIC_MAPPER_SKIPPED 不猜测）；**063db9d6f 勾选即时生效修复 GUI 复验通过**（勾选后 4.5s 保持不被弹回）。**零新缺陷**。剩余登记：4.9/4.10 绑定态/4.11 依赖沙盒数据源凭据（IDE 级安全存储，需 Data Sources 对话框 Custom JAR + Change Credentials）；agent 确认链 enable=true 需运行流量。坑：.ps1 中文注释非 BOM 被 ANSI 解码吃行（脚本必须纯 ASCII）；ps1 里 Allowlist 名单要与新登记名同步。
 
 ## 🆕数据源凭据已配好（20261029 深夜，`8828cdb0`）
 

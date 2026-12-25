@@ -73,7 +73,7 @@
 ### E. `-javaagent` / premain 劫持 — **文档主路径不成立**
 
 - `.idea/mp-sql-visualizer.xml`（`ProjectPluginSettings.kt`）字段仅 `useProjectSettings` / `dialect` / `dialectAuto` / `replaceParams` / `formatSql` / 逻辑删除 / 表前缀后缀 / 表名推断 / 忽略字段 / 列校准——**无 agentArgs、无 agent 路径、无更新目录**。
-- `PremainInjection.kt:87` 的 `-javaagent:<jar>=<agentArgs>` 由插件在 `updateJavaParameters` 运行时拼出；`jarPath` 来自插件资源提取（`AgentManager.kt:1296` `extractPremainAgentJar`），落 `PathManager.getPluginTempPath()/mpsv-agent/mps-sql-agent-<crc32>.jar`，非项目目录。
+- `PremainInjection.kt:87` 的 `-javaagent:<jar>=<agentArgs>` 由插件在 `updateJavaParameters` 运行时拼出；`jarPath` 来自插件资源提取（`AgentManager.kt:1296` `extractPremainAgentJar`），落 `PathManager.getPluginTempPath()/sqlv-agent/sqlv-agent-<crc32>.jar`，非项目目录。
 - 残余：同用户低权限进程可替换临时目录里的 jar（同用户权限本来就能做更多）；建议复用前校验长度 + CRC（现状只校验长度 `target.length() == bytes.size`）——低优先。
 
 ### F. XML 解析 — **已加固，残余低**

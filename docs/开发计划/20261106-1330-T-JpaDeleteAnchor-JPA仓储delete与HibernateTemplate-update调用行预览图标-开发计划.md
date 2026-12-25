@@ -136,7 +136,7 @@ if (!isWrappersFactory && !isServiceChain) {
 ## 十、实施记录
 
 - 日期：2026-11-06
-- 工作树 / 分支：`F:\code\Java\Gitee\SongRenShuo\mpsv-t-jpa` @ `t-jpa-delete`（从 `master` `9390b461` 建）
+- 工作树 / 分支：`F:\code\Java\Gitee\SongRenShuo\sqlv-t-jpa` @ `t-jpa-delete`（从 `master` `9390b461` 建）
 - 提交：`0c26618b feat(jpa): anchor delete/update calls on JPA receivers`
 - 改动文件（只这两处）：
   - `src/main/kotlin/cn/song/mybatisplus/visualizer/psi/WrapperAnchorDetector.kt`

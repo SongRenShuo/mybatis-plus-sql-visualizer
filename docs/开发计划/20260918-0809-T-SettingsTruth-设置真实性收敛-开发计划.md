@@ -108,7 +108,7 @@
 
 ## 六、实施记录（20260918 交付回填）
 
-**交付形态**：sam 调度并行实施——工作树 `mpsv-settings-truth`（分支 `t-settings-truth`，基 master `a9d5525`），三波派发（P1+P2 与 P3 并行 → P4 → P5），合并树独立复核后并入 master。
+**交付形态**：sam 调度并行实施——工作树 `sqlv-settings-truth`（分支 `t-settings-truth`，基 master `a9d5525`），三波派发（P1+P2 与 P3 并行 → P4 → P5），合并树独立复核后并入 master。
 
 ### 6.1 任务 → 提交映射
 

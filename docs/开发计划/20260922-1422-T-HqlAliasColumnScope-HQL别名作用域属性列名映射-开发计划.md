@@ -315,7 +315,7 @@ List<String> itemCodes = commonDao.findByQuery(hql,
 ### 交付方式
 
 sam 调度：单实施代理五轮迭代（初版 + 复核后四轮），主调度逐轮审 diff、两轮独立只读复核（写验分离），
-全量门禁由主调度串行跑。分支 `t-hql-colmap`，工作树 `mpsv-hql-colmap`，基 master `c68dbc8`。
+全量门禁由主调度串行跑。分支 `t-hql-colmap`，工作树 `sqlv-hql-colmap`，基 master `c68dbc8`。
 
 ### 任务落地（对照 §四）
 

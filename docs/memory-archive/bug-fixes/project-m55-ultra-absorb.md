@@ -1,6 +1,6 @@
 ---
 name: project-m55-ultra-absorb
-description: M55 Ultra 精华融合开发计划已立项待实施（f251577，mpsv-r2 分支）——四子任务 T-M55-01~04
+description: M55 Ultra 精华融合开发计划已立项待实施（f251577，sqlv-r2 分支）——四子任务 T-M55-01~04
   与标记行格式公共约定；R2 真机验证测试计划同步落盘待智能体自动执行
 metadata:
   node_type: memory
@@ -10,7 +10,7 @@ metadata:
 
 # M55 Ultra 精华融合（已立项待实施）
 
-**2026-09-07 立项**，提交 f251577 于 feature/r2-competition-response（worktree mpsv-r2）。计划：`docs/开发计划/20260907-0905-MybatisLogUltra能力对照-开发计划.md`。
+**2026-09-07 立项**，提交 f251577 于 feature/r2-competition-response（worktree sqlv-r2）。计划：`docs/开发计划/20260907-0905-MybatisLogUltra能力对照-开发计划.md`。
 
 **来源**：N-10 调研（20260906-0230）结论「无需另立」被深化调研推翻——四源证据（updates API 经 `/api/updates/{id}` 端点逐版取全量 changeNotes、文档站 i18n、演示 GIF 帧、GitHub）修正三处认知：① 方法级聚焦完成度被低估（动态 `Class#method` 页签，与 Mapper 方法名分组是两个特性）；② 请求级聚合实为扁平过滤视图而非树形分组；③ Restful Api Tool 是真实内嵌 HTTP 客户端且为请求边界触发器。
 

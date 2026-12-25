@@ -26,7 +26,7 @@ metadata:
 
 **窗口检测三坑**：①EnumWindows 提权/非提权都可能漏检 IDE——窗口标题为空（SunAwt* 类）；②`Get-Process java` 的 MainWindowHandle 拿得到但标题空，且可能是 SharedOwnerFrame（owner 框）不是真主窗——真主窗类名 Trust 阶段=`SunAwtDialog`（全屏 DialogWrapper）、Trust 消掉后=`SunAwtFrame`；③最小化窗口 rect=(-32000,…) 被尺寸过滤剔除——先 `ShowWindow(9)` restore 再 maximize；④任务栏图标可能是死进程残留。
 
-**暖容器解析**：`-PgifRecord=true` 的沙盒被 build.gradle.kts 钉在**共享暖容器** `.worktrees/sql-visualizer-recording/sandbox-live/MPSV-GifFresh/…/IU-2026.2.1/`（不是当前工作树 build/MPSV-GifFresh）——在役 jar 核验（javap）、idea.key、jdbc-drivers、trusted-paths.xml 都要落到这个真实沙盒。8580 判活时必须验进程命令行归属（`-Didea.plugins.path=` 指向哪）。新工作树首次 runIde 被 `build.gradle.kts:203` 硬守卫拦——先跑 `python record/bootstrap-robot-server.py`。IDE 驱动缺失时「Download Driver Files」IDE 自带下载路可用（网络通），但重启后可能要重下。demo 工程 `.idea/dataSources.xml` 可预种三数据源条目（IDE 回写只在自身编辑时发生，手改文件重启后生效）。
+**暖容器解析**：`-PgifRecord=true` 的沙盒被 build.gradle.kts 钉在**共享暖容器** `.worktrees/sql-visualizer-recording/sandbox-live/SQLV-GifFresh/…/IU-2026.2.1/`（不是当前工作树 build/SQLV-GifFresh）——在役 jar 核验（javap）、idea.key、jdbc-drivers、trusted-paths.xml 都要落到这个真实沙盒。8580 判活时必须验进程命令行归属（`-Didea.plugins.path=` 指向哪）。新工作树首次 runIde 被 `build.gradle.kts:203` 硬守卫拦——先跑 `python record/bootstrap-robot-server.py`。IDE 驱动缺失时「Download Driver Files」IDE 自带下载路可用（网络通），但重启后可能要重下。demo 工程 `.idea/dataSources.xml` 可预种三数据源条目（IDE 回写只在自身编辑时发生，手改文件重启后生效）。
 
 关联 [[project-pev-impl-gui-acceptance-20261121]]、[[reference-pev-test-db-instances-20261121]]、[[pitfall-sandbox-ide-jvm-lock-and-launcher-shell]]。
 

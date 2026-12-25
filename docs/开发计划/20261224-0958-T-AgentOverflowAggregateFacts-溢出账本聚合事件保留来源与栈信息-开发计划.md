@@ -67,7 +67,7 @@ static final class LedgerEntry {
 
 ## 四、联动（OpenIDEA 移植仓 `openidea-mybatis-plus-sql-visualizer`）
 
-1. 本仓重新打包 `mps-sql-agent.jar` → 移植仓 `scripts/sync-agent-jar.sh` 同步并更新
+1. 本仓重新打包 `sqlv-agent.jar` → 移植仓 `scripts/sync-agent-jar.sh` 同步并更新
    `agent/AGENT_VERSION`（版本 + sha256 钉值）。
 2. `scripts/check-agent-approval.sh`（agent approval 门禁）按新 jar 重新登记哈希；CI static 作业同跑。
 3. 移植仓 IDE 侧**无需改代码**（`event_facts` 已按 `sd/mk/sf/sl/th/rt/url/p` 读取）。
@@ -106,6 +106,6 @@ static final class LedgerEntry {
 - 改动：`EventBus.java` 账本值 `AtomicLong` → 不可变 `LedgerEntry{count, representative}`；`recordEvicted` 合并次数保留原代表/新键存引用；`drainOverflow` 的 `aggregateEvent` 以代表事件为底原地覆盖 `sql/ts/c`，其余字段沿用；`removeEntry`/`restoreCount`/`clearOverflowLedger`/`overflowEventTotal` 适配；`Jsons/SqlEvent/SenderLoop/WsSenderLoop` 与协议零改动。
 - 测试：`EventBusOverflowLedgerTest` 新增 3 例（聚合事件逐字段沿用代表事件、同模板合并保留首次代表、IOException 回账仍带代表）。读数：`EventBus*` 13 个用例 0 失败；子项目全量 346 个用例 0 失败 / 1 跳过（`AttachPoolWarmGateTest` 需真实达梦库，既有跳过）。
 - 反向验证（主控独立复核）：把 `aggregateEvent` 临时改回 `new SqlEvent()` → 新增 3 例恰好失败；恢复后全绿。
-- 联动（2026-12-24 10:44）：本仓 `jar` 产物已同步到 OpenIDEA 移植仓——`agent/mps-sql-agent.jar` 412551 字节、`AGENT_VERSION` 2026.12.5→2026.12.24、sha256 76d57c16…→ebf89d95…；移植仓 `openidea-plugin build && check .` 通过，本地提交 `46642ab`（未推送）。
+- 联动（2026-12-24 10:44）：本仓 `jar` 产物已同步到 OpenIDEA 移植仓——`agent/sqlv-agent.jar` 412551 字节、`AGENT_VERSION` 2026.12.5→2026.12.24、sha256 76d57c16…→ebf89d95…；移植仓 `openidea-plugin build && check .` 通过，本地提交 `46642ab`（未推送）。
 - 宿主重批（2026-12-24 10:48）：按用户指示自行批准——blake3 计算新 jar `bc32caa8…66365`（先用旧 jar 复现 `7947ccb7…` 验证算法），更新 `grants.json` 链接条目 `binaries["java.agent"].hash`；`check-agent-approval.sh --quiet` → ok。
 - 真机验收（2026-12-24 10:52）：新 jar 注入成功（agent pid 31580）；停捕获 + 直连 agent 不读帧 + 96 线程打 9000 次 `/user/1` → 读到 3 条 `c=4` 聚合事件，逐条带 `mk/sf/sl/th/url/p/sd`；面板聚合行 `focus_key/db/thread/stack_digest/参数还原` 齐全。记录见移植仓 `docs/验收文档/20261224-1052-T-AgentOverflowAggregateFacts-溢出聚合事件真机验收记录.md`。

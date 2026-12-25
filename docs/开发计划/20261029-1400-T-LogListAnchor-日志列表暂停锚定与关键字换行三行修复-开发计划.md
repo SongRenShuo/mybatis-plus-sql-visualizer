@@ -252,7 +252,7 @@ chars=2958  FROM@405  WHERE@431  ORDER@2917  LIMIT@2941
 
 | 项 | 实测值 |
 |---|---|
-| **8081 被占（重要）** | 8081 上跑的是**用户自己的业务应用**（Java 进程 pid 59104，命令行带 `-javaagent:...mpsv-agent/mps-sql-agent-*.jar=port=60346`，即已挂增强捕获、事件发往日常 IDE），**不是 demo**；`/user/list` 等 demo 端点一律 404。demo 的 `application.yml` 默认也是 `server.port: 8081` ⇒ **沙盒里 Run demo 时必须加程序参数 `--server.port=8082`**，否则端口冲突起不来 |
+| **8081 被占（重要）** | 8081 上跑的是**用户自己的业务应用**（Java 进程 pid 59104，命令行带 `-javaagent:...sqlv-agent/sqlv-agent-*.jar=port=60346`，即已挂增强捕获、事件发往日常 IDE），**不是 demo**；`/user/list` 等 demo 端点一律 404。demo 的 `application.yml` 默认也是 `server.port: 8081` ⇒ **沙盒里 Run demo 时必须加程序参数 `--server.port=8082`**，否则端口冲突起不来 |
 | MySQL | `127.0.0.1:3306` 在跑；demo 连的是 `jdbc:mysql://localhost:3306/mp_demo`（`application.yml:9`） |
 | demo 仓 | `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo`（多模块，业务 app 在 `mybatis-plus-demo`） |
 | robot-server | `record/robot-plugins/robot-server-plugin/lib` 存在（`-PgifRobotServer=true` 可用） |
@@ -313,10 +313,10 @@ mp_demo.user 列 = id/username/password/age/email/role_id/dept_id/status/remark/
 
 ```powershell
 # 0) 先登记，避免与并行会话的沙盒/索引互锁
-python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-loglstanchor-accept --sandbox <repo>/build/MPSV-LogAnchor-UI
+python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-loglstanchor-accept --sandbox <repo>/build/SQLV-LogAnchor-UI
 
-# 1) 隔离 init（照 .local/explain-pwd-ui.init.gradle 形态：sandboxContainer=build/MPSV-LogAnchor-UI、autoReload=false）
-#    内容：allprojects { afterEvaluate { p -> if (p == p.rootProject) { intellijPlatform { sandboxContainer = layout.buildDirectory.dir('MPSV-LogAnchor-UI') }; tasks.named('runIde') { autoReload = false } } } }
+# 1) 隔离 init（照 .local/explain-pwd-ui.init.gradle 形态：sandboxContainer=build/SQLV-LogAnchor-UI、autoReload=false）
+#    内容：allprojects { afterEvaluate { p -> if (p == p.rootProject) { intellijPlatform { sandboxContainer = layout.buildDirectory.dir('SQLV-LogAnchor-UI') }; tasks.named('runIde') { autoReload = false } } } }
 
 # 2) 起沙盒（打开 demo 工程；robot-server 供组件树定位）
 .\gradlew.bat -I record/t-loglstanchor-ui.init.gradle runIde `
@@ -325,7 +325,7 @@ python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-loglstanchor
   -PgifRobotServer=true -Pkotlin.compiler.execution.strategy=in-process --no-configuration-cache --console=plain
 ```
 
-判身份：`build/MPSV-LogAnchor-UI/log/idea.log` 的 mtime 在刷新；界面不弹 `Start Free Trial`（弹了就是缺 `config/idea.key`，先关 IDE 再拷）。
+判身份：`build/SQLV-LogAnchor-UI/log/idea.log` 的 mtime 在刷新；界面不弹 `Start Free Trial`（弹了就是缺 `config/idea.key`，先关 IDE 再拷）。
 
 ### 9.4 三条断言与判据
 
@@ -347,7 +347,7 @@ python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-loglstanchor
 | 3 | 在列表里找到 `/user/wide` 那条（带 `userLabel`/`createDate` 别名的长列查询） | 该条**三行**：首行 `SELECT`（超宽按宽度裁切补 `…` 属正常）、次行 `FROM user`、第三行 `WHERE`；旧实现是单行 + 行尾 `…;` |
 | 4 | （P-3）暂停态下用工具栏排序按钮切一次排序触发全量重建 | 重建完成后**视口顶部仍是原条目**（不是回顶、也不是贴底）；若被 `revalidate` 覆盖，表现就是回顶——过则 P-3 闭环，不过则按计划 §四「在 `invokeLater` 里补一次复原」修 |
 
-证据帧统一落 `build/MPSV-LogAnchor-UI-shots/`（build 生命周期、不入 git），文件名带动作序；语义级文本拿不到组件树时降级为「截图 + 区域指纹」并如实标注。
+证据帧统一落 `build/SQLV-LogAnchor-UI-shots/`（build 生命周期、不入 git），文件名带动作序；语义级文本拿不到组件树时降级为「截图 + 区域指纹」并如实标注。
 
 ### 9.5 收尾
 

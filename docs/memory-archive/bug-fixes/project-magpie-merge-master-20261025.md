@@ -7,7 +7,7 @@ metadata:
   originSessionId: session_baf1a6860046f3231a35b405c5ab4037
 ---
 
-2026-10-25 在 `F:\code\Java\Gitee\SongRenShuo\mpsv-magpie-gems`（分支 `t-magpie-gems`）把 master（`179cdc86`，72 笔）合入，产出 merge 提交 `713416bb`（双父）。合并后该分支相对于 master 为「落后 0 / 领先 18」，**未 push**。
+2026-10-25 在 `F:\code\Java\Gitee\SongRenShuo\sqlv-magpie-gems`（分支 `t-magpie-gems`）把 master（`179cdc86`，72 笔）合入，产出 merge 提交 `713416bb`（双父）。合并后该分支相对于 master 为「落后 0 / 领先 18」，**未 push**。
 
 冲突只有 2 处，都在文档；`src/` 全部自动合并且无冲突：
 - `docs/开发计划/20261024-1340-T-TestGateGems-…-开发计划.md`（add/add）取**分支侧**——master 侧副本停在「仅计划」阶段（末节还是「七、一句话」），P-1~P-5 前提核销与实施记录只在分支侧。

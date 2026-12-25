@@ -277,7 +277,7 @@ getFilters(clientInfo, sessionOptions) -> listOf(filterProxy)
 ### 券05（P2）文档与发版
 
 1. 本仓：`CHANGELOG.md`、`docs/变更记录/`、`docs/架构设计/02-核心流程详解.md`（若记有 O-68 过滤链描述）。
-2. 兄弟文档站仓 `mpsv-bounty-budget-docs`：`features/mcp.md` 与 `en/features/mcp.md` 的「使用前提」补**版本兼容矩阵**（252/253 无 EP → 门控不生效；261.22158+ → 见本版修复说明；262/263 → 正常），并去掉「2025.2 及以上」这种会被读成「全区间可用」的笼统表述。
+2. 兄弟文档站仓 `sqlv-bounty-budget-docs`：`features/mcp.md` 与 `en/features/mcp.md` 的「使用前提」补**版本兼容矩阵**（252/253 无 EP → 门控不生效；261.22158+ → 见本版修复说明；262/263 → 正常），并去掉「2025.2 及以上」这种会被读成「全区间可用」的笼统表述。
 3. 发版：这是「插件让平台能力全挂」的缺陷，**建议出补丁版**（不等常规节奏）。若需抢时间，券01+02 单独发版即可止血（261 上门控不生效但 MCP 可用），券03 随后跟进。
 
 ### 券06（P2）同类反射代理审计（结论已出，本轮不改）
@@ -332,7 +332,7 @@ getFilters(clientInfo, sessionOptions) -> listOf(filterProxy)
 | `src/test/kotlin/.../mcp/McpScopeSourceScanTest.kt` | 券07：桥/注册器零 mcpserver 类型引用、`mcpStub` 无 `McpToolFilter*` 桩（两条反向验证） |
 | `src/mcpStub/kotlin/com/intellij/mcpserver/McpToolFilterProvider.kt` | 头注补 261 B 形态签名出处（编译期桩不需要新增类型——B 形态全走反射，**不加桩**，避免 verifier 看到 261-only 类型引用） |
 | `docs/架构设计/02-核心流程详解.md` | 若含 O-68 描述，补「三形态矩阵」一句 |
-| 兄弟仓 `mpsv-bounty-budget-docs/features/mcp.md`、`en/features/mcp.md` | 版本兼容矩阵 |
+| 兄弟仓 `sqlv-bounty-budget-docs/features/mcp.md`、`en/features/mcp.md` | 版本兼容矩阵 |
 | `CHANGELOG.md` / `docs/变更记录/` | 发行条目 |
 
 ---
@@ -424,7 +424,7 @@ javap -p -c -classpath 261.25134.203/mcpserver/lib/mcpserver.jar \
 | `src/test/kotlin/.../mcp/McpGateFilterRegistrationGuardTest.kt` | 结构守卫两条：探测先于注册且 UNKNOWN 在册、三形态入口与兜底在册 |
 | `src/test/kotlin/.../mcp/McpScopeSourceScanTest.kt` | 券07 守卫：mcpStub 不得出现 261-only 过滤器类型桩（`\b` 避免误伤 `McpToolFilterContext`） |
 | `CHANGELOG.md` / `docs/变更记录.md` | 券05 发行面记录（`[Unreleased]` 段 + 变更记录 2026-10 首条） |
-| 兄弟仓 `mpsv-bounty-budget-docs` 的 `features/mcp.md` / `en/features/mcp.md` | 券05 版本兼容矩阵 + 261 升级提示 |
+| 兄弟仓 `sqlv-bounty-budget-docs` 的 `features/mcp.md` / `en/features/mcp.md` | 券05 版本兼容矩阵 + 261 升级提示 |
 
 未改：`plugin.xml` / `mcp-optional.xml` / `build.gradle.kts` / `src/mcpStub/`（券07 红线：B 形态全反射，不加桩、不加 EP 声明）。
 

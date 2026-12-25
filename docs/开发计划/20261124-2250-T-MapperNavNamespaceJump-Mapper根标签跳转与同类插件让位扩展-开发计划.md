@@ -180,7 +180,7 @@ MyBatisCodeHelperPro 的 `view.I` 同构：`namespace` 属性 → mapper class�
 
 | 用例 | 操作 | 读数 | 结论 |
 |---|---|---|---|
-| 根标签图标 | 打开 `cust-center/.../CustInfoMapper.xml` | 第 3 行 `<mapper namespace=…>` 左侧出现青色图标（`build/MPSV-NSJ-shots/nsj-01-root-tag.png`） | ✅ |
+| 根标签图标 | 打开 `cust-center/.../CustInfoMapper.xml` | 第 3 行 `<mapper namespace=…>` 左侧出现青色图标（`build/SQLV-NSJ-shots/nsj-01-root-tag.png`） | ✅ |
 | tooltip | hover 根标签图标 | 「跳转到 Mapper 接口」 | ✅ |
 | 点击跳类 | 点击根标签图标 | 跳到 `CustInfoMapper.java`（`nsj-03-root-click-jump.png`） | ✅ |
 | 无方法退化 | 打开 `CtAccount0002Mapper.xml`（语句 `selectByTenant` 无同名方法），光标在 id 上按 Ctrl+B | 跳到 `CtAccount0002Mapper.java` 接口类（`nsj-05-nomethod-ctrlb.png`） | ✅ |

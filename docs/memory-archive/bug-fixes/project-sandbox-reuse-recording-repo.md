@@ -9,7 +9,7 @@ metadata:
 
 **T-SandboxReuse（2026-11-14 重构，插件仓分支 `28531e967`/归档仓 `dd83958`/`84379a1`/`14d4d1b`）**：用户专用沙盒复用仓 = `F:/code/Java/Gitee/SongRenShuo/sql-visualizer-recording`（Gitee 私有），从被动归档升级为主动设施，依据同日提效调研 [[project-20261114-perf-research]]。**同日晚已合 master（merge `5cc998574`）并双仓全推**（插件仓 Gitee+GitHub 经 push-all.ps1 令牌通路、归档仓 Gitee `6117a83..14d4d1b`）。
 
-- **P0-1 沙盒 home 迁移**：插件仓 `build.gradle.kts` gifRecord 分支 `sandboxContainer.fileValue(file("../sql-visualizer-recording/sandbox-live/MPSV-GifFresh"))`——`build/` clean 不再带走 idea.key/索引/信任态；旧 `build/MPSV-GifFresh` 可整目录挪过去继承状态。
+- **P0-1 沙盒 home 迁移**：插件仓 `build.gradle.kts` gifRecord 分支 `sandboxContainer.fileValue(file("../sql-visualizer-recording/sandbox-live/SQLV-GifFresh"))`——`build/` clean 不再带走 idea.key/索引/信任态；旧 `build/SQLV-GifFresh` 可整目录挪过去继承状态。
 - **P0-2 状态工具**：`scripts/sandbox-state.py`（check/backup/restore，白名单制、运行中拒写）+ `seed/` 模板（trusted-paths.xml/proxy/idea.key/c.kdbx/c.pwd，出自 2026-10-12 快照）。**20261114 实证**：restore 后启动无 Trust 弹窗、无 Start Free Trial、暖容器进工程 ≈84s（旧冷启动 5~15 分钟 + Trust 卡 8 分钟）；中文语言切换与 MCP Server 授权已落盘并 backup 到 seed-live。
 - **P0-3 热更新链**：`scripts/hot-reload-plugin.py`（buildPlugin `-PgifRecord=false` 出包→`sandbox-live/hot-repo/` 落位，增量 4~76s）+ `scripts/auto-reload-probe.py`（step1/2/3 探针）。
 - **敏感文件**：`seed/` 与 `legacy/sandbox-config/` 各一份 idea.key/c.kdbx/c.pwd，`.gitattributes` 三组路径全声明 binary/-text；仓转公开/加协作者前须撤下轮换。

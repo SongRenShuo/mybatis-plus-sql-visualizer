@@ -23,12 +23,12 @@
 
 ### 1.1 目录与仓库拓扑
 
-先厘清一个容易误判的点：会话里出现的 `mybatis-plus-sql-visualizer-dev`、`-kotlin-to-java`、`-d256-integration`、`mpsv-sql-insight` 不是“同级副本”，而是同一个 git 仓的 worktree。
+先厘清一个容易误判的点：会话里出现的 `mybatis-plus-sql-visualizer-dev`、`-kotlin-to-java`、`-d256-integration`、`sqlv-sql-insight` 不是“同级副本”，而是同一个 git 仓的 worktree。
 
 ```text
 $ git -C F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer worktree list
 F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer            bef5787e7 [master]
-F:/code/Java/Gitee/SongRenShuo/mpsv-sql-insight                       a8b5cf6ff [t-sql-insight]
+F:/code/Java/Gitee/SongRenShuo/sqlv-sql-insight                       a8b5cf6ff [t-sql-insight]
 F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-d256-integration  40e5b009f [d256-integration]
 F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-dev        2d695a979 [dev]
 F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-kotlin-to-java    eeedfa526 [feature/kotlin-to-java]
@@ -40,7 +40,7 @@ F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-kotlin-to-java    eee
 | `mybatis-plus-sql-visualizer` | 主仓，`master`，`ahead 2`，工作树有未提交改动 | 自身 | 用户在用的 IntelliJ 插件仓 | 经验与引擎的来源仓 |
 | `mybatis-plus-sql-visualizer-dev` | worktree，分支 `dev` | 主仓 | 跟版/合流车道 | 不是独立仓，不参与“双仓” |
 | `mybatis-plus-sql-visualizer-kotlin-to-java` | worktree，`feature/kotlin-to-java` | 主仓 | 100% Java 端口分支 | 同上 |
-| `mybatis-plus-sql-visualizer-d256-integration`、`mpsv-sql-insight`、`.worktrees/t-*` | worktree | 主仓 | 任务车道 | 同上 |
+| `mybatis-plus-sql-visualizer-d256-integration`、`sqlv-sql-insight`、`.worktrees/t-*` | worktree | 主仓 | 任务车道 | 同上 |
 | `mybatis-plus-sql-visualizer-docs` | 独立仓（`git rev-parse --show-toplevel` 指向自身） | 自身 | 文档站 | 已有的“同级独立仓”先例 |
 | `mybatis-plus-sql-visualizer-demo` | 独立仓 | 自身 | 复现语料宿主工程 | 已有的“同级语料仓”先例 |
 | `sql-visualizer-admin` | 独立仓 | 自身 | 官网后台 | 同级仓先例 |
@@ -65,7 +65,7 @@ F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-kotlin-to-java    eee
 | `database-lab/` + `dev-support/db-env/` | 13 个数据库容器配方 | 真机环境 | 服务器级资产，宜提升到用户级/共享仓 |
 | `src/test/` | 994 个 `.kt`，973 个 `*Test.kt`，13MB | JUnit + Light/Heavy 夹具 | 测试代码不可直接复用；测试“数据”可抽语料 |
 | `src/main/kotlin/` | 613 文件 42,581 行 | Kotlin 引擎 + UI | 核心 16 包 41,583 行，其中 26,168 行（63%）零改动可编译进 sidecar（03 分册 §9.2、08 分册 §0.2） |
-| `sub-projects/sql-visualizer-agent` | 独立子项目，产出 `mps-sql-agent.jar` | “子项目产出 jar 再内嵌”的现成范式 | 引擎 jar 可照此建模块（§4.3） |
+| `sub-projects/sql-visualizer-agent` | 独立子项目，产出 `sqlv-agent.jar` | “子项目产出 jar 再内嵌”的现成范式 | 引擎 jar 可照此建模块（§4.3） |
 | `src/main/resources/icons` + `messages` | 55 个 SVG/PNG；中英两份 bundle | 视觉与语言资产 | 挑用，不整目录搬（§4.5） |
 | `LICENSE` / `THIRD-PARTY-NOTICES.md` | Apache-2.0；生产依赖仅 JSqlParser 5.3 | 许可边界 | 引擎 jar 随包分发时必须带 NOTICE 与许可证全文 |
 
@@ -261,13 +261,13 @@ additionalDirectories: d.array(d.string().min(1)).max(256).optional()
 F:\code\Java\Gitee\SongRenShuo\
 ├─ mybatis-plus-sql-visualizer\           主仓（IntelliJ 插件）
 ├─ mybatis-plus-sql-visualizer-openidea\  新仓（OpenIDEA 插件，独立 git）
-└─ mpsv-shared\                            共享知识仓（只读引用，独立 git）
+└─ sqlv-shared\                            共享知识仓（只读引用，独立 git）
 
-ZCode 日常会话：工作区 = 主仓；附加目录 = 新仓（+ 需要时 mpsv-shared）
+ZCode 日常会话：工作区 = 主仓；附加目录 = 新仓（+ 需要时 sqlv-shared）
 新仓独立会话：工作区 = 新仓；靠用户级 AGENTS.md + 新仓 AGENTS.md 兜底
 ```
 
-为什么共享仓不放进 meta 目录：`mpsv-shared` 需要自己的版本、tag、CI 与许可声明；作为独立 git 仓才能被两仓以固定 tag 引用并做校验。它不承担“工作区”角色，只承担“事实源”角色。
+为什么共享仓不放进 meta 目录：`sqlv-shared` 需要自己的版本、tag、CI 与许可声明；作为独立 git 仓才能被两仓以固定 tag 引用并做校验。它不承担“工作区”角色，只承担“事实源”角色。
 
 ---
 
@@ -303,11 +303,11 @@ ZCode 日常会话：工作区 = 主仓；附加目录 = 新仓（+ 需要时 mp
 建议新增小节（只写新仓会违反、且两仓都成立的事）：
 
 ```markdown
-## 跨仓协作（MPSV 双仓）
+## 跨仓协作（SQLV 双仓）
 
 - 主仓 = mybatis-plus-sql-visualizer（IntelliJ/Kotlin），新仓 = mybatis-plus-sql-visualizer-openidea（Rust/WASM）。
-  两仓各自独立 git、独立 CI、独立发行；任何跨仓事实只允许一个权威位置（见 mpsv-shared/README）。
-- 改共享契约（方言表/性能规则/JSON schema/语料）前，先确认 mpsv-shared 的当前 tag；
+  两仓各自独立 git、独立 CI、独立发行；任何跨仓事实只允许一个权威位置（见 sqlv-shared/README）。
+- 改共享契约（方言表/性能规则/JSON schema/语料）前，先确认 sqlv-shared 的当前 tag；
   两仓都必须跑契约校验，禁止只改一边。
 - IntelliJ 平台经验（PSI/EDT/ExtensionPoint/runIde 沙盒）不适用于新仓，不得作为通用经验引用。
 - 新仓没有 PSI 与类型系统；涉及 Java 语义的方案先查 docs/调研报告/20261125-openidea-support/ 的四档结论。
@@ -318,7 +318,7 @@ ZCode 日常会话：工作区 = 主仓；附加目录 = 新仓（+ 需要时 mp
 
 | 风险 | 证据 | 对策 |
 |---|---|---|
-| 文件继续膨胀，挤压每次会话的上下文 | 20KB 已占不少；上限 100KB | 给该文件设 40KB 软上限；超限把细节移入 `mpsv-shared/` 并留指针 |
+| 文件继续膨胀，挤压每次会话的上下文 | 20KB 已占不少；上限 100KB | 给该文件设 40KB 软上限；超限把细节移入 `sqlv-shared/` 并留指针 |
 | 与仓库级 AGENTS.md 重复 | 主仓 `AGENTS.md:1-16` 与新仓将要写的规则会重叠 | 用户级只写“两仓都成立”的话；仓库级写“本仓特有”的话；同一句只出现一次 |
 | 手工维护的计数会漂移 | `~/.zcode/AGENTS.md:6` 写“115 个内容文件”，实际 129 个；global README 写 18/23/68，实际表 120 行 | 不在 AGENTS.md 里写会变的计数；需要计数就写“以 `ls` 为准” |
 
@@ -377,7 +377,7 @@ ZCode 日常会话：工作区 = 主仓；附加目录 = 新仓（+ 需要时 mp
 共享仓的最小目录：
 
 ```text
-mpsv-shared/
+sqlv-shared/
 ├─ README.md                  # 索引 + 版本策略 + 谁拥有哪类事实
 ├─ lessons/portable.md        # 只收跨平台规则（每条带 Seen 与证据）
 ├─ standards/                 # 通用编码/验收/文档规范
@@ -497,8 +497,8 @@ cp -r <repo>/.agents/skills/task-queue      ~/.agents/skills/task-queue
    ├─ build.gradle.kts                 # sourceSets 指向 ../../src/main/kotlin，按包 include/exclude 圈定
    └─ README.md                        # 收录哪些包、排除哪些、升级流程
 
-产物：mpsv-engine-<主仓版本>.jar
-附带：mpsv-engine-<版本>.sha256、LICENSE、THIRD-PARTY-NOTICES.md
+产物：sqlv-engine-<主仓版本>.jar
+附带：sqlv-engine-<版本>.sha256、LICENSE、THIRD-PARTY-NOTICES.md
 ```
 
 为什么不物理搬代码：`settings.gradle.kts:5-13` 已有“include + projectDir 重定向”的先例；新模块可以直接把源集指向主源码树，用 `include`/`exclude` 圈定 16 个纯包，零代码移动、零行为变化。等边界稳定后再考虑物理抽取。
@@ -508,8 +508,8 @@ cp -r <repo>/.agents/skills/task-queue      ~/.agents/skills/task-queue
 ```text
 mybatis-plus-sql-visualizer-openidea/
 ├─ engine/
-│  ├─ mpsv-engine-2026.11.25.jar
-│  ├─ mpsv-engine-2026.11.25.jar.sha256
+│  ├─ sqlv-engine-2026.11.25.jar
+│  ├─ sqlv-engine-2026.11.25.jar.sha256
 │  ├─ ENGINE_VERSION            # 版本号 + 来源提交 + 契约 tag
 │  ├─ LICENSE
 │  └─ THIRD-PARTY-NOTICES.md
@@ -520,7 +520,7 @@ mybatis-plus-sql-visualizer-openidea/
 ```text
 engine=2026.11.25
 source=mybatis-plus-sql-visualizer@<commit>
-contracts=mpsv-shared@<tag>
+contracts=sqlv-shared@<tag>
 sha256=<jar 的 sha256>
 ```
 
@@ -574,11 +574,11 @@ sha256=<jar 的 sha256>
 
 | 事实 | 唯一权威位置 | 消费方 | 同步方式 | 漂移判据 |
 |---|---|---|---|---|
-| 方言能力矩阵 | `mpsv-shared/contracts/dialects.json` | 主仓 Kotlin、新仓 Rust | submodule 固定 tag | 两仓各写一份枚举/常量即视为违规；CI 校验覆盖 |
-| 性能规则 | `mpsv-shared/contracts/perf-rules.json` | 同上 | 同上 | 规则 id 集合不一致即红 |
-| 分享报告 schema | `mpsv-shared/contracts/share-schema.json` | 主仓 formatter、新仓 web 视图 | 同上 | schema 校验不过即红 |
-| 语料 | `mpsv-shared/corpus/cases.jsonl` | 两仓测试 runner | 同上 | 用例数/通过数不一致即红 |
-| 跨仓兼容矩阵 | `mpsv-shared/contracts/compat-matrix.md` | 人 + 发布脚本 | 每次发行手写一行 | 发布 tag 与矩阵行对不上即停 |
+| 方言能力矩阵 | `sqlv-shared/contracts/dialects.json` | 主仓 Kotlin、新仓 Rust | submodule 固定 tag | 两仓各写一份枚举/常量即视为违规；CI 校验覆盖 |
+| 性能规则 | `sqlv-shared/contracts/perf-rules.json` | 同上 | 同上 | 规则 id 集合不一致即红 |
+| 分享报告 schema | `sqlv-shared/contracts/share-schema.json` | 主仓 formatter、新仓 web 视图 | 同上 | schema 校验不过即红 |
+| 语料 | `sqlv-shared/corpus/cases.jsonl` | 两仓测试 runner | 同上 | 用例数/通过数不一致即红 |
+| 跨仓兼容矩阵 | `sqlv-shared/contracts/compat-matrix.md` | 人 + 发布脚本 | 每次发行手写一行 | 发布 tag 与矩阵行对不上即停 |
 | 主仓行为契约 | 主仓 `docs/架构设计/` | 主仓 | 同批更新 | 代码与文档不一致即违规（主仓 S9） |
 | 新仓行为契约 | 新仓 `docs/架构设计/` | 新仓 | 同批更新 | 同上 |
 | 用户级硬规则 | `~/.zcode/AGENTS.md` | 所有会话 | 人工 | 与共享仓规则重复即删一处 |
@@ -610,7 +610,7 @@ sha256=<jar 的 sha256>
 跨仓改动的最小记录格式（写进两仓 CHANGELOG 各一条）：
 
 ```text
-cross-repo: mpsv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 2026.11.25 / 新仓 0.3.0 起生效
+cross-repo: sqlv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 2026.11.25 / 新仓 0.3.0 起生效
 ```
 
 ### 5.4 Issue 与任务归属
@@ -630,7 +630,7 @@ cross-repo: mpsv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 202
 可执行的四个闸门：
 
 1. 写前查重：新增一条规则前，在共享仓 `lessons/portable.md` 与两仓 `LESSONS.md` 各 grep 关键词；命中就改一处、其余留指针。
-2. 镜像清单：维护一份 `mpsv-shared/mirrors.txt`，列出“允许在两仓各有一份”的少量文件（如各自的 AGENTS.md），其余一律禁止镜像；CI 用 `sha256` 比对清单内文件是否超出预期差异。
+2. 镜像清单：维护一份 `sqlv-shared/mirrors.txt`，列出“允许在两仓各有一份”的少量文件（如各自的 AGENTS.md），其余一律禁止镜像；CI 用 `sha256` 比对清单内文件是否超出预期差异。
 3. 生成物优先：方言表、性能规则、schema 由脚本生成，禁止手写第二份。生成脚本的输入在主仓源码，输出进共享仓；CI 重新生成后 `git diff --exit-code`。
 4. 发布前对账：每次发行前跑一次“事实对账”（方言数、规则数、语料数、兼容矩阵行数），四项读数写进发行说明。主仓已有类似防呆口径（方言/MCP 计数），可复用其脚本思路。
 
@@ -638,7 +638,7 @@ cross-repo: mpsv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 202
 
 | 现象 | 证据 |
 |---|---|
-| 手工复制的仓库级 AGENTS.md 已经分叉 | `mpsv-sql-insight/AGENTS.md` 32 行，主仓 `AGENTS.md` 98 行；前者没有主仓 2026-11-23 新增的 E1 执行纪律 |
+| 手工复制的仓库级 AGENTS.md 已经分叉 | `sqlv-sql-insight/AGENTS.md` 32 行，主仓 `AGENTS.md` 98 行；前者没有主仓 2026-11-23 新增的 E1 执行纪律 |
 | 手工编号的教训账本已经撞号 | `docs/LESSONS.md` 中 `### L12`、`### L13` 各出现两次（`grep -oE '^### L[0-9]+' \| sort \| uniq -d`） |
 | 水位线落后于内容 | 文件头 `reviewed-through: f7e25e5f (2026-10-27)`，但该文件最后一笔提交是 2026-11-25（`git log -1 -- docs/LESSONS.md`） |
 | 计数自述与实际不符 | global README 分节写 18/23/68，实际表格 120 行；用户级 AGENTS.md 写 115 个文件，实际 129 个 |
@@ -657,7 +657,7 @@ cross-repo: mpsv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 202
 | 把主仓项目记忆整目录复制/链接到新仓 hash 目录 | 陈旧路径与提交哈希会误导代理；源索引已超注入上限，复制的是残缺索引；junction 还会让两仓上下文互相污染 | §3.6；注入告警原文（§1.4） |
 | 依赖 `~/.zcode/cli/memories/global/` 自动加载 | 它不会被加载，写进去等于没写 | global/README.md:6；打包代码无 `memories/global` 字面量。替代：摘要进用户级 AGENTS.md |
 | 在 `F:\code\Java\Gitee\SongRenShuo\` 建一个 git 仓把两仓当子目录 | 子仓的 `.git` 会被父仓当成未跟踪目录或子模块，`git status` 噪音、IDE 索引翻倍、独立发行被父仓边界干扰 | `sub-projects/README.md:1-13` 的约定只适用于“同仓构建子项目”，不适用于独立产品仓 |
-| 手工复制一份仓库级 AGENTS.md 给新仓 | 已经在 `mpsv-sql-insight` 上发生分叉（32 行 vs 98 行） | §5.5；替代：新仓 AGENTS.md 只写新平台特有规则，通用规则指向用户级/共享仓 |
+| 手工复制一份仓库级 AGENTS.md 给新仓 | 已经在 `sqlv-sql-insight` 上发生分叉（32 行 vs 98 行） | §5.5；替代：新仓 AGENTS.md 只写新平台特有规则，通用规则指向用户级/共享仓 |
 
 ---
 
@@ -701,9 +701,9 @@ cross-repo: mpsv-shared@v1.4.0 dialects.json 增 vastbase 能力位；主仓 202
 |---|---|---|
 | 新仓路径与名 | `F:\code\Java\Gitee\SongRenShuo\mybatis-plus-sql-visualizer-openidea` | 本文档 + 共享仓 README |
 | 工作区形态 | (a) 主仓工作区 + 新仓附加目录；共享仓作 submodule | 本文档 §2 |
-| 共享仓位置 | `F:\code\Java\Gitee\SongRenShuo\mpsv-shared` | 共享仓 README |
+| 共享仓位置 | `F:\code\Java\Gitee\SongRenShuo\sqlv-shared` | 共享仓 README |
 
-验收：三条都写进 `mpsv-shared/README.md` 的“决策记录”节，带日期。
+验收：三条都写进 `sqlv-shared/README.md` 的“决策记录”节，带日期。
 
 ### 第 1 步：验证记忆公式（只读，先做）
 
@@ -746,7 +746,7 @@ EOF
 
 ### 第 4 步：建共享仓骨架
 
-目录：`F:\code\Java\Gitee\SongRenShuo\mpsv-shared`。
+目录：`F:\code\Java\Gitee\SongRenShuo\sqlv-shared`。
 文件：
 
 ```text
@@ -779,7 +779,7 @@ git commit -F <消息文件>
 若用户不接受 submodule，改走“固定 tag + CI 下载 + sha256”：
 
 ```bash
-curl -L <release>/mpsv-shared-<tag>.zip -o /tmp/shared.zip
+curl -L <release>/sqlv-shared-<tag>.zip -o /tmp/shared.zip
 sha256sum /tmp/shared.zip   # 与 manifest 比对
 ```
 
@@ -798,7 +798,7 @@ project(":engine-jar").projectDir = file("sub-projects/engine-jar")
 
 ```bash
 ./gradlew :engine-jar:jar
-sha256sum build/libs/mpsv-engine-*.jar
+sha256sum build/libs/sqlv-engine-*.jar
 ```
 
 读数要求：jar 内 `jar tf` 能列出 `cn/song/mybatisplus/visualizer/{model,sql,xml,reverse,generator,psource,util}/` 等包；不包含 `ui/`、`execute/`、`actions/`；jar 大小与 26,168 行的量级相称。
@@ -837,13 +837,13 @@ engine/                    # 第 6 步产物
 
 ### 第 9 步：语料与契约抽取
 
-从主仓测试中抽 20~50 条代表性用例，写入 `mpsv-shared/corpus/cases.jsonl`；从 `Dialect.kt` 与 `sql/perf/rules/` 抽 `dialects.json` / `perf-rules.json`。
+从主仓测试中抽 20~50 条代表性用例，写入 `sqlv-shared/corpus/cases.jsonl`；从 `Dialect.kt` 与 `sql/perf/rules/` 抽 `dialects.json` / `perf-rules.json`。
 
 验收：
 
 ```bash
-wc -l mpsv-shared/corpus/cases.jsonl     # 记录基数
-jq '.dialects | length' mpsv-shared/contracts/dialects.json
+wc -l sqlv-shared/corpus/cases.jsonl     # 记录基数
+jq '.dialects | length' sqlv-shared/contracts/dialects.json
 ```
 
 两仓各自的测试 runner 读取同一文件；主仓侧先加一个只读消费测试（不改变现有测试行为），新仓侧加 `corpus` 测试。
@@ -879,7 +879,7 @@ cp -r <主仓>/.agents/skills/task-queue     ~/.agents/skills/task-queue
 在一个会话里完成三件事，作为机制成立的证据：
 
 1. 以主仓为工作区，添加新仓为附加目录；让代理输出注入的 `MEMORY.md` 路径与技能命名空间，确认是主仓 hash 与 `mybatis-plus-sql-visualizer-openidea/...`。
-2. 同时改一处共享契约（共享仓）、一处主仓消费点、一处新仓消费点；三次提交各自独立，提交信息都带 `cross-repo: mpsv-shared@<tag>`。
+2. 同时改一处共享契约（共享仓）、一处主仓消费点、一处新仓消费点；三次提交各自独立，提交信息都带 `cross-repo: sqlv-shared@<tag>`。
 3. 两仓 CI 全绿；把三次提交哈希与 CI run 号写进共享仓 `contracts/compat-matrix.md`。
 
 验收读数：`git -C <仓> log -1 --format=%H` 三处；两仓 CI run URL；兼容矩阵新增一行。任何一项缺失，机制视为未验收。

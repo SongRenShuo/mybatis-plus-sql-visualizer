@@ -166,12 +166,12 @@ def pid_by_cmdline(marker, name="java.exe"):
         return None
     pids = [int(x) for x in out.split() if x.strip().isdigit()]
     return min(pids) if pids else None
-def sandbox_pid(name="MPSV-GifFresh"):
+def sandbox_pid(name="SQLV-GifFresh"):
     """沙盒 IDE 的 PID：读沙盒 `config/.lock`（IDE 自己写入的实例 PID）；找不到返回 None。
 
     **为什么不再用命令行判据**（2026-10-12 修正）：沙盒改用 `IDEA_VM_OPTIONS` 环境变量启动后，
     命令行只剩一个裸 `idea64.exe`（路径全在 vmoptions 文件里），
-    `pid_by_cmdline("MPSV-GifFresh")` 与 `-Didea.*.path` 判据**双双恒返回 None**。
+    `pid_by_cmdline("SQLV-GifFresh")` 与 `-Didea.*.path` 判据**双双恒返回 None**。
     `.lock` 由 IDE 自身维护、与配置目录一一对应，天然把日常 IDE 排除在外。
     """
     import os

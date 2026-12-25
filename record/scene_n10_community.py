@@ -68,7 +68,7 @@ def grab_rgb(region):
 def sandbox_frame():
     pid = sandbox_pid()
     if pid is None:
-        raise RuntimeError("找不到沙盒 PID（build/MPSV-GifFresh/.../config/.lock）")
+        raise RuntimeError("找不到沙盒 PID（build/SQLV-GifFresh/.../config/.lock）")
     wins = [r for r in windows() if r[1] == pid and (r[3][2] - r[3][0]) > 1200]
     if not wins:
         raise RuntimeError("沙盒主窗口不在可见窗口列表里（pid=%s）" % pid)

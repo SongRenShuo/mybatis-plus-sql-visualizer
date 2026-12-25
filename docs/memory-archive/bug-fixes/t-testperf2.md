@@ -8,7 +8,7 @@ metadata:
   originSessionId: sess_d9d56516-e577-4d75-9848-c27af1b05c50
 ---
 
-# T-TestPerf2：全量测试一命令并行提速（**已合入 master**：分支 t-testperf2 @ b4ef08b → merge 26eeb09，2026-09-15；worktree mpsv-testperf2 与分支已按用户指示删除）
+# T-TestPerf2：全量测试一命令并行提速（**已合入 master**：分支 t-testperf2 @ b4ef08b → merge 26eeb09，2026-09-15；worktree sqlv-testperf2 与分支已按用户指示删除）
 
 - **结果**：`./gradlew testShards` 一命令真并行（默认 3 片，时长均衡分区），串行 warm 4m47s → 2m05s（2.3 倍）；合并后主工作树验证 **4081/0/0/6 绿**（4083−2 = T-MarketInternal 删错误池 2 用例，口径正确传导；该轮 4m17s 系主工作树首跑沙盒初始化+并行会话争用，非稳态）。零用例删减/断言改动/测试代码改动；串行 `./gradlew test` 零改动保留权威对照。
 - **并行口径纠偏**：「同项目内任务不并行/必须双开终端」旧口径证伪——org.gradle.parallel=true 下单命令各片任务真并发；分片任务留 START/END 毫秒时间戳锚点可审计。

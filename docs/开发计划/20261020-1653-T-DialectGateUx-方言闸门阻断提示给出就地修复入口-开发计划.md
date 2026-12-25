@@ -4,7 +4,7 @@
 - 任务编号：T-DialectGateUx
 - 来源：用户 2026-10-20 截图报障（预览底部红条：「已阻止执行：当前 SQL 按 PostgreSQL 渲染，但所选数据源的实际方言是 MySQL。当前模型无法无损重渲染……请重新生成 SQL 或切换目标后再执行。」）——用户诉求是「提示不友好，希望能一键跳到解决问题的地方」。
 - 性质：体验（不改闸门的判定语义，不放松任何阻断）
-- 实施分支：dev 工作树 `mpsv-dialect-gate-ux` / 分支 `t-dialect-gate-ux`，基线 dev `a91b73fe`
+- 实施分支：dev 工作树 `sqlv-dialect-gate-ux` / 分支 `t-dialect-gate-ux`，基线 dev `a91b73fe`
 
 ---
 
@@ -62,7 +62,7 @@
 
 | 日期 | 事项 |
 |---|---|
-| 2026-10-20 | 立项并实施（工作树 `mpsv-dialect-gate-ux`，自 dev `a91b73fe`）。 |
+| 2026-10-20 | 立项并实施（工作树 `sqlv-dialect-gate-ux`，自 dev `a91b73fe`）。 |
 | 2026-10-20 | 定向：`SqlResultPanelUiTest` 15 + `ExecutionDialectGateTest` 17 + `DialectGateExitPolicyTest` 3 + `BundleParityGuardTest` 5 + `LogToSqlPanelExecuteTest` 18 = **58/0/0/0**；反向摘掉 `showStatus` 的 `clearErrorActions` → 恰 1 红，恢复后复绿。 |
 | 2026-10-20 | **沙盒验收第一轮（243）**：文案已是新版，但错误行只有「复制错误信息」，两个入口未出现。根因：`DataSourceSelector.allowDialectGate` 在同一次调用栈里先 `onDialectGate`（挂动作）再 `onError`（纯文案），后者走 `showError → clearErrorActions` 把动作清掉。修：带动作的呈现延迟到下一拍 EDT；新增 `SqlPreviewPanelDialectGateUxTest` 2 例（17/0/0/0）。 |
 | 2026-10-20 | **沙盒验收第二轮**：`切换数据源` 正常（弹出数据源选择器），`方言设置` 只打开到设置根页。根因：先 `ConfigurableVisitor.findById` 拿 wrapper 再 `showSettingsDialog(project, Configurable)`，两次 `ConfigurableGroup` 实例不同导致选不中。修：改用 `ShowSettingsUtilImpl.showSettingsDialog(project, "SQL Dialects", null)`（同一 group 内查找后建对话框）。 |

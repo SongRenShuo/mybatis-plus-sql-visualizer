@@ -5,7 +5,7 @@
 - 目标分支：`r2-backup-pre-dev-merge-20260910`（= `b632086`）
   - 本次执行 worktree：`C:\Users\USER\WorkBuddy\Worktrees\mybatis-plus-sql-visualizer\r2-backup-pre-dev-merge-20260910-346f4bf8`
   - 该 worktree 当前检出分支 `workbuddy/r2-backup-pre-dev-merge-20260910-346f4bf8`，与目标分支同指 `b632086`
-- 待合入①：`feature/r2-competition-response` = `42cc889`（worktree `F:/code/Java/Gitee/SongRenShuo/mpsv-r2`）
+- 待合入①：`feature/r2-competition-response` = `42cc889`（worktree `F:/code/Java/Gitee/SongRenShuo/sqlv-r2`）
 - 待合入②：`dev` = `dc31137`（worktree `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-dev`）
 - 合并顺序：**两段式——先 r2，后 dev**
 - 合并方向：两个来源分支均**合入**目标分支（目标分支为集成分支）
@@ -180,7 +180,7 @@ Automatic merge failed; fix conflicts and then commit the result.
 ### 执行偏差（两处，均已处置）
 
 1. **第一段非快进**。计划设想的「Wave 0 提交计划文档 → Wave 1 快进」在时序上互斥：提交计划文档必然使 HEAD 离开 `b632086`。实际按「先立项提交、后合并」执行，第一段为真实合并 `3ae4d1b`（零冲突，`git diff feature/r2-competition-response HEAD` 仅计划文档 203 行新增），语义与快进等价且多一条可追溯的合并点。
-2. **dev 侧固有阻塞（非合并引入）**。dev tip `dc31137` 的 `438c57b`「T-GifFullscreen 修订九录制环境——262 平台/JCEF/toolchain24/独立沙盒 MPSV-GifFresh（**录制期配置**）」把构建平台由 `2024.3.7.1` 切到 `2026.2.1`，导致 **dev 自身的 test 源码无法编译**：`com.intellij.diagram.DiagramRelationshipInfo.label` 6 处 Unresolved reference、`String.toLowerCase()` 硬弃用报错 1 处、`runCatching` 类型推断连带 1 处，共 8 条。**取证**：在 dev worktree（`dc31137`）执行同一 `compileTestKotlin` 复现完全相同的 8 条错误；且 4 个报错测试文件与 `build.gradle.kts`、`gradle/` 与 dev **逐字节一致**，排除了合并因素。**决策**：用户选定「还原为 243 常规态」，以 commit `3b7b5af` 回退该 4 处录制期改动（平台回 `2024.3.7.1`、toolchain 回 `17`、移除 `bundledPlugin(jcef)` 与 `sandboxContainer` 覆盖）；还原后 `compileTestKotlin` BUILD SUCCESSFUL。**遗留**：dev 分支本身仍带该阻塞，后续需在 dev 侧自行处置（否则再合并会重复带入）。
+2. **dev 侧固有阻塞（非合并引入）**。dev tip `dc31137` 的 `438c57b`「T-GifFullscreen 修订九录制环境——262 平台/JCEF/toolchain24/独立沙盒 SQLV-GifFresh（**录制期配置**）」把构建平台由 `2024.3.7.1` 切到 `2026.2.1`，导致 **dev 自身的 test 源码无法编译**：`com.intellij.diagram.DiagramRelationshipInfo.label` 6 处 Unresolved reference、`String.toLowerCase()` 硬弃用报错 1 处、`runCatching` 类型推断连带 1 处，共 8 条。**取证**：在 dev worktree（`dc31137`）执行同一 `compileTestKotlin` 复现完全相同的 8 条错误；且 4 个报错测试文件与 `build.gradle.kts`、`gradle/` 与 dev **逐字节一致**，排除了合并因素。**决策**：用户选定「还原为 243 常规态」，以 commit `3b7b5af` 回退该 4 处录制期改动（平台回 `2024.3.7.1`、toolchain 回 `17`、移除 `bundledPlugin(jcef)` 与 `sandboxContainer` 覆盖）；还原后 `compileTestKotlin` BUILD SUCCESSFUL。**遗留**：dev 分支本身仍带该阻塞，后续需在 dev 侧自行处置（否则再合并会重复带入）。
 
 ### Wave 0 前置
 
@@ -267,8 +267,8 @@ git merge-base r2-backup-pre-dev-merge-20260910 dev                             
 git merge-base feature/r2-competition-response dev                               # ed7723f
 
 # 冲突预演（临时 worktree，执行后已清理）
-git worktree add --detach /tmp/mpsv-merge-check b632086
-cd /tmp/mpsv-merge-check
+git worktree add --detach /tmp/sqlv-merge-check b632086
+cd /tmp/sqlv-merge-check
 git merge --no-commit --no-ff feature/r2-competition-response   # Automatic merge went well（可快进，无冲突）
 git commit -m "tmp"
 git merge --no-commit --no-ff dev                                # 冲突 2 文件：docs/MEMORY.md、docs/变更记录.md

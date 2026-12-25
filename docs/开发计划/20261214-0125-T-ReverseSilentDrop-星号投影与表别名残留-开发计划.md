@@ -308,7 +308,7 @@ A6 是关键对照：**没有星号时副表列正常生成**，证明丢列是�
 
 ### 9.2 沙盒真机验收（IU-2024.3.7.1，工具窗「SQL → Java」页签）
 
-装置：沙盒 `build/MPSV-REVSILENT`（init.gradle 设 sandboxContainer）、插件 `2026.12.12`、robot-server `0.11.23`（`127.0.0.1:8580`）；gradle → 可操作约 2m45s；仅首启 Trust 弹窗。
+装置：沙盒 `build/SQLV-REVSILENT`（init.gradle 设 sandboxContainer）、插件 `2026.12.12`、robot-server `0.11.23`（`127.0.0.1:8580`）；gradle → 可操作约 2m45s；仅首启 Trust 弹窗。
 
 | # | SQL（用 demo 真实实体） | 实际生成关键行 | 判定 |
 |---|---|---|---|

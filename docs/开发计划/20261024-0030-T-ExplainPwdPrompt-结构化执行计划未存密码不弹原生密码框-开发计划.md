@@ -34,7 +34,7 @@ EXPLAIN 失败呈现面），正文红字 MySQL 认证失败 `(using password: N
 |---|---|---|
 | `ExplainPanelChannel.executeStructured`（`execute/ExplainPanelChannel.kt:144`） | 面板「执行计划」结构化渲染 | **应弹密码框**（本次缺陷） |
 | `PreviewSideQuery`（`ui/PreviewSideQuery.kt:102`） | 预估行数 / EXPLAIN 表格旁路（T-PreviewSideQuery P1/P2） | **应弹密码框**（同病） |
-| `SqlVisualizerExplainTool`（`mcp/SqlVisualizerExplainTool.kt:152`） | MCP 工具 `mpsv_explain` | **必须保持不弹**（MCP 零弹窗红线，fail-closed） |
+| `SqlVisualizerExplainTool`（`mcp/SqlVisualizerExplainTool.kt:152`） | MCP 工具 `sqlv_explain` | **必须保持不弹**（MCP 零弹窗红线，fail-closed） |
 
 不受影响：回滚快照查询走 `executeAdhocSql` 管线（原生控制台形态，自带密码询问），不直连
 （`RollbackSnapshotStore` 仅注释提及 createBlocking 协议，不建连）。
@@ -146,7 +146,7 @@ Database 工具窗口中打开该数据源补存密码」，`DataSourceSelector.
    - 数据源不勾「保存密码」→ 预览 → 点「执行计划」→ **原生密码框弹出** → 输入后出结构化计划；
    - 密码框按 Esc → 得体文案（无红字堆栈），可重试；
    - 点「预估行数」（PreviewSideQuery 通道）同样先弹密码框；
-   - MCP 客户端调 `mpsv_explain`（密码未存）→ 仍 fail-closed 返回错误文本，**不弹框**（红线）；
+   - MCP 客户端调 `sqlv_explain`（密码未存）→ 仍 fail-closed 返回错误文本，**不弹框**（红线）；
    - 已存密码的数据源全链回归：行为与改前逐字节一致（不弹框）。
 
 ## 五、待验证前提（实施者先证伪再动手）
@@ -255,7 +255,7 @@ Database 工具窗口中打开该数据源补存密码」，`DataSourceSelector.
 
 ## 十、沙盒验收记录（2026-10-24，GUI 未闭环——环境阻塞，非产品缺陷）
 
-**环境**：master@9a0c1ba2 独立沙盒 MPSV-ExplainPwd-UI3（243.28141.41 + robot-server 8580 + demo 工程）；
+**环境**：master@9a0c1ba2 独立沙盒 SQLV-ExplainPwd-UI3（243.28141.41 + robot-server 8580 + demo 工程）；
 在役包核验通过（javap 沙盒内插件 jar：`executeQuery(...,boolean,...)` 含 askPassword、
 `ExplainPanelChannelKt.classifyExplainFailure/isAuthFailureText` 在役，jar mtime 晚于 4bccd331）。
 

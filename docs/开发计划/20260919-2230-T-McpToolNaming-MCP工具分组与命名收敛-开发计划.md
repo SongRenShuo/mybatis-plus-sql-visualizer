@@ -77,7 +77,7 @@ CrudSqlTool         → SqlVisualizerCrudSqlTool
 |------|------|------|------|
 | **`sqlv_`** | 与插件品牌一致（插件名 SQL Visualizer、内部命名 `SqlVisualizer*`），语义可读 | 比 `sv_` 长一字符 | **✓ 定案** |
 | `sv_` | 最短 | 过于泛化，多插件共存时易与别家前缀混淆；可读性弱 | ✗ 不采用 |
-| `mpsv_` | 与既有代码一致、零改动 | 与插件品牌不一致，缩写不可读 | ✗ 不采用 |
+| `sqlv_` | 与既有代码一致、零改动 | 与插件品牌不一致，缩写不可读 | ✗ 不采用 |
 
 **定案依据**：`sqlv_` 与插件既有品牌一致——插件名即 SQL Visualizer，内部类/动作命名均为 `SqlVisualizer*`，工具名前缀与之对齐后，agent 侧看到的工具名与插件身份一致；`sv_` 过短且泛化，在「一台 IDE 挂多个 MCP 工具集」的场景下辨识度不足。
 
@@ -141,7 +141,7 @@ sqlv_mapper_check
 
 ## 八、实施记录
 
-- 实施：sam 实施子代理；工作树 `F:\code\Java\Gitee\SongRenShuo\mpsv-mtn`，分支 `t-mcp-tool-naming`，基点 master `a27c198`；沙盒 `mpsv-mtn`（并行登记表 `T-MTN`）
+- 实施：sam 实施子代理；工作树 `F:\code\Java\Gitee\SongRenShuo\sqlv-mtn`，分支 `t-mcp-tool-naming`，基点 master `a27c198`；沙盒 `sqlv-mtn`（并行登记表 `T-MTN`）
 - **T-MTN-01 落地（方案 B，逐工具门控零损失）**：十个 toolset 类统一加 `SqlVisualizer` 前缀，源文件同步重命名——
   `SqlVisualizerRenderSqlTool` / `SqlVisualizerSchemaContextTool` / `SqlVisualizerExplainTool` / `SqlVisualizerRenderLogsTool` / `SqlVisualizerCheckSqlTool` / `SqlVisualizerRollbackPlanTool` / `SqlVisualizerPerfAdviceTool` / `SqlVisualizerCrudSqlTool` / `SqlVisualizerReverseSqlTool` / `SqlVisualizerMapperCheckTool`；
   `mcp-optional.xml` 十处 `implementation` 全限定类名同步；`McpToolsetSupport` KDoc 登记「`SqlVisualizer` 前缀是硬约定（分组名 = toolset 类 simpleName，`McpToolset` 接口无名字属性），新增工具照此命名」；一工具一 toolset 类与基类三钩子字面量覆写原样保留。

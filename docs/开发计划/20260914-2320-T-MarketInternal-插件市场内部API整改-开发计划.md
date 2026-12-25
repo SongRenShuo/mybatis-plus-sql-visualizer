@@ -211,7 +211,7 @@ T-MI-01/02（信息面核对，决定 T-MI-04 形态）
 - 残留提醒：本轮为核查临时在 `build.gradle.kts` 的 `intellijPlatform {}` 内加过
   `sandboxContainer = build/test-sandbox-internal-api`，**收工前必须删除**（并行隔离专用，
   不得进入提交）。
-## 九、实施记录（2026-09-15，分支 t-market-internal @ 独立工作树 mpsv-t-marketinternal）
+## 九、实施记录（2026-09-15，分支 t-market-internal @ 独立工作树 sqlv-t-marketinternal）
 
 按铁律登记并行任务（t-market-internal，独立工作树 build 目录天然隔离，未改 build.gradle.kts）后实施。
 

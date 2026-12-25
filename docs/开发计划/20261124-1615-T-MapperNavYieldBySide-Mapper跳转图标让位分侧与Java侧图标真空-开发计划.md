@@ -231,13 +231,13 @@ public final class UastMetaLanguage extends MetaLanguage {
 
 ## 十二、沙盒 GUI 验收（2026-11-24，IU-243 沙盒 + 真实 MPJ 3.7.0 竞品在位）
 
-环境：`.local/start-navyield-ui243.ps1`（sandbox `MPSV-NavYield`，demo＝`cust-big-demo`，robot-server 8580）。
+环境：`.local/start-navyield-ui243.ps1`（sandbox `SQLV-NavYield`，demo＝`cust-big-demo`，robot-server 8580）。
 两处环境坑：
 
 - `prepareSandbox` 会清空/重建沙盒 `plugins/`，启动前用 PowerShell 复制 MPJ 不生效——改在 init 脚本给 `runIde` 加 `doFirst` 复制（`navyield-ui243.init.gradle`）。
 - Trust 对话框合成输入无效且挡住项目打开——启动前写 `config/options/trusted-paths.xml`（`Trusted.Paths / TRUSTED_PROJECT_PATHS`）绕开。
 
-读数（截图 `build/MPSV-NavYield-shots/`，共 9 帧）：
+读数（截图 `build/SQLV-NavYield-shots/`，共 9 帧）：
 
 | 位置 | 观察 | 判读 |
 |---|---|---|

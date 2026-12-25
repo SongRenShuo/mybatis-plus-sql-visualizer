@@ -103,7 +103,7 @@ def main():
     # ---- 前置：沙盒 PID + 前台（键盘输入的前提）----
     ide_pid = sandbox_pid()
     if ide_pid is None:
-        raise RuntimeError("未找到沙盒 IDE 进程（命令行应含 MPSV-GifFresh）")
+        raise RuntimeError("未找到沙盒 IDE 进程（命令行应含 SQLV-GifFresh）")
     hwnd, title0 = ide_hwnd_and_title(ide_pid)
     if not ensure_foreground(hwnd):
         raise RuntimeError("无法把沙盒 IDE 弄到前台（当前前台句柄 != %s）——键盘快捷键会送不到" % hwnd)

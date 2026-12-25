@@ -119,7 +119,7 @@ MCP 侧 `MapperCheckTool.kt:94-103` 也消费 `rendered.mappings`，同样走适
 
 ### 3.2 spike 设计与实录
 
-限时 0.5 天预算内完成，实际在本会话内跑通。代码在系统临时目录 `C:\Users\USER\AppData\Local\Temp\mpsv-fidelity-spike\`（未进主源码树，`git status` 干净），用 JDK8 + `javac` 手工编译运行，mybatis jar 取自 `~/.gradle/caches/modules-2/files-2.1/org.mybatis/mybatis/3.5.19/`，未给插件工程加任何依赖、未跑 gradle。
+限时 0.5 天预算内完成，实际在本会话内跑通。代码在系统临时目录 `C:\Users\USER\AppData\Local\Temp\sqlv-fidelity-spike\`（未进主源码树，`git status` 干净），用 JDK8 + `javac` 手工编译运行，mybatis jar 取自 `~/.gradle/caches/modules-2/files-2.1/org.mybatis/mybatis/3.5.19/`，未给插件工程加任何依赖、未跑 gradle。
 
 关键设计：`SpikeMain.java` **编译期 classpath 不含 mybatis**（`javac -d classes src/SpikeMain.java` 即通过），全部通过 `Class.forName(name, true, isolated)` + `Method/Constructor` 从声明类获取的方式驱动——这既验证了红线可行，也顺带验证了 `DatabaseSchemaResolver.kt:37-40` 的跨 classloader 反射纪律。
 
@@ -246,7 +246,7 @@ SPIKE RESULT: PASS
 | mybatis 探测先例 | `log/ProjectTypeDetector.kt:226` |
 | 跨 classloader 反射纪律 | `ui/highlight/DatabaseSchemaResolver.kt:37-40` |
 | 零依赖红线 | `build.gradle.kts:103` |
-| spike 代码（临时目录，未进主树） | `%TEMP%\mpsv-fidelity-spike\`（`src/SpikeMain.java`、`resources/demo/M.xml`、`resources/demo/M2.xml`、`user-src/demo/{User,Const}.java`） |
+| spike 代码（临时目录，未进主树） | `%TEMP%\sqlv-fidelity-spike\`（`src/SpikeMain.java`、`resources/demo/M.xml`、`resources/demo/M2.xml`、`user-src/demo/{User,Const}.java`） |
 | 缺陷账提交 | `3dcb35f` `f2edfdc` `9dcc0c3` `0ddf760` `1918c0f` `9c2965c` `9cc8033` `252286b` `5f3bb98` `4d2703d` `c038f14` `d7b3a38` `a57797b` `d299dab` `e87a377` `0f42a80` |
 
 ---

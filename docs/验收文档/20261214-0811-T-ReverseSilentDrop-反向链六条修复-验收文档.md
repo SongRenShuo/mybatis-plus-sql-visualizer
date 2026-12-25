@@ -101,7 +101,7 @@ GROUP BY t.id ORDER BY t.id
 
 ## 三、三条未验项 —— 已由用户补验（2026-12-14 14:26–14:42）
 
-用户在沙盒 `build/MPSV-REVSILENT`（IU-2024.3.7.1 + demo 工程）逐条补验，三条**全部通过**：
+用户在沙盒 `build/SQLV-REVSILENT`（IU-2024.3.7.1 + demo 工程）逐条补验，三条**全部通过**：
 
 | # | 未验项 | 补验结果 | 读数 |
 |---|---|---|---|
@@ -342,9 +342,9 @@ SELECT t.*, a.address FROM car_device_info t LEFT JOIN user_address a ON t.id = 
 - **FR-0056 / FR-0053 / FR-0054 / FR-0055 的站内状态仍是「处理中」**：按 17:30 的决定，**关单与新版本 tag 绑定** —— 修复已进 master，但要等正式版发出去才置「已修复」，避免提前宣布到货。悬赏 BB-0004~0008 的 status=3「待发放」同样随发版结算。
 - **未合入 master 的 `lane/demo-layout-sync` 与本册无关**：那是 demo 仓物理 Maven 分层的适配车道（双布局探测），自己在 commit message 里写明「不并入 master」，**不在任何验收面**。
 
-### 8.5 真机验收读数（2026-12-14 18:2x–19:5x，沙盒 `build/MPSV-ACCEPT1214`，全屏最大化）
+### 8.5 真机验收读数（2026-12-14 18:2x–19:5x，沙盒 `build/SQLV-ACCEPT1214`，全屏最大化）
 
-沙盒：IU-2024.3.7.1 + demo 工程（`mybatis-plus-sql-visualizer-demo`），沙盒目录 `build/MPSV-ACCEPT1214`，窗口最大化 + 置顶；证据帧在 `build/MPSV-ACCEPT1214-shots/`（build 生命周期，不入 git）。
+沙盒：IU-2024.3.7.1 + demo 工程（`mybatis-plus-sql-visualizer-demo`），沙盒目录 `build/SQLV-ACCEPT1214`，窗口最大化 + 置顶；证据帧在 `build/SQLV-ACCEPT1214-shots/`（build 生命周期，不入 git）。
 
 | 项 | 结论 | 读数 / 证据 |
 |---|---|---|

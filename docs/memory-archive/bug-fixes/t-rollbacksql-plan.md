@@ -17,4 +17,4 @@ T-RollbackSql 已交付（2026-09-12，feature/r2-competition-response，计划 
 
 JSqlParser 5.3 实证坑（单测双验）：①`getSetUpdateSets()` 运行时可空，Kotlin 判空内建硬抛，先按可空收窄；②`Values extends Select` 且 `getValues()` 是 `(Values) getSelect()` 强转——INSERT…SELECT 直调 CCE，判别走 `getSelect() as? Values`；③单行 INSERT 的 expressions 扁平、多行嵌套，按首元素归一；④`StringValue.getValue()` 保留原始转义（`O''Brien`），渲染只补外引号。
 
-测试：生成器 35 + store 7 + 面板 9 + 弹窗 7 + H2 往返 5（含乐观锁二次执行 no-op；testcontainers 真库由 DialectDockerVerificationTest 体系承担）。并行沙盒 t-rollbacksql/MPSV-Rollback（rollbackDev 开关临时加，已还原）。runIde 真机走查留人工。
+测试：生成器 35 + store 7 + 面板 9 + 弹窗 7 + H2 往返 5（含乐观锁二次执行 no-op；testcontainers 真库由 DialectDockerVerificationTest 体系承担）。并行沙盒 t-rollbacksql/SQLV-Rollback（rollbackDev 开关临时加，已还原）。runIde 真机走查留人工。

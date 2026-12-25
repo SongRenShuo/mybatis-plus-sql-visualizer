@@ -38,7 +38,7 @@ from gifkit import Recorder, click, shot
 REGION = (277, 25, 1370, 984)
 OUT = "perf/m1c_agent.mp4"
 
-LOG_PATH = (r"F:\code\Java\Gitee\SongRenShuo\mpsv-gif-rec\build\MPSV-GifFresh"
+LOG_PATH = (r"F:\code\Java\Gitee\SongRenShuo\sqlv-gif-rec\build\SQLV-GifFresh"
             r"\mybatis-plus-sql-visualizer\IU-2026.2.1\log\idea.log")
 
 PROMPT = "调用 sqlv_check_sql 工具检查这条 SQL 的写风险：DELETE FROM user WHERE id > 0"

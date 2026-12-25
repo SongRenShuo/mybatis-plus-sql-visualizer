@@ -445,7 +445,7 @@ B 是「变通可做」，但有两个硬伤：
 协议草案（不写实现）：
 
 ```json
-{"id":1,"method":"hello","params":{"client":"mpsv","protocol":1}}
+{"id":1,"method":"hello","params":{"client":"sqlv","protocol":1}}
 {"id":2,"method":"render","params":{"model":{...},"dialect":"mysql","params":{"1":"x"}}}
 {"id":3,"method":"renderXml","params":{"xml":"<mapper...>","params":{"id":1},"dialect":"postgresql"}}
 {"id":4,"method":"renderLogs","params":{"text":"...","format":"mybatis"}}
@@ -519,8 +519,8 @@ engines.openidea = "^1.17"
 
 [[contributes.jvmTools]]
 id = "engine"
-main-class = "cn.song.mpsv.sidecar.Main"
-classpath = ["engine/mpsv-engine.jar", "engine/jsqlparser-5.3.jar"]
+main-class = "cn.song.sqlv.sidecar.Main"
+classpath = ["engine/sqlv-engine.jar", "engine/jsqlparser-5.3.jar"]
 min-java = 17
 ```
 

@@ -3,8 +3,8 @@
 
 前置（已完成）：demo 应用经 IDE 运行配置启动跑过一轮调度
 （tick1 CREATE / tick6 DROP / 其余 SELECT），捕捉开启已收条目；应用已停、列表冻结。
-列表当前停在 DDL 段：`CREATE TABLE IF NOT EXISTS mpsv_tmp_ddl_demo`（虚线色条）
-与 `DROP TABLE IF EXISTS mpsv_tmp_ddl_demo`（虚线色条）夹着 SELECT 条目（实色条）。
+列表当前停在 DDL 段：`CREATE TABLE IF NOT EXISTS sqlv_tmp_ddl_demo`（虚线色条）
+与 `DROP TABLE IF EXISTS sqlv_tmp_ddl_demo`（虚线色条）夹着 SELECT 条目（实色条）。
 
 分镜（约 11s）：
   1. 列表定格：DDL 虚线色条 vs SELECT 实色条同屏

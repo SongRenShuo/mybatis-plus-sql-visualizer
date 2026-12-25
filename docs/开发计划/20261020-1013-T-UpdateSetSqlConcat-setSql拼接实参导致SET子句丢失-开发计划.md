@@ -336,7 +336,7 @@ fun WrapperArg?.asSqlFragment(): String? = when (val v = (this as? WrapperArg.Va
 
 ## 十三、真机沙盒验收（2026-10-20，243 沙盒）
 
-环境：dev 树 `runIde`（`.local/start-ui243.ps1`，sandbox `build/MPSV-MasterMerge-UI243`，`-PgifRobotServer=true`），打开 demo 根工程，`OrderController#discount` 光标落在 `setSql` 行，`Alt+Shift+Q` 开预览。证据帧在 `build/MPSV-MasterMerge-UI243-shots/`。
+环境：dev 树 `runIde`（`.local/start-ui243.ps1`，sandbox `build/SQLV-MasterMerge-UI243`，`-PgifRobotServer=true`），打开 demo 根工程，`OrderController#discount` 光标落在 `setSql` 行，`Alt+Shift+Q` 开预览。证据帧在 `build/SQLV-MasterMerge-UI243-shots/`。
 
 在役包核验（先做，防旧包误诊）：沙盒 `plugins/mybatis-plus-sql-visualizer/lib/mybatis-plus-sql-visualizer-2026.10.16.jar` mtime **12:24**（晚于 `f69f75fe`），`javap`（ms-21）可见 `SqlFragment(String, List)` 与 `Placeholder(String, SqlFragment)` 两个新符号。
 

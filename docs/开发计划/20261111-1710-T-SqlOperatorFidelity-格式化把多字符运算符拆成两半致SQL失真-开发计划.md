@@ -226,12 +226,12 @@ private fun scanOperator() {
 
 ## 十二、真机验收记录（2026-11-11，runIde 沙盒 IU-2024.3.7.1）
 
-沙盒 `build/MPSV-OpToken`（init 脚本 `.local/optoken-ui243.init.gradle`），demo 工程 `mybatis-plus-sql-visualizer-demo/ibatis2-demo`。临时夹具＝`User.xml` 内新增的 `gryQryCmiotGroupInfo`（形状照抄用户截图），**验完已 `git checkout` 还原**，demo 仓 `git status` 只剩别车道既有的 `application-panwei.yml` 等改动。
+沙盒 `build/SQLV-OpToken`（init 脚本 `.local/optoken-ui243.init.gradle`），demo 工程 `mybatis-plus-sql-visualizer-demo/ibatis2-demo`。临时夹具＝`User.xml` 内新增的 `gryQryCmiotGroupInfo`（形状照抄用户截图），**验完已 `git checkout` 还原**，demo 仓 `git status` 只剩别车道既有的 `application-panwei.yml` 等改动。
 
 | 项 | 操作 | 结果 | 证据帧 |
 |---|---|---|---|
-| A1 预览显示 | 打开 `User.xml`、光标落语句内、`Alt+Shift+Q`；勾选 `isNotEmpty`、`#GROUP_NAME=弘博` | **通过**：`AND GROUP_NAME LIKE '%' || '弘博' || '%'`，两条竖线之间无空格 | `build/MPSV-OpToken-shots/g1-18-selectall.png` |
-| A1b 显式格式化 | 面板点「格式化」（FORMAT 模式） | **通过**：同一行逐字保留 | `build/MPSV-OpToken-shots/g1-20-format-real.png` |
+| A1 预览显示 | 打开 `User.xml`、光标落语句内、`Alt+Shift+Q`；勾选 `isNotEmpty`、`#GROUP_NAME=弘博` | **通过**：`AND GROUP_NAME LIKE '%' || '弘博' || '%'`，两条竖线之间无空格 | `build/SQLV-OpToken-shots/g1-18-selectall.png` |
+| A1b 显式格式化 | 面板点「格式化」（FORMAT 模式） | **通过**：同一行逐字保留 | `build/SQLV-OpToken-shots/g1-20-format-real.png` |
 | A2 复制可执行 SQL | 点「复制 SQL」→ 读剪贴板 | **通过**：产物含 `'%' || '弘博' || '%'`；断言「两条竖线中间带空格」的子串 **不在**产物里（False） | 下方剪贴板全文 |
 | A4 回归 | 同一面板内的普通子句与比较符 | **通过**：`ROWNUM <= ?` / `ROW_NUM >= ?`、缩进与换行与改前一致 | 同上两张帧 |
 | A3 直接执行 | — | **not run**：沙盒未绑定数据源（面板顶部「未绑定数据源…」），本轮无 Oracle 实例接入；执行与复制取同一份编辑器文本（`SqlPreviewPanelExecution.kt:1261-1266` / `CopyExecutableSqlAction.kt:168`），复制面已实测 | — |
@@ -251,7 +251,7 @@ GROUP BY CMIOT_GROUP_ID, GROUP_NAME, GROUP_ID
 
 用户要求补上「绑定数据源后继续验」。做法与读数：
 
-- **沙盒**：`-PgifRecord=true`（2026.2.1 平台，`build/MPSV-GifFresh`），demo 工程同前。临时夹具保留（用户 2026-11-11 明示「这个夹具可以留下 不用清掉」）：`gryQryCmiotGroupInfo`（带 `#GROUP_NAME#` 与 `ROWNUM`）+ `concatSmoke`（无参数版）。
+- **沙盒**：`-PgifRecord=true`（2026.2.1 平台，`build/SQLV-GifFresh`），demo 工程同前。临时夹具保留（用户 2026-11-11 明示「这个夹具可以留下 不用清掉」）：`gryQryCmiotGroupInfo`（带 `#GROUP_NAME#` 与 `ROWNUM`）+ `concatSmoke`（无参数版）。
 - **数据源**：在 `ibatis2-demo/.idea/dataSources.xml` 写注册表条目（Oracle XE 11g，`jdbc:oracle:thin:@114.66.55.245:20101/XE`），Oracle 驱动从本机 2026.3 的 `jdbc-drivers/Oracle` 整目录拷进沙盒 `config/jdbc-drivers/`（免下载）。**落点差异**：数据源配置要写**当前被打开工程**的 `.idea`（`ibatis2-demo/.idea`），写到父仓 `.idea` 里沙盒看不到（首轮踩到，Database 工具窗显示 No data sources）。
 - **表**：`BS_CMIOTGROUP_SUCCESS` 已在真库 `dbx_test` 上建好并灌 2 行（`弘博科技` / `别的组`），用 DBX MCP 建与查。
 - **A3 执行面（真库）**：面板里同一语句的渲染产物 `SELECT GROUP_ID, GROUP_NAME FROM BS_CMIOTGROUP_SUCCESS WHERE GROUP_NAME LIKE '%' || '弘博' || '%'` 在 Oracle XE 11g 上执行返回 `10 / 弘博科技`（1 行）；在 Oracle Free 23 上 `SELECT '%' | | '弘博' | | '%'` 也返回 `%弘博%`。

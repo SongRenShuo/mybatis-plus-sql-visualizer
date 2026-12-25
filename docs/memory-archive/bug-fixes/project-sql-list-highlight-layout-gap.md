@@ -11,7 +11,7 @@ metadata:
 
 20261014 用户报障「SQL 日志和 SQL 历史的 SQL 高亮有点花和乱，能否用 SQL 预览那种原生高亮，布局能否优化」。计划册 `docs/开发计划/20261014-1453-T-SqlListNativeVisual-*`。占号 **O-146 / R96 / D156 / V179**。
 
-**实施与分支**：独立工作树 `mpsv-sql-list-native-tail`（分支 `t-sql-list-native-tail`，自 `master@803ef689` 新建），与 O-148 **串行**落地（同一 `SqlLogPanel.kt`）。2026-10-15 用户先授权把 master 并入该分支（merge `739583d9`，其上 robot-server 组件定位真机接入 `5ce3608a`），随后**由用户提出、我执行把分支并入 master**：合并提交 **`2d188175`**（父 `5089b1f0` master + `5ce3608a` 分支）。此后**工作树与分支均已清理**（`worktree remove` 报 Filename too long → `rm -rf` + `prune` → `branch -d`），O-146 已随合并落在 master，**未 push**。文档站 master 已并 dev（`8c4212a`），dev 独有 `e77af1e` 挂了一条新版日志列表验证预览，正式日志/历史动图尚未批量换版。
+**实施与分支**：独立工作树 `sqlv-sql-list-native-tail`（分支 `t-sql-list-native-tail`，自 `master@803ef689` 新建），与 O-148 **串行**落地（同一 `SqlLogPanel.kt`）。2026-10-15 用户先授权把 master 并入该分支（merge `739583d9`，其上 robot-server 组件定位真机接入 `5ce3608a`），随后**由用户提出、我执行把分支并入 master**：合并提交 **`2d188175`**（父 `5089b1f0` master + `5ce3608a` 分支）。此后**工作树与分支均已清理**（`worktree remove` 报 Filename too long → `rm -rf` + `prune` → `branch -d`），O-146 已随合并落在 master，**未 push**。文档站 master 已并 dev（`8c4212a`），dev 独有 `e77af1e` 挂了一条新版日志列表验证预览，正式日志/历史动图尚未批量换版。
 **用户验收（2026-10-15）**：用户在自己 IDE 复看本轮交付后回「**功能没问题了**」——据此关闭 O-146 功能面与 O-149 窄栏页签形态；**明确不在本次确认范围**的四项仍待走查（Light 主题对比度、200 条滚动卡顿、多层状态叠加、真实 460px 极限窄栏的图标溢出），不得拿这条验收宣称视觉矩阵全通过。
 
 ## 根因（三条独立，别只当成「配色不好看」）

@@ -1,7 +1,7 @@
 # T-AgentSourceJump 增强捕获源码跳转定位修正——开发计划
 
 > 立项时间：2026-09-16 13:00（会话内定案）
-> 分支：feature/t-m56-01-agent-base（worktree mpsv-m56）
+> 分支：feature/t-m56-01-agent-base（worktree sqlv-m56）
 > 前置：链路全通（4f69780 事件 JSON 修复 + fb408b9 监听联动），用户实测条目正常但**跳转报「源码文件未找到」**
 
 ## 一、问题

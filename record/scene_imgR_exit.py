@@ -66,7 +66,7 @@ red, grn, blu = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 mask = (blu - red > 70) & (blu - grn > 40) & (blu > 150)
 ys, xs = np.nonzero(mask)
 if len(ys) == 0:
-    mss.tools.to_png(img.rgb, img.size, output="F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/build/MPSV-IbatisGap-UI243-shots/imgR5-confirm-dialog.png")
+    mss.tools.to_png(img.rgb, img.size, output="F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/build/SQLV-IbatisGap-UI243-shots/imgR5-confirm-dialog.png")
     print("NO_BLUE")
     raise SystemExit(3)
 pos = (int(np.mean(xs)) + dl, int(np.mean(ys)) + dt)

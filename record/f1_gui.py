@@ -30,7 +30,7 @@
   python f1_gui.py ctrlclick 123 456
   python f1_gui.py clip
 
-取证目录：默认 `<repo>/build/MPSV-GUI-shots`，可用环境变量 `MPV_SHOTS` 覆盖为
+取证目录：默认 `<repo>/build/SQLV-GUI-shots`，可用环境变量 `MPV_SHOTS` 覆盖为
 本轮的独立目录（每轮验收各用一个，避免跨轮帧混在一起）。窗口标题关键字可用
 `MPV_TITLE_HINT` 覆盖（默认指向 demo 工程窗口）。
 """
@@ -51,7 +51,7 @@ from clipread import read_clip  # noqa: E402
 pyautogui.FAILSAFE = False
 
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHOTS = os.environ.get("MPV_SHOTS", os.path.join(_REPO, "build", "MPSV-GUI-shots"))
+SHOTS = os.environ.get("MPV_SHOTS", os.path.join(_REPO, "build", "SQLV-GUI-shots"))
 TITLE_HINT = os.environ.get("MPV_TITLE_HINT", "mybatis-plus-sql-visualizer-demo")
 
 u32 = ctypes.windll.user32

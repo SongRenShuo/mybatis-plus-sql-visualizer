@@ -18,7 +18,7 @@
 | 反向验证（一轮：调用行让位门） | ✅ 已执行 | `jdbc-commandname-disable-gate.patch` → 2 例 1 红（`实际 [execute, execute] expected:<0> but was:<2>`），同文件 SQL 正例仍绿 |
 | 反向验证（二轮：方法定义行让位门） | ✅ 已执行 | `jdbc-commandname-disable-method-anchor.patch` → 5 例 2 红（`实际 [handle]`、`实际 [deleteTasks, pushProcess]`），真 SQL 对照仍绿；还原后复跑 51/0/0 |
 | demo 语料 | ✅ 已执行 | `mvnd -o -q -f mybatis-plus-demo/pom.xml -DskipTests compile` 通过；语料与用例文档已双端推送到 demo 仓 master（`56d25549`） |
-| **UI 真机** | ✅ 已执行（用户手验） | 沙盒 `MPSV-JdbcFP`（IU-2024.3.7.1 / 平台 243，插件 jar 部署 15:20:24，晚于修复提交 13:11）；`handle` 方法名行与两行命令派发 **0 图标**，三条对照各 2 枚（方法定义行 + 调用行） |
+| **UI 真机** | ✅ 已执行（用户手验） | 沙盒 `SQLV-JdbcFP`（IU-2024.3.7.1 / 平台 243，插件 jar 部署 15:20:24，晚于修复提交 13:11）；`handle` 方法名行与两行命令派发 **0 图标**，三条对照各 2 枚（方法定义行 + 调用行） |
 | CI 门禁 | ✅ 已执行 | master gate [run 48012370973](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/48012370973) **success**（16 job：`test (1..5)` + `test (fast)` + `build` + `verifyplugin` + `verify`×3 + `marketplace`×3 + `agenttest` + `gate`；`publish`/`registry` 按 gate 模式 skipped）；push-test [run 48012341034](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/48012341034) **success** |
 
 ---
@@ -70,7 +70,7 @@ cd .worktrees/jdbc-fp
 
 ## 二、UI 验收（已执行，用户手验）
 
-环境：`runIde` 沙盒 `build/MPSV-JdbcFP`（IU-2024.3.7.1），打开 `mybatis-plus-sql-visualizer-demo/mybatis-plus-demo/pom.xml`。
+环境：`runIde` 沙盒 `build/SQLV-JdbcFP`（IU-2024.3.7.1），打开 `mybatis-plus-sql-visualizer-demo/mybatis-plus-demo/pom.xml`。
 
 | # | 位置 | 预期 | 实测 |
 |---|---|---|---|

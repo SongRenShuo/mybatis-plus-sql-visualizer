@@ -125,7 +125,7 @@ daemon 行为，须真机走查）。
 把后续用例全染红、伪装成产品缺陷。
 
 计划（含 §10 实施记录与前提修正表）：`docs/开发计划/20261022-2019-T-ShadowEntityResolve-jar内宿主叠加工程同FQN影子实体致实体不可解析-开发计划.md`
-（分支 `t-shadow-entity-resolve`，工作树 `mpsv-shadow-entity`，未合 master、未 push）。
+（分支 `t-shadow-entity-resolve`，工作树 `sqlv-shadow-entity`，未合 master、未 push）。
 demo 仓复现用例已备（两个模块 + sources jar/反编译两形态步骤 + 对照组，提交 `cb9279b2`/`089b5a06`/`9764328a`/`04e0c189`），真机走查待用户。
 
 ## 追加二（20261023）：workspace 零候选形态（W3，已修 `91400a3e` 合 master）
@@ -177,7 +177,7 @@ Unload 做最纯粹的非依赖走查。配合 `<includeSystemScope>true</includ
 body 恒 false）取调用点，产出 `wms_task_project`、`DEGRADED=false`。⇒ 现有修复已覆盖，**不需要改码**；
 已落护栏 `JarInsideContentRootTest`（`7916f639`）。
 
-**真因**：用户跑的 `IntelliJIdea2026.2` 是 gif 录制沙盒 `build/MPSV-GifFresh`，其中插件是 10-22 22:08 构建、
+**真因**：用户跑的 `IntelliJIdea2026.2` 是 gif 录制沙盒 `build/SQLV-GifFresh`，其中插件是 10-22 22:08 构建、
 字节码里 `preferProjectContent`/`isLikelyMappedEntityClass` 两个标记**都不存在**（零修复）。详见
 [[pitfall-sandbox-jar-staleness-and-window-enum]] 的 20261023 节（含多沙盒对照表与字节码标记法）。
 **别再犯**：用户说「沙盒运行」不等于「跑的是带修复的那份」——先查进程 `-Didea.config.path` 定位到具体沙盒，
@@ -189,7 +189,7 @@ light/heavy 测试环境注册不稳、恒返 null ⇒ 改用「解包成 class 
 影子那份），必须按路径直接取 jar 内 `.class` 文件。
 
 **收口状态**：W0/P0a/P0b/P2/W2 已 ff 合入 master（`002d929f`），W3 `91400a3e`、W4 护栏 `7916f639` 均在 master；
-分支 `t-shadow-entity-resolve` 与工作树 `mpsv-shadow-entity` 已删除（`worktree remove` 报长路径失败，robocopy
+分支 `t-shadow-entity-resolve` 与工作树 `sqlv-shadow-entity` 已删除（`worktree remove` 报长路径失败，robocopy
 镜像空目录后 Remove-Item 清掉 1.5G 残留）。**全部未 push**。
 
 ## 追加五（20261023）：W5/W6——「两份都判工程内容」「两份都是跨模块源码」两形态，收窄改三步

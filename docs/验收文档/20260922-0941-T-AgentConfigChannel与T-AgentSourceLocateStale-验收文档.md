@@ -44,14 +44,14 @@
 
 **执行环境**：`runIde` 沙盒（IU-2024.3.7.1，插件为 master `013d01c` 构建）＋ demo `mybatis-plus-sql-visualizer-demo` 的
 `MybatisPlusJoinDemoApplication`（dm profile，面板角标实测 `[DM (达梦)]`）。驱动方式＝pyautogui（截图 + 坐标点击/按键）。
-截图存于 `F:/code/Java/Gitee/SongRenShuo/mpsv-walk/`。
+截图存于 `F:/code/Java/Gitee/SongRenShuo/sqlv-walk/`。
 
 | 步 | 操作 | 预期 | **实测** |
 |---|---|---|---|
 | 1 | 开关保持 ▶（未捕获）→ 跑应用 → `GET /mpj/device/rightAlias` | 面板 0 条 | **✓ 通过**：请求 HTTP 200，面板仍「暂无捕获的 SQL。」；日志 `CONFIG 已生效（pid=7764, ACK#1）：disabled=true` |
 | 2 | 点 ▶ 开始捕获 → 同一请求 | 出现条目 | **✓ 通过**：`startCapture: 已开始捕捉` → `pushCaptureActive: 已下发 CONFIG disabled=false` → `CONFIG 已生效（ACK#3）：disabled=false`；面板出现条目，开关变 ⏸ |
 | 3 | 点 ⏸ 停止 → 同一请求 | 无新增 | **✓ 通过**：`CONFIG 已生效（ACK#4）：disabled=true`；请求仍 200（控制台可见 `<= ROW: 1, 101, 1, 充电桩A-01`＝SQL 真执行了），**面板仍只有 #1/#2 两条**，开关回到 ▶ |
-| 4 | 设置页切脱敏 → 跑含敏感形态参数的语句 | 打码/真实值切换 | **✓ 用户已测通过（2026-09-22）**：面板同一条语句出现 `WHERE p.owner = '***'`（脱敏开）与真实值（脱敏关）两种读数，预览弹窗参数面板同步显示 `#param1 ***`（截图存 `mpsv-walk/` 之外的用户侧） |
+| 4 | 设置页切脱敏 → 跑含敏感形态参数的语句 | 打码/真实值切换 | **✓ 用户已测通过（2026-09-22）**：面板同一条语句出现 `WHERE p.owner = '***'`（脱敏开）与真实值（脱敏关）两种读数，预览弹窗参数面板同步显示 `#param1 ***`（截图存 `sqlv-walk/` 之外的用户侧） |
 | 5 | 同一进程内先 `rightAlias`（真值 42）再 `extSub`（真值 63） | 面板位置分别 42 / 63 | **✓ 通过（本轮关键项）**：`#1 … [DM (达梦)] [DeviceInfoServiceImpl.java:42]`、`#2 … [DM (达梦)] [DeviceInfoServiceImpl.java:63]`；且与控制台标记行 `SQLVIS-SOURCE\|…DeviceInfoServiceImpl.java\|63` **逐条一致**（修复前 #2 会错成 42） |
 | 6 | 增强捕获关掉 → 非 MPJ 工程照常捕获 | 不得零捕获 | **✓ 用户已测通过（2026-09-22，按用户口述登记，无截图）** |
 

@@ -386,7 +386,7 @@
         ],
         "invariant": "调试/开发门禁在交付产物中不得可达",
         "method": "source",
-        "result": "gifRecord 是切换开发沙盒的 Gradle 属性；build.gradle.kts:37-46 在 gifRecord=true 时显式让 buildPlugin/publishPlugin 失败（:44 处为字面中文错误）。e2eFakeIde 是 Gradle Exec 任务（build.gradle.kts:335），从不在插件产物中。mpsv.probeTrace（XmlSynHiGate.kt:91）仅为 XML 语法高亮门控启用内部计数器快照；它不改变任何安全决策，且是启动器侧系统属性。交付代码中没有可达的调试门禁。",
+        "result": "gifRecord 是切换开发沙盒的 Gradle 属性；build.gradle.kts:37-46 在 gifRecord=true 时显式让 buildPlugin/publishPlugin 失败（:44 处为字面中文错误）。e2eFakeIde 是 Gradle Exec 任务（build.gradle.kts:335），从不在插件产物中。sqlv.probeTrace（XmlSynHiGate.kt:91）仅为 XML 语法高亮门控启用内部计数器快照；它不改变任何安全决策，且是启动器侧系统属性。交付代码中没有可达的调试门禁。",
         "artifact": null
       },
       {

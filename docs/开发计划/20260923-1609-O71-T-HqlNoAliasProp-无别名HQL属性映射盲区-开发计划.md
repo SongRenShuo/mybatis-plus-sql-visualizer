@@ -158,7 +158,7 @@ commonDao.findByQuery(
 
 **工作树与提交链**：
 
-- 工作树 `F:/code/Java/Gitee/SongRenShuo/mpsv-hql-noalias-prop`，分支 `t-hql-noalias-prop`（扁平名，自 master `787551a` 切出）。
+- 工作树 `F:/code/Java/Gitee/SongRenShuo/sqlv-hql-noalias-prop`，分支 `t-hql-noalias-prop`（扁平名，自 master `787551a` 切出）。
 - `787551a` docs(计划)：计划文件 + 现状探针（master 上先行提交）。
 - `e9b0368` fix(jpa)：T-01 + T-02 实施 + 探针转正（`git mv` 为 `HqlBarePropertyMappingTest`）+ 契约改造。
 

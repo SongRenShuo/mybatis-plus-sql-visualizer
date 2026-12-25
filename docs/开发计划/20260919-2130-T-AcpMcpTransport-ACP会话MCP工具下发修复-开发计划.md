@@ -4,7 +4,7 @@
 - 任务编号：T-AcpMcpTransport
 - 来源：文档站 MCP 演示录制过程中的阻塞排查——《20260919-1500-MCP演示动图与新版UI补录-开发计划》（文档站仓库）§M1-c 需要「AI Assistant 的 ACP 面板内由 agent 调用 `sqlv_*` 工具」，实测调不通，逐层排查后定位到传输方式
 - 性质：**上游缺陷绕行 + 互操作修复**——不改工具语义、不改门控、不改 MCP 工具签名，只改 IDE 向 ACP agent 下发 MCP 服务器时所选的传输方式
-- 实施分支：建议自 master 拉 `t-acp-mcp-transport`；本轮排查在录制工作树 `mpsv-gif-rec`（分支 `t-gif-rec-mcp`）完成
+- 实施分支：建议自 master 拉 `t-acp-mcp-transport`；本轮排查在录制工作树 `sqlv-gif-rec`（分支 `t-gif-rec-mcp`）完成
 - 验证基线：master（实施时以当次实测为准）
 
 ---

@@ -59,7 +59,7 @@ metadata:
 
 **用户决策（20261031）：不向 JetBrains 报 issue**——即使真机坐实是平台侧竞态，也只在内部记录为已知限制/自行规避，不提交 upstream。后续若再做此路径的改动，以「不复现即不动」为原则。
 
-**分支与合并状态（20261031 收尾）**：`t-fix-completion-original-file`（@ `6cfa5d12`）**未合入任何分支**——dev 仍 `fa23f5d8`、master 仍 `802fe329`；三套探针测试（`InjectedCompletionAcceptanceTest` / `InjectedCompletionAsyncAcceptanceTest` / `InjectedCompletionMultiPlaceTest`，8 例）**不应原样并入 dev**（它们钉的是「平台断言未触发」这一现状，不是修复），分支与工作树 `mpsv-fix-completion` 保留作证据现场。真机复现排在 GUI 验收之后。
+**分支与合并状态（20261031 收尾）**：`t-fix-completion-original-file`（@ `6cfa5d12`）**未合入任何分支**——dev 仍 `fa23f5d8`、master 仍 `802fe329`；三套探针测试（`InjectedCompletionAcceptanceTest` / `InjectedCompletionAsyncAcceptanceTest` / `InjectedCompletionMultiPlaceTest`，8 例）**不应原样并入 dev**（它们钉的是「平台断言未触发」这一现状，不是修复），分支与工作树 `sqlv-fix-completion` 保留作证据现场。真机复现排在 GUI 验收之后。
 
 ## 附二：docs 站部署待办（20261031 用户令，等这批收口后派子代理）
 
@@ -112,7 +112,7 @@ metadata:
 
 **docs 站部署完成**：`847823e` + `a9cc730` 已推（落后 0），deployment **`eabe8633`**（主域 `sql-visualizer.jvtools.cn` 已返回新内容）。四条线上验证：中英矩阵页 200 且正文命中关键词；两张新图**字节数与本地逐字一致**（556,026 / 911,381，旧图 475,905 / 601,059 已换）；落点页 HTML 实文含对应 alt；pagefind 50 页且新矩阵页**按 fragment URL 级证据**可检索（不是靠页数推断）。
 
-**「方言与数据源不匹配」的实测机制**（用户追问「影响使用吗、能切源吗」→ 见 [[reference-dialect-mismatch-execution-gate]]）：只影响执行、不影响预览/复制；红条只在 `runners=0` 时出现；**方言不匹配的源在 O-136 之后会展开进弹窗可选**；「切换数据源点了就报错」是 W8-hotfix 已修的旧问题（错签名三参 vs 四参）。这次复验遇到的红条是**环境**：新沙盒 `MPSV-Ui001Recheck` 的 `config/options/` 只有 `updates.xml`、**没有 dataSources.xml**，平台枚举不到 MySQL Runner 属预期。**顺带一个待改的体验点**：红条主路径让用户去改「数据源 Dialects 标注」而非「换源」，对普通用户反直觉，且改错后报错更难懂——建议主次调换。
+**「方言与数据源不匹配」的实测机制**（用户追问「影响使用吗、能切源吗」→ 见 [[reference-dialect-mismatch-execution-gate]]）：只影响执行、不影响预览/复制；红条只在 `runners=0` 时出现；**方言不匹配的源在 O-136 之后会展开进弹窗可选**；「切换数据源点了就报错」是 W8-hotfix 已修的旧问题（错签名三参 vs 四参）。这次复验遇到的红条是**环境**：新沙盒 `SQLV-Ui001Recheck` 的 `config/options/` 只有 `updates.xml`、**没有 dataSources.xml**，平台枚举不到 MySQL Runner 属预期。**顺带一个待改的体验点**：红条主路径让用户去改「数据源 Dialects 标注」而非「换源」，对普通用户反直觉，且改错后报错更难懂——建议主次调换。
 
 ## 附：S2 新能力批四券（20261101 凌晨完成，均合入 dev）
 

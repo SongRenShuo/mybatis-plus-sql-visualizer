@@ -79,7 +79,7 @@ git 考古还原完整时间线：
 1. `PluginSettings.kt`：默认值翻转 + KDoc；
 2. `SqlLogManager.kt`：3.1+3.2 全量移植（字段/init/maybeAutoShow/dispose/companion + import `ToolWindowManagerListener`）；
 3. 复制 `SqlLogManagerAutoShowTest.kt`（`git show dev:...`）；
-4. 定向跑 `SqlLogManagerAutoShowTest` → 全量回归（`./gradlew test`；已登记并行任务 `autoshow-master-20260909`/沙盒 `MPSV-AutoShow-2026.2`，master 测试沙盒 IU-2024.3.7.1 与在途 gif 录制 IU-2026.2.1 不同目录无冲突）；
+4. 定向跑 `SqlLogManagerAutoShowTest` → 全量回归（`./gradlew test`；已登记并行任务 `autoshow-master-20260909`/沙盒 `SQLV-AutoShow-2026.2`，master 测试沙盒 IU-2024.3.7.1 与在途 gif 录制 IU-2026.2.1 不同目录无冲突）；
 5. 单提交入库（feat 前缀，正文载根因与移植来源）。
 
 ## 五、验证口径

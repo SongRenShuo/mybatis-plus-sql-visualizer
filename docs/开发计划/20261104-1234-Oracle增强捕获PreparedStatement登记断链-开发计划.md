@@ -13,7 +13,7 @@ MyBatis 业务 SQL（PreparedStatement）一条不出。H2 / MySQL / PG 同条�
 ## 二、真机复现（2026-11-04，master HEAD 产物）
 
 环境：`gvenzl/oracle-free:23-slim` 容器（测试服务器 `103.36.220.245:21521/FREEPDB1`，本轮新建独立实例，未触碰共享库）；
-客户端 `ojdbc11 23.3.0.23.09`；JDK17；agent `sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`；
+客户端 `ojdbc11 23.3.0.23.09`；JDK17；agent `sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`；
 宿主用 `-javaagent:…=port=…,logLevel=debug`（premain 路径），对端是自建的极简 IDE 接收器（帧格式 `len:int / cmd:byte / body:utf8`）。
 
 用户应用侧执行序列（`OracleProbe`）：

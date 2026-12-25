@@ -10,11 +10,11 @@ metadata:
 # 真机验证：跑着的 demo + 沙盒插件（20261110 实测）
 
 **装置**：`mybatis-plus-demo` 模块（`MybatisPlusDemoApplication`）监听 **8081**，`target/classes/application.yml` 的 `active=panwei`（香港磐维）；宿主 JVM 带
-`-javaagent:…\sandbox\…\system\plugins\mpsv-agent\mps-sql-agent-<hash>.jar=port=55427;logLevel=warn;stackFrames=24`，跑在 runIde 沙盒
+`-javaagent:…\sandbox\…\system\plugins\sqlv-agent\sqlv-agent-<hash>.jar=port=55427;logLevel=warn;stackFrames=24`，跑在 runIde 沙盒
 **IU-2024.3.7.1** 里；沙盒日志 `.intellijPlatform/sandbox/mybatis-plus-sql-visualizer/IU-2024.3.7.1/log/idea.log`。
 
 **先确认在役的是哪份代码**：沙盒 `plugins/mybatis-plus-sql-visualizer/lib/mybatis-plus-sql-visualizer-<版本>.jar` 的**文件名 + mtime** 对比 `git log -1 --format=%ci`，
-再核 `mpsv-agent/` 下同名 agent jar 的 mtime。版本串不会随未发行提交变（Unreleased 里仍叫 beta.2），只能靠时间戳判。
+再核 `sqlv-agent/` 下同名 agent jar 的 mtime。版本串不会随未发行提交变（Unreleased 里仍叫 beta.2），只能靠时间戳判。
 
 **agent 是客户端，不是服务端**：`SenderLoop.dialer.dial("127.0.0.1", serverPort)`，**插件才是 55427 的服务端**。所以外部连 55427 读不到心跳，也拿不到
 `nestStale` / `nestMaxDepth` / `已收事件` / `门禁陈旧`——这些只在面板状态栏与心跳里，**idea.log 里没有**。要从日志判捕获健康，只能用下面几类行。

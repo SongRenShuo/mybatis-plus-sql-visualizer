@@ -259,7 +259,7 @@ line 667 → offset 238 → 241: invokevirtual #531  // Method java/awt/Containe
 即**发行产物里这两处就是裸 `getComponent`**，与用户机日志的 `ErrorReportDialog.kt:665` 同源，可排除构建漂移或历史版本解释（`git diff 2026.10.9 HEAD -- …/feedback/` 为空是源码侧旁证，本行是产物侧直证）。
 
 **未做 / 待办（如实）**：
-- **真机 sandbox 走查未做**：单条插件错误 → 报告 → 提交的端到端按钮状态机推进、以及沙盒 `idea.log` 零 `No such child: 0` 检索，本机沙盒 GUI 自动化不可用（CUA 对 243/262 IDE 窗口点击按键不落地，与 T-ClickPreviewCopyRestore 二轮同因），留用户真机或改 pyautogui 路线（`mpsv_walk.py`）。headless 侧已用「生产同形异常 + 状态行纯函数」覆盖判据，但**按钮真按下去的链路**只能由真机证。
+- **真机 sandbox 走查未做**：单条插件错误 → 报告 → 提交的端到端按钮状态机推进、以及沙盒 `idea.log` 零 `No such child: 0` 检索，本机沙盒 GUI 自动化不可用（CUA 对 243/262 IDE 窗口点击按键不落地，与 T-ClickPreviewCopyRestore 二轮同因），留用户真机或改 pyautogui 路线（`sqlv_walk.py`）。headless 侧已用「生产同形异常 + 状态行纯函数」覆盖判据，但**按钮真按下去的链路**只能由真机证。
 - **K2J 端口同步登记**：生产码无需移植（端口 `ErrorReportDialog.java:810-817` 自 `d85473c` 起已带 `getComponentCount()` 守卫），下次 T-SyncK2J 同步轮按「master 已等价、仅需搬本笔两条用例」处理，勿重复改写。
 - **合 master 与补丁发行**：本分支未合 master（用户明令的分界线）；缺陷已随 `2026.9.18-beta.2` 起全部发行版外发，是否发补丁版由用户拍板（见 §七.4）。
 

@@ -26,7 +26,7 @@ metadata:
 
 ## 全量测试的真实前置（本轮核实的硬事实）
 
-- 测试 demo 是**独立 MIT 仓** `mybatis-plus-sql-visualizer-demo`（默认兄弟目录 `../mybatis-plus-sql-visualizer-demo`，`MPSV_DEMO_ROOT` 可覆盖）。**不复制源码进插件仓**，只做版本钉+检出+校验。
+- 测试 demo 是**独立 MIT 仓** `mybatis-plus-sql-visualizer-demo`（默认兄弟目录 `../mybatis-plus-sql-visualizer-demo`，`SQLV_DEMO_ROOT` 可覆盖）。**不复制源码进插件仓**，只做版本钉+检出+校验。
 - `testShards` 里 5 个 `Demo*` 用例**硬断言** demo 文件存在（`DemoRecognitionTest`/`DemoMpChainAnchorCensusTest`/`DemoEmbeddedPrefixReproAnchorTest`/`DemoJarModelReproAnchorTest` 等）⇒ 只克隆插件仓直接跑全量必成片红。
 - `testDatabase`/`testDb*` 与 `e2eFakeIde` 还要本地 MySQL：主库 **`mpj_demo`**（脚本建 `user`/`user_address`/`area`/`car_device_info`/`station_info`），另有 `mp_demo` 作语料；连接 `127.0.0.1:3306`、`root/root`（密码硬编码在测试里，从 demo `application.yml` 复制）。缺 demo dataSources 时用例 `assumeTrue` 跳过、缺库时多数显式跳过，所以本地「绿」可能是空绿。
 - **testDb 不自己建数据源**：读 `<demo>/.idea/dataSources.xml` 的 `jdbc-url`（名称含 `mpj_demo` 即可）与 `dataSources.local.xml` 的 `<user-name>`。而 demo 仓 `.gitignore` 忽略 `.idea/` ⇒ **干净 clone 必然缺这两个文件**，这是最容易踩的隐形前置（本轮用最小模板补上）。
@@ -42,7 +42,7 @@ metadata:
 
 - `verifyDemoFixture` 正例 OK；指向不存在 demo → BUILD FAILED + 指引；`-PskipDemoFixtureCheck=true` → 跳过成功；`testShards --dry-run` 与 `testShard1`/`testDbConsole --dry-run` 均见 `:verifyDemoFixture` 排在前。
 - 两套脚本：`bash -n` / PowerShell `Parser::ParseFile` 通过；`-CheckOnly` 正反向（存在/缺失）实测；模板安装与「已存在保留」在临时目录实测；真实 demo 上 `-SkipDb` 跑通。
-- **本机 MySQL 已实测（2026-10-20 补充，推翻上文「没有 mysql 客户端」）**：MySQL 8.0.12 由 phpstudy 提供，`D:\RuanJian\phpstudy_pro\Extensions\MySQL8.0.12\bin\mysql.exe`，监听 `127.0.0.1:3306`，`root/root` 可连、空密码不可；**mysql.exe 不在 PATH**（这正是 `-MysqlBin`/`MYSQL_BIN` 的由来）。执行前用 `mysqldump --databases mpj_demo mp_demo` 备份到 `%TEMP%\mpsv-db-backup-*.sql`。两套脚本实跑均灌库成功：`mpj_demo` user=3 / user_address=4 / car_device_info=4，`mp_demo` user=4 / t_order=4，中文数据（张三/李四/王五）无乱码。
+- **本机 MySQL 已实测（2026-10-20 补充，推翻上文「没有 mysql 客户端」）**：MySQL 8.0.12 由 phpstudy 提供，`D:\RuanJian\phpstudy_pro\Extensions\MySQL8.0.12\bin\mysql.exe`，监听 `127.0.0.1:3306`，`root/root` 可连、空密码不可；**mysql.exe 不在 PATH**（这正是 `-MysqlBin`/`MYSQL_BIN` 的由来）。执行前用 `mysqldump --databases mpj_demo mp_demo` 备份到 `%TEMP%\sqlv-db-backup-*.sql`。两套脚本实跑均灌库成功：`mpj_demo` user=3 / user_address=4 / car_device_info=4，`mp_demo` user=4 / t_order=4，中文数据（张三/李四/王五）无乱码。
 - **整条前置链已用真库验证**：`./gradlew testDbPreviewSideQuery` → BUILD SUCCESSFUL，XML 读数 **1/0/0/0（非 SKIP 空绿）**，证明 demo + `.idea/dataSources.xml` + MySQL + 驱动管线全通。
 - 仍未验：全量 `testShards` 未跑；`e2eFakeIde` 未跑（本机无 Maven/mvn 在 PATH）。
 

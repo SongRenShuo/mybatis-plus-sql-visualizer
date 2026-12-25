@@ -244,7 +244,7 @@
 
 ## 7 C. 11 个 MCP 工具映射表
 
-统一约定：注册名 `song_mpsv__sqlv_xxx`（示例插件 id `song.mpsv`；规范化后 25 字节，远低于 64 字节上限）。全部工具都是**只读**（`readOnly = true`、`destructive = false`），因此在受限模式可见、无每次确认弹窗。
+统一约定：注册名 `song_sqlv__sqlv_xxx`（示例插件 id `song.sqlv`；规范化后 25 字节，远低于 64 字节上限）。全部工具都是**只读**（`readOnly = true`、`destructive = false`），因此在受限模式可见、无每次确认弹窗。
 
 | 工具 | 参数个数 | schema 规模（估） | 需要项目上下文 | 需要执行 SQL / 连库 | 阻塞风险与对策 |
 | --- | --- | --- | --- | --- | --- |

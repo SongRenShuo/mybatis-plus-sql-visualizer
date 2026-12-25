@@ -9,8 +9,8 @@
 
 用法：
     python record/prevorder_probe.py <tag> [mapper1 mapper2 ...]
-    MPSV_SANDBOX=<沙盒名> python record/prevorder_probe.py <tag>      # 换沙盒
-    MPSV_PREVORDER_DIR=<目录> python record/prevorder_judge.py        # 换帧目录
+    SQLV_SANDBOX=<沙盒名> python record/prevorder_probe.py <tag>      # 换沙盒
+    SQLV_PREVORDER_DIR=<目录> python record/prevorder_judge.py        # 换帧目录
 
 前置：沙盒 IDE 已启动（含 robot-server，端口 8580）、demo 项目已建完索引。
 第一次跑若截到的还是 Search Everywhere 弹窗，说明索引未完成或 Ctrl+N 被吞——
@@ -33,9 +33,9 @@ except Exception:
 import ac
 import locate
 
-# 沙盒名可用 MPSV_SANDBOX 覆盖（默认 T-MapperPreviewOrder 验收沙盒）
-SANDBOX = os.environ.get("MPSV_SANDBOX", "MPSV-PrevOrder")
-OUT = os.environ.get("MPSV_PREVORDER_DIR") or os.path.join(HERE, "tmp", "prevorder-multi")
+# 沙盒名可用 SQLV_SANDBOX 覆盖（默认 T-MapperPreviewOrder 验收沙盒）
+SANDBOX = os.environ.get("SQLV_SANDBOX", "SQLV-PrevOrder")
+OUT = os.environ.get("SQLV_PREVORDER_DIR") or os.path.join(HERE, "tmp", "prevorder-multi")
 os.makedirs(OUT, exist_ok=True)
 SW_MAXIMIZE = 3
 

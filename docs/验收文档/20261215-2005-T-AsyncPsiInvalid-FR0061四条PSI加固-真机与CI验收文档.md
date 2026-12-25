@@ -24,7 +24,7 @@
 
 | 前置项 | 读数 |
 |---|---|
-| 沙盒容器 | `build/MPSV-ASYNCPSI`（init 脚本 `.local/asyncpsi-ui243.init.gradle`，`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
+| 沙盒容器 | `build/SQLV-ASYNCPSI`（init 脚本 `.local/asyncpsi-ui243.init.gradle`，`autoReload=false`、`-PgifRobotServer=true`、IU-2024.3.7.1） |
 | 并行任务登记 | `parallel_tasks.py check` → 无活跃任务，可安全用默认沙盒 |
 | 静态三守卫 | `PluginXmlStructureGuardTest` + `BundleParityGuardTest` + `SettingsRealityGuardTest` → BUILD SUCCESSFUL（32s，0 失败） |
 | demo 工程导入 | 首次启动因 `--args` 注入换行符 `InvalidPathException: Illegal char <\n>` 失败（已记录为踩坑）；修正后点 "Trust Project" → `updateAllMavenProjects` 6 次、索引 202867 文件、`exit dumb mode` ⇒ 工程导入成功 |
@@ -66,7 +66,7 @@
 首轮验收时该分支因 demo 无语料未真机触发（原标"单测收口"）；按用户指示补语料后真机跑通。
 
 - **补的语料**（demo `8628aeb0`，已推双端）：`R2954Entity#qryOpGuideModels` 方法体内两条不同 id 的 `queryForObject`（`qOpGuideModelByName` + `qOpGuideModelByStatus`）；`R2954AoImp#sOpGuideQryMulti` 调用它作多候选锚点；`OpGuideModel.xml` 加第二条 `<select id="qOpGuideModelByStatus">`。javac `-encoding UTF-8` 编译通过、XML 合法。
-- **环境前置**：新沙盒 MPSV-ASYNCPSI 首次因 `.idea` 无 modules.xml 导致 Go to File 恒空（skill L165 陷阱）——正常停 IDE、移走 `.idea` 重起 Trust 后重导成功；配 Project SDK=JDK17；设置勾上"在调用处也显示预览图标（上一层）"。在役包 javap（ms-21.0.11）确认含 `showSelection`/`filterValidAnchors`/`resolveSelectedStatement`（T3）、`previewAnchorsValid`（T2）、`allFrameSignatures`（T1）。
+- **环境前置**：新沙盒 SQLV-ASYNCPSI 首次因 `.idea` 无 modules.xml 导致 Go to File 恒空（skill L165 陷阱）——正常停 IDE、移走 `.idea` 重起 Trust 后重导成功；配 Project SDK=JDK17；设置勾上"在调用处也显示预览图标（上一层）"。在役包 javap（ms-21.0.11）确认含 `showSelection`/`filterValidAnchors`/`resolveSelectedStatement`（T3）、`previewAnchorsValid`（T2）、`allFrameSignatures`（T1）。
 - **读数**：
   - 插件日志 `[gutter-perf] call-site pass: file=R2954AoImp.java candidates=2 markers=2`（扫描到 2 候选、出 2 枚图标）。
   - 多候选锚点行（第 48 行 `r2954Entity.qryOpGuideModels(uInQModel)`）hover tooltip：`SQL Visualizer: 该调用处共 2 条语句，点击选择`（`gutter.callSitePreview.tooltip.multi`，条数=2）。
@@ -124,4 +124,4 @@
 
 - 沙盒 IDE 已关闭、gradle daemon 已停；临时 scratch 文件、demo `.idea` 备份、过程截图已清理。
 - 补测语料已提交推送：demo `8628aeb0`（Gitee+GitHub 双端对齐）；验收文档回填提交 `4759edad8` 之后的新一笔。
-- 验收证据所在沙盒容器 `build/MPSV-ASYNCPSI` 保留（gitignore，含 `idea.log` 供复核）。
+- 验收证据所在沙盒容器 `build/SQLV-ASYNCPSI` 保留（gitignore，含 `idea.log` 供复核）。

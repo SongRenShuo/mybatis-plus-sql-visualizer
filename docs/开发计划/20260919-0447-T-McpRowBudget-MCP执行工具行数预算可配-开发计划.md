@@ -80,7 +80,7 @@ T-MRB-01（常量分层与更名）→ T-MRB-02（clamp 纯函数）→ T-MRB-03
 | T-MRB-04 | 6a69168 | 兜底形态定 **clamp**（非静态断言）——照定案「钳制不抛错」；落点=顶层 `internal channelRowBudget`（与 `drainWarnings` 同规：非 object 成员，测试加载本文件门面类时不触发 `McpDbExecutor` 的 Logger 初始化）。`executeQuery` 首行取兜底值，`collect(resultSet, rowBudget)` 按兜底值截断。 |
 | T-MRB-05 | 6a69168 | 登记表改为「行默认 ≤200 / 上限 1000（maxRows 可配，越界钳制不抛错；通道层另有兜底钳制）」。新增 `src/test/.../mcp/McpRowBudgetTest.kt`（7 例：钳制边界表 / 常量口径 / 默认输出逐字节一致 / 生效预算报数 / 通道兜底 / 接线守卫 / 登记一致性守卫）。门禁读数见下。 |
 
-**门禁读数（2026-09-19 12:45，本工作树 `mpsv-r8-mrb`，沙盒 `mpsv-r8a`）**
+**门禁读数（2026-09-19 12:45，本工作树 `sqlv-r8-mrb`，沙盒 `sqlv-r8a`）**
 
 | 门禁 | 读数 | 备注 |
 |---|---|---|

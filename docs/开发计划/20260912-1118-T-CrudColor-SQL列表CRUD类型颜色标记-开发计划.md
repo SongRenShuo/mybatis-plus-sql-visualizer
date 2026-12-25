@@ -477,7 +477,7 @@ internal class SqlListSelectionOutline(
 
 ## 实施记录
 
-- **交付分支/提交**：worktree `F:/code/Java/Gitee/SongRenShuo/mpsv-crudcolor`，分支 `t-crudcolor`（基线 master `193ada6`）。
+- **交付分支/提交**：worktree `F:/code/Java/Gitee/SongRenShuo/sqlv-crudcolor`，分支 `t-crudcolor`（基线 master `193ada6`）。
   实施提交 `ad857af`；为消除与 master 的分叉，合并 master（`dc49865`）并解 `docs/变更记录.md` 冲突 → 合并提交 `0484e51`；§3.5 色块图例追加提交。
 - **测试**：新增 44 用例——`SqlListTypeColorTest` 18（新增）+ `SqlListSelectionOutlineTest` 10（新增）+ `LogStatementClassifierTest` +3 + `SqlLogPanelRendererUiTest` +6 + `HistoryCellRendererTest` +5 + `PluginSettingsPanelBindingTest` +2。
   - 分支内自测（基线 3339）：定向 7 类 98/0/0；clean 全量 **3383/0/0/6 绿**。

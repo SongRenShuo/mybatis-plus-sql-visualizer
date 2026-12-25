@@ -137,7 +137,7 @@ fixture 其余五段全对，只有引用索引未建（同族：`pitfall-filety
 
 ## 八、端到端验收（2026-11-12，`mybatis-plus-sql-visualizer-demo/cust-big-demo`）
 
-沙盒：`build/MPSV-E2EAccept`（IU-2024.3.7.1，`runIde -PgifRobotServer=true`），在役 jar 先按 L35
+沙盒：`build/SQLV-E2EAccept`（IU-2024.3.7.1，`runIde -PgifRobotServer=true`），在役 jar 先按 L35
 用 javap/grep 核过字节（`MbgExampleCallResolver.cache/cacheHits/searchRuns/resolveCached`、
 `DataSourceSelectorResultsKt.revalidate`（`revalidateOnEdt` 已无）、`PreviewResult.retryWhenIndexReady`、
 `XmlPreviewService` 里的 `DumbService.isDumb` + `m2 skipped: dumb mode`）——**被测树＝已推树**。
@@ -199,7 +199,7 @@ M7 把 `revalidateOnEdt` 改成后台执行的 `revalidate`，而守卫仍按旧
 
 ### 缺陷 D4（已修）：同一方法里两个 Example 的条件被并成一条 WHERE
 
-用户真机验收（2026-11-12 12:57，沙盒 `MPSV-E2EAccept`，jar 12:49 含 D1 修复）：
+用户真机验收（2026-11-12 12:57，沙盒 `SQLV-E2EAccept`，jar 12:49 含 D1 修复）：
 
 ```
 [m2] trace …CustAddressMapper#selectByExample methods=1 (and/or=5 noResolve=0 notExample=0 notRooted=0 noCond=0) [example06A:5] -> criteria=5

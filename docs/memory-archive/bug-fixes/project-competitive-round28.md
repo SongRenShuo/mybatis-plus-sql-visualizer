@@ -21,7 +21,7 @@ metadata:
 - 巨文件 2264/2216/2072（SqlPreviewPanelExecution 十日 +116 未拆）；新盯防 MybatisToolPlus 35174；MyBatisProviderJump 34564 动能停滞 49→49。
 
 **API 口径两条订正（后续轮次数据面障碍已扫清）**：①`/ratings`/`/votes`/`/reviews` 全 400（同 detail），评分改走 **`/rating`（单数）**（官网页真源，Playwright 交叉验证），其 `meanVotes`/`meanRating` 恒定假值弃用只信 votes 分布；②`searchPlugins` 的 limit/size **钳制 10/页**（offset 步进翻页），结果 `cdate` 是最近更新时间非创建时间——新面孔按 id 高位判定。
-**工具坑**：DBX 本地克隆工作树停在 9-14 旧 checkout 且 agent_tools.rs 已迁路径，裸读工作树得 19/7/2367 假读数——**下轮起 DBX 一律 `git show origin/main:` 读数，禁读工作树**；盯防名单对照基线已落盘 `%TEMP%\mpsv-survey-r28\`（205 文件）。
+**工具坑**：DBX 本地克隆工作树停在 9-14 旧 checkout 且 agent_tools.rs 已迁路径，裸读工作树得 19/7/2367 假读数——**下轮起 DBX 一律 `git show origin/main:` 读数，禁读工作树**；盯防名单对照基线已落盘 `%TEMP%\sqlv-survey-r28\`（205 文件）。
 **顺手补账**：`docs/索引/开发计划.md` T-SettingsSearchA/B 两行「仅计划」滞后已订正 + 27 轮计划漏登记补齐（随 014eeda9）。
 
 **执行形态**：三路并行（A 抓取/B 盘点 Explore/C 专项），C 路首派撞会话并发限制后单派补齐——并发铁律 ≤3 再次生效。

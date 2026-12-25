@@ -20,7 +20,7 @@ metadata:
 
 **新平台坑（javap 243 实证，进架构文档 02）**：`NewDataSourceActionGroup.update` 要求 DataContext 带 `DatabaseView.DATABASE_VIEW_KEY`（`isDataSourceActionsEnabled`），**整组直弹必置灰**——须取驱动子项自渲染（子项 `LocalDataSourceManager$2.actionPerformed` 只读捕获字段，无 DataContext 依赖）；另 `ActionGroup.children` 在 Kotlin 不解析（须 `getChildren(null)`，OverrideOnly 但仓内有 `delegateChildren` 先例）；测试桩 `val delegate` 与 `fun getDelegate()` 撞 JVM 签名（改 `inner`）。
 
-**读数**：定向 31/0/0（DsListAddSourceTest 12 新 + ChooseDataSourceTakeover 3 / PreviewPreparePick 8 / PreferredMiss 6 / TakeoverUpdateThreadGuard 2；独立沙盒 MPSV-DsList，临时 sandboxContainer 已还原未入库，并行登记 t-dslist 已注销）；反向三探针（merge 无名丢弃 / buildRunnerItems 回落 / 摘添加项）→ 12 例恰 3 失败，逐字还原后 31/0。
+**读数**：定向 31/0/0（DsListAddSourceTest 12 新 + ChooseDataSourceTakeover 3 / PreviewPreparePick 8 / PreferredMiss 6 / TakeoverUpdateThreadGuard 2；独立沙盒 SQLV-DsList，临时 sandboxContainer 已还原未入库，并行登记 t-dslist 已注销）；反向三探针（merge 无名丢弃 / buildRunnerItems 回落 / 摘添加项）→ 12 例恰 3 失败，逐字还原后 31/0。
 
 **not run**：真机 GUI 走查（计划 §八 1~6，含 P-5 回调时机与取消不落空源、P-1 `[M36][DsList]` 取证日志读数、P-2 262/263 驱动弹层行为）、resolveLocalDataSource delegate 成功路真反射（默认 test 沙盒无 Database jar；退化路＋注入桩语义路已验）、全量门禁（收口按纪律补 `mode=gate`）。
 

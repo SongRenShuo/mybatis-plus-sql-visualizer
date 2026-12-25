@@ -1,15 +1,15 @@
 ---
 name: project-m37-competitive-fusion
-description: M37/M38 竞品融合分支（worktree mpsv-m37 独占）——六里程碑+master 48 提交已合入并全量验证(2026-09-04)：EXPLAIN 达梦/金仓真机矩阵、81 场景金样、7 缺陷修复；logAutoOpen 弹回缺口待用户拍板
+description: M37/M38 竞品融合分支（worktree sqlv-m37 独占）——六里程碑+master 48 提交已合入并全量验证(2026-09-04)：EXPLAIN 达梦/金仓真机矩阵、81 场景金样、7 缺陷修复；logAutoOpen 弹回缺口待用户拍板
 metadata:
   node_type: memory
   type: project
   originSessionId: sess_d410d5ac-6c86-4184-98b4-07915d04de86
 ---
 
-M37「P-立项-06 竞品精华融合」六个里程碑已于 2026-09-02 在 git worktree `F:\code\Java\Gitee\SongRenShuo\mpsv-m37`（分支 `feature/m37-competitive-fusion`，基点 master fa5fa50）实现并分里程碑提交（2f3c533 / eb27063 / c64028c / 83f15b6 / 9b3207f / 55f2d87 / fbbd7dd / aa47fd2），全量平台测试绿 + UI 分片 testShard1/2 绿（UpdateSectionTest 一例负载 flaky 单独跑通过）。EXPLAIN 真机矩阵已用 DBX 通道实证并放开达梦/金仓（aa47fd2）。**2026-09-05 分支已合入 dev**（dev 全量合并，合并提交 23ca4dc，JpaGutter 冲突弃本分支前置守卫保 dev 三锚点结构，见 [[project-dev-merge-all-branches]]）；仍未合 master、未 push。**gutter 反查/自动展开/生成测试按钮的 runIde 沙盒视觉验证未做**（技术上可 computer-use 自动化，M36 系列先例；只有沙盒内配数据源密码才需人工）。
+M37「P-立项-06 竞品精华融合」六个里程碑已于 2026-09-02 在 git worktree `F:\code\Java\Gitee\SongRenShuo\sqlv-m37`（分支 `feature/m37-competitive-fusion`，基点 master fa5fa50）实现并分里程碑提交（2f3c533 / eb27063 / c64028c / 83f15b6 / 9b3207f / 55f2d87 / fbbd7dd / aa47fd2），全量平台测试绿 + UI 分片 testShard1/2 绿（UpdateSectionTest 一例负载 flaky 单独跑通过）。EXPLAIN 真机矩阵已用 DBX 通道实证并放开达梦/金仓（aa47fd2）。**2026-09-05 分支已合入 dev**（dev 全量合并，合并提交 23ca4dc，JpaGutter 冲突弃本分支前置守卫保 dev 三锚点结构，见 [[project-dev-merge-all-branches]]）；仍未合 master、未 push。**gutter 反查/自动展开/生成测试按钮的 runIde 沙盒视觉验证未做**（技术上可 computer-use 自动化，M36 系列先例；只有沙盒内配数据源密码才需人工）。
 
-**2026-09-04 T-MergeM37：master（48 提交，JOIN 图原生框架 T-Dgm/T-Embed 全链 + JdbcTemplate/@NamedQuery 预览 + v2026.9.4）已反向合入本分支**——该分支长期被 worktree `mpsv-m37` 独占，git 操作须在该目录做（主工作区 checkout 会报 already used by worktree）。合并提交 94ee161（git 实际冲突仅 4 文件）+ 修复 81a8636 + 交付记录 f6a898e，分支现领先 origin 56 提交**未 push**。冲突裁决：JpaGutter 双守卫收敛为 master `DerivedMethodLocator.isRepositoryMethod` 单入口；marketplace 页保 master 删 HEADER/LOGO + M37.0 TAGLINE；设置面板复选框取 master 基线 22。语义冲突 1 处：历史回环测试按 master T-SqlDuration 读回剥分号行为对齐（`SqlLogFileReader` 读端 `removeSuffix(";")`）。全量 3200/0 绿，verifyPlugin IU-243/253/262 通过。收尾追加（同日）：bundle 重复 key `gutter.pages.accessible.name` 去重（eb426b5——中英各两处、值相同，保留 55 行与 tooltip 成组处，删后追加重复，行为零变化）；功能使用说明落盘 `docs/架构设计/M37M38新增功能-说明文档.md`（021f4a8，入口/用法/EXPLAIN 方言矩阵/已知边界，仓库 docs/MEMORY.md 索引已登记并补漏登的预览触发面清单行）。
+**2026-09-04 T-MergeM37：master（48 提交，JOIN 图原生框架 T-Dgm/T-Embed 全链 + JdbcTemplate/@NamedQuery 预览 + v2026.9.4）已反向合入本分支**——该分支长期被 worktree `sqlv-m37` 独占，git 操作须在该目录做（主工作区 checkout 会报 already used by worktree）。合并提交 94ee161（git 实际冲突仅 4 文件）+ 修复 81a8636 + 交付记录 f6a898e，分支现领先 origin 56 提交**未 push**。冲突裁决：JpaGutter 双守卫收敛为 master `DerivedMethodLocator.isRepositoryMethod` 单入口；marketplace 页保 master 删 HEADER/LOGO + M37.0 TAGLINE；设置面板复选框取 master 基线 22。语义冲突 1 处：历史回环测试按 master T-SqlDuration 读回剥分号行为对齐（`SqlLogFileReader` 读端 `removeSuffix(";")`）。全量 3200/0 绿，verifyPlugin IU-243/253/262 通过。收尾追加（同日）：bundle 重复 key `gutter.pages.accessible.name` 去重（eb426b5——中英各两处、值相同，保留 55 行与 tooltip 成组处，删后追加重复，行为零变化）；功能使用说明落盘 `docs/架构设计/M37M38新增功能-说明文档.md`（021f4a8，入口/用法/EXPLAIN 方言矩阵/已知边界，仓库 docs/MEMORY.md 索引已登记并补漏登的预览触发面清单行）。
 
 EXPLAIN 真机矩阵（DBX，2026-09-02）：MySQL 5.7/8.4 `EXPLAIN FORMAT=JSON` 双版本通过；PG 16 `EXPLAIN (FORMAT JSON, VERBOSE)` 通过；金仓 V8 `EXPLAIN (FORMAT JSON)` 通过（连 VERBOSE 变体未测，渲染保守用 FORMAT JSON）；DM8 原生 `EXPLAIN <sql>` 通过（#NSET2 计划）；MariaDB 实例暂不可达（同 MySQL 语法族）。Oracle/SQLServer 保持 null 降级。
 

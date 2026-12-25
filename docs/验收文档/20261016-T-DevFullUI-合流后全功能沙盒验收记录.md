@@ -13,7 +13,7 @@
 - 首次批次合并提交：`667d7d15`，父提交 `9e5e87cf`、`39473a6b`；第一批沙盒由该提交构建，实际插件哈希见第一批记录。最新B8运行包及哈希见第八批；PID57840已正常GUI退出，runIde退出0并自动注销，未强杀，主demo工作树干净。
 - 启动前编译：243配置下 `compileKotlin compileTestKotlin -Pkotlin.incremental=false --no-configuration-cache` 成功，2026-10-16 17:54:44退出0，3m4s；尚未执行本次定向/全量测试，不能记为UI通过。
 - 目标平台：默认 IU 2024.3.7.1（243）；不使用 gifRecord 切换262。
-- 独立沙盒容器：`build/MPSV-MasterMerge-UI243`，通过 `.local/master-merge-ui243.init.gradle` 配置并关闭runIde自动重载，防止后台修复构建改变本批在验版本；实际子目录、PID、全屏/置顶证据待启动后记录。
+- 独立沙盒容器：`build/SQLV-MasterMerge-UI243`，通过 `.local/master-merge-ui243.init.gradle` 配置并关闭runIde自动重载，防止后台修复构建改变本批在验版本；实际子目录、PID、全屏/置顶证据待启动后记录。
 - 演示工程：`F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo`。启动前工程干净，8081～8088无监听；本地MySQL已实测8.0.12可连接。
 - 旧统一门禁7787/0/0/10不覆盖本次合流，旧UI结果只作准备参考。
 
@@ -34,7 +34,7 @@
 | U09 | 调用栈与最近执行 | 深栈两端、内部折叠、摘要点击/悬停、逐帧跳转、复制全文；最近执行多选/编辑/完整预览 | 部分：已验B1完整预览栈弹层内部折叠、省略24帧提示和业务帧可见，列表跳Java定位到58行；待深栈两端、摘要可读性/悬停、逐帧跳转/复制全文及最近执行专项 |
 | U10 | Kotlin主动入口降级 | 构造行/选择区给限制说明、无假gutter；普通行不误报、Java正对照 | **通过**：批C 自动化 5 步 13 断言——构造行与选择区 Alt+Shift+Q 均弹「Kotlin Wrapper 暂不能可靠预览」（文案逐字对齐含「没有生成猜测 SQL」，frame bc-U10-ctor/selection-balloon）、无预览浮窗、普通行负例只给「未找到 SQL 源」类提示不误报、Java 正对照 7 个插件 gutter 且预览浮窗在；「检出 8/9 个疑似 gutter」为探针几何误检（人工核图 46 行行号区仅 IDE 灯泡无插件图标，frame bc-U10-ctor-line-balloon）；负例通知全文在案：『未在光标处找到可预览的 SQL 源。支持：MyBatis-Plus Wrapper 调用链、IService/BaseMapper 内置方法、mapper XML / 注释 SQL（@Select 等）、MyBatis-Plus-Join 关联、JPA 派生方法 / JPQL / HQL / Criteria、Hibernate、JdbcTemplate 日志行……』 |
 | U11 | 三类持久数据清理 | 逐项取消/确认；捕获目录不擅删；历史/收藏/参数/方案边界；旧面板/迟到写回不复活；重启 | 部分：已验B3末两类清理确认框明示范围和互不删除边界并选择No；待三类逐项确认/取消完整覆盖、实际删除边界、捕获目录保护、旧面板/迟到写回及重启；**清空实测**：点清空按钮 → 列表由 #1/#2/#3 变空态（双通道诊断行完整，frame u11-1）；「重启不复活」由内存态语义+批 B 重启列表初始为空共同支撑；SQL 历史文件不受清空影响（读回验证已在案）；**重启不复活多重实证**：捕获条目为内存态（LogSqlEntry），本轮三次重启（批 B 首会话/5588/50316/49552 各次）后 SQL 日志列表均初始为空；清空后列表空态在清空与后续重启后一致。|
-| U12 | O145/V178来源方言 | 注解/XML/Wrapper/JPA/HQL、目录继承/文件覆盖、模块/定义owner；显式scope无法解析为UNAVAILABLE，旧日志不猜URL | 部分：已验B1 Wrapper与B2 XML真实入口生成SQL、B2不同宿主嵌入模型输出未串兄弟模型；**双项目历史隔离真机实证（本次补验）**：Open 切换至 `mpsv-walk-proj` 后其「SQL 历史」页签为空态（「暂无历史 SQL。执行 SQL 后自动记录……」，frame img_u12isol-walk-hist）——demo 工程 5 个历史文件**不跨项目出现**，`projectIdentity=SHA256(规范化 basePath)` 的隔离语义真机成立（ExplainPlanHistorySessionTest 4/0/0 佐证：known UUID 不跨目标/方言/格式/SQL）；待来源方言专项、注解/JPA/HQL全入口、目录/文件覆盖、模块/定义owner、UNAVAILABLE及旧日志不猜URL |
+| U12 | O145/V178来源方言 | 注解/XML/Wrapper/JPA/HQL、目录继承/文件覆盖、模块/定义owner；显式scope无法解析为UNAVAILABLE，旧日志不猜URL | 部分：已验B1 Wrapper与B2 XML真实入口生成SQL、B2不同宿主嵌入模型输出未串兄弟模型；**双项目历史隔离真机实证（本次补验）**：Open 切换至 `sqlv-walk-proj` 后其「SQL 历史」页签为空态（「暂无历史 SQL。执行 SQL 后自动记录……」，frame img_u12isol-walk-hist）——demo 工程 5 个历史文件**不跨项目出现**，`projectIdentity=SHA256(规范化 basePath)` 的隔离语义真机成立（ExplainPlanHistorySessionTest 4/0/0 佐证：known UUID 不跨目标/方言/格式/SQL）；待来源方言专项、注解/JPA/HQL全入口、目录/文件覆盖、模块/定义owner、UNAVAILABLE及旧日志不猜URL |
 | U13 | UUID学习/注入/刷新 | 实际SqlFile、执行后学习、重命名/改测试URL/删除重建、清绑定、跨项目、迟到预热 | 待验 |
 | U14 | session与active双闸 | 两路径分别验证；手动冲突阻断、自动重渲染零提交后二击、已编辑不覆盖；未知QUERY确认取消/未知写拒绝 | 部分：已验B1同源session创建及SUBMITTED、绑定后37行；B6未知EXPLAIN阻断，DELETE仅前置写确认取消。B8 UI-014续修复验：源选择等待253秒后正常创建MySQL UUID会话，确认再等约505秒点No显示已取消且无SUBMITTED/原焦点SEVERE（frame-935a2641/66c752e3）；重试两阶段确认Yes后10:45:44.405 SUBMITTED，结果id=1一行且回执正确（frame-2b825722）。待active独立路径、手动冲突、自动重渲染零提交后二击、编辑保护及后续未知DML闸，不以取消/等待闭环代证双闸全组 |
 | U15 | R42/快捷模板/旁路 | EXPLAIN/COUNT/抽样、日志转SQL、影响面；长WHERE保末尾条件正例1/负例3，无WHERE/多表/注入负例 | 部分：已验B1预览EXPLAIN真实MySQL表格、B2日志转SQL双行还原；B6主编辑器COUNT返回41、抽样10行。B7 UI-015预览选表名三模板启用、整SQL禁用且保留基础动作；B8同预览入口COUNT于11:05:47.751 SUBMITTED并返回41，抽样返回10行，原预览SQL/id71未变（frame-a02fdf2f/38181c91）。B8日志还原未知QUERY取消与Yes真实提交回执复验见UI-014；待预览快捷模板EXPLAIN、其他旁路/影响面、长WHERE正反例及无WHERE/多表/注入负例，不将两入口COUNT/抽样正例升级整组 |
@@ -153,7 +153,7 @@
 
 ## 第二批修复合流与复验
 
-首批沙盒通过原生Exit后，运行中演示应用Terminate卡在Waiting for process detach；90秒有界等待结束仍在运行，已先保存JDK8线程现场，再按IDE原生Kill process结束本次应用。归属核实为PID24408、父54712、命令行含本次MPSV-MasterMerge-UI243 agent路径；没有操作其他进程。随后runIde任务退出0。线程现场见会话日志call_BS521Rpri31WTvUICa2mT7yM-stdout.log，归因未定，不预判插件关闭死锁。原始界面保持667d7d15直到本批结束。
+首批沙盒通过原生Exit后，运行中演示应用Terminate卡在Waiting for process detach；90秒有界等待结束仍在运行，已先保存JDK8线程现场，再按IDE原生Kill process结束本次应用。归属核实为PID24408、父54712、命令行含本次SQLV-MasterMerge-UI243 agent路径；没有操作其他进程。随后runIde任务退出0。线程现场见会话日志call_BS521Rpri31WTvUICa2mT7yM-stdout.log，归因未定，不预判插件关闭死锁。原始界面保持667d7d15直到本批结束。
 
 - UI-001：原修复b0433976→dev `0bc74e37`，独立定向27/0/0/0，撤首列过滤2/2红、恢复27绿。
 - UI-002：原修复8fd89abc→dev `1d8c41bc`；此前并非中断，而是主动留待测试。用户要求检查后已恢复原代理补验：两类18/0/0/0，临时R61标签4/4红，恢复18绿；证据记录09c8c978留在独立分支。
@@ -265,7 +265,7 @@ UI012完整容器几何探针67a57e9f已合dev 6e15b820，只有测试，没有�
 
 第四批退出再次出现MP应用Waiting for process detach。核登记及命令行确认仅自有PID17744/父23656，JDK8线程现场取证后原生Kill结束应用；PID已消失仍有残留运行确认，选择Disconnect后runIde退出0。第五批两次前置检查因此安全停止，未启动Gradle，第三次已重新后台发起。线程复核未见ShutdownHook执行或关停锁，Tomcat仍正常服务等待，agent sender是daemon且实际JAR读超时1s，不能归因sender或已修helper；下一步需同MP/JDK8单变量禁注入且禁自动attach的A/B，尚未做。证据会话call_3uFZfaT3mUdBBBtv84GA7NPG-stdout.log，UI frame-6dd1b4ab/c1bd5024。
 
-第五批首轮四类90/0/0/0：Presentation5、DedupeIndex15、Buffer59、TailFollow11。UI012两比例完整容器测试均绿，125%模型10/首尾bounds与preferredHeight1070、viewport和滚动最大值一致，未复现现场；不能称UI012修复。测试主动递归布局与原生真机仍有差异，已续派仅显式系统属性开启的真实滚底几何日志探针，不输出SQL/参数、不改布局，以便下轮现场定因。UI013两生产闸门临时摘除后首次被新并行登记R3前置拦截，旧XML90绿不是反向结果；核实R3独立沙盒后实际运行90项恰6红（五个去重保真、一个徽章），其余原用例不退化。立即恢复，合入属性门控现场探针e90cf202后四类92/0/0/0（新增两项默认关闭/隐私诊断），src/main反向探针清除。第五批runIde仅本地init加-Dmpsv.ui012.diagnostics=true，供真实滚底前后几何取证，不自动布局救绿；当前UI012仍未修。
+第五批首轮四类90/0/0/0：Presentation5、DedupeIndex15、Buffer59、TailFollow11。UI012两比例完整容器测试均绿，125%模型10/首尾bounds与preferredHeight1070、viewport和滚动最大值一致，未复现现场；不能称UI012修复。测试主动递归布局与原生真机仍有差异，已续派仅显式系统属性开启的真实滚底几何日志探针，不输出SQL/参数、不改布局，以便下轮现场定因。UI013两生产闸门临时摘除后首次被新并行登记R3前置拦截，旧XML90绿不是反向结果；核实R3独立沙盒后实际运行90项恰6红（五个去重保真、一个徽章），其余原用例不退化。立即恢复，合入属性门控现场探针e90cf202后四类92/0/0/0（新增两项默认关闭/隐私诊断），src/main反向探针清除。第五批runIde仅本地init加-Dsqlv.ui012.diagnostics=true，供真实滚底前后几何取证，不自动布局救绿；当前UI012仍未修。
 
 ### UI012归因勘误：不是末条不可达
 
@@ -293,7 +293,7 @@ UI015预览快捷模板入口漏接：注解预览已选中user，右键只有Cu
 
 UI015独立四类69绿、摘模板引用69项恰3红、恢复69绿，跨243/253/262 EditorEx菜单API签名已核；合dev 891d5718/55e27661，当前运行包尚未包含，待下一批GUI。UI014首版静态复核指出排队覆盖/取消和缺编辑器路径可能漏终态，已回交补齐，未合入。主编辑器XML里右键未弹与全局快捷键warning未证因果：实际warning发生预览关闭恢复动作，只LOG.warn不throw，不能凭此归菜单失败。
 
-退出A/B对照在途：关闭增强设置后停止旧agent进程28932仍需第二次原生强停，随后同IDE/同JDK8/同MybatisPlus配置重新Run，PID18824父35652，实查命令行MPSV-agent=false、idea_rt=true。执行同十条只读查询后按同一普通Stop，后台WaitForExit(90s)实测Exited=false、ObservedMs=90015（call_nQz5uTwwBD2vPfmGSLJjA5GA-stdout.log）。无MPSV agent仍复现普通Stop不退出，故MPSV agent不是必要条件，不按插件ShutdownHook死锁修；不能进一步外推IDE侧插件完全无影响。未把“关闭采集但agent仍在”冒充无agent对照。
+退出A/B对照在途：关闭增强设置后停止旧agent进程28932仍需第二次原生强停，随后同IDE/同JDK8/同MybatisPlus配置重新Run，PID18824父35652，实查命令行SQLV-agent=false、idea_rt=true。执行同十条只读查询后按同一普通Stop，后台WaitForExit(90s)实测Exited=false、ObservedMs=90015（call_nQz5uTwwBD2vPfmGSLJjA5GA-stdout.log）。无SQLV agent仍复现普通Stop不退出，故SQLV agent不是必要条件，不按插件ShutdownHook死锁修；不能进一步外推IDE侧插件完全无影响。未把“关闭采集但agent仍在”冒充无agent对照。
 
 U15主编辑器模板正例：Java注解27行选user，右键SQL快捷模板三项可见；COUNT选mp_demo，原生结果41（frame-9a780984），08:46:28明确native query SUBMITTED。随后抽样10行复用本地目标，原生Output实证`SELECT * FROM user LIMIT 10`并取回10行（frame-a13f4c1c），不能依据仍显示COUNT的旧控制台标题判断实际SQL。预览模板待UI015新包；XML注入区菜单未触达而Java可达，仍不据无菜单推断模板业务执行失败。
 
@@ -311,7 +311,7 @@ U23命名快照继续：注解selectByAnnotationId设id71另存UI-Shared，改�
 
 UI014续修381a9ad8已合dev dd0f8347：真实popup选择dispose也会canceled，新增choiceAccepted防误取消；用户选择/确认期间暂停后台预算，后台真超时单独BLOCKED。独立60绿/撤保护44项4红/恢复60绿，当前运行包仍旧，下一批需合流门禁及长等待GUI复验。临时几何诊断清理cb9811b6已合6d24b4ba，独立TailFollow11绿，最终统一门禁仍待。
 
-第七批退出前发现无MPSV-agent业务PID61704（父22516）实际仍在运行，09:29:15启动，日志明确enhanced-disabled且未attach。对应此前Shift+F10尝试“上下文菜单”，该键在IDE默认实际为Run，故这不是后台自启或产品缺陷；已勘误“不启动业务应用”的操作记录，后续不再用Shift+F10当菜单键。该次应用在已授权只读demo范围，无新写库操作。退出确认按实际存活进程处理，未把它当死会话直接Disconnect。
+第七批退出前发现无SQLV-agent业务PID61704（父22516）实际仍在运行，09:29:15启动，日志明确enhanced-disabled且未attach。对应此前Shift+F10尝试“上下文菜单”，该键在IDE默认实际为Run，故这不是后台自启或产品缺陷；已勘误“不启动业务应用”的操作记录，后续不再用Shift+F10当菜单键。该次应用在已授权只读demo范围，无新写库操作。退出确认按实际存活进程处理，未把它当死会话直接Disconnect。
 
 ## 第八批交互等待复验
 
@@ -351,7 +351,7 @@ UI018原路径复验：DELETE id71回滚输入单列快照id/71生成INSERT正�
 
 U36/U29万条真实UI补验：将已核合成文件不覆盖复制到当前ui004-b5目录，刷新后显示10000条（frame-eac690af），打开首屏同结构徽章10000（frame-b50185e7）。搜索UI_MATCH显示1000条（frame-289d20ac），精准搜索id = 10000 AND能取得末条#10000（frame-914a1052）；小写ui_match开启大小写敏感为0条，关闭立刻恢复1000条（frame-fecdb046/835c2f5e）。End先到当前30条批次末端，下一次再触发追加；已核既有30条惰性模型，不误报数据丢失，尚未以连续滚动遍历全万条。
 
-用户现场新增需求：SQL历史页参照日志页增加“滚动到底部”按钮。已派独立工作树`mpsv-devui-history-bottom`/分支`t-devui-history-bottom`后台实施，要求复用现有图标文案、跳到当前过滤集合真实末条而非仅已加载30条；不阻塞主控其他验收。首件2cdd1b12已合dev6cd42588，真实工具栏动作三类46/0/0/0（新动作5、导航17、搜索24），摘批量补齐5项3红，恢复46绿，主控核XML。复用ArrowDown与中性scrollBottom文案，不宣称实时跟随；文件态隐藏、空态禁用，一次addAll补齐过滤全集后同步到底。待下一包GUI及窄宽复验。
+用户现场新增需求：SQL历史页参照日志页增加“滚动到底部”按钮。已派独立工作树`sqlv-devui-history-bottom`/分支`t-devui-history-bottom`后台实施，要求复用现有图标文案、跳到当前过滤集合真实末条而非仅已加载30条；不阻塞主控其他验收。首件2cdd1b12已合dev6cd42588，真实工具栏动作三类46/0/0/0（新动作5、导航17、搜索24），摘批量补齐5项3红，恢复46绿，主控核XML。复用ArrowDown与中性scrollBottom文案，不宣称实时跟随；文件态隐藏、空态禁用，一次addAll补齐过滤全集后同步到底。待下一包GUI及窄宽复验。
 
 主控同时继续U29/U36：返回文件态后搜索2026-10-17恰一文件（frame-f3c8e1ff）；打开真实658条文件后SQL搜索框清空且首屏恢复真实来源（frame-532c15e5），搜索合成哨兵UI_MATCH为0（frame-9b16c06e），没有把另一万条文件混入。该顺序验证文件边界，不代证受控迟到竞态。
 
@@ -367,7 +367,7 @@ UI016完整IDE退出复验未完全通过：本批15:17:02/15:20:30两次native 
 
 ## 支持平台MCP真实验收
 
-独立262.9437.185沙盒`build/MPSV-FullUI-MCP262`，PID3128，主窗口39260140已全屏；未在日常IDE操作，未开启试用或代登录。通过既有gifRecord配置启动，仅用于支持能力验证，不作为243门禁或发行包。运行JAR6,069,984字节、SHA256 `9ca4d8442cff2baa8e86cad4e2daa68acdbaacbac0108b369f988b7ed07c9a0c`。原生UI启用MCP，监听127.0.0.1:64342归属PID3128已实查。
+独立262.9437.185沙盒`build/SQLV-FullUI-MCP262`，PID3128，主窗口39260140已全屏；未在日常IDE操作，未开启试用或代登录。通过既有gifRecord配置启动，仅用于支持能力验证，不作为243门禁或发行包。运行JAR6,069,984字节、SHA256 `9ca4d8442cff2baa8e86cad4e2daa68acdbaacbac0108b369f988b7ed07c9a0c`。原生UI启用MCP，监听127.0.0.1:64342归属PID3128已实查。
 
 - 真实tools/list恰11个sqlv工具。8个静态工具逐个调用成功并核正文：片段渲染、日志还原、无WHERE危险检查、无before-image回滚拒绝、性能建议、实体CRUD、SQL转Java、Mapper检查。完整请求/响应保存在`build/ui262-mcp-static-first.json`，日志8条MCP-AUDIT为OK。不以声明数代证调用成功。
 - 单项关sqlv_render_logs并Apply后，直接已知工具名调用返回isError=true/Tool not found，平台已移除注册且未执行工具；这是平台拒绝证据，不冒充插件内部TOOL_DISABLED路径。恢复后调用成功。
@@ -646,8 +646,8 @@ robot 机制 A 生效后重跑 U17/U19/U30/U43，两轮结果同批失败——*
 ## 全量门禁终局（2026-10-18，第 10 轮全绿）
 
 - 修复分支 `t-uifix-gate9`（dispose 守卫 + smoke 收窄 + 零窗口直写，正向 50/50+65 例组合连续绿、反向 B 未修复树复现 victim 红）并入 dev `5da5d2d4`。
-- **第 10 轮全量（独立沙盒 MPSV-Gate10 + 登记表隔离）：合并读数 7918 例 / 0 失败 / 0 错误 / 10 跳过——全绿**。首轮 shard1 唯一红为新增守卫类未登记元守卫清单（20260923 已知族），补登记 `e9ca529e` 后 shard1 重跑 1582/0/0/2；shard1 来自登记后重跑，shard2~5 为原收集（登记行只影响元守卫内部清单）。**此前 5 轮轮番单红的 exec-doc 冲突族在本轮零复发**。
-- 后续收尾事项：`build.gradle.kts` 的 Gate10 临时沙盒行已按承诺还原（未入库）；`mpsv-uifix-gate9` 工作树保留（其 build.gradle.kts 含同款临时行未提交）。
+- **第 10 轮全量（独立沙盒 SQLV-Gate10 + 登记表隔离）：合并读数 7918 例 / 0 失败 / 0 错误 / 10 跳过——全绿**。首轮 shard1 唯一红为新增守卫类未登记元守卫清单（20260923 已知族），补登记 `e9ca529e` 后 shard1 重跑 1582/0/0/2；shard1 来自登记后重跑，shard2~5 为原收集（登记行只影响元守卫内部清单）。**此前 5 轮轮番单红的 exec-doc 冲突族在本轮零复发**。
+- 后续收尾事项：`build.gradle.kts` 的 Gate10 临时沙盒行已按承诺还原（未入库）；`sqlv-uifix-gate9` 工作树保留（其 build.gradle.kts 含同款临时行未提交）。
 
 U25/U12/U13 本轮真机（重建后沙盒）：方法预览头部显示 `方言: MySQL（模块已学数据源）  XML select: annotation`，证明方言由模块数据源学习得出；「执行计划」绑定数据源后执行 `EXPLAIN SELECT * FROM mp_demo.user WHERE id = 91`，Database 控制台返回原生 MySQL 计划表格（列：id/select_type/table/partitions/type/possible_keys/key/key_len/ref/rows/filtered/Extra），同时弹出「结构化执行计划视图不可用，已回退原生控制台：当前无结果集含有可解释数据源（先在控制台里执行一次查询即可）」——结构化开关默认关闭时的回退文案与 B1 原生表格路径均复现。为打通该路径，把 kotlin_demo@localhost 数据源密码补齐为 demo 应用 `application.yml` 中的本地 MySQL 口令（root/root，仅本地测试库）。
 
@@ -669,7 +669,7 @@ U36 屏蔽规则本轮真机：日志面板漏斗打开「管理 SQL 屏蔽规�
 
 ## 验收终版汇总（2026-10-18 收口时点，批 A/B/C/D 后）
 
-**环境**：243 沙盒 `MPSV-MasterMerge-UI243`（runIde，`-PgifRobotServer=true` 机制 A 装入 robot-server 0.11.23，8580 连通 324 根节点）；demo 工程含 dbx_test@dbx-test-host（PG 16.14，口令入 IDE，Until restart）。
+**环境**：243 沙盒 `SQLV-MasterMerge-UI243`（runIde，`-PgifRobotServer=true` 机制 A 装入 robot-server 0.11.23，8580 连通 324 根节点）；demo 工程含 dbx_test@dbx-test-host（PG 16.14，口令入 IDE，Until restart）。
 
 **本轮实锤转增的组**：
 - U25：PG 树（Limit/Parallel Aware/Async Capable/Startup·Total Cost/Plan Width/Seq Scan）+ SEQ_SCAN 体检 + 计划跨重启读回（快照 #0d5b5db5 + 「计划无变化」对比链）

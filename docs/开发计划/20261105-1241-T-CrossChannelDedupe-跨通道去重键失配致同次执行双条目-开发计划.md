@@ -164,7 +164,7 @@ crossKey = logTimeKey(entry) + '\u0002' + logTimeParamSignature(entry.params)
 
 **2026-11-05 本地复现已证实第 3 条**（复现分支 `t-cross-channel-dedupe-repro` 提交 `7642a00b`，只加测试文件）：
 
-用本地 SQL Server 2022（`127.0.0.1:14333`，容器 `mpsv-mssql` 原为 Exited，`docker start` 后可用）真跑了一条 12 参数 INSERT，两侧 rawSql 完全一致，还原后**只有第 10、11 个参数不同**：
+用本地 SQL Server 2022（`127.0.0.1:14333`，容器 `sqlv-mssql` 原为 Exited，`docker start` 后可用）真跑了一条 12 参数 INSERT，两侧 rawSql 完全一致，还原后**只有第 10、11 个参数不同**：
 
 ```
 10: setBoolean(java.lang.Boolean)   = true            console `true`        agent `'true'`

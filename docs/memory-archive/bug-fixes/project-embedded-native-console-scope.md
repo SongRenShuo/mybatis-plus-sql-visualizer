@@ -52,7 +52,7 @@ metadata:
 
 ### 接管验证状态（20261102 收尾：端到端已通过）
 
-**沙盒（`MPSV-Takeover-262`，IU 262.9437.185）只验到前置**：`installed:` / `update: text='MySQL'` /
+**沙盒（`SQLV-Takeover-262`，IU 262.9437.185）只验到前置**：`installed:` / `update: text='MySQL'` /
 `getChildren: project=true, file=.../exec/mpsql-exec.sql` 三条都在，但控制台挂不起来
 （`runners=0` + 平台 `No data sources loaded` + exec 文件 `GenericSQL->MySQL` 替换发生在枚举之后
 且 dumb 任务 cancelled），没有工具栏，下拉无从点验 → 改由用户在日常 IDE 自验。
@@ -119,7 +119,7 @@ metadata:
    反向验证：把 `stillMounted` 判据摘掉，第一条**恰 1 红**，恢复复绿（提交 `9284ff29`）。
 2. **平台集成测试 + 真库**：`DbConsoleIntegrationTest` 那套（`./gradlew testDatabase`），跑真
    `JdbcConsole`（prepare → attach → execute → 结果组件换入），覆盖结果组件归属/swap。
-3. **IDE 内一键触发**：加隐藏动作或 `-Dmpsv.acceptance=…` 开关，启动后自动跑全流程写报告；
+3. **IDE 内一键触发**：加隐藏动作或 `-Dsqlv.acceptance=…` 开关，启动后自动跑全流程写报告；
    只用来验「平台抢走控制台的真实时机」（需要真 IDE 的组件树）。
 
 纪律：纯 UI 结构类缺陷（挂载 / 回收 / 早退）**先写第 1 类用例复现**，GUI 只做最终确认；

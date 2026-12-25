@@ -4,7 +4,7 @@
 - 任务编号：T-ReverseGroupLogicDelete
 - 来源：用户 2026-10-21 真实项目报障（cyzc-platform `CarOccupyOrderService#buildBaseWrapper`）。预览 SQL 转 Java 后生成结果与原代码不一致，用户点出两处：「getDeleted 是否多余」与「nested vs and」。
 - 性质：缺陷修复（反向链路生成语义错误，不涉及正向渲染）
-- 实施分支：自 master 新建工作树 `mpsv-reverse-group-ld` / 分支 `t-reverse-group-ld`
+- 实施分支：自 master 新建工作树 `sqlv-reverse-group-ld` / 分支 `t-reverse-group-ld`
 
 ---
 
@@ -98,7 +98,7 @@
 | 日期 | 事项 |
 |---|---|
 | 2026-10-21 | 立项。用户真实项目报障，MP 3.5.15 独立探针取证三处缺陷。 |
-| 2026-10-21 | 工作树 `mpsv-reverse-group-ld` / 分支 `t-reverse-group-ld`，自 master `6f3d0e83`。 |
+| 2026-10-21 | 工作树 `sqlv-reverse-group-ld` / 分支 `t-reverse-group-ld`，自 master `6f3d0e83`。 |
 | 2026-10-21 | 修复 1+3 落地：`renderGroupChildren` 子组方法选择改为 `negated → not` / `父组 OR → or` / 其余 `nested`；OR 组内非取反子组不再预发 `.or()` 分隔符（由 `or(wN -> …)` 直接承载连接）。取反子组仍预发 `.or()`——实测 `.or()` 后接 `.not()` 保留 OR，无需合并。 |
 | 2026-10-21 | 修复 2 落地：`EntityTarget` 增 `logicDeleteColumn` / `logicDeleteValue`；`filterConditions` 增 entity 参数并过滤注入条件（`=` 且值为未删除值）；select 投影同步过滤；注释头补一行说明。逻辑删除值由 UI 层读 `ProjectPluginSettings.effectiveLogicDeleteValue()` 传入，`SqlToJavaConverter` 保持纯函数（前提 1 按退化方案处理，未在生成器内读设置）。 |
 | 2026-10-21 | 定向：`reverse.*` 306 例 + `log.SqlToJavaPanel*` + `actions.*` **全绿**。 |

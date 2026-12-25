@@ -20,7 +20,7 @@ import re
 import sys
 
 SANDBOX_XML = ("F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer/build/"
-               "MPSV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/"
+               "SQLV-GifFresh/mybatis-plus-sql-visualizer/IU-2026.2.1/config/options/"
                "mp-sql-visualizer.xml")
 DEMO_SQLDIALECTS = ("F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo/"
                     ".idea/sqldialects.xml")

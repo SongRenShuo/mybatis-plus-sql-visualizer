@@ -268,8 +268,8 @@ EVENT#3 sf=probe/biz/AgentStackProbe.java sl=96 mk=AgentStackProbe#lambda$main$1
 
 装置：Spring 6.2.17 + MyBatis 3.5.19 + H2 + micrometer-observation，`ThreadPoolTaskScheduler`
 （线程 `sched-1`）→ `@Scheduled` 方法 → 业务 Service（两层 `TransactionTemplate`，把中段撑到真实量级）
-→ MyBatis → H2。业务类全部编译在目录里。两个 agent jar 同源构建：`/tmp/mps-sql-agent-old.jar`
-（HEAD 版四个文件）与 `mps-sql-agent-new.jar`（本版），同一份应用、同一事件位置。
+→ MyBatis → H2。业务类全部编译在目录里。两个 agent jar 同源构建：`/tmp/sqlv-agent-old.jar`
+（HEAD 版四个文件）与 `sqlv-agent-new.jar`（本版），同一份应用、同一事件位置。
 
 实测调度栈（应用侧一次性 dump，`tick` 之下 10 帧全是框架）：
 

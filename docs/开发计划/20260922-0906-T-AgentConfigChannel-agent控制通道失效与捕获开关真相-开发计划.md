@@ -17,7 +17,7 @@
 | 时刻 | 日志行（截断） | 说明 |
 |---|---|---|
 | 08:23:02 | `LogStartupCapture.execute: 触发（project=mybatis-plus-sql-visualizer-demo, logAutoCaptureOnStart=false, suppressed=false）` | **项目打开即判定不自动捕获**，开关停在 ▶ |
-| 08:26:38 | `premain 注入完成（config=MybatisPlusJoinDemoApplication）：-javaagent:…mps-sql-agent-3818300621.jar=port=62299` | 用户 Run demo（dm profile，达梦库） |
+| 08:26:38 | `premain 注入完成（config=MybatisPlusJoinDemoApplication）：-javaagent:…sqlv-agent-3818300621.jar=port=62299` | 用户 Run demo（dm profile，达梦库） |
 | 08:26:39,068 | `增强捕获在线态切换: false -> true` | 会话建立 |
 | 08:26:39,072 | `premain 会话建立：pid=70224（启动即捕获，attach 链已跳过）` | 应用侧**从 JVM 启动就采集**（设计如此） |
 | 08:30:58 | `HttpRequestRunConfiguration - Executing generated-requests.http` | 用户跑 HTTP 请求触发业务查询 |
@@ -356,9 +356,9 @@ MCP 审计落历史（按设计不判 `capturing`）、历史面板、预览/执
 
 | 车道 | 分支 / 工作树 | 内容 | 状态 |
 |---|---|---|---|
-| A 应用侧 | `t-agent-cfg-agent` / `mpsv-agent-cfg-agent` | T-01 读帧对齐、T-01b 清队列+短路、T-02 ACK、T-07 看门狗、两个新测试类（10 例） | 首提交 `51f94a6` + 复核整改 `4a1c22d`，均已合入集成分支（`ba3f767` / `226e972`） |
-| B IDE 侧 | `t-agent-cfg-ide` / `mpsv-agent-cfg-ide` | T-02 收 ACK+超时告警、T-03 入队闸门、T-04 关闭路径对齐、T-05 守卫换有效断言、T-06 文案、P-5 桥让位条件 | 实施中 |
-| C 定位器（O-55） | `t-agent-locate` / `mpsv-agent-locate` | 见 O-55 计划 §实施记录 | 实施中 |
+| A 应用侧 | `t-agent-cfg-agent` / `sqlv-agent-cfg-agent` | T-01 读帧对齐、T-01b 清队列+短路、T-02 ACK、T-07 看门狗、两个新测试类（10 例） | 首提交 `51f94a6` + 复核整改 `4a1c22d`，均已合入集成分支（`ba3f767` / `226e972`） |
+| B IDE 侧 | `t-agent-cfg-ide` / `sqlv-agent-cfg-ide` | T-02 收 ACK+超时告警、T-03 入队闸门、T-04 关闭路径对齐、T-05 守卫换有效断言、T-06 文案、P-5 桥让位条件 | 实施中 |
+| C 定位器（O-55） | `t-agent-locate` / `sqlv-agent-locate` | 见 O-55 计划 §实施记录 | 实施中 |
 
 ### 二、自动化读数
 

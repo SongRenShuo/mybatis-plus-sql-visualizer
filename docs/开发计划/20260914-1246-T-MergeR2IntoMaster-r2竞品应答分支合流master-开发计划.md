@@ -104,7 +104,7 @@ master 已在 v2026.9.10 下线「生成测试」按钮（M37.4：静态骨架�
 
 ## 八、实施记录（2026-09-15 交付回填）
 
-**合流提交**：`3fdccd8`（分支 `t-fourplans-20260914`，独立工作树 mpsv-fourplans；本轮四计划共采一集成链——T-MergeR2IntoMaster 先行，T-McpToolset / T-PreviewUx-Pack / T-PerfTail 三分支子工作树并行开发后逐个合入）。
+**合流提交**：`3fdccd8`（分支 `t-fourplans-20260914`，独立工作树 sqlv-fourplans；本轮四计划共采一集成链——T-MergeR2IntoMaster 先行，T-McpToolset / T-PreviewUx-Pack / T-PerfTail 三分支子工作树并行开发后逐个合入）。
 
 **冲突 9 文件**（merge-tree 预演与实际一致，计划预估 8 文件中 SqlPreviewPanel.kt 与双语 bundle 实际自动合并）：
 

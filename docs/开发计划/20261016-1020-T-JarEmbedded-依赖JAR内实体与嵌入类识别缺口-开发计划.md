@@ -662,7 +662,7 @@ cherry-pick 进主树、由主控补齐 ①③ 并跑集成定向与反向。**�
 PSI/根版本失效，工程变小后仍会重扫；**直接命中在缓存查询之前就已返回**，故空缓存不会遮蔽真实实体。
 另加测试缝 `scanLimitForTest`（置 0 确定性制造触顶）与扫描计数 `scanCountForTest()`。
 
-**读数**：19 类 **205 例 0 失败**（独立沙盒，外置 `-I build/mpsv-perf.init.gradle` 设 `sandboxContainer`）。
+**读数**：19 类 **205 例 0 失败**（独立沙盒，外置 `-I build/sqlv-perf.init.gradle` 设 `sandboxContainer`）。
 **反向**：摘掉「触顶也写缓存」→ **恰 1 红**
 （`EntityAliasSweepTest.testTruncatedScanIsCachedAndNotRepeated`，第二次调用重新扫描），还原后复跑回绿。
 

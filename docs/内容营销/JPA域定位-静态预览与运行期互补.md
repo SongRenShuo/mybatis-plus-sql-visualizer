@@ -1,7 +1,7 @@
 # JPA 域定位：静态写前预览与运行期调试互补
 
 **文档定位**：对外内容稿+内部落点指引。讲清本插件在 JPA / Hibernate 域与 IDEA 官方 Hibernate Debugger 的关系——官方入场不回避，平台能力不贬损（红线），把「静态 vs 运行期」的分工摆正。
-**数据口径**：竞品读数来源=竞品横向对比第十八轮（2026-09-30 快照，JetBrains Marketplace API 实抓），原始 JSON 留档 `%TEMP%\mpsv-survey-20260930\`；搜索位为截至 2026-09-30 读数。
+**数据口径**：竞品读数来源=竞品横向对比第十八轮（2026-09-30 快照，JetBrains Marketplace API 实抓），原始 JSON 留档 `%TEMP%\sqlv-survey-20260930\`；搜索位为截至 2026-09-30 读数。
 
 ---
 

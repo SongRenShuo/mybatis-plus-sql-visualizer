@@ -11,10 +11,10 @@ metadata:
 
 测试侧「真实 jar 字节织入 + 隔离 loader JVM 校验」只证形态合法；真机 attach 要另做，做法：
 
-1. 上 agent fat jar（`sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar`，**实际文件名是 `mps-sql-agent.jar`，不是 `mp-sql-agent.jar`**；清单含 `Premain-Class` 与 `Can-Retransform-Classes: true`）+ 目标驱动 jar 到服务器 `/opt/xc3-attach-smoke/`
+1. 上 agent fat jar（`sub-projects/sql-visualizer-agent/build/dist/sqlv-agent.jar`，**实际文件名是 `sqlv-agent.jar`，不是 `mp-sql-agent.jar`**；清单含 `Premain-Class` 与 `Can-Retransform-Classes: true`）+ 目标驱动 jar 到服务器 `/opt/xc3-attach-smoke/`
    - **驱动 jar 别走 SFTP**（`dbx_ssh_sftp_upload` 只允许 OS 临时目录/插件数据目录，仓内路径被拒）：让服务器自己从阿里云 maven 镜像 `curl -sL` 拉，实测三族一次成功
 2. 装 JDK（apt 的 `openjdk-17-jdk-headless` 足够；实测拿到 `17.0.20.1`）
-3. 写**纯 JDBC 宿主**（`Class.forName` → `DriverManager.getConnection` → `Statement.execute` → 带参 `PreparedStatement` → `addBatch/executeBatch`），以 `-javaagent:…/mps-sql-agent.jar` 启动，stdout 重定向
+3. 写**纯 JDBC 宿主**（`Class.forName` → `DriverManager.getConnection` → `Statement.execute` → 带参 `PreparedStatement` → `addBatch/executeBatch`），以 `-javaagent:…/sqlv-agent.jar` 启动，stdout 重定向
 4. 对照轮：不带 `-javaagent` 跑同一宿主，SQL 结果须逐条一致（无副作用）
 
 ## ⚠️ 核心易误判点：premain 形态的 `matched=0` 是正常的

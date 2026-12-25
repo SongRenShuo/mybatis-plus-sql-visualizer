@@ -2,7 +2,7 @@
 
 - **验收时间**：2026-12-18 17:41–18:06（Asia/Shanghai）
 - **验收基线**：master `7eaf2061d`（合流 `a6c6ffe22` + 回填 `7eaf2061d`）
-- **验收环境**：`./gradlew runIde` 沙盒 `MPSV-ACCEPT-UPDMARKET`，平台 **IU-2024.3.7.1（243）**，插件构建版本 `2026.12.1`（`-Pversion=2026.12.1` 临时覆盖，目的：让 Marketplace 探测到的正式版 2026.12.18 高于当前版本）；`mpvs.update.manifest.url=http://127.0.0.1:8765/update.json`（本地清单：`2026.12.1` → Gitee 判 UpToDate → 市场探测胜出 → `ManifestSource.MARKETPLACE`）；沙盒 `config/options/mp-sql-visualizer.xml` 设 `autoCheckUpdate=true`
+- **验收环境**：`./gradlew runIde` 沙盒 `SQLV-ACCEPT-UPDMARKET`，平台 **IU-2024.3.7.1（243）**，插件构建版本 `2026.12.1`（`-Pversion=2026.12.1` 临时覆盖，目的：让 Marketplace 探测到的正式版 2026.12.18 高于当前版本）；`mpvs.update.manifest.url=http://127.0.0.1:8765/update.json`（本地清单：`2026.12.1` → Gitee 判 UpToDate → 市场探测胜出 → `ManifestSource.MARKETPLACE`）；沙盒 `config/options/mp-sql-visualizer.xml` 设 `autoCheckUpdate=true`
 - **验收人**：Alma（robot-server 组件定位 + pyautogui 点击 + 全屏截图 + idea.log 对账）
 - **窗口**：IDE 最大化（SW_MAXIMIZE）+ 置顶（HWND_TOPMOST）操作，减少干扰
 
@@ -17,7 +17,7 @@
 
 **总判定**：新行为（Marketplace 来源改走 IDE 自带插件市场）真机验证通过；Gitee 直装路径代码未改、由单测覆盖，本轮未另做真机复测。
 
-## 二、关键读数（idea.log，沙盒 `build/MPSV-ACCEPT-UPDMARKET/.../log/idea.log`）
+## 二、关键读数（idea.log，沙盒 `build/SQLV-ACCEPT-UPDMARKET/.../log/idea.log`）
 
 1. **启动自动检查 → 市场来源 Available（17:54:15）**
    ```
@@ -39,7 +39,7 @@
 6. **设置页（U3，18:01:51–18:02:20）**：点「检查更新」→ `merged=Available(2026.12.18)`（状态行「发现可用更新 2026.12.18（Marketplace）」）→ 点「下载并安装」→ 再次出现 `PluginDownloader - downloading plugin … 2026.12.18 from https://plugins.jetbrains.com/pluginManager…`（平台下载器），仍 0 条自研下载日志
 7. **T1 失败回退 T2（18:02:29）**：平台返回 `PluginDownloader error: Another update for plugin "MyBatis SQL Visualizer" is pending installation. Please restart and try again` → 我们的 error 回调回退打开插件页：Settings → Plugins → Installed，列表显示「MyBatis SQL Visualizer 2026.12.1 / Restart IDE」按钮（`22-after-close-dialog.png`）
 
-## 三、过程与截图（`build/MPSV-ACCEPT-UPDMARKET-shots/`）
+## 三、过程与截图（`build/SQLV-ACCEPT-UPDMARKET-shots/`）
 
 | 文件 | 内容 |
 |---|---|
@@ -59,5 +59,5 @@
 
 ## 五、清理
 
-- 沙盒 `MPSV-ACCEPT-UPDMARKET` 已关闭（close_sandbox_ide.py，强杀收尾）；本地清单 HTTP 服务（8765）已停；临时 `.local/accept-updmarket.init.gradle` 已删。
-- 证据截图保留在 `build/MPSV-ACCEPT-UPDMARKET-shots/`（build 生命周期，不入 git）。
+- 沙盒 `SQLV-ACCEPT-UPDMARKET` 已关闭（close_sandbox_ide.py，强杀收尾）；本地清单 HTTP 服务（8765）已停；临时 `.local/accept-updmarket.init.gradle` 已删。
+- 证据截图保留在 `build/SQLV-ACCEPT-UPDMARKET-shots/`（build 生命周期，不入 git）。

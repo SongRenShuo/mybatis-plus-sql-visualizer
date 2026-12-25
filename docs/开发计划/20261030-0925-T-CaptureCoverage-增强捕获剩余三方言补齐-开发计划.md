@@ -266,7 +266,7 @@ agent `build.gradle.kts`、帧跳过前缀五份、`StatementWeaverVendorCoverag
 `DialectCaptureCoverageTest` **3/3**，**skip=0**。生产依赖图不变。
 
 **② 真实 JVM premain / attach 冒烟**（服务器 `/opt/xc3-attach-smoke/`，JDK 17.0.20.1）——
-新 agent jar `mps-sql-agent-1028.jar`（350,327 B，md5 `1829894a…3292`）：
+新 agent jar `sqlv-agent-1028.jar`（350,327 B，md5 `1829894a…3292`）：
 
 | 族 | premain 织入（单驱动 classpath 真隔离） | 逐族隔离 attach | 三族同进程 attach |
 |---|---|---|---|

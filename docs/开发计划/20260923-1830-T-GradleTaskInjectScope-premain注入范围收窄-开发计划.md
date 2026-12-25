@@ -58,7 +58,7 @@ v2026.9.23 起插件含 premain 出门：`PremainRunConfigurationExtension`（EP
 
 ## 八、实施记录
 
-**2026-09-23 车道 `t-premain-scope`（工作树 mpsv-premain-scope），实施完成，待真机留人工条目复核。**
+**2026-09-23 车道 `t-premain-scope`（工作树 sqlv-premain-scope），实施完成，待真机留人工条目复核。**
 
 ### 8.1 落地产物
 

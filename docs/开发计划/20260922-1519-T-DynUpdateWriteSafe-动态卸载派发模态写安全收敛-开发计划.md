@@ -196,7 +196,7 @@ internal fun chooseDispatchModality(captured: ModalityState?): ModalityState
 
 ### 一、车道与提交（2026-09-22）
 
-- 工作树 `F:/code/Java/Gitee/SongRenShuo/mpsv-dynws`，分支 `t-dynws-writesafe`，基点 `master` `c68dbc8`。
+- 工作树 `F:/code/Java/Gitee/SongRenShuo/sqlv-dynws`，分支 `t-dynws-writesafe`，基点 `master` `c68dbc8`。
 - 代码提交 `a79708f`（本计划 + `DynamicInstallSupport.kt` + 新测试类 + 守卫规则，4 文件 +476/−4）；
   文档同步提交（计划实施记录 / 变更记录 / CHANGELOG）。
 - 两度并 master 均零冲突（期间 master 被并行会话推进两次）：`95a4ebd`（T-ExplainChainHardening + T-ErrorLocateUsability）→ `8df2aa3`，`b0bde1a`（T-AgentResiduals）→ 见提交历史。
@@ -204,7 +204,7 @@ internal fun chooseDispatchModality(captured: ModalityState?): ModalityState
   `b0bde1a`（T-AgentResiduals）→ `fae01ae`；`d848784`（explain 死常量修复，即本项门禁里那条 master 既有红）→ `b5054a2`
   （唯一冲突 `docs/变更记录.md` 台账行，按「保留双方全部行、本批置顶」解）。
 - **合入 master `cd54905`**（`--no-ff`，6 文件 +539/−5）；合并后定向复验 7 类 96 例 0 失败（含此前 master 侧红的
-  `EnumReachabilityGuardTest` 3 例转绿）。收口：工作树 `mpsv-dynws` 删除、分支 `t-dynws-writesafe` 删除、
+  `EnumReachabilityGuardTest` 3 例转绿）。收口：工作树 `sqlv-dynws` 删除、分支 `t-dynws-writesafe` 删除、
   并行登记注销。
 - §四 T-01~T-04 全量落地；T-04 的规则形态在实施中被修正（见 §四）。
 
@@ -253,7 +253,7 @@ internal fun chooseDispatchModality(captured: ModalityState?): ModalityState
 - **环境噪音（已如实登记，非代码问题）**：①首轮门禁 5 例 `ConnectionErrorClassifierTest` `NoSuchMethodError`
   经清 `build/classes` + `build/kotlin` 重跑证伪为增量陈旧类；②本会话一次被超时中断的 gradle 运行遗留了 3 个分片
   测试 JVM，锁住本工作树 `build/test-sandbox/*` 的沙盒 jar 致后续 `prepareSandbox_testShardN` 失败——只 kill
-  命令行含本工作树名的进程（`mpsv-dynws`）后恢复；③共享 transform 缓存两次被并行会话的清理动作打坏
+  命令行含本工作树名的进程（`sqlv-dynws`）后恢复；③共享 transform 缓存两次被并行会话的清理动作打坏
   （`Unable to delete directory …transforms/…` / `Cannot resolve 'product-info.json'`），等待自愈后重跑即恢复
   （未删共享缓存、未 kill 他人进程）。
 - **既有债登记（本轮不改）**：`BannedApiSourceScanTest` 的站点提取器 `invokeLaterSites` 只认 `invokeLater(`，
