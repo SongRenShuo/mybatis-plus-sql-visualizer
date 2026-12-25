@@ -4,7 +4,7 @@
 import json, os, sys, glob, re
 from datetime import datetime, timezone
 
-DATA = sys.argv[1] if len(sys.argv) > 1 else r"C:/Users/USER/AppData/Local/Temp/mpsv-survey-r35"
+DATA = sys.argv[1] if len(sys.argv) > 1 else r"C:/Users/USER/AppData/Local/Temp/sqlv-survey-r35"
 R34_SNAP = datetime(2026, 10, 31, 1, 42, 28, tzinfo=timezone.utc)
 R35_SNAP = datetime(2026, 11, 3, 0, 1, 35, tzinfo=timezone.utc)
 WINDOW_DAYS = (R35_SNAP - R34_SNAP).total_seconds() / 86400.0

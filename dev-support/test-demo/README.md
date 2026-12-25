@@ -116,16 +116,16 @@ mysql -h127.0.0.1 -P3306 -uroot -p -N -B \
 三个默认路径都可以覆盖：
 
 - 分片/demo 普查：`-PmpDemoProjectDir=<demo 路径>`（`testShards` 透传给测试 JVM）
-- `e2eFakeIde`：`-Pe2eDemoDir=<demo 路径>`，或环境变量 `MPSV_DEMO_ROOT`
+- `e2eFakeIde`：`-Pe2eDemoDir=<demo 路径>`，或环境变量 `SQLV_DEMO_ROOT`
 - 手工跑单个测试：`-DmpDemoProjectDir=<demo 路径>`
 
 如果 demo 放在别处，设置一次环境变量即可：
 
 ```bash
-export MPSV_DEMO_ROOT=/path/to/mybatis-plus-sql-visualizer-demo
+export SQLV_DEMO_ROOT=/path/to/mybatis-plus-sql-visualizer-demo
 ```
 
-`.local/local.env` 也可写 `MPSV_DEMO_ROOT=…`（见 `.local/local.env.example`）。
+`.local/local.env` 也可写 `SQLV_DEMO_ROOT=…`（见 `.local/local.env.example`）。
 
 ## 可选：JAR 态夹具
 

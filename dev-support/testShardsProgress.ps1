@@ -42,8 +42,8 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$log = Join-Path $env:TEMP "mpsv-testshards-$stamp.log"
-$errLog = Join-Path $env:TEMP "mpsv-testshards-$stamp.err.log"
+$log = Join-Path $env:TEMP "sqlv-testshards-$stamp.log"
+$errLog = Join-Path $env:TEMP "sqlv-testshards-$stamp.err.log"
 $shardCount = $ShardCount
 
 if ([string]::IsNullOrWhiteSpace($ProgressLogPath)) {

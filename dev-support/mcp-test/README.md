@@ -1,6 +1,6 @@
-# mpsv-mcp-test.mjs — 平台 MCP 服务器最小客户端（Streamable HTTP）
+# sqlv-mcp-test.mjs — 平台 MCP 服务器最小客户端（Streamable HTTP）
 
-来源：`%TEMP%\mpsv-mcp-test.mjs`（Temp 会被清，正式沉淀于本目录；20260926 补 `call` 超时参数）。
+来源：`%TEMP%\sqlv-mcp-test.mjs`（Temp 会被清，正式沉淀于本目录；20260926 补 `call` 超时参数）。
 
 ## 用途
 
@@ -17,11 +17,11 @@ T-McpDynamicToolset 动态壳注册均适用）。每次调用的成败可经插
 ## 用法
 
 ```bash
-node mpsv-mcp-test.mjs list                       # 列出全部工具（含 inputSchema 必选/可选参数）
-node mpsv-mcp-test.mjs list | grep sqlv_          # 断言插件十工具在册
-node mpsv-mcp-test.mjs call sqlv_check_sql '{"sql":"DELETE FROM t","projectPath":"<项目绝对路径>"}'
-node mpsv-mcp-test.mjs call execute_run_configuration "@args.json" 240000   # 第 5 参=超时毫秒（长执行工具必给）
-node mpsv-mcp-test.mjs suite                      # 批量连通用例（脚本内置）
+node sqlv-mcp-test.mjs list                       # 列出全部工具（含 inputSchema 必选/可选参数）
+node sqlv-mcp-test.mjs list | grep sqlv_          # 断言插件十工具在册
+node sqlv-mcp-test.mjs call sqlv_check_sql '{"sql":"DELETE FROM t","projectPath":"<项目绝对路径>"}'
+node sqlv-mcp-test.mjs call execute_run_configuration "@args.json" 240000   # 第 5 参=超时毫秒（长执行工具必给）
+node sqlv-mcp-test.mjs suite                      # 批量连通用例（脚本内置）
 ```
 
 - `@文件` 传参避开 shell 转义；JSON 内中文一律 `\uXXXX`（Git Bash 陷阱）。

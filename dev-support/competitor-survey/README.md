@@ -15,14 +15,14 @@
 
 ## 每轮用法
 
-1. **建数据目录**并改抓取脚本的 `DATA` 变量指向它（惯例 `C:/Users/USER/AppData/Local/Temp/mpsv-survey-r<N>`）：
+1. **建数据目录**并改抓取脚本的 `DATA` 变量指向它（惯例 `C:/Users/USER/AppData/Local/Temp/sqlv-survey-r<N>`）：
    ```bash
-   mkdir -p C:/Users/USER/AppData/Local/Temp/mpsv-survey-r36
+   mkdir -p C:/Users/USER/AppData/Local/Temp/sqlv-survey-r36
    ```
 2. **跑三个抓取脚本**（直连失败自动走本地代理重试的兜底逻辑在 fetch 函数里；全部 curl，禁 python requests——走代理 TLS 被掐）。
 3. **改 `analyze_r35.py` 两处再复跑**：`R34_SNAP/R35_SNAP` 两个快照时刻、`R34 = {...}` 基线字典（直接抄上轮报告主表）。
    ```bash
-   python analyze_r35.py C:/Users/USER/AppData/Local/Temp/mpsv-survey-r36
+   python analyze_r35.py C:/Users/USER/AppData/Local/Temp/sqlv-survey-r36
    ```
 4. `delta-table.json` 就是下一轮的 diff 基线——但**以当轮报告主表为准入库，临时目录随时会被清理**。
 

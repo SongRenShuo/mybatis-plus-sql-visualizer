@@ -4,7 +4,12 @@
 
 > 本机特有值（verifier jar / JDK / 三个 IDE 目录 / 代理 / demo 工程 / Maven 路径）不写死在脚本里：
 > 放在 `.local/local.env`（键名见 `.local/local.env.example`）。脚本的取值顺序是
-> 「`.local/local.env` → 环境变量 `MPSV_*` → 动态发现或 PATH」，缺失给可读报错。
+> 「`.local/local.env` → 环境变量 `SQLV_*` → 动态发现或 PATH」，缺失给可读报错。
+>
+> 迁移说明（T-SqlvNaming）：旧 `MPSV_*` 环境变量与 `MPSV-*` 沙盒目录已收敛为 `SQLV_*` / `SQLV-*`；
+> 常用 env（如 `SQLV_DEMO_ROOT` / `SQLV_MVN` / `SQLV_JAVA` / `SQLV_IDE_*` / `SQLV_VERIFIER_JAR` /
+> `SQLV_PROXY_HOST` / `SQLV_PROXY_PORT`）在脚本读取处仍「新名优先、旧名回落」，本机
+> `.local/local.env` 与沙盒目录请按 `.local/local.env.example` 与 `dev-support/sandbox-preset/` 同步改名。
 
 ## 门禁与兼容校验
 
@@ -84,7 +89,7 @@
 
 | 目录 | 用途 |
 |---|---|
-| `mcp-test/` | MCP 工具的端到端测试客户端（`mpsv-mcp-test.mjs`），用法见其 `README.md` |
+| `mcp-test/` | MCP 工具的端到端测试客户端（`sqlv-mcp-test.mjs`），用法见其 `README.md` |
 | `market-probe/` | Marketplace verifier 在线口径复现步骤，见其 `README.md` |
 | `sandbox-preset/` | runIde 沙盒走查预置步骤（含 a11y 浅 / pyautogui 坐标路线），见其 `README.md` |
 

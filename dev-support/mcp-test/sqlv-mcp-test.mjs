@@ -54,7 +54,7 @@ async function init() {
   const res = await rpc("initialize", {
     protocolVersion: "2025-03-26",
     capabilities: {},
-    clientInfo: { name: "mpsv-mcp-smoketest", version: "1.0.0" },
+    clientInfo: { name: "sqlv-mcp-smoketest", version: "1.0.0" },
   }, 30000);
   if (res.error) throw new Error("initialize failed: " + JSON.stringify(res.error));
   await post({ jsonrpc: "2.0", method: "notifications/initialized" }, { notify: true });
@@ -115,11 +115,11 @@ async function main() {
     const sqlv = [...names].filter((n) => n.startsWith("sqlv_"));
     console.log("SQLV TOOLS VISIBLE:", sqlv.length, "|", sqlv.join(", "));
 
-    // demo 工程根取自环境（2026-10-10 T-LocalEnvOverride）；不再写死本机绝对路径
-    const demoRoot = process.env.MPSV_DEMO_ROOT;
+    // demo 工程根取自环境（2026-10-10 T-LocalEnvOverride）；SQLV_* 优先、旧 MPSV_* 回落兼容（T-SqlvNaming）
+    const demoRoot = process.env.SQLV_DEMO_ROOT || process.env.MPSV_DEMO_ROOT;
     if (!demoRoot) {
-      console.error("缺少 MPSV_DEMO_ROOT：请指向 demo 工程根目录（键名见 .local/local.env.example）。例如：");
-      console.error("  set -a; . .local/local.env; set +a   # 或 export MPSV_DEMO_ROOT=<path>");
+      console.error("缺少 SQLV_DEMO_ROOT：请指向 demo 工程根目录（键名见 .local/local.env.example）。例如：");
+      console.error("  set -a; . .local/local.env; set +a   # 或 export SQLV_DEMO_ROOT=<path>");
       process.exit(1);
     }
     const demo = `${demoRoot}/mybatis-plus-demo`;

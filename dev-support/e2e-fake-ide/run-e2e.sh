@@ -18,8 +18,8 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
-# 可选的本机覆盖（T-LocalEnvOverride 2026-10-10）：MPSV_DEMO_ROOT / MPSV_MVN 等键见
-# .local/local.env.example。
+# 可选的本机覆盖（T-LocalEnvOverride 2026-10-10）：SQLV_DEMO_ROOT / SQLV_MVN 等键见
+# .local/local.env.example（旧 MPSV_* 回落兼容）。
 if [ -f "$REPO_ROOT/.local/local.env" ]; then
   # shellcheck disable=SC1091
   . "$REPO_ROOT/.local/local.env"
@@ -53,27 +53,30 @@ fi
 AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar}"
 
 # demo 工程与 Maven 不再写死本机路径（T-LocalEnvOverride 2026-10-10）：
-# DEMO_DIR 优先显式传入，其次由 MPSV_DEMO_ROOT 派生（demo 根下的 join 演示子工程）；
-# MVN 优先显式传入，其次 MPSV_MVN，最后 PATH 上的 mvnd / mvn。缺一则报错退出。
+# SQLV_* 优先、旧 MPSV_* 回落兼容（T-SqlvNaming）。
+# DEMO_DIR 优先显式传入，其次由 SQLV_DEMO_ROOT 派生（demo 根下的 join 演示子工程）；
+# MVN 优先显式传入，其次 SQLV_MVN，最后 PATH 上的 mvnd / mvn。缺一则报错退出。
 # T-DemoLayoutSync：join 模块可能物理分层到 orm/，走权威布局表双布局探测。
+SQLV_DEMO_ROOT="${SQLV_DEMO_ROOT:-${MPSV_DEMO_ROOT:-}}"
+SQLV_MVN="${SQLV_MVN:-${MPSV_MVN:-}}"
 _join_rel="mybatis-plus-join-demo"
-if [ -n "${MPSV_DEMO_ROOT:-}" ]; then
+if [ -n "$SQLV_DEMO_ROOT" ]; then
   # shellcheck source=../test-demo/demo-layout.sh
   . "$REPO_ROOT/dev-support/test-demo/demo-layout.sh"
-  _join_rel="$(demo_layout_rel "$MPSV_DEMO_ROOT" mybatis-plus-join-demo)"
+  _join_rel="$(demo_layout_rel "$SQLV_DEMO_ROOT" mybatis-plus-join-demo)"
 fi
-DEMO_DIR="${DEMO_DIR:-${MPSV_DEMO_ROOT:+$MPSV_DEMO_ROOT/$_join_rel}}"
+DEMO_DIR="${DEMO_DIR:-${SQLV_DEMO_ROOT:+$SQLV_DEMO_ROOT/$_join_rel}}"
 if [ -z "$DEMO_DIR" ]; then
-  echo "缺少 DEMO_DIR：请设 MPSV_DEMO_ROOT（见 .local/local.env.example），或直接 DEMO_DIR=<join demo 路径>。" >&2
+  echo "缺少 DEMO_DIR：请设 SQLV_DEMO_ROOT（见 .local/local.env.example），或直接 DEMO_DIR=<join demo 路径>。" >&2
   exit 3
 fi
-MVN="${MVN:-${MPSV_MVN:-$(command -v mvnd 2>/dev/null || command -v mvn 2>/dev/null || true)}}"
+MVN="${MVN:-${SQLV_MVN:-$(command -v mvnd 2>/dev/null || command -v mvn 2>/dev/null || true)}}"
 # T-CiNightly（2026-11-05）：离线开关。默认 1（沿用 -o，本机 ~/.m2 已有依赖时最快）；
 # CI 上首次跑没有 ~/.m2，传 MVN_OFFLINE=0 走联网解析（夜间时间充足，多等几分钟）。
 MVN_OFFLINE="${MVN_OFFLINE:-1}"
 MVN_OFFLINE_FLAG=""; [ "$MVN_OFFLINE" = "1" ] && MVN_OFFLINE_FLAG="-o"
 if [ -z "$MVN" ]; then
-  echo "缺少 MVN：请设 MPSV_MVN（见 .local/local.env.example），或把 mvnd / mvn 放进 PATH。" >&2
+  echo "缺少 MVN：请设 SQLV_MVN（见 .local/local.env.example），或把 mvnd / mvn 放进 PATH。" >&2
   exit 3
 fi
 PROBE_PORT="${PROBE_PORT:-53999}"

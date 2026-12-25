@@ -31,4 +31,4 @@ agent-premain-hostile-loader-repro	repro
 cust-big-demo	repro
 jdk21-premain-crash-demo	repro
 mp-big-demo	repro
-mpsv-walk-proj	repro
+sqlv-walk-proj	repro

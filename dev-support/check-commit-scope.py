@@ -44,7 +44,7 @@ def check(root, commit, expected):
 
 
 def self_test():
-    tmp = tempfile.mkdtemp(prefix="mpsv-commit-scope-")
+    tmp = tempfile.mkdtemp(prefix="sqlv-commit-scope-")
     try:
         assert git(tmp, "init", "-q").returncode == 0
         assert git(tmp, "config", "user.name", "t").returncode == 0

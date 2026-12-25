@@ -72,7 +72,7 @@ def scan(root):
 
 
 def self_test():
-    tmp = tempfile.mkdtemp(prefix="mpsv-longtask-")
+    tmp = tempfile.mkdtemp(prefix="sqlv-longtask-")
     try:
         for rel, markers in DOC_MARKERS.items():
             p = os.path.join(tmp, *rel.split("/"))

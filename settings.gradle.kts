@@ -14,7 +14,7 @@ project(":sql-visualizer-agent").projectDir = file("sub-projects/sql-visualizer-
 
 // T-OpenIDEAPort T0-0（2026-11-25）：纯逻辑引擎导出模块——把 P0 纯逻辑（model / sql / xml / reverse /
 // generator / psource / util / log / execute 中零平台渗透的部分）打成**不含 IntelliJ 类型**的
-// mpsv-engine jar，供下一代非 IntelliJ 宿主（OpenIDEA / Rust 侧）经 JSON 门面消费。
+// sqlv-engine jar，供下一代非 IntelliJ 宿主（OpenIDEA / Rust 侧）经 JSON 门面消费。
 include(":engine-jar")
 project(":engine-jar").projectDir = file("sub-projects/engine-jar")
 

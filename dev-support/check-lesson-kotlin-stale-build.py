@@ -44,7 +44,7 @@ def scan(directory):
 def self_test():
     import shutil
     import tempfile
-    tmp = tempfile.mkdtemp(prefix="mpsv-stale-build-")
+    tmp = tempfile.mkdtemp(prefix="sqlv-stale-build-")
     try:
         _, hits = scan(tmp)
         assert not hits

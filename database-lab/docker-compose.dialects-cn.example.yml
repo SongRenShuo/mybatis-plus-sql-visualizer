@@ -19,7 +19,7 @@ services:
   dm8:
     # ← 替换为 docker load 后 docker images 显示的实际名称（形如 dm8_single:dm8_20250206_x86_rh6_rq_single）
     image: REPLACE_WITH_LOADED_DM8_IMAGE
-    container_name: mpsv-dm8
+    container_name: sqlv-dm8
     privileged: true
     ports:
       - "15236:5236"
@@ -31,7 +31,7 @@ services:
   kingbase:
     # ← 替换为 docker load 后 docker images 显示的实际名称（形如 kingbase_v009r001c002b0014）
     image: REPLACE_WITH_LOADED_KINGBASE_IMAGE
-    container_name: mpsv-kingbase
+    container_name: sqlv-kingbase
     privileged: true
     ports:
       - "15433:54321"

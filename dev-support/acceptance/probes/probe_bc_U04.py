@@ -9,7 +9,7 @@
   +「引导跨页」可自动化面；「重启」只留说明（重启后加 `--guide-recheck` 复跑）。
 
 **前置条件**
-- 沙盒 IDE（MPSV-MasterMerge-UI243）已起、演示工程已开、窗口可置前；
+- 沙盒 IDE（SQLV-MasterMerge-UI243）已起、演示工程已开、窗口可置前；
 - 数据源 last-used=mp_demo 在场（此前 UI030 批已绑定过即可）；工具窗「捕捉」开启；
 - robot-server 可选（未启时相关语义断言降级为截图+指纹）。
 

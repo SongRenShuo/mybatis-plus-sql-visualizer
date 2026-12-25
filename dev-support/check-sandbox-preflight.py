@@ -30,9 +30,9 @@ Ctrl+Shift+N 搜 R2954AoImp 得到 "Nothing to show"（skill L165 的陷阱）�
 用法：
     python -I dev-support/check-sandbox-preflight.py \
         --demo ../mybatis-plus-sql-visualizer-demo \
-        --log build/MPSV-X/log/idea.log \
+        --log build/SQLV-X/log/idea.log \
         --require-option callSiteSqlPreviewEnabled=true \
-        --options-dir build/MPSV-X/.../config/options
+        --options-dir build/SQLV-X/.../config/options
     python -I dev-support/check-sandbox-preflight.py --self-test
 """
 import os

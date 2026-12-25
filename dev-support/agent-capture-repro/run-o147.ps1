@@ -5,7 +5,7 @@ Set-Location $root
 $env:JAVA_HOME = 'C:\Users\USER\.jdks\ms-17.0.19'
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 python C:\Users\USER\.zcode\cli\parallel_tasks.py check
-python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-m19-agent-acceptance --sandbox MPSV-O147-Acceptance --hours 2 --note 'O147 real JVM targeted acceptance'
+python C:\Users\USER\.zcode\cli\parallel_tasks.py register --name t-m19-agent-acceptance --sandbox SQLV-O147-Acceptance --hours 2 --note 'O147 real JVM targeted acceptance'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 try {
     $argsText = if ($AgentTests) { ':sql-visualizer-agent:test --tests cn.song.mybatisplus.sqlvis.agent.AgentArgsTest --tests cn.song.mybatisplus.sqlvis.agent.JsonsEventFormatTest --tests cn.song.mybatisplus.sqlvis.agent.AttachGateTest --tests cn.song.mybatisplus.sqlvis.agent.transport.ConfigApplyEndToEndTest --tests cn.song.mybatisplus.sqlvis.agent.transport.SenderLoopFrameTest --tests cn.song.mybatisplus.sqlvis.agent.StatementWeaverFramePatchVerifyTest' } else {
