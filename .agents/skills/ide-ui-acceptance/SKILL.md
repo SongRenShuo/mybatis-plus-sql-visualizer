@@ -299,6 +299,18 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 
 - 独立沙盒按 `.lock` pid 确认进程退出、`parallel_tasks.py done --name <具体名>`（禁裸 `done`）、清理临时夹具与 `.local/` 临时 init 脚本（不入库）；若曾解除日常 IDEA 的 TOPMOST，说明已恢复，不动其配置。
 
+### 2026-12-26 两条集成分支合入 master 后 262 真机叠加冒烟新增七条
+
+本轮在 `master @ ac28985cf`（T-SecurityRedTeamV2 + FR-0063 合流后）用 262 独立沙盒做 4 项真机闭环冒烟（FR-0063 默认关/跳转/预览、SEC-02 MCP `/*!` 拦截、T-SAF-08 设置导入拒绝、MCP 12 工具与脱敏默认关），缺陷 0。新增/复发的可复用口径：
+
+- **【复发·Seen 2×】长驻 `runIde` 绝不能挂工具层 `timeout`**：本轮又把 Bash 后台 shell 设成 `timeout_ms=600000`，到点直接杀掉整个进程树（PID 37096 在 11:59:10 `idea.log` 戛然而止，窗口消失，看起来像崩溃；与 2026-12-14 那条是同一个坑）。**正解＝从 Bash 用 `powershell -NoProfile -Command "Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','<启动脚本>' -WindowStyle Hidden"` 起独立进程**，脱离 Bash shell 生命周期；硬边界放在脚本内部子步骤上，收尾由探针正常 `Alt+F4` 退出 IDE 结束进程。
+- **Settings 对话框不在 robot 组件树，且 `settings_open()` 的 `//div[contains(@accessiblename,'Settings')]` 会假阳性**：本轮它把 Windows「设置」窗口（SystemSettings.exe，PID 不同）当成 IDE Settings 已打开，后续 `click_xy` + `typewrite` 全打进编辑器（造成内存污染，靠 `Ctrl+Z` 撤销 + demo 仓 `git status` 干净才收场）。**判据改为按沙盒 PID 枚举顶层窗口标题含 `Settings`**；Settings 对话框控件用截图 ×1.2 换算物理坐标点，不要指望 robot 树；误输入后先 `Ctrl+Z` 并以 `git status` 确认磁盘未污染。
+- **gutter 坐标不可跨 IDE 实例沿用**：`crop_gutter` 的硬编码框 `(490,760,690,855)` 是 243 沙盒的布局；262 沙盒重启后项目面板变窄，同一行的图标左移 ≈135px（本轮按旧坐标点 `(558,814)`/`(542,815)` 两连空点）。**判据＝从当轮全屏帧局部裁切放大**（如 `(370,760,480,850)` 4× 出 `21-zoom.png`）读图标中心，再按缩放逆换算物理坐标；只在同实例同布局下复用。
+- **About 页「导入」弹的是原生文件选择框，不是文本域**：直接往里 `pyautogui.write(JSON)` 只会进「文件名」框。正确做法＝把非法 JSON 落夹具文件（如 `{"version":1,"tenantColumnName":"bad-name"}`），在「文件名」框填绝对路径 + `Enter`；判据是红字「设置导入失败：导入已拒绝…非标识符形状…」且不污染现有设置。
+- **262 同盒可兼做 GUI 与 MCP，但 MCP 四参仍须全传**：`sqlv_explain` 的 `selectSql/dataSource/dialect/maxRows` 任一缺省即报 `This callable does not support a default call`（不含参名提示），空串 `""` 算显式传参；判据对账 `[MCP-AUDIT]` 两行（`sql_blocked` vs `datasource_not_found`），与 12-24 口径一致。
+- **demo 工程 `Project JDK is not defined` 会阻断 SEC-01 premain 真机触发**：本轮无法从 IDE Run `MybatisPlusDemoApplication`，`-javaagent` token 握手未触发。遇到此提示时**登记为「环境受限未验证」+ 合并前既有真机证据 + gate 收口**，不判产品失败也不冒充通过；要补验需先给沙盒 demo 配好 JDK 再跑主类。
+- **合并后叠加冒烟的入账口径**：两分支各自的完整真机验收已在分支完成、合并阶段零生产代码改动时，不必重复全量走查；用「4 项真机闭环 + 未验项单列 + 证据分级 + CI 读数」出一份集中冒烟验收文档，登记 `docs/索引/主题-索引.md` §2 与 §9（同步更新 §9 篇数），并在账面写明「本轮不重复项」及其既有证据。
+
 ## 缺陷登记与修复流程
 
 1. **登记**：UI-0xx 行＝发现批次/用例｜复现（实际 vs 预期，带 frame）｜修复分支/提交｜定向验证（含反向红数）｜沙盒复验。登记≠修复，先登记继续验收。
@@ -318,4 +330,5 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 □ 后台任务/登记表注销核对（done --name 逐个）
 □ 沙盒身份复核（按 `config/.lock` 的 pid，不按标题；已确认无日常 IDEA 误操作）
 □ 新坑/新定例回写 skill 与记忆
+□ 并行共享工作区只按自己路径提交（`git add <paths> && git commit -m "..." -- <paths>`），不带走他人未提交改动
 ```
