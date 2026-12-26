@@ -12,7 +12,7 @@
 >
 > **已转正备忘（不走本矩阵号段）**：iBatis 2.x 于 2026-11-10 以 **T-Ibatis2Support 系**独立交付（`<sqlMap>` 结构认领 + 20 形态官方 2.3.4.726 引擎逐字节黄金对照 + 双向跳转/交互式参数/编辑期能力），不属于「候选框架」——链路见《02-核心流程详解》§3之二、触发面见《预览触发面清单》#15/#16；同批交付的 MBG Example 条件还原（T-MbgExamplePreview，2026-11-12）走 mapper XML 既有管线，见《预览触发面清单》一之二。
 >
-> **版本复核（2026-12-13）**：§0 的「最新版」一列是 2026-09 的读数，没有整表重查。当天抽查 Maven Central：Spring Data JDBC 4.2.0、jOOQ 3.21.10、dbVisitor 6.8.3、Jimmer 0.12.6、sqltoy 6.0.18、xbatis 1.10.16、Querydsl（`io.github.openfeign.querydsl`）7.8.1（另有预发布 8.0-alpha2）、Easy-Query（`com.easy-query`）3.3.5、BeetlSQL 3.41.0-RELEASE；矩阵里依次是 4.1.1 / 3.21.8 / 6.7.0 / 0.9.96 / 5.6.94.RC6 / 1.10.8 / 5.0.1~7.6 / 3.2.15 / 3.40.1。MyBatis Dynamic SQL 2.0.0 与 Fluent MyBatis 1.10.1 没变。已适配的框架里只有 xbatis 做了 jar 差分（§6），插件依赖的方法名面没有漂移；Querydsl 与 Easy-Query 也跨了版本，只核对了版本号，没有做差分。
+> **版本复核（2026-12-26）**：§0 的「最新版」一列是 2026-09 的读数，没有整表重查。最近一次抽查 Maven Central：Spring Data JDBC 4.2.1、jOOQ 3.21.10、dbVisitor 6.8.3、Jimmer 0.12.6、sqltoy 6.0.23（`com.sagframe:sagacity-sqltoy`）、xbatis 1.10.16、Querydsl（`io.github.openfeign.querydsl`）7.9（另有预发布 8.0-alpha3）、Easy-Query（`com.easy-query`）3.3.5、BeetlSQL 3.41.1-RELEASE（`com.ibeetl:beetlsql`）；矩阵里依次是 4.1.1 / 3.21.8 / 6.7.0 / 0.9.96 / 5.6.94.RC6 / 1.10.8 / 5.0.1~7.6 / 3.2.15 / 3.40.1。MyBatis Dynamic SQL 2.0.0 与 Fluent MyBatis 1.10.1 没变。已适配的框架里做过 jar 差分的有 xbatis（§6，12-13 那轮，1.10.16 之后上游没有再发版）、Querydsl（§3，7.8.x → 7.9）与 Spring Data JDBC（§1，4.2.0 → 4.2.1），插件依赖的方法名面都没有漂移；Easy-Query 自 3.3.5 之后没有新版本，矩阵基线 3.2.15 到它的差异仍没有做差分。
 
 ---
 
@@ -63,6 +63,8 @@
 ## 1. Spring Data JDBC / R2DBC
 
 > 与已支持的 Spring Data JPA 同属 spring-data 生态：Repository 基接口同名（CrudRepository/ListCrudRepository），**现状大量「侥幸可用」**——receiver 家族判定与默认 snake_case 命名双向凑巧对上；缺口集中在 relational 注解轨与 @Query 路由。插件源码 grep `data.relational|r2dbc` 零命中，无任何显式感知。
+>
+> 版本口径：本节的 javap 读数取自 4.1.1（2026-09）。2026-12-26 核对 Maven Central，`org.springframework.data:spring-data-jdbc` 与 `spring-data-relational` 已到 4.2.1（2026-12-17）；当天只对 4.2.0 → 4.2.1 做了 jar 差分（272 / 468 个类，公开与受保护签名零差异），矩阵基线 4.1.1 到 4.2.x 的差异没有做差分。
 
 ### 1.1 Repository 与 CRUD（版本基线 spring-data-jdbc 4.1.1）
 
@@ -129,11 +131,11 @@
 
 ---
 
-## 3. Querydsl（5.1.0 javax 线；openfeign fork 5.0.1~7.8.1）
+## 3. Querydsl（5.1.0 javax 线；openfeign fork 5.0.1~7.9）
 
 > 条件 API 与 MP 几乎一一对应；Q 类只携带 Java 属性名，列名在 JPA 实体注解——**预览定位为「JPQL 语义渲染成 SQL」（对齐现有 HqlConverter 口径），实体解析全复用 JPA 管线**。注意 org.querydsl 坐标已从 Maven Central 下架，社区主维护线在 io.github.openfeign fork（包名不变，javax→jakarta 断代在 6.x）。
 >
-> 版本口径：本节的 javap 读数取自 5.1.1（2026-09）。2026-12-13 核对 Maven Central，`io.github.openfeign.querydsl:querydsl-core` 已到 7.8.1，另有预发布 8.0-alpha2；6.x 之后与本节读数的差异没有做 jar 差分。
+> 版本口径：本节的 javap 读数取自 5.1.1（2026-09）。2026-12-13 核对 Maven Central，`io.github.openfeign.querydsl:querydsl-core` 已到 7.8.1，另有预发布 8.0-alpha2；6.x 之后与本节读数的差异没有做 jar 差分。2026-12-26 再核对，稳定线到 7.9（2026-12-23；预发布 8.0-alpha3），当天做了两段 jar 差分（各构件版本号不齐，`querydsl-jpa` / `querydsl-sql` 没有 7.8.1）：`querydsl-core` 7.8.1 → 7.9 只多一个内部类，成员零变化；`querydsl-jpa` 7.8.3 → 7.9 新增 `JPQLUpdateBuilder`（JPQL UPDATE 语句构造器）与 count 查询策略相关的 3 个类，`JPQLTemplates` / `JPQLSerializer` / `JPAQueryBase` / `JPAQueryMixin` 等 6 个类各加成员（如 `isCountFromSubQuerySupported`、`hasFetchJoin`），没有删除，插件用到的 `JPAQuery` / `JPAQueryFactory` 签名不变。同期 `querydsl-sql` 新增 CockroachDB / DuckDB / SingleStore 模板与 lateral / tablesample / returning / on conflict 一族，`MySQLQueryFactory` 的 `insertIgnore` 等 5 个方法改为新接口 `MySQLCompatibleQueryFactory` 的 default 方法——插件不涉及 sql 侧，只记一笔。6.x 之后与本节 5.1.1 读数的差异仍没有做差分。
 
 | API / 形态 | 插件现状 | 对应任务 | 备注 |
 |------|:----:|------|------|
@@ -279,6 +281,7 @@
 | 本地 jar javap/unzip（唯一权威） | spring-data-relational/jdbc/r2dbc 4.1.1、jooq 3.21.8、querydsl-jpa 5.1.0（core 5.1.1 openfeign fork）、sql-core/sql-api-proxy 3.2.15、jimmer-core/sql 0.9.96、fluent-mybatis 1.10.1、mybatis-dynamic-sql 2.0.0 | 注解属性、接口方法签名、生成代码构造约定、@Query 属性集差异 |
 | Maven Central metadata | 2026-09-05 实时 | 各框架最新版与发布日期（xbatis 1.10.8/BeetlSQL 3.40.1/sqltoy 5.6.94.RC6/dbvisitor 6.7.0/lazy 1.3.6） |
 | Maven Central metadata + jar 差分 | 2026-12-13 | xbatis 1.10.8 → 1.10.16 四个构件的公开与受保护签名（下载包 SHA1 与仓库 `.sha1` 一致）；Querydsl / Easy-Query / BeetlSQL 只核对了版本号与上架日期 |
+| Maven Central metadata + jar 差分 | 2026-12-26 | Querydsl 7.8.1 → 7.9（`querydsl-core`）与 7.8.3 → 7.9（`querydsl-jpa` / `querydsl-sql`）、Spring Data JDBC / relational 4.2.0 → 4.2.1 的公开与受保护签名（下载包 SHA1 与仓库 `.sha1` 一致）；sqltoy / BeetlSQL 只核对了版本号与上架日期 |
 | 官方文档 | docs.spring.io/relational、easy-query.com、babyfish-ct.github.io/jimmer-doc、jooq.org | 命名策略/派生查询限制/save 语义、api4j 与 proxy 两套 API、Jimmer 查询样例、jOOQ 步进接口 |
 | 插件源码推演 | worktree mpsv-orm（feature/m39-orm-coverage） | Spring Data JDBC 现状逐场景判定（JpaCrudOperationConverter/DerivedMethodLocator/JpaEntityResolver/JpqlQueryLocator 行号级证据） |
 | 存证 | F:\code\orm-research-jars\（临时） | 11 个研究用 jar |
@@ -294,3 +297,4 @@
 | 2026-11-30 | **标记口径补节 + 9 行 ✅ 降 🟡（D307）**：新增「标记口径」三档定义（✅=真渲染 / 🟡=留痕或部分 / ⬜=未做），明确「留痕」不等于支持；按代码实况降级——§3 QD1 join 族（QuerydslConverter.kt:204、:229）、QD2 StringExpression 函数族与 eqAny/eqAll/count/countDistinct/min/max/coalesce（:545-551、:641、转换器零命中）、§4 EQ5 whereObject/union（EasyQueryConverter.kt:253）、§7 DS1 groupBy/having/fetchFirst/offsetWhenPresent/union/join（MdsConverter.kt:222-223）、DS5 insert 族（:104）、DS3 谓词面 20/50+（:113-137、:368）；原「与 MP 1:1」「fetchJoin→JOIN FETCH」「EntityPageAble1」等备注同步改写 |
 | 2026-12-13 | **上游增量补课**：xbatis 1.10.8 → 1.10.16 做了 jar 差分（四个构件，SHA1 与 Maven Central 一致，`javap -p` 逐类比对公开与受保护签名）。插件依赖的条件方法族、链类与工厂方法、六个实体注解都没变，四处与预览有关的差异记在 §6，适配面不需要改。头部「版本复核」补齐 Querydsl（openfeign fork 7.8.1）、Easy-Query（3.3.5）、BeetlSQL（3.41.0-RELEASE）的读数，§3 / §4 各加一段版本口径，§0 Easy-Query 行的发布月份按 Central 上架时间订正为 2026-08。只比签名，行为修复未逐条验证；Querydsl 与 Easy-Query 未做差分。矩阵状态列不变。 |
 | 2026-12-13 | **架构文档同步时核对**：四个转换器（EasyQuery / Xbatis / Mds / Querydsl）自 2026-11-30 的 D305、D306 之后没有再改，矩阵状态列不变。补记两条已落地但表里没写的行为：§7 DS1 行加 D305（`update` / `deleteFrom` 链上的 limit 进语句模型，按方言与语句形态决定渲染）；§3 QD2 行加 D306（`new BooleanBuilder(pred)` 初始谓词进 WHERE、`select` 投影失败点名）。另在头部加各框架最新版的抽查读数（只查版本号，没做 jar 差分） |
+| 2026-12-26 | **架构文档同步时核对**：四个转换器（EasyQuery / Xbatis / Mds / Querydsl）自 12-13 之后没有再改，矩阵里引用的行号都落在这四个文件里，状态列不变。头部「版本复核」换成当天的 Maven Central 读数：Spring Data JDBC 4.2.1、sqltoy 6.0.23、Querydsl 稳定线 7.9（另有预发布 8.0-alpha3）、BeetlSQL 3.41.1-RELEASE 四项比 12-13 有新版本，其余未变；顺带记下 BeetlSQL 的构件坐标是 `com.ibeetl:beetlsql`。对已适配框架里出了新版的 Querydsl 与 Spring Data JDBC 补做 jar 差分（SHA1 与 Maven Central 一致，`javap -p` 逐类比对公开与受保护签名）：`querydsl-core` 7.8.1 → 7.9 只多一个内部类；`querydsl-jpa` 7.8.3 → 7.9 新增 `JPQLUpdateBuilder` 与 count 查询策略相关成员、无删除，插件用到的 `JPAQuery` / `JPAQueryFactory` 签名不变；spring-data-jdbc / relational 4.2.0 → 4.2.1 签名零差异。结论记在 §1、§3 的版本口径里；Easy-Query 相对矩阵基线的差异、Querydsl 6.x 之后相对 5.1.1 读数的差异仍未做差分 |

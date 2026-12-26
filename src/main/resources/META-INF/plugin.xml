@@ -31,7 +31,7 @@
          ③ 不使用 <hr/> 与 HTML 注释——Marketplace 会剥离（实测：本地 tag 2026.10.7 含 hr，线上同版本描述 hr=0）；
          ④ <img> 只允许自有文档站域名（sql-visualizer.jvtools.cn，第三方图床在 Marketplace 被 302 防盗链），
             截图仍走 Marketplace Media 区；
-         ⑤ 数字类声明（15 方言 / 11 工具 / Alt+Shift+Q / 2024.3）由 PluginXmlStructureGuardTest 与代码对账；
+         ⑤ 数字类声明（15 方言 / 12 工具 / Alt+Shift+Q / 2024.3）由 PluginXmlStructureGuardTest 与代码对账；
          ⑥ 二维码卡片用「表格只放图、说明文字移出表格」的形态（2026-11-27 定案）：
             两列单元格里只有一张同尺寸的 <img>，列宽由图片唯一决定、两列行高相同，水平与垂直都天然对齐。
             此前的「给 <td> 写显式 width」只解决水平轴——<td> 的 align/valign 都会被平台白名单剥掉
@@ -124,7 +124,7 @@
 
     <!-- T-McpToolset MCP 能力一期：com.intellij.mcpServer（平台内置 MCP Server 插件，253+/262 内置，
          243 不支持——旧 EP 形态适配成本>收益，见 CHANGELOG）——mcp-optional.xml 注册
-         mcpServer.mcpToolset（十个只读工具，一工具一 toolset 类，清单见 mcp-optional.xml）。
+         mcpServer.mcpToolset（十二个只读工具，一工具一 toolset 类；T-McpDynamicToolset 起改由 McpToolsetDynamicRegistrar 运行期动态注册，清单见 mcp/McpToolGate 的 TOOL_NAMES 与 McpToolsetDynamicRegistrar 的 TOOL_CLASSES）。
          未装该插件的环境整文件不加载，
          插件其余功能零影响；编译期类型来自 mcpStub 桩源集（本机构建辅助，见 build.gradle.kts 注释） -->
     <depends optional="true" config-file="mcp-optional.xml">com.intellij.mcpServer</depends>

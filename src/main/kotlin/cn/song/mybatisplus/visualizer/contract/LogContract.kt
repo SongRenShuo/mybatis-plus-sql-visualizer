@@ -17,7 +17,7 @@ import cn.song.mybatisplus.visualizer.log.StatementType
  * - 本对象**只做投影**：不解析日志、不连库、不读配置、不碰 PSI/索引、不取当前时刻；
  * - 入参 [LogSqlEntry] 本身是纯 Kotlin data class（`log/LogSqlModels.kt` 零 import），
  *   故本文件不引入任何平台类型——JSON 序列化也是手写的（**零 Gson/Jackson**，与
- *   `contracts/render.schema.json` 描述的手写序列化同口径，插件运行时第三方依赖仍为 0）；
+ *   `contracts/render.schema.json` 描述的手写序列化同口径，不给插件运行时新增第三方依赖）；
  * - `LogSqlEntry` 里**带平台依赖**的部分一概不投影：`cachedListLineFragments` /
  *   `cachedListLineFragmentsMode`（EDT 渲染缓存，缓存类型 `SqlSemanticFragment` 属 UI 层）、
  *   `statementType` 只取其枚举**结果**（`LogStatementClassifier.classify` 是纯正则分类），

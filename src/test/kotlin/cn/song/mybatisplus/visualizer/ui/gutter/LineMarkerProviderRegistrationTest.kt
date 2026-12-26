@@ -97,7 +97,7 @@ class LineMarkerProviderRegistrationTest {
     // ------------------------------------------------------------------
 
     /**
-     * 主门禁：表里 26 条注册项必须**逐条**在对应描述文件里出现，且 language 与表一致。
+     * 主门禁：表里的注册项必须**逐条**在对应描述文件里出现，且 language 与表一致（条数不写死：增删注册只改 [REGISTRATIONS]，用例名与说明不跟着漂）。
      *
      * 违规**一次性收集**再 assert（不在第一条就中断）：摘掉两条注册时应当一眼看到两条，
      * 而不是修一条跑一次。文本形如：
@@ -105,7 +105,7 @@ class LineMarkerProviderRegistrationTest {
      *  - `plugin.xml: cn.…X language=Kotlin，期望 JAVA`
      */
     @Test
-    fun `26条注册项必须逐条出现在描述文件里且language与表一致`() {
+    fun `注册表每条注册项必须逐条出现在描述文件里且language与表一致`() {
         val problems = REGISTRATIONS.flatMap { reg ->
             LineMarkerRegistrationCensus.problems(reg.descriptor, reg.implementationClass, reg.language)
         }

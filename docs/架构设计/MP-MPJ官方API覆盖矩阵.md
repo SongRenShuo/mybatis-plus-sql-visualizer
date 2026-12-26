@@ -2,7 +2,7 @@
 
 > **文档用途**：本矩阵是「MyBatis-Plus SQL Visualizer」插件对 **MyBatis-Plus（MP）与 MyBatis-Plus-Join（MPJ）官方全部 API** 的覆盖矩阵，作为**全量兼容测试语料基座**（对应开发计划 **T-M20-01**）：每行一个「API → 目标状态 → 对应任务 → 备注」，用于批量生成 fixture 测试（已支持 API 断言 SQL 文本；未支持 API 断言不抛异常 + 可读占位提示），并作为各里程碑验收的对照清单。
 >
-> **版本基线**：MP **3.5.15**（真实项目）/ 最新 **3.5.19**（2026-12-01 发布，中间还有 3.5.18 / 3.5.18.1）；MPJ **1.5.6**（真实项目）/ 最新 **1.5.10**（2026-12-06 上架 Maven Central）。矩阵条目按 3.5.17 / 1.5.9 的 API 收录；2026-12-13 用 javap 对 3.5.17 → 3.5.19（core / extension / annotation 三个 jar）与 1.5.9 → 1.5.10（join-core）做了公开签名差分，差异逐条落在对应行，汇总见 §5。插件为 PSI 静态分析（不依赖用户工程 classpath），**按最新稳定版 API 方法名超集收录**，旧版本项目天然兼容（子集）；API 引入版本见 §2.7 与备注。
+> **版本基线**：MP **3.5.15**（真实项目）/ 最新 **3.5.19**（2026-11-30 发布，中间还有 3.5.18 / 3.5.18.1；2026-12-26 复核无新版本）；MPJ **1.5.6**（真实项目）/ 最新 **1.5.11**（2026-12-15 上架 Maven Central）。矩阵条目按 3.5.17 / 1.5.9 的 API 收录；2026-12-13 用 javap 对 3.5.17 → 3.5.19（core / extension / annotation 三个 jar）与 1.5.9 → 1.5.10（join-core）做了公开签名差分，差异逐条落在对应行，汇总见 §5；2026-12-26 复核 MP 3.5.19 无更新，MPJ 1.5.10 → 1.5.11 的 join-core 类数 202 → 202，无新增 / 删除类，只有 5 个类的受保护全参构造器各多一个末尾 `Boolean` 形参（`DeleteJoinWrapper` / `JoinAbstractWrapper$1` / `JoinAbstractWrapper$2` / `MPJLambdaWrapper` / `UpdateJoinWrapper`），公开方法面零变化、类头无变化，矩阵行不变。插件为 PSI 静态分析（不依赖用户工程 classpath），**按最新稳定版 API 方法名超集收录**，旧版本项目天然兼容（子集）；API 引入版本见 §2.7 与备注。
 >
 > **状态图例**：✅ = 已支持（目标达成）；🟡 = 部分支持（形态有限制）；⬜ = 暂不支持 / 文档化边界（远期或外部依赖）。
 >
@@ -26,7 +26,7 @@
 | `eqOrIsNull`（3.5.17 新增） | ✅ | T-M20-09 | 值可静态判定 null → `col IS NULL`，否则 `= ?`；boolean 重载同 |
 | `between/notBetween` | ✅ | —（既有能力） | lo/hi 双占位符参数面板 |
 | `like/notLike/likeLeft/likeRight/notLikeLeft/notLikeRight` | ✅ | —（既有能力） | like 六族全支持；LIKE 字面量引号渲染 |
-| `in/notIn`（Collection / varargs） | ✅ | —（既有能力）/ FR-0051（D331） | IN 多值参数面板（逗号分割、逐值引号）。值位是集合字面量时逐元素展开成 `IN ('a', 'b')`：认 `List.of` / `Set.of` / Guava `ImmutableList.of` / `ImmutableSet.of` / `Arrays.asList` / `Collections.singletonList` / `Collections.singleton` / Kotlin `listOf`（`psi/ArgResolver.expandCollectionLiteral`，MPJ 列名位 D296 与值位 D331 共用这一份工厂判定）；空字面量省略条件但留痕；元素是运行时变量时仍是占位符。MPJ 的 `inIfNotEmpty` / `notInIfNotEmpty` 不在此列（见 §2.4）。守卫 `converter/InCollectionLiteralExpandGuardTest` |
+| `in/notIn`（Collection / varargs） | ✅ | —（既有能力）/ FR-0051（D331） | IN 多值参数面板（逗号分割、逐值引号）。值位是集合字面量时逐元素展开成 `IN ('a', 'b')`：认 `List.of` / `Set.of` / Guava `ImmutableList.of` / `ImmutableSet.of` / `Arrays.asList` / `Collections.singletonList` / `Collections.singleton` / Kotlin `listOf`（`psi/ArgResolver.expandCollectionLiteral`，MPJ 列名位 D296 与值位 D331 共用这一份工厂判定）；空字面量省略条件但留痕；元素是运行时变量时仍是占位符。MPJ 的 `inIfNotEmpty` / `notInIfNotEmpty` 不在此列（见 §2.4）。参数面板的「编辑多个值」图标按 IN 语义挂载（`SqlPreviewPanel.multiValueSourcesOf`，D337 / FR-0057 `620ae7287`：hint / statement / XML / 形态兜底四通道，foreach 与 iterate 恒入集；= / LIKE / BETWEEN 等非 IN 值框不再挂），测试 `ui/SqlPreviewPanelMultiValueInputTest`。守卫 `converter/InCollectionLiteralExpandGuardTest` |
 | `inSql/notInSql` | ✅ | —（既有能力） | `col IN (sql 片段)` 原样透传 |
 | `eqSql/gtSql/geSql/ltSql/leSql`（3.5.6+） | ✅ | —（既有能力） | `col op (sql)` |
 | `isNull/isNotNull` | ✅ | —（既有能力） | 可挂条件开关 |
@@ -51,7 +51,7 @@
 
 | 方法 / 重载形态 | 目标状态 | 对应任务编号 | 备注 |
 |------|:----:|------|------|
-| `QueryWrapper` / `LambdaQueryWrapper` | ✅ | —（既有能力） | 含实体对象 where 条件形态 |
+| `QueryWrapper` / `LambdaQueryWrapper` | ✅ | —（既有能力） | 含实体对象 where 条件形态。裸 Wrapper 的实体回推（T-RawWrapperEntity）：声明裸、构造带泛型时从构造泛型读实体（`b89220baa`）；声明与构造都没写泛型时从消费方法形参的泛型回推（`59b9fad7a`，面板 meta 行标明「实体来源: 方法形参 …」），多处消费给出不同实体时不猜、保留可见警示；测试 `psi/RawWrapperEntityBackfillTest` |
 | `UpdateWrapper` / `LambdaUpdateWrapper` | ✅ | —（既有能力） | 字符串列版与 lambda 版 |
 | `Wrappers` 工厂 5 方法：`query/lambdaQuery/update/lambdaUpdate/emptyWrapper`（3.5.9+ 位于 core.toolkit） | ✅ | —（既有能力） | 含 `Wrappers.<T>lambdaQuery()` 泛型形态 |
 | 链族 4 类：`QueryChainWrapper` / `LambdaQueryChainWrapper` / `UpdateChainWrapper` / `LambdaUpdateChainWrapper` | ✅ | —（既有能力） | 内部委托普通 Wrapper，SQL 生成复用 |
@@ -269,7 +269,7 @@
 | DeleteJoin 链终结点：`deleteJoin()` | ✅ | T-M21-08 | |
 | 原生方法混用（MPJ wrapper 直接喂 `getOne/count/remove/update` 等原生消费方法） | ✅ | —（既有能力） | MPJ wrapper 继承 MP Wrapper，可喂原生消费 |
 
-> 注：官方确认**不存在** `selectJoinOnePage` 与 `insertJoin`，无需支持。MPJ 1.5.10 的 join-core 公开签名相对 1.5.9 无变化（2026-12-13 javap 差分），只删了跟随 MP 内部调整的三个注入方法类（`method.mp.SelectMapsPage` / `SelectOne` / `SelectPage`），Mapper 方法都在。
+> 注：官方确认**不存在** `selectJoinOnePage` 与 `insertJoin`，无需支持。MPJ 1.5.11 的 join-core 相对 1.5.10 类数 202 → 202、无新增 / 删除类，只有 5 个类的受保护全参构造器各多一个末尾 `Boolean` 形参（`DeleteJoinWrapper` / `JoinAbstractWrapper$1` / `JoinAbstractWrapper$2` / `MPJLambdaWrapper` / `UpdateJoinWrapper`），没有公开方法增删、没有类头变化（2026-12-26 javap 差分）；1.5.10 相对 1.5.9 公开签名无变化（2026-12-13 差分），只删了跟随 MP 内部调整的三个注入方法类（`method.mp.SelectMapsPage` / `SelectOne` / `SelectPage`），Mapper 方法都在。
 
 ### 2.7 版本备注（各 API 引入版本）
 
@@ -288,7 +288,7 @@
 | `fill` / `selectSub` 字符串别名 | 1.5.1 | |
 | 子查询条件 12 个 / `from` / join `{0}` 参数化 / selectFunc 子查询占位 | 1.5.2 | 大版本（子查询族） |
 | `betweenIfExists` / `notBetweenIfExists` / `inIfNotEmpty` / `notInIfNotEmpty` | 1.5.6 | |
-| 最新版本 | 1.5.10 | 2026-12-06 上架 Maven Central（GitHub 上没有对应的 Release 说明页）；公开签名相对 1.5.9 无新增，见 §2.6 注。上一个版本 1.5.9 为 2026-07-10 发布（2026-09-04 核验修正，双渠道 GitHub atom + Maven Central lastUpdated），对应 MP 3.5.17+；1.5.8 ↔ MP 3.1.2~3.5.16 |
+| 最新版本 | 1.5.11 | 2026-12-15 上架 Maven Central；join-core 类数 202 → 202，无新增 / 删除类，只有 5 个类的受保护全参构造器各多一个末尾 `Boolean` 形参（`DeleteJoinWrapper` / `JoinAbstractWrapper$1` / `JoinAbstractWrapper$2` / `MPJLambdaWrapper` / `UpdateJoinWrapper`），公开方法面零变化（2026-12-26 javap 差分，见 §2.6 注）。上一个版本 1.5.10 为 2026-12-06 上架（相对 1.5.9 公开签名无变化，只删了三个注入方法类）；1.5.9 为 2026-07-10 发布（2026-09-04 核验修正，双渠道 GitHub atom + Maven Central lastUpdated），对应 MP 3.5.17+；1.5.8 ↔ MP 3.1.2~3.5.16 |
 
 ---
 
@@ -319,8 +319,9 @@
 | GitHub：baomidou/mybatis-plus | https://github.com/baomidou/mybatis-plus | 本地 **3.5.15 jar（javap 反编译）** + **v3.5.9 / v3.5.17 tag 源码**，与官方文档三方交叉核实 |
 | MPJ 官方文档 | https://mybatis-plus-join.github.io | 43 页文档（md 源） |
 | GitHub：yulichang/mybatis-plus-join | https://github.com/yulichang/mybatis-plus-join | master 分支源码（wrapper/query/base/interfaces/segments 40+ 文件逐行核对）；fullJoin 等文档/源码出入按源码为准 |
-| 版本信息 | GitHub releases/tags + Maven Central | MP 3.5.19（2026-12-01 发布；3.5.18 为 2026-10-25、3.5.18.1 为 2026-10-27）；MPJ 1.5.10（2026-12-06 上架 Maven Central）；各 API 引入版本见 §2.7 |
+| 版本信息 | GitHub releases/tags + Maven Central | MP 3.5.19（2026-11-30 发布；3.5.18 为 2026-10-25、3.5.18.1 为 2026-10-27；2026-12-26 复核无新版本）；MPJ 1.5.11（2026-12-15 上架 Maven Central；1.5.10 为 2026-12-06）；各 API 引入版本见 §2.7 |
 | 上游增量差分（2026-12-13） | Maven Central jar + javap | MP 3.5.17 → 3.5.19 的 core / extension / annotation、MPJ 1.5.9 → 1.5.10 的 join-core，逐类比对公开成员（下载包 SHA1 与仓库 `.sha1` 一致）；只比对签名，发行说明里的行为修复未逐条验证 |
+| 上游增量差分（2026-12-26） | Maven Central jar + javap（JDK 24，`javap -p`） | MP 3.5.19 复核无新版本（沿用 12-13 差分）；MPJ 1.5.10 → 1.5.11 的 join-core：类数 202 → 202，无新增 / 删除类，5 个类的受保护全参构造器各多一个末尾 `Boolean` 形参（`DeleteJoinWrapper` / `JoinAbstractWrapper$1` / `JoinAbstractWrapper$2` / `MPJLambdaWrapper` / `UpdateJoinWrapper`），公开方法零变化、类头无变化（下载包 SHA1 与仓库 `.sha1` 一致） |
 
 ---
 
@@ -328,6 +329,7 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-26 | **时效性复核与 MPJ 1.5.11 基线推进**（插件 master@237f2e0cd）。① 上游：MP 3.5.19 自 12-13 无变化（3.5.17 → 3.5.19 差分结论沿用）；MPJ 1.5.10 → 1.5.11（2026-12-15 上架 Maven Central）类数 202 → 202，无新增 / 删除类，5 个类的受保护全参构造器各多一个末尾 `Boolean` 形参（`DeleteJoinWrapper` / `JoinAbstractWrapper$1` / `JoinAbstractWrapper$2` / `MPJLambdaWrapper` / `UpdateJoinWrapper`），公开方法面零变化、类头无变化，PSI 静态分析不链接 jar，矩阵行不变。② 代码增量落行：§1.1 `in/notIn` 行补参数面板多值输入图标按 IN 语义挂载（D337 / FR-0057，`620ae7287`）；§1.2 `QueryWrapper` 行补裸 Wrapper 实体回推（T-RawWrapperEntity P0/P1，`b89220baa` / `59b9fad7a`：裸声明 + 泛型构造读构造泛型，声明与构造都无泛型时从消费方法形参泛型回推，多处消费给不同实体不猜）。D336 的纯开关静默已在 2026-12-13 条目记录，不再重复。 |
 | 2026-12-13 | **纯开关收进静默清单**（接下一行同日上午的订正）：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 三行（§1.1 / §2.5）由上午订正的 🟡 回到 ✅，§3 规则表同步。三个名字进了 `QueryWrapperParser.SILENT_METHOD_NAMES_COMMON`，链上带它们不再出「无法静态解析」红字。新增两处用例：真实 PSI 的 `WrapperPureSwitchChainPsiTest`（走 gutter 同一入口 `SqlPreviewService.preview`，断言三个开关下 SQL 与不加时逐字一致、无告警，对照用例 `statusEq(1)` 照样报出）与家族维度的 `UnknownMethodsSilentByFamilyTest`。修复前两处用例均红、对照通过；修复后相关 120 例全过。 |
 | 2026-11-30 | **`selectAll` 行补现状**（D303 `29d90e045`，说明提交 `7c9669cf2`）：§2.2 带 Class 的形态按传入实体取列、前缀取该实体的 join 别名（`selectAll(Address.class)` → `a.id`）；修前首参不被当实体类，渲染主表全列、或把字符串前缀拼成 `t.aid`。状态列不变，另记一处残留：首参是运行期 `Class` 变量时仍走「主表全列 + 字符串前缀」且不留痕，待与 `selectFilter` 的留痕口径统一。 |
 | 2026-12-13 | **按代码订正 + 上游增量**（插件 master@a43ba31a6）。① **状态订正**：`checkSqlInjection`（§1.1 / §2.5）由 ✅ 降为 🟡——插件源码里零命中、也不在解析器静默清单；真实 PSI 实测（`QueryWrapper` 可解析的夹具）SQL 不变但面板出「有 1 个链方法无法静态解析，其条件未出现在 SQL 中：`checkSqlInjection()`」，原文「按开关接受」找不到对应实现；新增 3.5.18 的 `enableAutoMapping` / `disableAutoMapping` 一行，实测同样出红字，同样 🟡；§3 规则表补一行。② **备注如实化**：§1.4 / §1.5 / §1.7 的 `*ByMap` 各处，WHERE 恒为固定占位文本、键值不展开（实测 `selectByMap(Map.of("id", 1))` 也是占位；原文「字面量展开 / 变量占位」「Map 等值链」与 `BatchOperationConverter.buildMapConditionBatch` 不符），状态不变；§1.7「默认注入 19 个 core 方法」订正为默认实例化 13 个方法类。③ **11-26 之后的插件增量**：§1.1 `in/notIn` 值位集合字面量展开（FR-0051 / D331）；§2.3 join 默认别名（D311）；§2.4 `groupByStr` 族列名位展开（D296）与 `inIfNotEmpty` 族不展开的边界；§1.9 新增「Mapper 注解 SQL + Wrapper 形参」（FR-0050 / D323）与「自研 Wrapper 子类」（D256）两行；XML `${ew.*}` 行补 `@Param` 常量引用（D325）。④ **上游增量**（javap 差分，§4）：MP 3.5.18 / 3.5.18.1 / 3.5.19 与 MPJ 1.5.10——`deleteBatchIds` 被删，`selectBatchIds` 只删了 `ResultHandler` 重载，新增 `selectList(Wrapper, RowBounds)` 与 `ChainQuery.one(boolean)`，Kotlin 专用 Wrapper 与 `Db` 的 Kotlin 链入口弃用，`LogicDeleteBatchByIds` / `LogicDeleteByIdWithFill` 等选装类移除，新增 `ShardingInnerInterceptor`（§1.8 ⬜ 不模拟）；MPJ 公开签名无变化。⑤ 版本基线由 3.5.17 / 1.5.9 更新为 3.5.19 / 1.5.10。 |

@@ -1481,7 +1481,7 @@ tasks.register("verifyDemoFixture") {
 tasks.register("testDatabase") {
     group = "verification"
     description =
-        "DB 插件 classpath 门禁（T-TestPerf14 S2：各任务独占 JVM+沙盒；UI025 起 6 个、T-PreviewSideQuery 起 7 个，原单任务串行形态见 git 历史）"
+        "DB 插件 classpath 门禁（T-TestPerf14 S2：各任务独占 JVM+沙盒；任务清单以 dbIntegrationTaskSpecs 为唯一来源，现 10 个——UI025 起 6 个、T-PreviewSideQuery 起 7 个，其后陆续补齐；原单任务串行形态见 git 历史）"
     dependsOn("verifyDemoFixture")
     dependsOn(*dbIntegrationTaskSpecs.map { it.first }.toTypedArray())
 }
