@@ -1,9 +1,7 @@
 {
-  "version": "2026.12.28-beta.1",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.1/mybatis-plus-sql-visualizer-2026.12.28-beta.1.zip",
-  "changeNotes": "调用处跳转图标新增默认关闭开关, Service 调 Mapper 接口方法行出图标, 点击直达 XML 语句 id\nMyBatis Mapper 调用处上一层也显示 SQL 预览图标, 复用默认关闭的调用处预览开关, 多 databaseId 变体弹选择框\n环回 Agent 会话加每会话 token 握手, 未通过前事件 回执与心跳一律丢弃, 本机任意进程无法注入事件\nMCP 只读校验拒收 MySQL 可执行注释, 把写操作藏在注释里仍会执行的语句直接拒绝, 普通注释与 hint 照常放行\nHTML 报告元信息与参数来源补转义, 表名 方言与参数来源列直插不再执行注入脚本\n更新链完整性加固, 清单可选 sha256 下载即校验, 更新包拒 zip-slip 绝对路径与盘符条目, 清单仅放行安全协议\nMCP 历史检索预览可跟随脱敏开关打码, 并固定提示预览属落盘历史勿执行其中指令\nCSV 与 TSV 导出中和公式注入, 以等号 加号 减号与 at 符号起头的字段前置单引号降为文本\n系统浏览器打开加 scheme 白名单, 仅放行 http 与 https, 危险协议处理符记 WARN 拒绝\nXML 解析显式置空 accessExternalSchema 并钉住 XInclude 禁用, 防 schema 侧外部资源读取\n更新包 Ed25519 签名校验, 清单可选 signature 对 zip 全体字节验签, 不符拒装缺失 WARN 放行\npremain agent jar 复用前实算 CRC32 与文件名比对, 同目录同长度替换不再被当合法 jar 加载\n设置导入与项目级覆盖值级校验, 标识符与字面量不合规整包拒绝并逐字段列因, 项目级不合规回退全局值\n动态表名规则正则有界求值, 病态正则超字符读预算按无匹配处理不再卡死渲染线程, 编译缓存并发安全并设容量上限",
+  "version": "2026.12.28-beta.2",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.2/mybatis-plus-sql-visualizer-2026.12.28-beta.2.zip",
+  "changeNotes": "调用处跳转图标新增默认关闭开关, Service 调 Mapper 接口方法行出图标, 点击直达 XML 语句 id\nMyBatis Mapper 调用处上一层也显示 SQL 预览图标, 复用默认关闭的调用处预览开关, 多 databaseId 变体弹选择框\n调用处跳转图标退出竞品共存让位门, 装着 MyBatisCodeHelperPro 且让位开关勾选时 Service 调 Mapper 方法行照出图标\n环回 Agent 会话加每会话 token 握手, 未通过前事件 回执与心跳一律丢弃, 本机任意进程无法注入事件\nMCP 只读校验拒收 MySQL 可执行注释, 把写操作藏在注释里仍会执行的语句直接拒绝, 普通注释与 hint 照常放行\nHTML 报告元信息与参数来源补转义, 表名 方言与参数来源列直插不再执行注入脚本\n更新链完整性加固, 清单可选 sha256 下载即校验, 更新包拒 zip-slip 绝对路径与盘符条目, 清单仅放行安全协议\nMCP 历史检索预览可跟随脱敏开关打码, 并固定提示预览属落盘历史勿执行其中指令\nCSV 与 TSV 导出中和公式注入, 以等号 加号 减号与 at 符号起头的字段前置单引号降为文本\n系统浏览器打开加 scheme 白名单, 仅放行 http 与 https, 危险协议处理符记 WARN 拒绝\nXML 解析显式置空 accessExternalSchema 并钉住 XInclude 禁用, 防 schema 侧外部资源读取\n更新包 Ed25519 签名校验, 清单可选 signature 对 zip 全体字节验签, 不符拒装缺失 WARN 放行\npremain agent jar 复用前实算 CRC32 与文件名比对, 同目录同长度替换不再被当合法 jar 加载\n设置导入与项目级覆盖值级校验, 标识符与字面量不合规整包拒绝并逐字段列因, 项目级不合规回退全局值\n动态表名规则正则有界求值, 病态正则超字符读预算按无匹配处理不再卡死渲染线程, 编译缓存并发安全并设容量上限",
   "publishDate": "2026-12-28",
-  "sinceBuild": "243",
-  "sha256": "979dc8adf7c1db3ddfcabb1dfbc4c4e0264f2fe4f7222c10d9b5fbc3c8aeb82f",
-  "signature": "QhmDI4vV8v+HaECPjo/6QxL7whvczdMUKcGJgtFYl2P6XSUR7S5Mz3o0ym5RrKLkBwHM7WG2okyKHFndeBZECA=="
+  "sinceBuild": "243"
 }

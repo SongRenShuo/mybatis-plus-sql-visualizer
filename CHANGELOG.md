@@ -4,9 +4,13 @@
 
 ## [Unreleased]
 
+## [2026.12.28-beta.2] - 2026-12-28
+
+> 范围＝`2026.12.28-beta.1`（`4870a6efb`）之后到本版发行提交的 9 笔，用户可见增量 1 项（修复）——T-CallSiteNavYieldExempt 调用处跳转图标退出竞品共存让位门（`1a5e43006`，合流 `3f299e270`，文档回填 `84f965f0f` / `d65707b0a` / `5e5b8de6d`）；其余为纯文档与上一轮发行物料（`b6ae699b5` 验收文档、`617bfe688` 平台机制台账回填、`eb176ffe8` Log Capture 调研与计划、`8a2c7ac56`/`a1200cfb9` 内测清单推进），用户不可见。**本版为同日第二版**，用户可见更新日志按内测系列累计口径把 `beta.1` 的 14 项并入本版块并按「新功能 → 修复 → 优化」重排，细目见 `docs/发行说明/20261228-1550-内测-beta.2-调用处跳转图标退出竞品共存让位门-内测说明.md`；本段只落本版新增的 1 条，`beta.1` 段保留。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
 ### Fixed
 
-- **调用处跳转图标退出竞品让位门（T-CallSiteNavYieldExempt，`1a5e43006`）**：装着 MyBatisCodeHelperPro 且让位开关勾选时，Service 调 Mapper 方法行照出图标（竞品在调用行无图标）
+- **调用处跳转图标退出竞品共存让位门（T-CallSiteNavYieldExempt，`1a5e43006`）**：装着 MyBatisCodeHelperPro 且让位开关勾选时，Service 调 Mapper 方法行照出图标（竞品在调用行无图标）
 
 ## [2026.12.28-beta.1] - 2026-12-28
 
