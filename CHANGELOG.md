@@ -4,13 +4,17 @@
 
 ## [Unreleased]
 
+## [2026.12.28-beta.1] - 2026-12-28
+
+> 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量。区间 69 笔，触及 `src/main` 的非 merge 提交 15 笔（含 1 笔纯文档对齐），用户可见 14 项（新功能 2 / 修复 12）：FR-0063 两条调用处图标与 T-SecurityRedTeamV2 / T-SAF-08 / T-SAF-25 十二条安全与健壮性修复；其余为计划册、验收文档、调研报告与发行读数回填，用户不可见。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。细目见 `docs/发行说明/20261228-0830-内测-beta.1-调用处跳转与预览图标及安全红队加固-内测说明.md`。
+
 ### Added
 
 - **调用处跳转图标（FR-0063，`fe69f9e03`）**：新增默认关闭设置「在调用处也显示跳转图标（上一层）」，Service 调 Mapper 接口方法行出图标，点击直达 XML 语句 id
 - **Service 调用 Mapper 方法行也显示 SQL 预览图标（T-FR0063CallSitePreview，`62df1031e`）**：复用「在调用处也显示预览图标」开关（默认关），点击与 mapper 方法行同源，多 databaseId 变体弹选择框
 
 ### Fixed
-- **环回 Agent 会话加 token 握手（SEC-01）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
+- **环回 Agent 会话加 token 握手（SEC-01，`b85842049`）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
 - **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。
 - **HTML 报告元信息与参数来源未转义（SEC-03）**：`HtmlReportFormatter` 的 `tableName` / `dialect` / 参数来源列此前直插 HTML，注入 `<script>` 打开即执行；三处补转义，两份报告共用 `HtmlEscape`。
 - **更新链完整性加固（SEC-04）**：清单可选 `sha256` 下载即校验（不符拒装，缺失 WARN 跳过）；更新包拒 zip-slip/绝对路径/盘符/保留名条目；清单 http 覆盖默认拒（回环需开关）。
