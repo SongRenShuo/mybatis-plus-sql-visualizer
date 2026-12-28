@@ -4,17 +4,9 @@
 
 ## [Unreleased]
 
-## [2026.12.28-beta.2] - 2026-12-28
+## [2026.12.28] - 2026-12-28
 
-> 范围＝`2026.12.28-beta.1`（`4870a6efb`）之后到本版发行提交的 9 笔，用户可见增量 1 项（修复）——T-CallSiteNavYieldExempt 调用处跳转图标退出竞品共存让位门（`1a5e43006`，合流 `3f299e270`，文档回填 `84f965f0f` / `d65707b0a` / `5e5b8de6d`）；其余为纯文档与上一轮发行物料（`b6ae699b5` 验收文档、`617bfe688` 平台机制台账回填、`eb176ffe8` Log Capture 调研与计划、`8a2c7ac56`/`a1200cfb9` 内测清单推进），用户不可见。**本版为同日第二版**，用户可见更新日志按内测系列累计口径把 `beta.1` 的 14 项并入本版块并按「新功能 → 修复 → 优化」重排，细目见 `docs/发行说明/20261228-1550-内测-beta.2-调用处跳转图标退出竞品共存让位门-内测说明.md`；本段只落本版新增的 1 条，`beta.1` 段保留。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
-
-### Fixed
-
-- **调用处跳转图标退出竞品共存让位门（T-CallSiteNavYieldExempt，`1a5e43006`）**：装着 MyBatisCodeHelperPro 且让位开关勾选时，Service 调 Mapper 方法行照出图标（竞品在调用行无图标）
-
-## [2026.12.28-beta.1] - 2026-12-28
-
-> 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量。区间 69 笔，触及 `src/main` 的非 merge 提交 15 笔（含 1 笔纯文档对齐），用户可见 14 项（新功能 2 / 修复 12）：FR-0063 两条调用处图标与 T-SecurityRedTeamV2 / T-SAF-08 / T-SAF-25 十二条安全与健壮性修复；其余为计划册、验收文档、调研报告与发行读数回填，用户不可见。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。细目见 `docs/发行说明/20261228-0830-内测-beta.1-调用处跳转与预览图标及安全红队加固-内测说明.md`。
+> 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量，即同日两轮内测 `2026.12.28-beta.1`（14 项）与 `2026.12.28-beta.2`（1 项）按能力面合并转正（两个 beta 段由本节取代、内测发行版保留共存）。区间共 85 笔，触及 `src/main` 的非 merge 提交 16 笔，用户可见 15 项（新功能 2 / 修复 13）；两轮 beta 之后到本版发行提交为零 `src/main` 改动。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。细目与任务号 / 提交号见 `docs/发行说明/20261228-1645-正式版-调用处跳转与预览图标及安全红队加固-发行说明.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
 
 ### Added
 
@@ -22,6 +14,8 @@
 - **Service 调用 Mapper 方法行也显示 SQL 预览图标（T-FR0063CallSitePreview，`62df1031e`）**：复用「在调用处也显示预览图标」开关（默认关），点击与 mapper 方法行同源，多 databaseId 变体弹选择框
 
 ### Fixed
+
+- **调用处跳转图标退出竞品共存让位门（T-CallSiteNavYieldExempt，`1a5e43006`）**：装着 MyBatisCodeHelperPro 且让位开关勾选时，Service 调 Mapper 方法行照出图标（竞品在调用行无图标）
 - **环回 Agent 会话加 token 握手（SEC-01，`b85842049`）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
 - **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。
 - **HTML 报告元信息与参数来源未转义（SEC-03）**：`HtmlReportFormatter` 的 `tableName` / `dialect` / 参数来源列此前直插 HTML，注入 `<script>` 打开即执行；三处补转义，两份报告共用 `HtmlEscape`。
