@@ -1,7 +1,7 @@
 # 20261228-1524-T-CallSiteNavYieldExempt-调用处跳转图标被竞品让位门吞掉-开发计划
 
 - **立项**：2026-12-28 15:20（UTC+8）用户报障——「在调用处也显示跳转图标（上一层）这个好像没效果，日常 IDEA 2026.3 开启设置后查看 `com.cyzc.platform.modules.service.impl.sys.GiftFundServiceImpl#statistics` 方法没有跳转图标」；15:24 要求「分析问题原因生成开发计划文件」。
-- **状态**：🔵 已立项 · 待实施（只落计划，未改代码、未提交、未推送）
+- **状态**：🟢 已实施（未合 master）
 - **基线**：`master` @ `b6ae699b5`；用户机装的是 `v2026.12.28-beta.1`（含 FR-0063）；IDE = 2026.3（263）
 - **结论一句话**：**不是 2026.3 兼容问题，也不是解析失败**——调用处跳转图标（`MapperCallSiteToXmlLineMarkerProvider`）抄了 Mapper 接口方法侧的「竞品共存让位门」，用户 IDE 里装着 MyBatisCodeHelperPro 且让位开关默认勾选 → 整趟早退零产出；同一行的**预览**图标不接让位门所以照常显示（截图第 34 行那枚绿 `<>` + 放大镜就是它）。
 
@@ -104,3 +104,11 @@
 ## 8. 实施记录
 
 - 2026-12-28 15:24 立项，只落计划，未改代码、未提交、未推送。
+- 2026-12-28 15:40 **方案 A 实施完成**（车道工作树 `.worktrees/lane-callsite-nav-yield`，分支 `lane/callsite-nav-yield-exempt`，基线 `master` @ `d65707b0a`；未 push、未合 master、未打 tag、未动 `update/update.json`）：
+  - T1 `1a5e43006`：`MapperCallSiteToXmlLineMarkerProvider` 删掉第 5 道门（`MyBatisCompetitorGate.shouldYield` 早退 + 局部变量 `yieldNavigation`），类 KDoc「门控」改「四道门 + 竞品不让位（同 iBatis 族）」并写明依据（竞品 line marker 只有 XML 语句行与 Mapper 接口方法行两枚，调用行无图标 → 让位即空洞）；其余四道门（`callSiteNavIconEnabled` 显式 true / `showGutterIcon` / `mapperXml` 组 / dumb）与方法头单次取 state 形态未动；`plugin.xml` 该 provider 注册注释同步一句「不走竞品共存让位门」。
+  - T2 测试：`test竞品让位开启_零图标` → `test竞品在位且让位开启_调用处仍产出`（`MyBatisCompetitorGate.probe = { true }` + `mapperNavYieldToCodeHelper = true` 断言恰 1 枚）；保留 `test让位开关关闭_竞品在位仍产出`。
+  - **定向读数**（`./gradlew :test --tests …`，6 类）：`MapperCallSiteToXmlLineMarkerProviderTest` 22 / `MapperNavCoexistGateTest` 7 / `GutterGroupsTest` 6 / `GutterProviderSingleLookupGuardTest` 4 / `LineMarkerProviderRegistrationTest` 5 / `GuardSelfTestCoverageMetaGuardTest` 8 = **52 例，failed=0 errors=0 skipped=0**（BUILD SUCCESSFUL，2m11s）。
+  - **反向验证**：临时把 `shouldYield` 早退加回 → `MapperCallSiteToXmlLineMarkerProviderTest` **22 例 1 失败**，红的恰是 `test竞品在位且让位开启_调用处仍产出`（BUILD FAILED，34s）；还原后复跑该类 **22 例 0 失败**（BUILD SUCCESSFUL，33s）。
+  - T3 文档：`docs/架构设计/02-核心流程详解.md` §2.4 调用处段落补「调用处跳转图标不参与共存让位（竞品在调用行无图标，让位即空洞）」；本册状态改「🟢 已实施（未合 master）」；`docs/索引/开发计划.md` 该行状态同步；`CHANGELOG.md` `[Unreleased]` 补一条（`1a5e43006`，`check-changelog-entry-length.py --strict` 超限 0 条）。
+  - A2 无回归依据：`MapperNavCoexistGateTest` 7 例全绿、`MapperNavigationLineMarkerProvidersTest` 本轮未跑（XML 语句行 / Mapper 接口方法行让位门代码零改动）。
+  - **未做（留待收口/用户）**：A3 真机 2026.3 复验（需用户日常 IDE + MyBatisCodeHelperPro 保持启用 + 让位开关勾选）；A4 设置页 tip 文案本就限定「Mapper XML 语句行与 Mapper 接口方法行」，无需改；合流 master 与 push 未执行（等用户点名）。

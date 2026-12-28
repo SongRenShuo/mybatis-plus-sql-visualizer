@@ -222,7 +222,7 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
         assertTrue("dumb 态整趟零产出", collectMarkers(service).isEmpty())
     }
 
-    fun test竞品让位开启_零图标() {
+    fun test竞品在位且让位开启_调用处仍产出() {
         addMapper()
         val service = addService()
         addXml("<select id=\"selectById\">select 1</select>")
@@ -230,7 +230,9 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
         MyBatisCompetitorGate.probe = { true }
         PluginSettings.getInstance().state.mapperNavYieldToCodeHelper = true
 
-        assertTrue("竞品在位 + 让位开关开时零图标", collectMarkers(service).isEmpty())
+        // T-CallSiteNavYieldExempt：竞品只在 XML 语句行 / Mapper 接口方法行画箭头，调用行无图标冲突，
+        // 调用处跳转图标不参与共存让位（同 iBatis 族）——让位即空洞，故这里仍须产出恰 1 枚。
+        assertEquals("竞品在位 + 让位开关开时调用处仍应产出恰 1 枚", 1, collectMarkers(service).size)
     }
 
     fun test让位开关关闭_竞品在位仍产出() {

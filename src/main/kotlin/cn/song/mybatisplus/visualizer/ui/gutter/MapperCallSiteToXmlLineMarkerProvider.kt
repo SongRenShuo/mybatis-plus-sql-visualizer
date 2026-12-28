@@ -36,15 +36,22 @@ import com.intellij.psi.PsiReferenceExpression
  * （含 `databaseId` 多方言变体、dumb 态返回空、非接口返回空）→ 产出图标。点击时重做同一解析，
  * 取 [MapperNavigationTargets.statementAnchor] 落点并 `OpenFileDescriptor` 跳转。
  *
- * ## 门控（四道全开 + 竞品让位，与既有调用处/跳转 provider 同口径）
+ * ## 门控（四道全开 + 竞品不让位，同 iBatis 族）
  *
  * 1. **`callSiteNavIconEnabled` 必须显式读到 `true`**（默认**关**是用户明确定的硬要求；state 不可读
  *    时不得产出，与 `IbatisCallSitePreviewLineMarkerProvider` 同款）；
  * 2. 总闸 `showGutterIcon`；
  * 3. 分组 `GutterGroups.enabledFor(javaClass, state)`（登记在 `mapperXml` 组，不新增组）；
- * 4. `DumbService.isDumb(project)` 整趟零产出（resolve 不可靠）；
- * 5. 竞品让位门与 `MapperJavaToXmlLineMarkerProvider` 同口径（`mapperNavYieldToCodeHelper` +
- *    `MyBatisCompetitorGate`）。
+ * 4. `DumbService.isDumb(project)` 整趟零产出（resolve 不可靠）。
+ *
+ * ## 竞品不让位（同 iBatis 族，T-CallSiteNavYieldExempt）
+ *
+ * 不读 `mapperNavYieldToCodeHelper`、不走 [MyBatisCompetitorGate]。依据：竞品
+ * MyBatisCodeHelperPro 的 line marker 只有 XML 语句行与 Mapper 接口方法行两枚
+ * （反编译调研 `docs/调研报告/20261115-0202-MPJ跳转实现反编译调研-调研报告.md`），
+ * **在 Service 调用行不画任何图标**——调用行不存在图标冲突，共用让位门只会把竞品根本不画的
+ * 图标白白藏掉（用户 IDE 里装着 CodeHelperPro、让位开关默认勾选时，等于整个功能不存在）。
+ * 设置页 tip 的让位范围本就写「Mapper XML 语句行与 Mapper 接口方法行」，与这里一致。
  *
  * ## 只用慢趟
  *
@@ -77,11 +84,7 @@ class MapperCallSiteToXmlLineMarkerProvider : LineMarkerProvider {
         if (!GutterGroups.enabledFor(javaClass, gutterState)) return
         val project = elements.first().project
         if (isDumbProvider(project)) return
-        val yieldNavigation = MyBatisCompetitorGate.shouldYield(
-            gutterState.mapperNavYieldToCodeHelper,
-            MyBatisCompetitorGate.isPeerPluginActive(),
-        )
-        if (yieldNavigation) return
+        // 竞品不让位（T-CallSiteNavYieldExempt）：竞品在调用行不画图标，共用让位门只会把图标白白藏掉
         for (element in elements) {
             createMarker(element)?.let(result::add)
         }
