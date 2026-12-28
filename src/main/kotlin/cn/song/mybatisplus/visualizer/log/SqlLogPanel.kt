@@ -1976,6 +1976,11 @@ class SqlLogPanel(
                     activityFallbackActive = CaptureActivityFallback.isActive(),
                     // T-CaptureCatchAll 券03：agent 侧 attach 覆盖自检（旧版 agent 为 null，不显示）
                     attachStats = cn.song.mybatisplus.visualizer.log.agent.AgentAttachReport.latest(),
+                    // T-ConsoleLogCaptureAbsorb P1-1（I）：平台 Log Capture 状态只读诊断（键缺失/读不到
+                    // 落「不可读」，绝不抛）——排障时一眼看出平台那套控制台导航是否在线
+                    platformLogCapture = platformLogCaptureStateLive(),
+                    // T-ConsoleLogCaptureAbsorb P2-C（C，仅诊断）：重复行文本次数（0 不显示）
+                    duplicateLineOccurrences = manager.consoleBridge.duplicateLineOccurrences,
                 ),
             )
         } else {

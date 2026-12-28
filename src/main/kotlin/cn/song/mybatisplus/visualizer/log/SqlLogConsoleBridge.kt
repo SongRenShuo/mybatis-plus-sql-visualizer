@@ -320,6 +320,19 @@ open class SqlLogConsoleBridge(
     val replayDropCount: Long
         get() = synchronized(consoleContexts) { consoleContexts.values.sumOf { it.replayDropCount.get() } }
 
+    /**
+     * T-ConsoleLogCaptureAbsorb P2-C（C，按 D-2 推荐：**只做诊断**）：控制台行文本重复出现计数。
+     *
+     * 桥每见一行就喂 [lineOccurrences]（有界：最多 256 个不同行文本，满则整表清空），同一行文本第 2 次
+     * 起计入重复。**绝不参与重放/重置判定**——rehighlight 会把整篇文档重跑一遍 filter，重复数天生
+     * 被污染，抬成判据就是「自己数的 occurrence 与平台分叉」（计划 §5 D-2 已定案不做主判据）。
+     * 只供零产出排障时读一眼：「控制台是不是在反复重打同一批行」。
+     */
+    private val lineOccurrences = LineOccurrenceCounter()
+
+    /** 重复行文本次数（诊断读数；0 = 未观察到重复，不显示）。 */
+    val duplicateLineOccurrences: Long get() = lineOccurrences.duplicateCount()
+
     /** T-PS4-02：internal 测试缝——两时序单路化测试直接对桩控制台挂载桥 filter（scanAll 需真实组件树）。 */
     internal fun attachFilter(console: Any) {
         // T-CaptureTruth T-CT-04：**不再**因 epActive 跳过挂载。原挂载面守卫的收益只是省一次代理
@@ -424,6 +437,9 @@ open class SqlLogConsoleBridge(
         if (context.generation != generation) return // 旧代际代理：惰性退出
         // T-CaptureTruth T-CT-03：控制台观测行计数（短路行也计——「桥看到过多少行」是面板零产出诊断的输入）
         consoleLinesSeen.incrementAndGet()
+        // T-ConsoleLogCaptureAbsorb P2-C（C）：重复行文本诊断计数（有界）。放在任何短路/守卫之前——
+        // 它记的是「桥看到过什么行」，与后面走哪条分支无关；**只做诊断**，下游判定一律不读它。
+        lineOccurrences.record(line)
         synchronized(context) {
             // T-PS4-02 双路解析封口 / T-CaptureTruth T-CT-04 语义收窄：平台 filter 链中 EP
             // （consoleFilterProvider）先于后挂的桥 filter 执行，且 epActive 只在 EP **实证

@@ -60,6 +60,22 @@ internal data class CaptureDiagnostics(
      * 零命中/零织入/有失败/接口兜底命中这几类事实按「异常才显示」进首行（见 [attachCoverageNotes]）。
      */
     val attachStats: cn.song.mybatisplus.visualizer.log.agent.AgentAttachStats? = null,
+    /**
+     * T-ConsoleLogCaptureAbsorb P1-1（I）：平台 Log Capture（控制台日志 → 堆栈导航）状态片段，
+     * 由 [platformLogCaptureStateLive] 只读 registry 产出（如 `平台 Log Capture=all` / `=off` / `=不可读`）。
+     *
+     * 默认 null = **未取数，不显示**（保持旧行为：面板之外的构造点与既有用例逐字不变）；
+     * 「不可读」本身是一种**取值**（非 null）——243/253 根本没有该 registry 键，那正是排障要区分的事实。
+     */
+    val platformLogCapture: String? = null,
+    /**
+     * T-ConsoleLogCaptureAbsorb P2-C（C，按 D-2 推荐：**只做诊断、不做主判据**）：
+     * 控制台桥观测到的「行文本重复出现」次数（同一行文本第二次及以后各计一次）。
+     *
+     * 与重放/重置判定**完全无关**——本仓拿不到平台 InputFilter 口径的 occurrence，自己数会与平台分叉
+     * （rehighlight 会把整篇文档重跑一遍 filter，重复数天然被污染），故只作为排障读数：> 0 才显示。
+     */
+    val duplicateLineOccurrences: Long = 0L,
 )
 
 /**
@@ -106,6 +122,50 @@ internal fun attachCoverageNotes(stats: cn.song.mybatisplus.visualizer.log.agent
     }
 }
 
+// ---------- T-ConsoleLogCaptureAbsorb P1-1（I）：平台 Log Capture 只读诊断 ----------
+
+/**
+ * 平台 Log Capture（控制台日志 → 堆栈跟踪导航）的开关键。
+ *
+ * 261 引入、262 成熟；**243/253 没有这个键**（253 只有原型键
+ * `debugger.navigation.from.console.prototype=false`）。键值与默认值按版本分叉（261 默认 `off`、
+ * 262+ 默认 `all`）——本插件**只读不假设**，见 `docs/架构设计/平台机制与版本兼容台账-说明文档.md` §2.1 #9。
+ */
+internal const val PLATFORM_LOG_CAPTURE_REGISTRY_KEY = "debugger.navigation.from.console.to.sources"
+
+/**
+ * 平台 Log Capture 状态 → 诊断片段（**纯函数，零平台依赖**；取值由调用方注入）。
+ *
+ * 为什么把「读」抽成参数：生产侧要读 `Registry`（平台类），而「键缺失/读不到不得抛、诊断文本不得
+ * 出现 `null`」这两条判据必须在无平台的单测里可复现——注入一个会抛的读取器即等价于 243/253 上
+ * `RegistryValue.asString()` 抛 `MissingResourceException` 的现场（`resolveRequiredValue` 语义）。
+ *
+ * @param read 原始取值；返回 null / 空白 / 含 `null` 字样都按「不可读」处理
+ */
+internal fun platformLogCaptureState(read: () -> String?): String {
+    val raw = runCatching { read() }.getOrNull()
+    // 「含 null 字样一律不可读」：诊断行不得出现 null（`String.valueOf(null)` 形态），
+    // 而 registry 合法取值只有 all/off/only_* 一类，撞上 null 字样只可能是坏值。
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() && !it.contains("null", ignoreCase = true) }
+        ?: return MpSqlVisualizerBundle.message("log.diag.platformLogCapture.unreadable")
+    return MpSqlVisualizerBundle.message("log.diag.platformLogCapture", value.take(PLATFORM_LOG_CAPTURE_VALUE_MAX))
+}
+
+/** 取值展示长度上限：registry 取值都是短枚举，超长只可能是坏值（截断即兜底）。 */
+private const val PLATFORM_LOG_CAPTURE_VALUE_MAX = 32
+
+/**
+ * 生产取数（**唯一**平台依赖点）：只读 [PLATFORM_LOG_CAPTURE_REGISTRY_KEY]。
+ *
+ * 键不存在（243/253）或 registry 未就绪时 `asString()` 抛 `MissingResourceException`——
+ * 由 [platformLogCaptureState] 的 `runCatching` 兜住并落「不可读」，**绝不抛给 EDT 诊断拍**。
+ * 禁用 `Registry.is` 形态（反引号约定见 `RegistryIsBacktickGuardTest`），本函数只读字符串值。
+ */
+internal fun platformLogCaptureStateLive(): String =
+    platformLogCaptureState {
+        com.intellij.openapi.util.registry.Registry.get(PLATFORM_LOG_CAPTURE_REGISTRY_KEY).asString()
+    }
+
 /**
  * 诊断行文案；不需要诊断时返回 null（未捕捉 / 已有条目——空态文案由面板还原为默认）。
  */
@@ -135,6 +195,14 @@ internal fun captureDiagnosticsText(d: CaptureDiagnostics): String? {
         if (d.epShortCircuited > 0L) add(MpSqlVisualizerBundle.message("log.diag.epShortCircuit", d.epShortCircuited))
         // T-DevAcceptFix2 ⑩：屏蔽规则命中——用户自建规则的拦截是设计内行为，但必须可见
         if (d.suppressed > 0L) add(MpSqlVisualizerBundle.message("log.diag.suppressed", d.suppressed))
+        // T-ConsoleLogCaptureAbsorb P2-C（C，仅诊断）：重复行文本次数——> 0 才显示（零值是常态）。
+        // 绝不参与重放/重置判定（D-2 定案），面板只把它当「排障时看一眼」的读数。
+        if (d.duplicateLineOccurrences > 0L) {
+            add(MpSqlVisualizerBundle.message("log.diag.duplicateLines", d.duplicateLineOccurrences))
+        }
+        // T-ConsoleLogCaptureAbsorb P1-1（I）：平台 Log Capture 状态（只读 registry）——排在控制台
+        // 语义行末尾：它是平台侧事实，不影响「行被谁吃了」那几档的读数顺序。
+        d.platformLogCapture?.takeIf { it.isNotBlank() }?.let { add(it) }
     }
     // T-AgentDiagWrap T-04：语义行按「读的人下一步要干什么」切——
     // 第一行「在捕捉吗 + 增强通道通不通」，第二行「控制台通道通不通 + 行被谁吃了」，
