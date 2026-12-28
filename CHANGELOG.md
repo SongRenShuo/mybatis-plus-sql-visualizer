@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Debug 会话下重放守卫恢复生效（T-ConsoleLogCaptureAbsorb P0-2，`6f2dd1beb`）**：控制台装饰件按方法名 `getDelegate` 逐层解包再取编辑器，解包不可得回落原 console
+- **重放守卫不再误判中段行（T-ConsoleLogCaptureAbsorb P0-3，`6f2dd1beb`）**：stamp 变分支加最近 8 行文本指纹环，平台 rehighlight 重放中段行不再判 Reset 重复入库
+- **调试器挂起账本监听代理不再因 hashCode/toString 抛 NPE（T-ConsoleLogCaptureAbsorb P0-1，`6f2dd1beb`）**：代理的 Object 方法与原始返回类型按类型给默认值
+
 ## [2026.12.28-beta.1] - 2026-12-28
 
 > 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量。区间 69 笔，触及 `src/main` 的非 merge 提交 15 笔（含 1 笔纯文档对齐），用户可见 14 项（新功能 2 / 修复 12）：FR-0063 两条调用处图标与 T-SecurityRedTeamV2 / T-SAF-08 / T-SAF-25 十二条安全与健壮性修复；其余为计划册、验收文档、调研报告与发行读数回填，用户不可见。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。细目见 `docs/发行说明/20261228-0830-内测-beta.1-调用处跳转与预览图标及安全红队加固-内测说明.md`。
