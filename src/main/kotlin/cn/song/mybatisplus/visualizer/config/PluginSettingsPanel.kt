@@ -683,6 +683,8 @@ class PluginSettingsPanel @JvmOverloads constructor(
     internal val logAutoOpenCheck = JBCheckBox()
     /** T-AutoShowYield：自动展开的子开关——同侧栏已有面板时让位（父项关闭时禁用）。 */
     internal val logAutoOpenYieldCheck = JBCheckBox()
+    /** P2-1（B）：控制台 MyBatis 日志行 Ctrl+点击超链接（默认关；开启后接管该行 Ctrl+点击）。 */
+    internal val logConsoleHyperlinkCheck = JBCheckBox()
     internal val logStopOnToolWindowCloseCheck = JBCheckBox()
     internal val logTimestampCheck = JBCheckBox()
     internal val logTimestampFormatField = JBTextField(12)
@@ -1369,6 +1371,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
             || logAutoCaptureCheck.isSelected != s.logAutoCaptureOnStart
             || logAutoOpenCheck.isSelected != s.logAutoOpenOnCapture
             || logAutoOpenYieldCheck.isSelected != s.logAutoOpenYield
+            || logConsoleHyperlinkCheck.isSelected != s.logConsoleHyperlinkEnabled
             || logStopOnToolWindowCloseCheck.isSelected != s.logStopOnToolWindowClose
             || logTimestampCheck.isSelected != s.logTimestampEnabled
             || logTimestampFormatField.text.trim() != s.logTimestampFormat
@@ -1558,6 +1561,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
             s.logAutoCaptureOnStart = logAutoCaptureCheck.isSelected
             s.logAutoOpenOnCapture = logAutoOpenCheck.isSelected
             s.logAutoOpenYield = logAutoOpenYieldCheck.isSelected
+            s.logConsoleHyperlinkEnabled = logConsoleHyperlinkCheck.isSelected
             s.logStopOnToolWindowClose = logStopOnToolWindowCloseCheck.isSelected
             s.logTimestampEnabled = logTimestampCheck.isSelected
             s.logTimestampFormat = logTimestampFormatField.text.trim()
@@ -1799,6 +1803,7 @@ class PluginSettingsPanel @JvmOverloads constructor(
             logAutoOpenCheck.isSelected = s.logAutoOpenOnCapture
             logAutoOpenYieldCheck.isSelected = s.logAutoOpenYield
             logAutoOpenYieldCheck.isEnabled = s.logAutoOpenOnCapture
+            logConsoleHyperlinkCheck.isSelected = s.logConsoleHyperlinkEnabled
             logStopOnToolWindowCloseCheck.isSelected = s.logStopOnToolWindowClose
             logTimestampCheck.isSelected = s.logTimestampEnabled
             logTimestampFormatField.text = s.logTimestampFormat

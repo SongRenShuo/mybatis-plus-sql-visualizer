@@ -14,6 +14,7 @@
 ### Added
 
 - **空态诊断行补平台 Log Capture 状态与重复行计数（T-ConsoleLogCaptureAbsorb P1-1/P2-C，`f043df93f`）**：只读 registry 显示 `平台 Log Capture=all/off/不可读` 与控制台重复行次数
+- **控制台日志行超链接（T-ConsoleLogCaptureAbsorb P2-1，`54151d830`）**：新设置默认关，开启后 MyBatis 日志行带短链接，Ctrl+点击打开本插件 SQL 预览
 
 ## [2026.12.28-beta.1] - 2026-12-28
 

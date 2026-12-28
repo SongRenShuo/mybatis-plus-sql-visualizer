@@ -130,11 +130,24 @@ class SqlConsoleBridgeFilterProvider internal constructor(
         }
 
         override fun applyFilter(line: String, entireLength: Int): Filter.Result? {
+            // P2-1（B）：控制台日志行超链接（默认关）。纯行级判定，与捕捉态无关——捕捉关着也照常出
+            // 链接（Ctrl+点击现解析该行 SQL 打开预览）；开关关时 resultFor 恒 null，故本条对既有
+            // 捕获行为零影响（返回 null 与改动前逐字相同）。
+            val hyperlink = ConsoleLogHyperlink.resultFor(line)
+            captureLine(line)
+            return hyperlink
+        }
+
+        /**
+         * 捕获链本体（原 applyFilter 体，逐字保留）：捕捉态守卫 → 解析 → 实证产出才置
+         * [SqlCaptureGate.epActive] → 打标入 buffer。
+         */
+        private fun captureLine(line: String) {
             // 捕捉态守卫（与桥同款状态机）：捕获服务尚未创建 / 非捕捉态 → 零处理。
             // T-EpAttachBeforeCapture：这里才是「未启用捕获」的判定点；装配面恒有 Filter，
             // 用户点捕获后本实例自动生效（不再出现「旧控制台永远没有 EP」）。
-            val manager = currentManager() ?: return null
-            if (!manager.capturing) return null
+            val manager = currentManager() ?: return
+            if (!manager.capturing) return
             // T-PS4-02：timePrefix 不再逐行读 PluginSettings——经 manager 桥侧缓存取（对齐桥侧
             // timePrefixCache 形态，刷新点一致：挂载/设置变更；EP 首行早于桥挂载时惰性补种）。
             // 值语义与原逐行读取一致（blank 归 null）。
@@ -148,7 +161,6 @@ class SqlConsoleBridgeFilterProvider internal constructor(
             }
             // O-147 W0：EP 通道打标（桥轮询路径同款在 SqlLogConsoleBridge.emitEntries）
             produced.forEach { manager.entries.addEntry(it.copy(captureProvenance = CaptureProvenance.CONSOLE_EP)) }
-            return null // 不做高亮/链接——纯捕获通道
         }
 
         /**

@@ -381,6 +381,21 @@ class PluginSettings : PersistentStateComponent<PluginSettings.State> {
          */
         var logAutoOpenYield: Boolean = true,
 
+        /**
+         * 控制台 MyBatis 日志行超链接（P2-1（B），默认**关**）。
+         *
+         * 开启后 `consoleFilterProvider` EP 对本插件认识的 MyBatis 日志行（`Preparing:` /
+         * `Parameters:` / `<==` 结果行）返回**短范围可见链接**（关键字起点→行尾），Ctrl+点击
+         * 打开本插件 SQL 预览。
+         *
+         * 为什么默认关：平台 filter 链无优先级（`CompositeFilter` 顺序遍历全部 filter 并 merge，
+         * `execution.filters.with.hyperlinks.allow.overlapping` 默认 true），多链接命中时
+         * `choosePreferredLink` 按「可见 > 范围短 > start 小」取胜——本插件的可见短链接**必然吃掉**
+         * 该行 IDEA 内置 Log Capture（2026.1 引入 / 2026.2 成熟）的整行不可见链接，Ctrl+点击不再弹
+         * 「堆栈跟踪」面板。属可感知行为变更，故默认关 + 设置页文案明示。
+         */
+        var logConsoleHyperlinkEnabled: Boolean = false,
+
         /** 列表条目显示捕获时间戳（默认开）。 */
         var logTimestampEnabled: Boolean = true,
 
