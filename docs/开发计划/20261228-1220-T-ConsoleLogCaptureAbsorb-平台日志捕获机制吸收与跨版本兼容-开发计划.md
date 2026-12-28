@@ -1,6 +1,6 @@
 # 20261228-1220-T-ConsoleLogCaptureAbsorb-平台日志捕获机制吸收与跨版本兼容-开发计划
 
-> 状态：🟡 已实施（集成分支 `integration/T-ConsoleLogCaptureAbsorb`，**未合 master**；本地 192 例定向回归全绿，CI gate 待跑）
+> 状态：🟡 已实施 · CI gate 全绿（集成分支 `integration/T-ConsoleLogCaptureAbsorb`，**未合 master**；本地 192 例定向回归全绿；GitHub Actions run `52229568817` success：build / test×5 / test fast / agenttest / verify 243·253·263 / marketplace 243·253·263 / verifyplugin / gate 全绿）
 > 配对调研报告：[20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md](../调研报告/20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md)
 > 配对台账：[平台机制与版本兼容台账-说明文档.md](../架构设计/平台机制与版本兼容台账-说明文档.md)
 > 立项依据：用户 2026-12-28 11:54「然后再看下 我们可以吸取的精华 记得需要兼容不同的idea版本 然后生成开发计划文件」；11:5x「243 253也要看」
@@ -132,5 +132,6 @@
 | 2026-12-28 | P2-C（C）occurrence 诊断（D-2 推荐：只诊断） | 已实施：`LineOccurrenceCounter`（有界计数）接入控制台桥，诊断文本仅在 >0 时显示重复行次数，**不参与 Replay/Reset 判定**（源码扫描用例钉住）；`LineOccurrenceDiagnosticTest` 12 例 | 同上 |
 | 2026-12-28 | P2-1（B）控制台日志行超链接（D-1 拍板：做，默认关） | 已实施：`logConsoleHyperlinkEnabled=false` 新设置 + 设置页 4 处 + 搜索索引 + 中英 bundle 成对（文案告知接管 Ctrl+点击）；`ConsoleLogHyperlink` 纯函数短范围链接，点击复用 `SqlPreviewService.showResult`；`ConsoleLogHyperlinkTest` 8 例 + `ConsoleLogHyperlinkSettingsTest` 4 例，反向 1 红 | `54151d830`（lane/console-capture-hyperlink） |
 | 2026-12-28 | 合流 + 本地定向回归 | 三条 lane 合入集成分支（CHANGELOG 两处冲突人工合并）；`compileKotlin/compileTestKotlin + 25 类 192 例` 全绿（0 fail/0 err/0 skip，BUILD SUCCESSFUL 4m28s，经 gradle-gate + parallel_tasks 登记） | merge `c14338824`、`0611070e0`、`7db201fa2`；测试读数见会话记录 |
+| 2026-12-28 | 推送 + CI gate | 集成分支双端推送；`workflow_dispatch` build-plugin.yml `mode=gate` → run `52229568817` **success**（build / test×5 / test fast / agenttest / verify 243·253·263 / marketplace 243·253·263 / verifyplugin / gate 全绿；publish、registry 跳过） | `4561e6d49`；run `52229568817` |
 
 **遗留（未做/交后续）**：真机 V-9/V-10/V-12 走查未做（无 263 沙盒）；P0 新增反射入口（`getDelegate`）未登记 `PlatformSignatureCrossVersionTest`；`setInvisibleLink`（261+ 不可见链接档）未接入；`Parameters:`/`<==` 行点击只给轻量提示。
