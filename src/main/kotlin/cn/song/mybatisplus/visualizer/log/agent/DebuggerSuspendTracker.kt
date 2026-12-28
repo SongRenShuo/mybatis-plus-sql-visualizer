@@ -72,16 +72,7 @@ object DebuggerSuspendTracker {
             val listener = java.lang.reflect.Proxy.newProxyInstance(
                 topicClass.classLoader,
                 arrayOf(topicClass),
-                { _, method, args ->
-                    when (method.name) {
-                        "sessionCreated" -> runCatching {
-                            val process = args?.getOrNull(0)
-                            if (process != null) attachProcessListener(process)
-                        }.onFailure { LOG.debug("DebuggerSuspendTracker attach failed", it) }
-                        "sessionRemoved" -> synchronized(this) { attached.clear() }
-                    }
-                    null
-                },
+                sessionListenerHandler(),
             )
             val connection = com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.connect()
             @Suppress("UNCHECKED_CAST")
@@ -102,13 +93,7 @@ object DebuggerSuspendTracker {
             val listener = java.lang.reflect.Proxy.newProxyInstance(
                 listenerClass.classLoader,
                 arrayOf(listenerClass),
-                { _, method, args ->
-                    when (method.name) {
-                        "processSuspended" -> onSuspended()
-                        "processResumed" -> onResumed()
-                    }
-                    null
-                },
+                processListenerHandler(),
             )
             process.javaClass.methods
                 .firstOrNull { it.name == "addDebugProcessListener" && it.parameterCount == 1 }
@@ -118,6 +103,75 @@ object DebuggerSuspendTracker {
                 attached.add(process)
             }
         }.onFailure { LOG.debug("DebuggerSuspendTracker process attach failed", it) }
+    }
+
+    /** 代理 `toString()` 的固定回显（`Object` 契约方法不得回落 null）。 */
+    internal const val PROXY_TO_STRING = "DebuggerSuspendTrackerProxy"
+
+    /**
+     * T-ConsoleLogCaptureAbsorb P0-1：调试会话监听代理（`DebuggerManagerListener`）的
+     * InvocationHandler。抽成 internal 测试缝——[install] 的反射链要真调试器类才走得通，
+     * 单测只能对 handler 本体喂任意接口代理（handler 只按方法名分派，与接口无关）。
+     */
+    internal fun sessionListenerHandler(): java.lang.reflect.InvocationHandler =
+        java.lang.reflect.InvocationHandler { proxy, method, args ->
+            when (method.name) {
+                "sessionCreated" -> runCatching {
+                    val process = args?.getOrNull(0)
+                    if (process != null) attachProcessListener(process)
+                }.onFailure { LOG.debug("DebuggerSuspendTracker attach failed", it) }
+                "sessionRemoved" -> synchronized(this) { attached.clear() }
+            }
+            defaultReturnFor(method, args, proxy)
+        }
+
+    /** T-ConsoleLogCaptureAbsorb P0-1：`DebugProcessListener` 代理的 InvocationHandler（同上测试缝）。 */
+    internal fun processListenerHandler(): java.lang.reflect.InvocationHandler =
+        java.lang.reflect.InvocationHandler { proxy, method, args ->
+            when (method.name) {
+                "processSuspended" -> onSuspended()
+                "processResumed" -> onResumed()
+            }
+            defaultReturnFor(method, args, proxy)
+        }
+
+    /**
+     * T-ConsoleLogCaptureAbsorb P0-1（E）：动态代理的**默认返回值**——两个 InvocationHandler 此前对
+     * 未知方法一律裸返回 `null`，平台侧一旦对监听器代理调 `hashCode` / `equals` / `toString`（放进
+     * HashSet、日志打印、调试器内部判重都会调）或在未来版本新增**原始返回类型**的方法，代理即
+     * 抛 `NullPointerException`（原始类型不能拆箱 null），监听器整条挂不上、账本静默失效。
+     *
+     * 口径：
+     *  1. `Object` 契约三方法按语义给值——`hashCode→0`（同一代理稳定）、`equals→self === args[0]`
+     *     （身份相等，与 `Object` 默认语义一致）、`toString→[PROXY_TO_STRING]`；
+     *  2. 其余方法按**返回类型**兜底：`void→null`；原始类型按类型给 `false/0/0L/0.0/'\u0000'`；
+     *     引用类型返回 `null`（调用方拿到的仍是「无值」，与现状同）。
+     *
+     * `self` 为代理实例本身（`equals` 的身份比对基准）；缺省 null 时 `equals` 恒 false——只有代理
+     * 回调传得进 `self`，纯函数直测（无代理）不依赖它。
+     */
+    internal fun defaultReturnFor(
+        method: java.lang.reflect.Method,
+        args: Array<Any?>? = null,
+        self: Any? = null,
+    ): Any? {
+        when (method.name) {
+            "hashCode" -> if (method.parameterCount == 0) return 0
+            "equals" -> if (method.parameterCount == 1) return self != null && self === args?.getOrNull(0)
+            "toString" -> if (method.parameterCount == 0) return PROXY_TO_STRING
+        }
+        return when (method.returnType) {
+            java.lang.Void.TYPE -> null
+            java.lang.Boolean.TYPE -> false
+            java.lang.Byte.TYPE -> 0.toByte()
+            java.lang.Short.TYPE -> 0.toShort()
+            java.lang.Integer.TYPE -> 0
+            java.lang.Long.TYPE -> 0L
+            java.lang.Float.TYPE -> 0f
+            java.lang.Double.TYPE -> 0.0
+            java.lang.Character.TYPE -> '\u0000'
+            else -> null
+        }
     }
 
     /** 挂起开始（DebugProcessListener.processSuspended 回调落点）。 */

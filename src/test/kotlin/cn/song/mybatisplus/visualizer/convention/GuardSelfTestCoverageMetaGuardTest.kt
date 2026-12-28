@@ -1227,6 +1227,16 @@ class GuardSelfTestCoverageMetaGuardTest {
                 "断言直接内联在 @Test；newArmedFilter/stmt/feedStream/feedReplay/settle 均为夹具，无 Boolean 判定函数",
             ),
             GuardEntry(
+                "log/ReplayGuardStampDriftTest.kt",
+                emptyList(),
+                "T-ConsoleLogCaptureAbsorb P0-3 守卫（2026-12-28）：重放守卫 stamp 变分支的行文本指纹环" +
+                    "（最近 8 行滚动窗口）。断言直接内联在 @Test（5 例：命中窗口判 Replay / 连续重放水位不动 / " +
+                    "未命中且行尾越过窗口起点判 Reset / 未命中且行尾在窗口起点之前回落行 0 比对 / clear 后 " +
+                    "Reset 重开窗口）；streamAll 为夹具，类中没有 Boolean 返回的形态谓词、也没有「返回违规点/" +
+                    "站点集合」的具名判定内核，故 decisionFns 留空。灵敏度（实跑）：注掉 decide 的行文本指纹环" +
+                    "判据 → 命中窗口那两例复现误判（expected Replay but was Reset）。",
+            ),
+            GuardEntry(
                 "log/SqlLogAutoSaverPruneGuardTest.kt",
                 emptyList(),
                 "断言直接内联在 @Test；tempDir/makeFile/namesOf/entryOf 为夹具",

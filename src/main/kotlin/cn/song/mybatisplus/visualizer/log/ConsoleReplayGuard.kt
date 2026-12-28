@@ -27,6 +27,20 @@ package cn.song.mybatisplus.visualizer.log
  * → Reset（文档被 clear/截断缩小，watermark 已陈旧；行 0 比对在该形态下必误判——clear 后首个
  * 重印行必然等于行 0，旧判据把它判成 Replay 并把后续新行一起丢到水位之外）。文档长度不可得
  * （提供者缺省）时回退旧行为，桥侧不可得＝守卫降级停用的既有口径不受影响。
+ *
+ * T-ConsoleLogCaptureAbsorb P0-3（D）追加**行文本指纹环**（最近 [RECENT_LINE_WINDOW] 行滚动窗口）：
+ * stamp 变 + 文档未缩水的分支里，rehighlight 重跑 filter 时被重放的多是**中段行**（不是行 0），
+ * 旧判据只比行 0 文本 → 中段行文本必不等于行 0 → 误判 Reset，watermark 被拽回该行尾，其后的新行
+ * 又重新 Process 一遍（重复入库）。新判据先看行文本是否命中最近 N 行已接受内容：
+ *
+ * | stamp 变 + 文档未缩水 | 结果 |
+ * |---|---|
+ * | 行文本命中窗口 | Replay（重放已在库的行，丢弃） |
+ * | 未命中且 `endOffset > 窗口起点`（窗口最旧一行的行尾） | Reset（已覆盖区域里出现没见过的新内容） |
+ * | 未命中且 `endOffset ≤ 窗口起点` | 回落行 0 文本比对（旧判据不变） |
+ *
+ * 窗口只在**已接受**的行（Process / Reset）上入环，重放行不入环（否则重放风暴会把窗口刷成自己的
+ * 回声、掩盖后续新行）；`line0Reader` 保持惰性——命中/未命中两条新判据都不读行 0。
  */
 internal class ConsoleReplayGuard {
 
@@ -48,6 +62,24 @@ internal class ConsoleReplayGuard {
     /** 上次观测到的文档 modificationStamp（Long.MIN_VALUE 表示未初始化）。 */
     private var lastDocStamp: Long = Long.MIN_VALUE
 
+    /** 最近已接受行（行文本 + 行尾偏移）的滚动窗口，最旧在前（[ArrayDeque.first]）。 */
+    private val recentLines = ArrayDeque<RecentLine>()
+
+    /** 窗口条目（T-ConsoleLogCaptureAbsorb P0-3）。 */
+    private class RecentLine(val text: String, val endOffset: Int)
+
+    /** 记一行入环（超出 [RECENT_LINE_WINDOW] 丢最旧）。 */
+    private fun rememberLine(lineText: String, endOffset: Int) {
+        if (recentLines.size >= RECENT_LINE_WINDOW) recentLines.removeFirst()
+        recentLines.addLast(RecentLine(lineText, endOffset))
+    }
+
+    /** 内容纪元重开（Reset）：窗口作废，只留当前行。 */
+    private fun restartWindow(lineText: String, endOffset: Int) {
+        recentLines.clear()
+        recentLines.addLast(RecentLine(lineText, endOffset))
+    }
+
     /**
      * @param endOffset 行在整篇文档中的行尾偏移（`applyFilter` 的 entireLength 参数）。
      * @param docStamp  控制台文档当前 modificationStamp（守卫不可得时传 Long.MIN_VALUE → 按未初始化处理）。
@@ -67,6 +99,7 @@ internal class ConsoleReplayGuard {
         if (endOffset > watermark) {
             watermark = endOffset
             lastDocStamp = docStamp
+            rememberLine(lineText, endOffset)
             return Decision.Process
         }
         val stampChanged = docStamp != Long.MIN_VALUE && docStamp != lastDocStamp
@@ -84,13 +117,31 @@ internal class ConsoleReplayGuard {
         if (docLength != Int.MIN_VALUE && docLength < watermark) {
             watermark = endOffset
             lastDocStamp = docStamp
+            restartWindow(lineText, endOffset)
             return Decision.Reset
         }
-        // 文档未缩水：用首行文本比对区分「重置」与「重放叠加新增的混合态」。
+        // T-ConsoleLogCaptureAbsorb P0-3（D）：文档未缩水时先查**行文本指纹环**——rehighlight 重跑
+        // filter 被重放的多是中段行（不是行 0），行 0 比对在这一形态下必误判成 Reset 并把水位拽回
+        // 该行尾（其后新行重新 Process＝重复入库）。窗口命中即「已在库的行」→ Replay；未命中但行尾
+        // 已越过窗口起点 = 已覆盖区域里冒出没见过的新内容 → Reset（不必再付行 0 读取）。
+        if (recentLines.isNotEmpty()) {
+            if (recentLines.any { it.text == lineText }) {
+                lastDocStamp = docStamp
+                return Decision.Replay
+            }
+            if (endOffset > recentLines.first().endOffset) {
+                lastDocStamp = docStamp
+                watermark = endOffset
+                restartWindow(lineText, endOffset)
+                return Decision.Reset
+            }
+        }
+        // 未命中且行尾在窗口起点之前：回落首行文本比对，区分「重置」与「重放叠加新增的混合态」。
         lastDocStamp = docStamp
         val line0Text = line0TextProvider?.invoke()
         return if (line0Text == null || lineText != line0Text) {
             watermark = endOffset
+            restartWindow(lineText, endOffset)
             Decision.Reset
         } else {
             Decision.Replay
@@ -101,5 +152,17 @@ internal class ConsoleReplayGuard {
     fun reset() {
         watermark = 0
         lastDocStamp = Long.MIN_VALUE
+        recentLines.clear()
+    }
+
+    private companion object {
+        /**
+         * 行文本指纹环容量（T-ConsoleLogCaptureAbsorb P0-3）：最近 8 行已接受内容。
+         *
+         * 取 8 的取舍：平台 rehighlight 重跑 filter 时「刚打印过的尾部若干行」是最常被重放的一段
+         * （超链接/折叠通常在文末附近变动），窗口再大就要为每行留文本（控制台行可达数 KB）；
+         * 窗口外的老行重放仍走旧的行 0 判据（与改前一致，不新增回归面）。
+         */
+        const val RECENT_LINE_WINDOW = 8
     }
 }
