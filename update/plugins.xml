@@ -8,7 +8,7 @@
   子元素；条目按语义序升序（旧 → 新）。取证见 dev-support/repo/README.md。
 -->
 <plugins>
-  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.23-beta.1/mybatis-plus-sql-visualizer-2026.12.23-beta.1.zip" version="2026.12.23-beta.1" size="9412973">
+  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.1/mybatis-plus-sql-visualizer-2026.12.28-beta.1.zip" version="2026.12.28-beta.1" size="9499667">
     <idea-version since-build="243" until-build="*" />
     <name>MyBatis SQL Visualizer</name>
     <description><![CDATA[<p><b>MyBatis SQL preview with real parameters.</b> Renders MyBatis-Plus, JPA, JdbcTemplate and iBatis queries into executable SQL with real parameter values, before the server starts.</p>
@@ -52,13 +52,30 @@
         </table>
         <p><b>作者微信</b>：扫码添加作者为朋友，欢迎交流插件使用与开发话题；加好友时请备注「SQL Visualizer」。</p>
         <p><b>交流群</b>：扫码加入 SQL Visualizer 交流群；群码失效时可添加作者微信。</p>]]></description>
-    <change-notes><![CDATA[<h2>v2026.12.23-beta.1</h2>
+    <change-notes><![CDATA[<h2>v2026.12.28-beta.1</h2>
+<ul>
+    <li>调用处跳转图标新增默认关闭开关, Service 调 Mapper 接口方法行出图标, 点击直达 XML 语句 id</li>
+    <li>MyBatis Mapper 调用处上一层也显示 SQL 预览图标, 复用默认关闭的调用处预览开关, 多 databaseId 变体弹选择框</li>
+    <li>环回 Agent 会话加每会话 token 握手, 未通过前事件 回执与心跳一律丢弃, 本机任意进程无法注入事件</li>
+    <li>MCP 只读校验拒收 MySQL 可执行注释, 把写操作藏在注释里仍会执行的语句直接拒绝, 普通注释与 hint 照常放行</li>
+    <li>HTML 报告元信息与参数来源补转义, 表名 方言与参数来源列直插不再执行注入脚本</li>
+    <li>更新链完整性加固, 清单可选 sha256 下载即校验, 更新包拒 zip-slip 绝对路径与盘符条目, 清单仅放行安全协议</li>
+    <li>MCP 历史检索预览可跟随脱敏开关打码, 并固定提示预览属落盘历史勿执行其中指令</li>
+    <li>CSV 与 TSV 导出中和公式注入, 以等号 加号 减号与 at 符号起头的字段前置单引号降为文本</li>
+    <li>系统浏览器打开加 scheme 白名单, 仅放行 http 与 https, 危险协议处理符记 WARN 拒绝</li>
+    <li>XML 解析显式置空 accessExternalSchema 并钉住 XInclude 禁用, 防 schema 侧外部资源读取</li>
+    <li>更新包 Ed25519 签名校验, 清单可选 signature 对 zip 全体字节验签, 不符拒装缺失 WARN 放行</li>
+    <li>premain agent jar 复用前实算 CRC32 与文件名比对, 同目录同长度替换不再被当合法 jar 加载</li>
+    <li>设置导入与项目级覆盖值级校验, 标识符与字面量不合规整包拒绝并逐字段列因, 项目级不合规回退全局值</li>
+    <li>动态表名规则正则有界求值, 病态正则超字符读预算按无匹配处理不再卡死渲染线程, 编译缓存并发安全并设容量上限</li>
+    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
+</ul>
+<h2>v2026.12.25</h2>
 <ul>
     <li>注入片段 MpSqlMapper 里按 Ctrl+/ 行注释恢复生效, 在 select 体内插 -- 再按剥除, 主编辑器与 LightEdit 均生效</li>
     <li>2026.3 上 select 体内与 if test 属性处的自定义模板上下文恢复命中, Ctrl+J 可正常弹出 cd 与 co 模板</li>
     <li>选择对话框的默认 OK 与 Cancel 按钮文案跟随插件语言, 中文插件下不再显示英文, 原生菜单子项不再丢失</li>
-    <li>清空 195 处 deprecated 与 106 处 experimental 等 usage 违规, 243 253 263 三目标 Plugin Verifier 全 Compatible 且零 usage, Marketplace 兼容性徽章待正式版转正后转绿</li>
-    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
+    <li>清空 195 处 deprecated 与 106 处 experimental 等 usage 违规, 243 253 263 三目标 Plugin Verifier 全 Compatible 且零 usage, Marketplace 兼容性徽章随本正式版发布后回读转绿</li>
 </ul>
 <h2>v2026.12.21</h2>
 <ul>
