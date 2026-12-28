@@ -1,6 +1,6 @@
 # 20261228-1220-T-ConsoleLogCaptureAbsorb-平台日志捕获机制吸收与跨版本兼容-开发计划
 
-> 状态：🔵 已立项 · 待实施（未开工、未提交、未 push / 未 merge / 未 tag）
+> 状态：🟡 已实施（集成分支 `integration/T-ConsoleLogCaptureAbsorb`，**未合 master**；本地 192 例定向回归全绿，CI gate 待跑）
 > 配对调研报告：[20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md](../调研报告/20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md)
 > 配对台账：[平台机制与版本兼容台账-说明文档.md](../架构设计/平台机制与版本兼容台账-说明文档.md)
 > 立项依据：用户 2026-12-28 11:54「然后再看下 我们可以吸取的精华 记得需要兼容不同的idea版本 然后生成开发计划文件」；11:5x「243 253也要看」
@@ -124,4 +124,13 @@
 
 | 日期 | 任务 | 结果 | 证据 |
 |---|---|---|---|
-| — | — | 待实施 | — |
+| 2026-12-28 | P0-1（E）Proxy 健壮性 | 已实施：`DebuggerSuspendTracker` 两 handler 改 `defaultReturnFor`（Object 三方法 + primitive 默认值；`equals` 实参只有 1 个故实现为 `self === args[0]`）；新增 `DebuggerProxyDefaultsTest` 6 例，反向 5 红 | `6f2dd1beb`（lane/console-capture-p0） |
+| 2026-12-28 | P0-2（A）装饰 console 解包 | 已实施：`unwrapConsoleDelegate`（只探方法名 `getDelegate`、内层须实现 ConsoleView、防环、深度 4）+ `editorOf`；`attachReplayGuard` 用解包后 console 取 `getEditor` 并有回落；新增 `ConsoleDelegateUnwrapTest` 8 例，反向 1 红 | 同上 |
+| 2026-12-28 | P0-3（D）重放守卫加固 | 已实施：stamp 变分支加最近 8 行文本指纹环（命中→Replay；未命中且越窗口起点→Reset；否则回落行 0 比对）；`ReplayGuardStampDriftTest` 5 例（文件名含 Guard，已同提交登记 `GUARD_CLASSES`），反向 3 红 | 同上 |
+| 2026-12-28 | P1-1（I）平台 Log Capture 诊断 | 已实施：`CaptureDiagnostics` 新增 `platformLogCapture` / `duplicateLineOccurrences` 字段与纯函数 `platformLogCaptureState(read)`、`platformLogCaptureStateLive()`；缺键返回「不可读」不含 null；`PlatformLogCaptureDiagnosticTest` 9 例，反向 2 红 | `f043df93f`（lane/console-capture-p1） |
+| 2026-12-28 | P1-2（G）跳源码前缀否决 | 已实施：`EntryJumpResolver.isJdkOnlySource`（`java./javax./jdk./sun./com.sun.`，路径与类名两形态），主位置与候选帧均否决后回落；`SourceJumpPrefixVetoTest` 8 例，反向 1 红 | 同上 |
+| 2026-12-28 | P2-C（C）occurrence 诊断（D-2 推荐：只诊断） | 已实施：`LineOccurrenceCounter`（有界计数）接入控制台桥，诊断文本仅在 >0 时显示重复行次数，**不参与 Replay/Reset 判定**（源码扫描用例钉住）；`LineOccurrenceDiagnosticTest` 12 例 | 同上 |
+| 2026-12-28 | P2-1（B）控制台日志行超链接（D-1 拍板：做，默认关） | 已实施：`logConsoleHyperlinkEnabled=false` 新设置 + 设置页 4 处 + 搜索索引 + 中英 bundle 成对（文案告知接管 Ctrl+点击）；`ConsoleLogHyperlink` 纯函数短范围链接，点击复用 `SqlPreviewService.showResult`；`ConsoleLogHyperlinkTest` 8 例 + `ConsoleLogHyperlinkSettingsTest` 4 例，反向 1 红 | `54151d830`（lane/console-capture-hyperlink） |
+| 2026-12-28 | 合流 + 本地定向回归 | 三条 lane 合入集成分支（CHANGELOG 两处冲突人工合并）；`compileKotlin/compileTestKotlin + 25 类 192 例` 全绿（0 fail/0 err/0 skip，BUILD SUCCESSFUL 4m28s，经 gradle-gate + parallel_tasks 登记） | merge `c14338824`、`0611070e0`、`7db201fa2`；测试读数见会话记录 |
+
+**遗留（未做/交后续）**：真机 V-9/V-10/V-12 走查未做（无 263 沙盒）；P0 新增反射入口（`getDelegate`）未登记 `PlatformSignatureCrossVersionTest`；`setInvisibleLink`（261+ 不可见链接档）未接入；`Parameters:`/`<==` 行点击只给轻量提示。
