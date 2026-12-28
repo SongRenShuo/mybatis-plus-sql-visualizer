@@ -4,7 +4,7 @@
 > 配对调研报告：[20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md](../调研报告/20261228-1150-IDEA2026.3控制台日志堆栈导航LogCapture能力与插件交集-调研报告.md)
 > 配对台账：[平台机制与版本兼容台账-说明文档.md](../架构设计/平台机制与版本兼容台账-说明文档.md)
 > 立项依据：用户 2026-12-28 11:54「然后再看下 我们可以吸取的精华 记得需要兼容不同的idea版本 然后生成开发计划文件」；11:5x「243 253也要看」
-> 版本基线：`plugin.xml` `<idea-version since-build="243"/>`（2024.3 → 最新，不设 until-build）；本机已取证 241 / 243 / 261 / 262 / 263，**253（2025.3）本机无安装或制品，未取证**
+> 版本基线：`plugin.xml` `<idea-version since-build="243"/>`（2024.3 → 最新，不设 until-build）；本机已取证 241 / 243 / **253（2025.3.5 `IU-253.33514.17`，`F:\tmp253\extracted`）** / 261 / 262 / 263
 
 ---
 
@@ -41,21 +41,21 @@
 
 ## 3. 跨版本兼容矩阵（摘要，完整版见台账）
 
-| 能力 | 243（2024.3） | 253（2025.3） | 261（2026.1） | 262（2026.2.x） | 263（2026.3） | 接入策略 |
+| 能力 | 243（2024.3） | 253（2025.3.5） | 261（2026.1） | 262（2026.2.x） | 263（2026.3） | 接入策略 |
 |---|---|---|---|---|---|---|
-| `Filter` / `Result` / `ResultItem` / `NextAction` / `InputFilter` / `ConsoleFilterProvider` / `ConsoleDependentFilterProvider` / `HyperlinkInfo` / `CompositeFilter` | 有 | **未取证** | 有 | 有 | 有 | 直接编译引用（签名稳定） |
-| `Filter$ResultItem.setInvisibleLink` | 无 | 未取证 | **有** | 有 | 有 | 反射探测，失败降级可见链接 |
-| `Filter$Result` 5 参构造器 | 无（4 参） | 未取证 | **有** | 有 | 有 | 探测 5 参，失败降级 4 参 |
-| `ConsoleViewImpl.addInputFilter` | 无 | 未取证 | 无 | **有** | 有 | 反射探测，失败不装 |
-| `ConsoleViewImpl.clearMessageFilters` | **有** | 未取证 | 有 | 有 | 有 | 反射探测（已有代际失活兜底） |
-| `ConsoleViewWithDelegate.getDelegate()` | 无 | 未取证 | **有** | 有 | 有 | 只探方法名 `getDelegate`（不做类 FQN 字面量，避开 `PlatformImplNameAnchorGuardTest`） |
-| `execution.filters.with.hyperlinks.allow.overlapping` | 无 | 未取证 | **有**（默认 true） | 有 | 有 | 只读/探测 |
-| Log Capture 功能本体 | 无 | 未取证 | **引入**（21 类，无 `ui/` 包） | **成熟**（72/75 类，`ui/` 包） | 同 262（`NavigationHyperlinkInfo` 构造器多一 boolean） | **禁止引用**；只读 registry 做诊断 |
-| registry `debugger.navigation.from.console.to.sources` | 无 | 未取证 | 有（默认 **off**） | 有（默认 **all**） | 有（默认 all） | 只读探测；**261 与 262+ 语义不同，须分叉** |
-| registry `...console.ui` | 无 | 未取证 | 有（含 `button` 档） | 有（去 `button`） | 有 | 只读探测 |
-| registry `...console.popup.link.enabled` | 无 | 未取证 | 无（叫 `show.popup`，默认 false） | 有（默认 true） | 有 | 键名按版本分叉 |
-| EP `java.consoleDecorator` | 有 | 未取证 | 有 | 有 | 有 | since-build=243 可注册 |
-| `com.intellij.execution.ui.ConsoleView$Filter` | **不存在** | 未取证 | 不存在 | 不存在 | 不存在 | 控制台过滤只有 `filters.Filter` 一条路 |
+| `Filter` / `Result` / `ResultItem` / `NextAction` / `InputFilter` / `ConsoleFilterProvider` / `ConsoleDependentFilterProvider` / `HyperlinkInfo` / `CompositeFilter` | 有 | 有（`app.jar` / `util-8.jar`） | 有 | 有 | 有 | 直接编译引用（签名稳定） |
+| `Filter$ResultItem.setInvisibleLink` | 无 | 无 | **有** | 有 | 有 | 反射探测，失败降级可见链接 |
+| `Filter$Result` 5 参构造器 | 无（4 参） | **有**（含 3×TextAttributes 与 boolean 重载） | 有 | 有 | 有 | 探测 5 参，失败降级 4 参 |
+| `ConsoleViewImpl.addInputFilter` | 无 | 无 | 无 | **有** | 有 | 反射探测，失败不装 |
+| `ConsoleViewImpl.clearMessageFilters` | **有** | 有 | 有 | 有 | 有 | 反射探测（已有代际失活兜底） |
+| `ConsoleViewWithDelegate.getDelegate()` | 无 | **有** | 有 | 有 | 有 | 只探方法名 `getDelegate`（不做类 FQN 字面量，避开 `PlatformImplNameAnchorGuardTest`） |
+| `execution.filters.with.hyperlinks.allow.overlapping` | 无 | 无 | **有**（默认 true） | 有 | 有 | 只读/探测 |
+| Log Capture 功能本体 | 无 | 无（仅原型键 `debugger.navigation.from.console.prototype=false`） | **引入**（21 类，无 `ui/` 包） | **成熟**（72/75 类，`ui/` 包） | 同 262（`NavigationHyperlinkInfo` 构造器多一 boolean） | **禁止引用**；只读 registry 做诊断 |
+| registry `debugger.navigation.from.console.to.sources` | 无 | 无 | 有（默认 **off**） | 有（默认 **all**） | 有（默认 all） | 只读探测；**261 与 262+ 语义不同，须分叉** |
+| registry `...console.ui` | 无 | 无 | 有（含 `button` 档） | 有（去 `button`） | 有 | 只读探测 |
+| registry `...console.popup.link.enabled` | 无 | 无 | 无（叫 `show.popup`，默认 false） | 有（默认 true） | 有 | 键名按版本分叉 |
+| EP `java.consoleDecorator` | 有 | 有 | 有 | 有 | 有 | since-build=243 可注册 |
+| `com.intellij.execution.ui.ConsoleView$Filter` | **不存在** | 不存在 | 不存在 | 不存在 | 不存在 | 控制台过滤只有 `filters.Filter` 一条路 |
 
 ---
 
@@ -90,7 +90,7 @@
 |---|---|---|---|
 | **D-1** | 是否做 P2-1 控制台日志行超链接（学平台不可见链接 + Ctrl+点击） | **做，但默认关 + 文案告知接管 Ctrl+点击** | 不做则只保留诊断/守卫修复；做的话必须接受「开关开启后该行平台堆栈面板不再弹出」的可感知行为变更 |
 | **D-2** | 是否引入 occurrence（行文本+序号）作为重放守卫主判据（C） | **不引入，只保留诊断** | 引入需自建 occurrence 表，rehighlight 每次从 0 行重跑会污染计数表，易与平台口径分叉；收益已被 D 覆盖 |
-| **D-3** | 253（2025.3）兼容矩阵如何补齐 | **装 2025.3 或取 `ideaIU 253.x` 制品后按台账 §4 路径补扫一遍并回填** | 不补则 253 列长期「未取证」，涉及 253 的兼容判断不得按 262 推断 |
+| **D-3** | 253（2025.3）兼容矩阵如何补齐 | ✅ 已闭环 2026-12-28：下载解压 `IU-253.33514.17` 至 `F:\tmp253\extracted` 并回填 §3 253 列 | — |
 | **D-4** | 261（2026.1）是否纳入 Log Capture 功能对齐面 | **不对齐 261 的 Log Capture UI**（261 无 `ui/` 包、默认 off），只做 registry 只读探测 | 若要对齐 261 需大量版本分叉，性价比低 |
 | **D-5** | 平台机制台账落点（本轮已建 `docs/架构设计/平台机制与版本兼容台账-说明文档.md`） | **保留该位置并纳入 §4 架构设计索引** | 若想放 `docs/内部/` 则需移出公开仓并改索引（不建议，内容为公开平台字节码结论） |
 
@@ -110,7 +110,7 @@
 
 ## 7. 风险与未决
 
-1. **253（2025.3）未取证**：本机无安装/制品；涉及 253 的兼容判断一律标「待补取证」（D-3）。
+1. **253（2025.3）已取证**：2026-12-28 下载解压 `IU-253.33514.17`（`F:\tmp253\extracted`）并扫描回填 §3；253 无 LogCapture 类（仅原型键），`getDelegate`/5 参 `Result` 已有，`setInvisibleLink`/`addInputFilter`/`allow.overlapping` 无。
 2. **`LogCapturingConsoleImpl` 的 `addMessageFilter` 是否转发给内层**：javap 确认装饰类有该方法，但未运行时验证其转发行为；真机 V-9 验证；若不转发再在 `attachFilter` 加解包兜底。
 3. **重放守卫加固的误判风险**：四态状态机改动需 `ConsoleReplayGuardTest` / `ReplayGuardStormVerdictTest` / `ReplayGuardLine0ReadTest` 全绿 + 反向验证，防静默丢数据。
 4. **P2-1 吃掉平台 Ctrl+点击**：属可感知行为变更，必须默认关 + 设置页文案 + 真机确认。
