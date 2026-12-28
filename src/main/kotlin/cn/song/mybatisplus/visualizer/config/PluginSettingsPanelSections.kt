@@ -384,6 +384,13 @@ internal fun PluginSettingsPanel.buildSections(panel: JPanel) {
                 isEnabled = logAutoOpenCheck.isSelected
             })
             logAutoOpenCheck.addActionListener { logAutoOpenYieldCheck.isEnabled = logAutoOpenCheck.isSelected }
+            // P2-1（B）：控制台 MyBatis 日志行 Ctrl+点击超链接（默认关）——文案必须明示「开启后该行
+            // Ctrl+点击打开本插件预览，不再弹 IDEA 堆栈面板」（本插件可见短链接按平台取胜序胜过
+            // Log Capture 的整行不可见链接）。
+            addRow(p, g, "", logConsoleHyperlinkCheck.apply {
+                text = MpSqlVisualizerBundle.message("settings.log.consoleHyperlink")
+                toolTipText = MpSqlVisualizerBundle.message("settings.log.consoleHyperlink.tip")
+            })
             addRow(p, g, "", logStopOnToolWindowCloseCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.stopOnToolWindowClose") })
             addRow(p, g, "", logTimestampCheck.apply { text = MpSqlVisualizerBundle.message("settings.log.timestamp") })
             addRow(p, g, MpSqlVisualizerBundle.message("settings.log.timestampFormat"), logTimestampFormatField.apply {

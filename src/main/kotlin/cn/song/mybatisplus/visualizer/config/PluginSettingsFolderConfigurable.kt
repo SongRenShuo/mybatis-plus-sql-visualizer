@@ -642,6 +642,9 @@ class PluginSettingsFolderConfigurable : Configurable {
             fields.add(SearchableField(b.message("settings.log.autoOpen"), b.message("settings.log.autoOpen.tip"), "settings.section.sqlLog", l))
             // T-AutoShowYield：自动展开的子开关（同侧栏有面板时让位）
             fields.add(SearchableField(b.message("settings.log.autoOpenYield"), b.message("settings.log.autoOpenYield.tip"), "settings.section.sqlLog", l))
+            // P2-1（B）：控制台日志行超链接开关（默认关）。新开关必须登记（SettingsPanelSearchableGuardTest
+            // 断言一；禁入 UNINDEXED_SWITCH_KEYS）——搜「控制台 / Ctrl / 超链接 / 预览 / 堆栈」应能翻到该行
+            fields.add(SearchableField(b.message("settings.log.consoleHyperlink"), b.message("settings.log.consoleHyperlink.tip"), "settings.section.sqlLog", l))
             fields.add(SearchableField(b.message("settings.log.stopOnToolWindowClose"), "", "settings.section.sqlLog", l))
             fields.add(SearchableField(b.message("settings.log.timestamp"), "", "settings.section.sqlLog", l))
             fields.add(SearchableField(b.message("settings.log.timestampFormat"), b.message("settings.log.timestampFormat.tip"), "settings.section.sqlLog", l))

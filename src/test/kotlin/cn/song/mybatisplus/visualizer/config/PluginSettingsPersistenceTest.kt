@@ -246,9 +246,10 @@ class PluginSettingsPersistenceTest : BasePlatformTestCase() {
             // T-CallSitePreview T5：调用处上一层预览开关（callSiteSqlPreviewCheck，界面节）+1 后为 53。
             // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」开关（logShowLaunchIdentityCheck，SQL 日志节）+1 后为 54。
             // FR-0063：调用处（上一层）跳转图标开关（callSiteNavIconCheck，界面节）+1 后为 55。
+            // P2-1（B）：控制台 MyBatis 日志行超链接开关（logConsoleHyperlinkCheck，SQL 日志节）+1 后为 56。
             // 同步先例 ccd0f74（R2 设置页六组 gutter 复选框曾 31→37 同步）
             assertTrue(texts.any { it.contains("Retain raw EXPLAIN plans") })
-            assertEquals("复选框总数应为 55", 55, texts.size)
+            assertEquals("复选框总数应为 56", 56, texts.size)
         } finally {
             settings.state.language = old
         }
