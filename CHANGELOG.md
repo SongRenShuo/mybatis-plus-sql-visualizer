@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **日志跳源码不再落进 JDK 内部帧（T-ConsoleLogCaptureAbsorb P1-2，`f043df93f`）**：`sourceFile` 落在 `java.` / `sun.` 等 JDK 保留命名空间时按无效来源回落到候选帧或「找不到源码」提示
+
+### Added
+
+- **空态诊断行补平台 Log Capture 状态与重复行计数（T-ConsoleLogCaptureAbsorb P1-1/P2-C，`f043df93f`）**：只读 registry 显示 `平台 Log Capture=all/off/不可读` 与控制台重复行次数
+
 ## [2026.12.28-beta.1] - 2026-12-28
 
 > 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量。区间 69 笔，触及 `src/main` 的非 merge 提交 15 笔（含 1 笔纯文档对齐），用户可见 14 项（新功能 2 / 修复 12）：FR-0063 两条调用处图标与 T-SecurityRedTeamV2 / T-SAF-08 / T-SAF-25 十二条安全与健壮性修复；其余为计划册、验收文档、调研报告与发行读数回填，用户不可见。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。细目见 `docs/发行说明/20261228-0830-内测-beta.1-调用处跳转与预览图标及安全红队加固-内测说明.md`。
