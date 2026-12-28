@@ -8,7 +8,7 @@
   子元素；条目按语义序升序（旧 → 新）。取证见 dev-support/repo/README.md。
 -->
 <plugins>
-  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.1/mybatis-plus-sql-visualizer-2026.12.28-beta.1.zip" version="2026.12.28-beta.1" size="9499667">
+  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.2/mybatis-plus-sql-visualizer-2026.12.28-beta.2.zip" version="2026.12.28-beta.2" size="9499591">
     <idea-version since-build="243" until-build="*" />
     <name>MyBatis SQL Visualizer</name>
     <description><![CDATA[<p><b>MyBatis SQL preview with real parameters.</b> Renders MyBatis-Plus, JPA, JdbcTemplate and iBatis queries into executable SQL with real parameter values, before the server starts.</p>
@@ -52,10 +52,11 @@
         </table>
         <p><b>作者微信</b>：扫码添加作者为朋友，欢迎交流插件使用与开发话题；加好友时请备注「SQL Visualizer」。</p>
         <p><b>交流群</b>：扫码加入 SQL Visualizer 交流群；群码失效时可添加作者微信。</p>]]></description>
-    <change-notes><![CDATA[<h2>v2026.12.28-beta.1</h2>
+    <change-notes><![CDATA[<h2>v2026.12.28-beta.2</h2>
 <ul>
     <li>调用处跳转图标新增默认关闭开关, Service 调 Mapper 接口方法行出图标, 点击直达 XML 语句 id</li>
     <li>MyBatis Mapper 调用处上一层也显示 SQL 预览图标, 复用默认关闭的调用处预览开关, 多 databaseId 变体弹选择框</li>
+    <li>调用处跳转图标退出竞品共存让位门, 装着 MyBatisCodeHelperPro 且让位开关勾选时 Service 调 Mapper 方法行照出图标</li>
     <li>环回 Agent 会话加每会话 token 握手, 未通过前事件 回执与心跳一律丢弃, 本机任意进程无法注入事件</li>
     <li>MCP 只读校验拒收 MySQL 可执行注释, 把写操作藏在注释里仍会执行的语句直接拒绝, 普通注释与 hint 照常放行</li>
     <li>HTML 报告元信息与参数来源补转义, 表名 方言与参数来源列直插不再执行注入脚本</li>
