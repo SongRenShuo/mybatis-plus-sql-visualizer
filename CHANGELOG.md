@@ -9,6 +9,11 @@
 - **Debug 会话下重放守卫恢复生效（T-ConsoleLogCaptureAbsorb P0-2，`6f2dd1beb`）**：控制台装饰件按方法名 `getDelegate` 逐层解包再取编辑器，解包不可得回落原 console
 - **重放守卫不再误判中段行（T-ConsoleLogCaptureAbsorb P0-3，`6f2dd1beb`）**：stamp 变分支加最近 8 行文本指纹环，平台 rehighlight 重放中段行不再判 Reset 重复入库
 - **调试器挂起账本监听代理不再因 hashCode/toString 抛 NPE（T-ConsoleLogCaptureAbsorb P0-1，`6f2dd1beb`）**：代理的 Object 方法与原始返回类型按类型给默认值
+- **日志跳源码不再落进 JDK 内部帧（T-ConsoleLogCaptureAbsorb P1-2，`f043df93f`）**：`sourceFile` 落在 `java.` / `sun.` 等 JDK 保留命名空间时按无效来源回落到候选帧或「找不到源码」提示
+
+### Added
+
+- **空态诊断行补平台 Log Capture 状态与重复行计数（T-ConsoleLogCaptureAbsorb P1-1/P2-C，`f043df93f`）**：只读 registry 显示 `平台 Log Capture=all/off/不可读` 与控制台重复行次数
 
 ## [2026.12.28-beta.1] - 2026-12-28
 

@@ -47,10 +47,16 @@ object EntryJumpResolver {
         if (SourceMarkers.isMpPaginationCount(entry.sourceFile)) {
             return JumpTarget.NoSource
         }
-        // M37.1：多源根容错——basePath 直拼失败后按模块 content root 匹配（SourcePathResolver）
-        val vf = SourcePathResolver.resolveVirtualFile(project, entry.sourceFile)
-        if (vf != null) {
-            return JumpTarget.Precise(vf, maxOf(0, entry.sourceLine - 1))
+        // T-ConsoleLogCaptureAbsorb P1-2（G）：JDK 内部来源前缀否决——`java.` / `sun.` 等**不是**用户代码
+        // （平台 Log Capture 的选帧启发式里同一条：JDK 帧永不作为跳转目标）。本仓 agent 只回传单帧
+        // `sourceFile`+`sourceLine`，整套选帧启发式搬不过来，只移植这条否决，作旧 agent/异常路径的兜底：
+        // 主位置被否决时**不解析**，直接走既有的候选回退 / NotFound 链（状态机与提示文案一律不变）。
+        if (!isJdkOnlySource(entry.sourceFile)) {
+            // M37.1：多源根容错——basePath 直拼失败后按模块 content root 匹配（SourcePathResolver）
+            val vf = SourcePathResolver.resolveVirtualFile(project, entry.sourceFile)
+            if (vf != null) {
+                return JumpTarget.Precise(vf, maxOf(0, entry.sourceLine - 1))
+            }
         }
         // T-SourceFrameAlignment（F3 (c2) 收尾）：该位置在工程内没有源码（JAR 框架帧，用户自己登记的
         // 前缀把它剔空后由 F3 回退带出）——明示不可跳转，**不做候选回退**：回退路径的候选恒是用户
@@ -73,9 +79,35 @@ object EntryJumpResolver {
     fun resolveCandidateFrame(project: Project, entry: LogSqlEntry): CandidateFrame? {
         for ((file, line) in entry.sourceCandidates) {
             if (SourceMarkers.isMpPaginationCount(file)) continue
+            // P1-2（G）：候选里的 JDK 帧同样否决（旧 agent 的候选列会把 JDK 帧一并回传）
+            if (isJdkOnlySource(file)) continue
             val vf = SourcePathResolver.resolveVirtualFile(project, file) ?: continue
             return CandidateFrame(file, maxOf(line, 0), vf)
         }
         return null
+    }
+
+    /**
+     * T-ConsoleLogCaptureAbsorb P1-2（G）：JDK 内部来源前缀表（**否决表**，不是通用跳过表）。
+     *
+     * 只收 JDK 保留命名空间——`java.` / `javax.` / `jdk.` / `sun.` / `com.sun.`（`sun.nio.cs.` 由 `sun.`
+     * 覆盖）。与 `CallerSourceLocator.isFrameworkFrame` 的 JDK 组同口径，但**刻意不复用整张跳过表**：
+     * 那张表还收 `org.apache.` / `com.google.` 等宽前缀——那些包下可能真坐着用户业务代码（被 agent
+     * 选为调用点就该跳），拿整表否决会把可跳的业务帧一并禁掉。
+     *
+     * 两种形态同判：agent 的 `sf` 是包式相对路径（`java/util/ArrayList.java`），旧事件/异常路径可能是
+     * 类名形态（`java.util.ArrayList`）——统一把 `/`、`\` 归一成 `.` 后比前缀。
+     *
+     * **已知取舍**：工程若在 `basePath`/source root 下真有一个顶层 `java/` 目录，那里的文件也会被否决。
+     * 该形态在 Maven/Gradle 布局下不成立（源码根是 `src/main/java`，相对路径不带 `java/` 段），
+     * 且平台侧同款启发式也是按 JDK 包名直接否决——取舍与平台一致。
+     */
+    private val JDK_ONLY_SOURCE_PREFIXES = listOf("java.", "javax.", "jdk.", "sun.", "com.sun.")
+
+    /** 纯函数：该 `sourceFile` 是否落在 JDK 保留命名空间（= 无效来源，不跳转）。 */
+    internal fun isJdkOnlySource(sourceFile: String): Boolean {
+        val normalized = sourceFile.trim().replace('\\', '.').replace('/', '.')
+        if (normalized.isEmpty()) return false
+        return JDK_ONLY_SOURCE_PREFIXES.any { normalized.startsWith(it) }
     }
 }
