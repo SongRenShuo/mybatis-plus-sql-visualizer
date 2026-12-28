@@ -575,8 +575,12 @@ open class SqlLogConsoleBridge(
      */
     internal fun attachReplayGuard(console: Any, ctx: BridgeLineContext) {
         runCatching {
-            val getEditor = console.javaClass.getMethod("getEditor")
-            val editor = getEditor.invoke(console) ?: return
+            // T-ConsoleLogCaptureAbsorb P0-2（A）：Debug 会话下 console 可能是装饰件——`getEditor()`
+            // 在装饰件上断链（守卫整条降级）。先按方法名 `getDelegate` 解包到内层控制台再取编辑器；
+            // 解包不可得（2026.2 及以下无该方法）/内层取不到编辑器 → 回落原 console（行为与改前一致）。
+            val target = unwrapConsoleDelegate(console)
+            val editor = editorOf(target) ?: if (target !== console) editorOf(console) else null
+            if (editor == null) return
             val getDoc = editor.javaClass.getMethod("getDocument")
             val doc = getDoc.invoke(editor) ?: return
             val getStamp = doc.javaClass.getMethod("getModificationStamp")
@@ -1399,6 +1403,44 @@ internal fun findConsoleView(component: Component?): Any? {
 private fun implementsConsoleView(clazz: Class<*>): Boolean {
     if (clazz.interfaces.any { it.name == CONSOLE_VIEW_IFACE_NAME }) return true
     return clazz.interfaces.any { implementsConsoleView(it) } || clazz.superclass?.let { implementsConsoleView(it) } == true
+}
+
+/**
+ * T-ConsoleLogCaptureAbsorb P0-2：反射取 `getEditor()`（方法缺失/返回 null/调用抛异常 → null）。
+ * 只探方法名，不锚平台实现类名；反射句柄在挂载时解析一次（[attachReplayGuard] 的热路径零反射）。
+ */
+private fun editorOf(console: Any): Any? =
+    runCatching { console.javaClass.getMethod("getEditor").invoke(console) }.getOrNull()
+
+/**
+ * T-ConsoleLogCaptureAbsorb P0-2（A）：把**控制台装饰件**逐层解包到内层真实控制台。
+ *
+ * 问题形态：Debug 会话下平台会用装饰器包住 ConsoleView（Log Capture 那类装饰件——`getEditor()`
+ * 在装饰件上取不到编辑器/取到的是空值，装饰件本身把活转发给内层），于是 [attachReplayGuard] 的
+ * 反射链 `getEditor → getDocument` 在装饰件上断链 → 重放守卫整条降级停用（该会话里平台 rehighlight
+ * 重跑 filter 时历史行被当新行重复入库）。
+ *
+ * 解包口径（L31 反射纪律）：
+ *  1. **只探方法名 `getDelegate`**，不锚任何平台实现类名（平台搬类不静默落空）；
+ *  2. 解出的对象**必须实现 `com.intellij.execution.ui.ConsoleView` 接口**才继续——避免把装饰件的
+ *     其它内部委托（非控制台）当控制台用；
+ *  3. `IdentityHashMap` 防环（自环/互指链不死循环）+ 深度上限 [maxDepth]（防病态长链）；
+ *  4. 无 `getDelegate` 方法（2026.2 及以下）或任一步失败 → **原样返回入参**，调用方行为与改前逐字一致。
+ */
+internal fun unwrapConsoleDelegate(console: Any, maxDepth: Int = 4): Any {
+    var current = console
+    val seen = IdentityHashMap<Any, Boolean>()
+    seen[current] = true
+    var depth = 0
+    while (depth < maxDepth) {
+        val delegate = runCatching { current.javaClass.getMethod("getDelegate").invoke(current) }.getOrNull()
+            ?: return current
+        if (!implementsConsoleView(delegate.javaClass)) return current
+        if (seen.put(delegate, true) != null) return current // 环（含自环）
+        current = delegate
+        depth++
+    }
+    return current
 }
 
 private const val CONSOLE_VIEW_IFACE_NAME = "com.intellij.execution.ui.ConsoleView"
