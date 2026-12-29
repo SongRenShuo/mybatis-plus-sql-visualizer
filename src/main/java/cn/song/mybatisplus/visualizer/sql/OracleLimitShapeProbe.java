@@ -4,7 +4,6 @@ package cn.song.mybatisplus.visualizer.sql;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleManager;
 import com.intellij.openapi.project.Project;
@@ -185,7 +184,8 @@ public final class OracleLimitShapeProbe {
             } else if (!enabled) {
                 shape = OracleLimitShape.UNKNOWN; // 单测模式的 classpath 不是用户工程，一律不猜
             } else {
-                shape = ReadAction.compute(() -> probe(project));
+                shape = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt
+                        .computeReadAction(() -> probe(project));
             }
         } catch (Throwable t) {
             // BannedApi 口径：fatal（OOM / 类加载失败等）必须重抛，不得吞成「形态未知」
