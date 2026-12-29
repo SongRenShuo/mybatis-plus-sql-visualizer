@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerCheckSqlTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerCheckSqlTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.execute.SqlTypeClassifier;
@@ -49,7 +49,7 @@ public class SqlVisualizerCheckSqlTool extends McpToolsetSupport {
         idempotentHint = McpToolHintValue.TRUE
     )
     public McpToolTextResult sqlv_check_sql(String sql) {
-        return audit("sqlv_check_sql", () -> checkSql(sql));
+        return audit("sqlv_check_sql", () -> McpEnvelope.exact(checkSql(sql)));
     }
 
     /** 纯函数核心（零 IDE 依赖）。 */
