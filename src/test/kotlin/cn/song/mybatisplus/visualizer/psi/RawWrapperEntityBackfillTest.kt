@@ -3,7 +3,7 @@ package cn.song.mybatisplus.visualizer.psi
 import cn.song.mybatisplus.visualizer.model.PreviewResult
 import cn.song.mybatisplus.visualizer.testutil.PluginSettingsTestSupport
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService
-import cn.song.mybatisplus.visualizer.ui.entityOriginText
+import cn.song.mybatisplus.visualizer.ui.SqlPreviewPanelResultViewKt
 import com.intellij.psi.PsiIdentifier
 import com.intellij.psi.PsiLocalVariable
 import com.intellij.psi.PsiMethodCallExpression
@@ -171,7 +171,7 @@ class RawWrapperEntityBackfillTest : BasePlatformTestCase() {
         assertEquals("来历要带形参类型文本", "QueryWrapper<XxEntity>", origin.paramTypeText)
         assertEquals("来历要带实体名", "XxEntity", origin.entityName)
         assertTrue("来历要带消费调用行号（夹具里是第 11 行）：${origin.line}", origin.line > 0)
-        val metaText = entityOriginText(origin)
+        val metaText = SqlPreviewPanelResultViewKt.entityOriginText(origin)
         assertTrue("面板 meta 行必须明示实体来源：$metaText", metaText.contains("方法形参"))
         assertTrue("meta 行要带上形参类型与被调方法：$metaText", metaText.contains("QueryWrapper<XxEntity>"))
         assertTrue("meta 行要带上方法名：$metaText", metaText.contains("search"))
