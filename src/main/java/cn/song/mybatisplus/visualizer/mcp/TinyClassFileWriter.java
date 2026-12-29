@@ -1,4 +1,4 @@
-// T-SyncK2JMaster29（波C）翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/TinyClassFileWriter.kt；T-SyncK2JMaster180 对齐 master cd1b94562 终态（D239 扩「方法 + 注解」生成）
+// T-SyncK2JMaster29（波C）翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/TinyClassFileWriter.kt；T-SyncK2JMaster180 对齐 master cd1b94562 终态（D239 扩「方法 + 注解」生成）；T-SyncK2JMaster183 对齐 master 19cd0e81d（BB-0010 `$default` 静态合成桥）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import java.io.ByteArrayOutputStream;
@@ -79,14 +79,53 @@ public final class TinyClassFileWriter {
          * 工具都出不来。业务类的私有/内部辅助函数不会被平台当工具调用，故占位体抛异常即可。</p>
          */
         public final boolean stub;
+        /**
+         * 静态桥（BB-0010）：壳类把它声明成 {@code public static synthetic}，方法体把「业务类新实例」
+         * 当第 0 实参转发到业务类的同名静态方法——Kotlin 默认参数的 {@code $default} 合成桥。
+         *
+         * <p>为什么必须<b>静态</b>、且<b>首参是壳类</b>：kotlin-reflect 的 {@code callerWithDefaults} 走
+         * {@code KDeclarationContainerImpl.findDefaultMethod} → {@code Class.lookupMethod(name + "$default",
+         * parameterTypes, returnType, isStaticDefault = true)}，它把 {@code parameterTypes[0]} 换成
+         * 「当前被查找的类」（先壳类，再沿 superclass/接口上溯），再用 {@code getDeclaredMethod} 精确
+         * 匹配名字+参数表+返回类型。少了这个桥，{@code ReflectKCallable.callDefaultMethod} 的
+         * {@code callerWithDefaults ?: throw KotlinReflectionInternalError("This callable does not
+         * support a default call: …")} 就是省略可选参数时的真机报错（BB-0010）。</p>
+         *
+         * <p>{@code ACC_SYNTHETIC} 与 kotlinc 对业务类 {@code $default} 的标记一致（{@code javap -v} 实证：
+         * {@code ACC_PUBLIC, ACC_STATIC, ACC_SYNTHETIC}），也让既有「壳类成员与业务类非 synthetic
+         * 成员一一对应」的对账口径不必放宽。</p>
+         */
+        public final boolean staticBridge;
+        /**
+         * 转发目标的方法描述符；默认与 {@link #descriptor} 相同。
+         *
+         * <p>静态桥（{@link #staticBridge}）必填：壳类声明的方法首参是<b>壳类</b>（kotlin-reflect 按
+         * {@code parameterTypes[0] = 被查找的类} 匹配），而业务类 {@code $default} 的首参是<b>业务类</b>自己
+         * ——两边描述符只差首参，写错即 {@code VerifyError: Bad type on operand stack}（2026-12-29 实测）。</p>
+         */
+        public final String targetDescriptor;
 
         public DelegateMethod(String name, String descriptor, String targetClassFqn,
                               List<AnnotationValue> annotations, boolean stub) {
+            this(name, descriptor, targetClassFqn, annotations, stub, false, descriptor);
+        }
+
+        /** K2J 重载：master 具名参数形态 {@code staticBridge=true, targetDescriptor=…}（其余取默认值）。 */
+        public DelegateMethod(String name, String descriptor, String targetClassFqn,
+                              boolean staticBridge, String targetDescriptor) {
+            this(name, descriptor, targetClassFqn, List.of(), false, staticBridge, targetDescriptor);
+        }
+
+        public DelegateMethod(String name, String descriptor, String targetClassFqn,
+                              List<AnnotationValue> annotations, boolean stub,
+                              boolean staticBridge, String targetDescriptor) {
             this.name = name;
             this.descriptor = descriptor;
             this.targetClassFqn = targetClassFqn;
             this.annotations = annotations != null ? annotations : List.of();
             this.stub = stub;
+            this.staticBridge = staticBridge;
+            this.targetDescriptor = targetDescriptor != null ? targetDescriptor : descriptor;
         }
     }
 
@@ -169,7 +208,7 @@ public final class TinyClassFileWriter {
 
             // 委托方法
             for (PreparedMethod m : prepared) {
-                out.writeShort(ACC_PUBLIC);
+                out.writeShort(m.accessFlags);
                 out.writeShort(m.nameIdx);
                 out.writeShort(m.descIdx);
                 out.writeShort(1 + (m.annotations.length > 0 ? 1 : 0)); // attributes_count
@@ -204,14 +243,17 @@ public final class TinyClassFileWriter {
         final int maxStack;
         final int maxLocals;
         final byte[] annotations;
+        final int accessFlags;
 
-        PreparedMethod(int nameIdx, int descIdx, byte[] code, int maxStack, int maxLocals, byte[] annotations) {
+        PreparedMethod(int nameIdx, int descIdx, byte[] code, int maxStack, int maxLocals, byte[] annotations,
+                       int accessFlags) {
             this.nameIdx = nameIdx;
             this.descIdx = descIdx;
             this.code = code;
             this.maxStack = maxStack;
             this.maxLocals = maxLocals;
             this.annotations = annotations;
+            this.accessFlags = accessFlags;
         }
     }
 
@@ -234,11 +276,43 @@ public final class TinyClassFileWriter {
             o.writeShort(cp.methodRef(uoe, cp.nameAndType(initName, cp.utf8("()V"))));
             o.writeByte(0xbf); // athrow
             return new PreparedMethod(nameIdx, descIdx, body.toByteArray(), 2,
-                1 + paramWidth, buildAnnotations(cp, d.annotations));
+                1 + paramWidth, buildAnnotations(cp, d.annotations), ACC_PUBLIC);
         }
         int targetClass = cp.classRef(d.targetClassFqn.replace('.', '/'));
         int targetInit = cp.methodRef(targetClass, cp.nameAndType(initName, cp.utf8("()V")));
-        int targetCall = cp.methodRef(targetClass, cp.nameAndType(nameIdx, descIdx));
+        // 与 descIdx 同串时 utf8() 命中 CP 缓存，不新增常量池条目。
+        int targetDescIdx = cp.utf8(d.targetDescriptor);
+        int targetCall = cp.methodRef(targetClass, cp.nameAndType(nameIdx, targetDescIdx));
+
+        if (d.staticBridge) {
+            // 静态桥（BB-0010）：`new <target>()` 供业务类 `$default` 的 dispatch receiver，
+            // 其余形参原样转发，末位 `invokestatic`（业务类的 `$default` 是静态合成桥）。
+            o.writeByte(0xbb); // new
+            o.writeShort(targetClass);
+            o.writeByte(0x59); // dup
+            o.writeByte(0xb7); // invokespecial <target>.<init>()V
+            o.writeShort(targetInit);
+            int slot = 0; // 静态方法没有 this，slot 0 就是第一个形参
+            int stack = 2; // new + dup 的峰值；随后 invokespecial 消费一份，栈上留 1 个实例
+            boolean skipReceiver = true;
+            for (char p : jvmParameters(d.descriptor)) {
+                int width = (p == 'J' || p == 'D') ? 2 : 1;
+                if (skipReceiver) {
+                    // 首参是壳类实例（kotlin-reflect 传进来的），业务类 `$default` 的 receiver
+                    // 已由上面的 new 提供——不转发，只推进槽位。
+                    skipReceiver = false;
+                } else {
+                    writeLoad(o, p, slot);
+                    stack += width;
+                }
+                slot += width;
+            }
+            o.writeByte(0xb8); // invokestatic <target>.<name><desc>
+            o.writeShort(targetCall);
+            writeReturn(o, jvmReturnKind(d.descriptor));
+            return new PreparedMethod(nameIdx, descIdx, body.toByteArray(), Math.max(stack, 2), slot,
+                buildAnnotations(cp, d.annotations), ACC_PUBLIC | ACC_STATIC | ACC_SYNTHETIC);
+        }
 
         o.writeByte(0xbb); // new
         o.writeShort(targetClass);
@@ -255,16 +329,9 @@ public final class TinyClassFileWriter {
         }
         o.writeByte(0xb6); // invokevirtual <target>.<name><desc>
         o.writeShort(targetCall);
-        switch (jvmReturnKind(d.descriptor)) {
-            case 'V' -> o.writeByte(0xb1);
-            case 'J' -> o.writeByte(0xad);
-            case 'D' -> o.writeByte(0xaf);
-            case 'F' -> o.writeByte(0xae);
-            case 'I' -> o.writeByte(0xac);
-            default -> o.writeByte(0xb0);
-        }
+        writeReturn(o, jvmReturnKind(d.descriptor));
         return new PreparedMethod(nameIdx, descIdx, body.toByteArray(), Math.max(stack, 1), slot,
-            buildAnnotations(cp, d.annotations));
+            buildAnnotations(cp, d.annotations), ACC_PUBLIC);
     }
 
     private static void writeCodeAttribute(DataOutputStream out, int codeAttrIdx, byte[] code,
@@ -387,6 +454,18 @@ public final class TinyClassFileWriter {
         return (idx >= 0 && idx + 1 < descriptor.length()) ? descriptor.charAt(idx + 1) : 'V';
     }
 
+    /** 按返回类型写 return 指令（{@code V}=return、{@code J}=lreturn、{@code D}=dreturn、{@code F}=freturn、{@code I} 系=ireturn、其余 areturn）。 */
+    private static void writeReturn(DataOutputStream out, char kind) throws IOException {
+        switch (kind) {
+            case 'V' -> out.writeByte(0xb1);
+            case 'J' -> out.writeByte(0xad);
+            case 'D' -> out.writeByte(0xaf);
+            case 'F' -> out.writeByte(0xae);
+            case 'I' -> out.writeByte(0xac);
+            default -> out.writeByte(0xb0);
+        }
+    }
+
     /**
      * 参数加载指令。
      *
@@ -421,8 +500,10 @@ public final class TinyClassFileWriter {
 
     private static final int V17_MAJOR = 61;
     private static final int ACC_PUBLIC = 0x0001;
+    private static final int ACC_STATIC = 0x0008;
     private static final int ACC_FINAL = 0x0010;
     private static final int ACC_SUPER = 0x0020;
+    private static final int ACC_SYNTHETIC = 0x1000;
 
     /** 常量池条目写盘闭包（DataOutputStream 写出抛受检 IOException，专用函数式接口承载）。 */
     @FunctionalInterface
