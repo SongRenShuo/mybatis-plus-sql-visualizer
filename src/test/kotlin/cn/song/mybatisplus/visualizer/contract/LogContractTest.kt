@@ -32,37 +32,40 @@ class LogContractTest {
         rawSql: String = "SELECT ?",
         restoredSql: String = "SELECT 1",
         params: List<LogSqlParam> = listOf(LogSqlParam("1", "Integer")),
-    ) = LogSqlEntry(rawSql = rawSql, restoredSql = restoredSql, params = params)
+    ) = LogSqlEntry(rawSql, restoredSql, params)
 
     /** 全字段条目（覆盖每一个进契约的原版字段）。 */
     private fun fullEntry() = LogSqlEntry(
-        rawSql = "SELECT * FROM t WHERE a = ? AND b = ?",
-        restoredSql = "SELECT * FROM t WHERE a = 1 AND b = 'x'",
-        params = listOf(LogSqlParam("1", "Long"), LogSqlParam("x", null)),
-        timestamp = 1000L,
-        logTimestamp = 2000L,
-        source = SqlSource.MYBATIS,
-        executionTimeMs = 12L,
-        sourceFile = "src/main/java/com/example/mapper/UserMapper.java",
-        sourceLine = 42,
-        sourceCandidates = listOf("a/Biz.java" to 7, "a/Framework.java" to 9),
-        candidateClasses = listOf("a.Biz"),
-        candidateMethods = listOf("run"),
-        stackDigest = "a.Biz#run:7 ← a.Framework#call:9",
-        sourceFrameFallback = true,
-        sourceFrameJarOnly = true,
-        threadName = "nio-8080-exec-1",
-        sequenceNumber = 7L,
-        mapperStatement = "com.example.mapper.UserMapper.selectById",
-        errorText = null,
-        requestTag = "trace-1",
-        updateCount = 3L,
-        databaseName = "MySQL · shop@localhost:3306",
-        dialectName = "MySQL",
-        actualSql = "SELECT * FROM t_0 WHERE a = 1 AND b = 'x'",
-        captureProvenance = CaptureProvenance.AGENT,
-        durationKind = DurationKind.EXECUTION,
-        networkEndpoint = "localhost:3306",
+        "SELECT * FROM t WHERE a = ? AND b = ?",                  // rawSql
+        "SELECT * FROM t WHERE a = 1 AND b = 'x'",                // restoredSql
+        listOf(LogSqlParam("1", "Long"), LogSqlParam("x", null)), // params
+        1000L,                                                    // timestamp
+        2000L,                                                    // logTimestamp
+        null,                                                     // summary（null → 构造器现算）
+        SqlSource.MYBATIS,                                        // source
+        12L,                                                      // executionTimeMs
+        "src/main/java/com/example/mapper/UserMapper.java",       // sourceFile
+        42,                                                       // sourceLine
+        listOf("a/Biz.java" to 7, "a/Framework.java" to 9),       // sourceCandidates
+        listOf("a.Biz"),                                          // candidateClasses
+        "a.Biz#run:7 ← a.Framework#call:9",                       // stackDigest
+        "nio-8080-exec-1",                                        // threadName
+        7L,                                                       // sequenceNumber
+        "com.example.mapper.UserMapper.selectById",               // mapperStatement
+        null,                                                     // errorText
+        "trace-1",                                                // requestTag
+        3L,                                                       // updateCount
+        "MySQL · shop@localhost:3306",                            // databaseName
+        "MySQL",                                                  // dialectName
+        "SELECT * FROM t_0 WHERE a = 1 AND b = 'x'",              // actualSql
+        CaptureProvenance.AGENT,                                  // captureProvenance
+        DurationKind.EXECUTION,                                   // durationKind
+        listOf("run"),                                            // candidateMethods
+        true,                                                     // sourceFrameFallback
+        true,                                                     // sourceFrameJarOnly
+        "localhost:3306",                                         // networkEndpoint
+        null,                                                     // launchModuleName
+        null,                                                     // launchMainClass
     )
 
     private fun jsonOf(entry: LogSqlEntry) = JsonParser.parseString(LogContract.toContract(entry)).asJsonObject
@@ -146,7 +149,7 @@ class LogContractTest {
 
     @Test
     fun test缺省数组序列化为方括号而不是null() {
-        val entry = LogSqlEntry(rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList())
+        val entry = LogSqlEntry("SELECT 1", "SELECT 1", emptyList())
         val json = LogContract.toContract(entry)
         assertTrue("params 缺省必须是 []", json.contains("\"params\":[]"))
         assertTrue("sourceCandidates 缺省必须是 []", json.contains("\"sourceCandidates\":[]"))
@@ -197,11 +200,11 @@ class LogContractTest {
     @Test
     fun test日志时间戳缺失时回落捕获时间戳() {
         val entry = LogSqlEntry(
-            rawSql = "SELECT 1",
-            restoredSql = "SELECT 1",
-            params = emptyList(),
-            timestamp = 1000L,
-            logTimestamp = null,
+            "SELECT 1",
+            "SELECT 1",
+            emptyList(),
+            1000L,
+            null,
         )
         assertEquals(1000L, LogContract.toContractFields(entry)["timestampMs"])
     }
@@ -229,17 +232,37 @@ class LogContractTest {
     @Test
     fun test置信度派生_空SQL为unresolved且sql出空串() {
         val entry = LogSqlEntry(
-            rawSql = "",
-            restoredSql = "",
-            params = emptyList(),
-            errorText = "java.sql.SQLSyntaxErrorException: boom",
+            "",
+            "",
+            emptyList(),
+            0L,
+            null,
+            null,
+            SqlSource.UNKNOWN,
+            null,
+            null,
+            0,
+            emptyList(),
+            emptyList(),
+            null,
+            null,
+            0L,
+            null,
+            "java.sql.SQLSyntaxErrorException: boom",
+            null,
+            null,
+            null,
+            null,
+            null,
+            CaptureProvenance.UNKNOWN,
+            null,
         )
         val fields = LogContract.toContractFields(entry)
         assertEquals("unresolved", fields["confidence"])
         assertEquals("", fields["sql"])          // 不变量 I1：unresolved ⇒ sql == ""
         assertEquals("error", fields["class"])   // 不变量 I3：按 errorText 给 error
 
-        val withoutError = LogSqlEntry(rawSql = "", restoredSql = "", params = emptyList())
+        val withoutError = LogSqlEntry("", "", emptyList())
         assertEquals("other", LogContract.toContractFields(withoutError)["class"])
 
         // 不变量 I2：非 unresolved ⇒ sql 非空
@@ -258,7 +281,7 @@ class LogContractTest {
         // 有参数没填回 → partial
         assertEquals(
             "partial",
-            LogContract.confidenceOf(LogSqlEntry(rawSql = "SELECT ?", restoredSql = "SELECT 'x' AND b = ?", params = emptyList())),
+            LogContract.confidenceOf(LogSqlEntry("SELECT ?", "SELECT 'x' AND b = ?", emptyList())),
         )
         // 只有空白 → partial（非空但没东西）
         assertEquals("partial", LogContract.confidenceOf(sqlEntry("   ")))
@@ -267,7 +290,7 @@ class LogContractTest {
     }
 
     /** 还原 SQL = 入参、rawSql 同文、无参数的夹具（只关心 `confidence` 派生）。 */
-    private fun sqlEntry(sql: String) = LogSqlEntry(rawSql = sql, restoredSql = sql, params = emptyList())
+    private fun sqlEntry(sql: String) = LogSqlEntry(sql, sql, emptyList())
 
     // ------------------------------------------------------------------
     // 键名 / 结构
@@ -301,9 +324,9 @@ class LogContractTest {
     @Test
     fun testJSON转义与null形态() {
         val entry = LogSqlEntry(
-            rawSql = "SELECT 'a\"b'",
-            restoredSql = "SELECT 'a\"b'\n\t\\",
-            params = emptyList(),
+            "SELECT 'a\"b'",
+            "SELECT 'a\"b'\n\t\\",
+            emptyList(),
         )
         val json = LogContract.toContract(entry)
         // 必须能被真正的 JSON 解析器读回（转义正确的硬证据）
@@ -353,7 +376,7 @@ class LogContractTest {
     fun test适配器无平台类型与零JSON库依赖() {
         val source = File(
             repoRoot(),
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/contract/LogContract.kt",
+            "src/main/java/cn/song/mybatisplus/visualizer/contract/LogContract.java",
         ).readText(Charsets.UTF_8)
 
         for (banned in listOf(
