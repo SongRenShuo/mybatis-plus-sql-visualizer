@@ -18,12 +18,12 @@ import org.junit.Test
 class SelectStarProjectionTest {
 
     private fun joinEntity() = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "status" to "status"),
-        subEntities = mapOf(
+        "User",
+        mapOf("id" to "id", "status" to "status"),
+        mapOf(
             "a" to JavaCodeGenerator.EntityTarget(
-                className = "Address",
-                columnToField = mapOf("user_id" to "userId", "street" to "street", "id" to "id"),
+                "Address",
+                mapOf("user_id" to "userId", "street" to "street", "id" to "id"),
             ),
         ),
     )
@@ -34,14 +34,14 @@ class SelectStarProjectionTest {
 
     @Test
     fun `裸星号_收集为星号项并留痕`() {
-        val result = SqlReverseParser.parse("SELECT * FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT * FROM user")
         assertEquals(listOf("*"), result.selectColumns!!.map { it.expr })
         assertTrue("星号降级为全列必须留痕：${result.warnings}", result.warnings.any { it.contains("*") })
     }
 
     @Test
     fun `别名星号_收集为别名星号项`() {
-        val result = SqlReverseParser.parse("SELECT t.* FROM user t")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT t.* FROM user t")
         assertEquals(listOf("t.*"), result.selectColumns!!.map { it.expr })
         assertTrue(result.warnings.any { it.contains("t.*") })
     }
@@ -52,7 +52,7 @@ class SelectStarProjectionTest {
 
     @Test
     fun `裸星号_不生成select`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT * FROM user"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT * FROM user"))
         assertFalse("星号 → MP 全列，不得生成 .select：\n$code", code.contains(".select("))
         // 真实 MP 读数：无 select 时 getSqlSelect() 为 null（全列语义）
         GeneratedProjectionCompiler.assertNoProjection(code)
@@ -60,7 +60,7 @@ class SelectStarProjectionTest {
 
     @Test
     fun `别名星号_不生成select`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT t.* FROM user t"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT t.* FROM user t"))
         assertFalse("别名星号同样等同全列：\n$code", code.contains(".select("))
         // 真实 MP 读数：无 select 时 getSqlSelect() 为 null（全列语义）
         GeneratedProjectionCompiler.assertNoProjection(code)
@@ -69,7 +69,7 @@ class SelectStarProjectionTest {
     @Test
     fun `标量列加星号_仍等同全列不生成select`() {
         // SELECT t.id, t.* ≡ SELECT *（单表），不得收窄成只有 t.id
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT t.id, t.* FROM user t"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT t.id, t.* FROM user t"))
         assertFalse("含星号时不得生成收窄投影：\n$code", code.contains(".select("))
         // 真实 MP 读数：无 select 时 getSqlSelect() 为 null（全列语义）
         GeneratedProjectionCompiler.assertNoProjection(code)
@@ -77,7 +77,7 @@ class SelectStarProjectionTest {
 
     @Test
     fun `函数内星号_不是星号项_照旧保留`() {
-        val result = SqlReverseParser.parse("SELECT COUNT(t.*) AS cnt FROM user t")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT COUNT(t.*) AS cnt FROM user t")
         assertEquals(listOf("COUNT(t.*)"), result.selectColumns!!.map { it.expr })
         val code = JavaCodeGenerator.generate(result)
         assertTrue(code, code.contains(".select(\"COUNT(t.*) AS cnt\")"))
@@ -91,7 +91,7 @@ class SelectStarProjectionTest {
     @Test
     fun `星号加副表列JOIN_副表列必须在`() {
         val sql = "SELECT t.*, a.street FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val result = SqlReverseParser.parse(sql)
+        val result = SqlReverseParser.INSTANCE.parse(sql)
 
         val lambdaCode = JavaCodeGenerator.generate(result, joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
         assertTrue(lambdaCode, lambdaCode.contains(".selectAll(User.class)"))
@@ -105,7 +105,7 @@ class SelectStarProjectionTest {
     @Test
     fun `星号加聚合列JOIN_聚合列必须在`() {
         val sql = "SELECT t.*, COUNT(a.id) AS cnt FROM user t LEFT JOIN address a ON a.user_id = t.id GROUP BY t.id"
-        val result = SqlReverseParser.parse(sql)
+        val result = SqlReverseParser.INSTANCE.parse(sql)
 
         val code = JavaCodeGenerator.generate(result, joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
         assertTrue(code, code.contains(".selectAll(User.class)"))
@@ -116,7 +116,7 @@ class SelectStarProjectionTest {
     @Test
     fun `纯星号JOIN_只有selectAll`() {
         val sql = "SELECT t.* FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse(sql), joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse(sql), joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
         assertTrue(code, code.contains(".selectAll(User.class)"))
         assertFalse("纯星号不得凭空追加 select：\n$code", code.contains(".select(User::"))
     }
@@ -128,7 +128,7 @@ class SelectStarProjectionTest {
     @Test
     fun `对照_副表单列JOIN不回退`() {
         val sql = "SELECT a.street FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val result = SqlReverseParser.parse(sql)
+        val result = SqlReverseParser.INSTANCE.parse(sql)
         assertEquals(listOf("a.street"), result.selectColumns!!.map { it.expr })
 
         val code = JavaCodeGenerator.generate(result, joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
@@ -138,7 +138,7 @@ class SelectStarProjectionTest {
 
     @Test
     fun `对照_副表单列单表不回退`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT id FROM user"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT id FROM user"))
         assertTrue(code, code.contains(".select(\"id\")"))
         GeneratedProjectionCompiler.assertProjection(code, "id")
     }
