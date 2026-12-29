@@ -1,6 +1,7 @@
 // T-SyncK2JMaster187 新建翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpGateFilterEpBridge.kt
 package cn.song.mybatisplus.visualizer.mcp;
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPoint;
 import com.intellij.openapi.extensions.ExtensionPointName;
@@ -118,8 +119,8 @@ public final class McpGateFilterEpBridge {
         ClassLoader loader = McpGateFilterEpBridge.class.getClassLoader();
         Object provider = Proxy.newProxyInstance(loader, new Class<?>[] {filterIface},
             providerHandler(McpGateFilterEpBridge::tripBreaker));
-        ExtensionPoint<Object> ep = ExtensionPointName.<Object>create(EP_NAME).getPoint(null);
-        ep.registerExtension(provider);
+        ExtensionPoint<Object> ep = ExtensionPointName.<Object>create(EP_NAME).getPoint();
+        ExtensionPointCompat.register(ep, provider);
         registeredEp = ep;
         registeredProvider = provider;
         LOG.info("O-68: sqlv gate filter registered onto mcpToolFilterProvider EP (proxy form)");
@@ -135,7 +136,7 @@ public final class McpGateFilterEpBridge {
         registeredEp = null;
         registeredProvider = null;
         try {
-            ep.unregisterExtension(provider);
+            ExtensionPointCompat.unregister(ep, provider);
             LOG.info("O-68: sqlv gate filter unregistered from mcpToolFilterProvider EP");
         } catch (Throwable t) {
             LOG.warn("O-68: 摘除 mcpToolFilterProvider 注册失败（门控仍生效，MCP 不受影响）", t);
