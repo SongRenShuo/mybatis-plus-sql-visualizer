@@ -1,6 +1,7 @@
 // T-SyncK2JMaster309 自 execute/DocWriteContext.kt 移植
 package cn.song.mybatisplus.visualizer.execute;
 
+import cn.song.mybatisplus.visualizer.util.DisposerCompatKt;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -92,7 +93,7 @@ public final class DocWriteContext {
         deferredCount.incrementAndGet();
         LOG.info("[T-WSC] write deferred to nonModal (write-unsafe context): " + reason);
         app.invokeLater(() -> {
-            if (expireWith != null && Disposer.isDisposed(expireWith)) return;
+            if (expireWith != null && DisposerCompatKt.isDisposedCompat(expireWith)) return;
             runnable.run();
         }, ModalityState.nonModal());
     }
@@ -140,7 +141,7 @@ public final class DocWriteContext {
         boolean[] ok = {false};
         app.invokeLater(() -> {
             try {
-                if (expireWith != null && Disposer.isDisposed(expireWith)) {
+                if (expireWith != null && DisposerCompatKt.isDisposedCompat(expireWith)) {
                     return;
                 }
                 runWriteSafe(expireWith, reason, () -> ok[0] = block.getAsBoolean());
