@@ -52,7 +52,14 @@ public class PremainRunConfigurationExtension extends RunConfigurationExtension 
             if (manager == null) {
                 return;
             }
-            String option = manager.preparePremainVmOption(probeTargetJvmMaxMajor(params));
+            // T-LogLaunchIdentity S1：此处 configuration 与 params（含真正要启动的 mainClass）都在手——
+            // 取「运行配置选定模块名 + JavaParameters 主类」构造启动身份，随 premain 通道挂到会话上。
+            // 任何一环取不到都只降级为 null（不阻断注入），全链在 runCatching 内，fatal 由外层透传。
+            LaunchIdentity identity = resolveLaunchIdentity(configuration, params);
+            // T-OldJvmPremainGuard 券01：目标 JVM 版本探测前置——JDK 6/7 载不动 major 52 的入口类，
+            // -javaagent 处理失败会让目标 JVM 启动即终止（用户现场：JDK 1.6 项目起不来）。
+            // 探测失败按「未知」放行（结构性保护在 agent 侧引导类，见券02），不阻断注入。
+            String option = manager.preparePremainVmOption(probeTargetJvmMaxMajor(params), identity);
             if (option == null) {
                 return;
             }
@@ -60,6 +67,41 @@ public class PremainRunConfigurationExtension extends RunConfigurationExtension 
             LOG.info("premain 注入完成（config=" + configuration.getName() + "）：" + option);
         } catch (Throwable t) {
             LOG.warn("premain 注入链异常——本次不注入，回落 attach/桥（零劣化）", t);
+        }
+    }
+
+    /**
+     * T-LogLaunchIdentity S1：运行配置 + JavaParameters → 启动身份。
+     *
+     * <p>主类取 {@code JavaParameters.getMainClass()}（平台在构建完命令行后交来的真正主类）；
+     * 模块名取运行配置「Use classpath of module」（{@code configurationModule.module.name}），
+     * 非模块型配置（无 {@code configurationModule}）→ null，主类照留。</p>
+     *
+     * <p>逐项 {@code runCatching} 降级（取不到即 null），绝不阻断注入链。</p>
+     */
+    private LaunchIdentity resolveLaunchIdentity(RunConfigurationBase<?> configuration, JavaParameters params) {
+        try {
+            String mainClass = params.getMainClass();
+            String moduleName;
+            try {
+                moduleName = null;
+                if (configuration instanceof com.intellij.execution.configurations.ModuleBasedConfiguration<?, ?>) {
+                    com.intellij.execution.configurations.ModuleBasedConfiguration<?, ?> moduleBased =
+                            (com.intellij.execution.configurations.ModuleBasedConfiguration<?, ?>) configuration;
+                    com.intellij.openapi.module.Module module = moduleBased.getConfigurationModule().getModule();
+                    if (module != null) {
+                        moduleName = module.getName();
+                    }
+                }
+            } catch (Throwable t) {
+                if (FatalErrors.isFatal(t)) throw (Error) t;
+                moduleName = null;
+            }
+            return LaunchIdentityKt.launchIdentityOf(moduleName, mainClass);
+        } catch (Throwable t) {
+            if (FatalErrors.isFatal(t)) throw (Error) t;
+            LOG.warn("premain 启动身份采集失败——本次不带身份注入（零劣化）", t);
+            return null;
         }
     }
 
