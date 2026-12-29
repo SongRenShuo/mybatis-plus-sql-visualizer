@@ -54,8 +54,20 @@ public class MapperXmlToJavaLineMarkerProvider implements LineMarkerProvider {
     /**
      * T-MapperNavNamespaceJump：根标签 → 接口类的会话级正缓存（键见 {@link #classCacheKey}）。
      * 语义与 {@link #resolvedStatementKeys} 同口径：只在「确认真没有」时缺席，不在「还没查到」时缺席。
+     *
+     * <p>T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+     * {@link #MAX_ENTRIES} 帽，超帽<b>整包清空</b>（样板 = {@code HqlForwardedParamIndex.cache}：条目极轻，
+     * 清空比重排便宜）。清空后最长代价＝下一趟对已确认语句重查一次索引，无正确性影响。</p>
      */
     public static final Set<String> resolvedClassKeys = ConcurrentHashMap.newKeySet();
+
+    /**
+     * T-PerfSweep36 券01 家族收口：本文件两个应用级正缓存（{@link #resolvedClassKeys} 与
+     * {@link MapperJavaToXmlLineMarkerProvider#resolvedMapperClassKeys}）共用条目数上界
+     * （超过即整包清空；namespace 数级的量，正常工程远达不到，取值与
+     * WrapperCache.DEFAULT_MAX_ENTRIES 对齐）。
+     */
+    public static final int MAX_ENTRIES = 512;
 
     /**
      * T-PerfSweep32 券02：缓存键带 {@code project.locationHash} 前缀——resolvedStatementKeys 是
@@ -214,6 +226,8 @@ public class MapperXmlToJavaLineMarkerProvider implements LineMarkerProvider {
             return resolvedClassKeys.contains(key) ? buildRootMapperMarker(element) : null;
         }
         if (cls != null) {
+            // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (resolvedClassKeys.size() >= MAX_ENTRIES) resolvedClassKeys.clear();
             resolvedClassKeys.add(key);
             return buildRootMapperMarker(element);
         }
