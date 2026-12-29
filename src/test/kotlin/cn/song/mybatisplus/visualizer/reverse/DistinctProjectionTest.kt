@@ -17,19 +17,19 @@ class DistinctProjectionTest {
 
     /** 主表 user（别名 t）+ 副表 address（别名 a）的实体上下文。 */
     private fun joinEntity() = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "status" to "status"),
-        subEntities = mapOf(
+        "User",
+        mapOf("id" to "id", "status" to "status"),
+        mapOf(
             "a" to JavaCodeGenerator.EntityTarget(
-                className = "Address",
-                columnToField = mapOf("user_id" to "userId", "street" to "street"),
+                "Address",
+                mapOf("user_id" to "userId", "street" to "street"),
             ),
         ),
     )
 
     private fun plainEntity() = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "status" to "status", "name" to "name"),
+        "User",
+        mapOf("id" to "id", "status" to "status", "name" to "name"),
     )
 
     // ------------------------------------------------------------------
@@ -38,7 +38,7 @@ class DistinctProjectionTest {
 
     @Test
     fun `DISTINCT星号_保留DISTINCT语义`() {
-        val result = SqlReverseParser.parse("SELECT DISTINCT * FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT DISTINCT * FROM user")
         assertTrue("解析侧 DISTINCT 必须建模", result.distinct)
 
         val code = JavaCodeGenerator.generate(result)
@@ -48,7 +48,7 @@ class DistinctProjectionTest {
 
     @Test
     fun `DISTINCT标量列_对照必须保留`() {
-        val result = SqlReverseParser.parse("SELECT DISTINCT id FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT DISTINCT id FROM user")
         assertTrue(result.distinct)
 
         val code = JavaCodeGenerator.generate(result)
@@ -58,7 +58,7 @@ class DistinctProjectionTest {
 
     @Test
     fun `DISTINCT裸括号表达式_保留DISTINCT语义`() {
-        val result = SqlReverseParser.parse("SELECT DISTINCT (id + 1) FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT DISTINCT (id + 1) FROM user")
         assertTrue(result.distinct)
 
         val code = JavaCodeGenerator.generate(result)
@@ -69,7 +69,7 @@ class DistinctProjectionTest {
     @Test
     fun `DISTINCT被过滤列_投影为空也保留DISTINCT`() {
         // serialVersionUID 被 filterNot 剔除（根因在别的车道）——本单只保证 DISTINCT 不被吞
-        val result = SqlReverseParser.parse("SELECT DISTINCT serialVersionUID FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT DISTINCT serialVersionUID FROM user")
         assertTrue(result.distinct)
 
         val code = JavaCodeGenerator.generate(result)
@@ -90,7 +90,7 @@ class DistinctProjectionTest {
     @Test
     fun `DISTINCT星号JOIN_保留DISTINCT语义`() {
         val sql = "SELECT DISTINCT t.*, a.street FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val result = SqlReverseParser.parse(sql)
+        val result = SqlReverseParser.INSTANCE.parse(sql)
         assertTrue(result.distinct)
 
         val lambdaCode = JavaCodeGenerator.generate(result, joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
@@ -103,7 +103,7 @@ class DistinctProjectionTest {
     @Test
     fun `DISTINCT完整投影JOIN_清单完整也必须保留DISTINCT`() {
         val sql = "SELECT DISTINCT t.id, a.street FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val result = SqlReverseParser.parse(sql)
+        val result = SqlReverseParser.INSTANCE.parse(sql)
         assertTrue(result.distinct)
 
         val lambdaCode = JavaCodeGenerator.generate(result, joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
@@ -118,7 +118,7 @@ class DistinctProjectionTest {
     @Test
     fun `非DISTINCT的JOIN_不得凭空渲染distinct`() {
         val sql = "SELECT t.id, a.street FROM user t LEFT JOIN address a ON a.user_id = t.id"
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse(sql), joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse(sql), joinEntity(), GeneratedWrapper.MPJ_LAMBDA)
         assertFalse("原 SQL 无 DISTINCT，不得凭空添加：\n$code", code.contains(".distinct()"))
     }
 
@@ -129,7 +129,7 @@ class DistinctProjectionTest {
     @Test
     fun `实体形态投影为空_留痕如实描述而非宣称保留全部投影`() {
         val code = JavaCodeGenerator.generate(
-            SqlReverseParser.parse("SELECT DISTINCT * FROM user"), plainEntity(), GeneratedWrapper.LAMBDA,
+            SqlReverseParser.INSTANCE.parse("SELECT DISTINCT * FROM user"), plainEntity(), GeneratedWrapper.LAMBDA,
         )
         assertTrue("必须留痕说明已回落字符串 Wrapper：\n$code", code.contains("已回落字符串 Wrapper"))
         assertTrue("必须说明 DISTINCT 由 DISTINCT * 承载：\n$code", code.contains("DISTINCT *"))
@@ -140,7 +140,7 @@ class DistinctProjectionTest {
     @Test
     fun `实体形态投影非空_留痕仍说明保留投影`() {
         val code = JavaCodeGenerator.generate(
-            SqlReverseParser.parse("SELECT DISTINCT status, id FROM user"), plainEntity(), GeneratedWrapper.LAMBDA,
+            SqlReverseParser.INSTANCE.parse("SELECT DISTINCT status, id FROM user"), plainEntity(), GeneratedWrapper.LAMBDA,
         )
         assertTrue(code, code.contains("已回落字符串 Wrapper"))
         assertTrue(code, code.contains("保留全部投影及别名"))
