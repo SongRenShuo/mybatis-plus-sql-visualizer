@@ -76,6 +76,23 @@ public final class EntryJumpResolver {
         }
     }
 
+    /**
+     * 候选帧命中详情（T-SourceFrameAlignment）。
+     *
+     * <p>为什么不能只回 {@link JumpTarget.Precise}：入库期换帧要把主位置写成 agent 协议里的<b>相对路径形态</b>
+     * （{@code com/corp/biz/OrderServiceImpl.java}）与 <b>1-based 行号</b>，而跳转链只给 {@code VirtualFile} + 0-based 行。
+     * 用 VF 反推相对路径要靠「相对哪个 source root」猜，故直接把命中的候选原始值带出来。
+     */
+    public record CandidateFrame(
+        /** 命中的候选源文件相对路径（agent 协议形态）。 */
+        @NotNull String sourceFile,
+        /** 命中的候选行号（1-based）。 */
+        int line,
+        /** 该相对路径解析出的虚拟文件。 */
+        @NotNull VirtualFile virtualFile
+    ) {
+    }
+
     @NotNull
     public static JumpTarget resolve(@NotNull Project project, @NotNull LogSqlEntry entry) {
         if (entry.sourceFile() == null) {
@@ -92,6 +109,10 @@ public final class EntryJumpResolver {
         if (vf != null) {
             return new JumpTarget.Precise(vf, Math.max(0, entry.sourceLine() - 1));
         }
+        // T-SourceFrameAlignment（F3 (c2) 收尾）：该位置在工程内没有源码（JAR 框架帧，用户自己登记的
+        // 前缀把它剔空后由 F3 回退带出）——明示不可跳转，**不做候选回退**：回退路径的候选恒是用户
+        // 自己登记前缀剔掉的帧，指过去等于把「你让我别用的帧」再摆给用户看，两链又分叉了。
+        if (entry.sourceFrameJarOnly()) return new JumpTarget.NotFound(entry.sourceFile(), List.of());
         // T-AgentSourceJump / T-SourceJumpFunnel：主位置不在工程内（汇聚门面/第三方帧）
         // → 按栈序候选取首个可解析项；候选同出本次调用的真实栈，非启发式
         JumpTarget fallback = resolveCandidates(project, entry);
@@ -101,13 +122,24 @@ public final class EntryJumpResolver {
     /** 候选帧解析回退：栈序取首个能在工程内解析到文件的候选；全落空返回 null。 */
     @Nullable
     public static JumpTarget resolveCandidates(@NotNull Project project, @NotNull LogSqlEntry entry) {
+        CandidateFrame hit = resolveCandidateFrame(project, entry);
+        return hit != null ? new JumpTarget.Precise(hit.virtualFile(), Math.max(0, hit.line() - 1)) : null;
+    }
+
+    /**
+     * 同 {@link #resolveCandidates}，但把命中候选的<b>原始身份</b>（相对路径 + 1-based 行）一并带出——
+     * T-SourceFrameAlignment 入库期换帧要把它写回 {@code sourceFile}/{@code sourceLine}（见 {@link CandidateFrame}）。
+     * 解析顺序与 {@link #resolveCandidates} 完全同一份，不许另造第二套。
+     */
+    @Nullable
+    public static CandidateFrame resolveCandidateFrame(@NotNull Project project, @NotNull LogSqlEntry entry) {
         for (kotlin.Pair<String, Integer> candidate : entry.sourceCandidates()) {
             String file = candidate.getFirst();
             int line = candidate.getSecond();
             if (SourceMarkers.isMpPaginationCount(file)) continue;
             VirtualFile vf = SourcePathResolver.resolveVirtualFile(project, file);
             if (vf == null) continue;
-            return new JumpTarget.Precise(vf, Math.max(0, line - 1));
+            return new CandidateFrame(file, Math.max(line, 0), vf);
         }
         return null;
     }
