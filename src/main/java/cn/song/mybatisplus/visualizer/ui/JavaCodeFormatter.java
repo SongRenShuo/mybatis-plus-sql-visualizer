@@ -2,7 +2,6 @@ package cn.song.mybatisplus.visualizer.ui;
 
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.lang.java.JavaLanguage;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
@@ -47,7 +46,7 @@ public final class JavaCodeFormatter {
     public static String format(@Nullable Project project, @NotNull String code) {
         if (code.isBlank() || project == null) return code;
         if (code.length() > MAX_REFORMAT_LENGTH) return lightNormalize(code);
-        PsiFile psiFile = ReadAction.compute(() ->
+        PsiFile psiFile = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() ->
                 PsiFileFactory.getInstance(project)
                         .createFileFromText(SNIPPET_FILE_NAME, JavaLanguage.INSTANCE, WRAPPER_PREFIX + code + WRAPPER_SUFFIX));
         String[] holder = {code};
