@@ -82,6 +82,13 @@ git reset HEAD                          # 必须！同步主 index 到 HEAD
 - 转正时删掉被吸收的 beta 块 + `CHANGELOG.md` 对应 beta 段，按能力面合并，细目靠内测说明留档（清单 §1.2）。
 - 已发布段准入看产物不看提交：条目能力必须在该版本 tag 的树里找得到落点（`Gitee自动发行工作流-说明文档.md:116-135`）。
 
+**开发实时看板全自动链路的发版配合（2026-12-29）**：官网 `/about/dev-board` 与管理后台 `/dev-board` 由 Worker 每 5 分钟自动采 GitHub Releases / Actions / Marketplace / `update.json`，**不读仓内 `CHANGELOG.md` / `docs/变更记录.md`**，所以上述八处同步与「提交即回填 / 发行批只核对」规范一条都不能省；但发版动作要配合看板这条链路：
+
+- **GitHub Release notes 是看板发布流主数据源**：`sanitizeNotes` 优先抓 `<ul><li>`、去 HTML 实体、词边界截断 72 字、只取前 3 条，同批重复 summary 收敛「与 `<version>` 同批变更要点」。发行说明/Gitee 正文与 Release notes 的要点保持「新增→修复→优化」顺序、用 `<li>` 写精简条目，别堆长段落或纯代码块，否则看板摘要会空或截断。
+- **在研条目自动流转靠关键词命中**：`inferReleaseTags()` 只用 9 组白名单关键词匹配 **stable** release notes——`mpj+fill`、`控制台日志`（或 `console+log`）、`wrapper+静态解析`（或 `wrapper+sql+预览`）、`sql 历史`/`慢查询`、`mcp+工具`、`jooq`/`jimmer`/`fluent mybatis`/`dbvisitor`、`jpa+派生`、`wrapper+链`、`mybatis-flex`。命中后只写内部 `releaseTag`，真 tag 发布后 `applyReleaseTransitions` 自动转「已发布」并标 `ci_auto`、写审计；**新主题未命中不会自动流转**，发版后在后台「自动校核建议」点采纳或手动改阶段。
+- **pre-release 标记决定 STABLE/BETA 双轨**：内测版勾 pre-release，正式版不勾；`update/update.json` 仍只有用户本人改（看板将其作辅助源，改错会让渠道版本与 Marketplace 不一致）。
+- **审核门仍人工**：在研条目 `visible` 公开开关只能人工翻（采纳「建议公开」需二次确认），需求池 FR 单的发布版本号、评论与关单也仍人工，看板只聚合 `fbSummary` 数字、不写 FR 表。发版后顺手看一眼后台「自动校核建议」并采纳即可。
+
 提交信息写 UTF-8 文件 `git commit -F <msg>`（Git Bash 反引号会被命令替换吃掉）；`src/main` 用户可感改动随提交回填 `[Unreleased]`（AGENTS.md 第 6 条），发行批只核对不补账。
 
 ## 3. 门禁
