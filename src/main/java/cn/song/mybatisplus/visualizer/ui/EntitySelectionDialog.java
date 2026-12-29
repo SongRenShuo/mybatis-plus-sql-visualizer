@@ -10,7 +10,6 @@ import com.intellij.ide.util.gotoByName.ChooseByNamePopup;
 import com.intellij.ide.util.gotoByName.ChooseByNamePopupComponent;
 import com.intellij.ide.util.gotoByName.GotoClassModel2;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.util.Pair;
@@ -107,6 +106,9 @@ public class EntitySelectionDialog extends DialogWrapper {
         this.currentRows = new java.util.ArrayList<>(rows);
         this.onConfirm = onConfirm;
         setTitle(MpSqlVisualizerBundle.message("dialog.selectEntity.title"));
+        // 插件语言独立于 IDE 语言：显式覆盖默认 OK/Cancel 文案（见 MultiValuePasteDialog 同款说明）。
+        setOKButtonText(MpSqlVisualizerBundle.message("dialog.ok"));
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"));
         init();
     }
 
@@ -118,6 +120,14 @@ public class EntitySelectionDialog extends DialogWrapper {
         for (TableRow row : currentRows) {
             panel.add(buildRow(row));
             selections.put(row.key, row.candidates.isEmpty() ? null : row.candidates.get(0));
+        }
+        // T-EntityDialogPreselectLabel：预选写入发生在 buildRow 之后，而 buildRow 内部的
+        // refreshRow 读的是 selections——那时还是 null，标签会渲染成「未指定」且此后无任何刷新。
+        // 这里统一再刷一遍（不依赖 buildRow 与赋值的先后顺序，将来 buildRow 里再加读 selections
+        // 的逻辑也不会重踩）。
+        for (TableRow row : currentRows) {
+            JBLabel label = selectionLabels.get(row.key);
+            if (label != null) refreshRow(row, label);
         }
         int height = Math.min(currentRows.size() * ROW_HEIGHT + DIALOG_PADDING, DIALOG_MAX_HEIGHT);
         JScrollPane scroll = new JScrollPane(panel);
@@ -156,7 +166,9 @@ public class EntitySelectionDialog extends DialogWrapper {
                 if (scanButton != null) scanButton.setEnabled(true);
                 if (refreshed != null) {
                     currentRows.clear();
-                    currentRows.addAll(refreshed);
+                        // T4/FR-0061：扫库与 EDT 回填之间可能隔着模态重解析，扫描时拿到的 PsiClass
+                        // 可能已失效；回填前只剔除失效候选，有效路径的候选内容与顺序保持不变。
+                        currentRows.addAll(dropInvalidCandidates(refreshed));
                     rebuildRows();
                 }
             }, ModalityState.any());
@@ -166,7 +178,26 @@ public class EntitySelectionDialog extends DialogWrapper {
     /** 同步内核不可包外层 ReadAction，只有重解析那一步持读锁。 */
     public List<TableRow> refreshCandidatesFromLibraries() {
         new EntityClassFinder(project).runLibrarySweepNow();
-        return ReadAction.compute(() -> resolveCandidatesFromFinder());
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                () -> resolveCandidatesFromFinder());
+    }
+
+    /**
+     * T4/FR-0061：EDT 回填前剔除已失效的候选 PsiClass（模态期重解析会打掉扫描时拿到的实例）。
+     *
+     * <p>纯函数、无副作用：只按 {@code isValid} 过滤每行的 candidates，行数/顺序/其它字段原样保留；
+     * 全失效的行变成空候选行（{@code createCenterPanel} 本就支持无候选行），不额外改选择状态。</p>
+     */
+    public List<TableRow> dropInvalidCandidates(List<TableRow> rows) {
+        List<TableRow> out = new java.util.ArrayList<>();
+        for (TableRow row : rows) {
+            List<PsiClass> valid = new java.util.ArrayList<>();
+            for (PsiClass candidate : row.candidates) {
+                if (candidate.isValid()) valid.add(candidate);
+            }
+            out.add(new TableRow(row.key, row.label, valid));
+        }
+        return out;
     }
 
     /** 按当前实体反查结果（含库缓存）重解析；须在 ReadAction 内调用。 */
@@ -205,7 +236,7 @@ public class EntitySelectionDialog extends DialogWrapper {
         rowPanel.add(labelLabel);
         rowPanel.add(selectedLabel);
         JButton browse = new JButton(MpSqlVisualizerBundle.message("dialog.selectEntity.browse"));
-        browse.addActionListener(e -> pickClass(row, selectedLabel));
+        browse.addActionListener(e -> pickClass(row));
         rowPanel.add(browse);
         JButton clear = new JButton(CANCEL_ICON);
         clear.setBorderPainted(false);
@@ -218,21 +249,20 @@ public class EntitySelectionDialog extends DialogWrapper {
         clear.setMinimumSize(new Dimension(12, 12));
         clear.setMaximumSize(new Dimension(12, 12));
         clear.setToolTipText(MpSqlVisualizerBundle.message("reverse.panel.clearClass"));
-        clear.addActionListener(e -> clearSelection(row, selectedLabel));
+        clear.addActionListener(e -> applySelection(row, null));
         rowPanel.add(clear);
         refreshRow(row, selectedLabel);
         return rowPanel;
     }
 
     /** 弹 Goto Class 选择器（IDE 标准类搜索弹窗）。 */
-    private void pickClass(TableRow row, JBLabel selectedLabel) {
+    private void pickClass(TableRow row) {
         ChooseByNamePopup popup = ChooseByNamePopup.createPopup(project, new GotoClassModel2(project), (PsiElement) null);
         popup.invoke(new ChooseByNamePopupComponent.Callback() {
             @Override
             public void elementChosen(Object element) {
                 if (!(element instanceof PsiClass)) return;
-                selections.put(row.key, (PsiClass) element);
-                refreshRow(row, selectedLabel);
+                applySelection(row, (PsiClass) element);
             }
 
             @Override
@@ -241,9 +271,17 @@ public class EntitySelectionDialog extends DialogWrapper {
         }, ModalityState.current(), false);
     }
 
-    private void clearSelection(TableRow row, JBLabel selectedLabel) {
-        selections.put(row.key, null);
-        refreshRow(row, selectedLabel);
+    /**
+     * 写入某行的选择并立即刷新该行标签（「选择…」回调、✕ 清空、测试缝共用的**唯一**写入口）。
+     *
+     * <p>抽出来是为了让「状态 + 显示」永远同步：任何改选择的路径都只走这里，不会出现只改
+     * {@code selections} 而漏刷标签的情形（T-EntityDialogPreselectLabel 的教训）。</p>
+     */
+    private void applySelection(TableRow row, @Nullable PsiClass psiClass) {
+        selections.put(row.key, psiClass);
+        JBLabel label = selectionLabels.get(row.key);
+        if (label == null) return;
+        refreshRow(row, label);
     }
 
     /** 行显示刷新：有选中 → 类名（tooltip 全限定名）；无 → 灰字占位提示。 */
@@ -265,18 +303,19 @@ public class EntitySelectionDialog extends DialogWrapper {
      * 解析 PsiClass 的显示名与全限定名（测试缝）。
      */
     @Nullable
-    // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-    @SuppressWarnings("deprecation")
     public Pair<String, String> resolveQualifiedNameForTest(PsiClass psiClass) {
         // Kotlin 无受检异常；Java 侧用 RuntimeException 作为 E，保持签名不向调用方传播受检异常
-        return ReadAction.compute(new ThrowableComputable<Pair<String, String>, RuntimeException>() {
-            @Override
-            public Pair<String, String> compute() {
-                String name = psiClass.getName();
-                if (name == null) return null;
-                return new Pair<>(name, psiClass.getQualifiedName());
-            }
-        });
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                new ThrowableComputable<Pair<String, String>, RuntimeException>() {
+                    @Override
+                    public Pair<String, String> compute() {
+                        // T4/FR-0061：ReadAction 只给读权限，不保证实例仍活；先复核再读 name/qualifiedName。
+                        if (!psiClass.isValid()) return null;
+                        String name = psiClass.getName();
+                        if (name == null) return null;
+                        return new Pair<>(name, psiClass.getQualifiedName());
+                    }
+                });
     }
 
     @Override
@@ -298,7 +337,36 @@ public class EntitySelectionDialog extends DialogWrapper {
             if (r.key.equals(key)) { row = r; break; }
         }
         if (row == null) return;
-        clearSelection(row, selectionLabels.getOrDefault(key, new JBLabel(" ")));
+        applySelection(row, null);
+    }
+
+    /**
+     * 测试访问器：某行**显示层**标签文本（无该行 → null）。
+     *
+     * <p>为什么必须单开一个：既有用例只断言 {@link #selectedForTest}（状态），「状态对、标签错」的
+     * 预选不刷新 bug（T-EntityDialogPreselectLabel）因此长期逃逸——显示层要能单独钉住。</p>
+     */
+    @Nullable
+    public String selectionLabelForTest(String key) {
+        JBLabel label = selectionLabels.get(key);
+        return label != null ? label.getText() : null;
+    }
+
+    /** 测试访问器：某行标签的 tooltip（有选中 → 该实体全限定名）。 */
+    @Nullable
+    public String selectionLabelToolTipForTest(String key) {
+        JBLabel label = selectionLabels.get(key);
+        return label != null ? label.getToolTipText() : null;
+    }
+
+    /** 测试访问器：模拟「选择…」弹窗选中某类（与 Goto Class 回调同一路径）。 */
+    public void selectForTest(String key, PsiClass psiClass) {
+        TableRow row = null;
+        for (TableRow r : currentRows) {
+            if (r.key.equals(key)) { row = r; break; }
+        }
+        if (row == null) return;
+        applySelection(row, psiClass);
     }
 
     public static final String MAIN_KEY = "";
