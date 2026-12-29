@@ -140,7 +140,7 @@ public final class SqlPreviewPanelExecutionKt {
                 cn.song.mybatisplus.visualizer.log.ReplayScriptExport.plan(sql, dialect, options.isWrapTransaction());
         if (plan == null) return;
         com.intellij.openapi.fileChooser.FileSaverDescriptor descriptor =
-                new com.intellij.openapi.fileChooser.FileSaverDescriptor(
+                cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
                         MpSqlVisualizerBundle.message("replay.export.title"),
                         "SQL",
                         cn.song.mybatisplus.visualizer.log.ReplayScriptExport.EXT);
@@ -414,7 +414,7 @@ public final class SqlPreviewPanelExecutionKt {
         SqlExportFormat format = choosePortableExportFormat(p);
         if (format == null) return;
         com.intellij.openapi.fileChooser.FileSaverDescriptor descriptor =
-                new com.intellij.openapi.fileChooser.FileSaverDescriptor(
+                cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
                         MpSqlVisualizerBundle.message("panel.portableExport"),
                         "SQL (" + format.getExt().toUpperCase(java.util.Locale.ROOT) + ")",
                         format.getExt());
@@ -458,7 +458,8 @@ public final class SqlPreviewPanelExecutionKt {
     @Nullable
     public static SqlExportFormat choosePortableExportFormat(@NotNull SqlPreviewPanel p) {
         String[] names = {"CSV", "TSV", "TXT"};
-        int idx = Messages.showChooseDialog(
+        // T-UsageViolations P4b：`Messages.showChooseDialog` 已弃用，改走自建 ComboBox 对话框（口径不变）
+        int idx = cn.song.mybatisplus.visualizer.util.ChooseOptionDialogKt.chooseOptionIndex(
                 p.project,
                 MpSqlVisualizerBundle.message("log.history.export.choose"),
                 MpSqlVisualizerBundle.message("panel.portableExport"),
@@ -1892,7 +1893,7 @@ public final class SqlPreviewPanelExecutionKt {
                 // 无写资格的上下文里改模型。改成 nonModal 后，续接链整体获得写资格——这条链本来就是
                 // 「用户点了执行计划」的后续，模态弹窗存续期延后到弹窗关闭正是平台要求的语义。
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    if (Disposer.isDisposed(p) || proj.isDisposed()) return;
+                    if (p.previewDisposed || proj.isDisposed()) return;
                     p.resultPanel.showLoading("");
                     SqlExecutor.execute(
                             proj, explainSql, null, true,
@@ -2239,7 +2240,7 @@ public final class SqlPreviewPanelExecutionKt {
                     proj, ds, explainSql,
                     settings.getExecutionTimeoutSeconds(),
                     outcome -> {
-                        if (Disposer.isDisposed(p) || generation != p.explainStructuredGeneration) {
+                        if (p.previewDisposed || generation != p.explainStructuredGeneration) {
                             return;
                         }
                         // 索引建议联动（ExplainIndexAdvisor 规则集的面板侧消费——只提示不执行；
@@ -2285,7 +2286,7 @@ public final class SqlPreviewPanelExecutionKt {
                         p.resultPanel.showIdle();
                     },
                     errorText -> {
-                        if (Disposer.isDisposed(p) || generation != p.explainStructuredGeneration) {
+                        if (p.previewDisposed || generation != p.explainStructuredGeneration) {
                             return;
                         }
                         // T-ExplainPwdPrompt（2026-10-24）：失败分型出口——认证失败不再回退直送
@@ -2474,7 +2475,7 @@ public final class SqlPreviewPanelExecutionKt {
             @NotNull cn.song.mybatisplus.visualizer.sql.Dialect dialect,
             @NotNull String explainSql,
             @NotNull ExecutionDialectGate.Request dialectGateRequest) {
-        if (Disposer.isDisposed(p) || proj.isDisposed()) return;
+        if (p.previewDisposed || proj.isDisposed()) return;
         PluginSettings.getInstance().getState().setExplainStructuredRender(true);
         ApplicationManager.getApplication().getMessageBus()
                 .syncPublisher(PluginSettings.SETTINGS_CHANGE_TOPIC).settingsChanged();
@@ -2583,14 +2584,18 @@ public final class SqlPreviewPanelExecutionKt {
                 Project projNow = p.project;
                 if (projNow != null && !projNow.isDisposed()) {
                     try {
-                        // k2j：243 平台 ReadAction.compute 只剩 ThrowableComputable 形态（master Kotlin
-                        // 泛型实参 <PsiFile?, Throwable> 同此），Computable 单参重载已不可用。
-                        com.intellij.psi.PsiFile psi = com.intellij.openapi.application.ReadAction.compute(
-                                (com.intellij.openapi.util.ThrowableComputable<com.intellij.psi.PsiFile, Throwable>) () ->
-                                        com.intellij.psi.PsiDocumentManager.getInstance(projNow)
-                                                .getPsiFile(consoleEditor.getDocument()));
+                        com.intellij.psi.PsiFile psi =
+                                cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                                        (com.intellij.openapi.util.ThrowableComputable<com.intellij.psi.PsiFile, Throwable>) () ->
+                                                com.intellij.psi.PsiDocumentManager.getInstance(projNow)
+                                                        .getPsiFile(consoleEditor.getDocument()));
                         if (psi != null) {
-                            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(projNow).restart(psi);
+                            // P4c：253 起 `restart(PsiFile)` 弃用（改用 restart(PsiFile,Object)），
+                            // 243 无新签名——走跨版本壳按存在性择路（见 PlatformCompatApi）。
+                            cn.song.mybatisplus.visualizer.util.PlatformCompatApi.restartFileDaemon(
+                                    com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(projNow),
+                                    psi,
+                                    "MpSqlVisualizer native console schema annotation channel installed");
                         }
                     } catch (Throwable ignored) {
                     }
@@ -2664,7 +2669,7 @@ public final class SqlPreviewPanelExecutionKt {
                     // 此处回调**会写文档**（renderSql → showSql → document.setText），故必须用
                     // write-safe 模态（nonModal）。
                     ApplicationManager.getApplication().invokeLater(() -> {
-                        if (Disposer.isDisposed(p)) return;
+                        if (p.previewDisposed) return;
                         try {
                             SqlPreviewPanelSqlViewKt.renderSql(p);
                         } catch (Throwable e) {
@@ -2706,7 +2711,12 @@ public final class SqlPreviewPanelExecutionKt {
      * 放弃并告警（不猜、不新建，避免把别的容器顶上去）。</p>
      */
     private static void ensureResultBottomMounted(@NotNull SqlPreviewPanel p, @NotNull JSplitPane sp) {
-        if (sp.getBottomComponent() != null) return;
+        // Kotlin 默认参 `embedMode = ConsoleEmbedMode.EXECUTE` → 显式重载
+        ensureResultBottomMounted(p, sp, ConsoleEmbedMode.EXECUTE);
+    }
+
+    private static void ensureResultBottomMounted(@NotNull SqlPreviewPanel p, @NotNull JSplitPane sp,
+                                                  @NotNull ConsoleEmbedMode embedMode) {
         Logger log = Logger.getInstance(SqlPreviewPanel.class);
         JComponent result = cn.song.mybatisplus.visualizer.execute.DataSourceSelector.preparedResultComponent;
         if (result == null) {
@@ -2726,13 +2736,21 @@ public final class SqlPreviewPanelExecutionKt {
                     + ")");
             return;
         }
-        if (result.getParent() != null && result.getParent() != sp) {
-            result.getParent().remove(result);
-        }
-        sp.setBottomComponent(result);
-        sp.revalidate();
-        sp.repaint();
-        log.info("[M36] result bottom re-mounted on embed (was stolen): id=" + System.identityHashCode(result));
+        // T-ResultAreaFlicker T1：底槽常驻，split 的 bottomComponent 恒非空——判据改为「结果组件是否
+        // 仍在底槽内」（旧判据 `bottomComponent == null` 在 T1 后恒 false，等于补挂永不触发）。
+        if (cn.song.mybatisplus.visualizer.execute.DataSourceSelectorResultsKt.resultMountedIn(sp, result)) return;
+
+        // T2：**不立即抢**——交给协调器的静默期去抖（与回收守卫同一个单飞入口），避免「DBN 拿走 →
+        // 立即挂回 → DBN 再拿走」的 ≈300ms 拉锯（用户录屏实证的闪烁本体）。
+        // force=true：面板正在嵌入这个控制台，控制台是活的（无需再验 isShowing）。
+        cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.noteDetach(
+                sp,
+                result,
+                log,
+                embedMode,
+                true,
+                "ensure-embed",
+                System.currentTimeMillis());
     }
 
     /**
@@ -2760,7 +2778,7 @@ public final class SqlPreviewPanelExecutionKt {
         // 但「执行 SQL」路径挂载后不重渲染——指示行停留在挂载前的记忆态，须手动点刷新才升级
         // 「已绑定：X」。本方法是全挂载路径的单点钩子，在此补一拍刷新即覆盖执行/预览/复用三链。
         ApplicationManager.getApplication().invokeLater(() -> {
-            if (Disposer.isDisposed(p)) return;
+            if (p.previewDisposed) return;
             try {
                 SqlPreviewPanelParamPanelKt.refreshBindStateRow(p);
             } catch (Throwable e) {
@@ -2797,9 +2815,10 @@ public final class SqlPreviewPanelExecutionKt {
             // ServiceViewComponentWrapper，JSplitPane.remove() 会把 rightComponent 置 null。
             // 同实例早退前必须补挂，否则复用已备控制台的路径（日志无 attachConsole、无新 split）
             // 永远不会恢复下半区。
-            if (consoleComponent instanceof JSplitPane
-                    && ((JSplitPane) consoleComponent).getBottomComponent() == null) {
-                ensureResultBottomMounted(p, (JSplitPane) consoleComponent);
+            // T-ResultAreaFlicker T1：判据从 `bottomComponent == null` 改为「结果组件是否仍在底槽内」
+            // （底槽常驻，bottomComponent 恒非空）——无条件进 ensure，由它按在位判据决定是否记失联。
+            if (consoleComponent instanceof JSplitPane) {
+                ensureResultBottomMounted(p, (JSplitPane) consoleComponent, embedMode);
             }
             // M36.5.77：execute 路径（embedMode=EXECUTE）即使同实例也要确保 divider 展开——
             // preview 时折叠为 1.0；execute 后必须恢复 0.6 显示结果区。F3 归口：PREVIEW 不触碰
@@ -2841,8 +2860,9 @@ public final class SqlPreviewPanelExecutionKt {
         p.consoleHost.removeAll();
         p.consoleHost.add(consoleComponent, BorderLayout.CENTER);
         // 整块重挂路径同样要补下半区（平台抽走结果组件后，split 的 rightComponent 为 null）。
+        // T-ResultAreaFlicker T1：底槽常驻——补挂判据在 ensure 内部按「是否仍在底槽内」判定。
         if (consoleComponent instanceof JSplitPane) {
-            ensureResultBottomMounted(p, (JSplitPane) consoleComponent);
+            ensureResultBottomMounted(p, (JSplitPane) consoleComponent, embedMode);
         }
         if (embedMode == ConsoleEmbedMode.EXECUTE) {
             // P3a：执行结果视图明确标识 + 显式「返回预览」，避免用户只能靠「刷新」逃回编辑态。
@@ -3168,7 +3188,7 @@ public final class SqlPreviewPanelExecutionKt {
         javax.swing.Timer timer = new javax.swing.Timer(EXPLAIN_DS_BIND_POLL_MS, event -> {
             ticks[0]++;
             javax.swing.Timer t = (javax.swing.Timer) event.getSource();
-            if (com.intellij.openapi.util.Disposer.isDisposed(p) || proj.isDisposed()) {
+            if (p.previewDisposed || proj.isDisposed()) {
                 t.stop();
                 return;
             }
