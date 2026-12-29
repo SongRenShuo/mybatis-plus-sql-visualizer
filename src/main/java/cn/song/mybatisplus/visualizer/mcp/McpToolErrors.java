@@ -45,6 +45,9 @@ public final class McpToolErrors {
     /** 项目未就绪（索引未完成或项目关闭中）。 */
     public static final String PROJECT_NOT_READY = "PROJECT_NOT_READY";
 
+    /** 本宿主不提供该工具（D3：`sqlv_index_stats` 是 OpenIDEA 版专有，IntelliJ 版诚实标不支持）。 */
+    public static final String UNSUPPORTED = "UNSUPPORTED";
+
     /** 结构化错误文本：`[CODE] message`（agent 可读；DBX `[MCP_READ_ONLY]` 同款形态）。 */
     public static String code(String code, String message) {
         return "[" + code + "] " + message;
