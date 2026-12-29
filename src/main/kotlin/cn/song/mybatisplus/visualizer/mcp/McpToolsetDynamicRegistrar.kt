@@ -55,6 +55,9 @@ object McpToolsetDynamicRegistrar {
     /** D239：平台工具方法注解 FQN（字符串比对，避免编译期硬绑平台 API）。 */
     private const val MCP_TOOL_ANNOTATION_FQN = "com.intellij.mcpserver.annotations.McpTool"
 
+    /** BB-0010：Kotlin 默认参数合成桥的后缀（`kotlin.jvm.JvmAbi.DEFAULT_PARAMS_IMPL_SUFFIX`）。 */
+    private const val DEFAULT_PARAMS_SUFFIX = "\$default"
+
     /** 壳类包前缀（T-McpToolNaming：simpleName 与业务类一致、落 gen 子包避免 classloader 歧义）。 */
     private const val SHELL_PACKAGE_PREFIX = "cn.song.mybatisplus.visualizer.mcp.gen."
 
@@ -373,10 +376,26 @@ object McpToolsetDynamicRegistrar {
         "(" + m.parameterTypes.joinToString("") { descriptorOf(it) } + ")" + descriptorOf(m.returnType)
 
     /**
+     * BB-0010：业务类 `$default` 的壳类版描述符——**只把首参（dispatch receiver）换成壳类**。
+     *
+     * kotlin-reflect 的 `Class.lookupMethod(..., isStaticDefault = true)` 会把 `parameterTypes[0]`
+     * 替换成「当前被查找的类」再 `getDeclaredMethod`，所以壳类上这个静态桥的首参必须是壳类自己
+     * （传进来的是壳实例，桥内再 `new <业务类>()` 供业务侧 `$default` 使用）。
+     */
+    private fun defaultBridgeDescriptor(m: java.lang.reflect.Method, shellName: String): String =
+        "(" + m.parameterTypes.mapIndexed { index, t ->
+            if (index == 0) "L" + shellName.replace('.', '/') + ";" else descriptorOf(t)
+        }.joinToString("") + ")" + descriptorOf(m.returnType)
+
+    /**
      * 壳类字节码（D239 形态）：`final class <Shell> extends McpToolsetSupport implements McpToolset`，
      * 构造器为 `(String toolName)`；每个带 `@McpTool` 的工具方法在壳类里声明为同描述符的委托方法，
      * 并复制该方法上的全部注解（`@McpTool` / `@McpDescription` / `@McpToolHints`），
      * 同时复制 class 级 `kotlin.Metadata`（suspend 语义的来源，见下方注释）。
+     *
+     * **BB-0010 增补**：业务类的 `$default` 静态合成桥也要在壳类上原样生成一份静态桥（首参换成壳类），
+     * 否则省略可选参数调用时 kotlin-reflect 找不到 `callerWithDefaults` → 真机
+     * `This callable does not support a default call`（见 `delegates` 里的 `$default` 段注释）。
      *
      * 版本 V17（major 61）：243 JBR 21 可加载，且与插件常规编译目标一致。
      * 生成器为 [TinyClassFileWriter] 手写字节码（真机 ASM 不可达修复，见其 KDoc），零外部依赖。
@@ -402,6 +421,32 @@ object McpToolsetDynamicRegistrar {
                     ),
                 )
             }
+            // BB-0010（2026-12-29）：**`$default` 合成桥必须一并生成**，否则省略可选参数调用直接炸。
+            // 平台 CallableBridge 走 `KCallables.callSuspendBy` → `ReflectKCallable.callDefaultMethod`
+            // → `callerWithDefaults`；后者在 `KDeclarationContainerImpl.findDefaultMethod` 里按
+            // 「当前被查找的类」找 `sqlv_xxx$default`（`lookupMethod` 把 `parameterTypes[0]` 换成
+            // 该类，先本类、再沿 superclass/接口上溯），找不到即
+            // `KotlinReflectionInternalError: This callable does not support a default call: …`。
+            // D239（2026-11-19，7020dfc23）把壳类父类从业务类改成 McpToolsetSupport 之后，业务类
+            // 的 `$default` 已不在壳类继承链上；下面这段占位循环又 `filterNot { it.isSynthetic }`
+            // 把 `$default` 滤掉 → 壳类上一个都没有（单测 15 例复现：9 个带默认参数的工具全中）。
+            // 复制的 metadata 里参数仍标着「可选」，故 `tools/list` 看不出问题，只有真调用才炸。
+            superClass.declaredMethods
+                .filter { it.isSynthetic && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                .filter { it.name.endsWith(DEFAULT_PARAMS_SUFFIX) }
+                // `$default` 的 dispatch receiver 是业务类自己；不是这个形态的不碰（不猜）。
+                .filter { it.parameterTypes.firstOrNull() == superClass }
+                .forEach { m ->
+                    add(
+                        TinyClassFileWriter.DelegateMethod(
+                            name = m.name,
+                            descriptor = defaultBridgeDescriptor(m, shellName),
+                            targetClassFqn = superClass.name,
+                            staticBridge = true,
+                            targetDescriptor = methodDescriptor(m),
+                        ),
+                    )
+                }
             // D239 四轮（2026-11-19 真机定案）：**业务类的其余方法也要在壳类里占位**。
             // 复制的 metadata 描述了业务类的全部成员，kotlin-reflect 展开函数表时逐个按签名
             // 去壳类里找 Java 方法，找不到就抛

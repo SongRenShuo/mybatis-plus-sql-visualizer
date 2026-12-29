@@ -313,6 +313,165 @@ class LogToSqlPanelTest : BasePlatformTestCase() {
         assertEquals("剪贴板空不得改写结果区", "", panel.resultTextForTest())
     }
 
+    // ---------- FR-0066：输入变更后防抖自动转换（提示文案「粘贴后自动还原」的行为兑现） ----------
+
+    /**
+     * FR-0066 调度记录器：钉住「(延迟 ms, 动作)」而不钉墙钟——同 `SqlLogManagerFlushWindowTest`
+     * 的记录器口径（docs/LESSONS.md 2026-11-07 条：延迟化改动必须可注入 + 机制另由专项用例覆盖）。
+     */
+    private class AutoConvertRecorder {
+        val delays = ArrayList<Long>()
+        var pending: (() -> Unit)? = null
+        var scheduledCount = 0
+        var cancelCount = 0
+
+        fun install(panel: LogToSqlPanel) {
+            panel.autoConvertScheduler = { delayMs, action ->
+                delays += delayMs
+                if (action == null) {
+                    cancelCount++
+                    pending = null
+                } else {
+                    scheduledCount++
+                    pending = action
+                }
+            }
+        }
+
+        /** 模拟防抖到期：跑挂起的那一拍；无挂起返回 false。 */
+        fun fire(): Boolean {
+            val task = pending ?: return false
+            pending = null
+            task()
+            return true
+        }
+    }
+
+    private val jdbcLog = "Executing prepared SQL statement [SELECT * FROM users WHERE id = ? AND name = ?]\n" +
+        "Setting SQL statement parameter value: column index 1, parameter value [42], " +
+        "value class [java.lang.Integer], SQL type unknown\n" +
+        "Setting SQL statement parameter value: column index 2, parameter value [Alice], " +
+        "value class [java.lang.String], SQL type unknown"
+
+    private val myBatisLog = "==>  Preparing: SELECT * FROM user WHERE id = ?\n" +
+        "==> Parameters: 1(Long)"
+
+    /**
+     * FR-0066 主锚（反向验证锚）：反馈现场＝粘贴一段合法日志后「结果区一直为空，必须再点转换按钮」。
+     * 修复前监听体只切灰字提示显隐、从不挂转换 → 本用例（粘贴后不点按钮）结果区恒空、恰红。
+     */
+    fun testFR0066粘贴日志后防抖自动转换() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        panel.setInputForTest(jdbcLog)
+        assertEquals("防抖窗内不得同步转换（先取消再挂新拍）", "", panel.resultTextForTest())
+        assertEquals("防抖延迟应取统一常量", listOf(LogToSqlPanel.AUTO_CONVERT_DELAY_MS), recorder.delays)
+        assertTrue(
+            "防抖窗应落在反馈建议的 300-500ms 区间：${LogToSqlPanel.AUTO_CONVERT_DELAY_MS}",
+            LogToSqlPanel.AUTO_CONVERT_DELAY_MS in 300L..500L,
+        )
+        assertTrue("粘贴后应挂起一拍自动转换", recorder.fire())
+        val result = panel.resultTextForTest()
+        assertTrue("粘贴后自动还原出 SQL：$result", result.contains("id = 42"))
+        assertTrue(result, result.contains("name = 'Alice'"))
+        assertEquals(
+            MpSqlVisualizerBundle.message("logToSql.status.converted", 1),
+            panel.statusForTest(),
+        )
+    }
+
+    fun testFR0066输入清空取消在途自动转换() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        panel.setInputForTest(myBatisLog)
+        assertEquals("粘贴后应有在途自动转换", 1, recorder.scheduledCount)
+        panel.setInputForTest("")
+        assertEquals("清空输入应取消在途请求", 1, recorder.cancelCount)
+        assertEquals("清空后不得留挂起拍", null, recorder.pending)
+        assertTrue("空输入不触发自动转换", !recorder.fire())
+        assertEquals("空输入不得写结果区", "", panel.resultTextForTest())
+    }
+
+    /**
+     * FR-0066：自动拍打在无识别条目的半成品输入上（正在打字/粘贴途中）——不刷红字状态行、
+     * 不弹诚实降级横幅；手动点转换按钮的响亮度由既有 [testConvertNoLogLinesShowsError] 钉住。
+     */
+    fun testFR0066半成品输入无识别条目时静默不刷红字() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        panel.setInputForTest("hello world 业务日志")
+        assertTrue(recorder.fire())
+        assertEquals("自动拍不得写结果区", "", panel.resultTextForTest())
+        assertEquals("自动拍不得刷红字状态行（状态行保持初始空白）", " ", panel.statusForTest())
+        assertTrue("自动拍不得弹降级横幅", !panel.degradationBannerForTest().isVisible)
+    }
+
+    /**
+     * FR-0066 去重锚：手动点「转换」已按当前输入转过 → 同文本的自动拍跳过。
+     * 探针＝只翻格式开关不重转：若自动拍重转一次，结果会变单行。
+     */
+    fun testFR0066手动转换后同一输入不被自动拍重复转换() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        panel.setInputForTest(myBatisLog)
+        panel.convertForTest()
+        val multiLine = panel.resultTextForTest()
+        assertTrue("默认多行格式化：$multiLine", multiLine.contains("\n"))
+        panel.toggleFormatForTest()
+        assertTrue(recorder.fire())
+        assertEquals("同一份输入已转过——自动拍不得重转", multiLine, panel.resultTextForTest())
+    }
+
+    fun testFR0066剪贴板填入与列表发送后自动拍不重复转换() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        cn.song.mybatisplus.visualizer.util.UiTextClipboard.copy(myBatisLog)
+        panel.readClipboardForTest()
+        val fromClipboard = panel.resultTextForTest()
+        assertTrue(fromClipboard.contains("id = 1"))
+        panel.toggleFormatForTest()
+        assertTrue(recorder.fire())
+        assertEquals("剪贴板填入已转过——自动拍不得重转", fromClipboard, panel.resultTextForTest())
+
+        // 列表「发送到日志转 SQL」同链路（loadFromEntry 填入即转）
+        panel.toggleFormatForTest() // 复原多行
+        val entry = LogSqlEntry(
+            rawSql = "SELECT * FROM t WHERE id = ?",
+            restoredSql = "SELECT * FROM t WHERE id = 7",
+            params = listOf(LogSqlParam("7", "Long")),
+        )
+        panel.loadFromEntryForTest(entry)
+        val fromEntry = panel.resultTextForTest()
+        assertTrue(fromEntry, fromEntry.contains("id = 7"))
+        panel.toggleFormatForTest()
+        assertTrue(recorder.fire())
+        assertEquals("列表发送已转过——自动拍不得重转", fromEntry, panel.resultTextForTest())
+    }
+
+    /**
+     * FR-0066 机制专项：默认调度器＝真 `Alarm`（POOLED_THREAD，parent=面板）——粘贴后确有在途请求，
+     * 用平台测试专用 `drainRequestsInTest()` 模拟防抖到期（零墙钟等待）。
+     */
+    fun testFR0066默认调度器_真Alarm到点后自动转换() {
+        panel.autoConvertDelayMs = 1
+        panel.setInputForTest(myBatisLog)
+        val alarm = panel.autoConvertAlarmForTest()
+        assertTrue("粘贴后 Alarm 应有在途请求", !alarm.isEmpty)
+        alarm.drainRequestsInTest()
+        val result = panel.resultTextForTest()
+        assertTrue("真 Alarm 到点后应自动还原出 SQL：$result", result.contains("id = 1"))
+        assertEquals(
+            MpSqlVisualizerBundle.message("logToSql.status.converted", 1),
+            panel.statusForTest(),
+        )
+    }
+
+    fun testFR0066面板销毁后在途自动转换被摘除() {
+        val recorder = AutoConvertRecorder().also { it.install(panel) }
+        panel.setInputForTest(myBatisLog)
+        val pendingTask = recorder.pending
+        assertTrue(pendingTask != null)
+        panel.dispose()
+        // 注入缝绕过真实 Alarm 的取消——直接跑掉那拍，销毁守卫必须挡住（销毁后零写入）
+        pendingTask!!.invoke()
+        assertEquals("面板销毁后自动拍不得写结果区", "", panel.resultTextForTest())
+    }
+
     // ---------- F64（T-PerfSweep18）：删 update 探针——按钮常 enabled、零 EDT 读剪贴板 ----------
 
     /**

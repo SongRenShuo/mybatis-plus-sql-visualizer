@@ -136,6 +136,9 @@ class LogToSqlPanel(
         val inputSync = object : com.intellij.openapi.editor.event.DocumentListener {
             override fun documentChanged(event: com.intellij.openapi.editor.event.DocumentEvent) {
                 inputHintLabel.isVisible = event.document.text.isBlank()
+                // FR-0066：提示文案承诺「粘贴后自动还原」——文档内容一变就挂防抖自动转换
+                // （粘贴/输入/程序性填入同一入口；见 scheduleAutoConvert）
+                scheduleAutoConvert()
             }
         }
         val resultSync = object : com.intellij.openapi.editor.event.DocumentListener {
@@ -388,6 +391,73 @@ class LogToSqlPanel(
     private val converting = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // ------------------------------------------------------------------
+    // FR-0066：输入变更 → 防抖自动转换（兑现提示文案「粘贴日志自动还原」的承诺）
+    // ------------------------------------------------------------------
+
+    /**
+     * FR-0066：自动转换 Alarm。parent 传本面板（本类实现 [Disposable]）——面板销毁随 Disposer 树
+     * 取消在途请求，不留孤儿 Alarm；`POOLED_THREAD`（243 平台 `SWING_THREAD` 已废弃，
+     * 依据同 [SqlLogManager.uiCatchUpAlarm]），到期动作只读文档文本 + `invokeLater` 回 EDT。
+     */
+    private val autoConvertAlarm = com.intellij.util.Alarm(
+        com.intellij.util.Alarm.ThreadToUse.POOLED_THREAD,
+        this,
+    )
+
+    /** FR-0066：防抖窗（毫秒）——连击/连续粘贴只转最后一份；测试可改小，生产取 [AUTO_CONVERT_DELAY_MS]。 */
+    internal var autoConvertDelayMs: Long = AUTO_CONVERT_DELAY_MS
+
+    /**
+     * FR-0066 测试缝：自动转换调度器（默认真 Alarm 防抖；测试注入记录器手动触发，钉住调度值而非墙钟
+     * ——与 [SqlLogManager.catchUpScheduler] 同款口径，见 docs/LESSONS.md 2026-11-07 条：
+     * 「引入延迟机制与改布局同价」，故调度必须可注入、机制另由专项用例覆盖）。
+     * `action == null` 表示「取消在途请求」（输入被清空）。
+     */
+    @Volatile
+    internal var autoConvertScheduler: (delayMs: Long, action: (() -> Unit)?) -> Unit = { delayMs, action ->
+        autoConvertAlarm.cancelAllRequests()
+        if (action != null) autoConvertAlarm.addRequest(action, delayMs)
+    }
+
+    /** FR-0066：上一次转换所依据的输入文本——同一份文本不被手动转换与自动转换重复转。 */
+    private var lastConvertedInput: String? = null
+
+    /**
+     * FR-0066：输入变更入口（EDT）。空输入取消在途请求（不触发「输入为空」红字）；否则重挂防抖自动转换
+     * ——先取消再挂，连击只留最后一拍。
+     */
+    private fun scheduleAutoConvert() {
+        if (inputEditor.document.text.isBlank()) {
+            autoConvertScheduler(autoConvertDelayMs, null)
+            return
+        }
+        autoConvertScheduler(autoConvertDelayMs) { autoConvert() }
+    }
+
+    /** FR-0066：防抖到期（Alarm 线程）→ 回 EDT 执行；面板/项目已销毁则丢弃（不写 UI）。 */
+    private fun autoConvert() {
+        if (disposed || project.isDisposed) return
+        if (ApplicationManager.getApplication().isDispatchThread) {
+            runAutoConvert()
+            return
+        }
+        ApplicationManager.getApplication().invokeLater(
+            { runAutoConvert() },
+            com.intellij.openapi.application.ModalityState.any(),
+        )
+    }
+
+    /** FR-0066：自动拍落 EDT 后的判定——空/已转过则跳过，否则静默转换（无条目不出红字）。 */
+    private fun runAutoConvert() {
+        if (disposed || project.isDisposed) return
+        val text = inputEditor.document.text
+        if (text.isBlank()) return
+        // 同一份输入已转（手动点按钮 / 从剪贴板读取 / 列表发送 / 上一次自动拍）→ 不重复全量解析
+        if (text == lastConvertedInput) return
+        convert(silentNoEntry = true)
+    }
+
+    // ------------------------------------------------------------------
     // 转换流程
     // ------------------------------------------------------------------
 
@@ -414,18 +484,24 @@ class LogToSqlPanel(
      * T-Perf-14：大日志（超过 [HEAVY_INPUT_CHARS] / [HEAVY_INPUT_LINES] 阈值，粘贴数 MB 日志场景）
      * 解析 + 逐条格式化移 [Task.Backgroundable] 后台 + 进度，EDT 不再全量解析冻结；
      * 小输入保持同步（即时反馈）。防重入：后台转换进行中忽略再次触发。
+     *
+     * FR-0066：`silentNoEntry = true` 是自动转换拍（输入变更触发）的路径——未识别到任何条目时
+     * 静默返回（正在输入/粘贴途中的半成品日志几乎必然无条目，红字横幅会随打字反复闪）；
+     * 手动点「转换」按钮的响应度逐字节不变（默认 false）。
      */
-    private fun convert() {
+    private fun convert(silentNoEntry: Boolean = false) {
         val text = inputEditor.document.text
         if (text.isBlank()) {
             status(MpSqlVisualizerBundle.message("logToSql.panel.empty"), error = true)
             return
         }
+        // FR-0066：记下本次转换依据的输入——自动拍到点时同文本直接跳过，不重复解析
+        lastConvertedInput = text
         // 前缀/混合/截断与自动捕获同源（每次转换即时读取，改设置立即生效）
         val parsers = buildParsers()
         val heavy = text.length > HEAVY_INPUT_CHARS || text.count { it == '\n' } >= HEAVY_INPUT_LINES
         if (!heavy) {
-            applyConversion(computeConversion(text, parsers))
+            applyConversion(computeConversion(text, parsers), silentNoEntry)
             return
         }
         if (!converting.compareAndSet(false, true)) return
@@ -440,7 +516,7 @@ class LogToSqlPanel(
                 ApplicationManager.getApplication().invokeLater {
                     converting.set(false)
                     if (project.isDisposed) return@invokeLater
-                    applyConversion(out)
+                    applyConversion(out, silentNoEntry)
                 }
             }
         }.queue()
@@ -524,8 +600,11 @@ class LogToSqlPanel(
     }
 
     /** 应用转换结果（EDT）：写结果区 + 状态行 + 诚实降级横幅。 */
-    private fun applyConversion(out: ConversionOutput) {
+    private fun applyConversion(out: ConversionOutput, silentNoEntry: Boolean = false) {
         if (out.text == null) {
+            // FR-0066：自动拍打在无识别条目的半成品输入上——静默（不刷红字不弹横幅、不动结果区）；
+            // 手动点转换按钮的既有归因（横幅三要素 + 红字状态）逐字节不变
+            if (silentNoEntry) return
             // T-PreviewUx-Pack #2：未识别到条目 → 横幅三要素（哪段没还原=整段日志，为什么=前缀不匹配，能做什么）
             degradationBanner.show(
                 cn.song.mybatisplus.visualizer.ui.DegradationBanner.Kind.RENDER_WARNING,
@@ -689,6 +768,9 @@ class LogToSqlPanel(
 
     internal fun convertForTest() = convert()
 
+    /** FR-0066：默认调度器所用的真 Alarm（机制专项用例用 `drainRequestsInTest()` 模拟防抖到期）。 */
+    internal fun autoConvertAlarmForTest(): com.intellij.util.Alarm = autoConvertAlarm
+
     /** O-92：输入区当前文本（剪贴板填入断言用）。 */
     internal fun inputTextForTest(): String = inputEditor.document.text
 
@@ -842,6 +924,9 @@ class LogToSqlPanel(
 
         /** T-Perf-14：大日志后台转换阈值——字符数（约 1MB）。 */
         private const val HEAVY_INPUT_CHARS = 1_000_000
+
+        /** FR-0066：输入变更后自动转换的防抖窗（毫秒，反馈建议区间 300-500ms 取中）。 */
+        internal const val AUTO_CONVERT_DELAY_MS = 400L
         /** T-Perf-14：大日志后台转换阈值——行数（约 1000 行）。 */
         private const val HEAVY_INPUT_LINES = 1_000
         private const val TOOLBAR_ID_INPUT = "cn.song.mybatisplus.visualizer.logToSql.toolbar.input"
