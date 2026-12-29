@@ -17,10 +17,13 @@ import java.util.regex.Pattern;
 /**
  * T-McpToolset 只读白名单守卫（sqlv_explain / 未来任何执行类工具共用）。
  *
- * fail closed（计划 §三-2）：非 SELECT / 多语句 / 解析失败 / 锁读 / SELECT INTO 一律拒绝。
- * 双重判定（DBX「风险分类器 + 关键字扫描任一命中即算写」的只读子集）：
- *  1. 关键字粗扫（词边界、大小写不敏感）：写/DDL/会话类动词与锁读/落盘形态；
- *  2. JSqlParser 结构判定：单语句 + Select 子类 + 无 FOR UPDATE + 无 INTO。
+ * fail closed（计划 §三-2）：非 SELECT / 多语句 / 解析失败 / 锁读 / SELECT INTO / MySQL 可执行注释
+ * （SEC-02）一律拒绝。
+ * 三重判定（DBX「风险分类器 + 关键字扫描任一命中即算写」的只读子集）：
+ *  1. MySQL 可执行注释预检（SEC-02）：块注释起始符后紧跟 {@code !}（见 {@link #EXECUTABLE_COMMENT_MARKER}）
+ *     直接拒（MySQL 服务端会执行注释内片段，而解析器/粗扫都把它当普通注释剥离，必须显式封堵）；
+ *  2. 关键字粗扫（词边界、大小写不敏感，剥离字面量与普通注释后）：写/DDL/会话类动词与锁读/落盘形态；
+ *  3. JSqlParser 结构判定：单语句 + Select 子类 + 无 FOR UPDATE + 无 INTO。
  *
  * 纯逻辑层：只依赖 JSqlParser 5.3（运行时既有依赖），无 IDE 类型。
  * JSqlParser API 均经本地 5.3 jar javap 核实（Select.getForUpdateTable / PlainSelect.getIntoTables /
@@ -97,6 +100,17 @@ public final class McpSelectGuard {
     /** 词边界正则缓存（\b + 字面量引述 + \b，等价 Kotlin Regex.escape；次序与 FORBIDDEN_WORDS 一致）。 */
     private static final List<Pattern> FORBIDDEN_WORD_PATTERNS = buildWordPatterns();
 
+    /**
+     * MySQL 可执行注释起始标记：块注释起始符后紧跟 {@code !}（其后可跟 5 位版本号，如 {@code !50000}）。出现即拒。
+     *
+     * <p>字面量匹配而非正则：标记本身无变体（MySQL 手册 9.6 要求 {@code !} 紧跟块注释起始符）。
+     * 曾用正则写成 {@code !} 前只带一个斜杠，与三字符标记（斜杠 + 星号 + 叹号）不符，永远不命中。</p>
+     *
+     * <p>注意：本文件注释里<b>不能写出该标记的字面量</b>——master（Kotlin）的块注释可嵌套，标记里的
+     * 斜杠+星号会被当成新块注释开始，整段 KDoc 直到文件末尾都判为未闭合（编译报 Unclosed comment）。</p>
+     */
+    private static final String EXECUTABLE_COMMENT_MARKER = "/*!";
+
     private static List<Pattern> buildWordPatterns() {
         List<Pattern> patterns = new ArrayList<>(FORBIDDEN_WORDS.size());
         for (String word : FORBIDDEN_WORDS) {
@@ -107,7 +121,8 @@ public final class McpSelectGuard {
 
     /**
      * 校验 sql 是单条纯查询（SELECT / UNION 等 {@link Select} 形态，含 CTE）。
-     * 判定序固定：空 → 超长 → 解析 → 单语句 → Select 结构 → 锁读/INTO → 关键字粗扫（剥离字面量后）。
+     * 判定序固定：空 → 超长 → <b>MySQL 可执行注释预检</b> → 解析 → 单语句 → Select 结构 →
+     * 锁读/INTO → 关键字粗扫（剥离字面量与普通注释后）。
      */
     public static Verdict checkSingleSelect(String sql) {
         if (sql == null || sql.isBlank()) {
@@ -118,6 +133,19 @@ public final class McpSelectGuard {
             return deny(
                 McpToolErrors.INVALID_ARGUMENT,
                 "selectSql exceeds the maximum length of " + MAX_SQL_LENGTH + " characters."
+            );
+        }
+        // SEC-02（fail closed 预检，先于解析与 stripLiterals 粗扫预处理）：该标记是 MySQL 专属
+        // 可执行注释——MySQL 服务端会按版本号判定并**执行注释内的语句片段**（如
+        // `SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */`、`/*!50000 DELETE */ FROM t`），
+        // 而本守卫的 JSqlParser（5.3，实测）与 stripLiterals 都把它当普通块注释整体剥离，
+        // 内嵌的写动词/INTO 形态从此逃过关键字粗扫与结构判定（红队方案 §SEC-02）。
+        // 处理口径是**直接拒绝**，不把注释内容重新交给粗扫：可执行注释内语法任意，重扫等价于
+        // 为一段无法定位语义的文本开旁路。其余方言把它当普通注释，拒之只损失兼容性、不损安全性。
+        if (trimmed.contains(EXECUTABLE_COMMENT_MARKER)) {
+            return deny(
+                McpToolErrors.SQL_BLOCKED,
+                "MySQL executable comments (/*! ... */) are not allowed; submit the statement without them."
             );
         }
         // 双保险判定序：结构判定优先（错误码语义准确：写语句 READ_ONLY、形态违规 SQL_BLOCKED），
@@ -191,7 +219,11 @@ public final class McpSelectGuard {
                 default -> null;
             };
             if (quote == null) {
-                // 行注释/块注释一并剥离（注释文本同样可含关键字）
+                // 行注释一并剥离（注释文本同样可含关键字）。
+                // 块注释分流（SEC-02）：到不了这里 `/*!`（预检已拒）；`/*+` 优化器 hint 与普通
+                // `/* ... */` 同为惰性注释体——JSqlParser 5.3 侧 hint 内容不进 AST（probe C/K：
+                // `/*+ MAX_EXECUTION_TIME(1000) */`、`/*+ hint says delete */` 均解析为 PlainSelect
+                // 且无残留），hint 内关键字文本也不会被误杀路径碰到（剥离后即无词可扫）→ 一并剥离。
                 if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
                     while (i < sql.length() && sql.charAt(i) != '\n') {
                         i++;
