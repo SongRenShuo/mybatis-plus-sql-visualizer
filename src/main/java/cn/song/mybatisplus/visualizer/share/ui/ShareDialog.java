@@ -1,3 +1,4 @@
+// T-SyncK2JMaster183 对齐 master 19cd0e81d（FileSaverDescriptor 构造改走 PlatformCompatApi.fileSaverDescriptor）
 package cn.song.mybatisplus.visualizer.share.ui;
 import com.intellij.openapi.editor.Editor;
 
@@ -6,6 +7,7 @@ import cn.song.mybatisplus.visualizer.share.format.DiagnosticReportFormatter;
 import cn.song.mybatisplus.visualizer.share.format.HtmlReportFormatter;
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewPanel;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.PlatformCompatApi;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.fileChooser.FileChooserFactory;
 import com.intellij.openapi.fileChooser.FileSaverDescriptor;
@@ -228,7 +230,7 @@ public class ShareDialog extends DialogWrapper {
             return;
         }
         String html = DiagnosticReportFormatter.formatHtml(input);
-        FileSaverDescriptor descriptor = new FileSaverDescriptor(
+        FileSaverDescriptor descriptor = PlatformCompatApi.fileSaverDescriptor(
                 MpSqlVisualizerBundle.message("share.dialog.diagnosticHtml"),
                 "Save diagnostic report",
                 "html");
@@ -253,7 +255,7 @@ public class ShareDialog extends DialogWrapper {
                 panel.paramValuesSnapshot(),
                 panel.currentTableName(),
                 panel.currentDialect());
-        FileSaverDescriptor descriptor = new FileSaverDescriptor(
+        FileSaverDescriptor descriptor = PlatformCompatApi.fileSaverDescriptor(
                 MpSqlVisualizerBundle.message("share.dialog.html"),
                 "Save HTML report",
                 "html");
