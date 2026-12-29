@@ -20,8 +20,8 @@ class SerialVersionUidProjectionTest {
 
     /** user 表实体（不含 serialVersionUID 列，对齐 MP 官方反射跳过 static 字段的真实形态）。 */
     private val user = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "username" to "username"),
+        "User",
+        mapOf("id" to "id", "username" to "username"),
     )
 
     /** 剔除留痕的固定措辞（与本类同口径断言，改措辞须同步改此常量）。 */
@@ -31,7 +31,7 @@ class SerialVersionUidProjectionTest {
 
     @Test
     fun `仅serialVersionUID投影_剔除后必须留痕`() {
-        val result = SqlReverseParser.parse("SELECT serialVersionUID FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT serialVersionUID FROM user")
         // 解析层仍如实保留该列（剔除发生在生成层）
         assertTrue(result.selectColumns.orEmpty().map { it.expr }.contains("serialVersionUID"))
         val code = JavaCodeGenerator.generate(result, user, GeneratedWrapper.LAMBDA)
@@ -51,7 +51,7 @@ class SerialVersionUidProjectionTest {
 
     @Test
     fun `id加serialVersionUID投影_只留id且必须留痕`() {
-        val result = SqlReverseParser.parse("SELECT id, serialVersionUID FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT id, serialVersionUID FROM user")
         val code = JavaCodeGenerator.generate(result, user, GeneratedWrapper.LAMBDA)
         assertTrue(code, code.contains(".select(User::getId)"))
         assertFalse(code, code.contains("getSerialVersionUID"))
@@ -64,7 +64,7 @@ class SerialVersionUidProjectionTest {
 
     @Test
     fun `snake形态serial_version_u_i_d投影_剔除后必须留痕`() {
-        val result = SqlReverseParser.parse("SELECT serial_version_u_i_d FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT serial_version_u_i_d FROM user")
         val code = JavaCodeGenerator.generate(result, user, GeneratedWrapper.LAMBDA)
         assertFalse(code, code.contains("\n    .select"))
         assertTrue(code, code.contains(noteMarker))
@@ -78,7 +78,7 @@ class SerialVersionUidProjectionTest {
 
     @Test
     fun `对照_未映射列仍保留并走既有未映射提示`() {
-        val result = SqlReverseParser.parse("SELECT id, unknown_col FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT id, unknown_col FROM user")
         val code = JavaCodeGenerator.generate(result, user, GeneratedWrapper.LAMBDA)
         // 既有行为：未映射列保留为字符串列名，不剔除——含未映射列时整链回落字符串 Wrapper
         // （needsStringProjection：renderSelectRef 产出字符串列名 ⇒ 无法 lambda 化）
@@ -94,11 +94,13 @@ class SerialVersionUidProjectionTest {
     @Test
     fun `对照_逻辑删除列剔除注释不受影响且不串到serialVersionUID`() {
         val withLogicDelete = JavaCodeGenerator.EntityTarget(
-            className = "User",
-            columnToField = mapOf("id" to "id", "username" to "username", "deleted" to "deleted"),
-            logicDeleteColumn = "deleted",
+            "User",
+            mapOf("id" to "id", "username" to "username", "deleted" to "deleted"),
+            mapOf(),
+            "deleted",
+            "0",
         )
-        val result = SqlReverseParser.parse("SELECT id, deleted FROM user WHERE deleted = 0")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT id, deleted FROM user WHERE deleted = 0")
         val code = JavaCodeGenerator.generate(result, withLogicDelete, GeneratedWrapper.LAMBDA)
         assertTrue(code, code.contains(".select(User::getId)"))
         assertTrue(code, code.contains("// 逻辑删除列 deleted 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影"))
