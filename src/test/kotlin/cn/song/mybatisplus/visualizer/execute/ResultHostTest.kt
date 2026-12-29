@@ -38,9 +38,9 @@ class ResultHostTest : BasePlatformTestCase() {
     fun testBuildConsoleSplitPane底部恒为常驻底槽() {
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
 
-        val host = resultHostOf(sp)
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)
         assertNotNull("split 底部必须是常驻底槽（T1）", host)
         assertSame("bottomComponent 必须是底槽本体", host, sp.bottomComponent)
         assertSame("顶部块仍是编辑器块", top, sp.topComponent)
@@ -55,8 +55,8 @@ class ResultHostTest : BasePlatformTestCase() {
     fun test结果组件被DBN抢走后split结构与divider不变() {
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
-        val host = resultHostOf(sp)!!
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)!!
         sp.setSize(400, 600)
         sp.setDividerLocation(0.6)
         val dividerBefore = sp.dividerLocation
@@ -76,15 +76,15 @@ class ResultHostTest : BasePlatformTestCase() {
     fun test换入后结果组件回到常驻底槽() {
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
-        val host = resultHostOf(sp)!!
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)!!
         sp.setSize(400, 600)
 
         // DBN 抢走 → 换入助手把它挂回底槽
         com.intellij.execution.services.ServiceViewComponentWrapper(result)
         assertFalse(host.isAncestorOf(result))
 
-        val full = DataSourceSelector.swapResultIntoPersistentConsole(sp, result, top, log)
+        val full = DataSourceSelectorResultsKt.swapResultIntoPersistentConsole(sp, result, top, log)
 
         assertSame("换入必须复用同一个持久 SplitPane（身份稳定）", sp, full)
         assertTrue("换入后结果组件必须挂在常驻底槽内", host.isAncestorOf(result))
@@ -95,19 +95,19 @@ class ResultHostTest : BasePlatformTestCase() {
     fun test在位判据按底槽判定() {
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
-        val host = resultHostOf(sp)!!
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)!!
 
         assertFalse(
             "结果组件仍在底槽内 → 稳态不换入（防每拍重建导致闪烁）",
-            DataSourceSelector.resultSwapNeeded(
-                host = sp,
-                hostBottom = sp.bottomComponent,
-                live = result,
-                lastSwapped = result,
-                namesChanged = false,
-                forceSwapIn = false,
-                alreadySwapped = true,
+            DataSourceSelectorResultsKt.resultSwapNeeded(
+                sp,
+                sp.bottomComponent,
+                result,
+                result,
+                false,
+                false,
+                true,
             ),
         )
 
@@ -115,14 +115,14 @@ class ResultHostTest : BasePlatformTestCase() {
         JPanel().add(result, java.awt.BorderLayout.CENTER)
         assertTrue(
             "结果组件被 DBN 摘出底槽 → 必须回收重挂",
-            DataSourceSelector.resultSwapNeeded(
-                host = sp,
-                hostBottom = sp.bottomComponent,
-                live = result,
-                lastSwapped = result,
-                namesChanged = false,
-                forceSwapIn = false,
-                alreadySwapped = true,
+            DataSourceSelectorResultsKt.resultSwapNeeded(
+                sp,
+                sp.bottomComponent,
+                result,
+                result,
+                false,
+                false,
+                true,
             ),
         )
         assertSame("判据读的是底槽，不是结果组件本身", host, sp.bottomComponent)
@@ -134,11 +134,11 @@ class ResultHostTest : BasePlatformTestCase() {
         val result = JPanel()
         val sp = javax.swing.JSplitPane(javax.swing.JSplitPane.VERTICAL_SPLIT, top, result)
 
-        val host = ensureResultHost(sp)
+        val host = DataSourceSelectorResultsKt.ensureResultHost(sp)
 
         assertSame("底槽成为 split 底部", host, sp.bottomComponent)
         assertTrue("旧底部组件被搬进底槽", host.isAncestorOf(result))
-        assertSame("重复调用返回同一底槽（幂等）", host, ensureResultHost(sp))
+        assertSame("重复调用返回同一底槽（幂等）", host, DataSourceSelectorResultsKt.ensureResultHost(sp))
     }
 
     // ==================== T3：重挂/换入后统一复位分隔 ====================
@@ -152,7 +152,7 @@ class ResultHostTest : BasePlatformTestCase() {
             sp.dividerLocation >= sp.height * 95 / 100,
         )
 
-        DataSourceSelector.restoreResultDivider(sp, ConsoleEmbedMode.EXECUTE, log)
+        DataSourceSelectorResultsKt.restoreResultDivider(sp, ConsoleEmbedMode.EXECUTE, log)
 
         assertTrue(
             "EXECUTE 必须展开到 ~0.6，实际 ${sp.dividerLocation}/${sp.height}",
@@ -168,7 +168,7 @@ class ResultHostTest : BasePlatformTestCase() {
         DataSourceSelector.preparedUi = null
         DataSourceSelector.sharedUi = null
 
-        DataSourceSelector.restoreResultDivider(sp, ConsoleEmbedMode.PREVIEW, log)
+        DataSourceSelectorResultsKt.restoreResultDivider(sp, ConsoleEmbedMode.PREVIEW, log)
 
         assertTrue(
             "PREVIEW 无内容必须折叠贴底，实际 ${sp.dividerLocation}/${sp.height}",
@@ -184,7 +184,7 @@ class ResultHostTest : BasePlatformTestCase() {
         // 假 RunnerLayoutUi：有一个结果页签（非 Output）即「有内容」
         DataSourceSelector.preparedUi = fakeUiWithResultContent()
 
-        DataSourceSelector.restoreResultDivider(sp, ConsoleEmbedMode.PREVIEW, log)
+        DataSourceSelectorResultsKt.restoreResultDivider(sp, ConsoleEmbedMode.PREVIEW, log)
 
         assertTrue(
             "PREVIEW 有内容必须展开（不吞用户可见的结果），实际 ${sp.dividerLocation}/${sp.height}",
@@ -198,7 +198,7 @@ class ResultHostTest : BasePlatformTestCase() {
         sp.setSize(400, 0)
         val before = sp.dividerLocation
 
-        DataSourceSelector.restoreResultDivider(sp, ConsoleEmbedMode.EXECUTE, log)
+        DataSourceSelectorResultsKt.restoreResultDivider(sp, ConsoleEmbedMode.EXECUTE, log)
 
         assertEquals("h=0 时不得设 divider", before, sp.dividerLocation)
     }
@@ -207,7 +207,7 @@ class ResultHostTest : BasePlatformTestCase() {
 
     /** 400x600 的持久整控台 SplitPane（底槽 + 结果组件）。 */
     private fun newSplit(): javax.swing.JSplitPane {
-        val sp = DataSourceSelector.buildConsoleSplitPane(JPanel(), JPanel()) as javax.swing.JSplitPane
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(JPanel(), JPanel()) as javax.swing.JSplitPane
         sp.setSize(400, 600)
         return sp
     }
