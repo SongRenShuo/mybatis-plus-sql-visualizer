@@ -2373,7 +2373,7 @@ public final class SqlPreviewPanelParamPanelKt {
 
     /** 条件模型里所有 {@code Condition.In} 的占位 source（含 Group 递归）。 */
     private static void collectInConditionSources(@NotNull cn.song.mybatisplus.visualizer.model.Condition condition,
-                                                  @NotNull java.util.Set<String> out) {
+                                                  @NotNull java.util.Collection<String> out) {
         if (condition instanceof cn.song.mybatisplus.visualizer.model.Condition.In in) {
             for (cn.song.mybatisplus.visualizer.model.SqlValue value : in.getValues()) {
                 if (value instanceof cn.song.mybatisplus.visualizer.model.SqlValue.Placeholder ph
@@ -2384,6 +2384,31 @@ public final class SqlPreviewPanelParamPanelKt {
                 collectInConditionSources(child, out);
             }
         }
+    }
+
+    /**
+     * D337 statement 通道：条件树里全部 {@code Condition.In} 的占位 source（含嵌套 Group，按渲染序）。
+     * 与 {@code Condition.groupValueSources} 的 In 分支同口径（{@code values.mapNotNull { Placeholder.source }}），
+     * 但按<b>条件类型</b>过滤而非全量收集——本通道只回答「这个框将来会不会承接 IN 多值」。
+     */
+    @NotNull
+    public static java.util.List<String> collectInConditionSources(
+            @NotNull cn.song.mybatisplus.visualizer.model.SqlStatement statement) {
+        java.util.List<cn.song.mybatisplus.visualizer.model.Condition> conditions = null;
+        if (statement instanceof cn.song.mybatisplus.visualizer.model.SelectStatement sel) {
+            conditions = sel.getConditions();
+        } else if (statement instanceof cn.song.mybatisplus.visualizer.model.UpdateStatement upd) {
+            conditions = upd.getConditions();
+        } else if (statement instanceof cn.song.mybatisplus.visualizer.model.DeleteStatement del) {
+            conditions = del.getConditions();
+        }
+        java.util.List<String> out = new ArrayList<>();
+        if (conditions != null) {
+            for (cn.song.mybatisplus.visualizer.model.Condition condition : conditions) {
+                collectInConditionSources(condition, out);
+            }
+        }
+        return out;
     }
 
     /** D337：本轮具备多值消费语义的 source 集合（hint / statement / XML foreach / iBatis iterate 四通道）。 */
