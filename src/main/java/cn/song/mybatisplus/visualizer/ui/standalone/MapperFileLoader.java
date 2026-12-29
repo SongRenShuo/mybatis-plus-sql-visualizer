@@ -3,7 +3,6 @@ package cn.song.mybatisplus.visualizer.ui.standalone;
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileChooser.FileChooser;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
@@ -84,7 +83,8 @@ public final class MapperFileLoader {
     @Nullable
     public static String loadText(@NotNull VirtualFile file) {
         try {
-            return ReadAction.compute(() -> VfsUtilCore.loadText(file));
+            return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                    () -> VfsUtilCore.loadText(file));
         } catch (Throwable t) {
             if (FatalErrors.isFatal(t)) throw (Error) t;
             return null;
