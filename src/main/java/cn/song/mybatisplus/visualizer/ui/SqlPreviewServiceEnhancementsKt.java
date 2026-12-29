@@ -480,11 +480,19 @@ public final class SqlPreviewServiceEnhancementsKt {
         // - IN 子句参数：数值类型不加引号，字符串加引号
         // - 非 IN 参数：数值类型不加引号，字符串加引号（quote=true）
         // - 无法判定类型时默认加引号（保守策略）
+        // T-MapParamsInList（2026-12-15 用户反馈 `deleteByParams` 的 `id_in` 参数没有多值图标）：
+        // IN 语义不能只靠调用方显式传 inClauseParams——MapParams（`_in` 后缀 → Condition.In 占位符 source
+        // = 变量名）与 CriteriaQuery（`.in(...)` 占位符 source = 实参文本）两条链此前都没传，`inList`
+        // 恒 false ⇒ 门控收窄后（D337）这些 IN 参数框没有「编辑多个值」入口，且输入逗号串也不按多值拆分。
+        // 统一从**语句模型**的 `Condition.In` 占位符 source 自动推导（与显式集合取并集）：语句模型里的
+        // `Condition.In` 本身就是「这个 source 将承接 IN 多值」的权威判据，与面板门控 statement 通道同源。
+        java.util.Set<String> effectiveInClauseParams = new java.util.LinkedHashSet<>(inClauseParams);
+        effectiveInClauseParams.addAll(SqlPreviewPanelParamPanelKt.collectInConditionSources(statement));
         List<ParamHint> paramHints;
         if (!backfillSources.isEmpty()) {
             paramHints = new ArrayList<>();
             for (String name : backfillSources) {
-                boolean inList = inClauseParams.contains(name);
+                boolean inList = effectiveInClauseParams.contains(name);
                 boolean isNumeric = p.isNumericParam(method, name);
                 // 数值类型不加引号，其他类型（String/Date 等）加引号；
                 // T-DateLiteralBackfill：日期族额外置 temporal，回填时产 ANSI 类型字面量
@@ -645,7 +653,26 @@ public final class SqlPreviewServiceEnhancementsKt {
             @NotNull Dialect dialect,
             @Nullable cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision dialectDecision) {
         return buildPreviewResult(p, wrapperType, table, statement, countSql, historyFingerprintSeed,
-                dialect, dialectDecision, null, List.of());
+                dialect, dialectDecision, null, List.of(), null);
+    }
+
+    /**
+     * T-RawWrapperEntity P1：实体回推来历的携带形态（Kotlin 默认参 {@code entityOrigin = null} 等价）。
+     */
+    @NotNull
+    public static PreviewResult buildPreviewResult(
+            @NotNull SqlPreviewService p,
+            @Nullable WrapperType wrapperType,
+            @NotNull TableInfo table,
+            @NotNull SqlStatement statement,
+            @Nullable String countSql,
+            @Nullable String historyFingerprintSeed,
+            @NotNull Dialect dialect,
+            @Nullable cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision dialectDecision,
+            @Nullable cn.song.mybatisplus.visualizer.model.WrapperConsumption decidingConsumption,
+            @NotNull List<cn.song.mybatisplus.visualizer.model.WrapperConsumption> otherConsumptions) {
+        return buildPreviewResult(p, wrapperType, table, statement, countSql, historyFingerprintSeed,
+                dialect, dialectDecision, decidingConsumption, otherConsumptions, null);
     }
 
     /**
@@ -663,7 +690,8 @@ public final class SqlPreviewServiceEnhancementsKt {
             @NotNull Dialect dialect,
             @Nullable cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine.Decision dialectDecision,
             @Nullable cn.song.mybatisplus.visualizer.model.WrapperConsumption decidingConsumption,
-            @NotNull List<cn.song.mybatisplus.visualizer.model.WrapperConsumption> otherConsumptions) {
+            @NotNull List<cn.song.mybatisplus.visualizer.model.WrapperConsumption> otherConsumptions,
+            @Nullable cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin entityOrigin) {
         boolean compact = !p.formatSql();
         cn.song.mybatisplus.visualizer.sql.GeneratedSql generated =
                 SqlGenerator.generateWithParams(statement, compact, dialect, null);
@@ -705,6 +733,7 @@ public final class SqlPreviewServiceEnhancementsKt {
                 null,
                 Map.of(),
                 null,
+                null,
                 false,
                 countSql,
                 null,
@@ -717,7 +746,28 @@ public final class SqlPreviewServiceEnhancementsKt {
                 dialect,
                 dialectDecision,
                 null,
-                null);
+                null,
+                // 以下为 34 参历史形态取默认值的尾参（T-PagesHql / T-RuntimeSlotFill / T-DollarPlainSqlBanner /
+                // T-PreviewActionRow 各轮新增），此处显式写全是为了把 entityOrigin 透传进结果。
+                cn.song.mybatisplus.visualizer.model.SourceLanguage.SQL,
+                null,
+                List.of(),
+                List.of(),
+                null,
+                null,
+                false,
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                null,
+                0,
+                List.of(),
+                null,
+                null,
+                // T-RawWrapperEntity P1：实体回推来历（面板 meta 行；声明/构造写好泛型的链路恒 null）
+                entityOrigin);
         // T-PreviewStmtTypeScope：判型依据随结果进面板（meta 行 + 悬停）
         return result.withStatementTypeInfo(decidingConsumption, otherConsumptions, List.of(), null);
     }
