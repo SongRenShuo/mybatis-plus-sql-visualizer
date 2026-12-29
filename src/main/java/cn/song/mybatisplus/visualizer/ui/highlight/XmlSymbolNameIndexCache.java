@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.highlight;
 
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
@@ -230,7 +231,7 @@ public final class XmlSymbolNameIndexCache {
         long started = System.currentTimeMillis();
         Built built;
         try {
-            built = ReadAction.compute(() -> buildSnapshot());
+            built = ReadActionCompatKt.computeReadAction(() -> buildSnapshot());
         } catch (RuntimeException e) {
             return;
         }
