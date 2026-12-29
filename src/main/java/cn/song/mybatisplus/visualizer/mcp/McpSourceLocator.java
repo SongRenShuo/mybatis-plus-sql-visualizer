@@ -21,7 +21,7 @@ import cn.song.mybatisplus.visualizer.ui.XmlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.XmlSqlCompletionContextResolver;
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlCompletionContext;
 import cn.song.mybatisplus.visualizer.ui.gutter.XmlSqlGutterLineMarkerProvider;
-import com.intellij.openapi.application.ReadAction;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiAnnotation;
@@ -44,7 +44,7 @@ import java.util.Locale;
  * HQL / 自定义 DAO HQL / JdbcTemplate / @Query / 派生查询 / CriteriaQuery / 方法体字符串 SQL）。
  * 与 Action 的差异（MCP 约束）：
  * <ul>
- *  <li>全程 {@link ReadAction}（MCP 调用在平台协程线程，读 PSI 必须持读锁）；</li>
+ *  <li>全程 {@link ReadActionCompatKt#computeReadAction}（MCP 调用在平台协程线程，读 PSI 必须持读锁）；</li>
  *  <li>零弹窗：多候选不弹选择框，取首个候选并在结果中说明（方法体多 SQL / 文件级注解候选
  *    场景由 agent 换行号重试）；</li>
  *  <li>Repository 调用点回落（Action 的 tryRepositoryCallSiteFallback）与文件级注解候选弹窗
@@ -97,7 +97,7 @@ public final class McpSourceLocator {
      * 绝对路径都收，项目外拒绝（安全边界，见该对象头注）。
      */
     public static Outcome renderAtLine(Project project, String filePath, Integer line) {
-        return ReadAction.compute(() -> {
+        return ReadActionCompatKt.computeReadAction(() -> {
             VirtualFile vFile = McpFilePathResolver.resolveFile(project, filePath);
             if (vFile == null) {
                 return fail(
@@ -174,7 +174,7 @@ public final class McpSourceLocator {
      * McpRenderSnippetReadActionTest 双证）。与 {@link #renderAtLine} 同口径整链包 ReadAction。
      */
     public static Outcome renderXmlSnippet(Project project, String snippet) {
-        return ReadAction.compute(() -> {
+        return ReadActionCompatKt.computeReadAction(() -> {
             PreviewResult result = XmlPreviewService.INSTANCE.preview(snippet, null, project);
             return toOutcome(result, "mapper XML (snippet)", null);
         });
