@@ -92,7 +92,7 @@ public final class SettingsIO {
      * @param json JSON 字符串
      * @param base 未出现在 JSON 中的键的取值来源（默认出厂默认态，供「只要文件值」的调用方使用）
      * @return 恢复后的 State（不含全局项如 language/shortcut，保持 base 现值）
-     * @throws ImportException JSON 格式错误或版本不兼容
+     * @throws ImportException JSON 格式错误、版本不兼容，或 SQL 位形字段值级校验未通过
      */
     public static PluginSettings.State importFromJson(String json) throws ImportException {
         return importFromJson(json, new PluginSettings.State());
@@ -108,6 +108,57 @@ public final class SettingsIO {
         int version = ((Number) verObj).intValue();
         if (version > CURRENT_VERSION) {
             throw new ImportException("配置文件版本不匹配（文件版本 " + version + " > 当前支持版本 " + CURRENT_VERSION + "）");
+        }
+        // T-SAF-08（settings-import.sql-fragment-unvalidated）：SQL 位形字段值级校验——
+        // 任一字段被拒时整体拒绝导入并逐字段列出原因（不静默丢弃）。共享设置文件/项目 XML
+        // 曾可把任意 SQL 文本塞进 WHERE 字面量/标识符/表名位置（渲染层按设计直通）。
+        List<SettingsValueValidator.Violation> violations = new ArrayList<>();
+        String logicDeleteValueRaw = getString(map, "logicDeleteValue");
+        if (logicDeleteValueRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkLogicDeleteValue(logicDeleteValueRaw);
+            if (violation != null) violations.add(violation);
+        }
+        String tenantColumnNameRaw = getString(map, "tenantColumnName");
+        if (tenantColumnNameRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTenantColumnName(tenantColumnNameRaw);
+            if (violation != null) violations.add(violation);
+        }
+        String tenantColumnDefaultRaw = getString(map, "tenantColumnDefault");
+        if (tenantColumnDefaultRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTenantColumnDefault(tenantColumnDefaultRaw);
+            if (violation != null) violations.add(violation);
+        }
+        String tablePrefixRaw = getString(map, "tablePrefix");
+        if (tablePrefixRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTablePrefix(tablePrefixRaw);
+            if (violation != null) violations.add(violation);
+        }
+        String tableSuffixRaw = getString(map, "tableSuffix");
+        if (tableSuffixRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTableSuffix(tableSuffixRaw);
+            if (violation != null) violations.add(violation);
+        }
+        String dataPermissionMockConditionRaw = getString(map, "dataPermissionMockCondition");
+        if (dataPermissionMockConditionRaw != null) {
+            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkDataPermissionMockCondition(dataPermissionMockConditionRaw);
+            if (violation != null) violations.add(violation);
+        }
+        List<Object> rulesRaw = getArray(map, "dynamicTableNameRules");
+        if (rulesRaw != null) {
+            for (TableNameRule rule : deserializeRules(rulesRaw)) {
+                SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTableNameRulePattern(rule);
+                if (violation != null) violations.add(violation);
+            }
+        }
+        if (!violations.isEmpty()) {
+            StringBuilder report = new StringBuilder(
+                "导入已拒绝：以下设置字段的值未通过 SQL 位形安全校验（共享设置文件不得改动语句语义）：\n");
+            for (int i = 0; i < violations.size(); i++) {
+                if (i > 0) report.append("\n");
+                SettingsValueValidator.Violation violation = violations.get(i);
+                report.append("- ").append(violation.field()).append(": ").append(violation.reason());
+            }
+            throw new ImportException(report.toString());
         }
         // copy() 而非直接改写 base：调用方传入的多为活状态（instance.state.copy()），
         // 就地改写会污染它
