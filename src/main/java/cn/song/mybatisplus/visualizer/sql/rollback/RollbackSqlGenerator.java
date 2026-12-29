@@ -202,7 +202,8 @@ public final class RollbackSqlGenerator {
      * 同文本在此直接复用 AST（一次大 DML 点击的解析次数由 4 降到 1），<b>AST 只读不改写</b>。</p>
      *
      * @param sql               预览编辑器当前 SQL（可含注释；多条语句逐条推导）
-     * @param primaryKeyColumns 主键列名（大小写不敏感匹配；null = 无主键信息，走整行谓词）
+     * @param primaryKeyColumns 主键列名（归一化标识符后大小写不敏感匹配，兼容 {@code "id"} /
+     *                          {@code `id`} / {@code [id]} / {@code t.id}；null = 无主键信息，走整行谓词）
      */
     @NotNull
     public static RollbackResult generate(@NotNull String sql, @Nullable List<String> primaryKeyColumns) {
@@ -329,13 +330,15 @@ public final class RollbackSqlGenerator {
         if (rows == null) {
             return RollbackResult.unable(new RollbackWarning("rollback.unable.insertSelect", List.of(table)));
         }
-        List<String> columnNames = new ArrayList<>(columns.size());
-        for (Column c : columns) columnNames.add(c.getColumnName());
-        boolean pkUsable = pk != null && !pk.isEmpty();
+        List<String> normalizedColumns = new ArrayList<>(columns.size());
+        for (Column c : columns) normalizedColumns.add(normalizeIdentifier(c.getColumnName()));
+        List<String> normalizedPk = new ArrayList<>();
+        if (pk != null) for (String p : pk) normalizedPk.add(normalizeIdentifier(p));
+        boolean pkUsable = !normalizedPk.isEmpty();
         if (pkUsable) {
-            for (String p : pk) {
+            for (String p : normalizedPk) {
                 boolean found = false;
-                for (String cn : columnNames) {
+                for (String cn : normalizedColumns) {
                     if (cn.equalsIgnoreCase(p)) {
                         found = true;
                         break;
@@ -349,12 +352,12 @@ public final class RollbackSqlGenerator {
         }
         Set<String> pkSet = new HashSet<>();
         if (pkUsable) {
-            for (String p : pk) pkSet.add(p.toLowerCase(Locale.ROOT));
+            for (String p : normalizedPk) pkSet.add(p.toLowerCase(Locale.ROOT));
         }
 
         List<RollbackWarning> warnings = new ArrayList<>();
         if (!pkUsable) {
-            warnings.add(new RollbackWarning("rollback.warn.fullRowPredicate", List.of(table)));
+            warnings.add(fullRowPredicateWarning(table, pk));
         }
         boolean hasPlaceholder = false;
         outer:
@@ -380,7 +383,7 @@ public final class RollbackSqlGenerator {
             List<String> predicates = new ArrayList<>(columns.size());
             for (int i = 0; i < columns.size(); i++) {
                 Column col = columns.get(i);
-                if (pkUsable && !pkSet.contains(col.getColumnName().toLowerCase(Locale.ROOT))) continue;
+                if (pkUsable && !pkSet.contains(normalizedColumns.get(i).toLowerCase(Locale.ROOT))) continue;
                 predicates.add(equalityPredicate(col.getColumnName(), row.get(i)));
             }
             deletes.add("DELETE FROM " + table + " WHERE " + String.join(" AND ", predicates) + ";");
@@ -633,12 +636,15 @@ public final class RollbackSqlGenerator {
                                                  @Nullable Dialect dialect,
                                                  @NotNull List<String> identityColumns) {
         String columnList = String.join(", ", columns);
-        // 大小写不敏感匹配（与 REVERT_INSERT 的主键判定同口径）：粘贴 TSV 的列名来自网格，
-        // 大小写形态由驱动/表定义决定，不能按字面相等判
+        // 归一化后大小写不敏感匹配（与 REVERT_INSERT 的主键判定同口径）：粘贴 TSV 的列名来自网格，
+        // 大小写与标识符引号形态由驱动/表定义决定，不能按字面相等判
+        List<String> normalizedColumns = new ArrayList<>(columns.size());
+        for (String c : columns) normalizedColumns.add(normalizeIdentifier(c));
         boolean wrapIdentity = false;
         for (String id : identityColumns) {
-            for (String c : columns) {
-                if (c.equalsIgnoreCase(id)) {
+            String normalizedId = normalizeIdentifier(id);
+            for (String c : normalizedColumns) {
+                if (c.equalsIgnoreCase(normalizedId)) {
                     wrapIdentity = true;
                     break;
                 }
@@ -708,11 +714,15 @@ public final class RollbackSqlGenerator {
     private static RollbackResult revertInsertFromSnapshot(@NotNull String table, @NotNull List<String> columns,
                                                            @NotNull List<List<String>> rows,
                                                            @Nullable List<String> pk) {
-        boolean pkUsable = pk != null && !pk.isEmpty();
+        List<String> normalizedColumns = new ArrayList<>(columns.size());
+        for (String c : columns) normalizedColumns.add(normalizeIdentifier(c));
+        List<String> normalizedPk = new ArrayList<>();
+        if (pk != null) for (String p : pk) normalizedPk.add(normalizeIdentifier(p));
+        boolean pkUsable = !normalizedPk.isEmpty();
         if (pkUsable) {
-            for (String p : pk) {
+            for (String p : normalizedPk) {
                 boolean found = false;
-                for (String c : columns) {
+                for (String c : normalizedColumns) {
                     if (c.equalsIgnoreCase(p)) {
                         found = true;
                         break;
@@ -726,16 +736,16 @@ public final class RollbackSqlGenerator {
         }
         Set<String> pkSet = new HashSet<>();
         if (pkUsable) {
-            for (String p : pk) pkSet.add(p.toLowerCase(Locale.ROOT));
+            for (String p : normalizedPk) pkSet.add(p.toLowerCase(Locale.ROOT));
         }
         List<RollbackWarning> warnings = new ArrayList<>();
-        if (!pkUsable) warnings.add(new RollbackWarning("rollback.warn.fullRowPredicate", List.of(table)));
+        if (!pkUsable) warnings.add(fullRowPredicateWarning(table, pk));
         List<String> deletes = new ArrayList<>(rows.size());
         for (List<String> row : rows) {
             List<String> predicates = new ArrayList<>(columns.size());
             for (int i = 0; i < columns.size(); i++) {
                 String col = columns.get(i);
-                if (pkUsable && !pkSet.contains(col.toLowerCase(Locale.ROOT))) continue;
+                if (pkUsable && !pkSet.contains(normalizedColumns.get(i).toLowerCase(Locale.ROOT))) continue;
                 predicates.add(cellPredicate(col, i < row.size() ? row.get(i) : null));
             }
             deletes.add("DELETE FROM " + table + " WHERE " + String.join(" AND ", predicates) + ";");
@@ -772,26 +782,32 @@ public final class RollbackSqlGenerator {
         if (changedColumns.isEmpty()) {
             return RollbackResult.unable(new RollbackWarning("rollback.snapshot.emptyInput"));
         }
+        List<String> normalizedColumns = new ArrayList<>(columns.size());
+        for (String c : columns) normalizedColumns.add(normalizeIdentifier(c));
+        List<String> normalizedChanged = new ArrayList<>(changedColumns.size());
+        for (String c : changedColumns) normalizedChanged.add(normalizeIdentifier(c));
         List<String> unknown = new ArrayList<>();
-        for (String c : changedColumns) {
+        for (int i = 0; i < changedColumns.size(); i++) {
             boolean found = false;
-            for (String col : columns) {
-                if (col.equalsIgnoreCase(c)) {
+            for (String col : normalizedColumns) {
+                if (col.equalsIgnoreCase(normalizedChanged.get(i))) {
                     found = true;
                     break;
                 }
             }
-            if (!found) unknown.add(c);
+            if (!found) unknown.add(changedColumns.get(i));
         }
         if (!unknown.isEmpty()) {
             return RollbackResult.unable(new RollbackWarning("rollback.snapshot.columnMismatch",
                     List.of(String.join(", ", unknown))));
         }
-        boolean pkUsable = pk != null && !pk.isEmpty();
+        List<String> normalizedPk = new ArrayList<>();
+        if (pk != null) for (String p : pk) normalizedPk.add(normalizeIdentifier(p));
+        boolean pkUsable = !normalizedPk.isEmpty();
         if (pkUsable) {
-            for (String p : pk) {
+            for (String p : normalizedPk) {
                 boolean found = false;
-                for (String col : columns) {
+                for (String col : normalizedColumns) {
                     if (col.equalsIgnoreCase(p)) {
                         found = true;
                         break;
@@ -805,12 +821,12 @@ public final class RollbackSqlGenerator {
         }
         List<Integer> pkIdx = new ArrayList<>();
         if (pkUsable) {
-            for (String p : pk) pkIdx.add(indexOfIgnoreCase(columns, p));
+            for (String p : normalizedPk) pkIdx.add(indexOfIgnoreCase(normalizedColumns, p));
         }
         List<Integer> changedIdx = new ArrayList<>();
-        for (String c : changedColumns) changedIdx.add(indexOfIgnoreCase(columns, c));
+        for (String c : normalizedChanged) changedIdx.add(indexOfIgnoreCase(normalizedColumns, c));
         List<RollbackWarning> warnings = new ArrayList<>();
-        if (!pkUsable) warnings.add(new RollbackWarning("rollback.warn.fullRowPredicate", List.of(table)));
+        if (!pkUsable) warnings.add(fullRowPredicateWarning(table, pk));
 
         List<String> updates = new ArrayList<>(rows.size());
         for (List<String> row : rows) {
@@ -865,6 +881,86 @@ public final class RollbackSqlGenerator {
     // ------------------------------------------------------------------
     // 渲染与工具
     // ------------------------------------------------------------------
+
+    /**
+     * 标识符归一化（FR-0065）：只用于主键列 / 快照列 / identity 列的<b>匹配</b>，不用于 SQL 产物渲染。
+     *
+     * <ul>
+     *  <li>去掉外层 {@code "..."} / {@code `...`} / {@code [...]}（含 doubled-quote 解转义）；</li>
+     *  <li>整串是单个带引号标识符时不按 {@code .} 拆分（兼容 {@code "a.b"} 这类含点号列名）；</li>
+     *  <li>否则取引号外最后一个 {@code .} 之后的列名部分（支持 {@code t.id}、{@code "t"."id"}、
+     *      {@code [dbo].[t].[id]}）；</li>
+     *  <li>保留原始大小写，由比较方按 {@code equalsIgnoreCase} 判定。</li>
+     * </ul>
+     */
+    public static String normalizeIdentifier(String raw) {
+        String text = raw.trim();
+        String whole = stripOuterQuotes(text);
+        if (!whole.equals(text)) return whole;
+        Character quote = null;
+        int lastDot = -1;
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            Character q = quote;
+            if (q != null) {
+                if (q == '[') {
+                    if (c == ']') quote = null;
+                } else if (c == q) {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == q) i++;
+                    else quote = null;
+                }
+            } else {
+                switch (c) {
+                    case '"', '`' -> quote = c;
+                    case '[' -> quote = '[';
+                    case '.' -> lastDot = i;
+                    default -> {
+                        // 其余字符不影响引号/点号状态机
+                    }
+                }
+            }
+            i++;
+        }
+        String segment = lastDot >= 0 ? text.substring(lastDot + 1) : text;
+        return stripOuterQuotes(segment.trim());
+    }
+
+    /** 仅当首尾引号成对覆盖整串时去外层引号并解 doubled-quote 转义，否则原样返回。 */
+    private static String stripOuterQuotes(String text) {
+        if (text.length() < 2) return text;
+        char open = text.charAt(0);
+        char close = switch (open) {
+            case '"' -> '"';
+            case '`' -> '`';
+            case '[' -> ']';
+            default -> (char) 0;
+        };
+        if (close == 0) return text;
+        if (text.charAt(text.length() - 1) != close) return text;
+        int i = 1;
+        while (i < text.length() - 1) {
+            if (text.charAt(i) == close) {
+                if (i + 1 < text.length() - 1 && text.charAt(i + 1) == close) {
+                    i += 2;
+                    continue;
+                }
+                return text;
+            }
+            i++;
+        }
+        String inner = text.substring(1, text.length() - 1);
+        return inner.replace("" + close + close, String.valueOf(close));
+    }
+
+    /** 整行等值谓词告警分型：传了主键但未匹配上时不误报「未提供主键列」。 */
+    @NotNull
+    private static RollbackWarning fullRowPredicateWarning(@NotNull String table, @Nullable List<String> pk) {
+        if (pk == null || pk.isEmpty()) {
+            return new RollbackWarning("rollback.warn.fullRowPredicate", List.of(table));
+        }
+        return new RollbackWarning("rollback.warn.primaryKeyNotMatched", List.of(String.join(", ", pk)));
+    }
 
     /** 单条谓词：NULL→`col IS NULL`，其余→`col = &lt;字面量&gt;`。 */
     @NotNull
