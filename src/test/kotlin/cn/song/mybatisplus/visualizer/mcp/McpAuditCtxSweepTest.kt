@@ -50,13 +50,16 @@ class McpAuditCtxSweepTest {
 
     /** 探针工具：形态照抄 McpAuditGateTest.ProbeTool——k2j 同步承载下无需挂起桥接（见类 KDoc）。 */
     private class ProbeTool : McpToolsetSupport("sqlv_probe") {
-        fun run(): String = audit("sqlv_probe", "sweep-probe") { "ok" }.text
+        // T-McpEnvelope（D3）：返回信封（旧文本在 data.text）；k2j 形态 audit 为 Java 方法（无挂起点），
+        // ToolBlock 为 Java SAM 接口，尾部 lambda 直传 McpEnvelope.exact(...)。
+        fun run(): String = audit("sqlv_probe", "sweep-probe") { McpEnvelope.exact("ok") }.text
     }
 
     @Test
     fun `audit 成功路径接线回归_记账后表内无残留`() {
         McpToolsetSupport.AUDIT_CTX.clear()
-        assertEquals("ok", ProbeTool().run())
+        // T-McpEnvelope（D3）：返回信封，旧文本在 data.text
+        assertEquals("{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"ok\"}}", ProbeTool().run())
         assertTrue("成功记账后 AUDIT_CTX 不应残留本次 token", McpToolsetSupport.AUDIT_CTX.isEmpty())
     }
 }
