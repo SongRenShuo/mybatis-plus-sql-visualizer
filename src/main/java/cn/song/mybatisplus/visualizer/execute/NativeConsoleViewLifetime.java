@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.execute;
 
+import cn.song.mybatisplus.visualizer.util.DisposerCompatKt;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -61,7 +62,7 @@ public final class NativeConsoleViewLifetime implements Disposable {
         Object viewRaw = serviceType.getMethod("getClientViewIfAny", clientType).invoke(service, console);
         Disposable view = viewRaw instanceof Disposable disposable ? disposable : null;
         synchronized (views) {
-            views.keySet().removeIf(Disposer::isDisposed);
+            views.keySet().removeIf(DisposerCompatKt::isDisposedCompat);
             if (view != null) {
                 views.put(view, Boolean.TRUE);
             }
@@ -73,7 +74,7 @@ public final class NativeConsoleViewLifetime implements Disposable {
             return;
         }
         synchronized (sessions) {
-            sessions.keySet().removeIf(Disposer::isDisposed);
+            sessions.keySet().removeIf(DisposerCompatKt::isDisposedCompat);
             sessions.put(session, Boolean.TRUE);
         }
     }
@@ -95,7 +96,7 @@ public final class NativeConsoleViewLifetime implements Disposable {
     }
 
     private void releaseSessionOutput(Disposable session) throws Exception {
-        if (Disposer.isDisposed(session)) {
+        if (DisposerCompatKt.isDisposedCompat(session)) {
             return;
         }
         ClassLoader loader = session.getClass().getClassLoader();
@@ -103,12 +104,12 @@ public final class NativeConsoleViewLifetime implements Disposable {
         Class<?> sessionType = Class.forName(SESSION_CLASS, false, loader);
         Object service = serviceType.getMethod("getInstance").invoke(null);
         Object outputRaw = serviceType.getMethod("getViewIfAny", sessionType).invoke(service, session);
-        if (!(outputRaw instanceof Disposable output) || Disposer.isDisposed(output)) {
+        if (!(outputRaw instanceof Disposable output) || DisposerCompatKt.isDisposedCompat(output)) {
             return;
         }
         Class<?> baseViewType = Class.forName("com.intellij.database.run.session.BaseLogView", false, loader);
         Object languageRaw = baseViewType.getMethod("getConsoleView").invoke(output);
-        if (languageRaw instanceof Disposable languageConsole && !Disposer.isDisposed(languageConsole)) {
+        if (languageRaw instanceof Disposable languageConsole && !DisposerCompatKt.isDisposedCompat(languageConsole)) {
             Disposer.dispose(languageConsole);
         }
     }
@@ -121,7 +122,7 @@ public final class NativeConsoleViewLifetime implements Disposable {
         }
         for (Disposable view : owned) {
             try {
-                if (!Disposer.isDisposed(view)) {
+                if (!DisposerCompatKt.isDisposedCompat(view)) {
                     Disposer.dispose(view);
                 }
             } catch (Throwable failure) {
