@@ -1217,6 +1217,55 @@ internal fun SqlPreviewPanel.releaseEditor() {
 }
 
 /**
+ * FR-0067 T-PreviewTabReattachRestore：[removeNotify] → [releaseEditor] 的**回来侧**——组件重新
+ * 进入显示层级（工具窗页签切回 / 窗口重新展开）时把被释放的预览编辑器重建回来。
+ *
+ * 真机现象（官网反馈 FR-0067，插件 v2026.12.28 + IDEA 2026.3）：SQL Visualizer 工具窗口 →
+ * 「SQL 预览」工作台页签解析出结果后切到别的页签再切回，结果区变成**一整块主题面板底色**
+ * （报告者本机 `UIUtil.getPanelBackground()` 解析成 #80FF80 亮绿），原预览 SQL 消失，必须重新点
+ * 一次「解析预览」；输入区与底部状态行仍在（它们不随 `removeNotify` 释放）。
+ *
+ * 因果链（源码 + 报告者真机日志）：`JBTabs` 切走 → 组件出显示层级 → [removeNotify] →
+ * [releaseEditor]（编辑器 + 临时文件一并回收，日志 `panel removeNotify: embedded=0` →
+ * `releaseEditor: editor=0`）→ 切回只回 `addNotify`，**无人**重新走 `showSql` / `renderSql`
+ * （日志里 `showSql branch=createEditor` 之后再无新的 showSql）→ `editorHolder` 空置且
+ * `isOpaque=true`（D253 的 M1 自带底色，本机主题下就是亮绿）→ 整块底色。D253
+ * （T-NoDataSourceGreenResultPanel）的 M2 重建只覆盖「无数据源执行失败」那一条收口，不含页签切换。
+ *
+ * 重建走 [renderSql]（面板全部重渲染的唯一上游），**不**用 `showSql(lastRenderedSql)`：
+ * ① [SqlPreviewPanel.lastRenderedSql] 是 `showSql` 的**出口**文本（已含 fill 段 / COUNT 段 /
+ * 显示模式变换），再喂回 `showSql` 会二次追加；② `renderSql` 按**当前**模型态（参数值 / 勾选 /
+ * 显示模式）重算，XML / 批量 / 模型 / 纯 SQL 四条分支都还原成用户切走前看到的那份。
+ *
+ * 守卫（任一命中即零动作，故本方法幂等）：面板已销毁 / 已有编辑器 / 内嵌控制台在位（含执行结果
+ * 视图——那是控制台槽位，不得被预览编辑器顶掉）/ 无最近预览结果（从未解析过，空态交给既有占位）。
+ * 重建包 `runCatching`：失败只记 WARN，不得把面板变成硬失败。
+ *
+ * @return 是否发起了重建（测试断言用；生产忽略）。注意 `renderSql` 受写安全闸
+ *   （`DocWriteContext`）管辖：非 write-safe 时它会重投递到下一拍，返回值此时只表示「已发起」。
+ */
+
+internal fun SqlPreviewPanel.restorePreviewEditorAfterReattach(): Boolean {
+    if (previewDisposed) return false
+    if (editor != null || embeddedConsole != null) return false
+    if (current == null) return false
+    val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(SqlPreviewPanel::class.java)
+    LOG.info(
+        "[FR-0067] addNotify → rebuild preview editor: lastRenderedSql=${lastRenderedSql?.length}, " +
+            "holderChildren=${editorHolder.componentCount}",
+    )
+    return runCatching { renderSql() }.fold(
+        onSuccess = { true },
+        onFailure = { e ->
+            LOG.warn(
+                "[FR-0067] rebuild preview editor on tab reattach FAILED: ${e.javaClass.simpleName}: ${e.message}",
+            )
+            false
+        },
+    )
+}
+
+/**
  * T-PerfSweep6 T-PS6-04③：回收本面板创建过的全部预览临时文件（幂等）。
  *
  * 抽成独立方法是为了让 [releaseEditor] 与 [dispose] 共用同一份回收逻辑——此前只有

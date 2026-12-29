@@ -1131,6 +1131,27 @@ class SqlPreviewPanel(
     }
 
     /**
+     * FR-0067 T-PreviewTabReattachRestore：组件重新进入显示层级（页签切回 / 工具窗重新展开）时，
+     * 把 [removeNotify] → [releaseEditor] 释放掉的预览编辑器重建回来。
+     *
+     * 与 [removeNotify] 成对：移除侧收口（L66 口径），回来侧复原；重建判据与守卫见
+     * [restorePreviewEditorAfterReattach]。`addNotify` 可多次到达，函数自身幂等（编辑器在位即短路）。
+     *
+     * 放 `finally`：平台 `super.addNotify()` 链会把子件（本面板的 `JBSplitter` → `OnePixelDivider`）
+     * 一并 addNotify，而后者要求组件已在可见窗口层级里（`IdeGlassPaneUtil.find` 取不到玻璃板即抛
+     * `IllegalArgumentException`）。组件在「还没真正显示出来」的状态下被加回层级时同样会抛——此时
+     * 用户看到的仍是空结果区，编辑器重建不该被平台这条链的成败绑住（headless 用例也据此能驱动
+     * 真实 `addNotify` 钩子）。
+     */
+    override fun addNotify() {
+        try {
+            super.addNotify()
+        } finally {
+            restorePreviewEditorAfterReattach()
+        }
+    }
+
+    /**
      * T-DarkTheme：释放主题监听（messageBus.connect(this) 随 Disposable 销毁自动取消订阅）。
      * 工具窗口模式下面板可能长期存活，由 [SqlPreviewDialog] 或工具窗口工厂调用释放。
      */
