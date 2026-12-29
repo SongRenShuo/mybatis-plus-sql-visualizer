@@ -1,5 +1,9 @@
 package cn.song.mybatisplus.visualizer.ui.gutter;
 
+// T-SyncK2JMaster183 核对：master IbatisStatementPreview.kt 本轮增量仅新增
+// `import cn.song.mybatisplus.visualizer.util.computeReadAction`，文件内无该函数调用点（导入未使用），
+// 故 Java 端口无等价代码改动——不引入无用 import。
+
 import cn.song.mybatisplus.visualizer.model.PreviewResult;
 import cn.song.mybatisplus.visualizer.ui.IbatisXmlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets;
