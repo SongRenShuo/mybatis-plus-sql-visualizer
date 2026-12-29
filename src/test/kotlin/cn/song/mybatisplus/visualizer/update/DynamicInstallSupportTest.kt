@@ -437,15 +437,15 @@ class DynamicInstallSupportTest {
         val probe = FakeDynamicPlugins::class.java.methods
             .first { it.name == (methodName ?: "validateCanLoadWithoutRestart") && it.parameterTypes.size == 1 }
         return DynamicInstallSupport.PlatformApi(
-            dynamicPlugins = fake,
-            unloadGate = DynamicInstallSupport.UnloadGate(DynamicInstallSupport.UnloadGateFamily.VALIDATE, probe),
-            unloadPluginMethod = probe,
-            unloadPluginOptions = null,
-            installAndLoadMethod = probe,
-            loadFromArtifactMethod = probe,
-            findPluginMethod = probe,
-            validateCanLoadMethod = if (methodName == null) null else probe,
-            validateCanLoadReturnsReason = methodName?.startsWith("validate") ?: false,
+            fake,
+            DynamicInstallSupport.UnloadGate(DynamicInstallSupport.UnloadGateFamily.VALIDATE, probe),
+            probe,
+            null,
+            probe,
+            probe,
+            probe,
+            if (methodName == null) null else probe,
+            methodName?.startsWith("validate") ?: false,
         )
     }
 
