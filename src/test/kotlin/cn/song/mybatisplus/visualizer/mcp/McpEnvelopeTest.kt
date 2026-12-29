@@ -158,7 +158,7 @@ class McpEnvelopeTest {
 
     @Test
     fun `confidence_非法值直接拒绝构造`() {
-        val error = runCatching { McpEnvelope.ToolResult("t", confidence = "EXACT") }.exceptionOrNull()
+        val error = runCatching { McpEnvelope.ToolResult("t", "EXACT") }.exceptionOrNull()
         assertTrue("大小写/未登记值都不得混进契约", error is IllegalArgumentException)
         assertTrue(McpEnvelope.CONFIDENCES.containsAll(listOf("exact", "partial", "unresolved")))
     }
