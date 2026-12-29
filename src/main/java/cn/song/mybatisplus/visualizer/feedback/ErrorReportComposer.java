@@ -3,6 +3,8 @@ package cn.song.mybatisplus.visualizer.feedback;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -227,6 +229,8 @@ public final class ErrorReportComposer {
     /**
      * 脱敏描述（T-ErrorReportRedact D1=B 默认形态）：<b>异常类全名 + cause 链类名 + 栈帧摘要</b>，
      * 不含 message 任何片段（帧与 cause 链都只取类名/位置，{@link ErrorFingerprint} 同源解析）。
+     * T1 / FR-0061：业务帧为空但确有平台帧时，附「仅含平台帧」标记 + 最近若干条平台帧的
+     * 「类名.方法」（无文件/行号、无 message），让纯平台崩溃上报仍可定位。
      * {@code messageOmitted} 为 true 时附一行说明，让管理员知道「消息全文是用户没勾选，不是漏填」——
      * 这正是 D1=B 首报信息变少的唯一补偿手段（§六 风险表「诊断信息不足」）。
      * 不足 10 字符补兜底句（服务端 400 拒绝线）。
@@ -241,6 +245,18 @@ public final class ErrorReportComposer {
         List<String> causes = allCauses.size() > MAX_DESCRIPTION_CAUSES
                 ? allCauses.subList(0, MAX_DESCRIPTION_CAUSES)
                 : allCauses;
+        // T1 / FR-0061：纯平台帧崩溃栈的业务帧为空，旧版整段省略「栈帧:」⇒ 上报只剩类名+cause，
+        // 无法定位。业务帧为空但确有帧可解析时降级展示栈顶最近的平台帧「类名.方法」——
+        // 不带文件/行号（防行号漂移噪声）、不带 message（D1=B 隐私线），指纹过滤语义一律不动。
+        List<String> platformFrames;
+        if (frames.isEmpty()) {
+            List<String> allSignatures = allFrameSignatures(stackTraceText);
+            platformFrames = allSignatures.size() > MAX_PLATFORM_DESCRIPTION_FRAMES
+                    ? allSignatures.subList(0, MAX_PLATFORM_DESCRIPTION_FRAMES)
+                    : allSignatures;
+        } else {
+            platformFrames = List.of();
+        }
         StringBuilder out = new StringBuilder();
         out.append("异常: ")
                 .append(throwableClassName != null && !throwableClassName.isBlank()
@@ -252,6 +268,13 @@ public final class ErrorReportComposer {
         if (!frames.isEmpty()) {
             out.append("栈帧:").append('\n');
             for (String frame : frames) {
+                out.append("  ").append(frame).append('\n');
+            }
+        } else if (!platformFrames.isEmpty()) {
+            out.append("（崩溃栈仅含平台帧，无插件业务帧；附最近 ").append(platformFrames.size())
+                    .append(" 条平台帧 类名.方法）").append('\n');
+            out.append("栈帧:").append('\n');
+            for (String frame : platformFrames) {
                 out.append("  ").append(frame).append('\n');
             }
         }
@@ -271,11 +294,41 @@ public final class ErrorReportComposer {
         return buildRedactedDescription(throwableClassName, stackTraceText, false);
     }
 
+    /**
+     * 堆栈里所有 {@code at <类名.方法>(...)} 行的类名.方法（纯函数）——<b>不过滤</b>平台帧。
+     * 与 {@link ErrorFingerprint} 共用行格式，但不复用其过滤后的 frameParts：指纹只吃业务帧、
+     * 这里恰要保留平台帧；两处口径独立，改这里不会影响指纹（FR-0061 指纹须保持不变）。
+     */
+    private static List<String> allFrameSignatures(@Nullable String stackTraceText) {
+        if (stackTraceText == null || stackTraceText.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String line : stackTraceText.lines().toList()) {
+            Matcher matcher = FRAME_SIGNATURE_REGEX.matcher(line);
+            if (!matcher.find()) {
+                continue;
+            }
+            String signature = matcher.group(1);
+            String trimmed = signature != null ? signature.trim() : null;
+            if (trimmed != null && !trimmed.isBlank()) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
     /** 脱敏描述里展示的栈帧条数上限（指纹只要 5 帧；给人看的摘要留 10 帧便于定位调用链）。 */
     public static final int MAX_DESCRIPTION_FRAMES = 10;
 
     /** 脱敏描述里展示的 cause 链类名上限（与 {@link ErrorFingerprint} 指纹材料的 3 条同量级）。 */
     public static final int MAX_DESCRIPTION_CAUSES = 3;
+
+    /** T1 / FR-0061：无业务帧时展示的平台帧上限（只取类名.方法，栈顶最近几条）。 */
+    public static final int MAX_PLATFORM_DESCRIPTION_FRAMES = 5;
+
+    /** {@code at <类名.方法>(...)} 行 → 组 1 = 类名.方法；与 {@link ErrorFingerprint} 行格式一致但不过滤平台帧。 */
+    private static final Pattern FRAME_SIGNATURE_REGEX = Pattern.compile("^\\s*at\\s+([^\\s(]+)\\s*\\(");
 
     /** 分类映射：堆栈/消息中的插件包名线索 → 需求池 category slug；兜底 other（特定规则先于 wrapper）。 */
     public static String guessCategory(@Nullable String stackTraceText) {
