@@ -52,7 +52,7 @@ class O147RealAgentAcceptanceTest {
             saver.configure(dir.absolutePath, "snapshot.sql", null)
             saver.write(merged)
             saver.close()
-            assertFacts(merged, SqlLogFileReader.readFromFile(File(dir, "snapshot.sql")).single())
+            assertFacts(merged, SqlLogFileReader.INSTANCE.readFromFile(File(dir, "snapshot.sql")).single())
         }
     }
 
@@ -63,7 +63,7 @@ class O147RealAgentAcceptanceTest {
             val saver = SqlLogAutoSaver()
             saver.configure(dir.absolutePath, "automatic.sql", null)
             val merged = try { merge(c, consoleFirst, saver) } finally { saver.close() }
-            val disk = SqlLogFileReader.readFromFile(File(dir, "automatic.sql")).single()
+            val disk = SqlLogFileReader.INSTANCE.readFromFile(File(dir, "automatic.sql")).single()
             File(evidence, "$label-summary.txt").writeText(
                 "memory=${merged.captureProvenance} source=${merged.sourceFile}:${merged.sourceLine} duration=${merged.executionTimeMs} db=${merged.databaseName}\n" +
                     "history=${disk.captureProvenance} source=${disk.sourceFile}:${disk.sourceLine} duration=${disk.executionTimeMs} db=${disk.databaseName}\n",
@@ -76,9 +76,9 @@ class O147RealAgentAcceptanceTest {
         val event = c.events.single { it.sql.startsWith("SELECT") }
         val agent = AgentEventAdapter.toEntry(event)
         // Same actual execution. Only replay clock/provenance are assigned as the bridge does at intake.
-        val console = c.console.single { it.rawSql.startsWith("SELECT") }.copy(
-            timestamp = agent.timestamp, captureProvenance = CaptureProvenance.CONSOLE_BRIDGE,
-        )
+        val console = c.console.single { it.rawSql.startsWith("SELECT") }
+            .withTimestamp(agent.timestamp)
+            .withCaptureProvenance(CaptureProvenance.CONSOLE_BRIDGE)
         assertEquals(console.dedupeKey, agent.dedupeKey)
         assertNull(console.sourceFile)
         val buffer = SqlLogEntryBuffer(10)
@@ -91,7 +91,7 @@ class O147RealAgentAcceptanceTest {
         assertTrue(buffer.addEntry(first))
         val stored = buffer.snapshot().single()
         // Same production handoff method, controlled clock: retain the fresh console key.
-        buffer.rebuildDedupeIndexAfterHandoff(nowMs = agent.timestamp + 1)
+        buffer.rebuildDedupeIndexAfterHandoff(HANDOFF_MERGE_GRACE_MS, agent.timestamp + 1)
         assertFalse(buffer.addEntry(second))
         val merged = buffer.snapshot().single()
         assertEquals(1, accepted)
@@ -125,6 +125,13 @@ class O147RealAgentAcceptanceTest {
     private data class Capture(val label: String, val events: List<AgentEvent>, val console: List<LogSqlEntry>)
 
     companion object {
+        /**
+         * k2j 侧 `SqlLogEntryBuffer.HANDOFF_MERGE_GRACE_MS` 是 private（master 侧是
+         * companion `private const val`），此处按同值复刻——`rebuildDedupeIndexAfterHandoff`
+         * 的 `graceMs` 缺省值就是它，Java 侧没有「只给 nowMs」的重载。
+         */
+        private const val HANDOFF_MERGE_GRACE_MS = 5_000L
+
         private val root = File(System.getProperty("user.dir"))
         private val evidence = File(root, "build/o147-acceptance/${System.currentTimeMillis()}").apply { mkdirs() }
         private val captures: List<Capture> by lazy {
@@ -230,7 +237,7 @@ class O147RealAgentAcceptanceTest {
             val command = listOf(
                 java.absolutePath,
                 "-javaagent:${jar.absolutePath}=" +
-                    AgentProtocol.agentArgs(server.localPort, logLevel = "info", token = token),
+                    AgentProtocol.agentArgs(server.localPort, "info", token),
                 "-cp", listOf(classes, h2, mybatis).joinToString(File.pathSeparator), "acceptance.o147.O147JdbcApp",
             )
             File(evidence, "$label-command.txt").writeText(command.joinToString("\n") + "\nagent.sha256=${sha(jar)}\nh2.sha256=${sha(h2)}\nmybatis.sha256=${sha(mybatis)}\n")
