@@ -176,6 +176,20 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
     /** 底部按钮（与 {@link #bottomActions} 下标一一对应）。 */
     private final List<JButton> bottomButtons = new ArrayList<>();
 
+    /**
+     * 底部动作行的**可编程契约**（T-UsageViolations P1）。
+     *
+     * <p>{@code AnAction.update(AnActionEvent)} 与 {@code AnAction.actionPerformed(AnActionEvent)} 都是
+     * override-only API（只该被平台覆写调用，本插件直调会被 verifyGate 判违规）。底部这排手工
+     * {@code JButton} 需要「读 enable + 触发执行」，故把这两件事抽成本接口，动作的 {@code update} /
+     * {@code actionPerformed} 反过来委托它——判定与执行各自仍只有一处来源。</p>
+     */
+    private interface BottomRowAction {
+        boolean isEnabledNow();
+
+        void performNow();
+    }
+
     /** 底部主行动下标（顺序见 {@link #bottomActions}）：复制 SQL——与弹窗「复制 SQL 并关闭」同一取走口径。 */
     private static final int PRIMARY_BOTTOM_INDEX = 1;
 
@@ -278,7 +292,7 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
         for (int index = 0; index < bottomActions.size(); index++) {
             AnAction action = bottomActions.get(index);
             JButton button = new JButton(MpSqlVisualizerBundle.message(labels.get(index)));
-            button.addActionListener(e -> action.actionPerformed(anActionEventOf(action)));
+            button.addActionListener(e -> ((BottomRowAction) action).performNow());
             // 主行动＝复制 SQL（与弹窗「复制 SQL 并关闭」同一取走口径；执行 SQL 次之）
             if (index == PRIMARY_BOTTOM_INDEX) {
                 SqlPreviewPanelExecutionKt.applyPrimaryButtonStyle(button);
@@ -294,15 +308,8 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
     private void refreshBottomActions() {
         for (int index = 0; index < bottomButtons.size(); index++) {
             JButton button = bottomButtons.get(index);
-            AnAction action = bottomActions.get(index);
-            AnActionEvent event = anActionEventOf(action);
-            action.update(event);
-            button.setEnabled(event.getPresentation().isEnabled());
+            button.setEnabled(((BottomRowAction) bottomActions.get(index)).isEnabledNow());
         }
-    }
-
-    private static AnActionEvent anActionEventOf(AnAction action) {
-        return AnActionEvent.createFromAnAction(action, null, ActionPlaces.TOOLBAR, DataContext.EMPTY_CONTEXT);
     }
 
     /** 解析预览：后台跑双源解析器，代次守卫回 EDT 喂内嵌面板。 */
@@ -336,13 +343,13 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
      * <p><b>{@code public} 而非 {@code private}</b>（master 为 {@code internal}）：回归用例必须走真实动作路径
      * （对齐 {@link OpenInDialogAction} 的既有口径——只测面板方法会漏掉接线缺陷）。</p>
      */
-    public class ExecuteAction extends AnAction {
+    public class ExecuteAction extends AnAction implements BottomRowAction {
         @Override
         public void update(@NotNull AnActionEvent e) {
             e.getPresentation().setIcon(MpvsIcons.Execute);
             e.getPresentation().setText(MpSqlVisualizerBundle.message("standalone.action.execute"));
             e.getPresentation().setDescription(MpSqlVisualizerBundle.message("standalone.action.execute.description"));
-            e.getPresentation().setEnabled(previewPanel != null);
+            e.getPresentation().setEnabled(isEnabledNow());
         }
 
         @Override
@@ -351,7 +358,12 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
         }
 
         @Override
-        public void actionPerformed(@NotNull AnActionEvent e) {
+        public boolean isEnabledNow() {
+            return previewPanel != null;
+        }
+
+        @Override
+        public void performNow() {
             SqlPreviewPanel panel = previewPanel;
             if (panel == null) {
                 // 竞态兜底（update 拦可见性后仍到不了这里）：给引导不裸跑
@@ -359,6 +371,11 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
                 return;
             }
             SqlPreviewPanelExecutionKt.executeSql(panel);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            performNow();
         }
     }
 
@@ -372,13 +389,13 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
      *
      * <p><b>{@code public}</b>：回归用例走真实动作路径（同 {@link ExecuteAction} 口径）。</p>
      */
-    public class CopySqlAction extends AnAction {
+    public class CopySqlAction extends AnAction implements BottomRowAction {
         @Override
         public void update(@NotNull AnActionEvent e) {
             e.getPresentation().setText(MpSqlVisualizerBundle.message("standalone.action.copySql"));
             e.getPresentation().setDescription(
                 MpSqlVisualizerBundle.message("standalone.action.copySql.description"));
-            e.getPresentation().setEnabled(previewPanel != null);
+            e.getPresentation().setEnabled(isEnabledNow());
         }
 
         @Override
@@ -387,13 +404,23 @@ public class SqlStandalonePreviewPanel extends JPanel implements Disposable {
         }
 
         @Override
-        public void actionPerformed(@NotNull AnActionEvent e) {
+        public boolean isEnabledNow() {
+            return previewPanel != null;
+        }
+
+        @Override
+        public void performNow() {
             SqlPreviewPanel panel = previewPanel;
             if (panel == null) {
                 setStatus(MpSqlVisualizerBundle.message("standalone.status.copy.noPreview"));
                 return;
             }
             SqlPreviewPanelSqlViewKt.copySql(panel, false);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            performNow();
         }
     }
 
