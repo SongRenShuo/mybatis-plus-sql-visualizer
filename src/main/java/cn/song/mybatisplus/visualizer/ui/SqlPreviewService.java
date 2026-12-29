@@ -105,7 +105,6 @@ import cn.song.mybatisplus.visualizer.ui.gutter.HbmNamedQueryGutterLineMarkerPro
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
@@ -557,6 +556,12 @@ public final class SqlPreviewService {
                 // D331（T3）：解析出 wrapper 链却拿不到表 → 不再静默 return null。
                 // 原契约「返回 null = 非 wrapper 锚点」收窄为「located == null」；这里 located 非空，
                 // 必须给出可见归因（降级为带 warning 的空结果，与上面服务链降级同形）。
+                //
+                // 实体回推（mapper 返回类型泛型 / `BaseMapper<T>` 父链 / 泛型基类代换）仍不做
+                // （D331-D3：T4 后续单）。**形参泛型**这一路已在 T-RawWrapperEntity P1 接上
+                // （`psi/WrapperLocator.consumedParamEntity`，闸门是「形参必须是 MP Wrapper 且类型实参
+                // 已绑定」）——能回推到的都已在 `located.table` 里，走到本分支就是真的推不出，
+                // 所以这里只给归因、不替用户补表名。
                 LOG.info("preview: DEGRADE_NO_ENTITY table=null, wrapperType="
                         + (effectiveLocated.getChain() != null ? effectiveLocated.getChain().getWrapperType() : null)
                         + ", anchor=" + anchor.getTextRange());
@@ -743,7 +748,9 @@ public final class SqlPreviewService {
             others.remove(deciding);
             PreviewResult result = SqlPreviewServiceEnhancementsKt.buildPreviewResult(
                     this, chain.getWrapperType(), table, pagedStatement, countSql, historyFingerprintSeed,
-                    dialect, decision, deciding, others);
+                    dialect, decision, deciding, others,
+                    // T-RawWrapperEntity P1：实体回推来历随结果进面板（meta 行），null = 实体来自明写的泛型
+                    effectiveLocated.entityOrigin());
             recordHistory(result, anchor);
             // T-PreviewStmtTypeScope D-3：同一 wrapper 多种消费写法时不替用户拍板——把可切换的
             // 「预览目标」随结果带到面板；只有 ≥2 档才挂重算闭包（单档不持有 PSI 引用）。
@@ -1101,7 +1108,7 @@ public final class SqlPreviewService {
         com.intellij.openapi.vfs.VirtualFile file = host != null ? host.getVirtualFile() : null;
         ModuleIdentityResolution module;
         if (file != null) {
-            ModuleIdentityResolution resolved = com.intellij.openapi.application.ReadAction.compute(
+            ModuleIdentityResolution resolved = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                     () -> ModuleIdentityResolver.resolve(project, file));
             module = resolved != null ? resolved : ModuleIdentityResolution.None.INSTANCE;
         } else {
@@ -3098,7 +3105,7 @@ public final class SqlPreviewService {
             PreviewResult result = null;
             boolean retryPending = false;
             try {
-                result = ReadAction.compute(() -> compute.invoke());
+                result = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> compute.invoke());
             } catch (com.intellij.openapi.project.IndexNotReadyException e) {
                 // T-PerfSweep30 02d：索引未就绪（DumbMode）单独分流——原实现吞成 null＋WARN，
                 // 用户点了没反应（性能分析 §4.1 账本②）。改为 runWhenSmart 重试一次：
@@ -3130,7 +3137,7 @@ public final class SqlPreviewService {
                 com.intellij.openapi.project.DumbService.getInstance(project).runWhenSmart(() -> {
                     boolean stillDumb = false;
                     try {
-                        retried[0] = ReadAction.compute(() -> compute.invoke());
+                        retried[0] = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> compute.invoke());
                     } catch (com.intellij.openapi.project.IndexNotReadyException e2) {
                         stillDumb = true;
                         LOG.warn("[M36] previewAsync retry still IndexNotReady — visible attribution (T-PerfSweep30 02d): " + e2.getMessage());
