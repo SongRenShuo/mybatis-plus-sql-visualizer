@@ -19,6 +19,7 @@ import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import cn.song.mybatisplus.visualizer.util.IconScaler;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.util.gotoByName.ChooseByNameModel;
@@ -210,6 +211,16 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
     public RunnableDispatcher backgroundDispatcherForTest = null;
     public RunnableDispatcher uiDispatcherForTest = null;
     public EntityDialogHost entityDialogForTest = null;
+
+    /**
+     * T-QueryModeEntityType 测试缝：注入主表实体候选（Light 索引无法提供真实实体夹具）。仅替换主表候选
+     * 查询结果，解析、副表查询、缓存回填和渲染仍走同一生产闭包——供「QUERY 档查到实体 ⇒ 类型参数用
+     * 实体名」这条面板级判别性断言使用。
+     *
+     * <p>Kotlin 函数类型字段 {@code ((String) -> List<EntityCandidate>)?} → {@code Function1}（禁 Supplier）。</p>
+     */
+    public kotlin.jvm.functions.Function1<String, List<SqlToJavaConverter.EntityCandidate>> mainCandidatesForTest =
+            null;
 
     private void invalidateRequests(boolean clearCache) {
         requestGeneration++;
@@ -634,7 +645,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
         private void pickClass() {
             // T-CallerPicker：PSI 读取须在 ReadAction 内（EDT 同步，语义不变）——262 断言硬抛实证
             getCallerModelConcrete().setCurrentEditorClass(
-                    ReadAction.compute(() -> detectCurrentEditorClass()));
+                    ReadActionCompatKt.computeReadAction(() -> detectCurrentEditorClass()));
             // T-M44 增量：模型提为字段（测试缝 callerModelForTest 复用同一实例）
             ChooseByNamePopup popup = ChooseByNamePopup.createPopup(project, callerModel, (PsiElement) null);
             popup.invoke(new ChooseByNamePopupComponent.Callback() {
@@ -688,7 +699,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             if (base == null) return special;
             PsiClass editorCls = getCallerModelConcrete().getCurrentEditorClass();
             if (editorCls == null) return base;
-            String context = ReadAction.compute(() -> {
+            String context = ReadActionCompatKt.computeReadAction(() -> {
                 String clsName = editorCls.getName();
                 if (clsName == null) return null;
                 if (CALLER_THIS.equals(special)) {
@@ -744,7 +755,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
          * ReadAction（262 断言硬抛：isInterface/hasModifierProperty 同属 PSI 访问）。
          */
         public void pickPsiClassForTest(PsiClass cls) {
-            Pair<String, Triple<String, String, Icon>> outcome = ReadAction.compute(() -> {
+            Pair<String, Triple<String, String, Icon>> outcome = ReadActionCompatKt.computeReadAction(() -> {
                 String name = cls.getName();
                 if (name == null) return null;
                 String rejectReason = validateCallerClass(cls);
@@ -864,14 +875,14 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             @Override
             public String getElementName(Object element) {
                 if (element instanceof String) return (String) element;
-                String computed = ReadAction.compute(() -> delegate.getElementName(element));
+                String computed = ReadActionCompatKt.computeReadAction(() -> delegate.getElementName(element));
                 return computed != null ? computed : element.toString();
             }
 
             @Override
             public String getFullName(Object element) {
                 if (element instanceof String) return (String) element;
-                return ReadAction.compute(() -> delegate.getFullName(element));
+                return ReadActionCompatKt.computeReadAction(() -> delegate.getFullName(element));
             }
 
             /** 列表渲染：特殊项走纯文本 + 字段图标；类元素委托 GotoClassModel2 渲染器。 */
@@ -1211,7 +1222,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
                 }
             } else if (element instanceof PsiClass) {
                 PsiClass psiClass = (PsiClass) element;
-                Pair<String, Icon> picked = ReadAction.compute(() -> {
+                Pair<String, Icon> picked = ReadActionCompatKt.computeReadAction(() -> {
                     String name = psiClass.getName();
                     if (name == null) return null;
                     return new Pair<>(name, psiClass.getIcon(0));
@@ -1284,7 +1295,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             @Override
             public String getElementName(Object element) {
                 if (element instanceof String) return (String) element;
-                String computed = ReadAction.compute(() -> delegate.getElementName(element));
+                String computed = ReadActionCompatKt.computeReadAction(() -> delegate.getElementName(element));
                 return computed != null ? computed : element.toString();
             }
 
@@ -1292,7 +1303,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             @Override
             public String getFullName(Object element) {
                 if (element instanceof String) return (String) element;
-                return ReadAction.compute(() -> delegate.getFullName(element));
+                return ReadActionCompatKt.computeReadAction(() -> delegate.getFullName(element));
             }
 
             @Override
@@ -1426,9 +1437,17 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
         cacheText = text;
         cacheResult = result;
         ReverseWrapperFormat format = request.format;
+        // T-QueryModeEntityType：QUERY 档查主表实体用于类型参数——列名仍恒字符串（生成侧
+        // SqlToJavaConverter.generateCode 按 QUERY → TYPE_ONLY 处理），实体只进类型参数与头部
+        // 「由表名匹配」注释。此前此处早退渲染空候选，同一 SQL 在该档退化为「表名推断占位类 + 请按
+        // 实际类名调整」，与右键 Action 入口行为不一致。
+        //
+        // 查询沿用 QUERY 档既有**同步**调度契约（ReadAction 直读，无后台派发）：UI010 排序用例以
+        // 「QUERY 同步渲染、不派发后台」为参照基准，且 QUERY 档**不缓存**候选（cacheCandidates 保持
+        // null，切到其它档时仍走完整后台流程，不拿过期候选）。
         if (format == ReverseWrapperFormat.QUERY) {
             cacheCandidates = null;
-            render(result, Collections.emptyList(), format, Collections.emptyMap(), request);
+            render(result, findMainCandidatesSynchronously(result), format, Collections.emptyMap(), request);
             return;
         }
         dispatchBackground(() -> {
@@ -1495,9 +1514,13 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             Pair<Boolean, Set<String>>> resolveReversePayload(
             Project project, SqlReverseResult result, String caller) {
         try {
-            return ReadAction.compute(() -> {
-                List<SqlToJavaConverter.EntityCandidate> candidates =
-                        SqlToJavaConverter.INSTANCE.findCandidates(project, result.tableName());
+            return ReadActionCompatKt.computeReadAction(() -> {
+                List<SqlToJavaConverter.EntityCandidate> candidates = mainCandidatesForTest != null
+                        ? mainCandidatesForTest.invoke(result.tableName())
+                        : null;
+                if (candidates == null) {
+                    candidates = SqlToJavaConverter.INSTANCE.findCandidates(project, result.tableName());
+                }
                 // T-M37 P1：副表**全部**候选（alias → 列表；零/无别名 → 空），EDT 层按 joins 顺序分发
                 Map<String, List<SqlToJavaConverter.EntityCandidate>> subCandidates =
                         SqlToJavaConverter.INSTANCE.findSubEntityCandidates(project, result.joins());
@@ -1537,7 +1560,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
         dispatchBackground(() -> {
             Pair<Map<Integer, List<SqlToJavaConverter.EntityCandidate>>,
                     Map<Integer, Map<String, List<SqlToJavaConverter.EntityCandidate>>>> pair =
-                    ReadAction.compute(() -> SqlToJavaConverter.INSTANCE.findCandidatesBatch(project, parseResults));
+                    ReadActionCompatKt.computeReadAction(() -> SqlToJavaConverter.INSTANCE.findCandidatesBatch(project, parseResults));
             // 3. EDT 生成 + 拼接
             dispatchUi(request, () -> {
                 ReverseWrapperFormat format = request.format;
@@ -1585,6 +1608,29 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
     }
 
     /**
+     * T-QueryModeEntityType：QUERY 档主表候选<b>同步</b>查找（ReadAction 直读，不派发后台）——
+     * 与 {@code convert} 其它档的后台查找同源（{@code SqlToJavaConverter.findCandidates}），仅调用时机不同：
+     * QUERY 档保持「同步渲染、无后台派发」的既有调度契约（UI010 排序用例以此为参照基准）。
+     * PSI 读失败降级为「无候选」（JVM 级 fatal 仍透传，与后台路径同口径）。
+     */
+    private List<SqlToJavaConverter.EntityCandidate> findMainCandidatesSynchronously(SqlReverseResult result) {
+        try {
+            return ReadActionCompatKt.computeReadAction(() -> {
+                List<SqlToJavaConverter.EntityCandidate> injected = mainCandidatesForTest != null
+                        ? mainCandidatesForTest.invoke(result.tableName())
+                        : null;
+                return injected != null
+                        ? injected
+                        : SqlToJavaConverter.INSTANCE.findCandidates(project, result.tableName());
+            });
+        } catch (Throwable t) {
+            // T-FP-03 收口：JVM 级 fatal 透传（PSI 读失败才降级为「无候选」）
+            if (FatalErrors.isFatal(t)) throw (Error) t;
+            return Collections.emptyList();
+        }
+    }
+
+    /**
      * 实体选择弹窗（自动推断兜底/多表一次多选）：
      * 弹窗前先写回落结果（取消后不空白），确认后按选中实体重新生成。
      */
@@ -1629,7 +1675,8 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             // 后台 ReadAction 解析后回 EDT 回填缓存并渲染（对齐 convert 的既有异步模式）。
             dispatchBackground(() -> {
                 // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                Object[] resolved = ReadAction.compute(() -> {
+                // （本文件已统一走 ReadActionCompatKt.computeReadAction 门面，见 util/ReadActionCompatKt）
+                Object[] resolved = ReadActionCompatKt.computeReadAction(() -> {
                     PsiClass mainPsi = selections.get(EntitySelectionDialog.MAIN_KEY);
                     SqlToJavaConverter.EntityCandidate main = mainPsi != null
                             ? SqlToJavaConverter.INSTANCE.candidateOf(mainPsi) : null;
@@ -1722,7 +1769,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
             }
             // T-M44 审计兜底：候选 PSI 读取（name/containingFile）须在 ReadAction 内（EDT 同步）
             final int nextIndex = i + 1;
-            List<SqlSelectionDialog.Row> displayTexts = ReadAction.compute(() -> candidates.stream().map(c ->
+            List<SqlSelectionDialog.Row> displayTexts = ReadActionCompatKt.computeReadAction(() -> candidates.stream().map(c ->
                     SqlSelectionDialog.Row.of(
                             c.psiClass().getName() + "（表 " + c.tableInfo().getTableName() + "）",
                             cn.song.mybatisplus.visualizer.ui.SqlSelectionDialogKt.entityCandidateSubtitle(c.psiClass())
@@ -1793,16 +1840,16 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
         }
         ReverseWrapperFormat format = request.format;
         List<SqlToJavaConverter.EntityCandidate> candidates = cacheCandidates;
-        if (format == ReverseWrapperFormat.QUERY || candidates == null) {
-            // QUERY 形态或从未查过实体（QUERY 切换来）→ 重新走完整流程（同步/后台自适应）
-            if (format == ReverseWrapperFormat.QUERY) {
-                render(cacheResult, Collections.emptyList(), format, Collections.emptyMap(), request);
-            } else {
-                convert();
-            }
+        if (candidates == null) {
+            // 从未查过实体（实体查找尚未完成就切档，或缓存已被输入变更清空）→ 重新走完整流程
+            convert();
             return;
         }
-        render(cacheResult, candidates, format, cacheSubEntities, request);
+        // T-QueryModeEntityType：QUERY 档复用已查到的候选（类型参数用实体名，列名仍恒字符串），
+        // 副实体不参与该档渲染；其余档沿用缓存的副实体归属。
+        Map<String, JavaCodeGenerator.EntityTarget> subEntities =
+                format == ReverseWrapperFormat.QUERY ? Collections.emptyMap() : cacheSubEntities;
+        render(cacheResult, candidates, format, subEntities, request);
     }
 
     /** T-M37：多表 JOIN 状态提示（生成 MPJ 形态说明）。 */
@@ -1833,7 +1880,7 @@ public class SqlToJavaPanel extends JPanel implements Disposable {
         dispatchBackground(() -> {
             Pair<Boolean, Set<String>> pair;
             try {
-                pair = ReadAction.compute(() -> new Pair<>(
+                pair = ReadActionCompatKt.computeReadAction(() -> new Pair<>(
                         SqlToJavaConverter.INSTANCE.invocationHasMpj(project, caller),
                         SqlToJavaConverter.INSTANCE.invocationMethods(project, caller)));
             } catch (Throwable t) {
@@ -1933,8 +1980,10 @@ String code1 = generateCodeOrReport(result, candidates.get(0), format, subEntiti
                     "reverse.panel.status.entity",
                     candidates.get(0).psiClass().getName() != null ? candidates.get(0).psiClass().getName() : "")), false);
         } else {
-            // 开关关闭 → 不弹任何选择框，取第一个（纯自动推断）
-            if (!manualEntitySelectionEnabled()) {
+            // 开关关闭 → 不弹任何选择框，取第一个（纯自动推断）；
+            // T-QueryModeEntityType：QUERY 档同样不弹（列名恒字符串，选哪个实体只影响类型参数，
+            // 多候选按首项取并明示，与开关关闭路径同一口径）
+            if (format == ReverseWrapperFormat.QUERY || !manualEntitySelectionEnabled()) {
                 String code2 = generateCodeOrReport(result, candidates.get(0), format, subEntities);
                 if (code2 == null) return;
                 setResultText(code2, request);
@@ -1960,7 +2009,7 @@ String code1 = generateCodeOrReport(result, candidates.get(0), format, subEntiti
             }
             // 多候选弹窗（EDT；displayTexts 仿主表候选用法）——选完继续处理后续副表
             // T-M44 审计兜底：候选 PSI 读取（name/containingFile）须在 ReadAction 内（EDT 同步）
-            List<SqlSelectionDialog.Row> displayTexts = ReadAction.compute(() -> candidates.stream().map(c ->
+            List<SqlSelectionDialog.Row> displayTexts = ReadActionCompatKt.computeReadAction(() -> candidates.stream().map(c ->
                     SqlSelectionDialog.Row.of(
                             c.psiClass().getName() + "（表 " + c.tableInfo().getTableName() + "）",
                             cn.song.mybatisplus.visualizer.ui.SqlSelectionDialogKt.entityCandidateSubtitle(c.psiClass())
