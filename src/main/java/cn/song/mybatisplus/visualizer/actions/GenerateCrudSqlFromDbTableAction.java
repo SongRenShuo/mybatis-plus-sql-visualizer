@@ -4,13 +4,13 @@ import cn.song.mybatisplus.visualizer.database.DbTableSpecAdapter;
 import cn.song.mybatisplus.visualizer.generator.CrudStatement;
 import cn.song.mybatisplus.visualizer.generator.CrudSqlGenerator;
 import cn.song.mybatisplus.visualizer.generator.CrudTableSpec;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.database.psi.DbTable;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Pair;
 import com.intellij.psi.PsiElement;
@@ -54,10 +54,9 @@ public final class GenerateCrudSqlFromDbTableAction extends AnAction {
         if (tables.isEmpty()) {
             return;
         }
-        // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         List<Pair<String, List<CrudStatement>>> payload;
         try {
-            payload = ReadAction.compute(() -> {
+            payload = ReadActionCompatKt.computeReadAction(() -> {
                 List<Pair<String, List<CrudStatement>>> result = new ArrayList<>();
                 for (DbTable table : tables) {
                     CrudTableSpec spec = DbTableSpecAdapter.toSpec(table);
