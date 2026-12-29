@@ -17,7 +17,8 @@ package cn.song.mybatisplus.visualizer.util;
  *       {@code IncompatibleClassChangeError}）：类加载/链接失败是<b>环境或构建损坏</b>，不是「可选能力缺失」——
  *       后者由 {@code ClassNotFoundException}（普通异常，仍走既有降级）表达。吞掉 {@code NoClassDefFoundError}
  *       等于把「插件/依赖装坏了」伪装成「该功能不支持」，用户无从下手；</li>
- *   <li>{@link ThreadDeath}：{@code Thread.stop()} 遗留的异步终止信号，吞掉会破坏线程终止契约。</li>
+ *   <li>{@code java.lang.ThreadDeath}：{@code Thread.stop()} 遗留的异步终止信号，吞掉会破坏线程终止契约
+ *       （该类在 JDK 20+ 已废弃，故 {@link #isFatal} 按类名取用、不在源码里直接引用类型）。</li>
  * </ul>
  *
  * <p><b>其余 {@code Error} 子类（如 {@code AssertionError}）刻意不算 fatal</b>：断言失败是编程错误的显式信号，
@@ -52,8 +53,28 @@ public final class FatalErrors {
     private FatalErrors() {
     }
 
-    /** {@code t} 是否 JVM 级致命错误（白名单三类及其子类）。纯函数、无副作用、无平台依赖。 */
+    /** {@code java.lang.ThreadDeath}（JDK 20+ 废弃，故运行期按名取，不在源码里写死引用）。 */
+    private static final Class<?> THREAD_DEATH = resolveThreadDeath();
+
+    private static Class<?> resolveThreadDeath() {
+        // master 侧 runCatching { Class.forName(...) }.getOrNull() 的降级面
+        try {
+            return Class.forName("java.lang.ThreadDeath");
+        } catch (ClassNotFoundException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /**
+     * {@code t} 是否 JVM 级致命错误（白名单三类及其子类）。纯函数、无副作用、无平台依赖。
+     *
+     * <p>T-UsageViolations P2：第三类原写成 {@code t instanceof ThreadDeath}——{@code java.lang.ThreadDeath}
+     * 在 JDK 20+ 已 {@code @Deprecated(forRemoval)}（{@code Thread.stop()} 一并废弃），直接引用会被
+     * verifyGate 记 forRemoval。改用 {@code Class.isInstance} 判同一个类：命中面（含子类）逐字等价，
+     * 只是不再在字节码里引用废弃类型。</p>
+     */
     public static boolean isFatal(Throwable t) {
-        return t instanceof VirtualMachineError || t instanceof LinkageError || t instanceof ThreadDeath;
+        return t instanceof VirtualMachineError || t instanceof LinkageError
+                || (THREAD_DEATH != null && THREAD_DEATH.isInstance(t));
     }
 }
