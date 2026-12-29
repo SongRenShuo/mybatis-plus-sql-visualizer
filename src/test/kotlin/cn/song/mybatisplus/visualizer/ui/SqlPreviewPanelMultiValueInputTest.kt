@@ -170,9 +170,29 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     }
 
     /** 夹具：一条带单值输入框的 wrapper 动态条件（条件值框 = [conditionValueField]）。 */
-    private fun openWrapperConditionPanel(): SqlPreviewPanel {
+    private fun openWrapperConditionPanel(inCondition: Boolean = false): SqlPreviewPanel {
+        // D337 / FR-0057：条件值框上的多值图标只对 **In 条件** 挂载——默认夹具保持 `=` 条件
+        // （负例锚点），IN 变体经 [inCondition] 切换（正例锚点，statement 通道判据）。
+        val condition: Condition = if (inCondition) {
+            Condition.In(
+                ColumnRef("code"), false, listOf(SqlValue.Placeholder("param1")),
+                ConditionToggle(
+                    "c0", "StringUtils.isNotBlank(param1)", true,
+                    "code IN (?)", "param1", listOf("param1"),
+                ),
+            )
+        } else {
+            Condition.Simple(
+                ColumnRef("code"), "=", SqlValue.Placeholder("param1"),
+                ConditionToggle(
+                    "c0", "StringUtils.isNotBlank(param1)", true,
+                    "code = ?", "param1", listOf("param1"),
+                ),
+            )
+        }
+        val label = if (inCondition) "code IN (?)" else "code = ?"
         val view = ConditionView(
-            "c0", "code IN (?)", "StringUtils.isNotBlank(param1)", true,
+            "c0", label, "StringUtils.isNotBlank(param1)", true,
             "param1", listOf("param1"),
         )
         return openPanel(
@@ -198,15 +218,7 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
                             ),
                         ),
                         emptyList(),
-                        listOf(
-                            Condition.In(
-                                ColumnRef("code"), false, listOf(SqlValue.Placeholder("param1")),
-                                ConditionToggle(
-                                    "c0", "StringUtils.isNotBlank(param1)", true,
-                                    "code IN (?)", "param1", listOf("param1"),
-                                ),
-                            ),
-                        ),
+                        listOf(condition),
                     ),
                     MySqlDialect.INSTANCE,
                     false,
@@ -354,12 +366,16 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
     // ------------------------------------------------------------------
 
     fun testConditionValueBoxMultilineTextWritesThroughItsOwnCallback() {
-        val p = openWrapperConditionPanel()
+        // D337 / FR-0057：条件值框的多值图标只对 IN 条件挂载——写回链路用例迁到 IN 夹具
+        //（`= / LIKE / BETWEEN` 框上已无入口，见 testNonInConditionBoxHasNoMultiValueExtension）
+        val p = openWrapperConditionPanel(inCondition = true)
         val field = p.conditionValueFieldForTest(0)!!
         applyDialogText(field, "a\nb\nc")
         assertEquals("条件值框写回单行形态", "a,b,c", field.text)
         // 变更链走 onConditionValueChanged：权威态（paramValues）必须同步落地
         assertEquals("条件值框的权威值应同步", "a,b,c", p.paramValuesForTest()["param1"])
+        // IN 条件重渲染后按多值拆分（statement 通道判据端到端）
+        assertTrue("IN 多值渲染：${sqlText(p)}", sqlText(p).contains("IN ('a','b','c')"))
     }
 
     // ------------------------------------------------------------------
@@ -474,8 +490,8 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         assertOneMultiValueExtension(extendable(inList.paramFieldForTest(0), "普通参数值框"), "普通参数值框")
         assertEquals("面板里只有这 1 个多值入口", 1, multiValueFields(inList).size)
 
-        // ② wrapper 条件值框
-        val wrapper = openWrapperConditionPanel()
+        // ② wrapper 条件值框——D337 / FR-0057：只对 IN 条件挂载
+        val wrapper = openWrapperConditionPanel(inCondition = true)
         assertOneMultiValueExtension(
             extendable(wrapper.conditionValueFieldForTest(0), "条件值框"),
             "条件值框",
@@ -485,15 +501,167 @@ class SqlPreviewPanelMultiValueInputTest : BasePlatformTestCase() {
         val foreach = openForEachPanel()
         assertOneMultiValueExtension(extendable(foreach.paramFieldForTest(0), "foreach 值框"), "foreach 值框")
 
-        // ④ iBatis iterate 值框 + ⑤ iBatis 占位符值框（同一面板两个框各 1 个）
+        // ④ iBatis iterate 值框（D337：占位符行是单值绑定，不再挂 ⇒ 面板只剩 1 个入口）
         val ibatis = openIbatisPanel()
         val ibatisFields = multiValueFields(ibatis)
-        assertEquals("iBatis 面板应有 2 个多值入口（iterate + 占位符行）", 2, ibatisFields.size)
+        assertEquals("iBatis 面板应只剩 iterate 1 个多值入口（占位符行已收窄）", 1, ibatisFields.size)
         ibatisFields.forEach { assertOneMultiValueExtension(it, "iBatis 值框") }
         assertTrue(
             "iterate 值框必须被挂上入口",
             ibatisFields.any { it === ibatis.paramFieldForTest(0) },
         )
+    }
+
+    // ------------------------------------------------------------------
+    // D337 / FR-0057：多值图标按 IN 语义收窄（挂载闸门负例 + 兜底通道正例）
+    // ------------------------------------------------------------------
+
+    /** 负例：非 IN 语义的值框不挂多值图标——用户 2026-12-15 截图现场（LIKE/`=`/占位符框全挂标）的回归锚点。 */
+    fun testNonInValueBoxesHaveNoMultiValueExtension() {
+        // ① wrapper `=` 条件值框（默认夹具）
+        val eq = openWrapperConditionPanel()
+        val eqField = extendable(eq.conditionValueFieldForTest(0), "`=` 条件值框")
+        assertEquals("非 IN 条件值框不挂多值图标", 0, eqField!!.extensions.size)
+        assertEquals("`=` 条件面板没有任何多值入口", 0, multiValueFields(eq).size)
+
+        // ② iBatis 占位符值框（`#name#` 单值绑定；iterate 框仍挂）
+        val ibatis = openIbatisPanel()
+        val iterateField = extendable(ibatis.paramFieldForTest(0), "iterate 值框")
+        assertEquals("iterate 值框保持挂载", 1, iterateField!!.extensions.size)
+        val allIbatisFields = valueFields(ibatis)
+        val placeholderField = allIbatisFields.firstOrNull { it !== iterateField }
+        assertNotNull("iBatis 面板应存在占位符值框", placeholderField)
+        assertEquals("iBatis 占位符框（单值绑定）不挂多值图标", 0, placeholderField!!.extensions.size)
+    }
+
+    /**
+     * hint 通道正例（2026-12-15 MapParams 报障的落点）：`paramHints[i].inList=true` 的参数值框挂图标，
+     * 非 IN 参数不挂。MapParams/Criteria 链的 `inList` 现在由 `buildJpaPreviewResult` 从语句模型的
+     * `Condition.In` 占位 source 自动推导，本用例钉住「hint 通道本身能正确挑出那个框」。
+     */
+    fun testHintChannelGrantsIconOnlyToInListParam() {
+        val p = openPanel(
+            PreviewResult(
+                "DELETE FROM t_user WHERE id IN (?) AND status <> ?",
+                "DELETE FROM t_user WHERE id IN (?) AND status <> ?",
+                listOf("ids", "status"),
+                ParameterReplacer.buildParamTable(listOf("ids", "status")),
+                null,
+                "t_user",
+                null,
+                null,
+                null,
+                null,
+                null,
+                listOf(
+                    cn.song.mybatisplus.visualizer.sql.ParamHint(false, null, true),
+                    cn.song.mybatisplus.visualizer.sql.ParamHint(false, null, false),
+                ),
+                emptyList(),
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
+            ),
+        )
+        assertOneMultiValueExtension(extendable(p.paramFieldForTest(0), "IN 参数值框"), "IN 参数值框")
+        val fields = valueFields(p)
+        assertEquals("值框数应为 2", 2, fields.size)
+        assertEquals("非 IN 参数值框不挂多值图标", 0, fields[1].extensions.size)
+        assertEquals("应恰有 1 个框挂多值图标", 1, multiValueFields(p).size)
+    }
+
+    /** 形态兜底通道：旧文本路径 hint 缺失但 SQL 含 `IN (?,?)` ⇒ 图标仍在（对账守卫通过时）。 */
+    fun testShapeFallbackChannelGrantsIconWhenHintsMissing() {
+        val p = openPanel(
+            PreviewResult(
+                "SELECT id FROM t_order WHERE code IN (?, ?)",
+                "SELECT id FROM t_order WHERE code IN (?, ?)",
+                listOf("p1", "p2"),
+                ParameterReplacer.buildParamTable(listOf("p1", "p2")),
+                null,
+                "t_order",
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
+            ),
+        )
+        // O-81 钉死的语义：多 `?` IN 列表形态探测仅**首位**命中（扩面会与逐项回填双拆）——
+        // 闸门与渲染帧同判据，第二位不挂是既有语义的忠实延伸，不是漏挂。
+        assertOneMultiValueExtension(extendable(p.paramFieldForTest(0), "IN 首位参数值框"), "IN 首位参数值框")
+        assertEquals("多 `?` IN 仅首位挂标（O-81 语义）", 1, multiValueFields(p).size)
+    }
+
+    /** 形态兜底通道的对账守卫：`?` 数 ≠ source 数 ⇒ 位序不可靠，一律不挂（宁缺勿错）。 */
+    fun testShapeFallbackChannelGuardRejectsMismatchedCardinality() {
+        val p = openPanel(
+            PreviewResult(
+                "SELECT id FROM t_order WHERE code IN (?, ?)",
+                "SELECT id FROM t_order WHERE code IN (?, ?)",
+                listOf("p1"),
+                ParameterReplacer.buildParamTable(listOf("p1")),
+                null,
+                "t_order",
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
+            ),
+        )
+        assertEquals("对账不符时任何框都不挂多值图标", 0, multiValueFields(p).size)
+    }
+
+    /** 非对账正例的另一面：单值参数（无 IN 形态）hint 缺失 ⇒ 不挂。 */
+    fun testPlainParamWithoutHintsHasNoMultiValueExtension() {
+        val p = openPanel(
+            PreviewResult(
+                "SELECT id FROM t_order WHERE code = ?",
+                "SELECT id FROM t_order WHERE code = ?",
+                listOf("p1"),
+                ParameterReplacer.buildParamTable(listOf("p1")),
+                null,
+                "t_order",
+                null,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                emptyList(),
+            ),
+        )
+        assertEquals("单值参数（无 hint、无 IN 形态）不挂多值图标", 0, multiValueFields(p).size)
     }
 
     /** D333 形态 A 的形态判据：值框旁**不再有**独立按钮（文案 `…` 的 JButton 计数 = 0）。 */
