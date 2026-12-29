@@ -63,23 +63,26 @@ object MyBatisSqlTextFormatter {
      */
     fun format(text: String): String {
         if (text.isBlank()) return text
+        // 语句体在源码里天然整体内移一层（XML 语句体缩进）——先剥公共缩进，产出真正的 0 基线文本，
+        // 外层缩进由调用方统一加回；否则段内缩进会与调用方缩进叠加成双倍
+        val normalized = dedent(text)
         // 不含 `<` 的纯文本 → 整段走内核（最常见形态零 DOM 开销）
-        if (!text.contains('<')) return SqlFormatter.format(text).trim()
+        if (!normalized.contains('<')) return SqlFormatter.format(normalized).trim()
         // 含 `<` 但不是动态块（如 `a < b` 的比较谓词）→ 解析失败回落，不猜
-        val wrapped = wrap(text)
-        val document = runCatching { SecureXml.parse(wrapped) }.getOrNull() ?: return fallback(text)
-        val root = document.documentElement ?: return fallback(text)
+        val wrapped = wrap(normalized)
+        val document = runCatching { SecureXml.parse(wrapped) }.getOrNull() ?: return fallback(normalized)
+        val root = document.documentElement ?: return fallback(normalized)
         // 标签原文提取的基准：包装文本与原文本的偏移恒定（前缀长度），解析成功后按偏移映射
-        val sourceStart = wrapped.indexOf(text)
+        val sourceStart = wrapped.indexOf(normalized)
         anchorSourceOffsets(document, wrapped, sourceStart)
         sbSource.set(document to wrapped)
         try {
-            val sb = StringBuilder(text.length + 64)
+            val sb = StringBuilder(normalized.length + 64)
             appendNode(root, sb, FormatContext())
             val result = sb.toString().trim()
-            if (result.isEmpty()) return fallback(text)
+            if (result.isEmpty()) return fallback(normalized)
             // 安全闸门：指纹不一致 → 放弃（返回原文，绝不静默改语义）
-            if (!safetyCheck(text, result)) return text
+            if (!safetyCheck(normalized, result)) return normalized
             return result
         } finally {
             sbSource.remove()
@@ -87,6 +90,19 @@ object MyBatisSqlTextFormatter {
     }
 
     private fun fallback(text: String): String = SqlFormatter.format(text).trim()
+
+    /**
+     * 剥掉**公共缩进**（所有非空行的最小前导空白）：让 [format] 的输入输出都以 0 列为基线。
+     * 调用方（action 层）负责把外层缩进加回；「已是最简形态」判定也按本函数的形态比。
+     */
+    internal fun dedent(text: String): String {
+        val lines = text.lines()
+        val base = lines.filter { it.isNotBlank() }
+            .map { line -> line.takeWhile { it == ' ' || it == '\t' }.length }
+            .minOrNull() ?: return text
+        if (base == 0) return text
+        return lines.joinToString("\n") { line -> line.drop(minOf(base, line.length)) }
+    }
 
     /**
      * 包一层根元素供 DOM 解析：语句体本身可能是片段（多个文本段 + 多个动态标签并列），

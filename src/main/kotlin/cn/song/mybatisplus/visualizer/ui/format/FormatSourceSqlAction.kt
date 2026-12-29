@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
+import com.intellij.psi.JavaTokenType
 import com.intellij.psi.PsiAnnotation
 import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiArrayInitializerMemberValue
@@ -15,7 +16,7 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiLiteralExpression
-import com.intellij.psi.PsiWhiteSpace
+import com.intellij.psi.PsiPolyadicExpression
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
@@ -135,16 +136,40 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
     }
 
     /**
-     * value 元素是否全部为字符串字面量形态（单值或数组）：
-     * 只做 PSI 结构判定（literal/text block 的 PSI 类），**零常量求值**（update 路径轻量）；
-     * 字面量内的 `\n` 转义由写回时的常量求值路径处理。
+     * value 元素是否全部为字符串字面量形态：单值 / 数组（`@Select({"a", "b"})`）/ `+` 串接
+     * （`@Select("a " + "b")`，截图 1 的主形态）。只做 PSI 结构判定，**零常量求值**（update 路径轻量）；
+     * 字面量内的 `\n` 转义由写回时的求值路径处理。
      */
     private fun allValueLiterals(annotation: PsiAnnotation): Boolean {
         val value = annotation.findAttributeValue(null) ?: return false
-        val initializers = (value as? PsiArrayInitializerMemberValue)?.initializers
-            ?: arrayOf(value)
-        if (initializers.isEmpty()) return false
-        return initializers.all { it is PsiLiteralExpression }
+        return literalGroups(value) != null
+    }
+
+    /**
+     * 把注解 value 拆成「字面量段组」：外层＝数组元素（MyBatis 以空格连接），内层＝`+` 串接的操作数
+     * （MyBatis 直接拼接）。任一处出现非字符串字面量（变量/三元/静态引用/方法调用）→ 返回 null：
+     * 运行时拼接的段无法静态重排（与预览链 `complete=false` 降级语义一致，不猜）。
+     */
+    private fun literalGroups(value: PsiAnnotationMemberValue): List<List<PsiLiteralExpression>>? {
+        if (value is PsiArrayInitializerMemberValue) {
+            val groups = value.initializers.map { literalGroup(it) ?: return null }
+            return groups.ifEmpty { null }
+        }
+        return literalGroup(value)?.let { listOf(it) }
+    }
+
+    /** 单个 value 元素的字面量段（`+` 串接递归展开）；含非字面量操作数 → null。 */
+    private fun literalGroup(value: PsiAnnotationMemberValue): List<PsiLiteralExpression>? {
+        if (value is PsiLiteralExpression) return if (value.value is String) listOf(value) else null
+        if (value is PsiPolyadicExpression) {
+            if (value.operationTokenType != JavaTokenType.PLUS) return null
+            val out = mutableListOf<PsiLiteralExpression>()
+            for (operand in value.operands) {
+                out += literalGroup(operand) ?: return null
+            }
+            return out.ifEmpty { null }
+        }
+        return null
     }
 
     // ------------------------------------------------------------------
@@ -153,45 +178,80 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
 
     private fun formatAnnotation(project: Project, annotation: PsiAnnotation) {
         val value = annotation.findAttributeValue(null) ?: return
-        val initializers = (value as? PsiArrayInitializerMemberValue)?.initializers ?: arrayOf(value)
-        val segments = initializers.filterIsInstance<PsiLiteralExpression>()
+        val groups = literalGroups(value) ?: return
+        val segments = groups.flatten()
         if (segments.isEmpty()) return
 
-        // 段文本：取字面量求值后的内容（与预览链 previewLiteral 同源——computeConstantExpression
-        // 处理 `\n`/文本块/unicode 转义），join 后交给格式化内核
-        val evaluated = segments.map { constantStringOf(it) }
-        if (evaluated.any { it == null }) return
-        val joined = evaluated.filterNotNull().joinToString(" ").trim()
+        // 段文本：字面量求值（`\n`/文本块/unicode 转义由 PSI 完成）；数组元素之间按 MyBatis 规则
+        // 以空格连接、`+` 串接按原样拼接——与预览链 constantExpression 的折叠语义一致
+        val elementTexts = groups.map { group -> group.joinToString("") { (it.value as? String).orEmpty() } }
+        val joined = elementTexts.joinToString(" ").trim()
         if (joined.isEmpty()) return
+        // R4/L-6：`<script>` 外壳不规范（`<script >` / `</script>` 后有内容）→ 不写回
+        //（外壳本身是 SQL 是否进 MyBatis 脚本分支的前提，插件不得替用户改，只提示）
+        val shellIssue = MyBatisSqlTextFormatter.scriptShellIssue(joined)
+        if (shellIssue != null) {
+            notifyShellIssue(project, shellIssue)
+            return
+        }
         val formatted = MyBatisSqlTextFormatter.format(joined)
         if (formatted == joined) {
             notifyUnchanged(project)
             return
         }
 
-        // 段偏移替换：第一段替换为格式化全文，其余段置空串（保持 `"" + "…"` 语法合法）
+        // 段偏移替换：首段承载格式化全文，其余段置空串（保持 `"" + "…"` 语法合法）。
+        // 编辑按 offset **降序**应用——先改前面的段会让后面段的偏移失效（PSI 未提交前
+        // textRange 仍是旧坐标，而 document 偏移已经变了）
         val document = PsiDocumentManager.getInstance(project).getDocument(annotation.containingFile) ?: return
+        val indent = lineIndentAt(document, annotation.textOffset)
+        val edits = buildList {
+            add(segments.first().textRange to quote(formatted, indent))
+            for (rest in segments.drop(1)) add(rest.textRange to "\"\"")
+        }.sortedByDescending { it.first.startOffset }
         val commandName = MpSqlVisualizerBundle.message("format.source.commandName")
         WriteCommandAction.runWriteCommandAction(project, commandName, null, Runnable {
-            document.replaceString(segments.first().textRange.startOffset, segments.first().textRange.endOffset, quote(formatted))
-            for (rest in segments.drop(1)) {
-                document.replaceString(rest.textRange.startOffset, rest.textRange.endOffset, "\"\"")
-            }
+            for ((range, text) in edits) document.replaceString(range.startOffset, range.endOffset, text)
             PsiDocumentManager.getInstance(project).commitDocument(document)
         })
     }
 
-    /** 字面量求值（与 AnnotationSqlPreviewService.constantExpression 同源，简化为字面量形态）。 */
-    private fun constantStringOf(literal: PsiLiteralExpression): String? =
-        (literal.value as? String)?.trim()
-
-    /** 写回字面量：单行文本用普通双引号串；含换行走 text block（保留 JDK 形态，Mapper 常见 11+）。 */
-    private fun quote(text: String): String =
-        if ('\n' in text || '"' in text && text.contains('\n')) {
-            "\"\"\"\n${text}\n\"\"\""
-        } else {
-            "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    /**
+     * 写回字面量：单行文本用普通双引号串；含换行走 text block（JDK 15+ 形态，mapper 源码常见）。
+     *
+     * 三条取值保真口径（平台面测试 `自证_quote文本块_…` + `test注解串接写回_取值与内核产物逐字节一致`
+     * 锁定）：
+     * ① 反斜杠一律转义——text block 同样处理转义序列，`\_` 之类会直接编译失败；
+     * ② 每行与闭合定界符都加同一 [baseIndent]（incidental indentation 剥掉后取值与 [text] 一致，
+     *    闭合定界符的缩进参与最小缩进计算）；
+     * ③ 末行用 `\` 续行符收尾——否则闭合定界符前的换行会**变成 SQL 尾部多出来的 `\n`**
+     *    （text block 的内容含最后一个换行）；[text] 本身以换行结尾时按原样保留。
+     * 注：text block 会剥掉行尾空白（Java 语义），格式化产物行尾无空白，不受影响。
+     */
+    private fun quote(text: String, baseIndent: String = ""): String {
+        if ('\n' !in text) {
+            return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         }
+        val escaped = text.replace("\\", "\\\\").replace("\"\"\"", "\\\"\\\"\\\"")
+        val endsWithNewline = escaped.endsWith("\n")
+        val parts = escaped.split("\n").let { if (endsWithNewline) it.dropLast(1) else it }
+        val body = parts.mapIndexed { index, line ->
+            when {
+                line.isEmpty() -> ""
+                index == parts.lastIndex && !endsWithNewline -> baseIndent + line + "\\"
+                else -> baseIndent + line
+            }
+        }.joinToString("\n")
+        return "\"\"\"\n$body\n$baseIndent\"\"\""
+    }
+
+    /** 行首缩进（[offset] 所在行的前导空白）。 */
+    private fun lineIndentAt(document: com.intellij.openapi.editor.Document, offset: Int): String {
+        val lineStart = document.getLineStartOffset(document.getLineNumber(offset))
+        return document.immutableCharSequence.subSequence(lineStart, offset)
+            .takeWhile { it == ' ' || it == '\t' }
+            .toString()
+    }
 
     // ------------------------------------------------------------------
     // XML：语句体替换
@@ -201,8 +261,10 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         // 语句体 = 混合内容（文本 + 动态子标签）整体文本；骨架保持由内核负责
         val body = tag.value.text
         if (body.isBlank()) return
+        // 比较基线：内核吃进去前会剥掉公共缩进（dedent），所以「已是最简」判定也按剥完的形态比
+        val baseline = MyBatisSqlTextFormatter.dedent(body).trim()
         val formatted = MyBatisSqlTextFormatter.format(body)
-        if (formatted == body.trim()) {
+        if (formatted == baseline) {
             notifyUnchanged(project)
             return
         }
@@ -211,36 +273,50 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         val indented = formatted.lineSequence().joinToString("\n") { line ->
             if (line.isEmpty()) line else indent + line
         }
-        replaceTagBody(project, tag, body, indented)
+        replaceTagBody(project, tag, indented)
     }
 
-    /** 语句体替换：定位首个文本/CDATA 子节点的原文范围，整段替换（骨架子标签在替换文本内已带原文）。 */
-    private fun replaceTagBody(project: Project, tag: XmlTag, originalBody: String, newBody: String) {
+    /**
+     * 语句体替换：只替换**语句体范围**（起始标签的 `>` 之后 → 结束标签的 `</` 之前）。
+     *
+     * 不能按 `tag.children` 取范围——`XmlTag` 的 children 含起始标签 token 与 XmlAttribute，
+     * 按首尾 child 取会把 `<select id="…">` 与 `</select>` 一并替换掉（整条语句 tag 被抹掉、
+     * 文件变成非法 XML；平台面测试 `testXML语句体_只重排语句体_起止标签与属性逐字节不动` 锁定）。
+     */
+    private fun replaceTagBody(project: Project, tag: XmlTag, newBody: String) {
         val document = PsiDocumentManager.getInstance(project).getDocument(tag.containingFile) ?: return
-        // tag.value.text 是解码后文本；原文范围取「首子节点起 → 末子节点止」（含子标签与文本）
-        val children = tag.children
-        var start = -1
-        var end = -1
-        for (child in children) {
-            if (child is PsiWhiteSpace) continue
-            if (child.textRange.startOffset < tag.textRange.startOffset) continue
-            if (child.textRange.endOffset > tag.textRange.endOffset) continue
-            if (start < 0) start = child.textRange.startOffset
-            end = child.textRange.endOffset
-        }
-        if (start < 0 || end <= start) return
+        val chars = document.immutableCharSequence
+        val tagStart = tag.textRange.startOffset
+        val tagEnd = tag.textRange.endOffset
+        val startTagEnd = startTagEndOffset(chars, tagStart, tagEnd) ?: return
+        val endTagStart = chars.lastIndexOf("</", tagEnd - 1)
+        if (endTagStart < startTagEnd) return // 自闭合 / 无结束标签：没有可替换的语句体
+        val replacement = "\n" + newBody + "\n" + lineIndentAt(document, tagStart)
         val commandName = MpSqlVisualizerBundle.message("format.source.commandName")
         WriteCommandAction.runWriteCommandAction(project, commandName, null, Runnable {
-            document.replaceString(start, end, "\n" + newBody + "\n" + indentOf(tag, document))
+            document.replaceString(startTagEnd, endTagStart, replacement)
             PsiDocumentManager.getInstance(project).commitDocument(document)
         })
     }
 
-    private fun indentOf(tag: XmlTag, document: com.intellij.openapi.editor.Document): String {
-        val line = document.getLineNumber(tag.textOffset)
-        val lineStart = document.getLineStartOffset(line)
-        val prefix = document.text.substring(lineStart, tag.textOffset)
-        return prefix.takeWhile { it == ' ' || it == '\t' }
+    /**
+     * 起始标签闭合 `>` 之后的位置（引号域内的 `>` 不算——`test="a > b"` 合法且常见）。
+     * 只在 [from]..[limit]（语句 tag 自身范围）内扫描。
+     */
+    private fun startTagEndOffset(chars: CharSequence, from: Int, limit: Int): Int? {
+        var i = from
+        var quote: Char? = null
+        while (i < limit) {
+            val c = chars[i]
+            val q = quote
+            when {
+                q != null -> if (c == q) quote = null
+                c == '\'' || c == '"' -> quote = c
+                c == '>' -> return i + 1
+            }
+            i++
+        }
+        return null
     }
 
     // ------------------------------------------------------------------
@@ -248,13 +324,24 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
     // ------------------------------------------------------------------
 
     private fun notifyUnchanged(project: Project) {
+        notify(project, MpSqlVisualizerBundle.message("format.source.alreadyFormatted"),
+            com.intellij.notification.NotificationType.INFORMATION)
+    }
+
+    /** R4 外壳不规范：不写回，给可见提示（`<script >` 会整段漏进 SQL、`</script>` 后有内容会解析炸）。 */
+    private fun notifyShellIssue(project: Project, issue: String) {
+        notify(project, MpSqlVisualizerBundle.message("format.source.scriptShellIssue", issue),
+            com.intellij.notification.NotificationType.WARNING)
+    }
+
+    private fun notify(project: Project, content: String, type: com.intellij.notification.NotificationType) {
         if (com.intellij.openapi.application.ApplicationManager.getApplication().isUnitTestMode) return
         runCatching {
             com.intellij.notification.Notification(
                 NOTIFICATION_GROUP_ID,
                 MpSqlVisualizerBundle.message("format.source.title"),
-                MpSqlVisualizerBundle.message("format.source.alreadyFormatted"),
-                com.intellij.notification.NotificationType.INFORMATION,
+                content,
+                type,
             ).notify(project)
         }
     }
