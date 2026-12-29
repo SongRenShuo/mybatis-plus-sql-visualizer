@@ -1,5 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.format
 
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.EditorFactoryEvent
 import com.intellij.openapi.editor.event.EditorFactoryListener
 import com.intellij.openapi.project.Project
@@ -24,6 +26,12 @@ import com.intellij.psi.PsiFile
 class ReformatCodeTakeoverActivity : ProjectActivity {
 
     override suspend fun execute(project: Project) {
+        /** 文件级 O(1) 判定：mapper XML / Java 源码才值得打标（不读索引、不 resolve）。 */
+        fun isCandidate(editor: Editor): Boolean {
+            val file: PsiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: return false
+            return ReformatCodeTakeover.isCandidateFile(file.name)
+        }
+
         val listener = object : EditorFactoryListener {
             override fun editorCreated(event: EditorFactoryEvent) {
                 val editor = event.editor
@@ -37,13 +45,32 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
                     ReformatCodeTakeover.uninstall(event.editor)
                 }
             }
-
-            /** 文件级 O(1) 判定：mapper XML / Java 源码才值得打标（不读索引、不 resolve）。 */
-            private fun isCandidate(editor: com.intellij.openapi.editor.Editor): Boolean {
-                val file: PsiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: return false
-                return ReformatCodeTakeover.isCandidateFile(file.name)
-            }
         }
-        com.intellij.openapi.editor.EditorFactory.getInstance().addEditorFactoryListener(listener, project)
+        val factory = EditorFactory.getInstance()
+        factory.addEditorFactoryListener(listener, project)
+        markExistingEditors(project)
+    }
+
+    companion object {
+        /**
+         * 给**已存在**的编辑器补标：会话恢复的页签在 `postStartupActivity` **之前**就已创建，
+         * `EditorFactoryListener` 只覆盖「之后新建」的——不补这一步，重启后被恢复出来的编辑器
+         * 永远不打标、全局 `ReformatCode` 也从未换入（243 真机实测：重启后 Ctrl+Alt+L 走原生
+         * Reformat，只有新开的页签才吃接管）。
+         *
+         * @return 本次新打标的编辑器数（测试/排障读数）
+         */
+        internal fun markExistingEditors(project: Project): Int {
+            var marked = 0
+            for (editor in EditorFactory.getInstance().allEditors) {
+                if (editor.project !== project) continue
+                val file: PsiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: continue
+                if (!ReformatCodeTakeover.isCandidateFile(file.name)) continue
+                if (ReformatCodeTakeover.isMarked(editor)) continue
+                ReformatCodeTakeover.install(editor)
+                marked++
+            }
+            return marked
+        }
     }
 }
