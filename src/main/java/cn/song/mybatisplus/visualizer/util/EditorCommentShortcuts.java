@@ -1,10 +1,10 @@
 // T-SyncK2JMaster482 自 master util/EditorCommentShortcuts.kt 移植（T-PreviewLineCommentDash O-134/D136）
 package cn.song.mybatisplus.visualizer.util;
 
-import com.intellij.ide.lightEdit.LightEditCompatible;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.AnActionWrapper;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.application.ApplicationManager;
@@ -12,7 +12,6 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.TextRange;
@@ -255,14 +254,34 @@ public final class EditorCommentShortcuts {
 
     /**
      * 换入的动作：打标编辑器 → 本地逐行切换；其余 → <b>原样委托平台原动作</b>（update/actionPerformed 双向，
-     * 零行为差异）。{@code DumbAware} + {@code LightEditCompatible} 与原动作（{@code CommentByLineCommentAction} 实现两者）
-     * 对齐——否则换入后在索引/轻编辑态会被平台整体禁用，Ctrl+/ 在所有编辑器里失效（回归）。
+     * 零行为差异）。
+     *
+     * <h2>为什么继承 {@link AnActionWrapper}（T-UsageViolations P5）</h2>
+     *
+     * <p>换入件必须<b>继承</b>平台原动作（{@code CommentByLineCommentAction}）的 {@code DumbAware} 与轻编辑
+     * （LightEdit）兼容性——否则换入后在索引态/轻编辑态会被平台整体禁用，Ctrl+/ 在所有编辑器里失效（回归）。
+     * 原实现靠「{@code DumbAwareAction()} + 显式 {@code LightEditCompatible}」复刻这两个标记，但
+     * {@code com.intellij.ide.lightEdit.LightEditCompatible} 是 {@code @ApiStatus.Experimental}（243 字节码
+     * 实证：该接口只剩一个 {@code @ApiStatus.Experimental} 注解，无方法），verifyPlugin 记 experimental usage，
+     * 且平台<b>没有</b>非 experimental 的替代标记接口。</p>
+     *
+     * <p>改走平台自带的委托抽象 {@link AnActionWrapper}：它本就是「包一个原动作」的标准形态，且
+     * {@code ActionUtil.isActionLightEditCompatible(AnAction)}（243 字节码实证，{@code ActionUtil} 私有静态
+     * 方法）对 {@code AnActionWrapper} <b>递归到 {@code getDelegate()}</b>——原动作是
+     * {@code LightEditCompatible}，于是本换入件判定为兼容，轻编辑态行为逐字不变。同一字节码里的另一条判据
+     * 「{@code ActionGroup} 且 {@code isDumbAware()}」与本类无关。</p>
+     *
+     * <p>顺带对齐的两项（都来自 {@code AnActionWrapper} 的委托实现）：{@code isDumbAware()} → 原动作（真）、
+     * {@code getActionUpdateThread()} → 原动作声明的 <b>BGT</b>（此前因覆写 {@code update} 落 EDT）。
+     * {@code update} 体内只读 {@code EDITOR} 数据键与 {@code document.isWritable} / {@code editor.isViewer}
+     * 字段，无 PSI/Swing，BGT 上合法（与原动作同线程）。</p>
      */
-    public static class DashLineCommentAction extends DumbAwareAction implements LightEditCompatible {
+    public static class DashLineCommentAction extends AnActionWrapper {
 
         private final AnAction original;
 
         public DashLineCommentAction(@NotNull AnAction original) {
+            super(original);
             this.original = original;
             // 换入的是同一 action id：菜单/工具栏文案与图标沿用原动作模板，表现层不得退化
             getTemplatePresentation().copyFrom(original.getTemplatePresentation());
