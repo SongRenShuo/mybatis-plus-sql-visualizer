@@ -405,4 +405,29 @@ public class SqlLogFileReaderTest {
         assertTrue("计数缝必须可用（冷线程首次解析应记录到 formatter 构造），实际 " + deltas[0], deltas[0] >= 1);
         assertEquals("同格式第二次解析必须命中缓存（不新建 formatter），实际计数 +" + deltas[1], 0, deltas[1]);
     }
+
+    // ---------- T-LogLaunchIdentity：新格式读回启动身份两字段 ----------
+
+    @Test
+    public void 解析新版格式_读回启动身份两字段() throws Exception {
+        String payload = SqlLogParamCodec.encodeEntry(new LogSqlEntry(
+            "SELECT 1",
+            "SELECT 1",
+            List.<LogSqlParam>of(),
+            System.currentTimeMillis(),
+            null, null, null, null, null, 0,
+            List.<kotlin.Pair<String, Integer>>of(), null, null, null, 0L,
+            null, null, null, null, null, null, null,
+            CaptureProvenance.UNKNOWN, null,
+            List.<String>of(), false, false, null,
+            "demo",
+            "com.example.JoinDemoApplication"
+        ));
+        String content = "-- source: a/A.java:9 | time: 5ms | 2026-08-25 10:00:00.123 --\n"
+            + "-- pd: " + payload + " --\n"
+            + "SELECT 1\n\n";
+        LogSqlEntry entry = SqlLogFileReader.INSTANCE.parseContent(content).get(0);
+        assertEquals("demo", entry.launchModuleName());
+        assertEquals("com.example.JoinDemoApplication", entry.launchMainClass());
+    }
 }
