@@ -1,6 +1,5 @@
 package cn.song.mybatisplus.visualizer.psi.jpa;
 
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootModificationTracker;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -218,7 +217,8 @@ public final class HibernateNamingConfigProbe {
         VirtualFile resourcesDir = layout != null ? layout.resourcesDir : null;
         if (layout == null || resourcesDir == null) {
             // 模块不可知，或模块没有 src/main/resources（既有回落判据，20261013 起；用例钉住）
-            return cached(project, PROJECT_WIDE_KEY, 0L, () -> ReadAction.compute(() -> {
+            return cached(project, PROJECT_WIDE_KEY, 0L,
+                    () -> cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
                 if (scanProjectConfigs(project)) return HIT_PROJECT;
                 if (sourcesReferenceComponentPathStrategy(project, GlobalSearchScope.projectScope(project))) {
                     return HIT_PROJECT;
@@ -228,7 +228,7 @@ public final class HibernateNamingConfigProbe {
             }));
         }
         return cached(project, layout.root.getPath(), moduleContentSignature(layout),
-                () -> ReadAction.compute(() -> {
+                () -> cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
                     GlobalSearchScope scope = moduleScope(project, layout.root);
                     if (scanResourcesDir(resourcesDir)) return HIT_MODULE_RESOURCES;
                     if (sourcesReferenceComponentPathStrategy(project, scope)) return HIT_MODULE_SOURCE;
