@@ -121,9 +121,9 @@ class IdePluginMarketplaceRouteTest {
         val errors = mutableListOf<String>()
 
         val callbacks = IdePluginMarketplaceRoute.InstallCallbacks(
-            onSuccess = { outcomes += it },
-            onCancel = { cancels += "cancel" },
-            onError = { errors += "error" },
+            { outcomes += it },
+            { cancels += "cancel" },
+            { errors += "error" },
         )
     }
 
@@ -157,7 +157,7 @@ class IdePluginMarketplaceRouteTest {
         IdePluginMarketplaceRoute.onMatchedUpdate(
             null,
             IdePluginMarketplaceRoute.defaultCallbacks(null, marketplaceManifest().version),
-            restartInstaller = {},
+            {},
         )
         assertEquals("热装成功不得打开插件页", emptyList<String>(), opened)
     }
