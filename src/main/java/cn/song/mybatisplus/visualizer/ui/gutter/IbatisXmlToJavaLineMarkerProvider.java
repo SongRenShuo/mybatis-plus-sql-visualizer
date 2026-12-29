@@ -4,10 +4,10 @@ import cn.song.mybatisplus.visualizer.config.PluginSettings;
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons;
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
 import com.intellij.codeInsight.daemon.LineMarkerInfo;
 import com.intellij.codeInsight.daemon.LineMarkerProvider;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.DumbService;
@@ -245,7 +245,7 @@ public class IbatisXmlToJavaLineMarkerProvider implements LineMarkerProvider {
             String namespace = IbatisXmlStatementTargets.rootNamespace(tag.getContainingFile());
             PsiLiteralExpression target;
             try {
-                target = ReadAction.compute(() ->
+                target = ReadActionCompatKt.computeReadAction(() ->
                         IbatisJavaCallSites.findFirstCallLiteral(project, namespace, statementId));
             } catch (Throwable t) {
                 target = null;
