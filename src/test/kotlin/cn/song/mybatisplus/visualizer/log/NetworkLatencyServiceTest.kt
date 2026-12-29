@@ -288,16 +288,27 @@ class NetworkLatencyServiceTest : BasePlatformTestCase() {
         service.recordSampleForTest(ep, 210L, now)
         val readings = service.snapshot()
         val slowEntry = LogSqlEntry(
-            rawSql = "SELECT * FROM t_user WHERE id = ?",
-            restoredSql = "SELECT * FROM t_user WHERE id = 1",
-            params = emptyList(),
-            executionTimeMs = 900L,
-            networkEndpoint = ep,
+            "SELECT * FROM t_user WHERE id = ?", "SELECT * FROM t_user WHERE id = 1", emptyList(),
+            System.currentTimeMillis(), null, null, SqlSource.UNKNOWN, 900L,
+            null, 0, emptyList(), emptyList(), null, null, 0L, null,
+            null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+            emptyList(), false, false, ep, null, null,
         )
         assertTrue(NetworkLatencyAttribution.isNetworkSuspect(slowEntry, 200L, readings))
         // 同一条 SQL 换个正常端点 → 不误标
         service.recordSampleForTest("fast.example:3306", 4L, now)
-        val fastEntry = slowEntry.copy(networkEndpoint = "fast.example:3306")
+        val fastEntry = LogSqlEntry(
+            slowEntry.rawSql, slowEntry.restoredSql, slowEntry.params, slowEntry.timestamp,
+            slowEntry.logTimestamp, slowEntry.summary, slowEntry.source, slowEntry.executionTimeMs,
+            slowEntry.sourceFile, slowEntry.sourceLine, slowEntry.sourceCandidates,
+            slowEntry.candidateClasses, slowEntry.stackDigest, slowEntry.threadName,
+            slowEntry.sequenceNumber, slowEntry.mapperStatement, slowEntry.errorText,
+            slowEntry.requestTag, slowEntry.updateCount, slowEntry.databaseName,
+            slowEntry.dialectName, slowEntry.actualSql, slowEntry.captureProvenance,
+            slowEntry.durationKind, slowEntry.candidateMethods, slowEntry.sourceFrameFallback,
+            slowEntry.sourceFrameJarOnly, "fast.example:3306", slowEntry.launchModuleName,
+            slowEntry.launchMainClass,
+        )
         assertFalse(NetworkLatencyAttribution.isNetworkSuspect(fastEntry, 200L, service.snapshot()))
     }
 }
