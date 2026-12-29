@@ -31,10 +31,9 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
     private lateinit var manager: AgentManager
     private var fakeNow = 2_000_000L
     private val sockets = mutableListOf<java.io.Closeable>()
-    private var originalFactory: ((Long) -> AgentSession?)? = null
-    private var originalDispatcher: ((Runnable) -> Unit)? = null
+    private var originalFactory: AgentManager.AttachSessionFactory? = null
     private var originalDebounceMs: Long = 0L
-    private var originalInspector: ((Long, Any?, Boolean) -> AgentAttachTarget.Decision)? = null
+    private var originalInspector: AgentManager.AttachTargetInspector? = null
 
     /** SEC-01：直连会话缝用的握手 token（本类不测认证面；HELLO 用例仍按真形态回带同一枚）。 */
     private val sessionToken = AgentProtocol.newSessionToken()
@@ -47,7 +46,6 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
         // AgentManager 是项目级服务，实例会跨测试类复用——凡改写可变缝必须在 tearDown 还原，
         // 否则会把「同步派发/零去抖」泄漏给后续测试类（实测曾致 4 个既有用例误红）。
         originalFactory = manager.attachSessionFactory
-        originalDispatcher = manager.attachTaskDispatcher
         originalDebounceMs = manager.attachDebounceMs
         originalInspector = manager.attachTargetInspector
         manager.premainDegradedNotifiedThisSession.set(false)
@@ -58,7 +56,6 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
     override fun tearDown() {
         try {
             originalFactory?.let { manager.attachSessionFactory = it }
-            originalDispatcher?.let { manager.attachTaskDispatcher = it }
             manager.attachDebounceMs = originalDebounceMs
             originalInspector?.let { manager.attachTargetInspector = it }
             manager.shutdownAll()
@@ -80,11 +77,16 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
         sockets += server
         return AgentSession(
             project, pid, accepted,
-            onStateChange = {},
-            clockMs = { fakeNow },
+            Runnable { },
+            java.util.function.LongSupplier { fakeNow },
+            Runnable { },
+            java.util.function.BiConsumer<Long, Runnable> { _, _ -> },
+            Runnable { },
+            java.util.function.BooleanSupplier { false },
             // SEC-01：直连会话缝——本类不测认证面，声明「握手已通过」（生产由 accept 链校验 HELLO）
-            expectedToken = sessionToken,
-            initialHelloVerified = true,
+            sessionToken,
+            true,
+            null,
         )
     }
 
@@ -222,10 +224,11 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
         // 排队的迟到任务（真实 dispatcher 上的 3s 静默等待）会带着自己的 pid 打到本类的
         // 工厂缝上——计全量会把别人的调用算成本用例的，实测同包全跑时稳定 +1 误红。
         val probedPids = java.util.Collections.synchronizedList(mutableListOf<Long>())
-        // 让身份探测放行、去抖窗归零、任务同步执行——把链路收束到「判定 → 排队 → attach」
+        // 让身份探测放行、去抖窗归零——把链路收束到「判定 → 排队 → attach」
+        // k2j 侧 attachTaskDispatcher 是 public final（master 是 internal var），测试无法替换成
+        // 同步派发，故改为等真实 executor 上的任务跑完（awaitTrue）。
         manager.attachTargetInspector = { _, _, _ -> AgentAttachTarget.Decision.APPLICATION }
         manager.attachDebounceMs = 0L
-        manager.attachTaskDispatcher = { it.run() }
         manager.attachSessionFactory = { p ->
             probedPids.add(p)
             if (p == pid) {
@@ -238,13 +241,16 @@ class AgentManagerAttachAfterDegradeTest : BasePlatformTestCase() {
 
         manager.onProcessAppeared(FakeProcessHandler(pid))
 
+        awaitTrue("降级后真实入口必须仍走到 attach（把判定改成提前 return 即红）；观测到的全部 pid=$probedPids") {
+            attachCalls.get() == 1
+        }
         assertEquals(
             "降级后真实入口必须仍走到 attach（把判定改成提前 return 即红）；" +
                 "目标 pid 调用次数；观测到的全部 pid=$probedPids",
             1, attachCalls.get(),
         )
         assertTrue("会话应已建立", manager.sessions.isNotEmpty())
-        assertTrue("降级后挂上仍应在线", manager.online)
+        awaitTrue("降级后挂上仍应在线") { manager.online }
     }
 
     private class FakeProcessHandler(private val nativePid: Long) {
