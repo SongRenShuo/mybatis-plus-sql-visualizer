@@ -6,8 +6,10 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.util.io.FileUtil;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.security.MessageDigest;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -160,6 +162,12 @@ public final class PluginUpdateRunner {
      * （规则见 {@link #mergeWithMarketplace}）。**这一步完全受 {@link UpdateSourcePolicy} 约束**：{@code custom} 档
      * 一次市场请求都不发（用户/企业明确选了只走内测，不能反手把他升到正式版，计划 §十二 M3）。</p>
      *
+     * <p>T-UpdateCheckPerf #1（<b>Gitee 优先短路</b>）：清单已得出 {@link CheckResult.Available}（高于当前的新版）
+     * 时<b>直接返回、不探测市场</b>——用户确认「检查更新应优先 Gitee」，且此时市场探测纯属白跑
+     * （常见场景清单已是新 beta、市场最高反而更低）。{@code UpToDate} 仍探测（交叉核对正式版，保住
+     * 「正式版已发、清单落后、市场更高」这一档的双源兜底）；{@code Failure} 也不探测。耗时与短路与否
+     * 由 {@code LOG.info} 埋点记下（#2）。</p>
+     *
      * @param currentVersion 当前插件版本（PluginVersion.current）；不可读视为失败。
      * @param manifestUrl 本次读取的清单地址（T-DevUpdateChannel：开发版通道传
      *   {@code UpdateSource.previewManifestUrl()}）。**刻意排在 {@code fetch} 之前**——Kotlin 的尾随 lambda
@@ -182,6 +190,8 @@ public final class PluginUpdateRunner {
         }
         String url = manifestUrl;
         UpdateSource.logOverrideIfAny(url);
+        long checkStart = System.nanoTime();
+        long giteeStart = System.nanoTime();
         CheckResult single;
         UpdateApi.FetchOutcome outcome = fetch.apply(url);
         if (outcome instanceof UpdateApi.FetchOutcome.NetworkError networkError) {
@@ -202,12 +212,68 @@ public final class PluginUpdateRunner {
                 single = CheckResult.UpToDate.INSTANCE;
             }
         }
-        return mergeWithMarketplace(single, currentVersion, policy, probeEnabled, probe);
+        long giteeMs = elapsedMs(giteeStart);
+        // T-UpdateCheckPerf #1（Gitee 优先短路）：清单已给出「高于当前的新版」⇒ 直接以 Gitee 为准，
+        // **不再探测市场**。此前 `probe()` 在版本比较之前无条件执行（每次「检查更新」都多一条
+        // 195KB / ≈6s 的外网请求），而常见场景清单已是新 beta、市场最高反而更低——探测纯属白跑。
+        // 只短路 `Available`：`UpToDate` 仍走探测，保住「正式版已发、清单落后、市场更高」这一档的
+        // 双源兜底；`Failure` 也不探测（清单侧失败如实报错，不被市场读数盖掉）。
+        if (single instanceof CheckResult.Available availableSingle) {
+            long totalMs = elapsedMs(checkStart);
+            LOG.info(
+                "check: gitee=" + giteeMs + "ms result=Available(" + availableSingle.manifest().version() + ") "
+                    + "shortCircuit=true probe=skipped total=" + totalMs + "ms");
+            return single;
+        }
+        // T-UpdateCheckPerf #2：成功/合并路径此前零日志——给探针套一层计时，记下 probe ms 与结果
+        boolean[] probeCalled = {false};
+        long[] probeMs = {-1L};
+        MarketplaceUpdateProbe.Release[] probeRelease = {null};
+        Supplier<MarketplaceUpdateProbe.Release> timedProbe = () -> {
+            probeCalled[0] = true;
+            long probeStart = System.nanoTime();
+            try {
+                MarketplaceUpdateProbe.Release release = probe.get();
+                probeRelease[0] = release;
+                return release;
+            } finally {
+                probeMs[0] = elapsedMs(probeStart);
+            }
+        };
+        CheckResult merged = mergeWithMarketplace(single, currentVersion, policy, probeEnabled, timedProbe);
+        long totalMs = elapsedMs(checkStart);
+        String probeDesc;
+        if (!probeCalled[0]) {
+            probeDesc = "skipped";
+        } else {
+            probeDesc = "called(" + probeMs[0] + "ms, release="
+                + (probeRelease[0] != null ? probeRelease[0].version() : "null") + ")";
+        }
+        LOG.info(
+            "check: gitee=" + giteeMs + "ms result=" + describe(single) + " probe=" + probeDesc
+                + " merged=" + describe(merged) + " shortCircuit=false total=" + totalMs + "ms");
+        return merged;
+    }
+
+    /** 耗时毫秒（T-UpdateCheckPerf #2 埋点用）：{@code nanoTime} 差值取整毫秒。 */
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000;
+    }
+
+    /** 检查结果的一行摘要（T-UpdateCheckPerf #2 耗时日志用）。 */
+    private static String describe(CheckResult result) {
+        if (result instanceof CheckResult.Available available) return "Available(" + available.manifest().version() + ")";
+        if (result instanceof CheckResult.Failure failure) return "Failure(" + failure.kind() + ")";
+        return "UpToDate";
     }
 
     /**
      * 双源合并（T-ChannelBridge T4，计划 §五 T4 + §十二 M3）：{@code policy = marketplace} 时取
      * {@code max(市场最高, 内测清单最高)}，市场胜出则返回**市场包地址**的 {@link CheckResult.Available}。
+     *
+     * <p>T-UpdateCheckPerf #1：Gitee 优先——{@link #check} 在调用本函数<b>之前</b>已对 {@link CheckResult.Available}
+     * 短路（不探测市场），故本函数实际只会收到 {@code UpToDate} / {@code Failure}（{@code Available} 分支的 baseline
+     * 逻辑保留作防御与「同版本 Gitee 胜」口径）。Gitee 有更新时永远以 Gitee 为准。</p>
      *
      * <p>逐条对齐计划口径：</p>
      * <ul>
@@ -277,8 +343,13 @@ public final class PluginUpdateRunner {
     }
 
     /**
-     * 下载并安装：下载到临时目录 → zip 校验（存在/非空/可打开）→ install seam →
-     * 无论成败清理临时下载文件（动态热替换或脚本调度均由安装层自行持久化/解压）。
+     * 下载并安装：下载到临时目录 → zip 校验（存在/非空/可打开）→ sha256 比对（SEC-04）→
+     * zip 有界守卫 → install seam → 无论成败清理临时下载文件（动态热替换或脚本调度均由
+     * 安装层自行持久化/解压）。
+     *
+     * <p>SEC-04 sha256 口径：清单声明了 {@code sha256}（64 位 hex）则下载完成后实算 zip 摘要比对，
+     * 不匹配即拒装（面向用户可读的失败信息，不触 install）；清单未声明（null——旧清单/市场
+     * 包）跳过校验并 WARN 留痕，行为与历史版本一致。</p>
      *
      * @param indicator 进度（下载 fraction）；可 null。
      * @param download 下载 seam（默认 UpdateApi.download）。
@@ -305,8 +376,46 @@ public final class PluginUpdateRunner {
             if (!isValidZip(temp)) {
                 return new InstallResult.Failed("download is not a valid plugin archive");
             } else {
+                // SEC-04：清单声明了 sha256 才比对；缺失走 WARN 放行（旧清单/市场包兼容面）。
+                // 摘要不匹配/摘要不可算 → 不触有界守卫与 install（拒装即终态，语义同守卫拒绝）
+                DigestCheck digest = verifySha256(temp.toPath(), manifest.sha256());
+                if (digest instanceof DigestCheck.Mismatch) {
+                    LOG.warn("downloadAndInstall: sha256 mismatch — rejected (url=" + manifest.downloadUrl() + ")");
+                    return new InstallResult.Failed(
+                        "更新包校验失败：下载内容与更新清单声明的 SHA-256 不一致，已拒绝安装");
+                } else if (digest instanceof DigestCheck.Unavailable unavailable) {
+                    LOG.warn("downloadAndInstall: sha256 computation failed — rejected: " + unavailable.reason());
+                    return new InstallResult.Failed(
+                        "更新包校验失败：无法计算下载内容的 SHA-256（" + unavailable.reason() + "），已拒绝安装");
+                } else if (digest instanceof DigestCheck.Missing) {
+                    LOG.warn(
+                        "downloadAndInstall: manifest declares no sha256 for version " + manifest.version()
+                            + " — integrity check skipped (url=" + manifest.downloadUrl() + ")");
+                }
+                // SEC-10：清单声明了 signature 才验签；缺失走 WARN 放行（旧清单/市场包兼容面）。
+                // 签名不符/不可验/内置公钥坏 → 拒装——这是来源真实性层，与 sha256 并存双保险；
+                // 任一「声明了却对不上」都不触有界守卫与 install（拒装即终态，语义同 sha256）。
+                UpdateSignatureKt.SigCheck sig = UpdateSignatureKt.verify(temp.toPath(), manifest.signature());
+                if (sig instanceof UpdateSignatureKt.SigCheck.Mismatch) {
+                    LOG.warn("downloadAndInstall: signature mismatch — rejected (url=" + manifest.downloadUrl() + ")");
+                    return new InstallResult.Failed(
+                        "更新包签名校验失败：下载内容与更新清单声明的签名不一致，已拒绝安装");
+                } else if (sig instanceof UpdateSignatureKt.SigCheck.Unavailable unavailable) {
+                    LOG.warn("downloadAndInstall: signature verification failed — rejected: " + unavailable.reason());
+                    return new InstallResult.Failed(
+                        "更新包签名校验失败：无法完成签名校验（" + unavailable.reason() + "），已拒绝安装");
+                } else if (sig instanceof UpdateSignatureKt.SigCheck.InvalidKey invalidKey) {
+                    LOG.warn("downloadAndInstall: built-in public key invalid — rejected: " + invalidKey.reason());
+                    return new InstallResult.Failed(
+                        "更新包签名校验失败：内置公钥无法解析（" + invalidKey.reason() + "），已拒绝安装");
+                } else if (sig instanceof UpdateSignatureKt.SigCheck.Missing) {
+                    LOG.warn(
+                        "downloadAndInstall: manifest declares no signature for version " + manifest.version()
+                            + " — signature check skipped (url=" + manifest.downloadUrl() + ")");
+                }
                 // T-UpdateZipBounds（O-29）：有界守卫——条目数/单条目/总量三重上限 + 头谎报
-                // 截断检测，异常包（zip bomb/谎报头）拦在平台解压器之前（快失败不触平台安装）
+                // 截断检测 + SEC-04 条目名安全（绝对路径/.. /反斜杠/盘符/保留名/尾随点空格），
+                // 异常包（zip bomb/谎报头/zip-slip）拦在平台解压器之前（快失败不触平台安装）
                 UpdateZipGuard.GuardResult guard = UpdateZipGuard.check(temp.toPath());
                 if (guard instanceof UpdateZipGuard.GuardResult.Reject reject) {
                     return new InstallResult.Failed("update package rejected: " + reject.reason());
@@ -441,5 +550,76 @@ public final class PluginUpdateRunner {
         } finally {
             FileUtil.delete(temp);
         }
+    }
+
+    /**
+     * 下载包摘要校验结论（SEC-04）。{@link Ok} = 声明了 sha256 且实算一致；{@link Mismatch} = 声明了
+     * 但不一致（拒装）；{@link Unavailable} = 声明了但实算失败（拒装，宁可误拒不可漏放）；
+     * {@link Missing} = 清单未声明（跳过校验并 WARN，兼容旧清单与市场包）。
+     */
+    public sealed interface DigestCheck {
+
+        /** 声明了 sha256 且实算一致。 */
+        record Ok() implements DigestCheck {
+            /** 单例（Kotlin {@code data object Ok}）。 */
+            public static final Ok INSTANCE = new Ok();
+        }
+
+        /**
+         * 声明了 sha256 但与实算不一致（拒装）。
+         *
+         * @param expected 清单声明的摘要（原文）
+         * @param actual   实算摘要（小写 hex）
+         */
+        record Mismatch(String expected, String actual) implements DigestCheck {
+        }
+
+        /**
+         * 声明了 sha256 但实算失败（拒装）。
+         *
+         * @param reason 实算失败原因
+         */
+        record Unavailable(String reason) implements DigestCheck {
+        }
+
+        /** 清单未声明 sha256（跳过校验并 WARN 放行）。 */
+        record Missing() implements DigestCheck {
+            /** 单例（Kotlin {@code data object Missing}）。 */
+            public static final Missing INSTANCE = new Missing();
+        }
+    }
+
+    /**
+     * 下载包 sha256 校验（SEC-04）：{@code file} 为下载完成的 zip，{@code expectedSha256} 为清单声明的
+     * 摘要（null/空白 = 未声明）。比对前双端小写归一（发布口径恒小写 hex，这里对大写清单值
+     * 容错）；声明值不是 64 位 hex 视为摘要格式坏 → {@link DigestCheck.Mismatch}（安装期拒装，解析层不设卡）。
+     * 实算走流式读取（更新包 10MB 级，一次性缓冲无必要）。
+     */
+    public static DigestCheck verifySha256(Path file, @Nullable String expectedSha256) {
+        String expected = expectedSha256 != null ? expectedSha256.trim() : null;
+        if (expected == null || expected.isEmpty()) return DigestCheck.Missing.INSTANCE;
+        String actual;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream input = Files.newInputStream(file)) {
+                byte[] buf = new byte[64 * 1024];
+                while (true) {
+                    int n = input.read(buf);
+                    if (n < 0) break;
+                    digest.update(buf, 0, n);
+                }
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) {
+                hex.append(String.format("%02x", b & 0xff));
+            }
+            actual = hex.toString();
+        } catch (Throwable it) {
+            return new DigestCheck.Unavailable(it.getMessage() != null ? it.getMessage() : it.toString());
+        }
+        if (actual.equals(expected.toLowerCase(java.util.Locale.ROOT))) {
+            return DigestCheck.Ok.INSTANCE;
+        }
+        return new DigestCheck.Mismatch(expected, actual);
     }
 }
