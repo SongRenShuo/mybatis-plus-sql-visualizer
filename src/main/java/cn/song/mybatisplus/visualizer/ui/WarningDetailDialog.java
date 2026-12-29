@@ -38,6 +38,8 @@ public class WarningDetailDialog extends DialogWrapper {
         super(project, false);
         this.text = text;
         setTitle(MpSqlVisualizerBundle.message("panel.warningDetail.title"));
+        // 插件语言独立于 IDE 语言：createActions 复用了平台 cancelAction，必须按插件 bundle 覆盖。
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"));
         init();
     }
 
