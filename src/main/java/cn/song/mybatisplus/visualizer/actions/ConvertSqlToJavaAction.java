@@ -13,12 +13,12 @@ import cn.song.mybatisplus.visualizer.ui.EntitySelectionDialog;
 import cn.song.mybatisplus.visualizer.ui.JavaCodePreviewDialog;
 import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.SelectionModel;
 import com.intellij.openapi.project.Project;
@@ -96,17 +96,15 @@ public final class ConvertSqlToJavaAction extends AnAction {
             return;
         }
 
-        // 2. 实体查找（PSI 索引访问 → 后台 ReadAction）；QUERY 形态无需实体（跳过查找）
+        // 2. 实体查找（PSI 索引访问 → 后台 ReadAction）。T-QueryModeEntityType：QUERY 档也查主表
+        //    实体——列名仍恒字符串，实体只用于类型参数与头部「由表名匹配」注释（此前跳过查找，
+        //    同一 SQL 在该档退化为 TOrder + 「请按实际类名调整」）。副表实体不参与该档渲染。
         ReverseWrapperFormat format = reverseFormat();
-        if (format == ReverseWrapperFormat.QUERY) {
-            showResult(project, result, Collections.emptyList(), format, Collections.emptyMap());
-            return;
-        }
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             final Pair<List<SqlToJavaConverter.EntityCandidate>, Map<String, List<SqlToJavaConverter.EntityCandidate>>>[] payloadHolder =
                     new Pair[1];
             try {
-                payloadHolder[0] = ReadAction.compute(() -> {
+                payloadHolder[0] = ReadActionCompatKt.computeReadAction(() -> {
                     List<SqlToJavaConverter.EntityCandidate> candidates =
                             SqlToJavaConverter.INSTANCE.findCandidates(project, result.tableName());
                     Map<String, List<SqlToJavaConverter.EntityCandidate>> subCandidates =
@@ -132,7 +130,8 @@ public final class ConvertSqlToJavaAction extends AnAction {
             final kotlin.Pair<Map<Integer, List<SqlToJavaConverter.EntityCandidate>>, Map<Integer, Map<String, List<SqlToJavaConverter.EntityCandidate>>>>[] pairHolder =
                     new kotlin.Pair[1];
             try {
-                pairHolder[0] = ReadAction.compute(() -> SqlToJavaConverter.INSTANCE.findCandidatesBatch(project, parseResults));
+                pairHolder[0] = ReadActionCompatKt.computeReadAction(
+                        () -> SqlToJavaConverter.INSTANCE.findCandidatesBatch(project, parseResults));
             } catch (Throwable t) {
                 pairHolder[0] = new kotlin.Pair<>(Collections.emptyMap(), Collections.emptyMap());
             }
@@ -190,7 +189,10 @@ public final class ConvertSqlToJavaAction extends AnAction {
             @NotNull List<SqlToJavaConverter.EntityCandidate> candidates,
             @NotNull ReverseWrapperFormat format,
             @NotNull Map<String, List<SqlToJavaConverter.EntityCandidate>> subCandidates) {
-        if (manualEntitySelectionEnabled() && (!result.joins().isEmpty() || candidates.isEmpty())) {
+        // T-QueryModeEntityType：QUERY 档不弹实体选择框（列名恒字符串，副实体不参与渲染；
+        // 主实体多候选取首，与面板同口径）
+        boolean queryFormat = format == ReverseWrapperFormat.QUERY;
+        if (!queryFormat && manualEntitySelectionEnabled() && (!result.joins().isEmpty() || candidates.isEmpty())) {
             List<EntitySelectionDialog.TableRow> rows = new ArrayList<>();
             rows.add(new EntitySelectionDialog.TableRow(
                     EntitySelectionDialog.MAIN_KEY,
@@ -220,7 +222,7 @@ public final class ConvertSqlToJavaAction extends AnAction {
                 ApplicationManager.getApplication().executeOnPooledThread(() -> {
                     final kotlin.Pair<SqlToJavaConverter.EntityCandidate, Map<String, JavaCodeGenerator.EntityTarget>>[] resolvedHolder =
                             new kotlin.Pair[1];
-                    resolvedHolder[0] = ReadAction.compute(() -> {
+                    resolvedHolder[0] = ReadActionCompatKt.computeReadAction(() -> {
                         PsiClass mainPsi = selections.get(EntitySelectionDialog.MAIN_KEY);
                         SqlToJavaConverter.EntityCandidate main = mainPsi != null
                                 ? SqlToJavaConverter.INSTANCE.candidateOf(mainPsi) : null;
@@ -259,6 +261,11 @@ public final class ConvertSqlToJavaAction extends AnAction {
         } else if (candidates.size() == 1) {
             showCodeDialog(project, result, candidates.get(0), format);
         } else {
+            // T-QueryModeEntityType：QUERY 档不弹多候选选择框，取首个（只影响类型参数）
+            if (queryFormat) {
+                showCodeDialog(project, result, candidates.get(0), format);
+                return;
+            }
             // 摘要/行文本为纯数据（PSI 已在后台解析），EDT 直接构造
             List<SqlSelectionDialog.Row> displayTexts = candidates.stream().map(c ->
                     SqlSelectionDialog.Row.of(
