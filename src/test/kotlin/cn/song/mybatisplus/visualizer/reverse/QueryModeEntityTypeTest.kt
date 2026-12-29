@@ -35,18 +35,18 @@ class QueryModeEntityTypeTest {
             if (method.name == "getName" || method.name == "name") className else null
         } as PsiClass
         return SqlToJavaConverter.EntityCandidate(
-            psiClass = proxy,
-            tableInfo = TableInfo(
-                entityClassName = className,
-                tableName = tableName,
-                columns = listOf(
-                    ColumnInfo(fieldName = "id", columnName = "id", isId = true),
-                    ColumnInfo(fieldName = "userId", columnName = "user_id"),
-                    ColumnInfo(fieldName = "status", columnName = "status"),
-                    ColumnInfo(fieldName = "createTime", columnName = "create_time"),
-                    ColumnInfo(fieldName = "deleted", columnName = "deleted"),
+            proxy,
+            TableInfo(
+                className,
+                tableName,
+                listOf(
+                    ColumnInfo("id", "id", true),
+                    ColumnInfo("userId", "user_id"),
+                    ColumnInfo("status", "status"),
+                    ColumnInfo("createTime", "create_time"),
+                    ColumnInfo("deleted", "deleted"),
                 ),
-                logicDeleteColumn = "deleted",
+                "deleted",
             ),
         )
     }
@@ -61,6 +61,8 @@ class QueryModeEntityTypeTest {
         SqlToJavaConverter.parse(sql),
         if (withEntity) mockCandidate("Order", "t_order") else null,
         format,
+        null,
+        mapOf(),
     )
 
     // ------------------------------------------------------------------
