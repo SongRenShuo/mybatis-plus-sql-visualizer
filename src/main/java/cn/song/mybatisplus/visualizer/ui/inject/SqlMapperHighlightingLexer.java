@@ -2,8 +2,6 @@
 package cn.song.mybatisplus.visualizer.ui.inject;
 
 import com.intellij.lexer.LexerBase;
-import com.intellij.lexer.RestartableLexer;
-import com.intellij.lexer.TokenIterator;
 import com.intellij.psi.tree.IElementType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -75,14 +73,34 @@ import java.util.Set;
  *
  * <h2>跨 token 状态与增量重扫</h2>
  *
- * <p>子状态必须跨 token 保存（{@code #{} 之后的 token 要知道自己在参数里），故本 lexer 实现
- * {@link RestartableLexer}：<b>状态值 = 该 token 起点处的状态</b>（{@code 0} = SQL 顶层，
- * {@code 1} = {@code #{}} 参数规格，{@code 2+n} = {@code ${}} OGNL 且花括号嵌套深度 n），
- * {@code isRestartableState} 恒真（状态自含全部上下文，任意状态可续扫）。这是注入片段被编辑后
- * 平台增量重着色（LexerEditorHighlighter 从记录状态续扫）依然正确的必要条件——否则会从参数中部
- * 按 SQL 顶层重扫，把闭合 {@code }} 判成普通标点。</p>
+ * <p>子状态必须跨 token 保存（{@code #{} 之后的 token 要知道自己在参数里）：<b>状态值 = 该 token 起点处的
+ * 状态</b>（{@code 0} = SQL 顶层，{@code 1} = {@code #{}} 参数规格，{@code 2+n} = {@code ${}} OGNL 且
+ * 花括号嵌套深度 n），状态自含全部上下文，任意 token 边界都能按记录状态续扫。</p>
+ *
+ * <p><b>不实现 {@code RestartableLexer}（T-UsageViolations P5）</b>：该接口整族
+ * {@code @ApiStatus.Experimental}，verifyPlugin 记 experimental usage，平台无非 experimental 替代。
+ * 去掉后平台按「非 restartable lexer」走增量重着色，仍<b>正确</b>，只是重扫起点变保守——243 的
+ * {@code com.intellij.openapi.editor.ex.util.LexerEditorHighlighter} 字节码逐条实证：</p>
+ *
+ * <ul>
+ *   <li>{@code createStorage()}：{@code lexer instanceof RestartableLexer} → {@code IntBasedStorage}
+ *       （存状态），否则 {@code ShortBasedStorage}（<b>只存 token 序号，不存状态</b>，{@code packData} 的
+ *       符号位记「该处能否作为续扫点」，{@code unpackStateFromData} 直接抛
+ *       {@code UnsupportedOperationException}）；</li>
+ *   <li>{@code canRestart(state)}：非 restartable 时为 {@code state == myInitialState}（本 lexer 的
+ *       {@code myInitialState} 由构造期 {@code lexer.start("")} 后的 {@code getState()} 定为 {@code 0}
+ *       = SQL 顶层）；</li>
+ *   <li>{@code incrementalUpdate}：从「变更点前 2 个 token」那个分段起往更早方向回退，直到
+ *       {@code isInitialState(data)} 为真（非 restartable 时即 {@code data >= 0} ⇔ 该 token 的
+ *       {@code canRestart} 为真 ⇔ 状态是 SQL 顶层），再以 {@code myInitialState} 为初始状态从该 token
+ *       边界重扫。</li>
+ * </ul>
+ *
+ * <p>即：编辑 {@code #{…}}/{@code ${…}} <b>中段</b>时平台会退到该参数之前最近的一个 SQL 顶层 token
+ * 边界重扫，绝不会从参数中部按顶层词法续扫（闭合 {@code }} 不会被误判成普通标点）。代价只是重扫区间
+ * 变长（参数越长越明显），语义不变。</p>
  */
-public class SqlMapperHighlightingLexer extends LexerBase implements RestartableLexer {
+public class SqlMapperHighlightingLexer extends LexerBase {
 
     /**
      * T-SyncK2JMaster179 补漏：iBatis 转义 token 别名。master 定义在 SqlMapperTT.kt，
@@ -144,28 +162,6 @@ public class SqlMapperHighlightingLexer extends LexerBase implements Restartable
     @Override
     public int getState() {
         return state;
-    }
-
-    // ------------------------------------------------------------------
-    // RestartableLexer（增量重扫契约）
-    // ------------------------------------------------------------------
-
-    @Override
-    public int getStartState() {
-        return STATE_SQL;
-    }
-
-    /** 状态自含参数上下文（0/1/2+depth），任意状态都能从对应 token 边界续扫。 */
-    @Override
-    public boolean isRestartableState(int state) {
-        return state >= 0;
-    }
-
-    @Override
-    public void start(@NotNull CharSequence buffer, int startOffset, int endOffset, int initialState,
-                      @Nullable TokenIterator tokenIterator) {
-        // 本 lexer 的续扫只依赖状态（不依赖前序 token 序列），iterator 忽略。
-        start(buffer, startOffset, endOffset, initialState);
     }
 
     @Override
