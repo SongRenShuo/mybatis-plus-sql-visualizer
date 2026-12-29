@@ -65,6 +65,73 @@ public final class UpdateZipGuard {
     }
 
     /**
+     * 条目名安全检查（SEC-04）：拒绝解压面危险的条目名——
+     * ①绝对路径（{@code /} 开头或 Windows 盘符 {@code X:} 前缀）；
+     * ②含 {@code ..} 段（zip-slip 穿目录）；
+     * ③含反斜杠（Windows 解压器按路径分隔符展开成越目录条目；{@code PluginPackageOwnership} 的
+     *    归一化是<b>读取面</b>容错，安装守卫按原样拒绝——本插件发布包一律 {@code /} 分隔）；
+     * ④Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含带扩展名形态如 {@code CON.txt}——
+     *    Windows 解压到这类名字会落到设备文件或直接失败）；
+     * ⑤尾随点/空格（Windows 会静默剥离，形成与清单/校验不一致的落盘名）。
+     *
+     * <p>④⑤<b>逐段</b>判定（不止首段）：Windows 对每个路径分量都按设备名解析、都静默剥离尾随点
+     * 空格——{@code lib/CON/x.jar} 里的目录 {@code CON} 一样会被设备名劫走（解压当场失败留半装态），
+     * {@code lib/x./y.jar} 的落盘名同样与清单不符。</p>
+     *
+     * <p>每条独立判定并给出可读原因；名字先整体按 {@code \n}/{@code \r}/{@code \u0000} 拒（zip 规范允许 UTF-8
+     * 名字里出现控制符，文件系统层不可落盘）。</p>
+     *
+     * @return null = 通过；否则为拒绝原因（不含条目名前缀，由调用方统一拼 {@code entry 'name'}）
+     */
+    public static String entryNameViolation(String name) {
+        if (name.isEmpty()) return "empty entry name";
+        for (int i = 0; i < name.length(); i++) {
+            char ch = name.charAt(i);
+            if (ch == '\n' || ch == '\r' || ch == '\u0000') {
+                return "entry name contains control characters";
+            }
+        }
+        if (name.startsWith("/")) return "absolute path entry (leading /)";
+        // Windows 盘符：`X:` 形态（盘符段必为单字母 + 冒号；放行带引号的普通名字与含 `/` 的段）
+        if (name.length() >= 2 && Character.isLetter(name.charAt(0)) && name.charAt(1) == ':') {
+            return "drive-letter absolute path entry (Windows)";
+        }
+        for (String part : name.split("/", -1)) {
+            if (part.equals("..")) return "zip-slip path traversal entry (.. segment)";
+        }
+        if (name.indexOf('\\') >= 0) return "backslash entry name (Windows path separator)";
+        // Windows 保留名 / 尾随点空格：逐段（空段跳过——`a//b` 的中间段与目录条目末尾 `/`
+        // 产生的尾段都不是路径分量）；保留名剥掉最后一个扩展名后精确比对（大小写不敏感——
+        // Windows 文件名不区分大小写）
+        for (String segment : name.split("/", -1)) {
+            if (segment.isEmpty()) continue;
+            int lastDot = segment.lastIndexOf('.');
+            String stem = lastDot < 0 ? segment : segment.substring(0, lastDot);
+            if (WINDOWS_RESERVED_NAMES.contains(stem.toUpperCase(java.util.Locale.ROOT))) {
+                return "Windows reserved device name entry (\"" + segment + "\")";
+            }
+            char lastChar = segment.charAt(segment.length() - 1);
+            if (lastChar == '.' || lastChar == ' ') {
+                return "entry name has a path segment ending with dot/space (Windows strips it silently)";
+            }
+        }
+        return null;
+    }
+
+    /** Windows 保留设备名（不分大小写；COM/LPT 按个位数 1-9 全列）。 */
+    private static final java.util.Set<String> WINDOWS_RESERVED_NAMES = buildWindowsReservedNames();
+
+    private static java.util.Set<String> buildWindowsReservedNames() {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        names.addAll(java.util.List.of("CON", "PRN", "AUX", "NUL"));
+        for (int i = 1; i <= 9; i++) {
+            names.add("COM" + i);
+            names.add("LPT" + i);
+        }
+        return names;
+    }
+
+    /**
      * 有界校验更新包：中央目录计数/总量/单条目三重上限 + 逐条目有界读取防头谎报。
      *
      * <p>头谎报机制说明（java.util.zip 实现差异）：「声明小实际大」的暴露形态因 JDK 而异——
@@ -91,6 +158,13 @@ public final class UpdateZipGuard {
                 }
                 long total = 0L;
                 for (ZipEntry entry : entries) {
+                    // SEC-04 条目名安全：绝对路径 / .. / 反斜杠 / 盘符 / Windows 保留名 / 尾随点空格，
+                    // 与三重上限同一遍历（目录条目另在下方全量名单里过名检——目录名同样能被
+                    // zip-slip/保留名劫持）
+                    String nameViolation = entryNameViolation(entry.getName());
+                    if (nameViolation != null) {
+                        return new GuardResult.Reject("entry '" + entry.getName() + "': " + nameViolation);
+                    }
                     long declared = entry.getSize();
                     if (declared > MAX_SINGLE_UNCOMPRESSED_BYTES) {
                         return new GuardResult.Reject(
@@ -101,6 +175,16 @@ public final class UpdateZipGuard {
                     if (total > MAX_TOTAL_UNCOMPRESSED_BYTES) {
                         return new GuardResult.Reject(
                                 "declared total " + total + " bytes > total cap " + MAX_TOTAL_UNCOMPRESSED_BYTES);
+                    }
+                }
+                // 目录条目（上面 filter 掉的）同样过名检：`..` 段目录、保留名目录照样能在解压面作恶
+                java.util.Enumeration<? extends ZipEntry> allEntries = zf.entries();
+                while (allEntries.hasMoreElements()) {
+                    ZipEntry entry = allEntries.nextElement();
+                    if (!entry.isDirectory()) continue;
+                    String nameViolation = entryNameViolation(entry.getName());
+                    if (nameViolation != null) {
+                        return new GuardResult.Reject("entry '" + entry.getName() + "': " + nameViolation);
                     }
                 }
                 // 逐条目有界读取：读超「声明值+1」判谎报；读取异常（size/CRC 不一致——ZipFile
