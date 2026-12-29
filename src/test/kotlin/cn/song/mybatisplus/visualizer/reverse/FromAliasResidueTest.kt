@@ -21,8 +21,8 @@ class FromAliasResidueTest {
 
     /** 主实体映射（id/status 命中，`street` 故意不映射——用于副表列断言）。 */
     private val user = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "status" to "status", "name" to "name"),
+        "User",
+        mapOf("id" to "id", "status" to "status", "name" to "name"),
     )
 
     // ---------- B0：反向对照——残留形态在真 MP 上确实带表限定（缺陷本身） ----------
@@ -42,7 +42,7 @@ class FromAliasResidueTest {
 
     @Test
     fun `B1_字符串形态_主表别名从投影与条件中剥除`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT u.id FROM user u WHERE u.id = 1"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user u WHERE u.id = 1"))
         assertTrue(code, code.contains(".select(\"id\")"))
         assertTrue(code, code.contains(".eq(\"id\", 1)"))
         assertFalse("主表别名不得残留到生成代码", code.contains("\"u."))
@@ -59,7 +59,7 @@ class FromAliasResidueTest {
     @Test
     fun `B2_lambda形态_列归属走SFunction_无别名残留`() {
         val code = JavaCodeGenerator.generate(
-            SqlReverseParser.parse("SELECT u.id FROM user u WHERE u.id = 1"),
+            SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user u WHERE u.id = 1"),
             user,
             GeneratedWrapper.LAMBDA,
         )
@@ -74,7 +74,7 @@ class FromAliasResidueTest {
 
     @Test
     fun `B3a_无WHERE_投影仍剥除主表别名`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT u.id FROM user u"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user u"))
         assertTrue(code, code.contains(".select(\"id\")"))
         assertFalse("无 WHERE 形态也不得残留", code.contains("\"u."))
         GeneratedProjectionCompiler.assertProjection(code, "id")
@@ -84,8 +84,8 @@ class FromAliasResidueTest {
 
     @Test
     fun `B3b_SQL无别名_产物与B1逐字相同`() {
-        val withAlias = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT u.id FROM user u WHERE u.id = 1"))
-        val withoutAlias = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT u.id FROM user WHERE u.id = 1"))
+        val withAlias = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user u WHERE u.id = 1"))
+        val withoutAlias = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user WHERE u.id = 1"))
         assertEquals(withAlias, withoutAlias)
         GeneratedProjectionCompiler.assertProjection(withoutAlias, "id", "id =")
     }
@@ -95,7 +95,7 @@ class FromAliasResidueTest {
     @Test
     fun `B4_联表_副表列前缀保留`() {
         val code = JavaCodeGenerator.generate(
-            SqlReverseParser.parse("SELECT a.street FROM user t LEFT JOIN address a ON t.id = a.user_id"),
+            SqlReverseParser.INSTANCE.parse("SELECT a.street FROM user t LEFT JOIN address a ON t.id = a.user_id"),
         )
         assertTrue("副表别名是真实 SQL 片段，剥了就错", code.contains(".select(\"a.street\")"))
         assertTrue(code, code.contains(".leftJoin(\"address a ON t.id = a.user_id\")"))
@@ -106,7 +106,7 @@ class FromAliasResidueTest {
 
     @Test
     fun `B5_剥除留痕_生成代码含注意说明`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT u.id FROM user u WHERE u.id = 1"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT u.id FROM user u WHERE u.id = 1"))
         assertTrue(code, code.contains("// 注意：MP 无法表达表别名，已剥除 u."))
     }
 }
