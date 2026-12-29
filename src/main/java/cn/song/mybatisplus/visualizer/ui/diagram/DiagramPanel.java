@@ -469,9 +469,10 @@ public class DiagramPanel extends JBPanel<DiagramPanel> implements Disposable {
     }
 
     private void saveBytesToFile(Project proj, byte[] bytes, String defaultName, String ext) {
-        FileSaverDescriptor descriptor = new FileSaverDescriptor(
+        FileSaverDescriptor descriptor = cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
                 MpSqlVisualizerBundle.message("diagram.export.title"),
-                MpSqlVisualizerBundle.message("diagram.export.desc"), ext);
+                MpSqlVisualizerBundle.message("diagram.export.desc"),
+                ext);
         com.intellij.openapi.fileChooser.FileSaverDialog dialog =
                 FileChooserFactory.getInstance().createSaveFileDialog(descriptor, proj);
         VirtualFileWrapper vfsFile = dialog.save((VirtualFile) null, defaultName);
