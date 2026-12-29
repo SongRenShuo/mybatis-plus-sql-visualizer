@@ -48,7 +48,9 @@ class LaunchIdentityResolverTest : BasePlatformTestCase() {
     fun test主类解析_jar清单与模块入口() {
         assertEquals(
             "com.demo.JarApp",
-            AgentAttachTarget.resolveMainClassFromCommand("java -jar app.jar", jarMain = { "com.demo.JarApp" }),
+            AgentAttachTarget.resolveMainClassFromCommand(
+                "java -jar app.jar", { null }, { "com.demo.JarApp" }, AgentAttachTarget.Decision.UNKNOWN,
+            ),
         )
         assertEquals("com.demo.ModMain", AgentAttachTarget.resolveMainClassFromCommand("java -m mod/com.demo.ModMain"))
         assertEquals("com.demo.ModMain", AgentAttachTarget.resolveMainClassFromCommand("java --module=mod/com.demo.ModMain"))
@@ -60,7 +62,9 @@ class LaunchIdentityResolverTest : BasePlatformTestCase() {
         assertNull(AgentAttachTarget.resolveMainClassFromCommand("python script.py $APP"))
         assertNull(AgentAttachTarget.resolveMainClassFromCommand("java $HELPER"))
         assertNull(AgentAttachTarget.resolveMainClassFromCommand("java --future-option value $APP"))
-        assertNull(AgentAttachTarget.resolveMainClassFromCommand("java -jar unavailable.jar $HELPER", jarMain = { null }))
+        assertNull(AgentAttachTarget.resolveMainClassFromCommand(
+            "java -jar unavailable.jar $HELPER", { null }, { null }, AgentAttachTarget.Decision.UNKNOWN,
+        ))
     }
 
     // ---------- 用例 9：主类 PSI 反查模块 ----------
