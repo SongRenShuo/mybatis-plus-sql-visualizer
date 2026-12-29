@@ -40,7 +40,7 @@ class McpToolEnvelopeTest {
         assertTrue("工具名清单漏登", McpToolGate.TOOL_NAMES.contains("sqlv_index_stats"))
         assertTrue(
             "动态注册器清单漏登",
-            McpToolsetDynamicRegistrar.TOOL_CLASSES.contains(SqlVisualizerIndexStatsTool::class.java),
+            McpToolsetDynamicRegistrar.toolClassesForTest().contains(SqlVisualizerIndexStatsTool::class.java),
         )
         // 描述键（设置页灰字）双语在场由 McpToolGateTest 按 TOOL_NAMES 全量对账，此处只钉派生键
         assertEquals("settings.mcp.tool.desc.indexstats", McpToolsetSupport.toolDescKey("sqlv_index_stats"))
@@ -91,10 +91,10 @@ class McpToolEnvelopeTest {
 
     @Test
     fun `十二个工具源码都经McpEnvelope出结果`() {
-        val dir = File(repoRoot(), "src/main/kotlin/cn/song/mybatisplus/visualizer/mcp")
-        val missing = McpToolsetDynamicRegistrar.TOOL_CLASSES
+        val dir = File(repoRoot(), "src/main/java/cn/song/mybatisplus/visualizer/mcp")
+        val missing = McpToolsetDynamicRegistrar.toolClassesForTest()
             .filterNot { toolClass ->
-                val source = File(dir, toolClass.simpleName + ".kt").readText()
+                val source = File(dir, toolClass.simpleName + ".java").readText()
                 // 成功结果经 McpEnvelope.exact/partial 收口；第 12 个工具是**诚实拒绝**形态，
                 // 它只经 audit 的失败出口（码 UNSUPPORTED → unsupported 信封），源码里没有成功信封调用
                 source.contains("McpEnvelope.") ||
@@ -103,20 +103,25 @@ class McpToolEnvelopeTest {
             }
             .map { it.simpleName }
         assertTrue("以下工具没有走统一信封（散装返回旧文本）：$missing", missing.isEmpty())
-        assertEquals("三触点清单条数（11 既有 + 第 12 个 index_stats）", 12, McpToolsetDynamicRegistrar.TOOL_CLASSES.size)
+        assertEquals("三触点清单条数（11 既有 + 第 12 个 index_stats）", 12, McpToolsetDynamicRegistrar.toolClassesForTest().size)
         assertEquals("门控清单条数", 12, McpToolGate.TOOL_NAMES.size)
     }
 
     // ---- helpers ------------------------------------------------------------------
 
-    /** 同步驱动（被选工具体无真实挂起点；真有挂起则这是一条失败用例，不是静默通过）。 */
-    private fun drive(call: suspend () -> String): String {
-        var outcome: Result<String>? = null
-        call.startCoroutine(object : Continuation<String> {
+    /**
+     * 同步驱动（被选工具体无真实挂起点；真有挂起则这是一条失败用例，不是静默通过）。
+     *
+     * K2J 互操作：k2j 的 `@McpTool` 方法返回 [McpToolTextResult]（262 返回类型反射要求
+     * Properties kind），这里统一拆出 `text`——调用方仍按「信封 JSON 文本」断言，口径不变。
+     */
+    private fun drive(call: suspend () -> McpToolTextResult): String {
+        var outcome: Result<McpToolTextResult>? = null
+        call.startCoroutine(object : Continuation<McpToolTextResult> {
             override val context = EmptyCoroutineContext
-            override fun resumeWith(result: Result<String>) { outcome = result }
+            override fun resumeWith(result: Result<McpToolTextResult>) { outcome = result }
         })
-        return (outcome ?: error("该用例选中的工具体不应挂起")).getOrThrow()
+        return (outcome ?: error("该用例选中的工具体不应挂起")).getOrThrow().text
     }
 
     private fun dataText(json: String): String {
