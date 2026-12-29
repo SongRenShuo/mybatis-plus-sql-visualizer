@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-29T05:24:26Z",
+  "items": [
+    {
+      "id": "unreleased-fixes",
+      "topic": "待发版修复批次（FR-0065 / BB-0010）",
+      "stage": "待发版",
+      "summary": "回滚 SQL 带引号主键匹配、MCP 省略可选参数调用失败已合入 master，CI 全绿",
+      "window": "待下一版发行",
+      "issueRef": "FR-0065, BB-0010"
+    }
+  ]
+}
