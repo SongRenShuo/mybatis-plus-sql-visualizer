@@ -332,3 +332,11 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 □ 新坑/新定例回写 skill 与记忆
 □ 并行共享工作区只按自己路径提交（`git add <paths> && git commit -m "..." -- <paths>`），不带走他人未提交改动
 ```
+
+### 2026-12-29 FR-0067 真机走查（Ubuntu/X11 + 262 沙盒）新增五条
+
+- **Linux 侧起沙盒走 `-PgifRecord=true` 的 262 沙盒**（`sandbox-live/MPSV-GifFresh`，许可 `idea.key` 为 18284 字节 JetProfile，缺失时从 `sql-visualizer-recording/seed-live/idea.key` 恢复）。243 沙盒在本机只有 5284 字节 certificate-key，会弹 `Manage Licenses`；262 沙盒 `prepareSandbox` 会把 `config/disabled_plugins.txt` **清空**，之后弹 `Your Ultimate trial has ended`——写回 `com.intellij.ml.llm` / `com.intellij.modules.ultimate` / `com.jetbrains.codeWithMe` 三行，再**复用 runIde 已生成好的 IDE 命令行直启**（`tr '\0' '\n' < /proc/<ide-pid>/cmdline` 存盘 → `mapfile -t ARGS < file; nohup "${ARGS[@]}" &`），不要重跑 gradle（会再清一次）。
+- **运行中的沙盒 IDE 千万别杀 fcitx5**：AWT 的 XIM 客户端会卡死在 `XlibWrapper.XFilterEvent`（jstack 实证：`AWT-XAWT` 线程 RUNNABLE 在 native、EDT 等 `awtLock`、整个 IDE 冻结且 `idea.log` 停写，threadDump 目录名带 `XInputMethod.setXICFocusNative-20sec`）。直启时加 `env -u XMODIFIERS -u GTK_IM_MODULE -u QT_IM_MODULE` 让 AWT 不连 XIM，`xdotool` 的键盘输入才稳。
+- **Linux 下文本输入一律走剪贴板**：`xdotool type` 在 fcitx5 在场时会被吞空格/换中文词（实测 `SELECT * FROM t_user` 变 `SELECT* FROM他—user`），Find Action 框里还会乱序。装 `xclip`（`sudo -n apt-get install -y xclip`）后 `printf '…' | xclip -selection clipboard -i` + `xdotool key --clearmodifiers ctrl+v`；先 `xdotool mousemove … click 1` 点进编辑区再贴。
+- **右侧工具窗图标用像素定位**：`scrot -o -a 1850,60,70,760` 裁右侧条带 → 按蓝像素（`b>150 && b-r>60 && b-g>30`）聚簇取中心（本轮 `sqlLog.svg` 在实屏 `(1899, 213)`）；页签点击坐标按 `scrot` 全屏帧 ×1.2 换算（1920×1080 实屏、1600 宽预览）。
+- **切回瞬间观感用连拍帧取证**：`for i in 1..8; do scrot -o -a <结果区 rect> …; done`，按暗像素占比判「空帧 → 过渡帧 → 稳定帧」，可判「是否闪现准备中占位/降级横幅」（FR-0067 实测第 3 帧已是渲染好的 SQL，无横幅）。
