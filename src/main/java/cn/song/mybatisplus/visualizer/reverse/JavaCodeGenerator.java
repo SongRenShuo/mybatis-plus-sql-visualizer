@@ -132,6 +132,14 @@ public final class JavaCodeGenerator {
     }
 
     /**
+     * 生成完整代码片段（lambda 形态，指定 Wrapper 类型，无调用）。
+     * Kotlin 默认参 {@code invocation = null} 的等价重载。
+     */
+    public static String generate(SqlReverseResult result, EntityTarget entity, GeneratedWrapper wrapperKind) {
+        return generate(result, entity, wrapperKind, null);
+    }
+
+    /**
      * 生成完整代码片段（T-M36.7：增删改查全支持）。
      *
      * @param entity      非 null → lambda 列引用形态；null → 字符串列名形态
