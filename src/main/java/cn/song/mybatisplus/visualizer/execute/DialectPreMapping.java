@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.execute;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -347,7 +347,7 @@ public final class DialectPreMapping {
         }
         String configured;
         try {
-            configured = ReadAction.compute(() -> configuredLanguageId(project, vf));
+            configured = ReadActionCompatKt.computeReadAction(() -> configuredLanguageId(project, vf));
         } catch (Throwable t) {
             configured = null;
         }
