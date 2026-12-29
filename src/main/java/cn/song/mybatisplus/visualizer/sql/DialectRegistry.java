@@ -232,7 +232,10 @@ public final class DialectRegistry {
             com.intellij.openapi.vfs.VirtualFile file) {
         if (file == null) return null;
         try {
-            return com.intellij.openapi.application.ReadAction.compute(
+            // T-UsageViolations：全限定名而非 import——`engine-jar` 的 prepareEngineSources 会截断本文件
+            // （DialectRegistry 平台成员整体切掉），顶部的 import 会留下来、被引用闭包收敛判成
+            // 「引用被剔除的声明」。写法留在截断段内即不受影响。
+            return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                     () -> com.intellij.openapi.module.ModuleUtilCore.findModuleForFile(file, project));
         } catch (Throwable e) {
             return null;
