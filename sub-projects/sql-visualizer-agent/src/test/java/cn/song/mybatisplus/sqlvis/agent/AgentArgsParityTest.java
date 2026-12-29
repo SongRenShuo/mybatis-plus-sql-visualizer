@@ -59,7 +59,7 @@ public class AgentArgsParityTest {
 
     /** 写侧源文件（相对仓库根）。 */
     private static final String WRITER_SOURCE =
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/log/agent/AgentProtocol.kt";
+            "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentProtocol.java";
 
     /** 读侧源文件（相对 agent 子项目根；测试工作目录即该子项目）。 */
     private static final String READER_SOURCE =
@@ -289,16 +289,23 @@ public class AgentArgsParityTest {
      */
     private static String writerTemplate() {
         final String src = readUtf8(repoFile(WRITER_SOURCE));
-        final int sig = src.indexOf("fun agentArgs(");
-        assertTrue("写侧源文件里找不到 `fun agentArgs(`——守卫失去锚点，须同步更新本测试："
-                + WRITER_SOURCE, sig >= 0);
-        final int closeParen = src.indexOf(')', sig);
-        final int eq = src.indexOf('=', closeParen);
-        final int open = src.indexOf('"', eq);
-        final int close = open < 0 ? -1 : src.indexOf('"', open + 1);
-        assertTrue("写侧 agentArgs 的返回模板应为闭合的字符串字面量（守卫失去锚点）："
-                + WRITER_SOURCE, open > eq && close > open);
-        final String template = src.substring(open + 1, close);
+        final int sig = src.indexOf("String agentArgs(int port, String logLevel, int stackMaxFrames, String token)");
+        assertTrue("写侧源文件里找不到 `String agentArgs(int port, String logLevel, int stackMaxFrames, String token)`"
+                + "——守卫失去锚点，须同步更新本测试：" + WRITER_SOURCE, sig >= 0);
+        final int ret = src.indexOf("return", sig);
+        final int semi = ret < 0 ? -1 : src.indexOf(';', ret);
+        assertTrue("写侧 agentArgs 的返回语句找不到（守卫失去锚点）：" + WRITER_SOURCE, ret > sig && semi > ret);
+        final String expr = src.substring(ret + "return".length(), semi).trim();
+        final StringBuilder tpl = new StringBuilder();
+        for (String piece : expr.split("\+")) {
+            final String part = piece.trim();
+            if (part.length() >= 2 && part.startsWith("\"") && part.endsWith("\"")) {
+                tpl.append(part, 1, part.length() - 1);
+            } else {
+                tpl.append("${").append(part).append('}');
+            }
+        }
+        final String template = tpl.toString();
         // 反斜杠写成 (char) 92：字符字面量写法在源码转义层容易出错，且本处判据只关心「有没有」
         assertTrue("写侧模板不得含转义（键解析口径只认平铺字面量）：" + template, template.indexOf((char) 92) < 0);
         assertTrue("写侧模板一个键都解析不出（守卫失去锚点，不得空绿）：" + template,
