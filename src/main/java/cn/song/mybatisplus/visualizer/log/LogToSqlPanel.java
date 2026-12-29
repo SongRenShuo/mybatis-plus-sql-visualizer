@@ -43,6 +43,8 @@ public class LogToSqlPanel extends JPanel implements Disposable {
 
     /** T-Perf-14：大日志后台转换阈值——字符数（约 1MB）。 */
     private static final int HEAVY_INPUT_CHARS = 1_000_000;
+    /** FR-0066：输入变更后自动转换的防抖窗（毫秒，反馈建议区间 300-500ms 取中）。 */
+    static final long AUTO_CONVERT_DELAY_MS = 400L;
     /** T-Perf-14：大日志后台转换阈值——行数（约 1000 行）。 */
     private static final int HEAVY_INPUT_LINES = 1_000;
 
@@ -146,6 +148,9 @@ public class LogToSqlPanel extends JPanel implements Disposable {
                     @Override
                     public void documentChanged(com.intellij.openapi.editor.event.DocumentEvent event) {
                         inputHintLabel.setVisible(event.getDocument().getText().isBlank());
+                        // FR-0066：提示文案承诺「粘贴后自动还原」——文档内容一变就挂防抖自动转换
+                        // （粘贴/输入/程序性填入同一入口；见 scheduleAutoConvert）
+                        scheduleAutoConvert();
                     }
                 };
         com.intellij.openapi.editor.event.DocumentListener resultSync =
@@ -436,6 +441,77 @@ public class LogToSqlPanel extends JPanel implements Disposable {
     }
 
     // ------------------------------------------------------------------
+    // FR-0066：输入变更 → 防抖自动转换（兑现提示文案「粘贴日志自动还原」的承诺）
+    // ------------------------------------------------------------------
+
+    /**
+     * FR-0066：自动转换 Alarm。parent 传本面板（本类实现 {@link Disposable}）——面板销毁随 Disposer 树
+     * 取消在途请求，不留孤儿 Alarm；{@code POOLED_THREAD}（243 平台 {@code SWING_THREAD} 已废弃），
+     * 到期动作只读文档文本 + {@code invokeLater} 回 EDT。
+     */
+    private final com.intellij.util.Alarm autoConvertAlarm = new com.intellij.util.Alarm(
+            com.intellij.util.Alarm.ThreadToUse.POOLED_THREAD, this);
+
+    /** FR-0066：防抖窗（毫秒）——连击/连续粘贴只转最后一份；测试可改小，生产取 {@link #AUTO_CONVERT_DELAY_MS}。 */
+    long autoConvertDelayMs = AUTO_CONVERT_DELAY_MS;
+
+    /**
+     * FR-0066 测试缝：自动转换调度器（默认真 Alarm 防抖；测试注入记录器手动触发，钉住调度值而非墙钟）。
+     * {@code action == null} 表示「取消在途请求」（输入被清空）。
+     */
+    public volatile kotlin.jvm.functions.Function2<Long, kotlin.jvm.functions.Function0<kotlin.Unit>, kotlin.Unit>
+            autoConvertScheduler = (delayMs, action) -> {
+                autoConvertAlarm.cancelAllRequests();
+                if (action != null) {
+                    autoConvertAlarm.addRequest(action::invoke, delayMs);
+                }
+                return kotlin.Unit.INSTANCE;
+            };
+
+    /** FR-0066：上一次转换所依据的输入文本——同一份文本不被手动转换与自动转换重复转。 */
+    private String lastConvertedInput = null;
+
+    /**
+     * FR-0066：输入变更入口（EDT）。空输入取消在途请求（不触发「输入为空」红字）；否则重挂防抖自动转换
+     * ——先取消再挂，连击只留最后一拍。
+     */
+    private void scheduleAutoConvert() {
+        if (inputEditor.getDocument().getText().isBlank()) {
+            autoConvertScheduler.invoke(autoConvertDelayMs, null);
+            return;
+        }
+        autoConvertScheduler.invoke(autoConvertDelayMs,
+                new kotlin.jvm.functions.Function0<kotlin.Unit>() {
+                    @Override
+                    public kotlin.Unit invoke() {
+                        autoConvert();
+                        return kotlin.Unit.INSTANCE;
+                    }
+                });
+    }
+
+    /** FR-0066：防抖到期（Alarm 线程）→ 回 EDT 执行；面板/项目已销毁则丢弃（不写 UI）。 */
+    private void autoConvert() {
+        if (disposed || project.isDisposed()) return;
+        if (ApplicationManager.getApplication().isDispatchThread()) {
+            runAutoConvert();
+            return;
+        }
+        ApplicationManager.getApplication().invokeLater(
+                () -> runAutoConvert(), com.intellij.openapi.application.ModalityState.any());
+    }
+
+    /** FR-0066：自动拍落 EDT 后的判定——空/已转过则跳过，否则静默转换（无条目不出红字）。 */
+    private void runAutoConvert() {
+        if (disposed || project.isDisposed()) return;
+        String text = inputEditor.getDocument().getText();
+        if (text.isBlank()) return;
+        // 同一份输入已转（手动点按钮 / 从剪贴板读取 / 列表发送 / 上一次自动拍）→ 不重复全量解析
+        if (text.equals(lastConvertedInput)) return;
+        convert(true);
+    }
+
+    // ------------------------------------------------------------------
     // 转换流程
     // ------------------------------------------------------------------
 
@@ -462,13 +538,24 @@ public class LogToSqlPanel extends JPanel implements Disposable {
      * T-Perf-14：大日志（超过 {@link #HEAVY_INPUT_CHARS} / {@link #HEAVY_INPUT_LINES} 阈值，粘贴数 MB 日志场景）
      * 解析 + 逐条格式化移 {@link com.intellij.openapi.progress.Task.Backgroundable} 后台 + 进度，EDT 不再全量解析冻结；
      * 小输入保持同步（即时反馈）。防重入：后台转换进行中忽略再次触发。
+     *
+     * <p>FR-0066：{@code silentNoEntry = true} 是自动转换拍（输入变更触发）的路径——未识别到任何条目时
+     * 静默返回（正在输入/粘贴途中的半成品日志几乎必然无条目，红字横幅会随打字反复闪）；
+     * 手动点「转换」按钮的响应度逐字节不变（默认 false）。</p>
      */
     private void convert() {
+        convert(false);
+    }
+
+    /** {@link #convert()} 的静默重载（Kotlin 默认参数 {@code silentNoEntry = false} → 显式重载）。 */
+    private void convert(boolean silentNoEntry) {
         String text = inputEditor.getDocument().getText();
         if (text.isBlank()) {
             status(MpSqlVisualizerBundle.message("logToSql.panel.empty"), true);
             return;
         }
+        // FR-0066：记下本次转换依据的输入——自动拍到点时同文本直接跳过，不重复解析
+        lastConvertedInput = text;
         // 前缀/混合/截断与自动捕获同源（每次转换即时读取，改设置立即生效）
         LogParsers parsers = buildParsers();
         int lineCount = 0;
@@ -479,7 +566,7 @@ public class LogToSqlPanel extends JPanel implements Disposable {
         }
         boolean heavy = text.length() > HEAVY_INPUT_CHARS || lineCount >= HEAVY_INPUT_LINES;
         if (!heavy) {
-            applyConversion(computeConversion(text, parsers));
+            applyConversion(computeConversion(text, parsers), silentNoEntry);
             return;
         }
         if (!converting.compareAndSet(false, true)) {
@@ -498,7 +585,7 @@ public class LogToSqlPanel extends JPanel implements Disposable {
                     if (project.isDisposed()) {
                         return;
                     }
-                    applyConversion(out);
+                    applyConversion(out, silentNoEntry);
                 });
             }
         }.queue();
@@ -579,7 +666,21 @@ public class LogToSqlPanel extends JPanel implements Disposable {
 
     /** 应用转换结果（EDT）：写结果区 + 状态行 + 诚实降级横幅。 */
     private void applyConversion(ConversionOutput out) {
+        applyConversion(out, false);
+    }
+
+    /**
+     * {@link #applyConversion(ConversionOutput)} 的静默重载（Kotlin 默认参数 {@code silentNoEntry = false}
+     * → 显式重载）。
+     *
+     * <p>FR-0066：自动拍打在无识别条目的半成品输入上——静默（不刷红字不弹横幅、不动结果区）；
+     * 手动点转换按钮的既有归因（横幅三要素 + 红字状态）逐字节不变。</p>
+     */
+    private void applyConversion(ConversionOutput out, boolean silentNoEntry) {
         if (out.text() == null) {
+            // FR-0066：自动拍打在无识别条目的半成品输入上——静默（不刷红字不弹横幅、不动结果区）；
+            // 手动点转换按钮的既有归因（横幅三要素 + 红字状态）逐字节不变
+            if (silentNoEntry) return;
             // T-PreviewUx-Pack #2：未识别到条目 → 横幅三要素（哪段没还原=整段日志，为什么=前缀不匹配，能做什么）
             degradationBanner.show(
                     cn.song.mybatisplus.visualizer.ui.DegradationBanner.Kind.RENDER_WARNING,
@@ -729,6 +830,11 @@ public class LogToSqlPanel extends JPanel implements Disposable {
 
     void convertForTest() {
         convert();
+    }
+
+    /** FR-0066：默认调度器所用的真 Alarm（机制专项用例用 {@code drainRequestsInTest()} 模拟防抖到期）。 */
+    com.intellij.util.Alarm autoConvertAlarmForTest() {
+        return autoConvertAlarm;
     }
 
     /** O-92：输入区当前文本（剪贴板填入断言用）。 */
