@@ -759,23 +759,23 @@ class RollbackSqlGeneratorTest {
     @Test
     fun `快照INSERT反向与UPDATE反向均归一化带引号主键`() {
         val revertInsert = RollbackSqlGenerator.generateFromSnapshotRows(
-            table = """"t"""",
-            columns = listOf(""""id"""", """"name""""),
-            rows = listOf(listOf("1", "x")),
-            mode = RollbackSqlGenerator.SnapshotMode.REVERT_INSERT,
-            primaryKeyColumns = listOf("id"),
+            """"t"""",
+            listOf(""""id"""", """"name""""),
+            listOf(listOf("1", "x")),
+            RollbackSqlGenerator.SnapshotMode.REVERT_INSERT,
+            listOf("id"),
         )
         assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertInsert.rating)
         assertEquals(listOf("""DELETE FROM "t" WHERE "id" = 1;"""), revertInsert.statements)
 
         val revertUpdate = RollbackSqlGenerator.generateFromSnapshotRows(
-            table = """"t"""",
-            columns = listOf(""""id"""", """"name""""),
-            rows = listOf(listOf("1", "x")),
-            mode = RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
-            primaryKeyColumns = listOf("id"),
-            changedColumns = listOf(""""name""""),
-            newValuesByColumn = mapOf(""""name"""" to "'y'"),
+            """"t"""",
+            listOf(""""id"""", """"name""""),
+            listOf(listOf("1", "x")),
+            RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
+            listOf("id"),
+            listOf(""""name""""),
+            mapOf(""""name"""" to "'y'"),
         )
         assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertUpdate.rating)
         assertEquals(
@@ -784,13 +784,13 @@ class RollbackSqlGeneratorTest {
         )
 
         val revertBacktick = RollbackSqlGenerator.generateFromSnapshotRows(
-            table = "`t`",
-            columns = listOf("`id`", "`name`"),
-            rows = listOf(listOf("1", "x")),
-            mode = RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
-            primaryKeyColumns = listOf("ID"),
-            changedColumns = listOf("`name`"),
-            newValuesByColumn = mapOf("`name`" to "'y'"),
+            "`t`",
+            listOf("`id`", "`name`"),
+            listOf(listOf("1", "x")),
+            RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
+            listOf("ID"),
+            listOf("`name`"),
+            mapOf("`name`" to "'y'"),
         )
         assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertBacktick.rating)
         assertEquals(
