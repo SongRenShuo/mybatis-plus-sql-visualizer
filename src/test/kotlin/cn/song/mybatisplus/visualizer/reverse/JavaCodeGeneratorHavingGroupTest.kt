@@ -16,7 +16,7 @@ import org.junit.Test
 class JavaCodeGeneratorHavingGroupTest {
 
     private fun generatedSegment(sql: String): String =
-        GeneratedProjectionCompiler.sqlSegmentOf(JavaCodeGenerator.generate(SqlReverseParser.parse(sql)))
+        GeneratedProjectionCompiler.sqlSegmentOf(JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse(sql)))
 
     private fun signature(sql: String): List<String> =
         GeneratedProjectionCompiler.connectorSignature(generatedSegment(sql))
