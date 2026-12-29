@@ -24,7 +24,12 @@ import java.util.function.LongSupplier;
 
 /**
  * 单个 agent 会话：读线程循环解帧（EVENT → 适配 → buffer；HEARTBEAT 刷新在线窗口；
- * HELLO 记录 agent 侧 pid；CONFIG_ACK 记录生效值并清挂起），CONFIG 下发。alive = socket 未断。
+ * HELLO 校验握手 token；CONFIG_ACK 记录生效值并清挂起），CONFIG 下发。alive = socket 未断。
+ *
+ * <p>SEC-01（会话认证）：HELLO 必须先回带本会话 token（{@link #expectedToken}）才算握手通过；<b>通过前
+ * 一切非 HELLO 帧一律丢弃并计数</b>（{@link #preHelloDropped}），校验失败即拒连（{@link #helloRejected}）。
+ * 管理器两条 accept 链在创建会话前已用同一校验读过首帧 HELLO（{@code AgentManager.readHello}），会话侧这道门
+ * 是同一条规则的<b>第二次落点</b>（防「绕过 accept 链直接建会话」的形态，也是纯逻辑测试的观测面）。</p>
  *
  * <p>T-AgentConfigChannel T-02/T-03 两条新增语义：
  * <ul>
@@ -82,6 +87,35 @@ public class AgentSession {
      * 包私有可注入为同模块守护测试缝（照 {@link #listenActiveProvider} 先例）。
      */
     BooleanSupplier pausedProvider = () -> false;
+
+    /**
+     * SEC-01：本会话期望的握手 token（{@code AgentProtocol.agentArgs} 每会话随机下发，agent 须在 HELLO 回带）。
+     *
+     * <p><b>无缺省值</b>是刻意的：调用点必须显式决定 token，避免「忘传 → 空串 → 谁都能连」的静默
+     * fail-open 形态（{@code AgentProtocol.tokenMatches} 对空期望值一律判不通过）。
+     */
+    private final String expectedToken;
+
+    /**
+     * T-LogLaunchIdentity：本次启动身份（模块名+启动类，IDE 侧采集）。事件入口把两字段写入条目
+     * （{@code AgentEventAdapter.toEntry}）。null = 无身份（控制台桥/旧 agent/未采集到），条目不显示前缀。
+     */
+    public final LaunchIdentity launchIdentity;
+
+    /**
+     * SEC-01：本会话是否已通过 HELLO token 校验（读线程写、巡检/测试读）。
+     *
+     * <p>未通过前，一切非 HELLO 帧（EVENT / CONFIG_ACK / HEARTBEAT / 未知命令）一律丢弃并计入
+     * {@link #preHelloDropped}——这就是「本机任意进程连上 loopback 监听口即可注入事件」的封堵点：
+     * 监听口仍然可达，但没拿到本会话 args 里那枚 token 的连接说不了任何一句话。
+     */
+    private volatile boolean helloVerified;
+
+    /** SEC-01：HELLO 通过前被丢弃的入站帧数（单调递增——「握手前有人说话」的量化证据）。 */
+    public final AtomicLong preHelloDropped = new AtomicLong();
+
+    /** SEC-01：HELLO 校验失败被拒的连接数（每会话至多 1；&gt;0 即「有人拿错 token 来握手」）。 */
+    public final AtomicLong helloRejected = new AtomicLong();
 
     private volatile boolean alive = true;
 
@@ -327,9 +361,27 @@ public class AgentSession {
             onCaptureConfirmationChanged, () -> false);
     }
 
+    /**
+     * 便捷构造器：SEC-01 三参缺省（Kotlin 无对应形态——token 在 master 侧无缺省值，此处取空串即
+     * <b>fail closed</b>：{@code AgentProtocol.tokenMatches("")} 恒 false，该会话不接受任何握手）。
+     */
     public AgentSession(Project project, long pid, Socket socket, Runnable onStateChange, LongSupplier clockMs,
                         Runnable onUrlCaptured, BiConsumer<Long, Runnable> scheduleConfigAckCheck,
                         Runnable onCaptureConfirmationChanged, BooleanSupplier pausedProvider) throws IOException {
+        this(project, pid, socket, onStateChange, clockMs, onUrlCaptured, scheduleConfigAckCheck,
+            onCaptureConfirmationChanged, pausedProvider, "", false, null);
+    }
+
+    /**
+     * @param expectedToken        SEC-01：本会话期望的握手 token（无缺省值——见字段说明）
+     * @param initialHelloVerified SEC-01：会话创建<b>之前</b>是否已完成 HELLO token 校验（两条 accept 链传 true）
+     * @param launchIdentity       T-LogLaunchIdentity：本次启动身份（无身份传 null）
+     */
+    public AgentSession(Project project, long pid, Socket socket, Runnable onStateChange, LongSupplier clockMs,
+                        Runnable onUrlCaptured, BiConsumer<Long, Runnable> scheduleConfigAckCheck,
+                        Runnable onCaptureConfirmationChanged, BooleanSupplier pausedProvider,
+                        String expectedToken, boolean initialHelloVerified, LaunchIdentity launchIdentity)
+            throws IOException {
         this.project = project;
         this.pid = pid;
         this.socket = socket;
@@ -339,12 +391,20 @@ public class AgentSession {
         this.scheduleConfigAckCheck = scheduleConfigAckCheck;
         this.onCaptureConfirmationChanged = onCaptureConfirmationChanged;
         this.pausedProvider = pausedProvider;
+        this.expectedToken = expectedToken;
+        this.helloVerified = initialHelloVerified;
+        this.launchIdentity = launchIdentity;
         this.output = new DataOutputStream(socket.getOutputStream());
         this.lastSeen = clockMs.getAsLong();
         socket.setSoTimeout(0);
         Thread reader = new Thread(this::readLoop, "mps-agent-session-" + pid);
         reader.setDaemon(true);
         reader.start();
+    }
+
+    /** SEC-01：本会话是否已通过 HELLO token 校验（读线程写、巡检/测试读）。 */
+    public boolean getHelloVerified() {
+        return helloVerified;
     }
 
     public boolean isAlive() {
@@ -405,6 +465,25 @@ public class AgentSession {
     }
 
     private void handleFrame(int cmd, String body) {
+        // SEC-01：HELLO 是唯一可在认证前处理的帧——它本身就是认证动作。
+        if (cmd == AgentProtocol.CMD_HELLO) {
+            handleHello(body);
+            return;
+        }
+        // SEC-01：**认证门**——未通过 HELLO 前丢弃一切非 HELLO 帧。
+        //
+        // 封堵的正是读循环原来的形态：收到任意帧直接进 handleFrame，CMD_EVENT 分支直接解析并入队，
+        // 于是本机任一进程连上 loopback 端口（端口由 ServerSocket(0) 临时分配，攻击者无需抢占，
+        // 直接连即可）就能往列表里注入事件。现在没通过 token 握手的连接一条都投不进来；
+        // 丢弃照常计数（preHelloDropped），首条/每 N 条留一行 WARN 作为「有人在握手前说话」的证据。
+        if (!helloVerified) {
+            long n = preHelloDropped.incrementAndGet();
+            if (n == 1L || n % AgentManager.INTAKE_DROP_WARN_STEP == 0L) {
+                LOG.warn("HELLO 未通过前收到 cmd=" + cmd + " 帧，已丢弃（pid=" + pid + ", 累计 " + n + " 条）——"
+                    + "该连接未完成 token 认证，事件/回执/心跳一律不予采信");
+            }
+            return;
+        }
         if (cmd == AgentProtocol.CMD_EVENT) {
             // T-AgentHeartbeat T-05：EVENT 与 HEARTBEAT 同证「应用侧活着且已越过启动期」
             livenessFrameSeen = true;
@@ -440,7 +519,8 @@ public class AgentSession {
                     }
                     return;
                 }
-                LogSqlEntry entry = AgentEventAdapter.toEntry(event);
+                // T-LogLaunchIdentity：把会话绑定的启动身份带进条目（模块名/启动类两字段）
+                LogSqlEntry entry = AgentEventAdapter.toEntry(event, launchIdentity);
                 // T-DevAcceptFix2 ⑤（20261006 第二轮验收）：事件到达打点——收到即计数
                 //（含后续被去重/屏蔽/展示链丢弃的）。面板零产出时据此分流「事件到没到」：
                 // N=0 → 查 agent 侧（织入/门禁/传输）；N>0 → 查消费侧。
@@ -482,8 +562,12 @@ public class AgentSession {
                     return;
                 }
                 LogSqlEntry stamped = LogSqlModelsKt.stampLogTime(entry);
+                // T-SourceFrameAlignment：入库期换帧——主位置在工程内解析不到时改写成候选栈里首个
+                // 可解析的业务帧（显示链与跳转链从此读同一份数据）。主位置可解析 / 无候选 / 旧 agent
+                // 事件一律原样返回（零改动、零额外解析，见 SourceFrameAlignment 的不变量）。
                 LogSqlEntry effective = stamped != null ? stamped : logTimeMiss(entry);
-                logManager.getEntries().addEntry(effective);
+                logManager.getEntries().addEntry(
+                    cn.song.mybatisplus.visualizer.log.SourceFrameAlignment.align(project, effective));
             } catch (Throwable t) {
                 if (FatalErrors.isFatal(t)) throw (Error) t; // T-FP-02：fatal 透传
                 LOG.warn("EVENT 入队失败（不斩断流）", t);
@@ -512,7 +596,30 @@ public class AgentSession {
             // 追加 P-5：回执是桥闸门的唯一依据——收到即同步（不能在等下一次 updateOnline 才刷）
             onCaptureConfirmationChanged.run();
         }
-        // HELLO/未知命令：lastSeen 已刷新；HELLO 只是连接首帧、不算存活帧；未知命令忽略（协议向前兼容）
+        // 未知命令忽略（协议向前兼容）；HELLO 已在方法入口分流（SEC-01），不会走到这里
+    }
+
+    /**
+     * SEC-01：HELLO 握手校验（本会话唯一的认证入口）。
+     *
+     * <p>通过 = {@code AgentProtocol.parseHello} 严格形态解析成功 <b>且</b> token 恒定时间比对相等
+     * （期望值为空一律判不通过，fail closed）。<b>失败即拒连</b>：WARN 留痕（不含 token 原文）+
+     * 关会话（{@code alive=false} → 巡检摘除），不进入任何事件/回执处理。
+     *
+     * <p>为什么畸形也算失败而不是「忽略这一帧继续等」：容忍畸形等于给「先发一帧坏 HELLO 再发事件」
+     * 留缝；且两侧同制品分发（agent jar 内嵌本插件），畸形只可能来自非本插件进程。
+     */
+    private void handleHello(String body) {
+        AgentProtocol.Hello hello = AgentProtocol.parseHello(body);
+        if (hello == null || !AgentProtocol.tokenMatches(expectedToken, hello.token())) {
+            helloRejected.incrementAndGet();
+            LOG.warn("HELLO 握手失败，拒绝该连接（pid=" + pid + ", 形态="
+                + (hello == null ? "畸形/缺 token" : "token 不匹配")
+                + ", bodyLen=" + body.length() + "）——端口对本机任意进程可达，未通过 token 认证的连接不建会话、不收帧");
+            close();
+            return;
+        }
+        helloVerified = true;
     }
 
     /**
