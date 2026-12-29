@@ -9,13 +9,13 @@ import net.sf.jsqlparser.expression.DoubleValue;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.LongValue;
-import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.SignedExpression;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
 import net.sf.jsqlparser.expression.operators.relational.InExpression;
 import net.sf.jsqlparser.expression.operators.relational.IsNullExpression;
 import net.sf.jsqlparser.expression.operators.relational.LikeExpression;
+import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.delete.Delete;
@@ -315,15 +315,17 @@ public final class UnboundedWriteDetector {
     }
 
     /**
-     * 解包括号组：JSqlParser 5.3 两种形态——{@code Parenthesis} 与 {@code ParenthesedExpressionList}
-     * （布尔括号组解析为单元素列表，实证 {@code (b = 2 OR 1 = 1)} 即后者）；多层括号递归解到底。
+     * 解包括号组：JSqlParser 5.x 的括号组统一是 {@code ParenthesedExpressionList}（布尔括号组解析为
+     * 单元素列表，实证 {@code (b = 2 OR 1 = 1)} 即后者）；多层括号递归解到底。
+     *
+     * <p>T-UsageViolations P2：原先还单独判了 {@code Parenthesis}（5.0 起 {@code @Deprecated(forRemoval)}，
+     * 且 {@code Parenthesis extends ParenthesedExpressionList<Expression>}、{@code getExpression()} 就是
+     * {@code get(0)}）——它的分支被下面这条 {@code size == 1} 分支逐字覆盖，删掉后行为不变。
      */
     private static Expression unwrapGroup(Expression expr) {
         Expression current = expr;
         while (true) {
-            if (current instanceof Parenthesis) {
-                current = ((Parenthesis) current).getExpression();
-            } else if (current instanceof net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList<?>
+            if (current instanceof net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList<?>
                     && ((net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList<?>) current).size() == 1) {
                 current = (Expression) ((net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList<?>) current).get(0);
             } else {
@@ -371,7 +373,9 @@ public final class UnboundedWriteDetector {
             BinaryExpression b = (BinaryExpression) expr;
             return containsColumn(b.getLeftExpression()) || containsColumn(b.getRightExpression());
         }
-        if (expr instanceof Parenthesis) return containsColumn(((Parenthesis) expr).getExpression());
+        if (expr instanceof ParenthesedExpressionList<?> group) {
+            return group.size() == 1 && containsColumn((Expression) group.get(0));
+        }
         if (expr instanceof SignedExpression) return containsColumn(((SignedExpression) expr).getExpression());
         if (expr instanceof InExpression) {
             InExpression in = (InExpression) expr;
@@ -391,7 +395,9 @@ public final class UnboundedWriteDetector {
             BinaryExpression b = (BinaryExpression) expr;
             return containsSelect(b.getLeftExpression()) || containsSelect(b.getRightExpression());
         }
-        if (expr instanceof Parenthesis) return containsSelect(((Parenthesis) expr).getExpression());
+        if (expr instanceof ParenthesedExpressionList<?> group) {
+            return group.size() == 1 && containsSelect((Expression) group.get(0));
+        }
         if (expr instanceof SignedExpression) return containsSelect(((SignedExpression) expr).getExpression());
         if (expr instanceof InExpression) {
             InExpression in = (InExpression) expr;
