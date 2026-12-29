@@ -23,8 +23,8 @@ import org.jetbrains.annotations.NotNull;
  * 静默落进违规面。</p>
  *
  * <p>Kotlin 顶层函数 {@code computeReadAction} 的 Java 承载（{@code internal} → {@code public}）。
- * 注：Kotlin 侧类型界写 {@code E : Throwable}，但平台接口 {@link ThrowableComputable} 的类型界是
- * {@code E extends Exception}，Java 侧只能取后者（等价，平台 API 决定的更窄界）。</p>
+ * 类型界照 master 写 {@code E extends Throwable}（平台 {@link ThrowableComputable} 的界实测是
+ * {@code E extends Throwable}，javap 2024.1 util_rt.jar 复核）。</p>
  */
 public final class ReadActionCompatKt {
 
@@ -37,7 +37,7 @@ public final class ReadActionCompatKt {
      * @param computation 读动作体
      * @return 读动作体的返回值
      */
-    public static <T, E extends Exception> T computeReadAction(@NotNull ThrowableComputable<T, E> computation)
+    public static <T, E extends Throwable> T computeReadAction(@NotNull ThrowableComputable<T, E> computation)
             throws E {
         return ApplicationManager.getApplication().runReadAction(computation);
     }
