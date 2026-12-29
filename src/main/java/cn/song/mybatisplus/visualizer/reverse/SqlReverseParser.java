@@ -63,7 +63,8 @@ public final class SqlReverseParser {
 
     /** SELECT 主体：列清单 + FROM 表 + 子句序列（T-M37：含 JOIN 解析）。 */
     private SqlReverseResult parseSelectBody(Cursor cursor) {
-        Pair<List<SelectColumn>, Boolean> selectParsed = parseSelectColumns(cursor);
+        List<String> selectWarnings = new ArrayList<>();
+        Pair<List<SelectColumn>, Boolean> selectParsed = parseSelectColumns(cursor, selectWarnings);
         List<SelectColumn> selectColumns = selectParsed.first();
         boolean distinct = selectParsed.second();
         if (!cursor.isKeyword(cursor.current(), "FROM")) {
@@ -82,8 +83,10 @@ public final class SqlReverseParser {
             tableName = name;
         }
         TailClauses tail = parseTailClauses(cursor, true);
+        List<String> warnings = new ArrayList<>(selectWarnings);
+        warnings.addAll(tail.warnings());
         return new SqlReverseResult(tableName, selectColumns, tail.conditions(), tail.orderBy(), tail.limit(),
-                tail.warnings(), ReverseStatementKind.SELECT, List.of(), List.of(), List.of(), tail.joins(), List.of(),
+                warnings, ReverseStatementKind.SELECT, List.of(), List.of(), List.of(), tail.joins(), List.of(),
                 tableAlias, distinct, tail.groupBy(), tail.having(), tail.unions(), tail.forUpdate());
     }
 
@@ -469,16 +472,19 @@ public final class SqlReverseParser {
     /**
      * 解析 SELECT 与 FROM 之间的列清单。
      *
-     * 收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）与「函数/聚合列」
-     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文，不再放弃）；`*` 或裸括号
-     * 表达式时整体放弃（返回 null——生成器不生成 select() 调用，MP 全列语义）。
-     * T-M37：保留原文（含表别名前缀与反引号）——多表列归属由生成器拆分（renderSelectRef）。
+     * <p>收集「简单列」（标识符 / 点分 / 反引号，可带 AS 别名）、「函数/聚合列」
+     * （T-SqlToJavaPromote G5：`COUNT(*) AS cnt` 等收集原文）与「裸括号表达式列」
+     * （T-ExpressionColumn：`(id + 1)` / `(id + 1) AS next_id` 收集原文，与其它列并存）
+     * 与「星号项」（T-SelectStarProjection：`*` / `别名.*` 收集为可辨识星号列并留痕，
+     * 由生成器降级为 MP 全列语义）。清单不再因为 `*` 整体放弃——那会让 JOIN 下的
+     * 副表列与表达式列静默丢失且零留痕。</p>
+     *
+     * <p>T-M37：保留原文（含表别名前缀与反引号）——多表列归属由生成器拆分（renderSelectRef）。
      * T-M46：捕获 AS 别名（SelectColumn.alias）——生成 selectAs。
-     * 返回 (列清单, DISTINCT)（T-SqlToJavaPromote G3：DISTINCT 建模为 distinct=true，不放弃列）。
+     * 返回 (列清单, DISTINCT)（T-SqlToJavaPromote G3：DISTINCT 建模为 distinct=true，不放弃列）。</p>
      */
-    private Pair<List<SelectColumn>, Boolean> parseSelectColumns(Cursor cursor) {
+    private Pair<List<SelectColumn>, Boolean> parseSelectColumns(Cursor cursor, List<String> warnings) {
         List<SelectColumn> columns = new ArrayList<>();
-        boolean anyComplex = false;
         boolean distinct = false;
         while (true) {
             Token t = cursor.current();
@@ -489,7 +495,25 @@ public final class SqlReverseParser {
                 continue;
             }
             if (t.type() == TokenType.SYMBOL && "*".equals(t.text())) {
-                anyComplex = true;
+                // 星号投影项（T-SelectStarProjection）：`*` 与刚消费完 `别名.` 的 `别名.*`
+                // 都产出可辨识的星号列，与其它列并存——不再置 anyComplex 让整张清单被放弃
+                // `t.*` 两种 token 形态都要归并：`t` + `.` + `*`（点符号独立成 token）
+                // 与 `t.` + `*`（点并入标识符 token）
+                SelectColumn lastColumn = columns.isEmpty() ? null : columns.get(columns.size() - 1);
+                String last = lastColumn != null ? lastColumn.expr() : null;
+                String qualified;
+                if (last != null && last.endsWith(".")) {
+                    columns.remove(columns.size() - 1);
+                    qualified = last.substring(0, last.length() - 1) + ".*";
+                } else if (cursor.pos > 0 && ".".equals(cursor.tokens.get(cursor.pos - 1).text())
+                        && !columns.isEmpty()) {
+                    columns.remove(columns.size() - 1);
+                    qualified = last + ".*";
+                } else {
+                    qualified = "*";
+                }
+                columns.add(new SelectColumn(qualified, null));
+                warnings.add(qualified + " 已降级为 MyBatis-Plus 全列语义，其余投影列照旧逐条生成");
                 cursor.advance();
                 continue;
             }
@@ -511,14 +535,16 @@ public final class SqlReverseParser {
                 String alias = consumeSelectAlias(cursor);
                 columns.add(new SelectColumn(expr, alias));
             } else if (t.type() == TokenType.SYMBOL && "(".equals(t.text())) {
-                // 裸括号表达式（少见）→ 放弃 select 生成，整体跳过
-                anyComplex = true;
-                skipBalanced(cursor);
+                // 裸括号表达式列（T-ExpressionColumn）：`(id + 1)` / `(id + 1) AS next_id`
+                // 收集原文为表达式列，与其它列并存——不再置 anyComplex 让整张清单被放弃
+                String expr = collectParenExpr(cursor);
+                String alias = consumeSelectAlias(cursor);
+                columns.add(new SelectColumn(expr, alias));
             } else {
                 break;
             }
         }
-        return new Pair<>(anyComplex ? null : columns, distinct);
+        return new Pair<>(columns, distinct);
     }
 
     /** 当前 WORD 后紧跟 `(` → 函数调用。 */
@@ -588,8 +614,14 @@ public final class SqlReverseParser {
         }
     }
 
-    /** 跳过一对平衡括号。 */
-    private void skipBalanced(Cursor cursor) {
+    /**
+     * 收集裸括号表达式原文（当前 token 为 `(`）：平衡括号整段，如 `(id + 1)`。
+     * 消费到匹配的顶层 `)` 结束；返回源文本（不含 AS 别名）——T-ExpressionColumn。
+     */
+    private String collectParenExpr(Cursor cursor) {
+        Token startToken = cursor.current();
+        if (startToken == null) return "";
+        int start = startToken.offset();
         int depth = 0;
         while (true) {
             Token t = cursor.advance();
@@ -600,6 +632,10 @@ public final class SqlReverseParser {
                 if (depth == 0) break;
             }
         }
+        Token last = cursor.pos - 1 >= 0 && cursor.pos - 1 < cursor.tokens.size()
+                ? cursor.tokens.get(cursor.pos - 1) : null;
+        int end = last != null ? last.offset() + last.text().length() : cursor.source.length();
+        return cursor.source.substring(start, end);
     }
 
     /** 表名：`表` / `库.表`。 */
@@ -647,10 +683,14 @@ public final class SqlReverseParser {
             SqlReverseResult result = parse(selectSql);
             if (!result.joins().isEmpty()) return null;
             if (result.tableName().startsWith("(")) return null;
-            List<String> selectColumns = result.selectColumns() != null
-                    ? result.selectColumns().stream().map(c -> stripQualified(c.expr())).toList()
-                    : List.of();
-            boolean selectAll = result.selectColumns() == null;
+            // 星号投影项（T-SelectStarProjection）不算显式列——子查询仍判为 selectAll
+            List<String> selectColumns = result.selectColumns() == null
+                    ? List.of()
+                    : result.selectColumns().stream()
+                            .filter(c -> !"*".equals(c.expr()) && !c.expr().endsWith(".*"))
+                            .map(c -> stripQualified(c.expr()))
+                            .toList();
+            boolean selectAll = result.selectColumns() == null || selectColumns.isEmpty();
             return new JoinSubQuery(result.tableName(), alias, selectAll, selectColumns, result.conditions());
         } catch (SqlReverseException e) {
             return null;
@@ -837,7 +877,11 @@ public final class SqlReverseParser {
         }
         Condition single = inner.size() == 1 ? inner.get(0) : null;
         if (single instanceof Condition.Group g) {
-            return negated ? new Condition.Group(g.getConnector(), g.getChildren(), g.getToggle(), true) : single;
+            // BB-0008：折叠单个子组时 `negated` 必须取反叠加（`!single.negated`）而非固定置 true，
+            // 否则 `NOT (NOT (a AND b))` 的双重否定不抵消（该式等价于 `a AND b`）。
+            return negated
+                    ? new Condition.Group(g.getConnector(), g.getChildren(), g.getToggle(), !g.getNegated())
+                    : single;
         }
         if (single != null && !negated) {
             return single;
