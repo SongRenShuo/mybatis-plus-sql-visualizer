@@ -30,14 +30,34 @@ class McpAuditGateTest {
      * 事件循环自身定时器（parkNanos 到点唤醒），与创建方上下文零耦合，实测自洽。
      */
     private class ProbeTool : McpToolsetSupport("sqlv_probe") {
-        suspend fun probe(block: suspend () -> String): McpToolTextResult =
+        // T-McpEnvelope（D3）：块返回信封（旧文本在 data.text）；k2j 形态 audit 为 Java 方法
+        // （ToolBlock 是 Java SAM，非挂起），故仍经 runBlocking 桥接。
+        suspend fun probe(block: suspend () -> McpEnvelope.ToolResult): McpToolTextResult =
             audit("sqlv_probe", "probe") { runBlocking { block() } }
         suspend fun fail(msg: String): Nothing = throwExpected(msg)
     }
 
     @Test
     fun `同步成功路径_记账并返回结果`() {
-        assertEquals("ok", runBlocking { ProbeTool().probe { "ok" } }.text)
+        // T-McpEnvelope（D3）：audit 的返回值是信封，旧文本在 data.text（逐字）
+        assertEquals(
+            "{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"ok\"}}",
+            runBlocking { ProbeTool().probe { McpEnvelope.exact("ok") } }.text,
+        )
+    }
+
+    @Test
+    fun `同步拒绝路径_转失败信封而不是抛出`() {
+        // T-McpEnvelope（D3）：业务性拒绝是**工具结果**（ok:false 信封），不再抛给平台
+        assertEquals(
+            "{\"ok\":false,\"confidence\":\"unresolved\",\"error\":{\"code\":\"read_only\"," +
+                "\"messageKey\":\"mcp.error.read_only\",\"detail\":\"nope\",\"aliases\":[\"MCP_READ_ONLY\"]}}",
+            runBlocking {
+                ProbeTool().probe {
+                    throw SqlvExpectedToolException(McpToolErrors.code(McpToolErrors.READ_ONLY, "nope"))
+                }
+            }.text,
+        )
     }
 
     @Test
@@ -51,7 +71,10 @@ class McpAuditGateTest {
         // got 2）——平台墙与本测试要断言的记账语义无关；撞墙即打印原因绿跳，统一 stdlib 环境
         // （如纯 262 载体）仍真跑断言；其余异常照抛。
         try {
-            assertEquals("async", runBlocking { ProbeTool().probe { delay(50); "async" } }.text)
+            assertEquals(
+                "{\"ok\":true,\"confidence\":\"exact\",\"data\":{\"text\":\"async\"}}",
+                runBlocking { ProbeTool().probe { delay(50); McpEnvelope.exact("async") } }.text,
+            )
         } catch (e: IllegalStateException) {
             if (e.message?.contains("Debug metadata version mismatch") == true) {
                 println("SKIP 挂起成功路径：243 测试 JVM 平台 stdlib 遮蔽 → DebugProbes 元数据不匹配（${e.message}）")
