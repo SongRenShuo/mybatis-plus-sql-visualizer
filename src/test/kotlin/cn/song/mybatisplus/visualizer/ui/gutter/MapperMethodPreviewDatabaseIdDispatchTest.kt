@@ -137,7 +137,9 @@ class MapperMethodPreviewDatabaseIdDispatchTest : BasePlatformTestCase() {
         )
         assertTrue(
             "候选解析必须在后台 ReadAction 内（EDT 不查索引）",
-            source.contains("ReadAction.compute("),
+            // K2J：Java 形态为 `ReadAction.compute(() -> …)` 或收口后的
+            // `ReadActionCompatKt.computeReadAction(() -> …)`（T-UsageViolations P3）——两种都算。
+            source.contains("ReadAction.compute(") || source.contains("computeReadAction("),
         )
         val providerSource = java.io.File(
             "src/main/java/cn/song/mybatisplus/visualizer/ui/gutter/XmlSqlGutterLineMarkerProvider.java",
