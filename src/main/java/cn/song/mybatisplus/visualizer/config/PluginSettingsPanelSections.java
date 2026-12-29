@@ -254,6 +254,10 @@ public final class PluginSettingsPanelSections {
                 self.logShowDurationCheck.setText(MpSqlVisualizerBundle.message("settings.log.showDuration"));
                 self.logShowDurationCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.log.showDuration.tip"));
                 addRow(p, g, "", self.logShowDurationCheck);
+                // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」（默认关）——界面顺序＝来源前 → 来源后
+                self.logShowLaunchIdentityCheck.setText(MpSqlVisualizerBundle.message("settings.log.showLaunchIdentity"));
+                self.logShowLaunchIdentityCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.log.showLaunchIdentity.tip"));
+                addRow(p, g, "", self.logShowLaunchIdentityCheck);
                 // T-LogMethodName：来源位置后显示「类名#方法名」（默认关）
                 self.logShowMethodCheck.setText(MpSqlVisualizerBundle.message("settings.log.showMethod"));
                 self.logShowMethodCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.log.showMethod.tip"));
@@ -453,6 +457,10 @@ public final class PluginSettingsPanelSections {
                 self.callSiteSqlPreviewCheck.setText(MpSqlVisualizerBundle.message("settings.callSitePreview"));
                 self.callSiteSqlPreviewCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.callSitePreview.tip"));
                 addRow(p, g, "", self.callSiteSqlPreviewCheck);
+                // FR-0063：调用处（上一层）跳转图标开关（默认关；紧邻预览开关，同一「上一层调用处」语义族）
+                self.callSiteNavIconCheck.setText(MpSqlVisualizerBundle.message("settings.callSiteNavIcon"));
+                self.callSiteNavIconCheck.setToolTipText(MpSqlVisualizerBundle.message("settings.callSiteNavIcon.tip"));
+                addRow(p, g, "", self.callSiteNavIconCheck);
                 // T-PagesHql：maintainPage <datasource> 源语言档（自动 / 仅 SQL / 仅 HQL）
                 self.pagesSourceCombo.setModel(new javax.swing.DefaultComboBoxModel<>(self.pagesSourceOptions()));
                 self.pagesSourceCombo.setToolTipText(MpSqlVisualizerBundle.message("settings.pagesSource.tip"));
@@ -493,74 +501,23 @@ public final class PluginSettingsPanelSections {
             });
         }
 
-        // 组 6：更新与诊断（默认折叠）
+        // 组 6：更新与诊断（T-UpdateDiagnosticsLayout 方案 A：三张分组卡片 + 底部一行）
         if (self.sections.contains(PluginSettingsPanel.SECTION_UPDATE_DIAGNOSTICS)) {
-            sectionGroup(panel, gbc, "settings.section.updateDiagnostics", (p, g) -> {
-                JPanel cachePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-                cachePanel.setOpaque(false);
-                cachePanel.add(self.cacheInfoLabel);
-                self.clearCacheButton.setToolTipText(MpSqlVisualizerBundle.message("settings.cache.tip"));
-                self.clearCacheButton.addActionListener(e -> {
-                    for (com.intellij.openapi.project.Project project : ProjectManager.getInstance().getOpenProjects()) {
-                        PluginCacheManager.clearAll(project);
-                    }
-                    self.cacheInfoLabel.setText(MpSqlVisualizerBundle.message("settings.cache.cleared"));
-                });
-                cachePanel.add(self.clearCacheButton);
-                addRow(p, g, MpSqlVisualizerBundle.message("settings.cache.label"), cachePanel);
+            // 区块标题仍是 TitledSeparator，key 不变——PluginSettingsPanelBuildInfoTest 逐条断言全页
+            // 12 个分隔标题及其顺序；三张卡片的标题走普通 JBLabel，不新增分隔线。
+            gbc.gridx = 0;
+            gbc.gridwidth = 1;
+            gbc.weightx = 1.0;
+            gbc.fill = GridBagConstraints.HORIZONTAL;
+            panel.add(new TitledSeparator(MpSqlVisualizerBundle.message("settings.section.updateDiagnostics")), gbc);
+            gbc.gridy++;
 
-                g.anchor = GridBagConstraints.NORTHWEST;
-                self.updateSection.updateTexts();
-                addRow(p, g, MpSqlVisualizerBundle.message("settings.update.versionInfo"), self.updateSection);
-                g.anchor = GridBagConstraints.WEST;
-
-                JPanel buildPanel = new JPanel(new BorderLayout(8, 0));
-                // T-DevUpdateChannel：构建号就是开发者模式的解锁入口（D-3：只挂这一个标签）。
-                // 连点阈值/窗口在 DevUpdateMode（纯逻辑单测覆盖），这里只做「喂点击 + 解锁后刷新」。
-                JBLabel buildLabel = new JBLabel();
-                buildLabel.setText(PluginBuildInfo.displayText());
-                buildLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.buildNumber.tip"));
-                buildLabel.addMouseListener(new java.awt.event.MouseAdapter() {
-                    @Override
-                    public void mouseClicked(java.awt.event.MouseEvent e) {
-                        if (DevUpdateMode.isEnabled()) return;
-                        if (DevUpdateMode.registerClick()) {
-                            // D-4：不弹窗，只改 tooltip + 让开发版按钮现身
-                            buildLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.update.devMode.tip"));
-                            self.updateSection.refreshDevModeVisibility();
-                        }
-                    }
-                });
-                buildPanel.add(buildLabel, BorderLayout.CENTER);
-                JButton copyButton = new JButton(MpSqlVisualizerBundle.message("settings.buildNumber.copy"));
-                copyButton.setEnabled(PluginBuildInfo.mpvBuild() != null);
-                copyButton.addActionListener(e -> {
-                    UiTextClipboard.copy(PluginBuildInfo.displayText());
-                    String original = copyButton.getText();
-                    copyButton.setText(MpSqlVisualizerBundle.message("settings.buildNumber.copied"));
-                    Timer restore = new Timer(1200, ev -> copyButton.setText(original));
-                    restore.setRepeats(false);
-                    restore.start();
-                });
-                buildPanel.add(copyButton, BorderLayout.EAST);
-                addRow(p, g, MpSqlVisualizerBundle.message("settings.buildNumber"), buildPanel);
-
-                JPanel ioPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-                ioPanel.setOpaque(false);
-                JButton importButton = new JButton(MpSqlVisualizerBundle.message("settings.import"));
-                importButton.setToolTipText(MpSqlVisualizerBundle.message("settings.import.tip"));
-                importButton.addActionListener(e -> self.importSettings());
-                ioPanel.add(importButton);
-                JButton exportButton = new JButton(MpSqlVisualizerBundle.message("settings.export"));
-                exportButton.setToolTipText(MpSqlVisualizerBundle.message("settings.export.tip"));
-                exportButton.addActionListener(e -> self.exportSettings());
-                ioPanel.add(exportButton);
-                JPanel ioRow = new JPanel(new BorderLayout(8, 0));
-                ioRow.setOpaque(false);
-                ioRow.add(ioPanel, BorderLayout.CENTER);
-                ioRow.add(self.statusLabel, BorderLayout.EAST);
-                addRow(p, g, MpSqlVisualizerBundle.message("settings.pluginSettings"), ioRow);
-            });
+            // 卡片 3 的内容填进 UpdateSection 的诊断槽（槽位在卡片 2 与底部行之间），整块更新区仍是
+            // 一行整宽组件（与其它 section 的 addRow 排布不冲突）。
+            self.updateSection.diagnosticsSlot.add(buildDiagnosticsCard(self), BorderLayout.CENTER);
+            self.updateSection.updateTexts();
+            panel.add(self.updateSection, gbc);
+            gbc.gridy++;
         }
 
         // 底部 weighty 占位（内容顶置）
@@ -569,6 +526,102 @@ public final class PluginSettingsPanelSections {
         gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
         panel.add(new JPanel(), gbc);
+    }
+
+    /**
+     * 卡片 3「诊断与维护」内容（T-UpdateDiagnosticsLayout 方案 A）：三行两列（左标签列定宽 + 右控件列）。
+     *
+     * <p>三行的控件都在 {@link PluginSettingsPanel} 手里（缓存读数、导入导出动作、面板级状态行），
+     * 因此卡片内容在本文件构建、填进 {@link UpdateSection#diagnosticsSlot}；卡片 1/2 与底部行由
+     * {@link UpdateSection} 自建（那边的控件都在它自己手里）。动作监听与字段引用逐字搬运，不改行为。</p>
+     */
+    private static JPanel buildDiagnosticsCard(PluginSettingsPanel self) {
+        JPanel content = new JPanel(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.gridy = 0;
+        g.anchor = GridBagConstraints.WEST;
+        g.insets = new Insets(2, 0, 2, 0);
+
+        // Kotlin 局部函数 {@code twoColumnRow} 等价
+        JPanel cachePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        cachePanel.setOpaque(false);
+        cachePanel.add(self.cacheInfoLabel);
+        self.clearCacheButton.setToolTipText(MpSqlVisualizerBundle.message("settings.cache.tip"));
+        self.clearCacheButton.addActionListener(e -> {
+            for (com.intellij.openapi.project.Project project : ProjectManager.getInstance().getOpenProjects()) {
+                PluginCacheManager.clearAll(project);
+            }
+            self.cacheInfoLabel.setText(MpSqlVisualizerBundle.message("settings.cache.cleared"));
+        });
+        cachePanel.add(self.clearCacheButton);
+        twoColumnRow(content, g, "settings.cache.label", cachePanel);
+
+        // T-DevUpdateChannel：构建号就是开发者模式的解锁入口（D-3：只挂这一个标签）。
+        // 连点阈值/窗口在 DevUpdateMode（纯逻辑单测覆盖），这里只做「喂点击 + 解锁后刷新」。
+        JBLabel buildLabel = new JBLabel();
+        buildLabel.setText(PluginBuildInfo.displayText());
+        buildLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.buildNumber.tip"));
+        buildLabel.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (DevUpdateMode.isEnabled()) return;
+                if (DevUpdateMode.registerClick()) {
+                    // D-4：不弹窗，只改 tooltip + 让开发版按钮现身
+                    buildLabel.setToolTipText(MpSqlVisualizerBundle.message("settings.update.devMode.tip"));
+                    self.updateSection.refreshDevModeVisibility();
+                }
+            }
+        });
+        JPanel buildPanel = new JPanel(new BorderLayout(8, 0));
+        buildPanel.setOpaque(false);
+        buildPanel.add(buildLabel, BorderLayout.CENTER);
+        JButton copyButton = new JButton(MpSqlVisualizerBundle.message("settings.buildNumber.copy"));
+        copyButton.setEnabled(PluginBuildInfo.mpvBuild() != null);
+        copyButton.addActionListener(e -> {
+            UiTextClipboard.copy(PluginBuildInfo.displayText());
+            String original = copyButton.getText();
+            copyButton.setText(MpSqlVisualizerBundle.message("settings.buildNumber.copied"));
+            Timer restore = new Timer(1200, ev -> copyButton.setText(original));
+            restore.setRepeats(false);
+            restore.start();
+        });
+        buildPanel.add(copyButton, BorderLayout.EAST);
+        twoColumnRow(content, g, "settings.buildNumber", buildPanel);
+
+        JPanel ioPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        ioPanel.setOpaque(false);
+        JButton importButton = new JButton(MpSqlVisualizerBundle.message("settings.import"));
+        importButton.setToolTipText(MpSqlVisualizerBundle.message("settings.import.tip"));
+        importButton.addActionListener(e -> self.importSettings());
+        ioPanel.add(importButton);
+        JButton exportButton = new JButton(MpSqlVisualizerBundle.message("settings.export"));
+        exportButton.setToolTipText(MpSqlVisualizerBundle.message("settings.export.tip"));
+        exportButton.addActionListener(e -> self.exportSettings());
+        ioPanel.add(exportButton);
+        JPanel ioRow = new JPanel(new BorderLayout(8, 0));
+        ioRow.setOpaque(false);
+        ioRow.add(ioPanel, BorderLayout.CENTER);
+        ioRow.add(self.statusLabel, BorderLayout.EAST);
+        twoColumnRow(content, g, "settings.pluginSettings", ioRow);
+
+        // 标签列定宽：三行左列对齐（英文「Plugin Settings」较长，150 逻辑像素两语都够）
+        ((GridBagLayout) content.getLayout()).columnWidths = new int[] { JBUI.scale(150), 0 };
+        return UpdateSection.updateCard("settings.update.card.diagnostics", "settings.update.card.diagnostics.sub", content);
+    }
+
+    /** Kotlin 局部函数 {@code twoColumnRow} 等价：左标签列（定宽）+ 右控件列（占满余宽）。 */
+    private static void twoColumnRow(JPanel content, GridBagConstraints g, String labelKey, JComponent control) {
+        g.gridx = 0;
+        g.gridwidth = 1;
+        g.weightx = 0.0;
+        g.fill = GridBagConstraints.NONE;
+        content.add(new JBLabel(MpSqlVisualizerBundle.message(labelKey)), g);
+        g.gridx = 1;
+        g.weightx = 1.0;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        content.add(control, g);
+        g.gridy++;
     }
 
     private static void addRow(JPanel panel, GridBagConstraints gbc, String label, JComponent component) {
