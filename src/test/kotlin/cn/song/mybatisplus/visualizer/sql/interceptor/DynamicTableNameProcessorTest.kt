@@ -99,7 +99,7 @@ class DynamicTableNameProcessorTest {
      */
     @Test
     fun `病态回溯模式有界返回_T-SAF-25`() {
-        val rules = listOf(TableNameRule("(a+)+b", "order", enabled = true))
+        val rules = listOf(TableNameRule("(a+)+b", "order", true))
         val adversarial = "a".repeat(48)
         val start = System.nanoTime()
         val result = DynamicTableNameProcessor.process(adversarial, rules)
@@ -111,7 +111,7 @@ class DynamicTableNameProcessorTest {
     /** T-SAF-25 回归：预算不误伤普通匹配——正常规则在预算内照常命中与替换。 */
     @Test
     fun `正常规则在预算内照常命中_T-SAF-25`() {
-        val rules = listOf(TableNameRule("user_(\\d+)", "user", enabled = true))
+        val rules = listOf(TableNameRule("user_(\\d+)", "user", true))
         assertEquals("user", DynamicTableNameProcessor.process("user_2024", rules))
     }
 
@@ -121,7 +121,7 @@ class DynamicTableNameProcessorTest {
     @Test
     fun `正则编译缓存容量封顶`() {
         for (i in 0 until 300) {
-            DynamicTableNameProcessor.process("x", listOf(TableNameRule("t$i", "z", enabled = true)))
+            DynamicTableNameProcessor.process("x", listOf(TableNameRule("t$i", "z", true)))
         }
         val size = DynamicTableNameProcessor.regexCacheSizeForTest()
         assertTrue("缓存条数应有界（<=256），实际 $size", size <= 256)
@@ -130,7 +130,7 @@ class DynamicTableNameProcessorTest {
     /** 负缓存：非法 pattern 不进入正缓存，重复调用稳定返回 null 不抛。 */
     @Test
     fun `非法pattern负缓存`() {
-        val rules = listOf(TableNameRule("a[", "z", enabled = true))
+        val rules = listOf(TableNameRule("a[", "z", true))
         repeat(3) { assertNull(DynamicTableNameProcessor.process("x", rules)) }
         assertEquals("非法 pattern 不应进入正缓存", 0, DynamicTableNameProcessor.regexCacheSizeForTest())
     }
@@ -138,7 +138,7 @@ class DynamicTableNameProcessorTest {
     /** 并发 smoke：多线程并发 process + clearCache 不抛异常（ConcurrentHashMap 加固）。 */
     @Test
     fun `并发process与clearCache不抛异常`() {
-        val rules = listOf(TableNameRule("user_(\\d+)", "user", enabled = true))
+        val rules = listOf(TableNameRule("user_(\\d+)", "user", true))
         val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         val errors = java.util.concurrent.atomic.AtomicInteger(0)
         try {
