@@ -45,7 +45,7 @@ class MyBatisLogEmptyStringParamTest {
 
     @Test
     fun `空串后接整数应解析成两个参数`() {
-        val actual = parseParams("(String), 7(Integer)")
+        val actual = MyBatisLogParserKt.parseParams("(String), 7(Integer)")
         assertParams(
             listOf(p("", "String"), p("7", "Integer")),
             actual,
@@ -66,7 +66,7 @@ class MyBatisLogEmptyStringParamTest {
 
     @Test
     fun `单独空串应解析成空值而非类型名文本`() {
-        val actual = parseParams("(String)")
+        val actual = MyBatisLogParserKt.parseParams("(String)")
         assertParams(listOf(p("", "String")), actual, "`(String)`")
     }
 
@@ -82,22 +82,22 @@ class MyBatisLogEmptyStringParamTest {
     fun `空串_null_数字混合`() {
         assertParams(
             listOf(p("", "String"), p(null, null), p("9", "Long")),
-            parseParams("(String), null, 9(Long)"),
+            MyBatisLogParserKt.parseParams("(String), null, 9(Long)"),
             "`(String), null, 9(Long)`",
         )
         assertParams(
             listOf(p(null, null), p("", "String"), p("7", "Integer")),
-            parseParams("null, (String), 7(Integer)"),
+            MyBatisLogParserKt.parseParams("null, (String), 7(Integer)"),
             "`null, (String), 7(Integer)`",
         )
         assertParams(
             listOf(p("", "String"), p("", "String"), p("7", "Integer")),
-            parseParams("(String), (String), 7(Integer)"),
+            MyBatisLogParserKt.parseParams("(String), (String), 7(Integer)"),
             "`(String), (String), 7(Integer)`",
         )
         assertParams(
             listOf(p("7", "Integer"), p("", "String"), p(null, null)),
-            parseParams("7(Integer), (String), null"),
+            MyBatisLogParserKt.parseParams("7(Integer), (String), null"),
             "`7(Integer), (String), null`",
         )
     }
@@ -117,7 +117,7 @@ class MyBatisLogEmptyStringParamTest {
     fun `值内含逗号与括号`() {
         assertParams(
             listOf(p("a, b(x)", "String"), p("7", "Integer")),
-            parseParams("a, b(x)(String), 7(Integer)"),
+            MyBatisLogParserKt.parseParams("a, b(x)(String), 7(Integer)"),
             "`a, b(x)(String), 7(Integer)`",
         )
     }
@@ -126,12 +126,12 @@ class MyBatisLogEmptyStringParamTest {
     fun `字符串 null 与 null 字面量不可混淆`() {
         assertParams(
             listOf(p("null", "String"), p("7", "Integer")),
-            parseParams("null(String), 7(Integer)"),
+            MyBatisLogParserKt.parseParams("null(String), 7(Integer)"),
             "`null(String), 7(Integer)`",
         )
         assertParams(
             listOf(p(null, null), p("7", "Integer")),
-            parseParams("null, 7(Integer)"),
+            MyBatisLogParserKt.parseParams("null, 7(Integer)"),
             "`null, 7(Integer)`",
         )
     }
@@ -146,7 +146,7 @@ class MyBatisLogEmptyStringParamTest {
     fun `空串与值内含逗号括号同时出现`() {
         assertParams(
             listOf(p("", "String"), p("a, b(x)", "String")),
-            parseParams("(String), a, b(x)(String)"),
+            MyBatisLogParserKt.parseParams("(String), a, b(x)(String)"),
             "`(String), a, b(x)(String)`",
         )
     }
@@ -157,22 +157,22 @@ class MyBatisLogEmptyStringParamTest {
     fun `回归_普通两参数仍正确`() {
         assertParams(
             listOf(p("7", "Integer"), p("x", "String")),
-            parseParams("7(Integer), x(String)"),
+            MyBatisLogParserKt.parseParams("7(Integer), x(String)"),
             "`7(Integer), x(String)`",
         )
         assertParams(
             listOf(p("42", "java.lang.Long")),
-            parseParams("42(java.lang.Long)"),
+            MyBatisLogParserKt.parseParams("42(java.lang.Long)"),
             "`42(java.lang.Long)`",
         )
         assertParams(
             listOf(p(null, null)),
-            parseParams("null"),
+            MyBatisLogParserKt.parseParams("null"),
             "`null`",
         )
         assertParams(
             listOf(p("1", "Long"), p("abc", "String"), p(null, null), p("2.5", "BigDecimal")),
-            parseParams("1(Long), abc(String), null, 2.5(BigDecimal)"),
+            MyBatisLogParserKt.parseParams("1(Long), abc(String), null, 2.5(BigDecimal)"),
             "`1(Long), abc(String), null, 2.5(BigDecimal)`",
         )
     }
@@ -214,7 +214,7 @@ class MyBatisLogEmptyStringParamTest {
                 total++
                 val text = combo.joinToString(", ") { corpus[it].first }
                 val expected = combo.map { corpus[it].second }
-                val actual = parseParams(text)
+                val actual = MyBatisLogParserKt.parseParams(text)
                 val ok = actual.size == expected.size &&
                     expected.indices.all { i ->
                         actual[i].value == expected[i].value && actual[i].type == expected[i].type
