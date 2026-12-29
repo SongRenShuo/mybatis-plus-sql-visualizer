@@ -1,16 +1,19 @@
 package cn.song.mybatisplus.visualizer.ui.gutter
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings
+import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
+import com.intellij.openapi.application.WriteAction
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiMethodCallExpression
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -878,5 +881,102 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
             IbatisCallSiteTargets.MAX_BODY_ELEMENTS == 2000,
         )
         assertNotNull("文件仍有效（不是解析失败导致的空）", large.virtualFile)
+    }
+
+    // ------------------------------------------------------------------
+    // T3（FR-0061）：gutter 多选锚点跨模态框复核 isValid
+    // ------------------------------------------------------------------
+
+    private fun anchorIn(file: PsiFile, id: String): XmlAttributeValue =
+        PsiTreeUtil.collectElementsOfType(file, XmlAttributeValue::class.java)
+            .first { it.value == id || it.text.replace("\"", "") == id }
+
+    /** 文档删除 ⇒ 锚点真失效（不是 mock）；保留 PSI 引用以模拟模态框期间的重解析。 */
+    private fun invalidate(file: PsiFile) {
+        WriteAction.run<RuntimeException> { file.delete() }
+    }
+
+    private fun reached(id: String): IbatisCallSitePreviewLineMarkerProvider.ReachedStatement =
+        IbatisCallSitePreviewLineMarkerProvider.ReachedStatement(id, sqlMapNs)
+
+    private fun row(id: String): SqlSelectionDialog.Row = SqlSelectionDialog.Row.of(id, "SELECT FROM $id")
+
+    /** 全失效：弹框前就被剔除，沿用「空表静默收工」，不弹空框、不触发预览。 */
+    fun testT3锚点全失效_不弹框不预览() {
+        val file1 = addSqlMap(fileName = "sqlmap/T3A.xml", id = "s1")
+        val file2 = addSqlMap(fileName = "sqlmap/T3B.xml", id = "s2")
+        val anchor1 = anchorIn(file1, "s1")
+        val anchor2 = anchorIn(file2, "s2")
+        assertTrue("前置：两个锚点有效", anchor1.isValid && anchor2.isValid)
+        invalidate(file1)
+        invalidate(file2)
+        assertFalse("前置：锚点 1 已失效", anchor1.isValid)
+        assertFalse("前置：锚点 2 已失效", anchor2.isValid)
+
+        var shown = 0
+        val previews = mutableListOf<String>()
+        IbatisCallSitePreviewLineMarkerProvider.showSelection(
+            project,
+            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(row("s1"), row("s2")),
+            onPreview = { previews += it.statementId },
+            dialog = { _, _, _ -> shown++ },
+        )
+        assertEquals("锚点全失效不得弹空框", 0, shown)
+        assertTrue("锚点全失效不得触发预览：$previews", previews.isEmpty())
+    }
+
+    /** 部分失效：弹框只带有效锚点，行表按同一下标过滤（不错行），选中仍走原预览。 */
+    fun testT3部分锚点失效_只弹有效锚点且行对齐() {
+        val file1 = addSqlMap(fileName = "sqlmap/T3A.xml", id = "s1")
+        val file2 = addSqlMap(fileName = "sqlmap/T3B.xml", id = "s2")
+        val anchor1 = anchorIn(file1, "s1")
+        val anchor2 = anchorIn(file2, "s2")
+        invalidate(file1)
+
+        var shownAnchors = emptyList<XmlAttributeValue>()
+        var shownRows = emptyList<SqlSelectionDialog.Row>()
+        var confirm: ((XmlAttributeValue) -> Unit)? = null
+        val previews = mutableListOf<String>()
+        IbatisCallSitePreviewLineMarkerProvider.showSelection(
+            project,
+            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(row("s1"), row("s2")),
+            onPreview = { previews += it.statementId },
+            dialog = { anchors, rows, onSelect ->
+                shownAnchors = anchors
+                shownRows = rows
+                confirm = onSelect
+            },
+        )
+        assertEquals("只弹仍有效的锚点", listOf(anchor2), shownAnchors)
+        assertEquals("行表按同批下标过滤，不能错行", listOf(row("s2")), shownRows)
+        confirm!!(anchor2)
+        assertEquals("有效锚点选中行为逐字不变", listOf("s2"), previews)
+    }
+
+    /** 模态期间失效：选中回调命中 `===` 后再复核，死锚点不预览、活锚点照常。 */
+    fun testT3弹框期间锚点失效_回调不预览活锚点仍预览() {
+        val file1 = addSqlMap(fileName = "sqlmap/T3A.xml", id = "s1")
+        val file2 = addSqlMap(fileName = "sqlmap/T3B.xml", id = "s2")
+        val anchor1 = anchorIn(file1, "s1")
+        val anchor2 = anchorIn(file2, "s2")
+        var confirm: ((XmlAttributeValue) -> Unit)? = null
+        val previews = mutableListOf<String>()
+        IbatisCallSitePreviewLineMarkerProvider.showSelection(
+            project,
+            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(row("s1"), row("s2")),
+            onPreview = { previews += it.statementId },
+            dialog = { _, _, onSelect -> confirm = onSelect },
+        )
+        assertTrue("前置：弹框时两个候选都活着", anchor1.isValid && anchor2.isValid)
+        invalidate(file1) // 用户点选期间编辑器重解析
+        assertFalse("前置：弹框停留后锚点 1 失效", anchor1.isValid)
+
+        confirm!!(anchor1)
+        assertTrue("死锚点不得触发预览：$previews", previews.isEmpty())
+        confirm!!(anchor2)
+        assertEquals("另一条活锚点仍按身份回映射预览", listOf("s2"), previews)
     }
 }

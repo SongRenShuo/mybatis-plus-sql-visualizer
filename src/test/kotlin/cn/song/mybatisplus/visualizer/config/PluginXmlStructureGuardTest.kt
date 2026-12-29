@@ -2,6 +2,7 @@ package cn.song.mybatisplus.visualizer.config
 
 import cn.song.mybatisplus.visualizer.mcp.McpToolGate
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry
+import cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -306,22 +307,52 @@ class PluginXmlStructureGuardTest {
     }
 
     @Test
-    fun `inlayProvider必须声明language与implementationClass`() {
-        // T-InsertColumnInlay O-44b：inlay EP 的 bean（InlayHintsProviderExtensionBean）把
-        // language 与 implementationClass 都标为 @RequiredElement（243 sources 逐行核实）——
-        // 缺任一属性即插件加载报错；实现类写错则 EP 的 language 级作用面全乱。
+    fun `declarativeInlayProvider必须声明language与implementationClass`() {
+        // T-InsertColumnInlay O-44b / T-UsageViolations P4：inlay EP 的 bean
+        // （com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean）把
+        // implementationClass / language / isEnabledByDefault / group / providerId / nameKey
+        // 全标为 @RequiredElement（243 sources 逐行核实）——缺任一属性即插件加载报错；
+        // 实现类写错则 EP 的 language 级作用面全乱。
+        //
+        // P4 迁移：原注册在 legacy `com.intellij.codeInsight.inlayProvider`（其 API 包
+        // com.intellij.codeInsight.hints 为包级 @ApiStatus.Experimental）→ 现注册在
+        // `com.intellij.codeInsight.declarativeInlayProvider`（243/253/263 均无 Experimental）。
         val xml = strippedXmls().first { it.first == "plugin.xml" }.second
-        val tags = tagsOf(xml, "codeInsight.inlayProvider")
-        assertHolds("inlayProvider 注册数应为 1，实际 ${tags.size}", tags.size == 1)
-        val tag = tags[0]
-        assertHolds("inlayProvider 缺 language 属性（@RequiredElement，缺失即加载报错）：$tag", tag.contains("language="))
         assertHolds(
-            "inlayProvider 缺 implementationClass 属性（@RequiredElement）：$tag",
-            tag.contains("implementationClass="),
+            "legacy inlayProvider 注册应已清零（experimental API 迁移后不得回流）",
+            tagsOf(xml, "codeInsight.inlayProvider").isEmpty(),
+        )
+        val tags = tagsOf(xml, "codeInsight.declarativeInlayProvider")
+        assertHolds("declarativeInlayProvider 注册数应为 1，实际 ${tags.size}", tags.size == 1)
+        val tag = tags[0]
+        for (required in listOf(
+            "language=",
+            "implementationClass=",
+            "isEnabledByDefault=",
+            "group=",
+            "providerId=",
+            "nameKey=",
+        )) {
+            assertHolds(
+                "declarativeInlayProvider 缺 $required 属性（@RequiredElement，缺失即加载报错）：$tag",
+                tag.contains(required),
+            )
+        }
+        assertHolds(
+            "declarativeInlayProvider 实现类应为预览面板的 INSERT 目标列 provider：$tag",
+            tag.contains("PreviewInsertColumnInlayProvider"),
         )
         assertHolds(
-            "inlayProvider 实现类应为预览面板的 INSERT 目标列 provider：$tag",
-            tag.contains("PreviewInsertColumnInlayProvider"),
+            "providerId 须与 PreviewInsertColumnInlayProvider.PROVIDER_ID 同值（两处漂移即用户开关失效）：$tag",
+            tag.contains("""providerId="${PreviewInsertColumnInlayProvider.PROVIDER_ID}""""),
+        )
+        assertHolds(
+            "isEnabledByDefault 必须为 true（本 provider 默认开启，用户可整体关闭）：$tag",
+            tag.contains("""isEnabledByDefault="true""""),
+        )
+        assertHolds(
+            "nameKey 必须指向插件 bundle 里已存在的键（inlay.insertColumn.name）：$tag",
+            tag.contains("""nameKey="inlay.insertColumn.name""""),
         )
     }
 

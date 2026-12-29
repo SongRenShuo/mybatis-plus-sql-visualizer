@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.log.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -155,6 +156,87 @@ class AgentProtocolSyncTest {
         val v = m.groupValues[1].replace("_", "").toLong()
         assertTrue("agent 侧心跳间隔应为正数: $v", v > 0L)
         return v
+    }
+
+    /**
+     * SEC-01：HELLO 握手 token 的**两侧同形**守卫（环回 Agent 会话认证的跨侧契约）。
+     *
+     * 认证链要成立，下面四条缺一不可，任一条单侧漂移都会让「认证」退化成空转或把真 agent 全拒掉：
+     *  ① **下发**：IDE 侧 `agentArgs` 带 `token` 键（Kotlin 行为断言）——`AgentArgsParityTest` 另锁
+     *     agent 侧 `AgentArgs.parse` 认得该键（跨子项目键集合对齐）；
+     *  ② **回带**：agent 侧两条传输（TCP `SenderLoop` / ws `WsSenderLoop`）都发带 token 的 HELLO body
+     *     （源码扫描：`helloBody` 形态 + 两个 CMD_HELLO 写点都走它，ws 的 BINARY 补发也不例外）；
+     *  ③ **同形**：两侧 body 字面量逐段一致（`{"pid":` + `,"token":"` + `"}`），且 IDE 侧
+     *     `helloBody` ↔ `parseHello` 互逆；
+     *  ④ **fail closed**：空 token 不得匹配（否则「不下发 token」会变成放行）。
+     *
+     * 为什么源码扫描是必要的：agent 是独立子项目（禁依赖 IDE 类），两侧各自手写 JSON——本轮缺陷
+     * 形态（出站 `[len][cmd]` / 入站 `[cmd][len]` 各自都自认为对）就是这么溜过去的。
+     */
+    @Test
+    fun HELLO握手token_两侧同形且fail_closed() {
+        val loop = readAgentSource("src/main/java/cn/song/mybatisplus/sqlvis/agent/transport/SenderLoop.java")
+        val ws = readAgentSource("src/main/java/cn/song/mybatisplus/sqlvis/agent/transport/WsSenderLoop.java")
+        val args = readAgentSource("src/main/java/cn/song/mybatisplus/sqlvis/agent/AgentArgs.java")
+        val loopCode = loop
+            .replace(Regex("(?s)/\\*.*?\\*/"), "")
+            .replace(Regex("//[^\\n]*"), "")
+        val wsCode = ws
+            .replace(Regex("(?s)/\\*.*?\\*/"), "")
+            .replace(Regex("//[^\\n]*"), "")
+
+        // ① 下发：IDE 侧 args 串带 token 键（行为级）
+        val token = "0123456789abcdef0123456789abcdef"
+        assertEquals(
+            "IDE 侧 agentArgs 须下发 token 键",
+            "port=53210;logLevel=warn;stackFrames=24;token=$token",
+            AgentProtocol.agentArgs(53210, token = token),
+        )
+        assertTrue(
+            "agent 侧 AgentArgs.parse 须认得 token 键（键名逐字一致）",
+            args.contains("\"token\".equals(k)") && args.contains("getToken()"),
+        )
+
+        // ② 回带：两条传输的 HELLO 写点都走 helloBody（含 ws 的 BINARY 补发）
+        assertTrue(
+            "SenderLoop 须提供 helloBody(token)（HELLO body 的唯一构造点）",
+            loopCode.contains("static String helloBody(String token)"),
+        )
+        assertTrue(
+            "SenderLoop 的 HELLO 写点须走 helloBody(token)",
+            Regex("""writeFrame\(out, EventBus\.CMD_HELLO, helloBody\(token\)\)""").containsMatchIn(loopCode),
+        )
+        assertTrue(
+            "WsSenderLoop 的 HELLO 写点须走 SenderLoop.helloBody(token)（两条传输同形，不得各自拼 body）",
+            Regex("""SenderLoop\.helloBody\(token\)""").findAll(wsCode).count() >= 2,
+        )
+        assertFalse(
+            "agent 侧不得再出现不带 token 的旧 HELLO body（{\"pid\":<n>} 裸形态）",
+            loopCode.contains("\"{\\\"pid\\\":\" + pid() + \"}\"") ||
+                wsCode.contains("\"{\\\"pid\\\":\" + pid() + \"}\""),
+        )
+
+        // ③ 同形：两侧 body 字面量逐段一致 + IDE 侧 helloBody/parseHello 互逆
+        assertTrue(
+            "SenderLoop.helloBody 的字面量须与 IDE 侧 AgentProtocol.helloBody 同形",
+            loopCode.contains("\"{\\\"pid\\\":\"") && loopCode.contains("\",\\\"token\\\":\\\"\""),
+        )
+        val body = AgentProtocol.helloBody(4321L, token)
+        assertEquals("""{"pid":4321,"token":"$token"}""", body)
+        val hello = AgentProtocol.parseHello(body)
+        assertTrue("IDE 侧 helloBody ↔ parseHello 必须互逆", hello != null && hello.pid == 4321L && hello.token == token)
+        assertTrue(
+            "严格形态：带空格/缺 token/错长度一律解析失败",
+            AgentProtocol.parseHello("""{"pid": 4321,"token":"$token"}""") == null &&
+                AgentProtocol.parseHello("""{"pid":4321}""") == null &&
+                AgentProtocol.parseHello("""{"pid":4321,"token":"${token.dropLast(1)}"}""") == null,
+        )
+
+        // ④ fail closed：空期望 token 不得匹配任何值（含空串）
+        assertFalse("空期望 token 必须判不通过（否则不下发 token 就变成放行）", AgentProtocol.tokenMatches("", ""))
+        assertFalse("空期望 token 对非空回带也不得匹配", AgentProtocol.tokenMatches("", token))
+        assertTrue("同值必须匹配", AgentProtocol.tokenMatches(token, token))
+        assertFalse("异值不得匹配", AgentProtocol.tokenMatches(token, token.reversed()))
     }
 
     /**

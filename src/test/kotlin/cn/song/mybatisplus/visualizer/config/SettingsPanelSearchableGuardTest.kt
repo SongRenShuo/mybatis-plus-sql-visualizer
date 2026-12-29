@@ -181,6 +181,9 @@ class SettingsPanelSearchableGuardTest : BasePlatformTestCase() {
         "settings.log.tab.mybatis", "settings.log.tab.list", "settings.log.tab.crudColor",
         "settings.log.tab.orm", "settings.log.tab.autoSave", "settings.log.tab.sourceCapture",
         "settings.section.ui", "settings.section.shortcuts", "settings.section.updateDiagnostics",
+        // T-UpdateDiagnosticsLayout（方案 A 分组卡片）：三张卡片的小标题——同属「页内分节」，
+        // 只是容器从 TitledSeparator 换成带边框的卡片（纯视觉分节，不是设置项）
+        "settings.update.card.version", "settings.update.card.local", "settings.update.card.diagnostics",
     )
 
     /** ② 说明/披露/链接行（R20/隐私披露/存储边界说明）：无自身状态值，不可被当作设置项搜出。 */
@@ -191,6 +194,12 @@ class SettingsPanelSearchableGuardTest : BasePlatformTestCase() {
         "settings.update.changelog", "settings.update.viewOnGitee", "settings.update.feedbackPool",
         // R62 兜底链接行（通道 404 态才可见的 Gitee/Marketplace 外链）
         "settings.update.fallback.marketplace", "settings.update.fallback.gitee",
+        // T-UpdateDiagnosticsLayout：三张卡片的副标题（一句定位说明，无设置值；卡片标题见①）
+        "settings.update.card.version.sub", "settings.update.card.local.sub",
+        "settings.update.card.diagnostics.sub",
+        // T-UpdateDiagnosticsLayout：内测提示条的折叠摘要 + 展开/收起链接——同属披露行
+        //（全文在 silentUpgradeHint 这个 JBTextArea 里，扫描面不覆盖，故摘要须在此留痕）
+        "settings.update.hint.summary", "settings.update.hint.expand", "settings.update.hint.collapse",
     )
 
     /**

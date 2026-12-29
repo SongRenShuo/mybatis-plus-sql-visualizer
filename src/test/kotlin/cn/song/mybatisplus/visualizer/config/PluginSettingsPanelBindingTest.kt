@@ -294,9 +294,15 @@ class PluginSettingsPanelBindingTest : BasePlatformTestCase() {
         }
     }
 
-    fun testVersionInfoLabelTopAlignedWithSection() {
-        // T-M41 回归：updateSection 为多行组件，GridBag 默认 WEST（垂直居中）会把「版本信息」
-        // 标签垂直居中到整块中间（错位到「启动时自动检查更新」行——用户截图实证）→ NORTHWEST 顶部对齐。
+    fun testVersionCardHeaderAboveVersionRowAndRowLabelTopAligned() {
+        // T-M41 的「版本信息」标签顶对齐断言（旧布局：section 面板首列 label 用 GridBag WEST 会被
+        // 垂直居中到整块中间——用户截图实证错位）在 T-UpdateDiagnosticsLayout 之后不再成立：
+        // 新布局（方案 A 分组卡片）里「版本信息」是卡片 1 的行标签，不再挂在分区面板首列。
+        // 改按新结构钉住三件同等意义的事：
+        //  ① 卡片 1 标题（普通 JBLabel，**不是** TitledSeparator）在 UpdateSection 内且在版本行之上；
+        //  ② 「版本信息」行标签仍在组件树里（搜索索引 settings.update.versionInfo 有真实控件可定位，
+        //     否则成为「搜得到跳不到」的幽灵项）；
+        //  ③ 行标签与版本号顶部对齐（旧行为是垂直居中错位）。
         // headless 无 peer，需 doLayout 链后才有真实坐标（pitfall 实证）。
         val configurable = AllSectionsConfigurable()
         configurable.createComponent()
@@ -304,20 +310,35 @@ class PluginSettingsPanelBindingTest : BasePlatformTestCase() {
         root.setSize(root.preferredSize)
         layoutTree(root)
 
-        // 找到「更新与诊断」分区面板（包含 UpdateSection 的那个 section 容器）
-        val updateSection = findComponent(root, UpdateSection::class.java)
-        assertTrue("应找到 UpdateSection", updateSection != null)
-        val sectionPanel = updateSection!!.parent
-        val versionLabel = sectionPanel.components
-            .filterIsInstance<JBLabel>()
-            .firstOrNull { it.text == MpSqlVisualizerBundle.message("settings.update.versionInfo") }
-        assertTrue("「版本信息」标签应在分区面板标签列", versionLabel != null)
+        val section = findComponent(root, UpdateSection::class.java)
+        assertTrue("应找到 UpdateSection", section != null)
+        val updateSection = section!!
 
-        // 标签应顶对齐（与 updateSection 顶部接近），而非垂直居中（旧行为错位到下一行）
-        val diff = versionLabel!!.y - updateSection.y
+        val labels = collectLabels(updateSection)
+        val cardTitle = labels.firstOrNull {
+            it.text == MpSqlVisualizerBundle.message("settings.update.card.version")
+        }
+        assertTrue("卡片 1 标题「版本与更新」应在 UpdateSection 内（方案 A 分组卡片）", cardTitle != null)
+        val rowLabel = labels.firstOrNull {
+            it.text == MpSqlVisualizerBundle.message("settings.update.versionInfo")
+        }
+        assertTrue("「版本信息」行标签应保留在卡片 1 内（搜索索引条目要有真实控件可定位）", rowLabel != null)
+
+        // 卡片容器带边框（方案 A 的分组边界；分隔标题总数不变，由 PluginSettingsPanelBuildInfoTest 钉住）
+        val card = generateSequence(cardTitle as Component) { it.parent }
+            .filterIsInstance<javax.swing.JPanel>()
+            .firstOrNull { it.border != null }
+        assertTrue("卡片 1 应是带边框的容器（方案 A 的分组边界）", card != null)
+
+        val titleY = javax.swing.SwingUtilities.convertPoint(cardTitle, 0, 0, updateSection).y
+        val rowY = javax.swing.SwingUtilities.convertPoint(rowLabel as Component, 0, 0, updateSection).y
+        assertTrue("卡片标题应在版本行之上（标题 y=$titleY，版本行 y=$rowY）", titleY < rowY)
+
+        // 行标签与版本号顶部对齐（旧 WEST 垂直居中会错位约 +20px）
+        val versionY = javax.swing.SwingUtilities.convertPoint(updateSection.versionLabel, 0, 0, updateSection).y
         assertTrue(
-            "「版本信息」标签应与 updateSection 顶部对齐（实际偏移 ${diff}px；WEST 垂直居中旧行为约 +20px）",
-            diff in -2..10,
+            "「版本信息」行标签应与版本号顶部对齐（实际偏移 ${versionY - rowY}px）",
+            kotlin.math.abs(versionY - rowY) <= 8,
         )
     }
 

@@ -679,4 +679,123 @@ class RollbackSqlGeneratorTest {
         )
         assertEquals(listOf("DELETE FROM rt_del WHERE id = 1;"), reverted.statements)
     }
+
+    // ======================== FR-0065：带引号标识符主键匹配 ========================
+
+    /** 主键按列名归一化匹配（去双引号/反引号/方括号、取「表.列」列名部分、大小写不敏感），
+     * 但产物保留 SQL 原始标识符形态。 */
+    @Test
+    fun `带引号标识符主键传裸名按主键定位评级Complete`() {
+        val cases = listOf(
+            Triple(
+                """INSERT INTO "t" ("id","name") VALUES ('1','x')""",
+                "id",
+                """DELETE FROM "t" WHERE "id" = '1';""",
+            ),
+            Triple(
+                """INSERT INTO "t" ("id","name") VALUES ('1','x')""",
+                """"id"""",
+                """DELETE FROM "t" WHERE "id" = '1';""",
+            ),
+            Triple(
+                """INSERT INTO "t" ("ID","name") VALUES ('1','x')""",
+                "id",
+                """DELETE FROM "t" WHERE "ID" = '1';""",
+            ),
+            Triple(
+                """INSERT INTO "t" ("id","name") VALUES ('1','x')""",
+                """"t"."id"""",
+                """DELETE FROM "t" WHERE "id" = '1';""",
+            ),
+            Triple(
+                "INSERT INTO `t` (`id`, `name`) VALUES ('1','x')",
+                "id",
+                "DELETE FROM `t` WHERE `id` = '1';",
+            ),
+            Triple(
+                "INSERT INTO [t] ([id], [name]) VALUES ('1','x')",
+                "id",
+                "DELETE FROM [t] WHERE [id] = '1';",
+            ),
+            Triple(
+                "INSERT INTO t (id, name) VALUES ('1','x')",
+                "id",
+                "DELETE FROM t WHERE id = '1';",
+            ),
+        )
+        cases.forEach { (sql, pk, expectedDelete) ->
+            val result = generate(sql, listOf(pk))
+            assertEquals("sql=$sql pk=$pk", RollbackSqlGenerator.Rating.COMPLETE, result.rating)
+            assertEquals("sql=$sql pk=$pk", listOf(expectedDelete), result.statements)
+            assertNull("主键定位无需 COUNT 自查：sql=$sql pk=$pk", result.countCheckSql)
+            assertTrue("不应有告警：sql=$sql pk=$pk warnings=${result.warnings}", result.warnings.isEmpty())
+        }
+    }
+
+    /** 传入主键但未在列清单中匹配上时，告警要说「未匹配」，不得误报「未提供主键列」。 */
+    @Test
+    fun `传入主键未匹配上时不误报未提供主键列`() {
+        val result = generate("INSERT INTO t (name) VALUES ('Tom')", listOf("missing_col"))
+        assertEquals(RollbackSqlGenerator.Rating.PARTIAL, result.rating)
+        assertTrue(
+            "应给出主键未匹配告警：${result.warnings}",
+            result.warnings.any { it.messageKey == "rollback.warn.primaryKeyNotMatched" },
+        )
+        assertFalse(
+            "不得误报未提供主键列：${result.warnings}",
+            result.warnings.any { it.messageKey == "rollback.warn.fullRowPredicate" },
+        )
+    }
+
+    /** 真的没传主键列时仍沿用既有「未提供主键列」告警。 */
+    @Test
+    fun `未传主键列时沿用fullRowPredicate告警`() {
+        val result = generate("INSERT INTO t (name) VALUES ('Tom')")
+        assertEquals(RollbackSqlGenerator.Rating.PARTIAL, result.rating)
+        assertTrue(result.warnings.any { it.messageKey == "rollback.warn.fullRowPredicate" })
+    }
+
+    /** 快照 REVERT_INSERT / REVERT_UPDATE 路径同样归一化带引号主键。 */
+    @Test
+    fun `快照INSERT反向与UPDATE反向均归一化带引号主键`() {
+        val revertInsert = RollbackSqlGenerator.generateFromSnapshotRows(
+            table = """"t"""",
+            columns = listOf(""""id"""", """"name""""),
+            rows = listOf(listOf("1", "x")),
+            mode = RollbackSqlGenerator.SnapshotMode.REVERT_INSERT,
+            primaryKeyColumns = listOf("id"),
+        )
+        assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertInsert.rating)
+        assertEquals(listOf("""DELETE FROM "t" WHERE "id" = 1;"""), revertInsert.statements)
+
+        val revertUpdate = RollbackSqlGenerator.generateFromSnapshotRows(
+            table = """"t"""",
+            columns = listOf(""""id"""", """"name""""),
+            rows = listOf(listOf("1", "x")),
+            mode = RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
+            primaryKeyColumns = listOf("id"),
+            changedColumns = listOf(""""name""""),
+            newValuesByColumn = mapOf(""""name"""" to "'y'"),
+        )
+        assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertUpdate.rating)
+        assertEquals(
+            listOf("""UPDATE "t" SET "name" = 'x' WHERE "id" = 1 AND "name" = 'y';"""),
+            revertUpdate.statements,
+        )
+
+        val revertBacktick = RollbackSqlGenerator.generateFromSnapshotRows(
+            table = "`t`",
+            columns = listOf("`id`", "`name`"),
+            rows = listOf(listOf("1", "x")),
+            mode = RollbackSqlGenerator.SnapshotMode.REVERT_UPDATE,
+            primaryKeyColumns = listOf("ID"),
+            changedColumns = listOf("`name`"),
+            newValuesByColumn = mapOf("`name`" to "'y'"),
+        )
+        assertEquals(RollbackSqlGenerator.Rating.COMPLETE, revertBacktick.rating)
+        assertEquals(
+            listOf("UPDATE `t` SET `name` = 'x' WHERE `id` = 1 AND `name` = 'y';"),
+            revertBacktick.statements,
+        )
+    }
 }
