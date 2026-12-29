@@ -24,7 +24,7 @@ class ExpressionColumnTest {
 
     @Test
     fun `裸括号表达式_收集为表达式列`() {
-        val result = SqlReverseParser.parse("SELECT (id + 1) FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT (id + 1) FROM user")
         val columns = result.selectColumns
         assertNotNull("裸括号表达式不得让整张清单被放弃（selectColumns 不得为 null）", columns)
         assertEquals(1, columns!!.size)
@@ -34,7 +34,7 @@ class ExpressionColumnTest {
 
     @Test
     fun `裸括号表达式带AS别名_表达式与别名都保留`() {
-        val result = SqlReverseParser.parse("SELECT (id + 1) AS next_id FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT (id + 1) AS next_id FROM user")
         val columns = result.selectColumns
         assertNotNull("别名不得让整张清单被放弃", columns)
         assertEquals(1, columns!!.size)
@@ -44,7 +44,7 @@ class ExpressionColumnTest {
 
     @Test
     fun `裸括号表达式与标量列混排_两列都在`() {
-        val result = SqlReverseParser.parse("SELECT id, (id + 1) FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT id, (id + 1) FROM user")
         val columns = result.selectColumns
         assertNotNull("混排不得让整张清单被放弃", columns)
         assertEquals("标量列 id 不得被表达式列连坐丢弃", 2, columns!!.size)
@@ -58,21 +58,21 @@ class ExpressionColumnTest {
 
     @Test
     fun `裸括号表达式_生成select字符串投影`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT (id + 1) FROM user"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT (id + 1) FROM user"))
         assertTrue(code, code.contains(".select(\"(id + 1)\")"))
         GeneratedProjectionCompiler.assertProjection(code, "(id + 1)")
     }
 
     @Test
     fun `裸括号表达式带AS别名_生成select含别名`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT (id + 1) AS next_id FROM user"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT (id + 1) AS next_id FROM user"))
         assertTrue(code, code.contains(".select(\"(id + 1) AS next_id\")"))
         GeneratedProjectionCompiler.assertProjection(code, "(id + 1) AS next_id")
     }
 
     @Test
     fun `裸括号表达式与标量列混排_生成两列投影`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("SELECT id, (id + 1) FROM user"))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("SELECT id, (id + 1) FROM user"))
         assertTrue(code, code.contains(".select(\"id\", \"(id + 1)\")"))
         GeneratedProjectionCompiler.assertProjection(code, "id,(id + 1)")
     }
@@ -82,7 +82,7 @@ class ExpressionColumnTest {
         // 表达式列无法 lambda 引用 ⇒ 整链回落字符串 Wrapper（needsStringProjection）
         val entity = JavaCodeGenerator.EntityTarget("User", mapOf("id" to "id"))
         val code = JavaCodeGenerator.generate(
-            SqlReverseParser.parse("SELECT (id + 1) FROM user"), entity, GeneratedWrapper.LAMBDA,
+            SqlReverseParser.INSTANCE.parse("SELECT (id + 1) FROM user"), entity, GeneratedWrapper.LAMBDA,
         )
         assertTrue(code, code.contains("new QueryWrapper<User>()"))
         assertTrue(code, code.contains(".select(\"(id + 1)\")"))
@@ -95,7 +95,7 @@ class ExpressionColumnTest {
 
     @Test
     fun `对照_函数聚合列仍保留`() {
-        val result = SqlReverseParser.parse("SELECT COUNT(*) AS cnt FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT COUNT(*) AS cnt FROM user")
         assertEquals(listOf("COUNT(*)"), result.selectColumns!!.map { it.expr })
         assertEquals(listOf("cnt"), result.selectColumns!!.map { it.alias })
 
@@ -106,7 +106,7 @@ class ExpressionColumnTest {
 
     @Test
     fun `对照_普通标量列仍保留`() {
-        val result = SqlReverseParser.parse("SELECT id FROM user")
+        val result = SqlReverseParser.INSTANCE.parse("SELECT id FROM user")
         assertEquals(listOf("id"), result.selectColumns!!.map { it.expr })
 
         val code = JavaCodeGenerator.generate(result)
@@ -121,7 +121,7 @@ class ExpressionColumnTest {
     @Test
     fun `无括号算术表达式_仍报错不静默`() {
         val failure = try {
-            SqlReverseParser.parse("SELECT id + 1 FROM user")
+            SqlReverseParser.INSTANCE.parse("SELECT id + 1 FROM user")
             null
         } catch (e: SqlReverseException) {
             e
