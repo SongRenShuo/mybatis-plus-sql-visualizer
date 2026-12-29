@@ -8,6 +8,7 @@ import static cn.song.mybatisplus.visualizer.execute.DataSourceSelector.*;
 import cn.song.mybatisplus.visualizer.log.SqlLogAutoSaver;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.lang.Language;
 import com.intellij.lang.LanguageExtension;
 import com.intellij.lang.LanguageUtil;
@@ -19,10 +20,8 @@ import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.application.WriteAction;
-import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
@@ -1162,82 +1161,105 @@ public final class DataSourceSelectorResultsKt {
                         LOG.info("[M36] contentAdded swap-in SKIPPED (pendingOnConsole=null)");
                         return;
                     }
-                    JComponent liveResult = null;
-                    try {
-                        Object c = ui.getClass().getMethod("getComponent").invoke(ui);
-                        liveResult = c instanceof JComponent ? (JComponent) c : null;
-                    } catch (Throwable ignored) {
-                        // ignore
-                    }
-                    if (liveResult == null) liveResult = resultComponent;
-                    lastLiveResultSwapped = liveResult;
-                    JComponent full = swapResultIntoPersistentConsole(
-                            sharedFullComponent != null ? sharedFullComponent : preparedFullComponent,
-                            liveResult, topBlock, LOG);
-                    preparedFullComponent = full;
-                    sharedFullComponent = full;
-                    sharedTopBlock = topBlock;
-                    LOG.info("[M36] contentAdded swap-in dispatched (name=" + name + ", rebuilt=true)");
-                    ApplicationManager.getApplication().invokeLater(() -> {
+                    // T-ResultAreaFlicker T4：**不在 DBN 的 ContentManagerListener 事件内同步换入**——
+                    // 旧实现同步调 swapResultIntoPersistentConsole（在事件里摘/挂组件，重入 DBN 的
+                    // 内容树），与回收守卫、600ms 拍的换入三路互踩。改为 invokeLater + 协调器单飞：
+                    // 同拍内的重复 contentAdded（DBN 先 add 空名占位再改名）合并为一次换入。
+                    LOG.info("[M36][ResultFlicker] swap tick=contentAdded name=" + name);
+                    ResultReclaimCoordinator.requestSwap("contentAdded", LOG, () -> {
+                        // 换入时重新取结果区组件——RunnerLayoutUi 可能在面板分离/重挂后重建组件，
+                        // prepare 时捕获的引用可能已非当前展示实例（M36.5.5 复用面板空显示的疑因）。
+                        JComponent liveResult = null;
                         try {
-                            callback.accept(full);
-                        } catch (Throwable ex) {
-                            LOG.warn("[M36] contentAdded swap-in FAILED: " + ex.getClass().getSimpleName() + ": " + ex.getMessage(), ex);
+                            Object c = ui.getClass().getMethod("getComponent").invoke(ui);
+                            liveResult = c instanceof JComponent ? (JComponent) c : null;
+                        } catch (Throwable ignored) {
+                            // ignore
                         }
-                        try {
-                            Editor ed = (sharedEditor != null ? sharedEditor : preparedEditor);
-                            String currentSql = (ed != null && ed.getDocument().getText() != null && !ed.getDocument().getText().isBlank())
-                                    ? ed.getDocument().getText() : sql;
-                            Object consoleDoc = console.getClass().getMethod("getDocument").invoke(console);
-                            if (consoleDoc instanceof Document) {
-                                Document cd = (Document) consoleDoc;
-                                if (!cd.getText().equals(currentSql)) {
-                                    Project proj = null;
-                                    try {
-                                        Object p = console.getClass().getMethod("getProject").invoke(console);
-                                        proj = p instanceof Project ? (Project) p : null;
-                                    } catch (Throwable ignored) {
-                                        // ignore
-                                    }
-                                    if (proj == null) return;
-                                    final Project fProj = proj;
-                                    final String fSql = currentSql;
-                                    WriteCommandAction.runWriteCommandAction(fProj, () -> {
-                                        cd.setText(fSql);
-                                        // T-ExecDocSync2 F3：同临界区落盘——console document 即 exec 文件
-                                        // document（attachConsole 挂载点），只 setText 不落盘滞留
-                                        // 「已修改未保存」窗口（第四轮根因 G4，开发计划 §1.2）。
-                                        // 落盘失败不回滚改写本身（显示优先），仅记录
+                        if (liveResult == null) liveResult = resultComponent;
+                        boolean instanceChanged = liveResult != lastLiveResultSwapped;
+                        lastLiveResultSwapped = liveResult;
+                        // M36.5.41-A4：持久整控台原位换底（不重建 SplitPane，身份稳定）；持久容器
+                        // 缺失时 swap 助手回退 buildConsoleSplitPane（feature flag，可回退旧路径）。
+                        JComponent full = swapResultIntoPersistentConsole(
+                                sharedFullComponent != null ? sharedFullComponent : preparedFullComponent,
+                                liveResult, topBlock, LOG);
+                        preparedFullComponent = full;
+                        sharedFullComponent = full;
+                        sharedTopBlock = topBlock;
+                        LOG.info("[M36][ResultFlicker] swap tick=contentAdded name=" + name
+                                + " instanceChanged=" + instanceChanged + " namesChanged=true reclaimed=false"
+                                + " result=" + System.identityHashCode(liveResult));
+                        LOG.info("[M36] contentAdded swap-in dispatched (name=" + name + ", rebuilt=true)");
+                        ApplicationManager.getApplication().invokeLater(() -> {
+                            try {
+                                callback.accept(full);
+                            } catch (Throwable ex) {
+                                LOG.warn("[M36] contentAdded swap-in FAILED: " + ex.getClass().getSimpleName() + ": " + ex.getMessage(), ex);
+                            }
+                            // M36.5.25c：换入后重写 SQL 到 console document——topBlock reparent 到新
+                            // SplitPane 后 editor 内容可能被清空（图1 SQL 区域空白根因），用**当前** SQL
+                            // 文本写回 console document 保证编辑器显示完整 SQL。
+                            // M36.5.56 修复：原实现用 attachResultsHook 捕获的**准备时 sql 快照**
+                            // 重写——用户执行新 SQL 后 contentAdded 触发时用它覆盖，导致 SQL 回退
+                            // 成上一个（日志实证：执行 417 后 `console doc rewritten (len=183)`，SQL
+                            // 变回 183）。改用**当前编辑器文档文本**（用户当前 SQL），不再用过期快照。
+                            try {
+                                Editor ed = (sharedEditor != null ? sharedEditor : preparedEditor);
+                                String currentSql = (ed != null && ed.getDocument().getText() != null && !ed.getDocument().getText().isBlank())
+                                        ? ed.getDocument().getText() : sql;
+                                Object consoleDoc = console.getClass().getMethod("getDocument").invoke(console);
+                                if (consoleDoc instanceof Document) {
+                                    Document cd = (Document) consoleDoc;
+                                    if (!cd.getText().equals(currentSql)) {
+                                        Project proj = null;
                                         try {
                                             Object p = console.getClass().getMethod("getProject").invoke(console);
-                                            Project p2 = p instanceof Project ? (Project) p : null;
-                                            if (p2 != null) {
-                                                PsiDocumentManager.getInstance(p2).commitDocument(cd);
-                                                FileDocumentManager.getInstance().saveDocument(cd);
+                                            proj = p instanceof Project ? (Project) p : null;
+                                        } catch (Throwable ignored) {
+                                            // ignore
+                                        }
+                                        if (proj == null) return;
+                                        final Project fProj = proj;
+                                        final String fSql = currentSql;
+                                        WriteCommandAction.runWriteCommandAction(fProj, () -> {
+                                            cd.setText(fSql);
+                                            // T-ExecDocSync2 F3：同临界区落盘——console document 即 exec 文件
+                                            // document（attachConsole 挂载点），只 setText 不落盘滞留
+                                            // 「已修改未保存」窗口（第四轮根因 G4，开发计划 §1.2）。
+                                            // 落盘失败不回滚改写本身（显示优先），仅记录
+                                            try {
+                                                Object p = console.getClass().getMethod("getProject").invoke(console);
+                                                Project p2 = p instanceof Project ? (Project) p : null;
+                                                if (p2 != null) {
+                                                    PsiDocumentManager.getInstance(p2).commitDocument(cd);
+                                                    FileDocumentManager.getInstance().saveDocument(cd);
+                                                }
+                                            } catch (Throwable e2) {
+                                                LOG.warn("[M36] contentAdded post-rewrite save FAILED: " + e2.getMessage());
                                             }
-                                        } catch (Throwable e2) {
-                                            LOG.warn("[M36] contentAdded post-rewrite save FAILED: " + e2.getMessage());
+                                        });
+                                        // 光标移到文档开头（用户体验：能立即看到第一条 SQL）
+                                        try {
+                                            Editor e2 = Arrays.stream(EditorFactory.getInstance().getEditors(cd)).findFirst().orElse(null);
+                                            if (e2 != null) {
+                                                e2.getSelectionModel().removeSelection();
+                                                e2.getCaretModel().moveToOffset(0);
+                                            }
+                                        } catch (Throwable ignored) {
+                                            // ignore
                                         }
-                                    });
-                                    try {
-                                        Editor e2 = Arrays.stream(EditorFactory.getInstance().getEditors(cd)).findFirst().orElse(null);
-                                        if (e2 != null) {
-                                            e2.getSelectionModel().removeSelection();
-                                            e2.getCaretModel().moveToOffset(0);
-                                        }
-                                    } catch (Throwable ignored) {
-                                        // ignore
+                                        LOG.info("[M36] contentAdded: console doc rewritten (len=" + cd.getTextLength() + ")");
                                     }
-                                    LOG.info("[M36] contentAdded: console doc rewritten (len=" + cd.getTextLength() + ")");
                                 }
+                            } catch (Throwable e) {
+                                LOG.warn("[M36] contentAdded rewrite FAILED: " + e.getMessage());
                             }
-                        } catch (Throwable e) {
-                            LOG.warn("[M36] contentAdded rewrite FAILED: " + e.getMessage());
-                        }
-                        // T-WSC-02：本回调写 console 文档（setText + commitDocument + saveDocument）且用的是
-                        // 快照文本、不幂等——必须「投递时即 write-safe」，不能用重投递自愈，故 any() 改
-                        // nonModal（any() 恒 write-unsafe，见 DocWriteContext KDoc）。
-                    }, ModalityState.nonModal());
+                            // T-WSC-02：本回调写 console 文档（setText + commitDocument + saveDocument）且用的是
+                            // 快照文本、不幂等——必须「投递时即 write-safe」，不能用重投递自愈，故 any() 改
+                            // nonModal（any() 恒 write-unsafe，见 DocWriteContext KDoc）。
+                        }, ModalityState.nonModal());
+                    });
                 }
             });
             LOG.info("[M36] results hook attached (contentAdded -> embed results)");
@@ -1623,7 +1645,26 @@ public final class DataSourceSelectorResultsKt {
         if (namesChanged) return true;
         // 第四判据：身份/名称都未变，但组件已不在本 SplitPane 底部（被 DBN 挂回原生宿主）——
         // 身份去重看不见 re-parent，须按「仍在位」判定，幂等重挂回底部。
-        return host != null && (hostBottom != live || live.getParent() != host);
+        // T-ResultAreaFlicker T1：底部现在是常驻底槽 resultHost，「在位」= 组件仍挂在底槽内。
+        return host != null && !resultBottomInPlace(host, hostBottom, live);
+    }
+
+    /**
+     * T-ResultAreaFlicker T1：结果组件是否**在位**（{@link #resultSwapNeeded} 第四判据的判据体）。
+     *
+     * <p>两种形态（T1 前后）用同一判定：</p>
+     * <ul>
+     *   <li>T1 形态：底部是常驻底槽 {@code resultHost}（{@link #RESULT_HOST_MARK}），组件仍挂在底槽内即在位；</li>
+     *   <li>T1 前形态（旧 SplitPane / 直建 split 的测试）：底部直接挂结果组件，看它是否仍以 {@code host} 为父。</li>
+     * </ul>
+     */
+    public static boolean resultBottomInPlace(
+            @Nullable Component host,
+            @Nullable Component hostBottom,
+            @Nullable Component live) {
+        if (live == null) return false;
+        if (hostBottom == live) return host != null && live.getParent() == host;
+        return hostBottom instanceof Container && ((Container) hostBottom).isAncestorOf(live);
     }
 
     /**
@@ -1744,15 +1785,36 @@ public final class DataSourceSelectorResultsKt {
             boolean reclaimed = shouldSwap && !(forceSwapIn && !swapped[0]) && !instanceChanged && !namesChanged;
             // 无宿主（swapEnabled=false）时不做换入——错误晚检已在上方独立完成
             if (swapEnabled && top != null && shouldSwap && live != null) {
-                JComponent full = swapResultIntoPersistentConsole(sharedFullComponent, live, top, LOG);
-                boolean changed = live != lastLiveResultSwapped;
-                swapped[0] = true;
-                lastLiveResultSwapped = live;
-                sharedFullComponent = full;
-                preparedFullComponent = full;
-                Consumer<JComponent> cb = pendingOnConsole;
-                if (cb != null) cb.accept(full);
-                LOG.info("[M36] results refreshed (tick=" + ticks[0] + ", forced=" + forceSwapIn + ", instanceChanged=" + changed + ", namesChanged=" + namesChanged + ", reclaimed=" + reclaimed + ", gen=" + generation + ")");
+                // M36.5.41-A4：持久整控台原位换底（不重建 SplitPane，身份稳定）；
+                // M36.5.43：swap 助手不再返回 null（强制换入），持久容器缺失时回退
+                // buildConsoleSplitPane（feature flag）。
+                // T-ResultAreaFlicker T2：换入收口到协调器（单飞）——与 `contentAdded`（T4）同入口，
+                // 两路在 DBN 建结果页签的同一拍里都会触发，旧实现各自同步摘/挂组件。
+                final JComponent liveTick = live;
+                ResultReclaimCoordinator.requestSwap("refresh", LOG, () -> {
+                    // 换入前重取实时结果组件——DBN 可能在排队期间又换了实例
+                    JComponent liveNow = null;
+                    try {
+                        Object c = ui.getClass().getMethod("getComponent").invoke(ui);
+                        liveNow = c instanceof JComponent ? (JComponent) c : null;
+                    } catch (Throwable ignored) {
+                        // ignore
+                    }
+                    if (liveNow == null) liveNow = liveTick;
+                    JComponent full = swapResultIntoPersistentConsole(sharedFullComponent, liveNow, top, LOG);
+                    boolean changed = liveNow != lastLiveResultSwapped;
+                    swapped[0] = true;
+                    lastLiveResultSwapped = liveNow;
+                    sharedFullComponent = full;
+                    preparedFullComponent = full;
+                    Consumer<JComponent> cb = pendingOnConsole;
+                    if (cb != null) {
+                        // Timer 回调已在 EDT，直接换入（模态 pump 中 Timer 照常 fire）
+                        cb.accept(full);
+                    }
+                    LOG.info("[M36] results refreshed (tick=" + ticks[0] + ", forced=" + forceSwapIn + ", instanceChanged=" + changed + ", namesChanged=" + namesChanged + ", reclaimed=" + reclaimed + ", gen=" + generation + ")");
+                    LOG.info("[M36][ResultFlicker] swap tick=" + ticks[0] + " instanceChanged=" + changed + " namesChanged=" + namesChanged + " reclaimed=" + reclaimed);
+                });
             }
             if (ticks[0] >= 8) {
                 timer.stop();
@@ -1936,8 +1998,8 @@ public final class DataSourceSelectorResultsKt {
         PsiFile psi = pair.psi;
         boolean stillValid;
         try {
-            stillValid = Boolean.TRUE.equals(ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<Boolean, Throwable>) psi::isValid));
+            stillValid = Boolean.TRUE.equals(ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<Boolean, Exception>) psi::isValid));
         } catch (Throwable e) {
             if (FatalErrors.isFatal(e)) throw sneakyThrow(e);
             stillValid = false;
@@ -1947,7 +2009,7 @@ public final class DataSourceSelectorResultsKt {
         //（且中间仍有失效窗口），合并后只读一次平台状态。
         PsiFile fresh;
         try {
-            fresh = ReadAction.compute((com.intellij.openapi.util.ThrowableComputable<PsiFile, Throwable>) () -> {
+            fresh = ReadActionCompatKt.computeReadAction((com.intellij.openapi.util.ThrowableComputable<PsiFile, Exception>) () -> {
                 PsiFile found = PsiManager.getInstance(project).findFile(vf);
                 return found != null && found.isValid() ? found : null;
             });
@@ -1972,11 +2034,16 @@ public final class DataSourceSelectorResultsKt {
      * 站点（stage 标识 + ioFile 路径/exists 状态），异常级 warn 带堆栈，并向调用方回传
      * 阶段原因（{@link #lastTempFileFailure}）供错误文案携带。</p>
      *
-     * <p>T-ExecCopyFix F2b：冷路径 refresh 段换 WriteIntentReadAction.compute（Computable 单类型
+     * <p>T-ExecCopyFix F2b：冷路径 refresh 段当时换 {@code WriteIntentReadAction.compute}（Computable 单类型
      * 实参，243~262 交集——T-Wia262）——修 262 真机最可能根因：refreshAndFindFileByIoFile 同步
      * VFS refresh 要求 write-safe 语境，262 平台 RefreshSessionImpl.launch 对 EDT-ReadAction
-     * 硬抛 "Access is allowed from write thread only"（T-PreviewWiLock 同 API 先例）。WIRA 隐含
-     * 读权限，refresh 后续链不受影响。</p>
+     * 硬抛 "Access is allowed from write thread only"（T-PreviewWiLock 同 API 先例）。</p>
+     *
+     * <p><b>T-UsageViolations P6：该 WIRA 包装已拆除</b>（{@link #createTempPsiFile} 的 refresh 段现一律裸调）——
+     * {@code RefreshSessionImpl} 的同步 refresh 自己会在 EDT 上开写动作（字节码实证），裸调即平台自持写锁
+     * 的那条路，不需要（也不能）再包一层锁；而 {@code WriteIntentReadAction} 是
+     * {@code @ApiStatus.Experimental}，直调会被 verifier 按字节码引用记一次 experimental usage
+     * （243 口径 12 处清零目标）。</p>
      *
      * <p>T-ExecSlowOps F2：<b>本方法自此退化为兜底路径</b>——预览链成功后
      * {@link #prewarmExecTempFile} 已在后台线程完成 写盘→refresh→方言映射→findFile→填缓存槽，
@@ -2032,24 +2099,22 @@ public final class DataSourceSelectorResultsKt {
             if (FatalErrors.isFatal(e)) throw (Error) e; // T-FP-02：fatal 透传
             return failTempFile("preRefreshConverge", e.getClass().getSimpleName() + ": " + e.getMessage());
         }
-        // T-ExecCopyFix F2b：refresh 段包 WriteIntentReadAction（详见方法 Javadoc）；
-        // mapDialect 与 findFile 维持原线程原语义（setMapping 须 EDT；findFile 沿用
-        // ReadAction.compute 既有包装，与 T-M36.6-03 前行为一致）。
-        // T-ExecSlowOps-BP：**线程分流**——本函数现由 createTempPsiFileAsync 在池线程调用，
-        // BGT 上包 WIRA × 同步 refresh 会自锁（T-PrewarmWilDeadlock：持写意向锁等 RefreshSession
-        // 推进，而会话推进需 WIL/EDT，2026.2 真机 threadDump 全 IDE not responding 实证），故 BGT
-        // **裸调**；EDT 分支（本券后生产不可达，仅防御）保留 WIRA——262 平台 EDT + plain ReadAction
-        // 内同步 refresh 硬抛 write thread only（F2b 修复本体）。守卫：
-        // SyncRefreshWriteIntentGuardTest 规则二/规则三 + ExecTempFileEdtGuardTest。
+        // T-ExecCopyFix F2b：refresh 段曾包 WriteIntentReadAction（详见方法 Javadoc）；
+        // T-UsageViolations P6：**去锁**——本段两支现均**裸调** refresh。
+        //   · BGT 支：T-ExecSlowOps-BP 起即裸调（BGT 上包 WIRA × 同步 refresh 会自锁——
+        //     T-PrewarmWilDeadlock：持写意向锁等 RefreshSession 推进，而会话推进需 WIL/EDT，
+        //     2026.2 真机 threadDump 全 IDE not responding 实证）。
+        //   · EDT 支（本券后生产不可达，仅防御）：同样去锁。F2b 当年要解决的是「262 平台 EDT +
+        //     plain ReadAction 内同步 refresh 硬抛 write thread only」——`RefreshSessionImpl` 的
+        //     同步 refresh 自己会在 EDT 上开写动作（字节码实证），故**不能**换成写动作包装
+        //     （嵌套写动作不合法），裸调即是平台自持写锁的那条路。原 WIRA 包装的唯一作用是
+        //     拿 `@ApiStatus.Experimental` 的类，verifier 按字节码引用计数会记一次 experimental usage。
+        // 守卫：SyncRefreshWriteIntentGuardTest 规则一/规则三 + ExecTempFileEdtGuardTest。
+        // 两支去锁后形同一处，故直接裸调（EDT/BGT 均平台合法：EDT 上同步 refresh 由
+        // RefreshSessionImpl 自持写锁推进，BGT 上裸调是 T-ExecSlowOps-BP 的既定形态）。
         VirtualFile vf;
         try {
-            if (ApplicationManager.getApplication().isDispatchThread()) {
-                vf = WriteIntentReadAction.compute(
-                        (com.intellij.openapi.util.Computable<VirtualFile>) () ->
-                                LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile));
-            } else {
-                vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile);
-            }
+            vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile);
         } catch (Throwable e) {
             if (FatalErrors.isFatal(e)) throw (Error) e; // T-FP-02：fatal 透传
             return failTempFile("refreshVfs", e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -2068,7 +2133,7 @@ public final class DataSourceSelectorResultsKt {
         mapDialectBeforePsi(project, vf, LOG, renderedDialectName);
         PsiFile psi;
         try {
-            psi = ReadAction.compute(() -> PsiManager.getInstance(project).findFile(vf));
+            psi = ReadActionCompatKt.computeReadAction(() -> PsiManager.getInstance(project).findFile(vf));
         } catch (Throwable e) {
             if (FatalErrors.isFatal(e)) throw (Error) e; // T-FP-02：fatal 透传
             return failTempFile("findPsi", e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -2325,7 +2390,7 @@ public final class DataSourceSelectorResultsKt {
         DataSourceSelector.mapDialectBeforePsi(project, vf, LOG, renderedDialectName);
         PsiFile psi;
         try {
-            psi = ReadAction.compute(() -> PsiManager.getInstance(project).findFile(vf));
+            psi = ReadActionCompatKt.computeReadAction(() -> PsiManager.getInstance(project).findFile(vf));
         } catch (Throwable e) {
             if (FatalErrors.isFatal(e)) throw (Error) e; // T-FP-02：fatal 透传
             LOG.warn("[M36] exec prewarm findPsi failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -2341,13 +2406,77 @@ public final class DataSourceSelectorResultsKt {
     }
 
 
+    /**
+     * T-ResultAreaFlicker T1：常驻底槽标记（客户端属性，值是底槽 {@code JPanel} 本体）。
+     *
+     * <p>持久整控台 SplitPane 的 {@code bottomComponent} <b>恒为底槽</b>，DBN 的结果区组件挂在底槽内。
+     * DBN 把结果组件 reparent 回 {@code ServiceViewComponentWrapper} 时只从底槽摘走一个子组件——
+     * split 结构与 divider 都不动（旧形态下 {@code JSplitPane.remove} 会把 {@code rightComponent} 置 null，
+     * 下半区整块消失、编辑器撑满）。</p>
+     */
+    public static final String RESULT_HOST_MARK = "mpsql.resultHost";
+
+    /** T1：取 {@code sp} 的常驻底槽（非 T1 形态的旧 SplitPane / 测试直建 split 返回 null）。 */
+    @Nullable
+    public static JComponent resultHostOf(@NotNull JSplitPane sp) {
+        Object host = sp.getClientProperty(RESULT_HOST_MARK);
+        return host instanceof JComponent ? (JComponent) host : null;
+    }
+
+    /**
+     * T1：确保 {@code sp} 底部是常驻底槽（幂等）——{@link #buildConsoleSplitPane} 已建；既有 split 缺底槽
+     * （T1 之前构造的实例、测试直建的 split）时就地补建并把现有底部组件搬进底槽。
+     */
+    @NotNull
+    public static JComponent ensureResultHost(@NotNull JSplitPane sp) {
+        JComponent existing = resultHostOf(sp);
+        if (existing != null) return existing;
+        JPanel host = new JPanel(new BorderLayout());
+        Dimension hmin = host.getMinimumSize();
+        host.setMinimumSize(new Dimension(hmin != null ? hmin.width : 400, 160));
+        Component current = sp.getBottomComponent();
+        if (current != null && current != host) {
+            sp.remove(current);
+            host.add(current, BorderLayout.CENTER);
+        }
+        sp.putClientProperty(RESULT_HOST_MARK, host);
+        sp.setBottomComponent(host);
+        return host;
+    }
+
+    /**
+     * T1：「结果组件是否在位」的唯一判据。
+     *
+     * <p>底槽在 → 组件仍挂在底槽内即在位（DBN reparent 走了就是不在位）；底槽不在（T1 前形态）
+     * → 退化为「split 底部直接挂着它」。</p>
+     */
+    public static boolean resultMountedIn(@NotNull JSplitPane sp, @Nullable Component live) {
+        if (live == null) return false;
+        JComponent host = resultHostOf(sp);
+        if (host == null) return sp.getBottomComponent() == live;
+        return host.isAncestorOf(live) && sp.getBottomComponent() == host;
+    }
+
     /** M36.5.2：主题化完整控制台 SplitPane。 */
     public static JComponent buildConsoleSplitPane(JComponent topBlock, JComponent resultComponent) {
         Dimension min = topBlock.getMinimumSize();
         topBlock.setMinimumSize(new Dimension(min != null ? min.width : 400, 260));
+        // T-ResultAreaFlicker T1：底部改为**常驻底槽** resultHost（JPanel BorderLayout），DBN 结果区
+        // 组件挂在底槽内。DBN reparent 拿走结果组件时，只是从底槽被摘走——split 的 bottomComponent
+        // 恒非空，分隔位置/高度不跳、编辑器不抽动（旧形态下 `JSplitPane.remove` 把 rightComponent
+        // 置 null，下半区整块消失 = 录屏里的消失帧）。
+        JPanel resultHost = new JPanel(new BorderLayout());
+        // M36.5.64：给底（结果区）设最小高度兜底——DBN 结果区（RunnerLayoutUi grid）preferred=84px
+        // （只够 Output 一行），re-parent 后 JSplitPane 每次重排都会把 bottom 拉回 preferred
+        // （沙盒实证 `topH=569 total=656`=86%，bottom=84px）。minimumSize 让 JSplitPane 无法把
+        // 结果区压到 84px，至少留 160px，配合 realignSplitDivider 双向校正 60%，结果网格不再塌缩。
+        // T1：兜底设在**底槽**上（折叠/展开改的也是它，见 applyConsoleBottomCollapse）。
+        Dimension hmin = resultHost.getMinimumSize();
+        resultHost.setMinimumSize(new Dimension(hmin != null ? hmin.width : 400, 160));
         Dimension rmin = resultComponent.getMinimumSize();
         resultComponent.setMinimumSize(new Dimension(rmin != null ? rmin.width : 400, 160));
-        JSplitPane sp = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topBlock, resultComponent) {
+        resultHost.add(resultComponent, BorderLayout.CENTER);
+        JSplitPane sp = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topBlock, resultHost) {
             @Override
             public void paint(Graphics g) {
                 super.paint(g);
@@ -2361,8 +2490,11 @@ public final class DataSourceSelectorResultsKt {
         sp.setDividerSize(3);
         sp.setBorder(JBUI.Borders.empty());
         sp.setBackground(UIUtil.getPanelBackground());
+        // T-ResultAreaFlicker T1：登记常驻底槽——所有「是否在位 / 换入 / 回收」判据都经它取槽。
+        sp.putClientProperty(RESULT_HOST_MARK, resultHost);
         // T-ResultReclaimGuard：装底部回收守卫（DBN 把结果组件挂回 ServiceViewComponentWrapper
         // 时 JSplitPane 的 rightComponent 会被置 null，执行后下半区空白——事件驱动抢回）。
+        // T-ResultAreaFlicker T2：守卫的抢回改为「记失联 → 静默期到期后回收一次」（见协调器）。
         installResultReclaimGuard(sp, Logger.getInstance(DataSourceSelector.class));
         sp.addComponentListener(new ComponentAdapter() {
             @Override
@@ -2482,24 +2614,37 @@ public final class DataSourceSelectorResultsKt {
         // 并用**全类名**（判别力所在）：`…ServiceViewComponentWrapper` = 仍在 DBN 原生宿主；
         // `…DataSourceSelectorResultsKt$buildConsoleSplitPane$1`（Java 匿名类形态 `…$1`）= 已在我方容器。
         Component prevParent = liveResult.getParent();
-        Component current = sp.getBottomComponent();
-        if (current == liveResult && liveResult.getParent() == sp) {
-            Dimension rmin = liveResult.getMinimumSize();
-            liveResult.setMinimumSize(new Dimension(rmin != null ? rmin.width : 400, 160));
+        // T-ResultAreaFlicker T1：换入目标是**常驻底槽**（split 的 bottomComponent 恒为底槽）。
+        JComponent host = ensureResultHost(sp);
+        if (resultMountedIn(sp, liveResult)) {
+            // M36.5.45：同实例也要强制重绘——DBN 复用同一 Content 组件（DataGrid），实例不变
+            // 但内容已更新（如重复查询同一表），不重绘则用户仍看到上一个 SQL 结果（"执行 A
+            // 仍显示 B"沙盒实证 17:04:41 `instanceChanged=false`）。repaint 触发 DBN 重渲染。
+            // M36.5.46：同步校准 divider——同实例换入时 DBN 可能已 reparent/重挂，divider 落点
+            // 漂移到顶部（编辑器被压缩，用户截图"执行 A 后布局塌缩"实证）。布局初无尺寸不强改，
+            // 下一拍（尺寸就绪）再强制 60%。force=true：执行换入覆盖预览折叠的 divider=1.0。
+            // M36.5.64：同实例路径也设底部最小高度——否则 JSplitPane 重排时把结果区压回
+            // preferred(84px)，结果网格塌缩（沙盒 topH=569 total=656 实证）。T1：兜底设在底槽上。
+            Dimension hmin = host.getMinimumSize();
+            host.setMinimumSize(new Dimension(hmin != null ? hmin.width : 400, 160));
             realignSplitDivider(sp, true);
             sp.revalidate();
             sp.repaint();
             return sp;
         }
-        if (current != null) sp.remove(current);
+        // 强制换入：从外部宿主（ServiceView 等）摘出，挂进常驻底槽。
         // ★A48：显式从**外部宿主**摘出——DBN 在新建结果页签时会把结果组件重新挂回
         // ServiceViewComponentWrapper（同一实例、仅 parent 变），不摘会让组件继续留在原生宿主
-        // （预览窗内空白、结果只出现在 IDE 底部原生控制台）。parent 为 sp/无父时本行 no-op。
+        // （预览窗内空白、结果只出现在 IDE 底部原生控制台）。parent 为底槽/无父时本行 no-op。
         java.awt.Container extHost = liveResult.getParent();
-        if (extHost != null && extHost != sp) extHost.remove(liveResult);
-        sp.setBottomComponent(liveResult);
-        Dimension lrmin = liveResult.getMinimumSize();
-        liveResult.setMinimumSize(new Dimension(lrmin != null ? lrmin.width : 400, 160));
+        if (extHost != null && extHost != host) extHost.remove(liveResult);
+        host.removeAll();
+        host.add(liveResult, BorderLayout.CENTER);
+        // T1：底槽恒为 split 底部（T1 前形态的旧 split 在 ensureResultHost 里已复位）。
+        if (sp.getBottomComponent() != host) sp.setBottomComponent(host);
+        // M36.5.64：换入路径也设底部最小高度——防 JSplitPane 重排时把结果区压回 preferred。
+        Dimension hostMin = host.getMinimumSize();
+        host.setMinimumSize(new Dimension(hostMin != null ? hostMin.width : 400, 160));
         try {
             LOG.info("[M36] liveResult class=" + liveResult.getClass().getName() + ", hasSplit=" + (liveResult instanceof JSplitPane));
             if (liveResult instanceof JSplitPane) {
@@ -2518,15 +2663,14 @@ public final class DataSourceSelectorResultsKt {
         installResultReclaimGuard(sp, LOG);
         LOG.info("[M36] persistent console bottom swapped (result id=" + System.identityHashCode(liveResult)
                 + ", prevParent=" + (prevParent != null ? prevParent.getClass().getName() : "null")
-                + ", fromExternalHost=" + (prevParent != null && prevParent != sp) + ")");
+                + ", fromExternalHost=" + (prevParent != null && prevParent != host)
+                + ", host=" + System.identityHashCode(host) + ")");
         return sp;
     }
 
     // ---- T-ResultReclaimGuard（2026-11-02 真机「执行后下半区空白」）----
 
     private static final String RESULT_RECLAIM_MARK = "mpsql.resultReclaimGuard";
-    private static final long RESULT_RECLAIM_MIN_INTERVAL_MS = 300L;
-    private static final long RESULT_RECLAIM_MAX = 60L;
 
     /**
      * T-ResultReclaimGuard：持久整控台 SplitPane 的<b>底部回收守卫</b>。
@@ -2538,26 +2682,54 @@ public final class DataSourceSelectorResultsKt {
      * {@code refreshResultsComponent} 的 600ms×8 拍轮询，且<b>首次检测到控制台错误就 stop</b>，
      * 失败语句场景下最后一拍之后被抽走的部分无人修复 → 下半区永久空白。</p>
      *
-     * <p>本守卫把「轮询抢回」升级为<b>事件驱动抢回</b>：底部被摘即下一拍尝试重挂；带节流
-     * （{@link #RESULT_RECLAIM_MIN_INTERVAL_MS}）、上限（{@link #RESULT_RECLAIM_MAX}）与 {@code isShowing}
-     * 判据（面板关闭后不再抢，让 DBN 拿回控制台）。</p>
+     * <p>T-ResultAreaFlicker 两项改造：</p>
+     * <ul>
+     *   <li><b>T1</b>：被摘的对象从「split 底部」变成「底槽里的结果组件」——底槽（{@link #RESULT_HOST_MARK}）
+     *       常驻，split 的 {@code bottomComponent} 恒非空，所以本守卫监听<b>底槽</b>的
+     *       {@code componentRemoved}（旧形态的 split 仍挂一个监听兜底：底部被置空时记失联）；</li>
+     *   <li><b>T2</b>：事件不再直接抢回，改为 {@link ResultReclaimCoordinator#noteDetach}（静默期去抖 +
+     *       单发 Timer + 单飞），静默窗口内的多次 detach 合并为一次回收——旧实现的
+     *       {@code RESULT_RECLAIM_MIN_INTERVAL_MS = 300L} 节流把窗口内的移除<b>直接丢弃且零日志</b>，
+     *       与 DBN reparent 形成「拿走→挂回→再拿走」的 ≈300ms 拉锯（用户录屏实证）。</li>
+     * </ul>
      */
     public static void installResultReclaimGuard(JSplitPane sp, Logger log) {
         if (sp.getClientProperty(RESULT_RECLAIM_MARK) != null) return;
         sp.putClientProperty(RESULT_RECLAIM_MARK, true);
-        long[] state = {0L, 0L};
-        sp.addContainerListener(new java.awt.event.ContainerAdapter() {
+        JComponent host = ensureResultHost(sp);
+        java.awt.event.ContainerListener listener = new java.awt.event.ContainerAdapter() {
             @Override
             public void componentRemoved(java.awt.event.ContainerEvent e) {
                 if (!(e.getChild() instanceof JComponent)) return;
                 JComponent removed = (JComponent) e.getChild();
                 if (removed == sp.getTopComponent()) return;
-                if (sp.getBottomComponent() != null) return;
-                ApplicationManager.getApplication().invokeLater(
-                        () -> reclaimResultBottom(sp, removed, state, log),
-                        ModalityState.any());
+                if (removed == host) {
+                    // T1：底槽自身被摘（不该发生——我方容器 DBN 不碰）→ 立即复位底槽，
+                    // 绝不进回收流程（回收的对象是底槽里的结果组件，不是底槽）。
+                    log.warn("[M36][ResultFlicker] host detached from split (re-attach slot, id="
+                            + System.identityHashCode(host) + ")");
+                    if (sp.getBottomComponent() != host) {
+                        sp.setBottomComponent(host);
+                        sp.revalidate();
+                        sp.repaint();
+                    }
+                    return;
+                }
+                // T1：底槽内被摘 = DBN 把结果组件 reparent 走；split 底部被置空 = T1 前形态。
+                boolean fromHost = e.getContainer() == host;
+                if (!fromHost && sp.getBottomComponent() != null) return;
+                ResultReclaimCoordinator.noteDetach(
+                        sp,
+                        removed,
+                        log,
+                        null,
+                        false,
+                        fromHost ? "componentRemoved" : "hostBottom-null",
+                        System.currentTimeMillis());
             }
-        });
+        };
+        host.addContainerListener(listener);
+        sp.addContainerListener(listener);
     }
 
     /** 单次回收尝试（{@code force}=true 跳过 {@code isShowing}，供 headless 测试直测）。 */
@@ -2565,32 +2737,62 @@ public final class DataSourceSelectorResultsKt {
         return reclaimResultBottom(sp, candidate, state, log, false);
     }
 
+    /**
+     * 单次回收尝试（{@code force}=true 跳过 {@code isShowing}，供 headless 测试直测）。
+     *
+     * <p>T-ResultAreaFlicker：判据由「split 底部是否为空」改为「结果组件是否仍在底槽内」
+     * （{@link #resultMountedIn}）；节流由协调器的静默窗口统一决策（{@link ResultReclaimCoordinator#decideReclaim}），
+     * 回收对象是<b>底槽里的结果组件</b>，底槽本身恒为 {@code bottomComponent}。</p>
+     */
     public static boolean reclaimResultBottom(JSplitPane sp, JComponent candidate, long[] state, Logger log, boolean force) {
-        if (sp.getBottomComponent() != null) return false;
         if (!force && !sp.isShowing()) return false;
-        if (state[0] >= RESULT_RECLAIM_MAX) return false;
+        JComponent host = ensureResultHost(sp);
+        boolean mounted = resultMountedIn(sp, candidate);
         long now = System.currentTimeMillis();
-        if (now - state[1] < RESULT_RECLAIM_MIN_INTERVAL_MS) return false;
+        ResultReclaimCoordinator.ReclaimDecision decision = ResultReclaimCoordinator.decideReclaim(
+                now,
+                state[1],
+                ResultReclaimCoordinator.quietMs,
+                mounted,
+                (int) state[0],
+                ResultReclaimCoordinator.RESULT_RECLAIM_MAX_ATTEMPTS);
+        if (decision instanceof ResultReclaimCoordinator.ReclaimDecision.Wait wait) {
+            // 静默窗口内：不再「直接丢弃且零日志」，把等待时长如实记下来（下一次静默窗口到期再收）
+            log.info("[M36][ResultFlicker] quiet-wait delay=" + wait.delayMs()
+                    + "ms (reclaim deferred, n=" + state[0] + ")");
+            return false;
+        }
+        if (!(decision instanceof ResultReclaimCoordinator.ReclaimDecision.ReclaimNow)) {
+            // 已在位 / 达上限——幂等空转（旧实现在此处 return false，语义一致）
+            return false;
+        }
         state[0]++;
         state[1] = now;
+        int dividerBefore = sp.getDividerLocation();
         Container parent = candidate.getParent();
-        if (parent != null && parent != sp) parent.remove(candidate);
-        sp.setBottomComponent(candidate);
+        if (parent != null && parent != host) parent.remove(candidate);
+        if (sp.getBottomComponent() != host) sp.setBottomComponent(host);
+        if (candidate.getParent() != host) {
+            host.removeAll();
+            host.add(candidate, BorderLayout.CENTER);
+        }
         boolean collapsed = Boolean.TRUE.equals(sp.getClientProperty(BOTTOM_COLLAPSED_MARK));
         // T-PreviewBottomCollapse：预览折叠态下回收**不得**把 160px 兜底写回去——否则 DBN 每次把
         // 结果组件抢走、守卫抢回的这 2.5 秒后，divider 立刻被钳回 ~0.68，折叠白做（真机 2026-11-03
         // 日志实证：collapse=true divider=304→508 之后紧跟 result reclaim guard: bottom re-mounted）。
+        // T1：兜底设在**底槽**上（split 底部就是底槽）。
         if (collapsed) {
-            candidate.setMinimumSize(new Dimension(0, 0));
+            host.setMinimumSize(new Dimension(0, 0));
             sp.setDividerLocation(1.0);
         } else {
-            Dimension min = candidate.getMinimumSize();
-            candidate.setMinimumSize(new Dimension(min != null ? min.width : 400, 160));
+            Dimension min = host.getMinimumSize();
+            host.setMinimumSize(new Dimension(min != null ? min.width : 400, 160));
         }
         sp.revalidate();
         sp.repaint();
-        log.info("[M36] result reclaim guard: bottom re-mounted (id=" + System.identityHashCode(candidate)
-                + ", n=" + state[0] + ", collapsed=" + collapsed + ")");
+        log.info("[M36][ResultFlicker] reclaim n=" + state[0] + " id=" + System.identityHashCode(candidate)
+                + " divider=" + dividerBefore + "→" + sp.getDividerLocation() + " host=resultHost"
+                + " collapsed=" + collapsed);
         return true;
     }
 
@@ -2649,6 +2851,8 @@ public final class DataSourceSelectorResultsKt {
      * </ol>
      */
     public static void applyConsoleBottomCollapse(JSplitPane sp, boolean collapse, String tag) {
+        // T-ResultAreaFlicker T1：`bottomComponent` 现在是常驻底槽 resultHost——最小高度兜底与
+        // 折叠放开都落在底槽上（结果组件挂在底槽内，自身 minimumSize 不再影响 split 分配）。
         JComponent bottom = (JComponent) sp.getBottomComponent();
         Dimension minBefore = bottom != null ? bottom.getMinimumSize() : null;
         int dividerBefore = sp.getDividerLocation();
@@ -2687,6 +2891,55 @@ public final class DataSourceSelectorResultsKt {
                 "[M36][Collapse] " + tag + " collapse=" + collapse + " h=" + sp.getHeight()
                         + " divider=" + dividerBefore + "→" + sp.getDividerLocation()
                         + " bottomMin=" + minBefore + "→" + (bottom != null ? bottom.getMinimumSize() : null));
+    }
+
+    /**
+     * T-ResultAreaFlicker T3：<b>重挂/换入后统一复位分隔</b>。
+     *
+     * <p>旧形态下回收/补挂只把组件挂回底部、<b>不重置 divider</b>（仅折叠态才 {@code setDividerLocation(1.0)}）——
+     * 底部为空的那段时间 JSplitPane 会把分隔位置推到末端，重挂后先呈「0 高折叠外观」，要等
+     * {@code embedConsole} 的 {@code invokeLater} 补拍或 {@code componentResized} 首触才展开。这是「消失↔出现」之外的
+     * <b>第二重闪烁来源</b>（同一机制族的半拍）。现在回收/换入成功后一律走本函数：</p>
+     * <ul>
+     *   <li>EXECUTE → 展开（divider=0.6，tag {@code reclaim-execute}）；</li>
+     *   <li>PREVIEW 且结果区无内容 → 折叠（divider=1.0，tag {@code reclaim-preview}）；</li>
+     *   <li>PREVIEW 且结果区有内容 → 展开（0.6，tag {@code reclaim-preview}）。</li>
+     * </ul>
+     *
+     * <p>折叠/展开归口 {@link ConsoleEmbedMode#shouldCollapseDivider(boolean)}，与 DS 侧两处折叠点同判据
+     * （不两侧漂移）。</p>
+     */
+    public static void restoreResultDivider(JSplitPane sp, ConsoleEmbedMode embedMode) {
+        restoreResultDivider(sp, embedMode, Logger.getInstance(DataSourceSelector.class));
+    }
+
+    /** {@link #restoreResultDivider(JSplitPane, ConsoleEmbedMode)} 的显式 logger 重载（默认参落 Java 重载）。 */
+    public static void restoreResultDivider(JSplitPane sp, ConsoleEmbedMode embedMode, Logger log) {
+        // 高度未就绪不设（h=0 上算出的 divider=0 会让后续布局把新增高度全给底部，见
+        // applyConsoleBottomCollapse 的 T-PreviewBottomCollapse 说明）——T1 底槽常驻后，重挂本身
+        // 不再改变 split 结构，divider 由下一次真实布局接管。
+        if (sp.getHeight() <= 0) {
+            log.info("[M36][ResultFlicker] restoreResultDivider skipped (h=" + sp.getHeight()
+                    + ", mode=" + embedMode + ")");
+            return;
+        }
+        boolean collapse = embedMode.shouldCollapseDivider(currentResultAreaHasContent());
+        int dividerBefore = sp.getDividerLocation();
+        applyConsoleBottomCollapse(
+                sp,
+                collapse,
+                embedMode == ConsoleEmbedMode.EXECUTE ? "reclaim-execute" : "reclaim-preview");
+        log.info("[M36][ResultFlicker] restoreResultDivider mode=" + embedMode + " collapse=" + collapse
+                + " divider=" + dividerBefore + "→" + sp.getDividerLocation() + " h=" + sp.getHeight());
+    }
+
+    /**
+     * T3：调用方不知道当前嵌入模式时（回收守卫 / 换入）的兜底判定——结果区有内容按 EXECUTE
+     * 口径展开，无内容按 PREVIEW 口径折叠（等价于「有结果就展开、没结果就收起」）。
+     */
+    public static ConsoleEmbedMode currentEmbedModeForRestore() {
+        return DataSourceSelector.currentResultAreaHasContent()
+                ? ConsoleEmbedMode.EXECUTE : ConsoleEmbedMode.PREVIEW;
     }
 
     public static void realignDividerOnce(JSplitPane sp, boolean force) {
@@ -3073,7 +3326,7 @@ public final class DataSourceSelectorResultsKt {
     // ===== T-SyncK2JMaster178 补译：master DataSourceSelectorResults.kt ExecPsiGate 族（f933 同版，master 183c98b3d→冻结 tip 未改本族） =====
 
     public static PsiFile findExecPsi(@NotNull Project project, @NotNull VirtualFile vf) {
-        return ReadAction.compute(() -> PsiManager.getInstance(project).findFile(vf));
+        return ReadActionCompatKt.computeReadAction(() -> PsiManager.getInstance(project).findFile(vf));
     }
 
     public static PsiFile healExecPsi(@NotNull Project project, @NotNull VirtualFile vf,
@@ -3121,8 +3374,8 @@ public final class DataSourceSelectorResultsKt {
         // 支 2：vf 有效但 PSI 建不出来 → 清映射重建
         String before = null;
         try {
-            before = ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<String, Throwable>) () ->
+            before = ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<String, Exception>) () ->
                             DialectPreMapping.configuredLanguageId(project, vf));
         } catch (Throwable ignored) {
             // getOrNull 语义
@@ -3283,8 +3536,8 @@ public final class DataSourceSelectorResultsKt {
         }
         com.intellij.lang.Language psiLanguage = null;
         try {
-            psiLanguage = ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<com.intellij.lang.Language, Throwable>) () ->
+            psiLanguage = ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<com.intellij.lang.Language, Exception>) () ->
                             com.intellij.lang.LanguageUtil.getLanguageForPsi(project, vf, vf.getFileType()));
         } catch (Throwable ignored) {
             // getOrNull 语义
@@ -3321,7 +3574,7 @@ public final class DataSourceSelectorResultsKt {
         Boolean dirCanHostPsi = null;
         final VirtualFile parentVfFinal = parentVf;
         try {
-            dirCanHostPsi = parentVfFinal != null && Boolean.TRUE.equals(ReadAction.compute(
+            dirCanHostPsi = parentVfFinal != null && Boolean.TRUE.equals(ReadActionCompatKt.computeReadAction(
                     () -> PsiManager.getInstance(project).findDirectory(parentVfFinal) != null));
         } catch (Throwable ignored) {
             // getOrNull 语义
@@ -3345,8 +3598,8 @@ public final class DataSourceSelectorResultsKt {
     public static String execPsiDiagnostics(@NotNull Project project, @NotNull VirtualFile vf) {
         String mappedId = null;
         try {
-            mappedId = ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<String, Throwable>) () ->
+            mappedId = ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<String, Exception>) () ->
                             DialectPreMapping.configuredLanguageId(project, vf));
         } catch (Throwable ignored) {
             // getOrNull 语义
@@ -3403,8 +3656,8 @@ public final class DataSourceSelectorResultsKt {
         com.intellij.lang.Language psiLangProbe = null;
         String psiLangEx = null;
         try {
-            psiLangProbe = ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<com.intellij.lang.Language, Throwable>) () ->
+            psiLangProbe = ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<com.intellij.lang.Language, Exception>) () ->
                             com.intellij.lang.LanguageUtil.getLanguageForPsi(project, vf, vf.getFileType()));
         } catch (Throwable e) {
             // probe 抛异常形态：psiLang 记 EX:SimpleName（方言替换器在用户机器上直接崩的决定性证据）
@@ -3457,7 +3710,7 @@ public final class DataSourceSelectorResultsKt {
         Boolean dirCanHostPsi = null;
         final VirtualFile parentVfFinal = parentVf;
         try {
-            dirCanHostPsi = parentVfFinal != null && ReadAction.compute(
+            dirCanHostPsi = parentVfFinal != null && ReadActionCompatKt.computeReadAction(
                     () -> PsiManager.getInstance(project).findDirectory(parentVfFinal)) != null;
         } catch (Throwable ignored) {
             // getOrNull 语义
@@ -3495,7 +3748,7 @@ public final class DataSourceSelectorResultsKt {
         final VirtualFile dirVfFinal = dirVf;
         try {
             if (dirVfFinal != null) {
-                dirPsi = ReadAction.compute(
+                dirPsi = ReadActionCompatKt.computeReadAction(
                         () -> PsiManager.getInstance(project).findDirectory(dirVfFinal)) != null;
             }
         } catch (Throwable ignored) {
@@ -3562,7 +3815,7 @@ public final class DataSourceSelectorResultsKt {
         boolean capable = false;
         final VirtualFile dirVfFinal = dirVf;
         try {
-            capable = ReadAction.compute(
+            capable = ReadActionCompatKt.computeReadAction(
                     () -> PsiManager.getInstance(project).findDirectory(dirVfFinal)) != null;
         } catch (Throwable ignored) {
             // getOrNull 语义
