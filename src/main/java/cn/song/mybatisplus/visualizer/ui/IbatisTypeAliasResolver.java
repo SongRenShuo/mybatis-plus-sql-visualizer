@@ -1,7 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui;
 
 import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapConfigAliasIndex;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -63,7 +62,7 @@ public final class IbatisTypeAliasResolver {
         }
         PsiManager psiManager = PsiManager.getInstance(project);
         try {
-            return ReadAction.compute(() -> {
+            return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
                 String trimmedAlias = alias.trim();
                 for (VirtualFile vf : candidates) {
                     if (!vf.isValid()) continue;
