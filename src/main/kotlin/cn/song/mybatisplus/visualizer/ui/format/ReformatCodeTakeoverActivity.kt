@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.format
 
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.EditorFactoryEvent
@@ -7,7 +8,6 @@ import com.intellij.openapi.editor.event.EditorFactoryListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.psi.PsiDocumentManager
-import com.intellij.psi.PsiFile
 
 /**
  * ReformatCode 条件接线的项目启动挂载（FR-0068 第二笔）。
@@ -28,8 +28,10 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
         /** 文件级 O(1) 判定：mapper XML / Java 源码才值得打标（不读索引、不 resolve）。 */
         fun isCandidate(editor: Editor): Boolean {
-            val file: PsiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: return false
-            return ReformatCodeTakeover.isCandidateFile(file.name)
+            val name = ReadAction.compute<String?, RuntimeException> {
+                PsiDocumentManager.getInstance(project).getPsiFile(editor.document)?.name
+            } ?: return false
+            return ReformatCodeTakeover.isCandidateFile(name)
         }
 
         val listener = object : EditorFactoryListener {
@@ -64,8 +66,13 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
             var marked = 0
             for (editor in EditorFactory.getInstance().allEditors) {
                 if (editor.project !== project) continue
-                val file: PsiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: continue
-                if (!ReformatCodeTakeover.isCandidateFile(file.name)) continue
+                // PSI 读取必须在读动作内：`ProjectActivity.execute` 跑在协程工作线程上，
+                // 裸读 `PsiDocumentManager.getPsiFile` 会抛 ThreadingAssertions（243 真机实测：
+                // 启动即 SEVERE、补标循环当场中断、接管件依然没换入）
+                val name = ReadAction.compute<String?, RuntimeException> {
+                    PsiDocumentManager.getInstance(project).getPsiFile(editor.document)?.name
+                } ?: continue
+                if (!ReformatCodeTakeover.isCandidateFile(name)) continue
                 if (ReformatCodeTakeover.isMarked(editor)) continue
                 ReformatCodeTakeover.install(editor)
                 marked++

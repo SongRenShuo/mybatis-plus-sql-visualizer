@@ -119,9 +119,13 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         val file = fileOf(e) ?: return null
         val element = elementAt(e, file) ?: return null
         if (file is XmlFile) {
-            val tag = PsiTreeUtil.getParentOfType(element, XmlTag::class.java, false) ?: return null
-            if (isFormatableXmlStatement(tag)) return Target.XmlStatement(tag)
-            return null
+            // 光标可能落在**动态子标签内**（`<if>`/`<foreach>`/`<where>`…，真机常态）——
+            // 一路向上爬到最近的语句 tag；爬到 `<mapper>` 仍不命中则判无目标
+            var tag = PsiTreeUtil.getParentOfType(element, XmlTag::class.java, false) ?: return null
+            while (!isFormatableXmlStatement(tag)) {
+                tag = tag.parentTag ?: return null
+            }
+            return Target.XmlStatement(tag)
         }
         if (file is PsiJavaFile) {
             val annotation = PsiTreeUtil.getParentOfType(element, PsiAnnotation::class.java, false) ?: return null

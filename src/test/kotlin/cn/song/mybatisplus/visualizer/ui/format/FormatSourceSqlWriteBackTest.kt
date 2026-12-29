@@ -344,6 +344,56 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
         assertTrue("列清单仍在：$text", text.contains("a.user_id"))
     }
 
+    /** 光标在**动态子标签内**（`<if>`/`<where>`）时仍应命中外层语句 tag —— 真机常态形态。 */
+    fun testXML光标在动态子标签内_仍命中语句tag() {
+        myFixture.configureByText(
+            "FollowMapper.xml",
+            """
+            <mapper namespace="demo.FollowMapper">
+                <select id="list" resultType="map">
+                    select a from t_follow a
+                    <where>
+                        <if test="qry.userId != null">and a.user_id = #{qry.userId}</if>
+                    </where>
+                </select>
+            </mapper>
+            """.trimIndent(),
+        )
+        val offset = myFixture.file.text.indexOf("and a.user_id")
+        val action = FormatSourceSqlAction()
+        val e = eventAt(offset)
+        action.update(e)
+        assertTrue("光标在 <if> 内应可用（爬回 <select>）", e.presentation.isEnabledAndVisible)
+
+        action.actionPerformed(e)
+        val text = myFixture.file.text
+        assertTrue("语句 tag 原样：$text", text.contains("<select id=\"list\" resultType=\"map\">"))
+        assertTrue("动态标签骨架原样：$text", text.contains("<if test=\"qry.userId != null\">"))
+        assertTrue("SQL 已重排：$text", text.contains("SELECT"))
+    }
+
+    /** 闸门兜底：红线形态（`<where>AND(...)`，AND 后无空白）不得被改成能命中 overrides 的形态。 */
+    fun testXML红线形态_闸门拒绝写回且幂等() {
+        myFixture.configureByText(
+            "RedlineMapper.xml",
+            """
+            <mapper namespace="demo.RedlineMapper">
+                <select id="selectWhereAndParen" parameterType="map" resultType="map">
+                    SELECT id, name FROM t_user
+                    <where>AND(id = #{id})</where>
+                </select>
+            </mapper>
+            """.trimIndent(),
+        )
+        val before = myFixture.file.text
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(before.indexOf("AND(id")))
+        assertEquals("红线形态必须放弃写回（闸门不一致）", before, myFixture.file.text)
+        // 再跑一次：仍不得出现「只有空白变化的假写回」（否则空行会无限增长、不幂等）
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("AND(id")))
+        assertEquals("重复格式化不得累积空行", before, myFixture.file.text)
+    }
+
     fun testXML非语句tag_动作不可用() {
         myFixture.configureByText(
             "UserMapper.xml",

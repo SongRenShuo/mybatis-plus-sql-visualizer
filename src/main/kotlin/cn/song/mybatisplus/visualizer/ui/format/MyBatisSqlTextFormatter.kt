@@ -81,8 +81,11 @@ object MyBatisSqlTextFormatter {
             appendNode(root, sb, FormatContext())
             val result = sb.toString().trim()
             if (result.isEmpty()) return fallback(normalized)
-            // 安全闸门：指纹不一致 → 放弃（返回原文，绝不静默改语义）
-            if (!safetyCheck(normalized, result)) return normalized
+            // 安全闸门：指纹不一致 → 放弃（返回**剥公共缩进后的原文**，绝不静默改语义）。
+            // 必须 trim：调用方按 `dedent(body).trim()` 做「已是最简」判定，返回未 trim 的
+            // 文本会被判成「有变化」→ 产生只有空白变化的假写回，且每次再格式化都多一行空行
+            // （真机红线反例 `<where>AND(...)` 实测：写回后空行无限增长、不幂等）
+            if (!safetyCheck(normalized, result)) return normalized.trim()
             return result
         } finally {
             sbSource.remove()
