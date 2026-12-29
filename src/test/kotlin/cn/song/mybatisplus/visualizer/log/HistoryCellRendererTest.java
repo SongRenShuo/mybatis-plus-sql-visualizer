@@ -66,6 +66,51 @@ public class HistoryCellRendererTest extends BasePlatformTestCase {
         return new LogSqlEntry(sql, sql, List.<LogSqlParam>of(), 1_700_000_000_000L, sourceFile, sourceLine, ms);
     }
 
+    /**
+     * T-LogLaunchIdentity：历史二级列表与日志页共用 {@link RailCellRendererBase}，来源前身份段同样跟随开关。
+     *
+     * <p>历史条目的 {@code launchModuleName} / {@code launchMainClass} 由 pd 载荷读回（SqlLogFileReader），
+     * 本用例钉住「历史页也跟随设置且顺序为来源前」，防日后有人把来源段在历史侧另写一套。</p>
+     */
+    @Test
+    public void test历史二级列表跟随来源前启动身份开关() {
+        PluginSettings settings = PluginSettings.getInstance();
+        PluginSettings.State snapshot = settings.getState().copy();
+        try {
+            settings.getState().setLogTimestampEnabled(false);
+            LogSqlEntry e = withLaunchIdentity(
+                    sqlEntry("SELECT 1", "src/main/java/UserMapper.java", 41, null),
+                    "mybatis-plus-join-demo",
+                    "com.example.JoinDemoApplication");
+            settings.getState().setShowLaunchIdentityInLogList(false);
+            String off = joinedText(renderSql(e).metaLine);
+            assertFalse("关闭态不得含启动身份片段: " + off, off.contains("JoinDemoApplication"));
+            settings.getState().setShowLaunchIdentityInLogList(true);
+            String on = joinedText(renderSql(e).metaLine);
+            assertTrue("历史列表打开后应显示身份片段: " + on,
+                    on.contains("[mybatis-plus-join-demo#JoinDemoApplication]"));
+            assertTrue("来源位置仍在: " + on, on.contains("[UserMapper.java:41]"));
+            assertTrue(
+                    "身份段必须在来源段之前: " + on,
+                    on.indexOf("[mybatis-plus-join-demo#JoinDemoApplication]") < on.indexOf("[UserMapper.java:41]"));
+        } finally {
+            settings.loadState(snapshot);
+        }
+    }
+
+    /** 启动身份字段只在 28 参规范构造器上（无 withLaunchIdentity 便捷方法）——按字段搬运。 */
+    private static LogSqlEntry withLaunchIdentity(LogSqlEntry base, String moduleName, String mainClass) {
+        return new LogSqlEntry(
+                base.rawSql(), base.restoredSql(), base.params(), base.timestamp(),
+                base.logTimestamp(), base.summary(), base.source(), base.executionTimeMs(),
+                base.sourceFile(), base.sourceLine(), base.sourceCandidates(), base.candidateClasses(),
+                base.stackDigest(), base.threadName(), base.sequenceNumber(), base.mapperStatement(),
+                base.errorText(), base.requestTag(), base.updateCount(), base.databaseName(),
+                base.dialectName(), base.actualSql(), base.captureProvenance(), base.durationKind(),
+                base.candidateMethods(), base.sourceFrameFallback(), base.sourceFrameJarOnly(),
+                base.networkEndpoint(), moduleName, mainClass);
+    }
+
     /** 既有用例锁定单行语义（T-ListMode 默认关键字换行——模式相关行为由专区用例显式切模式锁定）。 */
     private String savedDisplayMode;
 
