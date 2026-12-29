@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerExplainTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerExplainTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口 + dialect 结构化字段）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry;
@@ -7,6 +7,8 @@ import com.intellij.mcpserver.annotations.McpTool;
 import com.intellij.mcpserver.annotations.McpToolHintValue;
 import com.intellij.mcpserver.annotations.McpToolHints;
 import com.intellij.openapi.project.Project;
+
+import java.util.Map;
 
 /**
  * sqlv_explain 工具（T-McpToolset2 / T-MTS2-00：一期方法体逐行迁入，按工具拆 toolset 类；
@@ -51,7 +53,9 @@ public class SqlVisualizerExplainTool extends McpToolsetSupport {
             // RawResult 只在成功时存在，天然满足 DBX「出错语句的 notices 丢弃」口径。
             // index hints 节（T-ExplainIndex / N-23）：索引缺失类模式建议（同款零追加硬门禁；
             // 落点定案=T-EI-01 核实 IDE 内嵌控制台无程序化行读取面，MCP 输出为承载位）。
-            return renderExplainResponse(raw, new ExplainRenderTarget(target.dialectName, target.maxRows));
+            return McpEnvelope.exact(
+                renderExplainResponse(raw, new ExplainRenderTarget(target.dialectName, target.maxRows)),
+                Map.of("dialect", target.dialectName));
         });
     }
 
