@@ -4,6 +4,9 @@ import cn.song.mybatisplus.visualizer.feedback.FeedbackApi;
 import cn.song.mybatisplus.visualizer.feedback.FeedbackReporting;
 import cn.song.mybatisplus.visualizer.update.Copies;
 import cn.song.mybatisplus.visualizer.update.DevUpdateMode;
+import cn.song.mybatisplus.visualizer.update.IdePluginMarketplaceRoute;
+import cn.song.mybatisplus.visualizer.update.IdeRestartPrompt;
+import cn.song.mybatisplus.visualizer.update.ManifestSource;
 import cn.song.mybatisplus.visualizer.update.PluginCopies;
 import cn.song.mybatisplus.visualizer.update.PluginCopy;
 import cn.song.mybatisplus.visualizer.update.PluginUpdateRunner;
@@ -21,13 +24,16 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.progress.util.ProgressIndicatorBase;
+import com.intellij.openapi.project.Project;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.components.labels.LinkLabel;
-import com.intellij.util.ui.RestartDialogImpl;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -35,6 +41,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
@@ -102,6 +109,13 @@ public class UpdateSection extends JPanel {
     /** 最近一次检查所用通道（渲染时给状态行加「（开发版通道）」「（本地目录）」后缀）。 */
     private Channel channel = Channel.STABLE;
 
+    /**
+     * T-UpdateMarketplaceViaIde L2：本次「下载并安装」已把正式版更新移交给 IDE 插件市场
+     * （点了按钮但本类不下载、不安装）。用于在 {@link State#Available} 状态行补一句说明——
+     * 否则用户点了按钮看不到任何变化（设置页不会自己关）。下次检查时清空。
+     */
+    private boolean marketplaceHandoff = false;
+
     private UpdateManifest pendingManifest = null;
 
     /** T-LocalUpdateDir：本地通道的待装包（runInstall 按通道分流取用）。 */
@@ -165,9 +179,22 @@ public class UpdateSection extends JPanel {
     private Function2<UpdateManifest, ProgressIndicator, PluginUpdateRunner.InstallResult> installRunner =
         (manifest, indicator) -> PluginUpdateRunner.downloadAndInstall(manifest, indicator);
 
-    /** 重启回调 seam（T-M28.1：测试注入 fake 不弹原生重启确认框）。 */
+    /**
+     * 正式版 Marketplace 安装路由 seam（T-UpdateMarketplaceViaIde L2）：测试注入 fake 断言
+     * 「市场来源点了按钮不调 {@link #installRunner}，而是走 IDE 插件市场」；默认真实
+     * {@link IdePluginMarketplaceRoute#route}（T1 直接触发 → T2 打开插件页）。
+     *
+     * <p>与 {@link #installRunner} 同风格：可注入、可断言、不真调平台。</p>
+     */
+    private Function2<Project, UpdateManifest, Unit> marketplaceRouteRunner =
+        (project, manifest) -> {
+            IdePluginMarketplaceRoute.route(project, manifest);
+            return Unit.INSTANCE;
+        };
+
+    /** 重启回调 seam（T-M28.1：测试注入 fake 不弹重启确认框）。 */
     private Function0<Unit> restartAction = () -> {
-        RestartDialogImpl.restartWithConfirmation();
+        IdeRestartPrompt.INSTANCE.restartWithConfirmation();
         return Unit.INSTANCE;
     };
 
@@ -277,12 +304,12 @@ public class UpdateSection extends JPanel {
     }
 
     /**
-     * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。默认走平台 ShowFilePathAction.openFile——
+     * 打开目录 seam（T-LocalUpdateDir：测试注入断言）。默认走平台 RevealFileAction.openFile——
      * 它按操作系统的<b>文件管理器</b>打开路径；此前用 BrowserUtil.open(URI) 在 Windows 上是
      * <b>静默无效</b>（真机 2026-11-12 反馈「点打开没反应」：浏览器不处理目录 URI，失败也不抛）。
      */
     private java.util.function.Consumer<java.nio.file.Path> localDirectoryOpener = dir ->
-        com.intellij.ide.actions.ShowFilePathAction.openFile(dir.toFile());
+        com.intellij.ide.actions.RevealFileAction.openFile(dir.toFile());
 
     public void setLocalDirectoryOpener(java.util.function.Consumer<java.nio.file.Path> opener) {
         this.localDirectoryOpener = opener;
@@ -368,6 +395,73 @@ public class UpdateSection extends JPanel {
         // 与 McpConfigurable / PluginSettingsPanelSections 的既有灰字口径一致
         area.setForeground(UIUtil.getContextHelpForeground());
         return area;
+    }
+
+    /**
+     * 内测提示条的<b>摘要行</b>（T-UpdateDiagnosticsLayout 方案 A：整段三行提示横在版本行下方把页面撑散，
+     * 见计划 P2）。默认只显示这一行 + 「展开全文」链接，点开后 {@link #silentUpgradeHint} 才现身。
+     *
+     * <p>摘要只是<b>折叠态的入口文案</b>，{@link #silentUpgradeHint} 的全文一个字都不删不改
+     * （{@code UpdateSectionTest.testBetaHintOnlyForMarketplaceWithBetaVersion} 逐字断言它）。</p>
+     */
+    public final JBLabel hintSummaryLabel = new JBLabel(MpSqlVisualizerBundle.message("settings.update.hint.summary"));
+
+    /** 「展开全文 / 收起」链接（折叠条的唯一交互入口；文案在 {@link #renderSilentUpgradeHint} 与点击回调里切换）。 */
+    public final LinkLabel<Object> hintToggleLink = new LinkLabel<>(
+        MpSqlVisualizerBundle.message("settings.update.hint.expand"), null,
+        (link, data) -> toggleHintExpanded());
+
+    /** 折叠态是否已展开（默认折叠；每次重渲染从折叠起跑，见 {@link #renderSilentUpgradeHint}）。 */
+    private boolean hintExpanded = false;
+
+    /** 全文容器：折叠时整块隐藏（{@link #silentUpgradeHint} 自身的可见性仍只表示「是否内测版」）。 */
+    private final JPanel hintDetailPanel = buildHintDetailPanel();
+
+    private JPanel buildHintDetailPanel() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+        panel.setVisible(false);
+        panel.add(silentUpgradeHint, BorderLayout.CENTER);
+        return panel;
+    }
+
+    /**
+     * 内测提示条（浅黄底 + 细边框的整块提示条）：摘要 + 展开链接 + 可折叠全文。
+     * 底色/边框取 {@code JBColor.namedColor}（深浅主题各一档），不写死颜色。
+     */
+    public final JPanel hintBanner = buildHintBanner();
+
+    private JPanel buildHintBanner() {
+        JPanel banner = new JPanel(new BorderLayout(0, 4));
+        banner.setOpaque(true);
+        banner.setBackground(HINT_BANNER_BACKGROUND);
+        banner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(HINT_BANNER_BORDER, 1),
+            JBUI.Borders.empty(6, 10)));
+        banner.setVisible(false);
+        JPanel summaryRow = new JPanel(new BorderLayout(8, 0));
+        summaryRow.setOpaque(false);
+        summaryRow.add(hintSummaryLabel, BorderLayout.CENTER);
+        summaryRow.add(hintToggleLink, BorderLayout.EAST);
+        banner.add(summaryRow, BorderLayout.NORTH);
+        banner.add(hintDetailPanel, BorderLayout.CENTER);
+        return banner;
+    }
+
+    /**
+     * 诊断与维护卡片的内容槽（T-UpdateDiagnosticsLayout）：缓存 / 构建号 / 导入导出三行的控件都在
+     * {@code PluginSettingsPanel} 手里（缓存计数、导入导出动作、面板级状态行），由设置面板填进来；
+     * 本类只负责把它摆在卡片 2 与底部行之间。
+     *
+     * <p><b>声明位置有讲究</b>：Java 实例字段初始化器按声明顺序执行，而 {@link #buildLayout} 在构造器里跑，
+     * 所以槽位必须在构造器之前（作为字段初始化）就位——晚于它会是 null（{@code Container.add(null)} 直接 NPE）。</p>
+     */
+    public final JPanel diagnosticsSlot = buildDiagnosticsSlot();
+
+    private JPanel buildDiagnosticsSlot() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+        return panel;
     }
 
     /** 来源读取 seam（T4：测试注入 fake，不触平台内部服务）。默认读真实记账（不抛）。 */
@@ -473,7 +567,12 @@ public class UpdateSection extends JPanel {
     /** 输入防抖（EDT 单发定时器；disposeUiResources 必须停掉，防面板销毁后回调写 UI）。 */
     private final javax.swing.Timer localDirDebounceTimer;
 
-    /** 本地安装包目录行容器（标签 + 字段 + 浏览 + 打开 + 检测；状态行单独一行）。 */
+    /**
+     * 本地安装包目录行容器（标签 + 字段 + 浏览 + 打开 + 检测；状态行单独一行）。
+     *
+     * <p>T-UpdateDiagnosticsLayout（方案 A）：从一行 FlowLayout 拆成「标签在上 / 输入框撑满 + 三个按钮在右」——
+     * 原先 5 个控件挤一行，窗口窄一点就折行（用户截图实证 P3）。控件本身与监听不变。</p>
+     */
     public final JPanel localDirRow;
 
     // ------------------------------------------------------------------
@@ -582,13 +681,16 @@ public class UpdateSection extends JPanel {
         // T-ErrReport：报告问题（手动形态，无异常预填）
         reportProblemButton.addActionListener(e -> FeedbackReporting.openManualDialog());
         // T-LocalUpdateDir：本地目录行控件编排 + 交互绑定（浏览/打开/检测 + 输入防抖校验）
-        localDirRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        localDirRow = new JPanel(new BorderLayout(8, 2));
         localDirRow.setOpaque(false);
-        localDirRow.add(localDirLabel);
-        localDirRow.add(localDirField);
-        localDirRow.add(browseLocalDirButton);
-        localDirRow.add(openLocalDirButton);
-        localDirRow.add(localCheckButton);
+        localDirRow.add(localDirLabel, BorderLayout.NORTH);
+        localDirRow.add(localDirField, BorderLayout.CENTER);
+        JPanel localDirButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        localDirButtons.setOpaque(false);
+        localDirButtons.add(browseLocalDirButton);
+        localDirButtons.add(openLocalDirButton);
+        localDirButtons.add(localCheckButton);
+        localDirRow.add(localDirButtons, BorderLayout.EAST);
         localDirDebounceTimer = new javax.swing.Timer(LOCAL_DIR_DEBOUNCE_MS, e -> validateLocalDirAsync());
         localDirDebounceTimer.setRepeats(false);
         browseLocalDirButton.addActionListener(e -> browseLocalDir());
@@ -608,7 +710,7 @@ public class UpdateSection extends JPanel {
     }
 
     // ------------------------------------------------------------------
-    // 布局（GridBag 行：版本/开关/按钮+状态/进度/日志/安装完成）
+    // 布局（T-UpdateDiagnosticsLayout 方案 A：三张分组卡片 + 底部一行）
     // ------------------------------------------------------------------
 
     private void buildLayout() {
@@ -618,36 +720,114 @@ public class UpdateSection extends JPanel {
         gbc.anchor = GridBagConstraints.WEST;
         gbc.insets = new Insets(2, 0, 2, 0);
 
-        // 版本内容行（当前版本 + 检查/安装按钮 + 状态反馈）；「版本信息」标签由设置面板
-        // addRow 提供（统一标签列——与插件缓存/内部构建号左对齐，用户反馈对齐问题）
-        JPanel versionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        versionRow.setOpaque(false);
-        versionRow.add(versionLabel);
-        versionRow.add(checkButton);
-        versionRow.add(checkPreviewButton);
-        versionRow.add(installButton);
-        versionRow.add(statusLabel);
-        addRow(versionRow, gbc);
-        addRow(autoCheckCheck, gbc);
-        addRow(progressBar, gbc);
-        // T-UpdateSource T4：更新来源行（版本信息正下方——平台认为「从哪儿更新」与版本同读）
-        addRow(sourceRow, gbc);
-        // T-ChannelBridge T5：静默升级提示（来源=Marketplace 且跑 -beta.N 时才有内容，其余态隐藏）
-        addRow(silentUpgradeHint, gbc);
-        addRow(notesContainer, gbc);
-        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
-        addRow(copiesContainer, gbc);
-        addRow(doneContainer, gbc);
-        // T-LocalUpdateDir：本地安装包目录行（版本信息正下方，计划 §3.5）
-        addRow(localDirRow, gbc);
-        addRow(localDirStatusLabel, gbc);
-        // T-ErrReport：需求池报告入口（报告问题按钮 + 需求池网页链接）
-        addRow(feedbackContainer, gbc);
+        // 卡片 1：版本与更新（版本行 / 来源行 / 内测提示条 / 进度 / 副本表 / 变更日志 / 安装完成 / 兜底链接）
+        addRow(buildVersionCard(), gbc);
+        // 卡片 2：本地安装包（目录输入行 + 状态行）
+        addRow(buildLocalPackageCard(), gbc);
+        // 卡片 3：诊断与维护（内容由设置面板填进 diagnosticsSlot）
+        addRow(diagnosticsSlot, gbc);
+        // 底部一行：抢先体验勾选（左）+ 报告问题/需求池（右）
+        addRow(buildFooterRow(), gbc);
         // 底部占位（与设置页整体一致：内容顶置）
         gbc.gridy++;
         gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
         add(new JPanel(), gbc);
+    }
+
+    /** 卡片 1「版本与更新」：两列行（左标签列 + 右控件列）与整行块混排。 */
+    private JPanel buildVersionCard() {
+        JPanel content = new JPanel(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.gridy = 0;
+        g.anchor = GridBagConstraints.WEST;
+        g.insets = new Insets(2, 0, 2, 0);
+
+        // 版本行：左标签列沿用「版本信息」（搜索索引 settings.update.versionInfo 那条要有真实控件
+        // 可定位，否则成为「搜得到跳不到」的幽灵项）；右列 = 版本号 + 状态 + 右侧按钮。
+        // versionLabel 自带「当前版本: 」前缀，故不再叠一个同义小标签。
+        g.gridx = 0;
+        g.gridwidth = 1;
+        g.weightx = 0.0;
+        g.anchor = GridBagConstraints.NORTHWEST;
+        content.add(new JBLabel(MpSqlVisualizerBundle.message("settings.update.versionInfo")), g);
+        g.gridx = 1;
+        g.weightx = 1.0;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.anchor = GridBagConstraints.WEST;
+        content.add(buildVersionRow(), g);
+        g.gridy++;
+        // T-UpdateSource T4：更新来源行（版本行正下方——平台认为「从哪儿更新」与版本同读）
+        fullRow(content, g, sourceRow);
+        // T-ChannelBridge T5 + T-UpdateDiagnosticsLayout：静默升级提示收成一条可展开的提示条
+        fullRow(content, g, hintBanner);
+        fullRow(content, g, progressBar);
+        // T-MultiCopy T3：同 id 多副本的副本表 + 「隔离并重试」（仅 BlockedByCopies 态可见）
+        fullRow(content, g, copiesContainer);
+        fullRow(content, g, notesContainer);
+        fullRow(content, g, doneContainer);
+        // R62：通道 404 兜底链接行（仅该态可见）
+        fullRow(content, g, fallbackLinksContainer);
+        // 标签列定宽：与卡片 3 的左列对齐（英文「Version info」较窄，150 逻辑像素两语都够）
+        ((GridBagLayout) content.getLayout()).columnWidths = new int[]{JBUI.scale(150), 0};
+        return updateCard("settings.update.card.version", "settings.update.card.version.sub", content);
+    }
+
+    /** 卡片内「整行块」：跨两列、撑满横向。 */
+    private static void fullRow(JPanel content, GridBagConstraints g, JComponent component) {
+        g.gridx = 0;
+        g.gridwidth = 2;
+        g.weightx = 1.0;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        content.add(component, g);
+        g.gridy++;
+    }
+
+    /**
+     * 版本行（当前版本号 + 状态 + 右侧按钮）。
+     *
+     * <p>用 BorderLayout 而不是单个 FlowLayout：按钮固定靠右，窗口变窄时只有中间的状态文字折行
+     * （原布局是五个控件挤一个 FlowLayout，窄一点按钮就被挤到下一行，见计划 P3）。</p>
+     */
+    private JPanel buildVersionRow() {
+        JPanel row = new JPanel(new BorderLayout(8, 0));
+        row.setOpaque(false);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        left.setOpaque(false);
+        left.add(versionLabel);
+        left.add(statusLabel);
+        row.add(left, BorderLayout.CENTER);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        right.setOpaque(false);
+        right.add(checkButton);
+        right.add(checkPreviewButton);
+        right.add(installButton);
+        row.add(right, BorderLayout.EAST);
+        return row;
+    }
+
+    /** 卡片 2「本地安装包」：目录输入行 + 状态行（各自独立一行）。 */
+    private JPanel buildLocalPackageCard() {
+        JPanel content = new JPanel(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.gridy = 0;
+        g.anchor = GridBagConstraints.WEST;
+        g.insets = new Insets(2, 0, 2, 0);
+        // T-LocalUpdateDir：本地安装包目录行（输入行与状态行拆开——原布局挤在版本行下面一片）
+        fullRow(content, g, localDirRow);
+        fullRow(content, g, localDirStatusLabel);
+        return updateCard("settings.update.card.local", "settings.update.card.local.sub", content);
+    }
+
+    /** 底部一行：抢先体验勾选（左）+ 报告问题/需求池（右，弱化链接行）。 */
+    private JPanel buildFooterRow() {
+        JPanel row = new JPanel(new BorderLayout(8, 0));
+        row.setOpaque(false);
+        row.add(autoCheckCheck, BorderLayout.WEST);
+        row.add(feedbackContainer, BorderLayout.EAST);
+        return row;
     }
 
     private void addRow(javax.swing.JComponent component, GridBagConstraints gbc) {
@@ -665,6 +845,8 @@ public class UpdateSection extends JPanel {
     /** 检查结果渲染（EDT；测试直接调用）。 */
     public void renderCheck(PluginUpdateRunner.CheckResult result) {
         notPublished = false;
+        // 新一次检查落地：上一次「已移交 IDE 插件市场」的说明必须清掉
+        marketplaceHandoff = false;
         // T-LocalUpdateDir：远端通道独占「变更日志 + Gitee 链接」表头；本地通道渲染时另设
         notesTitleLabel.setText(MpSqlVisualizerBundle.message("settings.update.changelog"));
         giteeLink.setVisible(true);
@@ -770,6 +952,23 @@ public class UpdateSection extends JPanel {
             && isBetaChannelVersion(runningVersion.get());
         silentUpgradeHint.setVisible(beta);
         silentUpgradeHint.setText(beta ? MpSqlVisualizerBundle.message("settings.update.source.betaHint") : "");
+        // T-UpdateDiagnosticsLayout：整条提示（摘要 + 展开全文）由 hintBanner 承载；折叠态只显示
+        // 一行摘要，全文在 hintDetailPanel 里。每次重渲染都从折叠起跑——否则「上次展开过，切了
+        // 来源再回来还是展开的」，语言切换也不会把展开态带进新语言。
+        hintBanner.setVisible(beta);
+        hintExpanded = false;
+        hintDetailPanel.setVisible(false);
+        hintToggleLink.setText(MpSqlVisualizerBundle.message("settings.update.hint.expand"));
+    }
+
+    /** 内测提示条「展开全文 / 收起」（折叠条的唯一点击入口；只动自身显隐，不碰状态机）。 */
+    private void toggleHintExpanded() {
+        hintExpanded = !hintExpanded;
+        hintDetailPanel.setVisible(hintExpanded);
+        hintToggleLink.setText(MpSqlVisualizerBundle.message(
+            hintExpanded ? "settings.update.hint.collapse" : "settings.update.hint.expand"));
+        revalidate();
+        repaint();
     }
 
     /**
@@ -913,19 +1112,38 @@ public class UpdateSection extends JPanel {
         fallbackLinksContainer.setVisible(s == State.Failed && (
             (pendingManifest == null && failureKind == PluginUpdateRunner.FailureKind.CHANNEL_MISSING) || notPublished
         ));
+        // T-UpdateDiagnosticsLayout：状态徽章化（轻量）——只上色/加细边框，文本一个字不动。
+        // 成功=绿、可用更新=蓝、失败=红，其余（无状态/检查中/下载中/被多副本拦下）=默认。
+        StatusTone tone = StatusTone.NEUTRAL;
+        switch (s) {
+            case UpToDate, Installed, InstalledLive -> tone = StatusTone.SUCCESS;
+            case Available -> tone = StatusTone.INFO;
+            case Failed -> tone = StatusTone.ERROR;
+            default -> tone = StatusTone.NEUTRAL;
+        }
+        applyStatusTone(statusLabel, tone);
         switch (s) {
             case Checking -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.checking"));
             case UpToDate -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.upToDate"));
             case Available -> {
-                // 对齐 master UpdateSection.State.Available：市场胜出的远端载荷用带通道标注的文案，
-                // 本地包/自定义仓库继续原 key。k2j 的 UpdateManifest 尚无 source 字段，按 downloadUrl
-                // 的 host 走与 master toManifest 相同的 MARKETPLACE_HOST 判定。
-                boolean marketplace = pendingLocalPackage == null && pendingManifest != null
-                    && PluginUpdateSourceSync.sameHost(
-                        pendingManifest.downloadUrl(), PluginUpdateSourceSync.MARKETPLACE_HOST);
-                statusLabel.setText(MpSqlVisualizerBundle.message(
-                    marketplace ? "settings.update.available.marketplace" : "settings.update.available",
-                    pendingVersion() != null ? pendingVersion() : "?"));
+                // T-更新通知通道文案：远端载荷按来源分流通道标注（市场胜出时装的是 Marketplace 包，
+                // 与 Gitee 清单载荷共用一行会重犯「市场包标 Gitee 通道」的失真）；本地包无网络来源，
+                // pendingLocalPackage 分支保持原 key 不带通道标注
+                StringBuilder text = new StringBuilder();
+                if (pendingLocalPackage == null && pendingManifest != null
+                    && pendingManifest.source() == ManifestSource.MARKETPLACE) {
+                    text.append(MpSqlVisualizerBundle.message(
+                        "settings.update.available.marketplace", pendingVersion() != null ? pendingVersion() : "?"));
+                } else {
+                    text.append(MpSqlVisualizerBundle.message(
+                        "settings.update.available", pendingVersion() != null ? pendingVersion() : "?"));
+                }
+                // T-UpdateMarketplaceViaIde L2：点了「下载并安装」已移交给 IDE 插件市场，本页不再下载
+                if (marketplaceHandoff && pendingLocalPackage == null
+                    && pendingManifest != null && pendingManifest.source() == ManifestSource.MARKETPLACE) {
+                    text.append('\n').append(MpSqlVisualizerBundle.message("settings.update.marketplace.handoff"));
+                }
+                statusLabel.setText(text.toString());
             }
             case Downloading -> statusLabel.setText(MpSqlVisualizerBundle.message("settings.update.downloading"));
             case Installed -> {
@@ -979,6 +1197,18 @@ public class UpdateSection extends JPanel {
     private String pendingVersion() {
         if (pendingManifest != null) return pendingManifest.version();
         return pendingLocalPackage != null ? pendingLocalPackage.version() : null;
+    }
+
+    /** 设置页打开时的项目上下文（应用级设置页没有项目 → null；平台两参入口声明为可空）。 */
+    private Project currentProjectOrNull() {
+        try {
+            return com.intellij.openapi.project.ProjectManager.getInstance()
+                .getOpenProjects().length > 0
+                ? com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects()[0]
+                : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1173,6 +1403,8 @@ public class UpdateSection extends JPanel {
         if (lastLocalScan == null) {
             localDirStatusLabel.setText(" ");
             localDirStatusLabel.setToolTipText(null);
+            // 空态不带徽章（T-UpdateDiagnosticsLayout：语言切换重建后不留上一轮的边框）
+            applyStatusTone(localDirStatusLabel, StatusTone.NEUTRAL);
         } else {
             renderLocalDirStatus(lastLocalScan);
         }
@@ -1314,6 +1546,7 @@ public class UpdateSection extends JPanel {
     public void renderLocalCheck(cn.song.mybatisplus.visualizer.update.LocalPackageScannerKt.ScanResult result) {
         notPublished = false;
         failureKind = null;
+        marketplaceHandoff = false;
         pendingManifest = null;
         pendingLocalPackage = null;
         if (result.isDisabled()) {
@@ -1357,6 +1590,8 @@ public class UpdateSection extends JPanel {
             localDirStatusLabel.setToolTipText(null);
             // 「未设置（此项关闭）」是说明而非读数：同样走上下文帮助灰（T-UiHintGray）
             localDirStatusLabel.setForeground(UIUtil.getContextHelpForeground());
+            // T-UpdateDiagnosticsLayout：说明态不带徽章边框（从其它态切过来时清掉旧边框）
+            localDirStatusLabel.setBorder(null);
             return;
         }
         if (result.isDirInvalid()) {
@@ -1377,8 +1612,19 @@ public class UpdateSection extends JPanel {
         localDirStatusLabel.setText(status);
         localDirStatusLabel.setToolTipText(buildLocalStatusTooltip(result));
         // 扫描读数（「已找到 N 个安装包」等）是正文，回到常规前景色——避免从 Disabled 态
-        // 切过来时残留灰（T-UiHintGray）
-        localDirStatusLabel.setForeground(UIUtil.getLabelForeground());
+        // 切过来时残留灰（T-UiHintGray）。T-UpdateDiagnosticsLayout：同时按扫描结果徽章化
+        // （最新=绿、有可用包=蓝、目录/包不合格=红），文本一个字不改。
+        StatusTone localTone;
+        if (result.isAvailable()) {
+            localTone = StatusTone.INFO;
+        } else if (result.isUpToDate()) {
+            localTone = StatusTone.SUCCESS;
+        } else if (result.isDirInvalid() || result.isEmpty() || result.isNoValidPackage() || result.isFailed()) {
+            localTone = StatusTone.ERROR;
+        } else {
+            localTone = StatusTone.NEUTRAL;
+        }
+        applyStatusTone(localDirStatusLabel, localTone);
     }
 
     /** 状态行 tooltip：跳过明细 + 截断提示（计划 §3.3 规则 2「不静默吞」）。 */
@@ -1446,6 +1692,8 @@ public class UpdateSection extends JPanel {
         pendingLocalPackage = null;
         localDirStatusLabel.setText(" ");
         localDirStatusLabel.setToolTipText(null);
+        // Reset 复位状态行配色/边框（T-UpdateDiagnosticsLayout：徽章不留上一轮的痕迹）
+        applyStatusTone(localDirStatusLabel, StatusTone.NEUTRAL);
         // T-UpdateSource T4：来源行重读平台记账（打开设置页/Reset 时刷新一次）
         refreshUpdateSource();
         scheduleLocalDirValidation();
@@ -1543,6 +1791,15 @@ public class UpdateSection extends JPanel {
         UpdateManifest manifest = pendingManifest;
         if (manifest == null) return;
         if (state == State.Downloading) return;
+        // T-UpdateMarketplaceViaIde L2：正式版 Marketplace 来源不自己下载——交给 IDE 自带插件市场
+        // （T1 直接触发平台更新 → T2 定位插件页）。不进 Downloading、不调 installRunner。
+        if (IdePluginMarketplaceRoute.routeFor(manifest.source())
+            == IdePluginMarketplaceRoute.InstallRoute.IdePluginManager) {
+            marketplaceRouteRunner.invoke(currentProjectOrNull(), manifest);
+            marketplaceHandoff = true;
+            renderState();
+            return;
+        }
         state = State.Downloading;
         renderState();
         SectionProgress progress = new SectionProgress(progressBar);
@@ -1690,4 +1947,84 @@ public class UpdateSection extends JPanel {
      * 真机现场通常 2~3 份；用户手动备份堆到十几份时，不设上限会把设置页顶出窗口。
      */
     private static final int MAX_COPY_ROWS = 5;
+
+    // ------------------------------------------------------------------
+    // T-UpdateDiagnosticsLayout（2026-12-19 用户拍板方案 A）：卡片容器 + 状态徽章化
+    // ------------------------------------------------------------------
+
+    /** 卡片内边距（T-UpdateDiagnosticsLayout）：标题行与内容、以及卡片自身与页面的呼吸空间。 */
+    private static final javax.swing.border.Border CARD_BORDER = JBUI.Borders.compound(
+        JBUI.Borders.customLine(JBColor.border(), 1),
+        JBUI.Borders.empty(12, 14));
+
+    /** 内测提示条底色/边框：浅黄提示条，深色主题另给一档（不写死颜色）。 */
+    private static final java.awt.Color HINT_BANNER_BACKGROUND =
+        JBColor.namedColor("mpvs.update.hintBanner.background", 0xFFF8E1, 0x3A3320);
+    private static final java.awt.Color HINT_BANNER_BORDER =
+        JBColor.namedColor("mpvs.update.hintBanner.border", 0xE8D08A, 0x6B5A2A);
+
+    /** 状态徽章三色（成功=绿 / 可用更新=蓝 / 失败=红），深浅主题各一档。 */
+    private static final java.awt.Color STATUS_SUCCESS =
+        JBColor.namedColor("mpvs.update.status.success", 0x1E8E3E, 0x5FBF7F);
+    private static final java.awt.Color STATUS_INFO =
+        JBColor.namedColor("mpvs.update.status.info", 0x1A73E8, 0x6C9EF8);
+    private static final java.awt.Color STATUS_ERROR =
+        JBColor.namedColor("mpvs.update.status.error", 0xC5221F, 0xF28B82);
+
+    /** 状态语义（T-UpdateDiagnosticsLayout 徽章化用；{@link #NEUTRAL} = 默认前景色、无边框）。 */
+    public enum StatusTone { NEUTRAL, SUCCESS, INFO, ERROR }
+
+    /**
+     * 状态徽章化（T-UpdateDiagnosticsLayout，<b>轻量</b>）：只改前景色 + 一圈细边框，<b>文本一个字不动</b>
+     * （{@code UpdateSectionTest} 大量逐字断言状态行文案，且这些文案是用户排障的读数）。
+     *
+     * <p>底色刻意不填：状态行落在卡片里，填色会与卡片底色打架；一圈同色细边框 + 同色文字在
+     * 深浅主题下都读得出「成功/可更新/失败」，且不需要为每种状态各造一套背景色。</p>
+     */
+    public static void applyStatusTone(JBLabel label, StatusTone tone) {
+        java.awt.Color color = null;
+        switch (tone) {
+            case SUCCESS -> color = STATUS_SUCCESS;
+            case INFO -> color = STATUS_INFO;
+            case ERROR -> color = STATUS_ERROR;
+            default -> color = null;
+        }
+        label.setForeground(color != null ? color : UIUtil.getLabelForeground());
+        label.setBorder(color == null
+            ? null
+            : JBUI.Borders.compound(JBUI.Borders.customLine(color, 1), JBUI.Borders.empty(1, 6)));
+    }
+
+    /**
+     * 卡片容器（T-UpdateDiagnosticsLayout）：标题 + 副标题同一行，下面挂内容。
+     *
+     * <p>标题用<b>普通 JBLabel</b>而不是 TitledSeparator——{@code PluginSettingsPanelBuildInfoTest} 逐条断言
+     * 全页 12 个分隔标题及其顺序，多一个分隔线就红；视觉上的「卡片」由边框与内边距给出。
+     * 底色跟面板（JPanel 默认），边框取平台 {@code JBColor.border()}，深浅主题都不写死颜色。</p>
+     */
+    public static JPanel updateCard(String titleKey, String subtitleKey, JComponent content) {
+        JPanel card = new JPanel(new GridBagLayout());
+        card.setBorder(CARD_BORDER);
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.gridy = 0;
+        g.gridwidth = 2;
+        g.weightx = 1.0;
+        g.anchor = GridBagConstraints.WEST;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.insets = new Insets(0, 0, 6, 0);
+        JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        titleRow.setOpaque(false);
+        JBLabel title = new JBLabel(MpSqlVisualizerBundle.message(titleKey));
+        title.setFont(title.getFont().deriveFont(Font.BOLD));
+        titleRow.add(title);
+        JBLabel subtitle = new JBLabel(MpSqlVisualizerBundle.message(subtitleKey));
+        subtitle.setForeground(UIUtil.getContextHelpForeground());
+        titleRow.add(subtitle);
+        card.add(titleRow, g);
+        g.gridy++;
+        g.insets = new Insets(0, 0, 0, 0);
+        card.add(content, g);
+        return card;
+    }
 }
