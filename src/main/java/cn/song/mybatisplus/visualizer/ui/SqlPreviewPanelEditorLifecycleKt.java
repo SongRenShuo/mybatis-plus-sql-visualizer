@@ -20,7 +20,6 @@ import com.intellij.codeInsight.lookup.LookupManager;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
@@ -149,8 +148,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
                     // T-PreviewPsiDialect：同 awaitPreviewPsiLanguage —— findFile 抛平台契约异常时按
                     // 「没有 PSI」处理（记 WARN 带堆栈），不让它升级成点名插件的 SEVERE。
                     try {
-                        psi = ReadAction.compute(
-                                (com.intellij.openapi.util.ThrowableComputable<PsiFile, Throwable>) () ->
+                        psi = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                                (com.intellij.openapi.util.ThrowableComputable<PsiFile, RuntimeException>) () ->
                                         prewarmAbandoned(p) ? null : PsiManager.getInstance(proj).findFile(vfForPsi));
                     } catch (Throwable t) {
                         Logger.getInstance(SqlPreviewPanel.class)
@@ -475,8 +474,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
         while (true) {
             PsiFile current;
             try {
-                current = ReadAction.compute(
-                        (com.intellij.openapi.util.ThrowableComputable<PsiFile, Throwable>) () ->
+                current = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                        (com.intellij.openapi.util.ThrowableComputable<PsiFile, RuntimeException>) () ->
                                 prewarmAbandoned(p) ? null : PsiManager.getInstance(proj).findFile(vf));
             } catch (Throwable t) {
                 // T-PreviewPsiDialect：findFile 内部可能抛平台契约异常（典型是 SQL 方言缺 ParserDefinition
@@ -669,8 +668,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
                     p.psiFile = psi;
                     // T-PreviewDocLock：262 平台给「PSI 文件 → 文档」解析加了运行期读权限断言，故 EDT 上
                     // 同步执行 ReadAction，语义不变。约束：lambda 内只能做纯内存模型读。
-                    Document d = ReadAction.compute(
-                            (com.intellij.openapi.util.ThrowableComputable<Document, Throwable>) () ->
+                    Document d = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                            (com.intellij.openapi.util.ThrowableComputable<Document, RuntimeException>) () ->
                                     PsiDocumentManager.getInstance(proj).getDocument(psi));
                     if (d == null) throw new IllegalStateException("临时 SQL 文件无关联文档");
                     // T-M36.6-03：预热文件为占位空内容 → 首次装配按实际 SQL 填充并同步 PSI
@@ -970,8 +969,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
         Logger LOG = Logger.getInstance(SqlPreviewPanel.class);
         try {
             FileType fileType = FileTypeManager.getInstance().getStdFileType("SQL");
-            PsiFile psi = ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<PsiFile, Throwable>) () ->
+            PsiFile psi = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<PsiFile, RuntimeException>) () ->
                             PsiFileFactory.getInstance(proj)
                                     .createFileFromText(PreviewInlayScope.MEMORY_PREVIEW_FILE_NAME, fileType, sql));
             p.psiFile = psi;
@@ -1002,8 +1001,8 @@ public final class SqlPreviewPanelEditorLifecycleKt {
         // ThrowableComputable<PsiFile, Throwable> 的 compute 声明抛 Throwable——该方法实际只做
         // PsiFileFactory 纯内存创建（不产受检异常），照原 Kotlin 形态在此 sneaky 透传即可。
         try {
-            return ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<PsiFile, Throwable>) () -> {
+            return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<PsiFile, RuntimeException>) () -> {
                         FileType fileType = FileTypeManager.getInstance().getStdFileType("SQL");
                         return PsiFileFactory.getInstance(proj)
                                 .createFileFromText("preview.sql", fileType, sql);
@@ -1138,6 +1137,56 @@ public final class SqlPreviewPanelEditorLifecycleKt {
         recoverPreviewTempFiles(p);
         // T-M36.6-03：预热产物作废（面板重用时由 clear() 重新预热；dispose 由 previewDisposed 兜底）
         p.prewarmedTempFile = null;
+    }
+
+    /**
+     * FR-0067 T-PreviewTabReattachRestore：{@code removeNotify} → {@link #releaseEditor} 的**回来侧**——
+     * 组件重新进入显示层级（工具窗页签切回 / 窗口重新展开）时把被释放的预览编辑器重建回来。
+     *
+     * <p>真机现象（官网反馈 FR-0067，插件 v2026.12.28 + IDEA 2026.3）：SQL Visualizer 工具窗口 →
+     * 「SQL 预览」工作台页签解析出结果后切到别的页签再切回，结果区变成**一整块主题面板底色**
+     * （报告者本机 {@code UIUtil.getPanelBackground()} 解析成 #80FF80 亮绿），原预览 SQL 消失，必须重新点
+     * 一次「解析预览」；输入区与底部状态行仍在（它们不随 {@code removeNotify} 释放）。</p>
+     *
+     * <p>因果链（源码 + 报告者真机日志）：{@code JBTabs} 切走 → 组件出显示层级 → {@code removeNotify} →
+     * {@link #releaseEditor}（编辑器 + 临时文件一并回收，日志 {@code panel removeNotify: embedded=0} →
+     * {@code releaseEditor: editor=0}）→ 切回只回 {@code addNotify}，**无人**重新走 {@code showSql} /
+     * {@code renderSql}（日志里 {@code showSql branch=createEditor} 之后再无新的 showSql）→
+     * {@code editorHolder} 空置且 {@code isOpaque=true}（D253 的 M1 自带底色，本机主题下就是亮绿）→
+     * 整块底色。D253（T-NoDataSourceGreenResultPanel）的 M2 重建只覆盖「无数据源执行失败」那一条收口，
+     * 不含页签切换。</p>
+     *
+     * <p>重建走 {@code renderSql}（面板全部重渲染的唯一上游），**不**用
+     * {@code showSql(lastRenderedSql)}：① {@link SqlPreviewPanel#lastRenderedSql} 是 {@code showSql} 的
+     * **出口**文本（已含 fill 段 / COUNT 段 / 显示模式变换），再喂回 {@code showSql} 会二次追加；
+     * ② {@code renderSql} 按**当前**模型态（参数值 / 勾选 / 显示模式）重算，XML / 批量 / 模型 / 纯 SQL
+     * 四条分支都还原成用户切走前看到的那份。</p>
+     *
+     * <p>守卫（任一命中即零动作，故本方法幂等）：面板已销毁 / 已有编辑器 / 内嵌控制台在位（含执行结果
+     * 视图——那是控制台槽位，不得被预览编辑器顶掉）/ 无最近预览结果（从未解析过，空态交给既有占位）。
+     * 重建包 try/catch（master 侧 runCatching）：失败只记 WARN，不得把面板变成硬失败。</p>
+     *
+     * @return 是否发起了重建（测试断言用；生产忽略）。注意 {@code renderSql} 受写安全闸
+     *         （{@code DocWriteContext}）管辖：非 write-safe 时它会重投递到下一拍，返回值此时只表示「已发起」。
+     */
+    public static boolean restorePreviewEditorAfterReattach(@NotNull SqlPreviewPanel p) {
+        if (p.previewDisposed) return false;
+        if (p.editor != null || p.embeddedConsole != null) return false;
+        if (p.current == null) return false;
+        Logger LOG = Logger.getInstance(SqlPreviewPanel.class);
+        LOG.info(
+                "[FR-0067] addNotify → rebuild preview editor: lastRenderedSql="
+                        + (p.lastRenderedSql != null ? p.lastRenderedSql.length() : "null")
+                        + ", holderChildren=" + p.editorHolder.getComponentCount());
+        try {
+            SqlPreviewPanelSqlViewKt.renderSql(p);
+            return true;
+        } catch (Throwable e) {
+            LOG.warn(
+                    "[FR-0067] rebuild preview editor on tab reattach FAILED: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return false;
+        }
     }
 
     /**
