@@ -58,16 +58,17 @@ class McpApplicationStartupRegistrationTest {
     @Test
     fun `应用级入口必须复用幂等同步器而非自建注册`() {
         val src = appRegistrar.readText()
-        // master 终态：普通 preload 应用服务 + 构造期 invokeLater；k2j 生产树尚未跟译该段，
-        // 仍是 implements ApplicationInitializedListener + execute(Continuation)。两种形态都只做
-        // 「统一幂等同步器」的入口，描述符侧的 dynamic EP 收口由上面的断言独立钉住。
-        val masterPreload = src.contains("class McpApplicationStartupRegistrar {") &&
-            src.contains("invokeLater") && !src.contains("ApplicationInitializedListener")
-        val k2jListenerPort = src.contains("implements ApplicationInitializedListener") &&
-            src.contains("public Object execute(")
         assertTrue(
-            "应用级入口必须是 preload 应用服务（master）或 k2j 既有 Java 监听器翻译形态（生产待迁）",
-            masterPreload || k2jListenerPort,
+            "应用级入口必须是普通 preload 应用服务（构造期排队同步）",
+            src.contains("class McpApplicationStartupRegistrar {") || src.contains("class McpApplicationStartupRegistrar("),
+        )
+        assertFalse(
+            "不得再实现 ApplicationInitializedListener（平台对该 EP dynamic=false，用了就不能热更新）",
+            src.contains(": ApplicationInitializedListener"),
+        )
+        assertTrue(
+            "注册动作必须落 EDT 之后再执行（preload 期设置服务/扩展区未必就绪）",
+            src.contains("invokeLater"),
         )
         assertTrue(
             "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
