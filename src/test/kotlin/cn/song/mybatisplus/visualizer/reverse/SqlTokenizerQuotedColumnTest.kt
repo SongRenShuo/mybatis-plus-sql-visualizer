@@ -21,13 +21,13 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `SELECT_双引号列紧跟表别名_不应被当别名吞掉`() {
-        val r = SqlReverseParser.parse("""SELECT t."signal", id FROM user t""")
-        assertEquals(listOf(SelectColumn("t.\"signal\""), SelectColumn("id")), r.selectColumns)
+        val r = SqlReverseParser.INSTANCE.parse("""SELECT t."signal", id FROM user t""")
+        assertEquals(listOf(SelectColumn("t.\"signal\"", null), SelectColumn("id", null)), r.selectColumns)
     }
 
     @Test
     fun `ORDER_BY_双引号列紧跟表别名_不应抛无法识别的子句`() {
-        val r = SqlReverseParser.parse("""SELECT id FROM user t ORDER BY t."signal" DESC""")
+        val r = SqlReverseParser.INSTANCE.parse("""SELECT id FROM user t ORDER BY t."signal" DESC""")
         val item = r.orderBy.single()
         assertEquals("t", item.column.tableAlias)
         assertEquals("\"signal\"", item.column.columnName)
@@ -37,7 +37,7 @@ class SqlTokenizerQuotedColumnTest {
     @Test
     fun `GROUP_BY_双引号列紧跟表别名_不应抛无法识别的子句`() {
         // 用转义写法：raw string 以 `"` 结尾时会与 `"""` 定界符混淆
-        val r = SqlReverseParser.parse("SELECT t.\"signal\" FROM user t GROUP BY t.\"signal\"")
+        val r = SqlReverseParser.INSTANCE.parse("SELECT t.\"signal\" FROM user t GROUP BY t.\"signal\"")
         val col = r.groupBy.single()
         assertEquals("t", col.tableAlias)
         assertEquals("\"signal\"", col.columnName)
@@ -49,7 +49,7 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `生成投影_双引号列名不应变成 AS 别名`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("""SELECT t."signal", id FROM user t"""))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("""SELECT t."signal", id FROM user t"""))
         // T-FromAliasResidue（dd210400f）之后生成侧统一剥除主表别名（MP 无法表达表别名），
         // 本用例只钉「双引号列名不被当成 AS 别名」，别名前缀已由那条修复剥掉。
         GeneratedProjectionCompiler.assertProjection(code, "\"signal\",id")
@@ -59,7 +59,7 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `生成排序_双引号列名应按列排序`() {
-        val code = JavaCodeGenerator.generate(SqlReverseParser.parse("""SELECT id FROM user t ORDER BY t."signal" DESC"""))
+        val code = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse("""SELECT id FROM user t ORDER BY t."signal" DESC"""))
         assertTrue("生成代码应含 orderByDesc：\n$code", code.contains("orderByDesc("))
         // 同上：排序列保留双引号列名本身，但主表别名已被 T-FromAliasResidue 剥除。
         assertTrue("排序列应保留双引号列名：\n$code", code.contains(".orderByDesc(\"\\\"signal\\\"\")"))
@@ -72,13 +72,13 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `对照_反引号列紧跟表别名_已正确处理`() {
-        val r = SqlReverseParser.parse("SELECT t.`signal`, id FROM user t")
-        assertEquals(listOf(SelectColumn("t.`signal`"), SelectColumn("id")), r.selectColumns)
+        val r = SqlReverseParser.INSTANCE.parse("SELECT t.`signal`, id FROM user t")
+        assertEquals(listOf(SelectColumn("t.`signal`", null), SelectColumn("id", null)), r.selectColumns)
     }
 
     @Test
     fun `对照_反引号列_ORDER_BY_已正确处理`() {
-        val r = SqlReverseParser.parse("SELECT id FROM user t ORDER BY t.`signal` DESC")
+        val r = SqlReverseParser.INSTANCE.parse("SELECT id FROM user t ORDER BY t.`signal` DESC")
         val item = r.orderBy.single()
         assertEquals("t", item.column.tableAlias)
         // parseColumnRef 会 trim('`')——反引号被剥掉，双引号则原样保留（两者不对称）
@@ -92,13 +92,13 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `对照_点号加空格绕过写法_可解析`() {
-        val r = SqlReverseParser.parse("""SELECT t . "signal", id FROM user t""")
-        assertEquals(listOf(SelectColumn("t.\"signal\""), SelectColumn("id")), r.selectColumns)
+        val r = SqlReverseParser.INSTANCE.parse("""SELECT t . "signal", id FROM user t""")
+        assertEquals(listOf(SelectColumn("t.\"signal\"", null), SelectColumn("id", null)), r.selectColumns)
     }
 
     @Test
     fun `对照_点号加空格绕过写法_ORDER_BY可解析`() {
-        val r = SqlReverseParser.parse("""SELECT id FROM user t ORDER BY t . "signal" DESC""")
+        val r = SqlReverseParser.INSTANCE.parse("""SELECT id FROM user t ORDER BY t . "signal" DESC""")
         val item = r.orderBy.single()
         assertEquals("t", item.column.tableAlias)
         assertEquals("\"signal\"", item.column.columnName)
@@ -110,7 +110,7 @@ class SqlTokenizerQuotedColumnTest {
 
     @Test
     fun `影响面_WHERE中的双引号列_条件原文不应被截断`() {
-        val r = SqlReverseParser.parse("""SELECT id FROM user t WHERE t."signal" = 1""")
+        val r = SqlReverseParser.INSTANCE.parse("""SELECT id FROM user t WHERE t."signal" = 1""")
         val cond = r.conditions.single()
         // 无论走 Simple 还是 Raw 降级，条件里都必须保留完整列名
         val text = when (cond) {
