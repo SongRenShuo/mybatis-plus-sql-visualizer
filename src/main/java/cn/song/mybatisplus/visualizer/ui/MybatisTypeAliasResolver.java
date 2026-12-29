@@ -3,7 +3,6 @@
 package cn.song.mybatisplus.visualizer.ui;
 
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -116,7 +115,7 @@ public final class MybatisTypeAliasResolver {
         }
         if (dumb) return null;
         try {
-            return ReadAction.compute(() -> aliasFromConfig(project, name));
+            return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> aliasFromConfig(project, name));
         } catch (RuntimeException e) {
             return null;
         }
