@@ -5,7 +5,6 @@ import cn.song.mybatisplus.visualizer.xml.CrossNamespaceFragments;
 import cn.song.mybatisplus.visualizer.xml.XmlIncludeScan;
 import cn.song.mybatisplus.visualizer.xml.XmlMapperFragments;
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import cn.song.mybatisplus.visualizer.log.MapperNamespaceIndex;
 import com.intellij.psi.PsiManager;
@@ -102,7 +101,8 @@ public final class XmlCrossNsFragmentResolver {
         }
         List<XmlMapperFragments> files;
         try {
-            files = ReadAction.compute(() -> mapperFragments(project, targets));
+            files = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                    () -> mapperFragments(project, targets));
         } catch (Throwable e) { // Kotlin runCatching.getOrDefault(emptyList()) 语义
             files = new ArrayList<>();
         }
