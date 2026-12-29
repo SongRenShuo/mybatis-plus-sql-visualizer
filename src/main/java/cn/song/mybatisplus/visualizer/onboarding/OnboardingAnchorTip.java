@@ -1,8 +1,9 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/onboarding/OnboardingAnchorTip.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/onboarding/OnboardingAnchorTip.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（ReadAction.compute → computeReadAction）
 package cn.song.mybatisplus.visualizer.onboarding;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -10,7 +11,6 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.project.Project;
@@ -113,8 +113,7 @@ public class OnboardingAnchorTip implements ProjectActivity {
     private static void probeFile(Project project, VirtualFile file, MessageBusConnection connection) {
         String text;
         try {
-            text = ReadAction.compute(() -> {
-                // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
+            text = ReadActionCompatKt.computeReadAction(() -> {
                 if (file.isValid() && file.getLength() >= 1 && file.getLength() <= MAX_PROBE_BYTES) {
                     return VfsUtil.loadText(file);
                 }
