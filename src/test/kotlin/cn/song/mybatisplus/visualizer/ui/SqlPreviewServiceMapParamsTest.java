@@ -206,6 +206,74 @@ public class SqlPreviewServiceMapParamsTest extends BasePlatformTestCase {
         }
     }
 
+    /**
+     * 2026-12-15 用户报障：{@code deleteByParams(Collection<Long> ids, Integer status)} 的 {@code id_in} 参数没有
+     * 「编辑多个值」图标。根因是 MapParams 链没传 {@code inClauseParams} ⇒ {@code paramHints.inList} 恒 false，
+     * 而 MapParams 条件无 toggle ⇒ {@code previewModel = null}，statement 通道不可用。修法 = 从语句模型的
+     * {@code Condition.In} 占位符 source 自动推导 {@code inList}（{@code buildJpaPreviewResult} 内并集），本用例钉住
+     * 「{@code _in} 后缀的变量参数必须带 inList=true，非 IN 参数必须仍为 false」。
+     */
+    public void testMapParamsInConditionParamGetsInListHint() throws Exception {
+        myFixture.configureByText(
+                "Demo.java",
+                """
+                import java.util.Collection;
+                import java.util.HashMap;
+                import java.util.List;
+                import java.util.Map;
+
+                public class Demo {
+                    private MapParamsJpaRepository<UserEntity, Long> userRepository;
+
+                    public int deleteByParams(Collection<Long> ids, Integer status) {
+                        return userRepository.deleteByParams(new HashMap<String, Object>() {{
+                            put("id_in", ids);
+                            put("status_ne", status);
+                        }});
+                    }
+
+                    public List<UserEntity> findAllByParams(String username, Collection<Long> ids) {
+                        return userRepository.findAllByParams(new HashMap<String, Object>() {{
+                            put("username_like", username);
+                            put("id_in", ids);
+                        }});
+                    }
+                }
+
+                interface MapParamsJpaRepository<T, ID> {
+                    int deleteByParams(Map<String, Object> params);
+                    List<T> findAllByParams(Map<String, Object> params);
+                }
+
+                @javax.persistence.Entity
+                @javax.persistence.Table(name = "t_user")
+                class UserEntity {
+                    @javax.persistence.Id
+                    private Long id;
+                    private String username;
+                    private Integer status;
+                }
+                """.stripTrailing());
+        SqlPreviewService svc = newService();
+
+        cn.song.mybatisplus.visualizer.model.PreviewResult del = svc.previewMapParams(call("deleteByParams"));
+        assertNotNull("deleteByParams 应产出预览", del);
+        assertTrue("id_in 应渲染成 IN 条件：" + del.getSql(), del.getSql().contains("IN"));
+        assertEquals("参数行序应为 ids/status", java.util.List.of("ids", "status"), del.getUnresolvedParams());
+        java.util.List<cn.song.mybatisplus.visualizer.sql.ParamHint> delHints = del.getParamHints();
+        assertEquals("hint 应与参数行平行：" + delHints, 2, delHints.size());
+        assertTrue("id_in 的变量参数 ids 必须带 inList=true（多值图标入口）：" + delHints,
+                delHints.get(0).isInList());
+        assertFalse("非 IN 参数 status 不得带 inList：" + delHints, delHints.get(1).isInList());
+
+        cn.song.mybatisplus.visualizer.model.PreviewResult find = svc.previewMapParams(call("findAllByParams"));
+        assertNotNull("findAllByParams 应产出预览", find);
+        assertEquals("参数行序应为 username/ids", java.util.List.of("username", "ids"), find.getUnresolvedParams());
+        java.util.List<cn.song.mybatisplus.visualizer.sql.ParamHint> findHints = find.getParamHints();
+        assertFalse("like 参数不得带 inList：" + findHints, findHints.get(0).isInList());
+        assertTrue("id_in 的变量参数 ids 必须带 inList=true：" + findHints, findHints.get(1).isInList());
+    }
+
     public void testNonMapParamsAnchorReturnsNull() {
         configureMapParamsFixture();
         SqlPreviewService service = newService();
