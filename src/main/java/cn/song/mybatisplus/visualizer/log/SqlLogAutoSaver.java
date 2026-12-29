@@ -509,10 +509,17 @@ public class SqlLogAutoSaver {
                     || entry.requestTag() != null || entry.updateCount() != null
                     || !entry.sourceCandidates().isEmpty() || entry.stackDigest() != null
                     || entry.threadName() != null
+                    // F3：前缀剔空回退标记须随 pd 载荷落盘，否则历史页读回后丢了 ⚠ 标记（同条目两页不一致）
+                    || entry.sourceFrameFallback()
+                    // T-SourceFrameAlignment：同款——「JAR，无源码」标记不落盘，历史页会读成「可跳」
+                    || entry.sourceFrameJarOnly()
                     || entry.actualSql() != null
                     || entry.captureProvenance() != CaptureProvenance.UNKNOWN
                     // T-DialectInferFix：方言名随 pd 载荷落盘，否则历史读回后日志预览又回落 MySQL
                     || entry.dialectName() != null
+                    // T-LogLaunchIdentity：启动身份两字段任一在场也须写 pd 行——否则只有身份、没有其它扩展
+                    // 字段的条目（无参无占位符）读回即丢前缀
+                    || entry.launchModuleName() != null || entry.launchMainClass() != null
                     || entry.source() == SqlSource.MCP || entry.source() == SqlSource.SHARDINGSPHERE) {
                 w.write("-- pd: ");
                 SqlLogParamCodec.writeEncodedEntry(entry, w);
