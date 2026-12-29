@@ -51,10 +51,11 @@ public final class SqlLogPanelActionsKt {
         if (rows.isEmpty()) return;
         SqlExportFormat format = chooseExportFormat(receiver);
         if (format == null) return;
-        FileSaverDescriptor descriptor = new FileSaverDescriptor(
-                MpSqlVisualizerBundle.message("log.export.visible"),
-                "SQL (" + format.getExt().toUpperCase() + ")",
-                format.getExt());
+        FileSaverDescriptor descriptor =
+                cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
+                        MpSqlVisualizerBundle.message("log.export.visible"),
+                        "SQL (" + format.getExt().toUpperCase() + ")",
+                        format.getExt());
         FileSaverDialog dialog = FileChooserFactory.getInstance()
                 .createSaveFileDialog(descriptor, receiver.project);
         // T-ExportSqlFormat（用户拍板 20261009）：SQL 格式默认名 sql-export-<yyyyMMdd-HHmmss>.sql
@@ -85,11 +86,12 @@ public final class SqlLogPanelActionsKt {
         });
     }
 
-    /** R4：导出格式四选（取消返回 null）。默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009；
-     *  P3：showChooseDialog 返回所选下标、取消 -1）。 */
+    /** R4：导出格式四选（取消返回 null）。默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009）。
+     *  T-UsageViolations P4b：{@code Messages.showChooseDialog} 已弃用，改走自建 ComboBox 对话框
+     *  （口径不变：返回所选下标、取消 -1）。 */
     public static SqlExportFormat chooseExportFormat(@NotNull SqlLogPanel receiver) {
         String[] names = {"CSV", "TSV", "TXT", "SQL"};
-        int idx = Messages.showChooseDialog(
+        int idx = cn.song.mybatisplus.visualizer.util.ChooseOptionDialogKt.chooseOptionIndex(
                 receiver.project,
                 MpSqlVisualizerBundle.message("log.history.export.choose"),
                 MpSqlVisualizerBundle.message("log.export.visible"),
@@ -121,6 +123,10 @@ public final class SqlLogPanelActionsKt {
         // T-UiNative P1a：JPopupMenu+JMenuItem → 平台 DefaultActionGroup+AnAction（ActionPopupMenu 承载）
         DefaultActionGroup group = new DefaultActionGroup();
         group.add(receiver.new CopySqlAction(selectedEntries));
+        // T-CopySqlDisplayMode（FR-0054）方案 A：紧跟旧「复制 SQL」的第二个入口——产物按当前
+        // 「SQL 显示模式」重排（SINGLE_LINE 全文 / KEYWORD_WRAP 主子句换行 / FORMATTED 全展开）；
+        // 旧入口与 Ctrl+C 产物零变化
+        group.add(receiver.new CopySqlByDisplayModeAction(selectedEntries));
         // T-LogSearchRowTime：复制时间戳（所见即所复制的纯时间文本，无方括号）；
         // 显示开关关闭时无片段可复制 → 菜单项置灰（置灰逻辑在 CopyTimestampAction.update）
         String timestampClip = SqlLogPanelKt.batchCopyTimestamps(selectedEntries);
