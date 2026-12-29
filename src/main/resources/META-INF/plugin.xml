@@ -31,7 +31,7 @@
          ③ 不使用 <hr/> 与 HTML 注释——Marketplace 会剥离（实测：本地 tag 2026.10.7 含 hr，线上同版本描述 hr=0）；
          ④ <img> 只允许自有文档站域名（sql-visualizer.jvtools.cn，第三方图床在 Marketplace 被 302 防盗链），
             截图仍走 Marketplace Media 区；
-         ⑤ 数字类声明（15 方言 / 11 工具 / Alt+Shift+Q / 2024.3）由 PluginXmlStructureGuardTest 与代码对账；
+         ⑤ 数字类声明（15 方言 / 12 工具 / Alt+Shift+Q / 2024.3）由 PluginXmlStructureGuardTest 与代码对账；
          ⑥ 二维码卡片用「表格只放图、说明文字移出表格」的形态（2026-11-27 定案）：
             两列单元格里只有一张同尺寸的 <img>，列宽由图片唯一决定、两列行高相同，水平与垂直都天然对齐。
             此前的「给 <td> 写显式 width」只解决水平轴——<td> 的 align/valign 都会被平台白名单剥掉
@@ -62,7 +62,7 @@
             <li><b>生成与回滚</b>：SQL 反向生成可编译的 QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper 代码；实体类或表右键直出 CRUD SQL；INSERT 预览推导逆向 DELETE，UPDATE / DELETE 支持快照回填</li>
             <li><b>执行与分析</b>：内嵌 Database 控制台执行，一键 EXPLAIN 按方言提交，JOIN 关系图导出 PNG / SVG；执行前有 <code>${}</code> 注入确认、无界写清单与超时护栏（需 Ultimate）</li>
             <li><b>工作流增强</b>：mapper XML 语法高亮、动态标签折叠与双向跳转；SQL 快捷模板；历史记录钉住 / 正则检索 / 导出 / 版本对比；参数预设按方法隔离；分页模拟 LIMIT 与 COUNT 分别控制</li>
-            <li><b>面向 AI · MCP 工具</b>：11 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
+            <li><b>面向 AI · MCP 工具</b>：12 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
         </ul>
         <p>触发方式：代码左侧 gutter 图标 / 右键菜单 / <code>Alt+Shift+Q</code>。</p>
         <p>要求：IntelliJ IDEA 2024.3 及之后全部版本（基线 2026.x）；执行 SQL、EXPLAIN 与原生 JOIN 图需 Ultimate；MCP 工具需平台 MCP Server。</p>
@@ -75,7 +75,7 @@
             <li><b>Generate &amp; rollback</b>: turn SQL back into compilable QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper code; right-click an entity or table for CRUD SQL; derive the reverse DELETE for an INSERT preview, snapshot recovery for UPDATE / DELETE</li>
             <li><b>Execute &amp; analyze</b>: run SQL in the embedded Database console, one-click EXPLAIN per dialect, JOIN diagram export to PNG / SVG; <code>${}</code> injection confirmation, unbounded-write findings and a timeout guard (Ultimate)</li>
             <li><b>Workflow</b>: mapper XML highlighting, dynamic-tag folding and two-way jumps; SQL quick templates; history pinning / regex search / export / two-entry diff; parameter presets scoped to the declaring method; pagination simulation with LIMIT and COUNT controlled separately</li>
-            <li><b>AI agents &middot; MCP tools</b>: 11 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
+            <li><b>AI agents &middot; MCP tools</b>: 12 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
         </ul>
         <p>Trigger: gutter icon / context menu / <code>Alt+Shift+Q</code> (rebindable).</p>
         <p>Requirements: IntelliJ IDEA 2024.3+ (baseline 2026.x); Execute SQL, EXPLAIN and the native JOIN diagram need Ultimate; MCP tools need the platform MCP Server.</p>
@@ -119,7 +119,7 @@
 
     <!-- T-McpToolset MCP 能力一期：com.intellij.mcpServer（平台内置 MCP Server 插件，253+/262 内置，
          243 不支持——旧 EP 形态适配成本>收益，见 CHANGELOG）——mcp-optional.xml 注册
-         mcpServer.mcpToolset（十个只读工具，一工具一 toolset 类，清单见 mcp-optional.xml）。
+         mcpServer.mcpToolset（十二个只读工具，一工具一 toolset 类；T-McpDynamicToolset 起改由 McpToolsetDynamicRegistrar 运行期动态注册，清单见 mcp/McpToolGate 的 TOOL_NAMES 与 McpToolsetDynamicRegistrar 的 TOOL_CLASSES）。
          未装该插件的环境整文件不加载，
          插件其余功能零影响；编译期类型来自 mcpStub 桩源集（本机构建辅助，见 build.gradle.kts 注释） -->
     <depends optional="true" config-file="mcp-optional.xml">com.intellij.mcpServer</depends>
@@ -277,8 +277,21 @@
              顺序由 MapperPreviewProviderOrderGuardTest 钉住（改本段顺序即红）。 -->
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperMethodPreviewLineMarkerProvider"/>
+        <!-- T-FR0063CallSitePreview：MyBatis Mapper 接口方法调用处（上一层）预览 SQL 图标——
+             复用既有 callSiteSqlPreviewEnabled 开关（默认关），只走慢趟；预览恒左（LEFT），
+             与调用处跳转图标（CENTER）按 Alignment 分列。**不得在本段加任何快捷键**。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperCallSitePreviewLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperJavaToXmlLineMarkerProvider"/>
+        <!-- FR-0063（2026-12-25）：调用处（上一层）跳转图标——Service 里对 Mapper 接口方法的调用行
+             出跳转图标，点击一步跳到对应 mapper XML 语句。**默认关闭**（设置项「在调用处也显示跳转图标（上一层）」
+             = `callSiteNavIconEnabled`，设置页界面节）；判定全在慢趟（getLineMarkerInfo 恒 null），
+             与调用行预览图标锚点天然互斥（Mapper 接口方法无方法体）。紧跟 Mapper 跳转 provider 之后，
+             不声明任何 keyboard-shortcut / mouse-shortcut（键位不私有）。
+             不走竞品共存让位门（T-CallSiteNavYieldExempt）：竞品在调用行无图标，让位即空洞。 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="cn.song.mybatisplus.visualizer.ui.gutter.MapperCallSiteToXmlLineMarkerProvider"/>
         <!-- T-MapperNavShortcut：Mapper 双向跳转接入平台原生快捷键——Ctrl+B / Ctrl+Click
              （GotoDeclaration）与 Ctrl+Alt+Home（GotoRelated）。
              **不得在本段加 <keyboard-shortcut> / <mouse-shortcut>**：键位归平台 action 所有，
@@ -353,15 +366,25 @@
 
         <!-- T-InsertColumnInlay O-44b：预览面板 INSERT 语句的目标列 inlay 提示（VALUES 表达式 /
              SELECT 投影挂列名，投影自带同名列别名时去重）。
-             EP 全名 com.intellij.codeInsight.inlayProvider（平台 LangExtensionPoints.xml 声明，
-             bean=InlayHintsProviderExtensionBean，language 与 implementationClass 均为 @RequiredElement）。
+             EP 全名 com.intellij.codeInsight.declarativeInlayProvider（平台 LangExtensionPoints.xml
+             声明：beanClass=InlayHintsProviderExtensionBean，<with attribute="implementationClass"
+             implements="…declarative.InlayHintsProvider"/>）。T-UsageViolations P4 迁移：原注册在
+             com.intellij.codeInsight.inlayProvider（旧 API 包 com.intellij.codeInsight.hints 为
+             包级 @ApiStatus.Experimental）→ declarative API（243/253/263 均无 Experimental 标注）。
              **注册是 language 级**——对 IDE 内所有 SQL 编辑器生效（含用户自己的 .sql 文件），
              故 provider 内必须做「只认本面板预览编辑器」的双锚点判定（文件名 + userData），
              见 PreviewInsertColumnInlayProvider KDoc 与开发计划 §六 风险表首行。
-             不注册 settingsKeyId：平台按「无匹配 bean → 默认开启」口径放行，用户可用平台
-             全局/语言级 inlay 开关关闭（本插件不新增设置页） -->
-        <codeInsight.inlayProvider language="SQL"
-                                   implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"/>
+             providerId 与旧 SettingsKey 同名（sqlVisualizer.insertColumn）；isEnabledByDefault=true
+             且不声明 <option>：平台按「settings 无记录 → 取 isEnabledByDefault」口径默认开启，
+             group=VALUES_GROUP 决定它出现在「编辑器 → 内联提示 → 值」下，用户可整体关闭；
+             nameKey 走插件默认 resource-bundle（messages.MpSqlVisualizerBundle） -->
+        <codeInsight.declarativeInlayProvider
+                implementationClass="cn.song.mybatisplus.visualizer.ui.inlay.PreviewInsertColumnInlayProvider"
+                language="SQL"
+                isEnabledByDefault="true"
+                group="VALUES_GROUP"
+                providerId="sqlVisualizer.insertColumn"
+                nameKey="inlay.insertColumn.name"/>
 
         <!-- UI025：预览编辑器「表中无此列」红色波浪 + 悬停建议。
              EP 名与形态按 243/253 平台 META-INF/LangExtensionPoints.xml 实测：
@@ -473,6 +496,12 @@
              每安装一次性（PluginSettings.dialectTipShown），不阻断任何功能 -->
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.onboarding.DialectGapTip"/>
 
+        <!-- FR-0068 第二笔（20261229-1810 快捷键调研，主控拍板方案 A）：ReformatCode 条件接管——
+             mapper XML / Java 文件编辑器打标，Ctrl+Alt+L 光标在注解/XML SQL 区域时执行就地 SQL
+             格式化，其余位置逐字节委托平台原动作；键位经 replaceActionSilently 由平台回填
+             ProxyShortcutSet 按活动 keymap 惰性解析（不写死键位、不声明 <keyboard-shortcut>）。 -->
+        <postStartupActivity implementation="cn.song.mybatisplus.visualizer.ui.format.ReformatCodeTakeoverActivity"/>
+
         <!-- T-M31 日志还原：MyBatis SQL 日志工具窗口（自动监听运行控制台 Preparing/Parameters
              → 还原可执行 SQL；交互参考 MybatisCodeHelperPro「MyBatis Log」面板）
              T-M31.2：侧边栏图标 /icons/sqlLog.svg（MP 蓝圆角 + </>，修复默认圆形图标）
@@ -519,7 +548,13 @@
              语句内编辑放大重算脏区（收窄到所属语句标签，非整文件）；
              `#{}`/`${}` 成对删除（charDeleted 阶段补删，不改平台原有删除语义） -->
         <defaultLiveTemplates file="/templates/mybatis-sql"/>
-        <liveTemplateContext implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
+        <!-- T-UsageViolations P6：contextId 从双参构造（243/263 均 @Deprecated）挪到 EP 属性——
+             平台 LiveTemplateContextBean.createInstance 在 myContextId 为 null 时回填 bean 的
+             contextId，故 getContextId() 仍返回 MYBATIS_SQL（须与 MybatisSqlTemplateContextType.ID
+             及 templates/mybatis-sql.xml 的 <option name> 三处一致） -->
+        <liveTemplateContext
+                contextId="MYBATIS_SQL"
+                implementation="cn.song.mybatisplus.visualizer.ui.inject.MybatisSqlTemplateContextType"/>
         <daemon.changeLocalityDetector
                 implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperChangeLocalityDetector"/>
         <backspaceHandlerDelegate
@@ -531,6 +566,14 @@
              configured.」），不是拼写检查——该误诊方案已回退，勿再加 XML 级拼写策略 -->
         <spellchecker.support language="MpSqlMapper"
                               implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperSpellcheckingStrategy"/>
+        <!-- T-MpSqlMapperCommenter：注入片段的注释器（Ctrl+/ 行注释 / Ctrl+Shift+/ 块注释）。
+             263 真机对照实验 + 字节码实锤：CommentByLineCommentHandler 在注入文件里查
+             LanguageCommenters.forLanguage(MpSqlMapper)（= 本条 lang.commenter EP）——缺注册即
+             返回 null → 动作静默无操作（用户报「注入片段里 Ctrl+/ 无响应」的真根因）。
+             只注册 MpSqlMapper：作用面仅限本插件自研的注入语言，不碰 MySQL（SQL）语言——
+             预览/控制台的行注释接管走 util/EditorCommentShortcuts 的动作层，与本条互不相交。 -->
+        <lang.commenter language="MpSqlMapper"
+                        implementationClass="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperCommenter"/>
         <!-- T-XmlGap W6：注入语言的颜色设置页（14 键可调；此前颜色只借平台语义槽，用户只能改全局主题） -->
         <colorSettingsPage implementation="cn.song.mybatisplus.visualizer.ui.inject.SqlMapperColorSettingsPage"/>
         <!-- T-XmlGap W6：mapper 语句标签的带 id 折叠（平台已为 XML 标签建区、占位为标签名本身；
@@ -608,6 +651,15 @@
              代码读取：log/agent/DebuggerSuspendTracker.REGISTRY_KEY。 -->
         <registryKey key="sqlvis.log.durationSuspendCompensation" defaultValue="true"
                      description="Subtract debugger-suspend wall-clock overlaps from agent-measured SQL durations (breakpoint pauses inflate the wall clock). Disable to keep raw wall-clock durations."/>
+        <!-- T-SlowQueryNetAttribution T1（BB-0009）：慢查询的网络基线归因。默认开：对 agent 条目的
+             数据库端点 host:port 做无凭据 TCP 连接 RTT 探测（不跑基准 SQL、不新建数据库连接、不读凭据），
+             端点读数异常时把该条慢查询标为「网络疑似」而不计入 SQL 慢查询计数；关掉＝不做探测、
+             不标记（旧行为，回退通道）。
+             代码读取：log/NetworkLatencyAttribution.REGISTRY_ENABLED_KEY / REGISTRY_MIN_ABNORMAL_MS。 -->
+        <registryKey key="sqlvis.log.networkLatencyAttribution" defaultValue="true"
+                     description="Attribute slow SQL entries to the network link: probe the entry's database endpoint host:port with a credential-free TCP connect RTT and flag entries whose endpoint reading is abnormal (probe timeout, RTT at or above minAbnormalMs, or an abrupt spike over the baseline) as network-suspect instead of counting them as slow SQL. Disable to skip probing and flagging entirely."/>
+        <registryKey key="sqlvis.log.networkLatencyAttribution.minAbnormalMs" defaultValue="80"
+                     description="Absolute TCP connect RTT threshold in milliseconds above which an endpoint reading counts as abnormal (network latency attribution, default 80 ms)."/>
         <!-- T-McpGlobalBreakHardening：MCP 外部会话门控的过滤 EP 逃生开关。默认开＝按平台契约注册
              过滤 provider；关掉即完全不注册（门控不生效，平台内置 MCP Server 不受影响）。
              用途：万一平台再改过滤器契约，用户可只关这一项而不用卸载插件。
@@ -678,6 +730,22 @@
                 icon="/icons/sqlGutter.svg">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+
+        <!-- FR-0068：源码 SQL 就地格式化（注解串接 / mapper XML 语句体）。主控拍板形态：
+             仅编辑器右键菜单（光标落在注解/XML 语句内才可用），不进 Reformat（Ctrl+Alt+L）链路、
+             不设默认键位（后续看用户反馈再考虑）；重排内核 MyBatisSqlTextFormatter（动态标签骨架
+             逐字节保持）+ 既有 SqlFormatter；写回单 command 可撤销（WriteCommandAction）。
+             20261229-1810 快捷键调研（主控拍板方案 A）后新增 ReformatCode 条件接管：本注册仅为
+             右键菜单独立形态（无参构造）；接管件由 ReformatCodeTakeover 以带原动作构造换入全局
+             ReformatCode 槽位，键位跟随活动 keymap（ProxyShortcutSet 惰性），本文件**不声明**
+             任何 <keyboard-shortcut>（键位不私有守卫口径，同 :296-305）。 -->
+        <action id="cn.song.mybatisplus.visualizer.FormatSourceSql"
+                class="cn.song.mybatisplus.visualizer.ui.format.FormatSourceSqlAction"
+                text="action.cn.song.mybatisplus.visualizer.FormatSourceSql.text"
+                description="action.cn.song.mybatisplus.visualizer.FormatSourceSql.description"
+                icon="/icons/sqlGutter.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
 
         <!-- T-PreviewUx-Pack #3：${table} 快捷模板三动作（选中表名一键 EXPLAIN / COUNT / 抽样 10 行；
