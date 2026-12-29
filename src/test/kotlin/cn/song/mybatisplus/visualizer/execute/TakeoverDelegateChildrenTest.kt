@@ -28,7 +28,7 @@ class TakeoverDelegateChildrenTest : BasePlatformTestCase() {
     fun test未覆写getChildren的原生组走合规重载仍返回子项() {
         val original = DefaultActionGroup()
         original.add(NamedAction("plain-child"))
-        val children = ChooseDataSourceTakeoverGroup(original).getChildren(emptyEvent())
+        val children = ChooseDataSourceTakeover.ChooseDataSourceTakeoverGroup(original).getChildren(emptyEvent())
         assertEquals("未覆写 getChildren 的 DefaultActionGroup 必须仍委托出子项", 1, children.size)
         assertEquals("plain-child", children.single().templateText)
     }
@@ -42,14 +42,14 @@ class TakeoverDelegateChildrenTest : BasePlatformTestCase() {
                 return arrayOf(NamedAction("overridden-child"))
             }
         }
-        val children = ChooseDataSourceTakeoverGroup(original).getChildren(emptyEvent())
+        val children = ChooseDataSourceTakeover.ChooseDataSourceTakeoverGroup(original).getChildren(emptyEvent())
         assertEquals("覆写分支必须被走到", 1, calls)
         assertEquals("overridden-child", children.single().templateText)
     }
 
     /** 原生动作不是组（无子项可委托）→ 空数组，不得抛。 */
     fun test非ActionGroup原生动作委托为空数组() {
-        val children = ChooseDataSourceTakeoverGroup(NamedAction("not-a-group")).getChildren(emptyEvent())
+        val children = ChooseDataSourceTakeover.ChooseDataSourceTakeoverGroup(NamedAction("not-a-group")).getChildren(emptyEvent())
         assertEquals("非组动作无可委托子项", 0, children.size)
     }
 }
