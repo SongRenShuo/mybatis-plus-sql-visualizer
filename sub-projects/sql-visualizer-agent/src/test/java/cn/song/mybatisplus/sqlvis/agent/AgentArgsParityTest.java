@@ -297,7 +297,7 @@ public class AgentArgsParityTest {
         assertTrue("写侧 agentArgs 的返回语句找不到（守卫失去锚点）：" + WRITER_SOURCE, ret > sig && semi > ret);
         final String expr = src.substring(ret + "return".length(), semi).trim();
         final StringBuilder tpl = new StringBuilder();
-        for (String piece : expr.split("\+")) {
+        for (String piece : expr.split("\\+")) {
             final String part = piece.trim();
             if (part.length() >= 2 && part.startsWith("\"") && part.endsWith("\"")) {
                 tpl.append(part, 1, part.length() - 1);
