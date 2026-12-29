@@ -36,20 +36,20 @@ import org.junit.Test
 class HqlCommaFromInnerJoinReproTest {
 
     private val wmsA = TableInfo(
-        entityClassName = "WmsA",
-        tableName = "Wms_A",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsA",
+        "Wms_A",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
         ),
     )
 
     /** 副表：真实表名 `wms_b`；`wmsId` 与根表同名列，`asnCode` 是根表没有的列（暴露「借用根表」与「未映射」）。 */
     private val wmsB = TableInfo(
-        entityClassName = "WmsB",
-        tableName = "wms_b",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsB",
+        "wms_b",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
             ColumnInfo("asnCode", "asn_code"),
         ),
