@@ -4,7 +4,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.util.Disposer;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function2;
 
@@ -97,14 +96,14 @@ public final class EdtDispatch {
                                                     ModalityState modality, Runnable block) {
         com.intellij.openapi.application.Application app = ApplicationManager.getApplication();
         if (app == null || app.isDispatchThread()) {
-            if (expireWith != null && Disposer.isDisposed(expireWith)) return false;
+            if (expireWith != null && DisposerCompatKt.isDisposedCompat(expireWith)) return false;
             block.run();
             return true;
         }
         CountDownLatch done = new CountDownLatch(1);
         Runnable task = () -> {
             try {
-                if (expireWith == null || !Disposer.isDisposed(expireWith)) block.run();
+                if (expireWith == null || !DisposerCompatKt.isDisposedCompat(expireWith)) block.run();
             } catch (Throwable t) {
                 // JVM 级致命错误原样上抛（FatalErrors 口径：崩溃现场不能被吞成一条 WARN）
                 if (FatalErrors.isFatal(t)) throw (Error) t;
