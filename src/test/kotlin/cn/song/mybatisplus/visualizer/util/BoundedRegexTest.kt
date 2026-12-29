@@ -44,13 +44,13 @@ class BoundedRegexTest {
     @Test
     fun `find 超预算返回 null 而不抛异常`() {
         // 输入 10 字符，故意把预算压到 3 次读——必然超预算
-        val m = BoundedRegex.find(Regex("abcdefghij"), "abcdefghij", maxCharReads = 3)
+        val m = BoundedRegex.find(Regex("abcdefghij"), "abcdefghij", 3)
         assertNull("超预算应视为无匹配（fail-safe）", m)
     }
 
     @Test
     fun `matches 超预算返回 false 而不抛异常`() {
-        val result = BoundedRegex.matches(Regex("abcdefghij"), "abcdefghij", maxCharReads = 3)
+        val result = BoundedRegex.matches(Regex("abcdefghij"), "abcdefghij", 3)
         assertFalse("超预算应视为不匹配（fail-safe）", result)
     }
 
