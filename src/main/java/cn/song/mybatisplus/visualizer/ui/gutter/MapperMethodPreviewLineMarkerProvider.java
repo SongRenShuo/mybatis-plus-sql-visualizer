@@ -4,24 +4,19 @@ package cn.song.mybatisplus.visualizer.ui.gutter;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
 import cn.song.mybatisplus.visualizer.log.MapperXmlLocator;
-import cn.song.mybatisplus.visualizer.psi.PsiSnapshot;
 import cn.song.mybatisplus.visualizer.ui.nav.MapperNavigationTargets;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
 import com.intellij.codeInsight.daemon.LineMarkerInfo;
 import com.intellij.codeInsight.daemon.LineMarkerProvider;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
-import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiIdentifier;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.util.PsiTreeUtil;
-import com.intellij.psi.xml.XmlFile;
-import com.intellij.psi.xml.XmlTag;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -170,7 +165,7 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
      * {@link XmlSqlGutterLineMarkerProvider#previewStatementTag} 渲染，与 XML 语句行点击逐字节一致。
      *
      * <p>EDT 上只做锚点快照与来源行号；方法 → 语句标签的 PSI 解析放进后台 ReadAction，
-     * 读取前用 {@link PsiSnapshot} 校验（T-PCP-02 跨线程 PSI 纪律）。索引未就绪时延后到 smart
+     * 读取前用 {@code PsiSnapshot} 校验（T-PCP-02 跨线程 PSI 纪律）。索引未就绪时延后到 smart
      * 再执行一次——{@code MapperNavigationTargets.statementTagsFor} 在 dumb 期返回空，直接点会误报「未找到」。</p>
      */
     private static final class MapperMethodPreviewNavigationHandler implements GutterIconNavigationHandler<PsiElement> {
@@ -192,12 +187,11 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
                 DumbService.getInstance(project).runWhenSmart(() -> navigate(e, elt));
                 return;
             }
-            // T-M52（本仓既有口径）：不加显式类型参数——`ReadAction.<X>compute(...)` 会把重载
-            // 锁定到 compute(Computable)，而 243 编译目标只有 compute(ThrowableComputable)。
-            PsiSnapshot snapshot = ReadAction.compute(() -> PsiSnapshot.capture(method));
+            // T-FR0063CallSitePreview：点击链路提取为共享的 {@link MapperMethodPreviewNavigation}
+            // （EDT 快照 + 后台读动作解析 + EDT 分发），调用处预览 provider 共用同一条链。
             String sourceLocation;
             try {
-                PsiFile containingFile = method.getContainingFile();
+                var containingFile = method.getContainingFile();
                 var document = containingFile != null ? containingFile.getViewProvider().getDocument() : null;
                 Integer line = document != null
                         ? document.getLineNumber(method.getTextRange().getStartOffset()) + 1 : null;
@@ -206,37 +200,12 @@ public class MapperMethodPreviewLineMarkerProvider implements LineMarkerProvider
             } catch (Throwable t) {
                 sourceLocation = null;
             }
-            String finalSourceLocation = sourceLocation;
-            // A5 任务 C（T-PreviewDatabaseIdAnchored）：候选分发与 ConvertToSqlAction 兜底同款——
-            // 0 → 「未找到」轻提示（保持现状）；1 → 直出；多（同 id 的 databaseId 变体）→ 弹
-            // SqlSelectionDialog。此前是取首条，结构上永不弹选择器，用户选了方言也只能看到默认版。
-            // 候选解析（含索引）只在后台 ReadAction；异常按空表降级（fatal 透传，不制造吞异常点）。
-            com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                List<XmlTag> tags;
-                try {
-                    tags = ReadAction.compute(() -> {
-                        if (snapshot != null && snapshot.validate() instanceof PsiSnapshot.Validity.Invalid) {
-                            return List.of();
-                        }
-                        return MapperNavigationTargets.statementTagsFor(method);
-                    });
-                } catch (Throwable t) {
-                    if (cn.song.mybatisplus.visualizer.util.FatalErrors.isFatal(t)) throw (Error) t;
-                    tags = List.of();
-                }
-                List<XmlTag> finalTags = tags;
-                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(() -> {
-                    if (project.isDisposed()) return;
-                    if (!XmlSqlGutterLineMarkerProvider.previewStatementTags(project, finalTags, finalSourceLocation)) {
-                        // 0 候选 → 保持现状：解析闭包返回 null，走同一条「未找到」提示。
-                        XmlSqlGutterLineMarkerProvider.previewStatementTag(project, finalSourceLocation, () -> null);
-                    }
-                });
-            });
+            MapperMethodPreviewNavigation.navigate(project, method, sourceLocation,
+                    () -> MapperNavigationTargets.statementTagsFor(method));
         }
     }
 
     /** 方法行 SQL 预览图标（与 XML 语句行同款 {@code sqlGutter.svg}）。 */
-    private static final Icon SQL_PREVIEW_ICON =
+    static final Icon SQL_PREVIEW_ICON =
             IconLoader.getIcon("/icons/sqlGutter.svg", MapperMethodPreviewLineMarkerProvider.class);
 }
