@@ -134,4 +134,114 @@ class SqlExportServiceTest {
             SqlExportService.defaultSqlExportFileName().matches(Regex("sql-export-\\d{8}-\\d{6}\\.sql")),
         )
     }
+
+    // ---------- R60（T-LaneB D96）：导出链脱敏（判别断言——开→脱敏/关→原文） ----------
+    // k2j 形态：SqlExportRow / PortableSqlRow 为 Java record，构造与 format 调用一律位置实参。
+
+    private val sensitiveRow = SqlExportRow(
+        "t1",
+        "SELECT id FROM user WHERE phone = '13812345678' AND password = 'p@ss' AND name = 'tom'",
+        "",
+        null,
+    )
+
+    @Test
+    fun testCsv_脱敏开_敏感字面量打码() {
+        val out = SqlExportService.format(listOf(sensitiveRow), SqlExportFormat.CSV, true)
+        assertTrue("手机号应打码", out.contains("phone = '***'"))
+        assertTrue("密码应打码", out.contains("password = '***'"))
+        assertFalse("原文手机号不得出现", out.contains("13812345678"))
+        assertFalse("原密码不得出现", out.contains("p@ss"))
+        assertTrue("非敏感值保留", out.contains("name = 'tom'"))
+    }
+
+    @Test
+    fun testCsv_脱敏关_原文逐字保留() {
+        val out = SqlExportService.format(listOf(sensitiveRow), SqlExportFormat.CSV, false)
+        assertTrue(out.contains("phone = '13812345678'"))
+        assertTrue(out.contains("password = 'p@ss'"))
+    }
+
+    @Test
+    fun testTxt_脱敏开_保形不破坏注释头() {
+        val out = SqlExportService.format(listOf(sensitiveRow), SqlExportFormat.TXT, true)
+        assertTrue(out.contains("-- === SQL #1 ==="))
+        assertTrue(out.contains("'***'"))
+        assertFalse(out.contains("13812345678"))
+    }
+
+    @Test
+    fun testPortable_脱敏开_TSV同口径() {
+        val row = PortableSqlRow(
+            "MySQL",
+            PortableSqlKind.CRUD,
+            "no",
+            "SELECT 1 FROM t WHERE mobile = 13812345678",
+        )
+        val masked = SqlExportService.formatPortable(listOf(row), SqlExportFormat.TSV, true)
+        assertTrue(masked.contains("mobile = ***"))
+        assertFalse(masked.contains("13812345678"))
+        val plain = SqlExportService.formatPortable(listOf(row), SqlExportFormat.TSV, false)
+        assertTrue(plain.contains("mobile = 13812345678"))
+    }
+
+    // ---------- SEC-06（T-SecurityRedTeamV2）：CSV/TSV 公式注入中和 ----------
+
+    /** 公式载荷夹具：字段值来自应用日志/数据库原文，可被第三方数据写成公式。 */
+    private val formulaRow = SqlExportRow(
+        "t1",
+        "=cmd|'/c calc'!A0",
+        "+1+1",
+        null,
+    )
+
+    @Test
+    fun testCsv_公式注入_四类触发字符前置单引号() {
+        val out = SqlExportService.format(listOf(formulaRow), SqlExportFormat.CSV)
+        assertEquals(
+            "公式起头字段一律前置单引号（' 是表格软件的强制文本前缀）：$out",
+            "time,source,duration_ms,sql\n" +
+                "t1,'+1+1,,'=cmd|'/c calc'!A0\n",
+            out,
+        )
+        // `-` / `@` 同样命中（`-2+3+cmd|…`、`@SUM(1+1)*cmd|…`），且四列逐列独立判定
+        val minusRow = SqlExportRow(
+            "-3+2",
+            "-2+3+cmd|'/c calc'!A0",
+            "@SUM(1+1)*cmd|'/c calc'!A0",
+        )
+        assertEquals(
+            "每列独立中和，列序不变",
+            "time,source,duration_ms,sql\n'-3+2,'@SUM(1+1)*cmd|'/c calc'!A0,,'-2+3+cmd|'/c calc'!A0\n",
+            SqlExportService.format(listOf(minusRow), SqlExportFormat.CSV),
+        )
+    }
+
+    @Test
+    fun testCsv_公式载荷含逗号_前缀在引号内() {
+        val r = SqlExportRow("t1", "=1,2", "=HYPERLINK(\"http://x\",\"a\")")
+        val out = SqlExportService.format(listOf(r), SqlExportFormat.CSV)
+        // 前缀加在 RFC 4180 包裹之前：单元格内容以 ' 起头（引号内），不会被重新解释为公式
+        assertTrue("含逗号的公式字段应包裹且以单引号起头：$out", out.contains("\"'=1,2\""))
+        assertTrue("含引号的公式字段应加倍引号并保留前缀：$out", out.contains("\"'=HYPERLINK(\"\"http://x\"\",\"\"a\"\")\""))
+    }
+
+    @Test
+    fun testTsv_公式注入_前置单引号中和() {
+        val out = SqlExportService.format(listOf(formulaRow), SqlExportFormat.TSV)
+        assertEquals(
+            "TSV 与 CSV 同口径中和：$out",
+            "time\tsource\tduration_ms\tsql\nt1\t'+1+1\t\t'=cmd|'/c calc'!A0\n",
+            out,
+        )
+    }
+
+    @Test
+    fun testPortableCsv_公式注入_同口径中和() {
+        val row = PortableSqlRow("MySQL", PortableSqlKind.CRUD, "no", "=cmd|'/c calc'!A0")
+        val csv = SqlExportService.formatPortable(listOf(row), SqlExportFormat.CSV)
+        assertTrue("可移植导出的 CSV 同样中和：$csv", csv.contains(",'=cmd|'/c calc'!A0\n"))
+        val tsv = SqlExportService.formatPortable(listOf(row), SqlExportFormat.TSV)
+        assertTrue("可移植导出的 TSV 同样中和：$tsv", tsv.contains("\t'=cmd|'/c calc'!A0\n"))
+    }
 }
