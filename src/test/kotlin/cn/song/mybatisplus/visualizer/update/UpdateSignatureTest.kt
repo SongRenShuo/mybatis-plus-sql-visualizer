@@ -48,7 +48,7 @@ class UpdateSignatureTest {
         val sig = sign(kp, content)
         val f = withContent(content)
         try {
-            assertEquals(SigCheck.Ok, verify(f.toPath(), sig, pubBase64(kp)))
+            assertEquals(UpdateSignatureKt.SigCheck.Ok.INSTANCE, UpdateSignatureKt.verify(f.toPath(), sig, pubBase64(kp)))
         } finally {
             FileUtil.delete(f)
         }
@@ -64,8 +64,8 @@ class UpdateSignatureTest {
             // 改一字节后，对原内容的签名必须对不上
             val tampered = content.copyOf().apply { this[0] = (this[0].toInt() + 1).toByte() }
             f.writeBytes(tampered)
-            val result = verify(f.toPath(), sig, pubBase64(kp))
-            assertTrue("篡改后必须 Mismatch: $result", result is SigCheck.Mismatch)
+            val result = UpdateSignatureKt.verify(f.toPath(), sig, pubBase64(kp))
+            assertTrue("篡改后必须 Mismatch: $result", result is UpdateSignatureKt.SigCheck.Mismatch)
         } finally {
             FileUtil.delete(f)
         }
@@ -76,9 +76,9 @@ class UpdateSignatureTest {
         val kp = newKeyPair()
         val f = withContent(byteArrayOf(1, 2, 3))
         try {
-            assertEquals("null 签名 = Missing", SigCheck.Missing, verify(f.toPath(), null, pubBase64(kp)))
-            assertEquals("空白签名 = Missing", SigCheck.Missing, verify(f.toPath(), "   ", pubBase64(kp)))
-            assertEquals("空串签名 = Missing", SigCheck.Missing, verify(f.toPath(), ""))
+            assertEquals("null 签名 = Missing", UpdateSignatureKt.SigCheck.Missing.INSTANCE, UpdateSignatureKt.verify(f.toPath(), null, pubBase64(kp)))
+            assertEquals("空白签名 = Missing", UpdateSignatureKt.SigCheck.Missing.INSTANCE, UpdateSignatureKt.verify(f.toPath(), "   ", pubBase64(kp)))
+            assertEquals("空串签名 = Missing", UpdateSignatureKt.SigCheck.Missing.INSTANCE, UpdateSignatureKt.verify(f.toPath(), ""))
         } finally {
             FileUtil.delete(f)
         }
@@ -90,8 +90,8 @@ class UpdateSignatureTest {
         val f = withContent(byteArrayOf(1, 2, 3))
         try {
             // `!` 不在 Base64 字母表内 → 解码抛异常 → Unavailable
-            val result = verify(f.toPath(), "!!!not-base64!!!", pubBase64(kp))
-            assertTrue("坏 Base64 必须 Unavailable: $result", result is SigCheck.Unavailable)
+            val result = UpdateSignatureKt.verify(f.toPath(), "!!!not-base64!!!", pubBase64(kp))
+            assertTrue("坏 Base64 必须 Unavailable: $result", result is UpdateSignatureKt.SigCheck.Unavailable)
         } finally {
             FileUtil.delete(f)
         }
@@ -105,8 +105,8 @@ class UpdateSignatureTest {
         val f = withContent(content)
         try {
             // 公钥 Base64 解出来不是合法 X.509 SPKI DER → generatePublic 失败 → InvalidKey
-            val result = verify(f.toPath(), sig, "AAAA")
-            assertTrue("坏内置公钥必须 InvalidKey: $result", result is SigCheck.InvalidKey)
+            val result = UpdateSignatureKt.verify(f.toPath(), sig, "AAAA")
+            assertTrue("坏内置公钥必须 InvalidKey: $result", result is UpdateSignatureKt.SigCheck.InvalidKey)
         } finally {
             FileUtil.delete(f)
         }
