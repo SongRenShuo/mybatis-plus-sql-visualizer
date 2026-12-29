@@ -46,8 +46,14 @@ import org.jetbrains.annotations.Nullable;
  * <p><b>已接受的边界</b>：关联路径 JOIN（{@code JOIN 根别名.关联属性 副表别名}）的副表别名解析不出来——
  * 扫描时点 JOIN 后面跟的是根别名（{@code pickTicket}）而非实体名；即便在 JpaJoinRewriter 改写之后
  * 扫描，看到的也只是改写产物里的表名（如 {@code t_department}），按短名检索不到实体类，同样走
- * 未映射兜底（= 与改前行为一致）。{@code where d.createdTime = ...} 这类关联路径副表属性仍不映射。
- * 也不支持逗号分隔的 FROM 列表（{@code from A a, B b}）——HQL 已废弃形态，同样走兜底。</p>
+ * 未映射兜底（= 与改前行为一致）。{@code where d.createdTime = ...} 这类关联路径副表属性仍不映射。</p>
+ *
+ * <p>T-JpaCommaFromJoin 起，<b>逗号分隔的 FROM 列表</b>（{@code from A a, B b}，HQL 隐式内连接）不再是边界：
+ * 表引用改由共享解析器 {@link JpaFromClauseParser} 统一给出（FROM 区段的逗号项 + 全 SQL 的
+ * {@code FROM|JOIN} 项），副表别名因此进入 {@link JpaAliasScope#byAlias}、实体名进入
+ * {@link JpaAliasScope#entityTableNames}。副表实体解析不出时别名仍在
+ * {@link JpaAliasScope#knownQualifiers}，属性走「降级不借用根表」而非静默借用根表列清单。仍不解析的形态：
+ * 派生表 {@code from (select ...) x}、{@code LATERAL} / {@code CROSS APPLY}、以及上面那条关联路径 JOIN。</p>
  *
  * 无状态单例，纯函数逻辑，可独立单测。
  */
@@ -60,19 +66,11 @@ public final class JpaAliasTableResolver {
     }
 
     /**
-     * {@code FROM|JOIN <标识符> [AS] <别名>}。
-     *
-     * 别名捕获组缺省（两个组都空）表示该表无从属别名；此时下一个词可能是子句关键字
-     * （{@code FROM UserEntity WHERE ...}），由 {@link #CLAUSE_KEYWORDS} 排除，不能当别名。
-     */
-    private static final Pattern TABLE_REFERENCE = Pattern.compile(
-            "(?i:\\b(?:FROM|JOIN)\\s+)([a-zA-Z_][a-zA-Z0-9_.$]*)" +
-                    "(?:\\s+AS\\s+([a-zA-Z_][a-zA-Z0-9_]*)|\\s+([a-zA-Z_][a-zA-Z0-9_]*))?");
-
-    /**
      * 子句关键字表（沿用 JpaJoinRewriter.normalizeAlias 的口径，补 JOIN 族与集合运算词）。
      * O-71 T-01 起由 {@link JpaAliasPropertyMapper} 共用（裸词替换的排除表之一）——master 侧提为
      * 文件顶层，本移植中留在外层类、内层类直接可见。
+     * T-JpaCommaFromJoin 起 {@link JpaFromClauseParser} 也共用它（表引用位的实体名与别名排除表）——
+     * 「哪个词是子句关键字」必须全仓只有一份，否则解析器与映射器的口径会分叉。
      */
     static final Set<String> CLAUSE_KEYWORDS = Set.of(
             "ON", "WHERE", "SET", "GROUP", "ORDER", "HAVING", "INNER", "LEFT",
@@ -134,16 +132,13 @@ public final class JpaAliasTableResolver {
             registerTableName(entityTableNames, table.getEntityClassName(), table.getTableName());
         }
 
-        Matcher matcher = TABLE_REFERENCE.matcher(sql);
-        while (matcher.find()) {
-            String rawEntity = matcher.group(1);
+        // T-JpaCommaFromJoin：表引用改由共享解析器给出——FROM 区段的**逗号项**（`from A a, B b`）
+        // 与全 SQL 的 `FROM|JOIN` 项一并登记，副表别名/实体名/表名因此全部进作用域
+        for (JpaFromClauseParser.TableRef ref : JpaFromClauseParser.parse(sql)) {
+            String rawEntity = ref.entityName();
             if (CLAUSE_KEYWORDS.contains(rawEntity.toUpperCase(Locale.ROOT))) continue;
             String entity = rawEntity.substring(rawEntity.lastIndexOf('.') + 1);
-            String g2 = matcher.group(2);
-            String g3 = matcher.group(3);
-            String captured = g2 != null && !g2.isEmpty() ? g2 : (g3 != null ? g3 : "");
-            String alias = !captured.isEmpty() && !CLAUSE_KEYWORDS.contains(captured.toUpperCase(Locale.ROOT))
-                    ? captured : null;
+            String alias = ref.alias();
 
             // FQN 不可截成简单名后命中根表缓存：不同模块可声明同名实体。
             if (!memo.containsKey(rawEntity)) memo.put(rawEntity, recoverJpaPsi(() -> resolveEntity.invoke(rawEntity)));
