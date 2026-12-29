@@ -56,6 +56,31 @@ internal object TinyClassFileWriter {
          * 工具都出不来。业务类的私有/内部辅助函数不会被平台当工具调用，故占位体抛异常即可。
          */
         val stub: Boolean = false,
+        /**
+         * 静态桥（BB-0010）：壳类把它声明成 `public static synthetic`，方法体把「业务类新实例」
+         * 当第 0 实参转发到业务类的同名静态方法——Kotlin 默认参数的 `$default` 合成桥。
+         *
+         * 为什么必须**静态**、且**首参是壳类**：kotlin-reflect 的 `callerWithDefaults` 走
+         * `KDeclarationContainerImpl.findDefaultMethod` → `Class.lookupMethod(name + "$default",
+         * parameterTypes, returnType, isStaticDefault = true)`，它把 `parameterTypes[0]` 换成
+         * 「当前被查找的类」（先壳类，再沿 superclass/接口上溯），再用 `getDeclaredMethod` 精确
+         * 匹配名字+参数表+返回类型。少了这个桥，`ReflectKCallable.callDefaultMethod` 的
+         * `callerWithDefaults ?: throw KotlinReflectionInternalError("This callable does not
+         * support a default call: …")` 就是省略可选参数时的真机报错（BB-0010）。
+         *
+         * `ACC_SYNTHETIC` 与 kotlinc 对业务类 `$default` 的标记一致（`javap -v` 实证：
+         * `ACC_PUBLIC, ACC_STATIC, ACC_SYNTHETIC`），也让既有「壳类成员与业务类非 synthetic
+         * 成员一一对应」的对账口径不必放宽。
+         */
+        val staticBridge: Boolean = false,
+        /**
+         * 转发目标的方法描述符；默认与 [descriptor] 相同。
+         *
+         * 静态桥（[staticBridge]）必填：壳类声明的方法首参是**壳类**（kotlin-reflect 按
+         * `parameterTypes[0] = 被查找的类` 匹配），而业务类 `$default` 的首参是**业务类**自己
+         * ——两边描述符只差首参，写错即 `VerifyError: Bad type on operand stack`（2026-12-29 实测）。
+         */
+        val targetDescriptor: String = descriptor,
     )
 
     /** 兼容旧签名：只生成「extends + 无参构造」的最小壳（无方法/无注解）。 */
@@ -110,6 +135,7 @@ internal object TinyClassFileWriter {
             val maxStack: Int,
             val maxLocals: Int,
             val annotations: ByteArray,
+            val accessFlags: Int,
         )
 
         val prepared = delegates.map { d ->
@@ -135,11 +161,51 @@ internal object TinyClassFileWriter {
                     maxStack = 2,
                     maxLocals = 1 + paramWidth,
                     annotations = buildAnnotations(cp, d.annotations),
+                    accessFlags = ACC_PUBLIC,
                 )
             }
             val targetClass = cp.classRef(d.targetClassFqn.replace('.', '/'))
             val targetInit = cp.methodRef(targetClass, cp.nameAndType(initName, cp.utf8("()V")))
-            val targetCall = cp.methodRef(targetClass, cp.nameAndType(nameIdx, descIdx))
+            // 与 descIdx 同串时 utf8() 命中 CP 缓存，不新增常量池条目。
+            val targetDescIdx = cp.utf8(d.targetDescriptor)
+            val targetCall = cp.methodRef(targetClass, cp.nameAndType(nameIdx, targetDescIdx))
+
+            if (d.staticBridge) {
+                // 静态桥（BB-0010）：`new <target>()` 供业务类 `$default` 的 dispatch receiver，
+                // 其余形参原样转发，末位 `invokestatic`（业务类的 `$default` 是静态合成桥）。
+                o.writeByte(0xbb) // new
+                o.writeShort(targetClass)
+                o.writeByte(0x59) // dup
+                o.writeByte(0xb7) // invokespecial <target>.<init>()V
+                o.writeShort(targetInit)
+                var slot = 0 // 静态方法没有 this，slot 0 就是第一个形参
+                var stack = 2 // new + dup 的峰值；随后 invokespecial 消费一份，栈上留 1 个实例
+                var skipReceiver = true
+                jvmParameters(d.descriptor).forEach { p ->
+                    val width = if (p == 'J' || p == 'D') 2 else 1
+                    if (skipReceiver) {
+                        // 首参是壳类实例（kotlin-reflect 传进来的），业务类 `$default` 的 receiver
+                        // 已由上面的 new 提供——不转发，只推进槽位。
+                        skipReceiver = false
+                    } else {
+                        writeLoad(o, p, slot)
+                        stack += width
+                    }
+                    slot += width
+                }
+                o.writeByte(0xb8) // invokestatic <target>.<name><desc>
+                o.writeShort(targetCall)
+                writeReturn(o, jvmReturnKind(d.descriptor))
+                return@map PreparedMethod(
+                    nameIdx = nameIdx,
+                    descIdx = descIdx,
+                    code = body.toByteArray(),
+                    maxStack = stack.coerceAtLeast(2),
+                    maxLocals = slot,
+                    annotations = buildAnnotations(cp, d.annotations),
+                    accessFlags = ACC_PUBLIC or ACC_STATIC or ACC_SYNTHETIC,
+                )
+            }
 
             o.writeByte(0xbb) // new
             o.writeShort(targetClass)
@@ -156,14 +222,7 @@ internal object TinyClassFileWriter {
             }
             o.writeByte(0xb6) // invokevirtual <target>.<name><desc>
             o.writeShort(targetCall)
-            when (jvmReturnKind(d.descriptor)) {
-                'V' -> o.writeByte(0xb1)
-                'J' -> o.writeByte(0xad)
-                'D' -> o.writeByte(0xaf)
-                'F' -> o.writeByte(0xae)
-                'I' -> o.writeByte(0xac)
-                else -> o.writeByte(0xb0)
-            }
+            writeReturn(o, jvmReturnKind(d.descriptor))
             PreparedMethod(
                 nameIdx = nameIdx,
                 descIdx = descIdx,
@@ -171,6 +230,7 @@ internal object TinyClassFileWriter {
                 maxStack = stack.coerceAtLeast(1),
                 maxLocals = slot,
                 annotations = buildAnnotations(cp, d.annotations),
+                accessFlags = ACC_PUBLIC,
             )
         }
 
@@ -213,7 +273,7 @@ internal object TinyClassFileWriter {
 
         // 委托方法
         prepared.forEach { m ->
-            out.writeShort(ACC_PUBLIC)
+            out.writeShort(m.accessFlags)
             out.writeShort(m.nameIdx)
             out.writeShort(m.descIdx)
             val attrs = 1 + (if (m.annotations.isNotEmpty()) 1 else 0)
@@ -374,6 +434,18 @@ internal object TinyClassFileWriter {
     private fun jvmReturnKind(descriptor: String): Char =
         descriptor.substringAfter(')', "").firstOrNull() ?: 'V'
 
+    /** 按返回类型写 return 指令（`V`=return、`J`=lreturn、`D`=dreturn、`F`=freturn、`I` 系=ireturn、其余 areturn）。 */
+    private fun writeReturn(out: DataOutputStream, kind: Char) {
+        when (kind) {
+            'V' -> out.writeByte(0xb1)
+            'J' -> out.writeByte(0xad)
+            'D' -> out.writeByte(0xaf)
+            'F' -> out.writeByte(0xae)
+            'I' -> out.writeByte(0xac)
+            else -> out.writeByte(0xb0)
+        }
+    }
+
     /**
      * 参数加载指令。
      *
@@ -407,8 +479,10 @@ internal object TinyClassFileWriter {
 
     private const val V17_MAJOR = 61
     private const val ACC_PUBLIC = 0x0001
+    private const val ACC_STATIC = 0x0008
     private const val ACC_FINAL = 0x0010
     private const val ACC_SUPER = 0x0020
+    private const val ACC_SYNTHETIC = 0x1000
 
     /** 极简常量池：Utf8 / Class / String / Integer / NameAndType / Methodref。 */
     private class ConstantPool {
