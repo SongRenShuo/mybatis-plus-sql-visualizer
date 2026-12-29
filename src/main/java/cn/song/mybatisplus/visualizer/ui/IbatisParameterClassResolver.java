@@ -1,7 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui;
 
 import cn.song.mybatisplus.visualizer.sql.ParamHint;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -109,7 +108,7 @@ public final class IbatisParameterClassResolver {
         if (project == null || parameterClass == null || parameterClass.isBlank() || propertyNames.isEmpty()) {
             return Map.of();
         }
-        return ReadAction.compute(() -> {
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
             PsiClass cls = findClass(project, parameterClass.trim(), moduleName);
             if (cls == null) {
                 return Map.<String, ParamHint>of();
