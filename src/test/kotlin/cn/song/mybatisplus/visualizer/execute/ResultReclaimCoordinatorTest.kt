@@ -34,76 +34,76 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
 
     /** 静默窗口内：只等待，且等待时长 = 窗口剩余量（用生产常量，钉住 800ms 口径）。 */
     fun testDecideReclaim静默窗口内只等待() {
-        val d = decideReclaim(
-            nowMs = 1_000L,
-            lastDetachAtMs = 900L,
-            quietMs = RESULT_RECLAIM_QUIET_MS,
-            mounted = false,
-            attempts = 0,
-            maxAttempts = 60,
+        val d = ResultReclaimCoordinator.decideReclaim(
+            1_000L,
+            900L,
+            ResultReclaimCoordinator.RESULT_RECLAIM_QUIET_MS,
+            false,
+            0,
+            60,
         )
         assertEquals(
             "静默窗口内必须等待（不得立即回收），等待时长=窗口剩余量",
-            ReclaimDecision.Wait(RESULT_RECLAIM_QUIET_MS - 100L),
+            ResultReclaimCoordinator.ReclaimDecision.Wait(ResultReclaimCoordinator.RESULT_RECLAIM_QUIET_MS - 100L),
             d,
         )
     }
 
     /** 距最近一次失联已过静默窗口：可回收。 */
     fun testDecideReclaim静默到期可回收() {
-        val d = decideReclaim(
-            nowMs = 2_000L,
-            lastDetachAtMs = 900L,
-            quietMs = 800L,
-            mounted = false,
-            attempts = 0,
-            maxAttempts = 60,
+        val d = ResultReclaimCoordinator.decideReclaim(
+            2_000L,
+            900L,
+            800L,
+            false,
+            0,
+            60,
         )
-        assertEquals("静默窗口到期应回收", ReclaimDecision.ReclaimNow, d)
+        assertEquals("静默窗口到期应回收", ResultReclaimCoordinator.ReclaimDecision.ReclaimNow.INSTANCE, d)
     }
 
     /** 边界：恰好等于静默窗口即到期（`>=`，不等下一次再判一轮）。 */
     fun testDecideReclaim恰好等于静默窗口即回收() {
-        val d = decideReclaim(
-            nowMs = 1_700L,
-            lastDetachAtMs = 900L,
-            quietMs = 800L,
-            mounted = false,
-            attempts = 0,
-            maxAttempts = 60,
+        val d = ResultReclaimCoordinator.decideReclaim(
+            1_700L,
+            900L,
+            800L,
+            false,
+            0,
+            60,
         )
-        assertEquals("now-last == quiet 即视为静默到期", ReclaimDecision.ReclaimNow, d)
+        assertEquals("now-last == quiet 即视为静默到期", ResultReclaimCoordinator.ReclaimDecision.ReclaimNow.INSTANCE, d)
     }
 
     /** 已在位：恒 Noop（幂等，回收守卫每拍都调也不会抖动）。 */
     fun testDecideReclaim已在位恒Noop() {
-        val d = decideReclaim(
-            nowMs = 9_999L,
-            lastDetachAtMs = 0L,
-            quietMs = 800L,
-            mounted = true,
-            attempts = 0,
-            maxAttempts = 60,
+        val d = ResultReclaimCoordinator.decideReclaim(
+            9_999L,
+            0L,
+            800L,
+            true,
+            0,
+            60,
         )
-        assertEquals("结果组件已在位时不得再回收", ReclaimDecision.Noop, d)
+        assertEquals("结果组件已在位时不得再回收", ResultReclaimCoordinator.ReclaimDecision.Noop.INSTANCE, d)
     }
 
     /** 达上限：Noop（面板关闭后不再无限抢回，让 DBN 拿回控制台）。 */
     fun testDecideReclaim达上限Noop() {
-        val d = decideReclaim(
-            nowMs = 9_999L,
-            lastDetachAtMs = 0L,
-            quietMs = 800L,
-            mounted = false,
-            attempts = 60,
-            maxAttempts = 60,
+        val d = ResultReclaimCoordinator.decideReclaim(
+            9_999L,
+            0L,
+            800L,
+            false,
+            60,
+            60,
         )
-        assertEquals("回收次数达上限后必须停止", ReclaimDecision.Noop, d)
+        assertEquals("回收次数达上限后必须停止", ResultReclaimCoordinator.ReclaimDecision.Noop.INSTANCE, d)
     }
 
     /** 静默窗口常量与整控台 rehost 去抖对齐（800ms）。 */
     fun test静默窗口常量与rehost去抖对齐() {
-        assertEquals("静默窗口应与 REHOST_MIN_INTERVAL_MS 同口径（800ms）", 800L, RESULT_RECLAIM_QUIET_MS)
+        assertEquals("静默窗口应与 REHOST_MIN_INTERVAL_MS 同口径（800ms）", 800L, ResultReclaimCoordinator.RESULT_RECLAIM_QUIET_MS)
     }
 
     // ==================== 静默期去抖：多次 detach 合并为一次回收 ====================
@@ -118,8 +118,8 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
         ResultReclaimCoordinator.quietMs = 120L
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
-        val host = resultHostOf(sp)
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)
         assertNotNull("夹具前提：split 底部是常驻底槽", host)
         assertTrue("夹具前提：结果组件挂在底槽内", host!!.isAncestorOf(result))
 
@@ -132,7 +132,7 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
         repeat(4) {
             Thread.sleep(10)
             // force=true：headless 下 split 永不 isShowing，跳过该判据（生产由面板在显示时给）
-            ResultReclaimCoordinator.noteDetach(sp, result, log, force = true, reason = "componentRemoved")
+            ResultReclaimCoordinator.noteDetach(sp, result, log, null, true)
         }
         assertEquals("夹具前提：5 次失联都已被记账", 5, ResultReclaimCoordinator.detachCountForTest())
         // 泵 EDT：旧实现（noteDetach 里直接 invokeLater 抢回）此刻已经挂回，新实现仍在静默窗口内
@@ -168,10 +168,10 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
         ResultReclaimCoordinator.quietMs = 0
         val top = JPanel()
         val result = JPanel()
-        val sp = DataSourceSelector.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
+        val sp = DataSourceSelectorResultsKt.buildConsoleSplitPane(top, result) as javax.swing.JSplitPane
         sp.setSize(400, 600)
         // 夹具：先呈折叠态（预览态折叠 divider=1.0）
-        DataSourceSelector.applyConsoleBottomCollapse(sp, true, "test-setup")
+        DataSourceSelectorResultsKt.applyConsoleBottomCollapse(sp, true, "test-setup")
         assertTrue(
             "夹具前提：先呈折叠态（实际 ${sp.dividerLocation}/${sp.height}）",
             sp.dividerLocation >= sp.height * 95 / 100,
@@ -181,9 +181,8 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
         JPanel().add(result, java.awt.BorderLayout.CENTER)
         ResultReclaimCoordinator.noteDetach(
             sp, result, log,
-            embedMode = ConsoleEmbedMode.EXECUTE,
-            force = true,
-            reason = "componentRemoved",
+            ConsoleEmbedMode.EXECUTE,
+            true,
         )
         assertTrue(
             "静默窗口到期后应回收一次",
@@ -231,18 +230,17 @@ class ResultReclaimCoordinatorTest : BasePlatformTestCase() {
     fun testReset复位状态() {
         ResultReclaimCoordinator.quietMs = 10L
         ResultReclaimCoordinator.noteDetach(
-            sp = javax.swing.JSplitPane(
+            javax.swing.JSplitPane(
                 javax.swing.JSplitPane.VERTICAL_SPLIT, JPanel(), JPanel(),
             ),
-            candidate = JPanel(),
-            log = log,
-            reason = "componentRemoved",
+            JPanel(),
+            log,
         )
         assertEquals(1, ResultReclaimCoordinator.detachCountForTest())
 
         ResultReclaimCoordinator.reset()
 
-        assertEquals("静默窗口应复位为默认值", RESULT_RECLAIM_QUIET_MS, ResultReclaimCoordinator.quietMs)
+        assertEquals("静默窗口应复位为默认值", ResultReclaimCoordinator.RESULT_RECLAIM_QUIET_MS, ResultReclaimCoordinator.quietMs)
         assertEquals("失联计数应清零", 0, ResultReclaimCoordinator.detachCountForTest())
         assertEquals("回收计数应清零", 0, ResultReclaimCoordinator.attemptsForTest())
     }
