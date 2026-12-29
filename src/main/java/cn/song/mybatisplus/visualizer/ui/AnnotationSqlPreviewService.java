@@ -173,7 +173,7 @@ public final class AnnotationSqlPreviewService {
         } else {
             PreviewSourceContext.SqlPsiResolution resolved;
             try {
-                resolved = com.intellij.openapi.application.ReadAction.compute(
+                resolved = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                         () -> cn.song.mybatisplus.visualizer.context.ActualSqlPsiResolver.resolve(
                                 host, owner, owner.getTextOffset()));
             } catch (Throwable t) {
