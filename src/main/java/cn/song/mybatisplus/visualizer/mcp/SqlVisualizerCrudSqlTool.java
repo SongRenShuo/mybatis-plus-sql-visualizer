@@ -1,15 +1,15 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerCrudSqlTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerCrudSqlTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口 + computeReadAction）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.actions.GenerateCrudSqlFromEntityAction;
 import cn.song.mybatisplus.visualizer.generator.CrudSqlGenerator;
 import cn.song.mybatisplus.visualizer.generator.CrudStatement;
 import cn.song.mybatisplus.visualizer.generator.CrudTableSpec;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.mcpserver.annotations.McpDescription;
 import com.intellij.mcpserver.annotations.McpTool;
 import com.intellij.mcpserver.annotations.McpToolHintValue;
 import com.intellij.mcpserver.annotations.McpToolHints;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.JavaPsiFacade;
@@ -64,7 +64,7 @@ public class SqlVisualizerCrudSqlTool extends McpToolsetSupport {
         return audit("sqlv_crud_sql", () -> {
             Project project = requireProject();
             requireSmart(project);
-            return crudOutput(resolveSpec(project, filePath, className));
+            return McpEnvelope.exact(crudOutput(resolveSpec(project, filePath, className)));
         });
     }
 
@@ -75,7 +75,7 @@ public class SqlVisualizerCrudSqlTool extends McpToolsetSupport {
                 McpToolErrors.code(McpToolErrors.INVALID_ARGUMENT, "provide filePath or className.")
             );
         }
-        PsiClass psiClass = ReadAction.compute(() -> {
+        PsiClass psiClass = ReadActionCompatKt.computeReadAction(() -> {
             if (!filePath.isBlank()) {
                 return locateEntityFile(project, filePath);
             } else {
@@ -97,7 +97,8 @@ public class SqlVisualizerCrudSqlTool extends McpToolsetSupport {
             );
         }
         // 实体适配（internal 同模块复用——非 MP 实体/无表名映射诚实拒绝）
-        CrudTableSpec spec = ReadAction.compute(() -> new GenerateCrudSqlFromEntityAction().entitySpec(psiClass));
+        CrudTableSpec spec = ReadActionCompatKt.computeReadAction(
+            () -> new GenerateCrudSqlFromEntityAction().entitySpec(psiClass));
         if (spec == null) {
             throwExpected(
                 McpToolErrors.code(
