@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerSchemaContextTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerSchemaContextTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import com.intellij.mcpserver.annotations.McpDescription;
@@ -78,7 +78,7 @@ public class SqlVisualizerSchemaContextTool extends McpToolsetSupport {
             if (outcome.text() == null) {
                 return throwExpected(McpToolErrors.code(McpToolErrors.SCHEMA_NOT_AVAILABLE, "empty schema context."));
             }
-            return outcome.text();
+            return McpEnvelope.exact(outcome.text());
         });
     }
 }
