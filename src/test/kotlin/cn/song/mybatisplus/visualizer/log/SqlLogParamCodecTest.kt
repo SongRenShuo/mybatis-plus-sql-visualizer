@@ -209,11 +209,10 @@ class SqlLogParamCodecTest {
     @Test
     fun `启动身份lm_lc往返`() {
         val entry = LogSqlEntry(
-            rawSql = "SELECT 1",
-            restoredSql = "SELECT 1",
-            params = emptyList(),
-            launchModuleName = "demo",
-            launchMainClass = "com.example.JoinDemoApplication",
+            "SELECT 1", "SELECT 1", emptyList(), System.currentTimeMillis(), null, null,
+            SqlSource.UNKNOWN, null, null, 0, emptyList(), emptyList(), null, null, 0L, null,
+            null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+            emptyList(), false, false, null, "demo", "com.example.JoinDemoApplication",
         )
         val decoded = SqlLogParamCodec.decode(SqlLogParamCodec.encodeEntry(entry))!!
         assertEquals("demo", decoded.launchModuleName)
@@ -232,8 +231,10 @@ class SqlLogParamCodecTest {
     @Test
     fun `启动身份仅一半_只落已知键`() {
         val onlyMain = LogSqlEntry(
-            rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList(),
-            launchMainClass = "com.example.App",
+            "SELECT 1", "SELECT 1", emptyList(), System.currentTimeMillis(), null, null,
+            SqlSource.UNKNOWN, null, null, 0, emptyList(), emptyList(), null, null, 0L, null,
+            null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+            emptyList(), false, false, null, null, "com.example.App",
         )
         val json = String(
             java.util.Base64.getDecoder().decode(SqlLogParamCodec.encodeEntry(onlyMain)),
