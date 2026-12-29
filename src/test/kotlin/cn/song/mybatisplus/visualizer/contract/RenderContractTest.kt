@@ -71,7 +71,7 @@ class RenderContractTest {
             preview(
                 sql = "SELECT id FROM sys_user WHERE status = ? AND name LIKE ?",
                 unresolvedParams = listOf("status", "keyword"),
-                paramHints = listOf(ParamHint(quote = false), ParamHint(likePosition = LIKE_HINT)),
+                paramHints = listOf(ParamHint(false), ParamHint(null, LIKE_HINT)),
             ),
         )
         assertEquals(RenderContract.PARTIAL, result.renderConfidence)
@@ -113,18 +113,18 @@ class RenderContractTest {
     @Test
     fun `两个轴分离_FALLBACK不映射成partial`() {
         val decision = DialectDecisionEngine.Decision(
-            status = DialectDecisionEngine.Status.RESOLVED,
-            dialectName = "MySQL",
-            confidence = DialectDecisionEngine.Confidence.FALLBACK,
-            source = DialectDecisionEngine.Source.SQL_SYNTAX,
-            dataSourceIds = emptyList(),
-            evidence = listOf(DialectDecisionEngine.Source.SQL_SYNTAX),
-            compatibilityFallbackName = "MySQL",
+            DialectDecisionEngine.Status.RESOLVED,
+            "MySQL",
+            DialectDecisionEngine.Confidence.FALLBACK,
+            DialectDecisionEngine.Source.SQL_SYNTAX,
+            emptyList(),
+            listOf(DialectDecisionEngine.Source.SQL_SYNTAX),
+            "MySQL",
         )
         val result = RenderContract.project(
             preview(
                 sql = "SELECT id FROM sys_user",
-                renderedDialect = DialectRegistry.byName("MySQL"),
+                renderedDialect = DialectRegistry.INSTANCE.byName("MySQL"),
                 dialectDecision = decision,
             ),
         )
@@ -145,10 +145,13 @@ class RenderContractTest {
     fun `四个方言置信度逐值透传`() {
         DialectDecisionEngine.Confidence.values().forEach { confidence ->
             val decision = DialectDecisionEngine.Decision(
-                status = DialectDecisionEngine.Status.RESOLVED,
-                dialectName = "MySQL",
-                confidence = confidence,
-                source = DialectDecisionEngine.Source.MANUAL,
+                DialectDecisionEngine.Status.RESOLVED,
+                "MySQL",
+                confidence,
+                DialectDecisionEngine.Source.MANUAL,
+                emptyList(),
+                emptyList(),
+                null,
             )
             val result = RenderContract.project(preview(sql = "SELECT 1", dialectDecision = decision))
             assertEquals(confidence.name, result.dialectConfidence)
@@ -166,18 +169,18 @@ class RenderContractTest {
                 sql = "SELECT * FROM sys_user",
                 perfWarnings = listOf(
                     PerfWarning(
-                        ruleId = "select_star",
-                        severity = PerfSeverity.INFO,
-                        messageKey = "perf.select_star",
-                        messageArgs = listOf("sys_user"),
-                        line = 3,
+                        "select_star",
+                        PerfSeverity.INFO,
+                        "perf.select_star",
+                        listOf("sys_user"),
+                        3,
                     ),
                     PerfWarning(
-                        ruleId = "missing_where",
-                        severity = PerfSeverity.ERROR,
-                        messageKey = "perf.missing_where",
-                        messageArgs = emptyList(),
-                        line = -1,
+                        "missing_where",
+                        PerfSeverity.ERROR,
+                        "perf.missing_where",
+                        emptyList(),
+                        -1,
                     ),
                 ),
             ),
@@ -203,7 +206,10 @@ class RenderContractTest {
     fun `messageKeys是去重派生_重复键只留一次`() {
         val repeated = PerfWarning("missing_where", PerfSeverity.ERROR, "perf.missing_where", emptyList(), 1)
         val result = RenderContract.project(
-            preview(sql = "DELETE FROM t", perfWarnings = listOf(repeated, repeated.copy(line = 2))),
+            preview(
+                sql = "DELETE FROM t",
+                perfWarnings = listOf(repeated, PerfWarning("missing_where", PerfSeverity.ERROR, "perf.missing_where", emptyList(), 2)),
+            ),
         )
         assertEquals(listOf("perf.missing_where"), result.messageKeys)
     }
@@ -285,8 +291,8 @@ class RenderContractTest {
                 countSql = "SELECT COUNT(*) FROM (SELECT id FROM sys_user) TOTAL",
                 paginationLimitLine = "LIMIT ?, ?",
                 paginationLimitClause = LimitClause(
-                    offset = SqlValue.Placeholder("offset"),
-                    count = SqlValue.Literal("10", "10"),
+                    SqlValue.Placeholder("offset"),
+                    SqlValue.Literal("10", "10"),
                 ),
                 paginationParamSources = listOf("offset", "pageSize"),
             ),
@@ -419,7 +425,7 @@ class RenderContractTest {
                 compactSql = "SELECT id FROM sys_user WHERE id = ?",
                 tableName = "sys_user",
                 wrapperType = WrapperType.LAMBDA_QUERY,
-                renderedDialect = DialectRegistry.byName("MySQL"),
+                renderedDialect = DialectRegistry.INSTANCE.byName("MySQL"),
                 perfWarnings = listOf(
                     PerfWarning("select_star", PerfSeverity.INFO, "perf.select_star", listOf("sys_user"), 1),
                 ),
@@ -427,23 +433,24 @@ class RenderContractTest {
             "partial" to preview(
                 sql = "SELECT id FROM sys_user WHERE status = ?",
                 unresolvedParams = listOf("status"),
-                paramHints = listOf(ParamHint(quote = true)),
+                paramHints = listOf(ParamHint(true)),
                 warning = "⚠ 预览未完整还原",
                 hasDollarRawSegments = true,
                 dollarRawCount = 2,
                 paginationLimitLine = "LIMIT ?, ?",
                 paginationParamSources = listOf("pageSize"),
-                renderedDialect = DialectRegistry.byName("MySQL"),
+                renderedDialect = DialectRegistry.INSTANCE.byName("MySQL"),
                 dialectDecision = DialectDecisionEngine.Decision(
-                    status = DialectDecisionEngine.Status.RESOLVED,
-                    dialectName = "MySQL",
-                    confidence = DialectDecisionEngine.Confidence.STRONG,
-                    source = DialectDecisionEngine.Source.BOUND_DATASOURCE,
-                    dataSourceIds = listOf("ds-1"),
-                    evidence = listOf(
+                    DialectDecisionEngine.Status.RESOLVED,
+                    "MySQL",
+                    DialectDecisionEngine.Confidence.STRONG,
+                    DialectDecisionEngine.Source.BOUND_DATASOURCE,
+                    listOf("ds-1"),
+                    listOf(
                         DialectDecisionEngine.Source.BOUND_DATASOURCE,
                         DialectDecisionEngine.Source.CAPTURED_URL,
                     ),
+                    null,
                 ),
             ),
             "unresolved" to preview(
@@ -490,7 +497,7 @@ class RenderContractTest {
 
     @Test
     fun `投影器零平台依赖_源码里没有intellij与第三方JSON`() {
-        val source = File("src/main/kotlin/cn/song/mybatisplus/visualizer/contract/RenderContract.kt")
+        val source = File("src/main/java/cn/song/mybatisplus/visualizer/contract/RenderContract.java")
         assertTrue("投影器源文件不在：${source.absolutePath}", source.isFile)
         val text = source.readText()
         // 纯逻辑纪律：一旦有人引平台类型或 JSON 库，「可在 headless 直测 / 移植仓可移植」两个前提同时失效
@@ -499,7 +506,7 @@ class RenderContractTest {
             "import org.json",
             "import com.google.gson",
             "import kotlinx.serialization",
-        ).forEach { banned -> assertFalse("RenderContract.kt 不得含 $banned", text.contains(banned)) }
+        ).forEach { banned -> assertFalse("RenderContract.java 不得含 $banned", text.contains(banned)) }
         // 平台类的裸引用（不是 import 而是全限定名调用）也不许——注释里提到 `com.intellij.*` 是说明，不算
         val code = text.lines().filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") || it.trimStart().startsWith("//") }
         assertFalse("代码行里不得出现 com.intellij", code.any { it.contains("com.intellij") })
@@ -534,29 +541,60 @@ class RenderContractTest {
         retryWhenIndexReady: (() -> PreviewResult?)? = null,
         m2AwaitKey: String? = null,
     ): PreviewResult = PreviewResult(
-        sql = sql,
-        compactSql = compactSql,
-        unresolvedParams = unresolvedParams,
-        paramTable = paramTable,
-        paramHints = paramHints,
-        wrapperType = wrapperType,
-        tableName = tableName,
-        warning = warning,
-        informationalWarning = informationalWarning,
-        perfWarnings = perfWarnings,
-        hasDollarRawSegments = hasDollarRawSegments,
-        dollarRawCount = dollarRawCount,
-        countSql = countSql,
-        paginationLimitLine = paginationLimitLine,
-        paginationLimitClause = paginationLimitClause,
-        paginationParamSources = paginationParamSources,
-        renderedDialect = renderedDialect,
-        dialectDecision = dialectDecision,
+        sql,                        // 1  sql
+        compactSql,                 // 2  compactSql
+        unresolvedParams,           // 3  unresolvedParams
+        paramTable,                 // 4  paramTable
+        wrapperType,                // 5  wrapperType
+        tableName,                  // 6  tableName
+        warning,                    // 7  warning
+        emptyList(),                // 8  columns
+        emptyMap(),                 // 9  columnComments
+        null,                       // 10 tableComment
+        null,                       // 11 previewModel
+        paramHints,                 // 12 paramHints
+        emptyList(),                // 13 candidateTables
+        null,                       // 14 batchModel
+        null,                       // 15 xmlModel
+        emptyMap(),                 // 16 initialParamValues
+        perfWarnings,               // 17 perfWarnings
+        null,                       // 18 fillClauses
+        null,                       // 19 previousSql
+        null,                       // 20 pagesColumns
+        emptyMap(),                 // 21 namedParamHints
+        null,                       // 22 stackDigest
+        null,                       // 23 threadName
+        hasDollarRawSegments,       // 24 hasDollarRawSegments
+        countSql,                   // 25 countSql
+        paginationLimitLine,        // 26 paginationLimitLine
+        emptyList(),                // 27 placeholderParamNames
+        emptySet(),                 // 28 duplicateParamNames
+        null,                       // 29 diagramStatement
+        null,                       // 30 historyFingerprintSeed
+        paginationParamSources,     // 31 paginationParamSources
+        renderedDialect,            // 32 renderedDialect
+        dialectDecision,            // 33 dialectDecision
+        null,                       // 34 historyEntryId
+        null,                       // 35 actualSql
+        null,                       // 36 sourceLanguage
+        null,                       // 37 originalSql
+        emptyList(),                // 38 degradations
+        emptyList(),                // 39 runtimeSlots
         // 平台回调：逐字按 PreviewResult 的类型声明构造（投影器必须一个都不读）
-        rerender = rerender,
-        statementTypeSwitch = statementTypeSwitch,
-        retryWhenIndexReady = retryWhenIndexReady,
-        m2AwaitKey = m2AwaitKey,
+        retryWhenIndexReady,        // 40 retryWhenIndexReady
+        m2AwaitKey,                 // 41 m2AwaitKey
+        informationalWarning,       // 42 informationalWarning
+        null,                       // 43 ibatisParamModel
+        rerender,                   // 44 rerender
+        null,                       // 45 decidingConsumption
+        emptyList(),                // 46 otherConsumptions
+        emptyList(),                // 47 statementTypeOptions
+        statementTypeSwitch,        // 48 statementTypeSwitch
+        dollarRawCount,             // 49 dollarRawCount
+        emptyList(),                // 50 missingFragmentIds
+        paginationLimitClause,      // 51 paginationLimitClause
+        null,                       // 52 ewFragmentSource
+        null,                       // 53 entityOrigin
     )
 
     private companion object {
