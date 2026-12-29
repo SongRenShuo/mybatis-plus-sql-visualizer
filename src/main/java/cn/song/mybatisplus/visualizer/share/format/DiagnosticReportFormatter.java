@@ -1,4 +1,4 @@
-// 自 master share/format/DiagnosticReportFormatter.kt 移植（R50 一键诊断报告）
+// 自 master share/format/DiagnosticReportFormatter.kt 移植（R50 一键诊断报告）；T-SyncK2JMaster183 对齐 master 19cd0e81d（SEC-03 转义统一走 HtmlEscape）
 package cn.song.mybatisplus.visualizer.share.format;
 
 import cn.song.mybatisplus.visualizer.execute.ExecuteConfirmMessages;
@@ -312,10 +312,6 @@ public final class DiagnosticReportFormatter {
     }
 
     private static String escapeHtml(String text) {
-        return text
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;");
+        return HtmlEscape.escape(text);
     }
 }
