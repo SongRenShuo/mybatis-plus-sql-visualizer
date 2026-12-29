@@ -1089,6 +1089,7 @@ public final class SqlFormatter {
         SqlLexer lexer = new SqlLexer();
         lexer.start(sql, 0, sql.length(), 0);
         List<Pair<IElementType, String>> tokens = new java.util.ArrayList<>();
+        List<Integer> offsets = new java.util.ArrayList<>();
         while (true) {
             IElementType type = lexer.getTokenType();
             if (type == null) {
@@ -1096,10 +1097,15 @@ public final class SqlFormatter {
             }
             if (type != TokenType.WHITE_SPACE) {
                 tokens.add(new Pair<>(type, lexer.getTokenText()));
+                offsets.add(lexer.getTokenStart());
             }
             lexer.advance();
         }
-        return mergeParamPlaceholders(tokens);
+        // FR-0068 缺陷①（调研报告 §6.1，R1 实测）：`${ col }` 内空白被 joinToString 压掉 →
+        // PropertyParser 用 `${}` 原文（含空白）做 key，压掉空格 = 静默换值来源。`${` 开头的
+        // 原子段合并改走「原文切片」（token 偏移区间取原文，含全部内部空白）；`#{`/`#x#` 走
+        // 既有 joinToString 压平（ParameterExpression 全程 skipWS，实测 D2/D11/D12 等价）。
+        return mergeParamPlaceholders(tokens, sql, offsets);
     }
 
     // ------------------------------------------------------------------
@@ -1126,6 +1132,14 @@ public final class SqlFormatter {
      * {@link SqlTokenTypes#IDENTIFIER}——三条路径的「原文保留」分支（token 文本原样输出）。
      */
     private static List<Pair<IElementType, String>> mergeParamPlaceholders(List<Pair<IElementType, String>> tokens) {
+        return mergeParamPlaceholders(tokens, null, java.util.List.of());
+    }
+
+    /** 见 {@link #mergeParamPlaceholders(List)}（带原文/偏移的全参形态；master 侧为默认参）。 */
+    private static List<Pair<IElementType, String>> mergeParamPlaceholders(
+            List<Pair<IElementType, String>> tokens,
+            String source,
+            List<Integer> offsets) {
         boolean present = false;
         for (Pair<IElementType, String> token : tokens) {
             IElementType type = token.getFirst();
@@ -1144,24 +1158,44 @@ public final class SqlFormatter {
         while (i < tokens.size()) {
             IElementType type = tokens.get(i).getFirst();
             String text = tokens.get(i).getSecond();
+            boolean dollarOpen = text.equals("$")
+                    && (type == SqlTokenTypes.IDENTIFIER || type == SqlTokenTypes.TABLE)
+                    && i + 1 < tokens.size() && tokens.get(i + 1).getSecond().equals("{");
             Integer mergedEnd = null;
             if (type == SqlTokenTypes.OPERATOR && text.equals("#")) {
                 mergedEnd = i + 1 < tokens.size() && tokens.get(i + 1).getSecond().equals("{")
                         ? matchBraceClose(tokens, i + 1)
                         : matchHashClose(tokens, i);
-            } else if (text.equals("$") && (type == SqlTokenTypes.IDENTIFIER || type == SqlTokenTypes.TABLE)
-                    && i + 1 < tokens.size() && tokens.get(i + 1).getSecond().equals("{")) {
+            } else if (dollarOpen) {
                 mergedEnd = matchBraceClose(tokens, i + 1);
             }
             if (mergedEnd == null) {
                 out.add(tokens.get(i));
                 i++;
             } else {
-                StringBuilder merged = new StringBuilder();
-                for (Pair<IElementType, String> part : tokens.subList(i, mergedEnd + 1)) {
-                    merged.append(part.getSecond());
+                // FR-0068（调研报告 §6.1）：`#{`/`${` 开头的原子段用**原文切片**——
+                // - `${`：PropertyParser 用 `${}` 内原文（含空白）做配置变量 key，压掉空格 =
+                //   静默换值（`${col}` → user_name、`${ col }` → PARAM_col，R1/R2 实测，致命）；
+                // - `#{`：ParameterExpression 虽对空白等价（D2/D11/D12），但**压空是硬炸**
+                //   （`#{ }`/`#{}` → StringIndexOutOfBounds，K12/D5/D6）——原文切片一并保形，
+                //   顺带把 `#{ }` 这类边界输入原样带出（K12 的兜底由「不改写」达成）。
+                // iBatis `#x#` 段维持 joinToString 压平（无空白语义敏感面）。offsets/source
+                // 缺席（旧调用形态）回落压平。
+                boolean braceOpen = dollarOpen
+                        || (type == SqlTokenTypes.OPERATOR && text.equals("#")
+                            && i + 1 < tokens.size() && tokens.get(i + 1).getSecond().equals("{"));
+                String mergedText;
+                if (braceOpen && source != null && offsets.size() == tokens.size()) {
+                    mergedText = source.substring(offsets.get(i),
+                            offsets.get(mergedEnd) + tokens.get(mergedEnd).getSecond().length());
+                } else {
+                    StringBuilder merged = new StringBuilder();
+                    for (Pair<IElementType, String> part : tokens.subList(i, mergedEnd + 1)) {
+                        merged.append(part.getSecond());
+                    }
+                    mergedText = merged.toString();
                 }
-                out.add(new Pair<>(SqlTokenTypes.IDENTIFIER, merged.toString()));
+                out.add(new Pair<>(SqlTokenTypes.IDENTIFIER, mergedText));
                 i = mergedEnd + 1;
             }
         }
