@@ -3,6 +3,7 @@ package cn.song.mybatisplus.visualizer.ui.gutter
 import cn.song.mybatisplus.visualizer.config.AllSectionsConfigurable
 import cn.song.mybatisplus.visualizer.config.PluginSettings
 import cn.song.mybatisplus.visualizer.config.PluginSettingsPanel
+import cn.song.mybatisplus.visualizer.config.SectionConfigurable
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.codeInsight.daemon.LineMarkerInfo
@@ -327,6 +328,17 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
     // 设置面板接线（isModified / apply / reset / 触发 gutter 重算）
     // ------------------------------------------------------------------
 
+    /**
+     * k2j 互操作：`SectionConfigurable.panelForTest()` 在 Java 侧是**包私有**（master 侧是 Kotlin
+     * `internal`，同模块跨包可读），本类在 `ui.gutter` 包取不到 → 反射拿面板。生产侧把该测试缝放开
+     * 成 public 后可删掉本垫片，直接写 `configurable.panelForTest()`。
+     */
+    private fun panelOf(configurable: SectionConfigurable): PluginSettingsPanel {
+        val m = SectionConfigurable::class.java.getDeclaredMethod("panelForTest")
+        m.isAccessible = true
+        return m.invoke(configurable) as PluginSettingsPanel
+    }
+
     fun test设置面板_勾选取消_检测变化apply写回reset回填() {
         val settings = PluginSettings.getInstance()
         val old = settings.state.callSiteNavIconEnabled
@@ -334,7 +346,7 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
             settings.state.callSiteNavIconEnabled = false
             val configurable = AllSectionsConfigurable()
             configurable.createComponent()
-            val panel = configurable.panelForTest()
+            val panel = panelOf(configurable)
 
             configurable.reset()
             assertFalse("reset 后表单与配置一致（无变化）", configurable.isModified())
@@ -372,7 +384,7 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
             reopened.reset()
             assertFalse("重开设置页后表单应与 state 一致（reset 漏挂 → 勾选回滚）", reopened.isModified())
 
-            reopened.panelForTest().apply()
+            panelOf(reopened).apply()
             assertTrue(
                 "reset 回填后再 apply 不应把 state 改回 false（reset 漏挂 → 控件仍是默认未勾选）",
                 settings.state.callSiteNavIconEnabled,
