@@ -365,6 +365,247 @@ public class PluginUpdateRunnerTest {
         }
     }
 
+    // ---------------- SEC-04：下载包 sha256 校验 ----------------
+
+    /** 带指定 sha256 的清单副本（其余字段不变）。 */
+    private static UpdateManifest withSha256(UpdateManifest m, String sha256) {
+        return new UpdateManifest(m.version(), m.downloadUrl(), m.changeNotes(), m.publishDate(),
+                m.sinceBuild(), m.source(), sha256);
+    }
+
+    /** 带指定 signature 的清单副本（其余字段不变）。 */
+    private static UpdateManifest withSignature(UpdateManifest m, String signature) {
+        return new UpdateManifest(m.version(), m.downloadUrl(), m.changeNotes(), m.publishDate(),
+                m.sinceBuild(), m.source(), m.sha256(), signature);
+    }
+
+    /** 夹具 zip（{@link #writeZip} 的产物）的 sha256 摘要——64 位小写 hex；独立计算，不断言被测内核。 */
+    private static String sha256OfZipFixture() throws Exception {
+        File f = FileUtil.createTempFile("mpvs-sha-", ".zip", false);
+        try {
+            writeZip(f);
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(f.toPath()));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } finally {
+            FileUtil.delete(f);
+        }
+    }
+
+    @Test
+    public void downloadAndInstallMatchingSha256Installs() throws Exception {
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSha256(manifest, sha256OfZipFixture()),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertEquals("摘要一致必须放行安装",
+                new PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result);
+        assertTrue(installCalled[0]);
+    }
+
+    @Test
+    public void downloadAndInstallMismatchedSha256IsRejectedWithoutInstall() throws Exception {
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSha256(manifest, "0".repeat(64)),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertTrue("坏 sha256 必须拒装: " + result, result instanceof PluginUpdateRunner.InstallResult.Failed);
+        assertFalse("摘要不匹配不得触达 install", installCalled[0]);
+        assertTrue(
+                "失败信息面向用户可读（含 sha256 语义）: " + ((InstallResult.Failed) result).message(),
+                ((InstallResult.Failed) result).message().contains("SHA-256"));
+    }
+
+    @Test
+    public void downloadAndInstallMissingSha256SkipsCheckAndInstalls() throws Exception {
+        // 清单未声明 sha256（旧清单/市场包形态）→ 跳过校验并 WARN，行为与历史一致
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSha256(manifest, null),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertEquals(new PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result);
+        assertTrue("缺 sha256 不得拦安装", installCalled[0]);
+    }
+
+    @Test
+    public void downloadAndInstallUppercaseSha256InManifestIsAccepted() throws Exception {
+        // 比对双端小写归一：发布口径恒小写，大写声明值容错放行（同一摘要）
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSha256(manifest, sha256OfZipFixture().toUpperCase()),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertEquals(new PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result);
+        assertTrue(installCalled[0]);
+    }
+
+    @Test
+    public void downloadAndInstallMalformedSha256IsRejected() throws Exception {
+        // 声明值不是 64 位 hex（截断/带非 hex 字符）→ 比对必不匹配 → 拒装
+        for (String bad : List.of("abc123", "z".repeat(64), "a".repeat(63) + " ")) {
+            final boolean[] installCalled = {false};
+            InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                    withSha256(manifest, bad),
+                    null,
+                    (url, target) -> {
+                        try {
+                            writeZip(target.toFile());
+                        } catch (java.io.IOException e) {
+                            throw new RuntimeException(e);
+                        }
+                    },
+                    path -> {
+                        installCalled[0] = true;
+                        return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                    });
+            assertTrue("坏格式 sha256「" + bad + "」必须拒装: " + result,
+                    result instanceof PluginUpdateRunner.InstallResult.Failed);
+            assertFalse("坏格式 sha256 不得触达 install", installCalled[0]);
+        }
+    }
+
+    @Test
+    public void verifySha256KernelMissingOkMismatch() throws Exception {
+        File f = FileUtil.createTempFile("mpvs-sha-", ".zip", false);
+        try {
+            writeZip(f);
+            PluginUpdateRunner.DigestCheck actual = PluginUpdateRunner.verifySha256(f.toPath(), null);
+            assertEquals("null 声明 = Missing（跳过校验）",
+                    PluginUpdateRunner.DigestCheck.Missing.INSTANCE, actual);
+            PluginUpdateRunner.DigestCheck right =
+                    PluginUpdateRunner.verifySha256(f.toPath(), sha256OfZipFixture());
+            assertEquals("实算一致 = Ok", new PluginUpdateRunner.DigestCheck.Ok(), right);
+            PluginUpdateRunner.DigestCheck wrong =
+                    PluginUpdateRunner.verifySha256(f.toPath(), "f".repeat(64));
+            assertTrue("不一致 = Mismatch", wrong instanceof PluginUpdateRunner.DigestCheck.Mismatch);
+            assertEquals("Mismatch 携带实算值供对账", sha256OfZipFixture(),
+                    ((PluginUpdateRunner.DigestCheck.Mismatch) wrong).actual());
+            // 空白声明视同未声明
+            assertEquals(PluginUpdateRunner.DigestCheck.Missing.INSTANCE,
+                    PluginUpdateRunner.verifySha256(f.toPath(), "   "));
+        } finally {
+            FileUtil.delete(f);
+        }
+    }
+
+    // ---------------- SEC-10：下载包 Ed25519 签名校验 ----------------
+
+    @Test
+    public void downloadAndInstallMissingSignatureSkipsCheckAndInstalls() throws Exception {
+        // 清单未声明 signature（旧清单/市场包形态）→ 跳过验签并 WARN，行为与历史一致
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSignature(manifest, null),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertEquals(new PluginUpdateRunner.InstallResult.InstalledRestartRequired(), result);
+        assertTrue("缺 signature 不得拦安装", installCalled[0]);
+    }
+
+    @Test
+    public void downloadAndInstallMismatchedSignatureIsRejectedWithoutInstall() throws Exception {
+        // 声明了签名但与包不符（64 字节零签名对内置公钥验签必败）→ 拒装
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSignature(manifest, java.util.Base64.getEncoder().encodeToString(new byte[64])),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertTrue("签名不符必须拒装: " + result, result instanceof PluginUpdateRunner.InstallResult.Failed);
+        assertFalse("签名不符不得触达 install", installCalled[0]);
+        assertTrue(
+                "失败信息面向用户可读（含签名语义）: " + ((InstallResult.Failed) result).message(),
+                ((InstallResult.Failed) result).message().contains("签名"));
+    }
+
+    @Test
+    public void downloadAndInstallMalformedSignatureIsRejectedWithoutInstall() throws Exception {
+        // 声明了签名但 Base64 坏 → Unavailable → 拒装
+        final boolean[] installCalled = {false};
+        InstallResult result = PluginUpdateRunner.downloadAndInstall(
+                withSignature(manifest, "!!!not-base64!!!"),
+                null,
+                (url, target) -> {
+                    try {
+                        writeZip(target.toFile());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                path -> {
+                    installCalled[0] = true;
+                    return new PluginUpdateRunner.InstallResult.InstalledRestartRequired();
+                });
+        assertTrue("坏签名格式必须拒装: " + result, result instanceof PluginUpdateRunner.InstallResult.Failed);
+        assertFalse("坏签名格式不得触达 install", installCalled[0]);
+        assertTrue(((InstallResult.Failed) result).message().contains("签名"));
+    }
+
     // ---------------- helpers ----------------
 
     private static InstallResult runWithTempZip(Function<Path, InstallResult> block) throws IOException {
@@ -381,9 +622,16 @@ public class PluginUpdateRunnerTest {
         Files.write(target, Files.readAllBytes(from));
     }
 
+    /**
+     * 夹具 zip：<b>字节确定性</b>（SEC-04 摘要用例的前提）——条目时间固定为 DOS 纪元（
+     * {@code time = 0}，JDK 落到 {@code DOSTIME_BEFORE_1980} 常量），否则 {@code ZipEntry} 默认取当前时钟、
+     * 两次 {@code writeZip} 跨 2 秒边界就会产出不同摘要，{@link #sha256OfZipFixture} 与下载件对不上而假红。
+     */
     private static void writeZip(File file) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
-            zip.putNextEntry(new ZipEntry("lib/plugin.jar"));
+            ZipEntry entry = new ZipEntry("lib/plugin.jar");
+            entry.setTime(0L);
+            zip.putNextEntry(entry);
             zip.write(new byte[]{1, 2, 3});
             zip.closeEntry();
         }
