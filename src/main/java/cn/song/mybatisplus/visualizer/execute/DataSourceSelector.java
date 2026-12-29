@@ -2,8 +2,10 @@ package cn.song.mybatisplus.visualizer.execute;
 
 import cn.song.mybatisplus.visualizer.log.SqlLogAutoSaver;
 import cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine;
+import cn.song.mybatisplus.visualizer.util.DisposerCompatKt;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.lang.Language;
 import com.intellij.lang.LanguageExtension;
 import com.intellij.lang.LanguageUtil;
@@ -14,10 +16,8 @@ import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.TransactionGuard;
 import com.intellij.openapi.application.WriteAction;
-import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
@@ -436,7 +436,7 @@ public final class DataSourceSelector {
         try {
             Object valid = console.getClass().getMethod("isValid").invoke(console);
             if (!Boolean.TRUE.equals(valid)) return null;
-            return com.intellij.openapi.application.ReadAction.compute(() ->
+            return ReadActionCompatKt.computeReadAction(() ->
                     ExecConsoleContext.schemaValidationTarget(console));
         } catch (Throwable ignored) {
             return null;
@@ -463,7 +463,7 @@ public final class DataSourceSelector {
             live = false;
         }
         if (!live) return null;
-        return ReadAction.compute(() -> ExecConsoleContext.boundDataSource(console));
+        return ReadActionCompatKt.computeReadAction(() -> ExecConsoleContext.boundDataSource(console));
     }
 
     /**
@@ -982,6 +982,9 @@ public final class DataSourceSelector {
         sharedDataSourceName = null;
         sharedDialectGateRequest = null;
         sharedDialectGateCallback = null;
+        // T-ResultAreaFlicker T2：共享控制台失效 → 结果区回收协调器状态一并复位
+        // （挂起的静默期 Timer / 在途单飞换入都指向已失效的控制台；`releaseForPanel` 亦经此）。
+        ResultReclaimCoordinator.reset();
     }
 
     /** M36.5.50：清空 RunnerLayoutUi 的结果 Tab。 */
@@ -1488,7 +1491,7 @@ public final class DataSourceSelector {
             try {
                 // 243 平台仅 Disposable 版本（标 deprecated），无 Object 重载——cast + suppress
                 disposed = (console instanceof com.intellij.openapi.Disposable)
-                        ? Disposer.isDisposed((com.intellij.openapi.Disposable) console) : false;
+                        ? DisposerCompatKt.isDisposedCompat((com.intellij.openapi.Disposable) console) : false;
             } catch (Throwable t) {
                 disposed = false;
             }
@@ -2097,12 +2100,22 @@ public final class DataSourceSelector {
      * {@code DbImplUtil.getForcedDataSourceForExec} → {@code DataSourcePerFileMappingsImpl.getMapping}
      * 内部的读访问断言硬抛 {@code Read access is allowed from inside read-action only}（idea.log
      * 4605 行完整栈）；被吞成空列表 → {@code runners=0} → 误报方言不匹配。
-     * 平台链内部会 attach 控制台（写意图），master 原包 {@code WriteIntentReadAction.compute}——
-     * 但其 {@code compute(ThrowableComputable)} 重载仅 243 有（262 改名 {@code computeThrowable}，
-     * 编译期引用在 262 运行时直接 {@code NoSuchMethodError}），而 Java lambda 又不能像 Kotlin
-     * 那样从 {@code Computable} 里抛受检异常（Kotlin 无受检异常检查）。故按计划定案改用
-     * 243~262 交集 {@code ReadAction.compute(Computable)}：反射受检异常经 {@link #sneakyThrow}
-     * 透传，由外层 catch 收进 {@code failure}，语义与 ThrowableComputable 形态一致。</p>
+     * <b>T-UsageViolations P6 订正</b>：本条早先记「平台链内部会 attach 控制台（写意图），故包
+     * {@code WriteIntentReadAction} 而非 ReadAction」——该判断已被字节码取证证伪：
+     * {@code DatabaseRunners.getAttachDataSourceRunners} 只走 {@code DbImplUtil.getForcedDataSourceForExec}
+     * → {@code DataSourcePerFileMappingsImpl.getMapping} 等<b>只读</b>链，{@code database-plugin.jar} 全 jar
+     * 无 {@code WriteIntentReadAction} / {@code assertWriteIntentReadAccess} / {@code runWriteAction} 命中。真正
+     * 需要的是<b>读访问</b>（262 起 EDT 不隐式持读锁），故这里用 {@link ReadActionCompatKt#computeReadAction}
+     * （plain 阻塞读动作，即 {@code Application.runReadAction}——{@code ReadAction.compute} 在 262+ 已弃用，
+     * 故走本仓 P3 的读动作壳）即可——既满足读权限断言，也不再触碰 {@code @ApiStatus.Experimental} 的 WIRA
+     * （243 口径 experimental usage 按字节码引用计数，直调会被记一次）。
+     * <b>重载选型（javap 双平台实证）</b>：
+     * {@code compute(ThrowableComputable)} 仅 243 有——262 把它改名 {@code computeThrowable}（{@code run(ThrowableRunnable)}
+     * 同步改名 {@code runThrowable}），编译期引用在 262 运行时直接 {@code NoSuchMethodError}（2026-11-02
+     * 用户真机二次实测）；{@code compute(Computable)} 为 243~262 交集，且 Kotlin lambda 抛受检异常
+     * 在 JVM 字节码层合法（Kotlin 无受检异常检查），{@code InvocationTargetException} 照常穿透由外层
+     * {@code runCatching} 捕获，语义与 ThrowableComputable 形态一致。Java 侧 {@link ReadActionCompatKt#computeReadAction}
+     * 实参是平台 {@code ThrowableComputable}（受检异常合法），反射异常同样由外层 catch 收进 {@code failure}。</p>
      */
     public static RunnerEnumeration enumerateDataSourceRunners(
             PsiFile psiFile,
@@ -2124,13 +2137,8 @@ public final class DataSourceSelector {
                     String.class,
                     Class.forName(SESSION_CLASS),
                     com.intellij.util.Consumer.class);
-            Object result = ReadAction.compute(() -> {
-                try {
-                    return method.invoke(null, psiFile, sql, currentSession, sessionConsumer);
-                } catch (Throwable t) {
-                    throw sneakyThrow(t);
-                }
-            });
+            Object result = ReadActionCompatKt.computeReadAction(
+                    () -> method.invoke(null, psiFile, sql, currentSession, sessionConsumer));
             List<Object> list = new ArrayList<>();
             if (result instanceof List) {
                 for (Object o : (List<?>) result) if (o != null) list.add(o);
@@ -2160,13 +2168,8 @@ public final class DataSourceSelector {
         try {
             Class<?> clazz = Class.forName(RUNNERS_CLASS);
             Method method = clazz.getMethod("getAttachDataSourceRunners", PsiFile.class, String.class, com.intellij.util.Consumer.class);
-            Object result = ReadAction.compute(() -> {
-                try {
-                    return method.invoke(null, psiFile, sql, sessionConsumer);
-                } catch (Throwable t) {
-                    throw sneakyThrow(t);
-                }
-            });
+            Object result = ReadActionCompatKt.computeReadAction(
+                    () -> method.invoke(null, psiFile, sql, sessionConsumer));
             List<Object> list = new ArrayList<>();
             if (result instanceof List) {
                 for (Object o : (List<?>) result) if (o != null) list.add(o);
@@ -2178,11 +2181,6 @@ public final class DataSourceSelector {
             runners = List.of();
         }
         return new RunnerEnumeration(runners, failure);
-    }
-
-    /** 受检异常透传（Kotlin 无受检异常检查的等价形态）：{@code ReadAction.compute(Computable)} 内的反射异常经此透传出 compute。 */
-    private static <E extends Throwable> RuntimeException sneakyThrow(Throwable t) throws E {
-        throw (E) t;
     }
 
     /**
@@ -2428,7 +2426,7 @@ public final class DataSourceSelector {
             sink.lazy(CommonDataKeys.PSI_FILE, () -> {
                 if (psiForData[0] != null && psiForData[0].isValid()) return psiForData[0];
                 try {
-                    return ReadAction.compute(() -> {
+                    return ReadActionCompatKt.computeReadAction(() -> {
                         PsiFile f = PsiManager.getInstance(project).findFile(vfForData);
                         psiForData[0] = f;
                         return f;
@@ -2670,14 +2668,14 @@ public final class DataSourceSelector {
      */
     public static boolean probeExecVfDivergence(VirtualFile vf, String sql, boolean allowDiskRead) throws Throwable {
         FileDocumentManager fdm = FileDocumentManager.getInstance();
-        Document doc = ReadAction.compute(
-                (com.intellij.openapi.util.ThrowableComputable<Document, Throwable>) () -> fdm.getCachedDocument(vf));
+        Document doc = ReadActionCompatKt.computeReadAction(
+                (com.intellij.openapi.util.ThrowableComputable<Document, Exception>) () -> fdm.getCachedDocument(vf));
         if (doc != null) {
             return !doc.getText().equals(sql) || fdm.isDocumentUnsaved(doc);
         }
         if (allowDiskRead) {
-            return ReadAction.compute(
-                    (com.intellij.openapi.util.ThrowableComputable<Boolean, Throwable>) () ->
+            return ReadActionCompatKt.computeReadAction(
+                    (com.intellij.openapi.util.ThrowableComputable<Boolean, Exception>) () ->
                             !new String(vf.getInputStream().readAllBytes(), StandardCharsets.UTF_8).equals(sql));
         }
         return false;
@@ -3180,7 +3178,7 @@ public final class DataSourceSelector {
 
     /** T-ExecCopyFix F2c 测试缝：等价链路置缓存槽（psi 经 PsiManager.findFile 同生产路径配对）。 */
     public static void markCachedTempPsiFileForTest(Project project, VirtualFile vf) {
-        PsiFile psi = ReadAction.compute(() -> PsiManager.getInstance(project).findFile(vf));
+        PsiFile psi = ReadActionCompatKt.computeReadAction(() -> PsiManager.getInstance(project).findFile(vf));
         if (psi == null) {
             throw new IllegalStateException("markCachedTempPsiFileForTest: findFile null for " + vf.getName());
         }
