@@ -150,11 +150,11 @@ class NetworkLatencyAttributionTest {
         endpoint: String? = "db.example:3306",
         executionTimeMs: Long? = 500L,
     ) = LogSqlEntry(
-        rawSql = "SELECT * FROM t_user WHERE id = ?",
-        restoredSql = "SELECT * FROM t_user WHERE id = 1",
-        params = emptyList(),
-        executionTimeMs = executionTimeMs,
-        networkEndpoint = endpoint,
+        "SELECT * FROM t_user WHERE id = ?", "SELECT * FROM t_user WHERE id = 1", emptyList(),
+        System.currentTimeMillis(), null, null, SqlSource.UNKNOWN, executionTimeMs,
+        null, 0, emptyList(), emptyList(), null, null, 0L, null,
+        null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+        emptyList(), false, false, endpoint, null, null,
     )
 
     private fun reading(
@@ -168,7 +168,7 @@ class NetworkLatencyAttributionTest {
     @Test
     fun test归因_端点异常且达阈值判网络疑似() {
         val readings = mapOf("db.example:3306" to reading())
-        assertTrue(NetworkLatencyAttribution.isNetworkSuspect(entry(), thresholdMs = 200L, readings = readings))
+        assertTrue(NetworkLatencyAttribution.isNetworkSuspect(entry(), 200L, readings))
     }
 
     @Test
@@ -248,18 +248,18 @@ class NetworkLatencyAttributionTest {
     // ------------------------------------------------------------------
 
     private fun event(url: String?) = AgentEvent(
-        sql = "SELECT 1",
-        timestamp = 1_724_567_890_000L,
-        durationNanos = 5_000_000L,
-        updateCount = null,
-        errorText = null,
-        sourceFile = null,
-        sourceLine = 0,
-        methodKey = null,
-        requestTag = null,
-        params = emptyList(),
-        threadName = "main",
-        url = url,
+        "SELECT 1",
+        1_724_567_890_000L,
+        5_000_000L,
+        null,
+        null,
+        null,
+        0,
+        null,
+        null,
+        emptyList(),
+        "main",
+        url,
     )
 
     @Test
@@ -297,7 +297,7 @@ class NetworkLatencyAttributionTest {
     @Test
     fun test端点透传_非agent通道条目默认无端点() {
         // 存量构造点零改动：不传 networkEndpoint 即 null
-        val e = LogSqlEntry(rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList())
+        val e = LogSqlEntry("SELECT 1", "SELECT 1", emptyList())
         assertNull(e.networkEndpoint)
     }
 }
