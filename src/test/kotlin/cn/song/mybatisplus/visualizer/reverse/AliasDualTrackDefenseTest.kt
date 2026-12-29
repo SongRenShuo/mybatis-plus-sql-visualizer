@@ -90,12 +90,16 @@ class AliasDualTrackDefenseTest {
     }
 
     @Test
-    fun `路径3c_未映射列回落字符串_表别名前缀保留_别名单列第二参`() {
-        // 实体映射失败 → 整串回落字符串（含表别名前缀），别名仍独立第二参——回落不合并双轨
+    fun `路径3c_未映射列回落字符串_主表别名剥除_别名单列第二参`() {
+        // 实体映射失败 → 整串回落字符串；MP core 无 selectAs(String, String)，
+        // 别名只能随表达式并入 select 串，不产 selectAs。
+        // T-FromAliasResidue：单表语句的主表别名（`t.`）一并剥除——MP Wrapper 无表别名 API，
+        // 留着 `t.unknown_col` 会渲染成 `SELECT t.unknown_col FROM personnel`，真库报列不存在
+        // （原 SQL 合法）；副表别名在联表语句里照旧保留（见 FromAliasResidueTest B4）。
         val result = SqlReverseParser.INSTANCE.parse("SELECT t.unknown_col AS total FROM personnel t")
         val code = JavaCodeGenerator.generate(result, personnel, GeneratedWrapper.LAMBDA, null)
-        // MP core 无 selectAs(String, String)：别名随表达式并入 select 串
-        assertTrue(code, code.contains(".select(\"t.unknown_col AS total\")"))
+        assertTrue(code, code.contains(".select(\"unknown_col AS total\")"))
+        assertFalse("MP core 无 selectAs 重载", code.contains("selectAs"))
     }
 
     // ---------- 路径 4：WHERE / ORDER BY 取实名，别名不污染条件轨 ----------
