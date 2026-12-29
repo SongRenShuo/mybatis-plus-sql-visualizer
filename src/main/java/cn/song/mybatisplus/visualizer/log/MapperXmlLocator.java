@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.log;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.IndexNotReadyException;
@@ -128,7 +129,7 @@ public final class MapperXmlLocator {
             // 且**不加显式类型参数**——写成 `ReadAction.<Lookup>compute(...)` 会让重载解析
             // 锁定到 compute(Computable)，lambda 不兼容直接编译红。同仓先例：
             // GenerateCrudSqlFromDbTableAction:59 / ChooseDataSourceTakeover:252。
-            return ReadAction.compute(() -> {
+            return ReadActionCompatKt.computeReadAction(() -> {
                 for (VirtualFile vf : MapperNamespaceIndex.getMapperXmlFiles(project, namespace)) {
                     var psiFile = PsiManager.getInstance(project).findFile(vf);
                     if (!(psiFile instanceof XmlFile file)) {
@@ -158,7 +159,7 @@ public final class MapperXmlLocator {
         }
         String namespace = parts.getFirst();
         String id = parts.getSecond();
-        return ReadAction.compute(() -> {
+        return ReadActionCompatKt.computeReadAction(() -> {
             List<VirtualFile> candidates = MapperNamespaceIndex.getMapperXmlFiles(project, namespace);
             XmlFile firstFile = null;
             XmlTag firstTag = null;
