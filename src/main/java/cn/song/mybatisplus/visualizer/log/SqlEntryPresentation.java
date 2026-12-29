@@ -35,7 +35,8 @@ public final class SqlEntryPresentation {
                 state.getLogTimestampSource(),
                 state.getDataSourceBadgeDetail(),
                 state.getSlowQueryThresholdMs(),
-                state.getShowMethodInLogList());
+                state.getShowMethodInLogList(),
+                state.getShowLaunchIdentityInLogList());
     }
 
     /**
@@ -73,8 +74,14 @@ public final class SqlEntryPresentation {
 
     public static List<SqlTextFragment> headerFragments(LogSqlEntry entry, boolean selected, boolean showDuration,
             Map<String, Integer> templateCounts, Map<String, Integer> dedupeCounts) {
+        return headerFragments(entry, selected, showDuration, templateCounts, dedupeCounts, Map.of());
+    }
+
+    public static List<SqlTextFragment> headerFragments(LogSqlEntry entry, boolean selected, boolean showDuration,
+            Map<String, Integer> templateCounts, Map<String, Integer> dedupeCounts,
+            Map<String, NetworkLatencyReading> networkReadings) {
         List<SqlTextFragment> result = new ArrayList<>(headerStaticFragments(entry, showDuration));
-        result.addAll(headerBadgeFragments(entry, templateCounts, dedupeCounts));
+        result.addAll(headerBadgeFragments(entry, templateCounts, dedupeCounts, null, networkReadings));
         result.addAll(headerSourceFragments(entry));
         return result;
     }
@@ -96,23 +103,33 @@ public final class SqlEntryPresentation {
     }
 
     /**
-     * 动态徽章段（券01 每次算，不可缓存）：⨉去重 + ×N 同结构 + 疑似 N+1（D216）。
-     * 三个徽章的输入是面板级快照 map，随流式灌入每拍变化——进缓存会吞更新。
+     * 动态徽章段（券01 每次算，不可缓存）：⨉去重 + ×N 同结构 + 疑似 N+1（D216）+ 网络链路疑似（T2）。
+     * 四个徽章的输入是面板级快照 map，随流式灌入每拍变化——进缓存会吞更新。
      *
      * <p>T-HdAbsorb D216 第二刀：{@code nplusOneSuspects} 由日志页渲染器从 buffer 窗口判定集取
      * （刷新拍一次产出）；null = 历史页/未接线调用方，回落第一刀会话级计数判定。</p>
+     *
+     * <p>T-SlowQueryNetAttribution T2（BB-0009）：{@code networkReadings} 是
+     * {@code NetworkLatencyService.snapshot()} 的面板级快照（每刷新拍取一次）；空 = 未接线/无读数 →
+     * 不出网络徽章（形态与改前一致）。该段<b>必须留在动态段</b>：读数每拍变化，进条目级静态缓存会吞掉归因更新。</p>
      */
     public static List<SqlTextFragment> headerBadgeFragments(LogSqlEntry entry, Map<String, Integer> templateCounts) {
-        return headerBadgeFragments(entry, templateCounts, Map.of(), null);
+        return headerBadgeFragments(entry, templateCounts, Map.of(), null, Map.of());
     }
 
     public static List<SqlTextFragment> headerBadgeFragments(LogSqlEntry entry, Map<String, Integer> templateCounts,
             Map<String, Integer> dedupeCounts) {
-        return headerBadgeFragments(entry, templateCounts, dedupeCounts, null);
+        return headerBadgeFragments(entry, templateCounts, dedupeCounts, null, Map.of());
     }
 
     public static List<SqlTextFragment> headerBadgeFragments(LogSqlEntry entry, Map<String, Integer> templateCounts,
             Map<String, Integer> dedupeCounts, java.util.Set<String> nplusOneSuspects) {
+        return headerBadgeFragments(entry, templateCounts, dedupeCounts, nplusOneSuspects, Map.of());
+    }
+
+    public static List<SqlTextFragment> headerBadgeFragments(LogSqlEntry entry, Map<String, Integer> templateCounts,
+            Map<String, Integer> dedupeCounts, java.util.Set<String> nplusOneSuspects,
+            Map<String, NetworkLatencyReading> networkReadings) {
         List<SqlTextFragment> result = new ArrayList<>();
         // UI013：同键的其他来源可能有丢弃计数，不能把徽章借给未参与去重的 Sharding 执行。
         Integer count = entry.source() == SqlSource.SHARDINGSPHERE
@@ -129,16 +146,22 @@ public final class SqlEntryPresentation {
             result.add(new SqlTextFragment(nplusOne.getFirst(), nplusOne.getSecond(),
                     NplusOneAggregateKt.NPLUS_ONE_BADGE_TAG));
         }
+        // T-SlowQueryNetAttribution T2：网络链路疑似徽章（口径与工具栏计数同源：isNetworkSuspect）。
+        add(result, SqlLogPanelKt.formatNetworkSuspectFragment(entry, false, networkReadings));
         return result;
     }
 
     /**
      * 来源段（券01 可缓存部分）：{@code [文件.java:行号]}，无源码位置为空列表。恒非选中态。
-     * T-LogMethodName：开关打开时在其后追加 {@code [类名#方法名]}（同用 {@link HeaderStaticCacheKey}，
-     * 开关切换即整段重算）。
+     * T-LogLaunchIdentity：开关打开时在其<b>前</b>追加 {@code [模块名#启动类名]}。
+     * T-LogMethodName：开关打开时在其后追加 {@code [类名#方法名]}。两开关同用 {@link HeaderStaticCacheKey}，
+     * 开关切换即整段重算。
+     *
+     * <p>组装顺序：{@code [模块名#启动类名] [文件.java:行号] [类名#方法名]}（来源前 → 来源 → 来源后）。
      */
     public static List<SqlTextFragment> headerSourceFragments(LogSqlEntry entry) {
-        List<SqlTextFragment> result = new ArrayList<>(2);
+        List<SqlTextFragment> result = new ArrayList<>(3);
+        add(result, SqlLogPanelKt.formatLaunchIdentityFragment(entry, false));
         add(result, SqlLogPanelKt.formatSourceFragment(entry, false));
         add(result, SqlLogPanelKt.formatMethodFragment(entry, false));
         return result;
@@ -201,6 +224,8 @@ public final class SqlEntryPresentation {
         add(result, SqlLogPanelKt.formatTemplateCountFragment(entry, templateCounts, selected));
         // T-HdAbsorb D216：元信息行同步嫌疑徽章（与 headerBadgeFragments 同口径）
         add(result, SqlLogPanelKt.formatNplusOneSuspectFragment(entry, templateCounts, selected));
+        // T-LogLaunchIdentity：与渲染器同一组合口径（来源前身份段 → 来源 → 方法名），两处不得漂移
+        add(result, SqlLogPanelKt.formatLaunchIdentityFragment(entry, selected));
         add(result, SqlLogPanelKt.formatSourceFragment(entry, selected));
         // T-LogMethodName：与渲染器同一组合口径（来源在前、方法名在后），两处不得漂移
         add(result, SqlLogPanelKt.formatMethodFragment(entry, selected));
