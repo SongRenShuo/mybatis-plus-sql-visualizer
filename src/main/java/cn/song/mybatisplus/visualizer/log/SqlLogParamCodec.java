@@ -67,6 +67,30 @@ public final class SqlLogParamCodec {
      * 不认识的值也不丢弃整条——只在 byName 时落兼容兜底。
      */
     private static final String DIALECT_FIELD = "dl";
+    /**
+     * F3（T-FramePrefixDisplay）：来源位置来自「前缀剔空后的回退」（仅 true 时落键）。
+     *
+     * <p>不落键的后果与 {@link #SOURCE_FIELD} 同款：历史页读回的条目会丢掉
+     * {@code ⚠框架帧（已按前缀过滤）} 标记，同一条 SQL 在「SQL 日志」页有标、在历史页没有——正是本仓
+     * 反复修的「同条目两页显示不一致」。旧 payload 无此键 → 解码 false（与修复前一致，旧文件不迁移）。
+     */
+    private static final String FRAME_FALLBACK_FIELD = "fb";
+    /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：来源位置在工程内无源码（仅 true 时落键）。
+     *
+     * <p>不落键的后果与 {@link #FRAME_FALLBACK_FIELD} 同款：历史页读回的条目会丢掉
+     * {@code ⚠框架帧（JAR，无源码）}，同一条 SQL 在「SQL 日志」页说不可跳转、在历史页仍说「已按前缀过滤」——
+     * 两页两种说法。旧 payload 无此键 → 解码 false（与修复前一致，旧文件不迁移）。
+     */
+    private static final String FRAME_JAR_ONLY_FIELD = "fj";
+    /**
+     * T-LogLaunchIdentity：启动身份（模块名 / 启动类 FQN，仅非空落键）。
+     *
+     * <p>不落键的后果同上：历史页读回的条目会丢掉「模块名#启动类名」前缀，同一条 SQL 在「SQL 日志」页
+     * 有前缀、在历史页没有。旧 payload 无这两键 → 解码 null（与修复前一致，旧文件不迁移）。
+     */
+    private static final String LAUNCH_MODULE_FIELD = "lm";
+    private static final String LAUNCH_MAIN_CLASS_FIELD = "lc";
 
     private static final Gson GSON = new Gson();
 
@@ -111,11 +135,20 @@ public final class SqlLogParamCodec {
             /** 捕获路径；旧 payload / 未打标条目为 null（读端回退 UNKNOWN）。 */
             CaptureProvenance captureProvenance,
             /** T-DialectInferFix：本次执行连接的注册方言名；旧 payload 为 null。 */
-            String dialectName) {
+            String dialectName,
+            /** F3：来源位置是否为「前缀剔空后的回退」（旧 payload / 未落键条目为 false）。 */
+            boolean sourceFrameFallback,
+            /** T-SourceFrameAlignment：来源位置在工程内无源码、跳不过去（旧 payload / 未落键条目为 false）。 */
+            boolean sourceFrameJarOnly,
+            /** T-LogLaunchIdentity：启动类所在模块名（旧 payload / 未落键条目为 null）。 */
+            String launchModuleName,
+            /** T-LogLaunchIdentity：启动类全限定名（FQN；旧 payload / 未落键条目为 null）。 */
+            String launchMainClass) {
 
         /** 无扩展字段形态（Kotlin data class 默认参数等价）。 */
         public DecodedPayload(String rawSql, List<LogSqlParam> params) {
-            this(rawSql, params, null, null, null, null, List.of(), List.of(), null, null, null, null, null, null);
+            this(rawSql, params, null, null, null, null, List.of(), List.of(), null, null, null, null, null, null,
+                    false, false, null, null);
         }
     }
 
@@ -231,6 +264,17 @@ public final class SqlLogParamCodec {
             }
             if (entry.dialectName() != null && !entry.dialectName().isBlank()) {
                 json.name(DIALECT_FIELD).value(entry.dialectName());
+            }
+            // F3：仅 true 时落键（常态条目载荷字节面零变化；旧读端忽略未知键）
+            if (entry.sourceFrameFallback()) json.name(FRAME_FALLBACK_FIELD).value(true);
+            // T-SourceFrameAlignment：同上，仅 true 时落键
+            if (entry.sourceFrameJarOnly()) json.name(FRAME_JAR_ONLY_FIELD).value(true);
+            // T-LogLaunchIdentity：启动身份仅非空落键（常态无身份条目载荷字节面零变化；旧读端忽略未知键）
+            if (entry.launchModuleName() != null && !entry.launchModuleName().isBlank()) {
+                json.name(LAUNCH_MODULE_FIELD).value(entry.launchModuleName());
+            }
+            if (entry.launchMainClass() != null && !entry.launchMainClass().isBlank()) {
+                json.name(LAUNCH_MAIN_CLASS_FIELD).value(entry.launchMainClass());
             }
             // 捕获路径仅非 UNKNOWN 落键（枚举名而非序号，新增常量不使旧文件失效）
             if (entry.captureProvenance() != null && entry.captureProvenance() != CaptureProvenance.UNKNOWN) {
@@ -380,7 +424,14 @@ public final class SqlLogParamCodec {
                     // 键缺失 / 值非本版本枚举名 → null（读端回退 UNKNOWN，不因扩展键损坏丢弃整条）
                     provenanceField(json, PROVENANCE_FIELD),
                     // T-DialectInferFix：键缺失/空白 → null（旧条目保持「未知」，不因扩展键损坏丢弃整条）
-                    stringField(json, DIALECT_FIELD));
+                    stringField(json, DIALECT_FIELD),
+                    // F3：键缺失/非布尔 → false（旧条目保持「非回退」，与修复前行为一致）
+                    booleanField(json, FRAME_FALLBACK_FIELD),
+                    // T-SourceFrameAlignment：键缺失/非布尔 → false（旧条目保持「可跳」判定，与修复前一致）
+                    booleanField(json, FRAME_JAR_ONLY_FIELD),
+                    // T-LogLaunchIdentity：键缺失/空白 → null（旧 payload 与未落键条目兼容）
+                    stringField(json, LAUNCH_MODULE_FIELD),
+                    stringField(json, LAUNCH_MAIN_CLASS_FIELD));
         } catch (Exception e) {
             return null;
         }
@@ -397,6 +448,16 @@ public final class SqlLogParamCodec {
         if (el == null || !el.isJsonPrimitive()) return null;
         String s = el.getAsString();
         return s.isBlank() ? null : s;
+    }
+
+    /**
+     * F3 / T-SourceFrameAlignment：布尔键读取——缺失/非布尔原始值按 false
+     * （master 的 {@code takeIf { isJsonPrimitive && asJsonPrimitive.isBoolean }?.asBoolean ?: false} 等价）。
+     */
+    private static boolean booleanField(JsonObject json, String field) {
+        JsonElement el = json.get(field);
+        if (el == null || !el.isJsonPrimitive() || !el.getAsJsonPrimitive().isBoolean()) return false;
+        return el.getAsBoolean();
     }
 
     /**
