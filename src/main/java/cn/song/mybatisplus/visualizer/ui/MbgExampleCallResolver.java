@@ -283,7 +283,7 @@ public final class MbgExampleCallResolver {
                 readAllowed = false;
             }
             if (readAllowed) {
-                outcome = ReadAction.compute(() ->
+                outcome = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() ->
                         searchOnce(key, () -> resolveInReadAction(project, namespace, statementId, deadlineAt)));
             } else {
                 outcome = resolveBounded(project, namespace, statementId, key, startedMs, deadlineAt);
