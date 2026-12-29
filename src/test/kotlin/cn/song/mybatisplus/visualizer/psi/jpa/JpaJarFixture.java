@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.psi.jpa;
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -68,15 +69,20 @@ import java.util.jar.JarFile;
  */
 public final class JpaJarFixture {
 
+    /** demo 仓根（{@code DemoLayout} 口径：主仓取兄弟目录，worktree 下逐级上溯）。 */
+    private static final File DEMO_ROOT = DemoLayout.INSTANCE.demoRoot();
+
     /** 制品文件名（与 Maven 坐标 {@code cn.song:jpa-jar-model-lib:1.0.0} 对应）。 */
     public static final String FILE_NAME = "jpa-jar-model-lib-1.0.0.jar";
 
     /** 测试资源里的 classpath 路径（{@code src/test/resources/} 下）。 */
     public static final String RESOURCE_PATH = "fixtures/" + FILE_NAME;
 
-    /** 同级 demo 仓相对路径（{@code target/} 产物）。 */
+    /** 同级 demo 仓相对路径（{@code target/} 产物）；族前缀按布局表对新/旧布局自动探测。 */
     public static final String DEMO_RELATIVE_PATH =
-            "mybatis-plus-sql-visualizer-demo/jpa-jar-model-lib/target/" + FILE_NAME;
+            DEMO_ROOT.getName() + "/"
+                    + DemoLayout.INSTANCE.relativePath(DEMO_ROOT, "jpa-jar-model-lib")
+                    + "/target/" + FILE_NAME;
 
     /** 本机 m2 相对 {@code user.home} 的路径。 */
     public static final String M2_RELATIVE_PATH = ".m2/repository/cn/song/jpa-jar-model-lib/1.0.0/" + FILE_NAME;
@@ -90,9 +96,11 @@ public final class JpaJarFixture {
     /** 第二个制品的测试资源 classpath 路径。 */
     public static final String BASE_LIB_RESOURCE_PATH = "fixtures/" + BASE_LIB_FILE_NAME;
 
-    /** 第二个制品的同级 demo 仓相对路径（{@code jpa-jar-base-lib/target/} 产物）。 */
+    /** 第二个制品的同级 demo 仓相对路径（{@code jpa-jar-base-lib/target/} 产物；族前缀同上探测）。 */
     public static final String BASE_LIB_DEMO_RELATIVE_PATH =
-            "mybatis-plus-sql-visualizer-demo/jpa-jar-base-lib/target/" + BASE_LIB_FILE_NAME;
+            DEMO_ROOT.getName() + "/"
+                    + DemoLayout.INSTANCE.relativePath(DEMO_ROOT, "jpa-jar-base-lib")
+                    + "/target/" + BASE_LIB_FILE_NAME;
 
     /** 第二个制品在本机 m2 相对 {@code user.home} 的路径。 */
     public static final String BASE_LIB_M2_RELATIVE_PATH =
