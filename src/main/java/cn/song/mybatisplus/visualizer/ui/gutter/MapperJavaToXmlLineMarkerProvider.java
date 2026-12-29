@@ -52,6 +52,10 @@ public class MapperJavaToXmlLineMarkerProvider implements LineMarkerProvider {
      * T-MapperClassJump：接口类名 → XML 文件的会话级正缓存。
      * 语义与语句侧同不变式：dumb 乐观产出、确定存在入缓存、暂时查不到且缓存命中仍产出、
      * 确定不存在收回缓存并摘图标（不出点开必空的死图标）。
+     *
+     * <p>T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+     * {@link MapperXmlToJavaLineMarkerProvider#MAX_ENTRIES} 帽，超帽<b>整包清空</b>（样板 =
+     * {@code HqlForwardedParamIndex.cache}）。清空后最长代价＝下一趟重查一次索引，无正确性影响。</p>
      */
     public static final Set<String> resolvedMapperClassKeys = ConcurrentHashMap.newKeySet();
 
@@ -192,6 +196,10 @@ public class MapperJavaToXmlLineMarkerProvider implements LineMarkerProvider {
         if (MapperXmlToJavaLineMarkerProvider.isDumbProvider.apply(project)) return buildClassMarker(element);
         XmlFile xml = MybatisXmlTargets.findMapperFileByNamespace(project, namespace);
         if (xml != null) {
+            // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+            if (resolvedMapperClassKeys.size() >= MapperXmlToJavaLineMarkerProvider.MAX_ENTRIES) {
+                resolvedMapperClassKeys.clear();
+            }
             resolvedMapperClassKeys.add(key);
             return buildClassMarker(element);
         }
