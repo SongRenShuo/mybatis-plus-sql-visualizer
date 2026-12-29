@@ -18,6 +18,37 @@ import java.lang.reflect.Method;
  * 逐位去重不可能（平台收集期各 provider 有独立 HintsBuffer）。开启态刻意不参与判定：
  * 用户关掉原生选项表达的是「别显示列名」，此时本插件接上等于反着执行。任何探测失败按「不在位」
  * 处理（保留本插件提示）。结论进程级懒缓存，插件/EP 启停需重启 IDE。</p>
+ *
+ * <h2>T-263RuntimeGaps B：263 bean 形态的反射核实（静态，{@code IU-263.8311.190} 发行物 javap）</h2>
+ *
+ * <p>结论：<b>四个反射名在 263 的声明式 bean 上全部可读，本门在 263 上能命中</b>。</p>
+ *
+ * <ul>
+ *   <li>{@code lib/intellij.platform.lang.jar} 的
+ *       {@code com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean}（EP 声明取自
+ *       {@code lib/intellij.idea.ultimate.customization.jar!/META-INF/plugin.xml} 的
+ *       {@code <extensionPoint qualifiedName="com.intellij.codeInsight.declarativeInlayProvider"
+ *       beanClass="…declarative.InlayHintsProviderExtensionBean" dynamic="true">}）上有：
+ *       {@code public final String getProviderId()}、{@code public final String getImplementationClass()}、
+ *       {@code public final String getLanguage()}，以及 {@code protected String getImplementationClassName()}
+ *       （继承自 {@code CustomLoadingExtensionPointBean}；{@code protected} 不影响 {@code getMethod} +
+ *       {@code invoke} 的反射读法——本门不走 {@code setAccessible}，而 {@code public} 的
+ *       {@code getImplementationClass()} 已在，实际优先命中前者）。</li>
+ *   <li>{@code DatabaseTools/lib/database-plugin.jar!/META-INF/plugin.xml} 声明逐字为
+ *       {@code <codeInsight.declarativeInlayProvider providerId="sql.column.names.inlay.hints" language="SQL"
+ *       implementationClass="com.intellij.sql.inlays.SqlColumnNamesInlayHintsProvider"
+ *       isEnabledByDefault="true" group="PARAMETERS_GROUP" …>}——与本门两枚锚点
+ *       （{@link #NATIVE_PROVIDER_ID} / {@link #NATIVE_IMPL_SIMPLE_NAME}）逐个对上，{@code getLanguage()}
+ *       返回 {@code "SQL"} ⇒ {@code matchesAnchor} 的 providerId 一路直接命中（language 锚只在实现类名那一路
+ *       才参与）。</li>
+ *   <li>243 同形（{@code app-client.jar}：两个 bean 的方法集与 263 逐条一致；263 的 legacy bean
+ *       {@code com.intellij.codeInsight.hints.InlayHintsProviderExtensionBean} 同样有
+ *       {@code getImplementationClass} / {@code getLanguage} / {@code protected getImplementationClassName}，
+ *       无 {@code getProviderId}——与本门「legacy bean 上 providerId 为 null」的假设一致）。</li>
+ * </ul>
+ *
+ * <p>真机上「原生是否真画了、份数是否只有一份」仍是运行期读数（计划 §4.2 第 2 步，主控走查），
+ * 静态这一侧已无缺口，<b>不需要</b>补候选方法名。</p>
  */
 public final class NativeColumnInlayYieldGate {
 
