@@ -2719,3 +2719,29 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
 
 **规则**：改动落在 `buildSrc/` 或任何 `*.gradle.kts` 时，合流前门禁在元守卫之外**加跑** `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.BuildScriptEnvCheckPhaseGuardTest"`（约 +40s，比 CI 红一轮重推便宜得多）。修法照 L94 药方：配置期只宽容解析（坏行收集成列表过 `inputs.property`），格式硬校验（require/error/throw）挪进 `doLast` 执行期点名；本例修复见 `b4a7452`（CI 复跑 run 49989644131 全绿）。
+
+### L190 用 `drainRequestsInTest()` 模拟到点的用例，延迟别设 1ms——Linux 上会在排空前就被池化线程跑到点
+
+**Seen 1（2026-12-29）**：FR-0067 合并验收在 Ubuntu 本机复跑同九套件时，`log.LogToSqlPanelTest.testFR0066默认调度器_真Alarm到点后自动转换` 必红（全量轮、单类重跑、单例重跑各一次，断言 `真 Alarm 到点后应自动还原出 SQL：` 结果区为空），Windows 侧与 CI（Windows runner）29/0 绿。根因＝该例 `autoConvertDelayMs = 1`：1ms 到期动作先由 `POOLED_THREAD` 跑到点，`autoConvert()` 见非 EDT 走 `invokeLater` 排队（EDT 正被用例占着断言，跑不到）；`Alarm.drainRequestsInTest()` 只排空仍在 `requests` 表里的在途请求，此刻表已空。**规则**：凡靠 `Alarm.drainRequestsInTest()` 模拟「到期」的用例，防抖窗设成远超用例时长的值（本例 1 → `60_000`，语义不变：到期动作仍由 drain 同步排空），不要用 1ms 赌调度线程没抢跑；修法与三行注释见 `src/test/kotlin/cn/song/mybatisplus/visualizer/log/LogToSqlPanelTest.kt`（2026-12-29）。
+
+### L191 Linux 沙盒真机验收：别在 IDE 运行中杀 fcitx5（AWT XIM 卡死），键盘文本走剪贴板
+
+**Seen 1（2026-12-29）**：Ubuntu/X11 上跑 262 沙盒做 FR-0067 真机走查时，`xdotool type` 被 fcitx5 吞空格/换中文词；为绕开 IME 杀掉 fcitx5 后，IDE 立刻冻住——`jstack` 实证 `AWT-XAWT` 线程 RUNNABLE 停在 `XlibWrapper.XFilterEvent`（native），EDT 等 `awtLock`，`idea.log` 停写，threadDump 目录名 `XInputMethod.setXICFocusNative-20sec`。**规则**：① Linux 沙盒直启 IDE 时用 `env -u XMODIFIERS -u GTK_IM_MODULE -u QT_IM_MODULE` 让 AWT 不连 XIM，且运行中不杀/不重启 fcitx5；② 文本输入别用 `xdotool type`（会乱序/吞空格），装 `xclip` 后 `printf '…' | xclip -selection clipboard -i` + `Ctrl+V`；③ 262 沙盒 `prepareSandbox` 会清空 `config/disabled_plugins.txt` 并弹 `Your Ultimate trial has ended`，写回 `com.intellij.ml.llm/com.intellij.modules.ultimate/com.jetbrains.codeWithMe` 后复用 runIde 生成的 IDE 命令行直启（见 `.agents/skills/ide-ui-acceptance/SKILL.md` 2026-12-29 条）。
+
+### L192 FR-0068 三个机械坑：wrap 根标签必须带闭合 >、DOM Short 常量不能用 is、WriteCommandAction 四参重载要显式 Runnable
+
+**口径**：
+1. **给语句体包 XML 根标签时根标签必须自带闭合 `>`**：`"<__mpsv_fmt__" + text` 少写 `>`，解析器把首段文本并进标签名，所有动态用例静默全部回落（无异常、只有产物不对）。写 `"<__mpsv_fmt__>$text</__mpsv_fmt__>"`，单测必须含「标签旁文本段应重排」的正向断言才能暴露回落。
+2. **DOM nodeType 是 Short 常量，`when (child) { is Element -> ...; Node.TEXT_NODE -> ... }` 编不过**（`Node.TEXT_NODE` 是 Short，`is` 只能比类型）。按 `child.nodeType == Node.TEXT_NODE`（及 `CDATA_SECTION_NODE`）逐值比较。
+3. **`WriteCommandAction.runWriteCommandAction` 带命令名必须用四参重载 `(project, name, null, Runnable)`**：Kotlin lambda 直传会解析到三参重载、编译报一串「Cannot infer type parameter V」。显式 `Runnable { ... }`。测试反射调 private 实例方法别用 `getDeclaredField("INSTANCE")`（object 的字段形态不符），直接 new 一个实例。
+
+**Seen 1×（2026-12-29，FR-0068 lane）**
+
+### L193 折叠指纹做「格式化等价闸门」必须同时归一标签边界旁空白与关键字大小写，否则合法重排被误拦
+
+**口径**：
+1. 格式化产物在动态标签旁会多出段尾空格/换行（`... #{x} </if>` ↔ `... #{x}</if>`），折叠指纹若只折叠空白 run 不归一「`\s+<` / `>\s+`」，文本段合法重排会被判语义变化、闸门放弃写回（输出=原文，表象是「格式化不生效」）。
+2. 关键字大小写同理：内核会把 `select` → `SELECT`，折叠指纹必须大写化归一（token 级字面量保真由内核单测兜住，指纹只看语义 token 序列）。
+3. 排障手法：闸门拦截时输出=输入，且各指纹单独比较都相等（探针拿的是最终输出而非内部 result）——给 safetyCheck 每步加临时打点（System.err → test XML 的 system-err）跑一次探针测试再摘掉，10 分钟定位 vs 猜半天。占位符词法照 MyBatis GenericTokenParser：首个未转义 `}` 闭合、`\` 转义跳过、未闭合不视作占位符。
+
+**Seen 1×（2026-12-29，FR-0068 lane）**

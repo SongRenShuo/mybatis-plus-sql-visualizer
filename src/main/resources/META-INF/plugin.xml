@@ -501,6 +501,12 @@
              每安装一次性（PluginSettings.dialectTipShown），不阻断任何功能 -->
         <postStartupActivity implementation="cn.song.mybatisplus.visualizer.onboarding.DialectGapTip"/>
 
+        <!-- FR-0068 第二笔（20261229-1810 快捷键调研，主控拍板方案 A）：ReformatCode 条件接管——
+             mapper XML / Java 文件编辑器打标，Ctrl+Alt+L 光标在注解/XML SQL 区域时执行就地 SQL
+             格式化，其余位置逐字节委托平台原动作；键位经 replaceActionSilently 由平台回填
+             ProxyShortcutSet 按活动 keymap 惰性解析（不写死键位、不声明 <keyboard-shortcut>）。 -->
+        <postStartupActivity implementation="cn.song.mybatisplus.visualizer.ui.format.ReformatCodeTakeoverActivity"/>
+
         <!-- T-M31 日志还原：MyBatis SQL 日志工具窗口（自动监听运行控制台 Preparing/Parameters
              → 还原可执行 SQL；交互参考 MybatisCodeHelperPro「MyBatis Log」面板）
              T-M31.2：侧边栏图标 /icons/sqlLog.svg（MP 蓝圆角 + </>，修复默认圆形图标）
@@ -729,6 +735,22 @@
                 icon="/icons/sqlGutter.svg">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+
+        <!-- FR-0068：源码 SQL 就地格式化（注解串接 / mapper XML 语句体）。主控拍板形态：
+             仅编辑器右键菜单（光标落在注解/XML 语句内才可用），不进 Reformat（Ctrl+Alt+L）链路、
+             不设默认键位（后续看用户反馈再考虑）；重排内核 MyBatisSqlTextFormatter（动态标签骨架
+             逐字节保持）+ 既有 SqlFormatter；写回单 command 可撤销（WriteCommandAction）。
+             20261229-1810 快捷键调研（主控拍板方案 A）后新增 ReformatCode 条件接管：本注册仅为
+             右键菜单独立形态（无参构造）；接管件由 ReformatCodeTakeover 以带原动作构造换入全局
+             ReformatCode 槽位，键位跟随活动 keymap（ProxyShortcutSet 惰性），本文件**不声明**
+             任何 <keyboard-shortcut>（键位不私有守卫口径，同 :296-305）。 -->
+        <action id="cn.song.mybatisplus.visualizer.FormatSourceSql"
+                class="cn.song.mybatisplus.visualizer.ui.format.FormatSourceSqlAction"
+                text="action.cn.song.mybatisplus.visualizer.FormatSourceSql.text"
+                description="action.cn.song.mybatisplus.visualizer.FormatSourceSql.description"
+                icon="/icons/sqlGutter.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
 
         <!-- T-PreviewUx-Pack #3：${table} 快捷模板三动作（选中表名一键 EXPLAIN / COUNT / 抽样 10 行；
