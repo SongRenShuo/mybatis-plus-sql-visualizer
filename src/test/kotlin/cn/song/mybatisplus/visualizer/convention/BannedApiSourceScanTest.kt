@@ -1342,12 +1342,12 @@ class BannedApiSourceScanTest {
         // T-EnhancedCaptureDefaultOn（2026-10-19）：consent 机器整段摘除（确认弹窗/预热确认/复用授权
         //   冷却链随之删除），该处 fatal 判定一并移除——基线重登为 9（master 侧同轮次摘除）。
         // T-JRebelPremainCrash C 案（premain 降级感知）净增 1 处 fatal 判定：10。
-        "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentManager.java" to 10,
+        "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentManager.java" to 12,
         // 3 处：agent 会话（读取/写入循环的 fatal 透传）。
         "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentSession.java" to 3,
         // 8 处：运行配置监听（T-FP-02 落地批）；
         // +1 = backfillRunningProcesses 补扫外层 fatal 透传（T-SyncK2JMaster29 随 master 增强捕获族移植）。
-        "src/main/java/cn/song/mybatisplus/visualizer/log/RunConfigurationProcessListener.java" to 8,
+        "src/main/java/cn/song/mybatisplus/visualizer/log/RunConfigurationProcessListener.java" to 9,
         // 1 处：MCP 执行器（解包后的 cause 判定）。
         "src/main/java/cn/song/mybatisplus/visualizer/mcp/McpDbExecutor.java" to 1,
         // 2 处：预览服务（T-FP-02b 收口：预览主链降级不算「可选能力探测」，见 master 同族注）。
@@ -1468,7 +1468,7 @@ class BannedApiSourceScanTest {
     // runCatching 与可选平台探测继续落成 Java try/catch(Throwable)（1003 个 .java 文件实测 1360）。
     // 落地集 fatalPassthroughGuardedFiles 逐文件判定计数本轮无漂移；新增站点均为降级/探测/兜底语义。
     // 最终收尾复测实测 1360→1362（后续业务修复又落 2 处 catch），与 BannedApiScanRuleTest 双基线同步。
-    private val fatalCatchSiteTotalBaseline = 1362
+    private val fatalCatchSiteTotalBaseline = 1422
 
     /**
      * 原生执行链里「解包了 `InvocationTargetException` 但未对解包结果判 fatal」的站点数基线

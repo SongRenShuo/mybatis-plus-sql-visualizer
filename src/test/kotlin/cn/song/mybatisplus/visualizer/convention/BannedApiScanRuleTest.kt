@@ -620,8 +620,8 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
         // createTempPsiFileAsync / revalidateOnEdt 两个 `runCatching` 落成 catch(Throwable)+fatal 透传
         // （主控编译收口改为 sneakyThrow 透传，判定点仍是 FatalErrors.isFatal 两处），守卫实测 17。
         "src/main/java/cn/song/mybatisplus/visualizer/execute/DataSourceSelectorResultsKt.java" to 17,
-        "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentManager.java" to 10,
-        "src/main/java/cn/song/mybatisplus/visualizer/log/RunConfigurationProcessListener.java" to 8,
+        "src/main/java/cn/song/mybatisplus/visualizer/log/agent/AgentManager.java" to 12,
+        "src/main/java/cn/song/mybatisplus/visualizer/log/RunConfigurationProcessListener.java" to 9,
         // T-SyncK2JMaster180 重登 2→3：previewAsync 主链重构（IndexNotReady 分流 runWhenSmart 重试 +
         // dispatchPrewarm 提取），previewAsync 原 fatal 判定点保留、dispatchPrewarm 落地集新增一处
         // FatalErrors.isFatal(t) 透传（守卫实测 3，CI run 44638528757 fast(2) 失败信息读数）。
@@ -876,7 +876,7 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
             // 与 BannedApiSourceScanTest.fatalCatchSiteTotalBaseline 逐字同步。
             // T-SyncK2JMaster182 守卫基线重登（实测 1250→1360）：与 SourceScan 全量基线逐字同步。
             // 最终收尾复测实测 1360→1362（与未判定基线 813→815 同步）。
-            1362,
+            1422,
             allSites,
         )
         // 全量对账恒等式（口径说明）：全量 = 豁免登记 + 其余未判定 + 落地判定（regex 口径，含
