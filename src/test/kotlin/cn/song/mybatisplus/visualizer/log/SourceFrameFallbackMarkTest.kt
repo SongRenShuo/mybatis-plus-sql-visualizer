@@ -68,37 +68,34 @@ class SourceFrameFallbackMarkTest {
 
     private fun entryOf(flag: Boolean, file: String = "com/corp/engine/SqlPrintInterceptor.java", line: Int = 84) =
         LogSqlEntry(
-            rawSql = "SELECT 1 FROM DUAL",
-            restoredSql = "SELECT 1 FROM DUAL",
-            params = emptyList(),
-            source = SqlSource.AGENT,
-            sourceFile = file,
-            sourceLine = line,
-            sourceFrameFallback = flag,
+            "SELECT 1 FROM DUAL", "SELECT 1 FROM DUAL", emptyList(), System.currentTimeMillis(),
+            null, null, SqlSource.AGENT, null, file, line, emptyList(), emptyList(), null, null, 0L, null,
+            null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+            emptyList(), flag, false, null, null, null,
         )
 
     @Test
     fun `回退条目来源段追加可见标记`() {
-        val text = formatSourceFragment(entryOf(flag = true), false)!!.first
+        val text = SqlLogPanelKt.formatSourceFragment(entryOf(flag = true), false)!!.first
         assertEquals(
             "来源段 = [文件:行] + 标记（计划册 §四 F3 逐字口径）",
-            "[SqlPrintInterceptor.java:84] $SOURCE_PREFIX_FALLBACK_MARK ",
+            "[SqlPrintInterceptor.java:84] ${SqlLogPanelKt.SOURCE_PREFIX_FALLBACK_MARK} ",
             text,
         )
     }
 
     @Test
     fun `非回退条目来源段与既有口径逐字一致`() {
-        val text = formatSourceFragment(entryOf(flag = false), false)!!.first
+        val text = SqlLogPanelKt.formatSourceFragment(entryOf(flag = false), false)!!.first
         assertEquals("未打标条目不得出现任何多余字符（既有显示口径零变化）", "[SqlPrintInterceptor.java:84] ", text)
-        assertFalse(text.contains(SOURCE_PREFIX_FALLBACK_MARK))
+        assertFalse(text.contains(SqlLogPanelKt.SOURCE_PREFIX_FALLBACK_MARK))
     }
 
     @Test
     fun `MP分页计数条目不追加回退标记`() {
         // 分页计数是 agent 自己造的伪条目（无调用栈），打「前缀回退」标属张冠李戴
         val entry = entryOf(flag = true, file = SourceMarkers.MP_PAGINATION_COUNT, line = 0)
-        val text = formatSourceFragment(entry, false)!!.first
+        val text = SqlLogPanelKt.formatSourceFragment(entry, false)!!.first
         assertEquals("[MP 分页计数] ", text)
     }
 
