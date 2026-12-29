@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.nav;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiClass;
@@ -48,7 +48,7 @@ import java.util.Set;
  * <h2>线程</h2>
  *
  * <p>getGotoDeclarationTargets 在 EDT 上被调用。按 {@code docs/架构设计/PSI跨线程读取协议.md} 形态 A
- * （EDT 直读）本可直接读，但本类仍按仓内红线把 PSI 读取整体包进 {@link ReadAction#compute}
+ * （EDT 直读）本可直接读，但本类仍按仓内红线把 PSI 读取整体包进 {@code ReadAction.compute}
  * （EDT 内联执行，零额外成本）。任何异常按「本次不接管」处理：回落原生跳转，不弹提示、不写 ERROR。</p>
  *
  * <h2>覆盖边界</h2>
@@ -81,7 +81,7 @@ public class IbatisDaoStatementGotoDeclarationHandler implements GotoDeclaration
         }
         PsiElement element = sourceElement;
         try {
-            return ReadAction.compute(() -> targetsFor(element));
+            return ReadActionCompatKt.computeReadAction(() -> targetsFor(element));
         } catch (Throwable t) {
             return null;
         }
