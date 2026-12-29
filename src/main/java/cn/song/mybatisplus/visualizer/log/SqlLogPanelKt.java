@@ -88,6 +88,34 @@ public final class SqlLogPanelKt {
         return sb.toString();
     }
 
+    /**
+     * 批量复制文本（按当前列表显示模式，T-CopySqlDisplayMode 方案 A）：仅供右键「复制 SQL（按显示模式）」
+     * 这条<b>新增</b>入口使用；旧签名 {@link #batchCopySql(List)} 与 Ctrl+C 仍恒原始 SQL
+     * （T-ListPreviewCopy 契约不动）。
+     *
+     * <p>分号收尾与旧签名同源（{@link #withTerminator}），再经 {@code prepareSqlForList} 只做<b>文本重排</b>：
+     * {@code SINGLE_LINE} 原样全文、{@code KEYWORD_WRAP} 主子句换行、{@code FORMATTED} 全展开。</p>
+     *
+     * <p>三条硬约束（计划 §四/§六）：</p>
+     * <ul>
+     *   <li><b>不得改用</b> {@code displaySqlForList}：该函数 {@code SINGLE_LINE} 档返回 160 字摘要 + {@code …}，
+     *       复制出来不可执行；</li>
+     *   <li><b>不得带</b> {@code DisplayMasker}：脱敏只作用于屏幕，否则复制出的 SQL 带 {@code ***} 不可执行；</li>
+     *   <li><b>不改</b>旧签名产物：默认档 {@code KEYWORD_WRAP} 下若让旧入口跟随显示模式，全体用户复制产物会
+     *       立刻变成多行 + 关键字大写。</li>
+     * </ul>
+     */
+    public static String batchCopySql(List<LogSqlEntry> entries, SqlListDisplayMode mode) {
+        StringBuilder sb = new StringBuilder();
+        for (LogSqlEntry it : entries) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(SqlListFragmentRenderer.prepareSqlForList(withTerminator(it.restoredSql()), mode));
+        }
+        return sb.toString();
+    }
+
     /** 复制菜单项文案（T-ListPreviewCopy）：多选带条数走 {@code selectedKey}（{0}=条数），单选沿用 {@code baseKey}。 */
     public static String copyMenuText(String baseKey, String selectedKey, int count) {
         return count > 1
@@ -157,6 +185,117 @@ public final class SqlLogPanelKt {
             if ((duration != null ? duration : Long.MIN_VALUE) >= thresholdMs) result.add(entry);
         }
         return result;
+    }
+
+    /**
+     * 按启动类过滤（T-LogLaunchIdentity，纯逻辑可独立单测）：{@code active} 是「启动类 FQN」集合
+     * （元素恒为 {@link LogSqlEntry#launchMainClass()} 的全限定名，不是显示用简单名——同名不同包的类要分得开）。
+     *
+     * <p>口径：{@code active.isEmpty()} → 原样透传（= 不过滤；默认态零成本，也不碰无身份条目）；否则只保留
+     * {@code launchMainClass in active} 的条目；<b>无启动类名的条目不算命中、直接滤掉</b>（控制台桥 / 旧 agent /
+     * 旧历史读回的条目没有身份，无从判定归属），与 {@link #filterBySlowOnly} 对未知耗时同口径。</p>
+     *
+     * <p>性能：一次 O(n) 集合匹配，位于刷新管线（非渲染热路径），与 {@link #filterByType} 同形、零模型查找。</p>
+     */
+    public static List<LogSqlEntry> filterByLaunchClass(List<LogSqlEntry> entries, Set<String> active) {
+        if (active.isEmpty()) {
+            return entries;
+        }
+        List<LogSqlEntry> result = new ArrayList<>();
+        for (LogSqlEntry it : entries) {
+            String main = it.launchMainClass();
+            if (main != null && active.contains(main)) {
+                result.add(it);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * T-LogLaunchIdentity：按启动类筛选弹窗的选项（纯逻辑可独立单测）——返回 {@code (FQN, 显示标签)} 列表。
+     *
+     * <p>选项来源 = 当前缓冲快照里出现的 distinct 非空 {@link LogSqlEntry#launchMainClass()} <b>∪</b> 当前已选集合
+     * {@code active}：已选值即使此刻快照里没有条目（缓冲淘汰/应用已停）也保留显示，用户才能取消勾选
+     * （否则一旦条目消失，筛选就永久锁死成「什么都不显示」）。</p>
+     *
+     * <p>标签见 {@link #launchClassFilterLabels}；按标签排序（标签相同再按 FQN 定序，保证确定性）。
+     * {@code active} 里的空白串不算选项（与「distinct 非空」同口径）。</p>
+     */
+    public static List<kotlin.Pair<String, String>> launchClassFilterOptions(List<LogSqlEntry> entries,
+            Set<String> active) {
+        java.util.LinkedHashSet<String> fqns = new java.util.LinkedHashSet<>();
+        Map<String, String> moduleOf = new HashMap<>();
+        for (LogSqlEntry entry : entries) {
+            String fqn = entry.launchMainClass();
+            if (fqn == null || fqn.isBlank()) {
+                continue;
+            }
+            fqns.add(fqn);
+            String rawModule = entry.launchModuleName();
+            String module = rawModule != null ? rawModule.trim() : null;
+            if (module != null && !module.isEmpty() && !moduleOf.containsKey(fqn)) {
+                moduleOf.put(fqn, module);
+            }
+        }
+        for (String it : active) {
+            if (it != null && !it.isBlank()) {
+                fqns.add(it);
+            }
+        }
+        Map<String, String> labels = launchClassFilterLabels(fqns, moduleOf);
+        List<kotlin.Pair<String, String>> options = new ArrayList<>(fqns.size());
+        for (String fqn : fqns) {
+            String label = labels.get(fqn);
+            options.add(new kotlin.Pair<>(fqn, label != null ? label : fqn));
+        }
+        options.sort((a, b) -> {
+            int byLabel = a.getSecond().toLowerCase(Locale.ROOT).compareTo(b.getSecond().toLowerCase(Locale.ROOT));
+            return byLabel != 0 ? byLabel : a.getFirst().compareTo(b.getFirst());
+        });
+        return options;
+    }
+
+    /**
+     * T-LogLaunchIdentity：启动类筛选选项的显示标签（纯函数）。
+     *
+     * <p>默认取简单类名（{@code launchMainClassSimpleName}，与日志列表 {@code 类名#方法名} 同口径）；
+     * <b>两个不同 FQN 的简单名碰撞</b>时退化为 {@code 模块名#简单类名}（{@code moduleOf} 为 FQN→模块名，
+     * 缺失则无前缀）；若退化后仍碰撞（同模块两个同名类，或模块名缺失无法区分）则用 FQN——宁可不漂亮，
+     * 也不把两个不同的类合并成一个选项（勾一个连带另一个）。</p>
+     */
+    public static Map<String, String> launchClassFilterLabels(java.util.Collection<String> fqns,
+            Map<String, String> moduleOf) {
+        Map<String, String> simpleOf = new java.util.LinkedHashMap<>();
+        for (String fqn : fqns) {
+            String simple = cn.song.mybatisplus.visualizer.log.agent.LaunchIdentityKt.launchMainClassSimpleName(fqn);
+            simpleOf.put(fqn, simple != null ? simple : fqn);
+        }
+        Map<String, List<String>> groups = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, String> e : simpleOf.entrySet()) {
+            groups.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
+        }
+        Map<String, String> labels = new HashMap<>(fqns.size());
+        for (Map.Entry<String, List<String>> g : groups.entrySet()) {
+            String simple = g.getKey();
+            List<String> group = g.getValue();
+            if (group.size() == 1) {
+                labels.put(group.get(0), simple);
+                continue;
+            }
+            Map<String, String> candidates = new java.util.LinkedHashMap<>();
+            for (String fqn : group) {
+                String module = moduleOf.get(fqn);
+                candidates.put(fqn, module != null ? module + "#" + simple : simple);
+            }
+            if (new java.util.HashSet<>(candidates.values()).size() == group.size()) {
+                labels.putAll(candidates);
+            } else {
+                for (String fqn : group) {
+                    labels.put(fqn, fqn);
+                }
+            }
+        }
+        return labels;
     }
 
     /** 类型多选弹窗可勾选的类型（OTHER 不单列；全选时 OTHER 一并透传）。 */

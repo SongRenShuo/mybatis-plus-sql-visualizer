@@ -427,11 +427,13 @@ public class HistorySqlLogPanel extends JPanel implements Disposable {
         return toolbar != null ? toolbar.getActionGroup() : null;
     }
 
-    /** 层级切换后即时刷新导航工具栏（Back 可见性走 update；组件不可见时平台跳过，无副作用）。 */
+    /** 层级切换后即时刷新导航工具栏（Back 可见性走 update；组件不可见时平台跳过，无副作用）。
+     *  T-UsageViolations P4b：{@code updateActionsImmediately()} 已弃用，改 {@code updateActionsAsync()}
+     *  （243/263 均有；语义=排一次异步刷新，组件未 addNotify 时同样被平台跳过）。 */
     private void refreshNavToolbar() {
         ActionToolbar toolbar = _navToolbarRef;
         if (toolbar != null) {
-            toolbar.updateActionsImmediately();
+            toolbar.updateActionsAsync();
         }
     }
 
@@ -1074,6 +1076,9 @@ public class HistorySqlLogPanel extends JPanel implements Disposable {
     public DefaultActionGroup buildSqlContextMenu(LogSqlEntry entry, List<LogSqlEntry> selectedEntries) {
         DefaultActionGroup group = new DefaultActionGroup();
         group.add(new CopySqlAction(selectedEntries));
+        // T-CopySqlDisplayMode（FR-0054）方案 A：与日志页同款的第二复制入口——产物按当前
+        // 「SQL 显示模式」重排；旧「复制 SQL」与 Ctrl+C 产物零变化
+        group.add(new CopySqlByDisplayModeAction(selectedEntries));
         // T-LogSearchRowTime：复制时间戳（与日志页同款——纯时间文本无方括号；显示关闭时置灰，
         // 置灰逻辑在 CopyTimestampAction.update）
         String timestampClip = SqlLogPanelKt.batchCopyTimestamps(selectedEntries);
@@ -1196,7 +1201,7 @@ public class HistorySqlLogPanel extends JPanel implements Disposable {
                     it.executionTimeMs()));
         }
         com.intellij.openapi.fileChooser.FileSaverDescriptor descriptor =
-                new com.intellij.openapi.fileChooser.FileSaverDescriptor(
+                cn.song.mybatisplus.visualizer.util.PlatformCompatApi.fileSaverDescriptor(
                         MpSqlVisualizerBundle.message("log.history.export"),
                         "SQL (" + format.getExt().toUpperCase(Locale.ROOT) + ")",
                         format.getExt());
@@ -1238,10 +1243,12 @@ public class HistorySqlLogPanel extends JPanel implements Disposable {
     }
 
     /** R4：导出格式四选（取消返回 null）。选项文本用格式名（CSV/TSV/TXT/SQL 无需翻译）；
-     *  默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009；P3：showChooseDialog 返回所选下标、取消 -1）。 */
+     *  默认选中 SQL（T-ExportSqlFormat 用户拍板 20261009）。
+     *  T-UsageViolations P4b：{@code Messages.showChooseDialog} 已弃用，改走自建 ComboBox 对话框
+     *  （口径不变：返回所选下标、取消 -1）。 */
     private SqlExportFormat chooseExportFormat() {
         String[] names = {"CSV", "TSV", "TXT", "SQL"};
-        int idx = com.intellij.openapi.ui.Messages.showChooseDialog(
+        int idx = cn.song.mybatisplus.visualizer.util.ChooseOptionDialogKt.chooseOptionIndex(
                 project,
                 MpSqlVisualizerBundle.message("log.history.export.choose"),
                 MpSqlVisualizerBundle.message("log.history.export"),
@@ -1284,6 +1291,35 @@ public class HistorySqlLogPanel extends JPanel implements Disposable {
         @Override
         public void actionPerformed(AnActionEvent e) {
             UiTextClipboard.copy(SqlLogPanelKt.batchCopySql(entries));
+        }
+    }
+
+    /**
+     * 复制 SQL（按显示模式，T-CopySqlDisplayMode 方案 A）：与 {@link CopySqlAction} 并列的<b>新增</b>入口——
+     * 产物按当前「SQL 显示模式」重排（{@link SqlLogPanelKt#batchCopySql(List, SqlListDisplayMode)} 的 mode 重载）；
+     * 旧入口与 Ctrl+C 产物零变化。
+     */
+    class CopySqlByDisplayModeAction extends AnAction {
+        private final List<LogSqlEntry> entries;
+
+        CopySqlByDisplayModeAction(List<LogSqlEntry> entries) {
+            this.entries = entries;
+        }
+
+        @Override
+        public void update(AnActionEvent e) {
+            e.getPresentation().setIcon(MpvsIcons.Copy);
+            e.getPresentation().setText(MpSqlVisualizerBundle.message("log.history.copyByDisplayMode"));
+        }
+
+        @Override
+        public void actionPerformed(AnActionEvent e) {
+            UiTextClipboard.copy(copyText(PluginSettings.getInstance().sqlListDisplayMode()));
+        }
+
+        /** 复制载荷（按指定模式）——抽成函数供单测（菜单接线 + 三档产物断言）。 */
+        String copyText(SqlListDisplayMode mode) {
+            return SqlLogPanelKt.batchCopySql(entries, mode);
         }
     }
 
