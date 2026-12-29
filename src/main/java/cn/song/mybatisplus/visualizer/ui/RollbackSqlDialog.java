@@ -21,7 +21,6 @@ import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.PathManager;
-import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -164,7 +163,7 @@ public class RollbackSqlDialog extends DialogWrapper {
     /** T-RollbackSnapshotCsvView：「在 CSV 编辑器中打开」生成的临时文件（dispose 时清理未打开的）。 */
     private final List<java.io.File> snapshotTempFiles = new ArrayList<>();
 
-    /** 测试缝：打开临时文件（生产走 FileEditorManager.openFile）。 */
+    /** 测试缝：打开临时文件（生产走 {@link #openSnapshotInEditor}）。 */
     public volatile BiConsumer<VirtualFile, java.io.File> snapshotOpenInEditorForTest = null;
 
     /** 测试缝：headless 无真库/绑定数据源；生产为 null 走 DataSourceSelector.boundConsoleDataSource。 */
@@ -674,9 +673,9 @@ public class RollbackSqlDialog extends DialogWrapper {
         java.io.File file = new java.io.File(
                 tmpDir != null ? tmpDir : PathManager.getTempPath(),
                 "mpsql-rollback-snapshot-" + System.currentTimeMillis() + ".tsv");
-        // T-RollbackSnapshotCsvView：写盘+VFS refresh 属写操作——生产走池线程
-        //（WriteIntentReadAction，对齐 DataSourceSelectorResults 的 refreshVfs 段）；
-        // 单测模式同步执行（池线程在 headless 用例里不派发 EDT 回调，测试无法确定性地观察）。
+        // T-RollbackSnapshotCsvView：写盘+VFS 标记属慢操作——生产走池线程（裸调，无锁；见
+        // {@link #writeSnapshotTempFile} 的 P6 注记）；单测模式同步执行（池线程在 headless 用例里
+        // 不派发 EDT 回调，测试无法确定性地观察）。
         Application app = ApplicationManager.getApplication();
         if (app.isUnitTestMode()) {
             VirtualFile vf = writeSnapshotTempFile(file, text);
@@ -688,7 +687,7 @@ public class RollbackSqlDialog extends DialogWrapper {
             snapshotTempFiles.add(file);
             BiConsumer<VirtualFile, java.io.File> sink = snapshotOpenInEditorForTest;
             if (sink != null) sink.accept(vf, file);
-            else FileEditorManager.getInstance(proj).openFile(vf, true);
+            else openSnapshotInEditor(proj, vf);
             return;
         }
         app.executeOnPooledThread(() -> {
@@ -705,37 +704,50 @@ public class RollbackSqlDialog extends DialogWrapper {
                 if (sink != null) {
                     sink.accept(vf, file);
                 } else {
-                    FileEditorManager.getInstance(proj).openFile(vf, true);
+                    openSnapshotInEditor(proj, vf);
                 }
             }, ModalityState.any());
         });
     }
 
     /**
+     * P4c：打开快照临时文件到编辑器。
+     *
+     * <p>263 起 {@code FileEditorManager.openFile(VirtualFile, boolean)} 标 {@code @Deprecated}（改用
+     * {@code requestOpenFile}，但后者在 263 仍是 experimental，不能碰）；{@code OpenFileDescriptor.navigate(true)}
+     * 在 243/253/263 三版本都非弃用且语义等价（开标签页 + 抢焦点）。两处调用点共用本方法。</p>
+     */
+    private void openSnapshotInEditor(Project proj, VirtualFile vf) {
+        new com.intellij.openapi.fileEditor.OpenFileDescriptor(proj, vf).navigate(true);
+    }
+
+    /**
      * 写临时 TSV 并让 VFS 可见。
      *
-     * <p>写盘在池线程（{@code WriteIntentReadAction}），随后用
-     * {@code com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh} 触发**异步**刷新：
+     * <p>写盘在池线程，随后用 {@code com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh} 触发**异步**刷新：
      * 同步 {@code refreshAndFindFileByIoFile} 会在测试沙盒触发 VFS 根访问限制
      *（VfsRootAccessNotAllowedError），异步标记不触碰根校验。文件内容用文档 API 兜底写入，
      * 保证 CSV 编辑器打开时是完整内容。</p>
+     *
+     * <p>T-UsageViolations P6：**去锁**——本段原包 {@code WriteIntentReadAction.compute}，但两条链都不需要它：
+     * {@code VfsUtil.markDirtyAndRefresh} 字节码只做 markDirty + 异步 refresh（**无写动作**），
+     * {@code LocalFileSystem.findFileByIoFile} 是同文件 cleanupSnapshotTempFiles 一直在用的裸调形态。
+     * 而 {@code WriteIntentReadAction} 是 {@code @ApiStatus.Experimental}，直调会被 verifier 按字节码引用记一次
+     * experimental usage（243 口径 12 处清零目标）。</p>
      */
     @Nullable
     private VirtualFile writeSnapshotTempFile(java.io.File file, String text) {
         try {
-            return WriteIntentReadAction.compute(
-                    (com.intellij.openapi.util.Computable<VirtualFile>) () -> {
-                        java.io.File parent = file.getParentFile();
-                        if (parent != null) parent.mkdirs();
-                        try {
-                            java.nio.file.Files.write(file.toPath(),
-                                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        } catch (java.io.IOException io) {
-                            return null;
-                        }
-                        com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, false, file);
-                        return LocalFileSystem.getInstance().findFileByIoFile(file);
-                    });
+            java.io.File parent = file.getParentFile();
+            if (parent != null) parent.mkdirs();
+            try {
+                java.nio.file.Files.write(file.toPath(),
+                        text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException io) {
+                return null;
+            }
+            com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, false, file);
+            return LocalFileSystem.getInstance().findFileByIoFile(file);
         } catch (Throwable t) {
             if (FatalErrors.isFatal(t)) throw (Error) t;
             return null;
