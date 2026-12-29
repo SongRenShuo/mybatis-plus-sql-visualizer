@@ -52,10 +52,40 @@ final class AgentAttachTarget {
             "-ea", "-da", "-esa", "-dsa", "-server", "-client", "--enable-preview", "-showversion");
     private static final int MAX_TEXT = 256 * 1024;
 
+    /**
+     * 判定结果 + 顺带解析出的主类 FQN（T-LogLaunchIdentity；{@code mainClass} 仅在 APPLICATION 时非空）。
+     *
+     * @param decision  启动入口判定
+     * @param mainClass 主类 FQN（仅 APPLICATION 时非空）
+     */
+    private record MainResolution(
+        /** 启动入口判定。 */
+        Decision decision,
+        /** 主类 FQN（仅 APPLICATION 时非空）。 */
+        String mainClass
+    ) {
+        /** 只有判定、无主类（非 APPLICATION 形态的常态）。 */
+        MainResolution(Decision decision) {
+            this(decision, null);
+        }
+    }
+
     /** ProcessHandle.Info API 已用本地 JDK17 javap 核实；仅访问指定 pid。 */
     static Decision inspect(long pid, Object handler, boolean readLaunchFiles) {
+        return inspectResolved(pid, handler, readLaunchFiles).decision();
+    }
+
+    /**
+     * T-LogLaunchIdentity：与 {@link #inspect} 同一套解析，但<b>顺带返回主类 FQN</b>（仅在判为 APPLICATION 时）。
+     * 判定/语义与 {@link #inspect} 逐字一致（helper / 非 Java / 无法解析 → null），存量调用方零改动。
+     */
+    static String resolveMainClass(long pid, Object handler, boolean readLaunchFiles) {
+        return inspectResolved(pid, handler, readLaunchFiles).mainClass();
+    }
+
+    private static MainResolution inspectResolved(long pid, Object handler, boolean readLaunchFiles) {
         if (pid == ProcessHandle.current().pid()) {
-            return Decision.HELPER;
+            return new MainResolution(Decision.HELPER);
         }
         ProcessHandle handle = safely(() -> ProcessHandle.of(pid).orElse(null));
         ProcessHandle.Info info = handle == null ? null : safely(handle::info);
@@ -68,8 +98,8 @@ final class AgentAttachTarget {
             List<String> full = new ArrayList<>(args.length + 1);
             full.add(command);
             full.addAll(List.of(args));
-            Decision result = classify(full, fileReader, jarReader, unavailable);
-            if (result != Decision.UNKNOWN) {
+            MainResolution result = classify(full, fileReader, jarReader, unavailable);
+            if (result.decision() != Decision.UNKNOWN) {
                 return result;
             }
         }
@@ -97,16 +127,16 @@ final class AgentAttachTarget {
             if (command != null && raw.startsWith(command + " ")) {
                 List<String> tail = tokenize(raw.substring(command.length()), false);
                 if (tail == null) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 List<String> full = new ArrayList<>(tail.size() + 1);
                 full.add(command);
                 full.addAll(tail);
                 return classify(full, fileReader, jarReader, unavailable);
             }
-            return classifyCommand(raw, fileReader, jarReader, unavailable);
+            return classifyCommandResolved(raw, fileReader, jarReader, unavailable);
         }
-        return Decision.UNKNOWN;
+        return new MainResolution(Decision.UNKNOWN);
     }
 
     static Decision classifyCommand(String command) {
@@ -116,24 +146,40 @@ final class AgentAttachTarget {
 
     static Decision classifyCommand(String command, Function<String, String> argFile,
                                     Function<String, String> jarMain, Decision unavailable) {
+        return classifyCommandResolved(command, argFile, jarMain, unavailable).decision();
+    }
+
+    /** T-LogLaunchIdentity：命令行 → 主类 FQN（仅 APPLICATION；其余形态 null）。测试缝/采集链共用。 */
+    static String resolveMainClassFromCommand(String command) {
+        return resolveMainClassFromCommand(command, AgentAttachTarget::readArgFile, AgentAttachTarget::readJarMain,
+                Decision.UNKNOWN);
+    }
+
+    static String resolveMainClassFromCommand(String command, Function<String, String> argFile,
+                                              Function<String, String> jarMain, Decision unavailable) {
+        return classifyCommandResolved(command, argFile, jarMain, unavailable).mainClass();
+    }
+
+    private static MainResolution classifyCommandResolved(String command, Function<String, String> argFile,
+                                                          Function<String, String> jarMain, Decision unavailable) {
         List<String> tokens = tokenize(command, false);
         if (tokens == null) {
-            return Decision.UNKNOWN;
+            return new MainResolution(Decision.UNKNOWN);
         }
         return classify(tokens, argFile, jarMain, unavailable);
     }
 
-    private static Decision classify(List<String> command, Function<String, String> argFile,
-                                     Function<String, String> jarMain, Decision unavailable) {
+    private static MainResolution classify(List<String> command, Function<String, String> argFile,
+                                           Function<String, String> jarMain, Decision unavailable) {
         String first = command.isEmpty() ? null : command.get(0);
         if (first == null) {
-            return Decision.UNKNOWN;
+            return new MainResolution(Decision.UNKNOWN);
         }
         String executable = first.replace('\\', '/');
         int slash = executable.lastIndexOf('/');
         executable = (slash >= 0 ? executable.substring(slash + 1) : executable).toLowerCase();
         if (!JAVA_EXECUTABLES.contains(executable)) {
-            return Decision.NON_JAVA;
+            return new MainResolution(Decision.NON_JAVA);
         }
         List<String> tokens = new ArrayList<>(command.subList(1, command.size()));
         int i = 0;
@@ -145,20 +191,20 @@ final class AgentAttachTarget {
             if (expandFiles && token.startsWith("@") && !token.startsWith("@@")) {
                 String text = argFile.apply(token.substring(1));
                 if (text == null) {
-                    return unavailable;
+                    return new MainResolution(unavailable);
                 }
                 expandedBytes += text.length();
                 if (expandedBytes > MAX_TEXT) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 List<String> expanded = tokenize(text, true);
                 if (expanded == null) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 // Java argfiles 不支持递归。拒绝猜测嵌套形态，避免无限展开或误取后续参数。
                 for (String e : expanded) {
                     if (e.startsWith("@")) {
-                        return Decision.UNKNOWN;
+                        return new MainResolution(Decision.UNKNOWN);
                     }
                 }
                 tokens.remove(i);
@@ -174,21 +220,21 @@ final class AgentAttachTarget {
             } else if (token.equals("-jar")) {
                 String jar = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
                 if (jar == null) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 String main = jarMain.apply(jar);
-                return main != null ? classifyMain(main, List.of(), null, 0) : unavailable;
+                return main != null ? classifyMain(main, List.of(), null, 0) : new MainResolution(unavailable);
             } else if (token.equals("-m") || token.equals("--module")) {
                 String module = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
                 if (module == null) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 return moduleMain(module);
             } else if (token.startsWith("--module=")) {
                 return moduleMain(token.substring(token.indexOf('=') + 1));
             } else if (OPERAND_OPTIONS.contains(token)) {
                 if (i + 1 >= tokens.size()) {
-                    return Decision.UNKNOWN;
+                    return new MainResolution(Decision.UNKNOWN);
                 }
                 i += 2;
             } else if (startsWithOperandOption(token)) {
@@ -199,13 +245,13 @@ final class AgentAttachTarget {
                     || token.startsWith("-ea:") || token.startsWith("-da:")) {
                 i++;
             } else if (token.startsWith("-") || token.startsWith("@")) {
-                return Decision.UNKNOWN;
+                return new MainResolution(Decision.UNKNOWN);
             } else {
                 List<String> rest = i + 1 <= tokens.size() ? List.copyOf(tokens.subList(i + 1, tokens.size())) : List.of();
                 return classifyMain(token, rest, launcherMain, 0);
             }
         }
-        return Decision.UNKNOWN;
+        return new MainResolution(Decision.UNKNOWN);
     }
 
     private static boolean startsWithOperandOption(String token) {
@@ -217,16 +263,16 @@ final class AgentAttachTarget {
         return false;
     }
 
-    private static Decision moduleMain(String module) {
+    private static MainResolution moduleMain(String module) {
         if (module.indexOf('/') >= 0) {
             return classifyMain(module.substring(module.indexOf('/') + 1), List.of(), null, 0);
         }
-        return Decision.UNKNOWN;
+        return new MainResolution(Decision.UNKNOWN);
     }
 
-    private static Decision classifyMain(String main, List<String> args, String launcherMain, int depth) {
+    private static MainResolution classifyMain(String main, List<String> args, String launcherMain, int depth) {
         if (depth > 4 || main.isBlank()) {
-            return Decision.UNKNOWN;
+            return new MainResolution(Decision.UNKNOWN);
         }
         // 243 idea_rt.jar javap：AppMainV2 优先 system property，否则 args[0]。
         if (main.equals("com.intellij.rt.execution.application.AppMainV2")
@@ -234,7 +280,7 @@ final class AgentAttachTarget {
             String actual = launcherMain != null ? launcherMain
                     : (!args.isEmpty() ? args.get(0) : null);
             if (actual == null) {
-                return Decision.UNKNOWN;
+                return new MainResolution(Decision.UNKNOWN);
             }
             List<String> rest = launcherMain == null && !args.isEmpty()
                     ? List.copyOf(args.subList(1, args.size()))
@@ -244,7 +290,7 @@ final class AgentAttachTarget {
         if (main.equals("com.intellij.rt.execution.CommandLineWrapper")) {
             // args[0] 是 classpath 文件；可选 @vm_params file、@app_params file，随后才是 main。
             if (args.isEmpty()) {
-                return Decision.UNKNOWN;
+                return new MainResolution(Decision.UNKNOWN);
             }
             int index = 1;
             if (!args.get(0).endsWith(".jar")) {
@@ -256,7 +302,7 @@ final class AgentAttachTarget {
                 }
             }
             if (index >= args.size()) {
-                return Decision.UNKNOWN;
+                return new MainResolution(Decision.UNKNOWN);
             }
             String actual = args.get(index);
             List<String> rest = index + 1 <= args.size()
@@ -265,10 +311,10 @@ final class AgentAttachTarget {
             return classifyMain(actual, rest, null, depth + 1);
         }
         if (HELPER_CLASSES.contains(main) || main.startsWith("org.jetbrains.idea.maven.server.")) {
-            return Decision.HELPER;
+            return new MainResolution(Decision.HELPER);
         }
         // 不整包封禁 com.intellij/org.jetbrains；JUnitStarter 和合法用户应用仍可捕获。
-        return Decision.APPLICATION;
+        return new MainResolution(Decision.APPLICATION, main);
     }
 
     /** 命令行只解引号，不吞 Windows 路径反斜杠；argfile 另按 Java 引号/注释/续行规则解析。 */
