@@ -1,0 +1,42 @@
+# T-SyncK2JMaster182 车道 A（converter 车道）——gap2 测试段收官（2026-12-15 接力代理核验重写）
+
+# 生产真缺（生产段由 laneA7 波次落地，非本接力范围，维持原清单）
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/EasyQueryConverter.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/QuerydslConverter.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/HqlConverter.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/JpaAliasTableResolver.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/JpaCrudOperationConverter.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/JpqlConverter.kt
+src/main/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/PartTreeParser.kt
+
+# 测试真缺（15/15 全落实：承载件全部在 k2j 测试树、用例数与 master 增量对齐）
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/EasyQueryTraceTest.kt
+    → 直取 EasyQueryTraceTest.kt（BasePlatformTestCase PSI 测试，k2j 树无同名 Java 承载件，直取即生效）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/EmbeddedPathNoSilentDropTest.kt
+    → 直取 EmbeddedPathNoSilentDropTest.kt（10 用例，JUnit4 BasePlatformTestCase）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/MdsResidualEmitTraceTest.kt
+    → 直取 MdsResidualEmitTraceTest.kt（12 用例）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/MpjFillConverterTest.kt
+    → Java 承载件 MpjFillConverterTest.java（13 用例；接力代理收编补 D311 join 别名 t1/timex 口径 + assertFalse import）——既有 87f07bc2e 转译 + 351d71b45 增量
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/MpjJoinExtConverterTest.kt
+    → Java 承载件 MpjJoinExtConverterTest.java（25 用例 = 既有 21 + 本轮移植 4 件 D311 join 全局序号：多个无别名 join 按 t1/t2、显式别名占号、字符串 SQL join 不占号、from 子查询不占号）——87f07bc2e 转译 + 04d34bdf1 本轮增量
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/QuerydslResidualTraceTest.kt
+    → 直取 QuerydslResidualTraceTest.kt（14 用例）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/UpdateDeleteMpjConverterTest.kt
+    → Java 承载件 UpdateDeleteMpjConverterTest.java（32 用例；接力收编补 D311 口径）——既有转译 + 351d71b45 增量
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/UpdateJoinDeleteJoinConverterTest.kt
+    → Java 承载件 UpdateJoinDeleteJoinConverterTest.java（13 用例 = 既有 11 + 本轮移植 2 件 D311 delete 目标别名：delete(Class)→join 序号 t1、deleteAll→主别名+join 序号）——87f07bc2e 转译 + 5112a9aad 本轮增量
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/XbatisResidualEmitTraceTest.kt
+    → 直取 XbatisResidualEmitTraceTest.kt（6 用例）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/DerivedQueryConverterTest.kt
+    → Java 承载件 DerivedQueryConverterTest.java（57 用例）——既有 f018a9d7f 转译 + 351d71b45 增量
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/MapParamsConverterTest.kt
+    → 直取 MapParamsConverterTest.kt（30 用例，依赖 MapParamsConverter.java laneA1 已落地）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/MapParamsDemoPipelineTest.kt
+    → 直取 MapParamsDemoPipelineTest.kt（4 用例，HeavyPlatformTestCase）；编译依赖 MapParamsQueryLocator.java 由本接力从 lane/k2j-sync182-psiB 借调入主——8da7bd15a 借调 + 8a0efd81b 直取
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/MapParamsGenericBaseDemoPipelineTest.kt
+    → 直取 MapParamsGenericBaseDemoPipelineTest.kt（4 用例，HeavyPlatformTestCase）；同上依赖借调 MapParamsQueryLocator.java——8da7bd15a 借调 + 8a0efd81b 直取
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/MapParamsWriteConverterTest.kt
+    → 直取 MapParamsWriteConverterTest.kt（16 用例）——383dfea01
+[x] src/test/kotlin/cn/song/mybatisplus/visualizer/converter/jpa/PartTreeParserTest.kt
+    → Java 承载件 PartTreeParserTest.java（114 用例；接力收编补 PartTree 缩写用例）——既有 abe9fbcda 转译 + 95a3cb147/351d71b45 增量

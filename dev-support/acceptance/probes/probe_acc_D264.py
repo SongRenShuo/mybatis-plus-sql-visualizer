@@ -11,11 +11,12 @@ import time
 
 REPO = r'F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer'
 DEMO = r'F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo'
-for p in (REPO + '/dev-support/acceptance', REPO + '/record'):
+for p in (REPO + '/dev-support/acceptance', REPO + '/dev-support/acceptance/probes', REPO + '/record'):
     if p not in sys.path:
         sys.path.insert(0, p)
 
 import bc_common as bc
+import demo_layout  # T-DemoLayoutSync：demo 仓物理布局双探测
 
 bc.DEV_TREE = REPO
 bc.SHOTS_DIR = os.path.join(REPO, 'build', 'accept-243', 'shots')
@@ -50,7 +51,9 @@ def residue(pid):
             if wpid == pid and not ((r[2] - r[0]) >= 1600 and (r[3] - r[1]) >= 950)]
 
 XP = "//div[@class='EditorComponentImpl']"
-REL = 'custom-wrapper-demo/src/main/java/cn/song/customwrapperdemo/service/WrapperToolClassQueryService.java'
+REL = demo_layout.relative_path(DEMO, 'custom-wrapper-demo', 'src', 'main', 'java',
+                                'cn', 'song', 'customwrapperdemo', 'service',
+                                'WrapperToolClassQueryService.java')
 QUERY = 'customwrapperdemo/service/WrapperToolClassQueryService.java'
 ITEMS = [('D264-a', 39, 'viaSingleLayerHelper'), ('D264-b', 50, 'viaNestedHelperTwoLevels'),
          ('D264-c', 61, 'viaHelperReturnReassigned'), ('D264-d', 70, 'viaHelperBuildsWrapper'),

@@ -139,11 +139,18 @@ tasks {
         // -Dmpvs.update.manifest.url 转发保留：显式传参时仍可用（属性缺席为空，无副作用）。
         // 清单 URL 转发必须在执行期读——配置期 System.getProperty 被配置缓存冻结
         //（runIdeHotSwap 同款修复，见该任务注释）
+        // SEC-04：非 https 覆盖默认被拒（回落官方源）——本地回环验证的逃生开关
+        // mpvs.update.manifest.url.allowHttp 必须同路转发，否则 dev-support 与 .run 里
+        // 写死的 http://localhost 清单会被静默忽略（真机走查退化成「一直读官方源」）。
         jvmArgumentProviders.add(CommandLineArgumentProvider {
-            System.getProperty("mpvs.update.manifest.url")
-                ?.takeIf { it.isNotBlank() }
-                ?.let { listOf("-Dmpvs.update.manifest.url=$it") }
-                ?: emptyList<String>()
+            listOfNotNull(
+                System.getProperty("mpvs.update.manifest.url")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "-Dmpvs.update.manifest.url=$it" },
+                System.getProperty("mpvs.update.manifest.url.allowHttp")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "-Dmpvs.update.manifest.url.allowHttp=$it" },
+            )
         })
     }
 }
@@ -184,11 +191,17 @@ intellijPlatformTesting {
                 // 清单 URL 转发必须在执行期读（jvmArgumentProviders 每次执行求值）——配置期
                 // System.getProperty 会被配置缓存冻结：首次无 -D 的运行存下空配置，后续带
                 // -D 的运行不再转发（实证：11:21 会话 URL 已转发系旧路径，CC 风险仍在）
+                // SEC-04：逃生开关同转发——本任务配套的 hotswap-local-server.py 恒起
+                // http://localhost:8919，不转发 allowHttp 则本地清单覆盖会被静默拒绝
                 jvmArgumentProviders.add(CommandLineArgumentProvider {
-                    System.getProperty("mpvs.update.manifest.url")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { listOf("-Dmpvs.update.manifest.url=$it") }
-                        ?: emptyList<String>()
+                    listOfNotNull(
+                        System.getProperty("mpvs.update.manifest.url")
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { "-Dmpvs.update.manifest.url=$it" },
+                        System.getProperty("mpvs.update.manifest.url.allowHttp")
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { "-Dmpvs.update.manifest.url.allowHttp=$it" },
+                    )
                 })
                 // 本地服务随任务生命周期自动起停：doFirst 起 hotswap-local-server.py（端口被占
                 // 则复用不接管——pid 文件留空，清理任务即无害空转）；finalizedBy 清理保证 IDE

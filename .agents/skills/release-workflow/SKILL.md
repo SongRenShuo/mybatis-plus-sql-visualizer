@@ -60,7 +60,7 @@ git reset HEAD                          # 必须！同步主 index 到 HEAD
 | 3 | `gradle.properties` | `version=` |
 | 4 | `gradle/plugin-change-notes.html` | 新 `<h2>v{版本}</h2>` 块置顶 |
 | 5 | `plugin.xml <description>` | 仅新能力类别时并入一条 |
-| 6 | `update/preview.update.json` | 版本号 + downloadUrl + changeNotes（与 #4 逐字一致）+ publishDate + sinceBuild |
+| 6 | `update/preview.update.json` | 版本号 + downloadUrl + changeNotes（与 #4 逐字一致）+ publishDate + sinceBuild；**SEC-10 起另加 `sha256`（zip 64 位小写 hex）+ `signature`（Ed25519 Base64）——二者依赖最终构建的 zip，须在 release/publish CI 跑完后回填进 preview，再交用户拷进 update.json（见 §9 步骤 3b）** |
 | 7 | `marketplace-custom-page.html` | 功能矩阵行 |
 | 8 | `docs/MEMORY.md` + `docs/变更记录.md` | 索引最新在上，发行条目随发行提交落账 |
 
@@ -81,6 +81,13 @@ git reset HEAD                          # 必须！同步主 index 到 HEAD
 - 双通道正文不对齐：GitHub 由 CI 拼「本版变更 + 元信息 + `<details>` 折叠历史」，Gitee 用发行说明全文；说明尾部带一行 `构建记录：https://github.com/SongRenShuo/mybatis-plus-sql-visualizer/actions/runs/{run_id}`（清单 RC-P4b）。run id 未知时留占位，别编；CI 生成的 GitHub 正文已自带这一行，不需要再 PATCH GitHub。
 - 转正时删掉被吸收的 beta 块 + `CHANGELOG.md` 对应 beta 段，按能力面合并，细目靠内测说明留档（清单 §1.2）。
 - 已发布段准入看产物不看提交：条目能力必须在该版本 tag 的树里找得到落点（`Gitee自动发行工作流-说明文档.md:116-135`）。
+
+**开发实时看板全自动链路的发版配合（2026-12-29）**：官网 `/about/dev-board` 与管理后台 `/dev-board` 由 Worker 每 5 分钟自动采 GitHub Releases / Actions / Marketplace / `update.json`，**不读仓内 `CHANGELOG.md` / `docs/变更记录.md`**，所以上述八处同步与「提交即回填 / 发行批只核对」规范一条都不能省；但发版动作要配合看板这条链路：
+
+- **GitHub Release notes 是看板发布流主数据源**：`sanitizeNotes` 优先抓 `<ul><li>`、去 HTML 实体、词边界截断 72 字、只取前 3 条，同批重复 summary 收敛「与 `<version>` 同批变更要点」。发行说明/Gitee 正文与 Release notes 的要点保持「新增→修复→优化」顺序、用 `<li>` 写精简条目，别堆长段落或纯代码块，否则看板摘要会空或截断。
+- **在研条目自动流转靠关键词命中**：`inferReleaseTags()` 只用 9 组白名单关键词匹配 **stable** release notes——`mpj+fill`、`控制台日志`（或 `console+log`）、`wrapper+静态解析`（或 `wrapper+sql+预览`）、`sql 历史`/`慢查询`、`mcp+工具`、`jooq`/`jimmer`/`fluent mybatis`/`dbvisitor`、`jpa+派生`、`wrapper+链`、`mybatis-flex`。命中后只写内部 `releaseTag`，真 tag 发布后 `applyReleaseTransitions` 自动转「已发布」并标 `ci_auto`、写审计；**新主题未命中不会自动流转**，发版后在后台「自动校核建议」点采纳或手动改阶段。
+- **pre-release 标记决定 STABLE/BETA 双轨**：内测版勾 pre-release，正式版不勾；`update/update.json` 仍只有用户本人改（看板将其作辅助源，改错会让渠道版本与 Marketplace 不一致）。
+- **审核门仍人工**：在研条目 `visible` 公开开关只能人工翻（采纳「建议公开」需二次确认），需求池 FR 单的发布版本号、评论与关单也仍人工，看板只聚合 `fbSummary` 数字、不写 FR 表。发版后顺手看一眼后台「自动校核建议」并采纳即可。
 
 提交信息写 UTF-8 文件 `git commit -F <msg>`（Git Bash 反引号会被命令替换吃掉）；`src/main` 用户可感改动随提交回填 `[Unreleased]`（AGENTS.md 第 6 条），发行批只核对不补账。
 
@@ -162,10 +169,21 @@ CI 侧已知形态：tag 落在检出树 `HEAD` 而非 `github.sha`（build-plug
 
 ## 6. 双通道：GitHub → Gitee
 
+**按发行形态选命令，`--prerelease` 只属于内测**（与权威清单 RC-R2 的不带 flag 通用形态一致）：
+
+内测版（`{版本}` 带 `-beta.N`，Gitee 发行版 `prerelease=true`）：
 ```
 python dev-support/gitee-release.py --version {版本} --notes {notes路径} --from-github --prerelease --yes
 python dev-support/gitee-release.py --version {版本} --prerelease --verify-only --yes
 ```
+
+正式版（`{版本}` 纯数字，Gitee 发行版 `prerelease=false`）——上面两条的 `--prerelease` 一律去掉：
+```
+python dev-support/gitee-release.py --version {版本} --notes {notes路径} --from-github --yes
+python dev-support/gitee-release.py --version {版本} --verify-only --yes
+```
+
+⚠️ `--verify-only` 的 prerelease 期望值取自命令行参数、与 Gitee 上发行版的 `prerelease` 断言相等。正式版复核若照抄内测示例带了 `--prerelease`，会在 `[1/3]` 抛 `prerelease mismatch: expected True, got False`——这是**复核命令写错**，不是发行版出错（2026-12-16 v2026.12.16 正式版实证：去掉 flag 重跑即 `[3/3] Verified`）。先看版本串是否带 `-beta.N` 再判，别急着判发行失败或重建发行版。
 
 - `--from-github` 是 Gitee 拿到门禁产物的唯一通路（LESSONS L30）：取 GitHub Release 同名附件、不重新打包、沿用 prerelease、检查 Gitee tag 已推、摘要后人工 `yes` 确认（非交互须 `--yes`）。判据 `[3/3] Verified` + 附件 sha256 OK。
 - 本地同名 zip 与 GitHub 附件哈希不同时脚本拒绝覆盖，按提示把本地 zip 移出 `build/distributions/`（留存 `.local/dist-stash/`）再续跑（gitee-release.py:320-327；docs/变更记录.md 11.14-beta.1 / 11.15-beta.1 两轮实证）。根因是 `MPV-Build` 时间戳每次构建唯一，本地包与 CI 包永不同哈希。下载走可续传 `Range` + 服务端 `assets[].digest` 判据，别拿「重试」当万灵药（L51）。
@@ -199,6 +217,7 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 1. 把 CI 结论、run id、tag 指向提交、GitHub Release id/prerelease/附件字节数/sha256、Gitee 发行版 id 与 `--verify-only` 读数回填 `docs/变更记录.md` 的发行条目，同步 `docs/MEMORY.md` 索引行，并补齐发行说明尾部的构建记录行（清单 RC-P4b）。**读数未知就写「CI 读数待回填」，不编造 run id / Release id**。落账是发行后补账提交，不进 tag（2026-11-14 正式版、2026-11-15 内测版先例）。
 2. 若只有 Gitee 正文需要补构建记录行：用 by-id `PATCH /releases/{id}` 只改 body（三字段必带），GitHub 正文由 CI 模板生成已自带该行，不要动附件。
 3. 核对 `update/preview.update.json` 指向本版；`update/update.json` 由用户本人独立单文件提交 `preview → update`（Gitee raw 是自更新清单源），会话报告只写「待用户手改」（清单 RC-R3、AGENTS.md 第 7 条）。
+3b. **SEC-10 签名回填（release/publish CI 跑完后、用户 copy 之前，会话侧）**：CI publish job 已用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary 与 `plugin-signature` 产物里 → `gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json` 后，再交用户整份拷 `preview → update.json`（update.json 仍只用户改）。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。此项仅在 SEC-10 已上线的版本生效。
 4. Marketplace 侧按 §7 三档记结论；在审状态每轮调研复读旗标。
 5. `parallel_tasks.py done --name release-<版本>` 注销登记（禁裸 done）。
 6. 若为 beta 系列：下一发 beta 重复本流程，changeNotes 块替换为本发累计内容。

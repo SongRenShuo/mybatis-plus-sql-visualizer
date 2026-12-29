@@ -6,9 +6,9 @@
   L67「待真正依赖JAR嵌入前缀」；已验残段（L162）：jpa-jar-model-demo 宿主生成
   `wms_inventory_jar_demo`、`sku_inventory_status`、`item_key_lot_info_received_date`、
   未串兄弟模型（frame-b613912f）——本脚本把该形态固化为可复跑的自动化断言面。
-- 夹具：`jpa-jar-model-lib/src/main/java/cn/song/jarlib/entity/WmsInventoryEntity.java`
+- 夹具：`jpa/jpa-jar-model-lib/src/main/java/cn/song/jarlib/entity/WmsInventoryEntity.java`
   （@Table(name="wms_inventory_jar_demo")，三个 @Embedded 零注解）；宿主唯一 HQL 出处
-  `jpa-jar-model-demo/.../WmsInventoryJarQueryService.java` L44 起（拼接变量形态）与 L63 起
+  `jpa/jpa-jar-model-demo/.../WmsInventoryJarQueryService.java` L44 起（拼接变量形态）与 L63 起
   （StringBuffer 形态）；模块注释明示缺陷回归判据：**列名丢嵌入段前缀（base_qty/inventory_status/
   received_date）即复现报障缺陷**。
 
@@ -26,6 +26,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 工具层在 acceptance/
 
+import demo_layout  # 同目录：demo 仓物理布局双探测（T-DemoLayoutSync）
 import bc_common as bc
 from bc_common import Reporter, front, shot, esc
 import pyautogui
@@ -92,7 +93,7 @@ def main():
 
     rep.step("3 切宿主负对照：打开兄弟宿主 jpa-embedded-prefix-demo 的同名形态文件，表名应互不串")
     # 兄弟宿主文件存在性先证（工程里两个宿主并存），断言面=各自预览各报各表（截图对）
-    emb = os.path.join(bc.DEMO_ROOT, "jpa-embedded-prefix-demo")
+    emb = demo_layout.path(bc.DEMO_ROOT, "jpa-embedded-prefix-demo")
     rep.check(os.path.isdir(emb), "兄弟宿主 jpa-embedded-prefix-demo 在工程中",
               "兄弟宿主目录缺失——切宿主对照只剩单侧证据")
     if os.path.isdir(emb):

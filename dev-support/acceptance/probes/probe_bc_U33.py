@@ -31,12 +31,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 工具层在 acceptance/
 
+import demo_layout  # 同目录：demo 仓物理布局双探测（T-DemoLayoutSync）
 import bc_common as bc
 from bc_common import Reporter, front, shot, esc
 import pyautogui
 
-NATIVE_CFG = os.path.join(bc.DEMO_ROOT, "native-mybatis-demo", "src", "main", "resources", "mybatis-config.xml")
-NATIVE_SRC = os.path.join(bc.DEMO_ROOT, "native-mybatis-demo", "src", "main", "java")
+NATIVE_CFG = demo_layout.path(bc.DEMO_ROOT, "native-mybatis-demo", "src", "main", "resources", "mybatis-config.xml")
+NATIVE_SRC = demo_layout.path(bc.DEMO_ROOT, "native-mybatis-demo", "src", "main", "java")
 
 
 def generated_files():

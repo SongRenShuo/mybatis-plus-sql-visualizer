@@ -86,7 +86,7 @@
 | 3 | `gradle.properties` | `version=`（内测追加 `-beta.N`） |
 | 4 | `gradle/plugin-change-notes.html` | 新 `<h2>v{版本}</h2>` 块置顶 |
 | 5 | `plugin.xml` `<description>` | 仅出现新能力类别时并入一条，无新类别不动 |
-| 6 | `update/preview.update.json` | 新版本号 + downloadUrl + changeNotes（与 #4 同文案）+ publishDate + sinceBuild |
+| 6 | `update/preview.update.json` | 新版本号 + downloadUrl + changeNotes（与 #4 同文案）+ publishDate + sinceBuild；**SEC-10 起追加 `sha256`（zip 64 位小写 hex）+ `signature`（Ed25519 Base64，CI 用 secret `UPDATE_SIGNING_KEY` 签），二者依赖最终 zip，须在 release CI 跑完后回填（见 RC-R2b）** |
 | 7 | `marketplace-custom-page.html` | 功能矩阵行 + 「为什么选它」按能力类别判定 |
 | 8 | `docs/MEMORY.md` + `docs/变更记录.md` | 发行说明索引最新在上，总册按日期倒序补齐 |
 
@@ -220,6 +220,7 @@
   （一轮跑的时长），过期自动重拉；`--tag` 显式指定的场合**一律现场拉取**。此前缓存永不过期，
   导致「刚建完发行版就镜像」被旧清单过滤成 `没有匹配的 tag`（看着像 tag 命名问题），批量模式还会
   **静默漏镜像**缓存之后发布的版本。排障时先看脚本开头是否打印「拉取 Gitee releases…」。
+- [ ] RC-R2b **SEC-10 签名/摘要回填 preview（会话侧，release/publish CI 跑完后、RC-R3 之前）**：CI publish job 用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary + `plugin-signature` 产物；`gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json`（供 RC-R3 用户整份拷进 update.json）。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。仅 SEC-10 已上线版本适用；`update.json` 仍归用户，会话不碰。
 - [ ] RC-R3 update.json 收尾（**仅用户本人操作，AI 会话一律不得代改**）：发行后由用户独立单文件提交 `preview.update.json → update.json`（Gitee raw 为自更新清单源）。判据：`update/update.json` 的 version 与 downloadUrl 指向本版 tag 路径，浏览器打开 downloadUrl 能下载。会话侧的发行职责止于 RC-R2 + RC-R7 回读通过，报告里只写「update.json 待用户手改」。
 - [ ] RC-R3b 内测清单推进（RC-R3 之后做；`update/plugins.xml` 与 `update/update.json` 必须指向同一个内测版）：把本版 zip 单独放进一个空目录，`python -I dev-support/repo/gen-plugins-xml.py --dist-dir <该目录>`，再跑 `python -I dev-support/repo/validate-plugins-xml.py`，清单与 `update.json` 同批提交。判据：校验器退出码 0。**别用生成器的默认参数**——正式版发出去之后包目录里语义序最新的是正式版包，默认运行会把正式版写进内测清单（校验器同样判红）。这一步会话侧可以代跑（生成器只从包里读事实，不手填），`update.json` 仍归用户本人。反例：2026-12-13 回看，清单停在 `2026.12.10-beta.1` 而 `update.json` 已是 `2026.12.12-beta.1`，其后唯一的一个内测版没有重生成，线上 raw 清单也一直是旧条目；当时校验器对「版本不同」只报 `[INFO]`，现已改成判红。用法与读数见 `dev-support/repo/README.md` §1.1 / §1.2。
 - [ ] RC-R4 Marketplace 上传：`build/distributions/*.zip` 经网页表单上传（首次必须网页手工；后续可 `./gradlew publishPlugin -PintellijPlatformPublishingToken=…`）。表单：Apache-2.0 + 源码链接 **`https://github.com/SongRenShuo/mybatis-plus-sql-visualizer`**（2026-10-22 起改填 GitHub 镜像；Gitee 仍为主仓）+ tags + 截图（1200×760）。

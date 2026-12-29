@@ -4,23 +4,143 @@
 
 ## [Unreleased]
 
-### Added
-- **MCP 覆盖度自证（D334）**：explain/mapper_check 成功响应新增 checksExecuted/checksSkipped 两字段，机判检查执行与跳过原因；11 工具数与执行链不变。
-- **`in(col, 集合字面量)` 预览出真值（FR-0051 / D331，`de27706f2`）**：`Arrays.asList` / `List.of` 等逐元素展开成 `IN ('a', 'b')`；空字面量省略条件但留痕；无实体泛型改给可见警示。
-- **集合值输入支持「粘贴多值…」（FR-0052 / D332，`39311f216`）**：五个列表值框新增按钮，弹窗粘多行/带引号文本，规范化成单行逗号写回；单值原样不改写。
+## [2026.12.29-beta.1] - 2026-12-29
 
-### Changed
-- **LightEdit 下 MCP 工具注册改应用级入口（T-McpLightEditRegistration）**：单文件启动也能注册 `sqlv_` 工具；该入口平台 EP 非 dynamic，插件热更新时回落重启生效。
-- **预览长 SQL 按视口软折行（D335）**：长行在面板宽度内折行显示，不再横向滚动；SQL 文本与复制产物逐字不变。
-- **多值输入改框内图标 + 对话框回显当前值（FR-0053 / D333）**：五个列表值框旁的「…」按钮换成框内列表图标，值框拿回被吃掉的宽度；对话框回显框内当前值、不再读剪贴板，光标置末尾，底部显示已识别项数，Ctrl+Enter 确认。
+> 范围＝上一正式版 `2026.12.28`（tag @ `4a3ca6d6c`）之后到本版发行提交的 52 笔，触及 `src/main` 的非 merge 提交 10 笔，用户可见增量 5 项（新功能 1 / 修复 4）——FR-0068 注解与 XML 源码 SQL 就地格式化（含 Ctrl+Alt+L 条件接管，6 笔，合流 `de08b6e49`）与已登记的 FR-0065 / BB-0010 / FR-0066 / FR-0067 四项修复；其余为计划、调研、验收、索引、看板与发行读数回填，用户不可见。细目与任务号 / 提交号见 `docs/发行说明/20261229-2105-内测-beta.1-注解与XML源码SQL就地格式化与四项修复-内测说明.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Added
+
+- **注解与 XML 源码 SQL 就地格式化（FR-0068，`f0de2d07f`）**：编辑器右键新增「格式化注解/XML 中的 SQL」，支持全字面量注解与 mapper XML 语句体，四元安全指纹保动态标签骨架与占位符原文，单步 Ctrl+Z 回退
+- **Ctrl+Alt+L 条件接管源码 SQL 格式化（FR-0068，`eb5eb2fde`）**：光标在 SQL 区域时就地格式化、其余逐字节委托平台原生 Reformat，键位跟随活动 keymap 且无新增设置开关
 
 ### Fixed
 
-- **Wrapper 链上的纯开关不再报「无法静态解析」（D336，`bb4a70266`）**：`checkSqlInjection` / `enableAutoMapping` / `disableAutoMapping` 不产出 SQL，此前预览面板出红字像条件丢了。
-- **UPDATE/DELETE 预览补上非阻断降级说明（T-MapParamsWriteWarnings）**：条件块/循环 put、`putAll` 源不可解析等提示不再被写路径吞掉，与读预览同口径。
-- **条件 Map 的 `putAll` 与条件块内的 `put` 不再静默丢条件（`d6225fa`）**：源可静态解析的 `putAll` 按源码位置合并；条件块/循环内 put、重新赋值等判不了的形态保留已知条件并给出可见提示，不再只显示「无 WHERE 条件」。
-- **条件 Map 先落局部变量、再逐条 `put` 的写法不再丢 WHERE（`2f34000`）**：`params.put(...)` 逐条并入还原，预览出完整条件与排序，不再退化成全表查询。
-- **自研 JPA 通用基类 Map 查询（T-JpaGenericCoreMapParams）**：子类调用可按实体实参解析，支持 likeR/likeL 等用户算子，实体解析失败时给出可见原因。
+- **回滚 SQL 带引号主键匹配修复（FR-0065，`d2257c41f`）**：主键列匹配前归一化标识符引号与表.列，传 id 可匹配 "id"/`id`/[id]，不再误报未提供主键列
+- **MCP 工具省略可选参数调用失败（BB-0010，`5ca62fff6`）**：动态壳类补上 Kotlin 默认参数的 `$default` 静态桥，9 个带默认参数的工具省略可选参数不再报错
+- **「日志 → SQL」粘贴后自动还原（FR-0066，`26febb437`）**：输入区贴入日志 400ms 后自动转出 SQL，提示文案补齐 MyBatis / Hibernate / JdbcTemplate / ShardingSphere 四族格式
+- **SQL 预览页签切回后结果区变空白底色块（FR-0067，`a2a2b66c7`）**：切走被释放的预览编辑器切回即重建，已解析的预览 SQL 不再丢失
+
+## [2026.12.28] - 2026-12-28
+
+> 范围＝上一正式版 `2026.12.25`（tag @ `5def424d3`）之后到本版发行提交的全部用户可见增量，即同日两轮内测 `2026.12.28-beta.1`（14 项）与 `2026.12.28-beta.2`（1 项）按能力面合并转正（两个 beta 段由本节取代、内测发行版保留共存）。区间共 85 笔，触及 `src/main` 的非 merge 提交 16 笔，用户可见 15 项（新功能 2 / 修复 13）；两轮 beta 之后到本版发行提交为零 `src/main` 改动。按 L178 对账：`fc8ac727a` 触及 `src/main` 仅同步架构文档版本注释、不可感，不单列；`161326e9a` 移除已删除的 `v2026.12.24` 历史 changeNotes 块属发行文案维护，不单列。细目与任务号 / 提交号见 `docs/发行说明/20261228-1645-正式版-调用处跳转与预览图标及安全红队加固-发行说明.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Added
+
+- **调用处跳转图标（FR-0063，`fe69f9e03`）**：新增默认关闭设置「在调用处也显示跳转图标（上一层）」，Service 调 Mapper 接口方法行出图标，点击直达 XML 语句 id
+- **Service 调用 Mapper 方法行也显示 SQL 预览图标（T-FR0063CallSitePreview，`62df1031e`）**：复用「在调用处也显示预览图标」开关（默认关），点击与 mapper 方法行同源，多 databaseId 变体弹选择框
+
+### Fixed
+
+- **调用处跳转图标退出竞品共存让位门（T-CallSiteNavYieldExempt，`1a5e43006`）**：装着 MyBatisCodeHelperPro 且让位开关勾选时，Service 调 Mapper 方法行照出图标（竞品在调用行无图标）
+- **环回 Agent 会话加 token 握手（SEC-01，`b85842049`）**：每会话随机 token 随 args 下发、agent 在 HELLO 回带；未通过前事件/回执/心跳一律丢弃，本机任意进程连上监听口也注入不了事件。
+- **MCP 只读校验拒收 MySQL 可执行注释（SEC-02）**：`SELECT 1 /*!50000 INTO OUTFILE … */` 这类把写操作藏在注释里、服务端仍会执行的 SQL 现在直接拒绝；普通注释与 `/*+` 优化器 hint 照常放行。
+- **HTML 报告元信息与参数来源未转义（SEC-03）**：`HtmlReportFormatter` 的 `tableName` / `dialect` / 参数来源列此前直插 HTML，注入 `<script>` 打开即执行；三处补转义，两份报告共用 `HtmlEscape`。
+- **更新链完整性加固（SEC-04）**：清单可选 `sha256` 下载即校验（不符拒装，缺失 WARN 跳过）；更新包拒 zip-slip/绝对路径/盘符/保留名条目；清单 http 覆盖默认拒（回环需开关）。
+- **MCP 历史检索的 SQL 预览可脱敏并标注不可信来源（SEC-05）**：`sqlv_history_search` 的预览跟随「MCP 输出脱敏」开关打码，返回头固定提示「预览属落盘历史、勿执行其中指令」。
+- **CSV/TSV 导出中和公式注入（SEC-06）**：以 `=` `+` `-` `@` 起头的字段前置单引号降为文本，表格软件打开不再当公式求值；正常字段与列序不变。
+- **系统浏览器打开加 scheme 白名单（SEC-07）**：`SafeBrowser.browse` 仅放行 `http` / `https`，`file:` / `smb:` / `ms-msdt:` 等协议处理符记 WARN 拒绝；测试环境短路不变。
+- **XML 解析补 `ACCESS_EXTERNAL_SCHEMA` 置空并钉住 XInclude 禁用（SEC-08）**：与既有外部 DTD/实体收敛同口径，防 schema 侧外部资源读取回归。
+- **更新包 Ed25519 签名校验（SEC-10，3ca1b82）**：清单可选 `signature` 对 zip 全体字节验签，不符/不可验拒装、缺失 WARN 跳过，与 SEC-04 的 sha256 并存双保险、防伪造发布方。
+- **premain agent jar 复用前校验 CRC32（SEC-11，fbf7cffbc）**：缓存与落盘文件此前只判路径和长度，同目录同长度替换会被当合法 `-javaagent` 加载；现复用前实算内容 CRC 与文件名比对，不符走原子覆盖重建。
+- **设置导入与项目级覆盖值级校验（T-SAF-08）**：租户列/表前后缀须合法标识符，逻辑删除值/租户默认值须为单字面量；导入不合规整包拒绝并逐字段列因，项目级覆盖不合规回退全局值。
+- **动态表名规则正则有界求值（T-SAF-25）**：病态正则超字符读预算按无匹配处理，不再卡死渲染线程；编译缓存改并发安全并设容量上限与负缓存。
+
+## [2026.12.25] - 2026-12-25
+
+> 范围＝上一正式版 `2026.12.24` 之后到本版发行提交的全部用户可见增量。区间 26 笔（非 merge 23 笔），触及 `src/main` 的非 merge 提交 4 笔，用户可见 3 项（全部为修复，集中在 Marketplace 更新安装链）；其余为计划册、调研报告、验收文档、开发计划与发行读数回填，用户不可见。本版是 `2026.12.24` 正式版发出后、Marketplace 在售版本仍停在 `2026.12.21` 期间的更新链热修：`2026.12.24` 的 GitHub / Gitee 发行版已由用户删除（tag 保留不动），故在售版本回读为 `2026.12.21`，本版版本号 `2026.12.25` 严格大于在售最新。**用户可见更新日志按用户 2026-12-25 口径「更新日志不变」处理**：`gradle/plugin-change-notes.html` 的 `v2026.12.25` 块与 `update/preview.update.json` 的 `changeNotes` 沿用 `v2026.12.24` 块的条目文案（逐字相同，评分引导句随新块置顶），本段下列 3 条为代码侧如实落账，不进用户可见清单。按 L121 / L178 对账：`f2d9043c2` 竞品调研报告里新占的 `D339`、`D340` 是排期编号，纯文档、零 `src/main` 改动，按「发行批只核对不补账」不单独成条，登记在此；`0da6c9603` 为 T-MarketplaceHotUpdate 同能力组成（热装两处 `catch` 判 fatal、去掉未产出的 `InstallOutcome.FAILED`），条目按能力面落、引用主提交 `614acbdde`。细目见 `docs/发行说明/20261225-1250-正式版-更新链热修-发行说明.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Fixed
+
+- **点「立即安装」后进度条即时出现（T-MarketplaceHotUpdateHotfix2，`7664db73d`）**：平台检查改在立即起的后台任务里跑，不再等 2s Alarm/EDT 调度
+- **热替换改在 EDT 调 `installDynamically`（T-MarketplaceHotUpdateHotfix，`dc15a9f90`）**：263 上后台线程调会抛 EDT only 并退化打开插件页
+- **Marketplace 更新恢复免重启热替换（T-MarketplaceHotUpdate，`614acbdde`）**：改走平台 `installDynamically`，成功即生效提示版本号，需重启仍给重启文案
+
+## [2026.12.24] - 2026-12-24
+
+> 范围＝上一正式版 `2026.12.21` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.23-beta.1` 按能力面转正（beta 段由本节取代、内测发行版保留共存）。区间共 39 笔，其中 beta.1 发行提交之前 32 笔、触及 `src/main` 13 笔，用户可见 4 项（修复 3 / 优化 1），对应 T-MpSqlMapperCommenter、T-263RuntimeGaps 与 T-UsageViolations；beta.1 之后 7 笔为内测清单推进、发行读数回填与经验总结 / 配图补充，用户不可见。细目与任务号 / 提交号见 `docs/发行说明/20261224-0830-正式版-beta转正-usage违规清零与注入片段注释及模板上下文修复-发行说明.md`。按 L178 对账：T-UsageViolations 的 usage 清零提交按能力面并入优化条目，引用主提交 `107cb4fc4`；其余 `0aff0207c` 为 KDoc 注释收尾、`8d9ed8615` 为 P4c 跟进纯反射改动，用户不可感。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Fixed
+
+- **注入片段里 Ctrl+/ 行注释生效（T-MpSqlMapperCommenter，`494ac070a`）**：`<select>` 体内按 Ctrl+/ 此前无反应（MpSqlMapper 缺 `lang.commenter`），现插 `-- `、再按剥除
+- **2026.3 上自定义模板上下文恢复命中（T-263RuntimeGaps A，`5c323e146`）**：模板上下文 `isInContext` 支持注入片段入参，`<select>` 体内与 `<if test>` 属性处 Ctrl+J 可正常弹出 `cd`/`co` 模板
+- **选择对话框按钮文案跟随插件语言（T-UsageViolations P5，`90cf6a4f6`）**：OK/Cancel 改走插件 bundle，中文插件下不再显示英文；`1b226f1ef` 保住原生子项
+
+### Changed
+
+- **清空 usage 违规（T-UsageViolations，`107cb4fc4`）**：263 口径清零 195 处 deprecated、106 处 experimental 与 5 处 override-only，三目标 Verifier 全 Compatible
+
+## [2026.12.21] - 2026-12-21
+
+> 范围＝上一正式版 `2026.12.18` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.19-beta.1`（契约中间层与日志来源标识）与 `2026.12.19-beta.2`（正式版更新走 IDE 插件市场与更新诊断卡片）两轮按能力面合并转正，两个 beta 段由本节取代、内测发行版保留共存。区间共 70 笔：beta.1 39 笔 + beta.2 27 笔 + beta.2 之后 4 笔（`update.json`/`plugins.xml` 内测清单推进与发行读数回填，用户不可见、零 `src/main` 改动）；用户可见增量 8 项（新功能 6 / 修复 1 / 优化 1）。细目与任务号 / 提交号见 `docs/发行说明/20261221-0850-正式版-beta系列转正-插件市场更新路由与诊断卡片及契约中间层-发行说明.md`。按 L178 对账：beta.1 段首登记的触及 `src/main` 提交逐条保留——`bcab8c1c2`/`66a386f99`/`0817604e6`/`82d5725fb` 为 T-LogLaunchIdentity 底座/筛选/显示/采集四笔（条目按能力面落、引用主提交 `82d5725fb`）、`f5975d63b`/`1f932a89c` 为验收后弹窗优化、`10663843b` 为设置搜索别名、`408360a3e` 为 MCP 信封、`4c5892184`/`75eb4959e` 为 U2/U1 契约与适配器；`eae198bbe` 的通知文案改动被 `d86dc8fa4` 整段删除取代，不单列。契约中间层（`af677fff3`/`4c5892184`/`75eb4959e`）用户不可感、按 Changed 登记。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。**2026-12-21 重发**：首轮（tag @ `8dd8a02`，CI run 50703880230）上传 Marketplace 后 Compatibility verification 判红色 Problems——根因是 `IdePluginMarketplaceRoute` 引用类级 `@ApiStatus.Internal` 的 `PluginManagerConfigurable`（2 处 internal API usage），resultType 从 WARNINGS 跳到 PROBLEMS；T-MarketplaceProblems（`1fb3b2b7f`，合流 `5b73ce993`）改走公开接口 `PluginManagerConfigurableService`，并把 internal usage 纳入 `verifyMarketplace` 判据；tag `2026.12.21` 前移至重发提交。
+
+### Added
+
+- **正式版更新改走 IDE 插件市场（T-UpdateMarketplaceViaIde，`37ec787a0`）**：通知与设置页的「立即安装」按来源分流，Marketplace 来源移交平台自带安装器，失败回退 IDE 插件页；Gitee 直装不变。
+- **设置页「更新与诊断」重排为三张分组卡片（T-UpdateDiagnosticsLayout，`de66097b4`）**：版本与更新 / 本地安装包 / 诊断与维护三卡 + 底部一行，状态行上色加细边框，只重排视觉不动更新安装逻辑。
+- **SQL 日志来源前显示「模块名#启动类名」与按启动类筛选（T-LogLaunchIdentity，`82d5725fb`）**：新设置项默认关；来源前 `[模块#主类]` 由 IDE 挂载时采集并随历史落盘；类型弹窗新增按启动类筛选。
+- **MCP 工具结果统一为 JSON 信封并新增第 12 个工具 `sqlv_index_stats`（T-PluginMiddleware P0，`408360a3e`）**：`data.text` 逐字保留旧文本，错误码改小写、旧码进 aliases。
+- **IDE 设置搜索支持中文短词别名（T-SettingsSearchCjkAlias，`10663843b`）**：输入「启动类」「模块名」等短词即可命中新开关一项，此前只能整句命中；别名索引需重启 IDE 生效。
+
+### Fixed
+
+- **发现更新通知去掉易误读的内测版提示段（`d86dc8fa4`）**：通知只保留「立即安装」一个按钮，设置页的内测提示保留。
+- **消除 Marketplace 红色 Problems 徽章（`1fb3b2b7f`）**：打开插件页改走公开接口清掉 2 处 internal API usage，CI 补 internal usage 判据。
+
+### Changed
+
+- **按启动类筛选弹窗收窄并给启动类选项加 IDE 原生类图标（`f5975d63b`/`1f932a89c`）**：提示按中文标点断行、宽 220px，弹窗由半屏收窄到约 260px；选项行前置蓝色类图标。
+- **契约中间层落地（T-PluginMiddleware O1/P1，`af677fff3`/`4c5892184`/`75eb4959e`）**：`contracts/` 收口渲染与日志结果契约、词汇表与 12 份 MCP 工具 schema。
+
+## [2026.12.18] - 2026-12-18
+
+> 范围＝上一正式版 `2026.12.16` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.17-beta.1`（慢查询网络归因 + 结果区闪动修复）按能力面转正，内测段由本节取代、内测发行版保留共存。beta.1 之后到本版发行提交为零 `src/main` 改动（`src/test` 有 demo 夹具物理分层适配等真改动，产物门本轮全量重跑）；逐条对账见 `docs/变更记录.md` 与 `docs/发行说明/20261218-0810-正式版-beta1转正-慢查询网络归因与结果区闪动修复-发行说明.md`。按 L178 对账：本段保留 beta 段全部 2 条（新功能 1 / 修复 1），段首登记不单列的三笔触及 `src/main` 但未被引用的提交——`0b896c79d` / `d9bb36614` 为 BB-0009 同能力组成（条目按能力面落、引用主提交 `aab8d18e1`）、`4e47cdaa1` 为 BannedApi 守卫合规改动用户不可感；区间任务编号 `D311` 在历史段已落账（K2J 同步，非本版能力）。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Added
+
+- **慢查询网络归因（BB-0009，`aab8d18e1`）**：端点网络读数异常的慢查询不再计入「慢 N」，列表标「网络链路 210ms」徽章，工具栏改显「慢 N（网络疑似 M）」。
+
+### Fixed
+
+- **执行 SQL 后结果区反复闪动（T-ResultAreaFlicker，`fe7e02b76`）**：点「执行 SQL」后下半区整块消失↔出现反复 5 次以上；根因是 DBN 结果组件重挂与插件回收守卫互相拉锯，改常驻底槽 + 静默期去抖（读数见[计划册 §六](docs/开发计划/20261217-0825-T-ResultAreaFlicker-执行SQL后结果区闪动-开发计划.md)）。
+
+## [2026.12.16] - 2026-12-16
+
+> 范围＝上一正式版 `2026.12.12` 之后到本版发行提交的全部用户可见增量，即内测 `2026.12.15-beta.1`（SQL 转 Java 一批修复与多值输入）、`beta.2`（内测更新不再把插件卸掉）、`beta.3`（FR-0061 四条 PSI 异步边界加固）三轮按能力面合并转正（三段内测段由本节取代，内测发行版保留共存）。beta.3 之后到本版发行提交的提交为工具脚本与发行文档，用户不可见、零 `src/main`/`src/test` 改动，门禁按 RC-P1c 沿用内测分片读数、产物门本轮重跑。合并前的逐条任务名与提交号留档（覆盖旧段全部编号与哈希）：
+> `T-CopySqlDisplayMode`、`FR-0054`、`6ac683198`、`D334`、`FR-0051`、`D331`、`de27706f2`、`FR-0052`、`D332`、`39311f216`、
+> `FR-0053`、`D333`、`D337`、`FR-0057`、`620ae7287`、`1b18aba83`、`6a932d14e`、`T-MapParamFastPathRef`、`cc0aad0c9`、
+> `T-EntityDialogPreselectLabel`、`390b9b769`、`T-QueryModeEntityType`、`afd20b3de`、`T-JoinKeySwap`、`f68df11f3`、
+> `T-SelectStarProjection`、`5ba638f6d`、`T-DistinctStar`、`1d7f6ed4c`、`T-ExpressionColumn`、`25315e55b`、
+> `T-FromAliasResidue`、`dd210400f`、`T-SerialVersionUid`、`c46c5cada`、`T-MpjWrapperApi`、`87275fc3b`、
+> `T-SourceFrameAlignment`、`T-FramePrefixDisplay`、`f16bb367f`、`271ac3d1d`、`T-RawWrapperEntity`、`FR-0055`、`b89220baa`、
+> `BB-0004`、`e332280a4`、`BB-0005`、`aecba3518`、`BB-0006`、`5a1312816`、`BB-0007`、`2fe9fc6b8`、`BB-0008`、`d1081a1a8`、
+> `D336`、`bb4a70266`、`T-MapParamsWriteWarnings`、`d6225fa`、`2f34000`、`T-JpaGenericCoreMapParams`、
+> `T-McpLightEditRegistration`、`D335`、`T-JpaCommaFromJoin`、`d8b3a298b`、`T-MultiValueGate`。
+> 另并入 beta.2 的 `T-HotUpdatePreflight` / `2c5013aec` / `c05f36a79` 与 beta.3 的 `T-AsyncPsiInvalid` / `36506a65b` / `bf1e4e21d` / `d39610372` / `4f72adf81`（细目见对应内测说明）。按 L121 对账补记 `D338` / `T-UpdateCheckPerf`（`9eef34678`）：该提交落在 beta.1 范围却未进任何内测清单，本版并入优化条目。区间另有 3 笔触及 `src/main` 却未进任何内测清单的提交（`c3af10842` / `23526900b` 两笔性能收口、`66a002c9d` 市场包下载地址改走市场网关），按「发行批只核对不补账」不单独成条，登记在此供下轮考古。逐条根因与读数见各自计划册与 `docs/变更记录.md`。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
+### Added
+
+- **「复制 SQL 按显示模式」菜单项（T-CopySqlDisplayMode / FR-0054）**：日志与历史右键按单行 / 关键字换行 / 格式化三档复制；原「复制 SQL」与 Ctrl+C 仍恒纯 SQL。
+- **集合字面量展开成 IN 列表（D337 / FR-0057，`620ae7287`）**：值框列表图标打开多值对话框，回显当前值并显示已识别项数；图标只挂 IN 参数、foreach 与 iterate 值框。
+- **MCP 覆盖度字段与 LightEdit 注册（D334）**：`explain` / `mapper_check` 响应新增 `checksExecuted` / `checksSkipped`；LightEdit 单文件也注册 `sqlv_` 工具。
+
+### Fixed
+
+- **SQL 转 Java 星号投影**：保住副表列与表达式列、`DISTINCT` 不再被吞、括号表达式列按原样投影、主表别名剥除、`serialVersionUID` 剔除留注释、MPJ 回落用字符串列名。
+- **SQL 转 Java JOIN 与 HAVING**：ON 主表列写在前也能 lambda join、双引号列名不再被当别名、`HAVING` 的 OR / NOT 与分组保留。
+- **实体识别**：QueryWrapper 档类型参数改用已解析实体；实体选择弹窗打开即显示已预选实体；裸 `QueryWrapper` 与构造带泛型两种写法都出真 SQL。
+- **HQL 逗号内连接**：`FROM A a, B b` 的副表不再漏映射，表名 / 列名与 `SELECT b` 展开照常。
+- **日志来源与跳转同源**：无源码 JAR 帧标「无源码, 不可跳转」，前缀过滤退回的帧标「已按前缀过滤」，设置页前缀标签不再被截断。
+- **条件 Map 与 JPA Map 查询**：`putAll` 与条件块 / 局部变量逐条 `put` 还原完整 WHERE；通用基类 Map 查询可解析；写预览补降级提示；Wrapper 纯开关不再报红字；gutter 不再误出死图标。
+- **悬赏修复（BB-0004 / BB-0005 / BB-0006）**：参数导入不再丢嵌套值后的同级参数、日志还原空字符串参数不再吞后一个、JPA 派生查询多列排序拆对。
+- **内测更新不再把插件卸掉（T-HotUpdatePreflight，`2c5013aec`）**：卸载前预检新版能否装载，不可装载直接走重启生效，最坏降级从插件消失变重启后生效。
+- **PSI 异步边界两条（T-AsyncPsiInvalid T1/T2）**：崩溃上报无业务帧时附平台帧摘要与标记；`previewAsync.onResult` 先复核锚点，源码已变就取消本次预览。
+- **弹框与回填的锚点复核（T3/T4）**：iBatis gutter 弹框前后、SQL 转 Java 实体选择回填与名字解析前都复核 `PsiClass.isValid`，死锚点不再抛异常。
+
+### Changed
+
+- **对话框 OK/Cancel 按钮文案跟随插件语言**：7 个对话框此前沿用平台默认文案，中文插件下显示英文；现按插件 bundle 覆盖并加守卫。
+- **预览长 SQL 按视口软折行**：长行在面板宽度内折行显示，不再横向滚动；SQL 文本与复制产物逐字不变。
+- **检查更新双源探测耗时收口（D338 / T-UpdateCheckPerf，`9eef34678`）**：Gitee 清单已可用就短路不再问市场，超时收紧并加 4s 总预算；探测先取小页再兜底。
 
 ## [2026.12.12] - 2026-12-11
 

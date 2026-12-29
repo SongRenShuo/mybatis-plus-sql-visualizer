@@ -76,6 +76,30 @@ if ([string]::IsNullOrWhiteSpace($Revision)) {
     $Revision = (Get-Content (Join-Path $scriptDir "demo-revision.txt") -Raw).Trim()
 }
 
+# T-DemoLayoutSync：读权威布局表（module<TAB>family），模块清单只在那一份 TSV 里。
+# 判断规则与 Bash/Python/Kotlin 读取器一致：<DemoDir>/<family>/<module> 存在 ⇒ 新布局，否则旧布局。
+$demoLayout = @{}
+foreach ($line in (Get-Content -LiteralPath (Join-Path $scriptDir "demo-layout.tsv") -Encoding UTF8)) {
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) { continue }
+    $cols = $line -split "`t"
+    if ($cols.Count -lt 2 -or [string]::IsNullOrWhiteSpace($cols[1])) { continue }
+    $demoLayout[$cols[0].Trim()] = $cols[1].Trim()
+}
+
+function DemoLayoutRel([string]$module, [string]$tail) {
+    $family = $demoLayout[$module]
+    if ($family) {
+        $nested = Join-Path $DemoDir (Join-Path $family $module)
+        if (Test-Path -LiteralPath $nested) {
+            $prefix = Join-Path $family $module
+            if ($tail) { return (Join-Path $prefix $tail) }
+            return $prefix
+        }
+    }
+    if ($tail) { return (Join-Path $module $tail) }
+    return $module
+}
+
 Write-Step "repository : $repoRoot"
 Write-Step "demo dir   : $DemoDir"
 Write-Step "revision   : $Revision"
@@ -115,17 +139,19 @@ if (-not (Test-Path $DemoDir)) {
 }
 
 # ---------- 2. required files ----------
+# 每条写成 @(module, tail)：模块名查布局表，tail 是模块内相对路径。
 $required = @(
-    "mybatis-plus-demo/src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java",
-    "mybatis-plus-demo/src/main/resources/db/schema.sql",
-    "mybatis-plus-join-demo/src/main/resources/db/schema.sql",
-    "jpa-hibernate-demo/src/main/java/cn/song/jpademo",
-    "jpa-embedded-prefix-demo/src/main/java/cn/song/embedprefixdemo/service",
-    "jpa-jar-model-demo/src/main/java/cn/song/jarmodeldemo/service",
-    "jpa-jar-model-lib/pom.xml"
+    @('mybatis-plus-demo', 'src/main/java/cn/song/mybatisplusdemo/service/impl/UserServiceImpl.java'),
+    @('mybatis-plus-demo', 'src/main/resources/db/schema.sql'),
+    @('mybatis-plus-join-demo', 'src/main/resources/db/schema.sql'),
+    @('jpa-hibernate-demo', 'src/main/java/cn/song/jpademo'),
+    @('jpa-embedded-prefix-demo', 'src/main/java/cn/song/embedprefixdemo/service'),
+    @('jpa-jar-model-demo', 'src/main/java/cn/song/jarmodeldemo/service'),
+    @('jpa-jar-model-lib', 'pom.xml')
 )
 $missing = @()
-foreach ($rel in $required) {
+foreach ($spec in $required) {
+    $rel = DemoLayoutRel $spec[0] $spec[1]
     if (-not (Test-Path (Join-Path $DemoDir $rel))) { $missing += $rel }
 }
 if ($missing.Count -gt 0) {

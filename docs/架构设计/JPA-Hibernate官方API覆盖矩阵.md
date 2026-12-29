@@ -2,13 +2,13 @@
 
 > **文档用途**：本矩阵是「SQL Visualizer」插件对 **Spring Data JPA、jakarta.persistence（JPA 规范）、Hibernate ORM、Criteria API、Spring ORM（HibernateTemplate）** 官方全部 SQL 相关 API 的覆盖矩阵，作用与《[MP-MPJ官方API覆盖矩阵](./MP-MPJ官方API覆盖矩阵.md)》相同：每行一个「API → 插件现状 → 对应任务 → 备注」，作为批量生成 fixture 测试与各里程碑验收的对照清单。
 >
-> **版本基线**：Spring Data JPA **3.5.13**（OSS 末期，2026-06-24）/ **4.0.7**（2026-08-20，Boot 4 线）；spring-data-commons 本地反编译 3.5.10 / 4.0.3（javap 证实 Part$Type 27 项、CrudRepository 面与 3.5.10 一致）；jakarta.persistence **3.1**（本地 3.1.0 jar）/ **3.2**（2024 规范，Hibernate 7 实现子集）；**javax.persistence 2.2.3**（本地 jakarta.persistence-api-2.2.3.jar，219 类同形注解仅包名不同——插件须双包名匹配）；Hibernate ORM **6.4.10.Final**（本地 jar）/ **6.6**（HQL 指南）/ 7.x；Spring ORM **6.1.15**（本地 jar）。2026-12-13 复核 Maven Central：Spring Data JPA 最新 **4.2.0**（另有 4.1.3、4.0.9），spring-data-commons 4.2.0；jakarta.persistence **3.2.0 已 GA**（4.0.0 仍在里程碑）；Hibernate ORM 稳定线到 **7.4.18.Final**（8.0.0 到 CR3）；Spring ORM 到 **7.1.0**（6.2 线末版 6.2.19）。这次只对「文档基线版本 → 最新稳定版」做了公开签名差分（jakarta.persistence 3.1.0→3.2.0、spring-data-commons 4.0.3→4.2.0、spring-data-jpa 4.0.7→4.2.0、spring-orm 6.1.15→7.1.0、hibernate-core 6.4.10→7.4.18），差异落在对应行；没有按新版本逐行重验「插件现状」列。
+> **版本基线**：Spring Data JPA **3.5.13**（OSS 末期，2026-06-24）/ **4.0.7**（2026-08-20，Boot 4 线）；spring-data-commons 本地反编译 3.5.10 / 4.0.3（javap 证实 Part$Type 27 项、CrudRepository 面与 3.5.10 一致）；jakarta.persistence **3.1**（本地 3.1.0 jar）/ **3.2**（2024 规范，Hibernate 7 实现子集）；**javax.persistence 2.2.3**（本地 jakarta.persistence-api-2.2.3.jar，219 类同形注解仅包名不同——插件须双包名匹配）；Hibernate ORM **6.4.10.Final**（本地 jar）/ **6.6**（HQL 指南）/ 7.x；Spring ORM **6.1.15**（本地 jar）。2026-12-13 复核 Maven Central：Spring Data JPA 最新 **4.2.0**（另有 4.1.3、4.0.9），spring-data-commons 4.2.0；jakarta.persistence **3.2.0 已 GA**（4.0.0 仍在里程碑）；Hibernate ORM 稳定线到 **7.4.18.Final**（8.0.0 到 CR3）；Spring ORM 到 **7.1.0**（6.2 线末版 6.2.19）。这次只对「文档基线版本 → 最新稳定版」做了公开签名差分（jakarta.persistence 3.1.0→3.2.0、spring-data-commons 4.0.3→4.2.0、spring-data-jpa 4.0.7→4.2.0、spring-orm 6.1.15→7.1.0、hibernate-core 6.4.10→7.4.18），差异落在对应行；没有按新版本逐行重验「插件现状」列。2026-12-26 复核 Maven Central：Spring Data JPA 最新 **4.2.1**（2026-12-17 上架），spring-data-commons 4.2.1（2026-12-17），Spring ORM 7.1.1（2026-12-17）；jakarta.persistence 稳定线仍 **3.2.0**（4.0.0-M8 未 GA），Hibernate ORM 7.x 稳定线仍 **7.4.18.Final**（8.0.0 到 CR3，未 GA）。当天差分：spring-data-jpa 4.2.0 → 4.2.1 共 1086 类，公开与受保护签名零差异；spring-data-commons 4.2.0 → 4.2.1 仅新增 2 个协程委托内部类（`DefaultMethodInvokingMethodInterceptor$CoroutinesDelegate` 与 `$CoroutinesDelegate$1`），成员零变化；spring-orm 7.1.0 → 7.1.1 里 `JpaTransactionManager` 少一个 protected 方法 `closeEntityManagerAfterFailedBegin`，`org.springframework.orm.jpa.hibernate.HibernateTransactionManager` 多两个 public setter `setEnforceReadOnly(boolean)` 与 `setEntityManagerFactory(jakarta.persistence.EntityManagerFactory)`；矩阵状态列不因这三项变化。
 >
 > **状态图例**：✅ = 已支持；🟡 = 部分支持（形态有限制/半成品）；⬜ = 暂不支持 / 文档化边界（远期或外部依赖）。
 >
 > **任务编号**：对应《[ORM框架功能覆盖缺口分析与补全-开发计划](../开发计划/20260904-2340-ORM框架功能覆盖缺口分析与补全-开发计划.md)》J1~J23；「已覆盖」表示现有能力无需新任务。
 >
-> **插件现状的核实方式**：源码全量检索（psi/jpa、converter/jpa、SqlPreviewService）+ demo 工程（jpa-hibernate-demo）对照，2026-09-04 二轮调研定稿；API 侧以本地 jar javap 为唯一权威，文档只补引入版本与语义。2026-09-05 起按 M39 三波交付逐行勾行（备注列尾标「M39 交付」）。2026-10 的实体解析与嵌入列命名修复（T-EntityNameScope / T-EmbeddedColPrefix / T-EmbeddedHostCascade）以「M39 后修复」标注，不改变矩阵状态列的语义。2026-12-13 按源码（master@a43ba31a6）补了自研 DAO 封装一族（§1.7）、实体解析一批加固的备注（§2.2 / §2.3）和上游新版本的差异；其余行的「插件现状」沿用此前的勾行，这次没有逐行重验。
+> **插件现状的核实方式**：源码全量检索（psi/jpa、converter/jpa、SqlPreviewService）+ demo 工程（jpa-hibernate-demo）对照，2026-09-04 二轮调研定稿；API 侧以本地 jar javap 为唯一权威，文档只补引入版本与语义。2026-09-05 起按 M39 三波交付逐行勾行（备注列尾标「M39 交付」）。2026-10 的实体解析与嵌入列命名修复（T-EntityNameScope / T-EmbeddedColPrefix / T-EmbeddedHostCascade）以「M39 后修复」标注，不改变矩阵状态列的语义。2026-12-13 按源码（master@a43ba31a6）补了自研 DAO 封装一族（§1.7）、实体解析一批加固的备注（§2.2 / §2.3）和上游新版本的差异；其余行的「插件现状」沿用此前的勾行，这次没有逐行重验。2026-12-26 按源码（master@237f2e0cd）补了 §1.2 OrderBy 拆分、§1.7 Map 参数 IN hint、§3.1 / §3.2 逗号多表 FROM 的备注与行，其余行沿用此前勾行。
 
 ---
 
@@ -47,14 +47,14 @@
 | `countBy` / `existsBy` / `deleteBy` | ✅ | — | deleteBy 实为恒先查后逐条 remove（非 bulk DELETE） |
 | `All`（findAll） | ✅ | J3 | 含 By 与裸 findAll/count() 均放行（门控修复）；M39 交付 |
 | `Top N` / `First N` / `Distinct` | ✅ | — | First 无数字默认 1 |
-| `OrderBy<prop><Asc\|Desc>...` 多字段 | ✅ | — | OrderBySource，查询后缀非谓词 |
+| `OrderBy<prop><Asc\|Desc>...` 多字段 | ✅ | — | OrderBySource，查询后缀非谓词；多列排序按 camelCase 边界的 And/Or 与 Asc/Desc 之后的下一属性拆分（`PartTreeParser.splitOrderByParts`，BB-0006 `5a1312816`：`findByStateOrderByScoreDescIdAsc` 拆成 `score DESC, id ASC`，属性名中段的 Or/And 不再被切碎），测试 `PartTreeOrderBySplitTest` |
 | `Between` | ✅ | — | 关键字 IsBetween，2 参 |
 | `IsNull` / `NotNull`（IsNotNull/NonNull） | ✅ | — | |
 | `LessThan(Equal)` / `GreaterThan(Equal)` / `Before` / `After` | ✅ | — | |
 | `Like` / `NotLike` | ✅ | — | 需手写 % |
 | `StartingWith` / `EndingWith` / `Containing` / `NotContaining` | ✅ | — | 参数两侧加 %（EscapeCharacter 转义） |
 | `IsEmpty` / `IsNotEmpty` | ✅ | — | 集合空判定 |
-| `In` / `NotIn` | ✅ | J4 | inClauseParams 已接线，面板多值 hint 齐全；M39 交付 |
+| `In` / `NotIn` | ✅ | J4 | inClauseParams 已接线，面板多值 hint 齐全；M39 交付。`buildJpaPreviewResult` 从语句模型的 `Condition.In` 占位符自动推导 `inList`（与显式 `inClauseParams` 取并集，`collectInConditionSources`），MapParams `_in` 与 Criteria `.in(...)` 的 IN 参数同样带多值 hint（`1b18aba83`）；多值输入图标按 IN 语义挂载（D337 / FR-0057） |
 | `NEAR` / `WITHIN` | ✅ 解析 | 文档化边界 | commons 通用枚举；JPA 无空间查询语义，应告警而非转换 |
 | `MatchesRegex` | ✅ 解析 | 文档化边界 | JPA 关键字表未列；依赖方言 regexp |
 | `Exists`（关键字形态） | ✅ 解析 | 文档化边界 | 语义映射依赖实现，JPA 文档未单列 |
@@ -122,6 +122,7 @@
 | 3.5.x（2025-05；末版 3.5.13 = 2026-06-24；OSS 支持 2026-06-30 止） | 维护线；矩阵以本地 3.5.10 反编译为基线 |
 | 4.0.x（2025-11 起；4.0.7 = 2026-08-20） | JSpecify 注解、废弃清理；javap 证 Part$Type 27 项与 Repository 面与 3.5.10 一致 |
 | 4.1.x / 4.2.0（2026-12-13 复核：Central 上 4.1.0~4.1.3、4.2.0 已 GA，4.0 线到 4.0.9） | 公开签名差分：spring-data-jpa 4.0.7 → 4.2.0 的 repository 包下 `JpaRepository` / `JpaSpecificationExecutor` / `@Query` / `@Modifying` / `@Lock` / `@EntityGraph` / `@QueryHints` / `@Procedure` 无变化，变化集中在 AOT（`aot` 包）；spring-data-commons 4.0.3 → 4.2.0 的 Repository 体系、`PartTree$Type`、`Pageable` / `Limit` / `Window` 无变化，只新增 `Sort.by(TypedPropertyPath...)` 两个重载。4.1 / 4.2 的行为特性仍未取证 |
+| 4.2.1（2026-12-26 复核） | 2026-12-17 上架；spring-data-jpa 4.2.0 → 4.2.1 共 1086 类，公开与受保护签名零差异；spring-data-commons 4.2.0 → 4.2.1 仅新增 2 个协程委托内部类（`DefaultMethodInvokingMethodInterceptor$CoroutinesDelegate` / `$CoroutinesDelegate$1`），成员零变化 |
 
 ### 1.7 自研 DAO / 基类封装（非官方 API，插件按约定识别）
 
@@ -129,8 +130,8 @@
 
 | 形态 | 现状 | 对应任务 | 备注 |
 |------|:----:|------|------|
-| Map 参数查询：`findAllByParams(map)` / `findByParams` / `findListByParams` / `listByParams` / `queryByParams` / `selectByParams` / `findOneByParams` / `getByParams` / `findEntityByParams` | ✅ | T-MSW（2026-12-09） | `psi/jpa/MapParamsQueryLocator` 认领调用点（方法名清单固定、大小写敏感，不做 `*ByParams` 前缀猜测；`findAllByParams` 额外要求有 Map 字面量实参，以免抢走既有的 CRUD / `Specification` 形态）→ `MapParamsQueryModel`（语句种类 `MapParamsKind`、实体、分页 / 排序）→ `converter/jpa/MapParamsConverter`。入口三处：gutter（`JpaGutterLineMarkerProvider`）、快捷键（`ConvertToSqlAction`）、预览装配（`SqlPreviewService.previewMapParams`） |
-| Map 参数 count / 分页 / 删除 / 更新：`countByParams` / `countAllByParams`；`pageByParams` / `pageQueryByParams`；`deleteByParams` / `deleteAllByParams` / `removeByParams`；`updateByParams` / `updateAllByParams` | ✅ | T-MSW / T-MapParamsWriteWarnings | 写路径 `MapParamsWriteConverter`，WHERE 与读路径共用 `MapParamsConditionBuilder`；无 WHERE 给全表改 / 删警示，SET 为空显式报出；条件块 / 循环内 put、`putAll` 源不可解析等非阻断说明并入警示 |
+| Map 参数查询：`findAllByParams(map)` / `findByParams` / `findListByParams` / `listByParams` / `queryByParams` / `selectByParams` / `findOneByParams` / `getByParams` / `findEntityByParams` | ✅ | T-MSW（2026-12-09） | `psi/jpa/MapParamsQueryLocator` 认领调用点（方法名清单固定、大小写敏感，不做 `*ByParams` 前缀猜测；`findAllByParams` 额外要求有 Map 字面量实参，以免抢走既有的 CRUD / `Specification` 形态）→ `MapParamsQueryModel`（语句种类 `MapParamsKind`、实体、分页 / 排序）→ `converter/jpa/MapParamsConverter`。入口三处：gutter（`JpaGutterLineMarkerProvider`）、快捷键（`ConvertToSqlAction`）、预览装配（`SqlPreviewService.previewMapParams`）。`_in` / `_notIn` 条件渲染为 `Condition.In`，占位符自动带 `inList` hint（`1b18aba83`） |
+| Map 参数 count / 分页 / 删除 / 更新：`countByParams` / `countAllByParams`；`pageByParams` / `pageQueryByParams`；`deleteByParams` / `deleteAllByParams` / `removeByParams`；`updateByParams` / `updateAllByParams` | ✅ | T-MSW / T-MapParamsWriteWarnings | 写路径 `MapParamsWriteConverter`，WHERE 与读路径共用 `MapParamsConditionBuilder`；无 WHERE 给全表改 / 删警示，SET 为空显式报出；条件块 / 循环内 put、`putAll` 源不可解析等非阻断说明并入警示；写路径 `_in` 条件同样带 `inList` hint（`1b18aba83`） |
 | 键后缀算子（`name_like` / `age_gt` / `create_time_orderBy`…） | ✅ | T-MSW | 后缀→算子的唯一事实源 `psi/jpa/MapSuffixOperator`（`MapSuffixOp` 21 项：eq / ne / gt / ge / lt / le / like / likeLeft / likeRight / likeExact / notLike / in / notIn / isNull / isNotNull / between / notBetween 进 WHERE，orderBy / asc / desc / groupBy 作用于排序与分组；别名含 likeR / likeL、gtFormatDate、inInteger）。键按最后一个 `_` 切分、后缀大小写不敏感；无 `_` 的键视为等值；未知后缀只提示不猜。用户框架对值的转换只标出不复现（`MapSuffixValueTransform`） |
 | 子类调用通用基类（`class ChildService extends CoreCurdService<Entity, Repository>` 后直接 `findAllByParams(map)`） | ✅ | T-JpaGenericCoreMapParams | 实体经 receiver 泛型替换解析（receiver 泛型 → 泛型替换后的返回类型 → 方法返回类型，都取不到不猜）；解析失败给可见原因 |
 | 自定义 DAO 的 HQL 调用（Java，`commonDao.findByQuery(hql, …)`） | ✅ | F-14/F-45 | `CustomDaoHqlLocator` + `HqlConverter`；静态求值链只覆盖同一方法体内的字面量 / `+` 拼接 / 局部变量 / StringBuilder / 源码可见 helper 的返回值 |
@@ -215,7 +216,8 @@
 
 | 特性 | 现状 | 对应任务 | 备注 |
 |------|:----:|------|------|
-| SELECT 别名展开 / 裸 from 补列清单 | ✅ | — | SelectClauseExpander（T-BareFromSelect 已修） |
+| SELECT 别名展开 / 裸 from 补列清单 | ✅ | — | SelectClauseExpander（T-BareFromSelect 已修）；JOIN 副表与逗号 FROM 副表的列清单经 `secondaryTables` 传入（`JpaAliasScope.byAlias`），缺元数据降级 `alias.*` 并注明所属实体 |
+| 逗号多表 FROM（`FROM A a, B b`，隐式内连接） | ✅ | T-JpaCommaFromJoin | 表引用由 `JpaFromClauseParser` 统一切分（顶层 FROM 区段逗号项 + 全 SQL 的 FROM/JOIN 项，字面量掩码、括号深度感知），副表别名进 `JpaAliasTableResolver` 作用域、副表实体名换真实表名（`JpaFromEntityMapper`），`SELECT b` 按副表列清单展开（`SelectClauseExpander` 经 `secondaryTables` 取列，元数据缺失降级 `b.*` 并注明所属实体）；副表解析不出时不借用根表列清单。派生表 / `LATERAL` / 关联路径 JOIN 仍不解析。测试 `HqlCommaFromKernelTest` / `SelectClauseExpanderCommaJoinTest` / `DemoJpaCommaFromJoinPipelineTest` |
 | 命名 `:param` / 位置 `?1` / `IN ?` | ✅ | — | |
 | JOIN [LEFT/INNER] ... ON | ✅ | J7 | ON 读真实 @JoinColumn（JpaJoinOnResolver 三级解析），消除猜测；M39 交付 |
 | JOIN FETCH | ✅ | J7 | 已渲染 LEFT JOIN；ON 同上 |
@@ -241,6 +243,7 @@
 | LISTAGG WITHIN GROUP / every()/any()（6.0/6.1） | ⬜ | J19 | |
 | ROLLUP / CUBE / GROUPING（6.0） | ⬜ | J19 | |
 | 派生根 / lateral / FROM 子查询 JOIN（6.0） | ⬜ | J19 | |
+| 逗号多表 FROM（`FROM A a, B b`，隐式内连接） | ✅ | T-JpaCommaFromJoin | 与 JPQL 共用 `JpaFromClauseParser`：`HqlConverter` 与 `JpqlConverter` 两条链都透传别名作用域，副表表名 / 列名 / `SELECT b` 展开产物一致；派生表 / `LATERAL` / 关联路径 JOIN 仍不解析 |
 | TREAT/TYPE/ENTRY/KEY/VALUE | ⬜ | J19 | |
 | 集合谓词全集 IS [NOT] EMPTY / SIZE / INDEX / ELEMENT(S) / INDICES / KEYS / VALUES | 🟡 | J19 | 仅 MEMBER OF |
 | fk()/id()/naturalid()/version() 实体函数 | ⬜ | J19 | fk() 渲染 FK 列而非 JOIN |
@@ -399,7 +402,7 @@
 | DDL/类型系统类（@ColumnDefault/@Check/@Comment/@View/@Proxy/@Target/@TypeDef 等） | ⬜ | 文档化边界 | 不改 DML 结构；@TypeDef 6.x 已移除 |
 | `processing.@Find/@HQL/@SQL/@CheckHQL`（6.4） | ⬜ | J19 | 注解处理器生成查询方法，SQL 语义同名 JPQL/HQL |
 
-### 5.3 HibernateTemplate / HibernateOperations（spring-orm 6.1.15 javap；注意：全部 HQL 字符串系方法均带字节码 Deprecated 标志，扩展优先级向 Criteria/JPA 倾斜。**本节只对 Spring 6 线有效**：Spring ORM 7.x 把 `HibernateTemplate` / `HibernateOperations` / `HibernateCallback` 整体移除——7.0.0 与 7.1.0 的 jar 都没有 `org.springframework.orm.hibernate5` 包，`HibernateTransactionManager` / `HibernateExceptionTranslator` 挪到了 `org.springframework.orm.jpa.hibernate`；6.2 线末版 6.2.19 里这三个类仍在。2026-12-13 jar 核实）
+### 5.3 HibernateTemplate / HibernateOperations（spring-orm 6.1.15 javap；注意：全部 HQL 字符串系方法均带字节码 Deprecated 标志，扩展优先级向 Criteria/JPA 倾斜。**本节只对 Spring 6 线有效**：Spring ORM 7.x 把 `HibernateTemplate` / `HibernateOperations` / `HibernateCallback` 整体移除——7.0.0 与 7.1.0 的 jar 都没有 `org.springframework.orm.hibernate5` 包，`HibernateTransactionManager` / `HibernateExceptionTranslator` 挪到了 `org.springframework.orm.jpa.hibernate`；6.2 线末版 6.2.19 里这三个类仍在。2026-12-13 jar 核实；2026-12-26 复核 7.1.1：7.1.0 → 7.1.1 仅 `JpaTransactionManager` 少一个 protected 方法 `closeEntityManagerAfterFailedBegin`、`org.springframework.orm.jpa.hibernate.HibernateTransactionManager` 多两个 public setter `setEnforceReadOnly(boolean)` 与 `setEntityManagerFactory(jakarta.persistence.EntityManagerFactory)`）
 
 | 方法 | 现状 | 对应任务 | 备注 |
 |------|:----:|------|------|
@@ -435,11 +438,14 @@
 | 插件源码 | master 2026-09-04 | 「插件现状」列逐条核实 |
 | Maven Central jar + javap（2026-12-13） | jakarta.persistence-api 3.2.0 / spring-data-commons 4.2.0 / spring-data-jpa 4.0.7 与 4.2.0 / spring-orm 6.2.19、7.0.0 与 7.1.0 / hibernate-core 7.4.18.Final | 与基线版本做公开签名差分（3.1.0→3.2.0、4.0.3→4.2.0、4.0.7→4.2.0、6.1.15→7.1.0、6.4.10→7.4.18），下载包 SHA1 与仓库 `.sha1` 一致；只比对签名，发行说明里的行为变化没有逐条验证 |
 | 插件源码（2026-12-13） | master@a43ba31a6 | §1.7 自研 DAO 一族、§2.2 / §2.3 实体解析备注、§5.x 的 7.x 移除标注，按源码核对 |
+| Maven Central jar + javap（2026-12-26） | spring-data-jpa 4.2.1 / spring-data-commons 4.2.1 / spring-orm 7.1.1；复核 jakarta.persistence-api 3.2.0、hibernate-core 7.4.18.Final 稳定线未动 | spring-data-jpa 4.2.0 → 4.2.1 公开与受保护签名零差异（1086 类）；spring-data-commons 4.2.0 → 4.2.1 仅新增 2 个协程委托内部类、成员零变化；spring-orm 7.1.0 → 7.1.1 仅 `JpaTransactionManager` 少一个 protected 方法、`HibernateTransactionManager` 多两个 public setter（下载包 SHA1 与仓库 `.sha1` 一致；只比对签名） |
+| 插件源码（2026-12-26） | master@237f2e0cd | §1.2 OrderBy 拆分（BB-0006）、§1.7 Map 参数 IN hint、§3.1 / §3.2 逗号多表 FROM（T-JpaCommaFromJoin）按源码核对 |
 
 ## 8. 变更记录
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-26 | **时效性复核与上游补丁版本差分**（插件 master@237f2e0cd）。① 上游：Spring Data JPA 4.2.0 → 4.2.1 公开与受保护签名零差异（1086 类）；spring-data-commons 4.2.0 → 4.2.1 仅新增 2 个协程委托内部类、成员零变化；Spring ORM 7.1.0 → 7.1.1 仅 `JpaTransactionManager` 少一个 protected 方法、`org.springframework.orm.jpa.hibernate.HibernateTransactionManager` 多两个 public setter；jakarta.persistence 3.2.0 与 hibernate-core 7.4.18.Final 稳定线未动。矩阵状态列不变，版本基线、§1.6、§5.3 与 §7 同步。② 代码增量落行：§1.2 OrderBy 行补 BB-0006 多列排序按 Asc/Desc 边界拆分（`PartTreeParser.splitOrderByParts`，`5a1312816`，测试 `PartTreeOrderBySplitTest`）；§1.2 `In` / `NotIn` 行与 §1.7 Map 参数两行补 IN 参数自动带 `inList` hint（`1b18aba83`）；§3.1 / §3.2 新增逗号多表 FROM 行，SELECT 行补副表列清单展开（T-JpaCommaFromJoin，`d8b3a298b` / `894af423e`，`JpaFromClauseParser` 收口 FROM 表引用、`JpaAliasTableResolver` / `JpaFromEntityMapper` / `SelectClauseExpander` 共用）。 |
 | 2026-12-13 | **补自研 DAO 一族 + 上游增量差分**（插件 master@a43ba31a6）。① 新增 §1.7「自研 DAO / 基类封装」八行：Map 参数查询 / count / 分页 / 删除 / 更新（T-MSW、T-JpaGenericCoreMapParams、T-MapParamsWriteWarnings）、键后缀算子 21 项、自定义 DAO 的 HQL 调用、HQL 透传两枚图标（T-HqlPassthroughPreview）、Kotlin 自定义 DAO（T-DemoPreviewAnchorGuard D3）、自定义 DAO 分页实参（T-CustomDaoPageArgs）。② §2.2 `@Column` 行补纯 JPA 实体走 MyBatis 链的元数据判据（T-EntityResolverJpaMetadata），`@MappedSuperclass` 行补 `EntityClassMetaChain` / `EntityFieldCollector` / `EntityInheritanceStamp`（2026-12-03 发行）。③ 上游差分（jar javap，§7）：jakarta.persistence 3.2.0——§4.6 从「apidoc 为准、本地无 jar」改为 jar 核实，并补初版漏列的 `Nulls` 排序、`List<Predicate>` 重载、`tuple` / `array` / `concat` 的 List 重载等（插件侧未验证）；spring-data-jpa 4.0.7 → 4.2.0 与 spring-data-commons 4.0.3 → 4.2.0 的 Repository / `PartTree$Type` / `Pageable` 公开签名无变化（§1.6）；§1.3 补 `@NativeQuery`；hibernate-core 6.4.10 → 7.4.18——`Session` 的 `save` / `saveOrUpdate` / `update` / `delete` / `buildLockRequest` 已移除、`load` / `refresh` 重载收窄、`enableFilter` 族上移到 `SharedSessionContract`，§5.1 逐行标注；spring-orm 7.x 起整体移除 `HibernateTemplate` / `HibernateOperations` / `HibernateCallback`，§5.3 标注只对 Spring 6 线有效。④ 版本基线补 2026-12-13 的 Central 复核读数。矩阵既有行的状态列这次没有改动。 |
 | 2026-09-04 | 初版：四智能体并行调研（jar javap + 官方文档 + releases 三重交叉）建立 8 个分类面（Spring Data JPA 6 节、jakarta 3 节、JPQL/HQL 2 节、Criteria 6 节、Hibernate Session/注解/HibernateTemplate 3 节）；「jar 未能证实、依赖文档」条目已逐节标注；对应开发计划任务 J1~J23 |
 | 2026-09-05 | M39 三波交付勾行：Wave1（`a0bd5aa` 转换/定位四线并行）+ Wave2（`7e11d31` CRUD 派发与 demo 写路径语料）+ Wave3（F 智能体 Specification/QBE/查询深化，代码在工作区待提交），测试基线约 1700+ 用例。保持原状行：§1.1 `Repository` 标记接口 / `findAllById` / `ListCrudRepository` / `deleteInBatch`（清单未列）；§1.3 `UPDATE / DELETE JPQL`（清单仅勾 §3.1 UPDATE SET 行）；§1.4 `QuerydslPredicateExecutor`（J23 文档化边界）；§1.5 `Tuple`；§2.1 `createNamedQuery`（🟡）；§2.2 `@NamedQuery(s)`（🟡，清单仅勾 §1.3 同名行）；§3.1 标量子查询行状态保持 🟡 仅更新备注。`ExampleMatcher.StringMatcher/MatchMode` 行经 QueryByExampleConverter 源码核对补勾 🟡（StringMatcher 5 形态已接、MatchMode 未接）；§2.2 节头消费注解清单随 M39 扩展更新 |

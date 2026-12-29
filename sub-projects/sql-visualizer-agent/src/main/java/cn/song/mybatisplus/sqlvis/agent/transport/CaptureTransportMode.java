@@ -4,7 +4,7 @@ package cn.song.mybatisplus.sqlvis.agent.transport;
  * T4-1：传输旁路开关。
  *
  * <p><b>默认行为零变化</b>：不设属性时仍走 loopback 裸 TCP（{@link SenderLoop}），存量 301 例
- * 语义等价由「默认路径不变」保证——本类只被 {@link EventBus#start(int)} 读一次。
+ * 语义等价由「默认路径不变」保证——本类只被 {@link EventBus#start(int, String)} 读一次。
  *
  * <p>OpenIDEA 平台（wasm 沙箱）没有裸 socket，只能 `WebSocket::connect`，因此捕获链在
  * 该系统属性存在时改走 loopback WebSocket（{@link WsSenderLoop} 在 agent 侧监听，插件作客户端
@@ -46,7 +46,7 @@ public final class CaptureTransportMode {
         return Mode.TCP;
     }
 
-    /** 便捷判据；{@link EventBus#start(int)} 用它选择发送线程实现。 */
+    /** 便捷判据；{@link EventBus#start(int, String)} 用它选择发送线程实现。 */
     public static boolean isWebSocket() {
         return resolve() == Mode.WS;
     }

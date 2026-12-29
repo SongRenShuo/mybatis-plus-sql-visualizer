@@ -19,7 +19,16 @@ import java.io.File
  *   1. compatibility-problems.txt 按块首行（顶格且以 Class /Method /Package 起头）切问题块；
  *   2. 每块必须命中基线文件里同目标的登记条目，任何未登记的新问题块 → 失败（防再次失明）；
  *   3. 全部命中 → 通过（打印覆盖计数）；未命中的基线条目打 WARN（提示可能已修复）。
+ *
+ * 另有 internal API usage 判据（T-MarketplaceProblems，20261221）：verdict 文本里出现
+ * `N usages of internal API`（N>0）→ 直接失败。Marketplace 对 internal API usage 判红色
+ * **Problems**，而 verdict 文本仍以 `Compatible` 开头，只判前缀会漏（实测 2026.12.21：internal 0→2
+ * 让 resultType 从 WARNINGS 跳到 PROBLEMS）。
  */
+
+/** verdict 文本里的 internal API usage 说明句（如 `2 usages of internal API` / `1 usage of internal API`）。 */
+private val INTERNAL_API_USAGE_REGEX = Regex("(\\d+)\\s+usages?\\s+of\\s+internal\\s+API")
+
 fun checkMarketplaceVerdicts(
     reportsDir: File,
     baselineFile: File,
@@ -58,6 +67,17 @@ fun checkMarketplaceVerdicts(
         val target = rel.substringBefore(File.separator)
         val verdictText = v.readText().trim()
         logger.lifecycle("verifyMarketplace verdict [$target] ${verdictText.replace('\n', ' ').take(110)}")
+        // internal API usage 判据（T-MarketplaceProblems，20261221）：Marketplace 把任何 internal API
+        // usage 判成红色 **Problems**（实测 2026.12.21：internalApiUsages 0→2 让 resultType 从
+        // WARNINGS 跳到 PROBLEMS，红色 Problems 徽章），而 verdict 文本仍是「Compatible. … 2 usages of
+        // internal API. …」——开头照样是 Compatible，下面那句 startsWith 短路会放行它，所以必须在
+        // 短路之前判。internal=0 时文本里根本没有这句（2026.12.18 verdict 可证）。
+        INTERNAL_API_USAGE_REGEX.findAll(verdictText).forEach { m ->
+            val count = m.groupValues[1].toIntOrNull() ?: 0
+            if (count > 0) {
+                failures += "$target: verdict 含 $count 处 internal API usage（Marketplace 判红色 Problems，必须清零）"
+            }
+        }
         if (verdictText.startsWith("Compatible")) return@forEach
         val problemsFile = v.parentFile.resolve("compatibility-problems.txt")
         if (!problemsFile.isFile) {
@@ -88,10 +108,11 @@ fun checkMarketplaceVerdicts(
     }
     if (failures.isNotEmpty()) {
         throw GradleException(
-            "verifyMarketplace 失败：${failures.size} 条未登记的兼容问题（Marketplace 同口径）。\n" +
+            "verifyMarketplace 失败：${failures.size} 条 Marketplace 判红项（未登记的兼容问题块 / internal API usage）。\n" +
                 failures.joinToString("\n") { "  - $it" } +
-                "\n处理：修掉它，或确认运行期安全后在 $baselineFile 登记条目（逐块、带论证注释）。" +
-                "基线只收「已查明运行期被片段加载条件或反射探测隔离」的项。",
+                "\n处理：兼容问题块——修掉它，或确认运行期安全后在 $baselineFile 登记条目（逐块、带论证注释）。" +
+                "基线只收「已查明运行期被片段加载条件或反射探测隔离」的项；" +
+                "internal API usage——无基线豁免，改用公开 API 或反射（Marketplace 一律判红色 Problems）。",
         )
     }
     logger.lifecycle("verifyMarketplace 通过：${verdicts.size} 个目标，$coveredBlocks 个已知问题块全部被基线覆盖")

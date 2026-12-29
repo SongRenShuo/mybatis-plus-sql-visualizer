@@ -74,7 +74,7 @@ GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧
 
 1. **并行登记**：跑任何 gradle 前先 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check`；有活跃任务→`register --name <任务名> --sandbox <独立沙盒目录>`；跑完 `done --name <任务名>`（**禁裸 `done`**，会注销全部）。构建并发上限 2 路、全量 testShards 单路收口。
 2. **沙盒启动**：dev 树标准命令＝`.local/start-ui243.ps1`（内部：merge 冲突预检→登记→`gradlew -I .local/<沙盒>.init.gradle runIde --args=<demo 绝对路径> -PgifRobotServer=true --no-configuration-cache`）。要点：
-   - **init 脚本设独立 sandboxContainer**（如 `MPSV-MasterMerge-UI243`）+ `autoReload.set(false)`——防止后台修复构建改变在验版本；**20261114 实测补注**：`autoReload=true` 只是给 IDE 传 `idea.auto.reload.plugins=true`（Gradle 插件 jar 反编译实证），运行中 IDE 把沙盒 `plugins/` 下已加载 jar 内存映射锁死，`prepareSandbox`/手工复制都覆盖不了（「用户映射区域打开的文件」/`Errno 22`）⇒ Windows 上开发态热重载本就不可行；**改一版的正路＝正常关 IDE 后外部重跑 runIde**（暖容器下 ~1.5 分钟，详见 `docs/调研报告/20261114-1500-沙盒热更新实测与正常模式迭代方案-调研报告.md`）。插件自更新链（installFromLocal）在 262 开发沙盒同样因 `unload=false` 回退重启脚本、正常关 IDE 不执行脚本——**免重启仅限标准安装形态**（20261114 夜 263 用户日常 IDE 实证 `unloaded=true`→`hot-reloaded` 全链 26s；开发沙盒/目录安装态一律别赌免重启，走重跑）；
+   - **init 脚本设独立 sandboxContainer**（如 `MPSV-MasterMerge-UI243`）+ `autoReload.set(false)`——防止后台修复构建改变在验版本；**要验本地包安装/自更新的项，容器必须落在 `build/` 之外 —— 落点用同级专属沙盒仓 `../sql-visualizer-recording/sandbox-live/<沙盒名>`（T-SandboxReuse P0-1 约定，别放 `F:/tmp`）**——路径含 `build`/`classes`/`out`/`target`/`.gradle` 会命中 `devGuardOrFailure` 拒更新（见「2026-12-21」条）；**20261114 实测补注**：`autoReload=true` 只是给 IDE 传 `idea.auto.reload.plugins=true`（Gradle 插件 jar 反编译实证），运行中 IDE 把沙盒 `plugins/` 下已加载 jar 内存映射锁死，`prepareSandbox`/手工复制都覆盖不了（「用户映射区域打开的文件」/`Errno 22`）⇒ Windows 上开发态热重载本就不可行；**改一版的正路＝正常关 IDE 后外部重跑 runIde**（暖容器下 ~1.5 分钟，详见 `docs/调研报告/20261114-1500-沙盒热更新实测与正常模式迭代方案-调研报告.md`）。插件自更新链（installFromLocal）在 262 开发沙盒同样因 `unload=false` 回退重启脚本、正常关 IDE 不执行脚本——**免重启仅限标准安装形态**（20261114 夜 263 用户日常 IDE 实证 `unloaded=true`→`hot-reloaded` 全链 26s；开发沙盒/目录安装态一律别赌免重启，走重跑）；
    - **`-PgifRobotServer=true` 装 robot-server（机制 A，与 gifRecord 解耦）**；拷 `config/plugins` 的机制 B 已否决（runIde 钉死 `-Didea.plugins.path`）；**262 腿替代候选**＝官方 Starter+Driver 框架（robot-server 已被官方停更），20261114 在归档仓 `sql-visualizer-recording/driver-pilot/` 试点打通（262 全链 28s 语义闭环、八条配方见其 README），真实验收项 A/B 计时后再定主链切换；**手工拼 `idea64.exe -Didea.*` 专用实例路线已实测否决**（plugins.path 被启动器静默重置回 AppData，同坑 331）；
    - **`-PgifRecord=true` 会切 262 沙盒**——验 243 基线不要带它；
    - 起完只认日志落点判身份：`build/<沙盒名>/…/log/idea.log` mtime 在刷新（`ls -t`）。
@@ -95,7 +95,7 @@ GUI 走一遍很贵，而本仓最大的一类缺陷是**静默漂移**：两侧
 - **`Ctrl+G` 在这版 IDE 是模态对话框，Enter 未必提交**：输入行号后要再发一次 Enter（或点 OK）；提交成功的判据是**状态栏 `行:列`** 变化 + 面包屑出现目标方法名（截图确认），不是「回车了就算」。
 - **顺序：先点编辑器取焦，再 `Ctrl+G`**。反过来（跳完行再点编辑器）会把光标从目标行挪走，`Alt+Shift+Q` 于是弹「未在光标处找到可预览的 SQL 源」，而**预览面板还停在上一次的旧结果上**——极易被误读成「这次预览产出了旧 SQL」（本轮就这么误判过一轮）。
 - **读预览 SQL 别用 `bc_common.clipboard_get_text()`**：它把 `GlobalLock` 指针直接交给 `ctypes.wstring_at` 且不限长，实测抛 `OSError: access violation`。改用 `record/clipread.read_clip(maxlen=...)`（按 `GlobalSize` 截断）。另外点击读文本前先确认**点的是预览面板正文**：点偏到主编辑器时 `Ctrl+A/C` 拿到的是源码原文——本轮第 6 步就这样把 XML 原文当成了「预览输出」。
-- **同名文件会开错模块**：`Ctrl+Shift+N` 只打文件名，遇到仓内多份同名文件会打开**首个**（不一定是目标模块）。demo 仓 `UserMapper.xml` 就有三份（`mybatis-plus-demo` / `jdk16-demo` / `native-mybatis-demo`），实测开到了 `jdk16-demo` 那份。**要么给唯一文件名（如 `RoleMapper.xml`），要么搜索串带模块段路径**，并在打开后用窗口标题/面包屑核对模块名。
+- **同名文件会开错模块**：`Ctrl+Shift+N` 只打文件名，遇到仓内多份同名文件会打开**首个**（不一定是目标模块）。demo 仓 `UserMapper.xml` 就有三份（`orm/mybatis-plus-demo` / `legacy/jdk16-demo` / `legacy/native-mybatis-demo`；旧布局去掉族段），实测开到了 `jdk16-demo` 那份。**要么给唯一文件名（如 `RoleMapper.xml`），要么搜索串带模块段路径**，并在打开后用窗口标题/面包屑核对模块名。
 
 **预览面板可能停靠在底部而不是浮窗**：`bc_common.preview_rect()` 只认浮窗，本轮面板停靠在编辑器下 60% 全宽区域，
 调它只会得到 `None`（于是被判「预览没出来」）。先用全屏帧确认面板形态；停靠态下按「主窗下半部」几何读取，
@@ -227,6 +227,90 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - **默认关的设置项：写沙盒 `config/options/<plugin>.xml` + 重启，比 GUI 勾选稳**（见「环境就位」第 6 条）。GUI 勾选要同时处理搜索索引、滚动定位、控件形态三重不确定性。
 - **像素判据只作辅助，判据先落截图**：暗色主题下 `sqlGutter.svg` 的绿描边与背景对比度不足，本轮 blob 计数恒 0（`x<220` 扫全高也只捞到状态栏的绿块）；最终结论靠**放大 5x 的 gutter 截图人工计数**。像素法用来交叉验证，不用来当唯一判据。
 
+### 2026-12-14 沙盒全功能验收（§8 三波改动）新增十条（详见 LESSONS L183）
+
+- **长驻 IDE 不能挂工具层 timeout**：后台起 `runIde` 时**不要给工具 `timeout`**——到点会把 IDE 整个进程树杀掉，日志戛然而止、窗口消失，看起来像崩溃（本轮把 10 分钟上限给了启动 shell，直接把在验 IDE 杀了）。沙盒是长驻进程，边界交给脚本里 `timeout` 包住**单个子步骤**。
+- **前台判定按 pid，不按 hwnd**：模态对话框（选择实体 / Trust / Confirm Exit）是**独立顶层窗口但同 pid**。`ensure_front()` 用 `GetWindowThreadProcessId(GetForegroundWindow()) == ide_pid` 判「前台是 IDE」，否则一有对话框就误报「抢不到前台」并放弃输入；**已有模态在前台时不要再 raise 主窗**（会把对话框顶到后面）。
+- **截图坐标按真实像素算**：`pyautogui.screenshot` 出的是 1920×1080，多模态看图会被缩成 1600×900 —— 照看图的坐标点会整体偏 ≈1.2 倍（本轮连点三次错页签、点到断点槽）。要么按真实像素换算，要么先 `crop` 放大再读字。
+- **工具窗自绘列表 robot 读不到文本**：`//div[contains(@text,'JarSqlInterceptor')]` 恒 0 命中（自定义渲染单元格）。判据改「裁切 + 放大截图读字」，必要时把面板拉宽。
+- **Settings 搜不到插件的自定义 Configurable**（输 "SQL Visualizer"/"MyBatis" 都是 `Nothing to show`）：GUI 改设置基本堵死。**正常退出 IDE 后**改沙盒 `config/options/<plugin>.xml` —— 本仓是 `<component name="MpSqlVisualizerSettings"><option name="sourceFrameSkipPrefixes" value="com.corp.jarengine." /></component>` —— 再重跑 `runIde`。
+- **沙盒占着 JBR 锁时照样能跑定向测试**：`./gradlew` 因 transform 目录 `Device or resource busy` 直接失败且**零 XML**（看着像没跑）。用隔离 home 复用已下载依赖：`export GRADLE_USER_HOME=C:/Users/USER/glane GRADLE_RO_DEP_CACHE=C:/Users/USER/.gradle/caches`，再按**具体类名** `--tests`。
+- **关沙盒是三段式**：`Alt+F4` → 「Confirm Exit」→ 「Process … Is Running：Terminate / Disconnect / Cancel」→ 若卡在「Waiting for process detach」点「Kill process」；出现确认框死循环就选 Disconnect，再补一次 `Alt+F4` 即可干净退出。**遗留应用进程按端口捞 PID**（`netstat -ano | grep :8086` → `taskkill //F //PID`），否则下次起服务端口被占。
+- **缺语料直接补 demo，别记成「平台受限」**：本轮给 demo 加了**独立构建、刻意不列进根聚合 `<modules>`** 的模块 `selfdev-jar-framework-lib`（只以依赖 JAR 上 classpath ⇒ IDE 里没有源码），才第一次在真机把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。步骤：`mvnd -f <模块>/pom.xml install -DskipTests` → 依赖方 pom 加依赖 → IDE `Reload All Maven Projects` → 端点触发。
+- **同能力的多个入口要分别验收**：Action 修好 ≠ 工具窗修好。本轮 `T-QueryModeEntityType` 只修了右键 Action，工具窗口面板 `SqlToJavaPanel` 仍留早退分支（代码注释自称「未完成项」），计划册写着「已实施」、测试也全绿都没抓到 —— 验收清单要**按入口列**，代码里「未完成项 / 暂时落在 X 入口」这类注释就是待办信号。
+- **极窄按钮（多值输入「…」扩展图标）合成点击点不中时不要死磕**：按「GUI 阻塞的替代收口」走定向测试 + 明确披露「面板交互未走到」，并把它单独记成待真机人工一次点击，别把没验洗成验过。
+
+配两条装置小抄：Find Action 搜到目标后要**连按两次 Enter** 才执行（第一次常被补全列表吃掉）；输入框里残留上一次的字符会污染后续 paste —— 先 `Ctrl+A` 再 `Delete`，用截图确认清空。
+
+### 2026-12-21 真机验收（本地包自更新 + 执行 SQL 链路）新增十五条
+
+本轮验收 T-UsageViolations（Usage 违规清零）的两项此前「GUI 未触达」的条目，补到的坑全部可复用：
+
+**装置侧**
+
+- **沙盒容器必须落在 `build/` 之外，落点＝同级专属沙盒仓 `../sql-visualizer-recording/sandbox-live/<沙盒名>`**（T-SandboxReuse P0-1 约定；本轮曾临时挪到 `F:/tmp/MPSV-ACCEPT1221b`，那是权宜不是约定，别再照抄）：`PlatformPluginInstaller.devGuardOrFailure()` 用 `DEV_PATH_MARKERS = setOf("build","classes","out","target",".gradle")` 匹配 `jarPath`/`pluginDir`，命中就返回 `updates are not supported for a development-mode installation (path: …)`；`idea.log` 会打 `dev guard: jarPath=… | pluginDir=…`。症状＝About 页点「下载并安装」后状态行变「检查更新失败：…」（label 很宽，字被截断）。修法＝init 脚本把 `sandboxContainer` 指到 `../sql-visualizer-recording/sandbox-live/<沙盒名>`（与 `build.gradle.kts` 里 gifRecord 那条 `file("../sql-visualizer-recording/sandbox-live/MPSV-GifFresh")` 同款写法），首次启动自动生成 `<容器>/<project>/IU-2024.3.7.1`；把许可与信任态拷进新沙盒 `config/`（`config/idea.key` + `config/options/trusted-paths.xml`，源可用 `sandbox-live/MPSV-GifFresh/.../config/` 或归档仓 `seed/idea.key` + `seed/options/trusted-paths.xml`）再起。`sandbox-live/` 下容器不随插件仓 `build/` clean 消失、常驻本机（归档仓忽略其 plugins/system 等大件），收尾别删。
+- **填路径进 `JBTextField` 用正斜杠**：`ac.paste_text` 走 PowerShell `Set-Clipboard`，字符串里的 `\t`、`\a` 仍会被解释成控制字符 → 路径变成 `F:<TAB>mp<BEL>ccept…` → 界面报「路径不合法: Illegal char <> at index 2」。填 `F:/...` 正斜杠路径，别填 `F:\...` 反斜杠路径。
+- **robot 组件树没有 text 字段**：`POST /xpath/components` 的 `elementList` 只有 `{id,className,x,y,width,height}` —— 文案只能靠 `contains(@text,'…')` 探测（`find_one` 还要求唯一可见），**按文本找到按钮再 `click_component`**，别按固定坐标点（点错会触发别的动作，如把「下载并安装」点到「检查更新」→ 网络失败 → 状态卡 Failed）。**模态对话框在场时发 robot 查询会 20s `TimeoutError`**，模态期间只用 pyautogui 坐标 + 截图。
+- **LightWeight 弹窗不在 robot 组件树**（runner 选择弹窗、原生数据源下拉菜单）：只能按截图坐标点。`pyautogui.screenshot` 出的 1600×900 是缩略读数，坐标 **×1.2** 才是 1920×1080 实屏（与上文「截图坐标按真实像素算」同源）。
+- **别靠像素裁图放大猜 JLabel 文案**：本轮把控制台头部数据源下拉误读成「已换源」。文案判据用 robot `//div[contains(@text,'…')]` 探测或读 `idea.log`。另 `gui_guard.crop(..., scale=1.4)` 会 `TypeError: 'float' object cannot be interpreted as an integer` —— `scale` 传 int。
+- **关 IDE 收尾**：`Alt+F4` → 「Confirm Exit」窗口 → `ensure_front()` 后 Enter；退出后 `python C:\Users\USER\.zcode\cli\parallel_tasks.py check` 要回「无活跃并行任务」。`sandbox-live/<沙盒名>` 容器常驻（不随 `build/` clean 消失，这正是迁出 build/ 的目的），收尾别删。
+
+**本地包自更新链路（第 6 项）**
+
+- 测试用本地包夹具：取已构建的发行 zip，改内层 jar 的 `plugin.xml` 版本号重打包（顶层目录 `mybatis-plus-sql-visualizer/`、lib 下内嵌版本 jar），用 `UpdateZipGuard.check` 核一遍（非目录条目数要对得上）。
+- 走查顺序：About 页本地包目录填 `<本地包目录>`（夹具可放临时目录）→ robot 点「检测本地包」→ 状态「已找到 1 个安装包，最新 `<ver>`」→ robot 点「下载并安装」→ 「更新完成，重启 IDE 后生效（本地目录）」+ 出现「重启 IDE」按钮 → 点它 → `IdeRestartPrompt.restartWithConfirmation()` 弹 `Messages.showYesNoDialog`（bundle `update.restartConfirm.title` / `update.restartConfirm.content`）→ 按 Esc 取消（不真重启）。
+- 开发沙盒里 `installFromLocal` 的动态卸载会被平台拒（`not unload-safe because of extension to non-dynamic EP com.intellij.sql.dialect`）→ 回退 `installRestartScript`（`UnzipCommand` 解到 `<sandbox>/plugins`）→ `InstalledRestartRequired`。**所以「更新完成」后必须点「重启 IDE」按钮才会进确认框**，不点不算走到该分支。
+
+**执行 SQL 链路（第 7 项）**
+
+- **方言识别前置**：源没做过 Test Connection 时平台 `DbSqlUtilCore.findSqlDialect` 返回 null → runner 列表为 0，界面提示 `execute.datasource.dialectMismatch.*`（文案自带解法：先用 Test Connection 确认能连上，平台才会把该源识别为 {0} 方言）。先到 Data Sources and Drivers 属性页对该源 Test Connection（成功读数为 `Succeeded MySQL 8.0.12`）再回预览面板执行。
+- **凭据框**：User 字段空时**先点 User 填（root）再点 Password 填** —— 直接点密码位粘贴会粘进 User 字段变成 `rootroot` → `Access denied`。
+- **预览面板「执行 SQL」换源两条坑**：① `prepared=true`（控制台已挂）时点「执行 SQL」走 `executeOnConsole` 静默复用旧 session（日志 `ds=<旧源>@localhost`），**不弹** runner 选择框 —— 要换源得先关面板（取消）再 `Alt+Shift+Q` 重开（`prepared=false` 才弹 3 runner 选择）；② 控制台头部原生数据源下拉只影响原生控制台，插件执行链仍按旧 runner —— 换源只认插件自己的「选择数据源」弹窗。
+- **含 `?` 占位符的 SQL 走 Parameters 对话框填值执行会拿不到结果**（结果 tab 40 拍不出现，`execute.timeout.hint`）；改在预览面板 `#keyword` 填值让 SQL 内联字面量后正常出结果。结果判据：`DataSourceSelectorResults.kt` 的 `pickResultTab`（40 拍 / 16s）；成功日志含 `results refreshed (tick=1, forced=true, instanceChanged=true)`；`<sandbox>/system/database-log/database.0.log` 有对应 `session <id>` / `statement <id> results received`。
+
+**Marketplace 回读是独立读数，别拿 CI 的 verifyMarketplace 顶替**
+
+- CI 的 `verifyMarketplace` 三目标 `verdict OK` 只代表**本轮构建**；线上 `verifier.json` 是**已发布那一刻**的构建结果。修复只在集成分支时，线上仍 `resultType: WARNINGS`（读数示例：`Compatible. 15 usages of scheduled for removal API and 180 usages of deprecated API. 106 usages of experimental API. 5 override-only API usage violations`）属预期，要转 `OK` 必须发新版本后再回读新 updateId。
+- 回读法：`https://plugins.jetbrains.com/files/<pluginId>/<updateId>/verification/IU-<build>/1.411/verifier.json` 需 `curl -sL`（301）；`/api/plugins/<id>/updates/<updateId>/verification` 是 404，`/api/plugins/<id>/updates` 的 update 对象没有 verification 字段。文件 ~12MB，**别整份 `json.load`**（截断会 `JSONDecodeError: Unterminated string`），只取 head 的 `resultType` / `verificationVerdict`。
+
+### 2026-12-24 T-SecurityRedTeamV2 真机验收（243/262 双沙盒）新增十条
+
+本轮补 SEC-01/02/03/06 + T-SAF-08 真机断言，跨 243 与 262 两个平台沙盒，踩到的装置坑全部可复用：
+
+**沙盒身份与窗口定位（最高优先）**
+
+- **独立容器下必须按沙盒 `config/.lock` 的 PID 精确匹配窗口，绝不按标题匹配**：`smoke_maximize.py` 与 `bc_common.sandbox_pid` 只适用于 `DEV_TREE/build/<沙盒名>/...` 默认容器；容器迁到 `sandbox-live/<沙盒名>` 后它们会失准或误命中日常 IDEA。本轮 262 沙盒的 Ultimate 试用弹窗点 "Continue for free" / "Restart to Continue for Free" 触发 restarter，重启出**日常 IDEA 2026.2**（`-Didea.paths.selector=IntelliJIdea2026.2`，装 `2026.12.11-beta.2` 旧插件），窗口标题同为 `mybatis-plus-sql-visualizer`，导致误把旧插件导出的「未中和 CSV」当成产品缺陷。**动作前必读 `.lock` → `EnumWindows` 按 pid 过滤 → 解除其他 mybatis 窗口的 TOPMOST → 只把目标 pid 置顶最大化**，并在截图/读数里附 pid。
+- **262 沙盒的平台试用/Disposer 雷区**：`-PgifRecord=true` 起的 262 沙盒会弹 "Your Ultimate trial has ended"；点继续免费会触发重启到日常 IDEA，且 AI Assistant 的 `Disposer` 内存泄漏会让 `runIde` exit 7。正确用法＝**262 只用来取 MCP 数据，取完即收**，不要和试用弹窗纠缠；GUI 落盘/普通走查用稳定 243 沙盒，同一分支 jar 的中和逻辑一致，账面写明「分平台取证」即可，不冒充同一进程。
+- `disabled_plugins.txt` 在 262 沙盒里原有 `com.intellij.modules.ultimate`（许可绕过），拷贝 GifFresh 配置时别用空文件把它覆盖掉，否则必弹试用框。
+
+**262 MCP 真机口径（MCP 工具链需 262+，243 无 mcpserver 新形态）**
+
+- 预置沙盒 `config/options/mcpServer.xml`（`McpServerSettings.enableMcpServer=true` + `mcpServerPort=64342`；日常 IDE 用 64343，别混）与 `mp-sql-visualizer.xml`（`mcpToolsEnabled=true`，默认也是 true）。`idea.key` 用 18284 字节 JetProfile（GifFresh 同款）。
+- 客户端用仓内 `dev-support/mcp-test/mpsv-mcp-test.mjs`（`list` / `call`，BASE 默认 64342）；`list` 应命中 12 个 `sqlv_*`。**每个工具都带 `projectPath`**（平台注入的必填消歧参数，省略会报 "Unable to determine the target project"）；`sqlv_explain` 四个参数 `selectSql/dataSource/dialect/maxRows` 全必填，缺一个报 "This callable does not support a default call"。
+- 判据要对账 `idea.log` 的 `[MCP-AUDIT]`（tool/status/elapsedMs/error），并做**反向对照**：SEC-02 用两组 `/*!` 注入（应 `sql_blocked`）+ 一组普通注释（应穿过守卫到 `datasource_unreachable`，证明不是「一律拒」假绿）。
+
+**夹具与落盘取证**
+
+- **SEC-06 CSV 公式中和真机夹具**：在 `<当前项目>/.idea/sql-visualizer/sql-history/sql-history-YYYY-MM-DD.sql` 写一条 `-- source: +1+1 | time: 1 | 2026-12-24 21:10:00.000 --\n=cmd|'/c calc'!A0`（`.idea/` 已被 gitignore，验完删）；SQL 历史页双击该文件展开 → 行右键「导出 SQL」→ 格式选 CSV → 落盘期望 `time,source,duration_ms,sql\n...,'+1+1,1,'=cmd|'/c calc'!A0\n`，字符级核对 `+`/`=` 前置单引号。243 历史右键菜单含禁用项占位，用键盘 `Down×N` 会偏移，按菜单像素坐标直接点「导出 SQL」。
+- **文件保存对话框两条**：① 提权 `_run_elev.bat` 会弹 `cmd.exe` 抢焦点，脚本开头须 `ShowWindow(h, SW_MINIMIZE)` 所有 cmd 窗口 + `AttachThreadInput`/`SetForegroundWindow(dialog)`；② 243 经典保存对话框接受绝对路径，而 262/HTML 报告用的 IntelliJ FileChooser 在 File name 框填绝对路径会变红框判无效——应先导航到目标目录再填纯文件名；确定按钮坐标用对话框 `rect` 比例算，别肉眼估。
+- **反向对照 + 落盘计数**：SEC-03 用参数注入 `<script>alert(1)</script>` 导出 HTML 报告，断言「裸 `<script>alert(1)</script>` 0 处、`&lt;script&gt;` 4 处」（SQL 高亮 2 + 参数表 2）；T-SAF-08 导出 22 键设置 JSON → 改 `logicDeleteValue` / `tenantColumnName` 为非法值 → 导入 → 红字拒绝且非法值未落盘。
+
+**收尾**
+
+- 独立沙盒按 `.lock` pid 确认进程退出、`parallel_tasks.py done --name <具体名>`（禁裸 `done`）、清理临时夹具与 `.local/` 临时 init 脚本（不入库）；若曾解除日常 IDEA 的 TOPMOST，说明已恢复，不动其配置。
+
+### 2026-12-26 两条集成分支合入 master 后 262 真机叠加冒烟新增七条
+
+本轮在 `master @ ac28985cf`（T-SecurityRedTeamV2 + FR-0063 合流后）用 262 独立沙盒做 4 项真机闭环冒烟（FR-0063 默认关/跳转/预览、SEC-02 MCP `/*!` 拦截、T-SAF-08 设置导入拒绝、MCP 12 工具与脱敏默认关），缺陷 0。新增/复发的可复用口径：
+
+- **【复发·Seen 2×】长驻 `runIde` 绝不能挂工具层 `timeout`**：本轮又把 Bash 后台 shell 设成 `timeout_ms=600000`，到点直接杀掉整个进程树（PID 37096 在 11:59:10 `idea.log` 戛然而止，窗口消失，看起来像崩溃；与 2026-12-14 那条是同一个坑）。**正解＝从 Bash 用 `powershell -NoProfile -Command "Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','<启动脚本>' -WindowStyle Hidden"` 起独立进程**，脱离 Bash shell 生命周期；硬边界放在脚本内部子步骤上，收尾由探针正常 `Alt+F4` 退出 IDE 结束进程。
+- **Settings 对话框不在 robot 组件树，且 `settings_open()` 的 `//div[contains(@accessiblename,'Settings')]` 会假阳性**：本轮它把 Windows「设置」窗口（SystemSettings.exe，PID 不同）当成 IDE Settings 已打开，后续 `click_xy` + `typewrite` 全打进编辑器（造成内存污染，靠 `Ctrl+Z` 撤销 + demo 仓 `git status` 干净才收场）。**判据改为按沙盒 PID 枚举顶层窗口标题含 `Settings`**；Settings 对话框控件用截图 ×1.2 换算物理坐标点，不要指望 robot 树；误输入后先 `Ctrl+Z` 并以 `git status` 确认磁盘未污染。
+- **gutter 坐标不可跨 IDE 实例沿用**：`crop_gutter` 的硬编码框 `(490,760,690,855)` 是 243 沙盒的布局；262 沙盒重启后项目面板变窄，同一行的图标左移 ≈135px（本轮按旧坐标点 `(558,814)`/`(542,815)` 两连空点）。**判据＝从当轮全屏帧局部裁切放大**（如 `(370,760,480,850)` 4× 出 `21-zoom.png`）读图标中心，再按缩放逆换算物理坐标；只在同实例同布局下复用。
+- **About 页「导入」弹的是原生文件选择框，不是文本域**：直接往里 `pyautogui.write(JSON)` 只会进「文件名」框。正确做法＝把非法 JSON 落夹具文件（如 `{"version":1,"tenantColumnName":"bad-name"}`），在「文件名」框填绝对路径 + `Enter`；判据是红字「设置导入失败：导入已拒绝…非标识符形状…」且不污染现有设置。
+- **262 同盒可兼做 GUI 与 MCP，但 MCP 四参仍须全传**：`sqlv_explain` 的 `selectSql/dataSource/dialect/maxRows` 任一缺省即报 `This callable does not support a default call`（不含参名提示），空串 `""` 算显式传参；判据对账 `[MCP-AUDIT]` 两行（`sql_blocked` vs `datasource_not_found`），与 12-24 口径一致。
+- **demo 工程 `Project JDK is not defined` 会阻断 SEC-01 premain 真机触发**：本轮无法从 IDE Run `MybatisPlusDemoApplication`，`-javaagent` token 握手未触发。遇到此提示时**登记为「环境受限未验证」+ 合并前既有真机证据 + gate 收口**，不判产品失败也不冒充通过；要补验需先给沙盒 demo 配好 JDK 再跑主类。
+- **合并后叠加冒烟的入账口径**：两分支各自的完整真机验收已在分支完成、合并阶段零生产代码改动时，不必重复全量走查；用「4 项真机闭环 + 未验项单列 + 证据分级 + CI 读数」出一份集中冒烟验收文档，登记 `docs/索引/主题-索引.md` §2 与 §9（同步更新 §9 篇数），并在账面写明「本轮不重复项」及其既有证据。
+
 ## 缺陷登记与修复流程
 
 1. **登记**：UI-0xx 行＝发现批次/用例｜复现（实际 vs 预期，带 frame）｜修复分支/提交｜定向验证（含反向红数）｜沙盒复验。登记≠修复，先登记继续验收。
@@ -244,5 +328,15 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 □ dev 树 git status 干净 + 领先笔数盘点（不 push、不发布、dev 不回流 master）
 □ 沙盒现场态记录（方言/激活状态/口令时效/工具窗布局），下批重启前恢复项列明
 □ 后台任务/登记表注销核对（done --name 逐个）
+□ 沙盒身份复核（按 `config/.lock` 的 pid，不按标题；已确认无日常 IDEA 误操作）
 □ 新坑/新定例回写 skill 与记忆
+□ 并行共享工作区只按自己路径提交（`git add <paths> && git commit -m "..." -- <paths>`），不带走他人未提交改动
 ```
+
+### 2026-12-29 FR-0067 真机走查（Ubuntu/X11 + 262 沙盒）新增五条
+
+- **Linux 侧起沙盒走 `-PgifRecord=true` 的 262 沙盒**（`sandbox-live/MPSV-GifFresh`，许可 `idea.key` 为 18284 字节 JetProfile，缺失时从 `sql-visualizer-recording/seed-live/idea.key` 恢复）。243 沙盒在本机只有 5284 字节 certificate-key，会弹 `Manage Licenses`；262 沙盒 `prepareSandbox` 会把 `config/disabled_plugins.txt` **清空**，之后弹 `Your Ultimate trial has ended`——写回 `com.intellij.ml.llm` / `com.intellij.modules.ultimate` / `com.jetbrains.codeWithMe` 三行，再**复用 runIde 已生成好的 IDE 命令行直启**（`tr '\0' '\n' < /proc/<ide-pid>/cmdline` 存盘 → `mapfile -t ARGS < file; nohup "${ARGS[@]}" &`），不要重跑 gradle（会再清一次）。
+- **运行中的沙盒 IDE 千万别杀 fcitx5**：AWT 的 XIM 客户端会卡死在 `XlibWrapper.XFilterEvent`（jstack 实证：`AWT-XAWT` 线程 RUNNABLE 在 native、EDT 等 `awtLock`、整个 IDE 冻结且 `idea.log` 停写，threadDump 目录名带 `XInputMethod.setXICFocusNative-20sec`）。直启时加 `env -u XMODIFIERS -u GTK_IM_MODULE -u QT_IM_MODULE` 让 AWT 不连 XIM，`xdotool` 的键盘输入才稳。
+- **Linux 下文本输入一律走剪贴板**：`xdotool type` 在 fcitx5 在场时会被吞空格/换中文词（实测 `SELECT * FROM t_user` 变 `SELECT* FROM他—user`），Find Action 框里还会乱序。装 `xclip`（`sudo -n apt-get install -y xclip`）后 `printf '…' | xclip -selection clipboard -i` + `xdotool key --clearmodifiers ctrl+v`；先 `xdotool mousemove … click 1` 点进编辑区再贴。
+- **右侧工具窗图标用像素定位**：`scrot -o -a 1850,60,70,760` 裁右侧条带 → 按蓝像素（`b>150 && b-r>60 && b-g>30`）聚簇取中心（本轮 `sqlLog.svg` 在实屏 `(1899, 213)`）；页签点击坐标按 `scrot` 全屏帧 ×1.2 换算（1920×1080 实屏、1600 宽预览）。
+- **切回瞬间观感用连拍帧取证**：`for i in 1..8; do scrot -o -a <结果区 rect> …; done`，按暗像素占比判「空帧 → 过渡帧 → 稳定帧」，可判「是否闪现准备中占位/降级横幅」（FR-0067 实测第 3 帧已是渲染好的 SQL，无横幅）。

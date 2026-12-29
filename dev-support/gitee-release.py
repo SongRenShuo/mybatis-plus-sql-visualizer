@@ -129,6 +129,20 @@ def upload_zip(token, owner, repo, release_id, zip_path):
     return resp
 
 
+def expected_prerelease(version):
+    """Derive the expected prerelease flag from the version string, which is the single source of
+    truth (beta channel carries a ``-beta.N`` suffix; a formal release is three plain numbers).
+
+    --verify-only used to take the expectation from the explicit --prerelease flag, so passing that
+    beta flag while verifying a formal release failed with an opaque ``prerelease mismatch`` even
+    though the release itself was correct. Deriving it from the version removes the footgun; the
+    explicit flag is still honored on the create path (where it may be re-inherited from the GitHub
+    side by --from-github). A mismatch between CLI flag and derived value is reported, not silently
+    trusted, so a genuinely mis-tagged release still shows up as a verify failure.
+    """
+    return "-" in version
+
+
 def verify_release(token, owner, repo, release_id, version, zip_name, prerelease):
     """Read back and verify: prerelease flag, asset present, downloadUrl matches character for
     character."""
@@ -478,8 +492,14 @@ def main():
             print(f"ERROR: local zip missing, cannot compare the asset: {zip_path}", file=sys.stderr)
             sys.exit(1)
         rid = existing["id"]
+        # Expectation comes from the version string, not the CLI flag: a formal release carrying a
+        # stray --prerelease used to fail here with a cryptic mismatch though the release was fine.
+        expected = expected_prerelease(version)
+        if args.prerelease != expected:
+            print(f"  note: --prerelease={args.prerelease} but version '{version}' implies prerelease="
+                  f"{expected}; using the version-derived value (flag ignored in --verify-only)")
         print(f"[1/3] Verifying release id={rid} ...")
-        verify_release(token, owner, repo, rid, version, zip_name, args.prerelease)
+        verify_release(token, owner, repo, rid, version, zip_name, expected)
         print("  state / downloadUrl OK")
         if not args.skip_sha256:
             print(f"[2/3] Comparing artifact sha256 against {zip_name} ...")
@@ -540,5 +560,22 @@ def main():
     print(f"  Download URL: https://gitee.com/{owner}/{repo}/releases/download/{version}/{zip_name}")
 
 
+def self_test():
+    """Zero-network checks for version-derived prerelease expectations."""
+    cases = [
+        ("2026.12.16", False),          # formal release
+        ("2026.12.15-beta.3", True),    # beta channel
+        ("2026.1.9", False),            # no leading zeros
+        ("2026.12.16-beta.10", True),   # two-digit beta suffix
+    ]
+    for version, want in cases:
+        got = expected_prerelease(version)
+        assert got == want, f"self-test FAIL: {version} -> {got}, want {want}"
+    print(f"self-test PASS: {len(cases)} version cases")
+
+
 if __name__ == "__main__":
-    main()
+    if "--self-test" in sys.argv:
+        self_test()
+    else:
+        main()

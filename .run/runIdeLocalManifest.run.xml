@@ -14,7 +14,7 @@
           <option value="runIdeHotSwap" />
         </list>
       </option>
-      <option name="vmOptions" value="-Dmpvs.update.manifest.url=http://localhost:8919/update.json" />
+      <option name="vmOptions" value="-Dmpvs.update.manifest.url=http://localhost:8919/update.json -Dmpvs.update.manifest.url.allowHttp=true" />
     </ExternalSystemSettings>
     <ExternalSystemDebugServerProcess>false</ExternalSystemDebugServerProcess>
     <ExternalSystemReattachDebugProcess>true</ExternalSystemReattachDebugProcess>
