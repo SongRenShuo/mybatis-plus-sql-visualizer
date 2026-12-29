@@ -1,3 +1,4 @@
+// T-SyncK2JMaster183 对齐 master 19cd0e81d（ReadAction.compute → computeReadAction）
 package cn.song.mybatisplus.visualizer.onboarding;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
@@ -5,11 +6,11 @@ import cn.song.mybatisplus.visualizer.config.PluginSettingsFolderConfigurable;
 import cn.song.mybatisplus.visualizer.sql.DialectDecisionEngine;
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.project.Project;
@@ -117,7 +118,7 @@ public class DialectGapTip implements ProjectActivity {
                               @Nullable MessageBusConnection connection) {
         String text;
         try {
-            text = ReadAction.compute(() -> {
+            text = ReadActionCompatKt.computeReadAction(() -> {
                 if (file.isValid() && file.getLength() > 0 && file.getLength() <= MAX_PROBE_BYTES) {
                     return VfsUtil.loadText(file);
                 }
@@ -134,7 +135,7 @@ public class DialectGapTip implements ProjectActivity {
         }
         DialectDecisionEngine.Decision decision;
         try {
-            decision = ReadAction.compute(() -> DialectRegistry.INSTANCE.decision(project, file));
+            decision = ReadActionCompatKt.computeReadAction(() -> DialectRegistry.INSTANCE.decision(project, file));
         } catch (Throwable t) {
             return;
         }
