@@ -10,7 +10,9 @@ import cn.song.mybatisplus.visualizer.log.agent.AgentStatusListener;
 import cn.song.mybatisplus.visualizer.sql.Dialect;
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.PlatformCompatApi;
 import cn.song.mybatisplus.visualizer.util.PluginBuildInfo;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import cn.song.mybatisplus.visualizer.util.UiTextClipboard;
 import cn.song.mybatisplus.visualizer.log.SourceCaptureGuide;
 import cn.song.mybatisplus.visualizer.log.SqlListDisplayMode;
@@ -107,6 +109,18 @@ import javax.swing.event.DocumentListener;
  *  - 「表前缀」「表后缀」文本输入行（可添加/清除）——统一修饰预览 SQL 中的表名（全局语义）。
  */
 public class PluginSettingsPanel implements Disposable {
+
+    /** F2：两前缀框可见高度（滚动容器首选高；沿用 T-FramePrefixResize 的默认加大口径）。 */
+    public static final int FRAME_PREFIX_FIELD_MIN_HEIGHT = 100;
+
+    /** F2：可见高度下限（分栏拖拽下限，拖到极限不塌成细线）。 */
+    public static final int FRAME_PREFIX_FIELD_FLOOR_HEIGHT = 60;
+
+    /** F2：标签列宽余量（防字体/DPI/中文字形回退差异把标签渲染成省略号）。 */
+    public static final int FRAME_PREFIX_LABEL_SLACK = 24;
+
+    /** F2：标签列宽下限。 */
+    public static final int FRAME_PREFIX_LABEL_MIN_WIDTH = 200;
 
     public static final String SECTION_PREVIEW = "preview";
     public static final String SECTION_TABLE_MAPPING = "tableMapping";
@@ -713,11 +727,9 @@ public class PluginSettingsPanel implements Disposable {
             }
         });
         // T-FramePrefixVisibility F1：fill=NONE 下多行文本框会塌成一条细线（真机截图实证）——
-        // T-FramePrefixResize：默认加大（5 行），首选高保底提到 100px
-        java.awt.Dimension framePrefixPref = frameSkipPrefixesField.getPreferredSize();
-        framePrefixPref.height = Math.max(framePrefixPref.height, 100);
-        frameSkipPrefixesField.setPreferredSize(framePrefixPref);
-        // T-FramePrefixResize：最小高保底 60px，作为分栏拖拽下限（拖到极限不塌成细线）
+        // T-FramePrefixResize：默认加大（5 行），可见框高保底 100px；F2：保底值现落在包裹它的滚动容器上
+        // （{@link #framePrefixFieldMount}）——**不再钉死本框首选高**：钉死后内容高恒等于框高，20 行输入的
+        // 后半段既滚不到也看不到（JViewport 按 view 的 preferred 定内容高，钉死即等于把内容裁掉）。
         java.awt.Dimension framePrefixMin = frameSkipPrefixesField.getMinimumSize();
         framePrefixMin.height = Math.max(framePrefixMin.height, 60);
         frameSkipPrefixesField.setMinimumSize(framePrefixMin);
@@ -759,10 +771,7 @@ public class PluginSettingsPanel implements Disposable {
                 refreshPrefixValidationRow();
             }
         });
-        // 与帧过滤前缀框同款高度保底、拖拽下限与边框形态（T-FramePrefixVisibility F1/F1b + T-FramePrefixResize）
-        java.awt.Dimension bizJarPref = bizJarPrefixesField.getPreferredSize();
-        bizJarPref.height = Math.max(bizJarPref.height, 100);
-        bizJarPrefixesField.setPreferredSize(bizJarPref);
+        // 与帧过滤前缀框同款拖拽下限与边框形态（T-FramePrefixVisibility F1b + T-FramePrefixResize / F2 滚动容器）
         java.awt.Dimension bizJarMin = bizJarPrefixesField.getMinimumSize();
         bizJarMin.height = Math.max(bizJarMin.height, 60);
         bizJarPrefixesField.setMinimumSize(bizJarMin);
@@ -773,18 +782,54 @@ public class PluginSettingsPanel implements Disposable {
     }
 
     /**
+     * F2（T-FramePrefixDisplay）：把一个前缀文本框装进<strong>自带滚动</strong>的可见框里。
+     *
+     * <p>为什么必须包：JBTextArea 自己不滚动，可见高恒等于框高——20 行前缀（真实用法就是几十个包名）
+     * 的后半段既滚不到也点不到，用户只能靠方向键盲改。包一层 {@code JBScrollPane}（横向恒不滚、靠
+     * lineWrap 折行）后，内容高随文本增长、可见框固定在 {@link #FRAME_PREFIX_FIELD_MIN_HEIGHT}…由分栏
+     * 拖拽调整。</p>
+     *
+     * <p>为什么保底高度落在这里而不是文本框上：JViewport 按 <strong>view 的 preferred</strong> 决定内容高，
+     * 钉死文本框首选高等于把内容裁成框高（滚动条永远不会出现）——保底必须钉在滚动容器（可见框）上。
+     * 边框不重复：文本框自身已按平台编辑器形态画了边框（T-FramePrefixVisibility F1b），滚动容器裸装。</p>
+     */
+    public com.intellij.ui.components.JBScrollPane framePrefixFieldMount(JComponent field) {
+        com.intellij.ui.components.JBScrollPane scroll = new com.intellij.ui.components.JBScrollPane(
+            field,
+            com.intellij.ui.components.JBScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+            com.intellij.ui.components.JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(null);
+        scroll.getViewport().setBorder(null);
+        scroll.setPreferredSize(new java.awt.Dimension(
+            field.getPreferredSize().width, FRAME_PREFIX_FIELD_MIN_HEIGHT));
+        scroll.setMinimumSize(new java.awt.Dimension(
+            field.getMinimumSize().width, FRAME_PREFIX_FIELD_FLOOR_HEIGHT));
+        return scroll;
+    }
+
+    /**
      * T-FramePrefixResize：两前缀框的垂直分栏——拖拽中缝即重分配两框高度（语义经用户 2026-10-05
      * 确认：互相腾挪、总高固定），比例经 proportionKey 记忆跨重启（同款形态见 SqlPreviewPanel 预览分栏）。
      * 每格 = 标签（左、顶对齐，两格标签同宽对齐）+ 文本框（占满余宽）；rebuild 重建新实例时按同键自动加载记忆比例。
+     *
+     * <p>F2：标签列宽 = max(两标签自然宽) + {@link #FRAME_PREFIX_LABEL_SLACK}，且不低于
+     * {@link #FRAME_PREFIX_LABEL_MIN_WIDTH}。原实现直接取 max(自然宽) 作列宽（本机实测 185px 对文本
+     * 185px，零余量），字体/DPI/HiDPI 缩放或中文字形回退字体略宽即被 JBLabel 渲染成省略号——真机截图
+     * {@code 源码捕获帧过滤前缀（一行一…} 即此形态，用户既看不到完整标签也看不到「一行一个」的单位提示。
+     * 标签同时挂全文 tooltip：极端缩放下即便仍被截断，悬停也能读到全文（诚实兜底，不假装没截断）。</p>
      */
     public com.intellij.ui.OnePixelSplitter buildFramePrefixesSplitter() {
         JBLabel skipLabel = new JBLabel(MpSqlVisualizerBundle.message("settings.sourceFrameSkipPrefixes"));
         JBLabel bizLabel = new JBLabel(MpSqlVisualizerBundle.message("settings.sourceFrameBizJarPrefixes"));
-        int labelWidth = Math.max(skipLabel.getPreferredSize().width, bizLabel.getPreferredSize().width);
+        int labelWidth = Math.max(
+            Math.max(skipLabel.getPreferredSize().width, bizLabel.getPreferredSize().width)
+                + FRAME_PREFIX_LABEL_SLACK,
+            FRAME_PREFIX_LABEL_MIN_WIDTH);
         for (JBLabel label : List.of(skipLabel, bizLabel)) {
             label.setVerticalAlignment(javax.swing.SwingConstants.TOP);
             label.setPreferredSize(new java.awt.Dimension(labelWidth, label.getPreferredSize().height));
             label.setBorder(new EmptyBorder(0, 0, 0, 8));
+            label.setToolTipText(label.getText());
         }
         com.intellij.ui.OnePixelSplitter splitter =
             new com.intellij.ui.OnePixelSplitter(true, "mpvs.settings.framePrefixes.split", 0.5f);
@@ -797,13 +842,14 @@ public class PluginSettingsPanel implements Disposable {
     }
 
     /** Kotlin 局部函数 {@code cell} 等价：一格 = 标签（左）+ 文本框（占满余宽）。 */
-    private static JPanel framePrefixCell(JBLabel label, JComponent field) {
+    private JPanel framePrefixCell(JBLabel label, JComponent field) {
         JPanel cell = new JPanel(new BorderLayout());
         cell.setOpaque(false);
         // 上下各 4px 呼吸空隙，中缝分隔条不贴框
         cell.setBorder(new EmptyBorder(4, 0, 4, 0));
         cell.add(label, BorderLayout.WEST);
-        cell.add(field, BorderLayout.CENTER);
+        // F2：文本框经滚动容器入场（20 行前缀末行可达），见 framePrefixFieldMount
+        cell.add(framePrefixFieldMount(field), BorderLayout.CENTER);
         return cell;
     }
 
@@ -820,6 +866,14 @@ public class PluginSettingsPanel implements Disposable {
      * gutter（{@code apply} 内按旧值比对触发 {@link #refreshGutterLineMarkers()}）。</p>
      */
     public final JBCheckBox callSiteSqlPreviewCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.callSitePreview"));
+
+    /**
+     * FR-0063：调用处（上一层）跳转图标开关（默认<strong>关</strong>）。
+     *
+     * <p>语义见 {@code PluginSettings.State.callSiteNavIconEnabled}；变更后需重算已打开文件的
+     * gutter（{@code apply} 内按旧值比对触发 {@link #refreshGutterLineMarkers()}）。</p>
+     */
+    public final JBCheckBox callSiteNavIconCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.callSiteNavIcon"));
 
     /** mapper XML 语法高亮注入开关（T-XmlSynHi D4=T-PerfSweep16 F46 补 UI）：State.xmlSynHiEnabled 字段原有，此前无面板入口。 */
     public final JBCheckBox xmlSynHiCheck = new JBCheckBox(MpSqlVisualizerBundle.message("settings.xmlSynHi"));
@@ -1022,6 +1076,9 @@ public class PluginSettingsPanel implements Disposable {
 
     // T-LogMethodName：来源位置后显示「类名#方法名」（默认关）
     public final JBCheckBox logShowMethodCheck = new JBCheckBox();
+
+    // T-LogLaunchIdentity：来源位置前显示「模块名#启动类名」（默认关）
+    public final JBCheckBox logShowLaunchIdentityCheck = new JBCheckBox();
 
     // T-DataSourceBadgeMode：数据源角标显示完整上下文（默认关＝仅显示数据库类型）
     public final JBCheckBox dataSourceBadgeDetailCheck = new JBCheckBox();
@@ -1550,6 +1607,11 @@ public class PluginSettingsPanel implements Disposable {
         callSiteSqlPreviewCheck.setSelected(checked);
     }
 
+    /** FR-0063：调用处（上一层）跳转图标开关设置入口（测试用）——与用户勾选同一路径（isModified/apply/reset 检测）。 */
+    public void setCallSiteNavIconCheck(boolean checked) {
+        callSiteNavIconCheck.setSelected(checked);
+    }
+
     /** T-TenantLine：租户列名输入框设置入口（测试用）——与用户输入同一路径（isModified/apply 检测）。 */
     public void setTenantColumnName(String value) {
         tenantColumnNameField.setText(value);
@@ -1715,6 +1777,7 @@ public class PluginSettingsPanel implements Disposable {
             || !Objects.equals(parseLongOrNull(slowQueryThresholdField.getText().trim()), s.getSlowQueryThresholdMs())
             || logShowDurationCheck.isSelected() != s.getShowDurationInLogList()
             || logShowMethodCheck.isSelected() != s.getShowMethodInLogList()
+            || logShowLaunchIdentityCheck.isSelected() != s.getShowLaunchIdentityInLogList()
             || dataSourceBadgeDetailCheck.isSelected() != s.getDataSourceBadgeDetail()
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，改动判定随 sqlLog 分区
             || enhancedCaptureCheck.isSelected() != s.getEnhancedCaptureEnabled()
@@ -1759,6 +1822,8 @@ public class PluginSettingsPanel implements Disposable {
             || xmlInlineSqlCheck.isSelected() != s.getXmlInlineSqlEnabled()
             // T-CallSitePreview T5：调用处上一层预览开关（漏挂 isModified → 勾选后 Apply 不启用）
             || callSiteSqlPreviewCheck.isSelected() != s.getCallSiteSqlPreviewEnabled()
+            // FR-0063：调用处（上一层）跳转图标开关（漏挂 isModified → 勾选后 Apply 不启用）
+            || callSiteNavIconCheck.isSelected() != s.getCallSiteNavIconEnabled()
             // T-PagesHql：源语言档变更即为 modified（漏挂会让下拉改了 Apply 不启用）
             || selectedPagesSourceValue() != null && !selectedPagesSourceValue().equals(s.getPagesXmlSourceMode())
             || selectedPagesSourceValue() == null && s.getPagesXmlSourceMode() != null
@@ -1801,9 +1866,14 @@ public class PluginSettingsPanel implements Disposable {
                         // `PsiManager.findFile` 需要读动作（仓内既有惯例见 ChooseDataSourceTakeover
                         // 与 DataSourceSelector 的同款调用，均包 ReadAction.compute）。裸调靠 EDT
                         // 恰好持读权限侥幸通过——平台一旦加断言就是新的非法访问源。
-                        com.intellij.psi.PsiFile psi = com.intellij.openapi.application.ReadAction.compute(
+                        com.intellij.psi.PsiFile psi = ReadActionCompatKt.computeReadAction(
                             () -> psiManager.findFile(vf));
-                        if (psi != null) analyzer.restart(psi);
+                        if (psi != null) {
+                            // P4c：253 起 `restart(PsiFile)` 弃用（改用 restart(PsiFile,Object)），
+                            // 243 无新签名——走跨版本壳按存在性择路（见 PlatformCompatApi）。
+                            PlatformCompatApi.restartFileDaemon(
+                                analyzer, psi, "MpSqlVisualizer mapper nav yield setting changed");
+                        }
                     }
                 } catch (Throwable ignored) {
                     // runCatching 等价：单个项目重算失败不影响其余项目
@@ -1823,6 +1893,8 @@ public class PluginSettingsPanel implements Disposable {
         boolean yieldBefore = s.getMapperNavYieldToCodeHelper();
         // T-CallSitePreview T5：调用处上一层预览开关旧值（变化后同样重算 gutter）
         boolean callSitePreviewBefore = s.getCallSiteSqlPreviewEnabled();
+        // FR-0063：调用处（上一层）跳转图标开关旧值（变化后同样重算 gutter）
+        boolean callSiteNavBefore = s.getCallSiteNavIconEnabled();
         // M19.1：语言变更判定包含「待应用」标记——写穿后（combo 与 state 已一致）仍报告一次变更，
         // 触发调用方 rebuild；消费后清除标记（后续 apply 幂等）
         Object lang = languageCombo.getSelectedItem();
@@ -1915,6 +1987,7 @@ public class PluginSettingsPanel implements Disposable {
             s.setSlowQueryThresholdMs(slowQuery != null ? slowQuery : PluginSettings.DEFAULT_SLOW_QUERY_THRESHOLD_MS);
             s.setShowDurationInLogList(logShowDurationCheck.isSelected());
             s.setShowMethodInLogList(logShowMethodCheck.isSelected());
+            s.setShowLaunchIdentityInLogList(logShowLaunchIdentityCheck.isSelected());
             s.setDataSourceBadgeDetail(dataSourceBadgeDetailCheck.isSelected());
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，读写随 sqlLog 分区（preview 分支不再处理）
             s.setEnhancedCaptureEnabled(enhancedCaptureCheck.isSelected());
@@ -1991,6 +2064,9 @@ public class PluginSettingsPanel implements Disposable {
             // 否则用户勾选后要重开文件才看到图标（T5 验收：关→开→关切换后即生效）
             s.setCallSiteSqlPreviewEnabled(callSiteSqlPreviewCheck.isSelected());
             if (callSitePreviewBefore != s.getCallSiteSqlPreviewEnabled()) refreshGutterLineMarkers();
+            // FR-0063：调用处（上一层）跳转图标开关写回；变化后立即重算已打开文件的 gutter
+            s.setCallSiteNavIconEnabled(callSiteNavIconCheck.isSelected());
+            if (callSiteNavBefore != s.getCallSiteNavIconEnabled()) refreshGutterLineMarkers();
             // T-PagesHql：maintainPage 源语言档写回（随 UI 分区，读写判定同归属）
             s.setPagesXmlSourceMode(selectedPagesSourceValue() != null
                     ? selectedPagesSourceValue()
@@ -2118,6 +2194,8 @@ public class PluginSettingsPanel implements Disposable {
             xmlInlineSqlCheck.setSelected(s.getXmlInlineSqlEnabled());
             // T-CallSitePreview T5：调用处上一层预览开关回填（漏挂 → 重开设置页丢勾选）
             callSiteSqlPreviewCheck.setSelected(s.getCallSiteSqlPreviewEnabled());
+            // FR-0063：调用处（上一层）跳转图标开关回填（漏挂 → 重开设置页丢勾选）
+            callSiteNavIconCheck.setSelected(s.getCallSiteNavIconEnabled());
             // T-PagesHql：maintainPage 源语言档回填
             {
                 PagesSourceOption match = pagesSourceOptionByValue(s.getPagesXmlSourceMode());
@@ -2168,6 +2246,7 @@ public class PluginSettingsPanel implements Disposable {
             slowQueryThresholdField.setText(String.valueOf(s.getSlowQueryThresholdMs()));
             logShowDurationCheck.setSelected(s.getShowDurationInLogList());
             logShowMethodCheck.setSelected(s.getShowMethodInLogList());
+            logShowLaunchIdentityCheck.setSelected(s.getShowLaunchIdentityInLogList());
             dataSourceBadgeDetailCheck.setSelected(s.getDataSourceBadgeDetail());
             // M56 T-M56-08：增强捕获三行归位 SQL 日志区组后，读写随 sqlLog 分区（preview 分支不再处理）
             enhancedCaptureCheck.setSelected(s.getEnhancedCaptureEnabled());
@@ -2301,7 +2380,7 @@ public class PluginSettingsPanel implements Disposable {
      * 20260907：结果反馈改面板内行内 label（同导入）。
      */
     public void exportSettings() {
-        FileSaverDescriptor descriptor = new FileSaverDescriptor(
+        FileSaverDescriptor descriptor = PlatformCompatApi.fileSaverDescriptor(
             MpSqlVisualizerBundle.message("settings.export"),
             "JSON (*.json)",
             "json");
