@@ -5,10 +5,10 @@ import cn.song.mybatisplus.visualizer.ui.SqlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.icons.MpvsIcons;
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
 import com.intellij.codeInsight.daemon.LineMarkerInfo;
 import com.intellij.codeInsight.daemon.LineMarkerProvider;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
@@ -312,7 +312,7 @@ public class IbatisJavaToXmlLineMarkerProvider implements LineMarkerProvider {
             Project project = elt.getProject();
             XmlAttributeValue target;
             try {
-                target = ReadAction.compute(() -> {
+                target = ReadActionCompatKt.computeReadAction(() -> {
                     if (DumbService.isDumb(project)) {
                         return null;
                     }
