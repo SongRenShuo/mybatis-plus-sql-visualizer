@@ -14,7 +14,6 @@ import cn.song.mybatisplus.visualizer.sql.DialectRegistry;
 import cn.song.mybatisplus.visualizer.sql.UrlSubprotocolDialects;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.util.Disposer;
 import org.jetbrains.annotations.NotNull;
@@ -117,7 +116,7 @@ public final class DialectStatusRefreshKt {
                 // UI-004：源文件 → IDEA 方言映射是平台服务读取，后台线程包读锁（262 无读锁读平台
                 // 结构会硬抛，与 UI-002 同族）。
                 final com.intellij.openapi.vfs.VirtualFile sf = sourceFile;
-                fresh = ReadAction.compute(
+                fresh = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                         (com.intellij.openapi.util.ThrowableComputable<DialectDecisionEngine.Decision, Throwable>) () ->
                                 DialectRegistry.INSTANCE.decision(p.project, sf, null, moduleKey, boundDialect));
             } catch (Throwable e) {
@@ -129,7 +128,7 @@ public final class DialectStatusRefreshKt {
             final DialectDecisionEngine.Decision fFresh = fresh;
             final String fBoundDialect = boundDialect;
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (Disposer.isDisposed(p)) return;
+                if (p.previewDisposed) return;
                 DialectDecisionEngine.Decision chosen = DialectStatusRefreshPolicy.pickStronger(p.currentDialectDecision, fFresh);
                 if (chosen != null) {
                     p.currentDialectDecision = chosen;
