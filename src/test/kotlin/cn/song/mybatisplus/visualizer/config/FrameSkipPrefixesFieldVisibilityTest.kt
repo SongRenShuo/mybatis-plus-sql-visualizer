@@ -108,7 +108,7 @@ class FrameSkipPrefixesFieldVisibilityTest : BasePlatformTestCase() {
     /** 真实布局：以默认 Settings 内容宽度（880px，口径同 [StorageRowLayoutTest]）铺一次组件树。 */
     private fun laidOutRoot(hostWidth: Int = 880, hostHeight: Int = 742): Pair<JComponent, PluginSettingsPanel> {
         val configurable = newConfigurable()
-        val root = configurable.createComponent()
+        val root = configurable.createComponent()!!
         val scroll = com.intellij.ui.components.JBScrollPane(root)
         scroll.setSize(hostWidth, hostHeight)
         repeat(4) { layoutTree(scroll) }
