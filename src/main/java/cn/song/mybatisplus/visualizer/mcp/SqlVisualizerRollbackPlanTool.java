@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRollbackPlanTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRollbackPlanTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.sql.rollback.RollbackSqlGenerator;
@@ -46,7 +46,14 @@ public class SqlVisualizerRollbackPlanTool extends McpToolsetSupport {
         idempotentHint = McpToolHintValue.TRUE
     )
     public McpToolTextResult sqlv_rollback_plan(String sql, String primaryKeyColumns) {
-        return audit("sqlv_rollback_plan", () -> rollbackPlan(sql, primaryKeyColumns));
+        return audit("sqlv_rollback_plan", () -> {
+            String text = rollbackPlan(sql, primaryKeyColumns);
+            // T-McpEnvelope（D3）：纯函数只吐文本（结构化 RollbackSqlResult 未外露），按**既有输出标记**
+            // 判置信度——`warnings:` 段（含「statements: (none — see warnings)」的 UNABLE 形态）意味着
+            // 主键/表名等信息不足、语句可能推导不全 ⇒ partial；无该段即 exact。标记字面量取自
+            // rollbackPlan 的两处 append，改文案时两处必须同改。
+            return text.contains("\nwarnings:\n") ? McpEnvelope.partial(text) : McpEnvelope.exact(text);
+        });
     }
 
     /** 纯函数核心（零 IDE 依赖）。 */
