@@ -1,6 +1,7 @@
-// T-SyncK2JMaster187 新建翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetDynamicRegistrar.kt；T-SyncK2JMaster180 对齐 master cd1b94562 终态（D238/D239 壳类形态改造 + T-McpGlobalBreakHardening）
+// T-SyncK2JMaster187 新建翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetDynamicRegistrar.kt；T-SyncK2JMaster180 对齐 master cd1b94562 终态（D238/D239 壳类形态改造 + T-McpGlobalBreakHardening）；T-SyncK2JMaster183 对齐 master 19cd0e81d（BB-0010 `$default` 桥 + 十二工具 + EP 兼容层）
 package cn.song.mybatisplus.visualizer.mcp;
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPointName;
 
@@ -55,6 +56,9 @@ public final class McpToolsetDynamicRegistrar {
     /** D239：平台工具方法注解 FQN（字符串比对，避免编译期硬绑平台 API）。 */
     private static final String MCP_TOOL_ANNOTATION_FQN = "com.intellij.mcpserver.annotations.McpTool";
 
+    /** BB-0010：Kotlin 默认参数合成桥的后缀（`kotlin.jvm.JvmAbi.DEFAULT_PARAMS_IMPL_SUFFIX`）。 */
+    private static final String DEFAULT_PARAMS_SUFFIX = "$default";
+
     /** 壳类包前缀（T-McpToolNaming：simpleName 与业务类一致、落 gen 子包避免 classloader 歧义）。 */
     private static final String SHELL_PACKAGE_PREFIX = "cn.song.mybatisplus.visualizer.mcp.gen.";
 
@@ -69,7 +73,7 @@ public final class McpToolsetDynamicRegistrar {
     /** T-McpGlobalBreakHardening：壳 FQN → 已注册实例（总开关关闭时按实例摘除）。 */
     public static final Map<String, Object> registeredInstances = new LinkedHashMap<>();
 
-    /** 十一工具类清单（R14 T-HistorySearch 增至十一；McpToolGate.TOOL_NAMES 一一对应，守卫测试对账单一事实）。 */
+    /** 十二工具类清单（D3 起十二：R14 十一 + `sqlv_index_stats`；McpToolGate.TOOL_NAMES 一一对应，守卫测试对账单一事实）。 */
     private static final List<Class<?>> TOOL_CLASSES = List.of(
         SqlVisualizerRenderSqlTool.class,
         SqlVisualizerSchemaContextTool.class,
@@ -81,7 +85,8 @@ public final class McpToolsetDynamicRegistrar {
         SqlVisualizerCrudSqlTool.class,
         SqlVisualizerReverseSqlTool.class,
         SqlVisualizerMapperCheckTool.class,
-        SqlVisualizerHistorySearchTool.class
+        SqlVisualizerHistorySearchTool.class,
+        SqlVisualizerIndexStatsTool.class
     );
 
     /** K2J 互操作：master 侧 {@code TOOL_CLASSES} 为 Kotlin {@code internal}，同模块测试树可读——
@@ -113,7 +118,7 @@ public final class McpToolsetDynamicRegistrar {
             // 注册后自检（2026-11-19 真机排障新增）：回读 EP 实例列表，区分「EP 只有 N 个」与
             // 「EP 有 11 个但平台只展开 N 个」——两种形态修法完全不同。
             try {
-                List<Object> ext = ExtensionPointName.<Object>create(TOOLSET_EP_NAME).getPoint(null).getExtensionList();
+                List<Object> ext = ExtensionPointName.<Object>create(TOOLSET_EP_NAME).getPoint().getExtensionList();
                 int shellHits = 0;
                 List<String> names = new ArrayList<>();
                 for (Object o : ext) {
@@ -216,10 +221,10 @@ public final class McpToolsetDynamicRegistrar {
         }
         ExtensionPointName<Object> epName = ExtensionPointName.create(TOOLSET_EP_NAME);
         try {
-            com.intellij.openapi.extensions.ExtensionPoint<Object> ep = epName.getPoint(null);
+            com.intellij.openapi.extensions.ExtensionPoint<Object> ep = epName.getPoint();
             for (Map.Entry<String, Object> entry : registeredInstances.entrySet()) {
                 try {
-                    ep.unregisterExtension(entry.getValue());
+                    ExtensionPointCompat.unregister(ep, entry.getValue());
                 } catch (Throwable t) {
                     LOG.warn("T-McpDynamicToolset: 摘除 " + entry.getKey() + " 失败（该工具仍可见）", t);
                 }
@@ -363,7 +368,7 @@ public final class McpToolsetDynamicRegistrar {
         // D239：带参构造器形态（extends McpToolsetSupport，传入工具名做门控比对）
         Object instance = shellClass.getDeclaredConstructor(String.class).newInstance(toolsetCtorArg(toolClass));
         ExtensionPointName<Object> ep = ExtensionPointName.create(TOOLSET_EP_NAME);
-        ep.getPoint(null).registerExtension(instance);
+        ExtensionPointCompat.register(ep.getPoint(), instance);
         epRegistered.add(shellName);
         registeredInstances.put(shellName, instance);
         LOG.info("T-McpDynamicToolset: registered " + shellClass.getSimpleName()
@@ -498,10 +503,35 @@ public final class McpToolsetDynamicRegistrar {
     }
 
     /**
+     * BB-0010：业务类 {@code $default} 的壳类版描述符——<b>只把首参（dispatch receiver）换成壳类</b>。
+     *
+     * <p>kotlin-reflect 的 {@code Class.lookupMethod(..., isStaticDefault = true)} 会把 {@code parameterTypes[0]}
+     * 替换成「当前被查找的类」再 {@code getDeclaredMethod}，所以壳类上这个静态桥的首参必须是壳类自己
+     * （传进来的是壳实例，桥内再 {@code new <业务类>()} 供业务侧 {@code $default} 使用）。</p>
+     */
+    private static String defaultBridgeDescriptor(Method m, String shellName) {
+        StringBuilder sb = new StringBuilder("(");
+        Class<?>[] params = m.getParameterTypes();
+        for (int i = 0; i < params.length; i++) {
+            if (i == 0) {
+                sb.append('L').append(shellName.replace('.', '/')).append(';');
+            } else {
+                sb.append(descriptorOf(params[i]));
+            }
+        }
+        sb.append(')').append(descriptorOf(m.getReturnType()));
+        return sb.toString();
+    }
+
+    /**
      * 壳类字节码（D239 形态）：{@code final class <Shell> extends McpToolsetSupport implements McpToolset}，
      * 构造器为 {@code (String toolName)}；每个带 {@code @McpTool} 的工具方法在壳类里声明为同描述符的
      * 委托方法，并复制该方法上的全部注解（{@code @McpTool} / {@code @McpDescription} / {@code @McpToolHints}），
      * 同时复制 class 级 {@code kotlin.Metadata}（suspend 语义的来源）。
+     *
+     * <p><b>BB-0010 增补</b>：业务类的 {@code $default} 静态合成桥也要在壳类上原样生成一份静态桥（首参换成壳类），
+     * 否则省略可选参数调用时 kotlin-reflect 找不到 {@code callerWithDefaults} → 真机
+     * {@code This callable does not support a default call}（见 {@code delegates} 里的 {@code $default} 段注释）。</p>
      *
      * <p>版本 V17（major 61）：243 JBR 21 可加载，且与插件常规编译目标一致。
      * 生成器为 {@link TinyClassFileWriter} 手写字节码（真机 ASM 不可达修复，见其类注），零外部依赖。
@@ -529,6 +559,29 @@ public final class McpToolsetDynamicRegistrar {
                 superClass.getName(),
                 copyAnnotations(m),
                 false));
+        }
+        // BB-0010（2026-12-29）：**`$default` 合成桥必须一并生成**，否则省略可选参数调用直接炸。
+        // 平台 CallableBridge 走 `KCallables.callSuspendBy` → `ReflectKCallable.callDefaultMethod`
+        // → `callerWithDefaults`；后者在 `KDeclarationContainerImpl.findDefaultMethod` 里按
+        // 「当前被查找的类」找 `sqlv_xxx$default`（`lookupMethod` 把 `parameterTypes[0]` 换成
+        // 该类，先本类、再沿 superclass/接口上溯），找不到即
+        // `KotlinReflectionInternalError: This callable does not support a default call: …`。
+        // D239（2026-11-19，7020dfc23）把壳类父类从业务类改成 McpToolsetSupport 之后，业务类
+        // 的 `$default` 已不在壳类继承链上；下面这段占位循环又 `filterNot { it.isSynthetic }`
+        // 把 `$default` 滤掉 → 壳类上一个都没有（单测 15 例复现：9 个带默认参数的工具全中）。
+        // 复制的 metadata 里参数仍标着「可选」，故 `tools/list` 看不出问题，只有真调用才炸。
+        for (Method m : superClass.getDeclaredMethods()) {
+            if (!(m.isSynthetic() && java.lang.reflect.Modifier.isStatic(m.getModifiers()))) continue;
+            if (!m.getName().endsWith(DEFAULT_PARAMS_SUFFIX)) continue;
+            // `$default` 的 dispatch receiver 是业务类自己；不是这个形态的不碰（不猜）。
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 0 || params[0] != superClass) continue;
+            delegates.add(new TinyClassFileWriter.DelegateMethod(
+                m.getName(),
+                defaultBridgeDescriptor(m, shellName),
+                superClass.getName(),
+                true,
+                methodDescriptor(m)));
         }
         // D239 四轮（2026-11-19 真机定案）：**业务类的其余方法也要在壳类里占位**。
         // 复制的 metadata 描述了业务类的全部成员，kotlin-reflect 展开函数表时逐个按签名
