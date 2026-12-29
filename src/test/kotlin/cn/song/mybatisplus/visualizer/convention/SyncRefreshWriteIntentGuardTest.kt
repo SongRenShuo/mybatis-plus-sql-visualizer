@@ -5,30 +5,70 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** BGT 同步 VFS 刷新不得持有写意向锁；EDT 冷路径的包装必须保留。 */
+/**
+ * BGT 同步 VFS 刷新不得持有写意向锁；EDT 冷路径的 refresh 段必须裸调。
+ *
+ * ## 规则
+ *
+ * - 规则一：`prewarmExecTempFileInner`（BGT 预热链本体）函数体内不得再现 `WriteIntentReadAction`；
+ * - 规则二：`createTempPsiFile`（**EDT 冷路径**）的 refresh 段必须**裸调**（不得再包 WIRA）且
+ *   仍含 `refreshAndFindFileByIoFile`——T-UsageViolations P6 去锁后两支同形：`RefreshSessionImpl`
+ *   的同步 refresh 自己会在 EDT 上开写动作（字节码实证），原 WIRA 包装只为拿一个
+ *   `@ApiStatus.Experimental` 的类（verifier 按字节码引用计数，会记一次 experimental usage）；
+ * - 规则三（全量扫描面）：全仓 main 源码中 WIRA `.compute` 块内含同步 refresh 的站点必须为 0
+ *   （P6 前白名单只有 `execute/DataSourceSelectorResultsKt.java` 的 `createTempPsiFile`，现已随去锁清零）；
+ * - 规则四（T-UsageViolations P6 新增）：全仓 main 源码**不得直调** `WriteIntentReadAction`——
+ *   verifier 按字节码引用计数，直调（哪怕只是 243~263 交集重载）会被记一次 **experimental usage**。
+ *   写意图语境一律经 `util/PlatformCompatApi.runInWriteIntent` 反射壳。
+ *
+ * 已知漏报边界（只漏报不误报）：`WriteIntentReadAction.run { }` 等非 `.compute` 形态不进规则三的
+ * 扫描面（`.compute` 是 Computable 重载的唯一入口，T-Wia262 定例）；规则四不看形态，只看令牌，
+ * 故「直调」无论哪种重载都被它抓住。
+ *
+ * k2j 注记：生产树为 `.java`（Kotlin 默认参翻译成「委托重载 + 实现重载」），故函数体定位按
+ * **重载族**口径（[functionBodyRanges]）取全部同名方法体，而非 master 的单一 `fun` 声明定位。
+ */
 class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
     internal data class WilRefreshOffender(val path: String, val line: Int)
 
+    /**
+     * 全量扫描：WIRA `.compute` 块内含同步 refresh 的站点（涂白注释/字符串后判定）。
+     *
+     * 无白名单（T-UsageViolations P6 起 `createTempPsiFile` 的 EDT 冷路径也已去锁，全仓 0 站点）。
+     */
     internal fun syncRefreshInsideWiraOffenders(sources: List<Pair<String, String>>): List<WilRefreshOffender> {
         val out = ArrayList<WilRefreshOffender>()
         for ((path, source) in sources) {
             val masked = maskNonCode(source)
-            // k2j 重载族适配：Kotlin 默认参数翻成 Java 后是「单参委托重载 + 多参实现重载」，
-            // 白名单必须覆盖同名全部方法体——只认第一个声明会让实现重载里的合法冷路径 WIRA
-            // 站点脱保（本轮规则三/反向/规则二三连红的根因，语料见自证_重载族方法体全部纳入白名单）。
-            val allowed = if (path.replace('\\', '/').endsWith(WHITELIST_FILE)) {
-                functionBodyRanges(masked, "createTempPsiFile")
-            } else emptyList()
             var idx = masked.indexOf(WIRA_TOKEN)
             while (idx >= 0) {
                 val open = wiraComputeBlockStart(masked, idx)
                 if (open != null) {
                     val close = matchingDelimiter(masked, open, '(', ')')
-                    if (close > open && masked.substring(open, close + 1).contains(SYNC_REFRESH_TOKEN)
-                        && allowed.none { idx in it }) {
+                    if (close > open && masked.substring(open, close + 1).contains(SYNC_REFRESH_TOKEN)) {
                         out.add(WilRefreshOffender(path, lineOf(masked, idx)))
                     }
                 }
+                idx = masked.indexOf(WIRA_TOKEN, idx + WIRA_TOKEN.length)
+            }
+        }
+        return out
+    }
+
+    /**
+     * 全量扫描：main 源码里**直调** `WriteIntentReadAction` 的站点（涂白注释 + 字符串字面量后判定）。
+     *
+     * 字符串要涂白：反射壳 `PlatformCompatApi` 里那行 `Class.forName("…WriteIntentReadAction")`
+     * 的类名是**字符串常量**，不进常量池的方法引用、verifier 不计数——但它含同样的令牌，不涂白会
+     * 把反射壳自己误报成直调。涂白后剩下的命中才是真的字节码引用。
+     */
+    internal fun directWriteIntentRefs(sources: List<Pair<String, String>>): List<WilRefreshOffender> {
+        val out = ArrayList<WilRefreshOffender>()
+        for ((path, source) in sources) {
+            val masked = maskNonCode(source)
+            var idx = masked.indexOf(WIRA_TOKEN)
+            while (idx >= 0) {
+                out.add(WilRefreshOffender(path, lineOf(masked, idx)))
                 idx = masked.indexOf(WIRA_TOKEN, idx + WIRA_TOKEN.length)
             }
         }
@@ -85,14 +125,14 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
         functionBodyRanges(masked, functionName).singleOrNull()
 
     private fun productionSource(): Pair<String, String> =
-        mainSources().single { it.first.replace('\\', '/').endsWith(WHITELIST_FILE) }
+        mainSources().single { it.first.replace('\\', '/').endsWith(COLD_PATH_FILE) }
 
     @Test
     fun 规则一_BGT预热链不得再现WIRA包装() {
         val source = maskNonCode(productionSource().second)
         // T-SyncK2JMaster82：prewarmExecTempFileInner 现为「3 参委托 + 4 参实现」重载族
         // （Kotlin 默认参 → Java 重载惯例），改按重载族口径锚定含同步 refresh 的实现体。
-        val impl = functionBodyRanges(source, "prewarmExecTempFileInner")
+        val impl = functionBodyRanges(source, PREWARM_FUNCTION)
             .map { source.substring(it.first, it.last + 1) }
             .firstOrNull { SYNC_REFRESH_TOKEN in it }
         assertNotNull("Java 预热实现重载（含同步 refresh）必须被定位，不能空扫描", impl)
@@ -101,21 +141,64 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
     }
 
     @Test
-    fun 规则二_EDT冷路径WIRA包装不得被清理() {
+    fun 规则二_EDT冷路径refresh必须裸调不得再包WIRA() {
         val source = maskNonCode(productionSource().second)
-        val bodies = functionBodyRanges(source, "createTempPsiFile")
+        val bodies = functionBodyRanges(source, COLD_PATH_FUNCTION)
         assertTrue("Java 冷路径必须被定位（重载族至少一个方法体），不能空扫描", bodies.isNotEmpty())
-        // 重载族中必须有一个方法体（实现重载）同时保留 WIRA 包装与同步 refresh——
-        // 262 平台 EDT + plain ReadAction 内同步 refresh 硬抛 write thread only
-        //（T-ExecCopyFix F2b 修复本体，勿清理）；EDT 语境刷新会话在调用线程同步处理，无自锁。
-        val coldPath = bodies.firstOrNull {
-            val t = source.substring(it.first, it.last + 1)
-            WIRA_TOKEN in t && SYNC_REFRESH_TOKEN in t
-        }
+        // 重载族中必须有一个方法体（实现重载）承载同步 refresh，且**不得**再包 WIRA：
+        // T-UsageViolations P6 去锁后该段必须裸调——RefreshSessionImpl 的同步 refresh 自己会在
+        // EDT 上开写动作（字节码实证），包 WIRA 既不必要（写动作不可嵌套），而 WIRA 是
+        // @ApiStatus.Experimental，直调会被 verifier 按字节码引用记一次 experimental usage。
+        val coldPath = bodies.firstOrNull { SYNC_REFRESH_TOKEN in source.substring(it.first, it.last + 1) }
         assertNotNull(
-            "createTempPsiFile 重载族中没有任何方法体保留 WriteIntentReadAction + 同步 refresh——" +
-                "F2b 修复本体被清理或形态变更，须重新评审与本守卫",
+            "$COLD_PATH_FUNCTION 重载族中没有任何方法体含同步 refresh——refresh 方式变更后须重新评审本守卫",
             coldPath,
+        )
+        val bodyText = source.substring(coldPath!!.first, coldPath.last + 1)
+        assertTrue(
+            "$COLD_PATH_FUNCTION（EDT 冷路径）又包上了 WriteIntentReadAction——T-UsageViolations P6 去锁后" +
+                "该段必须裸调：RefreshSessionImpl 的同步 refresh 自己会在 EDT 上开写动作（字节码实证），" +
+                "包 WIRA 既不必要（也不合法，写动作不可嵌套），而 WIRA 是 @ApiStatus.Experimental，" +
+                "直调会被 verifier 按字节码引用记一次 experimental usage",
+            WIRA_TOKEN !in bodyText,
+        )
+    }
+
+    @Test
+    fun 规则四_main源码不得直调WriteIntentReadAction() {
+        val offenders = directWriteIntentRefs(mainSources())
+        assertTrue(
+            "src/main 出现 WriteIntentReadAction 直调（${offenders.size} 处：$offenders）。" +
+                "该类是 @ApiStatus.Experimental，verifier 按**字节码引用**计数——源码里留直调" +
+                "（哪怕只是 243~263 交集重载 compute(Computable) / run(Runnable)）就会被记一次 " +
+                "experimental usage。写意图语境一律经 util/PlatformCompatApi.runInWriteIntent 反射壳" +
+                "（字符串类名不进常量池，不计 usage）",
+            offenders.isEmpty(),
+        )
+    }
+
+    @Test
+    fun 规则四_反射壳在场且自带降级() {
+        val (_, source) = mainSources().first { it.first.replace('\\', '/').endsWith(COMPAT_FILE) }
+        val masked = maskNonCode(source)
+        assertTrue(
+            "$COMPAT_FILE 缺 runInWriteIntent —— 规则四禁掉直调后，写意图语境就没有合法入口了",
+            "runInWriteIntent" in masked,
+        )
+        assertTrue(
+            "$COMPAT_FILE 缺反射查找（Class.forName）—— runInWriteIntent 必须反射拿平台类，" +
+                "直调 WriteIntentReadAction 会被 verifier 记 experimental usage",
+            "Class.forName" in masked,
+        )
+        assertTrue(
+            "$COMPAT_FILE 缺降级路径（runWriteAction）—— 反射解析失败（平台契约变化）时须降级到写动作：" +
+                "写许可（write permit）是写意图锁的超集（isWriteIntentLocked() = hasWrite || hasWriteIntent）",
+            "runWriteAction" in masked,
+        )
+        assertTrue(
+            "$COMPAT_FILE 里出现 WriteIntentReadAction 令牌（涂白字符串后仍在）——" +
+                "说明它被当**类型/方法引用**用了，而不是当字符串反射，verifier 会记 experimental usage",
+            WIRA_TOKEN !in masked,
         )
     }
 
@@ -124,7 +207,12 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
         val sources = mainSources()
         assertTrue("扫描面必须包含 Java 生产文件", sources.any { it.first.endsWith(".java") })
         val offenders = syncRefreshInsideWiraOffenders(sources)
-        assertTrue("非 EDT 冷路径中发现持写意向锁的同步刷新：$offenders", offenders.isEmpty())
+        assertTrue(
+            "同步 VFS refresh 不得包在 WriteIntentReadAction 内（BGT 持 WIL 等会话推进 = WIL/EDT 自锁，" +
+                "T-PrewarmWilDeadlock；EDT 冷路径去锁后全仓已无合规站点，白名单已随 T-UsageViolations P6 清零）。" +
+                "违规 ${offenders.size} 处：$offenders",
+            offenders.isEmpty(),
+        )
     }
 
     @Test
@@ -140,46 +228,49 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
     }
 
     @Test
-    fun 自证_只豁免冷路径方法体() {
-        val source = """
-            public class Example {
-                public static VirtualFile createTempPsiFile(Project project, String sql) {
-                    return WriteIntentReadAction.compute(() -> fs.refreshAndFindFileByIoFile(file));
-                }
-                public static void prewarmExecTempFileInner(Project project, String sql) {
-                    WriteIntentReadAction.compute(() -> fs.refreshAndFindFileByIoFile(file));
-                }
-            }
-        """.trimIndent()
-        val offenders = syncRefreshInsideWiraOffenders(listOf(WHITELIST_FILE to source))
-        assertEquals(1, offenders.size)
-        assertEquals(6, offenders.single().line)
-        assertEquals(2, syncRefreshInsideWiraOffenders(listOf("fake/Other.java" to source)).size)
-    }
-
-    @Test
-    fun 自证_重载族方法体全部纳入白名单() {
-        // k2j 树 Java 形态：Kotlin 默认参数翻译成「委托重载 + 实现重载」，真实链（WIRA 冷路径）
-        // 在实现重载体内——白名单只认第一个声明时该站点脱保，即本轮规则三报出违规的还原形态。
+    fun 自证_EDT冷路径合成WIRA站点必被抓() {
+        // 反向验证口径（T-UsageViolations P6）：把 createTempPsiFile 的 WIRA 包装放回去 ⇒ 规则三必红
+        // （白名单已随去锁清零，所以同形站点现在也进违规清单——这就是 P6 的判据）。
         val source = """
             public class Example {
                 public static TempPsiFile createTempPsiFile(Project project, String sql) {
-                    return createTempPsiFile(project, sql, null);
-                }
-                public static TempPsiFile createTempPsiFile(Project project, String sql, String name) {
-                    return WriteIntentReadAction.compute(
-                        (com.intellij.openapi.util.Computable<VirtualFile>) () ->
-                            LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file));
+                    return WriteIntentReadAction.compute(() -> fs.refreshAndFindFileByIoFile(file));
                 }
             }
         """.trimIndent()
         assertEquals(
-            "白名单路径：重载族全部方法体都须豁免（委托重载在前、实现重载在后是翻译常态）",
-            0, syncRefreshInsideWiraOffenders(listOf(WHITELIST_FILE to source)).size,
+            "合成 EDT 冷路径 WIRA×refresh 站点必须被抓（白名单已清零，无豁免）",
+            1, syncRefreshInsideWiraOffenders(listOf(COLD_PATH_FILE to source)).size,
         )
+    }
+
+    @Test
+    fun 自证_反射壳的字符串类名不得误报成直调() {
+        // 正向验证口径：PlatformCompatApi 里 `Class.forName("…WriteIntentReadAction")` 的类名是
+        // 字符串常量（不进常量池方法引用、verifier 不计数），directWriteIntentRefs 涂白字符串后不得报它。
+        val source = """
+            public final class PlatformCompatApi {
+                private static Method compute() {
+                    Class<?> cls = Class.forName("com.intellij.openapi.application.WriteIntentReadAction");
+                    return cls.getMethod("compute", Object.class);
+                }
+            }
+        """.trimIndent()
         assertEquals(
-            "非白名单路径：重载族里的 WIRA×同步 refresh 站点照报",
-            1, syncRefreshInsideWiraOffenders(listOf("fake/Overload.java" to source)).size,
+            "反射壳的字符串类名不是字节码引用，规则四不得误报",
+            0, directWriteIntentRefs(listOf(COMPAT_FILE to source)).size,
+        )
+        // 反向：真直调（类型引用）必被抓
+        val direct = """
+            public final class Direct {
+                public void f(Navigatable x) {
+                    WriteIntentReadAction.run(() -> x.navigate(true));
+                }
+            }
+        """.trimIndent()
+        assertEquals(
+            "合成直调 WriteIntentReadAction 必被规则四抓到（守卫灵敏度自证）",
+            1, directWriteIntentRefs(listOf("fake/Direct.java" to direct)).size,
         )
     }
 
@@ -202,9 +293,9 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
         val (path, original) = productionSource()
         val maskedOriginal = maskNonCode(original)
         // T-SyncK2JMaster82：重载族口径——锚定含同步 refresh 的实现体重载
-        val implRange = functionBodyRanges(maskedOriginal, "prewarmExecTempFileInner")
+        val implRange = functionBodyRanges(maskedOriginal, PREWARM_FUNCTION)
             .firstOrNull { SYNC_REFRESH_TOKEN in maskedOriginal.substring(it.first, it.last + 1) }
-            ?: error("prewarmExecTempFileInner 实现重载定位失败——文件/函数改名后本守卫须同步跟进")
+            ?: error("$PREWARM_FUNCTION 实现重载定位失败——文件/函数改名后本守卫须同步跟进")
         val bodyText = original.substring(implRange.first, implRange.last + 1)
         val bare = "vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(ioFile);"
         assertTrue("反向探针必须命中真实修改点", bodyText.contains(bare))
@@ -235,6 +326,13 @@ class SyncRefreshWriteIntentGuardTest : BannedApiScanSupport() {
     private companion object {
         private const val WIRA_TOKEN = "WriteIntentReadAction"
         private const val SYNC_REFRESH_TOKEN = "refreshAndFindFileBy"
-        private const val WHITELIST_FILE = "execute/DataSourceSelectorResultsKt.java"
+
+        /** EDT 冷路径宿主（T-ExecCopyFix F2b 的宿主文件，P6 去锁后须裸调）。 */
+        private const val COLD_PATH_FILE = "execute/DataSourceSelectorResultsKt.java"
+        private const val COLD_PATH_FUNCTION = "createTempPsiFile"
+        private const val PREWARM_FUNCTION = "prewarmExecTempFileInner"
+
+        /** 写意图反射壳（规则四的正向面：直调被禁后唯一合法入口）。 */
+        private const val COMPAT_FILE = "util/PlatformCompatApi.java"
     }
 }
