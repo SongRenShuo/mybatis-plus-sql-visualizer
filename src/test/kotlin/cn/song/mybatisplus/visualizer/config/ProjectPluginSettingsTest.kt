@@ -286,12 +286,12 @@ class ProjectPluginSettingsTest : BasePlatformTestCase() {
         val globalLogicDelete = PluginSettings.getInstance().state.logicDeleteValue
         try {
             projectSettings.loadState(
-                ProjectPluginSettings.State(
-                    useProjectSettings = true,
-                    logicDeleteValue = "0 OR 1=1",
-                    tablePrefix = "p_",
-                    tableSuffix = "_ok",
-                ),
+                ProjectPluginSettings.State().also {
+                    it.setUseProjectSettings(true)
+                    it.setLogicDeleteValue("0 OR 1=1")
+                    it.setTablePrefix("p_")
+                    it.setTableSuffix("_ok")
+                },
             )
             assertEquals(
                 "载荷值应被拒并回退全局",
