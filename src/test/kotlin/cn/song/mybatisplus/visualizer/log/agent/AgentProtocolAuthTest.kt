@@ -99,7 +99,7 @@ class AgentProtocolAuthTest {
 
     @Test
     fun 参数串下发token键() {
-        val args = AgentProtocol.agentArgs(53210, token = token)
+        val args = AgentProtocol.agentArgs(53210, token)
         assertEquals("port=53210;logLevel=warn;stackFrames=24;token=$token", args)
         // 键序固定：agent 侧按 `k=v` 分号契约解析，token 列尾（既有键位置不变）
         assertEquals("token 须列尾（既有键序不变）", token, args.substringAfter("token="))
