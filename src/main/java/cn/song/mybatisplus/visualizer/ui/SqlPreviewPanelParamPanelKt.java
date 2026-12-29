@@ -36,9 +36,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
-import com.intellij.ui.HideableTitledPanel;
 import com.intellij.ui.JBColor;
-import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPanel;
@@ -357,7 +355,7 @@ public final class SqlPreviewPanelParamPanelKt {
      * R22 T-04：方案行——「预设: [下拉] [管理预设…]」（compactButton 同字号，非自创形态）。
      * 下拉项为原始方案名（默认方案 = 空串内部名），显示名经 bundle 本地化
      * （默认方案显示名与用户命名可撞名，故渲染器映射而非直接用显示名作条目）。
-     * O-88：整行收进平台标准折叠件 {@link HideableTitledPanel}，标题复用 `panel.scheme.label`，
+     * O-88：整行收进平台标准折叠件 {@link CollapsibleSection}（P4c 起；原 `HideableTitledPanel` 243 弃用），标题复用 `panel.scheme.label`，
      * 缺省折叠（20261006 T-DevAcceptFix 验收反馈：预设低频，默认不占竖向空间）；折叠时内容区
      * setVisible(false) 不占竖向空间。折叠态存静态字段（{@code presetSectionCollapsed}，
      * 跨预览重建且跨面板实例保留、不持久化）。
@@ -365,22 +363,20 @@ public final class SqlPreviewPanelParamPanelKt {
     @NotNull
     public static JComponent buildSchemeRow(@NotNull SqlPreviewPanel p) {
         // O-88：懒惰捕获——上一份折叠件实例若被用户点标题折叠过，先回写静态字段再重建
-        // （HideableTitledPanel 公共面无监听器；摘除后实例仍持有最后视觉态，clear/rebuild 均不丢）
+        // （CollapsibleSection 未挂状态监听器；摘除后实例仍持有最后视觉态，clear/rebuild 均不丢）
         if (p.presetFold != null) {
             SqlPreviewPanel.presetSectionCollapsed = !p.presetFold.isExpanded();
         }
         JComboBox<String> combo = new JComboBox<>();
         p.schemeCombo = combo;
-        // Kotlin：SimpleListCellRenderer.create<String> { label, value, _ -> label.text = displaySchemeName(value ?: DEFAULT_SCHEME) }
-        // Java 用匿名子类覆写 customize，避开 create 工厂通配参数化的推断歧义。
-        combo.setRenderer(new SimpleListCellRenderer<String>() {
-            @Override
-            public void customize(javax.swing.JList<? extends String> list, String value, int index,
-                                  boolean selected, boolean hasFocus) {
-                setText(ParamSchemeManagerDialogKt.displaySchemeName(
-                        value != null ? value : ParamHistoryCache.DEFAULT_SCHEME));
-            }
-        });
+        // P4c：`SimpleListCellRenderer.create(Customizer)` 263 弃用 → 平台指定的 DSL 渲染器
+        // `textListCellRenderer`（243/253/263 三版本均在，非弃用）。取值可能为 null（无选中项），
+        // 故与旧 customizer 的 `value ?: DEFAULT` 同口径。
+        javax.swing.ListCellRenderer<String> schemeRenderer =
+                com.intellij.ui.dsl.listCellRenderer.BuilderKt.textListCellRenderer(
+                        value -> ParamSchemeManagerDialogKt.displaySchemeName(
+                                value != null ? value : ParamHistoryCache.DEFAULT_SCHEME));
+        combo.setRenderer(schemeRenderer);
         combo.addActionListener(e -> {
             if (p.schemeSyncingCombo) return;
             Object sel = combo.getSelectedItem();
@@ -398,12 +394,11 @@ public final class SqlPreviewPanelParamPanelKt {
         schemeRow.add(manageButton);
         schemeRow.setBorder(JBUI.Borders.empty(0, 8, 2, 8));
         // O-88：adjustWindow=false——预览面板嵌在弹窗/工具窗内容区，折叠/展开不得调整窗口尺寸
-        // （源码语义：true 时 adjustWindow 会按内容尺寸改祖先 Window 大小，Run Config 弹窗专用）
-        HideableTitledPanel titled = new HideableTitledPanel(
+        // （{@link CollapsibleSection} 的 DSL 折叠行 packWindowHeight 缺省 false，等价于原 adjustWindow=false）
+        CollapsibleSection titled = new CollapsibleSection(
                 MpSqlVisualizerBundle.message("panel.scheme.label"),
-                false,
-                schemeRow,
-                !SqlPreviewPanel.presetSectionCollapsed);
+                !SqlPreviewPanel.presetSectionCollapsed,
+                schemeRow);
         p.presetFold = titled;
         return titled;
     }
@@ -1738,7 +1733,8 @@ public final class SqlPreviewPanelParamPanelKt {
         field.setText(p.paramValues.getOrDefault(row.name(), ""));
         field.putClientProperty(SqlPreviewPanel.PROP_FIELD_SOURCE, row.name());
         // D333 落点枚举：iBatis 占位符值框与 iterate 值框同为多值入口（值框内嵌图标）。
-        installMultiValueExtension(p, field);
+        // D337 / FR-0057：iBatis 占位符是单值绑定（`#name#`），不挂多值图标
+        if (p.multiValueSources.contains(row.name())) installMultiValueExtension(p, field);
         String hint = row.jdbcType() != null ? "#" + row.name() + ":" + row.jdbcType() : "#" + row.name();
         field.getEmptyText().setText(hint);
         field.setToolTipText(hint);
@@ -2831,15 +2827,12 @@ public final class SqlPreviewPanelParamPanelKt {
         switch (slot.getKind()) {
             case VALUE: {
                 JComboBox<ValueType> combo = new JComboBox<>(ValueType.values());
-                // Kotlin：SimpleListCellRenderer.create<ValueType> { label, value, _ -> label.text = slotTypeText(value ?: AUTO) }
-                // Java 用匿名子类覆写 customize，避开 create 工厂通配参数化的推断歧义（方案下拉同款先例）。
-                combo.setRenderer(new SimpleListCellRenderer<ValueType>() {
-                    @Override
-                    public void customize(javax.swing.JList<? extends ValueType> list, ValueType value, int index,
-                                          boolean selected, boolean hasFocus) {
-                        setText(slotTypeText(value != null ? value : ValueType.AUTO));
-                    }
-                });
+                // P4c：`SimpleListCellRenderer.create(Customizer)` 263 弃用 → DSL
+                // `textListCellRenderer`（三版本均非弃用）；取值可能为 null。
+                javax.swing.ListCellRenderer<ValueType> typeRenderer =
+                        com.intellij.ui.dsl.listCellRenderer.BuilderKt.textListCellRenderer(
+                                value -> slotTypeText(value != null ? value : ValueType.AUTO));
+                combo.setRenderer(typeRenderer);
                 combo.setSelectedItem(stored != null ? stored.getType() : ValueType.AUTO);
                 combo.setToolTipText(MpSqlVisualizerBundle.message("panel.slot.type.tooltip"));
                 combo.addActionListener(e -> pushValue.run());
