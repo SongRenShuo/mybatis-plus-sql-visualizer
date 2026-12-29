@@ -11,7 +11,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
@@ -253,7 +252,7 @@ public final class PreviewSchemaHighlighter {
                 clear(token);
                 return;
             }
-            PsiFile psi = ReadAction.compute(
+            PsiFile psi = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                     () -> PsiDocumentManager.getInstance(project).getPsiFile(document));
             // 只接配置目录（.idea）内的预览载体；其余文件由 ExternalAnnotator 通道负责，避免双标。
             if (psi == null || !PreviewSchemaAnnotationScope.isPreviewSurface(psi)
