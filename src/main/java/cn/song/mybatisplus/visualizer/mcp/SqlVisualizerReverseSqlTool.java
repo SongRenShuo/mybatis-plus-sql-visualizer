@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerReverseSqlTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerReverseSqlTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.reverse.GeneratedWrapper;
@@ -50,7 +50,7 @@ public class SqlVisualizerReverseSqlTool extends McpToolsetSupport {
         idempotentHint = McpToolHintValue.TRUE
     )
     public McpToolTextResult sqlv_reverse_sql(String sql, boolean maps, String mapperVariable) {
-        return audit("sqlv_reverse_sql", () -> reverseSql(sql, maps, mapperVariable));
+        return audit("sqlv_reverse_sql", () -> McpEnvelope.exact(reverseSql(sql, maps, mapperVariable)));
     }
 
     /** Kotlin 默认参数等价重载：maps/mapperVariable 缺省（既有调用零回归）。 */
