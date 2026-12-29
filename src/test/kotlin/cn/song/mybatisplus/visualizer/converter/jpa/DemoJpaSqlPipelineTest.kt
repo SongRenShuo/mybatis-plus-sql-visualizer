@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.converter.jpa
 
+import cn.song.mybatisplus.visualizer.fixture.DemoLayout
 import cn.song.mybatisplus.visualizer.model.Condition
 import cn.song.mybatisplus.visualizer.model.DeleteStatement
 import cn.song.mybatisplus.visualizer.model.TableInfo
@@ -51,18 +52,9 @@ import java.io.File
  */
 class DemoJpaSqlPipelineTest : SandboxHeavyPlatformTestCase() {
 
-    // 相对路径向上逐级回退：主仓根目录跑（master 形态）与 .worktrees/<lane> 独立工作树跑都要能
-    // 找到同级 demo 工程——worktree 的 `..` 是 .worktrees/，那里没有 demo 目录。
-    private val demoRoot: File = run {
-        val relative = "mybatis-plus-sql-visualizer-demo/jpa-hibernate-demo/src/main/java/cn/song/jpademo"
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
-        while (dir != null) {
-            val candidate = File(dir, relative)
-            if (candidate.isDirectory) return@run candidate
-            dir = dir.parentFile
-        }
-        File("..", relative)
-    }
+    // T-DemoLayoutSync：demo 仓模块物理分层的单一解析入口（DemoLayout.demoPath）——
+    // 主仓根目录与 .worktrees/<lane> 工作树跑都能定位，且自动适配新/旧布局。
+    private val demoRoot = DemoLayout.demoPath("jpa-hibernate-demo", "src/main/java/cn/song/jpademo")
 
     private lateinit var srcRoot: VirtualFile
 
