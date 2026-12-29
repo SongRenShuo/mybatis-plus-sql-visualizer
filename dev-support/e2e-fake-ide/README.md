@@ -35,6 +35,25 @@ bash dev-support/e2e-fake-ide/run-e2e.sh
 退出码 `0` = 全部断言通过；非 0 = 有断言失败（详见 `evidence/probe.log` 的 `SUMMARY` 段）。
 
 **前置条件**：本机 MySQL `127.0.0.1:3306`（`root/root`，库 `mpj_demo`，表 `car_device_info` / `station_info` / `user` / `user_address` / `area` 有数据）；
+demo 工程位置由环境变量 `MPSV_DEMO_ROOT` 提供（其下的 `orm/mybatis-plus-join-demo`，旧布局去掉 `orm/` 段；键名见 `.local/local.env.example`），不再写死本机路径（2026-10-10 T-LocalEnvOverride）；
+## 换驱动 / 换库（DEMO_DIR / DEMO_PROFILE / APP_MAIN / E2E_SCRIPT）
+
+默认跑 join-demo + mysql。要验「别的驱动」或「别的库」，四个变量一起给，命令行参数优先级高于 demo 构建态：
+
+```bash
+DEMO_DIR=<demo 仓>/orm/mybatis-plus-demo \
+DEMO_PROFILE=panwei-gaussdb \
+APP_MAIN=cn.song.mybatisplusdemo.MybatisPlusDemoApplication \
+E2E_SCRIPT=$PWD/dev-support/e2e-fake-ide/script-panwei-gaussdb.txt \
+  bash dev-support/e2e-fake-ide/run-e2e.sh
+```
+
+- `DEMO_DIR` 必须指向**具体模块**（有 `pom.xml` 与 `target/` 的那层）；
+- `DEMO_PROFILE` 是 Spring profile，对应 demo 的 `application-<profile>.yml`；
+- `APP_MAIN` 是该模块的 Spring Boot 启动类全限定名；
+- `E2E_SCRIPT` 是探针脚本；脚本里的 `http://localhost:8082/` 会被替换成本轮 `APP_PORT`。
+- 探针日志的 `EVENT` 行带 `u=`（事件 url）——它是 IDE 侧角标/方言映射的输入，换库验收时先看这一列。
+
 demo 工程在 `F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo/mybatis-plus-join-demo`；
 `~/.m2` 已有 demo 依赖（离线跑）。
 

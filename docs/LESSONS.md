@@ -553,7 +553,7 @@ Seen 3× (2026-10-09, 2026-10-23, 2026-10-24)。正文与后续复发检查见 [
 **执行者**：人评审（季度，见 docs/开发计划/20261130-2136-LESSONS执行者补齐-开发计划.md 附录B #l54）
 **规则**：用户给出 `https://xuanyuan.cloud/agents.md` 这类服务方规范且要求「先阅读并遵守」时，**未读文档前不要生成 pull 命令或排错方案**；默认方案以文档为准（该文 §0.2 把 `registry-mirrors` 列为「禁止作为 Agent 默认」、§2.2 MUST 优先显式域名 pull、§3 MUST NOT 失败即换官方源）。另外本次环境会把消息里的 `{{PHONE_*}}` / `{{SECRET_*}}` 等占位符在显示层替换成随机串，**只能原样使用用户给的那个 id，不能凭记忆改写**——第一次 login 把 `18624714650` 写成另一个 `18210421986`，直接回「用户名或密码验证失败」；原样照抄后 `Login Succeeded`。
 
-**证据**：2026-11-12 按文档 §1.2 查登录态、§1.3 一次性 login、§2.2 用 `docker.xuanyuan.run/...`（及用户补的专属域 `6rzy4mgbhtco8j6ztc.xuanyuan.run`）为默认方案，SQL Server 按 §2.1 走 `-mcr` 专属域；失败按 §3.3 重试轩辕路径而非换官方源。highgo/gaussdb/opengauss/Oracle/OceanBase/mssql 六个大镜像都在 2~5 分钟落地（MB/s 级），比逐层 curl 的几十 KB/s 快两个数量级。详见 `docs/经验总结/20261112-2140-…` §七与 `.agents/skills/db-env-provisioning/SKILL.md` §1 第 8 条。
+**证据**：2026-11-12 按文档 §1.2 查登录态、§1.3 一次性 login、§2.2 用 `docker.xuanyuan.run/...`（及用户补的专属域 `{PREFIX}.xuanyuan.run`，前缀真值不入库）为默认方案，SQL Server 按 §2.1 走 `-mcr` 专属域；失败按 §3.3 重试轩辕路径而非换官方源。highgo/gaussdb/opengauss/Oracle/OceanBase/mssql 六个大镜像都在 2~5 分钟落地（MB/s 级），比逐层 curl 的几十 KB/s 快两个数量级。详见 `docs/经验总结/20261112-2140-…` §七与 `.agents/skills/db-env-provisioning/SKILL.md` §1 第 8 条。
 
 **正例**：读文档 → 查登录态 → 显式域名 pull → 分类错误重试；**反例**：凭印象继续用 `registry-mirrors`/免费域，或把占位符 id 改写后反复试错。
 
@@ -2220,7 +2220,7 @@ unknownMethods.isNotEmpty()` → 拒绝产出）在 EasyQuery 侧的段级留痕
 
 **证据**（T-HqlPassthroughPreview，2026-12-09）：
 - 报障形态：HQL 在业务方法内多行 `+` 拼接 → 交给泛型 helper → helper 内 `commonDao.findByQuery(hql, names, values)`。三处锚点（方法名行 / helper 调用行 / DAO 调用行）**全 0 枚**，用户原话「没有显示图标」。
-- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
+- demo 仓 `mybatis-plus-sql-visualizer-demo` 提交 `e5d8c8c4` 落了脱敏复现用例 + 正向对照：`jpa/jpa-hibernate-demo/src/main/java/cn/song/jpademo/service/impl/WmsBookingLookupSupport.java` 的 `getBooking`（跨边界）与 `getBookingInline`（同方法体内直接调 DAO，HQL 文本逐字相同）。
 - 探针读数（`BasePlatformTestCase`，用户形态夹具）：`line=23 name=findByQuery custom=false methodAnchor=false hql=false jdbc=false`、`line=18 name=uniqueResult custom=false methodAnchor=false hql=false jdbc=false`、`line=4 name=findOne custom=false methodAnchor=false hql=false jdbc=false`，且 `locator@findByQuery = null`；**同方法内直接调 DAO 的正向对照 `CONTROL findByQuery custom=true`**（`info=from WmsDock where updateInfo.beDelete = …`）。唯一差别就是方法边界 ⇒ 根因不在内容/参数/实体。
 - 正向对照的**方法名行同样是 0**（`CONTROL findInline methodAnchor=false`）：`StringSqlMethodGutterLineMarkerProvider` 对 CUSTOM_DAO 家族显式让位。这条读数决定了任何「方法名行」补图标方案都必须带**同语句让位**规则，否则同一条 HQL 会双亮。
 - 计划册：[`开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md`](开发计划/20261209-1715-T-HqlPassthroughPreview-HQL经helper透传零图标-开发计划.md)（§二读数、§三根因三层、§六负例表）。
@@ -2556,10 +2556,200 @@ val value = field?.initializer?.let { helper.computeConstantExpression(it) }
 
 **Seen 1×（2026-12-13）**——与 `docs/经验总结/20261113-0845-夜间dialect腿连红根因与真机实例对外可达四层排查法-经验总结.md` 同族：夜间腿连红要先分「代码回归 / 环境 / 工具漂移」再动手，区别在 dialect 那次是环境、这次是代码引入 internal 用法。
 
-<!-- k2j 侧教训（原 L80/L81；T-SyncK2JMaster180 顺延改号 L91/L92，T-SyncK2JMaster181 再撞 master 侧新增的
-     L91/L92（多反向探针互相掩盖 / 整份取 theirs 带回死入口），二次顺延改为 L111/L112，T-SyncK2JMaster182 三撞 master 侧新增 L111/L112（数平台注册项须解析 XML / 内测内容累计并入重排），三度顺延为 L180/L181） -->
+### L180 多条车道各自编译过、合流后大批 `NoSuchMethodError` 是 Kotlin 增量编译残留，不是回归——`--rerun-tasks` 清不掉，必须删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 全量重编，并清 `build/test-results` 再读 XML
 
-### L180 分片任务的**步骤级超时**会把该分片的失败一起吞掉——红读数只剩 timeout，日志零输出
+**背景**（2026-12-14，三条反向链 UI 一致性车道 `390b9b769` / `afd20b3de` / `f68df11f3` 合流）：`JavaCodeGenerator.generate(...)` 新增了 `EntityUsage` 参数（带默认值 ⇒ 生成新的 `generate$default` 桥）。三条车道在各自 worktree 里编译、测试全绿；`--no-ff` 合入集成分支后首次跑定向回归，**24 类 481 例里 144 例红**，报错统一为：
+
+```
+java.lang.NoSuchMethodError: 'java.lang.String ...JavaCodeGenerator.generate$default(..., int, java.lang.Object)'
+```
+
+**误判路径（我踩的）**：先怀疑「三车道语义冲突」，接着怀疑「合并丢了改动」，再试 `--rerun-tasks` 重跑——**仍然 144 红**（`--rerun-tasks` 只重跑任务，不清 Kotlin 增量缓存）。
+
+**正解**：删编译产物再跑，一次转绿：
+
+```bash
+rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/compileKotlin
+./gradlew test --offline --tests "..." --console=plain
+```
+
+**第二个坑（同一次）**：清缓存后我读到「7 类 174 例、1 例 `NoClassDefFoundError: ...Test$用例名$Case`」，看着像真 bug——实际是 `build/test-results/test` 里**上一轮的旧 XML** 没清，读到了过期结果。过滤跑 `--tests` 时 Gradle 未必清空结果目录，必须 `rm -rf build/test-results/<task>` 再读。
+
+**证据**：
+- 合流后首跑：`classes=24 tests=481 fail=144`，全部 `NoSuchMethodError ... generate$default`；
+- `--rerun-tasks` 重跑：同样 `fail=144`；
+- 删 `build/classes/kotlin` + `build/kotlin` + `build/tmp/compile*` 后：`classes=24 tests=481 fail=0`；
+- 中途误读旧 XML 的读数：`classes=7 tests=174 fail=1`（`NoClassDefFoundError ...$Case`），清 `build/test-results/test` 后消失；
+- 收口 `testFast`：`524 类 5868 例 0 失败 8 skip`。
+
+**正例**：多车道合流后大批同构 `NoSuchMethodError` / `NoClassDefFoundError`（且错误描述符带 `$default`、`$Case` 这类编译器生成名）⇒ 先当**编译产物残留**处理，删产物全量重编，再判是否真回归。
+**反例**：① 见 144 红就去翻三条车道的 diff 找「语义冲突」；② 以为 `--rerun-tasks` 能清增量缓存；③ 清完缓存直接读 `build/test-results` 下残留 XML 当结论；④ 把 `NoClassDefFoundError` 当成测试代码写错。
+
+**Seen 1×（2026-12-14）**
+
+### L181 长任务编排口径：后台跑 + 完成通知唤醒，主控不 `sleep` 轮询；后台脚本必须自带三重硬边界（curl `--max-time`、循环上限、工具层 `timeout`）
+
+**背景**（2026-12-14，用户当场纠正两次）：派完三个子智能体后我用 `sleep 290` 一轮轮轮询，中间一度已经看到 `completed` 又空睡一轮；用户两次点明——「尽量少 sleep，sleep 长了拖慢整个任务」「不是改前台阻塞，而是后台跑 + 自动回调/通知，不要阻塞主控」。
+
+**口径（默认按此执行）**：
+1. 长任务（编译、测试、CI、批量核实）**一律后台**：`run_in_background: true`，然后**结束本轮**，等完成通知唤醒，不原地等。
+2. **不在会话里 `sleep` 轮询**。`sleep` 只允许出现在**后台脚本内部**（后台定时器不占主控），主控的 `sleep` 是纯浪费。
+3. 后台脚本自带**三重硬边界**，缺一就可能挂成僵尸：
+   - 网络：`curl -s --max-time 20 --connect-timeout 8`（curl **默认无超时**，半开连接会一直挂着——这才是真正的僵尸来源）；
+   - 循环：`for i in $(seq 1 N)` 明确上限，到点 `echo "TIMEOUT ..."` 退出；
+   - 工具层：Bash 的 `timeout` 参数（**上限 600000ms**，超了直接报参数错误）。
+4. `run_in_background` **不给 `timeout` 就没有默认超时**——唯一边界来自脚本本身，别指望工具兜底。
+5. 通知能力不对称：后台 **shell** 结束会推「background task finished」提醒；**子智能体（Task）目前不会**（Alma 0.4.2678 实测），只能 `alma subagent list` / `TaskOutput` 兜底，或干脆把 agent 的产物落盘再让 shell 去等。
+
+**证据（2026-12-14 实测）**：
+- 第一版 watcher：无 `--max-time`、60 轮 × 30s；8.5 分钟时按循环上限打印 `TIMEOUT waiting CI (8.5min cap)` 正常退出 —— 循环上限有效；
+- 第二版：`--max-time 20 --connect-timeout 8` + 17 轮 × 30s + 工具层 `timeout: 1200000` ⇒ **被工具拒绝**（`timeout` 最大 600000），改成 600000 后正常；
+- 前台阻塞版（`./gradlew testFast` 7m24s）：结果对，但**整轮 7 分钟主控不可用**，正是用户不想要的形态。
+
+**正例**：起后台 shell 后立刻结束本轮，靠完成通知续上；脚本内 `curl --max-time` + 循环上限 + 工具 `timeout` 三层兜底。
+**反例**：① 主控 `sleep 290` 轮询；② 已经看到 `completed` 还继续睡；③ 后台脚本里裸 `curl`（无超时）；④ 以为 `run_in_background` 会自动超时；⑤ 指望 Task 子智能体完成时自己弹通知。
+
+**Seen 1×（2026-12-14）**
+
+### L182 两条各自全绿的车道，断言可能互斥：合流后必须跑全量（定向包绿不等于合流绿）；断言别写 `contains("t.")` 这种会被注释命中的宽串
+
+**现象**（2026-12-14）：`lane/select-star-projection` 合入 master 后 `testFast` 530 类 5927 例里 **2 例红**，都在 `SqlTokenizerQuotedColumnTest`：
+- `生成投影_双引号列名不应变成 AS 别名`：`expected:<[t.]"signal",id> but was:<[]"signal",id>`
+- `生成排序_双引号列名应按列排序`：`code.contains("t.\"signal\"")` 不再成立
+
+**根因**：两条修复来自**不同车道、从未在同一分支共存**过——
+- BB-0007（`2fe9fc6b8`，`SqlTokenizer` 车道）写用例时，生成侧**保留**主表别名，所以断言里带 `t.` 前缀；
+- `T-FromAliasResidue`（`dd210400f`，反向生成车道）后来把主表别名**统一剥除**（MP 无法表达表别名，产物注释就写「已剥除 t.」）。
+
+两条各自跑绿、各自 CI 绿，合到一起断言就是过期契约。**这不是回归，是断言没跟着新契约走**：双引号列名本身仍然正确（`"signal"` 没变成 `AS` 别名），只有别名前缀没了。
+
+**处置**：把断言改成新契约（`"signal"`/`orderByDesc("\"signal\"")`），并补 `assertFalse` 钉「不带别名前缀」，把两条契约同时钉住。
+
+**第二个坑（我当场又踩了一次）**：新加的 `assertFalse(code.contains("t."))` 直接红了——因为生成代码的**头注释**里就有「已剥除 t.」。宽串断言会命中注释/文案。改成 `code.contains("\"t.")`（Java 字符串字面量开头）才对。
+
+**口径**：
+1. **跨车道合流必须跑全量 `testFast`**，不能拿「各自车道的定向包都绿」当合流结论；两套独立绿灯的断言集在语义上有交集冲突的可能。
+2. 断言要钉「可辨识的形态」（字面量开头、完整方法调用片段），不要钉会被注释/说明文案命中的宽串。
+3. 冲突若是**契约演进**造成的，改断言而不是回退产品行为；同时把旧契约的残留检查（不带别名）显式补上，避免下一次只改一半。
+
+**Seen 1×（2026-12-14）**
+
+### L183 同一能力的两个入口要分别验收：修好 Action 不等于修好工具窗（`SqlToJavaPanel` 的 QUERY 早退分支曾漏改）；跑 GUI 验收前先把「缺的语料」补进 demo
+
+**现象**（2026-12-14 沙盒验收）：`T-QueryModeEntityType` 只改了**右键 Action** 入口（`ConvertSqlToJavaAction:81-95`：QUERY 档也查主表实体），**工具窗口面板**仍留早退分支 `SqlToJavaPanel.kt:1115`（注释自称「未完成项」）⇒ 同一 SQL 在两个入口产物不同：面板给 `QueryWrapper<CarDeviceInfo>`（表名推断占位类），Action 给真实实体。计划册写「已实施」、测试也全绿，因为测试只覆盖生成层与 Action 路径。
+
+**口径**：
+1. **验收清单要按「入口」列，不按「能力」列**：同一能力有几个入口（工具窗 / 右键 Action / 快捷键 / 设置页）就要几行，各自有判据。只验一个入口就宣布通过，等于把另一个入口的缺陷留到线上。
+2. 代码里出现「未完成项」「暂时落在 X 入口」这类注释，本身就是待办信号——grep 这类词比读计划册更早暴露缺口。
+
+**配套两条机械坑**：
+- **`Settings` 搜索索引不到插件的自定义 Configurable**（输 "SQL Visualizer"/"MyBatis" 都 "Nothing to show"），GUI 改设置这条路基本堵死。可靠做法：正常退出 IDE 后直接改沙盒 `config/options/<plugin>.xml`（本仓 `mp-sql-visualizer.xml`，`<component name="MpSqlVisualizerSettings">` 下加 `<option name="sourceFrameSkipPrefixes" value="..."/>`）再重启。
+- **合成点击的坐标必须按真实像素算**：`pyautogui.screenshot` 出的是 1920×1080，但把图丢给多模态看会被缩放成 1600×900——按看到的位置估坐标会整体偏 1.2 倍，点出来的却是别的页签/别的控件（本轮白点了三次页签）。
+
+**另**：验收需要的形态在 demo 里没有时，直接补语料比「记录为平台受限」划算——本轮给 demo 加了独立构建的 `selfdev-jar-framework-lib`（刻意不列进根聚合 `modules`，只以依赖 JAR 上 classpath），才第一次在真机上把 F1（显示=跳转同源）与 F3(c2)（`⚠无源码，不可跳转`）同时测出来。
+
+**Seen 1×（2026-12-14）**
+
+### L184 把 resolve 判定换成「文本浅判定」做快趟门，必须补类型兜底；真机验收要用探针补语料找假阳性
+
+**口径**：
+1. **快趟门「形似判定」不能只看名字**：PerfSweep36 券03 把 `JpaGutterLineMarkerProvider` 的 Map 参数门从 `MapParamsQueryLocator.isAnchor`（会 resolve 实参类型）换成 `ArgResolver.looksLikeMapArgument`（文本浅判定）后，`PsiReferenceExpression` 分支只看变量名含 `param`/`map` ⇒ `countByParams(String paramStr)` 这类同名实参被放行，gutter 出图标、点击只弹「SQL 未在光标处找到可预览的 SQL 源」（死图标）。旧代码 resolve 出 String 会拒，所以是新回归。**修法**：名字词根门之后加一道零 resolve 的声明类型文本门（沿祖先链取 `typeElement.text`，简单名须 ∈ 类型白名单或以 `Map` 结尾；取不到声明保守拒——宁可漏判去点击链补判，不出死图标）。
+2. **单元测试只覆盖了「门放行 → 点击链必出预览」的正向枚举，抓不到假阳性**：要专门补「名字命中白名单但类型不是 Map → 不出图标」的负向用例（gutter 级断言最好），否则这类回归只有真机探针能发现。
+3. **真机验收要敢在 demo 里补探针**：在 `MapParamsJpaController` 临时加 `private long countByParams(String paramStr)` + 调用点，一眼看出死图标；验完 `git checkout --` 还原。补探针比只跑既有语料更能抓到边界回归。
+
+**另两条机械读数**：
+- `looksLikeMapArgument` 原实现大小写敏感（`contains("param")`），`pageParam`（大写 P）反而不命中、`paramStr` 命中——误放行只限全小写词根名；修复时顺手把词根门改 `ignoreCase = true`（`queryMap` 这类驼峰也能进类型门），属于既有漏判的顺手修。
+- 工作树里起沙盒要先 `cp -r record/robot-plugins`（gitignored）并把 `.local/accept1214.init.gradle`、启动脚本按工作树路径改写，否则 `runIde` 报「缺少 robot-server，请运行 python record/bootstrap-robot-server.py」。
+
+**Seen 1×（2026-12-14）**
+
+### L185 自更新「先卸后装」必须做装载前预检；插件注册落在非动态 EP 上会让新版装不上
+
+**口径**：
+1. **「能不能动态卸载旧版」和「能不能动态装载新版」是两套平台判据**：`DynamicInstallSupport` 原先只过卸载预检（`allowLoadUnloadWithoutRestart` / `validateCanUnloadWithoutRestart`），而新版描述里的非动态 EP 只有装载判据看得见。于是「先卸后装」在 2026-12-15 真机上演成：旧版卸载成功 → 新版被平台以 `is not unload-safe because of extension to non-dynamic EP com.intellij.applicationInitializedListener` 拒绝 → 回退的启动脚本只写 `action.script` ⇒ **运行中的 IDE 里插件直接消失，只能重启**（用户报「更新后插件被卸载掉」）。
+   修法：卸载前用 `DynamicPlugins.validateCanLoadWithoutRestart(descriptor)` / `checkCanLoadWithoutRestart(descriptor)`（262/263 有、243 无 ⇒ 跳过）预检；描述符取不到或平台拒绝就**不碰旧版**，直接走「重启生效」。
+2. **一切「先破坏后重建」都要先问「重建会不会失败」**：批量替换、就地迁移、目录覆盖同理。失败路径必须能回到未破坏状态，否则最坏结果不是「没更新」而是「东西没了」。
+3. **守卫豁免名单不是免死金牌**：`PluginXmlExtensionPointResolutionTest` 的 `restartOnlyEps` 里挂着 `applicationInitializedListener` 时，守卫天天绿、事故照样发生。豁免必须写明「为什么没有 dynamic 替代点位」，且能清就清——同一能力改挂 `applicationService preload="true"`（243/253/262/263 全 dynamic）后语义等价（preload 服务构造期把 `sync()` 排到 EDT 之后）。
+4. **选点位顺手看注解**：`ApplicationInitializedListener` 还标着 `@ApiStatus.Internal`（2026-12-13 nightly `INTERNAL_API_USAGES` 因此红 5 处），换点位时一并清掉，别留第二个坑。
+
+**另**：内测清单与 `update.json` 必须同版同址（`UpdateChannelSyncGuardTest`）——用户手工 revert 其中一个时，另一个要同步回退，否则每次推送都红。
+
+**Seen 1×（2026-12-15）**
+
+### L186 热装卸时的 `EpBasedConfigurableGroup … notification took too long` 是平台设置树重建，不是我们的慢监听器
+
+**口径**：
+1. **先看栈再动手**：`ExtensionPointImpl.notifyListeners$withEdtTimeQuotaCheck` + `unregisterExtensions/registerExtensions` + `DynamicPluginsSupportImpl.unloadGroups/loadGroups` ⇒ 慢的是**平台**在插件装卸时重建设置树，`Plugin to blame: <我们>` 只是「本次装卸的是谁」的标注。
+2. **机制**（263 反编译）：`EpBasedConfigurableGroup.createListener()` 挂 `applicationConfigurable` / `projectConfigurable` 的 change listener，通知体把全 IDE 的 `ConfigurableEP` 重新收集一遍（几百个，含其它插件），单次 0.4–0.6s；**只在设置对话框打开时**才有人监听——从设置页点安装必然复现。
+3. **别拿「合并 Configurable」当解法**：通知是**按 EP** 触发的，我们 9 条 Configurable 声明只落在 2 个 EP 上（观察值 2–3 次/阶段），合并到 2 个注册收益≈0。要 SEVERE 归零只能改触发面（把「立即安装」从设置页挪到通知/状态栏，对话框不开就不重建），属产品改动。
+4. **首次成功热更新才会看见它**：装载失败的更新根本走不到 `registerExtensions`，所以「以前没这条日志」不等于它是新回归——先确认这次是不是第一次装成功。
+
+**Seen 1×（2026-12-15）**
+
+### L187 沙盒真机验收的「环境前置」必须当阻断闸逐条跑，不能凭经验边踩边补
+
+**执行者**：`dev-support/check-sandbox-preflight.py`（只读 + `--self-test` 三判据改坏各红一次；2026-12-15 落地）
+
+**现象**（2026-12-15 补测 FR-0061/T3 多候选弹框）：我读完 `ide-ui-acceptance` skill 凭经验直接起沙盒，结果它写清楚的前置一个个踩了一遍——① 首启 .idea 无工程模型，Ctrl+Shift+N 搜 `R2954AoImp` 得 "Nothing to show"（skill L165 陷阱），没把「起完先查工程模型」当阻断闸，直接进 GUI 试，白起一轮沙盒；② `callSiteSqlPreviewEnabled` 默认关，skill 明写「非默认设置直接写 `config/options/<plugin>.xml` + 重启，别赌 GUI 勾选」，我却在设置搜索框（搜字段文案"调用处"搜不到）、SDK 下拉、折叠树里磨了十几分钟；③ 没做 IDE 置顶 `SetWindowPos(HWND_TOPMOST)`，Trust 弹窗被 magpie 盖住、nohup 黑控制台挡 IDE，又花几轮 `AttachThreadInput` 才掰回前台。每个坑 Skill 里都有，是态度问题不是不知道。
+
+**口径**：
+1. **Skill 的「环境就位」是 checklist，不是背景读物**：起完 runIde 进 GUI 前，先逐条打勾——并行任务登记、沙盒 `autoReload=false`、在役包 javap 核符号、Project SDK 已配、工程模型已导入、非默认设置已落盘、IDE 置顶+提权探针。任一不过先修环境，别进 GUI 试「说不定能用」。
+2. **工程模型判据别只认 `modules.xml`**：2026-12-15 实测新版 IDEA 对 Maven 多模块工程**不写 modules.xml**，模块清单在 `compiler.xml` / `workspace.xml`（`<module name=.../>`），GUI 搜索照样可用。判据扫 `.idea/{modules,compiler,workspace}.xml` 任一含 `<module name=` + idea.log 有 `updateAllMavenProjects`；只看 modules.xml 会假红（本脚本第一版就踩了这个，self-test 后修正）。
+3. **非默认设置写文件，不赌 GUI**：插件自定义 Configurable 的设置搜索索引不到（搜字段名/文案都 "Nothing to show"），GUI 勾选还要跟折叠树/IME 斗。正常退出 IDE 后写 `config/options/mp-sql-visualizer.xml`（`<component name="MpSqlVisualizerSettings">` 下 `<option name="callSiteSqlPreviewEnabled" value="true"/>`）再重启，一次到位。
+4. **Trust 弹窗被盖住的正解**：ctypes `SetForegroundWindow` 默认 int 参数会把 64 位 HWND 截断、静默失败；要设 `restype=c_void_p` + `argtypes` 并用 `AttachThreadInput(GetCurrentThreadId(), 前台线程, True)` 再 `BringWindowToTop`。nohup 起的 gradle 黑控制台会挡 IDE，先点 × 关掉。
+
+**Seen 1×（2026-12-15）**
+
+### L188 知乎回答自动化：gif 能不能传先看尺寸、插图没成别接着贴、查「答过没有」要走个人主页（折叠回答不在问题列表里）
+
+**口径**：
+1. **知乎 gif 上传失败是静默的，尺寸是门**：1440×1036 / 788KB 的 `wrapper-preview.gif` 在写回答、编辑回答两条路都传不上去（60s 不出现「已上传」、不出现 figure，无 toast）；1280×920 的 `xml-preview` / `wrapper-params`、1266×913 的 `mcp-agent` 秒过。选图先看宽高，别只看体积。
+2. **写回答流程里 `setInputFiles` 到 `input[type=file][accept*="image/gif"]` 是能用的**（2026-12-17 4 篇成功插图），手册 11-26「编辑器插图做不到」的旧结论只对当时那次有效；**但编辑已发布回答时同一条路不生效**——要走工具栏「图片」→ 弹窗「本地图片上传」的 `input[accept="image/*"]` → 等弹窗出现「已上传 1 张图片」→ 点「插入图片」。
+3. **图没插上就别继续贴后半段**：上传失败时编辑器里没有 FIGURE 块，此时「点最后一个 block 再 insertText(后半段)」会把后半段点进同一段的中间，发布后正文只剩 179 字且顺序错乱（2026-12-17 实测）。判据：blocks 里出现 FIGURE 且 `img.src` 以 `http` 开头再贴后半段；发布前打印 blocks 的 tag/长度自检；打乱后只能「编辑回答」→ 全选清空 → 重贴 → 「提交修改」。
+4. **查「这题答过没有」要看个人主页回答列表，别看问题回答列表**：被知乎折叠（`is_collapsed=true`）的回答不在问题的 answers 列表里，问题页只剩「查看我的回答」、没有「写回答」按钮（同题也不能答第二次）。`/api/v4/members/<url_token>/answers?limit=20&offset=0&include=data[*].question.id,question.title,is_collapsed` 能直接看出答过没、折叠没。
+
+**另两条机械读数**：
+- 邀请回答列表接口：`/api/v4/me/invitations/questions?limit=20&offset=N&include=data[*].inviters[*].is_following,is_followed;data[*][question].created,answer_count,visit_count,detail,excerpt&filter_by=`（1446 条翻 72 页拿 1423 条，`page.fetch` 可行）。
+- 回答复核用 `/api/v4/answers/<id>?include=content,author.name,voteup_count`（`hasImg` 判 `<img|<figure`、`hasName` 查正文），比读页面文本可靠。
+
+**Seen 1×（2026-12-17）**
+
+### L189 动构建脚本（buildSrc/*.gradle.kts）的合流门禁必须加跑 BuildScriptEnvCheckPhaseGuardTest（L94 守卫）
+
+**Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
+
+**规则**：改动落在 `buildSrc/` 或任何 `*.gradle.kts` 时，合流前门禁在元守卫之外**加跑** `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.BuildScriptEnvCheckPhaseGuardTest"`（约 +40s，比 CI 红一轮重推便宜得多）。修法照 L94 药方：配置期只宽容解析（坏行收集成列表过 `inputs.property`），格式硬校验（require/error/throw）挪进 `doLast` 执行期点名；本例修复见 `b4a7452`（CI 复跑 run 49989644131 全绿）。
+
+### L190 用 `drainRequestsInTest()` 模拟到点的用例，延迟别设 1ms——Linux 上会在排空前就被池化线程跑到点
+
+**Seen 1（2026-12-29）**：FR-0067 合并验收在 Ubuntu 本机复跑同九套件时，`log.LogToSqlPanelTest.testFR0066默认调度器_真Alarm到点后自动转换` 必红（全量轮、单类重跑、单例重跑各一次，断言 `真 Alarm 到点后应自动还原出 SQL：` 结果区为空），Windows 侧与 CI（Windows runner）29/0 绿。根因＝该例 `autoConvertDelayMs = 1`：1ms 到期动作先由 `POOLED_THREAD` 跑到点，`autoConvert()` 见非 EDT 走 `invokeLater` 排队（EDT 正被用例占着断言，跑不到）；`Alarm.drainRequestsInTest()` 只排空仍在 `requests` 表里的在途请求，此刻表已空。**规则**：凡靠 `Alarm.drainRequestsInTest()` 模拟「到期」的用例，防抖窗设成远超用例时长的值（本例 1 → `60_000`，语义不变：到期动作仍由 drain 同步排空），不要用 1ms 赌调度线程没抢跑；修法与三行注释见 `src/test/kotlin/cn/song/mybatisplus/visualizer/log/LogToSqlPanelTest.kt`（2026-12-29）。
+
+### L191 Linux 沙盒真机验收：别在 IDE 运行中杀 fcitx5（AWT XIM 卡死），键盘文本走剪贴板
+
+**Seen 1（2026-12-29）**：Ubuntu/X11 上跑 262 沙盒做 FR-0067 真机走查时，`xdotool type` 被 fcitx5 吞空格/换中文词；为绕开 IME 杀掉 fcitx5 后，IDE 立刻冻住——`jstack` 实证 `AWT-XAWT` 线程 RUNNABLE 停在 `XlibWrapper.XFilterEvent`（native），EDT 等 `awtLock`，`idea.log` 停写，threadDump 目录名 `XInputMethod.setXICFocusNative-20sec`。**规则**：① Linux 沙盒直启 IDE 时用 `env -u XMODIFIERS -u GTK_IM_MODULE -u QT_IM_MODULE` 让 AWT 不连 XIM，且运行中不杀/不重启 fcitx5；② 文本输入别用 `xdotool type`（会乱序/吞空格），装 `xclip` 后 `printf '…' | xclip -selection clipboard -i` + `Ctrl+V`；③ 262 沙盒 `prepareSandbox` 会清空 `config/disabled_plugins.txt` 并弹 `Your Ultimate trial has ended`，写回 `com.intellij.ml.llm/com.intellij.modules.ultimate/com.jetbrains.codeWithMe` 后复用 runIde 生成的 IDE 命令行直启（见 `.agents/skills/ide-ui-acceptance/SKILL.md` 2026-12-29 条）。
+
+### L192 FR-0068 三个机械坑：wrap 根标签必须带闭合 >、DOM Short 常量不能用 is、WriteCommandAction 四参重载要显式 Runnable
+
+**口径**：
+1. **给语句体包 XML 根标签时根标签必须自带闭合 `>`**：`"<__mpsv_fmt__" + text` 少写 `>`，解析器把首段文本并进标签名，所有动态用例静默全部回落（无异常、只有产物不对）。写 `"<__mpsv_fmt__>$text</__mpsv_fmt__>"`，单测必须含「标签旁文本段应重排」的正向断言才能暴露回落。
+2. **DOM nodeType 是 Short 常量，`when (child) { is Element -> ...; Node.TEXT_NODE -> ... }` 编不过**（`Node.TEXT_NODE` 是 Short，`is` 只能比类型）。按 `child.nodeType == Node.TEXT_NODE`（及 `CDATA_SECTION_NODE`）逐值比较。
+3. **`WriteCommandAction.runWriteCommandAction` 带命令名必须用四参重载 `(project, name, null, Runnable)`**：Kotlin lambda 直传会解析到三参重载、编译报一串「Cannot infer type parameter V」。显式 `Runnable { ... }`。测试反射调 private 实例方法别用 `getDeclaredField("INSTANCE")`（object 的字段形态不符），直接 new 一个实例。
+
+**Seen 1×（2026-12-29，FR-0068 lane）**
+
+### L193 折叠指纹做「格式化等价闸门」必须同时归一标签边界旁空白与关键字大小写，否则合法重排被误拦
+
+**口径**：
+1. 格式化产物在动态标签旁会多出段尾空格/换行（`... #{x} </if>` ↔ `... #{x}</if>`），折叠指纹若只折叠空白 run 不归一「`\s+<` / `>\s+`」，文本段合法重排会被判语义变化、闸门放弃写回（输出=原文，表象是「格式化不生效」）。
+2. 关键字大小写同理：内核会把 `select` → `SELECT`，折叠指纹必须大写化归一（token 级字面量保真由内核单测兜住，指纹只看语义 token 序列）。
+3. 排障手法：闸门拦截时输出=输入，且各指纹单独比较都相等（探针拿的是最终输出而非内部 result）——给 safetyCheck 每步加临时打点（System.err → test XML 的 system-err）跑一次探针测试再摘掉，10 分钟定位 vs 猜半天。占位符词法照 MyBatis GenericTokenParser：首个未转义 `}` 闭合、`\` 转义跳过、未闭合不视作占位符。
+
+**Seen 1×（2026-12-29，FR-0068 lane）**
+
+<!-- k2j 侧教训（原 L80/L81；T-SyncK2JMaster180 顺延改号 L91/L92，T-SyncK2JMaster181 再撞 master 侧新增的
+     L91/L92（多反向探针互相掩盖 / 整份取 theirs 带回死入口），二次顺延改为 L111/L112，T-SyncK2JMaster182 三撞 master 侧新增 L111/L112（数平台注册项须解析 XML / 内测内容累计并入重排），三度顺延为 L180/L181；T-SyncK2JMaster183 四撞 master 侧新增 L180~L193，四度顺延为 L194/L195） -->
+
+### L194 分片任务的**步骤级超时**会把该分片的失败一起吞掉——红读数只剩 timeout，日志零输出
 
 **规则**：某个分片腿「红」但日志里没有 `failure`/`tests completed` 行、只有
 `The action '分片 N' has timed out after 30 minutes` 时，不能当「只是慢/环境问题」，更不能拿
@@ -2583,7 +2773,7 @@ iBatis 单字符定界符四态 `69a132e56`；`XmlPreviewService` 缺多文本�
 
 **Seen 1× (2026-11-17)**
 
-### L181 插件自己登记 `<standardResource>`（或任何资源型索引根）后，测试 JVM 必须关 `NO_FS_ROOTS_ACCESS_CHECK`——否则冷沙盒建索引必挂死
+### L195 插件自己登记 `<standardResource>`（或任何资源型索引根）后，测试 JVM 必须关 `NO_FS_ROOTS_ACCESS_CHECK`——否则冷沙盒建索引必挂死
 
 **规则**：只要插件 `plugin.xml` 通过平台 `com.intellij.standardResource`（或等价机制）把资源打进**插件 jar**，
 平台就会把该 jar 当「外部资源索引根」去解析（`ExternalResourcesRootsProvider → IndexableSetContributorDescriptor

@@ -44,11 +44,63 @@ if ! command -v javac >/dev/null 2>&1 || ! command -v java >/dev/null 2>&1; then
 fi
 
 AGENT_JAR="${AGENT_JAR:-$REPO_ROOT/sub-projects/sql-visualizer-agent/build/dist/mps-sql-agent.jar}"
-DEMO_DIR="${DEMO_DIR:-F:/code/Java/Gitee/SongRenShuo/mybatis-plus-sql-visualizer-demo/mybatis-plus-join-demo}"
-MVN="${MVN:-/d/HuanJing/Maven/maven-mvnd-1.0.3/mvn/bin/mvn}"
+
+# demo 工程与 Maven 不再写死本机路径（T-LocalEnvOverride 2026-10-10）：
+# DEMO_DIR 优先显式传入，其次由 MPSV_DEMO_ROOT 派生（demo 根下的 join 演示子工程）；
+# MVN 优先显式传入，其次 MPSV_MVN，最后 PATH 上的 mvnd / mvn。缺一则报错退出。
+# T-DemoLayoutSync：join 模块可能物理分层到 orm/，走权威布局表双布局探测。
+_join_rel="mybatis-plus-join-demo"
+if [ -n "${MPSV_DEMO_ROOT:-}" ]; then
+  # shellcheck source=../test-demo/demo-layout.sh
+  . "$REPO_ROOT/dev-support/test-demo/demo-layout.sh"
+  _join_rel="$(demo_layout_rel "$MPSV_DEMO_ROOT" mybatis-plus-join-demo)"
+fi
+DEMO_DIR="${DEMO_DIR:-${MPSV_DEMO_ROOT:+$MPSV_DEMO_ROOT/$_join_rel}}"
+if [ -z "$DEMO_DIR" ]; then
+  echo "缺少 DEMO_DIR：请设 MPSV_DEMO_ROOT（见 .local/local.env.example），或直接 DEMO_DIR=<join demo 路径>。" >&2
+  exit 3
+fi
+MVN="${MVN:-${MPSV_MVN:-$(command -v mvnd 2>/dev/null || command -v mvn 2>/dev/null || true)}}"
+# T-CiNightly（2026-11-05）：离线开关。默认 1（沿用 -o，本机 ~/.m2 已有依赖时最快）；
+# CI 上首次跑没有 ~/.m2，传 MVN_OFFLINE=0 走联网解析（夜间时间充足，多等几分钟）。
+MVN_OFFLINE="${MVN_OFFLINE:-1}"
+MVN_OFFLINE_FLAG=""; [ "$MVN_OFFLINE" = "1" ] && MVN_OFFLINE_FLAG="-o"
+if [ -z "$MVN" ]; then
+  echo "缺少 MVN：请设 MPSV_MVN（见 .local/local.env.example），或把 mvnd / mvn 放进 PATH。" >&2
+  exit 3
+fi
 PROBE_PORT="${PROBE_PORT:-53999}"
 APP_PORT="${APP_PORT:-8082}"
 LOGLEVEL="${LOGLEVEL:-info}"
+# T-IbatisPanwei：被测应用可换（默认仍是 join-demo + mysql）。换 profile / 探针脚本 / 主类三件一起给，
+# 例如磐维驱动 + GaussDB：DEMO_DIR=<demo>/orm/mybatis-plus-demo DEMO_PROFILE=panwei-gaussdb
+# （旧布局下该模块没有 orm/ 段，直接 <demo>/mybatis-plus-demo）
+#   APP_MAIN=cn.song.mybatisplusdemo.MybatisPlusDemoApplication E2E_SCRIPT=$HERE/script-panwei-gaussdb.txt
+DEMO_PROFILE="${DEMO_PROFILE:-mysql}"
+APP_MAIN="${APP_MAIN:-cn.song.mpjdemo.MybatisPlusJoinDemoApplication}"
+E2E_SCRIPT="${E2E_SCRIPT:-$HERE/script-e2e.txt}"
+
+case "$APP_PORT" in
+  ''|*[!0-9]*) echo "无效应用端口：$APP_PORT" >&2; exit 3 ;;
+esac
+if [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65525 ]; then
+  echo "应用端口超出可回退范围：$APP_PORT" >&2
+  exit 3
+fi
+REQUESTED_APP_PORT="$APP_PORT"
+for candidate in $(seq "$APP_PORT" "$((APP_PORT + 10))"); do
+  if ! netstat -ano 2>/dev/null | grep -q ":$candidate .*LISTENING"; then
+    APP_PORT="$candidate"
+    break
+  fi
+done
+if netstat -ano 2>/dev/null | grep -q ":$APP_PORT .*LISTENING"; then
+  echo "应用端口 $REQUESTED_APP_PORT 起连续 11 个端口均被占用，本轮 E2E 不启动。" >&2
+  exit 3
+fi
+if [ "$APP_PORT" != "$REQUESTED_APP_PORT" ]; then
+  echo "应用端口 $REQUESTED_APP_PORT 已被占用，改用 $APP_PORT；原监听进程不会被清理。"
+fi
 
 LOGS="$HERE/evidence"
 PROBE_LOG="$LOGS/probe.log"
