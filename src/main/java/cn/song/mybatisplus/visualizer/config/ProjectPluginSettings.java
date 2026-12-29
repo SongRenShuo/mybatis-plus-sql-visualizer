@@ -30,6 +30,9 @@ public final class ProjectPluginSettings implements PersistentStateComponent<Pro
 
     private State state = new State();
 
+    private static final com.intellij.openapi.diagnostic.Logger LOG =
+            com.intellij.openapi.diagnostic.Logger.getInstance(ProjectPluginSettings.class);
+
     @NotNull
     @Override
     public State getState() {
@@ -90,25 +93,62 @@ public final class ProjectPluginSettings implements PersistentStateComponent<Pro
         return PluginSettings.getInstance().getState().getInjectLogicDelete();
     }
 
-    /** 项目级逻辑删除值（未启用或空则回退全局）。 */
+    /**
+     * 项目级逻辑删除值（未启用或空则回退全局）。
+     *
+     * <p>T-SAF-08：{@code .idea/mp-sql-visualizer-project.xml} 是 VCS 共享的低信任通道——项目值未通过
+     * {@link SettingsValueValidator} 值级校验（SQL 位形单字面量）时 warn 回退全局值（覆盖被拒绝）。</p>
+     */
     public String effectiveLogicDeleteValue() {
         State s = getState();
-        if (s.getUseProjectSettings() && !s.getLogicDeleteValue().isBlank()) return s.getLogicDeleteValue();
+        if (s.getUseProjectSettings() && !s.getLogicDeleteValue().isBlank()) {
+            return validatedOrGlobal(
+                    "logicDeleteValue", s.getLogicDeleteValue(),
+                    SettingsValueValidator::checkLogicDeleteValue,
+                    () -> PluginSettings.getInstance().getState().getLogicDeleteValue());
+        }
         return PluginSettings.getInstance().getState().getLogicDeleteValue();
     }
 
-    /** 项目级表前缀（未启用或空则回退全局）。 */
+    /** 项目级表前缀（未启用或空则回退全局）。T-SAF-08：标识符形状校验，同上。 */
     public String effectiveTablePrefix() {
         State s = getState();
-        if (s.getUseProjectSettings() && !s.getTablePrefix().isBlank()) return s.getTablePrefix();
+        if (s.getUseProjectSettings() && !s.getTablePrefix().isBlank()) {
+            return validatedOrGlobal(
+                    "tablePrefix", s.getTablePrefix(),
+                    SettingsValueValidator::checkTablePrefix,
+                    () -> PluginSettings.getInstance().getState().getTablePrefix());
+        }
         return PluginSettings.getInstance().getState().getTablePrefix();
     }
 
-    /** 项目级表后缀（未启用或空则回退全局）。 */
+    /** 项目级表后缀（未启用或空则回退全局）。T-SAF-08：标识符形状校验，同上。 */
     public String effectiveTableSuffix() {
         State s = getState();
-        if (s.getUseProjectSettings() && !s.getTableSuffix().isBlank()) return s.getTableSuffix();
+        if (s.getUseProjectSettings() && !s.getTableSuffix().isBlank()) {
+            return validatedOrGlobal(
+                    "tableSuffix", s.getTableSuffix(),
+                    SettingsValueValidator::checkTableSuffix,
+                    () -> PluginSettings.getInstance().getState().getTableSuffix());
+        }
         return PluginSettings.getInstance().getState().getTableSuffix();
+    }
+
+    /**
+     * T-SAF-08 共享闸：项目级 SQL 位形值通过校验则原样生效；未通过时 warn（拒绝报告）
+     * 并回退全局值（覆盖被拒绝，与导入路径的「拒绝+报告」同口径——本路径无 UI 反馈面，落 warn 日志）。
+     *
+     * <p>Kotlin 函数类型 {@code (String) -> Violation?} / {@code () -> String} 落
+     * {@code Function1}/{@code Function0}（禁 Supplier——Kotlin 调用方不做 SAM 转换）。</p>
+     */
+    private String validatedOrGlobal(String field,
+                                     String projectValue,
+                                     kotlin.jvm.functions.Function1<String, SettingsValueValidator.Violation> check,
+                                     kotlin.jvm.functions.Function0<String> globalFallback) {
+        SettingsValueValidator.Violation violation = check.invoke(projectValue);
+        if (violation == null) return projectValue;
+        LOG.warn("项目级设置 " + field + " 未通过 SQL 位形安全校验（" + violation.reason() + "），回退全局值");
+        return globalFallback.invoke();
     }
 
     /** 项目级表名推断策略（未启用或空则回退全局）。 */
