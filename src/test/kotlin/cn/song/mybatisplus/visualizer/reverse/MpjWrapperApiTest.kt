@@ -33,29 +33,63 @@ class MpjWrapperApiTest {
 
     /** 主实体 User（id/status/name）+ 副实体 Address（别名 a）。 */
     private fun userWithAddress() = JavaCodeGenerator.EntityTarget(
-        className = "User",
-        columnToField = mapOf("id" to "id", "status" to "status", "name" to "name"),
-        subEntities = mapOf(
+        "User",
+        mapOf("id" to "id", "status" to "status", "name" to "name"),
+        mapOf(
             "a" to JavaCodeGenerator.EntityTarget(
-                className = "Address",
-                columnToField = mapOf("id" to "id", "user_id" to "userId", "street" to "street"),
+                "Address",
+                mapOf("id" to "id", "user_id" to "userId", "street" to "street"),
             ),
         ),
     )
 
+    /**
+     * k2j 生产侧 `SqlReverseResult` 是 Java record（无默认值，只能 18 个位置实参），
+     * 此处按 master Kotlin 的默认参数口径复刻一个具名入口，避免位置实参逐处错位。
+     */
+    private fun sqlResult(
+        tableName: String,
+        selectColumns: List<SelectColumn>? = null,
+        conditions: List<Condition> = emptyList(),
+        orderBy: List<OrderByItem> = emptyList(),
+        joins: List<ReverseJoin> = emptyList(),
+        groupBy: List<ColumnRef> = emptyList(),
+        having: Condition? = null,
+    ): SqlReverseResult = SqlReverseResult(
+        tableName,
+        selectColumns,
+        conditions,
+        orderBy,
+        null,
+        emptyList(),
+        ReverseStatementKind.SELECT,
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        joins,
+        emptyList(),
+        null,
+        false,
+        groupBy,
+        having,
+        emptyList(),
+        false,
+    )
+
     private fun eq(alias: String?, column: String, value: String) =
-        Condition.Simple(ColumnRef(tableAlias = alias, columnName = column), "=", SqlValue.Literal(value))
+        Condition.Simple(ColumnRef(alias, column), "=", SqlValue.Literal(value), null)
 
     private fun join(
         alias: String?,
         rawOn: String,
         vararg on: Condition,
     ) = ReverseJoin(
-        type = JoinType.LEFT,
-        tableName = "address",
-        alias = alias,
-        onConditions = on.toList(),
-        rawOn = rawOn,
+        JoinType.LEFT,
+        "address",
+        alias,
+        on.toList(),
+        rawOn,
+        null,
     )
 
     // ------------------------------------------------------------------
@@ -64,26 +98,29 @@ class MpjWrapperApiTest {
 
     @Test
     fun `回落MPJ_QUERY_无别名JOIN_条件分组排序全字符串_可编译`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
             conditions = listOf(
                 eq("t", "status", "1"),
                 Condition.In(
-                    ColumnRef(tableAlias = "t", columnName = "id"),
-                    negated = false,
-                    values = listOf(SqlValue.Literal("1"), SqlValue.Literal("2")),
+                    ColumnRef("t", "id"),
+                    false,
+                    listOf(SqlValue.Literal("1"), SqlValue.Literal("2")),
+                    null,
                 ),
                 Condition.Between(
-                    ColumnRef(tableAlias = "t", columnName = "id"),
-                    negated = false,
-                    lo = SqlValue.Literal("1"),
-                    hi = SqlValue.Literal("9"),
+                    ColumnRef("t", "id"),
+                    false,
+                    SqlValue.Literal("1"),
+                    SqlValue.Literal("9"),
+                    null,
                 ),
                 Condition.Like(
-                    ColumnRef(tableAlias = "t", columnName = "name"),
-                    negated = false,
-                    pattern = SqlValue.Literal("'%x%'", "%x%"),
-                    position = LikePosition.ANYWHERE,
+                    ColumnRef("t", "name"),
+                    false,
+                    SqlValue.Literal("'%x%'", "%x%"),
+                    LikePosition.ANYWHERE,
+                    null,
                 ),
             ),
             // 无别名 JOIN → canLambdaJoin 为 false → 整链回落 MPJ_QUERY
@@ -92,14 +129,15 @@ class MpjWrapperApiTest {
                     null,
                     "t.id = address.user_id",
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "address", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("address", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                 ),
             ),
-            groupBy = listOf(ColumnRef(tableAlias = "t", columnName = "id")),
-            having = Condition.Simple(ColumnRef(columnName = "cnt"), ">", SqlValue.Literal("1")),
-            orderBy = listOf(OrderByItem(ColumnRef(tableAlias = "t", columnName = "id"), asc = true)),
+            groupBy = listOf(ColumnRef("t", "id")),
+            having = Condition.Simple(ColumnRef("cnt"), ">", SqlValue.Literal("1")),
+            orderBy = listOf(OrderByItem(ColumnRef("t", "id"), true)),
         )
 
         val code = JavaCodeGenerator.generate(result, userWithAddress(), GeneratedWrapper.MPJ_LAMBDA)
@@ -124,11 +162,11 @@ class MpjWrapperApiTest {
 
     @Test
     fun `回落MPJ_QUERY_多条件ON_副表列也是字符串_可编译`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
             conditions = listOf(
                 Condition.Simple(
-                    ColumnRef(tableAlias = "a", columnName = "street"),
+                    ColumnRef("a", "street"),
                     "=",
                     SqlValue.Literal("'x'", "x"),
                 ),
@@ -139,16 +177,18 @@ class MpjWrapperApiTest {
                     "t.id = a.user_id AND a.type = t.type",
                     // 两个列等值对 → extractJoinKey 只接受「恰好一个 key」→ 不可 lambda 化
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "a", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("a", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "a", columnName = "type"),
-                        ColumnRef(tableAlias = "t", columnName = "type"),
+                        ColumnRef("a", "type"),
+                        ColumnRef("t", "type"),
+                        null,
                     ),
                 ),
             ),
-            orderBy = listOf(OrderByItem(ColumnRef(tableAlias = "a", columnName = "street"), asc = false)),
+            orderBy = listOf(OrderByItem(ColumnRef("a", "street"), false)),
         )
 
         val code = JavaCodeGenerator.generate(result, userWithAddress(), GeneratedWrapper.MPJ_LAMBDA)
@@ -168,7 +208,7 @@ class MpjWrapperApiTest {
 
     @Test
     fun `MPJ_LAMBDA形态_保持SFunction_可编译`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
             conditions = listOf(eq("t", "status", "1")),
             // 单列等值对 + 副表别名在 subEntities + 列均映射 → 可 lambda 化 → MPJ_LAMBDA
@@ -177,13 +217,14 @@ class MpjWrapperApiTest {
                     "a",
                     "t.id = a.user_id",
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "a", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("a", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                 ),
             ),
-            groupBy = listOf(ColumnRef(tableAlias = "t", columnName = "id")),
-            orderBy = listOf(OrderByItem(ColumnRef(tableAlias = "t", columnName = "id"), asc = true)),
+            groupBy = listOf(ColumnRef("t", "id")),
+            orderBy = listOf(OrderByItem(ColumnRef("t", "id"), true)),
         )
 
         val code = JavaCodeGenerator.generate(result, userWithAddress(), GeneratedWrapper.MPJ_LAMBDA)
@@ -203,7 +244,7 @@ class MpjWrapperApiTest {
 
     @Test
     fun `回落MPJ_QUERY_混合JOIN链_可lambda化的join也走字符串_可编译`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
             conditions = listOf(eq("t", "status", "1")),
             joins = listOf(
@@ -212,8 +253,9 @@ class MpjWrapperApiTest {
                     "a",
                     "t.id = a.user_id",
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "a", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("a", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                 ),
                 // 不可 lambda 化（无别名）→ 整链回落 MPJ_QUERY
@@ -221,8 +263,9 @@ class MpjWrapperApiTest {
                     null,
                     "t.id = address.user_id",
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "address", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("address", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                 ),
             ),
@@ -247,12 +290,13 @@ class MpjWrapperApiTest {
 
     @Test
     fun `回落MPJ_QUERY_嵌套组内条件也是字符串_可编译`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
             conditions = listOf(
                 Condition.Group(
-                    connector = Connector.OR,
-                    children = listOf(eq("t", "status", "1"), eq("t", "status", "2")),
+                    Connector.OR,
+                    listOf(eq("t", "status", "1"), eq("t", "status", "2")),
+                    null,
                 ),
             ),
             joins = listOf(
@@ -260,8 +304,9 @@ class MpjWrapperApiTest {
                     null,
                     "t.id = address.user_id",
                     Condition.ColumnComparison(
-                        ColumnRef(tableAlias = "address", columnName = "user_id"),
-                        ColumnRef(tableAlias = "t", columnName = "id"),
+                        ColumnRef("address", "user_id"),
+                        ColumnRef("t", "id"),
+                        null,
                     ),
                 ),
             ),
@@ -301,9 +346,9 @@ class MpjWrapperApiTest {
 
     @Test
     fun `单表GROUP_BY字符串回落_对照不变`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
-            groupBy = listOf(ColumnRef(columnName = "unknown_col")),
+            groupBy = listOf(ColumnRef("unknown_col")),
         )
         val code = JavaCodeGenerator.generate(result, userWithAddress(), GeneratedWrapper.LAMBDA)
         // 未映射分组列 → 整链回落字符串 QueryWrapper（既有契约，本任务不改）
@@ -314,10 +359,10 @@ class MpjWrapperApiTest {
 
     @Test
     fun `单表GROUP_BY可映射列_lambda形态不变`() {
-        val result = SqlReverseResult(
+        val result = sqlResult(
             tableName = "user",
-            groupBy = listOf(ColumnRef(columnName = "id")),
-            orderBy = listOf(OrderByItem(ColumnRef(columnName = "id"), asc = true)),
+            groupBy = listOf(ColumnRef("id")),
+            orderBy = listOf(OrderByItem(ColumnRef("id"), true)),
         )
         val code = JavaCodeGenerator.generate(result, userWithAddress(), GeneratedWrapper.LAMBDA)
         assertTrue(code, code.contains("new LambdaQueryWrapper<User>()"))
