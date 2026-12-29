@@ -51,6 +51,10 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_SOE,
             socketFailingOnWrite(soe),
             stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
+            // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
+            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            AgentProtocol.newSessionToken(), true, null,
         )
         try {
             val thrown = try {
@@ -75,6 +79,10 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_NCDFE,
             socketFailingOnWrite(ncdfe),
             stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
+            // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
+            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            AgentProtocol.newSessionToken(), true, null,
         )
         try {
             val thrown = try {
@@ -97,6 +105,10 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             PID_IO,
             socketFailingOnWrite(IOException("broken pipe")),
             stateChangeCounter(stateChanges),
+            // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
+            // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
+            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            AgentProtocol.newSessionToken(), true, null,
         )
         try {
             session.sendConfig(false, false) // 不得抛
