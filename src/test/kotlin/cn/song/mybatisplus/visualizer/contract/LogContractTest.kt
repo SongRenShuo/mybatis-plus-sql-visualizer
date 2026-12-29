@@ -199,11 +199,15 @@ class LogContractTest {
 
     @Test
     fun test日志时间戳缺失时回落捕获时间戳() {
+        // 7 参重载（rawSql/restoredSql/params/timestamp/sourceFile/sourceLine/executionTimeMs）：
+        // logTimestamp 走默认 null——与 master 具名实参 logTimestamp = null 逐字段等价。
         val entry = LogSqlEntry(
             "SELECT 1",
             "SELECT 1",
             emptyList(),
             1000L,
+            null,
+            0,
             null,
         )
         assertEquals(1000L, LogContract.toContractFields(entry)["timestampMs"])
