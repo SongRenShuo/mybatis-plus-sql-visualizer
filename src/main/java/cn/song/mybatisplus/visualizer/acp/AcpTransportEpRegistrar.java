@@ -1,6 +1,7 @@
 // T-SyncK2JMaster187 新建翻译自 master src/main/kotlin/cn/song/mybatisplus/visualizer/acp/AcpTransportRegistrar.kt（object AcpTransportEpRegistrar 声明）
 package cn.song.mybatisplus.visualizer.acp;
 
+import cn.song.mybatisplus.visualizer.util.ExtensionPointCompat;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPointName;
 
@@ -101,7 +102,7 @@ public final class AcpTransportEpRegistrar {
         InvocationHandler handler = AcpTransportRegistrarKt.transportHandler(AcpTransportEpRegistrar::sseConstant);
         Object provider = Proxy.newProxyInstance(loader, new Class<?>[] {iface}, handler);
         ExtensionPointName<Object> ep = ExtensionPointName.create(EP_NAME);
-        ep.getPoint(null).registerExtension(provider);
+        ExtensionPointCompat.register(ep.getPoint(), provider);
     }
 
     /** 透传受检异常的既有 k2j 手法（McpToolsetSupport 同款），供 Supplier 形态的 lambda 体承载。 */
