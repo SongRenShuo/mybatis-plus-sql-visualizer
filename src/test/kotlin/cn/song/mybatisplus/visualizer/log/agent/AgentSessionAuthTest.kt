@@ -82,9 +82,15 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
             project,
             pid,
             accepted,
-            onStateChange = {},
-            clockMs = { now },
-            expectedToken = expectedToken,
+            Runnable { },
+            java.util.function.LongSupplier { now },
+            Runnable { },
+            java.util.function.BiConsumer<Long, Runnable> { _, _ -> },
+            Runnable { },
+            java.util.function.BooleanSupplier { false },
+            expectedToken,
+            false,
+            null,
         ).also {
             it.listenActiveProvider = { true } // 入队闸门放行，隔离共享服务 capturing 状态（只测认证面）
         }
@@ -119,7 +125,7 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
      */
     fun test未HELLO先发事件_丢弃且不入列表() {
         val manager = logManager()
-        manager.entries.paused = false
+        manager.entries.setPaused(false)
         manager.setCapturingForTest(true)
         val before = manager.entries.size()
 
@@ -146,7 +152,7 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
     /** 旧形态 `{"pid":<n>}`（无 token）必须拒连——不做旧 agent 兼容（两侧同制品分发）。 */
     fun test无token的HELLO_拒连且后续事件不入列表() {
         val manager = logManager()
-        manager.entries.paused = false
+        manager.entries.setPaused(false)
         manager.setCapturingForTest(true)
         val before = manager.entries.size()
 
@@ -194,7 +200,7 @@ class AgentSessionAuthTest : BasePlatformTestCase() {
     /** 正向对照：正确 token 的 HELLO 通过后，事件照常入队（认证不是「一刀切拒收」）。 */
     fun test正确token的HELLO后_事件正常入队() {
         val manager = logManager()
-        manager.entries.paused = false
+        manager.entries.setPaused(false)
         manager.setCapturingForTest(true)
         val before = manager.entries.size()
 
