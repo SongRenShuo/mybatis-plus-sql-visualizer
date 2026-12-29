@@ -1,6 +1,7 @@
 // T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/log/CallerMethodRangeResolver.kt 移植
 package cn.song.mybatisplus.visualizer.log;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
@@ -69,7 +70,7 @@ public final class CallerMethodRangeResolver {
     @Nullable
     public static CallerMethodRange resolve(@NotNull Project project, @Nullable String sourceFile, int sourceLine) {
         if (sourceFile == null || sourceFile.isBlank() || sourceLine <= 0) return null;
-        return ReadAction.compute(() ->
+        return ReadActionCompatKt.computeReadAction(() ->
             resolveUnderRead(project, EntrySourceMatcher.normalize(sourceFile), sourceLine));
     }
 
