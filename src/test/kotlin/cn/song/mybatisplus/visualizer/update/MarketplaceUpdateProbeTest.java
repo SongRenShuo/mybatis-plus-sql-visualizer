@@ -17,8 +17,9 @@ import org.junit.Test;
  *       让「过滤条件少写一条」必然红（分开放会让漏判的条目刚好不在场，形成空绿）；</li>
  *   <li><b>失败一律 null</b>（计划验收 A6）：不可达/非 2xx/非数组 JSON/构建号读不到 → null，且
  *       <b>构建号读不到时连请求都不发</b>；</li>
- *   <li><b>双源合并表</b>（PluginUpdateRunner.check + 市场读数）：市场更高 / 清单更高 / 相等 /
- *       市场更低 / 市场不可达——这是反向验证 Rv3 的<b>唯一红线</b>（把合并结果恒丢弃应恰红这一条）；</li>
+ *   <li><b>双源合并表</b>（PluginUpdateRunner.check + 市场读数）：市场更高（清单最新时）/ <b>Gitee 优先
+ *       短路</b>（清单已 Available ⇒ 不探测市场、以 Gitee 为准，T-UpdateCheckPerf #1）/ 相等 / 市场更低 /
+ *       市场不可达——这是反向验证 Rv3 的<b>唯一红线</b>（把合并结果恒丢弃应恰红这一条）；</li>
  *   <li><b>probe 关闭与 custom 策略一次请求都不发</b>（计划 §十二 M3）：{@code custom} 档若还去问市场，
  *       「用户/企业选了只走内测」这条语义就形同虚设。</li>
  * </ol>
@@ -57,7 +58,7 @@ public class MarketplaceUpdateProbeTest {
         assertEquals(
             new MarketplaceUpdateProbe.Release(
                 "2026.12.9",
-                MarketplaceUpdateProbe.FILES_BASE + "/33633/222/mpvs-2026.12.9.zip",
+                marketUrl("2026.12.9", 222L),
                 222L,
                 "243.0",
                 null),
@@ -65,19 +66,31 @@ public class MarketplaceUpdateProbeTest {
     }
 
     @Test
-    public void 下载地址拼装_两种file形态都指向真实对象() {
-        // 实测形态：file 已是相对 /files/ 的完整路径 → 直接拼
+    public void 下载地址拼装_网关优先且id缺失回落直链() {
+        // 常规形态（id + 相对路径齐全）⇒ 网关 URL：市场网页 Download 按钮同款入口，
+        // 参数口径 plugin=<数值 id>（33633）&updateId=<条目 id>（2026-12-15 实验，见
+        // DOWNLOAD_GATEWAY_URL KDoc；裸 CDN 直链不计下载量，网关是最可能记账的入口）
         assertEquals(
-            "https://downloads.marketplace.jetbrains.com/files/33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip",
+            "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=1234554",
             MarketplaceUpdateProbe.downloadUrlOf(new MarketplaceUpdateProbe.MarketEntry(
                 1234554L,
                 null, null, null, null,
                 "33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip")));
-        // 兜底形态：只给文件名 → 用插件 id + updateId 补路径（不拼出 404 假地址）
+
+        // id 缺失 ⇒ 回落 FILES_BASE 直链（保留原逻辑做兜底，别删——两形态都指向真实对象）
         assertEquals(
-            "https://downloads.marketplace.jetbrains.com/files/33633/1234554/mpvs-2026.12.9.zip",
+            "https://downloads.marketplace.jetbrains.com/files/33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip",
             MarketplaceUpdateProbe.downloadUrlOf(new MarketplaceUpdateProbe.MarketEntry(
-                1234554L,
+                null,
+                null, null, null, null,
+                "33633/1234554/mybatis-plus-sql-visualizer-2026.12.9.zip")));
+
+        // 回落直链的兜底形态一并钉住：只给文件名 → 用插件 id 补路径（id 为 null 时该形态
+        // 拼不出 updateId 段，只能靠这条断言防「兜底被顺手删掉」）
+        assertEquals(
+            "https://downloads.marketplace.jetbrains.com/files/33633/null/mpvs-2026.12.9.zip",
+            MarketplaceUpdateProbe.downloadUrlOf(new MarketplaceUpdateProbe.MarketEntry(
+                null,
                 null, null, null, null,
                 "mpvs-2026.12.9.zip")));
     }
@@ -97,6 +110,7 @@ public class MarketplaceUpdateProbeTest {
         assertEquals(Integer.valueOf(2024), MarketplaceUpdateProbe.baselineOf("2024.1"));
     }
 
+    /** 市场接口常量与展示 URL/网关 URL 同源（防多处漂移）。 */
     @Test
     public void 市场接口常量与插件页同源() {
         // 数值 id 单列常量后必须与展示 URL 保持一致（防两处漂移）
@@ -109,6 +123,10 @@ public class MarketplaceUpdateProbeTest {
         assertEquals(
             "https://downloads.marketplace.jetbrains.com/files",
             MarketplaceUpdateProbe.FILES_BASE);
+        // 网关 URL（2026-12-15 改动的首选下载形态）host/路径钉死：市场网页 Download 按钮同款
+        assertEquals(
+            "https://plugins.jetbrains.com/plugin/download",
+            MarketplaceUpdateProbe.DOWNLOAD_GATEWAY_URL);
     }
 
     // ------------------------------------------------------------------
@@ -207,11 +225,23 @@ public class MarketplaceUpdateProbeTest {
         assertMarketWon(marketWins, "2026.12.9");
         assertEquals("默认档（marketplace + 开关开）必须真的探测一次", 1, probed[0]);
 
-        // ② 市场更高 + 清单也更高 ⇒ 取 max（市场）
-        assertMarketWon(checkWith(giteeNewer, market("2026.12.9"), UpdateSourcePolicy.MARKETPLACE, true, null),
-            "2026.12.9");
+        // ② 清单已 Available（高于当前）+ 市场更高 ⇒ T-UpdateCheckPerf #1 Gitee 优先短路：
+        // 用户确认「检查更新应优先 Gitee」⇒ **不探测市场**，以 Gitee 版本为准（市场更高也不再抢）。
+        // 旧行为是「取 max（市场）」，已被本单反转——此处钉住新语义。
+        int[] priorityProbed = {0};
+        PluginUpdateRunner.CheckResult giteePriority =
+            checkWith(giteeNewer, market("2026.12.9"), UpdateSourcePolicy.MARKETPLACE, true, () -> priorityProbed[0]++);
+        PluginUpdateRunner.CheckResult.Available priorityAvailable =
+            (PluginUpdateRunner.CheckResult.Available) giteePriority;
+        assertEquals("Gitee 已 Available ⇒ 以 Gitee 版本为准", "2026.8.15", priorityAvailable.manifest().version());
+        assertEquals(
+            "Gitee 优先：下载地址指向 Gitee 包",
+            "https://gitee.example/mpvs-2026.8.15.zip",
+            priorityAvailable.manifest().downloadUrl());
+        assertEquals("Gitee 优先：来源仍为 GITEE", ManifestSource.GITEE, priorityAvailable.manifest().source());
+        assertEquals("Gitee 已 Available ⇒ 短路不探测市场", 0, priorityProbed[0]);
 
-        // ③ 清单更高 ⇒ 维持清单结果（版本与下载地址都不许被市场侧替换）
+        // ③ 清单更高 ⇒ 维持清单结果（版本、下载地址与来源都不许被市场侧替换）
         PluginUpdateRunner.CheckResult giteeWins =
             checkWith(giteeHighest, market("2026.8.15"), UpdateSourcePolicy.MARKETPLACE, true, null);
         PluginUpdateRunner.CheckResult.Available giteeAvailable =
@@ -221,6 +251,10 @@ public class MarketplaceUpdateProbeTest {
             "清单更高时必须仍用清单包地址",
             "https://gitee.example/mpvs-2026.12.9.zip",
             giteeAvailable.manifest().downloadUrl());
+        assertEquals(
+            "清单胜出时来源必须仍是 GITEE（通道文案按它分流）",
+            ManifestSource.GITEE,
+            giteeAvailable.manifest().source());
 
         // ④ 相等 ⇒ 维持原结果（同版本不打扰：不因市场也有同版就改换下载源）
         PluginUpdateRunner.CheckResult tie =
@@ -296,9 +330,22 @@ public class MarketplaceUpdateProbeTest {
             null);
     }
 
-    /** 市场包地址（接口实测形态：/files/⟨插件 id⟩/⟨updateId⟩/⟨文件名⟩）。 */
-    private static String marketUrl(String version) {
+    /**
+     * 市场包地址（{@link MarketplaceUpdateProbe#downloadUrlOf} 的产出形态）：
+     * {@code updateId} 非空时是网关 URL（2026-12-15 改动：裸 CDN 直链不计下载量），缺失时回落直链。
+     */
+    private static String marketUrl(String version, Long updateId) {
+        if (updateId != null) {
+            return MarketplaceUpdateProbe.DOWNLOAD_GATEWAY_URL
+                + "?plugin=" + MarketplaceUpdateProbe.PLUGIN_NUMERIC_ID
+                + "&updateId=" + updateId;
+        }
         return MarketplaceUpdateProbe.FILES_BASE + "/33633/1234554/mpvs-" + version + ".zip";
+    }
+
+    /** 默认 updateId = 1234554（计划 §2.7 V5 实测值）的 {@link #marketUrl(String, Long)}。 */
+    private static String marketUrl(String version) {
+        return marketUrl(version, 1234554L);
     }
 
     /** 只换市场侧/策略侧读数，清单侧固定喂给定 JSON（onProbe 可空）。 */
@@ -322,7 +369,7 @@ public class MarketplaceUpdateProbeTest {
             url -> new UpdateApi.FetchOutcome.Success(giteeJson));
     }
 
-    /** 断言「市场胜出」的载荷形态：版本、市场包地址、无编造变更日志、since 透传。 */
+    /** 断言「市场胜出」的载荷形态：版本、市场包地址、无编造变更日志、since 透传、来源 = MARKETPLACE。 */
     private static void assertMarketWon(PluginUpdateRunner.CheckResult result, String expectedVersion) {
         PluginUpdateRunner.CheckResult.Available available = (PluginUpdateRunner.CheckResult.Available) result;
         assertEquals(expectedVersion, available.manifest().version());
@@ -332,5 +379,10 @@ public class MarketplaceUpdateProbeTest {
             available.manifest().downloadUrl());
         assertNull("市场接口不返回变更日志——不编造文案", available.manifest().changeNotes());
         assertEquals("since 原文透传（已过兼容性过滤）", "243.0", available.manifest().sinceBuild());
+        // T-更新通知通道文案：市场胜出的载荷必须带 MARKETPLACE 来源，通知/设置页据此标通道
+        assertEquals(
+            "市场胜出时来源必须标记为 MARKETPLACE（否则通道文案失真）",
+            ManifestSource.MARKETPLACE,
+            available.manifest().source());
     }
 }
