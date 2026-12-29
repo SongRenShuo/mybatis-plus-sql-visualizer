@@ -194,6 +194,18 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         private boolean callSiteSqlPreviewEnabled = false;
 
         /**
+         * FR-0063（默认<b>关</b>）：调用处（上一层）跳转图标开关——Service 类里对 Mapper 接口方法的
+         * 调用行也出跳转图标，点击一步跳到对应 mapper XML 语句。
+         *
+         * <p>与 {@link #callSiteSqlPreviewEnabled} 同族相邻：同为「上一层调用处」图标，同样默认关闭
+         * （每个候选调用行都要 {@code resolveMethod()} 一次；调用行已有方法声明处的跳转图标，是否
+         * 扩散到调用处由用户显式开启）。开关关闭时 provider 零产出，不留扫描开销。</p>
+         *
+         * <p>消费点见 {@code MapperCallSiteToXmlLineMarkerProvider}。</p>
+         */
+        private boolean callSiteNavIconEnabled = false;
+
+        /**
          * T-PagesHql（默认 {@link #PAGES_SOURCE_AUTO}）：maintainPage {@code <datasource>} 的源语言判定档。
          *
          * <ul>
@@ -384,6 +396,22 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
          * 默认关闭的理由：头部行已是顺序截断，窄侧栏下新段会最先被裁掉。</p>
          */
         private boolean showMethodInLogList = false;
+
+        /**
+         * 在来源位置前显示「模块名#启动类名」（T-LogLaunchIdentity，<b>默认关</b>）。
+         *
+         * <p>开启后日志/历史列表在 {@code [文件.java:行号]} 之前追加一段 {@code [模块名#启动类名]}，例如
+         * {@code [mybatis-plus-join-demo#JoinDemoApplication] [UserMapper.java:41]}。数据来源是
+         * 采集侧在挂载时登记的「启动身份」：
+         * {@code cn.song.mybatisplus.visualizer.log.LogSqlEntry.launchModuleName} 取启动类所在模块，
+         * {@code cn.song.mybatisplus.visualizer.log.LogSqlEntry.launchMainClass} 存启动主类 FQN
+         * （显示取简单类名）。缺一半只显示已知的一半，两值都没有（控制台桥 / 旧日志 / 未挂载进程）
+         * 保持原样、<b>不占位</b>。</p>
+         *
+         * <p><b>显示层门控</b>：本开关只读显示，不改采集 / 落盘 / 检索语义；切换即时生效（缓存键含本值）。
+         * 默认关闭的理由：头部行已是顺序截断，窄侧栏下新段会最先被裁掉。</p>
+         */
+        private boolean showLaunchIdentityInLogList = false;
 
         /**
          * 数据源角标显示完整上下文（T-DataSourceBadgeMode O-133，<b>默认关</b>＝仅显示数据库类型）。
@@ -726,6 +754,10 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         public boolean getCallSiteSqlPreviewEnabled() { return callSiteSqlPreviewEnabled; }
         public void setCallSiteSqlPreviewEnabled(boolean callSiteSqlPreviewEnabled) { this.callSiteSqlPreviewEnabled = callSiteSqlPreviewEnabled; }
 
+        /** FR-0063：调用处（上一层）跳转图标开关（默认关）。 */
+        public boolean getCallSiteNavIconEnabled() { return callSiteNavIconEnabled; }
+        public void setCallSiteNavIconEnabled(boolean callSiteNavIconEnabled) { this.callSiteNavIconEnabled = callSiteNavIconEnabled; }
+
         /** 通用 XML 内嵌 SQL 检测开关（O-72 T-XmlInlineSql，默认开）。 */
         public boolean getXmlInlineSqlEnabled() { return xmlInlineSqlEnabled; }
         public void setXmlInlineSqlEnabled(boolean xmlInlineSqlEnabled) { this.xmlInlineSqlEnabled = xmlInlineSqlEnabled; }
@@ -914,6 +946,10 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
         public boolean getShowMethodInLogList() { return showMethodInLogList; }
         public void setShowMethodInLogList(boolean showMethodInLogList) { this.showMethodInLogList = showMethodInLogList; }
 
+        /** 在来源位置前显示「模块名#启动类名」（T-LogLaunchIdentity，默认关）。 */
+        public boolean getShowLaunchIdentityInLogList() { return showLaunchIdentityInLogList; }
+        public void setShowLaunchIdentityInLogList(boolean showLaunchIdentityInLogList) { this.showLaunchIdentityInLogList = showLaunchIdentityInLogList; }
+
         /** 数据源角标显示完整上下文（T-DataSourceBadgeMode O-133，默认关＝仅显示数据库类型）。 */
         public boolean getDataSourceBadgeDetail() { return dataSourceBadgeDetail; }
         public void setDataSourceBadgeDetail(boolean dataSourceBadgeDetail) { this.dataSourceBadgeDetail = dataSourceBadgeDetail; }
@@ -1089,6 +1125,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
             // master data class copy() 含这两个字段：漏抄会让 apply() 的 loadState(s.copy())
             // 把刚写回的开关恢复默认（勾选后 state 仍是 false/true 的静默回潮）。
             c.callSiteSqlPreviewEnabled = callSiteSqlPreviewEnabled;
+            c.callSiteNavIconEnabled = callSiteNavIconEnabled;
             c.mapperNavYieldToCodeHelper = mapperNavYieldToCodeHelper;
             c.pagesXmlSourceMode = pagesXmlSourceMode;
             c.sampleLimit = sampleLimit;
@@ -1147,6 +1184,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
             c.slowQueryThresholdMs = slowQueryThresholdMs;
             c.showDurationInLogList = showDurationInLogList;
             c.showMethodInLogList = showMethodInLogList;
+            c.showLaunchIdentityInLogList = showLaunchIdentityInLogList;
             c.dataSourceBadgeDetail = dataSourceBadgeDetail;
             c.crudColorStyle = crudColorStyle;
             c.crudColorSelect = crudColorSelect;
@@ -1214,6 +1252,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
                     && xmlInlineSqlEnabled == that.xmlInlineSqlEnabled
                     && ibatisXmlEnabled == that.ibatisXmlEnabled
                     && callSiteSqlPreviewEnabled == that.callSiteSqlPreviewEnabled
+                    && callSiteNavIconEnabled == that.callSiteNavIconEnabled
                     && sampleLimit == that.sampleLimit
                     && xmlSynHiEnabled == that.xmlSynHiEnabled
                     && gutterGroupMapperXml == that.gutterGroupMapperXml
@@ -1250,6 +1289,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
                     && logAutoSaveMaxFiles == that.logAutoSaveMaxFiles
                     && showDurationInLogList == that.showDurationInLogList
                     && showMethodInLogList == that.showMethodInLogList
+                    && showLaunchIdentityInLogList == that.showLaunchIdentityInLogList
                     && dataSourceBadgeDetail == that.dataSourceBadgeDetail
                     && historyMaxSize == that.historyMaxSize
                     && autoFoldFieldThreshold == that.autoFoldFieldThreshold
@@ -1344,6 +1384,7 @@ public final class PluginSettings implements PersistentStateComponent<PluginSett
                     logFormatSql, literalParamRecovery, logFilterKeywords, logDedupeWindowMs, logMaxParseLength, logMaxCount,
                     logAutoSaveEnabled, logAutoSavePath, logAutoSaveFileNamePattern, logAutoSaveMaxFiles, logTimePrefix, slowQueryThresholdMs, showDurationInLogList,
                     showMethodInLogList,
+                    showLaunchIdentityInLogList,
                     dataSourceBadgeDetail,
                     crudColorStyle, crudColorSelect, crudColorInsert, crudColorUpdate, crudColorDelete, logListSqlDisplayMode,
                     paramHistoryJson, paramSchemesJson, paramActiveScheme, paramActiveSchemeByKey, paramSchemeRecentKey,
