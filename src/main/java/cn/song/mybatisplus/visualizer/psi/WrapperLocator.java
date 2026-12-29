@@ -8,6 +8,7 @@ import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.model.WrapperCall;
 import cn.song.mybatisplus.visualizer.model.WrapperChain;
 import cn.song.mybatisplus.visualizer.model.WrapperConsumption;
+import cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin;
 import cn.song.mybatisplus.visualizer.model.WrapperType;
 import cn.song.mybatisplus.visualizer.util.NamingStrategy;
 import com.intellij.openapi.project.Project;
@@ -36,6 +37,7 @@ import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiReturnStatement;
 import com.intellij.psi.PsiStatement;
 import com.intellij.psi.PsiType;
+import com.intellij.psi.PsiTypeParameter;
 import com.intellij.psi.PsiVariable;
 import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.psi.util.PsiTreeUtil;
@@ -1652,16 +1654,31 @@ public final class WrapperLocator {
         EntityInfo info = entityInfoFromType(variable.getType());
         PsiClass entityClass = info.entityClass;
         String typeArgName = info.typeArgName;
-        if (entityClass == null && typeArgName == null && detectWrapperType(variable.getType()) == null) {
+        // T-RawWrapperEntity P0：声明类型**没有泛型实参**（裸 `QueryWrapper qw = new QueryWrapper<User>()`）
+        // 时也要走构造链兜底。原门只判 `detectWrapperType(variable.type) == null`——裸 `QueryWrapper`
+        // 本身是**能识别**的（非 null），于是整段兜底被跳过，构造上写的 `<User>` 永远读不到
+        // （FR-0055 夹具 E：声明裸、构造带泛型 ⇒ 定位成功但 table=null、预览只剩归因 warning）。
+        // 门收窄到「声明类型无类型实参」：`QueryWrapper<User> qw = new QueryWrapper<>()` 声明已有实参，
+        // 不进兜底（既有行为逐字不变，夹具 C 由 WrapperLocatorTest 钉住）。
+        PsiClassType variableClassType = variable.getType() instanceof PsiClassType
+                ? (PsiClassType) variable.getType() : null;
+        boolean declaredWithoutTypeArg = variableClassType == null
+                || variableClassType.getParameters().length == 0;
+        if (entityClass == null && typeArgName == null
+                && (detectWrapperType(variable.getType()) == null || declaredWithoutTypeArg)) {
             EntityInfo initInfo = entityInfoFromInitializerChain(variable.getInitializer());
             entityClass = initInfo.entityClass;
             typeArgName = initInfo.typeArgName;
         }
         // XB（M44）：xbatis 变量声明形态实体解析与工厂形态同轨（xbatis @Table → JpaEntityResolver）
         // T-TS-07：兜底推断显式传变量所属项目（多项目同开时不再受「首个打开项目」影响）
-        TableInfo table = wrapperType == WrapperType.XBATIS
-                ? resolveTableInfoForXbatis(entityClass, typeArgName, variable.getProject())
-                : resolveTableInfo(entityClass, typeArgName, variable.getProject());
+        TableInfo declaredTable = tableInfoFor(wrapperType, entityClass, typeArgName, variable.getProject());
+        // T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：声明与构造**都没写泛型**时，实体只能从
+        // 消费方法形参读出来（`List<Map> search(@Param(Constants.WRAPPER) QueryWrapper<XxEntity> wrapper)`）。
+        // 证据就在下面第 2 段遍历里（`consumerCallOf` 已经找到「这个 wrapper 交给了谁」），这里只负责收。
+        // 刻意**不**在遍历中途改写 table：那会让先收集的调用用 null 表、后收集的用真表，
+        // ArgResolver 两套口径产出同一条链里混着两种列解析结果。
+        List<ParamEntityHit> paramEntityHits = new ArrayList<>();
         String constructorAlias = extractConstructorAlias(variable.getInitializer());
 
         // D264：条目化链收集（调用 + 锚点文件坐标系的逻辑位置 + 形参替换表）
@@ -1737,6 +1754,13 @@ public final class WrapperLocator {
             if (consumerCall != null) {
                 WrapperConsumption evidence = consumptionOf(refExpression, consumerCall);
                 if (evidence != null) consumptions.add(evidence);
+            }
+            // T-RawWrapperEntity P1：实体回推——声明/构造都取不到实体时，看这次消费的**形参类型**。
+            // 只在声明侧确实没有表时付出 resolve 成本（`declaredTable == null` 是窄路径）。
+            if (declaredTable == null && consumerCall != null) {
+                ParamEntityHit hit = consumedParamEntity(consumerCall, refExpression, wrapperType,
+                        variable.getProject());
+                if (hit != null) paramEntityHits.add(hit);
             }
             // T-M29-02：分页消费（`service.page(page, wrapper)` / `mapper.selectPage(page, wrapper)`）
             if (pageLimit == null) {
@@ -1840,18 +1864,30 @@ public final class WrapperLocator {
         }
         List<ChainCallEntry> segmentCalls =
             filterEntriesToAnchorSegment(dedupedCalls, filteredAssignments, anchorOffsetOf(anchor));
+        // T-RawWrapperEntity P1：形参回推收口——**多处消费给出不同实体**时不替用户挑一个
+        // （裸 `QueryWrapper` 可以同时喂给 `wrapper(User)` 与 `wrapper(Order)`，挑谁都是错表名）。
+        // 宁可不出表，保留 SqlPreviewService 的可见归因（L164：推断不到 ≠ 真的没有）。
+        ParamEntityHit backfilled = null;
+        if (!paramEntityHits.isEmpty()) {
+            Set<String> distinctEntityNames = new java.util.LinkedHashSet<>();
+            for (ParamEntityHit hit : paramEntityHits) distinctEntityNames.add(hit.origin.getEntityName());
+            if (distinctEntityNames.size() == 1) backfilled = paramEntityHits.get(0);
+        }
+        TableInfo table = declaredTable != null ? declaredTable : (backfilled != null ? backfilled.table : null);
+        // 实体名与表同源：回推成功时 wrapper 链上的实体也换成形参给出的那个（converter 按它挑列/判 JPA 家族）
+        String entityName = entityClass != null ? entityClass.getName()
+            : (backfilled != null && backfilled.origin != null ? backfilled.origin.getEntityName() : null);
         // D315：展开调用带着「形参 → 调用点实参」替换表进解析层，工具类的列/值形参据此回填
         List<WrapperCall> wrapperCalls = new ArrayList<>();
         for (ChainCallEntry entry : segmentCalls) {
-            wrapperCalls.add(ArgResolver.toWrapperCall(entry.call, table,
-                info.entityClass != null ? info.entityClass.getName() : null, resolveVariables,
+            wrapperCalls.add(ArgResolver.toWrapperCall(entry.call, table, entityName, resolveVariables,
                 entry.argSubstitutions));
         }
         // T-PreviewStmtTypeScope M2（D-2）：从全部消费证据里按锚点位置选一条决定语句类型；
         // D-3 的强制档位（面板切换）优先于 D-2。
         WrapperConsumption deciding = decideConsumption(consumptions, anchorOffsetOf(anchor), preferredConsumption);
         WrapperChain chain = new WrapperChain(wrapperType,
-            info.entityClass != null ? info.entityClass.getName() : null,
+            entityName,
             wrapperCalls, constructorAlias,
             deciding != null && deciding.kind() == ConsumptionKind.DELETE,
             deciding != null && deciding.kind() == ConsumptionKind.COUNT,
@@ -1859,7 +1895,9 @@ public final class WrapperLocator {
             deciding != null && deciding.kind() == ConsumptionKind.UPDATE_ENTITY,
             pageLimit, pageSearchCount,
             deciding, consumptionsSortedByReferenceOffset(consumptions));
-        return new LocatedWrapper(chain, table, null);
+        // P1 红线①（可解释性）：实体取自方法形参时随结果留痕，面板 meta 行明示，
+        // 不让用户以为「表名是自己写的泛型推出来的」。
+        return new LocatedWrapper(chain, table, null, false, backfilled != null ? backfilled.origin : null);
     }
 
     /**
@@ -2006,18 +2044,7 @@ public final class WrapperLocator {
             statementRange = new WrapperConsumption.IntRangeLike(
                 statement.getTextRange().getStartOffset(), statement.getTextRange().getEndOffset() - 1);
         }
-        int line = 0;
-        try {
-            PsiFile containingFile = offsetSource.getContainingFile();
-            if (containingFile != null) {
-                var document = PsiDocumentManager.getInstance(offsetSource.getProject()).getDocument(containingFile);
-                if (document != null) {
-                    line = document.getLineNumber(offsetSource.getTextRange().getStartOffset()) + 1;
-                }
-            }
-        } catch (Throwable ignored) {
-            line = 0;
-        }
+        int line = lineNumberOf(offsetSource);
         String resolvedMethodName = methodName != null && !methodName.isBlank()
             ? methodName
             : (call != null && call.getMethodExpression().getReferenceName() != null
@@ -3014,6 +3041,52 @@ public final class WrapperLocator {
     private static final Object WRAPPER_SUPER_CHAIN_CACHE_LOCK = new Object();
 
     /**
+     * 链方法启发（D256 M1 规则 4）的<b>变量级 memo</b>（T-PerfSweep36 券02）：键 = {@link PsiVariable}。
+     *
+     * <p>形态照 {@link #WRAPPER_SUPER_CHAIN_CACHE}：弱键随变量 PSI 释放自动回收；否定结果也缓存
+     * （gutter 快趟对前门命中变量的否定询问同样是每 daemon 趟重问）。</p>
+     *
+     * <p>失效策略（T-PerfSweep36 券02）：条目记写入时的 {@code PsiModificationTracker.modificationCount}
+     * 快照，命中时<b>比对现值</b>——不一致即视为陈旧重算（短期 memo 语义）：
+     * <ul>
+     *  <li>PSI 一动（含本插件自己写临时 SQL 文档，L64 场景）计数即涨 ⇒ 条目立即失效，
+     *      不存在「改了代码还看旧判定」的窗口（准确优先于省钱）；</li>
+     *  <li>插件自写 PSI 会让 memo 失配，但失配的后果只是回到现状（重付一次单变量引用搜索），
+     *      不是 L64 里「全库反查缓存挂 PSI 版本退化成每次重扫」的病态；daemon 趟的常态
+     *      （两次击键之间的连续高亮/滚动重绘）正是本 memo 要兜的主场景。</li>
+     * </ul>
+     *
+     * <p>容量帽 {@link #CHAIN_METHOD_MEMO_MAX_ENTRIES}：超帽整包清空（不设 LRU：条目极轻，清空比重排便宜，
+     * 同 {@code HqlForwardedParamIndex} 口径）。变量数级上界，正常工程远达不到。</p>
+     */
+    private static final class ChainMethodMemoEntry {
+        final long psiModCount;
+        final WrapperType type;
+
+        ChainMethodMemoEntry(long psiModCount, WrapperType type) {
+            this.psiModCount = psiModCount;
+            this.type = type;
+        }
+    }
+
+    private static final WeakHashMap<PsiVariable, ChainMethodMemoEntry> chainMethodMemo = new WeakHashMap<>();
+    private static final Object chainMethodMemoLock = new Object();
+
+    /** memo 容量帽：超过即整包清空（条目极轻，清空比重排便宜）。 */
+    private static final int CHAIN_METHOD_MEMO_MAX_ENTRIES = 256;
+
+    /** 测试缝（T-PerfSweep36 券02）：计算体执行次数——同修改计数内的重复询问应命中 memo 不再执行。 */
+    public static int chainMethodMemoComputeCountForTest = 0;
+
+    /** 测试缝（T-PerfSweep36 券02）：清空 memo 与计数（{@code BasePlatformTestCase} 复用 project 会跨用例串缓存）。 */
+    public static void resetChainMethodMemoForTest() {
+        synchronized (chainMethodMemoLock) {
+            chainMethodMemo.clear();
+        }
+        chainMethodMemoComputeCountForTest = 0;
+    }
+
+    /**
      * 父链 DFS 收集节点：祖先/接口的 canonicalText + 简单名（简单名可 null——resolve 失败时仍保留文本线索）。
      *
      * <p>原 Kotlin {@code Pair<String, String?>}；Java 侧落私有 record，字段名与语义一一对应
@@ -3188,8 +3261,38 @@ public final class WrapperLocator {
      * （用户现场 {@code w = new CustomJoinWrapper<>(); w.eq(...)} 的链在后续语句，只看 initializer 会漏）。
      * 与 {@link WrapperAnchorDetector} 的 {@code BATCH_CHAIN_COLLISION_NAMES} 变量 resolve 同款文档化例外；
      * 预览链路 {@link #buildChain} 本就要为同一变量做一次引用扫描，实际增量有限。</p>
+     *
+     * <p>T-PerfSweep36 券02：gutter 快趟（{@code WrapperAnchorDetector.anchorElement} 场景 B）经
+     * {@link #isWrapperVariable} 对前门命中变量每个 daemon 趟都会走到这里，引用搜索从「预览一次」
+     * 变成「每趟重付」——现按 variable + psiModCount 加短期 memo（形态与失效策略见
+     * {@link #chainMethodMemo}），daemon 趟只在 PSI 变化后的第一趟付费，其余趟命中缓存。</p>
      */
     private static WrapperType wrapperTypeFromChainMethods(PsiVariable variable) {
+        // T-PerfSweep36 券02：先查变量级 memo（命中即免掉 ReferencesSearch + initializer 遍历）。
+        // 取不到项目（纯单测/无 PSI 上下文）或读不到计数 ⇒ 无失效基准，退化为不缓存直接算。
+        Long psiModCount;
+        try {
+            psiModCount = com.intellij.psi.util.PsiModificationTracker
+                .getInstance(variable.getProject()).getModificationCount();
+        } catch (Throwable ignored) {
+            psiModCount = null;
+        }
+        if (psiModCount == null) return computeWrapperTypeFromChainMethods(variable);
+        synchronized (chainMethodMemoLock) {
+            ChainMethodMemoEntry entry = chainMethodMemo.get(variable);
+            if (entry != null && entry.psiModCount == psiModCount) return entry.type;
+        }
+        WrapperType result = computeWrapperTypeFromChainMethods(variable);
+        chainMethodMemoComputeCountForTest++;
+        synchronized (chainMethodMemoLock) {
+            if (chainMethodMemo.size() >= CHAIN_METHOD_MEMO_MAX_ENTRIES) chainMethodMemo.clear();
+            chainMethodMemo.put(variable, new ChainMethodMemoEntry(psiModCount, result));
+        }
+        return result;
+    }
+
+    /** {@link #wrapperTypeFromChainMethods} 的计算体（memo 未命中时执行；T-PerfSweep36 券02 拆出）。 */
+    private static WrapperType computeWrapperTypeFromChainMethods(PsiVariable variable) {
         Set<String> methodNames = new HashSet<>();
         // ① 初始化表达式内的链（`new X().eq(...)` / `Wrappers.lambdaQuery()...`）
         PsiElement initializer = variable.getInitializer();
@@ -3379,6 +3482,122 @@ public final class WrapperLocator {
             return new EntityInfo(entityClass, typeArg != null ? typeArg.getClassName() : null);
         }
         return new EntityInfo(null, null);
+    }
+
+    /**
+     * 实体 → 表信息：XB（M44）与 MP 两条解析轨道的<b>单点</b>分派。
+     *
+     * <p>T-RawWrapperEntity P1：声明路径与形参回推路径必须走同一口径——否则回推到的 xbatis 链会掉进
+     * MP 的 @TableName 解析器（xbatis 用 @Table），表名凭空变空。</p>
+     */
+    private static TableInfo tableInfoFor(WrapperType wrapperType, PsiClass entityClass, String typeArgName,
+                                          Project project) {
+        return wrapperType == WrapperType.XBATIS
+            ? resolveTableInfoForXbatis(entityClass, typeArgName, project)
+            : resolveTableInfo(entityClass, typeArgName, project);
+    }
+
+    /** T-RawWrapperEntity P1：形参回推命中的一组事实（表 + 来历）。 */
+    private static final class ParamEntityHit {
+        final TableInfo table;
+        final WrapperEntityOrigin origin;
+
+        ParamEntityHit(TableInfo table, WrapperEntityOrigin origin) {
+            this.table = table;
+            this.origin = origin;
+        }
+    }
+
+    /**
+     * T-RawWrapperEntity P1（D331-D3 / T4 实体回推）：从<b>消费方法形参</b>的泛型回推实体。
+     *
+     * <p>用户原形（FR-0055）：
+     * <pre>
+     * QueryWrapper queryWrapper = new QueryWrapper();   // 声明裸、构造也裸——泛型只写在消费侧
+     * queryWrapper.le("pr.date", date);
+     * mapper.search(queryWrapper);
+     * // List&lt;Map&gt; search(@Param(Constants.WRAPPER) QueryWrapper&lt;XxEntity&gt; wrapper);
+     * </pre>
+     * 运行时 MyBatis-Plus 正是按 {@code search} 的形参泛型取表，所以「从形参回推」不是猜，是<b>对齐运行时</b>。</p>
+     *
+     * <p>三道门（宁可不识别，不可出错误 SQL）：
+     * <ol>
+     *  <li><b>形参类型必须是 MP Wrapper</b>（{@link #detectWrapperTypeDeep}：类名白名单 + 父链，命中白名单时零 resolve）——
+     *      {@code Map} / {@code Object} / {@code List} 这类泛型容器上的第一个类型实参是<b>载荷类型</b>不是实体，放进来会推出
+     *      {@code FROM string} / {@code FROM object} 这种错表；</li>
+     *  <li><b>类型实参必须已绑定</b>（不是 {@code PsiTypeParameter}）——泛型基类/接口上的 {@code Wrapper<T>} 未经代换，
+     *      把 {@code T} 当实体会推出表名 {@code t}（与 {@link #resolveEntityClass} 的类型形参守卫同款）；</li>
+     *  <li><b>方法名不设门</b>：证据是形参类型本身，不是方法名——用户的 {@code search} 不在任何消费方法名集合里，
+     *      按方法名设门就正好把它挡在外面（这正是本条反馈的原始形态）。</li>
+     * </ol>
+     *
+     * <p>只在<b>实体解析已失败</b>时调用（调用点在 buildChain 的引用遍历里由 {@code declaredTable == null} 守门），
+     * 正常链路零成本。</p>
+     *
+     * @param call 消费调用（wrapper 作为它的实参）
+     * @param ref  该 wrapper 的那处引用（定位它落在第几个实参 → 取对应形参）
+     */
+    private static ParamEntityHit consumedParamEntity(PsiMethodCallExpression call,
+                                                      PsiReferenceExpression ref, WrapperType wrapperType,
+                                                      Project project) {
+        PsiMethod method;
+        try {
+            method = call.getMethodExpression().resolve();
+        } catch (Throwable ignored) {
+            method = null;
+        }
+        if (method == null) return null;
+        List<PsiExpression> args = List.of(call.getArgumentList().getExpressions());
+        // 引用所在实参下标（`search(dto, qw)` 取 1；引用自身或嵌在实参子树里都算）
+        int index = -1;
+        for (int i = 0; i < args.size(); i++) {
+            PsiExpression arg = args.get(i);
+            if (arg == ref || PsiTreeUtil.isAncestor(arg, ref, false)) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) return null;
+        PsiParameter[] parameters = method.getParameterList().getParameters();
+        if (index >= parameters.length) return null;
+        PsiParameter parameter = parameters[index];
+        if (!(parameter.getType() instanceof PsiClassType)) return null;
+        PsiClassType paramType = (PsiClassType) parameter.getType();
+        if (detectWrapperTypeDeep(paramType) == null) return null;
+        PsiType[] typeArgs = paramType.getParameters();
+        if (typeArgs.length == 0 || !(typeArgs[0] instanceof PsiClassType)) return null;
+        PsiClassType typeArg = (PsiClassType) typeArgs[0];
+        PsiClass resolvedEntity;
+        try {
+            resolvedEntity = typeArg.resolve();
+        } catch (Throwable ignored) {
+            resolvedEntity = null;
+        }
+        if (resolvedEntity instanceof PsiTypeParameter) return null;
+        String referenceName = call.getMethodExpression().getReferenceName();
+        PsiFile callFile = call.getContainingFile();
+        return new ParamEntityHit(
+            tableInfoFor(wrapperType, resolvedEntity, typeArg.getClassName(), project),
+            new WrapperEntityOrigin(
+                referenceName != null ? referenceName : "",
+                paramType.getPresentableText(),
+                typeArg.getClassName(),
+                lineNumberOf(call),
+                callFile != null ? callFile.getName() : ""));
+    }
+
+    /** 元素所在行号（1-based）；文档不可得返回 0（不显示「第 0 行」这种噪声）。 */
+    private static int lineNumberOf(PsiElement element) {
+        try {
+            PsiFile file = element.getContainingFile();
+            if (file == null) return 0;
+            com.intellij.openapi.editor.Document document =
+                PsiDocumentManager.getInstance(element.getProject()).getDocument(file);
+            if (document == null) return 0;
+            return document.getLineNumber(element.getTextRange().getStartOffset()) + 1;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     /**
