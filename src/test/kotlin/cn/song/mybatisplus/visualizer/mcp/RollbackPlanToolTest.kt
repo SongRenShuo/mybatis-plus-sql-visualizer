@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.mcp
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,5 +39,22 @@ class RollbackPlanToolTest {
     fun `空输入_预期错误`() {
         val error = runCatching { SqlVisualizerRollbackPlanTool().rollbackPlan("", "") }.exceptionOrNull()
         assertTrue(error is SqlvExpectedToolException)
+    }
+
+    /** FR-0065：MCP 工具传裸主键列名 id 也能匹配 SQL 中的 "id" / `id` / [id]。 */
+    @Test
+    fun `带引号标识符主键传裸名评级COMPLETE`() {
+        val cases = listOf(
+            """INSERT INTO "t" ("id","name") VALUES ('1','x')""" to """DELETE FROM "t" WHERE "id" = '1';""",
+            "INSERT INTO `t` (`id`, `name`) VALUES ('1','x')" to "DELETE FROM `t` WHERE `id` = '1';",
+            "INSERT INTO [t] ([id], [name]) VALUES ('1','x')" to "DELETE FROM [t] WHERE [id] = '1';",
+            """INSERT INTO "t" ("ID","name") VALUES ('1','x')""" to """DELETE FROM "t" WHERE "ID" = '1';""",
+        )
+        cases.forEach { (sql, expectedDelete) ->
+            val output = plan(sql, pk = "id")
+            assertTrue("sql=$sql\n$output", output.contains("rating: COMPLETE"))
+            assertTrue("sql=$sql\n$output", output.contains(expectedDelete))
+            assertFalse("sql=$sql 不应有告警\n$output", output.contains("\nwarnings:\n"))
+        }
     }
 }
