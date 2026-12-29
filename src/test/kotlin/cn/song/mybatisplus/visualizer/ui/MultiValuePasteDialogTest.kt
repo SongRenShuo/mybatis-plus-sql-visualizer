@@ -204,6 +204,30 @@ class MultiValuePasteDialogTest : BasePlatformTestCase() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 按钮文案跟随插件语言（2026-12-15 用户真机反馈：中文插件下显示 OK / Cancel）
+    // ------------------------------------------------------------------
+
+    fun testOkAndCancelButtonTextsFollowPluginLanguage() {
+        // DialogWrapper 默认 OK/Cancel 文案取自平台 bundle（跟随 IDE 语言，英文 IDE 下即英文），
+        // 必须按插件 bundle 覆盖——与 ExplainPlanDialog/SqlPreviewDialog 既有做法同口径。
+        val dialog = MultiValuePasteDialog(project, "1,2")
+        try {
+            assertEquals(
+                "确定按钮必须跟插件语言（不受 IDE 语言影响）",
+                MpSqlVisualizerBundle.message("dialog.ok"),
+                dialog.okButtonTextForTest(),
+            )
+            assertEquals(
+                "取消按钮必须跟插件语言（不受 IDE 语言影响）",
+                MpSqlVisualizerBundle.message("dialog.preview.cancel"),
+                dialog.cancelButtonTextForTest(),
+            )
+        } finally {
+            Disposer.dispose(dialog.disposable)
+        }
+    }
+
     private companion object {
         /** 剪贴板哨兵：只要它出现在对话框里，就说明还在读剪贴板（D333-D1 红线）。 */
         const val SENTINEL_CLIP = "SENTINEL-CLIP"
