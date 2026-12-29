@@ -561,4 +561,40 @@ public class SqlLogAutoSaverTest {
             java.io.File.separator + "sql-visualizer" + java.io.File.separator + "sql-history";
         assertEquals(expected, SqlLogAutoSaver.resolveHistoryDir("", null));
     }
+
+    // ---------- T-LogLaunchIdentity：只带身份字段也写 pd 行（反向验证探针 5 的锚定用例） ----------
+
+    /**
+     * 一条无参数、无占位符、无其它扩展字段、<b>只带启动身份</b>的条目：pd 行条件必须含启动身份两字段，
+     * 否则不写 pd 行，历史读回即丢「模块名#启动类名」前缀。摘掉 SqlLogAutoSaver pd 条件里的新字段
+     * 判断 → 本用例必红。
+     */
+    @Test
+    public void 只带启动身份的条目也写pd行并可读回() throws Exception {
+        SqlLogAutoSaver saver = new SqlLogAutoSaver();
+        String dir = tempDir();
+        saver.configure("", "identity-$yyyy-MM-dd$.sql", dir);
+        saver.write(new LogSqlEntry(
+            "SELECT 1",
+            "SELECT 1",
+            List.<LogSqlParam>of(),
+            1724567890000L,
+            null, null, null, null, null, 0,
+            List.<kotlin.Pair<String, Integer>>of(), null, null, null, 0L,
+            null, null, null, null, null, null, null,
+            CaptureProvenance.UNKNOWN, null,
+            List.<String>of(), false, false, null,
+            "demo",
+            "com.example.JoinDemoApplication"
+        ));
+        File file = saver.currentFile();
+        assertNotNull("File should be created", file);
+        String content = Files.readString(file.toPath());
+        assertTrue("只带身份字段的条目也必须写 pd 行: " + content, content.contains("-- pd: "));
+
+        LogSqlEntry parsed = SqlLogFileReader.INSTANCE.parseContent(content).get(0);
+        assertEquals("demo", parsed.launchModuleName());
+        assertEquals("com.example.JoinDemoApplication", parsed.launchMainClass());
+        saver.close();
+    }
 }
