@@ -123,6 +123,14 @@ public abstract class RailCellRendererBase extends JPanel implements ListCellRen
         return null;
     }
 
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络基线读数快照（面板每刷新拍取一次，子类透传）。
+     * 默认空 = 本页未接线（历史页渲染器不设字段）→ 不出网络徽章，形态与改前一致。
+     */
+    protected Map<String, NetworkLatencyReading> networkReadingsSnapshot() {
+        return Map.of();
+    }
+
     /** 可见条目最大耗时快照（子类提供取值来源）。 */
     protected abstract Long maxDurationMsSnapshot();
 
@@ -350,7 +358,8 @@ public abstract class RailCellRendererBase extends JPanel implements ListCellRen
                 entry,
                 templateCountsSnapshot(),
                 dedupeCountsSnapshot(),
-                nplusOneSuspectsSnapshot()));
+                nplusOneSuspectsSnapshot(),
+                networkReadingsSnapshot()));
         fragments.addAll(entry.cachedHeaderSource() != null ? entry.cachedHeaderSource() : List.of());
         int width = sqlAreaWidth(list, this);
         headerLine.setForeground(fg);
