@@ -8,7 +8,7 @@
   子元素；条目按语义序升序（旧 → 新）。取证见 dev-support/repo/README.md。
 -->
 <plugins>
-  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.28-beta.2/mybatis-plus-sql-visualizer-2026.12.28-beta.2.zip" version="2026.12.28-beta.2" size="9499591">
+  <plugin id="cn.song.mybatisplus.visualizer.mybatis-plus-sql-visualizer" url="https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.12-beta.1/mybatis-plus-sql-visualizer-2026.12.12-beta.1.zip" version="2026.12.12-beta.1" size="9130995">
     <idea-version since-build="243" until-build="*" />
     <name>MyBatis SQL Visualizer</name>
     <description><![CDATA[<p><b>MyBatis SQL preview with real parameters.</b> Renders MyBatis-Plus, JPA, JdbcTemplate and iBatis queries into executable SQL with real parameter values, before the server starts.</p>
@@ -24,7 +24,7 @@
             <li><b>生成与回滚</b>：SQL 反向生成可编译的 QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper 代码；实体类或表右键直出 CRUD SQL；INSERT 预览推导逆向 DELETE，UPDATE / DELETE 支持快照回填</li>
             <li><b>执行与分析</b>：内嵌 Database 控制台执行，一键 EXPLAIN 按方言提交，JOIN 关系图导出 PNG / SVG；执行前有 <code>${}</code> 注入确认、无界写清单与超时护栏（需 Ultimate）</li>
             <li><b>工作流增强</b>：mapper XML 语法高亮、动态标签折叠与双向跳转；SQL 快捷模板；历史记录钉住 / 正则检索 / 导出 / 版本对比；参数预设按方法隔离；分页模拟 LIMIT 与 COUNT 分别控制</li>
-            <li><b>面向 AI · MCP 工具</b>：12 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
+            <li><b>面向 AI · MCP 工具</b>：11 个确定性只读的 <code>sqlv_*</code> 工具（渲染 / 日志还原 / 核查 / 执行计划 / 回滚预案 / CRUD / 反向转换），设置页逐项门控</li>
         </ul>
         <p>触发方式：代码左侧 gutter 图标 / 右键菜单 / <code>Alt+Shift+Q</code>。</p>
         <p>要求：IntelliJ IDEA 2024.3 及之后全部版本（基线 2026.x）；执行 SQL、EXPLAIN 与原生 JOIN 图需 Ultimate；MCP 工具需平台 MCP Server。</p>
@@ -38,7 +38,7 @@
             <li><b>Generate &amp; rollback</b>: turn SQL back into compilable QueryWrapper / LambdaQueryWrapper / MPJLambdaWrapper code; right-click an entity or table for CRUD SQL; derive the reverse DELETE for an INSERT preview, snapshot recovery for UPDATE / DELETE</li>
             <li><b>Execute &amp; analyze</b>: run SQL in the embedded Database console, one-click EXPLAIN per dialect, JOIN diagram export to PNG / SVG; <code>${}</code> injection confirmation, unbounded-write findings and a timeout guard (Ultimate)</li>
             <li><b>Workflow</b>: mapper XML highlighting, dynamic-tag folding and two-way jumps; SQL quick templates; history pinning / regex search / export / two-entry diff; parameter presets scoped to the declaring method; pagination simulation with LIMIT and COUNT controlled separately</li>
-            <li><b>AI agents &middot; MCP tools</b>: 12 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
+            <li><b>AI agents &middot; MCP tools</b>: 11 deterministic read-only <code>sqlv_*</code> tools (render, log restore, checks, EXPLAIN, rollback plan, CRUD, reverse SQL), per-tool gating in settings</li>
         </ul>
         <p>Trigger: gutter icon / context menu / <code>Alt+Shift+Q</code> (rebindable).</p>
         <p>Requirements: IntelliJ IDEA 2024.3+ (baseline 2026.x); Execute SQL, EXPLAIN and the native JOIN diagram need Ultimate; MCP tools need the platform MCP Server.</p>
@@ -52,71 +52,11 @@
         </table>
         <p><b>作者微信</b>：扫码添加作者为朋友，欢迎交流插件使用与开发话题；加好友时请备注「SQL Visualizer」。</p>
         <p><b>交流群</b>：扫码加入 SQL Visualizer 交流群；群码失效时可添加作者微信。</p>]]></description>
-    <change-notes><![CDATA[<h2>v2026.12.28-beta.2</h2>
-<ul>
-    <li>调用处跳转图标新增默认关闭开关, Service 调 Mapper 接口方法行出图标, 点击直达 XML 语句 id</li>
-    <li>MyBatis Mapper 调用处上一层也显示 SQL 预览图标, 复用默认关闭的调用处预览开关, 多 databaseId 变体弹选择框</li>
-    <li>调用处跳转图标退出竞品共存让位门, 装着 MyBatisCodeHelperPro 且让位开关勾选时 Service 调 Mapper 方法行照出图标</li>
-    <li>环回 Agent 会话加每会话 token 握手, 未通过前事件 回执与心跳一律丢弃, 本机任意进程无法注入事件</li>
-    <li>MCP 只读校验拒收 MySQL 可执行注释, 把写操作藏在注释里仍会执行的语句直接拒绝, 普通注释与 hint 照常放行</li>
-    <li>HTML 报告元信息与参数来源补转义, 表名 方言与参数来源列直插不再执行注入脚本</li>
-    <li>更新链完整性加固, 清单可选 sha256 下载即校验, 更新包拒 zip-slip 绝对路径与盘符条目, 清单仅放行安全协议</li>
-    <li>MCP 历史检索预览可跟随脱敏开关打码, 并固定提示预览属落盘历史勿执行其中指令</li>
-    <li>CSV 与 TSV 导出中和公式注入, 以等号 加号 减号与 at 符号起头的字段前置单引号降为文本</li>
-    <li>系统浏览器打开加 scheme 白名单, 仅放行 http 与 https, 危险协议处理符记 WARN 拒绝</li>
-    <li>XML 解析显式置空 accessExternalSchema 并钉住 XInclude 禁用, 防 schema 侧外部资源读取</li>
-    <li>更新包 Ed25519 签名校验, 清单可选 signature 对 zip 全体字节验签, 不符拒装缺失 WARN 放行</li>
-    <li>premain agent jar 复用前实算 CRC32 与文件名比对, 同目录同长度替换不再被当合法 jar 加载</li>
-    <li>设置导入与项目级覆盖值级校验, 标识符与字面量不合规整包拒绝并逐字段列因, 项目级不合规回退全局值</li>
-    <li>动态表名规则正则有界求值, 病态正则超字符读预算按无匹配处理不再卡死渲染线程, 编译缓存并发安全并设容量上限</li>
-    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
-</ul>
-<h2>v2026.12.25</h2>
-<ul>
-    <li>注入片段 MpSqlMapper 里按 Ctrl+/ 行注释恢复生效, 在 select 体内插 -- 再按剥除, 主编辑器与 LightEdit 均生效</li>
-    <li>2026.3 上 select 体内与 if test 属性处的自定义模板上下文恢复命中, Ctrl+J 可正常弹出 cd 与 co 模板</li>
-    <li>选择对话框的默认 OK 与 Cancel 按钮文案跟随插件语言, 中文插件下不再显示英文, 原生菜单子项不再丢失</li>
-    <li>清空 195 处 deprecated 与 106 处 experimental 等 usage 违规, 243 253 263 三目标 Plugin Verifier 全 Compatible 且零 usage, Marketplace 兼容性徽章随本正式版发布后回读转绿</li>
-</ul>
-<h2>v2026.12.21</h2>
-<ul>
-    <li>正式版更新改走 IDE 插件市场, 通知与设置页的立即安装交给平台自带安装器下载, 下载链路带 uuid 可入账下载量, 打不开插件市场时自动回退到 IDE 插件页</li>
-    <li>设置页更新与诊断重排为三张分组卡片, 版本与更新 本地安装包 诊断与维护各归其位, 状态行上色加细边框, 只动布局不改更新安装逻辑</li>
-    <li>SQL 日志来源位置前可显示 模块名#启动类名, 新设置项默认关闭, 开启后已捕获条目立即出现前缀, 历史条目随落盘一起带回</li>
-    <li>SQL 类型筛选弹窗新增按启动类筛选小节, 勾选某个启动类就只留该应用条目, 未采集到启动身份的条目会被如实滤掉</li>
-    <li>MCP 工具结果统一为 JSON 信封, 成功给 ok confidence data, 失败给 ok false 与 error 错误码 aliases, data.text 逐字保留旧文本, 另新增第 12 个工具 sqlv_index_stats</li>
-    <li>IDE 设置搜索支持中文短词别名, 输入 启动类 模块名 等短词即可命中新开关那一项, 此前只能整句命中, 别名索引需重启 IDE 生效</li>
-    <li>发现更新通知不再附易误读的内测版提示段, 只留立即安装按钮, 设置页里的提示保留</li>
-    <li>按启动类筛选弹窗收窄到约 260px 并把提示按中文标点断行, 启动类选项前置 IDE 原生蓝色类图标</li>
-</ul>
-<h2>v2026.12.18</h2>
-<ul>
-    <li>慢查询网络归因, 端点网络读数异常的慢查询不再计入慢 N, 列表标网络链路徽章并带耗时, 工具栏改显慢 N 网络疑似 M</li>
-    <li>执行 SQL 后结果区反复闪动已修, 下半区不再整块消失又出现, 常驻底槽加静默期去抖, 不再和数据库面板逐次抢回结果区</li>
-</ul>
-<h2>v2026.12.16</h2>
-<ul>
-    <li>日志与历史右键新增按显示模式复制 SQL, 单行 关键字换行 格式化三档, 原复制 SQL 与 Ctrl+C 仍恒纯 SQL</li>
-    <li>集合字面量展开成 IN 列表, 值框列表图标打开多值对话框并回显已识别项数, 图标只挂 IN 参数与 foreach iterate 值框</li>
-    <li>MCP 的 explain 与 mapper_check 成功响应新增 checksExecuted checksSkipped 两字段, LightEdit 单文件启动也注册 sqlv_ 工具</li>
-    <li>SQL 转 Java 星号投影保住副表列与表达式列, DISTINCT 不再被吞, 括号表达式列原样投影, 主表别名剥除, serialVersionUID 剔留注释, MPJ 回落用字符串列名</li>
-    <li>SQL 转 Java 的 JOIN 主表列写在 ON 前也能 lambda join, 双引号列名不再被当别名, HAVING 的 OR NOT 与分组保留</li>
-    <li>实体识别改用已解析的 QueryWrapper 类型参数, 实体选择弹窗打开即显示预选实体, 裸 QueryWrapper 与带泛型构造都出真 SQL</li>
-    <li>HQL 逗号内连接 FROM A a B b 的副表不再漏映射, 表名列名与 SELECT b 展开照常</li>
-    <li>日志来源与跳转同源, 无源码 JAR 帧标不可跳转, 前缀过滤退回的帧标已按前缀过滤, 设置页前缀标签不再截断</li>
-    <li>条件 Map 与 JPA Map 查询还原完整 WHERE, putAll 与局部变量逐条 put 都认, 通用基类 Map 可解析, 写预览补降级提示, gutter 不再误出死图标</li>
-    <li>悬赏修复, 参数导入不再丢嵌套值后的同级参数, 日志还原空字符串不再吞后一个, JPA 派生查询多列排序拆对</li>
-    <li>内测更新不再把插件卸掉, 卸载前先预检新版能否装载, 不可装载直接走重启生效, 不再出现插件运行期消失</li>
-    <li>崩溃上报找不到业务帧时附一段平台帧摘要并打标记, 不再只给一条空栈, 异步预览锚点失效即取消不拿失效 PSI 出 SQL</li>
-    <li>iBatis gutter 弹框前后与 SQL 转 Java 实体选择回填前都复核 PSI 有效性, 死锚点不再抛异常, 正常候选预览与生成代码逐字不变</li>
-    <li>7 个对话框的 OK Cancel 按钮文案跟随插件语言, 此前沿用平台默认文案在中文插件下显示英文, 现按 bundle 覆盖并加守卫</li>
-    <li>预览长 SQL 按视口软折行, 长行在面板宽度内折行显示不再横向滚动, SQL 文本与复制产物逐字不变</li>
-    <li>检查更新不再每次都问市场, Gitee 清单已可用就短路, 超时收紧并加 4s 总预算, 探测先取小页再兜底</li>
-</ul>
-<h2>v2026.12.12</h2>
+    <change-notes><![CDATA[<h2>v2026.12.12-beta.1</h2>
 <ul>
     <li>MyBatis 的 <code>selectKey</code> 不再让整条 SQL 预览变空, 合法位置先摘除再建树, DTD 不允许的位置改说真机整份加载失败并给改法</li>
     <li>XML 预览每次只解析一遍文件, 跨命名空间扫描与语句建模共用同一份 DOM, 零 include 连扫描也省, 结果与警示逐字不变</li>
+    <li>好用的话，欢迎到 Marketplace 页评分留言</li>
 </ul>
 <h2>v2026.12.11</h2>
 <ul>

@@ -416,7 +416,7 @@ public class SqlLogFileReaderTest {
             List.<LogSqlParam>of(),
             System.currentTimeMillis(),
             null, null, null, null, null, 0,
-            List.<kotlin.Pair<String, Integer>>of(), null, null, null, 0L,
+            List.<kotlin.Pair<String, Integer>>of(), List.<String>of(), null, null, 0L,
             null, null, null, null, null, null, null,
             CaptureProvenance.UNKNOWN, null,
             List.<String>of(), false, false, null,

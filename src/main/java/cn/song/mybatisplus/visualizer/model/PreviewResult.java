@@ -1133,7 +1133,9 @@ public final class PreviewResult {
                 paginationParamSources, renderedDialect, dialectDecision, historyEntryId, actualSql,
                 sourceLanguage, originalSql, degradations, runtimeSlots,
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
-                ibatisParamModel, rerender, deciding, others, options, switcher);
+                ibatisParamModel, rerender, deciding, others, options, switcher,
+                // sync183：尾字段补齐（原缺 → entityOrigin/dollarRawCount 等经本方法派生后丢失）
+                dollarRawCount, missingFragmentIds, paginationLimitClause, ewFragmentSource, entityOrigin);
     }
 
     /** T-PreviewStmtTypeScope：派生出仅改写 sql/compactSql 的新结果（exists 外层包裹用），其余字段全量保留。 */
@@ -1165,7 +1167,7 @@ public final class PreviewResult {
                 retryWhenIndexReady, m2AwaitKey, informationalWarning,
                 ibatisParamModel, rerender, decidingConsumption, otherConsumptions,
                 statementTypeOptions, statementTypeSwitch, dollarRawCount, missingFragmentIds,
-                newLimitClause, newEwFragmentSource);
+                newLimitClause, newEwFragmentSource, entityOrigin);
     }
 
     /** T-PreviewOpenPerfM2 M9：索引未就绪时的重试闭包（null = 无需重试）。 */

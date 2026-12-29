@@ -51,11 +51,11 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
     /** 接线：新建控制台（prepareAfterEditorResolved）预览路径必须清场，且执行路径不清。 */
     fun test接线_预览准备链清场且执行路径不清() {
         val console = sourceOf(
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/execute/DataSourceSelectorConsole.kt",
+            "src/main/java/cn/song/mybatisplus/visualizer/execute/DataSourceSelectorConsoleKt.java",
         )
         assertTrue(
             "预览准备链必须清结果页签（否则「未执行先出现结果栏」「换 SQL 结果不隔离」复发）",
-            console.contains("if (!executeNow) {\n            clearResultContents(ui, LOG)"),
+            console.contains("if (!executeNow) {\n                DataSourceSelector.clearResultContents(ui, LOG);"),
         )
         assertTrue(
             "历史回显同步清空（Output 页签里上一轮 SQL 的回显）",

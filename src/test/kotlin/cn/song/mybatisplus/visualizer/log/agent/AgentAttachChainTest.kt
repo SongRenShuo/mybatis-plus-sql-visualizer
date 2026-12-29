@@ -22,6 +22,14 @@ class AgentAttachChainTest : BasePlatformTestCase() {
 
     private val NOOP_STATE_CHANGE = java.lang.Runnable { }
 
+    private val NOW_MS = java.util.function.LongSupplier { System.currentTimeMillis() }
+
+    private val NOOP_RUNNABLE = java.lang.Runnable { }
+
+    private val NOOP_SCHED = java.util.function.BiConsumer<Long, Runnable> { _, _ -> }
+
+    private val PAUSED_FALSE = java.util.function.BooleanSupplier { false }
+
     override fun setUp() {
         super.setUp()
         manager = AgentManager.getInstance(project)
@@ -90,11 +98,11 @@ class AgentAttachChainTest : BasePlatformTestCase() {
             // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参），须走 12 参规范构造器显式补齐前段。
             val session = AgentSession(
                 project, 5555L, accepted, NOOP_STATE_CHANGE,
-                { System.currentTimeMillis() },
-                {},
-                { _, _ -> },
-                {},
-                { false },
+                NOW_MS,
+                NOOP_RUNNABLE,
+                NOOP_SCHED,
+                NOOP_RUNNABLE,
+                PAUSED_FALSE,
                 AgentProtocol.newSessionToken(),
                 true,
                 null,

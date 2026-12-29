@@ -2432,6 +2432,19 @@ public final class SqlPreviewPanelParamPanelKt {
                 for (cn.song.mybatisplus.visualizer.model.Condition c : conditions) collectInConditionSources(c, sources);
             }
         }
+        // 形态兜底通道（D337/FR-0057）：旧文本路径（无 previewModel / xmlModel）hint 缺失时，
+        // 按 SQL 形态探测 IN 位 `?`；对账守卫：`?` 位点数与 source 数一致才启用（错位宁可少挂）。
+        if (hints.isEmpty() && result.getPreviewModel() == null && result.getXmlModel() == null) {
+            java.util.List<Integer> positions =
+                    cn.song.mybatisplus.visualizer.sql.PlaceholderPositionsKt.placeholderPositions(result.getSql());
+            if (positions.size() == backfillSources.size()) {
+                for (Integer index : detectInClauseParams(p, result.getSql())) {
+                    if (index != null && index >= 0 && index < backfillSources.size()) {
+                        sources.add(backfillSources.get(index));
+                    }
+                }
+            }
+        }
         XmlPreviewModel xml = result.getXmlModel();
         if (xml != null) {
             // XML 通道：签名 + 形态双通道现算 hint（与 renderSql 回填同源），按 source 收 inList。

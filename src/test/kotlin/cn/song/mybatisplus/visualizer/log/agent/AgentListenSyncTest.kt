@@ -24,6 +24,14 @@ class AgentListenSyncTest : BasePlatformTestCase() {
 
     private val NO_OP_RUNNABLE = Runnable {}
 
+    private val NOW_MS = java.util.function.LongSupplier { System.currentTimeMillis() }
+
+    private val NOOP_RUNNABLE = java.lang.Runnable { }
+
+    private val NOOP_SCHED = java.util.function.BiConsumer<Long, Runnable> { _, _ -> }
+
+    private val PAUSED_FALSE = java.util.function.BooleanSupplier { false }
+
     /** T-TestIsolation：本类读写的是**项目服务级**共享 SqlLogManager（light 项目片内跨类复用）——
      *  存初值供 tearDown 复位，兼防「邻居留下的脏捕获态」被本类当作初值再传下去。 */
     private var serviceState: SqlLogManagerProjectState.Snapshot? = null
@@ -71,7 +79,7 @@ class AgentListenSyncTest : BasePlatformTestCase() {
             // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），走 12 参规范构造器。
             val session = AgentSession(
                 project, 4242L, accepted, NO_OP_RUNNABLE,
-                { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+                NOW_MS, NOOP_RUNNABLE, NOOP_SCHED, NOOP_RUNNABLE, PAUSED_FALSE,
                 AgentProtocol.newSessionToken(), true, null,
             )
             val input = DataInputStream(client.getInputStream())

@@ -126,6 +126,9 @@ class MapperMethodPreviewDatabaseIdDispatchTest : BasePlatformTestCase() {
         // K2J：生产承载类在 src/main/java；断言按 Java 形态（ReadAction.compute(() -> …) 等）
         val source = java.io.File(
             "src/main/java/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewLineMarkerProvider.java",
+        ).readText() + "\n" + java.io.File(
+            // k2j：master 同文件内的 MapperMethodPreviewNavigation 对象拆为独立 .java，扫描面取两件并集
+            "src/main/java/cn/song/mybatisplus/visualizer/ui/gutter/MapperMethodPreviewNavigation.java",
         ).readText()
         assertFalse(
             "图标入口不得再用 firstOrNull() 掉候选（这正是「永不弹选择器」的根因）",

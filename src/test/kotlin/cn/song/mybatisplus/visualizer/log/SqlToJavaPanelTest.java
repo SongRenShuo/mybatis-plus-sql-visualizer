@@ -432,7 +432,7 @@ public class SqlToJavaPanelTest extends BasePlatformTestCase {
         PsiClass psiClass = (PsiClass) Proxy.newProxyInstance(
             PsiClass.class.getClassLoader(),
             new Class[]{PsiClass.class},
-            (InvocationHandler) (proxy, method, args) -> "name".equals(method.getName()) ? className : null);
+            (InvocationHandler) (proxy, method, args) -> ("name".equals(method.getName()) || "getName".equals(method.getName())) ? className : null);
         return new SqlToJavaConverter.EntityCandidate(
             psiClass,
             new TableInfo(className, "user", List.<ColumnInfo>of(), null, null, null, List.<AssociationInfo>of()));

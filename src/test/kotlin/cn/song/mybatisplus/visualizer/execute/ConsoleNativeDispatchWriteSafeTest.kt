@@ -121,7 +121,7 @@ class ConsoleNativeDispatchWriteSafeTest : BasePlatformTestCase() {
      * 又会丢 write-safe 模态的显式声明。注释里允许出现这个词（解释历史），故先剥注释再判。
      */
     fun test生产代码不得再调用submitTransactionLater() {
-        val src = File("src/main/kotlin/cn/song/mybatisplus/visualizer/execute/DataSourceSelectorConsole.kt")
+        val src = File("src/main/java/cn/song/mybatisplus/visualizer/execute/DataSourceSelectorConsoleKt.java")
         assertTrue("找不到被测源码文件：${src.absolutePath}", src.isFile)
         val code = stripComments(src.readText())
         assertFalse(

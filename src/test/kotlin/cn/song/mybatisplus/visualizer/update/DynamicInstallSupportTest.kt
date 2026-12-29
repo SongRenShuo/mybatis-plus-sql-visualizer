@@ -488,7 +488,7 @@ class DynamicInstallSupportTest {
     @Test
     fun `装载前预检必须排在卸载之前`() {
         val source = stripComments(
-            repoRoot().resolve("src/main/kotlin/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.kt").readText(),
+            repoRoot().resolve("src/main/java/cn/song/mybatisplus/visualizer/update/DynamicInstallSupport.java").readText(),
         )
         val preflight = source.indexOf("api.validateCanLoad(")
         val unload = source.indexOf("unloadAndInstallOnEdt(")

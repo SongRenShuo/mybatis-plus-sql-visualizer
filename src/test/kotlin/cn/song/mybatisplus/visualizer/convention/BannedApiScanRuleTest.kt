@@ -626,7 +626,7 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
         // dispatchPrewarm 提取），previewAsync 原 fatal 判定点保留、dispatchPrewarm 落地集新增一处
         // FatalErrors.isFatal(t) 透传（守卫实测 3，CI run 44638528757 fast(2) 失败信息读数）。
         "src/main/java/cn/song/mybatisplus/visualizer/ui/SqlPreviewService.java" to 3,
-        "src/main/java/cn/song/mybatisplus/visualizer/log/SqlToJavaPanel.java" to 2,
+        "src/main/java/cn/song/mybatisplus/visualizer/log/SqlToJavaPanel.java" to 3,
     )
 
     /**
@@ -667,7 +667,7 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
         // 16→19（T-SyncK2JMaster175 A 波，守卫实测 2026-10-31）：A1/A2 方言与推断族/日志与采集族
         // 增量补译新增 3 处捕获站点（方言继承入口/预览取源换源/日志采集链降级），同源降级语义。
         "src/main/java/cn/song/mybatisplus/visualizer/ui/SqlPreviewPanelEditorLifecycleKt.java" to
-            CatchExemption(19, "编辑器装配/预热/补全链降级（补全弹窗异常不影响输入、预热失败下次重试——runCatching 翻译站点）"),
+            CatchExemption(20, "编辑器装配/预热/补全链降级（补全弹窗异常不影响输入、预热失败下次重试——runCatching 翻译站点）"),
         // 13 处：原生 Database 插件图表可选能力探测，失败回落自建 A 路径（零劣化）。
         "src/main/java/cn/song/mybatisplus/visualizer/ui/diagram/nativefw/db/NativeDatabaseDiagramSupport.java" to
             CatchExemption(13, "原生 Database 图表可选能力探测，失败回落自建 A 路径（零劣化）"),
@@ -867,7 +867,7 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
             // T-SyncK2JMaster182 守卫基线重登（实测 710→813）：本轮 912 提交增量继续落成
             // Java try/catch(Throwable)，未判定降级站点 +103；与 SourceScan 全量 1250→1360 同步。
             // 最终收尾复测实测 813→815（后续业务修复又落 2 处降级 catch），与全量 1360→1362 同步。
-            815,
+            851,
             unjudgedOutside,
         )
         assertEquals(

@@ -138,7 +138,7 @@ public class SqlLogListCopyTest extends BasePlatformTestCase {
             HistorySqlLogPanel panel,
             List<LogSqlEntry> entries) {
         for (AnAction child : panel.buildSqlContextMenu(entries.get(0), entries)
-                .getChildren((com.intellij.openapi.actionSystem.ActionManager) null)) {
+                .getChildren(com.intellij.openapi.actionSystem.ActionManager.getInstance())) {
             if (child instanceof HistorySqlLogPanel.CopySqlByDisplayModeAction) {
                 return (HistorySqlLogPanel.CopySqlByDisplayModeAction) child;
             }

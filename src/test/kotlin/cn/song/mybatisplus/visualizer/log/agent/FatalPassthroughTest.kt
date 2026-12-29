@@ -53,7 +53,7 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             stateChangeCounter(stateChanges),
             // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
             // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
-            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            NOW_MS, NOOP_RUNNABLE, NOOP_SCHED, NOOP_RUNNABLE, PAUSED_FALSE,
             AgentProtocol.newSessionToken(), true, null,
         )
         try {
@@ -81,7 +81,7 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             stateChangeCounter(stateChanges),
             // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
             // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
-            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            NOW_MS, NOOP_RUNNABLE, NOOP_SCHED, NOOP_RUNNABLE, PAUSED_FALSE,
             AgentProtocol.newSessionToken(), true, null,
         )
         try {
@@ -107,7 +107,7 @@ class FatalPassthroughTest : BasePlatformTestCase() {
             stateChangeCounter(stateChanges),
             // SEC-01：直连会话缝——本用例只测 fatal 透传/降级，声明「握手已通过」（生产由 accept 链校验 HELLO）。
             // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），逐位补齐 12 参。
-            { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+            NOW_MS, NOOP_RUNNABLE, NOOP_SCHED, NOOP_RUNNABLE, PAUSED_FALSE,
             AgentProtocol.newSessionToken(), true, null,
         )
         try {
@@ -318,5 +318,9 @@ class FatalPassthroughTest : BasePlatformTestCase() {
         const val PID_SOE = 987654L
         const val PID_NCDFE = 987655L
         const val PID_IO = 987656L
+        val NOW_MS = java.util.function.LongSupplier { System.currentTimeMillis() }
+        val NOOP_RUNNABLE = java.lang.Runnable { }
+        val NOOP_SCHED = java.util.function.BiConsumer<Long, Runnable> { _, _ -> }
+        val PAUSED_FALSE = java.util.function.BooleanSupplier { false }
     }
 }

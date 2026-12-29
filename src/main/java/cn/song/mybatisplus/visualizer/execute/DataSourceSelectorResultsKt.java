@@ -2906,7 +2906,7 @@ public final class DataSourceSelectorResultsKt {
      *   <li>PREVIEW 且结果区有内容 → 展开（0.6，tag {@code reclaim-preview}）。</li>
      * </ul>
      *
-     * <p>折叠/展开归口 {@link ConsoleEmbedMode#shouldCollapseDivider(boolean)}，与 DS 侧两处折叠点同判据
+     * <p>折叠/展开归口 {@link ConsoleEmbedMode#shouldCollapseDivider}，与 DS 侧两处折叠点同判据
      * （不两侧漂移）。</p>
      */
     public static void restoreResultDivider(JSplitPane sp, ConsoleEmbedMode embedMode) {

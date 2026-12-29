@@ -421,19 +421,19 @@ class MapperCallSiteToXmlLineMarkerProviderTest : BasePlatformTestCase() {
 
     fun test设置apply变化时触发gutter重算() {
         val source = File(
-            "src/main/kotlin/cn/song/mybatisplus/visualizer/config/PluginSettingsPanel.kt",
+            "src/main/java/cn/song/mybatisplus/visualizer/config/PluginSettingsPanel.java",
         ).readText(Charsets.UTF_8)
-        val applyStart = source.indexOf("fun apply(): Boolean")
+        val applyStart = source.indexOf("public boolean apply()")
         assertTrue("应能定位 PluginSettingsPanel.apply（扫描面失效按红处理）", applyStart >= 0)
-        val applyBody = source.substring(applyStart, (applyStart + 12000).coerceAtMost(source.length))
+        val applyBody = source.substring(applyStart, (applyStart + 30000).coerceAtMost(source.length))
         assertTrue(
             "apply 内应写回 state.callSiteNavIconEnabled",
-            applyBody.contains("s.callSiteNavIconEnabled = callSiteNavIconCheck.isSelected"),
+            applyBody.contains("s.setCallSiteNavIconEnabled(callSiteNavIconCheck.isSelected())"),
         )
         assertTrue(
             "apply 内开关变化应触发 refreshGutterLineMarkers()（否则勾选后要重开文件才见图标）",
             Regex(
-                "if \\(callSiteNavBefore != s\\.callSiteNavIconEnabled\\) refreshGutterLineMarkers\\(\\)",
+                "if \\(callSiteNavBefore != s\\.getCallSiteNavIconEnabled\\(\\)\\) refreshGutterLineMarkers\\(\\)",
             ).containsMatchIn(applyBody),
         )
     }
