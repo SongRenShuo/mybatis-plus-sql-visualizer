@@ -36,20 +36,20 @@ class HqlCommaFromJoinBoundaryTest {
 
     /** 根实体：真实表名 `Wms_A`。 */
     private val wmsA = TableInfo(
-        entityClassName = "WmsA",
-        tableName = "Wms_A",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsA",
+        "Wms_A",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
         ),
     )
 
     /** 逗号列表里的副表：真实表名 `wms_b`（与根表 `Wms_A` 大小写风格刻意不同，便于区分谁被替换）。 */
     private val wmsB = TableInfo(
-        entityClassName = "WmsB",
-        tableName = "wms_b",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsB",
+        "wms_b",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
             ColumnInfo("asnCode", "asn_code"),
         ),
@@ -57,10 +57,10 @@ class HqlCommaFromJoinBoundaryTest {
 
     /** 显式 JOIN 的副表（对照用）：真实表名 `wms_c`。 */
     private val wmsC = TableInfo(
-        entityClassName = "WmsC",
-        tableName = "wms_c",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsC",
+        "wms_c",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("regionCode", "region_code"),
         ),
     )
