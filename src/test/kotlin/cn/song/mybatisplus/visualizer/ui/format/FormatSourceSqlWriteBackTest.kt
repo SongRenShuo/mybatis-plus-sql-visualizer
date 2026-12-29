@@ -141,7 +141,7 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
     private fun literalValues(): List<String> {
         val annotation = com.intellij.psi.util.PsiTreeUtil
             .collectElementsOfType(myFixture.file, com.intellij.psi.PsiAnnotation::class.java)
-            .first { AnnotationSqlPreviewService.isSqlAnnotation(it) }
+            .first { AnnotationSqlPreviewService.INSTANCE.isSqlAnnotation(it) }
         val value = requireNotNull(annotation.findAttributeValue(null))
         val groups = (value as? com.intellij.psi.PsiArrayInitializerMemberValue)?.initializers ?: arrayOf(value)
         return groups.map { group ->
