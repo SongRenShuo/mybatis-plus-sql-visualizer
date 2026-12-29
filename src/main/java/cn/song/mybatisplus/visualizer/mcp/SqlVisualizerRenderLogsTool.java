@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRenderLogsTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRenderLogsTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
@@ -92,8 +92,8 @@ public class SqlVisualizerRenderLogsTool extends McpToolsetSupport {
         Boolean detail
     ) {
         return audit("sqlv_render_logs",
-            () -> renderLogs(logText, sqlPrefix, paramPrefix, hibernateSqlPrefix, hibernateParamPrefix,
-                mixedPrefixMatching, detail));
+            () -> McpEnvelope.exact(renderLogs(logText, sqlPrefix, paramPrefix, hibernateSqlPrefix,
+                hibernateParamPrefix, mixedPrefixMatching, detail)));
     }
 
     /** 纯函数核心：defaults 传 null 时从插件设置装配（服务未注册兜底内置默认）。 */
