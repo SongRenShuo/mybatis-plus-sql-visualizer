@@ -92,8 +92,20 @@ final class IbatisCallSiteTargets {
      */
     static final AtomicInteger scanCallCount = new AtomicInteger();
 
-    /** 预算耗尽日志去重集（键＝类限定名#方法名，不持有 PSI）。 */
-    private static final Set<String> budgetLoggedKeys = ConcurrentHashMap.newKeySet();
+    /**
+     * 预算耗尽日志去重集（键＝类限定名#方法名，不持有 PSI）。
+     *
+     * <p>T-PerfSweep36 券01 家族收口：应用级「项目关闭不清理」正缓存——补 {@link #MAX_ENTRIES} 帽 +
+     * 超帽整包清空（样板 = {@code HqlForwardedParamIndex.cache}）；internal 供帽语义定向单测
+     * 预置读数（生产只增查）。</p>
+     */
+    static final Set<String> budgetLoggedKeys = ConcurrentHashMap.newKeySet();
+
+    /**
+     * T-PerfSweep36 券01 家族收口：{@link #budgetLoggedKeys} 条目数上界（超过即整包清空；
+     * 「类#方法」数级的量，正常工程远达不到，取值与 WrapperCache.DEFAULT_MAX_ENTRIES 对齐）。
+     */
+    static final int MAX_ENTRIES = 512;
 
     private IbatisCallSiteTargets() {
     }
@@ -183,6 +195,8 @@ final class IbatisCallSiteTargets {
     private static void logBudgetOnce(PsiMethod method, int visited) {
         String key = (method.getContainingClass() != null && method.getContainingClass().getQualifiedName() != null
             ? method.getContainingClass().getQualifiedName() : "?") + "#" + method.getName();
+        // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+        if (budgetLoggedKeys.size() >= MAX_ENTRIES) budgetLoggedKeys.clear();
         if (!budgetLoggedKeys.add(key)) return;
         LOG.debug(
             "[gutter] call-site body budget exhausted: " + key + " visited=" + visited
