@@ -24,15 +24,10 @@ class LogLaunchIdentityFragmentTest : BasePlatformTestCase() {
         sourceFile: String? = "src/main/java/com/example/mapper/UserMapper.java",
         sourceLine: Int = 41,
     ) = LogSqlEntry(
-        rawSql = "SELECT 1",
-        restoredSql = "SELECT 1",
-        params = emptyList(),
-        timestamp = 1_700_000_000_000L,
-        sourceFile = sourceFile,
-        sourceLine = sourceLine,
-        mapperStatement = mapperStatement,
-        launchModuleName = launchModuleName,
-        launchMainClass = launchMainClass,
+        "SELECT 1", "SELECT 1", emptyList(), 1_700_000_000_000L, null, null, SqlSource.UNKNOWN,
+        null, sourceFile, sourceLine, emptyList(), emptyList(), null, null, 0L, mapperStatement,
+        null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+        emptyList(), false, false, null, launchModuleName, launchMainClass,
     )
 
     private fun <T> withShowLaunchIdentity(enabled: Boolean, block: () -> T): T {
