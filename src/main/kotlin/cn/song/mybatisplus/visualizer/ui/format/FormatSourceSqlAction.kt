@@ -14,6 +14,7 @@ import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiArrayInitializerMemberValue
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiPolyadicExpression
@@ -72,9 +73,7 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        val file = e.getData(CommonDataKeys.PSI_FILE)
-        val element = e.getData(CommonDataKeys.PSI_ELEMENT)
-        val target = targetOf(file, element)
+        val target = targetOf(e)
         if (target != null) {
             e.presentation.isEnabledAndVisible = true
             e.presentation.text = MpSqlVisualizerBundle.message("action.cn.song.mybatisplus.visualizer.FormatSourceSql.text")
@@ -92,9 +91,7 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
-        val file = e.getData(CommonDataKeys.PSI_FILE) ?: return
-        val element = e.getData(CommonDataKeys.PSI_ELEMENT) ?: return
-        when (val target = targetOf(file, element)) {
+        when (val target = targetOf(e)) {
             is Target.Annotation -> formatAnnotation(project, target.annotation)
             is Target.XmlStatement -> formatXmlStatement(project, target.tag)
             null -> reformatDelegate?.actionPerformed(e)
@@ -110,7 +107,17 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         data class XmlStatement(val tag: XmlTag) : Target
     }
 
-    private fun targetOf(file: PsiElement?, element: PsiElement?): Target? {
+    /**
+     * 光标处目标：文件 + 光标处 PSI 元素 → 注解 / XML 语句 tag。
+     *
+     * **元素按 EDITOR 的 caret offset 取**（[elementAt]）——不能只读
+     * `CommonDataKeys.PSI_ELEMENT`：右键菜单与 ReformatCode（快捷键 / Find Action）两条链路的
+     * data context 都不提供该键，动作会永远置灰（243 真机实测：右键菜单里条目不可选、
+     * Ctrl+Alt+L 一路委托给原生 Reformat）。
+     */
+    private fun targetOf(e: AnActionEvent): Target? {
+        val file = fileOf(e) ?: return null
+        val element = elementAt(e, file) ?: return null
         if (file is XmlFile) {
             val tag = PsiTreeUtil.getParentOfType(element, XmlTag::class.java, false) ?: return null
             if (isFormatableXmlStatement(tag)) return Target.XmlStatement(tag)
@@ -126,6 +133,27 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
             return Target.Annotation(annotation)
         }
         return null
+    }
+
+    /** 当前文件：`PSI_FILE` 优先，缺失时从编辑器 document 反查（BGT 安全，只读 PSI）。 */
+    private fun fileOf(e: AnActionEvent): PsiFile? {
+        e.getData(CommonDataKeys.PSI_FILE)?.let { return it }
+        val project = e.project ?: return null
+        val editor = e.getData(CommonDataKeys.EDITOR) ?: return null
+        return com.intellij.psi.PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
+    }
+
+    /**
+     * 光标处 PSI 元素：**编辑器 caret offset** 优先（`file.findElementAt`），
+     * 无编辑器（如项目视图右键）时回落 `CommonDataKeys.PSI_ELEMENT`。
+     */
+    private fun elementAt(e: AnActionEvent, file: PsiFile): PsiElement? {
+        val editor = e.getData(CommonDataKeys.EDITOR)
+        if (editor != null) {
+            val offset = editor.caretModel.offset
+            if (offset >= 0) file.findElementAt(offset)?.let { return it }
+        }
+        return e.getData(CommonDataKeys.PSI_ELEMENT)
     }
 
     /** XML 可格式化语句：mapper 直属语句标签 + `<sql>` 片段（截图 2 形态）。 */

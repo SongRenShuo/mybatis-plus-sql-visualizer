@@ -21,14 +21,28 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
  */
 class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
 
+    /**
+     * 编辑器上下文事件：**只放 PROJECT / PSI_FILE / EDITOR（+ caret offset）**，刻意不放
+     * `CommonDataKeys.PSI_ELEMENT`——右键菜单与 ReformatCode（快捷键 / Find Action）两条真链路
+     * 的 data context 都没有这个键（243 真机实测：放了它测试全绿、真机动作永远置灰）。
+     * 本类的存在意义就是钉住这条真机形态。
+     */
     private fun eventAt(offset: Int): AnActionEvent {
         myFixture.editor.caretModel.moveToOffset(offset)
+        val dc = MapDataContext()
+        dc.put(CommonDataKeys.PROJECT.name, project)
+        dc.put(CommonDataKeys.PSI_FILE.name, myFixture.file)
+        dc.put(CommonDataKeys.EDITOR.name, myFixture.editor)
+        return AnActionEvent(null, dc, ActionPlaces.EDITOR_POPUP, Presentation(), ActionManager.getInstance(), 0)
+    }
+
+    /** 反向锁定：无 EDITOR 时（项目视图等）回落到 PSI_ELEMENT。 */
+    private fun eventWithElementOnly(offset: Int): AnActionEvent {
         val element: PsiElement = requireNotNull(myFixture.file.findElementAt(offset)) { "offset $offset 处无 PSI 元素" }
         val dc = MapDataContext()
         dc.put(CommonDataKeys.PROJECT.name, project)
         dc.put(CommonDataKeys.PSI_FILE.name, myFixture.file)
         dc.put(CommonDataKeys.PSI_ELEMENT.name, element)
-        dc.put(CommonDataKeys.EDITOR.name, myFixture.editor)
         return AnActionEvent(null, dc, ActionPlaces.EDITOR_POPUP, Presentation(), ActionManager.getInstance(), 0)
     }
 
@@ -209,6 +223,25 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
         val action = FormatSourceSqlAction()
         action.actionPerformed(eventAt(before.indexOf("select a from")))
         assertEquals("尾部多余内容不得写回", before, myFixture.file.text)
+    }
+
+    /** 反向锁定：无 EDITOR（项目视图等场景）时回落 PSI_ELEMENT，判定不得失效。 */
+    fun test无编辑器_回落PSI_ELEMENT仍可判定() {
+        myFixture.configureByText(
+            "UserMapper.java",
+            """
+            public interface UserMapper {
+                @Select("select a from t_user")
+                Object find(Long id);
+            }
+            """.trimIndent(),
+        )
+        val e = eventWithElementOnly(myFixture.file.text.indexOf("select a from"))
+        val action = FormatSourceSqlAction()
+        action.update(e)
+        assertTrue("PSI_ELEMENT 回落路径应可用", e.presentation.isEnabledAndVisible)
+        action.actionPerformed(e)
+        assertTrue("应已重排：${myFixture.file.text}", myFixture.file.text.contains("SELECT"))
     }
 
     fun test注解_连续格式化两次结果一致() {
