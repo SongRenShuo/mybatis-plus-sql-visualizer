@@ -86,7 +86,19 @@ class AgentAttachChainTest : BasePlatformTestCase() {
         try {
             // AgentSession internal 同包可构造（同 AgentListenSyncTest 惯例）
             // 提为字段：局部尾随 lambda 会合成 test 前缀私有方法，被 JUnit3 TestSuite 误当用例
-            val session = AgentSession(project, 5555L, accepted, NOOP_STATE_CHANGE)
+            // SEC-01：直连会话缝——本用例只测摘除/清表，声明「握手已通过」（生产由 accept 链校验 HELLO）。
+            // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参），须走 12 参规范构造器显式补齐前段。
+            val session = AgentSession(
+                project, 5555L, accepted, NOOP_STATE_CHANGE,
+                { System.currentTimeMillis() },
+                {},
+                { _, _ -> },
+                {},
+                { false },
+                AgentProtocol.newSessionToken(),
+                true,
+                null,
+            )
             manager.sessions.add(session)
             manager.attachedPids[5555L] = 123L
             session.close() // 置 alive=false（死会话）
