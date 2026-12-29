@@ -8,12 +8,12 @@ import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog;
 import cn.song.mybatisplus.visualizer.ui.nav.IbatisXmlStatementTargets;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import cn.song.mybatisplus.visualizer.xml.ibatis.SqlMapNamespaceIndex;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
 import com.intellij.codeInsight.daemon.LineMarkerInfo;
 import com.intellij.codeInsight.daemon.LineMarkerProvider;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -33,6 +33,10 @@ import com.intellij.psi.xml.XmlAttributeValue;
 import com.intellij.psi.xml.XmlTag;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function3;
 
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -90,6 +94,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li><b>L3 语句级正缓存</b>：{@link #resolvedCallSiteKeys}（应用级，键带 {@code locationHash}）；
  *     <b>只在 {@code Absent} 时收回</b>——索引重建/瞬时取不到 PSI 时不摘已确认图标。</li>
  * </ul>
+ *
+ * <p>T-PerfSweep36 券01 家族收口：本 provider 的应用级正缓存（{@link #resolvedCallSiteKeys} / {@link #projectGateCache} /
+ * 密度门去重集 {@link #densityLoggedKeys}）统一补 512 帽整包清 + G0 门同工程旧键清除
+ * （「项目关闭不清理」为既定取舍，上界=语句数级，见各容器 KDoc）。</p>
  *
  * <p><b>跨趟 {@code CachedValue} 已拆</b>（T-CallSitePerf 收口后）：仓库守卫
  * {@code CacheInvalidationStampGuardTest} 禁止缓存载体挂 {@code PsiModificationTracker}（L64：本插件自己写 PSI
@@ -398,6 +406,8 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
             IbatisXmlStatementTargets.Lookup lookup = lookupOf(project, statement, key, lookupMemo);
             if (lookup instanceof IbatisXmlStatementTargets.Found) {
                 // ① 确定存在：入正缓存并保留
+                // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+                if (resolvedCallSiteKeys.size() >= MAX_ENTRIES) resolvedCallSiteKeys.clear();
                 resolvedCallSiteKeys.add(key);
                 surviving.add(snapshot);
             } else if (lookup instanceof IbatisXmlStatementTargets.Unknown) {
@@ -445,7 +455,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
      * <p>点击期只带它进后台（不跨线程持有慢趟算出的 PSI：慢趟的 {@code StmtRef.call} 到点击时可能已失效，
      * 而 {@code (statementId, ownerNamespace)} 是字符串，永远可重新解析）。</p>
      */
-    private record ReachedStatement(@Nullable String statementId, @Nullable String ownerNamespace) {
+    record ReachedStatement(@Nullable String statementId, @Nullable String ownerNamespace) {
     }
 
     /**
@@ -492,9 +502,8 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
         private static void openSelection(@NotNull Project project, @NotNull List<ReachedStatement> reachedSource) {
             List<ReachedStatement> snapshot = new ArrayList<>(reachedSource);
             ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                // T-M52 同款：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
                 List<Pair<ReachedStatement, XmlAttributeValue>> resolved = guarded(() ->
-                        ReadAction.compute(() -> {
+                        ReadActionCompatKt.<List<Pair<ReachedStatement, XmlAttributeValue>>, RuntimeException>computeReadAction(() -> {
                             List<Pair<ReachedStatement, XmlAttributeValue>> pairs = new ArrayList<>();
                             for (ReachedStatement statement : snapshot) {
                                 List<XmlAttributeValue> anchors = IbatisXmlStatementTargets.resolveStatementAnchors(
@@ -507,7 +516,7 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
                 // 全都没解析出来（期间被删/改名）：不弹空弹窗，静默收工
                 if (resolved.isEmpty()) return;
                 List<SqlSelectionDialog.Row> rows = guarded(() ->
-                        ReadAction.compute(() -> {
+                        ReadActionCompatKt.<List<SqlSelectionDialog.Row>, RuntimeException>computeReadAction(() -> {
                             List<SqlSelectionDialog.Row> result = new ArrayList<>();
                             for (Pair<ReachedStatement, XmlAttributeValue> pair : resolved) {
                                 result.add(SqlSelectionDialog.Row.of(
@@ -517,23 +526,11 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
                             return result;
                         }));
                 if (rows == null) return;
-                List<Pair<ReachedStatement, XmlAttributeValue>> finalResolved = resolved;
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (project.isDisposed()) return;
-                    new SqlSelectionDialog<XmlAttributeValue>(project,
-                            finalResolved.stream().map(pair -> pair.getSecond()).collect(java.util.stream.Collectors.toList()),
-                            rows,
-                            anchor -> {
-                                // 选中项按**锚元素身份**回映射到原语句（不用 anchor 的 id 反推：`ns.id` 形态的
-                                // 语句 id 与锚上的裸 id 不同，跨 namespace 同名 id 会串到别家语句）
-                                for (Pair<ReachedStatement, XmlAttributeValue> pair : finalResolved) {
-                                    if (pair.getSecond() == anchor) {
-                                        preview(project, pair.getFirst());
-                                        break;
-                                    }
-                                }
-                            }).show();
-                });
+                ApplicationManager.getApplication().invokeLater(() ->
+                        showSelection(project, resolved, rows, statement -> {
+                            preview(project, statement);
+                            return kotlin.Unit.INSTANCE;
+                        }));
             });
         }
 
@@ -590,13 +587,127 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
      *
      * <p>语义边界与定义处 {@code IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys} 完全一致：
      * 只扛「暂时查不了不摘图标」，<b>不扛</b>「目标已经没了」——{@code Absent} 一律收回。</p>
+     *
+     * <p>T-PerfSweep36 券01 家族收口：应用级「locationHash 键、项目关闭不清理」正缓存——补
+     * {@link #MAX_ENTRIES} 帽，超帽<b>整包清空</b>（样板 = {@code HqlForwardedParamIndex.cache}：条目极轻，
+     * 清空比重排便宜）。清空后最长代价＝下一趟对已确认语句重查一次索引，无正确性影响。</p>
      */
     static final java.util.Set<String> resolvedCallSiteKeys = ConcurrentHashMap.newKeySet();
 
     private static final Logger LOG = Logger.getInstance(IbatisCallSitePreviewLineMarkerProvider.class);
 
-    /** G0 每工程一次缓存：{@code locationHash|rootModCount} → 工程内是否有 sqlMap 语句映射文件。 */
+    /**
+     * T3（FR-0061）：EDT 弹框前的锚点复核 + 选中回调的二次复核。
+     *
+     * <p>从 BGT 解析出 {@code resolved} 到用户点选之间隔着任意长的模态停留期，期间编辑器重解析会把锚点打掉。
+     * 这里在弹框前剔除失效锚点（行表按同一批下标同步剔除，保持候选/行一一对应），全失效则沿用原有
+     * 「空表静默收工」分支；回调命中后（仍按<b>对象身份 {@code ===}</b>，不用 id 反推）再复核一次，失效则
+     * 只记 debug 日志并安全退出——正常路径的行为逐字不变。</p>
+     *
+     * <p>{@code dialog} / {@code onPreview} 是生产接线的显式参数（默认 {@code dialog} 走真弹窗），让 light
+     * 测试能同步驱动同一段逻辑，不必在 headless 里 {@code show()} 真模态框。</p>
+     */
+    static void showSelection(
+            @NotNull Project project,
+            @NotNull List<Pair<ReachedStatement, XmlAttributeValue>> resolved,
+            @NotNull List<SqlSelectionDialog.Row> rows,
+            @NotNull Function1<ReachedStatement, Unit> onPreview) {
+        showSelection(project, resolved, rows, onPreview,
+                (anchors, displayRows, onSelect) -> {
+                    new SqlSelectionDialog<XmlAttributeValue>(project, anchors, displayRows, anchor -> onSelect.invoke(anchor)).show();
+                    return kotlin.Unit.INSTANCE;
+                });
+    }
+
+    /** 默认 {@code dialog} 参数的重载（Kotlin 默认参 → 显式重载）：走真 {@link SqlSelectionDialog} 弹窗。 */
+    static void showSelection(
+            @NotNull Project project,
+            @NotNull List<Pair<ReachedStatement, XmlAttributeValue>> resolved,
+            @NotNull List<SqlSelectionDialog.Row> rows,
+            @NotNull Function1<ReachedStatement, Unit> onPreview,
+            @NotNull Function3<List<XmlAttributeValue>, List<SqlSelectionDialog.Row>, Function1<XmlAttributeValue, Unit>, Unit> dialog) {
+        if (project.isDisposed()) return;
+        Pair<List<Pair<ReachedStatement, XmlAttributeValue>>, List<SqlSelectionDialog.Row>> valid =
+                filterValidAnchors(resolved, rows);
+        List<Pair<ReachedStatement, XmlAttributeValue>> validResolved = valid.getFirst();
+        List<SqlSelectionDialog.Row> validRows = valid.getSecond();
+        if (validResolved.isEmpty()) {
+            LOG.debug("[gutter] call-site anchors invalidated before selection; skip dialog");
+            return;
+        }
+        List<XmlAttributeValue> validAnchors = new ArrayList<>(validResolved.size());
+        for (Pair<ReachedStatement, XmlAttributeValue> pair : validResolved) {
+            validAnchors.add(pair.getSecond());
+        }
+        dialog.invoke(validAnchors, validRows, anchor -> {
+            ReachedStatement selected = resolveSelectedStatement(validResolved, anchor);
+            if (selected != null) onPreview.invoke(selected);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** 只留弹框时仍然有效的锚点；行表按同一批下标过滤，避免候选与摘要错行。 */
+    static @NotNull Pair<List<Pair<ReachedStatement, XmlAttributeValue>>, List<SqlSelectionDialog.Row>> filterValidAnchors(
+            @NotNull List<Pair<ReachedStatement, XmlAttributeValue>> resolved,
+            @NotNull List<SqlSelectionDialog.Row> rows) {
+        // Kotlin：resolved.mapIndexedNotNull { index, pair -> pair.takeIf { it.second.isValid }?.let { index to it } }
+        List<Pair<Integer, Pair<ReachedStatement, XmlAttributeValue>>> surviving = new ArrayList<>();
+        for (int index = 0; index < resolved.size(); index++) {
+            Pair<ReachedStatement, XmlAttributeValue> pair = resolved.get(index);
+            if (pair.getSecond().isValid()) surviving.add(new Pair<>(index, pair));
+        }
+        List<Pair<ReachedStatement, XmlAttributeValue>> validResolved = new ArrayList<>(surviving.size());
+        List<SqlSelectionDialog.Row> validRows = new ArrayList<>(surviving.size());
+        for (Pair<Integer, Pair<ReachedStatement, XmlAttributeValue>> entry : surviving) {
+            validResolved.add(entry.getSecond());
+            validRows.add(rows.get(entry.getFirst()));
+        }
+        return new Pair<>(validResolved, validRows);
+    }
+
+    /**
+     * 选中项回映射：身份 {@code ===} 命中后再查一次 {@link XmlAttributeValue#isValid()}（模态框停留期可能失效）。
+     * 命中不到或已失效都返回 null；失效单独记一行 debug，避免无痕静默 no-op。
+     */
+    static @Nullable ReachedStatement resolveSelectedStatement(
+            @NotNull List<Pair<ReachedStatement, XmlAttributeValue>> resolved,
+            @NotNull XmlAttributeValue anchor) {
+        Pair<ReachedStatement, XmlAttributeValue> selected = null;
+        for (Pair<ReachedStatement, XmlAttributeValue> pair : resolved) {
+            if (pair.getSecond() == anchor) {
+                selected = pair;
+                break;
+            }
+        }
+        if (selected == null) return null;
+        if (!selected.getSecond().isValid()) {
+            LOG.debug("[gutter] call-site anchor invalidated while selection dialog was open; skip preview");
+            return null;
+        }
+        return selected.getFirst();
+    }
+
+    /**
+     * T-PerfSweep36 券01 家族收口：应用级正缓存条目数上界（超过即整包清空，不设 LRU——
+     * 条目极轻，清空比重排便宜，样板 = {@code HqlForwardedParamIndex.cache}）。本文件的
+     * {@link #resolvedCallSiteKeys} / {@link #densityLoggedKeys} / {@link #projectGateCache} 三容器同帽；
+     * 语句/调用点数级的量，正常工程远达不到。取值与 {@code WrapperCache.DEFAULT_MAX_ENTRIES} 对齐。
+     */
+    static final int MAX_ENTRIES = 512;
+
+    /**
+     * G0 每工程一次缓存：{@code locationHash|rootModCount} → 工程内是否有 sqlMap 语句映射文件。
+     *
+     * <p>T-PerfSweep36 券01 家族收口：结构变更（模块/依赖/库根增删）会换 rootModCount 产生新键，
+     * 旧键原样残留。写入统一走 {@link #gateCachePut}——同 locationHash 的新键落表时清掉该工程全部
+     * 旧键，残留从「每次结构 churn 累积一条」降为「每工程 ≤1 条」；总量另有 {@link #MAX_ENTRIES} 帽。</p>
+     */
     private static final Map<String, Boolean> projectGateCache = new ConcurrentHashMap<>();
+
+    /** 测试缝（T-PerfSweep36 券01）：G0 门缓存只读快照——生产不调用。 */
+    static @NotNull Map<String, Boolean> projectGateCacheForTest() {
+        return new HashMap<>(projectGateCache);
+    }
 
     /** 生产默认 dumb 判定（形态承 {@code IbatisJavaToXmlLineMarkerProvider.isDumbProvider}）。 */
     private static final java.util.function.Predicate<Project> DEFAULT_IS_DUMB = project -> {
@@ -652,11 +763,16 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
      *
      * <p>不做去重就会在超限大文件里<b>每趟刷一条</b>——daemon 每趟都会重新判定，日志会被刷屏，
      * 与 {@code IbatisJavaToXmlLineMarkerProvider.optimisticLoggedKeys} 同一纪律。</p>
+     *
+     * <p>T-PerfSweep36 券01 家族收口：补 {@link #MAX_ENTRIES} 帽 + 超帽整包清空（样板 =
+     * {@code HqlForwardedParamIndex.cache}）；internal 供帽语义定向单测预置读数（生产只增查）。</p>
      */
-    private static final java.util.Set<String> densityLoggedKeys = ConcurrentHashMap.newKeySet();
+    static final java.util.Set<String> densityLoggedKeys = ConcurrentHashMap.newKeySet();
 
     /** 密度门触发：一次 debug 日志（见 densityLoggedKeys 的去重口径）。 */
     private static void logDensityOnce(@NotNull Project project, int candidates, int max) {
+        // T-PerfSweep36 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+        if (densityLoggedKeys.size() >= MAX_ENTRIES) densityLoggedKeys.clear();
         if (!densityLoggedKeys.add(project.getLocationHash() + "|" + candidates + "|" + max)) return;
         LOG.debug("[gutter] call-site skipped: candidates=" + candidates + " > max=" + max + " (density gate)");
     }
@@ -697,8 +813,9 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
      * 模块/依赖/库根或文件增删才重算，其余时间零索引查询（计划 §5.4 P1）。</p>
      */
     private static boolean hasSqlMapStatements(@NotNull Project project) {
-        String key = project.getLocationHash() + "|"
-                + ProjectRootModificationTracker.getInstance(project).getModificationCount();
+        String locationHash = project.getLocationHash();
+        long rootModCount = ProjectRootModificationTracker.getInstance(project).getModificationCount();
+        String key = locationHash + "|" + rootModCount;
         Boolean cached = projectGateCache.get(key);
         if (cached != null) return cached;
         boolean has;
@@ -710,7 +827,26 @@ public class IbatisCallSitePreviewLineMarkerProvider implements LineMarkerProvid
             // 索引未就绪（dumb 竞态）：判否且**不缓存**——慢趟在 dumb 窗本就不产出（N8）
             return false;
         }
-        projectGateCache.put(key, has);
+        // T-PerfSweep36 券01：写入统一走 gateCachePut（同工程旧键清除，见其 KDoc）
+        gateCachePut(locationHash, rootModCount, has);
         return has;
+    }
+
+    /**
+     * T-PerfSweep36 券01：G0 门缓存的<b>统一写入路径</b>（{@link #hasSqlMapStatements} 生产写入与
+     * 帽语义定向单测共用同一条边）。
+     *
+     * <p>同 locationHash 的新 rootModCount 键落表时，先清掉该工程的全部旧键——rootModCount
+     * 单调递增，旧键永不再命中，留着只是结构 churn 的死重。残留从「每次结构变更累积一条」
+     * 降为「每工程 ≤1 条」；跨工程（不同 locationHash）互不干扰。</p>
+     */
+    static void gateCachePut(@NotNull String locationHash, long rootModCount, boolean has) {
+        // T-PerfSweep36 券01：总量兜底帽（T2 同工程旧键清除之下，跨工程极度膨胀才触顶）——
+        // 超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+        if (projectGateCache.size() >= MAX_ENTRIES) projectGateCache.clear();
+        String newKey = locationHash + "|" + rootModCount;
+        projectGateCache.keySet().removeIf(key ->
+                key.startsWith(locationHash + "|") && !key.equals(newKey));
+        projectGateCache.put(newKey, has);
     }
 }
