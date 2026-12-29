@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRenderSqlTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerRenderSqlTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口 + 结构化 data 字段）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import com.intellij.mcpserver.annotations.McpDescription;
@@ -6,6 +6,8 @@ import com.intellij.mcpserver.annotations.McpTool;
 import com.intellij.mcpserver.annotations.McpToolHintValue;
 import com.intellij.mcpserver.annotations.McpToolHints;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -81,7 +83,20 @@ public class SqlVisualizerRenderSqlTool extends McpToolsetSupport {
             if (outcome.degraded() != null) {
                 out.append("\nnote: ").append(outcome.degraded());
             }
-            return out.toString();
+            String text = out.toString();
+            // T-McpEnvelope（D3）：结构化字段从既有 Outcome 直取（零渲染逻辑重写），旧文本逐字进 data.text。
+            // confidence：渲染告警（PreviewResult.warning）或降级说明（多候选/多 iBatis 目标）⇒ partial；
+            // 其余 exact——partial 永不升格。
+            Map<String, Object> data = new LinkedHashMap<>();
+            if (outcome.sql() != null) data.put("sql", outcome.sql());
+            if (outcome.sourceType() != null) data.put("sourceType", outcome.sourceType());
+            if (outcome.tableName() != null) data.put("table", outcome.tableName());
+            if (outcome.warning() != null) data.put("warning", outcome.warning());
+            if (outcome.degraded() != null) data.put("note", outcome.degraded());
+            if (outcome.warning() != null || outcome.degraded() != null) {
+                return McpEnvelope.partial(text, data);
+            }
+            return McpEnvelope.exact(text, data);
         });
     }
 }
