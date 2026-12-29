@@ -103,6 +103,9 @@ class DynamicUnloadWriteSafeTest : BasePlatformTestCase() {
             dummyMethod(),
             dummyMethod(),
             dummyMethod(),
+            // T-HotUpdatePreflight：本用例只验派发模态，装载前预检不参与（null = 平台未表态）
+            null,
+            false,
         )
         val result = api.unloadAndInstallOnEdt(Any(), Paths.get("unused.zip"), null)
         // k2j 适配：master 侧断言 `false to false`（Kotlin Pair equals）；UnloadInstallResult 是
