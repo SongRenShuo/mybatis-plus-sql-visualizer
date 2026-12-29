@@ -5,7 +5,6 @@ import com.intellij.diagram.DiagramBuilderFactory;
 import com.intellij.diagram.DiagramDataKeys;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileEditor.FileEditor;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
@@ -136,7 +135,9 @@ public final class NativeJoinDiagramOpener {
         if (element != null) {
             umlFile.putUserData(DiagramDataKeys.ORIGINAL_ELEMENT, element);
         }
-        FileEditorManager.getInstance(project).openFile(umlFile, true);
+        // P4c：263 起 `FileEditorManager.openFile(VirtualFile,boolean)` 弃用（requestOpenFile 在 263
+        // 仍是 experimental）——改走三版本均非弃用的 `OpenFileDescriptor.navigate(true)`。
+        new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, umlFile).navigate(true);
     }
 
     /**
