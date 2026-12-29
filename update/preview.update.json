@@ -3,5 +3,7 @@
   "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.29-beta.1/mybatis-plus-sql-visualizer-2026.12.29-beta.1.zip",
   "changeNotes": "编辑器右键新增格式化注解与XML中的SQL动作, 支持Select等注解字面量与mapper XML语句体就地格式化, 动态标签骨架与占位符原文逐字节保留, 单步Ctrl+Z整体回退\nCtrl+Alt+L按光标位置条件接管, 光标在注解或XML源码SQL区域时就地格式化, 其余位置逐字节委托IDE原生Reformat, 键位跟随活动keymap且不新增设置开关\n回滚SQL带引号主键匹配修复, 主键列匹配前归一化标识符引号与表点列, 传id可匹配双引号 反引号与方括号形式不再误报未提供主键列\nMCP工具省略可选参数调用失败修复, 动态壳类补上Kotlin默认参数的静态桥, 9个带默认参数的工具省略可选参数不再报错\n日志转SQL粘贴后自动还原, 输入区贴入日志400ms后自动转出SQL, 提示文案补齐MyBatis Hibernate JdbcTemplate ShardingSphere四族格式\nSQL预览页签切回后结果区变空白底色块修复, 切走被释放的预览编辑器切回即重建, 已解析的预览SQL不再丢失",
   "publishDate": "2026-12-29",
-  "sinceBuild": "243"
+  "sinceBuild": "243",
+  "sha256": "cf0f4d7b6ddc58a4860bd151bdaa57f46300fe5f9c834554ff6252f376aa0029",
+  "signature": "7qvjhcTzYssgheyAGWoXVmRE75rwQlNMOpLCnlB4WeqY8zVXR/iaiiqWMZHqgAoJ4hLuwgiIJn2phn1mN5W7AQ=="
 }
