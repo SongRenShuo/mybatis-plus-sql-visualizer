@@ -25,6 +25,17 @@ public final class UpdateApi {
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 30_000;
 
+    /**
+     * 清单专用超时（T-UpdateCheckPerf #3）：清单只有约 2.2KB，原口径 connect 15s / read 30s
+     * （最坏 45s）对一份小 JSON 毫无意义——一旦链路卡住，用户点一次「检查更新」要等半分钟。
+     * 收紧到 connect 5s / read 8s（最坏 13s），让最坏有上界。
+     *
+     * <p>只换 {@link #fetchOutcome} 的消费：{@link #download} 仍用上面的 15s/30s——那是 8.9MB 的插件包，
+     * 超时一刀切会把慢网/慢 CDN 的正常下载打成失败（本单只收口「检查更新」，不动下载链）。</p>
+     */
+    public static final int MANIFEST_CONNECT_TIMEOUT_MS = 5_000;
+    public static final int MANIFEST_READ_TIMEOUT_MS = 8_000;
+
     /** 清单获取结果（R62 三态判别的数据源；PluginUpdateRunner.check 按分支映射 FailureKind）。 */
     public sealed interface FetchOutcome {
         /** 成功取到清单文本。 */
@@ -44,8 +55,8 @@ public final class UpdateApi {
     public FetchOutcome fetchOutcome(String url) {
         try {
             String text = HttpRequests.request(url)
-                .connectTimeout(CONNECT_TIMEOUT_MS)
-                .readTimeout(READ_TIMEOUT_MS)
+                .connectTimeout(MANIFEST_CONNECT_TIMEOUT_MS)
+                .readTimeout(MANIFEST_READ_TIMEOUT_MS)
                 .productNameAsUserAgent()
                 .throwStatusCodeException(true)
                 .readString(null);
