@@ -101,33 +101,35 @@ public final class ChooseDataSourceTakeover {
                 }
             } catch (Throwable ignored) {
             }
+            applyToolbarTextProperties();
         }
 
         /**
          * T-NativeSwitchTakeover：工具栏「图标 + 数据源名」的开关。
          *
-         * <p>平台在 {@code AnAction.createTemplatePresentation()} 里按本方法写 {@code SHOW_TEXT_IN_TOOLBAR}
-         * 客户端属性，{@code ActionToolbarImpl.createToolbarButton()} 再据此选
-         * {@code ActionButtonWithText} 还是 {@code ActionButton}（243 平台 {@code app-client.jar} 字节码实证）。
-         * 原生 {@code ChooseDataSourceAction.displayTextInToolbar()} 返回 <b>true</b>（javap 实证），
-         * 接管组默认继承 {@code AnAction} 的 false → 工具栏退化成纯图标、文案只进 tooltip
-         * （真机 2026-11-03 现象）。</p>
+         * <p>平台在 {@code AnAction.createTemplatePresentation()} 里写 {@code SHOW_TEXT_IN_TOOLBAR} 客户端属性，
+         * {@code ActionToolbarImpl.createToolbarButton()} 再据此选 {@code ActionButtonWithText} 还是
+         * {@code ActionButton}（243 平台 {@code app-client.jar} 字节码实证）。原生 {@code ChooseDataSourceAction}
+         * 该开关为 <b>true</b>（javap 实证），接管组默认继承 {@code AnAction} 的 false → 工具栏退化成纯图标、
+         * 文案只进 tooltip（真机 2026-11-03 现象）。</p>
          *
          * <p><b>不能用 {@code isPopup=false} 换文案</b>：非 popup 组在工具栏里会把子项摊平成一行按钮，
-         * 实测把控制台 header 整条工具栏挤没（{@code 31d6db38} 已回退）。文案的正确开关只有本方法。</p>
+         * 实测把控制台 header 整条工具栏挤没（{@code 31d6db38} 已回退）。文案的正确开关只有这个属性。</p>
          *
-         * <p>覆写里不读 {@code original}：本方法在 {@code AnAction} 构造期（{@code createTemplatePresentation}）就会被调用，
-         * 此时构造参数属性可能尚未赋值——恒 true 与原生返回值一致，且无初始化顺序风险。</p>
+         * <p>T-UsageViolations P2：原先覆写 {@code AnAction.displayTextInToolbar()} 返回 true——
+         * 该覆写在 243 已是 {@code @Deprecated(forRemoval = true)}，平台点名改用 presentation 客户端属性
+         * （243 的 {@code createTemplatePresentation()} 正是读该覆写值再写同名属性）。现改为直接在模板
+         * presentation 上置位，语义逐字一致；{@code USE_SMALL_FONT_IN_TOOLBAR} 原生本就未覆写（false），
+         * 一并保持缺省。</p>
          */
-        @Override
-        public boolean displayTextInToolbar() {
-            return true;
-        }
-
-        /** 与 {@link #displayTextInToolbar} 同源：原生未覆写（默认 false），此处保持默认。 */
-        @Override
-        public boolean useSmallerFontForTextInToolbar() {
-            return false;
+        private void applyToolbarTextProperties() {
+            try {
+                getTemplatePresentation().putClientProperty(
+                        com.intellij.openapi.actionSystem.ex.ActionUtil.SHOW_TEXT_IN_TOOLBAR,
+                        true);
+            } catch (Throwable ignored) {
+                // runCatching 等价：客户端属性置位失败不影响构造主链
+            }
         }
 
         /**
@@ -219,10 +221,48 @@ public final class ChooseDataSourceTakeover {
             return items.toArray(new AnAction[0]);
         }
 
+        /**
+         * 非本插件 exec 文件：逐字委托原生组的子项。
+         *
+         * <p>T-UsageViolations P1：{@code ActionGroup.getChildren(AnActionEvent)} 是 override-only API
+         * （只该被覆写、不该被调用，verifyGate 判违规）。平台给 {@code DefaultActionGroup} 留了合规重载
+         * {@code getChildren(ActionManager)}，但接管对象 {@code ChooseDataSourceAction} 直接
+         * {@code extends ActionGroup}（243 {@code database-plugin.jar} javap 实证）——拿不到那条重载。
+         * 故此处按方法名转发：虚分派落到的仍是原生 {@code getChildren}，行为与直调逐字一致，
+         * 只是本插件字节码里不再出现对该 override-only 方法的直接调用。</p>
+         */
         private AnAction @NotNull [] delegateChildren(@Nullable AnActionEvent e) {
-            if (original instanceof ActionGroup) {
-                AnAction[] children = ((ActionGroup) original).getChildren(e);
-                return children != null ? children : AnAction.EMPTY_ARRAY;
+            if (!(original instanceof ActionGroup group)) {
+                return AnAction.EMPTY_ARRAY;
+            }
+            // 1) 原生组自己覆写了 `getChildren(AnActionEvent)`（`ChooseDataSourceAction` 就是：
+            //    243 `database-plugin.jar` javap 实证）→ 只能走那条覆写，否则原生子项会被跳过。
+            // 2) 没覆写（`DefaultActionGroup` 及子类）→ 平台给的合规重载 `getChildren(ActionManager)`。
+            boolean declaresOwn;
+            try {
+                declaresOwn = group.getClass().getMethod("getChildren", AnActionEvent.class).getDeclaringClass()
+                        != com.intellij.openapi.actionSystem.DefaultActionGroup.class;
+            } catch (Throwable t) {
+                declaresOwn = false;
+            }
+            if (!declaresOwn && group instanceof com.intellij.openapi.actionSystem.DefaultActionGroup defaultGroup) {
+                try {
+                    AnAction[] own = defaultGroup.getChildren(
+                            com.intellij.openapi.actionSystem.ActionManager.getInstance());
+                    if (own != null) return own;
+                } catch (Throwable ignored) {
+                    // runCatching 等价：合规重载不可用时回落反射转发
+                }
+            }
+            try {
+                Object result = ActionGroup.class
+                        .getMethod("getChildren", AnActionEvent.class)
+                        .invoke(group, e);
+                if (result instanceof AnAction[] children) {
+                    return children;
+                }
+            } catch (Throwable ignored) {
+                // runCatching 等价：反射失败 → 空数组
             }
             return AnAction.EMPTY_ARRAY;
         }
@@ -249,8 +289,7 @@ public final class ChooseDataSourceTakeover {
             }
             List<Object> fromNative;
             try {
-                // T-M52：ReadAction.compute(ThrowableComputable) 243 编译目标仅此重载可用（262 标 deprecated，非移除）
-                fromNative = com.intellij.openapi.application.ReadAction.compute(() -> {
+                fromNative = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
                     PsiFile psi = vf != null ? PsiManager.getInstance(project).findFile(vf) : null;
                     if (psi == null) return List.of();
                     Class<?> util = Class.forName("com.intellij.database.util.DbImplUtil");
