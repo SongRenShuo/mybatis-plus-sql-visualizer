@@ -1380,11 +1380,22 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "库扫描不做装饰表名推断。k2j 树注：冻结版判定内核内联于用例，Java 移植提为具名函数，" +
                     "六个用例均带「自证」标注（真实站点反向验证 + 合法形态对照）。",
             ),
+            // ---- T-PrewarmWilDeadlock：同步 VFS refresh × WIRA 死锁守卫（2026-10-15） ----
+            // T-UsageViolations P6 补：EDT 冷路径去锁后白名单清零，另加规则四（main 源码不得直调 WIRA）。
             GuardEntry(
                 "convention/SyncRefreshWriteIntentGuardTest.kt",
-                listOf(DecisionFn("syncRefreshInsideWiraOffenders", FnKind.VIOLATIONS)),
-                "BGT 同步 VFS 刷新不得持写意向锁；仅豁免 Java EDT 冷路径 createTempPsiFile。" +
-                    "同文件自证覆盖泛型/强转/两种 lambda，真实预热站点还原 WIRA 后必须报错。",
+                listOf(
+                    DecisionFn("syncRefreshInsideWiraOffenders", FnKind.VIOLATIONS),
+                    DecisionFn("directWriteIntentRefs", FnKind.VIOLATIONS),
+                ),
+                "同步 VFS refresh × WriteIntentReadAction 死锁守卫：BGT 持 WIL 等刷新会话（会话推进需 " +
+                    "WIL/EDT）自锁，2026.2 真机 threadDump 全 IDE 冻结实证；P6 起 EDT 冷路径 createTempPsiFile " +
+                    "也已去锁，白名单清零（规则二反向钉「不得再包 WIRA」）。规则四（P6 新增，内核 " +
+                    "directWriteIntentRefs）：main 源码不得直调 WriteIntentReadAction——verifier 按字节码引用" +
+                    "计数，直调会被记一次 experimental usage；字符串类名（反射壳 PlatformCompatApi）涂白后不算。 " +
+                    "判定内核配同文件合成样本自证（BGT 站点必抓 / EDT 冷路径站点必抓 / 裸调不报 / " +
+                    "反射壳字符串类名不误报而真直调必抓）。" +
+                    "（k2j：扫描根 src/main/java，冷路径宿主 DataSourceSelectorResultsKt.java。）",
             ),
             GuardEntry(
                 "convention/SqlDialectEdtSourceScanTest.kt",
@@ -1418,9 +1429,11 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "PsiManager.findFile → WorkspaceFileIndex.ensureIsUpToDate）。判据六条：chooseAndPrepare " +
                     "不得直接调 createTempPsiFile（必须经 createTempPsiFileAsync）；async 三段式 + nonModal + " +
                     "revalidateOnEdt 兜底（PSI 有效性校验须在后台段完成，不得落 invokeLater 回调）；" +
-                    "revalidate 两处 PSI 判定包 ReadAction；慢段 refresh 按线程分流（BGT 裸调防 WIRA 自锁）；" +
-                    "续接链保留 failPrepareRequests 与迟到守卫 isPrepareActive（Java 侧为 Supplier.get()）。" +
-                    "自证语料=「同步直调/any 投递/缺分流/丢收口必被点名」+「合规形态不误报」。" +
+                    "revalidate 两处 PSI 判定包 ReadAction；慢段 refresh 必须裸调" +
+                    "（T-UsageViolations P6 去锁后 BGT/EDT 两支同形，不得再包 WIRA——BGT 自锁 + verifier " +
+                    "按字节码引用记 experimental usage）；续接链保留 failPrepareRequests 与迟到守卫 isPrepareActive" +
+                    "（Java 侧为 Supplier.get()）。" +
+                    "自证语料=「同步直调/any 投递/refresh 再包 WIRA/丢收口必被点名」+「合规形态不误报」。" +
                     "（k2j：扫描根 src/main/java，目标文件 DataSourceSelectorResultsKt.java。）",
             ),
             GuardEntry(
@@ -1548,7 +1561,9 @@ class GuardSelfTestCoverageMetaGuardTest {
             GuardEntry(
                 "ui/FrameJumpNavigateGuardTest.kt",
                 emptyList(),
-                "T-FrameJumpReadAction 守卫：PSI 导航走 navigatePsiUnderWriteIntent，" +
+                "T-FrameJumpReadAction 守卫：PSI 导航走 navigatePsiUnderWriteIntent（内部经 " +
+                    "PlatformCompatApi.runInWriteIntent 反射壳拿写意图锁——T-UsageViolations P6 起不得直调 " +
+                    "WriteIntentReadAction，verifier 按字节码引用计数会记 experimental usage），" +
                     "planFrameJump 不得在 EDT 直调 resolveFrameTarget（须 ReadAction.nonBlocking 委派）。" +
                     "断言内联于用例；targetSource/navigateCallOffsets/functionBodyRange/" +
                     "openFileDescriptorReceiverStart 为夹具，非 Boolean 谓词、非违规点集合形态；" +
@@ -1599,6 +1614,46 @@ class GuardSelfTestCoverageMetaGuardTest {
                     "故按 HELPER 登记。master 侧靠 sharedFieldCarrierViolations 的转发边覆盖；" +
                     "k2j 树未移植该守卫，本轮在同文件补 `testFnSitesSelfTest` 最小样本自证，" +
                     "避免无调用边却长期豁免。",
+            ),
+            GuardEntry(
+                "ui/gutter/PositiveCacheCapGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep36 券01 定向单测（2026-12-14）：应用级 locationHash 正缓存家族（IbatisCallSitePreview " +
+                    "的 resolvedCallSiteKeys / densityLoggedKeys / projectGateCache、IbatisCallSiteTargets.budgetLoggedKeys、" +
+                    "MapperNav 两侧 resolvedClassKeys / resolvedMapperClassKeys）的帽语义——超帽整包清空 + " +
+                    "projectGateCache 同 locationHash 旧 rootModCount 键清除。断言全部内联在 @Test（平台夹具直驱生产写入边），" +
+                    "无 Boolean 形态谓词、无「返回违规点/站点集合」的具名判定内核，故 decisionFns 留空；" +
+                    "灵敏度=删掉任一写入边的超帽清空行 → resolvedCallSiteKeys 经生产写入边用例恰红；" +
+                    "删掉 gateCachePut 的同工程旧键清除 → 旧键残留断言恰红。",
+            ),
+            GuardEntry(
+                "convention/DialogButtonTextLocalizationGuardTest.kt",
+                listOf(
+                    DecisionFn("dialogButtonViolations", FnKind.VIOLATIONS),
+                    DecisionFn(
+                        "okLocalizedInCreateActions",
+                        FnKind.HELPER,
+                        "形态谓词（返回 Boolean，不是判定内核）：判断覆盖 createActions 的子类是否按插件 bundle " +
+                            "设了 OK 按钮文案；被 dialogButtonViolations 调用。",
+                        via = listOf("dialogButtonViolations"),
+                    ),
+                    DecisionFn(
+                        "cancelLocalizedInCreateActions",
+                        FnKind.HELPER,
+                        "形态谓词（返回 Boolean，不是判定内核）：判断覆盖 createActions 的子类是否按插件 bundle " +
+                            "设了 Cancel 按钮文案；被 dialogButtonViolations 调用。",
+                        via = listOf("dialogButtonViolations"),
+                    ),
+                ),
+                "对话框按钮文案本地化守卫（2026-12-15，用户再次报障「弹窗右下角两个按钮是英文」）：" +
+                    "扫描声明 `: DialogWrapper(` 的 src/main 源文件——未覆盖 createActions 的须同时设 " +
+                    "setOKButtonText/setCancelButtonText（插件 bundle）；覆盖了 createActions 且用到平台 " +
+                    "okAction/cancelAction 的须本地化（setXxxButtonText 或 putValue(Action.NAME, bundle)）。" +
+                    "判定内核 dialogButtonViolations 返回违规点清单；两个 Boolean 谓词登记为 HELPER。" +
+                    "自证（test_对话框按钮文案守卫灵敏度自证）四态：默认且未设文案必点名（2 条）、补两处 " +
+                    "set 后放行、覆盖 createActions 用平台 cancelAction 必点名（1 条）、ShareDialog 的 putValue 形态放行。" +
+                    "（k2j 树注：该守卫仍按 master 的 Kotlin 形态判据 `: DialogWrapper(` / `override fun createActions` " +
+                    "扫描，Java 生产树命中面为 0——形态翻译待后续轮次，本轮按 master 口径登记。）",
             ),
         )
     }
