@@ -49,7 +49,12 @@ public final class AgentEventAdapter {
         return receivedCount.get();
     }
 
+    /** {@code toEntry(event, null)} 的默认参重载（Kotlin 默认参 {@code identity = null} 的 Java 等价）。 */
     public static LogSqlEntry toEntry(AgentEvent event) {
+        return toEntry(event, null);
+    }
+
+    public static LogSqlEntry toEntry(AgentEvent event, LaunchIdentity identity) {
         List<Triple<Integer, String, String>> sorted = new ArrayList<>(event.params());
         sorted.sort(Comparator.comparingInt(Triple::getFirst));
         List<LogSqlParam> params = new ArrayList<>();
@@ -65,6 +70,13 @@ public final class AgentEventAdapter {
         // 无账本/无交集原值返回（诚实降级）。
         long rawDurationMs = event.durationNanos() / 1_000_000L;
         long durationMs = DebuggerSuspendTracker.compensatedDurationMs(event.timestamp(), rawDurationMs);
+        // T-SlowQueryNetAttribution T1（BB-0009）：端点键 `host:port`——网络基线归因的查询键。
+        // 与 databaseName 同源（event.url）且同走 JdbcUrlDialects.targetOf（凭据解析期已剔除）；
+        // 端口缺失/畸形 → null（不猜默认端口），该条目不做网络归因。
+        JdbcUrlTarget target = JdbcUrlDialects.targetOf(event.url());
+        String networkEndpoint = cn.song.mybatisplus.visualizer.log.NetworkLatencyAttribution.endpointKey(
+                target != null ? target.host() : null,
+                target != null ? target.port() : null);
         return new LogSqlEntry(
             event.sql(),
             restored,
@@ -102,7 +114,18 @@ public final class AgentEventAdapter {
             // 通道归因打标——agent 事件适配产物恒为 AGENT
             CaptureProvenance.AGENT,
             // T-HdAbsorb D215：agent 纳秒级计时恒为精确档（停驻补偿只收紧精度、不改测量来源）
-            DurationKind.EXECUTION);
+            DurationKind.EXECUTION,
+            // T-SourceFrameAlignment：候选方法名透传（入库期换帧据此把 `类名#方法名` 一起换掉）
+            event.candidateMethods(),
+            // F3：前缀剔空回退标记透传（来源段据此加 ⚠已按前缀过滤，不留空也不假装没被过滤过）
+            event.frameFallback(),
+            // T-SourceFrameAlignment：工程内无源码标记入库期才置位（事件到达时为 false）
+            false,
+            // T-SlowQueryNetAttribution T1（BB-0009）：网络基线归因端点（host:port；无端口 → null）
+            networkEndpoint,
+            // T-LogLaunchIdentity：会话启动身份（清洗后写入；无身份/缺一半 → null，渲染侧如实降级）
+            LaunchIdentityKt.cleanLaunchIdentityPart(identity != null ? identity.moduleName() : null),
+            LaunchIdentityKt.cleanLaunchIdentityPart(identity != null ? identity.mainClass() : null));
     }
 
     /**
