@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerPerfAdviceTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerPerfAdviceTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.sql.Dialect;
@@ -61,7 +61,7 @@ public class SqlVisualizerPerfAdviceTool extends McpToolsetSupport {
         idempotentHint = McpToolHintValue.TRUE
     )
     public McpToolTextResult sqlv_perf_advice(String sql) {
-        return audit("sqlv_perf_advice", () -> perfAdvice(sql, resolveDialectOrNull()));
+        return audit("sqlv_perf_advice", () -> McpEnvelope.exact(perfAdvice(sql, resolveDialectOrNull())));
     }
 
     /** {@link #perfAdvice(String, Dialect)} 的方言未知形态（Kotlin 默认参数重载链）。 */
