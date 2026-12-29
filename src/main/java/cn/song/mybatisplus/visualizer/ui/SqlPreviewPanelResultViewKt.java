@@ -762,6 +762,11 @@ public final class SqlPreviewPanelResultViewKt {
         if (result.getEwFragmentSource() != null) {
             metaParts.add(result.getEwFragmentSource());
         }
+        // T-RawWrapperEntity P1：实体回推来历——裸 wrapper 的表名来自消费方法形参的泛型，
+        // 不是用户写的；meta 行把这件事摆明，用户不必怀疑插件在猜。
+        if (result.getEntityOrigin() != null) {
+            metaParts.add(entityOriginText(result.getEntityOrigin()));
+        }
         // T-M24-04：XML 语句元信息（类型 + parameterType）
         if (result.getXmlModel() != null) {
             cn.song.mybatisplus.visualizer.xml.XmlPreviewModel xml = result.getXmlModel();
@@ -1136,6 +1141,23 @@ public final class SqlPreviewPanelResultViewKt {
     // ==================================================================
     // T-SyncK2JMaster179 生产补漏：master SqlPreviewPanelResultView.kt 的 T-PreviewStmtTypeScope internal 函数。
     // ==================================================================
+
+    /**
+     * T-RawWrapperEntity P1：实体回推来历的可见行片段——「实体来源: 方法形参 `QueryWrapper<XxEntity>`
+     * （search 第 12 行）」。
+     *
+     * <p>行号取不到时退到不带行号的文案（不显示「第 0 行」这种噪声），与 {@link #stmtTypeSourceText} 同口径。</p>
+     */
+    @NotNull
+    public static String entityOriginText(
+            @NotNull cn.song.mybatisplus.visualizer.model.WrapperEntityOrigin origin) {
+        if (origin.getLine() > 0) {
+            return MpSqlVisualizerBundle.message("panel.meta.entityFromParam",
+                    origin.getParamTypeText(), origin.getMethodName(), origin.getLine());
+        }
+        return MpSqlVisualizerBundle.message("panel.meta.entityFromParamNoLine",
+                origin.getParamTypeText(), origin.getMethodName());
+    }
 
     /** 判型依据的可读文案（行号取不到时不显示「第 0 行」噪声）。 */
     @NotNull
