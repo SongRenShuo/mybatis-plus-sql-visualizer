@@ -368,7 +368,6 @@ public final class RenderContract {
             }
         }
 
-        List<String> unresolved = result.getUnresolvedParams() != null ? result.getUnresolvedParams() : List.of();
         List<ParamHint> hints = result.getParamHints();
         List<RenderParam> params = new ArrayList<>(unresolved.size());
         for (int index = 0; index < unresolved.size(); index++) {
@@ -390,7 +389,7 @@ public final class RenderContract {
         }
 
         String compactSql = sql == null ? null : takeIfNotBlank(result.getCompactSql());
-        String dialect = result.getRenderedDialect() != null ? result.getRenderedDialect().name() : null;
+        String dialect = result.getRenderedDialect() != null ? result.getRenderedDialect().getName() : null;
         String wrapperType = result.getWrapperType() != null ? result.getWrapperType().name() : null;
         DialectDecisionEngine.Decision decision = result.getDialectDecision();
 

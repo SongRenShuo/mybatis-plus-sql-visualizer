@@ -115,38 +115,38 @@ public final class SettingsIO {
         List<SettingsValueValidator.Violation> violations = new ArrayList<>();
         String logicDeleteValueRaw = getString(map, "logicDeleteValue");
         if (logicDeleteValueRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkLogicDeleteValue(logicDeleteValueRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkLogicDeleteValue(logicDeleteValueRaw);
             if (violation != null) violations.add(violation);
         }
         String tenantColumnNameRaw = getString(map, "tenantColumnName");
         if (tenantColumnNameRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTenantColumnName(tenantColumnNameRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkTenantColumnName(tenantColumnNameRaw);
             if (violation != null) violations.add(violation);
         }
         String tenantColumnDefaultRaw = getString(map, "tenantColumnDefault");
         if (tenantColumnDefaultRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTenantColumnDefault(tenantColumnDefaultRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkTenantColumnDefault(tenantColumnDefaultRaw);
             if (violation != null) violations.add(violation);
         }
         String tablePrefixRaw = getString(map, "tablePrefix");
         if (tablePrefixRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTablePrefix(tablePrefixRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkTablePrefix(tablePrefixRaw);
             if (violation != null) violations.add(violation);
         }
         String tableSuffixRaw = getString(map, "tableSuffix");
         if (tableSuffixRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTableSuffix(tableSuffixRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkTableSuffix(tableSuffixRaw);
             if (violation != null) violations.add(violation);
         }
         String dataPermissionMockConditionRaw = getString(map, "dataPermissionMockCondition");
         if (dataPermissionMockConditionRaw != null) {
-            SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkDataPermissionMockCondition(dataPermissionMockConditionRaw);
+            SettingsValueValidator.Violation violation = SettingsValueValidator.checkDataPermissionMockCondition(dataPermissionMockConditionRaw);
             if (violation != null) violations.add(violation);
         }
         List<Object> rulesRaw = getArray(map, "dynamicTableNameRules");
         if (rulesRaw != null) {
             for (TableNameRule rule : deserializeRules(rulesRaw)) {
-                SettingsValueValidator.Violation violation = SettingsValueValidator.INSTANCE.checkTableNameRulePattern(rule);
+                SettingsValueValidator.Violation violation = SettingsValueValidator.checkTableNameRulePattern(rule);
                 if (violation != null) violations.add(violation);
             }
         }

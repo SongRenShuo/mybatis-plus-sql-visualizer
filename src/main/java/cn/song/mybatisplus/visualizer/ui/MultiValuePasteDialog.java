@@ -204,13 +204,13 @@ class MultiValuePasteDialog extends DialogWrapper {
 
     /** 测试访问器：OK 按钮文案（断言插件语言绑定，不受 IDE 语言影响）。 */
     String okButtonTextForTest() {
-        javax.swing.JButton button = getButton(okAction);
+        javax.swing.JButton button = getButton(getOKAction());
         return button != null && button.getText() != null ? button.getText() : "";
     }
 
     /** 测试访问器：Cancel 按钮文案（断言插件语言绑定，不受 IDE 语言影响）。 */
     String cancelButtonTextForTest() {
-        javax.swing.JButton button = getButton(cancelAction);
+        javax.swing.JButton button = getButton(getCancelAction());
         return button != null && button.getText() != null ? button.getText() : "";
     }
 

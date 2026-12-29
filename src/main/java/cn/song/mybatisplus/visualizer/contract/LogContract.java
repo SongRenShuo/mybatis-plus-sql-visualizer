@@ -358,9 +358,9 @@ public final class LogContract {
             } else if (value instanceof Integer || value instanceof Long) {
                 out.append(value.toString());
             } else if (value instanceof Double number) {
-                out.append(number.isFinite() ? number.toString() : "null");
+                out.append(Double.isFinite(number) ? number.toString() : "null");
             } else if (value instanceof Float number) {
-                out.append(number.isFinite() ? number.toString() : "null");
+                out.append(Float.isFinite(number) ? number.toString() : "null");
             } else if (value instanceof Map<?, ?> map) {
                 out.append('{');
                 boolean first = true;

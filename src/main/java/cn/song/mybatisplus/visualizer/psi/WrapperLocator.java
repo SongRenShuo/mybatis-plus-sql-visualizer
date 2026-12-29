@@ -3542,7 +3542,8 @@ public final class WrapperLocator {
                                                       Project project) {
         PsiMethod method;
         try {
-            method = call.getMethodExpression().resolve();
+            PsiElement resolvedMethod = call.getMethodExpression().resolve();
+            method = resolvedMethod instanceof PsiMethod pm ? pm : null;
         } catch (Throwable ignored) {
             method = null;
         }
