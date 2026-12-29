@@ -15,12 +15,12 @@ import org.junit.Test
 class DiagnosticReportFormatterTest {
 
     private fun input(sql: String) = DiagnosticReportFormatter.buildInput(
-        sql = sql,
-        dialectName = "MySQL",
-        sources = listOf("id", "name"),
-        paramValues = mapOf("id" to "1", "name" to "Tom"),
-        tableName = "t_user",
-        source = "UserMapper.xml:12",
+        sql,
+        "MySQL",
+        listOf("id", "name"),
+        mapOf("id" to "1", "name" to "Tom"),
+        "t_user",
+        "UserMapper.xml:12",
     )
 
     @Test
