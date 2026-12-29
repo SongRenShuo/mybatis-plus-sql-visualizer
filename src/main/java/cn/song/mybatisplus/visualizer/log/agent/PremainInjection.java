@@ -105,20 +105,22 @@ public final class PremainInjection {
     }
 
     /**
-     * {@code -javaagent} VM 选项：{@code -javaagent:<jar 绝对路径>=port=<n>;logLevel=warn;stackFrames=<n>}。
+     * {@code -javaagent} VM 选项：{@code -javaagent:<jar 绝对路径>=port=<n>;logLevel=warn;stackFrames=<n>;token=<hex>}。
      *
-     * args 段直接复用 {@link AgentProtocol#agentArgs(int, String, int)}（AgentProtocol.kt:62），与 agent 侧
+     * args 段直接复用 {@link AgentProtocol#agentArgs(int, String, int, String)}（AgentProtocol.kt:62），与 agent 侧
      * {@code AgentArgs.parse}（AgentArgs.java:20-55）的 {@code k=v} 分号契约逐字对齐——两侧任一侧改动
      * 都会被 {@code AgentProtocolSyncTest} 的常量对齐守卫拦下。
      * T-StackHoverUi：{@code stackMaxFrames} 由调用方传设置值（本类保持纯函数不依赖 config 包；
      * 缺省 24 与 PluginSettings 缺省同值）。
+     * SEC-01：{@code token} 是本次运行（通道）的握手 token，随 args 下发到目标 JVM，agent 在 HELLO 回带；
+     * <b>无缺省值</b>——每个注入点都必须显式给一枚（空串会被 IDE 侧判为握手失败，等于注入了也连不上）。
      */
-    public static String vmOption(String jarPath, int port, int stackMaxFrames) {
-        return "-javaagent:" + jarPath + "=" + AgentProtocol.agentArgs(port, "warn", stackMaxFrames);
+    public static String vmOption(String jarPath, int port, int stackMaxFrames, String token) {
+        return "-javaagent:" + jarPath + "=" + AgentProtocol.agentArgs(port, "warn", stackMaxFrames, token);
     }
 
     /** {@code -javaagent} VM 选项（stackMaxFrames 缺省 24，Kotlin 默认参数的便捷重载）。 */
-    public static String vmOption(String jarPath, int port) {
-        return vmOption(jarPath, port, 24);
+    public static String vmOption(String jarPath, int port, String token) {
+        return vmOption(jarPath, port, 24, token);
     }
 }
