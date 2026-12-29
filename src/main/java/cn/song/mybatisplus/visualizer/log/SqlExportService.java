@@ -17,6 +17,9 @@ import java.util.function.UnaryOperator;
  * 文件选择，写盘在后台线程（大集不卡 EDT，第四轮 R4 口径）。
  *
  * <p>CSV：RFC 4180 口径——含逗号/引号/换行的字段双引号包裹、内部双引号加倍；首行表头。
+ * 公式注入中和（SEC-06）：CSV/TSV 单元格以 {@code =} {@code +} {@code -} {@code @} {@code \t} {@code \r}
+ * 起头时前置单引号（见 {@link #neutralizeFormula}）——导出行内容源自应用日志/数据库原文，可被第三方数据
+ * 写成公式。
  * TSV：制表符分隔，字段内 tab/换行替换为空格（TSV 无转义机制，防串列）。
  * TXT：人读形态——分隔线 + 时间/来源/耗时元信息 + 完整 SQL 原文（多行保形）。
  * SQL：可执行脚本形态（T-ExportSqlFormat，O-131/R77/D131/V154）——文件头计数注释 + 逐条
@@ -31,17 +34,43 @@ public final class SqlExportService {
     /** 表头（CSV/TSV 共用列序；TXT 用分隔线形态）。 */
     private static final List<String> HEADER = List.of("time", "source", "duration_ms", "sql");
 
-    /** CSV 字段转义：含逗号/引号/换行/回车即包裹，内部双引号加倍。 */
+    /**
+     * SEC-06（T-SecurityRedTeamV2）：公式注入触发字符——表格软件（Excel / LibreOffice / WPS）把以
+     * {@code =} {@code +} {@code -} {@code @} 起头的单元格当公式求值（{@code =cmd|'/c calc'!A0}、
+     * {@code -2+3+cmd|…}、{@code @SUM(1+1)*…}），{@code \t} / {@code \r} 起头同理（OWASP CSV Injection
+     * 口径）。导出内容源自应用日志与数据库原文，攻击者可把载荷写进字段值，用户一打开表格就可能被本机
+     * 命令执行。
+     */
+    private static final String FORMULA_TRIGGERS = "=+-@\t\r";
+
+    /**
+     * 公式注入中和：命中 {@link #FORMULA_TRIGGERS} 起头则前置一个单引号降为文本（导出说明口径）。
+     *
+     * <p>选前置 {@code '} 而非前置空格：{@code '} 是 Excel/LibreOffice/WPS 通用的「强制文本」前缀，且
+     * 不改单元格显示值；前置空格会把空格真写进内容。前缀加在 RFC 4180 引号包裹<b>之前</b>，故包裹后的
+     * 单元格内容仍以 {@code '} 起头（{@code "'=1,2"} 形态），不会被重新解释为公式。</p>
+     */
+    public static String neutralizeFormula(String value) {
+        return (!value.isEmpty() && FORMULA_TRIGGERS.indexOf(value.charAt(0)) >= 0) ? "'" + value : value;
+    }
+
+    /** CSV 字段转义：先中和公式前缀（SEC-06），再按 RFC 4180 包裹含逗号/引号/换行/回车的字段、内部双引号加倍。 */
     public static String csvField(String value) {
+        String safe = neutralizeFormula(value);
         boolean needsQuote = false;
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
+        for (int i = 0; i < safe.length(); i++) {
+            char c = safe.charAt(i);
             if (c == ',' || c == '"' || c == '\n' || c == '\r') {
                 needsQuote = true;
                 break;
             }
         }
-        return needsQuote ? "\"" + value.replace("\"", "\"\"") + "\"" : value;
+        return needsQuote ? "\"" + safe.replace("\"", "\"\"") + "\"" : safe;
+    }
+
+    /** TSV 字段：先扁平化（tab/换行/回车 → 空格，TSV 无转义机制防串列），再中和公式前缀（SEC-06）。 */
+    public static String tsvField(String value) {
+        return neutralizeFormula(value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '));
     }
 
     /** 行集格式化（四格式分发）。 */
@@ -126,18 +155,13 @@ public final class SqlExportService {
         StringBuilder sb = new StringBuilder(String.join("\t", HEADER));
         sb.append('\n');
         for (SqlExportRow r : rows) {
-            sb.append(flattenTsv(r.time())).append('\t')
-                    .append(flattenTsv(r.source())).append('\t')
-                    .append(flattenTsv(r.durationMs() != null ? r.durationMs().toString() : "")).append('\t')
-                    .append(flattenTsv(r.sql()));
+            sb.append(tsvField(r.time())).append('\t')
+                    .append(tsvField(r.source())).append('\t')
+                    .append(tsvField(r.durationMs() != null ? r.durationMs().toString() : "")).append('\t')
+                    .append(tsvField(r.sql()));
             sb.append('\n');
         }
         return sb.toString();
-    }
-
-    /** TSV 字段扁平化（无转义机制，tab/换行/回车替换为空格）。 */
-    private static String flattenTsv(String v) {
-        return v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
     }
 
     /** 逐条注释头（{@code -- === SQL #N ===} + time/source/duration 元信息行）——TXT/SQL 两格式同构共用（勿两份拷贝）。 */
@@ -235,7 +259,7 @@ public final class SqlExportService {
             case CSV:
                 return formatPortableFlat(effective, ",", SqlExportService::csvField);
             case TSV:
-                return formatPortableFlat(effective, "\t", SqlExportService::flattenTsv);
+                return formatPortableFlat(effective, "\t", SqlExportService::tsvField);
             case TXT:
                 return formatPortableTxt(effective);
             // T-ExportSqlFormat 枚举扩员波及此 when：可移植导出是 O-91 独立通道（预览面板自己的
