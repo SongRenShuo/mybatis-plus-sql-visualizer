@@ -209,7 +209,7 @@ class XmlGapEditingAssistTest : BasePlatformTestCase() {
             )
             assertEquals(
                 "前置读数：注入语言是 MpSqlMapper",
-                SqlMapperLanguage.id,
+                SqlMapperLanguage.INSTANCE.id,
                 injectedFile.language.id,
             )
             // 片段坐标：注入片段文本是「语句文本去首尾空白」，故 `SELECT` 的起点在片段里另有其值。
