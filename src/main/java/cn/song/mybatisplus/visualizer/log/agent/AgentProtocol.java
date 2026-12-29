@@ -26,7 +26,15 @@ public final class AgentProtocol {
     /** 配置帧（IDE → agent）：禁用开关/脱敏开关下发。 */
     public static final int CMD_CONFIG = 3;
 
-    /** 握手帧：agent 连接后首帧，body {@code {"pid":<n>}}。 */
+    /**
+     * 握手帧：agent 连接后首帧，body {@code {"pid":<n>,"token":"<hex>"}}。
+     *
+     * <p>SEC-01：body 由 {@code {"pid":<n>}} 扩键为「pid + 每会话 token」（见 {@link #helloBody} /
+     * {@link #parseHello}）——loopback 监听端口对本机任意进程可达，只认「谁先连上」等于零认证（读循环对
+     * CMD_EVENT 无任何对端校验）。token 由 IDE 侧每会话随机生成、随 args 下发（{@link #agentArgs}），
+     * agent 在 HELLO 回带；IDE 侧未通过校验前丢弃一切非 HELLO 帧，校验失败即拒连。<b>旧 agent 不做兼容</b>：
+     * agent jar 内嵌在本插件产物里（{@code AgentManager.AGENT_RESOURCE}），两侧恒同版本分发，无跨版本组合。
+     */
     public static final int CMD_HELLO = 4;
 
     /**
@@ -69,19 +77,119 @@ public final class AgentProtocol {
      * T-StackHoverUi：追加 {@code stackFrames}（调用栈快照总帧数；旧 agent 的 AgentArgs.parse 容忍未知键）。
      * 缺省 24 与 PluginSettings.DEFAULT_ENHANCED_CAPTURE_STACK_MAX_FRAMES 同值
      * （协议层不反向依赖 config 包；生产调用方一律显式传设置值）。
+     *
+     * <p>SEC-01：追加每会话 {@code token}（{@link #newSessionToken} 生成；agent 侧 {@code AgentArgs.getToken()}
+     * 读入并在 HELLO 回带）。<b>无缺省值</b>——每个下发点都必须显式决定 token，避免「忘了传 → 静默空串」的
+     * fail-open 形态；跨侧键集合由 {@code AgentArgsParityTest} 与 {@code AgentProtocolSyncTest} 双守卫锁定。
      */
-    public static String agentArgs(int port, String logLevel, int stackMaxFrames) {
-        return "port=" + port + ";logLevel=" + logLevel + ";stackFrames=" + stackMaxFrames;
+    public static String agentArgs(int port, String logLevel, int stackMaxFrames, String token) {
+        return "port=" + port + ";logLevel=" + logLevel + ";stackFrames=" + stackMaxFrames + ";token=" + token;
     }
 
     /** loadAgent 参数串（stackMaxFrames 缺省 24，Kotlin 默认参数的便捷重载）。 */
-    public static String agentArgs(int port, String logLevel) {
-        return agentArgs(port, logLevel, 24);
+    public static String agentArgs(int port, String logLevel, String token) {
+        return agentArgs(port, logLevel, 24, token);
     }
 
     /** loadAgent 参数串（logLevel 缺省 warn，Kotlin 默认参数的便捷重载）。 */
-    public static String agentArgs(int port) {
-        return agentArgs(port, "warn");
+    public static String agentArgs(int port, String token) {
+        return agentArgs(port, "warn", token);
+    }
+
+    // ---------- SEC-01：环回 Agent 会话认证（每会话 token） ----------
+
+    /** 每会话 token 的随机字节数（十六进制长度 = 2 倍，见 {@link #SESSION_TOKEN_HEX_LEN}）。 */
+    public static final int SESSION_TOKEN_BYTES = 16;
+
+    /** token 的十六进制长度（32 位小写十六进制）——两侧（agent 回显 / IDE 严格解析）同口径。 */
+    public static final int SESSION_TOKEN_HEX_LEN = SESSION_TOKEN_BYTES * 2;
+
+    /** 进程级 CSPRNG（{@code SecureRandom} 线程安全；不为每次会话新建实例）。 */
+    private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
+
+    private static final String HEX_DIGITS = "0123456789abcdef";
+
+    /**
+     * SEC-01：每会话随机 token（{@code SecureRandom}，{@link #SESSION_TOKEN_HEX_LEN} 位小写十六进制）。
+     *
+     * <p>为什么每会话一枚而不是进程级常量：token 随 args 下发到<b>目标 JVM</b>（attach 的 loadAgent 参数
+     * / premain 的 {@code -javaagent} 参数），进程级常量会让「同机任一进程连上监听口」重新变成默认可入；
+     * 每会话一枚后，只有收到本会话 args 的那个 JVM 才回得出正确 HELLO。
+     */
+    public static String newSessionToken() {
+        byte[] bytes = new byte[SESSION_TOKEN_BYTES];
+        SECURE_RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(SESSION_TOKEN_HEX_LEN);
+        for (byte b : bytes) {
+            int v = b & 0xFF;
+            sb.append(HEX_DIGITS.charAt(v >>> 4));
+            sb.append(HEX_DIGITS.charAt(v & 0x0F));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * SEC-01：HELLO body（agent 侧 {@code SenderLoop.helloBody} 逐字节同形）：
+     * {@code {"pid":<n>,"token":"<hex>"}}——键序固定、无空格，与 CONFIG ACK body 同一书写纪律。
+     */
+    public static String helloBody(long pid, String token) {
+        return "{\"pid\":" + pid + ",\"token\":\"" + token + "\"}";
+    }
+
+    /** SEC-01：HELLO 严格形态（键序固定、无空格、token 为定长小写十六进制）。 */
+    private static final java.util.regex.Pattern HELLO_REGEX = java.util.regex.Pattern.compile(
+            "\\{\"pid\":(\\d+),\"token\":\"([0-9a-f]{" + SESSION_TOKEN_HEX_LEN + "})\"\\}");
+
+    /**
+     * SEC-01：HELLO 解析产物（agent 自报 pid + 回带 token）。
+     *
+     * @param pid   agent 自报进程号
+     * @param token agent 回带的每会话 token
+     */
+    public record Hello(
+        /** agent 自报进程号。 */
+        long pid,
+        /** agent 回带的每会话 token。 */
+        String token
+    ) {
+    }
+
+    /**
+     * SEC-01：严格解析 HELLO body；任何偏差（缺键、错序、空格、非十六进制 token）返回 null。
+     * 不抛异常——畸形帧由调用方按「认证失败」处理（拒连），不构成崩读循环的理由。
+     */
+    public static Hello parseHello(String body) {
+        java.util.regex.Matcher m = HELLO_REGEX.matcher(body);
+        if (!m.matches()) {
+            return null;
+        }
+        Long pid = toLongOrNull(m.group(1));
+        if (pid == null) {
+            return null;
+        }
+        return new Hello(pid, m.group(2));
+    }
+
+    /**
+     * SEC-01：token 比对（恒定时间，{@code MessageDigest.isEqual}）。
+     *
+     * <p>{@code expected} 为空即判不通过——<b>fail closed</b>：没有期望 token 的会话不接受任何握手
+     * （旧 agent / 配置缺失形态一律拒连，不做「无 token 就放行」的兼容）。
+     */
+    public static boolean tokenMatches(String expected, String actual) {
+        if (expected.isEmpty()) return false;
+        return java.security.MessageDigest.isEqual(
+            expected.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            actual.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Kotlin {@code String.toLongOrNull} 等价：非整数/溢出 Long 返回 null。 */
+    private static Long toLongOrNull(String s) {
+        try {
+            return Long.valueOf(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** CONFIG 帧 body：禁用/脱敏开关（agent 侧极简 contains 解析对应——键序固定）。 */
