@@ -45,14 +45,26 @@ class SqlPreviewPanelTabReattachRestoreTest : BasePlatformTestCase() {
     }
 
     private fun result() = PreviewResult(
-        sql = "select id, name from t where id = 1",
-        compactSql = "select id,name from t where id=1",
-        unresolvedParams = emptyList(),
-        paramTable = null,
-        wrapperType = WrapperType.LAMBDA_QUERY,
-        tableName = "t",
-        columns = listOf("id", "name"),
-        candidateTables = emptyList(),
+        "select id, name from t where id = 1",
+        "select id,name from t where id=1",
+        emptyList(),
+        null,
+        WrapperType.LAMBDA_QUERY,
+        "t",
+        null,
+        listOf("id", "name"),
+        emptyMap(),
+        null,
+        null,
+        emptyList(),
+        emptyList(),
+        null,
+        null,
+        emptyMap(),
+        null,
+        null,
+        null,
+        null,
     )
 
     /**
@@ -70,7 +82,7 @@ class SqlPreviewPanelTabReattachRestoreTest : BasePlatformTestCase() {
     fun testTabSwitchBackRestoresPreviewEditor() {
         val panel = SqlPreviewPanel(project)
         try {
-            panel.showResult(result())
+            SqlPreviewPanelResultViewKt.showResult(panel, result())
             val before = panel.editorForTest()
             assertNotNull("前置：解析后应有预览编辑器", before)
             val beforeText = before!!.document.text
@@ -99,7 +111,7 @@ class SqlPreviewPanelTabReattachRestoreTest : BasePlatformTestCase() {
     fun testReattachWithEditorPresentIsNoOp() {
         val panel = SqlPreviewPanel(project)
         try {
-            panel.showResult(result())
+            SqlPreviewPanelResultViewKt.showResult(panel, result())
             val before = panel.editorForTest()
             assertNotNull("前置：解析后应有预览编辑器", before)
 
@@ -130,7 +142,7 @@ class SqlPreviewPanelTabReattachRestoreTest : BasePlatformTestCase() {
         val panel = SqlPreviewPanel(project)
         val fakeConsole = JLabel("console")
         try {
-            panel.showResult(result())
+            SqlPreviewPanelResultViewKt.showResult(panel, result())
             panel.removeNotify()
             assertNull("前置：切走后编辑器已释放", panel.editorForTest())
 
