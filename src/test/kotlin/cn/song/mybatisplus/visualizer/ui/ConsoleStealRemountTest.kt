@@ -38,7 +38,7 @@ class ConsoleStealRemountTest : BasePlatformTestCase() {
                 panel.consoleHostForTest(), console.parent,
             )
         } finally {
-            panel.clear()
+            SqlPreviewPanelSqlViewKt.clear(panel)
             panel.dispose()
         }
     }
@@ -53,7 +53,7 @@ class ConsoleStealRemountTest : BasePlatformTestCase() {
             assertSame("未被打扰时同实例嵌入不应重挂", host, console.parent)
             assertSame("未被打扰时 embeddedConsole 不变", console, panel.embeddedConsoleForTest())
         } finally {
-            panel.clear()
+            SqlPreviewPanelSqlViewKt.clear(panel)
             panel.dispose()
         }
     }
@@ -100,7 +100,7 @@ class ConsoleStealRemountTest : BasePlatformTestCase() {
         } finally {
             cn.song.mybatisplus.visualizer.execute.ResultReclaimCoordinator.quietMs = quietBefore
             cn.song.mybatisplus.visualizer.execute.DataSourceSelector.preparedResultComponent = null
-            panel.clear()
+            SqlPreviewPanelSqlViewKt.clear(panel)
             panel.dispose()
         }
     }
