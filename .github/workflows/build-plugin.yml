@@ -79,6 +79,12 @@ jobs:
         shell: pwsh
 
     steps:
+      - name: 通知开发看板（CI 启动）
+        # 长效账号令牌（scope=dev-board:sync），让看板在 run 刚创建时就采到运行中状态
+        env:
+          DEV_BOARD_SYNC_TOKEN: ${{ secrets.DEV_BOARD_SYNC_TOKEN }}
+        run: ./dev-support/sync-dev-board.ps1
+
       - name: 检出目标分支
         uses: actions/checkout@v6
         with:
@@ -1177,6 +1183,12 @@ jobs:
 
           "GitHub Release ``$tag``：分支 $env:RELEASE_BRANCH @ $headSha，正文＝本版 change notes（$($bullets.Count) 条）+ 历史折叠（$historyVersions 版 / $historyBullets 条）+ 元信息与反馈，完整说明 $notesUrl" |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: 同步开发看板（发行完成）
+        # 长效账号令牌（scope=dev-board:sync），发行一完成立即刷新看板，不等 5 分钟 cron
+        env:
+          DEV_BOARD_SYNC_TOKEN: ${{ secrets.DEV_BOARD_SYNC_TOKEN }}
+        run: ./dev-support/sync-dev-board.ps1
 
   registry:
     # 与 publish 并行：两者只共享 gate 这一个前置，谁先跑完都不影响对方，发行总时长不变。
