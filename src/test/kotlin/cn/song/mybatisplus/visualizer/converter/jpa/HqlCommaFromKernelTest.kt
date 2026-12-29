@@ -28,30 +28,30 @@ import org.junit.Test
 class HqlCommaFromKernelTest {
 
     private val wmsA = TableInfo(
-        entityClassName = "WmsA",
-        tableName = "Wms_A",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsA",
+        "Wms_A",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
         ),
     )
 
     /** 副表：真实表名 `wms_b`；`wmsId` 与根表同名（暴露「借用根表列」），`asnCode` 是根表没有的列。 */
     private val wmsB = TableInfo(
-        entityClassName = "WmsB",
-        tableName = "wms_b",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsB",
+        "wms_b",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
             ColumnInfo("asnCode", "asn_code"),
         ),
     )
 
     private val wmsC = TableInfo(
-        entityClassName = "WmsC",
-        tableName = "wms_c",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsC",
+        "wms_c",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("cCode", "c_code"),
         ),
     )
@@ -68,7 +68,7 @@ class HqlCommaFromKernelTest {
     }
 
     private fun convert(hql: String, resolveEntity: (String) -> TableInfo? = ::resolve): HqlConverter.Result =
-        HqlConverter.convertWithEntityResolver(hql, wmsA, resolveEntity = resolveEntity)
+        HqlConverter.convertWithEntityResolver(hql, wmsA, resolveEntity)
 
     // ------------------------------------------------------------------
     // 1. 逗号两表：副表换表名 + 副表属性映射 + 根表属性照旧
