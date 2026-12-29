@@ -27,7 +27,7 @@ class LaunchIdentitySessionBindingTest : BasePlatformTestCase() {
         super.setUp()
         serviceState = SqlLogManagerProjectState.capture(logManager())
         logManager().setCapturingForTest(true)
-        logManager().entries.paused = false
+        logManager().entries.setPaused(false)
         SqlCaptureGate.paused.set(false)
     }
 
@@ -55,13 +55,17 @@ class LaunchIdentitySessionBindingTest : BasePlatformTestCase() {
             project,
             pid,
             accepted,
-            onStateChange = {},
-            clockMs = { System.currentTimeMillis() },
+            Runnable { },
+            java.util.function.LongSupplier { System.currentTimeMillis() },
+            Runnable { },
+            java.util.function.BiConsumer<Long, Runnable> { _, _ -> },
+            Runnable { },
+            java.util.function.BooleanSupplier { false },
             // SEC-01：本类只测身份绑定，直发 EVENT 不经 HELLO 握手——按 accept 链「首帧已校验」的
             // 合流态构造（expectedToken 占位 + initialHelloVerified=true），否则 pre-HELLO 门会丢弃事件。
-            expectedToken = "test-token",
-            initialHelloVerified = true,
-            launchIdentity = identity,
+            "test-token",
+            true,
+            identity,
         ).also { it.listenActiveProvider = { true } }
     }
 
