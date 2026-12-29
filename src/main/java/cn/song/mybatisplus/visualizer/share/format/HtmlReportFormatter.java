@@ -1,3 +1,4 @@
+// T-SyncK2JMaster183 对齐 master 19cd0e81d（SEC-03：HTML 转义统一走 HtmlEscape，补齐 tableName/dialect/参数来源三处插值）
 package cn.song.mybatisplus.visualizer.share.format;
 
 import cn.song.mybatisplus.visualizer.ui.highlight.SqlHighlightColors;
@@ -85,10 +86,10 @@ public final class HtmlReportFormatter {
         sb.append("<h1>SQL Report</h1>\n");
         sb.append("<div class=\"meta\">\n");
         if (tableName != null) {
-            sb.append("<span>Table: <b>").append(tableName).append("</b></span>\n");
+            sb.append("<span>Table: <b>").append(HtmlEscape.escape(tableName)).append("</b></span>\n");
         }
         if (dialect != null) {
-            sb.append("<span>Dialect: <b>").append(dialect).append("</b></span>\n");
+            sb.append("<span>Dialect: <b>").append(HtmlEscape.escape(dialect)).append("</b></span>\n");
         }
         sb.append("<span>Generated: <b>").append(timestamp).append("</b></span>\n");
         sb.append("</div>\n");
@@ -152,33 +153,10 @@ public final class HtmlReportFormatter {
         return null;
     }
 
-    /** HTML 特殊字符转义。 */
+    /** HTML 特殊字符转义（SEC-03：统一走 {@link HtmlEscape}）。 */
     @NotNull
     private String escapeHtml(@NotNull String text) {
-        StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            switch (ch) {
-                case '<':
-                    sb.append("&lt;");
-                    break;
-                case '>':
-                    sb.append("&gt;");
-                    break;
-                case '&':
-                    sb.append("&amp;");
-                    break;
-                case '"':
-                    sb.append("&quot;");
-                    break;
-                case '\'':
-                    sb.append("&#39;");
-                    break;
-                default:
-                    sb.append(ch);
-            }
-        }
-        return sb.toString();
+        return HtmlEscape.escape(text);
     }
 
     /** 生成参数对照表 HTML。 */
@@ -192,8 +170,8 @@ public final class HtmlReportFormatter {
         sb.append("<table><tr><th>Source</th><th>Value</th></tr>\n");
         for (String src : sources) {
             String v = paramValues.getOrDefault(src, "?");
-            sb.append("<tr><td><code>").append(src).append("</code></td><td><code>")
-                    .append(escapeHtml(v)).append("</code></td></tr>\n");
+            sb.append("<tr><td><code>").append(HtmlEscape.escape(src)).append("</code></td><td><code>")
+                    .append(HtmlEscape.escape(v)).append("</code></td></tr>\n");
         }
         sb.append("</table></div>\n");
         return sb.toString();
