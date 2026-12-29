@@ -2719,3 +2719,7 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **Seen 1（2026-12-17）**：T-DemoLayoutSync lane 在 `mpv-testing.gradle.kts` 顶层把 demo 布局表解析写成 `associate { ... require(cols.size == 2) { ... } }`，旁边就是 `File(...).readLines()` 探测——正是 L94 点名的「配置期环境硬校验」形态。合流前跑的最小门禁只有 `GuardSelfTestCoverageMetaGuardTest`（12-11 拍板的 34s 口径），`BuildScriptEnvCheckPhaseGuardTest` 不在面内，本地全绿、CI fast(2) 才红（run 49985960649，AssertionError at :122「违规 1 处」）。
 
 **规则**：改动落在 `buildSrc/` 或任何 `*.gradle.kts` 时，合流前门禁在元守卫之外**加跑** `./gradlew test --tests "cn.song.mybatisplus.visualizer.convention.BuildScriptEnvCheckPhaseGuardTest"`（约 +40s，比 CI 红一轮重推便宜得多）。修法照 L94 药方：配置期只宽容解析（坏行收集成列表过 `inputs.property`），格式硬校验（require/error/throw）挪进 `doLast` 执行期点名；本例修复见 `b4a7452`（CI 复跑 run 49989644131 全绿）。
+
+### L190 用 `drainRequestsInTest()` 模拟到点的用例，延迟别设 1ms——Linux 上会在排空前就被池化线程跑到点
+
+**Seen 1（2026-12-29）**：FR-0067 合并验收在 Ubuntu 本机复跑同九套件时，`log.LogToSqlPanelTest.testFR0066默认调度器_真Alarm到点后自动转换` 必红（全量轮、单类重跑、单例重跑各一次，断言 `真 Alarm 到点后应自动还原出 SQL：` 结果区为空），Windows 侧与 CI（Windows runner）29/0 绿。根因＝该例 `autoConvertDelayMs = 1`：1ms 到期动作先由 `POOLED_THREAD` 跑到点，`autoConvert()` 见非 EDT 走 `invokeLater` 排队（EDT 正被用例占着断言，跑不到）；`Alarm.drainRequestsInTest()` 只排空仍在 `requests` 表里的在途请求，此刻表已空。**规则**：凡靠 `Alarm.drainRequestsInTest()` 模拟「到期」的用例，防抖窗设成远超用例时长的值（本例 1 → `60_000`，语义不变：到期动作仍由 drain 同步排空），不要用 1ms 赌调度线程没抢跑；修法与三行注释见 `src/test/kotlin/cn/song/mybatisplus/visualizer/log/LogToSqlPanelTest.kt`（2026-12-29）。

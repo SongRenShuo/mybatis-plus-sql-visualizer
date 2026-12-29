@@ -448,7 +448,10 @@ class LogToSqlPanelTest : BasePlatformTestCase() {
      * 用平台测试专用 `drainRequestsInTest()` 模拟防抖到期（零墙钟等待）。
      */
     fun testFR0066默认调度器_真Alarm到点后自动转换() {
-        panel.autoConvertDelayMs = 1
+        // 防抖窗拉长到 60s：1ms 在 Linux 上会在 drainRequestsInTest 之前就被池化线程跑到点，
+        // 动作落到 invokeLater 队列里（EDT 正被本用例占着，跑不到）⇒ 结果区为空。
+        // drainRequestsInTest 只排空仍在途的请求，延迟取值不影响「到期动作」本身。
+        panel.autoConvertDelayMs = 60_000
         panel.setInputForTest(myBatisLog)
         val alarm = panel.autoConvertAlarmForTest()
         assertTrue("粘贴后 Alarm 应有在途请求", !alarm.isEmpty)
