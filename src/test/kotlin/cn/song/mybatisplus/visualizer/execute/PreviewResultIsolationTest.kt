@@ -72,7 +72,7 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
      * 客户端属性，不再调那条已删掉的覆写。
      */
     fun test接线_接管组声明工具栏显示文案() {
-        val group = ChooseDataSourceTakeoverGroup(com.intellij.openapi.actionSystem.DefaultActionGroup())
+        val group = ChooseDataSourceTakeover.ChooseDataSourceTakeoverGroup(com.intellij.openapi.actionSystem.DefaultActionGroup())
         assertEquals(
             "平台按该客户端属性选 ActionButtonWithText（243 app-client.jar 实证）",
             java.lang.Boolean.TRUE,
@@ -94,7 +94,7 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
         sp.setSize(400, 600)
         bottom.minimumSize = java.awt.Dimension(400, 160)
 
-        DataSourceSelector.applyConsoleBottomCollapse(sp, true)
+        DataSourceSelectorResultsKt.applyConsoleBottomCollapse(sp, true, "")
         assertEquals("折叠必须把 160px 兜底让出来", 0, bottom.minimumSize.height)
         assertTrue(
             "折叠后 divider 必须落到底（旧实现被钳在 ~0.67），实际 ${sp.dividerLocation}/${sp.height}",
@@ -103,10 +103,10 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
 
         // 折叠态下非 force 的自动校正必须让路，否则任何 resize 都把结果栏弹回来
         val collapsedAt = sp.dividerLocation
-        DataSourceSelector.realignDividerOnce(sp, force = false)
+        DataSourceSelectorResultsKt.realignDividerOnce(sp, false)
         assertEquals("折叠态不得被自动校正展开", collapsedAt, sp.dividerLocation)
 
-        DataSourceSelector.applyConsoleBottomCollapse(sp, false)
+        DataSourceSelectorResultsKt.applyConsoleBottomCollapse(sp, false, "")
         assertEquals("展开时恢复最小高度兜底", 160, bottom.minimumSize.height)
         assertTrue("展开后 divider 回到 ~0.6", sp.dividerLocation in (sp.height * 55 / 100)..(sp.height * 65 / 100))
     }
@@ -124,7 +124,7 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
         bottom.minimumSize = java.awt.Dimension(400, 160)
 
         // 小高度时折叠（真机时序：布局未完成先折一次）
-        DataSourceSelector.applyConsoleBottomCollapse(sp, true)
+        DataSourceSelectorResultsKt.applyConsoleBottomCollapse(sp, true, "")
         assertEquals("折叠时 resizeWeight 必须置 1.0", 1.0, sp.resizeWeight, 1e-9)
 
         // 随后对话框完成布局：高度从 150 涨到 600
@@ -156,20 +156,20 @@ class PreviewResultIsolationTest : BasePlatformTestCase() {
         val sp = javax.swing.JSplitPane(javax.swing.JSplitPane.VERTICAL_SPLIT, top, bottom)
         sp.setSize(400, 600)
         bottom.minimumSize = java.awt.Dimension(400, 160)
-        DataSourceSelector.applyConsoleBottomCollapse(sp, true)
+        DataSourceSelectorResultsKt.applyConsoleBottomCollapse(sp, true, "")
 
         // 模拟 DBN 把结果组件抢走：split 底部被置空
         sp.bottomComponent = null
-        val reclaimed = DataSourceSelector.reclaimResultBottom(
+        val reclaimed = DataSourceSelectorResultsKt.reclaimResultBottom(
             sp,
             bottom,
             longArrayOf(0L, 0L),
             Logger.getInstance(PreviewResultIsolationTest::class.java),
-            force = true,
+            true,
         )
 
         assertTrue("夹具前提：回收守卫确实抢回了结果组件", reclaimed)
-        val host = resultHostOf(sp)
+        val host = DataSourceSelectorResultsKt.resultHostOf(sp)
         assertNotNull("T1：回收后 split 底部应是常驻底槽", host)
         assertEquals("折叠态下回收不得恢复 160px 兜底", 0, host!!.minimumSize.height)
         assertTrue(
