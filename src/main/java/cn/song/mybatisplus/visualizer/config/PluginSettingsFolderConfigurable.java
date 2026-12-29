@@ -155,9 +155,7 @@ public class PluginSettingsFolderConfigurable implements Configurable {
 
         // 2) 匹配的设置项内容
         for (SearchableField field : ALL_SEARCHABLE_FIELDS) {
-            String label = field.searchLabel.toLowerCase(Locale.ROOT);
-            String tooltip = field.searchTooltip.toLowerCase(Locale.ROOT);
-            if (label.contains(q) || tooltip.contains(q)) {
+            if (searchEntryMatches(query, field.searchLabel, field.searchTooltip, field.aliases)) {
                 listModel.addElement(new SearchItem.FieldItem(
                     field.searchLabel,
                     field.searchTooltip,
@@ -520,23 +518,100 @@ public class PluginSettingsFolderConfigurable implements Configurable {
         }
     }
 
-    /** 可搜索的设置项字段 */
+    /**
+     * 可搜索的设置项字段。
+     *
+     * <p>{@code aliases}＝T-SettingsSearchCjkAlias 的「检索别名」通道：给中文长文案条目补若干<b>短词</b>
+     * （如「启动类」「模块名」），使 IDE 全局设置搜索能按短词命中——平台索引按分隔符切词，
+     * 中文长句整句成一个词条，短词查询与之不等价（见 {@code PluginSettingsSearchableOptionContributor}）。
+     * 别名是<b>检索词不是界面文案</b>：不进 UI、不参与控件配对，主 label 文案不变；
+     * 文案一律放 bundle（{@code <键>.alias}，{@code |} 分隔）以免硬编码中文。</p>
+     */
     private static final class SearchableField {
 
         final String searchLabel;
         final String searchTooltip;
         final String pageLabelKey;
         final SubPageRef ref;
+        /** 检索别名（短词）；索引侧逐条独立注册，主 label 文案不受影响。 */
+        final java.util.List<String> aliases;
 
         SearchableField(String searchLabel,
                         String searchTooltip,
                         String pageLabelKey,
                         SubPageRef ref) {
+            this(searchLabel, searchTooltip, pageLabelKey, ref, java.util.List.of());
+        }
+
+        SearchableField(String searchLabel,
+                        String searchTooltip,
+                        String pageLabelKey,
+                        SubPageRef ref,
+                        java.util.List<String> aliases) {
             this.searchLabel = searchLabel;
             this.searchTooltip = searchTooltip;
             this.pageLabelKey = pageLabelKey;
             this.ref = ref;
+            this.aliases = aliases;
         }
+    }
+
+    /**
+     * T-SettingsSearchCjkAlias：解析 bundle 里的别名串（{@code |} 分隔）为检索词清单。
+     *
+     * <p>逐项 {@code trim()}、丢空串、去重并保留首次出现顺序——bundle 是人工维护的自由文本，
+     * 多打一个 {@code |} 或重复一个词不应产生空词条/重复词条（重复注册会让索引里出现同词多条）。</p>
+     */
+    public static java.util.List<String> parseAliasList(String raw) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String part : splitOnPipe(raw)) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) out.add(trimmed);
+        }
+        return java.util.List.copyOf(out);
+    }
+
+    /** Kotlin {@code split('|')} 语义：保留空段（含尾部空段）。 */
+    private static java.util.List<String> splitOnPipe(String raw) {
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            if (raw.charAt(i) == '|') {
+                parts.add(raw.substring(start, i));
+                start = i + 1;
+            }
+        }
+        parts.add(raw.substring(start));
+        return parts;
+    }
+
+    /**
+     * T-SettingsSearchCjkAlias：页内搜索的命中判定（纯函数，供 {@code rebuildList} 与测试共用）。
+     *
+     * <p>与 IDE 全局搜索对齐三条通道：主 label、tooltip、别名。查询词按
+     * {@code trim().lowercase()} 归一（大小写/首尾空白不敏感），空查询不命中任何条目
+     * （空态由调用方单独处理）。</p>
+     *
+     * <p><b>抽成纯函数的目的</b>：命中语义是本任务的核心判据（「启动类」必须命中本条目、
+     * 无意义词必须不命中），{@code rebuildList} 依赖 Swing 组件树不便断言，纯函数可被
+     * {@code SettingsSearchAliasTest} 直接钉住，也能用于反向探针（去掉别名注册后必红）。</p>
+     */
+    public static boolean searchEntryMatches(String query, String label, String tooltip) {
+        return searchEntryMatches(query, label, tooltip, java.util.List.of());
+    }
+
+    /** 见 {@link #searchEntryMatches(String, String, String)}（带别名通道的全参形态）。 */
+    public static boolean searchEntryMatches(String query, String label, String tooltip,
+                                             java.util.List<String> aliases) {
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return false;
+        if (label.toLowerCase(Locale.ROOT).contains(q) || tooltip.toLowerCase(Locale.ROOT).contains(q)) {
+            return true;
+        }
+        for (String alias : aliases) {
+            if (alias.toLowerCase(Locale.ROOT).contains(q)) return true;
+        }
+        return false;
     }
 
     /**
@@ -772,6 +847,9 @@ public class PluginSettingsFolderConfigurable implements Configurable {
         fields.add(new SearchableField(msg("settings.log.slowQueryThreshold"), msg("settings.log.slowQueryThreshold.tip"), "settings.section.sqlLog", l));
         // T-LogMethodName：新开关必须登记（SettingsPanelSearchableGuardTest 断言一；禁入 UNINDEXED_SWITCH_KEYS）
         fields.add(new SearchableField(msg("settings.log.showMethod"), msg("settings.log.showMethod.tip"), "settings.section.sqlLog", l));
+        // T-LogLaunchIdentity：新开关必须登记（与 logShowMethodCheck 同分区；SettingsPanelSearchableGuardTest 断言一）
+        // T-SettingsSearchCjkAlias：本条目文案是中文长句，全局搜索短词不命中 ⇒ 补 bundle 别名（短词）通道
+        fields.add(new SearchableField(msg("settings.log.showLaunchIdentity"), msg("settings.log.showLaunchIdentity.tip"), "settings.section.sqlLog", l, parseAliasList(msg("settings.log.showLaunchIdentity.alias"))));
         fields.add(new SearchableField(msg("settings.log.hibernate.enabled"), msg("settings.log.hibernate.enabled.tip"), "settings.section.sqlLog", l));
         fields.add(new SearchableField(msg("settings.log.hibernate.sqlPrefix"), msg("settings.log.hibernate.sqlPrefix.tip"), "settings.section.sqlLog", l));
         fields.add(new SearchableField(msg("settings.log.hibernate.paramPrefix"), msg("settings.log.hibernate.paramPrefix.tip"), "settings.section.sqlLog", l));
@@ -807,6 +885,14 @@ public class PluginSettingsFolderConfigurable implements Configurable {
         // 断言一（禁入 UNINDEXED_SWITCH_KEYS，那是存量缺口台账）；搜「调用处/预览/图标」应能翻到该行
         fields.add(new SearchableField(msg("settings.callSitePreview"), msg("settings.callSitePreview.tip"),
                 "settings.section.ui", u));
+        // FR-0063：调用处（上一层）跳转图标开关（界面节）。新增开关必须登记——SettingsPanelSearchableGuardTest
+        // 断言一（禁入 UNINDEXED_SWITCH_KEYS，那是存量缺口台账）；搜「调用处/跳转/图标」应能翻到该行
+        fields.add(
+                new SearchableField(
+                        msg("settings.callSiteNavIcon"), msg("settings.callSiteNavIcon.tip"),
+                        "settings.section.ui", u
+                )
+        );
         // T-PagesHql：maintainPage <datasource> 源语言档（界面节）
         fields.add(new SearchableField(msg("settings.pagesSource"), msg("settings.pagesSource.tip"), "settings.section.ui", u));
         fields.add(new SearchableField(msg("settings.language"), "", "settings.section.ui", u));
@@ -908,14 +994,29 @@ public class PluginSettingsFolderConfigurable implements Configurable {
                 field.searchLabel,
                 field.searchTooltip,
                 MpSqlVisualizerBundle.message(field.pageLabelKey),
-                field.ref.id()
+                field.ref.id(),
+                field.aliases
             ));
         }
         return entries;
     }
 
-    /** IDE 设置搜索条目（{@link #ideSearchEntries()} 的元素；四元组语义见该函数 KDoc）。 */
-    public record IdeSearchEntry(String label, String tooltip, String pageDisplayName, String configurableId) {
+    /**
+     * IDE 设置搜索条目（{@link #ideSearchEntries()} 的元素；语义见该函数 KDoc）。
+     *
+     * @param label             主 label（命中时展示的文案）
+     * @param tooltip           说明文本
+     * @param pageDisplayName   搜索结果里显示的所属页面名
+     * @param configurableId    EP id（平台用它把命中映射回设置树节点）
+     * @param aliases           检索别名（短词）；索引侧逐条独立注册，主 label 文案不受影响
+     */
+    public record IdeSearchEntry(String label, String tooltip, String pageDisplayName, String configurableId,
+                                 java.util.List<String> aliases) {
+
+        /** 四元组形态（无别名）：等价 master 的 {@code aliases = emptyList()} 默认参。 */
+        public IdeSearchEntry(String label, String tooltip, String pageDisplayName, String configurableId) {
+            this(label, tooltip, pageDisplayName, configurableId, java.util.List.of());
+        }
     }
 
     private static String msg(String key) {
