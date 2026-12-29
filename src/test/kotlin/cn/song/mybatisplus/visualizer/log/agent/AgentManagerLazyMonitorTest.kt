@@ -64,6 +64,14 @@ class AgentManagerLazyMonitorTest : BasePlatformTestCase() {
             {},
             { now },
             Runnable(onUrlCaptured),
+            // SEC-01：直连会话缝——本用例不测认证面，声明「握手已通过」（生产由 accept 链校验 HELLO）。
+            // k2j 形态：scheduleConfigAckCheck / onCaptureConfirmationChanged / pausedProvider 逐位补齐。
+            { _, _ -> },
+            {},
+            { false },
+            AgentProtocol.newSessionToken(),
+            true,
+            null,
         )
     }
 
