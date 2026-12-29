@@ -2,7 +2,7 @@
 package cn.song.mybatisplus.visualizer.ui.highlight;
 
 import cn.song.mybatisplus.visualizer.execute.JdbcUrlDatabase;
-import com.intellij.openapi.application.ReadAction;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 
@@ -611,7 +611,7 @@ public final class DatabaseSchemaResolver {
         if (!isDatabaseAvailable()) {
             return TableMeta.EMPTY;
         }
-        return ReadAction.compute(() -> tryCompute(project, tableName));
+        return ReadActionCompatKt.computeReadAction(() -> tryCompute(project, tableName));
     }
 
     /**
@@ -643,7 +643,7 @@ public final class DatabaseSchemaResolver {
         if (sources == null) return Map.of();
         if (sources.isEmpty()) return Map.of();
         List<String> raws = new ArrayList<>(rawSet);
-        return ReadAction.compute(() -> resolveBatchFromSources(raws, sources, null));
+        return ReadActionCompatKt.computeReadAction(() -> resolveBatchFromSources(raws, sources, null));
     }
 
     /**
