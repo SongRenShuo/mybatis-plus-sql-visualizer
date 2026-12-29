@@ -136,7 +136,7 @@ class MpjWrapperApiTest {
                 ),
             ),
             groupBy = listOf(ColumnRef("t", "id")),
-            having = Condition.Simple(ColumnRef("cnt"), ">", SqlValue.Literal("1")),
+            having = Condition.Simple(ColumnRef("cnt"), ">", SqlValue.Literal("1"), null),
             orderBy = listOf(OrderByItem(ColumnRef("t", "id"), true)),
         )
 
@@ -169,6 +169,7 @@ class MpjWrapperApiTest {
                     ColumnRef("a", "street"),
                     "=",
                     SqlValue.Literal("'x'", "x"),
+                    null,
                 ),
             ),
             joins = listOf(
