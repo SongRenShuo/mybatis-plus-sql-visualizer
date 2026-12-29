@@ -32,7 +32,7 @@ class PlatformCompatApiWriteIntentTest : BasePlatformTestCase() {
         assertTrue(
             "反射壳没解析到 WriteIntentReadAction.compute(Computable) ⇒ 生产上会静默降级到 " +
                 "runWriteAction（写锁窗口盖住整个 attachConsole）。平台契约/类名/签名变了必须在这里红",
-            PlatformCompatApi.isWriteIntentReflective,
+            PlatformCompatApi.isWriteIntentReflective(),
         )
         val app = ApplicationManager.getApplication()
         val inside = PlatformCompatApi.runInWriteIntent {
