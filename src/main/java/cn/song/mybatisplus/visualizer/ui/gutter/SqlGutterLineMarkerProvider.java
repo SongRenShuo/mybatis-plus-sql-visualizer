@@ -210,7 +210,7 @@ public class SqlGutterLineMarkerProvider implements LineMarkerProvider {
             com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread(() -> {
                 kotlin.Pair<String, Integer> anchorOrNull;
                 try {
-                    anchorOrNull = com.intellij.openapi.application.ReadAction.compute(
+                    anchorOrNull = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
                             () -> SqlGutterLineMarkerProviderKt.validatedRecentAnchor(
                                     project.getBasePath(), snapshot));
                 } catch (Throwable t) {
