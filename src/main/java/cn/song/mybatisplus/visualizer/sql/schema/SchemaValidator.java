@@ -4,7 +4,6 @@ import cn.song.mybatisplus.visualizer.execute.SqlAstParser;
 import net.sf.jsqlparser.expression.BinaryExpression;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.Function;
-import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.SignedExpression;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 import net.sf.jsqlparser.expression.operators.relational.InExpression;
@@ -250,8 +249,9 @@ public final class SchemaValidator {
                 for (Object item : expressionList) {
                     walk(item instanceof Expression expression ? expression : null);
                 }
-            } else if (expr instanceof Parenthesis parenthesis) {
-                walk(parenthesis.getExpression());
+            // T-UsageViolations P2：原先还单列 `Parenthesis -> walk(expr.expression)`——
+            // `Parenthesis extends ParenthesedExpressionList`，上一条分支已先命中，该分支不可达；
+            // 且 `Parenthesis` 自 jsqlparser 5.0 起 `@Deprecated(forRemoval)`。删除后行为不变。
             } else if (expr instanceof SignedExpression signed) {
                 walk(signed.getExpression());
             } else if (expr instanceof BinaryExpression binary) {
