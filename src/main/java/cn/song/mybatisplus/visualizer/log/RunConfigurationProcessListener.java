@@ -5,6 +5,8 @@ import com.intellij.openapi.project.Project;
 import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.messages.Topic;
 import cn.song.mybatisplus.visualizer.log.agent.AgentManager;
+import cn.song.mybatisplus.visualizer.log.agent.LaunchIdentity;
+import cn.song.mybatisplus.visualizer.log.agent.LaunchIdentityResolver;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -233,7 +235,34 @@ public final class RunConfigurationProcessListener {
 
     /** UI-007：进程启动钩子的单一转接入口（测试以 spy 断言转接，不经订阅反射链）。 */
     static void offerStartedProcess(Project project, Object handler) {
-        AgentManager.getInstance(project).onProcessAppeared(handler);
+        offerStartedProcess(project, handler, null);
+    }
+
+    /**
+     * {@link #offerStartedProcess(Project, Object)} 的带身份重载（Kotlin 默认参数 {@code identity = null}
+     * → 显式重载）。
+     *
+     * <p>T-LogLaunchIdentity S2：run profile hint 随 handler 交给 AgentManager 登记。</p>
+     */
+    static void offerStartedProcess(Project project, Object handler, LaunchIdentity identity) {
+        AgentManager.getInstance(project).onProcessAppeared(handler, identity);
+    }
+
+    /**
+     * T-LogLaunchIdentity S2：{@code processStarted} 的 {@code args[1]} 是 {@code ExecutionEnvironment}，
+     * 反射其 {@code getRunProfile()} 读「运行配置模块名 + 主类名」作为启动身份 hint
+     * （{@link LaunchIdentityResolver}）。execution 域 API 不在编译 classpath，解析全走反射、失败一律
+     * 降级 null，绝不影响挂载链。
+     */
+    private static LaunchIdentity resolveLaunchIdentityHint(Object[] args) {
+        try {
+            return LaunchIdentityResolver.resolveFromExecutionEnvironment(
+                args != null && args.length > 1 ? args[1] : null);
+        } catch (Throwable t) {
+            if (FatalErrors.isFatal(t)) throw (Error) t; // T-FP-02：fatal 透传
+            LOG.warn("processStarted: 启动身份解析失败（非致命——本次不带身份挂载）", t);
+            return null;
+        }
     }
 
     /**
@@ -288,7 +317,9 @@ public final class RunConfigurationProcessListener {
                 // T-EnhancedCaptureDefaultOn：注入确认已移除，非主配置进程同样进入挂载链；
                 // 目标身份门（UI-007）仍在 AgentManager 内把关，helper/非 Java 入口始终排除。
                 try {
-                    offerStartedProcess(project, args != null && args.length > 2 ? args[2] : null);
+                    // T-LogLaunchIdentity S2：run profile → 模块名/主类 hint，随 handler 交给 AgentManager 登记
+                    LaunchIdentity identityHint = resolveLaunchIdentityHint(args);
+                    offerStartedProcess(project, args != null && args.length > 2 ? args[2] : null, identityHint);
                 } catch (Throwable t) {
                     if (FatalErrors.isFatal(t)) throw (Error) t; // T-FP-02：fatal 透传
                     LOG.warn("processStarted: 增强捕获回调失败（project=" + project.getName() + "）", t);
