@@ -2,10 +2,13 @@ package cn.song.mybatisplus.visualizer.log;
 
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function0;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -316,5 +319,180 @@ panel.convertForTest();
             panel.statusForTest());
         assertEquals("剪贴板空不得改写输入区", "", panel.inputTextForTest());
         assertEquals("剪贴板空不得改写结果区", "", panel.resultTextForTest());
+    }
+
+    // ---------- FR-0066：输入变更后防抖自动转换（提示文案「粘贴后自动还原」的行为兑现） ----------
+
+    /**
+     * FR-0066 调度记录器：钉住「(延迟 ms, 动作)」而不钉墙钟——同 {@code SqlLogManagerFlushWindowTest}
+     * 的记录器口径（docs/LESSONS.md 2026-11-07 条：延迟化改动必须可注入 + 机制另由专项用例覆盖）。
+     */
+    private static final class AutoConvertRecorder {
+        final List<Long> delays = new ArrayList<>();
+        Function0<Unit> pending = null;
+        int scheduledCount = 0;
+        int cancelCount = 0;
+
+        void install(LogToSqlPanel panel) {
+            panel.autoConvertScheduler = (delayMs, action) -> {
+                delays.add(delayMs);
+                if (action == null) {
+                    cancelCount++;
+                    pending = null;
+                } else {
+                    scheduledCount++;
+                    pending = action;
+                }
+                return Unit.INSTANCE;
+            };
+        }
+
+        /** 模拟防抖到期：跑挂起的那一拍；无挂起返回 false。 */
+        boolean fire() {
+            Function0<Unit> task = pending;
+            if (task == null) return false;
+            pending = null;
+            task.invoke();
+            return true;
+        }
+    }
+
+    private static final String JDBC_LOG =
+        "Executing prepared SQL statement [SELECT * FROM users WHERE id = ? AND name = ?]\n" +
+            "Setting SQL statement parameter value: column index 1, parameter value [42], " +
+            "value class [java.lang.Integer], SQL type unknown\n" +
+            "Setting SQL statement parameter value: column index 2, parameter value [Alice], " +
+            "value class [java.lang.String], SQL type unknown";
+
+    private static final String MYBATIS_LOG = "==>  Preparing: SELECT * FROM user WHERE id = ?\n" +
+        "==> Parameters: 1(Long)";
+
+    /**
+     * FR-0066 主锚（反向验证锚）：反馈现场＝粘贴一段合法日志后「结果区一直为空，必须再点转换按钮」。
+     * 修复前监听体只切灰字提示显隐、从不挂转换 → 本用例（粘贴后不点按钮）结果区恒空、恰红。
+     */
+    @Test
+    public void testFR0066粘贴日志后防抖自动转换() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        panel.setInputForTest(JDBC_LOG);
+        assertEquals("防抖窗内不得同步转换（先取消再挂新拍）", "", panel.resultTextForTest());
+        assertEquals("防抖延迟应取统一常量",
+                List.of(LogToSqlPanel.AUTO_CONVERT_DELAY_MS), recorder.delays);
+        assertTrue(
+                "防抖窗应落在反馈建议的 300-500ms 区间：" + LogToSqlPanel.AUTO_CONVERT_DELAY_MS,
+                LogToSqlPanel.AUTO_CONVERT_DELAY_MS >= 300L && LogToSqlPanel.AUTO_CONVERT_DELAY_MS <= 500L);
+        assertTrue("粘贴后应挂起一拍自动转换", recorder.fire());
+        String result = panel.resultTextForTest();
+        assertTrue("粘贴后自动还原出 SQL：" + result, result.contains("id = 42"));
+        assertTrue(result, result.contains("name = 'Alice'"));
+        assertEquals(
+                MpSqlVisualizerBundle.message("logToSql.status.converted", 1),
+                panel.statusForTest());
+    }
+
+    @Test
+    public void testFR0066输入清空取消在途自动转换() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        panel.setInputForTest(MYBATIS_LOG);
+        assertEquals("粘贴后应有在途自动转换", 1, recorder.scheduledCount);
+        panel.setInputForTest("");
+        assertEquals("清空输入应取消在途请求", 1, recorder.cancelCount);
+        assertEquals("清空后不得留挂起拍", null, recorder.pending);
+        assertTrue("空输入不触发自动转换", !recorder.fire());
+        assertEquals("空输入不得写结果区", "", panel.resultTextForTest());
+    }
+
+    /**
+     * FR-0066：自动拍打在无识别条目的半成品输入上（正在打字/粘贴途中）——不刷红字状态行、
+     * 不弹诚实降级横幅；手动点转换按钮的响亮度由既有 {@code testConvertNoLogLinesShowsError} 钉住。
+     */
+    @Test
+    public void testFR0066半成品输入无识别条目时静默不刷红字() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        panel.setInputForTest("hello world 业务日志");
+        assertTrue(recorder.fire());
+        assertEquals("自动拍不得写结果区", "", panel.resultTextForTest());
+        assertEquals("自动拍不得刷红字状态行（状态行保持初始空白）", " ", panel.statusForTest());
+        assertTrue("自动拍不得弹降级横幅", !panel.degradationBannerForTest().isVisible());
+    }
+
+    /**
+     * FR-0066 去重锚：手动点「转换」已按当前输入转过 → 同文本的自动拍跳过。
+     * 探针＝只翻格式开关不重转：若自动拍重转一次，结果会变单行。
+     */
+    @Test
+    public void testFR0066手动转换后同一输入不被自动拍重复转换() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        panel.setInputForTest(MYBATIS_LOG);
+        panel.convertForTest();
+        String multiLine = panel.resultTextForTest();
+        assertTrue("默认多行格式化：" + multiLine, multiLine.contains("\n"));
+        panel.toggleFormatForTest();
+        assertTrue(recorder.fire());
+        assertEquals("同一份输入已转过——自动拍不得重转", multiLine, panel.resultTextForTest());
+    }
+
+    @Test
+    public void testFR0066剪贴板填入与列表发送后自动拍不重复转换() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        cn.song.mybatisplus.visualizer.util.UiTextClipboard.copy(MYBATIS_LOG);
+        panel.readClipboardForTest();
+        String fromClipboard = panel.resultTextForTest();
+        assertTrue(fromClipboard.contains("id = 1"));
+        panel.toggleFormatForTest();
+        assertTrue(recorder.fire());
+        assertEquals("剪贴板填入已转过——自动拍不得重转", fromClipboard, panel.resultTextForTest());
+
+        // 列表「发送到日志转 SQL」同链路（loadFromEntry 填入即转）
+        panel.toggleFormatForTest(); // 复原多行
+        LogSqlEntry entry = new LogSqlEntry(
+                "SELECT * FROM t WHERE id = ?",
+                "SELECT * FROM t WHERE id = 7",
+                List.of(new LogSqlParam("7", "Long")));
+        panel.loadFromEntryForTest(entry);
+        String fromEntry = panel.resultTextForTest();
+        assertTrue(fromEntry, fromEntry.contains("id = 7"));
+        panel.toggleFormatForTest();
+        assertTrue(recorder.fire());
+        assertEquals("列表发送已转过——自动拍不得重转", fromEntry, panel.resultTextForTest());
+    }
+
+    /**
+     * FR-0066 机制专项：默认调度器＝真 {@code Alarm}（POOLED_THREAD，parent=面板）——粘贴后确有在途请求，
+     * 用平台测试专用 {@code drainRequestsInTest()} 模拟防抖到期（零墙钟等待）。
+     */
+    @Test
+    public void testFR0066默认调度器_真Alarm到点后自动转换() throws Exception {
+        // 防抖窗拉长到 60s：1ms 在 Linux 上会在 drainRequestsInTest 之前就被池化线程跑到点，
+        // 动作落到 invokeLater 队列里（EDT 正被本用例占着，跑不到）⇒ 结果区为空。
+        // drainRequestsInTest 只排空仍在途的请求，延迟取值不影响「到期动作」本身。
+        panel.autoConvertDelayMs = 60_000;
+        panel.setInputForTest(MYBATIS_LOG);
+        com.intellij.util.Alarm alarm = panel.autoConvertAlarmForTest();
+        assertTrue("粘贴后 Alarm 应有在途请求", !alarm.isEmpty());
+        alarm.drainRequestsInTest();
+        String result = panel.resultTextForTest();
+        assertTrue("真 Alarm 到点后应自动还原出 SQL：" + result, result.contains("id = 1"));
+        assertEquals(
+                MpSqlVisualizerBundle.message("logToSql.status.converted", 1),
+                panel.statusForTest());
+    }
+
+    @Test
+    public void testFR0066面板销毁后在途自动转换被摘除() throws Exception {
+        AutoConvertRecorder recorder = new AutoConvertRecorder();
+        recorder.install(panel);
+        panel.setInputForTest(MYBATIS_LOG);
+        Function0<Unit> pendingTask = recorder.pending;
+        assertTrue(pendingTask != null);
+        panel.dispose();
+        // 注入缝绕过真实 Alarm 的取消——直接跑掉那拍，销毁守卫必须挡住（销毁后零写入）
+        pendingTask.invoke();
+        assertEquals("面板销毁后自动拍不得写结果区", "", panel.resultTextForTest());
     }
 }
