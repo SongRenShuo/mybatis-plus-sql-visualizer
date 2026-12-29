@@ -782,6 +782,39 @@ public final class SqlLogPanelKt {
                 new SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, new Color(0xD32F2F)));
     }
 
+    /**
+     * F3（T-FramePrefixDisplay）：来源段的「前缀剔空回退」后缀文案——逐字契约，测试按压字断言。
+     *
+     * <p>为什么必须可见：这个位置是<b>用户自己登记的前缀把它剔掉</b>之后才回退出来的，不标出来就会被读成
+     * 「这是一条业务 SQL 的位置」；而直接留空（修复前行为）会被读成「增强捕获没抓到来源」——
+     * 两者都是误导，标注才是第三种、也是唯一可自查的形态（用户看到它就知道该去改前缀表）。
+     *
+     * <p><b>措辞为什么是「已按前缀过滤」而不是「框架帧」</b>（T-SourceFrameAlignment 文案订正，
+     * 2026-12-14）：回退帧不一定是框架帧。用户把前缀登记得宽一点（如 {@code com.corp.} 同时覆盖框架包与业务包）
+     * 时，{@code StackLocator.locatePrefilteredFallback} 的 {@code isSelectableBusinessFrame} 会选中<b>业务帧</b>
+     * 作为主位置（实测形态 c2-iii：primary = {@code OrderServiceImpl}，而旧文案把它标成「框架帧」，等于把业务帧
+     * 说成框架帧，用户会去改前缀表却改不掉任何东西）。故文案只陈述<b>能证成的那一半</b>——「这个位置被你的前缀
+     * 过滤过」；至于它是框架还是业务，类名本身就写着，不需要我们再断言一次。
+     */
+    public static final String SOURCE_PREFIX_FALLBACK_MARK = "⚠已按前缀过滤";
+
+    /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：来源段的「回退帧在工程内无源码」后缀文案——逐字契约，
+     * 测试按压字断言。
+     *
+     * <p>与 {@link #SOURCE_PREFIX_FALLBACK_MARK} 的区别就是「能不能跳」：前者的位置在工程里能找到（点一下就到
+     * 那一行），后者的位置只是捕获现场的一行文字（JAR 里没有源码），点一下必然「找不到源码位置」。
+     * 两种状态用同一句文案就是在骗用户，所以必须分开——这也正是计划册 §七 判据 1 要的
+     * 「要么两链同源，要么显示明示不可跳转且跳转确实不动」。
+     *
+     * <p><b>为什么本句不含「已按前缀过滤」</b>（2026-12-14 二改）：本字段只在 {@code sourceFrameFallback == true}
+     * 时才置位（{@code SourceFrameAlignment}），把过滤事实重复写进本句会让它<b>包含</b>
+     * {@link #SOURCE_PREFIX_FALLBACK_MARK} 成为其前缀——两种状态一眼扫过去就分不开（用例
+     * {@code 形态c2_…改标显示} 的「同一句话不能既表示能跳」判据直接红）。故本句只陈述本形态独有、且可证成的
+     * 事实：<b>没有源码、跳不过去</b>。
+     */
+    public static final String SOURCE_FRAME_JAR_ONLY_MARK = "⚠无源码，不可跳转";
+
     /** 来源片段：未知来源返回 null；选中态走组件前景（selectionForeground），非选中灰。 */
     public static kotlin.Pair<String, SimpleTextAttributes> formatSourceFragment(LogSqlEntry entry, boolean isSelected) {
         String source;
@@ -795,8 +828,82 @@ public final class SqlLogPanelKt {
         } else {
             return null;
         }
-        return new kotlin.Pair<>("[" + source + "] ",
+        // F3：位置来自「前缀剔空后的回退」时追加可见标记（历史页与列表共用本函数，两页显示口径一致）。
+        // T-SourceFrameAlignment (c2)：回退帧在工程内没有源码时改标「不可跳转」——同一句话不能既表示
+        // 「点一下能到」又表示「点一下找不到」，故 jar-only 优先于前缀标记。
+        String mark;
+        if (SourceMarkers.isMpPaginationCount(entry.sourceFile())) {
+            mark = "";
+        } else if (entry.sourceFrameJarOnly()) {
+            mark = " " + SOURCE_FRAME_JAR_ONLY_MARK;
+        } else if (entry.sourceFrameFallback()) {
+            mark = " " + SOURCE_PREFIX_FALLBACK_MARK;
+        } else {
+            mark = "";
+        }
+        return new kotlin.Pair<>("[" + source + "]" + mark + " ",
                 isSelected ? SimpleTextAttributes.REGULAR_ATTRIBUTES : LIST_META_GRAY);
+    }
+
+    /**
+     * T-LogLaunchIdentity：来源位置<b>之前</b>的「模块名#启动类名」片段（{@code showLaunchIdentityInLogList}
+     * 门控，默认关）。
+     *
+     * <p>与 {@link #formatSourceFragment} / {@link #formatMethodFragment} 同形（方括号 + 尾空格），属性完全对齐
+     * 来源片段；选中态由 {@code bindHeaderLine} 的 {@code selectedAttributes} 统一覆盖，片段层只给非选中态。
+     * 无启动身份（控制台桥 / 旧日志 / 未挂载进程 / 两字段都空）返回 null，不占位、不改动既有形态；
+     * 只有一半信息时如实显示已知的一半（见 {@code launchIdentityLabel}）。
+     */
+    public static kotlin.Pair<String, SimpleTextAttributes> formatLaunchIdentityFragment(LogSqlEntry entry,
+                                                                                        boolean isSelected) {
+        if (!cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().getState()
+                .getShowLaunchIdentityInLogList()) {
+            return null;
+        }
+        String label = cn.song.mybatisplus.visualizer.log.agent.LaunchIdentityKt.launchIdentityLabel(
+                entry.launchModuleName(), entry.launchMainClass());
+        if (label == null) {
+            return null;
+        }
+        return new kotlin.Pair<>("[" + label + "] ",
+                isSelected ? SimpleTextAttributes.REGULAR_ATTRIBUTES : LIST_META_GRAY);
+    }
+
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络链路疑似徽章——耗时达阈值<b>且</b>该条目端点的
+     * 网络基线读数异常（判定唯一口径 {@link NetworkLatencyAttribution#isNetworkSuspect}）时产出
+     * {@code [网络链路 210ms] } 或 {@code [网络探测超时] }，橙色加粗（选中态白），与「慢查询」的红分层：
+     * 这条耗时可能来自链路而非 SQL 本身。
+     *
+     * <p>四道门都不误标（开关关 / 无端点 / 无新鲜读数 / 未达阈值 → null，不占位）——控制台与历史
+     * 读回条目没有端点，输出与改前逐字节一致。
+     *
+     * <p>{@code readings} 是面板级快照（{@code NetworkLatencyService.snapshot()}，每刷新拍取一次），随流式灌入
+     * 每拍变化——故本函数挂在 {@link SqlEntryPresentation#headerBadgeFragments} 的<b>动态徽章段</b>，
+     * 不进条目级静态缓存（进缓存会吞更新）。
+     *
+     * <p>反向验证锚点：把本函数改成恒 null（或摘掉 headerBadgeFragments 的接线），
+     * {@code NetworkSuspectBadgeTest} 的徽章用例恰红。
+     */
+    public static kotlin.Pair<String, SimpleTextAttributes> formatNetworkSuspectFragment(
+            LogSqlEntry entry, boolean isSelected,
+            java.util.Map<String, NetworkLatencyReading> readings) {
+        if (readings == null || readings.isEmpty()) return null;
+        long threshold = cn.song.mybatisplus.visualizer.config.PluginSettings.getInstance().getState()
+                .getSlowQueryThresholdMs();
+        if (!NetworkLatencyAttribution.isNetworkSuspect(entry, threshold, readings)) return null;
+        NetworkLatencyReading reading = readings.get(entry.networkEndpoint());
+        if (reading == null) return null;
+        java.awt.Color color = isSelected
+                ? new java.awt.Color(0xFFFFFF)
+                : cn.song.mybatisplus.visualizer.util.MpvsUiColors.NETWORK_SUSPECT;
+        // 探测失败/超时（latestRttMs 为 null）与有读数两种形态各走一个双语键
+        String text = reading.latestRttMs() != null
+                ? cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle.message(
+                        "log.panel.networkLatencyBadge", reading.latestRttMs())
+                : cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle.message(
+                        "log.panel.networkProbeTimeoutBadge");
+        return new kotlin.Pair<>(text + " ", new SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, color));
     }
 
     /**

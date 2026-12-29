@@ -31,12 +31,24 @@ public class LogEntryListCellRenderer extends RailCellRendererBase {
      */
     public java.util.Set<String> nplusOneSuspects = null;
 
+    /**
+     * T-SlowQueryNetAttribution T2（BB-0009）：网络基线读数快照（{@code NetworkLatencyService.snapshot()}，
+     * 由 {@code SqlLogPanel.refreshList} 每刷新拍更新；网络疑似徽章渲染数据源）。
+     * 空 = 未接线/无读数（历史页渲染器不设此字段）→ 不出徽章，形态与改前一致。
+     */
+    public Map<String, NetworkLatencyReading> networkReadings = Map.of();
+
     /** 当前列表可见条目的最大耗时（refreshList 更新；进度条已退役，仍留作诊断读数与测试断言）。 */
     public Long maxDurationMs;
 
     @Override
     protected Map<String, Integer> templateCountsSnapshot() {
         return templateCounts;
+    }
+
+    @Override
+    protected Map<String, NetworkLatencyReading> networkReadingsSnapshot() {
+        return networkReadings;
     }
 
     @Override
