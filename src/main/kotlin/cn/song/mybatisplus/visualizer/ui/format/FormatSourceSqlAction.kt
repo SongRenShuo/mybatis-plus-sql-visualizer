@@ -21,7 +21,7 @@ import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
 
 /**
- * 源码 SQL 就地格式化（FR-0068，主控拍板形态：编辑器右键菜单，不进 Reformat 链路、无默认键位）。
+ * 源码 SQL 就地格式化（FR-0068，主控拍板形态：编辑器右键菜单 + ReformatCode 条件接管共存）。
  *
  * 两个入口，光标落点判定（update，BGT）：
  * - **注解 SQL**（Java 文件）：光标处 PSI 上爬到 [AnnotationSqlPreviewService.isSqlAnnotation] 为真的
@@ -37,19 +37,56 @@ import com.intellij.psi.xml.XmlTag
  * - XML：语句体文本走 [MyBatisSqlTextFormatter.format]（动态标签骨架逐字节保持），缩进基线取语句体
  *   首行原文缩进，整段替换语句体。
  *
- * 语义等价红线：只动空白/换行/缩进；`#{}` 占位原子段保护随内核生效；格式化前后文本一致时给
- * 「已是最简形态」轻提示（对齐 `notifyIfFormatUnchanged` 口径），不产生空写命令。
+ * 语义等价红线：只动空白/换行/缩进；安全闸门四元指纹兜底（[MyBatisSqlTextFormatter.safetyCheck]）；
+ * 格式化前后文本一致时给「已是最简形态」轻提示（对齐 `notifyIfFormatUnchanged` 口径），不产生空写命令。
+ *
+ * ## ReformatCode 接管形态（第二笔，快捷键调研报告 20261229-1810 方案 A，主控拍板）
+ *
+ * 本类**无参构造**时是普通独立动作（plugin.xml 右键菜单注册用）；**带 [original] 构造**时是
+ * `ReformatCode` 的委托型接管件（[AnActionWrapper]）——由 [ReformatCodeTakeover] 换入全局
+ * `ReformatCode` 槽位：
+ * - update：光标命中 SQL 区域 → 启用 + 文案换「格式化 SQL」；未命中 → `original.update(e)`
+ *   （平台原判定原样跑，逐字节委托）；
+ * - actionPerformed：命中 → 就地格式化写回；未命中 → `original.actionPerformed(e)`。
+ * - `AnActionWrapper` 递归委托 `isDumbAware`（平台 ReformatCodeAction 自身 DumbAware）、
+ *   `getActionUpdateThread`（原动作 BGT）、LightEdit 兼容性——判定线程/索引态语义与原动作一致
+ *   （先例 `EditorCommentShortcuts.DashLineCommentAction`，243 真机验证）。
+ * - 键位不写死：换入后平台回填 `ProxyShortcutSet("ReformatCode")` 按活动 keymap 惰性解析。
+ *
+ * update 判定 O(1)（PSI 结构上爬，无 resolve/无索引/无全文扫描），符合按键裁决点性能纪律
+ * （报告 §7-1：>1s 触发 ActionUpdater WARN）。
  */
-class FormatSourceSqlAction : AnAction() {
+class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
 
-    // 仅做 PSI 结构读取（无 resolve / 无索引），按 BGT 惯例（对齐 ConvertToSqlAction）
+    /** 接管形态的委托件（右键菜单独立形态为 null；[ReformatCodeTakeover] 换回原动作时读取）。 */
+    internal val reformatDelegate: AnAction? = original
+
+    init {
+        // 接管形态：换入的是同一 action id，菜单/工具栏文案与图标沿用原动作模板，表现层不得退化
+        if (original != null) templatePresentation.copyFrom(original.templatePresentation)
+    }
+
+    // 仅做 PSI 结构读取（无 resolve / 无索引），按 BGT 惯例（对齐 ConvertToSqlAction；
+    // 与平台 ReformatCodeAction 的 BGT 一致）
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         val file = e.getData(CommonDataKeys.PSI_FILE)
         val element = e.getData(CommonDataKeys.PSI_ELEMENT)
         val target = targetOf(file, element)
-        e.presentation.isEnabledAndVisible = target != null
+        if (target != null) {
+            e.presentation.isEnabledAndVisible = true
+            e.presentation.text = MpSqlVisualizerBundle.message("action.cn.song.mybatisplus.visualizer.FormatSourceSql.text")
+            e.presentation.description = MpSqlVisualizerBundle.message("action.cn.song.mybatisplus.visualizer.FormatSourceSql.description")
+            return
+        }
+        // 未命中 SQL 区域：接管形态逐字节委托平台原动作；独立形态（右键菜单）隐藏
+        val delegate = reformatDelegate
+        if (delegate != null) {
+            delegate.update(e)
+        } else {
+            e.presentation.isEnabledAndVisible = false
+        }
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -59,7 +96,7 @@ class FormatSourceSqlAction : AnAction() {
         when (val target = targetOf(file, element)) {
             is Target.Annotation -> formatAnnotation(project, target.annotation)
             is Target.XmlStatement -> formatXmlStatement(project, target.tag)
-            null -> Unit
+            null -> reformatDelegate?.actionPerformed(e)
         }
     }
 
