@@ -1,6 +1,7 @@
 package cn.song.mybatisplus.visualizer.log;
 
 import cn.song.mybatisplus.visualizer.config.PluginSettings;
+import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.UIUtil;
@@ -206,6 +207,106 @@ public class SqlLogPanelSortAndSlowQueryTest extends BasePlatformTestCase {
             JLabel label = panel.getSlowQueryLabelForTest();
             assertEquals("无慢查询，标签应隐藏", false, label.isVisible());
         } finally {
+            panel.dispose();
+        }
+    }
+
+    // ---------- T-SlowQueryNetAttribution T2（BB-0009）：网络基线归因接线 ----------
+
+    /** 带端点键的条目（网络归因接线用）：其余字段与 {@link #entry} 一致。 */
+    private static LogSqlEntry entryWithEndpoint(String sql, long ms, long ts, String endpoint) {
+        return new LogSqlEntry(
+            "1723456789012|" + ms + "|statement|" + sql,
+            sql,
+            List.<LogSqlParam>of(),
+            ts,
+            null,
+            LogSqlEntry.summarizeSql(sql),
+            SqlSource.UNKNOWN,
+            ms,
+            null,
+            0,
+            List.<kotlin.Pair<String, Integer>>of(),
+            List.<String>of(),
+            null,
+            null,
+            0L,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            CaptureProvenance.UNKNOWN,
+            null,
+            List.<String>of(),
+            false,
+            false,
+            endpoint,
+            null,
+            null
+        );
+    }
+
+    /**
+     * 端点读数异常（210ms ≥ 默认 80ms）的慢查询条目 → 不计入「慢 N」，改显「慢 N（网络疑似 M）」，
+     * tooltip 给出疑似端点的 RTT/基线读数。
+     *
+     * <p>反向验证锚点：把 {@code SlowQueryCounter.report(ms, suspect)} 改成忽略 suspect 时本用例恰红
+     * （文案会变成「慢 2」而网络疑似为 0）。</p>
+     */
+    @Test
+    public void test网络疑似慢查询_工具栏改显网络疑似文案与端点读数() throws Exception {
+        long saved = PluginSettings.getInstance().getState().getSlowQueryThresholdMs();
+        PluginSettings.getInstance().getState().setSlowQueryThresholdMs(1000);
+        SqlLogPanel panel = new SqlLogPanel(getProject(), manager);
+        String endpoint = "10.0.0.9:3306";
+        try {
+            NetworkLatencyService.getInstance(getProject())
+                    .recordSampleForTest(endpoint, 210L, System.currentTimeMillis());
+            // 一条走代理链路（端点读数异常）的慢查询 + 一条 SQL 本身慢的普通慢查询
+            manager.getEntries().addEntry(
+                    entryWithEndpoint("SELECT slow_over_proxy FROM big_table", 2000L, 100L, endpoint));
+            manager.getEntries().addEntry(entry("SELECT slow_sql FROM big_table", 2000L, 200L));
+            waitForEdt();
+
+            JLabel label = panel.getSlowQueryLabelForTest();
+            assertNotNull("慢查询标签应存在", label);
+            assertEquals("有网络疑似时应可见", true, label.isVisible());
+            assertEquals(
+                    "文案应为「慢 N（网络疑似 M）」（N 只计 SQL 慢，M 计网络疑似）",
+                    MpSqlVisualizerBundle.message("log.panel.slowQueryBadgeWithNetwork", "1", "1"),
+                    label.getText());
+            String tooltip = label.getToolTipText() != null ? label.getToolTipText() : "";
+            assertTrue("tooltip 应含疑似端点：" + tooltip, tooltip.contains(endpoint));
+            assertTrue("tooltip 应含端点 RTT 读数：" + tooltip, tooltip.contains("210ms"));
+        } finally {
+            NetworkLatencyService.getInstance(getProject()).resetForTest();
+            PluginSettings.getInstance().getState().setSlowQueryThresholdMs(saved);
+            panel.dispose();
+        }
+    }
+
+    /** 无网络端点的慢查询（控制台/历史读回口径）：文案与改前逐字节一致，不出现网络疑似段。 */
+    @Test
+    public void test无网络端点慢查询_文案与改前逐字节一致() throws Exception {
+        long saved = PluginSettings.getInstance().getState().getSlowQueryThresholdMs();
+        PluginSettings.getInstance().getState().setSlowQueryThresholdMs(1000);
+        SqlLogPanel panel = new SqlLogPanel(getProject(), manager);
+        try {
+            manager.getEntries().addEntry(entry("SELECT slow_sql FROM big_table", 2000L, 100L));
+            waitForEdt();
+
+            JLabel label = panel.getSlowQueryLabelForTest();
+            assertEquals("无端点时不出现网络疑似段",
+                    MpSqlVisualizerBundle.message("log.panel.slowQueryBadge") + " 1", label.getText());
+            assertEquals(
+                    "tooltip 保持改前的全文文案",
+                    MpSqlVisualizerBundle.message("log.toolbar.slowQueryCount", "1"),
+                    label.getToolTipText());
+        } finally {
+            PluginSettings.getInstance().getState().setSlowQueryThresholdMs(saved);
             panel.dispose();
         }
     }
