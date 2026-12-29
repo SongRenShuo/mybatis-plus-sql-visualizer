@@ -293,7 +293,8 @@ public class AgentArgsParityTest {
         assertTrue("写侧源文件里找不到 `String agentArgs(int port, String logLevel, int stackMaxFrames, String token)`"
                 + "——守卫失去锚点，须同步更新本测试：" + WRITER_SOURCE, sig >= 0);
         final int ret = src.indexOf("return", sig);
-        final int semi = ret < 0 ? -1 : src.indexOf(';', ret);
+        final int lineEnd = ret < 0 ? -1 : src.indexOf('\n', ret);
+        final int semi = lineEnd < 0 ? -1 : src.lastIndexOf(';', lineEnd);
         assertTrue("写侧 agentArgs 的返回语句找不到（守卫失去锚点）：" + WRITER_SOURCE, ret > sig && semi > ret);
         final String expr = src.substring(ret + "return".length(), semi).trim();
         final StringBuilder tpl = new StringBuilder();
