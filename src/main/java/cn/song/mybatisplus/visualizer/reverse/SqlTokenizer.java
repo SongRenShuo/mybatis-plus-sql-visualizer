@@ -78,9 +78,12 @@ public final class SqlTokenizer {
                 i = j;
             } else if (Character.isLetterOrDigit(c) || c == '_') {
                 int j = i + 1;
-                // 点号仅在「后一字符不是反引号」时并入 WORD——`t.`signal`` 须拆成 `t`、`.`、`` `signal` ``
+                // 点号仅在「后一字符是标识符字符（字母/数字/下划线）」时并入 WORD——`t.`signal`` /
+                // `t."signal"` 须拆成 `t`、`.`、`` `signal` `` 三个 token（consumeQualified 会按 `.` 合并），
+                // 否则引号包裹的列名会被 consumeSelectAlias 误当裸别名吞掉（BB-0007）
                 while (j < sql.length() && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_'
-                        || (sql.charAt(j) == '.' && j + 1 < sql.length() && sql.charAt(j + 1) != '`'))) j++;
+                        || (sql.charAt(j) == '.' && j + 1 < sql.length()
+                                && (Character.isLetterOrDigit(sql.charAt(j + 1)) || sql.charAt(j + 1) == '_')))) j++;
                 tokens.add(new Token(TokenType.WORD, sql.substring(i, j), i));
                 i = j;
             } else if (SYMBOL_CHARS.contains(c)) {
