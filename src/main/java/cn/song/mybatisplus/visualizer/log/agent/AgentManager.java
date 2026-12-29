@@ -7,7 +7,6 @@ import cn.song.mybatisplus.visualizer.log.RunConfigurationProcessListener;
 import cn.song.mybatisplus.visualizer.log.SqlCaptureGate;
 import cn.song.mybatisplus.visualizer.log.SqlLogManager;
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
-import com.intellij.execution.process.OSProcessUtil;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
@@ -250,8 +249,23 @@ public final class AgentManager implements Disposable {
      * 循环接住 SenderLoop 回连（D2 形态；re-bind 用 SO_REUSEADDR 容忍旧连接 TIME_WAIT）。恢复成功
      * 后该进程成为 claimed 通道（{@link #premainChannels} 表内），后续关开走 premain 同一套暂停/恢复语义。
      * public 为同模块测试缝（生产链路勿直接读写）。
+     *
+     * <p>SEC-01：值类型为 {@link AttachPortBinding}（端口 + 握手 token）——re-bind 出的通道必须沿用当初
+     * attach 下发的那枚 token，agent 手里的 args 不会变。</p>
      */
-    public final ConcurrentHashMap<Long, Integer> attachPorts = new ConcurrentHashMap<>();
+    public final ConcurrentHashMap<Long, AttachPortBinding> attachPorts = new ConcurrentHashMap<>();
+
+    /**
+     * T-LogLaunchIdentity：pid → 本次启动身份（模块名+启动类）登记表。
+     *
+     * <p>三条来源写入：S2 {@code processStarted} 的 run profile hint（{@link #onProcessAppeared} 入口按
+     * resolvePid 登记）、S3 attach 命令行兜底（{@link #resolveAttachIdentity} 在 attach 后台线程算好后登记）。
+     * 会话创建时（{@link #createSession}）读取绑定到 AgentSession，随事件落到条目的
+     * launchModuleName/launchMainClass。生命周期与会话表一致：死会话摘除（{@link #sweepOffline}）、运行结束
+     * （{@link #onRunEnded}）、关开关（{@link #shutdownAll}）与项目销毁（{@link #dispose}）一并清理——不让
+     * pid 复用/异常退出残留陈旧身份。public 为同模块测试缝；生产链路勿直接读写。</p>
+     */
+    public final ConcurrentHashMap<Long, LaunchIdentity> launchIdentityByPid = new ConcurrentHashMap<>();
 
     /**
      * 惰性挂载去抖（T-PS4-03 落地）：pid → 上次排队时刻——同 pid 在 {@link #attachDebounceMs} 窗口内
@@ -360,8 +374,8 @@ public final class AgentManager implements Disposable {
     /** agent jar 提取一次缓存（T-PS4-03）：解压 + deleteOnExit 登记只做一次；失败不缓存（下次 attach 重试）。 */
     private volatile File cachedAgentJar;
 
-    /** premain 专用 jar 落盘路径缓存（与 attach 的 {@link #cachedAgentJar} 分开，语义不同见 {@link #extractPremainAgentJar}）。 */
-    private volatile File cachedPremainAgentJar;
+    /** premain 专用 jar 落盘缓存（含期望 CRC/长度，命中时仍要复校文件内容；与 attach 的 {@link #cachedAgentJar} 分开）。 */
+    private volatile PremainJarIntegrity.PremainJar cachedPremainAgentJar;
 
     /**
      * T-PS5-04：巡检懒启标志——{@code monitor} 的 5s 定时任务由<b>首条会话建立</b>才挂上
@@ -605,6 +619,17 @@ public final class AgentManager implements Disposable {
      * 开关打开不等于 IDE/构建 helper 可注入，已知非目标进程始终排除。</p>
      */
     public void onProcessAppeared(Object processHandler) {
+        onProcessAppeared(processHandler, null);
+    }
+
+    /**
+     * {@link #onProcessAppeared(Object)} 的带身份重载（Kotlin 默认参数 {@code identityHint = null} →
+     * 显式重载）。
+     *
+     * <p>T-LogLaunchIdentity S2：run profile hint 早登记——attach 是异步的（3s 静默等待），
+     * 会话创建要读这张表，故在请求线程解出 pid 后立即登记（S3 命令行兜底在 attach 线程补空）。</p>
+     */
+    public void onProcessAppeared(Object processHandler, LaunchIdentity identityHint) {
         if (!isEnhancedEnabled()) {
             LOG.info("onProcessAppeared: 增强未开启（enabled="
                 + PluginSettings.getInstance().getState().getEnhancedCaptureEnabled()
@@ -612,6 +637,11 @@ public final class AgentManager implements Disposable {
             return;
         }
         Long candidatePid = resolvePid(processHandler);
+        // T-LogLaunchIdentity S2：run profile hint 早登记——attach 是异步的（3s 静默等待），
+        // 会话创建要读这张表，故在请求线程解出 pid 后立即登记（S3 命令行兜底在 attach 线程补空）。
+        if (candidatePid != null && identityHint != null) {
+            launchIdentityByPid.put(candidatePid, identityHint);
+        }
         // T-PremainReattach S2/P4：暂停通道与 attach 端口命中必须先于目标探测——通道/端口本身
         // 已证明该 pid 曾是本插件目标，不能因本轮 target inspector 判为 NON_JAVA/HELPER 或
         // 启动文件读失败而丢掉「重开增强即恢复」的入口。
@@ -723,6 +753,14 @@ public final class AgentManager implements Disposable {
         if (attachedPids.putIfAbsent(pid, System.currentTimeMillis()) != null) {
             LOG.info("attachToPid: pid=" + pid + " 已挂载（幂等表命中），跳过");
             return online;
+        }
+        // T-LogLaunchIdentity S3：attach 前兜底解析身份（hint 已在表内则直接复用；否则命令行主类 + PSI
+        // 反查模块）——本函数在 attach 后台线程执行，PSI 读操作合规，绝不进渲染路径。
+        try {
+            resolveAttachIdentity(pid, processHandler);
+        } catch (Throwable t) {
+            if (FatalErrors.isFatal(t)) throw (Error) t;
+            LOG.warn("attachToPid: pid=" + pid + " 启动身份解析异常（非致命——条目不带身份）", t);
         }
         AgentSession session;
         try {
@@ -884,15 +922,30 @@ public final class AgentManager implements Disposable {
      * 返回 null = attach 后 agent 未在超时内连接（视同失败）。
      */
     private AgentSession createSession(long pid) throws IOException, AttachNotSupportedException, AgentInitializationException {
+        return createSession(pid, null);
+    }
+
+    /**
+     * {@link #createSession(long)} 的带身份重载（Kotlin 默认参数 {@code identity = null} → 显式重载）。
+     *
+     * <p>SEC-01：每会话随机 token——随 args 下发到目标 JVM，attach 链在 accept 后校验 HELLO 回带值。
+     * T-LogLaunchIdentity：身份 hint（S2）优先，缺时用 S3 命令行解析（已在表内）。</p>
+     */
+    private AgentSession createSession(long pid, LaunchIdentity identity)
+            throws IOException, AttachNotSupportedException, AgentInitializationException {
         File jar = extractAgentJar();
         if (jar == null) {
             notifyAgentFailure("增强捕获：agent 解压落盘失败，已回落控制台捕获");
             return null;
         }
-        Socket socket = attachAndOffer(jar, pid);
+        // SEC-01：每会话随机 token——随 args 下发到目标 JVM，attach 链在 accept 后校验 HELLO 回带值
+        String token = AgentProtocol.newSessionToken();
+        Socket socket = attachAndOffer(jar, pid, token);
         if (socket == null) {
             return null;
         }
+        // T-LogLaunchIdentity：绑定本次启动身份——hint（S2）优先，缺时用 S3 命令行解析（已在表内）。
+        LaunchIdentity launchIdentity = identity != null ? identity : launchIdentityByPid.get(pid);
         // T-ReachAudit T-RA-01：会话与管理器共用同一时间源（心跳窗口判定跨「记 lastSeen」与
         // 「算过期」两侧，不同源则测试无法推进时间）
         return new AgentSession(
@@ -906,7 +959,37 @@ public final class AgentManager implements Disposable {
             // 追加 P-5：回执到达 → 重算桥闸门（在线态不变时也要刷，故不走「仅变化才广播」的路径）
             this::onCaptureConfirmationChanged,
             // R53：用户暂停闸门（暂停只停 agent 通道——事件在入队点丢弃，连接/回执链不动）
-            () -> userPaused);
+            () -> userPaused,
+            // SEC-01：会话侧认证门用同一枚 token；首帧 HELLO 已在 attachAndOffer 里校验并消费
+            token,
+            true,
+            // T-LogLaunchIdentity：启动身份绑定到会话（事件入口据此写入条目两字段）
+            launchIdentity);
+    }
+
+    /**
+     * T-LogLaunchIdentity S3：attach 前的启动身份兜底解析——表内已有 hint（S2）即用；否则从进程命令行
+     * 解主类 + PSI 反查模块（{@link LaunchIdentityResolver}）。<b>只在 attach 后台线程调用</b>（读启动文件 +
+     * PSI 读操作）。解析失败/非 Java 进程一律 null（零劣化）。
+     */
+    private LaunchIdentity resolveAttachIdentity(long pid, Object handler) {
+        LaunchIdentity hint = launchIdentityByPid.get(pid);
+        if (hint != null) {
+            return hint;
+        }
+        LaunchIdentity resolved;
+        try {
+            resolved = LaunchIdentityResolver.resolveCommandLineIdentity(project, pid, handler);
+        } catch (Throwable t) {
+            if (FatalErrors.isFatal(t)) throw (Error) t;
+            LOG.warn("attach 启动身份解析失败（pid=" + pid + "，非致命——条目不带身份）", t);
+            resolved = null;
+        }
+        if (resolved == null) {
+            return null;
+        }
+        launchIdentityByPid.put(pid, resolved);
+        return resolved;
     }
 
     /**
@@ -943,11 +1026,16 @@ public final class AgentManager implements Disposable {
     }
 
     /**
-     * attach + loadAgent（端口下发）+ accept 握手。
+     * attach + loadAgent（端口下发）+ accept 握手 + <b>HELLO token 校验</b>。
      * JDK 错配容忍（§4.5）：{@code AgentLoadException("0")} / {@code Non-numeric value found} 视为可能
      * 仍成功，继续等 accept；finally detach。
+     *
+     * <p>SEC-01：accept 后先读首帧 HELLO 并校验 token（{@link #readHello}）——<b>校验不过即拒连</b>
+     * （关 socket 返回 null，本次 attach 视同失败回落桥）。此前 accept 后直接建会话，等于「谁连上这个
+     * 临时端口谁就是 agent」。</p>
      */
-    private Socket attachAndOffer(File jar, long pid) throws IOException, AttachNotSupportedException, AgentInitializationException {
+    private Socket attachAndOffer(File jar, long pid, String token)
+            throws IOException, AttachNotSupportedException, AgentInitializationException {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             int port = server.getLocalPort();
             server.setSoTimeout(10_000);
@@ -956,10 +1044,12 @@ public final class AgentManager implements Disposable {
                 vm = VirtualMachine.attach(String.valueOf(pid));
                 try {
                     // T-StackHoverUi：随 attach 下发调用栈快照帧数预算（运行期可经 CONFIG 帧热更新）
+                    // SEC-01：token 随 args 下发（agent 在 HELLO 回带）
                     vm.loadAgent(
                         jar.getAbsolutePath(),
                         AgentProtocol.agentArgs(port, "warn",
-                            PluginSettings.getInstance().getState().getEnhancedCaptureStackMaxFrames()));
+                            PluginSettings.getInstance().getState().getEnhancedCaptureStackMaxFrames(),
+                            token));
                 } catch (com.sun.tools.attach.AgentLoadException e) {
                     // JDK8 二次挂载抛 AgentLoadException: 0——agent 可能已在目标 JVM 内，继续握手
                     LOG.warn("loadAgent AgentLoadException(" + e.getMessage() + ")——按可能已挂载继续握手");
@@ -972,9 +1062,21 @@ public final class AgentManager implements Disposable {
                 }
                 try {
                     Socket accepted = server.accept();
+                    // SEC-01：HELLO token 校验（与 premain 链共用 readHello）——不过即拒连
+                    if (readHello(accepted, token) == null) {
+                        LOG.warn("attach 握手被拒：HELLO token 未通过（pid=" + pid + ", port=" + port
+                            + "）——关闭连接，回落桥");
+                        try {
+                            accepted.close();
+                        } catch (Throwable ignored) {
+                            // 对齐 Kotlin runCatching：关连接失败不影响拒连结论
+                        }
+                        return null;
+                    }
                     // T-PremainReattach P4：握手成功 = agent 的 SenderLoop 认下了这个端口（之后
-                    // 断线重连也拨它）——登记 pid→端口供关再开时原端口 re-bind 恢复（见 attachPorts）
-                    attachPorts.put(pid, port);
+                    // 断线重连也拨它）——登记 pid→端口+token 供关再开时原端口 re-bind 恢复
+                    // （见 attachPorts；token 必须沿用本枚，换一枚真回连会被 HELLO 校验全拒）
+                    attachPorts.put(pid, new AttachPortBinding(port, token));
                     return accepted;
                 } catch (SocketTimeoutException e) {
                     LOG.warn("accept 超时：agent 未在 10s 内连接（pid=" + pid + "）——回落桥");
@@ -1017,6 +1119,17 @@ public final class AgentManager implements Disposable {
      * <p>闸门序：开关 → <b>目标 JVM 类版本</b> → jar 可用 → 端口。太老时<b>不提取 jar、不协商端口</b>。</p>
      */
     public String preparePremainVmOption(Integer targetJvmMaxMajor) {
+        return preparePremainVmOption(targetJvmMaxMajor, null);
+    }
+
+    /**
+     * {@link #preparePremainVmOption(Integer)} 的带身份重载（Kotlin 默认参数 {@code launchIdentity = null}
+     * → 显式重载）。
+     *
+     * <p>T-LogLaunchIdentity S1：身份挂在通道上——同一次运行的首次回连与后续重连/暂停恢复都读它，
+     * 天然保留（resume 复用同一 channel 对象）。</p>
+     */
+    public String preparePremainVmOption(Integer targetJvmMaxMajor, LaunchIdentity launchIdentity) {
         boolean enabled = isEnhancedEnabled();
         if (!enabled) {
             String reason = ((PremainInjection.Decision.Skip) PremainInjection.decide(false)).reason();
@@ -1034,15 +1147,18 @@ public final class AgentManager implements Disposable {
             return null;
         }
         File jar = extractPremainAgentJar();
-        Integer port = jar != null ? openPremainChannel() : null;
+        PremainChannel channel = jar != null ? openPremainChannelBinding(launchIdentity) : null;
+        Integer port = channel != null ? Integer.valueOf(channel.port) : null;
         PremainInjection.Decision decision = PremainInjection.decide(true, jar != null, port, targetJvmMaxMajor);
         if (decision instanceof PremainInjection.Decision.Inject inject) {
             LOG.info("premain 注入：端口 " + inject.port() + " 已前置协商（agent 回连前不阻塞用户 Run）");
             // T-StackHoverUi：-javaagent 选项随带调用栈快照帧数预算（premain 场景无 attach 二次下发）
+            // SEC-01：随选项下发本通道的握手 token（agent 在 HELLO 回带；重连复用同一枚）
             return PremainInjection.vmOption(
                 java.util.Objects.requireNonNull(jar).getAbsolutePath(),
                 inject.port(),
-                PluginSettings.getInstance().getState().getEnhancedCaptureStackMaxFrames());
+                PluginSettings.getInstance().getState().getEnhancedCaptureStackMaxFrames(),
+                java.util.Objects.requireNonNull(channel).token);
         }
         String reason = ((PremainInjection.Decision.Skip) decision).reason();
         LOG.warn("premain 注入跳过：" + reason + "——回落 attach/桥（零劣化）");
@@ -1091,6 +1207,20 @@ public final class AgentManager implements Disposable {
      * <p>返回 null 的两条路径（绑定失败 / 挂起通道超上限）都只记日志：调用方回落 attach/桥。
      */
     public Integer openPremainChannel() {
+        return openPremainChannel(null);
+    }
+
+    /** {@link #openPremainChannel()} 的带身份重载（Kotlin 默认参数 {@code identity = null} → 显式重载）。 */
+    public Integer openPremainChannel(LaunchIdentity identity) {
+        PremainChannel binding = openPremainChannelBinding(identity);
+        return binding != null ? Integer.valueOf(binding.port) : null;
+    }
+
+    /**
+     * {@link #openPremainChannel()} 的实体：返回通道本身（调用方要取 token 下发给 {@code -javaagent}）。
+     * 失败路径（绑定失败 / 超上限）一律返回 null 并留日志，调用方回落 attach/桥。
+     */
+    private PremainChannel openPremainChannelBinding(LaunchIdentity identity) {
         prunePremainChannels();
         if (premainChannels.size() >= MAX_PREMAIN_CHANNELS) {
             LOG.warn("openPremainChannel: 挂起通道已达上限 " + MAX_PREMAIN_CHANNELS + "——本次不注入（回落 attach/桥）");
@@ -1106,7 +1236,11 @@ public final class AgentManager implements Disposable {
             LOG.warn("openPremainChannel: 端口前置协商失败——本次不注入（回落 attach/桥）", t);
             return null;
         }
-        PremainChannel channel = new PremainChannel(server.getLocalPort(), server, clockMs.getAsLong());
+        PremainChannel channel = new PremainChannel(server.getLocalPort(), server, clockMs.getAsLong(),
+            // SEC-01：每通道（= 一次运行）一枚随机 token，随 `-javaagent` 参数下发；agent 重连复用同枚
+            // T-LogLaunchIdentity S1：身份挂在通道上——同一次运行的首次回连与后续重连/暂停恢复都读它，
+            // 天然保留（resume 复用同一 channel 对象）。
+            AgentProtocol.newSessionToken(), identity);
         premainChannels.add(channel);
         registerChannelDisposable(channel);
         // T-ReleasePerf8（S5 挂死修复）：启动即取新代（0→1），后续 resume 递增取代
@@ -1116,7 +1250,7 @@ public final class AgentManager implements Disposable {
         channel.acceptThread = acceptThread;
         acceptThread.start();
         LOG.info("openPremainChannel: 端口 " + channel.port + " 已前置协商（挂起 " + premainChannels.size() + " 个）");
-        return channel.port;
+        return channel;
     }
 
     /**
@@ -1264,6 +1398,32 @@ public final class AgentManager implements Disposable {
                     }
                     return;
                 }
+                if (!isEnhancedActive()) {
+                    LOG.info("premain 回连到达但增强捕获已关闭/未确认——丢弃连接");
+                    try {
+                        socket.close();
+                    } catch (Throwable ignored) {
+                        // 对齐 Kotlin runCatching
+                    }
+                    continue;
+                }
+                // SEC-01：**先认证后认领**——HELLO token 校验必须发生在任何通道状态写入之前
+                // （`claimed` / `claimedAtMs` / `acceptCount` / `channel.pid` 一律在其后）。
+                // 认证失败即 continue：未认证连接对通道必须**完全无副作用**——否则本机任意进程
+                // 连上监听口就能改通道状态：拍成已认领让跳过窗失效、accept 拍转短周期，灌满轮次
+                // 预算还能触发 MAX_PREMAIN_RECONNECTS 把真 agent 的回连通道关掉（无认证 DoS）。
+                AgentProtocol.Hello hello = readHello(socket, channel.token);
+                if (hello == null) {
+                    LOG.warn(
+                        "premain 回连握手被拒：HELLO token 未通过（通道端口 " + channel.port
+                            + "）——关闭连接（端口对本机任意进程可达，未认证连接不建会话、不改通道状态）");
+                    try {
+                        socket.close();
+                    } catch (Throwable ignored) {
+                        // 对齐 Kotlin runCatching
+                    }
+                    continue;
+                }
                 boolean firstConnect = !channel.claimed;
                 channel.claimed = true;
                 if (firstConnect) {
@@ -1272,7 +1432,7 @@ public final class AgentManager implements Disposable {
                     channel.server.setSoTimeout((int) PREMAIN_IDLE_TICK_MS);
                 }
                 int round = ++channel.acceptCount;
-                long pid = onPremainConnected(channel, socket);
+                long pid = onPremainConnected(channel, socket, hello);
                 if (pid > 0L) {
                     channel.pid = pid;
                 }
@@ -1342,8 +1502,13 @@ public final class AgentManager implements Disposable {
     }
 
     /**
-     * premain 回连处理（T-M56P2-04 幂等）：读 HELLO 取 pid → 建会话 → 写幂等表。返回本次回连自报的
-     * pid（0=HELLO 未取到/连接被丢弃），供 accept 循环登记到通道上做进程存活判定。
+     * premain 回连处理（T-M56P2-04 幂等）：建会话 → 写幂等表。返回本次回连自报的 pid
+     * （0=pid 未知/连接被丢弃），供 accept 循环登记到通道上做进程存活判定。
+     *
+     * <p>SEC-01：<b>本方法不再做握手认证</b>——HELLO 的 token 校验已由调用方 {@link #acceptPremain} 在
+     * 「认领通道之前」完成（{@link #readHello}），认证通过后的 {@code hello} 直接传进来。把认证留在本方法里
+     * 就等于把 {@code claimed}/{@code claimedAtMs}/{@code acceptCount} 的写入留在了认证之前，未认证连接便可改
+     * 通道状态（详见 {@link #acceptPremain} 的说明）。</p>
      *
      * <p>去重判据是「同 pid 是否有<b>活动会话</b>」而非查 {@link #attachedPids}：premain 是更强通道（启动期
      * 就能织入，无 3s 静默等待），先到者优先，写表时覆盖——否则 attach 先占表会让 premain 连接
@@ -1352,18 +1517,9 @@ public final class AgentManager implements Disposable {
      * <p>T-AgentReconnect T-03：该判据对<b>重连</b>天然放行——旧会话已被 {@link #sweepOffline} 摘除（alive=false），
      * 故重连不再被判据挡下，语义与「同 pid 已有活动会话时丢弃重复连接」并存不变。
      */
-    private long onPremainConnected(PremainChannel channel, Socket socket) {
+    private long onPremainConnected(PremainChannel channel, Socket socket, AgentProtocol.Hello hello) {
         try {
-            if (!isEnhancedActive()) {
-                LOG.info("premain 回连到达但增强捕获已关闭/未确认——丢弃连接");
-                try {
-                    socket.close();
-                } catch (Throwable ignored) {
-                    // 对齐 Kotlin runCatching
-                }
-                return 0L;
-            }
-            long pid = readHelloPid(socket);
+            long pid = hello.pid();
             // T-PremainReattach：pid 读到即尽早登记（会话构建链里还有 CONFIG 下发/巡检懒启/广播等
             // 毫秒级步骤）——关开关分流（pauseOrClosePremainChannels）与 resume 查表都按 pid 判，
             // 登记晚于「会话已建立」会造成关开关恰落窗口内、通道被误关而非暂停的竞态。
@@ -1390,7 +1546,12 @@ public final class AgentManager implements Disposable {
                 // 追加 P-5：premain 会话同 attach 链——回执驱动桥闸门
                 this::onCaptureConfirmationChanged,
                 // R53：premain 会话同 attach 链——用户暂停闸门
-                () -> userPaused);
+                () -> userPaused,
+                // SEC-01：会话侧认证门用通道那枚 token；首帧 HELLO 已在本方法开头校验并消费
+                channel.token,
+                true,
+                // T-LogLaunchIdentity S1：身份随 premain 通道带到会话（重连/暂停恢复共用同一通道对象）
+                channel.launchIdentity);
             // T-PremainReattach：提交段入锁（与 shutdownAll 清表+暂停分流互斥）——门禁复核放最前：
             // 关开关与首次会话构建并发时，不得把会话登记进已清空的会话表（复活态：用户已关增强
             // 却仍在线采，关闭语义静默失效）。门禁与登记在同一临界区，清表+置暂停也在同一临界区，
@@ -1463,42 +1624,47 @@ public final class AgentManager implements Disposable {
         }
     }
 
-    /** HELLO 帧 pid 提取（{@code "pid":<n>}；SenderLoop.java:39）。 */
-    private static final java.util.regex.Pattern HELLO_PID_PATTERN =
-        java.util.regex.Pattern.compile("\"pid\"\\s*:\\s*(\\d+)");
+    // SEC-01：原 HELLO_PID_PATTERN（宽容正则抠 pid）已删除——HELLO 现在走**严格形态 + token 校验**，
+    // 解析统一由 AgentProtocol.parseHello 承担：宽容解析正是「无 token 的旧形态也能过」的入口。
 
     /**
-     * 读首帧 HELLO（{@code {"pid":<n>}}，SenderLoop.java:39）取 agent 自报 pid；非 HELLO/超时/畸形返回 0。
+     * SEC-01：读首帧 HELLO 并<b>校验 token</b>（attach / premain 两条 accept 链共用的唯一校验入口）。
      *
-     * 用裸 {@code DataInputStream} 读且只读一帧：它不做预读缓冲，剩余字节原样留给随后构造的
-     * {@link AgentSession}（其内部另起 {@code DataInputStream} 走同一 socket 输入流），不会吞掉后续帧。
+     * <p>返回 {@code null} = 拒连（未收到 HELLO / 严格形态不符 / token 不匹配 / 读超时 / 帧长度非法）；
+     * 非 null = 握手通过，返回 agent 自报 pid 与回带 token。</p>
+     *
+     * <p>判据一律<b>fail closed</b>：此前本方法（{@code readHelloPid}）把 HELLO 只当 pid 来源，读不到就
+     * 「按 pid 未知继续」照旧建会话——于是任意本机进程连上监听口直接建会话投事件。现在拿不到合法 HELLO
+     * 就没有会话，pid 未知也不再是继续的理由。</p>
+     *
+     * <p>用裸 {@code DataInputStream} 读且只读一帧：它不做预读缓冲，剩余字节原样留给随后构造的
+     * {@link AgentSession}（其内部另起 {@code DataInputStream} 走同一 socket 输入流），不会吞掉后续帧。</p>
      */
-    public long readHelloPid(Socket socket) {
+    public AgentProtocol.Hello readHello(Socket socket, String expectedToken) {
         try {
             socket.setSoTimeout(HELLO_READ_TIMEOUT_MS);
             DataInputStream input = new DataInputStream(socket.getInputStream());
             int len = input.readInt();
             if (len <= 0 || len > AgentProtocol.MAX_FRAME_LEN) {
-                return 0L;
+                return null;
             }
             int cmd = input.readUnsignedByte();
             byte[] body = new byte[len];
             input.readFully(body);
             if (cmd != AgentProtocol.CMD_HELLO) {
-                return 0L;
+                return null;
             }
-            java.util.regex.Matcher m = HELLO_PID_PATTERN.matcher(new String(body, StandardCharsets.UTF_8));
-            if (m.find()) {
-                try {
-                    return Long.parseLong(m.group(1));
-                } catch (NumberFormatException e) {
-                    return 0L;
-                }
+            AgentProtocol.Hello hello = AgentProtocol.parseHello(new String(body, StandardCharsets.UTF_8));
+            if (hello == null) {
+                return null;
             }
-            return 0L;
+            if (!AgentProtocol.tokenMatches(expectedToken, hello.token())) {
+                return null;
+            }
+            return hello;
         } catch (Throwable t) {
-            LOG.info("readHelloPid: HELLO 未取到（" + t.getClass().getSimpleName() + ": " + t.getMessage() + "）——按 pid 未知继续");
-            return 0L;
+            LOG.info("readHello: HELLO 未取到（" + t.getClass().getSimpleName() + ": " + t.getMessage() + "）——按握手失败拒连");
+            return null;
         }
     }
 
@@ -1515,13 +1681,18 @@ public final class AgentManager implements Disposable {
      * 按内容 CRC32 定名（同一构建产物永远同一路径，重复 Run 复用）+ 「临时文件 + ATOMIC_MOVE 覆盖改名」
      * （并发/多项目同时准备只收敛到同一份完整文件）+ <b>不登记 deleteOnExit</b>。残留单文件约 500KB
      * 落在插件临时目录，由 OS 临时目录自行回收，换「进程启动时文件必然在位」。
+     *
+     * <p>SEC-11：复用前必须实算内容 CRC32——同长度的同目录替换此前只判 length 会被误当成缓存命中，
+     * 下一次 Run 直接把替身交给 JVM 当 -javaagent 加载。内存缓存命中同样复校，判定内核见
+     * {@link PremainJarIntegrity}（纯逻辑单测直打）。</p>
      */
     private File extractPremainAgentJar() {
-        File cached = cachedPremainAgentJar;
-        if (cached != null && cached.isFile() && cached.length() > 0L) {
-            return cached;
+        PremainJarIntegrity.PremainJar cached = cachedPremainAgentJar;
+        if (cached != null
+                && PremainJarIntegrity.premainJarUsable(cached.file(), cached.crc(), cached.size())) {
+            return cached.file();
         }
-        File extracted = null;
+        PremainJarIntegrity.PremainJar prepared;
         try {
             InputStream stream = getClass().getResourceAsStream(AGENT_RESOURCE);
             if (stream == null) {
@@ -1531,43 +1702,30 @@ public final class AgentManager implements Disposable {
             try (InputStream in = stream) {
                 bytes = in.readAllBytes();
             }
-            File dir = new File(premainAgentDir(), "mpsv-agent");
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                throw new IllegalStateException("premain agent 目录不可建：" + dir);
-            }
-            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-            crc.update(bytes);
-            long crcValue = crc.getValue();
-            File target = new File(dir, "mps-sql-agent-" + crcValue + ".jar");
-            if (target.isFile() && target.length() == bytes.length) {
-                return target;
-            }
-            File tmp = new File(dir, "mps-sql-agent-" + crcValue + ".jar.tmp");
-            try (OutputStream os = new FileOutputStream(tmp)) {
-                os.write(bytes);
-            }
-            try {
-                java.nio.file.Files.move(tmp.toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                java.nio.file.Files.move(tmp.toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            extracted = target;
+            prepared = PremainJarIntegrity.ensureJar(new File(premainAgentDir(), "mpsv-agent"), bytes);
         } catch (Throwable e) {
-            extracted = null;
+            prepared = null;
         }
-        if (extracted != null) {
-            cachedPremainAgentJar = extracted;
+        if (prepared != null) {
+            cachedPremainAgentJar = prepared;
         }
-        return extracted;
+        return prepared != null ? prepared.file() : null;
     }
 
-    /** premain jar 目录根：插件临时目录优先（平台 API 在 headless 测试环境可能未初始化，故带回退）。 */
+    /**
+     * premain jar 目录根：系统临时目录下的插件自有子目录（首次使用即建）。
+     *
+     * <p>T-UsageViolations P2：原先取 {@code PathManager.getPluginTempPath()}，该 API 在 263 标
+     * {@code forRemoval}（插件共享临时目录由平台按插件隔离管理，插件不再自己拿它）。改为纯 JDK
+     * 取值 + 插件自有子目录名：仍是「可写的临时目录」，且不再依赖平台目录服务（headless
+     * 测试环境本来就可能未初始化——原实现即带回退，现回退路与主路同源）。</p>
+     */
     private File premainAgentDir() {
         try {
-            return new File(com.intellij.openapi.application.PathManager.getPluginTempPath());
+            String tmp = System.getProperty("java.io.tmpdir");
+            File dir = new File(tmp != null ? tmp : ".", "mp-sql-visualizer-premain");
+            dir.mkdirs();
+            return dir;
         } catch (Throwable e) {
             String tmp = System.getProperty("java.io.tmpdir");
             return new File(tmp != null ? tmp : ".");
@@ -1786,6 +1944,10 @@ public final class AgentManager implements Disposable {
             for (AgentSession session : dead) {
                 attachedPids.remove(session.getPid());
             }
+            // T-LogLaunchIdentity：身份表同生命周期回收（死 pid 的启动身份不再有意义）
+            for (AgentSession session : dead) {
+                launchIdentityByPid.remove(session.getPid());
+            }
             updateOnline();
             // T-PS5-04：会话摘除后推断 URL 同步（全摘完 → 清条目，推断回落数据源 URL）
             onSessionLifecycleChanged();
@@ -1980,10 +2142,11 @@ public final class AgentManager implements Disposable {
      * 条目随之清除，调用方回落既有 loadAgent 路径（零劣化）。
      */
     public boolean resumeAttachPortIfHit(long pid) {
-        Integer port = attachPorts.remove(pid);
-        if (port == null) {
+        AttachPortBinding binding = attachPorts.remove(pid);
+        if (binding == null) {
             return false;
         }
+        int port = binding.port();
         ServerSocket server;
         try {
             server = new ServerSocket();
@@ -1994,7 +2157,10 @@ public final class AgentManager implements Disposable {
             LOG.warn("attach 恢复：端口 " + port + " re-bind 失败（pid=" + pid + "，端口可能已被占用）——清除登记回落 attach/桥", t);
             return false;
         }
-        PremainChannel channel = new PremainChannel(port, server, clockMs.getAsLong());
+        // SEC-01：沿用当初 attach 下发的那枚 token（agent 手里的 args 不会变——换一枚等于把真回连全拒掉）
+        // T-LogLaunchIdentity：attach 端口 re-bind 恢复的通道沿用该 pid 已登记的身份
+        PremainChannel channel = new PremainChannel(port, server, clockMs.getAsLong(), binding.token(),
+            launchIdentityByPid.get(pid));
         channel.claimed = true;
         channel.claimedAtMs = clockMs.getAsLong();
         channel.pid = pid;
@@ -2024,6 +2190,15 @@ public final class AgentManager implements Disposable {
     public void onRunEnded() {
         // T-FirstUsePremainConsent S2 频次收敛：attach 兜底通知改为「每项目会话至多一次」——
         // 运行结束**不再**复位该标记（复位会让每次 Run / 重启项目都重弹同一条能力边界告知）。
+        // T-LogLaunchIdentity：本次运行结束 → 清掉已无存活会话的 pid 身份（仍在线会话保留其登记）。
+        launchIdentityByPid.keySet().removeIf(pid -> {
+            for (AgentSession s : sessions) {
+                if (s.getPid() == pid) {
+                    return false;
+                }
+            }
+            return true;
+        });
         if (premainChannels.isEmpty()) {
             return;
         }
@@ -2047,6 +2222,8 @@ public final class AgentManager implements Disposable {
             }
             sessions.clear();
             attachedPids.clear();
+            // T-LogLaunchIdentity：关开关清身份表（与会话/幂等表同收口，不留悬空身份）
+            launchIdentityByPid.clear();
             // T-PS4-03：关闭开关同时清排队去抖表——关后不应残留排队记忆（3s 窗内的重复启动照常重判）
             pendingPids.clear();
             // T-M56Phase2-Premain：待回连通道一并关掉（关后即便 agent 回连也会被 isEnhancedActive 挡下，
@@ -2167,19 +2344,9 @@ public final class AgentManager implements Disposable {
             if (processPid != null) {
                 return processPid;
             }
-            // 3) OSProcessUtil.getProcessID(Process)（243 平台稳定 API，util.jar）
-            Long osPid = null;
-            try {
-                Object raw = processHandler.getClass().getMethod("getProcess").invoke(processHandler);
-                if (raw instanceof Process) {
-                    osPid = (long) OSProcessUtil.getProcessID((Process) raw);
-                }
-            } catch (Throwable ignored) {
-                // 落最后一步留痕
-            }
-            if (osPid != null) {
-                return osPid;
-            }
+            // 3) T-UsageViolations P2：原第三级回退 `OSProcessUtil.getProcessID(Process)` 已删除——
+            //    它在 263 标 `forRemoval`，而上面第 2 级 `process.pid()`（Java 9+，JDK 21 运行时）
+            //    就是同一件事；平台实现也不过是转发 `pid()`。留着只是多一层永远走不到的死路。
             String processRepr;
             String procErr;
             try {
@@ -2222,6 +2389,8 @@ public final class AgentManager implements Disposable {
             // T-PS4-03：服务随 project 生命周期，去抖/幂等表一并清空（不引入跨项目残留）
             pendingPids.clear();
             attachedPids.clear();
+            // T-LogLaunchIdentity：启动身份表随项目销毁一并清空
+            launchIdentityByPid.clear();
             // T-M56Phase2-Premain：待回连通道随项目销毁一并关闭
             closePremainChannels();
             executor.shutdownNow();

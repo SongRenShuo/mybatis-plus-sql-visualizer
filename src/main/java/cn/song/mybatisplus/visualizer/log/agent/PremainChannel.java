@@ -27,6 +27,22 @@ public final class PremainChannel implements Disposable {
     /** 通道准备时刻（时钟同 AgentManager.clockMs；过期清理与 attach 跳过窗判定用）。 */
     public final long preparedAtMs;
 
+    /**
+     * SEC-01：本通道的握手 token（随 {@code -javaagent} 参数下发到目标 JVM，agent 在 HELLO 回带）。
+     *
+     * <p>按<b>通道</b>（= 一次运行）取一枚而不是每连接一枚：args 在进程启动时定死，agent 的
+     * {@code SenderLoop} 重连复用同一份 args，故重连只能回带同一枚 token。attach 链的原端口 re-bind
+     * 恢复（{@code AgentManager.resumeAttachPortIfHit}）沿用当初 attach 下发的那枚（见
+     * {@link AttachPortBinding}）——换了 token 就等于把真回连全拒掉。
+     */
+    public final String token;
+
+    /**
+     * T-LogLaunchIdentity S1：本次运行的启动身份（premain 扩展在 IDE 侧采集后挂到通道上）。
+     * 首次回连与后续全部重连/暂停恢复共用同一 channel 对象，身份天然保留；未知 null（不显示前缀）。
+     */
+    public final LaunchIdentity launchIdentity;
+
     /** 是否已等到<b>首次</b>回连（{@code AgentManager.hasPendingPremainChannel()} 的跳过判据读它）。 */
     public volatile boolean claimed = false;
 
@@ -62,10 +78,18 @@ public final class PremainChannel implements Disposable {
      */
     public volatile int acceptGeneration = 0;
 
-    public PremainChannel(int port, ServerSocket server, long preparedAtMs) {
+    public PremainChannel(int port, ServerSocket server, long preparedAtMs, String token,
+                          LaunchIdentity launchIdentity) {
         this.port = port;
         this.server = server;
         this.preparedAtMs = preparedAtMs;
+        this.token = token;
+        this.launchIdentity = launchIdentity;
+    }
+
+    /** 便捷构造器：{@code launchIdentity} 缺省 null（Kotlin 默认参数）。 */
+    public PremainChannel(int port, ServerSocket server, long preparedAtMs, String token) {
+        this(port, server, preparedAtMs, token, null);
     }
 
     /** 关闭通道（幂等）：置位 + 关监听 socket——阻塞中的 accept 立即抛 SocketException 退出。 */
