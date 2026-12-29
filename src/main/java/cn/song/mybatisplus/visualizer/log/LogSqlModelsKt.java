@@ -292,7 +292,17 @@ public final class LogSqlModelsKt {
                 existing.actualSql(), mergedProvenance(existing.captureProvenance(), incoming.captureProvenance()),
                 // T-HdAbsorb D215：耗时档随融合升级——agent（EXECUTION）比控制台解析（APPROXIMATE）精确，
                 // 融合条目取更精确一侧；null 让位任意已知档。
-                mergedDurationKind(existing.durationKind(), incoming.durationKind()));
+                mergedDurationKind(existing.durationKind(), incoming.durationKind()),
+                // master 侧 copy() 未列出的字段一律保留 existing——候选方法名/两枚帧标记同口径原样带过。
+                existing.candidateMethods(), existing.sourceFrameFallback(), existing.sourceFrameJarOnly(),
+                // T-SlowQueryNetAttribution T1：端点同 databaseName/dialectName 口径「只补空不覆盖」——
+                // 控制台条目先到（无端点）+ agent 副本后到（有端点）的跨通道融合若丢掉端点，融合条目就
+                // 再也做不了网络归因（同 databaseName 一族的既有形态）。
+                existing.networkEndpoint() != null ? existing.networkEndpoint() : incoming.networkEndpoint(),
+                // T-LogLaunchIdentity：启动身份同 databaseName 口径「只补空不覆盖」——agent 先到、
+                // 控制台后到（无身份）时不得把已采集的模块名/启动类名降级为空。
+                existing.launchModuleName() != null ? existing.launchModuleName() : incoming.launchModuleName(),
+                existing.launchMainClass() != null ? existing.launchMainClass() : incoming.launchMainClass());
     }
 
     public static CaptureProvenance mergedProvenance(CaptureProvenance existing, CaptureProvenance incoming) {
@@ -315,6 +325,7 @@ public final class LogSqlModelsKt {
         if (!java.util.Objects.equals(existing.executionTimeMs(), merged.executionTimeMs())) aspects.add("耗时");
         if (!java.util.Objects.equals(existing.updateCount(), merged.updateCount())) aspects.add("行数");
         if (!java.util.Objects.equals(existing.databaseName(), merged.databaseName())) aspects.add("库标");
+        if (!java.util.Objects.equals(existing.networkEndpoint(), merged.networkEndpoint())) aspects.add("端点");
         if (!java.util.Objects.equals(existing.logTimestamp(), merged.logTimestamp())) aspects.add("日志时间");
         if (!java.util.Objects.equals(existing.stackDigest(), merged.stackDigest())) aspects.add("栈快照");
         return aspects;

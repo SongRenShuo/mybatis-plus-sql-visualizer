@@ -126,7 +126,75 @@ public record LogSqlEntry(
      * 挂起补偿）；控制台日志回落 = APPROXIMATE（展示 {@code ~} 前缀）；null = 未知（历史读回 / 旧条目），
      * 展示与既有行为逐字节一致。主构造字段——随 copy() 走（mergeDuplicateEntry 融合不丢档）。
      */
-    DurationKind durationKind
+    DurationKind durationKind,
+    // ---------- T-SyncK2JMaster183 追加段（master 声明序把前三件插在中部、后三件追加在尾；k2j 统一追加在尾部） ----------
+    /**
+     * T-SourceFrameAlignment：候选帧方法名（与 {@link #sourceCandidates}/{@link #candidateClasses} 同栈序对齐；
+     * 旧 agent 事件缺第 4 列 → 空）。<b>唯一消费方是入库期换帧</b>（{@code SourceFrameAlignment}）——换掉主位置后
+     * {@code mapperStatement} 要跟着换成业务帧的 {@code 类名#方法名}，否则列表里出现「业务文件 + 框架方法」。
+     * 展示性字段，与 {@link #candidateClasses} 同口径：不入 {@code dedupeKey}（去重走 SQL + 参数指纹）。
+     * 不落历史载荷——换帧在入库期一次定死，读回的条目已无换帧需求（见 {@code SqlLogParamCodec}）。
+     */
+    List<String> candidateMethods,
+    /**
+     * F3（T-FramePrefixDisplay）：{@link #sourceFile}/{@link #sourceLine} 是否来自「前缀剔空后的回退位置」。
+     *
+     * <p>agent 侧整条调用栈都被用户登记的过滤前缀剔空时（框架自己发起 SQL 的形态），它回退到剔除前的
+     * 原始主位置并置位本字段；来源段据此追加 {@code ⚠已按前缀过滤}——留空会被用户读成「没抓到来源」，
+     * 比显示框架帧更误导（沙盒实测：清空前缀同一条 SQL 又能显示位置）。
+     *
+     * <p>false = 常态（含旧 agent 事件 / 桥通道 / 旧历史文件，与修复前行为一致）。
+     * 展示性字段：入去重指纹的是 SQL + 参数，本字段不参与；历史回环走 pd 载荷 {@code fb} 键（旧文件无此键 → false）。
+     */
+    boolean sourceFrameFallback,
+    /**
+     * T-SourceFrameAlignment（F3 (c2) 收尾）：{@link #sourceFile} 这个位置<b>在工程内没有源码</b>，跳不过去。
+     *
+     * <p>缺陷现场（F3 之后剩下的那一半）：用户登记了框架包前缀，框架自己的线程池里发起的 SQL 整条栈被
+     * 剔空，F3 于是回退到剔除前的帧并标「⚠已按前缀过滤」——可该帧在 JAR 依赖里，工程
+     * 根本没有它的源码：位置显示出来了、点一下却「找不到源码位置」。F3 把「静默丢来源」变成了「显式
+     * 矛盾」，本字段收掉这个矛盾的第二半。
+     *
+     * <p>置位时机（入库期一次定死，见 {@code SourceFrameAlignment}）：F3 回退帧 + 主位置解析不到 +
+     * 候选里也没有任何可解析帧（换帧无从下手）。置位后：
+     * <ul>
+     * <li>来源段改标 {@code ⚠无源码，不可跳转}（{@code SOURCE_FRAME_JAR_ONLY_MARK}）——明说不可跳转；</li>
+     * <li>{@code EntryJumpResolver.resolve} 读到本标记就<b>不做候选回退</b>：候选全是用户自己登记前缀剔掉的帧，
+     * 回退过去等于把「你让我别用的帧」再指给用户看。</li>
+     * </ul>
+     *
+     * <p>与 {@link #sourceFrameFallback} 可同时为 true（后者陈述「位置来自前缀剔空回退」，本字段陈述
+     * 「该位置工程内无源码」），渲染期以本字段优先。false = 常态（含旧历史文件 / 旧 agent 事件，
+     * 与修复前行为一致）。展示性字段：不入去重指纹；历史回环走 pd 载荷 {@code fj} 键（旧文件无此键 → false）。
+     */
+    boolean sourceFrameJarOnly,
+    /**
+     * T-SlowQueryNetAttribution T1（BB-0009）：本条 SQL 执行时所连数据库的<b>端点键</b> {@code host:port}
+     * （如 {@code localhost:3306}、{@code [::1]:3306}），网络基线归因的查询键
+     * （{@code NetworkLatencyAttribution.isNetworkSuspect} 按它去读数表里取该端点的 RTT/基线）。
+     *
+     * <p>产出点只有一处：agent 通道 {@code cn.song.mybatisplus.visualizer.log.agent.AgentEventAdapter}
+     * 从 {@code event.url} 经 {@code cn.song.mybatisplus.visualizer.log.agent.JdbcUrlDialects.targetOf} 取
+     * host/port（凭据在解析期已剔除），再经 {@code NetworkLatencyAttribution.endpointKey} 规范化——
+     * 端口缺失/畸形 → null。
+     *
+     * <p>null = 未知（控制台桥通道 / 历史读回 / 旧条目 / 端口缺失）——这类条目<b>不做网络归因</b>，
+     * 统计与展示行为与改前逐字节一致。展示性字段：不入去重指纹，不落历史载荷（读回的条目没有端点，
+     * 也不该拿此刻的链路读数去解释当时的历史耗时）。
+     */
+    String networkEndpoint,
+    /**
+     * T-LogLaunchIdentity：启动身份——启动类所在<b>模块名</b>（运行配置选定模块；缺失时按主类 PSI
+     * 反查模块）。增强捕获通道由 IDE 在挂载/注入时采集并随会话带到条目；控制台桥 / 旧历史 /
+     * 旧条目为 null。展示性字段：不入去重指纹，不改变检索语义。
+     */
+    String launchModuleName,
+    /**
+     * T-LogLaunchIdentity：启动身份——启动该应用的<b>主类全限定名</b>（FQN，如
+     * {@code com.example.JoinDemoApplication}）。显示取简单类名（{@code launchMainClassSimpleName}），
+     * 按启动类筛选以 FQN 为键。未知为 null。
+     */
+    String launchMainClass
 ) {
     /** 摘要最大长度。 */
     private static final int MAX_SUMMARY_LENGTH = 160;
@@ -140,6 +208,7 @@ public record LogSqlEntry(
      */
     public LogSqlEntry {
         if (captureProvenance == null) captureProvenance = CaptureProvenance.UNKNOWN;
+        if (candidateMethods == null) candidateMethods = List.of();
         if (summary == null) {
             summary = summarizeSql(restoredSql);
         }
@@ -429,6 +498,27 @@ public record LogSqlEntry(
     }
 
     /**
+     * K2J 互操作：T-SyncK2JMaster183 新增六参（{@code candidateMethods} / {@code sourceFrameFallback} /
+     * {@code sourceFrameJarOnly} / {@code networkEndpoint} / {@code launchModuleName} / {@code launchMainClass}）
+     * 在 master 侧都是带默认值的构造参（Kotlin 默认参），历史 24 参全参构造形态（解析器/桥通道/历史读回等
+     * 全部既有调用方）天然合法——Java 侧保留同形重载，新参取默认（空列表 / false / null），
+     * 与 30 参规范构造器同为默认归一语义。
+     */
+    public LogSqlEntry(String rawSql, String restoredSql, List<LogSqlParam> params, long timestamp,
+                       Long logTimestamp, String summary, SqlSource source, Long executionTimeMs,
+                       String sourceFile, int sourceLine, List<kotlin.Pair<String, Integer>> sourceCandidates,
+                       List<String> candidateClasses, String stackDigest, String threadName,
+                       long sequenceNumber, String mapperStatement, String errorText, String requestTag,
+                       Long updateCount, String databaseName, String dialectName, String actualSql,
+                       CaptureProvenance captureProvenance, DurationKind durationKind) {
+        this(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source, executionTimeMs,
+            sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName,
+            sequenceNumber, mapperStatement, errorText, requestTag, updateCount, databaseName,
+            dialectName, actualSql, captureProvenance, durationKind,
+            List.of(), false, false, null, null, null);
+    }
+
+    /**
      * K2J 互操作：master 侧 {@code actualSql} 为带默认值的后置字段（Kotlin 默认参），历史 19 参
      * 位置构造形态（三解析器/桥通道等 Java 调用方）天然合法——Java 侧保留同形重载，
      * 新参取默认 null（与 20 参规范构造器同为 null 归一语义）。
@@ -524,59 +614,94 @@ public record LogSqlEntry(
     public LogSqlEntry withSequenceNumber(long newSequenceNumber) {
         return new LogSqlEntry(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, newSequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** O-147：修订应用拷贝原语——rawSql 覆写（其余字段同 {@link #withSequenceNumber} 形态）。 */
     public LogSqlEntry withRawSql(String newRawSql) {
         return new LogSqlEntry(newRawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** O-147：修订应用拷贝原语——restoredSql 覆写。 */
     public LogSqlEntry withRestoredSql(String newRestoredSql) {
         return new LogSqlEntry(rawSql, newRestoredSql, params, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** O-147：修订应用拷贝原语——params 覆写。 */
     public LogSqlEntry withParams(List<LogSqlParam> newParams) {
         return new LogSqlEntry(rawSql, restoredSql, newParams, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** O-147：修订应用拷贝原语——timestamp 覆写。 */
     public LogSqlEntry withTimestamp(long newTimestamp) {
         return new LogSqlEntry(rawSql, restoredSql, params, newTimestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** T-AgentLogTime：以本条为原型返回带日志原始时间的副本（copy(logTimestamp=…) 的 Java 等价）。 */
     public LogSqlEntry withLogTimestamp(Long newLogTimestamp) {
         return new LogSqlEntry(rawSql, restoredSql, params, timestamp, newLogTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     /** T-M55-02：以本条为原型返回带执行报错的副本（copy(errorText=…) 的 Java 等价；缓冲错误反向绑定用）。 */
     public LogSqlEntry withErrorText(String newErrorText) {
         return new LogSqlEntry(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, newErrorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind);
+            mapperStatement, newErrorText, requestTag, updateCount, databaseName, dialectName, actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     public LogSqlEntry withCaptureProvenance(CaptureProvenance provenance) {
         return new LogSqlEntry(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
             executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName, sequenceNumber,
-            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, provenance, durationKind);
+            mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName, actualSql, provenance, durationKind,
+            candidateMethods, sourceFrameFallback, sourceFrameJarOnly, networkEndpoint, launchModuleName, launchMainClass);
     }
 
     public CaptureProvenance getCaptureProvenance() {
         return captureProvenance;
+    }
+
+    /**
+     * T-SourceFrameAlignment：入库期换帧原语——master 侧
+     * {@code entry.copy(sourceFile = …, sourceLine = …, sourceFrameFallback = false,
+     * sourceFrameJarOnly = false, mapperStatement = …)} 的 Java 等价（Java record 无 {@code copy}）。
+     * 其余组件原样带过。
+     */
+    public LogSqlEntry withSourceFrame(String newSourceFile, int newSourceLine,
+                                       boolean newSourceFrameFallback, boolean newSourceFrameJarOnly,
+                                       String newMapperStatement) {
+        return new LogSqlEntry(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
+            executionTimeMs, newSourceFile, newSourceLine, sourceCandidates, candidateClasses, stackDigest, threadName,
+            sequenceNumber, newMapperStatement, errorText, requestTag, updateCount, databaseName, dialectName,
+            actualSql, captureProvenance, durationKind,
+            candidateMethods, newSourceFrameFallback, newSourceFrameJarOnly, networkEndpoint,
+            launchModuleName, launchMainClass);
+    }
+
+    /** T-SourceFrameAlignment：{@code entry.copy(sourceFrameJarOnly = …)} 的 Java 等价。 */
+    public LogSqlEntry withSourceFrameJarOnly(boolean newSourceFrameJarOnly) {
+        return new LogSqlEntry(rawSql, restoredSql, params, timestamp, logTimestamp, summary, source,
+            executionTimeMs, sourceFile, sourceLine, sourceCandidates, candidateClasses, stackDigest, threadName,
+            sequenceNumber, mapperStatement, errorText, requestTag, updateCount, databaseName, dialectName,
+            actualSql, captureProvenance, durationKind,
+            candidateMethods, sourceFrameFallback, newSourceFrameJarOnly, networkEndpoint,
+            launchModuleName, launchMainClass);
     }
 
     /** 智能截断摘要（包内可见：解析器/桥通道按 Kotlin data class 默认参数语义构造条目时复用同一口径）。 */
