@@ -212,7 +212,8 @@ public class EntityClassFinder {
         GlobalSearchScope scope = libraryScope();
         int limit = sweepScanLimit();
         Map<String, List<MatchedClass>> tables = new LinkedHashMap<>();
-        String[] names = ReadAction.compute(() -> PsiShortNamesCache.getInstance(project).getAllClassNames());
+        String[] names = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                () -> PsiShortNamesCache.getInstance(project).getAllClassNames());
         int scanned = 0;
         boolean truncated = false;
         int from = 0;
@@ -225,7 +226,7 @@ public class EntityClassFinder {
             }
             int to = Math.min(Math.min(from + LIBRARY_SWEEP_SLICE, from + remaining), names.length);
             final int sliceFrom = from;
-            ReadAction.compute(() -> {
+            cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
                 PsiShortNamesCache namesCache = PsiShortNamesCache.getInstance(project);
                 for (int j = sliceFrom; j < to; j++) {
                     String shortName = names[j];
