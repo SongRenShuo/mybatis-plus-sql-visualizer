@@ -42,12 +42,14 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
     private fun entry(
         executionTimeMs: Long? = 1500L,
         networkEndpoint: String? = endpoint,
+        sourceFile: String? = null,
+        sourceLine: Int = 0,
     ) = LogSqlEntry(
-        rawSql = "SELECT * FROM t_order WHERE id = ?",
-        restoredSql = "SELECT * FROM t_order WHERE id = ?",
-        params = emptyList(),
-        executionTimeMs = executionTimeMs,
-        networkEndpoint = networkEndpoint,
+        "SELECT * FROM t_order WHERE id = ?", "SELECT * FROM t_order WHERE id = ?", emptyList(),
+        System.currentTimeMillis(), null, null, SqlSource.UNKNOWN, executionTimeMs,
+        sourceFile, sourceLine, emptyList(), emptyList(), null, null, 0L, null,
+        null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+        emptyList(), false, false, networkEndpoint, null, null,
     )
 
     private fun reading(
@@ -55,17 +57,17 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
         baselineRttMs: Long? = 5L,
         endpointKey: String = endpoint,
     ) = NetworkLatencyReading(
-        endpoint = endpointKey,
-        latestRttMs = latestRttMs,
-        baselineRttMs = baselineRttMs,
-        sampledAtMs = 1_700_000_000_000L,
-        isLocal = false,
+        endpointKey,
+        latestRttMs,
+        baselineRttMs,
+        1_700_000_000_000L,
+        false,
     )
 
     fun test端点读数异常且达阈值_出网络链路徽章() {
         val e = entry()
         val readings = mapOf(endpoint to reading(latestRttMs = 210L))
-        val fragment = formatNetworkSuspectFragment(e, false, readings)
+        val fragment = SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings)
         assertNotNull("端点 RTT 210ms ≥ 默认阈值 80ms 应判网络疑似并出徽章", fragment)
         val (text, attributes) = fragment!!
         assertEquals(
@@ -81,7 +83,7 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
     fun test探测失败_出超时徽章() {
         val e = entry()
         val readings = mapOf(endpoint to reading(latestRttMs = null))
-        val fragment = formatNetworkSuspectFragment(e, false, readings)
+        val fragment = SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings)
         assertNotNull("最近一次探测失败/超时 → 异常（规则一）", fragment)
         val (text, _) = fragment!!
         assertEquals(
@@ -95,7 +97,7 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
     fun test选中态用白色() {
         val e = entry()
         val readings = mapOf(endpoint to reading(latestRttMs = 210L))
-        val fragment = formatNetworkSuspectFragment(e, true, readings)
+        val fragment = SqlLogPanelKt.formatNetworkSuspectFragment(e, true, readings)
         assertNotNull(fragment)
         assertEquals("选中态前景走列表 selectionForeground 白", Color(0xFFFFFF), fragment!!.second.fgColor)
         assertEquals("选中态仍加粗", SimpleTextAttributes.STYLE_BOLD, fragment.second.style)
@@ -104,29 +106,29 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
     fun test无端点不误判() {
         val e = entry(networkEndpoint = null)
         val readings = mapOf(endpoint to reading(latestRttMs = 210L))
-        assertNull("控制台/历史读回条目无端点 → 不出徽章（行为与改前一致）", formatNetworkSuspectFragment(e, false, readings))
-        assertNull("空快照（未接线/无读数）同样不出徽章", formatNetworkSuspectFragment(entry(), false, emptyMap()))
+        assertNull("控制台/历史读回条目无端点 → 不出徽章（行为与改前一致）", SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings))
+        assertNull("空快照（未接线/无读数）同样不出徽章", SqlLogPanelKt.formatNetworkSuspectFragment(entry(), false, emptyMap()))
     }
 
     fun test开关关闭不出徽章() {
         val e = entry()
         val readings = mapOf(endpoint to reading(latestRttMs = 210L))
         NetworkLatencyAttribution.enabledOverrideForTest = { false }
-        assertNull("Registry 总开关关闭 → 整条归因链停摆", formatNetworkSuspectFragment(e, false, readings))
+        assertNull("Registry 总开关关闭 → 整条归因链停摆", SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings))
     }
 
     fun test未达阈值不出徽章() {
         val e = entry(executionTimeMs = 500L) // < 1000ms 阈值
         val readings = mapOf(endpoint to reading(latestRttMs = 210L))
-        assertNull("耗时未达慢查询阈值 → 不是慢查询，谈不上网络归因", formatNetworkSuspectFragment(e, false, readings))
-        assertNull("无耗时同样不出徽章", formatNetworkSuspectFragment(entry(executionTimeMs = null), false, readings))
+        assertNull("耗时未达慢查询阈值 → 不是慢查询，谈不上网络归因", SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings))
+        assertNull("无耗时同样不出徽章", SqlLogPanelKt.formatNetworkSuspectFragment(entry(executionTimeMs = null), false, readings))
     }
 
     fun test读数正常不出徽章() {
         val e = entry()
         NetworkLatencyAttribution.minAbnormalMsOverrideForTest = { 80L }
         val readings = mapOf(endpoint to reading(latestRttMs = 5L, baselineRttMs = 5L))
-        assertNull("本地/正常链路读数（5ms，基线 5ms）不得误标网络", formatNetworkSuspectFragment(e, false, readings))
+        assertNull("本地/正常链路读数（5ms，基线 5ms）不得误标网络", SqlLogPanelKt.formatNetworkSuspectFragment(e, false, readings))
     }
 
     /**
@@ -141,10 +143,10 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
 
         val staticBefore = SqlEntryPresentation.headerStaticFragments(e, true).map { it.text }
         val badgeAbnormal = SqlEntryPresentation.headerBadgeFragments(
-            e, templateCounts = emptyMap(), networkReadings = abnormal,
+            e, emptyMap(), emptyMap(), null, abnormal,
         )
         val badgeNormal = SqlEntryPresentation.headerBadgeFragments(
-            e, templateCounts = emptyMap(), networkReadings = normal,
+            e, emptyMap(), emptyMap(), null, normal,
         )
         val staticAfter = SqlEntryPresentation.headerStaticFragments(e, true).map { it.text }
 
@@ -161,13 +163,14 @@ class NetworkSuspectBadgeTest : BasePlatformTestCase() {
 
     /** 徽章落在头部行（组合出口同样接线），且位置在来源段之前（对齐 2026.10.23 顺序）。 */
     fun test头部行含徽章且位于来源之前() {
-        val e = entry().copy(sourceFile = "src/main/java/OrderMapper.java", sourceLine = 41)
+        val e = entry(sourceFile = "src/main/java/OrderMapper.java", sourceLine = 41)
         val joined = SqlEntryPresentation.headerFragments(
-            entry = e,
-            selected = false,
-            showDuration = true,
-            templateCounts = emptyMap(),
-            networkReadings = mapOf(endpoint to reading(latestRttMs = 210L)),
+            e,
+            false,
+            true,
+            emptyMap(),
+            emptyMap(),
+            mapOf(endpoint to reading(latestRttMs = 210L)),
         ).joinToString("") { it.text }
         val badgeAt = joined.indexOf("210ms")
         val sourceAt = joined.indexOf("[OrderMapper.java:41]")
