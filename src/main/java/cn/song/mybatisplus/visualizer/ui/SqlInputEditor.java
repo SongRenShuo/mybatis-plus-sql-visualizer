@@ -82,7 +82,7 @@ public class SqlInputEditor implements Disposable {
         if (project.isDisposed() || sqlFileType == null) {
             created = EditorFactory.getInstance().createEditor(EditorFactory.getInstance().createDocument(sql));
         } else {
-            PsiFile psi = ReadAction.compute(() ->
+            PsiFile psi = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() ->
                     PsiFileFactory.getInstance(project).createFileFromText("input.sql", sqlFileType, sql));
             psiFile = psi;
             com.intellij.openapi.editor.Document doc = PsiDocumentManager.getInstance(project).getDocument(psi);
