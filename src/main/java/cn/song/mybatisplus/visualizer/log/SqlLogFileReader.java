@@ -575,7 +575,19 @@ public final class SqlLogFileReader {
                     decodedExt != null ? decodedExt.dialectName() : null,
                     decodedExt != null ? decodedExt.actualSql() : null,
                     decodedExt != null && decodedExt.captureProvenance() != null
-                            ? decodedExt.captureProvenance() : CaptureProvenance.UNKNOWN);
+                            ? decodedExt.captureProvenance() : CaptureProvenance.UNKNOWN,
+                    null,
+                    // T-SourceFrameAlignment：候选方法名不落历史载荷（换帧在入库期一次定死）
+                    List.of(),
+                    // F3：前缀剔空回退标记（旧文件无 `fb` 键 → false，与修复前行为一致）
+                    decodedExt != null && decodedExt.sourceFrameFallback(),
+                    // T-SourceFrameAlignment：工程内无源码标记（旧文件无 `fj` 键 → false，历史页与列表同口径）
+                    decodedExt != null && decodedExt.sourceFrameJarOnly(),
+                    // T-SlowQueryNetAttribution：端点不落历史载荷（读回条目不做网络归因）
+                    null,
+                    // T-LogLaunchIdentity：启动身份两字段从 pd 载荷读回（旧文件无键 → null，不显示前缀）
+                    decodedExt != null ? decodedExt.launchModuleName() : null,
+                    decodedExt != null ? decodedExt.launchMainClass() : null);
         }
 
         Matcher m2 = OLD_HEADER_REGEX.matcher(header);
@@ -604,7 +616,18 @@ public final class SqlLogFileReader {
                     null,
                     null,
                     decodedExt != null && decodedExt.captureProvenance() != null
-                            ? decodedExt.captureProvenance() : CaptureProvenance.UNKNOWN);
+                            ? decodedExt.captureProvenance() : CaptureProvenance.UNKNOWN,
+                    null,
+                    // T-SourceFrameAlignment：候选方法名不落历史载荷（换帧在入库期一次定死）
+                    List.of(),
+                    // F3 / T-SourceFrameAlignment：旧版格式同样不读 `fb`/`fj`（无键 → false，与修复前一致）
+                    false,
+                    false,
+                    // T-SlowQueryNetAttribution：端点不落历史载荷（读回条目不做网络归因）
+                    null,
+                    // T-LogLaunchIdentity：旧版格式同样从 pd 载荷读回启动身份（无 pd 行 → null）
+                    decodedExt != null ? decodedExt.launchModuleName() : null,
+                    decodedExt != null ? decodedExt.launchMainClass() : null);
         }
 
         return null;
