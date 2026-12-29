@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.log;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.module.Module;
@@ -87,7 +88,7 @@ final class ProjectTypeDetector {
      * 与探测分开。
      */
     public static ProjectStructure detect(Project project) {
-        return ReadAction.compute(() -> detectSync(project));
+        return ReadActionCompatKt.computeReadAction(() -> detectSync(project));
     }
 
     /** 检测主体（ReadAction 内执行）。 */
@@ -137,7 +138,7 @@ final class ProjectTypeDetector {
      * 无源根模块同样跳过（无处落盘）。返回各支持模块的 ProjectStructure（含 moduleName）。
      */
     public static List<ProjectStructure> detectPerModule(Project project) {
-        return ReadAction.compute(() -> {
+        return ReadActionCompatKt.computeReadAction(() -> {
             Module[] modules = ModuleManager.getInstance(project).getModules();
             List<ProjectStructure> result = new ArrayList<>();
             for (Module module : modules) {
