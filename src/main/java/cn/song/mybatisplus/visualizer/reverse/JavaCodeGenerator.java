@@ -98,6 +98,29 @@ public final class JavaCodeGenerator {
         }
     }
 
+    /**
+     * 实体使用范围（T-QueryModeEntityType）：决定 {@code entity != null} 打开哪些旁路。
+     *
+     * <p>QUERY 档（恒字符串列名）即使已解析出候选实体，实体也只该用于<b>类型参数</b>与头部
+     * 「实体类 X 由表名 Y 匹配」注释——列名、条件、投影一律字符串。若让实体参与映射（{@link #FULL}），
+     * {@code entity != null} 会顺带打开几处以实体为条件的旁路：</p>
+     * <ul>
+     *   <li>逻辑删除条件/投影跳过（同一 SQL 在 QUERY 档静默丢 {@code AND deleted = 0} 与 {@code deleted} 列）；</li>
+     *   <li>未映射列提示（QUERY 档本来全部列都是字符串，提示纯噪音）；</li>
+     *   <li>列→字段映射（UPDATE 的 {@code .set(Order::getStatus, …)}、DELETE 的 {@code .eq(Order::getId, …)}
+     *       会变成 SFunction，与「恒字符串列名」档位语义直接冲突）；</li>
+     *   <li>VO 查询升级 MPJ lambda 形态（{@code new LambdaQueryWrapper<Order>} 把字符串档位整链换掉）。</li>
+     * </ul>
+     * <p>所以 QUERY 档显式声明 {@link #TYPE_ONLY}，映射面按 {@code entity = null} 渲染。</p>
+     */
+    public enum EntityUsage {
+        /** 实体参与列→字段映射与全部实体旁路（lambda / MPJ 形态，既有行为）。 */
+        FULL,
+
+        /** 实体只用于类型参数与头部匹配注释（QUERY 档：列名恒字符串）。 */
+        TYPE_ONLY,
+    }
+
     /** 生成完整代码片段（纯表达式或调用语句，按 invocation 决定）。 */
     public static String generate(SqlReverseResult result) {
         return generate(result, null, GeneratedWrapper.LAMBDA, null);
@@ -121,13 +144,37 @@ public final class JavaCodeGenerator {
             GeneratedWrapper wrapperKind,
             InvocationTarget invocation
     ) {
+        return generate(result, entity, wrapperKind, invocation, EntityUsage.FULL);
+    }
+
+    /**
+     * 生成完整代码片段（T-M36.7：增删改查全支持）。
+     *
+     * @param entity      非 null → lambda 列引用形态；null → 字符串列名形态
+     * @param wrapperKind 实体可用时的 Wrapper 类型
+     * @param invocation  T-M36.7：调用上下文；null → 生成纯 Wrapper/实体表达式
+     * @param entityUsage T-QueryModeEntityType：实体使用范围（QUERY 档传 {@link EntityUsage#TYPE_ONLY}
+     *                    ——实体只进类型参数与头部匹配注释，映射面按无实体渲染）
+     */
+    public static String generate(
+            SqlReverseResult result,
+            EntityTarget entity,
+            GeneratedWrapper wrapperKind,
+            InvocationTarget invocation,
+            EntityUsage entityUsage
+    ) {
         // 派生表无实体上下文时无法推断类名——在分发前拦下，避免产出不可编译代码
         requireConcreteTable(result.tableName(), entity);
-        return switch (result.kind()) {
-            case SELECT -> generateSelect(result, entity, wrapperKind, invocation);
-            case UPDATE -> generateUpdate(result, entity, wrapperKind, invocation);
-            case DELETE -> generateDelete(result, entity, wrapperKind, invocation);
-            case INSERT -> generateInsert(result, entity, wrapperKind, invocation);
+        // T-FromAliasResidue：单表语句的列限定一律剥除（MP Wrapper 无表别名 API，见该函数 KDoc）
+        SqlReverseResult effective = withoutTableAliasResidue(result);
+        // T-QueryModeEntityType：TYPE_ONLY 下映射面统一按「无实体」渲染（列名/条件/投影全字符串，
+        // 逻辑删除跳过与未映射列提示等实体旁路一律不参与）；只有类型参数与头部注释用真实体。
+        EntityTarget mapped = entityUsage == EntityUsage.TYPE_ONLY ? null : entity;
+        return switch (effective.kind()) {
+            case SELECT -> generateSelect(effective, entity, mapped, wrapperKind, invocation, entityUsage);
+            case UPDATE -> generateUpdate(effective, entity, mapped, wrapperKind, invocation, entityUsage);
+            case DELETE -> generateDelete(effective, entity, mapped, wrapperKind, invocation, entityUsage);
+            case INSERT -> generateInsert(effective, entity, mapped, wrapperKind, invocation, entityUsage);
         };
     }
 
@@ -135,12 +182,20 @@ public final class JavaCodeGenerator {
     // 语句渲染（T-M36.7：增删改查）
     // ------------------------------------------------------------------
 
-    /** SELECT：wrapper 表达式 + 链；多表 JOIN → MPJ 形态。 */
+    /**
+     * SELECT：wrapper 表达式 + 链；多表 JOIN → MPJ 形态。
+     *
+     * @param entity 真实体（类型参数 / 头部匹配注释 / 调用行泛型用）
+     * @param mapped 映射用实体——T-QueryModeEntityType 的 {@link EntityUsage#TYPE_ONLY} 下为 null
+     *               （QUERY 档列名恒字符串，实体不参与映射与实体旁路）
+     */
     private static String generateSelect(
             SqlReverseResult result,
             EntityTarget entity,
+            EntityTarget mapped,
             GeneratedWrapper wrapperKind,
-            InvocationTarget invocation
+            InvocationTarget invocation,
+            EntityUsage entityUsage
     ) {
         StringBuilder sb = new StringBuilder();
         boolean isJoin = !result.joins().isEmpty();
@@ -166,14 +221,14 @@ public final class JavaCodeGenerator {
             throw new SqlReverseException(0, SqlReverseParser.KEY_UNSUPPORTED,
                     "多表 JOIN 需要 MyBatis-Plus-Join（MPJ）依赖，但调用类 " + invocation.callerClass() + " 无 MPJ 能力");
         }
-        boolean forceMpjQuery = isJoin && !result.joins().stream().allMatch(j -> canLambdaJoin(j, entity) || canMConsumerJoin(j, entity));
+        boolean forceMpjQuery = isJoin && !result.joins().stream().allMatch(j -> canLambdaJoin(j, mapped) || canMConsumerJoin(j, mapped));
         // T-M42：serialVersionUID 系列列过滤后渲染（全部被过滤 → 空列表 → 自然回落 selectAll/不生成
         // select 调用，MP 全列语义）
         List<SelectColumn> selectColumns = result.selectColumns();
         if (selectColumns != null) {
             // T-ReverseGroupLogicDelete：逻辑删除列由 MP 全列展开自动带出，显式再 select 一遍无意义
             selectColumns = selectColumns.stream()
-                    .filter(c -> !isIgnoredColumn(c.expr()) && !isInjectedLogicDeleteProjection(c, entity))
+                    .filter(c -> !isIgnoredColumn(c.expr()) && !isInjectedLogicDeleteProjection(c, mapped))
                     .toList();
         }
         // MP core 的 Lambda 列参数只接受 SFunction；别名/表达式/未映射投影和分组
@@ -182,41 +237,60 @@ public final class JavaCodeGenerator {
         //  QueryWrapper 均无 selectAs 重载——lambda 链无法表达 `列 AS 别名`，只能整链回落。）
         boolean needsStringProjection = result.distinct()
                 || (selectColumns != null && selectColumns.stream().anyMatch(it ->
-                        it.alias() != null || renderSelectRef(it, entity).startsWith("\"")))
+                        it.alias() != null || renderSelectRef(it, mapped).startsWith("\"")))
                 || result.groupBy().stream().anyMatch(it ->
-                        resolveColumn(it.getColumnName(), entity, it.getTableAlias()) == null);
+                        resolveColumn(it.getColumnName(), mapped, it.getTableAlias()) == null);
         GeneratedWrapper effectiveKind;
         if (forceMpjQuery) effectiveKind = GeneratedWrapper.MPJ_QUERY;
         else if (JOIN_WRAPPERS.contains(wrapperKind)) effectiveKind = wrapperKind;
-        else if (isJoin && entity != null) effectiveKind = GeneratedWrapper.MPJ_LAMBDA;
+        else if (isJoin && mapped != null) effectiveKind = GeneratedWrapper.MPJ_LAMBDA;
         else if (isJoin) effectiveKind = GeneratedWrapper.MPJ_QUERY;
-        else if (voQuery) effectiveKind = entity != null ? GeneratedWrapper.MPJ_LAMBDA : GeneratedWrapper.MPJ_QUERY;
-        else if (wrapperKind == GeneratedWrapper.WRAPPERS_LAMBDA && (entity == null || needsStringProjection)) {
+        else if (voQuery) effectiveKind = mapped != null ? GeneratedWrapper.MPJ_LAMBDA : GeneratedWrapper.MPJ_QUERY;
+        else if (wrapperKind == GeneratedWrapper.WRAPPERS_LAMBDA && (mapped == null || needsStringProjection)) {
             effectiveKind = GeneratedWrapper.WRAPPERS_QUERY;
-        } else if (wrapperKind == GeneratedWrapper.LAMBDA && entity != null && needsStringProjection) {
+        } else if (wrapperKind == GeneratedWrapper.LAMBDA && mapped != null && needsStringProjection) {
             effectiveKind = GeneratedWrapper.QUERY;
         } else effectiveKind = wrapperKind;
 
-        appendHeader(sb, result, entity, effectiveKind, invocation);
+        appendHeader(sb, result, entity, effectiveKind, invocation, entityUsage);
         if (effectiveKind != wrapperKind && !isJoin && !voQuery && !JOIN_WRAPPERS.contains(wrapperKind)) {
-            sb.append("// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n");
+            sb.append(stringFallbackComment(result, selectColumns));
         }
         // 字符串形态只改变列渲染，不丢弃实体类型或调用上下文。
         boolean stringCore = effectiveKind == GeneratedWrapper.QUERY || effectiveKind == GeneratedWrapper.WRAPPERS_QUERY
-                || (effectiveKind == GeneratedWrapper.LAMBDA && entity == null);
-        EntityTarget columnEntity = stringCore ? null : entity;
+                || (effectiveKind == GeneratedWrapper.LAMBDA && mapped == null);
         boolean rawMode = effectiveKind == GeneratedWrapper.MPJ_QUERY;
+        // T-MpjWrapperApi：MPJ_QUERY 的列类型是 String（`MPJQueryWrapper<T> extends
+        // AbstractWrapper<T, String, …>`，javap 实证：eq/groupBy/orderByAsc 只有 String 重载，
+        // 无 SFunction 重载），故条件/分组/排序列必须与 select 一样走字符串——否则
+        // `eq(User::getId, 1)` 在 javac 处即 `String is not a functional interface`，产物编译不过。
+        // 触发面：至少一个 JOIN 不能 lambda 化（无别名 / ON 非「单列等值对 + 副表简单条件」/
+        // join key 未映射）导致整链回落 MPJ_QUERY。MPJ_LAMBDA 分支不受影响（仍吐 SFunction）。
+        EntityTarget columnEntity = (stringCore || rawMode) ? null : mapped;
         StringBuilder chain = new StringBuilder();
-        List<Condition> conditions = filterConditions(result.conditions(), entity);
+        List<Condition> conditions = filterConditions(result.conditions(), mapped);
         if (isJoin) {
-            if (selectColumns == null || selectColumns.isEmpty()) {
+            // 多表：主表 selectAll（列清单未显式指定时）——MPJ 语义
+            // T-SelectStarProjection：星号投影项降级为 selectAll(主实体)，其余列逐条
+            // select(...) 追加（MPJ 的 select 是追加语义）——副表列与表达式列不再整段丢失
+            List<SelectColumn> projection = selectColumns != null ? selectColumns : List.of();
+            boolean starProjection = projection.stream().anyMatch(JavaCodeGenerator::isStarColumn);
+            if (selectColumns == null || projection.isEmpty() || starProjection) {
                 chain.append("\n    .selectAll(").append(entity != null ? entity.className() : entityClassName(result.tableName())).append(".class)");
+                for (SelectColumn it : projection) {
+                    if (isStarColumn(it)) continue;
+                    chain.append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode));
+                }
             } else {
-                for (SelectColumn it : selectColumns) {
-                    chain.append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode));
+                for (SelectColumn it : projection) {
+                    chain.append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode));
                 }
             }
-            for (String j : renderJoins(result, entity)) chain.append("\n    .").append(j);
+            // T-DistinctStar：JOIN 分支原先整段没有 DISTINCT 渲染——即使投影清单完整
+            // （SELECT DISTINCT t.id, a.street … JOIN）也丢。MPJ 两个 Wrapper 均有 distinct()，
+            // 直接渲染，不依赖投影清单是否为空。
+            if (result.distinct()) chain.append("\n    .distinct()");
+            for (String j : renderJoins(result, mapped, rawMode)) chain.append("\n    .").append(j);
             for (Condition c : conditions) chain.append("\n    .").append(renderCondition(c, columnEntity));
             for (String g : renderGroupBy(result, columnEntity)) chain.append("\n    .").append(g);
             if (result.having() != null) chain.append("\n    .").append(renderHaving(result.having(), columnEntity));
@@ -228,14 +302,26 @@ public final class JavaCodeGenerator {
                 chain.append("\n    .last(\"FOR UPDATE\")");
             }
         } else {
-            if (selectColumns != null && !selectColumns.isEmpty()) {
-                if (result.distinct()) {
-                    // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
-                    chain.append("\n    .select(")
-                            .append(javaString("DISTINCT " + selectColumns.stream()
-                                    .map(JavaCodeGenerator::renderSelectRaw).collect(Collectors.joining(", "))))
-                            .append(")");
-                } else if (stringCore) {
+            // T-DistinctStar：DISTINCT 不再依赖投影清单是否为空——原先它被包在
+            // 「清单非 null 且非空」的门内，星号/整表（清单 null）与过滤后为空（如
+            // serialVersionUID）两条路径都把 DISTINCT 静默吞掉。MP core 无 selectDistinct，
+            // DISTINCT 只能靠单串 select("DISTINCT …") 承载；清单为空时用 `DISTINCT *`
+            // 保住语义（等同 MP 全列）。
+            // T-SelectStarProjection：非 JOIN 单表下星号等同全列——含星号时不生成
+            // .select()（维持 MP 全列语义），其余列被星号覆盖，语义等价
+            List<SelectColumn> projection = selectColumns != null ? selectColumns : List.of();
+            boolean starProjection = projection.stream().anyMatch(JavaCodeGenerator::isStarColumn);
+            if (result.distinct()) {
+                // T-SqlToJavaPromote G3：MP 无 selectDistinct——DISTINCT 用字符串单串 select("DISTINCT a, b")
+                List<SelectColumn> explicit = projection.stream().filter(it -> !isStarColumn(it)).toList();
+                String distinctRaw = !explicit.isEmpty() && !starProjection
+                        ? explicit.stream().map(JavaCodeGenerator::renderSelectRaw).collect(Collectors.joining(", "))
+                        : "*";
+                chain.append("\n    .select(")
+                        .append(javaString("DISTINCT " + distinctRaw))
+                        .append(")");
+            } else if (selectColumns != null && !selectColumns.isEmpty() && !starProjection) {
+                if (stringCore) {
                     // MP core select 是覆盖，不是追加；所有投影必须在一次调用中提交。
                     chain.append("\n    .select(")
                             .append(selectColumns.stream()
@@ -244,11 +330,11 @@ public final class JavaCodeGenerator {
                 } else if (selectColumns.stream().anyMatch(it -> it.alias() != null)) {
                     // 含 AS 别名的列无法并入单个 .select(...)，逐列渲染 .select/.selectAs（T-M46）
                     for (SelectColumn it : selectColumns) {
-                        chain.append("\n    .").append(renderSelectCall(it, entity, selectAsVoClass, rawMode));
+                        chain.append("\n    .").append(renderSelectCall(it, mapped, selectAsVoClass, rawMode));
                     }
                 } else {
                     chain.append("\n    .select(")
-                            .append(selectColumns.stream().map(c -> renderSelectRef(c, entity)).collect(Collectors.joining(", ")))
+                            .append(selectColumns.stream().map(c -> renderSelectRef(c, mapped)).collect(Collectors.joining(", ")))
                             .append(")");
                 }
             }
@@ -263,10 +349,31 @@ public final class JavaCodeGenerator {
                 chain.append("\n    .last(\"FOR UPDATE\")");
             }
         }
-        String wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, entity, effectiveKind);
+        String wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, mapped, effectiveKind);
+        // T-QueryModeEntityType：类型参数与调用行泛型用**真实体**（QUERY 档同样要出已解析类名）
         String entityName = entity != null ? entity.className() : entityClassName(result.tableName());
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, effectiveKind, chain.toString(), invocation,
                 null, () -> selectInvocation(result, entity, invocation));
+    }
+
+    /**
+     * 字符串 Wrapper 回落留痕（T-DistinctStar）。
+     *
+     * <p>旧文案无条件写「保留全部投影及别名」——投影清单为空（星号/整表，或被过滤后为空）时
+     * 根本没有「全部投影及别名」可保留，DISTINCT 被吞时这句更是误导。现在按投影现状如实描述。</p>
+     */
+    private static String stringFallbackComment(SqlReverseResult result, List<SelectColumn> selectColumns) {
+        // T-SelectStarProjection：星号项降级为全列，不算「显式投影」——只有星号项时
+        // 仍属「投影清单为空」分支，不得宣称「保留全部投影及别名」（那是在保留 * 本身）
+        List<SelectColumn> projection = selectColumns == null ? List.of()
+                : selectColumns.stream().filter(it -> !isStarColumn(it)).toList();
+        if (!projection.isEmpty()) {
+            return "// 投影或分组需要字符串列，整条查询已回落字符串 Wrapper，保留全部投影及别名\n";
+        }
+        String projectionState = result.distinct()
+                ? "投影清单为空，DISTINCT 由 select(\"DISTINCT *\") 承载（等同 MP 全列）"
+                : "投影清单为空，未生成显式 select(...) 投影（等同 MP 全列）";
+        return "// 注意：需要字符串列的语义无法用 lambda 表达，整条查询已回落字符串 Wrapper；" + projectionState + "\n";
     }
 
     // ------------------------------------------------------------------
@@ -285,8 +392,24 @@ public final class JavaCodeGenerator {
 
     /** JOIN 链渲染。 */
     private static List<String> renderJoins(SqlReverseResult result, EntityTarget entity) {
+        return renderJoins(result, entity, false);
+    }
+
+    /**
+     * JOIN 链渲染（T-MpjWrapperApi：{@code rawMode} 见下）。
+     *
+     * <p>{@code rawMode}（整链回落 MPJ_QUERY）时<b>一律</b>字符串 join——混合链里可 lambda 化的
+     * 那条若照旧吐 {@code leftJoin(Address.class, Address::getUserId, User::getId)}，javac 会报
+     * {@code StringJoin.leftJoin(String,Object...) is not applicable}（javap 实证：MPJQueryWrapper
+     * 只实现 StringJoin，无 Class+SFunction 重载），一条不可 lambda 化的 JOIN 会把整条链拖成不可编译。</p>
+     */
+    private static List<String> renderJoins(SqlReverseResult result, EntityTarget entity, boolean rawMode) {
         List<String> out = new ArrayList<>();
         for (ReverseJoin join : result.joins()) {
+            if (rawMode) {
+                out.add(stringJoin(join));
+                continue;
+            }
             if (join.subQuery() != null && entity != null) {
                 String m = renderMConsumerJoin(join, entity);
                 if (m != null) { out.add(m); continue; }
@@ -294,8 +417,11 @@ public final class JavaCodeGenerator {
             if (canLambdaJoin(join, entity)) {
                 EntityTarget sub = entity.subEntities().get(join.alias());
                 JoinKeyInfo info = extractJoinKey(join, sub);
-                String leftField = capitalize(sub.columnToField().get(info.key().getLeft().getColumnName()));
-                String rightField = capitalize(entity.columnToField().get(info.key().getRight().getColumnName()));
+                // T-JoinKeySwap：解析侧只记原文左右顺序，这里归一到「left=副表列、right=主表列」
+                // ——否则自然语序 `ON t.id = a.user_id` 会交叉取空（副表找 id、主表找 user_id）
+                Condition.ColumnComparison key = normalizeJoinKey(info.key(), join.alias(), sub, entity);
+                String leftField = capitalize(sub.columnToField().get(key.getLeft().getColumnName()));
+                String rightField = capitalize(entity.columnToField().get(key.getRight().getColumnName()));
                 String base = joinMethod(join.type()) + "(" + sub.className() + ".class, "
                         + sub.className() + "::get" + leftField + ", " + entity.className() + "::get" + rightField;
                 if (info.extConditions().isEmpty()) {
@@ -311,10 +437,15 @@ public final class JavaCodeGenerator {
                     out.add(base + ",\n            ext -> " + String.join("\n            ", extParts) + ")");
                 }
             } else {
-                out.add(joinMethod(join.type()) + "(\"" + javaEscape(joinString(join)) + "\")");
+                out.add(stringJoin(join));
             }
         }
         return out;
+    }
+
+    /** 字符串联接形态（StringJoin）：{@code leftJoin("address t1 ON …")}。 */
+    private static String stringJoin(ReverseJoin join) {
+        return joinMethod(join.type()) + "(\"" + javaEscape(joinString(join)) + "\")";
     }
 
     /** 解析子查询关联实体（别名优先，回落类名/表名）。 */
@@ -339,10 +470,13 @@ public final class JavaCodeGenerator {
         if (sub == null) return null;
 
         JoinKeyInfo info = extractJoinKey(join, sub);
-        Condition.ColumnComparison key = info != null ? info.key()
+        Condition.ColumnComparison rawKey = info != null ? info.key()
                 : join.onConditions().stream().filter(c -> c instanceof Condition.ColumnComparison)
                 .map(c -> (Condition.ColumnComparison) c).findFirst().orElse(null);
-        if (key == null) return null;
+        if (rawKey == null) return null;
+        // T-JoinKeySwap：与 renderJoins / canLambdaJoin 同款归一（派生表无外层别名时用子查询别名判定）
+        Condition.ColumnComparison key = normalizeJoinKey(rawKey, join.alias() != null ? join.alias() : subQuery.alias(),
+                sub, entity);
         String leftField = capitalize(sub.columnToField().containsKey(key.getLeft().getColumnName())
                 ? sub.columnToField().get(key.getLeft().getColumnName()) : key.getLeft().getColumnName());
         String rightField = capitalize(entity.columnToField().containsKey(key.getRight().getColumnName())
@@ -404,10 +538,52 @@ public final class JavaCodeGenerator {
         if (sub == null) return false;
         JoinKeyInfo info = extractJoinKey(join, sub);
         if (info == null) return false;
-        String leftField = sub.columnToField().get(info.key().getLeft().getColumnName());
+        // T-JoinKeySwap：与 renderJoins 同款归一——两处若不一致，会出现「说能 lambda、渲染却取不到字段」
+        Condition.ColumnComparison key = normalizeJoinKey(info.key(), join.alias(), sub, entity);
+        String leftField = sub.columnToField().get(key.getLeft().getColumnName());
         String rightField = entity != null && entity.columnToField() != null
-                ? entity.columnToField().get(info.key().getRight().getColumnName()) : null;
+                ? entity.columnToField().get(key.getRight().getColumnName()) : null;
         return leftField != null && rightField != null;
+    }
+
+    /**
+     * 把等值列对归一到「left=副表列、right=主表列」的角色语义（T-JoinKeySwap）。
+     *
+     * <p>解析侧（{@link SqlReverseParser} 的 {@code parseBinary}）只如实记录 SQL 原文左右顺序，
+     * <b>不带角色语义</b>；「谁是副表」只有生成侧知道（{@code joinAlias} + {@code sub}）。缺了这层归一，
+     * 用户按自然语序写 {@code ON t.id = a.user_id}（主表列在前）就会交叉取空（副表找 id、主表找 user_id），
+     * 被判「不可 lambda 化」→ 回落字符串 join；只有反序 {@code ON a.user_id = t.id} 才摸得到 MPJ lambda 形态。</p>
+     *
+     * <p>判定顺序（先强后弱，避免误判）：</p>
+     * <ol>
+     *   <li><b>别名优先</b>：left 属副表而 right 不属 → 原样；反之 → 交换；两侧都属/都不属 → 第 2 步；</li>
+     *   <li><b>字段回退</b>：副实体有 left 列且（无主实体 或 主实体有 right 列）→ 原样；
+     *       否则副实体有 right 列且主实体有 left 列 → 交换；</li>
+     *   <li><b>都不成立 → 原样</b>（保持既有行为：{@link #canLambdaJoin} 自然判 false 走字符串 join，不凭空造错）。</li>
+     * </ol>
+     *
+     * <p>等值 join 对称，交换只影响 SFunction 左右实参顺序，语义完全等价；
+     * {@link Condition.ColumnComparison} 本身不可变，故交换即新建对象（原对象原样返回时不做拷贝）。</p>
+     */
+    private static Condition.ColumnComparison normalizeJoinKey(
+            Condition.ColumnComparison key,
+            String joinAlias,
+            EntityTarget sub,
+            EntityTarget entity) {
+        boolean leftIsSub = joinAlias != null && joinAlias.equals(key.getLeft().getTableAlias());
+        boolean rightIsSub = joinAlias != null && joinAlias.equals(key.getRight().getTableAlias());
+        if (leftIsSub != rightIsSub) {
+            return leftIsSub ? key : key.copy(key.getRight(), key.getLeft(), key.getToggle());
+        }
+        boolean subHasLeft = sub.columnToField().containsKey(key.getLeft().getColumnName());
+        boolean subHasRight = sub.columnToField().containsKey(key.getRight().getColumnName());
+        if (subHasLeft && (entity == null || entity.columnToField().containsKey(key.getRight().getColumnName()))) {
+            return key;
+        }
+        if (subHasRight && entity != null && entity.columnToField().containsKey(key.getLeft().getColumnName())) {
+            return key.copy(key.getRight(), key.getLeft(), key.getToggle());
+        }
+        return key;
     }
 
     /** JOIN 键信息：等值列对（key）+ 副表额外 ext 条件。 */
@@ -471,15 +647,21 @@ public final class JavaCodeGenerator {
         return invocation.callerClass().substring(0, 1).toLowerCase() + invocation.callerClass().substring(1);
     }
 
-    /** UPDATE：UpdateWrapper 链。 */
+    /**
+     * UPDATE：UpdateWrapper 链。
+     *
+     * <p>{@code mapped} 语义同 {@link #generateSelect}（TYPE_ONLY 下为 null）。</p>
+     */
     private static String generateUpdate(
             SqlReverseResult result,
             EntityTarget entity,
+            EntityTarget mapped,
             GeneratedWrapper wrapperKind,
-            InvocationTarget invocation
+            InvocationTarget invocation,
+            EntityUsage entityUsage
     ) {
         StringBuilder sb = new StringBuilder();
-        appendHeader(sb, result, entity, wrapperKind, invocation);
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage);
         if (result.conditions().isEmpty()) {
             sb.append("// ⚠ [BlockAttack] 无 WHERE 条件，将更新全表数据！\n");
         }
@@ -489,16 +671,16 @@ public final class JavaCodeGenerator {
             if (set.rawSql() != null) {
                 chain.append("setSql(\"").append(javaEscape(set.rawSql())).append("\")");
             } else {
-                chain.append("set(").append(renderColumnRef(set.column(), entity, null)).append(", ")
+                chain.append("set(").append(renderColumnRef(set.column(), mapped, null)).append(", ")
                         .append(set.value() != null ? javaValue(set.value()) : "null").append(")");
             }
         }
-        for (Condition c : filterConditions(result.conditions(), entity)) chain.append("\n    .").append(renderCondition(c, entity));
-        for (String o : renderOrderBy(result, entity)) chain.append("\n    .").append(o);
+        for (Condition c : filterConditions(result.conditions(), mapped)) chain.append("\n    .").append(renderCondition(c, mapped));
+        for (String o : renderOrderBy(result, mapped)) chain.append("\n    .").append(o);
         if (result.limit() != null) {
             chain.append("\n    .last(\"").append(javaEscape(renderLimit(result.limit()))).append("\")");
         }
-        String wrapperClass = wrapperClassFor(UPDATE_WRAPPER_CLASSES, entity, wrapperKind);
+        String wrapperClass = wrapperClassFor(UPDATE_WRAPPER_CLASSES, mapped, wrapperKind);
         String entityName = entity != null ? entity.className() : entityClassName(result.tableName());
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, wrapperKind, chain.toString(), invocation,
                 null, () -> {
@@ -509,28 +691,36 @@ public final class JavaCodeGenerator {
                 });
     }
 
-    /** DELETE：单表 / 多表（MPJ DeleteJoinWrapper）。 */
+    /**
+     * DELETE：单表 / 多表（MPJ DeleteJoinWrapper）。
+     *
+     * <p>{@code mapped} 语义同 {@link #generateSelect}（TYPE_ONLY 下为 null——QUERY 档不生成 DeleteJoinWrapper）。</p>
+     */
     private static String generateDelete(
             SqlReverseResult result,
             EntityTarget entity,
+            EntityTarget mapped,
             GeneratedWrapper wrapperKind,
-            InvocationTarget invocation
+            InvocationTarget invocation,
+            EntityUsage entityUsage
     ) {
         StringBuilder sb = new StringBuilder();
-        appendHeader(sb, result, entity, wrapperKind, invocation);
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage);
         if (result.conditions().isEmpty()) {
             sb.append("// ⚠ [BlockAttack] 无 WHERE 条件，将删除全表数据！\n");
         }
         boolean multiTable = !result.deleteTargets().isEmpty();
         if (multiTable) {
-            if (entity == null) {
+            if (entity == null || mapped == null) {
+                // DeleteJoinWrapper 构造需要实体类（无字符串形态），无实体上下文无法生成；
+                // QUERY 档（TYPE_ONLY）列名恒字符串，同样不具备 DeleteJoinWrapper 的 lambda join 上下文
                 throw new SqlReverseException(0, SqlReverseParser.KEY_UNSUPPORTED, "多表删除需要实体类上下文");
             }
             if (invocation != null && !invocation.mpj()) {
                 throw new SqlReverseException(0, SqlReverseParser.KEY_UNSUPPORTED,
                         "多表删除需要 MyBatis-Plus-Join（MPJ）依赖，但调用类 " + invocation.callerClass() + " 无 MPJ 能力");
             }
-            if (!result.joins().stream().allMatch(j -> canLambdaJoin(j, entity))) {
+            if (!result.joins().stream().allMatch(j -> canLambdaJoin(j, mapped))) {
                 throw new SqlReverseException(0, SqlReverseParser.KEY_UNSUPPORTED,
                         "多表删除的 JOIN 无法映射为 lambda join（需单等值 ON 且主副实体字段齐全），无法生成 DeleteJoinWrapper");
             }
@@ -540,8 +730,8 @@ public final class JavaCodeGenerator {
                         .append(result.deleteTargets().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", ")))
                         .append(")");
             }
-            for (String j : renderJoins(result, entity)) chain.append("\n    .").append(j);
-            for (Condition c : filterConditions(result.conditions(), entity)) chain.append("\n    .").append(renderCondition(c, entity));
+            for (String j : renderJoins(result, mapped)) chain.append("\n    .").append(j);
+            for (Condition c : filterConditions(result.conditions(), mapped)) chain.append("\n    .").append(renderCondition(c, mapped));
             return appendWrapperAndInvocation(sb, "DeleteJoinWrapper", entity.className(), wrapperKind,
                     chain.toString(), invocation,
                     () -> "new DeleteJoinWrapper<>(" + entity.className() + ".class)",
@@ -549,12 +739,12 @@ public final class JavaCodeGenerator {
         }
         // 单表删除：现状不变
         StringBuilder chain = new StringBuilder();
-        for (Condition c : filterConditions(result.conditions(), entity)) chain.append("\n    .").append(renderCondition(c, entity));
-        for (String o : renderOrderBy(result, entity)) chain.append("\n    .").append(o);
+        for (Condition c : filterConditions(result.conditions(), mapped)) chain.append("\n    .").append(renderCondition(c, mapped));
+        for (String o : renderOrderBy(result, mapped)) chain.append("\n    .").append(o);
         if (result.limit() != null) {
             chain.append("\n    .last(\"").append(javaEscape(renderLimit(result.limit()))).append("\")");
         }
-        String wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, entity, wrapperKind);
+        String wrapperClass = wrapperClassFor(QUERY_WRAPPER_CLASSES, mapped, wrapperKind);
         String entityName = entity != null ? entity.className() : entityClassName(result.tableName());
         return appendWrapperAndInvocation(sb, wrapperClass, entityName, wrapperKind, chain.toString(), invocation,
                 null, () -> {
@@ -565,15 +755,22 @@ public final class JavaCodeGenerator {
                 });
     }
 
-    /** INSERT：实体 setter 链。 */
+    /**
+     * INSERT：实体 setter 链。
+     *
+     * <p>{@code mapped} 语义同 {@link #generateSelect}（TYPE_ONLY 下为 null——列→字段映射不参与，
+     * setter 名按列名驼峰）。</p>
+     */
     private static String generateInsert(
             SqlReverseResult result,
             EntityTarget entity,
+            EntityTarget mapped,
             GeneratedWrapper wrapperKind,
-            InvocationTarget invocation
+            InvocationTarget invocation,
+            EntityUsage entityUsage
     ) {
         StringBuilder sb = new StringBuilder();
-        appendHeader(sb, result, entity, wrapperKind, invocation);
+        appendHeader(sb, result, entity, wrapperKind, invocation, entityUsage);
         String entityName = entity != null ? entity.className() : entityClassName(result.tableName());
         String entityVar = entityName.substring(0, 1).toLowerCase() + entityName.substring(1);
         List<List<SqlValue>> rows = result.insertValues();
@@ -584,7 +781,7 @@ public final class JavaCodeGenerator {
         }
 
         if (rows.size() <= 1) {
-            String chain = setterChain(rows.isEmpty() ? List.of() : rows.get(0), insertPairs, entityName, entity);
+            String chain = setterChain(rows.isEmpty() ? List.of() : rows.get(0), insertPairs, entityName, mapped);
             if (invocation != null) {
                 String line = entityName + " " + entityVar + " = " + chain + ";\n\n"
                         + (isMapper(invocation) ? callerVar(invocation) + ".insert(" + entityVar + ");"
@@ -596,13 +793,13 @@ public final class JavaCodeGenerator {
             return sb.toString();
         }
         if (invocation == null) {
-            sb.append(rows.stream().map(r -> setterChain(r, insertPairs, entityName, entity) + ";")
+            sb.append(rows.stream().map(r -> setterChain(r, insertPairs, entityName, mapped) + ";")
                     .collect(Collectors.joining("\n")));
             return sb.toString();
         }
         for (int i = 0; i < rows.size(); i++) {
             sb.append(entityName).append(" ").append(entityVar).append(i + 1).append(" = ")
-                    .append(setterChain(rows.get(i), insertPairs, entityName, entity)).append(";\n");
+                    .append(setterChain(rows.get(i), insertPairs, entityName, mapped)).append(";\n");
         }
         sb.append("\n");
         if (isMapper(invocation)) {
@@ -785,13 +982,20 @@ public final class JavaCodeGenerator {
         };
     }
 
-    /** 注释头。 */
+    /**
+     * 注释头（语句类型 + 形态 + 实体来源；T-M36.7 按 kind 标注）。
+     *
+     * <p>T-QueryModeEntityType：{@link EntityUsage#TYPE_ONLY}（QUERY 档）只出「由表名匹配」这一行——
+     * 未映射列提示与逻辑删除列注释都以「实体参与映射」为前提（QUERY 档全部列都是字符串、
+     * 逻辑删除条件也不跳过），照搬会自相矛盾，故不参与。</p>
+     */
     private static void appendHeader(
             StringBuilder sb,
             SqlReverseResult result,
             EntityTarget entity,
             GeneratedWrapper wrapperKind,
-            InvocationTarget invocation
+            InvocationTarget invocation,
+            EntityUsage entityUsage
     ) {
         String kindLabel = switch (result.kind()) {
             case SELECT -> "QueryWrapper";
@@ -816,15 +1020,33 @@ public final class JavaCodeGenerator {
             sb.append("// 实体类名 ").append(entityName).append(" 由表名 ").append(result.tableName()).append(" 推断，请按实际类名调整\n");
         } else {
             sb.append("// 实体类 ").append(entity.className()).append(" 由表名 ").append(result.tableName()).append(" 匹配\n");
-            List<String> unmapped = unmappedColumns(result, entity);
-            if (!unmapped.isEmpty()) {
-                sb.append("// 注意：以下列未在实体中找到对应字段，已回落字符串列名：")
-                        .append(String.join(", ", unmapped)).append("\n");
+            if (entityUsage == EntityUsage.FULL) {
+                List<String> unmapped = unmappedColumns(result, entity);
+                if (!unmapped.isEmpty()) {
+                    sb.append("// 注意：以下列未在实体中找到对应字段，已回落字符串列名：")
+                            .append(String.join(", ", unmapped)).append("\n");
+                }
+                // T-ReverseGroupLogicDelete：交代被跳过的逻辑删除条件，避免用户误以为生成器漏了条件
+                if (entity.logicDeleteColumn() != null) {
+                    sb.append("// 逻辑删除列 ").append(entity.logicDeleteColumn())
+                            .append(" 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影\n");
+                }
             }
-            // T-ReverseGroupLogicDelete：交代被跳过的逻辑删除条件，避免用户误以为生成器漏了条件
-            if (entity.logicDeleteColumn() != null) {
-                sb.append("// 逻辑删除列 ").append(entity.logicDeleteColumn())
-                        .append(" 由 MP 依据 @TableLogic 自动追加，未重复生成该条件与投影\n");
+        }
+        // T-SerialVersionUid：serialVersionUID 系列列不是数据库列（static final 序列化字段，MP 官方
+        // 不映射），投影中必须继续剔除；但剔除必须留痕——它是唯一「既不保留列、也不留注释」的列类型
+        // （普通未映射列保留为字符串 + 未映射提示、逻辑删除列剔除但有注释）。无痕后果：
+        // `SELECT serialVersionUID` 剔除后投影为空 ⇒ 不生成 .select ⇒ 静默放宽成全列；
+        // `SELECT id, serialVersionUID` ⇒ 静默收窄成只 id。措辞固定为「不是数据库列」，
+        // 与「未在实体中找到对应字段」区分（后者是回落字符串列名，语义不同）。
+        List<SelectColumn> droppedSerialUid = (result.selectColumns() == null ? List.<SelectColumn>of()
+                : result.selectColumns()).stream().filter(it -> isIgnoredColumn(it.expr())).toList();
+        if (!droppedSerialUid.isEmpty()) {
+            sb.append("// 注意：列 serialVersionUID 不是数据库列，已从投影中移除\n");
+            int totalProjection = result.selectColumns() == null ? 0 : result.selectColumns().size();
+            if (droppedSerialUid.size() == totalProjection) {
+                // 剩余投影为空时 Wrapper 不带 .select ⇒ 查询会退化为全列，这层后果一并交代
+                sb.append("// 注意：投影已为空，未生成 .select(...)，本次查询将返回全部列\n");
             }
         }
         if (wrapperKind == GeneratedWrapper.MPJ_LAMBDA && entity != null) {
@@ -992,6 +1214,124 @@ public final class JavaCodeGenerator {
         return javaString(qualified);
     }
 
+    /** 裸标识符形态（表别名）：{@code u} / {@code T1} / {@code _t}。{@code COUNT(u} 这类函数前缀不是别名。 */
+    private static final java.util.regex.Pattern PLAIN_IDENTIFIER =
+            java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
+
+    /**
+     * 表别名残留剥除（T-FromAliasResidue，立项册 20261214-0125 §二）。
+     *
+     * <p>MP 的 {@code QueryWrapper} / {@code LambdaQueryWrapper} <b>没有表别名 API</b>——生成侧从不渲染
+     * {@link SqlReverseResult#tableAlias()}，但解析侧会把 FROM 别名保留进列引用（{@code ColumnRef.tableAlias}），
+     * 字符串回落时原样拼成 {@code "u.id"}，产物 {@code SELECT u.id FROM user WHERE (u.id = ?)} 在真库必报
+     * {@code Column "U.ID" not found}（H2 2.2.232 {@code MODE=MySQL} 实测），而原 SQL 合法。MCP 入口
+     * （{@code SqlVisualizerReverseSqlTool} 恒传 {@code entity = null}）100% 命中，面板/右键选了实体则因
+     * 列归属走 SFunction 而不命中。</p>
+     *
+     * <p>判定口径：</p>
+     * <ul>
+     *   <li><b>单表语句</b>（无 JOIN）：列限定只可能指主表，而主表别名 MP 一样表达不了 ⇒ 前缀一律剥掉。
+     *       不按「是否等于 {@code result.tableAlias}」筛：{@code SELECT u.id FROM user WHERE u.id = 1}
+     *       （SQL 本无别名，{@code u} 无处声明）实测与带别名形态<b>逐字同产物</b>，同样只能剥；
+     *       副表别名只存在于 JOIN 语句。</li>
+     *   <li><b>联表语句</b>：不剥。副表别名（{@code a.street}）是真实 SQL 片段，剥了就错；主表前缀 {@code t} 又是
+     *       MPJ 渲染的主表别名（{@code leftJoin("address a ON t.id = a.user_id")} 即以此为准），也不能动。</li>
+     *   <li>大小写：两侧别名都已由解析层剥掉反引号/双引号；未加引号的标识符在 MySQL / PostgreSQL 中
+     *       大小写不敏感（PG 折叠为小写），故前缀判定按裸标识符形态做，不做大小写改写（剥除后不带前缀，
+     *       大小写差异自然消失）。</li>
+     *   <li>函数/表达式列（{@code COUNT(u.id)}、{@code t.id + 1}）不在剥除面内：{@code split('.')} 后
+     *       前缀不是裸标识符即跳过。</li>
+     * </ul>
+     *
+     * <p>剥除信息以 warnings 形式挂到结果副本上，由 {@link #appendHeader} 统一渲染成 {@code // 注意：…}
+     * （与其它降级留痕同一通道）；副本只在 {@link #generate} 内部使用，不外泄到调用方。</p>
+     */
+    private static SqlReverseResult withoutTableAliasResidue(SqlReverseResult result) {
+        if (!result.joins().isEmpty()) return result;
+        Set<String> stripped = new java.util.LinkedHashSet<>();
+
+        List<SelectColumn> selectColumns = null;
+        if (result.selectColumns() != null) {
+            selectColumns = new ArrayList<>();
+            for (SelectColumn sel : result.selectColumns()) {
+                selectColumns.add(new SelectColumn(stripSelectExpr(sel.expr(), stripped), sel.alias()));
+            }
+        }
+        List<Condition> conditions = new ArrayList<>();
+        for (Condition c : result.conditions()) {
+            conditions.add(stripConditionAlias(c, stripped));
+        }
+        List<ColumnRef> groupBy = new ArrayList<>();
+        for (ColumnRef ref : result.groupBy()) {
+            groupBy.add(stripColumnAlias(ref, stripped));
+        }
+        Condition having = result.having() != null ? stripConditionAlias(result.having(), stripped) : null;
+        List<OrderByItem> orderBy = new ArrayList<>();
+        for (OrderByItem item : result.orderBy()) {
+            orderBy.add(item.copy(stripColumnAlias(item.getColumn(), stripped), item.isAsc()));
+        }
+        if (stripped.isEmpty()) return result;
+        List<String> warnings = new ArrayList<>(result.warnings());
+        warnings.add("MP 无法表达表别名，已剥除 "
+                + stripped.stream().map(a -> a + ".").collect(Collectors.joining("、")));
+        return new SqlReverseResult(result.tableName(), selectColumns, conditions, orderBy, result.limit(),
+                warnings, result.kind(), result.sets(), result.insertColumns(), result.insertValues(),
+                result.joins(), result.deleteTargets(), result.tableAlias(), result.distinct(), groupBy,
+                having, result.unions(), result.forUpdate());
+    }
+
+    /** {@link #withoutTableAliasResidue} 的列引用剥除（带表别名即剥并留痕）。 */
+    private static ColumnRef stripColumnAlias(ColumnRef column, Set<String> stripped) {
+        String alias = column.getTableAlias();
+        if (alias == null) return column;
+        stripped.add(alias);
+        return column.copy(null, column.getColumnName(), column.getAlias(), column.getFunction(),
+                column.getRawExpr(), column.getEntityClass(), column.getType(), column.getRawParams());
+    }
+
+    /** {@link #withoutTableAliasResidue} 的条件递归剥除（Kotlin 局部函数 {@code stripConditions} 的 Java 形态）。 */
+    private static Condition stripConditionAlias(Condition condition, Set<String> stripped) {
+        if (condition instanceof Condition.Simple c) {
+            return c.copy(stripColumnAlias(c.getColumn(), stripped), c.getOp(), c.getValue(), c.getToggle());
+        }
+        if (condition instanceof Condition.Unary c) {
+            return c.copy(stripColumnAlias(c.getColumn(), stripped), c.getOp(), c.getToggle());
+        }
+        if (condition instanceof Condition.In c) {
+            return c.copy(stripColumnAlias(c.getColumn(), stripped), c.isNegated(), c.getValues(), c.getToggle());
+        }
+        if (condition instanceof Condition.Between c) {
+            return c.copy(stripColumnAlias(c.getColumn(), stripped), c.isNegated(), c.getLo(), c.getHi(), c.getToggle());
+        }
+        if (condition instanceof Condition.Like c) {
+            return c.copy(stripColumnAlias(c.getColumn(), stripped), c.isNegated(), c.getPattern(),
+                    c.getPosition(), c.getToggle());
+        }
+        if (condition instanceof Condition.Group g) {
+            List<Condition> children = new ArrayList<>();
+            for (Condition child : g.getChildren()) {
+                children.add(stripConditionAlias(child, stripped));
+            }
+            return g.copy(g.getConnector(), children, g.getToggle(), g.isNegated());
+        }
+        return condition;
+    }
+
+    /** SELECT 列原文的别名剥除：只剥「裸别名.列名」两段形态（含 AS 别名/函数/反引号者原样）。 */
+    private static String stripSelectExpr(String expr, Set<String> stripped) {
+        String[] parts = expr.split("\\.");
+        if (parts.length != 2) return expr;
+        String prefix = parts[0].replace("`", "");
+        if (!PLAIN_IDENTIFIER.matcher(prefix).matches()) return expr;
+        stripped.add(prefix);
+        return parts[1];
+    }
+
+    /** 星号投影项（T-SelectStarProjection）：{@code *} 与 {@code 别名.*}——渲染时降级为全列。 */
+    private static boolean isStarColumn(SelectColumn sel) {
+        return "*".equals(sel.expr()) || sel.expr().endsWith(".*");
+    }
+
     /** SELECT 列列引用（原文拆分别名前缀后走列归属）。 */
     private static String renderSelectRef(SelectColumn sel, EntityTarget entity) {
         String expr = sel.expr();
@@ -1029,7 +1369,11 @@ public final class JavaCodeGenerator {
     private static List<String> unmappedColumns(SqlReverseResult result, EntityTarget entity) {
         List<String> used = new ArrayList<>();
         if (result.selectColumns() != null) {
-            for (SelectColumn c : result.selectColumns()) used.add(c.expr());
+            // 星号投影项降级为全列，不是「未映射列」（T-SelectStarProjection）
+            for (SelectColumn c : result.selectColumns()) {
+                if (isStarColumn(c)) continue;
+                used.add(c.expr());
+            }
         }
         for (Condition condition : result.conditions()) collectUsed(condition, used);
         for (OrderByItem o : result.orderBy()) used.add(o.getColumn().getQualifiedName());
@@ -1343,8 +1687,24 @@ public final class JavaCodeGenerator {
         return "having(" + javaString(renderHavingText(h)) + ")";
     }
 
-    /** HAVING 条件 → SQL 片段文本（值内嵌；参数化升级在 G7）。 */
+    /**
+     * HAVING 条件 → SQL 片段文本（值内嵌；参数化升级在 G7）。
+     *
+     * <p>BB-0008：{@code Condition.Group} 必须按 {@link Condition.Group#getConnector()} 选
+     * {@code AND}/{@code OR} 分隔符、按 {@link Condition.Group#isNegated()} 包 {@code NOT (...)}——
+     * 此前固定 {@code " AND "} 会把 {@code HAVING a OR b} 静默改成 {@code a AND b}（通常直接空集），
+     * {@code NOT (...)} 则整个消失。</p>
+     *
+     * <p>括号：{@code topLevel = false} 的组（即子组）必须自带括号，否则 {@code (a OR b) AND c} 拍平成
+     * {@code a OR b AND c} 后按 SQL 优先级变成 {@code a OR (b AND c)}，语义不同。顶层组由 {@code having(...)}
+     * 整段承载，无需括号；取反组由 {@code NOT (...)} 自带分组，也不再叠一层。</p>
+     */
     private static String renderHavingText(Condition h) {
+        return renderHavingText(h, true);
+    }
+
+    /** {@link #renderHavingText(Condition)} 的带层深形态（Kotlin 默认参 {@code topLevel = true} 的显式重载）。 */
+    private static String renderHavingText(Condition h, boolean topLevel) {
         if (h instanceof Condition.Raw r) return r.getSqlText();
         if (h instanceof Condition.Simple s) return s.getColumn().getColumnName() + " " + s.getOp() + " " + havingValue(s.getValue());
         if (h instanceof Condition.Unary u) return u.getColumn().getColumnName() + " " + u.getOp();
@@ -1363,7 +1723,12 @@ public final class JavaCodeGenerator {
             return cc.getLeft().getColumnName() + " = " + cc.getRight().getColumnName();
         }
         if (h instanceof Condition.Group g) {
-            return g.getChildren().stream().map(JavaCodeGenerator::renderHavingText).collect(Collectors.joining(" AND "));
+            String separator = g.getConnector() == Connector.OR ? " OR " : " AND ";
+            String joined = g.getChildren().stream()
+                    .map(child -> renderHavingText(child, false))
+                    .collect(Collectors.joining(separator));
+            if (g.isNegated()) return "NOT (" + joined + ")";
+            return topLevel ? joined : "(" + joined + ")";
         }
         return "";
     }
