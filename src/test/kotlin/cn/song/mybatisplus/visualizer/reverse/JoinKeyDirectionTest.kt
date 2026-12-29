@@ -18,12 +18,12 @@ class JoinKeyDirectionTest {
 
     /** 主表 `device_info t` → DeviceInfoEntity；副表 `user_address a` → AddressDO。 */
     private val mainEntity = JavaCodeGenerator.EntityTarget(
-        className = "DeviceInfoEntity",
-        columnToField = mapOf("id" to "id", "code" to "code", "status" to "status"),
-        subEntities = mapOf(
+        "DeviceInfoEntity",
+        mapOf("id" to "id", "code" to "code", "status" to "status"),
+        mapOf(
             "a" to JavaCodeGenerator.EntityTarget(
-                className = "AddressDO",
-                columnToField = mapOf(
+                "AddressDO",
+                mapOf(
                     "user_id" to "userId",
                     "address" to "address",
                     "code" to "code",
@@ -36,7 +36,7 @@ class JoinKeyDirectionTest {
     private fun generate(
         sql: String,
         entity: JavaCodeGenerator.EntityTarget? = mainEntity,
-    ): String = JavaCodeGenerator.generate(SqlReverseParser.parse(sql), entity, GeneratedWrapper.MPJ_LAMBDA)
+    ): String = JavaCodeGenerator.generate(SqlReverseParser.INSTANCE.parse(sql), entity, GeneratedWrapper.MPJ_LAMBDA)
 
     /** 期望的 lambda 三参 join（left=副表 AddressDO 列、right=主表 DeviceInfoEntity 列）。 */
     private val expectedLambdaJoin =
