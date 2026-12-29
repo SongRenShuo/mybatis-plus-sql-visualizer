@@ -1,9 +1,9 @@
 package cn.song.mybatisplus.visualizer.ui.highlight;
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
@@ -87,8 +87,7 @@ public final class SqlDialectMappingPrewarm {
         long startedAt = System.nanoTime();
         try {
             ProgressManager.getInstance().runProcess((Runnable) () -> {
-                // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
-                ReadAction.compute(
+                ReadActionCompatKt.computeReadAction(
                         (com.intellij.openapi.util.ThrowableComputable<Object, RuntimeException>) () -> {
                             // 本句即触发 SqlDialectMappings 的一次性状态加载（见类头）；返回值只用于驱动加载
                             SyntaxHighlighterFactory.getSyntaxHighlighter(fileType, project, null);
