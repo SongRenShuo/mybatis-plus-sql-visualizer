@@ -41,12 +41,15 @@ public class UpdateFlowHeavyTest extends HeavyPlatformTestCase {
         super.setUp();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.start();
+        // SEC-04：明文 http 覆盖默认拒绝——本类全程打本地回环 http server，属逃生开关的放行面
+        System.setProperty(UpdateSource.MANIFEST_URL_ALLOW_HTTP, "true");
     }
 
     @Override
     protected void tearDown() throws Exception {
         server.stop(0);
         System.clearProperty(UpdateSource.MANIFEST_URL_OVERRIDE);
+        System.clearProperty(UpdateSource.MANIFEST_URL_ALLOW_HTTP);
         super.tearDown();
     }
 
