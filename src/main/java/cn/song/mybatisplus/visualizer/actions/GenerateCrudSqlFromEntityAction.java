@@ -8,13 +8,13 @@ import cn.song.mybatisplus.visualizer.model.TableInfo;
 import cn.song.mybatisplus.visualizer.psi.EntityResolver;
 import cn.song.mybatisplus.visualizer.psi.PsiDialect;
 import cn.song.mybatisplus.visualizer.sql.ParamQuote;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Pair;
 import com.intellij.psi.PsiClass;
@@ -83,10 +83,9 @@ public final class GenerateCrudSqlFromEntityAction extends AnAction {
         if (entityClasses.isEmpty()) {
             return;
         }
-        // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
         List<Pair<String, List<CrudStatement>>> payload;
         try {
-            payload = ReadAction.compute(() -> {
+            payload = ReadActionCompatKt.computeReadAction(() -> {
                 List<Pair<String, List<CrudStatement>>> result = new ArrayList<>();
                 for (PsiClass clazz : entityClasses) {
                     CrudTableSpec spec = entitySpec(clazz);
