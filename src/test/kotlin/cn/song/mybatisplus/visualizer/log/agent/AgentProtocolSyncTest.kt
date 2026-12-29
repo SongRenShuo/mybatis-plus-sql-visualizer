@@ -190,7 +190,7 @@ class AgentProtocolSyncTest {
         assertEquals(
             "IDE 侧 agentArgs 须下发 token 键",
             "port=53210;logLevel=warn;stackFrames=24;token=$token",
-            AgentProtocol.agentArgs(53210, token = token),
+            AgentProtocol.agentArgs(53210, token),
         )
         assertTrue(
             "agent 侧 AgentArgs.parse 须认得 token 键（键名逐字一致）",
