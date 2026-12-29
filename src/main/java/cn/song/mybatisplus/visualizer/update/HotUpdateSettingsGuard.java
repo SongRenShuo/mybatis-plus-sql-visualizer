@@ -11,11 +11,11 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.ui.DialogWrapper;
-import com.intellij.util.ui.RestartDialogImpl;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Window;
+import java.lang.reflect.Proxy;
 
 /**
  * T-HotUpdateSettingsGuard：热更新（动态装载）后设置页「确定」无反应的自救。
@@ -52,20 +52,54 @@ public class HotUpdateSettingsGuard implements Disposable {
         try {
             ApplicationManager.getApplication().getMessageBus()
                     .connect(this)
-                    .subscribe(DynamicPluginListener.TOPIC, new DynamicPluginListener() {
-                        @Override
-                        public void beforePluginUnload(@NotNull IdeaPluginDescriptor pluginDescriptor,
-                                                       boolean isUpdate) {
-                            if (!shouldHandle(pluginDescriptor.getPluginId().getIdString(), isUpdate)) {
-                                return;
-                            }
-                            LOG.info("[hot-update-guard] beforePluginUnload(isUpdate=true) → 关陈旧设置窗口并提示");
-                            onHotUpdateImminent();
-                        }
-                    });
+                    .subscribe(DynamicPluginListener.TOPIC, unloadListener());
         } catch (Throwable t) {
             LOG.info("[hot-update-guard] 订阅 DynamicPluginListener 失败：" + t.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 卸载前一刻回调的订阅体（T-UsageViolations P4b：改用 JDK 动态代理，不再 {@code object : DynamicPluginListener}）。
+     *
+     * <p><b>为什么必须绕开 Kotlin 匿名对象</b>：{@code DynamicPluginListener} 的 5 个方法都是 Java default 方法，
+     * Kotlin 为每个都生成一层桥接（243 字节码实证：{@code HotUpdateSettingsGuard$1$1} 上除 {@code beforePluginUnload}
+     * 外还多出 {@code beforePluginLoaded}/{@code pluginLoaded}/{@code pluginUnloaded}/{@code checkUnloadPlugin} 四个桥，
+     * 其中 {@code checkUnloadPlugin(IdeaPluginDescriptor)} 在 243/253/263 均标 {@code @Deprecated}（平台改由
+     * {@code DynamicPluginVetoer} 承担否决卸载）——桥的「覆写 + 转调 DefaultImpls」于是给 verifier 贡献
+     * 2 条 deprecated usage，而本类其实<b>只用 {@code beforePluginUnload}</b>，与 {@code checkUnloadPlugin} 无关。</p>
+     *
+     * <p>代理只接管 {@code beforePluginUnload}，其余方法按「无操作」返回 null（全部 void）——与 default 方法
+     * 的空实现逐语义相同；{@code Object} 三方法照惯例给稳定值，免得平台日志/去重里 {@code toString} 变
+     * {@code com.sun.proxy.$ProxyN@hash}。</p>
+     */
+    private DynamicPluginListener unloadListener() {
+        return (DynamicPluginListener) Proxy.newProxyInstance(
+                DynamicPluginListener.class.getClassLoader(),
+                new Class<?>[]{DynamicPluginListener.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "beforePluginUnload": {
+                            Object arg0 = (args != null && args.length > 0) ? args[0] : null;
+                            IdeaPluginDescriptor descriptor =
+                                    arg0 instanceof IdeaPluginDescriptor d ? d : null;
+                            Object arg1 = (args != null && args.length > 1) ? args[1] : null;
+                            boolean isUpdate = arg1 instanceof Boolean b && b;
+                            if (descriptor != null && shouldHandle(descriptor.getPluginId().getIdString(), isUpdate)) {
+                                LOG.info("[hot-update-guard] beforePluginUnload(isUpdate=true) → 关陈旧设置窗口并提示");
+                                onHotUpdateImminent();
+                            }
+                            return null;
+                        }
+                        case "toString":
+                            return "HotUpdateSettingsGuard.UnloadListener(proxy)";
+                        case "hashCode":
+                            return System.identityHashCode(proxy);
+                        case "equals":
+                            return args != null && args.length > 0 && args[0] == proxy;
+                        default:
+                            return null;
+                    }
+                });
     }
 
     /** Kotlin object 语义兼容实例（生产经 {@link #getInstance()} 服务定位）。 */
@@ -157,7 +191,7 @@ public class HotUpdateSettingsGuard implements Disposable {
                             NotificationType.INFORMATION)
                     .addAction(NotificationAction.createSimple(
                             MpSqlVisualizerBundle.message("update.notification.restart"),
-                            () -> RestartDialogImpl.restartWithConfirmation()));
+                            () -> IdeRestartPrompt.INSTANCE.restartWithConfirmation()));
             notification.notify(null);
         } catch (Throwable t) {
             LOG.info("[hot-update-guard] notify FAILED: " + t.getClass().getSimpleName());
