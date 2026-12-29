@@ -67,7 +67,13 @@ class AgentListenSyncTest : BasePlatformTestCase() {
         val accepted = server.accept()
         try {
             // AgentSession 同包可构造；init 读线程阻塞在 accepted 输入流（无妨）
-            val session = AgentSession(project, 4242L, accepted, NO_OP_RUNNABLE)
+            // SEC-01：直连会话缝——本用例只测 CONFIG 出站编码，声明「握手已通过」。
+            // k2j 形态：AgentSession 为 Java 类（无 Kotlin 默认参、禁具名实参），走 12 参规范构造器。
+            val session = AgentSession(
+                project, 4242L, accepted, NO_OP_RUNNABLE,
+                { System.currentTimeMillis() }, {}, { _, _ -> }, {}, { false },
+                AgentProtocol.newSessionToken(), true, null,
+            )
             val input = DataInputStream(client.getInputStream())
 
             session.sendConfig(true, false)
