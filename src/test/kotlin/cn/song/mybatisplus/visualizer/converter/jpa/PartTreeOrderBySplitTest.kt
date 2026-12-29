@@ -28,10 +28,10 @@ class PartTreeOrderBySplitTest {
 
     /** 报告同构夹具：实体只有 score / id 两个参与排序的字段。 */
     private val stateTable = TableInfo(
-        entityClassName = "OrderState",
-        tableName = "order_state",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "OrderState",
+        "order_state",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("score", "score"),
             ColumnInfo("state", "state"),
             ColumnInfo("purchaseOrder", "purchase_order"),
