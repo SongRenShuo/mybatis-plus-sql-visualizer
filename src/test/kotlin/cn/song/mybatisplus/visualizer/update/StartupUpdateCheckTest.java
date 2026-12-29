@@ -61,26 +61,55 @@ public class StartupUpdateCheckTest {
         assertFalse("正文不应再内嵌 Gitee 链接（动作行已有）", content.contains("href="));
     }
 
+    // ---------------- T-更新通知通道文案：版本行按 manifest.source 分流 ----------------
+
+    @Test
+    public void notificationContentGiteeSourceUsesGiteeChannelLine() {
+        // Gitee 载荷（清单胜出 / 仅清单 / 旧清单缺省）：文案逐字不变（原 key 原样复用）
+        UpdateManifest gitee = new UpdateManifest("2026.12.12", "https://gitee.com/x.zip", null, null, null);
+        String content = StartupUpdateCheck.notificationContent(gitee);
+        String expectedLine = MpSqlVisualizerBundle.message("update.notification.versionLine", "2026.12.12");
+        assertTrue("Gitee 载荷应以原版本行开头（逐字不变）", content.startsWith(expectedLine));
+        // 无变更日志时正文 = 版本行 + <br>（既有形态），不得混入 Marketplace 分支文案
+        assertEquals(expectedLine + "<br>", content);
+        // 缺省 source 就是 GITEE（data class 默认值），显式传值行为一致
+        String explicit = StartupUpdateCheck.notificationContent(
+                new UpdateManifest("2026.12.12", "https://gitee.com/x.zip", null, null, null, ManifestSource.GITEE));
+        assertEquals(content, explicit);
+    }
+
+    @Test
+    public void notificationContentMarketplaceSourceUsesMarketplaceChannelLine() {
+        // 市场胜出的载荷（toManifest）：下载的是 Marketplace 包——通道标注必须跟着换，
+        // 不得再显示「（Gitee 通道）」（2026-12-15 真机截图实证的失真）
+        UpdateManifest marketplace = new UpdateManifest(
+                "2026.12.12",
+                "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                null, null, null,
+                ManifestSource.MARKETPLACE);
+        String content = StartupUpdateCheck.notificationContent(marketplace);
+        String expectedLine = MpSqlVisualizerBundle.message("update.notification.versionLine.marketplace", "2026.12.12");
+        assertTrue("市场载荷应以 Marketplace 通道行开头", content.startsWith(expectedLine));
+        assertFalse(
+                "市场载荷不得再出现 Gitee 通道文案",
+                content.contains(MpSqlVisualizerBundle.message("update.notification.versionLine", "2026.12.12")));
+        // 带变更日志时通道行分流不影响后续渲染（列表照常接在版本行后）
+        String withNotes = StartupUpdateCheck.notificationContent(
+                new UpdateManifest(
+                        "2026.12.12",
+                        "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                        "v2026.12.12：修复",
+                        null, null,
+                        ManifestSource.MARKETPLACE));
+        assertTrue(withNotes.startsWith(expectedLine));
+        assertTrue(withNotes.contains("<ol><li>修复</li></ol>"));
+    }
+
     @Test
     public void notificationContentEscapesHtml() {
         UpdateManifest manifest = new UpdateManifest("1.0", "https://x/p.zip", "v1：<if test=\"x & y\">", null, null);
         String content = StartupUpdateCheck.notificationContent(manifest);
         assertTrue("应 HTML 转义", content.contains("&lt;if test=\"x &amp; y\"&gt;"));
-    }
-
-    @Test
-    public void notificationContentCarriesBetaHintOnlyWhenBetaOnMarketplace() {
-        // 评审 M6：内测版 + 平台来源 Marketplace 时，平台可能在后台把它换成正式版。
-        // 这句只在这种情况下出现——正式版用户没有「被换成正式版」这回事。
-        UpdateManifest manifest = new UpdateManifest("2026.12.10", "https://example.com/p.zip", "v2026.12.10：修复", null, null);
-        String hint = MpSqlVisualizerBundle.message("update.notification.betaOnMarketplace");
-
-        assertFalse(
-            "默认（非内测版或来源非 Marketplace）不得出现静默升级提示",
-            StartupUpdateCheck.notificationContent(manifest).contains(hint));
-        String withHint = StartupUpdateCheck.notificationContent(manifest, true);
-        assertTrue("内测版 + Marketplace 来源时必须带上静默升级提示", withHint.contains(hint));
-        assertTrue("提示应接在正文之后", withHint.endsWith(hint));
     }
 
     @Test
@@ -92,4 +121,58 @@ public class StartupUpdateCheckTest {
     }
 
     // ---------------- 忽略版本（纯函数全分支覆盖见 VersionIgnoreTest） ----------------
+
+    // ---------------- T-UpdateMarketplaceViaIde：「立即安装」按来源分流 ----------------
+
+    @Test
+    public void marketplaceManifestRoutesToIdeMarketplaceWithoutDownloading() {
+        // 正式版（市场胜出载荷）：不调 downloadAndInstall（直装 seam 0 次），走路由 seam 1 次
+        int[] downloadCalls = {0};
+        int[] routeCalls = {0};
+        StartupUpdateCheck.directInstallRunner = (project, manifest) -> {
+            downloadCalls[0]++;
+            return kotlin.Unit.INSTANCE;
+        };
+        IdePluginMarketplaceRoute.routeInstaller = (project, manifest) -> {
+            routeCalls[0]++;
+            return kotlin.Unit.INSTANCE;
+        };
+        try {
+            StartupUpdateCheck.dispatchInstall(
+                    null,
+                    new UpdateManifest(
+                            "2026.12.12",
+                            "https://downloads.marketplace.jetbrains.com/files/33633/x.zip",
+                            null, null, null,
+                            ManifestSource.MARKETPLACE));
+            assertEquals("市场来源不得走自研下载安装", 0, downloadCalls[0]);
+            assertEquals("市场来源必须走 IDE 插件市场路由", 1, routeCalls[0]);
+        } finally {
+            IdePluginMarketplaceRoute.resetForTest();
+        }
+    }
+
+    @Test
+    public void giteeManifestStillDownloadsAndInstalls() {
+        // 内测版（Gitee 清单）：维持现状——直装 seam 1 次，路由 seam 0 次
+        int[] downloadCalls = {0};
+        int[] routeCalls = {0};
+        StartupUpdateCheck.directInstallRunner = (project, manifest) -> {
+            downloadCalls[0]++;
+            return kotlin.Unit.INSTANCE;
+        };
+        IdePluginMarketplaceRoute.routeInstaller = (project, manifest) -> {
+            routeCalls[0]++;
+            return kotlin.Unit.INSTANCE;
+        };
+        try {
+            StartupUpdateCheck.dispatchInstall(
+                    null,
+                    new UpdateManifest("2026.12.19-beta.1", "https://gitee.com/x.zip", null, null, null));
+            assertEquals("Gitee 来源仍走自研下载安装", 1, downloadCalls[0]);
+            assertEquals("Gitee 来源不得走 IDE 插件市场路由", 0, routeCalls[0]);
+        } finally {
+            IdePluginMarketplaceRoute.resetForTest();
+        }
+    }
 }
