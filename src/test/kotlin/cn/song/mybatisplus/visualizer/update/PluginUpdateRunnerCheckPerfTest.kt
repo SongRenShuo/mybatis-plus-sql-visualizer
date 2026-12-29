@@ -28,18 +28,19 @@ class PluginUpdateRunnerCheckPerfTest {
         // 市场探针故意给一个比清单更高的版本——若没短路，它会胜出把结果变成市场包；
         // 短路后 probe 连调都不调，结果必是 Gitee 的 2026.12.15-beta.1（Gitee 优先）。
         val market = MarketplaceUpdateProbe.Release(
-            version = "2026.12.16",
-            downloadUrl = "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=999",
-            updateId = 999,
-            since = "243.0",
-            until = null,
+            "2026.12.16",
+            "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=999",
+            999L,
+            "243.0",
+            null,
         )
         val result = PluginUpdateRunner.check(
-            currentVersion = "2026.12.14",
-            policy = { UpdateSourcePolicy.MARKETPLACE },
-            probeEnabled = { true },
-            probe = { probed++; market },
-            fetch = {
+            "2026.12.14",
+            UpdateSource.INSTANCE.manifestUrl(),
+            { UpdateSourcePolicy.MARKETPLACE },
+            { true },
+            { probed++; market },
+            {
                 UpdateApi.FetchOutcome.Success(
                     """{"version":"2026.12.15-beta.1","downloadUrl":"https://gitee.example/mpvs-2026.12.15-beta.1.zip"}""",
                 )
@@ -64,19 +65,20 @@ class PluginUpdateRunnerCheckPerfTest {
     fun `Gitee无更新时仍探测市场_市场更高则合并胜出`() {
         var probed = 0
         val market = MarketplaceUpdateProbe.Release(
-            version = "2026.12.15",
-            downloadUrl = "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=1234554",
-            updateId = 1234554,
-            since = "243.0",
-            until = null,
+            "2026.12.15",
+            "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=1234554",
+            1234554L,
+            "243.0",
+            null,
         )
         // current=2026.12.13 > 清单 2026.12.12 ⇒ 清单 UpToDate（未给出高于当前的新版）⇒ 仍探测市场
         val result = PluginUpdateRunner.check(
-            currentVersion = "2026.12.13",
-            policy = { UpdateSourcePolicy.MARKETPLACE },
-            probeEnabled = { true },
-            probe = { probed++; market },
-            fetch = {
+            "2026.12.13",
+            UpdateSource.INSTANCE.manifestUrl(),
+            { UpdateSourcePolicy.MARKETPLACE },
+            { true },
+            { probed++; market },
+            {
                 UpdateApi.FetchOutcome.Success(
                     """{"version":"2026.12.12","downloadUrl":"https://gitee.example/mpvs-2026.12.12.zip"}""",
                 )
@@ -92,20 +94,21 @@ class PluginUpdateRunnerCheckPerfTest {
     fun `Gitee无更新且市场不更高时保持UpToDate`() {
         var probed = 0
         val result = PluginUpdateRunner.check(
-            currentVersion = "2026.12.13",
-            policy = { UpdateSourcePolicy.MARKETPLACE },
-            probeEnabled = { true },
-            probe = {
+            "2026.12.13",
+            UpdateSource.INSTANCE.manifestUrl(),
+            { UpdateSourcePolicy.MARKETPLACE },
+            { true },
+            {
                 probed++
                 MarketplaceUpdateProbe.Release(
-                    version = "2026.12.13",
-                    downloadUrl = "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=1234554",
-                    updateId = 1234554,
-                    since = "243.0",
-                    until = null,
+                    "2026.12.13",
+                    "https://plugins.jetbrains.com/plugin/download?plugin=33633&updateId=1234554",
+                    1234554L,
+                    "243.0",
+                    null,
                 )
             },
-            fetch = {
+            {
                 UpdateApi.FetchOutcome.Success(
                     """{"version":"2026.12.12","downloadUrl":"https://gitee.example/mpvs-2026.12.12.zip"}""",
                 )
@@ -119,11 +122,12 @@ class PluginUpdateRunnerCheckPerfTest {
     fun `Gitee失败时不探测市场`() {
         var probed = 0
         val result = PluginUpdateRunner.check(
-            currentVersion = "2026.12.13",
-            policy = { UpdateSourcePolicy.MARKETPLACE },
-            probeEnabled = { true },
-            probe = { probed++; null },
-            fetch = { UpdateApi.FetchOutcome.HttpError(404) },
+            "2026.12.13",
+            UpdateSource.INSTANCE.manifestUrl(),
+            { UpdateSourcePolicy.MARKETPLACE },
+            { true },
+            { probed++; null },
+            { UpdateApi.FetchOutcome.HttpError(404) },
         )
         assertEquals(
             PluginUpdateRunner.FailureKind.CHANNEL_MISSING,
@@ -142,8 +146,8 @@ class PluginUpdateRunnerCheckPerfTest {
         val json =
             """[{"id":222,"version":"2026.12.9","since":"243.0","until":"","channel":"","file":"33633/222/mpvs-2026.12.9.zip"}]"""
         val release = MarketplaceUpdateProbe.probe(
-            currentBuild = { 243 },
-            fetch = { url -> urls += url; json },
+            { 243 },
+            { url -> urls += url; json },
         )
         assertEquals("2026.12.9", release?.version)
         assertEquals(
@@ -161,8 +165,8 @@ class PluginUpdateRunnerCheckPerfTest {
         val compatible =
             """[{"id":222,"version":"2026.12.9","since":"243.0","until":"","channel":"","file":"33633/222/mpvs-2026.12.9.zip"}]"""
         val release = MarketplaceUpdateProbe.probe(
-            currentBuild = { 243 },
-            fetch = { url ->
+            { 243 },
+            { url ->
                 urls += url
                 if (url == MarketplaceUpdateProbe.UPDATES_URL) compatible else incompatible
             },
