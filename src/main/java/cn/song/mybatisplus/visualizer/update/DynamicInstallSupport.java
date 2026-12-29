@@ -52,7 +52,12 @@ import kotlin.jvm.functions.Function2;
  * <li>{@code PluginInstaller.installAndLoadDynamicPlugin(Path, JComponent?, descriptor)}：解包 + 动态装载新版
  * （两平台 public；双端反编译实证 descriptor 参数仅用于进度标题/日志/fireState，解包布局由 zip
  * 顶层目录名决定，传新版描述即可）；</li>
- * <li>{@code PluginManagerCore.findPlugin(PluginId)}：取当前已装描述（两平台 public）。</li>
+ * <li>{@code PluginManagerCore.findPlugin(PluginId)}：取当前已装描述（两平台 public）；</li>
+ * <li>{@code DynamicPlugins.validateCanLoadWithoutRestart(descriptor)} / {@code checkCanLoadWithoutRestart(descriptor)}
+ * （262/263 有，243 无）：<b>装载前预检</b>（T-HotUpdatePreflight）。「能不能动态装载新版」与
+ * 「能不能动态卸载旧版」是<b>两套</b>判据——新版描述里的非 dynamic EP 只有前者看得见。缺了这条就会
+ * 出现「旧版已卸、新版被拒、插件在运行期消失，只能重启」的形态（2026-12-15 真机事故：
+ * {@code mcp-optional.xml} 的 {@code applicationInitializedListener} 在 2026.3 上 {@code dynamic="false"}）。</li>
  * </ul>
  *
  * <p>installFromDisk 复用路线 F0 否决：243 包私有 + {@code File} 参数 + 6 参，262 public + {@code Path} + 7 参，
@@ -188,8 +193,26 @@ public final class DynamicInstallSupport {
             return fallbackToRestartScript(zip, describeUnloadRefusal(api.unloadGateFamily(), gate.reason()));
         }
 
-        // 6. 新版描述（仅作 installAndLoadDynamicPlugin 的日志/状态广播参数，见类 KDoc）
+        // 6. 新版描述 + **装载前预检**（T-HotUpdatePreflight，2026-12-15 真机事故后加）。
+        //
+        //    平台对「能不能动态装载新版」与「能不能动态卸载旧版」是两套判据：新版描述里只要有一个
+        //    EP 落在非 dynamic 点位，平台就拒绝装载（`is not unload-safe because of extension to
+        //    non-dynamic EP …`），而卸载预检（第 5 步）对此**一无所知**。于是「先卸后装」在
+        //    2026-12-15 真机上演成：旧版卸载成功 → 新版装载被拒 → 运行中的 IDE 里插件消失，
+        //    只能重启（`idea.log` 实录，见 CHANGELOG / LESSONS「先卸后装必须做装载前预检」）。
+        //
+        //    修法：描述取不到、或平台明说不能动态装载 ⇒ **不碰运行中的旧版**，直接回退重启脚本。
+        //    最坏结果从「插件消失」降到「重启后生效」。243 无该 API（回退 null）时维持原行为——
+        //    243 本来就被 `com.intellij.sql.dialect` 非动态 EP 挡在卸载预检处，到不了这里。
         Object newDescriptor = api.loadDescriptorFromArtifact(zip);
+        if (newDescriptor == null) {
+            return fallbackToRestartScript(zip, "new plugin descriptor could not be read from artifact");
+        }
+        String cannotLoadReason = api.validateCanLoad(newDescriptor);
+        if (cannotLoadReason != null) {
+            LOG.info("dynamic install skipped — new version is not dynamically loadable: " + cannotLoadReason);
+            return fallbackToRestartScript(zip, "new version is not dynamically loadable: " + cannotLoadReason);
+        }
 
         // 7. EDT 串行执行：卸载旧版 → 解压并动态装载新版
         UnloadInstallResult outcome = api.unloadAndInstallOnEdt(current, zip, newDescriptor);
@@ -554,6 +577,14 @@ public final class DynamicInstallSupport {
         private final Method installAndLoadMethod;
         private final Method loadFromArtifactMethod;
         private final Method findPluginMethod;
+        /**
+         * 装载前预检入口（T-HotUpdatePreflight）：262/263 的
+         * {@code DynamicPlugins.validateCanLoadWithoutRestart} / {@code checkCanLoadWithoutRestart}；
+         * 243 没有这两个方法 ⇒ null（预检跳过，维持原行为）。
+         */
+        private final Method validateCanLoadMethod;
+        /** {@link #validateCanLoadMethod} 的返回形态：true = String（不可装载原因），false = Boolean。 */
+        private final boolean validateCanLoadReturnsReason;
 
         PlatformApi(
             Object dynamicPlugins,
@@ -562,7 +593,9 @@ public final class DynamicInstallSupport {
             Object unloadPluginOptions,
             Method installAndLoadMethod,
             Method loadFromArtifactMethod,
-            Method findPluginMethod
+            Method findPluginMethod,
+            Method validateCanLoadMethod,
+            boolean validateCanLoadReturnsReason
         ) {
             this.dynamicPlugins = dynamicPlugins;
             this.unloadGate = unloadGate;
@@ -571,6 +604,8 @@ public final class DynamicInstallSupport {
             this.installAndLoadMethod = installAndLoadMethod;
             this.loadFromArtifactMethod = loadFromArtifactMethod;
             this.findPluginMethod = findPluginMethod;
+            this.validateCanLoadMethod = validateCanLoadMethod;
+            this.validateCanLoadReturnsReason = validateCanLoadReturnsReason;
         }
 
         /** 命中的预检能力族（validate/check/legacy），供日志取证。 */
@@ -599,6 +634,47 @@ public final class DynamicInstallSupport {
                 return invokePlatform(loadFromArtifactMethod, null, zip, null);
             } catch (Throwable t) {
                 LOG.warn("loadDescriptorFromArtifact reflective call failed: " + t.getMessage());
+                return null;
+            }
+        }
+
+        /**
+         * 装载前预检（T-HotUpdatePreflight）：<b>在卸载旧版之前</b>问平台「这版能动态装载吗」。
+         *
+         * <p>返回 null = 平台未表态（243 无该 API / 反射失败 / 参数形态对不上）⇒ 调用方按原行为继续，
+         * 不因为预检自己坏掉而把能装的包拦下；非 null = 不可装载的原因（平台原话，Boolean 族则给出
+         * 固定文案）⇒ 调用方必须走重启脚本，<b>不得先卸载旧版</b>。</p>
+         *
+         * <p>为什么必须单独判：{@code checkCanUnloadWithoutRestart} 只看<b>当前</b>描述，
+         * 新版描述里的非 dynamic EP（如 2026-12-15 的 {@code applicationInitializedListener}）只有这条
+         * 装载判据看得见——先卸后装时它会让插件在运行期直接消失。</p>
+         */
+        String validateCanLoad(Object newDescriptor) {
+            Method method = validateCanLoadMethod;
+            if (method == null) return null;
+            Class<?>[] paramTypes = method.getParameterTypes();
+            if (paramTypes.length == 0) return null;
+            Class<?> param = paramTypes[0];
+            // 描述符类型跨版本漂移（243 IdeaPluginDescriptorImpl / 262+ PluginMainDescriptor），
+            // 预检方法只认子类时传错类型会抛 IllegalArgumentException —— 先自查再调用。
+            if (!param.isInstance(newDescriptor)) {
+                LOG.info("dynamic install preflight skipped — descriptor "
+                    + newDescriptor.getClass().getSimpleName() + " is not a " + param.getSimpleName());
+                return null;
+            }
+            try {
+                Object raw = invokePlatform(method, dynamicPlugins, newDescriptor);
+                if (validateCanLoadReturnsReason) {
+                    if (raw instanceof String s && !s.isBlank()) return s;
+                    return null;
+                } else {
+                    boolean allowed = raw instanceof Boolean b && b;
+                    return allowed
+                        ? null
+                        : "platform refused dynamic load (checkCanLoadWithoutRestart returned false)";
+                }
+            } catch (Throwable t) {
+                LOG.warn("validateCanLoadWithoutRestart reflective call failed: " + t.getMessage());
                 return null;
             }
         }
@@ -795,6 +871,22 @@ public final class DynamicInstallSupport {
                 missing.add("findPlugin(" + simpleNames(new Class<?>[]{PluginId.class}) + ")");
             }
 
+            // T-HotUpdatePreflight：装载前预检（**可选**能力，不进 missing——243 没有这两个方法，
+            // 缺了就跳过预检、维持原行为；把可选能力写进 missing 会让 243 整体回退脚本路径）。
+            // 优先 String 返回的 validate 族（带平台原话），退 Boolean 的 check 族。
+            Method validateCanLoadReason = resolveMethodByFirstParam(dpClass, "validateCanLoadWithoutRestart", descriptorClass);
+            if (validateCanLoadReason != null && validateCanLoadReason.getReturnType() != String.class) {
+                validateCanLoadReason = null;
+            }
+            Method checkCanLoad = resolveMethodByFirstParam(dpClass, "checkCanLoadWithoutRestart", descriptorClass);
+            if (checkCanLoad != null && checkCanLoad.getReturnType() != boolean.class) {
+                checkCanLoad = null;
+            }
+            Method canLoadMethod = validateCanLoadReason != null ? validateCanLoadReason : checkCanLoad;
+            if (canLoadMethod != null) {
+                canLoadMethod.setAccessible(true);
+            }
+
             if (!missing.isEmpty()) {
                 throw new IllegalStateException("missing platform entries: " + String.join(", ", missing));
             }
@@ -806,7 +898,9 @@ public final class DynamicInstallSupport {
                 unloadOptions,
                 installAndLoad,
                 loadFromArtifact,
-                findPlugin
+                findPlugin,
+                canLoadMethod,
+                validateCanLoadReason != null
             );
         }
 
