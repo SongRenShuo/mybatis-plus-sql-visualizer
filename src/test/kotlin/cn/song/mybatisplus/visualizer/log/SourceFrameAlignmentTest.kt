@@ -158,7 +158,7 @@ class SourceFrameAlignmentTest : BasePlatformTestCase() {
 
         assertSame("(c1) 主位置可解析 ⇒ 不动（F3 的 ⚠ 标记与跳转本来就一致）", before, after)
         val display = SqlEntryPresentation.headerSourceFragments(after).map { it.text }.joinToString("")
-        assertTrue("(c1) 仍显示框架帧 + 前缀标记：<$display>", display.contains(SOURCE_PREFIX_FALLBACK_MARK))
+        assertTrue("(c1) 仍显示框架帧 + 前缀标记：<$display>", display.contains(SqlLogPanelKt.SOURCE_PREFIX_FALLBACK_MARK))
     }
 
     // ---------------- 3. 旧 agent（三列，无方法名） ----------------
@@ -260,10 +260,10 @@ class SourceFrameAlignmentTest : BasePlatformTestCase() {
         assertEquals("位置不动（换不了帧，只能承认它）", frameworkSource, after.sourceFile)
         assertEquals(196, after.sourceLine)
         val display = SqlEntryPresentation.headerSourceFragments(after).map { it.text }.joinToString("")
-        assertTrue("显示须明说不可跳转：<$display>", display.contains(SOURCE_FRAME_JAR_ONLY_MARK))
+        assertTrue("显示须明说不可跳转：<$display>", display.contains(SqlLogPanelKt.SOURCE_FRAME_JAR_ONLY_MARK))
         assertFalse(
             "同一句话不能既表示「点一下能到」：<$display>",
-            display.contains(SOURCE_PREFIX_FALLBACK_MARK),
+            display.contains(SqlLogPanelKt.SOURCE_PREFIX_FALLBACK_MARK),
         )
     }
 
@@ -302,13 +302,10 @@ class SourceFrameAlignmentTest : BasePlatformTestCase() {
 
     fun `test不可跳转标记_历史载荷往返与旧载荷兼容`() {
         val flagged = LogSqlEntry(
-            rawSql = "SELECT 1",
-            restoredSql = "SELECT 1",
-            params = emptyList(),
-            sourceFile = frameworkSource,
-            sourceLine = 196,
-            sourceFrameFallback = true,
-            sourceFrameJarOnly = true,
+            "SELECT 1", "SELECT 1", emptyList(), System.currentTimeMillis(), null, null, SqlSource.UNKNOWN,
+            null, frameworkSource, 196, emptyList(), emptyList(), null, null, 0L, null,
+            null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+            emptyList(), true, true, null, null, null,
         )
         val decoded = SqlLogParamCodec.decode(SqlLogParamCodec.encodeEntry(flagged))
             ?: throw AssertionError("decode 失败")
@@ -317,7 +314,12 @@ class SourceFrameAlignmentTest : BasePlatformTestCase() {
         // 旧载荷（无 `fj` 键）→ false：行为与修复前一致，旧文件不迁移
         val legacy = SqlLogParamCodec.decode(
             SqlLogParamCodec.encodeEntry(
-                LogSqlEntry(rawSql = "SELECT 1", restoredSql = "SELECT 1", params = emptyList(), sourceFile = "a/B.java"),
+                LogSqlEntry(
+                    "SELECT 1", "SELECT 1", emptyList(), System.currentTimeMillis(), null, null, SqlSource.UNKNOWN,
+                    null, "a/B.java", 0, emptyList(), emptyList(), null, null, 0L, null,
+                    null, null, null, null, null, null, CaptureProvenance.UNKNOWN, null,
+                    emptyList(), false, false, null, null, null,
+                ),
             ),
         ) ?: throw AssertionError("decode 失败")
         assertFalse("旧条目无该键 ⇒ 保持可跳判定（与修复前一致）", legacy.sourceFrameJarOnly)
