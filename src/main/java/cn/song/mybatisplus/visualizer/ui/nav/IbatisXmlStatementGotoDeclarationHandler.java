@@ -2,8 +2,8 @@ package cn.song.mybatisplus.visualizer.ui.nav;
 
 import cn.song.mybatisplus.visualizer.ui.gutter.IbatisJavaCallSites;
 import cn.song.mybatisplus.visualizer.ui.gutter.IbatisXmlGutterLineMarkerProvider;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiElement;
@@ -67,7 +67,7 @@ public class IbatisXmlStatementGotoDeclarationHandler implements GotoDeclaration
         }
         PsiElement element = sourceElement;
         try {
-            return ReadAction.compute(() -> targetsFor(element));
+            return ReadActionCompatKt.computeReadAction(() -> targetsFor(element));
         } catch (Throwable t) {
             return null;
         }
