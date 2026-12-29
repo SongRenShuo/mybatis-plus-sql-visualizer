@@ -24,7 +24,7 @@ import org.junit.Assert.assertSame
 class SqlMapperCommenterTest : BasePlatformTestCase() {
 
     fun testEP注册生效_MpSqlMapper拿到SqlMapperCommenter() {
-        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage)
+        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage.INSTANCE)
         assertNotNull(
             "plugin.xml 须注册 <lang.commenter language=\"MpSqlMapper\" …>（否则注入片段 Ctrl+/ 静默无操作）",
             commenter,
@@ -37,14 +37,14 @@ class SqlMapperCommenterTest : BasePlatformTestCase() {
     }
 
     fun test行注释前缀为双横线加尾空格() {
-        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage)!!
+        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage.INSTANCE)!!
         // 尾空格是必须的：本语言没有 codeStyleSettingsProvider → 平台回落默认 CommonCodeStyleSettings，
         // LINE_COMMENT_ADD_SPACE 默认 false（CommentByLineCommentHandler.doCommentLine 不会补空格）
         assertEquals("-- ", commenter.lineCommentPrefix)
     }
 
     fun test块注释前缀与后缀() {
-        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage)!!
+        val commenter = LanguageCommenters.INSTANCE.forLanguage(SqlMapperLanguage.INSTANCE)!!
         assertEquals("/*", commenter.blockCommentPrefix)
         assertEquals("*/", commenter.blockCommentSuffix)
         assertNull("SQL 块注释不嵌套 → 无「已注释块」写法", commenter.commentedBlockCommentPrefix)
