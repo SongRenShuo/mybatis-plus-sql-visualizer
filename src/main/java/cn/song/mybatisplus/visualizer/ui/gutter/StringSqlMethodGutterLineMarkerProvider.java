@@ -11,11 +11,11 @@ import cn.song.mybatisplus.visualizer.psource.JdbcTemplateSqlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.SqlPreviewService;
 import cn.song.mybatisplus.visualizer.ui.SqlSelectionDialog;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.codeInsight.daemon.GutterIconNavigationHandler;
 import com.intellij.codeInsight.daemon.LineMarkerInfo;
 import com.intellij.codeInsight.daemon.LineMarkerProvider;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.IconLoader;
@@ -181,12 +181,12 @@ public class StringSqlMethodGutterLineMarkerProvider implements LineMarkerProvid
     public static void previewMethodCandidates(Project project, PsiMethod method, String sourceLocation) {
         // T-PCP-02：捕获锚点方法快照（文件 + textRange + 文档 modificationStamp），后台读取前校验。
         // 包 ReadAction 以保留本入口「EDT / 后台均可调用」的既有语义（EDT 下 compute 内联，无额外开销）。
-        PsiSnapshot snapshot = ReadAction.compute(() -> PsiSnapshot.capture(method));
+        PsiSnapshot snapshot = ReadActionCompatKt.computeReadAction(() -> PsiSnapshot.capture(method));
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             // T-M23.8 模式：候选 + 显示行一并后台 ReadAction 预计算（弹窗只渲染）
             Pair<List<JdbcTemplateSqlLocator.JdbcTemplateSqlCall>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(
+                payload = ReadActionCompatKt.computeReadAction(
                         () -> StringSqlMethodGutterLineMarkerProviderKt.validatedMethodRows(method, snapshot));
             } catch (Throwable t) {
                 payload = new Pair<>(Collections.emptyList(), Collections.emptyList());
