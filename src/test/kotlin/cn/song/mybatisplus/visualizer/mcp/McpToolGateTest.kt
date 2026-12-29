@@ -7,9 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 
 /**
- * MCP 工具门控测试（T-McpToolset2 / T-MTS2-00；R14 T-HistorySearch 起十一工具）：
+ * MCP 工具门控测试（T-McpToolset2 / T-MTS2-00；R14 T-HistorySearch 起十一工具，D3 起十二工具）：
  *  - McpToolGate 语义：总开关、工具级禁用、大小写不敏感、默认启用；
- *  - 十一个 toolset 类的三钩子：isEnabled 跟随门控、isExperimental=false / alwaysIncluded=false 恒定
+ *  - 十二个 toolset 类的三钩子：isEnabled 跟随门控、isExperimental=false / alwaysIncluded=false 恒定
  *    （防新工具类漏覆写漂移——按工具拆类后 253 桥安全的关键不变量）；
  *  - 注册三触点对账守卫（R14）：TOOL_NAMES ↔ 动态注册器 TOOL_CLASSES 命名约定一一对应、
  *    每工具描述键双语在场（新增工具漏配即红）。
@@ -68,7 +68,7 @@ class McpToolGateTest : BasePlatformTestCase() {
         assertFalse(McpToolGate.shouldHideFromExternalToolsList("search_text"))
     }
 
-    fun test十一个工具类钩子跟门控且稳定集恒定() {
+    fun test十二个工具类钩子跟门控且稳定集恒定() {
         val toolsets = mapOf(
             "sqlv_render_sql" to SqlVisualizerRenderSqlTool(),
             "sqlv_schema_context" to SqlVisualizerSchemaContextTool(),
@@ -81,6 +81,7 @@ class McpToolGateTest : BasePlatformTestCase() {
             "sqlv_reverse_sql" to SqlVisualizerReverseSqlTool(),
             "sqlv_mapper_check" to SqlVisualizerMapperCheckTool(),
             "sqlv_history_search" to SqlVisualizerHistorySearchTool(),
+            "sqlv_index_stats" to SqlVisualizerIndexStatsTool(),
         )
         assertEquals("toolset 类清单与 McpToolGate.TOOL_NAMES 对齐", McpToolGate.TOOL_NAMES, toolsets.keys.toList())
         toolsets.forEach { (name, toolset) ->
