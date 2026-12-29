@@ -2,7 +2,6 @@
 package cn.song.mybatisplus.visualizer.sql;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.project.Project;
@@ -618,14 +617,16 @@ public final class ProjectDialectEvidence {
     public static List<ConfigFile> readProjectTexts(Project project, @Nullable Module module, int maxFiles,
                                       java.util.function.Predicate<VirtualFile> accept,
                                       List<String> byName, List<String> byExtensions, int maxTextChars) {
-        return ReadAction.compute(() -> {
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
             if (project.isDisposed()) return List.of();
             GlobalSearchScope scope = GlobalSearchScope.projectScope(project);
             ProjectFileIndex fileIndex = ProjectFileIndex.getInstance(project);
             LinkedHashSet<VirtualFile> files = new LinkedHashSet<>();
             for (String name : byName) {
                 try {
-                    files.addAll(FilenameIndex.getVirtualFilesByName(project, name, scope));
+                    // T-UsageViolations P3：`getVirtualFilesByName(Project, String, Scope)` 已废弃，
+                    // 243 起改用不带 Project 的 `(String, Scope)` 重载（scope 已含 project 语义）。
+                    files.addAll(FilenameIndex.getVirtualFilesByName(name, scope));
                 } catch (Throwable ignored) {
                     // runCatching().getOrDefault(emptyList()) 等价
                 }
