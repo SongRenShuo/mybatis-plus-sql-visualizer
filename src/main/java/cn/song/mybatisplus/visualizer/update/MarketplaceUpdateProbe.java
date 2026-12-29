@@ -4,6 +4,14 @@ import com.google.gson.Gson;
 import com.intellij.openapi.application.ApplicationInfo;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.util.io.HttpRequests;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -78,9 +86,29 @@ public final class MarketplaceUpdateProbe {
      */
     public static final String PLUGIN_NUMERIC_ID = "33633";
 
-    /** 更新元数据接口（{@code size=20}：一次取够近 20 个版本，正式版发布节奏远低于此）。 */
-    public static final String UPDATES_URL =
-        "https://plugins.jetbrains.com/api/plugins/" + PLUGIN_NUMERIC_ID + "/updates?size=20";
+    /** 更新元数据接口根（{@code /updates}；{@code size} 由查询串给出）。 */
+    private static final String UPDATES_BASE_URL =
+        "https://plugins.jetbrains.com/api/plugins/" + PLUGIN_NUMERIC_ID + "/updates";
+
+    /** 更新元数据接口全量页（{@code size=20}：一次取够近 20 个版本，兜底兼容性 + 对账用）。 */
+    public static final String UPDATES_URL = UPDATES_BASE_URL + "?size=20";
+
+    /**
+     * T-UpdateCheckPerf #4：探测<b>首选页大小</b>（{@code size=5}）。
+     *
+     * <p>实测 {@code size=20} 响应 gzip 195KB，其中 93% 是不解析的 {@code notes}；而插件发布节奏很快，可兼容的
+     * 最新正式版几乎总落在最新 5 条里。先用 {@code size=5}（payload 约为 {@code size=20} 的 1/4）即可拿到
+     * 最高可兼容版本；只有首页<b>没有任何可兼容条目</b>（通道全非空 / {@code since}/{@code until} 全不兼容等
+     * 罕见情形）才补打一次 {@link #UPDATES_URL}（{@code size=20}）兜底。</p>
+     *
+     * <p>（已核实<b>不可用</b>的服务端参数，勿用：{@code fields=} / {@code includeNotes=} 被忽略、{@code /updates/latest} 404。）</p>
+     */
+    public static final int PROBE_PAGE_SIZE_PRIMARY = 5;
+
+    /** 按页大小拼市场更新元数据 URL（{@code ?size=<n>}）。 */
+    public static String updatesUrl(int size) {
+        return UPDATES_BASE_URL + "?size=" + size;
+    }
 
     /**
      * 包下载根（{@code downloads.marketplace.jetbrains.com/files/}）。
@@ -92,11 +120,51 @@ public final class MarketplaceUpdateProbe {
      */
     public static final String FILES_BASE = "https://downloads.marketplace.jetbrains.com/files";
 
+    /**
+     * 市场下载网关（{@code plugins.jetbrains.com/plugin/download}）——{@link #downloadUrlOf} 的<b>首选</b>形态。
+     *
+     * <h2>为什么不用裸 CDN 直链（2026-12-15 实验背景，勿删）</h2>
+     *
+     * <p>2026-12-15 实测（8 次完整下载 + 5 分钟观察）：裸 CDN 直链
+     * （{@link #FILES_BASE}/…，即接口 {@code file} 字段拼出的地址）<b>不计入 Marketplace 下载量</b>——
+     * 统计口径在市场侧网关，不在 CDN。而市场网页「Download」按钮走的是网关 URL：</p>
+     *
+     * <pre>
+     * plugin/download?plugin=&lt;数值 id&gt;&amp;updateId=&lt;条目 id&gt;
+     * </pre>
+     *
+     * <p>它 302 到 CDN 且带 {@code updateId} / {@code pluginId} / {@code family=INTELLIJ} 全套参数——这是<b>最可能
+     * 被市场统计记账</b>的入口（同样不保证：网关可能也不计数、统计或有聚合延迟）。</p>
+     *
+     * <h2>取舍：与裸 CDN 相比无任何损失</h2>
+     *
+     * <p>即便网关也不计数，本次改动的损失面为零：<b>同一包</b>（网关只是 302 到同一条 CDN 地址），
+     * <b>同一重定向链</b>（{@code UpdateApi.download} 的 {@code HttpRequests} 默认跟随 redirect，Gitee
+     * Release 附件跳 CDN 已实证），下载端行为不变。赌的是「记账概率从 0 变非 0」。</p>
+     *
+     * @see #downloadUrlOf
+     */
+    public static final String DOWNLOAD_GATEWAY_URL = "https://plugins.jetbrains.com/plugin/download";
+
     /** 连接超时：市场接口在境外，短超时换「不拖死检查更新」（失败只是降级，代价可控）。 */
     private static final int CONNECT_TIMEOUT_MS = 3_000;
 
-    /** 读取超时（响应体是几十 KB 的 JSON）。 */
-    private static final int READ_TIMEOUT_MS = 5_000;
+    /**
+     * 单次读空闲超时（T-UpdateCheckPerf #3：5s → 3s，停滞的读更快失败）。
+     *
+     * <p>注意这只是<b>每次读</b>的空闲超时，本身不封顶总时长（实测无压缩路径 20s 未收完）——真正的
+     * 总上界由 {@link #TOTAL_BUDGET_MS} 给出。</p>
+     */
+    public static final int READ_TIMEOUT_MS = 3_000;
+
+    /**
+     * T-UpdateCheckPerf #3：探测<b>总预算</b>（连接 + 全部读取，含 #4 分档的每一次请求）。
+     *
+     * <p>原口径只有「每次读空闲 5s」，不封顶总时长——链路一慢，「检查更新」就被拖成十几秒。
+     * 这里用一个单线程 Future 包住整次 HTTP 调用，{@code get(4s)} 到点即 {@code cancel(true)} 并返回 null
+     * （失败语义不变：探测挂了只是静默退回纯 Gitee 通道）。整次探测的最坏耗时因此有硬上界。</p>
+     */
+    public static final long TOTAL_BUDGET_MS = 4_000L;
 
     /** 当前 IDE 主构建号 seam（Kotlin {@code () -> Int?} 的 Java 对应）。 */
     public interface BaselineSupplier {
@@ -114,7 +182,8 @@ public final class MarketplaceUpdateProbe {
      * 探测结果（计划 §五 T4 要求的最小字段集）。
      *
      * @param version 市场版本号（{@code YYYY.M.D}，与自研清单同一套 {@link VersionComparator} 口径）
-     * @param downloadUrl 市场包下载地址（{@code downloads.marketplace.jetbrains.com}）
+     * @param downloadUrl 市场包下载地址（首选 {@link #DOWNLOAD_GATEWAY_URL} 网关形态，302 到
+     *   {@code downloads.marketplace.jetbrains.com} 的包；{@code id} 缺失时回落 {@link #FILES_BASE} 直链）
      * @param updateId 平台更新条目 id（对账用：包内 {@code plugin.xml} 与页面元数据都按它索引）
      * @param since 条目声明的最低 IDE 构建（原文，如 {@code 243.0}）；null = 未声明
      * @param until 条目声明的最高 IDE 构建（原文）；null = 未声明（无上限）
@@ -133,11 +202,13 @@ public final class MarketplaceUpdateProbe {
          * <p>{@code changeNotes}/{@code publishDate} 留 null：市场这个接口不返回变更日志（页面上的 changelog 是
          * 另一个接口），而**编造文案比留空更糟**——设置页对 null 的既有渲染是 {@code —}，
          * 通知正文也已有空态分支（{@code StartupUpdateCheck} 的 {@code changeNotesHtml} 兜底）。
-         * {@code sinceBuild} 用条目原文（已过兼容性过滤，不会再触发「要求更高 IDE」的警告）。</p>
+         * {@code sinceBuild} 用条目原文（已过兼容性过滤，不会再触发「要求更高 IDE」的警告）。
+         * {@code source} 置 MARKETPLACE：市场胜出时用户装的就是 downloads.marketplace.jetbrains.com
+         * 的包，通知/设置页的「通道」文案据此分流（此前一律标「Gitee 通道」，文案失真）。</p>
          */
         @NotNull
         public UpdateManifest toManifest() {
-            return new UpdateManifest(version, downloadUrl, null, null, since);
+            return new UpdateManifest(version, downloadUrl, null, null, since, ManifestSource.MARKETPLACE);
         }
     }
 
@@ -162,37 +233,24 @@ public final class MarketplaceUpdateProbe {
             LOG.info("marketplace probe skipped: IDE build number unavailable");
             return null;
         }
-        String json;
-        try {
-            json = fetch.fetch(UPDATES_URL);
-        } catch (Throwable e) {
-            json = null;
-        }
-        if (json == null || json.isBlank()) {
-            LOG.info("marketplace probe: no response from " + UPDATES_URL);
-            return null;
-        }
-        MarketEntry[] entries;
-        try {
-            entries = new Gson().fromJson(json, MarketEntry[].class);
-        } catch (Throwable e) {
-            entries = null;
-        }
-        if (entries == null) {
-            LOG.info("marketplace probe: response is not a JSON array");
-            return null;
-        }
-        MarketEntry best = null;
-        for (MarketEntry entry : entries) {
-            if (!isCompatibleWith(entry, baseline)) continue;
-            // 版本比较一律委托 VersionComparator（= 平台 VersionComparatorUtil）：`-beta.N < 正式版`
-            // 与数值段比较都按平台口径，自己写点分比较会重犯 T-VersionUtil 的倒挂缺陷
-            if (best == null || VersionComparator.INSTANCE.compare(entry.version(), best.version()) > 0) {
-                best = entry;
+        // T-UpdateCheckPerf #4：先打 size=5（常见情形最新 5 条里就有可兼容的最高版，payload 约为
+        // size=20 的 1/4）；首页没有任何可兼容条目再补打一次 size=20 兜底（保留对老版本的兼容性）。
+        List<MarketEntry> primary = fetchEntries(updatesUrl(PROBE_PAGE_SIZE_PRIMARY), fetch);
+        if (primary == null) return null;
+        MarketEntry best = pickBest(primary, baseline);
+        if (best == null && !primary.isEmpty()) {
+            List<MarketEntry> wide = fetchEntries(UPDATES_URL, fetch);
+            if (wide == null) return null;
+            best = pickBest(wide, baseline);
+            if (best == null) {
+                LOG.info("marketplace probe: no compatible release for IDE build " + baseline
+                    + " (of " + wide.size() + ")");
+                return null;
             }
         }
         if (best == null) {
-            LOG.info("marketplace probe: no compatible release for IDE build " + baseline + " (of " + entries.length + ")");
+            LOG.info("marketplace probe: no compatible release for IDE build " + baseline
+                + " (of " + primary.size() + ")");
             return null;
         }
         // isCompatibleWith 已保证三者非空；此处再判一次是为了不写强转断言（缺字段就是 null，静默降级）
@@ -207,6 +265,53 @@ public final class MarketplaceUpdateProbe {
             blankToNull(best.since()),
             blankToNull(best.until())
         );
+    }
+
+    /**
+     * 取一页市场更新元数据并解析（T-UpdateCheckPerf #4 抽出的阶段函数）：无响应/非数组/异常一律
+     * 返回 null（失败语义见类 KDoc，不抛不记 error/warn）。
+     */
+    @Nullable
+    private static List<MarketEntry> fetchEntries(@NotNull String url, @NotNull Fetcher fetch) {
+        String json;
+        try {
+            json = fetch.fetch(url);
+        } catch (Throwable e) {
+            json = null;
+        }
+        if (json == null || json.isBlank()) {
+            LOG.info("marketplace probe: no response from " + url);
+            return null;
+        }
+        MarketEntry[] entries;
+        try {
+            entries = new Gson().fromJson(json, MarketEntry[].class);
+        } catch (Throwable e) {
+            entries = null;
+        }
+        if (entries == null) {
+            LOG.info("marketplace probe: response is not a JSON array from " + url);
+            return null;
+        }
+        return new ArrayList<>(Arrays.asList(entries));
+    }
+
+    /**
+     * 从一页条目里挑出「兼容当前 IDE 的最高版本」。
+     *
+     * <p>版本比较一律委托 {@link VersionComparator}（= 平台 VersionComparatorUtil）：{@code -beta.N < 正式版}
+     * 与数值段比较都按平台口径，自己写点分比较会重犯 T-VersionUtil 的倒挂缺陷。</p>
+     */
+    @Nullable
+    private static MarketEntry pickBest(@NotNull List<MarketEntry> entries, int baseline) {
+        MarketEntry best = null;
+        for (MarketEntry entry : entries) {
+            if (!isCompatibleWith(entry, baseline)) continue;
+            if (best == null || VersionComparator.INSTANCE.compare(entry.version(), best.version()) > 0) {
+                best = entry;
+            }
+        }
+        return best;
     }
 
     /** Kotlin 默认参数等价重载（生产入口）。 */
@@ -319,13 +424,16 @@ public final class MarketplaceUpdateProbe {
     }
 
     /**
-     * 下载地址拼装：{@code file} 已是相对 {@code /files/} 的完整路径（实测 {@code 33633/1234554/…zip}），直接拼。
+     * 下载地址拼装：<b>首选网关 URL</b>（{@link #DOWNLOAD_GATEWAY_URL}，市场网页 Download 按钮同款
+     * 入口，取数口径见该常量 KDoc）；{@code entry.id} 拿不到时回落 {@link #FILES_BASE} 直链拼法。
      *
      * <p>兜底分支只防「某天接口只给文件名」这一种形态（此时用插件 id + updateId 补路径），
      * 两种形态拼出的地址都指向真实对象，不会拼出一条 404 的假地址。</p>
      */
     @NotNull
     static String downloadUrlOf(@NotNull MarketEntry entry) {
+        Long id = entry.id();
+        if (id != null) return DOWNLOAD_GATEWAY_URL + "?plugin=" + PLUGIN_NUMERIC_ID + "&updateId=" + id;
         String raw = entry.file() == null ? "" : entry.file().trim();
         String path = raw.startsWith("/") ? raw.substring(1) : raw;
         if (path.contains("/")) {
@@ -336,19 +444,40 @@ public final class MarketplaceUpdateProbe {
 
     /**
      * 真实取数：平台内置 {@link HttpRequests}（尊重 IDE 代理设置），零第三方依赖，超时有界。
-     * 任何失败（超时/非 2xx/连接异常）返回 null——**不记 error/warn**（计划 §五 T4 失败语义）。
+     * 任何失败（超时/非 2xx/连接异常）返回 null——<b>不记 error/warn</b>（计划 §五 T4 失败语义）。
+     *
+     * <p>T-UpdateCheckPerf #3：用<b>总预算</b> {@link #TOTAL_BUDGET_MS} 包住整次 HTTP 调用（连接 + 全部读取），
+     * {@code Future.get(4s)} 到点即 {@code cancel(true)} 并返回 null。原口径只有「每次读空闲 5s」，不封顶总时长
+     * （实测无压缩路径 20s 未收完）。每次探测新建线程、{@code finally} {@code shutdownNow}（daemon）——无持久
+     * 常驻线程，不牵连动态卸载的类加载器（T-DynUpdate 顾虑）。</p>
      */
     @Nullable
     private static String fetchText(@NotNull String url) {
+        ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "mpvs-marketplace-probe");
+            thread.setDaemon(true);
+            return thread;
+        });
         try {
-            return HttpRequests.request(url)
+            Future<String> task = executor.submit(() -> HttpRequests.request(url)
                 .connectTimeout(CONNECT_TIMEOUT_MS)
                 .readTimeout(READ_TIMEOUT_MS)
                 .productNameAsUserAgent()
                 .throwStatusCodeException(true)
-                .readString(null);
-        } catch (Throwable e) {
+                .readString(null));
+            return task.get(TOTAL_BUDGET_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            LOG.info("marketplace probe: total budget " + TOTAL_BUDGET_MS + "ms exceeded — " + url);
             return null;
+        } catch (InterruptedException e) {
+            // 后台任务被取消（用户关了进度/IDE 退出）——恢复中断标记，降级 null
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            // 非 2xx / 连接失败等一律降级 null（失败语义见类 KDoc，不记 error/warn）
+            return null;
+        } finally {
+            executor.shutdownNow();
         }
     }
 
