@@ -7,6 +7,7 @@ import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProvider
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.util.Pair
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiLiteralExpression
@@ -917,10 +918,10 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
         val previews = mutableListOf<String>()
         IbatisCallSitePreviewLineMarkerProvider.showSelection(
             project,
-            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(Pair(reached("s1"), anchor1), Pair(reached("s2"), anchor2)),
             listOf(row("s1"), row("s2")),
-            onPreview = { previews += it.statementId },
-            dialog = { _, _, _ -> shown++ },
+            { previews += it.statementId },
+            { _, _, _ -> shown++ },
         )
         assertEquals("锚点全失效不得弹空框", 0, shown)
         assertTrue("锚点全失效不得触发预览：$previews", previews.isEmpty())
@@ -940,10 +941,10 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
         val previews = mutableListOf<String>()
         IbatisCallSitePreviewLineMarkerProvider.showSelection(
             project,
-            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(Pair(reached("s1"), anchor1), Pair(reached("s2"), anchor2)),
             listOf(row("s1"), row("s2")),
-            onPreview = { previews += it.statementId },
-            dialog = { anchors, rows, onSelect ->
+            { previews += it.statementId },
+            { anchors, rows, onSelect ->
                 shownAnchors = anchors
                 shownRows = rows
                 confirm = onSelect
@@ -965,10 +966,10 @@ class IbatisCallSitePreviewLineMarkerProviderTest : BasePlatformTestCase() {
         val previews = mutableListOf<String>()
         IbatisCallSitePreviewLineMarkerProvider.showSelection(
             project,
-            listOf(reached("s1") to anchor1, reached("s2") to anchor2),
+            listOf(Pair(reached("s1"), anchor1), Pair(reached("s2"), anchor2)),
             listOf(row("s1"), row("s2")),
-            onPreview = { previews += it.statementId },
-            dialog = { _, _, onSelect -> confirm = onSelect },
+            { previews += it.statementId },
+            { _, _, onSelect -> confirm = onSelect },
         )
         assertTrue("前置：弹框时两个候选都活着", anchor1.isValid && anchor2.isValid)
         invalidate(file1) // 用户点选期间编辑器重解析
