@@ -115,6 +115,9 @@ public class SqlSelectionDialog<T> extends DialogWrapper {
             }
         });
         setTitle(MpSqlVisualizerBundle.message("dialog.selectSql.title"));
+        // 插件语言独立于 IDE 语言：显式覆盖默认 OK/Cancel 文案（见 MultiValuePasteDialog 同款说明）。
+        setOKButtonText(MpSqlVisualizerBundle.message("dialog.ok"));
+        setCancelButtonText(MpSqlVisualizerBundle.message("dialog.preview.cancel"));
         this.list.setSelectedIndex(0);
         init();
     }
