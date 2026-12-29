@@ -30,7 +30,6 @@ import cn.song.mybatisplus.visualizer.xml.XmlPreviewProfile;
 import cn.song.mybatisplus.visualizer.xml.XmlScriptException;
 import cn.song.mybatisplus.visualizer.xml.XmlStatement;
 import cn.song.mybatisplus.visualizer.xml.XmlStatementKind;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -129,7 +128,7 @@ public final class XmlPreviewService {
     public PreviewSourceContext resolveSourceContext(@NotNull XmlFile file, @NotNull XmlTag tag,
                                                      @Nullable Integer caretOffset) {
         Project project = file.getProject();
-        return ReadAction.compute(() -> {
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(() -> {
             boolean validOwner = tag.isValid() && tag.getContainingFile() == file
                     && tag.getParentTag() != null && "mapper".equals(tag.getParentTag().getName())
                     && ("select".equals(tag.getName()) || "insert".equals(tag.getName())
