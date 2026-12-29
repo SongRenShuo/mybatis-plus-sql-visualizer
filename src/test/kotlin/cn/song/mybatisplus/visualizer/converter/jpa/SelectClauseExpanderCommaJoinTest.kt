@@ -27,39 +27,39 @@ import org.junit.Test
 class SelectClauseExpanderCommaJoinTest {
 
     private val wmsA = TableInfo(
-        entityClassName = "WmsA",
-        tableName = "Wms_A",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsA",
+        "Wms_A",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
         ),
     )
 
     private val wmsB = TableInfo(
-        entityClassName = "WmsB",
-        tableName = "wms_b",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "WmsB",
+        "wms_b",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("wmsId", "wms_id"),
             ColumnInfo("asnCode", "asn_code"),
         ),
     )
 
     private val userTable = TableInfo(
-        entityClassName = "UserEntity",
-        tableName = "user_entity",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "UserEntity",
+        "user_entity",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("username", "username"),
             ColumnInfo("departmentId", "department_id"),
         ),
     )
 
     private val departmentTable = TableInfo(
-        entityClassName = "Department",
-        tableName = "department",
-        columns = listOf(
-            ColumnInfo("id", "id", isId = true),
+        "Department",
+        "department",
+        listOf(
+            ColumnInfo("id", "id", true),
             ColumnInfo("name", "name"),
         ),
     )
@@ -141,7 +141,7 @@ class SelectClauseExpanderCommaJoinTest {
     /** 副表实体可解析但列空：注释用**副表**实体名（两档注释按副表元数据分派）。 */
     @Test
     fun `commaFrom_secondaryTableWithoutColumns_commentUsesSecondaryEntityName`() {
-        val emptyB = TableInfo(entityClassName = "EmptyB", tableName = "empty_b", columns = emptyList())
+        val emptyB = TableInfo("EmptyB", "empty_b", emptyList())
         val sql = "SELECT b FROM Wms_A a, empty_b b"
         assertEquals(
             "SELECT b.* /* 实体 EmptyB 列信息未解析（检查继承链父类映射），降级为 b.* */ " +
@@ -252,7 +252,7 @@ class SelectClauseExpanderCommaJoinTest {
     /** 主表列空（继承链两档注释）不回归。 */
     @Test
     fun `rootEmptyColumns_twoTierComment_unchanged`() {
-        val emptyRoot = TableInfo(entityClassName = "EmptyEntity", tableName = "empty_table", columns = emptyList())
+        val emptyRoot = TableInfo("EmptyEntity", "empty_table", emptyList())
         assertEquals(
             "SELECT u.* /* 实体 EmptyEntity 列信息未解析（检查继承链父类映射），降级为 u.* */ FROM empty_table u",
             expand("SELECT u FROM empty_table u", emptyRoot),
