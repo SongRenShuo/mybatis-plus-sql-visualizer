@@ -8,7 +8,6 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
@@ -232,7 +231,8 @@ final class FrameJumpAnchor {
      * 形态重试（{@code Foo$Bar} → {@code Foo.Bar}；lambda/匿名类回落靠方法名归一化，不靠类名）。</p>
      */
     static FrameJumpTarget resolveFrameTarget(Project project, StackFrameEntry frame) {
-        return ReadAction.compute(() -> resolveFrameTargetUnderRead(project, frame));
+        return cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                () -> resolveFrameTargetUnderRead(project, frame));
     }
 
     private static FrameJumpTarget resolveFrameTargetUnderRead(Project project, StackFrameEntry frame) {
@@ -393,11 +393,11 @@ final class FrameJumpAnchor {
             return;
         }
         if (project == null) return;
-        if (owner != null && Disposer.isDisposed(owner)) return;
+        if (owner != null && cn.song.mybatisplus.visualizer.util.DisposerCompatKt.isDisposedCompat(owner)) return;
         ReadAction.nonBlocking(() -> planFrameJumpUnderRead(project, frame))
                 .inSmartMode(project)
                 .expireWith(project)
-                .expireWhen(() -> owner != null && Disposer.isDisposed(owner))
+                .expireWhen(() -> owner != null && cn.song.mybatisplus.visualizer.util.DisposerCompatKt.isDisposedCompat(owner))
                 .finishOnUiThread(ModalityState.any(), plan -> deliverFrameJump(project, plan, opener))
                 .submit(AppExecutorUtil.getAppExecutorService());
     }
@@ -511,7 +511,10 @@ final class FrameJumpAnchor {
      */
     private static void navigatePsiUnderWriteIntent(Navigatable element) {
         if (element == null) return;
-        WriteIntentReadAction.run((Runnable) () -> element.navigate(true));
+        cn.song.mybatisplus.visualizer.util.PlatformCompatApi.runInWriteIntent(() -> {
+            element.navigate(true);
+            return null;
+        });
     }
 
     /** 解析不到时的轻通知（弹层不关）；单测模式经 {@link #jumpNotFoundNoticeForTest} 捕获，不真发。 */
