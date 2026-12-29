@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.xml.ibatis;
 
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -163,7 +164,7 @@ public final class IbatisXmlRecognizer {
      * <p>非 XML 文件 / 解析不出文档时按「无信号」处理（全 null + classpath 探针结果），不抛异常。
      */
     public static Verdict recognize(PsiFile file) {
-        return ReadAction.compute(() -> {
+        return ReadActionCompatKt.computeReadAction(() -> {
             XmlFile xml = file instanceof XmlFile xmlFile ? xmlFile : null;
             String rootTagName = xml != null && xml.getRootTag() != null ? xml.getRootTag().getName() : null;
             XmlDoctype doctype = xml != null && xml.getDocument() != null && xml.getDocument().getProlog() != null
