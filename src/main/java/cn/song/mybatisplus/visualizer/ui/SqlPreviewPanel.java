@@ -30,7 +30,6 @@ import com.intellij.openapi.ui.popup.util.BaseListPopupStep;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
-import com.intellij.ui.HideableTitledPanel;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.components.JBLabel;
@@ -507,7 +506,10 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
                     ModalityState.defaultModalityState());
     /** T-M36.6-03：面板释放标志——预热线程晚于 dispose 完成时丢弃产物并删除文件。
      *  T-StabilityTail 起语义扩为「放弃预热」：面板 dispose 与**项目开始销毁**（见
-     *  {@link #prewarmLifecycleGate}）都置它，预热线程在下一个检查点放弃（不再取服务）。 */
+     *  {@link #prewarmLifecycleGate}）都置它，预热线程在下一个检查点放弃（不再取服务）。
+     *  T-UsageViolations P4b：本标志即「面板是否已销毁」的唯一真源——面板内原 `Disposer.isDisposed(this)`
+     *  全部改读它（该 API 在 243/263 均标 @Deprecated）。刻意**不**实现 `CheckedDisposable`：那是
+     *  `@ApiStatus.NonExtendable` 接口，实现它会被 verifier 记 non-extendable usage（实测踩过）。 */
     public volatile boolean previewDisposed = false;
 
     /** T-DegradedPreviewUx P1：预热超时宽限定时器（期内产物到达即取消，横幅不出现）。 */
@@ -1046,14 +1048,16 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
     /** 管理方案对话框（MODELESS，单实例防堆叠；关闭后由可见性判断重建）。 */
     public ParamSchemeManagerDialog schemeManagerDialog = null;
 
-    // O-88：预设行折叠件（平台标准 HideableTitledPanel，Run Config「Before launch」区同款）。
+    // O-88：预设行折叠件（平台标准折叠件，Run Config「Before launch」区同款；P4c 起走 Kotlin UI
+    // DSL 2 `Panel.collapsibleGroup` 的 {@link CollapsibleSection} 壳——原 `HideableTitledPanel` 243 弃用）。
     // 折叠态=companion 静态字段（见 {@link #presetSectionCollapsed}）：跨预览重建且跨面板实例保留。
     /**
-     * 当前预设折叠件实例——{@link HideableTitledPanel} 公共面无状态变更监听器（装饰器私有），
-     * 用户点标题折叠的变化以「重建时读 {@link HideableTitledPanel#isExpanded} 回写」的懒惰捕获跟进；
+     * 当前预设折叠件实例——{@link CollapsibleSection}（P4c：原 `HideableTitledPanel` 在 243 起
+     * `@Deprecated`，改用平台指定的 Kotlin UI DSL 2 `collapsibleGroup` 壳）无状态变更监听器
+     * （折叠态以「重建时读 {@link CollapsibleSection#isExpanded} 回写」的懒惰捕获跟进）；
      * 折叠件随 paramPanel.removeAll 摘除后实例仍持有最后视觉态，跨 clear/rebuild 均可恢复。
      */
-    public HideableTitledPanel presetFold = null;
+    public CollapsibleSection presetFold = null;
 
     // T-Perf-04：参数击键路径 renderSql 防抖（Swing Timer，150ms，模式同 historyAlarm）
     /** 待执行的渲染任务（最后一次调度者生效——防抖语义）。 */
@@ -1264,6 +1268,29 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
         Logger.getInstance(SqlPreviewPanel.class)
                 .info("[M36] panel removeNotify: embedded=" + System.identityHashCode(embeddedConsole));
         SqlPreviewPanelEditorLifecycleKt.releaseEditor(this);
+    }
+
+    /**
+     * FR-0067 T-PreviewTabReattachRestore：组件重新进入显示层级（页签切回 / 工具窗重新展开）时，
+     * 把 {@link #removeNotify} → releaseEditor 释放掉的预览编辑器重建回来。
+     *
+     * <p>与 {@link #removeNotify} 成对：移除侧收口（L66 口径），回来侧复原；重建判据与守卫见
+     * {@code SqlPreviewPanelEditorLifecycleKt.restorePreviewEditorAfterReattach}。{@code addNotify}
+     * 可多次到达，函数自身幂等（编辑器在位即短路）。</p>
+     *
+     * <p>放 {@code finally}：平台 {@code super.addNotify()} 链会把子件（本面板的 {@code JBSplitter}
+     * → {@code OnePixelDivider}）一并 addNotify，而后者要求组件已在可见窗口层级里
+     * （{@code IdeGlassPaneUtil.find} 取不到玻璃板即抛 {@code IllegalArgumentException}）。组件在
+     * 「还没真正显示出来」的状态下被加回层级时同样会抛——此时用户看到的仍是空结果区，编辑器重建
+     * 不该被平台这条链的成败绑住（headless 用例也据此能驱动真实 {@code addNotify} 钩子）。</p>
+     */
+    @Override
+    public void addNotify() {
+        try {
+            super.addNotify();
+        } finally {
+            SqlPreviewPanelEditorLifecycleKt.restorePreviewEditorAfterReattach(this);
+        }
     }
 
     /**
@@ -2095,7 +2122,7 @@ public class SqlPreviewPanel extends JBPanel<SqlPreviewPanel> implements Disposa
     }
 
     /** O-88：当前预设折叠件实例（null=本轮参数区未建预设行——无参数早退/清空后）。 */
-    public HideableTitledPanel presetFoldForTest() {
+    public CollapsibleSection presetFoldForTest() {
         return presetFold;
     }
 
