@@ -1,7 +1,9 @@
 package cn.song.mybatisplus.visualizer.log.agent
 
+import cn.song.mybatisplus.visualizer.log.CaptureProvenance
 import cn.song.mybatisplus.visualizer.log.LogSqlEntry
-import cn.song.mybatisplus.visualizer.log.mergeDuplicateEntry
+import cn.song.mybatisplus.visualizer.log.LogSqlModelsKt
+import cn.song.mybatisplus.visualizer.log.SqlSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -21,7 +23,7 @@ class LaunchIdentityTest {
     fun `模块与主类都有_模块名井号简单类名`() {
         assertEquals(
             "demo#JoinDemoApplication",
-            launchIdentityLabel("demo", "com.example.JoinDemoApplication"),
+            LaunchIdentityKt.launchIdentityLabel("demo", "com.example.JoinDemoApplication"),
         )
     }
 
@@ -29,18 +31,18 @@ class LaunchIdentityTest {
 
     @Test
     fun `只有主类_只显示简单类名`() {
-        assertEquals("JoinDemoApplication", launchIdentityLabel(null, "com.example.JoinDemoApplication"))
+        assertEquals("JoinDemoApplication", LaunchIdentityKt.launchIdentityLabel(null, "com.example.JoinDemoApplication"))
     }
 
     @Test
     fun `只有模块_只显示模块名`() {
-        assertEquals("demo", launchIdentityLabel("demo", null))
+        assertEquals("demo", LaunchIdentityKt.launchIdentityLabel("demo", null))
     }
 
     @Test
     fun `都没有_返回null不占位`() {
-        assertNull(launchIdentityLabel(null, null))
-        assertNull(launchIdentityLabel("", "   "))
+        assertNull(LaunchIdentityKt.launchIdentityLabel(null, null))
+        assertNull(LaunchIdentityKt.launchIdentityLabel("", "   "))
     }
 
     // ---------- 用例 3：内部类 `$` 保留；空串/空白 → null ----------
@@ -49,42 +51,42 @@ class LaunchIdentityTest {
     fun `主类FQN含内部类下划线保留OuterDollarInner`() {
         assertEquals(
             "app#Outer\$Inner",
-            launchIdentityLabel("app", "com.example.Outer\$Inner"),
+            LaunchIdentityKt.launchIdentityLabel("app", "com.example.Outer\$Inner"),
         )
     }
 
     @Test
     fun `简单类名_空串空白与内部类`() {
-        assertNull(launchMainClassSimpleName(null))
-        assertNull(launchMainClassSimpleName(""))
-        assertNull(launchMainClassSimpleName("   "))
-        assertEquals("Outer\$Inner", launchMainClassSimpleName("com.example.Outer\$Inner"))
-        assertEquals("Plain", launchMainClassSimpleName("Plain"))
+        assertNull(LaunchIdentityKt.launchMainClassSimpleName(null))
+        assertNull(LaunchIdentityKt.launchMainClassSimpleName(""))
+        assertNull(LaunchIdentityKt.launchMainClassSimpleName("   "))
+        assertEquals("Outer\$Inner", LaunchIdentityKt.launchMainClassSimpleName("com.example.Outer\$Inner"))
+        assertEquals("Plain", LaunchIdentityKt.launchMainClassSimpleName("Plain"))
     }
 
     // ---------- 用例 4：首尾空白清洗；畸形输入不抛 ----------
 
     @Test
     fun `首尾空白清洗`() {
-        assertEquals("demo", cleanLaunchIdentityPart("  demo  "))
-        assertNull(cleanLaunchIdentityPart("   "))
-        assertNull(cleanLaunchIdentityPart(null))
+        assertEquals("demo", LaunchIdentityKt.cleanLaunchIdentityPart("  demo  "))
+        assertNull(LaunchIdentityKt.cleanLaunchIdentityPart("   "))
+        assertNull(LaunchIdentityKt.cleanLaunchIdentityPart(null))
         // label 层同样清洗
-        assertEquals("demo#App", launchIdentityLabel(" demo ", "  com.x.App  "))
+        assertEquals("demo#App", LaunchIdentityKt.launchIdentityLabel(" demo ", "  com.x.App  "))
     }
 
     @Test
     fun `畸形输入不抛`() {
         // 只有点 / 只有空白点等边界都不得抛，按空段降级
-        assertNull(launchMainClassSimpleName("."))
-        assertEquals("App", launchMainClassSimpleName("com..App"))
+        assertNull(LaunchIdentityKt.launchMainClassSimpleName("."))
+        assertEquals("App", LaunchIdentityKt.launchMainClassSimpleName("com..App"))
         // launchIdentityOf 两者皆空 → null；有一半 → 保留
-        assertNull(launchIdentityOf("  ", "  "))
-        val onlyMain = launchIdentityOf(null, " com.x.App ")
+        assertNull(LaunchIdentityKt.launchIdentityOf("  ", "  "))
+        val onlyMain = LaunchIdentityKt.launchIdentityOf(null, " com.x.App ")
         assertNotNull(onlyMain)
         assertEquals("com.x.App", onlyMain!!.mainClass)
         assertNull(onlyMain.moduleName)
-        val both = launchIdentityOf(" m ", " com.x.App ")
+        val both = LaunchIdentityKt.launchIdentityOf(" m ", " com.x.App ")
         assertEquals(LaunchIdentity("m", "com.x.App"), both)
     }
 
@@ -95,11 +97,11 @@ class LaunchIdentityTest {
         launchModuleName: String? = null,
         launchMainClass: String? = null,
     ) = LogSqlEntry(
-        rawSql = sql,
-        restoredSql = sql,
-        params = emptyList(),
-        launchModuleName = launchModuleName,
-        launchMainClass = launchMainClass,
+        sql, sql, emptyList(), System.currentTimeMillis(), null, null,
+        SqlSource.UNKNOWN, null, null, 0,
+        emptyList(), emptyList(), null, null, 0L, null, null, null, null, null,
+        null, null, CaptureProvenance.UNKNOWN, null,
+        emptyList(), false, false, null, launchModuleName, launchMainClass,
     )
 
     @Test
@@ -107,7 +109,7 @@ class LaunchIdentityTest {
         // agent 先到（带身份）+ 控制台后到（无身份）→ 不得降级为空
         val agentFirst = entry("SELECT 1", "demo", "com.x.App")
         val consoleLater = entry("SELECT 1")
-        val merged = mergeDuplicateEntry(agentFirst, consoleLater)
+        val merged = LogSqlModelsKt.mergeDuplicateEntry(agentFirst, consoleLater)
         assertEquals("demo", merged.launchModuleName)
         assertEquals("com.x.App", merged.launchMainClass)
     }
@@ -117,7 +119,7 @@ class LaunchIdentityTest {
         // existing 无身份、incoming 有身份 → 补上
         val existing = entry("SELECT 1")
         val incoming = entry("SELECT 1", "demo", "com.x.App")
-        val merged = mergeDuplicateEntry(existing, incoming)
+        val merged = LogSqlModelsKt.mergeDuplicateEntry(existing, incoming)
         assertEquals("demo", merged.launchModuleName)
         assertEquals("com.x.App", merged.launchMainClass)
     }
