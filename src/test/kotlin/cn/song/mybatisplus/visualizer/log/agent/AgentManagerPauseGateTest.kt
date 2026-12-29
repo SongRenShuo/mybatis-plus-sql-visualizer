@@ -80,12 +80,16 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
             project,
             pid,
             accepted,
-            onStateChange = { manager?.onCaptureConfirmationChanged() },
-            clockMs = { now },
-            onCaptureConfirmationChanged = { manager?.onCaptureConfirmationChanged() },
+            Runnable { manager?.onCaptureConfirmationChanged() },
+            java.util.function.LongSupplier { now },
+            Runnable { },
+            java.util.function.BiConsumer<Long, Runnable> { _, _ -> },
+            Runnable { manager?.onCaptureConfirmationChanged() },
+            java.util.function.BooleanSupplier { false },
             // SEC-01：直连会话缝——本用例不测认证面，声明「握手已通过」（生产由 accept 链校验 HELLO）
-            expectedToken = AgentProtocol.newSessionToken(),
-            initialHelloVerified = true,
+            AgentProtocol.newSessionToken(),
+            true,
+            null,
         )
     }
 
@@ -120,7 +124,7 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
         awaitTrue("前置：确认在采集后桥应让位") { SqlCaptureGate.paused.get() }
 
         manager.setUserPaused(true)
-        assertTrue("前置：暂停已置位", manager.userPaused)
+        assertTrue("前置：暂停已置位", manager.isUserPaused())
         assertFalse("用户暂停 → 桥不得封（暂停只停 agent 通道、控制台通道照常）", SqlCaptureGate.paused.get())
 
         manager.setUserPaused(false)
@@ -132,7 +136,7 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
     /** 暂停态：agent 事件丢弃不入列表，但照常计入「已收事件」（暂停≠通道断），且暂停丢弃单独计数。 */
     fun test用户暂停_事件丢弃不入队但计收到() {
         val manager = logManager()
-        manager.entries.paused = false
+        manager.entries.setPaused(false)
         manager.setCapturingForTest(true)
         val session = newSession(8602L)
         session.listenActiveProvider = { true }
@@ -151,7 +155,7 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
     /** 恢复后：agent 事件照常入队续采。 */
     fun test恢复后_事件照常入队() {
         val manager = logManager()
-        manager.entries.paused = false
+        manager.entries.setPaused(false)
         manager.setCapturingForTest(true)
         val session = newSession(8603L)
         session.listenActiveProvider = { true }
@@ -181,11 +185,11 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
     fun test关开关_复位用户暂停() {
         val manager = freshManager()
         manager.setUserPaused(true)
-        assertTrue("前置：暂停已置位", manager.userPaused)
+        assertTrue("前置：暂停已置位", manager.isUserPaused())
 
         manager.shutdownAll()
 
-        assertFalse("关开关应复位用户暂停（V80③：总开关关 > 暂停）", manager.userPaused)
+        assertFalse("关开关应复位用户暂停（V80③：总开关关 > 暂停）", manager.isUserPaused())
     }
 
     /**
@@ -203,7 +207,7 @@ class AgentManagerPauseGateTest : BasePlatformTestCase() {
         awaitTrue("前置：确认在采集后桥应让位") { SqlCaptureGate.paused.get() }
 
         // 再下发一次（配置未变）——确认态必须保留，闸门不得放开
-        session.sendConfig(disabled = false, desensitize = false)
+        session.sendConfig(false, false)
         assertTrue("CONFIG 下发后闸门仍应封停（不清回待确认）", SqlCaptureGate.paused.get())
         assertEquals("确认态保持 false 而非 null", false, session.configAckDisabled)
     }
