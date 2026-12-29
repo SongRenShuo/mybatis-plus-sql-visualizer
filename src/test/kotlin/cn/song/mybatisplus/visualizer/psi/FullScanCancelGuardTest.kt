@@ -262,7 +262,15 @@ class FullScanCancelGuardTest {
         const val ALIAS = "cn/song/mybatisplus/visualizer/psi/jpa/EntityAliasSweep.java"
         val ALL_NAMES = Regex("\\bgetAllClassNames\\s*\\(")
         val CANCEL = Regex("\\bProgressManager\\s*\\.\\s*checkCanceled\\s*\\(\\s*\\)\\s*;")
-        val READ_ACTION = Regex("\\bReadAction\\s*\\.\\s*(?:<[^;{}()]+>\\s*)?(?:compute|run)\\s*\\(")
+        /**
+         * 读动作两种写法都算「外层包了读动作」（T-UsageViolations P3）：平台直调
+         * `ReadAction.compute/run(...)`，以及收口后的 `ReadActionCompatKt.computeReadAction(...)`
+         * （k2j 生产树走的就是后者；`ReadAction.compute` 在 262+ 已 deprecated）。
+         */
+        val READ_ACTION = Regex(
+            "\\bReadAction\\s*\\.\\s*(?:<[^;{}()]+>\\s*)?(?:compute|run)\\s*\\(" +
+                "|\\bcomputeReadAction\\s*(?:<[^;{}()]+>\\s*)?\\(",
+        )
         val METHOD = Regex("(?m)^[ \\t]*(?:(?:public|protected|private|static|final|synchronized|native|strictfp|default)\\s+)+(?:[\\w${'$'}@.<>,?\\[\\]\\s]+\\s+)?([A-Za-z_${'$'}][\\w${'$'}]*)\\s*\\(")
     }
 }
