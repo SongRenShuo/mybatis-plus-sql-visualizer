@@ -1,4 +1,4 @@
-// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerMapperCheckTool.kt 移植
+// T-SyncK2JMaster309 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/SqlVisualizerMapperCheckTool.kt 移植；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口 + computeReadAction）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.execute.UnboundedWriteDetector;
@@ -6,6 +6,7 @@ import cn.song.mybatisplus.visualizer.sql.Dialect;
 import cn.song.mybatisplus.visualizer.sql.DialectRegistry;
 import cn.song.mybatisplus.visualizer.sql.SqlPerfAnalyzer;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import cn.song.mybatisplus.visualizer.xml.XmlMapperParser;
 import cn.song.mybatisplus.visualizer.xml.XmlMapperModel;
 import cn.song.mybatisplus.visualizer.xml.XmlParseException;
@@ -16,7 +17,6 @@ import com.intellij.mcpserver.annotations.McpDescription;
 import com.intellij.mcpserver.annotations.McpTool;
 import com.intellij.mcpserver.annotations.McpToolHintValue;
 import com.intellij.mcpserver.annotations.McpToolHints;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -68,7 +68,7 @@ public class SqlVisualizerMapperCheckTool extends McpToolsetSupport {
                 text = xmlSnippet;
             } else if (!filePath.isBlank()) {
                 Project project = requireProject();
-                String read = ReadAction.compute(() -> {
+                String read = ReadActionCompatKt.computeReadAction(() -> {
                     // T-McpFilePathUnify（O-70）：路径经 McpFilePathResolver 统一（项目相对 / 项目内绝对）
                     VirtualFile vFile = McpFilePathResolver.resolveFile(project, filePath);
                     if (vFile == null) {
@@ -96,7 +96,14 @@ public class SqlVisualizerMapperCheckTool extends McpToolsetSupport {
                 );
                 return null; // 不可达：throwExpected 必抛
             }
-            return mapperCheck(text, simulate, resolveDialectOrNull());
+            String checked = mapperCheck(text, simulate, resolveDialectOrNull());
+            // T-McpEnvelope（D3）：纯函数只吐文本，按**既有输出标记**判置信度——XML 解析报错段或语句
+            // 渲染报错行意味着部分语句没能如实展开 ⇒ partial；两者皆无即 exact。标记字面量取自
+            // mapperCheck 的 append，改文案时两处必须同改。
+            if (checked.contains("\nparse errors:") || checked.contains("    render note: ")) {
+                return McpEnvelope.partial(checked);
+            }
+            return McpEnvelope.exact(checked);
         });
     }
 
