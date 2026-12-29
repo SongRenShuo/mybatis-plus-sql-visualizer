@@ -731,6 +731,18 @@
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
         </action>
 
+        <!-- FR-0068：源码 SQL 就地格式化（注解串接 / mapper XML 语句体）。主控拍板形态：
+             仅编辑器右键菜单（光标落在注解/XML 语句内才可用），不进 Reformat（Ctrl+Alt+L）链路、
+             不设默认键位（后续看用户反馈再考虑）；重排内核 MyBatisSqlTextFormatter（动态标签骨架
+             逐字节保持）+ 既有 SqlFormatter；写回单 command 可撤销（WriteCommandAction）。 -->
+        <action id="cn.song.mybatisplus.visualizer.FormatSourceSql"
+                class="cn.song.mybatisplus.visualizer.ui.format.FormatSourceSqlAction"
+                text="action.cn.song.mybatisplus.visualizer.FormatSourceSql.text"
+                description="action.cn.song.mybatisplus.visualizer.FormatSourceSql.description"
+                icon="/icons/sqlGutter.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+
         <!-- T-PreviewUx-Pack #3：${table} 快捷模板三动作（选中表名一键 EXPLAIN / COUNT / 抽样 10 行；
              三动作共享一个 group 注册 EditorPopupMenu，与「生成 CRUD SQL」入口并存不合并菜单；
              执行走既有内嵌控制台链路（DataSourceSelector + SqlExecutor），凭证不出 IDE；

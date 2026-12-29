@@ -1066,12 +1066,20 @@ object SqlFormatter {
         val lexer = SqlLexer()
         lexer.start(sql, 0, sql.length, 0)
         val tokens = mutableListOf<Pair<IElementType, String>>()
+        val offsets = mutableListOf<Int>()
         while (true) {
             val type = lexer.tokenType ?: break
-            if (type != TokenType.WHITE_SPACE) tokens += type to lexer.tokenText
+            if (type != TokenType.WHITE_SPACE) {
+                tokens += type to lexer.tokenText
+                offsets += lexer.tokenStart
+            }
             lexer.advance()
         }
-        return mergeParamPlaceholders(tokens)
+        // FR-0068 缺陷①（调研报告 §6.1，R1 实测）：`${ col }` 内空白被 joinToString 压掉 →
+        // PropertyParser 用 `${}` 原文（含空白）做 key，压掉空格 = 静默换值来源。`${` 开头的
+        // 原子段合并改走「原文切片」（token 偏移区间取原文，含全部内部空白）；`#{`/`#x#` 走
+        // 既有 joinToString 压平（ParameterExpression 全程 skipWS，实测 D2/D11/D12 等价）。
+        return mergeParamPlaceholders(tokens, sql, offsets)
     }
 
     // ------------------------------------------------------------------
@@ -1095,7 +1103,11 @@ object SqlFormatter {
      * 闭合/配对找不到时**整段不动**（未闭合残段按原 token 展示，与渲染器「未闭合」告警口径一致）。
      * 合并产物标 [SqlTokenTypes.IDENTIFIER]——三条路径的「原文保留」分支（token 文本原样输出）。
      */
-    private fun mergeParamPlaceholders(tokens: List<Pair<IElementType, String>>): List<Pair<IElementType, String>> {
+    private fun mergeParamPlaceholders(
+        tokens: List<Pair<IElementType, String>>,
+        source: String? = null,
+        offsets: List<Int> = emptyList(),
+    ): List<Pair<IElementType, String>> {
         if (tokens.none { (type, text) ->
                 (type == SqlTokenTypes.OPERATOR && text == "#") ||
                     (text == "$" && (type == SqlTokenTypes.IDENTIFIER || type == SqlTokenTypes.TABLE))
@@ -1107,19 +1119,36 @@ object SqlFormatter {
         var i = 0
         while (i < tokens.size) {
             val (type, text) = tokens[i]
+            val dollarOpen = text == "$" && (type == SqlTokenTypes.IDENTIFIER || type == SqlTokenTypes.TABLE) &&
+                i + 1 < tokens.size && tokens[i + 1].second == "{"
             val mergedEnd: Int? = when {
                 type == SqlTokenTypes.OPERATOR && text == "#" ->
                     if (i + 1 < tokens.size && tokens[i + 1].second == "{") matchBraceClose(tokens, i + 1)
                     else matchHashClose(tokens, i)
-                text == "$" && (type == SqlTokenTypes.IDENTIFIER || type == SqlTokenTypes.TABLE) &&
-                    i + 1 < tokens.size && tokens[i + 1].second == "{" -> matchBraceClose(tokens, i + 1)
+                dollarOpen -> matchBraceClose(tokens, i + 1)
                 else -> null
             }
             if (mergedEnd == null) {
                 out += tokens[i]
                 i++
             } else {
-                out += SqlTokenTypes.IDENTIFIER to tokens.subList(i, mergedEnd + 1).joinToString(separator = "") { it.second }
+                // FR-0068（调研报告 §6.1）：`#{`/`${` 开头的原子段用**原文切片**——
+                // - `${`：PropertyParser 用 `${}` 内原文（含空白）做配置变量 key，压掉空格 =
+                //   静默换值（`${col}` → user_name、`${ col }` → PARAM_col，R1/R2 实测，致命）；
+                // - `#{`：ParameterExpression 虽对空白等价（D2/D11/D12），但**压空是硬炸**
+                //   （`#{ }`/`#{}` → StringIndexOutOfBounds，K12/D5/D6）——原文切片一并保形，
+                //   顺带把 `#{ }` 这类边界输入原样带出（K12 的兜底由「不改写」达成）。
+                // iBatis `#x#` 段维持 joinToString 压平（无空白语义敏感面）。offsets/source
+                // 缺席（旧调用形态）回落压平。
+                val braceOpen = dollarOpen ||
+                    (type == SqlTokenTypes.OPERATOR && text == "#" &&
+                        i + 1 < tokens.size && tokens[i + 1].second == "{")
+                val mergedText = if (braceOpen && source != null && offsets.size == tokens.size) {
+                    source.substring(offsets[i], offsets[mergedEnd] + tokens[mergedEnd].second.length)
+                } else {
+                    tokens.subList(i, mergedEnd + 1).joinToString(separator = "") { it.second }
+                }
+                out += SqlTokenTypes.IDENTIFIER to mergedText
                 i = mergedEnd + 1
             }
         }
