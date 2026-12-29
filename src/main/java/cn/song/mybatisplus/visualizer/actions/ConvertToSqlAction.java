@@ -9,6 +9,7 @@ import cn.song.mybatisplus.visualizer.psi.WrapperLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.CriteriaQueryLocator;
 import cn.song.mybatisplus.visualizer.psi.jpa.DerivedMethodLocator;
 import cn.song.mybatisplus.visualizer.util.MpSqlVisualizerBundle;
+import cn.song.mybatisplus.visualizer.util.ReadActionCompatKt;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.lang.injection.InjectedLanguageManager;
@@ -45,7 +46,6 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.ScrollType;
 import com.intellij.openapi.project.Project;
@@ -61,6 +61,8 @@ import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import kotlin.Unit;
+import kotlin.jvm.functions.Function0;
+import kotlin.jvm.functions.Function1;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -144,7 +146,7 @@ public final class ConvertToSqlAction extends AnAction {
                 boolean kotlinWrapperUnavailable = false;
                 Pair<List<PsiMethodCallExpression>, List<SqlSelectionDialog.Row>> payload;
                 try {
-                    payload = ReadAction.compute(() -> {
+                    payload = ReadActionCompatKt.computeReadAction(() -> {
                         List<PsiMethodCallExpression> heads =
                                 WrapperLocator.sqlCandidatesInRange(file, selStart, selEnd);
                         List<SqlSelectionDialog.Row> rows = heads.stream().map(head ->
@@ -225,6 +227,13 @@ public final class ConvertToSqlAction extends AnAction {
                     return result;
                 },
                 (PreviewResult result) -> {
+                    // T2（FR-0061 / A1）：compute 在 BGT 开始，onResult 经 invokeLater 回 EDT；这段窗口里
+                    // 编辑器重解析可能把捕获的 PSI 打掉。9 条 fallback 与末尾候选列表都读这些锚点，
+                    // 故只在入口统一复核一次——失效即可见归因后退出，绝不带着死 PSI 继续走链。
+                    if (!previewAnchorsValid(element, file, mapperXmlTags.get())) {
+                        notifySourceChanged(project);
+                        return Unit.INSTANCE;
+                    }
                     if (result != null) {
                         SqlPreviewService.showResult(project, result, sourceLocation, wrapperContext.get(), false);
                     } else if (!tryMapperXmlMethodFallback(project, mapperXmlTags.get(), sourceLocation)
@@ -249,6 +258,35 @@ public final class ConvertToSqlAction extends AnAction {
     @SuppressWarnings("unchecked")
     private static <E extends Throwable> RuntimeException sneakyThrow(Throwable t) throws E {
         throw (E) t;
+    }
+
+    /**
+     * T2（FR-0061 / A1）：{@code onResult} 入口的统一 PSI 有效性门。
+     *
+     * <p>覆盖 compute 开始时捕获、回调里实际会被读的锚点：光标元素、宿主文件、Mapper XML
+     * 预解析的 {@code XmlTag}（master 侧还有 Repository 声明行探针的 anchor——k2j 的
+     * {@code previewRepositoryDeclaration} 仍在回调内现算，无该预解析锚点，故不列入）。
+     * 任一失效即整条反馈链停工——与其让 9 条 fallback 各自在死 PSI 上抛
+     * {@code PsiInvalidElementAccessException}，不如一次判定。Java / Kotlin 的 PSI 元素都实现
+     * {@code PsiElement.isValid}，无需按语言分支。</p>
+     *
+     * <p>{@code beforePreviewResultForTest} 是测试缝：在复核<b>之前</b>注入源码变更，稳定模拟
+     * 「compute 完成 → EDT 回调」之间发生重解析的时序；生产路径为 null（零开销）。</p>
+     */
+    public boolean previewAnchorsValid(
+            @NotNull PsiElement element,
+            @NotNull PsiFile file,
+            @NotNull List<XmlTag> mapperXmlTags) {
+        Function0<Unit> forTest = beforePreviewResultForTest;
+        if (forTest != null) {
+            forTest.invoke();
+        }
+        if (!element.isValid()) return false;
+        if (!file.isValid()) return false;
+        for (XmlTag tag : mapperXmlTags) {
+            if (!tag.isValid()) return false;
+        }
+        return true;
     }
 
     /**
@@ -604,7 +642,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     List<PsiAnnotation> annotations = AnnotationSqlPreviewService.INSTANCE.annotationCandidates(file);
                     List<SqlSelectionDialog.Row> rows = annotations.stream().map(anno -> {
                         PsiMethod m = PsiTreeUtil.getParentOfType(anno, PsiMethod.class);
@@ -654,7 +692,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<PsiAnnotation>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     List<PsiAnnotation> annotations =
                             AnnotationSqlPreviewService.INSTANCE.annotationCandidatesInRange(file, selStart, selEnd);
                     List<SqlSelectionDialog.Row> rows = annotations.stream().map(anno -> {
@@ -702,7 +740,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<XmlTag>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     // O-72：mapper 语句候选 + 通用内嵌 SQL 载体候选（排除集合保证互斥，按 offset 归并）
                     List<XmlTag> mapperTags = XmlSqlGutterLineMarkerProvider.statementsInRange(file, selStart, selEnd);
                     List<XmlTag> inlineTags = XmlInlineSqlDetector.INSTANCE.detectionEnabled()
@@ -843,7 +881,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<XmlTag>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     List<XmlTag> statements = PsiTreeUtil.findChildrenOfType(file, XmlTag.class).stream()
                             .filter(ConvertToSqlAction::isXmlStatementCandidate)
                             .collect(Collectors.toList());
@@ -940,7 +978,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<XmlTag>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     XmlTag root = file.getRootTag();
                     List<XmlTag> statements = new ArrayList<>();
                     if (root != null) {
@@ -989,7 +1027,7 @@ public final class ConvertToSqlAction extends AnAction {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             Pair<List<XmlTag>, List<SqlSelectionDialog.Row>> payload;
             try {
-                payload = ReadAction.compute(() -> {
+                payload = ReadActionCompatKt.computeReadAction(() -> {
                     List<XmlTag> tags = PagesXmlGutterLineMarkerProvider.statementsInRange(file, selStart, selEnd);
                     List<SqlSelectionDialog.Row> rows = tags.stream().map(t -> {
                         int line = lineOf(t);
@@ -1107,6 +1145,28 @@ public final class ConvertToSqlAction extends AnAction {
 
     /** 测试缝：非 null 时通知不落平台（断言用），且跳过 isUnitTestMode 检查。 */
     static volatile java.util.function.Consumer<Notification> kotlinWrapperUnavailableNoticeForTest = null;
+
+    /** T2：在 onResult 的 PSI 有效性复核前派发，供测试注入「compute 后重解析」时序。 */
+    public static volatile Function0<Unit> beforePreviewResultForTest = null;
+
+    /** T2：PSI 失效取消通知的测试捕获点（单测模式不真发通知，与既有降级通知同款）。 */
+    public static volatile Function1<Notification, Unit> sourceChangedNoticeForTest = null;
+
+    /** T2：PSI 已失效时给可见归因（复用预览通知组），不静默吞掉这次预览请求。 */
+    void notifySourceChanged(@NotNull Project project) {
+        Notification notification = new Notification(
+                NOTIFICATION_GROUP_ID,
+                MpSqlVisualizerBundle.message("action.notFound.title"),
+                MpSqlVisualizerBundle.message("action.sourceChanged.message"),
+                NotificationType.INFORMATION);
+        Function1<Notification, Unit> forTest = sourceChangedNoticeForTest;
+        if (forTest != null) {
+            forTest.invoke(notification);
+            return;
+        }
+        if (ApplicationManager.getApplication().isUnitTestMode()) return;
+        notification.notify(project);
+    }
 
     /**
      * T-EntryInjectedSql：把光标 PSI 归位到宿主元素。
