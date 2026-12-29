@@ -99,12 +99,10 @@ public final class SqlSourceInterceptorAutoInjector {
      */
     public static void injectAsync(Project project, Consumer<InjectionResult> onResult) {
         com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            // T-M52：ReadAction.compute(ThrowableComputable) 在 262 标 deprecated；243 编译目标仅此重载可用
             PrepareOutcome computed;
             try {
-                computed = com.intellij.openapi.application.ReadAction.compute(
-                        (com.intellij.openapi.util.ThrowableComputable<PrepareOutcome, Throwable>)
-                                () -> detectForInject(project));
+                computed = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                        () -> detectForInject(project));
             } catch (Throwable t) {
                 computed = null;
             }
