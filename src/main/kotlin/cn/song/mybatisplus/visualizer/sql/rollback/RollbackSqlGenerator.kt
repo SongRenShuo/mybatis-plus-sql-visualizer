@@ -121,7 +121,8 @@ object RollbackSqlGenerator {
      * 同文本在此直接复用 AST（一次大 DML 点击的解析次数由 4 降到 1），**AST 只读不改写**。
      *
      * @param sql               预览编辑器当前 SQL（可含注释；多条语句逐条推导）
-     * @param primaryKeyColumns 主键列名（大小写不敏感匹配；null = 无主键信息，走整行谓词）
+     * @param primaryKeyColumns 主键列名（归一化标识符后大小写不敏感匹配，兼容 `"id"` / `` `id` `` /
+     *                          `[id]` / `t.id`；null = 无主键信息，走整行谓词）
      */
     fun generate(sql: String, primaryKeyColumns: List<String>? = null): RollbackResult {
         val cleaned = SqlCommentStripper.strip(sql)
@@ -207,13 +208,16 @@ object RollbackSqlGenerator {
             return RollbackResult.unable(RollbackWarning("rollback.unable.noColumns", listOf(table)))
         }
         val rows = rowsOf(values) ?: return RollbackResult.unable(RollbackWarning("rollback.unable.insertSelect", listOf(table)))
-        val columnNames = columns.map { it.columnName }
-        val pkUsable = !pk.isNullOrEmpty() && pk.all { p -> columnNames.any { it.equals(p, ignoreCase = true) } }
-        val pkSet = if (pkUsable) pk!!.map { it.lowercase() }.toSet() else emptySet()
+        val normalizedColumns = columns.map { normalizeIdentifier(it.columnName) }
+        val normalizedPk = pk.orEmpty().map(::normalizeIdentifier)
+        val pkUsable = normalizedPk.isNotEmpty() && normalizedPk.all { p ->
+            normalizedColumns.any { it.equals(p, ignoreCase = true) }
+        }
+        val pkSet = if (pkUsable) normalizedPk.map { it.lowercase() }.toSet() else emptySet()
 
         val warnings = mutableListOf<RollbackWarning>()
         if (!pkUsable) {
-            warnings += RollbackWarning("rollback.warn.fullRowPredicate", listOf(table))
+            warnings += fullRowPredicateWarning(table, pk)
         }
         if (rows.any { row -> row.any { it is JdbcParameter || it is JdbcNamedParameter } }) {
             warnings += RollbackWarning("rollback.warn.placeholder")
@@ -227,7 +231,7 @@ object RollbackSqlGenerator {
             }
             val predicates = ArrayList<String>(columns.size)
             columns.forEachIndexed { i, col ->
-                if (pkUsable && col.columnName.lowercase() !in pkSet) return@forEachIndexed
+                if (pkUsable && normalizedColumns[i].lowercase() !in pkSet) return@forEachIndexed
                 predicates.add(equalityPredicate(col.columnName, row[i]))
             }
             deletes.add("DELETE FROM $table WHERE ${predicates.joinToString(" AND ")};")
@@ -408,9 +412,13 @@ object RollbackSqlGenerator {
         identityColumns: List<String>,
     ): RollbackResult {
         val columnList = columns.joinToString(", ")
-        // 大小写不敏感匹配（与 REVERT_INSERT 的主键判定同口径）：粘贴 TSV 的列名来自网格，
-        // 大小写形态由驱动/表定义决定，不能按字面相等判
-        val wrapIdentity = identityColumns.any { id -> columns.any { it.equals(id, ignoreCase = true) } }
+        // 归一化后大小写不敏感匹配（与 REVERT_INSERT 的主键判定同口径）：粘贴 TSV 的列名来自网格，
+        // 大小写与标识符引号形态由驱动/表定义决定，不能按字面相等判
+        val normalizedColumns = columns.map(::normalizeIdentifier)
+        val wrapIdentity = identityColumns.any { id ->
+            val normalizedId = normalizeIdentifier(id)
+            normalizedColumns.any { it.equals(normalizedId, ignoreCase = true) }
+        }
         val wrapper: ((String) -> String)? = dialect?.takeIf { wrapIdentity }?.let { d ->
             { insertSql -> d.renderInsertWrapper(table, insertSql) ?: insertSql }
         }
@@ -470,14 +478,18 @@ object RollbackSqlGenerator {
         rows: List<List<String?>>,
         pk: List<String>?,
     ): RollbackResult {
-        val pkUsable = !pk.isNullOrEmpty() && pk.all { p -> columns.any { it.equals(p, ignoreCase = true) } }
-        val pkSet = if (pkUsable) pk!!.map { it.lowercase() }.toSet() else emptySet()
+        val normalizedColumns = columns.map(::normalizeIdentifier)
+        val normalizedPk = pk.orEmpty().map(::normalizeIdentifier)
+        val pkUsable = normalizedPk.isNotEmpty() && normalizedPk.all { p ->
+            normalizedColumns.any { it.equals(p, ignoreCase = true) }
+        }
+        val pkSet = if (pkUsable) normalizedPk.map { it.lowercase() }.toSet() else emptySet()
         val warnings = mutableListOf<RollbackWarning>()
-        if (!pkUsable) warnings += RollbackWarning("rollback.warn.fullRowPredicate", listOf(table))
+        if (!pkUsable) warnings += fullRowPredicateWarning(table, pk)
         val deletes = rows.map { row ->
             val predicates = ArrayList<String>(columns.size)
             columns.forEachIndexed { i, col ->
-                if (pkUsable && col.lowercase() !in pkSet) return@forEachIndexed
+                if (pkUsable && normalizedColumns[i].lowercase() !in pkSet) return@forEachIndexed
                 predicates.add(cellPredicate(col, row.getOrNull(i)))
             }
             "DELETE FROM $table WHERE ${predicates.joinToString(" AND ")};"
@@ -510,15 +522,22 @@ object RollbackSqlGenerator {
         newValues: Map<String, String>,
     ): RollbackResult {
         if (changedColumns.isEmpty()) return RollbackResult.unable(RollbackWarning("rollback.snapshot.emptyInput"))
-        val unknown = changedColumns.filter { c -> columns.none { it.equals(c, ignoreCase = true) } }
+        val normalizedColumns = columns.map(::normalizeIdentifier)
+        val normalizedChanged = changedColumns.map(::normalizeIdentifier)
+        val unknown = changedColumns.filterIndexed { i, _ ->
+            normalizedColumns.none { it.equals(normalizedChanged[i], ignoreCase = true) }
+        }
         if (unknown.isNotEmpty()) {
             return RollbackResult.unable(RollbackWarning("rollback.snapshot.columnMismatch", listOf(unknown.joinToString(", "))))
         }
-        val pkUsable = !pk.isNullOrEmpty() && pk.all { p -> columns.any { it.equals(p, ignoreCase = true) } }
-        val pkIdx = if (pkUsable) pk!!.map { p -> columns.indexOfFirst { it.equals(p, ignoreCase = true) } } else emptyList()
-        val changedIdx = changedColumns.map { c -> columns.indexOfFirst { it.equals(c, ignoreCase = true) } }
+        val normalizedPk = pk.orEmpty().map(::normalizeIdentifier)
+        val pkUsable = normalizedPk.isNotEmpty() && normalizedPk.all { p ->
+            normalizedColumns.any { it.equals(p, ignoreCase = true) }
+        }
+        val pkIdx = if (pkUsable) normalizedPk.map { p -> normalizedColumns.indexOfFirst { it.equals(p, ignoreCase = true) } } else emptyList()
+        val changedIdx = normalizedChanged.map { c -> normalizedColumns.indexOfFirst { it.equals(c, ignoreCase = true) } }
         val warnings = mutableListOf<RollbackWarning>()
-        if (!pkUsable) warnings += RollbackWarning("rollback.warn.fullRowPredicate", listOf(table))
+        if (!pkUsable) warnings += fullRowPredicateWarning(table, pk)
 
         val updates = ArrayList<String>(rows.size)
         for (row in rows) {
@@ -555,6 +574,77 @@ object RollbackSqlGenerator {
     // ------------------------------------------------------------------
     // 渲染与工具
     // ------------------------------------------------------------------
+
+    /**
+     * 标识符归一化（FR-0065）：只用于主键列 / 快照列 / identity 列的**匹配**，不用于 SQL 产物渲染。
+     *
+     * - 去掉外层 `"..."` / `` `...` `` / `[...]`（含 doubled-quote 解转义）；
+     * - 整串是单个带引号标识符时不按 `.` 拆分（兼容 `"a.b"` 这类含点号列名）；
+     * - 否则取引号外最后一个 `.` 之后的列名部分（支持 `t.id`、`"t"."id"`、`[dbo].[t].[id]`）；
+     * - 保留原始大小写，由比较方按 `ignoreCase = true` 判定。
+     */
+    internal fun normalizeIdentifier(raw: String): String {
+        val text = raw.trim()
+        val whole = stripOuterQuotes(text)
+        if (whole != text) return whole
+        var quote: Char? = null
+        var lastDot = -1
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val q = quote
+            if (q != null) {
+                if (q == '[') {
+                    if (c == ']') quote = null
+                } else if (c == q) {
+                    if (i + 1 < text.length && text[i + 1] == q) i++ else quote = null
+                }
+            } else {
+                when (c) {
+                    '"', '`' -> quote = c
+                    '[' -> quote = '['
+                    '.' -> lastDot = i
+                }
+            }
+            i++
+        }
+        val segment = if (lastDot >= 0) text.substring(lastDot + 1) else text
+        return stripOuterQuotes(segment.trim())
+    }
+
+    /** 仅当首尾引号成对覆盖整串时去外层引号并解 doubled-quote 转义，否则原样返回。 */
+    private fun stripOuterQuotes(text: String): String {
+        if (text.length < 2) return text
+        val open = text[0]
+        val close = when (open) {
+            '"' -> '"'
+            '`' -> '`'
+            '[' -> ']'
+            else -> return text
+        }
+        if (text.last() != close) return text
+        var i = 1
+        while (i < text.length - 1) {
+            if (text[i] == close) {
+                if (i + 1 < text.length - 1 && text[i + 1] == close) {
+                    i += 2
+                    continue
+                }
+                return text
+            }
+            i++
+        }
+        val inner = text.substring(1, text.length - 1)
+        return inner.replace("$close$close", close.toString())
+    }
+
+    /** 整行等值谓词告警分型：传了主键但未匹配上时不误报「未提供主键列」。 */
+    private fun fullRowPredicateWarning(table: String, pk: List<String>?): RollbackWarning =
+        if (pk.isNullOrEmpty()) {
+            RollbackWarning("rollback.warn.fullRowPredicate", listOf(table))
+        } else {
+            RollbackWarning("rollback.warn.primaryKeyNotMatched", listOf(pk.joinToString(", ")))
+        }
 
     /** 单条谓词：NULL→`col IS NULL`，其余→`col = <字面量>`。 */
     private fun equalityPredicate(column: String, expr: Expression): String =

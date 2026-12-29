@@ -3,9 +3,13 @@ package cn.song.mybatisplus.visualizer.mcp
 import cn.song.mybatisplus.visualizer.acp.SignatureDistroDiscovery
 import java.io.File
 import kotlin.jvm.kotlin
+import kotlin.reflect.KFunction
+import kotlin.reflect.KParameter
+import kotlin.reflect.full.callSuspendBy
 import kotlin.reflect.full.declaredFunctions
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaMethod
+import kotlinx.coroutines.runBlocking
 import java.net.JarURLConnection
 import java.net.URL
 import java.net.URLConnection
@@ -592,6 +596,189 @@ class McpToolsetShellFactoryTest {
             "源码位置渲染可执行 SQL",
             sample.displayDescription("sqlv_render_sql"),
         )
+    }
+
+    // ---- BB-0010（2026-12-29）：省略可选参数调用壳类工具方法 ---------------------------------
+
+    /**
+     * BB-0010（Bug 悬赏 BB-0010，2026-12-29 09:50）：**省略可选参数**调用带 Kotlin 默认参数的工具方法，
+     * IDEA 2026.3 MCP Server 报
+     * `This callable does not support a default call: fun …SqlVisualizerRenderSqlTool.sqlv_render_sql(...)`
+     * （平台日志 `ReflectionCallableMcpTool.call(ReflectionCallableMcpTool.kt:19)`）。
+     *
+     * 根因（已按 kotlin-reflect 源码核实，非猜测）：平台 `CallableBridge` 走
+     * `KCallables.callSuspendBy` → `ReflectKCallable.callDefaultMethod` → `callerWithDefaults`，
+     * 后者在 `KDeclarationContainerImpl.findDefaultMethod` 里**按壳类自己的 Class 对象**
+     * 找 `sqlv_xxx$default` 静态合成桥（`lookupMethod` 把 `parameterTypes[0]` 换成被查找的类，
+     * 先查本类、再沿 superclass/接口上溯）。D239 把壳类父类从业务类改成 `McpToolsetSupport`
+     * 之后，业务类的 `$default` 不再在壳类继承链上，而 `shellBytes` 的占位循环
+     * `filterNot { it.isSynthetic }` 又把 `$default` 过滤掉 → 壳类上一个 `$default` 都没有
+     * → `callerWithDefaults == null` → `KotlinReflectionInternalError`。
+     *
+     * 本用例按报告者口径钉住真机炸点：定义壳类 → `kotlin.reflect` 取到带 `@McpTool` 的函数 →
+     * **只传必填参数**（`callSuspendBy`，可选参数一律省略）→ 断言不抛
+     * `does not support a default call`。九个带默认参数的工具逐个跑，失败时点名到工具。
+     */
+    @Test
+    fun `BB0010 省略可选参数调用壳类工具方法不抛默认值不支持`() {
+        val failures = mutableListOf<String>()
+        val covered = mutableListOf<String>()
+        McpToolsetDynamicRegistrar.TOOL_CLASSES.forEachIndexed { index, toolClass ->
+            val shellName = "cn.song.mybatisplus.visualizer.mcp.gen.Bb0010Probe${index}_" + System.nanoTime()
+            val bytes = McpToolsetDynamicRegistrar.shellBytes(toolClass, FakeToolset::class.java, shellName)
+            val shell = McpToolsetDynamicRegistrar.ShellClassLoader.define(shellName, bytes)
+            val fn = shell.kotlin.declaredFunctions.firstOrNull { f ->
+                f.annotations.any { it.annotationClass.simpleName == "McpTool" }
+            }
+            // 无 @McpTool 方法或无默认参数的工具（sqlv_check_sql / sqlv_perf_advice / sqlv_index_stats）
+            // 不走默认值分支，BB-0010 不适用——跳过而非算过。
+            if (fn == null || fn.parameters.none { it.isOptional }) return@forEachIndexed
+            covered += fn.name
+            val instance = shell.getDeclaredConstructor(String::class.java).newInstance(fn.name)
+            val args = LinkedHashMap<KParameter, Any?>()
+            var unsupported = false
+            fn.parameters.forEach { p ->
+                when {
+                    p.kind == KParameter.Kind.INSTANCE -> args[p] = instance
+                    p.kind == KParameter.Kind.VALUE && !p.isOptional -> {
+                        val value = probeValueFor(p)
+                        if (value == null) unsupported = true else args[p] = value
+                    }
+                }
+            }
+            if (unsupported) {
+                failures += "${fn.name}: 用例无法为必填参数造值（新增参数类型需同步 probeValueFor）"
+                return@forEachIndexed
+            }
+            // 真机是「省略可选参数」才炸；这里同样只放必填参数，可选参数一个都不传。
+            val error = callWithRequiredArgsOnly(fn, args)
+            if (error != null) {
+                val chain = errorChain(error)
+                if (chain.contains("does not support a default call")) {
+                    failures += "${fn.name}: $chain"
+                }
+            }
+        }
+        assertEquals(
+            "九个带默认参数的工具都要被覆盖（BB-0010 报告清单），实际覆盖：$covered",
+            setOf(
+                "sqlv_render_sql", "sqlv_render_logs", "sqlv_schema_context", "sqlv_explain",
+                "sqlv_rollback_plan", "sqlv_reverse_sql", "sqlv_crud_sql", "sqlv_mapper_check",
+                "sqlv_history_search",
+            ),
+            covered.toSet(),
+        )
+        assertTrue(
+            "省略可选参数调用壳类工具方法不得抛「不支持默认值调用」（BB-0010）：\n" + failures.joinToString("\n"),
+            failures.isEmpty(),
+        )
+    }
+
+    /**
+     * BB-0010 反向读数（S2）：**摘掉 `$default` 桥接生成**后，同一个 `callSuspendBy` 必须报红。
+     *
+     * 手工按 BB-0010 修复前的壳形态造壳（委托方法齐、metadata 齐，唯一差异是**没有** `$default`
+     * 静态桥），断言抛的正是报告里的 `KotlinReflectionInternalError: This callable does not support
+     * a default call`——这样正向用例的绿只可能来自「`$default` 桥真的补上了」，不会与「metadata
+     * 没复制」「注解编错」混成假绿。
+     */
+    @Test
+    fun `BB0010 反向读数_摘掉默认值桥后callSuspendBy必红`() {
+        val toolClass = SqlVisualizerRenderSqlTool::class.java
+        val shellName = "cn.song.mybatisplus.visualizer.mcp.gen.Bb0010NoDefault" + System.nanoTime()
+        val toolMethod = toolClass.declaredMethods.single { m ->
+            m.annotations.any { it.annotationClass.java.name == "com.intellij.mcpserver.annotations.McpTool" }
+        }
+        val bytes = TinyClassFileWriter.shellBytes(
+            shellName = shellName,
+            superName = McpToolsetSupport::class.java.name,
+            ifaceName = FakeToolset::class.java.name,
+            superCtorArg = toolMethod.name,
+            delegates = listOf(
+                TinyClassFileWriter.DelegateMethod(
+                    name = toolMethod.name,
+                    descriptor = jvmDescriptorOf(toolMethod),
+                    targetClassFqn = toolClass.name,
+                    annotations = listOf(
+                        TinyClassFileWriter.AnnotationValue(
+                            "Lcom/intellij/mcpserver/annotations/McpTool;",
+                            listOf("name" to "sqlv_render_sql", "title" to "bb0010 probe"),
+                        ),
+                    ),
+                ),
+            ),
+            classAnnotations = listOfNotNull(metadataAnnotationValue(toolClass)),
+        )
+        val shell = McpToolsetDynamicRegistrar.ShellClassLoader.define(shellName, bytes)
+        assertTrue(
+            "反向造壳前提：壳类上不得有任何 \$default 方法",
+            shell.declaredMethods.none { it.name.endsWith("\$default") },
+        )
+        // 正向对照：同一个业务类走生产 shellBytes 时必须**有**这个静态合成桥（形状与 kotlinc 一致）
+        val prodName = "cn.song.mybatisplus.visualizer.mcp.gen.Bb0010Prod" + System.nanoTime()
+        val prod = McpToolsetDynamicRegistrar.ShellClassLoader.define(
+            prodName,
+            McpToolsetDynamicRegistrar.shellBytes(toolClass, FakeToolset::class.java, prodName),
+        )
+        val bridge = prod.declaredMethods.single { it.name == "sqlv_render_sql\$default" }
+        assertTrue("生产壳类的 \$default 桥必须是 static + synthetic（与 kotlinc 同形）", bridge.isSynthetic)
+        assertTrue("生产壳类的 \$default 桥必须是 static", java.lang.reflect.Modifier.isStatic(bridge.modifiers))
+        assertEquals(
+            "生产壳类 \$default 桥的首参必须是壳类自己（kotlin-reflect 按 parameterTypes[0]=被查找类 匹配）",
+            prod,
+            bridge.parameterTypes.first(),
+        )
+        val fn = shell.kotlin.declaredFunctions.first { it.name == "sqlv_render_sql" }
+        val instance = shell.getDeclaredConstructor(String::class.java).newInstance("sqlv_render_sql")
+        val args = mapOf(
+            fn.parameters.first { it.kind == KParameter.Kind.INSTANCE } to instance,
+        )
+        val error = callWithRequiredArgsOnly(fn, args)
+        println("BB0010 反向读数：摘掉 \$default 桥后 callSuspendBy 抛 ${error?.javaClass?.name}: ${error?.message}")
+        assertNotNull("摘掉 \$default 桥后 callSuspendBy 必须失败（否则本条无判别力）", error)
+        assertTrue(
+            "红的原因必须是报告里那条「不支持默认值调用」，实际：${error!!.javaClass.name}: ${error.message}",
+            error.message.orEmpty().contains("does not support a default call"),
+        )
+    }
+
+    /**
+     * BB-0010：**只传必填参数**调 `callSuspendBy`，返回抛出的异常（成功返回 null）。
+     *
+     * 必须是独立的 suspend 函数，`try/catch` 落在非挂起侧的 `runBlocking` 外面：K2（2.1+）对
+     * 「try-catch/runCatching 包裹挂起调用」会生成 `kotlin.coroutines.jvm.internal.SpillingKt`
+     * 引用（仓库 `McpToolsetSupport.audit` KDoc 已记过同一坑），而测试运行时（243 平台）捆绑的
+     * stdlib 2.0.21 没有这个类 → 读数会被 `NoClassDefFoundError: SpillingKt` 顶掉，
+     * 掩盖真正的 kotlin-reflect 结论（2026-12-29 实测过这一次假读数）。
+     */
+    private fun callWithRequiredArgsOnly(
+        fn: KFunction<*>,
+        args: Map<KParameter, Any?>,
+    ): Throwable? = try {
+        runBlocking { callSuspendByOnly(fn, args) }
+        null
+    } catch (t: Throwable) {
+        t
+    }
+
+    /** 真正挂起的那一句：独立 suspend 函数 + 尾调用，不夹 try/catch（见 [callWithRequiredArgsOnly]）。 */
+    private suspend fun callSuspendByOnly(fn: KFunction<*>, args: Map<KParameter, Any?>): Any? =
+        fn.callSuspendBy(args)
+
+    /** 异常链拼成一行（真机栈是 KotlinReflectionInternalError 套在平台 InvocationTargetException 里）。 */
+    private fun errorChain(e: Throwable): String =
+        generateSequence(e) { it.cause }.joinToString(" | ") { "${it.javaClass.name}: ${it.message}" }
+
+    /** BB-0010：为必填参数造一个最小合法实参；未知类型返回 null（调用方转成用例失败，不静默跳过）。 */
+    private fun probeValueFor(p: KParameter): Any? = when (p.type.classifier) {
+        String::class -> "probe"
+        Int::class -> 0
+        Long::class -> 0L
+        Boolean::class -> false
+        Double::class -> 0.0
+        McpStringArg::class -> McpStringArg.string("probe")
+        McpIntArg::class -> McpIntArg.number(1)
+        else -> null
     }
 }
 
