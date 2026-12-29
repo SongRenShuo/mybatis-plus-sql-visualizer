@@ -1,4 +1,4 @@
-// T-SyncK2JMaster187 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetSupport.kt 移植（增量同步 c07b8e3→bccbfc5）
+// T-SyncK2JMaster187 自 master src/main/kotlin/cn/song/mybatisplus/visualizer/mcp/McpToolsetSupport.kt 移植（增量同步 c07b8e3→bccbfc5）；T-SyncK2JMaster183 对齐 master 19cd0e81d（D3 信封出口：audit 块返回 McpEnvelope.ToolResult）
 package cn.song.mybatisplus.visualizer.mcp;
 
 import cn.song.mybatisplus.visualizer.util.FatalErrors;
@@ -149,15 +149,19 @@ public abstract class McpToolsetSupport {
     // ------------------------------------------------------------------
 
     /**
-     * 工具执行块：master 的 `block: suspend () -> String` 直译。
+     * 工具执行块：master 的 `block: suspend () -> McpEnvelope.ToolResult` 直译。
      *
      * <p>Java 侧同步承载（见类头移植注记）：块体内的拒绝通道 {@link SqlvExpectedToolException}
      * 为 RuntimeException，无需 {@code throws} 声明；其余异常按 Java 规则照常传播，
      * 出口由 {@link #audit} 记账后原语义抛出。</p>
+     *
+     * <p>D3（T-McpEnvelope）：返回值是 {@link McpEnvelope.ToolResult}——旧返回文本逐字进
+     * {@code data.text}，confidence/结构化字段由工具侧按自己的结构化信号判定；信封装配统一在
+     * {@link #audit} 收口（工具侧零处散装配）。</p>
      */
     @FunctionalInterface
     protected interface ToolBlock {
-        String get();
+        McpEnvelope.ToolResult get();
     }
 
     /**
@@ -168,7 +172,10 @@ public abstract class McpToolsetSupport {
     }
 
     /**
-     * 审计包裹：成功/预期错误统一记 idea.log。非预期异常不在此吞（平台记 Internal error）。
+     * 审计包裹＋<b>信封出口</b>（T-McpEnvelope / D3）：成功/预期错误统一记 idea.log，并把结果装配成
+     * {@link McpEnvelope} 的唯一形状返回——工具方法的 audit 块返回 {@link McpEnvelope.ToolResult}
+     * （旧返回文本逐字进 {@code data.text}，confidence/结构化字段由工具侧按自己的结构化信号判定），
+     * 失败信封在此收口（11+1 个工具零处散装配，见 {@link McpEnvelope} 头注的 confidence 推导规则）。
      *
      * <p><b>Long token＋审计上下文旁路——零跨挂起点引用结构（T-McpDynamicToolset 定案）</b>：
      * master 的 suspend 形态把 tool/argsSummary/started 挂起前存入 {@link #AUDIT_CTX} 旁路 map，
@@ -193,6 +200,7 @@ public abstract class McpToolsetSupport {
         // 生成 SpillingKt 引用、243 平台 stdlib 缺该类；Java 同步形态无此约束，但清扫形态
         // 照 master 终态保持。）
         sweepAuditContexts();
+        String outcome;
         try {
             if (!McpToolGate.isEnabled(tool)) {
                 throwExpected(
@@ -202,20 +210,30 @@ public abstract class McpToolsetSupport {
                     )
                 );
             }
-            String outcome = block.get();
+            McpEnvelope.ToolResult result = block.get();
             auditOk(token);
-            // T-K2JWalkMcp262（KW-262B）：262 mcpServer 新形态要求返回 Properties（class kind）——
-            // 裸 String 返回在 returnTypeSchema 被拒、十工具全部 Cannot load（沙盒活体 +
-            // tools/list 对账 sqlv_* 为空实证）。统一在此包 McpToolTextResult（{"text": …}），
-            // 工具体内的 String 返回语义逐字节迁入 text 字段。
-            return new McpToolTextResult(outcome);
+            // D3 信封出口（同步成功路径）：成功结果在此装配成信封字符串。
+            outcome = McpEnvelope.success(result);
         } catch (Throwable e) {
             if (FatalErrors.isFatal(e)) {
                 throw (Error) e;
             }
-            // 同步路径：block 体在当前帧直接失败，记账后按原语义抛出
-            throw sneakyThrow(onFailure(token, e));
+            // 同步路径：block 体在当前帧直接失败。D3 信封出口：业务性拒绝（SqlvExpectedToolException）
+            // 转成失败信封**作为工具结果**返回（`ok:false` 是 agent 机读的契约结果，不是平台内部
+            // 错误）；记账照旧（onFailure 内 EXPECTED_ERROR/INTERRUPTED），其余异常原样抛出由平台
+            // 记 Internal error。
+            Throwable translated = onFailure(token, e);
+            String envelope = McpEnvelope.failureOrNull(e);
+            if (envelope == null) {
+                throw sneakyThrow(translated);
+            }
+            outcome = envelope;
         }
+        // T-K2JWalkMcp262（KW-262B）：262 mcpServer 新形态要求返回 Properties（class kind）——
+        // 裸 String 返回在 returnTypeSchema 被拒、十工具全部 Cannot load（沙盒活体 +
+        // tools/list 对账 sqlv_* 为空实证）。统一在此包 McpToolTextResult（{"text": …}），
+        // 信封字符串逐字节迁入 text 字段。
+        return new McpToolTextResult(outcome);
     }
 
     /**
@@ -323,9 +341,10 @@ public abstract class McpToolsetSupport {
 
     /**
      * 审计闸门（master {@code internal class AuditGate} 的 Java 承载，O-86 起 internal→public）：
-     * master 形态实现 {@code Continuation<String>} 并在 {@code resumeWith} 里做挂起路径记账；
-     * Java 侧无挂起帧（见类头移植注记），挂起包装退化为同步形态——本类保留为 API/测试面，
-     * {@link #onSuccess}/{@link #onFailure} 委托同一静态记账逻辑（{@link #auditOk}/{@link #onFailure}）。
+     * master 形态实现 {@code Continuation<McpEnvelope.ToolResult>} 并在 {@code resumeWith} 里做挂起
+     * 路径记账＋信封装配；Java 侧无挂起帧（见类头移植注记），挂起包装退化为同步形态——本类保留为
+     * API/测试面，{@link #onSuccess}/{@link #onFailure} 委托同一静态记账逻辑（{@link #auditOk}/{@link #onFailure}），
+     * 信封装配在 {@link McpToolsetSupport#audit} 里收口（D3）。
      */
     public static final class AuditGate {
         private final long token;
@@ -342,7 +361,7 @@ public abstract class McpToolsetSupport {
         }
 
         /** 同步成功记账（返回值走 audit 的 outcome 透传，不经 completion）。 */
-        public void onSuccess(String value) {
+        public void onSuccess(McpEnvelope.ToolResult value) {
             auditOk(token);
         }
 
