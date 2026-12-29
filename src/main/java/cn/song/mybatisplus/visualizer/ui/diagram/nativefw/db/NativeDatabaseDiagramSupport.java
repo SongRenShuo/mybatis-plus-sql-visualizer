@@ -15,7 +15,6 @@ import com.intellij.diagram.DiagramDataKeys;
 import com.intellij.diagram.DiagramDataModel;
 import com.intellij.diagram.DiagramProvider;
 import com.intellij.openapi.Disposable;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileEditor.FileEditor;
@@ -251,7 +250,8 @@ public final class NativeDatabaseDiagramSupport {
             for (EntityNode e : model.getEntities()) {
                 tableNames.add(e.getTableName());
             }
-            Map<String, DbElement> located = ReadAction.compute(() -> locateDbTables(project, tableNames));
+            Map<String, DbElement> located = cn.song.mybatisplus.visualizer.util.ReadActionCompatKt.computeReadAction(
+                    () -> locateDbTables(project, tableNames));
             if (located == null || located.size() < tableNames.size()) {
                 // T-TS-08：此处原为静默 `return null`，是「用例绿 ≠ B 路径已验证」不可诊断的根因——
                 // HeavyNativeDatabaseDiagramJoinChainTest 在 component==null 处软跳（五组断言全未
