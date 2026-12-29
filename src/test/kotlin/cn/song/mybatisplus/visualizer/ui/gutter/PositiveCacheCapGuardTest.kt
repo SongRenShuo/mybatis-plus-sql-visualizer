@@ -104,7 +104,7 @@ class PositiveCacheCapGuardTest : BasePlatformTestCase() {
             "com.demo.R2954Entity",
         )
         assertTrue("前置：真实键在场", resolved.contains(realKey))
-        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Lookup.Absent }
+        IbatisXmlStatementTargets.lookupOverrideForTest = { _, _, _ -> IbatisXmlStatementTargets.Absent.ABSENT }
         assertEquals("Absent 后 0 枚（收回语义不变）", 0, markers().size)
         assertFalse("Absent 收回真实键", resolved.contains(realKey))
     }
@@ -121,7 +121,7 @@ class PositiveCacheCapGuardTest : BasePlatformTestCase() {
      * hasSqlMapStatements 也走它）。
      */
     fun testProjectGateCache新键写入清除同工程旧键() {
-        val table = { IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest }
+        val table = { IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest() }
 
         IbatisCallSitePreviewLineMarkerProvider.gateCachePut("projA", 1L, true)
         IbatisCallSitePreviewLineMarkerProvider.gateCachePut("projA", 1L, true) // 同键幂等重写
@@ -152,9 +152,9 @@ class PositiveCacheCapGuardTest : BasePlatformTestCase() {
     fun testProjectGateCache跨工程混灌帽兜底整包清空() {
         val cap = IbatisCallSitePreviewLineMarkerProvider.MAX_ENTRIES
         repeat(cap) { IbatisCallSitePreviewLineMarkerProvider.gateCachePut("churn|$it", 1L, true) }
-        assertEquals("前置：已到帽位", cap, IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest.size)
+        assertEquals("前置：已到帽位", cap, IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest().size)
         IbatisCallSitePreviewLineMarkerProvider.gateCachePut("churn-final", 9L, false)
-        val table = IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest
+        val table = IbatisCallSitePreviewLineMarkerProvider.projectGateCacheForTest()
         assertTrue("越帽写入后新键在场", table["churn-final|9"] == false)
         assertTrue("总量收在帽内（含新键 ≤ cap+1 后清空即 ≤1 语义，这里断 ≤ cap）", table.size <= cap)
         assertFalse("旧批次键随整包清空消失", table.containsKey("churn|0"))
