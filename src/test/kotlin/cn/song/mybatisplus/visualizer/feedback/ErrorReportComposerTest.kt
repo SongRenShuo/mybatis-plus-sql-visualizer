@@ -206,7 +206,7 @@ class ErrorReportComposerTest {
             	at java.base/java.lang.Thread.run(Thread.java:840)
             """.trimIndent()
         val description = ErrorReportComposer.buildRedactedDescription(
-            "com.intellij.diagnostic.PluginException", crashStack, messageOmitted = true,
+            "com.intellij.diagnostic.PluginException", crashStack, true,
         )
         assertTrue(description.contains("异常: com.intellij.diagnostic.PluginException"))
         assertTrue(description.contains("原因链: com.intellij.psi.PsiInvalidElementAccessException"))
