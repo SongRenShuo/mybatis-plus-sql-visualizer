@@ -37,12 +37,10 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
         module: String? = null,
         ts: Long = 0L,
     ) = LogSqlEntry(
-        rawSql = sql,
-        restoredSql = sql,
-        params = emptyList(),
-        timestamp = ts,
-        launchModuleName = module,
-        launchMainClass = mainClass,
+        sql, sql, emptyList(), ts, null, null, SqlSource.UNKNOWN, null, null, 0,
+        emptyList(), emptyList(), null, null, 0L, null, null, null, null, null,
+        null, null, CaptureProvenance.UNKNOWN, null,
+        emptyList(), false, false, null, module, mainClass,
     )
 
     // ---------- 用例 19：active 为空 → 原样透传（含无身份条目） ----------
@@ -52,8 +50,8 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
             entry("SELECT 1", "com.demo.AppA", "mod-a"),
             entry("SELECT 2"), // 控制台桥/旧条目的形态：无启动身份
         )
-        assertEquals(entries, filterByLaunchClass(entries, emptySet()))
-        assertEquals(2, filterByLaunchClass(entries, emptySet()).size)
+        assertEquals(entries, SqlLogPanelKt.filterByLaunchClass(entries, emptySet()))
+        assertEquals(2, SqlLogPanelKt.filterByLaunchClass(entries, emptySet()).size)
     }
 
     // ---------- 用例 20：active 非空 → 只留命中，无身份条目被滤掉 ----------
@@ -64,7 +62,7 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
             entry("SELECT 2", "com.demo.AppB", "mod-b"),
             entry("SELECT 3"), // 无启动类名：不算命中、直接滤掉（与 filterBySlowOnly 对未知耗时同口径）
         )
-        val filtered = filterByLaunchClass(entries, setOf("com.demo.AppA"))
+        val filtered = SqlLogPanelKt.filterByLaunchClass(entries, setOf("com.demo.AppA"))
         assertEquals(listOf("SELECT 1"), filtered.map { it.restoredSql })
     }
 
@@ -78,7 +76,7 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
             entry("SELECT 3"), // 无身份
         )
         // 与 refreshList 管线同序：先类型、后启动类
-        val filtered = filterByLaunchClass(filterByType(entries, setOf(StatementType.SELECT)), setOf("com.demo.AppA"))
+        val filtered = SqlLogPanelKt.filterByLaunchClass(SqlLogPanelKt.filterByType(entries, setOf(StatementType.SELECT)), setOf("com.demo.AppA"))
         assertEquals(listOf("SELECT 1"), filtered.map { it.restoredSql })
     }
 
@@ -173,16 +171,16 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
     fun test同名同模块碰撞_标签退化为FQN() {
         val fqns = listOf("com.a.JoinApp", "com.b.JoinApp")
         // 同模块（或模块名缺失无法区分）→ 退化为 FQN，绝不合并
-        val sameModule = launchClassFilterLabels(fqns, mapOf("com.a.JoinApp" to "mod", "com.b.JoinApp" to "mod"))
+        val sameModule = SqlLogPanelKt.launchClassFilterLabels(fqns, mapOf("com.a.JoinApp" to "mod", "com.b.JoinApp" to "mod"))
         assertEquals("com.a.JoinApp", sameModule["com.a.JoinApp"])
         assertEquals("com.b.JoinApp", sameModule["com.b.JoinApp"])
 
         // 无模块信息 → 同样退化为 FQN
-        val noModule = launchClassFilterLabels(fqns, emptyMap())
+        val noModule = SqlLogPanelKt.launchClassFilterLabels(fqns, emptyMap())
         assertEquals(fqns.toSet(), noModule.values.toSet())
 
         // 不碰撞时保持简单名（默认口径）
-        val distinct = launchClassFilterLabels(listOf("com.a.AppA", "com.b.AppB"), emptyMap())
+        val distinct = SqlLogPanelKt.launchClassFilterLabels(listOf("com.a.AppA", "com.b.AppB"), emptyMap())
         assertEquals("AppA", distinct["com.a.AppA"])
         assertEquals("AppB", distinct["com.b.AppB"])
     }
@@ -192,7 +190,7 @@ class LogLaunchClassFilterTest : BasePlatformTestCase() {
             entry("SELECT 1", "com.demo.Zeta", "mod"),
             entry("SELECT 2", "com.demo.Alpha", "mod"),
         )
-        val options = launchClassFilterOptions(entries, setOf("com.gone.OldApp"))
+        val options = SqlLogPanelKt.launchClassFilterOptions(entries, setOf("com.gone.OldApp"))
         assertEquals(
             "按显示标签升序；已选值即使快照里没有条目也保留（便于取消）",
             listOf("Alpha", "OldApp", "Zeta"),
