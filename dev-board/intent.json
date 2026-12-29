@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-29T05:24:26Z",
+  "generatedAt": "2026-12-29T05:38:01Z",
   "items": [
     {
       "id": "unreleased-fixes",
-      "topic": "待发版修复批次（FR-0065 / BB-0010）",
+      "topic": "待发版修复批次（FR-0065 / BB-0010 / FR-0066 / FR-0067）",
       "stage": "待发版",
-      "summary": "回滚 SQL 带引号主键匹配、MCP 省略可选参数调用失败已合入 master，CI 全绿",
+      "summary": "回滚 SQL 带引号主键匹配修复、MCP 工具省略可选参数调用失败、「日志 → SQL」粘贴后自动还原、SQL 预览页签切回后结果区变空白底色块",
       "window": "待下一版发行",
-      "issueRef": "FR-0065, BB-0010"
+      "issueRef": "FR-0065, BB-0010, FR-0066, FR-0067"
     }
   ]
 }

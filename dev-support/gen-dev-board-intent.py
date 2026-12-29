@@ -10,9 +10,9 @@
 
 编号归属采用**受控白名单**：解析 4 类编号（`FR-\\d{1,6}`、`BB-\\d{1,4}`、`SEC-\\d{2}`、
 `T-[A-Za-z0-9_-]+`）与跟进类 `IJPL-\\d{3,7}`，但只有命中受控组的编号才生成公开条目，
-未知编号（例如尚未纳入受控组的 FR-0066 / D-nnn）一律不误生成公开条目。
-`unreleased-fixes` 的 topic / summary 取计划册 §2.1 锁定文案；跟进类 summary 取命中条目
-首句 ≤72 字，不臆造。
+未知编号（例如尚未纳入受控组的 FR-0068 / D-nnn）一律不误生成公开条目。
+`unreleased-fixes` 的 topic 由命中编号动态汇总、summary 由命中条目加粗短标题拼接（≤72 字，
+剥编号与提交哈希）；跟进类 summary 取命中条目首句 ≤72 字，不臆造。
 
 用法：
   python -I dev-support/gen-dev-board-intent.py            # 产出 dev-board/intent.json
@@ -57,17 +57,16 @@ MARKUP_RE = re.compile(r"\*\*|__|`+|^\s*[-*]\s+")
 # 受控编号组：只有命中这里的编号才允许生成公开条目；顺序即生成顺序。
 CONTROLLED_GROUPS = (
     {
-        "ids": ("FR-0065", "BB-0010"),
+        "ids": ("FR-0065", "BB-0010", "FR-0066", "FR-0067"),
         "item": {
             "id": "unreleased-fixes",
-            "topic": "待发版修复批次（FR-0065 / BB-0010）",
             "stage": "待发版",
-            "summary": "回滚 SQL 带引号主键匹配、MCP 省略可选参数调用失败已合入 master，CI 全绿",
             "window": "待下一版发行",
         },
     },
     {
         "ids": ("FR-0064", "IJPL-266173"),
+        "summary_from": "first_sentence",
         "item": {
             "id": "fr-0064-injection-followup",
             "topic": "FR-0064 注入跟进",
@@ -163,6 +162,22 @@ def first_sentence(line, limit=72):
     return text
 
 
+def bullet_title(line, limit=72):
+    """取条目加粗短标题（剥编号与提交哈希），≤72 字；无加粗标题回落首句。"""
+    hits = sensitive_hits(line)
+    if hits:
+        raise ValidationError("命中条目正文/标题含敏感串：%s" % ", ".join(hits))
+    m = re.search(r"\*\*(.+?)\*\*", line)
+    text = HASH_RE.sub("", m.group(1) if m else first_sentence(line, limit))
+    id_only = r"(?:FR-\d{1,6}|BB-\d{1,4}|SEC-\d{2}|T-[A-Za-z0-9_-]+|IJPL-\d{3,7})"
+    text = re.sub(r"[（(][^）)]*(?:%s|[0-9a-f]{7,40})[^）)]*[）)]" % id_only, "", text)
+    text = MARKUP_RE.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip("：: ")
+    if len(text) > limit:
+        text = text[:limit - 1].rstrip() + "…"
+    return text
+
+
 def build_items(bullets):
     """返回 (items, 全部解析到的编号)；只有受控组命中的编号生成条目。"""
     parsed = [(line, extract_ids(line)) for line in bullets]
@@ -178,10 +193,20 @@ def build_items(bullets):
         if not hits:
             continue
         item = dict(group["item"])
+        if "topic" not in item:
+            item["topic"] = "待发版修复批次（%s）" % " / ".join(hits)
         if "summary" not in item:
-            first = next((line for line, ids in parsed
-                          if any(tok in group["ids"] for tok in ids)), "")
-            item["summary"] = first_sentence(first)
+            if group.get("summary_from") == "first_sentence":
+                first = next((line for line, ids in parsed
+                              if any(tok in group["ids"] for tok in ids)), "")
+                item["summary"] = first_sentence(first)
+            else:
+                titles = [bullet_title(line) for line, ids in parsed
+                          if any(tok in group["ids"] for tok in ids)]
+                joined = "、".join(dict.fromkeys(t for t in titles if t))
+                if len(joined) > 72:
+                    joined = joined[:71].rstrip() + "…"
+                item["summary"] = joined or "已合入 master，待下一版发行"
         item["issueRef"] = ", ".join(hits)
         items.append({key: item[key] for key in ITEM_KEYS})
     return items, all_ids
@@ -280,14 +305,14 @@ def self_test():
             "generatedAt": stamp,
             "items": [{
                 "id": "unreleased-fixes",
-                "topic": "待发版修复批次（FR-0065 / BB-0010）",
+                "topic": "待发版修复批次（FR-0065 / BB-0010 / FR-0066）",
                 "stage": "待发版",
-                "summary": "回滚 SQL 带引号主键匹配、MCP 省略可选参数调用失败已合入 master，CI 全绿",
+                "summary": "回滚 SQL 带引号主键匹配修复、MCP 工具省略可选参数调用失败、「日志 → SQL」粘贴后自动还原",
                 "window": "待下一版发行",
-                "issueRef": "FR-0065, BB-0010",
+                "issueRef": "FR-0065, BB-0010, FR-0066",
             }],
         }
-        check(payload == expected, "生成内容与计划册 §2.1 锁定样例不一致")
+        check(payload == expected, "生成内容与受控编号组动态样例不一致")
         check(list(payload.keys()) == list(TOP_LEVEL_KEYS), "顶层字段顺序不符")
         check(list(payload["items"][0].keys()) == list(ITEM_KEYS), "条目字段顺序不符")
         check(not validate_payload(payload), "产物未通过白名单校验")
