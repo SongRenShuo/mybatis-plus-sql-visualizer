@@ -6,6 +6,8 @@
 
 SQL Visualizer 是 IntelliJ IDEA 的 SQL 调试插件。写代码时，不启动应用就能预览 Wrapper、MyBatis / iBatis XML、注解、JPA / Hibernate 可静态推导的 SQL；运行应用后，捕获真实参数、耗时与调用位置，从慢查询直接跳回源码。预览结果可以继续执行、查看执行计划，也可以反向生成 MyBatis-Plus Java 代码。
 
+这里说的执行计划是**真跑库**拿到的：真跑库（连你配置的数据源真实提交）、真参数（从上下文取的实际值，不是占位符）、真耗时（数据库返回的耗时与影响行数）。它不是按 SQL 文本估出来的预估计划——预估计划看不到实际选择了哪个索引、实际扫了多少行。
+
 [官网与在线文档](https://sql-visualizer.jvtools.cn) · [插件市场](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer) · [快速开始](https://sql-visualizer.jvtools.cn/guide/getting-started) · [更新记录](CHANGELOG.md) · [问题反馈](https://sql-visualizer.jvtools.cn/about/feedback) · [GitHub](https://github.com/SongRenShuo/mybatis-plus-sql-visualizer)
 
 > 用着顺手的话，留一条评价吧——你的一句真实体验，比十次下载更能帮到后来的人：[JetBrains Marketplace 评分](https://plugins.jetbrains.com/plugin/33633-mybatis-sql-visualizer/reviews)  

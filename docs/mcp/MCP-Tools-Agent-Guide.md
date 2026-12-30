@@ -1,5 +1,7 @@
 # MCP 工具 Agent 使用指南
 
+**一句话定位**：这组工具让 agent 在**不启动应用**的前提下拿到可执行 SQL——SQL 是插件从源码静态还原的，参数是从真实上下文取的，执行计划是**真连库跑出来的**（不是按 SQL 文本估的预估计划），只读、无副作用。
+
 - 任务编号：O-89（MCP 工具使用指南，与 R7 二合一）
 - 面向读者：接入本插件 MCP 工具的外部 AI agent（Claude Code、Cursor、JetBrains AI Assistant 的 agent 等）及其操作者。
 - 口径来源：工具名、入参、只读/写语义、门控规则全部取自源码（`McpToolGate.kt` 的 TOOL_NAMES 清单与各 `SqlVisualizer*Tool.kt` 的 `@McpDescription`），未在源码出现的能力本文不写。
@@ -12,7 +14,7 @@
 - 运行环境：IntelliJ IDEA（IU）2025.2 及以上，IDE 内置 MCP Server。更老版本或未装 MCP Server 的环境插件零影响，工具不注册。
 - 插件侧开关：设置页「MCP 工具」子页有总开关（启用/停用插件 MCP 功能）和工具级启用/禁用清单。插件开关与 IDE「工具 → MCP 服务器」的平台开关相互独立，两处都要开 agent 才看得见工具。
 - 生效时机：开关切换在下一次工具列表刷新或新会话即生效，不需要重启 IDE。
-- 工具命名：全部工具带 `sqlv_` 前缀，共十一个，全部只读（readOnlyHint=true，destructiveHint=false）——没有任何工具会执行你给的 SQL 或改动项目文件。
+- 工具命名：全部工具带 `sqlv_` 前缀，共十二个，全部只读（readOnlyHint=true，destructiveHint=false）——没有任何工具会执行你给的 SQL 或改动项目文件。其中 `sqlv_index_stats` 在 IntelliJ 版本恒返 `unsupported`（仅 OpenIDEA 移植版有实现），登记它是为了让两端工具清单一致、agent 调它时能拿到明确拒绝而不是「工具不存在」。
 
 ## 二、工具总表
 
@@ -29,6 +31,7 @@
 | sqlv_reverse_sql | SQL 转 MyBatis-Plus QueryWrapper 代码 | 纯文本 |
 | sqlv_mapper_check | mapper XML 契约核查 + 渲染产物风险分析 | xmlSnippet 纯文本 / filePath 需项目 |
 | sqlv_history_search | 检索本地 SQL 历史落盘（关键词/正则/时间/来源文件） | 纯检索，不执行 |
+| sqlv_index_stats | 索引统计（**本版本恒返 `unsupported`**，仅 OpenIDEA 移植版实现） | 不适用 |
 
 共同约定：
 
@@ -37,6 +40,8 @@
 - 调用审计：每次调用记入 idea.log（INFO 级，grep `[MCP-AUDIT]`），含工具名、状态、耗时和不超过 120 字符的入参摘要（只记 SQL 文本摘要，不记参数值）。
 
 ### 2.1 覆盖度自证字段（D334）
+
+> **覆盖范围（如实标注，勿外推）**：这两行目前只接在 **`sqlv_explain` 与 `sqlv_mapper_check`（2/12）**，其余十个工具的成功响应**没有**这两行字段。读到缺这两行的响应属于正常态，不代表「零检查」——只是该工具还没接这一层自证。扩面（目标 ≥8/12）为 D339，尚未实施。
 
 `sqlv_explain`、`sqlv_mapper_check` 的**成功响应**正文末尾新增两行机判字段（工具数不变，失败响应仍为既有 `[错误码] 文本`）：
 
