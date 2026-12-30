@@ -504,36 +504,97 @@ val testExternalClasses = setOf(
     "cn.song.mybatisplus.visualizer.convention.EnumReachabilityGuardTest",
 )
 
-tasks.register<Test>("testExternal") {
-    group = "verification"
-    description = "签名护栏外部分离桶（非沙盒 JVM，与 testShards 分片并行；一命令全量自动触发）"
-    testClassesDirs = sourceSets["test"].output.classesDirs
-    // classpath 三段构造同 testFast（T-TestPerf3 实测定案）：main+test output 前置（mpvBuild
-    // manifest 读取前提）、平台 jar 复用默认 test 成品、剔除插件自身 jar
-    classpath = sourceSets["main"].output + sourceSets["test"].output +
-        tasks.named<Test>("test").get().classpath.filter {
-            !it.name.startsWith("mybatis-plus-sql-visualizer-")
+// T-TestWallClock P1-B2（20261230）：外部护栏桶拆两片。
+// 由来：本桶实测 6 类单 JVM 串行 **118.0s**（build/test-results/testExternal 逐类实测），
+// 其中 EnumReachabilityGuardTest 独占 **63.4s**（扫全集源码的可达性守卫），其余 5 类合计 54.6s
+// ——单任务串行意味着最长类白白拖住另外五类。而本桶在 lane 里是与 5 个分片争槽的任务
+// （mpv-testing 的 MpvTestLaneLimiter），它多占 63s 就少给分片一个槽。
+// 拆法：源码扫描守卫族（EnumReachability + BannedApiSourceScan）单独成一条腿，签名护栏族留原名。
+// 红线核对：**类集并集严格不变**（两子集互斥、并集 == testExternalClasses 全集，配置期 require 钉住），
+// 断言零改动，沙盒/JVM 形态零改动（两个任务都是非沙盒独立 JVM），只换执行拓扑。
+// 回退：-PtestExternalSplit=off 一词回到单任务 6 类（诊断/对照用）。
+val testExternalSourceScanClasses = setOf(
+    "cn.song.mybatisplus.visualizer.convention.EnumReachabilityGuardTest",
+    "cn.song.mybatisplus.visualizer.convention.BannedApiSourceScanTest",
+)
+val testExternalSignatureClasses = testExternalClasses - testExternalSourceScanClasses
+// 配置期自证：拆分不丢类、不重类（同 testShards 零遗漏守卫的口径）
+require(testExternalSignatureClasses + testExternalSourceScanClasses == testExternalClasses) {
+    "testExternal 拆分子集与全集不一致（签名 ${testExternalSignatureClasses.size} + 扫描 " +
+        "${testExternalSourceScanClasses.size} vs 全集 ${testExternalClasses.size}）"
+}
+require(testExternalSignatureClasses.intersect(testExternalSourceScanClasses).isEmpty()) {
+    "testExternal 拆分子集必须互斥"
+}
+// 拆片开关：缺省开（收益明确且隔离形态不变）；off = 单任务跑全集（旧形态，对照/应急）
+val testExternalSplit = providers.gradleProperty("testExternalSplit").orNull != "off"
+
+// 两片共用的 Test 任务体（形态照原单任务逐字搬来，只把「装哪些类」与「结果目录名」参数化）。
+// 抽成函数而不是复制粘贴：classpath 三段构造/强制重跑/round-start 戳/END 锚点这四处
+// 都是踩过坑的（见各自注释），复制成两份必然漂移。
+fun registerExternalChunk(
+    taskName: String,
+    resultDirName: String,
+    included: Set<String>,
+    label: String,
+    aggregateSuffix: String,
+) {
+    tasks.register<Test>(taskName) {
+        group = "verification"
+        description = "$label（非沙盒 JVM，与 testShards 分片并行；一命令全量自动触发）"
+        testClassesDirs = sourceSets["test"].output.classesDirs
+        // classpath 三段构造同 testFast（T-TestPerf3 实测定案）：main+test output 前置（mpvBuild
+        // manifest 读取前提）、平台 jar 复用默认 test 成品、剔除插件自身 jar
+        classpath = sourceSets["main"].output + sourceSets["test"].output +
+            tasks.named<Test>("test").get().classpath.filter {
+                !it.name.startsWith("mybatis-plus-sql-visualizer-")
+            }
+        filter {
+            included.forEach { includeTestsMatching(it) }
         }
-    filter {
-        testExternalClasses.forEach { includeTestsMatching(it) }
+        maxParallelForks = 1
+        // T-TestPerf8 S6：强制每轮真跑。分片任务因 MPV-Build 时间戳（Jar 任务恒重跑）+ prepareSandbox
+        // 链而恒重跑，本桶 classpath 不含插件 jar，无源码变更的连跑会被判 UP-TO-DATE 静默跳过
+        // （20260928 warm2 轮实证）——聚合报告照读旧 XML，护栏「本轮已验」是假。与分片语义对齐；
+        // 墙钟代价≈0（桶与分片并行且早收，warm1 实证 59.4s ≪ 片窗口 120s+）。
+        outputs.upToDateWhen { false }
+        // T-TestPerf10 S2：与分片同款 .round-start 戳（聚合的 mtime 闸需要），语义见分片 doFirst 注释
+        inputs.property("mpvResultsRootAbs", project.projectDir.absolutePath)
+        doFirst {
+            val root = inputs.properties["mpvResultsRootAbs"] as String
+            val dir = File(root, "build/test-results/$resultDirName")
+            dir.mkdirs()
+            File(dir, ".round-start").writeText(System.currentTimeMillis().toString())
+        }
+        // T-ReleasePerf6 S1：起止毫秒锚点（与 testShardN/verifyGate 同款），供 releaseGate 整链
+        // 分解读数（本桶与分片并行早收，锚点重叠与否则是「浮动态任务真并行」的持续审计点）
+        doLast { logger.lifecycle("$taskName END ${System.currentTimeMillis()}") }
     }
-    maxParallelForks = 1
-    // T-TestPerf8 S6：强制每轮真跑。分片任务因 MPV-Build 时间戳（Jar 任务恒重跑）+ prepareSandbox
-    // 链而恒重跑，本桶 classpath 不含插件 jar，无源码变更的连跑会被判 UP-TO-DATE 静默跳过
-    // （20260928 warm2 轮实证）——聚合报告照读旧 XML，护栏「本轮已验」是假。与分片语义对齐；
-    // 墙钟代价≈0（桶与分片并行且早收，warm1 实证 59.4s ≪ 片窗口 120s+）。
-    outputs.upToDateWhen { false }
-    // T-TestPerf10 S2：与分片同款 .round-start 戳（聚合的 mtime 闸需要），语义见分片 doFirst 注释
-    inputs.property("mpvResultsRootAbs", project.projectDir.absolutePath)
-    doFirst {
-        val root = inputs.properties["mpvResultsRootAbs"] as String
-        val dir = File(root, "build/test-results/testExternal")
-        dir.mkdirs()
-        File(dir, ".round-start").writeText(System.currentTimeMillis().toString())
-    }
-    // T-ReleasePerf6 S1：起止毫秒锚点（与 testShardN/verifyGate 同款），供 releaseGate 整链
-    // 分解读数（本桶与分片并行早收，锚点重叠与否则是「浮动态任务真并行」的持续审计点）
-    doLast { logger.lifecycle("testExternal END ${System.currentTimeMillis()}") }
+}
+
+if (testExternalSplit) {
+    registerExternalChunk(
+        taskName = "testExternal",
+        resultDirName = "testExternal",
+        included = testExternalSignatureClasses,
+        label = "签名护栏外部分离桶（5 类签名/现实性核验）",
+        aggregateSuffix = "",
+    )
+    registerExternalChunk(
+        taskName = "testExternalSourceScan",
+        resultDirName = "testExternalSourceScan",
+        included = testExternalSourceScanClasses,
+        label = "外部护栏·源码扫描族（EnumReachability + BannedApi，实测 66.8s 同场）",
+        aggregateSuffix = "",
+    )
+} else {
+    registerExternalChunk(
+        taskName = "testExternal",
+        resultDirName = "testExternal",
+        included = testExternalClasses,
+        label = "签名护栏外部分离桶（-PtestExternalSplit=off 旧单任务形态，6 类全集）",
+        aggregateSuffix = "",
+    )
 }
 
 // ---------- T-DialectExternalGate（2026-10-31，用户定例） ----------
@@ -1496,6 +1557,11 @@ tasks.register("testShards") {
     dependsOn(*(1..testShardCount).map { "testShard$it" }.toTypedArray())
     // T-TestPerf6：S3 外部护栏桶与分片同命令并行（org.gradle.parallel 已开）
     dependsOn("testExternal")
+    // T-TestWallClock P1-B2（20261230）：外部护栏桶拆两片后，第二条腿也必须挂上本命令——
+    // 否则源码扫描族（EnumReachability/BannedApi）只在单跑 testExternalSourceScan 时才执行，
+    // 分片桶又已把它们剔除（testExternalClasses 排除），整族会在全量里静默不跑。
+    // 配置期覆盖断言只保证「类有归属」，保证不了「归属的执行面被本命令拉起」，两条守卫缺一不可。
+    if (testExternalSplit) dependsOn("testExternalSourceScan")
     // T-JUnit5Eval 方案 2：纯逻辑快桶是分片之外的第二条腿——分片只装平台类后，这 4000+ 例
     // 全靠这条边进全量；漏挂=整桶静默不跑（配置期覆盖断言只保证「类有归属」，保证不了「归属的执行面
     // 真被本命令拉起」，两条守卫缺一不可）。
@@ -1523,7 +1589,14 @@ tasks.register("testShards") {
         // （下方 laneSeq 的 dropLast(1)、shardExec 只收前 testShardCount 位）保持不变；快桶没有
         // .lane-others 落盘（非沙盒 JVM，不做并发观测），laneSeq 里对应项显示 n/a 属正常。
         file("build/test-results/testFast") +
-        file("build/test-results/testExternal")
+        // T-TestWallClock P1-B2：外部护栏桶拆两片后，两片都排在这一组**末尾**——
+        // 「末位（及其前面连续的外部桶位）= 非分片本体」的既有语义由下方
+        // `dropLast(1)` 改为 `dropLast(externalTailDirCount)` 承载，shardExec 仍只收前
+        // testShardCount 位。拆片关掉时（-PtestExternalSplit=off）只有一个目录，行为逐字回到旧形态。
+        file("build/test-results/testExternal") +
+        (if (testExternalSplit) listOf(file("build/test-results/testExternalSourceScan")) else emptyList())
+    // 末尾属于「外部桶」而非分片本体的目录个数——laneSeq 与分区统计都要跳过它们
+    val externalTailDirCount = if (testExternalSplit) 2 else 1
     // T-TestGapSpeed T5：尾道目录插在 testExternal 之前——「末位=testExternal」的既有语义
     // （laneSeq dropLast(1)、shardExec 不含末位）维持。shardExec 只收前 testShardCount 个目录
     // （分片本体），尾道计进 SHARD TOTAL 但不参与失衡/缺权告警；片数经局部 val 捕获
@@ -1605,7 +1678,7 @@ tasks.register("testShards") {
         // 观测点只能在 doLast——E1 round3 实证）。任一片 laneAtEnd>0 即证「有过并发」；
         // 全 0=全程串行。走配置期捕获的 shardResultDirs（E1 轮实证：doLast 内调 Project.file
         // 引用脚本对象，CC 存储失败——既有聚合块全部走该通道，本块必须同款）。
-        val laneSeq = shardResultDirs.dropLast(1).map { dir ->
+        val laneSeq = shardResultDirs.dropLast(externalTailDirCount).map { dir ->
             File(dir, ".lane-others").takeIf { it.isFile }?.readText()?.trim()
         }
         val laneMax = laneSeq.mapNotNull { it?.toIntOrNull() }.maxOrNull()

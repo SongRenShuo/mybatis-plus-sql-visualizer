@@ -1,0 +1,173 @@
+# T-TestWallClock 全量测试与发版门禁墙钟压缩-开发计划
+
+> 立项时间：2026-12-30 21:44（UTC+8）
+> 基线：master `46c846f1b`（工作树 clean）
+> 状态：🔵 已立项（P0 实施中）
+> 红线：**零用例删减、零断言改动、零覆盖面收缩**。只动编排层（CI workflow / Gradle 任务图），不动测试源码语义。
+
+## 一、背景与读数
+
+用户报「全量测试和 releaseGate 花费时间较长」。本仓此前已做 13 轮测试墙钟压缩 + 3 期门禁压缩，多头结论是「地板已到」。本轮**不推翻历史结论，而是先实测复核地板位置**，再用实测读数定位仍然存在的结构浪费。
+
+### 1.1 实测读数（本轮采集，全部可复现）
+
+**CI `push-test.yml` run `52760931041`（2026-12-30 13:35Z，success，墙钟 11m27s / 687s）**
+
+| 腿 | job 墙钟 | 分片步骤 | 计划装载 | 实际执行 |
+|---|---|---|---|---|
+| test (1) | 535s | 421s | 246.5s / 129 类 | 375s |
+| test (2) | 564s | — | 246.5s / 135 类 | 445s |
+| test (3) | 469s | 377s | 246.5s / 128 类 | 338s |
+| test (4) | 606s | — | 246.5s / 128 类 | 473s（+48s agent:test 串行） |
+| test (5) | 612s | — | 246.5s / 127 类 | 473s |
+| fast (1) | 631s | — | 170.5s / 273 类 | — |
+| fast (2) | 670s | — | 170.5s / 273 类 | 185s |
+
+**关键异常 1 —— 计划精确均衡，实测漂移 135s。** 五片计划值全部 246.5s（LPT 装箱自证日志），实测 338~473s，差 **135s（+40%）**。均衡算法本身没坏（本地实测 vs 画像偏差仅 **1.7%**，485 类画像合计 1011.1s vs 实测 1028.3s），差异来自 CI runner 环境（4 vCPU / 16GB vs 本机 6C12T / 32GB）+ 每腿缓存暖度不同。
+
+**关键异常 2 —— 每条腿约 200s 固定开销，7 条腿各付一遍。** test(3) 逐行日志实测：
+
+| 阶段 | 起止 | 耗时 |
+|---|---|---|
+| `Starting a Gradle Daemon` | 13:36:31 | — |
+| `:buildSrc:compileKotlin` 起 | 13:36:40 | — |
+| `> Configure project :` | 13:37:03 | 配置期累计 **32s** |
+| `compileTestKotlin` 输出完成 | 13:39:44 | 编译期累计 **161s** |
+| 沙盒首个 `> Task` | 13:39:57 | — |
+| `testShard3 END` | 13:42:41 | 执行 **164s** |
+
+即 **约 200s 固定成本（daemon 9s + buildSrc 26s + 配置 ≈96s「Calculating task graph as no cached configuration」+ compileKotlin ≈92s + compileTestKotlin 35s）**，只有 ~164s 是真测试执行。7 条腿合计 **≈1400s 的重复编译/配置劳动**。
+
+**关键异常 3 —— 权重画像闭环断裂。** `dev-support/test-shard-weights.tsv` 停在 `generated=2026-12-06 13:01`（1076 条），当前测试类已涨到 **1209**，缺权 **133 类（11.0%）** 靠全局中位数 1.5s 插值。刷新只靠本地手工跑 `dev-support/weight-refresh.ps1`，而项目规矩禁止本地跑全量（AGENTS.md §2「全量门禁交 CI，不占本地」）⇒ **画像在机制上永远陈旧**。`build/test-results/shard-imbalance-history.jsonl` 不存在 ⇒ auto-handicap 从未触发。
+
+**关键异常 4 —— 决策阈值已被触发。** `20261125-1615-CI分片耗时构成与提速取舍` 定的阈值是「10 轮内 wall 中位数 ≤10.5 分钟且无 >13 分钟长尾 → 不做配置缓存工件化 / 单 job 多片」。本轮实测最近 10 轮（排除 cancelled）：`8.0 / 8.9 / 9.4 / 10.65 / 10.9 / 11.0 / 11.08 / 11.45 / 11.5 / 12.03`，**中位数 10.95 分钟 > 10.5** ⇒ **按既定规矩，门槛已过，两条候选实验应当做**。
+
+**关键异常 5 —— 本地 releaseGate 确已到地板，无可压空间。** 权威轮 802s = market 789s + build 13s；分片窗 544s、verifyGate 206s 都「刚好装进」market 窗内（gate 错峰 285+206=491s < 789s；shard 错峰 240+544=784s < 789s），**没有白等**。压 market 只能减在线验证或减目标版本 = 改语义/削内容（红线）。**因此本地 releaseGate 本轮不动**，只捡两个真串行尾巴（见 P1-2/P1-3，合计 ≤45s）。
+
+**关键异常 6 —— `testExternal` 单 JVM 串行 118s，其中 1 类独占 63s。**
+
+| 类 | 耗时 |
+|---|---|
+| `EnumReachabilityGuardTest` | **63.4s** |
+| `SettingsRealityGuardTest` | 26.8s |
+| `McpDbSignatureCrossVersionTest` | 10.9s |
+| `AcpSignatureCrossVersionTest` | 10.4s |
+| `BannedApiSourceScanTest` | 3.5s |
+| `PlatformSignatureCrossVersionTest` | 3.1s |
+
+它在 lane 里与 5 个分片争 2~3 个槽（`mpv-testing.gradle.kts` 的 `MpvTestLaneLimiter`）。
+
+## 二、方案总览
+
+| 批次 | 项 | 目标 | 预估收益 | 风险 |
+|---|---|---|---|---|
+| **P0** | A1 CI 编译产物跨腿复用 A/B 复测 | 消 200s/腿 固定成本 | wall −160s（−23%） | 中（需复测旧竞态） |
+| **P0** | A2 分片矩阵按实测再加片 | 摊薄执行窗 | 叠加 A1 后 −40%+ | 低（A1 成功后才有意义） |
+| **P1** | B1 `testShardTail` 去串行 | 分片窗尾巴 | 本地 −20~30s | 低 |
+| **P1** | B2 `testExternal` 拆两片 | 118s → 63s | 本地 −10~20s / CI −30s | 低 |
+| **P2** | C1 权重画像闭环（CI 回传 XML） | 消除 11% 缺权 | 分片失衡收敛 | 低 |
+| **P2** | C2 补 133 类缺权 | 同上 | 同上 | 低 |
+
+**不做**（历史已否决且理由仍成立）：减目标版本 / 减环节 / verdict 缓存 / 降片换并行 / 多 fork / GC 与线程面旋钮 / 减用例。
+
+## 三、P0-A1：CI 编译产物跨腿复用（A/B 复测）
+
+### 3.1 为什么值得重测
+
+`20261105` 的结论是「传 `build/classes` + 项目 `.gradle/` 给分片，每片省约 2.75 min（推理值），但 run#8 触发 `ClosedFileSystemException`（Gradle zip-FS 竞态，约 3/25 片）→ 仍撤回」。
+
+当时的收益是「2 分钟/臂」，当时只有 5 片；**现在是 7 腿 × 200s = 1400s 的重复劳动**，收益量级变了。且 Gradle 已升到 **9.7.0**，旧竞态未必仍在。按本仓「负载形态变化后复测」的既定规矩，本轮重测。
+
+### 3.2 方案
+
+新增 `warmup` job（在 `build` 之前、与 `test` 矩阵并列），只做：
+
+```
+:compileKotlin :compileTestKotlin :buildSrc:jar
+```
+
+产出 **仅编译产物**（不传项目 `.gradle/`，这是旧失败的可疑面）：
+
+- `build/classes/**`
+- `build/kotlin/**`（增量编译元数据）
+- `build/resources/**`
+- `sub-projects/*/build/classes/**`
+- `buildSrc/build/**`
+- `buildSrc/.gradle/**`（buildSrc 自身的增量状态）
+
+`test` / `fast` 矩阵腿 `needs: warmup` + `actions/download-artifact` 解到同名路径，跳过重复编译。
+
+### 3.3 反向验证判据
+
+- 计数三重恒等：`tests / skipped / failures` 三读数与不传产物的基线轮**逐位相等**（本仓「场次判据三重恒等锚」）。
+- 上传/下载产物的 tar 完整性校验（sha256），防止部分文件导致 `NoSuchMethodError` 假失败。
+- 连续 3 轮无 `ClosedFileSystemException` 才转正；出现一次即回退到 `-PmpvWarmupArtifact=off`。
+
+### 3.4 失败回退
+
+workflow 里用 `if: vars.MPV_WARMUP == 'on'` 包住，回退只是一个 repo variable。
+
+## 四、P0-A2：分片矩阵加片（A1 成功后）
+
+A1 把每腿固定成本从 ~200s 压到 ~40s 后，「加一腿只多烧固定成本」的理由消失。届时按实测 execSum 重新计算：
+
+- 当前：execSum ≈ 1232s（CI 实测 338+445+338+473+473 = 2067s 受漂移污染，按计划 246.5×5 = 1232s 为准）
+- 7 片：理论 176s/片 + 40s 固定 = 216s/腿 → wall ≈ 216s + 缓存恢复 100s ≈ 316s
+- 需同步把 `mpv-testing.gradle.kts:283` 的 `coerceIn(1, 6)` 上限放开到 8，并同步 `push-test.yml` / `build-plugin.yml` / `nightly-full.yml` 三处矩阵。
+
+**验收**：加片必须给「逐片实测 ≤ 最慢单片 × 1.15」的证据，否则退回。
+
+## 五、P1：本地 releaseGate 两个串行尾巴
+
+### 5.1 B1 `testShardTail` 去串行
+
+现状 `mpv-testing.gradle.kts:1221`：`mustRunAfter(*(1..testShardCount).map { "testShard$it" })` —— 2 个类 31 例要等**全部分片跑完**才起。
+
+改为：仍保留「独占 lane」（它本来是负载敏感类，需要不被打扰），但把 `mustRunAfter` 从「等所有分片」放宽为「只在分片窗开启后起跑」——即依赖 `testShardStagger`（共享前置），由 `MpvTestLaneLimiter` 保证它独占一个槽。
+
+**等价性论证**：tail 的存在理由是「负载敏感用例不能与分片抢 CPU」，限流器已经保证独占槽位（`testDb*` 同款豁免/独占机制可复用）。`mustRunAfter` 全部分片是「过度保守的定序」，不是隔离的必要条件。
+
+**反向验证**：连跑 3 轮，逐例读数与串行形态一致（含 `AttachPoolWarmGateTest` 族的时序断言）。
+
+### 5.2 B2 `testExternal` 拆两片
+
+现状：6 类塞一个 JVM 串行 118s，`EnumReachabilityGuardTest` 独占 63s（它扫全集源码，与其他类无关）。
+
+改为两个任务 `testExternal` / `testExternalSourceScan`：
+
+- `testExternal`：5 类（55s）
+- `testExternalSourceScan`：`EnumReachabilityGuardTest` + `BannedApiSourceScanTest`（67s）
+
+两者都进 lane 限流，可并行。`testShards` 聚合 `dependsOn` 两者；`testExternalClasses` 仍作单一真相源（新增 `sourceScanClasses` 子集，**不变更分类逻辑**，只拆执行任务）。
+
+**红线核对**：类集并集不变（6 类还是 6 类），断言不变，只换执行拓扑。
+
+## 六、P2：权重画像闭环
+
+### 6.1 C1 CI 回传测试 XML
+
+`push-test.yml` 的 5 个分片腿 + 2 个 fast 腿加 `actions/upload-artifact`，`retention-days: 3`，只传 `build/test-results/**/TEST-*.xml`（约 1MB）。
+
+新增 `dev-support/ci/refresh-weights-from-ci.ps1`：从最近一条成功 run 拉取全部 XML → 落到 `build/test-results/` → 复用 `weight-refresh.ps1` 的解析逻辑刷新 TSV。
+
+**为什么这比本地刷更对**：画像会被**用在 CI 上**，而 CI runner 的性能特征与本地不同（这正是本轮实测漂移 135s 的根因）。用 CI 自己的样本算画像，均衡才对得上。
+
+### 6.2 C2 补 133 类缺权
+
+C1 落地后跑一次，缺权应归零。验收：`grep -vc '^#' dev-support/test-shard-weights.tsv` ≥ 1209。
+
+## 七、验收清单
+
+| 项 | 判据 |
+|---|---|
+| 零删减 | `git diff` 不触碰 `src/test/**` 的任何用例/断言（只可能动 `mpv-testing.gradle.kts` 与 `.github/workflows/*.yml`） |
+| 计数三重恒等 | 每轮 `tests / skipped / failures` 与基线逐位相等 |
+| CI 墙钟 | A1 后 ≤ 530s（现 687s，−23%）；A1+A2 后 ≤ 420s |
+| 本地 testShards | B1+B2 后分片窗 ≤ 500s（现 544s） |
+| 本地 releaseGate | 结构不变（market 仍是关键路径），总墙钟不动 |
+| 反向验证 | A1 关掉产物流仍全绿（等价性）；B1 连跑 3 轮零 flake |
+| 读数纪律 | 新树冷轮不作判据；每项均给锚点分解（`testShardN END` / `_round-start` / `buildPlugin START..END`） |
+
+## 八、实施记录
+
+（待回填）

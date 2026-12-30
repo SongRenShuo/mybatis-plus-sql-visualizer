@@ -42,6 +42,100 @@ permissions:
   actions: write
 
 jobs:
+  # T-TestWallClock P0-A1（20261230）：编译产物预热腿 —— 把「每腿各自重编译」改成「编一次、各腿复用」。
+  #
+  # 由来（本轮实测，run 52760931041）：test(3) 逐行日志显示每条腿有约 **200s 固定成本**——
+  #   daemon 启动 9s + buildSrc 编译 26s + 配置期 "Calculating task graph as no cached
+  #   configuration is available" ≈96s + compileKotlin ≈92s + compileTestKotlin 35s，
+  #   而真正的测试执行只有 ~164s。7 条腿（5 分片 + 2 快桶）合计 ≈1400s 重复编译/配置劳动。
+  #
+  # 为什么现在才做（推翻 2026-11-05 的撤回结论）：当年撤回的直接原因是把**项目级 `.gradle/`**
+  # 也塞进工件，导致 test(4) 编译期 `ClosedFileSystemException`（读 database-plugin.jar 时
+  # zip FS 已被关闭，3/25 片）。build-plugin.yml 的 build-outputs 工件至今仍只传**编译产物**
+  # 且 verify/marketplace 腿一直复用无事故（该处注释亦写明「约 2.4 分钟是编译」）。
+  # 故本轮严格只传产物、**不传项目级 `.gradle/`**，把旧失败的可疑面整块排除。
+  #
+  # 开关：repo variable `MPV_WARMUP` = on/off（缺省 off）——回退只需改一个变量，不改代码。
+  # 反向验证：先跑 on/off 两轮，比对每腿 tests/skipped/failures 三重恒等（必须逐位相等）。
+  warmup:
+    if: vars.MPV_WARMUP == 'on'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 检出目标分支
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 CI 下载环境
+        run: |
+          $propertiesPath = 'gradle.properties'
+          $properties = Get-Content -LiteralPath $propertiesPath
+          $properties | Where-Object { $_ -notmatch '^systemProp\.(http|https)\.proxy(Host|Port)=' } |
+            Set-Content -LiteralPath $propertiesPath -Encoding utf8
+
+          $wrapperPath = 'gradle/wrapper/gradle-wrapper.properties'
+          $wrapper = Get-Content -LiteralPath $wrapperPath -Raw
+          $wrapper.Replace('mirrors.cloud.tencent.com/gradle/', 'services.gradle.org/distributions/') |
+            Set-Content -LiteralPath $wrapperPath -Encoding utf8 -NoNewline
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          # 本腿是**生产者**：缓存只写不读，让 test/fast 各腿读到本轮新写的条目。
+          # 但若各腿也 cache-read-only，则它们读到的仍是历史条目——本轮定案：本腿只读不写、
+          # 各腿沿用 cache-read-only（保持既有语义，先只验证产物传递这一件事）。
+          cache-read-only: true
+
+      - name: 准备测试 demo
+        # Demo* 普查用例硬断言 demo 源码存在；编译期不读 demo，但保持与各腿同序，避免
+        # 「本腿能编过、某腿编不过」的同源差异。
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File dev-support/test-demo/setup-test-env.ps1 -SkipDb
+
+      - name: 编译主工程与测试源码（只编译，不跑任何测试）
+        timeout-minutes: 25
+        run: >-
+          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
+          ":compileKotlin :compileJava :compileTestKotlin :compileTestJava :processResources
+          -PgifRecord=false --console=plain"
+
+      - name: 上传编译产物（供 test / fast 各腿复用，跳过重复编译）
+        uses: actions/upload-artifact@v7
+        with:
+          name: warmup-outputs
+          # 只传编译产物与 buildSrc 产物，**刻意不含项目级 .gradle/**——
+          # 那是 2026-11-05 run#8 ClosedFileSystemException 的可疑面（见 job 头注释）。
+          # 缺失只会让下游重新编译（慢），不会导致错误，故 if-no-files-found: error 只钉
+          # 主产物目录是否存在（编译没跑成就不该让下游拿到半份）。
+          path: |
+            build/classes/
+            build/kotlin/
+            build/resources/
+            build/generated/
+            build/tmp/compileJava/
+            build/tmp/compileKotlin/
+            build/tmp/compileTestJava/
+            build/tmp/compileTestKotlin/
+            buildSrc/build/
+            sub-projects/sql-visualizer-agent/build/classes/
+            sub-projects/sql-visualizer-agent/build/resources/
+            sub-projects/sql-visualizer-agent/build/libs/
+            sub-projects/engine-jar/build/classes/
+            sub-projects/engine-jar/build/resources/
+            sub-projects/engine-jar/build/libs/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
   # T-CiNightlyNudge（2026-11-06 实测背景）：GitHub 的 `schedule` 是 best-effort——
   # 2026-11-05 的 `0 18 * * *`（北京 02:00）到 20:14Z 仍未触发，晚了 2 小时 14 分，
   # 期间 githubstatus 全绿、default_branch=master、workflow state=active、仓库无归档，
@@ -95,6 +189,11 @@ jobs:
           fi
 
   test:
+    # T-TestWallClock P0-A1：warmup 开启时等它编完并复用产物；关闭时（默认）行为逐字回到旧形态。
+    # `always() && !cancelled()` 组合：warmup 被 if 跳过（MPV_WARMUP != on）时也要照常跑，
+    # 但本 job 自身被取消时不空跑。
+    needs: [warmup]
+    if: ${{ always() && !cancelled() && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +202,8 @@ jobs:
         # （约 2.4 分钟固定成本）与恢复缓存（89~219s），多一条腿只多烧 runner 时间不小墙钟。
         # 墙钟上 test(5) 反而 11.8 分钟（5 片基线 10.2~10.5）。结论与 T-TestPerf5 当年 6 片回劣同向。
         # 想再试先读 dev-support/test-shard-weights.tsv 的实际分布，别按「除以片数」推。
+        # T-TestWallClock P0（20261230）补读：上面「每腿重编译 2.4 分钟固定成本」正是 A1 要消的项。
+        # A1 生效后该前提消失，届时按实测重估片数（计划 P0-A2），在此之前不改本矩阵。
         shard: ['1', '2', '3', '4', '5']
     runs-on: windows-latest
     timeout-minutes: 40
@@ -141,6 +242,15 @@ jobs:
         with:
           cache-read-only: true
 
+      # T-TestWallClock P0-A1：复用 warmup 编好的产物，跳过本腿重复编译。
+      # 只在 warmup 成功时下载——warmup 被跳过/失败时本步不执行，本腿回到「自己从头编」的旧形态，
+      # 不会因为拿不到产物而报错（缺产物只会导致 Gralde 重编，语义不变）。
+      - name: 下载编译产物（复用 warmup，跳过重复编译）
+        if: needs.warmup.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: warmup-outputs
+
       - name: 准备测试 demo
         # Demo* 普查用例硬断言 demo 源码存在（clone 到仓库兄弟目录的固定位置）
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File dev-support/test-demo/setup-test-env.ps1 -SkipDb
@@ -158,6 +268,28 @@ jobs:
           ":testShard${{ matrix.shard }} -PgifRecord=false --console=plain
           -PtestShardExcludeClasses=cn.song.mybatisplus.visualizer.execute.DataSourceJdbcSmokeTest,cn.song.mybatisplus.visualizer.log.O147RealAgentAcceptanceTest
           -PagentTestExclude=cn.song.mybatisplus.sqlvis.agent.AttachPoolWarmGateTest"
+
+      # T-TestWallClock P2-C1（20261230）：把本腿的 JUnit XML 回传成工件。
+      #
+      # 由来（闭环断裂实测）：`dev-support/test-shard-weights.tsv` 是分片均衡器的权重来源，刷新
+      # 只靠本地手工跑 `dev-support/weight-refresh.ps1`；但 AGENTS.md §2 明令「全量门禁交 CI，
+      # 不占本地」，于是这条路在规矩上走不通 —— 画像停在 `generated=2026-12-06`（1076 条），
+      # 而当前测试类已 1209 个，缺权 133 类（11.0%）靠全局中位数插值。
+      #
+      # 更关键：画像最终**用在 CI 上**，而 CI runner（4 vCPU/16GB）与本地（6C12T/32GB）的性能
+      # 特征不同 —— run 52760931041 五片计划值全 246.5s、实测 338~473s（漂移 135s）正是这个差。
+      # 用 CI 自己的样本算画像，均衡才对得上。故回传 CI 样本而非本地样本。
+      #
+      # 上传口径：只传 TEST-*.xml（约 1MB/腿），失败时也传（`!cancelled()`）——红轮的样本同样
+      # 有效（失败用例的耗时也是耗时，且更能反映真实成本）。retention 3 天，够下一次采样。
+      - name: 上传本轮测试 XML（权重画像样本，P2-C1）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-xml-${{ matrix.shard }}
+          path: build/test-results/testShard${{ matrix.shard }}/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 3
 
       # T-CiAgentTestWiring（2026-12-05）：agent 子项目测试在推送轮**从来没有真正执行过**。
       # 根因：`:sql-visualizer-agent:test` 只挂在**聚合任务** testShards 上（build.gradle.kts:318），
@@ -259,6 +391,9 @@ jobs:
   # 433~495s），拆开后每片约 300s，墙钟回到由分片决定。切分按入库权重画像做 LPT 装箱
   # （buildSrc 的 fastBucketSliceCount/fastBucketSlice），两片并集=整桶，配置期 require 兜底。
   fast:
+    # T-TestWallClock P0-A1：同 test 腿——warmup 成功则复用产物，跳过/失败则自己从头编。
+    needs: [warmup]
+    if: ${{ always() && !cancelled() && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -338,6 +473,13 @@ jobs:
         with:
           cache-read-only: true
 
+      # T-TestWallClock P0-A1：复用 warmup 编好的产物（口径同 test 腿，见该处注释）。
+      - name: 下载编译产物（复用 warmup，跳过重复编译）
+        if: needs.warmup.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: warmup-outputs
+
       - name: 准备测试 demo
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File dev-support/test-demo/setup-test-env.ps1 -SkipDb
 
@@ -348,6 +490,17 @@ jobs:
           ":testFast -PgifRecord=false --console=plain
           -PfastBucketSliceCount=2 -PfastBucketSlice=${{ matrix.slice }}
           -PtestShardExcludeClasses=cn.song.mybatisplus.visualizer.execute.DataSourceJdbcSmokeTest,cn.song.mybatisplus.visualizer.log.O147RealAgentAcceptanceTest"
+
+      # T-TestWallClock P2-C1：快桶腿的 XML 同样回传（口径见 test 腿同名步骤注释）。
+      # 权重画像的刷新脚本会扫 testFast（T-JUnit5Eval 方案 2 后快桶类只在 testFast 有样本）。
+      - name: 上传本轮测试 XML（权重画像样本，P2-C1）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fast-xml-${{ matrix.slice }}
+          path: build/test-results/testFast/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: 失败诊断输出（断言消息打到任务日志）
         if: failure()
