@@ -2765,3 +2765,29 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 **接入成本实测（不拖慢 CI 是硬约束）**：塞进已有 `fast` job 的 slice 1，**不新开 job**（新 job 白付检出+JDK+缓存 1~2 分钟）；脚本 CI 实际 **1.0s**；`fetch-depth: 0` 使该腿检出从 13.0s → 14.0s（**+1s**）；合计每轮 **+2s**，且落在非关键路径腿（fast 490s vs 最慢分片 652s）。`if: matrix.slice == '1'` 保证另一条 slice 为 skipped、不跑两遍。**配套坑**：本 job shell 是 pwsh，原生命令的非零退出码不会沿管道传播，step 里必须显式 `$code = $LASTEXITCODE; exit $code`，否则闸门永远绿。
 
 **Seen 1× (2026-12-30)**
+
+### L195 「源码形态断言」必须剥注释后再扫——`src.contains(...)` 会被 KDoc 里写的反例打红
+
+**执行者**：`ui/gutter/PositiveCacheCapGuardTest2.kt`（本规则自身的形态判据）、`mcp/McpApplicationStartupRegistrationTest.kt`（`codeLines` 过滤）
+
+**证据**：T-PerfSweep37 券02（2026-12-30）把 MCP 注册从 `application.invokeLater` 改到 `AppExecutorUtil.getAppExecutorService().execute`。改动后按惯例在 KDoc 里写明「**为什么不是 invokeLater**」——注释中自然出现了那个被否决的 API 名。然后守卫测试 `assertFalse(src.contains("invokeLater"))` **直接红**，报「不得再用 invokeLater」，而生产代码里早已没有它。同一次提交里 `assertFalse(src.contains("registerExtension"))` 也因同样的原因连红（KDoc 提到「不要再自己调 registerExtension」）。
+
+两次踩坑的共同形态：**守卫要断言的是「代码里没有 X」，实际断言的是「文件里没有 X」**，而注释正是最该出现 X 的地方（写反例、写历史、写为什么否决）。
+
+**正例**：源码形态判据一律先剥注释再扫——按行过滤 `trimStart()` 后 `startsWith("//")` / `startsWith("*")` / `startsWith("/*")` 的行，再在剩余代码行上做 `contains`。本仓 `dev-support/check-lesson-*.py` 与 `GuardSelfTestCoverageMetaGuardTest` 的语料判据早就是「剥注释后匹配」口径，源码形态守卫却漏了这条。**反例**：用 `src.contains(...)` 直扫全文；或者在 KDoc 里为了「解释清楚为什么不用它」把被否决的写法写上——后者是最自然的注释习惯，也因此是最容易打红自己的写法。
+
+**配套读数**：本轮三次反向验证（删 `perfLoggedKeys.clear()` / 退回 `invokeLater` / 撤 `isMapperFile` 收窄）**各恰 1 红**，说明剥注释后判据灵敏度没有被削弱。
+
+**Seen 1× (2026-12-30)**
+
+### L196 跑 Gradle 的三条硬约束：`--tests` 要限定 `:test`、别中途硬杀、同 JVM 连跑多个平台测试类会假崩
+
+**执行者**：`dev-support/check-lesson-gradle-via-retry.py`（既有，本规则扩充其适用面）
+
+**证据**：T-PerfSweep37（2026-12-30）一个任务内连踩三次，每次都不是代码缺陷：
+
+1. **`./gradlew test --tests "X"` 会打到子项目**：报 `:engine-jar:test FAILED — No tests found for given includes: [X]`。根项目与 `engine-jar`/`sql-visualizer-agent` 是不同 test 任务，`--tests` 过滤器沿任务名传播到所有同名任务。修法：写 `./gradlew :test --tests "X"` 显式限定根项目。
+2. **`KillShell` 硬杀跑着的 Gradle 会留坏增量缓存**：杀掉第二个并发编译后，`compileTestKotlin` 报 `Internal compiler error: Exception during IR lowering`，根因 `FileNotFoundException` 指向 `C:\Users\...\.config\alma\scratch\kotlin-backups.../599.backup` —— 即增量编译的类文件备份已被写坏。修法：`rm -rf build/kotlin/compileTestKotlin build/classes/kotlin/test` 后重跑（本轮耗时约 6 分钟）。**两个 Gradle 不要并发跑**（会争 `build/` 与 kotlin-backups 目录）。
+3. **同 JVM 连跑多个 `BasePlatformTestCase` 子类会 `Gradle Test Executor FAILED`**：本轮四类测试合跑崩过一次、元守卫与另一类合跑崩过一次；`build/test-results/test/` **缺对应 xml 且无 `<failure>` 元素**。判据：先看有没有 xml / 有没有 assertion failure —— 两者都无而 executor 报 FAILED，按 JVM 资源问题排查（分两批跑或单独跑），**不要当代码缺陷去改测试**。本轮单独跑与分两批跑均全绿。
+
+**正例**：看到 `BUILD FAILED` 先分三类归因——① 有 `<failure>` 是断言红（看代码）；② 有 xml 无 failure 是配置/过滤问题；③ **无 xml 是 JVM 层**（资源、缓存、进程争用）。**反例**：把 ③ 当 ① 去改被测代码或测试断言，越改越远（本轮两次差点走这条）。
