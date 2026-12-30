@@ -2792,6 +2792,9 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 
 **正例**：看到 `BUILD FAILED` 先分三类归因——① 有 `<failure>` 是断言红（看代码）；② 有 xml 无 failure 是配置/过滤问题；③ **无 xml 是 JVM 层**（资源、缓存、进程争用）。**反例**：把 ③ 当 ① 去改被测代码或测试断言，越改越远（本轮两次差点走这条）。
 
+**Seen 1× (2026-12-30)**
+
+
 ### L197 新建测试类若文件名不以 `Test.kt`/`Test.java` 结尾，CI 上永远不会跑——而且绿得毫无破绽
 
 **执行者**：`convention/TestClassNamingDiscoveryGuardTest.kt`
@@ -2847,3 +2850,18 @@ A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
 **为什么不做成守卫**：判定需要真实 CI 的 `actionable tasks` 读数，本地无法复现 runner 条件；做成静态守卫只能检测「workflow 里有没有 warmup 腿」，那精度为零。故留证 + 两条 workflow 加 ⛔ 标注，靠人评审。
 
 **Seen 1× (2026-12-30)**
+
+### L199 测试数闭合、job 全绿都不等于「这个测试跑过」——唯一硬证据是 artifact 里的 `TEST-<FQCN>.xml`
+
+**执行者**：`convention/TestClassNamingDiscoveryGuardTest.kt`、`dev-support/ci/refresh-weights-from-ci.ps1`（artifact 采样链路）
+
+**证据**：T-PerfSweep37（2026-12-30）新增 `PositiveCacheCapGuardTest2.kt`（6 例），本地 `--tests` 全绿，推送后 CI run `52782054209` **八个 job 全 success**。按「不能只看绿」去下 artifact 核对：`shard-xml-1..5` **647** 个 XML + `fast-xml-1..2` **546** 个 = **1193**，恰好等于 `dev-support/test-shard-weights.tsv` 的 **1193** 类 —— **覆盖数完全闭合**。但 `find . -name "*PositiveCacheCapGuardTest2*"` 为空，而同包的旧类 `PositiveCacheCapGuardTest.xml` 在 `s1/` 里 —— 对照成立。
+
+根因不在分配而在**发现**：`buildSrc/src/main/kotlin/mpv-testing.gradle.kts:389-390` 的类发现只认 `Test.kt` / `Test.java` 两种后缀，`fastBucketClasses`(:419) 与 `discoveredTestClasses`(:837) 都从它派生 ⇒ `Test2.kt` 结尾的类**同时掉出快桶与 5 个分片**，本地能跑、CI 一次不跑、**不报任何错**。改名 `PositiveCacheCapFamilyGuardTest` 后修复；修复轮 artifact 读数 546→548（+2）、两个新类都在 `f1/`、`6 例 0 失败` + `1 例 0 失败`。
+
+**为什么这些信号全绿却骗人**：各分片 `BUILD SUCCESSFUL`、`fast (1)` 的守卫 step success、8/8 job success、覆盖数 1193=1193 —— 丢类发生在「发现」这一步，而所有已知信号都在「发现」之后才产生。
+
+**正例**：新增/改名测试类后按三步验——①本地 `--tests` 绿；②`gh run download -n shard-xml-N` / `-n fast-xml-N`（**两个 artifact 名不同，别下错**）；③`find` 命中后 `grep -o 'tests="[0-9]*"…failures="[0-9]*"'` 确认 `tests>0`。**反例**：拿 job 绿、`actionable tasks` 数、或「647+546=1193 与权重表类数相等」当覆盖证明 —— 这三个数都在丢类之后仍然自洽。与 L141（改夹具后按 import 圈回归面）同族：都属「验证面圈错」，但 L141 圈的是**人圈的范围**，本条圈的是**工具自己漏掉的类**。
+
+**Seen 1× (2026-12-30)**
+
