@@ -52,6 +52,32 @@ function Invoke-Gh([string[]]$GhArgs) {
     return $raw
 }
 
+# Artifact downloads go through Azure Blob (productionresultssa*.blob.core.windows.net), which from
+# CN networks intermittently fails with `net/http: TLS handshake timeout`. That is a transport flake,
+# not a missing artifact — retry a few times before treating it as absent. Without this, one timeout
+# silently drops a whole shard from the profile.
+function Get-ArtifactWithRetry([string]$Artifact, [string]$Dest, [int]$Attempts = 4) {
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        $out = & gh run download $RunId -R $Repo -n $Artifact -D $Dest 2>&1
+        if ($LASTEXITCODE -eq 0) { return $true }
+        $text = ($out -join "`n")
+        # Distinguish "no such artifact" (permanent: expired or never uploaded) from a transport flake.
+        if ($text -match 'no valid artifacts|no artifact|HTTP 404') {
+            Write-Output ("[ci-weights] {0}: not available (expired or leg did not upload) — skipped" -f $Artifact)
+            return $false
+        }
+        $flaky = $text -match 'TLS handshake timeout|i/o timeout|connection reset|EOF|502|503'
+        if (-not $flaky -or $attempt -eq $Attempts) {
+            Write-Output ("[ci-weights] {0}: download failed (attempt {1}/{2}, not retryable): {3}" -f $Artifact, $attempt, $Attempts, $text.Substring(0, [Math]::Min(200, $text.Length)))
+            return $false
+        }
+        $backoff = 3 * $attempt
+        Write-Output ("[ci-weights] {0}: transport flake (attempt {1}/{2}), retry in {3}s" -f $Artifact, $attempt, $Attempts, $backoff)
+        Start-Sleep -Seconds $backoff
+    }
+    return $false
+}
+
 # ---------- 1. pick the run ----------
 if (-not $RunId) {
     $listJson = Invoke-Gh @(
@@ -85,26 +111,20 @@ for ($i = 1; $i -le $ShardCount; $i++) {
     $art = "shard-xml-$i"
     $dest = Join-Path $staging ("testShard" + $i)
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
-    & gh run download $RunId -R $Repo -n $art -D $dest 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    if (Get-ArtifactWithRetry -Artifact $art -Dest $dest) {
         $n = @(Get-ChildItem -LiteralPath $dest -Filter 'TEST-*.xml' -File -Recurse).Count
         Write-Output ("[ci-weights] {0}: {1} XML" -f $art, $n)
         $downloaded += $n
-    } else {
-        Write-Output ("[ci-weights] {0}: not available (expired or leg did not upload) — skipped" -f $art)
     }
 }
 foreach ($slice in @(1, 2)) {
     $art = "fast-xml-$slice"
     $dest = Join-Path $staging "testFast"
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
-    & gh run download $RunId -R $Repo -n $art -D $dest 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    if (Get-ArtifactWithRetry -Artifact $art -Dest $dest) {
         $n = @(Get-ChildItem -LiteralPath $dest -Filter 'TEST-*.xml' -File -Recurse).Count
         Write-Output ("[ci-weights] {0}: {1} XML (cumulative in testFast)" -f $art, $n)
         $downloaded += $n
-    } else {
-        Write-Output ("[ci-weights] {0}: not available — skipped" -f $art)
     }
 }
 
@@ -115,7 +135,9 @@ if ($downloaded -eq 0) {
 # ---------- 3. refresh the profile with the CI samples ----------
 # The parser in weight-refresh.ps1 already implements the median rule, the S3 split-aware sum and the
 # pollution gate; here we only swap the input root. `-ResultsDir` is that seam.
-$refresh = Join-Path $PSScriptRoot ".." "weight-refresh.ps1"
+# NB: Join-Path takes exactly two positional args on Windows PowerShell 5.1 (the `-File` host here),
+# so the parent hop and the file name are joined in two calls rather than one 3-arg call.
+$refresh = Join-Path (Join-Path $PSScriptRoot "..") "weight-refresh.ps1"
 $refresh = (Resolve-Path $refresh).Path
 # NB: do not name this $args — $args is a PowerShell automatic variable and assigning to it silently
 # breaks splatting in surprising ways.
