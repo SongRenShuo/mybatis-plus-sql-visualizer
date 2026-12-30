@@ -2814,3 +2814,36 @@ file("src/test/kotlin").walkTopDown()
 **顺带盘点**：全仓除本轮这个类外，没有第二个「含 `@Test` 但命名不合规」的文件，属首次踩到、已由新守卫永久关掉。
 
 **Seen 1× (2026-12-30)**
+
+### L198 跨 job 复用 Gradle 编译产物：只传 `build/` 目录不生效，`up-to-date` 靠的是项目级 `.gradle/` 执行历史
+
+**执行者**：人工评审（判据是 CI 日志读数，无机械守卫；见下方「为什么不做成守卫」）
+
+**证据**：T-TestWallClock P0-A1（2026-12-30）。动机很实在——CI run `52760931041` 逐行实测每条测试腿约 **200s 固定成本**（daemon 9s + buildSrc 26s + 配置期 `Calculating task graph as no cached configuration` ≈96s + compileKotlin 92s + compileTestKotlin 35s），7 条腿合计 ≈1400s 重复编译劳动。
+
+做法：新增 `warmup` job 先编一次，上传 `warmup-outputs`（`build/classes` + `build/kotlin` + `build/resources` + `build/generated` + `build/tmp/compile*` + `buildSrc/build` + 各子项目产物），test 各腿 `download-artifact` 后跑测试。**刻意不传项目级 `.gradle/`**（2026-11-05 run#8 `ClosedFileSystemException` 的可疑面）。
+
+A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
+
+| 段 | 耗时 |
+|---|---|
+| warmup job 自身 | **409s** |
+| test(3) 拿到产物后 | `31 actionable tasks: 31 executed` —— **零跳过** |
+| `:buildSrc:compileKotlin` | 105s（照旧） |
+| `:compileKotlin` | 163s（照旧） |
+| `:compileTestKotlin` | 274s（照旧） |
+| test(3) 合计 | **590s** vs 同腿基线 **377s** → **净慢 213s（+57%）** |
+
+产物确实下载到位（日志可见 `name: warmup-outputs` 下载步骤成功），但编译任务全部真跑。
+
+**根因**：Gradle 的 `up-to-date` 判定读的是**项目级 `.gradle/` 里的执行历史数据库**（`executionHistory.bin` / `fileHashes.bin` / `buildOutputCleanup`），不是「输出目录在不在」。输出文件齐备但执行历史缺失 ⇒ Gradle 无法确认「上次该任务成功执行过」⇒ 一律重跑。
+
+**为什么不能补传 `.gradle/`（两条硬阻断，缺一不可）**：① 它正是 run#8 `ClosedFileSystemException` 的可疑面（test(4) 编译期读 243 的 `database-plugin.jar` 时 zip FS 已被关闭 → `Could not find bundled plugin com.intellij.database`，一片红）；② `settings.gradle.kts:29` 已**刻意关闭 build cache**，注释写明三次实证复用陈旧 `compileTestKotlin` 产物造成成片 `NoSuchMethodError` 假失败、只能 `rm -rf build` 重跑整轮——走执行历史复用等于绕回那条被关死的路。
+
+**正例**：动 CI 复用前先问「Gradle 凭什么判定这个任务可以跳过？」答案必须是 `.gradle/` 执行历史，而不是「产物在不在」。想验证只需看 `actionable tasks: N executed` 里 executed 是不是 N —— 零跳过就是零收益，别只看产物下载成功。**反例**：把「下载了产物」当成「跳过了编译」（run#10 的 `build-outputs` 早就下发了，test(4) 仍从头编 `compileKotlin 1m02 + jar 30s + compileTestKotlin 28s`，当时也是这个误判）。
+
+**推论（比本条更重要）**：每腿 ~200s 固定成本**不是编排没优化，而是 CI 多 runner 架构的固有成本**——每条腿必须建立自己的 Gradle 执行历史。消除它只能换「单 runner 多片并发」（本机受测试链限流，CI 侧未验）或「自托管持久 workspace / 托管 runner 的持久缓存」（基础设施改动），都不在编排层。
+
+**为什么不做成守卫**：判定需要真实 CI 的 `actionable tasks` 读数，本地无法复现 runner 条件；做成静态守卫只能检测「workflow 里有没有 warmup 腿」，那精度为零。故留证 + 两条 workflow 加 ⛔ 标注，靠人评审。
+
+**Seen 1× (2026-12-30)**
