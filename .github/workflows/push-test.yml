@@ -274,6 +274,11 @@ jobs:
       - name: 检出目标分支
         uses: actions/checkout@v6
         with:
+          # T-LessonTouched（2026-12-30）：本 job 的 slice 1 要跑 check-lesson-touched.py，
+          # 它逐笔比对 `github.event.before..HEAD`，需要完整的推送区间历史。
+          # fetch-depth: 0 只对这一条腿生效（其余腿仍是默认浅克隆），代价约 2~4 秒——
+          # 远小于新开一个 job 的检出+JDK+缓存（1~2 分钟），也远小于本腿 396s 的测试时长。
+          fetch-depth: 0
           persist-credentials: false
 
       - name: 安装 JDK 17
@@ -293,6 +298,40 @@ jobs:
           $wrapper = Get-Content -LiteralPath $wrapperPath -Raw
           $wrapper.Replace('mirrors.cloud.tencent.com/gradle/', 'services.gradle.org/distributions/') |
             Set-Content -LiteralPath $wrapperPath -Encoding utf8 -NoNewline
+
+      # T-LessonTouched（2026-12-30）：把 docs/LESSONS.md 的机器执行者规则接到推送轮——
+      # 改动了某守卫**逐字点名**的文件却没动该守卫，本步报红。
+      # 为什么塞进这条腿而不是新开 job：本脚本实测 0.4s（单笔）/约 4s（20 笔逐笔），
+      # 新开 job 要白付 1~2 分钟检出+JDK+缓存，那才是真拖慢。
+      # 为什么只挂 slice 1：两条 slice 是同一份工作树的并行副本，跑两遍纯属浪费。
+      # 为什么本腿不在关键路径：5 个分片腿 580~645s 才是墙钟决定者，本腿 371~396s；
+      # 加这 4 秒不会让本腿越过最慢分片。
+      - name: LESSONS × 守卫（改动面是否踩到已登记规则）
+        if: matrix.slice == '1'
+        # 不设 timeout-minutes：默认 360 分钟足够，且本步自身 < 10s
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # before 全 0 是新分支首次推送（无区间可比），跳过而不是报红。
+          if ([string]::IsNullOrWhiteSpace($env:BEFORE_SHA) -or $env:BEFORE_SHA -match '^0+$') {
+            Write-Host '::notice::首次推送（before 为空或全 0），跳过 LESSONS 检查'
+            exit 0
+          }
+          # before 可能已被 force-push 丢弃：此时退回 HEAD~1，不让 base 解析失败变红。
+          # ⚠️退出码必须从 $LASTEXITCODE 显式取并 exit——`run:` 是 bash -e 包装但本 job
+          # 的 shell 是 pwsh，pwsh 默认不让原生命令的非零码沿管道传播（$? 也不可靠）。
+          git cat-file -e "$env:BEFORE_SHA^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::before=$env:BEFORE_SHA 不在本地历史（force-push？），退回 HEAD~1"
+            python -I dev-support/check-lesson-touched.py --base HEAD~1 --head HEAD
+          } else {
+            python -I dev-support/check-lesson-touched.py --base "$env:BEFORE_SHA" --head HEAD --per-commit
+          }
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "::error::LESSONS 判据未通过（exit $code）——见上方 [FAIL] 行"
+          }
+          exit $code
 
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v5

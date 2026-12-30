@@ -31,8 +31,11 @@ A 档——它们的覆盖面无法从源码机械读出，猜它就是制造误
 不改任何 LESSONS 内容——只是把已有规则和已有守卫接起来。
 
 用法：
-  python -I dev-support/check-lesson-touched.py [--base <ref>] [--head <ref>] [--self-test] [--strict]
-  --base/--head  比对区间，默认 `HEAD~1..HEAD`（提交后自查）；CI 里传 `origin/master..HEAD`
+  python -I dev-support/check-lesson-touched.py [--base <ref>] [--head <ref>] [--per-commit]
+                                                [--self-test] [--strict]
+  --base/--head  比对区间，默认 `HEAD~1..HEAD`（提交后自查）；CI 里传 `github.event.before..HEAD`
+  --per-commit   逐笔检查区间内每个提交（跳过 merge），汇总；CI 用这条——只看首尾会把
+                 「A 改了守卫文件、B 补了守卫」误判成漏跑，也可能漏掉中间踩面的提交。
   --strict       把 B 档也当失败（默认 B 档只提醒、不影响退出码）
 退出码：0 = 无 A 档命中（B 档默认不影响）/ 1 = 有 A 档命中（或 --strict 下有 B 档）/
         2 = 不在仓库根、账本缺失或 git 不可用。
@@ -234,6 +237,54 @@ def judge(changed, guards, rules):
     return a_hits, b_hits, a_ok
 
 
+def commits_in_range(base, head):
+    """区间内的全部提交（新到旧），跳过 merge。git 不可用返回 None。"""
+    out = run_git(["rev-list", "--no-merges", f"{base}..{head}"])
+    if out is None:
+        return None
+    return [s.strip() for s in out.splitlines() if s.strip()]
+
+
+def report_range(base, head, guards, rules, strict=False):
+    """逐笔检查区间内每个提交，汇总。CI 用这条（只看首尾会漏掉中间踩面的提交）。"""
+    shas = commits_in_range(base, head)
+    if shas is None:
+        print(f"git 取提交列表失败：{base}..{head}", file=sys.stderr)
+        return 2
+    scanned = sum(1 for g in guards.values() if g["scans"])
+    print("== LESSONS × 守卫：逐笔检查推送区间 ==")
+    print(f"区间 {base}..{head}：{len(shas)} 笔（已跳过 merge）"
+          f" / 守卫 {len(guards)} 个（{scanned} 个硬编码扫描路径） / 规则 {len(rules)} 条")
+
+    total_a, total_b = [], []
+    for sha in shas:
+        changed = changed_files(f"{sha}^1", sha)
+        if not changed:
+            continue
+        a_hits, b_hits, _ = judge(changed, guards, rules)
+        subject = (run_git(["log", "-1", "--format=%s", sha]) or "").strip()
+        for lid, title, why in a_hits:
+            total_a.append((sha[:9], subject, lid, title, why))
+        for lid, title, f in b_hits:
+            total_b.append((sha[:9], subject, lid, title, f))
+
+    for sha, subject, lid, title, why in total_a:
+        print(f"  [FAIL] {sha} {subject}")
+        print(f"         {lid} {title}")
+        print(f"         {why}")
+    if not total_a:
+        print("  [OK]   A 档：区间内没有「改了守卫点名文件却没动守卫」的提交")
+    if total_b:
+        print(f"  [{len(total_b)} 条 B 档提醒，不阻断]")
+        for sha, subject, lid, title, f in total_b:
+            print(f"  [HINT] {sha} {lid} {title} —— 改了 {f}")
+    else:
+        print("  [OK]   B 档：没有命中证据段点名文件")
+    failed = bool(total_a) or (strict and bool(total_b))
+    print(f"结论：{'FAIL' if failed else ('PASS（含 B 档提醒）' if total_b else 'PASS')}")
+    return 1 if failed else 0
+
+
 def report(changed, guards, rules, strict=False):
     a_hits, b_hits, a_ok = judge(changed, guards, rules)
     scanned = sum(1 for g in guards.values() if g["scans"])
@@ -361,7 +412,7 @@ def main(argv):
     if "--self-test" in argv:
         self_test()
         return 0
-    base, head, strict = "HEAD~1", "HEAD", False
+    base, head, strict, per_commit = "HEAD~1", "HEAD", False, False
     for i, a in enumerate(argv):
         if a == "--base" and i + 1 < len(argv):
             base = argv[i + 1]
@@ -369,18 +420,22 @@ def main(argv):
             head = argv[i + 1]
         elif a == "--strict":
             strict = True
+        elif a == "--per-commit":
+            per_commit = True
     root = os.getcwd()
     if not os.path.isfile(os.path.join(root, LEDGER)):
         print(f"找不到账本：{LEDGER}（请在仓库根目录运行）", file=sys.stderr)
-        return 2
-    changed = changed_files(base, head)
-    if changed is None:
-        print(f"git 比对失败：{base}..{head}（区间不存在或不在 git 仓库里？）", file=sys.stderr)
         return 2
     guards = load_guards(root)
     rules = load_rules(root)
     if not rules:
         print(f"账本里没有解析出任何 L 条目：{LEDGER}", file=sys.stderr)
+        return 2
+    if per_commit:
+        return report_range(base, head, guards, rules, strict)
+    changed = changed_files(base, head)
+    if changed is None:
+        print(f"git 比对失败：{base}..{head}（区间不存在或不在 git 仓库里？）", file=sys.stderr)
         return 2
     return report(changed, guards, rules, strict)
 
