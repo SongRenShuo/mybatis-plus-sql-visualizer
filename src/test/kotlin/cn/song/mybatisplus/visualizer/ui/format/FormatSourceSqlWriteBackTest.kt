@@ -73,7 +73,7 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
         assertTrue("占位符原样：$text", text.contains("#{id}"))
     }
 
-    fun test注解串接多段_首段承载全文其余置空串_语法仍合法() {
+    fun test注解串接多段_首段承载全文其余段删除_语法仍合法() {
         myFixture.configureByText(
             "UserMapper.java",
             """
@@ -92,7 +92,7 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
         action.actionPerformed(e)
         val text = myFixture.file.text
         assertTrue("SELECT 重排：$text", text.contains("SELECT"))
-        assertTrue("串接形态保留（其余段置空串）：$text", text.contains("\"\" + \"\""))
+        assertFalse("不得留下空串段（`+ \"\"`）：$text", text.contains("\"\" + \"\""))
         assertFalse("不得把多段合成一段（跨段边界不猜）：$text", text.contains("c from t_user"))
         // Java 语法仍合法：PSI 无错误元素
         val errors = com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(
@@ -100,6 +100,161 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
             com.intellij.psi.PsiErrorElement::class.java,
         )
         assertTrue("写回后不应有 PSI 语法错误：${errors.map { it.errorDescription }}", errors.isEmpty())
+    }
+
+    /** 写回后的**段取值**（按 PSI 文档序，空串段也在列——空段清理用它来验）。 */
+    private fun literalSegments(): List<String> {
+        val annotation = com.intellij.psi.util.PsiTreeUtil
+            .collectElementsOfType(myFixture.file, com.intellij.psi.PsiAnnotation::class.java)
+            .first { AnnotationSqlPreviewService.isSqlAnnotation(it) }
+        val value = requireNotNull(annotation.findAttributeValue(null))
+        return com.intellij.psi.util.PsiTreeUtil
+            .collectElementsOfType(value, com.intellij.psi.PsiLiteralExpression::class.java)
+            .map { (it.value as? String).orEmpty() }
+    }
+
+    private fun assertNoSyntaxErrors() {
+        val errors = com.intellij.psi.util.PsiTreeUtil
+            .collectElementsOfType(myFixture.file, com.intellij.psi.PsiErrorElement::class.java)
+        assertTrue("写回后不应有 PSI 语法错误：${errors.map { it.errorDescription }}", errors.isEmpty())
+    }
+
+    // ------------------------------------------------------------------
+    // 字面量形态（FR-0068 缺陷修复 2026-12-30：JDK 1.8 项目不得产出 text block）
+    // ------------------------------------------------------------------
+
+    /**
+     * 用户报障主症状：JDK 1.8 项目里普通字符串字面量被写成 `"""…"""`（模板字符串要 15+）→ 编译不过。
+     * 写回形态必须跟随原首段：原普通字符串 → 普通字符串，多行用 `"…\n" +` 串接（JDK 8 合法）。
+     */
+    fun test注解普通字符串_多行重排写回仍为普通字符串_不产出文本块() {
+        myFixture.configureByText(
+            "UserMapper.java",
+            """
+            public interface UserMapper {
+                @Select("select a, b from t_user where id = #{id}")
+                Object find(Long id);
+            }
+            """.trimIndent(),
+        )
+        val expected = MyBatisSqlTextFormatter.format("select a, b from t_user where id = #{id}")
+        assertTrue("前提：格式化产物是多行的", expected.contains("\n"))
+
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("select a, b")))
+
+        val text = myFixture.file.text
+        assertFalse("JDK 8 项目：不得产出 text block 定界符：$text", text.contains("\"\"\""))
+        assertTrue("多行用 `\"…\\n\" +` 串接写回：$text", text.contains("\" +\n"))
+        assertEquals("取值与内核产物逐字节一致", expected, literalValues().first())
+        assertNoSyntaxErrors()
+    }
+
+    /** 反向锁定：原首段是 text block 的，写回仍走 text block（形态跟随原字面量，不许一刀切）。 */
+    fun test注解文本块源_写回维持文本块形态() {
+        myFixture.configureByText(
+            "UserMapper.java",
+            "public interface UserMapper {\n" +
+                "    @Select(\"\"\"\n" +
+                "        select a, b from t_user where id = #{id}\n" +
+                "        \"\"\")\n" +
+                "    Object find(Long id);\n" +
+                "}\n",
+        )
+        val expected = MyBatisSqlTextFormatter.format("select a, b from t_user where id = #{id}")
+
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("select a, b")))
+
+        val text = myFixture.file.text
+        assertTrue("原 text block → 仍写 text block：$text", text.contains("\"\"\""))
+        assertEquals("取值与内核产物逐字节一致", expected, literalValues().first())
+        assertNoSyntaxErrors()
+    }
+
+    // ------------------------------------------------------------------
+    // 空串段清理（FR-0068 缺陷修复 2026-12-30 第二症状）
+    // ------------------------------------------------------------------
+
+    /**
+     * 用户报障第二症状：写回产物尾部留下 `+ "" + "" + ""`（旧版把其余段置空串）。
+     * 现在其余段连同连接符一并删除——不得新增空段，取值仍逐字节一致。
+     */
+    fun test注解串接含空串段_写回后空段被清掉() {
+        myFixture.configureByText(
+            "UserMapper.java",
+            """
+            public interface UserMapper {
+                @Select("select a, b " + "from t_user " + "" + "where id = #{id}")
+                Object find(Long id);
+            }
+            """.trimIndent(),
+        )
+        val expected = MyBatisSqlTextFormatter.format("select a, b from t_user where id = #{id}")
+
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("select a, b")))
+
+        val text = myFixture.file.text
+        assertFalse("不得残留空串段：$text", text.contains("+ \"\""))
+        assertTrue("非空多段仍按原语义合并进首段：$text", text.contains("SELECT"))
+        val segments = literalSegments()
+        assertTrue("写回结果里不应有空串段：$segments", segments.none { it.isEmpty() })
+        assertEquals("取值与内核产物逐字节一致", expected, segments.joinToString(""))
+        assertNoSyntaxErrors()
+    }
+
+    /** 数组形态的空元素（`{"a", "b", ""}`）同样清掉，数组语法仍合法、取值一致。 */
+    fun test注解数组含空元素_写回后空元素被清掉() {
+        myFixture.configureByText(
+            "UserMapper.java",
+            """
+            public interface UserMapper {
+                @Select({"select a, b", "from t_user", ""})
+                Object find(Long id);
+            }
+            """.trimIndent(),
+        )
+        val expected = MyBatisSqlTextFormatter.format("select a, b from t_user")
+
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("select a, b")))
+
+        val text = myFixture.file.text
+        assertTrue("数组形态保留：$text", text.contains("{"))
+        assertEquals("数组只剩一个元素（空元素被清掉）：$text", 1, literalValues().size)
+        assertTrue("写回结果里不应有空串段：$text", literalSegments().none { it.isEmpty() })
+        assertEquals("取值与内核产物逐字节一致", expected, literalValues().first())
+        assertNoSyntaxErrors()
+    }
+
+    /**
+     * 旧版写回的残留态：SQL 已是最简、尾部却挂着 `+ "" + ""`。再格式化一次必须把残留清掉
+     * （否则残留永久化），且清理后幂等。
+     */
+    fun test注解已最简但残留空串段_清掉且幂等() {
+        val formatted = MyBatisSqlTextFormatter.format("select a, b from t_user")
+        val literal = "\"" + formatted
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n") + "\""
+        myFixture.configureByText(
+            "UserMapper.java",
+            "public interface UserMapper {\n" +
+                "    @Select($literal + \"\" + \"\")\n" +
+                "    Object find(Long id);\n" +
+                "}\n",
+        )
+
+        val action = FormatSourceSqlAction()
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("@Select")))
+        val once = myFixture.file.text
+        assertFalse("残留空串段应被清掉：$once", once.contains("+ \"\""))
+        assertEquals("取值不变", formatted, literalValues().first())
+        assertNoSyntaxErrors()
+
+        action.actionPerformed(eventAt(myFixture.file.text.indexOf("@Select")))
+        assertEquals("清理后幂等", once, myFixture.file.text)
     }
 
     fun test注解含运行时拼接_动作不可用() {
@@ -166,7 +321,9 @@ class FormatSourceSqlWriteBackTest : BasePlatformTestCase() {
         action.actionPerformed(eventAt(myFixture.file.text.indexOf("select a, b")))
         assertEquals("首段取值 == 内核产物（缩进/转义保真）", expected, literalValues().first())
         assertTrue("R1：${'$'}{ col } 内部空白逐字节保留：${myFixture.file.text}", myFixture.file.text.contains("${'$'}{ col }"))
-        assertTrue("其余段置空串", literalValues().drop(1).all { it.isEmpty() })
+        // 其余段不是「置空串」而是**删掉**（FR-0068 缺陷修复 2026-12-30）——不得留 `+ ""`
+        assertTrue("其余段应删除，不得留空串段", literalSegments().none { it.isEmpty() })
+        assertEquals("整体取值仍等于内核产物", expected, literalSegments().joinToString(""))
     }
 
     fun test注解数组形态_可格式化且取值一致() {

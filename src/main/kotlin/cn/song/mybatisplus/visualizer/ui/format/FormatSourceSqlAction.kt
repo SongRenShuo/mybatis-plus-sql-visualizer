@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.JavaTokenType
 import com.intellij.psi.PsiAnnotation
 import com.intellij.psi.PsiAnnotationMemberValue
@@ -35,7 +36,10 @@ import com.intellij.psi.xml.XmlTag
  * 写回（actionPerformed，EDT）：重排结果经 `WriteCommandAction` 写 document（单 command，一次
  * Ctrl+Z 整体回退）→ `PsiDocumentManager.commitDocument` 同步 PSI。重排内核：
  * - 注解：各字面量段文本按 MyBatis 拼接规则 join 后走 [MyBatisSqlTextFormatter.format]，整体替换
- *   **第一个字面量段**、其余段置空串（保持注解语法合法、跨段重排边界不猜）；
+ *   **第一个字面量段**、其余段连同连接符一并删除（保持注解语法合法、跨段重排边界不猜；旧版把
+ *   其余段置空串，产物尾部会留下 `+ "" + ""`，2026-12-30 缺陷修复改为删除，见 [dropRangeAfterFirst]）；
+ *   写回字面量的**形态跟随原首段**（原 text block → text block；原普通字符串 → 普通字符串，
+ *   JDK 8 可编译，见 [quote]）；
  * - XML：语句体文本走 [MyBatisSqlTextFormatter.format]（动态标签骨架逐字节保持），缩进基线取语句体
  *   首行原文缩进，整段替换语句体。
  *
@@ -228,19 +232,61 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         }
         val formatted = MyBatisSqlTextFormatter.format(joined)
         if (formatted == joined) {
-            notifyUnchanged(project)
+            // 文本已是最简，但可能残留空串段（旧版写回留下的 `+ ""`）——清掉再收工，否则残留永久化
+            if (!cleanEmptyTailSegments(project, annotation, segments)) notifyUnchanged(project)
             return
         }
 
-        // 段偏移替换：首段承载格式化全文，其余段置空串（保持 `"" + "…"` 语法合法）。
+        // 段偏移替换：首段承载格式化全文，**其余段连同连接符一并删除**（FR-0068 缺陷修复 2026-12-30：
+        // 旧版把其余段置空串，产物尾部留下 `+ "" + "" + ""`；删掉后注解更短且取值不变）。
         // 编辑按 offset **降序**应用——先改前面的段会让后面段的偏移失效（PSI 未提交前
         // textRange 仍是旧坐标，而 document 偏移已经变了）
         val document = PsiDocumentManager.getInstance(project).getDocument(annotation.containingFile) ?: return
         val indent = lineIndentAt(document, annotation.textOffset)
+        val first = segments.first()
         val edits = buildList {
-            add(segments.first().textRange to quote(formatted, indent))
-            for (rest in segments.drop(1)) add(rest.textRange to "\"\"")
+            add(first.textRange to quote(formatted, indent, first.isTextBlock()))
+            dropRangeAfterFirst(segments)?.let { add(it to "") }
         }.sortedByDescending { it.first.startOffset }
+        applyEdits(project, document, edits)
+    }
+
+    /**
+     * 清掉「首段之后全是空串」的残留段（旧版写回产物 `"…" + "" + ""`）。
+     *
+     * 只在**首段之外所有段取值都为空**时才动手——此时删掉它们取值逐字节不变；一旦有非空段，
+     * 删段会吃掉 SQL 内容（首段此时并未承载全文），故一律不动、交 [notifyUnchanged] 收口。
+     * 返回是否真的写了回（写了就不再提示「已是最简形态」——那会与已改的文档自相矛盾）。
+     */
+    private fun cleanEmptyTailSegments(
+        project: Project,
+        annotation: PsiAnnotation,
+        segments: List<PsiLiteralExpression>,
+    ): Boolean {
+        if (segments.size <= 1) return false
+        if (segments.drop(1).any { (it.value as? String).orEmpty().isNotEmpty() }) return false
+        val document = PsiDocumentManager.getInstance(project).getDocument(annotation.containingFile) ?: return false
+        val range = dropRangeAfterFirst(segments) ?: return false
+        applyEdits(project, document, listOf(range to ""))
+        return true
+    }
+
+    /**
+     * 删除范围：**首段末尾 → 末段末尾**。这一段恰好是连接符与后续段（` + "b" + "c"` / `, "b", "c"`），
+     * 删掉后只剩首段，取值不变（`"a" + "b"` ≡ `"a"`，前提是首段已被写入全文）。
+     */
+    private fun dropRangeAfterFirst(segments: List<PsiLiteralExpression>): TextRange? {
+        if (segments.size <= 1) return null
+        val start = segments.first().textRange.endOffset
+        val end = segments.last().textRange.endOffset
+        return if (end > start) TextRange(start, end) else null
+    }
+
+    private fun applyEdits(
+        project: Project,
+        document: com.intellij.openapi.editor.Document,
+        edits: List<Pair<TextRange, String>>,
+    ) {
         val commandName = MpSqlVisualizerBundle.message("format.source.commandName")
         WriteCommandAction.runWriteCommandAction(project, commandName, null, Runnable {
             for ((range, text) in edits) document.replaceString(range.startOffset, range.endOffset, text)
@@ -249,10 +295,17 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
     }
 
     /**
-     * 写回字面量：单行文本用普通双引号串；含换行走 text block（JDK 15+ 形态，mapper 源码常见）。
+     * 写回字面量：**形态跟随原首段字面量**（FR-0068 缺陷修复，2026-12-30 用户报障）。
      *
-     * 三条取值保真口径（平台面测试 `自证_quote文本块_…` + `test注解串接写回_取值与内核产物逐字节一致`
-     * 锁定）：
+     * 红线：写回不得改变「用户项目语言级别能不能编译」的字面量形态。
+     * - 原首段是 text block（`"""…"""`，JDK 15+）→ 维持既有 text block 输出（含三条取值保真口径）；
+     * - 原首段是普通字符串字面量（JDK 8 可编译）→ **只输出普通字符串形态**，绝不产出 `"""`：
+     *   含换行时写成「每行一个 `"…\n"` 再 `+` 串接」（JDK 8 合法、行可读，优于单行 `\n` 转义），
+     *   取值与 [text] 逐字节一致。
+     * - 原 text block 但产物单行 → 回落普通单行串（[textBlock] 分支的既有行为，JDK 15+ 同样合法）。
+     *
+     * text block 路径的三条取值保真口径（平台面测试 `自证_quote文本块_…` +
+     * `test注解串接写回_取值与内核产物逐字节一致` 锁定）：
      * ① 反斜杠一律转义——text block 同样处理转义序列，`\_` 之类会直接编译失败；
      * ② 每行与闭合定界符都加同一 [baseIndent]（incidental indentation 剥掉后取值与 [text] 一致，
      *    闭合定界符的缩进参与最小缩进计算）；
@@ -260,10 +313,8 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
      *    （text block 的内容含最后一个换行）；[text] 本身以换行结尾时按原样保留。
      * 注：text block 会剥掉行尾空白（Java 语义），格式化产物行尾无空白，不受影响。
      */
-    private fun quote(text: String, baseIndent: String = ""): String {
-        if ('\n' !in text) {
-            return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        }
+    private fun quote(text: String, baseIndent: String = "", textBlock: Boolean = false): String {
+        if (!textBlock || '\n' !in text) return quotePlain(text, baseIndent)
         val escaped = text.replace("\\", "\\\\").replace("\"\"\"", "\\\"\\\"\\\"")
         val endsWithNewline = escaped.endsWith("\n")
         val parts = escaped.split("\n").let { if (endsWithNewline) it.dropLast(1) else it }
@@ -276,6 +327,29 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         }.joinToString("\n")
         return "\"\"\"\n$body\n$baseIndent\"\"\""
     }
+
+    /**
+     * 普通字符串形态（JDK 8 可编译）：单行用 `"…"`；含换行时每行一个 `"…\n"` 再 `+` 串接。
+     *
+     * 取值保真：反斜杠与双引号一律转义（与单行口径同形），换行由行尾 `\n` 转义承载——
+     * 首行不加 [baseIndent]（它落在原首段的偏移处），后续行加 [baseIndent] + [CONTINUATION_INDENT]
+     * （IntelliJ Java 默认续行缩进 8 空格，纯排版、不进取值）。
+     * 末行按 [text] 是否以换行结尾决定带不带 `\n`（`"a\n"` ≡ 行尾有换行，不丢也不多）。
+     */
+    private fun quotePlain(text: String, baseIndent: String): String {
+        if ('\n' !in text) return "\"" + escapePlain(text) + "\""
+        val endsWithNewline = text.endsWith("\n")
+        val parts = text.split("\n").let { if (endsWithNewline) it.dropLast(1) else it }
+        val continuation = baseIndent + CONTINUATION_INDENT
+        return parts.mapIndexed { index, line ->
+            val isLast = index == parts.lastIndex
+            val terminator = if (isLast && !endsWithNewline) "" else "\\n"
+            "\"" + escapePlain(line) + terminator + "\""
+        }.joinToString(" +\n$continuation")
+    }
+
+    /** 普通字符串字面量内的转义：反斜杠先转（否则会把后加的转义符再转一次），再转双引号。 */
+    private fun escapePlain(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
 
     /** 行首缩进（[offset] 所在行的前导空白）。 */
     private fun lineIndentAt(document: com.intellij.openapi.editor.Document, offset: Int): String {
@@ -383,6 +457,9 @@ class FormatSourceSqlAction(original: AnAction? = null) : AnAction() {
         const val ACTION_ID = "cn.song.mybatisplus.visualizer.FormatSourceSql"
 
         private const val NOTIFICATION_GROUP_ID = "cn.song.mybatisplus.visualizer.preview"
+
+        /** 普通字符串形态多行写回的续行缩进（IntelliJ Java 默认续行缩进 8 空格；纯排版不进取值）。 */
+        private const val CONTINUATION_INDENT = "        "
 
         /** 可格式化 XML 标签：mapper 语句 + `<sql>` 片段。 */
         val FORMATABLE_XML_TAGS = setOf("select", "insert", "update", "delete", "sql")
