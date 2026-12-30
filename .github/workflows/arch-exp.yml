@@ -31,13 +31,14 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: 'baseline＝各腿自编译（对照）｜skipx＝-x 跳过编译｜skipx-cc＝再叠加配置缓存恢复'
+        description: 'baseline＝各腿自编译（对照）｜skipx＝-x 跳过编译｜skipx-cc＝再叠加配置缓存恢复｜single＝单 job 编译+全部测试'
         required: true
         type: choice
         options:
           - baseline
           - skipx
           - skipx-cc
+          - single
         default: baseline
       shard_count:
         description: '分片数（缺省 5，与生产一致）'
@@ -145,10 +146,113 @@ jobs:
           compression-level: 1
           retention-days: 2
 
+  # ----------------------------------------------------------------------------
+  # 变体 single：编译与**全部**测试在同一个 job 里跑。
+  #
+  # 为什么这个形态才是正解（skipx / skipx-cc 已经证明的事）：
+  #   `-x` 确实把编译摘掉了（31→26 executed，test(4) 473s→315s，省 158s/腿），
+  #   但 warmup 自己要在**另一个 job** 里全量编译 312~378s —— 那笔钱没人替它分摊，
+  #   于是整轮 857s > 基线 687s，越"优化"越慢。
+  #   根因是「跨 job 编译一次」在数学上就不成立：编译是每个 job 的入场费，
+  #   只要它单独占一个 job，就是纯增成本。
+  #
+  # 本变体把编译与 7 条测试腿放进**同一个 gradle 调用**：
+  #   ./gradlew testShard1..5 testFast(...) —— 编译只付一次，class 天然共享，
+  #   不需要传产物、不需要 -x、不需要配置缓存工件。
+  #
+  # 唯一的真风险（本仓一直因此没敢做）：单 runner 4 vCPU / 16GB 上多片并发的
+  # 负载敏感红。这一点交给仓库自己的 MpvTestLaneLimiter + 内存水位闸门管——
+  # 它会按 free commit 算 lane 数（(free-5)/1.6，cap 3），不够就自动降档，
+  # 不会硬冲。故这里**不设** -PtestShardConcurrency，让闸门自己决定。
+  # ----------------------------------------------------------------------------
+  single:
+    if: ${{ !cancelled() && inputs.variant == 'single' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 检出
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 CI 下载环境
+        run: |
+          $p = 'gradle.properties'
+          (Get-Content -LiteralPath $p) | Where-Object { $_ -notmatch '^systemProp\.(http|https)\.proxy(Host|Port)=' } |
+            Set-Content -LiteralPath $p -Encoding utf8
+          $w = 'gradle/wrapper/gradle-wrapper.properties'
+          (Get-Content -LiteralPath $w -Raw).Replace('mirrors.cloud.tencent.com/gradle/', 'services.gradle.org/distributions/') |
+            Set-Content -LiteralPath $w -Encoding utf8 -NoNewline
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+
+      - name: 准备测试 demo
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File dev-support/test-demo/setup-test-env.ps1 -SkipDb
+
+      # 一条命令跑完全部：编译一次 + 7 条腿（5 分片 + 快桶 2 片）并行。
+      # org.gradle.parallel=true 已在 gradle.properties 里，任务级并行由它负责；
+      # 测试链内部的并发由 mpvTestLaneLimiter 按水位限流。
+      - name: 全量（单 job：编译一次 + 7 腿）
+        timeout-minutes: 55
+        run: |
+          $sliceA = @('-x', 'compileKotlin', '-x', 'compileJava',
+                      '-x', 'compileTestKotlin', '-x', 'compileTestJava')
+          # ⚠️ 这里**不能**再加 -x：本变体就是要让编译发生一次，然后 7 腿共享。
+          # 不加 :buildPlugin —— 本实验只关心「编译一次 + 测试」的墙钟，打包属另一维度
+          # （gate 模式才需要），带上它只会把 6 分钟打包时间混进来，污染对照。
+          $tasks = @(':testShard1', ':testShard2', ':testShard3', ':testShard4', ':testShard5', ':testFast')
+          $common = @('-PgifRecord=false', '--console=plain',
+            '-PtestShardExcludeClasses=cn.song.mybatisplus.visualizer.execute.DataSourceJdbcSmokeTest,cn.song.mybatisplus.visualizer.log.O147RealAgentAcceptanceTest',
+            '-PagentTestExclude=cn.song.mybatisplus.sqlvis.agent.AttachPoolWarmGateTest')
+          $ga = ($tasks + $common -join ' ')
+          Write-Host "gradle args: $ga"
+          pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs $ga
+          exit $LASTEXITCODE
+
+      - name: 读数（逐片）
+        if: ${{ !cancelled() }}
+        run: |
+          for ($i = 1; $i -le 5; $i++) {
+            $dir = "build/test-results/testShard$i"
+            $files = Get-ChildItem -Path $dir -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue
+            $t = 0; $s = 0; $f = 0; $e = 0; $ex = 0.0
+            foreach ($file in $files) {
+              $c = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+              if ($c -match '<testsuite[^>]*tests="(\d+)"') { $t += [int]$Matches[1] }
+              if ($c -match '<testsuite[^>]*skipped="(\d+)"') { $s += [int]$Matches[1] }
+              if ($c -match '<testsuite[^>]*failures="(\d+)"') { $f += [int]$Matches[1] }
+              if ($c -match '<testsuite[^>]*errors="(\d+)"') { $e += [int]$Matches[1] }
+              if ($c -match '<testsuite[^>]*time="([\d.]+)"') { $ex += [double]$Matches[1] }
+            }
+            Write-Host "::notice::shard$i classes=$($files.Count) tests=$t skipped=$s failures=$f errors=$e exec=${ex}s"
+          }
+
+      - name: 上传 XML（供逐位比对）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: exp-xml-single
+          path: build/test-results/testShard*/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 2
+
   test:
     needs: warmup
     # warmup 在 baseline 时被 skip，必须显式放行 skipped（否则整个矩阵静默不跑）。
-    if: ${{ !cancelled() && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
+    # single 变体自己一条命令跑全部，这两个矩阵必须让位，否则同一批测试跑两遍。
+    if: ${{ !cancelled() && inputs.variant != 'single' && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -250,7 +354,7 @@ jobs:
 
   fast:
     needs: warmup
-    if: ${{ !cancelled() && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.variant != 'single' && (needs.warmup.result == 'success' || needs.warmup.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
