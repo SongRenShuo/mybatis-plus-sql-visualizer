@@ -29,6 +29,7 @@
   2. **本版块内禁全角 `（ ） ：`**——已由上面 `check-change-notes.py` 的 C6 在 tag 前静态覆盖（内容与 `patchPluginXml` 注入 `plugin.xml` 的同源，`mpv-release.gradle.kts:23-26`）。
   `plugin-change-notes.html` 本版块与 `update/preview.update.json` 的 `changeNotes` 逐字一致——该判据现已由 `check-change-notes.py` 的 C7 机器覆盖，不再是纯人工；红了改文案重提交，别往下走。
 - **用户可见更新日志的条目顺序＝新功能在前 → 修复其次 → 优化/提速收尾（2026-11-19 用户口径，v2026.11.19-beta.1 首次按此执行并发现此前无成文条款）**。适用四处用户可见面：`plugin-change-notes.html` 本版块、`preview.update.json` 的 `changeNotes`、发行说明的「这一版有什么」、Gitee 发行正文。混装条目（一条里既有修复又有新功能）按主要性质归类，新功能成分优先。注意时序：**已发 zip 内嵌的 `plugin.xml` 描述是打包瞬间的文本**——发行后才发现顺序不对，只改仓库内 `change-notes.html` / `preview.update.json`（自更新对话框实际展示源是 Gitee raw 的 preview，PATCH 正文即可生效）并在落账里说明「zip 内嵌文本随下版」，不为排序单独 tag 前移。
+- **单行宜短，每条 `<li>` ≤40 字（2026-12-30 用户口径「现在给用户看的更新日志每行有点长了」）**：每条只留一句核心信息，不堆逗号串联的多段细节；累计内容与「新功能 → 修复 → 优化」顺序不变，细目留给内测说明与 CHANGELOG。先例：`v2026.12.30-beta.2` 把累计 7 条从 54~92 字（平均 74.6）压到 27~39 字（平均 33.4），C6/C7 判据照跑。
 - **产物级判据由 CI 在 `:buildPlugin` 后对真正发布的那份 zip 再查一遍（额外防线，不是替代）**：`python -I dev-support/inspect-plugin-zip.py --version {版本}`（版本号由 `--print-version` 取），核 jar 名 / `plugin.xml <version>` / `MANIFEST Version` / change-notes 是否真的编进 zip / 本版块全角零命中。源码级过了不代表字节进了产物，两道都要绿。
 - **为什么卡在建版之前**：文案会被 `patchPluginXml` 编进 zip 内的 `plugin.xml`，发出去再发现只能 tag 前移 + 双通道重发。2026-11-09 实际发生——GitHub Release `438955517` / Gitee 发行版 `1290785` 带着全角括号文案上线，改文案后 tag 从 `65e03bae` 前移到 `f9c5b0c3` 并重跑门禁重发。
 - changeNotes / preview.update.json / CHANGELOG / 发行说明四处承担对外可见性；description 与市场页是纯能力陈列，不承担「最近更新」播报（2026-09-12 定案）。
@@ -220,9 +221,9 @@
   （一轮跑的时长），过期自动重拉；`--tag` 显式指定的场合**一律现场拉取**。此前缓存永不过期，
   导致「刚建完发行版就镜像」被旧清单过滤成 `没有匹配的 tag`（看着像 tag 命名问题），批量模式还会
   **静默漏镜像**缓存之后发布的版本。排障时先看脚本开头是否打印「拉取 Gitee releases…」。
-- [ ] RC-R2b **SEC-10 签名/摘要回填 preview（会话侧，release/publish CI 跑完后、RC-R3 之前）**：CI publish job 用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary + `plugin-signature` 产物；`gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json`（供 RC-R3 用户整份拷进 update.json）。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。仅 SEC-10 已上线版本适用；`update.json` 仍归用户，会话不碰。
+- [ ] RC-R2b **SEC-10 签名/摘要回填 preview（会话侧，release/publish CI 跑完后、RC-R3 之前）**：CI publish job 用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary + `plugin-signature` 产物；`gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json`（供 RC-R3 用户整份拷进 update.json）。**回填后必须随落账提交 `git add update/preview.update.json`，提交前用 `git diff --cached --name-only` 回读确认**（2026-12-30 `fdf76c2b5` 改了 preview 却漏 add，HEAD 里 preview 停在物料态无签名）。若用户自行手改 `update.json` 但未带这两项，经用户明确授权可只补这两字段（不碰其余内容），并核 `update.json == preview.update.json`。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。仅 SEC-10 已上线版本适用；`update.json` 仍归用户，会话不碰。
 - [ ] RC-R3 update.json 收尾（**仅用户本人操作，AI 会话一律不得代改**）：发行后由用户独立单文件提交 `preview.update.json → update.json`（Gitee raw 为自更新清单源）。判据：`update/update.json` 的 version 与 downloadUrl 指向本版 tag 路径，浏览器打开 downloadUrl 能下载。会话侧的发行职责止于 RC-R2 + RC-R7 回读通过，报告里只写「update.json 待用户手改」。
-- [ ] RC-R3b 内测清单推进（RC-R3 之后做；`update/plugins.xml` 与 `update/update.json` 必须指向同一个内测版）：把本版 zip 单独放进一个空目录，`python -I dev-support/repo/gen-plugins-xml.py --dist-dir <该目录>`，再跑 `python -I dev-support/repo/validate-plugins-xml.py`，清单与 `update.json` 同批提交。判据：校验器退出码 0。**别用生成器的默认参数**——正式版发出去之后包目录里语义序最新的是正式版包，默认运行会把正式版写进内测清单（校验器同样判红）。这一步会话侧可以代跑（生成器只从包里读事实，不手填），`update.json` 仍归用户本人。反例：2026-12-13 回看，清单停在 `2026.12.10-beta.1` 而 `update.json` 已是 `2026.12.12-beta.1`，其后唯一的一个内测版没有重生成，线上 raw 清单也一直是旧条目；当时校验器对「版本不同」只报 `[INFO]`，现已改成判红。用法与读数见 `dev-support/repo/README.md` §1.1 / §1.2。
+- [ ] RC-R3b 内测清单推进（RC-R3 之后做；`update/plugins.xml` 与 `update/update.json` 必须指向同一个内测版）：把本版 zip 单独放进一个空目录，`python -I dev-support/repo/gen-plugins-xml.py --dist-dir <该目录>`，再跑 `python -I dev-support/repo/validate-plugins-xml.py`，清单与 `update.json` 同批提交。判据：校验器退出码 0。**别用生成器的默认参数**——正式版发出去之后包目录里语义序最新的是正式版包，默认运行会把正式版写进内测清单（校验器同样判红）。这一步会话侧可以代跑（生成器只从包里读事实，不手填），`update.json` 仍归用户本人。反例：2026-12-13 回看，清单停在 `2026.12.10-beta.1` 而 `update.json` 已是 `2026.12.12-beta.1`，其后唯一的一个内测版没有重生成，线上 raw 清单也一直是旧条目；当时校验器对「版本不同」只报 `[INFO]`，现已改成判红。用法与读数见 `dev-support/repo/README.md` §1.1 / §1.2。**用户手改 `update.json` 后先核 `version` 与本地/线上包一致（sha256 与 `plugins.xml` 的 `size` 同源同一包）再跑生成器**；`UpdateChannelSyncGuardTest` 会在 CI 判两份清单同版，只推其一会红。
 - [ ] RC-R4 Marketplace 上传：`build/distributions/*.zip` 经网页表单上传（首次必须网页手工；后续可 `./gradlew publishPlugin -PintellijPlatformPublishingToken=…`）。表单：Apache-2.0 + 源码链接 **`https://github.com/SongRenShuo/mybatis-plus-sql-visualizer`**（2026-10-22 起改填 GitHub 镜像；Gitee 仍为主仓）+ tags + 截图（1200×760）。
 - [ ] RC-R5 后台 listing 确认：上传后在 Marketplace 后台确认 listing 显示名已同步为 SQL Visualizer，页面 slug URL 不变。
 - [ ] RC-R6 后台审核状态确认：作者后台（https://plugins.jetbrains.com/author/me）→ My Plugins → 版本列表，核对 Pending 版本号与内容；预期内等放行，误传则后台撤回（撤回不可逆，处置前截图留档）。判据：Pending 清零或结论留档。**上传成功 ≠ 公网已生效**：审核期内 `GET /api/plugins/33633/updates` 与插件页仍显示上一版（2026-11-10 实测：正式版已上传，端点仍是 2026.11.8），这是正常状态，别据此判「上传失败」；正式版的公网生效只认该端点出现新版本号。
@@ -273,11 +274,16 @@ git tag -l "{本次版本号}"
 curl -s "https://gitee.com/api/v5/repos/SongRenShuo/mybatis-plus-sql-visualizer/releases/tags/{本次版本号}" | python -m json.tool | grep -E '"tag_name"|"name"'
 
 # 3. Marketplace 侧按 §四 三档判定
+# 4. release 轮还需核 GitHub Actions run 结论与各 job（publish/registry 可能是 skipped 而非 failure）
+export GH_TOKEN=$(python -c "import json;print(json.load(open('.local/github-token.json',encoding='utf-8'))['github_personal_access_token'])")
+HTTPS_PROXY=http://127.0.0.1:7890 gh run view {run_id} --json conclusion,jobs --jq '{conclusion,failed:[.jobs[]|select(.conclusion=="failure")|.name],skipped:[.jobs[]|select(.conclusion=="skipped")|.name]}'
 ```
 
 - 三者全无 → 按记忆续跑前仍先 `git status` / `git log` 核对发行提交是否在场，再从 RC-P1 起走。
 - 部分在场 → 只补缺的那一段；Gitee 旧发行版附件不可改，版本号落位过的场景建新 tag 新发行版（同日内测走 `-beta.N`）。
 - Marketplace 侧已上传但 API 不可见 → 按 §四 第三档走后台人工确认，不要直接再传（同版本号重复上传会被拒）。
+- **外部瞬时 403 / 网络故障（2026-12-30 `52678524788`、`52657732897` attempt 1）**：`test (1)` 在 `:testCompileClasspath` 解析 Maven Central 返回 403，测试代码一行未跑，判为环境故障而非文案/代码回归；核三者与发行提交在场后用 **`gh run rerun {run_id}` 整轮重跑**（配合 `python dev-support/ci-status.py wait {run_id} --timeout-min 40` 后台等待）。**禁 `--failed`**：`publish`/`registry` 因 `gate` 失败是 `skipped`，`--failed` 只重跑失败腿，GitHub Release 不会创建。
+- **中断后只缺 Gitee 同步（2026-12-30）**：CI 等待期按 §9b 回填构建记录行后工作树已脏，`release-beta.ps1 -SkipCi -SkipGitee` 会被前置闸门（`git status --porcelain` 全空）拦下；直接跑 `python dev-support/gitee-release.py --version {版本} --notes {notes路径} --prerelease --from-github --yes` 与 `--verify-only --yes`。下载报 `RemoteDisconnected` 由 `Range` 断点续传自愈，不算失败。
 
 ## 七、事故登记（T-RC-05 复盘，两个案例都在册）
 

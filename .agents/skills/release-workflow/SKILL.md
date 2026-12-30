@@ -70,6 +70,7 @@ git reset HEAD                          # 必须！同步主 index 到 HEAD
 
 - 新块置顶时同批删上一块那行评分引导句，句末 ≤60 字中性措辞；块内禁全角 `（ ） ：`；`@注解名` 用 `<code>` 包裹（LESSONS L27）。
 - 用户可见更新日志的条目顺序＝**新功能在前 → 修复其次 → 优化/提速收尾**（2026-11-19 用户口径，v2026.11.19-beta.1 首次执行）。适用四处：change-notes 本版块 / preview.changeNotes / 发行说明「这一版有什么」/ Gitee 正文；混装条目按主要性质归类。
+- **单行宜短，每条 `<li>` ≤40 字**（2026-12-30 用户反馈「现在给用户看的更新日志每行有点长了」，`v2026.12.30-beta.2` 把累计 7 条由 54~92 字 / 平均 74.6 压到 27~39 字 / 平均 33.4）：每条只留一句核心信息，去掉逗号串联的多段细节堆砌；累计内容与「新功能 → 修复 → 优化」顺序不变，C6/C7 机器判据照跑，细目留给内测说明与 CHANGELOG。
   - **累计条目必须按性质归位，不许整块追加**（2026-11-27 用户报障，v2026.11.27-beta.1 踩到）：内测系列要求「内容累计」（上一发的能力并入本发块），但**并入 ≠ 追加在末尾**。整块贴到 `<ul>` 尾部会让上一发的新功能/修复落到本发的优化段之后，读者看到的顺序就成了「优化 → 新功能 → 修复」。正确做法：先把本发与上一发的全部条目合成一张表，逐条标性质（新功能/修复/优化），再按「新功能 → 修复 → 优化」整体重排；`CHANGELOG.md` 的 `### Added` / `### Fixed` / `### Changed` 分节天然有序，重排后**逐条对照三处清单（html `<li>` / preview.changeNotes / 内测说明编号）条数与顺序一致**，`check-change-notes.py` 的 C7 只比对本版 `<li>` 与 preview 逐条相等，**看不出跨分区错位**，所以这条只能靠人工对三处。
   - 已发 zip 内嵌描述是打包瞬间文本——发行后才发现顺序问题，只改仓内 `change-notes.html` / `preview.update.json` + PATCH Gitee 正文并在落账说明「zip 内嵌随下版」，不为排序 tag 前移（详版：发行检查清单 §1.2）。PATCH 只改正文时**别用 `gitee-release-update.py`**（它会删附件重传），直接 by-id `PATCH /releases/{id}` 传 `tag_name` / `name` / `body` / `prerelease` 四字段，漏 `prerelease` 会把内测版静默改成正式版。
 - 源码级机器判据必须跑在 `git tag` 之前（LESSONS L25；`release-beta.ps1` 的 gates 就是下面两条、本地零 Gradle）：
@@ -206,6 +207,8 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 ## 8. 失败与回退
 
 - 工作流失败 ≠ 发布失败；pending 身份在场时禁止盲目重跑。先按 §1.6 核三者，再按清单 §六：三者全无 → 仍先 `git status`/`git log` 核对发行提交在场，从 RC-P1 起走；部分在场 → 只补缺的那段；Marketplace 已上传但 API 不可见 → 按 §7 第三档后台确认，不要直接再传（同版本号重复上传会被拒）。
+- **外部依赖瞬时 403 判为环境故障，不算发行文案/代码回归**（2026-12-30 `52678524788` release、同日 `52657732897` gate attempt 1）：`test (1)` 在 `:testCompileClasspath` 解析 Maven Central 返回 `403 Forbidden`（`mybatis-plus-join-core:1.5.9`、`ibatis-sqlmap:2.3.4.726`），测试代码一行未跑。先核三者与发行提交在场，再用 **`gh run rerun <run_id>` 整轮重跑**，配合 `python dev-support/ci-status.py wait <run_id> --timeout-min 40` 后台等待（自带超时边界）。**禁用 `gh run rerun --failed`**：release 轮里 `publish` / `registry` 因 `gate` 失败是 `skipped` 而非 `failure`，`--failed` 只重跑失败腿会让 GitHub Release 永不创建，得再补一次 `mode=release` 全量重跑。
+- **中断后补 Gitee 同步别再走 `release-beta.ps1 -SkipCi -SkipGitee`**（2026-12-30 踩到）：CI 等待期按 §9b 把构建记录行回填进内测说明后，工作树已脏，`release-beta.ps1` 的前置闸门要求 `git status --porcelain` 全空，会直接中止。此时直接跑缺的两步：`python dev-support/gitee-release.py --version {版本} --notes {notes路径} --prerelease --from-github --yes` + `python dev-support/gitee-release.py --version {版本} --prerelease --verify-only --yes`。下载若报 `RemoteDisconnected`，脚本的 `Range` 断点续传会自愈（12-30 同步 3 次续传后 sha256 仍与 GitHub 逐字节一致），不算失败。
 - tag 前移重发（文案/代码改了）：`git tag -f {版本}` → `git push -f origin {版本}`（双推走 `push-all.ps1 -Tags`，建议 `--force-with-lease` 口径）→ `gitee-release.py … --replace`。tag 前移不删发行版，仅 ref 被删除才联动删（`Gitee自动发行工作流-说明文档.md:109-114`）；改完回读 `target_commitish` 是否落到新提交。
 - 同 tag 再建报 400 → `--replace`（先删后重建）；只撤版用 `--delete-only`，它不动远端标签（删标签才连坐删发行版）。
 - 同日第二轮内测：旧发行版附件不可改，另起 `-beta.N+1` 新 tag 新建发行版，两版共存。
@@ -218,6 +221,7 @@ curl -s https://plugins.jetbrains.com/api/plugins/33633 | python -m json.tool | 
 2. 若只有 Gitee 正文需要补构建记录行：用 by-id `PATCH /releases/{id}` 只改 body（三字段必带），GitHub 正文由 CI 模板生成已自带该行，不要动附件。
 3. 核对 `update/preview.update.json` 指向本版；`update/update.json` 由用户本人独立单文件提交 `preview → update`（Gitee raw 是自更新清单源），会话报告只写「待用户手改」（清单 RC-R3、AGENTS.md 第 7 条）。
 3b. **SEC-10 签名回填（release/publish CI 跑完后、用户 copy 之前，会话侧）**：CI publish job 已用 secret `UPDATE_SIGNING_KEY` 对最终 zip 做 Ed25519 detached 签名，Base64 打在 Job Summary 与 `plugin-signature` 产物里 → `gh run download <run_id> -n plugin-signature` 取 `signature`；`sha256` = 对**发布出去的那个 zip** 算 64 位小写 hex（`certutil -hashfile <zip> SHA256` 转小写 / `sha256sum`，须与签名针对的 zip 逐字节一致）。把 `sha256` + `signature` 回填进 `preview.update.json` 后，再交用户整份拷 `preview → update.json`（update.json 仍只用户改）。运行时语义：缺失仅 WARN 放行、声明却对不上则拒装；Gitee 自签通道建议都填。此项仅在 SEC-10 已上线的版本生效。
+   - **回填必须随落账提交 `git add update/preview.update.json`，提交前用 `git diff --cached --name-only` 回读确认**（2026-12-30 `fdf76c2b5` 改了 preview 却漏 add，HEAD 里 preview 仍停在物料态、无 sha256/signature，直到用户手改 `update.json` 才发现）。若用户自行手改 `update.json` 但未带这两项，经用户明确授权可只补 `sha256` + `signature`（不碰其余内容），并保证 `update.json == preview.update.json` 且 sha256 与 `plugins.xml` 的 size 同源同一包。
 4. Marketplace 侧按 §7 三档记结论；在审状态每轮调研复读旗标。
 5. `parallel_tasks.py done --name release-<版本>` 注销登记（禁裸 done）。
 6. 若为 beta 系列：下一发 beta 重复本流程，changeNotes 块替换为本发累计内容。
