@@ -7,7 +7,7 @@
 | 文件 | 内容 | 文章/文档站用途 |
 |---|---|---|
 | `callsite-zoom.png/.webp` | 255–259 行 + 257 行 gutter 两枚图标（左紫色 Q 预览、右红色跳转箭头）2× 放大 | **文章主图**，一眼看清「调用处两枚图标」 |
-| `callsite-settings.png/.webp` | Settings → Tools → SQL Visualizer → UI and Actions 两枚新开关勾选态 | **文章设置图**，给出开关位置与名称 |
+| `callsite-settings.png/.webp` | Settings → Tools → SQL Visualizer → UI and Actions 完整设置页，两枚新开关勾选态 | **文章设置图**，给出开关位置与名称 |
 | `callsite-gutter.png/.webp` | 完整 IDE 画面，257 行两枚图标 + 完整上下文 | 文档站整屏示意 |
 | `callsite-preview.png/.webp` | 点左图标弹出的「SQL Visualizer - SQL 预览」，头行 `预览解析用 ID: select.selectUserListByXml`，动态条件 3 项 + 参数 3 项 + 完整 SQL 18 行 | 文档站「预览」步骤图 |
 | `callsite-jump.png/.webp` | 点右图标跳到 `UserMapper.xml:25:17`，光标落在 `selectUserListByXml` id 上 | 文档站「跳转」步骤图 |
