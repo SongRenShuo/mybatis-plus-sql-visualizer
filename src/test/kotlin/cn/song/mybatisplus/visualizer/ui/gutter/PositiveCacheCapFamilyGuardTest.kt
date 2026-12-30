@@ -34,7 +34,7 @@ import java.io.File
  * 超帽整包清空、不设 LRU（条目极轻，清空比重排便宜；样板 = `HqlForwardedParamIndex.cache`）。
  * 清空代价：正缓存重查一次索引；日志去重集可能多记一条 INFO。**均无正确性影响**。
  */
-class PositiveCacheCapGuardTest2 {
+class PositiveCacheCapFamilyGuardTest {
 
     // ------------------------------------------------------------------
     // 帽常量对齐（家族统一 512）
