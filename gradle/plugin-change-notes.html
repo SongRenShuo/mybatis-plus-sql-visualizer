@@ -1,7 +1,8 @@
-<h2>v2026.12.29-beta.1</h2>
+<h2>v2026.12.30-beta.1</h2>
 <ul>
     <li>编辑器右键新增格式化注解与XML中的SQL动作, 支持Select等注解字面量与mapper XML语句体就地格式化, 动态标签骨架与占位符原文逐字节保留, 单步Ctrl+Z整体回退</li>
     <li>Ctrl+Alt+L按光标位置条件接管, 光标在注解或XML源码SQL区域时就地格式化, 其余位置逐字节委托IDE原生Reformat, 键位跟随活动keymap且不新增设置开关</li>
+    <li>注解SQL格式化写回形态跟随原字面量, JDK8普通字符串不再产出text block, 其余段连同加号与空串一并删除, 原文本块源行为不变</li>
     <li>回滚SQL带引号主键匹配修复, 主键列匹配前归一化标识符引号与表点列, 传id可匹配双引号 反引号与方括号形式不再误报未提供主键列</li>
     <li>MCP工具省略可选参数调用失败修复, 动态壳类补上Kotlin默认参数的静态桥, 9个带默认参数的工具省略可选参数不再报错</li>
     <li>日志转SQL粘贴后自动还原, 输入区贴入日志400ms后自动转出SQL, 提示文案补齐MyBatis Hibernate JdbcTemplate ShardingSphere四族格式</li>
