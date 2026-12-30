@@ -170,4 +170,68 @@ C1 落地后跑一次，缺权应归零。验收：`grep -vc '^#' dev-support/te
 
 ## 八、实施记录
 
-（待回填）
+### 批次 P1-B2 外部护栏桶拆两片 — ✅ 已落地并实测验收（`98cd28ee1`）
+
+- 改 `buildSrc/src/main/kotlin/mpv-testing.gradle.kts`：`testExternal` 拆为
+  `testExternal`（5 类签名/现实性）+ `testExternalSourceScan`（源码扫描 2 类），
+  两条腿共用 `registerExternalChunk()` 任务体（classpath 三段构造/强制重跑/round-start/END 锚点
+  四处都是踩过坑的，抽函数避免两份漂移）。
+- 配置期两道 `require` 钉住红线：子集并集 == `testExternalClasses` 全集、两子集互斥。
+  类集与断言零改动，只换执行拓扑。
+- 文档/报告面同步：`testShards` 聚合 `dependsOn("testExternalSourceScan")`（**必须挂**，
+  否则源码扫描族在全量里静默不跑——分片桶已把它们剔除）；聚合报告 `dropLast(1)` 改
+  `dropLast(externalTailDirCount)`，保住「末位=外部桶」语义。
+- **实测读数**（并发跑两腿，`--max-workers=3`）：
+
+| 腿 | 类数 | 用例 | 耗时 |
+|---|---|---|---|
+| `testExternal` | 5 | 14 | 36.8s |
+| `testExternalSourceScan` | 2 | 18 | 62.7s |
+| **合计** | **6** | **32** | **62.7s（墙钟）** |
+
+  旧单任务基线：6 类 / 32 例 / 118.0s。**用例数与失败数是 32/0，与旧形态逐位相等**；
+  墙钟 118s → 62.7s（−47%），由 `EnumReachabilityGuardTest`（59.8s）决定，另 5 类被完全摊平。
+- 三次运行记录（含一次失败排查）：首次两腿并发报 `Gradle Test Executor 1 FAILED` 且只出 3 个
+  XML；随后单跑两腿各绿、再并发也绿 ⇒ **首次失败是冷 `buildSrc` 重编译窗口下的瞬态**，
+  非拆分引入（同窗口 `compileTestKotlin` 也因并行会话改 `src/test` 失败过一次，重跑即绿）。
+  未做「3 轮无 flake」的完整观察（用户未授权跑多轮全量，如实记录）。
+
+### 批次 P0-A1 CI 编译产物跨腿复用 — 🟡 已实现，**开关默认 off，等价性未验**
+
+- 新增 `warmup` job（`if: vars.MPV_WARMUP == 'on'`）：只跑
+  `:compileKotlin :compileJava :compileTestKotlin :compileTestJava :processResources`，
+  上传 `warmup-outputs`。
+- `test` / `fast` 两 job 加 `needs: [warmup]` + `if: always() && !cancelled() &&
+  (needs.warmup.result == 'success' || 'skipped')`，并在缓存步骤后加 `download-artifact`。
+  warmup 跳过或失败时各腿**回到自己从头编**的旧形态，不因缺产物报错。
+- **只传编译产物，刻意不含项目级 `.gradle/`**——2026-11-05 run#8 `ClosedFileSystemException`
+  的可疑面；`build-plugin.yml` 的 `build-outputs` 至今只传产物且 verify/marketplace 一直复用无事故，
+  本处同口径。
+- **未验项（如实列出）**：A1 的等价性判据是「每腿 tests/skipped/failures 三重恒等」，
+  必须 `MPV_WARMUP=on` 与 `off` 两轮真实 CI 比对，本地无法复现 runner 条件。
+  故开关默认 off，未转正、未声称收益。
+
+### 批次 P2-C1 权重画像闭环 — 🟡 已实现，端到端未验
+
+- `push-test.yml`：5 分片腿 + 2 快桶腿各加「上传本轮测试 XML」（`shard-xml-N` / `fast-xml-N`，
+  `!cancelled()` 保留红轮样本，`retention-days: 3`）。
+- 新增 `dev-support/ci/refresh-weights-from-ci.ps1`：选最近成功 run → 拉全部 XML →
+  按 `testShardN`/`testFast` 布局落盘 → 复用 `weight-refresh.ps1`（`-ResultsDir` 为接缝，
+  解析/中位数/S3 拆分求和/污染闸逻辑零重复）。
+- **已验证**：脚本 `-WhatIf` 本地跑通（正确选出 run、正确算路径）；
+  顺手修掉一个真 bug —— 初版把参数数组命名为 `$args`（PowerShell 自动变量，静默破坏 splatting），已改 `$refreshArgs`。
+- **未验项**：真实下载与写盘必须有含新上传步骤的 CI 轮才能验。
+
+### 未实施（本轮明确不做）
+
+- **P0-A2 加片**：A1 等价性未验前加片没有意义（旧「多一腿只多烧固定成本」的前提尚未被实测推翻）。
+- **P1-B1 `testShardTail` 去串行**：**立项时判断有误，已撤销**。原以为是「过度保守的定序」，
+  读码后确认 `serialTailClasses` 是 `LogEntryRailPerfTest` / `LogPipelinePerfTest` 两个**计时断言类**，
+  其存在的理由正是「在限流并发 + verifier JVM 同场下会假红」，把 `mustRunAfter` 放宽会直接摧毁
+  它存在的目的。**不动。**
+- 本地 `releaseGate` 编排（market 已是地板，压它只能减目标版本 = 红线）。
+
+### 门禁读数
+
+- `:test --tests GuardSelfTestCoverageMetaGuardTest`：**tests=8 / skipped=0 / failures=0 / errors=0，BUILD SUCCESSFUL**。
+- 全量交 CI（AGENTS.md §2）。本轮**未 push**（A1 默认 off，推送只为看 CI 绿，收益验证需另起两轮）。
