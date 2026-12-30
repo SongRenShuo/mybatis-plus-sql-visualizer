@@ -270,6 +270,82 @@ A1 已证伪，把无用的 warmup 编排合进 master 只会给后来者留陷�
   顺手修掉一个真 bug —— 初版把参数数组命名为 `$args`（PowerShell 自动变量，静默破坏 splatting），已改 `$refreshArgs`。
 - **未验项**：真实下载与写盘必须有含新上传步骤的 CI 轮才能验。
 
+### 换架构实验（2026-12-31，用户「你可以换架构 多试试」）
+
+上轮 A1 证伪的是「传产物让 up-to-date 判定跳过」。本轮换机制，用独立实验 workflow
+`.github/workflows/arch-exp.yml`（**临时文件，验完即删**）在 CI 上跑了四个变体。
+必须在 master 上：GitHub 硬规定 `workflow_dispatch` 只从默认分支识别新 workflow（实测 lane 分支 HTTP 404）。
+
+| 变体 | 机制 | warmup | executed | test(4) 腿 | 整轮 |
+|---|---|---|---|---|---|
+| baseline | 各腿自编译（对照） | — | 31 | 473s | **687s** |
+| skipx | `-x` 摘掉编译 | 312s | **26** | **315s** | — |
+| skipx-cc | 再叠加配置缓存恢复 | 378s | **26** | **229s** | **857s** |
+| single | 编译+全部测试同 job | — | — | — | 见下 |
+
+**✅ 机制层面的结论：`-x` 确实有效。**
+`-x compileKotlin -x compileJava -x compileTestKotlin -x compileTestJava` 把四个编译任务
+**从任务图里摘掉**（不是靠 up-to-date，是显式不做），实测 `31 → 26 actionable tasks executed`，
+test(4) 从 473s 降到 315s（省 158s），叠加配置缓存恢复后再降到 229s（省 244s）。
+这与 A1 的失败形成清晰对照：**同一个目标，靠「让工具判定可以跳过」不行，靠「不让它加入图」可以。**
+
+**❌ 但跨 job 的账永远亏。**
+warmup 要在**另一个 job** 里全量编译 312~378s，这笔钱没人分摊：
+skipx-cc 整轮 **857s > baseline 687s**，越「优化」越慢。
+根因是「编译」是每个 job 的入场费——只要它单独占一个 job，就是纯增成本，
+省下的时间必然小于它自己花的。**这解释了 A1 与本次 skipx 为什么都亏，且亏法不同：
+A1 是省不下来，skipx 是省下来了但没人替它付。**
+
+**配置缓存不可跨任务集复用**（顺带查实）：
+warmup 跑 `:compileKotlin ...`、测试腿跑 `:testShardN`，两者的 configuration-cache 条目
+按「启用任务集合」分条存储，任务集不同则缓存不可命中——实测日志仍是
+`Calculating task graph as no cached configuration is available`，工件传了 1.2MB 也没用。
+
+**single 变体（编译 + 全部测试同一条 gradle 调用）—— ❌ 慢 2.6 倍，同样不可行。**
+
+理论上是针对上述数学问题的正解形态（编译只付一次、class 天然共享、不需要传产物）。
+实测（run `52797326941`，success）：
+
+| 段 | 起止 | 耗时 |
+|---|---|---|
+| 配置 + buildSrc | 17:01:51 → 17:02:51 | 60s |
+| `:compileKotlin` | 17:04:43 | — |
+| `:compileTestKotlin` | 17:07:11 → 17:08:29 | 78s |
+| `:testShard1` | 17:08:32 → 17:11:40 | 188s |
+| `:testShard2` | 17:11:44 → 17:15:51 | 247s |
+| `:testShard3` | 17:15:51 → 17:19:00 | 189s |
+| `:testShard4` | 17:19:00 → 17:22:43 | 223s |
+| `:testShard5` | 17:22:43 → 17:27:02 | 259s |
+| `:testFast` | 17:27:02 → 17:32:06 | 304s |
+| **合计** | — | **29m28s（1768s）** |
+
+对照 baseline 687s ⇒ **慢 2.6 倍**。
+
+**根因（这条是架构天平的另一端）**：`mpv-test-lane: maxParallelLimit=2` —— CI runner 只有
+4 vCPU / 16GB，内存水位闸门算出只能开 **2 lane**，于是 5 个分片被串成**两波**排队跑
+（上表时间戳可见严格串行：每片 ~190-260s 一个接一个）。多 job 架构的价值恰恰在于
+**每片独占一个 runner、5 片真并行**。
+
+### 架构结论（三条路的账一起算完）
+
+| 路线 | 机制 | 结果 |
+|---|---|---|
+| A1 传产物 | 让 up-to-date 判定跳过 | ❌ 零跳过，净慢 213s（L198） |
+| skipx 跨 job `-x` | 显式摘掉编译任务 | ⚠️ 机制有效（31→26 executed，省 158s/腿），但 warmup 另占一 job，整轮 857s > 687s |
+| single 单 job | 编译与测试同 job | ❌ 限流只给 2 lane，5 片排队，1768s（慢 2.6 倍） |
+
+**三条路都走不通，且各有各的不可行原因**：
+- 跨 job 共享编译产物：Gradle 不认（要 `.gradle/` 执行历史），补传又撞 zip-FS 竞态 + build cache 红线。
+- 跨 job 「先编译再分发」：编译是每个 job 的入场费，单独占一个 job 就是纯增成本。
+- 单 job 多片：CI runner 核数不够（4 vCPU → 2 lane），并行度反而从 5 掉到 2。
+
+**唯一还没试、但方向明确的一条**：把编译产物与**配置缓存**放进 runner 的持久缓存
+（`actions/cache` 或自托管 runner 的 workspace），让「第 N 轮的第 1 条腿」复用上一轮第 1 条腿的
+`.gradle/` 执行历史。原理上不触碰 zip-FS 竞态（同 job 内不跨 job 搬），但需要仓库级
+cache 策略调整与命中率验证——**属基础设施改造，不在编排层，单独立项才有意义**。
+
+`.github/workflows/arch-exp.yml` 是**临时实验文件**，四个变体全部跑完，**已删除**。
+
 ### 未实施（本轮明确不做）
 
 - **P0-A2 加片**：A1 等价性未验前加片没有意义（旧「多一腿只多烧固定成本」的前提尚未被实测推翻）。

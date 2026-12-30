@@ -2845,6 +2845,22 @@ A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
 
 **正例**：动 CI 复用前先问「Gradle 凭什么判定这个任务可以跳过？」答案必须是 `.gradle/` 执行历史，而不是「产物在不在」。想验证只需看 `actionable tasks: N executed` 里 executed 是不是 N —— 零跳过就是零收益，别只看产物下载成功。**反例**：把「下载了产物」当成「跳过了编译」（run#10 的 `build-outputs` 早就下发了，test(4) 仍从头编 `compileKotlin 1m02 + jar 30s + compileTestKotlin 28s`，当时也是这个误判）。
 
+**2026-12-31 补记：另两条路也实测封死（三条合起来才叫「架构已探明」）**
+
+| 路线 | 机制 | 实测结果 |
+|---|---|---|
+| 传产物（本条） | 让 up-to-date 判定跳过 | ❌ 零跳过，净慢 213s |
+| 跨 job `-x` | 显式摘掉编译任务（`-x compileKotlin ...`） | ⚠️ **机制有效**（`31→26 executed`，test(4) 473s→315s，省 158s/腿），但 warmup 另占一 job 要 312~378s，整轮 **857s > 基线 687s** |
+| 单 job 全量 | 编译与 7 腿同一条 gradle 调用 | ❌ `maxParallelLimit=2`（4 vCPU 水位只给 2 lane），5 片串成两波，**1768s，慢 2.6 倍** |
+
+三条各有一个不同的死因，别把它们当成同一件事：①跨 job 共享产物——Gradle 不认（要 `.gradle/`
+执行历史）；②跨 job「先编再分发」——编译是每个 job 的入场费，单独占一 job 就是纯增成本；
+③单 job 多片——CI runner 核数不够，并行度从 5 掉到 2。
+
+**顺带查实**：configuration-cache 按「启用任务集合」分条存储，warmup 跑 `:compileKotlin`、
+测试腿跑 `:testShardN`，任务集不同则缓存**永远不命中**（实测传了 1.2MB 工件，日志仍是
+`no cached configuration is available`）。所以「只传配置缓存」这条也不成立。
+
 **推论（比本条更重要）**：每腿 ~200s 固定成本**不是编排没优化，而是 CI 多 runner 架构的固有成本**——每条腿必须建立自己的 Gradle 执行历史。消除它只能换「单 runner 多片并发」（本机受测试链限流，CI 侧未验）或「自托管持久 workspace / 托管 runner 的持久缓存」（基础设施改动），都不在编排层。
 
 **为什么不做成守卫**：判定需要真实 CI 的 `actionable tasks` 读数，本地无法复现 runner 条件；做成静态守卫只能检测「workflow 里有没有 warmup 腿」，那精度为零。故留证 + 两条 workflow 加 ⛔ 标注，靠人评审。
