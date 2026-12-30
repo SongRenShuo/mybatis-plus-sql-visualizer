@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **MCP 工具注册移出 UI 线程（T-PerfSweep37，`b6612f4f5`）**：改为应用级后台池执行，12 个工具的字节码合成与类加载不再占用启动末期 EDT
+- **正缓存家族四处补上限（T-PerfSweep37，`b6612f4f5`）**：iBatis 双向导航与语句性能日志的四个应用级去重集统一 512 上限，长期挂 IDE 不再单调增长
+- **`Ctrl+Alt+L` 接管范围收窄到 mapper XML（T-PerfSweep37，`b6612f4f5`）**：`pom.xml` 等普通 XML 不再被接管，Ctrl+Alt+L 走平台原生行为；行为变化仅限「原本被多余接管、结果相同」的场景
+
 ## [2026.12.30] - 2026-12-30
 
 > 范围＝上一正式版 `2026.12.28`（`4a3ca6d6c`）之后到本版发行提交的全部用户可见增量，即同日两轮内测 `2026.12.30-beta.1`（`1d126b104`）与 `2026.12.30-beta.2`（`7fa2d2ce5`）按能力面合并转正（两段 beta 段由本节取代、内测发行版保留共存，细目见 `docs/发行说明/` 两篇内测说明）。区间 `src/main` 共 11 笔（14 文件 `+1703 / −44`）：FR-0068 全族 7 笔（feat 2 + fix 5）、FR-0067 / FR-0066 / FR-0065 / BB-0010 各 1 笔；`025487bb3`（D340 / D341）只动 `plugin.xml` 描述顺序与 README / 文档，非新能力，归入 Changed 但不算能力增量。两轮 beta 之后到本版发行提交为零 `src/main` 改动。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
