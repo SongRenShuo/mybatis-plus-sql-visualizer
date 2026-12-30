@@ -1998,7 +1998,20 @@ class GuardSelfTestCoverageMetaGuardTest {
 
             ),
             GuardEntry(
-                "ui/gutter/PositiveCacheCapGuardTest2.kt",
+                "convention/TestClassNamingDiscoveryGuardTest.kt",
+                emptyList(),
+                "T-PerfSweep37（2026-12-30）：钉子——测试类文件名必须以 `Test.kt` / `Test.java` 结尾。" +
+                    "`buildSrc/.../mpv-testing.gradle.kts:389` 的类发现只认这两种后缀，`fastBucketClasses`(:419)" +
+                    "与 `discoveredTestClasses`(:837) 都从它派生，故不合规命名的测试类会**同时掉出快桶与 5 个分片**，" +
+                    "本地照常绿、CI 一次都不跑且不报错。本轮实测：`PositiveCacheCapGuardTest2.kt` 因" +
+                    "`endswith(\"Test.kt\")==false` 被静默排除，CI run 52782054209 八 job 全 success 但 artifact 核对" +
+                    "647(分片)+546(快桶)=1193 恰等于权重表类数，我的类不在其中；改名 `PositiveCacheCapFamilyGuardTest` 修正。" +
+                    "判据＝扫 src/test/kotlin 含 `@Test` 却不以 Test.(kt|java) 结尾的文件；断言全部内联在 @Test、" +
+                    "无 Boolean 形态谓词与违规点集合内核，故 decisionFns 留空。" +
+                    "灵敏度＝把任一合规测试类改名为 `...TestX.kt` → 本用例恰红（已实测）。",
+            ),
+            GuardEntry(
+                "ui/gutter/PositiveCacheCapFamilyGuardTest.kt",
                 emptyList(),
                 "T-PerfSweep37 券01+券03 定向单测（2026-12-30）：承 T-PerfSweep36 券01，补齐同族四个漏网成员" +
                     "（IbatisXmlToJava.resolvedIbatisCallKeys、IbatisJavaToXml.resolvedIbatisKeys / optimisticLoggedKeys、" +
