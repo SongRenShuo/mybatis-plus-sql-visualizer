@@ -55,8 +55,22 @@ jobs:
   # 且 verify/marketplace 腿一直复用无事故（该处注释亦写明「约 2.4 分钟是编译」）。
   # 故本轮严格只传产物、**不传项目级 `.gradle/`**，把旧失败的可疑面整块排除。
   #
-  # 开关：repo variable `MPV_WARMUP` = on/off（缺省 off）——回退只需改一个变量，不改代码。
-  # 反向验证：先跑 on/off 两轮，比对每腿 tests/skipped/failures 三重恒等（必须逐位相等）。
+  # 开关：repo variable `MPV_WARMUP` = on/off（缺省 off）。
+  #
+  # ⛔ 【2026-12-30 实测证伪 · A1 不转正，开关永远保持 off，不要打开】
+  # CI 实测（build-plugin run 52784776326，warmup=on，mode=tests）：
+  #   warmup 自身 409s，test(3) 拿到产物后仍 `31 actionable tasks: 31 executed`——**零跳过**，
+  #   buildSrc:compileKotlin 105s + compileKotlin 163s + compileTestKotlin 274s 全部真跑，
+  #   该腿 590s vs 基线 377s，**净慢 213s（+57%）**。
+  # 根因：Gradle 的 up-to-date 判定依赖**项目级 `.gradle/` 的执行历史数据库**
+  # （executionHistory.bin / fileHashes.bin），只传 build/classes + build/kotlin + buildSrc/build
+  # 不足以让它跳过——没有执行历史，Gradle 一律重跑。
+  # 为什么不能补传 `.gradle/`（两条硬阻断）：① 它正是 2026-11-05 run#8 ClosedFileSystemException
+  # 的可疑面（读 243 的 database-plugin.jar 时 zip FS 已被关闭 → 一片红）；② settings.gradle.kts:29
+  # 已刻意关闭 build cache，以免复用陈旧 compileTestKotlin 产物造成成片 NoSuchMethodError 假失败
+  # ——走执行历史复用等于绕回那条被关死的路。
+  # 推论：每腿 ~200s 固定成本是 CI 多 runner 架构的固有成本（每条腿必须自建执行历史），
+  # 不是编排没优化。保留代码只为留证与将来 Gradle 版本实录变化时复测。
   warmup:
     if: vars.MPV_WARMUP == 'on'
     runs-on: windows-latest

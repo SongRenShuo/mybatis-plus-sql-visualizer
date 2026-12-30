@@ -196,7 +196,7 @@ C1 落地后跑一次，缺权应归零。验收：`grep -vc '^#' dev-support/te
   非拆分引入（同窗口 `compileTestKotlin` 也因并行会话改 `src/test` 失败过一次，重跑即绿）。
   未做「3 轮无 flake」的完整观察（用户未授权跑多轮全量，如实记录）。
 
-### 批次 P0-A1 CI 编译产物跨腿复用 — 🟡 已实现，**开关默认 off，等价性未验**
+### 批次 P0-A1 CI 编译产物跨腿复用 — ❌ **已实测证伪，不转正（开关永久保持 off）**
 
 - 新增 `warmup` job（`if: vars.MPV_WARMUP == 'on'`）：只跑
   `:compileKotlin :compileJava :compileTestKotlin :compileTestJava :processResources`，
@@ -207,9 +207,43 @@ C1 落地后跑一次，缺权应归零。验收：`grep -vc '^#' dev-support/te
 - **只传编译产物，刻意不含项目级 `.gradle/`**——2026-11-05 run#8 `ClosedFileSystemException`
   的可疑面；`build-plugin.yml` 的 `build-outputs` 至今只传产物且 verify/marketplace 一直复用无事故，
   本处同口径。
-- **未验项（如实列出）**：A1 的等价性判据是「每腿 tests/skipped/failures 三重恒等」，
-  必须 `MPV_WARMUP=on` 与 `off` 两轮真实 CI 比对，本地无法复现 runner 条件。
-  故开关默认 off，未转正、未声称收益。
+
+**A/B 实测结论（2026-12-30，build-plugin run `52784776326`，`warmup=on`，`mode=tests`）：
+
+| 段 | 起止 | 耗时 |
+|---|---|---|
+| warmup job 自身 | 15:50:00 → 15:56:49 | **409s** |
+| test(3) 配置期 | 15:58:10 → 15:58:53 | 43s |
+| `> Task :buildSrc:compileKotlin` | 15:58:53 → 16:00:38 | **105s** |
+| `> Task :compileKotlin` | 16:00:38 → 16:03:21 | **163s** |
+| `> Task :compileTestKotlin` | 16:03:21 → 16:07:55 | **274s** |
+| test(3) 合计 | — | **590s（9m50s）** |
+
+对比同腿基线（run `52760931041`）：**377s**。**A1 净慢 213s（+57%）。**
+
+**判据**：`31 actionable tasks: 31 executed` —— **零任务被跳过**。产物确实下载到位
+（下载步骤 `name: warmup-outputs` 执行成功，日志可见），但三个编译任务全部真跑。
+
+**根因（这条要记住，避免将来重试）**：Gradle 的 up-to-date 判定依赖**项目级 `.gradle/`
+里的执行历史数据库**（`executionHistory.bin` / `fileHashes.bin` / `buildOutputCleanup`），
+而不是只依赖输出目录是否存在。只传 `build/classes` + `build/kotlin`（增量快照）+
+`buildSrc/build` 不足以让它判定「该任务上次已成功执行」——没有执行历史一律重跑。
+
+**为什么不能补传 `.gradle/`**（两条硬阻断，缺一不可）：
+1. 它正是 run#8 `ClosedFileSystemException` 的可疑面（当时 test(4) 编译期读 243 的
+   `database-plugin.jar` 时 zip FS 已被关闭 → 「Could not find bundled plugin
+   com.intellij.database」，一片红）。
+2. `settings.gradle.kts:29` 已**刻意关闭 build cache**，理由写在注释里：三次实证复用陈旧
+   `compileTestKotlin` 产物造成成片 `NoSuchMethodError` 假失败，只能 `rm -rf build` 重跑整轮。
+   走执行历史复用编译产物等于绕回那条被关死的路。
+
+**结论：A1 双输** —— 传少了不生效（本实测），传 `.gradle/` 复现竞态并触碰「不复用陈旧产物」
+底线。代码保留只为留证与将来 Gradle 版本实录变化时复测，两条 workflow 均已加 ⛔ 证伪标注，
+**不要打开**。
+
+**更重要的推论**：每腿 ~200s 固定成本不是「传输没做对」，而是 CI 多 runner 架构的固有成本
+—— 每条腿都必须建立自己的 Gradle 执行历史。要消除它只能换成「单 runner 多片并发」或
+「自托管持久化 workspace」，两者都不是编排层能解决的（前者 CI 侧未验、后者是基础设施改动）。
 
 ### 批次 P2-C1 权重画像闭环 — 🟡 已实现，端到端未验
 
