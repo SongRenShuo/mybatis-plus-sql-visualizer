@@ -2791,3 +2791,26 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 3. **同 JVM 连跑多个 `BasePlatformTestCase` 子类会 `Gradle Test Executor FAILED`**：本轮四类测试合跑崩过一次、元守卫与另一类合跑崩过一次；`build/test-results/test/` **缺对应 xml 且无 `<failure>` 元素**。判据：先看有没有 xml / 有没有 assertion failure —— 两者都无而 executor 报 FAILED，按 JVM 资源问题排查（分两批跑或单独跑），**不要当代码缺陷去改测试**。本轮单独跑与分两批跑均全绿。
 
 **正例**：看到 `BUILD FAILED` 先分三类归因——① 有 `<failure>` 是断言红（看代码）；② 有 xml 无 failure 是配置/过滤问题；③ **无 xml 是 JVM 层**（资源、缓存、进程争用）。**反例**：把 ③ 当 ① 去改被测代码或测试断言，越改越远（本轮两次差点走这条）。
+
+### L197 新建测试类若文件名不以 `Test.kt`/`Test.java` 结尾，CI 上永远不会跑——而且绿得毫无破绽
+
+**执行者**：`convention/TestClassNamingDiscoveryGuardTest.kt`
+
+**证据**：T-PerfSweep37（2026-12-30）新增 `PositiveCacheCapGuardTest2.kt`。`buildSrc/.../mpv-testing.gradle.kts:389-390` 的类发现只认两种后缀：
+
+```kotlin
+file("src/test/kotlin").walkTopDown()
+    .filter { it.isFile && (it.name.endsWith("Test.kt") || it.name.endsWith("Test.java")) }
+```
+
+而 `fastBucketClasses`（:419）与 `discoveredTestClasses`（:837）**都**从这份清单派生 ⇒ 不合规命名的测试类**同时掉出快桶与 5 个分片**。本地 `./gradlew :test --tests X` 正常全绿（Gradle 自己的过滤器不看文件名），CI 上一次都不执行，且**不报任何错**。
+
+取证方法（这次是靠 artifact 反算才发现的）：CI run `52782054209` 八个 job 全 success，下载三处 artifact —— 分片 `shard-xml-1..5` **647** 个 XML + 快桶 `fast-xml-1..2` **546** 个 = **1193**，恰好等于 `dev-support/test-shard-weights.tsv` 的 **1193** 类（覆盖数闭合）。但 `find . -name "*PositiveCacheCapGuardTest2*"` 为空，而同包的旧类 `PositiveCacheCapGuardTest` 在 `s1/` 有 XML —— 对照成立，结论是「在被发现这一步就丢了」，不是分配失衡。改名 `PositiveCacheCapFamilyGuardTest` 后才会被捞到。
+
+**为什么最危险**：这条缺口的所有常规信号都是绿的 —— 各分片 `BUILD SUCCESSFUL`、`fast (1)` 的「LESSONS × 守卫」step success、8/8 job success。**没有任何地方会为此亮红。**
+
+**正例**：新增测试类后，除本地 `--tests` 跑通外，还要确认它**进了 CI 的类集**。最省事的自证＝查 CI artifact 的 XML 文件名集合（`gh run download -n shard-xml-N` / `fast-xml-N`）里有没有它；本仓已有 `TestClassNamingDiscoveryGuardTest` 把判据前移成构建期红。**反例**：只信本地 `--tests` 绿 —— 那验证的是「这个类自己没问题」，不是「CI 会跑它」。
+
+**顺带盘点**：全仓除本轮这个类外，没有第二个「含 `@Test` 但命名不合规」的文件，属首次踩到、已由新守卫永久关掉。
+
+**Seen 1× (2026-12-30)**
