@@ -1,9 +1,9 @@
 {
-  "version": "2026.12.30-beta.2",
-  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.30-beta.2/mybatis-plus-sql-visualizer-2026.12.30-beta.2.zip",
-  "changeNotes": "右键新增格式化注解与XML中的SQL, 保动态标签与占位符原文, 支持单步撤销\nCtrl+Alt+L条件接管, 光标在SQL区域就地格式化, 其余走IDE原生\n写回形态跟随原字面量, JDK8普通串不产text block, 清掉空串段\n回滚SQL带引号主键匹配修复, 引号与表点列归一, 不再误报缺主键\nMCP工具省略可选参数修复, 补Kotlin默认参数静态桥\n日志转SQL粘贴后400ms自动还原, 补齐四族日志格式提示\nSQL预览页签切回后重建编辑器, 已解析结果不再变空白",
+  "version": "2026.12.30",
+  "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.30/mybatis-plus-sql-visualizer-2026.12.30.zip",
+  "changeNotes": "右键新增格式化注解与XML中的SQL, 保动态标签与占位符原文, 支持单步撤销\nCtrl+Alt+L条件接管, 光标在SQL区域就地格式化, 其余走IDE原生\n写回形态跟随原字面量, JDK8普通串不产text block, 清掉空串段\n真机两个入口全灭已修, 光标改按编辑器caret取, 右键与快捷键恢复命中\n启动与会话恢复的页签补标, 光标在动态标签内也命中, 闸门拒绝不假写回\n回滚SQL带引号主键匹配修复, 引号与表点列归一, 不再误报缺主键\nMCP工具省略可选参数修复, 补Kotlin默认参数静态桥\n日志转SQL粘贴后400ms自动还原, 补齐四族日志格式提示\nSQL预览页签切回后重建编辑器, 已解析结果不再变空白",
   "publishDate": "2026-12-30",
   "sinceBuild": "243",
-  "sha256": "b6ee85bf1899724adc847560acb43df0b15178dbeeef7b8ae951add7da50cda9",
-  "signature": "rhCnEnnW7GFzGQNSLAj/F+tukmVVtHriDmnwjcJQULyknOldRRFctbLZ3B1XVo9ZStaaFaBzySHBCmoROT84CA=="
+  "sha256": "",
+  "signature": ""
 }
