@@ -2,7 +2,7 @@
 
 - **立项**：2026-12-30 10:46（Asia/Shanghai）用户口述新需求（两条）：①昨天上线的「格式化注解/XML 中的 SQL」（FR-0068）目前**只有选中代码片段**才有这个右键条目，希望**光标落在代码段中（无选区）**也能用；②编辑器右键里的插件入口**太散**（5 个顶层条目），参考 String Manipulation 插件的模式**折叠**成组。
 - **基线**：`master` @ `115fd595c`（工作树另有用户本人对 `update/update.json` 的未提交改动，**本任务不碰**）。
-- **状态**：🔵 已立项 · 待实施（只落计划，未改代码）。
+- **状态**：🟡 已拍板 · 实施中（2026-12-30 10:58 用户拍板：菜单形态 **方案 A**；顶层组名 **`SQL Visualizer`** + 用**插件 logo** 作图；O1「打开 SQL 预览工作台」**不放**；另加第三条需求 **R3**——右键菜单里的插件选项没跟着插件设置语言走，一起修）。
 - **计划车道**：`lane/editor-sql-menu-fold`（`.worktrees/lane-editor-sql-menu-fold`），不动 master 工作树。
 
 ## 0. 用户原话（2026-12-30 10:46）
@@ -21,6 +21,7 @@
 |---|---|---|
 | **R1** | 「格式化注解/XML 中的 SQL」不再依赖选区：光标落在注解串接 / XML 语句体内即可用 | 无选区、光标在 `@Select("…")` 字面量内或 `<select>` 语句体内 → 右键菜单出现且可点；选中态行为不回归 |
 | **R2** | 编辑器右键的插件入口折叠成组（参考 String Manipulation：一个顶层组 + 组内分组/子菜单） | `EditorPopupMenu` 顶层只出现 **1 个**插件组；原 5 个入口进组内；动作 id 与默认键位（Alt+Shift+Q / Alt+Shift+J）不变；预览工作台专用右键菜单不受影响 |
+| **R3** | （2026-12-30 10:58 追加）右键菜单里的插件选项没跟着**插件设置语言**（设置页 `settings.language`）走 | 设置页把语言在 中文/English/AUTO 间切换后，右键菜单里本插件各条目文案与插件语言一致（不是跟 IDE 语言） |
 
 ## 2. 现状核实（只读，不猜）
 
@@ -153,14 +154,39 @@ SQL Visualizer >                         ← 新顶层组（icon: /icons/sqlGutt
 - **O1**：把「打开 SQL 预览工作台」（`OpenSqlPreview`，Alt+Shift+P，现在只在 Tools 菜单）也放进这个组——目前它不在编辑器右键，属于新增入口，默认不加。
 - **O2**：`Convert SQL to MP Java Code` 改为「有选区用选区、无选区用 caret 所在语句」——属 `ConvertSqlToJavaAction` 语义扩张，另立。
 
-## 5. 写集（lane 内）
+### 4.5 R3：右键菜单选项没跟着插件设置语言走（2026-12-30 10:58 追加）
+
+**根因（代码事实）**：
+
+1. `plugin.xml` 的 `<resource-bundle>messages.MpSqlVisualizerBundle</resource-bundle>`（plugin.xml:15）让平台用 **IDE 显示语言**去解析 `action.<id>.text` 键——平台走 `DynamicBundle`/`ResourceBundle`（`Locale.getDefault()` / IDE locale），**不是**插件自管的 `MpSqlVisualizerBundle.message()`（它按 `PluginSettings.state.language` 选 locale，`MpSqlVisualizerBundle.kt:128-135`）。
+2. 所以只有「在 `update()` / `templatePresentation` 里显式从 `MpSqlVisualizerBundle.message(...)` 重设文案」的动作才跟插件语言走：
+   - 已跟：`SelectedTableSqlTemplateActions`（3 个模板动作，`e.presentation.text`，:77）、`FormatSourceSqlAction`（text+description，:83-84）；
+   - **没跟**：`ConvertToSqlAction`（update 只设可见性，:1073-1078）、`ConvertSqlToJavaAction`（:294-299）、`GenerateCrudSqlFromEntityAction`（:42-46）、`OpenSqlPreviewAction`（Tools 菜单，:30-32）、`FeedbackAction`（Help 菜单，:19-21）；`SqlTemplateGroup` 组名只在 `init` 里设一次（运行中切语言不刷新）。
+3. 叠加内容问题：zh bundle 里两条动作名本身就是英文——`ConvertToSql.text=Convert to SQL`（zh 行 34）、`ConvertSqlToJava.text=Convert SQL to MP Java Code`（zh 行 45），而同一菜单里另外几条是中文（`生成 CRUD SQL` / `格式化注解/XML 中的 SQL` / `SQL 快捷模板`）→ 中文界面下菜单中英混排，观感就是「没跟语言走」。
+
+**方案（全量对齐，不做「平台组件文案跟 IDE 语言」的例外——那条例外只针对平台 Internal Errors 界面，见 `messageForIde` KDoc）**：
+
+| 改动 | 文件 |
+|---|---|
+| `update()` 里 `e.presentation.text/description` 从 `MpSqlVisualizerBundle.message("action.<id>.text/.description")` 重设（每个动作加 2 行 + 私有 `updateTexts(e)` 助手） | `ConvertToSqlAction.kt`、`ConvertSqlToJavaAction.kt`、`GenerateCrudSqlFromEntityAction.kt`、`OpenSqlPreviewAction.kt`、`FeedbackAction.kt` |
+| `SelectedTableSqlTemplateActions.update` 补 `description`（text 已跟） | `SelectedTableSqlTemplateActions.kt` |
+| 组名动态刷新：`SqlTemplateGroup` 与新建 `SqlVisualizerPopupGroup` 在 `update(e)` 里重设 `templatePresentation.text/description`（`init` 保留，供 Find Action / 设置页静态读取） | `SqlTemplateGroup.kt`、`SqlVisualizerPopupGroup.kt` |
+| zh bundle 两条英文动作名改中文：`ConvertToSql.text=转换为 SQL`、`ConvertSqlToJava.text=将 SQL 转换为 MP Java 代码`（description 已是中文，不动）；en bundle 不动 | `MpSqlVisualizerBundle_zh.properties` |
+
+**验收**：设置页语言切「简体中文」→ 右键组内 6 项 + 3 个模板项全中文；切「English」→ 全英文（组名 `SQL Visualizer` 中英一致）；切「跟随系统」→ 随 IDE 语言；切语言后不重启 IDE，重新打开右键菜单即生效。
+
+**不改**：`plugin.xml` 的 `text=` 键保留（Find Action / Keymap / 平台静态解析仍需要）；`messageForIde` 的两处平台界面文案不动（那是刻意跟 IDE 语言的例外）。
+
+
 
 | 文件 | 改动 |
 |---|---|
 | `src/main/kotlin/cn/song/mybatisplus/visualizer/ui/format/FormatSourceSqlAction.kt` | R1：`targetOf` 范围包含 + ±1 邻位试探 + `update()` 异常兜底 |
-| `src/main/kotlin/cn/song/mybatisplus/visualizer/actions/SqlVisualizerPopupGroup.kt`（新增） | R2：顶层组（bundle 文案） |
-| `src/main/resources/META-INF/plugin.xml` | R2：新组注册 + 5 条 `add-to-group` 改挂 |
-| `src/main/resources/messages/MpSqlVisualizerBundle.properties` / `_zh.properties` | 新组 text/description（中英成对） |
+| `src/main/kotlin/cn/song/mybatisplus/visualizer/actions/SqlVisualizerPopupGroup.kt`（新增） | R2：顶层组（bundle 文案 + `update()` 刷新） |
+| `src/main/resources/icons/sqlVisualizerLogo.svg` / `sqlVisualizerLogo_dark.svg`（新增，从 `META-INF/pluginIcon.svg` / `icons/pluginIcon_dark.svg` 复制） | R2：组图标 = 插件 logo（action 图标不能直接引 `META-INF/pluginIcon.svg`，见 plugin.xml:688 注释） |
+| `src/main/resources/META-INF/plugin.xml` | R2：新组注册（icon=logo）+ 5 条 `add-to-group` 改挂 |
+| `src/main/resources/messages/MpSqlVisualizerBundle.properties` / `_zh.properties` | 新组 text/description（中英成对）+ R3：zh 两条英文动作名改中文 |
+| `actions/ConvertToSqlAction.kt`、`ConvertSqlToJavaAction.kt`、`GenerateCrudSqlFromEntityAction.kt`、`OpenSqlPreviewAction.kt`、`feedback/FeedbackAction.kt`、`actions/SelectedTableSqlTemplateActions.kt`、`actions/SqlTemplateGroup.kt` | R3：`update()` 里从 `MpSqlVisualizerBundle` 重设 text/description（组名动态刷新） |
 | `src/test/kotlin/cn/song/mybatisplus/visualizer/ui/format/FormatSourceSqlWriteBackTest.kt` | R1 边界用例（§3.3-3） |
 | `src/test/kotlin/cn/song/mybatisplus/visualizer/config/PluginXmlStructureGuardTest.kt` | R2 折叠守卫用例 |
 | `CHANGELOG.md` `[Unreleased]` | 一句一条（随提交带哈希） |
@@ -172,6 +198,7 @@ SQL Visualizer >                         ← 新顶层组（icon: /icons/sqlGutt
 
 - `ui.format.*` 全族（现有 22 + 7 + 17 + 3 例 + 新增边界例）；
 - `PluginXmlStructureGuardTest`、`BundleParityGuardTest`、`SqlPreviewPanelDisplayEditorTest`（预览菜单叶子不变）；
+- R3 新增用例（放 `actions/` 或 `ui/format/` 既有测试类，不新增 `*GuardTest` 类）：`PluginSettings.state.language` 在 zh/en 之间切换后，各动作 `update()` 后的 `presentation.text` 等于 `MpSqlVisualizerBundle.message(key)`（zh 与 en 两态各断言一次，验证不是平台静态文案）；
 - `compileKotlin` / `compileTestKotlin` 过编译（L11）。
 
 ### 6.2 反向探针（必须恰红）
@@ -192,6 +219,8 @@ SQL Visualizer >                         ← 新顶层组（icon: /icons/sqlGutt
 | A7 | 组内展开 | 6 项齐全、顺序同 §4.1、两条分隔线、Alt+Shift+Q/J 键位仍显示且可用 |
 | A8 | 预览工作台编辑器右键 | 仍只有 剪切/复制/粘贴 + SQL 快捷模板三动作 |
 | A9 | 光标在非 SQL 区右键 | 组内无可项时整组隐藏（或按 §4.3-4 处理） |
+| A10 | 设置页语言切 简体中文 / English / 跟随系统，不重启，重开右键菜单 | 组内 6 项 + 模板 3 项 + 组名全部跟随插件语言（中文态不再有英文动作名；English 态无中文残留） |
+| A11 | 组图标 | 顶层组前显示插件 logo（亮/暗主题各自图标正常） |
 
 ### 6.4 门禁口径
 
@@ -216,11 +245,12 @@ SQL Visualizer >                         ← 新顶层组（icon: /icons/sqlGutt
 | 根因判定 | 待做 | 待填（C1/C2/C3/C4） |
 | 定向单测 | 待做 | 待填 |
 | 反向探针 | 待做 | 待填 |
-| 真机验收 A1–A9 | 待做 | 待填 |
+| 真机验收 A1–A11 | 待做 | 待填 |
 | CI | 待做 | 待填 |
 
-## 9. 待用户拍板
+## 9. 用户拍板（2026-12-30 10:58 已定）
 
-1. **菜单形态**：方案 A（推荐，单组平铺 6 项）还是方案 B（单组 + 二级分组 转换/格式化/快捷模板/生成）？
-2. **顶层组名**：`SQL Visualizer`（推荐，中英一致）还是中文 `SQL 可视化`？
-3. **O1**：要不要把「打开 SQL 预览工作台」（Alt+Shift+P）也放进这个组？
+1. **菜单形态**：**方案 A**（单顶层组 + 平铺 6 项，`SqlTemplateGroup` 原样下移）。
+2. **顶层组名**：**`SQL Visualizer`**（中英一致），组图标用**插件 logo**。
+3. **O1**：**不放**「打开 SQL 预览工作台」进组（用户倾向不放，助手同意见：右键组只放编辑器上下文动作，Tools 菜单入口保持唯一）。
+4. **R3**：右键菜单选项没跟着插件设置语言走——**本轮一起修**（§4.5）。
