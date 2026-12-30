@@ -281,12 +281,26 @@ internal object IbatisXmlStatementTargets {
      */
     private val perfLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** T-PerfSweep37 券01 测试缝：直读本集条目数（帽语义定向单测用；生产只增查）。 */
+    internal fun perfLoggedKeyCountForTest(): Int = perfLoggedKeys.size
+
+    /**
+     * T-PerfSweep37 券01：[perfLoggedKeys] 条目数上界（超过即整包清空）。
+     *
+     * 本集是**纯增日志去重集**（无逐键收回路径），是正缓存家族里唯一「完全无退路」的成员；
+     * 清空唯一代价＝已记过的语句可能再记一次 `[gutter-perf]` INFO，不影响判定与图标。
+     * 取值与 `IbatisCallSiteTargets.MAX_ENTRIES` 对齐（家族统一 512）。
+     */
+    private const val MAX_ENTRIES = 512
+
     private fun logPerf(
         project: Project,
         statementId: String,
         lookup: Lookup,
         startedNs: Long,
     ) {
+        // T-PerfSweep37 券01：超帽整包清空（家族收口，样板 = HqlForwardedParamIndex.cache）
+        if (perfLoggedKeys.size >= MAX_ENTRIES) perfLoggedKeys.clear()
         if (!perfLoggedKeys.add("${project.locationHash}|$statementId")) return
         val ms = (System.nanoTime() - startedNs) / 1_000_000
         val anchors = (lookup as? Lookup.Found)?.anchors

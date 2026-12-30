@@ -52,4 +52,34 @@ class ReformatCodeTakeoverActivityTest : BasePlatformTestCase() {
         ReformatCodeTakeoverActivity.markExistingEditors(project)
         assertFalse("非 mapper XML / Java 不得补标", ReformatCodeTakeover.isMarked(mdEditor))
     }
+
+    /**
+     * T-PerfSweep37 券04：**非 mapper 的 XML 不得打标**。
+     *
+     * `ReformatCodeTakeover.isCandidateFile` 的 `.xml` 是扩展名宽口径（pom.xml / spring 配置
+     * 都命中），若不二次收窄，任意 XML 编辑器都会把全局 `ReformatCode` 换成接管件。
+     * 现在 `isCandidate` / `markExistingEditors` 追加 `MybatisXmlTargets.isMapperFile`（rootTag == `mapper`）。
+     *
+     * 反向自证：去掉两处的 `MybatisXmlTargets.isMapperFile` 判定 → pom.xml 被误打标，本用例恰红。
+     */
+    fun test非mapper的XML_不补标() {
+        myFixture.configureByText(
+            "pom.xml",
+            """
+            <project>
+                <modelVersion>4.0.0</modelVersion>
+                <artifactId>demo</artifactId>
+            </project>
+            """.trimIndent(),
+        )
+        val pomEditor = myFixture.editor
+        ReformatCodeTakeover.uninstall(pomEditor)
+        assertFalse("先把状态打回未补标", ReformatCodeTakeover.isMarked(pomEditor))
+
+        ReformatCodeTakeoverActivity.markExistingEditors(project)
+        assertFalse(
+            "非 mapper 的 XML（pom.xml）不得打标——接管范围必须收窄到 rootTag==mapper",
+            ReformatCodeTakeover.isMarked(pomEditor),
+        )
+    }
 }

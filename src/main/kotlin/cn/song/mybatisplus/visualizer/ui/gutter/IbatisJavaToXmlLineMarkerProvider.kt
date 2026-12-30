@@ -102,6 +102,12 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
          */
         internal val resolvedIbatisKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+        /**
+         * T-PerfSweep37 券01：[resolvedIbatisKeys] / [optimisticLoggedKeys] 条目数上界
+         * （超过即整包清空）。取值与 `IbatisCallSiteTargets.MAX_ENTRIES` 对齐（家族统一 512）。
+         */
+        internal const val MAX_ENTRIES = 512
+
         /** 测试缝：dumb 判定（生产＝`DumbService.isDumb`），形态承 `MapperXmlToJavaLineMarkerProvider`。 */
         internal var isDumbProvider: (Project) -> Boolean = { project ->
             runCatching { DumbService.isDumb(project) }.getOrDefault(false)
@@ -109,8 +115,13 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
 
         private val LOG = Logger.getInstance(IbatisJavaToXmlLineMarkerProvider::class.java)
 
-        /** 乐观产出的日志去重集（每条语句只记一次，避免 dumb 窗每趟刷屏）。 */
-        private val optimisticLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /**
+         * 乐观产出的日志去重集（每条语句只记一次，避免 dumb 窗每趟刷屏）。
+         *
+         * T-PerfSweep37 券01：**纯增集**（无逐键收回路径），故必须补 [MAX_ENTRIES] 帽 +
+         * 超帽整包清空。清空唯一代价＝已记过的语句可能再记一次 INFO，不影响正确性。
+         */
+        internal val optimisticLoggedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         internal fun resetResolvedCacheForTest() {
             resolvedIbatisKeys.clear()
@@ -134,6 +145,8 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
 
         /** P2 兜底链路日志锚点：`[gutter-perf] ibatis resolve: source=optimistic …`（每条一次）。 */
         private fun logOptimisticOnce(project: Project, statementId: String) {
+            // T-PerfSweep37 券01：超帽整包清空（纯增日志去重集，清空只可能多记一条 INFO）
+            if (optimisticLoggedKeys.size >= MAX_ENTRIES) optimisticLoggedKeys.clear()
             if (!optimisticLoggedKeys.add("${project.locationHash}|$statementId")) return
             LOG.info("[gutter-perf] ibatis resolve: source=optimistic statementId=$statementId dumb=true")
         }
@@ -195,6 +208,8 @@ class IbatisJavaToXmlLineMarkerProvider : LineMarkerProvider {
         return when (val lookup = IbatisXmlStatementTargets.lookupStatementAnchors(project, statementId, ownerNamespace)) {
             // ② 确定存在：入正缓存并产出。
             is IbatisXmlStatementTargets.Lookup.Found -> {
+                // T-PerfSweep37 券01：超帽整包清空（家族收口，与 IbatisCallSiteTargets.budgetLoggedKeys 同范式）
+                if (resolvedIbatisKeys.size >= MAX_ENTRIES) resolvedIbatisKeys.clear()
                 resolvedIbatisKeys.add(key)
                 buildMarkers(element, first, previewEnabled)
             }

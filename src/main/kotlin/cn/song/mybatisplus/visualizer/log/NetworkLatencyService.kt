@@ -129,6 +129,9 @@ class NetworkLatencyService(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        // T-PerfSweep37 券03：与 resetForTest 同口径清 rings——服务是 PROJECT 级、对象随项目回收
+        // 故不是泄漏，但 dispose 只清 inFlight 不清 rings 属口径不一致（同项目内复用前读数会残留）。
+        rings.clear()
         inFlight.clear()
         runCatching { executor.shutdownNow() }
     }

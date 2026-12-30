@@ -94,7 +94,18 @@ internal object ReformatCodeTakeover {
     /** 该编辑器是否已被本接管打标（判定与动作内一致；测试与排障用）。 */
     internal fun isMarked(editor: Editor): Boolean = editor.getUserData(MARKER) == true
 
-    /** 文件是否值得打标（O(1) 文件级判定：mapper XML / Java 源码）。 */
+    /**
+     * 文件是否**值得打标**（零成本的扩展名预筛）。
+     *
+     * T-PerfSweep37 券04：本函数**只做扩展名预筛、不再是最终裁决**——`.xml` 在这里是宽口径
+     * （pom.xml / AndroidManifest / 任意 spring 配置都会命中），因为「是不是 mapper XML」
+     * 需要 rootTag 名，属 PSI 读取、不能塞进这个纯字符串 O(1) 判定（调用点在校程工作线程
+     * 与 EDT 两处，加 PSI 读会引入读动作纪律与启动期成本）。
+     *
+     * 真正的裁决在 [FormatSourceSqlAction.update]：光标不在 MyBatis SQL 区域时逐字节委托
+     * 平台原动作，非 mapper XML 上 Ctrl+Alt+L 行为与原版**完全一致**（只多一次 O(1) PSI 上爬）。
+     * 见 `ReformatCodeTakeoverActivity.isCandidate` 的 rootTag 二次收窄——它已在读动作内。
+     */
     internal fun isCandidateFile(fileName: String): Boolean =
         fileName.endsWith(".xml") || fileName.endsWith(".java")
 }

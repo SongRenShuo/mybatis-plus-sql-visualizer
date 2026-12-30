@@ -1998,6 +1998,20 @@ class GuardSelfTestCoverageMetaGuardTest {
 
             ),
             GuardEntry(
+                "ui/gutter/PositiveCacheCapGuardTest2.kt",
+                emptyList(),
+                "T-PerfSweep37 券01+券03 定向单测（2026-12-30）：承 T-PerfSweep36 券01，补齐同族四个漏网成员" +
+                    "（IbatisXmlToJava.resolvedIbatisCallKeys、IbatisJavaToXml.resolvedIbatisKeys / optimisticLoggedKeys、" +
+                    "IbatisXmlStatementTargets.perfLoggedKeys）+ 券03 的 LaunchIdentityResolver 模块缓存与 " +
+                    "NetworkLatencyService.dispose 清 rings。**判据分两层**：层1 走平台夹具直驱生产写入边（resolvedCallSiteKeys " +
+                    "同型），层2 对无直调通道的 private 写入函数（logOptimisticOnce / logPerf / resolveModuleName）" +
+                    "扫源码断言「帽常量 + size>=MAX_ENTRIES→clear()」，后者是确定性判据。断言全部内联在 @Test、" +
+                    "bootstrapping 的 extractFunction 是文本助手（返回 String 非违规点集合），故 decisionFns 留空；" +
+                    "灵敏度=删掉任一写入边的超帽清空行 → 对应层2 用例恰红；删掉 Absent 的 remove → 收回语义用例恰红。" +
+                    "**如实标注**：NetworkLatencyService.dispose 清 rings 无运行期反向观测量（对象随即回收），" +
+                    "仅以源码形态钉住，已在用例 KDoc 说明。",
+            ),
+            GuardEntry(
                 "ui/gutter/PositiveCacheCapGuardTest.kt",
                 emptyList(),
                 "T-PerfSweep36 券01 定向单测（2026-12-14）：应用级 locationHash 正缓存家族（IbatisCallSitePreview " +

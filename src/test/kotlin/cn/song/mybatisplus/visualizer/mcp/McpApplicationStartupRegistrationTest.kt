@@ -60,15 +60,26 @@ class McpApplicationStartupRegistrationTest {
             src.contains(": ApplicationInitializedListener"),
         )
         assertTrue(
-            "注册动作必须落 EDT 之后再执行（preload 期设置服务/扩展区未必就绪）",
-            src.contains("invokeLater"),
+            "注册动作必须排到应用初始化完成之后执行（preload 期设置服务/扩展区未必就绪）",
+            src.contains("getAppExecutorService") || src.contains("executeOnPooledThread"),
+        )
+        // 只扫**代码行**：剥掉 `//` 行注释与 KDoc 的 ` * ` 行——注释里会引用那个被否决的 API 名
+        // 作为反例说明「为什么不用它」，全文扫会误红（本轮实测踩到过）。
+        val codeLines = src.lines().filterNot {
+            val t = it.trimStart()
+            t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")
+        }
+        assertFalse(
+            "T-PerfSweep37 券02：不得再用 invokeLater——它投递的 Runnable 就在 EDT 上执行，" +
+                "而注册链含 12 次字节码合成+defineClass（实测 kotlin-reflect 展开 116.6ms，首初始化再 +917ms）",
+            codeLines.any { it.contains("invokeLater") },
         )
         assertTrue(
             "必须走统一幂等同步器（自建注册会与项目级入口重复挂 EP）",
             src.contains("McpGateRegistrationController.sync()"),
         )
-        assertFalse("不得自行定义注册逻辑", src.contains("registerExtension"))
-        assertFalse("不得自行探测平台类（探测仍在统一同步器内）", src.contains("Class.forName"))
+        assertFalse("不得自行定义注册逻辑", codeLines.any { it.contains("registerExtension") })
+        assertFalse("不得自行探测平台类（探测仍在统一同步器内）", codeLines.any { it.contains("Class.forName") })
     }
 
     @Test

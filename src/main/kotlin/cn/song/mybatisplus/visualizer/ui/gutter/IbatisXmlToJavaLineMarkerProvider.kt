@@ -87,8 +87,19 @@ class IbatisXmlToJavaLineMarkerProvider : LineMarkerProvider {
          * 本会话确认过「Java 侧存在调用点」的语句键（`namespace|statementId`）。
          * 与 `IbatisJavaToXmlLineMarkerProvider.resolvedIbatisKeys` 同口径：命中入缓存、
          * **确认缺失即收回**（P2.1 教训：只进不出的缓存会给已删除的目标续命）。
+         *
+         * T-PerfSweep37 券01：补 [MAX_ENTRIES] 帽 + 超帽**整包清空**（样板 =
+         * `HqlForwardedParamIndex.cache`、家族先例 = `IbatisCallSitePreviewLineMarkerProvider`）。
+         * `Absent` 分支的逐键收回语义**不变**——帽只是给「Unknown 态长期留存」兜底
+         * （`CallLookup.Unknown` 分支只读不摘，项目关闭也不清理，故仍需总量上限）。
          */
         internal val resolvedIbatisCallKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
+         * T-PerfSweep37 券01：[resolvedIbatisCallKeys] 条目数上界（超过即整包清空）。
+         * 取值与 `IbatisCallSiteTargets.MAX_ENTRIES` 对齐（家族统一 512）。
+         */
+        internal const val MAX_ENTRIES = 512
 
         /** 测试缝：dumb 判定（生产＝`DumbService.isDumb`）。 */
         internal var isDumbProvider: (Project) -> Boolean = { project ->
@@ -156,6 +167,8 @@ class IbatisXmlToJavaLineMarkerProvider : LineMarkerProvider {
         val key = callKey(project, namespace, statementId)
         return when (val lookup = IbatisJavaCallSites.lookupCallSite(project, namespace, statementId)) {
             is IbatisJavaCallSites.CallLookup.Found -> {
+                // T-PerfSweep37 券01：超帽整包清空（家族收口，与 IbatisCallSiteTargets.budgetLoggedKeys 同范式）
+                if (resolvedIbatisCallKeys.size >= MAX_ENTRIES) resolvedIbatisCallKeys.clear()
                 resolvedIbatisCallKeys.add(key)
                 buildMarker(element)
             }

@@ -1,5 +1,6 @@
 package cn.song.mybatisplus.visualizer.ui.format
 
+import cn.song.mybatisplus.visualizer.ui.ref.MybatisXmlTargets
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -8,6 +9,7 @@ import com.intellij.openapi.editor.event.EditorFactoryListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiFile
 
 /**
  * ReformatCode 条件接线的项目启动挂载（FR-0068 第二笔）。
@@ -26,12 +28,23 @@ import com.intellij.psi.PsiDocumentManager
 class ReformatCodeTakeoverActivity : ProjectActivity {
 
     override suspend fun execute(project: Project) {
-        /** 文件级 O(1) 判定：mapper XML / Java 源码才值得打标（不读索引、不 resolve）。 */
+        /**
+         * 文件级判定：mapper XML / Java 源码才值得打标（不读索引、不 resolve）。
+         *
+         * T-PerfSweep37 券04：**二次收窄**——[ReformatCodeTakeover.isCandidateFile] 的 `.xml` 是
+         * 扩展名宽口径（pom.xml / AndroidManifest / spring 配置都命中），会导致任意 XML 编辑器
+         * 都把全局 `ReformatCode` 换成本接管件。这里已在 `ReadAction` 内、单次读 PSI 根标签，
+         * 用既有 O(1) 判定 [MybatisXmlTargets.isMapperFile] 收窄到真正的 mapper XML。
+         * `.java` 不收窄：注解 SQL 可能写在任意 Java 文件里。
+         */
         fun isCandidate(editor: Editor): Boolean {
-            val name = ReadAction.compute<String?, RuntimeException> {
-                PsiDocumentManager.getInstance(project).getPsiFile(editor.document)?.name
+            val file = ReadAction.compute<PsiFile?, RuntimeException> {
+                PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
             } ?: return false
-            return ReformatCodeTakeover.isCandidateFile(name)
+            val name = file.name
+            if (!ReformatCodeTakeover.isCandidateFile(name)) return false
+            // .xml 追加 rootTag 名判定（`<mapper>` 才算）；.java 直接放行
+            return name.endsWith(".java") || MybatisXmlTargets.isMapperFile(file)
         }
 
         val listener = object : EditorFactoryListener {
@@ -69,10 +82,13 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
                 // PSI 读取必须在读动作内：`ProjectActivity.execute` 跑在协程工作线程上，
                 // 裸读 `PsiDocumentManager.getPsiFile` 会抛 ThreadingAssertions（243 真机实测：
                 // 启动即 SEVERE、补标循环当场中断、接管件依然没换入）
-                val name = ReadAction.compute<String?, RuntimeException> {
-                    PsiDocumentManager.getInstance(project).getPsiFile(editor.document)?.name
+                // T-PerfSweep37 券04：与 execute 内 isCandidate 同口径（扩展名预筛 + mapper XML rootTag 收窄），
+                // 两处判定必须一致，否则「恢复的页签」与「新开的页签」打标范围会漂移。
+                val file = ReadAction.compute<PsiFile?, RuntimeException> {
+                    PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
                 } ?: continue
-                if (!ReformatCodeTakeover.isCandidateFile(name)) continue
+                if (!ReformatCodeTakeover.isCandidateFile(file.name)) continue
+                if (!file.name.endsWith(".java") && !MybatisXmlTargets.isMapperFile(file)) continue
                 if (ReformatCodeTakeover.isMarked(editor)) continue
                 ReformatCodeTakeover.install(editor)
                 marked++

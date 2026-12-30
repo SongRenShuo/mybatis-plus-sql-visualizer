@@ -31,12 +31,23 @@ object LaunchIdentityResolver {
     )
 
     /**
+     * T-PerfSweep37 券03：模块反查缓存的条目数上界（超过即整包清空）。
+     * 取值与正缓存家族对齐（`IbatisCallSiteTargets.MAX_ENTRIES` / `WrapperCache.DEFAULT_MAX_ENTRIES` = 512）。
+     */
+    internal const val MAX_ENTRIES = 512
+
+    /**
      * 主类 FQN → 所在模块名（S3 / attach 兜底）。空白 FQN / PSI 不可用 / 主类不在工程内 → null。
      * 结果按 FQN 缓存（同一次运行的 attach 只查一次）。
      */
     fun resolveModuleName(project: Project, mainClassFqn: String?): String? {
         val fqn = cleanLaunchIdentityPart(mainClassFqn) ?: return null
         val cache = moduleCache(project) ?: return findModuleName(project, fqn)
+        // T-PerfSweep37 券03：条目数上界（超帽整包清空）——键空间＝项目内被启动过的主类 FQN，
+        // 正常工程数十量级；但本缓存无逐键失效路径，长期挂 IDE 单调涨，故与正缓存家族同口径补帽
+        // （样板 = EntityResolver / JpaEntityResolver / HibernateNamingConfigProbe 的整包清）。
+        // 清空唯一代价＝下次 attach 对已查过的主类重查一次模块，无正确性影响。
+        if (cache.size >= MAX_ENTRIES) cache.clear()
         return cache.computeIfAbsent(fqn) { Optional.ofNullable(findModuleName(project, it)) }.orElse(null)
     }
 
