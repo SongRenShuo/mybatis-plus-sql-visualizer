@@ -572,21 +572,37 @@ fun registerExternalChunk(
     }
 }
 
+// T-TestWallClock P1-B2：`testExternal` 这个**名字**必须继续是「跑完整个桶」的入口，
+// 否则所有直接调叶子任务的调用方都会静默漏掉一条腿。查实的三处调用方：
+//   • nightly-full.yml 的「签名护栏（testExternal）」步骤：`:testExternal`（夜间兜底口径，
+//     且 CiWorkflowCoverageGuardTest 判据 3 钉着它必须出现）
+//   • dev-support/test-shards-parallel.ps1：`$extArgs = @('testExternal') ...`（跨进程并行运行器）
+//   • buildSrc 内 testShards 聚合 + build.gradle.kts 的 e2eFakeIde mustRunAfter
+// 故：`testExternal` 保持**聚合容器**语义（dependsOn 两条执行腿），执行体改名带后缀。
+// 这样「调 testExternal = 跑整个桶」对所有既有调用方逐字成立，不需要改任何调用方；
+// 本文件内的 testShards 聚合则直接 dep 两条叶子（它要的是真执行，不要中间层）。
+// 判据由 CiWorkflowCoverageGuardTest 的子串匹配天然满足（`:testExternal` 仍是 `:testExternalSignature` 的前缀）。
 if (testExternalSplit) {
     registerExternalChunk(
-        taskName = "testExternal",
+        taskName = "testExternalSignature",
         resultDirName = "testExternal",
         included = testExternalSignatureClasses,
-        label = "签名护栏外部分离桶（5 类签名/现实性核验）",
+        label = "签名护栏外部分离桶·签名/现实性 5 类",
         aggregateSuffix = "",
     )
     registerExternalChunk(
         taskName = "testExternalSourceScan",
         resultDirName = "testExternalSourceScan",
         included = testExternalSourceScanClasses,
-        label = "外部护栏·源码扫描族（EnumReachability + BannedApi，实测 66.8s 同场）",
+        label = "外部护栏·源码扫描族（EnumReachability + BannedApi，实测 62.7s 独占）",
         aggregateSuffix = "",
     )
+    tasks.register("testExternal") {
+        group = "verification"
+        description = "外部护栏桶入口（T-TestWallClock P1-B2：拆两片并行——签名 5 类 + 源码扫描 2 类；" +
+            "本任务只做聚合，实际执行在 testExternalSignature / testExternalSourceScan）"
+        dependsOn("testExternalSignature", "testExternalSourceScan")
+    }
 } else {
     registerExternalChunk(
         taskName = "testExternal",
@@ -1556,12 +1572,15 @@ tasks.register("testShards") {
     dependsOn("verifyDemoFixture")
     dependsOn(*(1..testShardCount).map { "testShard$it" }.toTypedArray())
     // T-TestPerf6：S3 外部护栏桶与分片同命令并行（org.gradle.parallel 已开）
-    dependsOn("testExternal")
-    // T-TestWallClock P1-B2（20261230）：外部护栏桶拆两片后，第二条腿也必须挂上本命令——
-    // 否则源码扫描族（EnumReachability/BannedApi）只在单跑 testExternalSourceScan 时才执行，
-    // 分片桶又已把它们剔除（testExternalClasses 排除），整族会在全量里静默不跑。
-    // 配置期覆盖断言只保证「类有归属」，保证不了「归属的执行面被本命令拉起」，两条守卫缺一不可。
-    if (testExternalSplit) dependsOn("testExternalSourceScan")
+    // T-TestWallClock P1-B2（20261230）：拆片后**直接 dep 两条执行腿**，不经过 testExternal 聚合层——
+    // 本任务要的是真执行面进图，多一层聚合只增加一层间接。两条腿缺一即「整族静默不跑」
+    // （分片桶已剔除 testExternalClasses），配置期覆盖断言只保证「类有归属」，
+    // 保证不了「归属的执行面被本命令拉起」，两条守卫缺一不可。
+    if (testExternalSplit) {
+        dependsOn("testExternalSignature", "testExternalSourceScan")
+    } else {
+        dependsOn("testExternal")
+    }
     // T-JUnit5Eval 方案 2：纯逻辑快桶是分片之外的第二条腿——分片只装平台类后，这 4000+ 例
     // 全靠这条边进全量；漏挂=整桶静默不跑（配置期覆盖断言只保证「类有归属」，保证不了「归属的执行面
     // 真被本命令拉起」，两条守卫缺一不可）。
