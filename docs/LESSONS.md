@@ -2745,3 +2745,23 @@ rm -rf build/classes/kotlin build/kotlin build/tmp/compileTestKotlin build/tmp/c
 3. 排障手法：闸门拦截时输出=输入，且各指纹单独比较都相等（探针拿的是最终输出而非内部 result）——给 safetyCheck 每步加临时打点（System.err → test XML 的 system-err）跑一次探针测试再摘掉，10 分钟定位 vs 猜半天。占位符词法照 MyBatis GenericTokenParser：首个未转义 `}` 闭合、`\` 转义跳过、未闭合不视作占位符。
 
 **Seen 1×（2026-12-29，FR-0068 lane）**
+
+### L194 把「已有规则」接进 CI 时，判据的收敛比覆盖更重要——不收敛的机械面会连坐出一片假红
+
+**执行者**：`dev-support/check-lesson-touched.py`（本守卫自身 `--self-test`，落地 2026-12-30）、CI `test-fast(1)` 的「LESSONS × 守卫」step
+
+**证据**：T-LessonTouched（2026-12-30）把 `docs/LESSONS.md` 的 `执行者:` 字段接到推送轮（改动了某守卫**逐字点名**的文件却没动该守卫即报红）。首版判据"改动文件落在该守卫声明的扫描路径下"直接接上，逐笔回放最近 80 笔提交得出 **4 条 A 档红**，逐条核实**全部为假红**，每一类都逼出一条收敛规则：
+
+1. **扫 `src/test` 的守卫不参与**：`GuardSelfTestCoverageMetaGuardTest` 声明扫 `src/test/kotlin`，于是任何改动测试文件的提交都被判"踩了它的面"。实测 `579192a5f`（只改 `FormatSourceSqlAction.kt` 与其测试）被一次连坐 **4 条 L 规则**（L13/L87/L151/L172）。语义上元守卫关心的是"新增守卫有没有登记"，不是"每改一个测试都得动它"。
+2. **超宽面（`src/main`、`src/main/kotlin`、仓库根）不参与**：这类面覆盖全仓，任何改动都命中，判据等于恒真。
+3. **合成夹具路径剔除**：守卫为自证写的假路径（`Synthetic.kt`/`SyntheticDefaultValued.kt`/`Fake.kt`/含 `$` 插值的 `log/$name`）不是真实源码位置，留着会让判据指向天上有地上无的文件。
+4. **目录面不进硬红档，只收逐字点名的具体文件**：`OptionalDependencyThrowableGuardTest` 守 `src/main/resources/META-INF`（整个目录），而 L7 讲的是"类链接期必须 `catch(Throwable)`"。于是 `de08b6e49`（FR-0068 lane 合入，往 `plugin.xml` 注册 action）被判"改了 L7 的守卫面却没动守卫"——**语义完全无关**。收敛后参与硬红档的守卫从 33 降到 25。
+5. **merge commit 整个跳过**：`6b94ec596`（`merge(master): 同步 master 到 FR-0067 车道`）用 `git diff base..merge` 带进整条 lane 的改动、加 `--first-parent` 仍带进 **23 个文件**（含别人改的源码）、退到 `head^1..head` 同样无效（它算的就是合进来的内容）。merge 里的改动不是本笔产生的，追着它报红只会制造假红。
+
+收敛后同区间读数：最近 80 笔 = merge 跳过 9 / A 档红 **1** / B 档提醒 15 / 静默 55；唯一那条 `26febb437` 逐条核实为**真红**（改了 `LogToSqlPanel.kt`——在 `CallbackConsumptionWiringGuardTest` 逐字点名清单内——却没动该守卫，正对 L39「改回调接线必须枚举全部消费点并接源码护栏」）。
+
+**正例**：接一条"历史规则 → 新改动"的机械闸门前，先**用真实历史提交回放验证**，把每条红逐条人工判定真假；判据宁窄不宽——**漏报是欠账，假红是噪音**，而噪音会让整条闸门被无视。收敛条件必须写成代码里的不变量（`surface_of` / `hard_surface`）并各自配自证用例。**反例**：按"覆盖面越大越好"一口接上，然后靠"先别管误报、慢慢调"上线——实测首版 4 条红全假，若就这样推上去，第一次真实提交就会被误判、第二次就有人开始 `--no-verify`。
+
+**接入成本实测（不拖慢 CI 是硬约束）**：塞进已有 `fast` job 的 slice 1，**不新开 job**（新 job 白付检出+JDK+缓存 1~2 分钟）；脚本 CI 实际 **1.0s**；`fetch-depth: 0` 使该腿检出从 13.0s → 14.0s（**+1s**）；合计每轮 **+2s**，且落在非关键路径腿（fast 490s vs 最慢分片 652s）。`if: matrix.slice == '1'` 保证另一条 slice 为 skipped、不跑两遍。**配套坑**：本 job shell 是 pwsh，原生命令的非零退出码不会沿管道传播，step 里必须显式 `$code = $LASTEXITCODE; exit $code`，否则闸门永远绿。
+
+**Seen 1× (2026-12-30)**
