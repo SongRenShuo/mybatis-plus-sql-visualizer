@@ -79,18 +79,20 @@ jobs:
         shell: pwsh
 
     steps:
-      - name: 通知开发看板（CI 启动）
-        # 长效账号令牌（scope=dev-board:sync），让看板在 run 刚创建时就采到运行中状态
-        env:
-          DEV_BOARD_SYNC_TOKEN: ${{ secrets.DEV_BOARD_SYNC_TOKEN }}
-        run: ./dev-support/sync-dev-board.ps1
-
       - name: 检出目标分支
         uses: actions/checkout@v6
         with:
           # publish 模式检出的是门禁那次的提交（版本号/change notes/发行说明都取自同一棵树）
           ref: ${{ inputs.branch || github.ref_name }}
           persist-credentials: false
+
+      - name: 通知开发看板（CI 启动）
+        # 长效账号令牌（scope=dev-board:sync），让看板在 run 刚创建时就采到运行中状态
+        # 必须在 checkout 之后：脚本 dev-support/sync-dev-board.ps1 来自被检出的树，
+        # runner 工作区在 checkout 前是空的（19cd0e81d 加步骤时插到了 checkout 之前）。
+        env:
+          DEV_BOARD_SYNC_TOKEN: ${{ secrets.DEV_BOARD_SYNC_TOKEN }}
+        run: ./dev-support/sync-dev-board.ps1
 
       - name: 安装 JDK 17
         if: inputs.mode != 'publish'
