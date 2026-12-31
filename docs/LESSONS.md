@@ -2930,3 +2930,37 @@ A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
 **配套**：只加 `push`，**不加 `pull_request`** —— 判据是「有没有 PR 流程」，当前仓库是「lane 工作树 + 本地提交，用户点头才 push」，加了等于给不存在的流程付成本。成本面先算再决定：`gh api repos/<o>/<r> --jq .private`（public ⇒ Actions 免费）+ 近几轮 `created_at`→`updated_at` 墙钟（本轮 11.1~11.9 分钟）+ 是否已有 `cancel-in-progress`（连推只算最后一次）。
 
 **Seen 1× (2026-12-31)**
+
+### L202 编辑 YAML 里**相邻**步骤的命令行，改完必须把该步骤 `run` 值解析出来逐字核对 —— 眼睛看着「这行没动」不作数
+
+**执行者**：`convention/CiWorkflowCoverageGuardTest.kt`（判据：`-GradleArgs` 声明行及其后续续行窗口内不得出现「反斜杠+双引号」字面量）
+
+**证据**：T-VerifierDeprecation（2026-12-31）。给 `build-plugin.yml` 的 `verifyplugin` job **新增**「兼容验证报告留档」步骤时，把同一 job **上一行**（本该一字不动）的命令从
+
+```yaml
+          ":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain"
+```
+
+改成了
+
+```yaml
+          \":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain\"
+```
+
+多出的反斜杠成了 **YAML 字面文本**，`run-gradle-retry.ps1` 收到的参数末尾带 `\`：
+
+```
+Argument value 'plain\' given for --console option is invalid
+```
+
+Gradle 打 usage 帮助并退出 → `verifyplugin` 整条腿红。gate run `52886296205` 的读数极具误导性：**verify×4 全绿、marketplace×4 全绿、test×7 全绿、build 绿，只有 verifyplugin 红** —— 当时我正把 262 补进验证矩阵，很容易误判成「262 引起的」。
+
+**判据**：不猜，直接对比两轮日志里 `run-gradle-retry:` 打出的实际命令 —— 历史成功轮是干净的 `./gradlew.bat :verifyPlugin … --console=plain`，坏轮是 `./gradlew.bat \:verifyPlugin … --console=plain\`。**报错文本给的 `'plain\'` 就是答案**，比反编译 Gradle 插件快得多。
+
+**为什么本地永远复现不出来**：本地直接敲 `./gradlew verifyPlugin …` 不经过这层 YAML→pwsh→ps1 的字符串传递。**这类手误只有真跑 CI 才暴露**，所以必须机器钉住。
+
+**守卫判据必须含续行窗口**（我第一版就漏了）：坏的是 `run: >-` 折行后的**下一行**，只检查 `-GradleArgs` 同一行会漏报。正解 = 声明行 + 其后 2 行。
+
+**修法与验证**：还原成裸双引号 → `yaml.safe_load` 打印 `repr(run)` 逐字确认干净 → 守卫先红后绿（注入坏行 `3 tests / 1 failed`，还原后 `3 tests` 全绿）。
+
+**Seen 1× (2026-12-31)**
