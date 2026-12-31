@@ -90,7 +90,7 @@ Deprecated method com.intellij.openapi.application.ReadAction.compute(com.intell
 有相关内容，**但有三个洞让它必然漏过**：
 
 1. **`verifyPlugin` 已被降级为报告生成器**：`buildSrc/src/main/kotlin/mpv-verification.gradle.kts:78` 把 `FailureLevel.DEPRECATED_API_USAGES` 从失败集移除（2026-10-24 T-CiRelease 定的，理由是「基线 243 兼容策略下 deprecated 40~123 处为长期存量」）。所以 CI 上 `verifyPlugin` 就算报 2 处也**不会红**。
-2. **权威门禁 `verifyGate` 只看退出码，不判 deprecated 数量**。verifier-cli 带 deprecated 仍退出 0（本仓 `MarketVerdictChecker.kt` 头注已记载「判文本而非退出码——verifier-cli 带 compatibility problems 仍可能退出 0」）。`dev-support/verifier-ignored-problems.txt` 当前为空规则，没有豁免、也没有基线。
+2. **权威门禁 `verifyGate` 判的是「verdict 是否以 `Compatible` 开头」，不看 deprecated 数量**（2026-12-31 复核订正：此前本册写成「只看退出码」，不准确——`verifyGate` 的 `doLast` 确实逐份读 `verification-verdict.txt` 并打印，但它只做前缀判定；真正的 `GradleException` 前缀判定在 `verifyMarketplace` 里）。`Compatible. 2 usages of deprecated API` 前缀就是 `Compatible` ⇒ **完全通过**。`dev-support/verifier-ignored-problems.txt` 当前为空规则，没有豁免、也没有基线。
 3. **`verifyMarketplace` 只判两类**：`compatibility-problems.txt` 的问题块基线（Class/Method/Package 起头）与 verdict 里的 `N usages of internal API`。**deprecated API usage 不在它的判据里** ⇒ `Compatible. 2 usages of deprecated API` 原样放行。
 
 ⇒ 三个门禁当前对「deprecated API 数量」都是**失明**的。这是本计划要补的结构性缺口，不是单点 bug。
@@ -140,7 +140,7 @@ Deprecated method com.intellij.openapi.application.ReadAction.compute(com.intell
 | 编号 | 问题 | 推荐 |
 |---|---|---|
 | D1 | P2 门禁补洞做不做、做到哪一层 | 先只做 P2-3（恢复 `verifyPlugin` 失败集），前提是修后实测三目标 deprecated 确为 0；P2-1/P2-2 另立项 |
-| D2 | 是否同时把「跨版本无替代 API」的既有 6 处 `@Suppress("DEPRECATION")`（`PluginSettings.kt:864`、`DataSourceSelector.kt:1208`、`DataSourceSelectorResults.kt:1057/1129`、`WorkspacePropertiesRepairActivity.kt:132`、`DialectGapTip.kt:106`、`IbatisCallSitePreviewLineMarkerProvider.kt:468`、`XmlPreviewService.kt:69`）逐条复核 | 本轮不动。它们当前**没有被 verifier 报**（本轮 262 只报 2 处，全是新文件），说明那些调用点要么不在分析面、要么已被 `@Suppress` + 字节码层不构成弃用调用。等 P0 修完重跑实测再定 |
+| D2 | 是否同时把「跨版本无替代 API」的既有 8 处 `@Suppress("DEPRECATION")`（`PluginSettings.kt:864`、`DataSourceSelector.kt:1208`、`DataSourceSelectorResults.kt:1057/1129`、`WorkspacePropertiesRepairActivity.kt:132`、`DialectGapTip.kt:106`、`IbatisCallSitePreviewLineMarkerProvider.kt:468`、`XmlPreviewService.kt:69`；**2026-12-31 逐文件点数订正为 8，原写 6**）逐条复核 | 本轮不动。实测它们**没有被 verifier 报**（本轮 262 只报新文件那 2 处）：`DialectGapTip`/`XmlPreviewService` 两处 body 调的是 `computeReadAction`、`DataSourceSelectorResults` 调的是 `WriteCommandAction.runWriteCommandAction`（三版本均未弃用）⇒ 属 suppress 冗余，但无告警、无功能风险。等 P0 修完重跑实测再决定要不要清 |
 | D3 | 本地 verifier 报告要不要纳入 CI 工件留档 | 建议做（现在 `dev-support/verify-logs/` 是 gitignore 的本地目录，CI 上 `verifyPlugin` 的报告也没有 upload）。但属 CI 编排改动，并入 D1 一起拍 |
 
 ---
