@@ -900,8 +900,7 @@ class GuardSelfTestCoverageMetaGuardTest {
                 listOf(
                 ),
                 "T-M53-II 拆出的「禁用 API 与结构锚点」测试类：断言内联在用例里，无独立判定内核，故 decisionFns 留空。",
-            ),
-            GuardEntry(
+            ),            GuardEntry(
                 "convention/BannedApiScanRuleTest.kt",
                 listOf(
                     DecisionFn(
@@ -928,6 +927,10 @@ class GuardSelfTestCoverageMetaGuardTest {
                     DecisionFn("pooledThreadSites", FnKind.SITES),
                     DecisionFn("psiCaptureOffenders", FnKind.VIOLATIONS),
                     DecisionFn("edtReadContractOffenders", FnKind.VIOLATIONS),
+                    // T-VerifierDeprecation（2026-12-31）：裸 ReadAction.compute 禁用规则。
+                    // 自证语料＝同文件的 `自证_裸ReadAction_compute必红_封装与WriteIntent放行`
+                    // （四态：裸调用红 / computeReadAction 放行 / WriteIntentReadAction 放行 / 注释误判净空）。
+                    DecisionFn("bareReadActionComputeOffenders", FnKind.VIOLATIONS),
                     DecisionFn("anyModalityInUpdatePackageOffenders", FnKind.VIOLATIONS),
                 ),
                 "T-M53-II 拆出的四族规则类（写安全·模态 / catch(Throwable) 致命 / 池化线程读 PSI / 跳转族读权限）：判定内核与其自证用例同文件。",

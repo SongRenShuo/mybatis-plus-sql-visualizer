@@ -1281,4 +1281,115 @@ class BannedApiScanRuleTest : BannedApiScanSupport() {
             edtReadContractOffenders(whitelisted).isEmpty(),
         )
     }
+
+    // ------------------------------------------------------------------
+    // T-VerifierDeprecation（2026-12-31）：裸 ReadAction.compute 禁用
+    // ------------------------------------------------------------------
+
+    /**
+     * **裸** `ReadAction.compute(` 的调用点（`path:line` 形态，便于定位）。
+     *
+     * 判据说明：
+     *  - 只认**词边界**前的 `ReadAction`——`WriteIntentReadAction.compute(` 是另一个类、三版本均未弃用，
+     *    负向后顾 `(?<![A-Za-z0-9_])` 把它排除（否则本仓 `PlatformCompatApi.kt` 的两处会被误判）。
+     *  - 入参 `sources` 应已是 [mainSources] 的**剥注释**版本：`util/ReadActionCompat.kt` 的 KDoc 正文
+     *    就是讲这件事的，里面必然出现该字样，不剥注释会把它自己判成违规。
+     *
+     * 为什么要禁（`docs/开发计划/20261231-0855-T-VerifierDeprecation-*.md`）：
+     * 平台 262 起把 `ReadAction.compute(ThrowableComputable)` 标 `@Deprecated`，替代品
+     * `computeBlocking` **243 不存在**（三版本 javap 实证），所以「换个 API」这条路走不通；
+     * 仓内既定正解是 `util/ReadActionCompat.kt` 的 `computeReadAction`（转调
+     * `Application.runReadAction`，243 的 compute 实现体逐字就是它 ⇒ 三版本字节码语义等价）。
+     * 2026-12-30 的 `ReformatCodeTakeoverActivity` 漏用封装，直接让 Marketplace 把三个目标的
+     * verdict 从 `Compatible` 降成 `Compatible. 2 usages of deprecated API`（Warnings 徽章），
+     * 而当时**没有任何守卫**能拦住它——这条规则就是补那个洞。
+     */
+    internal fun bareReadActionComputeOffenders(sources: List<Pair<String, String>>): List<String> {
+        val pattern = Regex("""(?<![A-Za-z0-9_])ReadAction\.compute""")
+        return sources.flatMap { (path, code) ->
+            pattern.findAll(code).map { m ->
+                val line = code.take(m.range.first).count { it == '\n' } + 1
+                "$path:$line"
+            }.toList()
+        }
+    }
+
+    @Test
+    fun `裸ReadAction_compute必须改走computeReadAction封装`() {
+        val offenders = bareReadActionComputeOffenders(mainSources())
+        assertTrue(
+            "src/main 出现裸 `ReadAction.compute(`（262 起标 @Deprecated，Marketplace 判 Warnings；" +
+                "替代品 computeBlocking 在 243 不存在），命中 ${offenders.size} 处：$offenders。" +
+                "改走 util/ReadActionCompat.kt 的 computeReadAction —— 它转调 Application.runReadAction，" +
+                "243 的 ReadAction.compute 实现体逐字就是它，三版本语义等价",
+            offenders.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `自证_裸ReadAction_compute必红_封装与WriteIntent放行`() {
+        // 三态各归其位：裸调用（含只嵌一层 lambda 的真实形态）必红；computeReadAction 封装放行；
+        // WriteIntentReadAction.compute 放行（不同类、三版本均未弃用）。
+        val violating = listOf(
+            "src/main/kotlin/cn/x/BareRead.kt" to """
+                class BareRead {
+                    fun go(project: Project, doc: Document): PsiFile? =
+                        ReadAction.compute<PsiFile?, RuntimeException> {
+                            PsiDocumentManager.getInstance(project).getPsiFile(doc)
+                        }
+                }
+            """.trimIndent(),
+        )
+        assertEquals(
+            "裸 ReadAction.compute 必须被命中：${bareReadActionComputeOffenders(violating)}",
+            listOf("src/main/kotlin/cn/x/BareRead.kt:3"),
+            bareReadActionComputeOffenders(violating),
+        )
+
+        val wrapped = listOf(
+            "src/main/kotlin/cn/x/WrappedRead.kt" to """
+                class WrappedRead {
+                    fun go(project: Project, doc: Document): PsiFile? =
+                        computeReadAction<PsiFile?, RuntimeException> {
+                            PsiDocumentManager.getInstance(project).getPsiFile(doc)
+                        }
+                }
+            """.trimIndent(),
+        )
+        assertTrue(
+            "computeReadAction 封装应放行：${bareReadActionComputeOffenders(wrapped)}",
+            bareReadActionComputeOffenders(wrapped).isEmpty(),
+        )
+
+        val writeIntent = listOf(
+            "src/main/kotlin/cn/x/WriteIntentRead.kt" to """
+                class WriteIntentRead {
+                    fun go(): Any? = WriteIntentReadAction.compute<Any?> { null }
+                }
+            """.trimIndent(),
+        )
+        assertTrue(
+            "WriteIntentReadAction.compute 不是本规则对象（不同类、三版本均未弃用），不得误判：" +
+                "${bareReadActionComputeOffenders(writeIntent)}",
+            bareReadActionComputeOffenders(writeIntent).isEmpty(),
+        )
+
+        // 剥注释前提自证：KDoc 里写着 ReadAction.compute 的文件，走 mainSources() 后不得被误判。
+        val kdocOnly = listOf(
+            "src/main/kotlin/cn/x/DocOnly.kt" to stripComments(
+                """
+                /**
+                 * 替代 ReadAction.compute(ThrowableComputable)——262 起已弃用。
+                 */
+                class DocOnly {
+                    fun go() = computeReadAction<Unit, Throwable> { }
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertTrue(
+            "注释里出现该字样不得误判（剥注释后应净空）：${bareReadActionComputeOffenders(kdocOnly)}",
+            bareReadActionComputeOffenders(kdocOnly).isEmpty(),
+        )
+    }
 }

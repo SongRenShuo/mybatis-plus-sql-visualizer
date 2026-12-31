@@ -1,7 +1,7 @@
 package cn.song.mybatisplus.visualizer.ui.format
 
 import cn.song.mybatisplus.visualizer.ui.ref.MybatisXmlTargets
-import com.intellij.openapi.application.ReadAction
+import cn.song.mybatisplus.visualizer.util.computeReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.EditorFactoryEvent
@@ -33,12 +33,18 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
          *
          * T-PerfSweep37 券04：**二次收窄**——[ReformatCodeTakeover.isCandidateFile] 的 `.xml` 是
          * 扩展名宽口径（pom.xml / AndroidManifest / spring 配置都命中），会导致任意 XML 编辑器
-         * 都把全局 `ReformatCode` 换成本接管件。这里已在 `ReadAction` 内、单次读 PSI 根标签，
+         * 都把全局 `ReformatCode` 换成本接管件。这里已在读动作内、单次读 PSI 根标签，
          * 用既有 O(1) 判定 [MybatisXmlTargets.isMapperFile] 收窄到真正的 mapper XML。
          * `.java` 不收窄：注解 SQL 可能写在任意 Java 文件里。
+         *
+         * T-VerifierDeprecation（2026-12-31）：读动作走 [computeReadAction] 而非裸
+         * `ReadAction.compute`。后者在 262+ 标 `@Deprecated`（替代品 `computeBlocking` 243 不存在），
+         * 裸用会让 Marketplace 把 262/263 判 `Warnings`（2026.12.30 版本实录：`2 usages of
+         * deprecated API`）。封装转调 `Application.runReadAction`，与 243 的 `compute` 实现体逐字
+         * 等价，三目标行为不变。
          */
         fun isCandidate(editor: Editor): Boolean {
-            val file = ReadAction.compute<PsiFile?, RuntimeException> {
+            val file = computeReadAction<PsiFile?, RuntimeException> {
                 PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
             } ?: return false
             val name = file.name
@@ -84,7 +90,8 @@ class ReformatCodeTakeoverActivity : ProjectActivity {
                 // 启动即 SEVERE、补标循环当场中断、接管件依然没换入）
                 // T-PerfSweep37 券04：与 execute 内 isCandidate 同口径（扩展名预筛 + mapper XML rootTag 收窄），
                 // 两处判定必须一致，否则「恢复的页签」与「新开的页签」打标范围会漂移。
-                val file = ReadAction.compute<PsiFile?, RuntimeException> {
+                // T-VerifierDeprecation：读动作同走 computeReadAction（理由见 isCandidate 处注释）。
+                val file = computeReadAction<PsiFile?, RuntimeException> {
                     PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
                 } ?: continue
                 if (!ReformatCodeTakeover.isCandidateFile(file.name)) continue
