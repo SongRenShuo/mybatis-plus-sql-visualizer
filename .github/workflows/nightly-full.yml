@@ -4,7 +4,7 @@
 #
 # 与另两个 workflow 的分工：
 #   - push-test.yml     每次推送 → 6 片全量测试 + 2 条纯逻辑快桶腿（约 11~13 分钟，快反馈）
-#   - build-plugin.yml  发版前手动 → build + verify×3 + marketplace×3 + verifyplugin + 测试（13~15 分钟）
+#   - build-plugin.yml  发版前手动 → build + verify×4 + marketplace×4 + verifyplugin + 测试（14~16 分钟）
 #   - nightly-full.yml  每晚 → 上面两条都不跑的「慢/重/需外部实例」部分；2026-11-05 晚起把
 #                       verifyplugin 与 marketplace 也纳进来（原先只有手动门禁才有这两面读数）
 #
@@ -193,7 +193,7 @@ jobs:
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
           ":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain"
 
-  # Marketplace 三档在线点验（243/253/263 各一条腿，逐份 verdict 判定）。
+  # Marketplace 四档在线点验（243/253/262/263 各一条腿，逐份 verdict 判定）。
   # verifier-cli 不再依赖 build 导出：按 dev-support/verifier-cli-version.txt 钉的版本从
   # Maven Central 播种（与手动门禁 marketplace job 逐字同口径，改一处要同步另一处）。
   marketplace:
