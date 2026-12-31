@@ -293,3 +293,32 @@ cat "verification-<时间戳>"/IU-*/plugins/*/*/deprecated-usages.txt   # 262/26
 - 判据：`-GradleArgs` 所在行 **及其后 2 行续行窗口** 内不得出现「反斜杠+双引号」字面量。
 - 窗口必须含续行——实录里坏的是 `run: >-` 折行后的下一行，只查声明行会漏（我第一版就是这么漏的）。
 - 修后：`3 tests` 全绿；反向探针注入坏行 → `3 tests / 1 failed`，还原后复绿。
+
+### 2.aa 修复后复验：gate run `52890404817`（head `1e5c73eb8`）整轮 **success**
+
+| 腿 | 结果 | 落点 / 耗时 |
+|---|---|---|
+| `build` | success | end+296s |
+| `verify (243 / 253 / **262** / 263)` | **四条全 success** | +437 / +617 / **+548** / +576s |
+| `marketplace (243 / 253 / **262** / 263)` | **四条全 success** | +771 / +901 / **+774** / +905s |
+| `verifyplugin` | **success**（上轮红已修） | end+679s |
+| `test (1~5)` + `test (fast-1/2)` + `agenttest` | 全 success | — |
+| `publish` / `registry` | skipped（gate 模式预期） | — |
+
+**整轮墙钟 911s（15.2min）**，关键路径 = `marketplace (263)` 的 +905s + gate 聚合 6s。
+
+#### 加 262 的真实墙钟代价：+50s
+
+| 轮次 | 目标数 | 整轮 | 关键路径 |
+|---|---|---|---|
+| `52873524476` | 3（243/253/263） | 861s | `verifyplugin` +743s |
+| `52890404817` | **4**（+262） | **911s** | `marketplace (263)` **+905s** |
+
+结论与事前预估一致但更精确：**262 的两条腿都不在关键路径上** ——
+`verify (262)` 落 +548s（关键路径 verifyplugin +679s 之前），
+`marketplace (262)` 落 +774s（关键路径 marketplace(263) +905s 之前，早 131s）。
+所以 +50s 不是「262 的腿本身慢」，而是这一轮 marketplace(263) 自己跑到了 497s（上轮同腿 498s，本身波动）＋build 296s（上轮 350s）。
+
+**判据**：`max(各腿 end) == 整轮墙钟 - gate 聚合`，且 262 的 end 时间严格小于该 max ⇒ **加腿增量 0，整轮涨落来自既有腿的波动**。这与 §2.y 预付的「gate 轮可能推后 0~30s」吻合。
+
+**未触发的警报线**：`timeout-minutes: 30` 远未到；`marketplace_lite` 与「降 nightly」两个后备手段本轮都不需要启用。
