@@ -359,6 +359,10 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 | **robot XPath 查不到 / 命中 0 / 点到别的控件** | **坑 92**（引擎是子集）、**坑 93**（x,y 是相对坐标） |
 | **工具窗太窄 / 拖分隔条拖不动** | **坑 94**（像素扫描找条）、**坑 96**（页签折叠进 ⌄） |
 | **抓到的图是别的窗口（全屏遮挡）** | **坑 95**（magpie 全屏盖住） |
+| **预览弹窗出来了但产物不对（实体全列 / 「未找到 SQL 源」）** | **坑 97**（入口落点不同 → 走不同链） |
+| **seam diff 偏高（首尾不接）** | **坑 98**（开录前鼠标 hover 高亮） |
+| **前台抢不回来（微信 / Qt 窗口）** | **坑 99**（`Qt51514QWindowIcon` → 先 SW_MINIMIZE） |
+| **WM_CLOSE 发了进程还在** | **坑 100**（同名 SunAwtFrame 两个，发错窗口） |
 | 录到一半窗口自己弹回/缩放不对 | 环境就位第 3 条（等 IDE 空闲再移）、第 2 条 |
 | 关沙盒关不掉/`Confirm Exit` 挡住 | **收尾关沙盒**节 |
 | 转制后体积超标/画质糊 | 交付三件套第 2 条（体积基线）、`assemble.py --width` |
@@ -544,6 +548,29 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 96. **工具窗页签太多会被折叠进 `⌄` 溢出下拉**（2026-12-31）：`SQL Visualizer` 工具窗 4 个页签 + `SQL 预览` 在窄宽度下只剩 `SQL 日志 | 日志→SQL | SQL→Java | SQL 历史 | ⌄`，robot 查 `//div[@accessiblename='SQL 预览']` **命中 0**（不是不存在，是没渲染）。
     **两条解法**：① 拉宽工具窗（见坑 94）让页签露出来；② **用动作快捷键直接切**——`Alt+Shift+P` 一次切到「SQL 预览」页（前提：工具窗已创建、manager 已初始化，见坑 91）。
     **判据**：别因为 robot 查不到就断定「功能不在」——先看是不是被折叠了（截图看 `⌄` 在不在）。
+97. **同一个「预览」入口，光标/图标落点不同 → 走不同的链、出不同产物**（2026-12-31 实录，别被文档措辞带偏）：
+    `AnnoEwAcceptService.preview()`（wrapper 链 26–28 行 + 调用行 29 行）实测三种入口：
+    | 入口 | 产物 |
+    |---|---|
+    | **点第 26 行（wrapper 链起始行）的 gutter 图标** | ✅ **注解骨架**：`SELECT id, order_no, status FROM t_order t1 WHERE (order_no = ? AND status = 1)` |
+    | 光标在 28 行按 `Alt+Shift+Q` | ❌ 实体全列（普通 wrapper 链，`id, order_no, user_id, amount, status, create_time`） |
+    | 光标在 29 行（调用行）按 `Alt+Shift+Q` | ❌ 轻通知「未在光标处找到可预览的 SQL 源」 |
+    **教训**：文档写「点调用行左侧的 gutter 图标」——实际图标在**链起始行**、调用行根本没有图标。
+    写脚本前先 `find_gutter_icons` 把图标 y 列出来（实测 4 个：y=175/281/366/717），再用 `find_gutter_icons` 挑最接近基准的那个。
+    顺带：`find_gutter_icons()` 不传 `region_png` 会用写死的 `(277,25,1370,984)` 抓图 —— **窗口左移到 140 后必须传自己的图 + `strip_x=(60,120)`**（原 95~130 是 277 窗口的坐标）。
+98. **seam diff 高 → 先查「开录前鼠标停在哪」**（2026-12-31）：首版 D3 seam 0.46，差异集中在编辑器 x95-436/y336-692 ——
+    是**开录时鼠标压在 gutter 图标上带 hover 高亮、结束时鼠标移走了**。修法：`r.start()` 前先把鼠标移到中性位置
+    `move(REGION[0]+1150, REGION[1]+880)` 并 `sleep 1.0` 等 hover 消退 → seam 0.46 → **0.00**。
+    **判据**：seam 偏高时先 diff 首末帧定位差异区域，别急着重录整套。
+99. **前台被抢的第三个常见来源：微信（`Qt51514QWindowIcon`）**（2026-12-31）：`SetForegroundWindow` 对它无效，
+    必须先 `ShowWindow(fg, SW_MINIMIZE)` 再夺前台才成。**同类还有 Qt 系的其他窗口**（Qt51513= PixPin，Qt51514=微信）——按 class 前缀 `Qt5151` 扫。
+    另：`GetForegroundWindow()` 的 `restype` 不设会按 `c_int` 截断 → `fg == t` 恒 False 的**假失败**（实测 `fg hwnd 1969780` 明明就是 IDE）；
+    设 `u32.GetForegroundWindow.restype = wt.HWND` 再比，或直接用打印出来的 hwnd 比对。
+100. **`WM_CLOSE` 可能发错窗口——同名 `SunAwtFrame` 有两个**（2026-12-31）：枚举到
+     `1969780 'mybatis-plus-demo – AnnoEwAcceptService.java'` 与 `6097798 'mybatis-plus-sql-visualizer-demo – AnnoBasicSqlMap…'`，
+     过滤条件 `'mybatis-plus-demo' in title` 把后者也匹配上了，`WM_CLOSE` 发过去 → 进程数仍 1、**以为关不掉**。
+     **判据**：发完 `WM_CLOSE` 后如果进程还在，先 `EnumWindows` 再列一次 `SunAwtFrame`，看是不是还有另一个窗口没关。
+     正解＝**精确匹配窗口标题**（用 `== 'mybatis-plus-demo – <当前文件名>'` 或加 rect 校验），或对全部匹配窗口都发 `WM_CLOSE`。
 
 ## 定位优先序（2026-10-26 调研定案，先读这节再写脚本）
 
