@@ -39,10 +39,16 @@ intellijPlatform {
                 // 把三目标串行的约 5 分钟压到一个目标的墙钟。本地发版仍走默认全量三版本。
                 "243" -> create(IntelliJPlatformType.IntellijIdeaUltimate, "2024.3.7.1")
                 "253" -> create(IntelliJPlatformType.IntellijIdeaUltimate, "2025.3.5")
+                "262" -> create(IntelliJPlatformType.IntellijIdeaUltimate, "2026.2.1")
                 "263" -> create(IntelliJPlatformType.IntellijIdeaUltimate, "2026.3")
                 else -> {
                     create(IntelliJPlatformType.IntellijIdeaUltimate, "2024.3.7.1")
                     create(IntelliJPlatformType.IntellijIdeaUltimate, "2025.3.5")
+                    // T-VerifierDeprecation262（2026-12-31）：262 补进全量集合——Marketplace 判
+                    // Warnings/Problems 的目标（2026.1.x / 2026.2.x）全在 262 分支，此前全量只验
+                    // 243/253/263，恰好绕过了 Marketplace 罚我们的那条线。263 不换（用户 2026-12-31
+                    // 明确：263 也有大量新改动，验证面只增不减）。
+                    create(IntelliJPlatformType.IntellijIdeaUltimate, "2026.2.1")
                     create(IntelliJPlatformType.IntellijIdeaUltimate, "2026.3")
                 }
             }
@@ -248,8 +254,16 @@ val verifyGate = tasks.register<JavaExec>("verifyGate") {
             // T-CiMatrix：单版本目标（CI matrix 并行用）
             "243" -> listOf(ide243)
             "253" -> listOf(ideDir("idea-2025.3.5-win"))
+            // T-VerifierDeprecation262（2026-12-31）：262 单目标档位——此前 verifyGate 没有这一档，
+            // 262 线只能靠直驱 verifier-cli 手工补跑（Marketplace 的 Warnings 恰好全落在这条线上）。
+            "262" -> listOf(ideDir("idea-2026.2.1-win"))
             "263" -> listOf(ideDir("idea-2026.3-win"))
-            else -> listOf(ide243, ideDir("idea-2025.3.5-win"), ideDir("idea-2026.3-win"))
+            else -> listOf(
+                ide243,
+                ideDir("idea-2025.3.5-win"),
+                ideDir("idea-2026.2.1-win"),
+                ideDir("idea-2026.3-win"),
+            )
         }
         buildList {
             add("check-plugin")
@@ -355,6 +369,9 @@ val verifyGate = tasks.register<JavaExec>("verifyGate") {
 val mpMarketTargets: List<Pair<String, String>> = listOf(
     "ideaIU-2024.3.7.1-win" to "243",
     "idea-2025.3.5-win" to "253",
+    // T-VerifierDeprecation262（2026-12-31）：262 补进 Marketplace 同口径门禁。
+    // 用户明确「263 也有很多新改动，最好是加不要换」⇒ 验证面只增不减，253 保留。
+    "idea-2026.2.1-win" to "262",
     "idea-2026.3-win" to "263",
 )
 

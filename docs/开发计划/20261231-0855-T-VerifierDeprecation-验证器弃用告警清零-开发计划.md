@@ -147,6 +147,42 @@ Deprecated method com.intellij.openapi.application.ReadAction.compute(com.intell
 | D2 | 不动 8 处 `@Suppress("DEPRECATION")`（实测均未被 verifier 报，其中 3 处 body 调的是未弃用 API ⇒ suppress 冗余但无害） | ✅ 按推荐不动 |
 | D3 | `build-plugin.yml` 的 `verifyplugin` job 新增「兼容验证报告留档」（上传 `build/reports/pluginVerifier`，`if-no-files-found: ignore`，保留 30 天） | ✅ |
 
+### 2.y 后续：262 补进验证面（2026-12-31 10:12 用户定案「加，不要换」）
+
+用户追问「262 这个属于过渡版本吧，加到 CI 里会拖慢整体速度吗」→ 我按其要求先量了一次 CI 时间账 → 用户 10:12 明确「**但是 263 也有很多新改动呀 最好是加吧 不要换**」。
+
+**先给的时间账（判据是「是否在关键路径上」，不是「腿变多了」）**：
+
+| 轮次 | 整轮墙钟 | 关键路径末位 | verify 三腿落点 |
+|---|---|---|---|
+| gate `52873524476` | 861s | verifyplugin **+743s** | 243→+491 / 253→+599 / 263→+674 |
+| release `52776322350` | 1059s | marketplace(263) **+1008s** | 243→+603 / 263→+687 / 253→+737 |
+
+结论：**verify 矩阵三条腿全在关键路径内**（每个 matrix 腿独占 runner）⇒ 加腿的墙钟增量是 0。release 轮整轮 1059s 里密钥路径占了 1008s，三条 verify 腿都在里面，所以同理。
+
+顺带查实一件反直觉的事：**253 在两个轮次里都不在关键路径**（gate 只剩 244s、release 剩 271s）。但用户明确「不要换」⇒ 采纳，**253 与 263 全部保留，只增不减**。
+
+**263 为什么不换**：用户理由「263 也有很多新改动」。核实成立——263 是 2026.3 正式线，本轮修的那处 `ReadAction.compute` 本身就是 262 起才弃用的 API，263 必须留在集合里才能守住后续移除。
+
+**实施**：
+
+| 位置 | 改动 |
+|---|---|
+| `mpv-verification.gradle.kts` `pluginVerification.ides` | 新增 `"262" -> create(… "2026.2.1")`；`else` 全量集合由三版本扩为四版本 |
+| `mpv-verification.gradle.kts` `verifyGate` 的 `targets` | 新增 `"262" -> listOf(ideDir("idea-2026.2.1-win"))`；`else` 同步扩为四目标 |
+| `mpv-verification.gradle.kts` `mpMarketTargets` | 补 `"idea-2026.2.1-win" to "262"` |
+| `build-plugin.yml` `verify` matrix | 补 `- ide: '262' / ideDir: idea-2026.2.1-win` |
+| `build-plugin.yml` `marketplace` matrix | 同步补 262；`marketplace_lite=true` 维持只留 243（该开关语义是「尽力省」） |
+| `build-plugin.yml` `gate` job 收尾文案 | 「verify×3」→「verify×4（243/253/262/263）」，marketplace 默认条数 3→4 |
+
+**`smoke` / `minimal` 两档刻意不动**（`smoke`=只 243、`minimal`=243+263）：它们的语义是「日常冒烟/边界」，不是全量门禁。
+
+**CI 上不需要额外配置 262 的 IDE 解包**：`verify` 与 `marketplace` 两条腿都有「确认验证目标 IDE 已解包（缺则先跑一次该目标的 verifyPlugin）」兜底（T-CiVerifyIdeProvision / T-CiMarketIdeProvision，2026-11-06 起），262 未解包时自动填充 transforms（约 4 分钟），之后由 Gradle 缓存跨轮复用。
+
+**实测**：`./gradlew verifyGate -PverifyIdes=262 -PverifyOnly=true` → `Compatible` + `0 处弃用`，BUILD SUCCESSFUL，1m25s（本地缓存热）。`buildSrc:compileKotlin` 绿。`check-lessons-ids` / `check-change-notes` 均 PASS。
+
+**墙钟预估**：262 是四目标里最重的（模块注释实测口径「262≈7.5min」，比 263 的 5.7min 还重）。verify 腿落点预计 +769s，与 verifyplugin 的 +743s 基本平齐 ⇒ **gate 轮可能推后 0~30s**；marketplace 侧因窗口更宽，预计不推。若某轮实测发现 gate 被明显推长（>1min），首选处置是给 262 腿加 `marketplace_lite` 同款开关或降为 nightly-only，而不是砍掉。
+
 **读数（全部为实测）**：
 
 | 验收项 | 判据 | 读数 |

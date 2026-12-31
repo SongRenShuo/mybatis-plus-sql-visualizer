@@ -335,10 +335,16 @@ jobs:
         #   而 marketplace(243) 只要 5.1min ⇒ 留 243 可把地板压到约 12.1min（比「全砍」还快，
         #   因为全砍后接上来的是 verify(263) 6.0min）。
         # 覆盖上说得通：marketplace 腿验的是上架侧规则（descriptor / changeNotes / 市场约束），
-        # 各目标基本同源；**逐目标的 API 兼容**仍由 verify×3 全量覆盖，253/263 一个不少。
+        # 各目标基本同源；**逐目标的 API 兼容**仍由 verify 全量覆盖（2026-12-31 起为
+        # 243/253/262/263 四条腿），一个不少。
         # 用 matrix 过滤而不是给 job 加条件：matrix 少一条时 job 结果仍是 success，
-        # `gate` 那条「五条腿必须全 success、skipped 视同未验证」的断言不必开口子。
-        include: ${{ fromJSON(inputs.marketplace_lite && '[{"tag":"243","ide":"ideaIU-2024.3.7.1-win"}]' || '[{"tag":"243","ide":"ideaIU-2024.3.7.1-win"},{"tag":"253","ide":"idea-2025.3.5-win"},{"tag":"263","ide":"idea-2026.3-win"}]') }}
+        # `gate` 那条「所有腿必须全 success、skipped 视同未验证」的断言不必开口子。
+        # T-VerifierDeprecation262（2026-12-31）：补 262 腿，与 verify 矩阵口径对齐。
+        # ⚠️ 这条腿在关键路径上（gate 轮末位是 verifyplugin，release 轮末位是 marketplace(263)），
+        # 所以 262 是**唯一可能把整轮推长**的一处。但它值得：Marketplace 判 Warnings/Problems 的
+        # 目标全在 262 分支。262 是四目标里最重的（约 7.5min），预算上仍与 263 同级。
+        # marketplace_lite=true（内测省时档）维持只留 243，不加 262 —— 那个开关的语义是「尽力省」。
+        include: ${{ fromJSON(inputs.marketplace_lite && '[{"tag":"243","ide":"ideaIU-2024.3.7.1-win"}]' || '[{"tag":"243","ide":"ideaIU-2024.3.7.1-win"},{"tag":"253","ide":"idea-2025.3.5-win"},{"tag":"262","ide":"idea-2026.2.1-win"},{"tag":"263","ide":"idea-2026.3-win"}]') }}
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -441,11 +447,20 @@ jobs:
       matrix:
         # T-CiVerifyIdeProvision（2026-11-06）：ideDir = 该目标在 gradle transforms 里的解包目录名，
         # 供「确认验证目标 IDE 已解包」那步做存在性检查（名字错了就永远判定缺失、白跑一次 verifyPlugin）。
+        # T-VerifierDeprecation262（2026-12-31）：补 262 腿。
+        # 依据：Marketplace 判 Warnings（2026.12.30 那条）与历史 Problems 的目标 2026.1.x / 2026.2.x
+        # 全在 262 分支，而此前矩阵只有 243/253/263 —— 恰好绕过了 Marketplace 真正罚我们的线。
+        # 墙钟成本≈0：matrix 每腿独占 runner，本轮实测三条腿分别 end+491 / +599 / +674s，
+        # 而关键路径是 verifyplugin 的 +743s，三条腿全在其内。（262 自身是四目标里最重的，
+        # 约 7.5min，落点 +769s，与 verifyplugin 基本平齐。）
+        # 263 不换掉：用户 2026-12-31 明确「263 也有很多新改动，最好是加不要换」——验证面只增不减。
         include:
           - ide: '243'
             ideDir: ideaIU-2024.3.7.1-win
           - ide: '253'
             ideDir: idea-2025.3.5-win
+          - ide: '262'
+            ideDir: idea-2026.2.1-win
           - ide: '263'
             ideDir: idea-2026.3-win
     runs-on: windows-latest
@@ -901,7 +916,7 @@ jobs:
           if ($bad.Count -gt 0) {
             throw ("门禁未全部通过：" + ($bad -join '、') + "。skipped 视同未验证，不得当作通过。")
           }
-          Write-Host '六条腿全部 success：build / verifyplugin / marketplace（matrix 决定条数：默认 3，marketplace_lite 时 1）/ verify×3 / test×7（5 片 + 快桶 2 片）/ agenttest（agent 子项目）'
+          Write-Host '六条腿全部 success：build / verifyplugin / marketplace（matrix 决定条数：默认 4，marketplace_lite 时 1）/ verify×4（243/253/262/263）/ test×7（5 片 + 快桶 2 片）/ agenttest（agent 子项目）'
 
   publish:
     # 门禁通过后才进入本 job；挂 environment 后这里会停下来等人工批准
