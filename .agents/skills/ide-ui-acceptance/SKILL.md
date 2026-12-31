@@ -149,6 +149,12 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 **robot-server 组件树 > anchor 图像模板 > 像素带 > window_rect 几何**，任何路线都不落手工目测坐标：
 
 - **robot.py**（8580）：`/xpath/components` XPath 必须唯一；返回 x/y **相对父组件**，沿祖先链累加到屏幕。**对 JBPopup 弹层（ListPopup/右键菜单/More 菜单）不可达**——弹层直接换下一条路线。Find Action（Ctrl+Shift+A）**不索引插件自定义 Action**，插件动作走快捷键/菜单。
+  - **⚠ XPath 引擎是子集**（2026-12-31 录制侧实测，验收同样适用）：`@class='…'` **精确等号返回 0**（必须 `contains(@class,'…')`）；不认 `[last()]`、不认属性谓词（`@width<1000`）；序号索引 `[1]/[2]` 能用但**组件树一变就漂**（实测从 2 个变 3 个）。
+  - **正解＝语义嵌套 XPath**：`//div[contains(@class,'<面板固定类名>')]//div[contains(@class,'<目标类>')]`；类名从 `find_components("(<xpath>)/ancestor::div")` 祖先链里挑**面板最外层业务类**（本次 `SqlStandalonePreviewPanel` 稳定，`SqlPreview` 清空后整类消失）。
+  - **点击用 `robot.click_component(xpath)`**，别拿 `comp['x']` 自己算（那是相对坐标，会点到窗口标题栏）；它要求 XPath 唯一命中，多个会抛 `RobotServerError`（不瞎点）。
+  - **robot 查不到 ≠ 不存在**：工具窗页签多了会被折叠进 `⌄` 溢出下拉（实测 `SQL Visualizer` 的 `SQL 预览` 页签被折叠，`//div[@accessiblename='SQL 预览']` 命中 0）——先看是不是折叠了；解法是拉宽工具窗或走动作快捷键直接切页。
+  - **拖分隔条拉宽工具窗**：先扫一行像素找分隔条（颜色带与两侧差一档，本次窗口内 x=865..871），差 11px 就抓空；拖完立刻用 `find_components` 验尺寸；受编辑器最小宽度钳制（拖 368px 只换来 113px）。
+  - **`magpie`（`WailsWebviewWindow`）在 `(-8,-8)` 全屏 1936×1048 会盖住 IDE**——「坐标为负即无需处理」是错判据（要看尺寸）；抓图前 `EnumWindows` 看 z 序最前的可见大窗，不是 IDE 就 `SW_MINIMIZE`。
 - **anchor.py**：`cv2.matchTemplate` 图像模板，免疫漂移与 CJK 双宽；纯色模板会退化（低方差拒绝）；先在 IDE 悬停使控件渲染再取模板。
 - **像素带菜单定位**（弹层唯一可靠定位，`record/probe_menu_pix.py`）：打开菜单截帧 A → `Down×1` 截帧 B → `ImageChops.difference(A,B).getbbox()`＝首项高亮带 → 首项 y＝菜单区 origin_y+bbox.top、项高＝bbox 高（24px，padding 带为 48px 取半）→ 第 n 项 y＝首项 y+(n−1)×项高+项高/2。**键盘路线并行可用：ListPopup 初始选中＝第一项，`Down×(n−1)+Enter` 命中第 n 项**（右键菜单的键盘导航不可靠，别用）。
 - **ai-hands 兜底路线**（robot-server 起不来时）：`screenshot --region x,y,w,h` 裁一块已知区域反推屏幕坐标，**不要**拿 `screenshot --handle` 的输出乘缩放比——窗口最大化时截图会被缩放（实测 1920→1600），未最大化时又常是 1:1，两种口径混用必偏。gutter 图标只有 ~14px，点偏 3px 就变成选中整行，先裁图看清图标中心再点。
