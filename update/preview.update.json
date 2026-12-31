@@ -3,5 +3,7 @@
   "downloadUrl": "https://gitee.com/songrenshuo/mybatis-plus-sql-visualizer/releases/download/2026.12.31-beta.1/mybatis-plus-sql-visualizer-2026.12.31-beta.1.zip",
   "changeNotes": "Service 调 Mapper 方法行右键 Convert To SQL 恢复命中\n清空 2026.2 与 2026.3 弃用 API 告警, 兼容性检查不再报 Warnings\nMCP 12 个工具注册移出 UI 线程, 启动末期不再占 EDT\niBatis 双向导航等四处去重集加 512 上限, 长期挂 IDE 不再涨\nCtrl+Alt+L 只接管 mapper XML, pom.xml 等走平台原生",
   "publishDate": "2026-12-31",
-  "sinceBuild": "243"
+  "sinceBuild": "243",
+  "sha256": "c0b09a4f4ef80d9b17b302e2321de9b5862d6421b417f82be52f056c5fae2ae7",
+  "signature": "o7rwjtY+az0jtrqRgUQztLE9VHxy1mlu86BVkzgi3y9TANDZsflhqAyNqlquRQ6qKTY2TZbucg/NSb1UFR38CA=="
 }
