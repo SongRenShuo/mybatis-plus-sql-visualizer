@@ -133,15 +133,59 @@ Deprecated method com.intellij.openapi.application.ReadAction.compute(com.intell
 
 **推荐**：P0 + P1 本轮做；P2-3 在 P0 修完后**重新实测三目标计数**再决定（若确为 0，恢复失败集是成本最低的防复发）；P2-1/P2-2 单独立项，须先解决「跨版本无替代 API」的基线设计。
 
+### 2.x 实施结果（2026-12-31，用户 09:02「三个都按照你的推荐」后落地）
+
+用户对 D1/D2/D3 全部采纳推荐，实施如下：
+
+| 项 | 落地内容 | 状态 |
+|---|---|---|
+| P0-1 | `ReformatCodeTakeoverActivity.kt` 两处 `ReadAction.compute<PsiFile?, RuntimeException>` → `computeReadAction<…>`（import 换 `util.computeReadAction`）。净 `+11 −4`，只换调用与注释 | ✅ |
+| P1-1 | `BannedApiScanRuleTest` 新增 `bareReadActionComputeOffenders`（负向后顾排除 `WriteIntentReadAction`）+ 主用例 | ✅ **先红 2 处后绿** |
+| P1-2 | 同文件新增自证用例 `自证_裸ReadAction_compute必红_封装与WriteIntent放行`（四态：裸调用红 / 封装放行 / WriteIntent 放行 / 注释误判净空） | ✅ |
+| P1-3 | 登记进 `GuardSelfTestCoverageMetaGuardTest` 的 `GUARD_CLASSES`（`DecisionFn("bareReadActionComputeOffenders", FnKind.VIOLATIONS)`） | ✅ |
+| D1-B | `verifyGate.doLast` 接 `mpv.verification.checkDeprecatedApiUsages`；判定器落新文件 `buildSrc/src/main/kotlin/DeprecatedApiChecker.kt`（独立 .kt 以保配置缓存可序列化，同 `MarketVerdictChecker` 先例）；白名单 `dev-support/verifier-deprecated-allowlist.txt`（当前空规则 = 必须为 0） | ✅ |
+| D2 | 不动 8 处 `@Suppress("DEPRECATION")`（实测均未被 verifier 报，其中 3 处 body 调的是未弃用 API ⇒ suppress 冗余但无害） | ✅ 按推荐不动 |
+| D3 | `build-plugin.yml` 的 `verifyplugin` job 新增「兼容验证报告留档」（上传 `build/reports/pluginVerifier`，`if-no-files-found: ignore`，保留 30 天） | ✅ |
+
+**读数（全部为实测）**：
+
+| 验收项 | 判据 | 读数 |
+|---|---|---|
+| 守卫先红 | 修前命中数 | `命中 2 处`，行号 **41 / 87**（与 verifier 报告逐字对应），14 tests / 1 failed |
+| 守卫转绿 | 修后 `:test` | `tests="14" failures="0" errors="0"` |
+| 元守卫 | 登记后 | `tests="8" failures="0" errors="0"` |
+| 判定器接入 | 用**修复前旧包**跑 `verifyGate -PverifyIdes=263` | **BUILD FAILED**，`deprecatedApiUsages [IU-263.7307.200] 2 处` + 逐条点名到类/方法 ⇒ 门禁真能拦住 |
+| 判定器放行语义 | 真实旧报告 + 三条白名单 | 空白名单 → FAIL 4 条；`*` 通配 → PASS 4 处；`IU-262` 单目标 → 262 放行、263 仍 FAIL ⇒ 三条语义各自成立 |
+| 修复后清零（263） | 重打包后 `verifyGate` | `Compatible` + `deprecatedApiUsages 判定通过：0 处弃用`，BUILD SUCCESSFUL |
+| 修复后清零（243） | `verifyGate -PverifyIdes=243` | `Compatible` + `0 处弃用`，58s |
+| 修复后清零（262） | 直驱 verifier-cli（`verifyGate` 无 262 档位，见下方说明） | `IU-262.9437.185 … Compatible`，**无 `deprecated-usages.txt` 产出**（与 12.28 干净版同形态） |
+| 定向回归 | 格式化族 | `ReformatCodeTakeoverActivityTest` 3/0、`ReformatCodeTakeoverTest` 3/0、`FormatSourceSqlActionTest` 7/0 |
+
+**三目标修复前后对照**（同一 verifier-cli 1.411、同一份字节码口径）：
+
+| 目标 | 修复前（旧包） | 修复后（新包） |
+|---|---|---|
+| IU-243.28141.41 | `Compatible` | `Compatible` |
+| IU-262.9437.185 | `Compatible. **2 usages** of deprecated API` | `Compatible`（无 deprecated-usages.txt） |
+| IU-263.7307.200 | `Compatible. **2 usages** of deprecated API` | `Compatible`（`0 处弃用`） |
+
+> **`verifyGate` 缺 262 档位（顺带查实）**：`-PverifyIdes` 只认 `smoke/minimal/243/253/263`（`mpv-verification.gradle.kts` 的 `when(verifyIdes)` 分支），**没有 262**。而 Marketplace 报 Warnings 的三个目标（2026.2.7 / 2026.2.1 / 2026.1.5.3）全在 262 线上——也就是说**现行门禁根本没有验到 Marketplace 罚我们的那条线**。本轮 262 的读数是直接驱动 verifier-cli + 本地已解包的 `idea-2026.2.1-win` 得到的。建议后续把 262 补进 `verifyIdes` 档位与 `mpPluginVerification.ides` 集合（另立项，不在本轮）。
+
+**踩到的两个环境坑（非代码问题）**：
+1. `verifyGate` 的水位闸门会硬拦——首次跑时空闲 2.64GB < floor 6GB，列出 top commit 进程后直接失败（这是既有保护，设计如此）。停掉 Gradle/Kotlin daemon 后放行。
+2. `prepareTestSandbox` 报 `panweidb-jdbc-2.0.0.jar` 被占用——用户已手动停沙盒解除；后续该文件可正常覆盖。
+
+**尚未做（按推荐留待）**：P2-3（恢复 `verifyPlugin` 的 `DEPRECATED_API_USAGES` 失败集）。实测三目标均已 0 处，恢复门槛已达；但它改动的是「另一道门禁的失败等级」，且 `verifyPlugin` 已知有判读缺陷（2026-09-15 字节码实证），建议单独立项而非并入本轮。
+
 ---
 
 ## 4. 待用户拍板的决策点
 
 | 编号 | 问题 | 推荐 |
 |---|---|---|
-| D1 | P2 门禁补洞做不做、做到哪一层 | 先只做 P2-3（恢复 `verifyPlugin` 失败集），前提是修后实测三目标 deprecated 确为 0；P2-1/P2-2 另立项 |
-| D2 | 是否同时把「跨版本无替代 API」的既有 8 处 `@Suppress("DEPRECATION")`（`PluginSettings.kt:864`、`DataSourceSelector.kt:1208`、`DataSourceSelectorResults.kt:1057/1129`、`WorkspacePropertiesRepairActivity.kt:132`、`DialectGapTip.kt:106`、`IbatisCallSitePreviewLineMarkerProvider.kt:468`、`XmlPreviewService.kt:69`；**2026-12-31 逐文件点数订正为 8，原写 6**）逐条复核 | 本轮不动。实测它们**没有被 verifier 报**（本轮 262 只报新文件那 2 处）：`DialectGapTip`/`XmlPreviewService` 两处 body 调的是 `computeReadAction`、`DataSourceSelectorResults` 调的是 `WriteCommandAction.runWriteCommandAction`（三版本均未弃用）⇒ 属 suppress 冗余，但无告警、无功能风险。等 P0 修完重跑实测再决定要不要清 |
-| D3 | 本地 verifier 报告要不要纳入 CI 工件留档 | 建议做（现在 `dev-support/verify-logs/` 是 gitignore 的本地目录，CI 上 `verifyPlugin` 的报告也没有 upload）。但属 CI 编排改动，并入 D1 一起拍 |
+| D1 | P2 门禁补洞做不做、做到哪一层 | **已拍板 2026-12-31 09:02「三个都按照你的推荐」→ 实施 B**：`verifyGate` 读 `deprecated-usages.txt` 行数判定 + 白名单（`dev-support/verifier-deprecated-allowlist.txt`，当前空 = 必须为 0）。P2-3 仍留待（`verifyPlugin` 有已知判读缺陷） |
+| D2 | 是否同时把既有 8 处 `@Suppress("DEPRECATION")` 逐条复核 | **已拍板 2026-12-31 09:02「三个都按照你的推荐」→ 不动。** 实测均未被 verifier 报（其中 `DialectGapTip`/`XmlPreviewService` body 调 `computeReadAction`、`DataSourceSelectorResults` 调 `WriteCommandAction`，三版本均未弃用 ⇒ suppress 冗余但无害） |
+| D3 | 本地 verifier 报告要不要纳入 CI 工件留档 | **已拍板 2026-12-31 09:02「三个都按照你的推荐」→ 做。** `build-plugin.yml` 的 `verifyplugin` job 已加「兼容验证报告留档」（`build/reports/pluginVerifier`，30 天，`if-no-files-found: ignore`） |
 
 ---
 
