@@ -2,7 +2,7 @@
 
 - 车道：`lane/FR-0063-convert-to-sql-anchor`（基线 `ae1ba5978`，master @ 2026-12-31）
 - 触发：用户 2026-12-31 16:55 在 FR-0063 评论区报障（javalover123）
-- 结论：**已修复，真机复验通过**
+- 结论：**已修复，真机复验通过（含 2026-12-31 18:55 补验：快捷键路径 + 多 databaseId 选择器）**
 
 ## 一、用户报障原文
 
@@ -73,14 +73,37 @@
 
 **证据帧**：`build/result-convert3.png`（预览面板全文）、`build/preview-evidence.png`（放大裁剪）、`build/menu3-bottom.png`（右键菜单项位置）。
 
-## 七、未验项
+## 七、补验（2026-12-31 18:40–19:05，同一沙盒 MPSV-FR0063Anchor-UI243）
 
-1. **`Alt+Shift+Q` 快捷键在调用行上的表现未单独取帧**：本轮真机取的是用户报障的右键路径；快捷键（Alt+Shift+Q）与右键共用 `ConvertToSqlAction.actionPerformed`，同一 `mapperXmlTagsFor` 链，单测 `testService里调用Mapper方法_快捷键回落命中XML语句` 覆盖三落点（调用名 / 实参 / `return` 关键字）。快捷键的绑定与 `actionPerformed` 分发属平台既有链路，本次未改动。
-2. **多 `databaseId` 方言变体在调用行上的选择器未真机点验**：单测 `testMapperXml兜底锚点解析_同id两方言变体全交出` 覆盖候选收集（2 条全部交出），分发走共用 `XmlSqlGutterLineMarkerProvider.previewStatementTags`，与 mapper 接口声明行、gutter 图标点击同一份实现。
-3. **`Project JDK is not defined`**：沙盒 demo 工程未配 JDK（既有环境限制），不影响 PSI 解析与本次预览；相关告警横幅与功能无关。
-4. 全量门禁按 AGENTS §2 交 CI：`build-plugin.yml mode=gate` run `52946672763`（head `0d765eacd`）**conclusion=success**，17 job 中 build / agenttest / test (1)~(5) / test (fast-1)(fast-2) / verify ×4 / verifyplugin / marketplace ×4 / gate 全 success，registry / publish 在 gate 模式 skipped（预期）。
+> 主控要求把上一轮登记为「未验」的两项补成真机读数。下面每项都是真机截图读数（`.local/acceptance/`），不是单测替代。
+
+### 7.1 快捷键路径（Alt+Shift+Q）在调用行上的真机读数 — 通过
+
+- **键位核对**：`plugin.xml:699` 注册的是 `alt shift Q`（不是 Ctrl+Alt+Q，用户口述有偏差），本轮按实际注册键位操作。
+- **操作**：`UserServiceImpl.java` 第 257 行调用行，光标点在调用名上（状态栏 `257:54`），按 `Alt+Shift+Q`。
+- **读数**：弹出「SQL Visualizer - SQL 预览」面板（不是「未在光标处找到可预览的 SQL 源」通知）。SQL：`SELECT id, username, password, age, email, role_id, dept_id, status, create_time, update_time, deleted, version FROM user WHERE username LIKE concat('%', ?, '%') AND status = ? AND age >= ? ORDER BY id DESC`；动态条件 3 条（username / status / age）全列；参数表 `#username` / `#status` / `#age` 三占位齐全。
+- **说明**：该方法绑定的是 mapper XML 语句（非 `@Select` 注解），所以预览出的是 **XML 语句 SQL**（带动态 `<if>` 条件与参数占位），不是注解骨架；这是本方法应有的形态。
+- **证据帧**：`.local/acceptance/25-single-shortcut-preview.png`（单变体 XML 下的干净读数）、`.local/acceptance/10-shortcut-result.png`（多变异夹具在位时的同类读数）。
+
+### 7.2 多 `databaseId` 变体选择器在调用行上的真机读数 — 通过
+
+- **夹具**：在 demo `UserMapper.xml` 临时加同 id 的第二条语句 `<select id="selectUserListByXml" databaseId="mysql" ...>… limit 100</select>`（只留 username 一个 `<if>`，与默认版可肉眼区分；验完已 `git checkout` 还原，demo 仓 `git status` 干净）。
+- **操作**：光标停在 `UserServiceImpl.java:257` 调用行 → `Alt+Shift+Q`。
+- **读数（选择器）**：弹出「选择要预览的 SQL」对话框，两条候选：
+  - `select（XML 第 25 行）` — 默认版（三条动态条件、无 limit）
+  - `select [mysql]（XML 第 45 行）` — mysql 变体
+- **读数（选中 mysql）**：确定后预览 `… WHERE username LIKE concat('%', ?, '%') ORDER BY id DESC LIMIT 100`，动态条件仅 1 条（username）、参数表仅 `#username`，与 mysql 变体逐项吻合。
+- **读数（选中默认）**：再触发一次 → 选第一条 → 确定 → 预览回到三条动态条件 + `ORDER BY id DESC`（无 limit），与默认变体吻合。
+- **证据帧**：`.local/acceptance/17-shortcut-after-xml-open.png`（选择器）、`18-mysql-selected.png`（选中 mysql 行）、`19-mysql-preview.png`（mysql 变体 SQL）、`20-dialog-again.png`（再次弹选择器）、`21-default-preview.png`（默认变体 SQL）。
+- **环境观察（如实登记，非插件缺陷）**：夹具写入后首次按快捷键只直出了默认版、没弹选择器；同时 `Ctrl+Shift+F` 搜 `databaseId` 返回 Nothing found（`.local/acceptance/12-find-databaseId.png`），说明是 IDE 的索引/VFS 缓存还是旧内容（夹具是在 IDE 上一轮关闭期间写入的）。打开 `UserMapper.xml` 后（`.local/acceptance/15-xml-line44.png` 能看到第 45 行的 mysql 变体）再触发，选择器正常弹出。属 IDE 文件缓存刷新时机问题，不是插件逻辑问题。
+
+### 7.3 仍未验项（本轮后）
+
+1. **`Project JDK is not defined`**：沙盒 demo 工程未配 JDK（既有环境限制），不影响 PSI 解析与预览；与功能无关。
+2. 全量门禁按 AGENTS §2 交 CI：`build-plugin.yml mode=gate`（本轮补验后的提交重新 dispatch，读数见文末）。
 
 ## 八、收尾
 
 - demo 仓 `UserServiceImpl.java` 已还原（真机期 Ctrl+G 多按回车引入的 2 行空行），`git status` 干净
 - 沙盒已正常退出（Alt+F4 → Confirm Exit → Exit），残留窗口扫描 0
+- 补验后 demo `UserMapper.xml` 已还原（`git checkout`，`git status` 空）；沙盒已正常退出；`parallel_tasks.py` 登记已注销
