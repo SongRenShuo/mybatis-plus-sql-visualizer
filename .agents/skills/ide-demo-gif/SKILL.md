@@ -354,6 +354,11 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 | 点击打空/点歪到别的控件/菜单溢出屏幕 | 坑 15、坑 32、坑 39、坑 52 |
 | 视口位置不对/目标行贴底或跑到屏外 | preflight B 项、坑 61（`Ctrl+G` 会塞空行）、`scrollToCaret` 锁 |
 | 输入时灵时不灵/中文候选框入镜 | 坑 41、环境就位第 5 条（用 `gifkit.paste`）、第 8 条（PixPin） |
+| **靶子文件被脚本改脏了** | **坑 90**（`paste()` 会真粘，不只是写剪贴板） |
+| **按快捷键毫无反应、下一步输入打进了编辑器** | **坑 91**（动作静默失效 → 后续按键落空） |
+| **robot XPath 查不到 / 命中 0 / 点到别的控件** | **坑 92**（引擎是子集）、**坑 93**（x,y 是相对坐标） |
+| **工具窗太窄 / 拖分隔条拖不动** | **坑 94**（像素扫描找条）、**坑 96**（页签折叠进 ⌄） |
+| **抓到的图是别的窗口（全屏遮挡）** | **坑 95**（magpie 全屏盖住） |
 | 录到一半窗口自己弹回/缩放不对 | 环境就位第 3 条（等 IDE 空闲再移）、第 2 条 |
 | 关沙盒关不掉/`Confirm Exit` 挡住 | **收尾关沙盒**节 |
 | 转制后体积超标/画质糊 | 交付三件套第 2 条（体积基线）、`assemble.py --width` |
@@ -498,6 +503,47 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 87. **调用栈弹层是「预览面板 meta 行悬停」触发，不是列表 chip 点击**（2026-10-31）：`StackFrameHover` 400ms 防抖，鼠标停在「调用栈:」上才弹；日志列表 chip 点了只选中条目。弹层标题带线程名（`调用栈 · scheduling-1`），帧行点击跳源码。
 88. **预设 combo 三坑**（2026-10-31）：①选**同值项不触发回填**（combo 已是 `tom-query` 时再选它是 no-op）——切换必须经过另一项；②首击可能只给焦点不开弹层（「点了没弹就再点」）；③JBPopup 弹层里鼠标点项在边缘反复落空 → 走键盘 `Up/Down + Enter`，并用像素断言（输入框有字）兜底重试。
 89. **poster 选帧与接缝口径**（2026-10-31）：`assemble.py` 默认 poster 取 kept frame #N，**不一定是关键定格**（要按内容选帧）；光标 overlay 会烧进画面，收尾落点要避开关键文字（R1 首版光标压在「方言不一致」信息行上，重录）。接缝 diff：结构性变化（首帧纯预览 / 末帧带提示）允许 >1 并登记（实测 6.06）；同态场景应 <1（0.03 / 0.18 / 0.33 三例）。抽帧核对用 `ffmpeg -vf "select=eq(n,N)"` + PIL crop/zoom，比整图目视快且能定位到行。
+90. **`gifkit.paste()` 不是「写入剪贴板」，是「写剪贴板 + 立刻 Ctrl+V 粘到焦点窗口」**（2026-12-31 实测踩到，代价＝污染靶子文件、废掉一次沙盒）：
+    读 `gifkit.py:295` 的 `paste()`，最后一行是 `pyautogui.hotkey("ctrl","v")`。所以下面这两行是错的：
+    ```python
+    paste(SQL)                  # ← 这行已经把 SQL 打进当时的焦点窗口（编辑器！）
+    keys("alt","shift","p")     # ← 再按快捷键已经晚了
+    ```
+    想「只把内容放进剪贴板、让目标应用自己预填」必须**不粘**，用独立的剪贴板写入（`set_clipboard()`，实现见 `record/gifkit.py` 的 `paste()` 去掉最后两行；或现场写 ctypes 版）。**判据**：想「粘贴到某处」用 `paste()`；想「只改剪贴板」用 `set_clipboard()`，两者别混。
+    **污染后怎么救**：先 `git status` 看**磁盘**有没有脏——IDE 里改的是内存态，不保存就不落盘（本次 `git status` clean，证明只脏了内存）。恢复＝`Ctrl+Z` 连退 / `Ctrl+W` 关页签不保存 / **直接重启沙盒**。**重启最可靠**（2 分钟 vs 反复修残留的滚动位置与折叠态）。
+91. **动作静默失效 → 后续按键「落空」，输入会打进编辑器**（2026-12-31）：`OpenSqlPreviewAction.actionPerformed` 有两处 `?: return`（`sqlLogManagerOrNull(project)` 为 null、`getToolWindow()` 取不到）——**按快捷键毫无反应、不报错、不弹提示**。观众看是「什么都没发生」，脚本看是「下一步照常执行」，于是下一个 `paste`/键入落在编辑器里，把靶子文件改了。
+    **处置（按优先级）**：
+    1. **能点就别按键**：工具窗按钮用 `robot.py` 查 `SquareStripeButton` 的 `accessiblename` 再点（本次 `//div[@accessiblename='SQL Visualizer']` 命中，`y=200`），比盲按快捷键可靠。
+    2. **动作后立刻自检**：抓图或查组件断言「预期 UI 出现了」，没出现就中止——这才是工作流第 2 节「先戳一遍」的真正理由，不是走过场，是防静默失效。
+    3. **本项目具体诱因**：`sqlLogManagerOrNull(project)` 懒创建，**本会话没碰过 SQL 日志相关功能时为 null** → 先点一次 SQL Visualizer 工具窗让 manager 初始化，快捷键才有效。
+    4. 实在要用快捷键，**先手动按一次确认画面真的变了**，再写进脚本。
+92. **robot 的 XPath 引擎是个子集，四条限制**（2026-12-31 实测，一次踩全）：
+    | 写法 | 结果 |
+    |---|---|
+    | `//div[@class='com.intellij...EditorComponentImpl']`（精确等号） | **返回 0** —— 必须写 `contains(@class,'EditorComponentImpl')` |
+    | `(...)[last()]` | 不支持 |
+    | `@width<1000` 这类属性谓词 | 不支持（返回 0） |
+    | 序号索引 `(...)[1]` / `[2]` | **可用但不稳**——组件树随内容变（实测 `EditorComponentImpl` 从 2 个变 3 个，`[2]` 从输入区变成另一个） |
+    **正解＝语义嵌套 XPath**：`//div[contains(@class,'SqlStandalonePreviewPanel')]//div[contains(@class,'EditorComponentImpl')]`（唯一命中输入区）。
+    **选类名的坑**：别用「看起来对」的类名——`SqlPreview` 在**清空之后整类消失**（0 命中），
+    要用**面板的固定类名**（从 `ancestor::div` 祖先链里挑最外层那个业务类，如 `SqlStandalonePreviewPanel`）。
+    查祖先链：`find_components("(<xpath>)/ancestor::div")`，把 className 打出来挑。
+93. **`robot` 返回的 `x`/`y` 是相对父组件的，不是屏幕坐标**（2026-12-31）：`find_components` 的 `x,y` 要沿 `ancestor::div` 逐级累加才是屏幕像素。
+    **别自己算**——用 `robot.click_component(xpath)`（内部走 `component_screen_center` 做累加）。
+    自算的后果：`comp['x']=0, comp['y']=0` 时点到 `(width//2, 30)` = 窗口标题栏；本次靠「焦点本来就在输入区」侥幸成功，纯属运气。
+    另：`click_component` 要求 XPath **唯一命中**，命中多个会抛 `RobotServerError`（不会瞎点）。
+94. **拖分隔条拉宽工具窗：先用像素扫描找条，再拖**（2026-12-31）：
+    分隔条不是「大概在那儿」——扫一行像素找它（窗口内 `x=865..871` 一段颜色 `[38,40,44]`，两侧是 `[25,26,28]`，中心 868）。
+    差 11px 就抓空（先试 997 落空、改 1008 才中）。拖动后**立刻验证**：`find_components` 看目标区尺寸变没变（本次输入区 375×213 → 488×323 → 725×213）。
+    **宽度受限**：拖 368px 只换来 113px——编辑器有最小宽度钳制，别指望一次拖到位，多拖几次。
+95. **`magpie`（`WailsWebviewWindow`）在 `(-8,-8)` 全屏 1936×1048，会把 IDE 整个盖住**（2026-12-31，抓图抓到的是它的界面）。
+    旧判据「坐标为负即无需处理」**是错的**——要看尺寸：`(-8,-8)` 但 1936×1048 是全屏覆盖。
+    处置：`ShowWindow(h, SW_MINIMIZE)`（6）。**判据**：抓图前先 `EnumWindows` 看 z 序最前的可见大窗是谁；
+    或者抓完图检查一下画面是不是 IDE（本次抓到「扩展/插件/已安装」列表页才发现）。
+    同族：`cyzc-platform`（用户自己的 IDEA，`SunAwtFrame`）也会全屏盖着——**别认错窗口**，按标题里的 `mybatis-plus-demo` 认。
+96. **工具窗页签太多会被折叠进 `⌄` 溢出下拉**（2026-12-31）：`SQL Visualizer` 工具窗 4 个页签 + `SQL 预览` 在窄宽度下只剩 `SQL 日志 | 日志→SQL | SQL→Java | SQL 历史 | ⌄`，robot 查 `//div[@accessiblename='SQL 预览']` **命中 0**（不是不存在，是没渲染）。
+    **两条解法**：① 拉宽工具窗（见坑 94）让页签露出来；② **用动作快捷键直接切**——`Alt+Shift+P` 一次切到「SQL 预览」页（前提：工具窗已创建、manager 已初始化，见坑 91）。
+    **判据**：别因为 robot 查不到就断定「功能不在」——先看是不是被折叠了（截图看 `⌄` 在不在）。
 
 ## 定位优先序（2026-10-26 调研定案，先读这节再写脚本）
 
@@ -511,6 +557,12 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
    **关键：近一半组件没有 accessiblename，只有 className**——实测 225 个可定位组件里 111 个（49%）
    只能靠 class。查不到时立刻换 `//div[contains(@class,'XxxPanel')]` 再试，别急着退回坐标。
    例：AI 面板输入框 = `//div[contains(@class,'AIAssistantInputEditorTextField')]`。
+   **⚠ XPath 引擎是子集**（2026-12-31 实测，详见坑 92）：`@class='…'` 精确等号返回 0（必须 `contains`）、
+   不认 `[last()]`、不认属性谓词（`@width<1000`）；序号索引 `[1]/[2]` 能用但组件树一变就漂。
+   **首选「语义嵌套 XPath」**：`//div[contains(@class,'<面板固定类名>')]//div[contains(@class,'<目标类>')]`
+   —— 类名要从 `ancestor::div` 祖先链里挑**面板最外层那个业务类**（本次 `SqlStandalonePreviewPanel` 稳定，
+   而 `SqlPreview` 清空后整类消失）。
+   **点它用 `robot.click_component(xpath)`**：robot 的 `x,y` 是相对父组件的，自己算会点错（坑 93）。
 2. **弹出菜单用菜单原语**：`menu_items()` 列全部项、`click_menu_item(-1)` 点末项、`has_menu()` 判有无。
    实测右键菜单 `ActionMenuItem` 20 项全部可从组件树拿到精确几何——**不要再写「像素扫描找末项 +
    两段式量测子菜单」那套**（a15 曾为此返工五轮、约 100 行）。菜单项无 name/text 字段，只能按序号取。
