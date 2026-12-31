@@ -172,6 +172,23 @@ python -I record/doctor.py --sandbox-dir build/MPSV-Dev --commit <本轮修复�
 - 帧命名带组号与动作序（`img<组>-<序>-<动作>.png`），统一落 `build/<沙盒>-shots/`（build 生命周期、不入 git）；**文件名避开 `\u`+十六进制样片段**（`imgu19k`/`u04`/`u20` 会命中 Python `truncated \uXXXX escape` 语法崩，用 `img*`/`img_u12isol*` 无转义前缀）。
 - 语义级断言（通知文案/SQL 文本）拿不到组件树时降级为「截图+区域指纹」，并在账面写明降级，绝不冒充已核对文本。
 
+## 与 `ide-demo-gif` 的双向闭环（验收↔录制）
+
+两个 skill 共用 `record/` 一整套工具层（`preflight.py`/`doctor.py`/`gui_guard.py`/`gate_frame_scan.py`/`bc_frame_scan.py`/`robot.py`），所以经验可以互相搬。
+
+**录制侧能直接用的验收资产**（录制 skill 已收录，这里记来源）：
+- **证据四级**（真机 GUI > 字节码 > 定向测试 > 平台限制声明）→ 录制里用来判「画面到底变了没」，别拿「我点了」当证据。
+- **双判据**（像素 diff **OR** robot 文本命中）→ 深色半透明弹窗像素会假阴性，整帧 diff 不动时补一次 robot 文本查询。
+- **读数三要素**（分子/分母 + 谓词 + 命令）→ 交付录制结果时写「红字簇 0/5 帧，`python gate_frame_scan.py perf/x.mp4`」。
+
+**验收 → 录制的固定反哺动作**：验收发现「这个功能没拍到 / 拍错位置 / 拍到了旧布局」，除了登记缺陷，**同时**在对应 `record/scene_*.py` 里加一行 `g.require(...)` 断言。**坑不写进脚本等于没修**——下一轮录制会自动挡住同一个错误。
+
+**录制 → 验收的可用产物**：
+- `gate_frame_scan.py` 抽的 5 帧（`perf/_gate_frames/<片名>/`）可直接作验收证据的**旁证**（首/25%/50%/75%/末各一帧，画面状态有据可查）。
+- `assemble.py` 的 `loop seam diff` 读数（首尾帧差异）可当「操作前后状态是否真的一致」的量化指标。
+
+**共同边界**：两个 skill 都要求「同一时刻只有一个 GUI 操作者」，都禁止两路并发操作桌面。
+
 ## GUI 阻塞的替代收口（本轮最大提效）
 
 平台交互债（JBPopup 弹层、面板内 EditorTextField、设置页滚轮 no-op/搜索无索引）阻断的行为语义，按序降级：

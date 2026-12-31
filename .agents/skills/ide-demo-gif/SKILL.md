@@ -1,7 +1,7 @@
 ---
 name: ide-demo-gif
-description: "IntelliJ/JetBrains IDE 功能演示动图录制：脚本重放+帧稳定采样+无损中间产物转制，交付 GIF+MP4+WebP 三件套（MP4 为站点主用，体积约 GIF 的 1/3）。当用户要求录制、补拍或重录 IDE 插件功能演示动图，把 IDE 内操作过程做成循环动画，给文档站/README/发行说明配功能演示图时使用。Windows + pyautogui 桌面自动化；**同一时刻只允许一个 GUI 操作者**——主控或用户明确指派的子代理都可以做，但禁止两路并发操作桌面（合成输入会互相打死）。不适用于网页或移动端录屏。"
-when_to_use: "用户说「录一张演示 GIF」「补拍/重录 demo 动图」「给功能页配演示图」且对象是 IDE 内的操作画面时。网页录屏用 browser-use，不要用本 skill。"
+description: "IntelliJ/JetBrains IDE 功能演示动图录制：脚本重放+帧稳定采样+无损中间产物转制，交付 GIF+MP4+WebP 三件套（MP4 为站点主用，体积约 GIF 的 1/3）。当用户要求录制、补拍或重录 IDE 插件功能演示动图，把 IDE 内操作过程做成循环动画，给文档站/README/发行说明配功能演示图时使用；功能页写了「N 种形态」时要成套录（每段正文配一张）。Windows + pyautogui 桌面自动化；**同一时刻只允许一个 GUI 操作者**——主控或用户明确指派的子代理都可以做，但禁止两路并发操作桌面（合成输入会互相打死）。不适用于网页或移动端录屏。"
+when_to_use: "用户说「录一张演示 GIF」「补拍/重录 demo 动图」「给功能页配演示图」「这个也得来一张」「还缺什么素材」且对象是 IDE 内的操作画面时。网页录屏用 browser-use，不要用本 skill。同功能的第 2/3 张（如注解形态 + XML 形态）也走本 skill，命名加 `b`/`c` 后缀。"
 ---
 
 # IDE 演示 GIF 录制
@@ -97,15 +97,71 @@ GIF 体积不再作为预算指标（它只是源）。慢网下首屏一次拉 
 
 1. 启动目标 IDE。**平台决定开关**：录 262 沙盒用插件仓 `master` 的标准命令 `./gradlew runIde -PgifRecord=true -PgifRobotServer=true -Pmpvs.licenseAgent=C:/Users/USER/.7t/patch/qwdn-afb.jar --args=<demo 绝对路径>`（gifRecord 切 262；**gifRobotServer 绝不能漏**——prepareSandbox 每次重建沙盒 plugins/ 目录，漏了它 robot-server 就被清掉，2026-10-25 重启漏带导致 robot 全废重装）；**录 243 默认平台（构建 since-build 基线）用 dev 树 `.local/start-ui243.ps1`**（runIde + `-PgifRobotServer=true`、**不带 gifRecord**、init 脚本独立沙盒 + 并行登记）。启用组件定位直接靠 `-PgifRobotServer=true`（机制 A，见标定节）；不要手工拼 `idea64.exe …` 参数（见坑表 32）。**正式站点动图开录前必须验许可**——不止「标题栏无 `Start Free Trial`」，还要确认沙盒 `config/idea.key` 存在（`build/` 被 clean 过就没了，见坑 48）且 `//div[@accessiblename='Database']` 能命中。试用横幅母片只可用于本地/dev 验证，不得同名覆盖正式图。沙盒 IDE 是 java.exe，不是 idea64.exe；身份只认沙盒日志落点。沙盒可能提权，录制脚本也要同权限，且提权运行必须加 `-WindowStyle Hidden`（否则黑控制台盖住 IDE，见坑表 33/34）。**沙盒容器 2026-11-14 起迁到归档仓**（T-SandboxReuse，P0-1）：命令不变，但容器落在 `F:/code/Java/Gitee/SongRenShuo/sql-visualizer-recording/sandbox-live/MPSV-GifFresh`——插件仓 `build/` 被 clean 不再带走沙盒（idea.key/索引/信任态随容器常驻，坑 48 的「clean 后 key 消失」场景由此消解）；旧 `build/MPSV-GifFresh` 若还在，整目录挪到 `sandbox-live/` 即继承全部状态。状态体检/备份/恢复用归档仓 `scripts/sandbox-state.py`（`check`/`backup`/`restore`，白名单制、沙盒运行中拒写）；改版后不想重启 IDE 走 `scripts/hot-reload-plugin.py` 热更新链（**免重启仅限标准安装形态**——20261114 夜 263 日常 IDE 实证 `unloaded=true`→`hot-reloaded` 全链 26s；开发沙盒=目录安装态 `unload=false`，维持重跑 runIde；硬例外＝触设置页的改动必须整轮重启）。判「加载源对不对」的利器＝**rename 探针**（目标 jar rename 成功=没被锁=没被加载）+`jcmd VM.system_properties` 对路径。判「在不在沙盒里」的日志落点随之改为 `sql-visualizer-recording/sandbox-live/MPSV-GifFresh/…/log/idea.log`。
 2. 主题切暗色基准；缩放 120%；编辑器字号确认默认 13pt。沙盒 config 可能被清理（options 只剩 updates.xml）——Islands Dark 与 13pt 是 2026.2 默认值不用动，唯二要重设的是 IDE Scale 120%（Appearance→Zoom，下拉无 120 预设但可直接输入）与关目录树，重设自动持久化。
-3. 窗口定位到录制区域：Win32 `MoveWindow(hwnd, 277, 25, 1370, 984)`（脚本须 SetProcessDpiAwareness(2)）。**等 IDE 完全空闲后再移**——启动期/改完缩放后 AWT 最小高度钳制会把窗口弹回。移完用 `GetWindowRect` 断言 `(277,25,1647,1009)`，**差一点都不行**：外框与录制区域错位会让顶部标题栏或左侧 stripe 被切掉（2026-10-25 实测把窗口挪到 (263,5) 后顶部被切 20px，成片看起来「IDE 没录全」）。
-   **录制区域取 `(285,26,1354,974)`，不是外框本身**——外框四边各带 8px 圆角阴影（实测左/右/下各 8px 均值 214~226 的浅色带），照外框录会在成片四周留一圈白边。内缩 8px 后四边均值降到 40~47（IDE 深色本体），画面铺满无白边。高度须为偶数（`Recorder.start` 有断言），974 可以、975 不行。
+3. 窗口定位到录制区域：Win32 `MoveWindow(hwnd, x, 25, 1370, 984)`（脚本须 SetProcessDpiAwareness(2)）。**等 IDE 完全空闲后再移**——启动期/改完缩放后 AWT 最小高度钳制会把窗口弹回。移完用 `GetWindowRect` 断言 `(x,25,x+1370,1009)`，**差一点都不行**：外框与录制区域错位会让顶部标题栏或左侧 stripe 被切掉（2026-10-25 实测把窗口挪到 (263,5) 后顶部被切 20px，成片看起来「IDE 没录全」）。
+   **x 的取值先算屏幕右侧禁区再定**（2026-12-31 用户纠正）：Alma 通知浮层常在屏幕右下，按 `x=277` 录会把浮层收进成片右缘。做法＝先量禁区左边界（本次实测 Alma 通知从 **x=1504** 起），再取 `x` 使 `x + 8 + 1354 ≤ 禁区左边界`——本次取 **`x=140`**，录制区右边界 1502，正好躲开。**x 不是固定值**，屏幕分辨率/浮层位置变了要重算；但 1370×984 这个窗口尺寸不要动（1364+ 才容得下 3 栏布局）。
+   **录制区域取 `(x+8,26,1354,974)`，不是外框本身**——外框四边各带 8px 圆角阴影（实测左/右/下各 8px 均值 214~226 的浅色带），照外框录会在成片四周留一圈白边。内缩 8px 后四边均值降到 40~47（IDE 深色本体），画面铺满无白边。高度须为偶数（`Recorder.start` 有断言），974 可以、975 不行。
 4. 关项目目录树（画面只留编辑器+弹窗/工具窗）。工具窗宽度、底部面板等布局调整会持久化进沙盒 config，改一次后续录制直接沿用。**要录「运行期捕获」类画面，先把面板的「捕捉」开关打开**（悬停工具栏才现形的绿色三角，见坑表 36），并读一眼诊断行确认在收条目。
 5. 系统输入法切**英文态**——中文态的 typewrite 走组合输入，候选框入镜且提交不稳。**take 前再看一眼任务栏**，会话中途可能被误触回中文（含 Shift 的快捷键如 Shift+Esc 会把它翻回去）。根治：过滤词/输入串用 `gifkit.paste` 剪贴板粘贴，完全不碰 IME；数字与方向键本来就不走组合态。**注意 `force_en_us()` 那种只调 `ActivateKeyboardLayout` 的写法对前台 IDE 无效**（见坑表 41）。
 6. 每个 dashboard/监听类工具窗 tab 就位，空态确认。
 7. **排查置顶覆盖层**：ZCode 自动化面板、PixPin 等常驻应用若是置顶态会盖住沙盒窗口，坐标点击会打进覆盖层。EnumWindows 核对前台窗口标题与 rect；需要时让 IDE 持续保持 TOPMOST 干完活再撤（TOPMOST→NOTOPMOST 舞步结束就回到非置顶带，对置顶覆盖层无效）。**反过来也要留意**：主窗口的 TOPMOST 会盖住设置对话框等独立窗口（见坑表 39）。
+
+   **本机常驻浮层清单**（2026-12-31 实测，按「会不会入镜」分级；EnumWindows 一次全部扫出来再分别处理）：
+
+   | 窗口类名 | 标题 | 处置 | 备注 |
+   |---|---|---|---|
+   | `MyGoWindow` | `Alma Notifications` | `ShowWindow(h, SW_HIDE)` | **本项目自己发的通知都从这里弹**，录 Dev 日志/长任务时必现。**不能用 MoveWindow 挪屏外**——新通知会把它弹回原位 |
+   | `MyGoWindow` | `Alma PiP` | `ShowWindow(h, SW_HIDE)` | 画中画，同 MyGoWindow 类 |
+   | `Chrome_WidgetWin_*` | 各类浏览器标题 | `ShowWindow(h, SW_MINIMIZE)` | **必须批量最小化**：同一浏览器有 2~3 个顶层窗口（主窗 + WebView + 隐藏页），只处理一个剩下那个照样抢前台。用 `cls.startswith('Chrome_WidgetWin')` 循环 |
+   | `Qt51513QWindowIcon` | `PixPin` | `taskkill //IM PixPin.exe //F` | 全局热键劫持 + 僵尸弹窗，见第 8 条 |
+   | `WailsWebviewWindow` | `magpie` | 一般已在 `(-32000,-32000)` 屏外 | 检查 `GetWindowRect`，坐标为负即无需处理 |
+   | `SunAwtDialog` | `Confirm Exit` | **不要让它在录制期出现** | 关沙盒时才有；见下方「收尾关沙盒」 |
+
+   **夺前台的正确顺序**：`AttachThreadInput(前台线程, IDE线程, true)` → `SetForegroundWindow(IDE)` → `AttachThreadInput(..., false)`，之后断言 `GetForegroundWindow()==IDE`。**`IsIconic` 为真时先 `ShowWindow(SW_RESTORE)`**；纯 `SetForegroundWindow` 在浏览器占前台时双双失败（见决策记录 `<no-reply>`）。
 8. **常驻截图工具录制期临时退出**（PixPin 实录为头号干扰源）：全局热键劫持面广（Ctrl+Shift+A/F12、Alt+1 等），其弹窗对合成点击免疫成僵尸弹窗，低层钩子还随机吞合成事件（症状=输入时灵时不灵）。`taskkill //IM PixPin.exe //F` 后全部恢复，录完重启（安装路径先 wmic 查；提权进程如 Snipaste 杀不掉，一般不捣乱）。ZCode 桌面通知 toast 会抢焦点顶掉打开中的浮层——动作链必须在单脚本内一次跑完，不留跨调用间隙。
 9. **录「执行类」画面（EXPLAIN / 执行 SQL / 真实结果）前，核对 IDE 数据源的连接参数与应用配置逐字一致**。本项目实测：应用 `application.yml` 的 MySQL URL 带 `sessionVariables=sql_mode=ANSI_QUOTES`，而 `.idea/dataSources.xml` 里的同名数据源没有 → 同一句 `FROM "user"` 应用能跑、IDE 侧报 `1064`，白查数小时（详见坑表 29）。两边 URL 拉平后**需重启 IDE 生效**（`.idea/` 通常已 gitignore，属本机状态不进仓）。
 10. **要拍设置页里「首屏之下」的分组，先请用户把设置页滚到位**（合成滚动是 no-op，见坑表 35）——这条要在开工前就问，别等到录的时候才发现够不着。
+
+## 开录前 preflight（按顺序跑，任一不过就不进 GUI）
+
+> 本节是**入口清单**。坑表有 90+ 条，写脚本时不可能通读；开录前只跑这一节，遇到问题再按现象去坑表查。`record/preflight.py` 已把 P0–P8 机器化，直接跑：
+
+```bash
+cd <插件仓>/record && python preflight.py          # 全跑，逐项打 PASS/FAIL/NOTRUN
+```
+
+机器化覆盖不到的、必须人眼确认的三项：
+
+| # | 检查 | 判据 | 不过怎么办 |
+|---|---|---|---|
+| A | **屏幕右侧禁区** | 量常驻浮层左边界（本次 Alma 通知 x=1504）；算 `x+8+1354 ≤ 左边界` | 重算窗口 x（见环境就位第 3 条）；浮层用 `SW_HIDE`/`SW_MINIMIZE` |
+| B | **视口构图** | 目标行在录制区内 **y≈400 上下**（视口中上部），下方留 2~3 个兄弟方法作上下文 | `Ctrl+F` 搜目标方法名定位（**不要用 `Ctrl+G`**，会往文档塞杂散空行，坑 61）；滚轮受 `scrollToCaret` 锁，靠搜索移动视口 |
+| C | **画面无浮层/通知/横幅** | 抓一帧 `perf/_pre_*.png` 人眼看：无通知卡、无 `IDE error occurred`、无试用横幅、无气球 | 逐个点掉，或点通知里的「本项目不再提示」永久消除；IDE 报错通知点 X 时**注意别点歪**（会连带展开折叠区把视口顶走） |
+
+**许可判据的唯一硬标准**：`python robot.py find "//div[@accessiblename='Database']"` 命中 `SquareStripeButton` ⇒ Ultimate 已解锁。**字节数/前缀只能区分 `<certificate-key>` 与 `JetProfile` 两类，同类之间无法用大小判有效**（18284 字节的 JetProfile 也可能是有效的；5300 字节的 certificate-key 也可能已过期）。详见坑 48 的 2026-12-31 补注。
+
+**开录前最后一条断言**：`GetForegroundWindow() == IDE hwnd`。不是就重夺前台，别开始录——合成点击会打进别的窗口。
+
+## 收尾关沙盒（`Confirm Exit` 会挡住自动化）
+
+录完关沙盒时，IDE 会弹 `Confirm Exit` 模态框，**`WM_CLOSE` 之后进程不会退出，脚本以为关掉了其实还挂着**（2026-12-31 实录：发了 `WM_CLOSE`、等了 15 秒，`java.exe` 计数还是 1）。
+
+正确流程：
+
+```python
+# 1) 发 WM_CLOSE
+PostMessageW(ide_hwnd, 0x0010, 0, 0)
+# 2) 等对话框出现，EnumWindows 找 class=='SunAwtDialog' 且 title=='Confirm Exit'
+#    实测 rect 例：(593,414,463,206)
+# 3) 勾「Don't ask again」（对话框内约 (83,100)）—— 勾一次以后永久免打扰
+# 4) 点 Exit 蓝色默认键（对话框内约 (271,165)，即底边往上 ~41px、水平居中偏右）
+# 5) 轮询 java.exe 的 CommandLine 含沙盒名，计数归 0 才算关掉
+```
+
+**判据**：`(Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {$_.CommandLine -like '*<沙盒名>*'} | Measure-Object).Count` == 0。
+
+**不要做的事**：不要 `Stop-Process -Force` 硬杀（会弄坏索引，见环境就位相关记忆）；不要只发 `WM_CLOSE` 就当关完了。
+
+**勾了「Don't ask again」之后**，后续关沙盒一步到位，可以省掉 2~4 步——**第一次关沙盒时顺手勾上**，长期省事。
 
 ## 工作流
 
@@ -288,6 +344,21 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 
 ## 坑表（现象 → 原因 → 处置）
 
+> **按现象找条目**（90+ 条通读不现实；先在这里定位编号，再跳读那一条）：
+
+| 症状 | 看这些坑 |
+|---|---|
+| 成片有白边/窗框没录全/顶部被切 | 3、坑 51（裁窗框）、环境就位第 3 条 |
+| 画面里有通知卡/气球/横幅/浮层 | 环境就位第 7 条（常驻浮层清单表）、坑 48 |
+| 许可失效/试用横幅/`Database` 命中不到 | **坑 48**（含 2026-12-31 补注：IDE 会反向覆盖 key） |
+| 点击打空/点歪到别的控件/菜单溢出屏幕 | 坑 15、坑 32、坑 39、坑 52 |
+| 视口位置不对/目标行贴底或跑到屏外 | preflight B 项、坑 61（`Ctrl+G` 会塞空行）、`scrollToCaret` 锁 |
+| 输入时灵时不灵/中文候选框入镜 | 坑 41、环境就位第 5 条（用 `gifkit.paste`）、第 8 条（PixPin） |
+| 录到一半窗口自己弹回/缩放不对 | 环境就位第 3 条（等 IDE 空闲再移）、第 2 条 |
+| 关沙盒关不掉/`Confirm Exit` 挡住 | **收尾关沙盒**节 |
+| 转制后体积超标/画质糊 | 交付三件套第 2 条（体积基线）、`assemble.py --width` |
+| 首尾帧不接/循环跳 | `assemble.py` 的 `loop seam diff` 读数（>0.5 要重录） |
+
 1. GIF 里混入旧布局尾帧 → assemble 解帧目录没清 → 已修，仍要核对帧数一致
 2. 监听列表恒空 → 捕捉按钮点在控制台出现之前 → 先启动被监听对象再点捕捉，之后主动触发动作
 3. 画面里出现输入法候选框 → IME 中文态组合输入 → 录制期锁英文态，打字前看任务栏指示器
@@ -303,6 +374,11 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 13. 合成点击对对话框按钮/浮层菜单项/通知气泡「点了没反应」（悬停高亮会动但按下无效，或根本无反应）→ 未聚焦子窗口的第一击被「点击聚焦」吞掉；PixPin 等低层钩子也会随机吞事件 → 同目标连点两次（第一击激活第二击触发），或先点无害处激活窗口再点目标；**先排除 PixPin**（taskkill 后若恢复即钩子问题）
 14. 浮层/对话框开着一开就不响应任何输入（僵尸态）→ 常驻截图工具低层钩子吞事件或焦点被外部 toast 抢走 → 先 taskkill PixPin 类工具；动作链收进单脚本一次跑完，不留跨工具调用间隙
 15. 右键菜单底项（anchor=last 的功能项）超出窗口下缘被削半行 → 菜单全高 ~640px 从 caret 锚点向下展开 → prep 里 goto 目标行 + Ctrl+Down 数次把目标行推到视口上部（y≈340）再右键
+    **⚠️ 2026-12-31 补：目标行推不上去时的三级兜底**——文件太短（目标行距文件尾不足一屏）时，`Ctrl+Down` 到底也到不了 y≈340；此时按顺序试：
+    1. **换快捷键**（首选）：菜单项对应的动作通常有默认键位。本仓实录：`anchor=last` 的「就地格式化」被窗口下缘削掉、实测不可点，改 `Ctrl+Alt+L`——而快捷键本来就是该功能的主卖点，成片反而更好。
+    2. **加尾巴**：在靶子文件末尾临时补空行/注释把文件撑长（录完 `Ctrl+Z` 或从 git 还原）。**不要留在仓库里**。
+    3. **换靶子**：同一个夹具文件里挑一个「下面还有别的语句」的方法录；或换一份更长的同类夹具。
+    **不要做的事**：别硬点被削掉的菜单项（会点空或点到别处）；别为了一张图去改生产代码。
 16. 新开对话框里像素检测到的控件坐标点上去落空 → 对话框有 1~2s 落位动画，检测和点击之间位置漂了 → 双次扫描一致（<12px）才点击；扫描带只框目标列并跳过易误检行（见标定节）
 17. 录制成片窗口底边透出别的窗口内容（亮色条带）→ 窗口 rect 底部 ~9px 是 DWM 阴影/隐形边框区，z 序下方窗口从这透出 → `python .agents/skills/ide-demo-gif/scripts/black_underlay.py [IDE窗口标题关键字]`：纯黑垫底窗插在沙盒窗口 z 序正下方遮蔽；后台常驻，录完随会话清理
 18. canvas 像素采样判定 GIF 动画「不播」但用户实视在播 → `canvas.drawImage` 对动画 GIF 只绘制首帧（Chromium 行为），像素指纹恒定是方法假象 → 动画判据只能是**真实可见渲染（用户目视 / 真实浏览器前台，IAB 正常播）**；canvas 采样与单帧截图不可作动画判据。自动侧只验资产多帧（ffprobe 帧数 >60）+ 组件结构就绪态 + 断图回落 + 亮暗色。DOM 就绪≠动画在播（2026-09-15 实证：动态插入叠层结构下 GIF 停帧但 ready class/opacity 1 全绿）
@@ -359,7 +435,12 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 45. **「点了没反应」的三连排查**（2026-10-18 UI-023 专项定案，按序）：①win32 `EnumWindows` 按标题枚举——目标窗口可能**已创建但 z 序压在主窗后**（截屏不可见、枚举可见，rect 常与主窗全等；取证＝最小化主窗→全屏截图→恢复，`SetForegroundWindow` 受前台锁常静默失败）；②**全屏帧**——`ImageGrab.grab()` 无参；`bbox=rect` 只截面板会把右下 toast 裁掉（「无通知」假象的头号来源）；③**在役包核验**——javap 沙盒 `plugins/<plugin>/lib/*.jar`（JDK8 javap 读不了 21 字节码，用 `.jdks/ms-21`）确认修复符号在役 + jar mtime 与 IDE 启动时序比对；「javap 过 build 产物」不算数（installPlugin 时点与探针时点错 2 小时即全盘误诊，本轮实锤）。
 46. **阳性对照是弹层排障的最快定案手段**：怀疑「菜单点击链路失效」时，先像素点一个**必有可见反应**的相邻项（如「分享」弹对话框）——对照阳性＝链路无恙、问题在目标项内部；对照阴性＝链路失效。一轮实验替代数小时静态推演。
 47. **设置页搜索对插件自定义 Configurable 无索引**（2026-10-18 补充坑表 22/「搜索框过滤不稳」）：搜插件页的自定义控件词（如「清除预览 SQL 历史」）报 "Nothing to show"——自定义 Configurable 未实现内容搜索。**要定位插件设置页，用页名/控件名短词**，或左树手动展开 + 拖树滚动条（树上滚动条可拖）。GUI 改设置开关三条路全堵时（滚轮 no-op/搜索无索引/对话框拉到上限仍装不下），兜底＝读沙盒 `config/options/<plugin>.xml` 记录状态，不冒充 GUI 通过。
-48. **补丁 agent 加载了却仍弹 `Start Free Trial`：缺的是 `idea.key`，不是 agent**（2026-10-25 实测，本轮误判了三轮）。症状极具误导性——进程命令行里 `-javaagent:…qwdn-afb.jar` 逐字在、`jcmd <pid> VM.class_hierarchy` 能列出 53 个 `com.janetfilter.*` 类（连 `plugins.power` 都在）、界面却照样弹试用横幅。**根因**：补丁只绕过许可**签名校验**，本身不产生许可；沙盒 `config/idea.key` 不存在（日常 IDE 那份在 `%APPDATA%\JetBrains\IntelliJIdea<ver>\idea.key`，5300 字节，`certificate-key` 开头）。**为什么突然缺**：`build/` 一被 clean（发版流程必做），沙盒目录整个消失，config 里那份 key 随之没了。**处置**：把日常的 `idea.key` 拷进沙盒 `config/`，重启沙盒。**判定成功的两条硬证据**（缺一不可，别只看横幅）：①右上角 `Start Free Trial` 消失；②`//div[@accessiblename='Database']` 能命中 1 个 `SquareStripeButton`（Ultimate 能力解锁的判据）。**另附一条 API 事实**：IntelliJ Platform Gradle Plugin 2.x 的 `IntelliJPlatformArgumentProvider` 只读**平台自身** `bin/idea64.exe.vmoptions`（`vmOptionsFilePath`），**不再 merge 沙盒 `config/idea64.exe.vmoptions`**——所以坑 32 里「gradle 会合并沙盒 config 的 vmoptions」这条对 2.x 已不成立；稳妥做法是把 agent 行写进平台 `bin/` 那份，或在 `buildSrc/src/main/kotlin/mpv-runide.gradle.kts` 的 `runIde` 块里用 `jvmArgumentProviders` 显式传（本项目已支持 `-Pmpvs.licenseAgent=<jar 绝对路径>`）。**另有一个假线索**：`~/.7t/logs/7-tool.log` 里那些 `[license] generate ok` 是独立 GUI 工具「7-Tool」写的，与沙盒 javaagent 无关，别拿它当 agent 生效的证据。 **2026-12-12 Linux 变体**：key 存在还不够，`idea.key` 也按平台/容器分型——243 沙盒是 32872 字节 `JetProfile`、262 live 是 18284 字节 `JetProfile`、日常 263/243 全局是 5300 字节 `<certificate-key>`；跨机只拷同平台同形态。Ubuntu 隐藏授权模态要用 `xwininfo -root -tree` 才看得见，`xdotool --onlyvisible` 会漏。详见 `docs/经验总结/20261025-0830-录制沙盒许可失效新真因idea.key缺失-经验总结.md` §十。
+48. **补丁 agent 加载了却仍弹 `Start Free Trial`：缺的是 `idea.key`，不是 agent**（2026-10-25 实测，本轮误判了三轮）。症状极具误导性——进程命令行里 `-javaagent:…qwdn-afb.jar` 逐字在、`jcmd <pid> VM.class_hierarchy` 能列出 53 个 `com.janetfilter.*` 类（连 `plugins.power` 都在）、界面却照样弹试用横幅。**根因**：补丁只绕过许可**签名校验**，本身不产生许可；沙盒 `config/idea.key` 不存在（日常 IDE 那份在 `%APPDATA%\JetBrains\IntelliJIdea<ver>\idea.key`，5300 字节，`certificate-key` 开头）。**为什么突然缺**：`build/` 一被 clean（发版流程必做），沙盒目录整个消失，config 里那份 key 随之没了。**处置**：把日常的 `idea.key` 拷进沙盒 `config/`，重启沙盒。**判定成功的两条硬证据**（缺一不可，别只看横幅）：①右上角 `Start Free Trial` 消失；②`//div[@accessiblename='Database']` 能命中 1 个 `SquareStripeButton`（Ultimate 能力解锁的判据）。**另附一条 API 事实**：IntelliJ Platform Gradle Plugin 2.x 的 `IntelliJPlatformArgumentProvider` 只读**平台自身** `bin/idea64.exe.vmoptions`（`vmOptionsFilePath`），**不再 merge 沙盒 `config/idea64.exe.vmoptions`**——所以坑 32 里「gradle 会合并沙盒 config 的 vmoptions」这条对 2.x 已不成立；稳妥做法是把 agent 行写进平台 `bin/` 那份，或在 `buildSrc/src/main/kotlin/mpv-runide.gradle.kts` 的 `runIde` 块里用 `jvmArgumentProviders` 显式传（本项目已支持 `-Pmpvs.licenseAgent=<jar 绝对路径>`）。**另有一个假线索**：`~/.7t/logs/7-tool.log` 里那些 `[license] generate ok` 是独立 GUI 工具「7-Tool」写的，与沙盒 javaagent 无关，别拿它当 agent 生效的证据。 **2026-12-12 Linux 变体**：key 存在还不够，`idea.key` 也按平台/容器分型——243 沙盒是 32872 字节 `JetProfile`、262 live 是 18284 字节 `JetProfile`、日常 263/243 全局是 5300 字节 `<certificate-key>`；跨机只拷同平台同形态。Ubuntu 隐藏授权模态要用 `xwininfo -root -tree` 才看得见，`xdotool --onlyvisible` 会漏。详见 `docs/经验总结/20261025-0830-录制沙盒许可失效新真因idea.key缺失-经验总结.md` §十。 **⚠️ 2026-12-31 重要补注——IDE 会反向覆盖你放好的 key，且「字节数」不能判有效性**：
+   - **覆盖方向是双向的**：不是只有「`build/` 被 clean 后 key 没了」。IDE 联网取许可超时/失败时，会把它自己那套授权态**写回** `config/idea.key`。本次实录：恢复成 5300 字节 `<certificate-key>` 后重启，沙盒又把文件改写成 `JetProfile` 形态（`mtime` 变成当次启动时间）。**所以「启动前是好的」不代表「启动后还是好的」——录前那一刻要再查一次**。
+   - **判据只有一条硬的**：`python robot.py find "//div[@accessiblename='Database']"` 命中 `SquareStripeButton`。字节数与文件头只能区分 `<certificate-key>` / `JetProfile` 两类，**同类之间无法靠大小判有效**——18284 字节的 JetProfile 可能是有效的，5300 字节的 certificate-key 也可能已过期。
+   - **不要做的事**：别拿「262 live 是 18284 字节 JetProfile」当「18284 就是坏」的规则；别靠 `ls -l` 的大小变化推断许可状态；别在 IDE 未关闭时改 `idea.key`（会被内存态覆盖回去，等于白改）。
+   - **正确姿势**：关 IDE → 从归档仓 `seed/idea.key` 拷回 → 查字节数确认拷贝成功 → 启动 → **用 `Database` 命中判有效性**。`sandbox-state.py check` 只验「文件在不在」，不验有效性（它打 `[OK] idea.key` 只代表存在）。
+   - 教训：**「文件存在」「字节数对」都不是许可有效的证据，唯一证据是功能探针命中。** 同族错误见 `ide-ui-acceptance` 的「证据分级」节。
 49. **成片四周一圈白边 / 顶部像被切掉：录制区域没跟窗口外框对齐，或照外框录进了圆角阴影**（2026-10-25 用户两次指出）。两个独立问题，要一起修：
     - **对齐**：`REGION` 的左上角必须等于 `GetWindowRect(hwnd)` 的左上角。挪过窗口却没同步 `REGION` 就会错位——实测把窗口移到 (263,5) 而 `REGION` 仍是 (277,25)，顶部标题栏被切 20px、左侧 stripe 被切 14px，成片看起来「IDE 没录全」。**开录前必做**：`MoveWindow(hwnd, 277, 25, 1370, 984)` 后用 `GetWindowRect` 断言 `(277,25,1647,1009)`。
     - **阴影**：外框四边各有 8px 圆角阴影（左/右/下实测均值 214~226 的浅色带，看起来就是白边）。录制区域要比外框**再内缩 8px**：`(285, 26, 1354, 974)`。内缩后四边均值降到 40~47（IDE 深色本体），画面铺满。高度须偶数（`Recorder.start` 断言 `w%2==0 and h%2==0`），975 会被拒、974 可以。
@@ -375,6 +456,18 @@ open_paths()   # 返回当前激活文件 + 全部打开文件，可用于开录
 58. **打开任何 `.sql` 文件都可能弹「SQL dialect is not configured.」橙色横幅污染画面**（2026-10-25，n05 导出回放脚本收尾要打开 .sql 展示注释头，横幅每次都在）。正解＝把 demo 工程**项目级 SQL Dialect** 设为 PostgreSQL（Settings → 横幅 `Change dialect to...` → Project SQL Dialect → PostgreSQL → OK，写进 `.idea/sqldialects.xml`）。**给单个文件设映射没用**：录制会删掉重建同名文件，新文件不吃旧映射（曾以为配好了，重录又弹）。另外「Cancel」只关当次横幅，下次打开照弹。
 59. **原生保存框（FileChooser）位置/形态会漂移**：同一条导出链，先后出现过「保存(S) 左置小窗」和「打开(O) 右置宽窗」两种形态，坐标点击必落空（2026-10-25 n05 连废两条）。**正解＝按 Enter 提交默认按钮**（保存(S) 恒带焦点），且**只按一次**——多按的 Return 会在对话框关闭后落到刚抢到前台的浏览器上（实测把 Chrome 拉到了画面正中）。OK → 保存框之间要等够 ~3s（FileChooser 加载期「正在处理...」时按键被吞）。
 60. **浏览器类窗口会在任何对话框关闭的空档抢前台**（2026-10-25 Chrome、magpie 仪表盘都犯过）：抢来之后录制区全是浏览器页面，且不会自己退回去。录制前把 Chrome/Edge 全部最小化；脚本里在「保存框关闭后」「录制开始前」两处显式夺回 IDE 前台——先按放一次 Alt 再 `SetForegroundWindow`（绕前台锁），封装见 `scene_a15_sql_snippets.py` 的 `focus_ide()` 与 `scene_n05_replay.py` 同名函数。
+    **⚠️ 2026-12-31 补：批量最小化的正确处方**——「全部最小化」不是关掉一个就完事。同一浏览器的顶层窗口常有**多个**（主窗 + WebView + 隐藏页），实测 EnumWindows 一次扫出 2 个 `Chrome_WidgetWin_*`。只 `ShowWindow` 一个，剩下的照抢前台。处方：
+    ```python
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    def cb(h, l):
+        if u32.IsWindowVisible(h):
+            c = ctypes.create_unicode_buffer(200); u32.GetClassNameW(h, c, 200)
+            if c.value.startswith('Chrome_WidgetWin'):   # 前缀匹配，别写全名
+                u32.ShowWindow(h, 6)                      # 6 = SW_MINIMIZE
+        return True
+    u32.EnumWindows(cb, 0)
+    ```
+    用 `SW_MINIMIZE` 而非 `SW_HIDE`（隐藏态下 Chrome 起新窗口会绕过去）；`startswith` 而非 `==`（类名带 `_Left`/`_Right` 后缀）。**回报数量**（本次实测 2 个），为 0 说明匹配写错了。
 61. **`goto_col`/`goto` 的 Ctrl+G 会往文档里塞杂散空行**（2026-10-25 schema.sql、UserServiceImpl.java 先后中招：文档比磁盘多 1~3 行，固定行号定位全部错位，光标落空行上插件直接报「未在光标处找到可预览的 SQL 源」）。**定位只用 `Ctrl+Home` + `post_wheel` 固定档数**，不要 goto。文件弄脏后的恢复顺序是死的：**先关页签（IDEA 关闭脏文档时会自动保存！）、再 `git checkout` 恢复磁盘、再 `Ctrl+Alt+Y` 同步 VFS、再重开**——顺序反了（先 checkout 后关页签）脏内容会再写回磁盘一次。
 62. **给 SQL 文件绑定数据源会让「粘性行」（Sticky Lines）复活**（2026-10-25 a15：右键菜单突然弹不出来，右键点落在粘性行上被吃掉）。开录前 `Ctrl+Shift+A` 搜「Sticky Lines」→ **Disable for SQL**。关掉后编辑区第一行位置还会变（顶部多出「Script ▾」上下文工具行 ~35px），锚点必须重新量。
 63. **插件的执行通道文件 `.idea/sql-visualizer/exec/mpsql-exec.sql` 的数据源绑定存在 `.idea/data_source_mapping.xml`（DataSourcePerFileMappings）**——「抽样 10 行 / COUNT / EXPLAIN」这类快捷模板走的是这个 exec 通道，不看当前编辑文件的绑定。运行中手改 XML **不会生效**（组件在内存，IDE 退出还会覆盖回去）；正确切换路径：打开 exec 文件 → 会话选择器 `<data source> ▾` → 菜单里只有「最近使用 + All」，**All 的子菜单必须真实鼠标移动悬停才展开**（`moveTo` 带 duration、别用键盘 Right）→ 选数据源 → Use Default Schema → 选 schema。切完页签标题出现 `[mpj_demo@localhost]` 后缀即成功。
@@ -435,11 +528,46 @@ children=0；computer-use（三视图各 2 节点）；视觉模型逐帧定位�
 
 ```
 □ 被录应用停掉（面板 ■ 或按端口杀进程，勿按进程名）
-□ IDE 关窗（runIde 随之退出）；用了临时开关的确认仓库无残留改动
+□ IDE 关窗（runIde 随之退出）——注意 Confirm Exit 对话框，见「收尾关沙盒」节
+□ 沙盒进程数归 0（java.exe CommandLine 含沙盒名 → Measure-Object Count == 0）
+□ 用了临时开关的确认仓库无残留改动
 □ 编辑器/工程若被 take 污染，立即还原（Ctrl+Z 无效时走 Local History > Revert，见坑表 8；磁盘真脏才动 git）
-□ 并行任务登记 done --name 注销
+□ 并行任务登记 done --name 注销（禁裸 done，要带 --name）
+□ 目标仓 git status 确认没被录制改脏（夹具文件的 Ctrl+Z 是否真的回退了）
+□ 浏览器窗口从最小化恢复（如用户需要）
 □ IME 按需切回
 ```
+
+## 场景脚本命名与行列规范（多张图成套时的约定）
+
+同一功能出多张图时，用**功能名 + 形态后缀**，让文件名本身说明「录的是哪一段」：
+
+| 模板 | 例 |
+|---|---|
+| `scene_<批次>_<功能域>_<形态>.py` | `scene_d1_source_format_annot.py`（注解形态） |
+| | `scene_d1b_source_format_xml.py`（XML 形态，同功能第二张用 `b` 后缀） |
+
+产物命名与脚本同名（去掉 `scene_`、扩展名换 `.mp4`）：`d1_source_format_annot.mp4` / `.gif` / `.webp` / `.png`，**四件同名**——`GifPlayer` 靠这个约定自动推导 mp4 与 poster，写 `src="/demo/x.gif"` 就够，不用显式传 `video`。
+
+**成对交付时检查清单**：功能页如果写了「N 种形态」，就应当有 N 张图，每段正文各配一张（本次 `source-format` 页写「两种形态」，注解 + XML 各一张，2026-12-31 补齐）。写完图后回页面对一遍：**图的数量 == 正文声称的形态数**。
+
+## 与 `ide-ui-acceptance` 的互补（两个 skill 共用一套工具层）
+
+`ide-ui-acceptance`（UI 验收）**没有自己的 `scripts/`**，它的可执行能力全部寄生在本仓 `record/`：`preflight.py`、`doctor.py`、`gui_guard.py`、`gate_frame_scan.py`、`bc_frame_scan.py`、`robot.py`。所以两个 skill 天然是一套工具、两种用法。
+
+**可直接照搬的验收经验**（验收那边沉淀得更早、更系统）：
+
+| 经验 | 在录制里的用法 |
+|---|---|
+| **证据四级**：真机 GUI > 字节码 > 定向测试 > 平台限制声明 | 判「画面里那个东西到底出现了没」时，别拿「我点了按钮」当证据——要看帧上真的变了 |
+| **读数三要素**：分子/分母 + 谓词 + 命令 | 交接录制结果时写「`gate_frame_scan` 红字簇 0/5 帧，`python gate_frame_scan.py perf/x.mp4`」，不写「检查过了没问题」 |
+| **双判据**：像素 diff **OR** robot 文本命中 | 深色半透明弹窗像素会假阴性（`ide-ui-acceptance` 实测），所以整帧 diff 不动时还要补一次 robot 文本查询 |
+| **门禁自带反向注入自证** | 新写的 `g.require(...)` 要先故意让它失败一次，确认它真的会红，再放行 |
+| **`doctor.py` 五步只读** | 环境体检先跑只读的，别上来就改配置 |
+
+**录制反哺验收的一个固定动作**：验收发现「这个功能没拍到 / 拍错位置」，就在对应 `scene_*.py` 里加一行 `g.require(...)` 断言，下次录制自动挡住同一个错误。**坑不写进脚本等于没修**——这是两个 skill 闭环的关键。
+
+**共同的边界**：两个 skill 都要求「同一时刻只有一个 GUI 操作者」，都禁止两路并发操作桌面。
 
 ## 权威源约定
 

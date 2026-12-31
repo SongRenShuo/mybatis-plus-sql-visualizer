@@ -48,11 +48,22 @@ def extract(mp4, picks, outdir):
 _TPL_GOTO = None
 
 
+_TPL_GOTO_MISSING = False
+
+
 def _goto_template():
-    global _TPL_GOTO
-    if _TPL_GOTO is None:
+    """加载「Go to Line:Column」标题模板；文件缺失时返回 None。
+
+    模板是场景专用资产，不是所有录制都用到跳行弹窗。缺模板时该检测项应
+    降级为「未执行并声明」，不能抛 FileNotFoundError 把整轮自检打死。
+    """
+    global _TPL_GOTO, _TPL_GOTO_MISSING
+    if _TPL_GOTO is None and not _TPL_GOTO_MISSING:
         import cv2
         p = os.path.join(HERE, "templates", "goto_dialog.png")
+        if not os.path.exists(p):
+            _TPL_GOTO_MISSING = True
+            return None
         import numpy as np
         _TPL_GOTO = cv2.cvtColor(np.asarray(Image.open(p).convert("RGB")), cv2.COLOR_RGB2BGR)
     return _TPL_GOTO
@@ -60,11 +71,15 @@ def _goto_template():
 
 def goto_dialog_hit(img):
     """「Go to Line:Column」弹窗标题模板匹配（阈 0.85）。
-    蓝色像素计数法在暗色主题下全帧误报（20261026 批0 实测弃用）。"""
+    蓝色像素计数法在暗色主题下全帧误报（20261026 批0 实测弃用）。
+    模板缺失 → 抛 LookupError，由调用方记为 not run。"""
     import cv2
     import numpy as np
+    tpl = _goto_template()
+    if tpl is None:
+        raise LookupError("templates/goto_dialog.png 缺失")
     scr = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2BGR)
-    res = cv2.matchTemplate(scr, _goto_template(), cv2.TM_CCOEFF_NORMED)
+    res = cv2.matchTemplate(scr, tpl, cv2.TM_CCOEFF_NORMED)
     return float(res.max()) > 0.85
 
 
@@ -86,16 +101,24 @@ def main():
     frames = extract(mp4, picks, outdir)
     print(f"[GATE-3] {os.path.basename(mp4)} 共 {n} 帧，抽 {len(frames)} 帧存 {outdir}")
     goto_frames, red_frames = [], []
+    goto_not_run = False
     for i, p in frames:
         img = Image.open(p)
-        if goto_dialog_hit(img):
-            goto_frames.append(i)
+        try:
+            if goto_dialog_hit(img):
+                goto_frames.append(i)
+        except LookupError:
+            goto_not_run = True
         if red_hit(img):
             red_frames.append(i)
     if goto_frames:
         print(f"[GATE-3 FAIL] 跳行弹窗入镜帧：{goto_frames}")
         sys.exit(2)
-    print("[GATE-3] 跳行弹窗：未检出（Go to Line:Column 标题模板匹配）")
+    if goto_not_run:
+        print("[GATE-3 NOT RUN] 跳行弹窗检测：templates/goto_dialog.png 缺失，本项未执行"
+              "（不代表通过；如需该判据请补齐模板后重跑）")
+    else:
+        print("[GATE-3] 跳行弹窗：未检出（Go to Line:Column 标题模板匹配）")
     if red_frames:
         print(f"[GATE-3 WARN] 红色报错色簇帧（目视确认是否分镜本身）：{red_frames}")
     print("[GATE-3] 待目视项（加载占位/通知气球/计费横幅/末帧回起点态）→ Read 上面 5 张 PNG")
