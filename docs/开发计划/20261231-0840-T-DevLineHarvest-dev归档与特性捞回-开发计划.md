@@ -247,7 +247,7 @@ dev 不是「内容乱」，而是**一条独立演进线从未回流 master，�
 | **D5** | `UpstreamVersionMonitor`（F-11 上游版本监听） | ✅ **暂不做**。需网络面 + 设置项，价值未评估 |
 | **D6** | 6 个守卫测试怎么捞 | ✅ **只捞 4 个**（`GiantFileBudget`、`HardcodedUiText`、`IconResource`、`NativeSwingTheme`），且须同批登记 `GUARD_CLASSES`（L172）；另 2 个（`SettingsScenarioGroupCoverageGuardTest`、`ExternalTemplateWiringSourceScanTest`）依赖被排除功能、**不捞** |
 | **D7** | 归档分支保留多久 | ✅ **保留到 H1~H5 全部验收**，之后删分支留 tag |
-| **D8** | 新 dev 要不要加常驻 CI 触发 | ✅ **不加**（维持 master-only）。本次 CI 为一次性 dispatch，不给 dev 常驻触发 |
+| **D8** | 新 dev 要不要加常驻 CI 触发 | ⚠️ **已推翻原推荐，改为「加」**（用户 09:36「按照你的建议来 可以」）。见 §十二 D8 修订 |
 | **D9** | H3 列排序的「空值方向口径」以哪边为准 | ✅ **以 dev 为准，且必须先真机验**——dev 侧 `F-13` 曾因该口径修过一轮（`2026-11-13` `fix(合并收口4)`），说明 master 在该维度未经验证 |
 | **D10** | H1~H5 这 5 张券的范围 | ✅ **按本册 §四的 A 档清单执行**（H1/H2/H3/H4/H5，顺序 H1→H2→H4→H3→H5） |
 | **D11** | B 段启动时机 | ✅ **今日不开工**（用户 09:06）。本册 A 段收官即止，B 段待命 |
@@ -442,3 +442,55 @@ curl -X POST -H "Authorization: Bearer <token>" \
 
 **本册读数采集时间**：2026-12-31 08:30–08:40（UTC+8），base = `origin/master` `bf8df1a71` / `origin/dev` `d934d08af`。
 **归档执行时间**：2026-12-31 08:43–08:44（UTC+8）。
+
+---
+
+## 十二、D8 修订：dev 加回自动 CI（2026-12-31 09:36 用户拍板）
+
+> 用户 09:32「你推荐让 dev 和主分支一样 自动触发 ci 吗 是不是自动触发比较好」→ 09:36「按照你的建议来 可以」。
+> **本条推翻 09:06 的 D8「不加」**，理由见 §12.1。
+
+### 12.1 为什么要改口
+
+原推荐「不加」的理由是「预演分支只在需要时用」。那个判断**没算到 B 段**：H1~H5 一旦开工，dev 就是实际开发主战场，没有 CI 等于蒙眼改。
+
+实测支撑（2026-12-31 09:33 采集）：
+
+| 项 | 读数 |
+|---|---|
+| `push-test.yml` 原触发 | `branches: [master]`，单支 |
+| 运行规模 | 4 个 job 定义（`warmup`/`nightly-nudge`/`test`/`fast`）→ 展开 **8 个**（test 5 片 + fast 2 片 + nudge） |
+| 实际墙钟 | **11.1 / 11.7 / 11.8 / 11.9 分钟**（近 4 轮全 success） |
+| 仓库可见性 | **`private: false`（public）** ⇒ Actions 分钟**免费** |
+| `concurrency` | `cancel-in-progress: true`，连推只跑最后一次 |
+| 本地验证可靠性 | ❌ **不可靠**：`compileKotlin` 已实测 OOM（空闲 6GB vs `-Xmx4096m` + Kotlin in-process 共享堆） |
+
+三条实收益：① 拦住「本地没测就推」的漏网（昨天的 OOM 就是活例）；② 预演分支的价值就在「改完立刻知道能不能用」，没 CI 只能叫暂存区；③ `cancel-in-progress` 让它很便宜。
+
+### 12.2 三处改动（已落地）
+
+| # | 位置 | 改动 | 不加会怎样 |
+|---|---|---|---|
+| 1 | `on.push.branches` | `[master]` → **`[master, dev]`** | — |
+| 2 | `jobs.nightly-nudge` | 新增 **`if: github.ref == 'refs/heads/master'`** | 每次 dev push 多起一个 10 分钟 ubuntu job 空查 API（逻辑幂等但纯浪费） |
+| 3 | `test` 腿 **+** `fast` 腿的「上传本轮测试 XML（权重画像样本，P2-C1）」 | `if: ${{ !cancelled() }}` → **`if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}`**（**两处都要改**，`shard-xml-*` 与 `fast-xml-*`） | dev 上捞回券的改动样本混进权重画像，分片均衡器按错的成本装箱 |
+
+**未加 `pull_request`**：当前流程是「lane 工作树 + 本地提交，用户点头才 push」，**没有 PR 流程**，加了等于给不存在的流程付成本。
+
+`run-name` 已含 `${{ github.ref_name }}`，运行名会自己显示「推送测试 · dev @ ...」，一眼能分辨。
+
+### 12.3 反向探针（证明门真的起作用，不是写了就好）
+
+「加了 `if`」≠「dev 轮真的跳过了这两处」。验证口径：
+
+1. 推一笔到 dev 触发一轮；
+2. 检查 `nightly-nudge` job 状态是否为 **`skipped`**（不是 success）；
+3. 检查该轮 artifact 列表里**没有** `shard-xml-*` / `fast-xml-*`（master 轮应当有 7 个：5 shard + 2 fast）；
+4. 同时确认 `test(1~5)` / `fast(1~2)` 真的跑了（不是整轮被门挡掉——**这与 L199 同族：绿了不等于跑了**）。
+
+> ⚠️ 第 2、3 条若只看「job 绿了」会漏判：`nightly-nudge` 幂等逻辑本来就多半 exit 0，红绿都是绿。**判据必须是 `conclusion=skipped`**。
+
+### 12.4 未验证项（not run）
+
+- 本轮改动**只做了 YAML 静态校验**（`yaml.safe_load` 通过、`on.push.branches` 与三处 `if` 字段回读一致）与 `CiWorkflowCoverageGuardTest` 定向运行；
+- **端到端未验**：需要一次真实的 dev 推送才能看到 `nightly-nudge=skipped` 与无 `shard-xml-*` 工件。push 待用户令后执行。

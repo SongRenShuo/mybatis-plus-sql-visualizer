@@ -30,7 +30,24 @@ run-name: 推送测试 · ${{ github.ref_name }} @ ${{ github.sha }}
 
 on:
   push:
-    branches: [master]
+    # T-DevLineHarvest D8 修订（20261231）：dev 加回自动触发。
+    #
+    # 由来：2026-12-31 dev 归档重置后与 master 逐位相同（`origin/master...dev` = 0/0），
+    # 定位为**预演分支**——B 段捞回券（H1~H5）会在 dev 上做实际开发。预演分支没有门禁
+    # 等于蒙眼改：本地 `compileKotlin` 会因内存不足 OOM（实测空闲 6GB vs -Xmx4096m +
+    # Kotlin in-process 共享堆），本地验证这条路本身就不可靠。
+    #
+    # 成本：仓库是 public（`gh api .private` = false）⇒ Actions 分钟免费；单轮实测
+    # 11.1~11.9 分钟；`concurrency.cancel-in-progress` 保证连推只按最后一次算。
+    #
+    # 只加 push，**不加 pull_request**：当前流程是「lane 工作树 + 本地提交，用户点头才
+    # push」，没有 PR 流程，加 PR 触发等于给不存在的流程付成本。
+    #
+    # 两个 master 专属动作已加门（否则 dev 轮会污染）：
+    #   ① `nightly-nudge` —— 兜底派发夜间全量，只该由 master push 触发；
+    #   ② 权重画像 XML 回传（`shard-xml-*` / `fast-xml-*`）—— 画像必须反映 **master**
+    #      的真实成本，dev 上捞回券的改动样本不能混进去。
+    branches: [master, dev]
 
 concurrency:
   group: plugin-ci-push-${{ github.ref_name }}
@@ -160,7 +177,13 @@ jobs:
   # push 到 master 时执行，所以「有 push 的那天」正好是夜间该跑的那天。
   # 幂等：先查本轮周期内是否已有 nightly 轮（任何 event），有就跳过，避免和迟到的 schedule 撞成两轮。
   # ⚠️首版按「UTC 日历日」判，被白天手动跑的那轮（run#9，14:11Z）吃掉了——job 绿了却什么都没派发。
+  #
+  # T-DevLineHarvest D8 修订（20261231）：加 master 门。`on.push.branches` 现在含 dev，
+  # 若不设门，每次 dev push 都会多起一个 10 分钟的 ubuntu job 去查一次 Actions API——
+  # 逻辑上幂等（有夜间轮就跳过）但纯属浪费。兜底只在 master push 时才有意义，
+  # 因为夜间全量的 changes 闸门看的是「master 前 24 小时有无提交」。
   nightly-nudge:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -296,8 +319,11 @@ jobs:
       #
       # 上传口径：只传 TEST-*.xml（约 1MB/腿），失败时也传（`!cancelled()`）——红轮的样本同样
       # 有效（失败用例的耗时也是耗时，且更能反映真实成本）。retention 3 天，够下一次采样。
+      # T-DevLineHarvest D8 修订（20261231）：加 master 门。`on.push.branches` 现含 dev，
+      # 而权重画像必须反映 **master** 的真实成本——dev 上捞回券（H1~H5）的改动样本若混进来，
+      # 分片均衡器会按错的成本装箱。
       - name: 上传本轮测试 XML（权重画像样本，P2-C1）
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
         uses: actions/upload-artifact@v7
         with:
           name: shard-xml-${{ matrix.shard }}
@@ -507,8 +533,9 @@ jobs:
 
       # T-TestWallClock P2-C1：快桶腿的 XML 同样回传（口径见 test 腿同名步骤注释）。
       # 权重画像的刷新脚本会扫 testFast（T-JUnit5Eval 方案 2 后快桶类只在 testFast 有样本）。
+      # T-DevLineHarvest D8 修订（20261231）：同 test 腿，加 master 门（画像只反映 master 成本）。
       - name: 上传本轮测试 XML（权重画像样本，P2-C1）
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
         uses: actions/upload-artifact@v7
         with:
           name: fast-xml-${{ matrix.slice }}
