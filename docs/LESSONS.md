@@ -2891,3 +2891,42 @@ A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
 
 **Seen 1× (2026-12-30)**
 
+### L200 判断一条分支「乱」还是「断流」看 `git cherry` 全 `+`，不看提交数或目录观感
+
+**执行者**：`人评审（季度）` —— 判据是 git 拓扑读数，无稳定守卫面（`git cherry` 结果随分支内容变化，做成守卫只能钉住「某个历史时刻」）
+
+**证据**：T-DevLineHarvest（2026-12-31）。用户报「dev 分支内容比较乱」，直觉指向整理。实测四个数：`origin/dev` 停在 `d934d08af`（2026-11-30），落后 master **1247 笔**、独有 **356 笔**；三点 diff **758 文件 +50194/−5878**；145 个独有新增文件**逐个 `git cat-file -e` 核实 master 全不存在**（145 DEVONLY / 0 BOTH）。决定性的是 `git cherry origin/master origin/dev` —— **295 条非 merge 提交全是 `+`，0 个 `-`**，即 master 连一笔等价补丁都没吸收过。
+
+因此「归档 + 从 master 重置」在语义上是**放弃这 5 万行的主线地位**，不是整理。若按「乱」去理解并直接 reset，那 356 笔里已实现、已测、已接线的能力会从主线消失，只活在归档分支里——而这条线已经被忘了 **31 天**（11-30 → 12-31），归档分支的记忆留存期远短于「以后再说」。
+
+**反例**：拿「提交数不多」「目录看着杂」「落后很多所以没价值」当判断依据。三者都不指向「内容是否已被吸收」。
+
+**配套纪律**（同轮沉淀，都在经验总结 §三、§四）：
+- 归档用 **分支 + annotated tag** 双保险，先推远端再动原分支；强推用 `--force-with-lease=<ref>:<确认过的旧值>` 而非裸 `--force`。
+- tag 命名先 `git tag -l "<前缀>/*"` 对齐既有形态（本轮初版 `archive-dev-YYYYMMDD` 连字符，与仓库 8 个 `archive/<slug>-<日期>` 带斜杠形态不一致，已重建）。
+- 捞回候选判定的 5 类误判：同名不同物（`src/test/**/convention/` 是仓库守卫，`src/main/**/inspection/` 才是产品功能）、子串撞名（方法名 vs 类名）、内部类 vs 独立文件、**巨文件拆分产物**（`dev 大额删除 ≈ 新增文件行数之和`）、纯内核未接线（`git grep -l` 只命中自身）。
+
+**Seen 1× (2026-12-31)**
+
+### L201 给 CI 加触发分支域时，必须枚举所有「master 专属动作」并逐个加门 —— 同一立场可能有多个物理落点
+
+**执行者**：`convention/CiWorkflowCoverageGuardTest.kt`（钉住关键测试腿接线与口径）；分支域本身的正确性只能人工评审（判据需真实 push 后的 `conclusion=skipped` 读数，本地不可复现）
+
+**证据**：T-DevLineHarvest D8（2026-12-31）。`push-test.yml` 原 `branches: [master]`，改为 `[master, dev]` 后，**workflow 里所有步骤都会在新分支上跑**。排查出两类 master 专属动作：
+
+1. **有副作用的兜底派发** `nightly-nudge`：查「本轮 cron 周期内有无夜间轮」，没有就 `gh workflow run nightly-full.yml` 派发一次。**逻辑上幂等**（有就跳过），但每次 dev push 都会多起一个 10 分钟 ubuntu job 空查 Actions API —— 纯浪费。加 job 级 `if: github.ref == 'refs/heads/master'`。
+2. **喂给全局状态的样本**：权重画像 XML 回传。⚠️ **这里有两处物理落点** —— `test` 腿的 `shard-xml-*` 与 `fast` 腿的 `fast-xml-*`。初版只想到一处，实际 grep 才发现两处都要加 `if: !cancelled() && github.ref == 'refs/heads/master'`。漏改的那处会**静默污染**：dev 上捞回券的改动样本混进 `dev-support/test-shard-weights.tsv`，分片均衡器按错的成本装箱，没有任何报警信号。
+
+**门写了 ≠ 门生效**（与 L199 同族：拿「我做了那个动作」当「目的达成了」）。判据必须是：
+
+| 目标 | ❌ 错判 | ✅ 正判 |
+|---|---|---|
+| 兜底 job 被跳过 | 「job 绿了」——它幂等逻辑本来就多半 exit 0 | **`conclusion == 'skipped'`** |
+| 画像样本未上传 | 「没看到报错」 | **artifact 列表无 `shard-xml-*` / `fast-xml-*`**（master 轮应有 7 个） |
+| 测试腿仍在跑 | 「整轮 success」 | **各腿 XML 有 `tests>0`**，不是整轮被门挡掉 |
+
+**排查手法**（比通读 workflow 可靠）：用 `yaml.safe_load` 遍历 `jobs.*.steps` 列出所有带 `if` 的步骤看哪些已分型，再 `grep -nE "gh workflow run\|upload-artifact\|publish\|deploy\|release"` 找副作用点。
+
+**配套**：只加 `push`，**不加 `pull_request`** —— 判据是「有没有 PR 流程」，当前仓库是「lane 工作树 + 本地提交，用户点头才 push」，加了等于给不存在的流程付成本。成本面先算再决定：`gh api repos/<o>/<r> --jq .private`（public ⇒ Actions 免费）+ 近几轮 `created_at`→`updated_at` 墙钟（本轮 11.1~11.9 分钟）+ 是否已有 `cancel-in-progress`（连推只算最后一次）。
+
+**Seen 1× (2026-12-31)**
