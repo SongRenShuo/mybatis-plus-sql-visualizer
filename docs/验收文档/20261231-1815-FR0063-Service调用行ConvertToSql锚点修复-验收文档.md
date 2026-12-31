@@ -100,7 +100,7 @@
 ### 7.3 仍未验项（本轮后）
 
 1. **`Project JDK is not defined`**：沙盒 demo 工程未配 JDK（既有环境限制），不影响 PSI 解析与预览；与功能无关。
-2. 全量门禁按 AGENTS §2 交 CI：`build-plugin.yml mode=gate`（本轮补验后的提交重新 dispatch，读数见文末）。
+2. 全量门禁按 AGENTS §2 交 CI：`build-plugin.yml mode=gate` run `52953123398`（head `f39e69550`，补验文档提交）**conclusion=success**，17 job 中 build / agenttest / test (1)~(5) / test (fast-1)(fast-2) / verify ×4 / verifyplugin / marketplace ×4 / gate 全 success，registry / publish 在 gate 模式 skipped（预期）；修复代码提交 `66daa1613` 的 gate run 为 `52946672763`（success）。
 
 ## 八、收尾
 
