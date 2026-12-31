@@ -2964,3 +2964,17 @@ Gradle 打 usage 帮助并退出 → `verifyplugin` 整条腿红。gate run `528
 **修法与验证**：还原成裸双引号 → `yaml.safe_load` 打印 `repr(run)` 逐字确认干净 → 守卫先红后绿（注入坏行 `3 tests / 1 failed`，还原后 `3 tests` 全绿）。
 
 **Seen 1× (2026-12-31)**
+
+### L203 给「目标清单」加一项，只改清单不等于进了门禁 —— **聚合任务的 `dependsOn` 是第二处，必须同批改**
+
+**证据**：T-VerifierDeprecation262（2026-12-31，`e0c2b1116`）。为把 262 补进兼容验证面，改了 `buildSrc/src/main/kotlin/mpv-verification.gradle.kts` 的 `mpMarketTargets`（加 `"idea-2026.2.1-win" to "262"`）、`pluginVerification.ides`、`verifyGate` targets、CI 两个矩阵。四份都改了，看起来齐了。
+
+实际漏了一处：`verifyMarketplace` 这个**聚合任务**的 `dependsOn("verifyMarketplace243", "verifyMarketplace253", "verifyMarketplace263")` 仍是三项。`mpMarketTargets.forEach` 只负责**注册** `verifyMarketplace262`，注册 ≠ 进聚合。后果是 `releaseGate`（dependsOn `verifyMarketplace`）和本地 `./gradlew verifyMarketplace` 全都不跑 262 —— 而 Marketplace 判 Warnings/Problems 的目标恰好全在 262 线，等于把这次修复的目的绕过去了。
+
+**判据**：不数「任务存不存在」，数 `--dry-run` 的实际执行集。`./gradlew verifyMarketplace --dry-run` 修前只有 243/253/263 三条腿，补 `verifyMarketplace262` 后是四条。这条读数比读代码快，也比读代码可信。
+
+**为什么没被 CI 兜住**：`push-test.yml` 只跑测试腿（fast×2 + test×5 + warmup），根本没有 verify/marketplace 腿；262 那轮是显式 dispatch `build-plugin.yml` 的 gate 模式验的，而 gate 走 `verifyGate`（已改对）不打 `verifyMarketplace`（漏改的）。两条腿验的东西不同，一条绿不能证明另一条。
+
+**通用形态**（同族第 4 例，与 L198/L202 同源）：「加一项进去」这类改动，落点通常不止清单本身 —— 清单、聚合、文档计数、CI 矩阵是四个独立的地方，改完必须各验一次。凡出现 `forEach { register(...) }` + 手写 `dependsOn` 并列的写法，就是这类坑的标准温床。
+
+**见 1 次 (2026-12-31)**

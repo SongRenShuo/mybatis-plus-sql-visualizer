@@ -473,8 +473,11 @@ mpMarketTargets.forEach { (_, tag) ->
 
 val verifyMarketplace = tasks.register("verifyMarketplace") {
     group = "verification"
-    description = "Marketplace 同口径兼容校验（在线 + 无豁免 + 有问题即失败）；发布/上传前必跑。T-ReleasePerf11 起为三目标并行聚合（子任务 verifyMarketplace243/253/263，verdict 判定在此统一执行）"
-    dependsOn("verifyMarketplace243", "verifyMarketplace253", "verifyMarketplace263")
+    description = "Marketplace 同口径兼容校验（在线 + 无豁免 + 有问题即失败）；发布/上传前必跑。T-ReleasePerf11 起为并行聚合（子任务 verifyMarketplace243/253/262/263，verdict 判定在此统一执行）"
+    // T-VerifierDeprecation262 补漏（2026-12-31）：mpMarketTargets 已加 262、子任务也已注册，但本
+    // dependsOn 当时漏改 ⇒ releaseGate 走的这个聚合任务不会跑 262 腿，本地发版门禁与 Marketplace
+    // 同口径校验在那条线上留下盲区（Marketplace 判 Warnings 的目标全在 262 分支）。补上即闭合。
+    dependsOn("verifyMarketplace243", "verifyMarketplace253", "verifyMarketplace262", "verifyMarketplace263")
     // T-ReleasePerf11 券01 补丁（20261103）：与 verifyGate 的 verifyOnly 语义对齐——重验已存在
     // 发行包时不再重打包（Jar 带 MPV-Build 时间戳恒重跑，重打包会让「已验证的字节」与
     // 「最终上传的字节」不是同一份）。
@@ -633,7 +636,7 @@ tasks {
     register("releaseGate") {
         group = "verification"
         description =
-            "发版链路一命令：buildPlugin → verifyGate（三目标兼容门禁）→ verifyMarketplace（Marketplace 同口径）" +
+            "发版链路一命令：buildPlugin → verifyGate（四目标兼容门禁 243/253/262/263）→ verifyMarketplace（Marketplace 同口径）" +
                 " → testShards（全量测试）→ e2eFakeIde（真机级端到端探针，需本机 MySQL + demo 工程）"
         dependsOn("buildPlugin", "verifyGate", "verifyMarketplace", "testShards", "e2eFakeIde")
         // T-ReleasePerf6 S1：整链起止毫秒锚点——与 verifyGate/testShardN/verifyMarketplace 各自

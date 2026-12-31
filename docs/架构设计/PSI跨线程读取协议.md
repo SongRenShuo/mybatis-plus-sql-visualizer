@@ -1,9 +1,9 @@
 # PSI 跨线程读取协议
 
-> 适用：插件内一切「在非 EDT 线程读 PSI / Document」的代码，以及「在 EDT 上做文件/文档 I/O」的代码（第 5 节，2026-10-23 补），以及「在 EDT 上直读 PSI 或做导航」的代码（第 7 节，2026-12-13 补），以及「PSI 锚点隔着一个异步窗口再用」的代码（第 8 节，2026-12-26 补）。
+> 适用：插件内一切「在非 EDT 线程读 PSI / Document」的代码，以及「在 EDT 上做文件/文档 I/O」的代码（第 5 节，2026-10-23 补），以及「在 EDT 上直读 PSI 或做导航」的代码（第 7 节，2026-12-13 补），以及「PSI 锚点隔着一个异步窗口再用」的代码（第 8 节，2026-12-26 补），以及**「哪些活必须/不必在 EDT 上做」的归属判定（第 9 节三分法，2026-12-30 补）**。
 > 出处：T-PsiCaptureProtocol（竞品第八轮报告 §9.4 O-35，来源 §7.2 Z-16）。
 > 工具与守卫：`psi/PsiSnapshot.kt`（两段式快照，`capture(element)` 捕获 + `validate()` 校验）；守卫分两处——`convention/BannedApiScanRuleTest`（`psiCapture` / `edtReadContract` 两条规则，用例名「池化线程内读PSI须走两段式快照校验或登记豁免」「跳转族调用点须持读权限_后台调用须包ReadAction」）与 `convention/BannedApiSourceScanTest`（「跳转族读权限运行期断言锚点」）。两份规则分册与 `convention/BannedApiScanServiceStateTest` 同出一个守卫族，共用基类 `convention/BannedApiScanSupport`。
-> 最后核实：2026-12-26（`PsiSnapshot` 的 `capture` / `validate` / `Validity.Valid` 形态未变；豁免表仍是 `ConvertToSqlAction.kt` 4 处；阻塞读动作入口已统一为 `util/ReadActionCompat.kt` 的 `computeReadAction`，写意图读动作统一经 `util/PlatformCompatApi.kt` 的 `runInWriteIntent`，形态 B、第 3 节与第 7 节按现状改写；池化原语计数、守卫落点按当轮实况刷新；新增第 8 节）。
+> 最后核实：2026-12-31（`PsiSnapshot` 的 `capture` / `validate` / `Validity.Valid` 形态未变；豁免表仍是 `ConvertToSqlAction.kt` 4 处；阻塞读动作入口已统一为 `util/ReadActionCompat.kt` 的 `computeReadAction`，且已出**源码级守卫** `convention/BannedApiScanRuleTest.bareReadActionComputeOffenders`（裸 `ReadAction.compute(ThrowableComputable)` 必红，T-VerifierDeprecation `2fe60a7fe`）；写意图读动作统一经 `util/PlatformCompatApi.kt` 的 `runInWriteIntent`；第 7 节补 `ReformatCodeTakeoverActivity` 正例、第 9 节新增「什么时候可以不进 EDT」三分法；池化原语计数按 2026-12-31 实测刷新为 90 / 22 / 2）。
 
 ---
 
@@ -151,13 +151,14 @@ app.executeOnPooledThread {
 | `edtReadContract` | 同上 | 跳转族调用点文件既无 `ReadAction` 又不在 EDT 白名单（`jumpFamilyReadAllowedFiles`） |
 | 断言锚点 | `convention/BannedApiSourceScanTest` | `SourcePathResolver.resolveVirtualFile` 丢失 `assertReadAccessAllowed()` |
 | 延迟派发读动作 | `convention/DelayedDispatchPsiReadGuardTest` | 交给 `AppExecutorUtil` 调度器/线程池的派发体（`schedule` / `submit` / `execute`，含 `ReadAction.nonBlocking{}.submit(池)` 的派发链）里读 PSI 却不自带读动作（L78） |
+| `bareReadAction` | `convention/BannedApiScanRuleTest` | 裸 `ReadAction.compute(ThrowableComputable)`（262+ 标废弃、替代品 `computeBlocking` 在 243 不存在）——一律走 `util/ReadActionCompat.computeReadAction`；负向后顾排除 `WriteIntentReadAction`，判据走剥注释文本（`ReadActionCompat` 的 KDoc 必然出现该字样）。T-VerifierDeprecation `2fe60a7fe` |
 
-`psiCapture` 的边界（如实登记，两个方向都有；2026-12-26 按当轮实况刷新）：
+`psiCapture` 的边界（如实登记，两个方向都有；2026-12-31 按当轮实况刷新）：
 
 - 漏报：PSI 读被挪进池化块**调用的另一个函数**即脱离扫描面（规则只看池化块本体）。
-  扫描面也**只盖 `executeOnPooledThread` 一种池化原语**（现 src/main 79 处代码调用）——仓内另有两种在用
-  原语不在扫描面：`ReadAction.nonBlocking`（10 处代码调用，块自带读权限但仍是后台线程，元素有效性问题
-  同样存在）与 `AppExecutorUtil.getAppScheduledExecutorService().schedule` 延迟派发（4 处，
+  扫描面也**只盖 `executeOnPooledThread` 一种池化原语**（2026-12-31 实测 src/main **90 处**代码调用）——仓内另有两种在用
+  原语不在扫描面：`ReadAction.nonBlocking`（**22 处**代码调用，块自带读权限但仍是后台线程，元素有效性问题
+  同样存在）与 `AppExecutorUtil.getAppScheduledExecutorService().schedule` 延迟派发（**2 处**，
   代表 `GutterWarmScheduler`——派发体跨过任意长的延迟后再碰 PSI，捕获元素存活与否完全不在
   守卫视野内）。这两种原语上的**元素有效性**没有守卫，合规靠自律：nonBlocking 块内只用块内解析的对象，
   schedule 派发体只碰派发时重新校验过的引用（T-GutterWarmReadAction）。读权限那一半不靠自律：
@@ -305,3 +306,32 @@ WriteIntentReadAction`）。断言不一定出在自己的代码里——平台 
   `isValid` 复核。
 - 没有源码守卫：L78 守卫明确不把 `invokeLater` / EDT 回调算进来，新增「后台解析 PSI → 回 EDT 再用」的
   链路时靠本节约定与各自的 provider 测试。
+
+---
+
+## 9. 什么时候可以不进 EDT——三分法（T-PerfSweep37，2026-12-30）
+
+前八节都在回答「怎么安全地读 PSI」。反方向的问题同样会被搞错：**什么活可以不放在 EDT 上，什么活必须回去**。2026-12-30 之前本仓文档里有一处写反过的口径（「`invokeLater` 把任务排到 EDT 之后执行」），值得单独立一节。
+
+| 动作 | 线程要求 | 判据来源 |
+|---|---|---|
+| 读 PSI / 平台模型（`PsiDocumentManager.getPsiFile`、`parentOfType`、索引查询） | 必须在读动作内。后台线程统一走 `util/ReadActionCompat.computeReadAction`（转调 `Application.runReadAction`，三版本都未废弃），**不要写裸 `ReadAction.compute(ThrowableComputable)`**——262+ 标废弃、替代品 `computeBlocking` 在 243 不存在；已有守卫 `bareReadActionComputeOffenders` | 真机 `ThreadingAssertions` / `BasePlatformTestCase` |
+| 动态 EP 注册（`ExtensionPoint.registerExtension` / `unregisterExtension` 及插件的 `installEP` 等价面） | **不要求 EDT**，可放应用级后台池 `AppExecutorUtil.getAppExecutorService()` | `ExtensionPointImpl` 在 243/253/262/263 四个制品的字节码里 `assertIsDispatchThread` 计数全为 0（javap 实证，T-PerfSweep37） |
+| UI 重建 / document 写 / 弹窗 | 必须回 EDT（必要时 `invokeLater(…, ModalityState.any())`），且写要过 `WriteCommandAction` 或 `DocWriteContext` 写安全闸 | 平台 `assertIsDispatchThread` 真的会抛 |
+
+**`application.invokeLater { … }` 不是「后台线程」。** 它投递的 Runnable 本身就在 EDT 上执行——用它包重活等于没优化。要把重活移出启动末期 EDT，写 `AppExecutorUtil.getAppExecutorService().execute { … }`（`mcp/McpApplicationStartupRegistrar.init` 即此形态，BB 层 12 个 toolset 的字节码合成与类加载由此离开 EDT）。
+
+### 正例：`ReformatCodeTakeoverActivity`（FR-0068）
+
+`ProjectActivity.execute` 跑在协程工作线程，裸读 `PsiDocumentManager.getPsiFile` 在 2026.3 上启动即 SEVERE。现状是两处判定一并包在读动作内（`ui/format/ReformatCodeTakeoverActivity.kt:47` 与 `:94`，均走 `computeReadAction`）：
+
+```kotlin
+computeReadAction { PsiDocumentManager.getInstance(project).getPsiFile(document) }
+    ?.let { MybatisXmlTargets.isMapperFile(it) }
+```
+
+而**同族的 `FormatSourceSqlAction` / `ReformatCodeTakeover` / `MyBatisSqlTextFormatter` 三个类零 `ReadAction`**——它们走的是纯文本链（`editor.document.text`、`editor.caretModel`、文件扩展名字符串），不读 PSI，所以**不该**给它们乱包读动作。这条正好是本节三分法的两个方向：**判据是「这一处有没有读 PSI」，不是「这段代码是不是在后台线程」**。
+
+### 与第 8 节的关系
+
+第 8 节（隔异步窗口再用锚点）是「已经捕获了 PSI 元素」的失效问题；本节是「压根不该在 EDT 上做的活」的归属问题。两者都会表现为「偶发失效异常 / 偶发 Slow operations」，但修法完全不同：前者要 `isValid` 复核，后者要换线程。
