@@ -4,9 +4,14 @@
 
 ## [Unreleased]
 
+## [2026.12.31-beta.1] - 2026-12-31
+
+> 范围＝上一正式版 `2026.12.30`（tag @ `1778e1e8e`）之后到本版发行提交的全部用户可见增量。区间共 50 笔，触及 `src/main` 的非 merge 提交 3 笔、8 文件 `+189 / −23`，用户可感 3 项（修复 2 / 优化 3，其中 `b6612f4f5` 一笔含三条优化）；其余为 CI 编排（262 补进兼容验证面、`verifyGate` 补弃用 API 判定）、守卫与测试补齐、文档与计划册回填、架构实验结论沉淀，均不可感。`2fe60a7fe` 的 CHANGELOG 条目在本批补记（原提交只改了代码与守卫，未回填 `[Unreleased]`）。条目按 W8 收在 120 字内；自查 `python -I dev-support/check-changelog-entry-length.py --strict`。
+
 ### Fixed
 
 - **Service 里调用 Mapper 方法的调用行右键「Convert To SQL」失效（FR-0063 补漏，`66daa1613`）**：该行 gutter 图标正常却报未在光标处找到，动作侧补上调用档锚点
+- **Marketplace 弃用 API 告警清零（T-VerifierDeprecation，`2fe60a7fe`）**：格式化接管处两处裸 `ReadAction.compute` 改走既定封装 `computeReadAction`，2026.2 / 2026.3 归零
 
 ### Changed
 
