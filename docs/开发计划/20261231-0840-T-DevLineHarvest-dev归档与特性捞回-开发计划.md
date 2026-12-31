@@ -2,8 +2,8 @@
 
 > 立项时间：2026-12-31 08:40（UTC+8）
 > 触发：用户 2026-12-31 08:29「目前我们 dev 分支的内容比较乱，我想把他改成先归档成另一个新分支，然后从主分支拉取下内容当作 dev 分支内容」；08:34「就按照你的推荐 b) 归档后挑几条捞回 master，但是先给出那几条值得的现在捞出的开发计划文件 不要直接捞，dev 这个分支还是要有的」
-> 状态：🟡 **A 段（归档）执行中**；B 段（H1~H5 捞回）未实施。用户 08:41「这些先写入开发计划文件 目前主要先把 dev 分支归档掉」⇒ **本轮只做归档，不重置 dev、不捞回**。
-> 红线：A4（force push 重置 dev）本册不执行，须用户单独确认；B 段每券独立 lane，不 push 不 merge。
+> 状态：🟢 **A 段（归档 + 重置）已完成**（2026-12-31 08:43–08:48）；B 段（H1~H5 捞回）未实施。用户 08:41「先把 dev 分支归档掉」→ 08:46「继续」（授权 A2~A4）。
+> 红线：B 段每券独立 lane，不 push 不 merge；`update/update.json` 一律不动。
 
 ---
 
@@ -66,9 +66,9 @@ dev 不是「内容乱」，而是**一条独立演进线从未回流 master，�
 | A0 | `git branch archive/dev-20261130 origin/dev` | 零风险（纯新增 ref） | ✅ 执行 |
 | A0' | `git tag archive-dev-20261130 d934d08af` | 零风险（不可变快照，防分支误删） | ✅ 执行 |
 | A1 | 双远端推两个新 ref（`archive/dev-20261130` + tag） | 纯新增，**不动 dev** | ✅ 执行 |
-| A2 | dev 工作树内 `git reset --hard origin/master` | 本地可逆（归档分支在） | ⏸ 待用户令 |
-| A3 | `rm -rf build .gradle` 清陈旧产物（`2026.11.27` → `2026.12.30`，758 文件差异，不删必出假红） | 可重建 | ⏸ 待用户令 |
-| A4 | `git push --force-with-lease origin dev` + `github dev`（**令牌通路，不裸推**） | ⚠️ **不可逆，须用户单独确认** | ⏸ 待用户令 |
+| A2 | dev 工作树内 `git reset --hard origin/master` | 本地可逆（归档分支在） | ✅ 08:47 完成 |
+| A3 | `rm -rf build .gradle` 清陈旧产物（`2026.11.27` → `2026.12.30`，758 文件差异，不删必出假红） | 可重建 | ✅ 08:47 完成（清 256MB） |
+| A4 | `git push --force-with-lease=dev:<old> origin dev` + `github dev`（**令牌通路，不裸推**） | ⚠️ 不可逆，已由用户 08:46「继续」授权 | ✅ 08:47–08:48 完成 |
 
 > A4 用 `--force-with-lease` 而非 `--force`：万一有他人/其他会话推过 dev，它会拒绝而不是静默覆盖。
 > ⚠️ `dev-support/push-all.ps1 -All` **不能用于 A4**（它走快进推，force 会被拒绝），须手工 `-c credential.helper=` + 令牌 URL 形态。
@@ -319,12 +319,98 @@ git grep -l "<ClassName>" origin/dev -- src/main
 
 **推送通路**：Gitee 直连；GitHub 走令牌（`.local/github-token.json`，UTF-8 读取 —— 默认 `json.load` 会因 GBK 编码在 position 235 抛 `UnicodeDecodeError`）+ `-c credential.helper=` 清空，**全程无 GUI 弹窗**；日志经 `sed` 脱敏为 `x-access-token:***@`。网络探测：代理 `127.0.0.1:7890` 返回 **403**、直连 **200** ⇒ 本次走直连。
 
-**未执行（待用户令）**：
-- [ ] A2 dev 工作树 `reset --hard origin/master`
-- [ ] A3 `rm -rf build .gradle`
-- [ ] A4 `push --force-with-lease` 双远端 dev（**不可逆**）
+**未执行（待用户令）**：无 —— A4 已于 08:47–08:48 经用户 08:46「继续」执行完毕，见下方 A2~A4。
 
-> ⚠️ 现在 dev 内容**一点没变**，只是多了安全网。真正换成 master 内容是 A2~A4。
+### A2~A4 · dev 重置与强推 — ✅ 已完成（2026-12-31 08:47–08:48）
+
+**前置核对（A4 前）**：安全网双远端在位（Gitee/GitHub 的 `archive/dev-20261130` 均 `d934d08af`、`archive/dev-line-20261130` 均 `8a9a1143`）；dev 工作树干净、无 stash；待覆盖的远端 dev 均 `d934d08af`、目标 `bf8df1a71`。
+
+| 步 | 命令 | 结果 |
+|---|---|---|
+| A2 | `git reset --hard origin/master`（dev 工作树） | 2055 文件更新，HEAD `d934d08af` → **`bf8df1a71`**，与 `origin/master` 逐位相同 |
+| A3 | `rm -rf build .gradle` | 清掉 **225M + 31M = 256MB** 陈旧产物（dev 原版本 `2026.11.27`，不删必出假红） |
+| A4 | `push --force-with-lease=dev:d934d08af origin dev` | `+ d934d08af...bf8df1a71 dev -> dev (forced update)` |
+| A4' | 同上，GitHub 令牌通路 | `+ d934d08af...bf8df1a71 dev -> dev (forced update)`，**无 GUI 弹窗** |
+
+**用 `--force-with-lease=<ref>:<期望旧值>` 显式钉住旧值**（而非裸 `--force-with-lease`）：万一期间有他人/其他会话推过 dev，命令会拒绝执行而不是静默覆盖 `d934d08af` 之外的东西。
+
+**三端一致性回读**：
+
+| | 值 |
+|---|---|
+| 本地 `dev` | `bf8df1a71026163fb0c5c082bfccbce78c5e7b30` |
+| Gitee `dev` | `bf8df1a71026163fb0c5c082bfccbce78c5e7b30` |
+| GitHub `dev` | `bf8df1a71026163fb0c5c082bfccbce78c5e7b30` |
+| `origin/master` | `bf8df1a71026163fb0c5c082bfccbce78c5e7b30` |
+| `rev-list --left-right --count origin/master...dev` | **`0  0`** |
+
+**安全网复核（强推后确认未被破坏）**：Gitee/GitHub 的 `archive/dev-20261130` 仍 `d934d08af`、tag 仍 `8a9a1143` ✅
+
+**回滚路径**：`git push --force-with-lease=dev:bf8df1a71 <remote> d934d08af:dev`，或直接 `git branch -f dev archive/dev-20261130` 后强推。
+
+### A5 · 新 dev 手动触发 CI gate — 🟡 运行中（2026-12-31 08:48 派单）
+
+**动机**：`push-test.yml` 只 `branches: [master]`（D8 默认不加触发），但重置后的 dev 内容**等价于 master 且从未跑过门禁**，需要一次性确认「dev 在 master 快照上是绿的」这一事实本身。
+
+**派单方式**（workflow_dispatch 只认默认分支上的 workflow 文件，故 ref 必须是 master，实际分支由 `branch` 入参控制）：
+
+```bash
+curl -X POST -H "Authorization: Bearer <token>" \
+  "https://api.github.com/repos/<owner>/<repo>/actions/workflows/build-plugin.yml/dispatches" \
+  -d '{"ref":"master","inputs":{"mode":"gate","branch":"dev"}}'      # → HTTP 204
+```
+
+- 选 `mode=gate`（全量测试 + 三目标门禁，**不发布**），不选 `release`/`publish`：本次目的只是验证绿灯，不发行。
+- 实测运行名 **「插件 CI（gate）· dev」** ⇒ `branch` 入参生效的判据就是运行名后缀，别只看 `head_branch`。
+- ⚠️ run 的 `head_branch` 显示 **`master`**、`head_sha` = `bf8df1a71` —— 这是 dispatch ref 的正常表现，**不代表检出的是 master**；判定实际分支看运行名后缀或进 job 读 checkout 步骤。
+
+| 项 | 值 |
+|---|---|
+| run id | `52873524476` |
+| 运行名 | 插件 CI（gate）· dev |
+| 派单时刻 | 2026-12-31 08:48:51Z |
+| job 矩阵 | 首屏 9 个 → 下游门禁展开后共 **19 个** job |
+| 结论 | ✅ **success**（14.4 分钟墙钟，`run_attempt=1`，一次过） |
+
+**D8 不变**：本次是一次性 dispatch，**不**给 dev 加常驻 push 触发。若日后需要常驻，再单独拍板。
+
+### A6 · 本地 compileKotlin 验证 — ❌ OOM 崩溃（资源受限，非代码问题）
+
+用户 08:53「跳过」⇒ 本地编译不再重跑，结论以 CI 为准。
+
+```
+# There is insufficient memory for the Java Runtime Environment to continue.
+# Native memory allocation (mmap) failed to map 943718400 bytes. Error detail: G1 virtual space
+```
+
+**当时的资源账**：系统物理内存 31.9GB / 空闲仅 **6GB**；`idea64` 5589MB + `java 37880` 3026MB + 另 3 个 java 约 2000MB + `Memory Compression` 1442MB。daemon 配置 `-Xmx4096m -XX:MaxMetaspaceSize=1536m`，叠加 `org.gradle.parallel=true` 与 `kotlin.compiler.execution.strategy=in-process`（Kotlin 编译与 Gradle 共享同一 4GB 堆），空闲 6GB 装不下约 900MB 的连续 G1 保留空间。
+
+**判据：这不是代码问题**——崩溃时 dev 与 master 差异 `0 / 0`，工作树干净，代码与 master 逐位相同；master 自身门禁是绿的。crash log `hs_err_pid11632.log` 已清理（属本轮副产物）。
+
+> ⚠️ **别把它当回归**：本机 6C12T/32GB 在多会话并行 + IDE + 录制任务同时跑时，`-Xmx4096m` 的 daemon 会撞 OOM。要本地编译先腾内存（关 IDE / 等录制任务结束），或临时降 `-Xmx` 并关 `parallel`——**不要改仓库 `gradle.properties` 的默认值**（那是全工作树共用口径）。
+
+### A7 · CI gate 结果（run `52873524476`，branch=dev）— ✅ 全绿
+
+**结论**：`success`，墙钟 **14.4 分钟**（`00:48:51Z → 01:03:16Z`），`run_attempt=1`（一次过，无重试）。
+
+**job 逐条（19 个，按名排序）**：
+
+| job | 结论 |
+|---|---|
+| `agenttest` | ✅ success |
+| `build` | ✅ success |
+| `gate`（汇总门） | ✅ success |
+| `test (1)` / `(2)` / `(3)` / `(4)` / `(5)` | ✅ 五个分片全 success |
+| `test (fast-1)` / `(fast-2)` | ✅ 两个快桶全 success |
+| `verify (243, ideaIU-2024.3.7.1-win)` / `(253, idea-2025.3.5-win)` / `(263, idea-2026.3-win)` | ✅ 三目标全 success |
+| `marketplace (243, ideaIU-2024.3.7.1-win)` / `(253, idea-2025.3.5-win)` / `(263, idea-2026.3-win)` | ✅ 三目标在线门禁全 success |
+| `verifyplugin` | ✅ success |
+| `publish` | ⏭ **skipped**（预期：`mode=gate` 不发布） |
+| `registry` | ⏭ **skipped**（预期：同上） |
+
+> `publish` / `registry` 的 `skipped` 是**正确行为**，不是漏跑 —— `mode=gate` 的语义就是「只跑门禁、不发布」。核对口径：这两个恰是唯一应跳的，其余 17 个必须真跑（区别于 L199「测试数闭合 ≠ 测试跑过」那种静默丢类）。
+
+**这次验证的价值**：重置后的 dev 与 master 逐位相同，所以本轮 CI 结论**等价于对 master `bf8df1a71` 的一次完整门禁复核**——顺带确认了当前 master 基线是绿的（含三目标 verify + 三目标 marketplace 在线门禁）。
 
 ### B 批 · 捞回（H1~H5）— 未实施
 
