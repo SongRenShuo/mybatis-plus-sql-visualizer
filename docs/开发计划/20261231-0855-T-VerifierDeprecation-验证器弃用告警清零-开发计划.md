@@ -256,3 +256,40 @@ cat "verification-<时间戳>"/IU-*/plugins/*/*/deprecated-usages.txt   # 262/26
 - **不改依赖/不升平台**：不碰 `plugin.xml` 的 `since-build="243"`，不用 `computeBlocking`（243 不存在）。
 - **不扩扫描面**：P1 守卫只捕裸 `ReadAction.compute(`，不试图枚举所有弃用 API（那需要字节码级分析，超出源码扫描能力）。
 - **P2 若采纳须配基线**，否则会重演「门禁绿、Marketplace 红」或反过来把正常迭代挡住。
+
+### 2.z 262 补齐的 CI 实测读数（gate run `52886296205`，head `e0c2b1116`）
+
+| 腿 | 结果 |
+|---|---|
+| `verify (243 / 253 / **262** / 263)` | **四条腿全部 success** |
+| `marketplace (243 / 253 / **262** / 263)` | **四条腿全部 success** |
+| `test (1~5)` + `test (fast-1/2)` + `agenttest` | 全 success |
+| `build` | success |
+| `verifyplugin` | **failure** —— 与本任务无关，见 §2.z.1 |
+
+**262 补齐生效**：`verify (262, idea-2026.2.1-win)` 与 `marketplace (262, idea-2026.2.1-win)` 都是首次在 CI 上真实执行并 success。前者吃到了「缺则先跑一次该目标 verifyPlugin」的 provisioning 兜底（262 的 IDE 首次未解包），后者正常跑在线判定。**加 262 后整轮未超时**（timeout-minutes: 30 未触发）。
+
+#### 2.z.1 `verifyplugin` 红的真因：是我改坏了一行（已修，`7ff7c93b4`）
+
+**不是 262 补齐引起的**，尽管四条 verify 腿 + 四条 marketplace 腿全绿而它单独红、容易误判。
+
+日志铁证（`Argument value 'plain\' given for --console option is invalid` → Gradle 打 usage 帮助）：
+
+| 轮次 | 实际执行的命令 |
+|---|---|
+| 历史 gate `52873524476`（成功） | `./gradlew.bat :verifyPlugin … --console=plain` |
+| 本轮 `52886296205`（失败） | `./gradlew.bat \:verifyPlugin … --console=plain\` ← 两端各多一个反斜杠 |
+
+根因：`5be55e245` 给同一 job 加「兼容验证报告留档」步骤时，把上一行的
+`":verifyPlugin …"` 误改成 `\":verifyPlugin …\"`，多出的反斜杠成了 **YAML 字面文本**，
+传给 `run-gradle-retry.ps1` 的参数末尾带 `\` ⇒ Gradle 解析成非法 `--console` 值。
+
+**教训（新条目候选）**：编辑 YAML 里**相邻步骤**的命令行时，改完必须把该步骤的 `run`
+值解析出来逐字核对（`yaml.safe_load` 打印 `repr(run)`），不能只看眼睛觉得「这行没动」。
+这类手误本地直接写 gradle 命令**永远复现不出来**，只有真跑 CI 才暴露。
+
+**守卫**（`CiWorkflowCoverageGuardTest` 新增，先红后绿已验）：
+
+- 判据：`-GradleArgs` 所在行 **及其后 2 行续行窗口** 内不得出现「反斜杠+双引号」字面量。
+- 窗口必须含续行——实录里坏的是 `run: >-` 折行后的下一行，只查声明行会漏（我第一版就是这么漏的）。
+- 修后：`3 tests` 全绿；反向探针注入坏行 → `3 tests / 1 failed`，还原后复绿。
