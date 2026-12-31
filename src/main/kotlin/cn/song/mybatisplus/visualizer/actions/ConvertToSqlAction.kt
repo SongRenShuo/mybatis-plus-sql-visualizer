@@ -262,17 +262,26 @@ class ConvertToSqlAction : AnAction() {
     /**
      * Mapper XML 兜底的锚点：光标处接口方法 → 同 namespace XML 里的同名语句（含 `databaseId` 变体）。
      *
+     * 两档锚点（FR-0063 补漏，2026-12-31 用户报障）：
+     *  1. 光标在 **Mapper 接口方法声明**上（`mapperXmlTagsFor` 原语义，2026-11-26）；
+     *  2. 光标在 **调用 Mapper 接口方法的那一行**（Service 实现类里 `return baseMapper.xxx(...)`）——
+     *     走 [MapperNavigationTargets.nearestMapperCall] → 被调接口方法。此前只有第 1 档，Service
+     *     调用行上爬只会撞到实现类自己的方法（非接口 ⇒ 空），于是 gutter 图标正常而 `Alt+Shift+Q` /
+     *     右键「Convert To SQL」报「未在光标处找到可预览的 SQL 源」——两个入口判据不同源的真因。
+     *     判据与两个调用处 gutter 图标（预览 / 跳转）共用 [MapperNavigationTargets.mapCallCallee]。
+     *
      * **只许在后台线程的 ReadAction 内调用**：解析走自定义 fileBasedIndex
      * （`MapperNamespaceIndex.getMapperXmlFiles` → `FileBasedIndex.getContainingFiles`），EDT 上调它
      * 就是 `SlowOperations` 断言源（2026-11-26 真机 SEVERE，见
-     * `20261126-1514-T-PreviewFallbackEdtSlowOps` 计划）。非 fatal 异常吞成空表——尤其
+     * `20261126-1514-T-PreviewFallbackEdtSlowOps` 计划）。`mapCallCallee` 内含 `resolveMethod()`
+     * （PSI 解析，同属 EDT 禁区）。非 fatal 异常吞成空表——尤其
      * `IndexNotReadyException` 不得冒泡到 `previewAsync`（它会把「预览无命中」变成 runWhenSmart
      * 重试，改变语义）。
      *
      * `internal` 供测试直调（无 UI 副作用）。
      */
     internal fun mapperXmlTagsFor(element: PsiElement): List<XmlTag> = try {
-        MapperNavigationTargets.nearestMapperMethod(element)
+        MapperNavigationTargets.nearestMapperMethodOrCall(element)
             ?.let { MapperNavigationTargets.statementTagsFor(it) }
             ?: emptyList()
     } catch (t: Throwable) {
