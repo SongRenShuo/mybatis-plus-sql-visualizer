@@ -75,7 +75,7 @@
 
 ## 七、未验项
 
-1. **`Alt+Shift+Q` 快捷键在调用行上的表现未单独取帧**：本轮真机取的是用户报障的右键路径；快捷键与右键共用 `ConvertToSqlAction.actionPerformed`，同一 `mapperXmlTagsFor` 链，单测 `testService里调用Mapper方法_快捷键回落命中XML语句` 覆盖三落点（调用名 / 实参 / `return` 关键字）。快捷键的绑定与 `actionPerformed` 分发属平台既有链路，本次未改动。
+1. **`Alt+Shift+Q` 快捷键在调用行上的表现未单独取帧**：本轮真机取的是用户报障的右键路径；快捷键（Alt+Shift+Q）与右键共用 `ConvertToSqlAction.actionPerformed`，同一 `mapperXmlTagsFor` 链，单测 `testService里调用Mapper方法_快捷键回落命中XML语句` 覆盖三落点（调用名 / 实参 / `return` 关键字）。快捷键的绑定与 `actionPerformed` 分发属平台既有链路，本次未改动。
 2. **多 `databaseId` 方言变体在调用行上的选择器未真机点验**：单测 `testMapperXml兜底锚点解析_同id两方言变体全交出` 覆盖候选收集（2 条全部交出），分发走共用 `XmlSqlGutterLineMarkerProvider.previewStatementTags`，与 mapper 接口声明行、gutter 图标点击同一份实现。
 3. **`Project JDK is not defined`**：沙盒 demo 工程未配 JDK（既有环境限制），不影响 PSI 解析与本次预览；相关告警横幅与功能无关。
 4. 本轮未跑全量门禁（按 AGENTS §2 交 CI gate `build-plugin.yml mode=gate`）。

@@ -6,7 +6,7 @@
 
 ### Fixed
 
-- **Service 里调用 Mapper 方法的调用行右键「Convert To SQL」失效（FR-0063 补漏，`{HASH}`）**：该行 gutter 图标正常却报未在光标处找到，动作侧补上调用档锚点
+- **Service 里调用 Mapper 方法的调用行右键「Convert To SQL」失效（FR-0063 补漏，`66daa1613`）**：该行 gutter 图标正常却报未在光标处找到，动作侧补上调用档锚点
 
 ### Changed
 
