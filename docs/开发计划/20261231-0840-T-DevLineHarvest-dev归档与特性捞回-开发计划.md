@@ -2,7 +2,7 @@
 
 > 立项时间：2026-12-31 08:40（UTC+8）
 > 触发：用户 2026-12-31 08:29「目前我们 dev 分支的内容比较乱，我想把他改成先归档成另一个新分支，然后从主分支拉取下内容当作 dev 分支内容」；08:34「就按照你的推荐 b) 归档后挑几条捞回 master，但是先给出那几条值得的现在捞出的开发计划文件 不要直接捞，dev 这个分支还是要有的」
-> 状态：🟢 **A 段（归档 + 重置 + CI）已收官**（2026-12-31 08:43–09:03，CI 全绿）；**B 段（H1~H5 捞回）待命**——D1~D11 已全部拍板，用户 09:06「今天还是先不开工」。
+> 状态：🟢 **A 段（归档 + 重置 + CI）已收官**（2026-12-31 08:43–09:03，CI 全绿）；**D8 修订已端到端验毕**（09:47–09:58，dev 自动触发 + 三处门全部生效，§12.4）；**B 段（H1~H5 捞回）待命**——D1~D11 已全部拍板，用户 09:06「今天还是先不开工」。
 > 红线：B 段每券独立 lane，不 push 不 merge；`update/update.json` 一律不动。
 
 ---
@@ -490,7 +490,25 @@ curl -X POST -H "Authorization: Bearer <token>" \
 
 > ⚠️ 第 2、3 条若只看「job 绿了」会漏判：`nightly-nudge` 幂等逻辑本来就多半 exit 0，红绿都是绿。**判据必须是 `conclusion=skipped`**。
 
-### 12.4 未验证项（not run）
+### 12.4 反向探针结果 — ✅ 三条判据全部通过（2026-12-31 09:47–09:58）
 
-- 本轮改动**只做了 YAML 静态校验**（`yaml.safe_load` 通过、`on.push.branches` 与三处 `if` 字段回读一致）与 `CiWorkflowCoverageGuardTest` 定向运行；
-- **端到端未验**：需要一次真实的 dev 推送才能看到 `nightly-nudge=skipped` 与无 `shard-xml-*` 工件。push 待用户令后执行。
+**实验设计：master 与 dev 同内容（都 `20255381a`）双轮并跑，作为对照。**
+
+| 判据 | master 轮 `52880921423` | dev 轮 `52881256057` | 结论 |
+|---|---|---|---|
+| 运行名后缀 | `推送测试 · **master**` | `推送测试 · **dev**` | ✅ branches 域生效 |
+| `nightly-nudge` 状态 | **运行**（不在 skipped 列表） | **`conclusion=skipped`** | ✅ job 级门生效 |
+| 权重画像 XML artifact | **7 个**（`shard-xml-1..5` + `fast-xml-1..2`） | **0 个** | ✅ 两处 step 级门生效 |
+| 测试腿是否仍跑 | 8 success | **7 success**（`test(1~5)` + `fast(1/2)` 全跑） | ✅ 门没把整轮挡掉 |
+| 整轮结论 | success / 10.3 min | success / 11.7 min | ✅ |
+| failure | **0** | **0** | ✅ |
+
+**关键判读**：
+- `nightly-nudge` 用的是 **`conclusion=skipped`** 判定，不是「绿了」——它幂等逻辑本来就多半 exit 0，红绿都会骗人（这正是 L201 记的坑）。
+- dev 轮 **artifact 数为 0** 是阳性证据，不是「没上传成功」：`test(4)` 跑完后仍为 0，说明两处 `if` 都拦住了。
+- dev 与 master 内容逐位相同，所以这轮 dev 的 7 个测试腿 success **同时等于又一次 master 基线复核**。
+- `warmup` 在**两轮里都 skipped**，原因是 A1 实验遗留的 `MPV_WARMUP` 开关默认 off —— **与本次加的门无关，不要混为一谈**。
+
+### 12.5 端到端验证完成，D8 结案
+
+原 §12.4 的「未验证项（not run）」已全部验毕：dev 推送触发 ✅、`nightly-nudge=skipped` ✅、无画像 artifact ✅、测试腿照跑 ✅。**D8 无条件结案。**
