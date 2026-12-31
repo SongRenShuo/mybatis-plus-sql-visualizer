@@ -299,7 +299,22 @@ jobs:
         # `:verifyPlugin -x buildPlugin` 可跑通（BUILD SUCCESSFUL）。
         run: >-
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
-          ":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain"
+          \":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain\"
+
+      - name: 兼容验证报告留档
+        # T-VerifierDeprecation D3（2026-12-31）：把 verifier 报告上传成工件。
+        # 缺这一步的实录：2026.12.30 版本在 Marketplace 被判三条 Warnings（各报
+        # `2 usages of deprecated API`），但本地/CI 上那份 deprecated-usages.txt 跑完就随
+        # workspace 丢弃 → 只能靠人工点 Marketplace 页面才发现，且拿不到逐条类/方法定位。
+        # if 用 `if-no-files-found: ignore` 而非让步骤失败：报告目录在 verifyPlugin 失败时
+        # 仍然可能不存在，此时**别把「报告缺失」再算成一次失败**（原始失败已经在上一步红了）。
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: verifier-reports
+          path: build/reports/pluginVerifier
+          if-no-files-found: ignore
+          retention-days: 30
 
   # T-CiSplitMarketplace（2026-11-05）：Marketplace 同口径在线门禁独立成 job（它只依赖打包产物）。
   # T-CiMarketSplit（2026-11-05 晚）：再拆成三条腿——原先三个 verifier JVM 挤在一台 2 核 runner 上

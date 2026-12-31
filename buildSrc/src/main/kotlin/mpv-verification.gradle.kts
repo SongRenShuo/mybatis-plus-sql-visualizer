@@ -293,6 +293,14 @@ val verifyGate = tasks.register<JavaExec>("verifyGate") {
         }
         logger.lifecycle("verifyGate START ${System.currentTimeMillis()} plugin=$zipFile")
     }
+    // T-VerifierDeprecation（2026-12-31）：弃用 API 用量判定。
+    // 缺这道判定时的实录：2026.12.30 版本在 Marketplace 被判三条 Warnings（2026.2.7 / 2026.2.1 /
+    // 2026.1.5.3 各报 `Compatible. 2 usages of deprecated API`），而 verifyGate 全绿——因为它的
+    // 判据只是「verdict 以 Compatible 开头」，而 `Compatible. 2 usages of deprecated API` 前缀
+    // 正是 Compatible。取材走 verifier 每目标写的 deprecated-usages.txt（一行一条），比解析
+    // verdict 摘要句稳（不依赖单复数与标点措辞）。
+    // 白名单文件语义与理由（为什么需要放行口）见 DeprecatedApiChecker.kt 头注。
+    val deprecatedAllowlist = layout.projectDirectory.file("dev-support/verifier-deprecated-allowlist.txt").asFile
     doLast {
         logger.lifecycle("verifyGate END ${System.currentTimeMillis()}")
         val verdicts = reportsDir.walkTopDown()
@@ -303,6 +311,8 @@ val verifyGate = tasks.register<JavaExec>("verifyGate") {
             logger.warn("verifyGate: 未找到 verification-verdict.txt，请检查 $reportsDir")
         }
         verdicts.forEach { logger.lifecycle("verifyGate verdict [${it.parentFile.parentFile.name}] ${it.readText().trim()}") }
+        // 放在 verdict 打印之后：先让人看见三份 verdict，再看见弃用判定结论。
+        mpv.verification.checkDeprecatedApiUsages(reportsDir, deprecatedAllowlist, logger)
     }
 }
 

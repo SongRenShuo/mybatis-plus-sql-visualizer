@@ -1,0 +1,20 @@
+# verifyGate 弃用 API 白名单（T-VerifierDeprecation，2026-12-31 起用）
+#
+# 格式：「目标<TAB>正则」，目标写 IDE 目录名前缀（如 IU-243）或 `*` 表示全部目标；
+#       井号开头为注释行（本文件由 DeprecatedApiChecker 自行解析，注释不进正则引擎）。
+# 判定语义：verifier 每个目标写的 deprecated-usages.txt 中，**每一行**都必须命中某条规则；
+#          任何未命中的行 → verifyGate 失败并逐条点名。一条都没被用到 → 打 WARN 提示删除。
+# 空文件（只留注释）= 弃用数必须为 0，这是当前基线。
+#
+# 登记门槛（严格）：只收「跨版本无替代 API」那一类——即同一调用点在三目标上无法同时满足
+# 「不使用弃用重载」，且已有 @Suppress("DEPRECATION") + 封装收口的运行期安全论证。
+# 有替代的（哪怕要写封装）一律不进本表，改代码。
+#
+# 已知的「跨版本无替代」存量（供判断，尚未出现在任何目标的报告里，故不登记）：
+#   - ReadAction.compute(ThrowableComputable)：243 有且未弃用、262 起弃用，替代品 computeBlocking
+#     在 243 不存在 → 已由 util/ReadActionCompat.kt 的 computeReadAction 收口，调用点不报。
+#   - JBHtmlEditorKit(boolean)：243/253 弃用，262 已移除。
+#   - DaemonCodeAnalyzer.restart(PsiFile, Object)：仅 253+。
+#   - NotificationGroup.createNotification(4 参)：243 未弃用、262 弃用 → 两版本无法同时满足。
+#
+# 当前规则：空（2026-12-31 起，三目标实测 243=0、262=2、263=2，那 2 处已由代码修复消除）
