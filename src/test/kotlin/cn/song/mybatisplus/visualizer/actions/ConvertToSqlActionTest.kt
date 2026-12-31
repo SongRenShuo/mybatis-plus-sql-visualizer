@@ -492,6 +492,111 @@ class ConvertToSqlActionTest : BasePlatformTestCase() {
         )
     }
 
+    // ---------- FR-0063 补漏：Service 里调用 Mapper 方法的那一行（2026-12-31 用户报障） ----------
+
+    /**
+     * 用户报障（2026-12-31，FR-0063 评论区）：「Service 类里面，右键调用 Mapper 方法的代码，选择
+     * Convert To SQL，提示「未在光标处找到可预览的 SQL 源」，左侧图标正常」。
+     *
+     * 复现面：Service 实现类方法体里 `return this.baseMapper.selectUserListByXml(...)` 那一行。
+     * 修复前 [ConvertToSqlAction.mapperXmlTagsFor] 只走 `nearestMapperMethod`（向上爬声明），
+     * 在 Service 里爬到的是实现类自己的方法（非接口）→ 空表 → 9 条兜底全落空 → 错源提示。
+     *
+     * 本用例钉住调用档：光标落点取三种（方法名、`return` 关键字所在行的语句内、实参），
+     * 都必须解析出 Mapper 接口方法并命中间名 XML 语句。
+     */
+    fun testService里调用Mapper方法_快捷键回落命中XML语句() {
+        myFixture.addFileToProject(
+            "mapper/UserMapper.xml",
+            """<mapper namespace="com.demo.UserMapper"><select id="selectUserListByXml">SELECT ID FROM T_USER</select></mapper>""",
+        )
+        myFixture.addFileToProject(
+            "com/demo/UserMapper.java",
+            """
+            package com.demo;
+            public interface UserMapper {
+                Object selectUserListByXml(String username, Integer status);
+            }
+            """.trimIndent(),
+        )
+        val service = myFixture.addFileToProject(
+            "com/demo/UserServiceImpl.java",
+            """
+            package com.demo;
+            public class UserServiceImpl {
+                private UserMapper baseMapper;
+
+                public Object selectUserListByXml(String username, Integer status) {
+                    return this.baseMapper.selectUserListByXml(username, status);
+                }
+            }
+            """.trimIndent(),
+        )
+        val text = service.text
+        // 三个落点：调用名、方法内实参、return 关键字（语句级定位档）
+        val carets = listOf(
+            "调用名" to text.indexOf("baseMapper.selectUserListByXml(") + "baseMapper.".length,
+            "实参" to text.indexOf("(username, status)") + 2,
+            "return关键字" to text.indexOf("return this.baseMapper"),
+        )
+        for ((label, offset) in carets) {
+            val element = service.findElementAt(offset)
+            assertNotNull("$label 处应能取到 PSI 元素（offset=$offset）", element)
+            val method = MapperNavigationTargets.nearestMapperMethodOrCall(element!!)
+            assertNotNull("$label：调用档必须解析出 Mapper 接口方法（修复前此处为 null）", method)
+            assertEquals("selectUserListByXml", method!!.name)
+            assertTrue("$label：解析出的方法必须来自接口", method.containingClass?.isInterface == true)
+            val tags = ConvertToSqlAction().mapperXmlTagsFor(element)
+            assertEquals("$label：应命中间名 XML 语句", 1, tags.size)
+            assertEquals("selectUserListByXml", tags[0].getAttributeValue("id"))
+        }
+    }
+
+    /**
+     * 反向对照（与 [testService里调用Mapper方法_快捷键回落命中XML语句] 成对）：**无同名 XML 语句的
+     * 普通接口调用**不得产出预览候选——否则动作会在无关位置抢答、弹出错的「未找到」提示。
+     *
+     * 调用档的「是不是 Mapper」与两个 gutter 图标同源（接口方法 + `statementTagsFor` 非空），
+     * 本用例钉住后半句：前半句（接口判定）放行不等于后半句（XML 语句存在）也放行。
+     */
+    fun test普通接口调用_无XML语句不产候选() {
+        myFixture.addFileToProject(
+            "com/demo/PlainApi.java",
+            """
+            package com.demo;
+            public interface PlainApi {
+                Object doWork(String arg);
+            }
+            """.trimIndent(),
+        )
+        val impl = myFixture.addFileToProject(
+            "com/demo/PlainApiImpl.java",
+            """
+            package com.demo;
+            public class PlainApiImpl {
+                private PlainApi api;
+
+                public Object run(String arg) {
+                    return this.api.doWork(arg);
+                }
+            }
+            """.trimIndent(),
+        )
+        val offset = impl.text.indexOf("api.doWork(") + "api.".length
+        val element = impl.findElementAt(offset)
+        assertNotNull(element)
+        // 调用档的「Mapper 与否」与两个 gutter 图标同一判据：接口方法 **且** 有同名 XML 语句。
+        // 只判接口会把所有普通接口调用都当成 Mapper 调用——此处钉住后半句：无 XML 语句即不认领。
+        assertTrue(
+            "调用档可解析出接口方法（与 gutter 图标同一前半判据）",
+            MapperNavigationTargets.nearestMapperMethodOrCall(element!!)?.containingClass?.isInterface == true,
+        )
+        assertTrue(
+            "无同名 XML 语句的普通接口调用不得产出预览候选（不误抢动作）",
+            ConvertToSqlAction().mapperXmlTagsFor(element).isEmpty(),
+        )
+    }
+
     // ---------- T-PreviewFallbackEdtSlowOps：兜底锚点在 BGT 解析（2026-11-26 真机 SEVERE） ----------
 
     /**
