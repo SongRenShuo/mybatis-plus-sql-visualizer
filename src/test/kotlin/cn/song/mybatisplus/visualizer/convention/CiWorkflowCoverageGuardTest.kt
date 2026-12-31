@@ -95,6 +95,32 @@ class CiWorkflowCoverageGuardTest : BannedApiScanSupport() {
             problems.add("push-test.yml 不再跑分片测试（缺 :testShard）")
         }
 
+        // T-VerifierDeprecation（2026-12-31）：`-GradleArgs` 的值不得带字面反斜杠转义。
+        //
+        // 实录：把 `":verifyPlugin …"` 手改成 `\":verifyPlugin …\"` 后，YAML 把它当字面文本，
+        // 传给 run-gradle-retry.ps1 的是 `--console=plain\` —— Gradle 报
+        // `Argument value 'plain\' given for --console option is invalid` 并打 usage 帮助，
+        // verifyplugin 整条腿红，而 `verify`/`marketplace` 全绿（它们不走这条命令）。这种手误
+        // 只有真跑 CI 才暴露，本地 gradle 直接写命令永远复现不出来。
+        // 判据是「`-GradleArgs` 所在行**及其后续续行**不得出现字面反斜杠引号」——实录里坏的是下一行
+        // （`run: >-` 折行后 YAML 把参数放到了 `-GradleArgs` 的下一行），只查同一行会漏。
+        val literalEscapedQuote = "\\" + "\""
+        stripped.forEach { (name, text) ->
+            val lines = text.lines()
+            lines.forEachIndexed { idx, line ->
+                if (!line.contains("-GradleArgs")) return@forEachIndexed
+                // 窗口 = 声明行 + 其后 2 行（YAML `>-`/`\`` 续行的实际跨度）
+                val window = lines.subList(idx, minOf(lines.size, idx + 3))
+                if (window.any { it.contains(literalEscapedQuote) }) {
+                    problems.add(
+                        "$name:${idx + 1} 的 -GradleArgs 参数含字面反斜杠转义（反斜杠+双引号）——" +
+                            "YAML 会原样传给 run-gradle-retry.ps1，Gradle 收到形如 --console=plain\\ 的非法值" +
+                            "（Argument value 'plain\\' ... is invalid）而整条腿红。改成裸双引号 \"…\"",
+                    )
+                }
+            }
+        }
+
         // 口径一致：凡跑 agent 测试的命令都必须带真库剔除参数。
         stripped.forEach { (name, text) ->
             if (text.contains(":sql-visualizer-agent:test") && !text.contains("-PagentTestExclude")) {

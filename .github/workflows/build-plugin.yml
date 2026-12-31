@@ -299,7 +299,7 @@ jobs:
         # `:verifyPlugin -x buildPlugin` 可跑通（BUILD SUCCESSFUL）。
         run: >-
           pwsh -NoProfile -File dev-support/ci/run-gradle-retry.ps1 -GradleArgs
-          \":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain\"
+          ":verifyPlugin -x buildPlugin -PgifRecord=false --console=plain"
 
       - name: 兼容验证报告留档
         # T-VerifierDeprecation D3（2026-12-31）：把 verifier 报告上传成工件。
