@@ -339,10 +339,27 @@ warmup 跑 `:compileKotlin ...`、测试腿跑 `:testShardN`，两者的 configu
 - 跨 job 「先编译再分发」：编译是每个 job 的入场费，单独占一个 job 就是纯增成本。
 - 单 job 多片：CI runner 核数不够（4 vCPU → 2 lane），并行度反而从 5 掉到 2。
 
-**唯一还没试、但方向明确的一条**：把编译产物与**配置缓存**放进 runner 的持久缓存
-（`actions/cache` 或自托管 runner 的 workspace），让「第 N 轮的第 1 条腿」复用上一轮第 1 条腿的
-`.gradle/` 执行历史。原理上不触碰 zip-FS 竞态（同 job 内不跨 job 搬），但需要仓库级
-cache 策略调整与命中率验证——**属基础设施改造，不在编排层，单独立项才有意义**。
+**第四条路（runner 持久缓存）—— 评估后决定不做**（2026-12-31 用户「收口」）：
+
+想法本身是：把项目级 `.gradle/` 的执行历史放进 `actions/cache`，让「第 N 轮的第 1 条腿」
+复用「第 N-1 轮第 1 条腿」的执行历史，从而让 up-to-date 判定生效。三个否决理由：
+
+1. **命中率与安全性冲突，且没有安全区**。缓存 key 绑源码 hash 则日常每次推送都变 ⇒ 大概率 miss，
+   收益为零；绑 job 类型（提高命中率）就等于**让 Gradle 用上一轮的执行历史判 UP-TO-DATE**——
+   那正是 `settings.gradle.kts:29` 刻意关 build cache 要根除的 `NoSuchMethodError` 假红
+   （历史三次实证，只能 `rm -rf build` 重跑整轮）。**命中率越高越危险**。
+2. **唯一受益场景太窄**。命中只可能发生在「同一提交重跑」（失败重试、nightly 补轮），
+   日常推送省不到。
+3. **仓库是 public**（`gh api repos/... --jq .private` = false）⇒ GitHub 对公共仓库 runner 时间
+   **免费**，省时间只剩「等人」的价值，不换钱。
+
+顺带查实：`gradle/actions/setup-gradle` 已经缓存 `GRADLE_USER_HOME/caches`（依赖、wrapper、transforms），
+**但它不碰项目级 `.gradle/`**——那是仓库目录不是 Gradle 主目录。所以「setup-gradle 已缓存过」不构成
+反证，这条路确实没被走过；只是评估后判定不该走。
+
+**若将来真要再压，唯一有数量级收益的是自托管 runner**：持久 workspace 把「每腿 ~200s 入场费」
+从每次付变成一次付清（理论上 687s → ~300s）。代价是维护一台机器 + 安全隔离 + 稳定性，
+属于「要不要投基础设施」的决策，不是优化任务。**本计划册不包含它。**
 
 `.github/workflows/arch-exp.yml` 是**临时实验文件**，四个变体全部跑完，**已删除**。
 

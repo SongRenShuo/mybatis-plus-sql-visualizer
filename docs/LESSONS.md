@@ -2857,6 +2857,16 @@ A/B 实测（run `52784776326`，`warmup=on`，`mode=tests`）：
 执行历史）；②跨 job「先编再分发」——编译是每个 job 的入场费，单独占一 job 就是纯增成本；
 ③单 job 多片——CI runner 核数不够，并行度从 5 掉到 2。
 
+**第四条路（把 `.gradle/` 执行历史放进 `actions/cache`）——评估后否决，别当成「还没试」**：
+① 命中率与安全性冲突且无安全区——key 绑源码 hash 则日常全 miss；绑 job 类型提高命中就等于
+让 Gradle 用上一轮执行历史判 UP-TO-DATE，正是 `settings.gradle.kts:29` 关 build cache 要根除的
+`NoSuchMethodError` 假红，**命中率越高越危险**；② 唯一受益场景是「同一提交重跑」，日常推送省不到；
+③ 仓库是 public，GitHub runner 时间**免费**，省时间不换钱。
+顺带查实：`setup-gradle` 缓存的是 `GRADLE_USER_HOME/caches`，**不碰项目级 `.gradle/`**（那是仓库目录），
+所以「已缓存过」不构成反证——这条路确实没走过，只是判定不该走。
+真正剩数量的只有自托管 runner（持久 workspace 把入场费从每次付变成一次付清，687s→~300s），
+代价是维护机器 + 安全隔离 + 稳定性，属基础设施决策而非优化任务。
+
 **顺带查实**：configuration-cache 按「启用任务集合」分条存储，warmup 跑 `:compileKotlin`、
 测试腿跑 `:testShardN`，任务集不同则缓存**永远不命中**（实测传了 1.2MB 工件，日志仍是
 `no cached configuration is available`）。所以「只传配置缓存」这条也不成立。
